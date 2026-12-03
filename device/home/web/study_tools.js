@@ -124,19 +124,34 @@
   // 按下就执行（用在不滚动的按键和标签上；滚动列表里的按钮用 click，滑动时不会误点）
   function fastTap(container, selector, handler) {
     if (!container) return;
-    let act = null;
+    let act = null, repDelay = 0, repTick = 0;
+    const stopRep = () => {
+      if (repDelay) { clearTimeout(repDelay); repDelay = 0; }
+      if (repTick) { clearInterval(repTick); repTick = 0; }
+    };
     container.addEventListener('pointerdown', e => {
       if (e.button && e.button !== 0) return;
       const el = e.target.closest(selector);
       if (!el) return;
       e.preventDefault();
+      stopRep();
       if (act && act !== el) act.classList.remove('tl-press');
       clearTimeout(el._tlT);
       act = el; el._tlAt = performance.now();
       el.classList.add('tl-press');
       handler(el, e);
+      if (el.dataset && (el.dataset.dk === 'BS' || el.dataset.uck === 'BS' || el.dataset.fxk === 'BS')) {
+        repDelay = setTimeout(() => {
+          repDelay = 0;
+          repTick = setInterval(() => {
+            if (!el.isConnected || act !== el) { stopRep(); return; }
+            handler(el, e);
+          }, 65);
+        }, 400);
+      }
     });
     const rel = () => {
+      stopRep();
       if (!act) return;
       const b = act; act = null;
       clearTimeout(b._tlT);
@@ -145,6 +160,7 @@
     container.addEventListener('pointerup', rel);
     container.addEventListener('pointercancel', rel);
     container.addEventListener('pointerleave', rel);
+    window.addEventListener('blur', rel);
   }
 
   function bindPressFx() {
@@ -373,20 +389,24 @@
         .map(x => ({ w: x.w, m: (x.trs[0] && x.trs[0].tran) || '', ref: x }));
     }
     const out = [], seen = new Set();
+    // 先后：拼写完全一样 → 变形完全一样（found → find）→ 开头一样 → 变形开头一样 → 只是释义里提到（如「替换 good」）
+    const rank = (wl, forms) => (wl === ql ? 0 : forms.includes(ql) ? 1 : wl.startsWith(ql) ? 2 : forms.some(p => p.startsWith(ql)) ? 3 : 4);
     for (const x of DATA.core_words) {
-      if (x.w.toLowerCase().startsWith(ql) || (x.trs && x.trs.some(t => String(t.tran || '').includes(ql)))) {
-        seen.add(x.w.toLowerCase());
-        out.push({ w: x.w, m: (x.trs[0] && x.trs[0].tran) || '', ref: x });
+      const wl = x.w.toLowerCase();
+      if (wl.startsWith(ql) || (x.trs && x.trs.some(t => String(t.tran || '').includes(ql)))) {
+        seen.add(wl);
+        out.push({ w: x.w, m: (x.trs[0] && x.trs[0].tran) || '', ref: x, r: rank(wl, []) });
       }
     }
     for (const iv of DATA.irregular_verbs) {
       const base = ivBase(iv);
-      if (!seen.has(base) && (base.startsWith(ql) || iv.pt.toLowerCase().split('/').some(p => p.startsWith(ql)) || iv.pp.toLowerCase().split('/').some(p => p.startsWith(ql)) || iv.zh.includes(ql))) {
+      const forms = `${iv.pt}/${iv.pp}`.toLowerCase().split('/').map(p => p.trim());
+      if (!seen.has(base) && (base.startsWith(ql) || forms.some(p => p.startsWith(ql)) || iv.zh.includes(ql))) {
         seen.add(base);
-        out.push({ w: base, m: `v. ${iv.zh} (${iv.pt}/${iv.pp})`, ref: ivEntry(iv) });
+        out.push({ w: base, m: `v. ${iv.zh} (${iv.pt}/${iv.pp})`, ref: ivEntry(iv), r: rank(base, forms) });
       }
     }
-    return out.slice(0, 12);
+    return out.sort((a, b) => a.r - b.r).slice(0, 12);
   }
 
   function mergeLocal(entry) {
@@ -521,6 +541,9 @@
         merged.push(s);
       }
     }
+    // 拼写完全一样的放第一个（本地词库没有、联网才查到的也一样）
+    const ex = merged.findIndex(x => x.w.toLowerCase() === q.toLowerCase());
+    if (ex > 0) merged.unshift(merged.splice(ex, 1)[0]);
     const typos = [...stTool.typos];
     for (const fz of fuzzyLocalMatches(q)) {
       if (!seen.has(fz.w.toLowerCase()) && !typos.some(t => t.w.toLowerCase() === fz.w.toLowerCase())) typos.push(fz);
@@ -889,9 +912,7 @@
         <div class="tl-hrow" id="vcModeBar">
           <span class="tl-hint">${vc.length ? (stTool.vcMode === 'all' ? '点卡片看详细例句与派生词' : '自测中：点卡片先核对答案，再点可看详解') : '查词时点「加入生词」就会收到这里'}</span>
           ${vc.length ? `<span class="tl-hrow-end">${vprog}${vc.length >= 2 ? '<button type="button" class="tl-tag" id="vcShuffle">随机乱序</button>' : ''}${stTool.vcMode !== 'all' && stTool.vcRev.size ? '<button type="button" class="tl-tag" id="vcResetRev">重新遮住</button>' : ''}
-            <button type="button" class="tl-tag${stTool.vcMode === 'all' ? ' on' : ''}" data-vcm="all">显示全部</button>
-            <button type="button" class="tl-tag${stTool.vcMode === 'mask_zh' ? ' on' : ''}" data-vcm="mask_zh">看英想中</button>
-            <button type="button" class="tl-tag${stTool.vcMode === 'mask_en' ? ' on' : ''}" data-vcm="mask_en">看中默拼</button>
+            <span class="tl-seg" role="group" aria-label="背诵方式"><button type="button" class="tl-seg-b${stTool.vcMode === 'all' ? ' on' : ''}" data-vcm="all">显示全部</button><button type="button" class="tl-seg-b${stTool.vcMode === 'mask_zh' ? ' on' : ''}" data-vcm="mask_zh">看英想中</button><button type="button" class="tl-seg-b${stTool.vcMode === 'mask_en' ? ' on' : ''}" data-vcm="mask_en">看中默拼</button></span>
           </span>` : ''}
         </div>
         <div class="tl-scroll" id="vcList" data-sk="vc">
@@ -1088,9 +1109,12 @@
       const [cat, srcU] = curUnitCat();
       const si = curUcSi(srcU);
       const keys = ['7', '8', '9', 'AC', '4', '5', '6', 'BS', '1', '2', '3', 'E', '±', '0', '.', '00'];
+      const half = Math.ceil(DATA.unit_cats.length / 2);
+      const catTag = c => `<button type="button" class="tl-tag stem${c.id === cat.id ? ' on' : ''}" data-ucc="${esc(c.id)}">${esc(c.name)}</button>`;
       paint(pane, subBar + `
-        <div class="tl-hrow" id="ucCatBar">
-          ${DATA.unit_cats.map(c => `<button type="button" class="tl-tag stem${c.id === cat.id ? ' on' : ''}" data-ucc="${esc(c.id)}">${esc(c.name)}</button>`).join('')}
+        <div class="uc-cats" id="ucCatBar">
+          <div class="tl-hrow">${DATA.unit_cats.slice(0, half).map(catTag).join('')}</div>
+          <div class="tl-hrow">${DATA.unit_cats.slice(half).map(catTag).join('')}</div>
         </div>
         <div class="uc-split">
           <section class="tl-card">
@@ -1098,7 +1122,7 @@
             <div class="tl-hrow" id="ucPreBar">
               ${(cat.presets || []).map(([pv, pu]) => {
                 const uo = cat.units.find(x => x.id === pu) || cat.units[0];
-                return `<button type="button" class="tl-tag" data-ucp="${esc(pv)}|${esc(pu)}">常用 ${esc(pv)} ${esc(uo.lbl.split('（')[0])}</button>`;
+                return `<button type="button" class="tl-tag" data-ucp="${esc(pv)}|${esc(pu)}">${esc(pv)} ${esc(uo.lbl.split('（')[0])}</button>`;
               }).join('')}
             </div>
             <div class="uc-pad" id="ucPad">
@@ -1225,13 +1249,12 @@
     const stCls = s => s === '初中' ? 'st-jr' : (s === '高中' ? 'st-sr' : 'st-all');
     paint(pane, subBar + `
       <section class="tl-card tl-fill">
-        <div class="tl-hrow" id="fmCatBar">
-          ${stages.map(([id, lbl]) => `<button type="button" class="tl-tag stage${stTool.fmStage === id ? ' on' : ''}" data-fmst="${id}">${lbl}</button>`).join('')}
-          <i class="tl-sep" aria-hidden="true"></i>
-          ${subjs.map(([id, lbl]) => {
+        <div class="tl-hrow fm-bar" id="fmCatBar">
+          <span class="tl-seg stage" role="group" aria-label="学段">${stages.map(([id, lbl]) => `<button type="button" class="tl-seg-b${stTool.fmStage === id ? ' on' : ''}" data-fmst="${id}">${lbl}</button>`).join('')}</span>
+          <span class="tl-seg stem" role="group" aria-label="科目">${subjs.map(([id, lbl]) => {
             const cnt = DATA.formulas.filter(f => matchStage(f) && (id === 'ALL' || f.subj === id)).length;
-            return `<button type="button" class="tl-tag stem${stTool.fmSubj === id ? ' on' : ''}" data-fmsj="${id}">${lbl} (${cnt})</button>`;
-          }).join('')}
+            return `<button type="button" class="tl-seg-b${stTool.fmSubj === id ? ' on' : ''}" data-fmsj="${id}">${lbl} (${cnt})</button>`;
+          }).join('')}</span>
         </div>
         <div class="tl-scroll" data-sk="fm"><div class="fm-grid">
           ${list.map(f => `<div class="fm-card"><h4><span>${esc(f.title)}</span><em class="${stCls(f.stage)}">${esc(f.stage)}</em><em>${esc(f.subj)} · ${esc(f.cat)}</em></h4>${f.body.map(p => `<p>${p}</p>`).join('')}</div>`).join('')}
@@ -1321,7 +1344,9 @@
     else if (v >= 0.0001) s = v.toFixed(6);
     else if (v >= 1e-6) s = v.toFixed(8);
     else return '< 0.000001';
-    const parts = s.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '').split('.');
+    // 1 以上按币种的小数位写满（$ 185,426.10，不写成 185,426.1）；不到 1 的小数才去掉末尾的 0
+    if (v < 1) s = s.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    const parts = s.split('.');
     parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     return parts.join('.');
   }
@@ -1464,12 +1489,8 @@
       : (['JPY', 'KRW'].includes(base.code) ? ['1000', '10000', '50000', '100000'] : ['100', '500', '1000', '10000']);
 
     paint(pane, `
-      <div class="tl-hrow fx-bar" id="fxTopBar">
-        ${grps.map(([id, lbl]) => `<button type="button" class="tl-tag fx${stTool.fxGrp === id ? ' on' : ''}" data-fxg="${id}">${lbl}</button>`).join('')}
-        <span class="tl-hrow-end">
-          <span class="fx-stat" id="fxStatTxt">${esc(fxStatusText())}</span>
-          <button type="button" class="tl-tag fx on" id="fxRefreshBtn">${stTool.fxMeta.loading ? '更新中…' : '立即刷新'}</button>
-        </span>
+      <div class="tl-subbar" id="fxTopBar">
+        ${grps.map(([id, lbl]) => `<button type="button" class="tl-subpill${stTool.fxGrp === id ? ' fx-on' : ''}" data-fxg="${id}">${lbl}</button>`).join('')}
       </div>
       <div class="uc-split fx-split">
         <section class="tl-card fx-left">
@@ -1478,10 +1499,14 @@
             ${presets.map(pv => `<button type="button" class="tl-tag" data-fxp="${pv}">${esc(base.sym)}${esc(fxFmtInput(pv))}</button>`).join('')}
           </div>
           <div class="uc-pad" id="fxPad">
-            ${keys.map(k => `<button type="button" class="uc-k fx-k${['AC', 'BS', 'SWAP', '00', '000'].includes(k) ? ' fn' : ''} num" data-fxk="${k}"${k === 'BS' ? ' aria-label="退格"' : (k === 'SWAP' ? ' aria-label="互换常用货币"' : '')}>${k === 'BS' ? ICO_BS : (k === 'SWAP' ? '⇄' : k)}</button>`).join('')}
+            ${keys.map(k => `<button type="button" class="uc-k fx-k${['AC', 'BS', 'SWAP', '00', '000'].includes(k) ? ' fn' : ''} num" data-fxk="${k}"${k === 'BS' ? ' aria-label="退格"' : (k === 'SWAP' ? ' aria-label="互换常用货币"' : '')}>${k === 'BS' ? ICO_BS : (k === 'SWAP' ? '⇄ 互换' : k)}</button>`).join('')}
           </div>
         </section>
         <section class="tl-card fx-right">
+          <div class="tl-hrow fx-meta">
+            <span class="fx-stat" id="fxStatTxt">${esc(fxStatusText())}</span>
+            <span class="tl-hrow-end"><button type="button" class="tl-tag" id="fxRefreshBtn">${stTool.fxMeta.loading ? '更新中…' : '立即刷新'}</button></span>
+          </div>
           <div class="fx-tip" id="fxTipTxt">${esc(fxTipText())}</div>
           <div class="tl-scroll" data-sk="fx"><div class="fx-grid" id="fxGrid">
             ${list.map(it => {

@@ -1372,6 +1372,32 @@ html.ts-rot, html.ts-rot * { touch-action: none !important; }
 /* ===== 2026-11-30 Claude：歌词折行时两行均衡，不再剩一两个字单独一行 ===== */
 .lrc-line { text-wrap: balance; }
 
+/* ===== 2026-12-03 UI 一致性、字号与触控体验统一优化（整数 px，仅 400/700 字重，字号 >= 15px） ===== */
+.tab-btn, .home-btn, .q-badge, .np-state-tag, .user-pill, .btn-green, .btn-ghost, .chip, .pl-name, .acc-sub, .vip-tag,
+.sug-badge, .row-dur, .row-dur.live-tag, .rr-pos, .rr-lbl, .rr-title, .rc-ep-btn, .rc-sub, .rep-mark, .rep-sub,
+.rep-sort-btn, .rep-back, .qr-img-box, .card-s, .acc-hero-sub, .acc-setting-card p, #radioHeroSub, #btnRadioDsp, #toplistDesc { font-size: 15px; }
+.hd-set-btn { margin-left: auto; }
+@media (orientation: landscape) {
+  .rail { padding: 12px 0 10px; gap: 4px; }
+  .rail > .home-btn:first-child { margin-bottom: 8px; }
+  .rail .tab-btn, .rail .home-btn { padding: 8px 0 7px; gap: 4px; }
+}
+html[data-theme="light"] body { background: linear-gradient(150deg, #dbe3de 0%, var(--bg) 38%, #e6dccd 100%); }
+html[data-theme="light"] #sleepSub.error { color: #b42318; }
+.btn-voice.err { border-color: #ff7b7b; color: #ffb4b4; }
+html[data-theme="light"] .btn-voice.err { border-color: #d97373; color: #b42318; background: #fbeaea; }
+html[data-theme="light"] #sleepMenu .slp-opt:active { background: #dfd7c8; }
+html[data-theme="light"] .search-input::placeholder { color: var(--muted); }
+.rc-ep-btn::before { content: ""; position: absolute; inset: -8px -6px; }
+.rr-del, .search-clear { position: relative; }
+.rr-del::before, .search-clear::before { content: ""; position: absolute; inset: -6px; }
+.vol-slider { min-height: 40px; }
+.pl-card:active, .rail-acc-btn:active, .user-pill:active { transform: scale(.96); }
+@media (orientation: portrait) {
+  .search-bar { gap: 8px; }
+  .search-bar .btn-ghost, .search-bar .btn-green, .search-bar .btn-voice { padding: 0 12px; }
+}
+
 /* ===== 2026-11-30 Claude 第三轮：带空格的歌词只在空格处换行（「四季日月的更迭 / 都只在你 一眼之间」，
    不再拆成「…更迭 都 / 只在你…」）；输入法候选翻页键加宽到 46px ===== */
 .lrc-line.ph { word-break: keep-all; overflow-wrap: anywhere; }
@@ -1389,6 +1415,7 @@ html.ts-rot, html.ts-rot * { touch-action: none !important; }
 .login-warn button{background:none;border:0;color:inherit;font:inherit;cursor:pointer}
 .login-warn .lw-go{font-size:16px;font-weight:700;padding:10px 6px 10px 18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .login-warn .lw-x{font-size:22px;font-weight:400;line-height:1;padding:8px 16px 10px 10px;opacity:.8}
+.login-warn .lw-go:active,.login-warn .lw-x:active{opacity:.65}
 html[data-theme="light"] .login-warn{background:#fff3df;color:#84510a;border-color:#e9c27f;box-shadow:0 6px 18px rgba(120,80,20,.18)}
 html[data-theme="light"] .login-warn.expired{background:#ffecec;color:#a42020;border-color:#f2a3a3}
 </style>
@@ -1397,6 +1424,7 @@ html[data-theme="light"] .login-warn.expired{background:#ffecec;color:#a42020;bo
 
 <svg width="0" height="0" style="position:absolute">
   <defs>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
     <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.3a4.3 4.3 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z"/></symbol>
     <symbol id="i-queue" viewBox="0 0 24 24"><path d="M4 6h12M4 11h12M4 16h7"/><path d="M16 14.5v5.2a1.8 1.8 0 1 1-1.8-1.8H16M16 14.5l4-1"/></symbol>
@@ -1438,6 +1466,7 @@ html[data-theme="light"] .login-warn.expired{background:#ffecec;color:#a42020;bo
   <button class="tab-btn" id="tabBtnRadio" onclick="switchTab('radio')"><svg class="i"><use href="#i-radio"/></svg>电台</button>
   <button class="tab-btn" id="tabBtnSearch" onclick="switchTab('search')"><svg class="i"><use href="#i-search"/></svg>搜索</button>
   <div class="rail-spacer"></div>
+  <button class="tab-btn" id="tabBtnSet" type="button" onclick="openMusicSettings()" aria-label="亮度与设置"><svg class="i"><use href="#i-sun"/></svg>设置</button>
   <div class="rail-clock" id="railClock" aria-label="现在时间">--:--</div>
   <button class="tab-btn rail-acc-btn" id="tabBtnAccount" onclick="switchTab('account')">
     <span class="rail-ava-wrap">
@@ -1504,14 +1533,14 @@ html[data-theme="light"] .login-warn.expired{background:#ffecec;color:#a42020;bo
       <div class="me-ico"><svg class="i"><use href="#i-qr"/></svg></div>
       <h3>暂未登录 QQ 音乐账号</h3>
       <p>点击左下角「账号信息」或下方按钮扫码登录，即可同步「我喜欢」与个人收藏歌单</p>
-      <button class="btn-green" style="height:48px; padding:0 26px; font-size:15.5px;" onclick="switchTab('account')"><svg class="i"><use href="#i-qr"/></svg>去扫码登录</button>
+      <button class="btn-green" style="height:48px; padding:0 26px; font-size:16px;" onclick="switchTab('account')"><svg class="i"><use href="#i-qr"/></svg>去扫码登录</button>
     </div>
   </section>
 
   <!-- Tab 2: Queue -->
   <section class="tab-view" id="viewQueue">
     <div class="section-bar">
-      <span class="sec-title" style="color:#96a4bc; font-size:16px; font-weight:600;">点任意一首直接切过去</span>
+      <span class="sec-title" style="color:var(--muted); font-size:16px; font-weight:700;">点任意一首直接切过去</span>
       <div class="sec-actions">
         <button class="btn-ghost" onclick="shufflePlayList(state.queue)"><svg class="i"><use href="#i-shuffle"/></svg>打乱顺序</button>
         <button class="btn-green" onclick="switchTab('mine')"><svg class="i"><use href="#i-heart"/></svg>去我的歌单</button>
@@ -2112,7 +2141,7 @@ function renderImeBar() {
     pill.classList.remove('show');
     const modeTitle = kbdMode === 'num' ? '数字 / 符号' : (kbdShift ? '英文大写' : '英文小写');
     let html = `<span class="kbd-ime-hint">${esc(modeTitle)}</span>` +
-      `<button type="button" class="kbd-cand primary" style="font-size:17.5px;height:42px;" onclick="setKbdMode('zh')">切回中文拼音</button>`;
+      `<button type="button" class="kbd-cand primary" style="font-size:18px;height:42px;" onclick="setKbdMode('zh')">切回中文拼音</button>`;
     for (const w of HOT_EN_CHIPS) {
       html += `<button type="button" class="kbd-cand raw" data-val="${esc(w.trim())}" onclick="insertDirectText(this.dataset.val)">${esc(w.trim())}</button>`;
     }
@@ -2233,6 +2262,16 @@ function initTouchKbd() {
     '</div>' +
     '<div class="kbd-grid" id="kbdGrid"></div>';
   document.getElementById('kbdCands').addEventListener('scroll', updateImePager, { passive: true });
+  let bkDelay = 0, bkTick = 0, bkHeld = false;
+  const stopBk = () => { if (bkDelay) { clearTimeout(bkDelay); bkDelay = 0; } if (bkTick) { clearInterval(bkTick); bkTick = 0; } };
+  kbd.addEventListener('pointerdown', e => {
+    const b = e.target && e.target.closest && e.target.closest('.kbd-key.bksp');
+    if (!b) return;
+    stopBk(); bkHeld = false;
+    bkDelay = setTimeout(() => { bkDelay = 0; bkHeld = true; bkTick = setInterval(() => { if (!b.isConnected) { stopBk(); return; } kbdBackspace(); }, 65); }, 400);
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) addEventListener(ev, stopBk, true);
+  kbd.addEventListener('click', e => { if (bkHeld && e.target && e.target.closest && e.target.closest('.kbd-key.bksp')) { bkHeld = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   renderKbdGrid();
   renderImeBar();
 }
@@ -2529,6 +2568,14 @@ function onSearchInputManual(ev) {
   scheduleSmartbox();
 }
 
+function openMusicSettings() {
+  try {
+    if (window.parent && window.parent !== window) {
+      const po = (() => { try { const o = new URL(document.referrer).origin; if (/^http:\/\/(127\.0\.0\.1|localhost):8090$/.test(o)) return o; } catch (e) {} return 'http://127.0.0.1:8090'; })();
+      window.parent.postMessage({ ts: 'sub', cmd: 'brightness' }, po);
+    }
+  } catch (e) {}
+}
 const HINT_DEFAULT = icon('i-mic') + '喊“你好小智”';
 const VOICE_BTN_DEFAULT = '<svg class="i"><use href="#i-mic"/></svg>语音点歌';
 const RADIO_VOICE_BTN_DEFAULT = '<svg class="i"><use href="#i-mic"/></svg>语音选台';
@@ -2536,8 +2583,8 @@ let voiceHintTimer = null, voiceWakeBusy = false;
 function resetVoiceWakeBtns() {
   const b1 = document.getElementById('btnVoiceSearch');
   const b2 = document.getElementById('btnVoiceRadio');
-  if (b1) { b1.disabled = false; b1.innerHTML = VOICE_BTN_DEFAULT; b1.style.borderColor = ''; b1.style.color = ''; }
-  if (b2) { b2.disabled = false; b2.innerHTML = RADIO_VOICE_BTN_DEFAULT; b2.style.borderColor = ''; b2.style.color = ''; }
+  if (b1) { b1.disabled = false; b1.innerHTML = VOICE_BTN_DEFAULT; b1.style.borderColor = ''; b1.style.color = ''; b1.classList.remove('err'); }
+  if (b2) { b2.disabled = false; b2.innerHTML = RADIO_VOICE_BTN_DEFAULT; b2.style.borderColor = ''; b2.style.color = ''; b2.classList.remove('err'); }
 }
 async function triggerVoiceSearch(mode = 'song') {
   if (voiceWakeBusy) return;
@@ -2564,7 +2611,7 @@ async function triggerVoiceSearch(mode = 'song') {
       resetVoiceWakeBtns();
     }, 5000);
   } else {
-    if (btn) { btn.innerHTML = icon('i-mic') + '重试语音'; btn.style.borderColor = '#ff7b7b'; btn.style.color = '#ffb4b4'; }
+    if (btn) { btn.innerHTML = icon('i-mic') + '重试语音'; btn.classList.add('err'); }
     voiceHintTimer = setTimeout(() => {
       voiceHintTimer = null;
       resetVoiceWakeBtns();
@@ -3432,7 +3479,7 @@ function renderLyrics(lines, elapsed, mid) {
         ? `已暂存《${esc(state.track.title)}》进度，点选右侧歌曲或下方按钮即可播歌`
         : '正在播放主页「计时睡眠」里的声景，点选右侧任意歌曲即可播歌';
       const bottomActHtml = `<div class="amb-stage-actions">${hasSaved ? `<button type="button" class="amb-stage-btn resume" onclick="resumeSavedTrack()">续播《${esc(state.track.title)}》</button>` : ''}<button type="button" class="amb-stage-btn off" onclick="stopMusicAmbient()">停止声景</button></div>`;
-      document.getElementById('lyricsBox').innerHTML = `<div class="lrc-line active placeholder" style="font-size:26px;padding:10px 6px">${esc(state.ambient.name || '自然声景')}</div><div class="lrc-line placeholder" style="font-size:17.5px;margin-top:4px;padding:4px 6px">${subAmb}</div>${bottomActHtml}`;
+      document.getElementById('lyricsBox').innerHTML = `<div class="lrc-line active placeholder" style="font-size:26px;padding:10px 6px">${esc(state.ambient.name || '自然声景')}</div><div class="lrc-line placeholder" style="font-size:18px;margin-top:4px;padding:4px 6px">${subAmb}</div>${bottomActHtml}`;
     }
     return;
   }

@@ -25,7 +25,7 @@
 
 <div class="sheet" id="sheet">
   <div class="sheet-bar">
-    <button class="back" id="sheetClose"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+    <button class="back" id="sheetClose"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
     <h2>选择模型</h2><p>换了以后新的提问由它回答，各自保留对话</p>
   </div>
   <div class="grid" id="grid"></div>
@@ -34,7 +34,7 @@
 <!-- 设置：一个入口管全部参数。左边分类，右边内容；小智自己的（app.js）和整机的（settings.js）都在这里 -->
 <div class="sheet" id="settings">
   <div class="sheet-bar">
-    <button class="back" id="settingsClose"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+    <button class="back" id="settingsClose"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
     <h2>设置</h2><span class="sp"></span><span class="save-pill" id="setSavePill" aria-live="polite"></span><span class="sheet-clock" id="setClock">--:--</span>
   </div>
   <div class="set-body">
@@ -180,6 +180,10 @@
             <div class="chips" id="chips"></div>
           </div>
           <div class="messages" id="messages"></div>
+          <form class="chat-send" id="chatSendForm">
+            <input id="chatInp" type="text" maxlength="200" placeholder="直接打字问小智…" enterkeyhint="send" data-kb-enter="发送" autocomplete="off" spellcheck="false">
+            <button type="submit" class="bt solid" id="chatSendBtn">发送</button>
+          </form>
         </div>
       </section>
 
@@ -253,7 +257,7 @@
 <div class="sheet wifi" id="wifi">
   <section class="w-pane" id="wList">
     <div class="sheet-bar">
-      <button class="back" id="wClose"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+      <button class="back" id="wClose"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
       <h2>选择 Wi-Fi</h2><p id="wListSub">点选网络输入密码连接，已保存的网络可直接连</p><span class="sp"></span>
       <button class="close" id="wScan" aria-label="刷新">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>
@@ -263,7 +267,7 @@
   </section>
   <section class="w-pane" id="wJoin">
     <div class="sheet-bar">
-      <button class="back" id="wBack"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+      <button class="back" id="wBack"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
       <h2 id="wJoinTitle">连接</h2><p id="wJoinHint"></p>
     </div>
     <div class="w-form">

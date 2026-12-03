@@ -74,14 +74,15 @@
   #tsBrightness.monitor-brightness svg{width:22px;height:22px}
   @keyframes tsMsgDrop{from{opacity:0;transform:translate(-50%,-14px)}to{opacity:1;transform:translate(-50%,0)}}
   @keyframes tsAckRing{from{opacity:.85;transform:scale(.96)}to{opacity:0;transform:scale(1.14)}}
-  #tsMsgCard{position:fixed;z-index:9500;top:22px;left:50%;transform:translateX(-50%);width:800px;max-width:calc(100% - 40px);display:none;gap:20px;align-items:center;padding:20px 24px 20px 28px;border-radius:24px;background:#1b2436;border:1px solid #ffc85766;box-shadow:0 10px 26px #0008;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans CJK SC",sans-serif;color:#eef3fb;-webkit-user-select:none;user-select:none;contain:layout paint}
+  #tsMsgCard{position:fixed;z-index:9500;top:22px;left:50%;transform:translateX(-50%);width:800px;max-width:calc(100% - 40px);display:none;gap:14px;align-items:center;padding:20px 24px 20px 28px;border-radius:24px;background:#121a2b;border:1px solid #ffc85766;box-shadow:0 10px 26px #0008;font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;color:#f2f5fb;-webkit-user-select:none;user-select:none;contain:layout paint}
   #tsMsgCard.show{display:flex;animation:tsMsgDrop .26s cubic-bezier(.22,1,.36,1) backwards}
   #tsMsgCard .tm-b{flex:1;min-width:0}
   #tsMsgCard .tm-h{font-size:18px;font-weight:700;color:#ffd98a;display:flex;gap:8px;align-items:center}
   #tsMsgCard .tm-tag{display:inline-flex;align-items:center;gap:7px}
   #tsMsgCard .tm-tag svg{width:20px;height:20px;flex-shrink:0}
   #tsMsgCard .tm-t{font-size:28px;font-weight:700;line-height:1.42;margin-top:8px;word-break:break-all;max-height:162px;overflow:hidden;white-space:pre-line}
-  #tsMsgCard button{position:relative;height:70px;min-width:132px;padding:0 26px;border:0;border-radius:18px;background:#f5c04a;color:#0a101c;font:700 22px -apple-system,"Noto Sans CJK SC",sans-serif;cursor:pointer;touch-action:manipulation;flex-shrink:0;-webkit-tap-highlight-color:transparent;transition:transform .14s cubic-bezier(.22,1,.36,1),opacity .14s ease}
+  #tsMsgCard button{position:relative;height:66px;min-width:128px;padding:0 24px;border:0;border-radius:18px;background:#f5c04a;color:#0a101c;font:700 22px "Noto Sans CJK SC","PingFang SC",sans-serif;cursor:pointer;touch-action:manipulation;flex-shrink:0;-webkit-tap-highlight-color:transparent;transition:transform .14s cubic-bezier(.22,1,.36,1),opacity .14s ease}
+  #tsMsgCard button.sec{background:#1d2840;color:#f2f5fb;box-shadow:inset 0 0 0 1px #334366}
   #tsMsgCard.show button::after{display:none}
   #tsMsgCard.settled button::after{animation:none;will-change:auto}
   #tsMsgCard button:active{opacity:.9;transform:scale(.95);transition:transform .05s ease-out}
@@ -98,6 +99,7 @@
   html.ts-light #tsMsgCard{background:#f6f2ea;border-color:#dab984;color:#18191b;box-shadow:0 0 0 1px #dab984,0 10px 24px rgba(28,24,18,.18)}
   html.ts-light #tsMsgCard .tm-h{color:#84510a}
   html.ts-light #tsMsgCard button{background:#a26008;color:#faf8f4}
+  html.ts-light #tsMsgCard button.sec{background:#e8e1d5;color:#18191b;box-shadow:inset 0 0 0 1px #c8beae}
 
   /* ===== 2026-11-20 Claude：机器竖起来时整套页面转成竖屏（8090 底页和设置在 app.css 里自己转）=====
      主页、音乐、服务器的页面框转 90°（页面里拿到 800×1280，按各自的竖版排）；AI 讲题自己转，这里不转它的框；
@@ -172,17 +174,19 @@
   html.ts-light [data-st="speaking"] .vp-wave b{background:#3b5fd0}
   .vp-dots{display:none;align-items:center;gap:6px;height:24px}
   [data-st="thinking"] .vp-dots,[data-st="connecting"] .vp-dots{display:inline-flex}
-  .vp-dots b{width:7px;height:7px;border-radius:50%;background:#a86bff;opacity:.35}
+  .vp-dots b{width:7px;height:7px;border-radius:50%;background:#a86bff;opacity:.42}
   [data-st="connecting"] .vp-dots b{background:#f0962e}
+  html.ts-light .vp-dots b{background:#6b3fd4;opacity:.5}
+  html.ts-light [data-st="connecting"] .vp-dots b{background:#b85c00}
   .show .vp-dots b{animation:tsDot 1.2s infinite}
   .show .vp-dots b:nth-child(2){animation-delay:.16s}.show .vp-dots b:nth-child(3){animation-delay:.32s}
-  @keyframes tsDot{0%,70%,100%{opacity:.3}35%{opacity:1}}
-  .vp-acts{display:inline-flex;align-items:center;gap:8px;margin-left:2px}
-  .vp-btn{position:relative;flex:none;width:42px;height:42px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--ctl);color:var(--t1);cursor:pointer;touch-action:manipulation;transition:transform .12s}
-  .vp-btn::before{content:"";position:absolute;inset:-6px -4px}
+  @keyframes tsDot{0%,70%,100%{opacity:.38}35%{opacity:1}}
+  .vp-acts{display:inline-flex;align-items:center;gap:10px;margin-left:2px}
+  .vp-btn{position:relative;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--ctl);color:var(--t1);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer;touch-action:manipulation;transition:transform .12s}
+  .vp-btn::before{content:"";position:absolute;inset:-4px}
   .vp-btn:active{transform:scale(.92)}
   .vp-btn svg{width:22px;height:22px}
-  .vp-btn.vp-stop{background:var(--ms-soft);color:var(--ms-ink)}
+  .vp-btn.vp-stop{background:var(--ms-soft);color:var(--ms-ink);box-shadow:inset 0 0 0 1px var(--ms)}
 
   /* 小提示：错过的闹钟（和胶囊一样大）；正在跑的倒计时（小一号，贴着上沿） */
   #tsNotice{position:fixed;top:16px;left:50%;z-index:9430;display:flex;align-items:center;gap:12px;height:60px;padding:0 9px;border-radius:30px;white-space:nowrap;cursor:pointer;touch-action:manipulation;transform:translate3d(-50%,-20px,0);transition:opacity .15s ease,transform .22s cubic-bezier(.22,1,.36,1),visibility 0s linear .22s}
@@ -190,9 +194,11 @@
   #tsNotice .ni{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:var(--fo-soft);color:var(--fo-ink)}
   #tsNotice .ni svg{width:24px;height:24px}
   #tsNotice b{font-size:20px;line-height:28px;font-weight:700;font-variant-numeric:tabular-nums}
-  #tsNotice button{flex:none;height:42px;padding:0 18px;border:0;border-radius:21px;background:var(--ctl);color:var(--t1);font:700 18px/24px "Noto Sans CJK SC","PingFang SC",sans-serif;cursor:pointer;touch-action:manipulation;transition:transform .12s}
+  #tsNotice button{position:relative;flex:none;height:44px;padding:0 18px;border:0;border-radius:22px;background:var(--ctl);color:var(--t1);box-shadow:inset 0 0 0 1px var(--line);font:700 18px/24px "Noto Sans CJK SC","PingFang SC",sans-serif;cursor:pointer;touch-action:manipulation;transition:transform .12s}
+  #tsNotice button::before{content:"";position:absolute;inset:-6px -4px}
   #tsNotice button:active{transform:scale(.95)}
-  #tsNotice.mini{top:5px;height:38px;gap:8px;padding:0 14px 0 6px;border-radius:19px}
+  #tsNotice.mini{top:5px;height:40px;gap:8px;padding:0 14px 0 7px;border-radius:20px}
+  #tsNotice.mini::before{content:"";position:absolute;inset:-4px}
   #tsNotice.mini .ni{width:26px;height:26px}
   #tsNotice.mini .ni svg{width:17px;height:17px}
   #tsNotice.mini b{font-size:18px;line-height:24px}
@@ -206,7 +212,7 @@
   #tsVoiceCard .vc-src:empty{display:none}
   #tsVoiceCard .vc-q{flex:none;margin:10px 8px 0;font-size:18px;line-height:26px;color:var(--t2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   #tsVoiceCard .vc-q:empty{display:none}
-  #tsVoiceCard .vc-a{flex:0 1 auto;min-height:0;max-height:252px;margin:6px 8px 0;font-size:23px;line-height:36px;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain;word-break:break-word;white-space:pre-wrap}
+  #tsVoiceCard .vc-a{flex:0 1 auto;min-height:0;max-height:252px;margin:6px 8px 0;font-size:22px;line-height:34px;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain;word-break:break-word;white-space:pre-wrap}
   #tsVoiceCard .vc-a::-webkit-scrollbar{display:none}
   #tsVoiceCard .vc-a.short{font-weight:700}
   #tsVoiceCard .vc-a:empty{display:none}
@@ -214,7 +220,7 @@
   #tsVoiceCard .vc-rich:empty{display:none}
   #tsVoiceCard .vc-chips{flex:none;display:flex;flex-wrap:wrap;gap:10px;margin:12px 4px 0}
   #tsVoiceCard .vc-chips:empty{display:none}
-  #tsVoiceCard .vc-chips button{height:46px;padding:0 18px;border:0;border-radius:23px;background:var(--ctl);color:var(--t1);font:700 17px/24px "Noto Sans CJK SC","PingFang SC",sans-serif;cursor:pointer;touch-action:manipulation}
+  #tsVoiceCard .vc-chips button{height:46px;padding:0 18px;border:0;border-radius:23px;background:var(--ctl);color:var(--t1);box-shadow:inset 0 0 0 1px var(--line);font:700 18px/24px "Noto Sans CJK SC","PingFang SC",sans-serif;cursor:pointer;touch-action:manipulation}
   #tsVoiceCard .vc-chips button:active{transform:scale(.96)}
   #tsVoiceCard .vc-left{position:absolute;left:0;right:0;bottom:0;height:4px;transform-origin:0 50%;transform:scaleX(0);background:var(--sel);opacity:.55}
   #tsVoiceCard.leaving .vc-left{animation:tsLeft var(--left-ms,12s) linear forwards}
@@ -236,7 +242,7 @@
   html.ts-portrait #tsVoiceCard .vc-a{max-height:432px}
 
   /* 卡片本体：胶囊里和小麦对话里同一套 */
-  .rc{border-radius:22px;background:var(--inset);padding:16px 18px;font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;color:var(--t1)}
+  .rc{border-radius:22px;background:var(--inset);box-shadow:inset 0 0 0 1px var(--line);padding:16px 18px;font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;color:var(--t1)}
   .msg-rich .rc{background:var(--ctl)}
   .rc button{font-family:inherit;border:0;cursor:pointer;touch-action:manipulation}
   .rc .rh{display:flex;align-items:center;gap:16px;min-width:0}
@@ -245,31 +251,32 @@
   .rc .ri.mu{background:var(--mu-soft);color:var(--mu-ink)}.rc .ri.fo{background:var(--fo-soft);color:var(--fo-ink)}.rc .ri.ms{background:var(--ms-soft);color:var(--ms-ink)}.rc .ri.sv{background:var(--sv-soft);color:var(--sv-ink)}.rc .ri.vi{background:var(--vi-soft);color:var(--vi-ink)}.rc .ri.xz{background:var(--xz-soft);color:var(--xz-ink)}
   .rc .rt{flex:1;min-width:0}
   .rc .rt b{display:block;font-size:22px;line-height:30px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rc.msgc .rt b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
   .rc .rt span{display:block;font-size:16px;line-height:23px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .msg-rich .rc .rt span{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
   .msg-rich .rc .wx-t{font-size:46px;line-height:52px}
   .msg-rich .rc .wx-i svg{width:56px;height:56px}
   .rc .ra{flex:none;display:flex;align-items:center;gap:10px}
-  .rc .rb{flex:none;height:50px;padding:0 20px;border-radius:16px;background:var(--ctl);color:var(--t1);font-size:18px;font-weight:700;white-space:nowrap}
+  .rc .rb{flex:none;height:50px;padding:0 20px;border-radius:16px;background:var(--ctl);color:var(--t1);box-shadow:inset 0 0 0 1px var(--line);font-size:18px;font-weight:700;white-space:nowrap}
   .msg-rich .rc .rb,.msg-rich .rc .rk{background:var(--card)}
   .rc .rb.arm{background:var(--bad-soft);color:var(--bad-ink);box-shadow:inset 0 0 0 2px var(--bad)}
   .rc .rb:active,.rc .rk:active{transform:scale(.95)}
-  .rc .rk{flex:none;width:54px;height:54px;border-radius:50%;display:grid;place-items:center;background:var(--ctl);color:var(--t1);padding:0}
+  .rc .rk{flex:none;width:54px;height:54px;border-radius:50%;display:grid;place-items:center;background:var(--ctl);color:var(--t1);box-shadow:inset 0 0 0 1px var(--line);padding:0}
   .rc .rk svg{width:26px;height:26px;fill:currentColor}
-  .rc .rk.go{width:64px;height:64px;background:var(--t1);color:var(--card)}
+  .rc .rk.go{width:64px;height:64px;background:var(--t1);color:var(--card);box-shadow:none}
   .rc .rk.go svg{width:30px;height:30px}
-  .rc .tag{flex:none;padding:0 12px;border-radius:999px;background:var(--ctl);color:var(--t2);font-size:15px;line-height:30px;white-space:nowrap}
+  .rc .tag{flex:none;max-width:100%;padding:0 12px;border-radius:999px;background:var(--ctl);color:var(--t2);font-size:15px;line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .rc .tag.ok{background:var(--mu-soft);color:var(--mu-ink)}.rc .tag.mid{background:var(--ms-soft);color:var(--ms-ink)}.rc .tag.bad{background:var(--bad-soft);color:var(--bad-ink)}
   .rc .wx-i svg{width:68px;height:68px;display:block}
   .rc .wx-t{flex:none;font-size:58px;line-height:64px;font-weight:700;letter-spacing:-2px;font-variant-numeric:tabular-nums}
   .rc .wx-d{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:14px}
-  .rc .wx-d div{padding:10px 4px 9px;border-radius:16px;background:var(--card);text-align:center}
+  .rc .wx-d div{padding:10px 4px 9px;border-radius:16px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line);text-align:center;min-width:0}
   .msg-rich .rc .wx-d div{background:var(--inset)}
   .rc .wx-d div.on,.msg-rich .rc .wx-d div.on{background:var(--sel-soft);box-shadow:inset 0 0 0 2px var(--sel)}
   .rc .wx-d .on small{color:var(--sel-ink);font-weight:700}
   .rc .wx-d small{display:block;font-size:15px;line-height:21px;color:var(--t2)}
   .rc .wx-d svg{width:38px;height:38px;display:block;margin:3px auto 2px}
-  .rc .wx-d b{display:block;font-size:17px;line-height:24px;font-weight:700;white-space:nowrap}
+  .rc .wx-d b{display:block;font-size:16px;line-height:24px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .rc .wx-d b i{font-style:normal;font-weight:400;color:var(--t3)}
   .rc .fl{fill:#ebf6ff}.rc .fg{stroke:#c6d4ea;fill:none}
   html.ts-light .rc .fl{fill:#7fb2de}html.ts-light .rc .fg{stroke:#8fa1b8}
@@ -284,28 +291,33 @@
   .rc .pb{height:6px;margin-top:10px;border-radius:3px;background:var(--ctl2);overflow:hidden}
   .rc .pb i{display:block;height:100%;border-radius:3px;background:var(--mu);transform-origin:0 50%}
   .rc .big{flex:none;font-size:54px;line-height:60px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-1px}
+  .rc .big .big-u{font-size:20px;line-height:24px;font-weight:700;color:var(--t2);margin-left:3px;letter-spacing:0}
   .rc .lst{margin-top:12px;border-top:1px solid var(--line)}
   .rc .lst>*{display:flex;align-items:center;gap:14px;width:100%;min-height:58px;padding:8px 2px;border-top:1px solid var(--line);background:none;color:inherit;text-align:left;font-size:18px;line-height:26px}
+  .rc .lst>button:active{opacity:.75}
   .rc .lst>*:first-child{border-top:0}
   .rc .lst b{font-weight:700;font-variant-numeric:tabular-nums}
   .rc .lst span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .rc .lst em{flex:none;font-style:normal;font-size:16px;color:var(--t2)}
   .rc.nw{padding:4px 18px}
   .rc.nw .lst{margin:0;border:0}
-  .rc.nw .lst i{flex:none;width:34px;height:34px;border-radius:12px;display:grid;place-items:center;font-style:normal;font-size:17px;font-weight:700;background:var(--sv-soft);color:var(--sv-ink)}
+  .rc.nw .lst i{flex:none;width:34px;height:34px;border-radius:12px;display:grid;place-items:center;font-style:normal;font-size:18px;font-weight:700;background:var(--sv-soft);color:var(--sv-ink)}
   .rc.nw .lst span{white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;font-size:20px;line-height:30px;padding:4px 0}
+  .rc.nw .nw-arr{flex:none;font-size:24px;line-height:24px;font-weight:700;color:var(--t3);text-decoration:none}
   .rc .nodes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
-  .rc .nodes div{display:flex;align-items:center;gap:8px;min-width:0;height:44px;padding:0 12px;border-radius:14px;background:var(--card);font-size:16px}
+  .rc .nodes div{display:flex;align-items:center;gap:8px;min-width:0;height:44px;padding:0 12px;border-radius:14px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line);font-size:16px}
   .msg-rich .rc .nodes div{background:var(--inset)}
   .rc .nodes i{flex:none;width:9px;height:9px;border-radius:50%;background:var(--ok)}
   .rc .nodes .off i{background:var(--bad)}
   .rc .nodes span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  /* 竖版「设置 → 对话」里卡片只有 474 宽：服务器排两列，闹钟的按钮换到下一行，空气质量并进说明，音乐的封面和按钮收小、歌名可以两行 */
+  /* 竖版「设置 → 对话」里卡片只有 474 宽：服务器排两列，闹钟/计时/学习等的按钮换到下一行，空气质量并进说明，音乐的封面和按钮收小、歌名可以两行 */
   .rc .aqs{display:none;font-style:normal}
   html.ts-portrait .msg-rich .rc .nodes{grid-template-columns:repeat(2,1fr)}
-  html.ts-portrait .msg-rich .rc.sch .rh{flex-wrap:wrap;row-gap:14px}
+  html.ts-portrait .msg-rich .rc.sch .rh,html.ts-portrait .msg-rich .rc.tmr .rh,html.ts-portrait .msg-rich .rc.cd .rh,html.ts-portrait .msg-rich .rc.stu .rh,html.ts-portrait .msg-rich .rc.dct .rh{flex-wrap:wrap;row-gap:12px}
   html.ts-portrait .msg-rich .rc.sch .ra{flex:1 0 100%}
-  html.ts-portrait .msg-rich .rc.sch .rb{flex:1}
+  html.ts-portrait .msg-rich .rc.tmr .ra,html.ts-portrait .msg-rich .rc.cd .ra,html.ts-portrait .msg-rich .rc.stu .ra,html.ts-portrait .msg-rich .rc.dct .ra{flex:1 0 100%}
+  html.ts-portrait .msg-rich .rc.sch .rb,html.ts-portrait .msg-rich .rc.tmr .rb,html.ts-portrait .msg-rich .rc.cd .rb,html.ts-portrait .msg-rich .rc.stu .rb,html.ts-portrait .msg-rich .rc.dct .rb{flex:1}
+  html.ts-portrait .msg-rich .rc .wx-d b{font-size:15px}
   html.ts-portrait .msg-rich .rc .ra .tag{display:none}
   html.ts-portrait .msg-rich .rc .aqs{display:inline}
   html.ts-portrait .msg-rich .rc.mus .rh{gap:14px}
@@ -316,6 +328,7 @@
   html.ts-portrait .msg-rich .rc.mus .rk.go{width:56px;height:56px}
   .rc.one{display:flex;align-items:center;gap:14px;padding:14px}
   .rc.one .bar{flex:1;min-width:0;margin:0}
+  .rc.one .bar .bl{position:absolute;left:54px;top:50%;transform:translateY(-50%);font-size:18px;font-weight:700;color:var(--t1);pointer-events:none}
   .rc.one .rb{height:72px;border-radius:20px}
   .rc .bar input{touch-action:none}
   .rc .bar input::-webkit-slider-runnable-track{background:linear-gradient(90deg,var(--fill) 0 var(--pos,50%),var(--ctl) var(--pos,50%) 100%)}
@@ -363,7 +376,7 @@
   let card = null, dismissInboxById = () => {}, triggerInboxPoll = () => {}, isHomeActiveView = () => false, syncInboxSchedule = () => {}, stopOverlayClip = () => {};
   if (!framed) {
     card = document.createElement('div'); card.id = 'tsMsgCard'; card.setAttribute('role', 'alert');
-    card.innerHTML = `<div class="tm-b"><div class="tm-h"><span class="tm-tag">${msgIco}新留言</span><span id="tsMsgMeta"></span></div><div class="tm-t" id="tsMsgText"></div></div><button id="tsMsgAck">收到</button><button id="tsMsgDismiss" style="display:none;margin-left:8px">收到</button>`;
+    card.innerHTML = `<div class="tm-b"><div class="tm-h"><span class="tm-tag">${msgIco}新留言</span><span id="tsMsgMeta"></span></div><div class="tm-t" id="tsMsgText"></div></div><button id="tsMsgAck">收到</button><button id="tsMsgDismiss" style="display:none">收到</button>`;
     document.body.appendChild(card);
     const msgMetaEl = $('tsMsgMeta'), msgTextEl = $('tsMsgText'), msgAckEl = $('tsMsgAck'), msgDismissEl = $('tsMsgDismiss');
     let shownMsg = null, msgBusy = false, msgStillTimer = 0, unreadCache = [], unreadTotal = 0, inboxTimer = 0, inboxNextDue = 0, playingVoiceItem = null, voiceDismissTimer = 0;
@@ -435,6 +448,7 @@
           ? (m.kind === 'voice' ? '▶ 重试' : '重试')
           : (m.kind === 'voice' ? `▶ 播放 · ${Math.max(1, Math.round(Number(m.duration) || 3))}″` : (m.due ? '知道了' : '收到')));
       if (msgAckEl.textContent !== wantAckLbl) msgAckEl.textContent = wantAckLbl;
+      msgAckEl.classList.toggle('sec', !!isReplaying);
       if (msgDismissEl) msgDismissEl.style.display = isReplaying ? '' : 'none';
       shownMsg = m.id; if (!card.classList.contains('show')) card.classList.add('show');
     }
@@ -656,6 +670,7 @@
   const VP_EXPAND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4.5h12v8.5H8.5L4 16.5z"/><path d="M19.5 9.5V20l-3.5-3H10"/></svg>';
   const VP_STOP = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.6"/></svg>';
   const VP_CLOSE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 15l6-6 6 6" stroke-linejoin="round"/></svg>';
+  const VP_DISMISS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg>';
   const voicePill = document.createElement('div');
   voicePill.id = 'tsVoicePill';
   voicePill.setAttribute('role', 'region');
@@ -1801,7 +1816,7 @@
   const tb = v => v >= 1e12 ? (v / 1e12).toFixed(2) + ' TB' : Math.round(v / 1e9) + ' GB';
   const rBtn = (act, text, extra = '') => `<button type="button" class="rb" data-rc-act="${act}"${extra}>${text}</button>`;
   const head = (ico, tint, title, sub, acts = '') => `<div class="rh"><span class="ri ${tint}">${ico}</span><div class="rt"><b>${escHtml(title)}</b>${sub ? `<span>${escHtml(sub)}</span>` : ''}</div>${acts ? `<div class="ra">${acts}</div>` : ''}</div>`;
-  const slider = (id, ico, v) => `<div class="bar"><input type="range" class="range" data-rc-range="${id}" min="0" max="100" value="${v}" data-pad="14" aria-label="调节">${ico}<span class="bv">${v}%</span></div>`;
+  const slider = (id, ico, v, lbl = '调节') => `<div class="bar"><input type="range" class="range" data-rc-range="${id}" min="0" max="100" value="${v}" data-pad="14" aria-label="${lbl}">${ico}<span class="bl">${lbl}</span><span class="bv">${v}%</span></div>`;
 
   function buildRichHtml(spec, ctx, q, a) {
     if (!spec) return '';
@@ -1839,28 +1854,30 @@
     }
     if (k === 'timer') {
       const f = home.study && home.study.focus, t = home.timer, focus = !!(f && f.phase), on = focus ? f : t && t.phase ? t : null;
-      if (!on) return `<div class="rc">${head(RC_ICONS.timer, 'fo', '计时和专注', '现在没有在计时', rBtn('open-timer', '打开'))}</div>`;
+      if (!on) return `<div class="rc tmr">${head(RC_ICONS.timer, 'fo', '计时和专注', '现在没有在计时', rBtn('open-timer', '打开'))}</div>`;
       const run = focus || on.phase === 'running', up = !focus && on.mode === 'stopwatch', now = Date.now() / 1000, sec = Math.max(0, Number(up ? on.elapsed : on.remaining) || 0);
       const big = on.phase === 'done' ? '' : up ? `<span class="big"${run ? ` data-rc-up="${Math.round(now - sec)}"` : ''}>${secTxt(sec)}</span>` : `<span class="big"${run ? ` data-rc-left="${Math.round(now + sec)}"` : ''}>${secTxt(sec)}</span>`;
       const label = focus ? (on.phase === 'break' ? '休息一下' : '专注中') : on.label || (up ? '正向计时' : '倒计时');
       const sub = on.phase === 'done' ? '时间到' : on.phase === 'paused' ? '已暂停' : focus ? (on.phase === 'break' ? '休息完继续' : '到点提醒休息') : up ? '正在计时' : `${atTxt(now + sec)} 响`;
-      return `<div class="rc"><div class="rh"><span class="ri fo">${RC_ICONS.timer}</span>${big}<div class="rt"><b>${escHtml(label)}</b><span>${sub}</span></div><div class="ra">${rBtn('open-timer', '打开')}</div></div></div>`;
+      return `<div class="rc tmr"><div class="rh"><span class="ri fo">${RC_ICONS.timer}</span>${big}<div class="rt"><b>${escHtml(label)}</b><span>${sub}</span></div><div class="ra">${rBtn('open-timer', '打开')}</div></div></div>`;
     }
     if (k === 'countdown') {
       const list = ((ctx && ctx.countdowns) || []).slice(0, 4);
-      if (!list.length) return `<div class="rc">${head(RC_ICONS.cd, 'fo', '倒数日', '还没有记下日子', rBtn('open-countdown', '打开'))}</div>`;
+      if (!list.length) return `<div class="rc cd">${head(RC_ICONS.cd, 'fo', '倒数日', '还没有记下日子', rBtn('open-countdown', '打开'))}</div>`;
       const days = c => Number(c.days) || 0, rel = c => (c.kind === 'countup' ? `已经 ${days(c)} 天` : days(c) === 0 ? '就是今天' : days(c) > 0 ? `还有 ${days(c)} 天` : `过去 ${-days(c)} 天`);
       const c = list[0], d = days(c), md = String(c.target_date || '').split('-').map(Number);
       const sub = [rel(c), md.length === 3 ? `${md[1]}月${md[2]}日 ${c.weekday || ''}`.trim() : '', c.anniv_label || ''].filter(Boolean).join(' · ');
-      return `<div class="rc"><div class="rh"><span class="ri fo">${RC_ICONS.cd}</span>${d !== 0 ? `<span class="big">${Math.abs(d)}</span>` : ''}<div class="rt"><b>${escHtml(c.title || '倒数日')}</b><span>${escHtml(sub)}</span></div><div class="ra">${rBtn('open-countdown', '打开')}</div></div>`
+      return `<div class="rc cd"><div class="rh"><span class="ri fo">${RC_ICONS.cd}</span>${d !== 0 ? `<span class="big">${Math.abs(d)}<small class="big-u">天</small></span>` : ''}<div class="rt"><b>${escHtml(c.title || '倒数日')}</b><span>${escHtml(sub)}</span></div><div class="ra">${rBtn('open-countdown', '打开')}</div></div>`
         + (list.length > 1 ? `<div class="lst">${list.slice(1).map(x => `<div><span>${escHtml(x.title || '')}</span><em>${rel(x)}</em></div>`).join('')}</div>` : '') + '</div>';
     }
     if (k === 'message') {
       const rec = (home.messages && home.messages.recent) || [], rem = !!(spec.tool && (spec.tool.name === 'self.home.reminder' || spec.tool.name === 'self_home_reminder'));
       const r = rem ? (rec.find(x => x && x.due && !x.fired) || rec.find(x => x && x.due) || rec[0]) : rec[0];
       const title = r ? (r.kind === 'voice' && r.transcript ? r.transcript : r.text) : rem ? '提醒' : '留言板';
-      const sub = r ? [r.who || r.from || '', r.due ? dayTxt(r.due) + ' ' + atTxt(r.due) + ' 提醒' : r.at ? atTxt(r.at) : ''].filter(Boolean).join(' · ') : String((spec.tool && spec.tool.result) || '').slice(0, 60);
-      return `<div class="rc">${head(RC_ICONS.msg, 'ms', title, sub, rBtn('open-messages', '留言板'))}</div>`;
+      const rawRes = String((spec.tool && spec.tool.result) || '').trim();
+      const cleanRes = (rawRes.startsWith('{') || rawRes.startsWith('[')) ? '' : rawRes.slice(0, 60);
+      const sub = r ? [r.who || r.from || '', r.due ? dayTxt(r.due) + ' ' + atTxt(r.due) + ' 提醒' : r.at ? atTxt(r.at) : ''].filter(Boolean).join(' · ') : cleanRes;
+      return `<div class="rc msgc">${head(RC_ICONS.msg, 'ms', title, sub, rBtn('open-messages', '留言板'))}</div>`;
     }
     if (k === 'study') {
       const st = home.study || {}, td = st.today || {}, foc = td.focus || st.focus || {};
@@ -1869,20 +1886,20 @@
       const actMk = Number(mk.active_count || 0), dueMk = Number(mk.due_count || 0);
       const title = dueMk > 0 ? `${dueMk} 道错题今日待复习` : actMk > 0 ? `错题本 ${actMk} 道巩固中` : '今日学习与错题学情';
       const sub = [focMin > 0 ? `番茄专注 ${focMin} 分钟` : (st.enabled ? '学习陪伴开启中' : '学习陪伴未开启'), mk.top_title ? `重点：${String(mk.top_title).slice(0, 16)}` : ''].filter(Boolean).join(' · ');
-      return `<div class="rc">${head(RC_ICONS.tutor, 'vi', title, sub, rBtn('open-tutor', '打开讲题') + rBtn('open-timer', '专注'))}</div>`;
+      return `<div class="rc stu">${head(RC_ICONS.tutor, 'vi', title, sub, rBtn('open-tutor', '打开讲题') + rBtn('open-timer', '专注'))}</div>`;
     }
     if (k === 'dictation') {
       const dc = ctx && ctx.tutor && ctx.tutor.dictation;
-      if (!dc || !dc.total_count) return `<div class="rc">${head(RC_ICONS.tutor, 'vi', '自助报听写', '在听写本写好后拍照即可批改', rBtn('open-tutor', '打开听写'))}</div>`;
+      if (!dc || !dc.total_count) return `<div class="rc dct">${head(RC_ICONS.tutor, 'vi', '自助报听写', '在听写本写好后拍照即可批改', rBtn('open-tutor', '打开听写'))}</div>`;
       const idx = Math.min(dc.total_count, Math.max(1, Number(dc.current_idx || 0) + 1));
       const title = dc.phase === 'graded' ? (dc.title ? `${dc.title} · 已批改` : '听写批改完成') : `${dc.title || '正在报听写'} · 第 ${idx} / ${dc.total_count} 词`;
       const sub = dc.phase === 'graded' ? (dc.summary || '可一键加入错题本复习') : '请勿偷看原词，写完后说「批改听写」';
-      return `<div class="rc">${head(RC_ICONS.tutor, 'vi', title, sub, rBtn('open-tutor', '打开听写'))}</div>`;
+      return `<div class="rc dct">${head(RC_ICONS.tutor, 'vi', title, sub, rBtn('open-tutor', '打开听写'))}</div>`;
     }
     if (k === 'news') {
       const n = newsItems(a);
       if (n.items.length < 2) return '';
-      return `<div class="rc nw"><div class="lst">${n.items.map((t, i) => `<button type="button" data-rc-act="say" data-rc-say="详细说说第${i + 1}条"><i>${i + 1}</i><span>${escHtml(t)}</span></button>`).join('')}</div></div>`;
+      return `<div class="rc nw"><div class="lst">${n.items.map((t, i) => `<button type="button" data-rc-act="say" data-rc-say="详细说说第${i + 1}条"><i>${i + 1}</i><span>${escHtml(t)}</span><u class="nw-arr" aria-hidden="true">›</u></button>`).join('')}</div></div>`;
     }
     if (k === 'server') {
       const s = ctx && ctx.servers, b = (ctx && ctx.server) || {}, nodes = (s && s.nodes) || [], up = nodes.filter(x => x.alive).length;
@@ -1892,8 +1909,8 @@
       return `<div class="rc"><div class="rh"><span class="ri sv">${RC_ICONS.server}</span><div class="rt"><b>${up === nodes.length ? `${up} 台全部在线` : `${up} / ${nodes.length} 台在线`}</b><span>${escHtml([tr, car ? car + ' ms' : ''].filter(Boolean).join('，'))}</span></div><div class="ra">${rBtn('open-server', '打开')}</div></div><div class="nodes">${nodes.slice(0, 8).map(x => `<div class="${x.alive ? '' : 'off'}"><i></i><span>${escHtml(x.name)}</span></div>`).join('')}</div></div>`;
     }
     if (k === 'tutor') return `<div class="rc">${head(RC_ICONS.tutor, 'vi', 'AI 讲题', '在黑板上一步一步讲', rBtn('open-tutor', '打开黑板'))}</div>`;
-    if (k === 'volume') return `<div class="rc one">${slider(spec.alarm ? 'alarmvol' : 'vol', spec.alarm ? RC_ICONS.alarm : RC_ICONS.vol, Number((spec.alarm ? dev.alarm_volume : dev.volume) ?? 50))}${rBtn(spec.alarm ? 'open-alarms' : 'open-set-sound', spec.alarm ? '闹钟' : '更多')}</div>`;
-    if (k === 'brightness') return `<div class="rc one">${slider('bright', RC_ICONS.sun, Number((dev.brightness && dev.brightness.level) ?? 50))}${rBtn('open-set-display', '更多')}</div>`;
+    if (k === 'volume') return `<div class="rc one">${slider(spec.alarm ? 'alarmvol' : 'vol', spec.alarm ? RC_ICONS.alarm : RC_ICONS.vol, Number((spec.alarm ? dev.alarm_volume : dev.volume) ?? 50), spec.alarm ? '闹钟音量' : '音量')}${rBtn(spec.alarm ? 'open-alarms' : 'open-set-sound', spec.alarm ? '闹钟' : '更多')}</div>`;
+    if (k === 'brightness') return `<div class="rc one">${slider('bright', RC_ICONS.sun, Number((dev.brightness && dev.brightness.level) ?? 50), '亮度')}${rBtn('open-set-display', '更多')}</div>`;
     return '';
   }
   const CHIPS = { weather: ['后天呢？', '这周末呢？', '要穿什么？'], music: ['换一首', '声音小一点'], news: ['再来几条'], server: ['哪台延迟最低？'], study: ['复习错题', '开始专注 25 分钟'] };
@@ -1940,7 +1957,7 @@
       const num = r.parentElement.querySelector('.bv'), which = r.dataset.rcRange;
       const url = which === 'bright' ? '/api/display' : which === 'alarmvol' ? '/api/alarm-volume' : '/api/volume';
       const send = (u, v) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(which === 'bright' ? { level: v } : { volume: v }) }).catch(() => {});
-      let id = null, last = 0, lastVal = Number(r.value) || 0;
+      let id = null, last = 0, trailT = 0, lastVal = Number(r.value) || 0;
       const usable = () => {
         if (!r.isConnected || r.disabled) return false;
         const rect = r.getBoundingClientRect();
@@ -1948,6 +1965,7 @@
       };
       const show = v => { lastVal = v; r.value = v; window.setBarPos(r, v); if (num) num.textContent = v + '%'; };
       const detach = () => {
+        clearTimeout(trailT); trailT = 0;
         removeEventListener('pointermove', move, true);
         removeEventListener('pointerup', end, true);
         removeEventListener('pointercancel', end, true);
@@ -1963,13 +1981,18 @@
         try { r.releasePointerCapture(pid); } catch (err) {}
         if (el.__pendingRich) { const pr = el.__pendingRich; el.__pendingRich = null; fillRich(el, pr[0], pr[1], pr[2], pr[3]); }
       };
+      const pumpSend = v => {
+        const now = Date.now(), ep = which === 'bright' ? '/api/display/preview' : url;
+        if (now - last >= 55) { clearTimeout(trailT); trailT = 0; last = now; send(ep, v); }
+        else if (!trailT) { trailT = setTimeout(() => { trailT = 0; last = Date.now(); send(ep, lastVal); }, 60); }
+      };
       const move = e => {
         if (e.pointerId !== id) return;
         if (!usable()) { abort(); return; }
         if (e.cancelable) e.preventDefault();
         const v = window.sliderValueFromEvent(r, e);
         show(v); vcTouch();
-        if (Date.now() - last > 160) { last = Date.now(); send(which === 'bright' ? '/api/display/preview' : url, v); }
+        pumpSend(v);
       };
       const end = e => {
         if (e.pointerId !== id) return;
@@ -2097,7 +2120,7 @@
     vcEl.classList.toggle('show', on);
     if (!on) { vcEl.classList.remove('leaving'); clearTimeout(vcHideT); vcHideT = 0; clearInterval(vcPollT); vcPollT = 0; clearInterval(vcTickT); vcTickT = 0; }
     else {
-      clearInterval(vcPollT); vcPollT = setInterval(() => { if (vcSpec && ['music', 'timer'].includes(vcSpec.kind) && !document.hidden) refreshRichCard(vcREl, vcSpec, vcQEl.textContent, vcA(), true); }, 5000);
+      clearInterval(vcPollT); vcPollT = setInterval(() => { if (vcSpec && ['music', 'timer', 'volume', 'brightness'].includes(vcSpec.kind) && !document.hidden) refreshRichCard(vcREl, vcSpec, vcQEl.textContent, vcA(), true); }, 5000);
       clearInterval(vcTickT); vcTickT = setInterval(() => tickCards(vcEl), 1000);
     }
     syncVoicePill();
@@ -2175,6 +2198,12 @@
     const src = vcTurnTool ? (vcTurnTool.name === 'web_search' ? '联网搜索' : vcTurnTool.name.startsWith('get_news') ? '新闻' : '') : '';
     if (vcSrc.textContent !== src) vcSrc.textContent = src;
     $('tsVcStop').style.display = busy ? '' : 'none';
+    const vcClsBtn = $('tsVcClose'), wantClsMode = busy ? 'fold' : 'close';
+    if (vcClsBtn && vcClsBtn.dataset.m !== wantClsMode) {
+      vcClsBtn.dataset.m = wantClsMode;
+      vcClsBtn.innerHTML = busy ? VP_CLOSE : VP_DISMISS;
+      vcClsBtn.setAttribute('aria-label', busy ? '收起' : '关闭');
+    }
     const chips = a && spec && (!busy || st === 'listening') ? CHIPS[spec.kind] || [] : [];
     const chipHtml = chips.map(c => `<button type="button" data-rc-act="say" data-rc-say="${escHtml(c)}">${escHtml(c)}</button>`).join('');
     if (vcChips.__h !== chipHtml) { vcChips.__h = chipHtml; vcChips.innerHTML = chipHtml; }
@@ -2241,7 +2270,7 @@
       if (!p || e.pointerId !== p.id) return;
       const dy = pt(e).y - p.y;
       if (!p.on && Math.abs(dy) < 8) return;
-      p.on = true; vcScrollBy = 1; vcAEl.scrollTop = p.st - dy;
+      p.on = true; vcScrollBy = 1; vcAEl.scrollTop = p.st - dy; vcTouch();
     }, true);
     for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { p = null; }, true);
     vcAEl.addEventListener('touchmove', e => { if (p && p.on && e.cancelable) e.preventDefault(); }, { passive: false });

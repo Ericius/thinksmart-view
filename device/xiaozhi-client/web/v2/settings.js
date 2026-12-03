@@ -266,6 +266,7 @@
     }).join('');
     put(resId, html);
   }
+  let rmCityArmed = null;
   function paintWeather() {
     const h0 = D.home;
     const msgEl = $('wxStateMsg'), bodyEl = $('weatherBody');
@@ -290,7 +291,10 @@
     const cntTxt = `${ex.length} / 8`;
     if ($('wxExtraCount').textContent !== cntTxt) $('wxExtraCount').textContent = cntTxt;
     const tagsHtml = ex.length
-      ? ex.map(c => `<button type="button" class="city-tag" data-c="rm-extra-city" data-v="${esc(c)}" aria-label="移除 ${esc(c)}"><span>${esc(c)}</span><i>×</i></button>`).join('')
+      ? ex.map(c => {
+          const isArmed = rmCityArmed && rmCityArmed.city === c && Date.now() < rmCityArmed.until;
+          return `<button type="button" class="city-tag${isArmed ? ' armed' : ''}" data-c="rm-extra-city" data-v="${esc(c)}" aria-label="移除 ${esc(c)}"><span>${esc(isArmed ? '确认移除 ' + c : c)}</span><i>×</i></button>`;
+        }).join('')
       : '<span class="city-empty">还没有常看城市，在下方输入搜索即可添加</span>';
     put('wxExtraTags', tagsHtml);
     paintWeatherResults('main');
@@ -424,7 +428,22 @@
       change('home', { extra_cities: ex });
     } else if (c === 'rm-extra-city') {
       if (!D.home) return;
-      const ex = (val('home', 'extra_cities', D.home.extra_cities) || []).filter(x => x !== b.dataset.v);
+      const cityVal = b.dataset.v;
+      const hitClose = !!(t && t.closest && t.closest('i'));
+      const alreadyArmed = !!(rmCityArmed && rmCityArmed.city === cityVal && Date.now() < rmCityArmed.until);
+      if (!hitClose && !alreadyArmed) {
+        rmCityArmed = { city: cityVal, until: Date.now() + 3500 };
+        paintWeather();
+        setTimeout(() => {
+          if (rmCityArmed && rmCityArmed.city === cityVal && Date.now() >= rmCityArmed.until) {
+            rmCityArmed = null;
+            if (cur === 'weather') paintWeather();
+          }
+        }, 3600);
+        return;
+      }
+      rmCityArmed = null;
+      const ex = (val('home', 'extra_cities', D.home.extra_cities) || []).filter(x => x !== cityVal);
       change('home', { extra_cities: ex }, 200);
     } else if (c === 'tutor') { $('settingsClose').click(); if (window.__tsOpenSub) window.__tsOpenSub('http://127.0.0.1:8096/'); }
     else if (c === 'open-music') { $('settingsClose').click(); if (window.__tsOpenSub) window.__tsOpenSub('http://127.0.0.1:8091/'); }

@@ -922,9 +922,11 @@ $('netWifiHiddenBtn').addEventListener('click', () => openWifiJoinDirect(null, t
 
 // mode: 'type' (enter a password), 'saved' (a saved network: connect or forget), 'info' (the one
 // connected: forget). Saved networks wait for a tap on 连接 so 忘记 stays reachable.
+let wifiForgetArmedUntil = 0;
 function wifiJoin(net, hidden) {
   clearWifiPaneTimer();
   ++wifiOpSeq;
+  wifiForgetArmedUntil = 0;
   wifi.busy = false;
   wifi.connectId = null;
   wifi.target = { ssid: net ? net.ssid : '', secure: net ? net.secure : true, hidden, saved: !!(net && net.saved),
@@ -974,6 +976,9 @@ function renderJoin() {
   $('wFieldSsid').style.display = typing() && t.hidden ? '' : 'none';
   $('wFieldPw').style.display = typing() && t.secure ? '' : 'none';
   $('wForget').hidden = !(t.saved || t.mode === 'info');
+  const forgetArmed = Date.now() < wifiForgetArmedUntil;
+  $('wForget').textContent = forgetArmed ? '确认忘记' : '忘记这个网络';
+  $('wForget').classList.toggle('armed', forgetArmed);
   $('wJoinBtn').hidden = t.mode === 'info' || t.mode === 'done' || (t.mode === 'type' && !t.secure && !t.hidden);
   $('wJoinBtn').disabled = wifi.busy || (t.mode === 'type' && !canConnect());
   $('wForget').disabled = wifi.busy;
@@ -1037,6 +1042,13 @@ window.thinksmartProgress = function (p) {
 };
 async function wifiForget() {
   if (wifi.busy || !wifi.target) return;
+  if (Date.now() >= wifiForgetArmedUntil) {
+    wifiForgetArmedUntil = Date.now() + 4000;
+    renderJoin();
+    setTimeout(() => { if (Date.now() >= wifiForgetArmedUntil && wifi.target) renderJoin(); }, 4100);
+    return;
+  }
+  wifiForgetArmedUntil = 0;
   clearWifiPaneTimer();
   const opId = ++wifiOpSeq;
   const curTarget = wifi.target;
@@ -1105,7 +1117,11 @@ $('wSsid').addEventListener('keydown', e => {
 });
 $('wPw').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
-  if (!canConnect()) { e.preventDefault(); return; }   // keep typing
+  if (!canConnect()) {
+    e.preventDefault();
+    if (wifi.pw && new TextEncoder().encode(wifi.pw).length < 8) wifiMsg('密码至少需要 8 位', 'bad');
+    return;
+  }
   wifiConnect();
 });
 
@@ -1655,6 +1671,23 @@ for (const [q, tint, icon] of SUGGEST) {
   b.addEventListener('click', () => post('/api/text', { text: q }));
   $('chips').appendChild(b);
 }
+$('chatSendForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const inp = $('chatInp'), btn = $('chatSendBtn');
+  const txt = (inp.value || '').trim();
+  if (!txt || btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const r = await postJson('/api/text', { text: txt });
+    if (r && r.ok !== false) {
+      inp.value = '';
+      blurSheetInput();
+      scrollDown(true);
+    }
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 let _xzClockT = 0;
 function scheduleXzClock() {

@@ -33,22 +33,22 @@
       'qwertyuiop'.split(''),
       'asdfghjkl'.split(''),
       ['{shift}', ...'zxcvbnm'.split(''), '{bksp}'],
-      ['{123}', '{space}', '{enter}'],
+      ['{123}', '{space}', '{hide}', '{enter}'],
     ],
     num: [
       '1234567890'.split(''),
       ['-', '/', ':', ';', '(', ')', '$', '&', '@', '"'],
       ['{sym}', '.', ',', '?', '!', "'", '_', '{bksp}'],
-      ['{abc}', '{space}', '{enter}'],
+      ['{abc}', '{space}', '{hide}', '{enter}'],
     ],
     sym: [
       ['[', ']', '{', '}', '#', '%', '^', '*', '+', '='],
       ['\\', '|', '~', '<', '>', '€', '£', '¥', '`', '·'],
       ['{123}', '.', ',', '?', '!', "'", '_', '{bksp}'],
-      ['{abc}', '{space}', '{enter}'],
+      ['{abc}', '{space}', '{hide}', '{enter}'],
     ],
   };
-  const LABEL = { '{shift}': '⇧', '{bksp}': '⌫', '{123}': '123', '{sym}': '#+=', '{abc}': 'ABC', '{space}': '空格' };
+  const LABEL = { '{shift}': '⇧', '{bksp}': '⌫', '{123}': '123', '{sym}': '#+=', '{abc}': 'ABC', '{space}': '空格', '{hide}': '收起' };
 
   // 2026-11-25 Claude：和主页同一套颜色，跟着深浅色走（8090 用 html.ts-light，其它页面用 html[data-theme="light"]）
   const CSS = `
@@ -59,14 +59,16 @@
   html.ts-light .tskb, html[data-theme="light"] .tskb { --k-bg: #f6f2ea; --k-line: #d6cdbf; --k-key: #e8e1d5; --k-fn: #dbd3c6; --k-hit: #cfc5b4;
           --k-t: #18191b; --k-t2: #46484d; --k-on: #d5dae8; --k-on-ink: #2f3f69; --k-on-ring: #3b4c77; --k-go: #3b4c77; --k-go-ink: #faf8f4; }
   .tskb-row { display: flex; gap: 8px; justify-content: center; }
-  .tskb-key { flex: 1 1 0; max-width: 96px; height: 62px; border: 0; border-radius: 16px; background: var(--k-key); padding: 0; margin: 0;
-              color: var(--k-t); font: 400 26px/1 "Noto Sans CJK SC", sans-serif; display: grid; place-items: center; touch-action: manipulation;
+  .tskb-key { flex: 1 1 0; max-width: 112px; height: 62px; border: 0; border-radius: 16px; background: var(--k-key); padding: 0; margin: 0;
+              color: var(--k-t); font-family: "Noto Sans CJK SC", sans-serif; font-size: 26px; line-height: 32px; font-weight: 400;
+              display: grid; place-items: center; touch-action: manipulation;
               transition: transform .06s; -webkit-tap-highlight-color: transparent; }
   .tskb-key:active { transform: scale(.95); background: var(--k-hit); }
-  .tskb-key.fn { background: var(--k-fn); font-size: 19px; color: var(--k-t2); max-width: 130px; flex: 1.5 1 0; }
+  .tskb-key.fn { background: var(--k-fn); font-size: 19px; color: var(--k-t2); max-width: 132px; flex: 1.5 1 0; }
+  .tskb-key.hide { max-width: 104px; flex: 1.2 1 0; font-size: 18px; }
   .tskb-key.on { background: var(--k-on); color: var(--k-on-ink); box-shadow: inset 0 0 0 2px var(--k-on-ring); }
   .tskb-key.lock { background: var(--k-go); color: var(--k-go-ink); }
-  .tskb-key.space { flex: 5 1 0; max-width: none; font-size: 19px; color: var(--k-t2); }
+  .tskb-key.space { flex: 4.5 1 0; max-width: none; font-size: 19px; color: var(--k-t2); }
   .tskb-key.enter { flex: 2 1 0; max-width: 220px; background: var(--k-go); color: var(--k-go-ink); font-size: 22px; font-weight: 700; }
   .tskb-key.enter[disabled] { opacity: .4; }
   .tskb-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483647; padding: 0 10px 10px;
@@ -92,6 +94,14 @@
 
     let layout = 'abc', shift = 0;  // shift: 0 off, 1 next letter, 2 locked
     let enterEnabled = true, renderedLayout = '', keyBtns = [], enterBtn = null;
+    let bkspDelay = 0, bkspTick = 0;
+    function stopBkspHold() {
+      if (bkspDelay) { clearTimeout(bkspDelay); bkspDelay = 0; }
+      if (bkspTick) { clearInterval(bkspTick); bkspTick = 0; }
+    }
+    addEventListener('pointerup', stopBkspHold, true);
+    addEventListener('pointercancel', stopBkspHold, true);
+    addEventListener('blur', stopBkspHold);
 
     function render() {
       if (renderedLayout !== layout) {
@@ -103,18 +113,34 @@
           const row = document.createElement('div');
           row.className = 'tskb-row';
           for (const k of keys) {
+            if (k === '{hide}' && !opts.onHide) continue;
             const b = document.createElement('button');
             b.type = 'button';
             b.dataset.key = k;
             b.className = 'tskb-key';
             if (k === '{space}') b.classList.add('space');
             else if (k === '{enter}') { b.classList.add('enter'); b.disabled = !enterEnabled; enterBtn = b; }
+            else if (k === '{hide}') b.classList.add('fn', 'hide');
             else if (k.startsWith('{')) b.classList.add('fn');
             if (k === '{shift}' && shift) b.classList.add(shift === 2 ? 'lock' : 'on');
             b.textContent = k === '{enter}' ? (opts.enterLabel || '完成')
               : LABEL[k] || (shift && k.length === 1 ? k.toUpperCase() : k);
             // pointerdown, not click: no 300 ms delay and the field keeps its look
-            b.addEventListener('pointerdown', e => { e.preventDefault(); press(k); });
+            b.addEventListener('pointerdown', e => {
+              e.preventDefault();
+              stopBkspHold();
+              press(k);
+              if (k === '{bksp}') {
+                bkspDelay = setTimeout(() => {
+                  bkspDelay = 0;
+                  bkspTick = setInterval(() => {
+                    if (!root.isConnected) { stopBkspHold(); return; }
+                    opts.onBackspace && opts.onBackspace();
+                  }, 65);
+                }, 400);
+              }
+            });
+            if (k === '{bksp}') b.addEventListener('pointerleave', stopBkspHold);
             keyBtns.push(b);
             row.appendChild(b);
           }
@@ -144,6 +170,7 @@
       else if (k === '{sym}') layout = 'sym';
       else if (k === '{abc}') layout = 'abc';
       else if (k === '{bksp}') opts.onBackspace && opts.onBackspace();
+      else if (k === '{hide}') opts.onHide && opts.onHide();
       else if (k === '{enter}') { if (enterEnabled && opts.onEnter) opts.onEnter(); }
       else {
         const ch = k === '{space}' ? ' ' : (shift ? k.toUpperCase() : k);
@@ -167,9 +194,10 @@
         this.label = text;
         if (enterBtn) enterBtn.textContent = text || '完成';
       },
-      reset() { lastShift = 0; if (layout !== 'abc' || shift !== 0) { layout = 'abc'; shift = 0; render(); } },
-      setLayout(next) { if (LAYOUTS[next] && (layout !== next || shift !== 0)) { lastShift = 0; layout = next; shift = 0; render(); } },
-      destroy() { root.remove(); },
+      stopHold: stopBkspHold,
+      reset() { stopBkspHold(); lastShift = 0; if (layout !== 'abc' || shift !== 0) { layout = 'abc'; shift = 0; render(); } },
+      setLayout(next) { stopBkspHold(); if (LAYOUTS[next] && (layout !== next || shift !== 0)) { lastShift = 0; layout = next; shift = 0; render(); } },
+      destroy() { stopBkspHold(); root.remove(); },
     };
   }
 
@@ -293,7 +321,16 @@
       dock.addEventListener('pointerdown', e => e.preventDefault());
       dock.addEventListener('mousedown', e => e.preventDefault());
       document.body.appendChild(dock);
-      kb = create(dock, { onKey: insert, onBackspace: backspace, onEnter: enter });
+      kb = create(dock, {
+        onKey: insert,
+        onBackspace: backspace,
+        onEnter: enter,
+        onHide() {
+          const f = field;
+          hide();
+          if (f && typeof f.blur === 'function') f.blur();
+        },
+      });
     }
     const label = enterLabel(el);
     const fType = (el.getAttribute('type') || '').toLowerCase();
@@ -322,6 +359,7 @@
     setTimeout(() => {
       if (field !== el) return;
       if (document.documentElement.classList.contains('ts-portrait') ||
+          document.documentElement.classList.contains('ts-rot') ||
           document.documentElement.classList.contains('portrait-ui')) {
         el.scrollIntoView({ block: 'center', behavior: 'smooth' });
         return;
@@ -332,6 +370,7 @@
   }
 
   function hide() {
+    if (kb && kb.stopHold) kb.stopHold();
     if (field) restoreNumType(field);
     field = null;
     if (watchTimer) {

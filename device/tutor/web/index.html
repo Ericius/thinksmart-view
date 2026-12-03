@@ -2160,6 +2160,46 @@ html.portrait-ui .dc-packs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* ===== 2026-11-30 Claude：题目标题折行均衡 ===== */
 .sp-title { text-wrap: balance; }
 
+/* ===== 2026-12-03 UI 一致性、字号与触控体验统一优化（整数 px，仅 400/700 字重，字号 >= 15px） ===== */
+#btnTutorSet { display: inline-flex; }
+html:not(.portrait-ui) #btnOrientToggle { display: none; }
+.tset-mask.show { display: block; position: absolute; inset: 0; z-index: 40; background: rgba(4, 8, 16, 0.55); }
+html[data-theme="light"] .tset-mask.show { background: rgba(40, 34, 24, 0.32); }
+.tset-sheet.show {
+  display: flex; flex-direction: column; gap: 14px; position: absolute; top: 76px; right: 18px; z-index: 41;
+  width: 520px; padding: 18px 20px 20px; border-radius: 24px; background: var(--panel); border: 1px solid var(--line);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
+}
+html.portrait-ui .tset-sheet.show { top: 84px; right: 16px; width: 540px; gap: 16px; }
+html.portrait-ui #btnTutorSet { order: 4; }
+html.portrait-ui .clock-lbl { order: 5; font-size: 26px; line-height: 34px; text-align: right; min-width: 66px; }
+html[data-theme="light"] { --dim: #5a5c61; }
+html[data-theme="light"] .home-btn, html[data-theme="light"] .nav-seg, html[data-theme="light"] .icon-btn, html[data-theme="light"] .mode-pill { border: 1px solid var(--line); }
+html[data-theme="light"] .cw-tab-badge, html[data-theme="light"] .nav-cw-badge, html[data-theme="light"] .cw-tag.warn { color: #fffaf0; }
+.tcalc-panel { --tc-op-fg: #0d1320; }
+html[data-theme="light"] .tcalc-panel { --tc-op-bg: #c96800; --tc-op-fg: #faf8f4; }
+.mode-pill, .sp-tag, .sp-q, .side-tab, .hist-clr-btn, .hist-m, .ph-qr-cap, .ph-guide-sub, .ph-step-item,
+.cam-kv, .ph-tip, .ph-note-lbl, .ph-note-chip, .ph-page-tab, .cam-hud-pill, .cam-frozen-tag, .crop-tag,
+.ph-cand-pill, .ph-chk-pill, .ph-chk-ok span, .ph-done-badge, .chalk-meta-pill, .scratch-btn, .scratch-sub,
+.msim-lbl, .msim-btn, .msim-pct, .snap-thumb-btn, .sub-badge, .guided-pill, .qa-chip, .step-dot-btn,
+.sum-mini-act, .feyn-guide, .quiz-wtag, .radar-ack-btn, .cam-mode-tab, .cw-tab-badge, .nav-cw-badge,
+.cw-peek-banner, .cw-stat-pill, .cw-tag, .cw-topic, .cw-where, .cw-time, .cw-card.ok .cw-cp-txt,
+.cw-act-btn, .cw-empty-step, .cw-subj-btn, .cw-snap-modal .btn-outline, .cw-snap-modal .btn-solid,
+.cw-digest-left, .cw-digest-chip, .cw-deep-box, .cw-formula-box, .cw-rot-alert, .cw-snap-hint,
+.cw-subj-tag, .cw-page-pill, .board-cw-bar, .mb-badge-cnt, .mb-tag, .mb-meta, .mb-note, .mb-act,
+.sprint-bar, .sprint-bar small, html.portrait-ui .more-hint > span { font-size: 15px; }
+.cw-act-btn { position: relative; min-height: 40px; }
+.cw-act-btn::before { content: ""; position: absolute; inset: -4px -2px; }
+.cw-peek-acts .btn-solid, .cw-peek-acts .btn-outline { height: 42px; padding: 0 14px; font-size: 15px; }
+.cw-subj-btn { min-height: 40px; }
+html.portrait-ui .subq-relay-bar { height: auto; min-height: 48px; padding-top: 4px; padding-bottom: 4px; }
+html.portrait-ui .scratch-bar { max-width: calc(100% - 168px); }
+.home-btn:active, .nav-tab:active, .mode-pill:active, .icon-btn:active, .btn-solid:active, .btn-outline:active,
+.mp-key:active, .side-tab:active, .hist-clr-btn:active, .ph-note-chip:active, .ph-page-tab:active, .cam-hud-pill:active,
+.cam-mode-tab:active, .cw-act-btn:active, .cw-subj-btn:active, .cw-stat-pill:active, .cw-page-pill:active,
+.q-tool:active, .scratch-btn:active, .scratch-sub:active, .msim-btn:active, .snap-thumb-btn:active,
+.qa-chip:active, .c-btn:active, .step-dot-btn:active, .tset-seg button:active, .tset-wide:active, .tset-x:active { transform: scale(.96); }
+
 /* ===== 2026-11-30 Claude 第三轮：顶栏不折行（原来五个板块时「主 / 页」「精选真题 / 库」各折成两行），
    竖版或出现「电子黑板」时用短名（真题库 · 高拍仪 · 电子黑板）；卡片标题换行不拆词 ===== */
 .home-btn, .nav-tab, .mode-pill { white-space: nowrap; }
@@ -2415,10 +2455,10 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
       <div class="cw-peek-banner" id="cwPeekBanner">
         <span id="cwPeekTxt">🎯 对齐纸面或拖绿框圈单题（无操作自动切回零内存静默看板）</span>
         <div class="cw-peek-acts">
-          <button class="btn-solid" style="height:36px;padding:0 12px;font-size:14px;" type="button" onclick="checkCoWriteCropFromCam()">🔍 核查选框题</button>
-          <button class="btn-outline" style="height:36px;padding:0 11px;font-size:14px;" type="button" onclick="cwPeekRotate()"><svg class="i"><use href="#ti-rotate"/></svg>旋转</button>
-          <button class="btn-outline" style="height:36px;padding:0 11px;font-size:14px;" type="button" onclick="cwPeekBright()"><svg class="i"><use href="#ti-bulb"/></svg>补光</button>
-          <button class="btn-outline" style="height:36px;padding:0 12px;font-size:14px;" type="button" onclick="stopCoWriteAlignPeek()">立即回看板</button>
+          <button class="btn-solid" type="button" onclick="checkCoWriteCropFromCam()">🔍 核查选框题</button>
+          <button class="btn-outline" type="button" onclick="cwPeekRotate()"><svg class="i"><use href="#ti-rotate"/></svg>旋转</button>
+          <button class="btn-outline" type="button" onclick="cwPeekBright()"><svg class="i"><use href="#ti-bulb"/></svg>补光</button>
+          <button class="btn-outline" type="button" onclick="stopCoWriteAlignPeek()">立即回看板</button>
         </div>
       </div>
       <div class="cw-board" id="coWriteBoard">
@@ -2474,7 +2514,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
       <div class="cam-info-box cam-snap-only">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
           <h3>高拍仪智能工作台</h3>
-          <span style="font-size:13px;font-weight:700;color:var(--accent);" id="camResBadge">5MP · 15fps</span>
+          <span style="font-size:15px;font-weight:700;color:var(--accent);" id="camResBadge">5MP · 15fps</span>
         </div>
         <div class="cam-kv" id="camStatusKv">
           高拍仪：<b>未识别</b><br>需经带 5V 供电的拓展坞/OTG 线接入
@@ -2514,9 +2554,9 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
             <h3 style="margin:0;font-size:17px;">九年级静默伴写</h3>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <button class="btn-outline" id="btnCwPace" style="height:32px;padding:0 10px;font-size:14px;" type="button" onclick="cycleCoWritePace()">⏱ 停笔4s</button>
-              <button class="btn-outline" id="btnCwPencil" style="height:32px;padding:0 10px;font-size:14px;" type="button" onclick="togglePhonePencilBoost()"><svg class="i"><use href="#ti-pencil"/></svg>铅笔加深</button>
-              <span style="font-size:14px;font-weight:700;color:var(--accent);" id="cwEngineBadge">0语音 · 双核防误报</span>
+              <button class="btn-outline" id="btnCwPace" style="height:40px;padding:0 12px;font-size:15px;" type="button" onclick="cycleCoWritePace()">⏱ 停笔4s</button>
+              <button class="btn-outline" id="btnCwPencil" style="height:40px;padding:0 12px;font-size:15px;" type="button" onclick="togglePhonePencilBoost()"><svg class="i"><use href="#ti-pencil"/></svg>铅笔加深</button>
+              <span style="font-size:15px;font-weight:700;color:var(--accent);" id="cwEngineBadge">0语音 · 双核防误报</span>
             </div>
           </div>
           <div class="cw-subj-row" id="cwSubjRow">
@@ -2579,7 +2619,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
           <div class="found-modal" id="foundationModal">
             <div class="found-hd">
               <b id="foundTitle">🧱 60秒补地基：底层公式推导</b>
-              <button class="btn-outline" style="height:34px;font-size:14px;" type="button" onclick="closeFoundationModal()">懂啦·回原题</button>
+              <button class="btn-outline" style="height:40px;font-size:15px;" type="button" onclick="closeFoundationModal()">懂啦·回原题</button>
             </div>
             <div class="found-cvs-box">
               <canvas id="foundationCanvas" width="490" height="196"></canvas>
@@ -2602,8 +2642,8 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
                 </div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;">
-                <button class="btn-solid" id="btnRecropFromSnap" style="height:36px;font-size:14px;display:none;" type="button" onclick="recropFromSnapModal()"><svg class="i"><use href="#ti-frame"/></svg>回整页重框选</button>
-                <button class="btn-outline" style="height:36px;font-size:14px;" type="button" onclick="toggleSnapModal(false)">关闭原图</button>
+                <button class="btn-solid" id="btnRecropFromSnap" style="height:40px;font-size:15px;display:none;" type="button" onclick="recropFromSnapModal()"><svg class="i"><use href="#ti-frame"/></svg>回整页重框选</button>
+                <button class="btn-outline" style="height:40px;font-size:15px;" type="button" onclick="toggleSnapModal(false)">关闭原图</button>
               </div>
             </div>
             <img id="snapModalImg" alt="">
@@ -4322,7 +4362,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
       ndEl.style.display = hasNd ? 'flex' : 'none';
       if (hasNd) {
         ndEl.innerHTML = `<span>💌 ${esc(activeParentNudge.sender || '家长')}轻声提醒：${esc(activeParentNudge.text)}</span>
-          <button class="cw-act-btn primary" style="height:32px;padding:0 11px;" type="button" onclick="dismissCoWriteNudge()">收到</button>`;
+          <button class="cw-act-btn primary" type="button" onclick="dismissCoWriteNudge()">收到</button>`;
       }
     }
 
@@ -4334,10 +4374,10 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
       rotEl.style.display = (showRot || showDark || showGlare) ? 'flex' : 'none';
       if (showRot) {
         rotEl.innerHTML = `<span>🔄 检测到作业纸可能偏转 ${rotHint}°，字迹倒置会影响识别准确率</span>
-          <button class="cw-act-btn primary" style="height:32px;padding:0 11px;" type="button" onclick="applyCoWriteRotateHint(${rotHint})">${ico('rotate')}一键旋转摆正</button>`;
+          <button class="cw-act-btn primary" type="button" onclick="applyCoWriteRotateHint(${rotHint})">${ico('rotate')}一键旋转摆正</button>`;
       } else if (showDark) {
         rotEl.innerHTML = `<span>💡 检测到桌面光线偏暗或镜头受遮挡，建议打开台灯或开启补光</span>
-          ${camState.connected ? `<button class="cw-act-btn primary" style="height:32px;padding:0 11px;" type="button" onclick="applyCoWriteLightFix()">${ico('bulb')}一键开启补光</button>` : ''}`;
+          ${camState.connected ? `<button class="cw-act-btn primary" type="button" onclick="applyCoWriteLightFix()">${ico('bulb')}一键开启补光</button>` : ''}`;
       } else if (showGlare) {
         rotEl.innerHTML = `<span>☀️ 检测到纸面局部强光眩光，请微调台灯角度避免反光遮挡字迹</span>`;
       }
@@ -4356,19 +4396,19 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
         const chipsHtml = weakList.map(tp => `<span class="cw-digest-chip">易错：${esc(tp)}</span>`).join('');
         const recHtml = recTopics.slice(0, 2).map(tp => `<span class="cw-digest-chip">🔁 反复易错：${esc(tp)}</span>`).join('');
         const recheckAllBtn = warnCnt >= 2
-          ? `<button class="cw-act-btn done" style="height:32px;padding:0 11px;" type="button" onclick="recheckAllCoWriteWarns()">${cwRecheckAllBusy ? '复查中…' : `🔄 复查全部 (${warnCnt})`}</button>`
+          ? `<button class="cw-act-btn done" type="button" onclick="recheckAllCoWriteWarns()">${cwRecheckAllBusy ? '复查中…' : `🔄 复查全部 (${warnCnt})`}</button>`
           : '';
         const enrollAllBtn = unrecCnt > 0
-          ? `<button class="cw-act-btn primary" style="height:32px;padding:0 11px;" type="button" onclick="enrollCoWriteMistake('', true)">${cwEnrollBusy ? '收录中…' : `📌 一键收录易错题 (${unrecCnt})`}</button>`
+          ? `<button class="cw-act-btn primary" type="button" onclick="enrollCoWriteMistake('', true)">${cwEnrollBusy ? '收录中…' : `📌 一键收录易错题 (${unrecCnt})`}</button>`
           : (weakList.length > 0 ? `<span class="cw-time">✓ 已入错题本</span>` : '');
         const canSprintSil = (dg.sprintable_count != null) ? (Number(dg.sprintable_count) > 0) : (weakList.length > 0 || unrecCnt > 0 || warnCnt > 0);
         const sprintSilBtn = canSprintSil
-          ? `<button class="cw-act-btn" style="height:32px;padding:0 11px;" type="button" onclick="startCoWriteSilentSprint()">${ico('target')}${sprintBusy ? '组卷中…' : '静默连闯巩固'}</button>`
+          ? `<button class="cw-act-btn" type="button" onclick="startCoWriteSilentSprint()">${ico('target')}${sprintBusy ? '组卷中…' : '静默连闯巩固'}</button>`
           : '';
         const focusMin = Number(dg.focus_min) || 0;
         const mastCnt = Number(dg.mastered_count) || 0;
         const copyBriefBtn = cw.study_brief
-          ? `<button class="cw-act-btn" style="height:32px;padding:0 11px;" type="button" onclick="copyCoWriteStudyBrief()">📋 复制小结</button>`
+          ? `<button class="cw-act-btn" type="button" onclick="copyCoWriteStudyBrief()">📋 复制小结</button>`
           : '';
         dgBar.innerHTML = `<div class="cw-digest-left">
           <span>📊 一次全对率 ${accPct}% (${dg.first_pass_ok || 0}/${totCnt})</span>
@@ -9787,7 +9827,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
         const cwBarTxt = session.sprint_meta
           ? '🔇 静默特训连闯中 · 独立闯关巩固薄弱点'
           : (soloChallengeActive ? '🔇 静默独做挑战中 · 先不看提示独立作答' : '🔇 静默伴写拆解中 · 想通后可直接在纸上订正');
-        cwQBar.innerHTML = `<span>${cwBarTxt}</span><span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${canRcB ? `<button class="cw-act-btn done" style="height:30px;padding:0 10px;font-size:14px;" type="button" onclick="backAndRecheckCoWriteFromBoard()">🔄 纸上已改·回板复查</button>` : ''}<button class="cw-act-btn" style="height:30px;padding:0 10px;font-size:14px;" type="button" onclick="goBackToCoWriteBoard()">👀 回伴写看板</button></span>`;
+        cwQBar.innerHTML = `<span>${cwBarTxt}</span><span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${canRcB ? `<button class="cw-act-btn done" style="height:38px;padding:0 12px;font-size:15px;" type="button" onclick="backAndRecheckCoWriteFromBoard()">🔄 纸上已改·回板复查</button>` : ''}<button class="cw-act-btn" style="height:38px;padding:0 12px;font-size:15px;" type="button" onclick="goBackToCoWriteBoard()">👀 回伴写看板</button></span>`;
       } else {
         cwQBar.innerHTML = '';
       }
@@ -15274,6 +15314,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
       const p = tcDom.panel;
       if (!p) return;
       p.style.left = ''; p.style.top = ''; p.style.right = ''; p.style.bottom = '';
+      tcState.userDocked = true;
       tcState.dockL = !tcState.dockL;
       p.classList.toggle('dock-l', tcState.dockL);
     });
@@ -15370,7 +15411,14 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
     tcState.open = next;
     const p = $('tutorCalcPanel');
     if (p) {
-      if (next) { p.style.left = ''; p.style.top = ''; p.style.right = ''; p.style.bottom = ''; }
+      if (next) {
+        p.style.left = ''; p.style.top = ''; p.style.right = ''; p.style.bottom = '';
+        if (!tcState.userDocked && !isPortraitUi()) {
+          const vb = $('viewBoard');
+          tcState.dockL = !!(vb && vb.classList.contains('show'));
+          p.classList.toggle('dock-l', tcState.dockL);
+        }
+      }
       p.classList.toggle('show', next);
     }
     if ($('btnTutorCalc')) $('btnTutorCalc').classList.toggle('calc-on', next);

@@ -540,6 +540,28 @@ html.ts-rot, html.ts-rot * { touch-action: none !important; }
 .fl-ev-pill { padding: 3px 10px; }
 .fl-ev-more { position: relative; height: 32px; padding: 0 12px; }
 .fl-ev-more::before { content: ""; position: absolute; inset: -6px -4px; }
+/* ===== 2026-12-03 UI 一致性、字号与触控体验统一优化（整数 px，仅 400/700 字重，字号 >= 15px） ===== */
+.c-src, .c-item, .plan-tag, .amount, .quotaline, .quotanote, .netlabel, .arrow, .unit, .aggregate .unit,
+.m-pill, .m-box-h small, .d-top, .d-top em, .uni-ms small, .isp-meta, .isp-chip, .st-cell small,
+.q-detail-top, .q-detail-sub, .kv-grid, .spark-foot, #dmBootTr, #dmPeak, #dmQuotaSub, #dmUniStats,
+.scrub-pop, .fl-kpi span, .fl-row { font-size: 15px; }
+#dmUniPill, .isp-name-line .m-pill { font-size: 15px !important; }
+html[data-theme="light"] .lamp.warn, html[data-theme="light"] .amount.swp-hi, html[data-theme="light"] .uni-ms.warn,
+html[data-theme="light"] .metricline strong.warn, html[data-theme="light"] .d-top strong.warn { color: #7c5000; }
+.w-tab:active, .isp-chip:active, .fl-sort:active { transform: scale(.96); }
+.scrub-pop { top: 4px; }
+@media (orientation: landscape) {
+  .carriers { padding: 0 10px; gap: 6px; }
+  .c-item + .c-item { padding-left: 6px; }
+  .pin-btn { padding: 0 10px; }
+  .connection { padding: 0 11px; }
+}
+@media (orientation: portrait) {
+  header.network-strip .home, header.network-strip #tsBrightness.monitor-brightness { height: 56px; }
+  .isp-row { grid-template-columns: 224px minmax(0, 1fr); }
+  .isp-modal .m-head { position: relative; padding-right: 56px; }
+  .isp-modal .m-close { position: absolute; right: 0; top: 0; }
+}
 </style></head><body>
 <main class="screen">
   <header class="network-strip">
@@ -609,7 +631,7 @@ html.ts-rot, html.ts-rot * { touch-action: none !important; }
       <div class="m-col">
         <div class="m-box grow">
           <div class="uni-head">
-            <div class="uni-title"><span id="dmUniTitle">联通回程延时波形</span><span class="m-pill" id="dmUniPill" style="padding:2px 9px;font-size:12.5px">同步中</span></div>
+            <div class="uni-title"><span id="dmUniTitle">联通回程延时波形</span><span class="m-pill" id="dmUniPill" style="padding:2px 9px;font-size:15px">同步中</span></div>
             <div class="uni-right">
               <span class="uni-ms" id="dmUniMs">—<small>ms</small></span>
               <div class="w-tabs" id="dmUniTabs" role="tablist" aria-label="联通波形时间范围">
@@ -929,9 +951,9 @@ function buildLatencySvg(cObj,winKey,W,H){
     pts=cObj.delays.map(v=>[Number(v)||0,(Number(v)||0)<=0?2:0]);
   }
   if(pts.length<2){
-    return `<line x1="0" y1="${(H*0.44).toFixed(0)}" x2="${W}" y2="${(H*0.44).toFixed(0)}" stroke="var(--line)" stroke-dasharray="4 4"/><text x="${W/2}" y="${(H*0.48).toFixed(0)}" text-anchor="middle" fill="var(--muted)" font-size="13">正在同步分钟级延迟波形…</text>`;
+    return `<line x1="0" y1="${(H*0.44).toFixed(0)}" x2="${W}" y2="${(H*0.44).toFixed(0)}" stroke="var(--line)" stroke-dasharray="4 4"/><text x="${W/2}" y="${(H*0.48).toFixed(0)}" text-anchor="middle" fill="var(--muted)" font-size="15">正在同步分钟级延迟波形…</text>`;
   }
-  const padT=11,padB=20,plotH=H-padT-padB;
+  const padT=12,padB=22,plotH=H-padT-padB;
   const pos=pts.map(p=>Number(p[0])||0).filter(v=>v>0);
   const sPos=[...pos].sort((a,b)=>a-b);
   const rawMin=sPos.length?sPos[0]:100;
@@ -961,7 +983,7 @@ function buildLatencySvg(cObj,winKey,W,H){
   const midLbl=fmtHM(endMs-spanMs/2);
   const rightLbl='现在 '+fmtHM(endMs);
   const lastC=coords[coords.length-1];
-  const lblStyle='fill="var(--muted)" font-size="12" paint-order="stroke" stroke="var(--panel)" stroke-width="4" stroke-linejoin="round"';
+  const lblStyle='fill="var(--muted)" font-size="15" paint-order="stroke" stroke="var(--panel)" stroke-width="4" stroke-linejoin="round"';
   return `<line x1="0" y1="${padT}" x2="${W}" y2="${padT}" stroke="var(--line)" stroke-opacity=".55" stroke-dasharray="3 3"/>`
     +`<line x1="0" y1="${(padT+plotH/2).toFixed(1)}" x2="${W}" y2="${(padT+plotH/2).toFixed(1)}" stroke="var(--line)" stroke-dasharray="4 4"/>`
     +`<line x1="0" y1="${baseY}" x2="${W}" y2="${baseY}" stroke="var(--line)" stroke-opacity=".75"/>`
@@ -969,11 +991,11 @@ function buildLatencySvg(cObj,winKey,W,H){
     +`<path d="${areaD}" fill="${stroke}" opacity=".15"/>`
     +`<path d="${lineD}" fill="none" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`
     +`<circle cx="${lastC[0].toFixed(1)}" cy="${lastC[1].toFixed(1)}" r="3.8" fill="${stroke}"/>`
-    +`<text x="5" y="${padT+9}" ${lblStyle}>${hi}ms</text>`
+    +`<text x="5" y="${padT+11}" ${lblStyle}>${hi}ms</text>`
     +`<text x="5" y="${(padT+plotH-3).toFixed(0)}" ${lblStyle}>${lo}ms</text>`
-    +`<text x="2" y="${H-4}" fill="var(--muted)" font-size="12">${leftLbl}</text>`
-    +`<text x="${(W/2).toFixed(0)}" y="${H-4}" text-anchor="middle" fill="var(--muted)" font-size="12">${midLbl}</text>`
-    +`<text x="${W-2}" y="${H-4}" text-anchor="end" fill="var(--muted)" font-size="12">${rightLbl}</text>`;
+    +`<text x="2" y="${H-4}" fill="var(--muted)" font-size="15">${leftLbl}</text>`
+    +`<text x="${(W/2).toFixed(0)}" y="${H-4}" text-anchor="middle" fill="var(--muted)" font-size="15">${midLbl}</text>`
+    +`<text x="${W-2}" y="${H-4}" text-anchor="end" fill="var(--muted)" font-size="15">${rightLbl}</text>`;
 }
 
 let latReqSeq=0;
@@ -1028,7 +1050,7 @@ function renderDetailUnicom(sid){
     const emptySig='empty:'+(isOff?1:0);
     if(svg.dataset.sig!==emptySig){
       svg.dataset.sig=emptySig;
-      svg.innerHTML='<line x1="0" y1="54" x2="460" y2="54" stroke="var(--line)" stroke-dasharray="4 4"/><text x="230" y="59" text-anchor="middle" fill="var(--muted)" font-size="13">'+(isOff?'机器当前离线，暂无实时回程响应':'正在拉取本机 24 小时分钟级回程延时…')+'</text>';
+      svg.innerHTML='<line x1="0" y1="54" x2="460" y2="54" stroke="var(--line)" stroke-dasharray="4 4"/><text x="230" y="59" text-anchor="middle" fill="var(--muted)" font-size="15">'+(isOff?'机器当前离线，暂无实时回程响应':'正在拉取本机 24 小时分钟级回程延时…')+'</text>';
     }
     setLatencyMeta(wrap,null,detailWin);
     text(stTxt,isOff?'节点离线告警中':'正在同步哪吒三网探针记录…');
@@ -1211,7 +1233,7 @@ function renderIspModal(){
   const winLbl=ispWin==='24h'?'24h':ispWin==='6h'?'6h':'1h';
   let rows=box.querySelectorAll('.isp-row');
   if(rows.length!==list.length){
-    box.innerHTML=list.map(()=>'<div class="isp-row"><div class="isp-info"><div class="isp-name-line"><span class="isp-name"></span><span class="m-pill" style="padding:2px 10px;font-size:13px"></span></div><div class="isp-ms"></div><div class="isp-meta"></div></div><div class="chart-wrap"><svg class="isp-chart" viewBox="0 0 500 96" preserveAspectRatio="none"></svg><div class="scrub-v" hidden></div><div class="scrub-pop" hidden></div></div></div>').join('');
+    box.innerHTML=list.map(()=>'<div class="isp-row"><div class="isp-info"><div class="isp-name-line"><span class="isp-name"></span><span class="m-pill" style="padding:2px 10px;font-size:15px"></span></div><div class="isp-ms"></div><div class="isp-meta"></div></div><div class="chart-wrap"><svg class="isp-chart" viewBox="0 0 500 96" preserveAspectRatio="none"></svg><div class="scrub-v" hidden></div><div class="scrub-pop" hidden></div></div></div>').join('');
     rows=box.querySelectorAll('.isp-row');
     for(const r of rows)bindChartScrub(r.querySelector('.chart-wrap'));
   }
@@ -1568,7 +1590,7 @@ function renderDetailModal(){
   if(samples.length<2){
     if(svg.dataset.sig!=='empty'){
       svg.dataset.sig='empty';
-      svg.innerHTML='<line x1="0" y1="52" x2="460" y2="52" stroke="var(--line)" stroke-dasharray="4 4"/><text x="230" y="57" text-anchor="middle" fill="var(--muted)" font-size="13">正在采集实时上下行速率波形…</text>';
+      svg.innerHTML='<line x1="0" y1="52" x2="460" y2="52" stroke="var(--line)" stroke-dasharray="4 4"/><text x="230" y="57" text-anchor="middle" fill="var(--muted)" font-size="15">正在采集实时上下行速率波形…</text>';
     }
     setSpeedMeta(spWrap,null);
   }else{
