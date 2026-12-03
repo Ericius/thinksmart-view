@@ -12,7 +12,7 @@ Turn a Lenovo **ThinkSmart View (`CD-18781Y`: Qualcomm APQ8053 / 2GB RAM / 8GB e
 > **1. Native Unified Architecture (Dynamic Capsule + 9-Section Settings + Instant RAM Residency)**
 > - **Fully Integrated Voice Dual-Core**: Both the voice client (`device/xiaozhi-client/`, `1.0.0-self`) and local voice hub (`device/xiaozhi-hub/`, `:16688`/`:16689`) are natively maintained in this repository with built-in WebRTC AEC audio bridging, 11 `self.*` device MCP tools, `64kbps` Opus, fast first-clause streaming TTS, and in-process PCM WAV decoding—permanently decoupled from unexpected third-party auto-updates.
 > - **Top Dynamic Capsule + 11 Interactive Rich Cards**: Default wake word **`你好小智` (`Ni Hao Xiao Zhi`)**. Waking the assistant no longer switches away to a separate black screen—instead, a **Dynamic Capsule** and **touch-interactive Rich Media Card** (Weather, Music, Alarms, Timer, Countdowns, Messages, News, Server Probes, AI Tutor, Brightness, Volume) float right over your current view, with soft music ducking (`listen_duck`) during follow-up turns.
-> - **9-Section Touch Settings, 4-in-1 Desktop Toolbox & Sub-20ms Instant Open**: Built-in touch settings (`Display / Sound / Network / XiaoZhi / Chat / Weather / Music / Study / System`) with on-screen Wi-Fi picker, AirPlay & Bluetooth speaker switches, and **live Pinyin/Chinese city search**; plus a built-in **Desktop Toolbox** (**Scientific Calculator** with exact radical/fraction simplification, **English Dictionary** with clickable bilingual sentences & 48kHz sentence TTS, **STEM Reference & 16-Category Unit Converter**, and **31-Currency Live FX Converter**). Core services and subpages stay pre-warmed in RAM (`5–20 ms` instant response on 2GB RAM).
+> - **9-Section Touch Settings, 3-in-1 Desktop Toolbox & Sub-20ms Instant Open**: Built-in touch settings (`Display / Sound / Network / XiaoZhi / Chat / Weather / Music / Study / System`) with on-screen Wi-Fi picker, AirPlay & Bluetooth speaker switches, and **live Pinyin/Chinese city search**; plus a built-in **Desktop Toolbox** (**Scientific Calculator** with exact radical/fraction simplification, **English Dictionary** with clickable bilingual sentences & 48kHz sentence TTS, and **31-Currency Live FX Converter**). Core services and subpages stay pre-warmed in RAM (`5–20 ms` instant response on 2GB RAM).
 
 > [!TIP]
 > **2. Unified Web Admin (`/admin/`) & AI Blackboard Tutor (`/tutor/`) Best Practices**
@@ -130,15 +130,11 @@ For air-gapped installs or cloning an existing unit's settings onto a new unit:
 
 ---
 
-### B. 4-in-1 Study & Desk Toolbox (Dictionary · Radical Calculator · STEM Reference · Live FX)
+### B. 3-in-1 Study & Desk Toolbox (Dictionary · Radical Calculator · Live FX)
 
-| English Dictionary (48kHz Sentence TTS + Vocab Self-Test) | Scientific Calculator (Exact `√3` / `1/2` Simplification + Tape) |
-| :---: | :---: |
-| ![English Dictionary](docs/images/toolbox-dict.png) | ![Scientific Calculator](docs/images/toolbox-calc.png) |
-
-| STEM Reference (Periodic Table / Solubility / 34 Formulas / 16 Unit Cats) | 31-Currency Live FX Converter (12h Auto-Refresh + Offline Cache) |
-| :---: | :---: |
-| ![STEM Periodic Table](docs/images/toolbox-stem.png) | ![Live FX Converter](docs/images/toolbox-fx.png) |
+| English Dictionary (48kHz Sentence TTS + Vocab Self-Test) | Scientific Calculator (Exact `√3` / `1/2` Simplification + Tape) | 31-Currency Live FX Converter (12h Auto-Refresh + Offline Cache) |
+| :---: | :---: | :---: |
+| ![English Dictionary](docs/images/toolbox-dict.png) | ![Scientific Calculator](docs/images/toolbox-calc.png) | ![Live FX Converter](docs/images/toolbox-fx.png) |
 
 ---
 

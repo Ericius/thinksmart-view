@@ -1,4 +1,4 @@
-/* ThinkSmart View 学习工具箱交互（英语快查词典 · 不规则动词与生词本 · 初高中数理化速查与单位换算） */
+/* ThinkSmart View 学习工具箱交互（英语快查词典 · 不规则动词与生词本 · 全球实时汇率换算） */
 (() => {
   'use strict';
 
@@ -32,17 +32,6 @@
     vocabLoaded: false,
     vcMode: 'all',         // all | mask_zh (看英想中) | mask_en (看中想英)
     vcRev: new Set(),
-    // STEM
-    stemTab: 'unit',       // unit | elem | sol | form
-    ucCat: 'speed',
-    ucUnit: 'km_h',
-    ucVal: '72',
-    ucSi: null,
-    ucFresh: true,
-    selZ: 26,              // Fe default
-    solSel: [4, 3],        // BaSO4 default
-    fmStage: 'ALL',        // ALL | 初中 | 高中
-    fmSubj: 'ALL',         // ALL | 数学 | 物理 | 化学
     // FX
     fxGrp: 'hot',          // hot | all | asia | euus | other
     fxBase: 'CNY',
@@ -140,7 +129,7 @@
       act = el; el._tlAt = performance.now();
       el.classList.add('tl-press');
       handler(el, e);
-      if (el.dataset && (el.dataset.dk === 'BS' || el.dataset.uck === 'BS' || el.dataset.fxk === 'BS')) {
+      if (el.dataset && (el.dataset.dk === 'BS' || el.dataset.fxk === 'BS')) {
         repDelay = setTimeout(() => {
           repDelay = 0;
           repTick = setInterval(() => {
@@ -188,7 +177,7 @@
     window.addEventListener('pointerup', off, true);
     window.addEventListener('pointercancel', off, true);
 
-    // 支持外接键盘在「英语词典」「单位换算」「汇率换算」直接输入
+    // 支持外接键盘在「英语词典」「汇率换算」直接输入
     window.addEventListener('keydown', e => {
       if (!root.classList.contains('show') || $('modal').classList.contains('show')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -199,12 +188,6 @@
         else if (e.key === 'Enter') { e.preventDefault(); applyDictKey('GO'); }
         else if (/^[a-zA-Z]$/.test(e.key)) { e.preventDefault(); applyDictKey(e.key.toLowerCase()); }
         else if (e.key === '-' || e.key === "'" || e.key === ' ') { e.preventDefault(); applyDictKey(e.key); }
-      } else if (tool === 'stem' && stTool.stemTab === 'unit' && DATA) {
-        if (/^[0-9.]$/.test(e.key)) { e.preventDefault(); ucKey(e.key); }
-        else if (e.key === 'Backspace') { e.preventDefault(); ucKey('BS'); }
-        else if (e.key === 'Delete') { e.preventDefault(); ucKey('AC'); }
-        else if (e.key === 'e' || e.key === 'E') { e.preventDefault(); ucKey('E'); }
-        else if (e.key === '-') { e.preventDefault(); ucKey('±'); }
       } else if (tool === 'fx') {
         if (/^[0-9.]$/.test(e.key)) { e.preventDefault(); fxKey(e.key); }
         else if (e.key === 'Backspace') { e.preventDefault(); fxKey('BS'); }
@@ -987,292 +970,7 @@
     fastTap($('dcSubBar'), '[data-dtab]', el => { stopDictAudio(); stTool.dictTab = el.dataset.dtab; renderDictPane(); });
   }
 
-  /* ==================== 2. 初高中数理化速查 + 单位换算 ==================== */
-  const toSI = (v, u) => v * u.k + (u.b || 0);
-  const fromSI = (si, u) => (si - (u.b || 0)) / u.k;
-  const ucNum = s => parseFloat(String(s || '0').replace(/−/g, '-')) || 0;
-
-  function fmtUnitHtml(v) {
-    if (!Number.isFinite(v)) return '—';
-    if (v === 0) return '0';
-    const a = Math.abs(v);
-    if (a >= 1e7 || a < 1e-4) {
-      const [m, ex] = v.toExponential(4).split('e');
-      return `${esc(m.replace(/\.?0+$/, '').replace('-', '−'))}×10<sup>${esc(String(+ex).replace('-', '−'))}</sup>`;
-    }
-    const clean = Number(v.toPrecision(10));
-    const parts = String(Math.abs(clean)).split('.');
-    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    return (clean < 0 ? '−' : '') + parts.join('.');
-  }
-
-  function ucShowHtml(s) {
-    s = String(s || '0');
-    const i = s.indexOf('e');
-    const fmtPlain = p => {
-      const neg = p.startsWith('−');
-      const body = neg ? p.slice(1) : p;
-      const parts = body.split('.');
-      parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-      return (neg ? '−' : '') + parts.join('.');
-    };
-    if (i < 0) return esc(fmtPlain(s));
-    return `${esc(s.slice(0, i))}×10<sup>${esc(s.slice(i + 1) || 'n')}</sup>`;
-  }
-
-  function ucValStr(v) {
-    if (!Number.isFinite(v) || v === 0) return '0';
-    const a = Math.abs(v);
-    let s;
-    if (a >= 1e7 || a < 1e-4) {
-      const [m, ex] = v.toExponential(4).split('e');
-      s = `${m.replace(/\.?0+$/, '')}e${+ex}`;
-    } else s = String(Number(v.toPrecision(10)));
-    return s.replace(/-/g, '−');
-  }
-
-  function curUnitCat() {
-    const cat = DATA.unit_cats.find(c => c.id === stTool.ucCat) || DATA.unit_cats[0];
-    if (!cat.units.some(u => u.id === stTool.ucUnit)) stTool.ucUnit = cat.units[0].id;
-    return [cat, cat.units.find(u => u.id === stTool.ucUnit) || cat.units[0]];
-  }
-
-  const curUcSi = srcU => stTool.ucSi !== null ? stTool.ucSi : toSI(ucNum(stTool.ucVal), srcU);
-
-  function ucUpdate() {
-    const [cat, srcU] = curUnitCat();
-    const si = curUcSi(srcU);
-    const lcd = $('ucValTxt');
-    if (lcd) lcd.innerHTML = ucShowHtml(stTool.ucVal);
-    document.querySelectorAll('#ucResGrid [data-ucu]').forEach(b => {
-      const u = cat.units.find(x => x.id === b.dataset.ucu);
-      const val = b.querySelector('b');
-      if (u && val) val.innerHTML = u.id === srcU.id ? ucShowHtml(stTool.ucVal) : fmtUnitHtml(fromSI(si, u));
-    });
-  }
-
-  function ucKey(k) {
-    stTool.ucSi = null;
-    let s = stTool.ucVal;
-    const ei = s.indexOf('e');
-    if (k === 'AC') { s = '0'; stTool.ucFresh = true; }
-    else if (k === 'BS') { s = s.length > 1 ? s.slice(0, -1) : '0'; if (s === '−') s = '0'; stTool.ucFresh = false; }
-    else if (k === '±') {
-      if (ei >= 0) { const ex = s.slice(ei + 1); s = s.slice(0, ei + 1) + (ex.startsWith('−') ? ex.slice(1) : '−' + ex); }
-      else s = s.startsWith('−') ? s.slice(1) : (s === '0' ? '0' : '−' + s);
-      stTool.ucFresh = false;
-    }
-    else if (k === 'E') { if (ei < 0) { s = (s === '0' || s === '−0' ? '1' : s) + 'e'; stTool.ucFresh = false; } }
-    else if (k === '.') {
-      if (stTool.ucFresh) { s = '0.'; stTool.ucFresh = false; }
-      else if (ei < 0 && !s.includes('.')) s += '.';
-    } else {
-      const d = k === '00' ? '0' : k;
-      if (stTool.ucFresh || s === '0') { s = d; stTool.ucFresh = false; }
-      else if (s === '−0') s = '−' + d;
-      else if (ei >= 0) { if (s.slice(ei + 1).replace('−', '').length + k.length <= 3) s += d; }
-      else if (s.replace(/[−.]/g, '').length + k.length <= 14) s += k;
-    }
-    stTool.ucVal = s;
-    ucUpdate();
-  }
-
-  const GROUP_CN = ['', 'ⅠA', 'ⅡA', 'ⅢB', 'ⅣB', 'ⅤB', 'ⅥB', 'ⅦB', 'Ⅷ', 'Ⅷ', 'Ⅷ', 'ⅠB', 'ⅡB', 'ⅢA', 'ⅣA', 'ⅤA', 'ⅥA', 'ⅦA', '0'];
-  function elPos(z) {
-    if (z <= 2) return { p: 1, g: z === 1 ? 1 : 18 };
-    if (z <= 18) { const i = (z - 3) % 8; return { p: z <= 10 ? 2 : 3, g: i < 2 ? i + 1 : i + 11 }; }
-    if (z <= 54) { const p = z <= 36 ? 4 : 5; return { p, g: z - (p === 4 ? 18 : 36) }; }
-    return { p: 6, g: z <= 56 ? z - 54 : (z >= 72 ? z - 68 : 3) };
-  }
-  function shellsOf(z) {
-    if (z > 20) return '';
-    const out = [];
-    let r = z;
-    for (const c of [2, 8, 8, 2]) { if (r <= 0) break; out.push(Math.min(c, r)); r -= c; }
-    return out.join(' · ');
-  }
-  const EL_CAT = { met: '金属', non: '非金属', gas: '稀有气体' };
-
-  function renderStemPane(opt) {
-    const pane = $('tlStemPane');
-    if (!pane || !DATA) return;
-    const t = stTool.stemTab;
-    const subBar = `
-      <div class="tl-subbar" id="stSubBar">
-        <button type="button" class="tl-subpill${t === 'unit' ? ' stem-on' : ''}" data-stab="unit">单位秒换算 (${DATA.unit_cats.length}类)</button>
-        <button type="button" class="tl-subpill${t === 'elem' ? ' stem-on' : ''}" data-stab="elem">元素周期表与化合价 (${DATA.elements.length})</button>
-        <button type="button" class="tl-subpill${t === 'sol' ? ' stem-on' : ''}" data-stab="sol">酸碱盐溶解性表</button>
-        <button type="button" class="tl-subpill${t === 'form' ? ' stem-on' : ''}" data-stab="form">初高中数理化公式 (${DATA.formulas.length}组)</button>
-      </div>`;
-
-    if (t === 'unit') {
-      const [cat, srcU] = curUnitCat();
-      const si = curUcSi(srcU);
-      const keys = ['7', '8', '9', 'AC', '4', '5', '6', 'BS', '1', '2', '3', 'E', '±', '0', '.', '00'];
-      const half = Math.ceil(DATA.unit_cats.length / 2);
-      const catTag = c => `<button type="button" class="tl-tag stem${c.id === cat.id ? ' on' : ''}" data-ucc="${esc(c.id)}">${esc(c.name)}</button>`;
-      paint(pane, subBar + `
-        <div class="uc-cats" id="ucCatBar">
-          <div class="tl-hrow">${DATA.unit_cats.slice(0, half).map(catTag).join('')}</div>
-          <div class="tl-hrow">${DATA.unit_cats.slice(half).map(catTag).join('')}</div>
-        </div>
-        <div class="uc-split">
-          <section class="tl-card">
-            <div class="uc-lcd"><span>输入 · ${esc(srcU.lbl.split('（')[0])}</span><b class="num" id="ucValTxt">${ucShowHtml(stTool.ucVal)}</b></div>
-            <div class="tl-hrow" id="ucPreBar">
-              ${(cat.presets || []).map(([pv, pu]) => {
-                const uo = cat.units.find(x => x.id === pu) || cat.units[0];
-                return `<button type="button" class="tl-tag" data-ucp="${esc(pv)}|${esc(pu)}">${esc(pv)} ${esc(uo.lbl.split('（')[0])}</button>`;
-              }).join('')}
-            </div>
-            <div class="uc-pad" id="ucPad">
-              ${keys.map(k => `<button type="button" class="uc-k${['AC', 'BS', 'E', '±', '00'].includes(k) ? ' fn' : ''} num" data-uck="${k}"${k === 'BS' ? ' aria-label="退格"' : ''}>${k === 'BS' ? ICO_BS : (k === 'E' ? '×10ⁿ' : k)}</button>`).join('')}
-            </div>
-          </section>
-          <section class="tl-card">
-            <div class="uc-tip">${esc(cat.tip)}</div>
-            <div class="tl-scroll" data-sk="uc"><div class="uc-res-grid" id="ucResGrid">
-              ${cat.units.map(u => `<button type="button" class="uc-item${u.id === srcU.id ? ' on' : ''}" data-ucu="${esc(u.id)}">
-                <small>${esc(u.lbl)}${u.id === srcU.id ? '<em>输入中</em>' : ''}</small>
-                <b class="num">${u.id === srcU.id ? ucShowHtml(stTool.ucVal) : fmtUnitHtml(fromSI(si, u))}</b>
-              </button>`).join('')}
-            </div></div>
-            <div class="uc-hint">点任一张单位卡片，就改用它输入（数值不变）</div>
-          </section>
-        </div>`, opt);
-      bindStemSubBar();
-      fastTap($('ucCatBar'), '[data-ucc]', el => {
-        stTool.ucCat = el.dataset.ucc;
-        const nc = DATA.unit_cats.find(c => c.id === stTool.ucCat) || DATA.unit_cats[0];
-        stTool.ucUnit = nc.presets && nc.presets[0] ? nc.presets[0][1] : nc.units[0].id;
-        stTool.ucVal = nc.presets && nc.presets[0] ? nc.presets[0][0] : '1';
-        stTool.ucSi = null;
-        stTool.ucFresh = true;
-        renderStemPane();
-      });
-      fastTap($('ucPreBar'), '[data-ucp]', el => {
-        const [pv, pu] = el.dataset.ucp.split('|');
-        stTool.ucVal = pv; stTool.ucUnit = pu; stTool.ucSi = null; stTool.ucFresh = true; renderStemPane({ keep: true });
-      });
-      fastTap($('ucPad'), '[data-uck]', el => ucKey(el.dataset.uck));
-      $('ucResGrid').addEventListener('click', e => {
-        const b = e.target.closest('[data-ucu]');
-        if (!b || b.dataset.ucu === stTool.ucUnit) return;
-        const [c2, u0] = curUnitCat();
-        const u1 = c2.units.find(x => x.id === b.dataset.ucu);
-        if (!u1) return;
-        const si0 = curUcSi(u0);
-        stTool.ucSi = si0;
-        stTool.ucVal = ucValStr(fromSI(si0, u1));
-        stTool.ucUnit = u1.id; stTool.ucFresh = true;
-        renderStemPane({ keep: true });
-      });
-      return;
-    }
-
-    if (t === 'elem') {
-      const sel = DATA.elements.find(x => x.z === stTool.selZ) || DATA.elements[0];
-      const rh = DATA.chem_rhymes;
-      const pos = elPos(sel.z), sh = shellsOf(sel.z);
-      const cfgTxt = sel.ecfg ? ` · 价电子排布 ${sel.ecfg}` : (sh ? ` · 核外电子排布 ${sh}` : '');
-      paint(pane, subBar + `
-        <section class="tl-card tl-fill">
-          <div class="pt-top">
-            <div class="pt-badge"><small class="num">${sel.z}</small><b>${esc(sel.sym)}</b></div>
-            <div class="pt-info">
-              <div class="pt-info-h"><b>${esc(sel.zh)}（${esc(sel.py)}）</b><span class="num">相对原子质量：${esc(sel.mass)}</span><span>常见化合价：${esc(sel.val)}</span></div>
-              <p class="pt-pos">第 ${pos.p} 周期 · ${GROUP_CN[pos.g]}族 · ${EL_CAT[sel.cat] || ''}${esc(cfgTxt)}</p>
-              <p>${esc(sel.note)}</p>
-            </div>
-          </div>
-          <div class="tl-scroll" data-sk="pt">
-            <div class="pt-legend"><span><i class="met"></i>金属</span><span><i class="non"></i>非金属</span><span><i class="gas"></i>稀有气体</span><em>前四周期全覆盖及高中常考共 ${DATA.elements.length} 种，点格子看详情</em></div>
-            <div class="pt-grid" id="ptGrid">
-              ${DATA.elements.map(el => { const p = elPos(el.z); return `<button type="button" class="pt-el ${esc(el.cat)}${el.z === sel.z ? ' on' : ''}" data-elz="${el.z}" style="--r:${p.p};--c:${p.g}">
-                <b>${el.z} ${esc(el.sym)}</b><small>${esc(el.zh)} ${esc(el.mass)}</small>
-              </button>`; }).join('')}
-            </div>
-            <div class="fm-grid">
-              <div class="fm-card"><h4><span>常见化合价记忆口诀</span><em>必背</em></h4>${rh.valence.map(l => `<p>• ${esc(l)}</p>`).join('')}</div>
-              <div class="fm-card"><h4><span>常见原子团（根）化合价</span><em>必考</em></h4>${rh.radicals.map(r => `<p><b>${r.ion}</b> ${esc(r.name)}（<b>${esc(r.val)}价</b>）：${esc(r.tip)}</p>`).join('')}</div>
-            </div>
-            <div class="uc-tip">金属活动性顺序：${esc(rh.metal_activity)}</div>
-          </div>
-        </section>`, opt);
-      bindStemSubBar();
-      $('ptGrid').addEventListener('click', e => {
-        const b = e.target.closest('[data-elz]');
-        if (b) { stTool.selZ = +b.dataset.elz; renderStemPane({ keep: true }); }
-      });
-      return;
-    }
-
-    if (t === 'sol') {
-      const sol = DATA.solubility;
-      const [ri, ci] = stTool.solSel;
-      const curRow = sol.rows[ri] || sol.rows[0];
-      const curCell = (curRow && curRow.cells[ci]) || sol.rows[0].cells[0];
-      const clsOf = s => s === '不' ? 's-no' : (s === '微' ? 's-sl' : (s === '—' ? 's-na' : 's-ok'));
-      paint(pane, subBar + `
-        <section class="tl-card tl-fill">
-          <div class="pt-top sol-top">
-            <div class="pt-info">
-              <div class="pt-info-h"><b>${esc(curRow.cat)} + ${esc(sol.anions[ci])} → ${esc(curCell.f)}</b><span>溶解性：${esc(curCell.s)}</span></div>
-              <p>${esc(curCell.d)}</p>
-            </div>
-          </div>
-          <div class="sol-wrap" id="solWrap" data-sk="sol">
-            <table class="sol-tbl">
-              <thead><tr><th>阳 / 阴</th>${sol.anions.map(a => `<th>${esc(a)}</th>`).join('')}</tr></thead>
-              <tbody>
-                ${sol.rows.map((r, rIdx) => `<tr><td class="cat-h">${esc(r.cat)}</td>${r.cells.map((c, cIdx) =>
-                  `<td class="sol-c ${clsOf(c.s)}${rIdx === ri && cIdx === ci ? ' on' : ''}" data-sol="${rIdx},${cIdx}">${esc(c.s)}${c.s === '不' ? '↓' : ''}</td>`
-                ).join('')}</tr>`).join('')}
-              </tbody>
-            </table>
-          </div>
-          <div class="uc-tip">${esc(sol.rhyme)}</div>
-        </section>`, opt);
-      bindStemSubBar();
-      $('solWrap').addEventListener('click', e => {
-        const td = e.target.closest('[data-sol]');
-        if (td) { stTool.solSel = td.dataset.sol.split(',').map(Number); renderStemPane({ keep: true }); }
-      });
-      return;
-    }
-
-    // 初高中数理化核心公式与考点宝典（按学段 × 科目快速筛选）
-    const stages = [['ALL', '全部学段'], ['初中', '初中（中考）'], ['高中', '高中（高考）']];
-    const subjs = [['ALL', '全部科目'], ['数学', '数学'], ['物理', '物理'], ['化学', '化学']];
-    const matchStage = f => stTool.fmStage === 'ALL' || f.stage === stTool.fmStage || f.stage === '初高通用';
-    const list = DATA.formulas.filter(f => matchStage(f) && (stTool.fmSubj === 'ALL' || f.subj === stTool.fmSubj));
-    const stCls = s => s === '初中' ? 'st-jr' : (s === '高中' ? 'st-sr' : 'st-all');
-    paint(pane, subBar + `
-      <section class="tl-card tl-fill">
-        <div class="tl-hrow fm-bar" id="fmCatBar">
-          <span class="tl-seg stage" role="group" aria-label="学段">${stages.map(([id, lbl]) => `<button type="button" class="tl-seg-b${stTool.fmStage === id ? ' on' : ''}" data-fmst="${id}">${lbl}</button>`).join('')}</span>
-          <span class="tl-seg stem" role="group" aria-label="科目">${subjs.map(([id, lbl]) => {
-            const cnt = DATA.formulas.filter(f => matchStage(f) && (id === 'ALL' || f.subj === id)).length;
-            return `<button type="button" class="tl-seg-b${stTool.fmSubj === id ? ' on' : ''}" data-fmsj="${id}">${lbl} (${cnt})</button>`;
-          }).join('')}</span>
-        </div>
-        <div class="tl-scroll" data-sk="fm"><div class="fm-grid">
-          ${list.map(f => `<div class="fm-card"><h4><span>${esc(f.title)}</span><em class="${stCls(f.stage)}">${esc(f.stage)}</em><em>${esc(f.subj)} · ${esc(f.cat)}</em></h4>${f.body.map(p => `<p>${p}</p>`).join('')}</div>`).join('')}
-        </div></div>
-      </section>`, opt);
-    bindStemSubBar();
-    fastTap($('fmCatBar'), '[data-fmst], [data-fmsj]', el => {
-      if (el.dataset.fmst) stTool.fmStage = el.dataset.fmst;
-      if (el.dataset.fmsj) stTool.fmSubj = el.dataset.fmsj;
-      renderStemPane();
-    });
-  }
-
-  function bindStemSubBar() {
-    fastTap($('stSubBar'), '[data-stab]', el => { stTool.stemTab = el.dataset.stab; renderStemPane(); });
-  }
-
-  /* ==================== 3. 全球主要货币实时汇率换算 ==================== */
+  /* ==================== 2. 全球主要货币实时汇率换算 ==================== */
   const FX_LIST = [
     { code: 'CNY', zh: '人民币', sym: '¥', grp: ['hot', 'asia'], dec: 2 },
     { code: 'USD', zh: '美元', sym: '$', grp: ['hot', 'euus'], dec: 2 },
@@ -1563,12 +1261,6 @@
       renderDictPane();
       return;
     }
-    if (['__unit__', '__elem__', '__sol__', '__form__'].includes(word)) {
-      stTool.stemTab = word.slice(2, -2);
-      await ensureData();
-      renderStemPane();
-      return;
-    }
     stTool.dictTab = 'lookup';
     stTool.q = word;
     stTool.typos = [];
@@ -1591,7 +1283,7 @@
     }
     await ensureData();
     if (!DATA) {
-      const pane = $({ dict: 'tlDictPane', stem: 'tlStemPane' }[tab]);
+      const pane = $('tlDictPane');
       if (pane) {
         pane.innerHTML = '<div class="tl-empty">学习资料没读出来<button type="button" class="tl-retry" id="tlRetry">再试一次</button></div>';
         const b = $('tlRetry');
@@ -1600,6 +1292,5 @@
       return;
     }
     if (tab === 'dict') { await ensureVocab(); renderDictPane(); }
-    else if (tab === 'stem') renderStemPane();
   };
 })();

@@ -2161,7 +2161,6 @@ html[data-theme="light"] .calc-grid { --c-op-bg: #c96800; --c-op-fg: #faf8f4; }
       <div class="tp-mode tl-tabs" id="tlTabs" role="tablist" aria-label="学习工具切换">
         <button class="tp-md on" data-tl="calc" role="tab" aria-selected="true" type="button">科学计算</button>
         <button class="tp-md" data-tl="dict" role="tab" aria-selected="false" type="button">英语词典</button>
-        <button class="tp-md" data-tl="stem" role="tab" aria-selected="false" type="button">数理化速查</button>
         <button class="tp-md" data-tl="fx" role="tab" aria-selected="false" type="button">汇率换算</button>
       </div>
       <span class="tp-clock num" id="tlClock">--:--</span>
@@ -2194,7 +2193,6 @@ html[data-theme="light"] .calc-grid { --c-op-bg: #c96800; --c-op-fg: #faf8f4; }
         </section>
       </div>
       <div class="tl-pane" id="tlDictPane" aria-label="英语词典与不规则动词"></div>
-      <div class="tl-pane" id="tlStemPane" aria-label="数理化速查与单位换算"></div>
       <div class="tl-pane" id="tlFxPane" aria-label="全球实时汇率换算"></div>
     </div>
   </div>
@@ -3079,12 +3077,12 @@ async function loadApps() {
   applySrvBadge();
   if (st) render();
 }
-function lastToolTab() { try { const t = localStorage.getItem('ts.toolTab'); return ['calc', 'dict', 'stem', 'fx'].includes(t) ? t : 'calc'; } catch (e) { return 'calc'; } }
+function lastToolTab() { try { const t = localStorage.getItem('ts.toolTab'); return ['calc', 'dict', 'fx'].includes(t) ? t : 'calc'; } catch (e) { return 'calc'; } }
 function tlOpen() { const p = $('toolPage'); return !!(p && p.classList.contains('show')); }
 function setToolTab(tab) {
   const p = $('toolPage');
   if (!p) return;
-  const t = ['calc', 'dict', 'stem', 'fx'].includes(tab) ? tab : 'calc';
+  const t = ['calc', 'dict', 'fx'].includes(tab) ? tab : 'calc';
   p.dataset.tool = t;
   try { localStorage.setItem('ts.toolTab', t); } catch (e) {}   // 2026-12-03 Claude：底栏「工具箱」回到上次用的工具
   const bar = $('tlTabs');

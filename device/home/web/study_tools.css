@@ -24,7 +24,7 @@ body.paused .tool-page { transition: none !important; }
   #dock.dock-row.dock-8 .app[data-app="music"] { display: none; }
 }
 
-/* ===== 2. 学习工具箱全屏容器 (#toolPage：科学计算 | 英语词典 | 数理化速查 | 汇率换算) ===== */
+/* ===== 2. 学习工具箱全屏容器 (#toolPage：科学计算 | 英语词典 | 汇率换算) ===== */
 .tool-page {
   position: fixed; inset: 0; z-index: 61; background: var(--bg);
   opacity: 0; visibility: hidden; pointer-events: none; contain: strict;
@@ -36,14 +36,12 @@ body.paused .tool-page { transition: none !important; }
 .tl-head .tp-clock { margin-left: auto; }
 .tl-tabs .tp-md[data-tl="calc"].on { background: var(--fo-soft); color: var(--fo-ink); box-shadow: inset 0 0 0 2px var(--fo); }
 .tl-tabs .tp-md[data-tl="dict"].on { background: var(--sv-soft); color: var(--sv-ink); box-shadow: inset 0 0 0 2px var(--sv); }
-.tl-tabs .tp-md[data-tl="stem"].on { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu); }
 .tl-tabs .tp-md[data-tl="fx"].on { background: var(--ms-soft); color: var(--ms-ink); box-shadow: inset 0 0 0 2px var(--ms); }
 html[data-theme="light"] .tl-tabs { box-shadow: 0 0 0 1px var(--line); }
 .tl-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .tool-page[data-tool="calc"] .calc-grid { display: grid; }
 .tl-pane { flex: 1; min-height: 0; display: none; flex-direction: column; gap: 12px; }
 .tool-page[data-tool="dict"] #tlDictPane,
-.tool-page[data-tool="stem"] #tlStemPane,
 .tool-page[data-tool="fx"] #tlFxPane { display: flex; }
 
 /* 通用工具箱子标签栏与卡片 */
@@ -54,7 +52,6 @@ html[data-theme="light"] .tl-tabs { box-shadow: 0 0 0 1px var(--line); }
   box-shadow: inset 0 0 0 1px var(--line); touch-action: none; white-space: nowrap;
 }
 .tl-subpill.on { background: var(--sv-soft); color: var(--sv-ink); box-shadow: inset 0 0 0 2px var(--sv); }
-.tl-subpill.stem-on { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu); }
 .tl-subpill.fx-on { background: var(--ms-soft); color: var(--ms-ink); box-shadow: inset 0 0 0 2px var(--ms); }
 .tl-subpill.tl-press { opacity: .78; }
 .tl-card {
@@ -77,9 +74,7 @@ html[data-theme="light"] .tl-tabs { box-shadow: 0 0 0 1px var(--line); }
 .tl-tag::before, .dc-clr-x::before, .dc-bank-tab::before, .dc-bank-clr::before, .dc-back-btn::before, .dc-tts-btn::before, .dc-star-btn::before,
 .dc-more::before, .dc-wf::before, .dc-chip::before, .iv-mask::before, .vc-blank::before, .vc-btn::before { content: ''; position: absolute; inset: -4px; }
 .tl-tag.on { background: var(--sv-soft); color: var(--sv-ink); box-shadow: inset 0 0 0 2px var(--sv); }
-.tl-tag.stem.on { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu); }
-.tl-tag.stage.on { background: var(--fo-soft); color: var(--fo-ink); box-shadow: inset 0 0 0 2px var(--fo); }
-/* 几选一的一组选项连成一段（生词本的背诵方式、公式的学段和科目），和旁边单独的动作按钮（随机乱序、重新遮住）分得开 */
+/* 几选一的一组选项连成一段（生词本的背诵方式），和旁边单独的动作按钮（随机乱序、重新遮住）分得开 */
 .tl-seg { display: inline-flex; align-items: center; flex: none; max-width: 100%; border-radius: 999px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); }
 .tl-seg-b {
   position: relative; height: 40px; padding: 0 14px; border-radius: 999px; color: var(--t2);
@@ -87,8 +82,6 @@ html[data-theme="light"] .tl-tabs { box-shadow: 0 0 0 1px var(--line); }
 }
 .tl-seg-b::before { content: ''; position: absolute; inset: -4px 0; }
 .tl-seg-b.on { background: var(--sv-soft); color: var(--sv-ink); box-shadow: inset 0 0 0 2px var(--sv); }
-.tl-seg.stem .tl-seg-b.on { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu); }
-.tl-seg.stage .tl-seg-b.on { background: var(--fo-soft); color: var(--fo-ink); box-shadow: inset 0 0 0 2px var(--fo); }
 .tl-prog { font-size: 16px; font-weight: 700; color: var(--t2); white-space: nowrap; }
 .tl-hint { font-size: 16px; font-weight: 400; color: var(--t2); }
 .tl-empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; font-size: 18px; line-height: 30px; color: var(--t3); }
@@ -301,14 +294,8 @@ html[data-theme="light"] .vc-btn.on { background: #285498; color: #faf8f4; }
 html[data-theme="light"] .vc-btn.on svg, html[data-theme="light"] .vc-btn.on span { color: #faf8f4; }
 .vc-btn.arm { background: var(--fo-soft); color: var(--fo-ink); box-shadow: inset 0 0 0 2px var(--fo); }
 
-/* ===== 4. 初高中数理化速查 + 单位换算 ===== */
-/* 4A. 单位换算 */
-.uc-cats { display: flex; flex-direction: column; gap: 8px; flex: none; }
+/* ===== 4. 全球实时汇率换算 ===== */
 .uc-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 440px minmax(0, 1fr); gap: 14px; }
-.uc-lcd { padding: 12px 16px; border-radius: 18px; background: var(--inset); box-shadow: inset 0 0 0 2px var(--mu); display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.uc-lcd span { font-size: 16px; font-weight: 700; color: var(--mu-ink); flex: none; }
-.uc-lcd b { font-size: 40px; line-height: 46px; font-weight: 700; color: var(--t1); margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.uc-lcd b sup { font-size: 24px; line-height: 0; }
 .uc-pad { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(0, 1fr)); gap: 9px; touch-action: none; }
 .uc-k {
   border-radius: 18px; background: var(--ctl); color: var(--t1); font-size: 28px; font-weight: 700;
@@ -316,96 +303,9 @@ html[data-theme="light"] .vc-btn.on svg, html[data-theme="light"] .vc-btn.on spa
 }
 html[data-theme="light"] .uc-k { background: #fbf9f5; }
 .uc-k.fn { background: var(--inset); color: var(--t2); font-size: 20px; }
-.uc-k.tl-press { background: var(--mu); color: #0a101c; }
-html[data-theme="light"] .uc-k.tl-press, html[data-theme="light"] .uc-item small em { color: #faf8f4; }
 .uc-k svg { width: 32px; height: 32px; pointer-events: none; }
-.uc-res-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-content: start; }
-.uc-item {
-  padding: 14px 16px; border-radius: 18px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line);
-  display: flex; flex-direction: column; gap: 4px; text-align: left; cursor: pointer;
-}
-.uc-item.on { background: var(--mu-soft); box-shadow: inset 0 0 0 2px var(--mu); }
-.uc-item small { font-size: 16px; font-weight: 700; color: var(--t2); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; }
-.uc-item small em { font-style: normal; font-size: 15px; padding: 1px 8px; border-radius: 8px; background: var(--mu); color: var(--bg); flex: none; }
-.uc-item b { font-size: 28px; line-height: 34px; font-weight: 700; color: var(--t1); overflow-wrap: anywhere; }
-.uc-item b sup { font-size: 18px; line-height: 0; white-space: nowrap; }
-.uc-tip { padding: 11px 16px; border-radius: 14px; background: var(--mu-soft); color: var(--mu-ink); font-size: 16px; font-weight: 700; line-height: 24px; flex: none; }
-.uc-hint { font-size: 15px; color: var(--t3); flex: none; }
-
-/* 4B. 元素周期表与化合价（初高中 47 元素） */
-.pt-top {
-  display: flex; align-items: center; gap: 16px; padding: 12px 18px; border-radius: 18px;
-  background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); flex: none;
-}
-.pt-badge {
-  width: 78px; height: 78px; border-radius: 18px; background: var(--mu-soft); color: var(--mu-ink);
-  box-shadow: inset 0 0 0 2px var(--mu); display: flex; flex-direction: column; align-items: center; justify-content: center; flex: none;
-}
-.pt-badge small { font-size: 15px; font-weight: 700; line-height: 16px; }
-.pt-badge b { font-size: 40px; line-height: 44px; font-weight: 700; }
-.pt-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.pt-info-h { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-.pt-info-h b { font-size: 24px; font-weight: 700; color: var(--t1); }
-.pt-info-h span { font-size: 18px; font-weight: 700; color: var(--fo-ink); }
-.pt-info p { font-size: 18px; line-height: 26px; color: var(--t2); }
-.pt-info p.pt-pos { font-size: 16px; font-weight: 700; color: var(--mu-ink); }
-.pt-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; font-size: 15px; font-weight: 700; color: var(--t2); flex: none; }
-.pt-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.pt-legend i { width: 18px; height: 18px; border-radius: 6px; }
-.pt-legend i.met { background: var(--sv-soft); box-shadow: inset 0 0 0 2px var(--sv); }
-.pt-legend i.non { background: var(--mu-soft); box-shadow: inset 0 0 0 2px var(--mu); }
-.pt-legend i.gas { background: var(--ms-soft); box-shadow: inset 0 0 0 2px var(--ms); }
-.pt-legend em { margin-left: auto; font-style: normal; font-weight: 400; color: var(--t3); }
-.pt-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 7px; flex: none; }
-.pt-el {
-  height: 58px; border-radius: 12px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line);
-  padding: 4px 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; touch-action: manipulation;
-}
-.pt-el.met { background: var(--sv-soft); color: var(--sv-ink); }
-.pt-el.non { background: var(--mu-soft); color: var(--mu-ink); }
-.pt-el.gas { background: var(--ms-soft); color: var(--ms-ink); }
-.pt-el.on { box-shadow: inset 0 0 0 3px var(--fo); }
-.pt-el b { font-size: 20px; line-height: 24px; font-weight: 700; }
-.pt-el small { font-size: 15px; line-height: 18px; font-weight: 700; opacity: .9; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.pt-el:active { transform: scale(.96); }
-@media (orientation: landscape) {
-  .pt-grid { grid-template-columns: repeat(18, minmax(0, 1fr)); gap: 5px; }
-  .pt-el { grid-row: var(--r); grid-column: var(--c); height: 54px; padding: 2px; border-radius: 12px; }
-  .pt-el b { font-size: 18px; line-height: 22px; }
-}
-
-/* 4C. 酸碱盐溶解性表 */
-.sol-top { padding: 10px 16px; }
-.sol-wrap { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; border-radius: 18px; border: 1px solid var(--line); }
-.sol-wrap::-webkit-scrollbar { display: none; }
-.sol-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.sol-tbl th, .sol-tbl td { border: 1px solid var(--line); height: 48px; text-align: center; font-size: 18px; font-weight: 700; padding: 0 4px; }
-.sol-tbl th { background: var(--inset); color: var(--t1); position: sticky; top: 0; z-index: 2; }
-.sol-tbl td.cat-h { background: var(--inset); color: var(--t1); width: 88px; }
-.sol-c { cursor: pointer; }
-.sol-c:active { opacity: .78; }
-.uc-item:active, .fx-item:active, .vc-item:active { transform: scale(.99); }
-.sol-c.s-ok { color: var(--mu-ink); }
-.sol-c.s-no { background: var(--fo-soft); color: var(--fo-ink); }
-.sol-c.s-sl { background: var(--sv-soft); color: var(--sv-ink); }
-.sol-c.s-na { color: var(--t3); }
-.sol-c.on { box-shadow: inset 0 0 0 3px var(--t1); }
-
-/* 4D. 初高中数理化公式与考点宝典 */
-.fm-bar { gap: 8px 16px; }
-.fm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-content: start; }
-.fm-card { padding: 16px 18px; border-radius: 18px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 8px; }
-.fm-card h4 { font-size: 20px; font-weight: 700; color: var(--t1); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.fm-card h4 span { margin-right: auto; }
-.fm-card h4 em { font-style: normal; font-size: 15px; padding: 2px 8px; border-radius: 8px; background: var(--mu-soft); color: var(--mu-ink); }
-.fm-card h4 em.st-jr { background: var(--sv-soft); color: var(--sv-ink); }
-.fm-card h4 em.st-sr { background: var(--fo-soft); color: var(--fo-ink); }
-.fm-card h4 em.st-all { background: var(--ms-soft); color: var(--ms-ink); }
-.fm-card p { font-size: 18px; line-height: 28px; color: var(--t2); }
-.fm-card p b { color: var(--t1); }
+.fx-item:active, .vc-item:active { transform: scale(.99); }
 .tl-pane sub, .tl-pane sup { font-size: 15px; line-height: 0; }
-
-/* 4E. 全球实时汇率换算 */
 .fx-stat { font-size: 15px; font-weight: 400; color: var(--t2); white-space: nowrap; }
 .fx-lcd {
   padding: 12px 16px; border-radius: 18px; background: var(--inset); box-shadow: inset 0 0 0 2px var(--ms);
@@ -431,13 +331,12 @@ html[data-theme="light"] .fx-k.tl-press, html[data-theme="light"] .fx-it-hd em {
 /* ===== 5. 竖版 800x1280 全量工具自适应 ===== */
 @media (orientation: portrait) {
   .tl-shell { padding: 14px 16px 16px; gap: 12px; }
-  /* 顶部 4 个标签平分「主页」和时钟之间的宽度，字和其他页面竖屏顶栏一样大（原来挤在左边、字 18px，右边空一大块） */
+  /* 顶部 3 个标签平分「主页」和时钟之间的宽度，字和其他页面竖屏顶栏一样大 */
   .tl-head .tl-tabs { flex: 1 1 auto; min-width: 0; }
   .tl-tabs .tp-md { flex: 1 1 0; min-width: 0; padding: 0 4px; }
   .tool-page[data-tool="calc"] .calc-grid { display: flex; flex-direction: column; }
-  /* 子标签铺满一行宽：词典 3 个一排，数理化 4 个排成两排两列（不再剩一个孤零零挂在第二排） */
-  #dcSubBar, #stSubBar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  #stSubBar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 子标签铺满一行宽：词典 3 个一排，汇率 5 个一排 */
+  #dcSubBar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #fxTopBar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .tl-subbar .tl-subpill { padding: 0 10px; }
   /* 上下两张卡片与底部键盘按固定比例分：候选词多少、词库标签切换都不改变高度，点标签时手指下面的东西不会挪开 */
@@ -462,10 +361,5 @@ html[data-theme="light"] .fx-k.tl-press, html[data-theme="light"] .fx-it-hd em {
   .iv-row > .iv-spk { grid-column: 4; grid-row: 1 / 3; }
   .uc-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .uc-pad { height: 336px; flex: none; }
-  .uc-res-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .pt-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .fm-grid, .vc-grid { grid-template-columns: minmax(0, 1fr); }
-  /* 公式的学段、科目各占一整行，按钮平分（原来「化学」一个掉到第二行） */
-  .fm-bar .tl-seg { flex: 1 1 100%; }
-  .fm-bar .tl-seg-b { flex: 1 1 0; min-width: 0; padding: 0 6px; }
+  .vc-grid { grid-template-columns: minmax(0, 1fr); }
 }

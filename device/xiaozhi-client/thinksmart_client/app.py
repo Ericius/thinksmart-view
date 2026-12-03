@@ -1530,7 +1530,6 @@ class Client:
             'tools': 'tools', 'toolbox': 'tools', '工具': 'tools', '工具箱': 'tools', '学习工具': 'tools', '学习工具箱': 'tools',
             'calculator': 'calculator', 'calc': 'calculator', '计算器': 'calculator', '科学计算器': 'calculator', '科学计算': 'calculator', '算草': 'calculator',
             'dictionary': 'dictionary', 'dict': 'dictionary', '词典': 'dictionary', '英语词典': 'dictionary', '查单词': 'dictionary', '不规则动词': 'dictionary', '生词本': 'dictionary', '我的生词本': 'dictionary', '背单词': 'dictionary',
-            'stem': 'stem', '理化速查': 'stem', '数理化': 'stem', '数理化速查': 'stem', '元素周期表': 'stem', '溶解性表': 'stem', '单位换算': 'stem', '公式速查': 'stem',
             'fx': 'fx', 'currency': 'fx', 'exchange': 'fx', '汇率': 'fx', '汇率换算': 'fx', '换汇率': 'fx', '货币换算': 'fx', '外币换算': 'fx', '美元换算': 'fx', '日元换算': 'fx',
             'weather': 'weather', '天气': 'weather', '天气详情': 'weather',
             'alarms': 'alarms', 'alarm': 'alarms', '闹钟': 'alarms',
@@ -1556,7 +1555,6 @@ class Client:
                     ('音乐', 'music'), ('电台', 'radio'), ('服务器', 'server'), ('讲题', 'tutor'),
                     ('词典', 'dictionary'), ('单词', 'dictionary'), ('动词', 'dictionary'), ('生词', 'dictionary'),
                     ('汇率', 'fx'), ('货币', 'fx'), ('外币', 'fx'), ('美元', 'fx'), ('美金', 'fx'), ('日元', 'fx'), ('欧元', 'fx'), ('港币', 'fx'), ('英镑', 'fx'), ('韩元', 'fx'),
-                    ('周期表', 'stem'), ('溶解性', 'stem'), ('换算', 'stem'), ('数理化', 'stem'), ('公式', 'stem'),
                     ('计算器', 'calculator'), ('科学计算', 'calculator'), ('工具', 'tools'),
                     ('天气', 'weather'), ('闹钟', 'alarms'), ('留言', 'messages'), ('倒数日', 'countdown'),
                     ('计时', 'timer'), ('专注', 'timer'), ('睡眠', 'sleep'),
@@ -1593,25 +1591,16 @@ class Client:
                     break
         clean_sec = sec if (target == 'settings' and sec in valid_secs) else ''
         clean_city = str(city or '').strip()[:24] if target == 'weather' else ''
-        clean_query = str(query or '').strip()[:48] if target in ('dictionary', 'stem') else ''
+        clean_query = str(query or '').strip()[:48] if target == 'dictionary' else ''
         if target == 'dictionary':
             if clean_query in ('生词本', '我的生词本') or (not clean_query and '生词' in raw):
                 clean_query = '__vocab__'
             elif clean_query in ('不规则动词', '不规则动词表') or (not clean_query and '动词' in raw):
                 clean_query = '__verbs__'
-        elif target == 'stem' and not clean_query:
-            if '周期表' in raw:
-                clean_query = '__elem__'
-            elif '溶解' in raw:
-                clean_query = '__sol__'
-            elif '公式' in raw:
-                clean_query = '__form__'
-            elif '单位' in raw or '换算' in raw:
-                clean_query = '__unit__'
         labels = {
             'home': '设备主页（主界面）', 'music': 'QQ音乐界面', 'radio': '广播电台界面',
             'server': '服务器监控界面', 'tutor': 'AI讲题界面', 'tools': '学习工具箱',
-            'calculator': '科学计算器', 'dictionary': '英语快查词典', 'stem': '数理化速查与单位换算', 'fx': '全球实时汇率换算',
+            'calculator': '科学计算器', 'dictionary': '英语快查词典', 'fx': '全球实时汇率换算',
             'weather': '天气详情页',
             'alarms': '闹钟页面', 'messages': '家庭留言板', 'countdown': '倒数日页面',
             'timer': '计时专注页面', 'sleep': '助眠睡眠页面', 'settings': '系统设置页面',

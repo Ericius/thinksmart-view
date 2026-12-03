@@ -1324,7 +1324,6 @@
     }
     else if (p === 'tools') window.__tsOpenHomeTools('last');
     else if (p === 'dictionary') window.__tsOpenHomeTools('dict', nav.query || '');
-    else if (p === 'stem') window.__tsOpenHomeTools('stem', nav.query || '');
     else if (p === 'fx') window.__tsOpenHomeTools('fx');
     else if (p === 'settings') {
       if (subOpen) closeSub(false);
