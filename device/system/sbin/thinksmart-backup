@@ -1,0 +1,224 @@
+#!/opt/thinksmart-addons/venv/bin/python -B
+"""ThinkSmart View system backup, inspect, and restore CLI (shares format with thinksmart-admin)."""
+import os
+import sys
+
+sys.dont_write_bytecode = True
+os.environ.setdefault('PYTHONDONTWRITEBYTECODE', '1')
+
+import argparse
+import importlib.util
+import json
+import pwd
+import shutil
+import stat
+from pathlib import Path
+
+
+def _load_admin_module():
+    candidates = [
+        os.environ.get('THINKSMART_ADMIN_PY', ''),
+        '/usr/local/bin/thinksmart-admin.py',
+        str(Path(__file__).resolve().parents[2] / 'admin' / 'thinksmart-admin.py'),
+    ]
+    for cand in candidates:
+        if cand and Path(cand).is_file():
+            spec = importlib.util.spec_from_file_location('ts_admin_backup_shared', cand)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    raise FileNotFoundError('Cannot locate thinksmart-admin.py')
+
+
+def _chown_ubuntu_if_root(adm) -> None:
+    if os.geteuid() != 0:
+        return
+    try:
+        pw = pwd.getpwnam('ubuntu')
+    except KeyError:
+        return
+    uid, gid = pw.pw_uid, pw.pw_gid
+    roots = {
+        adm.STATE_DIR,
+        adm.HOME_STATE,
+        adm.QQ_CFG_DIR,
+        adm.STUDY_STATE,
+        adm.TUTOR_STATE,
+        adm.MONITOR_STATE,
+        adm.CLIENT_CFG.parent,
+        adm.CLIENT_ALARMS_PATH.parent,
+        adm.HUB_DIR / 'data',
+    }
+    qw_dir = getattr(adm, 'QW_CFG_DIR', None)
+    if isinstance(qw_dir, Path):
+        roots.add(qw_dir)
+    home_dir = Path(pw.pw_dir)
+
+    def _safe_lchown(p: Path) -> None:
+        try:
+            if not p.is_symlink():
+                os.chown(p, uid, gid, follow_symlinks=False)
+        except OSError:
+            pass
+
+    def _chown_with_home_ancestors(p: Path) -> None:
+        _safe_lchown(p)
+        cur = p.parent
+        while cur != home_dir and home_dir in cur.parents:
+            if cur.exists():
+                _safe_lchown(cur)
+            cur = cur.parent
+
+    for sp in adm._backup_specs():
+        t: Path = sp['target']
+        if t.exists():
+            _chown_with_home_ancestors(t)
+        if sp.get('kind') == 'sqlite_db':
+            for suf in ('-wal', '-shm'):
+                sp_side = Path(str(t) + suf)
+                if sp_side.exists():
+                    _safe_lchown(sp_side)
+    for r in roots:
+        if r.exists():
+            _chown_with_home_ancestors(r)
+    rb_dir = getattr(adm, 'RESTORE_BACKUP_DIR', None)
+    if rb_dir is not None and rb_dir.is_dir() and not rb_dir.is_symlink():
+        _safe_lchown(rb_dir)
+        for p in rb_dir.rglob('*'):
+            _safe_lchown(p)
+
+
+MAX_BACKUP_IMPORT_BYTES = 32 * 1024 * 1024
+
+
+def _read_archive_bounded(path_str, max_bytes: int = None) -> bytes:
+    max_b = int(MAX_BACKUP_IMPORT_BYTES if max_bytes is None else max_bytes)
+    p = Path(path_str)
+    st = os.stat(p)
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f'备份文件不是普通文件: {p}')
+    if st.st_size > max_b:
+        raise ValueError(f'备份文件过大（超过 {max_b // (1024 * 1024)} MiB 上限）')
+    with open(p, 'rb') as f:
+        raw_b = f.read(max_b + 1)
+    if len(raw_b) > max_b:
+        raise ValueError(f'备份文件过大（超过 {max_b // (1024 * 1024)} MiB 上限）')
+    return raw_b
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description='ThinkSmart View 配置备份导出、校验与恢复工具')
+    sub = ap.add_subparsers(dest='cmd', required=True)
+
+    p_info = sub.add_parser('info', help='查看可备份配置清单')
+    p_info.add_argument('--json', action='store_true', help='以 JSON 格式输出')
+
+    p_exp = sub.add_parser('export', help='导出系统配置备份包 (.tar.gz)')
+    p_exp.add_argument('--mode', choices=('sanitized', 'full'), default='sanitized',
+                       help='sanitized=脱敏配置包（不含密钥/会话），full=完整迁移备份（含密钥/记录）')
+    p_exp.add_argument('--out', required=True, help='导出压缩包路径')
+
+    p_ins = sub.add_parser('inspect', help='校验备份包完整性并查看清单')
+    p_ins.add_argument('file', help='备份包路径 (.tar.gz)')
+
+    p_res = sub.add_parser('restore', help='校验并恢复备份包（自动先备份现有配置）')
+    p_res.add_argument('file', help='备份包路径 (.tar.gz)')
+    p_res.add_argument('--no-preserve-secrets', action='store_true',
+                       help='恢复脱敏包时不保留设备现有 API 密钥（默认保留）')
+
+    args = ap.parse_args()
+    adm = _load_admin_module()
+
+    if args.cmd == 'info':
+        res = adm.backup_info()
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(f"格式: {res['format']} · 文件数: {res['total_files']} · 大小: {adm.fmt_size(res['total_bytes'])}")
+            for sec in res['sections']:
+                print(f"  - {sec['module']}: {sec['files']} 个文件 ({', '.join(sec['labels'])})")
+        return 0
+
+    max_adm_bytes = int(getattr(adm, 'MAX_BACKUP_IMPORT_BYTES', MAX_BACKUP_IMPORT_BYTES))
+
+    if args.cmd == 'export':
+        out_p = Path(args.out)
+        if out_p.is_symlink():
+            print('拒绝写入符号链接目标', file=sys.stderr)
+            return 2
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            blob, manifest = adm.build_backup_archive(args.mode)
+        finally:
+            _chown_ubuntu_if_root(adm)
+        tmp = out_p.with_name(f'.{out_p.name}.{os.getpid()}.tmp')
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
+        fd = os.open(tmp, flags, 0o600 if args.mode == 'full' else 0o644)
+        fd_owned = True
+        try:
+            if os.geteuid() == 0:
+                exp_uid = exp_gid = None
+                try:
+                    if os.environ.get('SUDO_UID') and os.environ.get('SUDO_GID'):
+                        exp_uid = int(os.environ['SUDO_UID'])
+                        exp_gid = int(os.environ['SUDO_GID'])
+                    else:
+                        pw = pwd.getpwnam('ubuntu')
+                        exp_uid, exp_gid = pw.pw_uid, pw.pw_gid
+                    if exp_uid is not None and exp_uid > 0:
+                        os.fchown(fd, exp_uid, exp_gid)
+                except (KeyError, ValueError, OSError):
+                    pass
+            f_obj = os.fdopen(fd, 'wb')
+            fd_owned = False
+            with f_obj as f:
+                f.write(blob)
+                f.flush()
+                os.fsync(f.fileno())
+            if out_p.is_symlink():
+                tmp.unlink(missing_ok=True)
+                print('拒绝写入符号链接目标', file=sys.stderr)
+                return 2
+            os.replace(tmp, out_p)
+        except BaseException:
+            if fd_owned:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            if os.path.lexists(tmp):
+                tmp.unlink(missing_ok=True)
+            raise
+        print(json.dumps({
+            'ok': True,
+            'mode': args.mode,
+            'out': str(out_p),
+            'bytes': len(blob),
+            'file_count': manifest['file_count'],
+        }, ensure_ascii=False))
+        return 0
+
+    if args.cmd == 'inspect':
+        raw = _read_archive_bounded(args.file, max_adm_bytes)
+        manifest, _ = adm.inspect_backup_archive(raw)
+        print(json.dumps(manifest, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == 'restore':
+        raw = _read_archive_bounded(args.file, max_adm_bytes)
+        try:
+            res = adm.restore_backup_archive(raw, preserve_secrets=(not args.no_preserve_secrets))
+        finally:
+            _chown_ubuntu_if_root(adm)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+
+    return 1
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(json.dumps({'ok': False, 'error': str(exc)}, ensure_ascii=False), file=sys.stderr)
+        raise SystemExit(1)

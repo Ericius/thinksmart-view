@@ -1,0 +1,176 @@
+#!/opt/thinksmart-addons/venv/bin/python -B
+"""Safe root helper for ThinkSmart View 6.4 GB eMMC backup stats & quota cleanup.
+
+Only supports two fixed subcommands ('status' and 'prune'). Never touches user
+state (/var/lib/thinksmart-*), user configs (~/.config/thinksmart-*), or shared
+scratch directories (/var/tmp/thinksmart-*, /var/tmp/codex-audit-*).
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+os.environ.setdefault('PYTHONDONTWRITEBYTECODE', '1')
+
+BACKUPS_ROOT = Path(os.environ.get('TS_BACKUPS_DIR', '/var/backups'))
+STATS_FILE = BACKUPS_ROOT / '.thinksmart-sync-stats.json'
+JOURNAL_DIR = Path(os.environ.get('TS_JOURNAL_DIR', '/var/log/journal'))
+TMP_DIR = Path(os.environ.get('TS_SYNC_TMP_DIR', '/tmp'))
+DEFAULT_PRUNE_KEEP = 3
+
+
+def _dir_bytes_safe(root: Path, max_files: int = 8000) -> int:
+    total = 0
+    seen = 0
+    try:
+        if not root.exists() or root.is_symlink():
+            return 0
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+            for fn in filenames:
+                seen += 1
+                if seen > max_files:
+                    return total
+                fp = os.path.join(dirpath, fn)
+                try:
+                    if not os.path.islink(fp):
+                        total += os.lstat(fp).st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def _list_sync_backups() -> list[Path]:
+    out = []
+    try:
+        if not BACKUPS_ROOT.is_dir() or BACKUPS_ROOT.is_symlink():
+            return out
+        for entry in sorted(BACKUPS_ROOT.iterdir(), key=lambda p: p.name):
+            if entry.name.startswith('thinksmart-sync-20') and entry.is_dir() and not entry.is_symlink():
+                out.append(entry)
+    except OSError:
+        pass
+    return out
+
+
+def _collect_status() -> dict:
+    bks = _list_sync_backups()
+    bk_bytes = sum(_dir_bytes_safe(p) for p in bks)
+    journal_bytes = _dir_bytes_safe(JOURNAL_DIR)
+    latest = bks[-1].name.replace('thinksmart-sync-', '', 1) if bks else ''
+    stats = {
+        'count': len(bks),
+        'bytes': bk_bytes,
+        'latest': latest,
+        'journal_bytes': journal_bytes,
+        'updated_at': int(time.time()),
+    }
+    try:
+        if BACKUPS_ROOT.is_dir() and not BACKUPS_ROOT.is_symlink() and not STATS_FILE.is_symlink():
+            fd, tmp = tempfile.mkstemp(dir=str(BACKUPS_ROOT), prefix='.ts-stats.')
+            try:
+                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                    json.dump(stats, f, separators=(',', ':'))
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, STATS_FILE)
+                tmp = ''
+            finally:
+                if tmp:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    return {'ok': True, **stats}
+
+
+def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
+    before = _collect_status()
+    bks = _list_sync_backups()
+    removed_bks = 0
+    keep_n = max(1, min(10, int(keep)))
+    for stale in bks[:-keep_n] if len(bks) > keep_n else []:
+        try:
+            if stale.is_dir() and not stale.is_symlink():
+                shutil.rmtree(stale, ignore_errors=True)
+                removed_bks += 1
+        except OSError:
+            pass
+
+    removed_tmp = 0
+    now = time.time()
+    try:
+        if TMP_DIR.is_dir() and not TMP_DIR.is_symlink():
+            for entry in TMP_DIR.iterdir():
+                if not entry.name.startswith('ts_sync_'):
+                    continue
+                try:
+                    st = entry.lstat()
+                    if now - st.st_mtime < 3600:
+                        continue
+                    if entry.is_symlink() or entry.is_file():
+                        entry.unlink(missing_ok=True)
+                        removed_tmp += 1
+                    elif entry.is_dir():
+                        shutil.rmtree(entry, ignore_errors=True)
+                        removed_tmp += 1
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+    journal_vacuumed = False
+    if before.get('journal_bytes', 0) > 32 * 1024 * 1024 and os.environ.get('TS_SKIP_JOURNALCTL') != '1':
+        try:
+            subprocess.run(
+                ['journalctl', '--vacuum-size=24M'],
+                capture_output=True,
+                timeout=8,
+                check=False,
+            )
+            journal_vacuumed = True
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    after = _collect_status()
+    freed = max(
+        0,
+        (int(before.get('bytes', 0)) - int(after.get('bytes', 0)))
+        + (int(before.get('journal_bytes', 0)) - int(after.get('journal_bytes', 0))),
+    )
+    return {
+        'ok': True,
+        'removed_backups': removed_bks,
+        'removed_tmp': removed_tmp,
+        'journal_vacuumed': journal_vacuumed,
+        'freed_bytes': freed,
+        'status': after,
+    }
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else 'status'
+    if cmd == 'status' and len(sys.argv) == 2:
+        print(json.dumps(_collect_status(), ensure_ascii=False))
+        return 0
+    if cmd == 'prune' and len(sys.argv) == 2:
+        print(json.dumps(_prune(DEFAULT_PRUNE_KEEP), ensure_ascii=False))
+        return 0
+    print(json.dumps({'ok': False, 'error': 'usage: thinksmart-storage-maint [status|prune]'}), file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

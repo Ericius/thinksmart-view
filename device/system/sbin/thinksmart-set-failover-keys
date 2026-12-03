@@ -1,0 +1,711 @@
+#!/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/.venv/bin/python -IB
+"""2026-11-30 Claude：录入小智「备用线路」的 Key（豆包识别和合成、DeepSeek 官方大模型）
+和和风天气 JWT 的「项目ID」「凭据ID」，先逐项实际试一次，通过的才保存。
+
+可经 SSH 以 root 通过标准输入管道调用；自己会换成 ubuntu 身份、
+在内存临时目录里重新运行（hub 的日志模块会在当前目录写 tmp/）。标准输入按行：
+  1 豆包 AppID   2 豆包 Access Token   3 DeepSeek API Key   4 和风 项目ID   5 和风 凭据ID   6 豆包新版 API Key（可空）
+  7 和风 开发者ID（控制台-设置里 Q 开头的 10 位；JWT 的 iss，没有它和风一律 401）
+空行 = 这一项不改。Key 只经管道传进来，不回显、不写日志；hub 配置写入前先在私有目录留一份旧的（最多 3 份）。
+"""
+import asyncio
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import urllib.error
+
+HUB = os.environ.get('TS_HUB_DIR', '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server')
+CFG = os.environ.get('TS_HUB_CONFIG', os.path.join(HUB, 'data', '.config.yaml'))
+QW_DIR = os.environ.get('TS_QW_DIR', '/home/ubuntu/.config/thinksmart-qweather')
+KEEP_DIR = os.environ.get('TS_FAILOVER_KEEP', '/home/ubuntu/.config/thinksmart-failover')
+os.environ['THINKSMART_FAILOVER_PROBE'] = '0'
+os.environ['THINKSMART_FAILOVER_CONFIG'] = CFG
+os.environ.setdefault('THINKSMART_FAILOVER_STATUS', os.path.join(tempfile.gettempdir(), 'ts-failover-status.json'))
+
+
+class _LazyHub:
+    """hub 的模块用到时才导入（以 root 启动时先换成 ubuntu，再导入）。"""
+    def __getattr__(self, name):
+        if HUB not in sys.path:
+            sys.path.insert(0, HUB)
+        from core.utils import mac_failover
+        return getattr(mac_failover, name)
+
+
+mf = _LazyHub()
+
+COMMENT = '# [failover] 2026-11-30 Claude：小智备用线路（Mac 连不上时自动改用），由 thinksmart-set-failover-keys 写入\n'
+OK, BAD = '  ✓', '  ✗'
+
+
+def say(msg=''):
+    print(msg, flush=True)
+
+
+def read_inputs():
+    lines = sys.stdin.read().splitlines() + [''] * 7
+    return [x.strip() for x in lines[:7]]
+
+
+def load_cfg():
+    import yaml
+    if os.path.islink(CFG):
+        raise SystemExit('拒绝读取符号链接配置文件。')
+    with open(CFG, encoding='utf-8') as f:
+        text = f.read()
+    obj = yaml.safe_load(text) or {}
+    if not isinstance(obj, dict):
+        raise SystemExit('hub 配置文件格式不对，没有修改。')
+    return text, obj
+
+
+def write_failover(text, obj, fo):
+    """只替换顶层 failover 段，其他内容一个字不动；写完再整体读一遍核对。"""
+    import yaml
+    if os.path.islink(CFG):
+        raise SystemExit('拒绝写入符号链接配置文件。')
+    if text.lstrip().startswith('{'):
+        new_obj = dict(obj)
+        new_obj['failover'] = fo
+        new_text = yaml.safe_dump(new_obj, allow_unicode=True, default_flow_style=False, sort_keys=False)
+    else:
+        out, skip = [], False
+        for ln in text.splitlines(keepends=True):
+            if ln.startswith('# [failover] '):
+                continue
+            if re.match(r'^failover\s*:', ln):
+                skip = True
+                continue
+            if skip:
+                if not ln.strip() or ln[0] in ' \t':
+                    continue
+                skip = False
+            out.append(ln)
+        body = ''.join(out).rstrip('\n') + '\n'
+        new_text = body + COMMENT + yaml.safe_dump({'failover': fo}, allow_unicode=True,
+                                                   default_flow_style=False, sort_keys=False)
+    new_obj = yaml.safe_load(new_text)
+    rest_old = {k: v for k, v in obj.items() if k != 'failover'}
+    rest_new = {k: v for k, v in (new_obj or {}).items() if k != 'failover'}
+    if rest_old != rest_new or (new_obj or {}).get('failover') != fo:
+        raise SystemExit('写入核对没通过，没有修改 hub 配置。')
+    os.makedirs(KEEP_DIR, mode=0o700, exist_ok=True)
+    os.chmod(KEEP_DIR, 0o700)
+    keep = os.path.join(KEEP_DIR, f'config-before-{time.strftime("%Y%m%d-%H%M%S")}-{os.getpid()}.yaml')
+    kfd = os.open(keep, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    with os.fdopen(kfd, 'wb') as kf, open(CFG, 'rb') as sf:
+        shutil.copyfileobj(sf, kf)
+        kf.flush()
+        os.fsync(kf.fileno())
+    olds = sorted(p for p in os.listdir(KEEP_DIR) if p.startswith('config-before-'))
+    for p in olds[:-3]:
+        try:
+            os.remove(os.path.join(KEEP_DIR, p))
+        except OSError:
+            pass
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CFG), prefix='.config.yaml.')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(new_text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, CFG)
+        tmp = ''
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def check_tts(c):
+    async def go():
+        buf = bytearray()
+        async for ch in mf.doubao_tts_stream(c, '你好，我是小智的备用声音。', 16000):
+            buf.extend(ch)
+        return bytes(buf)
+    t0 = time.monotonic()
+    pcm = asyncio.run(go())
+    if len(pcm) < 16000:
+        raise RuntimeError('合成出来的声音太短')
+    return pcm, time.monotonic() - t0
+
+
+def check_asr(c, pcm):
+    t0 = time.monotonic()
+    text = asyncio.run(mf.doubao_asr_once(c, pcm))
+    if not text:
+        raise RuntimeError('没识别出文字')
+    return text, time.monotonic() - t0
+
+
+def deepseek_models(base, key):
+    req = urllib.request.Request(base.rstrip('/') + '/models', headers={'Authorization': f'Bearer {key}'})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        data = json.loads(r.read(1 << 20).decode('utf-8'))
+    return [m.get('id') for m in data.get('data') or [] if isinstance(m, dict) and m.get('id')]
+
+
+def deepseek_balance(base, key):
+    try:
+        req = urllib.request.Request(base.rstrip('/') + '/user/balance', headers={'Authorization': f'Bearer {key}'})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            d = json.loads(r.read(1 << 16).decode('utf-8'))
+        infos = d.get('balance_infos') or []
+        if infos:
+            i = infos[0]
+            return f"{'可以用' if d.get('is_available') else '余额不足'}，余额 {i.get('total_balance')} {i.get('currency')}"
+        return '可以用' if d.get('is_available') else '余额不足'
+    except Exception:
+        return ''
+
+
+def check_llm(c):
+    inst = mf.make_llm(c)  # 和平时备用大模型同一套代码
+    t0 = time.monotonic()  # 只计请求本身（第一次加载程序库要好几秒，不算在内）
+    out = ''.join(x for x in inst.response('ts-failover-check', [
+        {'role': 'user', 'content': '这是连通测试，只回复两个字：收到'}], max_tokens=16) if isinstance(x, str))
+    if not out.strip():
+        raise RuntimeError('没有回复')
+    return out.strip()[:20], time.monotonic() - t0
+
+
+def b64url(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b'=').decode('ascii')
+
+
+def qweather_host(obj):
+    gw = ((obj.get('plugins') or {}).get('get_weather') or {}) if isinstance(obj.get('plugins'), dict) else {}
+    host = str(gw.get('api_host') or '').strip().lower().removeprefix('https://').removeprefix('http://').strip('/')
+    return host if re.fullmatch(r'(?:[a-z0-9-]+\.)*(?:qweatherapi\.com|qweather\.com)', host) else ''
+
+
+def _ensure_qweather_keypair():
+    if os.path.islink(QW_DIR):
+        raise RuntimeError('拒绝使用符号链接密钥目录')
+    os.makedirs(QW_DIR, mode=0o700, exist_ok=True)
+    os.chmod(QW_DIR, 0o700)
+    priv = os.path.join(QW_DIR, 'ed25519-private.pem')
+    pub = os.path.join(QW_DIR, 'ed25519-public.pem')
+    if os.path.islink(priv) or os.path.islink(pub):
+        raise RuntimeError('拒绝使用符号链接密钥文件')
+    if not os.path.isfile(priv):
+        old_u = os.umask(0o177)
+        try:
+            subprocess.run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', priv],
+                           check=True, capture_output=True, timeout=10)
+        finally:
+            os.umask(old_u)
+        os.chmod(priv, 0o600)
+        subprocess.run(['openssl', 'pkey', '-pubout', '-in', priv, '-out', pub],
+                       check=True, capture_output=True, timeout=10)
+        os.chmod(pub, 0o644)
+        say('  ! 本机尚无 Ed25519 密钥对，已自动生成并保存在 ' + QW_DIR)
+        with open(pub, encoding='utf-8') as pf:
+            say(pf.read().strip())
+    elif not os.path.isfile(pub):
+        subprocess.run(['openssl', 'pkey', '-pubout', '-in', priv, '-out', pub],
+                       check=True, capture_output=True, timeout=10)
+        os.chmod(pub, 0o644)
+    return priv
+
+
+def check_qweather_jwt(host, kid, sub, iss):
+    priv = _ensure_qweather_keypair()
+    now = int(time.time())
+    signing = b64url(json.dumps({'alg': 'EdDSA', 'kid': kid}, separators=(',', ':')).encode()) + '.' + \
+        b64url(json.dumps({'iss': iss, 'sub': sub, 'iat': now - 30, 'exp': now + 900}, separators=(',', ':')).encode())
+    shm_dir = '/dev/shm' if os.path.isdir('/dev/shm') and not os.path.islink('/dev/shm') else None
+    with tempfile.NamedTemporaryFile(prefix='qwjwt-', dir=shm_dir) as tf:
+        tf.write(signing.encode('ascii'))
+        tf.flush()
+        r = subprocess.run(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey',
+                            priv, '-in', tf.name],
+                           capture_output=True, timeout=10, check=False)
+    if r.returncode != 0 or len(r.stdout) != 64:
+        raise RuntimeError('设备上签名失败')
+    token = signing + '.' + b64url(r.stdout)
+    req = urllib.request.Request(f'https://{host}/v7/weather/now?location=101010100',
+                                 headers={'Authorization': f'Bearer {token}', 'Accept-Encoding': 'identity'})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw = resp.read(1 << 16)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f'和风返回 HTTP {e.code}（公钥没上传或上传的不是这一把、三个 ID 有填错，或者凭据还没生效）') from None
+    try:
+        import gzip
+        raw = gzip.decompress(raw)
+    except OSError:
+        pass
+    d = json.loads(raw.decode('utf-8'))
+    if str(d.get('code')) != '200':
+        raise RuntimeError(f"和风返回 code {d.get('code')}")
+    return (d.get('now') or {}).get('temp')
+
+
+def main():
+    shm_base = '/dev/shm' if os.path.isdir('/dev/shm') and not os.path.islink('/dev/shm') else None
+    with tempfile.TemporaryDirectory(prefix='ts-failover-cli-', dir=shm_base) as work_dir:
+        os.chdir(work_dir)
+        _main_inner()
+
+
+def _main_inner():
+    appid, token, ds_key, qw_sub, qw_kid, db_api_key, qw_iss = read_inputs()
+    text, obj = load_cfg()
+    fo = obj.get('failover') if isinstance(obj.get('failover'), dict) else {}
+    fo = json.loads(json.dumps(fo))  # 深拷贝
+    fo.setdefault('enabled', True)
+    asr, tts, llm = dict(fo.get('asr') or {}), dict(fo.get('tts') or {}), dict(fo.get('llm') or {})
+    saved_sections = {}
+
+    # ---- 豆包：合成一句，再把这句识别回来 ----
+    if appid or token or db_api_key:
+        for d in (asr, tts):
+            if appid:
+                d['appid'] = appid
+            if token:
+                d['access_token'] = token
+            if db_api_key:
+                d['api_key'] = db_api_key
+            elif appid or token:
+                d.pop('api_key', None)
+        asr.setdefault('resource_id', mf.DEFAULT_ASR_RESOURCE)
+        tts.setdefault('resource_id', mf.DEFAULT_TTS_RESOURCE)
+        tts.setdefault('speaker', mf.DEFAULT_SPEAKER)
+        say('豆包（备用识别和合成）：')
+        pcm = None
+        try:
+            pcm, secs = check_tts(tts)
+            say(f'{OK} 合成：说了一句 {len(pcm) / 32000:.1f} 秒的话，用时 {secs:.1f} 秒')
+            saved_sections['tts'] = tts
+        except Exception as e:
+            say(f'{BAD} 合成没通过：{type(e).__name__} {str(e)[:160]}')
+            say('     （请确认火山引擎「豆包语音」里开通了「语音合成大模型」，并且 AppID / Token 是同一个应用的）')
+        if pcm:
+            try:
+                heard, secs = check_asr(asr, pcm)
+                say(f'{OK} 识别：把刚才那句听回来是「{heard}」，用时 {secs:.1f} 秒')
+                saved_sections['asr'] = asr
+            except Exception as e:
+                say(f'{BAD} 识别没通过：{type(e).__name__} {str(e)[:160]}')
+                say('     （请确认开通了「流式语音识别大模型」，资源是 2.0 小时版）')
+        else:
+            say('  - 识别：合成没通过，没法拿声音试识别，这一项先不保存')
+    else:
+        say('豆包：没输入，不改。')
+
+    # ---- DeepSeek 官方 ----
+    if ds_key:
+        say('DeepSeek 官方（备用大模型）：')
+        try:
+            base = _check_safe_llm_base_url(llm.get('base_url') or 'https://api.deepseek.com')
+            ids = deepseek_models(base, ds_key)
+            model = llm.get('model_name') if llm.get('model_name') in ids else (
+                'deepseek-chat' if 'deepseek-chat' in ids else (ids[0] if ids else 'deepseek-chat'))
+            trial = dict(llm, base_url=base, model_name=model, api_key=ds_key)
+            reply, secs = check_llm(trial)
+            bal = deepseek_balance(base, ds_key)
+            say(f'{OK} 模型 {model}：回复「{reply}」，用时 {secs:.1f} 秒' + (f'；账户{bal}' if bal else ''))
+            saved_sections['llm'] = trial
+        except Exception as e:
+            say(f'{BAD} 没通过：{type(e).__name__} {str(e)[:160]}')
+    else:
+        say('DeepSeek：没输入，不改。')
+
+    if saved_sections:
+        # 实测耗时数秒至数十秒，写入前重新读取最新配置，防止覆盖后台期间修改
+        fresh_text, fresh_obj = load_cfg()
+        fresh_fo = fresh_obj.get('failover') if isinstance(fresh_obj.get('failover'), dict) else {}
+        fresh_fo = json.loads(json.dumps(fresh_fo))
+        fresh_fo.setdefault('enabled', True)
+        fresh_fo.update(saved_sections)
+        write_failover(fresh_text, fresh_obj, fresh_fo)
+        obj = fresh_obj
+        say('已保存。小智下一次用到时生效，不用重启。')
+
+    # ---- 和风天气 JWT ----
+    if qw_sub or qw_kid or qw_iss:
+        say('和风天气 JWT：')
+        p_existing_jwt = os.path.join(QW_DIR, 'jwt.json')
+        if os.path.isfile(p_existing_jwt) and not os.path.islink(p_existing_jwt):
+            try:
+                with open(p_existing_jwt, encoding='utf-8') as ef:
+                    prev_jwt = json.load(ef)
+                if isinstance(prev_jwt, dict):
+                    qw_sub = qw_sub or str(prev_jwt.get('sub') or '').strip()
+                    qw_kid = qw_kid or str(prev_jwt.get('kid') or '').strip()
+                    qw_iss = qw_iss or str(prev_jwt.get('iss') or '').strip()
+            except Exception:
+                pass
+        ok_id = lambda v: re.fullmatch(r'[A-Za-z0-9_-]{4,64}', v or '')
+        if not (ok_id(qw_sub) and ok_id(qw_kid) and ok_id(qw_iss)):
+            say(f'{BAD} 项目ID、凭据ID、开发者ID 三项都要填，只能是字母和数字。')
+        else:
+            host = qweather_host(obj)
+            if not host:
+                say(f'{BAD} hub 配置里没有合法的和风 API Host，没法测试。')
+            else:
+                tmp_jwt = ''
+                try:
+                    temp = check_qweather_jwt(host, qw_kid, qw_sub, qw_iss)
+                    p = os.path.join(QW_DIR, 'jwt.json')
+                    if os.path.islink(p):
+                        raise RuntimeError('拒绝覆盖符号链接 jwt.json')
+                    fd, tmp_jwt = tempfile.mkstemp(dir=QW_DIR, prefix='.jwt.')
+                    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                        json.dump({'kid': qw_kid, 'sub': qw_sub, 'iss': qw_iss, 'set_at': int(time.time())}, f)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.chmod(tmp_jwt, 0o600)
+                    os.replace(tmp_jwt, p)
+                    tmp_jwt = ''
+                    say(f'{OK} 用 JWT 查到北京现在 {temp}°C。已保存，主页天气改用 JWT（被拒时自动退回 API KEY）。')
+                except Exception as e:
+                    if tmp_jwt:
+                        try:
+                            os.unlink(tmp_jwt)
+                        except OSError:
+                            pass
+                    say(f'{BAD} 没通过：{type(e).__name__} {str(e)[:160]}。主页天气照旧用 API KEY。')
+
+
+def _check_safe_llm_base_url(raw_url: str) -> str:
+    import ipaddress
+    import socket
+    import urllib.parse
+    u = str(raw_url or '').strip().rstrip('/')
+    if not u:
+        u = 'https://api.deepseek.com'
+    parsed = urllib.parse.urlsplit(u)
+    allow_local = os.environ.get('TS_ALLOW_LOCAL_FAILOVER_TEST') == '1'
+    if allow_local and parsed.scheme in ('http', 'https') and parsed.hostname in ('127.0.0.1', 'localhost'):
+        return u
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError('备用大模型接口地址必须使用公开的 https:// 域名')
+    if parsed.port not in (None, 443):
+        raise ValueError('备用大模型接口仅支持标准 HTTPS 443 端口')
+    host = parsed.hostname.strip().lower()
+    if host in ('localhost', 'ip6-localhost') or host.endswith(('.local', '.lan', '.internal')):
+        raise ValueError('禁止使用内网或本机地址作为云端备用线路')
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or 443, proto=socket.IPPROTO_TCP)
+    except OSError as e:
+        raise ValueError(f'无法解析域名 {host}：{e}') from None
+    if not infos:
+        raise ValueError(f'无法解析域名 {host}')
+    for info in infos:
+        ip_obj = ipaddress.ip_address(info[4][0].split('%', 1)[0])
+        if not ip_obj.is_global or ip_obj.is_loopback or ip_obj.is_private or ip_obj.is_link_local or ip_obj.is_reserved:
+            raise ValueError('备用线路域名解析到了内网或保留地址，已拦截')
+    return u
+
+
+def _read_public_key_text() -> str:
+    pub = os.path.join(QW_DIR, 'ed25519-public.pem')
+    if os.path.isfile(pub) and not os.path.islink(pub):
+        try:
+            return open(pub, encoding='utf-8').read().strip()
+        except OSError:
+            return ''
+    return ''
+
+
+def _run_json_stdin_inner(req: dict) -> dict:
+    mode = str(req.get('mode') or 'save').strip()
+    if mode == 'pubkey':
+        _ensure_qweather_keypair()
+        pub_txt = _read_public_key_text()
+        if not pub_txt:
+            raise RuntimeError('未能生成或读取 Ed25519 公钥')
+        return {'ok': True, 'public_key': pub_txt}
+
+    probe = bool(req.get('probe', True))
+    _, obj = load_cfg()
+    fo = obj.get('failover') if isinstance(obj.get('failover'), dict) else {}
+    fo = json.loads(json.dumps(fo))
+    cur_asr = dict(fo.get('asr') or {}) if isinstance(fo.get('asr'), dict) else {}
+    cur_tts = dict(fo.get('tts') or {}) if isinstance(fo.get('tts'), dict) else {}
+    cur_llm = dict(fo.get('llm') or {}) if isinstance(fo.get('llm'), dict) else {}
+
+    fo_updates = {}
+    fo_clears = set()
+    results = {}
+    errors = []
+    notes = []
+
+    if 'enabled' in req and isinstance(req.get('enabled'), bool):
+        if fo.get('enabled', True) != req['enabled']:
+            notes.append('已开启自动容灾切换' if req['enabled'] else '已暂停自动容灾切换')
+        fo_updates['enabled'] = req['enabled']
+
+    db_req = req.get('doubao') if isinstance(req.get('doubao'), dict) else None
+    if db_req is not None:
+        if db_req.get('clear'):
+            fo_clears.update(('asr', 'tts'))
+            results['doubao'] = {'ok': True, 'message': '已清除豆包备用语音密钥'}
+            notes.append('已清除豆包备用语音')
+        else:
+            auth_mode = str(db_req.get('auth_mode') or '').strip().lower()
+            in_appid = str(db_req.get('appid') or '').strip()
+            in_token = str(db_req.get('access_token') or '').strip()
+            in_apikey = str(db_req.get('api_key') or '').strip()
+            in_speaker = str(db_req.get('speaker') or '').strip()
+            probe_existing = bool(db_req.get('probe_existing'))
+
+            has_db_change = bool(in_appid or in_token or in_apikey or in_speaker or probe_existing)
+            if has_db_change:
+                cand_asr = dict(cur_asr)
+                cand_tts = dict(cur_tts)
+                use_apikey = (auth_mode == 'apikey') or bool(in_apikey and not in_appid and not in_token)
+                if use_apikey:
+                    eff_ak = in_apikey or str(cand_tts.get('api_key') or cand_asr.get('api_key') or '').strip()
+                    if not eff_ak:
+                        errors.append('豆包单 Key 模式请填写 API Key')
+                        results['doubao'] = {'ok': False, 'message': '缺少豆包 API Key'}
+                        cand_asr = cand_tts = None
+                    else:
+                        for d in (cand_asr, cand_tts):
+                            d['api_key'] = eff_ak
+                            d.pop('appid', None)
+                            d.pop('access_token', None)
+                else:
+                    eff_app = in_appid or str(cand_tts.get('appid') or cand_asr.get('appid') or '').strip()
+                    eff_tok = in_token or str(cand_tts.get('access_token') or cand_asr.get('access_token') or '').strip()
+                    if not (eff_app and eff_tok):
+                        errors.append('豆包传统鉴权需同时填写 AppID 与 Access Token')
+                        results['doubao'] = {'ok': False, 'message': '需同时填写 AppID 与 Access Token'}
+                        cand_asr = cand_tts = None
+                    else:
+                        for d in (cand_asr, cand_tts):
+                            d['appid'] = eff_app
+                            d['access_token'] = eff_tok
+                            d.pop('api_key', None)
+                if cand_asr is not None and cand_tts is not None:
+                    cand_asr.setdefault('resource_id', mf.DEFAULT_ASR_RESOURCE)
+                    cand_tts.setdefault('resource_id', mf.DEFAULT_TTS_RESOURCE)
+                    if in_speaker:
+                        cand_tts['speaker'] = in_speaker[:96]
+                    else:
+                        cand_tts.setdefault('speaker', mf.DEFAULT_SPEAKER)
+                    if probe:
+                        try:
+                            pcm, t_secs = check_tts(cand_tts)
+                            heard, a_secs = check_asr(cand_asr, pcm)
+                            fo_updates['tts'] = cand_tts
+                            fo_updates['asr'] = cand_asr
+                            msg = f'豆包合成 {t_secs:.1f}s + 识别「{heard[:18]}」{a_secs:.1f}s 通过'
+                            results['doubao'] = {'ok': True, 'message': msg}
+                            notes.append('豆包备用语音实测通过并已保存')
+                        except Exception as e:
+                            emsg = f'豆包实测未通过：{type(e).__name__} {str(e)[:140]}'
+                            errors.append(emsg)
+                            results['doubao'] = {'ok': False, 'message': emsg}
+                    else:
+                        fo_updates['tts'] = cand_tts
+                        fo_updates['asr'] = cand_asr
+                        results['doubao'] = {'ok': True, 'message': '豆包备用语音配置已保存（未联网实测）'}
+                        notes.append('已保存豆包备用语音配置')
+
+    ds_req = req.get('deepseek') if isinstance(req.get('deepseek'), dict) else None
+    if ds_req is not None:
+        if ds_req.get('clear'):
+            fo_clears.add('llm')
+            results['deepseek'] = {'ok': True, 'message': '已清除备用大模型密钥'}
+            notes.append('已清除备用大模型')
+        else:
+            in_ds_key = str(ds_req.get('api_key') or '').strip()
+            in_ds_url = str(ds_req.get('base_url') or '').strip()
+            in_ds_mod = str(ds_req.get('model_name') or '').strip()
+            probe_existing = bool(ds_req.get('probe_existing'))
+            eff_key = in_ds_key or str(cur_llm.get('api_key') or '').strip()
+            url_changed = bool(in_ds_url and in_ds_url.rstrip('/') != str(cur_llm.get('base_url') or 'https://api.deepseek.com').rstrip('/'))
+            mod_changed = bool(in_ds_mod and in_ds_mod != str(cur_llm.get('model_name') or 'deepseek-flash'))
+            if in_ds_key or url_changed or mod_changed or probe_existing:
+                if not eff_key:
+                    errors.append('请填写备用大模型 API Key')
+                    results['deepseek'] = {'ok': False, 'message': '缺少备用大模型 API Key'}
+                else:
+                    try:
+                        safe_base = _check_safe_llm_base_url(in_ds_url or cur_llm.get('base_url') or 'https://api.deepseek.com')
+                        want_mod = (in_ds_mod or str(cur_llm.get('model_name') or 'deepseek-flash').strip())[:64]
+                        trial = dict(cur_llm, base_url=safe_base, model_name=want_mod or 'deepseek-flash', api_key=eff_key)
+                        if probe:
+                            ids = deepseek_models(safe_base, eff_key)
+                            if ids and trial['model_name'] not in ids:
+                                trial['model_name'] = 'deepseek-flash' if 'deepseek-flash' in ids else ('deepseek-chat' if 'deepseek-chat' in ids else ids[0])
+                            reply, secs = check_llm(trial)
+                            bal = deepseek_balance(safe_base, eff_key)
+                            fo_updates['llm'] = trial
+                            msg = f"模型 {trial['model_name']} 回复「{reply[:16]}」（{secs:.1f}s）" + (f' · 余额 {bal}' if bal else '')
+                            results['deepseek'] = {'ok': True, 'message': msg, 'balance': bal}
+                            notes.append('备用大模型实测通过并已保存')
+                        else:
+                            fo_updates['llm'] = trial
+                            results['deepseek'] = {'ok': True, 'message': '备用大模型配置已保存（未联网实测）'}
+                            notes.append('已保存备用大模型配置')
+                    except Exception as e:
+                        emsg = f'备用大模型未通过：{type(e).__name__} {str(e)[:140]}'
+                        errors.append(emsg)
+                        results['deepseek'] = {'ok': False, 'message': emsg}
+
+    if fo_updates or fo_clears:
+        fresh_text, fresh_obj = load_cfg()
+        fresh_fo = fresh_obj.get('failover') if isinstance(fresh_obj.get('failover'), dict) else {}
+        fresh_fo = json.loads(json.dumps(fresh_fo))
+        fresh_fo.setdefault('enabled', True)
+        for ck in fo_clears:
+            fresh_fo.pop(ck, None)
+        fresh_fo.update(fo_updates)
+        write_failover(fresh_text, fresh_obj, fresh_fo)
+        obj = fresh_obj
+
+    qw_req = req.get('qweather_jwt') if isinstance(req.get('qweather_jwt'), dict) else None
+    if qw_req is not None:
+        p_jwt = os.path.join(QW_DIR, 'jwt.json')
+        if qw_req.get('clear'):
+            if os.path.islink(p_jwt):
+                raise RuntimeError('拒绝操作符号链接 jwt.json')
+            try:
+                os.unlink(p_jwt)
+            except FileNotFoundError:
+                pass
+            results['qweather_jwt'] = {'ok': True, 'message': '已清除和风 JWT 凭据，主页天气恢复使用 API Key'}
+            notes.append('已清除和风 JWT 凭据')
+        else:
+            prev_jwt = {}
+            if os.path.isfile(p_jwt) and not os.path.islink(p_jwt):
+                try:
+                    with open(p_jwt, encoding='utf-8') as ef:
+                        loaded = json.load(ef)
+                    if isinstance(loaded, dict):
+                        prev_jwt = loaded
+                except Exception:
+                    pass
+            in_sub = str(qw_req.get('sub') or '').strip()
+            in_kid = str(qw_req.get('kid') or '').strip()
+            in_iss = str(qw_req.get('iss') or '').strip()
+            probe_existing = bool(qw_req.get('probe_existing'))
+            if in_sub or in_kid or in_iss or probe_existing:
+                qw_sub = in_sub or str(prev_jwt.get('sub') or '').strip()
+                qw_kid = in_kid or str(prev_jwt.get('kid') or '').strip()
+                qw_iss = in_iss or str(prev_jwt.get('iss') or '').strip()
+                ok_id = lambda v: bool(re.fullmatch(r'[A-Za-z0-9_-]{4,64}', v or ''))
+                if not (ok_id(qw_sub) and ok_id(qw_kid) and ok_id(qw_iss)):
+                    emsg = '和风 JWT 的项目 ID、凭据 ID、开发者 ID 三项均需填写（4~64 位字母数字）'
+                    errors.append(emsg)
+                    results['qweather_jwt'] = {'ok': False, 'message': emsg}
+                else:
+                    _ensure_qweather_keypair()
+                    in_host = str(qw_req.get('host') or '').strip().lower()
+                    host = in_host if re.fullmatch(r'[a-z0-9.-]+\.(?:qweatherapi\.com|qweather\.com)', in_host) else qweather_host(obj)
+                    if probe and not host:
+                        emsg = '尚未配置合法的和风 API Host（*.qweatherapi.com），无法实测 JWT'
+                        errors.append(emsg)
+                        results['qweather_jwt'] = {'ok': False, 'message': emsg}
+                    else:
+                        tmp_jwt = ''
+                        try:
+                            temp_val = check_qweather_jwt(host, qw_kid, qw_sub, qw_iss) if probe else None
+                            if os.path.islink(p_jwt):
+                                raise RuntimeError('拒绝覆盖符号链接 jwt.json')
+                            fd, tmp_jwt = tempfile.mkstemp(dir=QW_DIR, prefix='.jwt.')
+                            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                                json.dump({'kid': qw_kid, 'sub': qw_sub, 'iss': qw_iss, 'set_at': int(time.time())}, f)
+                                f.flush()
+                                os.fsync(f.fileno())
+                            os.chmod(tmp_jwt, 0o600)
+                            os.replace(tmp_jwt, p_jwt)
+                            tmp_jwt = ''
+                            msg = f'和风 Ed25519 JWT 实测通过（当前实况 {temp_val}°C）并已启用' if probe else '和风 JWT 凭据已保存'
+                            results['qweather_jwt'] = {'ok': True, 'message': msg}
+                            notes.append('和风 JWT 已生效')
+                        except Exception as e:
+                            if tmp_jwt:
+                                try:
+                                    os.unlink(tmp_jwt)
+                                except OSError:
+                                    pass
+                            emsg = f'和风 JWT 未通过：{str(e)[:150]}'
+                            errors.append(emsg)
+                            results['qweather_jwt'] = {'ok': False, 'message': emsg}
+
+    return {
+        'ok': len(errors) == 0,
+        'results': results,
+        'errors': errors,
+        'note': '；'.join(notes) if notes else ('实测未通过，请检查提示' if errors else '未检测到需要更新的项'),
+        'public_key': _read_public_key_text(),
+    }
+
+
+def run_json_stdin() -> int:
+    raw_in = sys.stdin.read(65536)
+    orig_fd = os.dup(1)
+    try:
+        os.dup2(2, 1)
+        shm_base = '/dev/shm' if os.path.isdir('/dev/shm') and not os.path.islink('/dev/shm') else None
+        with tempfile.TemporaryDirectory(prefix='ts-failover-json-', dir=shm_base) as work_dir:
+            os.chdir(work_dir)
+            try:
+                req = json.loads(raw_in) if raw_in.strip() else {}
+                if not isinstance(req, dict):
+                    raise ValueError('JSON 请求必须是对象')
+                resp = _run_json_stdin_inner(req)
+            except SystemExit as e:
+                resp = {'ok': False, 'error': str(e), 'errors': [str(e)], 'results': {}}
+            except Exception as e:
+                resp = {'ok': False, 'error': f'{type(e).__name__}: {str(e)[:180]}', 'errors': [str(e)[:180]], 'results': {}}
+        out_bytes = (json.dumps(resp, ensure_ascii=False) + '\n').encode('utf-8')
+        os.write(orig_fd, out_bytes)
+        return 0 if resp.get('ok') else 1
+    finally:
+        try:
+            os.close(orig_fd)
+        except OSError:
+            pass
+
+
+def _preferred_python() -> str:
+    venv_py = os.path.join(HUB, '.venv', 'bin', 'python')
+    if os.path.isfile(venv_py) and os.access(venv_py, os.X_OK):
+        return venv_py
+    return sys.executable
+
+
+def _as_ubuntu():
+    import pwd
+    u = pwd.getpwnam('ubuntu')
+    w = tempfile.mkdtemp(prefix='ts-failover-', dir='/dev/shm')
+    py = _preferred_python()
+    try:
+        os.chown(w, u.pw_uid, u.pw_gid)
+        os.chmod(w, 0o700)
+        return subprocess.call(['runuser', '-u', 'ubuntu', '--', 'env', 'HOME=/home/ubuntu', 'PYTHONDONTWRITEBYTECODE=1',
+                                'THINKSMART_FAILOVER_PROBE=0', py, '-I', '-B', os.path.abspath(__file__), *sys.argv[1:]], cwd=w)
+    finally:
+        shutil.rmtree(w, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    if os.geteuid() == 0:
+        sys.exit(_as_ubuntu())
+    pref_py = _preferred_python()
+    if (
+        not os.environ.get('TS_FAILOVER_REEXEC')
+        and os.path.abspath(pref_py) != os.path.abspath(sys.executable)
+    ):
+        env_sub = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', 'THINKSMART_FAILOVER_PROBE': '0', 'TS_FAILOVER_REEXEC': '1'}
+        sys.exit(subprocess.call([pref_py, '-I', '-B', os.path.abspath(__file__), *sys.argv[1:]], env=env_sub))
+    if '--json-stdin' in sys.argv[1:]:
+        sys.exit(run_json_stdin())
+    main()
