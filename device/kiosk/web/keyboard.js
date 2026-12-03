@@ -391,6 +391,15 @@
     // focus moving straight to another field: don't flicker
     hideTimer = setTimeout(() => { if (!editable(document.activeElement) || !document.activeElement.isConnected) hide(); }, 60);
   }, true);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && dock && dock.classList.contains('open')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const f = field;
+      hide();
+      if (f && typeof f.blur === 'function') f.blur();
+    }
+  }, true);
   // watchTimer in show()/hide() closes the keyboard if its focused field disappears
 
   window.ThinkSmartKeyboard = { create, hide, auto: true };

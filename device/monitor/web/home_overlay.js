@@ -189,11 +189,11 @@
   .vp-btn.vp-stop{background:var(--ms-soft);color:var(--ms-ink);box-shadow:inset 0 0 0 1px var(--ms)}
 
   /* 小提示：错过的闹钟（和胶囊一样大）；正在跑的倒计时（小一号，贴着上沿） */
-  #tsNotice{position:fixed;top:16px;left:50%;z-index:9430;display:flex;align-items:center;gap:12px;height:60px;padding:0 9px;border-radius:30px;white-space:nowrap;cursor:pointer;touch-action:manipulation;transform:translate3d(-50%,-20px,0);transition:opacity .15s ease,transform .22s cubic-bezier(.22,1,.36,1),visibility 0s linear .22s}
+  #tsNotice{position:fixed;top:16px;left:50%;z-index:9430;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 32px);height:60px;padding:0 9px;border-radius:30px;white-space:nowrap;cursor:pointer;touch-action:manipulation;transform:translate3d(-50%,-20px,0);transition:opacity .15s ease,transform .22s cubic-bezier(.22,1,.36,1),visibility 0s linear .22s}
   #tsNotice.show{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(-50%,var(--isl-y,0px),0);transition:opacity .15s ease,transform .22s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}
   #tsNotice .ni{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:var(--fo-soft);color:var(--fo-ink)}
   #tsNotice .ni svg{width:24px;height:24px}
-  #tsNotice b{font-size:20px;line-height:28px;font-weight:700;font-variant-numeric:tabular-nums}
+  #tsNotice b{font-size:20px;line-height:28px;font-weight:700;font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;text-overflow:ellipsis}
   #tsNotice button{position:relative;flex:none;height:44px;padding:0 18px;border:0;border-radius:22px;background:var(--ctl);color:var(--t1);box-shadow:inset 0 0 0 1px var(--line);font:700 18px/24px "Noto Sans CJK SC","PingFang SC",sans-serif;cursor:pointer;touch-action:manipulation;transition:transform .12s}
   #tsNotice button::before{content:"";position:absolute;inset:-6px -4px}
   #tsNotice button:active{transform:scale(.95)}
@@ -229,7 +229,7 @@
   html.ts-portrait #tsVoicePill.show{transform:rotate(90deg) translate3d(-50%,calc(16px + var(--isl-y,0px)),0)}
   html.ts-portrait.ts-rot270 #tsVoicePill{left:0;transform:rotate(-90deg) translate3d(-50%,-6px,0)}
   html.ts-portrait.ts-rot270 #tsVoicePill.show{transform:rotate(-90deg) translate3d(-50%,calc(16px + var(--isl-y,0px)),0)}
-  html.ts-portrait #tsNotice{top:50%;left:100%;width:max-content;transform-origin:0 0;transform:rotate(90deg) translate3d(-50%,-6px,0)}
+  html.ts-portrait #tsNotice{top:50%;left:100%;width:max-content;max-width:calc(100vh - 32px);transform-origin:0 0;transform:rotate(90deg) translate3d(-50%,-6px,0)}
   html.ts-portrait #tsNotice.show{transform:rotate(90deg) translate3d(-50%,calc(16px + var(--isl-y,0px)),0)}
   html.ts-portrait #tsNotice.mini.show{transform:rotate(90deg) translate3d(-50%,calc(5px + var(--isl-y,0px)),0)}
   html.ts-portrait.ts-rot270 #tsNotice{left:0;transform:rotate(-90deg) translate3d(-50%,-6px,0)}

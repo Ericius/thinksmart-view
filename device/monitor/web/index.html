@@ -549,6 +549,11 @@ html.ts-rot, html.ts-rot * { touch-action: none !important; }
 html[data-theme="light"] .lamp.warn, html[data-theme="light"] .amount.swp-hi, html[data-theme="light"] .uni-ms.warn,
 html[data-theme="light"] .metricline strong.warn, html[data-theme="light"] .d-top strong.warn { color: #7c5000; }
 .w-tab:active, .isp-chip:active, .fl-sort:active { transform: scale(.96); }
+.connection:active, .pin-btn:active { transform: scale(.96); background: var(--ctl-a); }
+.fl-tbl-wrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.fl-row > * { min-width: 0; }
+.fl-row .plan-tag { display: inline-block; max-width: 100%; vertical-align: middle; }
+.fl-ld, .fl-pr, .fl-ex, .fl-uni, .fl-th-btn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .scrub-pop { top: 4px; }
 @media (orientation: landscape) {
   .carriers { padding: 0 10px; gap: 6px; }
@@ -559,8 +564,8 @@ html[data-theme="light"] .metricline strong.warn, html[data-theme="light"] .d-to
 @media (orientation: portrait) {
   header.network-strip .home, header.network-strip #tsBrightness.monitor-brightness { height: 56px; }
   .isp-row { grid-template-columns: 224px minmax(0, 1fr); }
-  .isp-modal .m-head { position: relative; padding-right: 56px; }
-  .isp-modal .m-close { position: absolute; right: 0; top: 0; }
+  .isp-modal .m-head, #srvModal .m-head { position: relative; padding-right: 56px; }
+  .isp-modal .m-close, #srvModal .m-close { position: absolute; right: 0; top: 0; }
 }
 </style></head><body>
 <main class="screen">

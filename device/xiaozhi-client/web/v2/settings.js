@@ -381,7 +381,42 @@
     else if (cur === 'sys') paintSys();
   }
 
-  /* ---- 点按 ---- */
+  /* ---- 点按（加减键支持长按连调） ---- */
+  function stepOnce(b) {
+    if (!b || b.disabled) return false;
+    const { p, k } = b.dataset;
+    const lo = +b.dataset.lo, hi = +b.dataset.hi, d = +b.dataset.d, now = +val(p, k, +b.dataset.now);
+    const next = Math.max(lo, Math.min(hi, Math.round((now + d) * 100) / 100));
+    if (next === now) return false;
+    change(p, { [k]: next }, p === 'assistant' ? 900 : 500);
+    return true;
+  }
+  let stepT1 = 0, stepT2 = 0, stepHeldUntil = 0;
+  const stopStepHold = () => { clearTimeout(stepT1); clearInterval(stepT2); stepT1 = 0; stepT2 = 0; };
+  $('settingsPanel').addEventListener('pointerdown', e => {
+    if (e.button != null && e.button > 0) return;
+    const t = elTarget(e);
+    const b = t && t.closest && t.closest('[data-c="step"]');
+    if (!b || b.disabled) return;
+    stopStepHold();
+    const { p, k, d } = b.dataset;
+    const findCur = () => $('settingsPanel').querySelector(`[data-c="step"][data-p="${p}"][data-k="${k}"][data-d="${d}"]`);
+    stepT1 = setTimeout(() => {
+      stepHeldUntil = performance.now() + 500;
+      if (!stepOnce(findCur())) { stopStepHold(); return; }
+      stepT2 = setInterval(() => {
+        stepHeldUntil = performance.now() + 300;
+        if (!stepOnce(findCur())) stopStepHold();
+      }, 110);
+    }, 400);
+    const up = () => {
+      stopStepHold();
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+    };
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+  });
   $('settingsPanel').addEventListener('click', e => {
     const t = elTarget(e);
     const b = t && t.closest && t.closest('[data-c]');
@@ -399,10 +434,8 @@
       advOpen[b.dataset.v] = !advOpen[b.dataset.v];
       paint();
     } else if (c === 'step') {
-      if (b.disabled) return;
-      const lo = +b.dataset.lo, hi = +b.dataset.hi, d = +b.dataset.d, now = +val(p, k, +b.dataset.now);
-      const next = Math.max(lo, Math.min(hi, Math.round((now + d) * 100) / 100));
-      if (next !== now) change(p, { [k]: next }, p === 'assistant' ? 900 : 500);
+      if (performance.now() < stepHeldUntil) { stepHeldUntil = 0; return; }
+      stepOnce(b);
     } else if (c === 'word') {
       const on = val('assistant', 'wake_words', D.assistant.wake_words.filter(w => w.on).map(w => w.raw));
       const next = on.includes(b.dataset.v) ? on.filter(w => w !== b.dataset.v) : [...on, b.dataset.v];

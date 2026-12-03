@@ -72,7 +72,7 @@ main {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  height: 42px;
+  height: 44px;
   padding: 0 16px;
   border-radius: 999px;
   background: var(--sv-soft);
@@ -84,7 +84,7 @@ main {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 42px;
+  height: 44px;
   padding: 0 16px;
   border-radius: 999px;
   background: var(--ctl);
@@ -92,7 +92,11 @@ main {
   font-size: 16px;
   font-weight: 700;
 }
-.net-pill:active { background: var(--ctl2); }
+.net-pill:active { background: var(--ctl2); transform: scale(0.97); }
+:root[data-theme="light"] .net-pill,
+:root[data-theme="light"] .mini-btn,
+:root[data-theme="light"] .eye { box-shadow: inset 0 0 0 1px var(--line); }
+:root[data-theme="light"] .add { border-color: #b5ab9b; }
 
 .clock-box { margin: auto 0; }
 .clock-t {
@@ -233,7 +237,11 @@ footer b { color: var(--t2); font-weight: 700; }
   display: none;
   flex-direction: column;
   padding: 24px 32px;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
+.pane::-webkit-scrollbar { display: none; }
+html.tskb-open #paneJoin { padding-bottom: 300px; }
 .pane.on { display: flex; }
 .bar { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
 .bar h3 { flex: 1; font-size: 28px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -247,7 +255,7 @@ footer b { color: var(--t2); font-weight: 700; }
   place-items: center;
   flex: none;
 }
-.icon-btn:active, .net:active, .add:active { transform: scale(0.97); }
+.icon-btn:active, .net:active, .add:active, .mini-btn:active, .cta:active, .primary:active, .link:active, .eye:active { transform: scale(0.97); }
 .icon-btn.spin svg { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -831,6 +839,57 @@ $('inPw').addEventListener('keydown', e => {
   if (!canConnect()) { e.preventDefault(); return; }
   connect();
 });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !$('sheet').classList.contains('open')) return;
+  if ($('paneJoin').classList.contains('on')) {
+    if (!busy) showList();
+  } else {
+    closeSheet();
+  }
+  e.preventDefault();
+});
+(function initPortraitTouchScroll() {
+  let ps = null;
+  const pt = (cx, cy) => {
+    const r = document.documentElement;
+    if (!r.classList.contains('ts-portrait')) return { x: cx, y: cy };
+    return r.classList.contains('ts-rot270') ? { x: innerHeight - cy, y: cx } : { x: cy, y: innerWidth - cx };
+  };
+  const findSc = t => {
+    for (let n = (t && t.nodeType === 3 ? t.parentElement : t); n && n.nodeType === 1; n = n.parentElement) {
+      if (n.classList && n.classList.contains('sheet')) break;
+      const cs = getComputedStyle(n);
+      if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && n.scrollHeight > n.clientHeight + 2) return n;
+    }
+    return null;
+  };
+  addEventListener('pointerdown', e => {
+    ps = null;
+    if (!document.documentElement.classList.contains('ts-portrait') || (e.button != null && e.button > 0)) return;
+    const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+    if (!t || !t.closest || !t.closest('.sheet.open') || t.closest('input')) return;
+    const sc = findSc(t);
+    if (!sc) return;
+    const p = pt(e.clientX, e.clientY);
+    ps = { el: sc, id: e.pointerId, x0: p.x, y0: p.y, st0: sc.scrollTop, on: false };
+  }, true);
+  addEventListener('pointermove', e => {
+    if (!ps || e.pointerId !== ps.id) return;
+    const p = pt(e.clientX, e.clientY);
+    const dx = p.x - ps.x0, dy = p.y - ps.y0;
+    if (!ps.on) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+      if (Math.abs(dy) < Math.abs(dx) * 0.9) { ps = null; return; }
+      ps.on = true; ps.x0 = p.x; ps.y0 = p.y; ps.st0 = ps.el.scrollTop;
+      return;
+    }
+    ps.el.scrollTop = ps.st0 - (p.y - ps.y0);
+    if (e.cancelable) e.preventDefault();
+  }, { capture: true, passive: false });
+  const end = e => { if (ps && e.pointerId === ps.id) ps = null; };
+  addEventListener('pointerup', end, true);
+  addEventListener('pointercancel', end, true);
+})();
 
 tick();
 setInterval(tick, 1000);

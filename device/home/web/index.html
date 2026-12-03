@@ -1837,12 +1837,21 @@ html[data-theme="light"] .app #ab-messages:not(.amber) { color: var(--ms-ink); }
 }
 .mp-head .tp-clock { padding-right: 0; }
 html[data-theme="light"] .tp-mode { box-shadow: 0 0 0 1px var(--line); }
-.ring .rt small, .s-act-lbl, .amb-card b i, .ta-sc.lay::after, .tp-amb .ta-sc.lay::after, .sp-sc em, .wp-st span, .wp-pol span, .wp-hpop, .cp-i-pin { font-size: 15px; }
+.ring .rt small, .s-act-lbl, .amb-card b i, .ta-sc.lay::after, .tp-amb .ta-sc.lay::after, .sp-sc em, .wp-st span, .wp-pol span, .wp-hpop, .cp-i-pin, .m-src-tag { font-size: 15px; }
 .wp-hpop { height: 18px; line-height: 18px; }
 .amb-head-pill { font-size: 17px; }
 .amb-card b { font-size: 20px; }
 .amb-lay { font-weight: 700; }
-html[data-theme="light"] .who-b.on, html[data-theme="light"] .reply-home { color: #faf8f4; }
+html[data-theme="light"] .reply-home, html[data-theme="light"] .who-b:not(.on), html[data-theme="light"] .reply-q, html[data-theme="light"] .amb-layer-box, html[data-theme="light"] .amb-sliders .vol-wrap { box-shadow: inset 0 0 0 1px var(--line); }
+.reply-mic.rec { color: #0a101c; }
+html[data-theme="light"] .reply-mic.rec { color: #faf8f4; }
+.sp-wake.off .sp-wt { pointer-events: none; }
+.modal:not(.msg-page) { overflow-y: auto; }
+body:has(#tpage.show[data-view="night"]) .toast { bottom: 224px; background: #211c17; border-color: #3a3127; color: #d0bfa6; }
+.cal-arw, .cal-now, .cal-cd-pill { position: relative; }
+.cal-arw::before, .cal-now::before, .cal-cd-pill::before { content: ""; position: absolute; inset: -4px 0; }
+.cde-subbtn::before { content: ""; position: absolute; inset: -5px 0; }
+.wp-alert, .cde-q { min-height: 44px; }
 html[data-theme="light"] .s-cd-r:not(.is-today) em, html[data-theme="light"] .cde-prev b { color: var(--fo-ink); }
 .cp-clean.sure, .cp-act.del.sure { color: #0a101c; }
 html[data-theme="light"] .cp-clean.sure, html[data-theme="light"] .cp-act.del.sure { color: #faf8f4; }
@@ -1856,6 +1865,7 @@ html[data-theme="light"] .calc-grid { --c-op-bg: #c96800; --c-op-fg: #faf8f4; }
   .wp-head::after, .cp-head::after { margin-top: -10px; }
   .tr-home { left: 16px; top: 14px; }
   .tr-clock { position: absolute; right: 16px; top: 22px; color: var(--t1); }
+  .amb-layer-box { flex-wrap: wrap; }
   html.tskb-open .modal.cd-edit, html.tskb-open .modal.cd-edit.show { top: 64px; max-height: calc(100% - 380px); }
 }
 
@@ -4973,6 +4983,21 @@ const ntVol = dv => {
 };
 $('ntDn').onclick = () => ntVol(-5);
 $('ntUp').onclick = () => ntVol(5);
+[['ntDn', -5], ['ntUp', 5]].forEach(([id, dv]) => {
+  const b = $(id);
+  if (!b) return;
+  let t1 = 0, t2 = 0, held = false;
+  const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = 0; t2 = 0; };
+  b.addEventListener('pointerdown', e => {
+    if (e.button && e.button !== 0) return;
+    stop(); held = false;
+    t1 = setTimeout(() => { held = true; ntArmOff(12000); ntVol(dv); t2 = setInterval(() => { ntArmOff(12000); ntVol(dv); }, 120); }, 400);
+  });
+  b.addEventListener('pointerup', stop);
+  b.addEventListener('pointercancel', stop);
+  b.addEventListener('pointerleave', stop);
+  b.addEventListener('click', e => { if (held) { e.preventDefault(); e.stopImmediatePropagation(); held = false; } }, true);
+});
 async function stopSleepSession() {
   invalidateStateEtag();
   try {
@@ -5534,19 +5559,26 @@ function buildCalcPad() {
     tapeCnt: $('calcTapeCnt'), tapeList: $('calcTapeList'),
   };
   // 手指一碰（pointerdown）就算一次按键，不等松手
-  let activeBtn = null;
+  let activeBtn = null, ckBsT1 = 0, ckBsT2 = 0;
+  const clearCkBs = () => { clearTimeout(ckBsT1); clearInterval(ckBsT2); ckBsT1 = 0; ckBsT2 = 0; };
   pad.addEventListener('pointerdown', e => {
     if (e.button && e.button !== 0) return;
     const btn = e.target.closest('[data-ck]');
     if (!btn) return;
     e.preventDefault();
+    clearCkBs();
     if (activeBtn && activeBtn !== btn) activeBtn.classList.remove('ck-press');
     clearTimeout(btn._ckT);
     activeBtn = btn; btn._ckAt = performance.now();
     btn.classList.add('ck-press');
-    handleCalcKey(btn.dataset.ck);
+    const ck = btn.dataset.ck;
+    handleCalcKey(ck);
+    if (ck === 'bs') {
+      ckBsT1 = setTimeout(() => { ckBsT2 = setInterval(() => handleCalcKey('bs'), 75); }, 400);
+    }
   });
   const endPadPress = () => {
+    clearCkBs();
     if (!activeBtn) return;
     const b = activeBtn; activeBtn = null;
     clearTimeout(b._ckT);

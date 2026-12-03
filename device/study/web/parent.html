@@ -32,7 +32,7 @@ try {
   --accent: #0b7470;
   --accent-ink: #faf8f4;
   --series: #0b7470;
-  --good: #0ca30c;
+  --good: #0a870a;
   --warning: #fab219;
   --serious: #ec835a;
   --critical: #d03b3b;
@@ -55,6 +55,7 @@ try {
     --accent: #5ab8ff;
     --accent-ink: #0a101c;
     --series: #5ab8ff;
+    --good: #2fd06b;
     --absent: #55627c;
     --empty: #1d2840;
     --hover: rgba(255,255,255,0.06);
@@ -64,7 +65,7 @@ try {
   color-scheme: dark;
   --page: #0a101c; --surface: #121a2b; --ink: #f2f5fb; --ink-2: #b4bfd4; --muted: #8a96ad;
   --grid: #232e45; --axis: #3a465e; --ring: rgba(255,255,255,0.10); --card-ring: transparent; --accent: #5ab8ff; --accent-ink: #0a101c;
-  --series: #5ab8ff; --absent: #55627c; --empty: #1d2840; --hover: rgba(255,255,255,0.06);
+  --series: #5ab8ff; --good: #2fd06b; --absent: #55627c; --empty: #1d2840; --hover: rgba(255,255,255,0.06);
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -238,6 +239,27 @@ details summary::after { font-size: 14px; }
 .wrap { padding-top: max(16px, env(safe-area-inset-top)); padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
 /* ===== 2026-11-20 Claude：嵌在管理后台里 ===== */
 html[data-embed] .theme { display: none; }
+/* ===== 2026-12-04 家长伴学页统一触控热区、可读性与异常状态横幅优化（整数 px，仅 400/700 字重） ===== */
+#dayError {
+  margin: 12px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--empty);
+  box-shadow: inset 0 0 0 1px var(--critical); color: var(--critical); font-size: 14px; font-weight: 700;
+}
+.actions { flex-wrap: wrap; }
+@media (max-width: 380px) {
+  .theme button svg { display: none; }
+  .theme button { padding: 6px 10px; }
+  .actions { gap: 6px; }
+}
+#trendTable { overflow-x: auto; }
+.theme button { min-height: 42px; }
+details summary { min-height: 44px; align-items: center; }
+details summary:active { opacity: .72; }
+.pill, .bars .val, table, #tip, .tile .d, .legend, .foot { font-size: 14px; }
+.hours .h, .ticks, .chart text, .chart text.vl { font-size: 13px; }
+@media (max-width: 720px) {
+  .hours { row-gap: 6px; }
+  .cell { height: 18px; }
+}
 </style>
 </head>
 <body>
@@ -321,7 +343,7 @@ const STATES = [
   ['drift', '走神', 'var(--serious)'],
   ['distract', '玩手机 / 玩东西 / 犯困', 'var(--critical)'],
   ['absent', '不在座位', 'var(--absent)'],
-  ['unknown', '无法判断', '#8999bb'],
+  ['unknown', '无法判断', '#64748b'],
 ];
 const STATE = Object.fromEntries(STATES.map(s => [s[0], s]));
 const ISSUE = { phone: '玩手机/平板', playing: '玩东西', sleep: '犯困', focus: '走神', posture: '坐姿', eyes: '离太近' };

@@ -157,7 +157,7 @@ class IntercomWindow(Gtk.Window):
         .avatar-title {
             color: #f8fafc;
             font-size: 28px;
-            font-weight: bold;
+            font-weight: 700;
         }
         .status-pill {
             background-color: rgba(15, 23, 42, 0.82);
@@ -175,7 +175,7 @@ class IntercomWindow(Gtk.Window):
         .status-text {
             color: #ffffff;
             font-size: 20px;
-            font-weight: bold;
+            font-weight: 700;
         }
         .pip-frame {
             background-color: #000000;
@@ -185,7 +185,7 @@ class IntercomWindow(Gtk.Window):
         }
         .hangup-btn {
             background-image: none;
-            background-color: #ef4444;
+            background-color: #dc2626;
             color: #ffffff;
             border-radius: 32px;
             border: 2px solid rgba(255, 255, 255, 0.25);
@@ -197,10 +197,10 @@ class IntercomWindow(Gtk.Window):
         .hangup-lbl {
             color: #ffffff;
             font-size: 22px;
-            font-weight: bold;
+            font-weight: 700;
         }
         .hangup-btn:active {
-            background-color: #dc2626;
+            background-color: #b91c1c;
         }
         """
         provider = Gtk.CssProvider()

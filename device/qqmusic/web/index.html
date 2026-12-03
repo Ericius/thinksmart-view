@@ -1375,7 +1375,12 @@ html.ts-rot, html.ts-rot * { touch-action: none !important; }
 /* ===== 2026-12-03 UI 一致性、字号与触控体验统一优化（整数 px，仅 400/700 字重，字号 >= 15px） ===== */
 .tab-btn, .home-btn, .q-badge, .np-state-tag, .user-pill, .btn-green, .btn-ghost, .chip, .pl-name, .acc-sub, .vip-tag,
 .sug-badge, .row-dur, .row-dur.live-tag, .rr-pos, .rr-lbl, .rr-title, .rc-ep-btn, .rc-sub, .rep-mark, .rep-sub,
-.rep-sort-btn, .rep-back, .qr-img-box, .card-s, .acc-hero-sub, .acc-setting-card p, #radioHeroSub, #btnRadioDsp, #toplistDesc { font-size: 15px; }
+.rep-sort-btn, .rep-back, .qr-img-box, .card-s, .acc-hero-sub, .acc-setting-card p, #radioHeroSub, #btnRadioDsp, #toplistDesc,
+.acc-state-pill, .acc-hero-sync, .rc-pill, .hero-s { font-size: 15px; }
+.rc-pill { height: 24px; line-height: 24px; padding: 0 8px; }
+.seg .chip { height: 42px; font-size: 15px; }
+.btn-voice { height: 48px; font-size: 15px; }
+.rep-left { flex: 1 1 210px; }
 .hd-set-btn { margin-left: auto; }
 @media (orientation: landscape) {
   .rail { padding: 12px 0 10px; gap: 4px; }
@@ -1386,13 +1391,16 @@ html[data-theme="light"] body { background: linear-gradient(150deg, #dbe3de 0%, 
 html[data-theme="light"] #sleepSub.error { color: #b42318; }
 .btn-voice.err { border-color: #ff7b7b; color: #ffb4b4; }
 html[data-theme="light"] .btn-voice.err { border-color: #d97373; color: #b42318; background: #fbeaea; }
+html[data-theme="light"] .btn-voice:active { background: var(--green); color: var(--green-ink); }
+html[data-theme="light"] .rr-item:active { background: var(--panel-2); }
+html[data-theme="light"] #sleepMenu .slp-opt:not(.on) { border-color: var(--line); }
 html[data-theme="light"] #sleepMenu .slp-opt:active { background: #dfd7c8; }
 html[data-theme="light"] .search-input::placeholder { color: var(--muted); }
 .rc-ep-btn::before { content: ""; position: absolute; inset: -8px -6px; }
 .rr-del, .search-clear { position: relative; }
 .rr-del::before, .search-clear::before { content: ""; position: absolute; inset: -6px; }
 .vol-slider { min-height: 40px; }
-.pl-card:active, .rail-acc-btn:active, .user-pill:active { transform: scale(.96); }
+.pl-card:active, .rail-acc-btn:active, .user-pill:active, .btn-voice:active, .qual-btn:active, .rr-item:active { transform: scale(.96); }
 @media (orientation: portrait) {
   .search-bar { gap: 8px; }
   .search-bar .btn-ghost, .search-bar .btn-green, .search-bar .btn-voice { padding: 0 12px; }
@@ -4100,6 +4108,32 @@ function addDigit(d) {
   const el = document.getElementById('uinInput');
   if (el.value.length < 12) el.value += d;
 }
+
+(() => {
+  const bs = document.querySelector('#viewAccount .numpad .num-key.fn:last-child');
+  if (!bs) return;
+  let t1 = 0, t2 = 0, held = false;
+  const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = 0; t2 = 0; };
+  bs.addEventListener('pointerdown', (e) => {
+    if (e.button && e.button !== 0) return;
+    stop(); held = false;
+    t1 = setTimeout(() => {
+      held = true;
+      const step = () => {
+        const el = document.getElementById('uinInput');
+        if (el && el.value) el.value = el.value.slice(0, -1);
+      };
+      step();
+      t2 = setInterval(step, 70);
+    }, 400);
+  });
+  bs.addEventListener('pointerup', stop);
+  bs.addEventListener('pointercancel', stop);
+  bs.addEventListener('pointerleave', stop);
+  bs.addEventListener('click', (e) => {
+    if (held) { e.preventDefault(); e.stopImmediatePropagation(); held = false; }
+  }, true);
+})();
 
 let bindBusy = false;
 async function bindUin() {

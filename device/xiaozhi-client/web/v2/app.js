@@ -159,7 +159,7 @@ function stopSheetScroll(clearActive = true) {
 }
 function findSheetScroller(t) {
   for (let n = (t && t.nodeType === 3 ? t.parentElement : t); n && n.nodeType === 1; n = n.parentElement) {
-    if (n.classList && (n.classList.contains('sheet') || n.classList.contains('app'))) break;
+    if ((n.classList && (n.classList.contains('sheet') || n.classList.contains('app'))) || n.id === 'tsVoiceCard') break;
     const cs = getComputedStyle(n);
     if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && n.scrollHeight > n.clientHeight + 2) return n;
   }
@@ -177,7 +177,7 @@ function findSheetScroller(t) {
     if (e.button != null && e.button > 0) return;
     const t = elTarget(e);
     if (!t || !t.closest) return;
-    const sh = t.closest('.sheet.on') || (document.documentElement.classList.contains('ts-portrait') && t.closest('.app'));
+    const sh = t.closest('.sheet.on') || (document.documentElement.classList.contains('ts-portrait') && (t.closest('.app') || t.closest('#tsVoiceCard.show')));
     if (!sh || t.closest('input[type="text"], input[type="password"], input[type="search"], input[type="range"], .bar, textarea, input[data-rc-range]')) return;
     const sc = findSheetScroller(t);
     if (!sc) return;
@@ -1270,6 +1270,20 @@ $('settingsClose').addEventListener('click', () => {
   blurSheetInput();
   clearTimeout(dispPollTimer); dispPollTimer = 0;
   $('settings').classList.remove('on');
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || document.body.classList.contains('ringing')) return;
+  if ($('sheet').classList.contains('on')) {
+    openSheet(false);
+    e.preventDefault();
+  } else if ($('wifi').classList.contains('on')) {
+    if ($('wJoin').classList.contains('on') && !wifi.busy) wifiList();
+    else closeWifi();
+    e.preventDefault();
+  } else if ($('settings').classList.contains('on')) {
+    $('settingsClose').click();
+    e.preventDefault();
+  }
 });
 
 /* ---- 设置 → 对话: the current model's conversation ---- */

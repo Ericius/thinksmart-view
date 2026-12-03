@@ -2187,18 +2187,43 @@ html[data-theme="light"] .tcalc-panel { --tc-op-bg: #c96800; --tc-op-fg: #faf8f4
 .cw-act-btn, .cw-empty-step, .cw-subj-btn, .cw-snap-modal .btn-outline, .cw-snap-modal .btn-solid,
 .cw-digest-left, .cw-digest-chip, .cw-deep-box, .cw-formula-box, .cw-rot-alert, .cw-snap-hint,
 .cw-subj-tag, .cw-page-pill, .board-cw-bar, .mb-badge-cnt, .mb-tag, .mb-meta, .mb-note, .mb-act,
-.sprint-bar, .sprint-bar small, html.portrait-ui .more-hint > span { font-size: 15px; }
+.sprint-bar, .sprint-bar small, .sprint-bar-txt, .sprint-go-btn, .mb-solo-btn, .mb-retest-btn, .mb-del-btn,
+.quiz-tap-hint, .found-sub, .alt-hd, .alt-badge, .alt-steps, .alt-cmp, .btn-outline, .ph-btn-row .btn-outline,
+.mp-key.wide, .hist-list.edit .hist-del, .feyn-inp, .sc-state, .step-card.compact .sc-title, .step-card.locked .sc-title,
+.step-card.locked .sc-board, .sc-replay-mini, .formula-veil, .quiz-tag, .quiz-mtag, .quiz-mini-btn, .chain-done-row,
+.quiz-num-ph, .quiz-rescue-btn, .fpick-hd, .quiz-tip, .nudge-txt, .radar-txt, .sprint-rep-row, .sprint-rep-adv,
+.subq-pill, .subq-proven, .found-body, .clever-chip, .polya-banner, .rubric-hd, .rubric-paper, .rubric-ck,
+.solo-badge, .solo-timer, .solo-guide, .solo-exit-btn, .solo-sub, .geo-model-chip, .arch-hd, .arch-bone,
+.arch-ins, .ra-badge, .arch-tbl, .sum-desc, .sum-ph-row .btn-solid, .sum-ph-row .btn-outline,
+.sum-acts .btn-solid, .sum-acts .btn-outline, .sum-acts .btn-hard, .feynman-box, .feyn-puz-pill,
+html.portrait-ui .more-hint > span { font-size: 15px; }
+.quiz-text-inp {
+  height: 48px; padding: 0 12px; border-radius: 10px; border: 2px solid var(--amber);
+  background: var(--panel); color: var(--text); font-size: 16px; min-width: 0; outline: none;
+}
+.feyn-inp { height: 44px; }
+.quiz-num-row .feyn-inp { height: 48px; }
+.sprint-go-btn, .mb-solo-btn, .mb-retest-btn, .mb-del-btn, .side-tab, .cam-hud-pill, .cam-mode-tab,
+.scratch-btn, .scratch-sub, .solo-exit-btn, .cw-snap-modal .btn-outline, .cw-snap-modal .btn-solid,
+html.portrait-ui .dd-btn { min-height: 40px; }
+.subq-pill, .msim-btn, .radar-ack-btn, .sum-mini-act { position: relative; }
+.subq-pill::after, .msim-btn::after, .radar-ack-btn::after, .sum-mini-act::after { content: ""; position: absolute; inset: -6px -4px; }
 .cw-act-btn { position: relative; min-height: 40px; }
 .cw-act-btn::before { content: ""; position: absolute; inset: -4px -2px; }
 .cw-peek-acts .btn-solid, .cw-peek-acts .btn-outline { height: 42px; padding: 0 14px; font-size: 15px; }
 .cw-subj-btn { min-height: 40px; }
+html.portrait-ui #dictRoot, html.portrait-ui .dc-wrap { flex: 0 0 auto !important; min-height: auto !important; }
+.dc-ctrl-btn:disabled, .dc-pack-btn:disabled { opacity: 0.45; pointer-events: none; }
+.dc-prog-bar { transition: none; }
 html.portrait-ui .subq-relay-bar { height: auto; min-height: 48px; padding-top: 4px; padding-bottom: 4px; }
 html.portrait-ui .scratch-bar { max-width: calc(100% - 168px); }
 .home-btn:active, .nav-tab:active, .mode-pill:active, .icon-btn:active, .btn-solid:active, .btn-outline:active,
 .mp-key:active, .side-tab:active, .hist-clr-btn:active, .ph-note-chip:active, .ph-page-tab:active, .cam-hud-pill:active,
 .cam-mode-tab:active, .cw-act-btn:active, .cw-subj-btn:active, .cw-stat-pill:active, .cw-page-pill:active,
 .q-tool:active, .scratch-btn:active, .scratch-sub:active, .msim-btn:active, .snap-thumb-btn:active,
-.qa-chip:active, .c-btn:active, .step-dot-btn:active, .tset-seg button:active, .tset-wide:active, .tset-x:active { transform: scale(.96); }
+.qa-chip:active, .c-btn:active, .step-dot-btn:active, .tset-seg button:active, .tset-wide:active, .tset-x:active,
+.dc-ctrl-btn:active, .dc-pill:active, .dc-word-item:active, .quiz-nkey:active,
+.sprint-go-btn:active, .mb-solo-btn:active, .mb-retest-btn:active, .mb-del-btn:active { transform: scale(.96); }
 
 /* ===== 2026-11-30 Claude 第三轮：顶栏不折行（原来五个板块时「主 / 页」「精选真题 / 库」各折成两行），
    竖版或出现「电子黑板」时用短名（真题库 · 高拍仪 · 电子黑板）；卡片标题换行不拆词 ===== */
@@ -3106,6 +3131,57 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
   window.mpClear = () => {
     $('customQInput').value = '';
   };
+  (() => {
+    let mpT1 = 0, mpT2 = 0, mpHeld = false;
+    const stopMp = () => { clearTimeout(mpT1); clearInterval(mpT2); mpT1 = 0; mpT2 = 0; };
+    const mpEl = $('mathPad');
+    if (mpEl) {
+      mpEl.addEventListener('pointerdown', e => {
+        if (e.button && e.button !== 0) return;
+        const b = e.target.closest('[onclick*="mpBack"]');
+        if (!b) return;
+        stopMp(); mpHeld = false;
+        mpT1 = setTimeout(() => { mpHeld = true; window.mpBack(); mpT2 = setInterval(() => window.mpBack(), 70); }, 400);
+      });
+      mpEl.addEventListener('pointerup', stopMp);
+      mpEl.addEventListener('pointercancel', stopMp);
+      mpEl.addEventListener('pointerleave', stopMp);
+      mpEl.addEventListener('click', e => {
+        if (mpHeld && e.target.closest('[onclick*="mpBack"]')) {
+          e.preventDefault(); e.stopImmediatePropagation(); mpHeld = false;
+        }
+      }, true);
+    }
+    let qnT1 = 0, qnT2 = 0, qnHeldUntil = 0;
+    const stopQn = () => { clearTimeout(qnT1); clearInterval(qnT2); qnT1 = 0; qnT2 = 0; };
+    document.addEventListener('pointerdown', e => {
+      if (e.button && e.button !== 0) return;
+      const b = e.target.closest && e.target.closest('[onclick*="qNumBack"]');
+      if (!b) return;
+      stopQn();
+      qnT1 = setTimeout(() => {
+        qnHeldUntil = performance.now() + 500;
+        window.qNumBack();
+        qnT2 = setInterval(() => {
+          qnHeldUntil = performance.now() + 260;
+          if (quizNumInput) window.qNumBack();
+          else stopQn();
+        }, 70);
+      }, 400);
+      const up = () => {
+        stopQn();
+        window.removeEventListener('pointerup', up, true);
+        window.removeEventListener('pointercancel', up, true);
+      };
+      window.addEventListener('pointerup', up, true);
+      window.addEventListener('pointercancel', up, true);
+    });
+    document.addEventListener('click', e => {
+      if (performance.now() < qnHeldUntil && e.target.closest && e.target.closest('[onclick*="qNumBack"]')) {
+        e.preventDefault(); e.stopImmediatePropagation(); qnHeldUntil = 0;
+      }
+    }, true);
+  })();
 
   /* ---------- On-Screen Voice Recording (Problem Input, Socratic Quiz Answer & Follow-up Q&A) ---------- */
   function syncVoiceRecButtons() {
@@ -10456,9 +10532,9 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
   function drawPillLabel(ctx, text, cx, cy, color, pal, placedBoxes, hitMeta = null) {
     if (!text) return;
     ctx.save();
-    ctx.font = '700 14px "Noto Sans CJK SC", sans-serif';
+    ctx.font = '700 15px "Noto Sans CJK SC", sans-serif';
     const tw = Math.ceil(ctx.measureText(text).width);
-    const pw = tw + 14, ph = 24;
+    const pw = tw + 16, ph = 26;
     const [rx, ry] = resolveBoxSlot(placedBoxes, cx, cy, pw, ph);
     if (hitMeta) {
       canvasHitBoxes.push({
@@ -10655,9 +10731,9 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
     } else {
       colCount = Math.max(aStr.length, bStr.length, numOnly && !numOnly.includes('.') ? numOnly.length : 0, 2);
     }
-    const cellW = 36, opW = 34;
+    const cellW = 38, opW = 34;
     const boxW = opW + colCount * cellW + 24;
-    const boxH = d.rule ? 204 : 172;
+    const boxH = d.rule ? 208 : 174;
     const bx = Math.max(40, Math.min(660 - boxW, Number(d.x) || 210));
     const by = Math.max(44, Math.min(390 - boxH, Number(d.y) || 88));
     return { bx, by, boxW, boxH, cellW, opW };
@@ -10849,7 +10925,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
         ctx.lineTo(d.ox, d.oy - d.ylen * prog);
         ctx.stroke();
         if (prog > 0.8) {
-          ctx.font = '700 14px "Noto Sans CJK SC", sans-serif';
+          ctx.font = '700 15px "Noto Sans CJK SC", sans-serif';
           ctx.fillStyle = pal.main;
           ctx.fillText('x', d.ox + d.xlen + 8, d.oy + 5);
           ctx.fillText('y', d.ox - 14, d.oy - d.ylen - 4);
@@ -10896,7 +10972,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
         ctx.stroke();
         const nBars = numVals.length;
         const slotW = cw / nBars;
-        ctx.font = '700 13px "Noto Sans CJK SC", sans-serif';
+        ctx.font = '700 15px "Noto Sans CJK SC", sans-serif';
         ctx.textAlign = 'center';
         const linePts = [];
         for (let i = 0; i < nBars; i++) {
@@ -11058,7 +11134,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
           ctx.lineTo(d.x + c * colW, d.y + th);
           ctx.stroke();
         }
-        ctx.font = '700 14px "Noto Sans CJK SC", sans-serif';
+        ctx.font = '700 15px "Noto Sans CJK SC", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = pal.noteText;
@@ -11171,7 +11247,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
           const cxCol = Math.round(xStart + (c + 0.5) * cellW);
           const colObj = cols[c];
           if (colObj.hdr) {
-            ctx.font = '700 11px "Noto Sans CJK SC", sans-serif';
+            ctx.font = '700 15px "Noto Sans CJK SC", sans-serif';
             ctx.fillStyle = colObj.isDot ? pal.aux : pal.noteText;
             ctx.fillText(colObj.hdr, cxCol, yHdr);
           }
@@ -11202,9 +11278,9 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
           ctx.fillText(resTxt, Math.round(xStart + (cols.length * cellW) / 2), yRes);
         }
         if (d.rule) {
-          ctx.font = '700 12px "Noto Sans CJK SC", sans-serif';
+          ctx.font = '700 15px "Noto Sans CJK SC", sans-serif';
           ctx.fillStyle = pal.aux;
-          ctx.fillText('🔍 ' + d.rule, Math.round(bx + boxW / 2), by + boxH - 16, Math.max(80, boxW - 20));
+          ctx.fillText('🔍 ' + d.rule, Math.round(bx + boxW / 2), by + boxH - 17, Math.max(80, boxW - 20));
         }
         if (prog > 0.7) {
           canvasHitBoxes.push({
@@ -11264,8 +11340,8 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
     } else if (op === 'seg_bar' && d.label && prog > 0.5) {
       const col = d.role === 'aux' ? pal.aux : pal.teal;
       const sameRowCount = (allSegBars || []).filter(sb => Math.abs(sb.y - d.y) < 22).length;
-      ctx.font = '700 14px "Noto Sans CJK SC", sans-serif';
-      const pw = Math.ceil(ctx.measureText(d.label).width) + 14;
+      ctx.font = '700 15px "Noto Sans CJK SC", sans-serif';
+      const pw = Math.ceil(ctx.measureText(d.label).width) + 16;
       if (sameRowCount <= 1 && d.x >= pw + 14 && d.x <= 240 && d.label.length <= 10) {
         drawPillLabel(ctx, d.label, Math.max(8 + pw / 2, d.x - pw / 2 - 10), d.y, col, pal, placedBoxes, hitMeta);
       } else {
@@ -11274,8 +11350,8 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
     } else if (op === 'brace' && d.label && prog > 0.65) {
       const isVert = Math.abs(d.y2 - d.y1) > Math.abs(d.x2 - d.x1);
       const bSide = braceSideForOp(d, stageOps);
-      ctx.font = '700 14px "Noto Sans CJK SC", sans-serif';
-      const tw = Math.ceil(ctx.measureText(d.label).width) + 14;
+      ctx.font = '700 15px "Noto Sans CJK SC", sans-serif';
+      const tw = Math.ceil(ctx.measureText(d.label).width) + 16;
       if (isVert) drawPillLabel(ctx, d.label, d.x1 + bSide * (25 + tw / 2), (d.y1 + d.y2) / 2, pal.teal, pal, placedBoxes, hitMeta);
       else drawPillLabel(ctx, d.label, (d.x1 + d.x2) / 2, d.y1 + bSide * 31, pal.teal, pal, placedBoxes, hitMeta);
     } else if (op === 'circle' && d.label && prog > 0.7) {
@@ -12183,7 +12259,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
       ctx.beginPath();
       ctx.arc(px, py, 7, 0, Math.PI * 2);
       ctx.fill();
-      ctx.font = '700 14px "Noto Sans CJK SC", sans-serif';
+      ctx.font = '700 15px "Noto Sans CJK SC", sans-serif';
       ctx.fillText(`${msim.a_lbl || 'P'}(${Math.round(t * 100)}%)`, px + 10, py - 10);
       ctx.restore();
       return;
@@ -12207,7 +12283,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
     ctx.lineTo(x1, ty);
     ctx.stroke();
 
-    ctx.font = '700 13px "Noto Sans CJK SC", sans-serif';
+    ctx.font = '700 15px "Noto Sans CJK SC", sans-serif';
     ctx.textAlign = 'center';
     if (msim.kind === 'meet') {
       const ax = x0 + span * (msim.r1 || 0.56) * t;
@@ -14582,6 +14658,8 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
       }
     };
     im.src = dictState.snap_url;
+    const vd = $('viewDictation');
+    if (vd) vd.scrollTop = 0;
     m.classList.add('show');
   };
 
@@ -15269,19 +15347,26 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
       ops: { '+': grid.querySelector('[data-tck="+"]'), '−': grid.querySelector('[data-tck="−"]'), '×': grid.querySelector('[data-tck="×"]'), '÷': grid.querySelector('[data-tck="÷"]'), '^': grid.querySelector('[data-tck="^"]') },
     };
     // 手指一碰就算一次按键；每个键自己计时松开，连按时前一个键不会一直亮着
-    let actBtn = null;
+    let actBtn = null, bsT1 = 0, bsT2 = 0;
+    const clearBs = () => { clearTimeout(bsT1); clearInterval(bsT2); bsT1 = 0; bsT2 = 0; };
     grid.addEventListener('pointerdown', e => {
       if (e.button && e.button !== 0) return;
       const b = e.target.closest('[data-tck]');
       if (!b) return;
       e.preventDefault();
+      clearBs();
       if (actBtn && actBtn !== b) actBtn.classList.remove('tck-press');
       clearTimeout(b._tcT);
       actBtn = b; b._tcAt = performance.now();
       b.classList.add('tck-press');
-      tcPress(b.dataset.tck);
+      const k = b.dataset.tck;
+      tcPress(k);
+      if (k === 'bs') {
+        bsT1 = setTimeout(() => { bsT2 = setInterval(() => tcPress('bs'), 70); }, 400);
+      }
     });
     const endP = () => {
+      clearBs();
       if (!actBtn) return;
       const b = actBtn; actBtn = null;
       clearTimeout(b._tcT);

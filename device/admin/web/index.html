@@ -64,7 +64,7 @@ svg.i.s { width: 18px; height: 18px; }
   min-height: 44px; padding: 0 16px; border-radius: 14px; border: 1px solid var(--edge);
   background: var(--surface-2); color: var(--text); font-size: 15px; font-weight: 700; white-space: nowrap;
 }
-.btn.tint { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.btn.tint { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; box-shadow: inset 0 0 0 2px var(--accent); }
 .btn.solid { background: var(--accent); color: var(--on-fill); border-color: transparent; }
 .btn.warn { background: var(--warn-soft); color: var(--warn-ink); border-color: transparent; }
 .btn.bad { background: var(--bad-soft); color: var(--bad-ink); border-color: transparent; }
@@ -129,7 +129,7 @@ svg.i.s { width: 18px; height: 18px; }
 }
 .tab svg.i { width: 21px; height: 21px; }
 .tab .tl { display: none; }
-.tab.on { background: var(--acc-soft); color: var(--acc-ink); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.tab.on { background: var(--acc-soft); color: var(--acc-ink); box-shadow: inset 0 0 0 2px var(--accent); }
 .tab .dot { position: absolute; top: 5px; left: calc(50% + 9px); }
 @media (min-width: 600px) { .tab .tl { display: inline; } .tab .ts { display: none; } }
 @media (min-width: 800px) {
@@ -158,7 +158,7 @@ main { flex: 1; min-width: 0; }
     border: none; background: none; color: var(--muted); font-size: 15px; font-weight: 700; text-align: left; width: 100%;
   }
   .nav-i:hover { background: var(--surface-2); color: var(--text); }
-  .nav-i.on { background: var(--acc-soft); color: var(--acc-ink); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .nav-i.on { background: var(--acc-soft); color: var(--acc-ink); box-shadow: inset 0 0 0 2px var(--accent); }
   .nav-i .lbl { flex: 1; }
   .side-foot { margin-top: auto; display: flex; gap: 8px; padding: 12px 4px 0; }
   .top { padding: 18px 28px 12px; }
@@ -204,7 +204,7 @@ main { flex: 1; min-width: 0; }
 .bar.ok > i { background: var(--ok); }
 .seg { display: inline-flex; padding: 3px; gap: 3px; border-radius: 14px; background: var(--surface-2); }
 .seg button { min-height: 38px; padding: 0 14px; border-radius: 11px; border: none; background: none; color: var(--muted); font-size: 14px; font-weight: 700; }
-.seg button.on { background: var(--acc-soft); color: var(--acc-ink); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.seg button.on { background: var(--acc-soft); color: var(--acc-ink); box-shadow: inset 0 0 0 2px var(--accent); }
 .seg button:disabled { opacity: .45; cursor: default; }
 .seg.big button { min-height: 44px; padding: 0 18px; font-size: 15px; }
 .seg.big button b { font-weight: 400; margin-left: 4px; font-variant-numeric: tabular-nums; }
@@ -293,7 +293,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 }
 .node .nm { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; line-height: 1.35; }
 .node .nm small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
-.node.on { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.node.on { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; box-shadow: inset 0 0 0 2px var(--accent); }
 .node.on .nm small { color: var(--acc-ink); }
 .node:disabled { cursor: default; }
 .lat { font-size: 13px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--surface); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -343,7 +343,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .form { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
 .folder-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; max-height: 46vh; overflow-y: auto; }
 .folder-list button { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); color: var(--text); font-size: 15px; text-align: left; }
-.folder-list button.on { background: var(--acc-soft); color: var(--acc-ink); box-shadow: inset 0 0 0 1.5px var(--accent); border-color: transparent; }
+.folder-list button.on { background: var(--acc-soft); color: var(--acc-ink); box-shadow: inset 0 0 0 2px var(--accent); border-color: transparent; }
 
 /* ---------- 接口与模型配置页 ---------- */
 .cfg-tabs { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 12px; scrollbar-width: none; }
@@ -352,7 +352,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
   flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 15px;
   border-radius: 14px; border: 1px solid var(--edge); background: var(--surface); color: var(--muted); font-size: 14px; font-weight: 700;
 }
-.cfg-tab.on { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cfg-tab.on { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; box-shadow: inset 0 0 0 2px var(--accent); }
 .cfg-tab svg.i { width: 18px; height: 18px; }
 .cfg-tab.dirty::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
 @media (max-width: 699px) {
@@ -389,7 +389,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
   font-size: 13px; font-weight: 400; color: var(--muted); max-width: 100%; line-height: 1.35; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.v-card.on { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.v-card.on { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; box-shadow: inset 0 0 0 2px var(--accent); }
 .v-card.on small { color: var(--acc-ink); opacity: .88; }
 .sec-wrap { position: relative; display: flex; align-items: center; gap: 8px; }
 .sec-wrap .inp { padding-right: 44px; flex: 1; min-width: 0; }
@@ -434,7 +434,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .sv-d { display: none; color: var(--warn-ink); font-weight: 700; font-size: 14px; }
 .save-bar.dirty {
   position: sticky; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 6;
-  border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--warn), 0 8px 26px rgba(0, 0, 0, .2);
+  border-color: transparent; box-shadow: inset 0 0 0 2px var(--warn), 0 8px 26px rgba(0, 0, 0, .2);
 }
 .save-bar.dirty .sv-t { display: none; }
 .save-bar.dirty .sv-d, .card.dirty .sv-d, .sub-sec.dirty .sv-d { display: inline; }
@@ -465,6 +465,29 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
 .chat-msg-meta b { color: var(--text); font-weight: 700; font-size: 13px; }
 .chat-msg-tag { display: inline-block; padding: 1px 6px; border-radius: 999px; background: var(--warn-soft); color: var(--warn-ink); font-size: 11px; font-weight: 700; margin-left: 6px; }
 .chat-msg-txt { font-size: 14px; line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* ===== 2026-12-04 手机与桌面统一触控体验、防 iOS 自动缩放与整数像素优化 ===== */
+.search .inp, .sel, .txt { font-size: 16px; }
+.disk-leg, .chat-msg-meta, .chat-msg-tag { font-size: 13px; }
+.btn.sm, .seg button { min-height: 42px; font-size: 14px; }
+button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
+.chip button { min-width: 36px; min-height: 36px; }
+.sec-eye { width: 42px; height: 42px; right: 4px; }
+.toast button, .chk, details.cfg-adv > summary { min-height: 42px; }
+.lbl-row { flex-wrap: wrap; }
+.field > div > .inp { flex: 1; min-width: 0; }
+.top { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+.tabs { margin-left: max(12px, env(safe-area-inset-left)); margin-right: max(12px, env(safe-area-inset-right)); }
+.view:not(.frame) { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+@media (min-width: 980px) {
+  .top { padding-left: 28px; padding-right: 28px; }
+  .view:not(.frame) { padding-left: 28px; padding-right: 28px; }
+}
+@media (max-width: 440px) { .top .brand-ic { display: none; } .top { gap: 8px; } }
+@media (max-width: 359px) { .tab { font-size: 13px; } }
+.btn:active:not(:disabled), .ibtn:active:not(:disabled), .wan-btn:active:not(:disabled), .tab:active, .nav-i:active,
+.cfg-tab:active, .v-card:active, button.chip:active, .chip button:active, .node:active:not(:disabled),
+.seg button:active:not(:disabled), .menu button:active:not(:disabled), .folder-list button:active,
+.sec-eye:active, details.cfg-adv > summary:active, details.trash > summary:active { transform: scale(.96); }
 
 /* ===== 2026-11-30 Claude 第四轮：手机上标题旁的副标题放不下（「大屏和小智都…」被省略号截掉），窄屏只留标题，
    下面一排板块已经标明在哪；电脑上侧栏底部不再重复右上角那三个按钮（外网 / 深浅色 / 账号） ===== */
@@ -1453,7 +1476,7 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
                     <button class="chip" type="button" id="btnCopyQwPubKey">复制公钥</button>
                   </div>
                 </div>
-                <textarea class="txt" id="qwJwtPubKey" rows="3" readonly placeholder="点右上角「生成/读取公钥」获取本机 Ed25519 公钥…" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px"></textarea>
+                <textarea class="txt" id="qwJwtPubKey" rows="3" readonly placeholder="点右上角「生成/读取公钥」获取本机 Ed25519 公钥…" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace"></textarea>
               </div>
               <div class="act-bar">
                 <button class="btn sm tint" type="button" id="btnSaveQwJwt"><svg class="i s"><use href="#i-bolt"/></svg>实测并启用和风 JWT</button>

@@ -34,7 +34,7 @@ try { if (window.parent !== window && new URLSearchParams(location.search).get('
   --line: #d4cab9;
   --text: #18191b;
   --muted: #4a4d55;
-  --dim: #6e727b;
+  --dim: #5a5c61;
   --accent: #0b7470;
   --accent-ink: #faf8f4;
   --amber: #9c5b08;
@@ -466,8 +466,26 @@ html[data-theme="light"] .mob-cw-btn.on { color: #07524e; border-color: #0b7470;
 }
 .mob-dc-wrong {
   padding: 8px 10px; border-radius: 10px; border: 1px solid var(--amber);
-  background: var(--amber-bg); font-size: 13px; line-height: 19px; font-weight: 700; color: var(--text);
+  background: var(--amber-bg); font-size: 14px; line-height: 20px; font-weight: 700; color: var(--text);
 }
+/* ===== 2026-12-04 手机拍题端统一字号、防 iOS 自动缩放与触控热区优化（整数 px，仅 400/700 字重） ===== */
+.sel-ctl, .note-inp, .mob-dc-ta, .nudge-inp { font-size: 16px; }
+.sel-ctl, .note-inp, .nudge-inp, .nudge-send, #btnNextSamePage, .t-chip, .tray-pill, .reuse-btn, .mob-more-btn, .mob-cw-btn, .pm-btn, .print-dl-btn { height: 44px; line-height: 42px; }
+.nudge-chip { height: 40px; line-height: 38px; padding: 0 12px; }
+.print-item, .mob-cw-chip { min-height: 44px; }
+.cand-pill, .chk-pill { height: 24px; line-height: 24px; font-size: 13px; padding: 0 8px; }
+.cand-pill::after, .chk-pill::after { content: ""; position: absolute; inset: -10px -8px; }
+.hdr-sub, .paste-btn, .reuse-bar, .live-q, .live-meta, .live-meta span, .crop-lbl, .crop-live-hd, .nudge-hd, .nudge-chip, .print-item, .mob-more-btn, .mob-cw-hd, .mob-cw-btn, .mob-cw-chip, .mob-cw-hint { font-size: 14px; }
+.done-mark span, .chk-ok-mark span, .badge-pill { font-size: 13px; height: 22px; line-height: 22px; }
+.wrap { padding-left: max(14px, env(safe-area-inset-left, 0px)); padding-right: max(14px, env(safe-area-inset-right, 0px)); }
+.print-modal { padding: max(14px, env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) max(14px, env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px)); }
+.mob-dc-ok-hd { font-weight: 700; color: var(--accent); }
+html[data-theme="light"] .mob-dc-ok-hd { color: #07524e; }
+.hdr-sub:has(.dot:not(.ok)) { color: var(--amber); font-weight: 700; }
+.btn-explain:active:not(:disabled), .btn-check-page:active:not(:disabled), .btn-draft:active:not(:disabled), .btn-stage:active:not(:disabled),
+.mob-more-btn:active, .t-chip:active, .tray-pill:active, .reuse-btn:active, .theme-btn:active, .mini-link:active, #btnNextSamePage:active,
+.nudge-chip:active, .nudge-send:active, .mob-cw-btn:active, .mob-cw-chip:active, .mob-dc-btn:active:not(:disabled),
+.pm-btn:active, .print-dl-btn:active, .cand-pill:active, .chk-pill:active { transform: scale(.96); }
 
 </style>
 </head>
@@ -681,7 +699,7 @@ html[data-theme="light"] .mob-cw-btn.on { color: #07524e; border-color: #0b7470;
     <div class="print-list" id="printMistakeList"></div>
     <button type="button" class="btn-explain" id="btnGenPrintSheet" onclick="generateA4PrintSheet()"><svg class="mi"><use href="#mi-spark"/></svg> 一键排版生成高清 A4 清卷</button>
     <div class="print-preview-wrap" id="printPreviewWrap">
-      <span id="printPreviewHint" style="font-size:13px;font-weight:700;color:var(--muted);">长按下方卷面图可发微信直接打印，或点下方保存/打印：</span>
+      <span id="printPreviewHint" style="font-size:14px;font-weight:700;color:var(--muted);">长按下方卷面图可发微信直接打印，或点下方保存/打印：</span>
       <img id="printPreviewImg" alt="A4错题清卷预览">
       <div class="print-dl-row">
         <a class="print-dl-btn" id="btnDownloadSheet" download="AI错题重练A4清卷.jpg" href="#">保存高清卷面图</a>
@@ -2366,7 +2384,7 @@ html[data-theme="light"] .mob-cw-btn.on { color: #07524e; border-color: #0b7470;
     }
     if (!mobileMistakes.length) {
       printSelectionInited = false;
-      box.innerHTML = '<div style="font-size:13px;color:var(--muted);padding:6px 2px;">当前错题本暂无历史错题，点击下方生成将自动选用大屏当前题或精选易错母题排版示范清卷。</div>';
+      box.innerHTML = '<div style="font-size:14px;color:var(--muted);padding:6px 2px;">当前错题本暂无历史错题，点击下方生成将自动选用大屏当前题或精选易错母题排版示范清卷。</div>';
       return;
     }
     if (!printSelectionInited) {
@@ -2736,7 +2754,7 @@ html[data-theme="light"] .mob-cw-btn.on { color: #07524e; border-color: #0b7470;
       const wrArr = Array.isArray(dc.wrong_items) ? dc.wrong_items : [];
       const wrCnt = (Number(dc.wrong_count) || 0) + (Number(dc.missing_count) || 0);
       box.innerHTML = `
-        <div style="font-weight:700;color:var(--accent);">📝 听写批改完成：正确率 ${dc.accuracy_pct || 0}%（全对 ${dc.ok_count || 0}/${dc.total_count}）</div>
+        <div class="mob-dc-ok-hd">📝 听写批改完成：正确率 ${dc.accuracy_pct || 0}%（全对 ${dc.ok_count || 0}/${dc.total_count}）</div>
         <div>${escHtml(dc.summary || '')}</div>
         ${wrArr.map(w => `<div class="mob-dc-wrong">#${w.idx} 标准：${escHtml(w.word)}${w.written ? ` · 手写：「${escHtml(w.written)}」` : ' · 漏写'}${w.note ? `（${escHtml(w.note)}）` : ''}</div>`).join('')}
         <div class="mob-dc-grid">
@@ -2748,7 +2766,7 @@ html[data-theme="light"] .mob-cw-btn.on { color: #07524e; border-color: #0b7470;
     const prevWords = Array.isArray(dc.preview_words) && dc.preview_words.length ? `词表：${dc.preview_words.slice(0, 6).join('、')}${dc.total_count > 6 ? '…' : ''}` : '';
     box.innerHTML = `
       <div style="font-weight:700;"><svg class="mi"><use href="#mi-pencil"/></svg>大屏当前词表：《${escHtml(dc.title || '自助听写')}》共 ${dc.total_count} 词（进度 ${(Number(dc.current_idx) || 0) + 1}/${dc.total_count}）</div>
-      ${prevWords ? `<div style="color:var(--muted);font-size:13px;">${escHtml(prevWords)}</div>` : ''}
+      ${prevWords ? `<div style="color:var(--muted);font-size:14px;">${escHtml(prevWords)}</div>` : ''}
       <div class="mob-dc-grid">
         <button type="button" class="mob-dc-btn"${dis} onclick="mobDictCtl('open_ui')"><svg class="mi"><use href="#mi-screen"/></svg>大屏切到听写台</button>
         <button type="button" class="mob-dc-btn"${dis} onclick="mobDictCtl('clear')"><svg class="mi"><use href="#mi-trash"/></svg>清空大屏词表</button>
