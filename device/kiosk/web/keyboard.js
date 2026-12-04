@@ -721,7 +721,7 @@
     const PEN = { syl: 0, pre: 1, abbr: 2.5 };
     // a lone letter group: complete syllables first; when the letters are a syllable themselves, its own
     // characters come before those of longer syllables (ni: 你呢泥尼 before 年念牛)
-    const lone = e => e.t === 'syl' ? 0 : SYL.has(e.s) ? 4.5 : 1.5;
+    const lone = e => e.t === 'syl' ? 0 : SYL.has(e.s) ? 8 : 1.5;
     const LAMBDA = 3;  // per entry of a composition: real words beat strings of frequent chars (乐意 vs 了一)
     // entries covering exactly the edges of one path: [text, cost incl. penalties]
     function entries(path) {

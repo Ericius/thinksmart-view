@@ -35,7 +35,7 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(re.findall(r'\d+\.\d+px', css), [], '不用小数像素')
         self.assertLessEqual(set(re.findall(r'font-weight:\s*(\d+)', css)), {'400', '700'})
         self.assertNotIn('font:', css)
-        for gone in ('poem', 'tlStemPane', 'data-tl="stem"', '.pt-grid', '.sol-tbl', '.fm-card', '#stSubBar', '.sc-bag', '.sc-split'):
+        for gone in ('poem', 'tlStemPane', 'data-tl="stem"', '.pt-grid', '.sol-tbl', '.fm-card', '#stSubBar', '.sc-bag', '.sc-split', '.sc-both'):
             self.assertNotIn(gone, css)
         for s in ('.tl-hrow { display: flex; align-items: center; flex-wrap: wrap;',
                   '.tl-tag {\n  position: relative; height: 40px;',
@@ -56,9 +56,9 @@ class ToolboxTests(unittest.TestCase):
                   'function fxNumToInput(', 'function fxFmtRatio(', 'window.stopStudyAudio = ', 'window.resumeStudyTools = ',
                   'À-ÿ', "if (btn && btn.classList.contains('on'))", "split(/([A-Za-zÀ-ÿ]", "'__vocab__'", 'id="vcShuffle"',
                   'window.lookupStudyWord = ', 'window.stopStudyTools = ', 'async function playTtsUrl(', 'const FX_LIST = [', 'id="dcBackBtn"', "'RAND10'", 'mask_en',
-                  'function speakIpaSingle(', 'function speakIpaCombo(', 'function renderSchedPane(', 'function computeSchedDays(', "'__ipa__'", "'__kid1__'"):
+                  'function speakIpaSingle(', 'function speakIpaCombo(', 'function renderSchedPane(', 'function computeSchedDays(', "'__ipa__'", "'__kid1__'", "'足球'", "'网球'"):
             self.assertIn(s, js)
-        for gone in ('tlPoemPane', 'tlStemPane', 'renderStemPane', 'function elPos(', 'function ucUpdate(', 'scBagWrap', 'buildBagItems', '晚间装包'):
+        for gone in ('tlPoemPane', 'tlStemPane', 'renderStemPane', 'function elPos(', 'function ucUpdate(', 'scBagWrap', 'buildBagItems', '晚间装包', 'scBothGrid', '双孩明日同屏', '__kid_both__'):
             self.assertNotIn(gone, js)
         self.assertNotIn('AudioContext', js, 'WebKitGTK 下 WebAudio 44.1kHz 流会和 PipeWire 48kHz 冲突导致卡顿')
         self.assertEqual(js.count('window.renderStudyTools = '), 1)

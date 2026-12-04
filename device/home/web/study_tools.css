@@ -366,7 +366,7 @@ html[data-theme="light"] .vc-btn.on { background: #285498; color: #faf8f4; }
 html[data-theme="light"] .vc-btn.on svg, html[data-theme="light"] .vc-btn.on span { color: #faf8f4; }
 .vc-btn.arm { background: var(--fo-soft); color: var(--fo-ink); box-shadow: inset 0 0 0 2px var(--fo); }
 
-/* ===== 4. 双孩全屏大字课程表（上下午分界 · 学科辨识色 · 双孩明日同屏 · 侧栏零遮挡排课） ===== */
+/* ===== 4. 双孩课程表（上下午分界 · 学科辨识色 · 侧栏零遮挡排课） ===== */
 #scSubBar #scEditToggle { margin-left: auto; }
 .sc-sum-bar {
   min-height: 44px; padding: 6px 14px; border-radius: 14px; background: var(--inset);
@@ -474,23 +474,6 @@ html[data-theme="light"] .sc-cell.s-self { color: var(--t2); background: var(--i
 .sc-cell.tmr.empty { color: var(--t3) !important; box-shadow: inset 0 0 0 1px var(--mu-line); }
 .sc-cell.editable { cursor: pointer; }
 
-/* 双孩明日同屏对比卡 */
-.sc-both-grid { flex: 0 1 auto; max-height: 100%; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
-.sc-both-card { max-height: 100%; }
-.sc-both-hd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
-.sc-both-hd h3 { font-size: 24px; font-weight: 700; color: var(--t1); margin-right: auto; }
-.sc-both-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 6px; }
-.sc-both-list::-webkit-scrollbar { display: none; }
-.sc-both-row {
-  flex: 0 1 54px; height: 54px; min-height: 44px; padding: 0 16px; border-radius: 14px; background: var(--inset);
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.sc-both-row.has { background: var(--mu-soft); box-shadow: inset 0 0 0 2px var(--mu); }
-.sc-both-row span { font-size: 18px; font-weight: 700; color: var(--t2); }
-.sc-both-row b { font-size: 24px; font-weight: 700; color: var(--t1); }
-.sc-both-row.has b { color: var(--mu-ink); }
-
 /* ===== 4B. 全球实时汇率换算 ===== */
 .uc-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 440px minmax(0, 1fr); gap: 14px; }
 .uc-pad { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(0, 1fr)); gap: 9px; touch-action: none; }
@@ -534,7 +517,7 @@ html[data-theme="light"] .fx-k.tl-press, html[data-theme="light"] .fx-it-hd em {
   .tool-page[data-tool="calc"] .calc-grid { display: flex; flex-direction: column; }
   /* 子标签铺满宽：词典 4 个分两列，课表 3 个一排，汇率 5 个一排 */
   #dcSubBar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #scSubBar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #scSubBar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #scSubBar #scEditToggle { margin-left: 0; }
   #fxTopBar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .tl-subbar .tl-subpill { padding: 0 10px; }
@@ -578,9 +561,6 @@ html[data-theme="light"] .fx-k.tl-press, html[data-theme="light"] .fx-it-hd em {
   .sc-cell { font-size: 24px; }
   .sc-cell.s-self { font-size: 20px; }
   .sc-cell.empty { font-size: 18px; }
-  .sc-both-list { gap: 8px; }
-  .sc-both-row { flex: 0 0 58px; height: 58px; }
-  .sc-both-row b { font-size: 24px; }
   .uc-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .uc-pad { height: 336px; flex: none; }
   .vc-grid { grid-template-columns: minmax(0, 1fr); }

@@ -43,7 +43,7 @@
     vcRev: new Set(),
     // Two-Kid Schedule
     schedData: null,
-    scKid: 'kid1',         // kid1 | kid2 | both
+    scKid: 'kid1',         // kid1 | kid2
     scEdit: false,
     scBrush: '语文',
     scClrArm: false,
@@ -1250,14 +1250,15 @@
     fastTap($('dcSubBar'), '[data-dtab]', el => { stopDictAudio(); stTool.dictTab = el.dataset.dtab; renderDictPane(); });
   }
 
-  /* ==================== 2. 双孩全屏大字课程表（上下午分界 · 学科辨识色 · 双孩明日同屏 · 侧栏排课） ==================== */
+  /* ==================== 2. 双孩课程表（上下午分界 · 学科辨识色 · 侧栏排课） ==================== */
   const DOW_ZH = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   const SUBJ_BRUSHES = [
     '语文', '数学', '英语', '科学',
     '物理', '化学', '道法', '历史',
-    '地理', '生物', '体育', '音乐',
-    '美术', '信息', '阅读', '写字',
-    '书法', '编程', '班会', '自习',
+    '地理', '生物', '体育', '足球',
+    '网球', '音乐', '美术', '信息',
+    '阅读', '写字', '书法', '编程',
+    '班会', '自习',
   ];
 
   function subjCatCls(s) {
@@ -1266,7 +1267,7 @@
     if (/数学|奥数|思维/.test(s)) return ' s-ma';
     if (/英语|外教|口语/.test(s)) return ' s-en';
     if (/物理|化学|生物|科学|信息|编程|创客|实验/.test(s)) return ' s-sci';
-    if (/体育|篮球|足球|游泳|武术|舞蹈|音乐|美术|画画|书法|手工|社团/.test(s)) return ' s-art';
+    if (/体育|篮球|足球|网球|羽毛球|乒乓球|游泳|武术|舞蹈|音乐|美术|画画|书法|手工|社团/.test(s)) return ' s-art';
     if (/自习|班会|托管|晚托|晨读/.test(s)) return ' s-self';
     return '';
   }
@@ -1274,7 +1275,9 @@
   function detectGearHints(subjs) {
     const joined = subjs.join(' ');
     const hints = [];
-    if (/体育|篮球|足球|田径|武术|跳绳/.test(joined)) hints.push('有体育课·穿运动鞋');
+    if (/足球/.test(joined)) hints.push('有足球课·穿球鞋');
+    if (/网球/.test(joined)) hints.push('有网球课·带球拍运动鞋');
+    if (/体育|篮球|田径|武术|跳绳/.test(joined)) hints.push('有体育课·穿运动鞋');
     if (/舞蹈|形体/.test(joined)) hints.push('有舞蹈课·练功鞋');
     if (/美术|画画|水彩|手工/.test(joined)) hints.push('有美术课·带画具');
     if (/书法/.test(joined)) hints.push('有书法课·笔墨');
@@ -1352,63 +1355,16 @@
     const pane = $('tlSchedPane');
     if (!pane || !stTool.schedData) return;
     const kids = stTool.schedData.kids;
-    const isBoth = stTool.scKid === 'both' && !stTool.scEdit;
+    const kIdx = stTool.scKid === 'kid2' ? 1 : 0;
+    const kid = kids[kIdx] || kids[0];
 
     const subBarHtml = `
       <div class="tl-subbar" id="scSubBar">
-        <button type="button" class="tl-subpill${!isBoth && stTool.scKid !== 'kid2' ? ' sc-on' : ''}" data-sckid="kid1">${esc(kids[0].name)}课表</button>
-        <button type="button" class="tl-subpill${!isBoth && stTool.scKid === 'kid2' ? ' sc-on' : ''}" data-sckid="kid2">${esc(kids[1].name)}课表</button>
-        <button type="button" class="tl-subpill${isBoth ? ' sc-on' : ''}" data-sckid="both">双孩明日同屏</button>
+        <button type="button" class="tl-subpill${kIdx === 0 ? ' sc-on' : ''}" data-sckid="kid1">${esc(kids[0].name)}课表</button>
+        <button type="button" class="tl-subpill${kIdx === 1 ? ' sc-on' : ''}" data-sckid="kid2">${esc(kids[1].name)}课表</button>
         <button type="button" class="tl-subpill${stTool.scEdit ? ' sc-on' : ''}" id="scEditToggle">${stTool.scEdit ? '✓ 完成排课' : '编辑排课'}</button>
       </div>`;
 
-    if (isBoth) {
-      const bothCards = [kids[0], kids[1]].map(k => {
-        const dInfo = computeSchedDays(k);
-        const am = Math.min(Math.max(3, Number(k.am_periods) || 4), k.periods - 1);
-        const colVals = (k.grid[String(dInfo.tmrDow)] || []).slice(0, k.periods).map(x => String(x || '').trim());
-        const nonEmpty = colVals.filter(Boolean);
-        const tmrTitle = dInfo.tmrLabel.includes('周') ? dInfo.tmrLabel : `${dInfo.tmrLabel}·${DOW_ZH[dInfo.tmrDow]}`;
-        const gears = detectGearHints(nonEmpty).map(g => `<span class="sc-gear-tag">${esc(g)}</span>`).join('');
-        let listHtml = '';
-        for (let p = 0; p < k.periods; p++) {
-          if (p === am) listHtml += `<div class="sc-noon-bar"><span>上午</span><i></i><span>午休 · 下午</span><i></i></div>`;
-          const v = colVals[p];
-          const pLbl = p >= 8 ? '晚间' : `第${p + 1}节`;
-          listHtml += `<div class="sc-both-row${v ? ' has' : ''}"><span class="num">${pLbl}</span><b>${esc(v || '—')}</b></div>`;
-        }
-        return `<section class="tl-card sc-both-card">
-          <div class="sc-both-hd">
-            <h3>${esc(k.name)} · ${esc(tmrTitle)}</h3>
-            <span class="sc-sum-pill">共 ${nonEmpty.length} 节</span>
-            ${gears}
-            <button type="button" class="tl-tag" data-scjump="${k.id}">看全周</button>
-          </div>
-          <div class="sc-both-list">${listHtml}</div>
-        </section>`;
-      }).join('');
-
-      paint(pane, subBarHtml + `<div class="sc-both-grid" id="scBothGrid">${bothCards}</div>`, opt);
-      fastTap($('scSubBar'), '[data-sckid]', el => {
-        stTool.scKid = el.dataset.sckid;
-        stTool.scEdit = false;
-        renderSchedPane();
-      });
-      if ($('scEditToggle')) bindFastPress($('scEditToggle'), () => {
-        stTool.scKid = 'kid1';
-        stTool.scEdit = true;
-        stTool.scClrArm = false;
-        renderSchedPane();
-      });
-      $('scBothGrid').addEventListener('click', e => {
-        const jb = e.target.closest('[data-scjump]');
-        if (jb) { stTool.scKid = jb.dataset.scjump; renderSchedPane(); }
-      });
-      return;
-    }
-
-    const kIdx = stTool.scKid === 'kid2' ? 1 : 0;
-    const kid = kids[kIdx] || kids[0];
     const days = computeSchedDays(kid);
     const am = Math.min(Math.max(3, Number(kid.am_periods) || 4), kid.periods - 1);
     const tmrTitle = days.tmrLabel.includes('周') ? days.tmrLabel : `${days.tmrLabel}·${DOW_ZH[days.tmrDow]}`;
@@ -1485,9 +1441,7 @@
       </div>`, opt);
 
     fastTap($('scSubBar'), '[data-sckid]', el => {
-      const nextK = el.dataset.sckid;
-      if (nextK === 'both') stTool.scEdit = false;
-      stTool.scKid = nextK;
+      stTool.scKid = el.dataset.sckid;
       stTool.scClrArm = false;
       renderSchedPane();
     });
@@ -1845,8 +1799,8 @@
   window.lookupStudyWord = async q => {
     const word = String(q || '').trim();
     if (!word) return;
-    if (word === '__kid1__' || word === '__kid2__' || word === '__kid_both__') {
-      stTool.scKid = word === '__kid2__' ? 'kid2' : (word === '__kid_both__' ? 'both' : 'kid1');
+    if (word === '__kid1__' || word === '__kid2__') {
+      stTool.scKid = word === '__kid2__' ? 'kid2' : 'kid1';
       stTool.scEdit = false;
       await ensureSchedules();
       renderSchedPane();
