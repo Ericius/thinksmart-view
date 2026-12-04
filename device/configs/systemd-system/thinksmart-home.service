@@ -7,7 +7,7 @@ Before=thinksmart-client.service thinksmart-kiosk.service
 User=ubuntu
 Group=ubuntu
 ExecStart=/opt/thinksmart-addons/venv/bin/python /usr/local/bin/thinksmart-home.py
-Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 XDG_RUNTIME_DIR=/run/user/1000
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 XDG_RUNTIME_DIR=/run/user/1000
 StateDirectory=thinksmart-home
 StateDirectoryMode=0700
 UMask=0077

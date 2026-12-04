@@ -238,6 +238,28 @@ class TTSProvider(TTSProviderBase):
             if is_last:
                 self._process_before_stop_play_files()
             return False
+        from core.utils import tts_phrase_cache
+        cache_key = tts_phrase_cache.key(self, text, target_sr)
+        cached_pcm = tts_phrase_cache.get(cache_key)
+        if cached_pcm:
+            if is_opus and hasattr(self.opus_encoder, "reset_state"):
+                self.opus_encoder.reset_state()
+            mv = memoryview(cached_pcm)
+            off = 0
+            total_len = len(mv)
+            while off + frame_bytes <= total_len:
+                if stopped():
+                    return False
+                emit(bytes(mv[off:off + frame_bytes]))
+                off += frame_bytes
+            rem_len = (total_len - off) & ~1
+            if rem_len > 0:
+                emit(bytes(mv[off:off + rem_len]), end_of_stream=True)
+            elif is_opus and len(getattr(self.opus_encoder, "buffer", ())) > 0:
+                emit(b"", end_of_stream=True)
+            if is_last:
+                self._process_before_stop_play_files()
+            return True
         # [ThinkSmart 2026-11-30 Claude] Mac 的合成连不上时，这一句改用备用合成（豆包），见 core/utils/mac_failover.py
         from core.utils import mac_failover
         mac_failover.register_primary("tts", self.api_url)
@@ -267,6 +289,8 @@ class TTSProvider(TTSProviderBase):
                     phase = "audio"
                     self.pcm_buffer.clear()
                     raw_buf = bytearray()
+                    cache_acc = bytearray() if cache_key is not None else None
+                    cache_max_bytes = target_sr * ch * 2 * 10
                     src_sr = 24000
                     if is_opus and hasattr(self.opus_encoder, "reset_state"):
                         self.opus_encoder.reset_state()
@@ -332,6 +356,11 @@ class TTSProvider(TTSProviderBase):
                         while len(self.pcm_buffer) >= frame_bytes:
                             frame = bytes(self.pcm_buffer[:frame_bytes])
                             del self.pcm_buffer[:frame_bytes]
+                            if cache_acc is not None:
+                                if len(cache_acc) + len(frame) <= cache_max_bytes:
+                                    cache_acc.extend(frame)
+                                else:
+                                    cache_acc = None
                             emit(frame)
                     if stopped():
                         self.pcm_buffer.clear()
@@ -349,16 +378,29 @@ class TTSProvider(TTSProviderBase):
                     while len(self.pcm_buffer) >= frame_bytes:
                         frame = bytes(self.pcm_buffer[:frame_bytes])
                         del self.pcm_buffer[:frame_bytes]
+                        if cache_acc is not None:
+                            if len(cache_acc) + len(frame) <= cache_max_bytes:
+                                cache_acc.extend(frame)
+                            else:
+                                cache_acc = None
                         emit(frame)
                     even_len = len(self.pcm_buffer) & ~1
                     if even_len:
-                        emit(bytes(self.pcm_buffer[:even_len]), end_of_stream=True)
+                        tail = bytes(self.pcm_buffer[:even_len])
+                        if cache_acc is not None:
+                            if len(cache_acc) + len(tail) <= cache_max_bytes:
+                                cache_acc.extend(tail)
+                            else:
+                                cache_acc = None
+                        emit(tail, end_of_stream=True)
                     elif is_opus and len(getattr(self.opus_encoder, "buffer", ())) > 0:
                         emit(b"", end_of_stream=True)
                     self.pcm_buffer.clear()
                     if not audio_started:
                         retryable = True
                         raise RuntimeError("empty_audio")
+                    if cache_acc:
+                        tts_phrase_cache.put(cache_key, bytes(cache_acc))
                     mac_failover.note_ok("tts")
                     if is_last:
                         self._process_before_stop_play_files()

@@ -25,8 +25,10 @@ TAG = __name__
 
 _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="admin")
 _MEDIA_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="admin_media")
+_TTS_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="admin_tts")
 atexit.register(_POOL.shutdown, False)
 atexit.register(_MEDIA_POOL.shutdown, False)
+atexit.register(_TTS_POOL.shutdown, False)
 
 logger = setup_logging()
 _LOCAL_STATIC = Path(__file__).parent / "static"
@@ -111,6 +113,10 @@ class AdminHandler:
     @staticmethod
     async def _blocking_media(func, *args, **kwargs):
         return await asyncio.get_running_loop().run_in_executor(_MEDIA_POOL, functools.partial(func, *args, **kwargs))
+
+    @staticmethod
+    async def _blocking_tts(func, *args, **kwargs):
+        return await asyncio.get_running_loop().run_in_executor(_TTS_POOL, functools.partial(func, *args, **kwargs))
 
     @staticmethod
     async def _read_json(request: web.Request, max_bytes: int = 262144):
@@ -420,7 +426,7 @@ class AdminHandler:
             return self._error("text 不含可朗读文字", 400)
         started = time.monotonic()
         try:
-            pcm = await self._blocking_media(self._synthesize, text)
+            pcm = await self._blocking_tts(self._synthesize, text)
         except NotImplementedError:
             return self._error("当前语音合成不支持整句合成", 501)
         except Exception as e:

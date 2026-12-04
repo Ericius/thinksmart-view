@@ -15,7 +15,7 @@ from config.logger import setup_logging
 TAG = __name__
 logger = setup_logging()
 
-MAX_CHARS = 16      # 只缓存这么短的句子（提示语、确认语），长回复每次都不一样
+MAX_CHARS = 24      # 只缓存这么短的句子（提示语、确认语），长回复每次都不一样
 MAX_ENTRIES = 64
 
 _cache: "OrderedDict[tuple, bytes]" = OrderedDict()

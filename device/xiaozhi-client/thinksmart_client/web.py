@@ -28,9 +28,13 @@ WEB = ROOT / 'web'
 # changes on every restart (every deploy restarts the client): the page reloads itself when it
 # reconnects to a different run, so the kiosk never keeps running an old app.js
 BUILD = str(int(time.time()))
+_BUILD_MEMO = {'at': 0.0, 'val': ''}
 
 
 def _current_build() -> str:
+    now_m = time.monotonic()
+    if _BUILD_MEMO['val'] and now_m - _BUILD_MEMO['at'] < 10.0:
+        return _BUILD_MEMO['val']
     acc = [BUILD]
     for fn in ('index.html', 'app.css', 'app.js', 'settings.js'):
         try:
@@ -38,9 +42,10 @@ def _current_build() -> str:
             acc.append(f'{st.st_ino}:{st.st_mtime_ns}:{st.st_size}')
         except OSError:
             pass
-    if len(acc) == 1:
-        return BUILD
-    return f"{BUILD}-{hashlib.blake2b('|'.join(acc).encode(), digest_size=4).hexdigest()}"
+    val = BUILD if len(acc) == 1 else f"{BUILD}-{hashlib.blake2b('|'.join(acc).encode(), digest_size=4).hexdigest()}"
+    _BUILD_MEMO['at'] = now_m
+    _BUILD_MEMO['val'] = val
+    return val
 
 
 def _make_client_display(client: Client):
@@ -235,13 +240,22 @@ def make_app(client: Client, display_ctl=None):
         mime, cs = _V2_MIMES.get(ext, ('application/octet-stream', None))
         return _serve_ram_file(request, WEB / 'v2' / name, mime, cs)
 
+    def _client_snap(brief_flag: bool) -> dict:
+        try:
+            return dict(client.snapshot(brief=brief_flag))
+        except TypeError:
+            s = dict(client.snapshot())
+            if brief_flag:
+                s.pop('thread', None)
+                s.pop('models', None)
+            return s
+
     async def events(request):
         cur_build = _current_build()
+        brief = request.query.get('brief') == '1'
+        no_level = request.query.get('nolevel') == '1'
         if request.query.get('once') == '1':
-            snap = dict(client.snapshot())
-            if request.query.get('brief') == '1':
-                snap.pop('thread', None)
-                snap.pop('models', None)
+            snap = _client_snap(brief)
             payload = {**snap, 'build': cur_build, 'version': __version__, 'update': update.read()}
             body = f'event: snapshot\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n'.encode('utf-8')
             hdrs = {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache'}
@@ -254,7 +268,7 @@ def make_app(client: Client, display_ctl=None):
         q = asyncio.Queue()
         client.events.queues.add(q)
         try:
-            q.put_nowait(('snapshot', {**client.snapshot(), 'build': cur_build, 'version': __version__,
+            q.put_nowait(('snapshot', {**_client_snap(brief), 'build': cur_build, 'version': __version__,
                                        'update': update.read()}))
             while True:
                 try:
@@ -273,6 +287,8 @@ def make_app(client: Client, display_ctl=None):
                     continue
                 if event is None:
                     break
+                if no_level and event == 'level':
+                    continue
                 await asyncio.wait_for(
                     resp.write(f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n'.encode()),
                     timeout=10.0,
@@ -402,7 +418,7 @@ def make_app(client: Client, display_ctl=None):
                 'volume': client.volume,
                 'alarm_volume': client.alarm_volume,
                 'brightness': b_snap if b_snap is not None else {'level': 50, 'auto': False},
-                'alarms': (alarm_v.get('items') or [])[:4],
+                'alarms': sorted(alarm_v.get('items') or [], key=lambda i: str(i.get('label') or '').startswith('吃药提醒 · '))[:4],
             },
         }
         need_home = kind in ('schedule', 'timer', 'study', 'message', 'all')
@@ -720,7 +736,14 @@ def make_app(client: Client, display_ctl=None):
         if err is not None:
             return err
         try:
-            res = client.navigate_screen(body.get('page', 'home'), body.get('section'), body.get('city'))
+            q_val = body.get('query')
+            if q_val is not None:
+                try:
+                    res = client.navigate_screen(body.get('page', 'home'), body.get('section'), body.get('city'), q_val)
+                except TypeError:
+                    res = client.navigate_screen(body.get('page', 'home'), body.get('section'), body.get('city'))
+            else:
+                res = client.navigate_screen(body.get('page', 'home'), body.get('section'), body.get('city'))
         except ValueError as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         return web.json_response({'ok': True, **res})

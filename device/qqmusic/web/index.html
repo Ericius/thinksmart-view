@@ -113,7 +113,7 @@
     transition: left .5s ease;
   }
   /* Stepped rotation (6 fps): the kiosk rasterises on the CPU, so avoid a 60 fps animation */
-  .disc-wrap.spinning { left: 76px; animation: spin 30s steps(180) infinite; }
+  .disc-wrap.spinning { left: 76px; will-change: transform; animation: spin 30s steps(180) infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .disc-cover {
     position: relative; width: 236px; height: 236px; border-radius: 18px; object-fit: cover; display: block;
@@ -752,7 +752,7 @@ body.is-playing .lrc-line.active::before { animation: qmPop .26s cubic-bezier(.3
 .ctrl-btn.play-main.is-playing::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid rgba(30,217,139,.6); pointer-events: none; animation: qmHalo 2.4s steps(12) infinite; }
 @keyframes qmHalo { from { opacity: .9; transform: scale(.94); } to { opacity: 0; transform: scale(1.25); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-body.motion-paused .disc-wrap.spinning,body.motion-paused .eq b,body.motion-paused .np-state-tag.playing i::after,body.motion-paused .ctrl-btn.play-main.is-playing::after,body.motion-paused .lrc-line.active::before,body.motion-paused .tab-btn.active svg.i,body.motion-paused .tab-btn.active .rail-ava-wrap,body.motion-paused .np-head{animation:none!important}
+body.motion-paused .disc-wrap.spinning,body.motion-paused .eq b,body.motion-paused .np-state-tag.playing i::after,body.motion-paused .ctrl-btn.play-main.is-playing::after,body.motion-paused .lrc-line.active::before,body.motion-paused .tab-btn.active svg.i,body.motion-paused .tab-btn.active .rail-ava-wrap,body.motion-paused .np-head{animation:none!important;will-change:auto}
 body.motion-paused .disc-wrap,body.motion-paused .art,body.motion-paused #sleepShade,body.motion-paused #sleepMenu{transition:none!important}
 body.still .np-state-tag.playing i::after,body.still .ctrl-btn.play-main.is-playing::after,body.still .lrc-line.active::before{animation:none!important}
 body.disconnected .np-state-tag{color:#ffc875}body.disconnected .np-state-tag i::after{animation:none!important}

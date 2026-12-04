@@ -2485,7 +2485,7 @@ async function api(path, body) {
   try { const r = await fetch(path, Object.assign(opt, { signal: ctl.signal })); const j = await r.json().catch(() => null); if (!r.ok || !j) throw new Error(j && j.error || '服务暂时不可用'); return j; }
   finally { clearTimeout(t); }
 }
-async function apiCached(path, isCurrent = null) {
+async function apiCached(path, isCurrent = null, cacheBody = true) {
   const prev = etagCache.get(path);
   const opt = { cache: 'no-store', headers: prev && prev.etag ? { 'If-None-Match': prev.etag } : undefined };
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 9000);
@@ -2497,7 +2497,7 @@ async function apiCached(path, isCurrent = null) {
     if (!r.ok || !j) throw new Error(j && j.error || '服务暂时不可用');
     if (isCurrent && !isCurrent()) return null;
     const et = r.headers.get('ETag') || '';
-    if (et) etagCache.set(path, { etag: et, data: JSON.parse(JSON.stringify(j)) });
+    if (et) etagCache.set(path, { etag: et, data: cacheBody ? JSON.parse(JSON.stringify(j)) : null });
     return { unchanged: false, data: j };
   } finally { clearTimeout(t); }
 }
@@ -3396,7 +3396,7 @@ async function poll() {
     do {
       pollPending = false;
       const seq = stateSeq;
-      const res = await apiCached('/api/home/state', () => seq === stateSeq);
+      const res = await apiCached('/api/home/state', () => seq === stateSeq, false);
       if (res && !res.unchanged && res.data && seq === stateSeq) {
         st = res.data; lastStateAt = monoNow(); render();
       }
@@ -4051,6 +4051,7 @@ document.addEventListener('keydown', e => {
   if (!$('modal').classList.contains('show')) {
     if (e.key === 'Escape' && tlOpen()) {
       e.preventDefault();
+      if (typeof window.cancelStudyIme === 'function' && window.cancelStudyIme()) return;
       if ($('toolPage').dataset.tool === 'calc' && (calcState.portTapeOpen || calcState.expr || calcState.justEval)) {
         if (calcState.portTapeOpen) { calcState.portTapeOpen = false; renderCalcUi(); }
         else handleCalcKey('ac');

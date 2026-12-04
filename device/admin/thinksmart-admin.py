@@ -2857,7 +2857,11 @@ class Admin:
             return hit[1], hit[2]
         data = p.read_bytes()
         etag = '"' + hashlib.sha1(data).hexdigest()[:16] + '"'
-        self.page_cache[name] = (sig, data, etag)
+        gz = None
+        if name == 'index.html' and len(data) >= 1024:
+            import gzip as _gzip
+            gz = (_gzip.compress(data, compresslevel=6), '"' + etag.strip('"') + '-gz"')
+        self.page_cache[name] = (sig, data, etag, gz)
         return data, etag
 
     async def page(self, request):
@@ -2865,11 +2869,19 @@ class Admin:
             data, etag = self._read_ui('index.html')
         except OSError:
             return web.Response(status=503, text='管理后台页面文件缺失', content_type='text/plain')
-        hdrs = {'Cache-Control': 'no-cache', 'ETag': etag, 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
+        hit = self.page_cache.get('index.html')
+        gz_pair = hit[3] if (hit and len(hit) > 3) else None
+        want_gz = bool(gz_pair and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower())
+        use_etag = gz_pair[1] if want_gz else etag
+        hdrs = {'Cache-Control': 'no-cache', 'ETag': use_etag, 'Vary': 'Accept-Encoding',
+                'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
                 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': PAGE_CSP,
                 'Permissions-Policy': 'camera=(self), microphone=(self), fullscreen=(self)'}
-        if request.headers.get('If-None-Match') == etag:
+        if request.headers.get('If-None-Match') == use_etag:
             return web.Response(status=304, headers=hdrs)
+        if want_gz:
+            hdrs['Content-Encoding'] = 'gzip'
+            return web.Response(body=gz_pair[0], content_type='text/html', charset='utf-8', headers=hdrs)
         return web.Response(body=data, content_type='text/html', charset='utf-8', headers=hdrs)
 
     async def asset(self, request):
@@ -3064,25 +3076,28 @@ class Admin:
 
     # ---------- 歌曲 ----------
     async def songs(self, request):
-        loop = asyncio.get_running_loop()
-        roots = {}
-        files, folders = [], {}
-        for key in ('local', 'hub', 'usb'):
-            base = root_base(key)
-            if base is None:
-                continue
-            fs, fd = await loop.run_in_executor(None, scan_root, key, base)
-            files.extend(fs)
-            folders[key] = fd
-        local_base = root_base('local') or root_base('hub')
-        sys_space = await loop.run_in_executor(None, root_space, 'local', local_base) if local_base else None
-        roots['local'] = {'ok': local_base is not None, 'writable': root_writable(root_base('local')),
-                          'space': sys_space, 'reserve': RESERVE_SYSTEM}
-        roots['hub'] = {'ok': root_base('hub') is not None, 'writable': root_writable(root_base('hub'))}
-        ub = root_base('usb')
-        roots['usb'] = {'ok': ub is not None, 'writable': root_writable(ub),
-                        'space': (await loop.run_in_executor(None, root_space, 'usb', ub)) if ub else None}
-        trash = await loop.run_in_executor(None, self.trash.listing)
+        def _collect_songs():
+            roots = {}
+            files, folders = [], {}
+            for key in ('local', 'hub', 'usb'):
+                base = root_base(key)
+                if base is None:
+                    continue
+                fs, fd = scan_root(key, base)
+                files.extend(fs)
+                folders[key] = fd
+            local_base = root_base('local') or root_base('hub')
+            sys_space = root_space('local', local_base) if local_base else None
+            roots['local'] = {'ok': local_base is not None, 'writable': root_writable(root_base('local')),
+                              'space': sys_space, 'reserve': RESERVE_SYSTEM}
+            roots['hub'] = {'ok': root_base('hub') is not None, 'writable': root_writable(root_base('hub'))}
+            ub = root_base('usb')
+            roots['usb'] = {'ok': ub is not None, 'writable': root_writable(ub),
+                            'space': root_space('usb', ub) if ub else None}
+            trash = self.trash.listing()
+            return files, folders, roots, trash
+
+        files, folders, roots, trash = await asyncio.get_running_loop().run_in_executor(None, _collect_songs)
         return jok(files=files, folders=folders, roots=roots, trash=trash, max_upload=MAX_UPLOAD,
                    exts=[e[1:] for e in AUDIO_EXTS], local_dir=str(MUSIC_LOCAL),
                    job=self.job.public() if self.job else None)
@@ -3559,9 +3574,16 @@ class Admin:
             if r.status == 401:
                 self.secret = mihomo_secret()
                 raise ApiError('Clash 的密钥对不上，请重启管理后台服务', 502)
-            resp = web.StreamResponse(status=r.status, headers={
-                'Content-Type': r.headers.get('Content-Type', 'application/json'), 'Cache-Control': 'no-store',
-                'X-Content-Type-Options': 'nosniff'})
+            base_hdrs = {
+                'Content-Type': r.headers.get('Content-Type', 'application/json'),
+                'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+            }
+            if not is_stream:
+                raw_c = await read_resp_bounded(r, 2 * 1024 * 1024)
+                eof_ok = True
+                return web.Response(status=r.status, body=raw_c, headers=base_hdrs)
+            resp = web.StreamResponse(status=r.status, headers=base_hdrs)
             await resp.prepare(request)
             if is_stream:
                 async def _watch_client_close():
@@ -6547,32 +6569,36 @@ class Admin:
             return jok(note=msg, **(await self._full_settings()))
 
         if action == 'storage_cleanup':
-            freed_user = 0
-            removed_files = 0
-            now_ts = time.time()
-            safe_user_dirs = [
-                HUB_DIR / 'tmp',
-                Path.home() / '.cache' / 'pip',
-            ]
-            for ud in safe_user_dirs:
-                try:
-                    if not ud.is_dir() or ud.is_symlink():
-                        continue
-                    for dirpath, dirnames, filenames in os.walk(ud, topdown=False, followlinks=False):
-                        for fn in filenames:
-                            fp = Path(dirpath) / fn
-                            try:
-                                st = fp.lstat()
-                                if fp.is_symlink() or (ud.name == 'tmp' and now_ts - st.st_mtime < 3600):
-                                    continue
-                                sz = st.st_size
-                                fp.unlink(missing_ok=True)
-                                freed_user += sz
-                                removed_files += 1
-                            except OSError:
-                                pass
-                except OSError:
-                    pass
+            def _walk_user_tmp():
+                freed_u = 0
+                removed_u = 0
+                now_ts = time.time()
+                safe_user_dirs = [
+                    HUB_DIR / 'tmp',
+                    Path.home() / '.cache' / 'pip',
+                ]
+                for ud in safe_user_dirs:
+                    try:
+                        if not ud.is_dir() or ud.is_symlink():
+                            continue
+                        for dirpath, _dirnames, filenames in os.walk(ud, topdown=False, followlinks=False):
+                            for fn in filenames:
+                                fp = Path(dirpath) / fn
+                                try:
+                                    st = fp.lstat()
+                                    if fp.is_symlink() or (ud.name == 'tmp' and now_ts - st.st_mtime < 3600):
+                                        continue
+                                    sz = st.st_size
+                                    fp.unlink(missing_ok=True)
+                                    freed_u += sz
+                                    removed_u += 1
+                                except OSError:
+                                    pass
+                    except OSError:
+                        pass
+                return freed_u, removed_u
+
+            freed_user, removed_files = await asyncio.get_running_loop().run_in_executor(None, _walk_user_tmp)
 
             maint_res = {}
             maint_p = self._resolve_storage_maint_script()
@@ -9063,6 +9089,12 @@ def make_app(admin: Admin) -> web.Application:
         loop = asyncio.get_running_loop()
         with contextlib.suppress(Exception):
             await loop.run_in_executor(None, cleanup_partials, 0)
+        def _trim_admin_heap():
+            with contextlib.suppress(Exception):
+                import ctypes, gc
+                gc.collect()
+                ctypes.CDLL('libc.so.6').malloc_trim(0)
+        loop.call_later(1.5, _trim_admin_heap)
 
         async def _purge_loop():
             while True:

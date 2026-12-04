@@ -430,9 +430,11 @@ async def send_stt_message(conn: "ConnectionHandler", text):
         # 如果不是JSON格式，直接使用原始文本
         display_text = text
     stt_text = textUtils.get_string_no_punctuation_or_emoji(display_text)
-    await conn.websocket.send(
-        json.dumps({"type": "stt", "text": stt_text, "session_id": conn.session_id})
-    )
+    stt_msg = {"type": "stt", "text": stt_text, "session_id": conn.session_id}
+    cur_m = getattr(conn, "llm_model_name", None) or (getattr(conn, "hub_route", None) or {}).get("current")
+    if isinstance(cur_m, str) and cur_m:
+        stt_msg["model"] = cur_m
+    await conn.websocket.send(json.dumps(stt_msg))
     if getattr(conn, "client_abort", False):
         return
     await send_tts_message(conn, "start")

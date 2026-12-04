@@ -2949,6 +2949,10 @@ window.tsSetTheme = pref => {
 """
 HTML_PAGE_BYTES = HTML_PAGE.encode("utf-8")
 HTML_PAGE_ETAG = f'"{hashlib.sha1(HTML_PAGE_BYTES).hexdigest()[:16]}"'
+import gzip as _ic_gzip
+HTML_PAGE_GZ = _ic_gzip.compress(HTML_PAGE_BYTES, compresslevel=6)
+HTML_PAGE_GZ_ETAG = f'"{HTML_PAGE_ETAG.strip(chr(34))}-gz"'
+_PROXY_HTML_GZ = {}
 
 
 _ANY_CALL = object()
@@ -4207,9 +4211,14 @@ class IntercomServer:
                     await self.broadcast_status()
 
     async def handle_index(self, request):
+        gz_b = globals().get("HTML_PAGE_GZ")
+        gz_et = globals().get("HTML_PAGE_GZ_ETAG")
+        want_gz = bool(gz_b and gz_et and "gzip" in (request.headers.get("Accept-Encoding") or "").lower())
+        use_etag = gz_et if want_gz else HTML_PAGE_ETAG
         headers = {
             "Cache-Control": "no-cache",
-            "ETag": HTML_PAGE_ETAG,
+            "ETag": use_etag,
+            "Vary": "Accept-Encoding",
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "SAMEORIGIN",   # 2026-11-20: 管理后台（同一网址）要嵌入本页
             "Referrer-Policy": "no-referrer",
@@ -4219,8 +4228,16 @@ class IntercomServer:
                 "media-src 'self' blob:; connect-src 'self' ws: wss:; frame-ancestors 'self'"
             ),
         }
-        if request.headers.get("If-None-Match") == HTML_PAGE_ETAG:
+        if request.headers.get("If-None-Match") == use_etag:
             return web.Response(status=304, headers=headers)
+        if want_gz:
+            headers["Content-Encoding"] = "gzip"
+            return web.Response(
+                body=gz_b,
+                content_type="text/html",
+                charset="utf-8",
+                headers=headers,
+            )
         return web.Response(
             body=HTML_PAGE_BYTES,
             content_type="text/html",
@@ -4466,18 +4483,18 @@ async def handle_icon(request):
             raise OSError("Invalid icon")
         sig = (st.st_ino, st.st_mtime_ns, st.st_size)
         cached = _ICON_CACHE.get(name)
-        if cached and cached[0] == sig:
-            data = cached[1]
+        if cached and len(cached) == 3 and cached[0] == sig:
+            _, data, etag = cached
         else:
             sig, data = _read_regular_bytes(path, 262144)
-            _ICON_CACHE[name] = (sig, data)
+            etag = f'"{hashlib.sha1(data).hexdigest()[:16]}"'
+            _ICON_CACHE[name] = (sig, data, etag)
     except OSError:
         raise web.HTTPNotFound()
-    return web.Response(
-        body=data,
-        content_type=ICONS[name],
-        headers={"Cache-Control": "max-age=86400", "X-Content-Type-Options": "nosniff"},
-    )
+    hdrs = {"Cache-Control": "max-age=86400", "ETag": etag, "X-Content-Type-Options": "nosniff"}
+    if request.headers.get("If-None-Match") == etag:
+        return web.Response(status=304, headers=hdrs)
+    return web.Response(body=data, content_type=ICONS[name], headers=hdrs)
 
 
 async def handle_study_redirect(request):
@@ -4583,6 +4600,11 @@ async def handle_study(request):
             raise web.HTTPForbidden()
     up = _up.urlsplit(STUDY_PARENT)
     headers = {k: v for k, v in request.headers.items() if k.lower() in STUDY_FWD_REQ and k.lower() not in ("host", "origin")}
+    want_html_gz = (tail == "" and request.method == "GET" and "gzip" in (hdr_l.get("accept-encoding") or "").lower())
+    if want_html_gz:
+        for hk in list(headers):
+            if hk.lower() == "if-none-match" and headers[hk].endswith('-gz"'):
+                headers[hk] = headers[hk][:-4] + '"'
     if up.netloc:
         headers["Host"] = up.netloc
         if orig is not None:
@@ -4603,6 +4625,25 @@ async def handle_study(request):
             _fr = globals().get("_admin_frameable")    # 2026-11-20: 管理后台同源嵌入（老测试只抽出本函数时没有这个助手）
             if _fr:
                 out = _fr(out)
+            if tail == "" and request.method == "GET":
+                out["Vary"] = "Accept-Encoding"
+                if want_html_gz and r.status == 304 and out.get("ETag") and not out["ETag"].endswith('-gz"'):
+                    out["ETag"] = f'"{out["ETag"].strip(chr(34))}-gz"'
+                elif want_html_gz and r.status == 200 and len(resp_chunks) >= 1024:
+                    import gzip as _gz
+                    _gz_memo = globals().get("_PROXY_HTML_GZ")
+                    et_u = out.get("ETag", "")
+                    hit_g = _gz_memo.get(("s", et_u)) if isinstance(_gz_memo, dict) and et_u else None
+                    if hit_g is None:
+                        hit_g = (_gz.compress(bytes(resp_chunks), compresslevel=6), f'"{et_u.strip(chr(34))}-gz"' if et_u else "")
+                        if isinstance(_gz_memo, dict) and et_u:
+                            if len(_gz_memo) >= 8:
+                                _gz_memo.pop(next(iter(_gz_memo)), None)
+                            _gz_memo[("s", et_u)] = hit_g
+                    out["Content-Encoding"] = "gzip"
+                    if hit_g[1]:
+                        out["ETag"] = hit_g[1]
+                    return web.Response(status=200, body=hit_g[0], headers=out)
             return web.Response(status=r.status, body=bytes(resp_chunks), headers=out)
     except (_ah.ClientError, asyncio.TimeoutError):
         return web.Response(status=502, text="学习陪伴服务暂时不可用", content_type="text/plain")
@@ -5210,8 +5251,12 @@ async def handle_tutor_mobile(request):
         _po_fn = globals().get("_peer_ok")
         if (_rw_fn and _rw_fn(request)) or (_po_fn and _po_fn(_peer)):
             up_headers["X-Tutor-Entry-Base"] = f"{eff_proto}://{entry_host}"
+    want_tm_gz = (tail == "" and request.method == "GET" and "gzip" in (hdr_l.get("accept-encoding") or "").lower())
     if "if-none-match" in hdr_l:
-        up_headers["If-None-Match"] = request.headers["If-None-Match"]
+        inm_v = request.headers["If-None-Match"]
+        if want_tm_gz and inm_v.endswith('-gz"'):
+            inm_v = inm_v[:-4] + '"'
+        up_headers["If-None-Match"] = inm_v
     if body is not None:
         up_headers["Content-Type"] = "application/json"
 
@@ -5248,6 +5293,25 @@ async def handle_tutor_mobile(request):
             _fr = globals().get("_admin_frameable")    # 2026-11-20: 管理后台同源嵌入（老测试只抽出本函数时没有这个助手）
             if _fr:
                 out_hdrs = _fr(out_hdrs)
+            if tail == "" and request.method == "GET":
+                out_hdrs["Vary"] = "Accept-Encoding"
+                if want_tm_gz and r.status == 304 and out_hdrs.get("ETag") and not out_hdrs["ETag"].endswith('-gz"'):
+                    out_hdrs["ETag"] = f'"{out_hdrs["ETag"].strip(chr(34))}-gz"'
+                elif want_tm_gz and r.status == 200 and len(resp_bytes) >= 1024:
+                    import gzip as _gz
+                    _gz_memo = globals().get("_PROXY_HTML_GZ")
+                    et_u = out_hdrs.get("ETag", "")
+                    hit_g = _gz_memo.get(("t", et_u)) if isinstance(_gz_memo, dict) and et_u else None
+                    if hit_g is None:
+                        hit_g = (_gz.compress(resp_bytes, compresslevel=6), f'"{et_u.strip(chr(34))}-gz"' if et_u else "")
+                        if isinstance(_gz_memo, dict) and et_u:
+                            if len(_gz_memo) >= 8:
+                                _gz_memo.pop(next(iter(_gz_memo)), None)
+                            _gz_memo[("t", et_u)] = hit_g
+                    out_hdrs["Content-Encoding"] = "gzip"
+                    if hit_g[1]:
+                        out_hdrs["ETag"] = hit_g[1]
+                    return web.Response(status=200, body=hit_g[0], headers=out_hdrs)
             return web.Response(status=r.status, body=resp_bytes, headers=out_hdrs)
     except (_ah.ClientError, asyncio.TimeoutError):
         if tail.startswith("api/"):
@@ -5693,7 +5757,11 @@ async def main():
 
     app = web.Application(client_max_size=768 * 1024, middlewares=[intercom_guard])
     app.on_response_prepare.append(keepalive_304)
-    app[STUDY_SESSION_KEY] = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), trust_env=False)
+    app[STUDY_SESSION_KEY] = aiohttp.ClientSession(
+        timeout=aiohttp.ClientTimeout(total=15),
+        trust_env=False,
+        connector=aiohttp.TCPConnector(limit=16, keepalive_timeout=65.0),
+    )
     srv.local_session = app[STUDY_SESSION_KEY]
     app.router.add_get("/", srv.handle_index)
     app.router.add_get("/home", handle_home_redirect)
@@ -5726,7 +5794,11 @@ async def main():
     app.router.add_get("/admin", handle_admin_redirect)
     app.router.add_route("*", "/admin/{tail:.*}", handle_admin)
     app[ADMIN_SESSION_KEY] = aiohttp.ClientSession(
-        timeout=aiohttp.ClientTimeout(total=None, sock_connect=5, sock_read=3600), trust_env=False, auto_decompress=False)
+        timeout=aiohttp.ClientTimeout(total=None, sock_connect=5, sock_read=3600),
+        trust_env=False,
+        auto_decompress=False,
+        connector=aiohttp.TCPConnector(limit=24, keepalive_timeout=65.0),
+    )
 
     async def _close_study_session(app_obj):
         sess = _app_item(app_obj, STUDY_SESSION_KEY, "study_session")
@@ -5749,6 +5821,12 @@ async def main():
     site = web.TCPSite(runner, "0.0.0.0", 18091)
     await site.start()
     print("[intercom] Listening on http://0.0.0.0:18091 (loopback tunnel + home LAN only)", flush=True)
+    def _trim_intercom_heap():
+        with contextlib.suppress(Exception):
+            import ctypes, gc
+            gc.collect()
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+    asyncio.get_running_loop().call_later(1.5, _trim_intercom_heap)
     status_task = asyncio.create_task(srv.status_loop())
     stopping = asyncio.Event()
     loop = asyncio.get_running_loop()

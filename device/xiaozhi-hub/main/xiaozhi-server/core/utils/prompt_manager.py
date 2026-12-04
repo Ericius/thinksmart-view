@@ -55,6 +55,8 @@ EMOJI_List = [
 _HOME_CFG_PATH = "/var/lib/thinksmart-home/config.json"
 _HOME_CITY_MEMO = {"mtime_ns": -1, "city": ""}
 _LOOPBACK_IPS = frozenset(("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"))
+_COMPILED_TPL_CACHE: Dict[str, Template] = {}
+_COMPILED_TPL_LOCK = threading.Lock()
 
 
 def _read_local_home_city() -> str:
@@ -334,10 +336,17 @@ class PromptManager:
             )
             self.logger.bind(tag=TAG).debug(f"获取到选择的语言: {language}")
 
-            # 替换模板变量（编译后的 Jinja2 AST 常驻内存，避免每次唤醒重编译）
+            # 替换模板变量（编译后的 Jinja2 AST 进程级常驻内存，避免每次新连接唤醒重编译）
             if self._compiled_tpl is None or self._compiled_tpl_src != self.base_prompt_template:
+                with _COMPILED_TPL_LOCK:
+                    tpl = _COMPILED_TPL_CACHE.get(self.base_prompt_template)
+                    if tpl is None:
+                        if len(_COMPILED_TPL_CACHE) >= 8:
+                            _COMPILED_TPL_CACHE.pop(next(iter(_COMPILED_TPL_CACHE)), None)
+                        tpl = Template(self.base_prompt_template)
+                        _COMPILED_TPL_CACHE[self.base_prompt_template] = tpl
                 self._compiled_tpl_src = self.base_prompt_template
-                self._compiled_tpl = Template(self.base_prompt_template)
+                self._compiled_tpl = tpl
             template = self._compiled_tpl
             enhanced_prompt = template.render(
                 base_prompt=user_prompt,

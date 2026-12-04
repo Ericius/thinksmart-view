@@ -390,7 +390,7 @@ async function pollDisplayState() {
       if (brightEdit === null) renderBright();
     }
   } catch (e) {}
-  if ($('settings').classList.contains('on') && !document.hidden) {
+  if ($('settings').classList.contains('on') && setSection === 'display' && !document.hidden) {
     dispPollTimer = setTimeout(pollDisplayState, 2200);
   }
 }
@@ -732,12 +732,15 @@ function showSection(name) {
   if (nav.scrollIntoView) nav.scrollIntoView({ block: 'nearest' });
   for (const el of document.querySelectorAll('#settingsPanel > .sec')) el.classList.toggle('on', el.dataset.sec === name);
   $('settingsPanel').scrollTop = 0;
+  if (name === 'display') pollDisplayState();
+  else { clearTimeout(dispPollTimer); dispPollTimer = 0; }
   if (name === 'sound') pollAirplay();
   if (name === 'net') {
     renderIp();
     renderWifiCard();
     if (!wifi.nets.length) wifiPrimeCached().then(() => wifiScan());
-    else wifiScan();
+    else if (Date.now() - wifiLastScanAt > 45000) wifiScan();
+    else renderNets();
   }
   if (name === 'chat') scrollDown(true);
   try { window.dispatchEvent(new CustomEvent('ts-settings-section', { detail: name })); } catch (e) { /* no settings.js */ }
@@ -752,7 +755,7 @@ function openSettingsSheet(section) {
   if (typeof section === 'string') showSection(section);
   else if (section === true || opened) showSection(section === true ? 'display' : setSection);
   renderBright();
-  pollDisplayState();
+  if (setSection === 'display') pollDisplayState();
 }
 $('setNav').addEventListener('click', e => {
   const t = elTarget(e), b = t && t.closest && t.closest('button[data-sec]');
@@ -825,7 +828,7 @@ const WIFI_REASONS = {
 const WIFI_STAGES = { scan: '正在搜索网络…', join: '正在连接路由器…', auth: '正在验证密码…', ip: '密码正确，正在获取网络地址…' };
 const wifi = { nets: [], target: null, ssid: '', pw: '', showPw: false, busy: false, connectId: null };
 let wifiPaneTimer = 0;
-let wifiScanBusy = false, wifiOpSeq = 0;
+let wifiScanBusy = false, wifiLastScanAt = 0, wifiOpSeq = 0;
 const clearWifiPaneTimer = () => { if (wifiPaneTimer) { clearTimeout(wifiPaneTimer); wifiPaneTimer = 0; } };
 const signalText = s => s > 75 ? '信号很好' : s > 50 ? '信号良好' : s > 25 ? '信号一般' : '信号较弱';
 
@@ -884,6 +887,7 @@ async function wifiScan() {
   }
   try {
     const r = await shellCall('scan');
+    if (r.ok) wifiLastScanAt = Date.now();
     wifi.nets = r.ok ? r.networks : [];
     renderNets(r.ok ? '' : '搜索失败，点刷新再试');
     renderWifiCard();

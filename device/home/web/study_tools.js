@@ -9,7 +9,7 @@
   const HIST_KEY = 'ts.dictHist.v1';
   const TR_MAX = 6;
 
-  let DATA = null, dataLoading = null, schedLoading = null, ttsQueueTimer = 0, ttsPlaySeq = 0;
+  let DATA = null, dataLoading = null, schedLoading = null, schedSaveSeq = 0, ipaWarmed = false, ttsQueueTimer = 0, ttsPlaySeq = 0;
   const stTool = {
     // Dict + 48 IPA
     dictTab: 'lookup',     // lookup | ipa | verbs | vocab
@@ -60,6 +60,11 @@
   };
 
   const LATIN_WORD_RE = /^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s'.-]{0,49}$/;
+  // 2026-12-04 Claude：词典键盘的「中/英」键。中文模式下字母拼成拼音，键盘上方的候选条选中文去查英文
+  // （拼音词库用屏幕键盘 keyboard.js 里那份：window.ThinkSmartKeyboard.pinyin，没有它就不出这个键）
+  const dcIme = { zh: false, py: '', cands: [], pages: [0], next: 0 };
+  const dcPinyin = () => { const k = window.ThinkSmartKeyboard; return k && k.pinyin && typeof k.pinyin.candidates === 'function' ? k.pinyin : null; };
+  const dcPh = () => (dcIme.zh ? '打拼音输入中文，查英文怎么说…' : '点字母输入单词（或让小智查中英文）…');
   function cleanWordToken(w) {
     return String(w || '').replace(/[（(][^）)]*[）)]/g, '').split('/')[0].replace(/[’‘]/g, "'").trim();
   }
@@ -209,6 +214,10 @@
     window.addEventListener('pointerup', off, true);
     window.addEventListener('pointercancel', off, true);
 
+    window.addEventListener('resize', () => {
+      if (root.classList.contains('show') && root.dataset.tool === 'dict' && stTool.dictTab === 'lookup' && dcIme.zh) drawDictPyc();
+    });
+
     // 支持外接键盘在「英语词典」「汇率换算」直接输入（排除真实 input 框聚焦态）
     window.addEventListener('keydown', e => {
       if (!root.classList.contains('show') || $('modal').classList.contains('show')) return;
@@ -231,7 +240,7 @@
     });
   }
 
-  function stopDictAudio() {
+  function stopDictAudio(clearSrc = false) {
     ttsPlaySeq++;
     clearTimeout(ttsQueueTimer);
     ttsQueueTimer = 0;
@@ -240,7 +249,12 @@
       aud.onended = null;
       aud.onerror = null;
       if (!aud.paused) { try { aud.pause(); } catch (e) {} }
-      try { aud.removeAttribute('src'); aud.load(); } catch (e) {}
+      if (clearSrc) {
+        delete aud.dataset.ttsUrl;
+        try { aud.removeAttribute('src'); aud.load(); } catch (e) {}
+      } else {
+        try { aud.currentTime = 0; } catch (e) {}
+      }
     }
     document.querySelectorAll('.iv-spk.on, .dc-tts-btn.on, .dc-sent-spk.on, .vc-btn.on, .ipa-play-btn.on, .ipa-wbtn.on').forEach(b => b.classList.remove('on'));
   }
@@ -262,8 +276,13 @@
       try { aud.pause(); } catch (e) {}
       aud.onended = () => fin('ok');
       aud.onerror = () => fin('err');
-      aud.src = url;
-      aud.load();
+      if (aud.dataset.ttsUrl === url && aud.readyState >= 2) {
+        try { aud.currentTime = 0; } catch (e) {}
+      } else {
+        aud.dataset.ttsUrl = url;
+        aud.src = url;
+        aud.load();
+      }
       const p = aud.play();
       if (p && p.catch) p.catch(() => fin('err'));
     });
@@ -729,6 +748,108 @@
       </div>`;
   }
 
+  /* ----- 2026-12-04 Claude：词典键盘的中文拼音（dc-ime begin … end 这一段测试会单独拿出来跑） ----- */
+  // dc-ime begin
+  function dictPyCands(py) {
+    const p = dcPinyin();
+    if (!py || !p) return [];
+    try { return p.candidates(py) || []; } catch (e) { return []; }
+  }
+  function setDictPy(py) {
+    dcIme.py = py;
+    dcIme.cands = dictPyCands(py);
+    dcIme.pages = [0];
+    drawDictPyc();
+  }
+  function takeDictCand(c) {  // 选一个候选：用掉它的那几个字母，剩下的接着拼
+    dcIme.py = dcIme.py.slice(c.len).replace(/^'+/, '');
+    dcIme.cands = dictPyCands(dcIme.py);
+    dcIme.pages = [0];
+    return c.text;
+  }
+  function pickDictCand(i) {
+    const c = dcIme.cands[i];
+    if (!c) return;
+    const t = takeDictCand(c);
+    drawDictPyc();
+    dictKeyCore(t);
+  }
+  function commitDictPy() {  // 还没选的拼音：每段按第一个候选上屏，拼不出字的字母原样上屏
+    let t = '';
+    for (let g = 0; dcIme.py && dcIme.cands.length && g < 40; g++) t += takeDictCand(dcIme.cands[0]);
+    if (dcIme.py) { t += dcIme.py.replace(/'/g, ''); dcIme.py = ''; dcIme.cands = []; dcIme.pages = [0]; }
+    drawDictPyc();
+    if (t) dictKeyCore(t);
+  }
+  // 中文模式的按键：处理完返回 true；返回 false 的接着按英文模式走（没在拼时的退格、清空、空格、查词、收起）
+  function dictImeKey(k) {
+    if (/^[a-z]$/.test(k)) { if (dcIme.py.length < 30) setDictPy(dcIme.py + k); return true; }
+    if (k === "'") { if (dcIme.py && !dcIme.py.endsWith("'")) setDictPy(dcIme.py + "'"); return true; }
+    if (!dcIme.py) return false;
+    if (k === 'BS') { setDictPy(dcIme.py.slice(0, -1)); return true; }
+    if (k === ' ') { if (dcIme.cands.length) pickDictCand(0); else commitDictPy(); return true; }
+    if (k === 'GO') { commitDictPy(); return false; }
+    if (k === 'CLR' || k === 'HIDE') { setDictPy(''); return false; }
+    return true;
+  }
+  function toggleDictLang() {
+    if (!dcPinyin()) return;
+    if (dcIme.py) { const raw = dcIme.py.replace(/'/g, ''); setDictPy(''); dictKeyCore(raw); }  // 拼到一半切英文：字母原样留下
+    dcIme.zh = !dcIme.zh;
+    if (dcIme.zh) setTimeout(() => dictPyCands('zm'), 350);  // 词库第一次用时要读一下（设备上约 0.3 秒），先读好
+    syncDictLang();
+  }
+  // dc-ime end
+  function dcLangHtml() {
+    return dcIme.zh ? '<span class="dc-lang"><b>中</b>/英</span>' : '<span class="dc-lang">中/<b>英</b></span>';
+  }
+  function syncDictLang() {
+    const card = $('dcKbCard');
+    if (card) card.classList.toggle('zh', dcIme.zh);
+    const lk = document.querySelector('#dcKb [data-dk="LANG"]');
+    if (lk) lk.innerHTML = dcLangHtml();
+    const ap = document.querySelector('#dcKb [data-dk="\'"]');
+    if (ap) ap.textContent = dcIme.zh ? '分词' : "'";
+    const qt = $('dcQTxt');
+    if (qt && !stTool.q) qt.textContent = dcPh();
+    drawDictPyc();
+  }
+  function drawDictPyc() {
+    const sp = document.querySelector('#dcKb [data-dk=" "]');
+    if (sp) sp.textContent = dcIme.zh && dcIme.py ? '选定' : '空格';
+    const bar = $('dcPyc'), list = $('dcCands'), py = $('dcPy');
+    if (!bar || !list || !py) return;
+    bar.classList.toggle('idle', !dcIme.py);
+    if (!dcIme.py) {
+      py.firstElementChild.textContent = '';
+      list.innerHTML = '<span class="dc-pyc-hint">打拼音，在这里选中文</span>';
+      return;
+    }
+    py.firstElementChild.textContent = dcIme.cands.spell || dcIme.py;
+    const at = dcIme.pages[dcIme.pages.length - 1];
+    const page = dcIme.cands.slice(at, at + 12);
+    list.innerHTML = page.length
+      ? page.map((c, i) => `<button type="button" class="dc-cand${at + i === 0 ? ' first' : ''}" data-dpc="${at + i}">${esc(c.text)}</button>`).join('')
+      : '<span class="dc-pyc-hint">没有这个拼音，按退格改一改</span>';
+    let n = page.length;
+    const w = list.clientWidth;
+    if (n && w > 0) {  // 只留放得下的，其余的翻到下一页
+      n = 0;
+      while (n < list.children.length && list.children[n].offsetLeft + list.children[n].offsetWidth <= w) n++;
+      n = Math.max(n, 1);
+      while (list.children.length > n) list.removeChild(list.lastChild);
+    }
+    dcIme.next = at + n;
+    bar.querySelector('[data-dpg="prev"]').disabled = dcIme.pages.length <= 1;
+    bar.querySelector('[data-dpg="next"]').disabled = dcIme.next >= dcIme.cands.length;
+  }
+  function pageDictPyc(dir) {
+    if (dir === 'next' && dcIme.next < dcIme.cands.length) dcIme.pages.push(dcIme.next);
+    else if (dir === 'prev' && dcIme.pages.length > 1) dcIme.pages.pop();
+    else return;
+    drawDictPyc();
+  }
+
   function setDictKbHidden(hide) {
     stTool.kbHide = !!hide;
     const sp = $('dcSplit');
@@ -736,6 +857,12 @@
   }
 
   function applyDictKey(k) {
+    if (k === 'LANG') { toggleDictLang(); return; }
+    if (dcIme.zh && dictImeKey(k)) return;
+    dictKeyCore(k);
+  }
+
+  function dictKeyCore(k) {
     if (k === 'HIDE') { setDictKbHidden(true); return; }
     if (k === 'GO') {
       const q = stTool.q.trim();
@@ -748,13 +875,13 @@
     else if (k === ' ' && (!stTool.q || stTool.q.endsWith(' '))) return;
     else if (stTool.q.length + k.length <= 36) { stTool.q += k; stTool.typos = []; }
     const qt = $('dcQTxt');
-    if (qt) { qt.textContent = stTool.q || '点字母输入单词（或让小智查中英文）…'; qt.classList.toggle('ph', !stTool.q); }
+    if (qt) { qt.textContent = stTool.q || dcPh(); qt.classList.toggle('ph', !stTool.q); }
     syncInpClearBtn();
     renderDictBankBar();
     const loc = offlineMatches(stTool.q);
     if (stTool.q.trim() && loc[0] && loc[0].ref) setCurWord(loc[0].ref, false);
     renderDictSugs();
-    triggerOnlineLookup(stTool.q, false, false);
+    if (!dcIme.py) triggerOnlineLookup(stTool.q, false, false);
   }
 
   function rollRandomVerbs() {
@@ -893,11 +1020,12 @@
       }).join('')}</div>`).join('') +
         '<div class="dc-kb-r">' +
         '<button type="button" class="dc-k wide" data-dk="-">-</button>' +
-        '<button type="button" class="dc-k wide" data-dk="&#39;" aria-label="撇号">&#39;</button>' +
+        `<button type="button" class="dc-k wide" data-dk="&#39;" aria-label="撇号">${dcIme.zh ? '分词' : '&#39;'}</button>` +
         '<button type="button" class="dc-k sfx" data-dk="ing">-ing</button>' +
         '<button type="button" class="dc-k sfx" data-dk="ed">-ed</button>' +
         '<button type="button" class="dc-k sfx" data-dk="tion">-tion</button>' +
-        '<button type="button" class="dc-k space" data-dk=" ">空格</button>' +
+        (dcPinyin() ? `<button type="button" class="dc-k wide lang" data-dk="LANG" aria-label="中英文切换">${dcLangHtml()}</button>` : '') +
+        `<button type="button" class="dc-k space" data-dk=" ">${dcIme.zh && dcIme.py ? '选定' : '空格'}</button>` +
         '<button type="button" class="dc-k wide" data-dk="HIDE">收起</button>' +
         '<button type="button" class="dc-k go" data-dk="GO">查词</button></div>';
 
@@ -907,7 +1035,7 @@
             <div class="dc-inp-row">
               <div class="dc-inp-box" id="dcInpBox">
                 ${ICO_SEARCH}
-                <span class="dc-qtxt${stTool.q ? '' : ' ph'}" id="dcQTxt">${esc(stTool.q || '点字母输入单词（或让小智查中英文）…')}</span>
+                <span class="dc-qtxt${stTool.q ? '' : ' ph'}" id="dcQTxt">${esc(stTool.q || dcPh())}</span>
                 <button type="button" class="dc-clr-x" id="dcClrX" style="display:${stTool.q ? 'flex' : 'none'}" aria-label="清空输入">×</button>
               </div>
               <button type="button" class="dc-go-btn" id="dcGoBtn">查词</button>
@@ -916,7 +1044,8 @@
             <div class="dc-sugs" id="dcSugs" data-sk="sugs"></div>
           </section>
           <section class="tl-card dc-right" id="dcDetail"></section>
-          <section class="tl-card dc-kb-card" id="dcKbCard">
+          <section class="tl-card dc-kb-card${dcIme.zh ? ' zh' : ''}" id="dcKbCard">
+            <div class="dc-pyc idle" id="dcPyc"><span class="dc-py" id="dcPy"><span></span></span><div class="dc-cands" id="dcCands"></div><button type="button" class="dc-pg" data-dpg="prev" aria-label="上一页">‹</button><button type="button" class="dc-pg" data-dpg="next" aria-label="下一页">›</button></div>
             <div class="dc-kb" id="dcKb">${kbHtml}</div>
             <button type="button" class="dc-kb-open" id="dcKbOpen">展开键盘输入单词</button>
           </section>
@@ -926,6 +1055,11 @@
       renderDictDetail();
       bindDictSubBar();
       fastTap($('dcKb'), '[data-dk]', el => applyDictKey(el.dataset.dk));
+      fastTap($('dcPyc'), '[data-dpc],[data-dpg]', el => {
+        if (el.disabled) return;
+        if (el.dataset.dpg) pageDictPyc(el.dataset.dpg); else pickDictCand(+el.dataset.dpc);
+      });
+      drawDictPyc();
       if ($('dcKbOpen')) bindFastPress($('dcKbOpen'), () => setDictKbHidden(false));
       if ($('dcInpBox')) $('dcInpBox').addEventListener('pointerdown', e => {
         if (!e.target.closest('#dcClrX') && stTool.kbHide) setDictKbHidden(false);
@@ -950,7 +1084,7 @@
           if (prev) {
             stTool.q = prev.w || '';
             const qt = $('dcQTxt');
-            if (qt) { qt.textContent = stTool.q || '点字母输入单词（或让小智查中英文）…'; qt.classList.toggle('ph', !stTool.q); }
+            if (qt) { qt.textContent = stTool.q || dcPh(); qt.classList.toggle('ph', !stTool.q); }
             syncInpClearBtn();
             renderDictBankBar();
             setCurWord(prev, false);
@@ -976,6 +1110,10 @@
     }
 
     if (t === 'ipa') {
+      if (!ipaWarmed) {
+        ipaWarmed = true;
+        setTimeout(() => { fetch('/api/home/dict/ipa/1').catch(() => {}); fetch('/api/home/dict/ipa/2').catch(() => {}); }, 80);
+      }
       const secs = [
         ['v_long', '长元音 (5) · 饱满拉长', false],
         ['v_short', '短元音 (7) · 短促有力', false],
@@ -1247,7 +1385,12 @@
   }
 
   function bindDictSubBar() {
-    fastTap($('dcSubBar'), '[data-dtab]', el => { stopDictAudio(); stTool.dictTab = el.dataset.dtab; renderDictPane(); });
+    fastTap($('dcSubBar'), '[data-dtab]', el => {
+      if (dcIme.py) setDictPy('');
+      stopDictAudio();
+      stTool.dictTab = el.dataset.dtab;
+      renderDictPane();
+    });
   }
 
   /* ==================== 2. 双孩课程表（上下午分界 · 学科辨识色 · 侧栏排课） ==================== */
@@ -1305,17 +1448,19 @@
     return { todayDow, tmrDow, tmrLabel };
   }
 
-  async function saveSchedAction(payload, keepScroll = true) {
+  async function saveSchedAction(payload, keepScroll = true, rerender = true) {
     const targetKid = stTool.scKid === 'kid2' ? 'kid2' : 'kid1';
+    const seq = ++schedSaveSeq;
     try {
       const j = await api('/api/home/schedules', Object.assign({ kid: targetKid }, payload));
+      if (seq !== schedSaveSeq) return;
       if (j && Array.isArray(j.kids)) {
         stTool.schedData = { version: j.version || 2, kids: j.kids };
         window.__tsSchedKids = j.kids.map(k => k.name).filter(Boolean);
-        if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: keepScroll });
+        if (rerender && tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: keepScroll });
       }
     } catch (e) {
-      toast((e && e.message) || '保存课表失败');
+      if (seq === schedSaveSeq) toast((e && e.message) || '保存课表失败');
     }
   }
 
@@ -1503,8 +1648,10 @@
       const curVal = String((kid.grid[dStr] || [])[p] || '').trim();
       const nextVal = (stTool.scBrush && curVal === stTool.scBrush) ? '' : stTool.scBrush;
       kid.grid[dStr][p] = nextVal;
-      renderSchedPane({ keep: true });
-      saveSchedAction({ action: 'set_cell', day: dStr, period: p, subject: nextVal });
+      const isTmr = +dStr === days.tmrDow;
+      cell.className = `sc-cell${subjCatCls(nextVal)}${isTmr ? ' tmr' : ''} editable`;
+      cell.textContent = nextVal || '+ 点填';
+      saveSchedAction({ action: 'set_cell', day: dStr, period: p, subject: nextVal }, true, false);
     });
   }
 
@@ -1776,17 +1923,27 @@
     });
   }
 
+  window.cancelStudyIme = () => {
+    if (dcIme && dcIme.py) { setDictPy(''); return true; }
+    return false;
+  };
   window.stopStudyAudio = stopDictAudio;
   window.stopStudyTools = () => {
-    stopDictAudio();
+    if (dcIme && dcIme.py) setDictPy('');
+    stopDictAudio(true);
     stopFxTimer();
   };
   window.resumeStudyTools = () => {
     if (!tlOpen()) return;
     const tool = $('toolPage').dataset.tool;
     if (tool === 'sched') {
-      stTool.schedData = null;
-      ensureSchedules().then(() => { if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: true }); });
+      api('/api/home/schedules').then(j => {
+        if (j && Array.isArray(j.kids)) {
+          stTool.schedData = { version: j.version || 2, kids: j.kids };
+          window.__tsSchedKids = j.kids.map(k => k.name).filter(Boolean);
+          if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: true });
+        }
+      }).catch(() => {});
       return;
     }
     if (tool !== 'fx') return;

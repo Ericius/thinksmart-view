@@ -3227,12 +3227,22 @@ class Monitor:
             return web.json_response(payload, headers={'Cache-Control': 'no-store'})
 
         async def badge(request):
-            headers = {'Cache-Control': 'no-store'}
+            b_obj = self.compute_badge()
+            memo = getattr(self, '_badge_http_memo', None)
+            if memo is not None and memo[0] == b_obj:
+                _, body_b, etag = memo
+            else:
+                body_b = json.dumps(b_obj, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                etag = f'"{hashlib.blake2b(body_b, digest_size=8).hexdigest()}"'
+                self._badge_http_memo = (dict(b_obj), body_b, etag)
+            headers = {'Cache-Control': 'no-store', 'ETag': etag}
             origin = request.headers.get('Origin')
             if origin in _LOOPBACK_ORIGINS:
                 headers['Access-Control-Allow-Origin'] = origin
                 headers['Vary'] = 'Origin'
-            return web.json_response(self.compute_badge(), headers=headers)
+            if request.headers.get('If-None-Match') == etag:
+                return web.Response(status=304, headers=headers)
+            return web.Response(body=body_b, content_type='application/json', charset='utf-8', headers=headers)
 
         async def voice_summary(request):
             if request.headers.get('Origin') is not None or request.headers.get('Sec-Fetch-Mode') is not None:
@@ -3313,6 +3323,12 @@ class Monitor:
             task = asyncio.create_task(self.consume())
             probe_task = asyncio.create_task(self._idle_probe_loop())
             self._idle_probe_task = probe_task
+            def _trim_mon_heap():
+                with contextlib.suppress(Exception):
+                    import ctypes, gc
+                    gc.collect()
+                    ctypes.CDLL('libc.so.6').malloc_trim(0)
+            asyncio.get_running_loop().call_later(1.5, _trim_mon_heap)
             try:
                 yield
             finally:

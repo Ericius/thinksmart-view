@@ -15,6 +15,7 @@ Messages go to the thinksmart-client journal with the prefix [qqmusic-bridge].
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import math
 import os
@@ -31,6 +32,7 @@ import weakref
 
 SOCK_PATH = '/run/user/1000/qqmusic-aec.sock'
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_SUMMARY_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix='ts_sum')
 FLUSH_MAGIC = b'QQM_FLUSH_BUFFER'
 _pcm_q = queue.Queue(maxsize=12)  # 240ms max buffer for tight low-latency sync
 _flush_seq = 0
@@ -1094,26 +1096,24 @@ def _call_study_summary(args_: dict) -> str:
             obj_m = json.loads(r.read(131072).decode('utf-8', errors='replace'))
             return obj_m if isinstance(obj_m, dict) and obj_m.get('ok') else None
 
-    import concurrent.futures as _cf
-    with _cf.ThreadPoolExecutor(max_workers=3) as _pool:
-        _f_st = _pool.submit(_fetch_study_st) if scope in ('all', 'today', 'week') else None
-        _f_dy = _pool.submit(_fetch_days_7) if scope in ('all', 'today', 'week') else None
-        _f_mk = _pool.submit(_fetch_mistakes) if scope in ('all', 'mistakes') else None
-        if _f_st is not None:
-            try:
-                study_st = _f_st.result(timeout=3.8)
-            except Exception:
-                pass
-        if _f_dy is not None:
-            try:
-                days_list = _f_dy.result(timeout=3.8) or []
-            except Exception:
-                pass
-        if _f_mk is not None:
-            try:
-                mistakes_data = _f_mk.result(timeout=3.8)
-            except Exception:
-                pass
+    _f_st = _SUMMARY_POOL.submit(_fetch_study_st) if scope in ('all', 'today', 'week') else None
+    _f_dy = _SUMMARY_POOL.submit(_fetch_days_7) if scope in ('all', 'today', 'week') else None
+    _f_mk = _SUMMARY_POOL.submit(_fetch_mistakes) if scope in ('all', 'mistakes') else None
+    if _f_st is not None:
+        try:
+            study_st = _f_st.result(timeout=3.8)
+        except Exception:
+            pass
+    if _f_dy is not None:
+        try:
+            days_list = _f_dy.result(timeout=3.8) or []
+        except Exception:
+            pass
+    if _f_mk is not None:
+        try:
+            mistakes_data = _f_mk.result(timeout=3.8)
+        except Exception:
+            pass
 
     if open_ui:
         try:

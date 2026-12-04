@@ -12,8 +12,12 @@
    密码/数字/网址框和原来一模一样。
 5. 常用词的首选（周末去公园、公园、去、西安、绿……）。
 6. 要打汉字的输入框标了 data-kb-lang="zh"；小智打字框的提示不再叫人打拼音。
+7. 工具箱英语词典自己的键盘：有「中/英」键（没有拼音词库就不出），候选条 44px，中文模式键变矮、整块和英文一样高，
+   新 CSS 守工具箱的字号表（15/16/18/20/24/28/40）、只用 400/700、不写颜色值。
+8. 把词典的拼音逻辑（dc-ime begin … end）单独拿出来接上真的 keyboard.js 跑：拼音→候选、空格/查词上第一个、
+   退格先删拼音、清空、分词、只选一部分、拼到一半切英文、收起丢掉拼音、没有词库不切中文。
 JS 引擎：设备上用系统 python3 的 gi JavaScriptCore（venv 里没有 gi），Mac 上用系统自带的 jsc；都没有就跳过 4、5。
-KBD_ROOT 可以指向一份按仓库目录摆放的待装副本（kiosk/web/keyboard.js 等）；设备文件不在时读仓库。"""
+KBD_ROOT 可以指向一份按仓库目录摆放的待装副本（kiosk/web/keyboard.js、home/web/study_tools.js 等）；设备文件不在时读仓库。"""
 import json
 import os
 import pathlib
@@ -31,10 +35,13 @@ LIVE = {
     'idx': '/opt/thinksmart/client/current/web/v2/index.html',
     'home': '/usr/local/share/thinksmart-home/index.html',
     'tutor': '/usr/local/share/thinksmart-tutor/index.html',
+    'tools_js': '/usr/local/share/thinksmart-home/study_tools.js',
+    'tools_css': '/usr/local/share/thinksmart-home/study_tools.css',
 }
 REPO = {
     'kb': 'kiosk/web/keyboard.js', 'idx': 'xiaozhi-client/web/v2/index.html',
     'home': 'home/web/index.html', 'tutor': 'tutor/web/index.html',
+    'tools_js': 'home/web/study_tools.js', 'tools_css': 'home/web/study_tools.css',
 }
 JSC_MAC = '/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc'
 
@@ -240,7 +247,7 @@ chat.focus();
 check(dockEl() && dockEl().classList.contains('open'), 'keyboard opens');
 check(zh(), 'chat starts in 中');
 check(rowKeys()[3] === '{123} {lang} {space} {hide} {enter}', 'bottom row has 中/英: ' + rowKeys()[3]);
-check(keyBtn('{lang}').innerHTML.indexOf('<span class="on">中</span>') === 0, '中 lit');
+check(keyBtn('{lang}').innerHTML === '<span><span class="on">中</span>/英</span>', '中 lit, one line');
 check(cands()[0] === '，' && stripOf().classList.contains('idle'), 'idle strip = punctuation');
 typeKeys('zhoumoqugongyuan');
 check(spell() === "zhou'mo'qu'gong'yuan", 'spell ' + spell());
@@ -319,7 +326,7 @@ check(zh() && rowKeys()[3] === '{123} {lang} {space} {hide} {enter}', 'back to �
 typeKeys('ok');
 press('{lang}');
 check(chat.value === '西安A，一5ok' && !zh(), 'lang → letters, English');
-check(keyBtn('{lang}').innerHTML === '中/<span class="on">英</span>', '英 lit');
+check(keyBtn('{lang}').innerHTML === '<span>中/<span class="on">英</span></span>', '英 lit, one line');
 typeKeys('hi');
 check(chat.value === '西安A，一5okhi', 'English letters go straight in');
 
@@ -388,6 +395,103 @@ COMMON = [
     ('mingtianqudongwuyuan', '明天去动物园'), ('shi', '是'), ('de', '的'), ('ni', '你'), ('sh', '是'),
     ('zh', '这'), ('nh', '你好'), ('lvse', '绿色'), ('nv', '女'), ('shuijiao', '睡觉'),
 ]
+
+
+DICT_CASES = r"""
+// the dictionary keypad's pinyin logic (study_tools.js, dc-ime block) on the real keyboard.js
+function keys(s) { for (var i = 0; i < s.length; i++) applyDictKey(s[i]); }
+function first() { return dcIme.cands.length ? dcIme.cands[0].text : ''; }
+function lastCore() { return __core[__core.length - 1]; }
+check(typeof dcPinyin() === 'object' && dcPinyin(), 'engine found');
+applyDictKey('LANG');
+check(dcIme.zh === true, 'LANG -> 中');
+keys('pingguo');
+check(dcIme.py === 'pingguo' && first() === '苹果', 'pingguo -> 苹果 first: ' + first());
+applyDictKey(' ');
+check(stTool.q === '苹果' && dcIme.py === '', 'space types the first candidate: ' + stTool.q);
+applyDictKey('BS');
+check(stTool.q === '苹', 'BS with no pinyin deletes a character: ' + stTool.q);
+applyDictKey('CLR');
+check(stTool.q === '', 'CLR');
+keys('shu'); applyDictKey('BS');
+check(dcIme.py === 'sh' && stTool.q === '', 'BS takes pinyin letters first: ' + dcIme.py);
+applyDictKey('CLR');
+check(dcIme.py === '' && stTool.q === '' && lastCore() === 'CLR', 'CLR drops the pinyin and the query');
+keys('zhoumo'); applyDictKey('GO');
+check(stTool.q === '周末' && lastCore() === 'GO', 'GO types the first candidate, then looks it up: ' + stTool.q);
+applyDictKey('CLR');
+keys("xi'");
+applyDictKey("'");
+check(dcIme.py === "xi'", 'no double break: ' + dcIme.py);
+keys('an');
+check(dcIme.py === "xi'an" && first() === '西安', "xi'an -> 西安: " + first());
+applyDictKey(' ');
+check(stTool.q === '西安', '西安 typed');
+applyDictKey('CLR');
+keys('woaini');
+var wo = -1;
+for (var i = 0; i < dcIme.cands.length; i++) if (dcIme.cands[i].text === '我') { wo = i; break; }
+check(wo > 0, '我 is a candidate of woaini');
+pickDictCand(wo);
+check(stTool.q === '我' && dcIme.py === 'aini' && dcIme.cands.length > 0, 'a partial pick keeps the rest: ' + stTool.q + '|' + dcIme.py);
+applyDictKey(' ');
+check(stTool.q.length >= 2 && stTool.q.charAt(0) === '我' && dcIme.py === '', 'the rest goes in too: ' + stTool.q);
+applyDictKey('CLR');
+keys('zhoumoqugongyuan');
+check(first() === '周末去公园', 'whole phrase: ' + first());
+applyDictKey('GO');
+check(stTool.q === '周末去公园', 'GO with a phrase: ' + stTool.q);
+applyDictKey('CLR');
+keys('ok'); applyDictKey('LANG');
+check(dcIme.zh === false && stTool.q === 'ok' && dcIme.py === '', '中->英 while composing keeps the letters: ' + stTool.q);
+keys('a');
+check(stTool.q === 'oka', 'English letters go straight in');
+applyDictKey('LANG'); applyDictKey('CLR');
+keys('ni'); applyDictKey('HIDE');
+check(dcIme.py === '' && lastCore() === 'HIDE', 'HIDE drops the pinyin');
+applyDictKey("'");
+check(dcIme.py === '' && stTool.q === '', 'a lone break does nothing');
+keys('ni'); applyDictKey('ing');
+check(dcIme.py === 'ni' && stTool.q === '', 'suffix keys do nothing while composing');
+applyDictKey('CLR');
+keys('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+check(dcIme.py.length === 30, 'pinyin capped at 30 letters');
+applyDictKey('CLR');
+applyDictKey(' ');
+check(stTool.q === '', 'space with nothing typed does nothing');
+var __kb = window.ThinkSmartKeyboard;
+window.ThinkSmartKeyboard = null; dcIme.zh = false;
+applyDictKey('LANG');
+check(dcIme.zh === false, 'no pinyin dictionary: LANG does nothing');
+window.ThinkSmartKeyboard = __kb;
+tick(2000);
+check(__draws > 10, 'strip redrawn');
+var __out = JSON.stringify({ n: R.n, fails: R.fails });
+"""
+
+
+def dict_ime_js(tools_js):
+    """词典的拼音逻辑：状态两行 + dc-ime 段 + applyDictKey，外面的 dictKeyCore / 画候选条换成替身"""
+    state = re.search(r'\n  (const dcIme = .*?;)\n  (const dcPinyin = .*?;)\n', tools_js)
+    assert state, 'dcIme / dcPinyin'
+    block = tools_js.split('// dc-ime begin', 1)[1].split('// dc-ime end', 1)[0]
+    apply = re.search(r'\n  (function applyDictKey\(k\) \{.*?\n  \})\n', tools_js, re.S)
+    assert apply, 'applyDictKey'
+    stubs = ("var stTool = { q: '' }, __core = [], __draws = 0;\n"
+             "function dictKeyCore(k) {\n"
+             "  __core.push(k);\n"
+             "  if (k === 'CLR') stTool.q = '';\n"
+             "  else if (k === 'BS') stTool.q = stTool.q.slice(0, -1);\n"
+             "  else if (k === 'GO' || k === 'HIDE') {}\n"
+             "  else if (k === ' ' && (!stTool.q || stTool.q.endsWith(' '))) {}\n"
+             "  else if (stTool.q.length + k.length <= 36) stTool.q += k;\n"
+             "}\n"
+             "function drawDictPyc() { __draws++; }\nfunction syncDictLang() { drawDictPyc(); }\n")
+    return stubs + state.group(1) + '\n' + state.group(2) + '\n' + block + '\n' + apply.group(1) + '\n'
+
+
+def media(css, orient):
+    return '\n'.join(re.findall(r'@media \(orientation: ' + orient + r'\) \{(.*?)\n\}', css, re.S))
 
 
 class KeyboardPinyinTests(unittest.TestCase):
@@ -480,6 +584,46 @@ class KeyboardPinyinTests(unittest.TestCase):
             t = re.search(pat, src)
             self.assertIsNotNone(t, pat)
             self.assertIn('data-kb-lang="zh"', t.group(0))
+
+
+    def test_07_dict_keypad(self):
+        js, css = read('tools_js'), read('tools_css')
+        for s in ('data-dk="LANG"', "(dcPinyin() ? `<button type=\"button\" class=\"dc-k wide lang\"", 'window.ThinkSmartKeyboard',
+                  "if (k === 'LANG') { toggleDictLang(); return; }", 'if (dcIme.zh && dictImeKey(k)) return;',
+                  'function dictKeyCore(k) {', "fastTap($('dcPyc'), '[data-dpc],[data-dpg]'", 'id="dcPyc"',
+                  "${dcIme.zh ? '分词' : '&#39;'}", '// dc-ime begin', '// dc-ime end'):
+            self.assertIn(s, js)
+        self.assertEqual(js.count('stTool.q || dcPh()'), 3, '三处提示文字跟着中/英走')
+        self.assertEqual(js.count("'点字母输入单词（或让小智查中英文）…'"), 1)
+        new = css.split('词典键盘的「中/英」键和拼音候选条', 1)[1].split('/* 词典右侧详解区 */', 1)[0]
+        self.assertLessEqual({int(x) for x in re.findall(r'font-size:\s*(\d+)px', new)}, {15, 16, 18, 20, 24, 28, 40})
+        self.assertLessEqual(set(re.findall(r'font-weight:\s*(\d+)', new)), {'400', '700'})
+        self.assertIsNone(re.search(r'#[0-9a-fA-F]{3,6}\b|\d\.\d+px|font:', new), '颜色只用变量，整数 px')
+        for s in ('.dc-pyc { display: none; height: 44px;', '.dc-kb-card.zh .dc-pyc { display: flex; }',
+                  '.dc-split.kb-hide .dc-pyc { display: none; }', '.dc-pyc.idle .dc-py, .dc-pyc.idle .dc-pg { display: none; }',
+                  '.dc-kb-card.zh .dc-k[data-dk="-"], .dc-kb-card.zh .dc-k.sfx { display: none; }'):
+            self.assertIn(s, new)
+        self.assertLess(new.index('.dc-kb-card.zh .dc-pyc { display: flex; }'), new.index('.dc-split.kb-hide .dc-pyc { display: none; }'))
+        strip = px(rule(new, '.dc-pyc'), 'height')
+        self.assertEqual(strip, 44)
+        # 中文模式整块和英文一样高：4 行键 + 3 个间隔 == 候选条 + 下边距 + 4 行矮键 + 3 个间隔（横竖各算一次）
+        for orient in ('landscape', 'portrait'):
+            m = media(css, orient)
+            key = int(re.search(r'(?m)^\s*\.dc-k \{[^}]*?(?<!-)height: (\d+)px', m).group(1))
+            gap = int(re.search(r'(?m)^\s*\.dc-kb \{ gap: (\d+)px; \}', m).group(1))
+            zkey = int(re.search(r'\.dc-kb-card\.zh \.dc-k \{ height: (\d+)px; \}', m).group(1))
+            zgap = int(re.search(r'\.dc-kb-card\.zh \.dc-kb \{ gap: (\d+)px; \}', m).group(1))
+            mb = int(re.search(r'\.dc-kb-card\.zh \.dc-pyc \{ margin-bottom: (\d+)px; \}', m).group(1))
+            self.assertEqual(4 * key + 3 * gap, strip + mb + 4 * zkey + 3 * zgap, orient)
+            self.assertGreaterEqual(zkey, 44, orient)
+
+    def test_08_dict_pinyin_flows(self):
+        src = STUB_JS + '\n' + self.kb + '\n' + dict_ime_js(read('tools_js')) + '\n' + DICT_CASES
+        res = run_js(src)
+        if res is None:
+            self.skipTest('没有可用的 JavaScriptCore')
+        self.assertEqual(res['fails'], [])
+        self.assertGreaterEqual(res['n'], 25)
 
 
 if __name__ == '__main__':

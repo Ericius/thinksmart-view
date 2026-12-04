@@ -430,9 +430,11 @@ class Client:
         return {'audio': bool(self.audio._streams) and all(s.active for s in self.audio._streams),
                 'hub': self.hub_seen > 0 and time.monotonic() - self.hub_seen < 30}
 
-    def snapshot(self):
-        out = {'status': self.status(), 'models': self.models, 'alarms': self.alarm_view(), 'bluetooth': self.bt.view(),
-               'thread': {'entry': self.view_entry(), 'messages': self.threads.get(self.view_entry(), [])}}
+    def snapshot(self, brief=False):
+        out = {'status': self.status(), 'alarms': self.alarm_view(), 'bluetooth': self.bt.view()}
+        if not brief:
+            out['models'] = self.models
+            out['thread'] = {'entry': self.view_entry(), 'messages': self.threads.get(self.view_entry(), [])}
         if getattr(self, 'airplay_state', None) is not None:
             out['airplay'] = self.airplay_state
         return out
@@ -965,7 +967,9 @@ class Client:
                 # on the page right away: asking the hub for its models first took 0.7-2 s
                 m = self.question = self.add_message('user', text)
                 self.set_state('thinking')
-                asyncio.create_task(self._refresh_after_question(m))
+                stt_model = msg.get('model')
+                if not (isinstance(stt_model, str) and stt_model and stt_model == self.entry):
+                    asyncio.create_task(self._refresh_after_question(m))
         elif kind == 'vad':
             # VAD events, a feature asked for in our hello. end: the hub decided the user finished and
             # is recognising; empty: it recognised nothing (a cough, too short, only echo)
@@ -2029,7 +2033,47 @@ class Client:
         """A reminder's words, synthesised by the hub now and kept with it: when it is due it is
         played without the hub. If that fails it only rings, and the screen shows the words."""
         text = item['say'] or (f"提醒你，{item['label']}" if item['label'] else '提醒时间到了')
-        wav = await self._speech(text)
+        memo = getattr(self, '_clip_tts_memo', None)
+        if memo is None:
+            memo = {}
+            self._clip_tts_memo = memo
+        wav = memo.get(text)
+        if wav is None:
+            inflight = getattr(self, '_clip_inflight', None)
+            if inflight is None:
+                inflight = {}
+                self._clip_inflight = inflight
+            loop = asyncio.get_running_loop()
+            fut = inflight.get(text)
+            if fut is not None and not fut.done():
+                wav = await asyncio.shield(fut)
+            else:
+                fut = loop.create_future()
+                inflight[text] = fut
+                sem = getattr(self, '_clip_sem', None)
+                if sem is None or getattr(self, '_clip_sem_loop', None) is not loop:
+                    sem = asyncio.Semaphore(1)
+                    self._clip_sem = sem
+                    self._clip_sem_loop = loop
+                try:
+                    async with sem:
+                        wav = memo.get(text)
+                        if wav is None:
+                            wav = await self._speech(text)
+                            if wav and len(wav) <= 524288:
+                                memo[text] = wav
+                                while len(memo) > 8 or sum(len(v) for v in memo.values()) > 2 * 1024 * 1024:
+                                    memo.pop(next(iter(memo)), None)
+                    if not fut.done():
+                        fut.set_result(wav)
+                except BaseException as exc:
+                    if not fut.done():
+                        fut.set_result(None)
+                    if isinstance(exc, asyncio.CancelledError):
+                        raise
+                finally:
+                    if inflight.get(text) is fut:
+                        inflight.pop(text, None)
         if self.alarms.set_clip(item['id'], wav):
             self.publish_alarms()
 

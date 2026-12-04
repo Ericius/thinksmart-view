@@ -3810,38 +3810,52 @@ def make_app(inbox=None, countdowns=None):
 
     static_cache = {}
 
+    def _load_static_entry(name: str):
+        path = SHARE / name
+        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+        try:
+            fst = os.fstat(fd)
+            if not stat.S_ISREG(fst.st_mode) or fst.st_size > 1024 * 1024:
+                raise OSError()
+            chunks, rem = [], 1024 * 1024 + 1
+            while rem > 0:
+                b = os.read(fd, min(65536, rem))
+                if not b:
+                    break
+                chunks.append(b)
+                rem -= len(b)
+            data = b''.join(chunks)
+            if len(data) > 1024 * 1024:
+                raise OSError()
+            key = (fst.st_ino, fst.st_mtime_ns, fst.st_size)
+            etag = f'"{fst.st_ino:x}-{fst.st_mtime_ns:x}-{fst.st_size:x}"'
+        finally:
+            os.close(fd)
+        entry = (key, data, etag, time.monotonic())
+        static_cache[name] = entry
+        return data, etag
+
     def static_file(name, ctype, extra=None):
+        with contextlib.suppress(OSError):
+            _load_static_entry(name)
+
         async def handler(request):
             path = SHARE / name
+            now_m = time.monotonic()
+            cached = static_cache.get(name)
             try:
-                st = path.lstat()
-                if not stat.S_ISREG(st.st_mode) or st.st_size > 1024 * 1024:
-                    raise OSError()
-                key = (st.st_ino, st.st_mtime_ns, st.st_size)
-                cached = static_cache.get(name)
-                if cached and cached[0] == key:
+                if cached and (now_m - cached[3]) < 2.0:
                     data, etag = cached[1], cached[2]
                 else:
-                    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
-                    try:
-                        fst = os.fstat(fd)
-                        if not stat.S_ISREG(fst.st_mode) or fst.st_size > 1024 * 1024:
-                            raise OSError()
-                        chunks, rem = [], 1024 * 1024 + 1
-                        while rem > 0:
-                            b = os.read(fd, min(65536, rem))
-                            if not b:
-                                break
-                            chunks.append(b)
-                            rem -= len(b)
-                        data = b''.join(chunks)
-                        if len(data) > 1024 * 1024:
-                            raise OSError()
-                        key = (fst.st_ino, fst.st_mtime_ns, fst.st_size)
-                        etag = f'"{fst.st_ino:x}-{fst.st_mtime_ns:x}-{fst.st_size:x}"'
-                    finally:
-                        os.close(fd)
-                    static_cache[name] = (key, data, etag)
+                    st = path.lstat()
+                    if not stat.S_ISREG(st.st_mode) or st.st_size > 1024 * 1024:
+                        raise OSError()
+                    key = (st.st_ino, st.st_mtime_ns, st.st_size)
+                    if cached and cached[0] == key:
+                        data, etag = cached[1], cached[2]
+                        static_cache[name] = (key, data, etag, now_m)
+                    else:
+                        data, etag = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_static_entry, name)
             except OSError:
                 raise web.HTTPNotFound()
             headers = {'Cache-Control': 'no-cache', 'ETag': etag}
@@ -5918,10 +5932,8 @@ def make_app(inbox=None, countdowns=None):
                 and _ACCEL_CACHE.get('sample') is not None
                 and (now_m - _ACCEL_CACHE.get('sample_at', 0.0)) < 0.10):
             xyz = _ACCEL_CACHE['sample']
-        elif not os.environ.get('HOME_IIO_DIR') and acc is not None:
-            xyz = _read_accel_sync()
         else:
-            xyz = await asyncio.get_running_loop().run_in_executor(None, _read_accel_sync)
+            xyz = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _read_accel_sync)
         if xyz is not None:
             x, y, z = xyz
             etag = f'"{(x + 8) >> 4}:{(y + 8) >> 4}:{(z + 8) >> 4}"'
@@ -5945,8 +5957,10 @@ def make_app(inbox=None, countdowns=None):
     tts_memo = {}
     tts_memo_bytes = 0
     tts_inflight: dict[str, asyncio.Future] = {}
-    tts_sem = asyncio.Semaphore(2)
+    tts_sem = asyncio.Semaphore(1)
     vocab_path = STATE / 'vocab_book.json'
+    vocab_lock = asyncio.Lock()
+    vocab_memo = {'items': None, 'etag': None, 'body': None}
 
     def _clean_dict_text(s) -> str:
         raw = str(s or '')
@@ -5957,17 +5971,24 @@ def make_app(inbox=None, countdowns=None):
         return ' '.join(raw.split())
 
     def _load_vocab_items() -> list[dict]:
+        if vocab_memo['items'] is not None:
+            return vocab_memo['items']
         try:
-            raw = json.loads(vocab_path.read_text(encoding='utf-8'))
-            return [x for x in raw if isinstance(x, dict) and x.get('w')][:300] if isinstance(raw, list) else []
+            raw = json.loads(_read_regular_bytes(vocab_path, 262144, private=True).decode('utf-8'))
+            items = [x for x in raw if isinstance(x, dict) and x.get('w')][:300] if isinstance(raw, list) else []
         except Exception:
-            return []
+            items = []
+        vocab_memo['items'] = items
+        vocab_memo['etag'] = None
+        vocab_memo['body'] = None
+        return items
 
-    def _save_vocab_items(items: list[dict]):
-        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = vocab_path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(items[:300], ensure_ascii=False, indent=2), encoding='utf-8')
-        os.replace(tmp, vocab_path)
+    async def _save_vocab_items(items: list[dict]):
+        bounded = items[:300]
+        await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, vocab_path, bounded)
+        vocab_memo['items'] = bounded
+        vocab_memo['etag'] = None
+        vocab_memo['body'] = None
 
     async def get_dict_lookup(request):
         q = ' '.join(str(request.query.get('q') or '').strip().split())[:60]
@@ -6154,12 +6175,20 @@ def make_app(inbox=None, countdowns=None):
         return len(b) >= 256 and (b[:3] == b'ID3' or (b[0] == 0xFF and (b[1] & 0xE0) == 0xE0))
 
     async def _mp3_to_wav48(mp3_bytes: bytes) -> bytes:
-        """转码为 48kHz 单声道 16-bit 标准 RIFF WAV 并补 180ms 静音尾帧，匹配 PipeWire 48kHz 零重采样/零卡顿播放。"""
+        """转码为 48kHz 单声道 16-bit 标准 RIFF WAV 并补 180ms 静音尾帧，自动兼容 ADTS AAC 与 MP3，匹配 PipeWire 48kHz 零重采样播放。"""
         proc = None
+        if len(mp3_bytes) < 128:
+            return b''
+        if mp3_bytes[:2] in (b'\xff\xf1', b'\xff\xf9'):
+            fmt_args = ('-f', 'aac')
+        elif _is_valid_mp3(mp3_bytes):
+            fmt_args = ('-f', 'mp3')
+        else:
+            fmt_args = ()
         try:
             proc = await asyncio.create_subprocess_exec(
                 'ffmpeg', '-nostdin', '-v', 'error', '-threads', '1',
-                '-f', 'mp3', '-i', 'pipe:0', '-ar', '48000', '-ac', '1', '-f', 's16le', 'pipe:1',
+                *fmt_args, '-i', 'pipe:0', '-ar', '48000', '-ac', '1', '-f', 's16le', 'pipe:1',
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
@@ -6178,13 +6207,17 @@ def make_app(inbox=None, countdowns=None):
                     await proc.wait()
             return b''
 
-    def _audio_range_response(request, data: bytes, ctype: str = 'audio/wav'):
+    def _audio_range_response(request, data: bytes, ctype: str = 'audio/wav', etag: str = ''):
         total = len(data)
         rng = request.headers.get('Range') or ''
+        et = etag or f'"{hashlib.blake2b(data, digest_size=8).hexdigest()}"'
         base_headers = {
             'Accept-Ranges': 'bytes',
             'Cache-Control': 'private, max-age=3600',
+            'ETag': et,
         }
+        if not rng and request.headers.get('If-None-Match') == et:
+            return web.Response(status=304, headers=base_headers)
         m = re.match(r'^bytes=(\d*)-(\d*)$', rng.strip())
         if m and (m.group(1) or m.group(2)):
             if m.group(1):
@@ -6221,14 +6254,15 @@ def make_app(inbox=None, countdowns=None):
             yd_params = {'audio': w, 'type': tp}
         cached_item = tts_memo.get(tk)
         if cached_item:
-            return _audio_range_response(request, cached_item[1], cached_item[0])
+            tts_memo[tk] = tts_memo.pop(tk)
+            return _audio_range_response(request, cached_item[1], cached_item[0], cached_item[2])
 
         inflight = tts_inflight.get(tk)
         if inflight is not None:
             item = await asyncio.shield(inflight)
             if not item:
                 raise web.HTTPBadGateway()
-            return _audio_range_response(request, item[1], item[0])
+            return _audio_range_response(request, item[1], item[0], item[2])
 
         loop = asyncio.get_running_loop()
         fut = loop.create_future()
@@ -6279,11 +6313,16 @@ def make_app(inbox=None, countdowns=None):
             if raw_mp3:
                 async with tts_sem:
                     wav = await _mp3_to_wav48(raw_mp3)
-                item = ('audio/wav', wav) if wav else ('audio/mpeg', raw_mp3)
+                ab = wav if wav else raw_mp3
+                act = 'audio/wav' if wav else 'audio/mpeg'
+                aet = f'"{hashlib.blake2b(ab, digest_size=8).hexdigest()}"'
+                item = (act, ab, aet)
+                if tk in tts_memo:
+                    tts_memo_bytes -= len(tts_memo.pop(tk)[1])
                 tts_memo[tk] = item
-                tts_memo_bytes += len(item[1])
-                while len(tts_memo) > 48 or (tts_memo_bytes > 20 * 1024 * 1024 and len(tts_memo) > 1):
-                    _, ev = tts_memo.pop(next(iter(tts_memo)))
+                tts_memo_bytes += len(ab)
+                while len(tts_memo) > 32 or (tts_memo_bytes > 6 * 1024 * 1024 and len(tts_memo) > 1):
+                    _, ev, _ = tts_memo.pop(next(iter(tts_memo)))
                     tts_memo_bytes -= len(ev)
         finally:
             tts_inflight.pop(tk, None)
@@ -6291,7 +6330,7 @@ def make_app(inbox=None, countdowns=None):
                 fut.set_result(item)
         if not item:
             raise web.HTTPBadGateway()
-        return _audio_range_response(request, item[1], item[0])
+        return _audio_range_response(request, item[1], item[0], item[2])
 
     # ---------- 学习工具箱：全球主要货币实时汇率（新浪实时直连 + 多源兜底 + 本地持久化） ----------
     FX_TTL = 12 * 3600
@@ -6306,23 +6345,20 @@ def make_app(inbox=None, countdowns=None):
     }
     FX_CODES = tuple(FX_SEED_RATES.keys())
     fx_path = STATE / 'fx_rates.json'
-    fx_memo = {'ts': 0.0, 'data': None}
+    fx_memo = {'ts': 0.0, 'fail_until': 0.0, 'data': None}
     fx_lock = asyncio.Lock()
 
     def _load_fx_cache():
         try:
-            d = json.loads(fx_path.read_text(encoding='utf-8'))
+            d = json.loads(_read_regular_bytes(fx_path, 131072, private=True).decode('utf-8'))
             if isinstance(d, dict) and isinstance(d.get('rates'), dict):
                 return d
         except Exception:
             pass
         return None
 
-    def _save_fx_cache(payload: dict):
-        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = fx_path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
-        os.replace(tmp, fx_path)
+    async def _save_fx_cache(payload: dict):
+        await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, fx_path, payload)
 
     def _fx_sane(code: str, v: float) -> bool:
         seed = FX_SEED_RATES.get(code)
@@ -6340,7 +6376,7 @@ def make_app(inbox=None, countdowns=None):
             async with sess.get(
                 url,
                 headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'},
-                timeout=aiohttp.ClientTimeout(total=4.0, sock_connect=2.0),
+                timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
             ) as resp:
                 if resp.status == 200:
                     raw_b = await _read_stream_bounded(resp, 131072)
@@ -6374,7 +6410,7 @@ def make_app(inbox=None, countdowns=None):
                 async with sess.get(
                     'https://open.er-api.com/v6/latest/CNY',
                     headers={'User-Agent': 'Mozilla/5.0'},
-                    timeout=aiohttp.ClientTimeout(total=4.5, sock_connect=2.0),
+                    timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
                 ) as resp:
                     if resp.status == 200:
                         jd = await resp.json(content_type=None)
@@ -6400,7 +6436,7 @@ def make_app(inbox=None, countdowns=None):
                 async with sess.get(
                     'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/cny.json',
                     headers={'User-Agent': 'Mozilla/5.0'},
-                    timeout=aiohttp.ClientTimeout(total=4.5, sock_connect=2.0),
+                    timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
                 ) as resp:
                     if resp.status == 200:
                         jd = await resp.json(content_type=None)
@@ -6426,16 +6462,22 @@ def make_app(inbox=None, countdowns=None):
         force = str(request.query.get('refresh') or '').strip().lower() in ('1', 'true', 'yes')
         now_m = time.monotonic()
         now_ts = int(time.time())
-        if not force and fx_memo['data'] and (now_m - fx_memo['ts'] < FX_TTL):
+        if not force and fx_memo['data'] and (
+            (not fx_memo['data'].get('offline') and (now_m - fx_memo['ts'] < FX_TTL))
+            or (fx_memo['data'].get('offline') and now_m < fx_memo['fail_until'])
+        ):
             return web.json_response(fx_memo['data'])
 
         async with fx_lock:
             now_m = time.monotonic()
             now_ts = int(time.time())
-            if not force and fx_memo['data'] and (now_m - fx_memo['ts'] < FX_TTL):
+            if not force and fx_memo['data'] and (
+                (not fx_memo['data'].get('offline') and (now_m - fx_memo['ts'] < FX_TTL))
+                or (fx_memo['data'].get('offline') and now_m < fx_memo['fail_until'])
+            ):
                 return web.json_response(fx_memo['data'])
 
-            disk = _load_fx_cache()
+            disk = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_fx_cache)
             if not force and disk and not disk.get('offline'):
                 age = now_ts - int(disk.get('updated_at') or 0)
                 if 0 <= age < FX_TTL:
@@ -6464,14 +6506,13 @@ def make_app(inbox=None, countdowns=None):
                     'offline': False,
                 }
                 fx_memo['ts'] = now_m
+                fx_memo['fail_until'] = 0.0
                 fx_memo['data'] = payload
-                try:
-                    _save_fx_cache(payload)
-                except Exception:
-                    pass
+                with contextlib.suppress(Exception):
+                    await _save_fx_cache(payload)
                 return web.json_response(payload)
 
-            # Offline fallback: prefer saved disk cache, else seed rates
+            # Offline fallback: prefer saved disk cache, else seed rates (brief negative cache avoids 7s stalls)
             fallback_rates = {'CNY': 1.0}
             for c in FX_CODES:
                 if c == 'CNY':
@@ -6486,39 +6527,51 @@ def make_app(inbox=None, countdowns=None):
                 'updated_at': (disk.get('updated_at') if disk else now_ts) or now_ts,
                 'offline': True,
             }
+            fx_memo['fail_until'] = now_m + 20.0
+            fx_memo['data'] = payload
             return web.json_response(payload)
 
     async def vocab_api(request):
         if request.method == 'GET':
-            return web.json_response({'ok': True, 'items': _load_vocab_items()})
+            items = _load_vocab_items() if vocab_memo['items'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_vocab_items)
+            if vocab_memo['body'] is None:
+                raw_b = json.dumps({'ok': True, 'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                vocab_memo['body'] = raw_b
+                vocab_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+            et = vocab_memo['etag']
+            hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
+            if request.headers.get('If-None-Match') == et:
+                return web.Response(status=304, headers=hdrs)
+            return web.Response(body=vocab_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
         body = await body_of(request)
         act = str(body.get('action') or 'toggle').strip()
-        items = _load_vocab_items()
         w = str(body.get('w') or '').strip()[:48]
-        if act == 'clear':
-            _save_vocab_items([])
-            return web.json_response({'ok': True, 'items': []})
-        if not w:
-            return web.json_response({'ok': False, 'error': '缺少单词'}, status=400)
-        wl = w.lower()
-        existed = any(str(x.get('w') or '').lower() == wl for x in items)
-        if act == 'remove' or (act == 'toggle' and existed):
-            items = [x for x in items if str(x.get('w') or '').lower() != wl]
-            saved = False
-        else:
-            items = [x for x in items if str(x.get('w') or '').lower() != wl]
-            items.insert(0, {
-                'w': w,
-                'ph': str(body.get('ph') or '')[:40],
-                'm': str(body.get('m') or '')[:120],
-                'at': int(time.time()),
-            })
-            saved = True
-        _save_vocab_items(items)
-        return web.json_response({'ok': True, 'saved': saved, 'items': items})
+        async with vocab_lock:
+            items = list(_load_vocab_items() if vocab_memo['items'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_vocab_items))
+            if act == 'clear':
+                await _save_vocab_items([])
+                return web.json_response({'ok': True, 'items': []})
+            if not w:
+                return web.json_response({'ok': False, 'error': '缺少单词'}, status=400)
+            wl = w.lower()
+            existed = any(str(x.get('w') or '').lower() == wl for x in items)
+            if act == 'remove' or (act == 'toggle' and existed):
+                items = [x for x in items if str(x.get('w') or '').lower() != wl]
+                saved = False
+            else:
+                items = [x for x in items if str(x.get('w') or '').lower() != wl]
+                items.insert(0, {
+                    'w': w,
+                    'ph': str(body.get('ph') or '')[:40],
+                    'm': str(body.get('m') or '')[:120],
+                    'at': int(time.time()),
+                })
+                saved = True
+            await _save_vocab_items(items)
+            return web.json_response({'ok': True, 'saved': saved, 'items': items})
 
     # ---------- 学习工具箱：48 国际音标本地真人录音（转 48kHz WAV 内存缓存，零联网零卡顿） ----------
-    ipa_wav_memo: dict[int, tuple[str, bytes]] = {}
+    ipa_wav_memo: dict[int, tuple[str, bytes, str]] = {}
     ipa_inflight: dict[int, asyncio.Future] = {}
 
     async def get_dict_ipa(request):
@@ -6529,13 +6582,14 @@ def make_app(inbox=None, countdowns=None):
         idx = int(m_id.group(1))
         cached = ipa_wav_memo.get(idx)
         if cached:
-            return _audio_range_response(request, cached[1], cached[0])
+            ipa_wav_memo[idx] = ipa_wav_memo.pop(idx)
+            return _audio_range_response(request, cached[1], cached[0], cached[2])
         inflight = ipa_inflight.get(idx)
         if inflight is not None:
             item = await asyncio.shield(inflight)
             if not item:
                 raise web.HTTPNotFound()
-            return _audio_range_response(request, item[1], item[0])
+            return _audio_range_response(request, item[1], item[0], item[2])
         mp3_file = SHARE / 'ipa' / f'ipa_{idx:02d}.mp3'
         if not mp3_file.is_file():
             raise web.HTTPNotFound()
@@ -6547,20 +6601,27 @@ def make_app(inbox=None, countdowns=None):
             raw_mp3 = await loop.run_in_executor(_IO_POOL, mp3_file.read_bytes)
             async with tts_sem:
                 wav = await _mp3_to_wav48(raw_mp3)
-            item = ('audio/wav', wav) if wav else ('audio/mpeg', raw_mp3)
+            ab = wav if wav else raw_mp3
+            act = 'audio/wav' if wav else 'audio/mpeg'
+            aet = f'"{hashlib.blake2b(ab, digest_size=8).hexdigest()}"'
+            item = (act, ab, aet)
+            if idx in ipa_wav_memo:
+                ipa_wav_memo.pop(idx, None)
             ipa_wav_memo[idx] = item
+            while len(ipa_wav_memo) > 24:
+                ipa_wav_memo.pop(next(iter(ipa_wav_memo)))
         finally:
             ipa_inflight.pop(idx, None)
             if not fut.done():
                 fut.set_result(item)
         if not item:
             raise web.HTTPNotFound()
-        return _audio_range_response(request, item[1], item[0])
+        return _audio_range_response(request, item[1], item[0], item[2])
 
     # ---------- 学习工具箱：双孩全屏大字课程表持久化 ----------
     sched_path = STATE / 'kid_schedules.json'
     sched_lock = asyncio.Lock()
-    sched_memo = {'data': None}
+    sched_memo = {'data': None, 'etag': None, 'body': None}
 
     def _default_schedules() -> dict:
         return {
@@ -6635,7 +6696,7 @@ def make_app(inbox=None, countdowns=None):
         if sched_memo['data'] is not None:
             return sched_memo['data']
         try:
-            raw = json.loads(sched_path.read_text(encoding='utf-8'))
+            raw = json.loads(_read_regular_bytes(sched_path, 131072, private=True).decode('utf-8'))
             raw_kids = raw.get('kids') if isinstance(raw, dict) and isinstance(raw.get('kids'), list) else []
             data = {
                 'version': 2,
@@ -6649,24 +6710,47 @@ def make_app(inbox=None, countdowns=None):
             for i in (0, 1):
                 data['kids'][i] = _norm_kid_obj(data['kids'][i], i)
         sched_memo['data'] = data
+        sched_memo['etag'] = None
+        sched_memo['body'] = None
         return data
 
-    def _save_schedules(data: dict):
-        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = sched_path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-        os.replace(tmp, sched_path)
+    async def _save_schedules(data: dict):
+        await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, sched_path, data)
         sched_memo['data'] = data
+        sched_memo['etag'] = None
+        sched_memo['body'] = None
+
+    def _clone_schedules(src: dict) -> dict:
+        return {
+            'version': 2,
+            'kids': [
+                {
+                    **k,
+                    'grid': {d: list(cols) for d, cols in k['grid'].items()},
+                }
+                for k in src['kids']
+            ],
+        }
 
     async def schedules_api(request):
         if request.method == 'GET':
-            return web.json_response({'ok': True, **_load_schedules()})
+            d = _load_schedules() if sched_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_schedules)
+            if sched_memo['body'] is None:
+                raw_b = json.dumps({'ok': True, **d}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                sched_memo['body'] = raw_b
+                sched_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+            et = sched_memo['etag']
+            hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
+            if request.headers.get('If-None-Match') == et:
+                return web.Response(status=304, headers=hdrs)
+            return web.Response(body=sched_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
         body = await body_of(request)
         act = str(body.get('action') or '').strip()
         kid_id = str(body.get('kid') or 'kid1').strip()
         k_idx = 1 if kid_id == 'kid2' else 0
         async with sched_lock:
-            data = json.loads(json.dumps(_load_schedules()))
+            cur = _load_schedules() if sched_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_schedules)
+            data = _clone_schedules(cur)
             kid = data['kids'][k_idx]
             if act == 'set_cell':
                 d = str(body.get('day') or '').strip()
@@ -6706,7 +6790,7 @@ def make_app(inbox=None, countdowns=None):
                     kid['grid'][d] = [''] * 9
             else:
                 raise web.HTTPBadRequest()
-            _save_schedules(data)
+            await _save_schedules(data)
             return web.json_response({'ok': True, **data})
 
     # ---------- 闹钟留言：吃药提醒（和闹铃一样按 HH:MM 到点响铃语音播报 + 饭前饭后次数管理） ----------
@@ -6800,20 +6884,24 @@ def make_app(inbox=None, countdowns=None):
         return today_s
 
     def _next_every_occurrence(start_day: str, days: int, hm: str, now_dt: dt.datetime) -> dt.date:
+        eff_today = (now_dt - dt.timedelta(hours=4)).date()
         try:
             anchor = dt.date.fromisoformat(str(start_day or ''))
         except ValueError:
-            anchor = now_dt.date()
+            anchor = eff_today
         step = max(2, min(90, int(days or 15)))
         m = HM_RE.match(str(hm or '08:00').strip())
         h, mi = (int(m.group(1)), int(m.group(2))) if m else (8, 0)
-        cand = max(anchor, now_dt.date())
-        rem = (cand - anchor).days % step
+        day_off = dt.timedelta(days=1 if h < 4 else 0)
+        cand_day = max(anchor, eff_today)
+        rem = (cand_day - anchor).days % step
         if rem != 0:
-            cand += dt.timedelta(days=(step - rem))
-        if dt.datetime.combine(cand, dt.time(h, mi), tzinfo=LOCAL_TZ) <= now_dt:
-            cand += dt.timedelta(days=step)
-        return cand
+            cand_day += dt.timedelta(days=(step - rem))
+        fire_dt = dt.datetime.combine(cand_day + day_off, dt.time(h, mi), tzinfo=LOCAL_TZ)
+        if fire_dt <= now_dt:
+            cand_day += dt.timedelta(days=step)
+            fire_dt = dt.datetime.combine(cand_day + day_off, dt.time(h, mi), tzinfo=LOCAL_TZ)
+        return fire_dt.date()
 
     def _item_schedule_state(it: dict, today_s: str, now_dt: dt.datetime) -> tuple[bool, bool, str, str]:
         cyc = it.get('cyc') or 'daily'
@@ -6835,7 +6923,7 @@ def make_app(inbox=None, countdowns=None):
             diff = (td - sd).days
             is_today = diff >= 0 and (diff % days == 0)
             nd = min(_next_every_occurrence(sd.isoformat(), days, hm, now_dt) for hm in times)
-            d_left = (nd - now_dt.date()).days
+            d_left = (nd - td).days
             nd_mmdd = nd.isoformat()[5:]
             if is_today:
                 return True, False, f'{days}天1次·今日', f'{nd_mmdd} 响铃'
@@ -6895,17 +6983,23 @@ def make_app(inbox=None, countdowns=None):
             'times': times, 'slots': times,
             'enabled': enabled, 'alarm_ids': alarm_ids,
         }
+        if isinstance(it.get('alarm_say'), str):
+            out['alarm_say'] = it['alarm_say'][:180]
         if isinstance(it.get('created_day'), str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', it['created_day']):
             out['created_day'] = it['created_day']
             with contextlib.suppress(TypeError, ValueError):
                 out['created_min'] = int(it.get('created_min') or 0)
         return out
 
+    checkin_ver_box = {'ver': 1}
+    checkin_sum_memo = {'key': None, 'val': None}
+    checkin_pub_memo = {'key': None, 'etag': None, 'body': None}
+
     def _load_checkins() -> dict:
         if checkin_memo['data'] is not None:
             return checkin_memo['data']
         try:
-            raw = json.loads(checkin_path.read_text(encoding='utf-8'))
+            raw = json.loads(_read_regular_bytes(checkin_path, 262144, private=True).decode('utf-8'))
             if not isinstance(raw, dict) or not isinstance(raw.get('items'), list):
                 raise ValueError('bad checkins')
             items = []
@@ -6927,17 +7021,31 @@ def make_app(inbox=None, countdowns=None):
             def_d = _default_checkins()
             data = {'version': 4, 'items': [_norm_med_item(x, i) for i, x in enumerate(def_d['items'])], 'logs': {}}
         checkin_memo['data'] = data
+        checkin_ver_box['ver'] += 1
         return data
 
-    def _save_checkins(data: dict):
-        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    def _clone_checkins(src: dict) -> dict:
+        return {
+            'version': 4,
+            'items': [
+                {
+                    **it,
+                    'times': list(it.get('times') or ()),
+                    'slots': list(it.get('slots') or ()),
+                    'alarm_ids': dict(it.get('alarm_ids') or {}),
+                }
+                for it in src.get('items', [])
+            ],
+            'logs': {d: dict(m) for d, m in (src.get('logs') or {}).items()},
+        }
+
+    async def _save_checkins(data: dict):
         if isinstance(data.get('logs'), dict) and len(data['logs']) > 14:
             keep = sorted(data['logs'].keys())[-14:]
             data['logs'] = {k: data['logs'][k] for k in keep}
-        tmp = checkin_path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-        os.replace(tmp, checkin_path)
+        await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, checkin_path, data)
         checkin_memo['data'] = data
+        checkin_ver_box['ver'] += 1
 
     def _want_live_med_alarms() -> bool:
         return (inbox.path == Path('/var/lib/thinksmart-home/messages.json')) or bool(os.environ.get('HOME_CLIENT_URL'))
@@ -6974,6 +7082,7 @@ def make_app(inbox=None, countdowns=None):
             new_map = {}
             if it.get('enabled', True):
                 want_label, want_say = _med_alarm_texts(it)
+                same_say = (it.get('alarm_say') or want_say) == want_say
                 cyc = it.get('cyc') or 'daily'
                 days = int(it.get('days') or 0)
                 if cyc == 'every' and days >= 2:
@@ -6983,7 +7092,7 @@ def make_app(inbox=None, countdowns=None):
                         mkey = f'{nd.isoformat()}|{hm}'
                         aid = old_map.get(mkey)
                         ex = existing_by_id.get(aid) if aid is not None else None
-                        if ex is not None and ex.get('label') == want_label:
+                        if ex is not None and ex.get('label') == want_label and same_say:
                             new_map[mkey] = aid
                             keep_ids.add(aid)
                         else:
@@ -7003,7 +7112,7 @@ def make_app(inbox=None, countdowns=None):
                     for hm in it.get('times', []):
                         aid = old_map.get(hm)
                         ex = existing_by_id.get(aid) if aid is not None else None
-                        if ex is not None and ex.get('label') == want_label:
+                        if ex is not None and ex.get('label') == want_label and same_say:
                             new_map[hm] = aid
                             keep_ids.add(aid)
                         else:
@@ -7019,6 +7128,9 @@ def make_app(inbox=None, countdowns=None):
                                 new_map[hm] = created_id
                                 keep_ids.add(created_id)
                                 changed = True
+                if it.get('alarm_say') != want_say:
+                    it['alarm_say'] = want_say
+                    changed = True
             if new_map != old_map:
                 it['alarm_ids'] = new_map
                 changed = True
@@ -7115,14 +7227,17 @@ def make_app(inbox=None, countdowns=None):
         next_label = due_label or (upcoming_candidates[0][1] if upcoming_candidates else (future_day_candidates[0][2] if future_day_candidates else ''))
         base_date = dt.date.fromisoformat(today_s)
         recent7 = []
-        active_items = [it for it in pub_items if it.get('enabled', True)]
+        hist_items = [it for it in pub_items if it.get('enabled', True) or it.get('course_done')]
         for delta in range(6, -1, -1):
             ds = (base_date - dt.timedelta(days=delta)).isoformat()
             dlog = data['logs'].get(ds) or {}
             day_tot = 0
             day_cnt = 0
-            for it in active_items:
-                act_d, exp_d, _, _ = _item_schedule_state(it, ds, now_dt)
+            for it in hist_items:
+                if ds == today_s and not it.get('enabled', True):
+                    act_d, exp_d = False, True
+                else:
+                    act_d, exp_d, _, _ = _item_schedule_state(it, ds, now_dt)
                 if act_d and not exp_d:
                     day_tot += len(it.get('times') or ())
                 for hm in (it.get('times') or ()):
@@ -7145,8 +7260,15 @@ def make_app(inbox=None, countdowns=None):
         }
 
     def _checkins_summary() -> dict:
+        data = _load_checkins()
+        now_dt = dt.datetime.now(LOCAL_TZ)
+        today_s = _checkin_day_str(now_dt)
+        now_min = _now_eff_min(now_dt)
+        skey = (checkin_ver_box['ver'], today_s, now_min)
+        if checkin_sum_memo['key'] == skey and checkin_sum_memo['val'] is not None:
+            return checkin_sum_memo['val']
         pub = _checkins_public()
-        return {
+        res = {
             'day': pub['today'],
             'total': pub['total'],
             'done': pub['done'],
@@ -7156,15 +7278,33 @@ def make_app(inbox=None, countdowns=None):
             'next_label': pub['next_label'],
             'item_count': len(pub['items']),
         }
+        checkin_sum_memo['key'] = skey
+        checkin_sum_memo['val'] = res
+        return res
 
     async def checkins_api(request):
         if request.method == 'GET':
-            return web.json_response(_checkins_public())
+            if checkin_memo['data'] is None:
+                await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_checkins)
+            now_dt = dt.datetime.now(LOCAL_TZ)
+            pkey = (checkin_ver_box['ver'], _checkin_day_str(now_dt), _now_eff_min(now_dt))
+            if checkin_pub_memo['key'] != pkey or checkin_pub_memo['body'] is None:
+                pub = _checkins_public()
+                raw_b = json.dumps(pub, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                checkin_pub_memo['key'] = pkey
+                checkin_pub_memo['body'] = raw_b
+                checkin_pub_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+            et = checkin_pub_memo['etag']
+            hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
+            if request.headers.get('If-None-Match') == et:
+                return web.Response(status=304, headers=hdrs)
+            return web.Response(body=checkin_pub_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
         body = await body_of(request)
         act = str(body.get('action') or '').strip()
         need_alarm_sync = False
         async with checkin_lock:
-            data = json.loads(json.dumps(_load_checkins()))
+            cur = _load_checkins() if checkin_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_checkins)
+            data = _clone_checkins(cur)
             now_dt = dt.datetime.now(LOCAL_TZ)
             today_s = _checkin_day_str(now_dt)
             tlog = data['logs'].setdefault(today_s, {})
@@ -7269,7 +7409,7 @@ def make_app(inbox=None, countdowns=None):
             if need_alarm_sync:
                 with contextlib.suppress(Exception):
                     await _sync_med_client_alarms(request.app[SESSION], data)
-            _save_checkins(data)
+            await _save_checkins(data)
             _forget_state()
             return web.json_response(_checkins_public())
 
@@ -7280,16 +7420,21 @@ def make_app(inbox=None, countdowns=None):
             return
         async def _loop():
             first = True
+            tick = 0
             while True:
                 await asyncio.sleep(2.5 if first else 180.0)
+                if first:
+                    _trim_idle_heap()
+                tick += 1
                 if not checkin_path.is_file():
                     first = False
                     continue
                 with contextlib.suppress(Exception):
                     now_dt = dt.datetime.now(LOCAL_TZ)
                     today_s = _checkin_day_str(now_dt)
-                    cur_mem = _load_checkins()
-                    need_run = first
+                    cur_mem = _load_checkins() if checkin_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_checkins)
+                    has_enabled = any(x.get('enabled', True) for x in cur_mem.get('items', []))
+                    need_run = first or (has_enabled and tick % 2 == 0)
                     if not need_run:
                         for x in cur_mem.get('items', []):
                             if not x.get('enabled', True):
@@ -7312,9 +7457,9 @@ def make_app(inbox=None, countdowns=None):
                     first = False
                     if need_run:
                         async with checkin_lock:
-                            data = json.loads(json.dumps(_load_checkins()))
+                            data = _clone_checkins(cur_mem)
                             if await _sync_med_client_alarms(app_inst.get(SESSION), data):
-                                _save_checkins(data)
+                                await _save_checkins(data)
                                 _forget_state()
         med_reconcile_task['t'] = asyncio.create_task(_loop())
 

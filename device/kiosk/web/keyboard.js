@@ -70,7 +70,7 @@
   const CSS = `
   .tskb { --k-bg: #121a2b; --k-line: #2c3a57; --k-key: #1d2840; --k-fn: #172136; --k-hit: #2c3a5c; --k-t: #f2f5fb; --k-t2: #b4bfd4;
           --k-on: #20264a; --k-on-ink: #cfd6ff; --k-on-ring: #7c8cff; --k-go: #7c8cff; --k-go-ink: #0a101c;
-          display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 28px;
+          display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 28px; contain: layout paint;
           background: var(--k-bg); box-shadow: 0 0 0 1px var(--k-line); user-select: none; -webkit-user-select: none; }
   html.ts-light .tskb, html[data-theme="light"] .tskb { --k-bg: #f6f2ea; --k-line: #d6cdbf; --k-key: #e8e1d5; --k-fn: #dbd3c6; --k-hit: #cfc5b4;
           --k-t: #18191b; --k-t2: #46484d; --k-on: #d5dae8; --k-on-ink: #2f3f69; --k-on-ring: #3b4c77; --k-go: #3b4c77; --k-go-ink: #faf8f4; }
@@ -96,7 +96,7 @@
   html.ts-light .tskb-dock .tskb, html[data-theme="light"] .tskb-dock .tskb { box-shadow: 0 0 0 1px var(--k-line), 0 -8px 28px rgba(28, 24, 18, .16); }
   /* 2026-12-04 Claude：拼音候选条。中文模式键高 62→48px，加上 46px 的候选条，整块键盘和英文一样高；
      页面竖版自己定的键高也压过去（选择器更具体）。按下只变 transform/opacity。 */
-  .tskb-cands { display: none; height: 46px; align-items: center; gap: 6px; }
+  .tskb-cands { display: none; height: 46px; align-items: center; gap: 6px; contain: layout paint; }
   .tskb.zh .tskb-cands { display: flex; }
   html .tskb-dock .tskb.zh .tskb-key, .tskb.zh .tskb-key { height: 48px; }
   .tskb-py { flex: 0 1 auto; max-width: 32%; min-width: 0; display: flex; justify-content: flex-end; overflow: hidden;
@@ -152,6 +152,12 @@
     addEventListener('pointerup', stopBkspHold, true);
     addEventListener('pointercancel', stopBkspHold, true);
     addEventListener('blur', stopBkspHold);
+    const onWinResize = () => {
+      if (!root.isConnected) return;
+      if (zhOn()) drawStrip();
+      if (opts.onResize) opts.onResize();
+    };
+    addEventListener('resize', onWinResize);
 
     function rows() {
       const r = LAYOUTS[layout];
@@ -168,7 +174,8 @@
     function drawLang(b) {
       if (b.dataset.lang === lang) return;
       b.dataset.lang = lang;
-      b.innerHTML = lang === 'zh' ? '<span class="on">中</span>/英' : '中/<span class="on">英</span>';
+      // one wrapper span: the key is a grid, so bare text + span would stack as two rows
+      b.innerHTML = lang === 'zh' ? '<span><span class="on">中</span>/英</span>' : '<span>中/<span class="on">英</span></span>';
     }
 
     function render() {
@@ -302,8 +309,9 @@
       if (!strip || !zhOn()) return;
       strip.el.classList.toggle('idle', !comp);
       if (comp) { drawCands(); return; }
-      if (strip.idle === layout) return;  // punctuation already there
-      strip.idle = layout;
+      const idleKey = layout + ':' + strip.list.clientWidth;
+      if (strip.idle === idleKey) return;  // punctuation already there
+      strip.idle = idleKey;
       strip.pyText.textContent = '';
       strip.list.textContent = '';
       for (const p of PUNCT) strip.list.appendChild(stripBtn(p, 'tskb-cand punct', () => typeText(p)));
@@ -420,7 +428,11 @@
         if (zhOn()) warmEngine();
       },
       cancel() { stopBkspHold(); dropComp(); },  // the pinyin typed so far is dropped
-      destroy() { stopBkspHold(); root.remove(); },
+      destroy() {
+        stopBkspHold();
+        if (typeof removeEventListener === 'function') removeEventListener('resize', onWinResize);
+        root.remove();
+      },
     };
   }
 
@@ -666,52 +678,92 @@
    */
   function pinyinEngine(text) {
     const LV = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    const cost = c => 3 + 0.5 * LV.indexOf(c);
+    const COST = new Float64Array(128).fill(-1);
+    for (let i = 0; i < LV.length; i++) COST[LV.charCodeAt(i)] = 3 + 0.5 * i;
     const CH = new Map(), W = new Map(), SYL = new Set(), PRE = new Set();
-    for (const line of text.split('\n')) {
-      const parts = line.split(' ');
-      const syl = parts[0];
-      if (!syl) continue;
-      SYL.add(syl);
-      for (let i = 1; i < syl.length; i++) PRE.add(syl.slice(0, i));
-      const cs = parts[1] || '', chars = [];
-      for (let i = 0; i + 1 < cs.length; i += 2) chars.push([cs[i], cost(cs[i + 1])]);
+    const rawLines = new Map(), sylWordKeys = new Map(), EMPTY = [];
+    for (let p = 0, len = text.length; p < len; ) {
+      let nl = text.indexOf('\n', p);
+      if (nl < 0) nl = len;
+      const sp = text.indexOf(' ', p);
+      if (sp > p && sp < nl) {
+        const syl = text.slice(p, sp);
+        SYL.add(syl);
+        for (let i = 1; i < syl.length; i++) PRE.add(syl.slice(0, i));
+        rawLines.set(syl, text.slice(sp + 1, nl));
+      } else if (nl > p) {
+        const syl = text.slice(p, nl);
+        SYL.add(syl);
+        for (let i = 1; i < syl.length; i++) PRE.add(syl.slice(0, i));
+        rawLines.set(syl, '');
+      }
+      p = nl + 1;
+    }
+    function ensureSyl(syl) {
+      let keys = sylWordKeys.get(syl);
+      if (keys !== undefined) return keys;
+      const raw = rawLines.get(syl);
+      if (raw === undefined) { sylWordKeys.set(syl, EMPTY); return EMPTY; }
+      rawLines.delete(syl);
+      const parts = raw ? raw.split(' ') : EMPTY;
+      const cs = parts[0] || '', chars = [];
+      for (let i = 0; i + 1 < cs.length; i += 2) {
+        const code = cs.charCodeAt(i + 1);
+        chars.push([cs[i], code < 128 ? COST[code] : 3]);
+      }
       CH.set(syl, chars);
-      for (let k = 2; k < parts.length; k++) {
+      keys = [];
+      for (let k = 1; k < parts.length; k++) {
         const g = parts[k];
+        if (!g) continue;
         let j = 0;
         while (j < g.length && (g[j] === "'" || (g[j] >= 'a' && g[j] <= 'z'))) j++;
         const key = syl + "'" + g.slice(0, j), list = [];
         let w = '';
         for (; j < g.length; j++) {
-          const c = g[j], v = LV.indexOf(c);
-          if (v >= 0 && c < '\u0080') { list.push([w, 3 + 0.5 * v]); w = ''; } else w += c;
+          const code = g.charCodeAt(j), v = code < 128 ? COST[code] : -1;
+          if (v >= 0) { list.push([w, v]); w = ''; } else w += g[j];
         }
         W.set(key, list);
+        keys.push(key);
       }
+      sylWordKeys.set(syl, keys);
+      return keys;
     }
     const INITIALS = new Set(['b', 'p', 'm', 'f', 'd', 't', 'n', 'l', 'g', 'k', 'h', 'j', 'q', 'x', 'r', 'z', 'c', 's', 'y', 'w', 'zh', 'ch', 'sh']);
     const norm = s => s === 'lue' ? 'lve' : s === 'nue' ? 'nve' : s;
-    let WI = null;  // first letters ("zm") -> [[word, cost, [syl...]]], built on first abbreviation
-    function initialsIndex() {
-      if (WI) return WI;
-      WI = new Map();
-      for (const [key, list] of W) {
-        const syls = key.split("'"), ik = syls.map(s => s[0]).join('');
-        let b = WI.get(ik);
-        if (!b) WI.set(ik, b = []);
-        for (const [w, c] of list) b.push([w, c, syls]);
+    const WI = new Map(), builtInit = new Set();  // first letters ("zm") -> [[word, cost, [syl...]]], built lazily per leading letter
+    function initialsBucket(ik) {
+      const ch = ik[0];
+      if (!ch) return EMPTY;
+      if (!builtInit.has(ch)) {
+        builtInit.add(ch);
+        for (const s of SYL) {
+          if (s[0] !== ch) continue;
+          const keys = ensureSyl(s);
+          for (let m = 0; m < keys.length; m++) {
+            const key = keys[m], list = W.get(key), syls = key.split("'"), k0 = syls.map(x => x[0]).join('');
+            let b = WI.get(k0);
+            if (!b) WI.set(k0, b = []);
+            for (let q = 0; q < list.length; q++) b.push([list[q][0], list[q][1], syls]);
+          }
+        }
+        for (const [k0, b] of WI) if (k0[0] === ch) b.sort((x, y) => x[1] - y[1]);
       }
-      for (const b of WI.values()) b.sort((x, y) => x[1] - y[1]);
-      return WI;
+      return WI.get(ik) || EMPTY;
     }
     const preChars = new Map();  // chars of every syllable that starts with a prefix ("zh" -> 这中着...)
     function charsFor(e) {
-      if (e.t === 'syl') return CH.get(e.s) || [];
+      if (e.t === 'syl') { ensureSyl(e.s); return CH.get(e.s) || EMPTY; }
       let r = preChars.get(e.s);
       if (!r) {
         r = [];
-        for (const s of SYL) if (s.startsWith(e.s) && s !== e.s) for (const x of CH.get(s)) r.push(x);
+        for (const s of SYL) {
+          if (s.startsWith(e.s) && s !== e.s) {
+            ensureSyl(s);
+            for (const x of CH.get(s)) r.push(x);
+          }
+        }
         r.sort((a, b) => a[1] - b[1]);
         if (r.length > 120) r.length = 120;
         preChars.set(e.s, r);
@@ -731,9 +783,10 @@
         return charsFor(path[0]).map(([w, c]) => [w, c + pen + p1]);
       }
       if (path.every(e => e.t === 'syl')) {
-        return (W.get(path.map(e => e.s).join("'")) || []).map(([w, c]) => [w, c + pen]);
+        ensureSyl(path[0].s);
+        return (W.get(path.map(e => e.s).join("'")) || EMPTY).map(([w, c]) => [w, c + pen]);
       }
-      const b = initialsIndex().get(path.map(e => e.s[0]).join('')) || [], out = [];
+      const b = initialsBucket(path.map(e => e.s[0]).join('')), out = [];
       for (const [w, c, syls] of b) {
         let ok = true;
         for (let i = 0; i < path.length && ok; i++) {
@@ -753,6 +806,7 @@
         return top ? [top[0], top[1] + pen + lone(path[0])] : null;
       }
       if (path.every(e => e.t === 'syl')) {
+        ensureSyl(path[0].s);
         const l = W.get(path.map(e => e.s).join("'"));
         return l && l.length ? [l[0][0], l[0][1] + pen] : null;
       }
@@ -850,7 +904,7 @@
       out.spell = sp.join("'");
       return out;
     }
-    return { candidates, size: () => ({ syllables: SYL.size, keys: W.size }) };
+    return { candidates, size: () => { for (const s of SYL) ensureSyl(s); return { syllables: SYL.size, keys: W.size }; } };
   }
 
   // The dictionary, one line per syllable (format above pinyinEngine). Generated 2026-12-04 from pypinyin

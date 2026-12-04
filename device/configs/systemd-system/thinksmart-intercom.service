@@ -8,7 +8,7 @@ User=root
 ExecStart=/opt/thinksmart-addons/venv/bin/python /usr/local/bin/thinksmart-intercom.py
 Restart=always
 RestartSec=2
-Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2
 MemoryHigh=160M
 MemoryMax=240M
 TasksMax=96

@@ -399,7 +399,11 @@ async def handle(payload, client=None):
                 raw_id = args.get('id')
                 is_timer_kind = args.get('kind') == 'timer'
                 if all_flag or (is_timer_kind and raw_id is None):
-                    ids = [i['id'] for i in client.alarm_view()['items'] if not args.get('kind') or i['kind'] == args['kind']]
+                    ids = [
+                        i['id'] for i in client.alarm_view()['items']
+                        if (not args.get('kind') or i['kind'] == args['kind'])
+                        and not str(i.get('label') or '').startswith('吃药提醒 · ')
+                    ]
                 elif raw_id is not None:
                     if isinstance(raw_id, bool):
                         raise ValueError('id 要是整数')

@@ -2693,6 +2693,16 @@ def app_for(c):
     app.router.add_get('/api/parent/day', parent_day)
     app.router.add_get('/api/parent/days', parent_days)
     app.router.add_post('/api/parent/toggle', parent_toggle)
+
+    async def _trim_study_on_start(_app):
+        def _do_trim():
+            with contextlib.suppress(Exception):
+                import ctypes, gc
+                gc.collect()
+                ctypes.CDLL('libc.so.6').malloc_trim(0)
+        asyncio.get_running_loop().call_later(1.5, _do_trim)
+
+    app.on_startup.append(_trim_study_on_start)
     return app
 
 

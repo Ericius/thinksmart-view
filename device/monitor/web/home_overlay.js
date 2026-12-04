@@ -150,7 +150,7 @@
      颜色全用 8090 底页的变量（app.css），跟着深浅色走；只动 transform / opacity。竖屏按机器的方向转过来。 */
   html{--isl-line:#2c3a57}
   html.ts-light{--isl-line:#d6cdbf}
-  #tsVoicePill,#tsVoiceCard,#tsNotice{font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;color:var(--t1);background:var(--card);box-shadow:0 0 0 1px var(--isl-line),var(--shadow);-webkit-user-select:none;user-select:none;opacity:0;visibility:hidden;pointer-events:none}
+  #tsVoicePill,#tsVoiceCard,#tsNotice{font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;color:var(--t1);background:var(--card);box-shadow:0 0 0 1px var(--isl-line),var(--shadow);-webkit-user-select:none;user-select:none;contain:layout paint;opacity:0;visibility:hidden;pointer-events:none}
   #tsVoicePill{position:fixed;top:16px;left:50%;z-index:9450;display:flex;align-items:center;gap:12px;height:60px;padding:0 9px;border-radius:30px;white-space:nowrap;cursor:pointer;touch-action:manipulation;transform:translate3d(-50%,-20px,0);transition:opacity .15s ease,transform .22s cubic-bezier(.22,1,.36,1),visibility 0s linear .22s}
   #tsVoicePill.show{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(-50%,var(--isl-y,0px),0);transition:opacity .15s ease,transform .22s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}
   #tsVoicePillTxt{font-size:20px;line-height:28px;font-weight:700}
@@ -1474,6 +1474,7 @@
   const observedSheets = new WeakSet();
   const sheetObs = new MutationObserver(() => {
     apply();
+    if (typeof syncXzTick === 'function') syncXzTick();
   });
   const bindSheetObs = () => {
     for (const el of [getSettings(), getWifi(), $('sheet')]) {
@@ -2100,11 +2101,16 @@
     rcEl.__text = m.text;
     if (rcEl.__ctx !== undefined) fillRich(rcEl, spec, rcEl.__ctx, rcEl.__q || '', m.text);
   };
-  // 卡片里的倒计时、正计时每秒走字：胶囊开着时由 vcShow 走，「设置 → 对话」开着时在这里走
+  // 卡片里的倒计时、正计时每秒走字：胶囊开着时由 vcShow 走，「设置 → 对话」开着时按需启停
   function tickCards(root) {
     for (const el of root.querySelectorAll('[data-rc-left],[data-rc-up]')) { const t = el.dataset.rcUp ? secTxt(Date.now() / 1000 - Number(el.dataset.rcUp)) : leftTxt(Number(el.dataset.rcLeft)); if (el.textContent !== t) el.textContent = t; }
   }
-  if (xzBox) setInterval(() => { if (!document.hidden && chatOpen()) tickCards(xzBox); }, 1000);
+  let xzTickT = 0;
+  function syncXzTick() {
+    const want = !!xzBox && !document.hidden && chatOpen();
+    if (want && !xzTickT) { tickCards(xzBox); xzTickT = setInterval(() => { if (!document.hidden && chatOpen()) tickCards(xzBox); else syncXzTick(); }, 1000); }
+    else if (!want && xzTickT) { clearInterval(xzTickT); xzTickT = 0; }
+  }
   document.addEventListener('click', e => {
     const ct = elTarget(e);
     const btn = ct && ct.closest && ct.closest('.msg-rich [data-rc-act]');
@@ -2145,6 +2151,7 @@
   let vcLastQText = '';
   addEventListener('ts-settings-section', () => { syncVoiceCard(); });
   addEventListener('ts-settings-section', () => {
+    syncXzTick();
     if (chatOpen() && deferredBotDecs.size) {
       for (const [el, m] of [...deferredBotDecs.entries()]) {
         if (el && el.isConnected) window.__tsDecorateBotMsg(el, m);

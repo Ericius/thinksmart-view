@@ -5031,8 +5031,25 @@ class UVCCameraManager:
         sys_v4l = Path('/sys/class/video4linux')
         if not sys_v4l.exists():
             return {'connected': False, 'dev': '', 'name': '', 'preview_res': '1280x720', 'hi_res': '1920x1080', 'rotate': self.rotate, 'zoom': self.zoom, 'bright_boost': self.bright_boost, 'frozen': False}
+        now_m = time.monotonic()
+        try:
+            dir_names = tuple(sorted(os.listdir(sys_v4l)))
+        except OSError:
+            dir_names = ()
+        disc_memo = getattr(self, '_disc_memo', None)
+        if disc_memo and disc_memo[0] == dir_names and now_m - disc_memo[1] < 5.0:
+            base = disc_memo[2]
+            if not base['connected'] or os.path.exists(base['dev']):
+                return {
+                    **base,
+                    'rotate': self.rotate,
+                    'zoom': self.zoom,
+                    'bright_boost': self.bright_boost,
+                    'frozen': self._frozen_raw_jpg is not None,
+                }
         candidates = []
-        for entry in sorted(sys_v4l.iterdir(), key=lambda p: p.name):
+        for dname in dir_names:
+            entry = sys_v4l / dname
             try:
                 real = os.path.realpath(str(entry))
                 if '/usb' not in real:
@@ -5049,7 +5066,9 @@ class UVCCameraManager:
             except OSError:
                 continue
         if not candidates:
-            return {'connected': False, 'dev': '', 'name': '', 'preview_res': '1280x720', 'hi_res': '1920x1080', 'rotate': self.rotate, 'zoom': self.zoom, 'bright_boost': self.bright_boost, 'frozen': False}
+            base = {'connected': False, 'dev': '', 'name': '', 'preview_res': '1280x720', 'hi_res': '1920x1080'}
+            self._disc_memo = (dir_names, now_m, base)
+            return {**base, 'rotate': self.rotate, 'zoom': self.zoom, 'bright_boost': self.bright_boost, 'frozen': False}
         candidates.sort(key=lambda item: (item[0], item[1]))
         _, dev_path, name = candidates[0]
         cache_key = (dev_path, name)
@@ -5057,12 +5076,16 @@ class UVCCameraManager:
         if not res_info:
             res_info = {'preview_res': '1280x720', 'hi_res': '1920x1080', 'input_fmt': 'mjpeg'}
             self._res_cache[cache_key] = res_info
-        return {
+        base = {
             'connected': True,
             'dev': dev_path,
             'name': name,
             'preview_res': res_info['preview_res'],
             'hi_res': res_info['hi_res'],
+        }
+        self._disc_memo = (dir_names, now_m, base)
+        return {
+            **base,
             'rotate': self.rotate,
             'zoom': self.zoom,
             'bright_boost': self.bright_boost,
@@ -15494,11 +15517,18 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         with contextlib.suppress(Exception):
             p_idx = SHARE_DIR / 'index.html'
             if p_idx.is_file():
-                st_i = p_idx.stat()
-                d_i = p_idx.read_bytes()
-                static_cache['index'] = (st_i.st_mtime_ns, d_i, _etag_bytes(d_i))
+                st_i = os.lstat(p_idx)
+                if stat.S_ISREG(st_i.st_mode):
+                    d_i = p_idx.read_bytes()
+                    static_cache['index'] = ((st_i.st_ino, st_i.st_mtime_ns, st_i.st_size), d_i, _etag_bytes(d_i))
             eng._ensure_history_loaded()
             eng._ensure_mistakes_loaded()
+        def _trim_tutor_heap():
+            with contextlib.suppress(Exception):
+                import ctypes, gc
+                gc.collect()
+                ctypes.CDLL('libc.so.6').malloc_trim(0)
+        asyncio.get_running_loop().call_later(1.5, _trim_tutor_heap)
         if engine is None and os.environ.get('TUTOR_WARM_GOLDEN', '0') == '1':
             eng._spawn(eng._warm_golden_step1_cache(), session_work=False)
 
@@ -17055,7 +17085,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
     async def api_progress(request: web.Request):
         body = await _json_dict(request)
         sid = str(body.get('id') or eng.active_session_id).strip()
-        return web.json_response(eng.update_progress(sid, body))
+        return web.json_response(await asyncio.to_thread(eng.update_progress, sid, body))
 
     async def api_ask(request: web.Request):
         body = await _json_dict(request, allow_empty=False)

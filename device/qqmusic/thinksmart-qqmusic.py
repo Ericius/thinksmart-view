@@ -8316,9 +8316,10 @@ async def watch_xiaozhi_events(ctrl_pool=None):
                 if music_follow_task is asyncio.current_task():
                     music_follow_task = None
 
+        _WATCHED_SSE_EVENTS = frozenset({'volume', 'alarms', 'bluetooth', 'snapshot', 'state'})
         while True:
             try:
-                async with sess.get('http://127.0.0.1:8090/events?keepalive=1') as resp:
+                async with sess.get('http://127.0.0.1:8090/events?keepalive=1&brief=1&nolevel=1') as resp:
                     resp.raise_for_status()
                     event_type = ''
                     async for raw_line in resp.content:
@@ -8329,6 +8330,9 @@ async def watch_xiaozhi_events(ctrl_pool=None):
                         if line.startswith('event:'):
                             event_type = line[6:].strip()
                         elif line.startswith('data:'):
+                            sse_err_streak = 0
+                            if event_type not in _WATCHED_SSE_EVENTS:
+                                continue
                             data_str = line[5:].strip()
                             try:
                                 data = json.loads(data_str)
@@ -8336,7 +8340,6 @@ async def watch_xiaozhi_events(ctrl_pool=None):
                                 continue
                             if not isinstance(data, dict):
                                 continue
-                            sse_err_streak = 0
 
                             if event_type == 'volume' and data.get('volume') is not None and not data.get('ring') and not alarm_ringing and not isinstance(data.get('volume'), bool):
                                 try:
@@ -9173,6 +9176,12 @@ def make_app(ctrl_pool=None) -> web.Application:
         bg_tasks.append(asyncio.create_task(cache_maintainer()))
         bg_tasks.append(asyncio.create_task(sleep_watcher()))
         bg_tasks.append(asyncio.create_task(login_watcher()))
+        def _trim_qqm_heap():
+            with contextlib.suppress(Exception):
+                import ctypes, gc
+                gc.collect()
+                ctypes.CDLL('libc.so.6').malloc_trim(0)
+        asyncio.get_running_loop().call_later(1.5, _trim_qqm_heap)
 
     async def on_cleanup(_app):
         for t in bg_tasks:
@@ -9235,11 +9244,21 @@ def make_app(ctrl_pool=None) -> web.Application:
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=svg_bytes, content_type='image/svg+xml', headers=hdrs)
 
-    async def radio_list_api(_req):
-        return web.json_response(
-            await asyncio.get_running_loop().run_in_executor(ctrl_pool, engine.radio_catalog_public),
-            dumps=_COMPACT_DUMPS,
-        )
+    radio_http_memo = {'body': b'', 'etag': ''}
+
+    async def radio_list_api(req):
+        payload = await asyncio.get_running_loop().run_in_executor(ctrl_pool, engine.radio_catalog_public)
+        body_b = _COMPACT_DUMPS(payload).encode('utf-8')
+        if body_b == radio_http_memo['body'] and radio_http_memo['etag']:
+            etag = radio_http_memo['etag']
+        else:
+            etag = f'"{_hashlib.blake2b(body_b, digest_size=8).hexdigest()}"'
+            radio_http_memo['body'] = body_b
+            radio_http_memo['etag'] = etag
+        hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
+        if req.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=body_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def radio_episodes_api(req):
         sid = req.query.get('id', '')

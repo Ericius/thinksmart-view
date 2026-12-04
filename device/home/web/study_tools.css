@@ -138,7 +138,7 @@ html[data-theme="light"] .dc-go-btn { background: #285498; color: #faf8f4; }
 .dc-empty { margin: auto; font-size: 18px; line-height: 28px; color: var(--t3); text-align: center; }
 
 .dc-kb-card { padding: 10px 14px; gap: 0; }
-.dc-kb { display: flex; flex-direction: column; gap: 6px; flex: none; touch-action: none; }
+.dc-kb { display: flex; flex-direction: column; gap: 6px; flex: none; touch-action: none; contain: layout paint; }
 .dc-kb-open {
   display: none; width: 100%; height: 44px; border-radius: 14px; background: var(--sv-soft); color: var(--sv-ink);
   box-shadow: inset 0 0 0 2px var(--sv); font-size: 18px; font-weight: 700;
@@ -173,6 +173,43 @@ html[data-theme="light"] .dc-k.tl-press { background: #285498; color: #faf8f4; }
   .dc-k.wide, .dc-k.sfx, .dc-k.space { font-size: 18px; }
   .dc-k.space { flex: 2.2 1 0; }
   .dc-k.go { flex: 1.5 1 0; font-size: 20px; }
+}
+
+/* 2026-12-04 Claude：词典键盘的「中/英」键和拼音候选条。中文模式：字母拼成拼音，在候选条（44）里点中文上屏、去查英文；
+   -、-ing、-ed、-tion 先收起，撇号变「分词」。键变矮，整块键盘和英文模式一样高：
+   横屏 44+7+4×44+3×6 = 4×56+3×7 = 245；竖屏 44+8+4×61+3×8 = 4×74+3×8 = 320 */
+.dc-pyc { display: none; height: 44px; align-items: center; gap: 6px; flex: none; }
+.dc-kb-card.zh .dc-pyc { display: flex; }
+.dc-split.kb-hide .dc-pyc { display: none; }
+.dc-py { flex: 0 1 auto; max-width: 30%; min-width: 0; display: flex; justify-content: flex-end; overflow: hidden; padding: 0 4px; }
+.dc-py span { flex: none; white-space: nowrap; font-size: 18px; font-weight: 400; color: var(--t2); }
+.dc-cands { position: relative; flex: 1 1 0; min-width: 0; height: 44px; display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.dc-cand {
+  flex: none; height: 44px; min-width: 52px; padding: 0 12px; border-radius: 12px; background: transparent; color: var(--t1);
+  font-size: 24px; font-weight: 700; white-space: nowrap; touch-action: none;
+}
+.dc-cand.first { background: var(--sv-soft); color: var(--sv-ink); box-shadow: inset 0 0 0 2px var(--sv); }
+.dc-pg {
+  flex: none; width: 44px; height: 44px; border-radius: 12px; background: var(--inset); color: var(--t2);
+  font-size: 24px; font-weight: 700; box-shadow: inset 0 0 0 1px var(--line); touch-action: none;
+}
+.dc-pg[disabled] { opacity: .35; }
+.dc-cand.tl-press, .dc-pg.tl-press { opacity: .72; }
+.dc-pyc.idle .dc-py, .dc-pyc.idle .dc-pg { display: none; }
+.dc-pyc-hint { padding: 0 6px; font-size: 16px; font-weight: 400; color: var(--t3); white-space: nowrap; }
+.dc-k.lang .dc-lang { font-weight: 400; color: var(--t3); }
+.dc-k.lang .dc-lang b { font-weight: 700; color: var(--t1); }
+.dc-k.lang.tl-press .dc-lang, .dc-k.lang.tl-press .dc-lang b { color: inherit; }
+.dc-kb-card.zh .dc-k[data-dk="-"], .dc-kb-card.zh .dc-k.sfx { display: none; }
+@media (orientation: landscape) {
+  .dc-kb-card.zh .dc-kb { gap: 6px; }
+  .dc-kb-card.zh .dc-k { height: 44px; }
+  .dc-kb-card.zh .dc-pyc { margin-bottom: 7px; }
+}
+@media (orientation: portrait) {
+  .dc-kb-card.zh .dc-kb { gap: 8px; }
+  .dc-kb-card.zh .dc-k { height: 61px; }
+  .dc-kb-card.zh .dc-pyc { margin-bottom: 8px; }
 }
 
 /* 词典右侧详解区 */
@@ -327,6 +364,7 @@ html[data-theme="light"] .ipa-wbtn.on svg { color: #faf8f4; }
   padding: 10px 16px; border-radius: 18px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line);
 }
 .iv-row.hd { position: sticky; top: 0; z-index: 1; background: var(--card); box-shadow: none; padding: 4px 16px; color: var(--t3); font-size: 15px; font-weight: 700; }
+.iv-row:not(.hd) { contain: layout paint; }
 .iv-v { min-height: 44px; font-size: 20px; font-weight: 700; color: var(--t1); text-align: left; display: inline-flex; align-items: center; flex-wrap: wrap; column-gap: 6px; }
 .iv-v small { font-size: 15px; font-weight: 400; color: var(--t3); }
 .iv-f { font-size: 20px; font-weight: 700; color: var(--sv-ink); }
@@ -344,7 +382,7 @@ html[data-theme="light"] .iv-spk.on { background: #285498; color: #faf8f4; }
 
 /* 生词本（支持看英想中 / 看中想英双模式背诵） */
 .vc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-content: start; }
-.vc-item { padding: 14px 16px; border-radius: 18px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 8px; }
+.vc-item { padding: 14px 16px; border-radius: 18px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 8px; contain: layout paint; }
 .vc-hd { display: flex; align-items: center; gap: 10px; }
 .vc-hd b { font-size: 24px; font-weight: 700; color: var(--t1); }
 .vc-hd span { font-size: 16px; color: var(--t2); margin-right: auto; }
@@ -423,7 +461,7 @@ html[data-theme="light"] .sc-pal-btn.pri { color: #faf8f4; }
 .sc-card-fit { flex: 0 1 auto; max-height: 100%; }
 .sc-tbl-wrap {
   flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none;
-  display: flex; flex-direction: column; gap: 6px;
+  display: flex; flex-direction: column; gap: 6px; contain: layout paint;
 }
 .sc-tbl-wrap::-webkit-scrollbar { display: none; }
 .sc-row { display: grid; grid-template-columns: 90px repeat(var(--sc-cols, 5), minmax(0, 1fr)); gap: 8px; align-items: stretch; flex: 0 1 56px; height: 56px; min-height: 44px; }
@@ -499,7 +537,7 @@ html[data-theme="light"] .fx-k.tl-press, html[data-theme="light"] .fx-it-hd em {
 .fx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-content: start; }
 .fx-item {
   padding: 12px 16px; border-radius: 18px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line);
-  display: flex; flex-direction: column; gap: 4px; text-align: left; cursor: pointer;
+  display: flex; flex-direction: column; gap: 4px; text-align: left; cursor: pointer; contain: layout paint;
 }
 .fx-item.on { background: var(--ms-soft); box-shadow: inset 0 0 0 2px var(--ms); }
 .fx-it-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

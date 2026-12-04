@@ -46,7 +46,7 @@
   const failedPart = {};
   async function load(part, force) {
     const partReady = part === 'assistant' ? (D.assistant && D.voice) : (D[part] != null);
-    if (!force && loadedAt[part] && Date.now() - loadedAt[part] < 5000 && partReady) return;
+    if (!force && loadedAt[part] && Date.now() - loadedAt[part] < 45000 && partReady) return;
     const j = await api('/api/settings?part=' + part);
     if (j.ok) { take(j); if (part === 'assistant' ? (D.assistant && D.voice) : (D[part] != null)) loadedAt[part] = Date.now(); delete failedPart[part]; } else if (!(part in loadedAt)) { D[part === 'assistant' ? 'assistant' : part] = null; failedPart[part] = true; }
     paint();
