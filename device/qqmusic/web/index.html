@@ -2182,10 +2182,15 @@ function songRowHtml(t, i, listVarName) {
 function renderSongRows(tracks, containerId, listVarName, highlightActive = false) {
   const box = document.getElementById(containerId);
   if (!tracks || tracks.length === 0) {
+    box._rSig = '';
     box.innerHTML = '<div class="list-empty">这里还没有歌</div>';
     return;
   }
-  box.innerHTML = tracks.map((t, i) => songRowHtml(t, i, listVarName)).join('');
+  const rSig = (listVarName || '') + '\x1e' + tracks.map(t => `${t.mid||''}\t${t.url||''}\t${t.title||''}\t${t.artist||''}\t${t.duration||0}\t${t.vip?1:0}`).join('\x1f');
+  if (box._rSig !== rSig || box.children.length !== tracks.length) {
+    box._rSig = rSig;
+    box.innerHTML = tracks.map((t, i) => songRowHtml(t, i, listVarName)).join('');
+  }
   syncEqState();
   kbLearn(tracks);
 }
@@ -3002,7 +3007,8 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
   const reqSeq = ++mineReqSeq;
   loadingMine = true;
   try {
-    const res = await api(cloudRefresh ? '/api/music/playlists?refresh=1' : '/api/music/playlists');
+    const plUrl = cloudRefresh ? '/api/music/playlists?refresh=1' : '/api/music/playlists';
+    const res = await apiCached('playlists', plUrl, 8000, forceRefresh || cloudRefresh);
     if (reqSeq !== mineReqSeq) return;
     mineRetryAfter = 0;
     myPlaylists = res.playlists || [];
@@ -3017,7 +3023,10 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
         <div class="pl-name">U盘 / 本地</div>
       </button>`;
     }
-    box.innerHTML = html;
+    if (box._lastHtml !== html) {
+      box._lastHtml = html;
+      box.innerHTML = html;
+    }
 
     if (selectedPlId === 'usb' && myUsbTracks.length > 0) {
       const cards = box.querySelectorAll('.pl-card');

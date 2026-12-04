@@ -40,6 +40,10 @@ class VADProvider(VADProviderBase):
 
         self.frame_window_threshold = 3
         self._sr_tensor = np.array(16000, dtype=np.int64)
+        try:
+            self._output_names = [o.name for o in self.session.get_outputs()]
+        except Exception:
+            self._output_names = None
 
     def _init_connection_state(self, conn):
         """为连接初始化独立的 VAD 状态"""
@@ -93,7 +97,7 @@ class VADProvider(VADProviderBase):
                         "state": conn._vad_state,
                         "sr": getattr(self, "_sr_tensor", np.array(16000, dtype=np.int64)),
                     }
-                    out, state = self.session.run(None, ort_inputs)
+                    out, state = self.session.run(getattr(self, "_output_names", None), ort_inputs)
                     conn._vad_state = state
                     conn._vad_context[0] = vad_in[0, -64:]
                 else:
@@ -107,7 +111,7 @@ class VADProvider(VADProviderBase):
                         "state": conn._vad_state,
                         "sr": getattr(self, "_sr_tensor", np.array(16000, dtype=np.int64)),
                     }
-                    out, state = self.session.run(None, ort_inputs)
+                    out, state = self.session.run(getattr(self, "_output_names", None), ort_inputs)
                     conn._vad_state = state
                     conn._vad_context = audio_input[:, -64:]
                 speech_prob = out.item()

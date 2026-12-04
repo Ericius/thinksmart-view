@@ -57,8 +57,8 @@ def _ramp(k):
     return np.linspace(0, 1, k + 1, dtype=np.float32)[1:, None]
 
 
-_FADE_IN = _ramp(FADE)
-_FADE_OUT = _FADE_IN[::-1].copy()
+_FADE_IN = _ramp(FADE) if hasattr(np, 'linspace') else None
+_FADE_OUT = _FADE_IN[::-1].copy() if _FADE_IN is not None else None
 
 
 class Player:
@@ -109,22 +109,23 @@ class Player:
         else:
             need_zero_tail = True
         got = 0
-        with self._lock:
-            while got < n and self._chunks:
-                chunk = self._chunks[0]
-                take = min(n - got, len(chunk) - self._pos)
-                out[got:got + take] = chunk[self._pos:self._pos + take]
-                got += take
-                self._pos += take
-                if self._pos >= len(chunk):
-                    self._chunks.popleft()
-                    self._size -= len(chunk)
-                    self._pos = 0
+        if self._chunks:
+            with self._lock:
+                while got < n and self._chunks:
+                    chunk = self._chunks[0]
+                    take = min(n - got, len(chunk) - self._pos)
+                    out[got:got + take] = chunk[self._pos:self._pos + take]
+                    got += take
+                    self._pos += take
+                    if self._pos >= len(chunk):
+                        self._chunks.popleft()
+                        self._size -= len(chunk)
+                        self._pos = 0
         if need_zero_tail and got < n:
-            out[got:].fill(0.0)
+            (out if got == 0 else out[got:]).fill(0.0)
         if got and self._fade_in:
             k = min(FADE, got)
-            out[:k] *= _FADE_IN if k == FADE else _ramp(k)
+            out[:k] *= _FADE_IN if (k == FADE and _FADE_IN is not None) else _ramp(k)
             self._fade_in = False
         if got < n and (got or self._sounding):
             tail = max(abs(float(out[got - 1, 0])), abs(float(out[got - 1, 1]))) if got else self._tail
@@ -133,7 +134,7 @@ class Player:
             if tail > CUT_LEVEL:
                 if got:
                     k = min(FADE, got)
-                    out[got - k:got] *= _FADE_OUT if k == FADE else _ramp(k)[::-1]
+                    out[got - k:got] *= _FADE_OUT if (k == FADE and _FADE_OUT is not None) else _ramp(k)[::-1]
                 self._fade_in = True
         self._tail = max(abs(float(out[n - 1, 0])), abs(float(out[n - 1, 1]))) if (n > 0 and got == n) else 0.0
         self._sounding = got == n
@@ -188,6 +189,8 @@ class Background:
     """
     PRIME = 0.08     # seconds queued before playing (and after running dry)
     MAX_LAG = 0.4    # more than this queued: drop the oldest down to PRIME
+    _PRIME_FRAMES = int(PRIME * OUT_RATE)
+    _MAX_LAG_FRAMES = int(MAX_LAG * OUT_RATE)
     DUCK_DOWN = 0.3
     DUCK_UP = 1.0
     SILENT = 1e-4    # |sample| below this doesn't count as sound (for the echo canceller's timing)
@@ -204,8 +207,8 @@ class Background:
     def push(self, stereo):
         with self._lock:
             self._q = np.concatenate([self._q, stereo]) if len(self._q) else stereo
-            if len(self._q) > self.MAX_LAG * OUT_RATE:
-                self._q = self._q[len(self._q) - int(self.PRIME * OUT_RATE):]
+            if len(self._q) > self._MAX_LAG_FRAMES:
+                self._q = self._q[len(self._q) - self._PRIME_FRAMES:]
 
     def clear(self):
         with self._lock:
@@ -214,8 +217,11 @@ class Background:
 
     def pull(self, n):
         """n frames to add to the speaker's, or None when there is nothing to add."""
+        if not self._primed and len(self._q) == 0:
+            self.level = 0.0
+            return None
         with self._lock:
-            if not self._primed and len(self._q) < self.PRIME * OUT_RATE:
+            if not self._primed and len(self._q) < self._PRIME_FRAMES:
                 self.level = 0.0
                 return None
             self._primed = True
@@ -227,13 +233,21 @@ class Background:
                 out = np.concatenate([out[:len(out) - k], out[len(out) - k:] * _ramp(k)[::-1],
                                       np.zeros((n - len(out), 2), dtype=np.float32)])
         # gain ramp towards the target, per sample
-        step = 1.0 / ((self.DUCK_DOWN if self.target < self.gain else self.DUCK_UP) * OUT_RATE)
-        end = self.gain + max(-step * n, min(step * n, self.target - self.gain))
-        g = np.linspace(self.gain, end, n, dtype=np.float32)[:, None]
-        self.gain = float(end)
-        out = out * g
-        peak = float(np.abs(out).max())
-        self.level = float(np.sqrt(np.mean(out ** 2)))
+        if self.gain != self.target:
+            step = 1.0 / ((self.DUCK_DOWN if self.target < self.gain else self.DUCK_UP) * OUT_RATE)
+            end = self.gain + max(-step * n, min(step * n, self.target - self.gain))
+            g = np.linspace(self.gain, end, n, dtype=np.float32)[:, None]
+            self.gain = float(end)
+            out = out * g
+        elif self.gain != 1.0:
+            out = out * np.float32(self.gain)
+        flat = out.ravel()
+        if flat.size:
+            peak = max(abs(float(flat.min())), abs(float(flat.max())))
+            self.level = math.sqrt(float(np.dot(flat, flat)) / flat.size)
+        else:
+            peak = 0.0
+            self.level = 0.0
         if peak > self.SILENT:
             self.last_sound = time.monotonic()
         return out
@@ -294,6 +308,8 @@ class Audio:
             block = raw = self._q.get()
             self.last_in = time.monotonic()
             wake_block = None
+            blk_e = None
+            wake_e = None
             since_sound = self.last_in - max(self.player.last_sound, self.background.last_sound)
             if self.aec_hold or since_sound < 3:
                 try:
@@ -301,19 +317,31 @@ class Audio:
                     if since_sound < LINEAR_AFTER:
                         wake_block = self.aec.linear
                         n_f = float(len(block))
+                        blk_e = float(np.dot(block, block))
+                        wake_e = float(np.dot(wake_block, wake_block))
                         self._echo += (
                             float(np.dot(raw, raw)) / n_f,
-                            float(np.dot(block, block)) / n_f,
-                            float(np.dot(wake_block, wake_block)) / n_f,
+                            blk_e / n_f,
+                            wake_e / n_f,
                             1,
                         )
                 except Exception:
                     log.exception('echo cancellation failed')
             else:
                 self.aec.skip_far()
-            self.mic_level = math.sqrt(float(np.dot(block, block)) / len(block)) if len(block) else 0.0
+            if len(block):
+                if blk_e is None:
+                    blk_e = float(np.dot(block, block))
+                self.mic_level = math.sqrt(blk_e / len(block))
+            else:
+                blk_e = 0.0
+                self.mic_level = 0.0
             try:
-                self.on_block(block, block if wake_block is None else wake_block)
+                wb = block if wake_block is None else wake_block
+                if getattr(self.on_block, '_accepts_energy_sq', False):
+                    self.on_block(block, wb, blk_e if wake_block is None else wake_e)
+                else:
+                    self.on_block(block, wb)
             except Exception:
                 log.exception('mic block handler failed')
 

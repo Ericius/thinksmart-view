@@ -2122,8 +2122,12 @@ async function toggleWanAccess(nextOn) {
 }
 
 /* ---------------- 通用 ---------------- */
+const _apiGetCache = new Map();
 async function api(path, opts = {}) {
   const o = { method: opts.method || 'GET', cache: 'no-store', credentials: 'same-origin', headers: {} };
+  const canEtag = o.method === 'GET' && !opts.noEtag;
+  const hit = canEtag ? _apiGetCache.get(path) : null;
+  if (hit && hit.etag) o.headers['If-None-Match'] = hit.etag;
   if (o.method !== 'GET') o.headers['X-TS-Admin'] = '1';
   if (opts.json !== undefined) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(opts.json); }
   if (opts.body !== undefined) o.body = opts.body;
@@ -2136,11 +2140,17 @@ async function api(path, opts = {}) {
     throw new Error(e && e.name === 'AbortError' ? '等太久了，请检查网络' : '连不上家里的设备，请检查网络');
   } finally { clearTimeout(tid); }
   if (r.status === 401 && path.startsWith('api/')) { passwordOn = true; showLogin(); throw new Error('请先登录'); }
+  if (r.status === 304 && hit) return hit.data;
   if (r.status === 204) return {};
   const ct = r.headers.get('Content-Type') || '';
   const j = ct.includes('json') ? await r.json().catch(() => null) : null;
   if (!r.ok) throw new Error((j && (j.error || j.message)) || `出错了（${r.status}）`);
-  return j || {};
+  const out = j || {};
+  if (canEtag) {
+    const et = r.headers.get('ETag');
+    if (et) _apiGetCache.set(path, { etag: et, data: out });
+  }
+  return out;
 }
 let toastT = 0;
 function toast(msg, act, fn, ms) {
@@ -2384,8 +2394,9 @@ function locName(f) { return f.root === 'usb' ? 'U 盘' : '本机'; }
 async function loadSongs() {
   try {
     const j = await api('api/songs');
+    const changed = j !== songsCache;
     songsCache = j;
-    renderSongs();
+    if (changed) renderSongs();
     syncJob(j.job);
   } catch (e) { $('libList').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
@@ -2436,14 +2447,14 @@ function renderLibHead() {
     box.hidden = false;
   } else box.hidden = true;
 }
+const ZH_COLLATOR_CMP = new Intl.Collator('zh-Hans-CN', { numeric: true }).compare;
 function filteredFiles() {
   const q = lib.q.trim().toLowerCase();
   let fs = tabFiles(lib.tab);
   if (q) fs = fs.filter(f => f.name.toLowerCase().includes(q) || (f.folder || '').toLowerCase().includes(q));
-  const cmp = new Intl.Collator('zh-Hans-CN', { numeric: true }).compare;
   if (lib.sort === 'new') fs.sort((a, b) => b.mtime - a.mtime);
   else if (lib.sort === 'big') fs.sort((a, b) => b.size - a.size);
-  else fs.sort((a, b) => cmp(a.name, b.name));
+  else fs.sort((a, b) => ZH_COLLATOR_CMP(a.name, b.name));
   return fs;
 }
 function renderLib() {

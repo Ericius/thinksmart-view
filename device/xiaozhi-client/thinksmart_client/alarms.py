@@ -38,6 +38,8 @@ log = logging.getLogger(__name__)
 
 DIR = pathlib.Path.home() / '.local' / 'share' / 'thinksmart-client' / 'alarms'
 TIMESYNC = pathlib.Path('/run/systemd/timesync/synchronized')   # systemd-timesyncd, removed at every boot
+_DEFAULT_TIMESYNC = TIMESYNC
+_SYNC_MEMO = [0.0, False]
 LOCAL_TZ = ZoneInfo('Asia/Shanghai')
 
 
@@ -79,6 +81,15 @@ WEEKDAY = '一二三四五六日'
 
 def clock_synced():
     """The system clock has been set from the network since this boot. Only read, never set."""
+    if TIMESYNC is _DEFAULT_TIMESYNC:
+        now_m = time.monotonic()
+        ttl = 30.0 if _SYNC_MEMO[1] else 2.0
+        if _SYNC_MEMO[0] > 0.0 and (now_m - _SYNC_MEMO[0]) < ttl:
+            return _SYNC_MEMO[1]
+        val = TIMESYNC.exists() if TIMESYNC.parent.exists() else True
+        _SYNC_MEMO[0] = now_m
+        _SYNC_MEMO[1] = val
+        return val
     if TIMESYNC.parent.exists():
         return TIMESYNC.exists()
     return True   # no timesyncd (a desktop under test, another time daemon): trust the clock
@@ -300,8 +311,10 @@ def describe_in(at, now):
 
 
 def due(item):
-    times = [t for t in (item.get('at'), item.get('snooze')) if t is not None]
-    return min(times) if times else None
+    a, s = item.get('at'), item.get('snooze')
+    if a is None:
+        return s
+    return a if s is None or a <= s else s
 
 
 # ---- the entries ----
@@ -316,6 +329,7 @@ class Alarms:
         self.next_id = 1
         self._file_sig = None
         self._unreadable = False
+        self._rev = 0
         self.load()
 
     def _stat_sig(self):
@@ -408,12 +422,14 @@ class Alarms:
             self.next_id = max([int(raw_nid or 1), 1] + [i['id'] + 1 for i in self.items])
             self._unreadable = False
             self._file_sig = self._stat_sig()
+            self._rev = getattr(self, '_rev', 0) + 1
         except FileNotFoundError:
             self.items = []
             self.missed = []
             self.next_id = 1
             self._unreadable = False
             self._file_sig = None
+            self._rev = getattr(self, '_rev', 0) + 1
         except (ValueError, TypeError, AttributeError, UnicodeDecodeError, OverflowError):
             # can't happen with write_atomic, unless the storage itself broke: keep it for a look
             log.error('%s is unreadable, starting with no alarms (kept as .bad)', self.path)
@@ -427,6 +443,7 @@ class Alarms:
             except OSError:
                 pass
             self._file_sig = self._stat_sig()
+            self._rev = getattr(self, '_rev', 0) + 1
         except OSError as e:
             log.error('cannot read %s (%s); keeping in-memory state without overwriting disk', self.path, e)
             self._unreadable = True
@@ -438,6 +455,7 @@ class Alarms:
         write_atomic(self.path, json.dumps(data, ensure_ascii=False, indent=1, allow_nan=False).encode('utf-8'))
         self._unreadable = False
         self._file_sig = self._stat_sig()
+        self._rev = getattr(self, '_rev', 0) + 1
 
     def clip_path(self, item):
         return self.dir / 'clips' / f"{item['id']}.wav"
@@ -580,13 +598,21 @@ class Alarms:
 
     def _note_missed(self, item, at, why, now):
         self.missed.append({'kind': item['kind'], 'label': item['label'], 'at': at, 'why': why, 'noted': now})
+        self._rev = getattr(self, '_rev', 0) + 1
 
     def _purge(self, now):
+        changed = False
         for item in list(self.items):
             if due(item) is None and not (item.get('rang') and now - item['rang'] <= SNOOZE_WINDOW):
                 self.items.remove(item)
                 self._drop_clip(item)
-        self.missed = [m for m in self.missed if now - m['noted'] <= MISSED_DAYS * 86400][-MAX_MISSED:]
+                changed = True
+        new_missed = [m for m in self.missed if now - m['noted'] <= MISSED_DAYS * 86400][-MAX_MISSED:]
+        if len(new_missed) != len(self.missed):
+            changed = True
+        self.missed = new_missed
+        if changed:
+            self._rev = getattr(self, '_rev', 0) + 1
 
     def tidy(self, now=None):
         """Drop what has run out (rung one-offs past the snooze window, old missed notes)."""

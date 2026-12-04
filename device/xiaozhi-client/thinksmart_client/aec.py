@@ -26,8 +26,9 @@ _FAR_PENDING_MAX = 50  # output blocks (~20 ms each); dropped oldest-first if ca
 # (one PipeWire quantum, 43 ms); more than this means the mic stalled, and a reference running further
 # ahead than the echo would put the echo outside the filter
 _LINEAR_AHEAD_MAX = 0.2
-_SCALE_32768 = np.float32(32768.0)
-_INV_32768 = np.float32(1.0 / 32768.0)
+_SCALE_32768 = np.float32(32768.0) if callable(getattr(np, 'float32', None)) else 32768.0
+_INV_32768 = np.float32(1.0 / 32768.0) if callable(getattr(np, 'float32', None)) else (1.0 / 32768.0)
+_HALF_F32 = np.float32(0.5) if callable(getattr(np, 'float32', None)) else 0.5
 
 
 class Aec:
@@ -62,7 +63,12 @@ class Aec:
 
     def feed_far(self, outdata):
         """Output callback: just queue a mono copy (microseconds)."""
-        mono = outdata.mean(axis=1, dtype=np.float32) if outdata.ndim > 1 else np.array(outdata, dtype=np.float32)
+        if outdata.ndim == 2 and outdata.shape[1] == 2:
+            mono = (outdata[:, 0] + outdata[:, 1]) * _HALF_F32
+        elif outdata.ndim > 1:
+            mono = outdata.mean(axis=1, dtype=np.float32)
+        else:
+            mono = np.array(outdata, dtype=np.float32)
         self._far_pending.append(mono)
 
     def skip_far(self):
@@ -130,4 +136,6 @@ class Aec:
 
 
 def _to_i16(x):
-    return np.clip(x * _SCALE_32768, -32768.0, 32767.0).astype(np.int16)
+    tmp = x * _SCALE_32768
+    np.clip(tmp, -32768.0, 32767.0, out=tmp)
+    return tmp.astype(np.int16)

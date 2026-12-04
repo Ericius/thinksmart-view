@@ -82,13 +82,27 @@ def device_facts():
 
 def register(app, client, origin_ok):
     lock = asyncio.Lock()
-    _sess: aiohttp.ClientSession | None = None
+    _shared_get = app.get('_ts_get_http_session') if hasattr(app, 'get') else None
+    _shared_timeout = app.get('_ts_timeout_for') if hasattr(app, 'get') else None
+    _sess = None
+    _local_timeouts = {}
 
-    def _get_sess() -> aiohttp.ClientSession:
+    def _local_get_sess() -> aiohttp.ClientSession:
         nonlocal _sess
         if _sess is None or _sess.closed:
             _sess = aiohttp.ClientSession(trust_env=False)
         return _sess
+
+    def _timeout_obj(sec: float):
+        if _shared_timeout is not None:
+            return _shared_timeout(sec)
+        t = _local_timeouts.get(sec)
+        if t is None:
+            t = aiohttp.ClientTimeout(total=sec)
+            _local_timeouts[sec] = t
+        return t
+
+    _get_sess = _shared_get if callable(_shared_get) else _local_get_sess
 
     async def _close_sess(_app):
         if _sess is not None and not _sess.closed:
@@ -102,7 +116,7 @@ def register(app, client, origin_ok):
         hdrs = {'Host': host, **(headers or {})}
         try:
             s = _get_sess()
-            t = aiohttp.ClientTimeout(total=timeout)
+            t = _timeout_obj(timeout)
             req = s.get(url, headers=hdrs, timeout=t) if body is None else s.post(url, json=body, headers=hdrs, timeout=t)
             async with req as r:
                 try:

@@ -194,6 +194,9 @@ class ConnectionHandler:
         # 因为实际部署时可能会用到公共的本地ASR，不能把变量暴露给公共ASR
         # 所以涉及到ASR的变量，需要在这里定义，属于connection的私有变量
         self.asr_audio = []  # 存储PCM帧列表，供VAD和ASR共享
+        self._asr_audio_bytes = 0
+        self._asr_audio_len = 0
+        self._asr_voiced_bytes = 0
         self.asr_audio_queue = queue.Queue()
         self.current_speaker = None  # 存储当前说话人
         self.introduced_speakers = set()  # 已"首次引入"的说话人，控制只在首轮带名字
@@ -1171,11 +1174,15 @@ class ConnectionHandler:
                 and getattr(self, "func_handler", None) is not None
                 and not force_final_answer
         ):
-            functions = list(self.func_handler.get_functions())
-            # 各层保持同一份工具列表（含 direct_answer；depth>0 若模型再调 direct_answer 在下方直接播报收尾），
-            # 避免 depth=0 -> depth=1 改变 tools 数组导致数千 token 的前缀 KV 缓存完全失效
-            if functions is not None:
-                functions.append(DIRECT_ANSWER_TOOL)
+            raw_funcs = self.func_handler.get_functions()
+            if raw_funcs is not None:
+                da_cache = getattr(self, "_tools_da_cache", None)
+                if da_cache is not None and da_cache[0] is raw_funcs:
+                    functions = da_cache[1]
+                else:
+                    functions = list(raw_funcs)
+                    functions.append(DIRECT_ANSWER_TOOL)
+                    self._tools_da_cache = (raw_funcs, functions)
 
         response_message = []
 
@@ -2024,6 +2031,9 @@ class ConnectionHandler:
 
         # Clear ASR buffers
         self.asr_audio.clear()
+        self._asr_audio_bytes = 0
+        self._asr_audio_len = 0
+        self._asr_voiced_bytes = 0
         self.asr_voice_end = 0
         self.asr_segment_start = 0
         self.asr_segments = []
@@ -2107,15 +2117,26 @@ class ConnectionHandler:
     )
     _DA_ESC_MAP = {'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
 
+    @staticmethod
+    def _decode_da_esc(m):
+        if m.group(1):
+            return chr(0x10000 + ((int(m.group(1), 16) - 0xD800) << 10) + (int(m.group(2), 16) - 0xDC00))
+        g3 = m.group(3)
+        if g3.startswith('u'):
+            cp = int(g3[1:], 16)
+            return '\ufffd' if 0xD800 <= cp <= 0xDFFF else chr(cp)
+        return ConnectionHandler._DA_ESC_MAP[g3]
+
     def _extract_direct_answer_stream(self, tc: dict) -> str:
-        """流式阶段 O(1) 增量提取 direct_answer.response（含转义时自动回退完整解码）。"""
+        """流式阶段 O(1) 增量提取 direct_answer.response（含转义序列增量解码）。"""
         args = tc.get("arguments") or ""
         if not args:
             return ""
-        if tc.get("_da_has_esc"):
+        if args.rstrip().endswith("}"):
             return self._extract_direct_answer_response(args)
-        start = tc.get("_da_val_start", -1)
-        if start < 0:
+        pos = tc.get("_da_raw_pos", -1)
+        acc = tc.get("_da_decoded", "")
+        if pos < 0:
             marker = '"response": "'
             idx = args.find(marker)
             if idx < 0:
@@ -2123,20 +2144,32 @@ class ConnectionHandler:
                 idx = args.find(marker)
             if idx < 0:
                 return ""
-            start = idx + len(marker)
-            tc["_da_val_start"] = start
-            tc["_da_checked"] = start
-        checked = tc.get("_da_checked", start)
-        if "\\" in args[checked:]:
-            tc["_da_has_esc"] = True
+            pos = idx + len(marker)
+            tc["_da_raw_pos"] = pos
+            tc["_da_decoded"] = ""
+            acc = ""
+        seg = args[pos:]
+        if not seg:
+            return acc
+        if seg.endswith('"') and (len(seg[:-1]) - len(seg[:-1].rstrip('\\'))) % 2 == 0:
+            seg = seg[:-1]
+        if '\\' in seg:
+            m_inc = ConnectionHandler._DA_INC_ESC_RE.search(seg)
+            if m_inc and len(m_inc.group(1)) % 2 == 1:
+                seg = seg[:m_inc.start() + len(m_inc.group(1)) - 1]
+            m_hs = ConnectionHandler._DA_HS_ESC_RE.search(seg)
+            if m_hs and len(m_hs.group(1)) % 2 == 1:
+                seg = seg[:m_hs.start() + len(m_hs.group(1)) - 1]
+        if not seg:
+            return acc
+        if '"' in seg:
+            # 遇到提前闭合引号（例如存在后续字段）时回退完整提取
             return self._extract_direct_answer_response(args)
-        tc["_da_checked"] = len(args)
-        raw = args[start:]
-        if raw.endswith('"}'):
-            return raw[:-2]
-        if raw.endswith('"'):
-            return raw[:-1]
-        return raw
+        piece = ConnectionHandler._DA_UNESC_RE.sub(ConnectionHandler._decode_da_esc, seg) if '\\' in seg else seg
+        tc["_da_raw_pos"] = pos + len(seg)
+        acc += piece
+        tc["_da_decoded"] = acc
+        return acc
 
     @staticmethod
     def _extract_direct_answer_response(arguments_str):

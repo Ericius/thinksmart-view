@@ -5,6 +5,7 @@ from datetime import datetime
 
 MEMORY_INTRO = "以下是和用户更早的聊天的摘要（那些聊天内容已经不在上下文里），需要时参考："
 FEWSHOT_INTRO = "下面是调用工具的示例，只用来说明工具怎么用，不是和用户的真实对话；用户问聊过什么、让你做过什么时不要提这些示例："
+_MEMORY_TAG_RE = re.compile(r"<memory>.*?</memory>", re.DOTALL)
 
 
 def render_fewshot(messages) -> str:
@@ -176,18 +177,24 @@ class Dialogue:
             # [xiaozhi-hub] 工具调用示例放在系统提示里（会话内不变，放在记忆前面）
             fewshot_messages = [m for m in self.dialogue if m.role != "system" and m.is_temporary]
             if fewshot_messages:
-                full_prompt += "\n\n" + render_fewshot(fewshot_messages)
+                fs_key = tuple((id(m), m.role, m.content) for m in fewshot_messages)
+                fs_cache = getattr(self, "_fewshot_cache", None)
+                if fs_cache is not None and fs_cache[0] == fs_key:
+                    fs_txt = fs_cache[1]
+                else:
+                    fs_txt = render_fewshot(fewshot_messages)
+                    self._fewshot_cache = (fs_key, fs_txt)
+                full_prompt += "\n\n" + fs_txt
 
             # 填充记忆
             if memory_str is not None:
-                full_prompt = re.sub(
-                    r"<memory>.*?</memory>",
-                    lambda _m: f"<memory>\n{memory_str}\n</memory>",
-                    full_prompt,
-                    flags=re.DOTALL,
-                )
-                # [xiaozhi-hub] 本项目的提示词模板没有 <memory>：有记忆时追加在最后
-                if memory_str and "<memory>" not in full_prompt:
+                if "<memory>" in full_prompt:
+                    full_prompt = _MEMORY_TAG_RE.sub(
+                        lambda _m: f"<memory>\n{memory_str}\n</memory>",
+                        full_prompt,
+                    )
+                elif memory_str:
+                    # [xiaozhi-hub] 本项目的提示词模板没有 <memory>：有记忆时追加在最后
                     full_prompt += f"\n\n<memory>\n{MEMORY_INTRO}\n{memory_str}\n</memory>"
 
             # 追加说话人信息

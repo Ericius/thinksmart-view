@@ -2310,17 +2310,19 @@ def app_for(c):
     def _etag_of(raw_bytes):
         return f'"{hashlib.blake2b(raw_bytes, digest_size=8).hexdigest()}"'
 
-    def _json_etag_resp(request, payload, sem=None):
-        slot = request.path
+    def _json_etag_resp(request, payload, sem=None, slot_extra=None):
+        slot = request.path if slot_extra is None else (request.path, slot_extra)
         if sem is not None:
             hit = _etag_memo.get(slot)
             if hit and hit[0] == sem:
                 body, etag = hit[1], hit[2]
             else:
                 body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-                etag = _etag_of(json.dumps(sem, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
-                if len(_etag_memo) < 16:
-                    _etag_memo[slot] = (sem, body, etag)
+                sem_b = body if sem is payload else json.dumps(sem, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                etag = _etag_of(sem_b)
+                if len(_etag_memo) >= 16 and slot not in _etag_memo:
+                    _etag_memo.clear()
+                _etag_memo[slot] = (sem, body, etag)
         else:
             body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             hit = _etag_memo.get(slot)
@@ -2328,8 +2330,9 @@ def app_for(c):
                 etag = hit[2]
             else:
                 etag = _etag_of(body)
-                if len(_etag_memo) < 16:
-                    _etag_memo[slot] = (body, body, etag)
+                if len(_etag_memo) >= 16 and slot not in _etag_memo:
+                    _etag_memo.clear()
+                _etag_memo[slot] = (body, body, etag)
         if request.headers.get('If-None-Match') == etag:
             return web.Response(status=304, headers={'ETag': etag})
         return web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag})
@@ -2349,7 +2352,8 @@ def app_for(c):
 
     async def status(request):
         local(request)
-        return cors(request, _json_etag_resp(request, state(load_config())))
+        st = state(load_config())
+        return cors(request, _json_etag_resp(request, st, st))
 
     async def preflight(request):
         local(request)
@@ -2431,7 +2435,8 @@ def app_for(c):
 
     async def focus_get(request):
         local(request)
-        return cors(request, _json_etag_resp(request, c.focus_public()))
+        fp = c.focus_public()
+        return cors(request, _json_etag_resp(request, fp, fp))
 
     async def focus_post(request):
         local_json(request)
@@ -2582,9 +2587,24 @@ def app_for(c):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=data, content_type=PARENT_ICONS[name], headers=hdrs)
 
+    parent_state_memo = [None, b'', '']
+    parent_days_memo = {}
+
     async def parent_get_state(request):
         st = parent_state(load_config())
-        return no_store(_json_etag_resp(request, st, {k: v for k, v in st.items() if k != 'now'}))
+        sem = {k: v for k, v in st.items() if k != 'now'}
+        if parent_state_memo[0] == sem and parent_state_memo[2]:
+            sem_b, etag = parent_state_memo[1], parent_state_memo[2]
+        else:
+            sem_b = json.dumps(sem, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            etag = _etag_of(sem_b)
+            parent_state_memo[0] = sem
+            parent_state_memo[1] = sem_b
+            parent_state_memo[2] = etag
+        if request.headers.get('If-None-Match') == etag:
+            return no_store(web.Response(status=304, headers={'ETag': etag}))
+        body = b'{"now":' + str(st['now']).encode('ascii') + b',' + sem_b[1:]
+        return no_store(web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag}))
 
     day_resp_memo = {}
 
@@ -2630,7 +2650,28 @@ def app_for(c):
         except ValueError:
             raise web.HTTPBadRequest()
         today = local_now().date()
+        today_iso = today.isoformat()
         live_m = c.live_focus_today_minutes()
+        interval = load_config()['interval']
+        fast_dkey = None
+        if LOG_DIR == Path('/var/lib/thinksmart-study/log'):
+            try:
+                dst = os.lstat(LOG_DIR)
+                dir_sig = (dst.st_ino, dst.st_mtime_ns)
+            except OSError:
+                dir_sig = None
+            try:
+                tst = os.lstat(LOG_DIR / f'{today_iso}.jsonl')
+                today_sig = (tst.st_ino, tst.st_mtime_ns, tst.st_size)
+            except OSError:
+                today_sig = None
+            fast_dkey = (n, today_iso, interval, live_m, dir_sig, today_sig)
+            hit_d = parent_days_memo.get(n)
+            if hit_d is not None and hit_d[0] == fast_dkey:
+                etag, body = hit_d[1], hit_d[2]
+                if request.headers.get('If-None-Match') == etag:
+                    return no_store(web.Response(status=304, headers={'ETag': etag}))
+                return no_store(web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag}))
         days = []
         for i in range(n - 1, -1, -1):
             d = (today - dt.timedelta(days=i)).isoformat()
@@ -2638,7 +2679,17 @@ def app_for(c):
             if i == 0 and live_m > 0:
                 s_day = dict(s_day, focus_minutes=s_day.get('focus_minutes', 0) + live_m)
             days.append(dict(date=d, **s_day))
-        return no_store(_json_etag_resp(request, {'interval': load_config()['interval'], 'days': days}))
+        payload = {'interval': interval, 'days': days}
+        if fast_dkey is not None:
+            body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            etag = _etag_of(body)
+            if len(parent_days_memo) >= 8 and n not in parent_days_memo:
+                parent_days_memo.clear()
+            parent_days_memo[n] = (fast_dkey, etag, body)
+            if request.headers.get('If-None-Match') == etag:
+                return no_store(web.Response(status=304, headers={'ETag': etag}))
+            return no_store(web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag}))
+        return no_store(_json_etag_resp(request, payload, payload, slot_extra=n))
 
     async def parent_toggle(request):
         # Same-origin only: the custom header + JSON body force a CORS preflight for any other

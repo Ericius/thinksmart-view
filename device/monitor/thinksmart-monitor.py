@@ -880,6 +880,9 @@ def _same_iso_instant(a, b) -> bool:
     return False
 
 
+_BILLING_NY_RE = re.compile(r'(\d+)\s*(?:年|年付|yr|yrs|year|years)')
+
+
 def _billing_cycle_mult(raw_cycle) -> float:
     cyc = str(raw_cycle or 'year').strip().lower()
     if cyc in ('once', 'one-time', 'onetime', '一次性', '买断', '永久'):
@@ -894,7 +897,7 @@ def _billing_cycle_mult(raw_cycle) -> float:
         return 0.5
     if cyc in ('triennial', 'triennially', '3年', '三年', '三年付', '3year', '3years', '3yr'):
         return 1.0 / 3.0
-    m_ny = re.fullmatch(r'(\d+)\s*(?:年|年付|yr|yrs|year|years)', cyc)
+    m_ny = _BILLING_NY_RE.fullmatch(cyc)
     if m_ny and int(m_ny.group(1)) >= 1:
         return 1.0 / int(m_ny.group(1))
     return 1.0
@@ -3179,36 +3182,28 @@ class Monitor:
                 for c in snap['carriers'] if isinstance(c, dict)
             )
             mkey = (self._seq, len(self.servers), snap['received_at'], snap['connected'],
-                    snap['age'] is not None, self._traffic_seq, bool(tr and tr.get('available')),
+                    snap['age'] is not None, snap.get('nezha_configured'), snap.get('upstream_error'),
+                    self._traffic_seq, bool(tr and tr.get('available')),
                     bool(snap['traffic_cached']), extra_sig, carriers_sig,
                     len(self._events), len(snap['offline_since']), links_sig, umap_sig, isp_sig)
-            if self._state_etag_memo[0] == mkey:
-                etag = self._state_etag_memo[1]
+            if len(self._state_etag_memo) == 3 and self._state_etag_memo[0] == mkey:
+                etag, core_bytes = self._state_etag_memo[1], self._state_etag_memo[2]
             else:
-                sem = {
-                    'connected': snap['connected'],
-                    'has_age': snap['age'] is not None,
-                    'received_at': snap['received_at'],
-                    'servers': snap['servers'],
-                    'traffic': snap['traffic'],
-                    'traffic_cached': snap['traffic_cached'],
-                    'extra_traffic': snap['extra_traffic'],
-                    'carriers': snap['carriers'],
-                    'speed_hist': snap['speed_hist'],
-                    'unicom_map': snap['unicom_map'],
-                    'isp_map': snap['isp_map'],
-                    'local_links': snap['local_links'],
-                    'offline_since': snap['offline_since'],
-                    'events': snap['events'],
-                }
-                sem_bytes = json.dumps(sem, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-                etag = f'"{hashlib.blake2b(sem_bytes, digest_size=8).hexdigest()}"'
-                self._state_etag_memo = (mkey, etag)
+                core = {k: v for k, v in snap.items() if k != 'age'}
+                core_bytes = json.dumps(core, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                hb = hashlib.blake2b(digest_size=8)
+                hb.update(b'1' if snap['age'] is not None else b'0')
+                hb.update(core_bytes)
+                etag = f'"{hb.hexdigest()}"'
+                self._state_etag_memo = (mkey, etag, core_bytes)
             headers = {'Cache-Control': 'no-store', 'ETag': etag}
             if request.headers.get('If-None-Match') == etag:
                 return web.Response(status=304, headers=headers)
-            body = json.dumps(snap, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            age_b = ('null' if snap['age'] is None else str(snap['age'])).encode('ascii')
+            body = b'{"age":' + age_b + b',' + core_bytes[1:]
             return web.Response(body=body, content_type='application/json', charset='utf-8', headers=headers)
+
+        srv_lat_memo = {}
 
         async def server_latency(request):
             raw_id = request.query.get('id') or ''
@@ -3223,15 +3218,28 @@ class Monitor:
             res = await self.fetch_server_latency(sid)
             if not res:
                 return web.json_response({'ok': False, 'server_id': sid}, headers={'Cache-Control': 'no-store'})
-            payload = {
-                'ok': True,
-                'server_id': sid,
-                'updated_at': res['updated_at'],
-                'unicom': res['unicom'],
-                'others': res['others'],
-                'carriers': res['carriers'],
-            }
-            return web.json_response(payload, headers={'Cache-Control': 'no-store'})
+            lkey = (res.get('updated_at'), len(res.get('carriers') or ()), id(res.get('unicom')), id(res.get('others')))
+            hit = srv_lat_memo.get(sid)
+            if hit is not None and hit[0] == lkey:
+                raw_b, etag = hit[1], hit[2]
+            else:
+                payload = {
+                    'ok': True,
+                    'server_id': sid,
+                    'updated_at': res['updated_at'],
+                    'unicom': res['unicom'],
+                    'others': res['others'],
+                    'carriers': res['carriers'],
+                }
+                raw_b = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                etag = f'"sl-{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+                if len(srv_lat_memo) >= 32 and sid not in srv_lat_memo:
+                    srv_lat_memo.clear()
+                srv_lat_memo[sid] = (lkey, raw_b, etag)
+            hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
+            if request.headers.get('If-None-Match') == etag:
+                return web.Response(status=304, headers=hdrs)
+            return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
         async def badge_preflight(request):
             headers = {'Cache-Control': 'no-store'}

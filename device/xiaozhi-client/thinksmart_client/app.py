@@ -35,6 +35,7 @@ import logging
 import math
 import os
 import socket
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -60,6 +61,9 @@ _UX_AUDIO_STR = str(_DEFAULT_CALL_FLAG.with_name('uxplay-audio-active'))
 _TUTOR_SPEAK_STR = str(_DEFAULT_CALL_FLAG.with_name('thinksmart-tutor-speaking'))
 _CALL_FLAG_MEMO = [0.0, False]
 _BG_FLAGS_MEMO = [0.0, False, False]
+_ORIG_SOCKET = socket.socket
+_LOCAL_IP_MEMO = [0.0, None]
+_SCALE_32768 = np.float32(32768.0) if callable(getattr(np, 'float32', None)) else 32768.0
 # after echo cancellation, above this the user is probably still talking (keeps the mic open).
 # Was 0.012 (-38 dBFS): speech from across the room (~-42 dBFS in the wake word evaluation) fell
 # under it, the mic closed after 10 s while the user was mid-sentence and the hub never got the
@@ -152,13 +156,22 @@ def has_default_route():
 def local_ip():
     """The LAN address the device reaches the network from (the one to type into a computer's browser), or None offline.
     connect() on a UDP socket only picks the route and source address; nothing is sent."""
+    use_memo = (socket.socket is _ORIG_SOCKET)
+    now_m = time.monotonic()
+    if use_memo and _LOCAL_IP_MEMO[0] > 0.0 and (now_m - _LOCAL_IP_MEMO[0]) < 2.0:
+        return _LOCAL_IP_MEMO[1]
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(('1.1.1.1', 53))   # a unicast address: a broadcast one is refused without SO_BROADCAST
             ip = s.getsockname()[0]
     except OSError:
-        return None
-    return None if ip.startswith('127.') or ip == '0.0.0.0' else ip
+        res = None
+    else:
+        res = None if ip.startswith('127.') or ip == '0.0.0.0' else ip
+    if use_memo:
+        _LOCAL_IP_MEMO[0] = now_m
+        _LOCAL_IP_MEMO[1] = res
+    return res
 
 class Events:
     """Fan-out to the page's Server-Sent Events streams."""
@@ -172,7 +185,9 @@ class Events:
             return
         no_lvl = self.no_level_queues
         for q in list(self.queues):
-            if event == 'level' and (q in no_lvl or q.qsize() >= 4):
+            if event == 'level' and q in no_lvl:
+                continue
+            if event == 'level' and q.qsize() >= 4:
                 continue
             if q.qsize() >= 500:
                 try:
@@ -292,6 +307,7 @@ class Client:
         self.loop = asyncio.get_running_loop()
         if self._send_q is None:
             self._send_q = asyncio.Queue(maxsize=200)
+        self._ticker_wake = asyncio.Event()
         self.audio.start()
         self.keys.start()
         self.screen.release()   # a hold left by a previous run must not keep the screen on
@@ -325,7 +341,7 @@ class Client:
             except OSError:
                 return False
 
-    def _on_block(self, block, wake_block):
+    def _on_block(self, block, wake_block, wake_energy_sq=None):
         # While streaming to the hub the wake word isn't needed (speech already reaches it), and
         # the CPU it would take is better left to the hub's speech recognition. wake_block: what the
         # wake word hears (during a reply, echo-cancelled without suppressing the voice; audio.py)
@@ -337,7 +353,12 @@ class Client:
         if kws is None:
             self.backlog = None
             return
-        hit = None if self.uploading and not self.vad_ended else kws.feed(wake_block)
+        if self.uploading and not self.vad_ended:
+            hit = None
+        elif isinstance(kws, Kws):
+            hit = kws.feed(wake_block, energy_sq=wake_energy_sq)
+        else:
+            hit = kws.feed(wake_block)
         backlog = self.backlog
         if hit:
             log.info('wake word: %s', hit)
@@ -353,14 +374,17 @@ class Client:
             del backlog[:-200]   # 4 s, what the send queue takes at once
         elif self.uploading:
             self.backlog = None
-            pkts = [
-                self.encoder.encode(np.clip(b * 32768, -32768, 32767).astype(np.int16))
-                for b in (backlog or []) + [block]
-            ]
+            pkts = []
+            for b in (backlog + [block] if backlog else (block,)):
+                tmp = b * _SCALE_32768
+                np.clip(tmp, -32768.0, 32767.0, out=tmp)
+                pkts.append(self.encoder.encode(tmp.astype(np.int16)))
             if len(pkts) == 1:
                 self.loop.call_soon_threadsafe(self._queue_packet, pkts[0])
             elif pkts:
                 self.loop.call_soon_threadsafe(self._queue_packets, pkts)
+
+    _on_block._accepts_energy_sq = True
 
     def _queue_packet(self, packet):
         if not self._send_q.full():
@@ -405,6 +429,9 @@ class Client:
                             pass
             else:
                 self.screen.hold()
+                tw = getattr(self, '_ticker_wake', None)
+                if tw is not None:
+                    tw.set()
         self.audio.aec_hold = self.state != 'idle'
         self.events.publish('state', self.status())
 
@@ -1750,7 +1777,35 @@ class Client:
     def _volume_state_path(self):
         return self.alarms.dir / 'volume.json'
 
+    def _flush_volume_state_sync(self):
+        lk = getattr(self, '_vol_io_lock', None)
+        if lk is None:
+            lk = self._vol_io_lock = threading.Lock()
+        with lk:
+            vol = getattr(self, '_pending_vol_save', None)
+            if vol is None:
+                return
+            self._pending_vol_save = None
+            try:
+                alarms.write_atomic(self._volume_state_path(), json.dumps({'volume': int(vol)}).encode())
+            except OSError as e:
+                log.warning('cannot save persistent volume: %s', e)
+
     def _write_volume_state(self, volume):
+        if getattr(self.alarms, 'dir', None) == alarms.DIR:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None:
+                self._pending_vol_save = int(volume)
+                th = getattr(self, '_vol_save_handle', None)
+                if th is not None:
+                    th.cancel()
+                self._vol_save_handle = loop.call_later(
+                    0.25, lambda: loop.run_in_executor(None, self._flush_volume_state_sync)
+                )
+                return
         try:
             alarms.write_atomic(self._volume_state_path(), json.dumps({'volume': int(volume)}).encode())
         except OSError as e:
@@ -1888,6 +1943,9 @@ class Client:
             if previous:
                 previous.cancel()
             self.preview = asyncio.create_task(self._play_preview(name, previous))
+            tw = getattr(self, '_ticker_wake', None)
+            if tw is not None:
+                tw.set()
 
     async def _play_preview(self, name, previous=None):
         if previous and not previous.done():
@@ -2210,6 +2268,9 @@ class Client:
             self.ring = {'items': items, 'notes': notes, 'started': now, 'volume': self.alarm_volume,
                          'stop': asyncio.Event(), 'joined': [], 'fired': {}, 'closing': False}
             self.ring['task'] = asyncio.create_task(self._ringing(self.ring))
+            tw = getattr(self, '_ticker_wake', None)
+            if tw is not None:
+                tw.set()
         elif len(self.alarms.missed) != before:
             self.publish_alarms()
 
@@ -2424,7 +2485,24 @@ class Client:
         last_level = 0.0
         paused_for = None
         while True:
-            await asyncio.sleep(0.1)
+            tw = getattr(self, '_ticker_wake', None)
+            if (
+                tw is not None
+                and self.state == 'idle'
+                and not self.uploading
+                and self.deadline is None
+                and not self.ring
+                and not (self.preview and not self.preview.done())
+                and not getattr(self.bt, 'capture', None)
+                and self.audio.player.buffered() == 0
+            ):
+                tw.clear()
+                try:
+                    await asyncio.wait_for(tw.wait(), 0.5)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(0.1)
             try:
                 self.audio.background.target = self.background_target()
                 if self.ring and self.ring is not paused_for:

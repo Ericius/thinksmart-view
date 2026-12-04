@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import email.message
+import http.client
+import io
 import json
 import math
 import os
@@ -32,6 +35,10 @@ import weakref
 
 SOCK_PATH = '/run/user/1000/qqmusic-aec.sock'
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_ORIG_NO_PROXY_OPENER = _NO_PROXY_OPENER
+_ORIG_OPENER_OPEN = _NO_PROXY_OPENER.open
+_ORIG_URLOPEN = urllib.request.urlopen
+_KA_LOCAL = threading.local()
 _SUMMARY_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=3)
 FLUSH_MAGIC = b'QQM_FLUSH_BUFFER'
 _pcm_q = queue.Queue(maxsize=12)  # 240ms max buffer for tight low-latency sync
@@ -45,6 +52,53 @@ _hold_meta = {'pending': 0, 'active': False, 'client': None}
 STATUS_PATH = '/run/user/1000/qqmusic-bridge.json'
 _status = {'audio_hook': False, 'voice_tools': False, 'disabled': False, 'note': ''}
 _status_lock = threading.Lock()
+
+
+def _open_local_bytes(url: str, *, data=None, headers=None, method='GET', timeout=8, max_read=65536) -> bytes:
+    hdrs = dict(headers or {})
+    if _NO_PROXY_OPENER is _ORIG_NO_PROXY_OPENER and _NO_PROXY_OPENER.open == _ORIG_OPENER_OPEN and urllib.request.urlopen is _ORIG_URLOPEN:
+        sp = urllib.parse.urlsplit(url)
+        if sp.scheme == 'http' and sp.hostname in ('127.0.0.1', 'localhost') and sp.port:
+            conns = getattr(_KA_LOCAL, 'conns', None)
+            if conns is None:
+                conns = _KA_LOCAL.conns = {}
+            key = (sp.hostname, sp.port)
+            path_qs = (sp.path or '/') + (f'?{sp.query}' if sp.query else '')
+            req_hdrs = {'Connection': 'keep-alive', **hdrs}
+            if data is not None:
+                req_hdrs['Content-Length'] = str(len(data))
+            for attempt in range(2):
+                conn = conns.get(key)
+                if conn is None:
+                    conn = http.client.HTTPConnection(sp.hostname, sp.port, timeout=timeout)
+                    conns[key] = conn
+                else:
+                    conn.timeout = timeout
+                try:
+                    conn.request(method, path_qs, body=data, headers=req_hdrs)
+                    resp = conn.getresponse()
+                    raw = resp.read(max_read)
+                    if resp.length and resp.length > 0:
+                        resp.read()
+                    if 200 <= resp.status < 300:
+                        return raw
+                    em = email.message.Message()
+                    for hk, hv in resp.getheaders():
+                        em[hk] = hv
+                    raise urllib.error.HTTPError(url, resp.status, resp.reason, em, io.BytesIO(raw))
+                except urllib.error.HTTPError:
+                    raise
+                except (http.client.HTTPException, OSError) as exc:
+                    conns.pop(key, None)
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    if attempt == 1:
+                        raise urllib.error.URLError(exc) from None
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    with _NO_PROXY_OPENER.open(req, timeout=timeout) as r:
+        return r.read(max_read)
 
 
 def _log(msg: str) -> None:
@@ -231,7 +285,7 @@ def mix_music_into_player(player, out, n: int, state: dict | None = None):
             if cobj is not None and hasattr(cobj, 'held_volume') and cobj.held_volume is None:
                 _hold_meta['active'] = False
                 _speaker_held.clear()
-        if not _speaker_held.is_set() and len(st['rem']) == 0 and _pcm_q.empty():
+        if not _speaker_held.is_set() and len(st['rem']) == 0 and (not _pcm_q.queue if hasattr(_pcm_q, 'queue') else _pcm_q.empty()):
             return out
         if not _speaker_held.is_set() and player.level == 0.0 and not player._sounding:
             m_got = 0
@@ -712,15 +766,14 @@ def _focus_body(args_: dict) -> dict:
 
 def _call_study_focus(body: dict) -> str:
     payload = json.dumps(body).encode('utf-8')
-    req_home = urllib.request.Request(
-        'http://127.0.0.1:8095/api/home/focus',
-        data=payload,
-        headers={'Content-Type': 'application/json', 'Host': '127.0.0.1:8095', 'X-TS-Internal': '1'},
-        method='POST',
-    )
     try:
-        with _NO_PROXY_OPENER.open(req_home, timeout=8) as r:
-            return r.read(65536).decode('utf-8', errors='replace')
+        return _open_local_bytes(
+            'http://127.0.0.1:8095/api/home/focus',
+            data=payload,
+            headers={'Content-Type': 'application/json', 'Host': '127.0.0.1:8095', 'X-TS-Internal': '1'},
+            method='POST',
+            timeout=8,
+        ).decode('utf-8', errors='replace')
     except urllib.error.HTTPError as e:
         try:
             detail = e.read(4096).decode('utf-8', errors='replace').strip()
@@ -729,15 +782,14 @@ def _call_study_focus(body: dict) -> str:
         raise RuntimeError(detail or str(e)) from None
     except urllib.error.URLError:
         pass
-    req = urllib.request.Request(
-        'http://127.0.0.1:8093/api/study/focus',
-        data=payload,
-        headers={'Content-Type': 'application/json'},
-        method='POST',
-    )
     try:
-        with _NO_PROXY_OPENER.open(req, timeout=10) as r:
-            return r.read(65536).decode('utf-8', errors='replace')
+        return _open_local_bytes(
+            'http://127.0.0.1:8093/api/study/focus',
+            data=payload,
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+            timeout=10,
+        ).decode('utf-8', errors='replace')
     except urllib.error.HTTPError as e:
         try:
             detail = e.read(4096).decode('utf-8', errors='replace').strip()
@@ -1319,15 +1371,14 @@ def _call_music_ambient(args_: dict) -> str:
 
 
 def _call_qqmusic_api(path: str, body: dict) -> str:
-    req = urllib.request.Request(
-        f'http://127.0.0.1:8091{path}',
-        data=json.dumps(body).encode('utf-8'),
-        headers={'Content-Type': 'application/json'},
-        method='POST',
-    )
     try:
-        with _NO_PROXY_OPENER.open(req, timeout=18) as r:
-            return r.read(65536).decode('utf-8', errors='replace')
+        return _open_local_bytes(
+            f'http://127.0.0.1:8091{path}',
+            data=json.dumps(body).encode('utf-8'),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+            timeout=18,
+        ).decode('utf-8', errors='replace')
     except urllib.error.HTTPError as e:
         try:
             detail = e.read(4096).decode('utf-8', errors='replace').strip()
@@ -1364,10 +1415,9 @@ def _extract_inline_sleep_timer(args_: dict) -> dict:
 
 
 def _call_music_fav_or_status(act: str) -> str:
-    req = urllib.request.Request('http://127.0.0.1:8091/api/music/status?omit_heavy=1', method='GET')
     try:
-        with _NO_PROXY_OPENER.open(req, timeout=4) as r:
-            st = json.loads(r.read(65536).decode('utf-8', errors='replace'))
+        raw_st = _open_local_bytes('http://127.0.0.1:8091/api/music/status?omit_heavy=1', method='GET', timeout=4)
+        st = json.loads(raw_st.decode('utf-8', errors='replace'))
     except Exception as e:
         raise RuntimeError(f'读取当前音乐状态失败: {e}') from None
     trk = (st.get('track') or {}) if isinstance(st, dict) else {}

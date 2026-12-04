@@ -54,6 +54,8 @@ class Kws:
         self._last_hit = 0.0
         self._pending = []
         self._pending_n = 0
+        self._pending_e = 0.0
+        self._batch_buf = np.empty(BATCH, dtype=np.float32) if hasattr(np, 'empty') else None
         self._hang = 0
         self._preroll = collections.deque(maxlen=PREROLL)
         self._recent = collections.deque()
@@ -66,7 +68,7 @@ class Kws:
         """The last RECENT seconds of audio fed in (ends where the last hit was found)."""
         return np.concatenate(self._recent) if self._recent else np.zeros(0, np.float32)
 
-    def feed(self, samples, rate=16000):
+    def feed(self, samples, rate=16000, energy_sq=None):
         """Returns the keyword's label when it was just spoken, else None."""
         self._recent.append(samples)
         self._recent_n += len(samples)
@@ -74,22 +76,49 @@ class Kws:
             self._recent_n -= len(self._recent.popleft())
         self._pending.append(samples)
         self._pending_n += len(samples)
+        self._pending_e += float(np.dot(samples, samples)) if energy_sq is None else float(energy_sq)
         if self._pending_n < BATCH:
             return None
-        batch = self._pending[0] if len(self._pending) == 1 else np.concatenate(self._pending)
-        self._pending, self._pending_n = [], 0
-        if float(np.dot(batch, batch)) >= _QUIET_ENERGY_SQ * len(batch):
+        pending = self._pending
+        pending_n = self._pending_n
+        pending_e = self._pending_e
+        self._pending = []
+        self._pending_n = 0
+        self._pending_e = 0.0
+        if pending_e < _QUIET_ENERGY_SQ * pending_n and self._hang == 0:
+            self._preroll.append(tuple(pending))
+            return None
+        if pending_e >= _QUIET_ENERGY_SQ * pending_n:
             if self._hang == 0 and self._preroll:
-                pre = self._preroll[0] if len(self._preroll) == 1 else np.concatenate(self._preroll)
+                flat = [blk for grp in self._preroll for blk in (grp if isinstance(grp, tuple) else (grp,))]
+                pre = flat[0] if len(flat) == 1 else np.concatenate(flat)
                 self._stream.accept_waveform(rate, pre if self._gain == 1.0 else pre * self._gain)
                 self._preroll.clear()
             self._hang = HANGOVER
-        elif self._hang == 0:
-            self._preroll.append(batch)
-            return None
         else:
             self._hang -= 1
-        self._stream.accept_waveform(rate, batch if self._gain == 1.0 else batch * self._gain)
+        buf = getattr(self, '_batch_buf', None)
+        if buf is not None and pending_n == BATCH:
+            if len(pending) == 2:
+                b0, b1 = pending
+                n0 = len(b0)
+                buf[:n0] = b0
+                buf[n0:] = b1
+            elif len(pending) == 1:
+                buf[:] = pending[0]
+            else:
+                pos = 0
+                for b in pending:
+                    nb = len(b)
+                    buf[pos:pos + nb] = b
+                    pos += nb
+            if self._gain != 1.0:
+                np.multiply(buf, self._gain, out=buf)
+            wave = buf
+        else:
+            batch = pending[0] if len(pending) == 1 else np.concatenate(pending)
+            wave = batch if self._gain == 1.0 else batch * self._gain
+        self._stream.accept_waveform(rate, wave)
         while self._spotter.is_ready(self._stream):
             self._spotter.decode_stream(self._stream)
             hit = self._spotter.get_result(self._stream)

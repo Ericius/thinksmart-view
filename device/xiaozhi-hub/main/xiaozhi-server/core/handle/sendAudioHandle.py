@@ -285,11 +285,11 @@ async def _send_audio_with_rate_control(
         flow_control: 流控状态
         send_delay_ms: 自定义发送间隔（毫秒）。
     """
+    pre_buf_n = _pre_buffer_count(conn) if send_delay_ms <= 0 else 0
+    conn.last_activity_time = time.time() * 1000
     for packet in audio_list:
         if conn.client_abort:
             return
-
-        conn.last_activity_time = time.time() * 1000
 
         if send_delay_ms > 0:
             # 自定义节奏模式：所有包入队按 send_delay 发（关闭预缓冲）
@@ -309,9 +309,10 @@ async def _send_audio_with_rate_control(
             if not rate_controller.queue:
                 ahead = max(flow_control.get("play_end", 0) - time.monotonic(), 0)
                 buffered = round(ahead * 1000 / AUDIO_FRAME_DURATION)
-                flow_control["burst_left"] = max(_pre_buffer_count(conn) - buffered, 0)
+                flow_control["burst_left"] = max(pre_buf_n - buffered, 0)
             if not rate_controller.queue and flow_control.get("burst_left", 0) > 0:
                 flow_control["burst_left"] -= 1
+                conn.last_activity_time = time.time() * 1000
                 await _do_send_audio(conn, packet, flow_control)
             else:
                 flow_control["burst_left"] = 0

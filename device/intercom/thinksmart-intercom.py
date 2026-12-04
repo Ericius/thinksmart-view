@@ -3016,8 +3016,35 @@ class IntercomServer:
     def read_sensor_rot(self) -> int:
         try:
             xp, yp = self._resolve_accel_xy()
-            x = int(xp.read_text().strip())
-            y = int(yp.read_text().strip())
+            s_xp, s_yp = str(xp), str(yp)
+            if s_xp.startswith("/sys/") and s_yp.startswith("/sys/"):
+                import os as _os
+                fds = getattr(self, "_accel_rot_fds", None)
+                if not fds or fds[0] != s_xp or fds[1] != s_yp:
+                    if fds:
+                        for old_fd in (fds[2], fds[3]):
+                            try:
+                                _os.close(old_fd)
+                            except OSError:
+                                pass
+                    flags = _os.O_RDONLY | getattr(_os, "O_CLOEXEC", 0)
+                    fds = (s_xp, s_yp, _os.open(s_xp, flags), _os.open(s_yp, flags))
+                    self._accel_rot_fds = fds
+                try:
+                    x = int(_os.pread(fds[2], 32, 0).strip())
+                    y = int(_os.pread(fds[3], 32, 0).strip())
+                except OSError:
+                    for old_fd in (fds[2], fds[3]):
+                        try:
+                            _os.close(old_fd)
+                        except OSError:
+                            pass
+                    self._accel_rot_fds = None
+                    x = int(xp.read_text().strip())
+                    y = int(yp.read_text().strip())
+            else:
+                x = int(xp.read_text().strip())
+                y = int(yp.read_text().strip())
             ax, ay = abs(x), abs(y)
             # Deadband when device is lying nearly flat on its back/screen (< ~0.29g in XY plane)
             if max(ax, ay) < 150:
@@ -4525,7 +4552,9 @@ async def handle_study(request):
                 raise web.HTTPRequestEntityTooLarge(max_size=4096, actual_size=len(chunks))
         body = bytes(chunks)
     import aiohttp as _ah, contextlib as _cl, ipaddress as _ip, urllib.parse as _up
-    hdr_l = {k.lower(): v for k, v in request.headers.items()}
+    _rg = getattr(request, "get", None)
+    _pre_hdr = _rg("ts_hdr_l", None) if callable(_rg) else getattr(request, "ts_hdr_l", None)
+    hdr_l = _pre_hdr if isinstance(_pre_hdr, dict) else {k.lower(): v for k, v in request.headers.items()}
     sfs = (hdr_l.get("sec-fetch-site") or "").strip().lower()
     if sfs and sfs not in ("same-origin", "none"):
         raise web.HTTPForbidden()
@@ -4545,65 +4574,66 @@ async def handle_study(request):
                 return False
             return hn == "localhost" or "." not in hn or hn.endswith((".local", ".lan", ".home", ".internal", ".home.arpa"))
 
-    _rg = getattr(request, "get", None)
+    _pre_ok = bool(_rg("ts_origin_ok", False) if callable(_rg) else getattr(request, "ts_origin_ok", False))
     allow_wan_dir = bool(_rg("ts_allow_wan_dir", False) if callable(_rg) else getattr(request, "ts_allow_wan_dir", False))
-    _peer = getattr(request, "remote", None)
-    _via_fn = globals().get("_via_local_tunnel")
-    via_tunnel = _via_fn(_peer) if _via_fn else (_peer is None or str(_peer).startswith("127.") or str(_peer) in ("::1", "::ffff:127.0.0.1"))
-    xfp = (hdr_l.get("x-forwarded-proto") or "").split(",")[0].strip().lower() if via_tunnel else ""
-    raw_host = (hdr_l.get("host") or "").strip()
-    rh_hn = None
-    if raw_host:
-        if any(c in raw_host for c in ("/", "\\", "?", "#", "@", " ", "\t", "\r", "\n")):
-            raise web.HTTPForbidden()
-        try:
-            rh_sp = _up.urlsplit(f"//{raw_host}")
-            rh_port = rh_sp.port
-            rh_hn = (rh_sp.hostname or "").lower().rstrip(".")
-        except ValueError:
-            raise web.HTTPForbidden()
-        if not rh_hn or rh_sp.username is not None or rh_sp.password is not None or rh_sp.path or rh_sp.query or rh_sp.fragment:
-            raise web.HTTPForbidden()
-        if not allow_wan_dir and (rh_port == 18091 or xfp == "http") and not _local_hn(rh_hn):
-            raise web.HTTPForbidden()
-    xfh = (hdr_l.get("x-forwarded-host") or "").split(",")[0].strip() if (via_tunnel and rh_hn in ("127.0.0.1", "localhost", "::1")) else ""
-    in_host = xfh or raw_host
-    in_hn = None
-    if in_host:
-        if any(c in in_host for c in ("/", "\\", "?", "#", "@", " ", "\t", "\r", "\n")):
-            raise web.HTTPForbidden()
-        try:
-            in_sp = _up.urlsplit(f"//{in_host}")
-            in_port = in_sp.port
-            in_hn = (in_sp.hostname or "").lower().rstrip(".")
-        except ValueError:
-            raise web.HTTPForbidden()
-        if not in_hn or in_sp.username is not None or in_sp.password is not None or in_sp.path or in_sp.query or in_sp.fragment:
-            raise web.HTTPForbidden()
-        if not allow_wan_dir and (in_port == 18091 or xfp == "http") and not _local_hn(in_hn):
-            raise web.HTTPForbidden()
     orig = hdr_l.get("origin")
-    if orig is not None:
-        try:
-            po = _up.urlsplit(orig)
-            po_port = po.port
-        except ValueError:
-            raise web.HTTPForbidden()
-        if po.scheme not in ("http", "https") or not po.hostname or po.path or po.query or po.fragment or po.username is not None:
-            raise web.HTTPForbidden()
-        po_hn = po.hostname.lower().rstrip(".")
-        if not allow_wan_dir and po.scheme == "http" and not _local_hn(po_hn):
-            raise web.HTTPForbidden()
-        if in_hn and in_hn not in ("127.0.0.1", "localhost", "::1"):
-            if po_hn != in_hn:
+    if not _pre_ok:
+        _peer = getattr(request, "remote", None)
+        _via_fn = globals().get("_via_local_tunnel")
+        via_tunnel = _via_fn(_peer) if _via_fn else (_peer is None or str(_peer).startswith("127.") or str(_peer) in ("::1", "::ffff:127.0.0.1"))
+        xfp = (hdr_l.get("x-forwarded-proto") or "").split(",")[0].strip().lower() if via_tunnel else ""
+        raw_host = (hdr_l.get("host") or "").strip()
+        rh_hn = None
+        if raw_host:
+            if any(c in raw_host for c in ("/", "\\", "?", "#", "@", " ", "\t", "\r", "\n")):
                 raise web.HTTPForbidden()
-            if xfp in ("http", "https") and po.scheme != xfp:
+            try:
+                rh_sp = _up.urlsplit(f"//{raw_host}")
+                rh_port = rh_sp.port
+                rh_hn = (rh_sp.hostname or "").lower().rstrip(".")
+            except ValueError:
                 raise web.HTTPForbidden()
-            def_p = 443 if po.scheme == "https" else 80
-            if (in_port is not None or not _local_hn(po_hn)) and (po_port or def_p) != (in_port or def_p):
+            if not rh_hn or rh_sp.username is not None or rh_sp.password is not None or rh_sp.path or rh_sp.query or rh_sp.fragment:
                 raise web.HTTPForbidden()
-        elif po_hn not in ("127.0.0.1", "localhost", "::1") and not ((via_tunnel or allow_wan_dir) and po.scheme == "https" and po_port in (None, 443, 18443) and sfs == "same-origin"):
-            raise web.HTTPForbidden()
+            if not allow_wan_dir and (rh_port == 18091 or xfp == "http") and not _local_hn(rh_hn):
+                raise web.HTTPForbidden()
+        xfh = (hdr_l.get("x-forwarded-host") or "").split(",")[0].strip() if (via_tunnel and rh_hn in ("127.0.0.1", "localhost", "::1")) else ""
+        in_host = xfh or raw_host
+        in_hn = None
+        if in_host:
+            if any(c in in_host for c in ("/", "\\", "?", "#", "@", " ", "\t", "\r", "\n")):
+                raise web.HTTPForbidden()
+            try:
+                in_sp = _up.urlsplit(f"//{in_host}")
+                in_port = in_sp.port
+                in_hn = (in_sp.hostname or "").lower().rstrip(".")
+            except ValueError:
+                raise web.HTTPForbidden()
+            if not in_hn or in_sp.username is not None or in_sp.password is not None or in_sp.path or in_sp.query or in_sp.fragment:
+                raise web.HTTPForbidden()
+            if not allow_wan_dir and (in_port == 18091 or xfp == "http") and not _local_hn(in_hn):
+                raise web.HTTPForbidden()
+        if orig is not None:
+            try:
+                po = _up.urlsplit(orig)
+                po_port = po.port
+            except ValueError:
+                raise web.HTTPForbidden()
+            if po.scheme not in ("http", "https") or not po.hostname or po.path or po.query or po.fragment or po.username is not None:
+                raise web.HTTPForbidden()
+            po_hn = po.hostname.lower().rstrip(".")
+            if not allow_wan_dir and po.scheme == "http" and not _local_hn(po_hn):
+                raise web.HTTPForbidden()
+            if in_hn and in_hn not in ("127.0.0.1", "localhost", "::1"):
+                if po_hn != in_hn:
+                    raise web.HTTPForbidden()
+                if xfp in ("http", "https") and po.scheme != xfp:
+                    raise web.HTTPForbidden()
+                def_p = 443 if po.scheme == "https" else 80
+                if (in_port is not None or not _local_hn(po_hn)) and (po_port or def_p) != (in_port or def_p):
+                    raise web.HTTPForbidden()
+            elif po_hn not in ("127.0.0.1", "localhost", "::1") and not ((via_tunnel or allow_wan_dir) and po.scheme == "https" and po_port in (None, 443, 18443) and sfs == "same-origin"):
+                raise web.HTTPForbidden()
     up = _up.urlsplit(STUDY_PARENT)
     headers = {k: v for k, v in request.headers.items() if k.lower() in STUDY_FWD_REQ and k.lower() not in ("host", "origin")}
     want_html_gz = (tail == "" and request.method == "GET" and "gzip" in (hdr_l.get("accept-encoding") or "").lower())
@@ -5668,19 +5698,36 @@ async def _admin_ws(request, sess, raw_path, fwd):
     return ws
 
 
+_IC_STATUS_MEMO = {"key": None, "body": b"", "etag": ""}
+
+
 async def handle_intercom_status(request):
-    hdr_l = {k.lower(): v for k, v in request.headers.items()}
-    if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
+    rg = getattr(request, "get", None)
+    hdr_l = (rg("ts_hdr_l") if callable(rg) else None) or {k.lower(): v for k, v in request.headers.items()}
+    pre_ok = bool(rg("ts_origin_ok", False) if callable(rg) else False)
+    if hdr_l.get("x-intercom-msg") != "1" or (not pre_ok and not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request))):
         raise web.HTTPForbidden()
     srv = _app_item(request, INTERCOM_SRV_KEY, "intercom_srv")
     if srv is None:
         raise web.HTTPServiceUnavailable()
     shutter_closed, hw_mic_muted = srv.read_gpio_switches()
-    return web.json_response({
-        "ok": True, "in_call": bool(srv.in_call), "viewers": len(srv.clients), "listeners": len(srv.listeners),
-        "shutter_closed": bool(shutter_closed), "hw_mic_muted": bool(hw_mic_muted),
-        "mirroring": MIRROR_FLAG_PATH.exists(),
-    }, headers={"Cache-Control": "no-store"})
+    mir = MIRROR_FLAG_PATH.exists()
+    skey = (bool(srv.in_call), len(srv.clients), len(srv.listeners), bool(shutter_closed), bool(hw_mic_muted), mir)
+    if _IC_STATUS_MEMO["key"] == skey and _IC_STATUS_MEMO["etag"]:
+        raw_b, etag = _IC_STATUS_MEMO["body"], _IC_STATUS_MEMO["etag"]
+    else:
+        raw_b = json.dumps({
+            "ok": True, "in_call": skey[0], "viewers": skey[1], "listeners": skey[2],
+            "shutter_closed": skey[3], "hw_mic_muted": skey[4], "mirroring": mir,
+        }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = f'"ics-{hashlib.blake2b(raw_b, digest_size=6).hexdigest()}"'
+        _IC_STATUS_MEMO["key"] = skey
+        _IC_STATUS_MEMO["body"] = raw_b
+        _IC_STATUS_MEMO["etag"] = etag
+    hdrs = {"Cache-Control": "no-store", "ETag": etag}
+    if hdr_l.get("if-none-match") == etag:
+        return web.Response(status=304, headers=hdrs)
+    return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
 
 
 async def main():
@@ -5729,16 +5776,21 @@ async def main():
         via_tun = _via_local_tunnel(request.remote)
         wan_hdr = via_tun and request.headers.get("X-TS-WAN") == "1"
         wan_dir = False
+        wan_en_cache = None
         if not _peer_ok(request.remote):        # 2026-11-20: 只放行隧道（本机）和家里局域网（开启外网开关后放行受控公网）
-            if not _wan_access_enabled():
+            wan_en_cache = _wan_access_enabled()
+            if not wan_en_cache:
                 raise web.HTTPForbidden()
             wan_dir = True
         p_req = request.path
         is_admin_p = (p_req == "/admin" or p_req.startswith("/admin/"))
         is_wan_req = bool(wan_hdr or wan_dir)
         request["ts_is_wan"] = is_wan_req
+        wan_sess_ok = None
         if is_wan_req:
-            if not _wan_access_enabled():
+            if wan_en_cache is None:
+                wan_en_cache = _wan_access_enabled()
+            if not wan_en_cache:
                 if is_admin_p:
                     if p_req.startswith("/admin/api/"):
                         return web.json_response({"ok": False, "error": "外网访问未开启"}, status=403, headers={"Cache-Control": "no-store"})
@@ -5747,14 +5799,21 @@ async def main():
                         text="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'><title>外网访问未开启</title><style>:root{--bg:#0a101c;--card:#121a2b;--line:#232e45;--t1:#f2f5fb;--t2:#b4bfd4}@media(prefers-color-scheme:light){:root{--bg:#e3dbce;--card:#f6f2ea;--line:#d6cdbf;--t1:#18191b;--t2:#46484d}}body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--t1);display:grid;place-items:center;min-height:92dvh;margin:0;padding:max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));text-align:center}div{max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px}h3{margin:0 0 10px;font-size:18px;font-weight:700}p{margin:0;color:var(--t2);font-size:15px;line-height:1.6}</style><body><div><h3>外网访问未开启</h3><p>当前管理后台仅限家里内网及专属隧道访问。如需从公网访问，请先在内网进入后台打开「外网访问」按钮。</p></div></body>",
                     )
                 raise web.HTTPForbidden()
-            if not is_admin_p and not _wan_session_valid(request):
-                raise web.HTTPForbidden()
-            if is_admin_p and p_req.startswith("/admin/api/") and p_req not in ("/admin/api/login", "/admin/api/session", "/admin/api/bootstrap", "/admin/api/auth/status") and not _wan_session_valid(request):
-                return web.json_response({"ok": False, "error": "请先登录", "login": True}, status=401, headers={"Cache-Control": "no-store"})
-        allow_wan_dir = ((wan_dir or wan_hdr) and (is_admin_p or _wan_session_valid(request)))
+            if not is_admin_p:
+                wan_sess_ok = _wan_session_valid(request)
+                if not wan_sess_ok:
+                    raise web.HTTPForbidden()
+            elif p_req.startswith("/admin/api/") and p_req not in ("/admin/api/login", "/admin/api/session", "/admin/api/bootstrap", "/admin/api/auth/status"):
+                wan_sess_ok = _wan_session_valid(request)
+                if not wan_sess_ok:
+                    return web.json_response({"ok": False, "error": "请先登录", "login": True}, status=401, headers={"Cache-Control": "no-store"})
+        allow_wan_dir = bool(is_wan_req and (is_admin_p or (wan_sess_ok if wan_sess_ok is not None else _wan_session_valid(request))))
         request["ts_allow_wan_dir"] = allow_wan_dir
-        if not _msg_origin_ok({k.lower(): v for k, v in request.headers.items()}, request.remote, allow_wan_dir=allow_wan_dir):
+        hdr_l = {k.lower(): v for k, v in request.headers.items()}
+        if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=allow_wan_dir):
             raise web.HTTPForbidden()
+        request["ts_hdr_l"] = hdr_l
+        request["ts_origin_ok"] = True
         return await handler(request)
 
     async def handle_home_redirect(request):

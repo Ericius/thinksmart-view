@@ -99,10 +99,34 @@ class ASRProviderBase(ABC):
                 stop_coro = conn.asr._send_stop_request()
             await stop_coro
 
+        async def _handle_batch(batch_frames):
+            for frm in batch_frames:
+                await handleAudioMessage(conn, frm)
+
+        stashed = None
         while not conn.stop_event.is_set():
             try:
-                message = conn.asr_audio_queue.get(timeout=1)
-                coro = _flush_stream_stop() if message == ("_stream_stop",) else handleAudioMessage(conn, message)
+                if stashed is not None:
+                    message, stashed = stashed, None
+                else:
+                    message = conn.asr_audio_queue.get(timeout=1)
+                if message == ("_stream_stop",):
+                    coro = _flush_stream_stop()
+                elif isinstance(message, (bytes, bytearray)):
+                    batch = [message]
+                    while len(batch) < 8:
+                        try:
+                            nxt = conn.asr_audio_queue.get_nowait()
+                        except queue.Empty:
+                            break
+                        if isinstance(nxt, (bytes, bytearray)):
+                            batch.append(nxt)
+                        else:
+                            stashed = nxt
+                            break
+                    coro = handleAudioMessage(conn, batch[0]) if len(batch) == 1 else _handle_batch(batch)
+                else:
+                    coro = handleAudioMessage(conn, message)
                 future = asyncio.run_coroutine_threadsafe(
                     coro,
                     conn.loop,
@@ -116,34 +140,65 @@ class ASRProviderBase(ABC):
                 )
                 continue
 
+    @staticmethod
+    def _trim_audio_inplace(conn: "ConnectionHandler", frames: list, total_bytes: int, limit_bytes: int) -> int:
+        drop = 0
+        limit_idx = len(frames) - 1
+        while drop < limit_idx and total_bytes - len(frames[drop]) >= limit_bytes:
+            total_bytes -= len(frames[drop])
+            drop += 1
+        if drop:
+            del frames[:drop]
+        conn._asr_audio_bytes = total_bytes
+        conn._asr_audio_len = len(frames)
+        return total_bytes
+
     # 接收音频
     async def receive_audio(self, conn: "ConnectionHandler", pcm_frame, audio_have_voice):
         max_utterance_bytes = 16000 * 2 * 60
+        frames = conn.asr_audio
+        if getattr(conn, "_asr_audio_len", -1) != len(frames):
+            total_bytes = sum(len(f) for f in frames)
+            ve0 = getattr(conn, "asr_voice_end", 0)
+            conn._asr_voiced_bytes = sum(len(f) for f in frames[:ve0]) if ve0 else 0
+        else:
+            total_bytes = getattr(conn, "_asr_audio_bytes", 0)
         if conn.client_listen_mode == "manual":
             # 手动模式：缓存音频用于ASR识别（设60s上限防止漏发stop导致OOM）
-            conn.asr_audio.append(pcm_frame)
-            if len(conn.asr_audio) > 3000 or sum(len(f) for f in conn.asr_audio) > max_utterance_bytes:
-                conn.asr_audio = keep_last_bytes(conn.asr_audio, max_utterance_bytes)
+            frames.append(pcm_frame)
+            total_bytes += len(pcm_frame)
+            conn._asr_audio_bytes = total_bytes
+            conn._asr_audio_len = len(frames)
+            if len(frames) > 3000 or total_bytes > max_utterance_bytes:
+                conn.asr_audio = keep_last_bytes(frames, max_utterance_bytes)
+                conn._asr_audio_bytes = sum(len(f) for f in conn.asr_audio)
+                conn._asr_audio_len = len(conn.asr_audio)
         else:
             # 自动/实时模式：使用VAD检测
-            conn.asr_audio.append(pcm_frame)
+            frames.append(pcm_frame)
+            total_bytes += len(pcm_frame)
+            conn._asr_audio_bytes = total_bytes
+            conn._asr_audio_len = len(frames)
             if audio_have_voice:
-                conn.asr_voice_end = len(conn.asr_audio)  # [xiaozhi-hub] 最后一帧有声音的位置
+                conn.asr_voice_end = len(frames)  # [xiaozhi-hub] 最后一帧有声音的位置
+                conn._asr_voiced_bytes = total_bytes
 
             # 如果没有语音，且之前也没有声音，缓存部分音频
             if not audio_have_voice and not conn.client_have_voice:
-                conn.asr_audio = keep_last_bytes(conn.asr_audio, ASR_PREROLL_BYTES)
+                self._trim_audio_inplace(conn, frames, total_bytes, ASR_PREROLL_BYTES)
                 return
 
             if conn.asr.interface_type == InterfaceType.STREAM:
-                if getattr(self, "asr_ws", None) is not None and len(conn.asr_audio) > 30:
-                    conn.asr_audio = conn.asr_audio[-30:]
-                elif sum(len(f) for f in conn.asr_audio) > max_utterance_bytes:
-                    conn.asr_audio = keep_last_bytes(conn.asr_audio, max_utterance_bytes)
+                if getattr(self, "asr_ws", None) is not None and len(frames) > 30:
+                    conn.asr_audio = frames[-30:]
+                    conn._asr_audio_bytes = sum(len(f) for f in conn.asr_audio)
+                    conn._asr_audio_len = len(conn.asr_audio)
+                elif total_bytes > max_utterance_bytes:
+                    self._trim_audio_inplace(conn, frames, total_bytes, max_utterance_bytes)
                 return
 
             if conn.client_have_voice and not conn.client_voice_stop:
-                if sum(len(f) for f in conn.asr_audio) >= max_utterance_bytes:
+                if total_bytes >= max_utterance_bytes:
                     conn.client_voice_stop = True
 
             if not conn.client_voice_stop:
@@ -180,7 +235,10 @@ class ASRProviderBase(ABC):
         voice_end = getattr(conn, "asr_voice_end", 0)
         if voice_end <= start:
             return  # 这次停顿已经切过了，或者上次切完还没再说话
-        silent = sum(len(f) for f in conn.asr_audio[voice_end:])
+        if getattr(conn, "_asr_audio_len", -1) == len(conn.asr_audio):
+            silent = getattr(conn, "_asr_audio_bytes", 0) - getattr(conn, "_asr_voiced_bytes", 0)
+        else:
+            silent = sum(len(f) for f in conn.asr_audio[voice_end:])
         if silent < pause_ms * 32:
             return
         end, kept = voice_end, 0
@@ -212,10 +270,12 @@ class ASRProviderBase(ABC):
                 last_voice_ms = getattr(conn, "_last_utterance_voice_ms", 0) or getattr(conn, "vad_last_voice_time", 0)
 
             # 数据已经是PCM直接使用
-            pcm_data = asr_audio_task
-            combined_pcm_data = b"".join(pcm_data)
+            combined_pcm_data = pcm_data[0] if len(asr_audio_task) == 1 else b"".join(asr_audio_task)
+            pcm_data = [combined_pcm_data]
             if segments:
                 asr_audio_task = [combined_pcm_data[segmented_bytes:]]
+            else:
+                asr_audio_task = pcm_data
 
             # 定义ASR任务
             if segments and len(asr_audio_task[0]) < 3200:

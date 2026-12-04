@@ -1471,87 +1471,118 @@ _FIRST_CONTENT_TIMEOUT_FAST = 52.0
 _FIRST_CONTENT_TIMEOUT_DEEP = 64.0
 
 
+_TTS_EMOJI_RE = re.compile(r'[\U0001F300-\U0001FAFF\u26A0\u26A1\u2705\u270D\u270F\u2713\u2714\u2728\u274C\u2753\u2757\uFE0F]+')
+_TTS_CIR_REF_MAP = {
+    '①': '第一步的结果', '②': '第二步的结果', '③': '第三步的结果',
+    '④': '第四步的结果', '⑤': '第五步的结果', '⑥': '第六步的结果',
+}
+_TTS_CIR_NUM_MAP = {'①': '1', '②': '2', '③': '3', '④': '4', '⑤': '5', '⑥': '6'}
+_TTS_SQRT_CIR_RE = re.compile(r'√\s*([①②③④⑤⑥])')
+_TTS_OP_CIR_RE = re.compile(r'([×÷+\-−＋－=＝(（]\s*)([①②③④⑤⑥])')
+_TTS_CIR_OP_RE = re.compile(r'([①②③④⑤⑥])\s*(?=[×÷+\-−＋－])')
+_TTS_REL_MASS_OUTER_RE = re.compile(r'(相对原子质量[：:\s]*)([A-Za-z0-9\s,，、;；:：.\-—－−]+)')
+_TTS_REL_MASS_INNER_RE = re.compile(r'(?<![A-Za-z])([A-Z][a-z]?)\s*[-—－−:：]\s*(\d+(?:\.\d+)?)')
+_TTS_CHEM_HEAT_RE = re.compile(r'[=＝]{2,}\s*(?:△|Δ)\s*[=＝]{2,}')
+_TTS_CHEM_COND_RE = re.compile(r'[=＝]{2,}\s*([^=＝\n]{1,14}?)\s*[=＝]{2,}')
+_TTS_CHEM_GEN_RE = re.compile(r'[=＝]{2,}|═+')
+_TTS_CIR_UNIT_RE = re.compile(r'([①②③④⑤⑥])\s*([式题问项步])')
+_TTS_SUB_CIR_RE = re.compile(r'(代入\s*)([①②③④⑤⑥])')
+_TTS_EQ_CUE_RE = re.compile(r'方程|[xXyY]\s*[+＋\-−－=＝]')
+_TTS_EQ_LBL_RE = re.compile(r'([=＝]\s*[-−－+]?[A-Za-z0-9.]+\s*)([①②③④])(?=\s*[，,；;。]|$)')
+_TTS_CIR_PAIR_RE = re.compile(r'([①②③④⑤⑥])(?=[①②③④⑤⑥])')
+_TTS_CIR_PUNC_RE = re.compile(r'([①②③④⑤⑥])(?=[、，,：:。；;！？!?和与及两三四各])')
+_TTS_PREP_CIR_RE = re.compile(r'(?<=[按把将由用从跟与和及、])([①②③④⑤⑥])')
+_TTS_STEP_DEDUP_RE = re.compile(r'第([1-6])步(?=(?:[、，,]\s*第[1-6]步)*[两三四]步|步)')
+_TTS_DIV_REM_RE = re.compile(r'(\d+(?:\s*[（(][\u4e00-\u9fa5A-Za-z]{1,4}[）)])?)\s*(?:……|…|\.{3,})\s*(\d+|□|多少)')
+_TTS_RATIO3_RE = re.compile(r'(?<!\d)(\d{1,3})\s*:\s*(\d{1,3})\s*:\s*(\d{1,3})(?!\d)')
+_TTS_RATIO2_RE = re.compile(r'(?<=[比是比为])(\s*)(\d{1,4})\s*:\s*(\d{1,4})(?![:\d])')
+_TTS_CLOCK_CUE_RE = re.compile(r'上午|下午|早上|晚上|中午|凌晨|开始|结束|出发|到达|写完|放学|起床|经过|用时|分钟|小时|时刻|钟面')
+_TTS_CLOCK_RE = re.compile(r'(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?![:\d])')
+_TTS_SUP_DIGIT_MAP = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹⁻', '0123456789-')
+_TTS_POW10_RE = re.compile(r'(?<![0-9])10([⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)')
+_TTS_CHEM_CUE_RE = re.compile(r'[+＋=＝]|生成')
+_TTS_CHEM_EL_MAP = {'Zn': '锌', 'Fe': '铁', 'Cu': '铜', 'Mg': '镁', 'Al': '铝', 'Ag': '银', 'Ca': '钙', 'Na': '钠'}
+_TTS_CHEM_METAL_RE = re.compile(
+    r'(?<![A-Za-z])(Zn|Fe|Cu|Mg|Al|Ag|Ca|Na)(?![A-Za-z0-9₀-₉])(?=\s*[+＋=＝]|\s*在|\s*生成)|(?<=[+＋=＝]\s)(Zn|Fe|Cu|Mg|Al|Ag|Ca|Na)(?![A-Za-z0-9₀-₉])'
+)
+_TTS_UNARY_NEG_RE = re.compile(
+    r'(?:(?<=^)|(?<=[(\uff08\[【{「『,，、;；:：=＝+＋×÷/])|(?<=等于)|(?<=是)|(?<=为)|(?<=得)|(?<=选)|(?<=填))(\s*)[−－](?=[0-9]|[a-zA-Z](?![a-zA-Z]))'
+)
+_TTS_BLANK_RE = re.compile(r'_{2,}')
+_TTS_UNIT_MM_RE = re.compile(r'(?<![A-Za-z])mm(?![A-Za-z])')
+_TTS_UNIT_CM_RE = re.compile(r'(?<![A-Za-z])cm(?![A-Za-z])')
+_TTS_UNIT_DM_RE = re.compile(r'(?<![A-Za-z])dm(?![A-Za-z])')
+_TTS_UNIT_KM_RE = re.compile(r'(?<![A-Za-z])km(?![A-Za-z])')
+_TTS_UNIT_ML_RE = re.compile(r'(?<=\d)\s*mL(?![a-zA-Z])', re.I)
+_TTS_UNIT_KG_RE = re.compile(r'(?<=\d)\s*kg(?![a-zA-Z/])', re.I)
+_TTS_UNIT_G_RE = re.compile(r'(?<=\d)\s*g(?![a-zA-Z/])')
+_TTS_H2O_RE = re.compile(r'(?<![A-Za-z₂₃₄₅])(?<![A-Za-z]\d)H[2₂]O(?![A-Za-z0-9₂₃₄₅])')
+_TTS_O2_RE = re.compile(r'(?<![A-Za-z₂₃₄₅])(?<![A-Za-z]\d)O[2₂](?![A-Za-z0-9₂₃₄₅])')
+_TTS_H2_RE = re.compile(r'(?<![A-Za-z₂₃₄₅])(?<![A-Za-z]\d)H[2₂](?![A-Za-z0-9₂₃₄₅])')
+_TTS_N2_RE = re.compile(r'(?<![A-Za-z₂₃₄₅])(?<![A-Za-z]\d)N[2₂](?![A-Za-z0-9₂₃₄₅])')
+_TTS_UNIT_TAIL = r'(?![a-zA-Z0-9₂₃₄₅₀₁₆₇₈₉]|\s+[A-Za-z])'
+_TTS_UNIT_MIN_RE = re.compile(r'(?<=\d)\s*min(?![a-zA-Z])')
+_TTS_UNIT_S_RE = re.compile(r'(?<=\d)\s*s(?=\s*(?:内|后|时|[，,。；;：:）)]|$))')
+_TTS_UNIT_M_RE = re.compile(r'(?<=\d)\s*m(?=\s*(?:内|高|长|宽|深|远|处|[，,。；;：:）)]|$))(?![a-zA-Z0-9²³₂₃₄₅/]|\s*[+\-−×÷*=＝a-zA-Z])')
+_TTS_GT_RE = re.compile(r'(?<![=\-])>(?!=)')
+_TTS_LT_RE = re.compile(r'(?<!<)<(?![=\-])')
+_TTS_UNIT_KW_RE = re.compile(r'(?<=\d)\s*kW(?![a-zA-Z·])')
+_TTS_UNIT_PA_RE = re.compile(r'(?<=\d)\s*Pa' + _TTS_UNIT_TAIL)
+_TTS_UNIT_N_RE = re.compile(r'(?<=\d)\s*N' + _TTS_UNIT_TAIL)
+_TTS_UNIT_W_RE = re.compile(r'(?<=\d)\s*W' + _TTS_UNIT_TAIL)
+_TTS_UNIT_V_RE = re.compile(r'(?<=\d)\s*V' + _TTS_UNIT_TAIL)
+_TTS_UNIT_A_RE = re.compile(r'(?<=\d)\s*A' + _TTS_UNIT_TAIL)
+_TTS_UNIT_J_RE = re.compile(r'(?<=\d)\s*J' + _TTS_UNIT_TAIL)
+_TTS_UNIT_T_RE = re.compile(r'(?<=\d)\s*t(?=\s*(?:[，,。；;：:）)（(]|$))(?![a-zA-Z0-9])')
+_TTS_UNIT_L_RE = re.compile(r'(?<=\d)\s*L(?=\s*(?:[，,。；;：:）)（(水液]|$))(?![a-zA-Z0-9])')
+_TTS_CDOT_RE = re.compile(r'(?<=[0-9a-zA-Z)\uff09²³₀-₉])\s*·\s*(?=[0-9a-zA-Z(\uff08√])')
+_TTS_SUB_DIGIT_MAP = str.maketrans('₀₁₂₃₄₅₆₇₈₉', '0123456789')
+_TTS_PAREN_FRAC_RE = re.compile(r'([（(][^()（）]{1,24}[)）])\s*/\s*(\d{1,4})(?![0-9/])')
+_TTS_NUM_FRAC_RE = re.compile(r'(?<![0-9/])(\d{1,3})/(\d{1,4})(?![0-9/])')
+_TTS_ASCII_SUB_RE = re.compile(r'(?:(?:(?<=[0-9)\uff09°%])|(?<=平方)|(?<=立方)|(?<=次方)|(?<=派)|(?<=度))\s*-\s*(?=[0-9(\uff08√]|[a-zA-Z](?![a-zA-Z]))|(?:(?<=[0-9)\uff09°%])|(?<=平方)|(?<=立方)|(?<=次方)|(?<=派)|(?<=度))\s+-\s+(?=[a-zA-Z])|(?<![A-Za-z])(?<=[a-zA-Z])\s*-\s*(?=[0-9(\uff08√])|(?<=[a-zA-Z])\s+-\s+(?=[0-9(\uff08√])|(?<![A-Za-z])(?<=[a-zA-Z])\s*-\s*(?=[a-zA-Z](?![A-Za-z]))|(?<=[a-zA-Z])\s+-\s+(?=[a-zA-Z]))')
+_TTS_ASCII_NEG_RE = re.compile(r'(?<![0-9a-zA-Z)\uff09])-(?=[0-9]|(?=[a-zA-Z](?![A-Za-z])))')
+_TTS_PAREN_DEDUP_RE = re.compile(r'([\u4e00-\u9fa5]{1,8})\s*[（(]\s*([\u4e00-\u9fa5]{1,8})\s*[）)]')
+_TTS_PHYS_STUTTER_RE = re.compile(r'(水的密度|液体密度|物体密度|煤油密度|酒精密度|机械效率|有用功|额外功|总功|实际功率|额定功率|额定电压|实际电压|总电阻|总电流|总电压|支持力|浮力|拉力|压力)\s*\1')
+_TTS_WS_RE = re.compile(r'\s+')
+_JSON_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|"|[{}]', re.DOTALL)
+
+
+@functools.lru_cache(maxsize=256)
 def clean_math_for_tts(text: str) -> str:
     """Convert math/geometry notation into natural spoken Chinese for Qwen3-TTS."""
     s = str(text or '').strip()
     if not s:
         return ''
-    s = re.sub(r'[\U0001F300-\U0001FAFF\u26A0\u26A1\u2705\u270D\u270F\u2713\u2714\u2728\u274C\u2753\u2757\uFE0F]+', '', s)
-    cir_ref_map = {
-        '①': '第一步的结果', '②': '第二步的结果', '③': '第三步的结果',
-        '④': '第四步的结果', '⑤': '第五步的结果', '⑥': '第六步的结果',
-    }
-    s = re.sub(
-        r'√\s*([①②③④⑤⑥])',
-        lambda m: f"根号下{cir_ref_map[m.group(1)]}",
-        s,
-    )
-    s = re.sub(
-        r'([×÷+\-−＋－=＝(（]\s*)([①②③④⑤⑥])',
-        lambda m: f"{m.group(1)}{cir_ref_map[m.group(2)]}",
-        s,
-    )
-    s = re.sub(
-        r'([①②③④⑤⑥])\s*(?=[×÷+\-−＋－])',
-        lambda m: cir_ref_map[m.group(1)],
-        s,
-    )
+    s = _TTS_EMOJI_RE.sub('', s)
+    s = _TTS_SQRT_CIR_RE.sub(lambda m: f"根号下{_TTS_CIR_REF_MAP[m.group(1)]}", s)
+    s = _TTS_OP_CIR_RE.sub(lambda m: f"{m.group(1)}{_TTS_CIR_REF_MAP[m.group(2)]}", s)
+    s = _TTS_CIR_OP_RE.sub(lambda m: _TTS_CIR_REF_MAP[m.group(1)], s)
     # Convert relative atomic mass clauses (e.g. '相对原子质量：H-1，O-16，Ca-40' -> 'H为1，O为16，Ca为40') before minus handling
-    s = re.sub(
-        r'(相对原子质量[：:\s]*)([A-Za-z0-9\s,，、;；:：.\-—－−]+)',
-        lambda m: m.group(1) + re.sub(r'(?<![A-Za-z])([A-Z][a-z]?)\s*[-—－−:：]\s*(\d+(?:\.\d+)?)', r'\1为\2', m.group(2)),
+    s = _TTS_REL_MASS_OUTER_RE.sub(
+        lambda m: m.group(1) + _TTS_REL_MASS_INNER_RE.sub(r'\1为\2', m.group(2)),
         s,
     )
     # Convert chemical equation condition arrows/double-equals (e.g. '==MnO₂==', '==△==', '==点燃==', '==') into natural spoken Chinese
-    s = re.sub(r'[=＝]{2,}\s*(?:△|Δ)\s*[=＝]{2,}', ' 在加热条件下生成 ', s)
-    s = re.sub(
-        r'[=＝]{2,}\s*([^=＝\n]{1,14}?)\s*[=＝]{2,}',
-        lambda m: f' 在{m.group(1).strip()}条件下生成 ',
-        s,
-    )
-    s = re.sub(r'[=＝]{2,}|═+', ' 生成 ', s)
-    _cir_num_map = {'①': '1', '②': '2', '③': '3', '④': '4', '⑤': '5', '⑥': '6'}
+    s = _TTS_CHEM_HEAT_RE.sub(' 在加热条件下生成 ', s)
+    s = _TTS_CHEM_COND_RE.sub(lambda m: f' 在{m.group(1).strip()}条件下生成 ', s)
+    s = _TTS_CHEM_GEN_RE.sub(' 生成 ', s)
     # Consume explicit unit suffixes right after circled numbers first ('①式' -> '第1式', '①问' -> '第1问', '①步' -> '第1步')
-    s = re.sub(
-        r'([①②③④⑤⑥])\s*([式题问项步])',
-        lambda m: f"第{_cir_num_map[m.group(1)]}{m.group(2)}",
-        s,
-    )
-    s = re.sub(
-        r'(代入\s*)([①②③④⑤⑥])',
-        lambda m: f"{m.group(1)}第{_cir_num_map[m.group(2)]}式",
-        s,
-    )
+    s = _TTS_CIR_UNIT_RE.sub(lambda m: f"第{_TTS_CIR_NUM_MAP[m.group(1)]}{m.group(2)}", s)
+    s = _TTS_SUB_CIR_RE.sub(lambda m: f"{m.group(1)}第{_TTS_CIR_NUM_MAP[m.group(2)]}式", s)
     # Algebra equation labels like '2x + y = 7 ①，x - y = 2 ②' -> '第1式 / 第2式'
-    if re.search(r'方程|[xXyY]\s*[+＋\-−－=＝]', s):
-        s = re.sub(
-            r'([=＝]\s*[-−－+]?[A-Za-z0-9.]+\s*)([①②③④])(?=\s*[，,；;。]|$)',
-            lambda m: f"{m.group(1)}第{_cir_num_map[m.group(2)]}式",
-            s,
-        )
-    s = re.sub(r'([①②③④⑤⑥])(?=[①②③④⑤⑥])', r'\1、', s)
-    s = re.sub(
-        r'([①②③④⑤⑥])(?=[、，,：:。；;！？!?和与及两三四各])',
-        lambda m: f"第{_cir_num_map[m.group(1)]}步",
-        s,
-    )
-    s = re.sub(
-        r'(?<=[按把将由用从跟与和及、])([①②③④⑤⑥])',
-        lambda m: f"第{_cir_num_map[m.group(1)]}步",
-        s,
-    )
-    s = re.sub(r'第([1-6])步(?=(?:[、，,]\s*第[1-6]步)*[两三四]步|步)', r'第\1', s)
+    if _TTS_EQ_CUE_RE.search(s):
+        s = _TTS_EQ_LBL_RE.sub(lambda m: f"{m.group(1)}第{_TTS_CIR_NUM_MAP[m.group(2)]}式", s)
+    s = _TTS_CIR_PAIR_RE.sub(r'\1、', s)
+    s = _TTS_CIR_PUNC_RE.sub(lambda m: f"第{_TTS_CIR_NUM_MAP[m.group(1)]}步", s)
+    s = _TTS_PREP_CIR_RE.sub(lambda m: f"第{_TTS_CIR_NUM_MAP[m.group(1)]}步", s)
+    s = _TTS_STEP_DEDUP_RE.sub(r'第\1', s)
     # Division with remainder ('47 ÷ 6 = 7……5', '7（条）……5（人）', '7...□') -> '余'
-    s = re.sub(
-        r'(\d+(?:\s*[（(][\u4e00-\u9fa5A-Za-z]{1,4}[）)])?)\s*(?:……|…|\.{3,})\s*(\d+|□|多少)',
-        r'\1余\2',
-        s,
-    )
+    s = _TTS_DIV_REM_RE.sub(r'\1余\2', s)
     # Multi-term ASCII ratios ('3:2:1' -> '3比2比1') & explicit two-term ratios ('比是 3:2')
-    s = re.sub(r'(?<!\d)(\d{1,3})\s*:\s*(\d{1,3})\s*:\s*(\d{1,3})(?!\d)', r'\1比\2比\3', s)
-    s = re.sub(r'(?<=[比是比为])(\s*)(\d{1,4})\s*:\s*(\d{1,4})(?![:\d])', r'\1\2比\3', s)
+    s = _TTS_RATIO3_RE.sub(r'\1比\2比\3', s)
+    s = _TTS_RATIO2_RE.sub(r'\1\2比\3', s)
     # Clock times ('8:40' -> '8点40分', '9:00' -> '9点整', '10:05' -> '10点零5分') when time cues exist
-    if re.search(r'上午|下午|早上|晚上|中午|凌晨|开始|结束|出发|到达|写完|放学|起床|经过|用时|分钟|小时|时刻|钟面', s):
+    if _TTS_CLOCK_CUE_RE.search(s):
         def _fmt_clock_tts(mc: re.Match) -> str:
             hh, mm = int(mc.group(1)), mc.group(2)
             if mm == '00':
@@ -1559,21 +1590,18 @@ def clean_math_for_tts(text: str) -> str:
             if mm.startswith('0'):
                 return f'{hh}点零{int(mm)}分'
             return f'{hh}点{int(mm)}分'
-        s = re.sub(r'(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?![:\d])', _fmt_clock_tts, s)
+        s = _TTS_CLOCK_RE.sub(_fmt_clock_tts, s)
     # Scientific notation powers of 10 ('10³' -> '10的3次方', '10⁶' -> '10的6次方', '10⁻³' -> '10的负3次方')
-    _sup_digit_map = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹⁻', '0123456789-')
     def _fmt_pow10_tts(mp: re.Match) -> str:
-        exp_norm = mp.group(1).translate(_sup_digit_map)
+        exp_norm = mp.group(1).translate(_TTS_SUP_DIGIT_MAP)
         if exp_norm.startswith('-'):
             return f'10的负{exp_norm[1:]}次方'
         return f'10的{exp_norm}次方'
-    s = re.sub(r'(?<![0-9])10([⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)', _fmt_pow10_tts, s)
+    s = _TTS_POW10_RE.sub(_fmt_pow10_tts, s)
     # Chemical equation standalone metals adjacent to + / = / 生成 (e.g. 'Zn + H₂SO₄ = ZnSO₄ + H₂↑')
-    if re.search(r'[+＋=＝]|生成', s):
-        _chem_el_map = {'Zn': '锌', 'Fe': '铁', 'Cu': '铜', 'Mg': '镁', 'Al': '铝', 'Ag': '银', 'Ca': '钙', 'Na': '钠'}
-        s = re.sub(
-            r'(?<![A-Za-z])(Zn|Fe|Cu|Mg|Al|Ag|Ca|Na)(?![A-Za-z0-9₀-₉])(?=\s*[+＋=＝]|\s*在|\s*生成)|(?<=[+＋=＝]\s)(Zn|Fe|Cu|Mg|Al|Ag|Ca|Na)(?![A-Za-z0-9₀-₉])',
-            lambda me: _chem_el_map.get(me.group(1) or me.group(2), me.group(0)),
+    if _TTS_CHEM_CUE_RE.search(s):
+        s = _TTS_CHEM_METAL_RE.sub(
+            lambda me: _TTS_CHEM_EL_MAP.get(me.group(1) or me.group(2), me.group(0)),
             s,
         )
     replacements = (
@@ -1779,61 +1807,55 @@ def clean_math_for_tts(text: str) -> str:
         ('=', '等于'),
     )
     # Distinguish unary negative Unicode minus (e.g. '= −1.8℃', 'A(−3, 0)', '−5') from binary subtraction ('21 − 1', '总路程 − 甲车路程')
-    s = re.sub(
-        r'(?:(?<=^)|(?<=[(\uff08\[【{「『,，、;；:：=＝+＋×÷/])|(?<=等于)|(?<=是)|(?<=为)|(?<=得)|(?<=选)|(?<=填))(\s*)[−－](?=[0-9]|[a-zA-Z](?![a-zA-Z]))',
-        r'\1负',
-        s,
-    )
+    s = _TTS_UNARY_NEG_RE.sub(r'\1负', s)
     s = s.replace('−', '减').replace('－', '减')
-    s = re.sub(r'_{2,}', ' 横线处 ', s)
+    s = _TTS_BLANK_RE.sub(' 横线处 ', s)
     for k, v in replacements:
         s = s.replace(k, v)
-    s = re.sub(r'(?<![A-Za-z])mm(?![A-Za-z])', '毫米', s)
-    s = re.sub(r'(?<![A-Za-z])cm(?![A-Za-z])', '厘米', s)
-    s = re.sub(r'(?<![A-Za-z])dm(?![A-Za-z])', '分米', s)
-    s = re.sub(r'(?<![A-Za-z])km(?![A-Za-z])', '千米', s)
-    s = re.sub(r'(?<=\d)\s*mL(?![a-zA-Z])', '毫升', s, flags=re.I)
-    s = re.sub(r'(?<=\d)\s*kg(?![a-zA-Z/])', '千克', s, flags=re.I)
-    s = re.sub(r'(?<=\d)\s*g(?![a-zA-Z/])', '克', s)
-    s = re.sub(r'(?<![A-Za-z₂₃₄₅])(?<![A-Za-z]\d)H[2₂]O(?![A-Za-z0-9₂₃₄₅])', '水', s)
-    s = re.sub(r'(?<![A-Za-z₂₃₄₅])(?<![A-Za-z]\d)O[2₂](?![A-Za-z0-9₂₃₄₅])', '氧气', s)
-    s = re.sub(r'(?<![A-Za-z₂₃₄₅])(?<![A-Za-z]\d)H[2₂](?![A-Za-z0-9₂₃₄₅])', '氢气', s)
-    s = re.sub(r'(?<![A-Za-z₂₃₄₅])(?<![A-Za-z]\d)N[2₂](?![A-Za-z0-9₂₃₄₅])', '氮气', s)
-    _unit_tail = r'(?![a-zA-Z0-9₂₃₄₅₀₁₆₇₈₉]|\s+[A-Za-z])'
-    s = re.sub(r'(?<=\d)\s*min(?![a-zA-Z])', '分钟', s)
-    s = re.sub(r'(?<=\d)\s*s(?=\s*(?:内|后|时|[，,。；;：:）)]|$))', '秒', s)
-    s = re.sub(r'(?<=\d)\s*m(?=\s*(?:内|高|长|宽|深|远|处|[，,。；;：:）)]|$))(?![a-zA-Z0-9²³₂₃₄₅/]|\s*[+\-−×÷*=＝a-zA-Z])', '米', s)
-    s = re.sub(r'(?<![=\-])>(?!=)', '大于', s)
-    s = re.sub(r'(?<!<)<(?![=\-])', '小于', s)
-    s = re.sub(r'(?<=\d)\s*kW(?![a-zA-Z·])', '千瓦', s)
-    s = re.sub(r'(?<=\d)\s*Pa' + _unit_tail, '帕', s)
-    s = re.sub(r'(?<=\d)\s*N' + _unit_tail, '牛', s)
-    s = re.sub(r'(?<=\d)\s*W' + _unit_tail, '瓦', s)
-    s = re.sub(r'(?<=\d)\s*V' + _unit_tail, '伏', s)
-    s = re.sub(r'(?<=\d)\s*A' + _unit_tail, '安', s)
-    s = re.sub(r'(?<=\d)\s*J' + _unit_tail, '焦', s)
-    s = re.sub(r'(?<=\d)\s*t(?=\s*(?:[，,。；;：:）)（(]|$))(?![a-zA-Z0-9])', '吨', s)
-    s = re.sub(r'(?<=\d)\s*L(?=\s*(?:[，,。；;：:）)（(水液]|$))(?![a-zA-Z0-9])', '升', s)
+    s = _TTS_UNIT_MM_RE.sub('毫米', s)
+    s = _TTS_UNIT_CM_RE.sub('厘米', s)
+    s = _TTS_UNIT_DM_RE.sub('分米', s)
+    s = _TTS_UNIT_KM_RE.sub('千米', s)
+    s = _TTS_UNIT_ML_RE.sub('毫升', s)
+    s = _TTS_UNIT_KG_RE.sub('千克', s)
+    s = _TTS_UNIT_G_RE.sub('克', s)
+    s = _TTS_H2O_RE.sub('水', s)
+    s = _TTS_O2_RE.sub('氧气', s)
+    s = _TTS_H2_RE.sub('氢气', s)
+    s = _TTS_N2_RE.sub('氮气', s)
+    s = _TTS_UNIT_MIN_RE.sub('分钟', s)
+    s = _TTS_UNIT_S_RE.sub('秒', s)
+    s = _TTS_UNIT_M_RE.sub('米', s)
+    s = _TTS_GT_RE.sub('大于', s)
+    s = _TTS_LT_RE.sub('小于', s)
+    s = _TTS_UNIT_KW_RE.sub('千瓦', s)
+    s = _TTS_UNIT_PA_RE.sub('帕', s)
+    s = _TTS_UNIT_N_RE.sub('牛', s)
+    s = _TTS_UNIT_W_RE.sub('瓦', s)
+    s = _TTS_UNIT_V_RE.sub('伏', s)
+    s = _TTS_UNIT_A_RE.sub('安', s)
+    s = _TTS_UNIT_J_RE.sub('焦', s)
+    s = _TTS_UNIT_T_RE.sub('吨', s)
+    s = _TTS_UNIT_L_RE.sub('升', s)
     # Convert math center-dot multiplication (e.g. 6·(2x−1), OA·OB) -> 乘 without touching CJK names
-    s = re.sub(r'(?<=[0-9a-zA-Z)\uff09²³₀-₉])\s*·\s*(?=[0-9a-zA-Z(\uff08√])', '乘', s)
+    s = _TTS_CDOT_RE.sub('乘', s)
     # Normalize physics/math subscript digits (e.g. R₁ -> R1, U₂ -> U2) after unit-symbol guard
-    s = s.translate(str.maketrans('₀₁₂₃₄₅₆₇₈₉', '0123456789'))
+    s = s.translate(_TTS_SUB_DIGIT_MAP)
     # Convert parenthesized algebraic fractions like (2x - 1)/3 -> 3分之(2x - 1), and numeric fractions 3/5 -> 5分之3
-    s = re.sub(r'([（(][^()（）]{1,24}[)）])\s*/\s*(\d{1,4})(?![0-9/])', lambda m: f'{m.group(2)}分之{m.group(1)}', s)
-    s = re.sub(r'(?<![0-9/])(\d{1,3})/(\d{1,4})(?![0-9/])', lambda m: f'{m.group(2)}分之{m.group(1)}', s)
+    s = _TTS_PAREN_FRAC_RE.sub(lambda m: f'{m.group(2)}分之{m.group(1)}', s)
+    s = _TTS_NUM_FRAC_RE.sub(lambda m: f'{m.group(2)}分之{m.group(1)}', s)
     # Convert ASCII binary subtraction (including after math value suffixes like 'x的平方 - 5x', '2派 - 1', '180度 - 30度', NEVER after '等于/是/为') -> 减
-    s = re.sub(r'(?:(?:(?<=[0-9)\uff09°%])|(?<=平方)|(?<=立方)|(?<=次方)|(?<=派)|(?<=度))\s*-\s*(?=[0-9(\uff08√]|[a-zA-Z](?![a-zA-Z]))|(?:(?<=[0-9)\uff09°%])|(?<=平方)|(?<=立方)|(?<=次方)|(?<=派)|(?<=度))\s+-\s+(?=[a-zA-Z])|(?<![A-Za-z])(?<=[a-zA-Z])\s*-\s*(?=[0-9(\uff08√])|(?<=[a-zA-Z])\s+-\s+(?=[0-9(\uff08√])|(?<![A-Za-z])(?<=[a-zA-Z])\s*-\s*(?=[a-zA-Z](?![A-Za-z]))|(?<=[a-zA-Z])\s+-\s+(?=[a-zA-Z]))', '减', s)
-    s = re.sub(r'(?<![0-9a-zA-Z)\uff09])-(?=[0-9]|(?=[a-zA-Z](?![A-Za-z])))', '负', s)
+    s = _TTS_ASCII_SUB_RE.sub('减', s)
+    s = _TTS_ASCII_NEG_RE.sub('负', s)
     # Deduplicate redundant parenthesized chemical/symbol translations ('氢氧化钠（氢氧化钠）' -> '氢氧化钠', '稀盐酸（盐酸）' -> '稀盐酸')
-    s = re.sub(
-        r'([\u4e00-\u9fa5]{1,8})\s*[（(]\s*([\u4e00-\u9fa5]{1,8})\s*[）)]',
+    s = _TTS_PAREN_DEDUP_RE.sub(
         lambda mc: mc.group(1) if len(mc.group(2)) >= 2 and mc.group(1).endswith(mc.group(2)) else mc.group(0),
         s,
     )
     # Deduplicate stuttered physics noun+symbol pairs (e.g. '受到的浮力 F浮' -> '受到的浮力', '有用功 W有' -> '有用功')
-    s = re.sub(r'(水的密度|液体密度|物体密度|煤油密度|酒精密度|机械效率|有用功|额外功|总功|实际功率|额定功率|额定电压|实际电压|总电阻|总电流|总电压|支持力|浮力|拉力|压力)\s*\1', r'\1', s)
+    s = _TTS_PHYS_STUTTER_RE.sub(r'\1', s)
     s = s.replace('气气体符号', '气（气体）')
-    s = re.sub(r'\s+', ' ', s).strip()
+    s = _TTS_WS_RE.sub(' ', s).strip()
     return s[:560]
 
 
@@ -1844,33 +1866,25 @@ def extract_json_objects_from_buffer(buf: str) -> tuple:
     i = 0
     last_consumed = 0
     while i < n:
-        if buf[i] != '{':
-            i += 1
-            continue
-        start = i
+        start = buf.find('{', i)
+        if start < 0:
+            break
         depth = 0
-        in_str = False
-        esc = False
         end = -1
-        for j in range(start, n):
-            ch = buf[j]
-            if in_str:
-                if esc:
-                    esc = False
-                elif ch == '\\':
-                    esc = True
-                elif ch == '"':
-                    in_str = False
-            else:
-                if ch == '"':
-                    in_str = True
-                elif ch == '{':
-                    depth += 1
-                elif ch == '}':
-                    depth -= 1
-                    if depth == 0:
-                        end = j
-                        break
+        for m in _JSON_TOKEN_RE.finditer(buf, start):
+            tok = m.group(0)
+            c0 = tok[0]
+            if c0 == '{':
+                depth += 1
+            elif c0 == '}':
+                depth -= 1
+                if depth == 0:
+                    end = m.start()
+                    break
+            elif len(tok) == 1:
+                # Unclosed string quote up to end of buffer
+                end = -1
+                break
         if end == -1:
             # Incomplete JSON object still streaming -> preserve from `start`
             return objs, buf[start:]
@@ -5501,7 +5515,9 @@ class UVCCameraManager:
         raw_jpg = None
         rot_deg = 0
         try:
-            async with aiohttp.ClientSession(trust_env=False) as sess:
+            _sh = getattr(self, '_http', None)
+            _cm = contextlib.nullcontext(_sh) if (_sh is not None and not _sh.closed) else aiohttp.ClientSession(trust_env=False)
+            async with _cm as sess:
                 async with sess.ws_connect('http://127.0.0.1:18091/ws', timeout=aiohttp.ClientWSTimeout(ws_close=1.5)) as ws:
                     deadline = time.monotonic() + 4.5
                     while time.monotonic() < deadline:
@@ -7000,6 +7016,12 @@ class CoWriteMonitor:
 
     def _ensure_loaded(self):
         sp = _cowrite_state_path()
+        is_prod = (STATE_DIR == Path('/var/lib/thinksmart-tutor'))
+        if is_prod and self._loaded_state_path == sp:
+            now_m = time.monotonic()
+            if now_m - getattr(self, '_cw_chk_m', 0.0) < 1.5:
+                return
+            self._cw_chk_m = now_m
         cur_sig = TutorEngine._file_stat_sig(sp)
         if self._loaded_state_path == sp and getattr(self, '_loaded_state_sig', None) == cur_sig:
             return
@@ -9866,6 +9888,12 @@ class DictationManager:
 
     def _ensure_loaded(self):
         sp = _dictation_state_path()
+        is_prod = (STATE_DIR == Path('/var/lib/thinksmart-tutor'))
+        if is_prod and self._loaded_path == sp:
+            now_m = time.monotonic()
+            if now_m - getattr(self, '_dc_chk_m', 0.0) < 1.5:
+                return
+            self._dc_chk_m = now_m
         cur_sig = TutorEngine._file_stat_sig(sp)
         if self._loaded_path == sp and getattr(self, '_loaded_sig', None) == cur_sig:
             return
@@ -10776,8 +10804,13 @@ class TutorEngine:
         if not getattr(self, '_hist_auto_sync', False):
             return
         hp = HIST_PATH
-        cur_sig = self._file_stat_sig(hp)
         prev_path = getattr(self, '_hist_loaded_path', None)
+        if STATE_DIR == Path('/var/lib/thinksmart-tutor') and prev_path == hp:
+            now_m = time.monotonic()
+            if now_m - getattr(self, '_hist_chk_m', 0.0) < 1.5:
+                return
+            self._hist_chk_m = now_m
+        cur_sig = self._file_stat_sig(hp)
         if prev_path != hp or (cur_sig is not None and cur_sig != getattr(self, '_hist_sig', None)):
             is_reload = (prev_path == hp)
             raw_hist = _read_safe_json(hp, [])
@@ -10800,8 +10833,13 @@ class TutorEngine:
 
     def _ensure_mistakes_loaded(self):
         mp = _mistake_path()
-        cur_sig = self._file_stat_sig(mp)
         prev_path = getattr(self, '_mistakes_loaded_path', None)
+        if STATE_DIR == Path('/var/lib/thinksmart-tutor') and prev_path == mp:
+            now_m = time.monotonic()
+            if now_m - getattr(self, '_mistakes_chk_m', 0.0) < 1.5:
+                return
+            self._mistakes_chk_m = now_m
+        cur_sig = self._file_stat_sig(mp)
         if prev_path != mp or (cur_sig is not None and cur_sig != getattr(self, '_mistakes_sig', None)):
             is_reload = (prev_path == mp)
             raw_m = _read_safe_json(mp, [])
@@ -15567,6 +15605,8 @@ def make_app(engine: TutorEngine = None) -> web.Application:
 
     async def on_startup(_app):
         eng.http = aiohttp.ClientSession(trust_env=False)
+        if getattr(eng, 'camera', None) is not None:
+            eng.camera._http = eng.http
         eng.tts_http = aiohttp.ClientSession(
             trust_env=False,
             connector=aiohttp.TCPConnector(limit=2, keepalive_timeout=3.5),
@@ -15677,7 +15717,16 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             )
         return obj
 
+    def _progress_sig(p):
+        if not isinstance(p, dict) or not p:
+            return ()
+        return tuple(sorted((str(k), _progress_sig(v) if isinstance(v, dict) else repr(v)) for k, v in p.items()))
+
+    _state_http_memo = {'key': None, 'etag': '', 'body': b''}
+    _mob_state_http_memo = {'key': None, 'etag': '', 'body': b''}
+
     async def api_state(request: web.Request):
+        is_real_eng = isinstance(eng, TutorEngine)
         cam = eng.poll_camera_hotplug()
         now_ui_m = time.monotonic()
         _uc = getattr(eng, '_ui_ver_cache', None)
@@ -15701,29 +15750,68 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         nudge_now = eng.get_fresh_parent_nudge()
         open_fresh = eng.is_open_ui_fresh()
         act_raw = eng.sessions.get(eng.active_session_id) if eng.active_session_id else None
-        hist_sig = ';'.join(
-            f"{h.get('id', '')}:{json.dumps(h.get('progress') or {}, sort_keys=True, separators=(',', ':'))}"
+        hist_sig = tuple(
+            (h.get('id', ''), _progress_sig(h.get('progress')))
             for h in eng.history[:15]
         )
-        m0 = eng.mistakes[0] if eng.mistakes else None
+        m_list = eng.mistakes
+        m0 = m_list[0] if m_list else None
         now_et = int(time.time())
-        etag_src = '|'.join((
-            ui_ver,
-            f"{cam.get('connected')}:{cam.get('dev')}:{cam.get('rotate')}:{cam.get('zoom')}:{cam.get('bright_boost')}:{cam.get('frozen')}",
-            str(eng.phone_studio.seq),
-            f"{cw_obj.seq}:{cw_obj.enabled}:{cw_obj.phase}:{cw_obj._pipeline_lock.locked()}:{now_et // 60 if cw_obj.enabled else 0}" if cw_is_mon else '0',
-            '1' if eng.recorder.is_recording else '0',
-            f"{len(eng.history)}:{hist_sig}",
-            f"{len(eng.mistakes)}:{(m0 or {}).get('id', '')}:{max((int(m.get('updated_at') or 0) for m in eng.mistakes), default=0)}:{sum(1 for m in eng.mistakes if m.get('graduated'))}:{sum(int(m.get('retest_pass_count') or 0) for m in eng.mistakes)}:{sum(int(m.get('stage') or 0) for m in eng.mistakes)}:{sum(1 for m in eng.mistakes if not m.get('graduated') and int(m.get('next_review_at') or 0) <= now_et)}",
-            str((nudge_now or {}).get('seq') or 0),
-            eng.active_session_id or '',
-            f"{(act_raw or {}).get('seq', 0)}:{(act_raw or {}).get('status', '')}:{json.dumps((act_raw or {}).get('progress') or {}, sort_keys=True)}",
-            f"{eng.open_ui_seq}:{eng.open_ui_target}:{eng.open_ui_pencil}:{'1' if open_fresh else '0'}",
-            f"{dc_obj.seq}:{getattr(dc_obj, '_extracting', 0) > 0}:{dc_obj._grading_lock.locked()}:{getattr(dc_obj, 'last_error', '')}" if isinstance(dc_obj, DictationManager) else '0',
-        )).encode('utf-8')
-        etag = _etag_bytes(etag_src)
-        if request.headers.get('If-None-Match') == etag:
-            return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
+        max_upd = grad_n = pass_sum = stage_sum = due_n = 0
+        for m in m_list:
+            u_v = int(m.get('updated_at') or 0)
+            if u_v > max_upd:
+                max_upd = u_v
+            is_g = bool(m.get('graduated'))
+            if is_g:
+                grad_n += 1
+            elif int(m.get('next_review_at') or 0) <= now_et:
+                due_n += 1
+            pass_sum += int(m.get('retest_pass_count') or 0)
+            stage_sum += int(m.get('stage') or 0)
+        if is_real_eng:
+            state_key = (
+                ui_ver,
+                cam.get('connected'), cam.get('dev'), cam.get('rotate'), cam.get('zoom'), cam.get('bright_boost'), cam.get('frozen'),
+                eng.phone_studio.seq,
+                (cw_obj.seq, cw_obj.enabled, cw_obj.phase, cw_obj._pipeline_lock.locked(), now_et // 60 if cw_obj.enabled else 0) if cw_is_mon else 0,
+                bool(eng.recorder.is_recording),
+                len(eng.history), hist_sig,
+                len(m_list), (m0 or {}).get('id', ''), max_upd, grad_n, pass_sum, stage_sum, due_n,
+                (nudge_now or {}).get('seq') or 0,
+                eng.active_session_id or '',
+                (act_raw or {}).get('seq', 0), (act_raw or {}).get('status', ''), _progress_sig((act_raw or {}).get('progress')),
+                eng.open_ui_seq, eng.open_ui_target, eng.open_ui_pencil, bool(open_fresh),
+                (dc_obj.seq, getattr(dc_obj, '_extracting', 0) > 0, dc_obj._grading_lock.locked(), getattr(dc_obj, 'last_error', '')) if isinstance(dc_obj, DictationManager) else 0,
+            )
+            if _state_http_memo['key'] == state_key and _state_http_memo['etag']:
+                etag = _state_http_memo['etag']
+                hdrs = {'ETag': etag, 'Cache-Control': 'no-cache'}
+                if request.headers.get('If-None-Match') == etag:
+                    return web.Response(status=304, headers=hdrs)
+                return web.Response(body=_state_http_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
+            etag_src = repr(state_key).encode('utf-8')
+            etag = _etag_bytes(etag_src)
+            if request.headers.get('If-None-Match') == etag:
+                return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
+        else:
+            etag_src = '|'.join((
+                ui_ver,
+                f"{cam.get('connected')}:{cam.get('dev')}:{cam.get('rotate')}:{cam.get('zoom')}:{cam.get('bright_boost')}:{cam.get('frozen')}",
+                str(eng.phone_studio.seq),
+                f"{cw_obj.seq}:{cw_obj.enabled}:{cw_obj.phase}:{cw_obj._pipeline_lock.locked()}:{now_et // 60 if cw_obj.enabled else 0}" if cw_is_mon else '0',
+                '1' if eng.recorder.is_recording else '0',
+                f"{len(eng.history)}:{hist_sig!r}",
+                f"{len(m_list)}:{(m0 or {}).get('id', '')}:{max_upd}:{grad_n}:{pass_sum}:{stage_sum}:{due_n}",
+                str((nudge_now or {}).get('seq') or 0),
+                eng.active_session_id or '',
+                f"{(act_raw or {}).get('seq', 0)}:{(act_raw or {}).get('status', '')}:{_progress_sig((act_raw or {}).get('progress'))!r}",
+                f"{eng.open_ui_seq}:{eng.open_ui_target}:{eng.open_ui_pencil}:{'1' if open_fresh else '0'}",
+                f"{dc_obj.seq}:{getattr(dc_obj, '_extracting', 0) > 0}:{dc_obj._grading_lock.locked()}:{getattr(dc_obj, 'last_error', '')}" if isinstance(dc_obj, DictationManager) else '0',
+            )).encode('utf-8')
+            etag = _etag_bytes(etag_src)
+            if request.headers.get('If-None-Match') == etag:
+                return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
 
         samples = _PUBLIC_SAMPLES
         hist_brief = [
@@ -15740,7 +15828,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             'enabled': False, 'phase': 'off', 'subject': 'auto', 'page_epoch': 1, 'seq': 0, 'items': [],
             'ok_count': 0, 'warn_open_count': 0, 'warn_resolved_count': 0, 'total_count': 0,
         }
-        return web.json_response({
+        payload = {
             'ok': True,
             'camera': cam,
             'phone_studio': eng.phone_studio.public_state(),
@@ -15758,7 +15846,15 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             'open_ui_pencil': eng.open_ui_pencil,
             'open_ui_fresh': open_fresh,
             'ui_ver': ui_ver,
-        }, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
+        }
+        if is_real_eng:
+            raw_b = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            _state_http_memo['key'] = state_key
+            _state_http_memo['etag'] = etag
+            _state_http_memo['body'] = raw_b
+            return web.Response(body=raw_b, content_type='application/json', charset='utf-8',
+                                headers={'ETag': etag, 'Cache-Control': 'no-cache'})
+        return web.json_response(payload, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
 
     _PUBLIC_SAMPLES = [
         {'id': p['id'], 'cat': p['cat'], 'grade': p['grade'], 'title': p['title'], 'question': p['question']}
@@ -16271,6 +16367,44 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         if request.headers.get('X-TS-Internal') != '1' or request.headers.get('Origin') is not None:
             raise web.HTTPForbidden()
         eng.phone_studio.mark_mobile_seen(request.headers.get('X-Tutor-Entry-Base') or '')
+        mob_key = None
+        if isinstance(eng, TutorEngine):
+            eng._ensure_mistakes_loaded()
+            cw_m_pre = getattr(eng, 'cowrite', None)
+            if isinstance(cw_m_pre, CoWriteMonitor):
+                cw_m_pre._ensure_loaded()
+            dc_m_pre = getattr(eng, 'dictation', None)
+            if isinstance(dc_m_pre, DictationManager):
+                dc_m_pre._ensure_loaded()
+            act_r = eng.sessions.get(eng.active_session_id) if eng.active_session_id else None
+            now_mob = int(time.time())
+            m_list_m = eng.mistakes
+            m0_m = m_list_m[0] if m_list_m else None
+            max_u_m = grad_m = pass_m = stage_m = due_m = 0
+            for m in m_list_m:
+                uv = int(m.get('updated_at') or 0)
+                if uv > max_u_m:
+                    max_u_m = uv
+                if m.get('graduated'):
+                    grad_m += 1
+                elif int(m.get('next_review_at') or 0) <= now_mob:
+                    due_m += 1
+                pass_m += int(m.get('retest_pass_count') or 0)
+                stage_m += int(m.get('stage') or 0)
+            mob_key = (
+                eng.active_session_id or '',
+                (act_r or {}).get('seq', 0), (act_r or {}).get('status', ''), _progress_sig((act_r or {}).get('progress')),
+                eng.phone_studio.seq,
+                (cw_m_pre.seq, cw_m_pre.enabled, cw_m_pre.phase, now_mob // 60 if cw_m_pre.enabled else 0) if isinstance(cw_m_pre, CoWriteMonitor) else 0,
+                (dc_m_pre.seq, getattr(dc_m_pre, '_extracting', 0) > 0, dc_m_pre._grading_lock.locked()) if isinstance(dc_m_pre, DictationManager) else 0,
+                len(m_list_m), (m0_m or {}).get('id', ''), max_u_m, grad_m, pass_m, stage_m, due_m,
+            )
+            if _mob_state_http_memo['key'] == mob_key and _mob_state_http_memo['etag']:
+                et = _mob_state_http_memo['etag']
+                hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
+                if request.headers.get('If-None-Match') == et:
+                    return web.Response(status=304, headers=hdrs)
+                return web.Response(body=_mob_state_http_memo['body'], content_type='application/json', headers=hdrs)
         act_pub = eng.public_session(eng.active_session_id) if eng.active_session_id else None
         act_brief = None
         if act_pub:
@@ -16344,6 +16478,10 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             'active_lesson': act_brief,
         }, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         et = _etag_bytes(raw_b)
+        if mob_key is not None:
+            _mob_state_http_memo['key'] = mob_key
+            _mob_state_http_memo['etag'] = et
+            _mob_state_http_memo['body'] = raw_b
         hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
         if request.headers.get('If-None-Match') == et:
             return web.Response(status=304, headers=hdrs)

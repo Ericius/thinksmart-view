@@ -74,7 +74,24 @@ STATUS_PATH = os.environ.get("THINKSMART_FAILOVER_STATUS", "/run/user/1000/think
 
 # ---------------------------------------------------------------- 配置 --------------------------------------------
 _cfg_lock = threading.Lock()
-_cfg_cache = {"sig": None, "full": {}}
+_cfg_cache = {"sig": None, "full": {}, "parsed": {}}
+
+
+def _parse_backup_entry(fo, kind: str):
+    if not isinstance(fo, dict) or fo.get("enabled") is False:
+        return None
+    c = fo.get(kind)
+    if not isinstance(c, dict):
+        return None
+    if kind in ("asr", "tts"):
+        if not (_filled(c.get("api_key")) or (_filled(c.get("appid")) and _filled(c.get("access_token")))):
+            return None
+    elif kind == "llm":
+        if not (_filled(c.get("api_key")) and _filled(c.get("base_url")) and _filled(c.get("model_name"))):
+            return None
+    else:
+        return None
+    return c
 
 
 def _load() -> dict:
@@ -96,8 +113,10 @@ def _load() -> dict:
         _log("warning", f"读备用线路配置失败: {type(e).__name__}")
     if not isinstance(full, dict):
         full = {}
+    fo = full.get("failover")
+    parsed = {k: _parse_backup_entry(fo, k) for k in ("asr", "tts", "llm")}
     with _cfg_lock:
-        _cfg_cache.update(sig=sig, full=full)
+        _cfg_cache.update(sig=sig, full=full, parsed=parsed)
     return full
 
 
@@ -113,21 +132,15 @@ def _filled(value) -> str:
 
 def backup_cfg(kind: str):
     """这一类的备用配置（填好了才返回），没填或者关掉了返回 None。"""
-    fo = _load().get("failover")
-    if not isinstance(fo, dict) or fo.get("enabled") is False:
+    if kind not in ("asr", "tts", "llm"):
         return None
-    c = fo.get(kind)
-    if not isinstance(c, dict):
+    full = _load()
+    if not full:
         return None
-    if kind in ("asr", "tts"):
-        if not (_filled(c.get("api_key")) or (_filled(c.get("appid")) and _filled(c.get("access_token")))):
-            return None
-    elif kind == "llm":
-        if not (_filled(c.get("api_key")) and _filled(c.get("base_url")) and _filled(c.get("model_name"))):
-            return None
-    else:
-        return None
-    return c
+    with _cfg_lock:
+        if _cfg_cache["full"] is full and kind in _cfg_cache["parsed"]:
+            return _cfg_cache["parsed"][kind]
+    return _parse_backup_entry(full.get("failover"), kind)
 
 
 def has_backup(kind: str) -> bool:
@@ -724,31 +737,38 @@ def _load_base_cfg() -> dict:
 
 
 def _default_llm_info(conn=None):
-    sources = [
+    fast_sources = (
         _load(),
         conn if isinstance(conn, dict) else None,
         getattr(getattr(conn, "server", None), "config", None),
         getattr(conn, "config", None),
-        _load_base_cfg(),
-    ]
+    )
+    base_loaded = None
+
+    def _iter_sources():
+        nonlocal base_loaded
+        for s in fast_sources:
+            if isinstance(s, dict):
+                yield s
+        if base_loaded is None:
+            base_loaded = _load_base_cfg()
+        if isinstance(base_loaded, dict) and base_loaded:
+            yield base_loaded
+
     def_name = None
-    for src in sources:
-        if isinstance(src, dict):
-            cand = (src.get("selected_module") or {}).get("LLM")
-            if cand:
-                def_name = str(cand)
-                break
+    for src in _iter_sources():
+        cand = (src.get("selected_module") or {}).get("LLM")
+        if cand:
+            def_name = str(cand)
+            break
     if def_name:
-        for src in sources:
-            if isinstance(src, dict):
-                entry = (src.get("LLM") or {}).get(def_name)
-                if isinstance(entry, dict):
-                    t = _target(entry.get("base_url") or entry.get("url") or "")
-                    if t:
-                        return def_name, t
-    for src in sources:
-        if not isinstance(src, dict):
-            continue
+        for src in _iter_sources():
+            entry = (src.get("LLM") or {}).get(def_name)
+            if isinstance(entry, dict):
+                t = _target(entry.get("base_url") or entry.get("url") or "")
+                if t:
+                    return def_name, t
+    for src in _iter_sources():
         name = (src.get("selected_module") or {}).get("LLM")
         entry = (src.get("LLM") or {}).get(name) if name else None
         if isinstance(entry, dict):
@@ -812,13 +832,14 @@ def wrap_llm(conn, primary, gen, remake, is_stale=None):
     if not pri_tgt or pri_tgt != def_tgt or not has_backup("llm"):
         return gen
     register_primary("llm", getattr(primary, "base_url", ""))
-    try:
-        backup = backup_llm()
-    except Exception as e:
-        _log("warning", f"备用大模型创建失败: {type(e).__name__}")
-        return gen
-    if backup is None or backup is primary:
-        return gen
+
+    def _get_backup():
+        try:
+            b = backup_llm()
+        except Exception as e:
+            _log("warning", f"备用大模型创建失败: {type(e).__name__}")
+            return None
+        return None if (b is None or b is primary) else b
 
     def _stale() -> bool:
         with contextlib.suppress(Exception):
@@ -826,6 +847,9 @@ def wrap_llm(conn, primary, gen, remake, is_stale=None):
         return False
 
     if use_backup("llm"):
+        backup = _get_backup()
+        if backup is None:
+            return gen
         _log("info", "这一轮用备用大模型（Mac 网关现在连不上）")
 
         def wrapped_backup_first():
@@ -881,6 +905,9 @@ def wrap_llm(conn, primary, gen, remake, is_stale=None):
                 return
             except Exception as e:
                 if _stale() or not _llm_failover_worthy(e):
+                    raise
+                backup = _get_backup()
+                if backup is None:
                     raise
                 _close(gen)
                 mark_failed("llm", f"{type(e).__name__}")

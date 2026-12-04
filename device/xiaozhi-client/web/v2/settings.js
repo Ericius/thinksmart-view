@@ -44,12 +44,22 @@
   const take = j => { for (const k of ['assistant', 'voice', 'music', 'home', 'study', 'system']) if (k in j && (j.ok || j[k] !== null || D[k] === undefined)) D[k] = j[k]; };
 
   const failedPart = {};
+  const loadReq = {};
   async function load(part, force) {
     const partReady = part === 'assistant' ? (D.assistant && D.voice) : (D[part] != null);
     if (!force && loadedAt[part] && Date.now() - loadedAt[part] < 45000 && partReady) return;
-    const j = await api('/api/settings?part=' + part);
-    if (j.ok) { take(j); if (part === 'assistant' ? (D.assistant && D.voice) : (D[part] != null)) loadedAt[part] = Date.now(); delete failedPart[part]; } else if (!(part in loadedAt)) { D[part === 'assistant' ? 'assistant' : part] = null; failedPart[part] = true; }
-    paint();
+    if (!force && loadReq[part]) return loadReq[part];
+    const req = (async () => {
+      try {
+        const j = await api('/api/settings?part=' + part);
+        if (j.ok) { take(j); if (part === 'assistant' ? (D.assistant && D.voice) : (D[part] != null)) loadedAt[part] = Date.now(); delete failedPart[part]; } else if (!(part in loadedAt)) { D[part === 'assistant' ? 'assistant' : part] = null; failedPart[part] = true; }
+        paint();
+      } finally {
+        if (loadReq[part] === req) delete loadReq[part];
+      }
+    })();
+    loadReq[part] = req;
+    return req;
   }
   function change(part, values, ms = 0) {
     const p = pending[part] || (pending[part] = { values: {}, timer: 0 });

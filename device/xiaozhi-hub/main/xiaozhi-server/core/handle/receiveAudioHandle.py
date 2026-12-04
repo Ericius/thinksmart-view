@@ -147,12 +147,18 @@ async def no_voice_close_connect(conn: "ConnectionHandler", have_voice):
     if have_voice or getattr(conn, "client_is_speaking", False):
         conn.last_activity_time = time.time() * 1000
         return
+    if conn.close_after_chat or conn.last_activity_time <= 0.0:
+        return
     # 只有在已经初始化过时间戳的情况下才进行超时检查
     if conn.last_activity_time > 0.0:
         no_voice_time = time.time() * 1000 - conn.last_activity_time
-        close_connection_no_voice_time = int(
-            conn.config.get("close_connection_no_voice_time", 120)
-        )
+        raw_nv = conn.config.get("close_connection_no_voice_time", 120)
+        cached_nv = getattr(conn, "_nv_timeout_memo", None)
+        if cached_nv is not None and cached_nv[0] == raw_nv:
+            close_connection_no_voice_time = cached_nv[1]
+        else:
+            close_connection_no_voice_time = int(raw_nv)
+            conn._nv_timeout_memo = (raw_nv, close_connection_no_voice_time)
         if (
             not conn.close_after_chat
             and no_voice_time > 1000 * close_connection_no_voice_time

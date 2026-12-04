@@ -16,18 +16,29 @@ class ServerMCPExecutor(ToolExecutor):
         self.mcp_manager: Optional[Any] = None
         self._initialized = False
 
+    _CFG_MEMO = (None, None, False)
+
     @staticmethod
     def _has_configured_servers() -> bool:
         cfg_path = os.path.join(get_project_dir(), "data", ".mcp_server_settings.json")
-        if not os.path.isfile(cfg_path):
+        try:
+            st = os.stat(cfg_path)
+        except OSError:
             return False
+        sig = (st.st_mtime_ns, st.st_size)
+        memo = ServerMCPExecutor._CFG_MEMO
+        if memo[0] == cfg_path and memo[1] == sig:
+            return memo[2]
         try:
             with open(cfg_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             servers = data.get("mcpServers") if isinstance(data, dict) else None
             if not isinstance(servers, dict) or not servers:
-                return False
-            return any(isinstance(v, dict) and (v.get("command") or v.get("url")) for v in servers.values())
+                res = False
+            else:
+                res = any(isinstance(v, dict) and (v.get("command") or v.get("url")) for v in servers.values())
+            ServerMCPExecutor._CFG_MEMO = (cfg_path, sig, res)
+            return res
         except Exception:
             return False
 

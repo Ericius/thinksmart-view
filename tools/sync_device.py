@@ -587,18 +587,38 @@ if MANIFEST or STALE:
     # Selective safe service restarts (NEVER mic / pipewire / tunnel!)
     FORBIDDEN = set({json.dumps(sorted(FORBIDDEN_RESTART_UNITS))})
     MOD_RESTARTS = {{
-        'hub': ('user', 'xiaozhi-hub.service'),
-        'client': ('sys', 'thinksmart-client.service'),
         'home': ('sys', 'thinksmart-home.service'),
         'qqmusic': ('sys', 'thinksmart-qqmusic.service'),
         'monitor': ('sys', 'thinksmart-monitor.service'),
         'study': ('sys', 'thinksmart-study.service'),
-        'admin': ('sys', 'thinksmart-admin.service'),
-        'tutor': ('sys', 'thinksmart-tutor.service'),
+        'tutor': ('sys_if_active', 'thinksmart-tutor.service'),
+        'admin': ('sys_if_active', 'thinksmart-admin.service'),
+        'hub': ('user', 'xiaozhi-hub.service'),
+        'client': ('sys', 'thinksmart-client.service'),
     }}
-    restart_mods = sorted(set(touched_mods) | extra_unit_mods)
-    if need_hub_unit_restart and 'hub' not in restart_mods:
-        restart_mods.append('hub')
+    MOD_ORDER = ('home', 'qqmusic', 'monitor', 'study', 'tutor', 'admin', 'hub', 'client')
+    MOD_PORTS = {{
+        'home': 8095, 'qqmusic': 8091, 'monitor': 8092, 'study': 8093,
+        'tutor': 8096, 'admin': 8097, 'hub': 16688, 'client': 8090, 'intercom': 18091,
+    }}
+    def _wait_port(port, timeout=6.0):
+        import socket as _sock
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                with _sock.create_connection(('127.0.0.1', port), timeout=0.25):
+                    time.sleep(0.20)
+                    return True
+            except OSError:
+                time.sleep(0.18)
+        return False
+
+    want_set = set(touched_mods) | extra_unit_mods
+    if need_hub_unit_restart:
+        want_set.add('hub')
+    if need_client_unit_restart:
+        want_set.add('client')
+    restart_mods = [m for m in MOD_ORDER if m in want_set] + sorted(want_set - set(MOD_ORDER))
     intercom_active = os.path.exists(f'/run/user/{{UID_U}}/intercom-call-active')
     if intercom_active:
         print('  [defer] Active intercom call detected; skipping call-sensitive service restarts')
@@ -610,17 +630,22 @@ if MANIFEST or STALE:
             continue
         kind, unit = spec
         assert unit not in FORBIDDEN, f'Refusing to restart forbidden unit: {{unit}}'
+        restarted = False
         if kind == 'user':
             run_u(['systemctl', '--user', 'restart', unit])
+            restarted = True
         elif kind == 'sys':
             run(['systemctl', 'restart', unit])
+            restarted = True
         elif kind == 'sys_if_active':
             if run(['systemctl', 'is-active', unit], check=False).stdout.strip() == 'active':
                 run(['systemctl', 'restart', unit])
+                restarted = True
+        if restarted and mod in MOD_PORTS:
+            _wait_port(MOD_PORTS[mod])
     if need_intercom_restart and not intercom_active:
         run(['systemctl', 'restart', 'thinksmart-intercom.service'])
-    if need_client_unit_restart and 'client' not in restart_mods and not intercom_active:
-        run(['systemctl', 'restart', 'thinksmart-client.service'])
+        _wait_port(MOD_PORTS['intercom'])
 
     if need_kiosk_reload and not intercom_active and not os.path.exists(f'/run/user/{{UID_U}}/uxplay-mirroring-active'):
         if run(['systemctl', 'is-active', 'thinksmart-kiosk.service'], check=False).stdout.strip() == 'active':

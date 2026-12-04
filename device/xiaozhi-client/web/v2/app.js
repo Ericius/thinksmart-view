@@ -313,7 +313,8 @@ function bindSmartSlider(el, onScrub, onCommit) {
 /* ---- settings: unified smart brightness, theme & orientation ---- */
 const dispState = { loaded: false, auto: false, level: 100, lux: null, sensor_ok: false, dimmed: false };
 let brightEdit = null, brightPreviewTimer = 0, brightPreviewSent = 0, brightPreviewBusy = false, brightPendingLv = null;
-let dispPollTimer = 0;
+let dispPollTimer = 0, dispEtag = '', _lastBrightSig = '';
+const UTF8_ENC = new TextEncoder();
 
 function currentThemeState() {
   if (window.__tsTheme && typeof window.__tsTheme.get === 'function') return window.__tsTheme.get();
@@ -340,13 +341,20 @@ function brightSetting() {
 }
 function renderBright() {
   const b = brightSetting();
+  const th = currentThemeState();
+  const activeThemeBtn = th.mode === 'auto' ? 'auto' : th.theme;
+  const orSt = currentOrientState();
+  const orMode = orSt.mode || 'auto';
+  const luxTxt = (b.sensor_ok && typeof b.lux === 'number') ? `环境光 ${Math.round(b.lux)} lx` : '';
+  const sig = `${b.level}|${b.auto?1:0}|${luxTxt}|${b.sensor_ok?1:0}|${dispState.loaded?1:0}|${brightEdit===null?1:0}|${activeThemeBtn}|${orMode}`;
+  if (sig === _lastBrightSig) return;
+  _lastBrightSig = sig;
   if (brightEdit === null) $('brightRange').value = b.level;
   setBarPos($('brightRange'), b.level);
   $('brightNum').textContent = b.level + '%';
 
   const sensorEl = $('brightSensor');
   if (sensorEl) {
-    const luxTxt = (b.sensor_ok && typeof b.lux === 'number') ? `环境光 ${Math.round(b.lux)} lx` : '';
     sensorEl.textContent = luxTxt;
     sensorEl.classList.toggle('auto', !!b.auto);
   }
@@ -359,14 +367,11 @@ function renderBright() {
     const lv = Number(btn.dataset.lv);
     btn.classList.toggle('on', !b.auto && Math.abs(b.level - lv) <= 2);
   }
-  const th = currentThemeState();
-  const activeThemeBtn = th.mode === 'auto' ? 'auto' : th.theme;
   for (const btn of document.querySelectorAll('#themeSeg button')) {
     btn.classList.toggle('on', btn.dataset.themeBtn === activeThemeBtn);
   }
-  const orSt = currentOrientState();
   for (const btn of document.querySelectorAll('#orientSeg button')) {
-    btn.classList.toggle('on', btn.dataset.orientBtn === (orSt.mode || 'auto'));
+    btn.classList.toggle('on', btn.dataset.orientBtn === orMode);
   }
 
   $('brightNote').textContent = b.auto ? '正在跟着环境光自动调；拖动滑条就改回手动。' : '';
@@ -376,8 +381,12 @@ async function pollDisplayState() {
   clearTimeout(dispPollTimer); dispPollTimer = 0;
   if (!$('settings').classList.contains('on') || document.hidden) return;
   try {
-    const r = await fetch('/api/display', { cache: 'no-store' });
-    if (r.ok) {
+    const r = await fetch('/api/display', {
+      cache: 'no-store',
+      headers: dispEtag ? { 'If-None-Match': dispEtag } : undefined,
+    });
+    if (r.status !== 304 && r.ok) {
+      dispEtag = r.headers.get('ETag') || '';
       const j = await r.json();
       Object.assign(dispState, {
         loaded: true,
@@ -421,6 +430,7 @@ function sendBrightPreview(lv) {
 }
 
 async function sendDisplayChange(body) {
+  dispEtag = '';
   try {
     const resp = await fetch('/api/display', {
       method: 'POST',
@@ -527,8 +537,12 @@ const offEdit = {};   // a change on its way
 function offSetting() {
   return Object.assign({ enabled: true, minutes: 5 }, ui.status.screen_off || {}, offEdit);
 }
+let _lastOffSig = '';
 function renderScreenOff() {
   const s = offSetting();
+  const sig = `${s.enabled?1:0}|${s.minutes}`;
+  if (sig === _lastOffSig) return;
+  _lastOffSig = sig;
   $('offSwitch').setAttribute('aria-checked', String(s.enabled));
   $('offMinutes').classList.toggle('off', !s.enabled);
   for (const b of $('offMinutes').children) b.classList.toggle('on', Number(b.dataset.m) === s.minutes);
@@ -553,9 +567,12 @@ for (const b of $('offMinutes').children) b.addEventListener('click', () => send
 /* ---- settings: volumes (the device's, which the keys and voice change too, and the alarms' own) ---- */
 function slider(id, numId, get, send, onVal) {
   const el = $(id);
-  let edit = null, timer = 0, sent = 0, busy = false, queued = null;
+  let edit = null, timer = 0, sent = 0, busy = false, queued = null, lastSig = '';
   function render() {
     const v = edit === null ? get() : edit;
+    const sig = `${v == null ? '' : v}|${edit === null ? 0 : 1}`;
+    if (sig === lastSig) return;
+    lastSig = sig;
     if (edit === null && v != null) el.value = v;
     setBarPos(el, v);
     $(numId).textContent = v == null ? '' : v + '%';
@@ -663,10 +680,14 @@ $('ringSnooze').addEventListener('click', () => {
 });
 
 /* ---- settings: the version (self-maintained: no online update) ---- */
+let _lastUpdTxt = null;
 function renderUpdate() {
   const u = ui.update || {}, sys = u.system || {};
   const cur = !ui.version ? '' : sys.current ? `客户端 ${ui.version} · 系统层 ${sys.current}` : `版本 ${ui.version}`;
-  $('updSub').textContent = [cur, u.note || '自主维护版 · 已停用第三方在线更新'].filter(Boolean).join(' · ');
+  const txt = [cur, u.note || '自主维护版 · 已停用第三方在线更新'].filter(Boolean).join(' · ');
+  if (txt === _lastUpdTxt) return;
+  _lastUpdTxt = txt;
+  $('updSub').textContent = txt;
 }
 
 /* ---- settings: chat history (kept on the hub; clearing also clears the hub's copy) ---- */
@@ -853,7 +874,7 @@ function closeWifi() {
   $('wifi').classList.remove('on');
   renderWifiCard();
   renderIp();
-  wifiScan();
+  if (!wifi.nets.length || Date.now() - wifiLastScanAt > 25000) wifiScan();
 }
 function wifiPane(id) {
   for (const p of document.querySelectorAll('.w-pane')) p.classList.toggle('on', p.id === id);
@@ -961,10 +982,9 @@ function wifiFocus() {
 function canConnect() {
   const t = wifi.target;
   // a hidden network may be open: an empty password is allowed there, 1-7 bytes never are; WPA is 8-63 UTF-8 bytes or 64 hex chars, SSID max 32 UTF-8 bytes
-  const enc = new TextEncoder();
-  const ssidBytes = enc.encode(wifi.ssid || '').length;
+  const ssidBytes = UTF8_ENC.encode(wifi.ssid || '').length;
   const pwRaw = wifi.pw || '';
-  const pwBytes = enc.encode(pwRaw).length;
+  const pwBytes = UTF8_ENC.encode(pwRaw).length;
   const pwValid = (pwBytes >= 8 && pwBytes <= 63) || /^[0-9a-fA-F]{64}$/.test(pwRaw);
   const pwOk = t.hidden ? (pwRaw.length === 0 || pwValid) : (!t.secure || pwValid);
   return !wifi.busy && (!t.hidden || (ssidBytes > 0 && ssidBytes <= 32)) && pwOk;
@@ -1096,17 +1116,15 @@ $('wJoinBtn').addEventListener('click', wifiConnect);
 $('wEye').addEventListener('pointerdown', e => { e.preventDefault(); wifi.showPw = !wifi.showPw; renderJoin(); });
 $('wSsid').addEventListener('input', () => {
   let v = $('wSsid').value;
-  const enc = new TextEncoder();
-  while (enc.encode(v).length > 32) v = Array.from(v).slice(0, -1).join('');
+  while (UTF8_ENC.encode(v).length > 32) v = Array.from(v).slice(0, -1).join('');
   if ($('wSsid').value !== v) $('wSsid').value = v;
   wifi.ssid = v;
   if (wifi.target && wifi.target.mode === 'type') $('wJoinBtn').disabled = !canConnect();
 });
 $('wPw').addEventListener('input', () => {
   let v = $('wPw').value;
-  const enc = new TextEncoder();
   let maxBytes = /^[0-9a-fA-F]+$/.test(v) ? 64 : 63;
-  while (enc.encode(v).length > maxBytes) {
+  while (UTF8_ENC.encode(v).length > maxBytes) {
     v = Array.from(v).slice(0, -1).join('');
     maxBytes = /^[0-9a-fA-F]+$/.test(v) ? 64 : 63;
   }
@@ -1123,7 +1141,7 @@ $('wPw').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   if (!canConnect()) {
     e.preventDefault();
-    if (wifi.pw && new TextEncoder().encode(wifi.pw).length < 8) wifiMsg('密码至少需要 8 位', 'bad');
+    if (wifi.pw && UTF8_ENC.encode(wifi.pw).length < 8) wifiMsg('密码至少需要 8 位', 'bad');
     return;
   }
   wifiConnect();
@@ -1182,7 +1200,7 @@ $('btList').addEventListener('click', e => {
 });
 
 /* ---- settings: AirPlay mirroring & audio switch (thinksmart-airplay.service) ---- */
-let airplayBusy = false;
+let airplayBusy = false, airplayEtag = '';
 function renderAirplay() {
   const ap = ui.airplay;
   const swEl = $('airplaySwitch'), noteEl = $('airplayNote');
@@ -1203,8 +1221,13 @@ function renderAirplay() {
 }
 async function pollAirplay() {
   try {
-    const r = await fetch('/api/airplay', { cache: 'no-store' });
+    const r = await fetch('/api/airplay', {
+      cache: 'no-store',
+      headers: airplayEtag ? { 'If-None-Match': airplayEtag } : undefined,
+    });
+    if (r.status === 304) return;
     if (r.ok) {
+      airplayEtag = r.headers.get('ETag') || '';
       ui.airplay = await r.json();
       renderAirplay();
     }
@@ -1212,6 +1235,7 @@ async function pollAirplay() {
 }
 $('airplaySwitch').addEventListener('click', async () => {
   if (airplayBusy) return;
+  airplayEtag = '';
   const want = !(ui.airplay && ui.airplay.enabled);
   airplayBusy = true;
   if (ui.airplay) ui.airplay = Object.assign({}, ui.airplay, { enabled: want });
@@ -1341,8 +1365,10 @@ function dayEl(t) {
   return el;
 }
 
+let liveMsgEl = null;
 function renderThread() {
   const box = $('messages');
+  liveMsgEl = null;
   box.textContent = '';
   let day = '';
   for (const m of ui.thread.messages) {
@@ -1374,9 +1400,9 @@ function upsertMessage(m) {
     const last = ui.thread.messages[ui.thread.messages.length - 1];
     if (m.time && (!last || !last.time || dayKey(last.time) !== dayKey(m.time))) box.insertBefore(dayEl(m.time), $('pending'));
     ui.thread.messages.push(m);
-    const end = box.scrollHeight - box.scrollTop - box.clientHeight < 260;
+    const end = chatOn() && (box.scrollHeight - box.scrollTop - box.clientHeight < 260);
     box.insertBefore(msgEl(m), $('pending'));
-    if (end && chatOn()) box.scrollTop = box.scrollHeight;
+    if (end) box.scrollTop = box.scrollHeight;
   }
   markLive();
   renderHead();
@@ -1386,11 +1412,12 @@ function upsertMessage(m) {
 function markLive() {
   // the reply being spoken right now: its logo gets a ring
   const box = $('messages');
-  box.querySelectorAll('.live').forEach(el => el.classList.remove('live'));
+  if (liveMsgEl && liveMsgEl.isConnected) liveMsgEl.classList.remove('live');
+  liveMsgEl = null;
   const last = ui.thread.messages[ui.thread.messages.length - 1];
   if (ui.status.state === 'speaking' && last && last.role === 'bot') {
     const el = box.querySelector(`[data-id="${last.id}"]`);
-    if (el) el.classList.add('live');
+    if (el) { el.classList.add('live'); liveMsgEl = el; }
   }
 }
 
@@ -1414,9 +1441,9 @@ function renderPending() {
     el.innerHTML = `<img class="tile" src="${esc(logoSrc(entryModel(ui.thread.entry)))}" alt="">` +
       `<div class="body"><span class="dots"><i></i><i></i><i></i></span><span class="label">正在思考</span></div>`;
   }
-  const box = $('messages'), end = box.scrollHeight - box.scrollTop - box.clientHeight < 260;
+  const box = $('messages'), end = chatOn() && (box.scrollHeight - box.scrollTop - box.clientHeight < 260);
   box.appendChild(el);
-  if (end && chatOn()) box.scrollTop = box.scrollHeight;
+  if (end) box.scrollTop = box.scrollHeight;
   renderHead();
 }
 
@@ -1531,6 +1558,7 @@ const handlers = {
     ui.bluetooth = b; renderBluetooth();
   },
   airplay(ap) {
+    airplayEtag = '';
     ui.airplay = ap; renderAirplay();
   },
   display(d) {
@@ -1721,7 +1749,7 @@ renderThread();
 connectEvents();
 setTimeout(() => {
   pollDisplayState();
-  pollAirplay();
+  if (!ui.airplay) pollAirplay();
   renderIp();
   wifiPrimeCached();
 }, 2100);

@@ -133,14 +133,40 @@ def write_user_brightness(val: int):
         pass
 
 
+_BLANK_PAUSE_MEMO = [0.0, ()]
+
+
 def set_blank_render_paused(paused: bool):
     """Pause WebKitWebProcess when screen is dark; resume when waking (unless AirPlay/Intercom owns screen)."""
     if not paused and (MIRROR_FLAG_PATH.exists() or INTERCOM_FLAG_PATH.exists()):
         return
+    if not paused:
+        _BLANK_PAUSE_MEMO[0] = 0.0
+        _BLANK_PAUSE_MEMO[1] = ()
     sig = signal.SIGSTOP if paused else signal.SIGCONT
     my_pid = os.getpid()
     my_uid = os.getuid()
+    now_m = time.monotonic()
+    if paused and PROC_ROOT == Path("/proc") and _BLANK_PAUSE_MEMO[1] and (now_m - _BLANK_PAUSE_MEMO[0]) < 30.0:
+        all_still_paused = True
+        for cpid in _BLANK_PAUSE_MEMO[1]:
+            try:
+                pdir = f"/proc/{cpid}"
+                if os.stat(pdir, follow_symlinks=False).st_uid != my_uid:
+                    all_still_paused = False
+                    break
+                with open(f"{pdir}/stat", "r", encoding="utf-8", errors="ignore") as sf:
+                    st_ch = sf.read(256).rsplit(")", 1)[1].split(None, 1)[0]
+                if st_ch not in ("T", "t"):
+                    all_still_paused = False
+                    break
+            except (OSError, IndexError):
+                all_still_paused = False
+                break
+        if all_still_paused:
+            return
     signaled = []
+    web_pids = []
     try:
         it = os.scandir(PROC_ROOT)
     except OSError:
@@ -163,6 +189,7 @@ def set_blank_render_paused(paused: bool):
                 if paused:
                     if not is_web:
                         continue
+                    web_pids.append(pid)
                 elif not (is_web or is_net or is_kiosk):
                     continue
                 with open(os.path.join(entry.path, "stat"), "r", encoding="utf-8", errors="ignore") as f:
@@ -176,6 +203,9 @@ def set_blank_render_paused(paused: bool):
                 signaled.append(pid)
             except (OSError, ValueError, IndexError):
                 pass
+    if paused and PROC_ROOT == Path("/proc") and web_pids:
+        _BLANK_PAUSE_MEMO[0] = now_m
+        _BLANK_PAUSE_MEMO[1] = tuple(web_pids)
     if signaled:
         logger.info(f"WebKitWebProcess {signaled} -> {'PAUSED (blank)' if paused else 'RESUMED (awake)'}")
 

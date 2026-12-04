@@ -25,6 +25,7 @@ Checkers (config 'wake_verify'):
 """
 import json
 import logging
+import math
 import pathlib
 import re
 import threading
@@ -230,7 +231,12 @@ class Verifier:
         audio = np.nan_to_num(np.asarray(audio, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
         # the hit comes right as the wake word ends; without some silence after it the recogniser
         # lacks right context for the last syllable (小麦小麦 came out as 洗澡麦洗脚麦)
-        win_rms = [float(np.sqrt(np.mean(audio[i:i + 1600] ** 2))) for i in range(0, max(len(audio) - 1599, 1), 800)]
+        win_rms = [
+            math.sqrt(float(np.dot(w, w)) / len(w))
+            for i in range(0, max(len(audio) - 1599, 1), 800)
+            for w in (audio[i:i + 1600],)
+            if len(w)
+        ]
         loudest = max(win_rms) if win_rms else 0.0
         if not np.isfinite(loudest):
             loudest = 0.0
@@ -241,7 +247,9 @@ class Verifier:
             trim_start = min(max(0, first_act - 4000), max(0, len(audio) - 12800))
             if trim_start >= 1600:
                 audio = audio[trim_start:]
-        audio = np.concatenate([audio * min(LEVEL / max(loudest, 1e-6), MAX_GAIN), np.zeros(TAIL, dtype=np.float32)]).astype(np.float32)
+        padded = np.zeros(len(audio) + TAIL, dtype=np.float32)
+        np.multiply(audio, min(LEVEL / max(loudest, 1e-6), MAX_GAIN), out=padded[:len(audio)])
+        audio = padded
         try:
             text = self.checker.text(audio)
         except Exception as e:

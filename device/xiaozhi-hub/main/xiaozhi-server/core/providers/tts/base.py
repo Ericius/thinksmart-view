@@ -134,7 +134,6 @@ class TTSProviderBase(ABC):
         )
 
     def handle_opus(self, opus_data: bytes):
-        logger.bind(tag=TAG).debug(f"推送数据到队列里面帧数～～ {len(opus_data)}")
         self.tts_audio_queue.put((SentenceType.MIDDLE, opus_data, None, getattr(self, 'current_sentence_id', None)))
 
     def handle_audio_file(self, file_audio: bytes, text):
@@ -569,11 +568,15 @@ class TTSProviderBase(ABC):
         # 需要上报的文本和音频列表
         enqueue_text = None
         enqueue_audio = []
+        pending_item = None
         while not self.conn.stop_event.is_set():
             text = None
             try:
                 try:
-                    item = self.tts_audio_queue.get(timeout=0.1)
+                    if pending_item is not None:
+                        item, pending_item = pending_item, None
+                    else:
+                        item = self.tts_audio_queue.get(timeout=0.1)
                     if len(item) == 4:
                         sentence_type, audio_datas, text, sentence_id = item
                     else:
@@ -587,7 +590,42 @@ class TTSProviderBase(ABC):
                 if self.conn.client_abort:
                     logger.bind(tag=TAG).debug("收到打断信号，跳过当前音频数据")
                     enqueue_text, enqueue_audio = None, []
+                    pending_item = None
                     continue
+
+                if (
+                    sentence_type == SentenceType.MIDDLE
+                    and isinstance(audio_datas, bytes)
+                    and text is None
+                ):
+                    batch = None
+                    while True:
+                        try:
+                            nxt = self.tts_audio_queue.get_nowait()
+                        except queue.Empty:
+                            break
+                        if len(nxt) == 4:
+                            n_st, n_ad, n_tx, n_sid = nxt
+                        else:
+                            n_st, n_ad, n_tx = nxt
+                            n_sid = None
+                        if (
+                            n_st == SentenceType.MIDDLE
+                            and isinstance(n_ad, bytes)
+                            and n_tx is None
+                            and n_sid == sentence_id
+                        ):
+                            if batch is None:
+                                batch = [audio_datas, n_ad]
+                            else:
+                                batch.append(n_ad)
+                            if len(batch) >= 32:
+                                break
+                        else:
+                            pending_item = nxt
+                            break
+                    if batch is not None:
+                        audio_datas = batch
 
                 # 收到下一个文本开始或会话结束时进行状态重置
                 if sentence_type is not SentenceType.MIDDLE:

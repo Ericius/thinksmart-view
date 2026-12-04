@@ -4,10 +4,12 @@ import asyncio
 import atexit
 import copy
 import functools
+import hashlib
 import io
 import json
 import os
 import sys
+import threading
 import time
 import wave
 from concurrent.futures import ThreadPoolExecutor
@@ -42,6 +44,32 @@ SECURITY_HEADERS = {
 KIOSK_ASR_MAX_BYTES = 16000 * 2 * 30  # /kiosk/asr 最多 30 秒音频（覆盖费曼讲题 25s 录音）
 KIOSK_TTS_MAX_CHARS = 200  # /kiosk/tts 一次最多合成字数
 KIOSK_TTS_RATE = 24000     # /kiosk/tts 返回的采样率：24 kHz
+_KIOSK_TTS_CACHE_LOCK = threading.Lock()
+_KIOSK_TTS_PCM_CACHE = {}  # (key) -> bytes
+_IDX_REQ_SESS = None
+_IDX_REQ_LOCK = threading.Lock()
+
+
+def _resample_kiosk_asr_pcm(pcm: bytes, in_rate: int) -> bytes:
+    if in_rate == 16000 or len(pcm) < 2:
+        return pcm
+    import numpy as np
+    src = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    out_n = max(1, int(round(len(src) * 16000.0 / in_rate)))
+    if out_n == 1 or len(src) == 1:
+        dst = src[:1]
+    elif in_rate == 48000 and len(src) >= 6:
+        n3 = (len(src) // 3) * 3
+        dst = src[:n3].reshape(-1, 3).mean(axis=1, dtype=np.float32)
+    else:
+        dst = np.interp(
+            np.linspace(0.0, len(src) - 1, out_n, dtype=np.float32),
+            np.arange(len(src), dtype=np.float32),
+            src,
+        ).astype(np.float32, copy=False)
+    np.rint(dst, out=dst)
+    np.clip(dst, -32768.0, 32767.0, out=dst)
+    return dst.astype("<i2").tobytes()
 
 
 def _wav(pcm: bytes, rate: int) -> bytes:
@@ -269,8 +297,24 @@ class AdminHandler:
     async def handle_kiosk_llm(self, request: web.Request):
         if not self._from_this_machine(request):
             return self._error("仅限本机", 403)
-        merged = await self._blocking(self._merged)
-        return self._json({"ok": True, **await self._kiosk_models(merged, request.query.get("device"))})
+        merged = await self._blocking(self._merged_ro)
+        device = request.query.get("device")
+        sess_rec = (llm_router.store().get(device) or {}).get("model") if device else None
+        env_gem = os.environ.get("THINKSMART_ALLOW_GEMINI", "")
+        memo = getattr(self, "_kiosk_llm_memo", None)
+        mkey = (id(merged), device or "", sess_rec or "", env_gem)
+        if memo is not None and memo[0] == mkey:
+            raw_b, etag = memo[1], memo[2]
+        else:
+            payload = {"ok": True, **await self._kiosk_models(merged, device)}
+            raw_b = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            etag = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+            self._kiosk_llm_memo = (mkey, raw_b, etag)
+        hdrs = {**SECURITY_HEADERS, "ETag": etag}
+        inm = request.headers.get("If-None-Match")
+        if inm and inm == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
 
     async def _kiosk_models(self, merged: dict, device: str = None) -> dict:
         data = pages.describe_llm(merged)
@@ -306,7 +350,7 @@ class AdminHandler:
         device = str(body.get("device") or "")
         if not device:
             return self._error("缺少 device", 400)
-        merged = await self._blocking(self._merged)
+        merged = await self._blocking(self._merged_ro)
         kind = body.get("kind")
         if kind == "api" and str(body.get("vendor") or "").lower() == "gemini" and not llm_router.gemini_enabled(merged):
             return self._error("已按策略停用 Gemini 模型，请使用 GPT 或 DeepSeek 模型", 400)
@@ -396,27 +440,27 @@ class AdminHandler:
             return self._error("要 10 秒以内的单声道 16 位 PCM", 400)
         if len(pcm) % 2 == 1:
             pcm = pcm[:-1]
-        if in_rate != 16000 and len(pcm) >= 2:
-            import numpy as np
-            src = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
-            out_n = max(1, int(round(len(src) * 16000.0 / in_rate)))
-            if out_n == 1 or len(src) == 1:
-                dst = src[:1]
-            else:
-                dst = np.interp(
-                    np.linspace(0.0, len(src) - 1, out_n, dtype=np.float32),
-                    np.arange(len(src), dtype=np.float32),
-                    src,
-                )
-            pcm = np.clip(np.rint(dst), -32768, 32767).astype("<i2").tobytes()
-        if len(pcm) < 2 or len(pcm) > KIOSK_ASR_MAX_BYTES:
+        if in_rate == 16000 and (len(pcm) < 2 or len(pcm) > KIOSK_ASR_MAX_BYTES):
             return self._error("要 10 秒以内的 16kHz 单声道 16 位 PCM", 400)
+        if in_rate != 16000:
+            est_out_bytes = int(round((len(pcm) // 2) * 16000.0 / in_rate)) * 2
+            if est_out_bytes < 2 or est_out_bytes > KIOSK_ASR_MAX_BYTES:
+                return self._error("要 10 秒以内的 16kHz 单声道 16 位 PCM", 400)
         started = time.monotonic()
+
+        def _run_kiosk_asr(raw_pcm: bytes, rate_hz: int):
+            p16 = _resample_kiosk_asr_pcm(raw_pcm, rate_hz) if rate_hz != 16000 else raw_pcm
+            if len(p16) < 2 or len(p16) > KIOSK_ASR_MAX_BYTES:
+                return None
+            return asr.recognize_pcm(p16)
+
         try:
-            text = await self._blocking_media(asr.recognize_pcm, pcm)
+            text = await self._blocking_media(_run_kiosk_asr, pcm, in_rate)
         except Exception as e:
             self.logger.bind(tag=TAG).warning(f"/kiosk/asr 识别失败: {e}")
             return self._error("语音识别服务暂时不可用", 502)
+        if text is None:
+            return self._error("要 10 秒以内的 16kHz 单声道 16 位 PCM", 400)
         return self._json({"ok": True, "text": text, "ms": round((time.monotonic() - started) * 1000)})
 
     async def handle_kiosk_tts(self, request: web.Request):
@@ -497,6 +541,12 @@ class AdminHandler:
                 from core.utils import mac_failover
                 import requests as _reqs
                 mac_failover.register_primary("tts", a_url)
+                ckey = ("IndexStreamTTS", a_url, voice, text)
+                if not mac_failover.use_backup("tts"):
+                    with _KIOSK_TTS_CACHE_LOCK:
+                        hit_pcm = _KIOSK_TTS_PCM_CACHE.get(ckey)
+                    if hit_pcm:
+                        return hit_pcm
                 tried_backup = False
                 if mac_failover.use_backup("tts"):
                     tried_backup = True
@@ -504,7 +554,15 @@ class AdminHandler:
                     if bak_pcm and len(bak_pcm) >= 400:
                         return bak_pcm[:len(bak_pcm) & ~1]
                 try:
-                    with _reqs.post(
+                    global _IDX_REQ_SESS
+                    post_fn = _reqs.post
+                    if getattr(_reqs.post, "__module__", "").startswith("requests"):
+                        with _IDX_REQ_LOCK:
+                            if _IDX_REQ_SESS is None:
+                                _IDX_REQ_SESS = _reqs.Session()
+                                _IDX_REQ_SESS.trust_env = False
+                            post_fn = _IDX_REQ_SESS.post
+                    with post_fn(
                         a_url,
                         json={"text": text, "character": voice},
                         timeout=(3.0, 18.0),
@@ -530,6 +588,11 @@ class AdminHandler:
                     out = self._decode_tts_http_bytes(raw, ctype)
                     if out:
                         mac_failover.note_ok("tts")
+                        if len(out) <= 524288:
+                            with _KIOSK_TTS_CACHE_LOCK:
+                                _KIOSK_TTS_PCM_CACHE[ckey] = out
+                                while len(_KIOSK_TTS_PCM_CACHE) > 24 or sum(len(v) for v in _KIOSK_TTS_PCM_CACHE.values()) > 2 * 1024 * 1024:
+                                    _KIOSK_TTS_PCM_CACHE.pop(next(iter(_KIOSK_TTS_PCM_CACHE)), None)
                         return out
                     mac_failover.mark_failed("tts", f"BAD_BODY_{str(ctype or '').split(';')[0].strip()[:20]}")
                     if not tried_backup:
@@ -605,11 +668,15 @@ class AdminHandler:
         device = request.query.get("device") or ""
         if not device:
             return self._error("缺少 device", 400)
-        cfg = chat_history.settings(await self._blocking(self._merged_ro))
-        try:
-            limit = max(1, min(int(request.query.get("limit") or cfg["display_limit"]), 500))
-        except ValueError:
-            return self._error("limit 要是数字", 400)
+        raw_limit = request.query.get("limit")
+        if raw_limit:
+            try:
+                limit = max(1, min(int(raw_limit), 500))
+            except ValueError:
+                return self._error("limit 要是数字", 400)
+        else:
+            cfg = chat_history.settings(await self._blocking(self._merged_ro))
+            limit = max(1, min(int(cfg["display_limit"]), 500))
         models = await self._blocking(chat_history.history, device, limit)
         return self._json({"ok": True, "models": models})
 
@@ -622,7 +689,7 @@ class AdminHandler:
             return self._error("缺少 device", 400)
         online = [c for c in (connections.get(i["session_id"]) for i in connections.snapshot()
                               if i["device_id"] == device) if c is not None]
-        merged = await self._blocking(self._merged)
+        merged = await self._blocking(self._merged_ro)
         model_opt = str(body.get("model") or "").strip() or None
         result = await self._blocking(chat_history.clear, device, merged, bool(body.get("memory_only")), online, model_opt)
         return self._json({"ok": True, **result})
@@ -924,7 +991,7 @@ class AdminHandler:
             return self._error("仅限本机内部服务调用", 403)
         body = await self._read_json(request)
         try:
-            merged = await self._blocking(self._merged)
+            merged = await self._blocking(self._merged_ro)
             result = await self._blocking(kiosk_voice.save, body.get("values"), merged, self.config_path)
         except ValueError as e:
             return self._error(str(e), 400)
@@ -984,7 +1051,7 @@ class AdminHandler:
         from core.agent import asr_text
         from core.agent.call_names import learner
 
-        merged_d = await self._blocking(self._merged)
+        merged_d = await self._blocking(self._merged_ro)
         st_d = await self._blocking(collect_status, self.config, merged_d)
         ver = await self._blocking(self.updater.version)
         upd_st = await self._blocking(self.updater.status)
@@ -1005,6 +1072,8 @@ class AdminHandler:
 
         call_names.clear_cache()
         tts_phrase_cache.clear()
+        with _KIOSK_TTS_CACHE_LOCK:
+            _KIOSK_TTS_PCM_CACHE.clear()
         cdir = call_names._cache_dir
         if cdir.is_dir():
             for fp in cdir.glob("*.opus"):
@@ -1043,7 +1112,7 @@ class AdminHandler:
             import re as _re
 
             def _build_pv():
-                merged_p = self._merged()
+                merged_p = self._merged_ro()
                 p_ov = body.get("prompt")
                 if isinstance(p_ov, str):
                     merged_p = {**merged_p, "prompt": p_ov[:8000]}

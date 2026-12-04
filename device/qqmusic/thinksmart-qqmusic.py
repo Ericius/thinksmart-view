@@ -6681,6 +6681,18 @@ class QQMusicEngine:
             resp['queue'] = queue_snap
         return resp
 
+    def radio_catalog_sig(self):
+        cfg = load_config()
+        favs_raw = cfg.get('radio_favs')
+        favs = tuple(str(x) for x in favs_raw if isinstance(x, str) and x in RADIO_BY_ID) if isinstance(favs_raw, list) else ()
+        with self._lock:
+            self._snapshot_radio_progress_locked()
+            prog_sig = tuple(sorted((k, repr(v)) for k, v in self._radio_prog.items()))
+            cur_t = self.queue[self.index] if (self.playing and 0 <= self.index < len(self.queue)) else None
+            active_id = str(cur_t.get('radio_id') or '') if cur_t else ''
+            is_playing = bool(self.playing and not self.paused and not getattr(self, 'ambient_preset', None))
+        return (favs, prog_sig, active_id, is_playing, _get_radio_audio_mode(cfg))
+
     def radio_catalog_public(self) -> dict:
         _prewarm_live_radio_hosts()
         cfg = load_config()
@@ -8921,11 +8933,40 @@ def make_app(ctrl_pool=None) -> web.Application:
         res = await asyncio.get_running_loop().run_in_executor(None, qq_smartbox, q)
         return web.json_response(res)
 
+    toplist_http_memo = {}
+    _orig_qq_toplist = qq_toplist
+    playlists_http_memo = {'sig': None, 'body': b'', 'etag': ''}
+    lyrics_http_memo = {'key': None, 'body': b'', 'etag': ''}
+    _FAV_MID_RE = re.compile(r'[0-9A-Za-z]{6,24}')
+
     async def toplist(req):
         rq = req.query.get('id', '')
         top_id = int(rq) if (rq.isascii() and rq.isdigit() and len(rq) <= 9) else 26
+        force = req.query.get('refresh') == '1'
+        now_m = time.monotonic()
+        hit = toplist_http_memo.get(top_id)
+        if not force and hit is not None and qq_toplist is _orig_qq_toplist and hit[0][0] > 0 and (now_m - hit[3]) < 300.0:
+            raw_b, etag = hit[1], hit[2]
+            hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
+            if req.headers.get('If-None-Match') == etag:
+                return web.Response(status=304, headers=hdrs)
+            return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
         tracks = await asyncio.get_running_loop().run_in_executor(None, qq_toplist, top_id, 40)
-        return web.json_response({'ok': True, 'toplists': TOPLISTS, 'tracks': tracks})
+        tsig = (len(tracks), tracks[0].get('mid') if tracks else '', tracks[-1].get('mid') if tracks else '')
+        now_m = time.monotonic()
+        if hit is not None and hit[0] == tsig:
+            raw_b, etag = hit[1], hit[2]
+            toplist_http_memo[top_id] = (tsig, raw_b, etag, now_m)
+        else:
+            raw_b = _COMPACT_DUMPS({'ok': True, 'toplists': TOPLISTS, 'tracks': tracks}).encode('utf-8')
+            etag = f'"tl-{_hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+            if len(toplist_http_memo) >= 16 and top_id not in toplist_http_memo:
+                toplist_http_memo.clear()
+            toplist_http_memo[top_id] = (tsig, raw_b, etag, now_m)
+        hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
+        if not force and req.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
     def _cached_local_500():
         if search_local is not _ORIG_SEARCH_LOCAL:
@@ -8947,7 +8988,25 @@ def make_app(ctrl_pool=None) -> web.Application:
             loop.run_in_executor(None, (lambda: qq_user_playlists(force=True)) if force else qq_user_playlists),
             loop.run_in_executor(None, _cached_local_500),
         )
-        return web.json_response({'ok': True, 'playlists': pls, 'usb_tracks': usb})
+        psig = (
+            tuple((p.get('id'), p.get('count'), p.get('name')) for p in pls if isinstance(p, dict)),
+            len(usb),
+            usb[0].get('url') if usb else '',
+            usb[-1].get('url') if usb else '',
+            _LOCAL_ALL_CACHE.get('sig'),
+        )
+        if playlists_http_memo['sig'] == psig and playlists_http_memo['etag']:
+            raw_b, etag = playlists_http_memo['body'], playlists_http_memo['etag']
+        else:
+            raw_b = _COMPACT_DUMPS({'ok': True, 'playlists': pls, 'usb_tracks': usb}).encode('utf-8')
+            etag = f'"pl-{_hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+            playlists_http_memo['sig'] = psig
+            playlists_http_memo['body'] = raw_b
+            playlists_http_memo['etag'] = etag
+        hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
+        if not force and req.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def playlist_tracks(req):
         body = await _json_body(req)
@@ -8963,7 +9022,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         else:
             body = await _json_body(req)
             mid = str(body.get('mid') or '')
-        if not re.fullmatch(r'[0-9A-Za-z]{6,24}', mid):
+        if not _FAV_MID_RE.fullmatch(mid):
             return web.json_response({'ok': False, 'error': '不是 QQ 音乐的歌，没法收藏'}, status=400)
         loop = asyncio.get_running_loop()
         if req.method == 'GET':
@@ -9174,12 +9233,26 @@ def make_app(ctrl_pool=None) -> web.Application:
             seq = getattr(engine, 'lyrics_seq', 1)
             t = engine.queue[engine.index] if (engine.playing and 0 <= engine.index < len(engine.queue)) else None
             mid = str(t.get('mid') or '') if t else ''
-            lrc = list(engine.lyrics[:300]) if engine.playing else []
-        etag = f'"{seq}-{mid}-{len(lrc)}"'
+            lrc_len = len(engine.lyrics[:300]) if engine.playing else 0
+            lkey = (seq, mid, lrc_len)
+            lrc = None
+            if lyrics_http_memo['key'] != lkey:
+                lrc = list(engine.lyrics[:300]) if engine.playing else []
+        etag = f'"{seq}-{mid}-{lrc_len}"'
+        hdrs = {'ETag': etag, 'Cache-Control': 'no-cache'}
         if req.headers.get('If-None-Match') == etag:
-            return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
-        return web.json_response({'ok': True, 'seq': seq, 'mid': mid, 'lyrics': lrc},
-                                 headers={'ETag': etag, 'Cache-Control': 'no-cache'})
+            return web.Response(status=304, headers=hdrs)
+        if lyrics_http_memo['key'] == lkey and lyrics_http_memo['body']:
+            raw_b = lyrics_http_memo['body']
+        else:
+            if lrc is None:
+                with engine._lock:
+                    lrc = list(engine.lyrics[:300]) if engine.playing else []
+            raw_b = _COMPACT_DUMPS({'ok': True, 'seq': seq, 'mid': mid, 'lyrics': lrc}).encode('utf-8')
+            lyrics_http_memo['key'] = lkey
+            lyrics_http_memo['body'] = raw_b
+            lyrics_http_memo['etag'] = etag
+        return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def ambient_api(req):
         if req.method == 'GET':
@@ -9297,9 +9370,17 @@ def make_app(ctrl_pool=None) -> web.Application:
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=svg_bytes, content_type='image/svg+xml', headers=hdrs)
 
-    radio_http_memo = {'body': b'', 'etag': ''}
+    radio_http_memo = {'sig': None, 'body': b'', 'etag': ''}
 
     async def radio_list_api(req):
+        can_fast = (getattr(engine.radio_catalog_public, '__func__', None) is QQMusicEngine.radio_catalog_public)
+        rsig = engine.radio_catalog_sig() if can_fast else None
+        if rsig is not None and rsig == radio_http_memo['sig'] and radio_http_memo['etag']:
+            etag = radio_http_memo['etag']
+            hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
+            if req.headers.get('If-None-Match') == etag:
+                return web.Response(status=304, headers=hdrs)
+            return web.Response(body=radio_http_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
         payload = await asyncio.get_running_loop().run_in_executor(ctrl_pool, engine.radio_catalog_public)
         body_b = _COMPACT_DUMPS(payload).encode('utf-8')
         if body_b == radio_http_memo['body'] and radio_http_memo['etag']:
@@ -9308,6 +9389,8 @@ def make_app(ctrl_pool=None) -> web.Application:
             etag = f'"{_hashlib.blake2b(body_b, digest_size=8).hexdigest()}"'
             radio_http_memo['body'] = body_b
             radio_http_memo['etag'] = etag
+        if rsig is not None:
+            radio_http_memo['sig'] = rsig
         hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
         if req.headers.get('If-None-Match') == etag:
             return web.Response(status=304, headers=hdrs)

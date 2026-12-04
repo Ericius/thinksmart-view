@@ -1043,11 +1043,21 @@ async function ensureServerLatency(sid){
   const seq=++latReqSeq;
   const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),10000);
   try{
-    const r=await fetch('/api/server_latency?id='+encodeURIComponent(sid),{cache:'no-store',signal:ac.signal});
+    const r=await fetch('/api/server_latency?id='+encodeURIComponent(sid),{
+      cache:'no-store',
+      signal:ac.signal,
+      headers:(cached&&cached._etag)?{'If-None-Match':cached._etag}:undefined
+    });
+    if(r.status===304&&cached){
+      cached._at=monoNow();
+      latFailAt.delete(sid);
+      return cached;
+    }
     if(!r.ok){latFailAt.set(sid,monoNow());return null}
     const j=await r.json();
     if(j&&j.ok&&j.unicom){
       j._at=monoNow();
+      j._etag=r.headers.get('ETag')||'';
       latFailAt.delete(sid);
       srvLatCache.set(sid,j);
       if(selectedId===sid)renderDetailUnicom(sid);

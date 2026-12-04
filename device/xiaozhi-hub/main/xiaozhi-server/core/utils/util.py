@@ -456,10 +456,7 @@ async def audio_to_data(
                     chunk += b"\x00" * (frame_size * 2 - len(chunk))
 
                 if is_opus:
-                    # 转换为numpy数组处理
-                    np_frame = np.frombuffer(chunk, dtype=np.int16)
-                    # 编码Opus数据
-                    frame_data = encoder.encode(np_frame.tobytes(), frame_size)
+                    frame_data = encoder.encode(chunk if isinstance(chunk, bytes) else bytes(chunk), frame_size)
                 else:
                     frame_data = chunk if isinstance(chunk, bytes) else bytes(chunk)
 
@@ -560,8 +557,7 @@ def pcm_to_data_stream(raw_data, is_opus=True, callback: Callable[[Any], Any] = 
             if is_opus:
                 if using_temp_encoder:
                     # 使用临时编码器（仅用于独立音频场景）
-                    np_frame = np.frombuffer(chunk, dtype=np.int16)
-                    frame_data = encoder.encode(np_frame.tobytes(), frame_size)
+                    frame_data = encoder.encode(chunk if isinstance(chunk, bytes) else bytes(chunk), frame_size)
                     callback(frame_data)
                 else:
                     # 使用外部编码器（TTS流式场景,保持状态连续）

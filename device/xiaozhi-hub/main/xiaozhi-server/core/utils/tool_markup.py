@@ -60,6 +60,8 @@ class ToolMarkupFilter:
     def feed(self, text):
         if not text:
             return ""
+        if not self._buf and not self._in_call and not self._skip_break and "<" not in text:
+            return text
         buf = self._buf + text
         out = []
         pos = self._eat_break(buf, 0) if self._skip_break else 0
@@ -113,5 +115,7 @@ class ToolMarkupFilter:
 
 def strip_tool_markup(text):
     """一次性过滤整段文字。"""
+    if not text or "<" not in text:
+        return text or ""
     f = ToolMarkupFilter()
     return f.feed(text) + f.flush()

@@ -76,17 +76,31 @@ def is_echo(conn, text, *, last_voice_ms=None) -> bool:
     last_voice = (raw_lv or 0) / 1000.0
     if done and not conn.client_is_speaking and last_voice - done > AFTER_END_USER:
         return False  # 喇叭停了之后还在说：是人
-    blocks = SequenceMatcher(None, heard, _state(conn)["text"], autojunk=False).get_matching_blocks()
+    st_txt = _state(conn)["text"]
+    if heard in st_txt:
+        return True
+    st_chars = set(st_txt)
+    if sum(1 for c in heard if c in st_chars) / len(heard) < MIN_SHARE:
+        return False
+    blocks = SequenceMatcher(None, heard, st_txt, autojunk=False).get_matching_blocks()
     return sum(b.size for b in blocks) / len(heard) >= MIN_SHARE
 
 
 def level_db(frames) -> float:
     """这句话里最响的 60ms 的音量（16kHz PCM 帧），单位 dBFS。只用于日志，方便调参时对照。"""
-    raw = b"".join(frames)
+    raw = frames[0] if len(frames) == 1 else b"".join(frames)
     raw = raw[:len(raw) & ~1]
     if not raw:
         return -120.0
-    pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
+    pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32)
+    pcm *= np.float32(1.0 / 32768.0)
     step = 960
-    rms = [np.sqrt(np.mean(pcm[i:i + step] ** 2)) for i in range(0, len(pcm), step)]
-    return float(20 * np.log10(max(max(rms), 1e-6)))
+    full_n = (len(pcm) // step) * step
+    max_ms = 0.0
+    if full_n:
+        blks = pcm[:full_n].reshape(-1, step)
+        max_ms = float(np.einsum("ij,ij->i", blks, blks).max()) / step
+    if full_n < len(pcm):
+        tail = pcm[full_n:]
+        max_ms = max(max_ms, float(np.dot(tail, tail)) / len(tail))
+    return float(20 * np.log10(max(float(np.sqrt(max_ms)), 1e-6)))

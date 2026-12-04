@@ -1105,8 +1105,11 @@ class _Stop(Exception):
     pass
 
 
+_NAT_SPLIT_RE = re.compile(r'(\d+)')
+
+
 def _natural_key(s: str):
-    return [int(x) if x.isdigit() else x for x in re.split(r'(\d+)', s.lower())]
+    return [int(x) if x.isdigit() else x for x in _NAT_SPLIT_RE.split(s.lower())]
 
 
 def _same_file_there(p: Path, size: int) -> bool:
@@ -3098,9 +3101,20 @@ class Admin:
             return files, folders, roots, trash
 
         files, folders, roots, trash = await asyncio.get_running_loop().run_in_executor(None, _collect_songs)
-        return jok(files=files, folders=folders, roots=roots, trash=trash, max_upload=MAX_UPLOAD,
-                   exts=[e[1:] for e in AUDIO_EXTS], local_dir=str(MUSIC_LOCAL),
-                   job=self.job.public() if self.job else None)
+        payload = dict(ok=True, files=files, folders=folders, roots=roots, trash=trash, max_upload=MAX_UPLOAD,
+                       exts=[e[1:] for e in AUDIO_EXTS], local_dir=str(MUSIC_LOCAL),
+                       job=self.job.public() if self.job else None)
+        memo = getattr(self, '_songs_http_memo', None)
+        if memo is not None and memo[0] == payload:
+            raw_b, etag = memo[1], memo[2]
+        else:
+            raw_b = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            etag = f'"sg-{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+            self._songs_http_memo = (payload, raw_b, etag)
+        hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
+        if request is not None and hasattr(request, 'headers') and request.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def upload(self, request):
         q = request.query
@@ -3428,8 +3442,13 @@ class Admin:
         return jok(title=os.path.splitext(p.name)[0])
 
     async def qq(self, method, path, body=None):
+        is_lite = (method == 'GET' and path == '/api/music/status?lite=1' and body is None)
+        lite_memo = getattr(self, '_qq_lite_memo', None) if is_lite else None
+        req_hdrs = {'If-None-Match': lite_memo[0]} if (lite_memo and lite_memo[0]) else None
         try:
-            async with self.sess.request(method, QQ_API + path, json=body, timeout=aiohttp.ClientTimeout(total=12)) as r:
+            async with self.sess.request(method, QQ_API + path, json=body, headers=req_hdrs, timeout=aiohttp.ClientTimeout(total=12)) as r:
+                if r.status == 304 and lite_memo is not None:
+                    return dict(lite_memo[1])
                 raw = await read_resp_bounded(r, 1024 * 1024)
                 try:
                     j = json.loads(raw.decode('utf-8'))
@@ -3437,7 +3456,12 @@ class Admin:
                     j = {}
                 if r.status >= 400:
                     raise ApiError((j.get('error') if isinstance(j, dict) else '') or '大屏音乐服务没有响应', 502)
-                return j if isinstance(j, dict) else {}
+                out = j if isinstance(j, dict) else {}
+                if is_lite:
+                    et = r.headers.get('ETag') if hasattr(r, 'headers') else None
+                    if et:
+                        self._qq_lite_memo = (et, dict(out))
+                return out
         except (aiohttp.ClientError, asyncio.TimeoutError):
             raise ApiError('大屏音乐服务暂时连不上', 502)
 
@@ -3447,12 +3471,26 @@ class Admin:
         amb = j.get('ambient') if isinstance(j.get('ambient'), dict) else {}
         amb_lbl = amb.get('name') or amb.get('primary_name') or amb.get('label') or ''
         if (not j.get('playing')) and amb_lbl:
-            return jok(playing=True, paused=False, title=amb_lbl,
-                       artist='助眠声景', local=False, live=True,
-                       elapsed=0, duration=0, volume=j.get('volume'))
-        return jok(playing=bool(j.get('playing')), paused=bool(j.get('paused')), title=t.get('title', ''),
-                   artist=t.get('artist', ''), local=bool(t.get('file') or t.get('is_local')), live=bool(t.get('is_live')),
-                   elapsed=j.get('elapsed') or 0, duration=j.get('duration') or 0, volume=j.get('volume'))
+            payload = dict(ok=True, playing=True, paused=False, title=amb_lbl,
+                           artist='助眠声景', local=False, live=True,
+                           elapsed=0, duration=0, volume=j.get('volume'))
+        else:
+            payload = dict(ok=True, playing=bool(j.get('playing')), paused=bool(j.get('paused')), title=t.get('title', ''),
+                           artist=t.get('artist', ''), local=bool(t.get('file') or t.get('is_local')), live=bool(t.get('is_live')),
+                           elapsed=j.get('elapsed') or 0, duration=j.get('duration') or 0, volume=j.get('volume'))
+        if _request is None or not hasattr(_request, 'headers'):
+            return jok(**{k: v for k, v in payload.items() if k != 'ok'})
+        memo = getattr(self, '_ms_http_memo', None)
+        if memo is not None and memo[0] == payload:
+            raw_b, etag = memo[1], memo[2]
+        else:
+            raw_b = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            etag = f'"ms-{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+            self._ms_http_memo = (payload, raw_b, etag)
+        hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
+        if _request.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def music_control(self, request):
         d = await json_body(request, 1024)
@@ -4792,22 +4830,32 @@ class Admin:
         async def _probe_intercom_and_home():
             async def _p_ic():
                 with contextlib.suppress(Exception):
+                    ic_memo = getattr(self, '_ic_stat_memo', None)
+                    hdrs_ic = {'X-Intercom-Msg': '1', 'Origin': INTERCOM_API}
+                    if ic_memo and ic_memo[0]:
+                        hdrs_ic['If-None-Match'] = ic_memo[0]
                     async with self.sess.get(
                         INTERCOM_API + '/api/intercom/status',
-                        headers={'X-Intercom-Msg': '1', 'Origin': INTERCOM_API},
+                        headers=hdrs_ic,
                         timeout=aiohttp.ClientTimeout(total=0.8),
                     ) as ri:
-                        if ri.status == 200:
+                        ij = None
+                        if ri.status == 304 and ic_memo:
+                            ij = ic_memo[1]
+                        elif ri.status == 200:
                             ij = json.loads((await read_resp_bounded(ri, 8192)).decode('utf-8'))
-                            if isinstance(ij, dict) and ij.get('ok'):
-                                if 'shutter_closed' in ij:
-                                    snap['device']['shutter_closed'] = bool(ij['shutter_closed'])
-                                if snap['device']['mic_on'] is None and 'hw_mic_muted' in ij:
-                                    snap['device']['mic_on'] = not bool(ij['hw_mic_muted'])
-                                snap['device']['airplay_mirroring'] = bool(ij.get('mirroring'))
-                                snap['device']['intercom_in_call'] = bool(ij.get('in_call'))
-                                snap['device']['intercom_viewers'] = _int_or(ij.get('viewers'), 0, 0, 99)
-                                snap['device']['intercom_listeners'] = _int_or(ij.get('listeners'), 0, 0, 99)
+                            et_ic = ri.headers.get('ETag') if hasattr(ri, 'headers') else None
+                            if et_ic and isinstance(ij, dict):
+                                self._ic_stat_memo = (et_ic, ij)
+                        if isinstance(ij, dict) and ij.get('ok'):
+                            if 'shutter_closed' in ij:
+                                snap['device']['shutter_closed'] = bool(ij['shutter_closed'])
+                            if snap['device']['mic_on'] is None and 'hw_mic_muted' in ij:
+                                snap['device']['mic_on'] = not bool(ij['hw_mic_muted'])
+                            snap['device']['airplay_mirroring'] = bool(ij.get('mirroring'))
+                            snap['device']['intercom_in_call'] = bool(ij.get('in_call'))
+                            snap['device']['intercom_viewers'] = _int_or(ij.get('viewers'), 0, 0, 99)
+                            snap['device']['intercom_listeners'] = _int_or(ij.get('listeners'), 0, 0, 99)
 
             async def _p_hm():
                 with contextlib.suppress(Exception):

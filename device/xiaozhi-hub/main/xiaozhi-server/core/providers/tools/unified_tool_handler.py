@@ -66,12 +66,25 @@ class UnifiedToolHandler:
     def get_functions(self) -> List[Dict[str, Any]]:
         """获取所有工具的函数描述（当设备原生 MCP 已提供 self.music.play 时自动去重隐藏 play_music）"""
         funcs = self.tool_manager.get_function_descriptions()
+        tm_dict = getattr(self.tool_manager, "__dict__", {})
+        can_memo = (
+            funcs is tm_dict.get("_cached_function_descriptions")
+            and "has_tool" not in tm_dict
+        )
+        if can_memo:
+            memo = getattr(self, "_funcs_memo", None)
+            if memo is not None and memo[0] is funcs:
+                return memo[1]
         if self.tool_manager.has_tool("self_music_play") or self.tool_manager.has_tool("self.music.play"):
-            funcs = [
+            out = [
                 f for f in funcs
                 if (f.get("function") or {}).get("name") != "play_music"
             ]
-        return funcs
+        else:
+            out = funcs
+        if can_memo:
+            self._funcs_memo = (funcs, out)
+        return out
 
     def current_support_functions(self) -> List[str]:
         """获取当前支持的函数名称列表"""

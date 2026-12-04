@@ -17,6 +17,7 @@ _lib.opus_decode.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int32, c
 _lib.opus_decoder_destroy.argtypes = [ctypes.c_void_p]
 
 APPLICATION_VOIP = 2048
+_INV_32768 = np.float32(1.0 / 32768.0) if callable(getattr(np, 'float32', None)) else (1.0 / 32768.0)
 
 
 class Encoder:
@@ -53,7 +54,7 @@ class Decoder:
         n = _lib.opus_decode(self._st, packet, len(packet), self._out.ctypes.data, len(self._out), 0)
         if n < 0:
             raise RuntimeError(f'opus_decode: {n}')
-        return self._out[:n].astype(np.float32) / 32768.0
+        return self._out[:n].astype(np.float32) * _INV_32768
 
     def __del__(self):
         if getattr(self, '_st', None):

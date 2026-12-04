@@ -234,6 +234,15 @@ class ChatDB:
             "WHERE device=? AND model=? ORDER BY id DESC LIMIT ?", (device, model, int(limit)))
         return [_row(r) for r in reversed(rows)]
 
+    def recent_display(self, device, model, limit: int) -> List[dict]:
+        rows = self._fetchall(
+            "SELECT id, role, content, created FROM messages "
+            "WHERE device=? AND model=? AND role IN ('user', 'assistant') "
+            "AND (tool_calls IS NULL OR tool_calls = '') ORDER BY id DESC LIMIT ?",
+            (device, model, int(limit)),
+        )
+        return [{"id": r[0], "role": r[1], "content": r[2], "tool_calls": None, "created": r[3]} for r in reversed(rows)]
+
     def after(self, device, model, after_id: int, limit: int = None) -> List[dict]:
         sql = ("SELECT id, role, content, tool_calls, tool_call_id, created FROM messages "
                "WHERE device=? AND model=? AND id>? ORDER BY id")
@@ -453,13 +462,28 @@ def estimate_tokens(text) -> int:
         return 0
     if not isinstance(text, str):
         text = json.dumps(text, ensure_ascii=False)
-    wide = sum(1 for c in text if ord(c) > 127)
-    return wide + (len(text) - wide + 3) // 4
+    if text.isascii():
+        return (len(text) + 3) // 4
+    ascii_n = len(text.encode("ascii", "ignore"))
+    wide = len(text) - ascii_n
+    return wide + (ascii_n + 3) // 4
 
 
 def _msg_tokens(m) -> int:
-    get = m.get if isinstance(m, dict) else lambda k: getattr(m, k, None)
-    return estimate_tokens(get("content")) + estimate_tokens(get("tool_calls")) + 4
+    if isinstance(m, dict):
+        return estimate_tokens(m.get("content")) + estimate_tokens(m.get("tool_calls")) + 4
+    c = getattr(m, "content", None)
+    tc = getattr(m, "tool_calls", None)
+    cached = getattr(m, "_tok_cache", None)
+    if cached is not None and cached[0] is c and cached[1] is tc and tc is None:
+        return cached[2]
+    val = estimate_tokens(c) + estimate_tokens(tc) + 4
+    if tc is None:
+        try:
+            m._tok_cache = (c, None, val)
+        except Exception:
+            pass
+    return val
 
 
 def select_window(messages: list, max_messages: int, max_tokens: int) -> int:
@@ -857,8 +881,13 @@ def history(device: str, limit: int, models: List[str] = None) -> Dict[str, list
     out = {}
     for name in models or store.models(device):
         items = []
-        # 多取一些：工具消息不显示
-        for r in store.recent(device, name, limit * 3):
+        # 优先仅查询无 tool_calls 的 user/assistant 行，免扫大体积 tool JSON
+        rows_iter = (
+            store.recent_display(device, name, limit + 16)
+            if hasattr(store, "recent_display")
+            else store.recent(device, name, limit * 3)
+        )
+        for r in rows_iter:
             if r["role"] not in ("user", "assistant") or r["tool_calls"]:
                 continue
             text = _display_text(r["content"])

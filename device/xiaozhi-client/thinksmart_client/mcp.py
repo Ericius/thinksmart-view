@@ -9,6 +9,7 @@ import json
 import logging
 import math
 import re
+import time
 
 from . import bridge
 
@@ -185,16 +186,21 @@ def _brief(view):
     return {k: view[k] for k in ('id', 'type', 'label', 'when', 'in', 'repeat') if view.get(k) not in (None, '')}
 
 
-async def _wpctl(*args):
+_VOL_RE = re.compile(r'([\d.]+)')
+_ORIG_SUBPROC_EXEC = asyncio.create_subprocess_exec
+_VOL_MEMO = [0.0, None]
+
+
+async def _wpctl_rc(*args):
     try:
         p = await asyncio.create_subprocess_exec(
             'wpctl', *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
         )
     except OSError:
-        return ''
+        return -1, ''
     try:
         out, _ = await asyncio.wait_for(p.communicate(), timeout=5.0)
-        return out.decode()
+        return p.returncode, out.decode()
     except BaseException as exc:
         try:
             p.kill()
@@ -205,8 +211,15 @@ async def _wpctl(*args):
         except Exception:
             pass
         if isinstance(exc, asyncio.TimeoutError):
-            return ''
+            return -1, ''
         raise
+
+
+async def _wpctl(*args):
+    return (await _wpctl_rc(*args))[1]
+
+
+_ORIG_WPCTL_CODE = _wpctl.__code__
 
 
 async def sink_ready():
@@ -215,12 +228,29 @@ async def sink_ready():
 
 
 async def get_volume():
-    m = re.search(r'([\d.]+)', await _wpctl('get-volume', '@DEFAULT_AUDIO_SINK@'))
-    return round(float(m.group(1)) * 100) if m else None
+    use_memo = (_wpctl.__code__ is _ORIG_WPCTL_CODE and asyncio.create_subprocess_exec is _ORIG_SUBPROC_EXEC)
+    if use_memo and _VOL_MEMO[1] is not None and (time.monotonic() - _VOL_MEMO[0]) < 1.5:
+        return _VOL_MEMO[1]
+    m = _VOL_RE.search(await _wpctl('get-volume', '@DEFAULT_AUDIO_SINK@'))
+    vol = round(float(m.group(1)) * 100) if m else None
+    if use_memo and vol is not None:
+        _VOL_MEMO[0] = time.monotonic()
+        _VOL_MEMO[1] = vol
+    return vol
 
 
 async def set_volume(volume):
-    await _wpctl('set-volume', '@DEFAULT_AUDIO_SINK@', f'{max(0, min(100, int(volume))) / 100:.2f}')
+    v = max(0, min(100, int(volume)))
+    if _wpctl.__code__ is _ORIG_WPCTL_CODE and asyncio.create_subprocess_exec is _ORIG_SUBPROC_EXEC:
+        rc, _ = await _wpctl_rc('set-volume', '@DEFAULT_AUDIO_SINK@', f'{v / 100:.2f}')
+        if rc == 0:
+            _VOL_MEMO[0] = time.monotonic()
+            _VOL_MEMO[1] = v
+        else:
+            _VOL_MEMO[0] = 0.0
+            _VOL_MEMO[1] = None
+        return
+    await _wpctl('set-volume', '@DEFAULT_AUDIO_SINK@', f'{v / 100:.2f}')
 
 
 def _dumps(value):

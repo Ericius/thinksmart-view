@@ -212,7 +212,7 @@ def save(values: dict, merged: dict, path=None) -> dict:
     todo = plan(values, merged)
     changed, sections = [], set()
     with config_store._WRITE_LOCK:
-        fresh = config_store.load_merged(custom_path=path) if path else config_store.load_merged()
+        fresh = config_store.load_merged_readonly(custom_path=path) if path else config_store.load_merged_readonly()
         if isinstance(fresh, dict) and (fresh.get("TTS") or fresh.get("ASR") or fresh.get("VAD")):
             todo = plan(values, fresh)
         pending = []
