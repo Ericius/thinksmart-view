@@ -1869,35 +1869,35 @@ html[data-theme="light"] .calc-grid { --c-op-bg: #c96800; --c-op-fg: #faf8f4; }
   html.tskb-open .modal.cd-edit, html.tskb-open .modal.cd-edit.show { top: 64px; max-height: calc(100% - 380px); }
 }
 
-/* ===== 2026-12-04：闹钟留言「防漏打卡」面板（吃药 / 滴眼药水 / 维生素，整数 px，400/700 字重，>=15px） ===== */
+/* ===== 2026-12-04：闹钟留言「吃药打卡」大字面板与主页留言板提示条（整数 px，400/700 字重，>=15px） ===== */
 .mp-tab em.done { background: var(--mu); color: #0a101c; }
 html[data-theme="light"] .mp-tab em.done { color: #faf8f4; }
-.ck-stat { padding: 10px 16px; border-radius: 16px; background: var(--inset); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; flex: none; }
-.ck-stat b { font-size: 18px; font-weight: 700; color: var(--t1); }
+.ck-stat { padding: 12px 18px; border-radius: 18px; background: var(--inset); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; flex: none; }
+.ck-stat b { font-size: 22px; line-height: 28px; font-weight: 700; color: var(--t1); }
 .ck-stat.all-ok { background: var(--mu-soft); box-shadow: inset 0 0 0 2px var(--mu); }
 .ck-stat.all-ok b { color: var(--mu-ink); }
-.ck-r7 { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 700; color: var(--t2); }
-.ck-r7 i { font-style: normal; padding: 2px 7px; border-radius: 8px; background: var(--ctl); color: var(--t3); font-size: 15px; }
+.ck-r7 { display: inline-flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 700; color: var(--t2); }
+.ck-r7 i { font-style: normal; padding: 3px 8px; border-radius: 8px; background: var(--ctl); color: var(--t3); font-size: 16px; }
 .ck-r7 i.ok { background: var(--mu-soft); color: var(--mu-ink); }
 .ck-r7 i.part { background: var(--ms-soft); color: var(--ms-ink); }
-.ck-card { padding: 14px 16px; border-radius: 20px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 10px; flex: none; }
-.ck-hd { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ck-cat { height: 28px; padding: 0 10px; border-radius: 8px; background: var(--ms-soft); color: var(--ms-ink); font-size: 15px; line-height: 28px; font-weight: 700; flex: none; }
+.ck-card { padding: 16px 20px; border-radius: 22px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 12px; flex: none; }
+.ck-hd { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ck-cat { height: 32px; padding: 0 12px; border-radius: 9px; background: var(--ms-soft); color: var(--ms-ink); font-size: 17px; line-height: 32px; font-weight: 700; flex: none; }
 .ck-cat.eye { background: var(--sv-soft); color: var(--sv-ink); }
 .ck-cat.vit { background: var(--mu-soft); color: var(--mu-ink); }
-.ck-title { font-size: 22px; line-height: 28px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ck-who { height: 28px; padding: 0 10px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 15px; line-height: 28px; font-weight: 700; flex: none; margin-right: auto; }
-.ck-del { height: 42px; padding: 0 14px; border-radius: 12px; background: var(--ctl); color: var(--t2); font-size: 16px; font-weight: 700; flex: none; }
+.ck-title { font-size: 26px; line-height: 34px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-who { height: 32px; padding: 0 12px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 17px; line-height: 32px; font-weight: 700; flex: none; margin-right: auto; }
+.ck-del { height: 48px; padding: 0 18px; border-radius: 14px; background: var(--ctl); color: var(--t1); font-size: 18px; font-weight: 700; flex: none; }
 .ck-del.armed { background: var(--bad-soft, #3a1d20); color: var(--bad-ink, #ffb3b3); box-shadow: inset 0 0 0 2px var(--bad); }
 html[data-theme="light"] .ck-del.armed { background: #efc9c9; color: #a82626; }
-.ck-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(156px, 1fr)); gap: 10px; }
+.ck-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .ck-punch {
-  min-height: 58px; padding: 8px 16px; border-radius: 16px; background: var(--ctl); color: var(--t1);
-  box-shadow: inset 0 0 0 2px var(--ms); display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 68px; padding: 10px 20px; border-radius: 18px; background: var(--ctl); color: var(--t1);
+  box-shadow: inset 0 0 0 2px var(--ms); display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
 html[data-theme="light"] .ck-punch { background: #fbf9f5; }
-.ck-punch b { font-size: 20px; font-weight: 700; color: var(--t1); }
-.ck-punch span { font-size: 16px; font-weight: 700; color: var(--ms-ink); padding: 3px 10px; border-radius: 999px; background: var(--ms-soft); }
+.ck-punch b { font-size: 24px; line-height: 30px; font-weight: 700; color: var(--t1); }
+.ck-punch span { font-size: 20px; line-height: 26px; font-weight: 700; color: var(--ms-ink); padding: 5px 14px; border-radius: 999px; background: var(--ms-soft); flex: none; }
 .ck-punch.done { background: var(--mu-soft); box-shadow: inset 0 0 0 2px var(--mu); }
 .ck-punch.done b { color: var(--mu-ink); }
 .ck-punch.done span { background: var(--mu); color: #0a101c; }
@@ -1908,23 +1908,51 @@ html[data-theme="light"] .ck-punch.done span { color: #faf8f4; }
 html[data-theme="light"] .ck-punch.done.undo span { color: #faf8f4; }
 .ck-inp-row { display: flex; align-items: center; gap: 8px; }
 .ck-inp {
-  flex: 1; min-width: 0; height: 50px; padding: 0 14px; border-radius: 14px; border: none; outline: none;
-  background: var(--inset); color: var(--t1); font-family: inherit; font-size: 18px; font-weight: 700;
+  flex: 1; min-width: 0; height: 54px; padding: 0 16px; border-radius: 14px; border: none; outline: none;
+  background: var(--inset); color: var(--t1); font-family: inherit; font-size: 20px; font-weight: 700;
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .ck-inp:focus { box-shadow: inset 0 0 0 2px var(--ms); }
-.ck-sec-lbl { font-size: 15px; font-weight: 700; color: var(--t3); }
-.ck-qgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.ck-sec-lbl { font-size: 18px; font-weight: 700; color: var(--t2); }
+#mpCkAddBtn { height: 64px; font-size: 22px; }
+.ck-empty { margin: auto 0; text-align: center; color: var(--t2); font-size: 20px; line-height: 30px; padding: 0 12px; }
+.ck-empty b { display: block; font-size: 26px; line-height: 36px; font-weight: 700; color: var(--t1); margin-bottom: 6px; }
+.ck-qgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .ck-qgrid.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.ck-qgrid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ck-qchip {
-  height: 44px; padding: 0 2px; border-radius: 12px; background: var(--ctl); border: 2px solid transparent;
-  color: var(--t1); font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  height: 50px; padding: 0 6px; border-radius: 14px; background: var(--ctl); border: 2px solid transparent;
+  color: var(--t1); font-size: 19px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .ck-qchip.on { background: var(--ms-soft); border-color: var(--ms); color: var(--ms-ink); }
-.ck-punch:active, .ck-qchip:active, .ck-del:active { transform: scale(.97); }
+.ck-punch:active, .ck-qchip:active, .ck-del:active, .s-med-bar:active { transform: scale(.97); }
+/* 主页留言板卡片（#side）内的吃药打卡实时提示条 */
+.s-med-bar {
+  height: 42px; padding: 0 12px; margin-top: auto; margin-bottom: 8px; border-radius: 13px; flex: none; width: 100%;
+  display: flex; align-items: center; gap: 8px; text-align: left; font-size: 17px; font-weight: 700;
+  background: var(--inset); color: var(--t2); box-shadow: inset 0 0 0 1px var(--line);
+}
+.s-med-bar svg { width: 20px; height: 20px; flex: none; color: var(--ms); }
+.s-med-bar b { flex: 1; min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-med-bar em { font-style: normal; font-size: 15px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: var(--ctl); color: var(--t2); flex: none; }
+.s-med-bar.pend { background: var(--ms-soft); color: var(--ms-ink); box-shadow: inset 0 0 0 2px var(--ms); }
+.s-med-bar.pend em { background: var(--ms); color: #0a101c; }
+html[data-theme="light"] .s-med-bar.pend em { color: #faf8f4; }
+.s-med-bar.ok { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 1px var(--mu); }
+.s-med-bar.ok svg { color: var(--mu); }
+@media (orientation: landscape) {
+  .side:has(.s-med-bar) { padding: 12px 20px 14px; }
+  .side:has(.s-med-bar) .s-head { height: 38px; }
+  .side:has(.s-med-bar) .msg-single { flex: none; max-height: 32px; margin: 4px 0 6px; font-size: 24px; line-height: 32px; -webkit-line-clamp: 1; }
+  .side:has(.s-med-bar) .s-empty { margin: auto 0; font-size: 16px; line-height: 22px; }
+  .side:has(.s-med-bar) .s-empty b { font-size: 20px; line-height: 26px; margin-bottom: 0; }
+  .side:has(.s-med-bar) .s-btn { height: 50px; }
+}
 @media (orientation: portrait) {
   .mp-tab { padding: 0 14px; }
   .ck-r7 { display: none; }
+  .side:has(.s-med-bar) .msg-single { flex: none; max-height: 72px; }
+  .s-med-bar { height: 46px; font-size: 18px; margin-bottom: 10px; }
 }
 
 /* ===== 2026-12-03 Claude r23：竖屏天气页底部两张卡片放得下，不再有字掉出框 =====
@@ -2234,7 +2262,7 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
       <div class="tp-mode tl-tabs" id="tlTabs" role="tablist" aria-label="学习工具切换">
         <button class="tp-md on" data-tl="calc" role="tab" aria-selected="true" type="button">科学计算</button>
         <button class="tp-md" data-tl="dict" role="tab" aria-selected="false" type="button">英语词典</button>
-        <button class="tp-md" data-tl="sched" role="tab" aria-selected="false" type="button">明日课表</button>
+        <button class="tp-md" data-tl="sched" role="tab" aria-selected="false" type="button">课程表</button>
         <button class="tp-md" data-tl="fx" role="tab" aria-selected="false" type="button">汇率换算</button>
       </div>
       <span class="tp-clock num" id="tlClock">--:--</span>
@@ -2267,7 +2295,7 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
         </section>
       </div>
       <div class="tl-pane" id="tlDictPane" aria-label="英语词典与48国际音标"></div>
-      <div class="tl-pane" id="tlSchedPane" aria-label="双孩明日课表与晚间书包核对"></div>
+      <div class="tl-pane" id="tlSchedPane" aria-label="双孩全屏大字课程表"></div>
       <div class="tl-pane" id="tlFxPane" aria-label="全球实时汇率换算"></div>
     </div>
   </div>
@@ -2499,6 +2527,8 @@ function upItems() {
   const eod = n => t0.getTime() / 1000 + n * 86400, out = [], timed = [];
   for (const a of (st && Array.isArray(st.alarms) ? st.alarms : [])) if (a && a.at > now) timed.push({ k: a.kind === 'reminder' ? 'remind' : 'alarm', go: 'alarms', at: a.at, title: a.label || a.type || '闹钟', sub: upWhen(a.at) });
   for (const m of ((st && st.messages && st.messages.recent) || [])) if (m && m.due && !m.fired && m.due > now) timed.push({ k: 'remind', go: 'messages', at: m.due, title: m.text || '提醒', sub: upWhen(m.due) });
+  const chkU = (st && st.checkins) || null;
+  if (chkU && Number(chkU.pending) > 0) timed.push({ k: 'remind', go: 'checkins', at: now + 60, title: chkU.next_label || '吃药打卡', sub: `待打 ${chkU.pending} 次` });
   timed.sort((x, y) => x.at - y.at);
   out.push(...timed.slice(0, 2));
   const cds = (st && st.countdowns) || {};
@@ -2520,7 +2550,7 @@ $('upNext').onclick = e => {
   const b = e.target.closest('.un');
   if (!b) return;
   const go = b.dataset.go;
-  if (go === 'alarms' || go === 'messages') return openMessages(go);
+  if (go === 'alarms' || go === 'messages' || go === 'checkins') return openMessages(go);
   if (go === 'cd') return openCountdownPage();
   const p = go.split('-').map(Number), diff = (p[0] * 12 + p[1]) - (calView.y * 12 + calView.m);
   if (p.length === 3 && diff) calGo(diff > 0 ? 1 : -1, { y: p[0], m: p[1] }, 260);
@@ -5974,13 +6004,19 @@ const SIDE_STATES = ['st-focus', 'st-break', 'st-tmr', 'st-sleep', 'st-done', 's
 function sideState(cls) { const s = $('side'); SIDE_STATES.forEach(c => toggleCls(s, c, c === cls)); }
 const sideRing = (stroke, frac, txt, lbl) => `<div class="ring" id="sideRingBox"><svg viewBox="0 0 144 144"><circle cx="72" cy="72" r="62" stroke="#1a2438" stroke-width="12" fill="none"/><circle id="sideRingArc" cx="72" cy="72" r="62" stroke="${stroke}" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="${SIDE_RING_C.toFixed(1)}" stroke-dashoffset="${(SIDE_RING_C * (1 - frac)).toFixed(1)}"/></svg><div class="rt"><b class="num${sideRingCls(txt)}" id="sideRingTime">${txt}</b><small>${lbl}</small></div></div>`;
 function sideMsgHeader(lbl, unr) {
-  return `<div class="s-act-top"><span class="s-act-lbl">${esc(lbl)}</span><button class="s-all s-msg-top${unr ? ' has-unread' : ''}" id="sActMsgBtn" type="button">${svg('message')}留言板${unr ? ' · ' + unr : ''}${svg('chev')}</button></div>`;
+  const chkPend = Number(st && st.checkins && st.checkins.pending) || 0;
+  const medPill = chkPend > 0 ? `<button class="s-all s-msg-top has-unread" data-open-chk="1" type="button">${svg('checkin')}吃药 · ${chkPend}</button>` : '';
+  return `<div class="s-act-top"><span class="s-act-lbl">${esc(lbl)}</span><span style="display:inline-flex;align-items:center;gap:4px">${medPill}<button class="s-all s-msg-top${unr ? ' has-unread' : ''}" id="sActMsgBtn" type="button">${svg('message')}留言板${unr ? ' · ' + unr : ''}${svg('chev')}</button></span></div>`;
 }
+$('side').addEventListener('click', e => {
+  if (e.target.closest('[data-open-chk]')) { e.stopPropagation(); openMessages('checkins'); }
+});
 function renderSide() {
   const actUnr = Number(st && st.messages && st.messages.unread) || 0;
+  const actChk = Number(st && st.checkins && st.checkins.pending) || 0;
   const x = focusNow();
   if (x) {
-    const sig = `f:${x.f.phase}:${x.f.minutes}:${x.f.break_minutes}:${!!x.f.with_study}|u:${actUnr}`;
+    const sig = `f:${x.f.phase}:${x.f.minutes}:${x.f.break_minutes}:${!!x.f.with_study}|u:${actUnr}|ck:${actChk}`;
     if (sig !== sideSig) {
       const firstFocus = !sideSig.startsWith('f:');
       sideSig = sig;
@@ -6002,7 +6038,7 @@ function renderSide() {
   if (tx) {
     if (tx.isSw) {
       const topLap = Array.isArray(tx.t.laps) && tx.t.laps[0] ? tx.t.laps[0] : null;
-      const sig = `sw:${tx.t.phase}:${tx.t.label || ''}:${topLap ? topLap.idx : 0}|u:${actUnr}`;
+      const sig = `sw:${tx.t.phase}:${tx.t.label || ''}:${topLap ? topLap.idx : 0}|u:${actUnr}|ck:${actChk}`;
       if (sig !== sideSig) {
         const firstSw = !sideSig.startsWith('sw:');
         sideSig = sig;
@@ -6024,7 +6060,7 @@ function renderSide() {
       return;
     }
     const isDone = tx.t.phase === 'done';
-    const sig = `t:${tx.t.phase}:${tx.t.total}:${tx.t.label || ''}|u:${actUnr}`;
+    const sig = `t:${tx.t.phase}:${tx.t.total}:${tx.t.label || ''}|u:${actUnr}|ck:${actChk}`;
     if (sig !== sideSig) {
       const firstTmr = !sideSig.startsWith('t:');
       sideSig = sig;
@@ -6057,7 +6093,7 @@ function renderSide() {
   if (ss) {
     const sl = st.music && st.music.sleep;
     const m = sleepSideMetrics(ss);
-    const sig = `sp:${ss.label}:${ss.night ? 1 : 0}:${ss.volume}:${!!(sl && sl.fading)}:${m.lbl}|u:${actUnr}`;
+    const sig = `sp:${ss.label}:${ss.night ? 1 : 0}:${ss.volume}:${!!(sl && sl.fading)}:${m.lbl}|u:${actUnr}|ck:${actChk}`;
     if (sig !== sideSig) {
       const firstSp = !sideSig.startsWith('sp:');
       sideSig = sig;
@@ -6084,9 +6120,15 @@ function renderSide() {
   const tdFirst = (cdInfo && Array.isArray(cdInfo.today_items) && cdInfo.today_items[0]) || null;
   const topCd = tdFirst || (cdInfo && cdInfo.top) || null;
   const runnerCd = topCd ? ((tdFirst && cdInfo.top && cdInfo.top.id !== tdFirst.id) ? cdInfo.top : (cdInfo.next && cdInfo.next.id !== topCd.id ? cdInfo.next : null)) : null;
+  const chkInfo = (st && st.checkins) || null;
+  const chkTot = Number(chkInfo && chkInfo.total) || 0;
+  const chkPend = Number(chkInfo && chkInfo.pending) || 0;
+  const chkDone = Number(chkInfo && chkInfo.done) || 0;
+  const chkNext = String((chkInfo && chkInfo.next_label) || '').trim();
+  const chkSigPart = `${chkTot}:${chkPend}:${chkDone}:${chkNext}`;
   const cdCount = (cdInfo && Number(cdInfo.count)) || 0;
   const cdSigPart = topCd ? `${topCd.id}:${topCd.title}:${topCd.days}:${topCd.kind}:${topCd.category}:${topCd.anniv_label || ''}:${runnerCd ? runnerCd.id + ':' + runnerCd.days : ''}:${cdCount}` : '';
-  const sig = 'm:' + new Date().toDateString() + ':' + (latest ? `${latest.id}:${!!latest.read_at}:${latest.source || ''}:${latest.kind || ''}:${isSidePlaying ? 1 : 0}:${latest.text}` : '') + '|' + (tf ? tf.sessions + ':' + tf.minutes : '') + '|' + unreadN + '|cd:' + cdSigPart;
+  const sig = 'm:' + new Date().toDateString() + ':' + (latest ? `${latest.id}:${!!latest.read_at}:${latest.source || ''}:${latest.kind || ''}:${isSidePlaying ? 1 : 0}:${latest.text}` : '') + '|' + (tf ? tf.sessions + ':' + tf.minutes : '') + '|' + unreadN + '|cd:' + cdSigPart + '|ck:' + chkSigPart;
   if (sig === sideSig) return; sideSig = sig;
   const fresh = !!latest && sideMsgId !== null && latest.id !== sideMsgId;
   sideMsgId = latest ? latest.id : '';
@@ -6109,7 +6151,8 @@ function renderSide() {
       : (isTd ? `<em>今天</em>` : `<span>还有</span><em class="num">${topCd.days}</em><span>天</span>`);
     const sHomeBtnCd = `<button class="s-btn" id="sHome">${svg('house')}我到家了</button>`;
     const allLbl = cdCount > 1 ? `全部 ${cdCount}` : '全部';
-    $('side').innerHTML = `<div class="s-head">${svg('flag')}<b>倒数日</b><span class="s-meta${runnerCd ? ' run' : ''}">${esc(runnerBadge)}</span><button class="s-all" id="sCdAll">${esc(allLbl)}${svg('chev')}</button></div>`
+    const cdChkPill = chkPend > 0 ? `<button class="s-all s-msg-top has-unread" data-open-chk="1" type="button" style="margin-left:auto">${svg('checkin')}吃药 · ${chkPend}</button>` : '';
+    $('side').innerHTML = `<div class="s-head">${svg('flag')}<b>倒数日</b><span class="s-meta${runnerCd ? ' run' : ''}">${esc(runnerBadge)}</span>${cdChkPill}<button class="s-all" id="sCdAll"${cdChkPill ? ' style="margin-left:4px"' : ''}>${esc(allLbl)}${svg('chev')}</button></div>`
       + `<div class="s-cd-box${isTd ? ' is-today' : ''}" id="sCdBox"><div class="s-cd-l"><b>${esc(topCd.title)}</b><small>${esc(subParts.join(' · '))}</small></div><div class="s-cd-r cat-${esc(topCd.category || 'life')}${isTd ? ' is-today' : ''}">${numHtml}</div></div>`
       + `<div class="s-btns">${sHomeBtnCd}<button class="s-btn" id="sReply">${svg('message')}${latest ? `留言板<span class="mb-w"> · ${esc(latest.who || (latest.source === 'screen' ? '已回' : '最新'))}</span>` : '留言板'}</button></div>`;
     $('sCdAll').onclick = () => openCountdownPage(topCd.id);
@@ -6120,28 +6163,34 @@ function renderSide() {
       const who = scrWhoNow();
       if (who || msgFamilyList.length < 2) sendArrivedHome(who); else openArrivedWho();
     };
-    $('sReply').onclick = () => openMessages('messages');
+    $('sReply').onclick = () => openMessages(chkPend > 0 && !latest ? 'checkins' : 'messages');
     return;
   }
-  sideState(latestFromPhoneUnread ? 'st-unread' : '');
+  sideState(latestFromPhoneUnread || chkPend > 0 ? 'st-unread' : '');
   const metaTxt = latest ? (latestFromPhoneUnread ? `${unreadN > 1 ? unreadN + ' 条新留言' : (latest.due ? '提醒' : '新留言')}${latest.who ? ' · ' + latest.who : ''} · ${relTime(latest.due && latest.fired ? latest.due : latest.at)}` : (latest.source === 'screen' ? `${latest.due && !latest.fired ? '待提醒' : '已回复'}${latest.who ? ' · ' + latest.who : ''} · ` + relTime(latest.at) : `${latest.who ? latest.who + ' · ' : ''}` + relTime(latest.at))) : '';
   const metaShort = latest && latestFromPhoneUnread ? (unreadN > 1 ? `${unreadN} 条新留言` : `${latest.due ? '提醒' : '新留言'} ${relTime(latest.due && latest.fired ? latest.due : latest.at).split(' ')[0]}`) : '';
   const vSec = isLatestVoice ? Math.max(1, Math.round(Number(latest.duration) || 3)) : 0;
   const dispText = latest ? (isLatestVoice ? (latest.transcript ? `${latest.who || (latest.source === 'screen' ? '家里' : '')}${latest.who || latest.source === 'screen' ? '：' : ''}“${latest.transcript}”` : (latest.source === 'screen' ? `${latest.who || '屏幕'}回复了一段语音（${vSec}″）` : `${latest.who || ''}${latest.who ? '发来' : '收到'}一段语音留言（${vSec}″）`)) : (latest.due ? `提醒${latest.who || ''}：${latest.text}` : (latest.source === 'screen' ? `${latest.who ? latest.who + '：' : '已回：'}${latest.text}` : `${latest.who ? latest.who + '：' : ''}${latest.text}`))) : '';
   const vDefLbl = isLatestVoice ? `播放 ${vSec}″` : '';
   const head = `<div class="s-head">${svg('message')}<b>留言板</b>${metaTxt ? `<span class="s-meta${latestFromPhoneUnread ? ' unread' : ''}">${metaShort ? `<span class="mw">${esc(metaTxt)}</span><span class="mn">${esc(metaShort)}</span>` : esc(metaTxt)}</span>` : ''}<button class="s-all" id="sAll">全部${svg('chev')}</button></div>`;
+  const medBarHtml = chkPend > 0
+    ? `<button class="s-med-bar pend" id="sMedBar" type="button">${svg('checkin')}<b>吃药待打 ${chkPend} 次${chkNext ? ' · ' + esc(chkNext) : ''}</b><em>去打卡</em></button>`
+    : (chkTot > 0
+      ? `<button class="s-med-bar ok" id="sMedBar" type="button">${svg('checkin')}<b>✓ 今日吃药打卡已全部完成（${chkDone}/${chkTot}）</b></button>`
+      : `<button class="s-med-bar idle" id="sMedBar" type="button">${svg('checkin')}<b>吃药打卡：点此设置每日提醒</b><em>设置</em></button>`);
   let bodyHtml;
   const sHomeBtn = `<button class="s-btn" id="sHome">${svg('house')}我到家了</button>`;
   if (latest) {
     const firstBtn = isLatestVoice
       ? `<button class="s-btn play${isSidePlaying ? ' playing' : ''}" id="sMsgQuick" data-lbl="${esc(vDefLbl)}">${isSidePlaying ? '停止' : vDefLbl}</button>`
       : (latestFromPhoneUnread ? '<button class="s-btn y" id="sMsgQuick">收到</button>' : sHomeBtn);
-    bodyHtml = `<div class="msg-single${isLatestVoice ? ' voice' : ''}${dispText.length > 26 ? ' long' : ''}${fresh ? ' fresh' : ''}" id="sMsg">${esc(dispText)}</div><div class="s-btns">${firstBtn}<button class="s-btn" id="sReply">${svg('reply')}回复</button></div>`;
+    bodyHtml = `<div class="msg-single${isLatestVoice ? ' voice' : ''}${dispText.length > 26 ? ' long' : ''}${fresh ? ' fresh' : ''}" id="sMsg">${esc(dispText)}</div>${medBarHtml}<div class="s-btns">${firstBtn}<button class="s-btn" id="sReply">${svg('reply')}回复</button></div>`;
   } else {
-    bodyHtml = `<div class="s-empty"><b>还没有留言</b>手机对讲页可以给屏幕留言${tf && tf.sessions ? `<br>今天已专注 ${tf.sessions} 次 · ${tf.minutes} 分钟` : ''}</div><div class="s-btns">${sHomeBtn}<button class="s-btn" id="sReply">${svg('reply')}留言</button></div>`;
+    bodyHtml = `<div class="s-empty"><b>还没有留言</b>手机对讲页可给屏幕发留言</div>${medBarHtml}<div class="s-btns">${sHomeBtn}<button class="s-btn" id="sReply">${svg('reply')}留言</button></div>`;
   }
   $('side').innerHTML = head + bodyHtml;
   $('sAll').onclick = () => openMessages('messages');
+  if ($('sMedBar')) $('sMedBar').onclick = e => { e.stopPropagation(); openMessages('checkins'); };
   if ($('sHome')) $('sHome').onclick = e => {   // home page 我到家了: asks who when nobody was chosen in the last 30 minutes
     e.stopPropagation();
     if (scrRecOn || scrRecBusy) { toast('正在录音，请先发送或取消'); return; }
@@ -6493,9 +6542,13 @@ function openArrivedWho() {
 function syncAlarmMsgBadge() {
   const unr = Number(st && st.messages && st.messages.unread) || 0;
   const actAlarms = Array.isArray(st && st.alarms) ? st.alarms : [];
+  const chkSum = (st && st.checkins) || null;
+  const chkPendBadge = Number(chkSum && chkSum.pending) || 0;
   toggleCls(dockTiles.get('messages'), 'live', unr > 0);
   if (unr > 0) {
     badge('messages', String(unr), true);
+  } else if (chkPendBadge > 0) {
+    badge('messages', `吃药${chkPendBadge}`, true);
   } else if (actAlarms.length > 0) {
     const a0 = actAlarms[0];
     const ad = a0 && a0.at ? new Date(a0.at * 1000) : null;
@@ -6513,7 +6566,6 @@ function syncAlarmMsgBadge() {
     setDisp($('mpAlBadge'), actAlarms.length > 0 ? 'inline-block' : 'none');
     setText($('mpAlBadge'), String(actAlarms.length));
   }
-  const chkSum = (st && st.checkins) || null;
   if ($('mpChkBadge') && chkSum) {
     const tot = Number(chkSum.total) || 0, pend = Number(chkSum.pending) || 0;
     setDisp($('mpChkBadge'), tot > 0 ? 'inline-block' : 'none');
@@ -6570,21 +6622,20 @@ function renderAlarmListHtml(data) {
   }).join('');
 }
 
-const CK_PRESETS = ['每日吃药', '滴眼药水', '维生素D', '钙片叶黄素', '过敏鼻喷', '益生菌', 'OK镜护理', '降压慢病药'];
+const CK_PRESETS = ['每日吃药', '滴眼药水', '维生素D', '钙片叶黄素', '过敏鼻喷', '益生菌'];
 const CK_WHOS = ['全家', '大宝', '二宝', '爸妈', '长辈'];
 const CK_FREQS = [
   { id: '1', lbl: '每日1次', slots: ['每日1次'] },
   { id: '2', lbl: '早晚2次', slots: ['早间', '晚间'] },
   { id: 'eye', lbl: '早·睡前', slots: ['早间', '睡前'] },
-  { id: '3', lbl: '一日3次', slots: ['早间', '午间', '晚间'] },
-  { id: 'bed', lbl: '仅睡前', slots: ['睡前'] },
+  { id: '3', lbl: '早中晚3次', slots: ['早间', '午间', '晚间'] },
 ];
 const CK_CAT_LBL = { med: '用药', eye: '护眼', vit: '营养' };
 let ckState = null, ckPick = { title: '', who: '全家', freq: '2' }, ckDelArmed = null, ckUndoArmed = null;
 
 function renderCheckinListHtml(data) {
   if (!data || !Array.isArray(data.items) || !data.items.length) {
-    return '<div class="s-empty">还没有防漏打卡项，在右侧点选「每日吃药 / 滴眼药水 / 维生素」即可一键添加</div>';
+    return '<div class="ck-empty"><b>还没有吃药打卡项</b>在右侧或下方点选「每日吃药 / 滴眼药水 / 维生素D」即可一键添加</div>';
   }
   const tlog = data.today_log || {};
   const nowMs = Date.now();
@@ -6630,14 +6681,14 @@ async function openMessages(initTab) {
   const hintMap = {
     alarms: '到点按闹钟音量响铃，也可对小智说「明早 7 点叫我」',
     messages: '在这里说的话会发到家人的手机上',
-    checkins: '吃完药或滴完眼药水顺手点一下，精确记下时间防漏服防重吃',
+    checkins: '吃完药或滴完眼药水顺手点一下，精确记下时间避免漏吃重吃',
   };
   openModal(`<div class="mp-head">
       <button class="tp-home" onclick="closeModal()" aria-label="回到主页">${svg('house')}主页</button>
-      <div class="mp-tabs" id="mpTabs" role="tablist" aria-label="闹钟留言与防漏打卡切换">
+      <div class="mp-tabs" id="mpTabs" role="tablist" aria-label="闹钟留言与吃药打卡切换">
         <button class="mp-tab${startTab === 'alarms' ? ' on' : ''}" id="mpTabAlarm" type="button" role="tab" aria-selected="${startTab === 'alarms'}">${svg('alarm')}<span>闹钟</span><em class="num" id="mpAlBadge" style="display:${alSeedItems.length ? 'inline-block' : 'none'}">${alSeedItems.length}</em></button>
         <button class="mp-tab${startTab === 'messages' ? ' on' : ''}" id="mpTabMsg" type="button" role="tab" aria-selected="${startTab === 'messages'}">${svg('message')}<span>留言板</span><em class="num unr" id="mpMsgBadge" style="display:${unrInit ? 'inline-block' : 'none'}">${unrInit}</em></button>
-        <button class="mp-tab${startTab === 'checkins' ? ' on' : ''}" id="mpTabCheckin" type="button" role="tab" aria-selected="${startTab === 'checkins'}">${svg('checkin')}<span>防漏打卡</span><em class="num${chkTot0 > 0 && chkPend0 === 0 ? ' done' : ''}" id="mpChkBadge" style="display:${chkTot0 > 0 ? 'inline-block' : 'none'}">${chkPend0 > 0 ? chkPend0 : '✓'}</em></button>
+        <button class="mp-tab${startTab === 'checkins' ? ' on' : ''}" id="mpTabCheckin" type="button" role="tab" aria-selected="${startTab === 'checkins'}">${svg('checkin')}<span>吃药打卡</span><em class="num${chkTot0 > 0 && chkPend0 === 0 ? ' done' : ''}" id="mpChkBadge" style="display:${chkTot0 > 0 ? 'inline-block' : 'none'}">${chkPend0 > 0 ? chkPend0 : '✓'}</em></button>
       </div>
       <span class="mp-hint" id="mpHint">${hintMap[startTab]}</span>
       <span class="tp-clock num" id="mpClock">${esc($('tpClock').textContent)}</span>
@@ -6693,15 +6744,15 @@ async function openMessages(initTab) {
         </div>
         <div class="al-right">
           <div class="ck-inp-row">
-            <input type="text" class="ck-inp" id="ckTitleInp" maxlength="18" data-kb-lang="zh" value="${esc(ckPick.title)}" placeholder="输入名称，或点选下方常用项目…">
+            <input type="text" class="ck-inp" id="ckTitleInp" maxlength="18" data-kb-lang="zh" value="${esc(ckPick.title)}" placeholder="输入药名，或点选下方常用项…">
           </div>
-          <div class="ck-sec-lbl">常用防漏项目（点一下直接带入）</div>
+          <div class="ck-sec-lbl">常用吃药与护眼项（点一下直接带入）</div>
           <div class="ck-qgrid" id="ckPresetBar">${CK_PRESETS.map(p => `<button type="button" class="ck-qchip${ckPick.title === p ? ' on' : ''}" data-ckpre="${esc(p)}">${esc(p)}</button>`).join('')}</div>
           <div class="ck-sec-lbl">适用家人</div>
           <div class="ck-qgrid five" id="ckWhoBar">${CK_WHOS.map(w => `<button type="button" class="ck-qchip${ckPick.who === w ? ' on' : ''}" data-ckwho="${esc(w)}">${esc(w)}</button>`).join('')}</div>
           <div class="ck-sec-lbl">每日频次与时段</div>
-          <div class="ck-qgrid five" id="ckFreqBar">${CK_FREQS.map(f => `<button type="button" class="ck-qchip${ckPick.freq === f.id ? ' on' : ''}" data-ckfreq="${f.id}">${f.lbl}</button>`).join('')}</div>
-          <button class="al-add-btn" type="button" id="mpCkAddBtn" style="margin-top:auto">+ 添加防漏打卡项</button>
+          <div class="ck-qgrid two" id="ckFreqBar">${CK_FREQS.map(f => `<button type="button" class="ck-qchip${ckPick.freq === f.id ? ' on' : ''}" data-ckfreq="${f.id}">${f.lbl}</button>`).join('')}</div>
+          <button class="al-add-btn" type="button" id="mpCkAddBtn" style="margin-top:auto">+ 添加吃药打卡</button>
         </div>
       </div>
     </div>`, true, (_m, ep) => {
@@ -6855,14 +6906,14 @@ async function openMessages(initTab) {
     const paintCheckinModal = d => {
       if (ep !== modalEpoch || !$('mpCheckinPane') || !d) return;
       ckState = d;
-      if (st) { st.checkins = { day: d.today, total: d.total, done: d.done, pending: d.pending }; syncAlarmMsgBadge(); }
+      if (st) { st.checkins = { day: d.today, total: d.total, done: d.done, pending: d.pending, next_label: d.next_label || '' }; renderSide(); syncAlarmMsgBadge(); renderUpNext(); }
       const allOk = d.total > 0 && d.pending === 0;
       toggleCls($('mpChkStat'), 'all-ok', allOk);
-      setText($('mpChkStatTxt'), d.total === 0 ? '暂无打卡项，可在右侧添加' : (allOk ? `✓ 今日 ${d.total} 项已全部按时打卡！` : `今日已完成 ${d.done} / ${d.total} 次打卡（待打 ${d.pending} 次）`));
+      setText($('mpChkStatTxt'), d.total === 0 ? '暂无吃药打卡项，可在右侧添加' : (allOk ? `✓ 今日 ${d.total} 次吃药已全部按时打卡！` : `今日已完成 ${d.done} / ${d.total} 次打卡（待打 ${d.pending} 次）`));
       if ($('mpChkR7') && Array.isArray(d.recent7)) {
         $('mpChkR7').innerHTML = '<span>近7天</span>' + d.recent7.map(r => {
           const cls = (r.total > 0 && r.done >= r.total) ? ' ok' : (r.done > 0 ? ' part' : '');
-          return `<i class="num${cls}">${esc(r.day.slice(3))}</i>`;
+          return `<i class="num${cls}">${esc(r.day.slice(5))}</i>`;
         }).join('');
       }
       if ($('mpChkList')) $('mpChkList').innerHTML = renderCheckinListHtml(d);

@@ -58,7 +58,7 @@ class ToolboxUiTests(unittest.TestCase):
         self.assertIsNotNone(pad)
         for sel in ('.tl-tag', '.dc-clr-x', '.dc-bank-tab', '.dc-bank-clr', '.dc-back-btn', '.dc-tts-btn', '.dc-star-btn',
                     '.dc-more', '.dc-wf', '.dc-chip', '.iv-mask', '.vc-blank', '.vc-btn',
-                    '.ipa-wbtn', '.sc-brush', '.sc-bag-del', '.sc-step-b'):
+                    '.ipa-wbtn', '.sc-brush', '.sc-step-b'):
             self.assertIn(sel + '::before', pad.group(1), f'{sel} 少了 4px 触摸边')
         for sel in ('.tl-subpill', '.dc-sug'):
             self.assertRegex(self.rule(sel), r'(?<!-)height: 44px', sel)
@@ -84,7 +84,9 @@ class ToolboxUiTests(unittest.TestCase):
                   '.uc-pad { height: 336px; flex: none; }',
                   '.uc-k svg { width: 32px; height: 32px;',
                   '.tl-pane sub, .tl-pane sup { font-size: 15px; line-height: 0; }',
-                  '.iv-row.hd { position: sticky; top: 0;'):
+                  '.iv-row.hd { position: sticky; top: 0;',
+                  'font-size: 24px; font-weight: 700; color: var(--t1);',
+                  '.sc-cell { font-size: 28px; }'):
             self.assertIn(s, css)
         port = css[css.index('/* ===== 5.'):]
         for s in ('.dc-split {', '#dcSubBar {', '.iv-row > .iv-zh', '.uc-pad { height: 336px'):

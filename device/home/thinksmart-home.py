@@ -6549,14 +6549,14 @@ def make_app(inbox=None, countdowns=None):
             raise web.HTTPNotFound()
         return _audio_range_response(request, item[1], item[0])
 
-    # ---------- 学习工具箱：双孩课程表 + 晚间装书包核对单持久化 ----------
+    # ---------- 学习工具箱：双孩全屏大字课程表持久化 ----------
     sched_path = STATE / 'kid_schedules.json'
     sched_lock = asyncio.Lock()
     sched_memo = {'data': None}
 
     def _default_schedules() -> dict:
         return {
-            'version': 1,
+            'version': 2,
             'kids': [
                 {
                     'id': 'kid1',
@@ -6571,8 +6571,6 @@ def make_app(inbox=None, countdowns=None):
                         '5': ['数学', '英语', '语文', '物理', '体育', '班会', '阅读'],
                         '6': ['', '', '', '', '', '', ''],
                     },
-                    'daily_items': ['水杯装水', '校牌/红领巾', '文具盒检查', '需家长签字项'],
-                    'checked': {'day': '', 'keys': []},
                 },
                 {
                     'id': 'kid2',
@@ -6587,8 +6585,6 @@ def make_app(inbox=None, countdowns=None):
                         '5': ['数学', '语文', '英语', '体育', '音乐', '班会', ''],
                         '6': ['', '', '', '', '', '', ''],
                     },
-                    'daily_items': ['水杯装水', '红领巾/小黄帽', '削好铅笔橡皮', '需家长签字项'],
-                    'checked': {'day': '', 'keys': []},
                 },
             ],
         }
@@ -6611,31 +6607,12 @@ def make_app(inbox=None, countdowns=None):
             while len(clean_col) < 9:
                 clean_col.append('')
             grid[d] = clean_col
-        raw_items = raw_k.get('daily_items')
-        if isinstance(raw_items, list):
-            daily_items = []
-            for it in raw_items[:12]:
-                s = str(it or '').strip()[:18]
-                if s and s not in daily_items:
-                    daily_items.append(s)
-        else:
-            daily_items = list(def_k['daily_items'])
-        chk = raw_k.get('checked') if isinstance(raw_k.get('checked'), dict) else {}
-        chk_day = str(chk.get('day') or '').strip()[:10]
-        chk_keys = []
-        if isinstance(chk.get('keys'), list):
-            for ck in chk['keys'][:40]:
-                cs = str(ck or '').strip()[:36]
-                if cs and cs not in chk_keys:
-                    chk_keys.append(cs)
         return {
             'id': f'kid{idx + 1}',
             'name': name,
             'periods': periods,
             'has_sat': has_sat,
             'grid': grid,
-            'daily_items': daily_items,
-            'checked': {'day': chk_day, 'keys': chk_keys},
         }
 
     def _load_schedules() -> dict:
@@ -6645,7 +6622,7 @@ def make_app(inbox=None, countdowns=None):
             raw = json.loads(sched_path.read_text(encoding='utf-8'))
             raw_kids = raw.get('kids') if isinstance(raw, dict) and isinstance(raw.get('kids'), list) else []
             data = {
-                'version': 1,
+                'version': 2,
                 'kids': [
                     _norm_kid_obj(raw_kids[0] if len(raw_kids) > 0 else None, 0),
                     _norm_kid_obj(raw_kids[1] if len(raw_kids) > 1 else None, 1),
@@ -6705,38 +6682,12 @@ def make_app(inbox=None, countdowns=None):
             elif act == 'clear_grid':
                 for d in ('1', '2', '3', '4', '5', '6'):
                     kid['grid'][d] = [''] * 9
-            elif act == 'toggle_bag':
-                t_day = str(body.get('target_day') or '').strip()[:10]
-                ikey = str(body.get('item_key') or '').strip()[:36]
-                if not t_day or not ikey:
-                    raise web.HTTPBadRequest()
-                if kid['checked'].get('day') != t_day:
-                    kid['checked'] = {'day': t_day, 'keys': []}
-                keys = kid['checked']['keys']
-                if ikey in keys:
-                    keys.remove(ikey)
-                elif len(keys) < 40:
-                    keys.append(ikey)
-            elif act == 'reset_bag':
-                t_day = str(body.get('target_day') or '').strip()[:10]
-                kid['checked'] = {'day': t_day, 'keys': []}
-            elif act == 'add_bag_item':
-                txt = str(body.get('text') or '').strip()[:18]
-                if not txt:
-                    return web.json_response({'ok': False, 'error': '请输入物品名称'}, status=400)
-                if txt not in kid['daily_items']:
-                    if len(kid['daily_items']) >= 12:
-                        return web.json_response({'ok': False, 'error': '常备物品最多 12 项'}, status=400)
-                    kid['daily_items'].append(txt)
-            elif act == 'del_bag_item':
-                txt = str(body.get('text') or '').strip()[:18]
-                kid['daily_items'] = [x for x in kid['daily_items'] if x != txt]
             else:
                 raise web.HTTPBadRequest()
             _save_schedules(data)
             return web.json_response({'ok': True, **data})
 
-    # ---------- 闹钟留言：每日吃药 / 滴眼药水 / 维生素「防漏打卡」持久化 ----------
+    # ---------- 闹钟留言：每日吃药打卡持久化 ----------
     checkin_path = STATE / 'med_checkins.json'
     checkin_lock = asyncio.Lock()
     checkin_memo = {'data': None}
@@ -6813,11 +6764,14 @@ def make_app(inbox=None, countdowns=None):
         today_log = data['logs'].get(today_s) or {}
         total_slots = 0
         done_slots = 0
+        next_label = ''
         for it in data['items']:
             for sl in it['slots']:
                 total_slots += 1
                 if today_log.get(f"{it['id']}|{sl}"):
                     done_slots += 1
+                elif not next_label:
+                    next_label = it['title'] if sl == '每日1次' else f"{it['title']}·{sl}"
         # Recent 7-day completion overview
         base_date = dt.date.fromisoformat(today_s)
         recent7 = []
@@ -6832,6 +6786,7 @@ def make_app(inbox=None, countdowns=None):
             'total': total_slots,
             'done': done_slots,
             'pending': max(0, total_slots - done_slots),
+            'next_label': next_label,
             'items': data['items'],
             'today_log': today_log,
             'recent7': recent7,
@@ -6839,7 +6794,13 @@ def make_app(inbox=None, countdowns=None):
 
     def _checkins_summary() -> dict:
         pub = _checkins_public()
-        return {'day': pub['today'], 'total': pub['total'], 'done': pub['done'], 'pending': pub['pending']}
+        return {
+            'day': pub['today'],
+            'total': pub['total'],
+            'done': pub['done'],
+            'pending': pub['pending'],
+            'next_label': pub['next_label'],
+        }
 
     async def checkins_api(request):
         if request.method == 'GET':

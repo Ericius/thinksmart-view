@@ -1,4 +1,4 @@
-/* ThinkSmart View 学习工具箱交互（英语词典 · 48国际音标真人点读 · 双孩明日课表与晚间装包 · 全球实时汇率换算） */
+/* ThinkSmart View 学习工具箱交互（英语词典 · 48国际音标真人点读 · 双孩课程表 · 全球实时汇率换算） */
 (() => {
   'use strict';
 
@@ -1247,95 +1247,43 @@
     fastTap($('dcSubBar'), '[data-dtab]', el => { stopDictAudio(); stTool.dictTab = el.dataset.dtab; renderDictPane(); });
   }
 
-  /* ==================== 2. 双孩明日课表 + 晚间装书包核对清单 ==================== */
+  /* ==================== 2. 双孩全屏大字课程表（自动绿框高亮第二天的课） ==================== */
   const DOW_ZH = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   const SUBJ_BRUSHES = ['语文', '数学', '英语', '物理', '化学', '道法', '历史', '地理', '生物', '科学', '体育', '音乐', '美术', '信息', '阅读', '写字', '班会', '自习'];
-  const NO_BOOK_SUBJS = new Set(['自习', '班会', '午休', '休息', '眼操', '大课间', '社团', '活动']);
-  const SUBJ_GEAR_RULES = [
-    [s => /体育|足球|篮球|跳绳|体锻/.test(s), 'gear:pe', '跳绳 · 运动鞋服'],
-    [s => /美术|绘画|书法|手工/.test(s), 'gear:art', '画笔美术工具袋'],
-    [s => /音乐|器乐|合唱|竖笛/.test(s), 'gear:mus', '音乐书 / 竖笛'],
-    [s => /英语|外教/.test(s), 'gear:en', '英语听写本'],
-    [s => /科学|物理|化学|实验/.test(s), 'gear:sci', '实验册 / 作图尺规'],
-  ];
-
-  function fmtLocalIso(d) {
-    const p2 = n => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-  }
 
   function computeSchedDays(kid) {
     const now = new Date();
     const jsDay = now.getDay(); // 0=Sun .. 6=Sat
     const todayDow = jsDay === 0 ? 7 : jsDay;
     const satHasClass = !!(kid.has_sat && (kid.grid['6'] || []).slice(0, kid.periods).some(Boolean));
-    let addDays = 1, tmrDow = 1, tmrLabel = '明日';
+    let tmrDow = 1, tmrLabel = '明日';
     if (todayDow >= 1 && todayDow <= 4) {
       tmrDow = todayDow + 1;
-      addDays = 1;
       tmrLabel = '明日';
     } else if (todayDow === 5) {
-      if (satHasClass) { tmrDow = 6; addDays = 1; tmrLabel = '明日'; }
-      else { tmrDow = 1; addDays = 3; tmrLabel = '下周一'; }
+      if (satHasClass) { tmrDow = 6; tmrLabel = '明日'; }
+      else { tmrDow = 1; tmrLabel = '下周一'; }
     } else if (todayDow === 6) {
-      tmrDow = 1; addDays = 2; tmrLabel = '下周一';
+      tmrDow = 1; tmrLabel = '下周一';
     } else {
-      tmrDow = 1; addDays = 1; tmrLabel = '明日';
+      tmrDow = 1; tmrLabel = '明日';
     }
     const maxDow = kid.has_sat ? 6 : 5;
     const activeDow = (stTool.scViewDow >= 1 && stTool.scViewDow <= maxDow) ? stTool.scViewDow : tmrDow;
-    // Target date ISO for checklist storage
-    const targetDt = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    if (activeDow === tmrDow) {
-      targetDt.setDate(targetDt.getDate() + addDays);
-    } else {
-      let diff = activeDow - todayDow;
-      if (diff <= 0) diff += 7;
-      targetDt.setDate(targetDt.getDate() + diff);
-    }
     return {
       todayDow,
       tmrDow,
       tmrLabel,
       activeDow,
       isPreview: activeDow !== tmrDow,
-      targetIso: fmtLocalIso(targetDt),
     };
-  }
-
-  function buildBagItems(kid, activeDow) {
-    const col = (kid.grid[String(activeDow)] || []).slice(0, kid.periods);
-    const subjs = [];
-    for (const raw of col) {
-      const s = String(raw || '').trim();
-      if (s && !subjs.includes(s)) subjs.push(s);
-    }
-    const items = [];
-    for (const s of subjs) {
-      if (!NO_BOOK_SUBJS.has(s)) {
-        items.push({ key: `sub:${s}`, txt: `${s}课本与作业`, tag: '明日课', tagCls: 'subj', del: '' });
-      }
-    }
-    const addedGear = new Set();
-    for (const s of subjs) {
-      for (const [pred, gKey, gTxt] of SUBJ_GEAR_RULES) {
-        if (pred(s) && !addedGear.has(gKey)) {
-          addedGear.add(gKey);
-          items.push({ key: gKey, txt: gTxt, tag: s, tagCls: 'gear', del: '' });
-        }
-      }
-    }
-    for (const d of (kid.daily_items || [])) {
-      items.push({ key: `daily:${d}`, txt: d, tag: '常备', tagCls: '', del: d });
-    }
-    return { subjs, items };
   }
 
   async function saveSchedAction(payload, keepScroll = true) {
     try {
       const j = await api('/api/home/schedules', Object.assign({ kid: stTool.scKid }, payload));
       if (j && Array.isArray(j.kids)) {
-        stTool.schedData = { version: j.version || 1, kids: j.kids };
+        stTool.schedData = { version: j.version || 2, kids: j.kids };
         if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: keepScroll });
       }
     } catch (e) {
@@ -1352,10 +1300,6 @@
     const days = computeSchedDays(kid);
     const cols = kid.has_sat ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5];
     const tmrFull = days.tmrLabel.includes('周') ? days.tmrLabel : `${days.tmrLabel}（${DOW_ZH[days.tmrDow]}）`;
-    const { subjs, items } = buildBagItems(kid, days.activeDow);
-    const checkedSet = new Set((kid.checked && kid.checked.day === days.targetIso && Array.isArray(kid.checked.keys)) ? kid.checked.keys : []);
-    const doneCnt = items.filter(it => checkedSet.has(it.key)).length;
-    const allDone = items.length > 0 && doneCnt === items.length;
 
     const editBoxHtml = stTool.scEdit ? `
       <div class="sc-edit-box" id="scEditBox">
@@ -1402,46 +1346,16 @@
       <div class="tl-subbar" id="scSubBar">
         <button type="button" class="tl-subpill${kIdx === 0 ? ' sc-on' : ''}" data-sckid="kid1">${esc(kids[0].name)}的课表</button>
         <button type="button" class="tl-subpill${kIdx === 1 ? ' sc-on' : ''}" data-sckid="kid2">${esc(kids[1].name)}的课表</button>
-        <button type="button" class="tl-subpill${stTool.scEdit ? ' sc-on' : ''}" id="scEditToggle">${stTool.scEdit ? '✓ 完成排课' : '编辑课表与常备项'}</button>
+        <button type="button" class="tl-subpill${stTool.scEdit ? ' sc-on' : ''}" id="scEditToggle">${stTool.scEdit ? '✓ 完成排课' : '编辑课表'}</button>
       </div>
-      <div class="sc-split">
-        <section class="tl-card sc-left">
-          <div class="tl-hrow">
-            <span class="tl-hint">${stTool.scEdit ? `当前画笔「${stTool.scBrush || '清空'}」：直接点下方格子即可填入课程` : `今日${DOW_ZH[days.todayDow]} · 绿框自动高亮${tmrFull}要上的课`}</span>
-            ${days.isPreview ? '<span class="tl-hrow-end"><button type="button" class="tl-tag sc-on" id="scBackTmr">回到明日课</button></span>' : ''}
-          </div>
-          ${editBoxHtml}
-          <div class="sc-tbl-wrap" id="scTblWrap" data-sk="sctbl">${rowsHtml}</div>
-        </section>
-        <section class="tl-card sc-right">
-          <div class="sc-bag-hd">
-            <h4>${esc(kid.name)} · ${days.isPreview ? DOW_ZH[days.activeDow] : tmrFull}晚间装包</h4>
-            <span class="tl-prog num">${doneCnt} / ${items.length}</span>
-          </div>
-          <div class="sc-bag-sub">${subjs.length ? `<b>${DOW_ZH[days.activeDow]}共 ${subjs.length} 科：</b>${esc(subjs.join(' · '))}` : `${DOW_ZH[days.activeDow]}还没有排课，点上方「编辑课表与常备项」即可点选排课`}</div>
-          ${allDone ? `<div class="sc-done-bar">✓ ${esc(kid.name)}${DOW_ZH[days.activeDow]}的书包物品已全部核对装好！</div>` : ''}
-          <div class="tl-scroll" id="scBagWrap" data-sk="scbag">
-            <div class="sc-bag-list">
-              ${items.map(it => {
-                const isDone = checkedSet.has(it.key);
-                return `<div class="sc-bag-row">
-                  <button type="button" class="sc-bag-item${isDone ? ' done' : ''}" data-scbag="${esc(it.key)}">
-                    <span class="sc-bag-chk">✓</span>
-                    <span class="sc-bag-txt">${esc(it.txt)}</span>
-                    <span class="sc-bag-tag${it.tagCls ? ' ' + it.tagCls : ''}">${esc(it.tag)}</span>
-                  </button>
-                  ${stTool.scEdit && it.del ? `<button type="button" class="sc-bag-del" data-scbdel="${esc(it.del)}" aria-label="删除常备项">×</button>` : ''}
-                </div>`;
-              }).join('')}
-            </div>
-          </div>
-          ${stTool.scEdit ? `
-            <div class="sc-add-row">
-              <input type="text" class="sc-inp bag" id="scBagInp" maxlength="16" data-kb-lang="zh" placeholder="新增每日常备项（如眼镜盒、餐具）">
-              <button type="button" class="sc-add-btn" id="scBagAddBtn">+ 添加</button>
-            </div>` : (doneCnt > 0 ? `<div class="tl-hrow"><span class="tl-hint">每晚装进书包一样就点一项打勾，次日自动刷新</span><span class="tl-hrow-end"><button type="button" class="tl-tag" id="scResetBag">重新核对</button></span></div>` : '<div class="tl-hint">每晚对照装进书包并打勾 ✓，第二天不漏带书本装备</div>')}
-        </section>
-      </div>`, opt);
+      <section class="tl-card tl-fill">
+        <div class="tl-hrow">
+          <span class="sc-top-hint">${stTool.scEdit ? `当前画笔「${stTool.scBrush || '清空'}」：点下方课表格子即可填入` : `今日${DOW_ZH[days.todayDow]} · 绿框自动高亮${tmrFull}要上的课`}</span>
+          ${days.isPreview ? '<span class="tl-hrow-end"><button type="button" class="tl-tag sc-on" id="scBackTmr">回到明日课</button></span>' : ''}
+        </div>
+        ${editBoxHtml}
+        <div class="sc-tbl-wrap" id="scTblWrap" data-sk="sctbl" style="--sc-rows:${kid.periods}">${rowsHtml}</div>
+      </section>`, opt);
 
     fastTap($('scSubBar'), '[data-sckid]', el => {
       stTool.scKid = el.dataset.sckid;
@@ -1474,18 +1388,7 @@
         stTool.scViewDow = 0;
         saveSchedAction({ action: 'update_kid', has_sat: !kid.has_sat });
       });
-      if ($('scBagAddBtn')) $('scBagAddBtn').addEventListener('click', () => {
-        const inp = $('scBagInp');
-        const v = (inp && inp.value || '').trim();
-        if (!v) { toast('先输入常备物品名称'); return; }
-        inp.value = '';
-        saveSchedAction({ action: 'add_bag_item', text: v });
-      });
     }
-
-    if ($('scResetBag')) bindFastPress($('scResetBag'), () => {
-      saveSchedAction({ action: 'reset_bag', target_day: days.targetIso });
-    });
 
     $('scTblWrap').addEventListener('click', e => {
       const dh = e.target.closest('[data-scdow]');
@@ -1510,23 +1413,6 @@
       kid.grid[dStr][p] = nextVal;
       renderSchedPane({ keep: true });
       saveSchedAction({ action: 'set_cell', day: dStr, period: p, subject: nextVal });
-    });
-
-    $('scBagWrap').addEventListener('click', e => {
-      const del = e.target.closest('[data-scbdel]');
-      if (del) {
-        saveSchedAction({ action: 'del_bag_item', text: del.dataset.scbdel });
-        return;
-      }
-      const row = e.target.closest('[data-scbag]');
-      if (!row) return;
-      const ikey = row.dataset.scbag;
-      if (!kid.checked || kid.checked.day !== days.targetIso) kid.checked = { day: days.targetIso, keys: [] };
-      const idx = kid.checked.keys.indexOf(ikey);
-      if (idx >= 0) kid.checked.keys.splice(idx, 1);
-      else kid.checked.keys.push(ikey);
-      renderSchedPane({ keep: true });
-      saveSchedAction({ action: 'toggle_bag', target_day: days.targetIso, item_key: ikey });
     });
   }
 
