@@ -172,6 +172,7 @@ html[data-theme="light"] .btn-outline.on { border-color: #0b7470; background: #d
 .sp-card {
   padding: 14px 16px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line);
   display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+  content-visibility: auto; contain-intrinsic-size: auto 132px;
 }
 .sp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sp-tag {
@@ -205,6 +206,7 @@ html[data-theme="light"] .btn-outline.on { border-color: #0b7470; background: #d
 .hist-row {
   padding: 10px 10px 10px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line);
   display: flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; flex-shrink: 0;
+  content-visibility: auto; contain-intrinsic-size: auto 76px;
 }
 .hist-row:active { opacity: 0.86; }
 .hist-info { flex: 1; min-width: 0; }
@@ -8350,16 +8352,36 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
     }
   }
 
+  let lastSessionPollSid = '', lastSessionPollEtag = '';
   function startSessionPoll() {
     clearTimeout(pollTimer);
     pollTimer = setTimeout(async () => {
       if (!session || !subVis || document.hidden) return;
       try {
-        const j = await api('/api/tutor/session?id=' + encodeURIComponent(session.id), null, 6000);
+        const pollSid = session.id;
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), 6000);
+        let j = null;
+        try {
+          const hdrs = (lastSessionPollSid === pollSid && lastSessionPollEtag) ? { 'If-None-Match': lastSessionPollEtag } : {};
+          const r = await fetch('/api/tutor/session?id=' + encodeURIComponent(pollSid), { cache: 'no-store', headers: hdrs, signal: ctl.signal });
+          if (r.status === 304) {
+            if (session && (session.status === 'thinking' || session.status === 'streaming')) startSessionPoll();
+            return;
+          }
+          const et = r.headers.get('ETag') || '';
+          j = await r.json();
+          if (et && j && j.ok) { lastSessionPollSid = pollSid; lastSessionPollEtag = et; }
+        } finally {
+          clearTimeout(t);
+        }
         if (j && j.ok && j.session && session && j.session.id === session.id) {
           const prevLen = (session.steps || []).length;
+          const prevSeq = session.seq;
+          const prevStatus = session.status;
           const localPg = session.progress || {};
           session = j.session;
+          let didFinalize = false;
           if (localPg.solved && !(session.progress && session.progress.solved)) {
             session.progress = localPg;
           } else if (
@@ -8370,13 +8392,15 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
             && !(session.steps || []).some((s, i) => s && s.quiz && !quizAnsweredMap[i])
           ) {
             finalizeGuidedSolve();
+            didFinalize = true;
           }
-          renderBoardUi();
+          const changed = didFinalize || session.seq !== prevSeq || session.status !== prevStatus || (session.steps || []).length !== prevLen;
+          if (changed) renderBoardUi();
           if (ddPendingQuestionSid && session && ddPendingQuestionSid === session.id && String(session.question || '').trim()) {
             ddPendingQuestionSid = '';
             window.readQuestionAloud();
           }
-          if (soloChallengeActive) drawBlackboardFrame(1);
+          if (changed && soloChallengeActive) drawBlackboardFrame(1);
           if (isPlaying && waitingNextStep && session.steps.length > curStepIdx + 1) {
             waitingNextStep = false;
             clearStepTimers();
@@ -10027,7 +10051,7 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
         if (soloInfo.mode === 'input') {
           soloInputHtml = `<div class="solo-guide">🎯 独立默写：${esc(soloInfo.prompt)}</div>
             <div class="quiz-text-row" style="display:flex;gap:8px;margin-top:8px;">
-              <input id="soloTxtInp" class="quiz-text-inp" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="请输入正确字词或英文拼写…" value="${esc(quizTextInput)}" oninput="onQuizTextInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();submitSoloTextInput();}" style="flex:1;">
+              <input id="soloTxtInp" class="quiz-text-inp" type="text" data-kb-lang="${answerKbLang(soloInfo.expectedAns)}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="请输入正确字词或英文拼写…" value="${esc(quizTextInput)}" oninput="onQuizTextInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();submitSoloTextInput();}" style="flex:1;">
               <button class="quiz-sub-btn" type="button" onclick="event.stopPropagation(); submitSoloTextInput()">秒杀交卷</button>
             </div>`;
         } else if (soloInfo.mode === 'num') {
@@ -10198,7 +10222,7 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
         } else if (qz.mode === 'input') {
           bodyControlHtml = `<div class="quiz-num-wrap">
             <div class="quiz-num-row">
-              <input id="quizTxtInp" class="feyn-inp" type="text" value="${esc(quizTextInput)}" placeholder="输入正确字词或英文拼写…" oninput="onQuizTextInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();submitInputQuiz(${idx});}" onclick="event.stopPropagation()">
+              <input id="quizTxtInp" class="feyn-inp" type="text" data-kb-lang="${answerKbLang(qz.ans)}" value="${esc(quizTextInput)}" placeholder="输入正确字词或英文拼写…" oninput="onQuizTextInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();submitInputQuiz(${idx});}" onclick="event.stopPropagation()">
               <button class="quiz-sub-btn${cool ? ' cool' : ''}" type="button" onclick="event.stopPropagation(); submitInputQuiz(${idx})">${cool ? `⏳ 想 ${cooldownSec}s` : '提交核对'}</button>
             </div>
           </div>`;
@@ -12679,6 +12703,11 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
     toast(isNonCalcSolo ? '⚡ 已进入去拐杖实战：不看提示独立选出最终结论，一次秒杀直接拿皇冠！' : '⚡ 已进入去拐杖实战：不看提示自己算出最终答案，一次秒杀直接拿皇冠！');
   };
 
+  // 2026-12-04 Claude：答题框按标准答案开屏幕键盘——有汉字就是中文，英文拼写、算式是英文（付总「好，改一下」）。
+  // 换题时键盘跟着换；同一题里自己按「中/英」切过的照旧记住
+  function answerKbLang(ans) {
+    return /[\u3400-\u9fff\uf900-\ufaff]/.test(String(ans == null ? '' : ans)) ? 'zh' : 'en';
+  }
   function resolveSoloTargetInfo() {
     if (!session || !Array.isArray(session.steps) || session.essay_critique || session.writing_task || session.teach_mode === 'diagnose_draft') return { ready: false };
     const steps = session.steps;
@@ -15551,7 +15580,7 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
     }
   } catch (e) {}
   syncTutorBgTimers();
-  refreshState(false);
+  if (subVis) refreshState(false);
 })();
 </script>
 </body>

@@ -29,6 +29,9 @@ _LINEAR_AHEAD_MAX = 0.2
 _SCALE_32768 = np.float32(32768.0) if callable(getattr(np, 'float32', None)) else 32768.0
 _INV_32768 = np.float32(1.0 / 32768.0) if callable(getattr(np, 'float32', None)) else (1.0 / 32768.0)
 _HALF_F32 = np.float32(0.5) if callable(getattr(np, 'float32', None)) else 0.5
+_ZERO_FAR_960 = np.zeros(960, dtype=np.float32) if callable(getattr(np, 'zeros', None)) else None
+if _ZERO_FAR_960 is not None and hasattr(_ZERO_FAR_960, 'flags'):
+    _ZERO_FAR_960.flags.writeable = False
 
 
 class Aec:
@@ -71,6 +74,11 @@ class Aec:
             mono = np.array(outdata, dtype=np.float32)
         self._far_pending.append(mono)
 
+    def feed_far_zeros(self, frames: int):
+        self._far_pending.append(
+            _ZERO_FAR_960 if (frames == 960 and _ZERO_FAR_960 is not None) else np.zeros(frames, dtype=np.float32)
+        )
+
     def skip_far(self):
         """While cancellation is paused: drop the (silent) reference instead of piling it up."""
         if self._far_pending:
@@ -78,10 +86,13 @@ class Aec:
         if len(self._linear_far):
             self._linear_far = self._linear_far[:0]
 
-    def process_near(self, block):
+    def process_near(self, block, need_linear=True):
         """block: 16 kHz mono float32, a multiple of 10 ms. Returns the echo-cancelled block."""
         self._drain_far()
-        self.linear = self._process_linear(block)
+        if need_linear:
+            self.linear = self._process_linear(block)
+        elif len(self._linear_far):
+            self._linear_far = self._linear_far[:0]
         i16 = _to_i16(block)
         out = np.empty(len(block), dtype=np.float32)
         if self._delay_ms != self._applied_delay:

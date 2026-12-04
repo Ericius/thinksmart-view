@@ -4510,18 +4510,23 @@ _ICON_CACHE = {}
 async def handle_icon(request):
     name = request.match_info["name"]
     path = ICON_DIR / name
+    now_m = time.monotonic()
+    cached = _ICON_CACHE.get(name)
     try:
-        st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > 262144:
-            raise OSError("Invalid icon")
-        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
-        cached = _ICON_CACHE.get(name)
-        if cached and len(cached) == 3 and cached[0] == sig:
-            _, data, etag = cached
+        if str(ICON_DIR) == "/usr/local/share/thinksmart-intercom" and cached and len(cached) >= 4 and (now_m - cached[3]) < 2.0:
+            data, etag = cached[1], cached[2]
         else:
-            sig, data = _read_regular_bytes(path, 262144)
-            etag = f'"{hashlib.sha1(data).hexdigest()[:16]}"'
-            _ICON_CACHE[name] = (sig, data, etag)
+            st = os.lstat(path)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 262144:
+                raise OSError("Invalid icon")
+            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+            if cached and cached[0] == sig:
+                data, etag = cached[1], cached[2]
+                _ICON_CACHE[name] = (sig, data, etag, now_m)
+            else:
+                sig, data = _read_regular_bytes(path, 262144)
+                etag = f'"{hashlib.sha1(data).hexdigest()[:16]}"'
+                _ICON_CACHE[name] = (sig, data, etag, now_m)
     except OSError:
         raise web.HTTPNotFound()
     hdrs = {"Cache-Control": "max-age=86400", "ETag": etag, "X-Content-Type-Options": "nosniff"}

@@ -659,7 +659,7 @@ def main():
         '/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js',
         '/usr/local/share/thinksmart-monitor/home_overlay.js',
     )
-    kb_block_list = ['http://127.0.0.1:8092/display*', 'http://localhost:8092/display*']
+    kb_block_list = ['http://127.0.0.1:8092/*', 'http://localhost:8092/*']
     script_stamps = {'sig': None, 'checked_mono': 0.0}
 
     def sync_user_scripts():

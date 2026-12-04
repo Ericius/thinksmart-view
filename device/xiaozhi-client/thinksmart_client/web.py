@@ -241,6 +241,7 @@ def make_app(client: Client, display_ctl=None):
         WEB / 'v2' / 'settings.js',
         Path('/usr/local/share/thinksmart-kiosk/qrcode.js'),
         ROOT.parent / 'kiosk' / 'web' / 'qrcode.js',
+        *sorted((WEB / 'logos').glob('*.svg')),
     ):
         _prime_ram_file(_warm_p)
 
@@ -257,6 +258,14 @@ def make_app(client: Client, display_ctl=None):
         ext = os.path.splitext(name)[1].lower()
         mime, cs = _V2_MIMES.get(ext, ('application/octet-stream', None))
         return _serve_ram_file(request, WEB / 'v2' / name, mime, cs)
+
+    async def static_logos(request):
+        name = request.match_info.get('name') or ''
+        if not name or '/' in name or '\\' in name or name in ('.', '..'):
+            raise web.HTTPNotFound()
+        ext = os.path.splitext(name)[1].lower()
+        mime, cs = _V2_MIMES.get(ext, ('application/octet-stream', None))
+        return _serve_ram_file(request, WEB / 'logos' / name, mime, cs)
 
     def _client_snap(brief_flag: bool) -> dict:
         try:
@@ -416,10 +425,16 @@ def make_app(client: Client, display_ctl=None):
             return web.json_response({'ok': False, 'error': str(e) or '暂时无法保存屏幕设置'}, status=503)
         return web.json_response({'ok': True, **value}, headers={'Cache-Control': 'no-store'})
 
+    _local_etag_cache: dict[str, tuple[str, dict]] = {}
+
     async def _fetch_local_json(url: str, host_hdr: str, method: str = 'GET', payload: dict | None = None, timeout_s: float = 3.0):
         try:
             sess = _get_session()
             hdrs = {'Host': host_hdr}
+            can_etag = (method == 'GET' and payload is None)
+            hit_e = _local_etag_cache.get(url) if can_etag else None
+            if hit_e is not None:
+                hdrs['If-None-Match'] = hit_e[0]
             if payload is not None:
                 hdrs['Content-Type'] = 'application/json'
             req_fn = sess.post if method == 'POST' else sess.get
@@ -427,8 +442,19 @@ def make_app(client: Client, display_ctl=None):
             if payload is not None:
                 kw['json'] = payload
             async with req_fn(url, **kw) as r:
+                if can_etag and r.status == 304 and hit_e is not None:
+                    return dict(hit_e[1])
                 if r.status == 200:
-                    return await r.json(content_type=None)
+                    data = await r.json(content_type=None)
+                    if can_etag and isinstance(data, dict):
+                        et = r.headers.get('ETag') if hasattr(r, 'headers') else None
+                        if et:
+                            if len(_local_etag_cache) >= 24 and url not in _local_etag_cache:
+                                _local_etag_cache.clear()
+                            _local_etag_cache[url] = (et, data)
+                    elif method == 'POST':
+                        _local_etag_cache.clear()
+                    return data
         except Exception:
             return None
         return None
@@ -527,7 +553,12 @@ def make_app(client: Client, display_ctl=None):
                              for c in (sj.get('carriers') or [])[:3] if isinstance(c, dict)],
                 'traffic': {'used': tr.get('used_bytes'), 'limit': tr.get('limit_bytes')} if tr.get('available') else None,
             }
-        return web.json_response(out, headers={'Cache-Control': 'no-store'})
+        raw = json.dumps(out, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        etag = f'"rc-{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
+        hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
+        if request.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def rich_music_control(request):
         if not _local_origin_ok(request):
@@ -878,6 +909,7 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_post('/api/power-off', power_off)
     app.router.add_post('/api/restart', restart_client)
     app.router.add_get('/static/v2/{name}', static_v2)
+    app.router.add_get('/static/logos/{name}', static_logos)
     app.router.add_static('/static/', WEB)
 
     async def revalidate(request, response):

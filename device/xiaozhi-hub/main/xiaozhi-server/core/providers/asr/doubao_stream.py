@@ -140,13 +140,14 @@ class ASRProvider(ASRProviderBase):
                     ping_interval=None,
                     ping_timeout=None,
                     close_timeout=10,
+                    compression=None,
                 )
 
                 # 发送初始化请求
                 request_params = self.construct_request(str(uuid.uuid4()))
                 try:
                     payload_bytes = str.encode(json.dumps(request_params))
-                    payload_bytes = gzip.compress(payload_bytes)
+                    payload_bytes = gzip.compress(payload_bytes, compresslevel=1)
                     full_client_request = self.generate_header()
                     full_client_request.extend((len(payload_bytes)).to_bytes(4, "big"))
                     full_client_request.extend(payload_bytes)
@@ -181,7 +182,7 @@ class ASRProvider(ASRProviderBase):
                 if preroll_frames:
                     for cached_pcm in preroll_frames:
                         try:
-                            payload = gzip.compress(cached_pcm)
+                            payload = gzip.compress(cached_pcm, compresslevel=1)
                             audio_request = bytearray(
                                 self.generate_audio_default_header()
                             )
@@ -208,7 +209,7 @@ class ASRProvider(ASRProviderBase):
         # 发送当前音频数据
         if self.asr_ws and self.is_processing and not self._is_stopping:
             try:
-                payload = gzip.compress(pcm_frame)
+                payload = gzip.compress(pcm_frame, compresslevel=1)
                 audio_request = bytearray(self.generate_audio_default_header())
                 audio_request.extend(len(payload).to_bytes(4, "big"))
                 audio_request.extend(payload)
@@ -442,7 +443,7 @@ class ASRProvider(ASRProviderBase):
         self._is_stopping = True  # 先标记为停止状态，阻止后续音频发送
         try:
             # 发送结束标记的音频帧（gzip压缩的空数据）
-            empty_payload = gzip.compress(b"")
+            empty_payload = gzip.compress(b"", compresslevel=1)
             last_audio_request = bytearray(
                 self.generate_last_audio_default_header()
             )
@@ -673,12 +674,12 @@ async def check_connection(config: dict, timeout: float = 10) -> dict:
     started = time.time()
 
     def packet(header, payload: bytes) -> bytes:
-        data = gzip.compress(payload)
+        data = gzip.compress(payload, compresslevel=1)
         return bytes(header + len(data).to_bytes(4, "big") + data)
 
     try:
         async with websockets.connect(provider.ws_url, additional_headers=provider.token_auth(),
-                                      open_timeout=timeout, close_timeout=2) as ws:
+                                      open_timeout=timeout, close_timeout=2, compression=None) as ws:
             request = json.dumps(provider.construct_request(str(uuid.uuid4()))).encode()
             await ws.send(packet(provider.generate_header(), request))
             result = provider.parse_response(await asyncio.wait_for(ws.recv(), timeout))

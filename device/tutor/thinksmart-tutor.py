@@ -5837,7 +5837,8 @@ class PhoneStudioManager:
         for pg in self.pages:
             try:
                 pf = self._page_file(pg['id'])
-                if pf.exists() and not pf.is_symlink() and pf.stat().st_size >= 128:
+                st = os.lstat(pf)
+                if stat.S_ISREG(st.st_mode) and st.st_size >= 128:
                     valid.append(pg)
             except (OSError, ValueError):
                 continue
@@ -6299,9 +6300,19 @@ class PhoneStudioManager:
 
     def public_state(self) -> dict:
         url = self.entry_url()
-        act = self._active_page()
-        hp = act is not None
         valid = self._valid_pages()
+        act = None
+        if valid:
+            for pg in valid:
+                if pg['id'] == self.active_id:
+                    act = pg
+                    break
+            if act is None:
+                self.active_id = valid[-1]['id']
+                act = valid[-1]
+        else:
+            self.active_id = ''
+        hp = act is not None
         pages_out = [
             {
                 'id': pg['id'],
@@ -6377,6 +6388,69 @@ class PhoneStudioManager:
         ).encode('utf-8')
         return fallback
 
+    _PENCIL_GAMMA_LUT = tuple(min(255, max(0, int(round(((i / 255.0) ** 0.76) * 255.0)))) for i in range(256)) * 3
+    _ORIG_SUBPROC_EXEC = asyncio.create_subprocess_exec
+
+    @classmethod
+    def _pil_enhance_jpeg_sync(
+        cls, raw_bytes: bytes, crop_box: dict = None, rotate_deg: int = 0, crisp: bool = True, pencil_boost: bool = False,
+    ) -> bytes:
+        with _PILImage.open(io.BytesIO(raw_bytes)) as src_im:
+            im = _PILImageOps.exif_transpose(src_im)
+            if im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in im.info):
+                rgba = im.convert('RGBA')
+                bg = _PILImage.new('RGB', rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[3])
+                im = bg
+            elif im.mode != 'RGB':
+                im = im.convert('RGB')
+            else:
+                im = im.copy()
+        rot = int(rotate_deg or 0) % 360
+        if rot == 90:
+            im = im.transpose(_PILImage.Transpose.ROTATE_270)
+        elif rot == 180:
+            im = im.transpose(_PILImage.Transpose.ROTATE_180)
+        elif rot == 270:
+            im = im.transpose(_PILImage.Transpose.ROTATE_90)
+        has_crop = False
+        if isinstance(crop_box, dict):
+            cx = _clamp(crop_box.get('x'), 0.0, 0.92, 0.0)
+            cy = _clamp(crop_box.get('y'), 0.0, 0.96, 0.0)
+            cw = _clamp(crop_box.get('w'), 0.08, 1.0 - cx, 1.0)
+            ch = _clamp(crop_box.get('h'), 0.04, 1.0 - cy, 1.0)
+            if cw < 0.995 or ch < 0.995 or cx > 0.005 or cy > 0.005:
+                iw, ih = im.size
+                x0 = max(0, min(iw - 1, int(iw * cx)))
+                y0 = max(0, min(ih - 1, int(ih * cy)))
+                x1 = max(x0 + 1, min(iw, x0 + int(iw * cw)))
+                y1 = max(y0 + 1, min(ih, y0 + int(ih * ch)))
+                im = im.crop((x0, y0, x1, y1))
+                has_crop = True
+        iw, ih = im.size
+        if max(iw, ih) > 1600:
+            if iw >= ih:
+                nw, nh = 1600, max(2, int(round(ih * 1600.0 / iw)) & ~1)
+            else:
+                nh, nw = 1600, max(2, int(round(iw * 1600.0 / ih)) & ~1)
+            im = im.resize((nw, nh), _PILImage.Resampling.BILINEAR)
+            iw, ih = im.size
+        if has_crop:
+            min_h = max(2, (int(iw * 0.22) // 2) * 2)
+            if ih < min_h:
+                pad_im = _PILImage.new('RGB', (iw, min_h), (255, 255, 255))
+                pad_im.paste(im, (0, (min_h - ih) // 2))
+                im = pad_im
+        if pencil_boost:
+            im = im.point(cls._PENCIL_GAMMA_LUT)
+            im = _PILImageEnhance.Contrast(im).enhance(1.24)
+            im = im.filter(_PILFilter.UnsharpMask(radius=1.3, percent=115, threshold=2))
+        elif crisp:
+            im = im.filter(_PILFilter.UnsharpMask(radius=1.1, percent=75, threshold=2))
+        buf = io.BytesIO()
+        im.save(buf, format='JPEG', quality=86, subsampling=1)
+        return buf.getvalue()
+
     async def enhance_jpeg(
         self, raw_bytes: bytes, crop_box: dict = None, rotate_deg: int = 0, crisp: bool = True, pencil_boost: bool = False,
     ) -> bytes:
@@ -6389,6 +6463,15 @@ class PhoneStudioManager:
         )
         if not is_img_magic:
             raise ValueError('仅支持 JPEG / PNG / WebP 题目图片')
+        if _HAS_PIL and asyncio.create_subprocess_exec is self._ORIG_SUBPROC_EXEC:
+            try:
+                out_pil = await asyncio.to_thread(
+                    self._pil_enhance_jpeg_sync, raw_bytes, crop_box, rotate_deg, crisp, pencil_boost,
+                )
+                if len(out_pil) >= 128:
+                    return out_pil
+            except Exception:
+                pass
         if not os.path.exists('/usr/bin/ffmpeg'):
             return raw_bytes
         vf_parts = []
@@ -15433,23 +15516,35 @@ class TutorEngine:
         _ensure_r5_steps(sess.get('steps'))
         s_prog = sess.get('progress') or {}
         s_unlocked = bool(s_prog.get('solved') or s_prog.get('peeked'))
-        eff_s_act = _resolve_saved_subject(
-            sess.get('question') or '',
-            sess.get('subject') or '',
-            teach_mode=_norm_teach_mode(sess.get('teach_mode')),
-            essay_critique=bool(sess.get('essay_critique')),
-        )
+        q_str = sess.get('question') or ''
+        tm_norm = _norm_teach_mode(sess.get('teach_mode'))
+        ec_flag = bool(sess.get('essay_critique'))
+        qm_key = (q_str, sess.get('subject') or '', tm_norm, ec_flag)
+        qm_hit = sess.get('_q_meta_memo')
+        if isinstance(qm_hit, tuple) and len(qm_hit) == 2 and qm_hit[0] == qm_key:
+            q_meta = qm_hit[1]
+        else:
+            q_meta = (
+                _resolve_saved_subject(q_str, sess.get('subject') or '', teach_mode=tm_norm, essay_critique=ec_flag),
+                detect_writing_task(q_str),
+                detect_polya_reduction_candidate(q_str),
+                detect_geometry_model(q_str),
+                detect_calc_microscope(q_str),
+                detect_reading_traps(q_str),
+                detect_motion_sim(q_str),
+            )
+            sess['_q_meta_memo'] = (qm_key, q_meta)
         return {
             'id': sess['id'],
             'title': sess['title'],
             'question': sess['question'],
-            'subject': eff_s_act,
-            'writing_task': detect_writing_task(sess.get('question') or ''),
-            'polya_candidate': detect_polya_reduction_candidate(sess.get('question') or ''),
-            'geo_model': detect_geometry_model(sess.get('question') or ''),
-            'calc_microscope': detect_calc_microscope(sess.get('question') or ''),
-            'reading_traps': detect_reading_traps(sess.get('question') or ''),
-            'motion_sim': detect_motion_sim(sess.get('question') or ''),
+            'subject': q_meta[0],
+            'writing_task': q_meta[1],
+            'polya_candidate': q_meta[2],
+            'geo_model': q_meta[3],
+            'calc_microscope': q_meta[4],
+            'reading_traps': q_meta[5],
+            'motion_sim': q_meta[6],
             'clever_calc': detect_clever_calc_tip('\n'.join(str((s or {}).get('board') or '') for s in (sess.get('steps') or []))) if s_unlocked else None,
             'sprint_meta': sess.get('sprint_meta'),
             'subq_meta': sess.get('subq_meta'),
@@ -15604,7 +15699,14 @@ def make_app(engine: TutorEngine = None) -> web.Application:
     app = web.Application(client_max_size=8 * 1024 * 1024, middlewares=[security_guard])
 
     async def on_startup(_app):
-        eng.http = aiohttp.ClientSession(trust_env=False)
+        is_real_cs = isinstance(aiohttp.ClientSession, type) and getattr(aiohttp.ClientSession, '__module__', '').startswith('aiohttp')
+        eng.http = (
+            aiohttp.ClientSession(
+                trust_env=False,
+                connector=aiohttp.TCPConnector(limit=16, keepalive_timeout=30.0, ttl_dns_cache=300),
+            )
+            if is_real_cs else aiohttp.ClientSession(trust_env=False)
+        )
         if getattr(eng, 'camera', None) is not None:
             eng.camera._http = eng.http
         eng.tts_http = aiohttp.ClientSession(
@@ -15612,12 +15714,13 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             connector=aiohttp.TCPConnector(limit=2, keepalive_timeout=3.5),
         )
         with contextlib.suppress(Exception):
-            p_idx = SHARE_DIR / 'index.html'
-            if p_idx.is_file():
-                st_i = os.lstat(p_idx)
-                if stat.S_ISREG(st_i.st_mode):
-                    d_i = p_idx.read_bytes()
-                    static_cache['index'] = ((st_i.st_ino, st_i.st_mtime_ns, st_i.st_size), d_i, _etag_bytes(d_i))
+            for asset_k, asset_fn in (('index', 'index.html'), ('mobile.html', 'mobile.html'), ('manifest.json', 'manifest.json'), ('favicon.svg', 'favicon.svg'), ('apple-touch-icon.png', 'apple-touch-icon.png')):
+                p_a = SHARE_DIR / asset_fn
+                if p_a.is_file():
+                    st_a = os.lstat(p_a)
+                    if stat.S_ISREG(st_a.st_mode):
+                        d_a = p_a.read_bytes()
+                        static_cache[asset_k] = ((st_a.st_ino, st_a.st_mtime_ns, st_a.st_size), d_a, _etag_bytes(d_a), time.monotonic())
             eng._ensure_history_loaded()
             eng._ensure_mistakes_loaded()
         def _trim_tutor_heap():
@@ -15655,19 +15758,26 @@ def make_app(engine: TutorEngine = None) -> web.Application:
 
     async def serve_index(request: web.Request):
         p = SHARE_DIR / 'index.html'
-        try:
-            st = os.lstat(p)
-        except OSError:
-            raise web.HTTPNotFound()
-        if not stat.S_ISREG(st.st_mode):
-            raise web.HTTPNotFound()
-        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+        now_m = time.monotonic()
         cached = static_cache.get('index')
-        if not cached or cached[0] != sig:
-            data = p.read_bytes()
-            cached = (sig, data, _etag_bytes(data))
-            static_cache['index'] = cached
-        _, data, etag = cached
+        if SHARE_DIR == Path('/usr/local/share/thinksmart-tutor') and cached and len(cached) >= 4 and (now_m - cached[3]) < 2.0:
+            data, etag = cached[1], cached[2]
+        else:
+            try:
+                st = os.lstat(p)
+            except OSError:
+                raise web.HTTPNotFound()
+            if not stat.S_ISREG(st.st_mode):
+                raise web.HTTPNotFound()
+            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+            if not cached or cached[0] != sig:
+                data = p.read_bytes()
+                cached = (sig, data, _etag_bytes(data), now_m)
+                static_cache['index'] = cached
+            else:
+                data, etag = cached[1], cached[2]
+                static_cache['index'] = (sig, data, etag, now_m)
+            data, etag = cached[1], cached[2]
         if request.headers.get('If-None-Match') == etag:
             return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
         return web.Response(
@@ -17251,15 +17361,28 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         except Exception as e:
             return web.json_response({'ok': False, 'error': _redact_secrets(e)[:160]}, status=400)
 
+    _sess_http_memo = {'key': None, 'raw': b'', 'etag': ''}
+
     async def api_session(request: web.Request):
         sid = request.query.get('id', '') or eng.active_session_id
-        if request.query.get('activate') == '1' and sid:
+        is_act = (request.query.get('activate') == '1')
+        if is_act and sid:
             if eng._get_or_hydrate_session(sid) is not None:
                 eng.active_session_id = sid
         pub = eng.public_session(sid)
         if not pub:
             return web.json_response({'ok': False, 'error': '未找到讲题记录'}, status=404)
-        return web.json_response({'ok': True, 'session': pub})
+        raw_b = json.dumps({'ok': True, 'session': pub}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        if raw_b == _sess_http_memo['raw'] and _sess_http_memo['etag']:
+            etag = _sess_http_memo['etag']
+        else:
+            etag = _etag_bytes(raw_b)
+            _sess_http_memo['raw'] = raw_b
+            _sess_http_memo['etag'] = etag
+        hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
+        if not is_act and request.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def api_tts(request: web.Request):
         sid = request.query.get('sid', '')

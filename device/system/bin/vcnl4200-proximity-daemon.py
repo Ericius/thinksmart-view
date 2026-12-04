@@ -369,6 +369,14 @@ class ProximitySensor:
         data = {'lux': raw_u16 * 0.024, 'raw': raw_u16, 'at': time.time()}
         if ALS_RESULT.is_symlink():
             return
+        if (
+            str(ALS_RESULT) == '/run/user/1000/thinksmart-als.json'
+            and raw_u16 == getattr(self, '_last_als_raw', None)
+            and (now - getattr(self, '_last_als_write_mono', -99.0)) < 9.6
+            and ALS_RESULT.exists()
+        ):
+            self.last_als = now
+            return
         temporary = ALS_RESULT.with_name(f'.{ALS_RESULT.name}.{os.getpid()}.tmp')
         if temporary.is_symlink():
             temporary.unlink(missing_ok=True)
@@ -388,6 +396,8 @@ class ProximitySensor:
                 raise OSError("Refusing symlink ALS path")
             temporary.replace(ALS_RESULT)
             self.last_als = now
+            self._last_als_raw = raw_u16
+            self._last_als_write_mono = now
         except OSError as e:
             try:
                 temporary.unlink(missing_ok=True)
@@ -398,6 +408,19 @@ class ProximitySensor:
     def get_brightness(self):
         """Read current backlight brightness"""
         try:
+            if str(BACKLIGHT_PATH) == '/sys/class/backlight/backlight/brightness' and not os.path.islink(str(BACKLIGHT_PATH)):
+                bfd = getattr(self, '_bl_fd', -1)
+                if bfd < 0:
+                    bfd = os.open(str(BACKLIGHT_PATH), os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0))
+                    self._bl_fd = bfd
+                try:
+                    return int(os.pread(bfd, 32, 0).strip())
+                except OSError:
+                    try:
+                        os.close(bfd)
+                    except OSError:
+                        pass
+                    self._bl_fd = -1
             return int(_read_small_text(BACKLIGHT_PATH, 64).strip())
         except Exception as e:
             logger.warning(f"Failed to read brightness: {e}")

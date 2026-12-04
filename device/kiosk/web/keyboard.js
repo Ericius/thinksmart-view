@@ -16,7 +16,8 @@
  * field is scrolled into view above it.
  *
  * Chinese (2026-12-04): fields that take any text (type text/search or none, <textarea>, no numeric
- * inputmode) get a 中/英 key; the field keeps the choice while the page lives. In 中 the letters build
+ * inputmode) get a 中/英 key; the field keeps the choice while the page lives, unless the page then changes
+ * its data-kb-lang (the tutor's answer box: Chinese words, then an English spelling). In 中 the letters build
  * a pinyin string, and a strip above the keys shows it with candidates, most common first, in pages
  * (‹ ›). Tap a candidate to type it; space types the first one, enter types the letters as they are,
  * backspace takes letters off first, and shift turns into 分词 (a syllable break) while there are
@@ -139,7 +140,7 @@
   function warmEngine() {
     if (pyWarm) return;
     pyWarm = true;
-    setTimeout(() => { engine(); setTimeout(() => engine().candidates('zm'), 200); }, 400);
+    setTimeout(engine, 400);
   }
 
   function create(parent, opts) {
@@ -292,16 +293,29 @@
       el.appendChild(b);
       return b;
     }
+    const btnPool = [];
+    function clearStripList() {
+      const list = strip.list;
+      while (list.lastChild) {
+        const x = list.removeChild(list.lastChild);
+        x._tap = null;
+        btnPool.push(x);
+      }
+    }
     function stripBtn(text, cls, onTap) {
-      const b = document.createElement('button');
-      b.type = 'button';
+      let b = btnPool.pop();
+      if (!b) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.addEventListener('pointerdown', e => {
+          e.preventDefault();
+          stopBkspHold();
+          if (b._tap) b._tap();
+        });
+      }
       b.className = cls;
-      b.textContent = text;
-      b.addEventListener('pointerdown', e => {
-        e.preventDefault();
-        stopBkspHold();
-        onTap();
-      });
+      setText(b, text);
+      b._tap = onTap;
       return b;
     }
     // keep the buttons that fit in the strip (at least `min`); how many stayed
@@ -316,7 +330,11 @@
           n++;
         }
         n = Math.max(n, Math.min(min, list.children.length));
-        while (list.children.length > n) list.removeChild(list.lastChild);
+        while (list.children.length > n) {
+          const x = list.removeChild(list.lastChild);
+          x._tap = null;
+          btnPool.push(x);
+        }
       }
       return n;
     }
@@ -328,7 +346,7 @@
       if (strip.idle === idleKey) return;  // punctuation already there
       strip.idle = idleKey;
       strip.pyText.textContent = '';
-      strip.list.textContent = '';
+      clearStripList();
       for (const p of PUNCT) strip.list.appendChild(stripBtn(p, 'tskb-cand punct', () => typeText(p)));
       fitStrip(0);
     }
@@ -336,7 +354,7 @@
       strip.idle = '';
       const at = pageAt[pageAt.length - 1];
       setText(strip.pyText, cands.spell || comp);
-      strip.list.textContent = '';
+      clearStripList();
       for (let i = at; i < Math.min(cands.length, at + PAGE_MAX); i++) {
         const c = cands[i];
         strip.list.appendChild(stripBtn(c.text, i === 0 ? 'tskb-cand first' : 'tskb-cand', () => pick(c)));
@@ -458,7 +476,8 @@
   const TEXT_TYPES = ['text', 'password', 'search', 'url', 'email', 'tel', 'number', ''];
   const ENTER_LABELS = { go: '前往', done: '完成', next: '下一项', send: '发送', search: '搜索', enter: '换行' };
   let dock = null, kb = null, field = null, hideTimer = 0, watchTimer = 0, shownHeight = 0;
-  const langMemo = new Map();  // field (id, name or class) -> the user's last 中/英 there, while the page lives
+  // field (id, name or class) -> [the user's last 中/英 there, the page's data-kb-lang then], while the page lives
+  const langMemo = new Map();
 
   function editable(el) {
     if (!el || el.disabled || el.readOnly) return false;
@@ -478,8 +497,16 @@
   function fieldKey(el) {
     return el.id ? '#' + el.id : el.name ? 'name:' + el.name : 'class:' + (el.className || el.tagName);
   }
+  function pageLang(el) {
+    return el.dataset && el.dataset.kbLang === 'zh' ? 'zh' : 'en';
+  }
+  // 2026-12-04: the user's 中/英 holds until the page asks for another language on that field (the tutor's
+  // answer box gets data-kb-lang from each answer); then the page's choice wins and the old one is forgotten
   function fieldLang(el) {
-    return langMemo.get(fieldKey(el)) || (el.dataset && el.dataset.kbLang === 'zh' ? 'zh' : 'en');
+    const key = fieldKey(el), want = pageLang(el), m = langMemo.get(key);
+    if (m && m[1] === want) return m[0];
+    if (m) langMemo.delete(key);
+    return want;
   }
 
   function changed(el) {
@@ -613,7 +640,7 @@
           hide();
           if (f && typeof f.blur === 'function') f.blur();
         },
-        onLang(lang) { if (field) langMemo.set(fieldKey(field), lang); },
+        onLang(lang) { if (field) langMemo.set(fieldKey(field), [lang, pageLang(field)]); },
         // the letters being spelled, for pages that search as you type (the music page)
         onComp(text) { if (field) field.dispatchEvent(new CustomEvent('tskb-compose', { bubbles: true, detail: { text } })); },
         // 中/英 can change the height a little where a page sets its own key height (portrait)
@@ -633,6 +660,7 @@
     field = el;
     if (!watchTimer) {
       watchTimer = setInterval(() => {
+        if (document.hidden) return;
         if (field && (!field.isConnected || field.disabled || field.readOnly ||
                       (typeof field.checkVisibility === 'function'
                         ? !field.checkVisibility({ checkVisibilityCSS: true })
@@ -880,6 +908,7 @@
         acc.pop();
       }
     }
+    const candCache = new Map();
     // a word of `key` ("zhou'shen") at `cost` or cheaper; the initials index follows
     function setWord(key, w, cost) {
       const s0 = key.slice(0, key.indexOf("'"));
@@ -903,6 +932,7 @@
         b.push([w, cost, syls]);
         b.sort((x, y) => x[1] - y[1]);
       }
+      candCache.clear();
       return true;
     }
     // the music page: its singers and songs at `cost` (they stay where they are when already that common);
@@ -910,6 +940,7 @@
     function prefer(cost) {
       if (!(cost > 0)) return;
       musicCost = cost;
+      candCache.clear();
       for (const [key, w] of MUS) setWord(key, w, cost);
     }
     let RD = null;  // char -> its readings, commonest first: [[syl, cost]]
@@ -963,6 +994,8 @@
     function candidates(buf) {
       buf = (buf || '').toLowerCase().replace(/[^a-z']/g, '').replace(/^'+/, '');
       if (!buf) return [];
+      const cached = candCache.get(buf);
+      if (cached) return cached;
       const lat = lattice(buf), n = lat.n;
       if (!n) return [];
       // Viterbi: best composition of the whole buffer
@@ -1028,6 +1061,8 @@
       const sp = flat.map(e => lat.L.slice(e.i, e.j));
       if (used < n) sp.push(lat.L.slice(used));
       out.spell = sp.join("'");
+      if (candCache.size >= 64) candCache.delete(candCache.keys().next().value);
+      candCache.set(buf, out);
       return out;
     }
     return { candidates, prefer, addWords, size: () => { for (const s of SYL) ensureSyl(s); return { syllables: SYL.size, keys: W.size, music: MUS.length }; } };

@@ -439,6 +439,8 @@ async def audio_to_data(
             # 初始化Opus编码器
             encoder = opuslib_next.Encoder(sr, 1, opuslib_next.APPLICATION_AUDIO)
             encoder.bitrate = 64000
+            encoder.complexity = 5
+            encoder.signal = opuslib_next.constants.SIGNAL_VOICE
 
         try:
             # 编码参数
@@ -538,6 +540,8 @@ def pcm_to_data_stream(raw_data, is_opus=True, callback: Callable[[Any], Any] = 
     if is_opus and opus_encoder is None:
         encoder = opuslib_next.Encoder(sample_rate, 1, opuslib_next.APPLICATION_AUDIO)
         encoder.bitrate = 64000
+        encoder.complexity = 5
+        encoder.signal = opuslib_next.constants.SIGNAL_VOICE
         using_temp_encoder = True
 
     try:
@@ -738,12 +742,13 @@ def filter_sensitive_info(config: dict) -> dict:
         if isinstance(val, tuple):
             return tuple(_filter_value(i) for i in val)
         if isinstance(val, str):
-            try:
-                json_data = json.loads(val)
-                if isinstance(json_data, (dict, list)):
-                    return json.dumps(_filter_value(json_data), ensure_ascii=False)
-            except (json.JSONDecodeError, TypeError):
-                pass
+            if len(val) >= 2 and val[0] in "{[":
+                try:
+                    json_data = json.loads(val)
+                    if isinstance(json_data, (dict, list)):
+                        return json.dumps(_filter_value(json_data), ensure_ascii=False)
+                except (json.JSONDecodeError, TypeError):
+                    pass
             return _redact_url_secrets(val)
         return val
 
@@ -757,7 +762,7 @@ def filter_sensitive_info(config: dict) -> dict:
                 filtered[k] = _filter_value(v)
         return filtered
 
-    return _filter_dict(copy.deepcopy(config))
+    return _filter_dict(config)
 
 
 def is_valid_image_file(file_data: bytes) -> bool:

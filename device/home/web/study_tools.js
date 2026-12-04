@@ -94,7 +94,10 @@
         .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
         .then(j => {
           if (Array.isArray(j.core_words)) {
-            for (const x of j.core_words) x._wl = String(x.w || '').toLowerCase();
+            for (const x of j.core_words) {
+              x._wl = String(x.w || '').toLowerCase();
+              x._trJoin = Array.isArray(x.trs) ? x.trs.map(t => String((t && t.tran) || '').toLowerCase()).join('\n') : '';
+            }
           }
           if (Array.isArray(j.irregular_verbs)) {
             for (const iv of j.irregular_verbs) {
@@ -462,24 +465,28 @@
     return iv ? ivEntry(iv) : null;
   }
 
+  const _edDp = new Uint8Array(64);
+  let fzMemo = { q: '', v: [] };
+  let offMemo = { k: '', v: [] };
   // 轻量编辑距离（离线拼写容错，如 acheive → achieve）
   function editDist(a, b) {
-    if (Math.abs(a.length - b.length) > 2) return 9;
-    const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+    if (Math.abs(a.length - b.length) > 2 || b.length > 62) return 9;
+    for (let j = 0; j <= b.length; j++) _edDp[j] = j;
     for (let i = 1; i <= a.length; i++) {
-      let prev = dp[0]; dp[0] = i;
+      let prev = _edDp[0]; _edDp[0] = i;
       for (let j = 1; j <= b.length; j++) {
-        const tmp = dp[j];
-        dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+        const tmp = _edDp[j];
+        _edDp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, _edDp[j], _edDp[j - 1]);
         prev = tmp;
       }
     }
-    return dp[b.length];
+    return _edDp[b.length];
   }
 
   function fuzzyLocalMatches(q) {
     if (!DATA || q.length < 4 || !/^[a-z]+$/i.test(q)) return [];
     const ql = q.toLowerCase(), maxD = ql.length >= 6 ? 2 : 1;
+    if (fzMemo.q === ql) return fzMemo.v;
     const cand = [];
     for (const x of DATA.core_words) {
       const d = editDist(ql, x._wl || x.w.toLowerCase());
@@ -489,37 +496,46 @@
       const b = iv._base || ivBase(iv), d = editDist(ql, b);
       if (d > 0 && d <= maxD && !cand.some(c => c.w.toLowerCase() === b)) cand.push({ d, w: b, m: `v. ${iv.zh}` });
     }
-    return cand.sort((a, b) => a.d - b.d).slice(0, 4);
+    const res = cand.sort((a, b) => a.d - b.d).slice(0, 4);
+    fzMemo = { q: ql, v: res };
+    return res;
   }
 
   function offlineMatches(q) {
     if (!DATA) return [];
     const ql = q.trim().toLowerCase();
-    if (!ql) {
-      if (stTool.bankCat === 'hist' && stTool.hist.length) return stTool.hist.slice(0, 14);
-      const lvl = stTool.bankCat === 'hist' ? '中考' : stTool.bankCat;
-      return DATA.core_words.filter(x => (x.lvl || '中考') === lvl).slice(0, 14)
-        .map(x => ({ w: x.w, m: (x.trs[0] && x.trs[0].tran) || '', ref: x }));
-    }
-    const out = [], seen = new Set();
-    // 先后：拼写完全一样 → 变形完全一样（found → find）→ 开头一样 → 变形开头一样 → 只是释义里提到（如「替换 good」）
-    const rank = (wl, forms) => (wl === ql ? 0 : forms.includes(ql) ? 1 : wl.startsWith(ql) ? 2 : forms.some(p => p.startsWith(ql)) ? 3 : 4);
-    for (const x of DATA.core_words) {
-      const wl = x._wl || x.w.toLowerCase();
-      if (wl.startsWith(ql) || (x.trs && x.trs.some(t => String(t.tran || '').includes(ql)))) {
-        seen.add(wl);
-        out.push({ w: x.w, m: (x.trs[0] && x.trs[0].tran) || '', ref: x, r: rank(wl, []) });
+    const mk = ql ? 'q:' + ql : 'b:' + stTool.bankCat + ':' + stTool.hist.length + ':' + ((stTool.hist[0] && stTool.hist[0].w) || '');
+    if (offMemo.k === mk) return offMemo.v;
+    const run = () => {
+      if (!ql) {
+        if (stTool.bankCat === 'hist' && stTool.hist.length) return stTool.hist.slice(0, 14);
+        const lvl = stTool.bankCat === 'hist' ? '中考' : stTool.bankCat;
+        return DATA.core_words.filter(x => (x.lvl || '中考') === lvl).slice(0, 14)
+          .map(x => ({ w: x.w, m: (x.trs[0] && x.trs[0].tran) || '', ref: x }));
       }
-    }
-    for (const iv of DATA.irregular_verbs) {
-      const base = iv._base || ivBase(iv);
-      const forms = iv._forms || `${iv.pt}/${iv.pp}`.toLowerCase().split('/').map(p => p.trim());
-      if (!seen.has(base) && (base.startsWith(ql) || forms.some(p => p.startsWith(ql)) || iv.zh.includes(ql))) {
-        seen.add(base);
-        out.push({ w: base, m: `v. ${iv.zh} (${iv.pt}/${iv.pp})`, ref: ivEntry(iv), r: rank(base, forms) });
+      const out = [], seen = new Set();
+      // 先后：拼写完全一样 → 变形完全一样（found → find）→ 开头一样 → 变形开头一样 → 只是释义里提到（如「替换 good」）
+      const rank = (wl, forms) => (wl === ql ? 0 : forms.includes(ql) ? 1 : wl.startsWith(ql) ? 2 : forms.some(p => p.startsWith(ql)) ? 3 : 4);
+      for (const x of DATA.core_words) {
+        const wl = x._wl || x.w.toLowerCase();
+        if (wl.startsWith(ql) || (x._trJoin !== undefined ? x._trJoin.includes(ql) : (x.trs && x.trs.some(t => String(t.tran || '').includes(ql))))) {
+          seen.add(wl);
+          out.push({ w: x.w, m: (x.trs[0] && x.trs[0].tran) || '', ref: x, r: rank(wl, []) });
+        }
       }
-    }
-    return out.sort((a, b) => a.r - b.r).slice(0, 12);
+      for (const iv of DATA.irregular_verbs) {
+        const base = iv._base || ivBase(iv);
+        const forms = iv._forms || `${iv.pt}/${iv.pp}`.toLowerCase().split('/').map(p => p.trim());
+        if (!seen.has(base) && (base.startsWith(ql) || forms.some(p => p.startsWith(ql)) || iv.zh.includes(ql))) {
+          seen.add(base);
+          out.push({ w: base, m: `v. ${iv.zh} (${iv.pt}/${iv.pp})`, ref: ivEntry(iv), r: rank(base, forms) });
+        }
+      }
+      return out.sort((a, b) => a.r - b.r).slice(0, 12);
+    };
+    const res = run();
+    offMemo = { k: mk, v: res };
+    return res;
   }
 
   function mergeLocal(entry) {

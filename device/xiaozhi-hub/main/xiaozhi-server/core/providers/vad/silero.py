@@ -9,6 +9,7 @@ TAG = __name__
 logger = setup_logging()
 _HAS_REAL_NP = callable(getattr(np, "float32", None)) and callable(getattr(np, "multiply", None))
 _VAD_INV_32768 = np.float32(1.0 / 32768.0) if _HAS_REAL_NP else (1.0 / 32768.0)
+_DEFAULT_SR_TENSOR = np.array(16000, dtype=np.int64) if _HAS_REAL_NP else None
 
 
 class VADProvider(VADProviderBase):
@@ -47,6 +48,12 @@ class VADProvider(VADProviderBase):
 
     def _init_connection_state(self, conn):
         """为连接初始化独立的 VAD 状态"""
+        if (
+            getattr(conn, "_vad_state", None) is not None
+            and getattr(conn, "_vad_context", None) is not None
+            and getattr(conn, "_vad_input", None) is not None
+        ):
+            return
         if not hasattr(conn, "_vad_state"):
             conn._vad_state = np.zeros((2, 1, 128), dtype=np.float32)
         if not hasattr(conn, "_vad_context"):
@@ -95,7 +102,7 @@ class VADProvider(VADProviderBase):
                     ort_inputs = {
                         "input": vad_in,
                         "state": conn._vad_state,
-                        "sr": getattr(self, "_sr_tensor", np.array(16000, dtype=np.int64)),
+                        "sr": getattr(self, "_sr_tensor", _DEFAULT_SR_TENSOR) if _DEFAULT_SR_TENSOR is not None else np.array(16000, dtype=np.int64),
                     }
                     out, state = self.session.run(getattr(self, "_output_names", None), ort_inputs)
                     conn._vad_state = state
@@ -109,7 +116,7 @@ class VADProvider(VADProviderBase):
                     ort_inputs = {
                         "input": audio_input,
                         "state": conn._vad_state,
-                        "sr": getattr(self, "_sr_tensor", np.array(16000, dtype=np.int64)),
+                        "sr": getattr(self, "_sr_tensor", _DEFAULT_SR_TENSOR) if _DEFAULT_SR_TENSOR is not None else np.array(16000, dtype=np.int64),
                     }
                     out, state = self.session.run(getattr(self, "_output_names", None), ort_inputs)
                     conn._vad_state = state

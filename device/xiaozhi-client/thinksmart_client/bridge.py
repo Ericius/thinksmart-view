@@ -259,6 +259,18 @@ def _disable_music_mix(reason: str) -> None:
 
 _NP = None
 _EMPTY_STEREO = None
+_HAS_EVENT_FLAG = hasattr(_disabled, '_flag')
+_HAS_PCM_DEQUE = hasattr(_pcm_q, 'queue')
+
+
+def is_music_idle(state: dict | None) -> bool:
+    if _disabled._flag if _HAS_EVENT_FLAG else _disabled.is_set():
+        return True
+    if _speaker_held._flag if _HAS_EVENT_FLAG else _speaker_held.is_set():
+        return False
+    if state is None or state['last_flush'] != _flush_seq or len(state['rem']) > 0:
+        return False
+    return (not _pcm_q.queue) if _HAS_PCM_DEQUE else _pcm_q.empty()
 
 
 def mix_music_into_player(player, out, n: int, state: dict | None = None):

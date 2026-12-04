@@ -88,9 +88,15 @@ class GlobalGCManager:
 
             def do_gc():
                 with self._lock:
-                    before = len(gc.get_objects())
+                    before = gc.get_count()
                     collected = gc.collect()
-                    after = len(gc.get_objects())
+                    if collected > 0:
+                        try:
+                            import ctypes
+                            ctypes.CDLL("libc.so.6").malloc_trim(0)
+                        except Exception:
+                            pass
+                    after = gc.get_count()
                     return before, collected, after
 
             before, collected, after = await loop.run_in_executor(None, do_gc)

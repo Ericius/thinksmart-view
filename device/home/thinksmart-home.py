@@ -34,6 +34,7 @@ import contextlib
 import datetime as dt
 import fcntl
 import functools
+import gzip
 import hashlib
 import html
 import json
@@ -3987,9 +3988,10 @@ def make_app(inbox=None, countdowns=None):
             etag = f'"{fst.st_ino:x}-{fst.st_mtime_ns:x}-{fst.st_size:x}"'
         finally:
             os.close(fd)
-        entry = (key, data, etag, time.monotonic())
+        gz_data = gzip.compress(data, compresslevel=6) if len(data) >= 1024 else None
+        entry = (key, data, gz_data, etag, time.monotonic())
         static_cache[name] = entry
-        return data, etag
+        return data, gz_data, etag
 
     def static_file(name, ctype, extra=None):
         with contextlib.suppress(OSError):
@@ -4000,25 +4002,31 @@ def make_app(inbox=None, countdowns=None):
             now_m = time.monotonic()
             cached = static_cache.get(name)
             try:
-                if cached and (now_m - cached[3]) < 2.0:
-                    data, etag = cached[1], cached[2]
+                if cached and SHARE == Path('/usr/local/share/thinksmart-home') and (now_m - cached[4]) < 2.0:
+                    data, gz_data, etag = cached[1], cached[2], cached[3]
                 else:
                     st = path.lstat()
                     if not stat.S_ISREG(st.st_mode) or st.st_size > 1024 * 1024:
                         raise OSError()
                     key = (st.st_ino, st.st_mtime_ns, st.st_size)
                     if cached and cached[0] == key:
-                        data, etag = cached[1], cached[2]
-                        static_cache[name] = (key, data, etag, now_m)
+                        data, gz_data, etag = cached[1], cached[2], cached[3]
+                        static_cache[name] = (key, data, gz_data, etag, now_m)
                     else:
-                        data, etag = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_static_entry, name)
+                        data, gz_data, etag = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_static_entry, name)
             except OSError:
                 raise web.HTTPNotFound()
-            headers = {'Cache-Control': 'no-cache', 'ETag': etag}
+            want_gz = gz_data is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '')
+            out_etag = f'"{etag[1:-1]}-gz"' if want_gz else etag
+            headers = {'Cache-Control': 'no-cache', 'ETag': out_etag, 'Vary': 'Accept-Encoding'}
             for k, v in (extra or {}).items():
                 headers[k] = v
-            if request.headers.get('If-None-Match') == etag:
+            inm = request.headers.get('If-None-Match')
+            if inm == out_etag or inm == etag:
                 return web.Response(status=304, headers=headers)
+            if want_gz:
+                headers['Content-Encoding'] = 'gzip'
+                return web.Response(body=gz_data, content_type=ctype, charset='utf-8', headers=headers)
             return web.Response(body=data, content_type=ctype, charset='utf-8', headers=headers)
         return handler
 
@@ -4459,7 +4467,8 @@ def make_app(inbox=None, countdowns=None):
             inbox_state_memo.update(ver=ver, msgs=msgs)
         tmr = desk_timer.public()
         amb_owned = bool(any(ambient_owner.values()))
-        today_cd = dt.datetime.now(LOCAL_TZ).date()
+        now_dt = dt.datetime.now(LOCAL_TZ)
+        today_cd = now_dt.date()
         cds_sum = countdowns.state_summary(today_cd)
         cd_oseq = countdowns.open_ui_seq
         cd_cseq = countdowns.close_ui_seq
@@ -4471,16 +4480,20 @@ def make_app(inbox=None, countdowns=None):
             al_raw = await _get_json(session, f'{CLIENT_API}/api/alarms', 1.0, etag_box=alarms_etag_box)
             alarms_memo['at'] = time.monotonic()
             if isinstance(al_raw, dict) and isinstance(al_raw.get('items'), list):
-                alarms_memo['items'] = [
+                al_built = [
                     {k: x[k] for k in ('id', 'kind', 'type', 'label', 'at', 'when', 'in', 'repeat')
                      if isinstance(x, dict) and x.get(k) not in (None, '')}
                     for x in al_raw['items']
                     if isinstance(x, dict) and not str(x.get('label') or '').startswith(MED_ALARM_PREFIX)
                 ][:4]
-        al_items = list(alarms_memo['items']) if want_client_alarms else []
-        al_sig = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_items)
+                alarms_memo['items'] = al_built
+                alarms_memo['sig'] = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_built)
+        al_items = alarms_memo['items'] if want_client_alarms else []
+        al_sig = alarms_memo.get('sig') if want_client_alarms else ()
+        if al_sig is None:
+            al_sig = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_items)
         w_city = get_config_city()
-        chk_sum = _checkins_summary()
+        chk_sum = _checkins_summary(now_dt)
         sem_key = (value['music'], value['study'], tmr, ver, amb_owned, today_cd.isoformat(), countdowns.version, cd_oseq, cd_ofresh, cd_cseq, cd_cfresh, tw, al_sig, w_city, chk_sum)
         if state_etag_memo['sem_key'] == sem_key and state_etag_memo.get('sem_bytes'):
             etag = state_etag_memo['etag']
@@ -6223,11 +6236,14 @@ def make_app(inbox=None, countdowns=None):
     vocab_path = STATE / 'vocab_book.json'
     vocab_lock = asyncio.Lock()
     vocab_memo = {'items': None, 'etag': None, 'body': None}
+    _RE_HTML_TAG = re.compile(r'<[^>]+>')
+    _RE_DICT_LATIN40 = re.compile(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s'.-]{0,40}")
+    _RE_DICT_LATIN34 = re.compile(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s'.-]{0,34}")
 
     def _clean_dict_text(s) -> str:
         raw = str(s or '')
         if '<' in raw:
-            raw = re.sub(r'<[^>]+>', '', raw)
+            raw = _RE_HTML_TAG.sub('', raw)
         if '&' in raw:
             raw = html.unescape(raw)
         return ' '.join(raw.split())
@@ -6332,7 +6348,7 @@ def make_app(inbox=None, countdowns=None):
                             tran = _clean_dict_text(tr.get('#tran') or '')
                             if txt:
                                 ce_trs.append({'pos': '汉译英', 'tran': f'{txt}  {tran}'.strip()})
-                                if re.fullmatch(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s'.-]{0,40}", txt):
+                                if _RE_DICT_LATIN40.fullmatch(txt):
                                     ce_words.append({'w': txt[:42], 'm': tran[:70]})
                     if not trs and ce_trs:
                         trs = ce_trs
@@ -6364,7 +6380,7 @@ def make_app(inbox=None, countdowns=None):
                             continue
                         ws = [
                             wc for wc in (_clean_dict_text(w)[:36] for w in (sb.get('ws') or []))
-                            if wc and re.fullmatch(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s'.-]{0,34}", wc)
+                            if wc and _RE_DICT_LATIN34.fullmatch(wc)
                         ][:5]
                         if ws:
                             synos.append({'pos': _clean_dict_text(sb.get('pos') or ''), 'm': _clean_dict_text(sb.get('tran') or '')[:60], 'ws': ws})
@@ -7451,9 +7467,10 @@ def make_app(inbox=None, countdowns=None):
         dp = f'{prefix_date} ' if prefix_date else ''
         return f"{dp}{hm} {who_p}{it['title']}{meal_s}"
 
-    def _checkins_public() -> dict:
+    def _checkins_public(include_recent7: bool = True, now_dt=None) -> dict:
         data = _load_checkins()
-        now_dt = dt.datetime.now(LOCAL_TZ)
+        if now_dt is None:
+            now_dt = dt.datetime.now(LOCAL_TZ)
         today_s = _checkin_day_str(now_dt)
         now_min = _now_eff_min(now_dt)
         today_log = data['logs'].get(today_s) or {}
@@ -7525,25 +7542,27 @@ def make_app(inbox=None, countdowns=None):
         future_day_candidates.sort(key=lambda x: (x[0], x[1]))
         due_label = due_candidates[0][1] if due_candidates else ''
         next_label = due_label or (upcoming_candidates[0][1] if upcoming_candidates else (future_day_candidates[0][2] if future_day_candidates else ''))
-        base_date = dt.date.fromisoformat(today_s)
+        next_slot_min = upcoming_candidates[0][0] if upcoming_candidates else 9999
         recent7 = []
-        hist_items = [it for it in pub_items if it.get('enabled', True) or it.get('course_done')]
-        for delta in range(6, -1, -1):
-            ds = (base_date - dt.timedelta(days=delta)).isoformat()
-            dlog = data['logs'].get(ds) or {}
-            day_tot = 0
-            day_cnt = 0
-            for it in hist_items:
-                if ds == today_s and not it.get('enabled', True):
-                    act_d, exp_d = False, True
-                else:
-                    act_d, exp_d, _, _ = _item_schedule_state(it, ds, now_dt)
-                if act_d and not exp_d:
-                    day_tot += len(it.get('times') or ())
-                for hm in (it.get('times') or ()):
-                    if dlog.get(f"{it['id']}|{hm}"):
-                        day_cnt += 1
-            recent7.append({'day': ds[5:], 'done': day_cnt, 'total': max(day_tot, day_cnt)})
+        if include_recent7:
+            base_date = dt.date.fromisoformat(today_s)
+            hist_items = [it for it in pub_items if it.get('enabled', True) or it.get('course_done')]
+            for delta in range(6, -1, -1):
+                ds = (base_date - dt.timedelta(days=delta)).isoformat()
+                dlog = data['logs'].get(ds) or {}
+                day_tot = 0
+                day_cnt = 0
+                for it in hist_items:
+                    if ds == today_s and not it.get('enabled', True):
+                        act_d, exp_d = False, True
+                    else:
+                        act_d, exp_d, _, _ = _item_schedule_state(it, ds, now_dt)
+                    if act_d and not exp_d:
+                        day_tot += len(it.get('times') or ())
+                    for hm in (it.get('times') or ()):
+                        if dlog.get(f"{it['id']}|{hm}"):
+                            day_cnt += 1
+                recent7.append({'day': ds[5:], 'done': day_cnt, 'total': max(day_tot, day_cnt)})
         return {
             'ok': True,
             'today': today_s,
@@ -7557,17 +7576,30 @@ def make_app(inbox=None, countdowns=None):
             'items': pub_items,
             'today_log': today_log,
             'recent7': recent7,
+            '_next_slot_min': next_slot_min,
         }
 
-    def _checkins_summary() -> dict:
+    def _checkins_summary(now_dt=None) -> dict:
         data = _load_checkins()
-        now_dt = dt.datetime.now(LOCAL_TZ)
+        if now_dt is None:
+            now_dt = dt.datetime.now(LOCAL_TZ)
         today_s = _checkin_day_str(now_dt)
         now_min = _now_eff_min(now_dt)
-        skey = (checkin_ver_box['ver'], today_s, now_min)
-        if checkin_sum_memo['key'] == skey and checkin_sum_memo['val'] is not None:
+        prev_k = checkin_sum_memo['key']
+        if (
+            prev_k is not None
+            and checkin_sum_memo['val'] is not None
+            and prev_k[0] == checkin_ver_box['ver']
+            and prev_k[1] == today_s
+            and prev_k[2] <= now_min < prev_k[3]
+        ):
             return checkin_sum_memo['val']
-        pub = _checkins_public()
+        if not data['items']:
+            res = {'day': today_s, 'total': 0, 'done': 0, 'pending': 0, 'due_now': 0, 'due_label': '', 'next_label': '', 'item_count': 0}
+            checkin_sum_memo['key'] = (checkin_ver_box['ver'], today_s, now_min, 9999)
+            checkin_sum_memo['val'] = res
+            return res
+        pub = _checkins_public(include_recent7=False, now_dt=now_dt)
         res = {
             'day': pub['today'],
             'total': pub['total'],
@@ -7578,7 +7610,7 @@ def make_app(inbox=None, countdowns=None):
             'next_label': pub['next_label'],
             'item_count': len(pub['items']),
         }
-        checkin_sum_memo['key'] = skey
+        checkin_sum_memo['key'] = (checkin_ver_box['ver'], today_s, now_min, pub['_next_slot_min'])
         checkin_sum_memo['val'] = res
         return res
 
@@ -7587,11 +7619,20 @@ def make_app(inbox=None, countdowns=None):
             if checkin_memo['data'] is None:
                 await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_checkins)
             now_dt = dt.datetime.now(LOCAL_TZ)
-            pkey = (checkin_ver_box['ver'], _checkin_day_str(now_dt), _now_eff_min(now_dt))
-            if checkin_pub_memo['key'] != pkey or checkin_pub_memo['body'] is None:
-                pub = _checkins_public()
+            today_s = _checkin_day_str(now_dt)
+            now_min = _now_eff_min(now_dt)
+            prev_pk = checkin_pub_memo['key']
+            if not (
+                prev_pk is not None
+                and checkin_pub_memo['body'] is not None
+                and prev_pk[0] == checkin_ver_box['ver']
+                and prev_pk[1] == today_s
+                and prev_pk[2] <= now_min < prev_pk[3]
+            ):
+                pub = dict(_checkins_public(include_recent7=True, now_dt=now_dt))
+                nxt_min = pub.pop('_next_slot_min', 9999)
                 raw_b = json.dumps(pub, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-                checkin_pub_memo['key'] = pkey
+                checkin_pub_memo['key'] = (checkin_ver_box['ver'], today_s, now_min, nxt_min)
                 checkin_pub_memo['body'] = raw_b
                 checkin_pub_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
             et = checkin_pub_memo['etag']
@@ -7770,7 +7811,16 @@ def make_app(inbox=None, countdowns=None):
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await t
 
+    async def _trim_home_boot_heap(_app_inst):
+        def _trim():
+            with contextlib.suppress(Exception):
+                import ctypes, gc
+                gc.collect()
+                ctypes.CDLL('libc.so.6').malloc_trim(0)
+        asyncio.get_running_loop().call_later(2.0, _trim)
+
     app.on_startup.append(_boot_med_alarm_reconcile)
+    app.on_startup.append(_trim_home_boot_heap)
     app.on_cleanup.append(_stop_med_alarm_reconcile)
 
     app.router.add_get('/api/home/dict', get_dict_lookup)

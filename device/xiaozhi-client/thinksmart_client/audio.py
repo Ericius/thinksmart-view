@@ -59,6 +59,9 @@ def _ramp(k):
 
 _FADE_IN = _ramp(FADE) if hasattr(np, 'linspace') else None
 _FADE_OUT = _FADE_IN[::-1].copy() if _FADE_IN is not None else None
+_NDARRAY = getattr(np, 'ndarray', ())
+_F32 = np.dtype(np.float32) if hasattr(np, 'dtype') else 'float32'
+_ZERO_OUT_BYTES = b'\x00' * (OUT_BLOCK * 2 * 4)
 
 
 class Player:
@@ -265,18 +268,21 @@ class Audio:
         # canceller keeps what it learned about the room in between.
         self.aec_hold = False
         self._echo = np.zeros(4)   # while playing: energy of mic, full canceller, linear one; blocks
-        self._q = queue.Queue(maxsize=200)
+        self._q = queue.SimpleQueue()
+        self._on_block_energy = bool(getattr(on_block, '_accepts_energy_sq', False))
         self._streams = []
         self.last_in = self.last_out = 0.0   # monotonic: last mic block handled, last speaker callback
 
     def start(self):
         self.last_in = self.last_out = time.monotonic()
         threading.Thread(target=self._work, name='mic', daemon=True).start()
+        in_cls = getattr(sd, 'RawInputStream', None) or sd.InputStream
+        out_cls = getattr(sd, 'RawOutputStream', None) or sd.OutputStream
         self._streams = [
-            sd.InputStream(samplerate=MIC_RATE, channels=1, dtype='float32', blocksize=BLOCK,
-                           latency='high', callback=self._in_cb),
-            sd.OutputStream(samplerate=OUT_RATE, channels=2, dtype='float32', blocksize=OUT_BLOCK,
-                            latency='high', callback=self._out_cb),
+            in_cls(samplerate=MIC_RATE, channels=1, dtype='float32', blocksize=BLOCK,
+                   latency='high', callback=self._in_cb),
+            out_cls(samplerate=OUT_RATE, channels=2, dtype='float32', blocksize=OUT_BLOCK,
+                    latency='high', callback=self._out_cb),
         ]
         for s in self._streams:
             s.start()
@@ -284,28 +290,52 @@ class Audio:
     def _in_cb(self, indata, _frames, _time, status):
         if status:
             log.warning('mic: %s', status)
-        try:
-            self._q.put_nowait(indata[:, 0].copy())
-        except queue.Full:
-            pass
+        if self._q.qsize() < 200:
+            self._q.put_nowait(bytes(indata) if type(indata) is not _NDARRAY else indata[:, 0].copy())
 
     def _out_cb(self, outdata, frames, _time, status):
         self.last_out = time.monotonic()
-        if status and len(self.player.late) < 100:
-            self.player.late.append(str(status))
-        out = self.player.pull(frames, outdata) if getattr(self.player, '_FAST_OUT_BUF', False) else self.player.pull(frames)
-        bg = self.background.pull(frames)
-        if bg is not None:
-            np.add(out, bg, out=outdata)
-            np.clip(outdata, -1.0, 1.0, out=outdata)
-        elif out is not outdata:
-            outdata[:] = out
-        if self.aec_hold or (self.last_out - max(self.player.last_sound, self.background.last_sound)) < 3.2:
-            self.aec.feed_far(outdata)
+        player = self.player
+        if status and len(player.late) < 100:
+            player.late.append(str(status))
+        bg = self.background
+        if (
+            frames == OUT_BLOCK
+            and not player._chunks
+            and not player._sounding
+            and not player._fade_in
+            and bridge.is_music_idle(player._music_state)
+            and not bg._primed
+            and len(bg._q) == 0
+        ):
+            if type(outdata) is not _NDARRAY:
+                outdata[:] = _ZERO_OUT_BYTES
+            else:
+                outdata.fill(0.0)
+            if player.level != 0.0:
+                player.level = 0.0
+            if bg.level != 0.0:
+                bg.level = 0.0
+            if self.aec_hold or (self.last_out - max(player.last_sound, bg.last_sound)) < 3.2:
+                self.aec.feed_far_zeros(frames)
+            return
+        out_arr = outdata if type(outdata) is _NDARRAY else np.frombuffer(outdata, dtype=_F32).reshape(frames, 2)
+        out = player.pull(frames, out_arr) if getattr(player, '_FAST_OUT_BUF', False) else player.pull(frames)
+        bg_out = bg.pull(frames)
+        if bg_out is not None:
+            np.add(out, bg_out, out=out_arr)
+            np.clip(out_arr, -1.0, 1.0, out=out_arr)
+        elif out is not out_arr:
+            out_arr[:] = out
+        if self.aec_hold or (self.last_out - max(player.last_sound, bg.last_sound)) < 3.2:
+            self.aec.feed_far(out_arr)
 
     def _work(self):
+        on_block = self.on_block
+        accepts_e = getattr(self, '_on_block_energy', False) or bool(getattr(on_block, '_accepts_energy_sq', False))
         while True:
-            block = raw = self._q.get()
+            item = self._q.get()
+            block = raw = np.frombuffer(item, dtype=_F32) if type(item) is bytes else item
             self.last_in = time.monotonic()
             wake_block = None
             blk_e = None
@@ -313,7 +343,8 @@ class Audio:
             since_sound = self.last_in - max(self.player.last_sound, self.background.last_sound)
             if self.aec_hold or since_sound < 3:
                 try:
-                    block = self.aec.process_near(block)
+                    need_lin = since_sound < (LINEAR_AFTER + 0.6)
+                    block = self.aec.process_near(block, need_linear=need_lin)
                     if since_sound < LINEAR_AFTER:
                         wake_block = self.aec.linear
                         n_f = float(len(block))
@@ -327,21 +358,25 @@ class Audio:
                         )
                 except Exception:
                     log.exception('echo cancellation failed')
-            else:
+            elif self.aec._far_pending or len(self.aec._linear_far):
                 self.aec.skip_far()
-            if len(block):
+            n_blk = len(block)
+            if n_blk:
                 if blk_e is None:
                     blk_e = float(np.dot(block, block))
-                self.mic_level = math.sqrt(blk_e / len(block))
+                self.mic_level = math.sqrt(blk_e / n_blk)
             else:
                 blk_e = 0.0
                 self.mic_level = 0.0
             try:
                 wb = block if wake_block is None else wake_block
-                if getattr(self.on_block, '_accepts_energy_sq', False):
-                    self.on_block(block, wb, blk_e if wake_block is None else wake_e)
+                if on_block is not self.on_block:
+                    on_block = self.on_block
+                    accepts_e = bool(getattr(on_block, '_accepts_energy_sq', False))
+                if accepts_e:
+                    on_block(block, wb, blk_e if wake_block is None else wake_e)
                 else:
-                    self.on_block(block, wb)
+                    on_block(block, wb)
             except Exception:
                 log.exception('mic block handler failed')
 

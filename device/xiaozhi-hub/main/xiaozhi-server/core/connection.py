@@ -168,7 +168,8 @@ class ConnectionHandler:
         # 线程任务相关
         self.loop = None  # 在 handle_connection 中获取运行中的事件循环
         self.stop_event = threading.Event()
-        self.executor = ThreadPoolExecutor(max_workers=5)
+        self.executor = ThreadPoolExecutor(max_workers=3)
+        self._connection_opus_decoder = None
 
         # 依赖的组件
         self.vad = None
@@ -284,8 +285,10 @@ class ConnectionHandler:
             # 启动超时检查任务
             self.timeout_task = asyncio.create_task(self._check_timeout())
 
-            # 启动AEC缓存清理任务
-            self._aec_cache_cleanup_task = asyncio.create_task(self._check_aec_cache_expiry())
+            # 启动AEC缓存清理任务（仅当启用了服务端/MQTT网关AEC时启动，避免本机客户端每30秒空转唤醒）
+            self._aec_cache_cleanup_task = (
+                asyncio.create_task(self._check_aec_cache_expiry()) if self.conn_from_mqtt_gateway else None
+            )
 
             self.welcome_msg = self.config["xiaozhi"]
             self.welcome_msg["session_id"] = self.session_id
@@ -392,9 +395,7 @@ class ConnectionHandler:
 
         # 不需要绑定，继续处理消息
 
-        if isinstance(message, str):
-            await handleTextMessage(self, message)
-        elif isinstance(message, bytes):
+        if isinstance(message, (bytes, bytearray)):
             if self.vad is None or self.asr is None:
                 return
 
@@ -411,6 +412,8 @@ class ConnectionHandler:
                 pcm_frame = self._decode_opus_packet(message)
             if pcm_frame:
                 self.asr_audio_queue.put(pcm_frame)
+        elif isinstance(message, str):
+            await handleTextMessage(self, message)
 
     async def _process_mqtt_audio_message(self, message):
         """
@@ -719,11 +722,13 @@ class ConnectionHandler:
                     except Exception:
                         pass
                 user_prompt = getattr(self, "_active_role_template", "") or self.config["prompt"]
+                default_emoji = False if (self.features is None and getattr(self, "client_ip", "") in ("127.0.0.1", "::1", "localhost")) else True
+                self._prompt_emoji_enabled = bool((self.features or {}).get("emoji", default_emoji))
                 # 使用快速提示词进行初始化
                 prompt = self.prompt_manager.get_quick_prompt(
                     user_prompt,
                     self.device_id,
-                    emoji_enabled=(self.features or {}).get("emoji", True),
+                    emoji_enabled=self._prompt_emoji_enabled,
                     language=getattr(self, "_active_role_lang", "") or None,
                 )
                 self.change_system_prompt(prompt)

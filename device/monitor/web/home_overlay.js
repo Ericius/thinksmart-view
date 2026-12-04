@@ -834,9 +834,13 @@
     root.classList.toggle('ts-xz-covered', homeOk || subOpen || root.classList.contains('ts-homeload'));
     syncHomeVis(homeOk && !subOpen && !sheetOpen());
     syncInboxSchedule();
-    syncVoicePill();
-    vcSync();       // 打开「对话」时卡片收起（对话本身就在眼前），回来还在说就再出来
-    syncNotice();
+    if (vcSync === syncVoiceCard) {
+      vcSync();       // 打开「对话」时卡片收起（对话本身就在眼前），回来还在说就再出来
+    } else {
+      syncVoicePill();
+      vcSync();
+      syncNotice();
+    }
   }
   function showHome() {
     closeBrightness(false);
@@ -1262,6 +1266,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) applyAutoTheme(); });
   window.addEventListener('message', e => {
     const d = e.data;
+    if (d && d.ts === 'touch') return;
     if (e.source === frame.contentWindow) {
       if (e.origin === HOME && d?.ts === 'home' && d.ready) sendTheme(frame.contentWindow, HOME, 'home');
       return;
@@ -1396,6 +1401,7 @@
     }, 14500);
   }
   window.addEventListener('message', e => {
+    if (e.data && e.data.ts === 'touch') return;
     let matchedSub = null;
     for (const v of subEntries.values()) {
       if (e.source === v.frame.contentWindow && e.origin === v.origin) { matchedSub = v; break; }
@@ -1496,14 +1502,14 @@
 
   // 叫醒：胶囊；响铃：盖在当前页面上面，不切页面
   let prevBodyState = document.body.dataset.state || 'idle';
+  let onBodyVoiceMut = () => { syncVoicePill(); syncNotice(); };
   new MutationObserver(() => {
     const curState = document.body.dataset.state || 'idle';
     if (curState !== prevBodyState) {
       prevBodyState = curState;
       if (curState === 'speaking' || curState === 'idle' || curState === 'thinking') scheduleVoiceSrvCheck();
     }
-    syncVoicePill();
-    syncNotice();
+    onBodyVoiceMut();
     if (!isBusy()) return;
     stopOverlayClip();
     try { frame.contentWindow?.postMessage({ ts: 'home', stopClip: true }, HOME); } catch (e) {}
@@ -2173,7 +2179,8 @@
   function syncVoiceCard() {
     const busy = isBusy(), st = document.body.dataset.state || 'idle';
     const want = !document.body.classList.contains('ringing') && !!xzBox && !chatOpen() && (busy || !sheetOpen());
-    if (!want) { vcShow(false); syncVoicePill(); return; }
+    if (!want) { const wasShown = vcShown; vcShow(false); syncVoicePill(); if (!wasShown) syncNotice(); return; }
+    if (!busy && !vcShown && vcClosed) { syncVoicePill(); syncNotice(); return; }
     let all = [...xzBox.querySelectorAll('.msg:not(.pending)')];
     if (vcSince !== null) {
       const i = all.findIndex(el => el.dataset.id === vcSince);
@@ -2228,7 +2235,7 @@
     const chipHtml = chips.map(c => `<button type="button" data-rc-act="say" data-rc-say="${escHtml(c)}">${escHtml(c)}</button>`).join('');
     if (vcChips.__h !== chipHtml) { vcChips.__h = chipHtml; vcChips.innerHTML = chipHtml; }
     const has = !!(q || a || (spec && vcREl.innerHTML)) && !vcClosed;
-    if (!has) { vcShow(false); syncVoicePill(); return; }
+    if (!has) { const wasShown = vcShown; vcShow(false); syncVoicePill(); if (!wasShown) syncNotice(); return; }
     if (busy) { clearTimeout(vcHideT); vcHideT = 0; vcEl.classList.remove('leaving'); vcShow(true); }
     else if (vcShown && !vcHideT && st !== 'connecting') vcLeaveIn(spec && vcREl.innerHTML ? 16000 : 11000);
     syncVoicePill();
@@ -2299,7 +2306,7 @@
   const scheduleVoiceCard = () => { if (vcSyncT) return; vcSyncT = setTimeout(() => { vcSyncT = 0; syncVoiceCard(); }, 48); };
   if (xzBox) new MutationObserver(() => scheduleVoiceCard()).observe(xzBox, { childList: true, subtree: true, characterData: true });
   let vcPrevBusy = false;
-  new MutationObserver(() => {
+  onBodyVoiceMut = () => {
     const b = isBusy();
     if (b && !vcPrevBusy && !document.body.classList.contains('ringing') && !vcShown) {   // 新的一次对话：只显示这次的话（卡片还在时接着说，不清空）
       vcClosed = false;
@@ -2311,7 +2318,7 @@
     }
     vcPrevBusy = b;
     syncVoiceCard();
-  }).observe(document.body, { attributes: true, attributeFilter: ['data-state', 'class'] });
+  };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       orTopDown = false;

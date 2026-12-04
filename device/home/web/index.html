@@ -2500,7 +2500,7 @@ async function apiCached(path, isCurrent = null, cacheBody = true) {
     if (!r.ok || !j) throw new Error(j && j.error || '服务暂时不可用');
     if (isCurrent && !isCurrent()) return null;
     const et = r.headers.get('ETag') || '';
-    if (et) etagCache.set(path, { etag: et, data: cacheBody ? JSON.parse(JSON.stringify(j)) : null });
+    if (et) etagCache.set(path, { etag: et, data: cacheBody ? j : null });
     return { unchanged: false, data: j };
   } finally { clearTimeout(t); }
 }
@@ -2650,7 +2650,7 @@ function renderUpNext() {
   const items = upItems(), sig = JSON.stringify(items.map(x => [x.k, x.go, x.title, x.sub]));
   if (sig === upSig) return;
   upSig = sig;
-  fitTags();
+  fitTags(items);
   box.innerHTML = items.map(x => `<button class="un" type="button" data-go="${esc(x.go)}"><span class="un-i ${x.k}"><svg class="i" viewBox="0 0 24 24">${UP_ICON[x.k] || UP_ICON.cd}</svg></span><span class="un-t"><b>${esc(x.title)}</b><small class="num">${esc(x.sub)}</small></span></button>`).join('');
 }
 $('upNext').onclick = e => {
@@ -2662,14 +2662,15 @@ $('upNext').onclick = e => {
   const p = go.split('-').map(Number), diff = (p[0] * 12 + p[1]) - (calView.y * 12 + calView.m);
   if (p.length === 3 && diff) calGo(diff > 0 ? 1 : -1, { y: p[0], m: p[1] }, 260);
 };
-function fitTags() {
+function fitTags(preItems) {
   const tg = $('tags');
   // 竖版「接下来」里已经有的节气，日期这一行不再写一遍
-  const up = getComputedStyle($('upNext')).display === 'none' ? [] : upItems().filter(x => x.k === 'jq').map(x => x.title);
+  const showUp = orientPortraitMql.matches && document.body.classList.contains('dock-one');
+  const up = !showUp ? [] : (Array.isArray(preItems) ? preItems : upItems()).filter(x => x.k === 'jq').map(x => x.title);
   tg.innerHTML = tagItems.filter(x => x.kind !== 'jq-next' || !up.some(n => x.text.endsWith(n))).map(x => `<span class="tag ${esc(x.kind)}">${esc(x.text)}</span>`).join('');
   while (tg.lastElementChild && tg.scrollWidth > tg.clientWidth + 1) tg.lastElementChild.remove();
 }
-window.addEventListener('resize', fitTags);
+window.addEventListener('resize', () => fitTags());
 let calRetryT = 0;
 function loadCalendar() {            // start-up and day change: back to this month, refresh "today"
   clearTimeout(calRetryT); calRetryT = 0;
@@ -3476,7 +3477,7 @@ function render() {
     badge('focus', s.enabled ? '陪伴' : '', false);
   }
   syncAlarmMsgBadge();
-  const curAlSig = JSON.stringify(st.alarms || []) + ':' + !!st.alarm_ringing;
+  const curAlSig = (Array.isArray(st.alarms) ? st.alarms.map(a => a ? `${a.id}:${a.at}:${a.label || ''}:${a.repeat || ''}:${a.in || ''}` : '').join('|') : '') + ':' + !!st.alarm_ringing;
   if (curAlSig !== window.__lastHomeAlarmsSig) {
     const hadPrevAlSig = window.__lastHomeAlarmsSig !== undefined;
     window.__lastHomeAlarmsSig = curAlSig;
@@ -8057,19 +8058,17 @@ function filteredCdItems() {
 }
 
 function renderCpTabs() {
-  const counts = {
-    all: cdItems.length,
-    exam: cdItems.filter(x => x.category === 'exam' && x.kind !== 'countup').length,
-    birthday: cdItems.filter(x => x.category === 'birthday' && x.kind !== 'countup').length,
-    anniv: cdItems.filter(x => x.category === 'anniv' && x.kind !== 'countup').length,
-    life: cdItems.filter(x => x.category === 'life' && x.kind !== 'countup').length,
-    countup: cdItems.filter(x => x.kind === 'countup').length
-  };
+  const counts = { all: cdItems.length, exam: 0, birthday: 0, anniv: 0, life: 0, countup: 0 };
+  let expN = 0;
+  for (const x of cdItems) {
+    if (x.kind === 'countup') counts.countup++;
+    else if (x.category in counts) counts[x.category]++;
+    if (x.kind === 'once' && x.days < 0) expN++;
+  }
   $('cpTabs').innerHTML = Object.entries(CD_CAT_META).map(([k, lbl]) => {
     const on = cdTab === k;
     return `<button class="cp-tab${on ? ' on' : ''}" role="tab" aria-selected="${on}" data-tab="${k}" type="button"><span>${lbl}</span>${counts[k] ? `<em class="num">${counts[k]}</em>` : ''}</button>`;
   }).join('');
-  const expN = cdItems.filter(x => x.kind === 'once' && x.days < 0).length;
   const cBtn = $('cpCleanBtn');
   if (cBtn) {
     setDisp(cBtn, expN > 0 ? 'inline-flex' : 'none');

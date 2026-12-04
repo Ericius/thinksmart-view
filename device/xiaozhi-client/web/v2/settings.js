@@ -30,12 +30,23 @@
   }
   addEventListener('ts-settings-save', e => setSaveBadge(e.detail || 'ok'));
 
+  const getCache = {};
   const api = async (path, body) => {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 25000);
     try {
+      const prev = !body ? getCache[path] : null;
       const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal }
-                                       : { cache: 'no-store', signal: ctl.signal });
+                                       : { cache: 'no-store', headers: prev ? { 'If-None-Match': prev.etag } : {}, signal: ctl.signal });
+      if (body) {
+        for (const k in getCache) delete getCache[k];
+      } else if (r.status === 304 && prev) {
+        return prev.json;
+      }
       const j = await r.json().catch(() => null);
+      if (!body && r.ok && j && j.ok) {
+        const et = r.headers.get('etag');
+        if (et) getCache[path] = { etag: et, json: j };
+      }
       return j || { ok: false, error: '没有响应，稍后再试' };
     } catch (e) {
       return { ok: false, error: '没有响应，稍后再试' };
@@ -566,7 +577,6 @@
   });
 
   async function prewarmAllSettings() {
-    ensureQrLib();
     const j = await api('/api/settings?part=all');
     if (j && j.ok) {
       take(j);
@@ -575,7 +585,7 @@
         if (p === 'assistant' && !D.voice) continue;
         if (D[p] !== undefined && D[p] !== null) loadedAt[p] = now;
       }
-      paint();
+      if ($('settings').classList.contains('on')) paint();
     }
   }
   setTimeout(prewarmAllSettings, 1800);

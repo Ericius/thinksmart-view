@@ -627,6 +627,11 @@ def _is_safe_stream_url(url: str) -> bool:
     return ip.is_global
 
 
+_ORIG_GETADDRINFO = socket.getaddrinfo
+_GLOBAL_HOST_MEMO = {}
+_GLOBAL_HOST_LOCK = threading.Lock()
+
+
 def _has_only_global_ips(host: str) -> bool:
     h = (host or '').strip().lower().rstrip('.')
     if not h or h in ('localhost', 'ip6-localhost', 'ip6-loopback') or h.endswith(_BLOCKED_HOST_SUFFIXES):
@@ -638,6 +643,13 @@ def _has_only_global_ips(host: str) -> bool:
         return ip.is_global
     except ValueError:
         pass
+    can_memo = (socket.getaddrinfo is _ORIG_GETADDRINFO)
+    if can_memo:
+        now_m = time.monotonic()
+        with _GLOBAL_HOST_LOCK:
+            exp = _GLOBAL_HOST_MEMO.get(h)
+            if exp is not None and now_m < exp:
+                return True
     try:
         infos = socket.getaddrinfo(h, None, type=socket.SOCK_STREAM)
     except OSError:
@@ -654,6 +666,11 @@ def _has_only_global_ips(host: str) -> bool:
             ip = ip.ipv4_mapped
         if not ip.is_global:
             return False
+    if can_memo:
+        with _GLOBAL_HOST_LOCK:
+            if len(_GLOBAL_HOST_MEMO) >= 64 and h not in _GLOBAL_HOST_MEMO:
+                _GLOBAL_HOST_MEMO.clear()
+            _GLOBAL_HOST_MEMO[h] = time.monotonic() + 60.0
     return True
 
 
@@ -897,6 +914,66 @@ _ORIG_SAFE_URLOPEN = _safe_urlopen
 
 _SAFE_FFMPEG_URL_CACHE = {}
 _SAFE_FFMPEG_URL_LOCK = threading.Lock()
+_ORIG_BUILD_OPENER = urllib.request.build_opener
+
+
+def _probe_stream_hop_pooled(cur: str, probe_hdrs: dict, timeout: float = 3.5) -> tuple[int, str]:
+    import http.client as _hc
+    _get_safe_opener()
+    sp = urllib.parse.urlsplit(cur)
+    scheme = (sp.scheme or '').lower()
+    host = (sp.hostname or '').strip()
+    port = sp.port or (443 if scheme == 'https' else 80)
+    path_q = (sp.path or '/') + (f'?{sp.query}' if sp.query else '')
+    pool_key = (scheme, host.lower(), port)
+    req_hdrs = dict(probe_hdrs)
+    req_hdrs.setdefault('Connection', 'keep-alive')
+    for attempt in range(2):
+        now_m = time.monotonic()
+        conn = None
+        if attempt == 0:
+            with _HTTP_POOL_LOCK:
+                bucket = _HTTP_CONN_POOL.get(pool_key)
+                while bucket:
+                    cand_c, cand_ts = bucket.pop()
+                    if (now_m - cand_ts) < 45.0 and getattr(cand_c, 'sock', None) is not None:
+                        conn = cand_c
+                        break
+                    with contextlib.suppress(Exception):
+                        cand_c.close()
+        fresh_conn = conn is None
+        if fresh_conn:
+            conn = (
+                _hc.HTTPSConnection(host, port, timeout=timeout, context=_SAFE_OPENER_SSL_CTX)
+                if scheme == 'https'
+                else _hc.HTTPConnection(host, port, timeout=timeout)
+            )
+        elif getattr(conn, 'sock', None) is not None:
+            with contextlib.suppress(Exception):
+                conn.sock.settimeout(timeout)
+        try:
+            conn.request('GET', path_q, headers=req_hdrs)
+            r = conn.getresponse()
+            code = r.status
+            loc = r.getheader('Location') or ''
+            if r.length is not None and 0 <= r.length <= 4096 and not r.will_close:
+                r.read()
+                with _HTTP_POOL_LOCK:
+                    bkt = _HTTP_CONN_POOL.setdefault(pool_key, [])
+                    if len(bkt) >= 4:
+                        old_c, _ = bkt.pop(0)
+                        with contextlib.suppress(Exception):
+                            old_c.close()
+                    bkt.append((conn, time.monotonic()))
+            else:
+                conn.close()
+            return code, loc
+        except (_hc.HTTPException, BrokenPipeError, ConnectionResetError, OSError):
+            with contextlib.suppress(Exception):
+                conn.close()
+            if fresh_conn or attempt == 1:
+                return 0, ''
+    return 0, ''
 
 
 def _resolve_safe_ffmpeg_url(url: str, hdrs: dict = None, is_live: bool = False) -> str:
@@ -925,26 +1002,35 @@ def _resolve_safe_ffmpeg_url(url: str, hdrs: dict = None, is_live: bool = False)
         if _is_safe_stream_url(hit[1]) and _has_only_global_ips(hit_host):
             return hit[1]
 
-    class _NoRedir(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg, headers, newurl):
-            return None
+    use_pool = (urllib.request.build_opener is _ORIG_BUILD_OPENER)
+    opener = None
+    if not use_pool:
+        _get_safe_opener()
+        class _NoRedir(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+        opener = urllib.request.build_opener(_NoRedir)
 
-    opener = urllib.request.build_opener(_NoRedir)
     for _ in range(5):
         probe_hdrs = dict(cur_hdrs, Range='bytes=0-0')
-        req = urllib.request.Request(cur, headers=probe_hdrs)
-        code = 0
-        loc = ''
-        try:
-            with opener.open(req, timeout=3.5) as resp:
-                code = getattr(resp, 'status', 200)
-                loc = resp.headers.get('Location', '')
-        except urllib.error.HTTPError as he:
-            code = he.code
-            loc = he.headers.get('Location', '')
-            he.close()
-        except Exception:
-            return ''
+        if use_pool:
+            code, loc = _probe_stream_hop_pooled(cur, probe_hdrs, timeout=3.5)
+            if code == 0:
+                return ''
+        else:
+            req = urllib.request.Request(cur, headers=probe_hdrs)
+            code = 0
+            loc = ''
+            try:
+                with opener.open(req, timeout=3.5) as resp:
+                    code = getattr(resp, 'status', 200)
+                    loc = resp.headers.get('Location', '')
+            except urllib.error.HTTPError as he:
+                code = he.code
+                loc = he.headers.get('Location', '')
+                he.close()
+            except Exception:
+                return ''
         if code not in (301, 302, 303, 307, 308):
             if 200 <= code < 300:
                 with _SAFE_FFMPEG_URL_LOCK:
@@ -8608,7 +8694,7 @@ def make_app(ctrl_pool=None) -> web.Application:
     app.middlewares.append(cors_mw)
     app.on_response_prepare.append(_keepalive_304)
 
-    ui_html_cache = {'key': None, 'data': b'', 'etag': ''}
+    ui_html_cache = {'key': None, 'data': b'', 'etag': '', 'checked_mono': 0.0}
     ui_csp = (
         "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: https://*.gtimg.cn http://*.gtimg.cn https://gtimg.cn "
@@ -8617,20 +8703,37 @@ def make_app(ctrl_pool=None) -> web.Application:
         "frame-ancestors 'self' http://127.0.0.1:8090 http://localhost:8090 "
         "http://127.0.0.1:8095 http://localhost:8095"
     )
+    is_prod_qq_ui = (UI_HTML_PATH == Path('/usr/local/share/thinksmart-qqmusic/index.html'))
+    with contextlib.suppress(OSError):
+        if UI_HTML_PATH.is_file():
+            st0 = os.lstat(UI_HTML_PATH)
+            if stat.S_ISREG(st0.st_mode) and st0.st_size <= 2 * 1024 * 1024:
+                raw0 = _read_regular_text(UI_HTML_PATH, 2 * 1024 * 1024).encode('utf-8')
+                ui_html_cache.update(
+                    key=(st0.st_ino, st0.st_mtime_ns, st0.st_size),
+                    data=raw0,
+                    etag=f'"{st0.st_ino:x}-{st0.st_mtime_ns:x}-{st0.st_size:x}"',
+                    checked_mono=time.monotonic(),
+                )
 
     async def index(req):
+        now_m = time.monotonic()
         try:
-            st = os.lstat(UI_HTML_PATH)
-            if not stat.S_ISREG(st.st_mode) or st.st_size > 2 * 1024 * 1024:
-                raise OSError()
-            key = (st.st_ino, st.st_mtime_ns, st.st_size)
-            if ui_html_cache['key'] != key:
-                raw_html = _read_regular_text(UI_HTML_PATH, 2 * 1024 * 1024).encode('utf-8')
-                ui_html_cache.update(
-                    key=key,
-                    data=raw_html,
-                    etag=f'"{st.st_ino:x}-{st.st_mtime_ns:x}-{st.st_size:x}"',
-                )
+            if not (is_prod_qq_ui and ui_html_cache['key'] is not None and (now_m - ui_html_cache['checked_mono']) < 2.0):
+                st = os.lstat(UI_HTML_PATH)
+                if not stat.S_ISREG(st.st_mode) or st.st_size > 2 * 1024 * 1024:
+                    raise OSError()
+                key = (st.st_ino, st.st_mtime_ns, st.st_size)
+                if ui_html_cache['key'] != key:
+                    raw_html = _read_regular_text(UI_HTML_PATH, 2 * 1024 * 1024).encode('utf-8')
+                    ui_html_cache.update(
+                        key=key,
+                        data=raw_html,
+                        etag=f'"{st.st_ino:x}-{st.st_mtime_ns:x}-{st.st_size:x}"',
+                        checked_mono=now_m,
+                    )
+                else:
+                    ui_html_cache['checked_mono'] = now_m
         except OSError:
             raise web.HTTPNotFound()
         headers = {
@@ -9188,12 +9291,26 @@ def make_app(ctrl_pool=None) -> web.Application:
                                                 body.get('fade'), body.get('until'), body.get('night') is True))
         return web.json_response(res, status=200 if res.get('ok') else 400)
 
+    sleep_http_memo = {'body': b'', 'etag': ''}
+    ambient_http_memo = {'key': None, 'body': b'', 'etag': ''}
+    _AMBIENT_PRESETS_LIST = list(AMBIENT_PRESETS.values())
+    _AMBIENT_RECIPES_LIST = list(AMBIENT_RECIPES.values())
+
     async def sleep_session_api(req):
         # 2026-11-12: sleep sessions. GET: state + choices; POST {action: start|stop|extend|screen_off, ...}
         if req.method == 'GET':
-            return web.json_response(
-                await asyncio.get_running_loop().run_in_executor(ctrl_pool, engine.sleep_session_info)
-            )
+            info = await asyncio.get_running_loop().run_in_executor(ctrl_pool, engine.sleep_session_info)
+            raw_b = _COMPACT_DUMPS(info).encode('utf-8')
+            if raw_b == sleep_http_memo['body'] and sleep_http_memo['etag']:
+                etag = sleep_http_memo['etag']
+            else:
+                etag = f'"sl-{_hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+                sleep_http_memo['body'] = raw_b
+                sleep_http_memo['etag'] = etag
+            hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
+            if req.headers.get('If-None-Match') == etag:
+                return web.Response(status=304, headers=hdrs)
+            return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
         body = await _json_body(req)
         act = body.get('action') or 'start'
         loop = asyncio.get_running_loop()
@@ -9259,13 +9376,31 @@ def make_app(ctrl_pool=None) -> web.Application:
             with engine._lock:
                 cur = engine._ambient_public_locked() if hasattr(engine, '_ambient_public_locked') else None
                 vol = getattr(engine, 'volume', 55)
-            return web.json_response({
-                'ok': True,
-                'ambient': cur,
-                'volume': vol,
-                'presets': list(AMBIENT_PRESETS.values()),
-                'recipes': list(AMBIENT_RECIPES.values()),
-            })
+            akey = (
+                cur.get('preset') if isinstance(cur, dict) else None,
+                cur.get('layer') if isinstance(cur, dict) else None,
+                cur.get('layer_gain') if isinstance(cur, dict) else None,
+                cur.get('recipe') if isinstance(cur, dict) else None,
+                vol,
+            )
+            if ambient_http_memo['key'] == akey and ambient_http_memo['etag']:
+                raw_b, etag = ambient_http_memo['body'], ambient_http_memo['etag']
+            else:
+                raw_b = _COMPACT_DUMPS({
+                    'ok': True,
+                    'ambient': cur,
+                    'volume': vol,
+                    'presets': _AMBIENT_PRESETS_LIST,
+                    'recipes': _AMBIENT_RECIPES_LIST,
+                }).encode('utf-8')
+                etag = f'"amb-{_hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+                ambient_http_memo['key'] = akey
+                ambient_http_memo['body'] = raw_b
+                ambient_http_memo['etag'] = etag
+            hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
+            if req.headers.get('If-None-Match') == etag:
+                return web.Response(status=304, headers=hdrs)
+            return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
         body = await _json_body(req)
         preset = body.get('preset', 'off')
         if not isinstance(preset, str):

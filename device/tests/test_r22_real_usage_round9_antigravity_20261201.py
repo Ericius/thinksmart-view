@@ -527,15 +527,19 @@ class TestR22HomeClientHubAndTooling(unittest.TestCase):
             async def _go_st():
                 comp = st_mod.Companion()
                 now_w = time.time()
+                lt_now = time.localtime(now_w)
+                midnight_w = time.mktime((lt_now.tm_year, lt_now.tm_mon, lt_now.tm_mday, 0, 0, 0, lt_now.tm_wday, lt_now.tm_yday, lt_now.tm_isdst))
+                start_w = now_w - 12 * 60 - 5
+                exp_min = max(0, int((now_w - max(start_w, midnight_w)) // 60))
                 comp.focus = {
                     "phase": "focus",
                     "minutes": 30,
-                    "started_at": now_w - 12 * 60 - 5,
+                    "started_at": start_w,
                     "started_mono": time.monotonic() - 12 * 60 - 5,
                     "ends_at": now_w + 18 * 60,
                     "from_disk": False,
                 }
-                self.assertEqual(comp.live_focus_today_minutes(), 12)
+                self.assertEqual(comp.live_focus_today_minutes(), exp_min)
                 p_app = st_mod.app_for(comp)
                 p_app.cleanup_ctx.clear()
                 srv = TestServer(p_app)
@@ -545,12 +549,12 @@ class TestR22HomeClientHubAndTooling(unittest.TestCase):
                     r_d = await cli.get("/api/parent/day")
                     self.assertEqual(r_d.status, 200)
                     j_d = await r_d.json()
-                    self.assertEqual(j_d["summary"]["focus_minutes"], 12)
+                    self.assertEqual(j_d["summary"]["focus_minutes"], exp_min)
 
                     r_ds = await cli.get("/api/parent/days?n=3")
                     self.assertEqual(r_ds.status, 200)
                     j_ds = await r_ds.json()
-                    self.assertEqual(j_ds["days"][-1]["focus_minutes"], 12)
+                    self.assertEqual(j_ds["days"][-1]["focus_minutes"], exp_min)
                 finally:
                     await cli.close()
 

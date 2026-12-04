@@ -3106,6 +3106,18 @@ class Monitor:
 
         def _static_file(rel_name, ctype):
             is_prod_assets = (self.assets == Path('/usr/local/share/thinksmart-monitor'))
+            with contextlib.suppress(OSError):
+                p0 = self.assets / rel_name
+                if p0.is_file():
+                    st0 = p0.lstat()
+                    if stat.S_ISREG(st0.st_mode) and st0.st_size <= 1048576:
+                        d0 = p0.read_bytes()
+                        static_cache[rel_name] = (
+                            (st0.st_ino, st0.st_mtime_ns, st0.st_size),
+                            d0,
+                            f'"{st0.st_ino:x}-{st0.st_mtime_ns:x}-{st0.st_size:x}"',
+                            time.monotonic(),
+                        )
 
             async def handler(request):
                 path = self.assets / rel_name

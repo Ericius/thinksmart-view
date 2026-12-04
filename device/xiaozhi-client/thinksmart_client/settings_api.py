@@ -6,6 +6,8 @@ with that service's own checks: the voice gateway (音色、停顿、记忆), QQ
 the home page (天气城市), 学习陪伴, and this device (状态、重启、关机). Secrets and URLs never pass here.
 """
 import asyncio
+import copy
+import hashlib
 import json
 import os
 import shutil
@@ -23,6 +25,8 @@ MUSIC_KEYS = {'quality_level', 'max_cache_mb', 'radio_audio_mode', 'play_mode', 
 STUDY_KEYS = {'interval', 'cooldown', 'min_gap', 'auto_off_hours', 'burst_frames', 'burst_gap'}
 PARTS = ('assistant', 'music', 'home', 'study', 'system')
 MAX_BODY = 16384
+_ORIG_DISK_USAGE = shutil.disk_usage
+_DISK_MEMO = [0.0, None]
 
 
 def _reject_json_const(token: str):
@@ -46,17 +50,26 @@ def _read(path, limit=4096):
 
 
 _CPU_THERMAL_PATHS: list[str] | None = None
+_ORIG_READ = _read
+_FACTS_MEMO = [0.0, None]
 
 
 def device_facts():
     """What the 「系统」 page shows about this device. Cheap reads only (/proc, /sys, statvfs)."""
     global _CPU_THERMAL_PATHS
+    use_memo = shutil.disk_usage is _ORIG_DISK_USAGE and _read is _ORIG_READ
+    now_f = time.monotonic()
+    if use_memo and _FACTS_MEMO[1] is not None and now_f - _FACTS_MEMO[0] < 3.0:
+        return copy.deepcopy(_FACTS_MEMO[1])
     mem = {}
-    for line in _read('/proc/meminfo', 8192).splitlines():
+    for line in _read('/proc/meminfo', 256).splitlines():
         k, _, rest = line.partition(':')
-        num = rest.strip().split(' ')[0]
-        if num.isdigit():
-            mem[k] = int(num) * 1024
+        if k in ('MemTotal', 'MemAvailable'):
+            num = rest.strip().split(' ')[0]
+            if num.isdigit():
+                mem[k] = int(num) * 1024
+                if len(mem) == 2:
+                    break
     temps = []
     if _CPU_THERMAL_PATHS is None:
         found = []
@@ -70,14 +83,28 @@ def device_facts():
         if raw.lstrip('-').isdigit():
             temps.append(int(raw) / 1000)
     try:
-        disk = shutil.disk_usage('/')
-        disk = {'total': disk.total, 'used': disk.used}
+        if shutil.disk_usage is _ORIG_DISK_USAGE:
+            now_m = time.monotonic()
+            if _DISK_MEMO[1] is not None and now_m - _DISK_MEMO[0] < 10.0:
+                disk = dict(_DISK_MEMO[1])
+            else:
+                du = shutil.disk_usage('/')
+                disk = {'total': du.total, 'used': du.used}
+                _DISK_MEMO[0] = now_m
+                _DISK_MEMO[1] = disk
+        else:
+            du = shutil.disk_usage('/')
+            disk = {'total': du.total, 'used': du.used}
     except OSError:
         disk = None
     up = _read('/proc/uptime', 64).split(' ')[0]
-    return {'uptime': int(float(up)) if up else None, 'disk': disk,
-            'mem': {'total': mem.get('MemTotal'), 'available': mem.get('MemAvailable')} if mem.get('MemTotal') else None,
-            'temp': round(max(temps)) if temps else None, 'ip': local_ip(), 'version': __version__}
+    out_facts = {'uptime': int(float(up)) if up else None, 'disk': disk,
+                 'mem': {'total': mem.get('MemTotal'), 'available': mem.get('MemAvailable')} if mem.get('MemTotal') else None,
+                 'temp': round(max(temps)) if temps else None, 'ip': local_ip(), 'version': __version__}
+    if use_memo:
+        _FACTS_MEMO[0] = now_f
+        _FACTS_MEMO[1] = copy.deepcopy(out_facts)
+    return out_facts
 
 
 def register(app, client, origin_ok):
@@ -110,20 +137,44 @@ def register(app, client, origin_ok):
 
     app.on_cleanup.append(_close_sess)
 
+    _ask_etag_cache: dict[str, tuple[str, dict]] = {}
+
+    def _json_etag_resp(request, payload: dict) -> web.Response:
+        raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        etag = f'"st-{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
+        hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
+        if request.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
+
     async def ask(url, body=None, timeout=4.0, headers=None):
         """(status, json or None) from a service on this device; (0, None) when it doesn't answer."""
         host = url.split('/', 3)[2]
         hdrs = {'Host': host, **(headers or {})}
+        hit_e = _ask_etag_cache.get(url) if body is None else None
+        if hit_e is not None:
+            hdrs['If-None-Match'] = hit_e[0]
         try:
             s = _get_sess()
             t = _timeout_obj(timeout)
             req = s.get(url, headers=hdrs, timeout=t) if body is None else s.post(url, json=body, headers=hdrs, timeout=t)
             async with req as r:
+                if body is None and r.status == 304 and hit_e is not None:
+                    return 200, copy.deepcopy(hit_e[1])
                 try:
                     data = await r.json(content_type=None)
                 except Exception:
                     data = None
-                return r.status, data if isinstance(data, dict) else None
+                out_d = data if isinstance(data, dict) else None
+                if body is None and r.status == 200 and out_d is not None:
+                    et = r.headers.get('ETag') if hasattr(r, 'headers') else None
+                    if et:
+                        if len(_ask_etag_cache) >= 16 and url not in _ask_etag_cache:
+                            _ask_etag_cache.clear()
+                        _ask_etag_cache[url] = (et, copy.deepcopy(out_d))
+                elif body is not None:
+                    _ask_etag_cache.clear()
+                return r.status, out_d
         except Exception:
             return 0, None
 
@@ -172,7 +223,7 @@ def register(app, client, origin_ok):
         return {'study': {**{k: data.get(k) for k in STUDY_KEYS}, 'enabled': bool(data.get('enabled'))}}
 
     async def read_system():
-        facts = await asyncio.get_running_loop().run_in_executor(None, device_facts)
+        facts = device_facts()
         return {'system': {**facts, **client.health(), 'mic': client.keys.mic_on, 'state': client.state}}
 
     readers = {'assistant': read_assistant, 'music': read_music, 'home': read_home, 'study': read_study, 'system': read_system}
@@ -187,10 +238,10 @@ def register(app, client, origin_ok):
                     merged.update(res)
                 else:
                     merged[k] = None
-            return web.json_response({'ok': True, **merged}, headers={'Cache-Control': 'no-store'})
+            return _json_etag_resp(request, {'ok': True, **merged})
         if part not in readers:
             return web.json_response({'ok': False, 'error': '没有这一栏'}, status=404)
-        return web.json_response({'ok': True, **await readers[part]()}, headers={'Cache-Control': 'no-store'})
+        return _json_etag_resp(request, {'ok': True, **await readers[part]()})
 
     # ---- change ----
 

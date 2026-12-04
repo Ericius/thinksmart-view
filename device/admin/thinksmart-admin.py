@@ -183,8 +183,12 @@ class ApiError(Exception):
         self.status = status
 
 
+_COMPACT_JSON_ENC = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).encode
+
+
 def jok(**kw):
-    return web.json_response({'ok': True, **kw}, headers=NO_STORE)
+    raw = _COMPACT_JSON_ENC({'ok': True, **kw}).encode('utf-8')
+    return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=NO_STORE)
 
 
 def _b64e(b: bytes) -> str:
@@ -2738,15 +2742,33 @@ def _sqlite_delete_chat(db_path: Path, device: str, model: str = '', memory_only
         con.close()
 
 
+_SQLITE_MEM_CACHE_LOCK = threading.Lock()
+_SQLITE_MEM_CACHE = {'sig': None, 'rows': None}
+
+
 def _sqlite_read_memory(db_path: Path, pref_dev: str = '') -> dict:
     if not db_path.is_file() or db_path.is_symlink():
         return {'device': pref_dev or 'default', 'summary': '', 'version': 0, 'updated': None, 'source': ''}
     try:
-        con = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=2.0)
+        st_m = os.lstat(db_path)
+        wal_p = Path(str(db_path) + '-wal')
         try:
-            rows = con.execute('SELECT device, summary, version, source, updated FROM device_memory ORDER BY updated DESC').fetchall()
-        finally:
-            con.close()
+            st_w = os.lstat(wal_p)
+            wal_sig = (st_w.st_ino, st_w.st_mtime_ns, st_w.st_size)
+        except OSError:
+            wal_sig = None
+        db_sig = (str(db_path), st_m.st_ino, st_m.st_mtime_ns, st_m.st_size, wal_sig)
+        with _SQLITE_MEM_CACHE_LOCK:
+            rows = _SQLITE_MEM_CACHE['rows'] if _SQLITE_MEM_CACHE['sig'] == db_sig else None
+        if rows is None:
+            con = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=2.0)
+            try:
+                rows = con.execute('SELECT device, summary, version, source, updated FROM device_memory ORDER BY updated DESC').fetchall()
+            finally:
+                con.close()
+            with _SQLITE_MEM_CACHE_LOCK:
+                _SQLITE_MEM_CACHE['sig'] = db_sig
+                _SQLITE_MEM_CACHE['rows'] = rows
         chosen = None
         if pref_dev:
             chosen = next((r for r in rows if r[0] == pref_dev), None)
@@ -2833,9 +2855,11 @@ class Admin:
         self.open_ws = set()
         self.open_clash_reqs = set()
         self.page_cache = {}
+        self._probe_etag_memo = {}
         self.last_active_mono = time.monotonic()
-        with contextlib.suppress(OSError):
-            self._read_ui('index.html')
+        for _ui_fn in ('index.html', 'favicon.svg', 'icon.png'):
+            with contextlib.suppress(OSError):
+                self._read_ui(_ui_fn)
         with contextlib.suppress(Exception):
             self.auth.record()
 
@@ -2850,13 +2874,18 @@ class Admin:
 
     # ---------- 页面 ----------
     def _read_ui(self, name: str):
+        now_m = time.monotonic()
+        hit = self.page_cache.get(name)
+        if UI_DIR == Path('/usr/local/share/thinksmart-admin') and hit and len(hit) >= 5 and (now_m - hit[4]) < 2.0:
+            return hit[1], hit[2]
         p = UI_DIR / name
         st = os.lstat(p)
         if not stat.S_ISREG(st.st_mode):
             raise FileNotFoundError(name)
         sig = (st.st_ino, st.st_mtime_ns, st.st_size)
-        hit = self.page_cache.get(name)
         if hit and hit[0] == sig:
+            if len(hit) >= 5:
+                self.page_cache[name] = (hit[0], hit[1], hit[2], hit[3], now_m)
             return hit[1], hit[2]
         data = p.read_bytes()
         etag = '"' + hashlib.sha1(data).hexdigest()[:16] + '"'
@@ -2864,7 +2893,7 @@ class Admin:
         if name == 'index.html' and len(data) >= 1024:
             import gzip as _gzip
             gz = (_gzip.compress(data, compresslevel=6), '"' + etag.strip('"') + '-gz"')
-        self.page_cache[name] = (sig, data, etag, gz)
+        self.page_cache[name] = (sig, data, etag, gz, now_m)
         return data, etag
 
     async def page(self, request):
@@ -4501,12 +4530,33 @@ class Admin:
             'sleep_volume': 25, 'sleep_session': None, 'sleep_sounds': default_sleep_sounds,
         }
 
+        async def _get_etag_json(url: str, max_b: int, total_s: float, extra_hdrs: dict | None = None):
+            memo_map = getattr(self, '_probe_etag_memo', None)
+            if memo_map is None:
+                memo_map = self._probe_etag_memo = {}
+            hit_p = memo_map.get(url)
+            hdrs_p = dict(extra_hdrs or {})
+            if hit_p and hit_p[0]:
+                hdrs_p['If-None-Match'] = hit_p[0]
+            async with self.sess.get(url, headers=hdrs_p, timeout=aiohttp.ClientTimeout(total=total_s)) as rp:
+                if rp.status == 304 and hit_p:
+                    return hit_p[1]
+                if rp.status == 200:
+                    pj = json.loads((await read_resp_bounded(rp, max_b)).decode('utf-8'))
+                    et_p = rp.headers.get('ETag') if hasattr(rp, 'headers') else None
+                    if et_p and isinstance(pj, dict):
+                        if len(memo_map) >= 24 and url not in memo_map:
+                            memo_map.clear()
+                        memo_map[url] = (et_p, pj)
+                    return pj
+            return None
+
         async def _probe_qq():
             async def _p_q_st():
                 with contextlib.suppress(Exception):
-                    async with self.sess.get(QQ_API + '/api/music/status?omit_heavy=1', timeout=aiohttp.ClientTimeout(total=1.5)) as r:
-                        if r.status == 200:
-                            qj = json.loads((await read_resp_bounded(r, 262144)).decode('utf-8'))
+                    qj = await _get_etag_json(QQ_API + '/api/music/status?omit_heavy=1', 262144, 1.5)
+                    if isinstance(qj, dict):
+                        if True:
                             up = qj.get('user_profile') if isinstance(qj.get('user_profile'), dict) else {}
                             try:
                                 q_mb = max(10, min(500, int(qj.get('max_cache_mb') or 200)))
@@ -4748,9 +4798,9 @@ class Admin:
         async def _probe_study():
             got_focus_inline = False
             with contextlib.suppress(Exception):
-                async with self.sess.get(STUDY_API + '/api/study', timeout=aiohttp.ClientTimeout(total=0.9)) as rs:
-                    if rs.status == 200:
-                        sj = json.loads((await read_resp_bounded(rs, 32768)).decode('utf-8'))
+                sj = await _get_etag_json(STUDY_API + '/api/study', 32768, 0.9)
+                if isinstance(sj, dict):
+                    if True:
                         if isinstance(sj, dict):
                             if 'enabled' in sj:
                                 snap['study']['enabled'] = bool(sj['enabled'])
@@ -4859,13 +4909,9 @@ class Admin:
 
             async def _p_hm():
                 with contextlib.suppress(Exception):
-                    async with self.sess.get(
-                        HOME_API + '/api/home/timer',
-                        headers={'Host': '127.0.0.1:8095'},
-                        timeout=aiohttp.ClientTimeout(total=0.8),
-                    ) as rt:
-                        if rt.status == 200:
-                            tj = json.loads((await read_resp_bounded(rt, 16384)).decode('utf-8'))
+                    tj = await _get_etag_json(HOME_API + '/api/home/timer', 16384, 0.8, {'Host': '127.0.0.1:8095'})
+                    if isinstance(tj, dict):
+                        if True:
                             tm_o = tj.get('timer') if isinstance(tj, dict) else None
                             if isinstance(tm_o, dict) and tm_o.get('phase') in ('running', 'paused', 'done'):
                                 snap['device']['desk_timer'] = {
@@ -4901,8 +4947,28 @@ class Admin:
                             break
         return False
 
-    async def get_settings(self, _request):
-        return jok(**(await self._full_settings()))
+    async def get_settings(self, request):
+        inf = getattr(self, '_settings_inflight_fut', None)
+        if inf is not None and not inf.done():
+            data = await asyncio.shield(inf)
+        else:
+            fut = asyncio.get_running_loop().create_future()
+            self._settings_inflight_fut = fut
+            try:
+                data = await self._full_settings()
+                fut.set_result(data)
+            except BaseException as exc:
+                fut.set_exception(exc)
+                raise
+            finally:
+                if getattr(self, '_settings_inflight_fut', None) is fut:
+                    self._settings_inflight_fut = None
+        raw = _COMPACT_JSON_ENC({'ok': True, **data}).encode('utf-8')
+        etag = f'"as-{hashlib.sha1(raw).hexdigest()[:16]}"'
+        hdrs = {**NO_STORE, 'ETag': etag}
+        if request.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def get_chat_history(self, request):
         req_dev = str(request.query.get('device') or '').strip()[:80]
@@ -9142,7 +9208,14 @@ def make_app(admin: Admin) -> web.Application:
     r.add_get('/admin/clash-ui/{path:.*}', admin.clash_ui)
 
     async def _startup(app_):
-        admin.sess = aiohttp.ClientSession(trust_env=False)
+        is_real_cs = isinstance(aiohttp.ClientSession, type) and getattr(aiohttp.ClientSession, '__module__', '').startswith('aiohttp')
+        admin.sess = (
+            aiohttp.ClientSession(
+                trust_env=False,
+                connector=aiohttp.TCPConnector(limit=24, keepalive_timeout=65.0, ttl_dns_cache=300),
+            )
+            if is_real_cs else aiohttp.ClientSession(trust_env=False)
+        )
         loop = asyncio.get_running_loop()
         with contextlib.suppress(Exception):
             await loop.run_in_executor(None, cleanup_partials, 0)

@@ -313,6 +313,14 @@ class Client:
         self.screen.release()   # a hold left by a previous run must not keep the screen on
         asyncio.create_task(self._sender())
         asyncio.create_task(self._ticker())
+        def _trim_cli_heap():
+            try:
+                import ctypes, gc
+                gc.collect()
+                ctypes.CDLL('libc.so.6').malloc_trim(0)
+            except Exception:
+                pass
+        self.loop.call_later(2.5, _trim_cli_heap)
         asyncio.create_task(self._model_poller())
         asyncio.create_task(self._alarm_loop())
         asyncio.create_task(self._init_airplay())
@@ -324,7 +332,7 @@ class Client:
     def _intercom_active():
         if CALL_FLAG is _DEFAULT_CALL_FLAG:
             now_m = time.monotonic()
-            if now_m - _CALL_FLAG_MEMO[0] < 0.08:
+            if now_m - _CALL_FLAG_MEMO[0] < 0.25:
                 return _CALL_FLAG_MEMO[1]
             try:
                 val = os.path.exists(_DEFAULT_CALL_FLAG_STR)
@@ -2498,13 +2506,23 @@ class Client:
             ):
                 tw.clear()
                 try:
-                    await asyncio.wait_for(tw.wait(), 0.5)
-                except asyncio.TimeoutError:
+                    async with asyncio.timeout(1.0):
+                        await tw.wait()
+                except TimeoutError:
                     pass
             else:
                 await asyncio.sleep(0.1)
             try:
-                self.audio.background.target = self.background_target()
+                if (
+                    getattr(self.bt, 'capture', None)
+                    or self.audio.background._primed
+                    or len(self.audio.background._q)
+                    or self.state != 'idle'
+                    or self.ring
+                ):
+                    self.audio.background.target = self.background_target()
+                elif self.audio.background.target != 1.0:
+                    self.audio.background.target = 1.0
                 if self.ring and self.ring is not paused_for:
                     paused_for = self.ring
                     if self.bt.streaming():

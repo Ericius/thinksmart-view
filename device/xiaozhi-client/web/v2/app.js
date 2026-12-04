@@ -1503,6 +1503,7 @@ const handlers = {
     if (s.alarms) ui.alarms = s.alarms;
     if (s.bluetooth) ui.bluetooth = s.bluetooth;
     if (s.airplay) ui.airplay = s.airplay;
+    if (s.display) handlers.display(s.display);
     renderModels(); renderThread(); renderStatus(); renderAlarms(); renderBluetooth(); renderAirplay();
   },
   power(p) {
@@ -1748,8 +1749,8 @@ renderStatus();
 renderThread();
 connectEvents();
 setTimeout(() => {
-  pollDisplayState();
+  if (!dispState.loaded) pollDisplayState();
   if (!ui.airplay) pollAirplay();
   renderIp();
-  wifiPrimeCached();
 }, 2100);
+setTimeout(wifiPrimeCached, 4200);

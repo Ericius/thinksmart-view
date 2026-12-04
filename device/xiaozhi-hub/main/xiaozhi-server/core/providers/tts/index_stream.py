@@ -63,10 +63,15 @@ class TTSProvider(TTSProviderBase):
 
     def tts_text_priority_thread(self):
         """流式文本处理线程"""
+        deferred_msg = None
         while not self.conn.stop_event.is_set():
             try:
-                message = self.tts_text_queue.get(timeout=1)
+                if deferred_msg is not None:
+                    message, deferred_msg = deferred_msg, None
+                else:
+                    message = self.tts_text_queue.get(timeout=1)
                 if self.conn.client_abort:
+                    deferred_msg = None
                     logger.bind(tag=TAG).info("收到打断信息，终止TTS文本处理线程")
                     continue
                 if message.sentence_id != self.conn.sentence_id:
@@ -84,7 +89,26 @@ class TTSProvider(TTSProviderBase):
                 if message.sentence_type == SentenceType.FIRST:
                     pass
                 elif ContentType.TEXT == message.content_type:
-                    self.tts_text_buff.append(message.content_detail)
+                    tok = message.content_detail or ""
+                    self.tts_text_buff.append(tok)
+                    if message.sentence_type == SentenceType.MIDDLE and not self._BATCH_PUNCT_STOP.intersection(tok):
+                        for _ in range(32):
+                            try:
+                                nxt = self.tts_text_queue.get_nowait()
+                            except queue.Empty:
+                                break
+                            if (
+                                nxt.sentence_id == message.sentence_id
+                                and nxt.sentence_type == SentenceType.MIDDLE
+                                and nxt.content_type == ContentType.TEXT
+                            ):
+                                nt = nxt.content_detail or ""
+                                self.tts_text_buff.append(nt)
+                                if self._BATCH_PUNCT_STOP.intersection(nt):
+                                    break
+                            else:
+                                deferred_msg = nxt
+                                break
                     while not self._is_stopped(message.sentence_id):
                         segment_text = self._get_segment_text()
                         if not segment_text:

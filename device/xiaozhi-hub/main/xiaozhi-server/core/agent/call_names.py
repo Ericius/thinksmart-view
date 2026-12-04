@@ -414,7 +414,10 @@ async def _speak(conn: "ConnectionHandler", heard: str, reply: str, cache: bool 
                 await asyncio.wait_for(asyncio.shield(_filling[key]), timeout=3)
             except Exception:
                 pass
-        packets = await asyncio.to_thread(_load_cached, key)
+        with _audio_cache_lock:
+            packets = _audio_cache.get(key)
+        if packets is None:
+            packets = await asyncio.to_thread(_load_cached, key)
     if packets:
         # 和唤醒词回复的播放方式一样
         if not (getattr(conn, "features", None) or {}).get("ready_on_tts_start"):
@@ -466,7 +469,7 @@ async def handle_call_name(conn: "ConnectionHandler", text: str):
         except (ValueError, TypeError):
             pass
 
-    if not plain_text.lstrip().startswith("{") and not _is_wakeup_word(conn, plain_text):
+    if learner._state is not None and not plain_text.lstrip().startswith("{") and not _is_wakeup_word(conn, plain_text):
         got = learner.capture(getattr(conn, "session_id", None), plain_text)
         if got:
             n, total = got

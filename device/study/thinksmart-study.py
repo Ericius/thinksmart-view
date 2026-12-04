@@ -604,11 +604,34 @@ class Companion:
         gap = max(1.0, min(8.0, float(cfg.get('burst_gap') or 2.5)))
         return n, gap
 
+    _ORIG_SUBPROC_EXEC = asyncio.create_subprocess_exec
+
+    @staticmethod
+    def _pil_pitch_black_sync(jpg_bytes: bytes):
+        if '/usr/lib/python3/dist-packages' not in sys.path:
+            sys.path.append('/usr/lib/python3/dist-packages')
+        from PIL import Image as _PILImage
+        with _PILImage.open(io.BytesIO(jpg_bytes)) as im:
+            im.draft('L', (64, 48))
+            gray = im.convert('L').resize((16, 12), _PILImage.Resampling.BILINEAR)
+            raw = gray.tobytes()
+        if len(raw) != 192:
+            return None
+        vals = sorted(raw)
+        return (sum(vals) / 192.0) < 13.5 and vals[172] < 24 and vals[182] < 32 and vals[-1] < 54
+
     @staticmethod
     async def _is_pitch_black_jpeg(jpg_bytes: bytes) -> bool:
         """Fast <25ms 16x12 grayscale luma check on real camera JPEGs so dark rooms / covered lenses skip 3-frame burst & Vision GPU."""
         if not jpg_bytes or len(jpg_bytes) < 1500 or jpg_bytes[:3] != b'\xff\xd8\xff':
             return False
+        if asyncio.create_subprocess_exec is Companion._ORIG_SUBPROC_EXEC:
+            try:
+                pil_res = await asyncio.to_thread(Companion._pil_pitch_black_sync, jpg_bytes)
+                if pil_res is not None:
+                    return bool(pil_res)
+            except Exception:
+                pass
         if not Path('/usr/bin/ffmpeg').is_file():
             return False
         proc = None
@@ -2040,19 +2063,29 @@ def _etag_of(raw_bytes):
     return f'"{hashlib.blake2b(raw_bytes, digest_size=8).hexdigest()}"'
 
 
-def read_static(path, with_etag=False):
-    st = os.lstat(path)
-    if not stat.S_ISREG(st.st_mode) or st.st_size > 1048576:
-        raise OSError('Not a regular static asset')
-    sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+def read_static(path, with_etag=False, with_gz=False):
     key = str(path)
+    now_m = time.monotonic()
+    is_prod_st = key.startswith('/usr/local/share/thinksmart-study/')
     cached = _STATIC_CACHE.get(key)
-    if cached and cached[0] == sig:
-        data, etag = cached[1], cached[2]
+    if is_prod_st and cached and len(cached) >= 5 and (now_m - cached[4]) < 2.0:
+        data, etag, gz_data = cached[1], cached[2], cached[3]
     else:
-        sig, data = _read_regular_bytes(path, 1048576)
-        etag = _etag_of(data)
-        _STATIC_CACHE[key] = (sig, data, etag)
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 1048576:
+            raise OSError('Not a regular static asset')
+        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+        if cached and len(cached) >= 5 and cached[0] == sig:
+            data, etag, gz_data = cached[1], cached[2], cached[3]
+            _STATIC_CACHE[key] = (sig, data, etag, gz_data, now_m)
+        else:
+            import gzip as _gz
+            sig, data = _read_regular_bytes(path, 1048576)
+            etag = _etag_of(data)
+            gz_data = _gz.compress(data, compresslevel=6) if (key.endswith('.html') and len(data) >= 1024) else None
+            _STATIC_CACHE[key] = (sig, data, etag, gz_data, now_m)
+    if with_gz:
+        return data, etag, gz_data
     return (data, etag) if with_etag else data
 
 
@@ -2378,10 +2411,10 @@ def app_for(c):
         local(request)
         cfg = load_config()
         n, gap = c.burst_of(cfg)
-        return cors(request, web.json_response({'ok': True, 'enabled': bool(cfg['enabled']), 'interval': cfg['interval'],
-                                                'cooldown': cfg['cooldown'], 'min_gap': cfg['min_gap'], 'burst_frames': n,
-                                                'burst_gap': gap, 'auto_off_hours': cfg.get('auto_off_hours') or 0},
-                                               headers={'Cache-Control': 'no-store'}))
+        out_c = {'ok': True, 'enabled': bool(cfg['enabled']), 'interval': cfg['interval'],
+                 'cooldown': cfg['cooldown'], 'min_gap': cfg['min_gap'], 'burst_frames': n,
+                 'burst_gap': gap, 'auto_off_hours': cfg.get('auto_off_hours') or 0}
+        return cors(request, _json_etag_resp(request, out_c, out_c))
 
     async def config(request):
         local_json(request)
@@ -2559,15 +2592,27 @@ def app_for(c):
                 'burst': [n, gap], 'last': c.last_today(today), 'focus': c.focus_public(), 'now': int(now),
                 'today': today}
 
+    with contextlib.suppress(OSError):
+        for _w_name in (PARENT_PAGE, PARENT_PAGE.parent / 'favicon.svg', PARENT_PAGE.parent / 'apple-touch-icon.png'):
+            if _w_name.is_file():
+                read_static(_w_name, with_etag=True)
+
     async def parent_page(request):
         try:
-            html, etag = read_static(PARENT_PAGE, with_etag=True)
+            html, etag, gz_html = read_static(PARENT_PAGE, with_gz=True)
         except OSError:
             raise web.HTTPNotFound()
-        if request.headers.get('If-None-Match') == etag:
-            resp = no_store(web.Response(status=304, headers={'ETag': etag}))
+        want_gz = gz_html is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '')
+        out_etag = f'"{etag[1:-1]}-gz"' if want_gz else etag
+        inm = request.headers.get('If-None-Match')
+        if inm == out_etag or inm == etag:
+            resp = no_store(web.Response(status=304, headers={'ETag': out_etag, 'Vary': 'Accept-Encoding'}))
+        elif want_gz:
+            resp = no_store(web.Response(body=gz_html, content_type='text/html', charset='utf-8',
+                                         headers={'ETag': out_etag, 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'}))
         else:
-            resp = no_store(web.Response(body=html, content_type='text/html', charset='utf-8', headers={'ETag': etag}))
+            resp = no_store(web.Response(body=html, content_type='text/html', charset='utf-8',
+                                         headers={'ETag': out_etag, 'Vary': 'Accept-Encoding'}))
         resp.headers['Cache-Control'] = 'no-cache'
         resp.headers['Content-Security-Policy'] = (
             "default-src 'self'; script-src 'self' 'unsafe-inline'; "

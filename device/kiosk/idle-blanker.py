@@ -20,6 +20,7 @@ import glob
 import math
 import select
 import signal
+import struct
 import logging
 import subprocess
 import json
@@ -536,9 +537,29 @@ def drain(fds, timeout=0, preview=None):
         elif fd in extra:
             while True:
                 try:
-                    if not os.read(fd, 4096):
+                    ev_buf = os.read(fd, 4096)
+                    if not ev_buf:
                         break
-                    drain.fs_event = True
+                    als_only = False
+                    if len(ev_buf) >= 16:
+                        off = 0
+                        ok_parse = True
+                        saw_any = False
+                        while off + 16 <= len(ev_buf):
+                            _, _, _, nlen = struct.unpack_from('iIII', ev_buf, off)
+                            off += 16
+                            if off + nlen > len(ev_buf):
+                                ok_parse = False
+                                break
+                            nm = ev_buf[off:off + nlen].rstrip(b'\x00')
+                            off += nlen
+                            saw_any = True
+                            if nm != b'thinksmart-als.json' and not nm.startswith(b'.thinksmart-als.json.'):
+                                ok_parse = False
+                                break
+                        als_only = ok_parse and saw_any and off == len(ev_buf)
+                    if not als_only:
+                        drain.fs_event = True
                 except OSError as e:
                     if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
                         try:
@@ -955,8 +976,16 @@ def _run_loop(fds, preview=None):
             tutor_speaking = False
             try:
                 ts_sp = HINT_PATH.parent / "thinksmart-tutor-speaking"
-                if ts_sp.is_file() and not ts_sp.is_symlink():
-                    tutor_speaking = float(ts_sp.read_text(encoding="utf-8").strip() or 0) > time.time()
+                st_sp = ts_sp.lstat()
+                if stat.S_ISREG(st_sp.st_mode):
+                    sp_sig = (st_sp.st_ino, st_sp.st_mtime_ns, st_sp.st_size)
+                    sp_memo = getattr(_run_loop, '_tutor_sp_memo', None)
+                    if sp_memo and sp_memo[0] == sp_sig:
+                        sp_until = sp_memo[1]
+                    else:
+                        sp_until = float(ts_sp.read_text(encoding="utf-8").strip() or 0)
+                        _run_loop._tutor_sp_memo = (sp_sig, sp_until)
+                    tutor_speaking = sp_until > time.time()
             except Exception:
                 tutor_speaking = False
             if tutor_speaking:

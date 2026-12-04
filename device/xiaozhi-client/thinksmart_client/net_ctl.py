@@ -31,6 +31,7 @@ _ORIG_NMCLI_CODE = _nmcli.__code__
 _ORIG_SUBPROCESS_RUN = subprocess.run
 _WIFI_STATUS_MEMO = {'at': 0.0, 'val': None}
 _WIFI_SCAN_MEMO = {'at': 0.0, 'val': None}
+_WIFI_PROFILES_MEMO = {'at': 0.0, 'val': None}
 _AIRPLAY_MEMO = {'at': 0.0, 'available': False, 'active': False, 'unit_enabled': False}
 
 
@@ -107,21 +108,33 @@ def _active_wifi_ssid() -> str:
 
 
 def _wifi_profiles(uuids=None) -> dict[str, str]:
+    can_cache = uuids is None and getattr(_nmcli, '__code__', None) is _ORIG_NMCLI_CODE and subprocess.run is _ORIG_SUBPROCESS_RUN
+    if can_cache:
+        now_m = time.monotonic()
+        if _WIFI_PROFILES_MEMO['val'] is not None and now_m - _WIFI_PROFILES_MEMO['at'] < 15.0:
+            return dict(_WIFI_PROFILES_MEMO['val'])
     wifi_uuids = [
         u for u, kind in (uuids if uuids is not None else _connection_uuids()).items()
         if kind == '802-11-wireless'
     ]
     if not wifi_uuids:
+        if can_cache:
+            _WIFI_PROFILES_MEMO['at'] = time.monotonic()
+            _WIFI_PROFILES_MEMO['val'] = {}
         return {}
     out = _nmcli_multi_ssid(wifi_uuids)
-    return {_unescape_nmcli_single(s): u for u, s in zip(wifi_uuids, out) if s}
+    prof = {_unescape_nmcli_single(s): u for u, s in zip(wifi_uuids, out) if s}
+    if can_cache:
+        _WIFI_PROFILES_MEMO['at'] = time.monotonic()
+        _WIFI_PROFILES_MEMO['val'] = dict(prof)
+    return prof
 
 
 def wifi_status_sync() -> dict:
     can_cache = getattr(_nmcli, '__code__', None) is _ORIG_NMCLI_CODE and subprocess.run is _ORIG_SUBPROCESS_RUN
     if can_cache:
         now_m = time.monotonic()
-        if _WIFI_STATUS_MEMO['val'] is not None and now_m - _WIFI_STATUS_MEMO['at'] < 2.5:
+        if _WIFI_STATUS_MEMO['val'] is not None and now_m - _WIFI_STATUS_MEMO['at'] < 6.0:
             return dict(_WIFI_STATUS_MEMO['val'])
     try:
         out = _nmcli('-t', '-f', 'ACTIVE,SSID,SIGNAL', 'dev', 'wifi', 'list', '--rescan', 'no', timeout=5).stdout
@@ -146,7 +159,7 @@ def wifi_scan_sync(rescan: bool = True) -> dict:
     can_cache = (not rescan) and getattr(_nmcli, '__code__', None) is _ORIG_NMCLI_CODE and subprocess.run is _ORIG_SUBPROCESS_RUN
     if can_cache:
         now_m = time.monotonic()
-        if _WIFI_SCAN_MEMO['val'] is not None and now_m - _WIFI_SCAN_MEMO['at'] < 3.0:
+        if _WIFI_SCAN_MEMO['val'] is not None and now_m - _WIFI_SCAN_MEMO['at'] < 10.0:
             return {'ok': True, 'networks': [dict(x) for x in _WIFI_SCAN_MEMO['val']]}
     try:
         out = _nmcli(
@@ -265,6 +278,7 @@ def _reconnect_later(uuid: str):
 def wifi_connect_sync(msg: dict, progress=None) -> dict:
     _WIFI_STATUS_MEMO['at'] = 0.0
     _WIFI_SCAN_MEMO['at'] = 0.0
+    _WIFI_PROFILES_MEMO['at'] = 0.0
     ssid = str(msg.get('ssid') or '')
     password = str(msg.get('password') or '')
     hidden = bool(msg.get('hidden'))
@@ -327,6 +341,7 @@ def wifi_connect_sync(msg: dict, progress=None) -> dict:
 def wifi_forget_sync(msg: dict) -> dict:
     _WIFI_STATUS_MEMO['at'] = 0.0
     _WIFI_SCAN_MEMO['at'] = 0.0
+    _WIFI_PROFILES_MEMO['at'] = 0.0
     ssid = str(msg.get('ssid') or '')
     if not ssid:
         return {'ok': False}

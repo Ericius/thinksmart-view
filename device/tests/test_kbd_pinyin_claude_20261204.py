@@ -23,6 +23,8 @@
    先建好或后建的简拼表、后解析的音节都要带上这些词；五个字以上的歌名整串全拼、首字母简拼都能打出来。
 10. QQ 音乐搜索框不再有自己的键盘：data-kb-lang="zh"、enterkeyhint="search"，旧的拼音键盘和数据都删了，
    页面脚本语法正确。
+11. 讲题的两个答题框（独立挑战、闯关题）按标准答案开键盘：有汉字是中文，英文拼写和算式是英文（付总「好，改一下」）；
+   页面换了 data-kb-lang，键盘就按新的来，同一题里自己切的中/英照旧记住；讲题页脚本语法正确。
 JS 引擎：设备上用系统 python3 的 gi JavaScriptCore（venv 里没有 gi），Mac 上用系统自带的 jsc；都没有就跳过 4、5。
 KBD_ROOT 可以指向一份按仓库目录摆放的待装副本（kiosk/web/keyboard.js、home/web/study_tools.js 等）；设备文件不在时读仓库。"""
 import json
@@ -351,6 +353,35 @@ chat.focus(); tick(100);
 check(!zh() && rowKeys()[3] === '{123} {lang} {space} {hide} {enter}', 'chat remembered 英');
 press('{lang}'); chat.blur(); tick(100); chat.focus(); tick(100);
 check(zh(), 'chat back in 中');
+
+// 11b. the page changes a field's data-kb-lang (the tutor's answer box: Chinese words, then English): its new
+// choice wins; while it stays the same the user's own 中/英 is kept (also when the box is drawn again)
+var a1 = field({ id: 'quizTxtInp', type: 'text', 'data-kb-lang': 'zh' });
+a1.focus(); tick(100);
+check(zh(), 'answer box: Chinese answer opens in 中');
+press('{lang}'); a1.blur(); tick(100); a1.focus(); tick(100);
+check(!zh(), 'same question: the user\'s 英 is kept');
+var a2 = field({ id: 'quizTxtInp', type: 'text', 'data-kb-lang': 'zh' });
+a2.focus(); tick(100);
+check(!zh(), 'same question drawn again (new box, same id): still 英');
+var a3 = field({ id: 'quizTxtInp', type: 'text', 'data-kb-lang': 'en' });
+a3.focus(); tick(100);
+check(!zh() && keyBtn('{lang}') !== null, 'English answer: 英, with the 中/英 key');
+a3.blur(); tick(100);
+var a4 = field({ id: 'quizTxtInp', type: 'text', 'data-kb-lang': 'zh' });
+a4.focus(); tick(100);
+check(zh(), 'next Chinese answer: 中 again (the old 英 is forgotten)');
+typeKeys('gongyuan'); press('{space}');
+check(a4.value === '公园', 'types Chinese: ' + a4.value);
+press('{lang}');
+var a5 = field({ id: 'quizTxtInp', type: 'text', 'data-kb-lang': 'en' });
+a5.focus(); tick(100);
+check(!zh(), 'focus moves straight to the next box (English): 英');
+press('{lang}');
+var a6 = field({ id: 'quizTxtInp', type: 'text' });
+a6.focus(); tick(100);
+check(zh(), 'no data-kb-lang counts as English: the user\'s 中 there is kept');
+a6.blur(); tick(100);
 
 // 12. maxlength: only what fits
 var short = field({ id: 'shortInp', type: 'text', maxLength: 3, 'data-kb-lang': 'zh' });
@@ -743,6 +774,29 @@ class KeyboardPinyinTests(unittest.TestCase):
         if res is None:
             self.skipTest('没有可用的 JavaScriptCore')
         self.assertEqual(res['fails'], [])
+
+    def test_11_tutor_answer_box_language(self):
+        tutor = read('tutor')
+        for pat, arg in ((r'<input id="soloTxtInp"[^>]*>', 'soloInfo.expectedAns'), (r'<input id="quizTxtInp"[^>]*>', 'qz.ans')):
+            m = re.search(pat, tutor)
+            self.assertIsNotNone(m, pat)
+            self.assertIn('data-kb-lang="${answerKbLang(%s)}"' % arg, m.group(0))
+            self.assertNotIn('inputmode', m.group(0))
+        fn = re.search(r'\n  function answerKbLang\(ans\) \{\n.*?\n  \}\n', tutor, re.S)
+        self.assertIsNotNone(fn)
+        cases = [['春眠不觉晓', 'zh'], ['3个', 'zh'], ['apple', 'en'], ['Good morning.', 'en'], ['x=5', 'en'],
+                 ['chūn', 'en'], ['', 'en'], [None, 'en'], [42, 'en']]
+        scripts = [b for b in re.findall(r'<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>', tutor, re.S) if b.strip()]
+        self.assertGreaterEqual(len(scripts), 1)
+        js = (fn.group(0) + '\nvar R = { fails: [], got: [] };\n' + 'var __c = ' + json.dumps(cases, ensure_ascii=False) + ';\n'
+              'R.got = __c.map(function (c) { return answerKbLang(c[0]); });\n' + ''.join(
+                  'try { new Function(%s); } catch (e) { R.fails.push(%d + ": " + e); }\n' % (json.dumps(b), i)
+                  for i, b in enumerate(scripts)) + 'var __out = JSON.stringify(R);')
+        res = run_js(js)
+        if res is None:
+            self.skipTest('没有可用的 JavaScriptCore')
+        self.assertEqual(res['fails'], [])
+        self.assertEqual(res['got'], [w for _, w in cases])
 
 
 if __name__ == '__main__':

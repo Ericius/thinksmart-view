@@ -85,6 +85,13 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
     enable_wakeup_words_response_cache = (conn.config or {}).get(
         "enable_wakeup_words_response_cache", False
     )
+    if not enable_wakeup_words_response_cache:
+        return False
+
+    _, filtered_text = remove_punctuation_and_length(text)
+    wakeup_words = (conn.config or {}).get("wakeup_words") or ()
+    if not isinstance(wakeup_words, (list, tuple, set)) or filtered_text not in wakeup_words:
+        return False
 
     # 等待tts初始化，最多等待3秒
     start_time = time.time()
@@ -93,14 +100,6 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
             break
         await asyncio.sleep(0.01)
     else:
-        return False
-
-    if not enable_wakeup_words_response_cache:
-        return False
-
-    _, filtered_text = remove_punctuation_and_length(text)
-    wakeup_words = conn.config.get("wakeup_words") or ()
-    if not isinstance(wakeup_words, (list, tuple, set)) or filtered_text not in wakeup_words:
         return False
 
     # 获取当前音色

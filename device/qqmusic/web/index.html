@@ -590,7 +590,7 @@ body { grid-template-columns: 94px 576px minmax(0, 1fr); grid-template-rows: min
 .sec-title { font-size: 18px; line-height: 1.35; }
 .sec-actions .btn-icon { width: 42px; height: 42px; padding: 0; justify-content: center; }
 .sec-actions .btn-icon svg.i { margin: 0; }
-.song-row { min-height: 66px; padding: 8px 12px 8px 6px; gap: 12px; contain: layout paint; }
+.song-row { min-height: 66px; padding: 8px 12px 8px 6px; gap: 12px; contain: layout paint; content-visibility: auto; contain-intrinsic-size: auto 66px; }
 .row-thumb { width: 50px; height: 50px; border-radius: 11px; }
 .row-title { font-size: 17px; line-height: 1.35; }
 .row-sub { font-size: 14px; line-height: 1.35; margin-top: 3px; }
@@ -3010,9 +3010,15 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
     const plUrl = cloudRefresh ? '/api/music/playlists?refresh=1' : '/api/music/playlists';
     const res = await apiCached('playlists', plUrl, 8000, forceRefresh || cloudRefresh);
     if (reqSeq !== mineReqSeq) return;
+    if (res && res.notModified && (myPlaylists.length > 0 || myUsbTracks.length > 0)) {
+      mineRetryAfter = 0;
+      return;
+    }
+    const data = res && res.data ? res.data : res;
+    if (!data || data.error) throw new Error((data && data.error) || 'playlists failed');
     mineRetryAfter = 0;
-    myPlaylists = res.playlists || [];
-    myUsbTracks = res.usb_tracks || [];
+    myPlaylists = data.playlists || [];
+    myUsbTracks = data.usb_tracks || [];
     mineLoadedForAcc = accSigOf(state.user_profile);
 
     const box = document.getElementById('myPlaylistChips');
@@ -3128,7 +3134,13 @@ async function loadToplist(topId, btnEl) {
     document.getElementById('toplistSongs').innerHTML = '<div class="list-empty">正在加载榜单…</div>';
   }
   try {
-    const res = await api(`/api/music/toplist?id=${topId}`);
+    const cachedRes = await apiCached('toplist:' + topId, `/api/music/toplist?id=${topId}`, 30000, forceRefresh);
+    if (cachedRes && cachedRes.notModified && cached) {
+      cached.at = monoNow();
+      return;
+    }
+    const res = cachedRes && cachedRes.data ? cachedRes.data : cachedRes;
+    if (!res || !res.ok) throw new Error('toplist failed');
     const tracks = res.tracks || [];
     const nextSig = tracksSig(tracks);
     (res.toplists || []).forEach(t => { toplistMeta[t.id] = t; });
@@ -3851,9 +3863,14 @@ function renderRadioView() {
   if (shufLbl) shufLbl.textContent = (curSt && curSt.kind === 'channel') ? '换一批节目' : '随机听个台';
 
   if (!list.length) {
+    grid._rSig = '';
     grid.innerHTML = `<div class="list-empty" style="grid-column:1/-1;padding:64px 12px">${selectedRadioCat === 'fav' ? '还没有收藏电台，点电台卡片右侧 ♡ 即可收藏常听频道' : '正在加载电台列表…'}</div>`;
     return;
   }
+  const activePlaying = !!(state && state.track && !state.ambient) ? activeRadioId : '';
+  const rSig = selectedRadioCat + '\x1e' + activePlaying + '\x1e' + list.map(s => `${s.id}:${radioFavSet.has(s.id)?1:0}:${s.kind==='channel'?fmtResumeShort(s.resume):s.sub}`).join('\x1f');
+  if (grid._rSig === rSig && grid.children.length === list.length) return;
+  grid._rSig = rSig;
   grid.innerHTML = list.map(s => {
     const isAct = s.id === activeRadioId && !!(state && state.track && !state.ambient);
     const isFav = radioFavSet.has(s.id);
@@ -3869,7 +3886,7 @@ function renderRadioView() {
       : '';
     return `<div class="radio-card${isAct ? ' playing' : ''}" data-rid="${esc(s.id)}" onclick="playRadioStation(${jsAttr(s.id)}, false)">
       <div class="rc-cover-wrap">
-        <img class="rc-cover" src="${esc(cover)}" alt="" decoding="async">
+        <img class="rc-cover" src="${esc(cover)}" alt="" loading="lazy" decoding="async">
         <div class="rc-eq">${EQ_HTML}</div>
       </div>
       <div class="rc-body">

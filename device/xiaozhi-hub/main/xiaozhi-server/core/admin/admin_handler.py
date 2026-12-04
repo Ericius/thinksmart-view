@@ -73,14 +73,11 @@ def _resample_kiosk_asr_pcm(pcm: bytes, in_rate: int) -> bytes:
 
 
 def _wav(pcm: bytes, rate: int) -> bytes:
-    """16 位单声道 PCM 加上 WAV 文件头。"""
-    out = io.BytesIO()
-    with wave.open(out, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(rate)
-        w.writeframes(pcm)
-    return out.getvalue()
+    """16 位单声道 PCM 加上 WAV 文件头（零二次拷贝直接拼装 44 字节 RIFF 头）。"""
+    import struct as _struct
+    n = len(pcm)
+    hdr = _struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + n, b"WAVE", b"fmt ", 16, 1, 1, int(rate), int(rate) * 2, 2, 16, b"data", n)
+    return hdr + (pcm if isinstance(pcm, bytes) else bytes(pcm))
 
 
 class AdminHandler:
@@ -678,7 +675,13 @@ class AdminHandler:
             cfg = chat_history.settings(await self._blocking(self._merged_ro))
             limit = max(1, min(int(cfg["display_limit"]), 500))
         models = await self._blocking(chat_history.history, device, limit)
-        return self._json({"ok": True, "models": models})
+        import hashlib as _hl
+        raw = json.dumps({"ok": True, "models": models}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = f'"ch-{_hl.blake2b(raw, digest_size=8).hexdigest()}"'
+        hdrs = {"Cache-Control": "no-store", "ETag": etag}
+        if request.headers.get("If-None-Match") == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw, content_type="application/json", charset="utf-8", headers=hdrs)
 
     async def handle_kiosk_chat_clear(self, request: web.Request):
         if not self._from_this_machine(request):
@@ -980,7 +983,19 @@ class AdminHandler:
         ):
             return self._error("仅限本机内部服务调用", 403)
         merged = await self._blocking(self._merged_ro)
-        return self._json({"ok": True, **kiosk_voice.describe(merged)})
+        memo = getattr(self, "_kiosk_voice_memo", None)
+        mid = id(merged)
+        if memo is not None and memo[0] == mid:
+            raw_b, etag = memo[1], memo[2]
+        else:
+            payload = {"ok": True, **kiosk_voice.describe(merged)}
+            raw_b = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            etag = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+            self._kiosk_voice_memo = (mid, raw_b, etag)
+        hdrs = {**SECURITY_HEADERS, "ETag": etag}
+        if request.headers.get("If-None-Match") == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
 
     async def handle_kiosk_internal_voice_save(self, request: web.Request):
         if (

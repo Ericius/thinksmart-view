@@ -18,7 +18,7 @@ MemoryHigh=180M
 MemoryMax=256M
 TasksMax=64
 ExecStartPre=/bin/sh -c 'for i in $(seq 1 20); do [ -S /run/user/1000/pulse/native ] && wpctl get-volume @DEFAULT_AUDIO_SINK@ >/dev/null 2>&1 && exit 0; sleep 0.5; done; exit 0'
-ExecStart=/opt/thinksmart-addons/venv/bin/python /usr/local/bin/thinksmart-qqmusic.py
+ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-qqmusic.py
 Restart=always
 RestartSec=3
 

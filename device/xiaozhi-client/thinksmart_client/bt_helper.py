@@ -201,6 +201,15 @@ class Helper:
         if self.window_timer:
             GLib.source_remove(self.window_timer)
         self.window_timer = GLib.timeout_add_seconds(seconds, self._window_over)
+        if not getattr(self, 'tick_timer', None):
+            self.tick_timer = GLib.timeout_add_seconds(1, self._window_tick)
+
+    def _window_tick(self):
+        if self.window_open():
+            self.report()
+            return True
+        self.tick_timer = None
+        return False
 
     def _window_over(self):
         self.window_timer = None
@@ -209,6 +218,9 @@ class Helper:
 
     def close_window(self):
         self.window_until = 0.0
+        if getattr(self, 'tick_timer', None):
+            GLib.source_remove(self.tick_timer)
+            self.tick_timer = None
         if getattr(self, 'pair_close_timer', None):
             GLib.source_remove(self.pair_close_timer)
             self.pair_close_timer = None
@@ -333,6 +345,11 @@ class Helper:
         self.close_window()
         return False
 
+    _STATE_PROPS = frozenset({
+        'Powered', 'Discoverable', 'Alias', 'Name',
+        'Paired', 'Connected', 'Address', 'State', 'Device', 'Status', 'Track',
+    })
+
     def _changed(self, iface, changed, _invalidated, path=None):
         if iface == DEVICE and changed.get('Paired') and path:
             # a phone just paired in the window: trust it (reconnects later) and close the window
@@ -343,7 +360,8 @@ class Helper:
                 self.pair_close_timer = GLib.timeout_add_seconds(2, self._pair_close_over)
         if iface == DEVICE and changed.get('Connected') and path:
             GLib.timeout_add_seconds(AUDIO_AFTER, lambda p=str(path): self.ensure_audio(p) and False)
-        self.report()
+        if iface in (ADAPTER, DEVICE, TRANSPORT, PLAYER) and (_invalidated or self._STATE_PROPS.intersection(changed)):
+            self.report()
 
     def ensure_audio(self, path):
         """A phone that connected (right after pairing, often) without opening the music channel: the
@@ -394,8 +412,6 @@ class Helper:
         except dbus.DBusException as e:
             out({'error': f'setup: {e}'})
         self.report()
-        # the window's seconds left, while it is open
-        GLib.timeout_add_seconds(1, lambda: (self.report() if self.window_open() else None) or True)
         threading.Thread(target=self._stdin, daemon=True).start()
         self.loop.run()
 

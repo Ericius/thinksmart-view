@@ -108,7 +108,7 @@ def _load() -> dict:
         import yaml
 
         with open(CONFIG_PATH, encoding="utf-8") as f:
-            full = yaml.safe_load(f) or {}
+            full = yaml.load(f, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     except Exception as e:
         _log("warning", f"读备用线路配置失败: {type(e).__name__}")
     if not isinstance(full, dict):
@@ -356,10 +356,10 @@ async def _ws_connect(url: str, headers: dict, timeout: float):
 
     try:
         return await websockets.connect(url, additional_headers=headers, open_timeout=timeout, close_timeout=2,
-                                        max_size=50_000_000, ping_interval=None)
+                                        max_size=50_000_000, ping_interval=None, compression=None)
     except TypeError:  # 旧版 websockets 用 extra_headers
         return await websockets.connect(url, extra_headers=headers, open_timeout=timeout, close_timeout=2,
-                                        max_size=50_000_000, ping_interval=None)
+                                        max_size=50_000_000, ping_interval=None, compression=None)
 
 
 # ---------------------------------------------------------------- 豆包识别（一次给完整的一句） -----------------------
@@ -404,7 +404,7 @@ async def doubao_asr_once(c: dict, pcm16k: bytes, timeout: float = 10.0) -> str:
     deadline = loop.time() + timeout
     ws = await asyncio.wait_for(_ws_connect(ASR_WS, _doubao_headers(c, DEFAULT_ASR_RESOURCE), 4.0), 5.0)
     try:
-        body = gzip.compress(json.dumps(req).encode("utf-8"))
+        body = gzip.compress(json.dumps(req).encode("utf-8"), compresslevel=1)
         await asyncio.wait_for(ws.send(_sauc_header(0x1) + len(body).to_bytes(4, "big") + body), 5.0)
         kind, obj, _ = _sauc_parse(await asyncio.wait_for(ws.recv(), 5.0))
         if kind == "error":
@@ -415,7 +415,7 @@ async def doubao_asr_once(c: dict, pcm16k: bytes, timeout: float = 10.0) -> str:
             left = deadline - loop.time()
             if left <= 0:
                 raise asyncio.TimeoutError()
-            data = gzip.compress(ch)
+            data = gzip.compress(ch, compresslevel=1)
             last = i == len(chunks) - 1
             await asyncio.wait_for(
                 ws.send(_sauc_header(0x2, 0x2 if last else 0x0) + len(data).to_bytes(4, "big") + data),
@@ -726,7 +726,7 @@ def _load_base_cfg() -> dict:
         import yaml
 
         with open(bp, encoding="utf-8") as f:
-            full = yaml.safe_load(f) or {}
+            full = yaml.load(f, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     except Exception:
         full = {}
     if not isinstance(full, dict):

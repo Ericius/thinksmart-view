@@ -327,11 +327,11 @@ class PromptManager:
             # 获取最新的时间信息（不缓存）
             today_date, today_weekday, lunar_date = self._get_current_time_info()
 
-            # 获取缓存的上下文信息
+            # 获取缓存的上下文信息（模板未引用地址/天气时跳过 IP 定位，避免阻塞）
             local_address = ""
             weather_info = ""
 
-            if client_ip:
+            if client_ip and ("local_address" in self.base_prompt_template or "weather_info" in self.base_prompt_template):
                 local_address = (
                     self._get_location_info(client_ip)
                     or self.cache_manager.get(self.CacheType.LOCATION, client_ip)
@@ -365,6 +365,23 @@ class PromptManager:
                         _COMPILED_TPL_CACHE[self.base_prompt_template] = tpl
                 self._compiled_tpl_src = self.base_prompt_template
                 self._compiled_tpl = tpl
+            emoji_enabled = kwargs.get("emoji_enabled", True)
+            can_use_dev_cache = (
+                bool(device_id)
+                and not args
+                and (not kwargs or set(kwargs) == {"emoji_enabled"})
+                and not local_address
+                and not weather_info
+                and not self.context_data
+            )
+            device_cache_key = (
+                f"device_prompt:{device_id}:{today_date}:{self._prompt_sig(user_prompt)}:e{int(bool(emoji_enabled))}:{language}"
+                if device_id else ""
+            )
+            if can_use_dev_cache:
+                cached_ep = self.cache_manager.get(self.CacheType.DEVICE_PROMPT, device_cache_key)
+                if isinstance(cached_ep, str) and cached_ep:
+                    return cached_ep
             template = self._compiled_tpl
             enhanced_prompt = template.render(
                 base_prompt=user_prompt,
@@ -382,9 +399,7 @@ class PromptManager:
                 *args,
                 **kwargs,
             )
-            emoji_enabled = kwargs.get("emoji_enabled", True)
             if device_id:
-                device_cache_key = f"device_prompt:{device_id}:{today_date}:{self._prompt_sig(user_prompt)}:e{int(bool(emoji_enabled))}:{language}"
                 self.cache_manager.set(
                     self.CacheType.DEVICE_PROMPT, device_cache_key, enhanced_prompt, ttl=3600
                 )
