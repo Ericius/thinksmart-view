@@ -21,6 +21,21 @@ logger = setup_logging()
 # 网关是 uvicorn，空闲 5 秒就关连接，这里 4 秒就主动放掉，避免拿到对方刚关掉的旧连接。
 KEEPALIVE_SECONDS = 4.0
 _local = threading.local()
+_ORIG_REQ_POST = requests.post
+
+
+def _sync_req_post(*args, **kwargs):
+    if requests.post is not _ORIG_REQ_POST:
+        return requests.post(*args, **kwargs)
+    holder = globals().get("_local")
+    if holder is None:
+        return requests.post(*args, **kwargs)
+    sess = getattr(holder, "req_session", None)
+    if sess is None:
+        sess = requests.Session()
+        sess.trust_env = False
+        holder.req_session = sess
+    return sess.post(*args, **kwargs)
 
 
 class TTSProvider(TTSProviderBase):
@@ -542,7 +557,7 @@ class TTSProvider(TTSProviderBase):
                 return pcm_gain.apply_gain(pcm, self.post_gain, sample_rate)
         req_timeout = (min(2.0, self.tts_timeout), self.tts_timeout)
         try:
-            with requests.post(
+            with _sync_req_post(
                 self.api_url,
                 json={"text": text, "character": self.voice},
                 timeout=req_timeout,
@@ -641,7 +656,7 @@ class TTSProvider(TTSProviderBase):
 
         try:
             req_timeout = (min(2.0, self.tts_timeout), self.tts_timeout)
-            with requests.post(
+            with _sync_req_post(
                 self.api_url, json=payload, timeout=req_timeout, stream=True, proxies={"http": None, "https": None}
             ) as response:
                 resp_ct = str(response.headers.get("Content-Type") or "").split(";")[0].strip().lower()

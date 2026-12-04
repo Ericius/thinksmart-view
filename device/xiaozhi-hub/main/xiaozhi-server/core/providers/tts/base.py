@@ -36,6 +36,11 @@ class TTSProviderBase(ABC):
     _NON_SPEAKABLE_RE = re.compile(
         r"[\s\.,!?;:，。！？；：、…~～—－\-_`'\"“”‘’「」『』（）()\[\]【】《》<>#*+|/\\]+"
     )
+    _SENTENCE_SPLIT_RE = re.compile(r"([。！？!?；;\n])")
+    _DEFAULT_PUNCT_TUPLE = ("。", "？", "?", "！", "!", "；", ";", "：")
+    _DEFAULT_PUNCT_SET = frozenset(_DEFAULT_PUNCT_TUPLE)
+    _DEFAULT_FIRST_PUNCT_TUPLE = ("，", "、", ",", "。", "？", "?", "！", "!", "；", ";", "：")
+    _DEFAULT_FIRST_PUNCT_SET = frozenset(_DEFAULT_FIRST_PUNCT_TUPLE)
 
     @classmethod
     def _has_speakable_text(cls, text: str) -> bool:
@@ -437,7 +442,7 @@ class TTSProviderBase(ABC):
             )
             return
         # 对于单句的文本，进行分段处理
-        segments = re.split(r"([。！？!?；;\n])", content_detail)
+        segments = self._SENTENCE_SPLIT_RE.split(content_detail)
         for seg in segments:
             self.tts_text_queue.put(
                 TTSMessageDTO(
@@ -644,6 +649,7 @@ class TTSProviderBase(ABC):
     # 德语句子的切分只能靠“不平衡就顺延”保守处理（最终由 flush 兜底）。
     _CLOSERS = '」』”》）"»“】〉］]'
     _QUOTE_CHARS = "".join(ch for pair in _QUOTE_PAIRS for ch in pair)
+    _QUOTE_CHAR_SET = frozenset(_QUOTE_CHARS)
 
     @classmethod
     def _quote_safe_cut(cls, text: str, pos: int, punctuations) -> int:
@@ -652,7 +658,8 @@ class TTSProviderBase(ABC):
         候选位置之后紧跟的右引号和句末标点一并带走；若候选位于未闭合的引号内，
         或右引号后句子还在继续，则顺延到下一个标点；都不安全时返回 -1，等待更多文本。
         """
-        if not any(ch in cls._QUOTE_CHARS for ch in text):
+        qset = cls._QUOTE_CHAR_SET
+        if not any(ch in qset for ch in text):
             # 全文不含引号/括号：不存在未闭合引号，右引号也无需携带，候选位置必然安全
             return pos
         has_german_open = "„" in text
@@ -702,20 +709,43 @@ class TTSProviderBase(ABC):
     def _too_short(cls, segment_raw: str, min_chars: int = None) -> bool:
         text = textUtils.get_string_no_punctuation_or_emoji(segment_raw)
         lim = cls.MIN_SEGMENT_CHARS if min_chars is None else min_chars
-        return len(re.sub(r"\s", "", text)) < lim
+        cnt = 0
+        for ch in text:
+            if not ch.isspace():
+                cnt += 1
+                if cnt >= lim:
+                    return False
+        return True
 
     def _get_segment_text(self) -> Optional[str]:
-        # 合并当前全部文本并处理未分割部分
-        full_text = "".join(self.tts_text_buff)
-        current_text = full_text[self.processed_chars :]  # 从未处理的位置开始
+        # 合并当前全部文本并处理未分割部分（分段切出后自动压缩已消费前缀，避免流式长回复 O(N^2) 拼接）
+        if len(self.tts_text_buff) == 1:
+            full_text = self.tts_text_buff[0]
+        else:
+            full_text = "".join(self.tts_text_buff)
+        if self.processed_chars > 0 and len(self.tts_text_buff) > 6:
+            current_text = full_text[self.processed_chars :]
+            self.tts_text_buff = [current_text] if current_text else []
+            self.processed_chars = 0
+            full_text = current_text
+        else:
+            if len(self.tts_text_buff) > 12:
+                self.tts_text_buff = [full_text]
+            current_text = full_text[self.processed_chars :]  # 从未处理的位置开始
         last_punct_pos = -1
 
         # 根据是否是第一句话选择不同的标点符号集合
-        punctuations_to_use = (
+        raw_puncts = (
             self.first_sentence_punctuations
             if self.is_first_sentence
             else self.punctuations
         )
+        if raw_puncts == self._DEFAULT_FIRST_PUNCT_TUPLE:
+            punctuations_to_use = self._DEFAULT_FIRST_PUNCT_SET
+        elif raw_puncts == self._DEFAULT_PUNCT_TUPLE:
+            punctuations_to_use = self._DEFAULT_PUNCT_SET
+        else:
+            punctuations_to_use = raw_puncts
 
         def _is_seg_punct(pos: int) -> bool:
             ch = current_text[pos]

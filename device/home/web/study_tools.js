@@ -8,6 +8,24 @@
   const ICO_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
   const HIST_KEY = 'ts.dictHist.v1';
   const TR_MAX = 6;
+  const tlGetEtags = new Map();
+
+  async function apiGetCached(path) {
+    const prev = tlGetEtags.get(path);
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 9000);
+    try {
+      const r = await fetch(path, { cache: 'no-store', headers: prev && prev.etag ? { 'If-None-Match': prev.etag } : undefined, signal: ctl.signal });
+      if (r.status === 304 && prev && prev.data) return prev.data;
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j) throw new Error((j && j.error) || '服务暂时不可用');
+      const et = r.headers.get('ETag') || '';
+      if (et) {
+        if (tlGetEtags.size >= 96 && !tlGetEtags.has(path)) tlGetEtags.delete(tlGetEtags.keys().next().value);
+        tlGetEtags.set(path, { etag: et, data: j });
+      }
+      return j;
+    } finally { clearTimeout(t); }
+  }
 
   let DATA = null, dataLoading = null, schedLoading = null, schedSaveSeq = 0, ipaWarmed = false, ttsQueueTimer = 0, ttsPlaySeq = 0;
   const stTool = {
@@ -75,6 +93,17 @@
       dataLoading = fetch('/study_data.json', { cache: 'no-cache' })
         .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
         .then(j => {
+          if (Array.isArray(j.core_words)) {
+            for (const x of j.core_words) x._wl = String(x.w || '').toLowerCase();
+          }
+          if (Array.isArray(j.irregular_verbs)) {
+            for (const iv of j.irregular_verbs) {
+              iv._base = ivBase(iv);
+              iv._ptArr = String(iv.pt || '').toLowerCase().split('/').map(p => p.trim());
+              iv._ppArr = String(iv.pp || '').toLowerCase().split('/').map(p => p.trim());
+              iv._forms = iv._ptArr.concat(iv._ppArr);
+            }
+          }
           DATA = j;
           if (j.core_words && j.core_words[0] && !stTool.curWord) stTool.curWord = j.core_words[0];
           if (!stTool.hist.length) stTool.bankCat = '中考';
@@ -89,7 +118,7 @@
     if (stTool.vocabLoaded) return;
     stTool.vocabLoaded = true;
     try {
-      const r = await api('/api/home/vocab');
+      const r = await apiGetCached('/api/home/vocab');
       if (r && Array.isArray(r.items)) stTool.vocab = r.items;
     } catch (e) { stTool.vocabLoaded = false; }
   }
@@ -97,7 +126,7 @@
   async function ensureSchedules() {
     if (stTool.schedData) return stTool.schedData;
     if (!schedLoading) {
-      schedLoading = api('/api/home/schedules')
+      schedLoading = apiGetCached('/api/home/schedules')
         .then(j => {
           if (j && Array.isArray(j.kids)) {
             stTool.schedData = { version: j.version || 2, kids: j.kids };
@@ -404,6 +433,7 @@
     const tr0 = (entry.trs && entry.trs[0]) ? `${entry.trs[0].pos || ''} ${entry.trs[0].tran || ''}`.trim() : '';
     try {
       const j = await api('/api/home/vocab', { action: 'toggle', w: entry.w, ph: entry.us || entry.uk || '', m: tr0.slice(0, 120) });
+      tlGetEtags.delete('/api/home/vocab');
       if (j && Array.isArray(j.items)) {
         stTool.vocab = j.items;
         toast(j.saved ? `已加入生词本：${entry.w}` : `已移出生词本：${entry.w}`);
@@ -426,9 +456,9 @@
 
   function localEntry(wl) {
     if (!DATA) return null;
-    const cw = DATA.core_words.find(x => x.w.toLowerCase() === wl);
+    const cw = DATA.core_words.find(x => (x._wl || x.w.toLowerCase()) === wl);
     if (cw) return Object.assign({ exams: cw.lvl ? [cw.lvl] : [] }, cw);
-    const iv = DATA.irregular_verbs.find(x => ivBase(x) === wl || x.pt.toLowerCase().split('/').includes(wl) || x.pp.toLowerCase().split('/').includes(wl));
+    const iv = DATA.irregular_verbs.find(x => (x._base || ivBase(x)) === wl || (x._ptArr || x.pt.toLowerCase().split('/')).includes(wl) || (x._ppArr || x.pp.toLowerCase().split('/')).includes(wl));
     return iv ? ivEntry(iv) : null;
   }
 
@@ -452,11 +482,11 @@
     const ql = q.toLowerCase(), maxD = ql.length >= 6 ? 2 : 1;
     const cand = [];
     for (const x of DATA.core_words) {
-      const d = editDist(ql, x.w.toLowerCase());
+      const d = editDist(ql, x._wl || x.w.toLowerCase());
       if (d > 0 && d <= maxD) cand.push({ d, w: x.w, m: (x.trs[0] && x.trs[0].tran) || '' });
     }
     for (const iv of DATA.irregular_verbs) {
-      const b = ivBase(iv), d = editDist(ql, b);
+      const b = iv._base || ivBase(iv), d = editDist(ql, b);
       if (d > 0 && d <= maxD && !cand.some(c => c.w.toLowerCase() === b)) cand.push({ d, w: b, m: `v. ${iv.zh}` });
     }
     return cand.sort((a, b) => a.d - b.d).slice(0, 4);
@@ -475,15 +505,15 @@
     // 先后：拼写完全一样 → 变形完全一样（found → find）→ 开头一样 → 变形开头一样 → 只是释义里提到（如「替换 good」）
     const rank = (wl, forms) => (wl === ql ? 0 : forms.includes(ql) ? 1 : wl.startsWith(ql) ? 2 : forms.some(p => p.startsWith(ql)) ? 3 : 4);
     for (const x of DATA.core_words) {
-      const wl = x.w.toLowerCase();
+      const wl = x._wl || x.w.toLowerCase();
       if (wl.startsWith(ql) || (x.trs && x.trs.some(t => String(t.tran || '').includes(ql)))) {
         seen.add(wl);
         out.push({ w: x.w, m: (x.trs[0] && x.trs[0].tran) || '', ref: x, r: rank(wl, []) });
       }
     }
     for (const iv of DATA.irregular_verbs) {
-      const base = ivBase(iv);
-      const forms = `${iv.pt}/${iv.pp}`.toLowerCase().split('/').map(p => p.trim());
+      const base = iv._base || ivBase(iv);
+      const forms = iv._forms || `${iv.pt}/${iv.pp}`.toLowerCase().split('/').map(p => p.trim());
       if (!seen.has(base) && (base.startsWith(ql) || forms.some(p => p.startsWith(ql)) || iv.zh.includes(ql))) {
         seen.add(base);
         out.push({ w: base, m: `v. ${iv.zh} (${iv.pt}/${iv.pp})`, ref: ivEntry(iv), r: rank(base, forms) });
@@ -532,7 +562,7 @@
     const run = async () => {
       const seq = ++stTool.lookupSeq;
       try {
-        const j = await api(`/api/home/dict?q=${encodeURIComponent(q)}`);
+        const j = await apiGetCached(`/api/home/dict?q=${encodeURIComponent(q)}`);
         if (seq !== stTool.lookupSeq || !j) return;
         stTool.offline = !!j.offline;
         stTool.onlineSugs = Array.isArray(j.suggest) ? j.suggest : [];
@@ -1174,9 +1204,16 @@
         const cell = e.target.closest('[data-ipa]');
         if (!cell) return;
         const id = +cell.dataset.ipa;
-        stTool.ipaQuiz = false;
-        stTool.ipaCurId = id;
-        renderDictPane({ keep: true });
+        if (stTool.ipaQuiz) {
+          stTool.ipaQuiz = false;
+          stTool.ipaCurId = id;
+          renderDictPane({ keep: true });
+        } else {
+          stTool.ipaCurId = id;
+          $('ipaChart').querySelectorAll('.ipa-cell.on').forEach(b => b.classList.toggle('on', b === cell));
+          const right = $('ipaRight');
+          if (right) right.innerHTML = renderIpaDetailHtml();
+        }
         speakIpaSingle(id);
       });
       $('ipaRight').addEventListener('click', e => {
@@ -1295,10 +1332,28 @@
         if (rev) {
           const key = rev.dataset.ivrev, cut = key.lastIndexOf('|');
           const v = key.slice(0, cut), f = key.slice(cut + 1);
+          const hadAny = stTool.verbRevealed.size > 0;
           stTool.verbRevealed.add(key);
           const iv = DATA.irregular_verbs.find(x => x.v === v);
-          if (iv && (f === 'pt' || f === 'pp')) speakWord(v === 'read' ? 'red' : iv[f], 2);
-          renderDictPane({ keep: true });
+          if (iv && (f === 'pt' || f === 'pp')) {
+            speakWord(v === 'read' ? 'red' : iv[f], 2);
+            if (!hadAny) {
+              renderDictPane({ keep: true });
+            } else {
+              const sp = document.createElement('span');
+              sp.className = 'iv-f';
+              sp.textContent = iv[f];
+              rev.replaceWith(sp);
+              const progEl = document.querySelector('#ivFilterBar .tl-prog');
+              if (progEl) {
+                const listNow = stTool.verbGrp === 'RAND10' ? stTool.verbRand : DATA.irregular_verbs.filter(x => stTool.verbGrp === 'ALL' || x.grp === stTool.verbGrp);
+                const cnt = listNow.reduce((s, x) => s + (stTool.verbRevealed.has(`${x.v}|pt`) ? 1 : 0) + (stTool.verbRevealed.has(`${x.v}|pp`) ? 1 : 0), 0);
+                progEl.textContent = `已翻开 ${cnt} / ${listNow.length * 2}`;
+              }
+            }
+          } else {
+            renderDictPane({ keep: true });
+          }
         }
       });
       return;
@@ -1358,6 +1413,7 @@
         clearTimeout(db._armT);
         const w = db.dataset.vcdel;
         const j = await api('/api/home/vocab', { action: 'remove', w }).catch(() => null);
+        tlGetEtags.delete('/api/home/vocab');
         if (j && Array.isArray(j.items)) { stTool.vocab = j.items; stTool.vcRev.delete(w); toast(`已移出生词本：${w}`); renderDictPane({ keep: true }); }
         else toast('移除失败');
         return;
@@ -1448,6 +1504,32 @@
     return { todayDow, tmrDow, tmrLabel };
   }
 
+  // 课名长的换小一号字：4 个字 20px，5 个字以上 18px 排两行，不挤出格子（画格子和点格子就地更新都用它）
+  function schedLenCls(v) {
+    const n = Array.from(String(v || '')).length;
+    return n >= 5 ? ' sc-l5' : (n === 4 ? ' sc-l4' : '');
+  }
+
+  // 两个孩子课表里用过、又不在常用画笔里的课名（当前孩子的在前），排课时留作画笔
+  function schedCustomSubjects(kid, kids) {
+    const out = [];
+    for (const k of [kid].concat((kids || []).filter(x => x !== kid))) {
+      for (const d of (k.has_sat ? ['1', '2', '3', '4', '5', '6'] : ['1', '2', '3', '4', '5'])) {
+        for (const v of (k.grid[d] || []).slice(0, k.periods)) {
+          const s = String(v || '').trim();
+          if (s && !SUBJ_BRUSHES.includes(s) && !out.includes(s)) out.push(s);
+        }
+      }
+    }
+    return out;
+  }
+
+  // 屏幕键盘的拼音词库记住自定义课名，下次打字直接出
+  function kbLearnWords(words) {
+    const k = window.ThinkSmartKeyboard;
+    if (words && words.length && k && k.pinyin && typeof k.pinyin.addWords === 'function') k.pinyin.addWords(words);
+  }
+
   async function saveSchedAction(payload, keepScroll = true, rerender = true) {
     const targetKid = stTool.scKid === 'kid2' ? 'kid2' : 'kid1';
     const seq = ++schedSaveSeq;
@@ -1489,7 +1571,7 @@
           const val = String((kid.grid[String(d)] || [])[p] || '').trim();
           const isTmr = d === days.tmrDow;
           const catCls = subjCatCls(val);
-          return `<button type="button" class="sc-cell${catCls}${isTmr ? ' tmr' : ''}${editable ? ' editable' : ''}" data-sccell="${d},${p}">${esc(val || (editable ? '+ 点填' : '—'))}</button>`;
+          return `<button type="button" class="sc-cell${catCls}${schedLenCls(val)}${isTmr ? ' tmr' : ''}${editable ? ' editable' : ''}" data-sccell="${d},${p}">${esc(val || (editable ? '+ 点填' : '—'))}</button>`;
         }).join('')}
       </div>`;
     }
@@ -1546,6 +1628,10 @@
     }
 
     const isCustomBrush = Boolean(stTool.scBrush && !SUBJ_BRUSHES.includes(stTool.scBrush));
+    const extraBrushes = schedCustomSubjects(kid, kids);
+    if (isCustomBrush && !extraBrushes.includes(stTool.scBrush)) extraBrushes.unshift(stTool.scBrush);
+    const extras = extraBrushes.slice(0, 5);
+    kbLearnWords(extras);
     paint(pane, subBarHtml + `
       <div class="sc-edit-split">
         <section class="tl-card sc-card-fit sc-main-card">
@@ -1557,7 +1643,7 @@
         <aside class="tl-card sc-pal-card" id="scEditBox">
           <div class="sc-pal-lbl"><span>孩子称呼与节数</span></div>
           <div class="sc-edit-row">
-            <input type="text" class="sc-inp" id="scNameInp" maxlength="10" data-kb-lang="zh" value="${esc(kid.name)}" placeholder="孩子称呼">
+            <input type="text" class="sc-inp" id="scNameInp" maxlength="10" data-kb-lang="zh" enterkeyhint="done" value="${esc(kid.name)}" placeholder="孩子称呼">
             <button type="button" class="tl-tag sc-on" id="scSaveName">保存</button>
           </div>
           <div class="sc-edit-names">
@@ -1568,15 +1654,15 @@
             <span class="sc-step"><button type="button" class="sc-step-b" id="scAmMinus" aria-label="减少上午节数">−</button><span class="num">上午${am}</span><button type="button" class="sc-step-b" id="scAmPlus" aria-label="增加上午节数">+</button></span>
             <button type="button" class="tl-tag${kid.has_sat ? ' sc-on' : ''}" id="scSatBtn" style="margin-left:auto">${kid.has_sat ? '周六 ✓' : '+周六'}</button>
           </div>
-          <div class="sc-pal-lbl"><span>点选科目画笔（再点左侧格子填入）</span></div>
+          <div class="sc-pal-lbl"><span>点选科目画笔，再点课表格子填入</span></div>
+          <div class="sc-edit-row">
+            <input type="text" class="sc-inp" id="scCustomInp" maxlength="6" data-kb-lang="zh" enterkeyhint="done" value="${isCustomBrush ? esc(stTool.scBrush) : ''}" placeholder="自定义课名（如舞蹈/晚托）">
+            <button type="button" class="tl-tag" id="scCustomBtn">用作画笔</button>
+          </div>
           <div class="sc-brushes" id="scBrushes">
             ${SUBJ_BRUSHES.map(b => `<button type="button" class="sc-brush${stTool.scBrush === b ? ' on' : ''}" data-scb="${esc(b)}">${esc(b)}</button>`).join('')}
-            <button type="button" class="sc-brush clr${stTool.scBrush === '' ? ' on' : ''}" data-scb="">橡皮清空</button>
-            ${isCustomBrush ? `<button type="button" class="sc-brush on" style="grid-column:span 2" data-scb="${esc(stTool.scBrush)}">${esc(stTool.scBrush)}</button>` : ''}
-          </div>
-          <div class="sc-edit-row">
-            <input type="text" class="sc-inp" id="scCustomInp" maxlength="6" data-kb-lang="zh" value="${isCustomBrush ? esc(stTool.scBrush) : ''}" placeholder="自定义课名（如舞蹈/晚托）">
-            <button type="button" class="tl-tag" id="scCustomBtn">用作画笔</button>
+            <button type="button" class="sc-brush clr${extras.length ? ' one' : ''}${stTool.scBrush === '' ? ' on' : ''}" data-scb="">橡皮清空</button>
+            ${extras.map(b => `<button type="button" class="sc-brush mine${Array.from(b).length >= 5 ? ' sc-l5' : ''}${stTool.scBrush === b ? ' on' : ''}" data-scb="${esc(b)}">${esc(b)}</button>`).join('')}
           </div>
           <div class="sc-pal-foot">
             <button type="button" class="sc-pal-btn${stTool.scClrArm ? ' arm' : ''}" id="scClearGrid">${stTool.scClrArm ? '再点确认清空' : '清空整张课表'}</button>
@@ -1600,6 +1686,9 @@
       saveSchedAction({ action: 'update_kid', name: v });
       toast(`已保存称呼：${v}`);
     });
+    const enterTo = (inp, btn) => { if ($(inp) && $(btn)) $(inp).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $(btn).click(); } }); };
+    enterTo('scNameInp', 'scSaveName');
+    enterTo('scCustomInp', 'scCustomBtn');
     if ($('scCustomBtn')) $('scCustomBtn').addEventListener('click', () => {
       const v = ($('scCustomInp') && $('scCustomInp').value || '').trim().slice(0, 6);
       if (!v) { toast('请先输入自定义课名'); return; }
@@ -1649,7 +1738,7 @@
       const nextVal = (stTool.scBrush && curVal === stTool.scBrush) ? '' : stTool.scBrush;
       kid.grid[dStr][p] = nextVal;
       const isTmr = +dStr === days.tmrDow;
-      cell.className = `sc-cell${subjCatCls(nextVal)}${isTmr ? ' tmr' : ''} editable`;
+      cell.className = `sc-cell${subjCatCls(nextVal)}${schedLenCls(nextVal)}${isTmr ? ' tmr' : ''} editable`;
       cell.textContent = nextVal || '+ 点填';
       saveSchedAction({ action: 'set_cell', day: dStr, period: p, subject: nextVal }, true, false);
     });
@@ -1829,7 +1918,8 @@
     const rb = $('fxRefreshBtn');
     if (rb) rb.textContent = '更新中…';
     try {
-      const j = await api(`/api/home/fx${force ? '?refresh=1' : ''}`);
+      const j = force ? await api('/api/home/fx?refresh=1') : await apiGetCached('/api/home/fx');
+      if (force) tlGetEtags.delete('/api/home/fx');
       if (j && j.rates) {
         stTool.fxRates = j.rates;
         stTool.fxCny = null;
@@ -1937,7 +2027,7 @@
     if (!tlOpen()) return;
     const tool = $('toolPage').dataset.tool;
     if (tool === 'sched') {
-      api('/api/home/schedules').then(j => {
+      apiGetCached('/api/home/schedules').then(j => {
         if (j && Array.isArray(j.kids)) {
           stTool.schedData = { version: j.version || 2, kids: j.kids };
           window.__tsSchedKids = j.kids.map(k => k.name).filter(Boolean);

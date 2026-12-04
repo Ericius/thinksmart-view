@@ -267,6 +267,9 @@ def make_app(client: Client, display_ctl=None):
         await resp.prepare(request)
         q = asyncio.Queue()
         client.events.queues.add(q)
+        no_lvl_set = getattr(client.events, 'no_level_queues', None)
+        if no_level and isinstance(no_lvl_set, set):
+            no_lvl_set.add(q)
         try:
             q.put_nowait(('snapshot', {**_client_snap(brief), 'build': cur_build, 'version': __version__,
                                        'update': update.read()}))
@@ -297,6 +300,8 @@ def make_app(client: Client, display_ctl=None):
             pass
         finally:
             client.events.queues.discard(q)
+            if isinstance(no_lvl_set, set):
+                no_lvl_set.discard(q)
         return resp
 
     def action(coro_fn):
@@ -491,7 +496,7 @@ def make_app(client: Client, display_ctl=None):
             return web.json_response({'ok': False, 'error': '不支持的控制动作'}, status=400)
         res = await _fetch_local_json('http://127.0.0.1:8091/api/music/control', '127.0.0.1:8091',
                                       method='POST', payload={'action': act}, timeout_s=4.0)
-        ms = await _fetch_local_json('http://127.0.0.1:8091/api/music/status', '127.0.0.1:8091', timeout_s=2.5)
+        ms = await _fetch_local_json('http://127.0.0.1:8091/api/music/status?omit_heavy=1', '127.0.0.1:8091', timeout_s=2.5)
         return web.json_response({'ok': bool(res and res.get('ok', True)), 'music': ms}, headers={'Cache-Control': 'no-store'})
 
     async def screen_off(request):
@@ -634,9 +639,14 @@ def make_app(client: Client, display_ctl=None):
 
     _wifi_lock = asyncio.Lock()
 
-    async def airplay_get(_request):
+    async def airplay_get(request):
         st = await client.refresh_airplay()
-        return web.json_response(st, headers={'Cache-Control': 'no-store'})
+        raw = json.dumps(st, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        etag = f'"ap-{hashlib.blake2b(raw, digest_size=6).hexdigest()}"'
+        hdrs = {'ETag': etag, 'Cache-Control': 'no-store'}
+        if request.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def airplay_post(request):
         if not _local_origin_ok(request):

@@ -12855,16 +12855,24 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
   };
 
   let _lastFreezeWatchMs = Date.now();
-  setInterval(() => {
-    const nowMs = Date.now();
-    const gapMs = nowMs - _lastFreezeWatchMs;
-    _lastFreezeWatchMs = nowMs;
-    if (gapMs > 3500) {
-      stopLessonPlayback(true);
-      stopDictationPlayback(false);
-      cancelVoiceRecSilent();
-    }
-  }, 1000);
+  let freezeWatchTimer = 0;
+  function startFreezeWatch() {
+    if (freezeWatchTimer) return;
+    _lastFreezeWatchMs = Date.now();
+    freezeWatchTimer = setInterval(() => {
+      const nowMs = Date.now();
+      const gapMs = nowMs - _lastFreezeWatchMs;
+      _lastFreezeWatchMs = nowMs;
+      if (gapMs > 3500) {
+        stopLessonPlayback(true);
+        stopDictationPlayback(false);
+        cancelVoiceRecSilent();
+      }
+    }, 1000);
+  }
+  function stopFreezeWatch() {
+    if (freezeWatchTimer) { clearInterval(freezeWatchTimer); freezeWatchTimer = 0; }
+  }
 
   window.submitSoloTextInput = (overrideTxt) => {
     if (!session || !soloChallengeActive) return;
@@ -14174,9 +14182,11 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
   function syncTutorBgTimers() {
     const act = subVis && !document.hidden;
     if (act) {
+      startFreezeWatch();
       if (!statePollTimer) scheduleTutorStatePoll();
       if (currentView === 'board' && soloChallengeActive && !soloTimer) startSoloTimer();
     } else {
+      stopFreezeWatch();
       if (typeof stopDictationPlayback === 'function') stopDictationPlayback(true);
       clearSoloTimer();
       if (statePollTimer) { clearTimeout(statePollTimer); statePollTimer = 0; }

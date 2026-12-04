@@ -60,7 +60,7 @@ class MusicTests(unittest.TestCase):
         self.assertIn("""`<div class="lrc-line${/\\S\\s+\\S/.test(l.text || '') ? ' ph' : ''}" id="lrc_${i}" onclick""", q)
         css = layer(q, '2026-11-30 Claude 第三轮：带空格的歌词只在空格处换行')
         self.assertIn('.lrc-line.ph { word-break: keep-all; overflow-wrap: anywhere; }', css)
-        self.assertIn('.kbd-page-btn { width: 46px; }', css)
+        self.assertNotIn('.kbd-page-btn', css)  # 2026-12-04 Claude：搜索框改用屏幕键盘，音乐页自己的键盘（连同翻页键）删了
         self.assertNotIn('font-size', css)
 
 

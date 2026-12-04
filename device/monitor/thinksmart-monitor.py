@@ -3102,39 +3102,46 @@ class Monitor:
         static_cache = {}
 
         def _static_file(rel_name, ctype):
+            is_prod_assets = (self.assets == Path('/usr/local/share/thinksmart-monitor'))
+
             async def handler(request):
                 path = self.assets / rel_name
+                now_m = time.monotonic()
+                cached = static_cache.get(rel_name)
                 try:
-                    st = path.lstat()
-                    if not stat.S_ISREG(st.st_mode) or st.st_size > 1048576:
-                        raise OSError()
-                    key = (st.st_ino, st.st_mtime_ns, st.st_size)
-                    cached = static_cache.get(rel_name)
-                    if cached and cached[0] == key:
+                    if is_prod_assets and cached and len(cached) >= 4 and (now_m - cached[3]) < 2.0:
                         data, etag = cached[1], cached[2]
                     else:
-                        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
-                        try:
-                            fst = os.fstat(fd)
-                            if not stat.S_ISREG(fst.st_mode) or fst.st_size > 1048576:
-                                raise OSError()
-                            chunks, rem = [], 1048577
-                            while rem > 0:
-                                b = os.read(fd, min(65536, rem))
-                                if not b:
-                                    break
-                                chunks.append(b)
-                                rem -= len(b)
-                            data = b''.join(chunks)
-                            if len(data) > 1048576:
-                                raise OSError()
-                            key = (fst.st_ino, fst.st_mtime_ns, fst.st_size)
-                            etag = f'"{fst.st_ino:x}-{fst.st_mtime_ns:x}-{fst.st_size:x}"'
-                        finally:
-                            os.close(fd)
-                        if len(static_cache) >= 16 and rel_name not in static_cache:
-                            static_cache.pop(next(iter(static_cache)))
-                        static_cache[rel_name] = (key, data, etag)
+                        st = path.lstat()
+                        if not stat.S_ISREG(st.st_mode) or st.st_size > 1048576:
+                            raise OSError()
+                        key = (st.st_ino, st.st_mtime_ns, st.st_size)
+                        if cached and cached[0] == key:
+                            data, etag = cached[1], cached[2]
+                            static_cache[rel_name] = (key, data, etag, now_m)
+                        else:
+                            fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+                            try:
+                                fst = os.fstat(fd)
+                                if not stat.S_ISREG(fst.st_mode) or fst.st_size > 1048576:
+                                    raise OSError()
+                                chunks, rem = [], 1048577
+                                while rem > 0:
+                                    b = os.read(fd, min(65536, rem))
+                                    if not b:
+                                        break
+                                    chunks.append(b)
+                                    rem -= len(b)
+                                data = b''.join(chunks)
+                                if len(data) > 1048576:
+                                    raise OSError()
+                                key = (fst.st_ino, fst.st_mtime_ns, fst.st_size)
+                                etag = f'"{fst.st_ino:x}-{fst.st_mtime_ns:x}-{fst.st_size:x}"'
+                            finally:
+                                os.close(fd)
+                            if len(static_cache) >= 16 and rel_name not in static_cache:
+                                static_cache.pop(next(iter(static_cache)))
+                            static_cache[rel_name] = (key, data, etag, now_m)
                 except OSError:
                     raise web.HTTPNotFound()
                 headers = {'Cache-Control': 'no-cache', 'ETag': etag, 'X-Content-Type-Options': 'nosniff'}
@@ -3226,6 +3233,18 @@ class Monitor:
             }
             return web.json_response(payload, headers={'Cache-Control': 'no-store'})
 
+        async def badge_preflight(request):
+            headers = {'Cache-Control': 'no-store'}
+            origin = request.headers.get('Origin')
+            if origin in _LOOPBACK_ORIGINS:
+                headers['Access-Control-Allow-Origin'] = origin
+                headers['Access-Control-Allow-Methods'] = 'GET, OPTIONS'
+                headers['Access-Control-Allow-Headers'] = 'If-None-Match, Content-Type'
+                headers['Access-Control-Expose-Headers'] = 'ETag'
+                headers['Access-Control-Max-Age'] = '600'
+                headers['Vary'] = 'Origin'
+            return web.Response(status=204, headers=headers)
+
         async def badge(request):
             b_obj = self.compute_badge()
             memo = getattr(self, '_badge_http_memo', None)
@@ -3239,6 +3258,7 @@ class Monitor:
             origin = request.headers.get('Origin')
             if origin in _LOOPBACK_ORIGINS:
                 headers['Access-Control-Allow-Origin'] = origin
+                headers['Access-Control-Expose-Headers'] = 'ETag'
                 headers['Vary'] = 'Origin'
             if request.headers.get('If-None-Match') == etag:
                 return web.Response(status=304, headers=headers)
@@ -3354,6 +3374,7 @@ class Monitor:
         app.router.add_get('/api/state', state)
         app.router.add_get('/api/server_latency', server_latency)
         app.router.add_get('/api/badge', badge)
+        app.router.add_route('OPTIONS', '/api/badge', badge_preflight)
         app.router.add_get('/api/voice_summary', voice_summary)
         app.router.add_get('/api/health', health)
         app.router.add_get('/api/display', display_state)

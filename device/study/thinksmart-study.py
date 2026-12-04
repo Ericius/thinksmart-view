@@ -2305,12 +2305,31 @@ def app_for(c):
         if not optional and not request.can_read_body:
             raise web.HTTPBadRequest()
 
+    _etag_memo = {}
+
     def _etag_of(raw_bytes):
         return f'"{hashlib.blake2b(raw_bytes, digest_size=8).hexdigest()}"'
 
     def _json_etag_resp(request, payload, sem=None):
-        body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-        etag = _etag_of(body if sem is None else json.dumps(sem, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+        slot = request.path
+        if sem is not None:
+            hit = _etag_memo.get(slot)
+            if hit and hit[0] == sem:
+                body, etag = hit[1], hit[2]
+            else:
+                body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                etag = _etag_of(json.dumps(sem, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+                if len(_etag_memo) < 16:
+                    _etag_memo[slot] = (sem, body, etag)
+        else:
+            body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            hit = _etag_memo.get(slot)
+            if hit and hit[0] == body:
+                etag = hit[2]
+            else:
+                etag = _etag_of(body)
+                if len(_etag_memo) < 16:
+                    _etag_memo[slot] = (body, body, etag)
         if request.headers.get('If-None-Match') == etag:
             return web.Response(status=304, headers={'ETag': etag})
         return web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag})

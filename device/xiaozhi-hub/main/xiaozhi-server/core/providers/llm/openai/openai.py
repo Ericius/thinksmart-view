@@ -155,10 +155,16 @@ class LLMProvider(LLMProviderBase):
                 msg["content"] = ""
         return dialogue
 
+    _DOMAIN_CACHE = {}
+
     def _apply_thinking_disabled(self, request_params: dict):
         """根据域名或模型名自动禁用语音对话思考模式（减少首字延迟与冗余推理 token）"""
-        parsed_url = urlparse(str(self.base_url or ""))
-        domain = parsed_url.netloc
+        raw_url = str(getattr(self, "base_url", "") or "")
+        domain = self._DOMAIN_CACHE.get(raw_url)
+        if domain is None:
+            domain = urlparse(raw_url).netloc
+            if len(self._DOMAIN_CACHE) < 64:
+                self._DOMAIN_CACHE[raw_url] = domain
         matched_domain = False
         for disabled_domain, params in THINKING_DISABLED_DOMAINS.items():
             if disabled_domain in domain:
@@ -226,6 +232,9 @@ class LLMProvider(LLMProviderBase):
                 except IndexError:
                     content = ""
                 if content:
+                    if is_active and not pending_tag and "<" not in content:
+                        yield content
+                        continue
                     out_parts = []
                     rem = pending_tag + content
                     pending_tag = ""
@@ -310,29 +319,32 @@ class LLMProvider(LLMProviderBase):
                     tool_calls = getattr(delta, "tool_calls", None)
                     cleaned_content = ""
                     if raw_content:
-                        out_parts = []
-                        rem = pending_tag + raw_content
-                        pending_tag = ""
-                        while rem:
-                            if is_active:
-                                idx_open = rem.find("<think>")
-                                if idx_open < 0:
-                                    safe_txt, pending_tag = _holdback_tag_prefix(rem, "<think>")
-                                    if safe_txt:
-                                        out_parts.append(safe_txt)
-                                    break
-                                if idx_open > 0:
-                                    out_parts.append(rem[:idx_open])
-                                is_active = False
-                                rem = rem[idx_open + len("<think>"):]
-                            else:
-                                idx_close = rem.find("</think>")
-                                if idx_close < 0:
-                                    _, pending_tag = _holdback_tag_prefix(rem, "</think>")
-                                    break
-                                is_active = True
-                                rem = rem[idx_close + len("</think>"):]
-                        cleaned_content = "".join(out_parts)
+                        if is_active and not pending_tag and "<" not in raw_content:
+                            cleaned_content = raw_content
+                        else:
+                            out_parts = []
+                            rem = pending_tag + raw_content
+                            pending_tag = ""
+                            while rem:
+                                if is_active:
+                                    idx_open = rem.find("<think>")
+                                    if idx_open < 0:
+                                        safe_txt, pending_tag = _holdback_tag_prefix(rem, "<think>")
+                                        if safe_txt:
+                                            out_parts.append(safe_txt)
+                                        break
+                                    if idx_open > 0:
+                                        out_parts.append(rem[:idx_open])
+                                    is_active = False
+                                    rem = rem[idx_open + len("<think>"):]
+                                else:
+                                    idx_close = rem.find("</think>")
+                                    if idx_close < 0:
+                                        _, pending_tag = _holdback_tag_prefix(rem, "</think>")
+                                        break
+                                    is_active = True
+                                    rem = rem[idx_close + len("</think>"):]
+                            cleaned_content = "".join(out_parts)
                     if tool_calls and not raw_content and is_active and pending_tag:
                         cleaned_content, pending_tag = pending_tag, ""
                     if cleaned_content or tool_calls:

@@ -495,8 +495,8 @@ html[data-theme="light"] .calc-grid {
 .calc-grid.tape-shut { grid-template-columns: minmax(0, 1fr); }
 .calc-grid.tape-shut .calc-tape { display: none; }
 .tpage[data-mode="calc"] .calc-grid { display: grid; }
-.calc-main { background: var(--c-bg) !important; border: 1px solid var(--c-border); border-radius: 30px; padding: 14px 18px 18px; gap: 12px; justify-content: flex-start; box-shadow: var(--c-shadow); color: var(--c-ink); }
-.calc-lcd { background: var(--c-lcd-bg); border: 1px solid var(--c-border); border-radius: 22px; padding: 8px 14px 8px; display: flex; flex-direction: column; gap: 2px; flex: none; min-height: 146px; touch-action: pan-y; cursor: default; user-select: none; }
+.calc-main { background: var(--c-bg) !important; border: 1px solid var(--c-border); border-radius: 30px; padding: 14px 18px 18px; gap: 12px; justify-content: flex-start; box-shadow: var(--c-shadow); color: var(--c-ink); contain: layout paint; }
+.calc-lcd { background: var(--c-lcd-bg); border: 1px solid var(--c-border); border-radius: 22px; padding: 8px 14px 8px; display: flex; flex-direction: column; gap: 2px; flex: none; min-height: 146px; touch-action: pan-y; cursor: default; user-select: none; contain: layout paint; }
 .calc-lcd-top { display: flex; align-items: center; gap: 8px; height: 40px; }
 .calc-chip { position: relative; height: 40px; padding: 0 14px; border-radius: 999px; background: var(--c-chip-bg); color: var(--c-sub); font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; touch-action: none; -webkit-tap-highlight-color: transparent; }
 .calc-chip::after { content: ''; position: absolute; left: 0; right: 0; top: -4px; bottom: -4px; }
@@ -533,7 +533,7 @@ html[data-theme="light"] .calc-grid {
 .ck.ck-op { background: var(--c-op-bg); color: var(--c-op-fg); font-size: 32px; font-weight: 700; }
 .ck.ck-op.ck-press { background: var(--c-op-press); }
 .ck.ck-op.ck-wait { background: var(--c-op-wait-bg); color: var(--c-op-wait-fg); box-shadow: inset 0 0 0 3px var(--c-op-wait-ring); }
-.calc-tape { background: var(--c-tape-bg) !important; border: 1px solid var(--c-border); border-radius: 30px; padding: 16px 18px 18px; gap: 10px; justify-content: flex-start; color: var(--c-ink); }
+.calc-tape { background: var(--c-tape-bg) !important; border: 1px solid var(--c-border); border-radius: 30px; padding: 16px 18px 18px; gap: 10px; justify-content: flex-start; color: var(--c-ink); contain: layout paint; }
 .ct-head { display: flex; align-items: center; gap: 8px; flex: none; }
 .ct-head b { font-size: 20px; font-weight: 700; color: var(--c-ink); }
 .ct-head span { font-size: 15px; color: var(--c-sub); }
@@ -957,7 +957,7 @@ html[data-theme="light"] .sp-go.quiet { background: var(--mu-soft); color: var(-
 #trBack { display: none; }
 #trStop { grid-column: 1 / -1; }
 /* ----- 留言板 as a full page: the list on the left, who / voice / quick replies on the right; amber is its one colour ----- */
-.modal.msg-page { left: 0; top: 0; width: 100%; height: 100%; max-width: none; max-height: none; transform: none; border: none; border-radius: 0; padding: 14px 18px 18px; background: var(--bg); gap: 14px; }
+.modal.msg-page { left: 0; top: 0; width: 100%; height: 100%; max-width: none; max-height: none; transform: none; border: none; border-radius: 0; padding: 14px 18px 18px; background: var(--bg); gap: 14px; contain: layout paint; }
 .modal.msg-page.show { transform: none; }
 html[data-theme="light"] .modal.msg-page { box-shadow: none; }
 .mp-head { height: 64px; flex: none; display: flex; align-items: center; gap: 18px; }
@@ -1908,6 +1908,8 @@ html[data-theme="light"] .mp-tab em.done { color: #faf8f4; }
 .ck-del.armed { background: var(--bad-soft, #3a1d20); color: var(--bad-ink, #ffb3b3); box-shadow: inset 0 0 0 2px var(--bad); }
 html[data-theme="light"] .ck-del.armed { background: #efc9c9; color: #a82626; }
 .ck-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(186px, 1fr)); gap: 8px; }
+/* 2026-12-04 Claude：一天 4 次（及以上）排成两列 2×2，原来是 3 + 1，第 4 次单独占一行 */
+.ck-slots.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ck-punch {
   min-height: 62px; padding: 8px 10px; border-radius: 18px; background: var(--ctl); color: var(--t1);
   box-shadow: inset 0 0 0 2px var(--ms); display: flex; align-items: center; justify-content: space-between; gap: 5px;
@@ -2024,6 +2026,7 @@ html[data-theme="light"] .s-med-bar.pend em { color: #faf8f4; }
   #mpCheckinPane .al-right { padding: 16px 18px 18px; gap: 9px; }
   .mp-tab { padding: 0 14px; }
   .ck-r7 { display: none; }
+  .ck-title { max-width: 240px; }  /* 2026-12-04 Claude：竖屏这一行宽，药名多放几个字（布地奈德混悬液雾化） */
   .ck-inp { height: 52px; font-size: 23px; }
   .ck-flbl { width: 92px; font-size: 22px; }
   .ck-qchip { height: 50px; font-size: 23px; }
@@ -2638,9 +2641,14 @@ function upItems() {
   }
   return out.sort((x, y) => x.at - y.at).slice(0, 4);
 }
+const orientPortraitMql = matchMedia('(orientation: portrait)');
+orientPortraitMql.addEventListener('change', () => { upSig = ''; renderUpNext(); });
 function renderUpNext() {
-  const box = $('upNext'), items = upItems(), sig = JSON.stringify(items.map(x => [x.k, x.go, x.title, x.sub]));
-  if (!box || sig === upSig) return;
+  const box = $('upNext');
+  if (!box) return;
+  if (!orientPortraitMql.matches && upSig !== '') return;
+  const items = upItems(), sig = JSON.stringify(items.map(x => [x.k, x.go, x.title, x.sub]));
+  if (sig === upSig) return;
   upSig = sig;
   fitTags();
   box.innerHTML = items.map(x => `<button class="un" type="button" data-go="${esc(x.go)}"><span class="un-i ${x.k}"><svg class="i" viewBox="0 0 24 24">${UP_ICON[x.k] || UP_ICON.cd}</svg></span><span class="un-t"><b>${esc(x.title)}</b><small class="num">${esc(x.sub)}</small></span></button>`).join('');
@@ -3136,10 +3144,8 @@ function renderWeatherPage() {
   $('wpStats').innerHTML = stats.map(([k, v]) => `<div class="wp-st"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
 
   $('wpAirPill').innerHTML = airBadge;
-  setText($('wpAirPri'), air && air.primary ? `${matchMedia('(orientation: portrait)').matches ? '首要' : '首要污染物'} ${air.primary}` : (air && air.aqi ? '国标实时监测' : ''));
+  setText($('wpAirPri'), air && air.primary ? `${orientPortraitMql.matches ? '首要' : '首要污染物'} ${air.primary}` : (air && air.aqi ? '国标实时监测' : ''));
   setText($('wpAirAdv'), airAdviceText(air) || (air && air.aqi ? `当前空气质量${air.category || ''}（AQI ${air.aqi}），适宜日常起居与出行。` : '正在获取空气质量与污染物分项…'));
-  { const adv = $('wpAirAdv'), only = air && air.advice ? airAdviceText({ advice: air.advice }) : '';   // 2026-11-29：放不下就只写建议
-    if (only && adv.scrollHeight > adv.clientHeight + 1) setText(adv, only); }
   const defPols = [['PM2.5', '--', 'μg/m³'], ['PM10', '--', 'μg/m³'], ['NO₂', '--', 'μg/m³'], ['O₃', '--', 'μg/m³'], ['SO₂', '--', 'μg/m³'], ['CO', '--', 'mg/m³']];
   const pols = air && Array.isArray(air.pollutants) && air.pollutants.length
     ? air.pollutants.slice(0, 6).map(p => [p.name, p.value || '--', p.unit || 'μg/m³'])
@@ -3168,6 +3174,8 @@ function renderWeatherPage() {
 
   renderWpHourly(Array.isArray(d.hourly) ? d.hourly : [], Array.isArray(d.hourly));
   renderWpDays(daily, n.temp);
+  { const adv = $('wpAirAdv'), only = air && air.advice ? airAdviceText({ advice: air.advice }) : '';   // 2026-11-29：放不下就只写建议（放在全部 DOM 写完之后量一次，避免中途强制重排）
+    if (only && adv.scrollHeight > adv.clientHeight + 1) setText(adv, only); }
 }
 
 function renderWpHourly(hourly, loaded) {
@@ -6278,12 +6286,14 @@ function renderSide() {
   const head = `<div class="s-head">${svg('message')}<b>留言板</b>${metaTxt ? `<span class="s-meta${latestFromPhoneUnread ? ' unread' : ''}">${metaShort ? `<span class="mw">${esc(metaTxt)}</span><span class="mn">${esc(metaShort)}</span>` : esc(metaTxt)}</span>` : ''}<button class="s-all" id="sAll">全部${svg('chev')}</button></div>`;
   const sMedRaw = String(chkDue > 0 ? (chkDueLbl || chkNext) : (chkNext || `待吃${chkPend}次`));
   const sMedCompact = sMedRaw.replace(/（.*?）$/, '');
+  // 2026-12-04 Claude：好几次到点时先说「待吃几次」（原来放在最后，药名一长就被截掉），第一项的钟点省掉
+  const sMedNoTime = s => s.replace(/^\d{1,2}:\d{2}\s+/, '');
   const medBarHtml = chkDue > 0
-    ? `<button class="s-med-bar pend" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">吃药提醒：${esc(sMedRaw)}${chkDue > 1 ? ` 等${chkDue}次` : ''}</span><span class="s-med-n">吃药 ${esc(sMedCompact)}${chkDue > 1 ? ` ·${chkDue}次` : ''}</span></b><em>去确认</em></button>`
+    ? `<button class="s-med-bar pend" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">吃药提醒：${chkDue > 1 ? `待吃${chkDue}次 · ${esc(sMedNoTime(sMedRaw))}` : esc(sMedRaw)}</span><span class="s-med-n">${chkDue > 1 ? `待吃${chkDue}次：${esc(sMedNoTime(sMedCompact))}` : `吃药 ${esc(sMedCompact)}`}</span></b><em>去确认</em></button>`
     : ((chkPend > 0 || (chkTot === 0 && chkNext))
       ? `<button class="s-med-bar wait" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">吃药提醒：下次 ${esc(sMedRaw)}</span><span class="s-med-n">下次 ${esc(sMedCompact)}</span></b><em>查看</em></button>`
       : (chkTot > 0
-        ? `<button class="s-med-bar ok" id="sMedBar" type="button">${svg('checkin')}<b>✓ 今日吃药提醒已全部完成（${chkDone}/${chkTot}）</b></button>`
+        ? `<button class="s-med-bar ok" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">✓ 今日吃药提醒已全部完成（${chkDone}/${chkTot}）</span><span class="s-med-n">✓ 今日吃药已全部完成 ${chkDone}/${chkTot}</span></b></button>`
         : `<button class="s-med-bar idle" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">${chkItemCnt > 0 ? '吃药提醒：当前已暂停或已满疗程' : '吃药提醒：点此设置吃药时间与饭前饭后'}</span><span class="s-med-n">${chkItemCnt > 0 ? '吃药提醒：已暂停或期满' : '吃药提醒：点此设时间与饭前饭后'}</span></b><em>设置</em></button>`));
   let bodyHtml;
   const sHomeBtn = `<button class="s-btn" id="sHome">${svg('house')}我到家了</button>`;
@@ -6788,12 +6798,58 @@ function ckWhoCls(who, members) {
   return '';
 }
 
+// 2026-12-04 Claude：列表顺序——到点待吃的排最前（越早该吃的越靠前），再是今天稍后要响的、今天吃完的、今天不用吃的、暂停的。
+// 打开页面时按当时的情况排一次，之后点「到点待吃」「撤销」卡片不挪位置（免得手指下的卡片跳走）；新加的排最上面。
+let ckOrder = null;
+function ckMinOf(tm) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(tm || ''));
+  if (!m) return 9999;
+  const h = +m[1];
+  return (h < 4 ? h + 24 : h) * 60 + +m[2];  // 凌晨 4 点前算前一天的深夜（和服务器 04:00 换日一致）
+}
+function ckRankSort(data) {
+  const tlog = data.today_log || {}, dueMap = data.due_map || {};
+  const rank = it => {
+    const times = Array.isArray(it.times) && it.times.length ? it.times : (it.slots || []);
+    if (it.enabled === false) return [4, 0];
+    if (it.active_today === false) return [3, 0];
+    const open = times.filter(tm => !tlog[`${it.id}|${tm}`]);
+    if (!open.length) return [2, 0];
+    const due = open.filter(tm => dueMap[`${it.id}|${tm}`]);
+    return due.length ? [0, Math.min(...due.map(ckMinOf))] : [1, Math.min(...open.map(ckMinOf))];
+  };
+  return (data.items || []).map((it, i) => ({ it, i, r: rank(it) }))
+    .sort((a, b) => a.r[0] - b.r[0] || a.r[1] - b.r[1] || a.i - b.i)
+    .map(x => x.it);
+}
+function ckOrderedItems(data) {
+  if (!ckOrder) return ckRankSort(data);
+  const pos = new Map(ckOrder.map((id, i) => [id, i]));
+  return (data.items || []).map((it, i) => ({ it, i, p: pos.has(it.id) ? pos.get(it.id) : -1 }))
+    .sort((a, b) => a.p - b.p || a.i - b.i)
+    .map(x => x.it);
+}
+// 家里设过的药名加进屏幕键盘的拼音词库（只在这页内存里，不存盘），再打拼音时排在前面；2～8 个汉字的一段才收
+const ckLearned = new Set();
+function ckLearnTitles(items) {
+  const k = window.ThinkSmartKeyboard;
+  if (!k || !k.pinyin || typeof k.pinyin.addWords !== 'function') return;
+  const add = [];
+  for (const it of items || []) {
+    for (const s of String((it && it.title) || '').split(/[^\u4e00-\u9fff]+/)) {
+      if (s.length >= 2 && s.length <= 8 && !ckLearned.has(s) && ckLearned.size < 300) { ckLearned.add(s); add.push(s); }
+    }
+  }
+  if (add.length) k.pinyin.addWords(add);
+}
+
 function renderCheckinListHtml(data) {
   if (!data || !Array.isArray(data.items) || !data.items.length) {
     return '<div class="ck-empty"><b>还没有吃药提醒</b>选好「药名 + 每日几次 + 饭前饭后 + 响铃时间」即可到点响铃播报</div>';
   }
   const members = ckFamilyMembers();
-  const visible = ckFilterWho ? data.items.filter(x => x.who === ckFilterWho) : data.items;
+  const ordered = ckOrderedItems(data);
+  const visible = ckFilterWho ? ordered.filter(x => x.who === ckFilterWho) : ordered;
   if (!visible.length) {
     return '<div class="ck-empty"><b>该家人暂无吃药提醒</b>点上方「全部」查看全部家人项目</div>';
   }
@@ -6808,15 +6864,19 @@ function renderCheckinListHtml(data) {
     const times = Array.isArray(it.times) && it.times.length ? it.times : (it.slots || ['08:00']);
     const cyc = it.cyc || 'daily';
     const dBadge = it.day_badge || ckCycText(cyc, it.days || 0);
+    // 2026-12-04 Claude：饭前饭后放最前（标签放不下时省掉的是后面的次数，下面的格子也看得出几次）；
+    // 疗程只写「第1/3天」，「每天」不再和「每日N次」重复
     const metaParts = [];
+    if (it.meal && it.meal !== '不限') metaParts.push(it.meal);
     if (cyc === 'every') {
       metaParts.push(dBadge);
       if (times.length > 1) metaParts.push(`当日${times.length}次`);
+    } else if (/·第\d+\/\d+天$/.test(dBadge)) {
+      metaParts.push(dBadge.replace(/^.*·/, ''), `每日${times.length}次`);
     } else {
       metaParts.push(`每日${times.length}次`);
-      metaParts.push(dBadge);
+      if (dBadge !== '每天') metaParts.push(dBadge);
     }
-    if (it.meal && it.meal !== '不限') metaParts.push(it.meal);
     const swTxt = en ? '响铃中' : (it.course_done ? `再吃${it.days || 3}天` : '已暂停');
     return `<div class="ck-card${isEd ? ' editing' : ''}${en ? '' : ' off'}">
       <div class="ck-hd">
@@ -6829,7 +6889,7 @@ function renderCheckinListHtml(data) {
           <button type="button" class="ck-del${delArm ? ' armed' : ''}" data-ckdel="${esc(it.id)}">${delArm ? '确认删除' : '删除'}</button>
         </span>
       </div>
-      <div class="ck-slots">
+      <div class="ck-slots${times.length >= 4 ? ' two-col' : ''}">
         ${times.map(tm => {
           const k = `${it.id}|${tm}`;
           const hm = tlog[k];
@@ -6857,6 +6917,7 @@ async function openMessages(initTab) {
   if (tpOpen()) closeTimerPage();
   if (cpOpen()) closeCountdownPage();
   const startTab = (initTab === 'messages' || initTab === 'alarms' || initTab === 'checkins') ? initTab : 'alarms';
+  ckOrder = null;  // 2026-12-04 Claude：吃药提醒列表每次打开按「到点待吃」重新排
   const seed = msgCache || (st && st.messages && Array.isArray(st.messages.recent) ? st.messages.recent : null);
   const quicks = msgQuickList.slice(0, 8);
   const curWho = scrWhoNow();
@@ -7004,11 +7065,12 @@ async function openMessages(initTab) {
     };
     paintAlarmModal(initAlData);
 
-    const loadAlarmsFresh = async () => {
+    const loadAlarmsFresh = async (force = false) => {
       if (ep !== modalEpoch || !$('mpAlarmPane')) return;
+      if (force) etagCache.delete('/api/home/alarms');
       try {
-        const j = await api('/api/home/alarms');
-        if (j && j.ok) paintAlarmModal(j);
+        const res = await apiCached('/api/home/alarms', () => ep === modalEpoch && !!$('mpAlarmPane'), false);
+        if (res && !res.unchanged && res.data && res.data.ok) paintAlarmModal(res.data);
       } catch (e) {}
     };
     window.__refreshOpenAlarmPane = loadAlarmsFresh;
@@ -7050,7 +7112,7 @@ async function openMessages(initTab) {
         const it = j.item || {};
         toast(`已设好闹钟：${it.when || ''}${it.repeat ? '，' + it.repeat : ''}`);
         invalidateStateEtag();
-        await loadAlarmsFresh();
+        await loadAlarmsFresh(true);
         setTimeout(poll, 150);
       } catch (err) { toast(err.message || '闹钟设置失败'); }
     };
@@ -7088,18 +7150,18 @@ async function openMessages(initTab) {
         await api('/api/home/alarms', { action: 'delete', id: aid });
         toast('已删除闹钟');
         invalidateStateEtag();
-        await loadAlarmsFresh();
+        await loadAlarmsFresh(true);
         setTimeout(poll, 150);
       } catch (err) { toast('删除失败，请重试'); del.disabled = false; }
     });
     $('mpRingSnooze').onclick = async () => {
-      try { await api('/api/home/alarms', { action: 'snooze' }); toast('好的，10 分钟后再响'); loadAlarmsFresh(); setTimeout(poll, 150); } catch (e) { toast(e.message || '操作失败'); }
+      try { await api('/api/home/alarms', { action: 'snooze' }); toast('好的，10 分钟后再响'); loadAlarmsFresh(true); setTimeout(poll, 150); } catch (e) { toast(e.message || '操作失败'); }
     };
     $('mpRingStop').onclick = async () => {
-      try { await api('/api/home/alarms', { action: 'stop' }); toast('已停止闹钟'); loadAlarmsFresh(); setTimeout(poll, 150); } catch (e) { toast(e.message || '操作失败'); }
+      try { await api('/api/home/alarms', { action: 'stop' }); toast('已停止闹钟'); loadAlarmsFresh(true); setTimeout(poll, 150); } catch (e) { toast(e.message || '操作失败'); }
     };
     $('mpMissedOk').onclick = async () => {
-      try { await api('/api/home/alarms', { action: 'clear_missed' }); loadAlarmsFresh(); } catch (e) {}
+      try { await api('/api/home/alarms', { action: 'clear_missed' }); loadAlarmsFresh(true); } catch (e) {}
     };
     $('mpAlVol').oninput = e => {
       const v = Math.max(0, Math.min(100, Math.round(+e.target.value || 0)));
@@ -7234,6 +7296,8 @@ async function openMessages(initTab) {
     const paintCheckinModal = d => {
       if (ep !== modalEpoch || !$('mpCheckinPane') || !d) return;
       ckState = d;
+      if (!ckOrder && Array.isArray(d.items)) ckOrder = ckRankSort(d).map(x => x.id);
+      ckLearnTitles(d.items);
       if (st) {
         st.checkins = {
           day: d.today, total: d.total, done: d.done, pending: d.pending,
@@ -7274,11 +7338,13 @@ async function openMessages(initTab) {
     const loadCheckinsFresh = async () => {
       if (ep !== modalEpoch || !$('mpCheckinPane')) return;
       try {
-        const j = await api('/api/home/checkins');
+        const res = await apiCached('/api/home/checkins', () => ep === modalEpoch && !!$('mpCheckinPane'), false);
+        if (!res) return;
+        const j = res.unchanged ? ckState : res.data;
         if (j && j.ok) paintCheckinModal(j);
       } catch (e) {}
     };
-    loadCheckinsFresh();
+    if (startTab === 'checkins' || !ckState) loadCheckinsFresh();
 
     $('mpChkWhoFilter').onclick = e => {
       const b = e.target.closest('[data-ckwf]');
@@ -7525,7 +7591,7 @@ async function openMessages(initTab) {
         stopActiveScrClip();
       }
       if (isAl) loadAlarmsFresh();
-      else if (isChk) loadCheckinsFresh();
+      else if (isChk) { ckOrder = null; loadCheckinsFresh(); }
     };
     $('mpTabAlarm').onclick = () => switchMpTab('alarms');
     $('mpTabMsg').onclick = () => switchMpTab('messages');
@@ -7947,7 +8013,7 @@ function openCountdownPage(selectId = null, prefillDate = '') {
   if (selectId) { cdTab = 'all'; cdSelId = selectId; }
   renderCountdownPage();
   if (prefillDate) openCdEditModal(null, prefillDate);
-  loadCountdowns(true).then(() => {
+  loadCountdowns(false).then(() => {
     if (!cpOpen()) return;
     if (selectId) { cdSelId = selectId; renderCountdownPage(); }
   });

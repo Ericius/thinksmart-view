@@ -53,16 +53,28 @@ async def handle_user_intent(conn: "ConnectionHandler", text):
 async def check_direct_exit(conn: "ConnectionHandler", text):
     """检查是否有明确的退出命令"""
     _, text = remove_punctuation_and_length(text)
-    for raw_cmd in (conn.cmd_exit or ()):
-        _, cmd = remove_punctuation_and_length(str(raw_cmd or ""))
-        if cmd and text == cmd:
-            conn.logger.bind(tag=TAG).info(f"识别到明确的退出命令: {text}")
-            conn.client_abort = False
-            conn.sentence_id = str(uuid.uuid4().hex)
-            await send_stt_message(conn, text)
-            await send_tts_message(conn, "stop", None)
-            await conn.close()
-            return True
+    if not text:
+        return False
+    raw_cmds = tuple(conn.cmd_exit or ())
+    cached = getattr(conn, "_cmd_exit_norm_cache", None)
+    if cached is not None and cached[0] == raw_cmds:
+        norm_set = cached[1]
+    else:
+        norm_set = frozenset(
+            cmd for cmd in (remove_punctuation_and_length(str(r or ""))[1] for r in raw_cmds) if cmd
+        )
+        try:
+            conn._cmd_exit_norm_cache = (raw_cmds, norm_set)
+        except Exception:
+            pass
+    if text in norm_set:
+        conn.logger.bind(tag=TAG).info(f"识别到明确的退出命令: {text}")
+        conn.client_abort = False
+        conn.sentence_id = str(uuid.uuid4().hex)
+        await send_stt_message(conn, text)
+        await send_tts_message(conn, "stop", None)
+        await conn.close()
+        return True
     return False
 
 

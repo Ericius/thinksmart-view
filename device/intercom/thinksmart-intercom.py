@@ -3072,6 +3072,10 @@ class IntercomServer:
                 pass
 
     def read_gpio_switches(self):
+        now_m = time.monotonic()
+        memo = getattr(self, "_gpio_sw_memo", None)
+        if memo is not None and (now_m - memo[0]) < 0.8:
+            return memo[1]
         shutter_closed = False
         hw_mic_muted = False
         found = 0
@@ -3090,7 +3094,9 @@ class IntercomServer:
                             break
         except Exception:
             pass
-        return shutter_closed, hw_mic_muted
+        res = (shutter_closed, hw_mic_muted)
+        self._gpio_sw_memo = (now_m, res)
+        return res
 
     def set_webkit_paused(self, paused: bool):
         if not paused and MIRROR_FLAG_PATH.exists():
@@ -3308,10 +3314,10 @@ class IntercomServer:
         base_msg["shutter_closed"] = shutter_closed
         base_msg["hw_mic_muted"] = hw_mic_muted
         base_msg["in_call"] = self.in_call
+        msg_guest = {**base_msg, "is_call_owner": False}
+        msg_owner = {**base_msg, "is_call_owner": True} if self.call_owner is not None else msg_guest
         for ws in list(self.clients):
-            msg = dict(base_msg)
-            msg["is_call_owner"] = (ws is self.call_owner)
-            await self._send_json_fast(ws, msg)
+            await self._send_json_fast(ws, msg_owner if ws is self.call_owner else msg_guest)
 
     async def sync_ui_orient(self):
         data = bytes([(self.rot_deg // 90) & 3, int(self.flip_h), (self.sensor_rot // 90) & 3])

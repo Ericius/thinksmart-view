@@ -19,6 +19,7 @@ import collections
 import contextlib
 import copy
 import fcntl
+import functools
 import hashlib
 import hmac
 import json
@@ -1035,6 +1036,7 @@ def detect_subject(question: str = '', extra_note: str = '', teach_mode: str = '
 _SAVED_NON_MATH_SUBJECTS = ('physics', 'chemistry', 'english', 'chinese', 'history', 'civics', 'biology', 'geography')
 
 
+@functools.lru_cache(maxsize=256)
 def _resolve_saved_subject(q_txt: str, saved_s: str, teach_mode: str = 'standard', essay_critique: bool = False) -> str:
     sv = str(saved_s or '').strip()
     if not q_txt:
@@ -11077,17 +11079,38 @@ class TutorEngine:
         return out
 
     def public_mistake_summary(self) -> dict:
-        items = self.public_mistakes()
-        active = [x for x in items if not x['graduated']]
-        due = [x for x in active if x['due_now']]
-        grad = [x for x in items if x['graduated']]
+        self._ensure_mistakes_loaded()
+        now_ts = int(time.time())
+        total_n = 0
+        active_n = 0
+        due_n = 0
+        grad_n = 0
+        first_due_title = ''
+        first_due_id = ''
+        first_act_title = ''
+        first_act_id = ''
+        for m in self.mistakes[:50]:
+            total_n += 1
+            if m.get('graduated'):
+                grad_n += 1
+                continue
+            active_n += 1
+            if not first_act_id:
+                first_act_id = m['id']
+                first_act_title = m.get('title') or '错题记录'
+            nxt = int(m.get('next_review_at') or 0)
+            if nxt <= now_ts:
+                due_n += 1
+                if not first_due_id:
+                    first_due_id = m['id']
+                    first_due_title = m.get('title') or '错题记录'
         return {
-            'total_count': len(items),
-            'active_count': len(active),
-            'due_count': len(due),
-            'graduated_count': len(grad),
-            'top_title': (due[0]['title'] if due else (active[0]['title'] if active else '')),
-            'top_id': (due[0]['id'] if due else (active[0]['id'] if active else '')),
+            'total_count': total_n,
+            'active_count': active_n,
+            'due_count': due_n,
+            'graduated_count': grad_n,
+            'top_title': first_due_title if first_due_id else first_act_title,
+            'top_id': first_due_id if first_due_id else first_act_id,
         }
 
     def _collect_live_snap_names(self) -> set:
@@ -15430,7 +15453,40 @@ class TutorEngine:
 
 
 # 2026-11-20 Claude：机身重力感应（BMA253，走 iio），给 AI 讲题页自动横竖用；按文件找，不写死 iio:device0
-_ACCEL_CACHE = {'dir': None, 'checked': 0.0}
+_ACCEL_CACHE = {'dir': None, 'checked': 0.0, 'fds': None, 'fds_dir': None, 'sample_at': 0.0, 'sample': None}
+
+
+def _close_tutor_accel_fds():
+    fds = _ACCEL_CACHE.get('fds')
+    _ACCEL_CACHE['fds'] = None
+    _ACCEL_CACHE['fds_dir'] = None
+    if fds:
+        for fd in fds:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def _read_tutor_accel_fast(acc: Path):
+    fds = _ACCEL_CACHE.get('fds')
+    if fds is None or _ACCEL_CACHE.get('fds_dir') != acc:
+        _close_tutor_accel_fds()
+        opened = []
+        try:
+            for a in ('x', 'y', 'z'):
+                opened.append(os.open(str(acc / f'in_accel_{a}_raw'), os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0)))
+        except OSError:
+            for fd in opened:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+            raise
+        fds = tuple(opened)
+        _ACCEL_CACHE['fds'] = fds
+        _ACCEL_CACHE['fds_dir'] = acc
+    try:
+        return tuple(int(os.pread(fd, 32, 0).strip()) for fd in fds)
+    except (OSError, ValueError):
+        _close_tutor_accel_fds()
+        raise
 
 
 def _accel_dir():
@@ -15502,6 +15558,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             resp.headers['Access-Control-Allow-Origin'] = origin
             resp.headers['Access-Control-Allow-Headers'] = 'Content-Type, If-None-Match'
             resp.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+            resp.headers['Access-Control-Expose-Headers'] = 'ETag'
         if resp.status == 304:
             resp.headers['Content-Length'] = '0'
         return resp
@@ -15668,10 +15725,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         if request.headers.get('If-None-Match') == etag:
             return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
 
-        samples = [
-            {'id': p['id'], 'cat': p['cat'], 'grade': p['grade'], 'title': p['title'], 'question': p['question']}
-            for p in SAMPLE_PROBLEMS
-        ]
+        samples = _PUBLIC_SAMPLES
         hist_brief = [
             {
                 'id': h['id'], 'title': h['title'], 'question': h['question'],
@@ -15706,6 +15760,13 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             'ui_ver': ui_ver,
         }, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
 
+    _PUBLIC_SAMPLES = [
+        {'id': p['id'], 'cat': p['cat'], 'grade': p['grade'], 'title': p['title'], 'question': p['question']}
+        for p in SAMPLE_PROBLEMS
+    ]
+    _badge_memo = {'key': None, 'body': b'', 'etag': ''}
+    _mistakes_memo = {'key': None, 'body': b'', 'etag': ''}
+
     async def api_badge(request: web.Request):
         cam = eng.poll_camera_hotplug()
         if request.query.get('hotplug') == '1' and cam.get('connected') and not eng.is_lesson_in_progress() and eng.open_ui_seq == 0:
@@ -15715,26 +15776,56 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         if dc is not None and callable(getattr(dc, '_ensure_loaded', None)):
             with contextlib.suppress(Exception):
                 dc._ensure_loaded()
-        dc_brief = (
-            {
-                'phase': dc.phase,
-                'title': str(dc.title or '')[:28],
-                'current_idx': int(dc.current_idx or 0),
-                'total_count': len(dc.items or []),
-                'summary': str(dc.summary or '')[:60] if dc.phase == 'graded' else '',
-            }
-            if dc is not None and getattr(dc, 'phase', 'idle') != 'idle'
-            else None
+        dc_active = dc is not None and getattr(dc, 'phase', 'idle') != 'idle'
+        msum = eng.public_mistake_summary()
+        open_fresh = eng.is_open_ui_fresh()
+        cam_conn = bool(cam.get('connected'))
+        sem_key = (
+            eng.open_ui_seq,
+            open_fresh,
+            eng.active_session_id,
+            cam_conn,
+            msum['total_count'],
+            msum['active_count'],
+            msum['due_count'],
+            msum['graduated_count'],
+            msum['top_id'],
+            msum['top_title'],
+            (dc.phase, str(dc.title or '')[:28], int(dc.current_idx or 0), len(dc.items or []), str(dc.summary or '')[:60] if dc.phase == 'graded' else '')
+            if dc_active else None,
         )
-        return web.json_response({
-            'ok': True,
-            'open_ui_seq': eng.open_ui_seq,
-            'open_ui_fresh': eng.is_open_ui_fresh(),
-            'active_session_id': eng.active_session_id,
-            'camera_connected': bool(cam.get('connected')),
-            'mistake_summary': eng.public_mistake_summary(),
-            'dictation': dc_brief,
-        })
+        if _badge_memo['key'] == sem_key and _badge_memo['etag']:
+            raw_b, etag = _badge_memo['body'], _badge_memo['etag']
+        else:
+            dc_brief = (
+                {
+                    'phase': dc.phase,
+                    'title': str(dc.title or '')[:28],
+                    'current_idx': int(dc.current_idx or 0),
+                    'total_count': len(dc.items or []),
+                    'summary': str(dc.summary or '')[:60] if dc.phase == 'graded' else '',
+                }
+                if dc_active
+                else None
+            )
+            payload = {
+                'ok': True,
+                'open_ui_seq': eng.open_ui_seq,
+                'open_ui_fresh': open_fresh,
+                'active_session_id': eng.active_session_id,
+                'camera_connected': cam_conn,
+                'mistake_summary': msum,
+                'dictation': dc_brief,
+            }
+            raw_b = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            etag = _etag_bytes(raw_b)
+            _badge_memo['key'] = sem_key
+            _badge_memo['body'] = raw_b
+            _badge_memo['etag'] = etag
+        hdrs = {'ETag': etag, 'Cache-Control': 'no-cache'}
+        if request.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def api_cam_frame(request: web.Request):
         try:
@@ -17062,13 +17153,27 @@ def make_app(engine: TutorEngine = None) -> web.Application:
 
     async def api_orient(_request: web.Request):
         # 2026-11-20 Claude：只回三个原始读数，方向由页面判断（防抖、放平不转）；读不到就 sensor:false
+        use_fast = not os.environ.get('TUTOR_IIO_DIR')
+        if use_fast:
+            now_m = time.monotonic()
+            cached_s = _ACCEL_CACHE.get('sample')
+            if cached_s is not None and (now_m - _ACCEL_CACHE.get('sample_at', 0.0)) < 0.10:
+                return web.Response(body=cached_s, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
         acc = _accel_dir()
         if acc is not None:
             try:
+                if use_fast:
+                    x, y, z = await asyncio.to_thread(_read_tutor_accel_fast, acc)
+                    body_b = f'{{"ok":true,"sensor":true,"x":{x},"y":{y},"z":{z}}}'.encode('ascii')
+                    _ACCEL_CACHE['sample_at'] = time.monotonic()
+                    _ACCEL_CACHE['sample'] = body_b
+                    return web.Response(body=body_b, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
                 x, y, z = (int((acc / f'in_accel_{a}_raw').read_text().strip()) for a in ('x', 'y', 'z'))
                 return web.json_response({'ok': True, 'sensor': True, 'x': x, 'y': y, 'z': z}, headers={'Cache-Control': 'no-store'})
             except (OSError, ValueError):
+                _close_tutor_accel_fds()
                 _ACCEL_CACHE['dir'] = None
+                _ACCEL_CACHE['sample'] = None
         return web.json_response({'ok': True, 'sensor': False}, headers={'Cache-Control': 'no-store'})
 
     async def api_tts_hint(request: web.Request):
@@ -17118,12 +17223,36 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         except Exception as e:
             return web.json_response({'ok': False, 'error': _redact_secrets(e)[:160]}, status=400)
 
-    async def api_mistakes(_request: web.Request):
-        return web.json_response({
-            'ok': True,
-            'mistakes': eng.public_mistakes(),
-            'summary': eng.public_mistake_summary(),
-        })
+    async def api_mistakes(request: web.Request):
+        eng._ensure_mistakes_loaded()
+        msum = eng.public_mistake_summary()
+        m0 = eng.mistakes[0] if eng.mistakes else None
+        sem_m = (
+            getattr(eng, '_mistakes_sig', None),
+            len(eng.mistakes),
+            (m0 or {}).get('id', ''),
+            max((int(m.get('updated_at') or 0) for m in eng.mistakes), default=0),
+            msum['active_count'],
+            msum['due_count'],
+            msum['graduated_count'],
+        )
+        if _mistakes_memo['key'] == sem_m and _mistakes_memo['etag']:
+            raw_m, etag_m = _mistakes_memo['body'], _mistakes_memo['etag']
+        else:
+            payload_m = {
+                'ok': True,
+                'mistakes': eng.public_mistakes(),
+                'summary': msum,
+            }
+            raw_m = json.dumps(payload_m, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            etag_m = _etag_bytes(raw_m)
+            _mistakes_memo['key'] = sem_m
+            _mistakes_memo['body'] = raw_m
+            _mistakes_memo['etag'] = etag_m
+        hdrs_m = {'ETag': etag_m, 'Cache-Control': 'no-cache'}
+        if request.headers.get('If-None-Match') == etag_m:
+            return web.Response(status=304, headers=hdrs_m)
+        return web.Response(body=raw_m, content_type='application/json', charset='utf-8', headers=hdrs_m)
 
     async def api_mistake_retest(request: web.Request):
         body = await _json_dict(request)

@@ -8,6 +8,7 @@
 """
 
 import re
+import time
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from core.admin import catalog, config_store, pages
@@ -69,10 +70,21 @@ def engine_ready(merged: dict, name: str) -> bool:
     return True
 
 
+_ASR_MODEL_MEMO = {"key": None, "at": 0.0, "ok": False}
+
+
 def asr_ready(merged: dict, name: str) -> bool:
     e = _entry(merged, "ASR", name)
     if name == "SherpaXASR":
-        return bool((pages.asr_model_check(e) or {}).get("ok"))
+        m_dir = str(e.get("model_dir") or "")
+        now_m = time.monotonic()
+        if _ASR_MODEL_MEMO["key"] == m_dir and (now_m - _ASR_MODEL_MEMO["at"]) < 5.0:
+            return _ASR_MODEL_MEMO["ok"]
+        ok = bool((pages.asr_model_check(e) or {}).get("ok"))
+        _ASR_MODEL_MEMO["key"] = m_dir
+        _ASR_MODEL_MEMO["at"] = now_m
+        _ASR_MODEL_MEMO["ok"] = ok
+        return ok
     url = str(e.get("base_url") or "").strip()
     return e.get("type") == "openai" and not config_store.is_placeholder(url) and url.startswith(("http://", "https://"))
 

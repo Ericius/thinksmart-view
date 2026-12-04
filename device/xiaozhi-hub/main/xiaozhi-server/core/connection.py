@@ -1316,7 +1316,7 @@ class ConnectionHandler:
                         _DA_STREAM_BUFFER = 5
                         for tc in tool_calls_list:
                             if tc["name"] == "direct_answer" and tc.get("arguments"):
-                                da_text = self._extract_direct_answer_response(tc["arguments"])
+                                da_text = self._extract_direct_answer_stream(tc)
                                 if emotion_flag and da_text and da_text.strip():
                                     if (
                                         (self.features or {}).get("emoji", True)
@@ -2106,6 +2106,37 @@ class ConnectionHandler:
         r'\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|\\(u[0-9a-fA-F]{4}|["\\/bfnrt])'
     )
     _DA_ESC_MAP = {'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
+
+    def _extract_direct_answer_stream(self, tc: dict) -> str:
+        """流式阶段 O(1) 增量提取 direct_answer.response（含转义时自动回退完整解码）。"""
+        args = tc.get("arguments") or ""
+        if not args:
+            return ""
+        if tc.get("_da_has_esc"):
+            return self._extract_direct_answer_response(args)
+        start = tc.get("_da_val_start", -1)
+        if start < 0:
+            marker = '"response": "'
+            idx = args.find(marker)
+            if idx < 0:
+                marker = '"response":"'
+                idx = args.find(marker)
+            if idx < 0:
+                return ""
+            start = idx + len(marker)
+            tc["_da_val_start"] = start
+            tc["_da_checked"] = start
+        checked = tc.get("_da_checked", start)
+        if "\\" in args[checked:]:
+            tc["_da_has_esc"] = True
+            return self._extract_direct_answer_response(args)
+        tc["_da_checked"] = len(args)
+        raw = args[start:]
+        if raw.endswith('"}'):
+            return raw[:-2]
+        if raw.endswith('"'):
+            return raw[:-1]
+        return raw
 
     @staticmethod
     def _extract_direct_answer_response(arguments_str):

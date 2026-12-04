@@ -102,6 +102,24 @@ def _file_sig(p: Path):
         return (str(p), None)
 
 
+def load_merged_readonly(default_path: Path = None, custom_path: Path = None) -> dict:
+    """只读访问合并配置（不修改返回值时免去整树 copy.deepcopy 开销）。"""
+    import copy as _copy
+    dp = Path(default_path or default_config_path())
+    cp = Path(custom_path or custom_config_path())
+    sig = (_file_sig(dp), _file_sig(cp))
+    with _MERGED_LOCK:
+        if _MERGED_CACHE["key"] == sig and _MERGED_CACHE["val"] is not None:
+            return _MERGED_CACHE["val"]
+    default = read_config(str(dp)) or {}
+    custom = read_config(str(cp)) or {}
+    merged = merge_configs(default, custom)
+    with _MERGED_LOCK:
+        _MERGED_CACHE["key"] = sig
+        _MERGED_CACHE["val"] = _copy.deepcopy(merged)
+        return _MERGED_CACHE["val"]
+
+
 def load_merged(default_path: Path = None, custom_path: Path = None) -> dict:
     import copy as _copy
     dp = Path(default_path or default_config_path())

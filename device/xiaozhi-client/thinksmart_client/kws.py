@@ -19,6 +19,7 @@ BATCH = 640
 # together with the quiet audio just before it (PREROLL batches, ~0.1 s), so the start of the wake
 # word isn't lost.
 QUIET_RMS = 10 ** (-50 / 20)
+_QUIET_ENERGY_SQ = QUIET_RMS * QUIET_RMS
 PREROLL = 3
 # Batches (1 s) to keep decoding after the sound stops. The model needs ~0.5 s after a keyword
 # to report it; with 0.5 s a quietly spoken wake word (-48 dBFS) was often reported only when the
@@ -75,11 +76,12 @@ class Kws:
         self._pending_n += len(samples)
         if self._pending_n < BATCH:
             return None
-        batch = np.concatenate(self._pending)
+        batch = self._pending[0] if len(self._pending) == 1 else np.concatenate(self._pending)
         self._pending, self._pending_n = [], 0
-        if float(np.sqrt(np.mean(batch ** 2))) >= QUIET_RMS:
+        if float(np.dot(batch, batch)) >= _QUIET_ENERGY_SQ * len(batch):
             if self._hang == 0 and self._preroll:
-                self._stream.accept_waveform(rate, np.concatenate(self._preroll) * self._gain)
+                pre = self._preroll[0] if len(self._preroll) == 1 else np.concatenate(self._preroll)
+                self._stream.accept_waveform(rate, pre if self._gain == 1.0 else pre * self._gain)
                 self._preroll.clear()
             self._hang = HANGOVER
         elif self._hang == 0:
@@ -87,7 +89,7 @@ class Kws:
             return None
         else:
             self._hang -= 1
-        self._stream.accept_waveform(rate, batch * self._gain)
+        self._stream.accept_waveform(rate, batch if self._gain == 1.0 else batch * self._gain)
         while self._spotter.is_ready(self._stream):
             self._spotter.decode_stream(self._stream)
             hit = self._spotter.get_result(self._stream)

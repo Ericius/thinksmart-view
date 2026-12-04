@@ -33,6 +33,7 @@ import concurrent.futures
 import contextlib
 import datetime as dt
 import fcntl
+import functools
 import hashlib
 import html
 import json
@@ -66,6 +67,8 @@ try:
 except Exception:  # pragma: no cover - the page then shows the solar calendar only
     Solar = Lunar = LunarYear = LunarMonth = None
     HolidayUtil = None
+_ORIG_SOLAR = Solar
+_ORIG_HOLIDAY_UTIL = HolidayUtil
 try:
     from thinksmart_display import send_preview  # /usr/local/bin, next to this script
 except Exception:  # pragma: no cover
@@ -94,6 +97,19 @@ MAX_MSG_CHARS = 200
 # 2026-11-20 Claude: 机身重力感应（BMA253，走 iio），外层页面每 0.45 秒问一次，判断该横版还是竖版。
 # 按文件找加速度计，不写死 iio:device0；找不到时 30 秒内不再重找。HOME_IIO_DIR 给测试用。
 _ACCEL_CACHE = {'dir': None, 'checked': 0.0, 'seen': False, 'sample': None, 'sample_dir': None, 'sample_at': 0.0}
+_ACCEL_FDS = {'dir': None, 'fds': None}
+_ACCEL_FD_LOCK = threading.RLock()
+
+
+def _close_accel_fds():
+    with _ACCEL_FD_LOCK:
+        fds = _ACCEL_FDS.get('fds')
+        _ACCEL_FDS['fds'] = None
+        _ACCEL_FDS['dir'] = None
+    if fds:
+        for fd in fds:
+            with contextlib.suppress(OSError):
+                os.close(fd)
 
 
 def _accel_dir():
@@ -259,16 +275,22 @@ def _write_private_json(path, obj):
                 tmp.unlink(missing_ok=True)
 
 
-_HOME_CFG_MEMO = {'key': None, 'val': None}
+_HOME_CFG_MEMO = {'key': None, 'val': None, 'checked_mono': 0.0}
+_PROD_CONFIG_PATH = Path('/var/lib/thinksmart-home/config.json')
 
 
 def load_config():
+    now_m = time.monotonic()
+    if CONFIG_PATH == _PROD_CONFIG_PATH and _HOME_CFG_MEMO['val'] is not None and (now_m - _HOME_CFG_MEMO['checked_mono']) < 1.5:
+        v = _HOME_CFG_MEMO['val']
+        return {'city': v['city'], 'extra_cities': list(v['extra_cities'])}
     p_str = str(CONFIG_PATH)
     try:
         st = os.lstat(CONFIG_PATH)
         sig = (p_str, st.st_ino, st.st_mtime_ns, st.st_size) if stat.S_ISREG(st.st_mode) else (p_str, 'bad')
     except OSError:
         sig = (p_str, None)
+    _HOME_CFG_MEMO['checked_mono'] = now_m
     if _HOME_CFG_MEMO['key'] == sig and _HOME_CFG_MEMO['val'] is not None:
         v = _HOME_CFG_MEMO['val']
         return {'city': v['city'], 'extra_cities': list(v['extra_cities'])}
@@ -290,6 +312,13 @@ def load_config():
     _HOME_CFG_MEMO['key'] = sig
     _HOME_CFG_MEMO['val'] = {'city': cfg['city'], 'extra_cities': list(cfg['extra_cities'])}
     return cfg
+
+
+def get_config_city() -> str:
+    now_m = time.monotonic()
+    if CONFIG_PATH == _PROD_CONFIG_PATH and _HOME_CFG_MEMO['val'] is not None and (now_m - _HOME_CFG_MEMO['checked_mono']) < 1.5:
+        return _HOME_CFG_MEMO['val']['city']
+    return load_config()['city']
 
 
 # ---- weather (QWeather, same key as the hub's get_weather plugin) -----------------------
@@ -523,9 +552,10 @@ def remind_due(at=None, day=None, time_s=None, in_minutes=None, now=None, repeat
 # 10 位；11-30 晚核对官方文档补上，没有它和风一律 401) 写在 jwt.json 里。配好就用 JWT；
 # 没配、签名失败或者和风拒绝（401/403）时照旧用 API KEY。签名用系统 openssl（这个 venv 没有 cryptography）。
 QW_JWT_DIR = Path(os.environ.get('HOME_QW_JWT_DIR', '/home/ubuntu/.config/thinksmart-qweather'))
+_PROD_QW_JWT_DIR = Path('/home/ubuntu/.config/thinksmart-qweather')
 QW_JWT_TTL = 900
 _QW_ID_RE = re.compile(r'[A-Za-z0-9_-]{4,64}')
-_QW_JWT = {'sig': None, 'cfg': None, 'token': None, 'exp_mono': 0.0, 'bad_until_mono': 0.0, 'wall_offset': None}
+_QW_JWT = {'sig': None, 'cfg': None, 'token': None, 'exp_mono': 0.0, 'bad_until_mono': 0.0, 'wall_offset': None, 'checked_mono': 0.0}
 _QW_JWT_LOCK = threading.Lock()
 
 
@@ -548,7 +578,7 @@ def _qw_key_sig():
 
 def _qw_jwt_cfg():
     if QW_JWT_DIR.is_symlink():
-        _QW_JWT.update(sig=None, cfg=None, token=None)
+        _QW_JWT.update(sig='absent', cfg=None, token=None)
         return None
     p = QW_JWT_DIR / 'jwt.json'
     try:
@@ -556,11 +586,11 @@ def _qw_jwt_cfg():
         if not stat.S_ISREG(st.st_mode):
             raise OSError('not regular')
     except OSError:
-        _QW_JWT.update(sig=None, cfg=None, token=None)
+        _QW_JWT.update(sig='absent', cfg=None, token=None)
         return None
     ksig = _qw_key_sig()
     if ksig is None:
-        _QW_JWT.update(sig=None, cfg=None, token=None)
+        _QW_JWT.update(sig='absent', cfg=None, token=None)
         return None
     sig = (st.st_ino, st.st_mtime_ns, st.st_size, ksig)
     if _QW_JWT['sig'] != sig:
@@ -575,12 +605,37 @@ def _qw_jwt_cfg():
     return _QW_JWT['cfg']
 
 
+def _qw_jwt_prod_fast():
+    if 'HOME_QW_JWT_DIR' in os.environ or QW_JWT_DIR != _PROD_QW_JWT_DIR:
+        return False, None
+    mono = time.monotonic()
+    with _QW_JWT_LOCK:
+        if (mono - _QW_JWT.get('checked_mono', 0.0)) >= 5.0 or _QW_JWT.get('sig') is None:
+            return False, None
+        if _QW_JWT['sig'] == 'absent' or not _QW_JWT.get('cfg'):
+            return True, None
+        if mono < _QW_JWT.get('bad_until_mono', 0.0):
+            return True, None
+        tok = _QW_JWT.get('token')
+        if tok and mono < _QW_JWT.get('exp_mono', 0.0) - 120:
+            return True, tok
+    return False, None
+
+
+async def qweather_jwt_fast():
+    hit, tok = _qw_jwt_prod_fast()
+    if hit:
+        return tok
+    return await asyncio.get_running_loop().run_in_executor(_IO_POOL, qweather_jwt)
+
+
 def qweather_jwt():
     """A cached JWT for QWeather, or None (not configured / pre-NTP / signing failed / rejected in the last 10 min)."""
     with _QW_JWT_LOCK:
         cfg = _qw_jwt_cfg()
         now = time.time()
         mono = time.monotonic()
+        _QW_JWT['checked_mono'] = mono
         if not cfg:
             return None
         # Cold boot before NTP sync: avoid minting expired 1970 tokens that trigger 401 lockout
@@ -630,7 +685,8 @@ def qweather_jwt_rejected():
 
 def qweather_headers(key):
     """(headers, used_jwt): JWT when configured, otherwise the API KEY header."""
-    tok = qweather_jwt()
+    hit, fast_tok = _qw_jwt_prod_fast()
+    tok = fast_tok if hit else qweather_jwt()
     if tok:
         return {'Authorization': f'Bearer {tok}'}, True
     return ({'X-QW-Api-Key': key} if key else {}), False
@@ -846,9 +902,15 @@ class Weather:
         self.lock = asyncio.Lock()
 
     def _sync_creds(self):
-        with _QW_JWT_LOCK:
-            jwt_ready = _qw_jwt_cfg() is not None
-            jwt_sig = _QW_JWT.get('sig')
+        hit, _ = _qw_jwt_prod_fast()
+        if hit:
+            with _QW_JWT_LOCK:
+                jwt_sig = None if _QW_JWT.get('sig') == 'absent' else _QW_JWT.get('sig')
+                jwt_ready = _QW_JWT.get('cfg') is not None
+        else:
+            with _QW_JWT_LOCK:
+                jwt_ready = _qw_jwt_cfg() is not None
+                jwt_sig = _QW_JWT.get('sig')
         cur = (*weather_credentials(), jwt_sig if jwt_ready else None)
         if self.cred_sig is not None and cur != self.cred_sig:
             if cur[0] != self.cred_sig[0]:
@@ -877,7 +939,7 @@ class Weather:
         self.cfg_sig = cities_now
 
     async def _get(self, session, host, key, path, params=None):
-        await asyncio.get_running_loop().run_in_executor(_IO_POOL, qweather_jwt)
+        await qweather_jwt_fast()
         hdrs, used_jwt = qweather_headers(key)  # 2026-11-30 Claude：配了 JWT 就用 JWT
         if not hdrs:
             raise ConnectionError('weather credentials missing')
@@ -939,7 +1001,7 @@ class Weather:
         if not q:
             return []
         host, key = weather_credentials()
-        await asyncio.get_running_loop().run_in_executor(_IO_POOL, qweather_jwt)
+        await qweather_jwt_fast()
         hdrs, used_jwt = qweather_headers(key)  # 2026-11-30 Claude
         if host and hdrs:
             try:
@@ -1013,7 +1075,7 @@ class Weather:
     async def get_with_seq(self, session, force=False):
         self._sync_creds()
         now = time.monotonic()
-        city = load_config()['city']
+        city = get_config_city()
         same_city = bool(self.loc and self.loc.get('query') == city)
         failed_same = self.failed_city == city
         allow_force = bool(force and (self.last_force == 0.0 or now - self.last_force >= 20.0))
@@ -1073,7 +1135,7 @@ class Weather:
 
     async def get_detail_with_seq(self, session, force=False, city=None):
         self._sync_creds()
-        home_city = load_config()['city']
+        home_city = get_config_city()
         target = (city or home_city).strip() or home_city
         is_home = (target == home_city)
         now = time.monotonic()
@@ -1132,10 +1194,10 @@ class Weather:
 
     async def _fetch(self, session):
         host, key = weather_credentials()
-        has_jwt = await asyncio.get_running_loop().run_in_executor(_IO_POOL, qweather_jwt)
+        has_jwt = await qweather_jwt_fast()
         if not host or (not key and not has_jwt):
             raise RuntimeError('weather not configured')
-        city = load_config()['city']
+        city = get_config_city()
         loc = await self._ensure_loc(session, host, key, city)
         async def _safe_air_v1():
             with contextlib.suppress(Exception):
@@ -1179,10 +1241,10 @@ class Weather:
 
     async def _fetch_detail(self, session, city=None):
         host, key = weather_credentials()
-        has_jwt = await asyncio.get_running_loop().run_in_executor(_IO_POOL, qweather_jwt)
+        has_jwt = await qweather_jwt_fast()
         if not host or (not key and not has_jwt):
             raise RuntimeError('weather not configured')
-        city = (city or load_config()['city']).strip()
+        city = (city or get_config_city()).strip()
         loc = await self._ensure_loc(session, host, key, city)
         s = lambda v, lim=16: str(v)[:lim] if v is not None else ''
         tasks = [
@@ -1415,11 +1477,17 @@ def _short(name):
 
 _MONTH_CACHE = {}
 _TODAY_CACHE = {}
+_COMING_CACHE = {}
 _CAL_LOCK = threading.Lock()
-_HOLIDAYS_EXTRA_CACHE = {'stamp': None, 'days': {}}
+_HOLIDAYS_EXTRA_CACHE = {'stamp': None, 'days': {}, 'checked_mono': 0.0}
 
 
 def _holidays_extra():
+    now_m = time.monotonic()
+    if CONFIG_PATH == _PROD_CONFIG_PATH:
+        with _CAL_LOCK:
+            if _HOLIDAYS_EXTRA_CACHE['stamp'] is not None and (now_m - _HOLIDAYS_EXTRA_CACHE.get('checked_mono', 0.0)) < 2.0:
+                return _HOLIDAYS_EXTRA_CACHE['days']
     p = CONFIG_PATH.with_name('holidays_extra.json')
     try:
         st = os.lstat(p)
@@ -1429,6 +1497,7 @@ def _holidays_extra():
     except OSError:
         stamp = ('missing', str(p))
     with _CAL_LOCK:
+        _HOLIDAYS_EXTRA_CACHE['checked_mono'] = now_m
         if _HOLIDAYS_EXTRA_CACHE['stamp'] == stamp:
             return _HOLIDAYS_EXTRA_CACHE['days']
     days = {}
@@ -1462,14 +1531,51 @@ def _holidays_extra():
         if _HOLIDAYS_EXTRA_CACHE['stamp'] != stamp:
             _MONTH_CACHE.clear()
             _TODAY_CACHE.clear()
+            _COMING_CACHE.clear()
         _HOLIDAYS_EXTRA_CACHE['stamp'] = stamp
         _HOLIDAYS_EXTRA_CACHE['days'] = days
+        _HOLIDAYS_EXTRA_CACHE['checked_mono'] = now_m
         return days
 
 
-def day_info(day):
+@functools.lru_cache(maxsize=512)
+def _lunar_static_day(y: int, m: int, d: int):
+    label, kind, hol, hol_name = '', '', None, None
+    if _ORIG_SOLAR is not None:
+        s = _ORIG_SOLAR.fromYmd(y, m, d)
+        lu = s.getLunar()
+        fest = list(lu.getFestivals()) + [f for f in s.getFestivals() if f not in SOLAR_FEST_SKIP]
+        jq = lu.getJieQi()
+        if fest:
+            label, kind = _short(fest[0]), 'fest'
+        elif jq:
+            label, kind = jq, 'jq'
+        elif lu.getDay() == 1:
+            label, kind = lu.getMonthInChinese() + '月', 'm1'
+        else:
+            label = lu.getDayInChinese()
+    if _ORIG_HOLIDAY_UTIL is not None:
+        h = _ORIG_HOLIDAY_UTIL.getHoliday(y, m, d)
+        if h is not None:
+            hol = 'work' if h.isWork() else 'off'
+            hol_name = h.getName()
+    return label, kind, hol, hol_name
+
+
+def day_info(day, extra=None):
     info = {'d': day.day, 'label': '', 'kind': '', 'hol': None}
     if Solar is None:
+        return info
+    if Solar is _ORIG_SOLAR and HolidayUtil is _ORIG_HOLIDAY_UTIL:
+        label, kind, st_hol, st_hol_name = _lunar_static_day(day.year, day.month, day.day)
+        info.update(label=label, kind=kind)
+        if extra is None:
+            extra = _holidays_extra()
+        if day in extra:
+            info['hol'] = 'work' if extra[day] else 'off'
+        elif st_hol is not None:
+            info['hol'] = st_hol
+            info['hol_name'] = st_hol_name
         return info
     s = Solar.fromYmd(day.year, day.month, day.day)
     lu = s.getLunar()
@@ -1483,7 +1589,8 @@ def day_info(day):
         info.update(label=lu.getMonthInChinese() + '月', kind='m1')
     else:
         info['label'] = lu.getDayInChinese()
-    extra = _holidays_extra()
+    if extra is None:
+        extra = _holidays_extra()
     if day in extra:
         info['hol'] = 'work' if extra[day] else 'off'
     elif HolidayUtil is not None:
@@ -1502,10 +1609,11 @@ def month_grid(year, month):
     today = dt.datetime.now(LOCAL_TZ).date()
     first = dt.date(year, month, 1)
     start = first - dt.timedelta(days=first.weekday())
+    extra = _holidays_extra()
     days = []
     for i in range(42):
         d = start + dt.timedelta(days=i)
-        info = day_info(d)
+        info = day_info(d, extra=extra)
         info.update(inMonth=d.month == month, today=d == today, weekend=d.weekday() >= 5, date=d.isoformat())
         days.append(info)
     res = {'year': year, 'month': month, 'days': days}
@@ -1519,9 +1627,10 @@ def month_grid(year, month):
 HOL_SHORT = {'元旦节': '元旦', '劳动节': '五一', '国庆节': '国庆', '清明节': '清明', '端午节': '端午', '中秋节': '中秋'}
 
 
-def _rest_day(d):
+def _rest_day(d, extra=None):
     """这天放不放假：先看国务院的放假和调休（及本地补充 holidays_extra.json），没有就看周末。"""
-    extra = _holidays_extra() if '_holidays_extra' in globals() else {}
+    if extra is None:
+        extra = _holidays_extra() if '_holidays_extra' in globals() else {}
     if d in extra:
         return not extra[d]
     h = HolidayUtil.getHoliday(d.year, d.month, d.day) if HolidayUtil is not None else None
@@ -1531,18 +1640,25 @@ def _rest_day(d):
 def coming_days(today):
     """2026-11-25 Claude：主页竖版「接下来」一条要的日子——最近的周末、下两个节气、下两个假期（连放几天）。
     [{name, days, date, kind: rest|jq|off, len}]，按远近排；算不出来的就不给。"""
-    out = []
     extra = _holidays_extra() if '_holidays_extra' in globals() else {}
-    if not _rest_day(today):
+    use_memo = ('_ORIG_SOLAR' in globals() and Solar is _ORIG_SOLAR and HolidayUtil is _ORIG_HOLIDAY_UTIL)
+    ckey = (today.isoformat(), tuple(sorted(extra.items()))) if use_memo else None
+    if ckey is not None:
+        with _CAL_LOCK:
+            hit = _COMING_CACHE.get(ckey)
+        if hit is not None:
+            return [dict(x) for x in hit]
+    out = []
+    if not _rest_day(today, extra):
         for i in range(1, 12):
             d = today + dt.timedelta(days=i)
-            if _rest_day(d):
+            if _rest_day(d, extra):
                 h = HolidayUtil.getHoliday(d.year, d.month, d.day) if HolidayUtil is not None else None
                 if d.weekday() >= 5 and (h is None or d in extra):  # 放假的那几天下面单列
                     out.append({'name': '周末', 'days': i, 'date': d.isoformat(), 'kind': 'rest'})
                 elif d.weekday() < 5 and d in extra:
                     n = 1
-                    while _rest_day(d + dt.timedelta(days=n)) and n < 12:
+                    while _rest_day(d + dt.timedelta(days=n), extra) and n < 12:
                         n += 1
                     out.append({'name': '休假', 'days': i, 'date': d.isoformat(), 'kind': 'off', 'len': n})
                 break
@@ -1563,19 +1679,24 @@ def coming_days(today):
     if HolidayUtil is not None:
         with contextlib.suppress(Exception):
             here = HolidayUtil.getHoliday(today.year, today.month, today.day)
-            seen = {here.getName()} if (here is not None and not here.isWork() and _rest_day(today)) else set()
+            seen = {here.getName()} if (here is not None and not here.isWork() and _rest_day(today, extra)) else set()
             i = 1
             while i < 300 and len([x for x in out if x['kind'] == 'off']) < 2:
                 d = today + dt.timedelta(days=i)
                 h = HolidayUtil.getHoliday(d.year, d.month, d.day)
-                if h is not None and not h.isWork() and _rest_day(d) and h.getName() not in seen:
+                if h is not None and not h.isWork() and _rest_day(d, extra) and h.getName() not in seen:
                     seen.add(h.getName())
                     n = 1
-                    while _rest_day(d + dt.timedelta(days=n)) and n < 12:
+                    while _rest_day(d + dt.timedelta(days=n), extra) and n < 12:
                         n += 1
                     out.append({'name': HOL_SHORT.get(h.getName(), h.getName()), 'days': i, 'date': d.isoformat(), 'kind': 'off', 'len': n})
                 i += 1
     out.sort(key=lambda x: x['days'])
+    if ckey is not None:
+        with _CAL_LOCK:
+            if len(_COMING_CACHE) >= 8:
+                _COMING_CACHE.clear()
+            _COMING_CACHE[ckey] = tuple(dict(x) for x in out)
     return out
 
 
@@ -1735,12 +1856,15 @@ def _reg_file_sig(path: Path):
 
 
 class Inbox:
+    _PROD_MSG_PATH = Path('/var/lib/thinksmart-home/messages.json')
+
     def __init__(self, path=MSG_PATH):
         self.path = Path(path)
         self.voice_dir = self.path.parent / 'voice'
         self.lock = threading.Lock()
         self.recent_adds = collections.deque()
         self.version = 0
+        self._sync_checked_mono = time.monotonic()
         self._path_sig = _reg_file_sig(self.path)
         self.items = self._load()
         self.quick_path = self.path.parent / 'quick_replies.json'
@@ -1749,7 +1873,11 @@ class Inbox:
         with self.lock:
             self._prune_voices_locked(self.items)
 
-    def _sync_disk_locked(self):
+    def _sync_disk_locked(self, force: bool = False):
+        now_m = time.monotonic()
+        if not force and self.path == self._PROD_MSG_PATH and (now_m - self._sync_checked_mono) < 1.5:
+            return
+        self._sync_checked_mono = now_m
         cur_sig = _reg_file_sig(self.path)
         if cur_sig != self._path_sig:
             self._path_sig = cur_sig
@@ -2855,27 +2983,40 @@ def _amb_public(amb):
     return out
 
 
-_SUNRISE_MEMO = {'key': None, 'sr': None}
+_SUNRISE_MEMO = {'key': None, 'sr': None, 'checked_mono': 0.0}
+_PROD_SUNRISE_PATH = Path('/run/user/1000/thinksmart-sunrise.json')
 
 
 def _sunrise_wake_active(now_wall: float | None = None) -> bool:
     try:
-        p_str = str(SUNRISE_RUNTIME_PATH)
-        try:
-            st = os.lstat(SUNRISE_RUNTIME_PATH)
-            sig = (p_str, st.st_ino, st.st_mtime_ns, st.st_size) if stat.S_ISREG(st.st_mode) else None
-        except OSError:
-            _SUNRISE_MEMO['key'] = (p_str, None)
-            _SUNRISE_MEMO['sr'] = None
-            return False
-        if sig is None:
-            return False
-        if _SUNRISE_MEMO['key'] == sig:
+        now_m = time.monotonic()
+        if (
+            SUNRISE_RUNTIME_PATH == _PROD_SUNRISE_PATH
+            and _SUNRISE_MEMO['key'] is not None
+            and (now_m - _SUNRISE_MEMO['checked_mono']) < 1.0
+        ):
             sr = _SUNRISE_MEMO['sr']
         else:
-            sr = json.loads(_read_regular_bytes(SUNRISE_RUNTIME_PATH, 4096).decode('utf-8'))
-            _SUNRISE_MEMO['key'] = sig
-            _SUNRISE_MEMO['sr'] = sr
+            p_str = str(SUNRISE_RUNTIME_PATH)
+            try:
+                st = os.lstat(SUNRISE_RUNTIME_PATH)
+                sig = (p_str, st.st_ino, st.st_mtime_ns, st.st_size) if stat.S_ISREG(st.st_mode) else None
+            except OSError:
+                _SUNRISE_MEMO['key'] = (p_str, None)
+                _SUNRISE_MEMO['sr'] = None
+                _SUNRISE_MEMO['checked_mono'] = now_m
+                return False
+            _SUNRISE_MEMO['checked_mono'] = now_m
+            if sig is None:
+                _SUNRISE_MEMO['key'] = (p_str, 'bad')
+                _SUNRISE_MEMO['sr'] = None
+                return False
+            if _SUNRISE_MEMO['key'] == sig:
+                sr = _SUNRISE_MEMO['sr']
+            else:
+                sr = json.loads(_read_regular_bytes(SUNRISE_RUNTIME_PATH, 4096).decode('utf-8'))
+                _SUNRISE_MEMO['key'] = sig
+                _SUNRISE_MEMO['sr'] = sr
         if not isinstance(sr, dict) or 'stopped' in sr:
             return False
         st_w, ramp, shold = sr.get('start'), sr.get('ramp'), sr.get('hold')
@@ -3337,6 +3478,8 @@ def _cd_sort_key(e: dict):
 
 
 class CountdownStore:
+    _PROD_CD_PATH = Path('/var/lib/thinksmart-home/countdowns.json')
+
     def __init__(self, path=COUNTDOWN_PATH):
         self.path = Path(path)
         self.lock = threading.Lock()
@@ -3347,10 +3490,16 @@ class CountdownStore:
         self.close_ui_seq = 0
         self._close_ui_mono = 0.0
         self._summary_memo = {'key': None, 'val': None}
+        self._list_memo = {'key': None, 'val': None}
+        self._sync_checked_mono = time.monotonic()
         self._path_sig = _reg_file_sig(self.path)
         self._load()
 
-    def _sync_disk_locked(self):
+    def _sync_disk_locked(self, force: bool = False):
+        now_m = time.monotonic()
+        if not force and self.path == self._PROD_CD_PATH and (now_m - self._sync_checked_mono) < 1.5:
+            return
+        self._sync_checked_mono = now_m
         cur_sig = _reg_file_sig(self.path)
         if cur_sig != self._path_sig:
             self._path_sig = cur_sig
@@ -3358,6 +3507,7 @@ class CountdownStore:
             self._load()
             self.version += 1
             self._summary_memo = {'key': None, 'val': None}
+            self._list_memo = {'key': None, 'val': None}
 
     def sync_disk(self):
         with self.lock:
@@ -3614,11 +3764,19 @@ class CountdownStore:
 
     def list_enriched(self, today: dt.date = None) -> list:
         today = today or dt.datetime.now(LOCAL_TZ).date()
+        use_memo = (Solar is _ORIG_SOLAR and Lunar is not None) or Solar is None
         with self.lock:
             self._sync_disk_locked()
+            key = (today.isoformat(), self.version)
+            if use_memo and self._list_memo['key'] == key and self._list_memo['val'] is not None:
+                return [dict(x) for x in self._list_memo['val']]
             snap = [dict(x) for x in self.items]
         out = [_enrich_cd(x, today) for x in snap]
         out.sort(key=_cd_sort_key)
+        if use_memo:
+            with self.lock:
+                if key == (today.isoformat(), self.version):
+                    self._list_memo = {'key': key, 'val': tuple(dict(x) for x in out)}
         return out
 
     def state_summary(self, today: dt.date = None) -> dict:
@@ -3628,9 +3786,7 @@ class CountdownStore:
             key = (today.isoformat(), self.version)
             if self._summary_memo['key'] == key and self._summary_memo['val'] is not None:
                 return self._summary_memo['val']
-            snap = [dict(x) for x in self.items]
-        enriched = [_enrich_cd(x, today) for x in snap]
-        enriched.sort(key=_cd_sort_key)
+        enriched = self.list_enriched(today)
         active = [e for e in enriched if e['kind'] == 'countup' or e['days'] >= 0]
         today_items = [e for e in active if e['kind'] != 'countup' and e['days'] == 0]
         top = active[0] if active else None
@@ -4131,24 +4287,57 @@ def make_app(inbox=None, countdowns=None):
     app[DESK_TIMER] = desk_timer
 
     usb_cam_cache = {'at': -1e9, 'tag': ''}
+    usb_ino_memo = {}
+    tutor_sig_cache = {'at': -1e9, 'ns': 0}
+    study_dsig_memo = {'at': -1e9, 'val': ((0, 0), (0, 0))}
+    music_pub_memo = {'id': None, 'sr': None, 'val': None}
+    study_pub_memo = {'id': None, 'val': None}
     alarms_etag_box = {'etag': None, 'data': None}
+    alarms_full_etag_box = {'etag': None, 'data': None}
     alarms_memo = {'at': -1e9, 'items': []}
     MED_ALARM_PREFIX = '吃药提醒 · '
 
     def _tutor_wake_token() -> str:
-        sig_ns = 0
-        with contextlib.suppress(OSError):
-            sig_p = Path(os.environ.get('TUTOR_OPEN_SIGNAL', '/run/user/1000/thinksmart-tutor-open.json'))
-            sig_ns = int(sig_p.stat().st_mtime_ns)
-        v4l_env = os.environ.get('HOME_V4L2_DIR')
         now_m = time.monotonic()
+        sig_env = os.environ.get('TUTOR_OPEN_SIGNAL')
+        if not sig_env and (now_m - tutor_sig_cache['at'] < 0.8):
+            sig_ns = tutor_sig_cache['ns']
+        else:
+            sig_ns = 0
+            with contextlib.suppress(OSError):
+                sig_p = Path(sig_env or '/run/user/1000/thinksmart-tutor-open.json')
+                sig_ns = int(sig_p.stat().st_mtime_ns)
+            if not sig_env:
+                tutor_sig_cache['at'] = now_m
+                tutor_sig_cache['ns'] = sig_ns
+        v4l_env = os.environ.get('HOME_V4L2_DIR')
         if v4l_env or (now_m - usb_cam_cache['at'] >= 3.0):
             v4l_dir = Path(v4l_env or '/sys/class/video4linux')
             cams = []
+            seen_inos = set()
             with contextlib.suppress(OSError):
-                for entry in v4l_dir.iterdir():
-                    if entry.name.startswith('video') and '.usb/' in os.path.realpath(entry):
-                        cams.append(entry.name)
+                with os.scandir(v4l_dir) as it:
+                    for entry in it:
+                        if not entry.name.startswith('video'):
+                            continue
+                        if not v4l_env:
+                            try:
+                                st_e = entry.stat(follow_symlinks=False)
+                                ikey = (entry.name, st_e.st_ino, st_e.st_ctime_ns)
+                            except OSError:
+                                continue
+                            seen_inos.add(ikey)
+                            is_usb = usb_ino_memo.get(ikey)
+                            if is_usb is None:
+                                is_usb = '.usb/' in os.path.realpath(entry.path)
+                                usb_ino_memo[ikey] = is_usb
+                        else:
+                            is_usb = '.usb/' in os.path.realpath(entry.path)
+                        if is_usb:
+                            cams.append(entry.name)
+            if not v4l_env and len(usb_ino_memo) > 16:
+                for k_old in [k for k in usb_ino_memo if k not in seen_inos]:
+                    usb_ino_memo.pop(k_old, None)
             usb_tag = ','.join(sorted(cams))
             if not v4l_env:
                 usb_cam_cache['at'] = now_m
@@ -4158,6 +4347,10 @@ def make_app(inbox=None, countdowns=None):
         return f'{sig_ns}:{usb_tag}'
 
     def _study_disk_sig():
+        now_m = time.monotonic()
+        has_env = 'STUDY_STATE_DIR' in os.environ
+        if not has_env and (now_m - study_dsig_memo['at']) < 1.5:
+            return study_dsig_memo['val']
         base = Path(os.environ.get('STUDY_STATE_DIR', '/var/lib/thinksmart-study'))
         out = []
         for fn in ('config.json', 'focus.json'):
@@ -4166,7 +4359,11 @@ def make_app(inbox=None, countdowns=None):
                 out.append((int(st_f.st_mtime_ns), int(st_f.st_size)))
             except OSError:
                 out.append((0, 0))
-        return tuple(out)
+        res = tuple(out)
+        if not has_env:
+            study_dsig_memo['at'] = now_m
+            study_dsig_memo['val'] = res
+        return res
 
     async def get_state(request):
         session = request.app[SESSION]
@@ -4202,12 +4399,23 @@ def make_app(inbox=None, countdowns=None):
                             study_idle_memo.update(at=time.monotonic(), dsig=cur_dsig, data=study)
                         else:
                             study_idle_memo['data'] = None
-                today = (study or {}).get('today') if isinstance((study or {}).get('today'), dict) else {}
-                value = {'now': int(time.time()),
-                         'music': _music_public(music),
-                         'study': {'enabled': bool((study or {}).get('enabled')), 'available': study is not None,
-                                   'focus': (study or {}).get('focus') if isinstance((study or {}).get('focus'), dict) else {'phase': None},
-                                   'today_focus': today.get('focus') if isinstance(today.get('focus'), dict) else None}}
+                sr_now = _sunrise_wake_active()
+                if music is not None and music_pub_memo['id'] == id(music) and music_pub_memo['sr'] == sr_now and music_pub_memo['val'] is not None:
+                    m_val = music_pub_memo['val']
+                else:
+                    m_val = _music_public(music)
+                    if music is not None:
+                        music_pub_memo.update(id=id(music), sr=sr_now, val=m_val)
+                if study is not None and study_pub_memo['id'] == id(study) and study_pub_memo['val'] is not None:
+                    s_val = study_pub_memo['val']
+                else:
+                    today = (study or {}).get('today') if isinstance((study or {}).get('today'), dict) else {}
+                    s_val = {'enabled': bool((study or {}).get('enabled')), 'available': study is not None,
+                             'focus': (study or {}).get('focus') if isinstance((study or {}).get('focus'), dict) else {'phase': None},
+                             'today_focus': today.get('focus') if isinstance(today.get('focus'), dict) else None}
+                    if study is not None:
+                        study_pub_memo.update(id=id(study), val=s_val)
+                value = {'now': int(time.time()), 'music': m_val, 'study': s_val}
                 if state_gen == g:
                     music_etag_box.update(local_music_box)
                     study_etag_box.update(local_study_box)
@@ -4271,7 +4479,7 @@ def make_app(inbox=None, countdowns=None):
                 ][:4]
         al_items = list(alarms_memo['items']) if want_client_alarms else []
         al_sig = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_items)
-        w_city = load_config()['city']
+        w_city = get_config_city()
         chk_sum = _checkins_summary()
         sem_key = (value['music'], value['study'], tmr, ver, amb_owned, today_cd.isoformat(), countdowns.version, cd_oseq, cd_ofresh, cd_cseq, cd_cfresh, tw, al_sig, w_city, chk_sum)
         if state_etag_memo['sem_key'] == sem_key and state_etag_memo.get('sem_bytes'):
@@ -4327,7 +4535,7 @@ def make_app(inbox=None, countdowns=None):
             fresh = [c for c in [city] + extras if c != cur['city'] and c not in cur['extra_cities']]
             if fresh:
                 host, key = weather_credentials()
-                has_jwt = await asyncio.get_running_loop().run_in_executor(_IO_POOL, qweather_jwt)
+                has_jwt = await qweather_jwt_fast()
                 if not host or (not key and not has_jwt):
                     return web.json_response({'ok': False, 'error': '还没配置天气接口，先在管理后台填写'}, status=400)
                 for c in fresh:
@@ -4348,6 +4556,7 @@ def make_app(inbox=None, countdowns=None):
                         data.update(city=city, extra_cities=extras)
                         _write_private_json(CONFIG_PATH, data)
                 await asyncio.get_running_loop().run_in_executor(None, _save)
+                _HOME_CFG_MEMO['checked_mono'] = 0.0
                 weather_memo.clear()
                 weather_detail_memo.clear()
                 _forget_state()
@@ -4416,7 +4625,12 @@ def make_app(inbox=None, countdowns=None):
             raise web.HTTPBadRequest()
         y, mo = int(m.group(1)), int(m.group(2))
         today_iso = dt.datetime.now(LOCAL_TZ).date().isoformat()
-        await asyncio.get_running_loop().run_in_executor(_IO_POOL, _holidays_extra)
+        if not (
+            CONFIG_PATH == _PROD_CONFIG_PATH
+            and _HOLIDAYS_EXTRA_CACHE.get('stamp') is not None
+            and (time.monotonic() - _HOLIDAYS_EXTRA_CACHE.get('checked_mono', 0.0)) < 2.0
+        ):
+            await asyncio.get_running_loop().run_in_executor(_IO_POOL, _holidays_extra)
         with _CAL_LOCK:
             hol_stamp = _HOLIDAYS_EXTRA_CACHE.get('stamp')
             grid = _MONTH_CACHE.get((y, mo, today_iso))
@@ -4817,7 +5031,7 @@ def make_app(inbox=None, countdowns=None):
     async def alarms_api(request):
         session = request.app[SESSION]
         if request.method == 'GET':
-            data = await _get_json(session, f'{CLIENT_API}/api/alarms', 2.5)
+            data = await _get_json(session, f'{CLIENT_API}/api/alarms', 2.5, etag_box=alarms_full_etag_box)
             if not isinstance(data, dict):
                 return web.json_response({'ok': False, 'error': '闹钟服务暂时不可用'}, status=502)
             if isinstance(data.get('items'), list):
@@ -4826,7 +5040,7 @@ def make_app(inbox=None, countdowns=None):
                     x for x in data['items']
                     if isinstance(x, dict) and not str(x.get('label') or '').startswith(MED_ALARM_PREFIX)
                 ]
-            return web.json_response(data, headers={'Cache-Control': 'no-store'})
+            return _json_etag_resp(request, data)
         body = await body_of(request)
         act = str(body.get('action') or '').strip().lower()
         route_map = {
@@ -4851,6 +5065,7 @@ def make_app(inbox=None, countdowns=None):
         status, data = await _post_json(session, f'{CLIENT_API}{path_u}', fwd, 4.0)
         alarms_memo['at'] = -1e9
         alarms_etag_box.update(etag=None, data=None)
+        alarms_full_etag_box.update(etag=None, data=None)
         _forget_state()
         if not isinstance(data, dict):
             return web.json_response({'ok': False, 'error': '闹钟操作未响应，请稍后重试'}, status=502)
@@ -5422,6 +5637,7 @@ def make_app(inbox=None, countdowns=None):
 
     # ---- 2026-11-13: family countdowns / birthdays / anniversaries / count-up routes ----
     cd_memo = {}
+    cd_conv_memo = {}
 
     def _cd_spoken_desc(e: dict) -> str:
         t = f'「{e["title"]}」'
@@ -5535,9 +5751,14 @@ def make_app(inbox=None, countdowns=None):
         lp = str(raw_lp or '').strip().lower() in ('1', 'true', 'yes')
         yr = str(raw_yr or '').strip().lower() in ('1', 'true', 'yes') or raw_rep in ('1', 'true', 'yearly')
         try:
+            conv_key = (cal, y, m, d, lp, yr, today.isoformat())
+            if Solar is _ORIG_SOLAR and conv_key in cd_conv_memo:
+                return _memo_resp(request, cd_conv_memo, conv_key, lambda: None, 32)
             res = convert_calendar_preview(cal, y, m, d, lp, today, yearly_rule=yr)
         except (TypeError, ValueError) as exc:
             return web.json_response({'ok': False, 'error': str(exc) or '日期参数无效'}, status=400)
+        if Solar is _ORIG_SOLAR:
+            return _memo_resp(request, cd_conv_memo, conv_key, lambda: res, 32)
         return web.json_response(res)
 
     async def post_countdown(request):
@@ -5811,7 +6032,7 @@ def make_app(inbox=None, countdowns=None):
 
     async def lifecycle(app_):
         app_loop[0] = asyncio.get_running_loop()
-        _ckw = ({'connector': aiohttp.TCPConnector(ssl=_get_ssl_ctx(), limit=16, ttl_dns_cache=300)}
+        _ckw = ({'connector': aiohttp.TCPConnector(ssl=_get_ssl_ctx(), limit=16, ttl_dns_cache=300, keepalive_timeout=75.0)}
                 if aiohttp.ClientSession is _ORIG_CLIENT_SESSION else {})
         app_[SESSION] = aiohttp.ClientSession(trust_env=False, **_ckw)
         desk_timer.restore_on_start()
@@ -5860,6 +6081,7 @@ def make_app(inbox=None, countdowns=None):
                 await voice_recorder.cancel()
             with contextlib.suppress(Exception):
                 await _unduck_home_audio_if_idle()
+            _close_accel_fds()
             await app_[SESSION].close()
 
     app.on_response_prepare.append(_keepalive_304)
@@ -5903,6 +6125,8 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_post('/api/home/messages/tool', post_message_tool)
     app.router.add_post('/api/home/voice_reply', post_voice_reply)
     # 2026-11-20 Claude: 重力感应原始读数（x/y/z，1g ≈ 512），读不到回 sensor:false
+    accel_inflight = [None]
+
     def _read_accel_sync():
         acc = _accel_dir()
         if acc is None:
@@ -5912,12 +6136,33 @@ def make_app(inbox=None, countdowns=None):
         if use_ttl and _ACCEL_CACHE.get('sample_dir') == acc and _ACCEL_CACHE.get('sample') is not None and (now_m - _ACCEL_CACHE.get('sample_at', 0.0)) < 0.10:
             return _ACCEL_CACHE['sample']
         try:
-            xyz = tuple(int((acc / f'in_accel_{a}_raw').read_text().strip()) for a in ('x', 'y', 'z'))
+            if use_ttl:
+                with _ACCEL_FD_LOCK:
+                    fds = _ACCEL_FDS.get('fds') if _ACCEL_FDS.get('dir') == acc else None
+                    if fds is None:
+                        _close_accel_fds()
+                        flags = os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0)
+                        opened = []
+                        try:
+                            for a in ('x', 'y', 'z'):
+                                opened.append(os.open(str(acc / f'in_accel_{a}_raw'), flags))
+                        except BaseException:
+                            for fd_c in opened:
+                                with contextlib.suppress(OSError):
+                                    os.close(fd_c)
+                            raise
+                        fds = tuple(opened)
+                        _ACCEL_FDS['dir'] = acc
+                        _ACCEL_FDS['fds'] = fds
+                    xyz = tuple(int(os.pread(fd, 32, 0).strip()) for fd in fds)
+            else:
+                xyz = tuple(int((acc / f'in_accel_{a}_raw').read_text().strip()) for a in ('x', 'y', 'z'))
             _ACCEL_CACHE['sample'] = xyz
             _ACCEL_CACHE['sample_dir'] = acc
-            _ACCEL_CACHE['sample_at'] = now_m
+            _ACCEL_CACHE['sample_at'] = time.monotonic()
             return xyz
         except (OSError, ValueError):
+            _close_accel_fds()
             _ACCEL_CACHE['dir'] = None
             _ACCEL_CACHE['checked'] = 0.0
             _ACCEL_CACHE['sample'] = None
@@ -5932,6 +6177,18 @@ def make_app(inbox=None, countdowns=None):
                 and _ACCEL_CACHE.get('sample') is not None
                 and (now_m - _ACCEL_CACHE.get('sample_at', 0.0)) < 0.10):
             xyz = _ACCEL_CACHE['sample']
+        elif not os.environ.get('HOME_IIO_DIR'):
+            fut = accel_inflight[0]
+            if fut is None:
+                fut = asyncio.get_running_loop().run_in_executor(_IO_POOL, _read_accel_sync)
+                accel_inflight[0] = fut
+                try:
+                    xyz = await asyncio.shield(fut)
+                finally:
+                    if accel_inflight[0] is fut:
+                        accel_inflight[0] = None
+            else:
+                xyz = await asyncio.shield(fut)
         else:
             xyz = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _read_accel_sync)
         if xyz is not None:
@@ -5939,8 +6196,11 @@ def make_app(inbox=None, countdowns=None):
             etag = f'"{(x + 8) >> 4}:{(y + 8) >> 4}:{(z + 8) >> 4}"'
             if request.headers.get('If-None-Match') == etag:
                 return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': 'no-store'})
-            return web.json_response(
-                {'ok': True, 'sensor': True, 'x': x, 'y': y, 'z': z},
+            raw_b = f'{{"ok":true,"sensor":true,"x":{x},"y":{y},"z":{z}}}'.encode('ascii')
+            return web.Response(
+                body=raw_b,
+                content_type='application/json',
+                charset='utf-8',
                 headers={'ETag': etag, 'Cache-Control': 'no-store'},
             )
         return web.json_response({'ok': True, 'sensor': False})
@@ -5954,6 +6214,8 @@ def make_app(inbox=None, countdowns=None):
 
     # ---------- 学习工具箱：英语快查词典 / 发音代理 / 生词本持久化 ----------
     dict_memo = {}
+    dict_inflight: dict[str, asyncio.Future] = {}
+    YOUDAO_DICTS_FILTER = '{"count":99,"dicts":[["ec","ce","rel_word","syno","discriminate","phrs","blng_sents_part","typos"]]}'
     tts_memo = {}
     tts_memo_bytes = 0
     tts_inflight: dict[str, asyncio.Future] = {}
@@ -5990,6 +6252,12 @@ def make_app(inbox=None, countdowns=None):
         vocab_memo['etag'] = None
         vocab_memo['body'] = None
 
+    def _dict_http_resp(request, body_b: bytes, etag: str):
+        hdrs = {'ETag': etag, 'Cache-Control': 'no-store'}
+        if request.headers.get('If-None-Match') == etag:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=body_b, content_type='application/json', charset='utf-8', headers=hdrs)
+
     async def get_dict_lookup(request):
         q = ' '.join(str(request.query.get('q') or '').strip().split())[:60]
         if not q:
@@ -5997,8 +6265,13 @@ def make_app(inbox=None, countdowns=None):
         ck = q.lower()
         now_m = time.monotonic()
         hit = dict_memo.get(ck)
-        if hit and now_m - hit[0] < (86400.0 if hit[1].get('entry') else 180.0):
-            return web.json_response(hit[1])
+        if hit and now_m - hit[0] < hit[1]:
+            dict_memo[ck] = dict_memo.pop(ck)
+            return _dict_http_resp(request, hit[2], hit[3])
+        inflight = dict_inflight.get(ck)
+        if inflight is not None:
+            body_b, etag = await asyncio.shield(inflight)
+            return _dict_http_resp(request, body_b, etag)
         sess = request.app[SESSION]
         to = aiohttp.ClientTimeout(total=3.6, sock_connect=2.0)
         headers = {'User-Agent': 'Mozilla/5.0'}
@@ -6025,7 +6298,7 @@ def make_app(inbox=None, countdowns=None):
             ent = None
             tps = []
             api_url = 'https://dict.youdao.com/jsonapi_s?doctype=json&jsonversion=4'
-            form = {'q': q, 'le': 'en', 't': '1', 'client': 'web', 'keyfrom': 'webdict'}
+            form = {'q': q, 'le': 'en', 't': '1', 'client': 'web', 'keyfrom': 'webdict', 'dicts': YOUDAO_DICTS_FILTER}
             async with sess.post(api_url, data=form, headers=headers, timeout=to) as r_d:
                 if r_d.status != 200:
                     raise RuntimeError(f'detail http {r_d.status}')
@@ -6145,18 +6418,32 @@ def make_app(inbox=None, countdowns=None):
                         }
             return ent, tps
 
-        sug_res, det_res = await asyncio.gather(_fetch_sug(), _fetch_detail(), return_exceptions=True)
-        sug_err = isinstance(sug_res, Exception)
-        det_err = isinstance(det_res, Exception)
-        suggest = [] if sug_err else sug_res
-        entry, typos = (None, []) if det_err else det_res
-        offline = (sug_err and det_err) or (det_err and entry is None and not suggest and not typos)
-        res = {'ok': True, 'q': q, 'entry': entry, 'suggest': suggest, 'typos': typos, 'offline': offline}
-        if not offline:
-            if len(dict_memo) >= 256:
+        fut = asyncio.get_running_loop().create_future()
+        dict_inflight[ck] = fut
+        try:
+            sug_res, det_res = await asyncio.gather(_fetch_sug(), _fetch_detail(), return_exceptions=True)
+            sug_err = isinstance(sug_res, Exception)
+            det_err = isinstance(det_res, Exception)
+            suggest = [] if sug_err else sug_res
+            entry, typos = (None, []) if det_err else det_res
+            offline = (sug_err and det_err) or (det_err and entry is None and not suggest and not typos)
+            res = {'ok': True, 'q': q, 'entry': entry, 'suggest': suggest, 'typos': typos, 'offline': offline}
+            body_b = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            etag = _etag_of(body_b)
+            ttl = 5.0 if offline else (86400.0 if entry else 180.0)
+            if ck in dict_memo:
+                dict_memo.pop(ck, None)
+            elif len(dict_memo) >= 256:
                 dict_memo.pop(next(iter(dict_memo)))
-            dict_memo[ck] = (now_m, res)
-        return web.json_response(res)
+            dict_memo[ck] = (time.monotonic(), ttl, body_b, etag)
+            fut.set_result((body_b, etag))
+            return _dict_http_resp(request, body_b, etag)
+        except BaseException as exc:
+            if not fut.done():
+                fut.set_exception(exc)
+            raise
+        finally:
+            dict_inflight.pop(ck, None)
 
     async def _read_stream_bounded(resp, limit: int = 524288) -> bytes:
         buf = bytearray()
@@ -6345,8 +6632,24 @@ def make_app(inbox=None, countdowns=None):
     }
     FX_CODES = tuple(FX_SEED_RATES.keys())
     fx_path = STATE / 'fx_rates.json'
-    fx_memo = {'ts': 0.0, 'fail_until': 0.0, 'data': None}
+    fx_memo = {'ts': 0.0, 'fail_until': 0.0, 'data': None, 'body': None, 'etag': None}
     fx_lock = asyncio.Lock()
+
+    def _set_fx_memo(payload: dict, ts_val: float | None = None, fail_until: float = 0.0):
+        raw_b = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        if ts_val is not None:
+            fx_memo['ts'] = ts_val
+        fx_memo['fail_until'] = fail_until
+        fx_memo['data'] = payload
+        fx_memo['body'] = raw_b
+        fx_memo['etag'] = _etag_of(raw_b)
+
+    def _fx_http_resp(request, allow_304: bool = True):
+        et = fx_memo['etag']
+        hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
+        if allow_304 and request.headers.get('If-None-Match') == et:
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=fx_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
 
     def _load_fx_cache():
         try:
@@ -6462,28 +6765,27 @@ def make_app(inbox=None, countdowns=None):
         force = str(request.query.get('refresh') or '').strip().lower() in ('1', 'true', 'yes')
         now_m = time.monotonic()
         now_ts = int(time.time())
-        if not force and fx_memo['data'] and (
+        if not force and fx_memo['data'] and fx_memo['body'] and (
             (not fx_memo['data'].get('offline') and (now_m - fx_memo['ts'] < FX_TTL))
             or (fx_memo['data'].get('offline') and now_m < fx_memo['fail_until'])
         ):
-            return web.json_response(fx_memo['data'])
+            return _fx_http_resp(request, allow_304=True)
 
         async with fx_lock:
             now_m = time.monotonic()
             now_ts = int(time.time())
-            if not force and fx_memo['data'] and (
+            if not force and fx_memo['data'] and fx_memo['body'] and (
                 (not fx_memo['data'].get('offline') and (now_m - fx_memo['ts'] < FX_TTL))
                 or (fx_memo['data'].get('offline') and now_m < fx_memo['fail_until'])
             ):
-                return web.json_response(fx_memo['data'])
+                return _fx_http_resp(request, allow_304=True)
 
             disk = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_fx_cache)
             if not force and disk and not disk.get('offline'):
                 age = now_ts - int(disk.get('updated_at') or 0)
                 if 0 <= age < FX_TTL:
-                    fx_memo['ts'] = now_m - age
-                    fx_memo['data'] = disk
-                    return web.json_response(disk)
+                    _set_fx_memo(disk, ts_val=now_m - age, fail_until=0.0)
+                    return _fx_http_resp(request, allow_304=True)
 
             sess = request.app[SESSION]
             live_rates, src, qtime = await _fetch_live_fx(sess)
@@ -6505,12 +6807,10 @@ def make_app(inbox=None, countdowns=None):
                     'updated_at': now_ts,
                     'offline': False,
                 }
-                fx_memo['ts'] = now_m
-                fx_memo['fail_until'] = 0.0
-                fx_memo['data'] = payload
+                _set_fx_memo(payload, ts_val=now_m, fail_until=0.0)
                 with contextlib.suppress(Exception):
                     await _save_fx_cache(payload)
-                return web.json_response(payload)
+                return _fx_http_resp(request, allow_304=not force)
 
             # Offline fallback: prefer saved disk cache, else seed rates (brief negative cache avoids 7s stalls)
             fallback_rates = {'CNY': 1.0}
@@ -6527,9 +6827,8 @@ def make_app(inbox=None, countdowns=None):
                 'updated_at': (disk.get('updated_at') if disk else now_ts) or now_ts,
                 'offline': True,
             }
-            fx_memo['fail_until'] = now_m + 20.0
-            fx_memo['data'] = payload
-            return web.json_response(payload)
+            _set_fx_memo(payload, ts_val=None, fail_until=now_m + 20.0)
+            return _fx_http_resp(request, allow_304=not force)
 
     async def vocab_api(request):
         if request.method == 'GET':
@@ -7141,6 +7440,7 @@ def make_app(inbox=None, countdowns=None):
         if changed:
             alarms_memo['at'] = -1e9
             alarms_etag_box.update(etag=None, data=None)
+            alarms_full_etag_box.update(etag=None, data=None)
         return changed
 
     def _fmt_med_slot_label(it: dict, hm: str, prefix_date: str = '') -> str:
@@ -7489,6 +7789,7 @@ def make_app(inbox=None, countdowns=None):
     for path in (
         '/api/home/inbox', '/api/home/inbox/ack', '/api/home/orient', '/api/home/messages/play',
         '/api/home/config', '/api/home/cities/search', '/api/home/state', '/api/home/weather', '/api/home/weather/detail', '/api/home/alarms',
+        '/api/home/countdowns', '/api/home/countdowns/convert', '/api/home/dict', '/api/home/fx', '/api/home/vocab', '/api/home/schedules', '/api/home/checkins',
     ):
         app.router.add_route('OPTIONS', path, preflight)
     return app

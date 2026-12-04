@@ -147,7 +147,7 @@ class DisplayControl:
         self.preview_socket = Path(preview_socket)
         self.lock = asyncio.Lock()
 
-    def snapshot(self):
+    def _snapshot_with_hint(self):
         hint, mode = read_json(self.hint), read_json(self.mode)
         b = hint.get('brightness', 100)
         fallback = round(max(0, min(100, b))) if type(b) in (int, float) and math.isfinite(b) else 100
@@ -157,10 +157,14 @@ class DisplayControl:
         except (OSError, ValueError):
             raw, level = None, fallback
         lux = ambient(self.als)
-        return {'auto': automatic_for(hint, mode), 'level': level,
+        snap = {'auto': automatic_for(hint, mode), 'level': level,
                 'lux': round(lux, 2) if lux is not None else None,
                 'sensor_ok': lux is not None, 'dimmed': bool(hint.get('dim')),
                 'screen_off': not (type(hint.get('idle')) is int and hint.get('idle') == 0), 'screen_on': raw is not None and raw > 10}
+        return snap, hint
+
+    def snapshot(self):
+        return self._snapshot_with_hint()[0]
 
     def save(self, mode):
         self.mode.parent.mkdir(parents=True, exist_ok=True)
@@ -207,8 +211,7 @@ class DisplayControl:
                     self.clear_preview()
                 else:
                     # Freeze the current automatic level when switching to manual (avoid freezing night/dimmed 0%).
-                    snap_cur = self.snapshot()
-                    hint_cur = read_json(self.hint)
+                    snap_cur, hint_cur = self._snapshot_with_hint()
                     b_fb = hint_cur.get('brightness', 100)
                     fb_lvl = round(max(0, min(100, b_fb))) if type(b_fb) in (int, float) and math.isfinite(b_fb) else 100
                     saved_level = fb_lvl if (snap_cur.get('dimmed') or (snap_cur['level'] == 0 and fb_lvl > 0)) else snap_cur['level']

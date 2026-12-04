@@ -53,6 +53,13 @@ log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 CALL_FLAG = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'intercom-call-active'
+_DEFAULT_CALL_FLAG = CALL_FLAG
+_DEFAULT_CALL_FLAG_STR = str(_DEFAULT_CALL_FLAG)
+_UX_MIRROR_STR = str(_DEFAULT_CALL_FLAG.with_name('uxplay-mirroring-active'))
+_UX_AUDIO_STR = str(_DEFAULT_CALL_FLAG.with_name('uxplay-audio-active'))
+_TUTOR_SPEAK_STR = str(_DEFAULT_CALL_FLAG.with_name('thinksmart-tutor-speaking'))
+_CALL_FLAG_MEMO = [0.0, False]
+_BG_FLAGS_MEMO = [0.0, False, False]
 # after echo cancellation, above this the user is probably still talking (keeps the mic open).
 # Was 0.012 (-38 dBFS): speech from across the room (~-42 dBFS in the wake word evaluation) fell
 # under it, the mic closed after 10 s while the user was mid-sentence and the hub never got the
@@ -158,10 +165,14 @@ class Events:
 
     def __init__(self):
         self.queues = set()
+        self.no_level_queues = set()
 
     def publish(self, event, data):
+        if not self.queues:
+            return
+        no_lvl = self.no_level_queues
         for q in list(self.queues):
-            if event == 'level' and q.qsize() >= 4:
+            if event == 'level' and (q in no_lvl or q.qsize() >= 4):
                 continue
             if q.qsize() >= 500:
                 try:
@@ -295,6 +306,17 @@ class Client:
 
     @staticmethod
     def _intercom_active():
+        if CALL_FLAG is _DEFAULT_CALL_FLAG:
+            now_m = time.monotonic()
+            if now_m - _CALL_FLAG_MEMO[0] < 0.08:
+                return _CALL_FLAG_MEMO[1]
+            try:
+                val = os.path.exists(_DEFAULT_CALL_FLAG_STR)
+            except OSError:
+                val = False
+            _CALL_FLAG_MEMO[0] = now_m
+            _CALL_FLAG_MEMO[1] = val
+            return val
         try:
             return CALL_FLAG.exists()
         except OSError:
@@ -1202,7 +1224,10 @@ class Client:
             mono = self.decoder.decode(packet)
             self.reply_samples += len(mono)
             self.reply_packets += 1
-            self.audio.player.push(np.repeat(mono[:, None], 2, axis=1))
+            stereo = np.empty((len(mono), 2), dtype=mono.dtype)
+            stereo[:, 0] = mono
+            stereo[:, 1] = mono
+            self.audio.player.push(stereo)
         except Exception:
             log.exception('cannot decode reply audio')
 
@@ -1919,18 +1944,31 @@ class Client:
         or AirPlay session is active; lowered while talking, Tutor speaks, or a local sound plays, else full."""
         # a preview that played to its end stays in self.preview (finished) until the next one:
         # only one still playing mutes the phone
+        if CALL_FLAG is _DEFAULT_CALL_FLAG:
+            now_m = time.monotonic()
+            if now_m - _BG_FLAGS_MEMO[0] >= 0.18:
+                _BG_FLAGS_MEMO[0] = now_m
+                _BG_FLAGS_MEMO[1] = os.path.exists(_UX_MIRROR_STR) or os.path.exists(_UX_AUDIO_STR)
+                _BG_FLAGS_MEMO[2] = os.path.exists(_TUTOR_SPEAK_STR)
+            ux_active = _BG_FLAGS_MEMO[1]
+            tutor_active = _BG_FLAGS_MEMO[2]
+        else:
+            ux_active = (
+                CALL_FLAG.with_name('uxplay-mirroring-active').exists()
+                or CALL_FLAG.with_name('uxplay-audio-active').exists()
+            )
+            tutor_active = CALL_FLAG.with_name('thinksmart-tutor-speaking').exists()
         if (
             self.ring
             or (self.preview and not self.preview.done())
             or self._intercom_active()
-            or CALL_FLAG.with_name('uxplay-mirroring-active').exists()
-            or CALL_FLAG.with_name('uxplay-audio-active').exists()
+            or ux_active
         ):
             return 0.0
         if (
             self.state != 'idle'
             or self.audio.player.buffered() > 0
-            or CALL_FLAG.with_name('thinksmart-tutor-speaking').exists()
+            or tutor_active
         ):
             return BACKGROUND_DUCKED
         return 1.0

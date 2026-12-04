@@ -90,10 +90,36 @@ def is_agent(config: dict, name: str) -> bool:
 # ---------- 数据库 ----------
 
 class ChatDB:
+    class _Batch:
+        def __init__(self, db_obj):
+            self._db = db_obj
+
+        def __enter__(self):
+            self._db._lock.acquire()
+            try:
+                self._db._conn.execute("BEGIN IMMEDIATE")
+            except BaseException:
+                self._db._lock.release()
+                raise
+            return self._db
+
+        def __exit__(self, exc_type, exc, tb):
+            try:
+                if exc_type is None:
+                    self._db._conn.execute("COMMIT")
+                else:
+                    self._db._conn.execute("ROLLBACK")
+            finally:
+                self._db._lock.release()
+            return False
+
     def __init__(self, path: Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._mem_cache = {}
+        self._prog_cache = {}
+        self._data_ver = None
         # 聊天记录和记忆只给自己看（同目录的 .config.yaml 也是 600）。先建好库文件、设好权限，
         # SQLite 新建 -wal、-shm 时照库文件的权限来；以前按默认 umask 建出来的也一并改掉
         self.path.touch(mode=0o600, exist_ok=True)
@@ -223,17 +249,42 @@ class ChatDB:
     def models(self, device) -> List[str]:
         return [r[0] for r in self._fetchall("SELECT DISTINCT model FROM messages WHERE device=?", (device,))]
 
+    def batch(self):
+        return self._Batch(self)
+
+    def _sync_ext_ver_locked(self) -> None:
+        r = self._conn.execute("PRAGMA data_version").fetchone()
+        dv = r[0] if r else None
+        if dv != self._data_ver:
+            self._data_ver = dv
+            self._mem_cache.clear()
+            self._prog_cache.clear()
+
     def memory(self, device) -> dict:
         """这台设备的记忆：{summary, version, source, updated}。version 每写一次加 1（总结时据此判断期间有没有被改过）；
         source：summary（自动总结）、manual（后台手改）、cleared（被清空）。"""
-        r = self._fetchone("SELECT summary, version, source, updated FROM device_memory WHERE device=?", (device,))
-        return {"summary": r[0], "version": r[1], "source": r[2], "updated": r[3]} if r else \
-            {"summary": "", "version": 0, "source": "", "updated": None}
+        with self._lock:
+            self._sync_ext_ver_locked()
+            cached = self._mem_cache.get(device)
+            if cached is not None:
+                return dict(cached)
+            r = self._conn.execute("SELECT summary, version, source, updated FROM device_memory WHERE device=?", (device,)).fetchone()
+            val = {"summary": r[0], "version": r[1], "source": r[2], "updated": r[3]} if r else \
+                {"summary": "", "version": 0, "source": "", "updated": None}
+            self._mem_cache[device] = dict(val)
+            return val
 
     def progress(self, device) -> Dict[str, int]:
         """每个模型的消息总结到了哪条（id）。"""
-        rows = self._fetchall("SELECT model, upto FROM memory_progress WHERE device=?", (device,))
-        return {m: u for m, u in rows}
+        with self._lock:
+            self._sync_ext_ver_locked()
+            cached = self._prog_cache.get(device)
+            if cached is not None:
+                return dict(cached)
+            rows = self._conn.execute("SELECT model, upto FROM memory_progress WHERE device=?", (device,)).fetchall()
+            val = {m: u for m, u in rows}
+            self._prog_cache[device] = dict(val)
+            return val
 
     def set_memory(self, device, summary: str, source: str, expect_version: int = None, progress: dict = None,
                    verify_ids=None) -> bool:
@@ -265,6 +316,9 @@ class ChatDB:
                     c.execute("INSERT INTO memory_progress (device, model, upto) VALUES (?,?,?) "
                               "ON CONFLICT (device, model) DO UPDATE SET upto=excluded.upto", (device, model, int(upto)))
                 c.execute("COMMIT")
+                self._mem_cache.pop(device, None)
+                if progress:
+                    self._prog_cache.pop(device, None)
                 return True
             except BaseException:
                 c.execute("ROLLBACK")
@@ -290,6 +344,8 @@ class ChatDB:
                     (device, next_ver, time.time()),
                 )
                 c.execute("COMMIT")
+                self._mem_cache.pop(device, None)
+                self._prog_cache.pop(device, None)
                 return n
             except BaseException:
                 c.execute("ROLLBACK")
@@ -304,6 +360,7 @@ class ChatDB:
                 n = c.execute("DELETE FROM messages WHERE device=? AND model=?", (device, model)).rowcount
                 c.execute("DELETE FROM memory_progress WHERE device=? AND model=?", (device, model))
                 c.execute("COMMIT")
+                self._prog_cache.pop(device, None)
                 return n
             except BaseException:
                 c.execute("ROLLBACK")
@@ -346,6 +403,8 @@ class ChatDB:
 
     def close(self) -> None:
         with self._lock:
+            self._mem_cache.clear()
+            self._prog_cache.clear()
             self._conn.close()
 
 
@@ -507,41 +566,54 @@ def sync(conn, dialogue=None) -> None:
     with _sync_lock:
         try:
             store = db()
+            storable_msgs = [m for m in list(dialogue.dialogue) if _storable(m)]
             prog_id = int(store.progress(device).get(name, 0) or 0)
-            last_id = 0
-            present = set()
-            for m in list(dialogue.dialogue):
-                if not _storable(m):
-                    continue
-                msg_id = getattr(m, "db_id", None)
-                if msg_id is None:
-                    ts = getattr(m, "db_created", None)
-                    if ts is None:
-                        ts = time.time()
-                    m.db_id = store.insert(
-                        device, name, m.role, m.content, m.tool_calls, m.tool_call_id, created=ts
-                    )
-                    m.db_content = m.content
-                    m.db_created = ts
-                    dialogue.chat_ids.add(m.db_id)
-                elif msg_id < last_id and msg_id > prog_id:
-                    # 跨轮延迟返回的工具消息插入到了已落库消息之前：重插后续未总结消息以保证 ORDER BY id 与内存顺序一致
-                    ts = getattr(m, "db_created", None)
-                    m.db_id = store.insert(
-                        device, name, m.role, m.content, m.tool_calls, m.tool_call_id, created=ts
-                    )
-                    m.db_content = m.content
-                    dialogue.chat_ids.add(m.db_id)
-                elif m.content != getattr(m, "db_content", None):
-                    store.update_content(msg_id, m.content)
-                    m.db_content = m.content
-                if m.db_id is not None and m.db_id > last_id:
-                    last_id = m.db_id
-                present.add(m.db_id)
-            gone = dialogue.chat_ids - present
-            if gone:
-                store.delete_ids(gone)
-                dialogue.chat_ids -= gone
+            probe_last = 0
+            probe_ids = set()
+            has_changes = False
+            for m in storable_msgs:
+                mid = getattr(m, "db_id", None)
+                if mid is None or (mid < probe_last and mid > prog_id) or m.content != getattr(m, "db_content", None):
+                    has_changes = True
+                    break
+                if mid > probe_last:
+                    probe_last = mid
+                probe_ids.add(mid)
+            if not has_changes and not (dialogue.chat_ids - probe_ids):
+                return
+            with store.batch():
+                last_id = 0
+                present = set()
+                for m in storable_msgs:
+                    msg_id = getattr(m, "db_id", None)
+                    if msg_id is None:
+                        ts = getattr(m, "db_created", None)
+                        if ts is None:
+                            ts = time.time()
+                        m.db_id = store.insert(
+                            device, name, m.role, m.content, m.tool_calls, m.tool_call_id, created=ts
+                        )
+                        m.db_content = m.content
+                        m.db_created = ts
+                        dialogue.chat_ids.add(m.db_id)
+                    elif msg_id < last_id and msg_id > prog_id:
+                        # 跨轮延迟返回的工具消息插入到了已落库消息之前：重插后续未总结消息以保证 ORDER BY id 与内存顺序一致
+                        ts = getattr(m, "db_created", None)
+                        m.db_id = store.insert(
+                            device, name, m.role, m.content, m.tool_calls, m.tool_call_id, created=ts
+                        )
+                        m.db_content = m.content
+                        dialogue.chat_ids.add(m.db_id)
+                    elif m.content != getattr(m, "db_content", None):
+                        store.update_content(msg_id, m.content)
+                        m.db_content = m.content
+                    if m.db_id is not None and m.db_id > last_id:
+                        last_id = m.db_id
+                    present.add(m.db_id)
+                gone = dialogue.chat_ids - present
+                if gone:
+                    store.delete_ids(gone)
+                    dialogue.chat_ids -= gone
         except Exception as e:
             logger.bind(tag=TAG).error(f"保存聊天记录失败: {e}")
 

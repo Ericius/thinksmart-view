@@ -47,6 +47,20 @@ RETRY_FAST_SECONDS = 1
 RETRY_SECONDS = 3
 _HOSTNAME = socket.gethostname()
 _IIO_DIR = None
+_IIO_FDS = None
+_IIO_LOCK = threading.Lock()
+
+
+def _close_iio_fds():
+    global _IIO_FDS
+    old = _IIO_FDS
+    _IIO_FDS = None
+    if old:
+        for fd in old:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def read_conf():
@@ -69,18 +83,37 @@ def read_conf():
 
 def read_orient():
     """Read BMA253 gravity orientation ('l', 'p90', 'p270'); fallback 'l'."""
-    global _IIO_DIR
+    global _IIO_DIR, _IIO_FDS
     try:
-        if _IIO_DIR is None:
-            base = Path('/sys/bus/iio/devices')
-            if base.is_dir():
-                for cand in sorted(base.iterdir()):
-                    if (cand / 'in_accel_x_raw').exists() and (cand / 'in_accel_y_raw').exists():
-                        _IIO_DIR = cand
-                        break
-        if _IIO_DIR is None:
-            return 'l'
-        x, y, z = (int((_IIO_DIR / f'in_accel_{a}_raw').read_text().strip()) for a in ('x', 'y', 'z'))
+        with _IIO_LOCK:
+            if _IIO_DIR is None:
+                _close_iio_fds()
+                base = Path('/sys/bus/iio/devices')
+                if base.is_dir():
+                    for cand in sorted(base.iterdir()):
+                        if (cand / 'in_accel_x_raw').exists() and (cand / 'in_accel_y_raw').exists():
+                            _IIO_DIR = cand
+                            break
+            if _IIO_DIR is None:
+                return 'l'
+            if _IIO_FDS is None and isinstance(_IIO_DIR, Path) and str(_IIO_DIR).startswith('/sys/'):
+                opened = []
+                flags = os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0)
+                try:
+                    for a in ('x', 'y', 'z'):
+                        opened.append(os.open(str(_IIO_DIR / f'in_accel_{a}_raw'), flags))
+                    _IIO_FDS = tuple(opened)
+                except OSError:
+                    for fd_c in opened:
+                        try:
+                            os.close(fd_c)
+                        except OSError:
+                            pass
+                    _IIO_FDS = None
+            if _IIO_FDS is not None:
+                x, y, z = (int(os.pread(fd, 32, 0).strip()) for fd in _IIO_FDS)
+            else:
+                x, y, z = (int((_IIO_DIR / f'in_accel_{a}_raw').read_text().strip()) for a in ('x', 'y', 'z'))
         ax, ay = abs(x), abs(y)
         g = math.sqrt(x * x + y * y + z * z)
         if g < 400 or g > 640 or max(ax, ay) < 150 or abs(ax - ay) < 100:
@@ -89,7 +122,9 @@ def read_orient():
             return 'p90' if y < 0 else 'p270'
         return 'l'
     except (OSError, ValueError):
-        _IIO_DIR = None
+        with _IIO_LOCK:
+            _close_iio_fds()
+            _IIO_DIR = None
         return 'l'
 
 
@@ -212,8 +247,25 @@ def needs_network_setup():
         return False
 
 
+_WIFI_LOCK = threading.Lock()
+_WIFI_SCAN_LOCK = threading.Lock()
+_WIFI_SCAN_MEMO = {'at': 0.0, 'res': None}
+_WIFI_STATUS_MEMO = {'at': 0.0, 'res': None}
+
+
+def _invalidate_wifi_memo():
+    _WIFI_SCAN_MEMO['at'] = 0.0
+    _WIFI_SCAN_MEMO['res'] = None
+    _WIFI_STATUS_MEMO['at'] = 0.0
+    _WIFI_STATUS_MEMO['res'] = None
+
+
 def wifi_status(_msg, _progress):
     """The network Wi-Fi is on now (empty ssid: none), for the client's settings page."""
+    use_memo = (nmcli.__code__ is _ORIG_NMCLI_CODE) if '_ORIG_NMCLI_CODE' in globals() else False
+    now_m = time.monotonic()
+    if use_memo and _WIFI_STATUS_MEMO['res'] is not None and (now_m - _WIFI_STATUS_MEMO['at']) < 2.0:
+        return dict(_WIFI_STATUS_MEMO['res'])
     try:
         out = nmcli('-t', '-f', 'ACTIVE,SSID,SIGNAL', 'dev', 'wifi', 'list', '--rescan', 'no', timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
@@ -221,36 +273,53 @@ def wifi_status(_msg, _progress):
     for f in map(nmcli_fields, out.splitlines()):
         if len(f) >= 3 and f[0] == 'yes':
             ssid = f[1] or _active_wifi_ssid()
-            return {'ok': True, 'ssid': ssid, 'signal': int(f[2]) if f[2].isdigit() else 0}
+            res = {'ok': True, 'ssid': ssid, 'signal': int(f[2]) if f[2].isdigit() else 0}
+            if use_memo:
+                _WIFI_STATUS_MEMO.update(at=time.monotonic(), res=res)
+            return dict(res)
     ssid = _active_wifi_ssid()
-    return {'ok': True, 'ssid': ssid, 'signal': 0}
-
-
-_WIFI_LOCK = threading.Lock()
+    res = {'ok': True, 'ssid': ssid, 'signal': 0}
+    if use_memo:
+        _WIFI_STATUS_MEMO.update(at=time.monotonic(), res=res)
+    return dict(res)
 
 
 def wifi_scan(_msg, _progress):
     rescan = 'no' if isinstance(_msg, dict) and _msg.get('rescan') is False else 'yes'
-    try:
-        out = nmcli('-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'dev', 'wifi', 'list', '--rescan', rescan,
-                    timeout=8 if rescan == 'no' else 25).stdout
-        saved = wifi_profiles()
-    except (OSError, subprocess.SubprocessError):
-        return {'ok': False}
-    best = {}  # one entry per SSID: the connected one, else the strongest access point
-    for line in out.splitlines():
-        f = nmcli_fields(line)
-        if len(f) < 4:
-            continue
-        ssid = f[1] or (_active_wifi_ssid() if f[0] == '*' else '')
-        if not ssid:
-            continue
-        n = {'ssid': ssid, 'signal': int(f[2]) if f[2].isdigit() else 0, 'secure': f[3] not in ('', '--'),
-             'active': f[0] == '*', 'saved': ssid in saved}
-        old = best.get(n['ssid'])
-        if old is None or n['active'] or (not old['active'] and n['signal'] > old['signal']):
-            best[n['ssid']] = n
-    return {'ok': True, 'networks': sorted(best.values(), key=lambda n: (not n['active'], not n['saved'], -n['signal']))}
+    use_memo = (nmcli.__code__ is _ORIG_NMCLI_CODE) if '_ORIG_NMCLI_CODE' in globals() else False
+    now_m = time.monotonic()
+    if use_memo and _WIFI_SCAN_MEMO['res'] is not None and (now_m - _WIFI_SCAN_MEMO['at']) < (3.0 if rescan == 'no' else 2.0):
+        return {'ok': True, 'networks': [dict(x) for x in _WIFI_SCAN_MEMO['res']]}
+    with _WIFI_SCAN_LOCK:
+        now_m = time.monotonic()
+        if use_memo and _WIFI_SCAN_MEMO['res'] is not None and (now_m - _WIFI_SCAN_MEMO['at']) < (3.0 if rescan == 'no' else 2.0):
+            return {'ok': True, 'networks': [dict(x) for x in _WIFI_SCAN_MEMO['res']]}
+        try:
+            out = nmcli('-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'dev', 'wifi', 'list', '--rescan', rescan,
+                        timeout=8 if rescan == 'no' else 25).stdout
+            saved = wifi_profiles()
+        except (OSError, subprocess.SubprocessError):
+            return {'ok': False}
+        best = {}  # one entry per SSID: the connected one, else the strongest access point
+        for line in out.splitlines():
+            f = nmcli_fields(line)
+            if len(f) < 4:
+                continue
+            ssid = f[1] or (_active_wifi_ssid() if f[0] == '*' else '')
+            if not ssid:
+                continue
+            n = {'ssid': ssid, 'signal': int(f[2]) if f[2].isdigit() else 0, 'secure': f[3] not in ('', '--'),
+                 'active': f[0] == '*', 'saved': ssid in saved}
+            old = best.get(n['ssid'])
+            if old is None or n['active'] or (not old['active'] and n['signal'] > old['signal']):
+                best[n['ssid']] = n
+        nets = sorted(best.values(), key=lambda n: (not n['active'], not n['saved'], -n['signal']))
+        if use_memo:
+            _WIFI_SCAN_MEMO.update(at=time.monotonic(), res=nets)
+        return {'ok': True, 'networks': [dict(x) for x in nets]}
+
+
+_ORIG_NMCLI_CODE = nmcli.__code__
 
 
 def reconnect_later(uuid):
@@ -390,6 +459,7 @@ def _wifi_connect_locked(msg, progress):
         if msg.get('hidden'):
             cmd += ['hidden', 'yes']
     ok, err = run_nmcli_watched(cmd, progress)
+    _invalidate_wifi_memo()
     if ok:
         return {'ok': True}
     reason =('password' if 'Secrets were required' in err or 'no-secrets' in err or 'password' in err.lower() else
@@ -427,6 +497,7 @@ def wifi_forget(msg, _progress):
             del_uuids = [u for u, s in zip(wifi_uuids, out) if s and _unescape_nmcli_single(s) == ssid]
             if del_uuids and nmcli('connection', 'delete', 'uuid', *del_uuids).returncode != 0:
                 return {'ok': False}
+            _invalidate_wifi_memo()
         except (OSError, subprocess.SubprocessError):
             return {'ok': False}
         return {'ok': True}
@@ -573,6 +644,11 @@ def main():
     manager.get_cookie_manager().set_persistent_storage(
         os.path.join(data_dir, 'cookies.sqlite'), WebKit2.CookiePersistentStorage.SQLITE)
     context = WebKit2.WebContext.new_with_website_data_manager(manager)
+    if hasattr(context, 'set_cache_model') and hasattr(WebKit2, 'CacheModel'):
+        try:
+            context.set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)
+        except Exception:
+            pass
 
     # A kiosk has nobody to click "play": allow media with sound to autoplay
     policies = WebKit2.WebsitePolicies(autoplay=WebKit2.AutoplayPolicy.ALLOW)
@@ -583,9 +659,14 @@ def main():
         '/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js',
         '/usr/local/share/thinksmart-monitor/home_overlay.js',
     )
-    script_stamps = {'sig': None}
+    kb_block_list = ['http://127.0.0.1:8092/display*', 'http://localhost:8092/display*']
+    script_stamps = {'sig': None, 'checked_mono': 0.0}
 
     def sync_user_scripts():
+        now_m = time.monotonic()
+        if script_stamps['sig'] is not None and (now_m - script_stamps['checked_mono']) < 2.0:
+            return
+        script_stamps['checked_mono'] = now_m
         cur_sig = []
         for sp in (KEYBOARD, *addon_scripts):
             try:
@@ -610,7 +691,7 @@ def main():
             + shell_body + "\n}})();"
         )
         ucm.add_script(WebKit2.UserScript.new(shell, WebKit2.UserContentInjectedFrames.ALL_FRAMES,
-                                              WebKit2.UserScriptInjectionTime.START, None, None))
+                                              WebKit2.UserScriptInjectionTime.START, None, kb_block_list))
         for addon in addon_scripts:
             try:
                 with open(addon, encoding='utf-8') as script:
@@ -633,6 +714,12 @@ def main():
         settings.set_enable_page_cache(False)
     if hasattr(settings, 'set_enable_offline_web_application_cache'):
         settings.set_enable_offline_web_application_cache(False)
+    for prop_name in ('enable-java', 'enable-back-forward-navigation-gestures', 'enable-dns-prefetching'):
+        if hasattr(settings, 'find_property') and settings.find_property(prop_name) is not None:
+            try:
+                settings.set_property(prop_name, False)
+            except Exception:
+                pass
     # GPU=never|on-demand|always in the conf. CPU rendering is the fallback default; GPU needs
     # the freedreno GMEM fix (kernel-build/mesa) or FD_MESA_DEBUG=sysmem, see README.
     policy = {

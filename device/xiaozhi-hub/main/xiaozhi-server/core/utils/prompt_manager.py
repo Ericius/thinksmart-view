@@ -6,6 +6,7 @@
 import hashlib
 import json
 import os
+import time
 import asyncio
 import threading
 from typing import Dict, Any, TYPE_CHECKING
@@ -53,7 +54,7 @@ EMOJI_List = [
 
 
 _HOME_CFG_PATH = "/var/lib/thinksmart-home/config.json"
-_HOME_CITY_MEMO = {"mtime_ns": -1, "city": ""}
+_HOME_CITY_MEMO = {"mtime_ns": -1, "city": "", "checked_at": 0.0}
 _LOOPBACK_IPS = frozenset(("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"))
 _COMPILED_TPL_CACHE: Dict[str, Template] = {}
 _COMPILED_TPL_LOCK = threading.Lock()
@@ -61,7 +62,11 @@ _COMPILED_TPL_LOCK = threading.Lock()
 
 def _read_local_home_city() -> str:
     try:
+        now_m = time.monotonic()
+        if _HOME_CITY_MEMO["mtime_ns"] >= 0 and (now_m - _HOME_CITY_MEMO["checked_at"]) < 2.0:
+            return _HOME_CITY_MEMO["city"]
         st = os.stat(_HOME_CFG_PATH)
+        _HOME_CITY_MEMO["checked_at"] = now_m
         if st.st_mtime_ns == _HOME_CITY_MEMO["mtime_ns"]:
             return _HOME_CITY_MEMO["city"]
         with open(_HOME_CFG_PATH, "r", encoding="utf-8") as f:
@@ -83,6 +88,8 @@ class PromptManager:
         self.base_prompt_template = None
         self._compiled_tpl_src = None
         self._compiled_tpl = None
+        self._tpl_checked_at = 0.0
+        self._tpl_checked_path = None
         self.last_update_time = 0
 
         # 导入全局缓存管理器
@@ -104,6 +111,13 @@ class PromptManager:
             template_path = self.config.get("prompt_template", None)
             if not template_path:
                 template_path = "hub-base-prompt.txt"
+            now_m = time.monotonic()
+            if (
+                self.base_prompt_template is not None
+                and self._tpl_checked_path == template_path
+                and (now_m - self._tpl_checked_at) < 2.0
+            ):
+                return
             resolved_path = template_path
             if not os.path.isabs(resolved_path) and not os.path.exists(resolved_path):
                 from config.config_loader import get_project_dir
@@ -123,6 +137,8 @@ class PromptManager:
             cached_template = self.cache_manager.get(self.CacheType.CONFIG, cache_key)
             if cached_template is not None:
                 self.base_prompt_template = cached_template
+                self._tpl_checked_path = template_path
+                self._tpl_checked_at = now_m
                 self.logger.bind(tag=TAG).debug("从缓存加载基础提示词模板")
                 return
 
@@ -135,6 +151,8 @@ class PromptManager:
                     self.CacheType.CONFIG, cache_key, template_content
                 )
                 self.base_prompt_template = template_content
+                self._tpl_checked_path = template_path
+                self._tpl_checked_at = now_m
                 self.logger.bind(tag=TAG).debug("成功加载基础提示词模板并缓存")
             else:
                 self.logger.bind(tag=TAG).warning(f"未找到{template_path}文件")

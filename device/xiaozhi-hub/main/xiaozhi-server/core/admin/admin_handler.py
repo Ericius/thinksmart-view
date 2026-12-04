@@ -151,6 +151,11 @@ class AdminHandler:
             return config_store.load_merged(custom_path=self.config_path)
         return config_store.load_merged()
 
+    def _merged_ro(self) -> dict:
+        if self.config_path:
+            return config_store.load_merged_readonly(custom_path=self.config_path)
+        return config_store.load_merged_readonly()
+
     def _running(self, section: str):
         return (self.config.get("selected_module") or {}).get(section)
 
@@ -600,7 +605,7 @@ class AdminHandler:
         device = request.query.get("device") or ""
         if not device:
             return self._error("缺少 device", 400)
-        cfg = chat_history.settings(await self._blocking(self._merged))
+        cfg = chat_history.settings(await self._blocking(self._merged_ro))
         try:
             limit = max(1, min(int(request.query.get("limit") or cfg["display_limit"]), 500))
         except ValueError:
@@ -907,7 +912,7 @@ class AdminHandler:
             or "Origin" in request.headers
         ):
             return self._error("仅限本机内部服务调用", 403)
-        merged = await self._blocking(self._merged)
+        merged = await self._blocking(self._merged_ro)
         return self._json({"ok": True, **kiosk_voice.describe(merged)})
 
     async def handle_kiosk_internal_voice_save(self, request: web.Request):
@@ -930,7 +935,7 @@ class AdminHandler:
                 await self._blocking(self._clear_voice_caches)
             note = next((r["note"] for r in applied.values() if isinstance(r, dict) and r.get("failed")), "")
             self.logger.bind(tag=TAG).info(f"大屏设置更新了语音参数: {', '.join(result['changed'])}")
-        merged = await self._blocking(self._merged)
+        merged = await self._blocking(self._merged_ro)
         return self._json({"ok": True, "changed": result["changed"], "note": note, **kiosk_voice.describe(merged)})
 
     async def handle_kiosk_internal_memory(self, request: web.Request):
@@ -940,7 +945,7 @@ class AdminHandler:
             or "Origin" in request.headers
         ):
             return self._error("仅限本机内部服务调用", 403)
-        merged = await self._blocking(self._merged)
+        merged = await self._blocking(self._merged_ro)
         devices = await self._blocking(chat_history.describe_memories, merged)
         return self._json({"ok": True, "devices": devices})
 

@@ -180,7 +180,11 @@ def register(app, client, origin_ok):
 
     # ---- change ----
 
+    _saved_voice_snap = None
+
     async def set_assistant(values):
+        nonlocal _saved_voice_snap
+        _saved_voice_snap = None
         own = {k: v for k, v in values.items() if k in assistant.LIMITS or k in ('wake_words', 'wake_verify', 'wake_sound')}
         rest = {k: v for k, v in values.items() if k not in own}
         if own:
@@ -191,11 +195,15 @@ def register(app, client, origin_ok):
             if 'wake_words' in own:
                 # the gateway answers these words with its own greeting: keep its list in step
                 labels = [assistant.label_of(w) for w in client.cfg['wake_words']]
-                await hub({'values': {'wakeup_words': labels + [x for x in ('你好小智', '小麦小麦', '哈喽小麦', '小麦同学', '嘿你好呀') if x not in labels]}})
+                st_w, data_w = await hub({'values': {'wakeup_words': labels + [x for x in ('你好小智', '小麦小麦', '哈喽小麦', '小麦同学', '嘿你好呀') if x not in labels]}})
+                if st_w == 200 and isinstance(data_w, dict) and data_w.get('ok') and 'tts' in data_w:
+                    _saved_voice_snap = {k: v for k, v in data_w.items() if k not in ('ok', 'changed', 'note')}
         if rest:
             st, data = await hub({'values': rest}, timeout=20.0)
             if st != 200 or not (data or {}).get('ok'):
                 raise Failed(str((data or {}).get('error') or '语音网关没有响应，稍后再试'), 400 if st == 400 else 502)
+            if isinstance(data, dict) and 'tts' in data:
+                _saved_voice_snap = {k: v for k, v in data.items() if k not in ('ok', 'changed', 'note')}
             if set(rest) & {
                 'tts_engine', 'edge_voice', 'edge_rate', 'edge_pitch', 'edge_volume',
                 'huoshan_rate', 'huoshan_loudness', 'openai_speed',
@@ -276,6 +284,7 @@ def register(app, client, origin_ok):
     writers = {'assistant': set_assistant, 'music': set_music, 'home': set_home, 'study': set_study, 'system': set_system}
 
     async def post(request):
+        nonlocal _saved_voice_snap
         if not origin_ok(request):
             return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
         if request.content_length and request.content_length > MAX_BODY:
@@ -308,7 +317,11 @@ def register(app, client, origin_ok):
                 if part == 'assistant' and snap.get('voice') is None:
                     snap = {k: v for k, v in snap.items() if k != 'voice'}
             return web.json_response({'ok': False, 'error': str(e), **snap}, status=e.status)
-        fresh = await readers[part]()
+        if part == 'assistant' and _saved_voice_snap is not None:
+            fresh = {'assistant': assistant.view(client.cfg), 'voice': _saved_voice_snap}
+            _saved_voice_snap = None
+        else:
+            fresh = await readers[part]()
         if part == 'assistant' and fresh.get('voice') is None:
             fresh = {k: v for k, v in fresh.items() if k != 'voice'}
         return web.json_response({'ok': True, 'note': note, 'at': int(time.time()), **fresh},

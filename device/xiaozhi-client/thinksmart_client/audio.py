@@ -21,6 +21,7 @@ word, which while something plays gets the linear-only canceller's output instea
 one suppresses too much of a voice talking over the reply to interrupt it.
 """
 import logging
+import math
 import queue
 import threading
 import time
@@ -56,6 +57,10 @@ def _ramp(k):
     return np.linspace(0, 1, k + 1, dtype=np.float32)[1:, None]
 
 
+_FADE_IN = _ramp(FADE)
+_FADE_OUT = _FADE_IN[::-1].copy()
+
+
 class Player:
     """Thread-safe playback buffer of 48 kHz stereo float32 (natively mixes QQMusic PCM for AEC).
 
@@ -64,6 +69,7 @@ class Player:
     that resumes after such a cut is faded in: a waveform that jumps to zero clicks.
     """
     _NATIVE_MUSIC_MIX = True
+    _FAST_OUT_BUF = True
 
     def __init__(self):
         import collections as _collections
@@ -96,8 +102,12 @@ class Player:
             self._chunks.append(stereo)
             self._size += len(stereo)
 
-    def pull(self, n):
-        out = np.zeros((n, 2), dtype=np.float32)
+    def pull(self, n, out=None):
+        if out is None:
+            out = np.zeros((n, 2), dtype=np.float32)
+            need_zero_tail = False
+        else:
+            need_zero_tail = True
         got = 0
         with self._lock:
             while got < n and self._chunks:
@@ -110,24 +120,29 @@ class Player:
                     self._chunks.popleft()
                     self._size -= len(chunk)
                     self._pos = 0
+        if need_zero_tail and got < n:
+            out[got:].fill(0.0)
         if got and self._fade_in:
             k = min(FADE, got)
-            out[:k] *= _ramp(k)
+            out[:k] *= _FADE_IN if k == FADE else _ramp(k)
             self._fade_in = False
         if got < n and (got or self._sounding):
-            tail = float(np.abs(out[got - 1]).max()) if got else self._tail
+            tail = max(abs(float(out[got - 1, 0])), abs(float(out[got - 1, 1]))) if got else self._tail
             if len(self.ran_out) < 100:
                 self.ran_out.append(tail)
             if tail > CUT_LEVEL:
                 if got:
                     k = min(FADE, got)
-                    out[got - k:got] *= _ramp(k)[::-1]
+                    out[got - k:got] *= _FADE_OUT if k == FADE else _ramp(k)[::-1]
                 self._fade_in = True
-        self._tail = float(np.abs(out[n - 1]).max())
+        self._tail = max(abs(float(out[n - 1, 0])), abs(float(out[n - 1, 1]))) if (n > 0 and got == n) else 0.0
         self._sounding = got == n
-        self.level = float(np.sqrt(np.mean(out[:got] ** 2))) if got else 0.0
         if got:
+            flat = out[:got].ravel()
+            self.level = math.sqrt(float(np.dot(flat, flat)) / flat.size)
             self.last_sound = time.monotonic()
+        else:
+            self.level = 0.0
         return bridge.mix_music_into_player(self, out, n, self._music_state)
 
     def buffered(self):
@@ -150,7 +165,7 @@ class Player:
             # (total == keep with chunks after it: what is left of an earlier cut, then new sound to drop)
             kept[-1] = kept[-1][:len(kept[-1]) - (total - keep)]
             # fade out the last FADE samples of what is kept (they may span the ends of two chunks)
-            down, left = _ramp(FADE)[::-1], FADE
+            down, left = _FADE_OUT, FADE
             for i in range(len(kept) - 1, -1, -1):
                 k = min(left, len(kept[i]) - (self._pos if i == 0 else 0))
                 kept[i] = kept[i].copy()
@@ -264,30 +279,39 @@ class Audio:
         self.last_out = time.monotonic()
         if status and len(self.player.late) < 100:
             self.player.late.append(str(status))
-        out = self.player.pull(frames)
+        out = self.player.pull(frames, outdata) if getattr(self.player, '_FAST_OUT_BUF', False) else self.player.pull(frames)
         bg = self.background.pull(frames)
         if bg is not None:
-            out = np.clip(out + bg, -1.0, 1.0)
-        outdata[:] = out
-        self.aec.feed_far(outdata)
+            np.add(out, bg, out=outdata)
+            np.clip(outdata, -1.0, 1.0, out=outdata)
+        elif out is not outdata:
+            outdata[:] = out
+        if self.aec_hold or (self.last_out - max(self.player.last_sound, self.background.last_sound)) < 3.2:
+            self.aec.feed_far(outdata)
 
     def _work(self):
         while True:
             block = raw = self._q.get()
             self.last_in = time.monotonic()
             wake_block = None
-            since_sound = time.monotonic() - max(self.player.last_sound, self.background.last_sound)
+            since_sound = self.last_in - max(self.player.last_sound, self.background.last_sound)
             if self.aec_hold or since_sound < 3:
                 try:
                     block = self.aec.process_near(block)
                     if since_sound < LINEAR_AFTER:
                         wake_block = self.aec.linear
-                        self._echo += (np.mean(raw ** 2), np.mean(block ** 2), np.mean(wake_block ** 2), 1)
+                        n_f = float(len(block))
+                        self._echo += (
+                            float(np.dot(raw, raw)) / n_f,
+                            float(np.dot(block, block)) / n_f,
+                            float(np.dot(wake_block, wake_block)) / n_f,
+                            1,
+                        )
                 except Exception:
                     log.exception('echo cancellation failed')
             else:
                 self.aec.skip_far()
-            self.mic_level = float(np.sqrt(np.mean(block ** 2)))
+            self.mic_level = math.sqrt(float(np.dot(block, block)) / len(block)) if len(block) else 0.0
             try:
                 self.on_block(block, block if wake_block is None else wake_block)
             except Exception:

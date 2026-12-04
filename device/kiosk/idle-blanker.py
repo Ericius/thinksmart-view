@@ -193,12 +193,32 @@ def in_night(now=None):
     return NIGHT_FROM <= hm < NIGHT_TO if NIGHT_FROM <= NIGHT_TO else (hm >= NIGHT_FROM or hm < NIGHT_TO)
 
 
+_FLAG_JSON_MEMO = {}
+
+
 def _read_flag_json(path):
+    p_str = str(path)
+    try:
+        st = os.lstat(p_str)
+        if not stat.S_ISREG(st.st_mode):
+            _FLAG_JSON_MEMO.pop(p_str, None)
+            return None
+        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        _FLAG_JSON_MEMO[p_str] = (None, None)
+        return None
+    hit = _FLAG_JSON_MEMO.get(p_str)
+    if hit is not None and hit[0] == sig:
+        return dict(hit[1]) if isinstance(hit[1], dict) else None
     try:
         data = json.loads(_read_small_text(path, 16384))
-        return data if isinstance(data, dict) else None
+        val = data if isinstance(data, dict) else None
     except (OSError, ValueError):
-        return None
+        val = None
+    if len(_FLAG_JSON_MEMO) > 16:
+        _FLAG_JSON_MEMO.clear()
+    _FLAG_JSON_MEMO[p_str] = (sig, dict(val) if isinstance(val, dict) else None)
+    return val
 
 
 def _num(v):
@@ -321,7 +341,33 @@ def read_als():
     return ambient()
 
 
+_BACKLIGHT_FD = {'path': None, 'fd': None}
+
+
 def get_brightness():
+    if BACKLIGHT_PATH == "/sys/class/backlight/backlight/brightness":
+        fd = _BACKLIGHT_FD.get('fd') if _BACKLIGHT_FD.get('path') == BACKLIGHT_PATH else None
+        try:
+            if fd is None:
+                old_fd = _BACKLIGHT_FD.get('fd')
+                if old_fd is not None:
+                    try:
+                        os.close(old_fd)
+                    except OSError:
+                        pass
+                fd = os.open(BACKLIGHT_PATH, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0))
+                _BACKLIGHT_FD['path'] = BACKLIGHT_PATH
+                _BACKLIGHT_FD['fd'] = fd
+            return int(os.pread(fd, 32, 0).strip())
+        except Exception:
+            old_fd = _BACKLIGHT_FD.get('fd')
+            _BACKLIGHT_FD['fd'] = None
+            _BACKLIGHT_FD['path'] = None
+            if old_fd is not None:
+                try:
+                    os.close(old_fd)
+                except OSError:
+                    pass
     try:
         return int(_read_small_text(BACKLIGHT_PATH, 64).strip())
     except Exception:

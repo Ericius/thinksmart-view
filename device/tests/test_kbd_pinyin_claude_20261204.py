@@ -6,16 +6,23 @@
 1. 英文、数字、符号三套键位和行为不变，旧测试钉住的几处原文都还在。
 2. 中文模式：候选条 46px + 键高 48px，整块键盘和英文一样高（页面按这个高度让位）；新 CSS 字号 ≥15px、
    字重只用 400/700、整数 px，按下只变 transform/opacity，颜色只用键盘自己的颜色变量（跟深浅色走）。
-3. 词库嵌在 keyboard.js 里，第一次打中文才解析；整个文件不超过 240 KB。
+3. 词库嵌在 keyboard.js 里，第一次打中文才解析；整个文件不超过 260 KB（含 1100 多个公开的歌手、歌名）。
 4. 用最小 DOM 替身在 JavaScriptCore 里跑整套按键流程：拼音→候选，空格选第一个、点选上屏、回车把字母原样
    上屏、退格先删拼音、分词、翻页、按 123 先上屏、中/英切换、输入框记住中/英、maxlength、收起时丢掉拼音，
    密码/数字/网址框和原来一模一样。
-5. 常用词的首选（周末去公园、公园、去、西安、绿……）。
+5. 常用词的首选（周末去公园、公园、去、西安、绿……）；常用药名（吃药提醒的药名框：感冒药、布洛芬、益生菌……），
+   五个字以上的词整串打也出整词（健胃消食片）。
 6. 要打汉字的输入框标了 data-kb-lang="zh"；小智打字框的提示不再叫人打拼音。
 7. 工具箱英语词典自己的键盘：有「中/英」键（没有拼音词库就不出），候选条 44px，中文模式键变矮、整块和英文一样高，
    新 CSS 守工具箱的字号表（15/16/18/20/24/28/40）、只用 400/700、不写颜色值。
 8. 把词典的拼音逻辑（dc-ime begin … end）单独拿出来接上真的 keyboard.js 跑：拼音→候选、空格/查词上第一个、
    退格先删拼音、清空、分词、只选一部分、拼到一半切英文、收起丢掉拼音、没有词库不切中文。
+9. 音乐用的接口（付总「输入法统一……音乐里面也用这个输入法……词库维护上歌手和歌曲名」）：词库里的歌手、歌名
+   prefer('music') 以后排第一，平常的词不变；addWords 在词库解析前排队、解析后马上加；拼音没选时发 tskb-compose，
+   commit() 按首选上屏、cancel() 丢掉；回车键叫「搜索」。词库按音节用到才解析（Antigravity 17:34 的提速），
+   先建好或后建的简拼表、后解析的音节都要带上这些词；五个字以上的歌名整串全拼、首字母简拼都能打出来。
+10. QQ 音乐搜索框不再有自己的键盘：data-kb-lang="zh"、enterkeyhint="search"，旧的拼音键盘和数据都删了，
+   页面脚本语法正确。
 JS 引擎：设备上用系统 python3 的 gi JavaScriptCore（venv 里没有 gi），Mac 上用系统自带的 jsc；都没有就跳过 4、5。
 KBD_ROOT 可以指向一份按仓库目录摆放的待装副本（kiosk/web/keyboard.js、home/web/study_tools.js 等）；设备文件不在时读仓库。"""
 import json
@@ -37,11 +44,13 @@ LIVE = {
     'tutor': '/usr/local/share/thinksmart-tutor/index.html',
     'tools_js': '/usr/local/share/thinksmart-home/study_tools.js',
     'tools_css': '/usr/local/share/thinksmart-home/study_tools.css',
+    'qq': '/usr/local/share/thinksmart-qqmusic/index.html',
 }
 REPO = {
     'kb': 'kiosk/web/keyboard.js', 'idx': 'xiaozhi-client/web/v2/index.html',
     'home': 'home/web/index.html', 'tutor': 'tutor/web/index.html',
     'tools_js': 'home/web/study_tools.js', 'tools_css': 'home/web/study_tools.css',
+    'qq': 'qqmusic/web/index.html',
 }
 JSC_MAC = '/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc'
 
@@ -394,6 +403,14 @@ COMMON = [
     ('mama', '妈妈'), ('shengrikuaile', '生日快乐'), ('daojishi', '倒计时'), ('xiaozhi', '小智'),
     ('mingtianqudongwuyuan', '明天去动物园'), ('shi', '是'), ('de', '的'), ('ni', '你'), ('sh', '是'),
     ('zh', '这'), ('nh', '你好'), ('lvse', '绿色'), ('nv', '女'), ('shuijiao', '睡觉'),
+    # 口语读音（原来音乐页自己的键盘有，换成这套后保留）：谁 shei、这 zhei
+    ('shei', '谁'), ('zhei', '这'), ('zheige', '这个'),
+    # 常用药名（2026-12-04：吃药提醒的药名框用这套拼音，原来 ganmaoyao 首选是「感冒要」）
+    ('ganmaoyao', '感冒药'), ('xiaoyanyao', '消炎药'), ('tuishaoyao', '退烧药'), ('jiangyayao', '降压药'),
+    ('buluofen', '布洛芬'), ('yishengjun', '益生菌'), ('gaipian', '钙片'), ('diyanye', '滴眼液'), ('yanyaoshui', '眼药水'),
+    ('amoxilin', '阿莫西林'), ('banlangen', '板蓝根'), ('wuhua', '雾化'), ('fanhou', '饭后'),
+    # 五个字以上的词：整串查（找词的路径最多 4 段）
+    ('jianweixiaoshipian', '健胃消食片'), ('jintiantianqihenhao', '今天天气很好'),
 ]
 
 
@@ -470,6 +487,65 @@ var __out = JSON.stringify({ n: R.n, fails: R.fails });
 """
 
 
+# 音乐用的接口：排队加词、prefer('music')、tskb-compose / commit / cancel（真实的 keyboard.js）
+MUSIC_JS = r"""
+var P = window.ThinkSmartKeyboard.pinyin;
+function first(b) { var c = P.candidates(b); return c.length ? c[0].text : ''; }
+function has(b, w, n) { return P.candidates(b).slice(0, n || 8).some(function (c) { return c.text === w; }); }
+// 1. 词库还没解析：加的词先排队，解析时一起加进去
+check(P.addWords(['少年锦时', '重庆森林', '螃蟹灯塔', 'abc', '一', '一二三四五六七八九', 12]) === 0, 'queued before parse');
+check(P.addWords('少年锦时') === 0, 'not a list');
+check(first('shaonianjinshi') === '少年锦时', 'queued word: ' + first('shaonianjinshi'));
+// 词库按音节用到才解析：p 开头的简拼表还没建，建表时要把加的词一起收进去
+check(has('pxdt', '螃蟹灯塔', 3), 'abbr of a word added before its bucket was built');
+check(has('chongqingsenlin', '重庆森林', 3) && has('zhongqingsenlin', '重庆森林', 3), '多音字两种拼法');
+// 2. 没 prefer 时平常的词照旧在前，歌手、歌名也找得到
+var plain = { women: '我们', nihao: '你好', zhoumo: '周末', gongyuan: '公园', zuoye: '作业' };
+for (var b in plain) check(first(b) === plain[b], 'plain ' + b + ' → ' + first(b));
+check(has('zhangjie', '张杰', 5) && has('qilixiang', '七里香', 3) && has('zjl', '周杰伦', 3), 'music names in the dictionary');
+// 3. prefer('music')：歌手、歌名排第一；平常的词不变；重复调用、别的标签不起作用
+P.prefer('music'); P.prefer('music'); P.prefer('other');
+var mus = { zhangjie: '张杰', libai: '李白', xiaoxingxing: '小星星', zjl: '周杰伦', qilixiang: '七里香',
+  liangzhilaohu: '两只老虎', gaobaiqiqiu: '告白气球', erge: '儿歌', yueyujingdian: '粤语经典', qingtian: '晴天' };
+for (var m in mus) check(first(m) === mus[m], 'music ' + m + ' → ' + first(m));
+// b、r 开头的音节到这里还没解析过：解析时也要按音乐优先（平时 buran 是「不然」、ronghua 是「融化」）
+var late = { buran: '不染', ronghua: '绒花' };
+for (var m2 in late) check(first(m2) === late[m2], 'music parsed after prefer ' + m2 + ' → ' + first(m2));
+// 五个字以上的歌名：整串全拼、首字母简拼
+var longs = { bunengshuodemimi: '不能说的秘密', yekongzhongzuiliangdexing: '夜空中最亮的星', bulageguangchang: '布拉格广场' };
+for (var l in longs) check(first(l) === longs[l], 'long title ' + l + ' → ' + first(l));
+check(has('bnsdmm', '不能说的秘密', 3) && has('ykzzldx', '夜空中最亮的星', 3), 'long title by initials');
+for (var b2 in plain) check(first(b2) === plain[b2], 'still plain ' + b2 + ' → ' + first(b2));
+// 4. 解析以后再加：马上能打出来；非中文、太短太长的不收
+check(P.addWords(['山海', 'x', '你', '一二三四五六七八九']) >= 1, 'added after parse');
+check(first('shanhai') === '山海', 'learned ' + first('shanhai'));
+check(P.addWords(['abc']) === 0, 'non-CJK ignored');
+// d 开头的简拼表先建好，再加词：表里跟着更新
+check(!has('dhfn', '敦煌飞鸟', 8), 'not in the dictionary yet');
+check(P.addWords(['敦煌飞鸟']) >= 1, 'added');
+check(has('dhfn', '敦煌飞鸟', 3) && first('dunhuangfeiniao') === '敦煌飞鸟', 'abbr after the bucket was built');
+// 5. 搜索框：回车叫「搜索」；拼音没选时发 tskb-compose；commit 按首选上屏，cancel 丢掉
+var inp = field({ id: 'searchInput', type: 'text', maxLength: 60, 'data-kb-lang': 'zh', enterkeyhint: 'search' });
+inp.focus();
+check(zh(), 'search starts in 中');
+check(keyBtn('{enter}').textContent === '搜索', 'enter label ' + keyBtn('{enter}').textContent);
+function comps() { return inp.events.filter(function (e) { return e.type === 'tskb-compose'; }).map(function (e) { return e.detail.text; }); }
+typeKeys('zhoujie');
+check(comps().slice(-1)[0] === 'zhoujie', 'compose ' + comps().slice(-1)[0]);
+typeKeys('lun');
+window.ThinkSmartKeyboard.commit();
+check(inp.value === '周杰伦', 'commit → ' + inp.value);
+check(comps().slice(-1)[0] === '', 'compose cleared after commit');
+check(stripOf().classList.contains('idle'), 'strip idle after commit');
+typeKeys('qingtian');
+window.ThinkSmartKeyboard.cancel();
+check(inp.value === '周杰伦' && comps().slice(-1)[0] === '', 'cancel drops the letters');
+window.ThinkSmartKeyboard.commit();
+check(inp.value === '周杰伦', 'commit with nothing pending changes nothing');
+var __out = JSON.stringify({ n: R.n, fails: R.fails });
+"""
+
+
 def dict_ime_js(tools_js):
     """词典的拼音逻辑：状态两行 + dc-ime 段 + applyDictKey，外面的 dictKeyCore / 画候选条换成替身"""
     state = re.search(r'\n  (const dcIme = .*?;)\n  (const dcPinyin = .*?;)\n', tools_js)
@@ -542,7 +618,7 @@ class KeyboardPinyinTests(unittest.TestCase):
 
     def test_03_lazy_dictionary_and_size(self):
         size = path_of('kb').stat().st_size
-        self.assertLess(size, 240_000, size)
+        self.assertLess(size, 260_000, size)
         k = self.kb
         self.assertIn('pyEngine = pinyinEngine(pinyinText())', k)
         self.assertEqual(k.count('pinyinText()'), 2)   # 定义一次、engine() 里用一次：页面加载时不解析
@@ -624,6 +700,49 @@ class KeyboardPinyinTests(unittest.TestCase):
             self.skipTest('没有可用的 JavaScriptCore')
         self.assertEqual(res['fails'], [])
         self.assertGreaterEqual(res['n'], 25)
+
+
+    def test_09_music_api(self):
+        helpers = CASES_JS.split('// 1. a 中 field', 1)[0]
+        res = run_js(STUB_JS + '\n' + self.kb + '\n' + helpers + '\n' + MUSIC_JS)
+        if res is None:
+            self.skipTest('没有可用的 JavaScriptCore')
+        self.assertEqual(res['fails'], [])
+        self.assertGreaterEqual(res['n'], 30)
+        k = self.kb
+        for s in ("if (tag !== 'music' || pyPrefer) return;", 'const pyPending = [];',
+                  "new CustomEvent('tskb-compose', { bubbles: true, detail: { text } })", 'commit() { if (kb && field) kb.commit(); },'):
+            self.assertIn(s, k)
+        data = k.split('function pinyinText() {\n    return `', 1)[1].split('`;', 1)[0]
+        self.assertGreater(len(re.findall(r'\*[一-鿿]', data)), 1000, '词库里标了 * 的歌手、歌名')
+
+    def test_10_music_search_uses_shared_keyboard(self):
+        q = read('qq')
+        m = re.search(r'<input id="searchInput"[^>]*>', q)
+        self.assertIsNotNone(m)
+        tag = m.group(0)
+        for s in ('data-kb-lang="zh"', 'enterkeyhint="search"', 'maxlength="60"'):
+            self.assertIn(s, tag)
+        self.assertNotIn('data-kb="off"', tag)
+        self.assertNotIn('拼音', re.search(r'placeholder="([^"]+)"', tag).group(1))
+        for s in ('PY_IME_DATA', 'id="touchKbd"', 'getImeCandidates', 'toggleKbdLang', 'PY_SPACED', '.kbd-key', 'ensurePinyinImeBuilt'):
+            self.assertNotIn(s, q)
+        for s in ('function initSearchKbd()', "k.pinyin.prefer('music')", "addEventListener('tskb-compose'", 'kbLearn(tracks);',
+                  "if (kbComp && searchTyping() && kbd && typeof kbd.commit === 'function') kbd.commit();",
+                  'id="btnSearchGo"', "closest('#btnToggleKbd, #btnSearchGo, #searchClearBtn, .sug-row')",
+                  'html.tskb-open #searchSongs { padding-bottom: var(--tskb-height, 316px); }',
+                  "if (box && box.querySelector('.sug-row')) box.innerHTML = '';",
+                  '#searchFieldWrap.has-val .search-input::placeholder { color: transparent; }'):
+            self.assertIn(s, q)
+        scripts = [b for b in re.findall(r'<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>', q, re.S) if b.strip()]
+        self.assertGreaterEqual(len(scripts), 1)
+        js = ('var R = { fails: [] };\n' + ''.join(
+            'try { new Function(%s); } catch (e) { R.fails.push(%d + ": " + e); }\n' % (json.dumps(b), i) for i, b in enumerate(scripts))
+            + 'var __out = JSON.stringify(R);')
+        res = run_js(js)
+        if res is None:
+            self.skipTest('没有可用的 JavaScriptCore')
+        self.assertEqual(res['fails'], [])
 
 
 if __name__ == '__main__':

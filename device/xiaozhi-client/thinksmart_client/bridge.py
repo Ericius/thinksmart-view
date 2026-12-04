@@ -32,7 +32,7 @@ import weakref
 
 SOCK_PATH = '/run/user/1000/qqmusic-aec.sock'
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-_SUMMARY_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix='ts_sum')
+_SUMMARY_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=3)
 FLUSH_MAGIC = b'QQM_FLUSH_BUFFER'
 _pcm_q = queue.Queue(maxsize=12)  # 240ms max buffer for tight low-latency sync
 _flush_seq = 0
@@ -203,31 +203,42 @@ def _disable_music_mix(reason: str) -> None:
          'XiaoZhi is untouched, music falls back to plain playback')
 
 
+_NP = None
+_EMPTY_STEREO = None
+
+
 def mix_music_into_player(player, out, n: int, state: dict | None = None):
     """Native PCM mixer called directly from Player.pull (or fallback wrapper in unit tests)."""
     if _disabled.is_set():
         return out
     try:
-        import numpy as np
+        global _NP, _EMPTY_STEREO
+        np = _NP
+        if np is None:
+            import numpy as _np_mod
+            _EMPTY_STEREO = _np_mod.zeros((0, 2), dtype=_np_mod.float32)
+            _NP = np = _np_mod
         st = state if state is not None else getattr(player, '_music_state', None)
         if st is None:
-            st = {'rem': np.zeros((0, 2), dtype=np.float32), 'last_flush': 0}
+            st = {'rem': _EMPTY_STEREO, 'last_flush': _flush_seq}
             player._music_state = st
         if st['last_flush'] != _flush_seq:
             st['last_flush'] = _flush_seq
-            st['rem'] = np.zeros((0, 2), dtype=np.float32)
+            st['rem'] = _EMPTY_STEREO
         if _speaker_held.is_set() and _hold_meta['pending'] == 0:
             cref = _hold_meta['client']
             cobj = cref() if cref is not None else None
             if cobj is not None and hasattr(cobj, 'held_volume') and cobj.held_volume is None:
                 _hold_meta['active'] = False
                 _speaker_held.clear()
+        if not _speaker_held.is_set() and len(st['rem']) == 0 and _pcm_q.empty():
+            return out
         if not _speaker_held.is_set() and player.level == 0.0 and not player._sounding:
             m_got = 0
             while m_got < n:
                 if st['last_flush'] != _flush_seq:
                     st['last_flush'] = _flush_seq
-                    st['rem'] = np.zeros((0, 2), dtype=np.float32)
+                    st['rem'] = _EMPTY_STEREO
                     break
                 rem = st['rem']
                 if len(rem) > 0:
@@ -243,7 +254,8 @@ def mix_music_into_player(player, out, n: int, state: dict | None = None):
             if m_got > 0:
                 # Crucial: update level and last_sound so Audio._work runs WebRTC AEC
                 # (process_near + linear wake-word canceller) while music is playing!
-                player.level = float(np.sqrt(np.mean(out[:m_got] ** 2)))
+                flat = out[:m_got].ravel()
+                player.level = math.sqrt(float(np.dot(flat, flat)) / flat.size)
                 player.last_sound = time.monotonic()
         else:
             # Player is outputting its own audio (e.g. alarm ring, tone preview, report chime):
@@ -252,7 +264,7 @@ def mix_music_into_player(player, out, n: int, state: dict | None = None):
             while dropped < n:
                 if st['last_flush'] != _flush_seq:
                     st['last_flush'] = _flush_seq
-                    st['rem'] = np.zeros((0, 2), dtype=np.float32)
+                    st['rem'] = _EMPTY_STEREO
                     break
                 rem = st['rem']
                 if len(rem) > 0:

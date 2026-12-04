@@ -26,12 +26,15 @@ _FAR_PENDING_MAX = 50  # output blocks (~20 ms each); dropped oldest-first if ca
 # (one PipeWire quantum, 43 ms); more than this means the mic stalled, and a reference running further
 # ahead than the echo would put the echo outside the filter
 _LINEAR_AHEAD_MAX = 0.2
+_SCALE_32768 = np.float32(32768.0)
+_INV_32768 = np.float32(1.0 / 32768.0)
 
 
 class Aec:
     def __init__(self, near_rate=16000, far_rate=48000, delay_ms=100):
         self._frame = near_rate // 100  # APM works on 10 ms
         self._delay_ms = delay_ms
+        self._applied_delay = delay_ms
         self._far_pending = deque(maxlen=_FAR_PENDING_MAX)
         self._far_buffer = np.empty(0, dtype=np.float32)
         self._rate = near_rate
@@ -41,6 +44,7 @@ class Aec:
         self._resampler = soxr.ResampleStream(far_rate, near_rate, 1, dtype='float32', quality='QQ')
         self._near_in = (ctypes.c_short * self._frame)()
         self._near_out = (ctypes.c_short * self._frame)()
+        self._near_out_view = np.ctypeslib.as_array(self._near_out)
         self._far_in = (ctypes.c_short * self._frame)()
         self._far_out = (ctypes.c_short * self._frame)()
 
@@ -63,8 +67,10 @@ class Aec:
 
     def skip_far(self):
         """While cancellation is paused: drop the (silent) reference instead of piling it up."""
-        self._far_pending.clear()
-        self._linear_far = self._linear_far[:0]
+        if self._far_pending:
+            self._far_pending.clear()
+        if len(self._linear_far):
+            self._linear_far = self._linear_far[:0]
 
     def process_near(self, block):
         """block: 16 kHz mono float32, a multiple of 10 ms. Returns the echo-cancelled block."""
@@ -72,12 +78,14 @@ class Aec:
         self.linear = self._process_linear(block)
         i16 = _to_i16(block)
         out = np.empty(len(block), dtype=np.float32)
-        self._apm.set_stream_delay_ms(self._delay_ms)
+        if self._delay_ms != self._applied_delay:
+            self._apm.set_stream_delay_ms(self._delay_ms)
+            self._applied_delay = self._delay_ms
         for off in range(0, len(block), self._frame):
             ctypes.memmove(self._near_in, i16[off:off + self._frame].ctypes.data, self._frame * 2)
             if self._apm.process_stream(self._near_in, self._cfg, self._cfg, self._near_out) != 0:
                 return block
-            out[off:off + self._frame] = np.frombuffer(self._near_out, dtype=np.int16) / 32768.0
+            out[off:off + self._frame] = self._near_out_view * _INV_32768
         return out
 
     def _process_linear(self, block):
@@ -95,6 +103,7 @@ class Aec:
         return out
 
     def _drain_far(self):
+        chunks = None
         while True:
             try:
                 chunk = self._far_pending.popleft()
@@ -102,8 +111,14 @@ class Aec:
                 break
             res = self._resampler.resample_chunk(chunk, last=False)
             if len(res):
-                self._far_buffer = np.concatenate((self._far_buffer, res))
-                self._linear_far = np.concatenate((self._linear_far, res))
+                if chunks is None:
+                    chunks = [res]
+                else:
+                    chunks.append(res)
+        if chunks:
+            merged = chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
+            self._far_buffer = np.concatenate((self._far_buffer, merged)) if len(self._far_buffer) else merged
+            self._linear_far = np.concatenate((self._linear_far, merged)) if len(self._linear_far) else merged
         usable = len(self._far_buffer) // self._frame * self._frame
         if not usable:
             return
@@ -115,4 +130,4 @@ class Aec:
 
 
 def _to_i16(x):
-    return np.clip(x * 32768.0, -32768, 32767).astype(np.int16)
+    return np.clip(x * _SCALE_32768, -32768.0, 32767.0).astype(np.int16)

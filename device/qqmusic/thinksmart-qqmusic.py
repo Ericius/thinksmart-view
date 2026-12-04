@@ -2776,22 +2776,40 @@ def _login_probe_record(res: str) -> None:
         _LOGIN_HEALTH.update(probe=res, checked=time.time(), key=_login_key_sig(cfg))
 
 
+_LOGIN_HEALTH_MEMO = {'key': None, 'val': None}
+
+
 def login_health(now: float = None) -> dict:
     """state: none（没登录）| ok | soon（7 天内到期）| expired。"""
     import datetime as _dt
+    explicit_now = now is not None
     now = time.time() if now is None else now
     cfg = load_config()
     logged = bool(cfg.get('uin') and cfg.get('qm_keyst'))
     with _LOGIN_HEALTH_LOCK:
         probe, checked, key = _LOGIN_HEALTH['probe'], _LOGIN_HEALTH['checked'], _LOGIN_HEALTH['key']
+    dl = _login_deadline(cfg) if logged else None
+    memo_k = (
+        logged,
+        str(cfg.get('uin') or ''),
+        _login_key_sig(cfg) if logged else '',
+        probe,
+        int(checked) or 0,
+        dl,
+        int(now // 3600),
+    )
+    if not explicit_now and _LOGIN_HEALTH_MEMO['key'] == memo_k and _LOGIN_HEALTH_MEMO['val'] is not None:
+        return dict(_LOGIN_HEALTH_MEMO['val'])
     if key and key != _login_key_sig(cfg):
         probe = 'unknown'   # 换了 musickey（续期或重新扫码）：上次的结论作废
     out = {'logged_in': logged, 'state': 'none', 'deadline': None, 'deadline_text': '', 'days_left': None,
            'probe': probe, 'checked': int(checked) or None}
     if not logged:
+        if not explicit_now:
+            _LOGIN_HEALTH_MEMO['key'] = memo_k
+            _LOGIN_HEALTH_MEMO['val'] = dict(out)
         return out
     out['state'] = 'expired' if probe == 'expired' else 'ok'
-    dl = _login_deadline(cfg)
     if dl:
         d_dl = _dt.date.fromtimestamp(dl)
         days = (d_dl - _dt.date.fromtimestamp(now)).days
@@ -2799,6 +2817,9 @@ def login_health(now: float = None) -> dict:
             out.update(deadline=int(dl), deadline_text=f'{d_dl.month}月{d_dl.day}日', days_left=days)
             if out['state'] == 'ok' and days <= LOGIN_SOON_DAYS:
                 out['state'] = 'soon' if days >= 0 else 'expired'
+    if not explicit_now:
+        _LOGIN_HEALTH_MEMO['key'] = memo_k
+        _LOGIN_HEALTH_MEMO['val'] = dict(out)
     return out
 
 
@@ -6525,7 +6546,18 @@ class QQMusicEngine:
             ui_fresh = bool(self.open_ui_seq > 0 and ui_mono > 0.0 and 0.0 <= (time.monotonic() - ui_mono) < 10.0)
             ducked = bool(self.ducked or time.monotonic() < getattr(self, 'study_duck_until', 0.0))
             if lite:
-                return {
+                lite_track = {
+                    'mid': t.get('mid', ''),
+                    'file': t.get('url', '') if t.get('is_local') else '',
+                    'title': t.get('title', ''),
+                    'artist': t.get('artist', ''),
+                    'cover': t.get('thumb') or t.get('cover', ''),
+                    'is_live': bool(t.get('is_live')),
+                    'radio_id': t.get('radio_id', ''),
+                    'desc': t.get('desc', ''),
+                } if t else None
+                t_ref = dict(t) if (t and t.get('is_local')) else None
+                lite_out = {
                     'playing': bool(playing and not paused and not amb_pub),
                     'paused': paused,
                     'ducked': ducked,
@@ -6545,18 +6577,10 @@ class QQMusicEngine:
                     'sleep_preview': self._preview_public_locked(),
                     'sleep_wake': bool(getattr(self, '_wake', None)),
                     'fav_seq': _DIR201_GEN,
-                    'track': {
-                        'mid': t.get('mid', ''),
-                        'file': t.get('url', '') if t.get('is_local') else '',
-                        'title': t.get('title', ''),
-                        'artist': t.get('artist', ''),
-                        'cover': t.get('thumb') or t.get('cover', ''),
-                        'is_live': bool(t.get('is_live')),
-                        'radio_id': t.get('radio_id', ''),
-                        'desc': t.get('desc', ''),
-                        'missing': _local_track_gone(t),
-                    } if t else None,
+                    'track': lite_track,
                 }
+            else:
+                lite_out = None
             q_seq = self.queue_seq
             l_seq = self.lyrics_seq
             volume = self.volume
@@ -6596,6 +6620,10 @@ class QQMusicEngine:
                 queue_snap = self._cached_queue_pub
             else:
                 queue_snap = None
+        if lite_out is not None:
+            if lite_out['track'] is not None:
+                lite_out['track']['missing'] = _local_track_gone(t_ref) if t_ref is not None else False
+            return lite_out
         cfg = load_config()
         dur = self._safe_dur(t.get('duration')) if t else 0
         resp = {
@@ -8616,6 +8644,8 @@ def make_app(ctrl_pool=None) -> web.Application:
         finally:
             sig_cache['inflight'] = False
 
+    paused_full_memo = {}
+
     async def status(req):
         lite = req.query.get('lite') == '1'
         omit_heavy = req.query.get('omit_heavy') == '1'
@@ -8656,8 +8686,31 @@ def make_app(ctrl_pool=None) -> web.Application:
             payload['usb_sig'] = sig_cache['usb'] if sig_cache['usb'] is not None else '0'
             payload['local_sig'] = sig_cache['local'] if sig_cache['local'] is not None else '0'
         if isinstance(payload, dict) and (not payload.get('playing') or payload.get('paused')):
-            raw_full = _COMPACT_DUMPS(payload).encode('utf-8')
-            et_full = f'"{_hashlib.sha1(raw_full).hexdigest()[:16]}"'
+            m_slot = (bool(omit_heavy), qseq, lseq)
+            lh_o = payload.get('login_health') or {}
+            tr_o = payload.get('track') or {}
+            sem_p = (
+                payload.get('playing'), payload.get('paused'), payload.get('buffering'), payload.get('ducked'),
+                payload.get('alarm_ringing'), payload.get('boot_id'), payload.get('open_ui_seq'),
+                payload.get('open_ui_fresh'), payload.get('open_ui_tab'), payload.get('queue_seq'),
+                payload.get('lyrics_seq'), payload.get('volume'), payload.get('elapsed'), payload.get('duration'),
+                payload.get('index'), payload.get('queue_len'), payload.get('play_mode'),
+                tr_o.get('mid'), tr_o.get('file'), tr_o.get('missing'), tr_o.get('quality'),
+                repr(payload.get('ambient')), repr(payload.get('sleep')), repr(payload.get('sleep_session')),
+                repr(payload.get('sleep_preview')), payload.get('sleep_wake'), payload.get('fav_seq'),
+                payload.get('quality_level'), payload.get('radio_audio_mode'), payload.get('max_cache_mb'),
+                repr(payload.get('user_profile')), lh_o.get('state'), lh_o.get('days_left'), lh_o.get('probe'),
+                payload.get('usb_sig'), payload.get('local_sig'),
+            )
+            hit_p = paused_full_memo.get(m_slot)
+            if hit_p and hit_p[0] == sem_p:
+                raw_full, et_full = hit_p[1], hit_p[2]
+            else:
+                raw_full = _COMPACT_DUMPS(payload).encode('utf-8')
+                et_full = f'"{_hashlib.sha1(raw_full).hexdigest()[:16]}"'
+                if len(paused_full_memo) >= 6 and m_slot not in paused_full_memo:
+                    paused_full_memo.clear()
+                paused_full_memo[m_slot] = (sem_p, raw_full, et_full)
             hdrs_full['ETag'] = et_full
             if req.headers.get('If-None-Match') == et_full:
                 return web.Response(status=304, headers=hdrs_full)

@@ -1076,9 +1076,9 @@
     attachSubLoadGuard(entry, title, winName);
     f.src = key;
   }
-  let srvBadgeTimer = 0, srvBadgeBusy = false, srvBadgeForcePending = false;
+  let srvBadgeTimer = 0, srvBadgeBusy = false, srvBadgeForcePending = false, srvBadgeEtag = '';
   let lastSrvBadgeSig = '', lastSrvOpenSeq = null, srvVoicePollT1 = 0, srvVoicePollT2 = 0;
-  let lastTutorOpenSeq = null, lastTutorWake = null, tutorBadgeTimer = 0, tutorBadgeBusy = false, tutorBadgeForcePending = false, tutorBadgeHotplugPending = false;
+  let lastTutorOpenSeq = null, lastTutorWake = null, tutorBadgeTimer = 0, tutorBadgeBusy = false, tutorBadgeForcePending = false, tutorBadgeHotplugPending = false, tutorBadgeEtag = '';
   function handleTutorWake(tw) {
     if (typeof tw !== 'string' || !tw) return;
     if (lastTutorWake === null) { lastTutorWake = tw; return; }
@@ -1118,8 +1118,12 @@
       if (isHomeActiveView() || forceCheck) {
         const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 5000);
         try {
-          const r = await fetch(MON + '/api/badge', { cache: 'no-store', signal: ctl.signal });
-          if (r.ok) {
+          const hdrs = srvBadgeEtag ? { 'If-None-Match': srvBadgeEtag } : undefined;
+          const r = await fetch(MON + '/api/badge', { cache: 'no-store', headers: hdrs, signal: ctl.signal });
+          if (r.status === 304) {
+            // Unchanged badge & open_ui_seq
+          } else if (r.ok) {
+            srvBadgeEtag = r.headers.get('ETag') || '';
             const j = await r.json();
             const sig = `${j?.text || ''}:${j?.amber ? 1 : 0}:${j?.bad ? 1 : 0}`;
             if (sig !== lastSrvBadgeSig) {
@@ -1172,8 +1176,12 @@
         const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 10000);
         try {
           const url = 'http://127.0.0.1:8096/api/tutor/badge' + (hotplug ? '?hotplug=1' : '');
-          const r = await fetch(url, { cache: 'no-store', signal: ctl.signal });
-          if (r.ok) {
+          const hdrs = (!hotplug && tutorBadgeEtag) ? { 'If-None-Match': tutorBadgeEtag } : undefined;
+          const r = await fetch(url, { cache: 'no-store', headers: hdrs, signal: ctl.signal });
+          if (r.status === 304) {
+            // Unchanged tutor badge
+          } else if (r.ok) {
+            if (!hotplug) tutorBadgeEtag = r.headers.get('ETag') || '';
             const j = await r.json();
             const seq = Number(j?.open_ui_seq) || 0;
             if (lastTutorOpenSeq === null) {
@@ -1439,7 +1447,7 @@
     if (e.origin !== HOME || e.source !== frame.contentWindow) return;
     const d = e.data;
     if (!d || d.ts !== 'home') return;
-    if (d.ready) { homeOk = true; lastHomeVis = null; noticeKey = ''; lastSrvBadgeSig = ''; clearTimeout(readyTimer); clearTimeout(bootRetryTimer); apply(); scheduleIdlePrewarm(); pollServerBadge(); return; }
+    if (d.ready) { homeOk = true; lastHomeVis = null; noticeKey = ''; lastSrvBadgeSig = ''; srvBadgeEtag = ''; clearTimeout(readyTimer); clearTimeout(bootRetryTimer); apply(); scheduleIdlePrewarm(); pollServerBadge(); return; }
     if (d.cmd === 'xiaozhi') {
       if (d.then === 'settings') {
         openUnifiedSettings(true);
@@ -2103,6 +2111,7 @@
   };
   // 卡片里的倒计时、正计时每秒走字：胶囊开着时由 vcShow 走，「设置 → 对话」开着时按需启停
   function tickCards(root) {
+    if (document.hidden) return;
     for (const el of root.querySelectorAll('[data-rc-left],[data-rc-up]')) { const t = el.dataset.rcUp ? secTxt(Date.now() / 1000 - Number(el.dataset.rcUp)) : leftTxt(Number(el.dataset.rcLeft)); if (el.textContent !== t) el.textContent = t; }
   }
   let xzTickT = 0;
@@ -2136,8 +2145,10 @@
   }
   function vcLeaveIn(ms) {
     clearTimeout(vcHideT);
-    vcEl.classList.remove('leaving');
-    void vcEl.offsetWidth;
+    if (vcEl.classList.contains('leaving')) {
+      vcEl.classList.remove('leaving');
+      void vcEl.offsetWidth;
+    }
     vcEl.style.setProperty('--left-ms', ms + 'ms');
     vcEl.classList.add('leaving');
     vcHideT = setTimeout(() => { vcHideT = 0; vcShow(false); }, ms);

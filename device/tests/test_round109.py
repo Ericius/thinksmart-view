@@ -871,9 +871,9 @@ class Supplement16SecurityTests(unittest.TestCase):
         async def go():
             ui_file = pathlib.Path(STAGE, 'qqmusic_index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html')
             html_txt = ui_file.read_text(encoding='utf-8')
-            self.assertIn('PY_IME_DATA', html_txt)
-            self.assertIn('getImeCandidates', html_txt)
-            self.assertIn('toggleKbdLang', html_txt)
+            self.assertNotIn('PY_IME_DATA', html_txt)  # 2026-12-04 Claude：搜索框改用屏幕键盘（keyboard.js）的拼音，页面自己的拼音数据删了
+            self.assertIn('function initSearchKbd()', html_txt)
+            self.assertIn('data-kb-lang="zh"', html_txt)
 
             fake_eng = types.SimpleNamespace(
                 status=lambda **kw: {'ok': True},
@@ -1004,7 +1004,10 @@ class Supplement16SecurityTests(unittest.TestCase):
             ui_file = pathlib.Path(STAGE, 'qqmusic_index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html')
             html_txt = ui_file.read_text(encoding='utf-8')
             self.assertIn('resetSearchState', html_txt)
-            self.assertIn('INIT_PRIORITY', html_txt)
+            # 2026-12-04 Claude：搜索框改用屏幕键盘（keyboard.js）的拼音，页面自己那套（INIT_PRIORITY 等）删了；
+            # 拼到一半的字母由键盘发 tskb-compose，照样拿去要联想
+            self.assertNotIn('INIT_PRIORITY', html_txt)
+            self.assertIn("inp.addEventListener('tskb-compose'", html_txt)
             self.assertNotIn(r'\/(?!\/)', html_txt)
 
             captured = []
@@ -1166,7 +1169,7 @@ class Supplement16SecurityTests(unittest.TestCase):
             qq_ui = (pathlib.Path(STAGE, 'qqmusic_index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html')).read_text(encoding='utf-8')
             home_ui = (pathlib.Path(STAGE, 'index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-home/index.html')).read_text(encoding='utf-8')
             ov_js = (pathlib.Path(STAGE, 'home_overlay.js') if STAGE else pathlib.Path('/usr/local/share/thinksmart-monitor/home_overlay.js')).read_text(encoding='utf-8')
-            self.assertIn('PY_SPACED', qq_ui)
+            self.assertIn("k.pinyin.prefer('music')", qq_ui)  # 2026-12-04 Claude：拼音改由 keyboard.js 出，这页歌手、歌名排前面
             self.assertIn("cmd: 'reloading'", qq_ui)
             self.assertIn("d.cmd === 'reloading'", ov_js)
             self.assertIn('inboxAckEpoch', ov_js)
@@ -1302,9 +1305,10 @@ class Supplement16SecurityTests(unittest.TestCase):
 
             qq_ui = (pathlib.Path(STAGE, 'qqmusic_index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html')).read_text(encoding='utf-8')
             home_ui = (pathlib.Path(STAGE, 'index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-home/index.html')).read_text(encoding='utf-8')
-            self.assertIn('"shei":"谁"', qq_ui)
-            self.assertIn('"zhei":"这"', qq_ui)
-            self.assertIn('isSingleExactSyl', qq_ui)
+            # 2026-12-04 Claude：谁 shei、这 zhei 的口语读音和单个音节先出单字，现在由 keyboard.js 的词库管
+            # （test_kbd_pinyin_claude_20261204 的 COMMON 里有 shei、zhei），这页不再带自己的拼音数据
+            self.assertNotIn('isSingleExactSyl', qq_ui)
+            self.assertIn('data-kb-lang="zh" enterkeyhint="search"', qq_ui)
             self.assertIn('isComposing', qq_ui)
             self.assertIn('resetCalDrag', home_ui)
         run(go())

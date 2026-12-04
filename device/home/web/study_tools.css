@@ -41,7 +41,7 @@ body.paused .tool-page { transition: none !important; }
 html[data-theme="light"] .tl-tabs { box-shadow: 0 0 0 1px var(--line); }
 .tl-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .tool-page[data-tool="calc"] .calc-grid { display: grid; }
-.tl-pane { flex: 1; min-height: 0; display: none; flex-direction: column; gap: 12px; }
+.tl-pane { flex: 1; min-height: 0; display: none; flex-direction: column; gap: 12px; contain: layout paint; }
 .tool-page[data-tool="dict"] #tlDictPane,
 .tool-page[data-tool="sched"] #tlSchedPane,
 .tool-page[data-tool="fx"] #tlFxPane { display: flex; }
@@ -426,7 +426,7 @@ html[data-theme="light"] .sc-sum-pill { color: #faf8f4; }
 
 .sc-edit-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 392px; gap: 14px; }
 .sc-edit-split .sc-main-card { align-self: start; max-height: 100%; }
-.sc-pal-card { gap: 7px; padding: 14px 16px; overflow-y: auto; scrollbar-width: none; }
+.sc-pal-card { gap: 6px; padding: 14px 16px; overflow-y: auto; scrollbar-width: none; }
 .sc-pal-card::-webkit-scrollbar { display: none; }
 .sc-pal-lbl { font-size: 15px; font-weight: 700; color: var(--t2); display: flex; align-items: center; justify-content: space-between; }
 .sc-edit-row { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; }
@@ -441,15 +441,18 @@ html[data-theme="light"] .sc-sum-pill { color: #faf8f4; }
 .sc-step { display: inline-flex; align-items: center; gap: 2px; padding: 0 3px; height: 40px; border-radius: 12px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); flex: none; }
 .sc-step-b { position: relative; width: 34px; height: 34px; border-radius: 8px; background: var(--ctl); color: var(--t1); font-size: 20px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .sc-step span { font-size: 15px; font-weight: 700; color: var(--t1); min-width: 48px; text-align: center; }
-.sc-brushes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.sc-brushes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .sc-brush {
   position: relative; height: 40px; padding: 0 4px; border-radius: 12px; background: var(--inset); color: var(--t1);
   font-size: 18px; font-weight: 700; box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .sc-brush.on { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu); }
 .sc-brush.clr { grid-column: span 2; color: var(--fo-ink); }
+.sc-brush.clr.one { grid-column: span 1; }
+.sc-brush.mine { box-shadow: inset 0 0 0 1px var(--mu-line); }
+.sc-brush.mine.sc-l5 { font-size: 15px; }
 .sc-brush.clr.on { background: var(--fo-soft); color: var(--fo-ink); box-shadow: inset 0 0 0 2px var(--fo); }
-.sc-pal-foot { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; padding-top: 4px; }
+.sc-pal-foot { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; padding-top: 0; }
 .sc-pal-btn {
   height: 44px; padding: 0 10px; border-radius: 14px; background: var(--inset); color: var(--t2);
   font-size: 16px; font-weight: 700; box-shadow: inset 0 0 0 1px var(--line);
@@ -603,3 +606,9 @@ html[data-theme="light"] .fx-k.tl-press, html[data-theme="light"] .fx-it-hd em {
   .uc-pad { height: 336px; flex: none; }
   .vc-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ===== 2026-12-04 Claude：课程表格子按课名字数换字号（付总「继续完善优化课程表……包括页面的优化」）=====
+   排课时一列只有 110～130px，「机器人社团」这样 5 个字的课会折成两行挤出格子、压到下一节。
+   4 个字 20px；5～8 个字 18px 排两行（行高 20px，两行 40px，格子最矮 44px 也放得下）。放在文件最后，横竖屏都盖得住。 */
+.sc-cell.sc-l4 { font-size: 20px; }
+.sc-cell.sc-l5 { font-size: 18px; line-height: 20px; padding: 2px 4px; overflow: hidden; }

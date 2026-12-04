@@ -1574,7 +1574,7 @@ def _quick_dir_bytes(root: Path, max_files: int = 800) -> int:
 def _read_storage_breakdown(disk_total: int, disk_used: int, disk_free: int, force: bool = False) -> dict:
     now_m = time.monotonic()
     cached = _STORAGE_CACHE.get('data')
-    if not force and isinstance(cached, dict) and (now_m - float(_STORAGE_CACHE.get('at') or 0.0)) < 15.0:
+    if not force and isinstance(cached, dict) and (now_m - float(_STORAGE_CACHE.get('at') or 0.0)) < 60.0:
         out_c = dict(cached)
         out_c['low_space'] = bool(0 < disk_free < STORAGE_WARN_BYTES)
         out_c['warn_bytes'] = STORAGE_WARN_BYTES
@@ -3684,7 +3684,11 @@ class Admin:
         p = MIHOMO_UI.joinpath(*parts)
         try:
             rp = p.resolve()
-            ok = rp.is_relative_to(MIHOMO_UI.resolve()) and rp.is_file()
+            ui_root = getattr(self, '_mihomo_ui_root', None)
+            if ui_root is None:
+                ui_root = MIHOMO_UI.resolve()
+                self._mihomo_ui_root = ui_root
+            ok = rp.is_relative_to(ui_root) and rp.is_file()
         except OSError:
             ok = False
         if not ok:
@@ -4424,8 +4428,11 @@ class Admin:
             }
 
     async def _full_settings(self) -> dict:
-        snap = await asyncio.get_running_loop().run_in_executor(None, self._read_settings_sync)
-        qq_cfg_disk = await asyncio.get_running_loop().run_in_executor(None, read_json, QQ_CFG_DIR / 'config.json', {})
+        loop = asyncio.get_running_loop()
+        snap, qq_cfg_disk = await asyncio.gather(
+            loop.run_in_executor(None, self._read_settings_sync),
+            loop.run_in_executor(None, read_json, QQ_CFG_DIR / 'config.json', {}),
+        )
         disk_rmode = str((qq_cfg_disk.get('radio_audio_mode') if isinstance(qq_cfg_disk, dict) else '') or 'hifi')
         if disk_rmode not in ('hifi', 'voice', 'raw'):
             disk_rmode = 'hifi'
@@ -4853,9 +4860,11 @@ class Admin:
         req_dev = str(request.query.get('device') or '').strip()[:80]
         lim = _int_or(request.query.get('limit'), 80, 1, 200)
         loop = asyncio.get_running_loop()
-        merged, _ = await loop.run_in_executor(None, load_hub_configs)
+        (merged, _), ccfg = await asyncio.gather(
+            loop.run_in_executor(None, load_hub_configs),
+            loop.run_in_executor(None, read_json, CLIENT_CFG, {}),
+        )
         sel_llm = str((merged.get('selected_module') or {}).get('LLM') or 'DeepSeekLLM')
-        ccfg = await loop.run_in_executor(None, read_json, CLIENT_CFG, {})
         def_dev = str((ccfg.get('device_id') if isinstance(ccfg, dict) else '') or '').strip()[:80]
         pref_dev = req_dev or def_dev
 
