@@ -1324,6 +1324,7 @@
     }
     else if (p === 'tools') window.__tsOpenHomeTools('last');
     else if (p === 'dictionary') window.__tsOpenHomeTools('dict', nav.query || '');
+    else if (p === 'schedule') window.__tsOpenHomeTools('sched', nav.query || '');
     else if (p === 'fx') window.__tsOpenHomeTools('fx');
     else if (p === 'settings') {
       if (subOpen) closeSub(false);
@@ -1332,6 +1333,7 @@
     else if (p === 'weather') window.__tsOpenHomeWeather(nav.city || '');
     else if (p === 'alarms') window.__tsOpenHomeAlarms();
     else if (p === 'messages') window.__tsOpenHomeMessages();
+    else if (p === 'checkins') window.__tsOpenHomeCheckins();
     else if (p === 'countdown') window.__tsOpenHomeCountdown();
     else if (p === 'timer') window.__tsOpenHomeFocus();
     else if (p === 'sleep') window.__tsOpenHomeSleep();
@@ -1353,6 +1355,7 @@
   window.__tsOpenHomeWeather = city => window.__tsOpenHomePanel({ openWeather: true, city: city || '' });
   window.__tsOpenHomeCountdown = () => window.__tsOpenHomePanel({ openCountdown: true });
   window.__tsOpenHomeMessages = () => window.__tsOpenHomePanel({ openMessages: true });
+  window.__tsOpenHomeCheckins = () => window.__tsOpenHomePanel({ openCheckins: true });
 
   let bootRetryTimer = 0, bootDeadline = 0, bootCycles = 0;
   frame.addEventListener('load', () => {

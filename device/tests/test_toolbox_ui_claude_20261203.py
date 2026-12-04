@@ -57,7 +57,8 @@ class ToolboxUiTests(unittest.TestCase):
         pad = re.search(r'([^{}]*)\{ content: \'\'; position: absolute; inset: -4px; \}', self.tool_css)
         self.assertIsNotNone(pad)
         for sel in ('.tl-tag', '.dc-clr-x', '.dc-bank-tab', '.dc-bank-clr', '.dc-back-btn', '.dc-tts-btn', '.dc-star-btn',
-                    '.dc-more', '.dc-wf', '.dc-chip', '.iv-mask', '.vc-blank', '.vc-btn'):
+                    '.dc-more', '.dc-wf', '.dc-chip', '.iv-mask', '.vc-blank', '.vc-btn',
+                    '.ipa-wbtn', '.sc-brush', '.sc-bag-del', '.sc-step-b'):
             self.assertIn(sel + '::before', pad.group(1), f'{sel} 少了 4px 触摸边')
         for sel in ('.tl-subpill', '.dc-sug'):
             self.assertRegex(self.rule(sel), r'(?<!-)height: 44px', sel)
@@ -75,7 +76,8 @@ class ToolboxUiTests(unittest.TestCase):
                   '.dc-hw-acts { flex: 1 0 100%;',
                   '.dc-kb-card { grid-column: 1 / -1; grid-row: 2; padding: 10px 14px; }',
                   '.dc-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.15fr) minmax(0, 0.7fr) auto; }',
-                  '#dcSubBar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }',
+                  '#dcSubBar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }',
+                  '#scSubBar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }',
                   '.iv-row.hd > span:nth-child(4) { display: none; }',
                   '.iv-row > .iv-zh { grid-column: 1 / 4; grid-row: 2; }',
                   '.iv-row > .iv-spk { grid-column: 4; grid-row: 1 / 3; }',

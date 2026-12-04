@@ -4256,14 +4256,15 @@ def make_app(inbox=None, countdowns=None):
         al_items = list(alarms_memo['items']) if want_client_alarms else []
         al_sig = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_items)
         w_city = load_config()['city']
-        sem_key = (value['music'], value['study'], tmr, ver, amb_owned, today_cd.isoformat(), countdowns.version, cd_oseq, cd_ofresh, cd_cseq, cd_cfresh, tw, al_sig, w_city)
+        chk_sum = _checkins_summary()
+        sem_key = (value['music'], value['study'], tmr, ver, amb_owned, today_cd.isoformat(), countdowns.version, cd_oseq, cd_ofresh, cd_cseq, cd_cfresh, tw, al_sig, w_city, chk_sum)
         if state_etag_memo['sem_key'] == sem_key and state_etag_memo.get('sem_bytes'):
             etag = state_etag_memo['etag']
             sem_bytes = state_etag_memo['sem_bytes']
         else:
             sem_bytes = json.dumps({'music': value['music'], 'study': value['study'], 'timer': tmr, 'messages': msgs,
                                     'ambient_owned': amb_owned, 'countdowns': dict(cds_sum, open_seq=cd_oseq, open_fresh=cd_ofresh, close_seq=cd_cseq, close_fresh=cd_cfresh),
-                                    'tutor_wake': tw, 'alarms': al_items, 'weather_city': w_city},
+                                    'tutor_wake': tw, 'alarms': al_items, 'weather_city': w_city, 'checkins': chk_sum},
                                    ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             etag = _etag_of(sem_bytes)
             state_etag_memo.update(sem_key=sem_key, etag=etag, sem_bytes=sem_bytes)
@@ -6508,11 +6509,397 @@ def make_app(inbox=None, countdowns=None):
         _save_vocab_items(items)
         return web.json_response({'ok': True, 'saved': saved, 'items': items})
 
+    # ---------- 学习工具箱：48 国际音标本地真人录音（转 48kHz WAV 内存缓存，零联网零卡顿） ----------
+    ipa_wav_memo: dict[int, tuple[str, bytes]] = {}
+    ipa_inflight: dict[int, asyncio.Future] = {}
+
+    async def get_dict_ipa(request):
+        raw_id = str(request.match_info.get('id') or '').strip().lower()
+        m_id = re.fullmatch(r'(?:ipa_)?0*([1-9]|[1-3][0-9]|4[0-8])(?:\.mp3|\.wav)?', raw_id)
+        if not m_id:
+            raise web.HTTPBadRequest()
+        idx = int(m_id.group(1))
+        cached = ipa_wav_memo.get(idx)
+        if cached:
+            return _audio_range_response(request, cached[1], cached[0])
+        inflight = ipa_inflight.get(idx)
+        if inflight is not None:
+            item = await asyncio.shield(inflight)
+            if not item:
+                raise web.HTTPNotFound()
+            return _audio_range_response(request, item[1], item[0])
+        mp3_file = SHARE / 'ipa' / f'ipa_{idx:02d}.mp3'
+        if not mp3_file.is_file():
+            raise web.HTTPNotFound()
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        ipa_inflight[idx] = fut
+        item = None
+        try:
+            raw_mp3 = await loop.run_in_executor(_IO_POOL, mp3_file.read_bytes)
+            async with tts_sem:
+                wav = await _mp3_to_wav48(raw_mp3)
+            item = ('audio/wav', wav) if wav else ('audio/mpeg', raw_mp3)
+            ipa_wav_memo[idx] = item
+        finally:
+            ipa_inflight.pop(idx, None)
+            if not fut.done():
+                fut.set_result(item)
+        if not item:
+            raise web.HTTPNotFound()
+        return _audio_range_response(request, item[1], item[0])
+
+    # ---------- 学习工具箱：双孩课程表 + 晚间装书包核对单持久化 ----------
+    sched_path = STATE / 'kid_schedules.json'
+    sched_lock = asyncio.Lock()
+    sched_memo = {'data': None}
+
+    def _default_schedules() -> dict:
+        return {
+            'version': 1,
+            'kids': [
+                {
+                    'id': 'kid1',
+                    'name': '大宝',
+                    'periods': 7,
+                    'has_sat': False,
+                    'grid': {
+                        '1': ['语文', '数学', '英语', '物理', '历史', '体育', '自习'],
+                        '2': ['数学', '英语', '语文', '道法', '地理', '美术', '阅读'],
+                        '3': ['英语', '语文', '数学', '物理', '生物', '体育', '信息'],
+                        '4': ['语文', '数学', '英语', '历史', '音乐', '地理', '自习'],
+                        '5': ['数学', '英语', '语文', '物理', '体育', '班会', '阅读'],
+                        '6': ['', '', '', '', '', '', ''],
+                    },
+                    'daily_items': ['水杯装水', '校牌/红领巾', '文具盒检查', '需家长签字项'],
+                    'checked': {'day': '', 'keys': []},
+                },
+                {
+                    'id': 'kid2',
+                    'name': '二宝',
+                    'periods': 6,
+                    'has_sat': False,
+                    'grid': {
+                        '1': ['语文', '数学', '英语', '体育', '美术', '阅读', ''],
+                        '2': ['数学', '语文', '科学', '音乐', '道法', '写字', ''],
+                        '3': ['英语', '数学', '语文', '体育', '信息', '阅读', ''],
+                        '4': ['语文', '英语', '数学', '科学', '美术', '手工', ''],
+                        '5': ['数学', '语文', '英语', '体育', '音乐', '班会', ''],
+                        '6': ['', '', '', '', '', '', ''],
+                    },
+                    'daily_items': ['水杯装水', '红领巾/小黄帽', '削好铅笔橡皮', '需家长签字项'],
+                    'checked': {'day': '', 'keys': []},
+                },
+            ],
+        }
+
+    def _norm_kid_obj(raw_k: dict, idx: int) -> dict:
+        def_k = _default_schedules()['kids'][idx]
+        if not isinstance(raw_k, dict):
+            return def_k
+        name = str(raw_k.get('name') or def_k['name']).strip()[:12] or def_k['name']
+        try:
+            periods = max(5, min(9, int(raw_k.get('periods') or def_k['periods'])))
+        except (TypeError, ValueError):
+            periods = def_k['periods']
+        has_sat = bool(raw_k.get('has_sat', False))
+        raw_grid = raw_k.get('grid') if isinstance(raw_k.get('grid'), dict) else def_k['grid']
+        grid = {}
+        for d in ('1', '2', '3', '4', '5', '6'):
+            col = raw_grid.get(d) if isinstance(raw_grid.get(d), list) else []
+            clean_col = [str(x or '').strip()[:8] for x in col[:9]]
+            while len(clean_col) < 9:
+                clean_col.append('')
+            grid[d] = clean_col
+        raw_items = raw_k.get('daily_items')
+        if isinstance(raw_items, list):
+            daily_items = []
+            for it in raw_items[:12]:
+                s = str(it or '').strip()[:18]
+                if s and s not in daily_items:
+                    daily_items.append(s)
+        else:
+            daily_items = list(def_k['daily_items'])
+        chk = raw_k.get('checked') if isinstance(raw_k.get('checked'), dict) else {}
+        chk_day = str(chk.get('day') or '').strip()[:10]
+        chk_keys = []
+        if isinstance(chk.get('keys'), list):
+            for ck in chk['keys'][:40]:
+                cs = str(ck or '').strip()[:36]
+                if cs and cs not in chk_keys:
+                    chk_keys.append(cs)
+        return {
+            'id': f'kid{idx + 1}',
+            'name': name,
+            'periods': periods,
+            'has_sat': has_sat,
+            'grid': grid,
+            'daily_items': daily_items,
+            'checked': {'day': chk_day, 'keys': chk_keys},
+        }
+
+    def _load_schedules() -> dict:
+        if sched_memo['data'] is not None:
+            return sched_memo['data']
+        try:
+            raw = json.loads(sched_path.read_text(encoding='utf-8'))
+            raw_kids = raw.get('kids') if isinstance(raw, dict) and isinstance(raw.get('kids'), list) else []
+            data = {
+                'version': 1,
+                'kids': [
+                    _norm_kid_obj(raw_kids[0] if len(raw_kids) > 0 else None, 0),
+                    _norm_kid_obj(raw_kids[1] if len(raw_kids) > 1 else None, 1),
+                ],
+            }
+        except Exception:
+            data = _default_schedules()
+            for i in (0, 1):
+                data['kids'][i] = _norm_kid_obj(data['kids'][i], i)
+        sched_memo['data'] = data
+        return data
+
+    def _save_schedules(data: dict):
+        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp = sched_path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+        os.replace(tmp, sched_path)
+        sched_memo['data'] = data
+
+    async def schedules_api(request):
+        if request.method == 'GET':
+            return web.json_response({'ok': True, **_load_schedules()})
+        body = await body_of(request)
+        act = str(body.get('action') or '').strip()
+        kid_id = str(body.get('kid') or 'kid1').strip()
+        k_idx = 1 if kid_id == 'kid2' else 0
+        async with sched_lock:
+            data = json.loads(json.dumps(_load_schedules()))
+            kid = data['kids'][k_idx]
+            if act == 'set_cell':
+                d = str(body.get('day') or '').strip()
+                if d not in ('1', '2', '3', '4', '5', '6'):
+                    raise web.HTTPBadRequest()
+                try:
+                    p = int(body.get('period'))
+                except (TypeError, ValueError):
+                    raise web.HTTPBadRequest()
+                if not (0 <= p < 9):
+                    raise web.HTTPBadRequest()
+                subj = str(body.get('subject') or '').strip()[:8]
+                kid['grid'][d][p] = subj
+            elif act == 'update_kid':
+                if 'name' in body:
+                    nm = str(body.get('name') or '').strip()[:12]
+                    if nm:
+                        kid['name'] = nm
+                if 'periods' in body:
+                    try:
+                        kid['periods'] = max(5, min(9, int(body.get('periods'))))
+                    except (TypeError, ValueError):
+                        pass
+                if 'has_sat' in body:
+                    kid['has_sat'] = bool(body.get('has_sat'))
+                if isinstance(body.get('grid'), dict):
+                    kid = _norm_kid_obj({**kid, 'grid': body['grid']}, k_idx)
+                    data['kids'][k_idx] = kid
+            elif act == 'clear_grid':
+                for d in ('1', '2', '3', '4', '5', '6'):
+                    kid['grid'][d] = [''] * 9
+            elif act == 'toggle_bag':
+                t_day = str(body.get('target_day') or '').strip()[:10]
+                ikey = str(body.get('item_key') or '').strip()[:36]
+                if not t_day or not ikey:
+                    raise web.HTTPBadRequest()
+                if kid['checked'].get('day') != t_day:
+                    kid['checked'] = {'day': t_day, 'keys': []}
+                keys = kid['checked']['keys']
+                if ikey in keys:
+                    keys.remove(ikey)
+                elif len(keys) < 40:
+                    keys.append(ikey)
+            elif act == 'reset_bag':
+                t_day = str(body.get('target_day') or '').strip()[:10]
+                kid['checked'] = {'day': t_day, 'keys': []}
+            elif act == 'add_bag_item':
+                txt = str(body.get('text') or '').strip()[:18]
+                if not txt:
+                    return web.json_response({'ok': False, 'error': '请输入物品名称'}, status=400)
+                if txt not in kid['daily_items']:
+                    if len(kid['daily_items']) >= 12:
+                        return web.json_response({'ok': False, 'error': '常备物品最多 12 项'}, status=400)
+                    kid['daily_items'].append(txt)
+            elif act == 'del_bag_item':
+                txt = str(body.get('text') or '').strip()[:18]
+                kid['daily_items'] = [x for x in kid['daily_items'] if x != txt]
+            else:
+                raise web.HTTPBadRequest()
+            _save_schedules(data)
+            return web.json_response({'ok': True, **data})
+
+    # ---------- 闹钟留言：每日吃药 / 滴眼药水 / 维生素「防漏打卡」持久化 ----------
+    checkin_path = STATE / 'med_checkins.json'
+    checkin_lock = asyncio.Lock()
+    checkin_memo = {'data': None}
+    VALID_SLOTS = ('每日1次', '早间', '午间', '晚间', '睡前')
+
+    def _checkin_day_str(now_dt: dt.datetime | None = None) -> str:
+        # 凌晨 04:00 作为跨日分界，确保 00:30 睡前滴眼药水仍归入当天「睡前」不串日
+        cur = now_dt or dt.datetime.now(LOCAL_TZ)
+        return (cur - dt.timedelta(hours=4)).date().isoformat()
+
+    def _default_checkins() -> dict:
+        return {
+            'version': 1,
+            'items': [
+                {'id': 'c1', 'title': '每日按时吃药', 'who': '全家', 'cat': 'med', 'slots': ['早间', '晚间']},
+                {'id': 'c2', 'title': '护眼滴眼药水', 'who': '孩子', 'cat': 'eye', 'slots': ['早间', '睡前']},
+                {'id': 'c3', 'title': '维生素 / 钙片', 'who': '全家', 'cat': 'vit', 'slots': ['每日1次']},
+            ],
+            'logs': {},
+        }
+
+    def _load_checkins() -> dict:
+        if checkin_memo['data'] is not None:
+            return checkin_memo['data']
+        try:
+            raw = json.loads(checkin_path.read_text(encoding='utf-8'))
+            if not isinstance(raw, dict) or not isinstance(raw.get('items'), list):
+                raise ValueError('bad checkins')
+            items = []
+            for idx, it in enumerate(raw['items'][:16]):
+                if not isinstance(it, dict):
+                    continue
+                cid = re.sub(r'[^a-zA-Z0-9_-]', '', str(it.get('id') or f'c{idx + 1}'))[:16] or f'c{idx + 1}'
+                title = str(it.get('title') or '').strip()[:20]
+                if not title:
+                    continue
+                who = str(it.get('who') or '全家').strip()[:8] or '全家'
+                cat = str(it.get('cat') or 'med').strip()[:8]
+                if cat not in ('med', 'eye', 'vit'):
+                    cat = 'med'
+                raw_slots = it.get('slots') if isinstance(it.get('slots'), list) else ['每日1次']
+                slots = [s for s in (str(x).strip() for x in raw_slots) if s in VALID_SLOTS][:4] or ['每日1次']
+                items.append({'id': cid, 'title': title, 'who': who, 'cat': cat, 'slots': slots})
+            raw_logs = raw.get('logs') if isinstance(raw.get('logs'), dict) else {}
+            logs = {}
+            for d_k in sorted(raw_logs.keys())[-14:]:
+                if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(d_k)) and isinstance(raw_logs[d_k], dict):
+                    logs[str(d_k)] = {
+                        str(k)[:28]: str(v)[:8]
+                        for k, v in list(raw_logs[d_k].items())[:64]
+                        if isinstance(k, str) and isinstance(v, str)
+                    }
+            data = {'version': 1, 'items': items, 'logs': logs}
+        except Exception:
+            data = _default_checkins()
+        checkin_memo['data'] = data
+        return data
+
+    def _save_checkins(data: dict):
+        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Keep only most recent 14 days of logs
+        if isinstance(data.get('logs'), dict) and len(data['logs']) > 14:
+            keep = sorted(data['logs'].keys())[-14:]
+            data['logs'] = {k: data['logs'][k] for k in keep}
+        tmp = checkin_path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+        os.replace(tmp, checkin_path)
+        checkin_memo['data'] = data
+
+    def _checkins_public() -> dict:
+        data = _load_checkins()
+        now_dt = dt.datetime.now(LOCAL_TZ)
+        today_s = _checkin_day_str(now_dt)
+        today_log = data['logs'].get(today_s) or {}
+        total_slots = 0
+        done_slots = 0
+        for it in data['items']:
+            for sl in it['slots']:
+                total_slots += 1
+                if today_log.get(f"{it['id']}|{sl}"):
+                    done_slots += 1
+        # Recent 7-day completion overview
+        base_date = dt.date.fromisoformat(today_s)
+        recent7 = []
+        for delta in range(6, -1, -1):
+            ds = (base_date - dt.timedelta(days=delta)).isoformat()
+            dlog = data['logs'].get(ds) or {}
+            cnt = sum(1 for it in data['items'] for sl in it['slots'] if dlog.get(f"{it['id']}|{sl}"))
+            recent7.append({'day': ds[5:], 'done': cnt, 'total': total_slots})
+        return {
+            'ok': True,
+            'today': today_s,
+            'total': total_slots,
+            'done': done_slots,
+            'pending': max(0, total_slots - done_slots),
+            'items': data['items'],
+            'today_log': today_log,
+            'recent7': recent7,
+        }
+
+    def _checkins_summary() -> dict:
+        pub = _checkins_public()
+        return {'day': pub['today'], 'total': pub['total'], 'done': pub['done'], 'pending': pub['pending']}
+
+    async def checkins_api(request):
+        if request.method == 'GET':
+            return web.json_response(_checkins_public())
+        body = await body_of(request)
+        act = str(body.get('action') or '').strip()
+        async with checkin_lock:
+            data = json.loads(json.dumps(_load_checkins()))
+            now_dt = dt.datetime.now(LOCAL_TZ)
+            today_s = _checkin_day_str(now_dt)
+            tlog = data['logs'].setdefault(today_s, {})
+            if act in ('punch', 'unpunch'):
+                cid = str(body.get('id') or '').strip()[:16]
+                slot = str(body.get('slot') or '').strip()
+                it = next((x for x in data['items'] if x['id'] == cid), None)
+                if not it or slot not in it['slots']:
+                    raise web.HTTPBadRequest()
+                key = f'{cid}|{slot}'
+                if act == 'punch':
+                    tlog[key] = now_dt.strftime('%H:%M')
+                else:
+                    tlog.pop(key, None)
+            elif act == 'create':
+                title = str(body.get('title') or '').strip()[:20]
+                if not title:
+                    return web.json_response({'ok': False, 'error': '请填写或选择打卡项目'}, status=400)
+                if len(data['items']) >= 16:
+                    return web.json_response({'ok': False, 'error': '打卡项目最多 16 个'}, status=400)
+                who = str(body.get('who') or '全家').strip()[:8] or '全家'
+                cat = str(body.get('cat') or '').strip()[:8]
+                if cat not in ('med', 'eye', 'vit'):
+                    cat = 'eye' if ('眼' in title or 'OK镜' in title) else ('vit' if any(k in title for k in ('维', '钙', '叶黄素', '益生菌')) else 'med')
+                raw_slots = body.get('slots') if isinstance(body.get('slots'), list) else ['每日1次']
+                slots = [s for s in (str(x).strip() for x in raw_slots) if s in VALID_SLOTS][:4] or ['每日1次']
+                cid = 'c' + secrets.token_hex(3)
+                data['items'].append({'id': cid, 'title': title, 'who': who, 'cat': cat, 'slots': slots})
+            elif act == 'delete':
+                cid = str(body.get('id') or '').strip()[:16]
+                data['items'] = [x for x in data['items'] if x['id'] != cid]
+                for d_map in data['logs'].values():
+                    for k in [k for k in d_map if k.startswith(f'{cid}|')]:
+                        d_map.pop(k, None)
+            elif act == 'reset_today':
+                data['logs'][today_s] = {}
+            else:
+                raise web.HTTPBadRequest()
+            _save_checkins(data)
+            _forget_state()
+            return web.json_response(_checkins_public())
+
     app.router.add_get('/api/home/dict', get_dict_lookup)
     app.router.add_get('/api/home/dict/tts', get_dict_tts)
+    app.router.add_get('/api/home/dict/ipa/{id}', get_dict_ipa)
     app.router.add_get('/api/home/fx', get_fx_rates)
     app.router.add_get('/api/home/vocab', vocab_api)
     app.router.add_post('/api/home/vocab', vocab_api)
+    app.router.add_get('/api/home/schedules', schedules_api)
+    app.router.add_post('/api/home/schedules', schedules_api)
+    app.router.add_get('/api/home/checkins', checkins_api)
+    app.router.add_post('/api/home/checkins', checkins_api)
     async def preflight(_request):
         return web.Response(status=204)
 

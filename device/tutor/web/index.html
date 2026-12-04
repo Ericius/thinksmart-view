@@ -2236,6 +2236,14 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
 .dc-wrap.setup-only > .dc-card > :first-child { margin-top: auto; }
 .dc-wrap.setup-only > .dc-card > :last-child { margin-bottom: auto; }
 </style>
+<style id="claude-r24">
+/* ===== 2026-12-04 Claude r24：间隔号「·」用窄字形 =====
+   设备上的 Noto Sans CJK 把「·」排成一个汉字宽（15px），再加两边空格，「A · B」比设计稿宽一倍，
+   好几处说明文字因此被省略号截断。只把「·」这一个字符换成 Noto Sans 的窄点（unicode-range），
+   别的字一个不变；电脑上没有这个字体时这条规则自动跳过，显示不变。 */
+@font-face { font-family: "TS Dot"; src: local("Noto Sans"), local("NotoSans-Regular"); unicode-range: U+00B7; }
+html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", sans-serif; }
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -10320,7 +10328,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
         }
         const feynInpHtml = feynmanTextOpen
           ? `<div class="feyn-inp-row">
-              <input class="feyn-inp" id="feynmanTxtInp" maxlength="120" value="${esc(feynmanTextDraft)}" oninput="onFeynmanDraftInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();submitFeynmanTextDraft();}" placeholder="用一句话写下本题最关键的破题思路…">
+              <input class="feyn-inp" id="feynmanTxtInp" maxlength="120" data-kb-lang="zh" value="${esc(feynmanTextDraft)}" oninput="onFeynmanDraftInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();submitFeynmanTextDraft();}" placeholder="用一句话写下本题最关键的破题思路…">
               <button class="quiz-mini-btn" type="button" onclick="event.stopPropagation(); submitFeynmanTextDraft()">提交点评</button>
             </div>`
           : '';
@@ -14703,7 +14711,7 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
               </button>
             </div>
             <div class="dc-input-row">
-              <textarea class="dc-textarea" id="dcCustomWordsInput" oninput="setDictDraft(this.value)" placeholder="直接输入或粘贴听写词表（支持中文词语、英文单词+中文释义，空格/逗号/换行分隔，如：锲而不舍、人迹罕至、environment 环境）">${escHtml(dictDraftText)}</textarea>
+              <textarea class="dc-textarea" id="dcCustomWordsInput" data-kb-lang="zh" oninput="setDictDraft(this.value)" placeholder="直接输入或粘贴听写词表（支持中文词语、英文单词+中文释义，空格/逗号/换行分隔，如：锲而不舍、人迹罕至、environment 环境）">${escHtml(dictDraftText)}</textarea>
               <button class="btn-solid" style="height:auto;min-height:54px;padding:0 22px;" type="button" ${dictBusy ? 'disabled' : ''} onclick="startDictFromInput()">
                 ${ico('play')}生成词表准备听写
               </button>

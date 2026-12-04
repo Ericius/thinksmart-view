@@ -71,8 +71,8 @@ TOOLS = [
             '【铁律：凡是用户说「回主页」「回主界面」「回我们主页」「回到主页」「回桌面」「打开主页」「退出当前页面」「关闭当前页面」「返回主屏」，'
             '或从音乐/电台/服务器/AI讲题/设置/天气详情/倒数日/闹钟/留言板/计时/睡眠等任意界面要求返回或退出时，必须调用本工具并传 page="home"，'
             '严禁不调用工具只在口头说已经回到主页了！】'
-            '同时支持语音直达各页面：主页(home)、QQ音乐(music)、广播电台(radio)、服务器监控(server)、AI讲题(tutor)、学习工具箱(tools)、科学计算器(calculator)、英语词典(dictionary，可带 query 直接查英文单词或中文释义)、汇率换算(fx)、'
-            '天气详情(weather)、闹钟页(alarms)、家庭留言板(messages)、倒数日(countdown)、计时专注(timer)、助眠睡眠(sleep)、'
+            '同时支持语音直达各页面：主页(home)、QQ音乐(music)、广播电台(radio)、服务器监控(server)、AI讲题(tutor)、学习工具箱(tools)、科学计算器(calculator)、英语词典与48国际音标(dictionary，可带 query 查词或填 音标)、双孩明日课表与晚间书包清单(schedule)、汇率换算(fx)、'
+            '天气详情(weather)、闹钟页(alarms)、家庭留言板(messages)、每日吃药/滴眼药水/维生素防漏打卡(checkins)、倒数日(countdown)、计时专注(timer)、助眠睡眠(sleep)、'
             '系统设置(settings，可配 section 打开对应分类：display显示/sound声音与蓝牙投屏/net网络WiFi/voice小智/chat对话记录/weather天气城市/music音乐/study学习/sys系统)。'
         ),
         'inputSchema': {
@@ -80,8 +80,8 @@ TOOLS = [
             'properties': {
                 'page': {
                     'type': 'string',
-                    'enum': ['home', 'music', 'radio', 'server', 'tutor', 'tools', 'calculator', 'dictionary', 'fx', 'weather', 'alarms', 'messages', 'countdown', 'timer', 'sleep', 'settings'],
-                    'description': '目标页面：回主页填 home；学习工具箱填 tools；计算器填 calculator；英语词典/不规则动词/生词本填 dictionary；全球实时汇率换算填 fx',
+                    'enum': ['home', 'music', 'radio', 'server', 'tutor', 'tools', 'calculator', 'dictionary', 'schedule', 'fx', 'weather', 'alarms', 'messages', 'checkins', 'countdown', 'timer', 'sleep', 'settings'],
+                    'description': '目标页面：回主页填 home；学习工具箱填 tools；计算器填 calculator；英语词典/48国际音标/不规则动词/生词本填 dictionary；双孩明日课表与晚间装书包填 schedule；全球实时汇率换算填 fx；每日吃药/滴眼药水/维生素防漏打卡填 checkins',
                 },
                 'section': {
                     'type': 'string',

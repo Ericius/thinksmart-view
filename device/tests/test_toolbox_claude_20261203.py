@@ -1,10 +1,10 @@
 #!/opt/thinksmart-addons/venv/bin/python
-"""学习工具箱（科学计算 · 英语快查词典与不规则动词 · 全球实时汇率换算）静态与数据结构校验。
+"""学习工具箱（科学计算 · 英语词典与48国际音标 · 双孩明日课表与晚间装包 · 全球实时汇率换算）及防漏打卡静态与数据结构校验。
 只读页面与数据文件，不碰任何在跑的服务。
 1. 样式（study_tools.css）：字号不小于 15px、仅整数 px、字重仅 400/700、不用 font: 简写；古诗文与数理化速查已彻底移除。
-2. 脚本（study_tools.js）：保留滚动位置重画、点词连查与返回栈、例句整句朗读、不规则动词三态连读与随机10词抽查、生词本双模式背诵、31币种汇率换算。
-3. 数据（study_data.json v4）：保留不规则动词、易混动词与核心词库；古诗文与数理化（周期表/溶解性/单位换算/公式）数据已彻底清理。
-4. 主页（index.html & apps.json）：仅保留 calc/dict/fx 三标签，横竖屏底栏排序正确。"""
+2. 脚本（study_tools.js）：保留滚动位置重画、点词连查与返回栈、例句整句朗读、48国际音标真人点读与听音辨音、双孩课表与晚间书包核对、31币种汇率换算。
+3. 数据（study_data.json v5 & ipa/）：包含 48 个国际音标元数据与 48 个本地真人录音 MP3；古诗文与数理化数据已彻底清理。
+4. 主页（index.html & apps.json）：保留 calc/dict/sched/fx 四标签，闹钟留言集成防漏打卡（mpTabCheckin）。"""
 import json
 import os
 import pathlib
@@ -40,7 +40,7 @@ class ToolboxTests(unittest.TestCase):
         for s in ('.tl-hrow { display: flex; align-items: center; flex-wrap: wrap;',
                   '.tl-tag {\n  position: relative; height: 40px;',
                   ".tl-tag::before, .dc-clr-x::before, .dc-bank-tab::before",
-                  ".dc-more::before, .dc-wf::before, .dc-chip::before, .iv-mask::before, .vc-blank::before, .vc-btn::before { content: ''; position: absolute; inset: -4px; }",
+                  ".dc-more::before, .dc-wf::before, .dc-chip::before, .iv-mask::before, .vc-blank::before, .vc-btn::before,\n.ipa-wbtn::before, .sc-brush::before, .sc-bag-del::before, .sc-step-b::before { content: ''; position: absolute; inset: -4px; }",
                   '.uc-k svg { width: 32px; height: 32px;',
                   '.tl-pane sub, .tl-pane sup { font-size: 15px; line-height: 0; }',
                   '.iv-row.hd { position: sticky; top: 0;',
@@ -55,18 +55,24 @@ class ToolboxTests(unittest.TestCase):
                   'function sentWordsHtml(', 'function speakVerbThree(', 'function fuzzyLocalMatches(',
                   'function fxNumToInput(', 'function fxFmtRatio(', 'window.stopStudyAudio = ', 'window.resumeStudyTools = ',
                   'À-ÿ', "if (btn && btn.classList.contains('on'))", "split(/([A-Za-zÀ-ÿ]", "'__vocab__'", 'id="vcShuffle"',
-                  'window.lookupStudyWord = ', 'window.stopStudyTools = ', 'async function playTtsUrl(', 'const FX_LIST = [', 'id="dcBackBtn"', "'RAND10'", 'mask_en'):
+                  'window.lookupStudyWord = ', 'window.stopStudyTools = ', 'async function playTtsUrl(', 'const FX_LIST = [', 'id="dcBackBtn"', "'RAND10'", 'mask_en',
+                  'function speakIpaSingle(', 'function speakIpaCombo(', 'function renderSchedPane(', 'function computeSchedDays(', "'__ipa__'", "'__kid1__'"):
             self.assertIn(s, js)
         for gone in ('tlPoemPane', 'tlStemPane', 'renderStemPane', 'function elPos(', 'function ucUpdate('):
             self.assertNotIn(gone, js)
         self.assertNotIn('AudioContext', js, 'WebKitGTK 下 WebAudio 44.1kHz 流会和 PipeWire 48kHz 冲突导致卡顿')
         self.assertEqual(js.count('window.renderStudyTools = '), 1)
 
-    def test_03_dict_data_and_stem_removed(self):
+    def test_03_dict_data_ipa_and_stem_removed(self):
         d = self.data
-        self.assertEqual(d['version'], 4)
+        self.assertEqual(d['version'], 5)
         for gone in ('poems', 'classical_words', 'elements', 'chem_rhymes', 'solubility', 'unit_cats', 'formulas'):
             self.assertNotIn(gone, d)
+        self.assertEqual(len(d['ipa_phonemes']), 48)
+        self.assertEqual(sorted(x['id'] for x in d['ipa_phonemes']), list(range(1, 49)))
+        for idx in range(1, 49):
+            mp3 = SHARE / 'ipa' / f'ipa_{idx:02d}.mp3'
+            self.assertTrue(mp3.is_file() and mp3.stat().st_size > 2000, f'missing ipa_{idx:02d}.mp3')
         self.assertGreaterEqual(len(d['irregular_verbs']), 130)
         for v in d['irregular_verbs']:
             self.assertTrue(v['v'] and v['pt'] and v['pp'], v)
@@ -78,12 +84,17 @@ class ToolboxTests(unittest.TestCase):
         self.assertIn('function lastToolTab()', h)
         for gone in ('tlPoemPane', 'data-tl="poem"', 'tlStemPane', 'data-tl="stem"', '数理化速查'):
             self.assertNotIn(gone, h)
+        self.assertIn('id="tlSchedPane"', h)
+        self.assertIn('data-tl="sched"', h)
         self.assertIn('id="tlFxPane"', h)
         self.assertIn('data-tl="fx"', h)
+        self.assertIn('id="mpTabCheckin"', h)
+        self.assertIn('id="mpCheckinPane"', h)
+        self.assertIn('data-ckpunch=', h)
         self.assertIn('if (typeof window.stopStudyTools === \'function\') window.stopStudyTools();', h)
         self.assertIn('window.resumeStudyTools()', h)
         self.assertGreaterEqual(h.count('if (tlOpen()) closeToolPage();'), 9, '所有子页面/弹窗打开时都必须收起工具箱避免 z-index 遮挡')
-        self.assertIn("['calc', 'dict', 'fx']", h)
+        self.assertIn("['calc', 'dict', 'sched', 'fx']", h)
         self.assertIn('window.stopStudyTools()', h)
         self.assertIn("case 'tools': return openToolPage(lastToolTab());", h)
         self.assertIn("localStorage.setItem('ts.toolTab', t)", h)
@@ -99,6 +110,9 @@ class ToolboxTests(unittest.TestCase):
         self.assertNotIn('_read_json', py)
         for s in ('iter_chunked(32768)', '_is_valid_mp3', '_mp3_to_wav48', "'audio/wav'", '_audio_range_response', 'fanyi.baidu.com/gettts',
                   '_clean_dict_text', 'asyncio.gather', 'tts_sem', 'tts_inflight', 'fx_lock', '_fx_sane', 'r_d.status != 200',
+                  "app.router.add_get('/api/home/dict/ipa/{id}', get_dict_ipa)",
+                  "app.router.add_get('/api/home/schedules', schedules_api)",
+                  "app.router.add_get('/api/home/checkins', checkins_api)",
                   "app.router.add_get('/api/home/fx', get_fx_rates)", 'FX_SEED_RATES', 'hq.sinajs.cn/list=',
                   'FX_TTL = 12 * 3600', 'body = await body_of(request)'):
             self.assertIn(s, py)

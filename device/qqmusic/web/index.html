@@ -1427,6 +1427,14 @@ html[data-theme="light"] .search-input::placeholder { color: var(--muted); }
 html[data-theme="light"] .login-warn{background:#fff3df;color:#84510a;border-color:#e9c27f;box-shadow:0 6px 18px rgba(120,80,20,.18)}
 html[data-theme="light"] .login-warn.expired{background:#ffecec;color:#a42020;border-color:#f2a3a3}
 </style>
+<style id="claude-r24">
+/* ===== 2026-12-04 Claude r24：间隔号「·」用窄字形 =====
+   设备上的 Noto Sans CJK 把「·」排成一个汉字宽（15px），再加两边空格，「A · B」比设计稿宽一倍，
+   好几处说明文字因此被省略号截断。只把「·」这一个字符换成 Noto Sans 的窄点（unicode-range），
+   别的字一个不变；电脑上没有这个字体时这条规则自动跳过，显示不变。 */
+@font-face { font-family: "TS Dot"; src: local("Noto Sans"), local("NotoSans-Regular"); unicode-range: U+00B7; }
+body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", -apple-system, "Microsoft YaHei", sans-serif; }
+</style>
 </head>
 <body>
 

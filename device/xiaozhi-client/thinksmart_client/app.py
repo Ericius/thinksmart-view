@@ -1529,11 +1529,13 @@ class Client:
             'tutor': 'tutor', 'blackboard': 'tutor', '讲题': 'tutor', 'ai讲题': 'tutor', '黑板': 'tutor',
             'tools': 'tools', 'toolbox': 'tools', '工具': 'tools', '工具箱': 'tools', '学习工具': 'tools', '学习工具箱': 'tools',
             'calculator': 'calculator', 'calc': 'calculator', '计算器': 'calculator', '科学计算器': 'calculator', '科学计算': 'calculator', '算草': 'calculator',
-            'dictionary': 'dictionary', 'dict': 'dictionary', '词典': 'dictionary', '英语词典': 'dictionary', '查单词': 'dictionary', '不规则动词': 'dictionary', '生词本': 'dictionary', '我的生词本': 'dictionary', '背单词': 'dictionary',
+            'dictionary': 'dictionary', 'dict': 'dictionary', '词典': 'dictionary', '英语词典': 'dictionary', '查单词': 'dictionary', '不规则动词': 'dictionary', '生词本': 'dictionary', '我的生词本': 'dictionary', '背单词': 'dictionary', '音标': 'dictionary', '国际音标': 'dictionary', '音标点读': 'dictionary',
+            'schedule': 'schedule', 'sched': 'schedule', 'timetable': 'schedule', '课表': 'schedule', '课程表': 'schedule', '明日课表': 'schedule', '明天的课': 'schedule', '装书包': 'schedule', '大宝课表': 'schedule', '二宝课表': 'schedule',
             'fx': 'fx', 'currency': 'fx', 'exchange': 'fx', '汇率': 'fx', '汇率换算': 'fx', '换汇率': 'fx', '货币换算': 'fx', '外币换算': 'fx', '美元换算': 'fx', '日元换算': 'fx',
             'weather': 'weather', '天气': 'weather', '天气详情': 'weather',
             'alarms': 'alarms', 'alarm': 'alarms', '闹钟': 'alarms',
             'messages': 'messages', 'message': 'messages', 'inbox': 'messages', '留言': 'messages', '留言板': 'messages',
+            'checkins': 'checkins', 'checkin': 'checkins', '防漏打卡': 'checkins', '用药打卡': 'checkins', '吃药打卡': 'checkins', '吃药': 'checkins', '滴眼药水': 'checkins', '维生素': 'checkins',
             'countdown': 'countdown', 'countdowns': 'countdown', '倒数日': 'countdown',
             'timer': 'timer', 'focus': 'timer', '计时': 'timer', '计时器': 'timer', '专注': 'timer', '番茄钟': 'timer',
             'sleep': 'sleep', '睡眠': 'sleep', '助眠': 'sleep',
@@ -1553,9 +1555,11 @@ class Client:
                     ('设置', 'settings'),
                     ('主页', 'home'), ('主界面', 'home'), ('主屏', 'home'), ('桌面', 'home'), ('首页', 'home'),
                     ('音乐', 'music'), ('电台', 'radio'), ('服务器', 'server'), ('讲题', 'tutor'),
-                    ('词典', 'dictionary'), ('单词', 'dictionary'), ('动词', 'dictionary'), ('生词', 'dictionary'),
+                    ('词典', 'dictionary'), ('单词', 'dictionary'), ('动词', 'dictionary'), ('生词', 'dictionary'), ('音标', 'dictionary'),
+                    ('课表', 'schedule'), ('课程表', 'schedule'), ('明天的课', 'schedule'), ('装书包', 'schedule'),
                     ('汇率', 'fx'), ('货币', 'fx'), ('外币', 'fx'), ('美元', 'fx'), ('美金', 'fx'), ('日元', 'fx'), ('欧元', 'fx'), ('港币', 'fx'), ('英镑', 'fx'), ('韩元', 'fx'),
                     ('计算器', 'calculator'), ('科学计算', 'calculator'), ('工具', 'tools'),
+                    ('打卡', 'checkins'), ('吃药', 'checkins'), ('眼药水', 'checkins'), ('维生素', 'checkins'),
                     ('天气', 'weather'), ('闹钟', 'alarms'), ('留言', 'messages'), ('倒数日', 'countdown'),
                     ('计时', 'timer'), ('专注', 'timer'), ('睡眠', 'sleep'),
                 ):
@@ -1591,18 +1595,25 @@ class Client:
                     break
         clean_sec = sec if (target == 'settings' and sec in valid_secs) else ''
         clean_city = str(city or '').strip()[:24] if target == 'weather' else ''
-        clean_query = str(query or '').strip()[:48] if target == 'dictionary' else ''
+        clean_query = str(query or '').strip()[:48] if target in ('dictionary', 'schedule') else ''
         if target == 'dictionary':
             if clean_query in ('生词本', '我的生词本') or (not clean_query and '生词' in raw):
                 clean_query = '__vocab__'
             elif clean_query in ('不规则动词', '不规则动词表') or (not clean_query and '动词' in raw):
                 clean_query = '__verbs__'
+            elif clean_query in ('音标', '国际音标', '48音标', '音标点读') or (not clean_query and '音标' in raw):
+                clean_query = '__ipa__'
+        elif target == 'schedule':
+            if '二宝' in raw or '二宝' in clean_query or '弟弟' in raw or '妹妹' in raw:
+                clean_query = '__kid2__'
+            elif '大宝' in raw or '大宝' in clean_query or '哥哥' in raw or '姐姐' in raw:
+                clean_query = '__kid1__'
         labels = {
             'home': '设备主页（主界面）', 'music': 'QQ音乐界面', 'radio': '广播电台界面',
             'server': '服务器监控界面', 'tutor': 'AI讲题界面', 'tools': '学习工具箱',
-            'calculator': '科学计算器', 'dictionary': '英语快查词典', 'fx': '全球实时汇率换算',
+            'calculator': '科学计算器', 'dictionary': '英语快查词典与音标', 'schedule': '双孩明日课表与装包清单', 'fx': '全球实时汇率换算',
             'weather': '天气详情页',
-            'alarms': '闹钟页面', 'messages': '家庭留言板', 'countdown': '倒数日页面',
+            'alarms': '闹钟页面', 'messages': '家庭留言板', 'checkins': '每日吃药护眼防漏打卡', 'countdown': '倒数日页面',
             'timer': '计时专注页面', 'sleep': '助眠睡眠页面', 'settings': '系统设置页面',
         }
         try:

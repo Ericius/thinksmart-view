@@ -1,4 +1,4 @@
-/* ThinkSmart View 学习工具箱交互（英语快查词典 · 不规则动词与生词本 · 全球实时汇率换算） */
+/* ThinkSmart View 学习工具箱交互（英语词典 · 48国际音标真人点读 · 双孩明日课表与晚间装包 · 全球实时汇率换算） */
 (() => {
   'use strict';
 
@@ -9,10 +9,10 @@
   const HIST_KEY = 'ts.dictHist.v1';
   const TR_MAX = 6;
 
-  let DATA = null, dataLoading = null, ttsQueueTimer = 0, ttsPlaySeq = 0;
+  let DATA = null, dataLoading = null, schedLoading = null, ttsQueueTimer = 0, ttsPlaySeq = 0;
   const stTool = {
-    // Dict
-    dictTab: 'lookup',     // lookup | verbs | vocab
+    // Dict + 48 IPA
+    dictTab: 'lookup',     // lookup | ipa | verbs | vocab
     q: '',
     kbHide: false,
     bankCat: 'hist',       // hist | 中考 | 高考 | 写作替换
@@ -24,6 +24,15 @@
     offline: false,
     lookupSeq: 0,
     hist: loadHist(),
+    ipaGrp: 'ALL',         // ALL | VOW | CON
+    ipaCurId: 1,
+    ipaQuiz: false,
+    ipaQTarget: 0,
+    ipaQOpts: [],
+    ipaQPicked: 0,
+    ipaQOk: 0,
+    ipaQTot: 0,
+    ipaQStreak: 0,
     verbGrp: 'ALL',        // ALL | CONF | RAND10 | AAA | ABA | ABB | ABC
     verbRand: [],
     verbMask: false,
@@ -32,6 +41,12 @@
     vocabLoaded: false,
     vcMode: 'all',         // all | mask_zh (看英想中) | mask_en (看中想英)
     vcRev: new Set(),
+    // Two-Kid Schedule + Bag Checklist
+    schedData: null,
+    scKid: 'kid1',         // kid1 | kid2
+    scEdit: false,
+    scBrush: '语文',
+    scViewDow: 0,          // 0 = 自动锁定「第二天上课日」，1..6 = 临时预览指定星期
     // FX
     fxGrp: 'hot',          // hot | all | asia | euus | other
     fxBase: 'CNY',
@@ -72,6 +87,20 @@
       const r = await api('/api/home/vocab');
       if (r && Array.isArray(r.items)) stTool.vocab = r.items;
     } catch (e) { stTool.vocabLoaded = false; }
+  }
+
+  async function ensureSchedules() {
+    if (stTool.schedData) return stTool.schedData;
+    if (!schedLoading) {
+      schedLoading = api('/api/home/schedules')
+        .then(j => {
+          if (j && Array.isArray(j.kids)) stTool.schedData = { version: j.version || 1, kids: j.kids };
+          schedLoading = null;
+          return stTool.schedData;
+        })
+        .catch(() => { schedLoading = null; return null; });
+    }
+    return schedLoading;
   }
 
   function loadHist() {
@@ -177,9 +206,11 @@
     window.addEventListener('pointerup', off, true);
     window.addEventListener('pointercancel', off, true);
 
-    // 支持外接键盘在「英语词典」「汇率换算」直接输入
+    // 支持外接键盘在「英语词典」「汇率换算」直接输入（排除真实 input 框聚焦态）
     window.addEventListener('keydown', e => {
       if (!root.classList.contains('show') || $('modal').classList.contains('show')) return;
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tool = root.dataset.tool;
       if (tool === 'dict' && stTool.dictTab === 'lookup') {
@@ -208,7 +239,7 @@
       if (!aud.paused) { try { aud.pause(); } catch (e) {} }
       try { aud.removeAttribute('src'); aud.load(); } catch (e) {}
     }
-    document.querySelectorAll('.iv-spk.on, .dc-tts-btn.on, .dc-sent-spk.on, .vc-btn.on').forEach(b => b.classList.remove('on'));
+    document.querySelectorAll('.iv-spk.on, .dc-tts-btn.on, .dc-sent-spk.on, .vc-btn.on, .ipa-play-btn.on, .ipa-wbtn.on').forEach(b => b.classList.remove('on'));
   }
 
   // 直接用原生 <audio> 播放后端解码好的 48kHz WAV（避免 WebKitGTK WebAudio 44.1kHz 流触发 ARM 重采样卡顿）
@@ -246,6 +277,8 @@
       : '';
   }
 
+  const ipaUrlFor = id => `/api/home/dict/ipa/${id}`;
+
   function speakWord(w, type = 2, btn = null) {
     if (btn && btn.classList.contains('on')) { stopDictAudio(); return; }
     const url = ttsUrlFor(w, type);
@@ -258,6 +291,51 @@
       if (btn) btn.classList.remove('on');
       if (res === 'err') toast('发音需要联网');
     });
+  }
+
+  function speakIpaSingle(id, btn = null) {
+    if (btn && btn.classList.contains('on')) { stopDictAudio(); return; }
+    stopDictAudio();
+    const seq = ttsPlaySeq;
+    if (btn) btn.classList.add('on');
+    playTtsUrl(ipaUrlFor(id)).then(res => {
+      if (seq !== ttsPlaySeq) return;
+      if (btn) btn.classList.remove('on');
+      if (res === 'err') toast('音标音频读取失败');
+    });
+  }
+
+  async function speakIpaCombo(item, btn = null) {
+    if (!item) return;
+    if (btn && btn.classList.contains('on')) { stopDictAudio(); return; }
+    stopDictAudio();
+    const seq = ttsPlaySeq;
+    if (btn) btn.classList.add('on');
+    const r0 = await playTtsUrl(ipaUrlFor(item.id));
+    if (seq === ttsPlaySeq && r0 === 'ok') {
+      const wUrls = (item.words || []).map(w => ttsUrlFor(w[0], 1)).filter(Boolean);
+      for (let i = 0; i < wUrls.length; i++) {
+        await new Promise(r => { ttsQueueTimer = setTimeout(r, 180); });
+        if (seq !== ttsPlaySeq) break;
+        const rw = await playTtsUrl(wUrls[i]);
+        if (seq !== ttsPlaySeq || rw === 'abort') break;
+        if (rw === 'err') { toast('单音已读，例词发音需要联网'); break; }
+      }
+    }
+    if (btn && seq === ttsPlaySeq) btn.classList.remove('on');
+  }
+
+  async function speakIpaPair(idA, idB, btn = null) {
+    if (btn && btn.classList.contains('on')) { stopDictAudio(); return; }
+    stopDictAudio();
+    const seq = ttsPlaySeq;
+    if (btn) btn.classList.add('on');
+    const r1 = await playTtsUrl(ipaUrlFor(idA));
+    if (seq === ttsPlaySeq && r1 === 'ok') {
+      await new Promise(r => { ttsQueueTimer = setTimeout(r, 240); });
+      if (seq === ttsPlaySeq) await playTtsUrl(ipaUrlFor(idB));
+    }
+    if (btn && seq === ttsPlaySeq) btn.classList.remove('on');
   }
 
   // 不规则动词三态连读：依次朗读原形 → 过去式 → 过去分词（点击播放中的按钮可随时停止）
@@ -312,7 +390,7 @@
     } catch (e) { toast('保存生词失败'); }
   }
 
-  /* ==================== 1. 英语快查词典 + 不规则动词 + 生词本 ==================== */
+  /* ==================== 1. 英语快查词典 + 48国际音标点读 + 不规则动词 + 生词本 ==================== */
   let dictTimer = 0;
   function ivEntry(iv) {
     return {
@@ -476,7 +554,7 @@
     if (loc) {
       setCurWord(loc, fromJump);
       pushHist(loc.w || word, loc);
-      fromJump = false; // 已经压栈过一次，在线补全不再重复压栈
+      fromJump = false;
     }
     renderDictBankBar();
     renderDictSugs();
@@ -583,7 +661,6 @@
     }).join('');
     const moreHtml = long ? `<button type="button" class="dc-more" id="dcMore">${stTool.trFull ? '收起释义' : '展开全部释义'}</button>` : '';
 
-    // 拼写纠错横幅（若当前查询词与当前词不同且存在拼写纠错建议）
     const allTypos = [...stTool.typos, ...fuzzyLocalMatches(q)].filter((v, i, a) => a.findIndex(t => t.w.toLowerCase() === v.w.toLowerCase()) === i);
     const showTypoBox = q && String(e.w || '').toLowerCase() !== q.toLowerCase() && allTypos.length > 0;
     const typoHtml = showTypoBox
@@ -592,14 +669,12 @@
         ).join('')}</div></div>`
       : '';
 
-    // 汉译英可点英文词条
     const ceHtml = (e.ce_words && e.ce_words.length)
       ? `<div class="dc-sec"><small>点英文词查看详细音标、用法与例句</small><div class="dc-chips">${e.ce_words.map(c =>
           `<button type="button" class="dc-chip" data-jump="${esc(c.w)}"><b>${esc(c.w)}</b><span>${esc(c.m)}</span></button>`
         ).join('')}</div></div>`
       : '';
 
-    // 词形变化（可点连查）
     const wfHtml = (e.wfs && e.wfs.length)
       ? `<div class="dc-wfs">${e.wfs.map(w => {
           const target = cleanWordToken(w.v);
@@ -607,35 +682,30 @@
         }).join('')}</div>`
       : '';
 
-    // 同根派生词族（语法填空词形转换核心！）
     const relHtml = (e.rels && e.rels.length)
       ? `<div class="dc-sec"><small><span>同根派生词族（语法填空必考词性转换 · 点词连查）</span></small><div class="dc-chips">${e.rels.map(r =>
           `<button type="button" class="dc-chip" data-jump="${esc(r.w)}"><em>${esc(r.pos)}</em><b>${esc(r.w)}</b><span>${esc(r.m)}</span></button>`
         ).join('')}</div></div>`
       : '';
 
-    // 近义词与写作高级替换
     const synoHtml = (e.synos && e.synos.length)
       ? `<div class="dc-sec"><small><span>近义词与写作替换（点词连查）</span></small><div class="dc-chips">${e.synos.flatMap(s =>
           s.ws.map(w => `<button type="button" class="dc-chip" data-jump="${esc(w)}"><b>${esc(w)}</b><span>${esc(s.pos)} ${esc(s.m)}</span></button>`)
         ).slice(0, 8).join('')}</div></div>`
       : '';
 
-    // 近义易混词辨析（完形填空核心！）
     const discHtml = (e.discrim && e.discrim.length)
       ? `<div class="dc-sec"><small><span>易混近义词辨析（完形填空高频）</span></small>${e.discrim.map(d =>
           `<div class="dc-disc"><button type="button" data-jump="${esc(d.w)}">${esc(d.w)}</button><span>${esc(d.u)}</span></div>`
         ).join('')}</div>`
       : '';
 
-    // 高频考点与固定搭配
     const phHtml = (e.phrases && e.phrases.length)
       ? `<div class="dc-sec"><small><span>高频考点与固定搭配</span></small>${e.phrases.map(p =>
           `<div class="dc-phr"><b>${esc(p.p)}</b><span>${esc(p.m)}</span></div>`
         ).join('')}</div>`
       : '';
 
-    // 双语例句（支持点任意生词连查 + 右侧整句真人发音）
     const stHtml = (e.sents && e.sents.length)
       ? `<div class="dc-sec"><small><span>双语例句（点句中任意生词即可连查 · 点喇叭整句朗读）</span></small>${e.sents.map(s =>
           `<div class="dc-sent"><div class="dc-sent-txt"><div class="dc-sent-en">${sentWordsHtml(s.en, e.w)}</div><div class="dc-sent-zh">${esc(s.zh)}</div></div><button type="button" class="dc-sent-spk" data-stts="${esc(s.en)}" aria-label="朗读例句">${ICO_SPK}</button></div>`
@@ -697,14 +767,113 @@
     stTool.verbRevealed.clear();
   }
 
+  /* ----- 48 国际音标真人点读与听音辨音 ----- */
+  const ipaList = () => (DATA && Array.isArray(DATA.ipa_phonemes)) ? DATA.ipa_phonemes : [];
+  const ipaById = id => ipaList().find(x => x.id === +id) || ipaList()[0] || null;
+
+  function ipaFiltered() {
+    const all = ipaList();
+    if (stTool.ipaGrp === 'VOW') return all.filter(x => x.cat.startsWith('v_'));
+    if (stTool.ipaGrp === 'CON') return all.filter(x => x.cat.startsWith('c_'));
+    return all;
+  }
+
+  function rollIpaQuiz(autoSpeak = true) {
+    const pool = ipaFiltered();
+    if (pool.length < 4) return;
+    const target = pool[Math.floor(Math.random() * pool.length)];
+    const sameMajor = ipaList().filter(x => x.id !== target.id && x.cat[0] === target.cat[0]);
+    const opts = [target.id];
+    if (target.pair && sameMajor.some(x => x.id === target.pair)) opts.push(target.pair);
+    const shuffled = sameMajor.slice().sort(() => Math.random() - 0.5);
+    for (const cand of shuffled) {
+      if (opts.length >= 4) break;
+      if (!opts.includes(cand.id)) opts.push(cand.id);
+    }
+    opts.sort(() => Math.random() - 0.5);
+    stTool.ipaQTarget = target.id;
+    stTool.ipaQOpts = opts;
+    stTool.ipaQPicked = 0;
+    stTool.ipaCurId = target.id;
+    if (autoSpeak) speakIpaSingle(target.id);
+  }
+
+  function renderIpaDetailHtml() {
+    if (stTool.ipaQuiz) {
+      if (!stTool.ipaQTarget || stTool.ipaQOpts.length < 4) rollIpaQuiz(false);
+      const target = ipaById(stTool.ipaQTarget);
+      const picked = stTool.ipaQPicked ? ipaById(stTool.ipaQPicked) : null;
+      const answered = !!stTool.ipaQPicked;
+      const isRight = answered && stTool.ipaQPicked === stTool.ipaQTarget;
+      return `
+        <div class="ipa-det-hd">
+          <span class="ipa-badge">听音辨音自测</span>
+          <span class="tl-prog num" style="margin-left:auto">答对 ${stTool.ipaQOk} / ${stTool.ipaQTot}${stTool.ipaQStreak >= 2 ? ` · 连对 ${stTool.ipaQStreak}` : ''}</span>
+        </div>
+        <div class="ipa-quiz-box">
+          <div class="ipa-acts">
+            <button type="button" class="ipa-play-btn" id="ipaQReplay">${ICO_SPK}<span>再听一遍目标音</span></button>
+            ${answered && !isRight && target ? `<button type="button" class="ipa-play-btn sub" id="ipaQCompare">⇄ 对比 ${esc(picked.sym)} 与 ${esc(target.sym)}</button>` : ''}
+            ${answered ? '<button type="button" class="ipa-play-btn sub" id="ipaQNext">下一题 →</button>' : ''}
+          </div>
+          <div class="ipa-q-opts" id="ipaQOpts">
+            ${stTool.ipaQOpts.map(oid => {
+              const o = ipaById(oid);
+              if (!o) return '';
+              let cls = '';
+              if (answered) {
+                if (oid === stTool.ipaQTarget) cls = ' ok';
+                else if (oid === stTool.ipaQPicked) cls = ' bad';
+              }
+              return `<button type="button" class="ipa-q-opt${cls}" data-iqo="${oid}"><span>${esc(o.sym)}</span>${answered ? `<small>${esc(o.words[0][0])}</small>` : ''}</button>`;
+            }).join('')}
+          </div>
+          <div class="ipa-q-msg">${!answered
+            ? '仔细听真人发音，从上面 4 个易混音标中选出刚读的那一个'
+            : (isRight
+              ? `回答正确！${esc(target.sym)} · 代表词 ${esc(target.words[0][0])}（${esc(target.words[0][2])}）`
+              : `刚才读的是 ${esc(target.sym)}（${esc(target.words[0][0])}），你选的是 ${esc(picked ? picked.sym : '')}，可点对比再听一次`)}</div>
+        </div>`;
+    }
+
+    const cur = ipaById(stTool.ipaCurId);
+    if (!cur) return '<div class="dc-empty">点任意音标听真人发音</div>';
+    const pair = cur.pair ? ipaById(cur.pair) : null;
+    return `
+      <div class="ipa-det-hd">
+        <div class="ipa-big">${esc(cur.sym)}</div>
+        <span class="ipa-badge${cur.voice === 'vd' ? ' vd' : ''}">${esc(cur.tag)}</span>
+      </div>
+      <div class="ipa-acts" id="ipaDetActs">
+        <button type="button" class="ipa-play-btn" data-ipaspk="${cur.id}">${ICO_SPK}<span>单音点读</span></button>
+        <button type="button" class="ipa-play-btn sub" data-ipacombo="${cur.id}">${ICO_SPK}<span>音标+三词连读</span></button>
+        ${pair ? `<button type="button" class="ipa-play-btn sub" data-ipapair="${cur.id},${pair.id}">⇄ 对比 ${esc(pair.sym)}</button>` : ''}
+      </div>
+      <div class="ipa-tip-box">
+        <p>${esc(cur.tip)}</p>
+        <div class="ipa-let">常见发音字母组合：<b>${esc(cur.letters)}</b></div>
+      </div>
+      <div class="tl-scroll" data-sk="ipadet">
+        <div class="ipa-words">
+          ${(cur.words || []).map(([w, ph, zh]) => `
+            <div class="ipa-wrow">
+              <b>${esc(w)}</b><i>${esc(ph)}</i><span>${esc(zh)}</span>
+              <button type="button" class="ipa-wbtn" data-ipawtts="${esc(w)}">${ICO_SPK}<span>读词</span></button>
+              <button type="button" class="ipa-wbtn" data-ipawjmp="${esc(w)}"><span>详解</span></button>
+            </div>`).join('')}
+        </div>
+      </div>`;
+  }
+
   function renderDictPane(opt) {
     const pane = $('tlDictPane');
     if (!pane || !DATA) return;
     const t = stTool.dictTab;
     const subBar = `
       <div class="tl-subbar" id="dcSubBar">
-        <button type="button" class="tl-subpill${t === 'lookup' ? ' on' : ''}" data-dtab="lookup">快查词典与发音</button>
-        <button type="button" class="tl-subpill${t === 'verbs' ? ' on' : ''}" data-dtab="verbs">不规则动词速查 (${DATA.irregular_verbs.length})</button>
+        <button type="button" class="tl-subpill${t === 'lookup' ? ' on' : ''}" data-dtab="lookup">快查词典</button>
+        <button type="button" class="tl-subpill${t === 'ipa' ? ' on' : ''}" data-dtab="ipa">48音标点读</button>
+        <button type="button" class="tl-subpill${t === 'verbs' ? ' on' : ''}" data-dtab="verbs">不规则动词 (${DATA.irregular_verbs.length})</button>
         <button type="button" class="tl-subpill${t === 'vocab' ? ' on' : ''}" data-dtab="vocab">我的生词本 (${stTool.vocab.length})</button>
       </div>`;
 
@@ -803,6 +972,114 @@
       return;
     }
 
+    if (t === 'ipa') {
+      const secs = [
+        ['v_long', '长元音 (5) · 饱满拉长', false],
+        ['v_short', '短元音 (7) · 短促有力', false],
+        ['v_diph', '双元音 (8) · 前长后短自然滑动', false],
+        ['c_pair', '清浊成对辅音 (20) · 蓝标清音送气 / 橙标浊音振声带', true],
+        ['c_other', '其他辅音 (8) · 鼻音 / 摩擦 / 舌边 / 半元音', false],
+      ].filter(([cat]) => stTool.ipaGrp === 'ALL' || (stTool.ipaGrp === 'VOW' ? cat.startsWith('v_') : cat.startsWith('c_')));
+
+      const chartHtml = secs.map(([cat, title, isPair]) => {
+        const items = ipaList().filter(x => x.cat === cat);
+        return `<div class="ipa-sec">
+          <div class="ipa-sec-hd"><span>${esc(title)}</span></div>
+          <div class="ipa-grid${isPair ? ' pairs' : ''}">
+            ${items.map(it => {
+              const vTag = it.voice ? `<em>${it.voice === 'vl' ? '清' : '浊'}</em>` : '';
+              return `<button type="button" class="ipa-cell${it.voice === 'vd' ? ' vd' : ''}${!stTool.ipaQuiz && stTool.ipaCurId === it.id ? ' on' : ''}" data-ipa="${it.id}">
+                <div class="ipa-cell-top"><b>${esc(it.sym)}</b>${vTag}</div>
+                <span>${esc(it.words[0][0])}</span>
+              </button>`;
+            }).join('')}
+          </div>
+        </div>`;
+      }).join('');
+
+      paint(pane, subBar + `
+        <div class="ipa-split">
+          <section class="tl-card ipa-left">
+            <div class="tl-hrow" id="ipaTopBar">
+              <span class="tl-seg" role="group" aria-label="音标分类">
+                <button type="button" class="tl-seg-b${stTool.ipaGrp === 'ALL' ? ' on' : ''}" data-ipag="ALL">全部 48 音</button>
+                <button type="button" class="tl-seg-b${stTool.ipaGrp === 'VOW' ? ' on' : ''}" data-ipag="VOW">元音 20</button>
+                <button type="button" class="tl-seg-b${stTool.ipaGrp === 'CON' ? ' on' : ''}" data-ipag="CON">辅音 28</button>
+              </span>
+              <span class="tl-hrow-end">
+                <button type="button" class="tl-tag${stTool.ipaQuiz ? ' on' : ''}" id="ipaQuizBtn">${stTool.ipaQuiz ? '退出自测' : '听音辨音自测'}</button>
+              </span>
+            </div>
+            <div class="tl-scroll" id="ipaChart" data-sk="ipa">${chartHtml}</div>
+          </section>
+          <section class="tl-card ipa-right" id="ipaRight">${renderIpaDetailHtml()}</section>
+        </div>`, opt);
+
+      bindDictSubBar();
+      fastTap($('ipaTopBar'), '[data-ipag]', el => {
+        stTool.ipaGrp = el.dataset.ipag;
+        const first = ipaFiltered()[0];
+        if (first && !ipaFiltered().some(x => x.id === stTool.ipaCurId)) stTool.ipaCurId = first.id;
+        if (stTool.ipaQuiz) rollIpaQuiz(true);
+        renderDictPane({ keep: true });
+      });
+      if ($('ipaQuizBtn')) bindFastPress($('ipaQuizBtn'), () => {
+        stTool.ipaQuiz = !stTool.ipaQuiz;
+        if (stTool.ipaQuiz) rollIpaQuiz(true);
+        else stopDictAudio();
+        renderDictPane({ keep: true });
+      });
+      $('ipaChart').addEventListener('click', e => {
+        const cell = e.target.closest('[data-ipa]');
+        if (!cell) return;
+        const id = +cell.dataset.ipa;
+        stTool.ipaQuiz = false;
+        stTool.ipaCurId = id;
+        renderDictPane({ keep: true });
+        speakIpaSingle(id);
+      });
+      $('ipaRight').addEventListener('click', e => {
+        const spk = e.target.closest('[data-ipaspk]');
+        if (spk) { speakIpaSingle(+spk.dataset.ipaspk, spk); return; }
+        const cmb = e.target.closest('[data-ipacombo]');
+        if (cmb) { speakIpaCombo(ipaById(+cmb.dataset.ipacombo), cmb); return; }
+        const pr = e.target.closest('[data-ipapair]');
+        if (pr) {
+          const [a, b] = pr.dataset.ipapair.split(',').map(Number);
+          speakIpaPair(a, b, pr);
+          return;
+        }
+        const wt = e.target.closest('[data-ipawtts]');
+        if (wt) { speakWord(wt.dataset.ipawtts, 1, wt); return; }
+        const wj = e.target.closest('[data-ipawjmp]');
+        if (wj) {
+          stTool.dictTab = 'lookup';
+          stTool.q = wj.dataset.ipawjmp;
+          renderDictPane();
+          selectDictWord(wj.dataset.ipawjmp, true);
+          return;
+        }
+        if (e.target.closest('#ipaQReplay')) { speakIpaSingle(stTool.ipaQTarget, $('ipaQReplay')); return; }
+        if (e.target.closest('#ipaQCompare')) { speakIpaPair(stTool.ipaQPicked, stTool.ipaQTarget, $('ipaQCompare')); return; }
+        if (e.target.closest('#ipaQNext')) { rollIpaQuiz(true); renderDictPane({ keep: true }); return; }
+        const optBtn = e.target.closest('[data-iqo]');
+        if (optBtn) {
+          const oid = +optBtn.dataset.iqo;
+          if (!stTool.ipaQPicked) {
+            stTool.ipaQPicked = oid;
+            stTool.ipaQTot++;
+            if (oid === stTool.ipaQTarget) { stTool.ipaQOk++; stTool.ipaQStreak++; }
+            else stTool.ipaQStreak = 0;
+            renderDictPane({ keep: true });
+            speakIpaSingle(oid);
+          } else {
+            speakIpaSingle(oid);
+          }
+        }
+      });
+      return;
+    }
+
     if (t === 'verbs') {
       const grps = [
         ['ALL', '全部'],
@@ -815,7 +1092,7 @@
       ];
       let bodyHtml = '', prog = '';
       if (stTool.verbGrp === 'CONF') {
-        bodyHtml = `<div class="fm-grid">${DATA.confusing_verbs.map(c => `<div class="fm-card"><h4><span>${esc(c.title)}</span><em class="st-sr">必辨</em></h4>${c.rows.map(r => `<p>• ${esc(r)}</p>`).join('')}</div>`).join('')}</div>`;
+        bodyHtml = `<div class="iv-conf-grid">${DATA.confusing_verbs.map(c => `<div class="iv-conf-card"><h4><span>${esc(c.title)}</span><em>必辨</em></h4>${c.rows.map(r => `<p>• ${esc(r)}</p>`).join('')}</div>`).join('')}</div>`;
       } else {
         if (stTool.verbGrp === 'RAND10' && !stTool.verbRand.length) rollRandomVerbs();
         const list = stTool.verbGrp === 'RAND10'
@@ -970,7 +1247,290 @@
     fastTap($('dcSubBar'), '[data-dtab]', el => { stopDictAudio(); stTool.dictTab = el.dataset.dtab; renderDictPane(); });
   }
 
-  /* ==================== 2. 全球主要货币实时汇率换算 ==================== */
+  /* ==================== 2. 双孩明日课表 + 晚间装书包核对清单 ==================== */
+  const DOW_ZH = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  const SUBJ_BRUSHES = ['语文', '数学', '英语', '物理', '化学', '道法', '历史', '地理', '生物', '科学', '体育', '音乐', '美术', '信息', '阅读', '写字', '班会', '自习'];
+  const NO_BOOK_SUBJS = new Set(['自习', '班会', '午休', '休息', '眼操', '大课间', '社团', '活动']);
+  const SUBJ_GEAR_RULES = [
+    [s => /体育|足球|篮球|跳绳|体锻/.test(s), 'gear:pe', '跳绳 · 运动鞋服'],
+    [s => /美术|绘画|书法|手工/.test(s), 'gear:art', '画笔美术工具袋'],
+    [s => /音乐|器乐|合唱|竖笛/.test(s), 'gear:mus', '音乐书 / 竖笛'],
+    [s => /英语|外教/.test(s), 'gear:en', '英语听写本'],
+    [s => /科学|物理|化学|实验/.test(s), 'gear:sci', '实验册 / 作图尺规'],
+  ];
+
+  function fmtLocalIso(d) {
+    const p2 = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  }
+
+  function computeSchedDays(kid) {
+    const now = new Date();
+    const jsDay = now.getDay(); // 0=Sun .. 6=Sat
+    const todayDow = jsDay === 0 ? 7 : jsDay;
+    const satHasClass = !!(kid.has_sat && (kid.grid['6'] || []).slice(0, kid.periods).some(Boolean));
+    let addDays = 1, tmrDow = 1, tmrLabel = '明日';
+    if (todayDow >= 1 && todayDow <= 4) {
+      tmrDow = todayDow + 1;
+      addDays = 1;
+      tmrLabel = '明日';
+    } else if (todayDow === 5) {
+      if (satHasClass) { tmrDow = 6; addDays = 1; tmrLabel = '明日'; }
+      else { tmrDow = 1; addDays = 3; tmrLabel = '下周一'; }
+    } else if (todayDow === 6) {
+      tmrDow = 1; addDays = 2; tmrLabel = '下周一';
+    } else {
+      tmrDow = 1; addDays = 1; tmrLabel = '明日';
+    }
+    const maxDow = kid.has_sat ? 6 : 5;
+    const activeDow = (stTool.scViewDow >= 1 && stTool.scViewDow <= maxDow) ? stTool.scViewDow : tmrDow;
+    // Target date ISO for checklist storage
+    const targetDt = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (activeDow === tmrDow) {
+      targetDt.setDate(targetDt.getDate() + addDays);
+    } else {
+      let diff = activeDow - todayDow;
+      if (diff <= 0) diff += 7;
+      targetDt.setDate(targetDt.getDate() + diff);
+    }
+    return {
+      todayDow,
+      tmrDow,
+      tmrLabel,
+      activeDow,
+      isPreview: activeDow !== tmrDow,
+      targetIso: fmtLocalIso(targetDt),
+    };
+  }
+
+  function buildBagItems(kid, activeDow) {
+    const col = (kid.grid[String(activeDow)] || []).slice(0, kid.periods);
+    const subjs = [];
+    for (const raw of col) {
+      const s = String(raw || '').trim();
+      if (s && !subjs.includes(s)) subjs.push(s);
+    }
+    const items = [];
+    for (const s of subjs) {
+      if (!NO_BOOK_SUBJS.has(s)) {
+        items.push({ key: `sub:${s}`, txt: `${s}课本与作业`, tag: '明日课', tagCls: 'subj', del: '' });
+      }
+    }
+    const addedGear = new Set();
+    for (const s of subjs) {
+      for (const [pred, gKey, gTxt] of SUBJ_GEAR_RULES) {
+        if (pred(s) && !addedGear.has(gKey)) {
+          addedGear.add(gKey);
+          items.push({ key: gKey, txt: gTxt, tag: s, tagCls: 'gear', del: '' });
+        }
+      }
+    }
+    for (const d of (kid.daily_items || [])) {
+      items.push({ key: `daily:${d}`, txt: d, tag: '常备', tagCls: '', del: d });
+    }
+    return { subjs, items };
+  }
+
+  async function saveSchedAction(payload, keepScroll = true) {
+    try {
+      const j = await api('/api/home/schedules', Object.assign({ kid: stTool.scKid }, payload));
+      if (j && Array.isArray(j.kids)) {
+        stTool.schedData = { version: j.version || 1, kids: j.kids };
+        if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: keepScroll });
+      }
+    } catch (e) {
+      toast((e && e.message) || '保存课表失败');
+    }
+  }
+
+  function renderSchedPane(opt) {
+    const pane = $('tlSchedPane');
+    if (!pane || !stTool.schedData) return;
+    const kids = stTool.schedData.kids;
+    const kIdx = stTool.scKid === 'kid2' ? 1 : 0;
+    const kid = kids[kIdx] || kids[0];
+    const days = computeSchedDays(kid);
+    const cols = kid.has_sat ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5];
+    const tmrFull = days.tmrLabel.includes('周') ? days.tmrLabel : `${days.tmrLabel}（${DOW_ZH[days.tmrDow]}）`;
+    const { subjs, items } = buildBagItems(kid, days.activeDow);
+    const checkedSet = new Set((kid.checked && kid.checked.day === days.targetIso && Array.isArray(kid.checked.keys)) ? kid.checked.keys : []);
+    const doneCnt = items.filter(it => checkedSet.has(it.key)).length;
+    const allDone = items.length > 0 && doneCnt === items.length;
+
+    const editBoxHtml = stTool.scEdit ? `
+      <div class="sc-edit-box" id="scEditBox">
+        <div class="sc-edit-row">
+          <input type="text" class="sc-inp" id="scNameInp" maxlength="10" data-kb-lang="zh" value="${esc(kid.name)}" placeholder="孩子称呼">
+          <button type="button" class="tl-tag sc-on" id="scSaveName">保存称呼</button>
+          ${['大宝', '二宝', '哥哥', '姐姐', '弟弟', '妹妹'].map(n => `<button type="button" class="tl-tag" data-scpreset="${n}">${n}</button>`).join('')}
+          <span class="tl-hrow-end">
+            <span class="sc-step"><button type="button" class="sc-step-b" id="scPerMinus" aria-label="减少节数">−</button><span class="num">${kid.periods}节</span><button type="button" class="sc-step-b" id="scPerPlus" aria-label="增加节数">+</button></span>
+            <button type="button" class="tl-tag${kid.has_sat ? ' sc-on' : ''}" id="scSatBtn">${kid.has_sat ? '含周六 ✓' : '+ 周六列'}</button>
+          </span>
+        </div>
+        <div class="sc-brushes" id="scBrushes">
+          ${SUBJ_BRUSHES.map(b => `<button type="button" class="sc-brush${stTool.scBrush === b ? ' on' : ''}" data-scb="${esc(b)}">${esc(b)}</button>`).join('')}
+          <button type="button" class="sc-brush clr${stTool.scBrush === '' ? ' on' : ''}" data-scb="">橡皮清空</button>
+        </div>
+      </div>` : '';
+
+    let rowsHtml = `<div class="sc-row" style="--sc-cols:${cols.length}">
+      <div class="sc-pno">节次</div>
+      ${cols.map(d => {
+        const isTmr = d === days.tmrDow;
+        const isToday = d === days.todayDow;
+        const isSel = d === days.activeDow;
+        const badge = isTmr ? `<em>${esc(days.tmrLabel)}</em>` : (isToday ? '<em>今日</em>' : '');
+        return `<button type="button" class="sc-dh${isTmr ? ' tmr' : ''}${isToday ? ' today' : ''}${isSel ? ' sel' : ''}" data-scdow="${d}"><span>${DOW_ZH[d]}</span>${badge}</button>`;
+      }).join('')}
+    </div>`;
+
+    for (let p = 0; p < kid.periods; p++) {
+      const pLabel = p < 8 ? `第${p + 1}节` : '晚间';
+      rowsHtml += `<div class="sc-row${p === 4 ? ' noon' : ''}" style="--sc-cols:${cols.length}">
+        <div class="sc-pno num">${pLabel}</div>
+        ${cols.map(d => {
+          const val = String((kid.grid[String(d)] || [])[p] || '').trim();
+          const isTmr = d === days.tmrDow;
+          const isSel = d === days.activeDow;
+          return `<button type="button" class="sc-cell${val ? '' : ' empty'}${isTmr ? ' tmr' : ''}${isSel ? ' sel' : ''}${stTool.scEdit ? ' editable' : ''}" data-sccell="${d},${p}">${esc(val || (stTool.scEdit ? '+ 点填' : '—'))}</button>`;
+        }).join('')}
+      </div>`;
+    }
+
+    paint(pane, `
+      <div class="tl-subbar" id="scSubBar">
+        <button type="button" class="tl-subpill${kIdx === 0 ? ' sc-on' : ''}" data-sckid="kid1">${esc(kids[0].name)}的课表</button>
+        <button type="button" class="tl-subpill${kIdx === 1 ? ' sc-on' : ''}" data-sckid="kid2">${esc(kids[1].name)}的课表</button>
+        <button type="button" class="tl-subpill${stTool.scEdit ? ' sc-on' : ''}" id="scEditToggle">${stTool.scEdit ? '✓ 完成排课' : '编辑课表与常备项'}</button>
+      </div>
+      <div class="sc-split">
+        <section class="tl-card sc-left">
+          <div class="tl-hrow">
+            <span class="tl-hint">${stTool.scEdit ? `当前画笔「${stTool.scBrush || '清空'}」：直接点下方格子即可填入课程` : `今日${DOW_ZH[days.todayDow]} · 绿框自动高亮${tmrFull}要上的课`}</span>
+            ${days.isPreview ? '<span class="tl-hrow-end"><button type="button" class="tl-tag sc-on" id="scBackTmr">回到明日课</button></span>' : ''}
+          </div>
+          ${editBoxHtml}
+          <div class="sc-tbl-wrap" id="scTblWrap" data-sk="sctbl">${rowsHtml}</div>
+        </section>
+        <section class="tl-card sc-right">
+          <div class="sc-bag-hd">
+            <h4>${esc(kid.name)} · ${days.isPreview ? DOW_ZH[days.activeDow] : tmrFull}晚间装包</h4>
+            <span class="tl-prog num">${doneCnt} / ${items.length}</span>
+          </div>
+          <div class="sc-bag-sub">${subjs.length ? `<b>${DOW_ZH[days.activeDow]}共 ${subjs.length} 科：</b>${esc(subjs.join(' · '))}` : `${DOW_ZH[days.activeDow]}还没有排课，点上方「编辑课表与常备项」即可点选排课`}</div>
+          ${allDone ? `<div class="sc-done-bar">✓ ${esc(kid.name)}${DOW_ZH[days.activeDow]}的书包物品已全部核对装好！</div>` : ''}
+          <div class="tl-scroll" id="scBagWrap" data-sk="scbag">
+            <div class="sc-bag-list">
+              ${items.map(it => {
+                const isDone = checkedSet.has(it.key);
+                return `<div class="sc-bag-row">
+                  <button type="button" class="sc-bag-item${isDone ? ' done' : ''}" data-scbag="${esc(it.key)}">
+                    <span class="sc-bag-chk">✓</span>
+                    <span class="sc-bag-txt">${esc(it.txt)}</span>
+                    <span class="sc-bag-tag${it.tagCls ? ' ' + it.tagCls : ''}">${esc(it.tag)}</span>
+                  </button>
+                  ${stTool.scEdit && it.del ? `<button type="button" class="sc-bag-del" data-scbdel="${esc(it.del)}" aria-label="删除常备项">×</button>` : ''}
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
+          ${stTool.scEdit ? `
+            <div class="sc-add-row">
+              <input type="text" class="sc-inp bag" id="scBagInp" maxlength="16" data-kb-lang="zh" placeholder="新增每日常备项（如眼镜盒、餐具）">
+              <button type="button" class="sc-add-btn" id="scBagAddBtn">+ 添加</button>
+            </div>` : (doneCnt > 0 ? `<div class="tl-hrow"><span class="tl-hint">每晚装进书包一样就点一项打勾，次日自动刷新</span><span class="tl-hrow-end"><button type="button" class="tl-tag" id="scResetBag">重新核对</button></span></div>` : '<div class="tl-hint">每晚对照装进书包并打勾 ✓，第二天不漏带书本装备</div>')}
+        </section>
+      </div>`, opt);
+
+    fastTap($('scSubBar'), '[data-sckid]', el => {
+      stTool.scKid = el.dataset.sckid;
+      stTool.scViewDow = 0;
+      renderSchedPane();
+    });
+    if ($('scEditToggle')) bindFastPress($('scEditToggle'), () => { stTool.scEdit = !stTool.scEdit; renderSchedPane({ keep: true }); });
+    if ($('scBackTmr')) bindFastPress($('scBackTmr'), () => { stTool.scViewDow = 0; renderSchedPane({ keep: true }); });
+
+    if (stTool.scEdit) {
+      if ($('scSaveName')) $('scSaveName').addEventListener('click', () => {
+        const v = ($('scNameInp') && $('scNameInp').value || '').trim();
+        if (!v) { toast('请输入孩子称呼'); return; }
+        saveSchedAction({ action: 'update_kid', name: v });
+        toast(`已改为：${v}`);
+      });
+      $('scEditBox').addEventListener('click', e => {
+        const pre = e.target.closest('[data-scpreset]');
+        if (pre) { saveSchedAction({ action: 'update_kid', name: pre.dataset.scpreset }); return; }
+        const br = e.target.closest('[data-scb]');
+        if (br) { stTool.scBrush = br.dataset.scb; renderSchedPane({ keep: true }); }
+      });
+      if ($('scPerMinus')) bindFastPress($('scPerMinus'), () => {
+        if (kid.periods > 5) saveSchedAction({ action: 'update_kid', periods: kid.periods - 1 });
+      });
+      if ($('scPerPlus')) bindFastPress($('scPerPlus'), () => {
+        if (kid.periods < 9) saveSchedAction({ action: 'update_kid', periods: kid.periods + 1 });
+      });
+      if ($('scSatBtn')) bindFastPress($('scSatBtn'), () => {
+        stTool.scViewDow = 0;
+        saveSchedAction({ action: 'update_kid', has_sat: !kid.has_sat });
+      });
+      if ($('scBagAddBtn')) $('scBagAddBtn').addEventListener('click', () => {
+        const inp = $('scBagInp');
+        const v = (inp && inp.value || '').trim();
+        if (!v) { toast('先输入常备物品名称'); return; }
+        inp.value = '';
+        saveSchedAction({ action: 'add_bag_item', text: v });
+      });
+    }
+
+    if ($('scResetBag')) bindFastPress($('scResetBag'), () => {
+      saveSchedAction({ action: 'reset_bag', target_day: days.targetIso });
+    });
+
+    $('scTblWrap').addEventListener('click', e => {
+      const dh = e.target.closest('[data-scdow]');
+      if (dh) {
+        const d = +dh.dataset.scdow;
+        stTool.scViewDow = (d === days.tmrDow) ? 0 : d;
+        renderSchedPane({ keep: true });
+        return;
+      }
+      const cell = e.target.closest('[data-sccell]');
+      if (!cell) return;
+      const [dStr, pStr] = cell.dataset.sccell.split(',');
+      if (!stTool.scEdit) {
+        const d = +dStr;
+        stTool.scViewDow = (d === days.tmrDow) ? 0 : d;
+        renderSchedPane({ keep: true });
+        return;
+      }
+      const p = +pStr;
+      const curVal = String((kid.grid[dStr] || [])[p] || '').trim();
+      const nextVal = (stTool.scBrush && curVal === stTool.scBrush) ? '' : stTool.scBrush;
+      kid.grid[dStr][p] = nextVal;
+      renderSchedPane({ keep: true });
+      saveSchedAction({ action: 'set_cell', day: dStr, period: p, subject: nextVal });
+    });
+
+    $('scBagWrap').addEventListener('click', e => {
+      const del = e.target.closest('[data-scbdel]');
+      if (del) {
+        saveSchedAction({ action: 'del_bag_item', text: del.dataset.scbdel });
+        return;
+      }
+      const row = e.target.closest('[data-scbag]');
+      if (!row) return;
+      const ikey = row.dataset.scbag;
+      if (!kid.checked || kid.checked.day !== days.targetIso) kid.checked = { day: days.targetIso, keys: [] };
+      const idx = kid.checked.keys.indexOf(ikey);
+      if (idx >= 0) kid.checked.keys.splice(idx, 1);
+      else kid.checked.keys.push(ikey);
+      renderSchedPane({ keep: true });
+      saveSchedAction({ action: 'toggle_bag', target_day: days.targetIso, item_key: ikey });
+    });
+  }
+
+  /* ==================== 3. 全球主要货币实时汇率换算 ==================== */
   const FX_LIST = [
     { code: 'CNY', zh: '人民币', sym: '¥', grp: ['hot', 'asia'], dec: 2 },
     { code: 'USD', zh: '美元', sym: '$', grp: ['hot', 'euus'], dec: 2 },
@@ -1244,20 +1804,35 @@
     stopFxTimer();
   };
   window.resumeStudyTools = () => {
-    if (!tlOpen() || $('toolPage').dataset.tool !== 'fx') return;
+    if (!tlOpen()) return;
+    const tool = $('toolPage').dataset.tool;
+    if (tool === 'sched') {
+      stTool.schedData = null;
+      ensureSchedules().then(() => { if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: true }); });
+      return;
+    }
+    if (tool !== 'fx') return;
     startFxTimer();
     const ageSec = stTool.fxMeta.updated_at ? (Date.now() / 1000 - stTool.fxMeta.updated_at) : 999999;
     if (!stTool.fxRates || ageSec >= 12 * 3600) loadFxRates(false);
   };
 
-  // 供语音指令直达词典查词或子标签
+  // 供语音指令直达词典查词、48音标、生词本或双孩课表
   window.lookupStudyWord = async q => {
     const word = String(q || '').trim();
     if (!word) return;
-    if (word === '__vocab__' || word === '__verbs__') {
-      stTool.dictTab = word === '__vocab__' ? 'vocab' : 'verbs';
+    if (word === '__kid1__' || word === '__kid2__') {
+      stTool.scKid = word === '__kid2__' ? 'kid2' : 'kid1';
+      stTool.scViewDow = 0;
+      await ensureSchedules();
+      renderSchedPane();
+      return;
+    }
+    if (word === '__vocab__' || word === '__verbs__' || word === '__ipa__') {
+      stTool.dictTab = word === '__vocab__' ? 'vocab' : (word === '__verbs__' ? 'verbs' : 'ipa');
       await ensureData();
-      await ensureVocab();
+      if (word === '__vocab__') await ensureVocab();
+      else ensureVocab().then(() => syncVocabUi());
       renderDictPane();
       return;
     }
@@ -1266,7 +1841,7 @@
     stTool.typos = [];
     stTool.onlineSugs = [];
     await ensureData();
-    await ensureVocab();
+    ensureVocab().then(() => syncVocabUi());
     renderDictPane();
     selectDictWord(word, false);
   };
@@ -1281,6 +1856,20 @@
       loadFxRates(false);
       return;
     }
+    if (tab === 'sched') {
+      await ensureSchedules();
+      const pane = $('tlSchedPane');
+      if (!stTool.schedData) {
+        if (pane) {
+          pane.innerHTML = '<div class="tl-empty">课表读取失败<button type="button" class="tl-retry" id="tlSchedRetry">再试一次</button></div>';
+          const b = $('tlSchedRetry');
+          if (b) b.addEventListener('click', () => window.renderStudyTools('sched'));
+        }
+        return;
+      }
+      renderSchedPane();
+      return;
+    }
     await ensureData();
     if (!DATA) {
       const pane = $('tlDictPane');
@@ -1291,6 +1880,9 @@
       }
       return;
     }
-    if (tab === 'dict') { await ensureVocab(); renderDictPane(); }
+    if (tab === 'dict') {
+      renderDictPane();
+      if (!stTool.vocabLoaded) ensureVocab().then(() => { if (tlOpen() && $('toolPage').dataset.tool === 'dict') { if (stTool.dictTab === 'vocab') renderDictPane({ keep: true }); else syncVocabUi(); } });
+    }
   };
 })();

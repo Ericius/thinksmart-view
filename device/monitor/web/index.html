@@ -567,6 +567,32 @@ html[data-theme="light"] .metricline strong.warn, html[data-theme="light"] .d-to
   .isp-modal .m-head, #srvModal .m-head { position: relative; padding-right: 56px; }
   .isp-modal .m-close, #srvModal .m-close { position: absolute; right: 0; top: 0; }
 }
+</style>
+<style id="claude-r24">
+/* ===== 2026-12-04 Claude r24：间隔号「·」用窄字形 =====
+   设备上的 Noto Sans CJK 把「·」排成一个汉字宽（15px），再加两边空格，「A · B」比设计稿宽一倍，
+   好几处说明文字因此被省略号截断。只把「·」这一个字符换成 Noto Sans 的窄点（unicode-range），
+   别的字一个不变；电脑上没有这个字体时这条规则自动跳过，显示不变。 */
+@font-face { font-family: "TS Dot"; src: local("Noto Sans"), local("NotoSans-Regular"); unicode-range: U+00B7; }
+body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif; }
+/* 2026-12-04 Claude r24：卡片标题行。「美国优化线路」这样六个字的名字和「联通 171ms」并排时，在设备上差 1～2px 被省略成「美国优化…」，
+   标题行间距和延时胶囊的内边距各收一点，让出 7px。 */
+.head { gap: 4px; }
+.lamp { padding: 0 8px; gap: 4px; }
+/* 2026-12-04 Claude r24：横版详情弹窗。联通延时统计「均值 · 范围 · 丢包」放不下（右边是三个运营商切换按钮），丢包率被省略；
+   改成两行：第一行均值和范围，第二行丢包。竖版一行放得下，不变。 */
+@media (orientation: landscape) {
+  #dmUniStats { line-height: 18px; }
+  #dmUniStats > .us-a, #dmUniStats > .us-b { display: block; overflow: hidden; text-overflow: ellipsis; }
+  #dmUniStats > .us-sep { display: none; }
+}
+/* 2026-12-04 Claude r24：竖版集群总览。「实时负载」「续费账单」两列太窄，「CPU 0% · 内存 40%」只剩「CPU 0% · 内…」；
+   竖版改成两行（CPU / 内存，价格 / 自动），横版还是一行。 */
+@media (orientation: portrait) {
+  .fl-ld, .fl-pr { line-height: 20px; }
+  .fl-ld > span, .fl-pr > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .fl-ld > .fl-sep, .fl-pr > .fl-sep { display: none; }
+}
 </style></head><body>
 <main class="screen">
   <header class="network-strip">
@@ -720,6 +746,9 @@ const FLAGS={
 };
 function text(el,val){val=String(val??'');if(el&&el.textContent!==val)el.textContent=val}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+// 2026-12-04 Claude r24：一段说明分成「前半 · 后半」两个 span（横版一行，窄的地方 CSS 让它分两行）；文字内容和原来一字不差
+function setTwoPart(el,a,b,ca,cb){if(!el)return;const full=b?a+' · '+b:a,kids=b?3:1;if(el.textContent===full&&el.childElementCount===kids)return;
+  el.innerHTML=`<span${ca?` class="${ca}"`:''}>${esc(a)}</span>`+(b?`<span class="${ca?'us-sep':'fl-sep'}"> · </span><span${cb?` class="${cb}"`:''}>${esc(b)}</span>`:'');}
 function carrierRank(n){for(const k in CARRIER_RANK)if(String(n||'').includes(k))return CARRIER_RANK[k];return 99}
 function sortCarriers(list){return Array.isArray(list)?[...list].sort((a,b)=>carrierRank(a.name)-carrierRank(b.name)):[]}
 function fmtHM(ms){try{return HM_FMT.format(new Date(ms))}catch(e){return '--:--'}}
@@ -1079,7 +1108,8 @@ function renderDetailUnicom(sid){
   }
   setLatencyMeta(wrap,cur,detailWin);
   const avg=w.avg??cur.avg_ms,mn=w.min??cur.min_ms,mx=w.max??cur.max_ms,loss=w.loss??cur.loss_pct??0;
-  text(stTxt,avg!=null?`均 ${Math.round(avg)}ms · ${Math.round(mn)}~${Math.round(mx)}ms · 丢包 ${Number(loss).toFixed(1)}%`+(cur.stale?' · 陈旧':''):'暂无有效探测样本');
+  if(avg!=null)setTwoPart(stTxt,`均 ${Math.round(avg)}ms · ${Math.round(mn)}~${Math.round(mx)}ms`,`丢包 ${Number(loss).toFixed(1)}%`+(cur.stale?' · 陈旧':''),'us-a','us-b');
+  else text(stTxt,'暂无有效探测样本');
   const chipSig=sid+'|'+detailIsp+'|'+isOff+'|'+ordered.slice(0,3).map(c=>c.name+':'+(c.latest_ms??'-')+':'+c.status+':'+(c.stale?1:0)).join('|');
   if(swEl.dataset.sig!==chipSig){
     swEl.dataset.sig=chipSig;
@@ -1449,7 +1479,7 @@ function renderFleetModal(){
     const memP=(s.alive&&s.mem_total)?Math.round(100*(s.mem_used||0)/s.mem_total)+'%':'—';
     const dskP=(s.alive&&s.disk_total)?Math.round(100*(s.disk_used||0)/s.disk_total):0;
     const loadExtra=dskP>=85?` · 盘${dskP}%`:'';
-    const pr=s.price?(s.price+'/'+normCycle(s.cycle).lbl+(s.auto_renewal?' · 自动':'')):'—';
+    const prA=s.price?(s.price+'/'+normCycle(s.cycle).lbl):'—',prB=(s.price&&s.auto_renewal)?'自动':'';
     const dDiff=(s.expires&&Number.isFinite(Date.parse(s.expires)))?(Date.parse(s.expires)-Date.now()):NaN,dLeft=Number.isFinite(dDiff)?(dDiff>=0?Math.ceil(dDiff/86400000):-1):null;
     const expTxt=dLeft!=null?(dLeft>=0?`剩余 ${dLeft} 天`:'已到期'):'长期';
     r.classList.toggle('alert',isAlertServer(s,lastData,t));
@@ -1457,8 +1487,8 @@ function renderFleetModal(){
     const pt=r.querySelector('.plan-tag');text(pt,pb.txt||'标准');pt.className='plan-tag'+(pb.prem?' prem':'');
     r.querySelector('.c-dot').className='c-dot'+(uCls?' '+uCls:'');
     text(r.querySelector('.fl-ums'),uMs);
-    text(r.querySelector('.fl-ld'),`CPU ${cpuP} · 内存 ${memP}${loadExtra}`);
-    text(r.querySelector('.fl-pr'),pr);
+    setTwoPart(r.querySelector('.fl-ld'),`CPU ${cpuP}`,`内存 ${memP}${loadExtra}`);
+    setTwoPart(r.querySelector('.fl-pr'),prA,prB);
     const exEl=r.querySelector('.fl-ex');
     text(exEl,expTxt);
     const dueSoon=(dLeft!=null&&dLeft<=30);
