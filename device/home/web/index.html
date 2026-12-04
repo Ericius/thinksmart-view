@@ -1872,7 +1872,7 @@ html[data-theme="light"] .calc-grid { --c-op-bg: #c96800; --c-op-fg: #faf8f4; }
 /* ===== 2026-12-04：闹钟留言「吃药提醒」调时面板与主页留言板提示条（整数 px，400/700 字重，>=15px） ===== */
 #mpCheckinPane .al-grid { grid-template-columns: minmax(0, 1fr) 538px; }
 #mpCheckinPane .al-left { padding: 14px 16px; gap: 10px; }
-#mpCheckinPane .al-right { padding: 12px 16px 14px; gap: 6px; }
+#mpCheckinPane .al-right { padding: 14px 16px 16px; gap: 8px; }
 .mp-tab em.done { background: var(--mu); color: #0a101c; }
 html[data-theme="light"] .mp-tab em.done { color: #faf8f4; }
 .ck-stat { padding: 12px 16px; border-radius: 18px; background: var(--inset); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; flex: none; }
@@ -1933,16 +1933,15 @@ html[data-theme="light"] .ck-punch.done.undo span { color: #faf8f4; }
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .ck-inp:focus { box-shadow: inset 0 0 0 2px var(--ms); }
-.ck-qgrid.pre8 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.ck-qgrid.pre4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
 .ck-fline { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ck-flbl { width: 80px; font-size: 19px; font-weight: 700; color: var(--t2); flex: none; }
-.ck-fchips { flex: 1; min-width: 0; display: grid; gap: 6px; }
-.ck-fchips.c6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.ck-flbl { width: 82px; font-size: 20px; font-weight: 700; color: var(--t2); flex: none; }
+.ck-fchips { flex: 1; min-width: 0; display: grid; gap: 7px; }
+.ck-fchips.c6 { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
 .ck-fchips.c4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.ck-fchips.c5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .ck-qchip {
-  height: 44px; padding: 0 4px; border-radius: 12px; background: var(--ctl); border: 2px solid transparent;
-  color: var(--t1); font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  height: 46px; padding: 0 4px; border-radius: 13px; background: var(--ctl); border: 2px solid transparent;
+  color: var(--t1); font-size: 21px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .ck-qchip.sm { font-size: 20px; }
 .ck-qchip.on { background: var(--ms-soft); border-color: var(--ms); color: var(--ms-ink); }
@@ -2022,12 +2021,13 @@ html[data-theme="light"] .s-med-bar.pend em { color: #faf8f4; }
 }
 @media (orientation: portrait) {
   #mpCheckinPane .al-grid { grid-template-columns: minmax(0, 1fr); }
-  #mpCheckinPane .al-right { padding: 14px 18px 16px; gap: 7px; }
+  #mpCheckinPane .al-right { padding: 16px 18px 18px; gap: 9px; }
   .mp-tab { padding: 0 14px; }
   .ck-r7 { display: none; }
-  .ck-inp { height: 50px; font-size: 23px; }
-  .ck-flbl { width: 90px; font-size: 21px; }
-  .ck-qchip, .ck-qchip.sm { height: 48px; font-size: 22px; }
+  .ck-inp { height: 52px; font-size: 23px; }
+  .ck-flbl { width: 92px; font-size: 22px; }
+  .ck-qchip { height: 50px; font-size: 23px; }
+  .ck-qchip.sm { height: 50px; font-size: 22px; }
   .ck-ttab { height: 48px; font-size: 21px; }
   .ck-ttab b { font-size: 24px; }
   .ck-ttabs[style*="--ck-tc: 4"] .ck-ttab { font-size: 19px; }
@@ -6728,18 +6728,14 @@ function renderAlarmListHtml(data) {
   }).join('');
 }
 
-const CK_PRESETS_8 = [
+const CK_PRESETS = [
   { t: '感冒药', cnt: 3, meal: '饭后', cyc: 'course', days: 3 },
   { t: '消炎药', cnt: 3, meal: '饭后', cyc: 'course', days: 3 },
-  { t: '退烧药', cnt: 2, meal: '饭后', cyc: 'course', days: 2 },
-  { t: '止咳药', cnt: 3, meal: '饭后', cyc: 'course', days: 4 },
-  { t: '滴眼药水', cnt: 2, meal: '睡前', cyc: 'daily', days: 0 },
-  { t: '过敏鼻喷', cnt: 2, meal: '睡前', cyc: 'course', days: 5 },
-  { t: '维生素D', cnt: 1, meal: '饭后', cyc: 'daily', days: 0 },
-  { t: '降压药', cnt: 1, meal: '空腹', cyc: 'daily', days: 0, who: '爷爷' },
+  { t: '维生素', cnt: 1, meal: '饭后', cyc: 'daily', days: 0 },
+  { t: '降压药', cnt: 1, meal: '饭前', cyc: 'daily', days: 0, who: '爸爸' },
 ];
 const CK_COUNTS = [1, 2, 3, 4];
-const CK_MEALS = ['饭后', '饭前', '空腹', '睡前', '不限'];
+const CK_MEALS = ['饭前', '饭后', '睡前', '不限'];
 const CK_DAY_TABS = [
   { k: '2', lbl: '2天' },
   { k: '3', lbl: '3天' },
@@ -6780,18 +6776,14 @@ let ckPick = {
 };
 
 function ckFamilyMembers() {
-  const sk = Array.isArray(window.__tsSchedKids) && window.__tsSchedKids.length >= 2 ? window.__tsSchedKids : ['大宝', '二宝'];
-  const base = [sk[0] || '大宝', sk[1] || '二宝', '妈妈', '爸爸', '爷爷', '奶奶'];
-  const uniq = [];
-  for (const n of base) if (n && !uniq.includes(n)) uniq.push(n);
-  return uniq.slice(0, 6);
+  return ['大宝', '二宝', '爸爸', '妈妈'];
 }
 
 function ckWhoCls(who, members) {
   const idx = members.indexOf(who);
   if (idx === 1) return ' w1';
-  if (idx >= 4) return ' w2';
-  if (idx >= 2) return ' w3';
+  if (idx === 2) return ' w2';
+  if (idx >= 3) return ' w3';
   return '';
 }
 
@@ -6941,10 +6933,10 @@ async function openMessages(initTab) {
           <div class="ck-inp-row">
             <input type="text" class="ck-inp" id="ckTitleInp" maxlength="18" data-kb-lang="zh" value="${esc(ckPick.title)}" placeholder="输入药名，或点选下方常用药…">
           </div>
-          <div class="ck-qgrid pre8" id="ckPresetBar">${CK_PRESETS_8.map(p => `<button type="button" class="ck-qchip${ckPick.title === p.t ? ' on' : ''}" data-ckpre="${esc(p.t)}">${esc(p.t)}</button>`).join('')}</div>
-          <div class="ck-fline"><span class="ck-flbl">给谁吃</span><div class="ck-fchips c6" id="ckWhoBar"></div></div>
+          <div class="ck-qgrid pre4" id="ckPresetBar">${CK_PRESETS.map(p => `<button type="button" class="ck-qchip${ckPick.title === p.t ? ' on' : ''}" data-ckpre="${esc(p.t)}">${esc(p.t)}</button>`).join('')}</div>
+          <div class="ck-fline"><span class="ck-flbl">给谁吃</span><div class="ck-fchips c4" id="ckWhoBar"></div></div>
           <div class="ck-fline"><span class="ck-flbl">每日几次</span><div class="ck-fchips c4" id="ckCntBar">${CK_COUNTS.map(c => `<button type="button" class="ck-qchip${ckPick.cnt === c ? ' on' : ''}" data-ckcnt="${c}">${c}次</button>`).join('')}</div></div>
-          <div class="ck-fline"><span class="ck-flbl">饭前饭后</span><div class="ck-fchips c5" id="ckMealBar">${CK_MEALS.map(m => `<button type="button" class="ck-qchip sm${ckPick.meal === m ? ' on' : ''}" data-ckmeal="${m}">${m}</button>`).join('')}</div></div>
+          <div class="ck-fline"><span class="ck-flbl">饭前饭后</span><div class="ck-fchips c4" id="ckMealBar">${CK_MEALS.map(m => `<button type="button" class="ck-qchip${ckPick.meal === m ? ' on' : ''}" data-ckmeal="${m}">${m}</button>`).join('')}</div></div>
           <div class="ck-fline"><span class="ck-flbl">连续几天</span><div class="ck-fchips c6" id="ckDaysBar">${CK_DAY_TABS.map(d => `<button type="button" class="ck-qchip sm" data-ckd="${d.k}">${d.lbl}</button>`).join('')}</div></div>
           <div class="ck-cust-bar" id="ckCustBar" style="display:none">
             <div class="ck-cmodes" id="ckCustModes">
@@ -7296,7 +7288,7 @@ async function openMessages(initTab) {
     $('ckPresetBar').onclick = e => {
       const b = e.target.closest('[data-ckpre]');
       if (!b) return;
-      const pObj = CK_PRESETS_8.find(x => x.t === b.dataset.ckpre);
+      const pObj = CK_PRESETS.find(x => x.t === b.dataset.ckpre);
       ckPick.title = b.dataset.ckpre;
       if ($('ckTitleInp')) $('ckTitleInp').value = ckPick.title;
       if (pObj) {
@@ -7446,7 +7438,7 @@ async function openMessages(initTab) {
         const tms = Array.isArray(it.times) && it.times.length ? it.times.slice(0, 4) : ['08:00', '19:00'];
         ckPick.times = tms;
         ckPick.cnt = tms.length;
-        ckPick.meal = it.meal || '饭后';
+        ckPick.meal = CK_MEALS.includes(it.meal) ? it.meal : (it.meal === '空腹' ? '饭前' : '饭后');
         ckPick.cyc = it.cyc || 'daily';
         ckPick.days = Number(it.days) || 0;
         ckPick.custOpen = (ckPick.cyc === 'every') || (ckPick.cyc === 'course' && ![2, 3, 4, 5].includes(ckPick.days));
