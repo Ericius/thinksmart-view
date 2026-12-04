@@ -6562,6 +6562,7 @@ def make_app(inbox=None, countdowns=None):
                     'id': 'kid1',
                     'name': '大宝',
                     'periods': 7,
+                    'am_periods': 4,
                     'has_sat': False,
                     'grid': {
                         '1': ['语文', '数学', '英语', '物理', '历史', '体育', '自习'],
@@ -6576,6 +6577,7 @@ def make_app(inbox=None, countdowns=None):
                     'id': 'kid2',
                     'name': '二宝',
                     'periods': 6,
+                    'am_periods': 4,
                     'has_sat': False,
                     'grid': {
                         '1': ['语文', '数学', '英语', '体育', '美术', '阅读', ''],
@@ -6598,6 +6600,11 @@ def make_app(inbox=None, countdowns=None):
             periods = max(5, min(9, int(raw_k.get('periods') or def_k['periods'])))
         except (TypeError, ValueError):
             periods = def_k['periods']
+        try:
+            am_periods = max(3, min(5, int(raw_k.get('am_periods') or def_k.get('am_periods', 4))))
+        except (TypeError, ValueError):
+            am_periods = 4
+        am_periods = min(am_periods, periods - 1)
         has_sat = bool(raw_k.get('has_sat', False))
         raw_grid = raw_k.get('grid') if isinstance(raw_k.get('grid'), dict) else def_k['grid']
         grid = {}
@@ -6611,6 +6618,7 @@ def make_app(inbox=None, countdowns=None):
             'id': f'kid{idx + 1}',
             'name': name,
             'periods': periods,
+            'am_periods': am_periods,
             'has_sat': has_sat,
             'grid': grid,
         }
@@ -6674,6 +6682,12 @@ def make_app(inbox=None, countdowns=None):
                         kid['periods'] = max(5, min(9, int(body.get('periods'))))
                     except (TypeError, ValueError):
                         pass
+                if 'am_periods' in body:
+                    try:
+                        kid['am_periods'] = max(3, min(5, int(body.get('am_periods'))))
+                    except (TypeError, ValueError):
+                        pass
+                kid['am_periods'] = min(int(kid.get('am_periods') or 4), kid['periods'] - 1)
                 if 'has_sat' in body:
                     kid['has_sat'] = bool(body.get('has_sat'))
                 if isinstance(body.get('grid'), dict):
@@ -6691,20 +6705,47 @@ def make_app(inbox=None, countdowns=None):
     checkin_path = STATE / 'med_checkins.json'
     checkin_lock = asyncio.Lock()
     checkin_memo = {'data': None}
-    VALID_SLOTS = ('每日1次', '早间', '午间', '晚间', '睡前')
+    VALID_SLOTS = ('早晨', '中午', '晚上', '睡前', '早间', '午间', '晚间', '每日1次')
+    SLOT_ORDER = {'早晨': 0, '早间': 0, '每日1次': 1, '中午': 2, '午间': 2, '晚上': 3, '晚间': 3, '睡前': 4}
+    SLOT_DUE_HOUR = {'早晨': 6, '早间': 6, '每日1次': 6, '中午': 11, '午间': 11, '晚上': 17, '晚间': 17, '睡前': 20}
 
     def _checkin_day_str(now_dt: dt.datetime | None = None) -> str:
         # 凌晨 04:00 作为跨日分界，确保 00:30 睡前滴眼药水仍归入当天「睡前」不串日
         cur = now_dt or dt.datetime.now(LOCAL_TZ)
         return (cur - dt.timedelta(hours=4)).date().isoformat()
 
+    def _slot_is_due(slot: str, now_dt: dt.datetime) -> bool:
+        eff_h = now_dt.hour + (24 if now_dt.hour < 4 else 0)
+        return eff_h >= SLOT_DUE_HOUR.get(slot, 6)
+
+    def _infer_med_cat(title: str, raw_cat: str = '') -> str:
+        c = str(raw_cat or '').strip()[:8]
+        if c in ('med', 'eye', 'vit'):
+            return c
+        if any(k in title for k in ('眼', '阿托品', 'OK镜', '泪液', '鼻', '药膏', '外用')):
+            return 'eye'
+        if any(k in title for k in ('维', '钙', '叶黄素', '益生菌', 'DHA', '铁', '锌')):
+            return 'vit'
+        return 'med'
+
+    def _norm_slots(raw_slots) -> list[str]:
+        if not isinstance(raw_slots, list):
+            return ['早晨']
+        seen = []
+        for x in raw_slots:
+            s = str(x or '').strip()
+            if s in VALID_SLOTS and s not in seen:
+                seen.append(s)
+        seen.sort(key=lambda s: SLOT_ORDER.get(s, 9))
+        return seen[:4] or ['早晨']
+
     def _default_checkins() -> dict:
         return {
-            'version': 1,
+            'version': 2,
             'items': [
-                {'id': 'c1', 'title': '每日按时吃药', 'who': '全家', 'cat': 'med', 'slots': ['早间', '晚间']},
-                {'id': 'c2', 'title': '护眼滴眼药水', 'who': '孩子', 'cat': 'eye', 'slots': ['早间', '睡前']},
-                {'id': 'c3', 'title': '维生素 / 钙片', 'who': '全家', 'cat': 'vit', 'slots': ['每日1次']},
+                {'id': 'c1', 'title': '护眼滴眼液', 'who': '大宝', 'cat': 'eye', 'slots': ['早晨', '睡前'], 'note': '双眼1滴'},
+                {'id': 'c2', 'title': '维生素D', 'who': '二宝', 'cat': 'vit', 'slots': ['早晨'], 'note': '随餐1粒'},
+                {'id': 'c3', 'title': '降压药', 'who': '爷爷', 'cat': 'med', 'slots': ['早晨'], 'note': '早起空腹'},
             ],
             'logs': {},
         }
@@ -6724,13 +6765,11 @@ def make_app(inbox=None, countdowns=None):
                 title = str(it.get('title') or '').strip()[:20]
                 if not title:
                     continue
-                who = str(it.get('who') or '全家').strip()[:8] or '全家'
-                cat = str(it.get('cat') or 'med').strip()[:8]
-                if cat not in ('med', 'eye', 'vit'):
-                    cat = 'med'
-                raw_slots = it.get('slots') if isinstance(it.get('slots'), list) else ['每日1次']
-                slots = [s for s in (str(x).strip() for x in raw_slots) if s in VALID_SLOTS][:4] or ['每日1次']
-                items.append({'id': cid, 'title': title, 'who': who, 'cat': cat, 'slots': slots})
+                who = str(it.get('who') or '大宝').strip()[:8] or '大宝'
+                cat = _infer_med_cat(title, str(it.get('cat') or ''))
+                slots = _norm_slots(it.get('slots'))
+                note = str(it.get('note') or '').strip()[:16]
+                items.append({'id': cid, 'title': title, 'who': who, 'cat': cat, 'slots': slots, 'note': note})
             raw_logs = raw.get('logs') if isinstance(raw.get('logs'), dict) else {}
             logs = {}
             for d_k in sorted(raw_logs.keys())[-14:]:
@@ -6740,7 +6779,7 @@ def make_app(inbox=None, countdowns=None):
                         for k, v in list(raw_logs[d_k].items())[:64]
                         if isinstance(k, str) and isinstance(v, str)
                     }
-            data = {'version': 1, 'items': items, 'logs': logs}
+            data = {'version': 2, 'items': items, 'logs': logs}
         except Exception:
             data = _default_checkins()
         checkin_memo['data'] = data
@@ -6757,6 +6796,12 @@ def make_app(inbox=None, countdowns=None):
         os.replace(tmp, checkin_path)
         checkin_memo['data'] = data
 
+    def _fmt_chk_item_slot(it: dict, sl: str) -> str:
+        who = it.get('who') or ''
+        who_p = f'{who} ' if who and who not in ('全家', '孩子') else ''
+        sl_s = '' if sl == '每日1次' else f'·{sl}'
+        return f"{who_p}{it['title']}{sl_s}"
+
     def _checkins_public() -> dict:
         data = _load_checkins()
         now_dt = dt.datetime.now(LOCAL_TZ)
@@ -6764,14 +6809,26 @@ def make_app(inbox=None, countdowns=None):
         today_log = data['logs'].get(today_s) or {}
         total_slots = 0
         done_slots = 0
+        due_now = 0
+        due_label = ''
         next_label = ''
+        due_slots_map = {}
         for it in data['items']:
             for sl in it['slots']:
                 total_slots += 1
-                if today_log.get(f"{it['id']}|{sl}"):
+                k = f"{it['id']}|{sl}"
+                is_due = _slot_is_due(sl, now_dt)
+                due_slots_map[k] = is_due
+                if today_log.get(k):
                     done_slots += 1
-                elif not next_label:
-                    next_label = it['title'] if sl == '每日1次' else f"{it['title']}·{sl}"
+                else:
+                    lbl = _fmt_chk_item_slot(it, sl)
+                    if not next_label:
+                        next_label = lbl
+                    if is_due:
+                        due_now += 1
+                        if not due_label:
+                            due_label = lbl
         # Recent 7-day completion overview
         base_date = dt.date.fromisoformat(today_s)
         recent7 = []
@@ -6786,7 +6843,10 @@ def make_app(inbox=None, countdowns=None):
             'total': total_slots,
             'done': done_slots,
             'pending': max(0, total_slots - done_slots),
-            'next_label': next_label,
+            'due_now': due_now,
+            'due_label': due_label,
+            'next_label': due_label or next_label,
+            'due_map': due_slots_map,
             'items': data['items'],
             'today_log': today_log,
             'recent7': recent7,
@@ -6799,6 +6859,8 @@ def make_app(inbox=None, countdowns=None):
             'total': pub['total'],
             'done': pub['done'],
             'pending': pub['pending'],
+            'due_now': pub['due_now'],
+            'due_label': pub['due_label'],
             'next_label': pub['next_label'],
         }
 
@@ -6829,14 +6891,32 @@ def make_app(inbox=None, countdowns=None):
                     return web.json_response({'ok': False, 'error': '请填写或选择打卡项目'}, status=400)
                 if len(data['items']) >= 16:
                     return web.json_response({'ok': False, 'error': '打卡项目最多 16 个'}, status=400)
-                who = str(body.get('who') or '全家').strip()[:8] or '全家'
-                cat = str(body.get('cat') or '').strip()[:8]
-                if cat not in ('med', 'eye', 'vit'):
-                    cat = 'eye' if ('眼' in title or 'OK镜' in title) else ('vit' if any(k in title for k in ('维', '钙', '叶黄素', '益生菌')) else 'med')
-                raw_slots = body.get('slots') if isinstance(body.get('slots'), list) else ['每日1次']
-                slots = [s for s in (str(x).strip() for x in raw_slots) if s in VALID_SLOTS][:4] or ['每日1次']
+                who = str(body.get('who') or '大宝').strip()[:8] or '大宝'
+                cat = _infer_med_cat(title, str(body.get('cat') or ''))
+                slots = _norm_slots(body.get('slots'))
+                note = str(body.get('note') or '').strip()[:16]
                 cid = 'c' + secrets.token_hex(3)
-                data['items'].append({'id': cid, 'title': title, 'who': who, 'cat': cat, 'slots': slots})
+                data['items'].append({'id': cid, 'title': title, 'who': who, 'cat': cat, 'slots': slots, 'note': note})
+            elif act == 'update':
+                cid = str(body.get('id') or '').strip()[:16]
+                it = next((x for x in data['items'] if x['id'] == cid), None)
+                if not it:
+                    return web.json_response({'ok': False, 'error': '未找到该打卡项'}, status=404)
+                title = str(body.get('title') or it['title']).strip()[:20]
+                if not title:
+                    return web.json_response({'ok': False, 'error': '请填写打卡项目名称'}, status=400)
+                it['title'] = title
+                if 'who' in body:
+                    it['who'] = str(body.get('who') or '大宝').strip()[:8] or '大宝'
+                it['cat'] = _infer_med_cat(title, str(body.get('cat') or ''))
+                if 'slots' in body:
+                    new_slots = _norm_slots(body.get('slots'))
+                    it['slots'] = new_slots
+                    for d_map in data['logs'].values():
+                        for k in [k for k in d_map if k.startswith(f'{cid}|') and k.split('|', 1)[1] not in new_slots]:
+                            d_map.pop(k, None)
+                if 'note' in body:
+                    it['note'] = str(body.get('note') or '').strip()[:16]
             elif act == 'delete':
                 cid = str(body.get('id') or '').strip()[:16]
                 data['items'] = [x for x in data['items'] if x['id'] != cid]

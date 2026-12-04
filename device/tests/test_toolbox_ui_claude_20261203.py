@@ -77,7 +77,7 @@ class ToolboxUiTests(unittest.TestCase):
                   '.dc-kb-card { grid-column: 1 / -1; grid-row: 2; padding: 10px 14px; }',
                   '.dc-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.15fr) minmax(0, 0.7fr) auto; }',
                   '#dcSubBar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }',
-                  '#scSubBar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }',
+                  '#scSubBar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }',
                   '.iv-row.hd > span:nth-child(4) { display: none; }',
                   '.iv-row > .iv-zh { grid-column: 1 / 4; grid-row: 2; }',
                   '.iv-row > .iv-spk { grid-column: 4; grid-row: 1 / 3; }',

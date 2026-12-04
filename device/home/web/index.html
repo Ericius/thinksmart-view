@@ -1869,38 +1869,53 @@ html[data-theme="light"] .calc-grid { --c-op-bg: #c96800; --c-op-fg: #faf8f4; }
   html.tskb-open .modal.cd-edit, html.tskb-open .modal.cd-edit.show { top: 64px; max-height: calc(100% - 380px); }
 }
 
-/* ===== 2026-12-04：闹钟留言「吃药打卡」大字面板与主页留言板提示条（整数 px，400/700 字重，>=15px） ===== */
+/* ===== 2026-12-04：闹钟留言「吃药打卡」大字面板与主页留言板分时提示条（整数 px，400/700 字重，>=15px） ===== */
+#mpCheckinPane .al-grid { grid-template-columns: minmax(0, 1fr) 504px; }
+#mpCheckinPane .al-right { padding: 16px 18px; gap: 8px; }
 .mp-tab em.done { background: var(--mu); color: #0a101c; }
 html[data-theme="light"] .mp-tab em.done { color: #faf8f4; }
-.ck-stat { padding: 12px 18px; border-radius: 18px; background: var(--inset); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; flex: none; }
-.ck-stat b { font-size: 22px; line-height: 28px; font-weight: 700; color: var(--t1); }
+.ck-stat { padding: 12px 16px; border-radius: 18px; background: var(--inset); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; flex: none; }
+.ck-stat b { font-size: 21px; line-height: 28px; font-weight: 700; color: var(--t1); }
 .ck-stat.all-ok { background: var(--mu-soft); box-shadow: inset 0 0 0 2px var(--mu); }
 .ck-stat.all-ok b { color: var(--mu-ink); }
-.ck-r7 { display: inline-flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 700; color: var(--t2); }
-.ck-r7 i { font-style: normal; padding: 3px 8px; border-radius: 8px; background: var(--ctl); color: var(--t3); font-size: 16px; }
+.ck-wfilter { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; padding-top: 2px; }
+.ck-wf-b {
+  position: relative; height: 40px; padding: 0 14px; border-radius: 999px; background: var(--ctl); color: var(--t2);
+  font-size: 17px; font-weight: 700; box-shadow: inset 0 0 0 1px var(--line);
+}
+.ck-wf-b::before { content: ""; position: absolute; inset: -4px; }
+.ck-wf-b.on { background: var(--ms-soft); color: var(--ms-ink); box-shadow: inset 0 0 0 2px var(--ms); }
+.ck-r7 { display: inline-flex; align-items: center; gap: 5px; font-size: 15px; font-weight: 700; color: var(--t2); margin-left: auto; }
+.ck-r7 i { font-style: normal; padding: 2px 7px; border-radius: 8px; background: var(--ctl); color: var(--t3); font-size: 15px; }
 .ck-r7 i.ok { background: var(--mu-soft); color: var(--mu-ink); }
 .ck-r7 i.part { background: var(--ms-soft); color: var(--ms-ink); }
-.ck-card { padding: 16px 20px; border-radius: 22px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 12px; flex: none; }
-.ck-hd { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.ck-cat { height: 32px; padding: 0 12px; border-radius: 9px; background: var(--ms-soft); color: var(--ms-ink); font-size: 17px; line-height: 32px; font-weight: 700; flex: none; }
-.ck-cat.eye { background: var(--sv-soft); color: var(--sv-ink); }
-.ck-cat.vit { background: var(--mu-soft); color: var(--mu-ink); }
-.ck-title { font-size: 26px; line-height: 34px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ck-who { height: 32px; padding: 0 12px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 17px; line-height: 32px; font-weight: 700; flex: none; margin-right: auto; }
-.ck-del { height: 48px; padding: 0 18px; border-radius: 14px; background: var(--ctl); color: var(--t1); font-size: 18px; font-weight: 700; flex: none; }
+.ck-card { padding: 15px 18px; border-radius: 22px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 12px; flex: none; }
+.ck-card.editing { box-shadow: inset 0 0 0 2px var(--sv); }
+.ck-hd { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.ck-who-pill { height: 34px; padding: 0 12px; border-radius: 10px; background: var(--sv-soft); color: var(--sv-ink); font-size: 18px; line-height: 34px; font-weight: 700; flex: none; }
+.ck-who-pill.w1 { background: var(--mu-soft); color: var(--mu-ink); }
+.ck-who-pill.w2 { background: var(--ms-soft); color: var(--ms-ink); }
+.ck-who-pill.w3 { background: var(--fo-soft); color: var(--fo-ink); }
+.ck-title { font-size: 26px; line-height: 34px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ck-note-pill { height: 30px; padding: 0 10px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 16px; line-height: 30px; font-weight: 700; flex: none; box-shadow: inset 0 0 0 1px var(--line); }
+.ck-hd-acts { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.ck-act-b { height: 44px; padding: 0 14px; border-radius: 12px; background: var(--ctl); color: var(--t2); font-size: 17px; font-weight: 700; flex: none; }
+.ck-del { height: 44px; padding: 0 14px; border-radius: 12px; background: var(--ctl); color: var(--t1); font-size: 17px; font-weight: 700; flex: none; }
 .ck-del.armed { background: var(--bad-soft, #3a1d20); color: var(--bad-ink, #ffb3b3); box-shadow: inset 0 0 0 2px var(--bad); }
 html[data-theme="light"] .ck-del.armed { background: #efc9c9; color: #a82626; }
-.ck-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.ck-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 10px; }
 .ck-punch {
-  min-height: 68px; padding: 10px 20px; border-radius: 18px; background: var(--ctl); color: var(--t1);
-  box-shadow: inset 0 0 0 2px var(--ms); display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 66px; padding: 10px 18px; border-radius: 18px; background: var(--ctl); color: var(--t1);
+  box-shadow: inset 0 0 0 2px var(--ms); display: flex; align-items: center; justify-content: space-between; gap: 10px;
 }
 html[data-theme="light"] .ck-punch { background: #fbf9f5; }
+.ck-punch.later { box-shadow: inset 0 0 0 1px var(--line2); }
 .ck-punch b { font-size: 24px; line-height: 30px; font-weight: 700; color: var(--t1); }
-.ck-punch span { font-size: 20px; line-height: 26px; font-weight: 700; color: var(--ms-ink); padding: 5px 14px; border-radius: 999px; background: var(--ms-soft); flex: none; }
+.ck-punch span { font-size: 19px; line-height: 26px; font-weight: 700; color: var(--ms-ink); padding: 4px 13px; border-radius: 999px; background: var(--ms-soft); flex: none; }
+.ck-punch.later span { background: var(--inset); color: var(--t2); box-shadow: inset 0 0 0 1px var(--line); }
 .ck-punch.done { background: var(--mu-soft); box-shadow: inset 0 0 0 2px var(--mu); }
 .ck-punch.done b { color: var(--mu-ink); }
-.ck-punch.done span { background: var(--mu); color: #0a101c; }
+.ck-punch.done span { background: var(--mu); color: #0a101c; box-shadow: none; }
 html[data-theme="light"] .ck-punch.done span { color: #faf8f4; }
 .ck-punch.done.undo { background: var(--fo-soft); box-shadow: inset 0 0 0 2px var(--fo); }
 .ck-punch.done.undo b { color: var(--fo-ink); }
@@ -1908,25 +1923,35 @@ html[data-theme="light"] .ck-punch.done span { color: #faf8f4; }
 html[data-theme="light"] .ck-punch.done.undo span { color: #faf8f4; }
 .ck-inp-row { display: flex; align-items: center; gap: 8px; }
 .ck-inp {
-  flex: 1; min-width: 0; height: 54px; padding: 0 16px; border-radius: 14px; border: none; outline: none;
+  flex: 1; min-width: 0; height: 48px; padding: 0 14px; border-radius: 14px; border: none; outline: none;
   background: var(--inset); color: var(--t1); font-family: inherit; font-size: 20px; font-weight: 700;
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .ck-inp:focus { box-shadow: inset 0 0 0 2px var(--ms); }
-.ck-sec-lbl { font-size: 18px; font-weight: 700; color: var(--t2); }
-#mpCkAddBtn { height: 64px; font-size: 22px; }
+.ck-pcat-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 3px; border-radius: 13px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); }
+.ck-pcat-b { height: 38px; border-radius: 10px; background: transparent; color: var(--t2); font-size: 17px; font-weight: 700; position: relative; }
+.ck-pcat-b::before { content: ""; position: absolute; inset: -3px 0; }
+.ck-pcat-b.on { background: var(--card); color: var(--t1); box-shadow: 0 0 0 1px var(--line); }
+.ck-sec-lbl { font-size: 16px; font-weight: 700; color: var(--t2); display: flex; align-items: center; justify-content: space-between; }
+.ck-sec-lbl em { font-style: normal; font-size: 15px; color: var(--ms-ink); }
+.ck-qgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.ck-qgrid.six { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.ck-qgrid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+.ck-qgrid.five { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.ck-qchip {
+  height: 46px; padding: 0 4px; border-radius: 13px; background: var(--ctl); border: 2px solid transparent;
+  color: var(--t1); font-size: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ck-qchip.slot { height: 48px; font-size: 19px; }
+.ck-qchip.note { height: 44px; font-size: 16px; }
+.ck-qchip.on { background: var(--ms-soft); border-color: var(--ms); color: var(--ms-ink); }
+.ck-submit-row { margin-top: auto; display: flex; align-items: center; gap: 8px; padding-top: 2px; }
+#mpCkAddBtn { flex: 1; height: 58px; font-size: 21px; padding: 0 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-cancel-btn { height: 58px; padding: 0 20px; border-radius: 18px; background: var(--ctl); color: var(--t1); font-size: 19px; font-weight: 700; flex: none; }
 .ck-empty { margin: auto 0; text-align: center; color: var(--t2); font-size: 20px; line-height: 30px; padding: 0 12px; }
 .ck-empty b { display: block; font-size: 26px; line-height: 36px; font-weight: 700; color: var(--t1); margin-bottom: 6px; }
-.ck-qgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.ck-qgrid.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.ck-qgrid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.ck-qchip {
-  height: 50px; padding: 0 6px; border-radius: 14px; background: var(--ctl); border: 2px solid transparent;
-  color: var(--t1); font-size: 19px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.ck-qchip.on { background: var(--ms-soft); border-color: var(--ms); color: var(--ms-ink); }
-.ck-punch:active, .ck-qchip:active, .ck-del:active, .s-med-bar:active { transform: scale(.97); }
-/* 主页留言板卡片（#side）内的吃药打卡实时提示条 */
+.ck-punch:active, .ck-qchip:active, .ck-del:active, .ck-act-b:active, .ck-wf-b:active, .s-med-bar:active { transform: scale(.97); }
+/* 主页留言板卡片（#side）内的吃药打卡分时提示条 */
 .s-med-bar {
   height: 42px; padding: 0 12px; margin-top: auto; margin-bottom: 8px; border-radius: 13px; flex: none; width: 100%;
   display: flex; align-items: center; gap: 8px; text-align: left; font-size: 17px; font-weight: 700;
@@ -1938,6 +1963,8 @@ html[data-theme="light"] .ck-punch.done.undo span { color: #faf8f4; }
 .s-med-bar.pend { background: var(--ms-soft); color: var(--ms-ink); box-shadow: inset 0 0 0 2px var(--ms); }
 .s-med-bar.pend em { background: var(--ms); color: #0a101c; }
 html[data-theme="light"] .s-med-bar.pend em { color: #faf8f4; }
+.s-med-bar.wait { background: var(--inset); color: var(--t1); box-shadow: inset 0 0 0 1px var(--ms); }
+.s-med-bar.wait em { background: var(--ms-soft); color: var(--ms-ink); }
 .s-med-bar.ok { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 1px var(--mu); }
 .s-med-bar.ok svg { color: var(--mu); }
 @media (orientation: landscape) {
@@ -1949,6 +1976,7 @@ html[data-theme="light"] .s-med-bar.pend em { color: #faf8f4; }
   .side:has(.s-med-bar) .s-btn { height: 50px; }
 }
 @media (orientation: portrait) {
+  #mpCheckinPane .al-grid { grid-template-columns: minmax(0, 1fr); }
   .mp-tab { padding: 0 14px; }
   .ck-r7 { display: none; }
   .side:has(.s-med-bar) .msg-single { flex: none; max-height: 72px; }
@@ -2528,7 +2556,10 @@ function upItems() {
   for (const a of (st && Array.isArray(st.alarms) ? st.alarms : [])) if (a && a.at > now) timed.push({ k: a.kind === 'reminder' ? 'remind' : 'alarm', go: 'alarms', at: a.at, title: a.label || a.type || '闹钟', sub: upWhen(a.at) });
   for (const m of ((st && st.messages && st.messages.recent) || [])) if (m && m.due && !m.fired && m.due > now) timed.push({ k: 'remind', go: 'messages', at: m.due, title: m.text || '提醒', sub: upWhen(m.due) });
   const chkU = (st && st.checkins) || null;
-  if (chkU && Number(chkU.pending) > 0) timed.push({ k: 'remind', go: 'checkins', at: now + 60, title: chkU.next_label || '吃药打卡', sub: `待打 ${chkU.pending} 次` });
+  if (chkU && Number(chkU.pending) > 0) {
+    const dNow = Number(chkU.due_now !== undefined ? chkU.due_now : chkU.pending) || 0;
+    timed.push({ k: 'remind', go: 'checkins', at: dNow > 0 ? now + 60 : now + 14400, title: chkU.due_label || chkU.next_label || '吃药打卡', sub: dNow > 0 ? `当前待打 ${dNow} 次` : `晚些待打 ${chkU.pending} 次` });
+  }
   timed.sort((x, y) => x.at - y.at);
   out.push(...timed.slice(0, 2));
   const cds = (st && st.countdowns) || {};
@@ -6004,8 +6035,8 @@ const SIDE_STATES = ['st-focus', 'st-break', 'st-tmr', 'st-sleep', 'st-done', 's
 function sideState(cls) { const s = $('side'); SIDE_STATES.forEach(c => toggleCls(s, c, c === cls)); }
 const sideRing = (stroke, frac, txt, lbl) => `<div class="ring" id="sideRingBox"><svg viewBox="0 0 144 144"><circle cx="72" cy="72" r="62" stroke="#1a2438" stroke-width="12" fill="none"/><circle id="sideRingArc" cx="72" cy="72" r="62" stroke="${stroke}" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="${SIDE_RING_C.toFixed(1)}" stroke-dashoffset="${(SIDE_RING_C * (1 - frac)).toFixed(1)}"/></svg><div class="rt"><b class="num${sideRingCls(txt)}" id="sideRingTime">${txt}</b><small>${lbl}</small></div></div>`;
 function sideMsgHeader(lbl, unr) {
-  const chkPend = Number(st && st.checkins && st.checkins.pending) || 0;
-  const medPill = chkPend > 0 ? `<button class="s-all s-msg-top has-unread" data-open-chk="1" type="button">${svg('checkin')}吃药 · ${chkPend}</button>` : '';
+  const chkDue = Number(st && st.checkins && (st.checkins.due_now !== undefined ? st.checkins.due_now : st.checkins.pending)) || 0;
+  const medPill = chkDue > 0 ? `<button class="s-all s-msg-top has-unread" data-open-chk="1" type="button">${svg('checkin')}吃药 · ${chkDue}</button>` : '';
   return `<div class="s-act-top"><span class="s-act-lbl">${esc(lbl)}</span><span style="display:inline-flex;align-items:center;gap:4px">${medPill}<button class="s-all s-msg-top${unr ? ' has-unread' : ''}" id="sActMsgBtn" type="button">${svg('message')}留言板${unr ? ' · ' + unr : ''}${svg('chev')}</button></span></div>`;
 }
 $('side').addEventListener('click', e => {
@@ -6013,7 +6044,7 @@ $('side').addEventListener('click', e => {
 });
 function renderSide() {
   const actUnr = Number(st && st.messages && st.messages.unread) || 0;
-  const actChk = Number(st && st.checkins && st.checkins.pending) || 0;
+  const actChk = Number(st && st.checkins && (st.checkins.due_now !== undefined ? st.checkins.due_now : st.checkins.pending)) || 0;
   const x = focusNow();
   if (x) {
     const sig = `f:${x.f.phase}:${x.f.minutes}:${x.f.break_minutes}:${!!x.f.with_study}|u:${actUnr}|ck:${actChk}`;
@@ -6124,8 +6155,10 @@ function renderSide() {
   const chkTot = Number(chkInfo && chkInfo.total) || 0;
   const chkPend = Number(chkInfo && chkInfo.pending) || 0;
   const chkDone = Number(chkInfo && chkInfo.done) || 0;
+  const chkDue = Number(chkInfo && (chkInfo.due_now !== undefined ? chkInfo.due_now : chkPend)) || 0;
+  const chkDueLbl = String((chkInfo && chkInfo.due_label) || '').trim();
   const chkNext = String((chkInfo && chkInfo.next_label) || '').trim();
-  const chkSigPart = `${chkTot}:${chkPend}:${chkDone}:${chkNext}`;
+  const chkSigPart = `${chkTot}:${chkPend}:${chkDone}:${chkDue}:${chkDueLbl}:${chkNext}`;
   const cdCount = (cdInfo && Number(cdInfo.count)) || 0;
   const cdSigPart = topCd ? `${topCd.id}:${topCd.title}:${topCd.days}:${topCd.kind}:${topCd.category}:${topCd.anniv_label || ''}:${runnerCd ? runnerCd.id + ':' + runnerCd.days : ''}:${cdCount}` : '';
   const sig = 'm:' + new Date().toDateString() + ':' + (latest ? `${latest.id}:${!!latest.read_at}:${latest.source || ''}:${latest.kind || ''}:${isSidePlaying ? 1 : 0}:${latest.text}` : '') + '|' + (tf ? tf.sessions + ':' + tf.minutes : '') + '|' + unreadN + '|cd:' + cdSigPart + '|ck:' + chkSigPart;
@@ -6151,7 +6184,7 @@ function renderSide() {
       : (isTd ? `<em>今天</em>` : `<span>还有</span><em class="num">${topCd.days}</em><span>天</span>`);
     const sHomeBtnCd = `<button class="s-btn" id="sHome">${svg('house')}我到家了</button>`;
     const allLbl = cdCount > 1 ? `全部 ${cdCount}` : '全部';
-    const cdChkPill = chkPend > 0 ? `<button class="s-all s-msg-top has-unread" data-open-chk="1" type="button" style="margin-left:auto">${svg('checkin')}吃药 · ${chkPend}</button>` : '';
+    const cdChkPill = chkDue > 0 ? `<button class="s-all s-msg-top has-unread" data-open-chk="1" type="button" style="margin-left:auto">${svg('checkin')}吃药 · ${chkDue}</button>` : '';
     $('side').innerHTML = `<div class="s-head">${svg('flag')}<b>倒数日</b><span class="s-meta${runnerCd ? ' run' : ''}">${esc(runnerBadge)}</span>${cdChkPill}<button class="s-all" id="sCdAll"${cdChkPill ? ' style="margin-left:4px"' : ''}>${esc(allLbl)}${svg('chev')}</button></div>`
       + `<div class="s-cd-box${isTd ? ' is-today' : ''}" id="sCdBox"><div class="s-cd-l"><b>${esc(topCd.title)}</b><small>${esc(subParts.join(' · '))}</small></div><div class="s-cd-r cat-${esc(topCd.category || 'life')}${isTd ? ' is-today' : ''}">${numHtml}</div></div>`
       + `<div class="s-btns">${sHomeBtnCd}<button class="s-btn" id="sReply">${svg('message')}${latest ? `留言板<span class="mb-w"> · ${esc(latest.who || (latest.source === 'screen' ? '已回' : '最新'))}</span>` : '留言板'}</button></div>`;
@@ -6163,21 +6196,23 @@ function renderSide() {
       const who = scrWhoNow();
       if (who || msgFamilyList.length < 2) sendArrivedHome(who); else openArrivedWho();
     };
-    $('sReply').onclick = () => openMessages(chkPend > 0 && !latest ? 'checkins' : 'messages');
+    $('sReply').onclick = () => openMessages(chkDue > 0 && !latest ? 'checkins' : 'messages');
     return;
   }
-  sideState(latestFromPhoneUnread || chkPend > 0 ? 'st-unread' : '');
+  sideState(latestFromPhoneUnread || chkDue > 0 ? 'st-unread' : '');
   const metaTxt = latest ? (latestFromPhoneUnread ? `${unreadN > 1 ? unreadN + ' 条新留言' : (latest.due ? '提醒' : '新留言')}${latest.who ? ' · ' + latest.who : ''} · ${relTime(latest.due && latest.fired ? latest.due : latest.at)}` : (latest.source === 'screen' ? `${latest.due && !latest.fired ? '待提醒' : '已回复'}${latest.who ? ' · ' + latest.who : ''} · ` + relTime(latest.at) : `${latest.who ? latest.who + ' · ' : ''}` + relTime(latest.at))) : '';
   const metaShort = latest && latestFromPhoneUnread ? (unreadN > 1 ? `${unreadN} 条新留言` : `${latest.due ? '提醒' : '新留言'} ${relTime(latest.due && latest.fired ? latest.due : latest.at).split(' ')[0]}`) : '';
   const vSec = isLatestVoice ? Math.max(1, Math.round(Number(latest.duration) || 3)) : 0;
   const dispText = latest ? (isLatestVoice ? (latest.transcript ? `${latest.who || (latest.source === 'screen' ? '家里' : '')}${latest.who || latest.source === 'screen' ? '：' : ''}“${latest.transcript}”` : (latest.source === 'screen' ? `${latest.who || '屏幕'}回复了一段语音（${vSec}″）` : `${latest.who || ''}${latest.who ? '发来' : '收到'}一段语音留言（${vSec}″）`)) : (latest.due ? `提醒${latest.who || ''}：${latest.text}` : (latest.source === 'screen' ? `${latest.who ? latest.who + '：' : '已回：'}${latest.text}` : `${latest.who ? latest.who + '：' : ''}${latest.text}`))) : '';
   const vDefLbl = isLatestVoice ? `播放 ${vSec}″` : '';
   const head = `<div class="s-head">${svg('message')}<b>留言板</b>${metaTxt ? `<span class="s-meta${latestFromPhoneUnread ? ' unread' : ''}">${metaShort ? `<span class="mw">${esc(metaTxt)}</span><span class="mn">${esc(metaShort)}</span>` : esc(metaTxt)}</span>` : ''}<button class="s-all" id="sAll">全部${svg('chev')}</button></div>`;
-  const medBarHtml = chkPend > 0
-    ? `<button class="s-med-bar pend" id="sMedBar" type="button">${svg('checkin')}<b>吃药待打 ${chkPend} 次${chkNext ? ' · ' + esc(chkNext) : ''}</b><em>去打卡</em></button>`
-    : (chkTot > 0
-      ? `<button class="s-med-bar ok" id="sMedBar" type="button">${svg('checkin')}<b>✓ 今日吃药打卡已全部完成（${chkDone}/${chkTot}）</b></button>`
-      : `<button class="s-med-bar idle" id="sMedBar" type="button">${svg('checkin')}<b>吃药打卡：点此设置每日提醒</b><em>设置</em></button>`);
+  const medBarHtml = chkDue > 0
+    ? `<button class="s-med-bar pend" id="sMedBar" type="button">${svg('checkin')}<b>吃药待打 ${chkDue} 次${(chkDueLbl || chkNext) ? ' · ' + esc(chkDueLbl || chkNext) : ''}</b><em>去打卡</em></button>`
+    : (chkPend > 0
+      ? `<button class="s-med-bar wait" id="sMedBar" type="button">${svg('checkin')}<b>吃药已打 ${chkDone}/${chkTot}${chkNext ? ' · 稍后 ' + esc(chkNext) : ''}</b><em>查看</em></button>`
+      : (chkTot > 0
+        ? `<button class="s-med-bar ok" id="sMedBar" type="button">${svg('checkin')}<b>✓ 今日吃药打卡已全部完成（${chkDone}/${chkTot}）</b></button>`
+        : `<button class="s-med-bar idle" id="sMedBar" type="button">${svg('checkin')}<b>吃药打卡：点此设置家人用药提醒</b><em>设置</em></button>`));
   let bodyHtml;
   const sHomeBtn = `<button class="s-btn" id="sHome">${svg('house')}我到家了</button>`;
   if (latest) {
@@ -6543,12 +6578,12 @@ function syncAlarmMsgBadge() {
   const unr = Number(st && st.messages && st.messages.unread) || 0;
   const actAlarms = Array.isArray(st && st.alarms) ? st.alarms : [];
   const chkSum = (st && st.checkins) || null;
-  const chkPendBadge = Number(chkSum && chkSum.pending) || 0;
+  const chkDueBadge = Number(chkSum && (chkSum.due_now !== undefined ? chkSum.due_now : chkSum.pending)) || 0;
   toggleCls(dockTiles.get('messages'), 'live', unr > 0);
   if (unr > 0) {
     badge('messages', String(unr), true);
-  } else if (chkPendBadge > 0) {
-    badge('messages', `吃药${chkPendBadge}`, true);
+  } else if (chkDueBadge > 0) {
+    badge('messages', `吃药${chkDueBadge}`, true);
   } else if (actAlarms.length > 0) {
     const a0 = actAlarms[0];
     const ad = a0 && a0.at ? new Date(a0.at * 1000) : null;
@@ -6622,42 +6657,107 @@ function renderAlarmListHtml(data) {
   }).join('');
 }
 
-const CK_PRESETS = ['每日吃药', '滴眼药水', '维生素D', '钙片叶黄素', '过敏鼻喷', '益生菌'];
-const CK_WHOS = ['全家', '大宝', '二宝', '爸妈', '长辈'];
-const CK_FREQS = [
-  { id: '1', lbl: '每日1次', slots: ['每日1次'] },
-  { id: '2', lbl: '早晚2次', slots: ['早间', '晚间'] },
-  { id: 'eye', lbl: '早·睡前', slots: ['早间', '睡前'] },
-  { id: '3', lbl: '早中晚3次', slots: ['早间', '午间', '晚间'] },
+const CK_PRESET_CATS = [
+  {
+    id: 'kid', lbl: '儿童/感冒',
+    items: [
+      { t: '感冒药', slots: ['早晨', '中午', '晚上'], note: '饭后' },
+      { t: '退烧药', slots: ['早晨', '晚上'], note: '温水服' },
+      { t: '止咳/雾化', slots: ['早晨', '晚上'], note: '饭后' },
+      { t: '消炎药', slots: ['早晨', '中午', '晚上'], note: '饭后' },
+      { t: '抗过敏药', slots: ['睡前'], note: '1粒/1袋' },
+      { t: '过敏鼻喷', slots: ['早晨', '睡前'], note: '每侧1喷' },
+    ],
+  },
+  {
+    id: 'eye', lbl: '护眼/外用',
+    items: [
+      { t: '低浓阿托品', slots: ['睡前'], note: '双眼1滴' },
+      { t: '护眼滴眼液', slots: ['早晨', '晚上'], note: '双眼1滴' },
+      { t: '人工泪液', slots: ['早晨', '中午', '晚上'], note: '双眼1滴' },
+      { t: 'OK镜护理', slots: ['睡前'], note: '睡前佩戴' },
+      { t: '涂抹药膏', slots: ['早晨', '晚上'], note: '薄涂外用' },
+      { t: '海盐水洗鼻', slots: ['早晨', '睡前'], note: '早晚清洁' },
+    ],
+  },
+  {
+    id: 'vit', lbl: '营养/慢病',
+    items: [
+      { t: '维生素D', slots: ['早晨'], note: '1粒/1袋' },
+      { t: '维生素AD', slots: ['早晨'], note: '1粒/1袋' },
+      { t: '钙片', slots: ['睡前'], note: '饭后' },
+      { t: '叶黄素', slots: ['早晨'], note: '1粒/1袋' },
+      { t: '益生菌', slots: ['早晨', '晚上'], note: '温水服' },
+      { t: '降压药', slots: ['早晨'], note: '空腹/饭前' },
+    ],
+  },
 ];
-const CK_CAT_LBL = { med: '用药', eye: '护眼', vit: '营养' };
-let ckState = null, ckPick = { title: '', who: '全家', freq: '2' }, ckDelArmed = null, ckUndoArmed = null;
+const CK_SLOTS_ALL = ['早晨', '中午', '晚上', '睡前'];
+const CK_NOTES_ALL = ['饭后', '空腹/饭前', '1粒/1袋', '双眼1滴', '温水服'];
+let ckState = null, ckFilterWho = '', ckEditId = '', ckDelArmed = null, ckUndoArmed = null;
+let ckPick = { cat: 'eye', title: '', who: '大宝', slots: ['早晨', '晚上'], note: '' };
+
+function ckFamilyMembers() {
+  const sk = Array.isArray(window.__tsSchedKids) && window.__tsSchedKids.length >= 2 ? window.__tsSchedKids : ['大宝', '二宝'];
+  const base = [sk[0] || '大宝', sk[1] || '二宝', '妈妈', '爸爸', '爷爷', '奶奶'];
+  const uniq = [];
+  for (const n of base) if (n && !uniq.includes(n)) uniq.push(n);
+  return uniq.slice(0, 6);
+}
+
+function ckWhoCls(who, members) {
+  const idx = members.indexOf(who);
+  if (idx === 1) return ' w1';
+  if (idx >= 4) return ' w2';
+  if (idx >= 2) return ' w3';
+  return '';
+}
+
+function normLegacySlot(sl) {
+  if (sl === '早间') return '早晨';
+  if (sl === '午间') return '中午';
+  if (sl === '晚间') return '晚上';
+  return sl;
+}
 
 function renderCheckinListHtml(data) {
   if (!data || !Array.isArray(data.items) || !data.items.length) {
-    return '<div class="ck-empty"><b>还没有吃药打卡项</b>在右侧或下方点选「每日吃药 / 滴眼药水 / 维生素D」即可一键添加</div>';
+    return '<div class="ck-empty"><b>还没有吃药打卡项</b>在右侧选好「药名 + 家人 + 时段」即可一键添加</div>';
+  }
+  const members = ckFamilyMembers();
+  const visible = ckFilterWho ? data.items.filter(x => x.who === ckFilterWho) : data.items;
+  if (!visible.length) {
+    return '<div class="ck-empty"><b>该家人暂无打卡项</b>点上方「全部」查看全部家人项目</div>';
   }
   const tlog = data.today_log || {};
+  const dueMap = data.due_map || {};
   const nowMs = Date.now();
-  return data.items.map(it => {
+  return visible.map(it => {
     const delArm = !!(ckDelArmed && ckDelArmed.id === it.id && nowMs < ckDelArmed.until);
-    const cat = it.cat || 'med';
-    return `<div class="ck-card">
+    const isEd = ckEditId === it.id;
+    const who = it.who || members[0];
+    const noteHtml = it.note ? `<span class="ck-note-pill">${esc(it.note)}</span>` : '';
+    return `<div class="ck-card${isEd ? ' editing' : ''}">
       <div class="ck-hd">
-        <span class="ck-cat ${esc(cat)}">${esc(CK_CAT_LBL[cat] || '打卡')}</span>
+        <span class="ck-who-pill${ckWhoCls(who, members)}">${esc(who)}</span>
         <span class="ck-title">${esc(it.title)}</span>
-        <span class="ck-who">${esc(it.who || '全家')}</span>
-        <button type="button" class="ck-del${delArm ? ' armed' : ''}" data-ckdel="${esc(it.id)}">${delArm ? '确认删除' : '删除'}</button>
+        ${noteHtml}
+        <span class="ck-hd-acts">
+          <button type="button" class="ck-act-b" data-ckedit="${esc(it.id)}">${isEd ? '编辑中' : '编辑'}</button>
+          <button type="button" class="ck-del${delArm ? ' armed' : ''}" data-ckdel="${esc(it.id)}">${delArm ? '确认删除' : '删除'}</button>
+        </span>
       </div>
       <div class="ck-slots">
-        ${(it.slots || ['每日1次']).map(sl => {
+        ${(it.slots || ['早晨']).map(sl => {
           const k = `${it.id}|${sl}`;
           const hm = tlog[k];
+          const dispSl = normLegacySlot(sl);
           if (hm) {
             const undoArm = !!(ckUndoArmed && ckUndoArmed.key === k && nowMs < ckUndoArmed.until);
-            return `<button type="button" class="ck-punch done${undoArm ? ' undo' : ''}" data-ckundo="${esc(k)}"><b>✓ ${esc(sl)}已打卡</b><span class="num">${esc(undoArm ? '再点撤销' : hm)}</span></button>`;
+            return `<button type="button" class="ck-punch done${undoArm ? ' undo' : ''}" data-ckundo="${esc(k)}"><b>✓ ${esc(dispSl)}已打</b><span class="num">${esc(undoArm ? '再点撤销' : hm)}</span></button>`;
           }
-          return `<button type="button" class="ck-punch" data-ckpunch="${esc(k)}"><b>${esc(sl)}</b><span>点此打卡</span></button>`;
+          const isDue = dueMap[k] !== false;
+          return `<button type="button" class="ck-punch${isDue ? '' : ' later'}" data-ckpunch="${esc(k)}"><b>${esc(dispSl)}</b><span>点此打卡</span></button>`;
         }).join('')}
       </div>
     </div>`;
@@ -6739,6 +6839,7 @@ async function openMessages(initTab) {
           <div class="ck-stat" id="mpChkStat">
             <b id="mpChkStatTxt">${ckState ? (ckState.total > 0 && ckState.pending === 0 ? '✓ 今日所有项目均已按时打卡！' : `今日已完成 ${ckState.done} / ${ckState.total} 次打卡`) : '正在读取今日打卡状态…'}</b>
             <div class="ck-r7" id="mpChkR7"></div>
+            <div class="ck-wfilter" id="mpChkWhoFilter" style="display:none"></div>
           </div>
           <div class="al-list" id="mpChkList">${ckState ? renderCheckinListHtml(ckState) : '<div class="s-empty">读取中…</div>'}</div>
         </div>
@@ -6746,13 +6847,18 @@ async function openMessages(initTab) {
           <div class="ck-inp-row">
             <input type="text" class="ck-inp" id="ckTitleInp" maxlength="18" data-kb-lang="zh" value="${esc(ckPick.title)}" placeholder="输入药名，或点选下方常用项…">
           </div>
-          <div class="ck-sec-lbl">常用吃药与护眼项（点一下直接带入）</div>
-          <div class="ck-qgrid" id="ckPresetBar">${CK_PRESETS.map(p => `<button type="button" class="ck-qchip${ckPick.title === p ? ' on' : ''}" data-ckpre="${esc(p)}">${esc(p)}</button>`).join('')}</div>
-          <div class="ck-sec-lbl">适用家人</div>
-          <div class="ck-qgrid five" id="ckWhoBar">${CK_WHOS.map(w => `<button type="button" class="ck-qchip${ckPick.who === w ? ' on' : ''}" data-ckwho="${esc(w)}">${esc(w)}</button>`).join('')}</div>
-          <div class="ck-sec-lbl">每日频次与时段</div>
-          <div class="ck-qgrid two" id="ckFreqBar">${CK_FREQS.map(f => `<button type="button" class="ck-qchip${ckPick.freq === f.id ? ' on' : ''}" data-ckfreq="${f.id}">${f.lbl}</button>`).join('')}</div>
-          <button class="al-add-btn" type="button" id="mpCkAddBtn" style="margin-top:auto">+ 添加吃药打卡</button>
+          <div class="ck-pcat-bar" id="ckPcatBar">${CK_PRESET_CATS.map(c => `<button type="button" class="ck-pcat-b${ckPick.cat === c.id ? ' on' : ''}" data-ckcat="${c.id}">${c.lbl}</button>`).join('')}</div>
+          <div class="ck-qgrid" id="ckPresetBar"></div>
+          <div class="ck-sec-lbl"><span>给谁打卡</span></div>
+          <div class="ck-qgrid six" id="ckWhoBar"></div>
+          <div class="ck-sec-lbl"><span>打卡时段（可多选组合）</span><em id="ckSlotSum"></em></div>
+          <div class="ck-qgrid four" id="ckSlotBar">${CK_SLOTS_ALL.map(s => `<button type="button" class="ck-qchip slot${ckPick.slots.includes(s) ? ' on' : ''}" data-ckslot="${s}">${s}</button>`).join('')}</div>
+          <div class="ck-sec-lbl"><span>用法备注（可选）</span><em id="ckNoteSum"></em></div>
+          <div class="ck-qgrid five" id="ckNoteBar">${CK_NOTES_ALL.map(n => `<button type="button" class="ck-qchip note${ckPick.note === n ? ' on' : ''}" data-cknote="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+          <div class="ck-submit-row">
+            <button type="button" class="ck-cancel-btn" id="mpCkCancelBtn" style="display:none">取消</button>
+            <button class="al-add-btn" type="button" id="mpCkAddBtn">+ 添加吃药打卡</button>
+          </div>
         </div>
       </div>
     </div>`, true, (_m, ep) => {
@@ -6903,18 +7009,74 @@ async function openMessages(initTab) {
       } catch (err) { if (mySeq === alToneSeq && ep === modalEpoch) toast('切换铃声失败'); }
     };
 
+    ckEditId = '';
+    const membersInit = ckFamilyMembers();
+    if (!membersInit.includes(ckPick.who)) ckPick.who = membersInit[0];
+
+    const syncCkFormUi = () => {
+      if (!$('mpCheckinPane')) return;
+      const members = ckFamilyMembers();
+      if (!ckEditId && !members.includes(ckPick.who)) ckPick.who = members[0];
+      const catObj = CK_PRESET_CATS.find(x => x.id === ckPick.cat) || CK_PRESET_CATS[0];
+      if ($('ckPcatBar')) $('ckPcatBar').querySelectorAll('.ck-pcat-b').forEach(b => b.classList.toggle('on', b.dataset.ckcat === catObj.id));
+      if ($('ckPresetBar')) {
+        $('ckPresetBar').innerHTML = catObj.items.map(p =>
+          `<button type="button" class="ck-qchip${ckPick.title === p.t ? ' on' : ''}" data-ckpre="${esc(p.t)}">${esc(p.t)}</button>`
+        ).join('');
+      }
+      const whoList = [...members];
+      if (ckPick.who && !whoList.includes(ckPick.who)) whoList[whoList.length - 1] = ckPick.who;
+      if ($('ckWhoBar')) {
+        $('ckWhoBar').innerHTML = whoList.map(w =>
+          `<button type="button" class="ck-qchip${ckPick.who === w ? ' on' : ''}" data-ckwho="${esc(w)}">${esc(w)}</button>`
+        ).join('');
+      }
+      if ($('ckSlotBar')) {
+        $('ckSlotBar').querySelectorAll('.ck-qchip').forEach(b => b.classList.toggle('on', ckPick.slots.includes(b.dataset.ckslot)));
+      }
+      if ($('ckSlotSum')) setText($('ckSlotSum'), `每日 ${ckPick.slots.length} 次（${ckPick.slots.join('·')}）`);
+      if ($('ckNoteBar')) {
+        $('ckNoteBar').querySelectorAll('.ck-qchip').forEach(b => b.classList.toggle('on', ckPick.note === b.dataset.cknote));
+      }
+      if ($('ckNoteSum')) setText($('ckNoteSum'), ckPick.note ? `已选：${ckPick.note}` : '');
+      if ($('mpCkCancelBtn')) setDisp($('mpCkCancelBtn'), ckEditId ? 'inline-flex' : 'none');
+      if ($('mpCkAddBtn')) {
+        const cleanT = (($('ckTitleInp') && $('ckTitleInp').value) || ckPick.title || '').trim();
+        setText($('mpCkAddBtn'), ckEditId ? `✓ 保存「${cleanT || '修改'}」` : (cleanT ? `+ 添加：${ckPick.who} · ${cleanT}` : '+ 添加吃药打卡'));
+      }
+    };
+    syncCkFormUi();
+
     const paintCheckinModal = d => {
       if (ep !== modalEpoch || !$('mpCheckinPane') || !d) return;
       ckState = d;
-      if (st) { st.checkins = { day: d.today, total: d.total, done: d.done, pending: d.pending, next_label: d.next_label || '' }; renderSide(); syncAlarmMsgBadge(); renderUpNext(); }
+      if (st) {
+        st.checkins = {
+          day: d.today, total: d.total, done: d.done, pending: d.pending,
+          due_now: d.due_now, due_label: d.due_label || '', next_label: d.next_label || '',
+        };
+        renderSide(); syncAlarmMsgBadge(); renderUpNext();
+      }
       const allOk = d.total > 0 && d.pending === 0;
       toggleCls($('mpChkStat'), 'all-ok', allOk);
-      setText($('mpChkStatTxt'), d.total === 0 ? '暂无吃药打卡项，可在右侧添加' : (allOk ? `✓ 今日 ${d.total} 次吃药已全部按时打卡！` : `今日已完成 ${d.done} / ${d.total} 次打卡（待打 ${d.pending} 次）`));
+      const dueTxt = d.due_now > 0 ? `当前待打 ${d.due_now} 次` : (d.pending > 0 ? `晚些待打 ${d.pending} 次` : '');
+      setText($('mpChkStatTxt'), d.total === 0 ? '暂无吃药打卡项，可在右侧选好一键添加' : (allOk ? `✓ 今日 ${d.total} 次吃药打卡已全部完成！` : `今日已打 ${d.done} / ${d.total} 次${dueTxt ? '（' + dueTxt + '）' : ''}`));
       if ($('mpChkR7') && Array.isArray(d.recent7)) {
         $('mpChkR7').innerHTML = '<span>近7天</span>' + d.recent7.map(r => {
           const cls = (r.total > 0 && r.done >= r.total) ? ' ok' : (r.done > 0 ? ' part' : '');
-          return `<i class="num${cls}">${esc(r.day.slice(5))}</i>`;
+          return `<i class="num${cls}">${esc(String(r.day || '').slice(-5))}</i>`;
         }).join('');
+      }
+      const uniqWhos = Array.from(new Set((d.items || []).map(x => x.who).filter(Boolean)));
+      if (ckFilterWho && !uniqWhos.includes(ckFilterWho)) ckFilterWho = '';
+      if ($('mpChkWhoFilter')) {
+        if (uniqWhos.length >= 2) {
+          setDisp($('mpChkWhoFilter'), 'flex');
+          $('mpChkWhoFilter').innerHTML = `<button type="button" class="ck-wf-b${!ckFilterWho ? ' on' : ''}" data-ckwf="">全部 (${d.items.length})</button>`
+            + uniqWhos.map(w => `<button type="button" class="ck-wf-b${ckFilterWho === w ? ' on' : ''}" data-ckwf="${esc(w)}">${esc(w)}</button>`).join('');
+        } else {
+          setDisp($('mpChkWhoFilter'), 'none');
+        }
       }
       if ($('mpChkList')) $('mpChkList').innerHTML = renderCheckinListHtml(d);
     };
@@ -6928,52 +7090,115 @@ async function openMessages(initTab) {
     };
     loadCheckinsFresh();
 
+    $('mpChkWhoFilter').onclick = e => {
+      const b = e.target.closest('[data-ckwf]');
+      if (!b) return;
+      ckFilterWho = b.dataset.ckwf || '';
+      if (ckState) paintCheckinModal(ckState);
+    };
+    $('ckPcatBar').onclick = e => {
+      const b = e.target.closest('[data-ckcat]');
+      if (!b) return;
+      ckPick.cat = b.dataset.ckcat;
+      syncCkFormUi();
+    };
     $('ckPresetBar').onclick = e => {
       const b = e.target.closest('[data-ckpre]');
       if (!b) return;
+      const catObj = CK_PRESET_CATS.find(x => x.id === ckPick.cat) || CK_PRESET_CATS[0];
+      const pObj = catObj.items.find(x => x.t === b.dataset.ckpre);
       ckPick.title = b.dataset.ckpre;
       if ($('ckTitleInp')) $('ckTitleInp').value = ckPick.title;
-      if (ckPick.title.includes('眼') || ckPick.title.includes('OK镜')) ckPick.freq = 'eye';
-      else if (ckPick.title.includes('维') || ckPick.title.includes('钙') || ckPick.title.includes('益生菌')) ckPick.freq = '1';
-      $('ckPresetBar').querySelectorAll('.ck-qchip').forEach(x => x.classList.toggle('on', x === b));
-      $('ckFreqBar').querySelectorAll('.ck-qchip').forEach(x => x.classList.toggle('on', x.dataset.ckfreq === ckPick.freq));
+      if (pObj) {
+        ckPick.slots = pObj.slots.slice();
+        ckPick.note = pObj.note || '';
+        if (ckPick.title === '降压药' && !ckEditId) ckPick.who = '爷爷';
+      }
+      syncCkFormUi();
     };
     $('ckTitleInp').oninput = e => {
       ckPick.title = e.target.value;
-      $('ckPresetBar').querySelectorAll('.ck-qchip').forEach(x => x.classList.toggle('on', x.dataset.ckpre === ckPick.title));
+      syncCkFormUi();
     };
     $('ckWhoBar').onclick = e => {
       const b = e.target.closest('[data-ckwho]');
       if (!b) return;
       ckPick.who = b.dataset.ckwho;
-      $('ckWhoBar').querySelectorAll('.ck-qchip').forEach(x => x.classList.toggle('on', x === b));
+      syncCkFormUi();
     };
-    $('ckFreqBar').onclick = e => {
-      const b = e.target.closest('[data-ckfreq]');
+    $('ckSlotBar').onclick = e => {
+      const b = e.target.closest('[data-ckslot]');
       if (!b) return;
-      ckPick.freq = b.dataset.ckfreq;
-      $('ckFreqBar').querySelectorAll('.ck-qchip').forEach(x => x.classList.toggle('on', x === b));
+      const sl = b.dataset.ckslot;
+      if (ckPick.slots.includes(sl)) {
+        if (ckPick.slots.length <= 1) { toast('至少保留 1 个打卡时段'); return; }
+        ckPick.slots = ckPick.slots.filter(x => x !== sl);
+      } else {
+        ckPick.slots = CK_SLOTS_ALL.filter(x => ckPick.slots.includes(x) || x === sl);
+      }
+      syncCkFormUi();
+    };
+    $('ckNoteBar').onclick = e => {
+      const b = e.target.closest('[data-cknote]');
+      if (!b) return;
+      const n = b.dataset.cknote;
+      ckPick.note = ckPick.note === n ? '' : n;
+      syncCkFormUi();
+    };
+    $('mpCkCancelBtn').onclick = () => {
+      ckEditId = '';
+      ckPick.title = '';
+      ckPick.note = '';
+      if ($('ckTitleInp')) $('ckTitleInp').value = '';
+      syncCkFormUi();
+      if (ckState) paintCheckinModal(ckState);
     };
     $('mpCkAddBtn').onclick = async () => {
       const btn = $('mpCkAddBtn');
       const title = (($('ckTitleInp') && $('ckTitleInp').value) || ckPick.title || '').trim();
-      if (!title) { toast('请先输入或点选一个打卡项目'); return; }
+      if (!title) { toast('请先输入药名或点选下方常用项'); return; }
       if (btn.disabled) return;
       btn.disabled = true;
-      const fObj = CK_FREQS.find(x => x.id === ckPick.freq) || CK_FREQS[0];
+      const isUpdating = !!ckEditId;
+      const payload = isUpdating
+        ? { action: 'update', id: ckEditId, title, who: ckPick.who, slots: ckPick.slots, note: ckPick.note }
+        : { action: 'create', title, who: ckPick.who, slots: ckPick.slots, note: ckPick.note };
       try {
-        const j = await api('/api/home/checkins', { action: 'create', title, who: ckPick.who, slots: fObj.slots });
-        if (!j || !j.ok) throw new Error((j && j.error) || '添加失败');
+        const j = await api('/api/home/checkins', payload);
+        if (!j || !j.ok) throw new Error((j && j.error) || '保存失败');
+        ckEditId = '';
         ckPick.title = '';
+        ckPick.note = '';
         if ($('ckTitleInp')) $('ckTitleInp').value = '';
-        $('ckPresetBar').querySelectorAll('.ck-qchip').forEach(x => x.classList.remove('on'));
+        syncCkFormUi();
         paintCheckinModal(j);
-        toast(`已添加：${title}`);
+        toast(isUpdating ? `已更新：${ckPick.who} · ${title}` : `已添加：${ckPick.who} · ${title}`);
         invalidateStateEtag();
-      } catch (err) { toast(err.message || '添加打卡项失败'); }
+      } catch (err) { toast(err.message || '保存打卡项失败'); }
       finally { if (btn.isConnected) btn.disabled = false; }
     };
     $('mpChkList').addEventListener('click', async e => {
+      const edBtn = e.target.closest('[data-ckedit]');
+      if (edBtn && ckState) {
+        const cid = edBtn.dataset.ckedit;
+        if (ckEditId === cid) {
+          $('mpCkCancelBtn').click();
+          return;
+        }
+        const it = (ckState.items || []).find(x => x.id === cid);
+        if (!it) return;
+        ckEditId = cid;
+        ckPick.title = it.title || '';
+        ckPick.who = it.who || ckFamilyMembers()[0];
+        const mappedSlots = (it.slots || ['早晨']).map(normLegacySlot).filter(s => CK_SLOTS_ALL.includes(s));
+        ckPick.slots = mappedSlots.length ? mappedSlots : ['早晨'];
+        ckPick.note = it.note || '';
+        if ($('ckTitleInp')) $('ckTitleInp').value = ckPick.title;
+        syncCkFormUi();
+        paintCheckinModal(ckState);
+        toast(`正在编辑「${it.title}」，在右侧改完点保存`);
+        return;
+      }
       const pBtn = e.target.closest('[data-ckpunch]');
       if (pBtn) {
         const [cid, slot] = pBtn.dataset.ckpunch.split('|');
@@ -6983,7 +7208,7 @@ async function openMessages(initTab) {
           if (j && j.ok) {
             ckUndoArmed = null;
             paintCheckinModal(j);
-            toast(`✓ 已记录打卡（${slot}）`);
+            toast(`✓ 已记录打卡（${normLegacySlot(slot)}）`);
             invalidateStateEtag();
           }
         } catch (err) { toast('打卡保存失败'); pBtn.disabled = false; }
@@ -7003,7 +7228,7 @@ async function openMessages(initTab) {
         uBtn.disabled = true;
         try {
           const j = await api('/api/home/checkins', { action: 'unpunch', id: cid, slot });
-          if (j && j.ok) { paintCheckinModal(j); toast(`已撤销 ${slot} 打卡`); invalidateStateEtag(); }
+          if (j && j.ok) { paintCheckinModal(j); toast(`已撤销 ${normLegacySlot(slot)} 打卡`); invalidateStateEtag(); }
         } catch (err) { toast('撤销失败'); uBtn.disabled = false; }
         return;
       }
@@ -7017,10 +7242,11 @@ async function openMessages(initTab) {
         return;
       }
       ckDelArmed = null;
+      if (ckEditId === cid) ckEditId = '';
       dBtn.disabled = true;
       try {
         const j = await api('/api/home/checkins', { action: 'delete', id: cid });
-        if (j && j.ok) { paintCheckinModal(j); toast('已删除打卡项'); invalidateStateEtag(); }
+        if (j && j.ok) { syncCkFormUi(); paintCheckinModal(j); toast('已删除打卡项'); invalidateStateEtag(); }
       } catch (err) { toast('删除失败'); dBtn.disabled = false; }
     });
 

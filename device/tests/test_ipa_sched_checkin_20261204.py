@@ -64,14 +64,15 @@ class IpaSchedCheckinTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('daily_items', d0['kids'][0])
         self.assertNotIn('checked', d0['kids'][0])
 
-        # Rename kid2, adjust periods & Saturday, paint a cell, verify kid1 remains independent
+        # Rename kid2, adjust periods, am_periods & Saturday, paint a cell, verify kid1 remains independent
         r1 = await self.client.post('/api/home/schedules', json={
-            'action': 'update_kid', 'kid': 'kid2', 'name': '妹妹', 'periods': 7, 'has_sat': True
+            'action': 'update_kid', 'kid': 'kid2', 'name': '妹妹', 'periods': 7, 'am_periods': 4, 'has_sat': True
         }, headers=self.hdr)
         self.assertEqual(r1.status, 200)
         d1 = await r1.json()
         self.assertEqual(d1['kids'][1]['name'], '妹妹')
         self.assertEqual(d1['kids'][1]['periods'], 7)
+        self.assertEqual(d1['kids'][1]['am_periods'], 4)
         self.assertTrue(d1['kids'][1]['has_sat'])
 
         r2 = await self.client.post('/api/home/schedules', json={
@@ -94,36 +95,49 @@ class IpaSchedCheckinTests(unittest.IsolatedAsyncioTestCase):
         d0 = await r0.json()
         self.assertEqual(len(d0['items']), 3)
         self.assertEqual(d0['done'], 0)
-        self.assertEqual(d0['total'], 5)
-        self.assertEqual(d0['pending'], 5)
+        self.assertEqual(d0['total'], 4)
+        self.assertEqual(d0['pending'], 4)
+        self.assertIn('due_now', d0)
         self.assertTrue(d0.get('next_label'))
 
-        # Punch c2|睡前 (eyedrops)
+        # Punch c1|睡前 (eyedrops)
         r1 = await self.client.post('/api/home/checkins', json={
-            'action': 'punch', 'id': 'c2', 'slot': '睡前'
+            'action': 'punch', 'id': 'c1', 'slot': '睡前'
         }, headers=self.hdr)
         self.assertEqual(r1.status, 200)
         d1 = await r1.json()
         self.assertEqual(d1['done'], 1)
-        self.assertEqual(d1['pending'], 4)
-        self.assertRegex(d1['today_log']['c2|睡前'], r'^\d{2}:\d{2}$')
+        self.assertEqual(d1['pending'], 3)
+        self.assertRegex(d1['today_log']['c1|睡前'], r'^\d{2}:\d{2}$')
 
-        # Unpunch c2|睡前
+        # Unpunch c1|睡前
         r2 = await self.client.post('/api/home/checkins', json={
-            'action': 'unpunch', 'id': 'c2', 'slot': '睡前'
+            'action': 'unpunch', 'id': 'c1', 'slot': '睡前'
         }, headers=self.hdr)
         d2 = await r2.json()
         self.assertEqual(d2['done'], 0)
-        self.assertEqual(d2['pending'], 5)
+        self.assertEqual(d2['pending'], 4)
 
-        # Create & delete custom item
+        # Create, update (combinable 4 slots + dosage note), and delete custom item
         r3 = await self.client.post('/api/home/checkins', json={
-            'action': 'create', 'title': '叶黄素软糖', 'who': '大宝', 'slots': ['早间']
+            'action': 'create', 'title': '叶黄素软糖', 'who': '大宝', 'slots': ['早晨'], 'note': '1粒/1袋'
         }, headers=self.hdr)
         d3 = await r3.json()
         self.assertEqual(len(d3['items']), 4)
         new_id = d3['items'][-1]['id']
         self.assertEqual(d3['items'][-1]['cat'], 'vit')
+        self.assertEqual(d3['items'][-1]['note'], '1粒/1袋')
+
+        r3u = await self.client.post('/api/home/checkins', json={
+            'action': 'update', 'id': new_id, 'title': '人工泪液', 'who': '二宝',
+            'slots': ['早晨', '中午', '晚上', '睡前'], 'note': '双眼1滴'
+        }, headers=self.hdr)
+        d3u = await r3u.json()
+        self.assertEqual(d3u['items'][-1]['title'], '人工泪液')
+        self.assertEqual(d3u['items'][-1]['who'], '二宝')
+        self.assertEqual(d3u['items'][-1]['cat'], 'eye')
+        self.assertEqual(d3u['items'][-1]['slots'], ['早晨', '中午', '晚上', '睡前'])
+        self.assertEqual(d3u['items'][-1]['note'], '双眼1滴')
 
         r4 = await self.client.post('/api/home/checkins', json={
             'action': 'delete', 'id': new_id

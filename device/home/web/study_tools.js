@@ -41,12 +41,12 @@
     vocabLoaded: false,
     vcMode: 'all',         // all | mask_zh (看英想中) | mask_en (看中想英)
     vcRev: new Set(),
-    // Two-Kid Schedule + Bag Checklist
+    // Two-Kid Schedule
     schedData: null,
-    scKid: 'kid1',         // kid1 | kid2
+    scKid: 'kid1',         // kid1 | kid2 | both
     scEdit: false,
     scBrush: '语文',
-    scViewDow: 0,          // 0 = 自动锁定「第二天上课日」，1..6 = 临时预览指定星期
+    scClrArm: false,
     // FX
     fxGrp: 'hot',          // hot | all | asia | euus | other
     fxBase: 'CNY',
@@ -94,7 +94,10 @@
     if (!schedLoading) {
       schedLoading = api('/api/home/schedules')
         .then(j => {
-          if (j && Array.isArray(j.kids)) stTool.schedData = { version: j.version || 1, kids: j.kids };
+          if (j && Array.isArray(j.kids)) {
+            stTool.schedData = { version: j.version || 2, kids: j.kids };
+            window.__tsSchedKids = j.kids.map(k => k.name).filter(Boolean);
+          }
           schedLoading = null;
           return stTool.schedData;
         })
@@ -1247,9 +1250,37 @@
     fastTap($('dcSubBar'), '[data-dtab]', el => { stopDictAudio(); stTool.dictTab = el.dataset.dtab; renderDictPane(); });
   }
 
-  /* ==================== 2. 双孩全屏大字课程表（自动绿框高亮第二天的课） ==================== */
+  /* ==================== 2. 双孩全屏大字课程表（上下午分界 · 学科辨识色 · 双孩明日同屏 · 侧栏排课） ==================== */
   const DOW_ZH = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-  const SUBJ_BRUSHES = ['语文', '数学', '英语', '物理', '化学', '道法', '历史', '地理', '生物', '科学', '体育', '音乐', '美术', '信息', '阅读', '写字', '班会', '自习'];
+  const SUBJ_BRUSHES = [
+    '语文', '数学', '英语', '科学',
+    '物理', '化学', '道法', '历史',
+    '地理', '生物', '体育', '音乐',
+    '美术', '信息', '阅读', '写字',
+    '书法', '编程', '班会', '自习',
+  ];
+
+  function subjCatCls(s) {
+    if (!s) return ' empty';
+    if (/语文|阅读|写字|作文|古诗/.test(s)) return ' s-cn';
+    if (/数学|奥数|思维/.test(s)) return ' s-ma';
+    if (/英语|外教|口语/.test(s)) return ' s-en';
+    if (/物理|化学|生物|科学|信息|编程|创客|实验/.test(s)) return ' s-sci';
+    if (/体育|篮球|足球|游泳|武术|舞蹈|音乐|美术|画画|书法|手工|社团/.test(s)) return ' s-art';
+    if (/自习|班会|托管|晚托|晨读/.test(s)) return ' s-self';
+    return '';
+  }
+
+  function detectGearHints(subjs) {
+    const joined = subjs.join(' ');
+    const hints = [];
+    if (/体育|篮球|足球|田径|武术|跳绳/.test(joined)) hints.push('有体育课·穿运动鞋');
+    if (/舞蹈|形体/.test(joined)) hints.push('有舞蹈课·练功鞋');
+    if (/美术|画画|水彩|手工/.test(joined)) hints.push('有美术课·带画具');
+    if (/书法/.test(joined)) hints.push('有书法课·笔墨');
+    if (/游泳/.test(joined)) hints.push('有游泳课·泳具');
+    return hints.slice(0, 2);
+  }
 
   function computeSchedDays(kid) {
     const now = new Date();
@@ -1268,22 +1299,16 @@
     } else {
       tmrDow = 1; tmrLabel = '明日';
     }
-    const maxDow = kid.has_sat ? 6 : 5;
-    const activeDow = (stTool.scViewDow >= 1 && stTool.scViewDow <= maxDow) ? stTool.scViewDow : tmrDow;
-    return {
-      todayDow,
-      tmrDow,
-      tmrLabel,
-      activeDow,
-      isPreview: activeDow !== tmrDow,
-    };
+    return { todayDow, tmrDow, tmrLabel };
   }
 
   async function saveSchedAction(payload, keepScroll = true) {
+    const targetKid = stTool.scKid === 'kid2' ? 'kid2' : 'kid1';
     try {
-      const j = await api('/api/home/schedules', Object.assign({ kid: stTool.scKid }, payload));
+      const j = await api('/api/home/schedules', Object.assign({ kid: targetKid }, payload));
       if (j && Array.isArray(j.kids)) {
         stTool.schedData = { version: j.version || 2, kids: j.kids };
+        window.__tsSchedKids = j.kids.map(k => k.name).filter(Boolean);
         if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: keepScroll });
       }
     } catch (e) {
@@ -1291,122 +1316,235 @@
     }
   }
 
-  function renderSchedPane(opt) {
-    const pane = $('tlSchedPane');
-    if (!pane || !stTool.schedData) return;
-    const kids = stTool.schedData.kids;
-    const kIdx = stTool.scKid === 'kid2' ? 1 : 0;
-    const kid = kids[kIdx] || kids[0];
-    const days = computeSchedDays(kid);
+  function buildKidTableHtml(kid, days, editable) {
     const cols = kid.has_sat ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5];
-    const tmrFull = days.tmrLabel.includes('周') ? days.tmrLabel : `${days.tmrLabel}（${DOW_ZH[days.tmrDow]}）`;
-
-    const editBoxHtml = stTool.scEdit ? `
-      <div class="sc-edit-box" id="scEditBox">
-        <div class="sc-edit-row">
-          <input type="text" class="sc-inp" id="scNameInp" maxlength="10" data-kb-lang="zh" value="${esc(kid.name)}" placeholder="孩子称呼">
-          <button type="button" class="tl-tag sc-on" id="scSaveName">保存称呼</button>
-          ${['大宝', '二宝', '哥哥', '姐姐', '弟弟', '妹妹'].map(n => `<button type="button" class="tl-tag" data-scpreset="${n}">${n}</button>`).join('')}
-          <span class="tl-hrow-end">
-            <span class="sc-step"><button type="button" class="sc-step-b" id="scPerMinus" aria-label="减少节数">−</button><span class="num">${kid.periods}节</span><button type="button" class="sc-step-b" id="scPerPlus" aria-label="增加节数">+</button></span>
-            <button type="button" class="tl-tag${kid.has_sat ? ' sc-on' : ''}" id="scSatBtn">${kid.has_sat ? '含周六 ✓' : '+ 周六列'}</button>
-          </span>
-        </div>
-        <div class="sc-brushes" id="scBrushes">
-          ${SUBJ_BRUSHES.map(b => `<button type="button" class="sc-brush${stTool.scBrush === b ? ' on' : ''}" data-scb="${esc(b)}">${esc(b)}</button>`).join('')}
-          <button type="button" class="sc-brush clr${stTool.scBrush === '' ? ' on' : ''}" data-scb="">橡皮清空</button>
-        </div>
-      </div>` : '';
-
-    let rowsHtml = `<div class="sc-row" style="--sc-cols:${cols.length}">
+    const am = Math.min(Math.max(3, Number(kid.am_periods) || 4), kid.periods - 1);
+    let html = `<div class="sc-row hd" style="--sc-cols:${cols.length}">
       <div class="sc-pno">节次</div>
       ${cols.map(d => {
         const isTmr = d === days.tmrDow;
         const isToday = d === days.todayDow;
-        const isSel = d === days.activeDow;
         const badge = isTmr ? `<em>${esc(days.tmrLabel)}</em>` : (isToday ? '<em>今日</em>' : '');
-        return `<button type="button" class="sc-dh${isTmr ? ' tmr' : ''}${isToday ? ' today' : ''}${isSel ? ' sel' : ''}" data-scdow="${d}"><span>${DOW_ZH[d]}</span>${badge}</button>`;
+        return `<div class="sc-dh${isTmr ? ' tmr' : ''}${isToday ? ' today' : ''}"><span>${DOW_ZH[d]}</span>${badge}</div>`;
       }).join('')}
     </div>`;
 
     for (let p = 0; p < kid.periods; p++) {
-      const pLabel = p < 8 ? `第${p + 1}节` : '晚间';
-      rowsHtml += `<div class="sc-row${p === 4 ? ' noon' : ''}" style="--sc-cols:${cols.length}">
-        <div class="sc-pno num">${pLabel}</div>
+      if (p === am) {
+        html += `<div class="sc-noon-bar"><span>上午 ${am} 节</span><i></i><span>午休 · 下午课程</span><i></i></div>`;
+      }
+      const isPm = p >= am;
+      const pTag = p >= 8 ? '晚间' : `第${p + 1}节`;
+      html += `<div class="sc-row per" style="--sc-cols:${cols.length}">
+        <div class="sc-pno num${isPm ? ' pm' : ''}"><b>${pTag}</b></div>
         ${cols.map(d => {
           const val = String((kid.grid[String(d)] || [])[p] || '').trim();
           const isTmr = d === days.tmrDow;
-          const isSel = d === days.activeDow;
-          return `<button type="button" class="sc-cell${val ? '' : ' empty'}${isTmr ? ' tmr' : ''}${isSel ? ' sel' : ''}${stTool.scEdit ? ' editable' : ''}" data-sccell="${d},${p}">${esc(val || (stTool.scEdit ? '+ 点填' : '—'))}</button>`;
+          const catCls = subjCatCls(val);
+          return `<button type="button" class="sc-cell${catCls}${isTmr ? ' tmr' : ''}${editable ? ' editable' : ''}" data-sccell="${d},${p}">${esc(val || (editable ? '+ 点填' : '—'))}</button>`;
         }).join('')}
       </div>`;
     }
+    return html;
+  }
 
-    paint(pane, `
+  function renderSchedPane(opt) {
+    const pane = $('tlSchedPane');
+    if (!pane || !stTool.schedData) return;
+    const kids = stTool.schedData.kids;
+    const isBoth = stTool.scKid === 'both' && !stTool.scEdit;
+
+    const subBarHtml = `
       <div class="tl-subbar" id="scSubBar">
-        <button type="button" class="tl-subpill${kIdx === 0 ? ' sc-on' : ''}" data-sckid="kid1">${esc(kids[0].name)}的课表</button>
-        <button type="button" class="tl-subpill${kIdx === 1 ? ' sc-on' : ''}" data-sckid="kid2">${esc(kids[1].name)}的课表</button>
-        <button type="button" class="tl-subpill${stTool.scEdit ? ' sc-on' : ''}" id="scEditToggle">${stTool.scEdit ? '✓ 完成排课' : '编辑课表'}</button>
-      </div>
-      <section class="tl-card tl-fill">
-        <div class="tl-hrow">
-          <span class="sc-top-hint">${stTool.scEdit ? `当前画笔「${stTool.scBrush || '清空'}」：点下方课表格子即可填入` : `今日${DOW_ZH[days.todayDow]} · 绿框自动高亮${tmrFull}要上的课`}</span>
-          ${days.isPreview ? '<span class="tl-hrow-end"><button type="button" class="tl-tag sc-on" id="scBackTmr">回到明日课</button></span>' : ''}
-        </div>
-        ${editBoxHtml}
-        <div class="sc-tbl-wrap" id="scTblWrap" data-sk="sctbl" style="--sc-rows:${kid.periods}">${rowsHtml}</div>
-      </section>`, opt);
+        <button type="button" class="tl-subpill${!isBoth && stTool.scKid !== 'kid2' ? ' sc-on' : ''}" data-sckid="kid1">${esc(kids[0].name)}课表</button>
+        <button type="button" class="tl-subpill${!isBoth && stTool.scKid === 'kid2' ? ' sc-on' : ''}" data-sckid="kid2">${esc(kids[1].name)}课表</button>
+        <button type="button" class="tl-subpill${isBoth ? ' sc-on' : ''}" data-sckid="both">双孩明日同屏</button>
+        <button type="button" class="tl-subpill${stTool.scEdit ? ' sc-on' : ''}" id="scEditToggle">${stTool.scEdit ? '✓ 完成排课' : '编辑排课'}</button>
+      </div>`;
 
-    fastTap($('scSubBar'), '[data-sckid]', el => {
-      stTool.scKid = el.dataset.sckid;
-      stTool.scViewDow = 0;
-      renderSchedPane();
-    });
-    if ($('scEditToggle')) bindFastPress($('scEditToggle'), () => { stTool.scEdit = !stTool.scEdit; renderSchedPane({ keep: true }); });
-    if ($('scBackTmr')) bindFastPress($('scBackTmr'), () => { stTool.scViewDow = 0; renderSchedPane({ keep: true }); });
+    if (isBoth) {
+      const bothCards = [kids[0], kids[1]].map(k => {
+        const dInfo = computeSchedDays(k);
+        const am = Math.min(Math.max(3, Number(k.am_periods) || 4), k.periods - 1);
+        const colVals = (k.grid[String(dInfo.tmrDow)] || []).slice(0, k.periods).map(x => String(x || '').trim());
+        const nonEmpty = colVals.filter(Boolean);
+        const tmrTitle = dInfo.tmrLabel.includes('周') ? dInfo.tmrLabel : `${dInfo.tmrLabel}·${DOW_ZH[dInfo.tmrDow]}`;
+        const gears = detectGearHints(nonEmpty).map(g => `<span class="sc-gear-tag">${esc(g)}</span>`).join('');
+        let listHtml = '';
+        for (let p = 0; p < k.periods; p++) {
+          if (p === am) listHtml += `<div class="sc-noon-bar"><span>上午</span><i></i><span>午休 · 下午</span><i></i></div>`;
+          const v = colVals[p];
+          const pLbl = p >= 8 ? '晚间' : `第${p + 1}节`;
+          listHtml += `<div class="sc-both-row${v ? ' has' : ''}"><span class="num">${pLbl}</span><b>${esc(v || '—')}</b></div>`;
+        }
+        return `<section class="tl-card tl-fill">
+          <div class="sc-both-hd">
+            <h3>${esc(k.name)} · ${esc(tmrTitle)}</h3>
+            <span class="sc-sum-pill">共 ${nonEmpty.length} 节</span>
+            ${gears}
+            <button type="button" class="tl-tag" data-scjump="${k.id}">看全周</button>
+          </div>
+          <div class="sc-both-list">${listHtml}</div>
+        </section>`;
+      }).join('');
 
-    if (stTool.scEdit) {
-      if ($('scSaveName')) $('scSaveName').addEventListener('click', () => {
-        const v = ($('scNameInp') && $('scNameInp').value || '').trim();
-        if (!v) { toast('请输入孩子称呼'); return; }
-        saveSchedAction({ action: 'update_kid', name: v });
-        toast(`已改为：${v}`);
+      paint(pane, subBarHtml + `<div class="sc-both-grid" id="scBothGrid">${bothCards}</div>`, opt);
+      fastTap($('scSubBar'), '[data-sckid]', el => {
+        stTool.scKid = el.dataset.sckid;
+        stTool.scEdit = false;
+        renderSchedPane();
       });
-      $('scEditBox').addEventListener('click', e => {
-        const pre = e.target.closest('[data-scpreset]');
-        if (pre) { saveSchedAction({ action: 'update_kid', name: pre.dataset.scpreset }); return; }
-        const br = e.target.closest('[data-scb]');
-        if (br) { stTool.scBrush = br.dataset.scb; renderSchedPane({ keep: true }); }
+      if ($('scEditToggle')) bindFastPress($('scEditToggle'), () => {
+        stTool.scKid = 'kid1';
+        stTool.scEdit = true;
+        stTool.scClrArm = false;
+        renderSchedPane();
       });
-      if ($('scPerMinus')) bindFastPress($('scPerMinus'), () => {
-        if (kid.periods > 5) saveSchedAction({ action: 'update_kid', periods: kid.periods - 1 });
+      $('scBothGrid').addEventListener('click', e => {
+        const jb = e.target.closest('[data-scjump]');
+        if (jb) { stTool.scKid = jb.dataset.scjump; renderSchedPane(); }
       });
-      if ($('scPerPlus')) bindFastPress($('scPerPlus'), () => {
-        if (kid.periods < 9) saveSchedAction({ action: 'update_kid', periods: kid.periods + 1 });
-      });
-      if ($('scSatBtn')) bindFastPress($('scSatBtn'), () => {
-        stTool.scViewDow = 0;
-        saveSchedAction({ action: 'update_kid', has_sat: !kid.has_sat });
-      });
+      return;
     }
 
-    $('scTblWrap').addEventListener('click', e => {
-      const dh = e.target.closest('[data-scdow]');
-      if (dh) {
-        const d = +dh.dataset.scdow;
-        stTool.scViewDow = (d === days.tmrDow) ? 0 : d;
+    const kIdx = stTool.scKid === 'kid2' ? 1 : 0;
+    const kid = kids[kIdx] || kids[0];
+    const days = computeSchedDays(kid);
+    const am = Math.min(Math.max(3, Number(kid.am_periods) || 4), kid.periods - 1);
+    const tmrTitle = days.tmrLabel.includes('周') ? days.tmrLabel : `${days.tmrLabel}·${DOW_ZH[days.tmrDow]}`;
+    const tmrSubjs = (kid.grid[String(days.tmrDow)] || []).slice(0, kid.periods).map(x => String(x || '').trim()).filter(Boolean);
+    const gearHtml = detectGearHints(tmrSubjs).map(g => `<span class="sc-gear-tag">${esc(g)}</span>`).join('');
+    const sumTxt = tmrSubjs.length
+      ? `${kid.name}${tmrTitle}共 ${tmrSubjs.length} 节课：${tmrSubjs.join(' · ')}`
+      : `${kid.name}${tmrTitle}暂未填课，点右上角「编辑排课」即可录入`;
+
+    if (!stTool.scEdit) {
+      paint(pane, subBarHtml + `
+        <section class="tl-card tl-fill">
+          <div class="sc-sum-bar">
+            <span class="sc-sum-pill">${esc(tmrTitle)}</span>
+            <span class="sc-sum-txt">${esc(sumTxt)}</span>
+            ${gearHtml ? `<span class="sc-gear-tags">${gearHtml}</span>` : ''}
+          </div>
+          <div class="sc-tbl-wrap" id="scTblWrap" data-sk="sctbl">${buildKidTableHtml(kid, days, false)}</div>
+        </section>`, opt);
+
+      fastTap($('scSubBar'), '[data-sckid]', el => {
+        stTool.scKid = el.dataset.sckid;
+        renderSchedPane();
+      });
+      if ($('scEditToggle')) bindFastPress($('scEditToggle'), () => {
+        stTool.scEdit = true;
+        stTool.scClrArm = false;
         renderSchedPane({ keep: true });
+      });
+      $('scTblWrap').addEventListener('click', e => {
+        if (e.target.closest('[data-sccell]')) toast('点右上角「编辑排课」可修改课程');
+      });
+      return;
+    }
+
+    const isCustomBrush = Boolean(stTool.scBrush && !SUBJ_BRUSHES.includes(stTool.scBrush));
+    paint(pane, subBarHtml + `
+      <div class="sc-edit-split">
+        <section class="tl-card tl-fill sc-main-card">
+          <div class="tl-hrow">
+            <span class="sc-top-hint">正在排「${esc(kid.name)}」课表 · 当前画笔：「${esc(stTool.scBrush || '橡皮擦')}」（点格子填入，再点同科清空）</span>
+          </div>
+          <div class="sc-tbl-wrap" id="scTblWrap" data-sk="sctbl">${buildKidTableHtml(kid, days, true)}</div>
+        </section>
+        <aside class="tl-card sc-pal-card" id="scEditBox">
+          <div class="sc-pal-lbl"><span>孩子称呼与节数</span></div>
+          <div class="sc-edit-row">
+            <input type="text" class="sc-inp" id="scNameInp" maxlength="10" data-kb-lang="zh" value="${esc(kid.name)}" placeholder="孩子称呼">
+            <button type="button" class="tl-tag sc-on" id="scSaveName">保存</button>
+          </div>
+          <div class="sc-edit-names">
+            ${['大宝', '二宝', '哥哥', '姐姐', '弟弟', '妹妹'].map(n => `<button type="button" class="tl-tag${kid.name === n ? ' sc-on' : ''}" data-scpreset="${n}">${n}</button>`).join('')}
+          </div>
+          <div class="sc-edit-row">
+            <span class="sc-step"><button type="button" class="sc-step-b" id="scPerMinus" aria-label="减少总节数">−</button><span class="num">共${kid.periods}节</span><button type="button" class="sc-step-b" id="scPerPlus" aria-label="增加总节数">+</button></span>
+            <span class="sc-step"><button type="button" class="sc-step-b" id="scAmMinus" aria-label="减少上午节数">−</button><span class="num">上午${am}</span><button type="button" class="sc-step-b" id="scAmPlus" aria-label="增加上午节数">+</button></span>
+            <button type="button" class="tl-tag${kid.has_sat ? ' sc-on' : ''}" id="scSatBtn" style="margin-left:auto">${kid.has_sat ? '周六 ✓' : '+周六'}</button>
+          </div>
+          <div class="sc-pal-lbl"><span>点选科目画笔（再点左侧格子填入）</span></div>
+          <div class="sc-brushes" id="scBrushes">
+            ${SUBJ_BRUSHES.map(b => `<button type="button" class="sc-brush${stTool.scBrush === b ? ' on' : ''}" data-scb="${esc(b)}">${esc(b)}</button>`).join('')}
+            <button type="button" class="sc-brush clr${stTool.scBrush === '' ? ' on' : ''}" data-scb="">橡皮清空</button>
+            ${isCustomBrush ? `<button type="button" class="sc-brush on" style="grid-column:span 2" data-scb="${esc(stTool.scBrush)}">${esc(stTool.scBrush)}</button>` : ''}
+          </div>
+          <div class="sc-edit-row">
+            <input type="text" class="sc-inp" id="scCustomInp" maxlength="6" data-kb-lang="zh" value="${isCustomBrush ? esc(stTool.scBrush) : ''}" placeholder="自定义课名（如舞蹈/晚托）">
+            <button type="button" class="tl-tag" id="scCustomBtn">用作画笔</button>
+          </div>
+          <div class="sc-pal-foot">
+            <button type="button" class="sc-pal-btn${stTool.scClrArm ? ' arm' : ''}" id="scClearGrid">${stTool.scClrArm ? '再点确认清空' : '清空整张课表'}</button>
+            <button type="button" class="sc-pal-btn pri" id="scDoneBtn">✓ 完成排课</button>
+          </div>
+        </aside>
+      </div>`, opt);
+
+    fastTap($('scSubBar'), '[data-sckid]', el => {
+      const nextK = el.dataset.sckid;
+      if (nextK === 'both') stTool.scEdit = false;
+      stTool.scKid = nextK;
+      stTool.scClrArm = false;
+      renderSchedPane();
+    });
+    const exitEdit = () => { stTool.scEdit = false; stTool.scClrArm = false; renderSchedPane({ keep: true }); };
+    if ($('scEditToggle')) bindFastPress($('scEditToggle'), exitEdit);
+    if ($('scDoneBtn')) bindFastPress($('scDoneBtn'), exitEdit);
+
+    if ($('scSaveName')) $('scSaveName').addEventListener('click', () => {
+      const v = ($('scNameInp') && $('scNameInp').value || '').trim();
+      if (!v) { toast('请输入孩子称呼'); return; }
+      saveSchedAction({ action: 'update_kid', name: v });
+      toast(`已保存称呼：${v}`);
+    });
+    if ($('scCustomBtn')) $('scCustomBtn').addEventListener('click', () => {
+      const v = ($('scCustomInp') && $('scCustomInp').value || '').trim().slice(0, 6);
+      if (!v) { toast('请先输入自定义课名'); return; }
+      stTool.scBrush = v;
+      renderSchedPane({ keep: true });
+      toast(`当前画笔已切换为「${v}」`);
+    });
+    $('scEditBox').addEventListener('click', e => {
+      const pre = e.target.closest('[data-scpreset]');
+      if (pre) { saveSchedAction({ action: 'update_kid', name: pre.dataset.scpreset }); return; }
+      const br = e.target.closest('[data-scb]');
+      if (br) { stTool.scBrush = br.dataset.scb; renderSchedPane({ keep: true }); }
+    });
+    if ($('scPerMinus')) bindFastPress($('scPerMinus'), () => {
+      if (kid.periods > 5) saveSchedAction({ action: 'update_kid', periods: kid.periods - 1 });
+    });
+    if ($('scPerPlus')) bindFastPress($('scPerPlus'), () => {
+      if (kid.periods < 9) saveSchedAction({ action: 'update_kid', periods: kid.periods + 1 });
+    });
+    if ($('scAmMinus')) bindFastPress($('scAmMinus'), () => {
+      if (am > 3) saveSchedAction({ action: 'update_kid', am_periods: am - 1 });
+    });
+    if ($('scAmPlus')) bindFastPress($('scAmPlus'), () => {
+      if (am < Math.min(5, kid.periods - 1)) saveSchedAction({ action: 'update_kid', am_periods: am + 1 });
+    });
+    if ($('scSatBtn')) bindFastPress($('scSatBtn'), () => {
+      saveSchedAction({ action: 'update_kid', has_sat: !kid.has_sat });
+    });
+    if ($('scClearGrid')) $('scClearGrid').addEventListener('click', () => {
+      if (!stTool.scClrArm) {
+        stTool.scClrArm = true;
+        renderSchedPane({ keep: true });
+        setTimeout(() => { if (stTool.scClrArm) { stTool.scClrArm = false; if (tlOpen()) renderSchedPane({ keep: true }); } }, 3800);
         return;
       }
+      stTool.scClrArm = false;
+      saveSchedAction({ action: 'clear_grid' });
+      toast(`已清空${kid.name}的课表，可点涂录入新课表`);
+    });
+
+    $('scTblWrap').addEventListener('click', e => {
       const cell = e.target.closest('[data-sccell]');
       if (!cell) return;
       const [dStr, pStr] = cell.dataset.sccell.split(',');
-      if (!stTool.scEdit) {
-        const d = +dStr;
-        stTool.scViewDow = (d === days.tmrDow) ? 0 : d;
-        renderSchedPane({ keep: true });
-        return;
-      }
       const p = +pStr;
       const curVal = String((kid.grid[dStr] || [])[p] || '').trim();
       const nextVal = (stTool.scBrush && curVal === stTool.scBrush) ? '' : stTool.scBrush;
@@ -1707,9 +1845,9 @@
   window.lookupStudyWord = async q => {
     const word = String(q || '').trim();
     if (!word) return;
-    if (word === '__kid1__' || word === '__kid2__') {
-      stTool.scKid = word === '__kid2__' ? 'kid2' : 'kid1';
-      stTool.scViewDow = 0;
+    if (word === '__kid1__' || word === '__kid2__' || word === '__kid_both__') {
+      stTool.scKid = word === '__kid2__' ? 'kid2' : (word === '__kid_both__' ? 'both' : 'kid1');
+      stTool.scEdit = false;
       await ensureSchedules();
       renderSchedPane();
       return;

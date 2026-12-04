@@ -1604,7 +1604,9 @@ class Client:
             elif clean_query in ('音标', '国际音标', '48音标', '音标点读') or (not clean_query and '音标' in raw):
                 clean_query = '__ipa__'
         elif target == 'schedule':
-            if '二宝' in raw or '二宝' in clean_query or '弟弟' in raw or '妹妹' in raw:
+            if '双孩' in raw or '两个' in raw or '对比' in raw or '同屏' in raw:
+                clean_query = '__kid_both__'
+            elif '二宝' in raw or '二宝' in clean_query or '弟弟' in raw or '妹妹' in raw:
                 clean_query = '__kid2__'
             elif '大宝' in raw or '大宝' in clean_query or '哥哥' in raw or '姐姐' in raw:
                 clean_query = '__kid1__'
