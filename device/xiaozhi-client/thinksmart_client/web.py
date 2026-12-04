@@ -552,7 +552,7 @@ def make_app(client: Client, display_ctl=None):
         items = [
             {k: i[k] for k in ('id', 'kind', 'type', 'label', 'at', 'when', 'in', 'repeat', 'snoozed')
              if i.get(k) not in (None, '', False)}
-            for i in (view.get('items') or [])[:24]
+            for i in (view.get('items') or [])[:48]
         ]
         missed = [
             {k: m[k] for k in ('kind', 'label', 'at', 'why', 'noted') if m.get(k) not in (None, '')}

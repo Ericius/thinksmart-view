@@ -1,10 +1,10 @@
 #!/opt/thinksmart-addons/venv/bin/python
-"""学习工具箱（科学计算 · 英语词典与48国际音标 · 双孩大字课程表 · 全球实时汇率换算）及吃药打卡静态与数据结构校验。
+"""学习工具箱（科学计算 · 英语词典与48国际音标 · 双孩大字课程表 · 全球实时汇率换算）及吃药提醒静态与数据结构校验。
 只读页面与数据文件，不碰任何在跑的服务。
 1. 样式（study_tools.css）：字号不小于 15px、仅整数 px、字重仅 400/700、不用 font: 简写；古诗文与数理化速查、装包模块已彻底移除。
 2. 脚本（study_tools.js）：保留滚动位置重画、点词连查与返回栈、例句整句朗读、48国际音标真人点读与听音辨音、双孩大字课程表、31币种汇率换算。
 3. 数据（study_data.json v5 & ipa/）：包含 48 个国际音标元数据与 48 个本地真人录音 MP3；古诗文与数理化数据已彻底清理。
-4. 主页（index.html & apps.json）：保留 calc/dict/sched/fx 四标签，闹钟留言集成吃药打卡（mpTabCheckin）并在主页留言板展示提示条（sMedBar）。"""
+4. 主页（index.html & apps.json）：保留 calc/dict/sched/fx 四标签，闹钟留言集成吃药提醒（mpTabCheckin）并在主页留言板展示提示条（sMedBar）。"""
 import json
 import os
 import pathlib
@@ -82,7 +82,7 @@ class ToolboxTests(unittest.TestCase):
     def test_04_home_page_and_dock(self):
         h = self.html
         self.assertIn('function lastToolTab()', h)
-        for gone in ('tlPoemPane', 'data-tl="poem"', 'tlStemPane', 'data-tl="stem"', '数理化速查', '防漏打卡'):
+        for gone in ('tlPoemPane', 'data-tl="poem"', 'tlStemPane', 'data-tl="stem"', '数理化速查', '防漏打卡', '吃药打卡', '每次用量'):
             self.assertNotIn(gone, h)
         self.assertIn('id="tlSchedPane"', h)
         self.assertIn('data-tl="sched"', h)
@@ -90,7 +90,14 @@ class ToolboxTests(unittest.TestCase):
         self.assertIn('data-tl="fx"', h)
         self.assertIn('id="mpTabCheckin"', h)
         self.assertIn('id="mpCheckinPane"', h)
-        self.assertIn('吃药打卡', h)
+        self.assertIn('吃药提醒', h)
+        self.assertIn('连续几天', h)
+        self.assertIn('id="ckDaysBar"', h)
+        self.assertIn('id="ckCustBar"', h)
+        self.assertIn('data-ckd=', h)
+        self.assertIn("{ k: 'custom', lbl: '自选' }", h)
+        self.assertIn('id="ckTimeTabs"', h)
+        self.assertIn('data-cktoggle=', h)
         self.assertIn('id="sMedBar"', h)
         self.assertIn('data-ckpunch=', h)
         self.assertIn('if (typeof window.stopStudyTools === \'function\') window.stopStudyTools();', h)

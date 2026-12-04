@@ -1535,7 +1535,7 @@ class Client:
             'weather': 'weather', '天气': 'weather', '天气详情': 'weather',
             'alarms': 'alarms', 'alarm': 'alarms', '闹钟': 'alarms',
             'messages': 'messages', 'message': 'messages', 'inbox': 'messages', '留言': 'messages', '留言板': 'messages',
-            'checkins': 'checkins', 'checkin': 'checkins', '吃药打卡': 'checkins', '用药打卡': 'checkins', '防漏打卡': 'checkins', '吃药': 'checkins', '滴眼药水': 'checkins', '维生素': 'checkins',
+            'checkins': 'checkins', 'checkin': 'checkins', '吃药提醒': 'checkins', '用药提醒': 'checkins', '吃药打卡': 'checkins', '用药打卡': 'checkins', '防漏打卡': 'checkins', '吃药': 'checkins', '滴眼药水': 'checkins', '维生素': 'checkins',
             'countdown': 'countdown', 'countdowns': 'countdown', '倒数日': 'countdown',
             'timer': 'timer', 'focus': 'timer', '计时': 'timer', '计时器': 'timer', '专注': 'timer', '番茄钟': 'timer',
             'sleep': 'sleep', '睡眠': 'sleep', '助眠': 'sleep',
@@ -1613,7 +1613,7 @@ class Client:
             'server': '服务器监控界面', 'tutor': 'AI讲题界面', 'tools': '学习工具箱',
             'calculator': '科学计算器', 'dictionary': '英语快查词典与音标', 'schedule': '双孩课程表', 'fx': '全球实时汇率换算',
             'weather': '天气详情页',
-            'alarms': '闹钟页面', 'messages': '家庭留言板', 'checkins': '吃药打卡', 'countdown': '倒数日页面',
+            'alarms': '闹钟页面', 'messages': '家庭留言板', 'checkins': '吃药提醒', 'countdown': '倒数日页面',
             'timer': '计时专注页面', 'sleep': '助眠睡眠页面', 'settings': '系统设置页面',
         }
         try:

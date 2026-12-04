@@ -1,5 +1,5 @@
 #!/opt/thinksmart-addons/venv/bin/python
-"""英语 48 国际音标真人音频流、双孩大字课程表、闹钟留言与主页留言板「吃药打卡」端到端行为回归测试。
+"""英语 48 国际音标真人音频流、双孩大字课程表、闹钟留言与主页留言板「吃药提醒」端到端行为回归测试。
 使用独立临时目录运行 make_app()，绝不触碰 /var/lib/thinksmart-* 真实用户数据。"""
 import datetime as dt
 import importlib.util
@@ -90,60 +90,110 @@ class IpaSchedCheckinTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(d3['kids'][0]['grid']['1'][0], '语文')
 
     async def test_03_med_eyedrops_vitamin_checkins(self):
+        # Fresh state starts clean with 0 items (never pre-rings unconfigured medicines)
         r0 = await self.client.get('/api/home/checkins', headers=self.hdr)
         self.assertEqual(r0.status, 200)
         d0 = await r0.json()
-        self.assertEqual(len(d0['items']), 3)
+        self.assertEqual(d0['items'], [])
         self.assertEqual(d0['done'], 0)
-        self.assertEqual(d0['total'], 4)
-        self.assertEqual(d0['pending'], 4)
-        self.assertIn('due_now', d0)
-        self.assertTrue(d0.get('next_label'))
+        self.assertEqual(d0['total'], 0)
+        self.assertEqual(d0['pending'], 0)
 
-        # Punch c1|睡前 (eyedrops)
+        now_dt = dt.datetime.now(self.mod.LOCAL_TZ)
+        cur_hm = now_dt.strftime('%H:%M')
+        t1 = (now_dt + dt.timedelta(minutes=30)).strftime('%H:%M')
+        t2 = (now_dt + dt.timedelta(minutes=90)).strftime('%H:%M')
+        times3 = sorted({cur_hm, t1, t2})
+
+        # Create 3-day consecutive after-meal medicine reminder (cyc='course', days=3)
         r1 = await self.client.post('/api/home/checkins', json={
-            'action': 'punch', 'id': 'c1', 'slot': '睡前'
+            'action': 'create', 'title': '感冒药', 'who': '大宝',
+            'meal': '饭后', 'cyc': 'course', 'days': 3, 'times': times3,
         }, headers=self.hdr)
         self.assertEqual(r1.status, 200)
         d1 = await r1.json()
-        self.assertEqual(d1['done'], 1)
-        self.assertEqual(d1['pending'], 3)
-        self.assertRegex(d1['today_log']['c1|睡前'], r'^\d{2}:\d{2}$')
+        self.assertEqual(len(d1['items']), 1)
+        cid = d1['items'][0]['id']
+        self.assertEqual(d1['items'][0]['cat'], 'med')
+        self.assertEqual(d1['items'][0]['meal'], '饭后')
+        self.assertEqual(d1['items'][0]['cyc'], 'course')
+        self.assertEqual(d1['items'][0]['days'], 3)
+        self.assertNotIn('dose', d1['items'][0])
+        self.assertIn('连吃3天', d1['items'][0]['day_badge'])
+        self.assertEqual(len(d1['items'][0]['times']), len(times3))
+        self.assertTrue(d1['items'][0]['enabled'])
+        self.assertGreaterEqual(d1['total'], 1)
 
-        # Unpunch c1|睡前
+        # Confirm taken (punch) & undo (unpunch) for cur_hm
         r2 = await self.client.post('/api/home/checkins', json={
-            'action': 'unpunch', 'id': 'c1', 'slot': '睡前'
+            'action': 'punch', 'id': cid, 'slot': cur_hm
         }, headers=self.hdr)
+        self.assertEqual(r2.status, 200)
         d2 = await r2.json()
-        self.assertEqual(d2['done'], 0)
-        self.assertEqual(d2['pending'], 4)
+        self.assertEqual(d2['done'], 1)
+        self.assertRegex(d2['today_log'][f'{cid}|{cur_hm}'], r'^\d{2}:\d{2}$')
 
-        # Create, update (combinable 4 slots + dosage note), and delete custom item
-        r3 = await self.client.post('/api/home/checkins', json={
-            'action': 'create', 'title': '叶黄素软糖', 'who': '大宝', 'slots': ['早晨'], 'note': '1粒/1袋'
+        r2u = await self.client.post('/api/home/checkins', json={
+            'action': 'unpunch', 'id': cid, 'slot': cur_hm
         }, headers=self.hdr)
-        d3 = await r3.json()
-        self.assertEqual(len(d3['items']), 4)
-        new_id = d3['items'][-1]['id']
-        self.assertEqual(d3['items'][-1]['cat'], 'vit')
-        self.assertEqual(d3['items'][-1]['note'], '1粒/1袋')
+        d2u = await r2u.json()
+        self.assertEqual(d2u['done'], 0)
 
+        # Update to custom interval: every 15 days (15天一次) before-meal
         r3u = await self.client.post('/api/home/checkins', json={
-            'action': 'update', 'id': new_id, 'title': '人工泪液', 'who': '二宝',
-            'slots': ['早晨', '中午', '晚上', '睡前'], 'note': '双眼1滴'
+            'action': 'update', 'id': cid, 'title': '维生素D滴剂', 'who': '二宝',
+            'meal': '饭前', 'cyc': 'every', 'days': 15, 'times': ['07:10'],
         }, headers=self.hdr)
         d3u = await r3u.json()
-        self.assertEqual(d3u['items'][-1]['title'], '人工泪液')
-        self.assertEqual(d3u['items'][-1]['who'], '二宝')
-        self.assertEqual(d3u['items'][-1]['cat'], 'eye')
-        self.assertEqual(d3u['items'][-1]['slots'], ['早晨', '中午', '晚上', '睡前'])
-        self.assertEqual(d3u['items'][-1]['note'], '双眼1滴')
+        self.assertEqual(d3u['items'][0]['title'], '维生素D滴剂')
+        self.assertEqual(d3u['items'][0]['who'], '二宝')
+        self.assertEqual(d3u['items'][0]['cat'], 'vit')
+        self.assertEqual(d3u['items'][0]['meal'], '饭前')
+        self.assertEqual(d3u['items'][0]['cyc'], 'every')
+        self.assertEqual(d3u['items'][0]['days'], 15)
+        self.assertEqual(d3u['items'][0]['times'], ['07:10'])
+        self.assertIn('15天1次', d3u['items'][0]['day_badge'])
 
-        r4 = await self.client.post('/api/home/checkins', json={
-            'action': 'delete', 'id': new_id
+        # Also verify 5-day and 30-day custom interval items + daily mode
+        r_30 = await self.client.post('/api/home/checkins', json={
+            'action': 'create', 'title': '长效营养剂', 'who': '大宝',
+            'meal': '饭后', 'cyc': 'every', 'days': 30, 'times': ['08:00'],
         }, headers=self.hdr)
-        d4 = await r4.json()
-        self.assertEqual(len(d4['items']), 3)
+        d_30 = await r_30.json()
+        self.assertEqual(d_30['items'][-1]['cyc'], 'every')
+        self.assertEqual(d_30['items'][-1]['days'], 30)
+        self.assertIn('30天1次', d_30['items'][-1]['day_badge'])
+
+        # Pause & resume ringing via toggle
+        rt_off = await self.client.post('/api/home/checkins', json={
+            'action': 'toggle', 'id': cid, 'enabled': False
+        }, headers=self.hdr)
+        dt_off = await rt_off.json()
+        self.assertFalse(dt_off['items'][0]['enabled'])
+
+        rt_on = await self.client.post('/api/home/checkins', json={
+            'action': 'toggle', 'id': cid, 'enabled': True
+        }, headers=self.hdr)
+        dt_on = await rt_on.json()
+        self.assertTrue(dt_on['items'][0]['enabled'])
+
+        # Legacy slots backward-compatibility + daily mode check
+        r_leg = await self.client.post('/api/home/checkins', json={
+            'action': 'create', 'title': '人工泪液', 'who': '大宝',
+            'slots': ['早晨', '睡前'], 'cyc': 'daily', 'days': 0
+        }, headers=self.hdr)
+        d_leg = await r_leg.json()
+        self.assertEqual(d_leg['items'][-1]['cat'], 'eye')
+        self.assertEqual(d_leg['items'][-1]['times'], ['08:00', '21:00'])
+        self.assertEqual(d_leg['items'][-1]['cyc'], 'daily')
+        self.assertEqual(d_leg['items'][-1]['day_badge'], '每天')
+
+        # Delete all test items
+        for del_id in (cid, d_30['items'][-1]['id'], d_leg['items'][-1]['id']):
+            rd = await self.client.post('/api/home/checkins', json={'action': 'delete', 'id': del_id}, headers=self.hdr)
+            self.assertEqual(rd.status, 200)
+        df = await rd.json()
+        self.assertEqual(df['items'], [])
 
         # Verify 04:00 AM rollover boundary via TZ arithmetic
         tz = self.mod.LOCAL_TZ

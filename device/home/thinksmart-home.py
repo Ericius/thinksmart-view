@@ -4119,6 +4119,7 @@ def make_app(inbox=None, countdowns=None):
     usb_cam_cache = {'at': -1e9, 'tag': ''}
     alarms_etag_box = {'etag': None, 'data': None}
     alarms_memo = {'at': -1e9, 'items': []}
+    MED_ALARM_PREFIX = '吃药提醒 · '
 
     def _tutor_wake_token() -> str:
         sig_ns = 0
@@ -4251,8 +4252,9 @@ def make_app(inbox=None, countdowns=None):
                 alarms_memo['items'] = [
                     {k: x[k] for k in ('id', 'kind', 'type', 'label', 'at', 'when', 'in', 'repeat')
                      if isinstance(x, dict) and x.get(k) not in (None, '')}
-                    for x in al_raw['items'][:4] if isinstance(x, dict)
-                ]
+                    for x in al_raw['items']
+                    if isinstance(x, dict) and not str(x.get('label') or '').startswith(MED_ALARM_PREFIX)
+                ][:4]
         al_items = list(alarms_memo['items']) if want_client_alarms else []
         al_sig = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_items)
         w_city = load_config()['city']
@@ -4804,6 +4806,12 @@ def make_app(inbox=None, countdowns=None):
             data = await _get_json(session, f'{CLIENT_API}/api/alarms', 2.5)
             if not isinstance(data, dict):
                 return web.json_response({'ok': False, 'error': '闹钟服务暂时不可用'}, status=502)
+            if isinstance(data.get('items'), list):
+                data = dict(data)
+                data['items'] = [
+                    x for x in data['items']
+                    if isinstance(x, dict) and not str(x.get('label') or '').startswith(MED_ALARM_PREFIX)
+                ]
             return web.json_response(data, headers={'Cache-Control': 'no-store'})
         body = await body_of(request)
         act = str(body.get('action') or '').strip().lower()
@@ -6701,22 +6709,36 @@ def make_app(inbox=None, countdowns=None):
             _save_schedules(data)
             return web.json_response({'ok': True, **data})
 
-    # ---------- 闹钟留言：每日吃药打卡持久化 ----------
+    # ---------- 闹钟留言：吃药提醒（和闹铃一样按 HH:MM 到点响铃语音播报 + 饭前饭后次数管理） ----------
     checkin_path = STATE / 'med_checkins.json'
     checkin_lock = asyncio.Lock()
     checkin_memo = {'data': None}
-    VALID_SLOTS = ('早晨', '中午', '晚上', '睡前', '早间', '午间', '晚间', '每日1次')
-    SLOT_ORDER = {'早晨': 0, '早间': 0, '每日1次': 1, '中午': 2, '午间': 2, '晚上': 3, '晚间': 3, '睡前': 4}
-    SLOT_DUE_HOUR = {'早晨': 6, '早间': 6, '每日1次': 6, '中午': 11, '午间': 11, '晚上': 17, '晚间': 17, '睡前': 20}
+    LEGACY_SLOT_TIMES = {
+        '早晨': '08:00', '早间': '08:00', '每日1次': '08:00',
+        '中午': '12:30', '午间': '12:30',
+        '晚上': '19:00', '晚间': '19:00',
+        '睡前': '21:00',
+    }
+    VALID_MEALS = ('饭后', '饭前', '空腹', '睡前', '不限')
+    HM_RE = re.compile(r'^([01]?\d|2[0-3]):([0-5]\d)$')
 
     def _checkin_day_str(now_dt: dt.datetime | None = None) -> str:
-        # 凌晨 04:00 作为跨日分界，确保 00:30 睡前滴眼药水仍归入当天「睡前」不串日
+        # 凌晨 04:00 作为跨日分界，确保半夜睡前用药仍归入当天不串日
         cur = now_dt or dt.datetime.now(LOCAL_TZ)
         return (cur - dt.timedelta(hours=4)).date().isoformat()
 
-    def _slot_is_due(slot: str, now_dt: dt.datetime) -> bool:
-        eff_h = now_dt.hour + (24 if now_dt.hour < 4 else 0)
-        return eff_h >= SLOT_DUE_HOUR.get(slot, 6)
+    def _hm_eff_min(hm: str) -> int:
+        m = HM_RE.match(str(hm or '').strip())
+        if not m:
+            return 8 * 60
+        h, mi = int(m.group(1)), int(m.group(2))
+        if h < 4:
+            h += 24
+        return h * 60 + mi
+
+    def _now_eff_min(now_dt: dt.datetime) -> int:
+        h = now_dt.hour + (24 if now_dt.hour < 4 else 0)
+        return h * 60 + now_dt.minute
 
     def _infer_med_cat(title: str, raw_cat: str = '') -> str:
         c = str(raw_cat or '').strip()[:8]
@@ -6728,27 +6750,156 @@ def make_app(inbox=None, countdowns=None):
             return 'vit'
         return 'med'
 
-    def _norm_slots(raw_slots) -> list[str]:
-        if not isinstance(raw_slots, list):
-            return ['早晨']
+    def _norm_med_times(raw_times, raw_slots=None) -> list[str]:
+        src = raw_times if isinstance(raw_times, list) and raw_times else (raw_slots if isinstance(raw_slots, list) else [])
         seen = []
-        for x in raw_slots:
+        for x in src:
             s = str(x or '').strip()
-            if s in VALID_SLOTS and s not in seen:
-                seen.append(s)
-        seen.sort(key=lambda s: SLOT_ORDER.get(s, 9))
-        return seen[:4] or ['早晨']
+            if s in LEGACY_SLOT_TIMES:
+                s = LEGACY_SLOT_TIMES[s]
+            m = HM_RE.match(s)
+            if m:
+                norm_hm = f'{int(m.group(1)):02d}:{int(m.group(2)):02d}'
+                if norm_hm not in seen:
+                    seen.append(norm_hm)
+        seen.sort(key=_hm_eff_min)
+        return seen[:4] or ['08:00', '19:00']
+
+    def _norm_meal(raw_meal, legacy_note: str = '') -> str:
+        meal = str(raw_meal or '').strip()[:8]
+        if not meal and legacy_note:
+            if '空腹' in legacy_note:
+                meal = '空腹'
+            elif '饭前' in legacy_note:
+                meal = '饭前'
+            elif '饭后' in legacy_note:
+                meal = '饭后'
+            elif '睡前' in legacy_note:
+                meal = '睡前'
+        return meal if meal in VALID_MEALS else '饭后'
+
+    def _norm_cyc_and_days(raw_cyc, raw_days) -> tuple[str, int]:
+        cyc = str(raw_cyc or '').strip()[:10]
+        d = 0
+        if not isinstance(raw_days, bool):
+            with contextlib.suppress(TypeError, ValueError):
+                d = int(str(raw_days or '0').replace('天', '').strip())
+        if cyc == 'every':
+            return 'every', max(2, min(90, d or 15))
+        if cyc == 'course':
+            return 'course', max(2, min(90, d or 3))
+        if cyc == 'daily':
+            return 'daily', 0
+        if d >= 2:
+            return 'course', min(90, d)
+        return 'daily', 0
+
+    def _pick_course_start_day(cyc: str, today_s: str, now_min: int, times: list[str]) -> str:
+        if cyc == 'course' and times and all(_hm_eff_min(hm) < now_min - 20 for hm in times):
+            return (dt.date.fromisoformat(today_s) + dt.timedelta(days=1)).isoformat()
+        return today_s
+
+    def _next_every_occurrence(start_day: str, days: int, hm: str, now_dt: dt.datetime) -> dt.date:
+        try:
+            anchor = dt.date.fromisoformat(str(start_day or ''))
+        except ValueError:
+            anchor = now_dt.date()
+        step = max(2, min(90, int(days or 15)))
+        m = HM_RE.match(str(hm or '08:00').strip())
+        h, mi = (int(m.group(1)), int(m.group(2))) if m else (8, 0)
+        cand = max(anchor, now_dt.date())
+        rem = (cand - anchor).days % step
+        if rem != 0:
+            cand += dt.timedelta(days=(step - rem))
+        if dt.datetime.combine(cand, dt.time(h, mi), tzinfo=LOCAL_TZ) <= now_dt:
+            cand += dt.timedelta(days=step)
+        return cand
+
+    def _item_schedule_state(it: dict, today_s: str, now_dt: dt.datetime) -> tuple[bool, bool, str, str]:
+        cyc = it.get('cyc') or 'daily'
+        days = int(it.get('days') or 0)
+        td = dt.date.fromisoformat(today_s)
+        try:
+            sd = dt.date.fromisoformat(str(it.get('start_day') or today_s))
+        except ValueError:
+            sd = td
+        times = it.get('times') or ['08:00']
+        if cyc == 'course' and days >= 2:
+            idx = (td - sd).days + 1
+            if idx < 1:
+                return False, False, f'连吃{days}天·明日开始', '明日响铃'
+            if idx <= days:
+                return True, False, f'连吃{days}天·第{idx}/{days}天', ''
+            return False, True, f'已满{days}天', ''
+        if cyc == 'every' and days >= 2:
+            diff = (td - sd).days
+            is_today = diff >= 0 and (diff % days == 0)
+            nd = min(_next_every_occurrence(sd.isoformat(), days, hm, now_dt) for hm in times)
+            d_left = (nd - now_dt.date()).days
+            nd_mmdd = nd.isoformat()[5:]
+            if is_today:
+                return True, False, f'{days}天1次·今日', f'{nd_mmdd} 响铃'
+            w_txt = '明天' if d_left == 1 else ('后天' if d_left == 2 else f'下次{nd_mmdd}')
+            return False, False, f'{days}天1次·{w_txt}', f'{nd_mmdd} 响铃'
+        return True, False, '每天', ''
+
+    def _med_alarm_texts(it: dict) -> tuple[str, str]:
+        who = it.get('who') or '家人'
+        title = it.get('title') or '吃药'
+        meal = it.get('meal') or ''
+        cyc = it.get('cyc') or 'daily'
+        days = int(it.get('days') or 0)
+        cyc_s = f'{days}天1次' if (cyc == 'every' and days >= 2) else (f'连吃{days}天' if (cyc == 'course' and days >= 2) else '')
+        extra = '·'.join(x for x in (meal if meal and meal != '不限' else '', cyc_s) if x)
+        label = f"{MED_ALARM_PREFIX}{who} {title}" + (f"（{extra}）" if extra else "")
+        verb = '用' if it.get('cat') == 'eye' else '吃'
+        say_parts = [f"吃药提醒，该给{who}{verb}{title}啦"]
+        if meal and meal != '不限':
+            say_parts.append(f"{meal}{'使用' if verb == '用' else '服用'}")
+        return label[:60], '，'.join(say_parts)[:180]
 
     def _default_checkins() -> dict:
         return {
-            'version': 2,
-            'items': [
-                {'id': 'c1', 'title': '护眼滴眼液', 'who': '大宝', 'cat': 'eye', 'slots': ['早晨', '睡前'], 'note': '双眼1滴'},
-                {'id': 'c2', 'title': '维生素D', 'who': '二宝', 'cat': 'vit', 'slots': ['早晨'], 'note': '随餐1粒'},
-                {'id': 'c3', 'title': '降压药', 'who': '爷爷', 'cat': 'med', 'slots': ['早晨'], 'note': '早起空腹'},
-            ],
+            'version': 4,
+            'items': [],
             'logs': {},
         }
+
+    AID_KEY_RE = re.compile(r'^(?:\d{4}-\d{2}-\d{2}\|)?([01]?\d|2[0-3]):([0-5]\d)$')
+
+    def _norm_med_item(it: dict, idx: int) -> dict | None:
+        if not isinstance(it, dict):
+            return None
+        cid = re.sub(r'[^a-zA-Z0-9_-]', '', str(it.get('id') or f'c{idx + 1}'))[:16] or f'c{idx + 1}'
+        title = str(it.get('title') or '').strip()[:20]
+        if not title:
+            return None
+        who = str(it.get('who') or '大宝').strip()[:8] or '大宝'
+        cat = _infer_med_cat(title, str(it.get('cat') or ''))
+        times = _norm_med_times(it.get('times'), it.get('slots'))
+        meal = _norm_meal(it.get('meal'), str(it.get('note') or '').strip())
+        cyc, days = _norm_cyc_and_days(it.get('cyc'), it.get('days'))
+        enabled = bool(it.get('enabled', True))
+        course_done = bool(it.get('course_done', False))
+        raw_sd = str(it.get('start_day') or it.get('created_day') or '').strip()
+        start_day = raw_sd if re.fullmatch(r'\d{4}-\d{2}-\d{2}', raw_sd) else _checkin_day_str()
+        raw_aids = it.get('alarm_ids') if isinstance(it.get('alarm_ids'), dict) else {}
+        alarm_ids = {}
+        for k, v in raw_aids.items():
+            if isinstance(k, str) and AID_KEY_RE.match(k) and isinstance(v, int) and not isinstance(v, bool):
+                alarm_ids[k] = v
+        out = {
+            'id': cid, 'title': title, 'who': who, 'cat': cat,
+            'meal': meal, 'cyc': cyc, 'days': days, 'start_day': start_day,
+            'course_done': course_done,
+            'times': times, 'slots': times,
+            'enabled': enabled, 'alarm_ids': alarm_ids,
+        }
+        if isinstance(it.get('created_day'), str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', it['created_day']):
+            out['created_day'] = it['created_day']
+            with contextlib.suppress(TypeError, ValueError):
+                out['created_min'] = int(it.get('created_min') or 0)
+        return out
 
     def _load_checkins() -> dict:
         if checkin_memo['data'] is not None:
@@ -6759,17 +6910,9 @@ def make_app(inbox=None, countdowns=None):
                 raise ValueError('bad checkins')
             items = []
             for idx, it in enumerate(raw['items'][:16]):
-                if not isinstance(it, dict):
-                    continue
-                cid = re.sub(r'[^a-zA-Z0-9_-]', '', str(it.get('id') or f'c{idx + 1}'))[:16] or f'c{idx + 1}'
-                title = str(it.get('title') or '').strip()[:20]
-                if not title:
-                    continue
-                who = str(it.get('who') or '大宝').strip()[:8] or '大宝'
-                cat = _infer_med_cat(title, str(it.get('cat') or ''))
-                slots = _norm_slots(it.get('slots'))
-                note = str(it.get('note') or '').strip()[:16]
-                items.append({'id': cid, 'title': title, 'who': who, 'cat': cat, 'slots': slots, 'note': note})
+                ni = _norm_med_item(it, idx)
+                if ni is not None:
+                    items.append(ni)
             raw_logs = raw.get('logs') if isinstance(raw.get('logs'), dict) else {}
             logs = {}
             for d_k in sorted(raw_logs.keys())[-14:]:
@@ -6779,15 +6922,15 @@ def make_app(inbox=None, countdowns=None):
                         for k, v in list(raw_logs[d_k].items())[:64]
                         if isinstance(k, str) and isinstance(v, str)
                     }
-            data = {'version': 2, 'items': items, 'logs': logs}
+            data = {'version': 4, 'items': items, 'logs': logs}
         except Exception:
-            data = _default_checkins()
+            def_d = _default_checkins()
+            data = {'version': 4, 'items': [_norm_med_item(x, i) for i, x in enumerate(def_d['items'])], 'logs': {}}
         checkin_memo['data'] = data
         return data
 
     def _save_checkins(data: dict):
         STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # Keep only most recent 14 days of logs
         if isinstance(data.get('logs'), dict) and len(data['logs']) > 14:
             keep = sorted(data['logs'].keys())[-14:]
             data['logs'] = {k: data['logs'][k] for k in keep}
@@ -6796,47 +6939,196 @@ def make_app(inbox=None, countdowns=None):
         os.replace(tmp, checkin_path)
         checkin_memo['data'] = data
 
-    def _fmt_chk_item_slot(it: dict, sl: str) -> str:
+    def _want_live_med_alarms() -> bool:
+        return (inbox.path == Path('/var/lib/thinksmart-home/messages.json')) or bool(os.environ.get('HOME_CLIENT_URL'))
+
+    def _expire_courses_in_data(data: dict, today_s: str, now_dt: dt.datetime) -> bool:
+        changed = False
+        for it in data.get('items', []):
+            if it.get('enabled', True) and it.get('cyc') == 'course' and int(it.get('days') or 0) >= 2:
+                _, expired, _, _ = _item_schedule_state(it, today_s, now_dt)
+                if expired:
+                    it['enabled'] = False
+                    it['course_done'] = True
+                    changed = True
+        return changed
+
+    async def _sync_med_client_alarms(session, data: dict) -> bool:
+        if not _want_live_med_alarms() or session is None or session.closed:
+            return False
+        al_raw = await _get_json(session, f'{CLIENT_API}/api/alarms', 2.5)
+        if not isinstance(al_raw, dict) or not isinstance(al_raw.get('items'), list):
+            return False
+        existing_by_id = {}
+        for x in al_raw['items']:
+            if isinstance(x, dict) and isinstance(x.get('id'), int):
+                existing_by_id[x['id']] = x
+        keep_ids = set()
+        changed = False
+        now_dt = dt.datetime.now(LOCAL_TZ)
+        today_s = _checkin_day_str(now_dt)
+        if _expire_courses_in_data(data, today_s, now_dt):
+            changed = True
+        for it in data.get('items', []):
+            old_map = dict(it.get('alarm_ids') or {})
+            new_map = {}
+            if it.get('enabled', True):
+                want_label, want_say = _med_alarm_texts(it)
+                cyc = it.get('cyc') or 'daily'
+                days = int(it.get('days') or 0)
+                if cyc == 'every' and days >= 2:
+                    sd_s = it.get('start_day') or today_s
+                    for hm in it.get('times', []):
+                        nd = _next_every_occurrence(sd_s, days, hm, now_dt)
+                        mkey = f'{nd.isoformat()}|{hm}'
+                        aid = old_map.get(mkey)
+                        ex = existing_by_id.get(aid) if aid is not None else None
+                        if ex is not None and ex.get('label') == want_label:
+                            new_map[mkey] = aid
+                            keep_ids.add(aid)
+                        else:
+                            st_c, res_c = await _post_json(session, f'{CLIENT_API}/api/alarms/create', {
+                                'kind': 'reminder',
+                                'date': nd.isoformat(),
+                                'time': hm,
+                                'label': want_label,
+                                'say': want_say,
+                            }, 4.0)
+                            created_id = (res_c.get('item') or {}).get('id') if (st_c == 200 and isinstance(res_c, dict)) else None
+                            if isinstance(created_id, int):
+                                new_map[mkey] = created_id
+                                keep_ids.add(created_id)
+                                changed = True
+                else:
+                    for hm in it.get('times', []):
+                        aid = old_map.get(hm)
+                        ex = existing_by_id.get(aid) if aid is not None else None
+                        if ex is not None and ex.get('label') == want_label:
+                            new_map[hm] = aid
+                            keep_ids.add(aid)
+                        else:
+                            st_c, res_c = await _post_json(session, f'{CLIENT_API}/api/alarms/create', {
+                                'kind': 'reminder',
+                                'time': hm,
+                                'repeat': 'daily',
+                                'label': want_label,
+                                'say': want_say,
+                            }, 4.0)
+                            created_id = (res_c.get('item') or {}).get('id') if (st_c == 200 and isinstance(res_c, dict)) else None
+                            if isinstance(created_id, int):
+                                new_map[hm] = created_id
+                                keep_ids.add(created_id)
+                                changed = True
+            if new_map != old_map:
+                it['alarm_ids'] = new_map
+                changed = True
+        for eid, ex in existing_by_id.items():
+            if str(ex.get('label') or '').startswith(MED_ALARM_PREFIX) and eid not in keep_ids:
+                await _post_json(session, f'{CLIENT_API}/api/alarms/delete', {'id': eid}, 3.0)
+                changed = True
+        if changed:
+            alarms_memo['at'] = -1e9
+            alarms_etag_box.update(etag=None, data=None)
+        return changed
+
+    def _fmt_med_slot_label(it: dict, hm: str, prefix_date: str = '') -> str:
         who = it.get('who') or ''
         who_p = f'{who} ' if who and who not in ('全家', '孩子') else ''
-        sl_s = '' if sl == '每日1次' else f'·{sl}'
-        return f"{who_p}{it['title']}{sl_s}"
+        meal = it.get('meal') or ''
+        meal_s = f'（{meal}）' if meal and meal != '不限' else ''
+        dp = f'{prefix_date} ' if prefix_date else ''
+        return f"{dp}{hm} {who_p}{it['title']}{meal_s}"
 
     def _checkins_public() -> dict:
         data = _load_checkins()
         now_dt = dt.datetime.now(LOCAL_TZ)
         today_s = _checkin_day_str(now_dt)
+        now_min = _now_eff_min(now_dt)
         today_log = data['logs'].get(today_s) or {}
         total_slots = 0
         done_slots = 0
         due_now = 0
-        due_label = ''
-        next_label = ''
+        due_candidates = []
+        upcoming_candidates = []
+        future_day_candidates = []
         due_slots_map = {}
+        pub_items = []
         for it in data['items']:
-            for sl in it['slots']:
+            en = bool(it.get('enabled', True))
+            c_day = it.get('created_day')
+            c_min = int(it.get('created_min') or 0)
+            times = it.get('times') or ['08:00']
+            cyc = it.get('cyc') or 'daily'
+            days = int(it.get('days') or 0)
+            active_today, expired, day_badge, next_short = _item_schedule_state(it, today_s, now_dt)
+            if expired:
+                en = False
+            pub_items.append({
+                'id': it['id'], 'title': it['title'], 'who': it['who'], 'cat': it['cat'],
+                'meal': it.get('meal') or '饭后',
+                'cyc': cyc, 'days': days, 'start_day': it.get('start_day') or today_s,
+                'day_badge': day_badge, 'next_short': next_short,
+                'active_today': active_today, 'course_done': bool(it.get('course_done') or expired),
+                'times': times, 'slots': times, 'enabled': en,
+            })
+            if not en:
+                continue
+            if not active_today:
+                for hm in times:
+                    k = f"{it['id']}|{hm}"
+                    due_slots_map[k] = False
+                    if today_log.get(k):
+                        total_slots += 1
+                        done_slots += 1
+                if cyc == 'every' and days >= 2:
+                    nd = _next_every_occurrence(it.get('start_day') or today_s, days, times[0], now_dt)
+                    future_day_candidates.append((nd.isoformat(), times[0], _fmt_med_slot_label(it, times[0], nd.isoformat()[5:])))
+                elif cyc == 'course':
+                    sd_s = it.get('start_day') or today_s
+                    future_day_candidates.append((sd_s, times[0], _fmt_med_slot_label(it, times[0], '明日')))
+                continue
+            for hm in times:
+                k = f"{it['id']}|{hm}"
+                slot_min = _hm_eff_min(hm)
+                if c_day == today_s and slot_min < c_min - 20 and not today_log.get(k):
+                    due_slots_map[k] = False
+                    if cyc == 'every' and days >= 2:
+                        nd = _next_every_occurrence(it.get('start_day') or today_s, days, hm, now_dt)
+                        future_day_candidates.append((nd.isoformat(), hm, _fmt_med_slot_label(it, hm, nd.isoformat()[5:])))
+                    continue
                 total_slots += 1
-                k = f"{it['id']}|{sl}"
-                is_due = _slot_is_due(sl, now_dt)
+                is_due = now_min >= slot_min
                 due_slots_map[k] = is_due
                 if today_log.get(k):
                     done_slots += 1
                 else:
-                    lbl = _fmt_chk_item_slot(it, sl)
-                    if not next_label:
-                        next_label = lbl
+                    lbl = _fmt_med_slot_label(it, hm)
                     if is_due:
                         due_now += 1
-                        if not due_label:
-                            due_label = lbl
-        # Recent 7-day completion overview
+                        due_candidates.append((slot_min, lbl))
+                    else:
+                        upcoming_candidates.append((slot_min, lbl))
+        due_candidates.sort(key=lambda x: x[0])
+        upcoming_candidates.sort(key=lambda x: x[0])
+        future_day_candidates.sort(key=lambda x: (x[0], x[1]))
+        due_label = due_candidates[0][1] if due_candidates else ''
+        next_label = due_label or (upcoming_candidates[0][1] if upcoming_candidates else (future_day_candidates[0][2] if future_day_candidates else ''))
         base_date = dt.date.fromisoformat(today_s)
         recent7 = []
+        active_items = [it for it in pub_items if it.get('enabled', True)]
         for delta in range(6, -1, -1):
             ds = (base_date - dt.timedelta(days=delta)).isoformat()
             dlog = data['logs'].get(ds) or {}
-            cnt = sum(1 for it in data['items'] for sl in it['slots'] if dlog.get(f"{it['id']}|{sl}"))
-            recent7.append({'day': ds[5:], 'done': cnt, 'total': total_slots})
+            day_tot = 0
+            day_cnt = 0
+            for it in active_items:
+                act_d, exp_d, _, _ = _item_schedule_state(it, ds, now_dt)
+                if act_d and not exp_d:
+                    day_tot += len(it.get('times') or ())
+                for hm in (it.get('times') or ()):
+                    if dlog.get(f"{it['id']}|{hm}"):
+                        day_cnt += 1
+            recent7.append({'day': ds[5:], 'done': day_cnt, 'total': max(day_tot, day_cnt)})
         return {
             'ok': True,
             'today': today_s,
@@ -6845,9 +7137,9 @@ def make_app(inbox=None, countdowns=None):
             'pending': max(0, total_slots - done_slots),
             'due_now': due_now,
             'due_label': due_label,
-            'next_label': due_label or next_label,
+            'next_label': next_label,
             'due_map': due_slots_map,
-            'items': data['items'],
+            'items': pub_items,
             'today_log': today_log,
             'recent7': recent7,
         }
@@ -6862,6 +7154,7 @@ def make_app(inbox=None, countdowns=None):
             'due_now': pub['due_now'],
             'due_label': pub['due_label'],
             'next_label': pub['next_label'],
+            'item_count': len(pub['items']),
         }
 
     async def checkins_api(request):
@@ -6869,67 +7162,171 @@ def make_app(inbox=None, countdowns=None):
             return web.json_response(_checkins_public())
         body = await body_of(request)
         act = str(body.get('action') or '').strip()
+        need_alarm_sync = False
         async with checkin_lock:
             data = json.loads(json.dumps(_load_checkins()))
             now_dt = dt.datetime.now(LOCAL_TZ)
             today_s = _checkin_day_str(now_dt)
             tlog = data['logs'].setdefault(today_s, {})
+            if _expire_courses_in_data(data, today_s, now_dt):
+                need_alarm_sync = True
             if act in ('punch', 'unpunch'):
                 cid = str(body.get('id') or '').strip()[:16]
                 slot = str(body.get('slot') or '').strip()
+                if slot in LEGACY_SLOT_TIMES:
+                    slot = LEGACY_SLOT_TIMES[slot]
                 it = next((x for x in data['items'] if x['id'] == cid), None)
-                if not it or slot not in it['slots']:
+                if not it or slot not in (it.get('times') or ()):
                     raise web.HTTPBadRequest()
                 key = f'{cid}|{slot}'
                 if act == 'punch':
                     tlog[key] = now_dt.strftime('%H:%M')
+                    if it.get('cyc') == 'every' and int(it.get('days') or 0) >= 2:
+                        act_td, _, _, _ = _item_schedule_state(it, today_s, now_dt)
+                        if not act_td:
+                            it['start_day'] = today_s
+                            need_alarm_sync = True
                 else:
                     tlog.pop(key, None)
             elif act == 'create':
                 title = str(body.get('title') or '').strip()[:20]
                 if not title:
-                    return web.json_response({'ok': False, 'error': '请填写或选择打卡项目'}, status=400)
+                    return web.json_response({'ok': False, 'error': '请填写或选择药品名称'}, status=400)
                 if len(data['items']) >= 16:
-                    return web.json_response({'ok': False, 'error': '打卡项目最多 16 个'}, status=400)
+                    return web.json_response({'ok': False, 'error': '吃药提醒最多 16 项'}, status=400)
                 who = str(body.get('who') or '大宝').strip()[:8] or '大宝'
                 cat = _infer_med_cat(title, str(body.get('cat') or ''))
-                slots = _norm_slots(body.get('slots'))
-                note = str(body.get('note') or '').strip()[:16]
+                times = _norm_med_times(body.get('times'), body.get('slots'))
+                meal = _norm_meal(body.get('meal'), str(body.get('note') or '').strip())
+                cyc, days = _norm_cyc_and_days(body.get('cyc'), body.get('days'))
+                now_m = _now_eff_min(now_dt)
+                start_day = _pick_course_start_day(cyc, today_s, now_m, times)
                 cid = 'c' + secrets.token_hex(3)
-                data['items'].append({'id': cid, 'title': title, 'who': who, 'cat': cat, 'slots': slots, 'note': note})
+                data['items'].append({
+                    'id': cid, 'title': title, 'who': who, 'cat': cat,
+                    'meal': meal, 'cyc': cyc, 'days': days,
+                    'start_day': start_day, 'course_done': False,
+                    'times': times, 'slots': times,
+                    'enabled': True, 'alarm_ids': {},
+                    'created_day': today_s, 'created_min': now_m,
+                })
+                need_alarm_sync = True
             elif act == 'update':
                 cid = str(body.get('id') or '').strip()[:16]
                 it = next((x for x in data['items'] if x['id'] == cid), None)
                 if not it:
-                    return web.json_response({'ok': False, 'error': '未找到该打卡项'}, status=404)
+                    return web.json_response({'ok': False, 'error': '未找到该吃药提醒'}, status=404)
                 title = str(body.get('title') or it['title']).strip()[:20]
                 if not title:
-                    return web.json_response({'ok': False, 'error': '请填写打卡项目名称'}, status=400)
+                    return web.json_response({'ok': False, 'error': '请填写药品名称'}, status=400)
                 it['title'] = title
                 if 'who' in body:
                     it['who'] = str(body.get('who') or '大宝').strip()[:8] or '大宝'
                 it['cat'] = _infer_med_cat(title, str(body.get('cat') or ''))
-                if 'slots' in body:
-                    new_slots = _norm_slots(body.get('slots'))
-                    it['slots'] = new_slots
+                if 'times' in body or 'slots' in body:
+                    new_times = _norm_med_times(body.get('times'), body.get('slots'))
+                    it['times'] = new_times
+                    it['slots'] = new_times
                     for d_map in data['logs'].values():
-                        for k in [k for k in d_map if k.startswith(f'{cid}|') and k.split('|', 1)[1] not in new_slots]:
+                        for k in [k for k in d_map if k.startswith(f'{cid}|') and k.split('|', 1)[1] not in new_times]:
                             d_map.pop(k, None)
-                if 'note' in body:
-                    it['note'] = str(body.get('note') or '').strip()[:16]
+                if 'meal' in body or 'note' in body:
+                    it['meal'] = _norm_meal(body.get('meal', it.get('meal')), str(body.get('note') or '').strip())
+                if 'cyc' in body or 'days' in body:
+                    cyc, days = _norm_cyc_and_days(body.get('cyc', it.get('cyc')), body.get('days', it.get('days')))
+                    it['cyc'] = cyc
+                    it['days'] = days
+                    it['start_day'] = _pick_course_start_day(cyc, today_s, _now_eff_min(now_dt), it['times'])
+                    it['course_done'] = False
+                    if 'enabled' not in body:
+                        it['enabled'] = True
+                if 'enabled' in body:
+                    it['enabled'] = bool(body.get('enabled'))
+                need_alarm_sync = True
+            elif act == 'toggle':
+                cid = str(body.get('id') or '').strip()[:16]
+                it = next((x for x in data['items'] if x['id'] == cid), None)
+                if not it:
+                    raise web.HTTPBadRequest()
+                new_en = bool(body['enabled']) if 'enabled' in body else (not bool(it.get('enabled', True)))
+                it['enabled'] = new_en
+                if new_en:
+                    it['course_done'] = False
+                    if (it.get('cyc') or 'daily') in ('course', 'every'):
+                        it['start_day'] = _pick_course_start_day(it['cyc'], today_s, _now_eff_min(now_dt), it['times'])
+                need_alarm_sync = True
             elif act == 'delete':
                 cid = str(body.get('id') or '').strip()[:16]
                 data['items'] = [x for x in data['items'] if x['id'] != cid]
                 for d_map in data['logs'].values():
                     for k in [k for k in d_map if k.startswith(f'{cid}|')]:
                         d_map.pop(k, None)
+                need_alarm_sync = True
             elif act == 'reset_today':
                 data['logs'][today_s] = {}
             else:
                 raise web.HTTPBadRequest()
+            if need_alarm_sync:
+                with contextlib.suppress(Exception):
+                    await _sync_med_client_alarms(request.app[SESSION], data)
             _save_checkins(data)
             _forget_state()
             return web.json_response(_checkins_public())
+
+    med_reconcile_task = {'t': None}
+
+    async def _boot_med_alarm_reconcile(app_inst):
+        if not _want_live_med_alarms():
+            return
+        async def _loop():
+            first = True
+            while True:
+                await asyncio.sleep(2.5 if first else 180.0)
+                if not checkin_path.is_file():
+                    first = False
+                    continue
+                with contextlib.suppress(Exception):
+                    now_dt = dt.datetime.now(LOCAL_TZ)
+                    today_s = _checkin_day_str(now_dt)
+                    cur_mem = _load_checkins()
+                    need_run = first
+                    if not need_run:
+                        for x in cur_mem.get('items', []):
+                            if not x.get('enabled', True):
+                                continue
+                            if x.get('cyc') == 'course' and int(x.get('days') or 0) >= 2:
+                                _, exp, _, _ = _item_schedule_state(x, today_s, now_dt)
+                                if exp:
+                                    need_run = True
+                                    break
+                            elif x.get('cyc') == 'every' and int(x.get('days') or 0) >= 2:
+                                sd_s = x.get('start_day') or today_s
+                                amap = x.get('alarm_ids') or {}
+                                for hm in x.get('times', []):
+                                    nd = _next_every_occurrence(sd_s, int(x['days']), hm, now_dt)
+                                    if f'{nd.isoformat()}|{hm}' not in amap:
+                                        need_run = True
+                                        break
+                                if need_run:
+                                    break
+                    first = False
+                    if need_run:
+                        async with checkin_lock:
+                            data = json.loads(json.dumps(_load_checkins()))
+                            if await _sync_med_client_alarms(app_inst.get(SESSION), data):
+                                _save_checkins(data)
+                                _forget_state()
+        med_reconcile_task['t'] = asyncio.create_task(_loop())
+
+    async def _stop_med_alarm_reconcile(_app_inst):
+        t = med_reconcile_task.get('t')
+        if t is not None:
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
+
+    app.on_startup.append(_boot_med_alarm_reconcile)
+    app.on_cleanup.append(_stop_med_alarm_reconcile)
 
     app.router.add_get('/api/home/dict', get_dict_lookup)
     app.router.add_get('/api/home/dict/tts', get_dict_tts)
