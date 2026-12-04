@@ -86,7 +86,7 @@ class ToolboxUiTests(unittest.TestCase):
                   '.tl-pane sub, .tl-pane sup { font-size: 15px; line-height: 0; }',
                   '.iv-row.hd { position: sticky; top: 0;',
                   'font-size: 24px; font-weight: 700; color: var(--t1);',
-                  '.sc-cell { font-size: 28px; }'):
+                  '.sc-card-fit { flex: 0 1 auto; max-height: 100%; }'):
             self.assertIn(s, css)
         port = css[css.index('/* ===== 5.'):]
         for s in ('.dc-split {', '#dcSubBar {', '.iv-row > .iv-zh', '.uc-pad { height: 336px'):

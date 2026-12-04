@@ -1377,7 +1377,7 @@
           const pLbl = p >= 8 ? '晚间' : `第${p + 1}节`;
           listHtml += `<div class="sc-both-row${v ? ' has' : ''}"><span class="num">${pLbl}</span><b>${esc(v || '—')}</b></div>`;
         }
-        return `<section class="tl-card tl-fill">
+        return `<section class="tl-card sc-both-card">
           <div class="sc-both-hd">
             <h3>${esc(k.name)} · ${esc(tmrTitle)}</h3>
             <span class="sc-sum-pill">共 ${nonEmpty.length} 节</span>
@@ -1420,7 +1420,7 @@
 
     if (!stTool.scEdit) {
       paint(pane, subBarHtml + `
-        <section class="tl-card tl-fill">
+        <section class="tl-card sc-card-fit">
           <div class="sc-sum-bar">
             <span class="sc-sum-pill">${esc(tmrTitle)}</span>
             <span class="sc-sum-txt">${esc(sumTxt)}</span>
@@ -1447,7 +1447,7 @@
     const isCustomBrush = Boolean(stTool.scBrush && !SUBJ_BRUSHES.includes(stTool.scBrush));
     paint(pane, subBarHtml + `
       <div class="sc-edit-split">
-        <section class="tl-card tl-fill sc-main-card">
+        <section class="tl-card sc-card-fit sc-main-card">
           <div class="tl-hrow">
             <span class="sc-top-hint">正在排「${esc(kid.name)}」课表 · 当前画笔：「${esc(stTool.scBrush || '橡皮擦')}」（点格子填入，再点同科清空）</span>
           </div>
