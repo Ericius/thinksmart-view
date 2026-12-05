@@ -270,7 +270,7 @@ class ASRProviderBase(ABC):
                 last_voice_ms = getattr(conn, "_last_utterance_voice_ms", 0) or getattr(conn, "vad_last_voice_time", 0)
 
             # 数据已经是PCM直接使用
-            combined_pcm_data = pcm_data[0] if len(asr_audio_task) == 1 else b"".join(asr_audio_task)
+            combined_pcm_data = asr_audio_task[0] if len(asr_audio_task) == 1 else b"".join(asr_audio_task)
             pcm_data = [combined_pcm_data]
             if segments:
                 asr_audio_task = [combined_pcm_data[segmented_bytes:]]

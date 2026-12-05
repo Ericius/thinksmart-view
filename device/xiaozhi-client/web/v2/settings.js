@@ -576,7 +576,10 @@
     ensureQrLib(draw);
   });
 
+  let prewarmed = false;
   async function prewarmAllSettings() {
+    if (prewarmed) return;
+    prewarmed = true;
     const j = await api('/api/settings?part=all');
     if (j && j.ok) {
       take(j);
@@ -586,7 +589,16 @@
         if (D[p] !== undefined && D[p] !== null) loadedAt[p] = now;
       }
       if ($('settings').classList.contains('on')) paint();
+    } else {
+      prewarmed = false;
     }
   }
-  setTimeout(prewarmAllSettings, 1800);
+  const setObsWarm = new MutationObserver(() => {
+    if ($('settings').classList.contains('on')) {
+      setObsWarm.disconnect();
+      prewarmAllSettings();
+    }
+  });
+  setObsWarm.observe($('settings'), { attributes: true, attributeFilter: ['class'] });
+  setTimeout(prewarmAllSettings, 10000);
 })();

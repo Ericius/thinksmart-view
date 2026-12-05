@@ -3108,8 +3108,50 @@ class Admin:
         return self._sync_wan_cookie(resp, request) if enabled else resp
 
     # ---------- 歌曲 ----------
+    def _invalidate_songs_cache(self):
+        self._songs_scan_cache = None
+        self._songs_http_memo = None
+
     async def songs(self, request):
+        def _dir_sig(cached_folders=None):
+            sigs = []
+            for key in ('local', 'hub', 'usb'):
+                base = root_base(key)
+                if base is None:
+                    sigs.append((key, None))
+                    continue
+                try:
+                    st_b = os.stat(base)
+                    sigs.append((key, st_b.st_ino, st_b.st_mtime_ns))
+                except OSError:
+                    sigs.append((key, None))
+                if isinstance(cached_folders, dict):
+                    sub_cnt = 0
+                    for rel_dir in (cached_folders.get(key) or ()):
+                        if not rel_dir or sub_cnt >= 32:
+                            continue
+                        sub_cnt += 1
+                        try:
+                            st_s = os.stat(base / rel_dir)
+                            sigs.append((key, rel_dir, st_s.st_ino, st_s.st_mtime_ns))
+                        except OSError:
+                            sigs.append((key, rel_dir, None))
+            t_path = getattr(self.trash, 'path', None)
+            if t_path is not None:
+                try:
+                    st_t = os.stat(t_path)
+                    sigs.append(('trash', st_t.st_ino, st_t.st_mtime_ns, st_t.st_size))
+                except OSError:
+                    sigs.append(('trash', None))
+            return tuple(sigs)
+
         def _collect_songs():
+            now_m = time.monotonic()
+            job_running = bool(self.job and getattr(self.job, 'running', False))
+            sc = getattr(self, '_songs_scan_cache', None)
+            if not job_running and sc is not None and (now_m - sc[0]) < 3.0 and _dir_sig(sc[3]) == sc[1]:
+                return sc[2], sc[3], sc[4], sc[5]
+            sig_now = _dir_sig()
             roots = {}
             files, folders = [], {}
             for key in ('local', 'hub', 'usb'):
@@ -3119,6 +3161,7 @@ class Admin:
                 fs, fd = scan_root(key, base)
                 files.extend(fs)
                 folders[key] = fd
+            sig_now = _dir_sig(folders)
             local_base = root_base('local') or root_base('hub')
             sys_space = root_space('local', local_base) if local_base else None
             roots['local'] = {'ok': local_base is not None, 'writable': root_writable(root_base('local')),
@@ -3128,6 +3171,7 @@ class Admin:
             roots['usb'] = {'ok': ub is not None, 'writable': root_writable(ub),
                             'space': root_space('usb', ub) if ub else None}
             trash = self.trash.listing()
+            self._songs_scan_cache = (time.monotonic(), sig_now, files, folders, roots, trash)
             return files, folders, roots, trash
 
         files, folders, roots, trash = await asyncio.get_running_loop().run_in_executor(None, _collect_songs)
@@ -3261,6 +3305,7 @@ class Admin:
                 if reserved > 0:
                     self.inflight_bytes[key] = max(0, self.inflight_bytes.get(key, 0) - reserved)
         _touch_local_sig(key, base)
+        self._invalidate_songs_cache()
         log.info('upload ok: %s (%s, %s)', final.name, key, fmt_size(got))
         return jok(root=key, path=rel_of(key, final), name=final.name, renamed=final.name != name, size=got)
 
@@ -3316,6 +3361,7 @@ class Admin:
         failed += more
         if not done:
             raise ApiError(failed[0]['error'] if failed else '没有要删的歌', 409)
+        self._invalidate_songs_cache()
         log.info('deleted to trash: %d song(s)%s', len(done), f', {len(failed)} failed' if failed else '')
         return jok(ids=[x['id'] for x in done], id=done[0]['id'], name=done[0]['name'], deleted=len(done), failed=failed)
 
@@ -3330,6 +3376,7 @@ class Admin:
         done, failed = await asyncio.get_running_loop().run_in_executor(None, self._locked, self.trash.restore_many, ids)
         if not done:
             raise ApiError(failed[0]['error'] if failed else '找不到这首歌', 404)
+        self._invalidate_songs_cache()
         return jok(restored=len(done), failed=failed, items=done, **done[0])
 
     async def purge(self, request):
@@ -3340,6 +3387,7 @@ class Admin:
             if not isinstance(ids, list) or not ids or not all(isinstance(x, str) and TRASH_RE.fullmatch(f'{x}.deleted') for x in ids):
                 raise ApiError('没有要清掉的歌')
         n = await asyncio.get_running_loop().run_in_executor(None, lambda: self._locked(self.trash.purge, set(ids or []), everything))
+        self._invalidate_songs_cache()
         return jok(removed=n)
 
     async def rename(self, request):
@@ -3366,6 +3414,7 @@ class Admin:
         except OSError:
             raise ApiError('改名失败，请检查存储设备是否只读', 409)
         _touch_local_sig(key, root_base(key))
+        self._invalidate_songs_cache()
         return jok(path=rel_of(key, target), name=target.name)
 
     async def move(self, request):
@@ -3381,6 +3430,7 @@ class Admin:
         except OSError:
             raise ApiError('移动失败，请检查存储设备是否正常', 409)
         _touch_local_sig(key, root_base(key))
+        self._invalidate_songs_cache()
         return jok(path=rel_of(key, final), name=final.name, renamed=final.name != p.name)
 
     async def mkdir(self, request):
@@ -3400,6 +3450,7 @@ class Admin:
             os.mkdir(p, 0o755)
         except OSError:
             raise ApiError('新建文件夹失败，请检查存储空间或权限', 409)
+        self._invalidate_songs_cache()
         return jok(dir=rel_of(key, p))
 
     async def rmdir(self, request):
@@ -3414,6 +3465,7 @@ class Admin:
             os.rmdir(p)
         except OSError:
             raise ApiError('文件夹里还有东西，先把歌删掉或移走', 409)
+        self._invalidate_songs_cache()
         return jok()
 
     @staticmethod
@@ -3516,8 +3568,10 @@ class Admin:
         return val
 
     async def music_status(self, _request):
-        j = await self.qq('GET', '/api/music/status?lite=1')
-        lh = await self._qq_login_health()
+        j, lh = await asyncio.gather(
+            self.qq('GET', '/api/music/status?lite=1'),
+            self._qq_login_health(),
+        )
         t = j.get('track') if isinstance(j.get('track'), dict) else {}
         amb = j.get('ambient') if isinstance(j.get('ambient'), dict) else {}
         amb_lbl = amb.get('name') or amb.get('primary_name') or amb.get('label') or ''
@@ -3795,6 +3849,58 @@ class Admin:
             hdrs['Cache-Control'] = 'private, max-age=604800, immutable'
         else:
             hdrs['Cache-Control'] = 'private, max-age=3600'
+        sfx = rp.suffix.lower()
+        ctype_map = {
+            '.html': 'text/html',
+            '.js': 'application/javascript',
+            '.css': 'text/css',
+            '.json': 'application/json',
+            '.svg': 'image/svg+xml',
+        }
+        ctype = ctype_map.get(sfx)
+        if ctype is not None:
+            cache = getattr(self, '_clash_ui_cache', None)
+            if cache is None:
+                cache = {}
+                self._clash_ui_cache = cache
+            now_m = time.monotonic()
+            cached = cache.get(rp)
+            if cached is not None and (now_m - cached[1]) < 2.0:
+                _, _, raw_b, gz_b, etag, gz_etag = cached
+            else:
+                try:
+                    st = rp.lstat()
+                    if not stat.S_ISREG(st.st_mode) or st.st_size > 1048576:
+                        cached = None
+                        raise OSError()
+                    sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+                    if cached is not None and cached[0] == sig:
+                        _, _, raw_b, gz_b, etag, gz_etag = cached
+                        cache[rp] = (sig, now_m, raw_b, gz_b, etag, gz_etag)
+                    else:
+                        raw_b = rp.read_bytes()
+                        etag = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+                        comp = gzip.compress(raw_b, compresslevel=6, mtime=0) if len(raw_b) >= 512 else None
+                        gz_b = comp if (comp is not None and len(comp) < len(raw_b)) else None
+                        gz_etag = f'"{etag[1:-1]}-gz"' if gz_b is not None else etag
+                        if len(cache) >= 64 and rp not in cache:
+                            cache.pop(next(iter(cache)), None)
+                        cache[rp] = (sig, now_m, raw_b, gz_b, etag, gz_etag)
+                except OSError:
+                    return web.FileResponse(rp, headers=hdrs)
+            want_gz = gz_b is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
+            out_etag = gz_etag if want_gz else etag
+            hdrs['ETag'] = out_etag
+            if gz_b is not None:
+                hdrs['Vary'] = 'Accept-Encoding'
+            inm = request.headers.get('If-None-Match')
+            if inm == out_etag or inm == etag:
+                return web.Response(status=304, headers=hdrs)
+            charset = 'utf-8' if ctype != 'image/svg+xml' else None
+            if want_gz:
+                hdrs['Content-Encoding'] = 'gzip'
+                return web.Response(body=gz_b, content_type=ctype, charset=charset, headers=hdrs)
+            return web.Response(body=raw_b, content_type=ctype, charset=charset, headers=hdrs)
         return web.FileResponse(rp, headers=hdrs)
 
     # ---------- 接口与模型（统一配置中心） ----------

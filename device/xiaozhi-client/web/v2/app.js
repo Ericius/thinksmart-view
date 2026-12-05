@@ -88,8 +88,13 @@ function renderModels() {
   renderHead();
 }
 
+function syncSheetOpenClass() {
+  document.body.classList.toggle('sheet-open', !!($('wifi')?.classList.contains('on') || $('sheet')?.classList.contains('on')));
+}
+
 function openSheet(on) {
   $('sheet').classList.toggle('on', on);
+  syncSheetOpenClass();
 }
 
 // The page switches at once and the hub catches up; if it fails, back to what the client last said.
@@ -151,11 +156,26 @@ function setBarPos(el, v) {
 }
 
 const elTarget = e => { const t = e && e.target; return t && t.nodeType === 3 ? t.parentElement : t; };
-let sheetPs = null, sheetPsRaf = 0, sheetMomRaf = 0, sheetClickBlockUntil = 0, activeSliderDrag = false;
+let sheetPs = null, sheetPsRaf = 0, sheetMomRaf = 0, sheetClickBlockUntil = 0, activeSliderDrag = false, touchLockOn = false;
+function _onActiveTouchMove(e) {
+  const t = elTarget(e);
+  if (!e.cancelable || !t || !t.closest || !(t.closest('.sheet.on') || t.closest('.app'))) return;
+  if (activeSliderDrag || (sheetPs && sheetPs.active)) e.preventDefault();
+}
+function setTouchMoveLock(on) {
+  const next = !!on;
+  if (next === touchLockOn) return;
+  touchLockOn = next;
+  if (next) addEventListener('touchmove', _onActiveTouchMove, { capture: true, passive: false });
+  else removeEventListener('touchmove', _onActiveTouchMove, true);
+}
 function stopSheetScroll(clearActive = true) {
   if (sheetPsRaf) { cancelAnimationFrame(sheetPsRaf); sheetPsRaf = 0; }
   if (sheetMomRaf) { cancelAnimationFrame(sheetMomRaf); sheetMomRaf = 0; }
-  if (clearActive) sheetPs = null;
+  if (clearActive) {
+    sheetPs = null;
+    if (!activeSliderDrag) setTouchMoveLock(false);
+  }
 }
 function findSheetScroller(t) {
   for (let n = (t && t.nodeType === 3 ? t.parentElement : t); n && n.nodeType === 1; n = n.parentElement) {
@@ -194,6 +214,7 @@ function findSheetScroller(t) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
       if (Math.abs(dy) < Math.abs(dx) * 0.9) { sheetPs = null; return; }
       p.active = true;
+      setTouchMoveLock(true);
       p.el.style.scrollBehavior = 'auto';
       p.x0 = pt.x; p.y0 = pt.y; p.ly = pt.y; p.lt = performance.now(); p.st0 = p.el.scrollTop;
       return;
@@ -212,6 +233,7 @@ function findSheetScroller(t) {
     const p = sheetPs;
     if (!p || e.pointerId !== p.id) return;
     sheetPs = null;
+    if (!activeSliderDrag) setTouchMoveLock(false);
     if (sheetPsRaf) { cancelAnimationFrame(sheetPsRaf); sheetPsRaf = 0; }
     if (!p.active) return;
     flush(p);
@@ -238,13 +260,6 @@ function findSheetScroller(t) {
     }
     sheetClickBlockUntil = 0;
   }, true);
-  addEventListener('touchmove', e => {
-    const t = elTarget(e);
-    if (!e.cancelable || !t || !t.closest || !(t.closest('.sheet.on') || t.closest('.app'))) return;
-    if (activeSliderDrag || (sheetPs && sheetPs.active)) {
-      e.preventDefault();
-    }
-  }, { capture: true, passive: false });
 })();
 
 function bindSmartSlider(el, onScrub, onCommit) {
@@ -263,6 +278,7 @@ function bindSmartSlider(el, onScrub, onCommit) {
     st = null;
     detach();
     activeSliderDrag = false;
+    setTouchMoveLock(false);
     try { el.releasePointerCapture(cur.id); } catch (err) {}
     if (cur.mode === 'drag') onCommit(cur.val);
   }
@@ -283,6 +299,7 @@ function bindSmartSlider(el, onScrub, onCommit) {
     st = null;
     detach();
     activeSliderDrag = false;
+    setTouchMoveLock(false);
     try { el.releasePointerCapture(e.pointerId); } catch (err) {}
     const finalVal = (cancelled || !el.isConnected || el.disabled) ? cur.val : sliderValueFromEvent(el, e);
     if (finalVal !== cur.val) onScrub(finalVal);
@@ -297,6 +314,7 @@ function bindSmartSlider(el, onScrub, onCommit) {
     detach();
     stopSheetScroll(true);
     activeSliderDrag = true;
+    setTouchMoveLock(true);
     const sc = findSheetScroller(el);
     const initVal = sliderValueFromEvent(el, e);
     st = { id: e.pointerId, mode: 'drag', val: initVal, sc, scTop: sc ? sc.scrollTop : 0 };
@@ -773,6 +791,7 @@ function openSettingsSheet(section) {
   $('sheet')?.classList.remove('on');
   const opened = !$('settings').classList.contains('on');
   $('settings').classList.add('on');
+  syncSheetOpenClass();
   if (typeof section === 'string') showSection(section);
   else if (section === true || opened) showSection(section === true ? 'display' : setSection);
   renderBright();
@@ -860,11 +879,13 @@ async function renderWifiCard() {
 }
 function openWifi() {
   $('wifi').classList.add('on');
+  syncSheetOpenClass();
   wifiList();
   wifiScan();
 }
 function openWifiJoinDirect(net, hidden) {
   $('wifi').classList.add('on');
+  syncSheetOpenClass();
   wifiJoin(net, hidden);
 }
 function closeWifi() {
@@ -872,6 +893,7 @@ function closeWifi() {
   clearWifiPaneTimer();
   if (document.activeElement) document.activeElement.blur();
   $('wifi').classList.remove('on');
+  syncSheetOpenClass();
   renderWifiCard();
   renderIp();
   if (!wifi.nets.length || Date.now() - wifiLastScanAt > 25000) wifiScan();
@@ -1290,6 +1312,7 @@ function closeBaseSheets() {
   $('settings')?.classList.remove('on');
   $('wifi')?.classList.remove('on');
   $('sheet')?.classList.remove('on');
+  syncSheetOpenClass();
 }
 window.__tsCloseBaseSheets = closeBaseSheets;
 $('settingsClose').addEventListener('click', () => {
@@ -1332,14 +1355,44 @@ function fmtTime(t) {
 
 // A reply grows sentence by sentence; attach optional native rich media card container (.msg-rich)
 function fillMsg(el, m) {
-  const html = esc(m.text) + (m.interrupted ? '<span class="cut">已打断</span>' : '') + `<span class="ts">${fmtTime(m.time)}</span>`;
+  const txt = m.text || '';
+  const ts = fmtTime(m.time);
+  const root = el.roleRoot || (el.roleRoot = (m.role === 'bot' ? el.querySelector('.body-txt') : el));
+  if (!el._txtNode) {
+    root.textContent = '';
+    el._txtNode = document.createTextNode(txt);
+    root.appendChild(el._txtNode);
+    el._cutEl = null;
+    if (m.interrupted) {
+      el._cutEl = document.createElement('span');
+      el._cutEl.className = 'cut';
+      el._cutEl.textContent = '已打断';
+      root.appendChild(el._cutEl);
+    }
+    el._tsEl = document.createElement('span');
+    el._tsEl.className = 'ts';
+    el._tsEl.textContent = ts;
+    root.appendChild(el._tsEl);
+  } else {
+    if (el._txtNode.nodeValue !== txt) el._txtNode.nodeValue = txt;
+    if (m.interrupted && !el._cutEl) {
+      el._cutEl = document.createElement('span');
+      el._cutEl.className = 'cut';
+      el._cutEl.textContent = '已打断';
+      root.insertBefore(el._cutEl, el._tsEl);
+    } else if (!m.interrupted && el._cutEl) {
+      el._cutEl.remove();
+      el._cutEl = null;
+    }
+    if (el._tsEl && el._tsEl.textContent !== ts) el._tsEl.textContent = ts;
+  }
   if (m.role === 'bot') {
-    el.querySelector('.body-txt').innerHTML = html;
-    const rc = el.querySelector('.msg-rich');
+    const rc = el._rcEl || (el._rcEl = el.querySelector('.msg-rich'));
     if (rc && typeof window.__tsDecorateBotMsg === 'function') window.__tsDecorateBotMsg(rc, m);
-  } else el.innerHTML = html;
+  }
 }
 
+let msgElById = new Map();
 function msgEl(m) {
   const el = document.createElement('div');
   el.className = 'msg ' + m.role;
@@ -1348,6 +1401,7 @@ function msgEl(m) {
     el.innerHTML = `<img class="tile" src="${esc(logoSrc(entryModel(m.entry)))}" alt=""><div class="body"><div class="body-txt"></div><div class="msg-rich"></div></div>`;
   }
   fillMsg(el, m);
+  if (m.id != null) msgElById.set(String(m.id), el);
   return el;
 }
 
@@ -1369,6 +1423,7 @@ let liveMsgEl = null;
 function renderThread() {
   const box = $('messages');
   liveMsgEl = null;
+  msgElById.clear();
   box.textContent = '';
   let day = '';
   for (const m of ui.thread.messages) {
@@ -1394,8 +1449,12 @@ function upsertMessage(m) {
   const box = $('messages');
   if (i >= 0) {
     ui.thread.messages[i] = m;
-    const el = box.querySelector(`[data-id="${m.id}"]`);
-    if (el) fillMsg(el, m);
+    let el = m.id != null ? msgElById.get(String(m.id)) : null;
+    if (!el || !el.isConnected) el = box.querySelector(`[data-id="${m.id}"]`);
+    if (el) {
+      if (m.id != null) msgElById.set(String(m.id), el);
+      fillMsg(el, m);
+    }
   } else {
     const last = ui.thread.messages[ui.thread.messages.length - 1];
     if (m.time && (!last || !last.time || dayKey(last.time) !== dayKey(m.time))) box.insertBefore(dayEl(m.time), $('pending'));
@@ -1407,6 +1466,7 @@ function upsertMessage(m) {
   markLive();
   renderHead();
   scrollDown();
+  try { window.dispatchEvent(new CustomEvent('ts-voice-msg', { detail: m })); } catch (e) {}
 }
 
 function markLive() {
@@ -1416,7 +1476,8 @@ function markLive() {
   liveMsgEl = null;
   const last = ui.thread.messages[ui.thread.messages.length - 1];
   if (ui.status.state === 'speaking' && last && last.role === 'bot') {
-    const el = box.querySelector(`[data-id="${last.id}"]`);
+    let el = last.id != null ? msgElById.get(String(last.id)) : null;
+    if (!el || !el.isConnected) el = box.querySelector(`[data-id="${last.id}"]`);
     if (el) { el.classList.add('live'); liveMsgEl = el; }
   }
 }

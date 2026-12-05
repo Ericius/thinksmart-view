@@ -5489,9 +5489,17 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
     }
     if (startBusy) return;
     startBusy = true;
+    const wasCamConnected = !!camState.connected && !camState.frozen;
+    stopCameraPreviewLoop(false);
     unlockAudioGesture();
     const noteQ = ($('camExtraNote') && $('camExtraNote').value) || '';
+    const camStageEl = $('camStage');
+    if (camStageEl) {
+      camStageEl.style.transition = 'opacity .12s ease';
+      camStageEl.style.opacity = '0.72';
+    }
     toast(camState.frozen ? '正在从定格高清画面裁切开讲…' : '正在高清抓拍框选题目…');
+    let startedOk = false;
     try {
       const tMode = draftDiagnoseMode ? 'diagnose_draft' : 'standard';
       const j = await api('/api/tutor/start', {
@@ -5505,6 +5513,7 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
         solo_challenge: tMode === 'standard' && soloChallengePref,
       }, 15000);
       if (j && j.ok && j.session) {
+        startedOk = true;
         camState.frozen = false;
         if (draftDiagnoseMode) { draftDiagnoseMode = false; syncDraftModeBtns(); }
         renderCameraStatus();
@@ -5516,6 +5525,8 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
       toast('高拍仪抓拍超时，请重试');
     } finally {
       startBusy = false;
+      if (camStageEl) camStageEl.style.opacity = '';
+      if (!startedOk && wasCamConnected && currentView === 'camera' && camState.connected && !camState.frozen) startCameraPreviewLoop();
     }
   };
 
@@ -8353,20 +8364,24 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
   }
 
   let lastSessionPollSid = '', lastSessionPollEtag = '';
-  function startSessionPoll() {
+  function startSessionPoll(delayOverrideMs = null) {
     clearTimeout(pollTimer);
+    const activeStream = !!(session && (session.status === 'thinking' || session.status === 'streaming'));
+    const waitMs = delayOverrideMs !== null ? delayOverrideMs : (activeStream ? 80 : 750);
     pollTimer = setTimeout(async () => {
       if (!session || !subVis || document.hidden) return;
       try {
         const pollSid = session.id;
+        const canLongPoll = (session.status === 'thinking' || session.status === 'streaming');
         const ctl = new AbortController();
-        const t = setTimeout(() => ctl.abort(), 6000);
+        const t = setTimeout(() => ctl.abort(), canLongPoll ? 15000 : 6000);
         let j = null;
         try {
           const hdrs = (lastSessionPollSid === pollSid && lastSessionPollEtag) ? { 'If-None-Match': lastSessionPollEtag } : {};
-          const r = await fetch('/api/tutor/session?id=' + encodeURIComponent(pollSid), { cache: 'no-store', headers: hdrs, signal: ctl.signal });
+          const qWait = canLongPoll ? `&wait=1&after_seq=${encodeURIComponent(session.seq || 0)}` : '';
+          const r = await fetch('/api/tutor/session?id=' + encodeURIComponent(pollSid) + qWait, { cache: 'no-store', headers: hdrs, signal: ctl.signal });
           if (r.status === 304) {
-            if (session && (session.status === 'thinking' || session.status === 'streaming')) startSessionPoll();
+            if (session && (session.status === 'thinking' || session.status === 'streaming')) startSessionPoll(120);
             return;
           }
           const et = r.headers.get('ETag') || '';
@@ -8430,15 +8445,15 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
             syncPlayBtn();
             renderBoardUi();
           } else if (session.status === 'thinking' || session.status === 'streaming') {
-            startSessionPoll();
+            startSessionPoll(40);
           } else if (session.status === 'ready') {
             refreshState(false);
           }
         }
       } catch (e) {
-        startSessionPoll();
+        startSessionPoll(500);
       }
-    }, 750);
+    }, waitMs);
   }
 
   function resumeSilentStep0IfStranded() {

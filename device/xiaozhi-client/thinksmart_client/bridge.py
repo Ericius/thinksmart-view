@@ -178,7 +178,7 @@ def _socket_reader():
                     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
                 except Exception:
                     pass
-                s.settimeout(1.0)
+                s.settimeout(5.0)
                 s.connect(SOCK_PATH)
                 buf = bytearray()
                 while not _disabled.is_set():
@@ -242,7 +242,7 @@ def _socket_reader():
                         if drop_conn:
                             break
         except Exception:
-            time.sleep(1.0)
+            time.sleep(5.0)
     _clear_pcm_q()
     _log('music socket closed; thinksmart-qqmusic now plays through PipeWire directly')
 
@@ -1744,7 +1744,7 @@ def _is_client_argv(argv) -> bool:
 _LAST_CLIENT_TRIM_MONO = 0.0
 
 
-def _trim_client_heap() -> bool:
+def _trim_client_heap(collect: bool = False) -> bool:
     global _LAST_CLIENT_TRIM_MONO
     now_m = time.monotonic()
     if now_m - _LAST_CLIENT_TRIM_MONO < 30.0:
@@ -1752,8 +1752,9 @@ def _trim_client_heap() -> bool:
     _LAST_CLIENT_TRIM_MONO = now_m
     try:
         import ctypes
-        import gc
-        gc.collect()
+        if collect:
+            import gc
+            gc.collect()
         ctypes.CDLL('libc.so.6').malloc_trim(0)
         return True
     except Exception:

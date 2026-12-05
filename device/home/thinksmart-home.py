@@ -4016,7 +4016,7 @@ def make_app(inbox=None, countdowns=None):
                         data, gz_data, etag = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_static_entry, name)
             except OSError:
                 raise web.HTTPNotFound()
-            want_gz = gz_data is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '')
+            want_gz = gz_data is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
             out_etag = f'"{etag[1:-1]}-gz"' if want_gz else etag
             headers = {'Cache-Control': 'no-cache', 'ETag': out_etag, 'Vary': 'Accept-Encoding'}
             for k, v in (extra or {}).items():
@@ -4376,37 +4376,72 @@ def make_app(inbox=None, countdowns=None):
     async def get_state(request):
         session = request.app[SESSION]
         fresh_ok = True
+        want_client_alarms = (inbox.path == Path('/var/lib/thinksmart-home/messages.json')) or bool(os.environ.get('HOME_CLIENT_URL'))
         async with state_lock:
-            if state_cache['value'] is not None and time.monotonic() - state_cache['at'] < 0.8:
+            now_m = time.monotonic()
+            need_alarms = bool(want_client_alarms and (now_m - alarms_memo['at'] >= 4.0))
+            if state_cache['value'] is not None and now_m - state_cache['at'] < 0.8:
                 value = state_cache['value']
+                if need_alarms:
+                    local_al_box = dict(alarms_etag_box)
+                    al_raw = await _get_json(session, f'{CLIENT_API}/api/alarms', 1.0, etag_box=local_al_box)
+                    alarms_memo['at'] = time.monotonic()
+                    alarms_etag_box.update(local_al_box)
+                    if isinstance(al_raw, dict) and isinstance(al_raw.get('items'), list):
+                        al_built = [
+                            {k: x[k] for k in ('id', 'kind', 'type', 'label', 'at', 'when', 'in', 'repeat')
+                             if isinstance(x, dict) and x.get(k) not in (None, '')}
+                            for x in al_raw['items']
+                            if isinstance(x, dict) and not str(x.get('label') or '').startswith(MED_ALARM_PREFIX)
+                        ][:4]
+                        alarms_memo['items'] = al_built
+                        alarms_memo['sig'] = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_built)
             else:
                 g = state_gen
                 local_study_box = dict(study_etag_box)
                 use_idle_cache = (STUDY == 'http://127.0.0.1:8093') or bool(os.environ.get('STUDY_STATE_DIR'))
-                now_m = time.monotonic()
                 cur_dsig = _study_disk_sig() if use_idle_cache else None
                 prev_st = study_idle_memo['data']
                 local_music_box = dict(music_etag_box)
-                if (
+                local_al_box = dict(alarms_etag_box) if need_alarms else None
+                study_cached = (
                     use_idle_cache
                     and isinstance(prev_st, dict)
                     and not prev_st.get('enabled')
                     and not ((prev_st.get('focus') or {}).get('phase'))
                     and cur_dsig == study_idle_memo['dsig']
                     and (now_m - study_idle_memo['at']) < 15.0
-                ):
-                    music = await _get_json(session, f'{MUSIC}/status?lite=1', 1.5, etag_box=local_music_box)
+                )
+                coros = [_get_json(session, f'{MUSIC}/status?lite=1', 1.5, etag_box=local_music_box)]
+                if not study_cached:
+                    coros.append(_get_json(session, f'{STUDY}/api/study', 1.5, etag_box=local_study_box))
+                if need_alarms:
+                    coros.append(_get_json(session, f'{CLIENT_API}/api/alarms', 1.0, etag_box=local_al_box))
+                res_list = await asyncio.gather(*coros)
+                idx = 0
+                music = res_list[idx]; idx += 1
+                if study_cached:
                     study = prev_st
                 else:
-                    music, study = await asyncio.gather(
-                        _get_json(session, f'{MUSIC}/status?lite=1', 1.5, etag_box=local_music_box),
-                        _get_json(session, f'{STUDY}/api/study', 1.5, etag_box=local_study_box),
-                    )
+                    study = res_list[idx]; idx += 1
                     if state_gen == g and use_idle_cache:
                         if isinstance(study, dict):
                             study_idle_memo.update(at=time.monotonic(), dsig=cur_dsig, data=study)
                         else:
                             study_idle_memo['data'] = None
+                if need_alarms:
+                    al_raw = res_list[idx]
+                    alarms_memo['at'] = time.monotonic()
+                    alarms_etag_box.update(local_al_box)
+                    if isinstance(al_raw, dict) and isinstance(al_raw.get('items'), list):
+                        al_built = [
+                            {k: x[k] for k in ('id', 'kind', 'type', 'label', 'at', 'when', 'in', 'repeat')
+                             if isinstance(x, dict) and x.get(k) not in (None, '')}
+                            for x in al_raw['items']
+                            if isinstance(x, dict) and not str(x.get('label') or '').startswith(MED_ALARM_PREFIX)
+                        ][:4]
+                        alarms_memo['items'] = al_built
+                        alarms_memo['sig'] = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_built)
                 sr_now = _sunrise_wake_active()
                 if music is not None and music_pub_memo['id'] == id(music) and music_pub_memo['sr'] == sr_now and music_pub_memo['val'] is not None:
                     m_val = music_pub_memo['val']
@@ -4475,19 +4510,6 @@ def make_app(inbox=None, countdowns=None):
         cd_ofresh = countdowns.is_open_ui_fresh()
         cd_cfresh = countdowns.is_close_ui_fresh()
         tw = _tutor_wake_token()
-        want_client_alarms = (inbox.path == Path('/var/lib/thinksmart-home/messages.json')) or bool(os.environ.get('HOME_CLIENT_URL'))
-        if want_client_alarms and (time.monotonic() - alarms_memo['at'] >= 4.0):
-            al_raw = await _get_json(session, f'{CLIENT_API}/api/alarms', 1.0, etag_box=alarms_etag_box)
-            alarms_memo['at'] = time.monotonic()
-            if isinstance(al_raw, dict) and isinstance(al_raw.get('items'), list):
-                al_built = [
-                    {k: x[k] for k in ('id', 'kind', 'type', 'label', 'at', 'when', 'in', 'repeat')
-                     if isinstance(x, dict) and x.get(k) not in (None, '')}
-                    for x in al_raw['items']
-                    if isinstance(x, dict) and not str(x.get('label') or '').startswith(MED_ALARM_PREFIX)
-                ][:4]
-                alarms_memo['items'] = al_built
-                alarms_memo['sig'] = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_built)
         al_items = alarms_memo['items'] if want_client_alarms else []
         al_sig = alarms_memo.get('sig') if want_client_alarms else ()
         if al_sig is None:

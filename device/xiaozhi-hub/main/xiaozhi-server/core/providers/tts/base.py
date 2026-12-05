@@ -126,6 +126,37 @@ class TTSProviderBase(ABC):
         self.tts_stop_request = False
         self.processed_chars = 0
         self.is_first_sentence = True
+        self._tts_thread_id = None
+        self._tts_thread_loop = None
+
+    def _run_sync(self, coro):
+        """Reuse a persistent event loop inside tts_text_priority_thread; fall back cleanly elsewhere."""
+        if threading.get_ident() != getattr(self, "_tts_thread_id", None):
+            return asyncio.run(coro)
+        loop = getattr(self, "_tts_thread_loop", None)
+        if loop is None or loop.is_closed():
+            loop = asyncio.new_event_loop()
+            self._tts_thread_loop = loop
+        try:
+            return loop.run_until_complete(coro)
+        except BaseException:
+            if loop.is_closed():
+                self._tts_thread_loop = None
+            raise
+
+    def _close_tts_thread_loop(self):
+        loop = getattr(self, "_tts_thread_loop", None)
+        self._tts_thread_loop = None
+        if loop is None or loop.is_closed():
+            return
+        try:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        except Exception:
+            pass
+        try:
+            loop.close()
+        except Exception:
+            pass
 
     def generate_filename(self, extension=".wav"):
         return os.path.join(
@@ -208,7 +239,7 @@ class TTSProviderBase(ABC):
                 if self._is_stopped(expected_sid):
                     return None
                 try:
-                    audio_bytes = asyncio.run(self.text_to_speak(text, None))
+                    audio_bytes = self._run_sync(self.text_to_speak(text, None))
                     if self._is_stopped(expected_sid):
                         return None
                     if audio_bytes:
@@ -247,7 +278,7 @@ class TTSProviderBase(ABC):
                     if self._is_stopped(expected_sid):
                         return None
                     try:
-                        asyncio.run(self.text_to_speak(text, tmp_file))
+                        self._run_sync(self.text_to_speak(text, tmp_file))
                     except Exception as e:
                         logger.bind(tag=TAG).warning(
                             f"语音生成失败{5 - max_repeat_time + 1}次: {original_text}，错误: {e}"
@@ -279,7 +310,7 @@ class TTSProviderBase(ABC):
         k = tts_phrase_cache.key(self, text, sample_rate)
         pcm = tts_phrase_cache.get(k)
         if pcm is None:
-            audio_bytes = asyncio.run(self.text_to_speak(text, None))
+            audio_bytes = self._run_sync(self.text_to_speak(text, None))
             if not audio_bytes:
                 return None
             pcm = decode_audio_bytes(audio_bytes, self.audio_file_type, sample_rate)
@@ -339,7 +370,7 @@ class TTSProviderBase(ABC):
                 if _conn_closed():
                     return None
                 try:
-                    audio_bytes = asyncio.run(self.text_to_speak(text, None))
+                    audio_bytes = self._run_sync(self.text_to_speak(text, None))
                     if audio_bytes:
                         audio_datas = []
                         audio_bytes_to_data_stream(
@@ -373,7 +404,7 @@ class TTSProviderBase(ABC):
                     if _conn_closed():
                         return None
                     try:
-                        asyncio.run(self.text_to_speak(text, tmp_file))
+                        self._run_sync(self.text_to_speak(text, tmp_file))
                     except Exception as e:
                         logger.bind(tag=TAG).warning(
                             f"语音生成失败{5 - max_repeat_time + 1}次: {original_text}，错误: {e}"
@@ -521,74 +552,79 @@ class TTSProviderBase(ABC):
     # 流式处理方式请在子类中重写
     def tts_text_priority_thread(self):
         deferred_msg = None
-        while not self.conn.stop_event.is_set():
-            try:
-                if deferred_msg is not None:
-                    message, deferred_msg = deferred_msg, None
-                else:
-                    message = self.tts_text_queue.get(timeout=1)
-                if self.conn.client_abort:
-                    deferred_msg = None
-                    logger.bind(tag=TAG).info("收到打断信息，终止TTS文本处理线程")
-                    continue
-                # 过滤旧消息：检查sentence_id是否匹配
-                if message.sentence_id != self.conn.sentence_id:
-                    continue
-                if message.sentence_type == SentenceType.FIRST or getattr(self, "current_sentence_id", None) != message.sentence_id:
-                    self.current_sentence_id = message.sentence_id
-                    self.tts_stop_request = False
-                    self.processed_chars = 0
-                    self.tts_text_buff = []
-                    self.is_first_sentence = True
-                    self.tts_audio_first_sentence = True
-                if message.sentence_type == SentenceType.FIRST:
-                    pass
-                elif ContentType.TEXT == message.content_type:
-                    tok = message.content_detail or ""
-                    self.tts_text_buff.append(tok)
-                    if message.sentence_type == SentenceType.MIDDLE and not self._BATCH_PUNCT_STOP.intersection(tok):
-                        for _ in range(32):
-                            try:
-                                nxt = self.tts_text_queue.get_nowait()
-                            except queue.Empty:
-                                break
-                            if (
-                                nxt.sentence_id == message.sentence_id
-                                and nxt.sentence_type == SentenceType.MIDDLE
-                                and nxt.content_type == ContentType.TEXT
-                            ):
-                                nt = nxt.content_detail or ""
-                                self.tts_text_buff.append(nt)
-                                if self._BATCH_PUNCT_STOP.intersection(nt):
+        self._tts_thread_id = threading.get_ident()
+        try:
+            while not self.conn.stop_event.is_set():
+                try:
+                    if deferred_msg is not None:
+                        message, deferred_msg = deferred_msg, None
+                    else:
+                        message = self.tts_text_queue.get(timeout=1)
+                    if self.conn.client_abort:
+                        deferred_msg = None
+                        logger.bind(tag=TAG).info("收到打断信息，终止TTS文本处理线程")
+                        continue
+                    # 过滤旧消息：检查sentence_id是否匹配
+                    if message.sentence_id != self.conn.sentence_id:
+                        continue
+                    if message.sentence_type == SentenceType.FIRST or getattr(self, "current_sentence_id", None) != message.sentence_id:
+                        self.current_sentence_id = message.sentence_id
+                        self.tts_stop_request = False
+                        self.processed_chars = 0
+                        self.tts_text_buff = []
+                        self.is_first_sentence = True
+                        self.tts_audio_first_sentence = True
+                    if message.sentence_type == SentenceType.FIRST:
+                        pass
+                    elif ContentType.TEXT == message.content_type:
+                        tok = message.content_detail or ""
+                        self.tts_text_buff.append(tok)
+                        if message.sentence_type == SentenceType.MIDDLE and not self._BATCH_PUNCT_STOP.intersection(tok):
+                            for _ in range(32):
+                                try:
+                                    nxt = self.tts_text_queue.get_nowait()
+                                except queue.Empty:
                                     break
-                            else:
-                                deferred_msg = nxt
+                                if (
+                                    nxt.sentence_id == message.sentence_id
+                                    and nxt.sentence_type == SentenceType.MIDDLE
+                                    and nxt.content_type == ContentType.TEXT
+                                ):
+                                    nt = nxt.content_detail or ""
+                                    self.tts_text_buff.append(nt)
+                                    if self._BATCH_PUNCT_STOP.intersection(nt):
+                                        break
+                                else:
+                                    deferred_msg = nxt
+                                    break
+                        while not self._is_stopped(message.sentence_id):
+                            segment_text = self._get_segment_text()
+                            if not segment_text:
                                 break
-                    while not self._is_stopped(message.sentence_id):
-                        segment_text = self._get_segment_text()
-                        if not segment_text:
-                            break
-                        self.to_tts_stream(segment_text, opus_handler=self.handle_opus)
-                elif ContentType.FILE == message.content_type:
-                    self._process_remaining_text_stream(opus_handler=self.handle_opus)
-                    tts_file = message.content_file
-                    if tts_file and os.path.exists(tts_file):
-                        self._process_audio_file_stream(
-                            tts_file, callback=self.handle_opus
+                            self.to_tts_stream(segment_text, opus_handler=self.handle_opus)
+                    elif ContentType.FILE == message.content_type:
+                        self._process_remaining_text_stream(opus_handler=self.handle_opus)
+                        tts_file = message.content_file
+                        if tts_file and os.path.exists(tts_file):
+                            self._process_audio_file_stream(
+                                tts_file, callback=self.handle_opus
+                            )
+                    if message.sentence_type == SentenceType.LAST:
+                        self._process_remaining_text_stream(opus_handler=self.handle_opus)
+                        self.tts_audio_queue.put(
+                            (message.sentence_type, [], message.content_detail, message.sentence_id)
                         )
-                if message.sentence_type == SentenceType.LAST:
-                    self._process_remaining_text_stream(opus_handler=self.handle_opus)
-                    self.tts_audio_queue.put(
-                        (message.sentence_type, [], message.content_detail, message.sentence_id)
-                    )
 
-            except queue.Empty:
-                continue
-            except Exception as e:
-                logger.bind(tag=TAG).error(
-                    f"处理TTS文本失败: {str(e)}, 类型: {type(e).__name__}, 堆栈: {traceback.format_exc()}"
-                )
-                continue
+                except queue.Empty:
+                    continue
+                except Exception as e:
+                    logger.bind(tag=TAG).error(
+                        f"处理TTS文本失败: {str(e)}, 类型: {type(e).__name__}, 堆栈: {traceback.format_exc()}"
+                    )
+                    continue
+        finally:
+            self._tts_thread_id = None
+            self._close_tts_thread_loop()
 
     def _audio_play_priority_thread(self):
         # 需要上报的文本和音频列表

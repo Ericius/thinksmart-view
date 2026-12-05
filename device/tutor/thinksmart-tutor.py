@@ -20,6 +20,7 @@ import contextlib
 import copy
 import fcntl
 import functools
+import gzip
 import hashlib
 import hmac
 import json
@@ -118,6 +119,24 @@ def _cowrite_state_path() -> Path:
 STUDY_CFG_PATH = Path(os.environ.get('TUTOR_STUDY_CONFIG', '/var/lib/thinksmart-study/config.json'))
 STUDY_SECRET_PATH = Path(os.environ.get('TUTOR_STUDY_SECRET', '/var/lib/thinksmart-study/secret'))
 _STUDY_KEY_CACHE = {}
+_TUTOR_LAST_TRIM_MONO = 0.0
+
+
+def _trim_tutor_heap_throttled(collect: bool = False) -> bool:
+    global _TUTOR_LAST_TRIM_MONO
+    now_m = time.monotonic()
+    if now_m - _TUTOR_LAST_TRIM_MONO < 60.0:
+        return False
+    _TUTOR_LAST_TRIM_MONO = now_m
+    try:
+        import ctypes
+        if collect:
+            import gc
+            gc.collect()
+        ctypes.CDLL('libc.so.6').malloc_trim(0)
+        return True
+    except Exception:
+        return False
 
 # 2026-12-01 Claude：看图不走备用。照片里有孩子，只发给家里 Mac 这条线；
 # Mac 不在线就直接提示「暂时用不了」，不改发到任何别的线路（语音的备用线路不受影响）。
@@ -10827,6 +10846,7 @@ class TutorEngine:
         self.phone_studio._on_page_rotated = self.cowrite.on_stage_page_rotated
         self.phone_studio._on_page_removed = self.cowrite.on_stage_page_removed
         self.sessions = collections.OrderedDict()
+        self._seq_events = {}
         self._page_check_inflight = {}
         self.active_session_id = ''
         self.tts_cache = collections.OrderedDict()
@@ -11486,6 +11506,27 @@ class TutorEngine:
             if evict_id is None:
                 break
             self.sessions.pop(evict_id, None)
+            self._seq_events.pop(evict_id, None)
+        _trim_tutor_heap_throttled()
+
+    def _get_seq_event(self, sid: str) -> asyncio.Event:
+        ev = self._seq_events.get(sid)
+        if ev is None:
+            ev = asyncio.Event()
+            self._seq_events[sid] = ev
+        return ev
+
+    def _notify_seq(self, sid: str):
+        ev = self._seq_events.pop(sid, None)
+        if ev is not None:
+            ev.set()
+
+    def _bump_seq(self, sess: dict):
+        if isinstance(sess, dict):
+            sess['seq'] = int(sess.get('seq') or 0) + 1
+            sid = str(sess.get('id') or '')
+            if sid:
+                self._notify_seq(sid)
 
     def _get_or_hydrate_session(self, sid: str) -> dict:
         s_clean = str(sid or '').strip()
@@ -14321,21 +14362,26 @@ class TutorEngine:
             image_id = f"{int(time.time())}_{uuid.uuid4().hex[:6]}"
             img_path = SNAP_DIR / f'{image_id}.jpg'
             _atomic_write_bytes(img_path, image_bytes, mode=0o600)
-            snap_entries = []
-            for sp_p in SNAP_DIR.glob('*.jpg'):
-                if sp_p.name.startswith(('c0_', 'dc_')):
-                    continue
-                with contextlib.suppress(OSError):
-                    st_sp = sp_p.lstat()
-                    if stat.S_ISREG(st_sp.st_mode):
-                        snap_entries.append((st_sp.st_mtime_ns, sp_p))
-            snap_entries.sort(key=lambda x: x[0], reverse=True)
             protected_snaps = self._collect_live_snap_names()
-            for _, old_p in snap_entries[25:]:
-                if old_p.name in protected_snaps:
-                    continue
-                with contextlib.suppress(OSError):
-                    old_p.unlink(missing_ok=True)
+            def _prune_old_snaps(prot):
+                snap_entries = []
+                for sp_p in SNAP_DIR.glob('*.jpg'):
+                    if sp_p.name.startswith(('c0_', 'dc_')):
+                        continue
+                    with contextlib.suppress(OSError):
+                        st_sp = sp_p.lstat()
+                        if stat.S_ISREG(st_sp.st_mode):
+                            snap_entries.append((st_sp.st_mtime_ns, sp_p))
+                snap_entries.sort(key=lambda x: x[0], reverse=True)
+                for _, old_p in snap_entries[25:]:
+                    if old_p.name in prot:
+                        continue
+                    with contextlib.suppress(OSError):
+                        old_p.unlink(missing_ok=True)
+            try:
+                asyncio.get_running_loop().run_in_executor(None, _prune_old_snaps, protected_snaps)
+            except RuntimeError:
+                _prune_old_snaps(protected_snaps)
 
         default_img_t = '习作升格精批微课' if is_essay_crit else ('草稿错因诊断微课' if use_tmode == 'diagnose_draft' else '拍题动态黑板微课')
         clean_title = '习作升格精批微课' if (is_essay_crit and title.strip() == '草稿错因诊断微课') else title.strip()
@@ -14596,7 +14642,7 @@ class TutorEngine:
                         sess['steps'][0]['title'] = sc_bg['title']
                         sess['steps'][0]['board'] = sc_bg['board']
                         sess['steps'][0]['draw'] = sc_bg['draw']
-                    sess['seq'] += 1
+                    self._bump_seq(sess)
         try:
             stream_targets = self._iter_llm_targets(use_mode, images=bool(image_bytes))
             if image_bytes:
@@ -14689,7 +14735,7 @@ class TutorEngine:
                                 tts_q.put_nowait(rs_enriched['say'])
                         scrub_prior_steps_final_spoilers(sess['steps'], sess.get('question') or clean_q)
                         sess['status'] = 'streaming'
-                        sess['seq'] += 1
+                        self._bump_seq(sess)
                         return
                 parsed_count += 1
                 raw_qz_in = obj.get('quiz')
@@ -14729,7 +14775,7 @@ class TutorEngine:
                 if parsed_count >= 3:
                     scrub_prior_steps_final_spoilers(sess['steps'], sess.get('question') or clean_q)
                 sess['status'] = 'streaming'
-                sess['seq'] += 1
+                self._bump_seq(sess)
                 if step_item['say']:
                     tts_q.put_nowait(step_item['say'])
 
@@ -15094,7 +15140,7 @@ class TutorEngine:
 
             sess['metrics']['total_s'] = round(time.monotonic() - t0, 2)
             sess['status'] = 'ready'
-            sess['seq'] += 1
+            self._bump_seq(sess)
             self._save_to_history(sess)
         except asyncio.CancelledError:
             if sess.get('status') in ('thinking', 'streaming'):
@@ -15107,14 +15153,14 @@ class TutorEngine:
                 else:
                     sess['status'] = 'error'
                     sess['error'] = sess.get('error') or '讲题已中止，请点击重讲继续'
-                sess['seq'] = int(sess.get('seq') or 0) + 1
+                self._bump_seq(sess)
             raise
         except Exception as e:
             safe_err = _redact_secrets(e)
             log.warning('Tutor live pipeline failed: %s', safe_err)
             sess['status'] = 'error'
             sess['error'] = safe_err[:180]
-            sess['seq'] += 1
+            self._bump_seq(sess)
             if isinstance(e, MacOfflineError):
                 with contextlib.suppress(Exception):
                     tts_q.put_nowait(str(e))
@@ -15205,7 +15251,7 @@ class TutorEngine:
                 'at_idx': safe_upto,
             }, unsolved_steps, formula_veiled=formula_veiled or sess_streaming, strict_no_result=sess_streaming or begging_now, question_txt=q_full_ask)
             sess['active_qa'] = inline_qa
-            sess['seq'] += 1
+            self._bump_seq(sess)
             if not eff_sil_ask:
                 self._spawn(self.synthesize_wav(inline_qa['say'], priority=False), session_work=True)
             return {'ok': True, 'inline_qa': inline_qa, 'session': self.public_session(sid)}
@@ -15219,7 +15265,7 @@ class TutorEngine:
             'draw': sanitize_draw_ops([{'op': 'note', 'x': 350, 'y': 402, 'label': str(obj.get('note') or q_ask)[:46]}]),
         }
         sess['steps'].append(qa_step)
-        sess['seq'] += 1
+        self._bump_seq(sess)
         if not str(sid).startswith('m:'):
             self._save_to_history(sess)
         if not eff_sil_ask:
@@ -15713,6 +15759,16 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             trust_env=False,
             connector=aiohttp.TCPConnector(limit=2, keepalive_timeout=3.5),
         )
+        def _make_static(key_name: str, sig: tuple, data: bytes, mono: float):
+            gz = None
+            if not key_name.endswith('.png') and len(data) >= 512:
+                comp = gzip.compress(data, compresslevel=6, mtime=0)
+                if len(comp) < len(data):
+                    gz = comp
+            etag = _etag_bytes(data)
+            gz_etag = f'"{etag[1:-1]}-gz"' if gz is not None else etag
+            return (sig, data, gz, etag, gz_etag, mono)
+
         with contextlib.suppress(Exception):
             for asset_k, asset_fn in (('index', 'index.html'), ('mobile.html', 'mobile.html'), ('manifest.json', 'manifest.json'), ('favicon.svg', 'favicon.svg'), ('apple-touch-icon.png', 'apple-touch-icon.png')):
                 p_a = SHARE_DIR / asset_fn
@@ -15720,14 +15776,11 @@ def make_app(engine: TutorEngine = None) -> web.Application:
                     st_a = os.lstat(p_a)
                     if stat.S_ISREG(st_a.st_mode):
                         d_a = p_a.read_bytes()
-                        static_cache[asset_k] = ((st_a.st_ino, st_a.st_mtime_ns, st_a.st_size), d_a, _etag_bytes(d_a), time.monotonic())
+                        static_cache[asset_k] = _make_static(asset_fn, (st_a.st_ino, st_a.st_mtime_ns, st_a.st_size), d_a, time.monotonic())
             eng._ensure_history_loaded()
             eng._ensure_mistakes_loaded()
         def _trim_tutor_heap():
-            with contextlib.suppress(Exception):
-                import ctypes, gc
-                gc.collect()
-                ctypes.CDLL('libc.so.6').malloc_trim(0)
+            _trim_tutor_heap_throttled(collect=True)
         asyncio.get_running_loop().call_later(1.5, _trim_tutor_heap)
         if engine is None and os.environ.get('TUTOR_WARM_GOLDEN', '0') == '1':
             eng._spawn(eng._warm_golden_step1_cache(), session_work=False)
@@ -15760,8 +15813,8 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         p = SHARE_DIR / 'index.html'
         now_m = time.monotonic()
         cached = static_cache.get('index')
-        if SHARE_DIR == Path('/usr/local/share/thinksmart-tutor') and cached and len(cached) >= 4 and (now_m - cached[3]) < 2.0:
-            data, etag = cached[1], cached[2]
+        if SHARE_DIR == Path('/usr/local/share/thinksmart-tutor') and cached and len(cached) >= 6 and (now_m - cached[5]) < 2.0:
+            _, data, gz_data, etag, gz_etag, _ = cached
         else:
             try:
                 st = os.lstat(p)
@@ -15770,30 +15823,37 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             if not stat.S_ISREG(st.st_mode):
                 raise web.HTTPNotFound()
             sig = (st.st_ino, st.st_mtime_ns, st.st_size)
-            if not cached or cached[0] != sig:
+            if not cached or len(cached) < 6 or cached[0] != sig:
                 data = p.read_bytes()
-                cached = (sig, data, _etag_bytes(data), now_m)
+                etag = _etag_bytes(data)
+                comp = gzip.compress(data, compresslevel=6, mtime=0) if len(data) >= 512 else None
+                gz_data = comp if (comp is not None and len(comp) < len(data)) else None
+                gz_etag = f'"{etag[1:-1]}-gz"' if gz_data is not None else etag
+                cached = (sig, data, gz_data, etag, gz_etag, now_m)
                 static_cache['index'] = cached
             else:
-                data, etag = cached[1], cached[2]
-                static_cache['index'] = (sig, data, etag, now_m)
-            data, etag = cached[1], cached[2]
-        if request.headers.get('If-None-Match') == etag:
-            return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
-        return web.Response(
-            body=data,
-            content_type='text/html',
-            charset='utf-8',
-            headers={
-                'ETag': etag,
-                'Cache-Control': 'no-cache',
-                'Content-Security-Policy': (
-                    "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data:; "
-                    "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
-                    "frame-ancestors http://127.0.0.1:8090 http://localhost:8090"
-                ),
-            },
-        )
+                _, data, gz_data, etag, gz_etag, _ = cached
+                static_cache['index'] = (sig, data, gz_data, etag, gz_etag, now_m)
+        want_gz = gz_data is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
+        out_etag = gz_etag if want_gz else etag
+        hdrs = {
+            'ETag': out_etag,
+            'Cache-Control': 'no-cache',
+            'Content-Security-Policy': (
+                "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data:; "
+                "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                "frame-ancestors http://127.0.0.1:8090 http://localhost:8090"
+            ),
+        }
+        if gz_data is not None:
+            hdrs['Vary'] = 'Accept-Encoding'
+        inm = request.headers.get('If-None-Match')
+        if inm == out_etag or inm == etag:
+            return web.Response(status=304, headers={'ETag': out_etag, 'Cache-Control': 'no-cache', **({'Vary': 'Accept-Encoding'} if gz_data is not None else {})})
+        if want_gz:
+            hdrs['Content-Encoding'] = 'gzip'
+            return web.Response(body=gz_data, content_type='text/html', charset='utf-8', headers=hdrs)
+        return web.Response(body=data, content_type='text/html', charset='utf-8', headers=hdrs)
 
     async def _json_dict(request: web.Request, allow_empty: bool = True) -> dict:
         try:
@@ -16446,32 +16506,49 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         }
         if name not in mime_map:
             raise web.HTTPNotFound()
-        p = SHARE_DIR / name
-        try:
-            st = os.lstat(p)
-        except OSError:
-            raise web.HTTPNotFound()
-        if not stat.S_ISREG(st.st_mode):
-            raise web.HTTPNotFound()
-        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
-        ckey = f'mob:{name}'
-        cached = static_cache.get(ckey)
-        if not cached or cached[0] != sig:
-            data = p.read_bytes()
-            cached = (sig, data, _etag_bytes(data))
-            static_cache[ckey] = cached
-        _, data, etag = cached
+        now_m = time.monotonic()
+        cached = static_cache.get(name)
+        if SHARE_DIR == Path('/usr/local/share/thinksmart-tutor') and cached and len(cached) >= 6 and (now_m - cached[5]) < 2.0:
+            _, data, gz_data, etag, gz_etag, _ = cached
+        else:
+            p = SHARE_DIR / name
+            try:
+                st = os.lstat(p)
+            except OSError:
+                raise web.HTTPNotFound()
+            if not stat.S_ISREG(st.st_mode):
+                raise web.HTTPNotFound()
+            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+            if not cached or len(cached) < 6 or cached[0] != sig:
+                data = p.read_bytes()
+                etag = _etag_bytes(data)
+                comp = gzip.compress(data, compresslevel=6, mtime=0) if (not name.endswith('.png') and len(data) >= 512) else None
+                gz_data = comp if (comp is not None and len(comp) < len(data)) else None
+                gz_etag = f'"{etag[1:-1]}-gz"' if gz_data is not None else etag
+                cached = (sig, data, gz_data, etag, gz_etag, now_m)
+                static_cache[name] = cached
+            else:
+                _, data, gz_data, etag, gz_etag, _ = cached
+                static_cache[name] = (sig, data, gz_data, etag, gz_etag, now_m)
         cc_val = 'no-cache' if name == 'mobile.html' else 'max-age=86400'
-        if request.headers.get('If-None-Match') == etag:
-            return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': cc_val})
-        hdrs = {'ETag': etag, 'Cache-Control': cc_val, 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer'}
+        want_gz = gz_data is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
+        out_etag = gz_etag if want_gz else etag
+        inm = request.headers.get('If-None-Match')
+        if inm == out_etag or inm == etag:
+            return web.Response(status=304, headers={'ETag': out_etag, 'Cache-Control': cc_val, **({'Vary': 'Accept-Encoding'} if gz_data is not None else {})})
+        hdrs = {'ETag': out_etag, 'Cache-Control': cc_val, 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer'}
+        if gz_data is not None:
+            hdrs['Vary'] = 'Accept-Encoding'
+        if want_gz:
+            hdrs['Content-Encoding'] = 'gzip'
+        body_out = gz_data if want_gz else data
         if name == 'mobile.html':
             hdrs['Content-Security-Policy'] = (
                 "default-src 'self'; img-src 'self' data: blob:; "
                 "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
             )
-            return web.Response(body=data, content_type='text/html', charset='utf-8', headers=hdrs)
-        return web.Response(body=data, content_type=mime_map[name], headers=hdrs)
+            return web.Response(body=body_out, content_type='text/html', charset='utf-8', headers=hdrs)
+        return web.Response(body=body_out, content_type=mime_map[name], headers=hdrs)
 
     async def api_mobile_state(request: web.Request):
         if request.headers.get('X-TS-Internal') != '1' or request.headers.get('Origin') is not None:
@@ -17361,7 +17438,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         except Exception as e:
             return web.json_response({'ok': False, 'error': _redact_secrets(e)[:160]}, status=400)
 
-    _sess_http_memo = {'key': None, 'raw': b'', 'etag': ''}
+    _sess_http_memo = {'pub': None, 'raw': b'', 'etag': ''}
 
     async def api_session(request: web.Request):
         sid = request.query.get('id', '') or eng.active_session_id
@@ -17369,16 +17446,39 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         if is_act and sid:
             if eng._get_or_hydrate_session(sid) is not None:
                 eng.active_session_id = sid
+        wait_s = request.query.get('wait') == '1'
+        after_raw = request.query.get('after_seq', '')
+        if wait_s and sid and not is_act and after_raw.isdigit():
+            after_seq = int(after_raw)
+            deadline_m = time.monotonic() + 12.0
+            while True:
+                s_live = eng.sessions.get(sid)
+                if not s_live or int(s_live.get('seq') or 0) > after_seq or s_live.get('status') not in ('thinking', 'streaming'):
+                    break
+                rem_w = deadline_m - time.monotonic()
+                if rem_w <= 0:
+                    break
+                ev = eng._get_seq_event(sid)
+                if int(s_live.get('seq') or 0) > after_seq or s_live.get('status') not in ('thinking', 'streaming'):
+                    break
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(ev.wait(), timeout=min(rem_w, 12.0))
         pub = eng.public_session(sid)
         if not pub:
             return web.json_response({'ok': False, 'error': '未找到讲题记录'}, status=404)
-        raw_b = json.dumps({'ok': True, 'session': pub}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-        if raw_b == _sess_http_memo['raw'] and _sess_http_memo['etag']:
+        if _sess_http_memo['pub'] == pub and _sess_http_memo['raw'] and _sess_http_memo['etag']:
+            raw_b = _sess_http_memo['raw']
             etag = _sess_http_memo['etag']
         else:
-            etag = _etag_bytes(raw_b)
-            _sess_http_memo['raw'] = raw_b
-            _sess_http_memo['etag'] = etag
+            raw_b = json.dumps({'ok': True, 'session': pub}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            if raw_b == _sess_http_memo['raw'] and _sess_http_memo['etag']:
+                etag = _sess_http_memo['etag']
+                _sess_http_memo['pub'] = pub
+            else:
+                etag = _etag_bytes(raw_b)
+                _sess_http_memo['pub'] = pub
+                _sess_http_memo['raw'] = raw_b
+                _sess_http_memo['etag'] = etag
         hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
         if not is_act and request.headers.get('If-None-Match') == etag:
             return web.Response(status=304, headers=hdrs)

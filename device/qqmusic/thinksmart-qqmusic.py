@@ -20,6 +20,7 @@ import asyncio
 import base64
 import concurrent.futures
 import contextlib
+import gzip
 import html
 import http.cookiejar
 import io
@@ -45,6 +46,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 
 from aiohttp import web
@@ -816,6 +818,7 @@ def _pooled_safe_urlopen(req, timeout: float = 6):
         pool_key = (scheme, host.lower(), port)
         req_hdrs = dict(base_hdrs)
         req_hdrs.setdefault('Connection', 'keep-alive')
+        req_hdrs.setdefault('Accept-Encoding', 'gzip')
         if body_data is not None and not any(k.lower() == 'content-length' for k in req_hdrs):
             req_hdrs['Content-Length'] = str(len(body_data))
         raw_resp = None
@@ -894,6 +897,14 @@ def _pooled_safe_urlopen(req, timeout: float = 6):
                 continue
         if status >= 400:
             raise urllib.error.HTTPError(cur_url, status, reason, resp_hdrs, io.BytesIO(resp_bytes))
+        ce = (resp_hdrs.get('Content-Encoding') or '').strip().lower()
+        if ce == 'gzip' and resp_bytes:
+            decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            max_gunzip = 8 * 1024 * 1024
+            out_b = decomp.decompress(resp_bytes, max_gunzip + 1)
+            if len(out_b) > max_gunzip or not decomp.eof:
+                raise urllib.error.URLError('Compressed response exceeds safety cap')
+            resp_bytes = out_b + decomp.flush()
         return _PooledHttpResp(resp_bytes, status, resp_hdrs, cur_url)
     raise urllib.error.URLError('Too many redirects')
 
@@ -1745,11 +1756,17 @@ def qq_bind_uin(raw_input: str) -> dict:
         return {'ok': True, 'profile': profile}
 
 
+_SEARCH_CACHE = {}
+_SEARCH_CACHE_LOCK = threading.Lock()
+
+
 def _clear_dir201_cache():
     global _DIR201_CACHE, _DIR201_GEN
     with _DIR201_LOCK:
         _DIR201_CACHE = None
         _DIR201_GEN += 1
+    with _SEARCH_CACHE_LOCK:
+        _SEARCH_CACHE.clear()
 
 
 def qq_logout() -> dict:
@@ -2290,6 +2307,22 @@ def qq_search(query: str, limit: int = 25, page: int = 1) -> list:
     try:
         cfg = load_config()
         has_ck = bool(cfg.get('cookies_str') or cfg.get('qm_keyst'))
+        dq = _default_quality_label(cfg)
+        s_key = (query, lim, pg, has_ck, str(cfg.get('uin') or ''), dq)
+        hm_key = (query, lim, pg)
+        now_m = time.monotonic()
+        with _SEARCH_CACHE_LOCK:
+            hit = _SEARCH_CACHE.get(s_key)
+            if hit is not None and (now_m - hit[0]) < 300.0:
+                _SEARCH_CACHE[s_key] = _SEARCH_CACHE.pop(s_key)
+                cached_out, cached_more = hit[1], hit[2]
+                with _SEARCH_HM_LOCK:
+                    if len(_SEARCH_HAS_MORE) >= 64 and hm_key not in _SEARCH_HAS_MORE:
+                        _SEARCH_HAS_MORE.pop(next(iter(_SEARCH_HAS_MORE)), None)
+                    _SEARCH_HAS_MORE[hm_key] = cached_more
+                return [dict(x) for x in cached_out]
+            elif hit is not None:
+                _SEARCH_CACHE.pop(s_key, None)
         code, songs, more_hint = _call_search(has_ck)
         if has_ck and (code != 0 or not songs):
             if code in (1000, 2001) and _refresh_musickey_from_cookies():
@@ -2299,13 +2332,17 @@ def qq_search(query: str, limit: int = 25, page: int = 1) -> list:
         if code != 0 or not songs:
             songs = _call_shc_fallback()
             more_hint = len(songs) >= lim
-        dq = _default_quality_label(cfg)
         out = [_format_qq_song(s, default_q=dq) for s in songs if isinstance(s, dict) and (s.get('mid') or s.get('songmid'))]
-        hm_key = (query, lim, pg)
+        has_more_val = bool(more_hint and out)
         with _SEARCH_HM_LOCK:
             if len(_SEARCH_HAS_MORE) >= 64 and hm_key not in _SEARCH_HAS_MORE:
                 _SEARCH_HAS_MORE.pop(next(iter(_SEARCH_HAS_MORE)), None)
-            _SEARCH_HAS_MORE[hm_key] = bool(more_hint and out)
+            _SEARCH_HAS_MORE[hm_key] = has_more_val
+        if code == 0 or out:
+            with _SEARCH_CACHE_LOCK:
+                if len(_SEARCH_CACHE) >= 64 and s_key not in _SEARCH_CACHE:
+                    _SEARCH_CACHE.pop(next(iter(_SEARCH_CACHE)), None)
+                _SEARCH_CACHE[s_key] = (time.monotonic(), [dict(x) for x in out], has_more_val)
         return out
     except Exception as e:
         log.warning('qq_search error: %s', e)
@@ -4518,9 +4555,16 @@ class QQMusicEngine:
         self._sleep_recovered = False
         return True
 
+    _PROD_CONFIG_PATH = _QQ_CFG_DIR / 'config.json'
+    _PROD_SESSION_PATH = _QQ_CFG_DIR / 'session.json'
+
     def _reload_config_if_changed_locked(self) -> bool:
         if not hasattr(self, '_cfg_disk_sig'):
             return False
+        now_m = time.monotonic()
+        if CONFIG_PATH == self._PROD_CONFIG_PATH and now_m - getattr(self, '_cfg_sig_checked_mono', -1e9) < 1.5:
+            return False
+        self._cfg_sig_checked_mono = now_m
         cur_sig = _file_disk_sig(CONFIG_PATH)
         if cur_sig == self._cfg_disk_sig:
             return False
@@ -4540,6 +4584,10 @@ class QQMusicEngine:
     def _reload_session_if_changed_locked(self) -> bool:
         if not hasattr(self, '_session_disk_sig'):
             return False
+        now_m = time.monotonic()
+        if SESSION_PATH == self._PROD_SESSION_PATH and now_m - getattr(self, '_sess_sig_checked_mono', -1e9) < 1.5:
+            return False
+        self._sess_sig_checked_mono = now_m
         cur_sig = _file_disk_sig(SESSION_PATH)
         if cur_sig == self._session_disk_sig:
             return False
@@ -6667,45 +6715,45 @@ class QQMusicEngine:
                 }
             else:
                 lite_out = None
-            q_seq = self.queue_seq
-            l_seq = self.lyrics_seq
-            volume = self.volume
-            started_m = getattr(self, 'play_started_mono', 0.0)
-            index = self.index
-            queue_len = len(self.queue)
-            play_mode = self.play_mode
-            sleep_pub = self._sleep_public_locked()
-            sess_pub = self._sleep_session_public_locked()
-            prev_pub = self._preview_public_locked()
-            lyrics_snap = list(self.lyrics) if lseq != l_seq else None
-            if qseq != q_seq:
-                if self._cached_q_seq != q_seq:
-                    self._cached_queue_pub = [
-                        {
-                            'mid': x.get('mid', ''),
-                            'media_mid': x.get('media_mid', ''),
-                            'title': x.get('title', ''),
-                            'artist': x.get('artist', ''),
-                            'album': x.get('album', ''),
-                            'cover': (f"/api/music/radio/emblem/{x['radio_id']}.svg" if (x.get('radio_id') in RADIO_BY_ID and str(x.get('cover', '')).startswith('data:image/svg+xml;base64,')) else x.get('cover', '')),
-                            'thumb': ((x.get('thumb') or '') if x.get('thumb') != x.get('cover') else ''),
-                            'duration': self._safe_dur(x.get('duration')),
-                            'vip': bool(x.get('vip')),
-                            'source': x.get('source', ''),
-                            'quality': x.get('quality', ''),
-                            'url': x.get('url') if x.get('is_local') else None,
-                            'is_local': bool(x.get('is_local')),
-                            'is_live': bool(x.get('is_live')),
-                            'radio_id': x.get('radio_id', ''),
-                            'desc': x.get('desc', ''),
-                            **({'_ep_idx': x['_ep_idx']} if isinstance(x.get('_ep_idx'), int) and not isinstance(x.get('_ep_idx'), bool) and x['_ep_idx'] >= 0 else {}),
-                        }
-                        for x in self.queue[:200]
-                    ]
-                    self._cached_q_seq = q_seq
-                queue_snap = self._cached_queue_pub
-            else:
-                queue_snap = None
+                q_seq = self.queue_seq
+                l_seq = self.lyrics_seq
+                volume = self.volume
+                started_m = getattr(self, 'play_started_mono', 0.0)
+                index = self.index
+                queue_len = len(self.queue)
+                play_mode = self.play_mode
+                sleep_pub = self._sleep_public_locked()
+                sess_pub = self._sleep_session_public_locked()
+                prev_pub = self._preview_public_locked()
+                lyrics_snap = list(self.lyrics) if lseq != l_seq else None
+                if qseq != q_seq:
+                    if self._cached_q_seq != q_seq:
+                        self._cached_queue_pub = [
+                            {
+                                'mid': x.get('mid', ''),
+                                'media_mid': x.get('media_mid', ''),
+                                'title': x.get('title', ''),
+                                'artist': x.get('artist', ''),
+                                'album': x.get('album', ''),
+                                'cover': (f"/api/music/radio/emblem/{x['radio_id']}.svg" if (x.get('radio_id') in RADIO_BY_ID and str(x.get('cover', '')).startswith('data:image/svg+xml;base64,')) else x.get('cover', '')),
+                                'thumb': ((x.get('thumb') or '') if x.get('thumb') != x.get('cover') else ''),
+                                'duration': self._safe_dur(x.get('duration')),
+                                'vip': bool(x.get('vip')),
+                                'source': x.get('source', ''),
+                                'quality': x.get('quality', ''),
+                                'url': x.get('url') if x.get('is_local') else None,
+                                'is_local': bool(x.get('is_local')),
+                                'is_live': bool(x.get('is_live')),
+                                'radio_id': x.get('radio_id', ''),
+                                'desc': x.get('desc', ''),
+                                **({'_ep_idx': x['_ep_idx']} if isinstance(x.get('_ep_idx'), int) and not isinstance(x.get('_ep_idx'), bool) and x['_ep_idx'] >= 0 else {}),
+                            }
+                            for x in self.queue[:200]
+                        ]
+                        self._cached_q_seq = q_seq
+                    queue_snap = self._cached_queue_pub
+                else:
+                    queue_snap = None
         if lite_out is not None:
             if lite_out['track'] is not None:
                 lite_out['track']['missing'] = _local_track_gone(t_ref) if t_ref is not None else False
@@ -7048,7 +7096,7 @@ class QQMusicEngine:
             self._send_aec_flush()
         _yield_airplay_audio_if_active()
         self._pause_bluetooth_if_streaming()
-        self.save_session()
+        self.save_session(defer=True)
         threading.Thread(target=self._start_current_track, args=(init_sec, gen), daemon=True).start()
         t = self.current_track() or {}
         return {
@@ -7829,6 +7877,50 @@ class QQMusicEngine:
             return
 
         threading.Thread(target=self._decode_worker, args=(gen, track, seek_sec), daemon=True).start()
+        with self._lock:
+            can_prefetch = (len(self.queue) > 1 and self.play_mode not in ('single', 'shuffle') and not getattr(self, '_shutting_down', False))
+        if can_prefetch:
+            pt = threading.Timer(5.0, self._prefetch_next_track, args=(gen,))
+            pt.daemon = True
+            pt.start()
+
+    def _prefetch_next_track(self, gen: int):
+        mid = ''
+        media_mid = ''
+        nxt_idx = -1
+        with self._lock:
+            if gen != self._gen or not self.playing or self.paused or getattr(self, '_shutting_down', False):
+                return
+            if self.play_mode in ('single', 'shuffle') or len(self.queue) <= 1:
+                return
+            nxt_idx = (self.index + 1) % len(self.queue)
+            nxt = self.queue[nxt_idx]
+            if not isinstance(nxt, dict) or nxt.get('is_local') or nxt.get('is_live') or nxt.get('radio_id'):
+                return
+            if nxt.get('url'):
+                try:
+                    if nxt.get('_url_ts') is not None and (time.monotonic() - float(nxt['_url_ts'])) < 3000.0:
+                        return
+                except (TypeError, ValueError):
+                    pass
+            mid = str(nxt.get('mid') or '')
+            media_mid = str(nxt.get('media_mid') or '')
+        if not mid:
+            return
+        try:
+            vk = resolve_qq_vkey(mid, media_mid)
+        except Exception:
+            vk = None
+        if not isinstance(vk, dict) or not vk.get('url'):
+            return
+        with self._lock:
+            if gen != self._gen or nxt_idx < 0 or nxt_idx >= len(self.queue):
+                return
+            cur = self.queue[nxt_idx]
+            if not isinstance(cur, dict) or str(cur.get('mid') or '') != mid or cur.get('url'):
+                return
+            cur.update(vk)
+            self._cached_q_seq = 0
 
     @staticmethod
     def _read_exact(stream, n: int) -> bytes:
@@ -7928,6 +8020,8 @@ class QQMusicEngine:
                     cmd.extend(['-headers', hdr_str])
             if track.get('is_live'):
                 cmd.extend(['-fflags', 'nobuffer', '-probesize', '32768', '-analyzeduration', '300000'])
+            else:
+                cmd.extend(['-probesize', '131072', '-analyzeduration', '500000'])
             cmd.extend([
                 '-rw_timeout', '15000000',
                 '-protocol_whitelist', 'http,https,tcp,tls,crypto',
@@ -8694,7 +8788,7 @@ def make_app(ctrl_pool=None) -> web.Application:
     app.middlewares.append(cors_mw)
     app.on_response_prepare.append(_keepalive_304)
 
-    ui_html_cache = {'key': None, 'data': b'', 'etag': '', 'checked_mono': 0.0}
+    ui_html_cache = {'key': None, 'data': b'', 'gz': None, 'etag': '', 'gz_etag': '', 'checked_mono': 0.0}
     ui_csp = (
         "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: https://*.gtimg.cn http://*.gtimg.cn https://gtimg.cn "
@@ -8704,17 +8798,19 @@ def make_app(ctrl_pool=None) -> web.Application:
         "http://127.0.0.1:8095 http://localhost:8095"
     )
     is_prod_qq_ui = (UI_HTML_PATH == Path('/usr/local/share/thinksmart-qqmusic/index.html'))
+    def _set_qq_ui_cache(key, raw_b, now_m):
+        etag = f'"{key[0]:x}-{key[1]:x}-{key[2]:x}"'
+        comp = gzip.compress(raw_b, compresslevel=6, mtime=0) if len(raw_b) >= 512 else None
+        gz = comp if (comp is not None and len(comp) < len(raw_b)) else None
+        gz_etag = f'"{etag[1:-1]}-gz"' if gz is not None else etag
+        ui_html_cache.update(key=key, data=raw_b, gz=gz, etag=etag, gz_etag=gz_etag, checked_mono=now_m)
+
     with contextlib.suppress(OSError):
         if UI_HTML_PATH.is_file():
             st0 = os.lstat(UI_HTML_PATH)
             if stat.S_ISREG(st0.st_mode) and st0.st_size <= 2 * 1024 * 1024:
                 raw0 = _read_regular_text(UI_HTML_PATH, 2 * 1024 * 1024).encode('utf-8')
-                ui_html_cache.update(
-                    key=(st0.st_ino, st0.st_mtime_ns, st0.st_size),
-                    data=raw0,
-                    etag=f'"{st0.st_ino:x}-{st0.st_mtime_ns:x}-{st0.st_size:x}"',
-                    checked_mono=time.monotonic(),
-                )
+                _set_qq_ui_cache((st0.st_ino, st0.st_mtime_ns, st0.st_size), raw0, time.monotonic())
 
     async def index(req):
         now_m = time.monotonic()
@@ -8726,24 +8822,28 @@ def make_app(ctrl_pool=None) -> web.Application:
                 key = (st.st_ino, st.st_mtime_ns, st.st_size)
                 if ui_html_cache['key'] != key:
                     raw_html = _read_regular_text(UI_HTML_PATH, 2 * 1024 * 1024).encode('utf-8')
-                    ui_html_cache.update(
-                        key=key,
-                        data=raw_html,
-                        etag=f'"{st.st_ino:x}-{st.st_mtime_ns:x}-{st.st_size:x}"',
-                        checked_mono=now_m,
-                    )
+                    _set_qq_ui_cache(key, raw_html, now_m)
                 else:
                     ui_html_cache['checked_mono'] = now_m
         except OSError:
             raise web.HTTPNotFound()
+        gz = ui_html_cache.get('gz')
+        want_gz = gz is not None and 'gzip' in (req.headers.get('Accept-Encoding') or '').lower()
+        out_etag = ui_html_cache['gz_etag'] if want_gz else ui_html_cache['etag']
         headers = {
             'Cache-Control': 'no-cache',
-            'ETag': ui_html_cache['etag'],
+            'ETag': out_etag,
             'X-Content-Type-Options': 'nosniff',
             'Content-Security-Policy': ui_csp,
         }
-        if req.headers.get('If-None-Match') == ui_html_cache['etag']:
+        if gz is not None:
+            headers['Vary'] = 'Accept-Encoding'
+        inm = req.headers.get('If-None-Match')
+        if inm == out_etag or inm == ui_html_cache['etag']:
             return web.Response(status=304, headers=headers)
+        if want_gz:
+            headers['Content-Encoding'] = 'gzip'
+            return web.Response(body=gz, content_type='text/html', charset='utf-8', headers=headers)
         return web.Response(body=ui_html_cache['data'], content_type='text/html', charset='utf-8', headers=headers)
 
     sig_cache = {'usb': None, 'local': None, 'ts': 0.0, 'inflight': False}

@@ -654,7 +654,7 @@ html[data-theme="light"] #mdSleep.on { color: var(--mu-ink); }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes breathe { from { opacity: .3; } to { opacity: 1; } }
-body.paused #wIcon *, body.still #wIcon *, body.wp-open #wIcon *, body:has(.tpage.show, .cpage.show, .modal.show) #wIcon *, body.paused #wpIcon *, body.still #wpIcon *, .wpage:not(.show) #wpIcon * { animation: none !important; will-change: auto !important; }
+body.paused #wIcon *, body.still #wIcon *, body.wp-open #wIcon *, body.overlay-open #wIcon *, body.paused #wpIcon *, body.still #wpIcon *, .wpage:not(.show) #wpIcon * { animation: none !important; will-change: auto !important; }
 body.paused .shade, body.paused .modal, body.paused .tpage, body.paused .wpage { transition: none !important; }
 body.enter .card, body.enter .app, body.enter .qk { animation: rise .24s cubic-bezier(.22,1,.36,1) backwards; }
 body.enter .top .card:nth-child(2), body.enter .mid .card:nth-child(2) { animation-delay: .03s; }
@@ -1847,7 +1847,7 @@ html[data-theme="light"] .reply-home, html[data-theme="light"] .who-b:not(.on), 
 html[data-theme="light"] .reply-mic.rec { color: #faf8f4; }
 .sp-wake.off .sp-wt { pointer-events: none; }
 .modal:not(.msg-page) { overflow-y: auto; }
-body:has(#tpage.show[data-view="night"]) .toast { bottom: 224px; background: #211c17; border-color: #3a3127; color: #d0bfa6; }
+body.tp-night .toast { bottom: 224px; background: #211c17; border-color: #3a3127; color: #d0bfa6; }
 .cal-arw, .cal-now, .cal-cd-pill { position: relative; }
 .cal-arw::before, .cal-now::before, .cal-cd-pill::before { content: ""; position: absolute; inset: -4px 0; }
 .cde-subbtn::before { content: ""; position: absolute; inset: -5px 0; }
@@ -2014,12 +2014,12 @@ html[data-theme="light"] .s-med-bar.pend em { color: #faf8f4; }
 .s-med-bar.ok { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 1px var(--mu); }
 .s-med-bar.ok svg { color: var(--mu); }
 @media (orientation: landscape) {
-  .side:has(.s-med-bar) { padding: 12px 20px 14px; }
-  .side:has(.s-med-bar) .s-head { height: 38px; }
-  .side:has(.s-med-bar) .msg-single { flex: none; max-height: 32px; margin: 4px 0 6px; font-size: 24px; line-height: 32px; -webkit-line-clamp: 1; }
-  .side:has(.s-med-bar) .s-empty { margin: auto 0; font-size: 16px; line-height: 22px; }
-  .side:has(.s-med-bar) .s-empty b { font-size: 20px; line-height: 26px; margin-bottom: 0; }
-  .side:has(.s-med-bar) .s-btn { height: 50px; }
+  .side.has-med { padding: 12px 20px 14px; }
+  .side.has-med .s-head { height: 38px; }
+  .side.has-med .msg-single { flex: none; max-height: 32px; margin: 4px 0 6px; font-size: 24px; line-height: 32px; -webkit-line-clamp: 1; }
+  .side.has-med .s-empty { margin: auto 0; font-size: 16px; line-height: 22px; }
+  .side.has-med .s-empty b { font-size: 20px; line-height: 26px; margin-bottom: 0; }
+  .side.has-med .s-btn { height: 50px; }
 }
 @media (orientation: portrait) {
   #mpCheckinPane .al-grid { grid-template-columns: minmax(0, 1fr); }
@@ -2044,7 +2044,7 @@ html[data-theme="light"] .s-med-bar.pend em { color: #faf8f4; }
   .ck-cq { height: 46px; min-width: 68px; padding: 0 12px; font-size: 20px; }
   #mpCkAddBtn { height: 58px; font-size: 23px; }
   .ck-cancel-btn { height: 58px; font-size: 21px; }
-  .side:has(.s-med-bar) .msg-single { flex: none; max-height: 72px; }
+  .side.has-med .msg-single { flex: none; max-height: 72px; }
   .s-med-bar { height: 46px; font-size: 18px; margin-bottom: 10px; }
   .s-med-w { display: none; }
   .s-med-n { display: inline; }
@@ -3286,7 +3286,11 @@ async function loadApps() {
   dockTiles.clear();
   $('dock').querySelectorAll('[data-app]').forEach(b => {
     dockTiles.set(b.dataset.app, b);
-    b.onclick = () => runApp(apps[+b.dataset.i]);
+    const appCfg = apps[+b.dataset.i];
+    if (appCfg && appCfg.action && appCfg.action.type === 'xiaozhi') {
+      b.addEventListener('pointerdown', () => post({ cmd: 'xiaozhiPrewarm' }), { passive: true });
+    }
+    b.onclick = () => runApp(appCfg);
   });
   applySrvBadge();
   if (st) render();
@@ -3322,7 +3326,7 @@ function openToolPage(tab = 'calc') {
   if (!p) return;
   const overRun = tpOpen() && $('tpage').dataset.view === 'run';
   setText($('tlHomeTxt'), overRun ? '回专注' : '主页');
-  if (!p.classList.contains('show')) { p.classList.add('show'); p.setAttribute('aria-hidden', 'false'); }
+  if (!p.classList.contains('show')) { p.classList.add('show'); p.setAttribute('aria-hidden', 'false'); document.body.classList.add('tl-open'); }
   setToolTab(tab);
   if (tValidFocus(p)) p.focus({ preventScroll: true });
 }
@@ -3336,6 +3340,7 @@ function closeToolPage() {
   calcState.portTapeOpen = false;
   p.classList.remove('show');
   p.setAttribute('aria-hidden', 'true');
+  document.body.classList.remove('tl-open');
   if (p.contains(document.activeElement)) document.activeElement.blur();
 }
 function runApp(a) {
@@ -4031,6 +4036,9 @@ $('mMode').onclick = () => musicAct('mode');
 $('mSleep').onclick = () => { if (sleepNow()) { openTimerPage('setup', 'sleep'); return; } openSleepModal('music'); };
 
 /* ---------- modal helpers ---------- */
+function syncOverlayOpenCls() {
+  document.body.classList.toggle('overlay-open', !!($('tpage')?.classList.contains('show') || $('cpage')?.classList.contains('show') || $('modal')?.classList.contains('show')));
+}
 let modalEpoch = 0, modalFocus = null, modalCleanT = 0, onModalCloseHook = null;
 function openModal(html, wide = false, setup = null) {
   if (onModalCloseHook) { try { onModalCloseHook(); } catch (e) {} onModalCloseHook = null; }
@@ -4044,6 +4052,7 @@ function openModal(html, wide = false, setup = null) {
   if (setup) setup(m, modalEpoch);
   const title = m.querySelector('h3'); if (title) title.id = 'modalTitle';
   m.classList.add('show'); $('shade').classList.add('show');
+  syncOverlayOpenCls();
   const ep = modalEpoch;
   requestAnimationFrame(() => { if (ep === modalEpoch && m.classList.contains('show')) m.focus({ preventScroll: true }); });
 }
@@ -4053,6 +4062,7 @@ function closeModal() {
   modalEpoch++;
   clearTimeout(modalCleanT);
   $('modal').classList.remove('show'); $('shade').classList.remove('show');
+  syncOverlayOpenCls();
   modalCleanT = setTimeout(() => { modalCleanT = 0; if (!$('modal').classList.contains('show')) { $('modal').classList.remove('wide', 'amb-lab', 'msg-page', 'cd-edit'); $('modal').innerHTML = ''; } }, 130);
   if (modalFocus?.isConnected) modalFocus.focus({ preventScroll: true }); modalFocus = null;
 }
@@ -4578,6 +4588,8 @@ function openTimerPage(view = 'setup', tab = '') {
   if (view === 'night') { ntShowCtl(false); ntArmOff(60000); } else ntDisarm();
   tp.dataset.view = view;
   if (!tp.classList.contains('show')) { tp.classList.add('show'); tp.setAttribute('aria-hidden', 'false'); }
+  document.body.classList.toggle('tp-night', view === 'night');
+  syncOverlayOpenCls();
   syncNightWatch();
   renderTpage();
   syncSecTimer();
@@ -4593,6 +4605,8 @@ function closeTimerPage() {
   if (spPreviewNow()) spPreview(false);
   if (tp.dataset.view === 'night') tp.dataset.view = 'setup';
   tp.classList.remove('show'); tp.setAttribute('aria-hidden', 'true');
+  document.body.classList.remove('tp-night');
+  syncOverlayOpenCls();
   if (tp.contains(document.activeElement)) document.activeElement.blur();
   syncNightDim();
 }
@@ -6110,7 +6124,7 @@ function drawSideSleep() {
 }
 // the card's 2px border says what it is showing: focus orange, break green, timer blue, sleep celadon, rung / unread amber
 const SIDE_STATES = ['st-focus', 'st-break', 'st-tmr', 'st-sleep', 'st-done', 'st-unread', 'st-cd'];
-function sideState(cls) { const s = $('side'); SIDE_STATES.forEach(c => toggleCls(s, c, c === cls)); }
+function sideState(cls) { const s = $('side'); SIDE_STATES.forEach(c => toggleCls(s, c, c === cls)); s.classList.remove('has-med'); }
 const sideRing = (stroke, frac, txt, lbl) => `<div class="ring" id="sideRingBox"><svg viewBox="0 0 144 144"><circle cx="72" cy="72" r="62" stroke="#1a2438" stroke-width="12" fill="none"/><circle id="sideRingArc" cx="72" cy="72" r="62" stroke="${stroke}" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="${SIDE_RING_C.toFixed(1)}" stroke-dashoffset="${(SIDE_RING_C * (1 - frac)).toFixed(1)}"/></svg><div class="rt"><b class="num${sideRingCls(txt)}" id="sideRingTime">${txt}</b><small>${lbl}</small></div></div>`;
 function sideMsgHeader(lbl, unr) {
   const chkDue = Number(st && st.checkins && (st.checkins.due_now !== undefined ? st.checkins.due_now : st.checkins.pending)) || 0;
@@ -6306,6 +6320,7 @@ function renderSide() {
   } else {
     bodyHtml = `<div class="s-empty"><b>还没有留言</b>手机对讲页可给屏幕发留言</div>${medBarHtml}<div class="s-btns">${sHomeBtn}<button class="s-btn" id="sReply">${svg('reply')}留言</button></div>`;
   }
+  $('side').classList.toggle('has-med', !!medBarHtml);
   $('side').innerHTML = head + bodyHtml;
   $('sAll').onclick = () => openMessages('messages');
   if ($('sMedBar')) $('sMedBar').onclick = e => { e.stopPropagation(); openMessages('checkins'); };
@@ -8008,6 +8023,7 @@ function openCountdownPage(selectId = null, prefillDate = '') {
   if (!cp.classList.contains('show')) {
     cp.classList.add('show');
     cp.setAttribute('aria-hidden', 'false');
+    syncOverlayOpenCls();
   }
   const now = new Date();
   setText($('cpClock'), `${pad(now.getHours())}:${pad(now.getMinutes())}`);
@@ -8026,6 +8042,7 @@ function closeCountdownPage() {
   if (!cp.classList.contains('show')) return;
   cp.classList.remove('show');
   cp.setAttribute('aria-hidden', 'true');
+  syncOverlayOpenCls();
   cdDelConfirmId = '';
   cdCleanConfirm = false;
   if (cp.contains(document.activeElement)) document.activeElement.blur();

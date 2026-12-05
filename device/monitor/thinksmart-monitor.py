@@ -6,6 +6,7 @@ import calendar
 from collections import deque
 import contextlib
 import datetime as dt
+import gzip
 import hashlib
 import ipaddress
 import json
@@ -3106,17 +3107,21 @@ class Monitor:
 
         def _static_file(rel_name, ctype):
             is_prod_assets = (self.assets == Path('/usr/local/share/thinksmart-monitor'))
+            def _pack_mon_static(key, raw_d, mono):
+                etag = f'"{key[0]:x}-{key[1]:x}-{key[2]:x}"'
+                comp = gzip.compress(raw_d, compresslevel=6, mtime=0) if len(raw_d) >= 512 else None
+                gz_d = comp if (comp is not None and len(comp) < len(raw_d)) else None
+                gz_etag = f'"{etag[1:-1]}-gz"' if gz_d is not None else etag
+                return (key, raw_d, gz_d, etag, gz_etag, mono)
+
             with contextlib.suppress(OSError):
                 p0 = self.assets / rel_name
                 if p0.is_file():
                     st0 = p0.lstat()
                     if stat.S_ISREG(st0.st_mode) and st0.st_size <= 1048576:
                         d0 = p0.read_bytes()
-                        static_cache[rel_name] = (
-                            (st0.st_ino, st0.st_mtime_ns, st0.st_size),
-                            d0,
-                            f'"{st0.st_ino:x}-{st0.st_mtime_ns:x}-{st0.st_size:x}"',
-                            time.monotonic(),
+                        static_cache[rel_name] = _pack_mon_static(
+                            (st0.st_ino, st0.st_mtime_ns, st0.st_size), d0, time.monotonic()
                         )
 
             async def handler(request):
@@ -3124,16 +3129,16 @@ class Monitor:
                 now_m = time.monotonic()
                 cached = static_cache.get(rel_name)
                 try:
-                    if is_prod_assets and cached and len(cached) >= 4 and (now_m - cached[3]) < 2.0:
-                        data, etag = cached[1], cached[2]
+                    if is_prod_assets and cached and len(cached) >= 6 and (now_m - cached[5]) < 2.0:
+                        _, data, gz_data, etag, gz_etag, _ = cached
                     else:
                         st = path.lstat()
                         if not stat.S_ISREG(st.st_mode) or st.st_size > 1048576:
                             raise OSError()
                         key = (st.st_ino, st.st_mtime_ns, st.st_size)
-                        if cached and cached[0] == key:
-                            data, etag = cached[1], cached[2]
-                            static_cache[rel_name] = (key, data, etag, now_m)
+                        if cached and len(cached) >= 6 and cached[0] == key:
+                            _, data, gz_data, etag, gz_etag, _ = cached
+                            static_cache[rel_name] = (key, data, gz_data, etag, gz_etag, now_m)
                         else:
                             fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
                             try:
@@ -3151,15 +3156,20 @@ class Monitor:
                                 if len(data) > 1048576:
                                     raise OSError()
                                 key = (fst.st_ino, fst.st_mtime_ns, fst.st_size)
-                                etag = f'"{fst.st_ino:x}-{fst.st_mtime_ns:x}-{fst.st_size:x}"'
                             finally:
                                 os.close(fd)
                             if len(static_cache) >= 16 and rel_name not in static_cache:
                                 static_cache.pop(next(iter(static_cache)))
-                            static_cache[rel_name] = (key, data, etag, now_m)
+                            packed = _pack_mon_static(key, data, now_m)
+                            static_cache[rel_name] = packed
+                            _, data, gz_data, etag, gz_etag, _ = packed
                 except OSError:
                     raise web.HTTPNotFound()
-                headers = {'Cache-Control': 'no-cache', 'ETag': etag, 'X-Content-Type-Options': 'nosniff'}
+                want_gz = gz_data is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
+                out_etag = gz_etag if want_gz else etag
+                headers = {'Cache-Control': 'no-cache', 'ETag': out_etag, 'X-Content-Type-Options': 'nosniff'}
+                if gz_data is not None:
+                    headers['Vary'] = 'Accept-Encoding'
                 if ctype == 'text/html':
                     headers['Content-Security-Policy'] = (
                         "default-src 'self'; script-src 'self' 'unsafe-inline'; "
@@ -3169,8 +3179,12 @@ class Monitor:
                         "frame-ancestors 'self' http://127.0.0.1:8090 http://localhost:8090 "
                         "http://127.0.0.1:8095 http://localhost:8095"
                     )
-                if request.headers.get('If-None-Match') == etag:
+                inm = request.headers.get('If-None-Match')
+                if inm == out_etag or inm == etag:
                     return web.Response(status=304, headers=headers)
+                if want_gz:
+                    headers['Content-Encoding'] = 'gzip'
+                    return web.Response(body=gz_data, content_type=ctype, charset='utf-8', headers=headers)
                 return web.Response(body=data, content_type=ctype, charset='utf-8', headers=headers)
             return handler
 

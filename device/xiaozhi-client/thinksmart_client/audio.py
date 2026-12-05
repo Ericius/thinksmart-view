@@ -263,6 +263,7 @@ class Audio:
         self.background = Background()
         self.aec = Aec(MIC_RATE, OUT_RATE)
         self.mic_level = 0.0
+        self.want_mic_level = True
         # Echo cancellation costs ~21% of a core, so it runs only during a conversation
         # (set by the client) or while something was played in the last few seconds. The
         # canceller keeps what it learned about the room in between.
@@ -364,10 +365,14 @@ class Audio:
             if n_blk:
                 if blk_e is None:
                     blk_e = float(np.dot(block, block))
-                self.mic_level = math.sqrt(blk_e / n_blk)
+                if self.want_mic_level:
+                    self.mic_level = math.sqrt(blk_e / n_blk)
+                elif self.mic_level != 0.0:
+                    self.mic_level = 0.0
             else:
                 blk_e = 0.0
-                self.mic_level = 0.0
+                if self.mic_level != 0.0:
+                    self.mic_level = 0.0
             try:
                 wb = block if wake_block is None else wake_block
                 if on_block is not self.on_block:

@@ -39,7 +39,7 @@
   html.ts-homeload #tsHomeLayer iframe{opacity:0;pointer-events:none}
   html.ts-home #tsHomeLayer{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .135s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}
   html.ts-sub-opaque #tsHomeLayer{visibility:hidden!important;pointer-events:none!important;transition:none!important}
-  #tsSubLayer{position:fixed;inset:0;z-index:9100;background:#0a111e;display:block;opacity:0;visibility:hidden;pointer-events:none;contain:strict;transform:translate3d(0,0,0);backface-visibility:hidden;transition:opacity .115s cubic-bezier(.4,0,.2,1),visibility 0s linear .115s}
+  #tsSubLayer{position:fixed;inset:0;z-index:9100;background:#0a111e;display:block;opacity:0;visibility:hidden;pointer-events:none;contain:strict;backface-visibility:hidden;transition:opacity .115s cubic-bezier(.4,0,.2,1),visibility 0s linear .115s}
   #tsSubLayer iframe{position:absolute;inset:0;border:0;width:100%;height:100%;display:block;visibility:hidden;pointer-events:none;z-index:0;background:#0a111e;backface-visibility:hidden}
   #tsSubLayer.ready iframe.active,#tsSubLayer iframe.leaving{visibility:visible;z-index:1}
   html.ts-sub #tsSubLayer.ready iframe.active{pointer-events:auto}
@@ -49,7 +49,7 @@
   html.ts-sub #tsSubLayer:not(.ready) #tsSubLoading i{animation:tsLoad 1.2s steps(8) infinite alternate}
   #tsSubLoading i:nth-child(2){animation-delay:.2s}#tsSubLoading i:nth-child(3){animation-delay:.4s}
   @keyframes tsLoad{from{opacity:.25;transform:translateY(0)}to{opacity:1;transform:translateY(-5px)}}
-  html.ts-sub #tsSubLayer{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .135s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}
+  html.ts-sub #tsSubLayer{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0);transition:opacity .135s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}
   #tsSubErr{position:absolute;inset:0;z-index:3;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#0a111e;color:#e8f0fc;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans CJK SC",sans-serif}
   #tsSubErr.show{display:flex}
   #tsSubErr p{margin:0;font-size:22px;font-weight:700;color:#9fb2cd}
@@ -168,7 +168,8 @@
   @keyframes tsBlink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
   .vp-wave{display:none;align-items:center;gap:4px;height:24px}
   [data-st="listening"] .vp-wave,[data-st="speaking"] .vp-wave{display:inline-flex}
-  .vp-wave b{width:4px;height:22px;border-radius:2px;background:#19b4f0;transform:scaleY(.2);will-change:transform}
+  .vp-wave b{width:4px;height:22px;border-radius:2px;background:#19b4f0;transform:scaleY(.2)}
+  #tsVoicePill.show[data-st="listening"] .vp-wave b,#tsVoicePill.show[data-st="speaking"] .vp-wave b,#tsVoiceCard.show[data-st="listening"] .vp-wave b,#tsVoiceCard.show[data-st="speaking"] .vp-wave b{will-change:transform}
   [data-st="speaking"] .vp-wave b{background:#6c86ff}
   html.ts-light .vp-wave b{background:#0b7ea6}
   html.ts-light [data-st="speaking"] .vp-wave b{background:#3b5fd0}
@@ -1216,11 +1217,13 @@
       }
     }
   }
-  function scheduleVoiceSrvCheck() {
+  function scheduleVoiceSrvCheck(st) {
     if (document.hidden || !homeOk) return;
     clearTimeout(srvVoicePollT1); clearTimeout(srvVoicePollT2);
-    srvVoicePollT1 = setTimeout(() => { pollServerBadge(true); triggerInboxPoll(); }, 140);
-    srvVoicePollT2 = setTimeout(() => { pollServerBadge(true); triggerInboxPoll(); }, 920);
+    srvVoicePollT1 = setTimeout(() => { pollServerBadge(true); triggerInboxPoll(); }, st === 'speaking' ? 280 : 140);
+    if (st !== 'speaking' && st !== 'thinking') {
+      srvVoicePollT2 = setTimeout(() => { pollServerBadge(true); triggerInboxPoll(); }, 920);
+    }
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && homeOk) { pollServerBadge(); } });
   /* ---------------- 深色 / 浅色 (2026-11-12): picked in the brightness panel, remembered here (8090 storage),
@@ -1454,6 +1457,13 @@
     const d = e.data;
     if (!d || d.ts !== 'home') return;
     if (d.ready) { homeOk = true; lastHomeVis = null; noticeKey = ''; lastSrvBadgeSig = ''; srvBadgeEtag = ''; clearTimeout(readyTimer); clearTimeout(bootRetryTimer); apply(); scheduleIdlePrewarm(); pollServerBadge(); return; }
+    if (d.cmd === 'xiaozhiPrewarm') {
+      if (!isBusy() && !document.body.classList.contains('ringing')) {
+        const u = window.__tsUi;
+        if (!u?.status?.connected && u?.status?.mic !== false) fetch('/api/prewarm', { method: 'POST' }).catch(() => {});
+      }
+      return;
+    }
     if (d.cmd === 'xiaozhi') {
       if (d.then === 'settings') {
         openUnifiedSettings(true);
@@ -1507,7 +1517,7 @@
     const curState = document.body.dataset.state || 'idle';
     if (curState !== prevBodyState) {
       prevBodyState = curState;
-      if (curState === 'speaking' || curState === 'idle' || curState === 'thinking') scheduleVoiceSrvCheck();
+      if (curState === 'speaking' || curState === 'idle' || curState === 'thinking') scheduleVoiceSrvCheck(curState);
     }
     onBodyVoiceMut();
     if (!isBusy()) return;
@@ -2303,7 +2313,8 @@
     vcAEl.addEventListener('touchmove', e => { if (p && p.on && e.cancelable) e.preventDefault(); }, { passive: false });
   })();
   let vcSyncT = 0;
-  const scheduleVoiceCard = () => { if (vcSyncT) return; vcSyncT = setTimeout(() => { vcSyncT = 0; syncVoiceCard(); }, 48); };
+  const scheduleVoiceCard = () => { if (vcSyncT) return; vcSyncT = setTimeout(() => { vcSyncT = 0; syncVoiceCard(); }, 160); };
+  addEventListener('ts-voice-msg', () => { clearTimeout(vcSyncT); vcSyncT = 0; syncVoiceCard(); });
   if (xzBox) new MutationObserver(() => scheduleVoiceCard()).observe(xzBox, { childList: true, subtree: true, characterData: true });
   let vcPrevBusy = false;
   onBodyVoiceMut = () => {

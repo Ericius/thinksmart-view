@@ -201,13 +201,13 @@ class Bluetooth:
             if self.capture is None and not has_stream:
                 ev.clear()
                 try:
-                    await asyncio.wait_for(ev.wait(), 5.0)
+                    await asyncio.wait_for(ev.wait(), 30.0)
                 except asyncio.TimeoutError:
                     pass
             elif self.direct and self.capture is None:
                 ev.clear()
                 try:
-                    await asyncio.wait_for(ev.wait(), 5.0)
+                    await asyncio.wait_for(ev.wait(), 30.0)
                 except asyncio.TimeoutError:
                     pass
             else:

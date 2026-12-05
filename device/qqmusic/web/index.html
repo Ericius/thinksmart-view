@@ -94,7 +94,7 @@
     position: absolute; left: 50%; top: 50%; width: 108px; height: 176px; margin: -88px 0 0 -54px;
     background-size: cover; background-position: center;
     filter: blur(10px) saturate(1.35); opacity: 0.55;
-    transform: scale(4.6); will-change: transform; transition: background-image .6s;
+    transform: scale(4.6); will-change: transform;
   }
   .np-shade {
     position: absolute; inset: 0;
@@ -109,7 +109,6 @@
       conic-gradient(from 30deg, rgba(255,255,255,0) 0deg, rgba(255,255,255,0.13) 40deg, rgba(255,255,255,0) 90deg, rgba(255,255,255,0) 180deg, rgba(255,255,255,0.1) 220deg, rgba(255,255,255,0) 270deg),
       repeating-radial-gradient(circle, #23262e 0 2px, #121419 2px 4px);
     border: 1px solid rgba(255,255,255,0.1);
-    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
     transition: left .5s ease;
   }
   /* Stepped rotation (6 fps): the kiosk rasterises on the CPU, so avoid a 60 fps animation */
@@ -132,8 +131,6 @@
   .lyrics-box {
     position: relative; flex: 1; min-height: 0; overflow-y: auto; margin: 14px -8px 0; padding: 40px 8px 60px;
     scroll-behavior: smooth;
-    -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 22%, #000 72%, transparent 100%);
-            mask-image: linear-gradient(180deg, transparent 0, #000 22%, #000 72%, transparent 100%);
   }
   .lyrics-box::-webkit-scrollbar { width: 0; }
   .lrc-line {

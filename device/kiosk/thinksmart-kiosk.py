@@ -10,6 +10,8 @@ page, and the URL is retried in the background until it answers. A device that h
 been on a network (fresh image: no saved Wi-Fi, no address) also stays on the welcome page,
 where Wi-Fi is set up on the screen, even though the local voice client would load.
 """
+import ctypes
+import gc
 import json
 import math
 import os
@@ -656,8 +658,12 @@ def main():
     ucm = WebKit2.UserContentManager()
     ucm.register_script_message_handler('thinksmart')
     addon_scripts = (
-        '/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js',
-        '/usr/local/share/thinksmart-monitor/home_overlay.js',
+        ('/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js',
+         ['http://127.0.0.1:8090/*', 'http://localhost:8090/*']),
+        ('/usr/local/share/thinksmart-monitor/home_overlay.js',
+         ['http://127.0.0.1:8090/*', 'http://localhost:8090/*',
+          'http://127.0.0.1:8091/*', 'http://localhost:8091/*',
+          'http://127.0.0.1:8092/*', 'http://localhost:8092/*']),
     )
     kb_block_list = ['http://127.0.0.1:8092/*', 'http://localhost:8092/*']
     script_stamps = {'sig': None, 'checked_mono': 0.0}
@@ -668,7 +674,7 @@ def main():
             return
         script_stamps['checked_mono'] = now_m
         cur_sig = []
-        for sp in (KEYBOARD, *addon_scripts):
+        for sp in (KEYBOARD, *(p for p, _ in addon_scripts)):
             try:
                 st = os.lstat(sp)
                 cur_sig.append((sp, st.st_ino, st.st_mtime_ns, st.st_size))
@@ -692,11 +698,11 @@ def main():
         )
         ucm.add_script(WebKit2.UserScript.new(shell, WebKit2.UserContentInjectedFrames.ALL_FRAMES,
                                               WebKit2.UserScriptInjectionTime.START, None, kb_block_list))
-        for addon in addon_scripts:
+        for addon, allow in addon_scripts:
             try:
                 with open(addon, encoding='utf-8') as script:
                     ucm.add_script(WebKit2.UserScript.new(script.read(), WebKit2.UserContentInjectedFrames.TOP_FRAME,
-                                                          WebKit2.UserScriptInjectionTime.END, None, None))
+                                                          WebKit2.UserScriptInjectionTime.END, allow, None))
             except OSError:
                 pass
 
@@ -1050,7 +1056,16 @@ def main():
     window.show_all()
     for _sig in (signal.SIGTERM, signal.SIGINT):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, _sig, lambda *_: (Gtk.main_quit(), False)[1])
+    def _trim_boot_heap():
+        gc.collect()
+        try:
+            ctypes.CDLL('libc.so.6').malloc_trim(0)
+        except OSError:
+            pass
+        return False
+
     reload()
+    GLib.timeout_add_seconds(5, _trim_boot_heap)
     Gtk.main()
 
 

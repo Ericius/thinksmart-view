@@ -244,6 +244,10 @@ class Client:
         self.verifier = wake_verify.make(cfg['wake_verify'], cfg['wake_words'], cfg['hub_http'])
         self.backlog = None           # mic blocks since a wake word hit, uploaded once listening starts
         self.audio = Audio(self._on_block)
+        self.audio.want_mic_level = False
+        self._alarm_wake = None
+        self._kws_obj = None
+        self._kws_is_native = False
         self.hub = Hub(cfg['hub_ws'], cfg['device_id'], cfg['client_id'], cfg['token'],
                        self._on_json, self._on_audio, self._on_closed)
         sounds = ROOT / 'web' / 'sounds'
@@ -308,19 +312,23 @@ class Client:
         if self._send_q is None:
             self._send_q = asyncio.Queue(maxsize=200)
         self._ticker_wake = asyncio.Event()
-        self.audio.start()
+        self._alarm_wake = asyncio.Event()
+        await asyncio.to_thread(self.audio.start)
         self.keys.start()
         self.screen.release()   # a hold left by a previous run must not keep the screen on
         asyncio.create_task(self._sender())
         asyncio.create_task(self._ticker())
-        def _trim_cli_heap():
+        def _trim_cli_heap_sync():
             try:
                 import ctypes, gc
                 gc.collect()
                 ctypes.CDLL('libc.so.6').malloc_trim(0)
             except Exception:
                 pass
-        self.loop.call_later(2.5, _trim_cli_heap)
+        def _sched_trim_cli():
+            if self.loop is not None and not self.loop.is_closed():
+                self.loop.create_task(asyncio.to_thread(_trim_cli_heap_sync))
+        self.loop.call_later(2.5, _sched_trim_cli)
         asyncio.create_task(self._model_poller())
         asyncio.create_task(self._alarm_loop())
         asyncio.create_task(self._init_airplay())
@@ -354,16 +362,22 @@ class Client:
         # the CPU it would take is better left to the hub's speech recognition. wake_block: what the
         # wake word hears (during a reply, echo-cancelled without suppressing the voice; audio.py)
         # (after the hub's VAD said the user stopped, the wake word interrupts the recognition)
-        if self._intercom_active():
+        if self._intercom_active() or (self.keys and not getattr(self.keys, 'mic_on', True)):
             self.backlog = None
             return
+        want_lvl = bool(self.uploading or self.state != 'idle')
+        if self.audio.want_mic_level != want_lvl:
+            self.audio.want_mic_level = want_lvl
         kws = self.kws
         if kws is None:
             self.backlog = None
             return
+        if kws is not self._kws_obj:
+            self._kws_obj = kws
+            self._kws_is_native = isinstance(kws, Kws)
         if self.uploading and not self.vad_ended:
             hit = None
-        elif isinstance(kws, Kws):
+        elif self._kws_is_native:
             hit = kws.feed(wake_block, energy_sq=wake_energy_sq)
         else:
             hit = kws.feed(wake_block)
@@ -441,6 +455,7 @@ class Client:
                 if tw is not None:
                     tw.set()
         self.audio.aec_hold = self.state != 'idle'
+        self.audio.want_mic_level = bool(self.state != 'idle' or self.uploading)
         self.events.publish('state', self.status())
 
     def status(self):
@@ -1206,7 +1221,7 @@ class Client:
         while self.audio.player.buffered() > 0.02 and time.monotonic() < give_up:
             if gen is not None and gen != self._reply_gen:
                 return
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.02)
         if getattr(self, '_blank_after_reply', False) and (gen is None or gen == self._reply_gen):
             self._blank_after_reply = False
             self._suppress_followup_once = False
@@ -2096,6 +2111,9 @@ class Client:
 
     def publish_alarms(self):
         self.events.publish('alarms', self.alarm_view())
+        aw = getattr(self, '_alarm_wake', None)
+        if aw is not None:
+            aw.set()
 
     async def create_alarm(self, kind, label='', say='', repeat=None, **when):
         """From the model (mcp.py). Raises ValueError with a sentence for it."""
@@ -2250,7 +2268,20 @@ class Client:
                 await self._alarm_tick(now)
             except Exception:
                 log.exception('alarm scheduler')
-            await asyncio.sleep(1)
+            aw = getattr(self, '_alarm_wake', None)
+            if self.ring or not self.clock_ok:
+                wait_s = 1.0
+            else:
+                dues = [d for item in self.alarms.items if (d := alarms.due(item)) is not None]
+                wait_s = min(5.0, max(0.25, min(dues) - time.time())) if dues else 5.0
+            if aw is not None:
+                aw.clear()
+                try:
+                    await asyncio.wait_for(aw.wait(), timeout=wait_s)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(wait_s)
 
     async def _alarm_tick(self, now):
         synced = alarms.clock_synced()
@@ -2374,6 +2405,13 @@ class Client:
             self.ring = None
             self.publish_alarms()
             self.set_state(self.state)
+            def _trim_after_alarm():
+                try:
+                    import ctypes
+                    ctypes.CDLL('libc.so.6').malloc_trim(0)
+                except Exception:
+                    pass
+            asyncio.create_task(asyncio.to_thread(_trim_after_alarm))
 
     @staticmethod
     def _clip_sound(source):
@@ -2506,7 +2544,7 @@ class Client:
             ):
                 tw.clear()
                 try:
-                    async with asyncio.timeout(1.0):
+                    async with asyncio.timeout(2.0):
                         await tw.wait()
                 except TimeoutError:
                     pass

@@ -111,14 +111,17 @@ async def _wait_for_audio_completion(conn: "ConnectionHandler", sentence_id=None
         ):
             return
 
+        client_ip = getattr(conn, "client_ip", "")
+        tail_pad = 0.0 if (send_delay_ms <= 0 and client_ip in ("127.0.0.1", "::1")) else (2 * rate_controller.interval_ms / 1000.0)
         if send_delay_ms > 0:
             # 自定义节奏：等待最后帧在客户端播放完成
             playback_time = 2 * rate_controller.interval_ms / 1000.0
         else:
             # [xiaozhi-hub] 默认节奏：按估算的设备剩余缓冲等待它们播放完成（预缓冲可能在每句开头重新发生）
             remaining = getattr(conn, "audio_flow_control", {}).get("play_end", 0) - time.monotonic()
-            playback_time = max(remaining, 0) + 2 * rate_controller.interval_ms / 1000.0
-        await asyncio.sleep(playback_time)
+            playback_time = max(remaining, 0) + tail_pad
+        if playback_time > 0:
+            await asyncio.sleep(playback_time)
 
         conn.logger.bind(tag=TAG).debug("音频发送完成")
 

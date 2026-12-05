@@ -1,5 +1,7 @@
 """The page the kiosk shows (127.0.0.1 only): static files, an event stream and button actions."""
 import asyncio
+import contextlib
+import gzip
 import hashlib
 import json
 import logging
@@ -196,21 +198,36 @@ def make_app(client: Client, display_ctl=None):
         '.svg': ('image/svg+xml', None),
         '.png': ('image/png', None),
     }
-    _static_ram: dict[Path, tuple[tuple[int, int, int], bytes, str]] = {}
+    _static_ram: dict[Path, tuple[tuple[int, int, int], float, bytes, bytes | None, str, str]] = {}
+    _COMPRESS_EXTS = frozenset({'.html', '.css', '.js', '.json', '.svg'})
 
     def _prime_ram_file(path: Path):
+        now_m = time.monotonic()
+        is_prod_asset = False
+        with contextlib.suppress(Exception):
+            is_prod_asset = (WEB == ROOT / 'web') and str(path).startswith((str(WEB), '/usr/local/share/thinksmart-kiosk/'))
+        hit = _static_ram.get(path)
+        if is_prod_asset and hit is not None and (now_m - hit[1]) < 2.0:
+            return hit
         try:
             st = path.stat()
             if st.st_size > 1024 * 1024:
                 return None
             sig = (st.st_ino, st.st_mtime_ns, st.st_size)
-            hit = _static_ram.get(path)
             if hit is None or hit[0] != sig:
                 raw = path.read_bytes()
                 etag = f'"{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
-                hit = (sig, raw, etag)
+                gz = None
+                if path.suffix.lower() in _COMPRESS_EXTS and len(raw) >= 512:
+                    comp = gzip.compress(raw, compresslevel=6, mtime=0)
+                    if len(comp) < len(raw):
+                        gz = comp
+                gz_etag = f'"{etag[1:-1]}-gz"' if gz is not None else etag
+                hit = (sig, now_m, raw, gz, etag, gz_etag)
                 _static_ram[path] = hit
-            return hit
+            elif is_prod_asset:
+                _static_ram[path] = (sig, now_m, hit[2], hit[3], hit[4], hit[5])
+            return _static_ram[path]
         except OSError:
             return None
 
@@ -226,12 +243,20 @@ def make_app(client: Client, display_ctl=None):
                 hdrs = {'Cache-Control': 'no-cache', **(extra_headers or {})}
                 return web.FileResponse(path, headers=hdrs)
             raise web.HTTPNotFound()
-        _, raw, etag = hit
-        hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
+        _, _, raw, gz, etag, gz_etag = hit
+        want_gz = gz is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
+        out_etag = gz_etag if want_gz else etag
+        hdrs = {'Cache-Control': 'no-cache', 'ETag': out_etag}
+        if gz is not None:
+            hdrs['Vary'] = 'Accept-Encoding'
         if extra_headers:
             hdrs.update(extra_headers)
-        if request.headers.get('If-None-Match') == etag:
+        inm = request.headers.get('If-None-Match')
+        if inm == out_etag or inm == etag:
             return web.Response(status=304, headers=hdrs)
+        if want_gz:
+            hdrs['Content-Encoding'] = 'gzip'
+            return web.Response(body=gz, content_type=content_type, charset=charset, headers=hdrs)
         return web.Response(body=raw, content_type=content_type, charset=charset, headers=hdrs)
 
     for _warm_p in (
