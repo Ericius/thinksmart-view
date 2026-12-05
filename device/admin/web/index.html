@@ -607,6 +607,10 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
 
       <!-- 本地歌曲 -->
       <section class="view" data-view="songs" hidden>
+        <div class="card" id="qqAuthCard" hidden style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <span id="qqAuthTxt" class="small"></span>
+          <span id="qqAuthPill" class="pill"></span>
+        </div>
         <div class="card" id="npCard" hidden>
           <div class="np">
             <div class="np-ic"><svg class="i"><use href="#i-music"/></svg></div>
@@ -3038,6 +3042,28 @@ async function loadNowPlaying() {
   try {
     const j = await api('api/music/status');
     npState = j;
+    const lh = j.login_health && typeof j.login_health === 'object' ? j.login_health : null;
+    if (lh && lh.state) {
+      let cls = 'pill', pTxt = '未登录', msg = 'QQ 音乐未登录（仅播本地/试听），可在大屏音乐页扫码登录';
+      if (lh.state === 'expired') {
+        cls = 'pill bad'; pTxt = '已过期';
+        msg = 'QQ 音乐登录已过期，请在大屏音乐页「账号信息」重新扫码';
+      } else if (lh.state === 'soon') {
+        cls = 'pill warn'; pTxt = '即将到期';
+        msg = lh.deadline_text
+          ? `QQ 音乐登录将于 ${lh.deadline_text} 到期（剩 ${lh.days_left} 天），建议尽快续期`
+          : 'QQ 音乐登录即将到期，建议在大屏音乐页「账号信息」续期';
+      } else if (lh.state === 'ok') {
+        cls = 'pill ok'; pTxt = '正常';
+        msg = 'QQ 音乐已登录' + (lh.deadline_text ? ` · ${lh.deadline_text}到期（剩 ${lh.days_left} 天）` : '');
+      }
+      $('qqAuthPill').className = cls;
+      $('qqAuthPill').innerHTML = `<i></i>${esc(pTxt)}`;
+      $('qqAuthTxt').textContent = msg;
+      $('qqAuthCard').hidden = false;
+    } else {
+      $('qqAuthCard').hidden = true;
+    }
     const show = !!(j.title && (j.playing || j.paused));
     $('npCard').hidden = !show;
     if (!show) return;

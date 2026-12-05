@@ -6083,17 +6083,23 @@ def make_app(inbox=None, countdowns=None):
         finally:
             app_loop[0] = None
             _cancel_focus_amb()
-            for t in ([x for x in (keepalive_task, remind_task, weather_warm_task) if x is not None]
-                      + list(transcribe_tasks) + list(bg_tasks) + list(desk_timer._alarm_tasks)):
+            tasks = (
+                [x for x in (keepalive_task, remind_task, weather_warm_task) if x is not None]
+                + list(transcribe_tasks)
+                + list(bg_tasks)
+                + list(desk_timer._alarm_tasks)
+            )
+            for t in tasks:
                 t.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await t
+            if tasks:
+                with contextlib.suppress(asyncio.TimeoutError, Exception):
+                    await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=2.5)
             desk_timer.shutdown()
             clip_player.stop()
-            with contextlib.suppress(Exception):
-                await voice_recorder.cancel()
-            with contextlib.suppress(Exception):
-                await _unduck_home_audio_if_idle()
+            with contextlib.suppress(asyncio.TimeoutError, Exception):
+                await asyncio.wait_for(voice_recorder.cancel(), timeout=1.5)
+            with contextlib.suppress(asyncio.TimeoutError, Exception):
+                await asyncio.wait_for(_unduck_home_audio_if_idle(), timeout=1.5)
             _close_accel_fds()
             await app_[SESSION].close()
 
@@ -7849,4 +7855,4 @@ if __name__ == '__main__':
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format='%(levelname)s home: %(message)s')
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-    web.run_app(make_app(), host='127.0.0.1', port=PORT, access_log=None, print=None, shutdown_timeout=5.0)
+    web.run_app(make_app(), host='127.0.0.1', port=PORT, access_log=None, print=None, shutdown_timeout=4.0)

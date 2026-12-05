@@ -13,7 +13,9 @@
   - 自动校验 ubuntu 目录零 root 文件污染、零 .pyc 残留与 xiaozhi-hub 本地 Git 工作树干净
 """
 import argparse
+import ast
 import base64
+import builtins
 import hashlib
 import io
 import json
@@ -299,6 +301,492 @@ def cmd_diff(host: str, key: str, items: list[dict], prune_mods=None, port: int 
         if rh != it["sha256"]:
             diffs.append({**it, "status": "missing" if rh is None else "modified"})
     return diffs, payload.get("stale", [])
+
+
+_BUILTIN_NAMES = frozenset(dir(builtins)) | frozenset({
+    "__file__", "__name__", "__doc__", "__package__", "__spec__",
+    "__builtins__", "__annotations__", "__cached__", "__loader__",
+})
+
+_DEFAULT_LINT_SKIP_PARTS = frozenset({"vendor", "xiaozhi-hub"})
+_AST_MATCH = getattr(ast, "Match", ())
+_AST_MATCH_CASE = getattr(ast, "match_case", ())
+_AST_MATCH_AS = getattr(ast, "MatchAs", ())
+_AST_MATCH_STAR = getattr(ast, "MatchStar", ())
+_AST_MATCH_MAP = getattr(ast, "MatchMapping", ())
+
+
+def _extract_target_names(node: ast.AST, out: set[str]) -> None:
+    if isinstance(node, ast.Name):
+        out.add(node.id)
+    elif isinstance(node, (ast.Tuple, ast.List, ast.Starred)):
+        for child in ast.iter_child_nodes(node):
+            _extract_target_names(child, out)
+
+
+def _extract_pattern_names(node: ast.AST, out: set[str]) -> None:
+    if _AST_MATCH_AS and isinstance(node, _AST_MATCH_AS):
+        if node.name:
+            out.add(node.name)
+        if node.pattern is not None:
+            _extract_pattern_names(node.pattern, out)
+    elif _AST_MATCH_STAR and isinstance(node, _AST_MATCH_STAR):
+        if node.name:
+            out.add(node.name)
+    elif _AST_MATCH_MAP and isinstance(node, _AST_MATCH_MAP):
+        if node.rest:
+            out.add(node.rest)
+        for p in node.patterns:
+            _extract_pattern_names(p, out)
+    else:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.AST):
+                _extract_pattern_names(child, out)
+
+
+def _collect_func_bindings(fn_node: ast.AST) -> tuple[set[str], set[str], set[str], bool]:
+    """Collect explicit globals, nonlocals, local bindings, and wildcard flag for a function body."""
+    explicit_global: set[str] = set()
+    explicit_nonlocal: set[str] = set()
+    locals_bound: set[str] = set()
+    has_wildcard = False
+
+    args = getattr(fn_node, "args", None)
+    if args is not None:
+        for a in (*getattr(args, "posonlyargs", ()), *getattr(args, "args", ()), *getattr(args, "kwonlyargs", ())):
+            locals_bound.add(a.arg)
+        if args.vararg:
+            locals_bound.add(args.vararg.arg)
+        if args.kwarg:
+            locals_bound.add(args.kwarg.arg)
+
+    def _walk_stmt_or_expr(node: ast.AST, in_comp: bool = False) -> None:
+        nonlocal has_wildcard
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if not in_comp:
+                locals_bound.add(node.name)
+            return
+        if isinstance(node, ast.Lambda):
+            return
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            # Only walrus (NamedExpr) inside comprehensions binds into enclosing function scope!
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.NamedExpr) and isinstance(sub.target, ast.Name):
+                    locals_bound.add(sub.target.id)
+            return
+        if isinstance(node, ast.Global):
+            explicit_global.update(node.names)
+            return
+        if isinstance(node, ast.Nonlocal):
+            explicit_nonlocal.update(node.names)
+            return
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                locals_bound.add((alias.asname or alias.name.split(".", 1)[0]))
+            return
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "*":
+                    has_wildcard = True
+                else:
+                    locals_bound.add(alias.asname or alias.name)
+            return
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                _extract_target_names(t, locals_bound)
+        elif isinstance(node, ast.AugAssign):
+            _extract_target_names(node.target, locals_bound)
+        elif isinstance(node, ast.AnnAssign):
+            if node.value is not None:
+                _extract_target_names(node.target, locals_bound)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            _extract_target_names(node.target, locals_bound)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if item.optional_vars is not None:
+                    _extract_target_names(item.optional_vars, locals_bound)
+        elif isinstance(node, ast.ExceptHandler):
+            if node.name:
+                locals_bound.add(node.name)
+        elif isinstance(node, ast.Delete):
+            for t in node.targets:
+                _extract_target_names(t, locals_bound)
+        elif isinstance(node, ast.NamedExpr):
+            if isinstance(node.target, ast.Name):
+                locals_bound.add(node.target.id)
+        elif _AST_MATCH_CASE and isinstance(node, _AST_MATCH_CASE):
+            _extract_pattern_names(node.pattern, locals_bound)
+
+        for child in ast.iter_child_nodes(node):
+            _walk_stmt_or_expr(child, in_comp=in_comp)
+
+    body = getattr(fn_node, "body", None)
+    if isinstance(body, list):
+        for st in body:
+            _walk_stmt_or_expr(st)
+    locals_bound -= explicit_global
+    locals_bound -= explicit_nonlocal
+    return explicit_global, explicit_nonlocal, locals_bound, has_wildcard
+
+
+def _collect_module_top_bindings(mod: ast.Module) -> tuple[set[str], bool]:
+    """Collect all names bound anywhere at module top level (for deferred function lookups)."""
+    mod_names: set[str] = set()
+    has_wildcard = False
+
+    def _walk(node: ast.AST) -> None:
+        nonlocal has_wildcard
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            mod_names.add(node.name)
+            return
+        if isinstance(node, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.NamedExpr) and isinstance(sub.target, ast.Name):
+                    mod_names.add(sub.target.id)
+            return
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                mod_names.add(alias.asname or alias.name.split(".", 1)[0])
+            return
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "*":
+                    has_wildcard = True
+                else:
+                    mod_names.add(alias.asname or alias.name)
+            return
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                _extract_target_names(t, mod_names)
+        elif isinstance(node, ast.AugAssign):
+            _extract_target_names(node.target, mod_names)
+        elif isinstance(node, ast.AnnAssign):
+            _extract_target_names(node.target, mod_names)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            _extract_target_names(node.target, mod_names)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if item.optional_vars is not None:
+                    _extract_target_names(item.optional_vars, mod_names)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            mod_names.add(node.name)
+        elif isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
+            mod_names.add(node.target.id)
+        elif _AST_MATCH_CASE and isinstance(node, _AST_MATCH_CASE):
+            _extract_pattern_names(node.pattern, mod_names)
+        elif isinstance(node, ast.Global):
+            mod_names.update(node.names)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("exec", "eval"):
+            # Modules calling exec/eval with globals() may bind dynamically
+            if isinstance(node, ast.Call):
+                pass
+        for child in ast.iter_child_nodes(node):
+            _walk(child)
+
+    for st in mod.body:
+        _walk(st)
+    return mod_names, has_wildcard
+
+
+def lint_python_source(source: str, filename: str = "<string>") -> list[str]:
+    """Static AST syntax & scope validator catching SyntaxError, NameError, and definite UnboundLocalError."""
+    try:
+        tree = ast.parse(source, filename=filename)
+    except SyntaxError as e:
+        return [f"{filename}:{e.lineno or 0}: SyntaxError: {e.msg}"]
+
+    mod_all_names, mod_wildcard = _collect_module_top_bindings(tree)
+    errors: list[str] = []
+
+    def _stmt_list_terminates(stmts: list[ast.stmt]) -> bool:
+        return any(isinstance(s, (ast.Return, ast.Raise, ast.Break, ast.Continue)) for s in stmts)
+
+    def _check_expr(
+        node: ast.AST,
+        scope_kind: str,
+        locals_all: set[str],
+        explicit_global: set[str],
+        explicit_nonlocal: set[str],
+        maybe_bound: set[str],
+        enclosing_static: set[str],
+        deferred_mod: set[str],
+        dynamic_names: bool,
+        comp_bindings_stack: list[set[str]],
+    ) -> None:
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Load):
+                nm = node.id
+                # Inside comprehension target scopes
+                for cb in reversed(comp_bindings_stack):
+                    if nm in cb:
+                        return
+                if scope_kind in ("func", "lambda"):
+                    if nm in locals_all and nm not in explicit_global and nm not in explicit_nonlocal:
+                        if nm not in maybe_bound:
+                            errors.append(f"{filename}:{node.lineno}: UnboundLocalError: local variable '{nm}' referenced before assignment")
+                        return
+                    if nm in explicit_nonlocal:
+                        return
+                    if nm in explicit_global:
+                        if not dynamic_names and nm not in deferred_mod and nm not in _BUILTIN_NAMES:
+                            errors.append(f"{filename}:{node.lineno}: NameError: global name '{nm}' is not defined")
+                        return
+                elif scope_kind == "module":
+                    if nm in maybe_bound or nm in _BUILTIN_NAMES or dynamic_names:
+                        return
+                    # Forward reference to a module-level name is still invalid during module import if not yet bound
+                    errors.append(f"{filename}:{node.lineno}: NameError: name '{nm}' is not defined")
+                    return
+                elif scope_kind == "class":
+                    if nm in maybe_bound:
+                        return
+
+                if not dynamic_names and nm not in enclosing_static and nm not in deferred_mod and nm not in _BUILTIN_NAMES:
+                    errors.append(f"{filename}:{node.lineno}: NameError: name '{nm}' is not defined")
+            return
+
+        if isinstance(node, ast.Lambda):
+            l_params: set[str] = set()
+            for d in (*node.args.defaults, *(x for x in node.args.kw_defaults if x is not None)):
+                _check_expr(d, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, comp_bindings_stack)
+            for a in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+                l_params.add(a.arg)
+            if node.args.vararg:
+                l_params.add(node.args.vararg.arg)
+            if node.args.kwarg:
+                l_params.add(node.args.kwarg.arg)
+            # Lambda runs later so enclosing locals_all may be bound by call time; do not falsely trigger UnboundLocal on outer vars
+            next_enc = (enclosing_static | maybe_bound | locals_all) - (explicit_global if scope_kind == "func" else set())
+            _check_expr(node.body, "lambda", l_params, set(), set(), l_params, next_enc, deferred_mod, dynamic_names, comp_bindings_stack)
+            return
+
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            # First generator iter runs in enclosing scope
+            gens = node.generators
+            _check_expr(gens[0].iter, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, comp_bindings_stack)
+            comp_vars: set[str] = set()
+            _extract_target_names(gens[0].target, comp_vars)
+            stack2 = [*comp_bindings_stack, comp_vars]
+            for cond in gens[0].ifs:
+                _check_expr(cond, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, stack2)
+            for g in gens[1:]:
+                _check_expr(g.iter, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, stack2)
+                _extract_target_names(g.target, comp_vars)
+                for cond in g.ifs:
+                    _check_expr(cond, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, stack2)
+            if isinstance(node, ast.DictComp):
+                _check_expr(node.key, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, stack2)
+                _check_expr(node.value, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, stack2)
+            else:
+                _check_expr(node.elt, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, stack2)
+            return
+
+        if isinstance(node, ast.NamedExpr):
+            _check_expr(node.value, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, comp_bindings_stack)
+            if isinstance(node.target, ast.Name):
+                maybe_bound.add(node.target.id)
+            return
+
+        if isinstance(node, ast.Attribute):
+            _check_expr(node.value, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, comp_bindings_stack)
+            return
+
+        if isinstance(node, ast.Subscript):
+            _check_expr(node.value, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, comp_bindings_stack)
+            if isinstance(node.ctx, ast.Load) or True:
+                _check_expr(node.slice, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, comp_bindings_stack)
+            return
+
+        for child in ast.iter_child_nodes(node):
+            _check_expr(child, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, comp_bindings_stack)
+
+    def _bind_target_exprs(
+        target: ast.AST,
+        scope_kind: str,
+        locals_all: set[str],
+        explicit_global: set[str],
+        explicit_nonlocal: set[str],
+        maybe_bound: set[str],
+        enclosing_static: set[str],
+        deferred_mod: set[str],
+        dynamic_names: bool,
+    ) -> None:
+        # Check index/attribute target bases (e.g., obj[idx] = val or obj.attr = val loads obj and idx)
+        if isinstance(target, (ast.Attribute, ast.Subscript)):
+            _check_expr(target, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, [])
+            return
+        if isinstance(target, (ast.Tuple, ast.List, ast.Starred)):
+            for ch in ast.iter_child_nodes(target):
+                _bind_target_exprs(ch, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+
+    def _analyze_stmts(
+        stmts: list[ast.stmt],
+        scope_kind: str,
+        locals_all: set[str],
+        explicit_global: set[str],
+        explicit_nonlocal: set[str],
+        maybe_bound: set[str],
+        enclosing_static: set[str],
+        deferred_mod: set[str],
+        dynamic_names: bool,
+    ) -> None:
+        def _ce(e: ast.AST) -> None:
+            _check_expr(e, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names, [])
+
+        for st in stmts:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in st.decorator_list:
+                    _ce(dec)
+                for d in (*st.args.defaults, *(x for x in st.args.kw_defaults if x is not None)):
+                    _ce(d)
+                for a in (*st.args.posonlyargs, *st.args.args, *st.args.kwonlyargs, st.args.vararg, st.args.kwarg):
+                    if a is not None and a.annotation is not None:
+                        _ce(a.annotation)
+                if st.returns is not None:
+                    _ce(st.returns)
+                maybe_bound.add(st.name)
+                fg, fnl, floc, fwild = _collect_func_bindings(st)
+                init_bound: set[str] = set()
+                for a in (*st.args.posonlyargs, *st.args.args, *st.args.kwonlyargs):
+                    init_bound.add(a.arg)
+                if st.args.vararg:
+                    init_bound.add(st.args.vararg.arg)
+                if st.args.kwarg:
+                    init_bound.add(st.args.kwarg.arg)
+                # Nested function runs later so all enclosing locals/globals are potentially bound; class attrs are NOT in enclosing scope
+                if scope_kind == "class":
+                    next_enc = enclosing_static | deferred_mod
+                else:
+                    next_enc = enclosing_static | maybe_bound | locals_all
+                _analyze_stmts(st.body, "func", floc, fg, fnl, init_bound, next_enc, deferred_mod, dynamic_names or fwild)
+            elif isinstance(st, ast.ClassDef):
+                for dec in st.decorator_list:
+                    _ce(dec)
+                for b in st.bases:
+                    _ce(b)
+                for kw in st.keywords:
+                    _ce(kw.value)
+                maybe_bound.add(st.name)
+                cls_bound: set[str] = set()
+                next_enc = enclosing_static | maybe_bound | (locals_all if scope_kind == "func" else set())
+                _analyze_stmts(st.body, "class", set(), set(), set(), cls_bound, next_enc, deferred_mod, dynamic_names)
+            elif isinstance(st, ast.Import):
+                for alias in st.names:
+                    maybe_bound.add(alias.asname or alias.name.split(".", 1)[0])
+            elif isinstance(st, ast.ImportFrom):
+                for alias in st.names:
+                    if alias.name != "*":
+                        maybe_bound.add(alias.asname or alias.name)
+            elif isinstance(st, ast.Assign):
+                _ce(st.value)
+                for t in st.targets:
+                    _bind_target_exprs(t, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+                    _extract_target_names(t, maybe_bound)
+            elif isinstance(st, ast.AugAssign):
+                _ce(st.target)
+                _ce(st.value)
+                _extract_target_names(st.target, maybe_bound)
+            elif isinstance(st, ast.AnnAssign):
+                _ce(st.annotation)
+                if st.value is not None:
+                    _ce(st.value)
+                    _bind_target_exprs(st.target, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+                    _extract_target_names(st.target, maybe_bound)
+            elif isinstance(st, (ast.For, ast.AsyncFor)):
+                _ce(st.iter)
+                _bind_target_exprs(st.target, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+                _extract_target_names(st.target, maybe_bound)
+                _analyze_stmts(st.body, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+                if st.orelse:
+                    _analyze_stmts(st.orelse, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+            elif isinstance(st, ast.While):
+                _ce(st.test)
+                _analyze_stmts(st.body, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+                if st.orelse:
+                    _analyze_stmts(st.orelse, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+            elif isinstance(st, ast.If):
+                _ce(st.test)
+                pre_bound = set(maybe_bound)
+                b_if = set(pre_bound)
+                _analyze_stmts(st.body, scope_kind, locals_all, explicit_global, explicit_nonlocal, b_if, enclosing_static, deferred_mod, dynamic_names)
+                b_else = set(pre_bound)
+                if st.orelse:
+                    _analyze_stmts(st.orelse, scope_kind, locals_all, explicit_global, explicit_nonlocal, b_else, enclosing_static, deferred_mod, dynamic_names)
+                if not _stmt_list_terminates(st.body):
+                    maybe_bound.update(b_if)
+                if not (st.orelse and _stmt_list_terminates(st.orelse)):
+                    maybe_bound.update(b_else)
+            elif isinstance(st, (ast.With, ast.AsyncWith)):
+                for item in st.items:
+                    _ce(item.context_expr)
+                    if item.optional_vars is not None:
+                        _bind_target_exprs(item.optional_vars, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+                        _extract_target_names(item.optional_vars, maybe_bound)
+                _analyze_stmts(st.body, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+            elif isinstance(st, ast.Try) or (hasattr(ast, "TryStar") and isinstance(st, ast.TryStar)):
+                pre_try = set(maybe_bound)
+                b_try = set(pre_try)
+                _analyze_stmts(st.body, scope_kind, locals_all, explicit_global, explicit_nonlocal, b_try, enclosing_static, deferred_mod, dynamic_names)
+                for h in st.handlers:
+                    if h.type is not None:
+                        _ce(h.type)
+                    b_h = set(pre_try) | (b_try - pre_try)
+                    if h.name:
+                        b_h.add(h.name)
+                    _analyze_stmts(h.body, scope_kind, locals_all, explicit_global, explicit_nonlocal, b_h, enclosing_static, deferred_mod, dynamic_names)
+                    if h.name and h.name not in pre_try:
+                        b_h.discard(h.name)
+                    if not _stmt_list_terminates(h.body):
+                        maybe_bound.update(b_h)
+                if not _stmt_list_terminates(st.body):
+                    maybe_bound.update(b_try)
+                if st.orelse:
+                    _analyze_stmts(st.orelse, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+                if st.finalbody:
+                    _analyze_stmts(st.finalbody, scope_kind, locals_all, explicit_global, explicit_nonlocal, maybe_bound, enclosing_static, deferred_mod, dynamic_names)
+            elif _AST_MATCH and isinstance(st, _AST_MATCH):
+                _ce(st.subject)
+                pre_m = set(maybe_bound)
+                for c in st.cases:
+                    b_c = set(pre_m)
+                    _extract_pattern_names(c.pattern, b_c)
+                    if c.guard is not None:
+                        _check_expr(c.guard, scope_kind, locals_all, explicit_global, explicit_nonlocal, b_c, enclosing_static, deferred_mod, dynamic_names, [])
+                    _analyze_stmts(c.body, scope_kind, locals_all, explicit_global, explicit_nonlocal, b_c, enclosing_static, deferred_mod, dynamic_names)
+                    if not _stmt_list_terminates(c.body):
+                        maybe_bound.update(b_c)
+            elif isinstance(st, ast.Delete):
+                for t in st.targets:
+                    if isinstance(t, (ast.Attribute, ast.Subscript)):
+                        _ce(t)
+                    elif isinstance(t, ast.Name):
+                        if scope_kind == "func" and t.id in locals_all and t.id not in explicit_global and t.id not in explicit_nonlocal:
+                            if t.id not in maybe_bound:
+                                errors.append(f"{filename}:{t.lineno}: UnboundLocalError: local variable '{t.id}' deleted before assignment")
+                            maybe_bound.discard(t.id)
+            else:
+                for ch in ast.iter_child_nodes(st):
+                    if isinstance(ch, ast.expr):
+                        _ce(ch)
+
+    mod_bound: set[str] = set()
+    _analyze_stmts(tree.body, "module", set(), set(), set(), mod_bound, set(), mod_all_names, mod_wildcard)
+    return errors
+
+
+def lint_python_files(paths: list[Path]) -> list[str]:
+    """Run static syntax and scope checks on the given Python file paths."""
+    all_errors: list[str] = []
+    for p in paths:
+        if any(part in _DEFAULT_LINT_SKIP_PARTS for part in p.parts):
+            continue
+        try:
+            src = p.read_text(encoding="utf-8")
+        except OSError as e:
+            all_errors.append(f"{p}: OSError reading file: {e}")
+            continue
+        all_errors.extend(lint_python_source(src, filename=str(p)))
+    return all_errors
 
 
 def cmd_apply(host: str, key: str, diffs: list[dict], stale: list[dict], do_verify: bool, port: int = 0) -> None:
@@ -726,10 +1214,23 @@ def main():
     ap.add_argument("--diff", action="store_true", help="Show file differences between repo and device")
     ap.add_argument("--apply", action="store_true", help="Backup and sync changed files to device")
     ap.add_argument("--verify", action="store_true", help="Run diagnose-wake.sh and hygiene checks")
+    ap.add_argument("--check", action="store_true", help="Run local Python AST syntax & scope checks without SSH")
+    ap.add_argument("--no-lint", action="store_true", help="Skip pre-sync Python static check (emergency use only)")
     args = ap.parse_args()
 
     mods = {m.strip() for m in args.modules.split(",") if m.strip()} or None
     items = collect_module_files(mods)
+    if args.check:
+        py_paths = [it["local_path"] for it in items if it["local_path"].suffix == ".py"]
+        lint_errs = lint_python_files(py_paths)
+        if lint_errs:
+            for e in lint_errs:
+                sys.stderr.write(f"LINT_ERROR: {e}\n")
+            sys.exit(1)
+        print(f"LINT_OK: {len(py_paths)} tracked Python file(s) passed static AST syntax & scope check.")
+        if not args.diff and not args.apply and not args.verify:
+            return
+
     diffs, stale = cmd_diff(args.host, args.key, items, prune_mods=(mods if mods is not None else {"client", "hub", "monitor"}), port=args.port)
 
     if args.diff or not args.apply:
@@ -740,6 +1241,15 @@ def main():
             print(f"  [obsolete] ({s['module']}) {s['remote_path']}")
         if not args.apply and not args.verify:
             return
+
+    if args.apply and diffs and not args.no_lint:
+        py_diffs = [d["local_path"] for d in diffs if d["local_path"].suffix == ".py"]
+        lint_errs = lint_python_files(py_diffs)
+        if lint_errs:
+            sys.stderr.write("Aborting --apply due to pre-sync Python static lint errors:\n")
+            for e in lint_errs:
+                sys.stderr.write(f"  LINT_ERROR: {e}\n")
+            sys.exit(1)
 
     if args.apply or args.verify:
         cmd_apply(args.host, args.key, diffs if args.apply else [], stale if args.apply else [], args.verify, port=args.port)

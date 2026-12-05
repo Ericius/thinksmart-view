@@ -2853,6 +2853,7 @@ class Admin:
         self.ws_count = 0
         self.active_reqs = 0
         self.open_ws = set()
+        self._qq_lh_cache = None
         self.open_clash_reqs = set()
         self.page_cache = {}
         self._probe_etag_memo = {}
@@ -3494,8 +3495,29 @@ class Admin:
         except (aiohttp.ClientError, asyncio.TimeoutError):
             raise ApiError('大屏音乐服务暂时连不上', 502)
 
+    async def _qq_login_health(self):
+        now_m = time.monotonic()
+        cached = getattr(self, '_qq_lh_cache', None)
+        if cached is not None and now_m - cached[0] < 60.0:
+            return dict(cached[1]) if isinstance(cached[1], dict) else None
+        if self.sess is None:
+            return None
+        val = None
+        try:
+            async with self.sess.get(QQ_API + '/api/music/login_health', timeout=aiohttp.ClientTimeout(total=3)) as r:
+                if r.status == 200:
+                    raw = await read_resp_bounded(r, 65536)
+                    parsed = json.loads(raw.decode('utf-8'))
+                    if isinstance(parsed, dict) and 'state' in parsed:
+                        val = {k: parsed.get(k) for k in ('logged_in', 'state', 'deadline', 'deadline_text', 'days_left', 'probe')}
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, UnicodeDecodeError):
+            return None
+        self._qq_lh_cache = (now_m, dict(val) if isinstance(val, dict) else None)
+        return val
+
     async def music_status(self, _request):
         j = await self.qq('GET', '/api/music/status?lite=1')
+        lh = await self._qq_login_health()
         t = j.get('track') if isinstance(j.get('track'), dict) else {}
         amb = j.get('ambient') if isinstance(j.get('ambient'), dict) else {}
         amb_lbl = amb.get('name') or amb.get('primary_name') or amb.get('label') or ''
@@ -3507,6 +3529,8 @@ class Admin:
             payload = dict(ok=True, playing=bool(j.get('playing')), paused=bool(j.get('paused')), title=t.get('title', ''),
                            artist=t.get('artist', ''), local=bool(t.get('file') or t.get('is_local')), live=bool(t.get('is_live')),
                            elapsed=j.get('elapsed') or 0, duration=j.get('duration') or 0, volume=j.get('volume'))
+        if isinstance(lh, dict):
+            payload['login_health'] = lh
         if _request is None or not hasattr(_request, 'headers'):
             return jok(**{k: v for k, v in payload.items() if k != 'ok'})
         memo = getattr(self, '_ms_http_memo', None)
