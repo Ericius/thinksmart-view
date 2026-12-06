@@ -19,6 +19,7 @@ import os
 import time
 import wave
 import asyncio
+import concurrent.futures
 import threading
 from typing import Optional, Tuple, List
 
@@ -35,6 +36,10 @@ logger = setup_logging()
 _SESSIONS: dict[bool, requests.Session] = {}
 _SESSION_AT: dict[bool, float] = {}
 _SESSIONS_LOCK = threading.Lock()
+_PREWARM_INFLIGHT: set[tuple[str, bool]] = set()
+_PREWARM_LOCK = threading.Lock()
+_PREWARM_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="asr-prewarm")
+_ORIG_REQ_SESSION_CLS = requests.Session
 
 
 def _session(use_proxy: bool) -> requests.Session:
@@ -159,6 +164,8 @@ class ASRProvider(ASRProviderBase):
                         raise RuntimeError("invalid JSON") from exc
                 if not isinstance(payload, dict):
                     raise RuntimeError("invalid JSON")
+                with _SESSIONS_LOCK:
+                    _SESSION_AT[getattr(self, "use_proxy", False)] = time.monotonic()
                 text = str(payload.get("text") or "")
                 logger.bind(tag=TAG).info(
                     f"远程识别 {self.model}：{len(wav) / 32000:.1f} 秒音频，用时 {time.monotonic() - start:.2f} 秒"
@@ -170,6 +177,61 @@ class ASRProvider(ASRProviderBase):
                     f"远程识别连接失败（{type(e).__name__}，{time.monotonic() - start:.2f} 秒），"
                     + ("重试" if attempt < eff_retries else "放弃"))
         raise last
+
+    def prewarm(self) -> None:
+        """Non-blocking WAN TCP/keep-alive prewarm triggered once user speech starts."""
+        url = str(getattr(self, "api_url", "") or "").strip()
+        if not url or "127.0.0.1" in url or "localhost" in url or requests.Session is not _ORIG_REQ_SESSION_CLS:
+            return
+        try:
+            from core.utils import mac_failover
+            if mac_failover.use_backup("asr"):
+                return
+        except Exception:
+            pass
+        use_proxy = bool(getattr(self, "use_proxy", False))
+        now_m = time.monotonic()
+        with _SESSIONS_LOCK:
+            last_at = _SESSION_AT.get(use_proxy, 0.0)
+            if use_proxy in _SESSIONS and last_at > 0.0 and (now_m - last_at) <= 2.8:
+                return
+        key = (url, use_proxy)
+        with _PREWARM_LOCK:
+            if key in _PREWARM_INFLIGHT:
+                return
+            _PREWARM_INFLIGHT.add(key)
+
+        def _do_prewarm():
+            try:
+                now2 = time.monotonic()
+                with _SESSIONS_LOCK:
+                    old_s = _SESSIONS.get(use_proxy)
+                    old_at = _SESSION_AT.get(use_proxy, 0.0)
+                    if old_s is not None and old_at > 0.0 and (now2 - old_at) > 4.0:
+                        try:
+                            old_s.close()
+                        except Exception:
+                            pass
+                        _SESSIONS.pop(use_proxy, None)
+                sess = _session(use_proxy)
+                resp = sess.head(url, timeout=(min(1.2, self.connect_timeout), 1.5))
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+                with _SESSIONS_LOCK:
+                    _SESSION_AT[use_proxy] = time.monotonic()
+            except Exception:
+                pass
+            finally:
+                with _PREWARM_LOCK:
+                    _PREWARM_INFLIGHT.discard(key)
+
+        try:
+            _PREWARM_POOL.submit(_do_prewarm)
+        except Exception:
+            with _PREWARM_LOCK:
+                _PREWARM_INFLIGHT.discard(key)
 
     @staticmethod
     def _is_client_input_error(exc: Exception) -> bool:

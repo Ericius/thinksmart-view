@@ -19,43 +19,36 @@ _NATIVE_ECOSYSTEM_TOOLS = True
 TOOLS = [
     {
         'name': 'self.audio_speaker.set_volume',
-        'description': '设置或相对调节设备扬声器的音量（0-100），两个参数传一个即可：'
-                       '「音量调到 50」传 volume=50；「声音大一点」传 change=15，「声音小一点」传 change=-15（无需先读当前音量）。',
+        'description': '设置或微调扬声器音量（0-100），传 volume 或 change 其一即可（勿先读音量）。',
         'inputSchema': {'type': 'object',
                         'properties': {'volume': {'type': 'integer', 'minimum': 0, 'maximum': 100},
                                        'change': {'type': 'integer', 'minimum': -100, 'maximum': 100,
-                                                  'description': '在当前音量基础上加减'}}},
+                                                  'description': '相对加减值'}}},
     },
     {
         'name': 'self.audio_speaker.get_volume',
-        'description': '读取设备扬声器当前的音量（0-100）。',
+        'description': '读取扬声器当前音量（0-100）。',
         'inputSchema': {'type': 'object', 'properties': {}},
     },
     {
         'name': 'self.screen.set_brightness',
-        'description': '调节设备屏幕亮度，两个参数只传一个。亮度 0-100：0 是最暗（仍看得清），100 最亮。'
-                       '「屏幕亮一点」change=20，「暗一点」change=-20（「再亮一点」同样传 change，不用先读）；'
-                       '「调到最亮」brightness=100，「调到最暗」brightness=0，「亮度调到 60」brightness=60。'
-                       '口头调过之后自动切为手动亮度并保持。（如果要完全关屏息屏或切换深浅色主题，请调用 self.screen.display）',
+        'description': '调节屏幕亮度（0-100），传 brightness 或 change 其一即可（调后切手动保持；息屏或深浅主题用 self.screen.display）。',
         'inputSchema': {'type': 'object',
                         'properties': {'brightness': {'type': 'integer', 'minimum': 0, 'maximum': 100},
                                        'change': {'type': 'integer', 'minimum': -100, 'maximum': 100,
-                                                  'description': '在当前亮度上加减'}}},
+                                                  'description': '相对加减值'}}},
     },
     {
         'name': 'self.screen.display',
-        'description': '控制设备屏幕电源（息屏关闭背光休眠 / 点亮屏幕）、环境光自动亮度开关，以及全机界面深色 / 浅色 / 自动主题切换。'
-                       '当用户说「关屏」「息屏」「把屏幕关了休息」「点亮屏幕」「亮屏」（传 power="off" 或 "on"），'
-                       '或说「切换深色模式」「换成浅色主题」「夜间模式」「主题调成自动」（传 theme="dark" / "light" / "auto"），'
-                       '或说「开启自动亮度」「恢复感光亮度」（传 auto_brightness=true）时调用。',
+        'description': '控制屏幕开关(power: off息屏/on亮屏)、深浅主题(theme: dark/light/auto)、自动亮度(auto_brightness)及亮度。',
         'inputSchema': {
             'type': 'object',
             'properties': {
-                'power': {'type': 'string', 'enum': ['off', 'on'], 'description': 'off=说完这句立即息屏关背光，on=点亮唤醒屏幕'},
-                'theme': {'type': 'string', 'enum': ['dark', 'light', 'auto'], 'description': 'dark=深色夜间主题，light=浅色日间主题，auto=按日出日落自动切换'},
-                'auto_brightness': {'type': 'boolean', 'description': '是否开启环境光传感器自动调节亮度'},
-                'brightness': {'type': 'integer', 'minimum': 0, 'maximum': 100, 'description': '可选同时设定屏幕亮度百分比'},
-                'change': {'type': 'integer', 'minimum': -100, 'maximum': 100, 'description': '可选相对增减亮度'},
+                'power': {'type': 'string', 'enum': ['off', 'on'], 'description': 'off=说完立即息屏，on=亮屏'},
+                'theme': {'type': 'string', 'enum': ['dark', 'light', 'auto'], 'description': 'dark深色/light浅色/auto自动'},
+                'auto_brightness': {'type': 'boolean', 'description': '环境光自动亮度'},
+                'brightness': {'type': 'integer', 'minimum': 0, 'maximum': 100, 'description': '可选亮度 0-100'},
+                'change': {'type': 'integer', 'minimum': -100, 'maximum': 100, 'description': '可选相对增减'},
             },
         },
     },
@@ -67,14 +60,10 @@ TOOLS = [
     {
         'name': 'self.screen.navigate',
         'description': (
-            '切换设备屏幕显示的页面，或从任意子页面/设置/弹窗回到设备主页（主界面）。'
-            '设备的「主页 / 主界面 / 我们主页 / 桌面 / 首页」是默认主屏幕（显示大时钟、实时天气、日历农历、音乐卡片与快捷磁贴）。'
-            '【铁律：凡是用户说「回主页」「回主界面」「回我们主页」「回到主页」「回桌面」「打开主页」「退出当前页面」「关闭当前页面」「返回主屏」，'
-            '或从音乐/电台/服务器/AI讲题/设置/天气详情/倒数日/闹钟/留言板/计时/睡眠等任意界面要求返回或退出时，必须调用本工具并传 page="home"，'
-            '严禁不调用工具只在口头说已经回到主页了！】'
-            '同时支持语音直达各页面：主页(home)、QQ音乐(music)、广播电台(radio)、服务器监控(server)、AI讲题(tutor)、学习工具箱(tools)、科学计算器(calculator)、英语词典与48国际音标(dictionary，可带 query 查词或填 音标)、双孩课程表(schedule)、汇率换算(fx)、'
-            '天气详情(weather)、闹钟页(alarms)、家庭留言板(messages)、吃药提醒(checkins)、倒数日(countdown)、计时专注(timer)、助眠睡眠(sleep)、'
-            '系统设置(settings，可配 section 打开对应分类：display显示/sound声音与蓝牙投屏/net网络WiFi/voice小智/chat对话记录/weather天气城市/music音乐/study学习/sys系统)。'
+            '切换屏幕页面或返回主页。【铁律：用户要求回主页/回桌面/退出当前页/关闭页面时必须调本工具传 page="home"，严禁仅口头说已返回！】'
+            '支持：主页(home)、QQ音乐(music)、电台(radio)、服务器监控(server)、AI讲题(tutor)、工具箱(tools)、计算器(calculator)、'
+            '英语词典与48音标(dictionary，可传query)、双孩课表(schedule)、汇率(fx)、天气(weather，可传city)、闹钟(alarms)、'
+            '留言板(messages)、吃药提醒(checkins)、倒数日(countdown)、计时专注(timer)、助眠(sleep)、系统设置(settings，可传section)。'
         ),
         'inputSchema': {
             'type': 'object',
@@ -82,20 +71,20 @@ TOOLS = [
                 'page': {
                     'type': 'string',
                     'enum': ['home', 'music', 'radio', 'server', 'tutor', 'tools', 'calculator', 'dictionary', 'schedule', 'fx', 'weather', 'alarms', 'messages', 'checkins', 'countdown', 'timer', 'sleep', 'settings'],
-                    'description': '目标页面：回主页填 home；学习工具箱填 tools；计算器填 calculator；英语词典/48国际音标/不规则动词/生词本填 dictionary；双孩课程表填 schedule；全球实时汇率换算填 fx；吃药提醒填 checkins',
+                    'description': '目标页面（dictionary 含英语词典与48国际音标，fx=汇率，checkins=吃药提醒）',
                 },
                 'section': {
                     'type': 'string',
                     'enum': ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'sys'],
-                    'description': '可选：当 page="settings" 时直达的设置分类（如查看聊天对话填 chat，Wi-Fi网络填 net，天气城市填 weather，音乐填 music）',
+                    'description': '可选：settings 直达分区（display/sound/net/voice/chat/weather/music/study/sys）',
                 },
                 'city': {
                     'type': 'string',
-                    'description': '可选：当 page="weather" 时指定查看的城市名',
+                    'description': '可选：weather 指定城市名',
                 },
                 'query': {
                     'type': 'string',
-                    'description': '可选：当 page="dictionary" 时自动查询的英文单词或中文词语',
+                    'description': '可选：dictionary 自动查询词或「音标」',
                 },
             },
             'required': ['page'],
@@ -103,19 +92,14 @@ TOOLS = [
     },
     {
         'name': 'self.alarm.create',
-        'description': '新建设备的响铃闹钟（专管起床叫醒、固定钟点响铃，例如「明早 7 点叫我起床」「定个工作日 6 点半的闹钟」）。\n'
-                       '【主系统优先规则】：\n'
-                       '1. 用户说「倒计时 N 分钟」「计时 N 分钟」「开个秒表」时，请优先调用主页大屏工具 self.home.timer（在主页圆环实时显示）；\n'
-                       '2. 用户说「半小时后提醒我关火」「明早 7 点提醒朵朵带水杯」「晚上 9 点提醒萌萌洗澡」等日常事项提醒时，请优先调用主页看板工具 self.home.reminder；\n'
-                       '3. 只有需要大音量持续响铃叫醒的闹钟（kind="alarm"）才调用本工具。只传用户的意思，具体几点由设备算好返回，你照返回的 when（和 repeat）跟用户复述一遍。\n'
-                       '某个钟点传 time（24 小时制 HH:MM，「早上 7 点」07:00、「晚上 7 点」19:00），'
-                       '是哪天用 days_from_today（今天 0、明天 1、后天 2）或 date（YYYY-MM-DD），都不传就是最近的那个钟点；多久以后传 hours/minutes/seconds。\n'
-                       '循环用 repeat：daily 每天；workdays 工作日（按国家放假安排：放假不响，调休上班的周末照响；只要周一到周五、不管放假，就用 weekly 配 weekdays [1,2,3,4,5]）；weekly 每周几配 weekdays（1-7）；monthly 每月几号配 month_day。label 是简短标签。',
+        'description': '新建大音量响铃闹钟（起床/准点叫醒）。【优先规则：倒计时/秒表优先用 self.home.timer；日常事项提醒优先用 self.home.reminder；仅需持续响铃用本工具。只传用户时间，按返回的 when 与 repeat 复述。】'
+                       '钟点传 time(HH:MM)+days_from_today(0今/1明/2后) 或 date(YYYY-MM-DD)；延时传 hours/minutes/seconds。'
+                       'repeat：daily每天；workdays工作日（按法定放假与调休；仅周一至五用 weekly+weekdays[1-5]）；weekly+weekdays(1-7)；monthly+month_day。',
         'inputSchema': {'type': 'object',
                         'properties': {'kind': {'type': 'string', 'enum': ['timer', 'alarm', 'reminder']},
                                        'hours': {'type': 'number'}, 'minutes': {'type': 'number'},
                                        'seconds': {'type': 'number'},
-                                       'time': {'type': 'string', 'description': 'HH:MM，24 小时制'},
+                                       'time': {'type': 'string', 'description': 'HH:MM，24小时制'},
                                        'days_from_today': {'type': 'integer', 'minimum': 0},
                                        'date': {'type': 'string', 'description': 'YYYY-MM-DD'},
                                        'repeat': {'type': 'string', 'enum': ['daily', 'workdays', 'weekly', 'monthly']},
@@ -126,30 +110,27 @@ TOOLS = [
     },
     {
         'name': 'self.alarm.list',
-        'description': '列出设备上还没响的闹钟（「我有哪些闹钟」「明天几点叫我」），每条有 id、type、when、in、repeat、label；取消某一条前先用它找到 id。（查主页日常提醒用 self.home.reminder）',
+        'description': '列出待响铃闹钟(id/type/when/in/repeat/label)；查日常提醒用 self.home.reminder。',
         'inputSchema': {'type': 'object',
                         'properties': {'kind': {'type': 'string', 'enum': ['timer', 'alarm', 'reminder'],
-                                                'description': '只看这一种，不传就全部'}}},
+                                                'description': '可选过滤类型'}}},
     },
     {
         'name': 'self.alarm.cancel',
-        'description': '取消设备上的响铃闹钟：传 id（先用 self.alarm.list 找到）；用户明确说「全部闹钟取消」时传 all=true。正在响的也能取消。（取消主页计时器用 self.home.timer，取消日常提醒用 self.home.reminder）',
+        'description': '取消闹钟：传 id（先 list 获取），全部取消传 all=true（计时用 self.home.timer，日常提醒用 self.home.reminder）。',
         'inputSchema': {'type': 'object',
                         'properties': {'id': {'type': 'integer'}, 'all': {'type': 'boolean'},
                                        'kind': {'type': 'string', 'enum': ['timer', 'alarm', 'reminder']}}},
     },
     {
         'name': 'self.alarm.snooze',
-        'description': '再睡一会儿：用户叫停刚响的闹钟后说「再睡 10 分钟」「过 5 分钟再叫我」时调用，'
-                       '让正在响或 15 分钟内响过的那一条过 minutes 分钟（默认 10）再响一次，内容和循环都不变。'
-                       '返回 success=false 表示没有这样的一条，这时问用户要不要设一个几分钟后的闹钟。',
+        'description': '小睡延时：将正在响或 15 分钟内响过的闹钟延后 minutes 分钟（默认 10）再响；返回 success=false 则问是否新建闹钟。',
         'inputSchema': {'type': 'object',
                         'properties': {'minutes': {'type': 'integer', 'minimum': 1, 'maximum': 60}}},
     },
     {
         'name': 'self.alarm.set_volume',
-        'description': '设置闹钟音量（倒计时、闹钟、提醒响铃的音量，和平时的设备音量分开），两个参数只传一个：'
-                       '「闹钟声音大一点」change=10，「闹钟音量调到 80」volume=80。平时说话的音量用 self.audio_speaker.set_volume。',
+        'description': '设置闹钟响铃音量（0-100，独立于对话音量），传 volume 或 change 其一。',
         'inputSchema': {'type': 'object',
                         'properties': {'volume': {'type': 'integer', 'minimum': 0, 'maximum': 100},
                                        'change': {'type': 'integer', 'minimum': -100, 'maximum': 100}}},

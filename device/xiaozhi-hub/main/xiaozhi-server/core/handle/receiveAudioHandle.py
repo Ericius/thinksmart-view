@@ -39,6 +39,13 @@ async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
         conn.just_woken_up = False
     # 当前片段是否有人说话
     have_voice = conn.vad.is_vad(conn, pcm_frame)
+    if have_voice:
+        pw = getattr(conn.asr, "prewarm", None)
+        if callable(pw):
+            try:
+                pw()
+            except Exception:
+                pass
     # 服务端AEC功能需要实时触发打断
     if conn.client_aec and have_voice:
         if conn.client_is_speaking and conn.client_listen_mode != "manual":

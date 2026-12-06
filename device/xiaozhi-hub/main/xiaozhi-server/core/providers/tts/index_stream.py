@@ -101,7 +101,11 @@ class TTSProvider(TTSProviderBase):
                         self.tts_audio_first_sentence = True
                         self.before_stop_play_files.clear()
                     if message.sentence_type == SentenceType.FIRST:
-                        pass
+                        if self.tts_text_queue.empty():
+                            try:
+                                self._thread_loop().run_until_complete(self._prewarm_session())
+                            except Exception:
+                                pass
                     elif ContentType.TEXT == message.content_type:
                         tok = message.content_detail or ""
                         self.tts_text_buff.append(tok)
@@ -165,20 +169,48 @@ class TTSProvider(TTSProviderBase):
     async def _thread_session(self):
         running_loop = asyncio.get_running_loop()
         holder = globals().get("_local") or self
+        ka = globals().get("KEEPALIVE_SECONDS", 4.0)
         session = getattr(holder, "session", None)
         sess_loop = getattr(holder, "session_loop", None)
-        if session is None or session.closed or sess_loop is not running_loop:
+        last_aio = getattr(holder, "aio_ts", 0.0)
+        expired = bool(session is not None and last_aio > 0.0 and (time.monotonic() - last_aio) > ka)
+        if session is None or session.closed or sess_loop is not running_loop or expired:
             if session is not None and not session.closed and sess_loop is not None and not sess_loop.is_closed():
                 try:
                     await session.close()
                 except Exception:
                     pass
-            ka = globals().get("KEEPALIVE_SECONDS", 4.0)
             session = aiohttp.ClientSession(
                 trust_env=False, connector=aiohttp.TCPConnector(limit=4, keepalive_timeout=ka))
             holder.session = session
             holder.session_loop = running_loop
+            holder.aio_ts = 0.0
         return session
+
+    async def _prewarm_session(self):
+        url = str(getattr(self, "api_url", "") or "").strip()
+        if not url or "127.0.0.1" in url or "localhost" in url or ":11996" in url:
+            return
+        try:
+            from core.utils import mac_failover
+            if mac_failover.use_backup("tts"):
+                return
+        except Exception:
+            pass
+        holder = globals().get("_local") or self
+        last_aio = getattr(holder, "aio_ts", 0.0)
+        if last_aio > 0.0 and (time.monotonic() - last_aio) <= 2.8:
+            return
+        session = await self._thread_session()
+        if session is None:
+            return
+        try:
+            t_pw = aiohttp.ClientTimeout(total=1.2, sock_connect=1.0)
+            async with session.head(url, timeout=t_pw) as r:
+                await r.read()
+            holder.aio_ts = time.monotonic()
+        except Exception:
+            pass
 
     def _close_thread_loop(self):
         holder = globals().get("_local") or self
@@ -201,6 +233,7 @@ class TTSProvider(TTSProviderBase):
         finally:
             loop.close()
             holder.loop = holder.session = holder.session_loop = None
+            holder.aio_ts = 0.0
 
     def _process_remaining_text_stream(self, is_last=False):
         """处理剩余的文本并生成语音
@@ -462,6 +495,8 @@ class TTSProvider(TTSProviderBase):
                         raise RuntimeError("empty_audio")
                     if cache_acc:
                         tts_phrase_cache.put(cache_key, bytes(cache_acc))
+                    holder_ts = globals().get("_local") or self
+                    holder_ts.aio_ts = time.monotonic()
                     mac_failover.note_ok("tts")
                     if is_last:
                         self._process_before_stop_play_files()

@@ -803,7 +803,7 @@ class TTSProviderBase(ABC):
 
     # [xiaozhi-hub] 少于这么多个字（不算空格、标点、表情）的段并到下一段；首句略放宽至 4 字提速首音
     MIN_SEGMENT_CHARS = 6
-    FIRST_MIN_SEGMENT_CHARS = 4
+    FIRST_MIN_SEGMENT_CHARS = 3
 
     @classmethod
     def _too_short(cls, segment_raw: str, min_chars: int = None) -> bool:
@@ -887,10 +887,10 @@ class TTSProviderBase(ABC):
                 if nxt != -1
                 else -1
             )
-        if cut_pos == -1 and self.is_first_sentence and len(current_text) >= 16:
+        if cut_pos == -1 and self.is_first_sentence and len(current_text) >= 12:
             # 首句较长且暂无标点时，在自然助词/连词边界提前切出首段，缩短首帧语音等待
             for soft_tok in ("不过", "但是", "而且", "所以", "因为", "的话", "的时候", "的", "了"):
-                idx_s = current_text.find(soft_tok, 8, 22)
+                idx_s = current_text.find(soft_tok, 6, 18)
                 if idx_s != -1:
                     cand = idx_s + len(soft_tok) - 1
                     cand = self._quote_safe_cut(current_text, cand, punctuations_to_use)

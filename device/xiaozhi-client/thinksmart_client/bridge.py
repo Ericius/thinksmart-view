@@ -463,21 +463,21 @@ def _norm_ambient_arg(raw, default: str = '', allow_recipes: bool = True) -> str
 MUSIC_TOOLS = [
     {
         'name': 'self.music.play',
-        'description': '统一播放与助眠入口：使用 QQ 音乐无损曲库、高音质广播电台、少儿故事英语、相声评书或 U 盘曲库播放内容，同时负责开启或退出睡前助眠睡眠模式。当用户要求播放歌曲/歌手/排行榜/我喜欢的歌/每日推荐/歌单/U盘音乐，或播放电台广播（如中国之声/音乐之声/亚洲音乐台/怀旧金曲广播/爵士轻音乐台/天津相声广播/呼市交通广播/香港电台等）、少儿故事与英语名著（米小圈上学记/牛津树英语/新概念英语/唐诗三百首/凯叔讲故事/成语故事/睡前故事等，支持断点续播）、相声评书（郭德纲相声/单田芳评书/三国演义评书/水浒传评书/刘兰芳岳飞传等），或说「我要睡觉了」「开启睡眠模式」（query 填 sleep）、「关闭睡眠模式」「不睡了」（query 填 stop_sleep）、播放助眠声音并定时关闭（如「放海浪声30分钟后关」）时调用。',
+        'description': '播放 QQ 音乐、广播电台（中国之声/音乐之声/天津相声广播/呼市交通广播/香港电台等）、少儿故事英语、相声评书、U 盘曲库，或开启/退出睡前睡眠模式(sleep / stop_sleep)及助眠音定时。',
         'inputSchema': {
             'type': 'object',
             'properties': {
-                'query': {'type': 'string', 'description': '歌名、歌手名、歌单名、电台/故事/评书名、助眠声音名，或指令：随机填 random，入睡助眠填 sleep，退出助眠睡眠模式填 stop_sleep'},
+                'query': {'type': 'string', 'description': '歌名/歌手/歌单/电台/故事/评书/助眠音名，或 random/sleep/stop_sleep'},
                 'sleep_minutes': {'type': 'integer', 'description': '可选：多少分钟后渐弱停止（1-480）'},
-                'sleep_until': {'type': 'string', 'description': '可选：几点停止，24 小时制 HH:MM，例如 23:30'},
-                'all_night': {'type': 'boolean', 'description': '可选：放一整夜（半小时后调轻，早 6:30 停）'},
+                'sleep_until': {'type': 'string', 'description': '可选：HH:MM 停止'},
+                'all_night': {'type': 'boolean', 'description': '可选：放一整夜（早 6:30 停）'},
             },
             'required': ['query'],
         },
     },
     {
         'name': 'self.music.control',
-        'description': '控制音乐与电台播放及收藏查询：暂停(pause)、继续(resume)、停止(stop)、下一首/下一台(next)、上一首/上一台(prev)、单曲循环(single)、列表循环(loop)、随机播放(shuffle)、收藏当前歌曲到我喜欢(fav)、取消收藏当前歌曲(unfav)、查询当前正在播放什么歌(status)、打开音乐界面(open_ui)、打开电台界面(open_radio)。（关闭音乐界面回设备主页请调用 self.screen.navigate 传 page="home"）',
+        'description': '控制播放：pause/resume/stop/next/prev/single/loop/shuffle/fav/unfav/status/open_ui/open_radio（回主页用 self.screen.navigate page="home"）。',
         'inputSchema': {
             'type': 'object',
             'properties': {
@@ -489,60 +489,60 @@ MUSIC_TOOLS = [
     # round 109 + Step 5 unified music/sleep timer
     {
         'name': 'self.music.sleep_timer',
-        'description': '音乐与助眠睡眠模式的定时关闭、延时或启停：最后 5 分钟音量慢慢变小后停止。当用户说「半小时后关音乐」「20分钟后停止播放」「放到23点半」「放一整夜」「听完这首就停」「再放三首就关」「延长半小时」（extend=true）、「关闭睡眠模式/退出助眠」（stop_sleep=true）、「取消定时关闭」（cancel=true）时调用。',
+        'description': '音乐/睡眠模式定时停止、延时(extend)、退出(stop_sleep)或取消(cancel)，最后 5 分钟渐弱。',
         'inputSchema': {
             'type': 'object',
             'properties': {
-                'minutes': {'type': 'integer', 'description': '多少分钟后停止（或 extend=true 时延长的分钟数），1-480'},
-                'tracks': {'type': 'integer', 'description': '再播几首后停止（包含正在播的这首），听完这首就停填 1'},
-                'until': {'type': 'string', 'description': '几点停止，24 小时制 HH:MM，例如 23:30'},
-                'all_night': {'type': 'boolean', 'description': '放一整夜：半小时后自动调小，早上 6:30 停止'},
-                'extend': {'type': 'boolean', 'description': '延长当前助眠睡眠定时'},
-                'stop_sleep': {'type': 'boolean', 'description': '关闭/退出睡前助眠睡眠模式'},
+                'minutes': {'type': 'integer', 'description': '停止或延长的分钟数（1-480）'},
+                'tracks': {'type': 'integer', 'description': '再播几首后停（听完这首填 1）'},
+                'until': {'type': 'string', 'description': '24 小时制 HH:MM 停止'},
+                'all_night': {'type': 'boolean', 'description': '放一整夜至早 6:30'},
+                'extend': {'type': 'boolean', 'description': '延长当前睡眠定时'},
+                'stop_sleep': {'type': 'boolean', 'description': '退出睡前睡眠模式'},
                 'cancel': {'type': 'boolean', 'description': '取消定时关闭'},
             },
         },
     },
     {
         'name': 'self.study.focus',
-        'description': '番茄专注计时：屏幕显示倒计时，到点用语音提醒休息，专注期间默认自动开启学习陪伴。当用户说「开始专注25分钟」「我要学习半小时」「开个番茄钟」「结束专注」「不专注了」时调用。',
+        'description': '番茄专注计时（大屏倒计时并语音提醒休息，默认同步学习陪伴）。',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'action': {'type': 'string', 'enum': ['start', 'stop']},
-                'minutes': {'type': 'integer', 'description': '专注多少分钟，默认 25，范围 1-180'},
-                'break_minutes': {'type': 'integer', 'description': '休息多少分钟，默认 5，范围 0-60'},
-                'with_study': {'type': 'boolean', 'description': '是否同步开启学习陪伴，默认 true'},
-                'ambient': {'type': 'string', 'enum': _AMBIENT_ALL_IDS, 'description': '可选专注背景自然音或混音配方'},
+                'minutes': {'type': 'integer', 'description': '专注分钟数，默认 25（1-180）'},
+                'break_minutes': {'type': 'integer', 'description': '休息分钟数，默认 5（0-60）'},
+                'with_study': {'type': 'boolean', 'description': '是否开启学习陪伴，默认 true'},
+                'ambient': {'type': 'string', 'enum': _AMBIENT_ALL_IDS, 'description': '可选背景环境音或配方'},
             },
             'required': ['action'],
         },
     },
     {
         'name': 'self.music.ambient',
-        'description': '播放或关闭高音质自然环境音/双层混音配方：窗外细雨(rain)、海岸慢浪(waves)、林间微风(forest)、山涧溪流(stream)、夏夜虫鸣(night)、雨夜轻琴(sleep_piano)、壁炉柴火(fireplace)、书房自习(library)、禅意颂钵(singing_bowl)、深度自习配方(deep_study)、围炉夜读配方(cozy_read)、深度入眠配方(deep_sleep)、关闭(off)。支持可选 layer 叠加第二层环境音与 layer_gain(0.1-1.0)。',
+        'description': '播放或关闭自然环境音/助眠混音配方（rain/waves/forest/stream/night/sleep_piano/fireplace/library/singing_bowl/deep_study/cozy_read/deep_sleep/off），支持 layer 叠加。',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'preset': {'type': 'string', 'enum': _AMBIENT_ALL_IDS},
-                'layer': {'type': 'string', 'enum': _AMBIENT_IDS, 'description': '可选叠加的第二层氛围音，不叠加填 off'},
-                'layer_gain': {'type': 'number', 'description': '第二层叠加比例 0.1-1.0，默认 0.45'},
+                'layer': {'type': 'string', 'enum': _AMBIENT_IDS, 'description': '可选第二层环境音'},
+                'layer_gain': {'type': 'number', 'description': '第二层比例 0.1-1.0，默认 0.45'},
             },
             'required': ['preset'],
         },
     },
     {
         'name': 'self.home.timer',
-        'description': '主页大屏计时器（倒计时提醒或正向秒表计次）：开始(start)、暂停(pause)、继续(resume)、计次分段(lap)、增减时长(add)、结束取消(stop)。支持 countdown（倒计时）和 stopwatch（正向计时/秒表）。',
+        'description': '主页大屏倒计时(countdown)或正向秒表(stopwatch)：支持 start/pause/resume/lap/add/stop。',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'action': {'type': 'string', 'enum': ['start', 'pause', 'resume', 'lap', 'add', 'stop']},
-                'mode': {'type': 'string', 'enum': ['countdown', 'stopwatch'], 'description': 'countdown 为倒计时，stopwatch 为从0累计的正向秒表'},
-                'minutes': {'type': 'number', 'description': '倒计时或增减分钟数，范围 0.1-180'},
-                'seconds': {'type': 'integer', 'description': '可选精确秒数（倒计时 5-10800 秒，或 add 增减秒数）'},
-                'label': {'type': 'string', 'description': '简短用途标签，如 做题限时、做卷测速、沉浸自习、练琴'},
-                'ambient': {'type': 'string', 'enum': _AMBIENT_ALL_IDS, 'description': '可选计时背景自然音或混音配方'},
+                'mode': {'type': 'string', 'enum': ['countdown', 'stopwatch'], 'description': 'countdown倒计时 / stopwatch秒表'},
+                'minutes': {'type': 'number', 'description': '分钟数 0.1-180'},
+                'seconds': {'type': 'integer', 'description': '精确秒数 5-10800'},
+                'label': {'type': 'string', 'description': '用途标签'},
+                'ambient': {'type': 'string', 'enum': _AMBIENT_ALL_IDS, 'description': '可选背景环境音'},
             },
             'required': ['action'],
         },
@@ -550,32 +550,32 @@ MUSIC_TOOLS = [
     # 2026-11-12 (Claude): the message board and timed reminders
     {
         'name': 'self.home.message',
-        'description': '家里的留言板（屏幕和家人手机之间）。用户要给家人留言时（如「给爸爸留言，我到家了」「告诉妈妈我作业写完了」）action 填 send，text 填留言内容，from 填说话的人是谁（知道的话）；用户问「有没有新留言」「读一下留言」时 action 填 read，会把未读留言读出来并标成已读。',
+        'description': '家庭留言板：send 发留言（附 text 和可选 from）；read 播报未读留言。',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'action': {'type': 'string', 'enum': ['send', 'read']},
-                'text': {'type': 'string', 'description': '留言内容（send 时必填，200 字以内）'},
-                'from': {'type': 'string', 'enum': ['爸爸', '妈妈', '萌萌', '朵朵'], 'description': '谁留的言（知道的话）'},
+                'text': {'type': 'string', 'description': '留言内容（<=200字）'},
+                'from': {'type': 'string', 'enum': ['爸爸', '妈妈', '萌萌', '朵朵'], 'description': '留言人'},
             },
             'required': ['action'],
         },
     },
     {
         'name': 'self.home.reminder',
-        'description': '定时提醒：到点在屏幕上弹出并朗读。比如「明早7点提醒朵朵带作业」「半小时后提醒我关火」「晚上9点提醒萌萌洗澡」：action 填 add，text 填要提醒的事，who 填被提醒的人（提醒自己可不填），时间用 day（today / tomorrow / 后天 或 YYYY-MM-DD）加 time（24 小时制 HH:MM），或者用 in_minutes（几分钟后）。「有哪些提醒」action 填 list；「取消带作业的提醒」action 填 cancel，keyword 填关键词。每天、工作日或每周几都要提醒的（如「每天晚上9点提醒萌萌洗澡」「工作日早上7点10分提醒朵朵带水杯」「每周一提醒带红领巾」）：repeat 填 daily / workdays / weekly，weekly 时 weekdays 填星期几（如 一、一三五），time 填 HH:MM。叫醒起床、要响铃的请用闹钟工具。',
+        'description': '主页日常定时提醒（弹出并朗读）：add 新增、list 查询、cancel 按 keyword 取消。时间传 day+time 或 in_minutes；重复传 repeat（daily/workdays按法定调休/weekly+weekdays）；起床大响铃用闹钟。',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'action': {'type': 'string', 'enum': ['add', 'list', 'cancel']},
-                'text': {'type': 'string', 'description': '要提醒的事'},
-                'who': {'type': 'string', 'enum': ['爸爸', '妈妈', '萌萌', '朵朵'], 'description': '提醒谁'},
-                'day': {'type': 'string', 'description': 'today、tomorrow、后天，或 YYYY-MM-DD'},
-                'time': {'type': 'string', 'description': '24 小时制 HH:MM，例如 07:00、21:30'},
-                'in_minutes': {'type': 'integer', 'description': '几分钟后提醒（和 day/time 二选一）'},
-                'keyword': {'type': 'string', 'description': '取消时用的关键词'},
-                'repeat': {'type': 'string', 'enum': ['once', 'daily', 'workdays', 'weekly'], 'description': '重复：once 只一次（默认）、daily 每天、workdays 工作日（按国家放假安排，放假不提醒、调休上班照提醒）、weekly 每周'},
-                'weekdays': {'type': 'string', 'description': 'repeat 为 weekly 时提醒的星期几，如 一、一三五、周六日'},
+                'text': {'type': 'string', 'description': '提醒内容'},
+                'who': {'type': 'string', 'enum': ['爸爸', '妈妈', '萌萌', '朵朵'], 'description': '提醒对象'},
+                'day': {'type': 'string', 'description': 'today/tomorrow/后天 或 YYYY-MM-DD'},
+                'time': {'type': 'string', 'description': '24小时制 HH:MM'},
+                'in_minutes': {'type': 'integer', 'description': '几分钟后'},
+                'keyword': {'type': 'string', 'description': '取消关键词'},
+                'repeat': {'type': 'string', 'enum': ['once', 'daily', 'workdays', 'weekly'], 'description': 'once/daily/workdays(按调休)/weekly'},
+                'weekdays': {'type': 'string', 'description': 'weekly 时填星期几如 一三五'},
             },
             'required': ['action'],
         },
@@ -583,73 +583,69 @@ MUSIC_TOOLS = [
     # 2026-11-12 (Antigravity): server health, US-optimized traffic quota, 3-carrier latency, cross-server compare, local tunnels, offline events, and voice screen open
     {
         'name': 'self.server.status',
-        'description': '查询或打开哪吒服务器监控状态、跨机器横向对比（哪台服务器延迟最低/最快、哪台负载最高/磁盘最满）、美国优化线路剩余月流量与重置时间、美国优化或任意单机三网（联通/电信/移动）实时延迟与丢包、单台服务器负载与回程波形（如绿云/越南/法国/香港/德国/美国小鸡/日本小鸡）、本机反向隧道与Clash代理健康态、近期掉线与恢复记录、到期时间或年度续费账单总花销。当用户问「服务器都正常吗」「哪台服务器延迟最低」「哪台负载最高」「香港小鸡电信延迟多少」「隧道正常吗」「最近掉过线吗」「美国优化还剩多少流量」「现在三网延迟多少」「日本绿云怎么样」「服务器一年多少钱」「打开香港电信波形」「打开服务器账单」时调用；若用户要求在屏幕上打开或查看面板/波形/账单，将 open_ui 设为 true，并把用户提到的机器与运营商原词填入 query。',
+        'description': '查询或打开哪吒服务器监控：集群概览/跨机对比/美国优化流量/单机三网延迟波形(绿云/越南/法国/香港/德国/美日小鸡)/隧道Clash/掉线记录/到期年费；要大屏展示时 open_ui=true。',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'focus': {
                     'type': 'string',
                     'enum': ['overview', 'traffic', 'carriers', 'server', 'compare', 'expiry', 'billing', 'events'],
-                    'description': '查询侧重点：整体状态(overview)、美国优化流量(traffic)、美国优化三网延迟(carriers)、指定机器或指定运营商(server)、跨机对比排行(compare)、到期时间(expiry)、年费账单总花销(billing)、掉线与恢复记录(events)',
+                    'description': 'overview/traffic/carriers/server/compare/expiry/billing/events',
                 },
                 'query': {
                     'type': 'string',
-                    'description': '可选关键词或原问题，如 哪台延迟最低、哪台负载最高、香港小鸡电信、日本绿云移动、美国优化、越南、隧道状态、掉线记录、年费、打开面板',
+                    'description': '关键词或机器+运营商名（如 香港小鸡电信、日本绿云、美国优化）',
                 },
                 'open_ui': {
                     'type': 'boolean',
-                    'description': '用户要求在屏幕上打开/切到服务器大盘、某台机器指定运营商波形图、三网延迟或集群账单总览时填 true；仅口头询问填 false',
+                    'description': '大屏打开面板/波形/账单时填 true',
                 },
             },
         },
     },
     {
         'name': 'self.home.countdown',
-        'description': (
-            '管理家里屏幕上的「倒数日 / 生日 / 纪念日 / 累计正数日」（只管家里自己记的重要日子，不含法定节假日）。'
-            '当用户问「还有多少天中考」「最近家里有什么日子」「妈妈生日还有几天」、或说「帮我加个倒数日…」「记一下农历十月十二妈妈生日」'
-            '「记个正数日从今天开始背单词」「把萌萌中考置顶到主页」「删掉期末考倒数日」「打开倒数日页面」时调用。'
-        ),
+        'description': '管理屏幕「倒数日/公农历生日/纪念日/累计正数日」（list/query/add/update/delete/pin/unpin/open/close，不含法定节假日）。',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'action': {
                     'type': 'string',
                     'enum': ['list', 'query', 'add', 'update', 'delete', 'pin', 'unpin', 'open', 'close'],
-                    'description': 'list(查全部)/query(查某条还有几天)/add(新增)/update(修改已有日期)/delete(删除)/pin(置顶到主页)/unpin(取消置顶)/open(打开倒数日页面)/close(关闭倒数日回主页)',
+                    'description': '操作类型',
                 },
                 'title': {
                     'type': 'string',
-                    'description': '名称（不超过24字），如 萌萌中考、妈妈生日、结婚纪念日、每日坚持阅读',
+                    'description': '名称（<=24字）',
                 },
                 'keyword': {
                     'type': 'string',
-                    'description': '查询、置顶或删除时的关键词，如 中考、妈妈生日、纪念日',
+                    'description': '查询/置顶/删除关键词',
                 },
                 'kind': {
                     'type': 'string',
                     'enum': ['once', 'yearly_solar', 'yearly_lunar', 'countup'],
-                    'description': 'once=单次目标倒数日，yearly_solar=每年公历生日/纪念日，yearly_lunar=每年农历生日/纪念日，countup=从某天起累计正数日',
+                    'description': 'once单次/yearly_solar公历年/yearly_lunar农历年/countup正数日',
                 },
                 'date': {
                     'type': 'string',
-                    'description': '公历日期 YYYY-MM-DD 或 MM-DD（如 2027-06-20、05-20、今天、明天）',
+                    'description': '公历 YYYY-MM-DD / MM-DD / 今天 / 明天',
                 },
                 'lunar_date': {
                     'type': 'string',
-                    'description': '农历月日文本，如 十月十二、正月十五、腊月廿八、闰六月十五',
+                    'description': '农历月日如 十月十二、闰六月十五',
                 },
-                'lunar_month': {'type': 'integer', 'description': '农历月份 1-12'},
-                'lunar_day': {'type': 'integer', 'description': '农历日期 1-30'},
+                'lunar_month': {'type': 'integer', 'description': '农历月 1-12'},
+                'lunar_day': {'type': 'integer', 'description': '农历日 1-30'},
                 'lunar_leap': {'type': 'boolean', 'description': '是否闰月'},
-                'start_year': {'type': 'integer', 'description': '可选起始年份（如出生年 2014 或结婚年 2015，用于计算周岁/周年）'},
+                'start_year': {'type': 'integer', 'description': '可选起始年份（算周岁/周年）'},
                 'category': {
                     'type': 'string',
                     'enum': ['exam', 'birthday', 'anniv', 'life'],
-                    'description': '分类：exam(考试日程)/birthday(生日)/anniv(纪念日)/life(生活纪念)',
+                    'description': 'exam/birthday/anniv/life',
                 },
-                'pinned': {'type': 'boolean', 'description': '是否置顶到屏幕主页'},
-                'open_ui': {'type': 'boolean', 'description': '同时在屏幕上打开倒数日页面时填 true'},
+                'pinned': {'type': 'boolean', 'description': '是否置顶到主页'},
+                'open_ui': {'type': 'boolean', 'description': '是否打开倒数日页面'},
             },
             'required': ['action'],
         },
@@ -657,9 +653,8 @@ MUSIC_TOOLS = [
     {
         'name': 'self.tutor.explain',
         'description': (
-            '使用屏幕上的「AI动态黑板讲题」系统给孩子进行苏格拉底启发式画图讲题、拍草稿找错因、手写习作升格精批或错题换数复测（全九科支持语、数、英、物、化、生、地、史、道法及中英文启发式作文审题与习作批改、找规律降维与错题复测）。'
-            '【铁律：凡是孩子或用户口头询问某道数学/物理/化学/生物/地理/历史/道法/语文阅读古诗/英语语法题怎么算、怎么做、怎么赏析，'
-            '或说「打开AI讲题」「打开手机拍题」「打开自助听写」「帮我报听写…」「批改我的听写本」「讲一下刚才手机传过来的题」「看看我的草稿哪一步错了」「看看我写的作文怎么改」「考我一道错题本里的题」时，必须调用本工具（文字题填 action=explain 与完整 question；错题复测填 action=mistake_retest；自助听写或听写批改填 action=dictation 并把口头词语或批改要求填入 question），严禁在语音中直接说出算式或最终答案！】'
+            '屏幕「AI动态黑板讲题」与全科批改/自助听写系统。'
+            '【铁律：凡询问数理化生语英政史地题目解法、阅读古诗作文、手机传题、拍草稿批改、错题复测或自助听写时必须调用本工具，严禁口头直接说出算式或最终答案！】'
         ),
         'inputSchema': {
             'type': 'object',
@@ -667,25 +662,25 @@ MUSIC_TOOLS = [
                 'action': {
                     'type': 'string',
                     'enum': ['open', 'open_phone', 'phone_snap', 'explain', 'camera_snap', 'mistake_retest', 'dictation'],
-                    'description': 'open(打开AI讲题主页)/open_phone(打开手机扫码拍题与整页框选页)/phone_snap(直接讲解或批改刚才手机上传的题目/草稿)/explain(在动态黑板上画图讲解数学/物理/英语文字题)/camera_snap(用USB高拍仪抓拍桌面题目或草稿开讲)/mistake_retest(从错题本挑题脱敏换数复测)/dictation(打开中英文自助听写、按口头词语准备听写或用高拍仪批改听写本)',
+                    'description': 'open主页/open_phone扫码/phone_snap讲上传题/explain黑板讲题/camera_snap高拍/mistake_retest错题复测/dictation自助听写',
                 },
                 'question': {
                     'type': 'string',
-                    'description': '要讲解的题目内容（action=explain时填写）',
+                    'description': '题目内容或听写词表要求',
                 },
                 'mode': {
                     'type': 'string',
                     'enum': ['fast', 'deep', 'backup'],
-                    'description': 'fast(默认主力GPT-6.1-Terra) / deep(深度讲解GPT-6.1-Sol) / backup(备用DeepSeek路线)',
+                    'description': 'fast主力/deep深度/backup备用',
                 },
                 'pedagogy': {
                     'type': 'string',
                     'enum': ['auto', 'elem', 'junior'],
-                    'description': 'auto(智能适龄) / elem(小学画图份数法，给妹妹朵朵等小学生用，禁用x方程) / junior(初中方程与几何定理法，给姐姐萌萌等初中生用)',
+                    'description': 'auto/elem小学画图(朵朵,禁用x)/junior初中方程(萌萌)',
                 },
                 'page': {
                     'type': 'integer',
-                    'description': '可选作业夹页码（1-4），如用户说打开第2页作业或讲第2页的题时填 2',
+                    'description': '可选作业夹页码 1-4',
                 },
             },
             'required': ['action'],
@@ -693,14 +688,7 @@ MUSIC_TOOLS = [
     },
     {
         'name': 'self.tutor.dictation',
-        'description': (
-            '中英文自助听写全程语音控制（动嘴不动手）：当孩子正在听写或准备听写，说「开始听写」「继续播报」（command="play"）、'
-            '「再读一遍」「没听清重读一下」（command="replay"）、「下一个词」「下一题」（command="next"）、「上一个词」（command="prev"）、'
-            '「暂停听写」「等一下还没写完」（command="pause"）、「听写错题本里的易错词」（command="start_mistakes"）、'
-            '「听写这几个词：…」（command="start_words" 并填 words）、「拍课本词表听写」（command="start_camera"）、'
-            '「批改我的听写本」（command="grade"）、「展开核对答案」（command="reveal"）、「重默刚才写错的词」（command="retry_wrong"）、'
-            '「现在听写到第几个了」（command="status"）时调用。【铁律：听写未核对答案前严禁在语音回复中说出原词或拼写！】'
-        ),
+        'description': '中英文自助听写语音控制（play/replay/next/prev/pause/start_mistakes/start_words/start_camera/grade/reveal/retry_wrong/status/open）。【铁律：未核对答案前严禁在语音中说出原词或拼写！】',
         'inputSchema': {
             'type': 'object',
             'properties': {
@@ -711,11 +699,11 @@ MUSIC_TOOLS = [
                 },
                 'words': {
                     'type': 'string',
-                    'description': '可选：command="start_words" 时要听写的词语或英文单词列表（空格或逗号分隔）',
+                    'description': '可选：start_words 时的词表',
                 },
                 'idx': {
                     'type': 'integer',
-                    'description': '可选：跳到第几个词（从1开始，如用户说跳到第5个词填 5）',
+                    'description': '可选：跳到第几个词（从1开始）',
                 },
             },
             'required': ['command'],
@@ -723,21 +711,18 @@ MUSIC_TOOLS = [
     },
     {
         'name': 'self.study.summary',
-        'description': (
-            '查询孩子今日或近 7 天的专注学习时长、坐姿专注表现，以及 AI 讲题错题本进度（还剩几道薄弱题未毕业、今天有几道到期该复习、已攻克毕业几道）。'
-            '当家长或孩子问「今天专注学了多久」「今天坐姿怎么样」「这周学习情况如何」「错题本还剩几道题」「今天有几道错题要复习」时调用。'
-        ),
+        'description': '查询孩子今日或近 7 天专注学习时长、坐姿表现及 AI 讲题错题本复习进度。',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'scope': {
                     'type': 'string',
                     'enum': ['all', 'today', 'week', 'mistakes'],
-                    'description': '查询侧重点：all(学习时长+错题进度综合)、today(今日专注与坐姿)、week(近7天趋势)、mistakes(错题本与艾宾浩斯复习)',
+                    'description': 'all综合/today今日/week近7天/mistakes错题本',
                 },
                 'open_ui': {
                     'type': 'boolean',
-                    'description': '若用户同时要求在屏幕上打开错题本/讲题主页查看，填 true',
+                    'description': '是否在屏幕打开错题本查看',
                 },
             },
         },
