@@ -403,11 +403,12 @@ def make_app(client: Client, display_ctl=None):
         except (TypeError, ValueError, OverflowError) as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         if display is not None:
-            try:
-                display.save({'auto': False})
-            except OSError:
-                pass
-            display.clear_preview()
+            if getattr(client, 'display', None) is not display:
+                try:
+                    await asyncio.to_thread(display.save, {'auto': False})
+                except OSError:
+                    pass
+                display.clear_preview()
             if getattr(client, 'display', None) is None and hasattr(client, 'events') and callable(getattr(display, 'snapshot', None)):
                 client.events.publish('display', display.snapshot())
         return web.json_response({'ok': True, 'brightness': value})

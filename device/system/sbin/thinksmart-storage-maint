@@ -313,8 +313,11 @@ def _trim_chat_db_in_process(db_path_str: str, keep_rows: int) -> bool:
         row = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'").fetchone()
         if row is None:
             return False
-        con.execute('DELETE FROM messages WHERE id NOT IN (SELECT id FROM messages ORDER BY id DESC LIMIT ?)', (int(keep_rows),))
+        cur = con.execute('DELETE FROM messages WHERE id NOT IN (SELECT id FROM messages ORDER BY id DESC LIMIT ?)', (int(keep_rows),))
         con.commit()
+        fl = con.execute('PRAGMA freelist_count').fetchone()
+        if (cur.rowcount or 0) > 0 or (fl and int(fl[0] or 0) > 0):
+            con.execute('VACUUM')
         con.execute('PRAGMA wal_checkpoint(TRUNCATE)')
         con.commit()
         return True
@@ -349,8 +352,10 @@ def _prune_hub_chat_db() -> tuple[bool, int]:
                 'import sqlite3, sys;'
                 'c = sqlite3.connect(sys.argv[1], timeout=5.0);'
                 'ok = c.execute("SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'messages\'").fetchone() is not None;'
-                'ok and c.execute("DELETE FROM messages WHERE id NOT IN (SELECT id FROM messages ORDER BY id DESC LIMIT ?)", (int(sys.argv[2]),));'
+                'cur = ok and c.execute("DELETE FROM messages WHERE id NOT IN (SELECT id FROM messages ORDER BY id DESC LIMIT ?)", (int(sys.argv[2]),));'
                 'c.commit();'
+                'fl = ok and c.execute("PRAGMA freelist_count").fetchone();'
+                'ok and (((cur.rowcount or 0) > 0 or (fl and int(fl[0] or 0) > 0)) and c.execute("VACUUM"));'
                 'ok and c.execute("PRAGMA wal_checkpoint(TRUNCATE)");'
                 'c.commit(); c.close();'
                 'sys.exit(0 if ok else 3)'
@@ -371,7 +376,27 @@ def _prune_hub_chat_db() -> tuple[bool, int]:
     return (trimmed, max(0, before_bytes - after_bytes))
 
 
+def _webkit_network_process_running(proc: str = '/proc') -> bool:
+    try:
+        names = os.listdir(proc)
+    except OSError:
+        return False
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, name, 'comm'), 'rb') as f:
+                comm = f.read(64).strip()
+            if comm.startswith(b'WebKitNetworkPr'):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _prune_kiosk_cache(now: float) -> tuple[int, int]:
+    if 'TS_KIOSK_CACHE_DIR' not in os.environ and _webkit_network_process_running():
+        return (0, 0)
     max_bytes = _env_int('TS_KIOSK_CACHE_MAX_BYTES', 20 * 1024 * 1024, minimum=64 * 1024)
     stale_age = _env_int('TS_KIOSK_CACHE_AGE_SEC', 7 * 86400, minimum=60)
     try:
@@ -470,6 +495,11 @@ def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
     freed_kiosk_cache = 0
     if (not _IS_ISOLATED) or ('TS_KIOSK_CACHE_DIR' in os.environ):
         removed_kiosk_cache, freed_kiosk_cache = _prune_kiosk_cache(now)
+
+    if not _IS_ISOLATED:
+        aec_cache = Path('/usr/local/lib/thinksmart-aec-bridge/__pycache__')
+        if aec_cache.is_dir() and not aec_cache.is_symlink():
+            shutil.rmtree(aec_cache, ignore_errors=True)
 
     journal_vacuumed = False
     if before.get('journal_bytes', 0) > 32 * 1024 * 1024 and os.environ.get('TS_SKIP_JOURNALCTL') != '1':

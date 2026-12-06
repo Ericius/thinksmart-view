@@ -1229,6 +1229,8 @@ class ImportJob:
         self.done = 0
         self.bytes = 0
         self.imported, self.skipped, self.failed = [], [], []
+        self._imported_n, self._skipped_n, self._failed_n = 0, 0, 0
+        self._done_released = False
         self.current = ''
         self.state = 'running'
         self.cancel = False
@@ -1236,10 +1238,13 @@ class ImportJob:
         self.finished = None
 
     def public(self) -> dict:
+        imp_n = self._imported_n if self._done_released else len(self.imported)
+        skp_n = self._skipped_n if self._done_released else len(self.skipped)
+        fail_n = self._failed_n if self._done_released else len(self.failed)
         return {'id': self.id, 'state': self.state, 'total': self.total, 'done': self.done,
                 'total_bytes': self.total_bytes, 'bytes': min(self.bytes, self.total_bytes), 'current': self.current,
-                'imported': len(self.imported), 'skipped': len(self.skipped), 'failed': self.failed[-20:],
-                'failed_count': len(self.failed), 'started': int(self.started),
+                'imported': imp_n, 'skipped': skp_n, 'failed': self.failed[-20:],
+                'failed_count': fail_n, 'started': int(self.started),
                 'finished': int(self.finished) if self.finished else None}
 
     def run(self):
@@ -1313,11 +1318,22 @@ class ImportJob:
             self.inflight_remaining = 0
             self.current = ''
             self.finished = time.time()
+            imp_n = len(self.imported)
+            skp_n = len(self.skipped)
+            fail_n = len(self.failed)
             if self.imported:
                 with contextlib.suppress(Exception):
                     _touch_local_sig('local', dest)
-            log.info('import %s: %d imported, %d skipped, %d failed', self.state, len(self.imported),
-                     len(self.skipped), len(self.failed))
+            self._imported_n = imp_n
+            self._skipped_n = skp_n
+            self._failed_n = fail_n
+            self._done_released = True
+            self.items = ()
+            self.imported.clear()
+            self.skipped.clear()
+            self.failed = self.failed[-20:]
+            self._reserved_left = None
+            log.info('import %s: %d imported, %d skipped, %d failed', self.state, imp_n, skp_n, fail_n)
 
 
 # ============================== Clash（mihomo）==============================
@@ -2860,6 +2876,12 @@ def _sqlite_delete_chat(db_path: Path, device: str, model: str = '', memory_only
                 if 'memory_progress' in tables:
                     con.execute('DELETE FROM memory_progress WHERE device=?', (device,))
             con.execute('COMMIT')
+            if deleted > 0:
+                with contextlib.suppress(sqlite3.Error):
+                    fl = con.execute('PRAGMA freelist_count').fetchone()
+                    if fl and int(fl[0] or 0) > 64:
+                        con.execute('VACUUM')
+                        con.execute('PRAGMA wal_checkpoint(TRUNCATE)')
             return deleted
         except BaseException:
             with contextlib.suppress(Exception):
@@ -7031,7 +7053,7 @@ class Admin:
                             _wr.write_eof()
                         _sock_buf = bytearray()
                         while len(_sock_buf) < 65536:
-                            _ch = await asyncio.wait_for(_rd.read(8192), timeout=12.0)
+                            _ch = await asyncio.wait_for(_rd.read(8192), timeout=40.0)
                             if not _ch:
                                 break
                             _sock_buf.extend(_ch[:65536 - len(_sock_buf)])

@@ -242,7 +242,7 @@ class DisplayControl:
                     b = hint.get('brightness', 100)
                     if type(b) not in (int, float) or not math.isfinite(b) or not 0 <= b <= 100:
                         raise ValueError('暂时无法读取屏幕设置')
-                    self.save({'auto': True, 'anchor': b})
+                    await asyncio.to_thread(self.save, {'auto': True, 'anchor': b})
                     self.clear_preview()
                 else:
                     # Freeze the current automatic level when switching to manual (avoid freezing night/dimmed 0%).
@@ -338,5 +338,5 @@ class DisplayControl:
         else:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3), trust_env=False) as session:
                 await _post_with(session)
-        self.save({'auto': False})
+        await asyncio.to_thread(self.save, {'auto': False})
         self.clear_preview()

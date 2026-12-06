@@ -420,6 +420,8 @@ while IFS= read -r -d '' f; do
   [[ "$rel" == *.example* ]] && continue
   install -D -m 0644 "$f" "/etc/systemd/system/$rel"
 done < <(find "$SCRIPT_DIR/configs/systemd-system" -type f -print0)
+rm -f /etc/systemd/system/thinksmart-client.service.d/aec-bridge.conf
+rm -rf /usr/local/lib/thinksmart-aec-bridge/__pycache__
 chmod 0755 /etc/systemd/system/mihomo.service.d 2>/dev/null || true
 
 install -d -o ubuntu -g ubuntu -m 0755 \

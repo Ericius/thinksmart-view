@@ -12,6 +12,7 @@ import time
 import sys
 import os
 import signal
+import socket
 import stat
 import threading
 import logging
@@ -473,12 +474,12 @@ class ProximitySensor:
         logger.warning("=== PROXIMITY DETECTED — WAKING SCREEN ===")
         self._above_count = 0
 
-        resume_webkit_if_idle()
         wake_val = read_wake_brightness()
         woke = False
         bp = Path(BACKLIGHT_PATH)
         if bp.is_symlink():
             logger.warning("Refusing symlink backlight path")
+            resume_webkit_if_idle()
             return False
         try:
             bp.write_text(f"{wake_val}\n")
@@ -500,8 +501,15 @@ class ProximitySensor:
                 logger.warning(f"Backlight write failed: {e}")
         except Exception as e:
             logger.warning(f"Backlight write failed: {e}")
+        resume_webkit_if_idle()
         if woke:
             self._last_wake_time = now
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ch:
+                    ch.setblocking(False)
+                    ch.sendto(b'{"wake": true}', str(HINT_PATH.parent / 'thinksmart-display.sock'))
+            except OSError:
+                pass
         return woke
 
     def run(self):

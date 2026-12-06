@@ -430,7 +430,7 @@ async def _speak(conn: "ConnectionHandler", heard: str, reply: str, cache: bool 
             conn.dialogue.put(Message(role="user", content=heard))
             conn.dialogue.put(Message(role="assistant", content=reply))
             from core.agent import chat_history
-            chat_history.sync(conn)
+            await asyncio.to_thread(chat_history.sync, conn)
         return True
     if conn.client_abort or conn.sentence_id != sid or turn_gen.stale(conn, gen):
         return "aborted"
@@ -438,7 +438,7 @@ async def _speak(conn: "ConnectionHandler", heard: str, reply: str, cache: bool 
         conn.dialogue.put(Message(role="user", content=heard))
         speak_txt(conn, reply, sentence_id=sid)
         from core.agent import chat_history
-        chat_history.sync(conn)
+        await asyncio.to_thread(chat_history.sync, conn)
     else:
         speak_txt(conn, reply, record_dialogue=False, sentence_id=sid)
     if use_cache:

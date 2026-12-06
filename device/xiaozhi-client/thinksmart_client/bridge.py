@@ -1803,6 +1803,10 @@ def _start():
     orig_argv = getattr(sys, 'orig_argv', None) or sys.argv
     if not _is_client_argv(orig_argv):
         return
+    nb = sys.modules.get('thinksmart_client.bridge')
+    if nb is not None and nb is not sys.modules.get(__name__) and getattr(nb, '_installed_native', False):
+        _disabled.set()
+        return
     # Diagnostics only: `kill -USR2 <thinksmart-client pid>` dumps every thread's Python stack to the
     # journal. XiaoZhi does not use SIGUSR2; nothing happens unless someone sends it.
     try:
@@ -1836,6 +1840,9 @@ def install_native(audio_mod, mcp_mod, app_mod) -> None:
     if _installed_native:
         return
     _installed_native = True
+    sc = sys.modules.get('sitecustomize')
+    if sc is not None and sc is not sys.modules.get(__name__) and hasattr(sc, '_disabled'):
+        sc._disabled.set()
     try:
         import faulthandler
         import signal

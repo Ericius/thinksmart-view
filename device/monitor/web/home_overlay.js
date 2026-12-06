@@ -2120,7 +2120,12 @@
   window.__tsDecorateBotMsg = (rcEl, m) => {
     const spec = m && m._tool ? detectRichSpec('', '', m._tool) : null;
     if (!spec) { deferredBotDecs.delete(rcEl); if (rcEl.innerHTML) fillRich(rcEl, null); rcEl.__rc = ''; rcEl.__sig = ''; return; }
-    if (!chatOpen()) { deferredBotDecs.set(rcEl, m); return; }
+    if (!chatOpen()) {
+      for (const k of deferredBotDecs.keys()) { if (!k || !k.isConnected) deferredBotDecs.delete(k); }
+      deferredBotDecs.set(rcEl, m);
+      while (deferredBotDecs.size > 64) { const oldest = deferredBotDecs.keys().next().value; if (oldest === undefined) break; deferredBotDecs.delete(oldest); }
+      return;
+    }
     deferredBotDecs.delete(rcEl);
     const q = askedBefore(m);
     if (spec.kind === 'weather') spec.city = extractCity(q, m.text);

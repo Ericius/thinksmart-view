@@ -10,5 +10,5 @@ ExecStart=/usr/local/sbin/thinksmart-storage-maint prune
 StandardInput=null
 StandardOutput=socket
 StandardError=journal
-TimeoutStartSec=15
+TimeoutStartSec=45
 Nice=10

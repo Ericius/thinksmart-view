@@ -355,6 +355,14 @@ class ChatDB:
                 c.execute("COMMIT")
                 self._mem_cache.pop(device, None)
                 self._prog_cache.pop(device, None)
+                if n > 0:
+                    try:
+                        fl = c.execute("PRAGMA freelist_count").fetchone()
+                        if fl and int(fl[0] or 0) > 64:
+                            c.execute("VACUUM")
+                            c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    except sqlite3.Error:
+                        pass
                 return n
             except BaseException:
                 c.execute("ROLLBACK")
@@ -697,7 +705,10 @@ def pending_summary(device: str, cfg: dict, config: dict):
     for name in sorted(store.models(device)):
         if is_agent(config, name):
             continue
-        rows = store.after(device, name, progress.get(name, 0))
+        rows = store.after(
+            device, name, progress.get(name, 0),
+            limit=SUMMARY_BATCH + max(int(cfg["max_messages"]) * 2, 60),
+        )
         start = select_window(rows, int(cfg["max_messages"]), int(cfg["max_tokens"]))
         batch += [{**r, "model": name} for r in rows[:start]]
     if len(batch) > SUMMARY_BATCH:
@@ -817,6 +828,11 @@ def maybe_summarize(conn) -> None:
         except Exception as e:
             logger.bind(tag=TAG).error(f"总结聊天记录失败: {e}")
         finally:
+            try:
+                hard_cap = max(int(cfg.get("retain_messages", 300)) * 4, int(cfg["display_limit"]) * 4, 1200)
+                db().prune_old(device, key[1], keep_recent=hard_cap, max_id=None)
+            except Exception:
+                pass
             with _summarizing_lock:
                 _summarizing.discard(device)
 

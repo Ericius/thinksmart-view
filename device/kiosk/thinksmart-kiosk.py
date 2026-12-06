@@ -1220,6 +1220,8 @@ def main():
     settings.set_media_playback_requires_user_gesture(False)
     if hasattr(settings, 'set_enable_page_cache'):
         settings.set_enable_page_cache(False)
+    if hasattr(settings, 'set_enable_offline_web_application_cache'):
+        settings.set_enable_offline_web_application_cache(False)
     for prop_name in ('enable-java', 'enable-back-forward-navigation-gestures', 'enable-dns-prefetching'):
         if hasattr(settings, 'find_property') and settings.find_property(prop_name) is not None:
             try:
@@ -1580,6 +1582,7 @@ def main():
     except (TypeError, ValueError):
         night_recycle_mb = NIGHT_RECYCLE_MB_DEFAULT
     night_state = {'last_at': -NIGHT_RECYCLE_COOLDOWN}
+    hung_state = {'bad_since': None, 'last_kill': -1800.0}
 
     def night_recycle_tick():
         try:
@@ -1600,9 +1603,14 @@ def main():
                 'limit_kb': night_recycle_mb * 1024,
             }
             if night_recycle_verdict(obs):
-                if _write_recycle_flag(runtime_dir, web_pid, rss_kb, seconds=25.0):
+                if _write_recycle_flag(runtime_dir, web_pid, rss_kb, seconds=45.0):
                     night_state['last_at'] = now_m
-                    prune_webkit_cache(cache_dir, conf)
+                    try:
+                        dt = getattr(WebKit2, 'WebsiteDataTypes', None)
+                        if dt is not None and hasattr(manager, 'clear'):
+                            manager.clear(dt.DISK_CACHE, 0, None, None, None)
+                    except Exception:
+                        pass
                     print(
                         f'<5>thinksmart-kiosk: 夜间息屏维护：WebKitWebProcess (pid={web_pid}) '
                         f'内存 {rss_kb // 1024} MB 超过阈值 {night_recycle_mb} MB，静默回收重建',
@@ -1610,13 +1618,65 @@ def main():
                     )
                     os.kill(web_pid, signal.SIGCONT)
                     os.kill(web_pid, signal.SIGTERM)
+
+                    def _ensure_old_web_gone(old_pid=web_pid):
+                        try:
+                            with open(f'/proc/{old_pid}/stat', 'rb') as f:
+                                raw_st = f.read(256)
+                            lp, rp = raw_st.find(b'('), raw_st.rfind(b')')
+                            if lp >= 0 and rp > lp and raw_st[lp + 1:rp].startswith(b'WebKitWebProces'):
+                                fields_st = raw_st[rp + 1:].split()
+                                if fields_st and fields_st[0] not in (b'Z', b'X'):
+                                    if hasattr(view, 'terminate_web_process'):
+                                        try:
+                                            view.terminate_web_process()
+                                        except Exception:
+                                            pass
+                                    os.kill(old_pid, signal.SIGKILL)
+                        except OSError:
+                            pass
+                        return False
+
+                    GLib.timeout_add_seconds(6, _ensure_old_web_gone)
         except Exception as exc:
             print(f'<4>thinksmart-kiosk: night_recycle_tick error: {type(exc).__name__}', flush=True)
+        return True
+
+    def hung_watchdog_tick():
+        try:
+            now_m = time.monotonic()
+            if selfcheck.status == 'bad' and selfcheck.reason == 'page-unresponsive' and not web_process_paused():
+                if hung_state['bad_since'] is None:
+                    hung_state['bad_since'] = now_m
+                elif (
+                    (now_m - hung_state['bad_since']) >= 180.0
+                    and (now_m - float(getattr(selfcheck, 'touch_at', now_m))) >= 30.0
+                    and (now_m - hung_state['last_kill']) >= 1800.0
+                ):
+                    hung_state['last_kill'] = now_m
+                    hung_state['bad_since'] = None
+                    web_pid, _ = webkit_web_process_rss_kb()
+                    print('<3>thinksmart-kiosk: 网页渲染进程持续无响应超过 5 分钟，强制终止重建自愈', flush=True)
+                    if hasattr(view, 'terminate_web_process'):
+                        try:
+                            view.terminate_web_process()
+                        except Exception:
+                            pass
+                    if web_pid > 0:
+                        try:
+                            os.kill(web_pid, signal.SIGKILL)
+                        except OSError:
+                            pass
+            else:
+                hung_state['bad_since'] = None
+        except Exception as exc:
+            print(f'<4>thinksmart-kiosk: hung_watchdog_tick error: {type(exc).__name__}', flush=True)
         return True
 
     reload()
     selfcheck.start()
     GLib.timeout_add_seconds(NIGHT_RECYCLE_CHECK_SECONDS, night_recycle_tick)
+    GLib.timeout_add_seconds(60, hung_watchdog_tick)
     GLib.timeout_add_seconds(5, _trim_boot_heap)
     Gtk.main()
 

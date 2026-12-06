@@ -179,6 +179,11 @@
     });
   }
 
+  let activeFastTapRel = null;
+  window.addEventListener('blur', () => {
+    if (activeFastTapRel) activeFastTapRel();
+  });
+
   // 按下就执行（用在不滚动的按键和标签上；滚动列表里的按钮用 click，滑动时不会误点）
   function fastTap(container, selector, handler) {
     if (!container) return;
@@ -186,6 +191,14 @@
     const stopRep = () => {
       if (repDelay) { clearTimeout(repDelay); repDelay = 0; }
       if (repTick) { clearInterval(repTick); repTick = 0; }
+    };
+    const rel = () => {
+      stopRep();
+      if (activeFastTapRel === rel) activeFastTapRel = null;
+      if (!act) return;
+      const b = act; act = null;
+      clearTimeout(b._tlT);
+      b._tlT = setTimeout(() => b.classList.remove('tl-press'), Math.max(0, 85 - (performance.now() - (b._tlAt || 0))));
     };
     container.addEventListener('pointerdown', e => {
       if (e.button && e.button !== 0) return;
@@ -196,6 +209,7 @@
       if (act && act !== el) act.classList.remove('tl-press');
       clearTimeout(el._tlT);
       act = el; el._tlAt = performance.now();
+      activeFastTapRel = rel;
       el.classList.add('tl-press');
       handler(el, e);
       if (el.dataset && (el.dataset.dk === 'BS' || el.dataset.fxk === 'BS')) {
@@ -208,17 +222,9 @@
         }, 400);
       }
     });
-    const rel = () => {
-      stopRep();
-      if (!act) return;
-      const b = act; act = null;
-      clearTimeout(b._tlT);
-      b._tlT = setTimeout(() => b.classList.remove('tl-press'), Math.max(0, 85 - (performance.now() - (b._tlAt || 0))));
-    };
     container.addEventListener('pointerup', rel);
     container.addEventListener('pointercancel', rel);
     container.addEventListener('pointerleave', rel);
-    window.addEventListener('blur', rel);
   }
 
   function bindPressFx() {

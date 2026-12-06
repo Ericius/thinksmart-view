@@ -634,6 +634,7 @@ html[data-theme="light"] .step-dot-btn.cur { background: #cbe3dd; border-color: 
 }
 html[data-theme="light"] .toast { background: #18191b; color: #faf8f4; border-color: #18191b; }
 .toast.show { opacity: 1; }
+body.motion-paused *, body.motion-paused *::before, body.motion-paused *::after { animation-play-state: paused !important; transition: none !important; }
 
 /* ===== 2026-11-17 Claude：AI 讲题细节打磨（字号不小于 14px、孩子手指够得着的按钮、一页一个主按钮、等待状态） ===== */
 :root { --acc-soft: #142c22; --acc-text: #b9f5d9; --amb-soft: #261f12; }
@@ -3073,18 +3074,23 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
       }
       if (visVal === false) {
         subVis = false;
+        document.body.classList.toggle('motion-paused', true);
         blurActiveInput();
         if (motionSimTimer) { clearInterval(motionSimTimer); motionSimTimer = 0; }
         syncTutorBgTimers();
         stopCameraPreviewLoop(true);
+        scheduleFrozenCamBgRelease();
         stopLessonPlayback(true);
         stopDictationPlayback(false);
         cancelVoiceRecSilent();
       } else if (visVal === true) {
         subVis = true;
+        document.body.classList.toggle('motion-paused', !!document.hidden);
+        if (camBgReleaseT) { clearTimeout(camBgReleaseT); camBgReleaseT = 0; }
         syncTutorBgTimers();
         tickClock();
         resumeSilentStep0IfStranded();
+        restoreFrozenCamPreview();
         if (session && (session.status === 'thinking' || session.status === 'streaming')) {
           syncBoardWait();
           startSessionPoll();
@@ -3095,17 +3101,21 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
   });
 
   document.addEventListener('visibilitychange', () => {
+    document.body.classList.toggle('motion-paused', !subVis || !!document.hidden);
     syncTutorBgTimers();
     if (document.hidden) {
       blurActiveInput();
       if (motionSimTimer) { clearInterval(motionSimTimer); motionSimTimer = 0; }
       stopCameraPreviewLoop(true);
+      scheduleFrozenCamBgRelease();
       stopLessonPlayback(true);
       stopDictationPlayback(false);
       cancelVoiceRecSilent();
     } else if (subVis) {
+      if (camBgReleaseT) { clearTimeout(camBgReleaseT); camBgReleaseT = 0; }
       tickClock();
       resumeSilentStep0IfStranded();
+      restoreFrozenCamPreview();
       if (session && (session.status === 'thinking' || session.status === 'streaming')) {
         syncBoardWait();
         startSessionPoll();
@@ -4018,7 +4028,7 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
     }
   }
 
-  let camRawW = 648, camRawH = 486, camLastSeq = -1, camObjUrl = '', camFetchCtl = null, camDragActive = false, camLayoutW = 0, camLayoutH = 0, camStageBusy = false;
+  let camRawW = 648, camRawH = 486, camLastSeq = -1, camObjUrl = '', camFetchCtl = null, camDragActive = false, camLayoutW = 0, camLayoutH = 0, camStageBusy = false, camBgReleaseT = 0;
   const camBlobPool = [];
   function setCamPreviewBlob(blob, syncDims = false) {
     const img = $('camPreviewImg');
@@ -4044,8 +4054,29 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
     img.onerror = cleanupPool;
     img.src = nextObj;
   }
-  function releaseCamPreviewBlobs() {
-    const keepFrozenUrl = (camState && camState.connected && camState.frozen && camObjUrl) ? camObjUrl : '';
+  function scheduleFrozenCamBgRelease() {
+    if (camBgReleaseT) return;
+    if (!camState || !camState.connected || !camState.frozen || !camObjUrl) return;
+    camBgReleaseT = setTimeout(() => {
+      camBgReleaseT = 0;
+      if (!subVis || document.hidden) releaseCamPreviewBlobs(true);
+    }, 60000);
+  }
+  async function restoreFrozenCamPreview() {
+    if (!subVis || document.hidden) return;
+    if (!camState || !camState.connected || !camState.frozen || camObjUrl) return;
+    if (currentView !== 'camera' || (camSubMode === 'cowrite' && !cwAlignPeekOn)) return;
+    try {
+      const r = await fetch('/api/tutor/camera/frame.jpg?raw=1&after=-1', { cache: 'no-store' });
+      if (r.ok && subVis && !document.hidden && camState && camState.connected && camState.frozen) {
+        const blob = await r.blob();
+        if (blob && blob.size > 256) setCamPreviewBlob(blob, false);
+      }
+    } catch (e) {}
+  }
+  function releaseCamPreviewBlobs(forceClearFrozen = false) {
+    if (camBgReleaseT) { clearTimeout(camBgReleaseT); camBgReleaseT = 0; }
+    const keepFrozenUrl = (!forceClearFrozen && camState && camState.connected && camState.frozen && camObjUrl) ? camObjUrl : '';
     for (let i = camBlobPool.length - 1; i >= 0; i--) {
       const u = camBlobPool[i];
       if (keepFrozenUrl && u === keepFrozenUrl) continue;

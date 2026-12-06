@@ -1870,7 +1870,7 @@ class ConnectionHandler:
             from core.agent import llm_router
             hub_connections.unregister(self)
             llm_router.on_conn_close(self)
-            chat_history.sync_all(self)
+            await asyncio.to_thread(chat_history.sync_all, self)
 
             # 清理 VAD 连接资源
             if (

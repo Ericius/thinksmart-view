@@ -1498,10 +1498,10 @@ class Client:
         self._brightness_set_at = time.monotonic()
         self.screen.brightness(clamped, force=True)
         self.screen.dim(False)
-        config.save(brightness=self.screen.level)
+        await asyncio.to_thread(lambda: config.save(brightness=self.screen.level))
         if self.display is not None:
             try:
-                self.display.save({'auto': False})
+                await asyncio.to_thread(self.display.save, {'auto': False})
                 self.display.clear_preview()
                 if callable(getattr(self.display, 'snapshot', None)) and hasattr(self, 'events'):
                     self.events.publish('display', self.display.snapshot())

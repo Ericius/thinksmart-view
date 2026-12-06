@@ -8462,7 +8462,7 @@ def start_aec_unix_server():
                                     old.close()
                                 except Exception:
                                     pass
-                        while len(engine.aec_clients) >= 2:
+                        while len(engine.aec_clients) >= 1:
                             evict = next(iter(engine.aec_clients))
                             engine.aec_clients.pop(evict, None)
                             with contextlib.suppress(Exception):

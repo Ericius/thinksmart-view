@@ -7,6 +7,7 @@ import os
 import re
 import select
 import signal
+import socket
 import stat
 import subprocess
 import threading
@@ -269,12 +270,18 @@ def wake_display(reason: str) -> bool:
     if last_wake is not None and now - last_wake < WAKE_COOLDOWN_SECONDS:
         return False
 
-    resume_webkit_if_idle()
     wake_val = read_wake_brightness()
     ok_bl = write_brightness(wake_val)
+    resume_webkit_if_idle()
     if ok_bl:
         last_wake = now
         last_accel = None
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ch:
+                ch.setblocking(False)
+                ch.sendto(b'{"wake": true}', str(HINT_PATH.parent / 'thinksmart-display.sock'))
+        except OSError:
+            pass
     log(f'wake ({reason}): bl={"ok" if ok_bl else "fail"} ({wake_val}) drm={drm_state()}')
     return ok_bl
 
