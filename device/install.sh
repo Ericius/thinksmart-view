@@ -554,8 +554,9 @@ systemctl enable \
   thinksmart-zram.service thinksmart-ssh-hostkeys.service \
   thinksmart-client.service thinksmart-admin.socket thinksmart-tutor.socket \
   thinksmart-admin-secret.service thinksmart-storage-maint.socket \
+  thinksmart-storage-maint.timer \
   thinksmart-admin.service thinksmart-tutor.service 2>/dev/null || true
-systemctl start thinksmart-admin-secret.service thinksmart-storage-maint.socket 2>/dev/null || true
+systemctl start thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-storage-maint.timer 2>/dev/null || true
 
 # 若为热更新且无活跃对讲通话，自动平滑热重启安全业务守护（严禁重启 mic / pipewire / wireplumber / intercom-tunnel）
 if [ ! -e /run/user/1000/intercom-call-active ]; then

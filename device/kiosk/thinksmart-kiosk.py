@@ -560,38 +560,42 @@ def reachable(url):
 
 
 def prune_webkit_cache(cache_dir, conf=None):
-    """Cap WebKit HTTP disk cache on eMMC without touching cookies/localStorage in data_dir."""
+    """Cap WebKit HTTP/CacheStorage disk cache on eMMC without touching cookies/localStorage in data_dir."""
     try:
         max_mb = max(4, int((conf or {}).get('CACHE_MAX_MB', '16')))
     except (TypeError, ValueError):
         max_mb = 16
-    wc = os.path.join(cache_dir, 'WebKitCache')
-    try:
-        st = os.lstat(wc)
-    except OSError:
-        return False
-    if not stat.S_ISDIR(st.st_mode):
-        return False
+    dirs = []
     total = 0
-    stack = [wc]
-    while stack:
-        cur = stack.pop()
+    for sub in ('WebKitCache', 'CacheStorage'):
+        dp = os.path.join(cache_dir, sub)
         try:
-            with os.scandir(cur) as it:
-                for entry in it:
-                    try:
-                        est = entry.stat(follow_symlinks=False)
-                    except OSError:
-                        continue
-                    if stat.S_ISDIR(est.st_mode):
-                        stack.append(entry.path)
-                    elif stat.S_ISREG(est.st_mode):
-                        total += est.st_size
+            st = os.lstat(dp)
         except OSError:
             continue
-    if total <= max_mb * 1024 * 1024:
+        if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode):
+            continue
+        dirs.append(dp)
+        stack = [dp]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            est = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if stat.S_ISDIR(est.st_mode):
+                            stack.append(entry.path)
+                        elif stat.S_ISREG(est.st_mode):
+                            total += est.st_size
+            except OSError:
+                continue
+    if total <= max_mb * 1024 * 1024 or not dirs:
         return False
-    shutil.rmtree(wc, ignore_errors=True)
+    for dp in dirs:
+        shutil.rmtree(dp, ignore_errors=True)
     return True
 
 
@@ -740,6 +744,157 @@ def web_process_paused(parent=None, proc='/proc'):
 
 def home_status_path():
     return os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/run/user/%d' % os.getuid(), HOME_STATUS_FILE)
+
+
+NIGHT_RECYCLE_MB_DEFAULT = 420
+NIGHT_RECYCLE_WINDOW = ((3, 30), (5, 0))
+NIGHT_RECYCLE_TOUCH_IDLE = 1800.0
+NIGHT_RECYCLE_COOLDOWN = 82800.0
+NIGHT_RECYCLE_CHECK_SECONDS = 300
+NIGHT_BACKLIGHT_PATH = '/sys/class/backlight/backlight/brightness'
+
+
+def webkit_web_process_rss_kb(parent=None, proc='/proc'):
+    """Return (pid, rss_kb) for the largest WebKitWebProcess descendant of parent, else (0, 0)."""
+    parent_b = str(os.getpid() if parent is None else parent).encode()
+    try:
+        names = os.listdir(proc)
+    except OSError:
+        return (0, 0)
+    procs = {}
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, name, 'stat'), 'rb') as f:
+                raw = f.read(512)
+        except OSError:
+            continue
+        lp, rp = raw.find(b'('), raw.rfind(b')')
+        if lp < 0 or rp < lp:
+            continue
+        fields = raw[rp + 1:].split()
+        if len(fields) >= 2:
+            procs[name.encode()] = (raw[lp + 1:rp], fields[0], fields[1])
+    best_pid, best_rss = 0, 0
+    for pid_b, (comm, st, ppid) in procs.items():
+        if not comm.startswith(b'WebKitWebProces') or st in (b'Z', b'X'):
+            continue
+        cur = ppid
+        owned = False
+        for _ in range(4):
+            if cur == parent_b:
+                owned = True
+                break
+            info = procs.get(cur)
+            if not info:
+                break
+            cur = info[2]
+        if not owned:
+            continue
+        pid_s = pid_b.decode('ascii', 'ignore')
+        rss_kb = 0
+        try:
+            with open(os.path.join(proc, pid_s, 'status'), 'r', encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    if line.startswith('VmRSS:'):
+                        parts = line.split()
+                        if len(parts) >= 2 and parts[1].isdigit():
+                            rss_kb = int(parts[1])
+                        break
+        except OSError:
+            continue
+        pid_i = int(pid_s)
+        if rss_kb > best_rss or (rss_kb == best_rss and pid_i > best_pid):
+            best_pid, best_rss = pid_i, rss_kb
+    return (best_pid, best_rss)
+
+
+def night_recycle_verdict(obs):
+    """True only during 03:30-05:00 while blanked/paused, untouched >=30m, unbusy, cooled down, and RSS >= limit."""
+    hm = obs.get('hm')
+    if not (isinstance(hm, tuple) and len(hm) == 2 and NIGHT_RECYCLE_WINDOW[0] <= hm < NIGHT_RECYCLE_WINDOW[1]):
+        return False
+    if not obs.get('paused'):
+        return False
+    bl = obs.get('brightness')
+    if bl is None or bl > 10:
+        return False
+    if obs.get('welcome') or obs.get('busy_flags'):
+        return False
+    if (obs.get('touch_idle') or 0.0) < NIGHT_RECYCLE_TOUCH_IDLE:
+        return False
+    if (obs.get('recycle_gap') or 0.0) < NIGHT_RECYCLE_COOLDOWN:
+        return False
+    if (obs.get('pid') or 0) <= 0:
+        return False
+    limit_kb = int(obs.get('limit_kb') or (NIGHT_RECYCLE_MB_DEFAULT * 1024))
+    return (obs.get('rss_kb') or 0) >= limit_kb
+
+
+def _read_backlight_int(path=NIGHT_BACKLIGHT_PATH):
+    try:
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+        fd = os.open(path, flags)
+        try:
+            return int(os.read(fd, 64).decode('ascii', errors='replace').strip())
+        finally:
+            os.close(fd)
+    except (OSError, ValueError):
+        return None
+
+
+def _night_recycle_busy(runtime_dir):
+    for name in ('uxplay-mirroring-active', 'intercom-call-active', 'uxplay-audio-active'):
+        if os.path.lexists(os.path.join(runtime_dir, name)):
+            return True
+    now = time.time()
+    sp = os.path.join(runtime_dir, 'thinksmart-tutor-speaking')
+    try:
+        if not os.path.islink(sp) and os.path.isfile(sp):
+            with open(sp, 'r', encoding='utf-8', errors='replace') as f:
+                if float(f.read(64).strip() or 0) > now:
+                    return True
+    except (OSError, ValueError):
+        pass
+    sr = os.path.join(runtime_dir, 'thinksmart-sunrise.json')
+    try:
+        if not os.path.islink(sr) and os.path.isfile(sr):
+            with open(sr, 'r', encoding='utf-8', errors='replace') as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                st = d.get('start')
+                ramp = d.get('ramp')
+                hold = d.get('hold')
+                if isinstance(st, (int, float)) and isinstance(ramp, (int, float)) and isinstance(hold, (int, float)):
+                    if st <= now < st + ramp + hold:
+                        return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def _write_recycle_flag(runtime_dir, web_pid, rss_kb, seconds=25.0):
+    target = os.path.join(runtime_dir, 'thinksmart-kiosk-recycle')
+    tmp = os.path.join(runtime_dir, f'.thinksmart-kiosk-recycle.{os.getpid()}.tmp')
+    try:
+        if os.path.islink(target) or os.path.islink(tmp):
+            return False
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
+        fd = os.open(tmp, flags, 0o644)
+        try:
+            payload = json.dumps({'until': time.time() + float(seconds), 'pid': int(web_pid), 'rss_kb': int(rss_kb)})
+            os.write(fd, payload.encode('utf-8'))
+        finally:
+            os.close(fd)
+        os.replace(tmp, target)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
 
 
 def same_origin(a, b):
@@ -1420,8 +1575,48 @@ def main():
             pass
         return False
 
+    try:
+        night_recycle_mb = max(256, min(900, int(conf.get('WEBKIT_NIGHT_RECYCLE_MB', str(NIGHT_RECYCLE_MB_DEFAULT)) or NIGHT_RECYCLE_MB_DEFAULT)))
+    except (TypeError, ValueError):
+        night_recycle_mb = NIGHT_RECYCLE_MB_DEFAULT
+    night_state = {'last_at': -NIGHT_RECYCLE_COOLDOWN}
+
+    def night_recycle_tick():
+        try:
+            runtime_dir = os.environ.get('XDG_RUNTIME_DIR') or '/run/user/%d' % os.getuid()
+            lt = time.localtime()
+            now_m = time.monotonic()
+            web_pid, rss_kb = webkit_web_process_rss_kb()
+            obs = {
+                'hm': (lt.tm_hour, lt.tm_min),
+                'paused': web_process_paused(),
+                'brightness': _read_backlight_int(),
+                'welcome': bool(state.get('welcome')),
+                'busy_flags': _night_recycle_busy(runtime_dir),
+                'touch_idle': now_m - float(getattr(selfcheck, 'touch_at', now_m)),
+                'recycle_gap': now_m - night_state['last_at'],
+                'pid': web_pid,
+                'rss_kb': rss_kb,
+                'limit_kb': night_recycle_mb * 1024,
+            }
+            if night_recycle_verdict(obs):
+                if _write_recycle_flag(runtime_dir, web_pid, rss_kb, seconds=25.0):
+                    night_state['last_at'] = now_m
+                    prune_webkit_cache(cache_dir, conf)
+                    print(
+                        f'<5>thinksmart-kiosk: 夜间息屏维护：WebKitWebProcess (pid={web_pid}) '
+                        f'内存 {rss_kb // 1024} MB 超过阈值 {night_recycle_mb} MB，静默回收重建',
+                        flush=True,
+                    )
+                    os.kill(web_pid, signal.SIGCONT)
+                    os.kill(web_pid, signal.SIGTERM)
+        except Exception as exc:
+            print(f'<4>thinksmart-kiosk: night_recycle_tick error: {type(exc).__name__}', flush=True)
+        return True
+
     reload()
     selfcheck.start()
+    GLib.timeout_add_seconds(NIGHT_RECYCLE_CHECK_SECONDS, night_recycle_tick)
     GLib.timeout_add_seconds(5, _trim_boot_heap)
     Gtk.main()
 

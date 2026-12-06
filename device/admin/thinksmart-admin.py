@@ -387,6 +387,32 @@ class Auth:
             if token and self._sess.pop(hashlib.sha256(token.encode()).hexdigest(), None) is not None:
                 self._save()
 
+    def purge_expired(self, now: int | None = None) -> int:
+        cur = int(time.time()) if now is None else int(now)
+        with self._lock:
+            self._load()
+            if not self._sess:
+                return 0
+            expired = []
+            for k, s in self._sess.items():
+                if not isinstance(s, dict):
+                    expired.append(k)
+                    continue
+                try:
+                    seen, ttl = int(s.get('seen', 0)), int(s.get('ttl', SHORT_SESSION))
+                except (TypeError, ValueError):
+                    expired.append(k)
+                    continue
+                if cur - seen > ttl:
+                    expired.append(k)
+            if not expired:
+                return 0
+            for k in expired:
+                self._sess.pop(k, None)
+            with contextlib.suppress(OSError):
+                self._save()
+            return len(expired)
+
     def revoke_all(self, keep_token=None):
         with self._lock:
             self._load()
@@ -9548,6 +9574,7 @@ def make_app(admin: Admin) -> web.Application:
 
         async def _purge_loop():
             ticks = 0
+            last_deep_trim = 0.0
             while True:
                 if ticks % 60 == 0:
                     with contextlib.suppress(Exception):
@@ -9555,17 +9582,26 @@ def make_app(admin: Admin) -> web.Application:
                 await asyncio.sleep(60)
                 ticks += 1
                 with contextlib.suppress(Exception):
-                    if (
-                        admin.active_reqs == 0
-                        and admin.ws_count == 0
-                        and (time.monotonic() - admin.last_active_mono) >= 180.0
-                    ):
+                    now_m = time.monotonic()
+                    idle_elapsed = now_m - admin.last_active_mono
+                    if admin.active_reqs == 0 and admin.ws_count == 0 and idle_elapsed >= 180.0:
                         admin._invalidate_songs_cache()
                         admin._ms_http_memo = None
+                        _STORAGE_CACHE['data'] = None
+                        _STORAGE_CACHE['at'] = 0.0
                         c_ui = getattr(admin, '_clash_ui_cache', None)
                         if isinstance(c_ui, dict):
                             c_ui.clear()
-                        _trim_admin_heap_now()
+                        deep_idle = (
+                            idle_elapsed >= 900.0
+                            and not (admin.job and admin.job.state == 'running')
+                        )
+                        if deep_idle and (now_m - last_deep_trim) >= 600.0:
+                            last_deep_trim = now_m
+                            await loop.run_in_executor(None, admin.auth.purge_expired)
+                            _trim_admin_heap_now(force=True)
+                        else:
+                            _trim_admin_heap_now()
         app_[PURGE_TASK_KEY] = asyncio.ensure_future(_purge_loop())
 
     async def _shutdown(_app):

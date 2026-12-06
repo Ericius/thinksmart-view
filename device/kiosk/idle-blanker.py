@@ -265,6 +265,15 @@ def read_night_view(now=None):
     return _num(until) and (time.time() if now is None else now) < until
 
 
+def kiosk_recycle_active(now=None, flag_path=None):
+    """Temporary unpause window while kiosk recycles an overgrown renderer during blanked night hours."""
+    p = HINT_PATH.parent / "thinksmart-kiosk-recycle" if flag_path is None else Path(flag_path)
+    data = _read_flag_json(p)
+    until = data.get("until") if data else None
+    cur = time.time() if now is None else now
+    return _num(until) and cur < until <= cur + 60.0
+
+
 def read_sunrise(now=None):
     """温柔叫醒 while it is due: {"start", "ramp", "hold", "max", "stopped"} (epoch seconds / seconds / panel %), else None."""
     if not _night_rules():
@@ -941,7 +950,7 @@ def _run_loop(fds, preview=None):
         if blanked and not overlay_active:
             if last_render_check is None or now - last_render_check >= RENDER_RECHECK:
                 last_render_check = now
-                set_blank_render_paused(True)
+                set_blank_render_paused(not kiosk_recycle_active())
 
         if not blanked:
             # ALS auto-brightness while screen is on (not in the sleep hours or at the user's level)

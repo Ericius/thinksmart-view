@@ -1109,6 +1109,8 @@ if MANIFEST or STALE:
                 run(['systemctl', 'enable', '--now', 'thinksmart-admin-secret.service'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-storage-maint.socket'):
                 run(['systemctl', 'enable', '--now', 'thinksmart-storage-maint.socket'], check=False)
+            if os.path.isfile('/etc/systemd/system/thinksmart-storage-maint.timer'):
+                run(['systemctl', 'enable', '--now', 'thinksmart-storage-maint.timer'], check=False)
         if any(m['remote_path'].startswith(('/home/ubuntu/.config/systemd/user/', '/etc/systemd/user/')) for m in MANIFEST):
             run_u(['systemctl', '--user', 'daemon-reload'], check=False)
     if need_udev_reload:
