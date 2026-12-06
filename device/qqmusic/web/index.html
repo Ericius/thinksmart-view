@@ -3109,7 +3109,7 @@ function selectUsbPlaylist(btnEl) {
 }
 
 let selectedTopId = 26, topReqSeq = 0, topLoading = false;
-async function loadToplist(topId, btnEl) {
+async function loadToplist(topId, btnEl, forceRefresh = false) {
   selectedTopId = topId;
   const reqSeq = ++topReqSeq;
   topLoading = true;
@@ -4577,7 +4577,7 @@ let wakeRailClock = () => {};
     for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, e => { if (e.isPrimary !== false) clearDown(); }, true);
     addEventListener('blur', clearDown);
     document.addEventListener('visibilitychange', () => { if (document.hidden) clearDown(); });
-    addEventListener('message', e => { if (e.data && (e.data.visible === false || e.data.vis === false)) clearDown(); });
+    addEventListener('message', e => { if (e.origin === PO && e.data && (e.data.visible === false || e.data.vis === false)) clearDown(); });
   }
   const SKIP = 'input, textarea, select, canvas, [data-own-drag], #progTrack';
   const DRAG_GUARD = 'input[type="range"], #progTrack';

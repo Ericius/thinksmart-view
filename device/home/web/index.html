@@ -2079,6 +2079,13 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
   .mp-tab { font-size: 22px; padding: 0 18px; }
 }
 </style>
+<style id="claude-r26">
+/* 2026-12-06 Claude r26：天气详情横屏的统计格，长数值（如 -11°/100%）缩小一号，不再被省略号截掉 */
+@media (orientation: landscape) { .wp-st b.wp-fit { font-size: 16px; } }
+/* 2026-12-06 Claude r26：竖屏逐时预报的温度曲线（原 top 70px）压在「降水 49%」/「阴」那一行上（那一行到 86px 才结束）。
+   竖屏把时间行高收到 20px、去掉列里的空隙，省出 6px，曲线从 76px 开始；圆点仍在风向两行（132px 起）上面。 */
+@media (orientation: portrait) { .wp-hhm { line-height: 20px; } .wp-htop { gap: 0; } .wp-hsvg { top: 76px; } }
+</style>
 </head>
 <body class="dock-one">
 <svg width="0" height="0" style="position:absolute;overflow:hidden;pointer-events:none" aria-hidden="true">
@@ -3099,12 +3106,24 @@ function renderWeatherPage() {
 
   const alLifted = a => /解除/.test((a && a.title) || '');   // 2026-11-18 Claude: 「解除」 notices are not warnings
   const alertsRaw = Array.isArray(d.alerts) ? d.alerts : [];
-  const alerts = alertsRaw.filter(a => !alLifted(a)).concat(alertsRaw.filter(alLifted));
+  // 2026-12-06 Claude r26：同时有几条预警时最严重的排前面（红 > 橙 > 黄 > 蓝），顶上按钮显示它；按钮上去掉标题里的
+  // 发布时间（「北京市气象台2026年12月6日09时00分发布暴雪蓝色预警信号」原来只露出到「…发布」），去掉后还太长就只写
+  // 「暴雪蓝色预警」（已解除的写「解除道路结冰黄色预警」）。点开的弹窗里仍是完整标题。
+  const AL_RANK = { red: 4, orange: 3, yellow: 2, blue: 1 };
+  const AL_CN = { red: '红色', orange: '橙色', yellow: '黄色', blue: '蓝色' };
+  const alActive = alertsRaw.filter(a => !alLifted(a)).map((a, i) => [a, i])
+    .sort((x, y) => ((AL_RANK[y[0].color] || 0) - (AL_RANK[x[0].color] || 0)) || (x[1] - y[1])).map(x => x[0]);
+  const alerts = alActive.concat(alertsRaw.filter(alLifted));
+  const alShort = a => {
+    let t = String((a && a.title) || '').replace(/(?:\d{4}年)?\d{1,2}月\d{1,2}日(?:\d{1,2}时(?:\d{1,2}分)?)?/g, '').replace(/预警信号$/, '预警').trim();
+    if ((!t || t.length > 16) && a.type && AL_CN[a.color]) t = `${alLifted(a) ? '解除' : ''}${a.type}${AL_CN[a.color]}预警`;
+    return t || '气象预警';
+  };
   const alBtn = $('wpAlertBtn');
   if (alerts.length) {
     const a0 = alerts[0];
     alBtn.className = 'wp-alert' + (alLifted(a0) ? ' lifted' : (a0.color === 'blue' || a0.color === 'yellow' ? ' warn' : ''));
-    setText(alBtn, alLifted(a0) ? a0.title : `⚠ ${a0.title}`);
+    setText(alBtn, alLifted(a0) ? alShort(a0) : `⚠ ${alShort(a0)}`);
     setDisp(alBtn, 'inline-flex');
     alBtn.onclick = () => openModal(`<h3>气象预警${closeBtn}</h3><div class="wp-al-list">${alerts.map(a => `<div class="wp-al lv-${esc(a.color || 'blue')}${alLifted(a) ? ' lifted' : ''}"><b>${esc(a.title || '')}</b><p>${esc(a.text || '')}</p></div>`).join('')}</div><div class="m-actions" style="margin-top:20px"><button class="btn sky" onclick="closeModal()">知道了</button></div>`);
   } else {
@@ -3142,7 +3161,8 @@ function renderWeatherPage() {
     ['降水量', precipVal],
     ['露点 / 云量', dewCloud],
   ];
-  $('wpStats').innerHTML = stats.map(([k, v]) => `<div class="wp-st"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+  // 2026-12-06 Claude r26：冬天露点两位负数、云量 100% 时（-11°/100%）横屏格子放不下，超过 8 个字的数值缩到 16px。
+  $('wpStats').innerHTML = stats.map(([k, v]) => `<div class="wp-st"><span>${esc(k)}</span><b${String(v).length > 8 ? ' class="wp-fit"' : ''}>${esc(v)}</b></div>`).join('');
 
   $('wpAirPill').innerHTML = airBadge;
   setText($('wpAirPri'), air && air.primary ? `${orientPortraitMql.matches ? '首要' : '首要污染物'} ${air.primary}` : (air && air.aqi ? '国标实时监测' : ''));
@@ -7183,6 +7203,8 @@ async function openMessages(initTab) {
       const v = Math.max(0, Math.min(100, Math.round(+e.target.value || 0)));
       syncRangeFill($('mpAlVol'), v);
       setText($('mpAlVolVal'), `${v}%`);
+      if (alState) alState.volume = v;
+      etagCache.delete('/api/home/alarms');
       clearTimeout(alVolTimer);
       alVolTimer = setTimeout(() => { api('/api/home/alarms', { action: 'volume', volume: v }).catch(() => {}); }, 120);
     };
@@ -7193,14 +7215,22 @@ async function openMessages(initTab) {
       if (!b) return;
       const t = b.dataset.tone;
       const mySeq = ++alToneSeq;
+      const prevTone = alState ? alState.tone : '';
       if (alState) alState.tone = t;
+      etagCache.delete('/api/home/alarms');
       $('mpAlTones').querySelectorAll('.al-tone').forEach(x => x.classList.toggle('on', x === b));
       try {
         await api('/api/home/alarms', { action: 'tone', tone: t });
         if (mySeq !== alToneSeq || ep !== modalEpoch || !$('mpAlarmPane') || $('mpAlarmPane').style.display === 'none') return;
         await api('/api/home/alarms', { action: 'preview_tone', tone: t });
         if (mySeq === alToneSeq && ep === modalEpoch) toast(`试听铃声：${b.textContent}`);
-      } catch (err) { if (mySeq === alToneSeq && ep === modalEpoch) toast('切换铃声失败'); }
+      } catch (err) {
+        if (mySeq === alToneSeq && alState && prevTone) {
+          alState.tone = prevTone;
+          $('mpAlTones').querySelectorAll('.al-tone').forEach(x => x.classList.toggle('on', x.dataset.tone === prevTone));
+        }
+        if (mySeq === alToneSeq && ep === modalEpoch) toast('切换铃声失败');
+      }
     };
 
     ckEditId = '';
@@ -7486,6 +7516,7 @@ async function openMessages(initTab) {
         syncCkFormUi();
         paintCheckinModal(j);
         toast(isUpdating ? `已更新吃药提醒：${ckPick.who} · ${title}` : `已设好${ckCycText(ckPick.cyc, ckPick.days)}提醒：${ckPick.who} · ${title}`);
+        etagCache.delete('/api/home/checkins');
         invalidateStateEtag();
       } catch (err) { toast(err.message || '保存吃药提醒失败'); }
       finally { if (btn.isConnected) btn.disabled = false; }
@@ -7501,6 +7532,7 @@ async function openMessages(initTab) {
             const curIt = (j.items || []).find(x => x.id === cid);
             paintCheckinModal(j);
             toast(curIt && curIt.enabled ? '已开启吃药响铃提醒' : '已暂停该项吃药响铃');
+            etagCache.delete('/api/home/checkins');
             invalidateStateEtag();
           }
         } catch (err) { toast('操作失败'); tgBtn.disabled = false; }
@@ -7544,6 +7576,7 @@ async function openMessages(initTab) {
             ckUndoArmed = null;
             paintCheckinModal(j);
             toast(`✓ 已确认 ${slot} 吃药`);
+            etagCache.delete('/api/home/checkins');
             invalidateStateEtag();
           }
         } catch (err) { toast('确认保存失败'); pBtn.disabled = false; }
@@ -7563,7 +7596,7 @@ async function openMessages(initTab) {
         uBtn.disabled = true;
         try {
           const j = await api('/api/home/checkins', { action: 'unpunch', id: cid, slot });
-          if (j && j.ok) { paintCheckinModal(j); toast(`已撤销 ${slot} 记录`); invalidateStateEtag(); }
+          if (j && j.ok) { paintCheckinModal(j); toast(`已撤销 ${slot} 记录`); etagCache.delete('/api/home/checkins'); invalidateStateEtag(); }
         } catch (err) { toast('撤销失败'); uBtn.disabled = false; }
         return;
       }
@@ -7581,7 +7614,7 @@ async function openMessages(initTab) {
       dBtn.disabled = true;
       try {
         const j = await api('/api/home/checkins', { action: 'delete', id: cid });
-        if (j && j.ok) { syncCkFormUi(); paintCheckinModal(j); toast('已删除吃药提醒并移除响铃'); invalidateStateEtag(); }
+        if (j && j.ok) { syncCkFormUi(); paintCheckinModal(j); toast('已删除吃药提醒并移除响铃'); etagCache.delete('/api/home/checkins'); invalidateStateEtag(); }
       } catch (err) { toast('删除失败'); dBtn.disabled = false; }
     });
 
@@ -8771,7 +8804,11 @@ post({ ready: true });
     for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, e => { if (e.isPrimary !== false) clearDown(); }, true);
     addEventListener('blur', clearDown);
     document.addEventListener('visibilitychange', () => { if (document.hidden) clearDown(); });
-    addEventListener('message', e => { if (e.data && (e.data.visible === false || e.data.vis === false)) clearDown(); });
+    addEventListener('message', e => {
+      if (e.source !== window.parent) return;
+      if (e.origin !== 'http://127.0.0.1:8090' && e.origin !== 'http://localhost:8090' && e.origin !== location.origin) return;
+      if (e.data && (e.data.visible === false || e.data.vis === false)) clearDown();
+    });
   }
   const SKIP = 'input, textarea, select, canvas, [data-own-drag], #mBar, [role="slider"]';
   const DRAG_GUARD = 'input[type="range"], #mBar, [role="slider"]';

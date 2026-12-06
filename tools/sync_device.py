@@ -176,7 +176,8 @@ def collect_module_files(selected_modules=None) -> list[dict]:
 
     # 11. system
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
-        add_file("system", p, f"/usr/local/bin/{p.name}", "root", 0o755)
+        mode = 0o644 if p.name == "thinksmart_http.py" else 0o755
+        add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)
     add_tree("system", DEV_DIR / "vendor/lunar_python", "/opt/thinksmart-addons/vendor/lunar_python", "root")
@@ -216,7 +217,7 @@ def _needs_sudo(host: str) -> bool:
 
 
 def ssh_python(host: str, key: str, script: str, timeout: int = 180, port: int = 0, sudo: bool = False) -> subprocess.CompletedProcess:
-    cmd = ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "BatchMode=yes"]
+    cmd = ["ssh", "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes"]
     ctl = os.environ.get("THINKSMART_SSH_CTL", "").strip()
     if ctl:
         cmd += ["-S", ctl]
@@ -810,7 +811,7 @@ def cmd_apply(host: str, key: str, diffs: list[dict], stale: list[dict], do_veri
         manifest = []
 
     remote_apply = f"""
-import base64, hashlib, io, json, os, pwd, shutil, subprocess, sys, tarfile, time, urllib.request
+import base64, hashlib, io, json, os, pwd, shutil, subprocess, sys, tarfile, tempfile, time, urllib.request
 
 MANIFEST = {json.dumps(manifest)}
 STALE = {json.dumps(stale)}
@@ -896,6 +897,7 @@ need_intercom_restart = any(
         '/usr/local/bin/thinksmart-intercom.py',
         '/usr/local/bin/thinksmart-intercom-ui.py',
         '/etc/systemd/system/thinksmart-intercom.service',
+        '/etc/systemd/system/thinksmart-admin-secret.service',
     )
     or m['remote_path'].startswith((
         '/usr/local/share/thinksmart-intercom/',
@@ -904,6 +906,10 @@ need_intercom_restart = any(
     for m in MANIFEST
 )
 extra_unit_mods = set()
+for m in MANIFEST:
+    rp_u = m['remote_path']
+    if rp_u == '/etc/systemd/system/thinksmart-admin-secret.service':
+        extra_unit_mods.add('admin')
 for m in MANIFEST:
     rp_u = m['remote_path']
     for u_mod, u_name in (
@@ -972,21 +978,40 @@ if MANIFEST or STALE:
                         bk_bytes += os.lstat(fp).st_size
         st_path = '/var/backups/.thinksmart-sync-stats.json'
         if not os.path.islink(st_path):
-            with open(st_path + '.tmp', 'w', encoding='utf-8') as sf:
-                json.dump({{
-                    'count': len(kept_bks),
-                    'bytes': bk_bytes,
-                    'latest': kept_bks[-1].replace('thinksmart-sync-', '', 1) if kept_bks else '',
-                    'updated_at': int(time.time()),
-                }}, sf, separators=(',', ':'))
-            os.chmod(st_path + '.tmp', 0o644)
-            os.replace(st_path + '.tmp', st_path)
+            prev_jb = None
+            if os.path.isfile(st_path):
+                try:
+                    with open(st_path, 'r', encoding='utf-8') as pf:
+                        prev_st = json.load(pf)
+                    if isinstance(prev_st, dict) and isinstance(prev_st.get('journal_bytes'), int):
+                        prev_jb = prev_st['journal_bytes']
+                except Exception:
+                    pass
+            st_obj = {{
+                'count': len(kept_bks),
+                'bytes': bk_bytes,
+                'latest': kept_bks[-1].replace('thinksmart-sync-', '', 1) if kept_bks else '',
+                'updated_at': int(time.time()),
+            }}
+            if prev_jb is not None:
+                st_obj['journal_bytes'] = prev_jb
+            fd_s, tmp_s = tempfile.mkstemp(prefix='.thinksmart-sync-stats.', dir='/var/backups')
+            try:
+                with os.fdopen(fd_s, 'w', encoding='utf-8') as sf:
+                    json.dump(st_obj, sf, separators=(',', ':'))
+                os.chmod(tmp_s, 0o644)
+                os.replace(tmp_s, st_path)
+            except Exception:
+                try:
+                    os.unlink(tmp_s)
+                except OSError:
+                    pass
+                raise
     except OSError:
         pass
 
     if MANIFEST:
-        work = f'/tmp/ts_sync_{{os.getpid()}}'
-        os.makedirs(work, mode=0o700, exist_ok=True)
+        work = tempfile.mkdtemp(prefix='ts_sync_', dir='/tmp')
         try:
             with tarfile.open(fileobj=io.BytesIO(base64.b64decode(TAR_B64)), mode='r:gz') as tf:
                 tf.extractall(work)
@@ -1006,10 +1031,17 @@ if MANIFEST or STALE:
                             os.chown(d, UID_U, GID_U)
                 if os.path.islink(rp):
                     raise RuntimeError(f'Refusing to overwrite symlink target: {{rp}}')
-                tmp_p = f'{{rp}}.sync.tmp'
+                tmp_p = f'{{rp}}.sync.{{os.getpid()}}.tmp'
                 if os.path.lexists(tmp_p):
                     os.unlink(tmp_p)
-                shutil.copyfile(sp, tmp_p)
+                fd_t = os.open(tmp_p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), item['mode'])
+                try:
+                    with os.fdopen(fd_t, 'wb') as df, open(sp, 'rb') as sf:
+                        shutil.copyfileobj(sf, df)
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp_p)
+                    raise
                 os.chmod(tmp_p, item['mode'])
                 if item['owner'] == 'ubuntu':
                     os.chown(tmp_p, UID_U, GID_U)
@@ -1018,6 +1050,13 @@ if MANIFEST or STALE:
                 os.replace(tmp_p, rp)
         finally:
             shutil.rmtree(work, ignore_errors=True)
+        for pyc_root in (
+            '/usr/local/sbin/__pycache__',
+            '/usr/local/bin/__pycache__',
+            '/opt/thinksmart/client/1.0.0-self/thinksmart_client/__pycache__',
+        ):
+            if os.path.isdir(pyc_root) and not os.path.islink(pyc_root):
+                shutil.rmtree(pyc_root, ignore_errors=True)
 
     for s in STALE:
         rp = s['remote_path']
@@ -1066,6 +1105,10 @@ if MANIFEST or STALE:
     if need_systemd_reload:
         if any(m['remote_path'].startswith('/etc/systemd/system/') for m in MANIFEST):
             run(['systemctl', 'daemon-reload'])
+            if os.path.isfile('/etc/systemd/system/thinksmart-admin-secret.service'):
+                run(['systemctl', 'enable', '--now', 'thinksmart-admin-secret.service'], check=False)
+            if os.path.isfile('/etc/systemd/system/thinksmart-storage-maint.socket'):
+                run(['systemctl', 'enable', '--now', 'thinksmart-storage-maint.socket'], check=False)
         if any(m['remote_path'].startswith(('/home/ubuntu/.config/systemd/user/', '/etc/systemd/user/')) for m in MANIFEST):
             run_u(['systemctl', '--user', 'daemon-reload'], check=False)
     if need_udev_reload:
@@ -1142,10 +1185,12 @@ if MANIFEST or STALE:
         if run_u(['systemctl', '--user', 'is-active', 'idle-blanker.service'], check=False).stdout.strip() == 'active':
             rst_flag = f'/run/user/{{UID_U}}/.blanker-restarting'
             try:
-                if not os.path.islink(rst_flag):
-                    with open(rst_flag, 'w') as rf:
-                        rf.write('1\\n')
-                    os.chown(rst_flag, UID_U, GID_U)
+                fd_r = os.open(rst_flag, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o644)
+                try:
+                    os.write(fd_r, b'1\\n')
+                    os.fchown(fd_r, UID_U, GID_U)
+                finally:
+                    os.close(fd_r)
             except OSError:
                 pass
             try:

@@ -320,9 +320,12 @@ class Client:
         asyncio.create_task(self._ticker())
         def _trim_cli_heap_sync():
             try:
-                import ctypes, gc
+                import gc
                 gc.collect()
-                ctypes.CDLL('libc.so.6').malloc_trim(0)
+                from .bridge import _get_client_malloc_trim
+                trim_fn = _get_client_malloc_trim()
+                if trim_fn is not None:
+                    trim_fn(0)
             except Exception:
                 pass
         def _sched_trim_cli():
@@ -363,6 +366,8 @@ class Client:
         # wake word hears (during a reply, echo-cancelled without suppressing the voice; audio.py)
         # (after the hub's VAD said the user stopped, the wake word interrupts the recognition)
         if self._intercom_active() or (self.keys and not getattr(self.keys, 'mic_on', True)):
+            if self.audio.want_mic_level:
+                self.audio.want_mic_level = False
             self.backlog = None
             return
         want_lvl = bool(self.uploading or self.state != 'idle')
@@ -547,6 +552,7 @@ class Client:
         # a new connection has no old reply to drop: the hub's own announcements (reports) send no
         # "tts start", so a mute left over from the last abort/end would silence them
         self.mute_audio = False
+        self._silent_close = False
         if quiet and self.state == 'idle':
             self.events.publish('state', self.status())
         return True
@@ -1209,7 +1215,7 @@ class Client:
         self.threads.setdefault(self.entry, []).extend(moved)
         self.events.publish('thread', {
             'entry': self.entry,
-            'messages': self.threads[self.entry],
+            'messages': [dict(x) for x in self.threads[self.entry]],
             'evict_from': old,
             'evict_ids': [x['id'] for x in moved if 'id' in x],
         })
@@ -1226,8 +1232,8 @@ class Client:
             self._blank_after_reply = False
             self._suppress_followup_once = False
             self.listen_after_reply = False
-            self._silent_close = True
             if getattr(self, 'hub', None) is not None and self.hub.connected:
+                self._silent_close = True
                 await self.end()
             else:
                 self.set_state('idle')
@@ -1307,7 +1313,7 @@ class Client:
             self.set_state('idle')
             if want_blank and hasattr(self.screen, 'blank_now'):
                 self.screen.blank_now()
-        self.events.publish('thread', {'entry': self.view_entry(), 'messages': self.threads.get(self.view_entry(), [])})
+        self.events.publish('thread', {'entry': self.view_entry(), 'messages': [dict(x) for x in self.threads.get(self.view_entry(), [])]})
         # the hub's copy has interrupted replies cut to what was heard: show that one
         asyncio.create_task(self.load_history())
 
@@ -1317,7 +1323,7 @@ class Client:
         entry = self.view_entry()
         if entry != self.entry:
             self.entry = entry
-            self.events.publish('thread', {'entry': entry, 'messages': self.threads.get(entry, [])})
+            self.events.publish('thread', {'entry': entry, 'messages': [dict(x) for x in self.threads.get(entry, [])]})
         self._seq += 1
         m = {'id': self._seq, 'role': role, 'text': text, 'time': time.time(), 'entry': entry}
         self.threads.setdefault(entry, []).append(m)
@@ -1326,7 +1332,7 @@ class Client:
         return m
 
     def publish_message(self, m):
-        self.events.publish('message', m)
+        self.events.publish('message', dict(m))
 
     async def load_history(self):
         """Show the recent part of the conversations the hub saved. Not while connected: this
@@ -2407,8 +2413,10 @@ class Client:
             self.set_state(self.state)
             def _trim_after_alarm():
                 try:
-                    import ctypes
-                    ctypes.CDLL('libc.so.6').malloc_trim(0)
+                    from .bridge import _get_client_malloc_trim
+                    trim_fn = _get_client_malloc_trim()
+                    if trim_fn is not None:
+                        trim_fn(0)
                 except Exception:
                     pass
             asyncio.create_task(asyncio.to_thread(_trim_after_alarm))
@@ -2485,7 +2493,7 @@ class Client:
                 self.events.publish('thread', {'entry': self.entry, 'messages': self.threads.get(self.entry, [])})
             elif not self.entry:
                 # also while connected with nothing said yet (e.g. just after an interrupt reconnected)
-                self.events.publish('thread', {'entry': self.view_entry(), 'messages': self.threads.get(self.view_entry(), [])})
+                self.events.publish('thread', {'entry': self.view_entry(), 'messages': [dict(x) for x in self.threads.get(self.view_entry(), [])]})
 
     async def set_model(self, kind, vendor, entry=None):
         # entry names the model on the hub

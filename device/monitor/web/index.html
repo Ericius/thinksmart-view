@@ -1457,7 +1457,7 @@ function renderFleetModal(){
   const orderSig=sorted.map(s=>`${s.id}:${s.country||''}`).join(',');
   if(tbl.dataset.orderSig!==orderSig){
     tbl.dataset.orderSig=orderSig;
-    const skel=sorted.map(s=>`<div class="fl-row item" data-sid="${s.id}"><div class="fl-srv"><span class="flag">${flagSvg(s.country||'')}</span><span class="fl-nm"></span></div><div><span class="plan-tag"></span></div><div class="fl-uni"><i class="c-dot"></i><span class="fl-ums"></span></div><div class="fl-ld"></div><div class="fl-pr"></div><div class="fl-ex" style="font-weight:700"></div></div>`).join('');
+    const skel=sorted.map(s=>`<div class="fl-row item" data-sid="${Number(s.id)||0}"><div class="fl-srv"><span class="flag">${flagSvg(s.country||'')}</span><span class="fl-nm"></span></div><div><span class="plan-tag"></span></div><div class="fl-uni"><i class="c-dot"></i><span class="fl-ums"></span></div><div class="fl-ld"></div><div class="fl-pr"></div><div class="fl-ex" style="font-weight:700"></div></div>`).join('');
     tbl.innerHTML=`<div class="fl-row hd"><div><button type="button" class="fl-sort" data-sort="default"></button></div><div>线路带宽</div><div><button type="button" class="fl-sort" data-sort="lat"></button></div><div><button type="button" class="fl-sort" data-sort="load"></button></div><div>续费账单</div><div><button type="button" class="fl-sort" data-sort="expire"></button></div></div>`+skel;
     for(const b of tbl.querySelectorAll('.fl-sort')){
       b.onclick=()=>{

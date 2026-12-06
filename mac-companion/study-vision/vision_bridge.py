@@ -213,7 +213,7 @@ def _jpeg_dimensions_safe(raw: bytes, max_dim: int = 6144) -> bool:
             w = (raw[i + 5] << 8) | raw[i + 6]
             return 0 < w <= max_dim and 0 < h <= max_dim and (w * h) <= 25_000_000
         i += seg_len
-    return True
+    return False
 
 
 def upright_batch(frames_b64, rotate):
@@ -673,6 +673,9 @@ def ask_model(prompt, images_b64, max_tokens, interactive: bool = False):
 _POST_SEM = threading.Semaphore(4)
 
 
+_HEALTH_MEMO = [0.0, False]
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "study-vision"
 
@@ -700,11 +703,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"status": "ok", "ok": True})
         if self.path != "/study/health":
             return self._send(404, {"error": "not found"})
-        try:
-            _llm_request("GET", "/health", timeout=3.0)
-            ok = True
-        except Exception:
-            ok = False
+        now_m = time.monotonic()
+        if _HEALTH_MEMO[0] > 0.0 and (now_m - _HEALTH_MEMO[0]) < 2.0:
+            ok = _HEALTH_MEMO[1]
+        else:
+            try:
+                _llm_request("GET", "/health", timeout=3.0)
+                ok = True
+            except Exception:
+                ok = False
+            _HEALTH_MEMO[0] = now_m
+            _HEALTH_MEMO[1] = ok
         self._send(200, {"ok": True, "model_ready": ok, "model": MODEL_NAME})
 
     def do_POST(self):

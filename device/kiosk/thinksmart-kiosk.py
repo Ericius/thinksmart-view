@@ -12,10 +12,12 @@ where Wi-Fi is set up on the screen, even though the local voice client would lo
 """
 import ctypes
 import gc
+import hmac
 import json
 import math
 import os
 import re
+import secrets
 import shutil
 import signal
 import stat
@@ -625,6 +627,312 @@ def configure_webkit_memory(conf=None):
         return False
 
 
+# 2026-12-06 Claude r26: home-page self-check. On 12-05 the screen sat on the 8090 base page (「主页正在打开…」) for a
+# day (first the overlays were not injected, then the overlay threw before it loaded the home page) and nothing noticed.
+# Every HOME_CHECK_SECONDS the kiosk asks the 8090 page (a few reads, nothing written) whether the home page is up:
+# - the answer goes to $XDG_RUNTIME_DIR/thinksmart-kiosk-home.json (status start / ok / wait / bad / paused / other),
+#   which tests/test_kiosk_selfcheck_claude_20261206.py reads on the device;
+# - a bad page gets one error line in the journal (journalctl -t thinksmart-kiosk-session -p err: kiosk output is
+#   logged under the PAM session scope, not under -u thinksmart-kiosk), one automatic reload per
+#   bad spell (not within HOME_TOUCH_QUIET s of a touch, at most one per HOME_RELOAD_GAP s), and, when the overlay
+#   itself is the problem, a note on the base page for the family.
+# A home service that is down is the overlay's job (it retries and says so on screen); here it only becomes an error
+# after HOME_RETRY_ALARM s. A web process the idle blanker has stopped (dark screen, AirPlay, intercom) is "paused".
+HOME_CHECK_SECONDS = 20
+HOME_CHECK_GRACE = 60.0      # s after the page loaded before a missing home page counts
+HOME_RETRY_ALARM = 300.0     # s the overlay may keep retrying a home service that is down
+HOME_NO_ANSWER = 25.0        # s without an answer before we look at the web process
+HOME_HUNG_ALARM = 120.0      # s a running (not stopped) web process may stay silent
+HOME_RESEND = 60.0           # s between questions while the page is silent (in case an answer got lost)
+HOME_RELOAD_GAP = 600.0      # s between automatic reloads
+HOME_TOUCH_QUIET = 30.0      # s after the last touch before an automatic reload
+HOME_STATUS_FILE = 'thinksmart-kiosk-home.json'
+HOME_NOTE = '主页没有正常打开，已自动记下。下面的可以先用'
+HOME_BAD_TEXT = {
+    'overlay-missing': '8090 页面上没有主页脚本（home_overlay.js 没注入）',
+    'overlay-stuck': '主页脚本在，但主页一直没打开（脚本出错？）',
+    'home-unreachable': '主页服务 8095 一直打不开，页面在重试',
+    'page-unresponsive': '页面不回应（网页进程卡住？）',
+}
+HOME_PROBE_JS = r"""(function () {
+  var r = {v: 1};
+  try {
+    var de = document.documentElement, n = document.getElementById('baseNote');
+    var f = document.querySelector('#tsHomeLayer iframe'), s = f ? String(f.getAttribute('src') || '') : '';
+    r.ready = document.readyState;
+    r.overlay = window.__tsHomeOverlay === true;
+    r.qq = window.__tsQqVoiceBridge === true;
+    r.home = !!(de && de.classList.contains('ts-home'));
+    r.frame = !f ? 'none' : (!s ? 'empty' : (s.indexOf('?t=') >= 0 ? 'retry' : 'first'));
+    r.note = n ? String(n.textContent || '').slice(0, 40) : null;
+  } catch (e) { r.err = String((e && e.name) || 'Error'); }
+  return JSON.stringify(r);
+})()"""
+HOME_NOTE_JS = ("(function (t) { var n = document.getElementById('baseNote');"
+                " if (n && n.textContent !== t) n.textContent = t; return !!n; })(%s)")
+
+
+def home_check_verdict(obs, grace=HOME_CHECK_GRACE, retry_alarm=HOME_RETRY_ALARM,
+                       no_answer=HOME_NO_ANSWER, hung_alarm=HOME_HUNG_ALARM):
+    """One look at the screen -> (status, reason); pure, so the test feeds it cases. obs: page (the kiosk shows the
+    configured URL), where (what it shows instead), paused (the web process is stopped), silent (s the page has not
+    answered), age (s since the page loaded), probe (the page's answer to HOME_PROBE_JS)."""
+    if not obs.get('page'):
+        return 'other', obs.get('where') or 'not-home-url'
+    if obs.get('paused'):
+        return 'paused', 'screen-dark'
+    silent = obs.get('silent') or 0.0
+    if silent >= no_answer:
+        return ('bad', 'page-unresponsive') if silent >= hung_alarm else ('wait', 'no-answer')
+    probe = obs.get('probe')
+    if not isinstance(probe, dict):
+        return 'wait', 'no-answer'
+    if probe.get('err'):
+        return 'wait', 'probe-error'
+    if probe.get('home'):
+        return 'ok', 'home'
+    age = obs.get('age') or 0.0
+    if age < grace:
+        return 'wait', 'loading'
+    if not probe.get('overlay'):
+        return 'bad', 'overlay-missing'
+    if probe.get('frame') == 'retry':
+        return ('bad', 'home-unreachable') if age >= retry_alarm else ('wait', 'home-retrying')
+    return 'bad', 'overlay-stuck'
+
+
+def web_process_paused(parent=None, proc='/proc'):
+    """True when a WebKitWebProcess descendant of this process is stopped (T): the idle blanker SIGSTOPs it while the
+    screen is dark and keeps it stopped during AirPlay/intercom. Only read when the page has not answered."""
+    parent = str(os.getpid() if parent is None else parent).encode()
+    try:
+        names = os.listdir(proc)
+    except OSError:
+        return False
+    procs = {}
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, name, 'stat'), 'rb') as f:
+                raw = f.read(512)
+        except OSError:
+            continue
+        lp, rp = raw.find(b'('), raw.rfind(b')')
+        if lp < 0 or rp < lp:
+            continue
+        fields = raw[rp + 1:].split()
+        if len(fields) >= 2:
+            procs[name.encode()] = (raw[lp + 1:rp], fields[0], fields[1])
+    for comm, st, ppid in procs.values():
+        if not (comm.startswith(b'WebKitWebProces') and st in (b'T', b't')):
+            continue
+        cur = ppid
+        for _ in range(4):
+            if cur == parent:
+                return True
+            info = procs.get(cur)
+            if not info:
+                break
+            cur = info[2]
+    return False
+
+
+def home_status_path():
+    return os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/run/user/%d' % os.getuid(), HOME_STATUS_FILE)
+
+
+def same_origin(a, b):
+    try:
+        x, y = urllib.parse.urlsplit(a), urllib.parse.urlsplit(b)
+        return bool(x.scheme) and (x.scheme, x.hostname, x.port) == (y.scheme, y.hostname, y.port)
+    except ValueError:
+        return False
+
+
+class HomeSelfCheck:
+    """The kiosk's home-page self-check (see HOME_CHECK_SECONDS). Everything runs on the GTK main thread."""
+
+    def __init__(self, view, url, state, reload_page, path=None, log=None, every=HOME_CHECK_SECONDS,
+                 grace=HOME_CHECK_GRACE, retry_alarm=HOME_RETRY_ALARM, no_answer=HOME_NO_ANSWER,
+                 hung_alarm=HOME_HUNG_ALARM, resend=HOME_RESEND, reload_gap=HOME_RELOAD_GAP,
+                 touch_quiet=HOME_TOUCH_QUIET):
+        self.view, self.url, self.state, self.reload_page = view, url, state, reload_page
+        self.path = path or home_status_path()
+        self.log = log or (lambda line: print(line, flush=True))
+        self.every, self.grace, self.retry_alarm = every, grace, retry_alarm
+        self.no_answer, self.hung_alarm, self.resend = no_answer, hung_alarm, resend
+        self.reload_gap, self.touch_quiet = reload_gap, touch_quiet
+        now = time.monotonic()
+        self.started = time.time()
+        self.gen = 0              # pages loaded; an answer from an older page is dropped
+        self.load_at = now        # when the current page started (then finished) loading
+        self.sent_at = 0.0        # first question the page has not answered yet (0: none out)
+        self.last_send = 0.0
+        self.probe = None
+        self.was_paused = False
+        self.touch_at = -1e9
+        self.reload_at = -1e9
+        self.reloads = 0
+        self.spell = False        # inside a bad spell (until the next ok)
+        self.reloaded = False     # this spell already had its reload
+        self.logged = ''          # bad reason already logged in this spell
+        self.ok_logged = False    # "home is up" logged for this page
+        self.errors = 0
+        self.status, self.reason, self.since = 'start', 'kiosk-started', time.time()
+        self._write()
+
+    def start(self):
+        GLib.timeout_add_seconds(self.every, self.tick)
+
+    def touched(self):
+        self.touch_at = time.monotonic()
+
+    def load_changed(self, load_event):
+        if load_event == WebKit2.LoadEvent.STARTED:
+            self.gen += 1
+            self.sent_at = 0.0
+            self.probe = None
+            self.ok_logged = False
+            self.load_at = time.monotonic()
+        elif load_event == WebKit2.LoadEvent.FINISHED:
+            self.load_at = time.monotonic()
+
+    def tick(self):
+        try:
+            self._tick()
+        except Exception as e:  # noqa: BLE001 - the self-check must never take the kiosk down
+            self.errors += 1
+            if self.errors <= 3:
+                self.log('<4>thinksmart-kiosk: 自检出错 %s' % type(e).__name__)
+        return True
+
+    def _where(self):
+        if self.state.get('welcome'):
+            return 'welcome'
+        if self.state.get('waiting'):
+            return 'waiting'
+        return '' if same_origin(self.view.get_uri() or '', self.url) else 'not-home-url'
+
+    def _tick(self):
+        now = time.monotonic()
+        where = self._where()
+        if where:
+            self.sent_at = 0.0
+            self._apply({'page': False, 'where': where})
+            return
+        if not self.sent_at:
+            self._ask(now)
+            return
+        silent = now - self.sent_at
+        if silent < self.no_answer:
+            return
+        paused = web_process_paused()
+        if paused:
+            self.was_paused = True
+        elif self.was_paused:        # the screen just woke up: start the clocks again
+            self.was_paused = False
+            self.sent_at = self.load_at = now
+            silent = 0.0
+        self._apply({'page': True, 'paused': paused, 'silent': silent, 'age': now - self.load_at,
+                     'probe': self.probe})
+        if not paused and now - self.last_send >= self.resend:
+            self._ask(now)           # any answer for this page counts
+
+    def _ask(self, now):
+        gen = self.gen
+        if not self.sent_at:
+            self.sent_at = now
+        self.last_send = now
+
+        def done(obj, res, *_args):
+            try:
+                val = obj.evaluate_javascript_finish(res)
+                answer = json.loads(val.to_string()) if val is not None else None
+            except Exception as e:  # noqa: BLE001 - e.g. the page went away while it was asked
+                answer = {'err': type(e).__name__}
+            self._answer(gen, answer)
+        self.view.evaluate_javascript(HOME_PROBE_JS, -1, None, None, None, done)
+
+    def _answer(self, gen, answer):
+        if gen != self.gen:
+            return
+        now = time.monotonic()
+        prev_sent = self.sent_at
+        self.sent_at = 0.0
+        if self.was_paused:          # stopped while the screen was dark: the page gets its grace again
+            self.was_paused = False
+            self.load_at = now
+        elif prev_sent and (now - prev_sent) >= 5.0:
+            self.load_at = min(now, self.load_at + (now - prev_sent))
+        self.probe = answer if isinstance(answer, dict) else {'err': 'not-an-object'}
+        where = self._where()
+        if where:
+            self._apply({'page': False, 'where': where})
+            return
+        self._apply({'page': True, 'age': now - self.load_at, 'probe': self.probe})
+
+    def _apply(self, obs):
+        status, reason = home_check_verdict(obs, self.grace, self.retry_alarm, self.no_answer, self.hung_alarm)
+        if status != self.status:
+            self.since = time.time()
+        self.status, self.reason = status, reason
+        if status == 'ok':
+            if self.spell:
+                self.log('<5>thinksmart-kiosk: 自检 ok：主页恢复正常')
+            elif not self.ok_logged:
+                self.log('<6>thinksmart-kiosk: 自检 ok：主页正常')
+            self.ok_logged = True
+            self.spell = self.reloaded = False
+            self.logged = ''
+        elif status == 'bad':
+            self.spell = True
+            if self.logged != reason:
+                self.logged = reason
+                self.log('<3>thinksmart-kiosk: 自检 bad %s：%s%s' % (
+                    reason, HOME_BAD_TEXT.get(reason, reason),
+                    '（已自动重新加载过一次，还是这样）' if self.reloaded else ''))
+            if reason in ('overlay-missing', 'overlay-stuck'):
+                self.view.evaluate_javascript(HOME_NOTE_JS % json.dumps(HOME_NOTE, ensure_ascii=False),
+                                              -1, None, None, None, None, None)
+                self._reload_once()
+        self._write(obs)
+
+    def _reload_once(self):
+        now = time.monotonic()
+        if self.reloaded or now - self.reload_at < self.reload_gap or now - self.touch_at < self.touch_quiet:
+            return
+        self.reloaded = True
+        self.reload_at = now
+        self.reloads += 1
+        self.logged = ''             # say it again if the reload does not help
+        self.log('<5>thinksmart-kiosk: 自检：自动重新加载一次')
+        self.reload_page()
+
+    def _write(self, obs=None):
+        probe = (obs or {}).get('probe')
+        doc = {
+            'v': 1, 'status': self.status, 'reason': self.reason,
+            'since': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(self.since)),
+            'checked': time.strftime('%Y-%m-%d %H:%M:%S'), 'checked_ts': int(time.time()),
+            'started_ts': int(self.started), 'pid': os.getpid(), 'every': self.every,
+            'page_age': int(obs['age']) if obs and obs.get('age') is not None else None,
+            'reloads': self.reloads,
+            'probe': ({k: probe.get(k) for k in ('overlay', 'qq', 'home', 'frame', 'ready', 'note', 'err')}
+                      if isinstance(probe, dict) else None),
+        }
+        tmp = '%s.%d.tmp' % (self.path, os.getpid())
+        try:
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(doc, f, ensure_ascii=False)
+            os.replace(tmp, self.path)
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 def main():
     conf = read_conf()
     url = conf.get('URL', '')
@@ -657,15 +965,52 @@ def main():
     # The welcome page talks to us through window.webkit.messageHandlers.thinksmart (Wi-Fi setup)
     ucm = WebKit2.UserContentManager()
     ucm.register_script_message_handler('thinksmart')
+    ipc_token = secrets.token_hex(16)
+    # 2026-12-06 Claude r26: WebKitGTK 2.52 user-script URL patterns cannot carry a port. The r25 (12-05) lists with
+    # :8090/:8091/:8092 matched nothing, so after a kiosk restart neither overlay was injected and the screen stayed on the
+    # 8090 base page (「主页正在打开…」). Host-only patterns match every port; both scripts check the port themselves
+    # (kiosk_overlay: 8090; home_overlay: 8090/8091/8092). The same limit means kb_block_list below blocks nothing.
+    local_pages = ['http://127.0.0.1/*', 'http://localhost/*']
     addon_scripts = (
-        ('/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js',
-         ['http://127.0.0.1:8090/*', 'http://localhost:8090/*']),
-        ('/usr/local/share/thinksmart-monitor/home_overlay.js',
-         ['http://127.0.0.1:8090/*', 'http://localhost:8090/*',
-          'http://127.0.0.1:8091/*', 'http://localhost:8091/*',
-          'http://127.0.0.1:8092/*', 'http://localhost:8092/*']),
+        ('/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js', local_pages),
+        ('/usr/local/share/thinksmart-monitor/home_overlay.js', local_pages),
     )
-    kb_block_list = ['http://127.0.0.1:8092/*', 'http://localhost:8092/*']
+    kb_allow_list = ['file:///*', 'http://127.0.0.1/*', 'http://localhost/*']
+    ipc_guard_js = (
+        "(function(){"
+        "var tok=" + json.dumps(ipc_token) + ";"
+        "var mhs=window.webkit&&window.webkit.messageHandlers;"
+        "var mh=mhs&&mhs.thinksmart;"
+        "if(!mh||typeof mh.postMessage!=='function')return;"
+        "var topOk=(window===window.top)&&("
+        "location.protocol==='file:'||"
+        "((location.hostname==='127.0.0.1'||location.hostname==='localhost'||location.hostname==='[::1]')&&(location.port==='8090'||location.port===''))"
+        ");"
+        "if(topOk){"
+        "var orig=mh.postMessage.bind(mh);"
+        "var wrap=function(p){"
+        "var o=(typeof p==='string')?JSON.parse(p):((p&&typeof p==='object')?Object.assign({},p):null);"
+        "if(!o||typeof o!=='object')return;"
+        "o._token=tok;"
+        "return orig(JSON.stringify(o));"
+        "};"
+        "try{Object.defineProperty(mh,'postMessage',{value:wrap,configurable:false,writable:false});return;}catch(e1){}"
+        "try{mh.postMessage=wrap;}catch(e2){}"
+        "if(mh.postMessage!==wrap){"
+        "try{Object.defineProperty(mhs,'thinksmart',{value:{postMessage:wrap},configurable:false,writable:false});}catch(e3){"
+        "try{mhs.thinksmart={postMessage:wrap};}catch(e4){}"
+        "}"
+        "}"
+        "}else{"
+        "var noop=function(){};"
+        "try{delete mhs.thinksmart;}catch(e1){}"
+        "try{Object.defineProperty(mh,'postMessage',{value:noop,configurable:false,writable:false});}catch(e2){"
+        "try{mh.postMessage=noop;}catch(e3){}"
+        "}"
+        "try{Object.defineProperty(mhs,'thinksmart',{value:{postMessage:noop},configurable:false,writable:false});}catch(e4){}"
+        "}"
+        "})();"
+    )
     script_stamps = {'sig': None, 'checked_mono': 0.0}
 
     def sync_user_scripts():
@@ -685,6 +1030,8 @@ def main():
             return
         script_stamps['sig'] = cur_sig_t
         ucm.remove_all_scripts()
+        ucm.add_script(WebKit2.UserScript.new(ipc_guard_js, WebKit2.UserContentInjectedFrames.ALL_FRAMES,
+                                              WebKit2.UserScriptInjectionTime.START, kb_allow_list, None))
         shell_body = 'window.thinksmartShell = {version: 2, keyboard: true, wifi: true};'
         try:
             with open(KEYBOARD, encoding='utf-8') as f:
@@ -692,12 +1039,12 @@ def main():
         except OSError:
             shell_body = shell_body.replace('keyboard: true', 'keyboard: false')
         shell = (
-            "(function(){if(location.protocol==='file:'||location.hostname==='127.0.0.1'"
-            "||location.hostname==='localhost'||location.hostname==='[::1]'){\n"
+            "(function(){if((location.protocol==='file:'||location.hostname==='127.0.0.1'"
+            "||location.hostname==='localhost'||location.hostname==='[::1]')&&location.port!=='8092'){\n"
             + shell_body + "\n}})();"
         )
         ucm.add_script(WebKit2.UserScript.new(shell, WebKit2.UserContentInjectedFrames.ALL_FRAMES,
-                                              WebKit2.UserScriptInjectionTime.START, None, kb_block_list))
+                                              WebKit2.UserScriptInjectionTime.START, kb_allow_list, None))
         for addon, allow in addon_scripts:
             try:
                 with open(addon, encoding='utf-8') as script:
@@ -718,8 +1065,6 @@ def main():
     settings.set_media_playback_requires_user_gesture(False)
     if hasattr(settings, 'set_enable_page_cache'):
         settings.set_enable_page_cache(False)
-    if hasattr(settings, 'set_enable_offline_web_application_cache'):
-        settings.set_enable_offline_web_application_cache(False)
     for prop_name in ('enable-java', 'enable-back-forward-navigation-gestures', 'enable-dns-prefetching'):
         if hasattr(settings, 'find_property') and settings.find_property(prop_name) is not None:
             try:
@@ -768,6 +1113,8 @@ def main():
         except ValueError:
             return
         if not isinstance(msg, dict):
+            return
+        if not hmac.compare_digest(str(msg.get('_token') or ''), ipc_token):
             return
         if msg.get('cmd') == 'busy' and commands is WELCOME_COMMANDS:
             state['busy'] = bool(msg.get('value'))
@@ -1028,9 +1375,13 @@ def main():
         if not state.get('term_src'):
             state['term_src'] = GLib.timeout_add_seconds(2, _on_term_fire)
 
+    # 2026-12-06 Claude r26: home-page self-check (HomeSelfCheck, above main)
+    selfcheck = HomeSelfCheck(view, url, state, reload)
+
     def on_load_changed(_view, load_event):
         if load_event == WebKit2.LoadEvent.STARTED:
             sync_user_scripts()
+        selfcheck.load_changed(load_event)
 
     view.connect('load-changed', on_load_changed)
     view.connect('load-failed', on_load_failed)
@@ -1042,7 +1393,12 @@ def main():
     # it is down are dropped before WebKit and its gestures see them, so the zoom gesture never
     # gets a second finger. Taps, scrolling and dragging with one finger are unchanged.
     # (The field, not event.get_pointer_emulated(): that flag is lost in the copy Python gets.)
-    view.connect('touch-event', lambda _view, event: not event.touch.emulating_pointer)
+    # selfcheck.touched(): the self-check never reloads the page right after a touch.
+
+    def on_touch(_view, event):
+        selfcheck.touched()
+        return not event.touch.emulating_pointer
+    view.connect('touch-event', on_touch)
 
     css = Gtk.CssProvider()
     css.load_from_data(b'window { background-color: #0a101c; }')
@@ -1065,6 +1421,7 @@ def main():
         return False
 
     reload()
+    selfcheck.start()
     GLib.timeout_add_seconds(5, _trim_boot_heap)
     Gtk.main()
 

@@ -197,23 +197,25 @@ async def wakeupWordsResponse(conn: "ConnectionHandler"):
 
             # 获取当前音色
             voice = getattr(conn.tts, "voice", "default") or "default"
+            sample_rate = getattr(conn, "sample_rate", 24000)
 
-            # 使用链接的sample_rate
-            wav_bytes = opus_datas_to_wav_bytes(tts_result, sample_rate=conn.sample_rate)
-            file_path = wakeup_words_config.generate_file_path(voice)
-            tmp_path = f"{file_path}.{uuid.uuid4().hex}.tmp"
-            try:
-                with open(tmp_path, "wb") as f:
-                    f.write(wav_bytes)
-                os.replace(tmp_path, file_path)
-            except Exception:
+            def _persist_wakeup_audio():
+                wav_bytes = opus_datas_to_wav_bytes(tts_result, sample_rate=sample_rate)
+                file_path = wakeup_words_config.generate_file_path(voice)
+                tmp_path = f"{file_path}.{uuid.uuid4().hex}.tmp"
                 try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-                raise
-            # 更新配置
-            wakeup_words_config.update_wakeup_response(voice, file_path, result)
+                    with open(tmp_path, "wb") as f:
+                        f.write(wav_bytes)
+                    os.replace(tmp_path, file_path)
+                except Exception:
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                    raise
+                wakeup_words_config.update_wakeup_response(voice, file_path, result)
+
+            await asyncio.to_thread(_persist_wakeup_audio)
     except Exception as e:
         if getattr(conn, "logger", None):
             conn.logger.bind(tag=TAG).warning(f"生成唤醒回复音频失败: {e}")

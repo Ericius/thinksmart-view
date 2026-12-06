@@ -96,7 +96,8 @@ def _decode(data: bytes, target_rate: Optional[int] = None):
         joined = chunks[0] if len(chunks) == 1 else b"".join(chunks)
         if target_rate is not None and channels.value == 1 and rate.value == target_rate:
             return joined[:len(joined) & ~1], rate.value
-        pcm = np.frombuffer(joined[:len(joined) & ~1], dtype=np.int16)
+        align_mask = ~3 if channels.value == 2 else ~1
+        pcm = np.frombuffer(joined[: len(joined) & align_mask], dtype=np.int16)
         if channels.value == 2:
             pcm = pcm.reshape(-1, 2).mean(axis=1)
         return pcm.astype(np.float32), rate.value

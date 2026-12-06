@@ -2369,7 +2369,7 @@ def app_for(c):
                 if len(_etag_memo) >= 16 and slot not in _etag_memo:
                     _etag_memo.clear()
                 _etag_memo[slot] = (body, body, etag)
-        if request.headers.get('If-None-Match') == etag:
+        if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers={'ETag': etag})
         return web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag})
 
@@ -2631,7 +2631,7 @@ def app_for(c):
         except OSError:
             raise web.HTTPNotFound()
         hdrs = {'Cache-Control': 'max-age=86400', 'ETag': etag, 'X-Content-Type-Options': 'nosniff'}
-        if request.headers.get('If-None-Match') == etag:
+        if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=data, content_type=PARENT_ICONS[name], headers=hdrs)
 
@@ -2649,7 +2649,7 @@ def app_for(c):
             parent_state_memo[0] = sem
             parent_state_memo[1] = sem_b
             parent_state_memo[2] = etag
-        if request.headers.get('If-None-Match') == etag:
+        if etag_matches(request.headers.get('If-None-Match'), etag):
             return no_store(web.Response(status=304, headers={'ETag': etag}))
         body = b'{"now":' + str(st['now']).encode('ascii') + b',' + sem_b[1:]
         return no_store(web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag}))
@@ -2688,7 +2688,7 @@ def app_for(c):
                     day_resp_memo.pop(next(iter(day_resp_memo)))
                 day_resp_memo[mkey] = hit
         etag, body = hit
-        if request.headers.get('If-None-Match') == etag:
+        if etag_matches(request.headers.get('If-None-Match'), etag):
             return no_store(web.Response(status=304, headers={'ETag': etag}))
         return no_store(web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag}))
 
@@ -2713,11 +2713,19 @@ def app_for(c):
                 today_sig = (tst.st_ino, tst.st_mtime_ns, tst.st_size)
             except OSError:
                 today_sig = None
-            fast_dkey = (n, today_iso, interval, live_m, dir_sig, today_sig)
+            if n >= 2:
+                try:
+                    yst = os.lstat(LOG_DIR / f'{(today - dt.timedelta(days=1)).isoformat()}.jsonl')
+                    yday_sig = (yst.st_ino, yst.st_mtime_ns, yst.st_size)
+                except OSError:
+                    yday_sig = None
+            else:
+                yday_sig = None
+            fast_dkey = (n, today_iso, interval, live_m, dir_sig, today_sig, yday_sig)
             hit_d = parent_days_memo.get(n)
             if hit_d is not None and hit_d[0] == fast_dkey:
                 etag, body = hit_d[1], hit_d[2]
-                if request.headers.get('If-None-Match') == etag:
+                if etag_matches(request.headers.get('If-None-Match'), etag):
                     return no_store(web.Response(status=304, headers={'ETag': etag}))
                 return no_store(web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag}))
         days = []
@@ -2734,7 +2742,7 @@ def app_for(c):
             if len(parent_days_memo) >= 8 and n not in parent_days_memo:
                 parent_days_memo.clear()
             parent_days_memo[n] = (fast_dkey, etag, body)
-            if request.headers.get('If-None-Match') == etag:
+            if etag_matches(request.headers.get('If-None-Match'), etag):
                 return no_store(web.Response(status=304, headers={'ETag': etag}))
             return no_store(web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag}))
         return no_store(_json_etag_resp(request, payload, payload, slot_extra=n))

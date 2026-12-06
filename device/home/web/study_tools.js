@@ -122,7 +122,7 @@
     stTool.vocabLoaded = true;
     try {
       const r = await apiGetCached('/api/home/vocab');
-      if (r && Array.isArray(r.items)) stTool.vocab = r.items;
+      if (r && Array.isArray(r.items)) stTool.vocab = r.items.slice();
     } catch (e) { stTool.vocabLoaded = false; }
   }
 
@@ -132,7 +132,7 @@
       schedLoading = apiGetCached('/api/home/schedules')
         .then(j => {
           if (j && Array.isArray(j.kids)) {
-            stTool.schedData = { version: j.version || 2, kids: j.kids };
+            stTool.schedData = { version: j.version || 2, kids: JSON.parse(JSON.stringify(j.kids)) };
             window.__tsSchedKids = j.kids.map(k => k.name).filter(Boolean);
           }
           schedLoading = null;
@@ -1549,16 +1549,19 @@
   async function saveSchedAction(payload, keepScroll = true, rerender = true) {
     const targetKid = stTool.scKid === 'kid2' ? 'kid2' : 'kid1';
     const seq = ++schedSaveSeq;
+    tlGetEtags.delete('/api/home/schedules');
     try {
       const j = await api('/api/home/schedules', Object.assign({ kid: targetKid }, payload));
-      if (seq !== schedSaveSeq) return;
+      if (seq !== schedSaveSeq) return true;
       if (j && Array.isArray(j.kids)) {
-        stTool.schedData = { version: j.version || 2, kids: j.kids };
+        stTool.schedData = { version: j.version || 2, kids: JSON.parse(JSON.stringify(j.kids)) };
         window.__tsSchedKids = j.kids.map(k => k.name).filter(Boolean);
         if (rerender && tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: keepScroll });
       }
+      return true;
     } catch (e) {
       if (seq === schedSaveSeq) toast((e && e.message) || '保存课表失败');
+      return false;
     }
   }
 
@@ -1748,15 +1751,28 @@
     $('scTblWrap').addEventListener('click', e => {
       const cell = e.target.closest('[data-sccell]');
       if (!cell) return;
+      const liveKids = stTool.schedData && stTool.schedData.kids;
+      const liveKid = (liveKids && (liveKids[stTool.scKid === 'kid2' ? 1 : 0] || liveKids[0])) || kid;
       const [dStr, pStr] = cell.dataset.sccell.split(',');
       const p = +pStr;
-      const curVal = String((kid.grid[dStr] || [])[p] || '').trim();
+      const curVal = String((liveKid.grid[dStr] || [])[p] || '').trim();
       const nextVal = (stTool.scBrush && curVal === stTool.scBrush) ? '' : stTool.scBrush;
-      kid.grid[dStr][p] = nextVal;
+      liveKid.grid[dStr][p] = nextVal;
       const isTmr = +dStr === days.tmrDow;
-      cell.className = `sc-cell${subjCatCls(nextVal)}${schedLenCls(nextVal)}${isTmr ? ' tmr' : ''} editable`;
-      cell.textContent = nextVal || '+ 点填';
-      saveSchedAction({ action: 'set_cell', day: dStr, period: p, subject: nextVal }, true, false);
+      const paintCell = val => {
+        cell.className = `sc-cell${subjCatCls(val)}${schedLenCls(val)}${isTmr ? ' tmr' : ''} editable`;
+        cell.textContent = val || '+ 点填';
+      };
+      paintCell(nextVal);
+      saveSchedAction({ action: 'set_cell', day: dStr, period: p, subject: nextVal }, true, false).then(ok => {
+        const curKids = stTool.schedData && stTool.schedData.kids;
+        const curKid = (curKids && (curKids[stTool.scKid === 'kid2' ? 1 : 0] || curKids[0])) || liveKid;
+        if (!ok && String((curKid.grid[dStr] || [])[p] || '').trim() === nextVal) {
+          curKid.grid[dStr][p] = curVal;
+          if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: true });
+          else paintCell(curVal);
+        }
+      });
     });
   }
 
@@ -2043,9 +2059,11 @@
     if (!tlOpen()) return;
     const tool = $('toolPage').dataset.tool;
     if (tool === 'sched') {
+      const seq0 = schedSaveSeq;
       apiGetCached('/api/home/schedules').then(j => {
+        if (seq0 !== schedSaveSeq) return;
         if (j && Array.isArray(j.kids)) {
-          stTool.schedData = { version: j.version || 2, kids: j.kids };
+          stTool.schedData = { version: j.version || 2, kids: JSON.parse(JSON.stringify(j.kids)) };
           window.__tsSchedKids = j.kids.map(k => k.name).filter(Boolean);
           if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: true });
         }

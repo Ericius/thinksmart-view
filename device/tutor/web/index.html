@@ -13440,6 +13440,12 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
       ddUrl = `/api/tutor/tts_hint?text=${encodeURIComponent(t)}`;
       audioEl.src = ddUrl;
       try { audioEl.preservesPitch = true; audioEl.playbackRate = speechRate; } catch (e) {}
+      audioEl.addEventListener('loadedmetadata', () => {
+        if (mySeq !== ddSeq) return;
+        if (Number.isFinite(audioEl.duration) && audioEl.duration > 0 && audioEl.duration <= 0.25) {
+          toast('语音服务暂忙，请看屏幕提示');
+        }
+      }, { once: true });
       const p = audioEl.play();
       ddSwitching = false;
       ddPrefetchNext();

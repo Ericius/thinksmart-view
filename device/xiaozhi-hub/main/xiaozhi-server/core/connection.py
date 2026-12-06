@@ -137,7 +137,11 @@ class ConnectionHandler:
             server=None,
     ):
         self.common_config = config
-        self.config = copy.deepcopy(config)
+        self.config = {
+            **config,
+            "selected_module": dict(config.get("selected_module") or {}),
+            "xiaozhi": dict(config["xiaozhi"]) if isinstance(config.get("xiaozhi"), dict) else {},
+        }
         self.session_id = str(uuid.uuid4())
         self.logger = setup_logging()
         self.server = server  # 保存server实例的引用
@@ -330,7 +334,7 @@ class ConnectionHandler:
         """保存记忆并关闭连接"""
         try:
             # 守护线程2：走老流程记忆保存（仅记忆，不含标题）
-            if self.memory:
+            if self.memory and not getattr(self.memory, "is_noop", False):
                 # 使用线程池异步保存记忆
                 def save_memory_task():
                     try:
@@ -591,7 +595,7 @@ class ConnectionHandler:
 
     def _init_connection_state(self, conn):
         """为连接初始化独立的Opus解码器"""
-        if not hasattr(conn, "_connection_opus_decoder"):
+        if getattr(conn, "_connection_opus_decoder", None) is None:
             conn._connection_opus_decoder = opuslib_next.Decoder(16000, 1)
 
     async def handle_restart(self, message):
@@ -622,7 +626,7 @@ class ConnectionHandler:
                     os.kill(os.getpid(), _sig.SIGTERM)
                     return
                 subprocess.Popen(
-                    [sys.executable, "app.py"],
+                    [sys.executable, "-B", "app.py"],
                     stdin=sys.stdin,
                     stdout=sys.stdout,
                     stderr=sys.stderr,
@@ -1195,11 +1199,11 @@ class ConnectionHandler:
             # 使用带记忆的对话
             memory_str = None
             # 仅当query非空（代表用户询问）时查询记忆
-            if self.memory is not None and query:
+            if self.memory is not None and not getattr(self.memory, "is_noop", False) and query:
                 future = asyncio.run_coroutine_threadsafe(
                     self.memory.query_memory(query), self.loop
                 )
-                memory_str = future.result()
+                memory_str = future.result(timeout=5.0)
             # [xiaozhi-hub] 没配记忆模块（nomem）时，用聊天记录里被截掉部分的总结；
             # 会话内固定同一份记忆文本（仅手动修改/清空时刷新），避免后台摘要写回瞬间打碎整段会话 KV 缓存
             if not memory_str:

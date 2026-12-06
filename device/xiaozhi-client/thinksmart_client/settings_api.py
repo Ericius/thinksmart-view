@@ -20,6 +20,12 @@ from aiohttp import web
 from . import __version__, assistant
 from .app import local_ip
 
+try:
+    from thinksmart_http import etag_matches as _etag_matches
+except Exception:
+    def _etag_matches(value: str | None, current: str) -> bool:
+        return bool(value and value == current)
+
 HOME, MUSIC, STUDY = 'http://127.0.0.1:8095', 'http://127.0.0.1:8091', 'http://127.0.0.1:8093'
 MUSIC_KEYS = {'quality_level', 'max_cache_mb', 'radio_audio_mode', 'play_mode', 'wake', 'wake_time', 'sleep_volume'}
 STUDY_KEYS = {'interval', 'cooldown', 'min_gap', 'auto_off_hours', 'burst_frames', 'burst_gap'}
@@ -143,7 +149,7 @@ def register(app, client, origin_ok):
         raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         etag = f'"st-{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
         hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
-        if request.headers.get('If-None-Match') == etag:
+        if _etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 

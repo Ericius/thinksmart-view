@@ -8883,7 +8883,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 raw_b = _COMPACT_DUMPS(st_lite).encode('utf-8')
                 etag = f'"{_hashlib.sha1(raw_b).hexdigest()[:16]}"'
                 hdrs['ETag'] = etag
-                if req.headers.get('If-None-Match') == etag:
+                if etag_matches(req.headers.get('If-None-Match'), etag):
                     return web.Response(status=304, headers=hdrs)
                 return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
             return web.json_response(st_lite, headers=hdrs, dumps=_COMPACT_DUMPS)
@@ -8935,7 +8935,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                     paused_full_memo.clear()
                 paused_full_memo[m_slot] = (sem_p, raw_full, et_full)
             hdrs_full['ETag'] = et_full
-            if req.headers.get('If-None-Match') == et_full:
+            if etag_matches(req.headers.get('If-None-Match'), et_full):
                 return web.Response(status=304, headers=hdrs_full)
             return web.Response(body=raw_full, content_type='application/json', charset='utf-8', headers=hdrs_full)
         return web.json_response(payload, headers=hdrs_full, dumps=_COMPACT_DUMPS)
@@ -9159,7 +9159,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         if not force and hit is not None and qq_toplist is _orig_qq_toplist and hit[0][0] > 0 and (now_m - hit[3]) < 300.0:
             raw_b, etag = hit[1], hit[2]
             hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
-            if req.headers.get('If-None-Match') == etag:
+            if etag_matches(req.headers.get('If-None-Match'), etag):
                 return web.Response(status=304, headers=hdrs)
             return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
         tracks = await asyncio.get_running_loop().run_in_executor(None, qq_toplist, top_id, 40)
@@ -9175,7 +9175,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 toplist_http_memo.clear()
             toplist_http_memo[top_id] = (tsig, raw_b, etag, now_m)
         hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
-        if not force and req.headers.get('If-None-Match') == etag:
+        if not force and etag_matches(req.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -9215,7 +9215,7 @@ def make_app(ctrl_pool=None) -> web.Application:
             playlists_http_memo['body'] = raw_b
             playlists_http_memo['etag'] = etag
         hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
-        if not force and req.headers.get('If-None-Match') == etag:
+        if not force and etag_matches(req.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -9416,7 +9416,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 sleep_http_memo['body'] = raw_b
                 sleep_http_memo['etag'] = etag
             hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
-            if req.headers.get('If-None-Match') == etag:
+            if etag_matches(req.headers.get('If-None-Match'), etag):
                 return web.Response(status=304, headers=hdrs)
             return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
         body = await _json_body(req)
@@ -9465,7 +9465,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 lrc = list(engine.lyrics[:300]) if engine.playing else []
         etag = f'"{seq}-{mid}-{lrc_len}"'
         hdrs = {'ETag': etag, 'Cache-Control': 'no-cache'}
-        if req.headers.get('If-None-Match') == etag:
+        if etag_matches(req.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         if lyrics_http_memo['key'] == lkey and lyrics_http_memo['body']:
             raw_b = lyrics_http_memo['body']
@@ -9506,7 +9506,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 ambient_http_memo['body'] = raw_b
                 ambient_http_memo['etag'] = etag
             hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
-            if req.headers.get('If-None-Match') == etag:
+            if etag_matches(req.headers.get('If-None-Match'), etag):
                 return web.Response(status=304, headers=hdrs)
             return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
         body = await _json_body(req)
@@ -9609,7 +9609,7 @@ def make_app(ctrl_pool=None) -> web.Application:
             emblem_cache[rid] = hit
         svg_bytes, etag = hit
         hdrs = {'ETag': etag, 'Cache-Control': 'public, max-age=86400'}
-        if req.headers.get('If-None-Match') == etag:
+        if etag_matches(req.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=svg_bytes, content_type='image/svg+xml', headers=hdrs)
 
@@ -9621,7 +9621,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         if rsig is not None and rsig == radio_http_memo['sig'] and radio_http_memo['etag']:
             etag = radio_http_memo['etag']
             hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
-            if req.headers.get('If-None-Match') == etag:
+            if etag_matches(req.headers.get('If-None-Match'), etag):
                 return web.Response(status=304, headers=hdrs)
             return web.Response(body=radio_http_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
         payload = await asyncio.get_running_loop().run_in_executor(ctrl_pool, engine.radio_catalog_public)
@@ -9635,7 +9635,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         if rsig is not None:
             radio_http_memo['sig'] = rsig
         hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
-        if req.headers.get('If-None-Match') == etag:
+        if etag_matches(req.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=body_b, content_type='application/json', charset='utf-8', headers=hdrs)
 

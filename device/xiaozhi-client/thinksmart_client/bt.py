@@ -92,7 +92,7 @@ class Bluetooth:
         while True:
             try:
                 self.proc = await asyncio.create_subprocess_exec(
-                    SYSTEM_PYTHON, str(HELPER), stdin=asyncio.subprocess.PIPE,
+                    SYSTEM_PYTHON, '-B', str(HELPER), stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             except OSError as e:
                 log.warning('bluetooth: cannot start the helper: %s', e)

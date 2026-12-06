@@ -117,6 +117,14 @@ def _cowrite_state_path() -> Path:
     return STATE_DIR / 'cowrite_state.json'
 
 
+def _prefs_path() -> Path:
+    if PREFS_PATH != STATE_DIR / 'prefs.json':
+        return PREFS_PATH
+    if HIST_PATH != STATE_DIR / 'history.json':
+        return HIST_PATH.parent / 'prefs.json'
+    return PREFS_PATH
+
+
 STUDY_CFG_PATH = Path(os.environ.get('TUTOR_STUDY_CONFIG', '/var/lib/thinksmart-study/config.json'))
 STUDY_SECRET_PATH = Path(os.environ.get('TUTOR_STUDY_SECRET', '/var/lib/thinksmart-study/secret'))
 _STUDY_KEY_CACHE = {}
@@ -4852,7 +4860,7 @@ class UVCCameraManager:
         self._watchdog_task = None
         self._frozen_raw_jpg = None
         self._frozen_seq = 0
-        prefs = _read_safe_json(PREFS_PATH, {})
+        prefs = _read_safe_json(_prefs_path(), {})
         if not isinstance(prefs, dict):
             prefs = {}
         rot = int(prefs.get('cam_rotate', 0) or 0)
@@ -4864,8 +4872,9 @@ class UVCCameraManager:
     def _prefs_lock(self_unused=None):
         @contextlib.contextmanager
         def _cm():
-            PREFS_PATH.parent.mkdir(parents=True, exist_ok=True)
-            lp = PREFS_PATH.with_name(f'.{PREFS_PATH.name}.lock')
+            pp = _prefs_path()
+            pp.parent.mkdir(parents=True, exist_ok=True)
+            lp = pp.with_name(f'.{pp.name}.lock')
             fd = os.open(str(lp), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX)
@@ -4879,7 +4888,8 @@ class UVCCameraManager:
 
     def _save_cam_prefs(self):
         with contextlib.suppress(Exception), self._prefs_lock():
-            prefs = _read_safe_json(PREFS_PATH, {})
+            pp = _prefs_path()
+            prefs = _read_safe_json(pp, {})
             if not isinstance(prefs, dict):
                 prefs = {}
             if (
@@ -4891,7 +4901,7 @@ class UVCCameraManager:
             prefs['cam_rotate'] = self.rotate
             prefs['cam_zoom'] = self.zoom
             prefs['cam_bright'] = self.bright_boost
-            _atomic_write_json(PREFS_PATH, prefs)
+            _atomic_write_json(pp, prefs)
 
     def set_rotate(self, deg=None) -> int:
         if deg is None or isinstance(deg, bool):
@@ -5712,7 +5722,7 @@ class PhoneStudioManager:
         self._fb_uploaded_at = 0
         self._fb_note = ''
         self._fb_last_crop = None
-        prefs = _read_safe_json(PREFS_PATH, {})
+        prefs = _read_safe_json(_prefs_path(), {})
         if not isinstance(prefs, dict):
             prefs = {}
         self.seq = 0
@@ -5810,7 +5820,7 @@ class PhoneStudioManager:
     @staticmethod
     def _stat_prefs_sig():
         try:
-            st = os.lstat(str(PREFS_PATH))
+            st = os.lstat(str(_prefs_path()))
             return (st.st_ino, st.st_mtime_ns, st.st_size) if stat.S_ISREG(st.st_mode) else None
         except OSError:
             return None
@@ -5820,7 +5830,7 @@ class PhoneStudioManager:
         if sig == getattr(self, '_prefs_sig', None):
             return
         self._prefs_sig = sig
-        prefs = _read_safe_json(PREFS_PATH, {})
+        prefs = _read_safe_json(_prefs_path(), {})
         if isinstance(prefs, dict):
             if not os.environ.get('TUTOR_MOBILE_URL'):
                 self._entry_url = str(prefs.get('mobile_entry_url') or '').strip()
@@ -5970,13 +5980,14 @@ class PhoneStudioManager:
 
     def _save_prefs(self):
         with contextlib.suppress(Exception):
-            lp = PREFS_PATH.with_name(f'.{PREFS_PATH.name}.lock')
-            PREFS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            pp = _prefs_path()
+            lp = pp.with_name(f'.{pp.name}.lock')
+            pp.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(str(lp), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 self._sync_prefs_url(sync_stage=False)
-                prefs = _read_safe_json(PREFS_PATH, {})
+                prefs = _read_safe_json(pp, {})
                 if not isinstance(prefs, dict):
                     prefs = {}
                 if not os.environ.get('TUTOR_MOBILE_URL'):
@@ -5994,7 +6005,7 @@ class PhoneStudioManager:
                     'note': act['note'] if act else '',
                     'last_crop': act['last_crop'] if act else None,
                 }
-                _atomic_write_json(PREFS_PATH, prefs)
+                _atomic_write_json(pp, prefs)
                 self._prefs_sig = self._stat_prefs_sig()
             finally:
                 try:
@@ -10847,11 +10858,13 @@ class TutorEngine:
         self.phone_studio._on_page_rotated = self.cowrite.on_stage_page_rotated
         self.phone_studio._on_page_removed = self.cowrite.on_stage_page_removed
         self.sessions = collections.OrderedDict()
+        self._state_lock = threading.RLock()
         self._seq_events = {}
         self._page_check_inflight = {}
         self.active_session_id = ''
         self.tts_cache = collections.OrderedDict()
         self._tts_inflight = {}
+        self._tts_promoted_keys = set()
         self._tts_sem = asyncio.Semaphore(1)
         self._tts_busy = False
         self._tts_woken_ev = None
@@ -10888,7 +10901,7 @@ class TutorEngine:
         self._ensure_mistakes_loaded()
         self._ui_ver_cache = (0.0, '')
         with contextlib.suppress(Exception):
-            p_init = _read_safe_json(PREFS_PATH, {})
+            p_init = _read_safe_json(_prefs_path(), {})
             if isinstance(p_init, dict):
                 saved_sid = str(p_init.get('active_session_id') or '').strip()
                 if saved_sid and self._get_or_hydrate_session(saved_sid) is not None:
@@ -10988,7 +11001,7 @@ class TutorEngine:
             self.sessions[target_sid]['parent_nudge'] = {
                 k: nudge[k] for k in ('seq', 'text', 'sender', 'ts')
             }
-            self.sessions[target_sid]['seq'] += 1
+            self._bump_seq(self.sessions[target_sid])
         return {k: nudge[k] for k in ('seq', 'text', 'sender', 'ts')}
 
     def get_fresh_parent_nudge(self, for_sid: str = None) -> dict:
@@ -11488,37 +11501,56 @@ class TutorEngine:
         )
         return {'ok': True, 'mistake_id': target['id'], 'stage': int(target.get('stage') or 0), 'session': new_sess}
 
+    def _get_state_lock(self):
+        lock = getattr(self, '_state_lock', None)
+        if lock is None:
+            lock = threading.RLock()
+            self._state_lock = lock
+        return lock
+
     def _trim_sessions(self, max_len: int = 16):
-        sprint_sids = {
-            str(sp.get('current_sid') or '').strip()
-            for sp in (getattr(self, 'sprints', None) or {}).values()
-            if isinstance(sp, dict) and sp.get('current_sid')
-        }
-        while len(self.sessions) > max_len:
-            evict_id = next(
-                (
-                    k for k, v in self.sessions.items()
-                    if k != self.active_session_id
-                    and k not in sprint_sids
-                    and (not isinstance(v, dict) or v.get('status') not in ('thinking', 'streaming'))
-                ),
-                None,
-            )
-            if evict_id is None:
-                break
-            self.sessions.pop(evict_id, None)
-            self._seq_events.pop(evict_id, None)
-        _trim_tutor_heap_throttled()
+        with self._get_state_lock():
+            sprint_sids = {
+                str(sp.get('current_sid') or '').strip()
+                for sp in (getattr(self, 'sprints', None) or {}).values()
+                if isinstance(sp, dict) and sp.get('current_sid')
+            }
+            while len(self.sessions) > max_len:
+                evict_id = next(
+                    (
+                        k for k, v in self.sessions.items()
+                        if k != self.active_session_id
+                        and k not in sprint_sids
+                        and (not isinstance(v, dict) or v.get('status') not in ('thinking', 'streaming'))
+                    ),
+                    None,
+                )
+                if evict_id is None:
+                    break
+                self.sessions.pop(evict_id, None)
+                seq_evs = getattr(self, '_seq_events', None)
+                if isinstance(seq_evs, dict):
+                    ev_evict = seq_evs.pop(evict_id, None)
+                    if ev_evict is not None:
+                        ev_evict.set()
+            _trim_tutor_heap_throttled()
 
     def _get_seq_event(self, sid: str) -> asyncio.Event:
-        ev = self._seq_events.get(sid)
+        seq_evs = getattr(self, '_seq_events', None)
+        if seq_evs is None:
+            seq_evs = {}
+            self._seq_events = seq_evs
+        ev = seq_evs.get(sid)
         if ev is None:
             ev = asyncio.Event()
-            self._seq_events[sid] = ev
+            seq_evs[sid] = ev
         return ev
 
     def _notify_seq(self, sid: str):
-        ev = self._seq_events.pop(sid, None)
+        seq_evs = getattr(self, '_seq_events', None)
+        if not isinstance(seq_evs, dict):
+            return
+        ev = seq_evs.pop(sid, None)
         if ev is not None:
             ev.set()
 
@@ -12662,7 +12694,7 @@ class TutorEngine:
             'at_idx': safe_idx,
         }, unsolved_steps, formula_veiled=sc_veil_formula, strict_no_result=True, question_txt=str(sess.get('question') or ''))
         sess['active_qa'] = inline_qa
-        sess['seq'] += 1
+        self._bump_seq(sess)
         if not eff_sil_sc:
             self._spawn(self.synthesize_wav(inline_qa['say'], priority=False), session_work=True)
         return {'ok': True, 'inline_qa': inline_qa, 'session': self.public_session(sid)}
@@ -13106,13 +13138,14 @@ class TutorEngine:
 
     def _load_tutor_models(self) -> dict:
         try:
-            st = os.lstat(str(PREFS_PATH))
+            pp = _prefs_path()
+            st = os.lstat(str(pp))
             if not stat.S_ISREG(st.st_mode):
                 return {}
             sig = (st.st_ino, st.st_mtime_ns, st.st_size)
             if getattr(self, '_tm_sig', None) == sig and isinstance(getattr(self, '_tm_cache', None), dict):
                 return self._tm_cache
-            prefs = _read_safe_json(PREFS_PATH, {})
+            prefs = _read_safe_json(pp, {})
             tm = prefs.get('tutor_models') if isinstance(prefs, dict) and isinstance(prefs.get('tutor_models'), dict) else {}
             self._tm_sig = sig
             self._tm_cache = tm
@@ -13749,6 +13782,12 @@ class TutorEngine:
             return self.tts_cache[key]
         inflight = self._tts_inflight.get(key)
         if inflight is not None:
+            if priority:
+                promoted = getattr(self, '_tts_promoted_keys', None)
+                if promoted is None:
+                    promoted = set()
+                    self._tts_promoted_keys = promoted
+                promoted.add(key)
             if priority and hasattr(self, '_tts_wait_evs'):
                 w_ev = self._tts_wait_evs.get(key)
                 if w_ev is not None and w_ev in self._tts_lo_q:
@@ -13756,7 +13795,9 @@ class TutorEngine:
                         self._tts_lo_q.remove(w_ev)
                     self._tts_hi_q.append(w_ev)
             try:
-                return await asyncio.shield(inflight)
+                res_inf = await asyncio.shield(inflight)
+                if not (priority and res_inf == _FALLBACK_SILENT_WAV):
+                    return res_inf
             except asyncio.CancelledError:
                 if not inflight.cancelled():
                     raise
@@ -13780,20 +13821,22 @@ class TutorEngine:
                 if not fut.done():
                     fut.set_result(wav)
                 return wav
-            if not priority and getattr(self, '_tts_down_until', 0.0) > time.monotonic():
+            eff_prio = priority or (key in getattr(self, '_tts_promoted_keys', ()))
+            if not eff_prio and getattr(self, '_tts_down_until', 0.0) > time.monotonic():
                 wav = _FALLBACK_SILENT_WAV
                 if not fut.done():
                     fut.set_result(wav)
                 return wav
 
             # Priority-aware sequential slot: on-demand step/hint/QA voice cuts ahead of background prefetch!
-            async with self._acquire_tts_slot(priority=priority, key=key):
+            async with self._acquire_tts_slot(priority=eff_prio, key=key):
                 if key in self.tts_cache:
                     wav = self.tts_cache[key]
                     if not fut.done():
                         fut.set_result(wav)
                     return wav
-                if not priority and getattr(self, '_tts_down_until', 0.0) > time.monotonic():
+                eff_prio = priority or (key in getattr(self, '_tts_promoted_keys', ()))
+                if not eff_prio and getattr(self, '_tts_down_until', 0.0) > time.monotonic():
                     wav = _FALLBACK_SILENT_WAV
                     if not fut.done():
                         fut.set_result(wav)
@@ -13949,6 +13992,9 @@ class TutorEngine:
                 fut._log_traceback = False
             raise
         finally:
+            promoted = getattr(self, '_tts_promoted_keys', None)
+            if promoted is not None:
+                promoted.discard(key)
             if self._tts_inflight.get(key) is fut:
                 self._tts_inflight.pop(key, None)
 
@@ -13983,63 +14029,69 @@ class TutorEngine:
             'steps': [],
             'seq': 1,
         }
-        self.sessions[sid] = rec
-        self.active_session_id = sid
-        self._trim_sessions()
+        with self._get_state_lock():
+            self.sessions[sid] = rec
+            self.active_session_id = sid
+            self._trim_sessions()
         return rec
 
     def _save_to_history(self, sess: dict):
         if not isinstance(sess, dict):
             return
-        sid = sess.get('id')
-        if sess.get('_deleted') or (sid and sid in getattr(self, '_deleted_sids', ())):
-            return
-        self._ensure_history_loaded()
-        real_steps = [s for s in (sess.get('steps') or []) if s.get('step', 0) > 0]
-        prev_h = next((h for h in self.history if h.get('id') == sess['id']), None)
-        prog = sess.get('progress') or (prev_h.get('progress') if prev_h else None) or {}
-        if not real_steps and not (prog.get('solved') and sess.get('steps')):
-            return
-        entry = {
-            'id': sess['id'],
-            'title': sess['title'],
-            'question': sess['question'],
-            'subject': str(sess.get('subject') or detect_subject(sess.get('question') or '', teach_mode=_norm_teach_mode(sess.get('teach_mode')), essay_critique=bool(sess.get('essay_critique'))))[:16],
-            'mode': sess['mode'],
-            'source': sess['source'],
-            'teach_mode': _norm_teach_mode(sess.get('teach_mode')),
-            'essay_critique': bool(sess.get('essay_critique')),
-            'sample_id': sess.get('sample_id') or '',
-            'mistake_id': sess.get('mistake_id') or '',
-            'pedagogy': _norm_pedagogy(sess.get('pedagogy')),
-            'sprint_meta': sess.get('sprint_meta'),
-            'subq_meta': sess.get('subq_meta'),
-            'solo_challenge': bool(sess.get('solo_challenge')),
-            'alt_method': sess.get('alt_method'),
-            'exam_rubric': sess.get('exam_rubric'),
-            'archetype_map': sess.get('archetype_map'),
-            'foundation_capsule': sess.get('foundation_capsule'),
-            'polya_sandbox': sess.get('polya_sandbox'),
-            'image_url': sess.get('image_url') or '',
-            'stage_page_id': sess.get('stage_page_id') or '',
-            'silent_start': bool(sess.get('silent_start')),
-            'cowrite_item_id': str(sess.get('cowrite_item_id') or '')[:24],
-            'created_at': sess['created_at'],
-            'metrics': sess.get('metrics') or {},
-            'progress': prog,
-            'steps': sess['steps'][:10],
-        }
-        self.history = [h for h in self.history if h.get('id') != sess['id']]
-        self.history.insert(0, entry)
-        self.history = _dedupe_history_entries(self.history)
-        with contextlib.suppress(Exception):
-            _atomic_write_json(HIST_PATH, self.history)
-        self._hist_loaded_path = HIST_PATH
-        self._hist_sig = self._file_stat_sig(HIST_PATH)
-        if _norm_teach_mode(sess.get('teach_mode')) == 'diagnose_draft':
-            self._enroll_or_refresh_mistake(sess, prog)
+        with self._get_state_lock():
+            sid = sess.get('id')
+            if sess.get('_deleted') or (sid and sid in getattr(self, '_deleted_sids', ())):
+                return
+            self._ensure_history_loaded()
+            real_steps = [s for s in (sess.get('steps') or []) if s.get('step', 0) > 0]
+            prev_h = next((h for h in self.history if h.get('id') == sess['id']), None)
+            prog = sess.get('progress') or (prev_h.get('progress') if prev_h else None) or {}
+            if not real_steps and not (prog.get('solved') and sess.get('steps')):
+                return
+            entry = {
+                'id': sess['id'],
+                'title': sess['title'],
+                'question': sess['question'],
+                'subject': str(sess.get('subject') or detect_subject(sess.get('question') or '', teach_mode=_norm_teach_mode(sess.get('teach_mode')), essay_critique=bool(sess.get('essay_critique'))))[:16],
+                'mode': sess['mode'],
+                'source': sess['source'],
+                'teach_mode': _norm_teach_mode(sess.get('teach_mode')),
+                'essay_critique': bool(sess.get('essay_critique')),
+                'sample_id': sess.get('sample_id') or '',
+                'mistake_id': sess.get('mistake_id') or '',
+                'pedagogy': _norm_pedagogy(sess.get('pedagogy')),
+                'sprint_meta': sess.get('sprint_meta'),
+                'subq_meta': sess.get('subq_meta'),
+                'solo_challenge': bool(sess.get('solo_challenge')),
+                'alt_method': sess.get('alt_method'),
+                'exam_rubric': sess.get('exam_rubric'),
+                'archetype_map': sess.get('archetype_map'),
+                'foundation_capsule': sess.get('foundation_capsule'),
+                'polya_sandbox': sess.get('polya_sandbox'),
+                'image_url': sess.get('image_url') or '',
+                'stage_page_id': sess.get('stage_page_id') or '',
+                'silent_start': bool(sess.get('silent_start')),
+                'cowrite_item_id': str(sess.get('cowrite_item_id') or '')[:24],
+                'created_at': sess['created_at'],
+                'metrics': sess.get('metrics') or {},
+                'progress': prog,
+                'steps': sess['steps'][:10],
+            }
+            self.history = [h for h in self.history if h.get('id') != sess['id']]
+            self.history.insert(0, entry)
+            self.history = _dedupe_history_entries(self.history)
+            with contextlib.suppress(Exception):
+                _atomic_write_json(HIST_PATH, self.history)
+            self._hist_loaded_path = HIST_PATH
+            self._hist_sig = self._file_stat_sig(HIST_PATH)
+            if _norm_teach_mode(sess.get('teach_mode')) == 'diagnose_draft':
+                self._enroll_or_refresh_mistake(sess, prog)
 
     def update_progress(self, sid: str, patch: dict) -> dict:
+        with self._get_state_lock():
+            return self._update_progress_locked(sid, patch)
+
+    def _update_progress_locked(self, sid: str, patch: dict) -> dict:
         if not sid or not isinstance(patch, dict) or sid in getattr(self, '_deleted_sids', ()):
             return {'ok': False}
         prog_clean = {}
@@ -14100,7 +14152,7 @@ class TutorEngine:
                 sess_rst['active_qa'] = None
                 sess_rst['_replaying'] = True
                 sess_rst.pop('_mistake_settled', None)
-                sess_rst['seq'] = int(sess_rst.get('seq') or 1) + 1
+                self._bump_seq(sess_rst)
                 if sid in self.sessions and hasattr(self.sessions, 'move_to_end'):
                     self.sessions.move_to_end(sid)
                 self.active_session_id = sid
@@ -14197,63 +14249,74 @@ class TutorEngine:
         return out
 
     def delete_history(self, sid: str = '', clear_all: bool = False) -> dict:
-        self._ensure_history_loaded()
-        if hasattr(self, '_ensure_mistakes_loaded'):
-            with contextlib.suppress(Exception):
-                self._ensure_mistakes_loaded()
-        del_ring = getattr(self, '_deleted_sids', None)
-        if not isinstance(del_ring, collections.deque):
-            del_ring = collections.deque(maxlen=128)
-            self._deleted_sids = del_ring
-        sess_map = getattr(self, 'sessions', None)
-        if not isinstance(sess_map, dict):
-            sess_map = {}
-            self.sessions = sess_map
-        removed_recs = []
-        was_active = False
-        if clear_all:
-            was_active = bool(getattr(self, 'active_session_id', '') or sess_map)
-            removed_recs.extend(self.history or [])
-            for s_id, s_rec in list(sess_map.items()):
-                if s_id:
-                    del_ring.append(s_id)
-                if isinstance(s_rec, dict):
-                    s_rec['_deleted'] = True
-                    removed_recs.append(s_rec)
-            for h_rec in (self.history or ()):
-                if isinstance(h_rec, dict) and h_rec.get('id'):
-                    del_ring.append(h_rec['id'])
-            self.history = []
-            sess_map.clear()
-            self.active_session_id = ''
-        elif sid:
-            del_ring.append(sid)
-            removed_recs.extend(h for h in (self.history or ()) if isinstance(h, dict) and h.get('id') == sid)
-            self.history = [h for h in self.history if h.get('id') != sid]
-            popped = sess_map.pop(sid, None)
-            if isinstance(popped, dict):
-                popped['_deleted'] = True
-                removed_recs.append(popped)
-            if getattr(self, 'active_session_id', '') == sid:
+        with self._get_state_lock():
+            self._ensure_history_loaded()
+            if hasattr(self, '_ensure_mistakes_loaded'):
+                with contextlib.suppress(Exception):
+                    self._ensure_mistakes_loaded()
+            del_ring = getattr(self, '_deleted_sids', None)
+            if not isinstance(del_ring, collections.deque):
+                del_ring = collections.deque(maxlen=128)
+                self._deleted_sids = del_ring
+            sess_map = getattr(self, 'sessions', None)
+            if not isinstance(sess_map, dict):
+                sess_map = {}
+                self.sessions = sess_map
+            removed_recs = []
+            was_active = False
+            if clear_all:
+                was_active = bool(getattr(self, 'active_session_id', '') or sess_map)
+                removed_recs.extend(self.history or [])
+                for s_id, s_rec in list(sess_map.items()):
+                    if s_id:
+                        del_ring.append(s_id)
+                    if isinstance(s_rec, dict):
+                        s_rec['_deleted'] = True
+                        removed_recs.append(s_rec)
+                for h_rec in (self.history or ()):
+                    if isinstance(h_rec, dict) and h_rec.get('id'):
+                        del_ring.append(h_rec['id'])
+                self.history = []
+                sess_map.clear()
                 self.active_session_id = ''
-                was_active = True
-        if (clear_all or was_active) and hasattr(self, '_cancel_previous_session_work'):
-            self._cancel_previous_session_work()
-        ps = getattr(self, 'phone_studio', None)
-        if ps is not None:
-            ps.prune_deleted_sessions(sid=sid, clear_all=clear_all)
-        removed_snaps = {
-            str(r.get('image_url') or '').rsplit('/', 1)[-1].split('?', 1)[0]
-            for r in removed_recs
-            if isinstance(r, dict) and '/api/tutor/snap/' in str(r.get('image_url') or '')
-        }
-        if removed_snaps:
-            self._unlink_removed_snaps(removed_snaps)
-        with contextlib.suppress(Exception):
-            _atomic_write_json(HIST_PATH, self.history)
-        self._hist_loaded_path = HIST_PATH
-        self._hist_sig = self._file_stat_sig(HIST_PATH)
-        return {'ok': True, 'count': len(self.history)}
+            elif sid:
+                del_ring.append(sid)
+                removed_recs.extend(h for h in (self.history or ()) if isinstance(h, dict) and h.get('id') == sid)
+                self.history = [h for h in self.history if h.get('id') != sid]
+                popped = sess_map.pop(sid, None)
+                if isinstance(popped, dict):
+                    popped['_deleted'] = True
+                    removed_recs.append(popped)
+                if getattr(self, 'active_session_id', '') == sid:
+                    self.active_session_id = ''
+                    was_active = True
+            if (clear_all or was_active) and hasattr(self, '_cancel_previous_session_work'):
+                self._cancel_previous_session_work()
+            ps = getattr(self, 'phone_studio', None)
+            if ps is not None:
+                ps.prune_deleted_sessions(sid=sid, clear_all=clear_all)
+            removed_snaps = {
+                str(r.get('image_url') or '').rsplit('/', 1)[-1].split('?', 1)[0]
+                for r in removed_recs
+                if isinstance(r, dict) and '/api/tutor/snap/' in str(r.get('image_url') or '')
+            }
+            if hasattr(self, '_notify_seq'):
+                for r in removed_recs:
+                    rsid = str(r.get('id') or '').strip() if isinstance(r, dict) else ''
+                    if rsid:
+                        self._notify_seq(rsid)
+                if clear_all and isinstance(getattr(self, '_seq_events', None), dict):
+                    for s_k in list(self._seq_events.keys()):
+                        self._notify_seq(s_k)
+                elif sid:
+                    self._notify_seq(sid)
+            if removed_snaps:
+                self._unlink_removed_snaps(removed_snaps)
+            with contextlib.suppress(Exception):
+                _atomic_write_json(HIST_PATH, self.history)
+            self._hist_loaded_path = HIST_PATH
+            self._hist_sig = self._file_stat_sig(HIST_PATH)
+            return {'ok': True, 'count': len(self.history)}
 
     def start_golden_sample(self, sample_id: str, open_ui: bool = False, prefetch_tts: bool = True, solo_challenge: bool = False) -> dict:
         sp = SAMPLE_BY_ID.get(sample_id)
@@ -14276,7 +14339,7 @@ class TutorEngine:
         sess['steps'] = steps
         sess['status'] = 'ready'
         sess['metrics'] = {'first_step_s': 0.02, 'total_s': 0.02, 'model': '内置金牌教研微课'}
-        sess['seq'] += 1
+        self._bump_seq(sess)
         if open_ui:
             self.trigger_open_ui()
         if prefetch_tts:
@@ -14413,7 +14476,7 @@ class TutorEngine:
                 'draw': sc0['draw'],
             })
             sess['status'] = 'streaming'
-            sess['seq'] += 1
+            self._bump_seq(sess)
         elif image_bytes:
             is_draft = (use_tmode == 'diagnose_draft')
             say0 = (
@@ -14430,7 +14493,7 @@ class TutorEngine:
                 'draw': build_step0_warmup_draw(''),
             })
             sess['status'] = 'streaming'
-            sess['seq'] += 1
+            self._bump_seq(sess)
 
         if open_ui:
             self.trigger_open_ui()
@@ -14694,7 +14757,7 @@ class TutorEngine:
             buf = ''
 
             def _ingest_obj(obj: dict):
-                nonlocal parsed_count, replaced_step0_note
+                nonlocal parsed_count, replaced_step0_note, ocr_task
                 if not isinstance(obj, dict) or ('say' not in obj and 'board' not in obj):
                     return
                 ocr_txt = sanitize_ocr_question(obj.get('ocr') or '')
@@ -14779,6 +14842,8 @@ class TutorEngine:
                 self._bump_seq(sess)
                 if step_item['say']:
                     tts_q.put_nowait(step_item['say'])
+                if parsed_count == 1 and ocr_task is None and image_bytes and pri_img_online and not sess.get('question'):
+                    ocr_task = self._spawn(_bg_ocr_fill(), session_work=True)
 
             last_http_err = ''
             run_stream_targets = stream_targets if pri_img_online else []
@@ -14817,7 +14882,13 @@ class TutorEngine:
                         timeout=aiohttp.ClientTimeout(total=92 if use_mode == 'deep' else 78, sock_connect=6, sock_read=30),
                     ) as resp:
                         if resp.status != 200:
-                            err_body = _redact_secrets((await resp.text())[:140], tkey)
+                            err_raw = b''
+                            with contextlib.suppress(Exception):
+                                if getattr(resp, 'content', None) is not None and hasattr(resp.content, 'read'):
+                                    err_raw = await asyncio.wait_for(resp.content.read(16384), timeout=3.0)
+                                else:
+                                    err_raw = (await resp.text()).encode('utf-8', errors='replace')[:16384]
+                            err_body = _redact_secrets(err_raw.decode('utf-8', errors='replace')[:140], tkey)
                             self._mark_llm_target_cooldown(tv1, m_try, resp.status, err_body=err_body)
                             last_http_err = _redact_secrets(f'{m_try} HTTP {resp.status}: {err_body}', tkey)
                             if idx + 1 < len(run_stream_targets) and parsed_count == 0:
@@ -14949,7 +15020,7 @@ class TutorEngine:
                                 sess['steps'][0]['title'] = sc_tr['title']
                                 sess['steps'][0]['board'] = sc_tr['board']
                                 sess['steps'][0]['draw'] = sc_tr['draw']
-                            sess['seq'] += 1
+                            self._bump_seq(sess)
                             ocr_q_fb = clean_stem
                 stage2_ctx = (raw_tr_full or ocr_q_fb).strip()
                 fb_targets = self._iter_llm_targets(use_mode)
@@ -14996,7 +15067,24 @@ class TutorEngine:
                                     fb_dec = _codecs.getincrementaldecoder('utf-8')(errors='replace')
                                     fb_rem = ''
                                     fb_done = False
-                                    async for raw_b in resp_fb.content.iter_any():
+                                    fb_got_tok = False
+                                    fb_tok_deadline = time.monotonic() + 18.0
+                                    fb_idle_limit = 26.0
+                                    while True:
+                                        if not fb_got_tok:
+                                            fb_rem_w = fb_tok_deadline - time.monotonic()
+                                            if fb_rem_w <= 0:
+                                                raise asyncio.TimeoutError('fallback_first_token_timeout')
+                                            fb_wait = min(fb_idle_limit, max(0.05, fb_rem_w))
+                                        else:
+                                            fb_wait = fb_idle_limit
+                                        if hasattr(resp_fb.content, 'readany'):
+                                            raw_b = await asyncio.wait_for(resp_fb.content.readany(), timeout=fb_wait)
+                                        else:
+                                            raw_b = await asyncio.wait_for(resp_fb.content.read(8192), timeout=fb_wait)
+                                        if not raw_b:
+                                            break
+                                        fb_got_tok = True
                                         fb_txt = fb_rem + fb_dec.decode(raw_b, final=False)
                                         if fb_txt.endswith(('\n', '\r')):
                                             fb_lines, fb_rem = fb_txt.splitlines(), ''
@@ -15041,12 +15129,21 @@ class TutorEngine:
                                         for fo in f_objs:
                                             _ingest_obj(fo)
                                 else:
+                                    err_fb_raw = b''
+                                    with contextlib.suppress(Exception):
+                                        if getattr(resp_fb, 'content', None) is not None and hasattr(resp_fb.content, 'read'):
+                                            err_fb_raw = await asyncio.wait_for(resp_fb.content.read(4096), timeout=2.0)
+                                    last_http_err = _redact_secrets(
+                                        f"{m_fb} HTTP {resp_fb.status}: {err_fb_raw.decode('utf-8', errors='replace')[:140]}",
+                                        fb_key,
+                                    )
                                     if resp_fb.status in (502, 503, 504):
                                         dead_fb_v1.add(fb_v1)
                                     self._mark_llm_target_cooldown(fb_v1, m_fb, resp_fb.status)
                         except asyncio.CancelledError:
                             raise
                         except Exception as fb_exc:
+                            last_http_err = _redact_secrets(f'{m_fb} {type(fb_exc).__name__}: {fb_exc}', fb_key)
                             if isinstance(fb_exc, (aiohttp.ClientConnectionError, asyncio.TimeoutError)):
                                 dead_fb_v1.add(fb_v1)
                             self._mark_llm_target_cooldown(fb_v1, m_fb, transient=True)
@@ -15126,8 +15223,11 @@ class TutorEngine:
                 tts_q.put_nowait(s_end_fb['say'])
 
             if image_bytes and pri_img_online and not sess.get('question'):
-                with contextlib.suppress(Exception):
-                    await asyncio.wait_for(_bg_ocr_fill(), timeout=8.0)
+                if ocr_task is None:
+                    ocr_task = self._spawn(_bg_ocr_fill(), session_work=True)
+                if not ocr_task.done():
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(asyncio.shield(ocr_task), timeout=8.0)
             if not sess.get('question') and len(sess['steps']) >= 2:
                 s1 = sess['steps'][1]
                 fb_q = str(s1.get('board') or s1.get('say') or sess.get('title') or '').replace('\n', ' ').strip()
@@ -15783,23 +15883,44 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         def _trim_tutor_heap():
             _trim_tutor_heap_throttled(collect=True)
         asyncio.get_running_loop().call_later(1.5, _trim_tutor_heap)
+        async def _idle_buffer_reaper():
+            while True:
+                await asyncio.sleep(60.0)
+                with contextlib.suppress(Exception):
+                    if (time.monotonic() - getattr(eng, 'last_active_mono', 0.0)) >= 300.0 and not _tutor_busy(eng):
+                        eng.tts_cache.clear()
+                        eng._tts_cache_bytes = 0
+                        eng.phone_studio._rot_cache.clear()
+                        if not getattr(eng.camera, 'frozen', False):
+                            eng.camera.clear_frame_cache()
+                        _trim_tutor_heap_throttled(collect=True)
+        _app['tutor_idle_reaper'] = asyncio.create_task(_idle_buffer_reaper())
         if engine is None and os.environ.get('TUTOR_WARM_GOLDEN', '0') == '1':
             eng._spawn(eng._warm_golden_step1_cache(), session_work=False)
 
     async def on_cleanup(_app):
+        reaper = _app.pop('tutor_idle_reaper', None)
+        if reaper is not None:
+            reaper.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await reaper
         cw_c = getattr(eng, 'cowrite', None)
+        stops = [eng.camera.stop_stream(), eng.recorder.cancel()]
         if isinstance(cw_c, CoWriteMonitor):
-            await cw_c.stop()
-        await eng.camera.stop_stream()
-        await eng.recorder.cancel()
+            stops.append(cw_c.stop())
+        with contextlib.suppress(asyncio.TimeoutError, Exception):
+            await asyncio.wait_for(asyncio.gather(*stops, return_exceptions=True), timeout=2.5)
         for t in list(eng.bg_tasks):
             t.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await t
+            with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                await asyncio.wait_for(t, timeout=1.0)
         if eng.http:
-            await eng.http.close()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(eng.http.close(), timeout=1.5)
         if eng.tts_http:
-            await eng.tts_http.close()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(eng.tts_http.close(), timeout=1.5)
+        _close_tutor_accel_fds()
 
     async def on_shutdown(_app):
         eng._cancel_previous_session_work()
@@ -15958,12 +16079,12 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             if _state_http_memo['key'] == state_key and _state_http_memo['etag']:
                 etag = _state_http_memo['etag']
                 hdrs = {'ETag': etag, 'Cache-Control': 'no-cache'}
-                if request.headers.get('If-None-Match') == etag:
+                if etag_matches(request.headers.get('If-None-Match'), etag):
                     return web.Response(status=304, headers=hdrs)
                 return web.Response(body=_state_http_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
             etag_src = repr(state_key).encode('utf-8')
             etag = _etag_bytes(etag_src)
-            if request.headers.get('If-None-Match') == etag:
+            if etag_matches(request.headers.get('If-None-Match'), etag):
                 return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
         else:
             etag_src = '|'.join((
@@ -15981,7 +16102,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
                 f"{dc_obj.seq}:{getattr(dc_obj, '_extracting', 0) > 0}:{dc_obj._grading_lock.locked()}:{getattr(dc_obj, 'last_error', '')}" if isinstance(dc_obj, DictationManager) else '0',
             )).encode('utf-8')
             etag = _etag_bytes(etag_src)
-            if request.headers.get('If-None-Match') == etag:
+            if etag_matches(request.headers.get('If-None-Match'), etag):
                 return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
 
         samples = _PUBLIC_SAMPLES
@@ -16090,7 +16211,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             _badge_memo['body'] = raw_b
             _badge_memo['etag'] = etag
         hdrs = {'ETag': etag, 'Cache-Control': 'no-cache'}
-        if request.headers.get('If-None-Match') == etag:
+        if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -16590,7 +16711,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             if _mob_state_http_memo['key'] == mob_key and _mob_state_http_memo['etag']:
                 et = _mob_state_http_memo['etag']
                 hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
-                if request.headers.get('If-None-Match') == et:
+                if etag_matches(request.headers.get('If-None-Match'), et):
                     return web.Response(status=304, headers=hdrs)
                 return web.Response(body=_mob_state_http_memo['body'], content_type='application/json', headers=hdrs)
         act_pub = eng.public_session(eng.active_session_id) if eng.active_session_id else None
@@ -16671,7 +16792,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             _mob_state_http_memo['etag'] = et
             _mob_state_http_memo['body'] = raw_b
         hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
-        if request.headers.get('If-None-Match') == et:
+        if etag_matches(request.headers.get('If-None-Match'), et):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type='application/json', headers=hdrs)
 
@@ -17481,7 +17602,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
                 _sess_http_memo['raw'] = raw_b
                 _sess_http_memo['etag'] = etag
         hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
-        if not is_act and request.headers.get('If-None-Match') == etag:
+        if not is_act and etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -17547,12 +17668,15 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         if not is_fb:
             _note_tutor_audio_active(max(4.0, len(wav) / 48000.0 + 2.0))
         cc_hdr = 'no-store' if is_fb else 'private, max-age=600'
-        return web.Response(body=wav, content_type='audio/wav', headers={'Cache-Control': cc_hdr})
+        resp_hdrs = {'Cache-Control': cc_hdr}
+        if is_fb:
+            resp_hdrs['X-TTS-Fallback'] = '1'
+        return web.Response(body=wav, content_type='audio/wav', headers=resp_hdrs)
 
     async def api_progress(request: web.Request):
         body = await _json_dict(request)
         sid = str(body.get('id') or eng.active_session_id).strip()
-        return web.json_response(await asyncio.to_thread(eng.update_progress, sid, body))
+        return web.json_response(eng.update_progress(sid, body))
 
     async def api_ask(request: web.Request):
         body = await _json_dict(request, allow_empty=False)
@@ -17612,7 +17736,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             _mistakes_memo['body'] = raw_m
             _mistakes_memo['etag'] = etag_m
         hdrs_m = {'ETag': etag_m, 'Cache-Control': 'no-cache'}
-        if request.headers.get('If-None-Match') == etag_m:
+        if etag_matches(request.headers.get('If-None-Match'), etag_m):
             return web.Response(status=304, headers=hdrs_m)
         return web.Response(body=raw_m, content_type='application/json', charset='utf-8', headers=hdrs_m)
 
@@ -18646,12 +18770,13 @@ def _save_tutor_active_pref(eng: TutorEngine):
             act_sess = eng.sessions.get(act_sid)
             if isinstance(act_sess, dict) and not act_sess.get('silent_preview') and not str(act_sid).startswith('m:'):
                 eng._save_to_history(act_sess)
-        lp = PREFS_PATH.with_name(f'.{PREFS_PATH.name}.lock')
-        PREFS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        pp = _prefs_path()
+        lp = pp.with_name(f'.{pp.name}.lock')
+        pp.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(lp), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            prefs = _read_safe_json(PREFS_PATH, {})
+            prefs = _read_safe_json(pp, {})
             if not isinstance(prefs, dict):
                 prefs = {}
             if prefs.get('active_session_id', '') != act_sid:
@@ -18659,7 +18784,7 @@ def _save_tutor_active_pref(eng: TutorEngine):
                     prefs['active_session_id'] = act_sid
                 else:
                     prefs.pop('active_session_id', None)
-                _atomic_write_json(PREFS_PATH, prefs)
+                _atomic_write_json(pp, prefs)
         finally:
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)

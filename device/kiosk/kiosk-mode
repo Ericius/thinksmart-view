@@ -18,9 +18,8 @@ set_key() {
         chmod 0644 "$tmp"
     fi
     if grep -q "^$1=" "$tmp"; then
-        # & | and \ are special in the sed replacement (URLs often have &)
-        v=$(printf '%s' "$2" | tr -d '\r\n' | sed 's/[&|\\]/\\&/g')
-        sed -i "s|^$1=.*|$1=$v|" "$tmp"
+        v=$(printf '%s' "$2" | tr -d '\r\n')
+        KEY="$1" VAL="$v" awk 'BEGIN{k=ENVIRON["KEY"]; v=ENVIRON["VAL"]; done=0} index($0, k "=") == 1 {print k "=" v; done=1; next} {print} END{if (!done) print k "=" v}' "$tmp" > "${tmp}.awk" && mv -f "${tmp}.awk" "$tmp"
     else
         printf '%s=%s\n' "$1" "$(printf '%s' "$2" | tr -d '\r\n')" >> "$tmp"
     fi

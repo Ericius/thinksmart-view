@@ -4531,7 +4531,7 @@ async def handle_icon(request):
     except OSError:
         raise web.HTTPNotFound()
     hdrs = {"Cache-Control": "max-age=86400", "ETag": etag, "X-Content-Type-Options": "nosniff"}
-    if request.headers.get("If-None-Match") == etag:
+    if etag_matches(request.headers.get("If-None-Match"), etag):
         return web.Response(status=304, headers=hdrs)
     return web.Response(body=data, content_type=ICONS[name], headers=hdrs)
 
@@ -5383,8 +5383,10 @@ ADMIN_FWD_RESP = ("Content-Type", "Content-Length", "Content-Encoding", "Content
                   "Cache-Control", "ETag", "Last-Modified", "Location", "Retry-After", "Vary", "X-Frame-Options", "X-Content-Type-Options",
                   "Content-Security-Policy", "Referrer-Policy", "Permissions-Policy")
 ADMIN_WS_FWD = ("cookie", "origin", "user-agent", "sec-fetch-site", "x-forwarded-proto", "x-forwarded-host",
-                "x-forwarded-for", "x-real-ip", "x-ts-orig-host", "x-ts-peer", "x-ts-wan")
+                "x-forwarded-for", "x-real-ip", "x-ts-orig-host", "x-ts-peer", "x-ts-wan", "x-ts-proxy-secret")
 ADMIN_STATE_DIR = Path(os.environ.get("ADMIN_STATE", "/var/lib/thinksmart-admin"))
+_ADMIN_PROXY_SECRET_PATH = Path("/etc/thinksmart-admin-proxy.secret")
+_ADMIN_PROXY_SECRET_CACHE = {"sig": "unset", "val": ""}
 _WAN_CFG_CACHE = {"sig": "unset", "data": {}}
 _WAN_SESS_CACHE = {"sig": "unset", "data": {}}
 _ADMIN_WS = {"n": 0}
@@ -5482,21 +5484,52 @@ def _peer_ok(remote) -> bool:
     return any(ip in net for net in _LAN_NET_OBJS)
 
 
+def _has_wan_header(headers) -> bool:
+    vals = headers.getall("X-TS-WAN", ()) if hasattr(headers, "getall") else (
+        (headers.get("X-TS-WAN"),) if headers.get("X-TS-WAN") is not None else ()
+    )
+    return any(part.strip() not in ("", "0") for raw in vals for part in str(raw).split(","))
+
+
+def _get_admin_proxy_secret() -> str:
+    p = _ADMIN_PROXY_SECRET_PATH
+    try:
+        if p.parent.is_symlink() or p.is_symlink():
+            return ""
+        st = p.lstat()
+        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        _ADMIN_PROXY_SECRET_CACHE["sig"] = None
+        _ADMIN_PROXY_SECRET_CACHE["val"] = ""
+        return ""
+    if sig != _ADMIN_PROXY_SECRET_CACHE["sig"]:
+        val = ""
+        with contextlib.suppress(OSError, ValueError):
+            if stat.S_ISREG(st.st_mode) and st.st_size <= 512:
+                val = p.read_text(encoding="utf-8", errors="ignore").strip()
+        _ADMIN_PROXY_SECRET_CACHE["sig"] = sig
+        _ADMIN_PROXY_SECRET_CACHE["val"] = val
+    return _ADMIN_PROXY_SECRET_CACHE["val"]
+
+
 def _admin_fwd_headers(headers, peer: str) -> dict:
     """转给管理后台的请求头。隧道来的（本机地址）保留 nginx 加的访问者 IP；局域网直连的不信这些头，只报连接地址。"""
     via_tunnel = bool(peer) and _via_local_tunnel(peer)
     fwd = {}
     for k, v in headers.items():
         kl = k.lower()
-        if kl not in ADMIN_FWD_REQ:
+        if kl not in ADMIN_FWD_REQ or kl in ("x-ts-wan", "x-ts-proxy-secret"):
             continue
-        if not via_tunnel and (kl.startswith("x-forwarded-") or kl == "x-real-ip" or kl == "x-ts-wan"):
+        if not via_tunnel and (kl.startswith("x-forwarded-") or kl == "x-real-ip"):
             continue
         fwd[k] = v
-    if not _peer_ok(peer):
+    if (via_tunnel and _has_wan_header(headers)) or not _peer_ok(peer):
         fwd["X-TS-WAN"] = "1"
     fwd["X-TS-Orig-Host"] = headers.get("Host", "")
     fwd["X-TS-Peer"] = str(peer or "")
+    proxy_sec = _get_admin_proxy_secret()
+    if proxy_sec:
+        fwd["X-TS-Proxy-Secret"] = proxy_sec
     return fwd
 
 
@@ -5657,13 +5690,28 @@ async def _admin_ws(request, sess, raw_path, fwd):
                     break
     t1 = asyncio.ensure_future(_pump(ws, up))
     t2 = asyncio.ensure_future(_pump(up, ws))
+    tasks = {t1, t2}
+    t_rev = None
+    if request.get("ts_is_wan"):
+        async def _watch_wan_revoked():
+            with contextlib.suppress(asyncio.CancelledError):
+                while not ws.closed and not up.closed:
+                    await asyncio.sleep(8.0)
+                    if not _wan_access_enabled() or not _wan_session_valid(request):
+                        with contextlib.suppress(Exception):
+                            await ws.close(code=4401, message=b"revoked")
+                        with contextlib.suppress(Exception):
+                            await up.close()
+                        break
+        t_rev = asyncio.ensure_future(_watch_wan_revoked())
+        tasks.add(t_rev)
     try:
-        await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
         _ADMIN_WS_OPEN.discard(pair)
-        for t in (t1, t2):
+        for t in tasks:
             t.cancel()
-        await asyncio.gather(t1, t2, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         _ADMIN_WS["n"] -= 1
         with contextlib.suppress(Exception):
             await up.close()
@@ -5748,7 +5796,7 @@ async def main():
         if shutting_down[0]:
             raise web.HTTPServiceUnavailable()
         via_tun = _via_local_tunnel(request.remote)
-        wan_hdr = via_tun and request.headers.get("X-TS-WAN") == "1"
+        wan_hdr = via_tun and _has_wan_header(request.headers)
         wan_dir = False
         wan_en_cache = None
         if not _peer_ok(request.remote):        # 2026-11-20: 只放行隧道（本机）和家里局域网（开启外网开关后放行受控公网）

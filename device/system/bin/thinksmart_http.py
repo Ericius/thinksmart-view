@@ -41,9 +41,10 @@ def etag_matches(value: str | None, current: str) -> bool:
     """Weak comparison for If-None-Match against the selected representation."""
     if not value or not current:
         return False
-    if value == current:
+    cur = current[2:] if current.startswith('W/') else current
+    if value == current or value == cur:
         return True
     value = value.strip()
     if value == '*':
         return True
-    return any(tag[1] == current for tag in _ENTITY_TAG.finditer(value))
+    return any(tag[1] == cur for tag in _ENTITY_TAG.finditer(value))

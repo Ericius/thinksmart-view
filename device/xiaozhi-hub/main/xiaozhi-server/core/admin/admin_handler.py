@@ -14,6 +14,7 @@ import time
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import re as _re
 
 from aiohttp import web
 
@@ -24,6 +25,19 @@ from core.agent import chat_history, llm_router
 from core.utils.modules_initialize import initialize_modules
 
 TAG = __name__
+_ETAG_TOKEN_RE = _re.compile(r'(?:^|,)\s*(?:W/)?("[\x21\x23-\x7e\x80-\xff]*")\s*(?=,|$)')
+
+
+def _etag_match(inm: str | None, current: str) -> bool:
+    if not inm or not current:
+        return False
+    cur = current[2:] if current.startswith("W/") else current
+    if inm == cur or inm == current:
+        return True
+    s = inm.strip()
+    if s == "*":
+        return True
+    return any(m.group(1) == cur for m in _ETAG_TOKEN_RE.finditer(s))
 
 _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="admin")
 _MEDIA_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="admin_media")
@@ -299,17 +313,16 @@ class AdminHandler:
         sess_rec = (llm_router.store().get(device) or {}).get("model") if device else None
         env_gem = os.environ.get("THINKSMART_ALLOW_GEMINI", "")
         memo = getattr(self, "_kiosk_llm_memo", None)
-        mkey = (id(merged), device or "", sess_rec or "", env_gem)
-        if memo is not None and memo[0] == mkey:
-            raw_b, etag = memo[1], memo[2]
+        subkey = (device or "", sess_rec or "", env_gem)
+        if memo is not None and memo[0] is merged and memo[1] == subkey:
+            raw_b, etag = memo[2], memo[3]
         else:
             payload = {"ok": True, **await self._kiosk_models(merged, device)}
             raw_b = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             etag = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
-            self._kiosk_llm_memo = (mkey, raw_b, etag)
+            self._kiosk_llm_memo = (merged, subkey, raw_b, etag)
         hdrs = {**SECURITY_HEADERS, "ETag": etag}
-        inm = request.headers.get("If-None-Match")
-        if inm and inm == etag:
+        if _etag_match(request.headers.get("If-None-Match"), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
 
@@ -678,8 +691,8 @@ class AdminHandler:
         import hashlib as _hl
         raw = json.dumps({"ok": True, "models": models}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         etag = f'"ch-{_hl.blake2b(raw, digest_size=8).hexdigest()}"'
-        hdrs = {"Cache-Control": "no-store", "ETag": etag}
-        if request.headers.get("If-None-Match") == etag:
+        hdrs = {**SECURITY_HEADERS, "Cache-Control": "no-store", "ETag": etag}
+        if _etag_match(request.headers.get("If-None-Match"), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw, content_type="application/json", charset="utf-8", headers=hdrs)
 
@@ -983,17 +996,17 @@ class AdminHandler:
         ):
             return self._error("仅限本机内部服务调用", 403)
         merged = await self._blocking(self._merged_ro)
+        now_m = time.monotonic()
         memo = getattr(self, "_kiosk_voice_memo", None)
-        mid = id(merged)
-        if memo is not None and memo[0] == mid:
-            raw_b, etag = memo[1], memo[2]
+        if memo is not None and memo[0] is merged and (now_m - memo[1]) < 5.0:
+            raw_b, etag = memo[2], memo[3]
         else:
             payload = {"ok": True, **kiosk_voice.describe(merged)}
             raw_b = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             etag = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
-            self._kiosk_voice_memo = (mid, raw_b, etag)
+            self._kiosk_voice_memo = (merged, now_m, raw_b, etag)
         hdrs = {**SECURITY_HEADERS, "ETag": etag}
-        if request.headers.get("If-None-Match") == etag:
+        if _etag_match(request.headers.get("If-None-Match"), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
 

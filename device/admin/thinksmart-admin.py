@@ -494,9 +494,44 @@ class WanGate:
             return rec
 
 
+_PROXY_SECRET_CACHE = {'path': '', 'sig': None, 'val': ''}
+
+
+def _get_proxy_secret() -> str:
+    cd = os.environ.get('CREDENTIALS_DIRECTORY')
+    if not cd:
+        return ''
+    p = Path(cd) / 'proxy.secret'
+    ps = str(p)
+    try:
+        st = p.stat()
+        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return ''
+    if _PROXY_SECRET_CACHE['path'] != ps or _PROXY_SECRET_CACHE['sig'] != sig:
+        val = ''
+        with contextlib.suppress(OSError, ValueError):
+            if stat.S_ISREG(st.st_mode) and st.st_size <= 512:
+                val = p.read_text(encoding='utf-8', errors='ignore').strip()
+        _PROXY_SECRET_CACHE['path'] = ps
+        _PROXY_SECRET_CACHE['sig'] = sig
+        _PROXY_SECRET_CACHE['val'] = val
+    return _PROXY_SECRET_CACHE['val']
+
+
+def _trusted_proxy(request) -> bool:
+    sec = _get_proxy_secret()
+    if not sec:
+        return True
+    got = (request.headers.get('X-TS-Proxy-Secret') or '').strip()
+    return bool(got and hmac.compare_digest(got, sec))
+
+
 def client_key(request) -> str:
     """限速按访问者算：隧道来的用 nginx 给的 IP（intercom 只对隧道来的保留这两个头），局域网直连的用连接地址。"""
     h = request.headers
+    if not _trusted_proxy(request):
+        return 'wan:direct' if is_wan_request(request) else 'direct'
     ip = ((h.get('X-Real-IP') or '').strip() or (h.get('X-Forwarded-For') or '').split(',')[-1].strip()
           or (h.get('X-TS-Peer') or '').strip())
     prefix = 'wan:' if is_wan_request(request) else ''
@@ -542,16 +577,25 @@ def peer_ok(peer: str) -> bool:
     return _ip_in_nets(peer, _LAN_NETS)
 
 
+def _has_wan_header(h) -> bool:
+    vals = h.getall('X-TS-WAN', ()) if hasattr(h, 'getall') else (
+        (h.get('X-TS-WAN'),) if h.get('X-TS-WAN') is not None else ()
+    )
+    return any(part.strip() not in ('', '0') for raw in vals for part in str(raw).split(','))
+
+
 def is_wan_request(request) -> bool:
     h = request.headers
+    if not _trusted_proxy(request):
+        return _has_wan_header(h)
     peer = h.get('X-TS-Peer')
     if peer is not None and not peer_ok(peer):
         return True
-    return h.get('X-TS-WAN') == '1' and (peer is None or _is_loopback(peer))
+    return _has_wan_header(h) and (peer is None or _is_loopback(peer))
 
 
 def is_vpn_tunnel(request) -> bool:
-    if is_wan_request(request):
+    if not _trusted_proxy(request) or is_wan_request(request):
         return False
     h = request.headers
     peer = h.get('X-TS-Peer')
@@ -575,6 +619,8 @@ def is_vpn_tunnel(request) -> bool:
 def entry_host_proto(request):
     """浏览器眼里的网址（经 nginx → intercom 转发过来时，Host 已经变成了本机地址）。"""
     h = request.headers
+    if not _trusted_proxy(request):
+        return (h.get('Host') or '127.0.0.1:8097').strip(), 'http'
     raw_xfp = (h.get('X-Forwarded-Proto') or '').split(',')[0].strip().lower()
     proto = raw_xfp if raw_xfp in ('http', 'https') else 'http'
     host = (h.get('X-TS-Orig-Host') or h.get('Host') or '').strip()
@@ -1543,7 +1589,28 @@ def _clash_local_proxy(url: str = '') -> str | None:
     return 'http://127.0.0.1:7890' if _clash_probe_cache[1] else None
 
 
-def _clash_proxy_for_url(url: str) -> str | None:
+_LAST_ADMIN_HEAP_TRIM = 0.0
+_ADMIN_HEAP_TRIM_LOCK = threading.Lock()
+
+
+def _trim_admin_heap_now(force: bool = False) -> bool:
+    global _LAST_ADMIN_HEAP_TRIM
+    now_m = time.monotonic()
+    with _ADMIN_HEAP_TRIM_LOCK:
+        if not force and (now_m - _LAST_ADMIN_HEAP_TRIM) < 10.0:
+            return False
+        _LAST_ADMIN_HEAP_TRIM = now_m
+    with contextlib.suppress(Exception):
+        import ctypes, gc
+        gc.collect()
+        ctypes.CDLL('libc.so.6').malloc_trim(0)
+        return True
+    return False
+
+
+def _clash_proxy_for_url(url: str, is_local: bool = False) -> str | None:
+    if is_local:
+        return None
     try:
         host = (urllib.parse.urlsplit(str(url or '')).hostname or '').strip().lower().rstrip('.')
     except ValueError:
@@ -1867,13 +1934,41 @@ def check_no_ws_secret(val: str, label: str = 'API Key') -> str:
     return s
 
 
+_LOCAL_IF_IPS_CACHE = [0.0, frozenset()]
+_LOCAL_IF_IPS_LOCK = threading.Lock()
+
+
+def _local_interface_ips() -> frozenset:
+    now_m = time.monotonic()
+    with _LOCAL_IF_IPS_LOCK:
+        if _LOCAL_IF_IPS_CACHE[0] > 0.0 and (now_m - _LOCAL_IF_IPS_CACHE[0]) < 30.0:
+            return _LOCAL_IF_IPS_CACHE[1]
+        ips = set()
+        with contextlib.suppress(Exception):
+            r = subprocess.run(['ip', '-o', 'addr', 'show'], capture_output=True, text=True, timeout=1.5)
+            if r.returncode == 0:
+                tokens = r.stdout.split()
+                for idx_t, tok in enumerate(tokens):
+                    if tok in ('inet', 'inet6') and idx_t + 1 < len(tokens):
+                        addr_s = tokens[idx_t + 1].split('/', 1)[0].split('%', 1)[0]
+                        with contextlib.suppress(ValueError):
+                            ip_o = ipaddress.ip_address(addr_s)
+                            if getattr(ip_o, 'ipv4_mapped', None) is not None:
+                                ip_o = ip_o.ipv4_mapped
+                            ips.add(ip_o)
+        res = frozenset(ips)
+        _LOCAL_IF_IPS_CACHE[0] = now_m
+        _LOCAL_IF_IPS_CACHE[1] = res
+        return res
+
+
 def _check_ip_target(ip, eff_port: int, label: str = '接口地址', allow_local_proxy: bool = False):
     if getattr(ip, 'ipv4_mapped', None) is not None:
         ip = ip.ipv4_mapped
     if ip.is_unspecified or ip.is_multicast or ip.is_link_local:
         raise ApiError(f'{label}不允许指向保留地址')
     blocked = (_PROTECTED_LOOPBACK_PORTS - {7890}) if allow_local_proxy else _PROTECTED_LOOPBACK_PORTS
-    if ip.is_loopback and eff_port in blocked:
+    if (ip.is_loopback or ip in _local_interface_ips()) and eff_port in blocked:
         raise ApiError(f'{label}不能指向设备内部管理端口（:{eff_port}）')
     return ip
 
@@ -1940,6 +2035,11 @@ async def _verify_outbound_url(url: str, label: str = '接口地址', allow_loca
         return {'local': bool(ip.is_loopback or ip.is_private or ip.is_link_local)}
     except ValueError:
         pass
+    _is_internal_host = (
+        ('.' not in host)
+        or host == 'localhost'
+        or host.endswith(('.localhost', '.local', '.lan', '.internal', '.home', '.arpa'))
+    )
     loop = asyncio.get_running_loop()
     try:
         infos = await asyncio.wait_for(
@@ -1947,8 +2047,8 @@ async def _verify_outbound_url(url: str, label: str = '接口地址', allow_loca
             timeout=4.0,
         )
     except (socket.gaierror, asyncio.TimeoutError, OSError):
-        return {'local': host == 'localhost' or host.endswith(('.localhost', '.local', '.lan'))}
-    any_local = host == 'localhost' or host.endswith(('.localhost', '.local', '.lan'))
+        return {'local': _is_internal_host}
+    any_local = _is_internal_host
     for info in infos:
         sa = info[4]
         if not sa:
@@ -2928,7 +3028,7 @@ class Admin:
         except OSError:
             raise web.HTTPNotFound()
         hdrs = {'Cache-Control': 'max-age=86400', 'ETag': etag, 'X-Content-Type-Options': 'nosniff'}
-        if request.headers.get('If-None-Match') == etag:
+        if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=data, content_type=types[name], headers=hdrs)
 
@@ -3018,6 +3118,7 @@ class Admin:
         resp = jok(username=exp_user, wan_enabled=self.wan_enabled())
         self._cookie(resp, request, token, ttl, remember)
         log.info('login ok')
+        asyncio.get_running_loop().call_later(0.2, _trim_admin_heap_now)
         return resp
 
     async def logout(self, request):
@@ -3096,6 +3197,7 @@ class Admin:
                 new_rec['set_at'] = int(time.time())
         self.auth.set_password_record(new_rec, keep_token=request.cookies.get(COOKIE))    # 其他设备要重新登录
         log.info('password updated from the page')
+        asyncio.get_running_loop().call_later(0.2, _trim_admin_heap_now)
         return self._sync_wan_cookie(jok(password_on=True, username=new_user), request)
 
     async def set_wan_access(self, request):
@@ -3148,9 +3250,16 @@ class Admin:
 
         def _collect_songs():
             now_m = time.monotonic()
-            job_running = bool(self.job and getattr(self.job, 'running', False))
+            job_running = bool(self.job and (getattr(self.job, 'state', '') == 'running' or getattr(self.job, 'running', False)))
+            job_sig = (getattr(self.job, 'id', ''), getattr(self.job, 'done', 0), getattr(self.job, 'state', '')) if self.job else None
             sc = getattr(self, '_songs_scan_cache', None)
-            if not job_running and sc is not None and (now_m - sc[0]) < 3.0 and _dir_sig(sc[3]) == sc[1]:
+            if (
+                not job_running
+                and sc is not None
+                and getattr(self, '_songs_scan_job_sig', 'unset') == job_sig
+                and (now_m - sc[0]) < 3.0
+                and _dir_sig(sc[3]) == sc[1]
+            ):
                 return sc[2], sc[3], sc[4], sc[5]
             sig_now = _dir_sig()
             roots = {}
@@ -3173,6 +3282,7 @@ class Admin:
                             'space': root_space('usb', ub) if ub else None}
             trash = self.trash.listing()
             self._songs_scan_cache = (time.monotonic(), sig_now, files, folders, roots, trash)
+            self._songs_scan_job_sig = job_sig
             return files, folders, roots, trash
 
         files, folders, roots, trash = await asyncio.get_running_loop().run_in_executor(None, _collect_songs)
@@ -3187,7 +3297,7 @@ class Admin:
             etag = f'"sg-{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
             self._songs_http_memo = (payload, raw_b, etag)
         hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
-        if request is not None and hasattr(request, 'headers') and request.headers.get('If-None-Match') == etag:
+        if request is not None and hasattr(request, 'headers') and etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -3596,7 +3706,7 @@ class Admin:
             etag = f'"ms-{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
             self._ms_http_memo = (payload, raw_b, etag)
         hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
-        if _request.headers.get('If-None-Match') == etag:
+        if etag_matches(_request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -3657,6 +3767,7 @@ class Admin:
             raise ApiError('选中的歌在 U 盘上找不到了，请刷新', 404)
         if need > usable_eff:
             raise ApiError(f'本机空间不够：还能放 {fmt_size(usable_eff)}，这些歌一共 {fmt_size(need)}，请少选一些', 507)
+        self._invalidate_songs_cache()
         job = ImportJob(items, self.fs_lock, self.inflight_bytes, need_bytes=need, reserved_keys=reserved_keys)
         self.job = job
         th = threading.Thread(target=job.run, name='usb-import', daemon=True)
@@ -3675,6 +3786,16 @@ class Admin:
         return jok(job=self.job.public() if self.job else None)
 
     # ---------- Clash ----------
+    def _auth_stream_alive(self, request) -> bool:
+        if is_vpn_tunnel(request):
+            return True
+        wan = is_wan_request(request)
+        if wan and not self.wan_enabled():
+            return False
+        if (wan or self.auth.record() is not None) and not self.auth.check(request.cookies.get(COOKIE)):
+            return False
+        return True
+
     def _clash_headers(self):
         return {'Authorization': f'Bearer {self.secret}'} if self.secret else {}
 
@@ -3733,10 +3854,16 @@ class Admin:
             await resp.prepare(request)
             if is_stream:
                 async def _watch_client_close():
+                    last_auth_chk = time.monotonic()
                     while not r.closed:
-                        await asyncio.sleep(5.0)
+                        await asyncio.sleep(4.0)
                         tr = request.transport
-                        if tr is None or tr.is_closing():
+                        now_chk = time.monotonic()
+                        revoked = False
+                        if (now_chk - last_auth_chk) >= 8.0:
+                            last_auth_chk = now_chk
+                            revoked = not self._auth_stream_alive(request)
+                        if tr is None or tr.is_closing() or revoked:
                             r.close()
                             break
                 watch_disc = asyncio.create_task(_watch_client_close())
@@ -3788,9 +3915,23 @@ class Admin:
             raise
         pair = (ws, up)
         self.open_ws.add(pair)
+        async def _watch_ws_auth():
+            with contextlib.suppress(asyncio.CancelledError):
+                while not ws.closed and not up.closed:
+                    await asyncio.sleep(8.0)
+                    if not self._auth_stream_alive(request):
+                        with contextlib.suppress(Exception):
+                            await ws.close(code=4401, message=b'revoked')
+                        with contextlib.suppress(Exception):
+                            await up.close()
+                        break
+        auth_watch = asyncio.create_task(_watch_ws_auth())
         try:
             await bridge_ws(ws, up)
         finally:
+            auth_watch.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await auth_watch
             self.open_ws.discard(pair)
             self.ws_count -= 1
             with contextlib.suppress(Exception):
@@ -5097,7 +5238,7 @@ class Admin:
         raw = _COMPACT_JSON_ENC({'ok': True, **data}).encode('utf-8')
         etag = f'"as-{hashlib.sha1(raw).hexdigest()[:16]}"'
         hdrs = {**NO_STORE, 'ETag': etag}
-        if request.headers.get('If-None-Match') == etag:
+        if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -6855,8 +6996,28 @@ class Admin:
             freed_user, removed_files = await asyncio.get_running_loop().run_in_executor(None, _walk_user_tmp)
 
             maint_res = {}
+            sock_path = os.environ.get('THINKSMART_STORAGE_MAINT_SOCK', '/run/thinksmart-storage-maint.sock')
+            if sock_path and os.environ.get('ADMIN_STORAGE_DIRECT') != '1' and os.path.exists(sock_path):
+                with contextlib.suppress(Exception):
+                    _rd, _wr = await asyncio.wait_for(asyncio.open_unix_connection(sock_path), timeout=2.0)
+                    try:
+                        with contextlib.suppress(OSError):
+                            _wr.write_eof()
+                        _sock_buf = bytearray()
+                        while len(_sock_buf) < 65536:
+                            _ch = await asyncio.wait_for(_rd.read(8192), timeout=12.0)
+                            if not _ch:
+                                break
+                            _sock_buf.extend(_ch[:65536 - len(_sock_buf)])
+                        if _sock_buf:
+                            _parsed_s = json.loads(_sock_buf.decode('utf-8', errors='replace').strip().splitlines()[-1])
+                            if isinstance(_parsed_s, dict) and _parsed_s.get('ok'):
+                                maint_res = _parsed_s
+                    finally:
+                        with contextlib.suppress(OSError):
+                            _wr.close()
             maint_p = self._resolve_storage_maint_script()
-            if maint_p is not None:
+            if not maint_res and maint_p is not None:
                 cmd_args = (
                     [sys.executable, '-B', str(maint_p), 'prune']
                     if os.environ.get('ADMIN_STORAGE_DIRECT') == '1'
@@ -7236,12 +7397,12 @@ class Admin:
                 if 'anthropic' in b_clean.lower():
                     hdrs['x-api-key'] = ak
                     hdrs['anthropic-version'] = '2023-06-01'
-            await _verify_outbound_url(models_url, '接口地址')
+            _v_models = await _verify_outbound_url(models_url, '接口地址')
             try:
                 async with self.sess.get(
                     models_url,
                     headers=hdrs,
-                    proxy=_clash_proxy_for_url(models_url),
+                    proxy=_clash_proxy_for_url(models_url, is_local=bool((_v_models or {}).get('local'))),
                     timeout=aiohttp.ClientTimeout(total=12, sock_connect=5),
                     allow_redirects=False,
                 ) as r:
@@ -7313,13 +7474,13 @@ class Admin:
                     req_body['thinking'] = {'type': 'disabled'}
                 elif 'aliyuncs.com' in b_low:
                     req_body['enable_thinking'] = False
-            await _verify_outbound_url(chat_url, '接口地址')
+            _v_chat = await _verify_outbound_url(chat_url, '接口地址')
             try:
                 async with self.sess.post(
                     chat_url,
                     json=req_body,
                     headers=hdrs,
-                    proxy=_clash_proxy_for_url(chat_url),
+                    proxy=_clash_proxy_for_url(chat_url, is_local=bool((_v_chat or {}).get('local'))),
                     timeout=aiohttp.ClientTimeout(total=22, sock_connect=6),
                     allow_redirects=False,
                 ) as r:
@@ -7410,11 +7571,11 @@ class Admin:
                 rb = {'model': mod_t, 'messages': [{'role': 'user', 'content': '只回复OK'}], 'max_tokens': 64, 'stream': False}
                 if 'deepseek.com' in cu.lower() and 'reasoner' not in mod_t.lower():
                     rb['thinking'] = {'type': 'disabled'}
-                await _verify_outbound_url(cu, '讲题网关地址')
+                _v_cu = await _verify_outbound_url(cu, '讲题网关地址')
                 try:
                     async with self.sess.post(
                         cu, json=rb, headers={'Authorization': f'Bearer {k_t}', 'Content-Type': 'application/json'},
-                        proxy=_clash_proxy_for_url(cu), timeout=aiohttp.ClientTimeout(total=20, sock_connect=5), allow_redirects=False,
+                        proxy=_clash_proxy_for_url(cu, is_local=bool((_v_cu or {}).get('local'))), timeout=aiohttp.ClientTimeout(total=20, sock_connect=5), allow_redirects=False,
                     ) as rr:
                         raw_t = await read_resp_bounded(rr, 65536)
                         dt_ms = round((time.monotonic() - t_st) * 1000)
@@ -7604,7 +7765,7 @@ class Admin:
             if not wk:
                 raise ApiError('请先填写原生联网搜索 API Key')
             msg_url = anthropic_messages_url(b_url)
-            await _verify_outbound_url(msg_url, '联网搜索地址')
+            _v_msg = await _verify_outbound_url(msg_url, '联网搜索地址')
             try:
                 async with self.sess.post(
                     msg_url,
@@ -7616,7 +7777,7 @@ class Admin:
                         'messages': [{'role': 'user', 'content': '用一句话告诉我今天中国北京天气或新闻简讯'}],
                     },
                     headers={'x-api-key': wk, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
-                    proxy=_clash_proxy_for_url(msg_url),
+                    proxy=_clash_proxy_for_url(msg_url, is_local=bool((_v_msg or {}).get('local'))),
                     timeout=aiohttp.ClientTimeout(total=20, sock_connect=5),
                     allow_redirects=False,
                 ) as r:
@@ -7704,9 +7865,10 @@ class Admin:
             custom_u = str(d['url'] if 'url' in d else (nn.get('url') or '')).strip()
             if custom_u == 'https://newsnow.busiyi.world/api/s?id=':
                 custom_u = ''
+            _v_news = None
             if custom_u:
                 api_base = check_safe_url(custom_u, '自建热榜镜像地址')
-                await _verify_outbound_url(api_base, '自建热榜镜像地址')
+                _v_news = await _verify_outbound_url(api_base, '自建热榜镜像地址')
             else:
                 api_base = NEWSNOW_API_URL
             agg_err = None
@@ -7714,7 +7876,7 @@ class Admin:
                 async with self.sess.get(
                     api_base + urllib.parse.quote(cid),
                     headers={'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'},
-                    proxy=_clash_proxy_for_url(api_base),
+                    proxy=_clash_proxy_for_url(api_base, is_local=bool((_v_news or {}).get('local'))),
                     timeout=aiohttp.ClientTimeout(total=6 if custom_u else 4, sock_connect=3),
                     allow_redirects=False,
                 ) as r:
@@ -8059,13 +8221,13 @@ class Admin:
                     if 'api.openai.com' in a_url.lower():
                         raise ApiError('请先填写 OpenAI TTS 的 API Key 再试听')
                     ak = 'local'
-                await _verify_outbound_url(a_url, 'OpenAI TTS 地址')
+                _v_oa = await _verify_outbound_url(a_url, 'OpenAI TTS 地址')
                 try:
                     async with self.sess.post(
                         a_url,
                         json={'model': mod, 'input': txt, 'voice': voi, 'response_format': fmt, 'speed': spd},
                         headers={'Authorization': f'Bearer {ak}', 'Content-Type': 'application/json'},
-                        proxy=_clash_proxy_for_url(a_url),
+                        proxy=_clash_proxy_for_url(a_url, is_local=bool((_v_oa or {}).get('local'))),
                         timeout=aiohttp.ClientTimeout(total=25, sock_connect=6), allow_redirects=False,
                     ) as r:
                         raw = await read_resp_bounded(r, 4 * 1024 * 1024)
@@ -8712,12 +8874,32 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
 
     # Parse & validate every payload BEFORE mutating disk
     valid_llm_entries = {v['entry'] for v in LLM_VENDORS}
+    def _is_valid_auth_rec(obj) -> bool:
+        if not isinstance(obj, dict):
+            return False
+        h_raw = obj.get('hash')
+        if not isinstance(h_raw, str) or len(h_raw.strip()) < 6:
+            return False
+        if any(k in obj for k in ('algo', 'n', 'r', 'p', 'salt')):
+            if obj.get('algo') != 'scrypt':
+                return False
+            try:
+                n_val, r_val, p_val = int(obj['n']), int(obj['r']), int(obj['p'])
+                if not (1 << 10 <= n_val <= 1 << 17 and 1 <= r_val <= 16 and 1 <= p_val <= 4):
+                    return False
+                salt_b = _b64d(str(obj['salt']))
+                hash_b = _b64d(h_raw)
+                return len(salt_b) >= 8 and len(hash_b) >= 16
+            except (KeyError, ValueError, TypeError):
+                return False
+        return True
+
     has_archive_auth = any(e.get('arc') == 'admin/auth.json' for e in manifest['files'])
     archive_auth_active = False
     if has_archive_auth and 'admin/auth.json' in extracted:
         with contextlib.suppress(UnicodeDecodeError, ValueError):
             _aobj = json.loads(extracted['admin/auth.json'].decode('utf-8'))
-            archive_auth_active = isinstance(_aobj, dict) and bool(_aobj.get('hash'))
+            archive_auth_active = _is_valid_auth_rec(_aobj)
     eff_auth_active = archive_auth_active if has_archive_auth else (Auth(STATE_DIR).record() is not None)
     auth_restored = False
     prepared: list[tuple[dict, bytes]] = []
@@ -8766,6 +8948,10 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
             if json_dirty:
                 data = (json.dumps(parsed, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
             if arc == 'admin/auth.json':
+                if isinstance(parsed, dict) and parsed and not _is_valid_auth_rec(parsed):
+                    raise ApiError('备份包中的登录凭据格式损坏，拒绝导入以免锁死后台', 400)
+                if not isinstance(parsed, dict):
+                    raise ApiError('备份包中的登录凭据格式损坏，拒绝导入以免锁死后台', 400)
                 auth_restored = True
         elif kind in ('yaml_raw', 'yaml_sanitized'):
             try:
@@ -8785,6 +8971,10 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
             if arc in ('hub/.config.yaml', 'hub/config.sanitized.yaml') and isinstance(ymap, dict):
                 if 'VLLM' in ymap:
                     ymap.pop('VLLM', None)
+                    yaml_dirty = True
+                srv_m = ymap.get('server')
+                if isinstance(srv_m, dict) and 'http_port' in srv_m and srv_m.get('http_port') != 16688:
+                    srv_m['http_port'] = 16688
                     yaml_dirty = True
                 sel_m = ymap.get('selected_module')
                 if isinstance(sel_m, dict):
@@ -8990,6 +9180,7 @@ async def _backup_export_ep(self, request):
     async with _BACKUP_OP_LOCK:
         archive_bytes, _manifest = await asyncio.get_running_loop().run_in_executor(None, build_backup_archive, mode)
     fname = f"thinksmart-backup-{mode}-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
+    asyncio.get_running_loop().call_later(0.2, _trim_admin_heap_now)
     return web.Response(
         body=archive_bytes,
         headers={
@@ -9173,6 +9364,7 @@ async def _backup_import_ep(self, request):
     if restart_needed:
         note += '；部分服务内存状态建议重启设备后完全同步'
     resp = jok(**res, restart_recommended=restart_needed, note=note)
+    asyncio.get_running_loop().call_later(0.2, _trim_admin_heap_now)
     if res.get('auth_restored'):
         if self.auth.record() is not None and not self.auth.check(cur_tok):
             new_tok, new_ttl = self.auth.create(True, request.headers.get('User-Agent', ''))
@@ -9351,17 +9543,29 @@ def make_app(admin: Admin) -> web.Application:
         with contextlib.suppress(Exception):
             await loop.run_in_executor(None, cleanup_partials, 0)
         def _trim_admin_heap():
-            with contextlib.suppress(Exception):
-                import ctypes, gc
-                gc.collect()
-                ctypes.CDLL('libc.so.6').malloc_trim(0)
+            _trim_admin_heap_now(force=True)
         loop.call_later(1.5, _trim_admin_heap)
 
         async def _purge_loop():
+            ticks = 0
             while True:
+                if ticks % 60 == 0:
+                    with contextlib.suppress(Exception):
+                        await loop.run_in_executor(None, admin._locked, admin.trash.purge)
+                await asyncio.sleep(60)
+                ticks += 1
                 with contextlib.suppress(Exception):
-                    await loop.run_in_executor(None, admin._locked, admin.trash.purge)
-                await asyncio.sleep(3600)
+                    if (
+                        admin.active_reqs == 0
+                        and admin.ws_count == 0
+                        and (time.monotonic() - admin.last_active_mono) >= 180.0
+                    ):
+                        admin._invalidate_songs_cache()
+                        admin._ms_http_memo = None
+                        c_ui = getattr(admin, '_clash_ui_cache', None)
+                        if isinstance(c_ui, dict):
+                            c_ui.clear()
+                        _trim_admin_heap_now()
         app_[PURGE_TASK_KEY] = asyncio.ensure_future(_purge_loop())
 
     async def _shutdown(_app):

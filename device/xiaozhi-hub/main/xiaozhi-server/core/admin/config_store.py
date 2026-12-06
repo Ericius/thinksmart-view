@@ -84,6 +84,11 @@ def save_custom(data: CommentedMap, path: Path = None) -> None:
             os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
+        try:
+            from core.utils.cache.manager import cache_manager, CacheType
+            cache_manager.clear(CacheType.CONFIG)
+        except Exception:
+            pass
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)

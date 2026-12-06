@@ -6425,6 +6425,7 @@ function openAccount() {
 }
 async function logout(all) {
   try { await api('api/logout', { method: 'POST', json: { all } }); } catch (e) {}
+  _apiGetCache.clear();
   closeSheet();
   Object.keys(frames).forEach(dropFrame);
   showLogin();
@@ -6501,6 +6502,7 @@ $('refreshBtn').addEventListener('click', () => {
 function teardownBg() {
   loggedIn = false;
   cur = '';
+  _apiGetCache.clear();
   syncTimers();
   clashLeave();
   stopPreview();

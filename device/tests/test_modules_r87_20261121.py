@@ -546,6 +546,7 @@ class TestTutorAndStudyR87(unittest.TestCase):
         # _trim_sessions skips active/streaming sessions and evicts oldest idle
         eng = object.__new__(self.tut.TutorEngine)
         eng.active_session_id = 's0'
+        eng._seq_events = {}   # 2026-12-06 Claude r26: r25 made _trim_sessions drop the evicted session's event; __init__ sets it
         eng.sessions = OrderedDict([
             ('s0', {'status': 'ready'}),
             ('s1', {'status': 'streaming'}),

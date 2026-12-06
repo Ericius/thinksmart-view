@@ -64,79 +64,81 @@ class TTSProvider(TTSProviderBase):
     def tts_text_priority_thread(self):
         """流式文本处理线程"""
         deferred_msg = None
-        while not self.conn.stop_event.is_set():
-            try:
-                if deferred_msg is not None:
-                    message, deferred_msg = deferred_msg, None
-                else:
-                    message = self.tts_text_queue.get(timeout=1)
-                if self.conn.client_abort:
-                    deferred_msg = None
-                    logger.bind(tag=TAG).info("收到打断信息，终止TTS文本处理线程")
-                    continue
-                if message.sentence_id != self.conn.sentence_id:
-                    continue
+        try:
+            while not self.conn.stop_event.is_set():
+                try:
+                    if deferred_msg is not None:
+                        message, deferred_msg = deferred_msg, None
+                    else:
+                        message = self.tts_text_queue.get(timeout=1)
+                    if self.conn.client_abort:
+                        deferred_msg = None
+                        logger.bind(tag=TAG).info("收到打断信息，终止TTS文本处理线程")
+                        continue
+                    if message.sentence_id != self.conn.sentence_id:
+                        continue
 
-                if message.sentence_type == SentenceType.FIRST or getattr(self, "current_sentence_id", None) != message.sentence_id:
-                    # 初始化参数
-                    self.current_sentence_id = message.sentence_id
-                    self.tts_stop_request = False
-                    self.processed_chars = 0
-                    self.tts_text_buff = []
-                    self.is_first_sentence = True
-                    self.tts_audio_first_sentence = True
-                    self.before_stop_play_files.clear()
-                if message.sentence_type == SentenceType.FIRST:
-                    pass
-                elif ContentType.TEXT == message.content_type:
-                    tok = message.content_detail or ""
-                    self.tts_text_buff.append(tok)
-                    if message.sentence_type == SentenceType.MIDDLE and not self._BATCH_PUNCT_STOP.intersection(tok):
-                        for _ in range(32):
-                            try:
-                                nxt = self.tts_text_queue.get_nowait()
-                            except queue.Empty:
-                                break
-                            if (
-                                nxt.sentence_id == message.sentence_id
-                                and nxt.sentence_type == SentenceType.MIDDLE
-                                and nxt.content_type == ContentType.TEXT
-                            ):
-                                nt = nxt.content_detail or ""
-                                self.tts_text_buff.append(nt)
-                                if self._BATCH_PUNCT_STOP.intersection(nt):
+                    if message.sentence_type == SentenceType.FIRST or getattr(self, "current_sentence_id", None) != message.sentence_id:
+                        # 初始化参数
+                        self.current_sentence_id = message.sentence_id
+                        self.tts_stop_request = False
+                        self.processed_chars = 0
+                        self.tts_text_buff = []
+                        self.is_first_sentence = True
+                        self.tts_audio_first_sentence = True
+                        self.before_stop_play_files.clear()
+                    if message.sentence_type == SentenceType.FIRST:
+                        pass
+                    elif ContentType.TEXT == message.content_type:
+                        tok = message.content_detail or ""
+                        self.tts_text_buff.append(tok)
+                        if message.sentence_type == SentenceType.MIDDLE and not self._BATCH_PUNCT_STOP.intersection(tok):
+                            for _ in range(32):
+                                try:
+                                    nxt = self.tts_text_queue.get_nowait()
+                                except queue.Empty:
                                     break
-                            else:
-                                deferred_msg = nxt
+                                if (
+                                    nxt.sentence_id == message.sentence_id
+                                    and nxt.sentence_type == SentenceType.MIDDLE
+                                    and nxt.content_type == ContentType.TEXT
+                                ):
+                                    nt = nxt.content_detail or ""
+                                    self.tts_text_buff.append(nt)
+                                    if self._BATCH_PUNCT_STOP.intersection(nt):
+                                        break
+                                else:
+                                    deferred_msg = nxt
+                                    break
+                        while not self._is_stopped(message.sentence_id):
+                            segment_text = self._get_segment_text()
+                            if not segment_text:
                                 break
-                    while not self._is_stopped(message.sentence_id):
-                        segment_text = self._get_segment_text()
-                        if not segment_text:
-                            break
-                        self.to_tts_single_stream(segment_text)
+                            self.to_tts_single_stream(segment_text)
 
-                elif ContentType.FILE == message.content_type:
-                    logger.bind(tag=TAG).info(
-                        f"添加到音频文件列表: {message.content_file}"
-                    )
-                    if message.content_file and os.path.exists(message.content_file):
-                        self._process_audio_file_stream(
-                            message.content_file,
-                            callback=lambda audio_data: self.handle_audio_file(audio_data, message.content_detail)
+                    elif ContentType.FILE == message.content_type:
+                        logger.bind(tag=TAG).info(
+                            f"添加到音频文件列表: {message.content_file}"
                         )
+                        if message.content_file and os.path.exists(message.content_file):
+                            self._process_audio_file_stream(
+                                message.content_file,
+                                callback=lambda audio_data: self.handle_audio_file(audio_data, message.content_detail)
+                            )
 
-                if message.sentence_type == SentenceType.LAST:
-                    # 处理剩余文本
-                    self._process_remaining_text_stream(True)
+                    if message.sentence_type == SentenceType.LAST:
+                        # 处理剩余文本
+                        self._process_remaining_text_stream(True)
 
-            except queue.Empty:
-                continue
-            except Exception as e:
-                tb_ln = e.__traceback__.tb_lineno if getattr(e, "__traceback__", None) is not None else 0
-                logger.bind(tag=TAG).error(
-                    f"处理TTS文本失败, 类型: {type(e).__name__}, 行号: {tb_ln}"
-                )
-        self._close_thread_loop()  # 连接结束：关掉这个线程的连接池和事件循环
+                except queue.Empty:
+                    continue
+                except Exception as e:
+                    tb_ln = e.__traceback__.tb_lineno if getattr(e, "__traceback__", None) is not None else 0
+                    logger.bind(tag=TAG).error(
+                        f"处理TTS文本失败, 类型: {type(e).__name__}, 行号: {tb_ln}"
+                    )
+        finally:
+            self._close_thread_loop()  # 连接结束：关掉这个线程的连接池和事件循环
 
     def _thread_loop(self):
         holder = globals().get("_local") or self
@@ -167,6 +169,13 @@ class TTSProvider(TTSProviderBase):
 
     def _close_thread_loop(self):
         holder = globals().get("_local") or self
+        req_sess = getattr(holder, "req_session", None)
+        if req_sess is not None:
+            try:
+                req_sess.close()
+            except Exception:
+                pass
+            holder.req_session = None
         loop = getattr(holder, "loop", None)
         if loop is None or loop.is_closed():
             return
@@ -557,8 +566,6 @@ class TTSProvider(TTSProviderBase):
     async def close(self):
         """资源清理"""
         await super().close()
-        if hasattr(self, "opus_encoder"):
-            self.opus_encoder.close()
 
     def _synthesize_pcm(self, text, sample_rate) -> bytes | None:
         """同步获取一段 16 位单声道 PCM（供预合成缓存与 /kiosk/tts 安全复用，不触碰流式会话或队列）。"""
@@ -647,6 +654,13 @@ class TTSProvider(TTSProviderBase):
             return pcm
         import numpy as np
         samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        try:
+            from core.utils.mp3_decode import _resample as _poly_resample
+            res = _poly_resample(samples, src_rate, dst_rate)
+            if res is not None:
+                return np.clip(np.rint(res), -32768, 32767).astype(np.int16).tobytes()
+        except Exception:
+            pass
         n_out = max(1, int(round(len(samples) * dst_rate / src_rate)))
         x_old = np.linspace(0.0, 1.0, num=len(samples), endpoint=False)
         x_new = np.linspace(0.0, 1.0, num=n_out, endpoint=False)

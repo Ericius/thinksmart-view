@@ -45,6 +45,15 @@ COMMENT = '# [failover] 2026-11-30 Claude：小智备用线路（Mac 连不上�
 OK, BAD = '  ✓', '  ✗'
 
 
+def _redact_err(text: str, *secrets_vals: str) -> str:
+    s = str(text or '')
+    for sec in secrets_vals:
+        sv = str(sec or '').strip()
+        if sv:
+            s = s.replace(sv, '***')
+    return s
+
+
 def say(msg=''):
     print(msg, flush=True)
 
@@ -507,7 +516,11 @@ def _run_json_stdin_inner(req: dict) -> dict:
                             results['doubao'] = {'ok': True, 'message': msg}
                             notes.append('豆包备用语音实测通过并已保存')
                         except Exception as e:
-                            emsg = f'豆包实测未通过：{type(e).__name__} {str(e)[:140]}'
+                            emsg = _redact_err(
+                                f'豆包实测未通过：{type(e).__name__} {str(e)[:140]}',
+                                in_apikey, cand_tts.get('api_key', ''), in_appid, in_token,
+                                cand_tts.get('appid', ''), cand_tts.get('access_token', ''),
+                            )
                             errors.append(emsg)
                             results['doubao'] = {'ok': False, 'message': emsg}
                     else:
@@ -554,7 +567,10 @@ def _run_json_stdin_inner(req: dict) -> dict:
                             results['deepseek'] = {'ok': True, 'message': '备用大模型配置已保存（未联网实测）'}
                             notes.append('已保存备用大模型配置')
                     except Exception as e:
-                        emsg = f'备用大模型未通过：{type(e).__name__} {str(e)[:140]}'
+                        emsg = _redact_err(
+                            f'备用大模型未通过：{type(e).__name__} {str(e)[:140]}',
+                            eff_key, in_ds_key,
+                        )
                         errors.append(emsg)
                         results['deepseek'] = {'ok': False, 'message': emsg}
 
@@ -664,7 +680,13 @@ def run_json_stdin() -> int:
             except SystemExit as e:
                 resp = {'ok': False, 'error': str(e), 'errors': [str(e)], 'results': {}}
             except Exception as e:
-                resp = {'ok': False, 'error': f'{type(e).__name__}: {str(e)[:180]}', 'errors': [str(e)[:180]], 'results': {}}
+                req_vals = []
+                if isinstance(req, dict):
+                    for _sec_box in req.values():
+                        if isinstance(_sec_box, dict):
+                            req_vals.extend(str(_v) for _v in _sec_box.values() if isinstance(_v, str) and len(_v) >= 6)
+                err_safe = _redact_err(f'{type(e).__name__}: {str(e)[:180]}', *req_vals)
+                resp = {'ok': False, 'error': err_safe, 'errors': [_redact_err(str(e)[:180], *req_vals)], 'results': {}}
         out_bytes = (json.dumps(resp, ensure_ascii=False) + '\n').encode('utf-8')
         os.write(orig_fd, out_bytes)
         return 0 if resp.get('ok') else 1

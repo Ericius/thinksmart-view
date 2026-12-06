@@ -398,12 +398,13 @@
       msgStillTimer = setTimeout(() => card.classList.add('settled'), 30000);
     };
     card.addEventListener('pointerdown', settleMessage, { passive: true });
-    let inboxEtag = '', inboxLastJson = null;
+    let inboxEtag = '', inboxLastJson = null, inboxCacheGen = 0;
     async function inboxRequest(path, opt = {}) {
       const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 8000);
       try {
         const isGet = !opt.method || String(opt.method).toUpperCase() === 'GET';
-        if (!isGet) { inboxEtag = ''; inboxLastJson = null; }
+        if (!isGet) { inboxEtag = ''; inboxLastJson = null; ++inboxCacheGen; }
+        const myGen = inboxCacheGen;
         const hdrs = Object.assign({}, opt.headers || {});
         if (isGet && inboxEtag && inboxLastJson && path === '/api/home/inbox') {
           hdrs['If-None-Match'] = inboxEtag;
@@ -412,7 +413,7 @@
         if (r.status === 304 && isGet && inboxLastJson && path === '/api/home/inbox') return inboxLastJson;
         if (!r.ok) throw new Error('inbox');
         const data = await r.json();
-        if (isGet && path === '/api/home/inbox') {
+        if (isGet && path === '/api/home/inbox' && myGen === inboxCacheGen) {
           const et = r.headers.get('ETag') || '';
           if (et) { inboxEtag = et; inboxLastJson = data; }
         }
@@ -680,7 +681,7 @@
     + `<span class="vp-acts"><button type="button" class="vp-btn vp-exp" id="tsVpExpand" aria-label="看对话">${VP_EXPAND}</button><button type="button" class="vp-btn vp-stop" id="tsVpStop" aria-label="停下">${VP_STOP}</button></span>`;
   document.body.appendChild(voicePill);
   const voicePillTxt = $('tsVoicePillTxt');
-  let vcShown = false, vcTool = () => '', vcSync = () => {};   // 卡片那段在后面，先留好钩子
+  let vcShown = false, tutorAudioPausedForVoice = false, vcTool = () => '', vcSync = () => {};   // 卡片那段在后面，先留好钩子
   const isRecognising = () => { try { return !!(typeof ui !== 'undefined' && ui.status && ui.status.recognising); } catch (e) { return false; } };
   const modelLabel = () => { try { return typeof modelName === 'function' ? modelName() : ''; } catch (e) { return ''; } };
   function voiceStateText(st) {
@@ -692,11 +693,16 @@
     const st = document.body.dataset.state || 'idle';
     const ringing = document.body.classList.contains('ringing');
     if (ringing || BUSY.has(st)) {
-      for (const v of subEntries.values()) {
-        if (v.port === '8096') {
-          try { v.frame.contentWindow?.postMessage({ ts: 'sub', cmd: 'pauseAudio' }, v.origin); } catch (err) {}
+      if (!tutorAudioPausedForVoice) {
+        tutorAudioPausedForVoice = true;
+        for (const v of subEntries.values()) {
+          if (v.port === '8096') {
+            try { v.frame.contentWindow?.postMessage({ ts: 'sub', cmd: 'pauseAudio' }, v.origin); } catch (err) {}
+          }
         }
       }
+    } else {
+      tutorAudioPausedForVoice = false;
     }
     const lbl = !vcShown && !ringing ? voiceStateText(st) : '';
     if (lbl) {
@@ -835,13 +841,12 @@
     root.classList.toggle('ts-xz-covered', homeOk || subOpen || root.classList.contains('ts-homeload'));
     syncHomeVis(homeOk && !subOpen && !sheetOpen());
     syncInboxSchedule();
-    if (vcSync === syncVoiceCard) {
-      vcSync();       // 打开「对话」时卡片收起（对话本身就在眼前），回来还在说就再出来
-    } else {
-      syncVoicePill();
-      vcSync();
-      syncNotice();
-    }
+    // 2026-12-06 Claude r26：syncVoiceCard 声明在下面「重力感应」那段 try { } 里（严格模式下只在块内可见），这里写
+    // `vcSync === syncVoiceCard` 每次都抛 ReferenceError：loadHome() 走不到 frame.src，屏幕一直停在「主页正在打开…」。
+    // 恢复 12-04 的三步（都可以重复调用）；卡片那段装好后 vcSync 就是 syncVoiceCard。
+    syncVoicePill();
+    vcSync();       // 打开「对话」时卡片收起（对话本身就在眼前），回来还在说就再出来
+    syncNotice();
   }
   function showHome() {
     closeBrightness(false);
@@ -2174,10 +2179,9 @@
   vcTool = () => (vcTurnTool && !vcTurnTool.error ? (TOOL_DOING[vcTurnTool.name] || (vcTurnTool.name.startsWith('get_news') ? '正在看新闻' : vcTurnTool.name.startsWith('self.music.') ? '正在准备音乐' : '')) : '');
   // 正开着设置里的「对话」：对话就在眼前，只留胶囊
   const chatOpen = () => !!document.querySelector('#settings.on #settingsPanel > .sec.on[data-sec="chat"]');
-  const sheetOpen = () => !!document.querySelector('#settings.on, #wifi.on, #sheet.on');
   let vcLastQText = '';
-  addEventListener('ts-settings-section', () => { syncVoiceCard(); });
   addEventListener('ts-settings-section', () => {
+    syncVoiceCard();
     syncXzTick();
     if (chatOpen() && deferredBotDecs.size) {
       for (const [el, m] of [...deferredBotDecs.entries()]) {
@@ -2372,7 +2376,7 @@
   window.__tsOrient = { get: () => ({ mode: orMode, cur: orCur, seen: orSeen, sensor: orSensor, touching: !!orTouching() }), setMode: orSetMode };
   orSetClasses(orWanted());
   orSchedule(500);
-  } catch (e) {}
+  } catch (e) { if (window.console && console.error) console.error('[home_overlay]', e); }
 
   loadHome();
 })();

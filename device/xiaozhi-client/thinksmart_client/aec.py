@@ -64,6 +64,19 @@ class Aec:
         self._cfg = self._apm.create_stream_config(near_rate, 1)
         self._apm.set_stream_delay_ms(delay_ms)
 
+    def close(self):
+        cfg = getattr(self, '_cfg', None)
+        apm = getattr(self, '_apm', None)
+        if cfg and apm:
+            self._cfg = None
+            try:
+                apm.destroy_stream_config(cfg)
+            except Exception:
+                pass
+
+    def __del__(self):
+        self.close()
+
     def feed_far(self, outdata):
         """Output callback: just queue a mono copy (microseconds)."""
         if outdata.ndim == 2 and outdata.shape[1] == 2:

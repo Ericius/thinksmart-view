@@ -54,11 +54,11 @@ class VADProvider(VADProviderBase):
             and getattr(conn, "_vad_input", None) is not None
         ):
             return
-        if not hasattr(conn, "_vad_state"):
+        if getattr(conn, "_vad_state", None) is None:
             conn._vad_state = np.zeros((2, 1, 128), dtype=np.float32)
-        if not hasattr(conn, "_vad_context"):
+        if getattr(conn, "_vad_context", None) is None:
             conn._vad_context = np.zeros((1, 64), dtype=np.float32)
-        if not hasattr(conn, "_vad_input"):
+        if getattr(conn, "_vad_input", None) is None:
             conn._vad_input = np.zeros((1, 576), dtype=np.float32)
 
     def release_conn_resources(self, conn):

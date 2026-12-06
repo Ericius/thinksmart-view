@@ -67,19 +67,32 @@ def _open_local_bytes(url: str, *, data=None, headers=None, method='GET', timeou
             req_hdrs = {'Connection': 'keep-alive', **hdrs}
             if data is not None:
                 req_hdrs['Content-Length'] = str(len(data))
+            idempotent = method.upper() in ('GET', 'HEAD')
             for attempt in range(2):
                 conn = conns.get(key)
+                reused = False
                 if conn is None:
                     conn = http.client.HTTPConnection(sp.hostname, sp.port, timeout=timeout)
                     conns[key] = conn
                 else:
+                    reused = conn.sock is not None
                     conn.timeout = timeout
+                    if conn.sock is not None:
+                        try:
+                            conn.sock.settimeout(timeout)
+                        except OSError:
+                            pass
                 try:
                     conn.request(method, path_qs, body=data, headers=req_hdrs)
                     resp = conn.getresponse()
-                    raw = resp.read(max_read)
-                    if resp.length and resp.length > 0:
-                        resp.read()
+                    raw = resp.read(max_read + 1)
+                    if len(raw) > max_read or not resp.isclosed():
+                        raw = raw[:max_read]
+                        conns.pop(key, None)
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
                     if 200 <= resp.status < 300:
                         return raw
                     em = email.message.Message()
@@ -94,7 +107,14 @@ def _open_local_bytes(url: str, *, data=None, headers=None, method='GET', timeou
                         conn.close()
                     except Exception:
                         pass
-                    if attempt == 1:
+                    can_retry = (
+                        attempt == 0
+                        and (
+                            idempotent
+                            or (reused and isinstance(exc, (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError)))
+                        )
+                    )
+                    if not can_retry:
                         raise urllib.error.URLError(exc) from None
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     with _NO_PROXY_OPENER.open(req, timeout=timeout) as r:
@@ -1744,6 +1764,23 @@ def _is_client_argv(argv) -> bool:
 _LAST_CLIENT_TRIM_MONO = 0.0
 
 
+_CLIENT_MALLOC_TRIM = None
+
+
+def _get_client_malloc_trim():
+    global _CLIENT_MALLOC_TRIM
+    if _CLIENT_MALLOC_TRIM is None:
+        try:
+            import ctypes
+            fn = ctypes.CDLL('libc.so.6').malloc_trim
+            fn.argtypes = [ctypes.c_size_t]
+            fn.restype = ctypes.c_int
+            _CLIENT_MALLOC_TRIM = fn
+        except Exception:
+            _CLIENT_MALLOC_TRIM = False
+    return _CLIENT_MALLOC_TRIM if callable(_CLIENT_MALLOC_TRIM) else None
+
+
 def _trim_client_heap(collect: bool = False) -> bool:
     global _LAST_CLIENT_TRIM_MONO
     now_m = time.monotonic()
@@ -1751,11 +1788,12 @@ def _trim_client_heap(collect: bool = False) -> bool:
         return False
     _LAST_CLIENT_TRIM_MONO = now_m
     try:
-        import ctypes
         if collect:
             import gc
             gc.collect()
-        ctypes.CDLL('libc.so.6').malloc_trim(0)
+        trim_fn = _get_client_malloc_trim()
+        if trim_fn is not None:
+            trim_fn(0)
         return True
     except Exception:
         return False

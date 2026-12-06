@@ -1721,7 +1721,7 @@ async def create_transcription(
         res = await asyncio.to_thread(_transcribe_file, tmp_path, language, use_itn, model, context, content)
     except Exception as e:
         logger.exception("ASR transcription failed: %s", e)
-        raise HTTPException(status_code=500, detail=f"ASR failed: {e}") from e
+        raise HTTPException(status_code=500, detail="ASR transcription failed") from e
     finally:
         if tmp_path and os.path.exists(tmp_path):
             try:
@@ -2043,15 +2043,24 @@ async def _relay_openai_v1(
         try:
             upstream_resp = await rclient.send(up_req, stream=True)
         except httpx.HTTPError as e:
+            logger.warning("Upstream relay stream error (%s): %s", type(e).__name__, e)
             return Response(
-                content=json.dumps({"error": {"message": f"Upstream relay error: {e}", "type": "bad_gateway"}}),
+                content=json.dumps({"error": {"message": "Upstream relay error", "type": "bad_gateway"}}),
                 status_code=502,
                 media_type="application/json",
             )
 
         if upstream_resp.status_code >= 400:
+            err_chunks = []
+            err_tot = 0
             try:
-                err_body = await upstream_resp.aread()
+                async for ch in upstream_resp.aiter_bytes():
+                    rem_e = 65536 - err_tot
+                    if rem_e <= 0:
+                        break
+                    err_chunks.append(ch[:rem_e])
+                    err_tot += len(err_chunks[-1])
+                err_body = b"".join(err_chunks)
             finally:
                 await upstream_resp.aclose()
             return Response(
@@ -2084,25 +2093,54 @@ async def _relay_openai_v1(
             background=BackgroundTask(_close_upstream),
         )
 
+    max_relay_resp = 16 * 1024 * 1024
+    up_req = rclient.build_request(
+        request.method,
+        target_url,
+        params=q_params,
+        content=body if body else None,
+        headers=headers,
+    )
     try:
-        up_resp = await rclient.request(
-            request.method,
-            target_url,
-            params=q_params,
-            content=body if body else None,
-            headers=headers,
-        )
-        return Response(
-            content=up_resp.content,
-            status_code=up_resp.status_code,
-            media_type=up_resp.headers.get("content-type", "application/json"),
-        )
+        up_resp = await rclient.send(up_req, stream=True)
     except httpx.HTTPError as e:
+        logger.warning("Upstream relay error (%s): %s", type(e).__name__, e)
         return Response(
-            content=json.dumps({"error": {"message": f"Upstream relay error: {e}", "type": "bad_gateway"}}),
+            content=json.dumps({"error": {"message": "Upstream relay error", "type": "bad_gateway"}}),
             status_code=502,
             media_type="application/json",
         )
+    resp_chunks = []
+    resp_tot = 0
+    too_big = False
+    try:
+        async for ch in up_resp.aiter_bytes():
+            if resp_tot + len(ch) > max_relay_resp:
+                too_big = True
+                break
+            resp_chunks.append(ch)
+            resp_tot += len(ch)
+        resp_body = b"".join(resp_chunks) if not too_big else b""
+    except httpx.HTTPError as e:
+        logger.warning("Upstream relay read error (%s): %s", type(e).__name__, e)
+        return Response(
+            content=json.dumps({"error": {"message": "Upstream relay error", "type": "bad_gateway"}}),
+            status_code=502,
+            media_type="application/json",
+        )
+    finally:
+        await up_resp.aclose()
+    if too_big:
+        return Response(
+            content=json.dumps({"error": {"message": "Upstream relay response too large", "type": "bad_gateway"}}),
+            status_code=502,
+            media_type="application/json",
+        )
+    return Response(
+        content=resp_body,
+        status_code=up_resp.status_code,
+        media_type=up_resp.headers.get("content-type", "application/json"),
+    )
 
 
 UPSTREAM_OPENAI_URL = os.environ.get("UPSTREAM_OPENAI_URL", "https://api.openai.com/v1")

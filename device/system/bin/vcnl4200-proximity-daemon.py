@@ -597,6 +597,13 @@ class ProximitySensor:
             except Exception:
                 pass
             self.bus = None
+        bfd = getattr(self, '_bl_fd', -1)
+        if bfd >= 0:
+            try:
+                os.close(bfd)
+            except OSError:
+                pass
+            self._bl_fd = -1
         if not ALS_RESULT.is_symlink():
             ALS_RESULT.unlink(missing_ok=True)
         logger.info("Daemon stopped")

@@ -420,7 +420,7 @@ while IFS= read -r -d '' f; do
   [[ "$rel" == *.example* ]] && continue
   install -D -m 0644 "$f" "/etc/systemd/system/$rel"
 done < <(find "$SCRIPT_DIR/configs/systemd-system" -type f -print0)
-chmod 0700 /etc/systemd/system/mihomo.service.d 2>/dev/null || true
+chmod 0755 /etc/systemd/system/mihomo.service.d 2>/dev/null || true
 
 install -d -o ubuntu -g ubuntu -m 0755 \
   /home/ubuntu/.config \
@@ -553,7 +553,9 @@ systemctl enable \
   thinksmart-usb-host.service thinksmart-usb-watchdog.service \
   thinksmart-zram.service thinksmart-ssh-hostkeys.service \
   thinksmart-client.service thinksmart-admin.socket thinksmart-tutor.socket \
+  thinksmart-admin-secret.service thinksmart-storage-maint.socket \
   thinksmart-admin.service thinksmart-tutor.service 2>/dev/null || true
+systemctl start thinksmart-admin-secret.service thinksmart-storage-maint.socket 2>/dev/null || true
 
 # 若为热更新且无活跃对讲通话，自动平滑热重启安全业务守护（严禁重启 mic / pipewire / wireplumber / intercom-tunnel）
 if [ ! -e /run/user/1000/intercom-call-active ]; then
@@ -571,9 +573,8 @@ if [ ! -e /run/user/1000/intercom-call-active ]; then
   if [ -S /run/user/1000/bus ]; then
     runuser -u ubuntu -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
       systemctl --user daemon-reload 2>/dev/null || true
-    if [ ! -L /run/user/1000/.blanker-restarting ] && [ -d /run/user/1000 ]; then
-      printf '1\n' > /run/user/1000/.blanker-restarting 2>/dev/null || true
-      chown ubuntu:ubuntu /run/user/1000/.blanker-restarting 2>/dev/null || true
+    if [ -d /run/user/1000 ]; then
+      runuser -u ubuntu -- env XDG_RUNTIME_DIR=/run/user/1000 python3 -c "import os; fd=os.open('/run/user/1000/.blanker-restarting', os.O_WRONLY|os.O_CREAT|os.O_TRUNC|getattr(os,'O_NOFOLLOW',0), 0o644); os.write(fd, b'1\n'); os.close(fd)" 2>/dev/null || true
     fi
     runuser -u ubuntu -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
       systemctl --user try-restart xiaozhi-hub.service idle-blanker.service vcnl4200-proximity-daemon.service 2>/dev/null || true

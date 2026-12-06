@@ -466,7 +466,12 @@
       commit() { stopBkspHold(); commitAll(); },  // ... or typed as its first candidates (a page's search button)
       destroy() {
         stopBkspHold();
-        if (typeof removeEventListener === 'function') removeEventListener('resize', onWinResize);
+        if (typeof removeEventListener === 'function') {
+          removeEventListener('pointerup', stopBkspHold, true);
+          removeEventListener('pointercancel', stopBkspHold, true);
+          removeEventListener('blur', stopBkspHold);
+          removeEventListener('resize', onWinResize);
+        }
         root.remove();
       },
     };

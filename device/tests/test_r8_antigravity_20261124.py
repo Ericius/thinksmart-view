@@ -1178,7 +1178,7 @@ class TestR8IntercomKioskDaemons(unittest.TestCase):
         self.assertIn('def _trim_conn_heap()', conn_src)
         self.assertIn('_trim_conn_heap()', conn_src)
         aec_sc = pathlib.Path('/opt/thinksmart/client/current/thinksmart_client/bridge.py').read_text(encoding='utf-8')
-        self.assertIn('def _trim_client_heap()', aec_sc)
+        self.assertIn('def _trim_client_heap(', aec_sc)   # 2026-12-06 Claude r26: r25 added (collect: bool = False)
         self.assertIn('qqmusic-bridge-trim', aec_sc)
 
         # 3) Shared SSLContext reuse in active httpx hub plugins (and mock-compatibility preserved)

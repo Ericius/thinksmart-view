@@ -116,7 +116,7 @@ EXCLUDE_SUFFIXES = {".pyc", ".pyo", ".sync-conflict"}
 
 
 def _ssh_bytes(host: str, key: str, remote_cmd: str, timeout: int = 300, port: int = 0) -> bytes:
-    cmd = ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "BatchMode=yes"]
+    cmd = ["ssh", "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes"]
     ctl = os.environ.get("THINKSMART_SSH_CTL", "").strip()
     if ctl:
         cmd += ["-S", ctl]

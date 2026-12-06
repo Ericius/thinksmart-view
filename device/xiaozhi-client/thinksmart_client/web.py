@@ -424,7 +424,7 @@ def make_app(client: Client, display_ctl=None):
         raw = json.dumps(snap, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         etag = f'"dp-{hashlib.blake2b(raw, digest_size=6).hexdigest()}"'
         hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
-        if request.headers.get('If-None-Match') == etag:
+        if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -583,7 +583,7 @@ def make_app(client: Client, display_ctl=None):
         raw = json.dumps(out, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         etag = f'"rc-{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
         hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
-        if request.headers.get('If-None-Match') == etag:
+        if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -700,7 +700,7 @@ def make_app(client: Client, display_ctl=None):
             if fast_key == _alarms_memo['key'] and _alarms_memo['etag']:
                 etag = _alarms_memo['etag']
                 hdrs = {'ETag': etag, 'Cache-Control': 'no-store'}
-                if request.headers.get('If-None-Match') == etag:
+                if etag_matches(request.headers.get('If-None-Match'), etag):
                     return web.Response(status=304, headers=hdrs)
                 return web.Response(body=_alarms_memo['raw'], content_type='application/json', charset='utf-8', headers=hdrs)
         view = client.alarm_view()
@@ -732,7 +732,7 @@ def make_app(client: Client, display_ctl=None):
             _alarms_memo['etag'] = etag
             _alarms_memo['raw'] = raw
         hdrs = {'ETag': etag, 'Cache-Control': 'no-store'}
-        if request.headers.get('If-None-Match') == etag:
+        if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -780,7 +780,7 @@ def make_app(client: Client, display_ctl=None):
         raw = json.dumps(st, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         etag = f'"ap-{hashlib.blake2b(raw, digest_size=6).hexdigest()}"'
         hdrs = {'ETag': etag, 'Cache-Control': 'no-store'}
-        if request.headers.get('If-None-Match') == etag:
+        if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 

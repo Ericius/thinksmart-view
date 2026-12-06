@@ -93,7 +93,10 @@ class TestPass5PerformanceAndUx(unittest.TestCase):
         self.assertIn("for sp in (KEYBOARD, *(p for p, _ in addon_scripts)):", ksrc)
         self.assertNotIn("for sp in (KEYBOARD, *addon_scripts):", ksrc)
         self.assertIn("for addon, allow in addon_scripts:", ksrc)
-        self.assertIn("http://127.0.0.1:8090/*", ksrc)
+        # 2026-12-06 Claude r26: WebKitGTK 2.52 patterns cannot carry a port ('http://127.0.0.1:8090/*' matched nothing,
+        # so the overlays were not injected after a kiosk restart); host-only patterns, the scripts check the port.
+        self.assertNotIn("http://127.0.0.1:8090/*", ksrc)
+        self.assertIn("local_pages = ['http://127.0.0.1/*', 'http://localhost/*']", ksrc)
         self.assertIn("GLib.timeout_add_seconds(5, _trim_boot_heap)", ksrc)
 
     def test_04_client_audio_idle_sqrt_and_mic_mute(self):

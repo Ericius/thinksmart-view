@@ -1511,7 +1511,7 @@ class Monitor:
             sig, seed = _read_regular_json(self._servers_cfg_path)
         except (OSError, ValueError):
             sig, seed = None, []
-        seed = [s for s in seed if isinstance(s, dict) and 'id' in s] if isinstance(seed, list) else []
+        seed = [s for s in seed if isinstance(s, dict) and type(s.get('id')) is int] if isinstance(seed, list) else []
         self._servers_cache_path = self._resolve_state_file(state_dir, 'servers_cache.json')
         if self.auto_discover and self._servers_cache_path is not None:
             with contextlib.suppress(OSError, ValueError):
@@ -1858,6 +1858,15 @@ class Monitor:
             return ''
         if sp.scheme not in ('https', 'http') or not sp.netloc or sp.username or sp.password:
             return ''
+        host = (sp.hostname or '').lower().rstrip('.')
+        if not host or host == 'localhost' or host.endswith('.localhost'):
+            return ''
+        try:
+            ip = ipaddress.ip_address(host.split('%', 1)[0])
+        except ValueError:
+            ip = None
+        if ip is not None and (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast):
+            return ''
         return f'{sp.scheme}://{sp.netloc}'
 
     def _ws_upstream_and_origin(self) -> tuple[str, str]:
@@ -2126,7 +2135,7 @@ class Monitor:
             if p is None:
                 continue
             with contextlib.suppress(OSError, ValueError, TypeError):
-                if p.parent.is_dir() and not p.parent.is_symlink() and not p.is_symlink():
+                if p.parent.is_dir() and not p.parent.is_symlink() and not p.is_symlink() and os.access(p.parent, os.W_OK):
                     tmp = p.with_name(f'.servers.{os.getpid()}.{threading.get_ident()}.json.tmp')
                     replaced = False
                     try:
@@ -3224,7 +3233,7 @@ class Monitor:
                 etag = f'"{hb.hexdigest()}"'
                 self._state_etag_memo = (mkey, etag, core_bytes)
             headers = {'Cache-Control': 'no-store', 'ETag': etag}
-            if request.headers.get('If-None-Match') == etag:
+            if etag_matches(request.headers.get('If-None-Match'), etag):
                 return web.Response(status=304, headers=headers)
             age_b = ('null' if snap['age'] is None else str(snap['age'])).encode('ascii')
             body = b'{"age":' + age_b + b',' + core_bytes[1:]
@@ -3245,7 +3254,7 @@ class Monitor:
             res = await self.fetch_server_latency(sid)
             if not res:
                 return web.json_response({'ok': False, 'server_id': sid}, headers={'Cache-Control': 'no-store'})
-            lkey = (res.get('updated_at'), len(res.get('carriers') or ()), id(res.get('unicom')), id(res.get('others')))
+            lkey = (res.get('updated_at'), len(res.get('carriers') or ()), str(res.get('unicom')), str(res.get('others')))
             hit = srv_lat_memo.get(sid)
             if hit is not None and hit[0] == lkey:
                 raw_b, etag = hit[1], hit[2]
@@ -3264,7 +3273,7 @@ class Monitor:
                     srv_lat_memo.clear()
                 srv_lat_memo[sid] = (lkey, raw_b, etag)
             hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
-            if request.headers.get('If-None-Match') == etag:
+            if etag_matches(request.headers.get('If-None-Match'), etag):
                 return web.Response(status=304, headers=hdrs)
             return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -3295,7 +3304,7 @@ class Monitor:
                 headers['Access-Control-Allow-Origin'] = origin
                 headers['Access-Control-Expose-Headers'] = 'ETag'
                 headers['Vary'] = 'Origin'
-            if request.headers.get('If-None-Match') == etag:
+            if etag_matches(request.headers.get('If-None-Match'), etag):
                 return web.Response(status=304, headers=headers)
             return web.Response(body=body_b, content_type='application/json', charset='utf-8', headers=headers)
 
@@ -3425,7 +3434,7 @@ class Monitor:
                 etag = f'"{hashlib.blake2b(body, digest_size=8).hexdigest()}"'
                 self._servers_catalog_http_cache = (self.seed, body, etag)
             hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
-            if request.headers.get('If-None-Match') == etag:
+            if etag_matches(request.headers.get('If-None-Match'), etag):
                 return web.Response(status=304, headers=hdrs)
             return web.Response(body=body, content_type='application/json', charset='utf-8', headers=hdrs)
 

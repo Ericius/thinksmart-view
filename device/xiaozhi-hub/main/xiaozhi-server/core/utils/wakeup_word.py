@@ -69,22 +69,33 @@ class WakeupWordsConfig:
                 except OSError:
                     pass
 
+            if not os.path.exists(self.config_file):
+                self._config_cache = {}
+                self._config_sig = None
+                self._last_load_time = current_time
+                return {}
+
             try:
                 self._ensure_directories()
-                with open(self.config_file, "a+", encoding="utf-8") as f:
-                    with FileLock(f, timeout=self._lock_timeout):
-                        f.seek(0)
-                        content = f.read()
-                        loaded = yaml.safe_load(content) if content else {}
-                        config = loaded if isinstance(loaded, dict) else {}
-                        self._config_cache = config
-                        self._last_load_time = current_time
-                        try:
-                            fst = os.fstat(f.fileno())
-                            self._config_sig = (fst.st_mtime_ns, fst.st_size)
-                        except OSError:
-                            self._config_sig = None
-                        return config
+                try:
+                    with open(self.config_file, "r", encoding="utf-8") as f:
+                        with FileLock(f, timeout=self._lock_timeout):
+                            content = f.read()
+                            loaded = yaml.safe_load(content) if content else {}
+                            config = loaded if isinstance(loaded, dict) else {}
+                            self._config_cache = config
+                            self._last_load_time = current_time
+                            try:
+                                fst = os.fstat(f.fileno())
+                                self._config_sig = (fst.st_mtime_ns, fst.st_size)
+                            except OSError:
+                                self._config_sig = None
+                            return config
+                except FileNotFoundError:
+                    self._config_cache = {}
+                    self._config_sig = None
+                    self._last_load_time = current_time
+                    return {}
             except (TimeoutError, IOError) as e:
                 print(f"加载配置文件失败: {e}")
                 return {}
@@ -97,19 +108,42 @@ class WakeupWordsConfig:
         with self._mem_lock:
             try:
                 self._ensure_directories()
-                with open(self.config_file, "a+", encoding="utf-8") as f:
-                    with FileLock(f, timeout=self._lock_timeout):
-                        f.seek(0)
-                        f.truncate()
-                        yaml.dump(config, f, allow_unicode=True)
-                        f.flush()
-                        self._config_cache = copy.deepcopy(config)
-                        self._last_load_time = time.time()
+                if os.path.islink(self.config_file):
+                    raise IOError("Refusing symlink wakeup config")
+
+                def _write_atomic():
+                    tmp_path = f"{self.config_file}.{os.getpid()}.{threading.get_ident()}.tmp"
+                    if hasattr(os, "O_NOFOLLOW"):
+                        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                    else:
+                        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    try:
+                        with os.fdopen(fd, "w", encoding="utf-8") as f:
+                            yaml.dump(config, f, allow_unicode=True)
+                            f.flush()
+                            os.fsync(f.fileno())
+                        os.chmod(tmp_path, 0o600)
+                        os.replace(tmp_path, self.config_file)
+                    except BaseException:
                         try:
-                            fst = os.fstat(f.fileno())
-                            self._config_sig = (fst.st_mtime_ns, fst.st_size)
+                            os.unlink(tmp_path)
                         except OSError:
-                            self._config_sig = None
+                            pass
+                        raise
+
+                if os.path.exists(self.config_file):
+                    with open(self.config_file, "a+", encoding="utf-8") as lf:
+                        with FileLock(lf, timeout=self._lock_timeout):
+                            _write_atomic()
+                else:
+                    _write_atomic()
+                self._config_cache = copy.deepcopy(config)
+                self._last_load_time = time.time()
+                try:
+                    st = os.lstat(self.config_file)
+                    self._config_sig = (st.st_mtime_ns, st.st_size)
+                except OSError:
+                    self._config_sig = None
             except (TimeoutError, IOError) as e:
                 print(f"保存配置文件失败: {e}")
                 raise
