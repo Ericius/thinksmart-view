@@ -42,7 +42,7 @@ def _get_ssl_ctx():
 def _conn_kw(limit: int = 8) -> dict:
     if aiohttp.ClientSession is not _ORIG_CLIENT_SESSION:
         return {}
-    return {'connector': aiohttp.TCPConnector(ssl=_get_ssl_ctx(), limit=limit, ttl_dns_cache=300)}
+    return {'connector': aiohttp.TCPConnector(ssl=_get_ssl_ctx(), limit=limit, ttl_dns_cache=300, keepalive_timeout=15.0)}
 
 _LAST_TRIM_MONO = 0.0
 
@@ -1906,7 +1906,7 @@ class Monitor:
     async def _http_get_json(self, url: str, limit: int = 1048576):
         sess = self.traffic_session if self.traffic_session and not self.traffic_session.closed else None
         cm = contextlib.nullcontext(sess) if sess else aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=6.5, sock_connect=3.5), trust_env=False)
+            timeout=aiohttp.ClientTimeout(total=6.5, sock_connect=3.5), trust_env=False, **_conn_kw(4))
         order = self._proxy_order()
         last_exc = None
         async with cm as session:
@@ -2933,6 +2933,13 @@ class Monitor:
                 self.update(chosen_raw)
         if not self.viewed_recently() and not self.connected:
             await self.refresh_traffic()
+        now_m = time.monotonic()
+        for sid_k in [
+            sid_k for sid_k, entry in list(self._srv_latency_cache.items())
+            if not isinstance(entry, dict) or (now_m - float(entry.get('at') or 0.0)) >= 900.0
+        ]:
+            self._srv_latency_cache.pop(sid_k, None)
+        _trim_idle_heap()
 
     def _has_configured_nezha(self) -> bool:
         self._runtime_override()

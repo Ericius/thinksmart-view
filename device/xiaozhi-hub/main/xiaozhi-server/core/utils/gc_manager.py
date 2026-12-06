@@ -90,12 +90,19 @@ class GlobalGCManager:
                 with self._lock:
                     before = gc.get_count()
                     collected = gc.collect()
-                    if collected > 0:
-                        try:
-                            import ctypes
-                            ctypes.CDLL("libc.so.6").malloc_trim(0)
-                        except Exception:
-                            pass
+                    try:
+                        import ctypes
+                        ctypes.CDLL("libc.so.6").malloc_trim(0)
+                    except Exception:
+                        pass
+                    try:
+                        from core.agent import chat_history
+                        db_inst = getattr(chat_history, "_db", None)
+                        if db_inst is not None:
+                            with db_inst._lock:
+                                db_inst._conn.execute("PRAGMA optimize")
+                    except Exception:
+                        pass
                     after = gc.get_count()
                     return before, collected, after
 

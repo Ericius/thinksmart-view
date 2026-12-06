@@ -324,10 +324,26 @@ def get_config_city() -> str:
 
 
 # ---- weather (QWeather, same key as the hub's get_weather plugin) -----------------------
+_ASR_EP_CACHE: dict = {'key': None, 'val': None}
+
+
 def asr_endpoint(path=HUB_CONFIG):
     """2026-11-12: the hub's MacASR entry (the Mac recognizer XiaoZhi uses): {url, model, language, prompt, key}."""
     try:
-        text = _read_regular_bytes(path, 1024 * 1024).decode('utf-8')
+        p = Path(path)
+        if p.parent.is_symlink() or p.is_symlink():
+            return None
+        st = os.lstat(p)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        ck = (str(p), st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+    if _ASR_EP_CACHE.get('key') == ck:
+        cached_ep = _ASR_EP_CACHE.get('val')
+        return dict(cached_ep) if isinstance(cached_ep, dict) else None
+    try:
+        text = _read_regular_bytes(p, 1024 * 1024).decode('utf-8')
     except (OSError, UnicodeDecodeError):
         return None
     out, base = {}, None
@@ -357,6 +373,8 @@ def asr_endpoint(path=HUB_CONFIG):
                 out[m.group(1)] = next((g for g in m.groups()[1:] if g is not None), '').strip()
     url = out.get('base_url') or ''
     if not re.match(r'^https?://[^\s]+/audio/transcriptions$', url):
+        _ASR_EP_CACHE['key'] = ck
+        _ASR_EP_CACHE['val'] = None
         return None
     raw_key = (out.get('api_key') or '').strip()
     if not raw_key or any(p in raw_key for p in ('你的', '选填', 'YOUR_', 'placeholder')):
@@ -366,8 +384,11 @@ def asr_endpoint(path=HUB_CONFIG):
             raw_key.encode('latin-1')
         except UnicodeEncodeError:
             raw_key = ''
-    return {'url': url, 'model': out.get('model_name') or '', 'language': out.get('language') or '',
-            'prompt': out.get('prompt') or '', 'key': raw_key}
+    ep = {'url': url, 'model': out.get('model_name') or '', 'language': out.get('language') or '',
+          'prompt': out.get('prompt') or '', 'key': raw_key}
+    _ASR_EP_CACHE['key'] = ck
+    _ASR_EP_CACHE['val'] = dict(ep)
+    return ep
 
 
 def _mp3_to_wav16k(mp3_path) -> bytes:
@@ -2239,8 +2260,18 @@ class SpeakerClipPlayer:
             if p is not None:
                 with contextlib.suppress(Exception):
                     p.kill()
-                with contextlib.suppress(Exception):
-                    p.wait(timeout=0.3)
+
+        def _reap_old(procs=old):
+            for pr in procs:
+                if pr is not None:
+                    with contextlib.suppress(Exception):
+                        pr.wait(timeout=0.3)
+
+        if old:
+            try:
+                _IO_POOL.submit(_reap_old)
+            except Exception:
+                _reap_old()
 
     def play_mp3_file(self, mp3_path: Path, on_done=None):
         if _media_busy():
@@ -6072,12 +6103,31 @@ def make_app(inbox=None, countdowns=None):
         if resp.status == 304:
             resp.headers['Content-Length'] = '0'
 
+    toolbox_reapers = []
+
     async def lifecycle(app_):
         app_loop[0] = asyncio.get_running_loop()
         _ckw = ({'connector': aiohttp.TCPConnector(ssl=_get_ssl_ctx(), limit=16, ttl_dns_cache=300, keepalive_timeout=75.0)}
                 if aiohttp.ClientSession is _ORIG_CLIENT_SESSION else {})
         app_[SESSION] = aiohttp.ClientSession(trust_env=False, **_ckw)
         desk_timer.restore_on_start()
+
+        def _sweep_stale_home_tmp():
+            now_w = time.time()
+            for base_d in (eff_state, eff_state / 'voice'):
+                if not base_d.is_dir() or base_d.is_symlink():
+                    continue
+                with contextlib.suppress(OSError):
+                    for fp in base_d.iterdir():
+                        if not (fp.name.startswith('.') and '.tmp' in fp.name):
+                            continue
+                        with contextlib.suppress(OSError):
+                            st = fp.lstat()
+                            if stat.S_ISREG(st.st_mode) and (now_w - st.st_mtime) > 3600.0:
+                                fp.unlink(missing_ok=True)
+
+        with contextlib.suppress(Exception):
+            app_loop[0].run_in_executor(_IO_POOL, _sweep_stale_home_tmp)
         keepalive_task = None
         if inbox.path == Path('/var/lib/thinksmart-home/messages.json'):
             async def _timer_screen_keepalive():
@@ -6105,6 +6155,11 @@ def make_app(inbox=None, countdowns=None):
                         for ec in (cfg_w.get('extra_cities') or [])[:2]:
                             await asyncio.sleep(1.5)
                             await weather.get_detail_with_seq(app_[SESSION], city=ec)
+                    with contextlib.suppress(Exception):
+                        for _reap_fn in toolbox_reapers:
+                            _reap_fn()
+                        if app_loop[0] is not None:
+                            app_loop[0].run_in_executor(_IO_POOL, _sweep_stale_home_tmp)
                     await asyncio.sleep(600.0)
             weather_warm_task = asyncio.create_task(_weather_warm_loop())
         try:
@@ -6267,6 +6322,8 @@ def make_app(inbox=None, countdowns=None):
     tts_memo = {}
     tts_memo_bytes = 0
     tts_inflight: dict[str, asyncio.Future] = {}
+    toolbox_last_mono = [time.monotonic()]
+    toolbox_dirty = [False]
     tts_sem = asyncio.Semaphore(1)
     vocab_path = eff_state / 'vocab_book.json'
     vocab_lock = asyncio.Lock()
@@ -6331,6 +6388,8 @@ def make_app(inbox=None, countdowns=None):
                 fut_obj.exception()
 
     async def get_dict_lookup(request):
+        toolbox_last_mono[0] = time.monotonic()
+        toolbox_dirty[0] = True
         q = ' '.join(str(request.query.get('q') or '').strip().split())[:60]
         if not q:
             return web.json_response({'ok': True, 'q': '', 'entry': None, 'suggest': []})
@@ -6589,6 +6648,8 @@ def make_app(inbox=None, countdowns=None):
 
     async def get_dict_tts(request):
         nonlocal tts_memo_bytes
+        toolbox_last_mono[0] = time.monotonic()
+        toolbox_dirty[0] = True
         w = ' '.join(str(request.query.get('word') or '').strip().split())[:220]
         tp_raw = str(request.query.get('type') or '2').strip()
         is_sent = tp_raw == '3' or len(w) > 40 or bool(re.search(r'[,.;:?!"–—…]', w))
@@ -6946,6 +7007,8 @@ def make_app(inbox=None, countdowns=None):
     ipa_inflight: dict[int, asyncio.Future] = {}
 
     async def get_dict_ipa(request):
+        toolbox_last_mono[0] = time.monotonic()
+        toolbox_dirty[0] = True
         raw_id = str(request.match_info.get('id') or '').strip().lower()
         m_id = re.fullmatch(r'(?:ipa_)?0*([1-9]|[1-3][0-9]|4[0-8])(?:\.mp3|\.wav)?', raw_id)
         if not m_id:
@@ -6995,6 +7058,26 @@ def make_app(inbox=None, countdowns=None):
         if not item:
             raise web.HTTPNotFound()
         return _audio_range_response(request, item[1], item[0], item[2])
+
+    def _reap_toolbox_caches():
+        nonlocal tts_memo_bytes
+        if not toolbox_dirty[0]:
+            return
+        if (time.monotonic() - toolbox_last_mono[0]) < 1800.0:
+            return
+        if clip_player.is_playing or voice_recorder.is_recording:
+            return
+        toolbox_dirty[0] = False
+        now_m = time.monotonic()
+        tts_memo.clear()
+        tts_memo_bytes = 0
+        ipa_wav_memo.clear()
+        cd_conv_memo.clear()
+        for dk in [k for k, v in list(dict_memo.items()) if not (v and (now_m - v[0]) < v[1])]:
+            dict_memo.pop(dk, None)
+        _trim_idle_heap()
+
+    toolbox_reapers.append(_reap_toolbox_caches)
 
     # ---------- 学习工具箱：双孩全屏大字课程表持久化 ----------
     sched_path = eff_state / 'kid_schedules.json'

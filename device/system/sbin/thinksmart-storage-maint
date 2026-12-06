@@ -83,10 +83,35 @@ def _list_sync_backups() -> list[Path]:
     return out
 
 
+def _journal_allocated_bytes(root: Path, max_files: int = 8000) -> int:
+    total = 0
+    seen = 0
+    try:
+        if not root.exists() or root.is_symlink():
+            return 0
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+            for fn in filenames:
+                seen += 1
+                if seen > max_files:
+                    return total
+                fp = os.path.join(dirpath, fn)
+                try:
+                    st = os.lstat(fp)
+                    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                        continue
+                    total += min(st.st_size, st.st_blocks * 512) if hasattr(st, 'st_blocks') else st.st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
 def _collect_status() -> dict:
     bks = _list_sync_backups()
     bk_bytes = sum(_dir_bytes_safe(p) for p in bks)
-    journal_bytes = _dir_bytes_safe(JOURNAL_DIR)
+    journal_bytes = _journal_allocated_bytes(JOURNAL_DIR)
     latest = bks[-1].name.replace('thinksmart-sync-', '', 1) if bks else ''
     stats = {
         'count': len(bks),
@@ -376,6 +401,50 @@ def _prune_hub_chat_db() -> tuple[bool, int]:
     return (trimmed, max(0, before_bytes - after_bytes))
 
 
+def _optimize_hub_chat_db() -> bool:
+    try:
+        st = HUB_CHAT_DB.lstat()
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return False
+    try:
+        if os.geteuid() == 0 and st.st_uid != 0:
+            target_uid, target_gid = st.st_uid, st.st_gid
+
+            def _drop_privs():
+                if hasattr(os, 'setgroups'):
+                    os.setgroups([])
+                os.setgid(target_gid)
+                os.setuid(target_uid)
+
+            helper = (
+                'import sqlite3, sys;'
+                'c = sqlite3.connect(sys.argv[1], timeout=3.0);'
+                'c.execute("PRAGMA optimize");'
+                'c.execute("PRAGMA wal_checkpoint(PASSIVE)");'
+                'c.commit(); c.close()'
+            )
+            res = subprocess.run(
+                [sys.executable, '-B', '-c', helper, str(HUB_CHAT_DB)],
+                preexec_fn=_drop_privs,
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            return res.returncode == 0
+        con = sqlite3.connect(str(HUB_CHAT_DB), timeout=3.0)
+        try:
+            con.execute('PRAGMA optimize')
+            con.execute('PRAGMA wal_checkpoint(PASSIVE)')
+            con.commit()
+            return True
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error, subprocess.SubprocessError):
+        return False
+
+
 def _webkit_network_process_running(proc: str = '/proc') -> bool:
     try:
         names = os.listdir(proc)
@@ -488,8 +557,11 @@ def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
 
     trimmed_chat_db = False
     freed_chat_db = 0
+    optimized_chat_db = False
     if (not _IS_ISOLATED) or ('TS_HUB_CHAT_DB' in os.environ):
         trimmed_chat_db, freed_chat_db = _prune_hub_chat_db()
+        if not trimmed_chat_db:
+            optimized_chat_db = _optimize_hub_chat_db()
 
     removed_kiosk_cache = 0
     freed_kiosk_cache = 0
@@ -504,8 +576,9 @@ def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
     journal_vacuumed = False
     if before.get('journal_bytes', 0) > 32 * 1024 * 1024 and os.environ.get('TS_SKIP_JOURNALCTL') != '1':
         try:
+            subprocess.run(['journalctl', '--rotate'], capture_output=True, timeout=6, check=False)
             subprocess.run(
-                ['journalctl', '--vacuum-size=24M'],
+                ['journalctl', '--vacuum-size=20M'],
                 capture_output=True,
                 timeout=8,
                 check=False,
@@ -527,6 +600,7 @@ def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
         'removed_hub_logs': removed_hub_logs,
         'removed_study_logs': removed_study_logs,
         'trimmed_chat_db': trimmed_chat_db,
+        'optimized_chat_db': optimized_chat_db,
         'removed_kiosk_cache': removed_kiosk_cache,
         'journal_vacuumed': journal_vacuumed,
         'freed_bytes': freed,

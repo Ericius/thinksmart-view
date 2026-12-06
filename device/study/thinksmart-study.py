@@ -969,7 +969,8 @@ class Companion:
                         if len(buf) > 4 * 1024 * 1024 + 64:
                             return False
                     pcm = await self._audio_bytes_to_pcm24k(bytes(buf), ctype_k)
-                    if pcm and self._write_voice_pcm(dst, pcm):
+                    if pcm and await asyncio.to_thread(self._write_voice_pcm, dst, pcm):
+                        self._heap_dirty = True
                         return True
         edge_bin = Path('/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/.venv/bin/edge-tts')
         if not edge_bin.is_file():
@@ -990,7 +991,10 @@ class Companion:
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             pcm, _ = await asyncio.wait_for(p2.communicate(), 15)
             if p2.returncode == 0 and len(pcm) <= 4 * 1024 * 1024:
-                return self._write_voice_pcm(dst, pcm)
+                ok_w = await asyncio.to_thread(self._write_voice_pcm, dst, pcm)
+                if ok_w:
+                    self._heap_dirty = True
+                return ok_w
         except Exception as e:
             LOG.warning('builtin edge voice synthesis unavailable (%s)', type(e).__name__)
         finally:
@@ -1022,7 +1026,8 @@ class Companion:
                             return False
                 status = r.status
             pcm = await self._audio_bytes_to_pcm24k(bytes(raw_buf), ctype) if status == 200 else None
-            if pcm and len(pcm) <= 4 * 1024 * 1024 and self._write_voice_pcm(self.phrase_file(text, cfg.get('voice')), pcm):
+            if pcm and len(pcm) <= 4 * 1024 * 1024 and await asyncio.to_thread(self._write_voice_pcm, self.phrase_file(text, cfg.get('voice')), pcm):
+                self._heap_dirty = True
                 return True
             LOG.warning('voice synthesis returned HTTP %s / %d bytes; will retry', status, len(raw_buf))
         except Exception as e:
@@ -1654,6 +1659,12 @@ class Companion:
             if not cfg['enabled'] or not cfg['vision_url']:
                 self.reset_streak()
                 next_check, last_started, last_finished = 0.0, 0.0, 0.0
+                if not self.voice_lock.locked() and not self.announcements:
+                    reap_parent = getattr(self, '_idle_parent_reaper', None)
+                    cleared_p = bool(callable(reap_parent) and reap_parent())
+                    if getattr(self, '_heap_dirty', False) or cleared_p:
+                        self._heap_dirty = False
+                        _trim_idle_heap()
                 idle_wait = 15 if _PRE_NTP_PENDING else (60 if not voice_ready and can_prep_tts else 600)
                 await self.wait_wake(idle_wait)
                 continue
@@ -2016,21 +2027,45 @@ class Companion:
         self._cap_dynamic_voices(cutoff_ts=(time.time() - VOICE_DYNAMIC_DAYS * 86400) if synced_ok else None)
         if synced_ok:
             cutoff = local_now().date() - dt.timedelta(days=29)
+            max_log_bytes = int(os.environ.get('TS_STUDY_LOG_MAX_BYTES', str(24 * 1024 * 1024)) or (24 * 1024 * 1024))
+            kept_logs = []
+            total_log_bytes = 0
             for f in LOG_DIR.glob('*.jsonl'):
                 try:
-                    if not stat.S_ISREG(f.lstat().st_mode):
+                    st_l = f.lstat()
+                    if not stat.S_ISREG(st_l.st_mode):
                         continue
-                    if dt.date.fromisoformat(f.stem) < cutoff:
+                    f_dt = dt.date.fromisoformat(f.stem)
+                    if f_dt < cutoff:
                         f.unlink(missing_ok=True)
                         key = str(f)
                         _DAY_CACHE.pop(key, None)
                         _DAY_PUBLIC_CACHE.pop(key, None)
                         _SUMMARY_CACHE.pop(key, None)
+                    else:
+                        total_log_bytes += st_l.st_size
+                        kept_logs.append((f_dt, st_l.st_size, f))
                 except (OSError, ValueError):
                     LOG.warning('could not prune an old study log')
+            if total_log_bytes > max_log_bytes:
+                recent_floor = local_now().date() - dt.timedelta(days=7)
+                target_log_bytes = int(max_log_bytes * 0.75)
+                kept_logs.sort(key=lambda item: item[0])
+                for f_dt, sz, f in kept_logs:
+                    if total_log_bytes <= target_log_bytes:
+                        break
+                    if f_dt >= recent_floor:
+                        continue
+                    with contextlib.suppress(OSError):
+                        f.unlink(missing_ok=True)
+                        total_log_bytes -= sz
+                        key = str(f)
+                        _DAY_CACHE.pop(key, None)
+                        _DAY_PUBLIC_CACHE.pop(key, None)
+                        _SUMMARY_CACHE.pop(key, None)
         if self.pruned_synced:
             now_wall = time.time()
-            for base_dir in (STATE, VOICE_DIR):
+            for base_dir in (STATE, VOICE_DIR, LOG_DIR):
                 with contextlib.suppress(OSError):
                     for f in base_dir.iterdir():
                         if not (f.name.startswith('.') and (f.name.endswith('.tmp') or f.name.endswith('.mp3'))):
@@ -2637,8 +2672,23 @@ def app_for(c):
 
     parent_state_memo = [None, b'', '']
     parent_days_memo = {}
+    day_resp_memo = {}
+    parent_last_mono = [0.0]
+
+    def _reap_parent_caches() -> bool:
+        if parent_last_mono[0] <= 0.0 or (time.monotonic() - parent_last_mono[0]) < 1800.0:
+            return False
+        parent_last_mono[0] = 0.0
+        _DAY_CACHE.clear()
+        _DAY_PUBLIC_CACHE.clear()
+        day_resp_memo.clear()
+        parent_days_memo.clear()
+        return True
+
+    c._idle_parent_reaper = _reap_parent_caches
 
     async def parent_get_state(request):
+        parent_last_mono[0] = time.monotonic()
         st = parent_state(load_config())
         sem = {k: v for k, v in st.items() if k != 'now'}
         if parent_state_memo[0] == sem and parent_state_memo[2]:
@@ -2654,9 +2704,8 @@ def app_for(c):
         body = b'{"now":' + str(st['now']).encode('ascii') + b',' + sem_b[1:]
         return no_store(web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag}))
 
-    day_resp_memo = {}
-
     async def parent_day(request):
+        parent_last_mono[0] = time.monotonic()
         today = local_now().date()
         date = request.query.get('date') or today.isoformat()
         try:
@@ -2676,12 +2725,15 @@ def app_for(c):
         mkey = (date, interval, log_sig, live_m)
         hit = day_resp_memo.get(mkey)
         if hit is None:
-            summary = summarize_day(date)
-            if live_m > 0:
-                summary = dict(summary, focus_minutes=summary.get('focus_minutes', 0) + live_m)
-            entries = read_day_public(date)
-            body = json.dumps({'date': date, 'interval': interval, 'summary': summary, 'entries': entries},
-                              ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            def _build_day_body():
+                summary = summarize_day(date)
+                if live_m > 0:
+                    summary = dict(summary, focus_minutes=summary.get('focus_minutes', 0) + live_m)
+                entries = read_day_public(date)
+                return json.dumps({'date': date, 'interval': interval, 'summary': summary, 'entries': entries},
+                                  ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            body = await asyncio.to_thread(_build_day_body)
+            c._heap_dirty = True
             hit = (_etag_of(body), body)
             if len(body) <= 524288:
                 if len(day_resp_memo) >= 4 and mkey not in day_resp_memo:
@@ -2693,6 +2745,7 @@ def app_for(c):
         return no_store(web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag}))
 
     async def parent_days(request):
+        parent_last_mono[0] = time.monotonic()
         try:
             n = max(1, min(30, int(request.query.get('n', 14))))
         except ValueError:
@@ -2728,14 +2781,19 @@ def app_for(c):
                 if etag_matches(request.headers.get('If-None-Match'), etag):
                     return no_store(web.Response(status=304, headers={'ETag': etag}))
                 return no_store(web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag}))
-        days = []
-        for i in range(n - 1, -1, -1):
-            d = (today - dt.timedelta(days=i)).isoformat()
-            s_day = summarize_day(d)
-            if i == 0 and live_m > 0:
-                s_day = dict(s_day, focus_minutes=s_day.get('focus_minutes', 0) + live_m)
-            days.append(dict(date=d, **s_day))
-        payload = {'interval': interval, 'days': days}
+
+        def _build_days_payload():
+            days = []
+            for i in range(n - 1, -1, -1):
+                d = (today - dt.timedelta(days=i)).isoformat()
+                s_day = summarize_day(d)
+                if i == 0 and live_m > 0:
+                    s_day = dict(s_day, focus_minutes=s_day.get('focus_minutes', 0) + live_m)
+                days.append(dict(date=d, **s_day))
+            return {'interval': interval, 'days': days}
+
+        payload = await asyncio.to_thread(_build_days_payload)
+        c._heap_dirty = True
         if fast_dkey is not None:
             body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             etag = _etag_of(body)

@@ -748,6 +748,40 @@ _HTTP_POOL_LOCK = threading.Lock()
 _HTTP_POOL_MAX_ORIGINS = 16
 
 
+def _is_pooled_sock_dead(sock) -> bool:
+    if sock is None or not isinstance(sock, socket.socket):
+        return False
+    try:
+        data = socket.socket.recv(sock, 1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+        return True  # b'' = peer FIN (CLOSE-WAIT); >0 = unsolicited close_notify/data on idle conn
+    except (BlockingIOError, InterruptedError):
+        return False
+    except OSError:
+        return True
+
+
+def _sweep_http_conn_pool(max_idle: float = 25.0) -> int:
+    now = time.monotonic()
+    stale = []
+    with _HTTP_POOL_LOCK:
+        for key in list(_HTTP_CONN_POOL.keys()):
+            bucket = _HTTP_CONN_POOL.get(key) or []
+            kept = []
+            for candidate, stamp in bucket:
+                if (now - stamp) < max_idle and candidate.sock is not None and not _is_pooled_sock_dead(candidate.sock):
+                    kept.append((candidate, stamp))
+                else:
+                    stale.append(candidate)
+            if kept:
+                _HTTP_CONN_POOL[key] = kept
+            else:
+                _HTTP_CONN_POOL.pop(key, None)
+    for candidate in stale:
+        with contextlib.suppress(OSError):
+            candidate.close()
+    return len(stale)
+
+
 def _take_http_connection(key, timeout):
     expired = []
     conn = None
@@ -756,7 +790,7 @@ def _take_http_connection(key, timeout):
         bucket = _HTTP_CONN_POOL.get(key)
         while bucket:
             candidate, stamp = bucket.pop()
-            if now - stamp < 45.0 and candidate.sock is not None:
+            if now - stamp < 25.0 and candidate.sock is not None and not _is_pooled_sock_dead(candidate.sock):
                 conn = candidate
                 break
             expired.append(candidate)
@@ -9282,11 +9316,14 @@ def make_app(ctrl_pool=None) -> web.Application:
                 return cfg, prev_q
         cfg, prev_q = await asyncio.get_running_loop().run_in_executor(None, _apply_quality)
         new_q = cfg.get('quality_level', 'lossless')
-        with engine._lock:
-            engine._reload_config_if_changed_locked()
-            engine._reload_session_if_changed_locked()
-            applied_q = getattr(engine, '_applied_quality_level', prev_q)
-        if new_q != prev_q or new_q != applied_q:
+
+        def _apply_quality_engine():
+            with engine._lock:
+                engine._reload_config_if_changed_locked()
+                engine._reload_session_if_changed_locked()
+                applied_q = getattr(engine, '_applied_quality_level', prev_q)
+            if new_q == prev_q and new_q == applied_q:
+                return
             dq = _default_quality_label(cfg)
             stopped_paused = False
             with engine._lock:
@@ -9315,17 +9352,29 @@ def make_app(ctrl_pool=None) -> web.Application:
                 engine._cached_q_seq = 0
             if stopped_paused:
                 engine._send_aec_flush()
-            await asyncio.get_running_loop().run_in_executor(None, engine.save_session)
+            engine.save_session()
+
+        await asyncio.get_running_loop().run_in_executor(ctrl_pool, _apply_quality_engine)
         return web.json_response({'ok': True, 'quality_level': new_q, 'max_cache_mb': cfg.get('max_cache_mb', 200)})
 
     async def cache_maintainer():
         """Ensure browser/music cache directories on eMMC never exceed max_cache_mb (default 200MB)."""
-        cache_dirs = [
-            Path('/home/ubuntu/.cache/thinksmart-qqmusic'),
-            Path('/home/ubuntu/.cache/thinksmart-kiosk'),
-            Path('/home/ubuntu/.cache/gstreamer-1.0'),
+        raw_cache_dirs = [
+            _QQ_CFG_DIR / 'cache',
+            Path.home() / '.cache' / 'thinksmart-qqmusic',
+            Path('/var/lib/thinksmart-qqmusic/cache'),
+            Path.home() / '.cache' / 'thinksmart-kiosk',
+            Path.home() / '.cache' / 'gstreamer-1.0',
         ]
+        cache_dirs = []
+        seen_cache = set()
+        for cd in raw_cache_dirs:
+            rp = os.path.realpath(str(cd))
+            if rp not in seen_cache:
+                seen_cache.add(rp)
+                cache_dirs.append(cd)
         def _prune_once():
+            _sweep_http_conn_pool(25.0)
             cfg = load_config()
             raw_mb = cfg.get('max_cache_mb', 200)
             try:
@@ -9362,6 +9411,8 @@ def make_app(ctrl_pool=None) -> web.Application:
                         total -= sz
                     except Exception:
                         pass
+            if not engine.playing or engine.paused:
+                _trim_idle_heap()
 
         await asyncio.sleep(30)
         while True:
@@ -9535,6 +9586,8 @@ def make_app(ctrl_pool=None) -> web.Application:
                 if n % 4 == 0:
                     await loop.run_in_executor(ctrl_pool, engine.sleep_wake_tick)
                     await loop.run_in_executor(ctrl_pool, engine.sleep_housekeeping)
+                if n % 60 == 0:
+                    await loop.run_in_executor(ctrl_pool, _sweep_http_conn_pool, 25.0)
             except Exception:
                 log.exception('sleep timer tick failed')
 

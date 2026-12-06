@@ -3896,7 +3896,7 @@ class IntercomServer:
         self.sensor_rot = self.read_sensor_rot()
         print("[intercom] Starting two-way video/audio call!", flush=True)
         self.wake_screen(hold=True)
-        self.set_webkit_paused(True)
+        await asyncio.to_thread(self.set_webkit_paused, True)
         ring_vol = None
         try:
             _rp = Path("/home/ubuntu/.local/share/thinksmart-client/alarms/ring.json")
@@ -4126,7 +4126,7 @@ class IntercomServer:
                         pass
             if not MIRROR_FLAG_PATH.exists():
                 self.wake_screen(hold=False)
-                self.set_webkit_paused(False)
+                await asyncio.to_thread(self.set_webkit_paused, False)
             if not fast and (saved_amb or saved_sleep_sess) and not MIRROR_FLAG_PATH.exists() and not Path("/run/user/1000/uxplay-audio-active").exists():
                 try:
                     _sh_s3 = getattr(self, "local_session", None)
@@ -5399,6 +5399,10 @@ _LAN_NETS = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::
 
 def _read_cached_admin_json(name: str, cache: dict, default):
     p = ADMIN_STATE_DIR / name
+    now_m = time.monotonic()
+    use_memo = (ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin"))
+    if use_memo and "sig" in cache and (now_m - float(cache.get("checked_mono") or 0.0)) < 1.5:
+        return cache.get("data", default)
     try:
         if p.parent.is_symlink() or p.is_symlink():
             return default
@@ -5407,6 +5411,7 @@ def _read_cached_admin_json(name: str, cache: dict, default):
     except OSError:
         cache["sig"] = None
         cache["data"] = default
+        cache["checked_mono"] = now_m
         return default
     if sig != cache["sig"]:
         try:
@@ -5415,6 +5420,7 @@ def _read_cached_admin_json(name: str, cache: dict, default):
         except Exception:
             cache["data"] = default
         cache["sig"] = sig
+    cache["checked_mono"] = now_m
     return cache["data"]
 
 
@@ -5493,6 +5499,10 @@ def _has_wan_header(headers) -> bool:
 
 def _get_admin_proxy_secret() -> str:
     p = _ADMIN_PROXY_SECRET_PATH
+    now_m = time.monotonic()
+    use_memo = (_ADMIN_PROXY_SECRET_PATH == Path("/etc/thinksmart-admin-proxy.secret"))
+    if use_memo and _ADMIN_PROXY_SECRET_CACHE.get("sig") is not None and (now_m - float(_ADMIN_PROXY_SECRET_CACHE.get("checked_mono") or 0.0)) < 1.5:
+        return _ADMIN_PROXY_SECRET_CACHE.get("val", "")
     try:
         if p.parent.is_symlink() or p.is_symlink():
             return ""
@@ -5501,6 +5511,7 @@ def _get_admin_proxy_secret() -> str:
     except OSError:
         _ADMIN_PROXY_SECRET_CACHE["sig"] = None
         _ADMIN_PROXY_SECRET_CACHE["val"] = ""
+        _ADMIN_PROXY_SECRET_CACHE["checked_mono"] = now_m
         return ""
     if sig != _ADMIN_PROXY_SECRET_CACHE["sig"]:
         val = ""
@@ -5509,6 +5520,7 @@ def _get_admin_proxy_secret() -> str:
                 val = p.read_text(encoding="utf-8", errors="ignore").strip()
         _ADMIN_PROXY_SECRET_CACHE["sig"] = sig
         _ADMIN_PROXY_SECRET_CACHE["val"] = val
+    _ADMIN_PROXY_SECRET_CACHE["checked_mono"] = now_m
     return _ADMIN_PROXY_SECRET_CACHE["val"]
 
 
@@ -5847,7 +5859,7 @@ async def main():
     app[STUDY_SESSION_KEY] = aiohttp.ClientSession(
         timeout=aiohttp.ClientTimeout(total=15),
         trust_env=False,
-        connector=aiohttp.TCPConnector(limit=16, keepalive_timeout=65.0),
+        connector=aiohttp.TCPConnector(limit=16, keepalive_timeout=20.0),
     )
     srv.local_session = app[STUDY_SESSION_KEY]
     app.router.add_get("/", srv.handle_index)
@@ -5884,7 +5896,7 @@ async def main():
         timeout=aiohttp.ClientTimeout(total=None, sock_connect=5, sock_read=3600),
         trust_env=False,
         auto_decompress=False,
-        connector=aiohttp.TCPConnector(limit=24, keepalive_timeout=65.0),
+        connector=aiohttp.TCPConnector(limit=24, keepalive_timeout=20.0),
     )
 
     async def _close_study_session(app_obj):

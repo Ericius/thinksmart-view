@@ -10969,11 +10969,21 @@ class TutorEngine:
 
     def _save_mistakes(self):
         self._ensure_mistakes_loaded()
+        dropped = self.mistakes[80:]
         self.mistakes = self.mistakes[:80]
         mp = _mistake_path()
         with contextlib.suppress(Exception):
             _atomic_write_json(mp, self.mistakes)
         self._mistakes_sig = self._file_stat_sig(mp)
+        if dropped:
+            cands = []
+            for rec in dropped:
+                if isinstance(rec, dict):
+                    iu = str(rec.get('image_url') or '')
+                    if '/api/tutor/snap/' in iu:
+                        cands.append(iu.rsplit('/', 1)[-1].split('?', 1)[0])
+            if cands:
+                self._unlink_removed_snaps(cands)
 
     def _is_cowrite_silent_active(self) -> bool:
         cw = getattr(self, 'cowrite', None)
@@ -11314,6 +11324,88 @@ class TutorEngine:
             if isinstance(sn, str) and sn not in keep and re.fullmatch(r'[A-Za-z0-9_.-]+\.jpg', sn):
                 with contextlib.suppress(OSError):
                     (sdir / sn).unlink(missing_ok=True)
+
+    def _sweep_disk_storage(self, max_snap_bytes: int = 32 * 1024 * 1024) -> int:
+        """Periodic off-loop cleanup for stale temp files, orphan phone_stage images, and SNAP_DIR byte cap."""
+        removed = 0
+        now_w = time.time()
+        with self._get_state_lock():
+            keep = self._collect_live_snap_names()
+            active_snaps = set()
+            for rec in (getattr(self, 'sessions', None) or {}).values():
+                if isinstance(rec, dict):
+                    iu = str(rec.get('image_url') or '')
+                    if '/api/tutor/snap/' in iu:
+                        active_snaps.add(iu.rsplit('/', 1)[-1].split('?', 1)[0])
+            ps = getattr(self, 'phone_studio', None)
+            live_stage = set()
+            if ps is not None:
+                with contextlib.suppress(Exception):
+                    if callable(getattr(ps, '_ensure_loaded', None)):
+                        ps._ensure_loaded()
+                for pg in (getattr(ps, 'pages', None) or ()):
+                    if isinstance(pg, dict) and pg.get('id'):
+                        live_stage.add(f'phone_stage_{pg["id"]}.jpg')
+        sdir = _dictation_snap_dir()
+        for d in (STATE_DIR, sdir):
+            if not d.is_dir() or d.is_symlink():
+                continue
+            with contextlib.suppress(OSError):
+                for entry in d.iterdir():
+                    name = entry.name
+                    try:
+                        st = entry.lstat()
+                        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                            continue
+                        if name.startswith('.') and '.tmp' in name and (now_w - st.st_mtime) > 3600.0:
+                            entry.unlink(missing_ok=True)
+                            removed += 1
+                        elif d == STATE_DIR and name.startswith('phone_stage_') and name.endswith('.jpg'):
+                            if name not in live_stage and (now_w - st.st_mtime) > 600.0:
+                                entry.unlink(missing_ok=True)
+                                removed += 1
+                    except OSError:
+                        pass
+        if not sdir.is_dir() or sdir.is_symlink():
+            return removed
+        snaps = []
+        total = 0
+        with contextlib.suppress(OSError):
+            for entry in sdir.iterdir():
+                if not entry.name.endswith('.jpg'):
+                    continue
+                try:
+                    st = entry.lstat()
+                    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                        continue
+                    total += st.st_size
+                    snaps.append((st.st_mtime, st.st_size, entry))
+                except OSError:
+                    pass
+        if total <= max_snap_bytes:
+            return removed
+        snaps.sort(key=lambda item: item[0])
+        target = int(max_snap_bytes * 0.75)
+        remaining = []
+        for mtime, sz, ep in snaps:
+            if total > target and ep.name not in keep:
+                with contextlib.suppress(OSError):
+                    ep.unlink(missing_ok=True)
+                    total -= sz
+                    removed += 1
+                    continue
+            remaining.append((mtime, sz, ep))
+        if total > max_snap_bytes:
+            for mtime, sz, ep in remaining:
+                if total <= target:
+                    break
+                if ep.name in active_snaps or (now_w - mtime) < 3600.0:
+                    continue
+                with contextlib.suppress(OSError):
+                    ep.unlink(missing_ok=True)
+                    total -= sz
+                    removed += 1
+        return removed
 
     def delete_mistake(self, mid: str = '', clear_graduated: bool = False, clear_all: bool = False) -> dict:
         self._ensure_mistakes_loaded()
@@ -14077,13 +14169,24 @@ class TutorEngine:
                 'progress': prog,
                 'steps': sess['steps'][:10],
             }
+            prev_urls = {
+                str(h.get('image_url') or '')
+                for h in self.history if isinstance(h, dict) and '/api/tutor/snap/' in str(h.get('image_url') or '')
+            }
             self.history = [h for h in self.history if h.get('id') != sess['id']]
             self.history.insert(0, entry)
             self.history = _dedupe_history_entries(self.history)
+            kept_urls = {
+                str(h.get('image_url') or '')
+                for h in self.history if isinstance(h, dict) and '/api/tutor/snap/' in str(h.get('image_url') or '')
+            }
+            dropped_hist_snaps = [u.rsplit('/', 1)[-1].split('?', 1)[0] for u in (prev_urls - kept_urls)]
             with contextlib.suppress(Exception):
                 _atomic_write_json(HIST_PATH, self.history)
             self._hist_loaded_path = HIST_PATH
             self._hist_sig = self._file_stat_sig(HIST_PATH)
+            if dropped_hist_snaps:
+                self._unlink_removed_snaps(dropped_hist_snaps)
             if _norm_teach_mode(sess.get('teach_mode')) == 'diagnose_draft':
                 self._enroll_or_refresh_mistake(sess, prog)
 
@@ -15884,16 +15987,55 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             _trim_tutor_heap_throttled(collect=True)
         asyncio.get_running_loop().call_later(1.5, _trim_tutor_heap)
         async def _idle_buffer_reaper():
+            reaped_marker = -1.0
+            deep_reaped_marker = -1.0
+            last_disk_sweep = 0.0
+            loop = asyncio.get_running_loop()
             while True:
                 await asyncio.sleep(60.0)
                 with contextlib.suppress(Exception):
-                    if (time.monotonic() - getattr(eng, 'last_active_mono', 0.0)) >= 300.0 and not _tutor_busy(eng):
+                    now_m = time.monotonic()
+                    last_act = float(getattr(eng, 'last_active_mono', 0.0) or 0.0)
+                    idle_s = now_m - last_act
+                    if idle_s >= 300.0 and last_act != reaped_marker and not _tutor_busy(eng):
                         eng.tts_cache.clear()
                         eng._tts_cache_bytes = 0
                         eng.phone_studio._rot_cache.clear()
                         if not getattr(eng.camera, 'frozen', False):
                             eng.camera.clear_frame_cache()
                         _trim_tutor_heap_throttled(collect=True)
+                        reaped_marker = last_act
+                    if idle_s >= 1800.0 and not _tutor_busy(eng):
+                        did_deep = False
+                        if last_act != deep_reaped_marker:
+                            eng._trim_sessions(max_len=2)
+                            with eng._get_state_lock():
+                                sprints = getattr(eng, 'sprints', None)
+                                if isinstance(sprints, dict):
+                                    for sp_id in list(sprints.keys()):
+                                        sp_v = sprints.get(sp_id)
+                                        cur_sid = sp_v.get('current_sid') if isinstance(sp_v, dict) else ''
+                                        cur_s = eng.sessions.get(cur_sid) if cur_sid else None
+                                        if not cur_s or cur_s.get('status') not in ('thinking', 'streaming'):
+                                            if cur_sid != eng.active_session_id:
+                                                sprints.pop(sp_id, None)
+                            _sess_http_memo['pub'] = None
+                            _sess_http_memo['raw'] = b''
+                            _sess_http_memo['etag'] = ''
+                            _state_http_memo['key'] = None
+                            _state_http_memo['body'] = b''
+                            _state_http_memo['etag'] = ''
+                            _mob_state_http_memo['key'] = None
+                            _mob_state_http_memo['body'] = b''
+                            _mob_state_http_memo['etag'] = ''
+                            deep_reaped_marker = last_act
+                            did_deep = True
+                        if (now_m - last_disk_sweep) >= 21600.0:
+                            last_disk_sweep = now_m
+                            await loop.run_in_executor(None, eng._sweep_disk_storage)
+                            did_deep = True
+                        if did_deep:
+                            _trim_tutor_heap_throttled(collect=True)
         _app['tutor_idle_reaper'] = asyncio.create_task(_idle_buffer_reaper())
         if engine is None and os.environ.get('TUTOR_WARM_GOLDEN', '0') == '1':
             eng._spawn(eng._warm_golden_step1_cache(), session_work=False)
