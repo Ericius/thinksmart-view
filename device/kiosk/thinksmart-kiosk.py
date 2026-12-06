@@ -810,6 +810,63 @@ def webkit_web_process_rss_kb(parent=None, proc='/proc'):
     return (best_pid, best_rss)
 
 
+def _stamp_webkit_oom_scores(parent=None, proc='/proc'):
+    """Raise WebKit child oom_score_adj above user/audio daemons (always allowed as ubuntu)."""
+    parent_b = str(os.getpid() if parent is None else parent).encode()
+    try:
+        names = os.listdir(proc)
+    except OSError:
+        return 0
+    procs = {}
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, name, 'stat'), 'rb') as f:
+                raw = f.read(512)
+        except OSError:
+            continue
+        lp, rp = raw.find(b'('), raw.rfind(b')')
+        if lp < 0 or rp < lp:
+            continue
+        fields = raw[rp + 1:].split()
+        if len(fields) >= 2:
+            procs[name.encode()] = (raw[lp + 1:rp], fields[0], fields[1])
+    stamped = 0
+    for pid_b, (comm, st, ppid) in procs.items():
+        if st in (b'Z', b'X'):
+            continue
+        if comm.startswith(b'WebKitWebProces'):
+            target = 350
+        elif comm.startswith(b'WebKitNetworkPr'):
+            target = 250
+        else:
+            continue
+        cur = ppid
+        owned = False
+        for _ in range(4):
+            if cur == parent_b:
+                owned = True
+                break
+            info = procs.get(cur)
+            if not info:
+                break
+            cur = info[2]
+        if not owned:
+            continue
+        adj_path = os.path.join(proc, pid_b.decode('ascii', 'ignore'), 'oom_score_adj')
+        try:
+            with open(adj_path, 'r', encoding='utf-8', errors='replace') as rf:
+                cur_adj = int(rf.read().strip())
+            if cur_adj < target:
+                with open(adj_path, 'w', encoding='utf-8') as wf:
+                    wf.write(f'{target}\n')
+                stamped += 1
+        except (OSError, ValueError):
+            pass
+    return stamped
+
+
 def night_recycle_verdict(obs):
     """True only during 03:30-05:00 while blanked/paused, untouched >=30m, unbusy, cooled down, and RSS >= limit."""
     hm = obs.get('hm')
@@ -1538,6 +1595,8 @@ def main():
     def on_load_changed(_view, load_event):
         if load_event == WebKit2.LoadEvent.STARTED:
             sync_user_scripts()
+        elif load_event == WebKit2.LoadEvent.FINISHED:
+            _stamp_webkit_oom_scores()
         selfcheck.load_changed(load_event)
 
     view.connect('load-changed', on_load_changed)
@@ -1644,6 +1703,7 @@ def main():
 
     def hung_watchdog_tick():
         try:
+            _stamp_webkit_oom_scores()
             now_m = time.monotonic()
             if selfcheck.status == 'bad' and selfcheck.reason == 'page-unresponsive' and not web_process_paused():
                 if hung_state['bad_since'] is None:

@@ -1,7 +1,9 @@
 """服务端MCP工具执行器（data/.mcp_server_settings.json 为空时延迟跳过 mcp SDK 导入，节省内存与首连耗时）"""
 
+import asyncio
 import json
 import os
+import time
 from typing import Dict, Any, Optional
 from ..base import ToolType, ToolDefinition, ToolExecutor
 from plugins_func.register import Action, ActionResponse
@@ -16,17 +18,21 @@ class ServerMCPExecutor(ToolExecutor):
         self.mcp_manager: Optional[Any] = None
         self._initialized = False
 
-    _CFG_MEMO = (None, None, False)
+    _CFG_MEMO = (None, None, False, 0.0)
 
     @staticmethod
     def _has_configured_servers() -> bool:
         cfg_path = os.path.join(get_project_dir(), "data", ".mcp_server_settings.json")
+        now_m = time.monotonic()
+        memo = ServerMCPExecutor._CFG_MEMO
+        if len(memo) >= 4 and memo[0] == cfg_path and memo[1] is None and (now_m - memo[3]) < 2.0:
+            return memo[2]
         try:
             st = os.stat(cfg_path)
         except OSError:
+            ServerMCPExecutor._CFG_MEMO = (cfg_path, None, False, now_m)
             return False
         sig = (st.st_mtime_ns, st.st_size)
-        memo = ServerMCPExecutor._CFG_MEMO
         if memo[0] == cfg_path and memo[1] == sig:
             return memo[2]
         try:
@@ -37,7 +43,7 @@ class ServerMCPExecutor(ToolExecutor):
                 res = False
             else:
                 res = any(isinstance(v, dict) and (v.get("command") or v.get("url")) for v in servers.values())
-            ServerMCPExecutor._CFG_MEMO = (cfg_path, sig, res)
+            ServerMCPExecutor._CFG_MEMO = (cfg_path, sig, res, now_m)
             return res
         except Exception:
             return False
@@ -46,7 +52,7 @@ class ServerMCPExecutor(ToolExecutor):
         """仅在配置了至少一个有效外部 MCP 服务时才导入 ServerMCPManager（避免无谓加载 mcp/pydantic/starlette）。"""
         if not self._initialized:
             self._initialized = True
-            if not self._has_configured_servers():
+            if not await asyncio.to_thread(self._has_configured_servers):
                 return
             from .mcp_manager import ServerMCPManager
 

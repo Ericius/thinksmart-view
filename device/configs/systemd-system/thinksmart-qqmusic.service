@@ -2,6 +2,7 @@
 Description=ThinkSmart Standalone QQ Music Touchscreen & Voice Service (Port 8091)
 After=network-online.target user@1000.service
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 User=ubuntu
@@ -21,6 +22,7 @@ ExecStartPre=/bin/sh -c 'for i in $(seq 1 20); do [ -S /run/user/1000/pulse/nati
 ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-qqmusic.py
 Restart=always
 RestartSec=3
+OOMScoreAdjust=100
 
 TimeoutStopSec=10
 [Install]

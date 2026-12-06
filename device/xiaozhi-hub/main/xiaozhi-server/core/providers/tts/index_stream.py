@@ -30,11 +30,24 @@ def _sync_req_post(*args, **kwargs):
     holder = globals().get("_local")
     if holder is None:
         return requests.post(*args, **kwargs)
+    now_m = time.monotonic()
     sess = getattr(holder, "req_session", None)
+    last_ts = getattr(holder, "req_ts", 0.0)
+    if sess is not None and last_ts > 0.0 and (now_m - last_ts) > KEEPALIVE_SECONDS:
+        try:
+            sess.close()
+        except Exception:
+            pass
+        sess = None
     if sess is None:
+        from requests.adapters import HTTPAdapter
         sess = requests.Session()
         sess.trust_env = False
+        ad = HTTPAdapter(pool_connections=1, pool_maxsize=2)
+        sess.mount("http://", ad)
+        sess.mount("https://", ad)
         holder.req_session = sess
+    holder.req_ts = now_m
     return sess.post(*args, **kwargs)
 
 

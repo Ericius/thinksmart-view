@@ -2,6 +2,7 @@
 Description=ThinkSmart View study companion (posture / attention reminders during study hours)
 After=network-online.target user@1000.service thinksmart-intercom.service
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 User=ubuntu
@@ -12,6 +13,7 @@ StateDirectory=thinksmart-study
 StateDirectoryMode=0700
 Restart=always
 RestartSec=10
+OOMScoreAdjust=150
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only

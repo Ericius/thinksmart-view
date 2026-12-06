@@ -2,6 +2,7 @@
 Description=ThinkSmart View Intercom Reverse SSH Tunnel
 After=network-online.target mihomo.service thinksmart-intercom.service
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -9,6 +10,7 @@ User=root
 ExecStart=/usr/local/bin/thinksmart-intercom-tunnel.sh
 Restart=always
 RestartSec=5
+OOMScoreAdjust=-500
 NoNewPrivileges=yes
 PrivateTmp=yes
 MemoryHigh=32M

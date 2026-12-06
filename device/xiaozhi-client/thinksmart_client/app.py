@@ -1328,6 +1328,12 @@ class Client:
         m = {'id': self._seq, 'role': role, 'text': text, 'time': time.time(), 'entry': entry}
         self.threads.setdefault(entry, []).append(m)
         del self.threads[entry][:-200]
+        if len(self.threads) > 24:
+            for k in list(self.threads):
+                if k != entry:
+                    self.threads.pop(k, None)
+                    if len(self.threads) <= 24:
+                        break
         self.publish_message(m)
         return m
 
@@ -1438,7 +1444,7 @@ class Client:
                 old_chk = getattr(old_v, 'checker', None)
                 if callable(getattr(old_chk, 'close', None)):
                     old_chk.close()
-            config.save(**patch)
+            await asyncio.to_thread(lambda: config.save(**patch))
             self.cfg.update(patch)
             if kws is not None:
                 self.kws = kws
@@ -1730,7 +1736,7 @@ class Client:
     async def set_screen_off(self, **changes):
         """Page: enabled and/or minutes (one of device.SCREEN_OFF_MINUTES); raises ValueError."""
         self.screen_off = normalize_screen_off(self.screen_off, changes)
-        config.save(screen_off=self.screen_off)
+        await asyncio.to_thread(lambda: config.save(screen_off=self.screen_off))
         self.screen.blank_after(self._screen_off_seconds())
         log.info('screen-off: %s', self.screen_off)
         self.set_state(self.state)
@@ -1765,7 +1771,7 @@ class Client:
         volume = max(0, min(100, int(f_vol)))
         if self.held_volume is not None:
             self.held_volume = volume
-            self._write_ring_state()
+            await asyncio.to_thread(self._write_ring_state)
         else:
             await mcp.set_volume(volume)
         self.volume = volume
@@ -1858,7 +1864,7 @@ class Client:
                     before = await mcp.get_volume()
                     self.held_volume = before if before is not None else self.volume
                     if self.held_volume is not None:
-                        self._write_ring_state()
+                        await asyncio.to_thread(self._write_ring_state)
                 await mcp.set_volume(level)
             bridge.notify_speaker_hold_settled(self)
         except BaseException:
@@ -1944,7 +1950,7 @@ class Client:
                 raise ValueError('volume must be finite')
             volume = int(f_v)
         self.alarm_volume = max(0, min(100, int(volume)))
-        config.save(alarm_volume=self.alarm_volume)
+        await asyncio.to_thread(lambda: config.save(alarm_volume=self.alarm_volume))
         log.info('alarm volume: %d', self.alarm_volume)
         self.publish_alarms()
         return self.alarm_volume
@@ -1984,7 +1990,7 @@ class Client:
             pending_rels = [t for t in list(rels) if not t.done()]
             if pending_rels:
                 await asyncio.wait(pending_rels)
-        sound = alarms.tone(name)
+        sound = await asyncio.to_thread(alarms.tone, name)
         n = min(len(sound) - int(OUT_RATE * alarms.TONE_GAP), int(OUT_RATE * PREVIEW_SECONDS))
         sound = sound[:n].copy()                       # a piece: only its first seconds, faded out
         fade = min(n, int(OUT_RATE * 0.6))
@@ -2065,14 +2071,14 @@ class Client:
         ok = True
         if enabled is not None:
             ok = await self.bt.set_enabled(bool(enabled))
-            config.save(bluetooth=bool(enabled))
+            await asyncio.to_thread(lambda: config.save(bluetooth=bool(enabled)))
         if window is not None:
             was_enabled = self.bt.enabled
             ok = await self.bt.open_window(bool(window))
             if bool(window) and not was_enabled and self.bt.enabled:
                 if isinstance(getattr(self, 'cfg', None), dict):
                     self.cfg['bluetooth'] = True
-                config.save(bluetooth=True)
+                await asyncio.to_thread(lambda: config.save(bluetooth=True))
         if remove:
             ok = await self.bt.remove(remove)
         if disconnect:
@@ -2102,7 +2108,7 @@ class Client:
             self.airplay_state = st
             if st.get('ok'):
                 self._airplay_pref = bool(st.get('enabled'))
-                config.save(airplay=bool(st.get('enabled')))
+                await asyncio.to_thread(lambda: config.save(airplay=bool(st.get('enabled'))))
             self.events.publish('airplay', st)
             return st
 
@@ -2125,7 +2131,10 @@ class Client:
         """From the model (mcp.py). Raises ValueError with a sentence for it."""
         if not alarms.clock_synced():
             raise ValueError('设备时间还没和网络对上（刚开机或没联网），现在设不准，请过一会儿再试')
-        item = self.alarms.create(kind, label, say, repeat, **when)
+        if isinstance(self.alarms, alarms.Alarms):
+            item = await asyncio.to_thread(self.alarms.create, kind, label, say, repeat, **when)
+        else:
+            item = self.alarms.create(kind, label, say, repeat, **when)
         if kind == 'reminder':
             asyncio.create_task(self._make_clip(item))
         self.publish_alarms()
@@ -2138,7 +2147,10 @@ class Client:
                 await self.stop_alarm()
             else:
                 self.ring['items'] = [i for i in self.ring['items'] if i['id'] != item_id]
-        item = self.alarms.remove(item_id)
+        if isinstance(self.alarms, alarms.Alarms):
+            item = await asyncio.to_thread(self.alarms.remove, item_id)
+        else:
+            item = self.alarms.remove(item_id)
         self.publish_alarms()
         return item and self.alarms.view(item)
 
@@ -2149,7 +2161,10 @@ class Client:
             raise ValueError('延后时间要在 1 到 60 分钟之间')
         ringing = list(self.ring['items']) if self.ring else []
         await self.stop_alarm()
-        found = self.alarms.snooze(minutes, ringing=ringing)
+        if isinstance(self.alarms, alarms.Alarms):
+            found = await asyncio.to_thread(self.alarms.snooze, minutes, ringing=ringing)
+        else:
+            found = self.alarms.snooze(minutes, ringing=ringing)
         self.publish_alarms()
         return [self.alarms.view(i) for i in found]
 
@@ -2202,7 +2217,12 @@ class Client:
                 finally:
                     if inflight.get(text) is fut:
                         inflight.pop(text, None)
-        if self.alarms.set_clip(item['id'], wav):
+        clip_saved = (
+            await asyncio.to_thread(self.alarms.set_clip, item['id'], wav)
+            if isinstance(self.alarms, alarms.Alarms)
+            else self.alarms.set_clip(item['id'], wav)
+        )
+        if clip_saved:
             self.publish_alarms()
 
     def _get_http_sess(self):
@@ -2361,20 +2381,20 @@ class Client:
                 if self.audio.player.buffered() < 0.3 and not (reminders and now >= reminder_end):
                     words = []
                     if note and note.done():
-                        words += self._clip_sound(note.result())   # once, in the first round it is ready for
+                        words += await asyncio.to_thread(self._clip_sound, note.result())   # once, in the first round it is ready for
                         note = None
                     for item in ring['items']:
                         if item['kind'] == 'reminder' and item.get('clip'):
                             if item['id'] not in clips:
-                                clips[item['id']] = self._clip_sound(self.alarms.clip_path(item))
+                                clips[item['id']] = await asyncio.to_thread(self._clip_sound, self.alarms.clip_path(item))
                             words += clips[item['id']]
                     if reminders:
-                        chime = alarms.reminder_chime() if chime is None else chime
+                        chime = await asyncio.to_thread(alarms.reminder_chime) if chime is None else chime
                         sound = overlay(chime, np.concatenate(words), alarms.CHIME_SPEECH_AT) if words else chime
                         round_over = now + self.audio.player.buffered() + len(sound) / OUT_RATE
                         sound = np.concatenate([sound, np.zeros((int(OUT_RATE * alarms.REMINDER_PAUSE), 2), np.float32)])
                     else:
-                        phrase = alarms.tone(self.alarm_tone) if phrase is None else phrase
+                        phrase = await asyncio.to_thread(alarms.tone, self.alarm_tone) if phrase is None else phrase
                         sound = np.concatenate([phrase] + words)
                     self.audio.player.push(sound)
                 try:

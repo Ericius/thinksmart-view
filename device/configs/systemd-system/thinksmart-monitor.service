@@ -2,6 +2,7 @@
 Description=ThinkSmart Nezha read-only touchscreen monitor
 After=network-online.target mihomo.service
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 User=ubuntu
@@ -9,6 +10,7 @@ Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 NEZH
 ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-monitor.py
 Restart=always
 RestartSec=5
+OOMScoreAdjust=150
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes

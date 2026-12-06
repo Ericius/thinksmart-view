@@ -1461,6 +1461,27 @@ function upsertMessage(m) {
     ui.thread.messages.push(m);
     const end = chatOn() && (box.scrollHeight - box.scrollTop - box.clientHeight < 260);
     box.insertBefore(msgEl(m), $('pending'));
+    while (ui.thread.messages.length > 200) {
+      const old = ui.thread.messages.shift();
+      if (old && old.id != null) {
+        const key = String(old.id);
+        const oldEl = msgElById.get(key) || box.querySelector(`[data-id="${old.id}"]`);
+        if (oldEl) {
+          if (liveMsgEl === oldEl) liveMsgEl = null;
+          oldEl.remove();
+        }
+        msgElById.delete(key);
+      }
+      while (
+        box.firstElementChild &&
+        box.firstElementChild.classList.contains('day') &&
+        (!box.firstElementChild.nextElementSibling ||
+         box.firstElementChild.nextElementSibling.classList.contains('day') ||
+         box.firstElementChild.nextElementSibling.id === 'pending')
+      ) {
+        box.firstElementChild.remove();
+      }
+    }
     if (end) box.scrollTop = box.scrollHeight;
   }
   markLive();

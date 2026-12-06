@@ -58,6 +58,7 @@ _HOME_CITY_MEMO = {"mtime_ns": -1, "city": "", "checked_at": 0.0}
 _LOOPBACK_IPS = frozenset(("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"))
 _COMPILED_TPL_CACHE: Dict[str, Template] = {}
 _COMPILED_TPL_LOCK = threading.Lock()
+_BASE_TPL_MEMO = {"key": None, "checked_at": 0.0, "content": None}
 
 
 def _read_local_home_city() -> str:
@@ -99,7 +100,22 @@ class PromptManager:
         self.CacheType = CacheType
         self.context_data = {}
 
-        self._load_base_template()
+        template_path = self.config.get("prompt_template", None) or "hub-base-prompt.txt"
+        now_m = time.monotonic()
+        try:
+            memo_key = (os.getcwd(), template_path)
+        except OSError:
+            memo_key = ("", template_path)
+        if (
+            _BASE_TPL_MEMO["key"] == memo_key
+            and _BASE_TPL_MEMO["content"] is not None
+            and (now_m - _BASE_TPL_MEMO["checked_at"]) < 2.0
+        ):
+            self.base_prompt_template = _BASE_TPL_MEMO["content"]
+            self._tpl_checked_path = template_path
+            self._tpl_checked_at = now_m
+        else:
+            self._load_base_template()
 
     def _prompt_sig(self, user_prompt: str) -> str:
         raw = (user_prompt or "").encode("utf-8", "replace")
@@ -139,6 +155,10 @@ class PromptManager:
                 self.base_prompt_template = cached_template
                 self._tpl_checked_path = template_path
                 self._tpl_checked_at = now_m
+                try:
+                    _BASE_TPL_MEMO.update(key=(os.getcwd(), template_path), checked_at=now_m, content=cached_template)
+                except OSError:
+                    pass
                 self.logger.bind(tag=TAG).debug("从缓存加载基础提示词模板")
                 return
 
@@ -153,6 +173,10 @@ class PromptManager:
                 self.base_prompt_template = template_content
                 self._tpl_checked_path = template_path
                 self._tpl_checked_at = now_m
+                try:
+                    _BASE_TPL_MEMO.update(key=(os.getcwd(), template_path), checked_at=now_m, content=template_content)
+                except OSError:
+                    pass
                 self.logger.bind(tag=TAG).debug("成功加载基础提示词模板并缓存")
             else:
                 self.logger.bind(tag=TAG).warning(f"未找到{template_path}文件")
@@ -319,7 +343,22 @@ class PromptManager:
         self, user_prompt: str, device_id: str, client_ip: str = None, *args, **kwargs
     ) -> str:
         """构建增强的系统提示词"""
-        self._load_base_template()
+        template_path = self.config.get("prompt_template", None) or "hub-base-prompt.txt"
+        now_m = time.monotonic()
+        try:
+            memo_key = (os.getcwd(), template_path)
+        except OSError:
+            memo_key = ("", template_path)
+        if (
+            _BASE_TPL_MEMO["key"] == memo_key
+            and _BASE_TPL_MEMO["content"] is not None
+            and (now_m - _BASE_TPL_MEMO["checked_at"]) < 2.0
+        ):
+            self.base_prompt_template = _BASE_TPL_MEMO["content"]
+            self._tpl_checked_path = template_path
+            self._tpl_checked_at = now_m
+        else:
+            self._load_base_template()
         if not self.base_prompt_template:
             return user_prompt
 

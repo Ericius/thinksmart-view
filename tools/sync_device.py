@@ -1111,6 +1111,10 @@ if MANIFEST or STALE:
                 run(['systemctl', 'enable', '--now', 'thinksmart-storage-maint.socket'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-storage-maint.timer'):
                 run(['systemctl', 'enable', '--now', 'thinksmart-storage-maint.timer'], check=False)
+            if os.path.isfile('/etc/systemd/system/thinksmart-oom-protect.service'):
+                run(['systemctl', 'enable', '--now', 'thinksmart-oom-protect.service'], check=False)
+            if os.path.isfile('/etc/systemd/system/thinksmart-oom-protect.timer'):
+                run(['systemctl', 'enable', '--now', 'thinksmart-oom-protect.timer'], check=False)
         if any(m['remote_path'].startswith(('/home/ubuntu/.config/systemd/user/', '/etc/systemd/user/')) for m in MANIFEST):
             run_u(['systemctl', '--user', 'daemon-reload'], check=False)
     if need_udev_reload:
@@ -1219,6 +1223,8 @@ if MANIFEST or STALE:
     if need_usb_wd_restart:
         if run(['systemctl', 'is-active', 'thinksmart-usb-watchdog.service'], check=False).stdout.strip() == 'active':
             run(['systemctl', 'restart', 'thinksmart-usb-watchdog.service'])
+    if os.path.isfile('/usr/local/sbin/thinksmart-oom-protect'):
+        run(['/usr/local/sbin/thinksmart-oom-protect'], check=False)
 
     print(f'SYNCED {{len(MANIFEST)}} updated + {{len(STALE)}} pruned files across modules {{touched_mods}} (backup: {{bk}})')
 else:

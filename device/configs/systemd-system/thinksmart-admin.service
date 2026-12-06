@@ -2,6 +2,7 @@
 Description=ThinkSmart View admin console (one page for intercom, messages, countdowns, study, tutor, local songs, Clash; loopback :8097)
 After=network.target mihomo.service thinksmart-admin-secret.service
 Wants=network.target thinksmart-admin-secret.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -20,6 +21,7 @@ RuntimeDirectoryMode=0700
 BindReadOnlyPaths=-/etc/mihomo/ui:/run/thinksmart-admin/clash-ui
 Restart=on-failure
 RestartSec=3
+OOMScoreAdjust=250
 TimeoutStopSec=10
 NoNewPrivileges=yes
 PrivateTmp=yes

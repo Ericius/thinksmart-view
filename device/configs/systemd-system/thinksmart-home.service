@@ -2,6 +2,7 @@
 Description=ThinkSmart home page (clock / weather / calendar / music / app tiles; loopback :8095)
 After=network.target
 Before=thinksmart-client.service thinksmart-kiosk.service
+StartLimitIntervalSec=0
 
 [Service]
 User=ubuntu
@@ -13,6 +14,7 @@ StateDirectoryMode=0700
 UMask=0077
 Restart=always
 RestartSec=5
+OOMScoreAdjust=-100
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes

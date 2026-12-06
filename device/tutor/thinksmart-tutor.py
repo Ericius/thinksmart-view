@@ -5978,40 +5978,55 @@ class PhoneStudioManager:
     def is_mobile_online(self) -> bool:
         return self.last_mobile_mono > 0 and (time.monotonic() - self.last_mobile_mono) < 120.0
 
-    def _save_prefs(self):
-        with contextlib.suppress(Exception):
+    def _prefs_snapshot_payload(self):
+        act = self._active_page()
+        snap = copy.deepcopy({
+            'seq': self.seq,
+            'active_id': self.active_id,
+            'pages': self.pages[:self.MAX_PAGES],
+            'rotate': act['rotate'] if act else 0,
+            'uploaded_at': act['uploaded_at'] if act else 0,
+            'note': act['note'] if act else '',
+            'last_crop': act['last_crop'] if act else None,
+        })
+        return snap, self._entry_url
+
+    def _write_prefs_snapshot_io(self, ps_snapshot: dict, entry_url: str):
+        lk = getattr(self, '_prefs_io_lock', None)
+        if lk is None:
+            lk = self._prefs_io_lock = threading.Lock()
+        with lk, contextlib.suppress(Exception):
             pp = _prefs_path()
             lp = pp.with_name(f'.{pp.name}.lock')
             pp.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(str(lp), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX)
-                self._sync_prefs_url(sync_stage=False)
                 prefs = _read_safe_json(pp, {})
                 if not isinstance(prefs, dict):
                     prefs = {}
                 if not os.environ.get('TUTOR_MOBILE_URL'):
-                    if self._entry_url:
-                        prefs['mobile_entry_url'] = self._entry_url
+                    if entry_url:
+                        prefs['mobile_entry_url'] = entry_url
                     else:
                         prefs.pop('mobile_entry_url', None)
-                act = self._active_page()
-                prefs['phone_stage'] = {
-                    'seq': self.seq,
-                    'active_id': self.active_id,
-                    'pages': self.pages[:self.MAX_PAGES],
-                    'rotate': act['rotate'] if act else 0,
-                    'uploaded_at': act['uploaded_at'] if act else 0,
-                    'note': act['note'] if act else '',
-                    'last_crop': act['last_crop'] if act else None,
-                }
+                prefs['phone_stage'] = ps_snapshot
                 _atomic_write_json(pp, prefs)
-                self._prefs_sig = self._stat_prefs_sig()
+                return self._stat_prefs_sig()
             finally:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_UN)
                 finally:
                     os.close(fd)
+        return None
+
+    def _save_prefs(self):
+        with contextlib.suppress(Exception):
+            self._sync_prefs_url(sync_stage=False)
+        ps_snap, entry_url = self._prefs_snapshot_payload()
+        sig = self._write_prefs_snapshot_io(ps_snap, entry_url)
+        if sig is not None:
+            self._prefs_sig = sig
 
     async def normalize_to_jpeg(self, raw_bytes: bytes) -> bytes:
         if not self._is_supported_image(raw_bytes):
@@ -6035,14 +6050,8 @@ class PhoneStudioManager:
         hit = next((pg for pg in self._valid_pages() if pg.get('client_key') == ck), None)
         return hit['id'] if hit else ''
 
-    def save_page(self, img_bytes: bytes, note: str = '', crop_box: dict = None, client_key: str = '', page_id: str = '', rot_steps: int = 0, exclude_sid: str = '') -> str:
-        if not img_bytes or len(img_bytes) < 128:
-            raise ValueError('上传图片内容为空或已损坏')
-        if not self._is_supported_image(img_bytes):
-            raise ValueError('仅支持 JPEG / PNG / WebP 题目图片')
+    def _write_stage_file_io(self, img_bytes: bytes, req_pid: str, ck: str):
         STATE_DIR.mkdir(parents=True, mode=0o700, exist_ok=True)
-        ck = re.sub(r'[^a-zA-Z0-9_-]', '', str(client_key or ''))[:32]
-        req_pid = str(page_id or '').strip()
         valid = self._valid_pages()
         existing = (
             next((pg for pg in valid if req_pid and pg['id'] == req_pid), None)
@@ -6064,12 +6073,25 @@ class PhoneStudioManager:
             with contextlib.suppress(OSError):
                 if tmp.exists():
                     tmp.unlink()
+        return existing, pid
+
+    def _apply_save_page_state(
+        self,
+        existing,
+        pid: str,
+        note: str,
+        crop_box: dict | None,
+        ck: str,
+        rot_steps: int,
+        exclude_sid: str,
+    ):
         self.seq += 1
         c_clean = self._sanitize_crop_box(crop_box) if isinstance(crop_box, dict) else None
         now_f = round(time.time(), 6)
         now_ts = int(now_f)
         clean_note = str(note or '').strip()[:120]
         r_cw = int(rot_steps or 0) % 4
+        evicted_files = []
         if existing:
             existing['seq'] = self.seq
             existing['rotate'] = 0
@@ -6107,10 +6129,8 @@ class PhoneStudioManager:
             while len(self.pages) >= self.MAX_PAGES:
                 ev = self.pages.pop(0)
                 evicted_ids.append(ev['id'])
-                with contextlib.suppress(OSError, ValueError):
-                    ef = self._page_file(ev['id'])
-                    if ef.exists() and not ef.is_symlink():
-                        ef.unlink()
+                with contextlib.suppress(ValueError):
+                    evicted_files.append(self._page_file(ev['id']))
             for ev_id in evicted_ids:
                 if callable(self._on_page_removed):
                     with contextlib.suppress(Exception):
@@ -6131,7 +6151,48 @@ class PhoneStudioManager:
             })
         self.active_id = pid
         self._rot_cache.clear()
+        return evicted_files
+
+    def _save_page_post_io(self, evicted_files: list, ps_snap: dict, entry_url: str):
+        for ef in evicted_files:
+            with contextlib.suppress(OSError):
+                if ef.exists() and not ef.is_symlink():
+                    ef.unlink()
+        return self._write_prefs_snapshot_io(ps_snap, entry_url)
+
+    def save_page(self, img_bytes: bytes, note: str = '', crop_box: dict = None, client_key: str = '', page_id: str = '', rot_steps: int = 0, exclude_sid: str = '') -> str:
+        if not img_bytes or len(img_bytes) < 128:
+            raise ValueError('上传图片内容为空或已损坏')
+        if not self._is_supported_image(img_bytes):
+            raise ValueError('仅支持 JPEG / PNG / WebP 题目图片')
+        ck = re.sub(r'[^a-zA-Z0-9_-]', '', str(client_key or ''))[:32]
+        req_pid = str(page_id or '').strip()
+        existing, pid = self._write_stage_file_io(img_bytes, req_pid, ck)
+        evicted_files = self._apply_save_page_state(existing, pid, note, crop_box, ck, rot_steps, exclude_sid)
+        for ef in evicted_files:
+            with contextlib.suppress(OSError):
+                if ef.exists() and not ef.is_symlink():
+                    ef.unlink()
         self._save_prefs()
+        return pid
+
+    async def save_page_async(self, img_bytes: bytes, note: str = '', crop_box: dict = None, client_key: str = '', page_id: str = '', rot_steps: int = 0, exclude_sid: str = '') -> str:
+        if not img_bytes or len(img_bytes) < 128:
+            raise ValueError('上传图片内容为空或已损坏')
+        if not self._is_supported_image(img_bytes):
+            raise ValueError('仅支持 JPEG / PNG / WebP 题目图片')
+        ck = re.sub(r'[^a-zA-Z0-9_-]', '', str(client_key or ''))[:32]
+        req_pid = str(page_id or '').strip()
+        lock = getattr(self, '_lock', None)
+        if lock is None:
+            lock = self._lock = asyncio.Lock()
+        async with lock:
+            existing, pid = await asyncio.to_thread(self._write_stage_file_io, img_bytes, req_pid, ck)
+            evicted_files = self._apply_save_page_state(existing, pid, note, crop_box, ck, rot_steps, exclude_sid)
+            ps_snap, entry_url = self._prefs_snapshot_payload()
+            sig = await asyncio.to_thread(self._save_page_post_io, evicted_files, ps_snap, entry_url)
+            if sig is not None:
+                self._prefs_sig = sig
         return pid
 
     @staticmethod
@@ -15898,6 +15959,11 @@ def make_app(engine: TutorEngine = None) -> web.Application:
     eng = engine or TutorEngine()
     static_cache = {}
 
+    async def _save_stage_page(ps, *args, **kwargs) -> str:
+        if isinstance(ps, PhoneStudioManager) and getattr(ps.save_page, '__func__', None) is PhoneStudioManager.save_page:
+            return await ps.save_page_async(*args, **kwargs)
+        return ps.save_page(*args, **kwargs)
+
     @web.middleware
     async def security_guard(request: web.Request, handler):
         eng.last_active_mono = time.monotonic()
@@ -16430,7 +16496,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             full_jpg = await eng.camera.capture_jpeg(high_res=True, crop_box=None, pencil_boost=False)
             if eng.camera._frozen_raw_jpg is not None:
                 await eng.camera.set_freeze(False)
-            pid = eng.phone_studio.save_page(full_jpg, note=note_q, crop_box=c_box)
+            pid = await _save_stage_page(eng.phone_studio, full_jpg, note=note_q, crop_box=c_box)
             if do_check:
                 chk = await eng.check_staged_worksheet_page(page_id=pid, pencil_boost=p_boost)
                 return web.json_response(dict(chk, page_id=pid))
@@ -16449,13 +16515,17 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         if not re.fullmatch(r'[0-9a-f_]{8,32}\.jpg', name):
             raise web.HTTPBadRequest()
         cand_dirs = (_dictation_snap_dir(), SNAP_DIR) if name.startswith('dc_') else (SNAP_DIR,)
-        raw_jpg = None
-        for sdir in cand_dirs:
-            try:
-                _, raw_jpg = _read_regular_bytes(sdir / name, 8 * 1024 * 1024)
-                break
-            except OSError:
-                continue
+
+        def _load_first_snap():
+            for sdir in cand_dirs:
+                try:
+                    _, data = _read_regular_bytes(sdir / name, 8 * 1024 * 1024)
+                    return data
+                except OSError:
+                    continue
+            return None
+
+        raw_jpg = await asyncio.to_thread(_load_first_snap)
         if raw_jpg is None:
             raise web.HTTPNotFound()
         return web.Response(body=raw_jpg, content_type='image/jpeg', headers={'Cache-Control': 'private, max-age=3600'})
@@ -16504,7 +16574,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
                 p_boost = bool(body.get('pencil_boost'))
                 if crop_box:
                     eng.phone_studio.update_active_crop(crop_box)
-                _, raw_page = _read_regular_bytes(eng.phone_studio.stage_path, 12 * 1024 * 1024)
+                _, raw_page = await asyncio.to_thread(_read_regular_bytes, eng.phone_studio.stage_path, 12 * 1024 * 1024)
                 jpg = await eng.phone_studio.enhance_jpeg(
                     raw_page, crop_box=crop_box, rotate_deg=eng.phone_studio.rotate, crisp=True, pencil_boost=p_boost,
                 )
@@ -16538,7 +16608,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
                 if not m_snap:
                     return web.json_response({'ok': False, 'error': '原题截图路径不合法'}, status=400)
                 try:
-                    _, img_bytes = _read_regular_bytes(SNAP_DIR / m_snap.group(1), 8 * 1024 * 1024)
+                    _, img_bytes = await asyncio.to_thread(_read_regular_bytes, SNAP_DIR / m_snap.group(1), 8 * 1024 * 1024)
                 except OSError:
                     return web.json_response({'ok': False, 'error': '原题截图已过期，请回高拍仪重新拍题'}, status=404)
             mid_st = str(body.get('mistake_id') or '').strip()[:40]
@@ -16686,7 +16756,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             except (ValueError, RuntimeError):
                 return web.json_response({'ok': False, 'error': '暂不支持该图片格式，请重新拍照或截图上传'}, status=400)
             with contextlib.suppress(Exception):
-                eng.phone_studio.save_page(img_bytes, note=question)
+                await _save_stage_page(eng.phone_studio, img_bytes, note=question)
                 img_bytes = await eng.phone_studio.enhance_jpeg(img_bytes, crisp=True)
         try:
             t_mode = _norm_teach_mode(body.get('teach_mode'))
@@ -17528,7 +17598,8 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             saved_pid = ''
             if page_bytes:
                 page_bytes = await eng.phone_studio.normalize_to_jpeg(page_bytes)
-                saved_pid = eng.phone_studio.save_page(
+                saved_pid = await _save_stage_page(
+                    eng.phone_studio,
                     page_bytes, note=question, crop_box=crop_box, client_key=client_key, page_id=req_page_id,
                     rot_steps=rot_steps_in, exclude_sid=target_sid_in,
                 )
@@ -18150,7 +18221,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
                 eng.trigger_open_ui('phone')
                 return web.json_response({'ok': False, 'text': '大屏上还没有手机上传的作业图，已为您打开手机拍题二维码页，请先用手机扫码传图哦。'})
             try:
-                _, raw_page = _read_regular_bytes(eng.phone_studio.stage_path, 12 * 1024 * 1024)
+                _, raw_page = await asyncio.to_thread(_read_regular_bytes, eng.phone_studio.stage_path, 12 * 1024 * 1024)
                 # If spoken instruction specifies a numbered problem or full page, send the full page so LLM never misses a question outside last_crop!
                 use_full_for_q = bool(q and re.search(r'第\s*[0-9一二三四五六七八九十]+\s*[题道]|下一[题道]|整[页张]', q))
                 c_box = None if use_full_for_q else eng.phone_studio.last_crop
@@ -18225,7 +18296,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             try:
                 if act == 'camera_check_page' or re.search(r'先批后讲|批改整[页张]|检查整[页张]|整[页张]批改|看看这[一]?[页张]作业', q):
                     full_jpg_v = await eng.camera.capture_jpeg(high_res=True, crop_box=None, pencil_boost=True)
-                    pid_v = eng.phone_studio.save_page(full_jpg_v)
+                    pid_v = await _save_stage_page(eng.phone_studio, full_jpg_v)
 
                     async def _do_v_cam_chk():
                         c_v = await eng.check_staged_worksheet_page(page_id=pid_v, pencil_boost=True)

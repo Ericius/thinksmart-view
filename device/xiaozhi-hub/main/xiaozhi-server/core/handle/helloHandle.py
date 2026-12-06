@@ -108,7 +108,7 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
         voice = "default"
 
     # 获取唤醒词回复配置
-    response = wakeup_words_config.get_wakeup_response(voice)
+    response = await asyncio.to_thread(wakeup_words_config.get_wakeup_response, voice)
     default_resp = {
         "voice": "default",
         "file_path": "config/assets/wakeup_words_short.wav",

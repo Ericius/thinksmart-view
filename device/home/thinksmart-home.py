@@ -2628,35 +2628,74 @@ class DeskTimer:
         self._alarm_tasks = set()
         self._on_change = on_change
         self._on_alarm = on_alarm
+        self._io_lock = threading.Lock()
+        self._save_gen = 0
+        self._defer_io_depth = 0
+        self._pending_io = None
 
-    def _save_state(self):
+    def _prepare_state_io(self):
+        self._save_gen += 1
+        gen = self._save_gen
         tp = self.timer_path
         if tp is None:
+            return (gen, None, None)
+        if self.phase not in ('running', 'paused'):
+            return (gen, tp, None)
+        now_m = time.monotonic()
+        now_w = time.time()
+        doc = {
+            'mode': self.mode,
+            'phase': self.phase,
+            'total': int(self.total or 0),
+            'label': self.label,
+            'laps': list(self.laps[:20]),
+            'boot_id': _read_boot_id(),
+            'saved_mono': round(now_m, 3),
+            'saved_wall': round(now_w, 3),
+        }
+        if self.mode == 'stopwatch':
+            el = self.elapsed_acc + (max(0.0, now_m - self.started_at) if self.phase == 'running' else 0.0)
+            doc['elapsed'] = round(min(86400.0, el), 3)
+        else:
+            rem = max(0.5, self.deadline - now_m) if self.phase == 'running' else max(0.5, self.paused_rem)
+            doc['rem'] = round(min(10800.0, rem), 3)
+        return (gen, tp, json.dumps(doc, ensure_ascii=False).encode('utf-8'))
+
+    def _commit_state_io(self, gen: int, tp: Path | None, raw: bytes | None) -> None:
+        if tp is None:
             return
-        with contextlib.suppress(OSError):
-            if self.phase not in ('running', 'paused'):
-                if not tp.is_symlink():
-                    tp.unlink(missing_ok=True)
+        with self._io_lock:
+            if gen != self._save_gen:
                 return
-            now_m = time.monotonic()
-            now_w = time.time()
-            doc = {
-                'mode': self.mode,
-                'phase': self.phase,
-                'total': int(self.total or 0),
-                'label': self.label,
-                'laps': list(self.laps[:20]),
-                'boot_id': _read_boot_id(),
-                'saved_mono': round(now_m, 3),
-                'saved_wall': round(now_w, 3),
-            }
-            if self.mode == 'stopwatch':
-                el = self.elapsed_acc + (max(0.0, now_m - self.started_at) if self.phase == 'running' else 0.0)
-                doc['elapsed'] = round(min(86400.0, el), 3)
-            else:
-                rem = max(0.5, self.deadline - now_m) if self.phase == 'running' else max(0.5, self.paused_rem)
-                doc['rem'] = round(min(10800.0, rem), 3)
-            _write_private_bytes(tp, json.dumps(doc, ensure_ascii=False).encode('utf-8'))
+            with contextlib.suppress(OSError):
+                if raw is None:
+                    if not tp.is_symlink():
+                        tp.unlink(missing_ok=True)
+                else:
+                    _write_private_bytes(tp, raw)
+
+    @contextlib.contextmanager
+    def defer_io(self):
+        self._defer_io_depth += 1
+        try:
+            yield
+        finally:
+            self._defer_io_depth = max(0, self._defer_io_depth - 1)
+
+    def flush_pending_io(self) -> None:
+        job = self._pending_io
+        self._pending_io = None
+        if job is not None:
+            self._commit_state_io(*job)
+
+    def _save_state(self):
+        if self.timer_path is None:
+            return
+        job = self._prepare_state_io()
+        if self._defer_io_depth > 0:
+            self._pending_io = job
+            return
+        self._commit_state_io(*job)
 
     def restore_on_start(self):
         tp = self.timer_path
@@ -2763,7 +2802,9 @@ class DeskTimer:
             self.elapsed_acc = 86400.0
             self.phase = 'paused'
             self.seq += 1
-            self._save_state()
+            job = self._prepare_state_io()
+            if job[1] is not None:
+                _IO_POOL.submit(self._commit_state_io, *job)
             self._on_change()
             return
         self.phase = 'done'
@@ -2771,7 +2812,9 @@ class DeskTimer:
         self.done_until = time.monotonic() + 90.0
         self.seq += 1
         alarm_seq = self.seq
-        self._save_state()
+        job = self._prepare_state_io()
+        if job[1] is not None:
+            _IO_POOL.submit(self._commit_state_io, *job)
         self._on_change()
         loop = asyncio.get_running_loop()
         self._clear_handle = loop.call_later(90.0, self._auto_clear_done)
@@ -4389,6 +4432,20 @@ def make_app(inbox=None, countdowns=None):
             usb_tag = usb_cam_cache['tag']
         return f'{sig_ns}:{usb_tag}'
 
+    async def _io(fn, *args, **kwargs):
+        return await asyncio.get_running_loop().run_in_executor(_IO_POOL, functools.partial(fn, *args, **kwargs))
+
+    async def _tutor_wake_token_async() -> str:
+        now_m = time.monotonic()
+        if (
+            not os.environ.get('TUTOR_OPEN_SIGNAL')
+            and (now_m - tutor_sig_cache['at'] < 0.8)
+            and not os.environ.get('HOME_V4L2_DIR')
+            and (now_m - usb_cam_cache['at'] < 3.0)
+        ):
+            return f"{tutor_sig_cache['ns']}:{usb_cam_cache['tag']}"
+        return await _io(_tutor_wake_token)
+
     def _study_disk_sig():
         now_m = time.monotonic()
         has_env = 'STUDY_STATE_DIR' in os.environ
@@ -4542,12 +4599,14 @@ def make_app(inbox=None, countdowns=None):
         cd_cseq = countdowns.close_ui_seq
         cd_ofresh = countdowns.is_open_ui_fresh()
         cd_cfresh = countdowns.is_close_ui_fresh()
-        tw = _tutor_wake_token()
+        tw = await _tutor_wake_token_async()
         al_items = alarms_memo['items'] if want_client_alarms else []
         al_sig = alarms_memo.get('sig') if want_client_alarms else ()
         if al_sig is None:
             al_sig = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_items)
         w_city = get_config_city()
+        if checkin_memo['data'] is None:
+            await _io(_load_checkins)
         chk_sum = _checkins_summary(now_dt)
         sem_key = (value['music'], value['study'], tmr, ver, amb_owned, today_cd.isoformat(), countdowns.version, cd_oseq, cd_ofresh, cd_cseq, cd_cfresh, tw, al_sig, w_city, chk_sum)
         if state_etag_memo['sem_key'] == sem_key and state_etag_memo.get('sem_bytes'):
@@ -4967,7 +5026,9 @@ def make_app(inbox=None, countdowns=None):
         ok = status == 200 and bool(data and data.get('ok'))
         if ok and act == 'start':
             alarm_cancel_ev.set()
-            desk_timer.stop()
+            with desk_timer.defer_io():
+                desk_timer.stop()
+            await _io(desk_timer.flush_pending_io)
             focus_phase[0] = 'focus'
             _forget_state()
             await _cancel_timer_voice_say()
@@ -5021,7 +5082,9 @@ def make_app(inbox=None, countdowns=None):
                 if not (5 <= sec <= 10800):
                     raise web.HTTPBadRequest()
             alarm_cancel_ev.set()
-            res = desk_timer.start_stopwatch(lbl) if is_sw else desk_timer.start(sec, lbl)
+            with desk_timer.defer_io():
+                res = desk_timer.start_stopwatch(lbl) if is_sw else desk_timer.start(sec, lbl)
+            await _io(desk_timer.flush_pending_io)
             _poke_home_display()
             await _cancel_timer_voice_say()
             cached_foc = ((state_cache.get('value') or {}).get('study') or {}).get('focus', {}).get('phase')
@@ -5057,19 +5120,27 @@ def make_app(inbox=None, countdowns=None):
             _forget_state()
             return web.json_response(res)
         if act == 'lap':
-            res = desk_timer.lap()
+            with desk_timer.defer_io():
+                res = desk_timer.lap()
+            await _io(desk_timer.flush_pending_io)
             return web.json_response(res, status=200 if res.get('ok') else 400)
         if act == 'label':
             lbl = body.get('label', '')
             if not isinstance(lbl, str):
                 raise web.HTTPBadRequest()
-            res = desk_timer.set_label(lbl)
+            with desk_timer.defer_io():
+                res = desk_timer.set_label(lbl)
+            await _io(desk_timer.flush_pending_io)
             return web.json_response(res, status=200 if res.get('ok') else 400)
         if act == 'pause':
-            res = desk_timer.pause()
+            with desk_timer.defer_io():
+                res = desk_timer.pause()
+            await _io(desk_timer.flush_pending_io)
             return web.json_response(res, status=200 if res.get('ok') else 400)
         if act == 'resume':
-            res = desk_timer.resume()
+            with desk_timer.defer_io():
+                res = desk_timer.resume()
+            await _io(desk_timer.flush_pending_io)
             if res.get('ok'):
                 _poke_home_display()
             return web.json_response(res, status=200 if res.get('ok') else 400)
@@ -5082,7 +5153,9 @@ def make_app(inbox=None, countdowns=None):
                 alarm_cancel_ev.set()
                 play_op_gen[0] += 1
                 clip_player.stop()
-            res = desk_timer.add_seconds(int(round(float(raw_d))))
+            with desk_timer.defer_io():
+                res = desk_timer.add_seconds(int(round(float(raw_d))))
+            await _io(desk_timer.flush_pending_io)
             if was_done:
                 await _cancel_timer_voice_say()
             return web.json_response(res, status=200 if res.get('ok') else 400)
@@ -5090,7 +5163,9 @@ def make_app(inbox=None, countdowns=None):
             alarm_cancel_ev.set()
             play_op_gen[0] += 1
             clip_player.stop()
-            res = desk_timer.stop()
+            with desk_timer.defer_io():
+                res = desk_timer.stop()
+            await _io(desk_timer.flush_pending_io)
             await _cancel_timer_voice_say()
             await _stop_owned_ambient('timer')
             return web.json_response(res)
@@ -5150,7 +5225,7 @@ def make_app(inbox=None, countdowns=None):
         cd_fresh = countdowns.is_open_ui_fresh()
         cd_cseq = countdowns.close_ui_seq
         cd_cfresh = countdowns.is_close_ui_fresh()
-        tw = _tutor_wake_token()
+        tw = await _tutor_wake_token_async()
         return _memo_resp(request, inbox_memo, (inbox.version, cd_seq, cd_fresh, cd_cseq, cd_cfresh, tw),
                           lambda: (lambda u: {'count': len(u), 'unread': u[:5], 'cd_open_seq': cd_seq, 'cd_open_fresh': cd_fresh, 'cd_close_seq': cd_cseq, 'cd_close_fresh': cd_cfresh, 'tutor_wake': tw})(inbox.unread()), 4)
 
@@ -5201,7 +5276,7 @@ def make_app(inbox=None, countdowns=None):
                     raise web.HTTPNotFound()
                 return web.json_response({'ok': False, 'error': '语音暂时无法播放，请重试'}, status=409)
         try:
-            item, first = inbox.ack(msg_id, expected_source=None if cur_m.get('due') else 'phone')
+            item, first = await _io(inbox.ack, msg_id, expected_source=None if cur_m.get('due') else 'phone')
         except OSError:
             if preplay_voice:
                 clip_player.stop()
@@ -5274,7 +5349,7 @@ def make_app(inbox=None, countdowns=None):
         if days is not None and not (isinstance(days, list) and len(days) <= 7):
             raise web.HTTPBadRequest()
         try:
-            item = inbox.add(text, 'phone', _who_of(body.get('who')), '', due, rp, days)
+            item = await _io(inbox.add, text, 'phone', _who_of(body.get('who')), '', due, rp, days)
         except OverflowError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=429)
         except ValueError as exc:
@@ -5316,7 +5391,7 @@ def make_app(inbox=None, countdowns=None):
             async with voice_tx_sem:
                 inbox.check_rate()
                 mp3_bytes, dur = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _transcode_to_voice_mp3, raw_wav, False)
-                item = inbox.add_voice(mp3_bytes, dur, 'phone', _who_of(request.query.get('who') or json_who))
+                item = await _io(inbox.add_voice, mp3_bytes, dur, 'phone', _who_of(request.query.get('who') or json_who))
         except OverflowError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=429)
         except ValueError as exc:
@@ -5394,7 +5469,7 @@ def make_app(inbox=None, countdowns=None):
         item = None
         if ok and cur and cur.get('source', 'phone') == 'phone' and cur.get('read_at') is None:
             with contextlib.suppress(OSError):
-                item, _ = inbox.ack(msg_id, expected_source='phone')
+                item, _ = await _io(inbox.ack, msg_id, expected_source='phone')
                 _forget_state()
         if not ok:
             await _unduck_home_audio_if_idle()
@@ -5411,7 +5486,7 @@ def make_app(inbox=None, countdowns=None):
         if not isinstance(msg_id, str) or not re.fullmatch(r'[0-9a-f]{12}', msg_id):
             raise web.HTTPBadRequest()
         try:
-            item, _ = inbox.ack(msg_id, expected_source='screen')
+            item, _ = await _io(inbox.ack, msg_id, expected_source='screen')
         except OSError:
             return web.json_response({'ok': False, 'error': '状态保存失败'}, status=503)
         if item is None:
@@ -5425,7 +5500,7 @@ def make_app(inbox=None, countdowns=None):
         if not isinstance(text, str):
             raise web.HTTPBadRequest()
         try:
-            item = inbox.add(text, 'screen', _who_of(body.get('who')), 'home' if body.get('tag') == 'home' else '')
+            item = await _io(inbox.add, text, 'screen', _who_of(body.get('who')), 'home' if body.get('tag') == 'home' else '')
         except OverflowError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=429)
         except ValueError as exc:
@@ -5474,7 +5549,7 @@ def make_app(inbox=None, countdowns=None):
                 return web.json_response(res)
             try:
                 mp3_bytes, dur = await voice_recorder.finish_to_mp3()
-                item = inbox.add_voice(mp3_bytes, dur, 'screen', _who_of(body.get('who')))
+                item = await _io(inbox.add_voice, mp3_bytes, dur, 'screen', _who_of(body.get('who')))
             except OverflowError as exc:
                 return web.json_response({'ok': False, 'error': str(exc)}, status=429)
             except ValueError as exc:
@@ -5528,7 +5603,7 @@ def make_app(inbox=None, countdowns=None):
                         texts.append(str(payload.get('text') or '').strip() if isinstance(payload, dict) else '')
                     # each piece ends in 。 even when it was cut mid-sentence: join inner pieces with ，
                     text = ''.join((t[:-1] + '，') if (i < len(texts) - 1 and t.endswith('。')) else t for i, t in enumerate(texts)).strip()
-                    if inbox.set_transcript(msg_id, text):
+                    if await _io(inbox.set_transcript, msg_id, text):
                         _forget_state()
                         LOG.info('voice message transcribed (%d chars)' if text else 'voice message: no words recognised (%d)', len(text))
                     _trim_idle_heap()
@@ -5544,7 +5619,7 @@ def make_app(inbox=None, countdowns=None):
         t.add_done_callback(transcribe_tasks.discard)
 
     async def _fire_reminders():
-        for m in inbox.fire_due():
+        for m in await _io(inbox.fire_due):
             _forget_state()
             if await _sleep_on():   # 11-12: sleep mode is on: it waits on the screen, dark and silent
                 LOG.info('reminder shown quietly (sleep mode, %d chars)', len(m['text']))
@@ -5567,7 +5642,7 @@ def make_app(inbox=None, countdowns=None):
         internal(request)
         body = await body_of(request)
         try:
-            quick = inbox.set_quick(body.get('quick'))
+            quick = await _io(inbox.set_quick, body.get('quick'))
         except ValueError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=400)
         except OSError:
@@ -5591,7 +5666,7 @@ def make_app(inbox=None, countdowns=None):
         if cur.get('source') == 'phone':
             internal(request)   # the phone (through the intercom relay) takes back its own
         try:
-            inbox.remove(msg_id, source=cur.get('source'), max_age=RECALL_SEC)
+            await _io(inbox.remove, msg_id, source=cur.get('source'), max_age=RECALL_SEC)
         except LookupError:
             return web.json_response({'ok': False, 'error': '这条留言已经不在了'}, status=404)
         except ValueError as exc:
@@ -5613,7 +5688,7 @@ def make_app(inbox=None, countdowns=None):
         if not isinstance(msg_id, str) or not re.fullmatch(r'[0-9a-f]{12}', msg_id):
             raise web.HTTPBadRequest()
         try:
-            inbox.remove(msg_id)
+            await _io(inbox.remove, msg_id)
         except LookupError:
             return web.json_response({'ok': False, 'error': '这条留言已经不在了'}, status=404)
         except OSError:
@@ -5631,7 +5706,7 @@ def make_app(inbox=None, countdowns=None):
         if not isinstance(msg_id, str) or not re.fullmatch(r'[0-9a-f]{12}', msg_id):
             raise web.HTTPBadRequest()
         try:
-            ok = inbox.cancel_reminder(msg_id)
+            ok = await _io(inbox.cancel_reminder, msg_id)
         except OSError:
             return web.json_response({'ok': False, 'error': '保存失败，请稍后重试'}, status=503)
         _forget_state()
@@ -5651,7 +5726,7 @@ def make_app(inbox=None, countdowns=None):
         act = body.get('action')
         try:
             if act == 'send':
-                item = inbox.add(str(body.get('text') or ''), 'screen', _who_of(body.get('from')))
+                item = await _io(inbox.add, str(body.get('text') or ''), 'screen', _who_of(body.get('from')))
                 _forget_state()
                 return web.json_response({'ok': True, 'text': '好的，已经留言到手机上了'})
             if act == 'read':
@@ -5668,7 +5743,7 @@ def make_app(inbox=None, countdowns=None):
                     parts.append(f'{who}（{_when_txt(m["at"] if not m.get("due") else m["due"])}）：{body_t}')
                     if m.get('kind') != 'voice':   # voice ones stay unread until someone plays them
                         with contextlib.suppress(OSError):
-                            inbox.ack(m['id'])
+                            await _io(inbox.ack, m['id'])
                 _forget_state()
                 more = f'；还有 {len(unread) - 5} 条在屏幕上' if len(unread) > 5 else ''
                 return web.json_response({'ok': True, 'text': f'有 {len(unread)} 条新留言：' + '；'.join(parts) + more})
@@ -5680,7 +5755,7 @@ def make_app(inbox=None, countdowns=None):
                 if due is None:
                     return web.json_response({'ok': False, 'text': '提醒时间没听清，要说清楚几点（8 天以内）'})
                 rp = None if body.get('in_minutes') is not None else body.get('repeat')
-                item = inbox.add(str(body.get('text') or ''), 'screen', _who_of(body.get('who')), '', due,
+                item = await _io(inbox.add, str(body.get('text') or ''), 'screen', _who_of(body.get('who')), '', due,
                                  rp if isinstance(rp, str) else None, body.get('weekdays'))
                 _forget_state()
                 who = item.get('who')
@@ -5697,7 +5772,7 @@ def make_app(inbox=None, countdowns=None):
                 hits = [m for m in pend if kw and kw in m['text']] if kw else pend[:1] if len(pend) == 1 else []
                 if len(hits) != 1:
                     return web.json_response({'ok': False, 'text': '要取消哪一个提醒？' + ('；'.join(m['text'] for m in pend[:6]) if pend else '现在没有提醒')})
-                inbox.cancel_reminder(hits[0]['id'])
+                await _io(inbox.cancel_reminder, hits[0]['id'])
                 _forget_state()
                 return web.json_response({'ok': True, 'text': f'已取消提醒：{hits[0]["text"]}'})
         except OverflowError as exc:
@@ -5837,7 +5912,7 @@ def make_app(inbox=None, countdowns=None):
     async def post_countdown(request):
         body = await body_of(request)
         try:
-            item = countdowns.upsert(body)
+            item = await _io(countdowns.upsert, body)
         except LookupError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=404)
         except (ValueError, OverflowError) as exc:
@@ -5850,7 +5925,7 @@ def make_app(inbox=None, countdowns=None):
     async def post_countdown_pin(request):
         body = await body_of(request)
         try:
-            item = countdowns.set_pin(body.get('id'), body.get('pinned'))
+            item = await _io(countdowns.set_pin, body.get('id'), body.get('pinned'))
         except LookupError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=404)
         except ValueError as exc:
@@ -5864,13 +5939,13 @@ def make_app(inbox=None, countdowns=None):
         body = await body_of(request)
         if body.get('clear_expired') is True:
             try:
-                removed_count = countdowns.clear_expired(dt.datetime.now(LOCAL_TZ).date())
+                removed_count = await _io(countdowns.clear_expired, dt.datetime.now(LOCAL_TZ).date())
             except OSError:
                 return web.json_response({'ok': False, 'error': '清理失败，请稍后重试'}, status=503)
             _forget_state()
             return web.json_response({'ok': True, 'cleared': removed_count, 'seq': countdowns.version})
         try:
-            removed = countdowns.remove(body.get('id'))
+            removed = await _io(countdowns.remove, body.get('id'))
         except LookupError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=404)
         except ValueError as exc:
@@ -6048,7 +6123,7 @@ def make_app(inbox=None, countdowns=None):
                     if sd is None:
                         return web.json_response({'ok': False, 'text': '没听清具体哪一天，请说清楚年月日'})
                     payload['date'] = sd.isoformat()
-                saved = countdowns.upsert(payload)
+                saved = await _io(countdowns.upsert, payload)
                 if want_open:
                     countdowns.trigger_open_ui()
                 _forget_state()
@@ -6072,7 +6147,7 @@ def make_app(inbox=None, countdowns=None):
                 if len(hits) != 1:
                     names = '、'.join(f'「{e["title"]}」' for e in items[:6])
                     return web.json_response({'ok': False, 'text': f'要删除哪一条倒数日？目前有：{names}'})
-                removed = countdowns.remove(hits[0]['id'])
+                removed = await _io(countdowns.remove, hits[0]['id'])
                 _forget_state()
                 return web.json_response({'ok': True, 'text': f'已删除倒数日「{removed["title"]}」'})
 
@@ -6087,7 +6162,7 @@ def make_app(inbox=None, countdowns=None):
                     names = '、'.join(f'「{e["title"]}」' for e in items[:6])
                     return web.json_response({'ok': False, 'text': f'要把哪一条置顶到主页？目前有：{names}'})
                 want_pin = (act == 'pin') and (body.get('pinned') is not False)
-                updated = countdowns.set_pin(hits[0]['id'], want_pin)
+                updated = await _io(countdowns.set_pin, hits[0]['id'], want_pin)
                 if want_open:
                     countdowns.trigger_open_ui()
                 _forget_state()
@@ -7986,7 +8061,7 @@ def make_app(inbox=None, countdowns=None):
                     if need_run:
                         async with checkin_lock:
                             # A foreground edit can finish while the reconciler waits for the lock.
-                            data = _clone_checkins(_load_checkins())
+                            data = _clone_checkins(await _io(_load_checkins))
                             if await _sync_med_client_alarms(app_inst.get(SESSION), data):
                                 await _save_checkins(data)
                                 _forget_state()

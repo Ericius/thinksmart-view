@@ -33,23 +33,33 @@ logger = setup_logging()
 
 # hub 每次对话都会新建一个识别实例；全局线程池共享长连接池，避免跨线程重复握手
 _SESSIONS: dict[bool, requests.Session] = {}
+_SESSION_AT: dict[bool, float] = {}
 _SESSIONS_LOCK = threading.Lock()
 
 
 def _session(use_proxy: bool) -> requests.Session:
-    s = _SESSIONS.get(use_proxy)
-    if s is None:
-        with _SESSIONS_LOCK:
-            s = _SESSIONS.get(use_proxy)
-            if s is None:
-                from requests.adapters import HTTPAdapter
-                s = requests.Session()
-                s.trust_env = use_proxy
-                ad = HTTPAdapter(pool_connections=4, pool_maxsize=8)
-                s.mount("https://", ad)
-                s.mount("http://", ad)
-                _SESSIONS[use_proxy] = s
-    return s
+    import time
+    with _SESSIONS_LOCK:
+        now_m = time.monotonic()
+        s = _SESSIONS.get(use_proxy)
+        last_at = _SESSION_AT.get(use_proxy, 0.0)
+        if s is not None and last_at > 0.0 and (now_m - last_at) > 45.0:
+            try:
+                s.close()
+            except Exception:
+                pass
+            _SESSIONS.pop(use_proxy, None)
+            s = None
+        if s is None:
+            from requests.adapters import HTTPAdapter
+            s = requests.Session()
+            s.trust_env = use_proxy
+            ad = HTTPAdapter(pool_connections=4, pool_maxsize=8)
+            s.mount("https://", ad)
+            s.mount("http://", ad)
+            _SESSIONS[use_proxy] = s
+        _SESSION_AT[use_proxy] = now_m
+        return s
 
 
 class ASRProvider(ASRProviderBase):

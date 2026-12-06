@@ -322,8 +322,15 @@ def make_app(client: Client, display_ctl=None):
         resp = web.StreamResponse(headers={'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache'})
         await resp.prepare(request)
         q = asyncio.Queue()
-        client.events.queues.add(q)
         no_lvl_set = getattr(client.events, 'no_level_queues', None)
+        while len(client.events.queues) >= 16:
+            victim = next(iter(client.events.queues))
+            client.events.queues.discard(victim)
+            if isinstance(no_lvl_set, set):
+                no_lvl_set.discard(victim)
+            with contextlib.suppress(Exception):
+                victim.put_nowait((None, None))
+        client.events.queues.add(q)
         if no_level and isinstance(no_lvl_set, set):
             no_lvl_set.add(q)
         try:
@@ -333,6 +340,8 @@ def make_app(client: Client, display_ctl=None):
                 try:
                     event, data = await asyncio.wait_for(q.get(), timeout=15)
                 except asyncio.TimeoutError:
+                    if request.transport is None or request.transport.is_closing():
+                        break
                     is_blanked = False
                     force_ka = request.query.get('keepalive') == '1'
                     try:

@@ -77,7 +77,7 @@ class ServerMCPManager:
 
     async def initialize_servers(self) -> None:
         """初始化所有MCP服务"""
-        config = self.load_config()
+        config = await asyncio.to_thread(self.load_config)
         tasks = []
         for name, srv_config in config.items():
             if not isinstance(srv_config, dict) or (not srv_config.get("command") and not srv_config.get("url")):

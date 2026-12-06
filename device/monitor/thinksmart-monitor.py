@@ -5,6 +5,7 @@ import asyncio
 import calendar
 from collections import deque
 import contextlib
+import copy
 import datetime as dt
 import gzip
 import hashlib
@@ -1566,7 +1567,10 @@ class Monitor:
         self._warm_task = None
         self._idle_probe_task = None
         self._prefer_direct_until = 0.0
-        self._local_links_memo = (0.0, [])
+        self._local_links_memo = (0.0, False, [])
+        self._pending_catalog_bytes = None
+        self._pending_ledger_flush = False
+        self._io_flush_lock = None
         self.open_ui_seq = 0
         self._open_ui_mono = 0.0
         self._open_ui_cmd = ''
@@ -1647,29 +1651,23 @@ class Monitor:
             if cur_sig is not None:
                 self._load_traffic_ledger()
 
-    def _save_traffic_ledger(self):
+    def _save_traffic_ledger_snapshot(self, ledger_data: dict, expected_stat=None) -> tuple[bool, object]:
         if self._ledger_path is None:
-            self._ledger_dirty = False
-            return
+            return (False, None)
         with contextlib.suppress(OSError, ValueError, TypeError):
             parent = self._ledger_path.parent
             if not parent.is_dir() or parent.is_symlink() or self._ledger_path.is_symlink():
-                return
+                return (False, None)
             try:
                 cur_st = self._ledger_path.lstat()
                 cur_sig = (cur_st.st_ino, cur_st.st_mtime_ns)
             except FileNotFoundError:
                 cur_sig = None
-            if cur_sig != getattr(self, '_ledger_stat', None):
-                self._traffic_ledger.clear()
-                self._ledger_stat = None
-                if cur_sig is not None:
-                    self._load_traffic_ledger()
-                self._ledger_dirty = False
-                return
+            if cur_sig != expected_stat:
+                return (False, ('stale', cur_sig))
             tmp = self._ledger_path.with_name(f'.traffic_ledger.{os.getpid()}.{threading.get_ident()}.json.tmp')
             payload = json.dumps(
-                {'servers': self._traffic_ledger},
+                {'servers': ledger_data},
                 ensure_ascii=False,
                 separators=(',', ':'),
             ).encode('utf-8')
@@ -1688,13 +1686,30 @@ class Monitor:
                 os.replace(tmp, self._ledger_path)
                 created = False
                 st_new = self._ledger_path.lstat()
-                self._ledger_stat = (st_new.st_ino, st_new.st_mtime_ns)
+                return (True, (st_new.st_ino, st_new.st_mtime_ns))
             finally:
                 if created:
                     with contextlib.suppress(OSError):
                         tmp.unlink(missing_ok=True)
+        return (False, None)
+
+    def _save_traffic_ledger(self):
+        if self._ledger_path is None:
+            self._ledger_dirty = False
+            return
+        exp_stat = getattr(self, '_ledger_stat', None)
+        ok, info = self._save_traffic_ledger_snapshot(self._traffic_ledger, expected_stat=exp_stat)
+        if ok:
+            self._ledger_stat = info
             self._ledger_dirty = False
             self._ledger_saved_mono = time.monotonic()
+        elif isinstance(info, tuple) and len(info) == 2 and info[0] == 'stale':
+            cur_sig = info[1]
+            self._traffic_ledger.clear()
+            self._ledger_stat = None
+            if cur_sig is not None:
+                self._load_traffic_ledger()
+            self._ledger_dirty = False
 
     def _load_events(self):
         if self._events_path is None:
@@ -2105,32 +2120,7 @@ class Monitor:
             out[str(sid)] = rule
         return out
 
-    def _sync_servers_catalog_if_changed(self):
-        if not getattr(self, 'auto_discover', False) or not self.servers:
-            return
-        cat = []
-        for s in self.servers:
-            sid = s.get('id')
-            if type(sid) is not int:
-                continue
-            old = self.seed_by_id.get(sid) or {}
-            item = {'id': sid, 'name': str(s.get('name') or old.get('name') or f'#{sid}')}
-            for k in (
-                'country', 'bandwidth', 'traffic_limit', 'traffic_reset_day',
-                'traffic_limit_override', 'traffic_type', 'route', 'start_date',
-                'price', 'cycle', 'expires', 'ipv6', 'auto_renewal',
-            ):
-                val = s.get(k) if k in s else old.get(k)
-                if val is not None and val != '':
-                    item[k] = val
-            cat.append(item)
-        if cat == self.seed:
-            return
-        self.seed = cat
-        self.seed_by_id = {x['id']: x for x in cat}
-        self._seed_fallback = [dict(x, alive=None) for x in cat]
-        self.ids = [x['id'] for x in cat]
-        raw_b = (json.dumps(cat, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    def _write_catalog_bytes(self, raw_b: bytes) -> None:
         for idx_p, p in enumerate((getattr(self, '_servers_cache_path', None), self._servers_cfg_path)):
             if p is None:
                 continue
@@ -2156,7 +2146,38 @@ class Monitor:
                         st = p.lstat()
                         self._servers_cfg_sig = (st.st_ino, st.st_mtime_ns, st.st_size)
 
-    def _update_traffic_ledger(self, now_wall: float):
+    def _sync_servers_catalog_if_changed(self, *, _defer_io: bool = False):
+        if not getattr(self, 'auto_discover', False) or not self.servers:
+            return
+        cat = []
+        for s in self.servers:
+            sid = s.get('id')
+            if type(sid) is not int:
+                continue
+            old = self.seed_by_id.get(sid) or {}
+            item = {'id': sid, 'name': str(s.get('name') or old.get('name') or f'#{sid}')}
+            for k in (
+                'country', 'bandwidth', 'traffic_limit', 'traffic_reset_day',
+                'traffic_limit_override', 'traffic_type', 'route', 'start_date',
+                'price', 'cycle', 'expires', 'ipv6', 'auto_renewal',
+            ):
+                val = s.get(k) if k in s else old.get(k)
+                if val is not None and val != '':
+                    item[k] = val
+            cat.append(item)
+        if cat == self.seed:
+            return
+        self.seed = cat
+        self.seed_by_id = {x['id']: x for x in cat}
+        self._seed_fallback = [dict(x, alive=None) for x in cat]
+        self.ids = [x['id'] for x in cat]
+        raw_b = (json.dumps(cat, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+        if _defer_io:
+            self._pending_catalog_bytes = raw_b
+            return
+        self._write_catalog_bytes(raw_b)
+
+    def _update_traffic_ledger(self, now_wall: float, *, _defer_io: bool = False):
         self._reload_traffic_ledger_if_changed()
         local_rules = self._effective_local_rules()
         if not isinstance(local_rules, dict) or not local_rules:
@@ -2275,7 +2296,42 @@ class Monitor:
         now_m = time.monotonic()
         flush_interval = 60.0 if self.viewed_recently() else 3600.0
         if save_now or (self._ledger_dirty and now_m - self._ledger_saved_mono >= flush_interval):
-            self._save_traffic_ledger()
+            if _defer_io and getattr(self._save_traffic_ledger, '__func__', None) is Monitor._save_traffic_ledger:
+                self._pending_ledger_flush = True
+            else:
+                self._save_traffic_ledger()
+
+    async def _flush_deferred_io_async(self, force_ledger: bool = False) -> None:
+        lock = getattr(self, '_io_flush_lock', None)
+        if lock is None:
+            lock = self._io_flush_lock = asyncio.Lock()
+        async with lock:
+            raw_b = getattr(self, '_pending_catalog_bytes', None)
+            if raw_b is not None:
+                self._pending_catalog_bytes = None
+                await asyncio.to_thread(self._write_catalog_bytes, raw_b)
+            want_ledger = (force_ledger and getattr(self, '_ledger_dirty', False)) or getattr(self, '_pending_ledger_flush', False)
+            if want_ledger:
+                self._pending_ledger_flush = False
+                if getattr(self._save_traffic_ledger, '__func__', None) is not Monitor._save_traffic_ledger:
+                    self._save_traffic_ledger()
+                elif self._ledger_path is not None:
+                    snap = copy.deepcopy(self._traffic_ledger)
+                    exp_stat = getattr(self, '_ledger_stat', None)
+                    ok, info = await asyncio.to_thread(self._save_traffic_ledger_snapshot, snap, exp_stat)
+                    if ok:
+                        self._ledger_stat = info
+                        self._ledger_dirty = False
+                        self._ledger_saved_mono = time.monotonic()
+                    elif isinstance(info, tuple) and len(info) == 2 and info[0] == 'stale':
+                        cur_sig = info[1]
+                        self._traffic_ledger.clear()
+                        self._ledger_stat = None
+                        if cur_sig is not None:
+                            await asyncio.to_thread(self._load_traffic_ledger)
+                        self._ledger_dirty = False
+                else:
+                    self._ledger_dirty = False
 
     def _build_local_extra_traffic(self, now_s: float) -> dict[str, dict]:
         self._reload_traffic_ledger_if_changed()
@@ -2598,7 +2654,7 @@ class Monitor:
         last_v = getattr(self, 'last_view', None)
         return last_v is not None and time.monotonic() - last_v < VIEW_IDLE
 
-    def update(self, payload):
+    def update(self, payload, *, _defer_io: bool = False):
         self._reload_servers_config()
         self._reload_traffic_config()
         prev_by_id = {s['id']: s for s in self.servers}
@@ -2618,7 +2674,7 @@ class Monitor:
                 live_id_strs = {str(i) for i in live_ids}
                 for k in [k for k in self.extra_traffic if str(k) not in live_id_strs]:
                     self.extra_traffic.pop(k, None)
-            self._sync_servers_catalog_if_changed()
+            self._sync_servers_catalog_if_changed(_defer_io=_defer_io)
         else:
             data = normalize(payload, self.ids)
             by_id = {s['id']: s for s in data}
@@ -2648,17 +2704,34 @@ class Monitor:
         self.received_at = now_m
         self.received_wall = time.time()
         self._record_alive_transitions(self.received_wall)
-        self._update_traffic_ledger(self.received_wall)
+        self._update_traffic_ledger(self.received_wall, _defer_io=_defer_io)
         self._seq += 1
 
     def _get_local_links(self, now_m: float) -> list[dict]:
-        prev_at, prev_links = self._local_links_memo
+        memo = self._local_links_memo
         prefer_direct = now_m < self._prefer_direct_until
-        if prev_at > 0 and now_m - prev_at < 3.0:
-            return prev_links
+        if len(memo) == 3:
+            prev_at, prev_pref, prev_links = memo
+            if prev_at > 0 and prev_pref == prefer_direct and now_m - prev_at < 3.0:
+                return prev_links
+        else:
+            prev_at, prev_links = memo
+            if prev_at > 0 and now_m - prev_at < 3.0:
+                return prev_links
         links = probe_local_links(prefer_direct=prefer_direct)
-        self._local_links_memo = (now_m, links)
+        self._local_links_memo = (now_m, prefer_direct, links)
         return links
+
+    async def _warm_local_links_async(self) -> None:
+        now_m = time.monotonic()
+        prefer_direct = now_m < self._prefer_direct_until
+        memo = getattr(self, '_local_links_memo', (0.0, False, []))
+        if len(memo) == 3:
+            prev_at, prev_pref, _ = memo
+            if prev_at > 0 and prev_pref == prefer_direct and (now_m - prev_at) < 3.0:
+                return
+        links = await asyncio.to_thread(probe_local_links, prefer_direct=prefer_direct)
+        self._local_links_memo = (time.monotonic(), prefer_direct, links)
 
     def snapshot(self):
         self._reload_servers_config()
@@ -2930,7 +3003,9 @@ class Monitor:
             return
         if chosen_raw is not None and not self.viewed_recently() and not self.connected:
             with contextlib.suppress(Exception):
-                self.update(chosen_raw)
+                self.update(chosen_raw, _defer_io=True)
+            with contextlib.suppress(Exception):
+                await self._flush_deferred_io_async()
         if not self.viewed_recently() and not self.connected:
             await self.refresh_traffic()
         now_m = time.monotonic()
@@ -2995,7 +3070,9 @@ class Monitor:
                             if getattr(self, '_upstream_gen', 0) != my_gen:
                                 break
                             if msg.type == aiohttp.WSMsgType.TEXT:
-                                self.update(json.loads(msg.data))
+                                self.update(json.loads(msg.data), _defer_io=True)
+                                if getattr(self, '_pending_catalog_bytes', None) is not None or getattr(self, '_pending_ledger_flush', False):
+                                    await self._flush_deferred_io_async()
                                 if not self.connected:
                                     LOG.info('Nezha connected; %d configured servers', len(self.servers))
                                 self.connected = True
@@ -3022,7 +3099,7 @@ class Monitor:
                     self.fresh.clear()
                     if idle_close or not self.viewed_recently():
                         if self._ledger_dirty:
-                            self._save_traffic_ledger()
+                            await self._flush_deferred_io_async(force_ledger=True)
                         _trim_idle_heap()
                         if self.speed_hist:
                             self.speed_hist.clear()
@@ -3044,6 +3121,7 @@ class Monitor:
             not self._has_configured_nezha()
             and getattr(getattr(self, '_http_get_json', None), '__func__', None) is Monitor._http_get_json
         ):
+            await self._warm_local_links_async()
             return self.snapshot()
         eff_wait = FIRST_DATA_WAIT if wait_s is None else float(wait_s)
         t_wait = max(0.5, eff_wait + 1.0)
@@ -3051,9 +3129,9 @@ class Monitor:
             async def _wait_fresh():
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self.fresh.wait(), eff_wait)
-            await asyncio.gather(_wait_fresh(), self._ensure_traffic_wait(t_wait))
+            await asyncio.gather(_wait_fresh(), self._ensure_traffic_wait(t_wait), self._warm_local_links_async())
         else:
-            await self._ensure_traffic_wait(t_wait)
+            await asyncio.gather(self._ensure_traffic_wait(t_wait), self._warm_local_links_async())
         return self.snapshot()
 
     def app(self):
@@ -3336,6 +3414,7 @@ class Monitor:
                             asyncio.gather(*(self.fetch_server_latency(sid) for sid in missing_sids), return_exceptions=True),
                             timeout=2.4,
                         )
+                        await self._warm_local_links_async()
                         snap = self.snapshot()
             else:
                 matched = _match_server_by_query(snap.get('servers') or [], q_low)
@@ -3343,6 +3422,7 @@ class Monitor:
                     if self._can_fetch_server_service():
                         with contextlib.suppress(Exception):
                             await asyncio.wait_for(self.fetch_server_latency(matched['id']), timeout=1.5)
+                            await self._warm_local_links_async()
                             snap = self.snapshot()
             ui_cmd = ''
             if want_open:

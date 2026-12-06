@@ -2,6 +2,7 @@
 Description=ThinkSmart AI Dynamic Blackboard Tutor Service (Port 8096)
 After=network-online.target user@1000.service
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 User=ubuntu
@@ -10,6 +11,7 @@ Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 TUTO
 ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-tutor.py
 Restart=on-failure
 RestartSec=4
+OOMScoreAdjust=250
 ReadWritePaths=-/run/user/1000
 NoNewPrivileges=yes
 PrivateTmp=yes

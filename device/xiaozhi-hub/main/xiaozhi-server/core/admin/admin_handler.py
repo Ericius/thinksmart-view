@@ -61,6 +61,7 @@ KIOSK_TTS_RATE = 24000     # /kiosk/tts 返回的采样率：24 kHz
 _KIOSK_TTS_CACHE_LOCK = threading.Lock()
 _KIOSK_TTS_PCM_CACHE = {}  # (key) -> bytes
 _IDX_REQ_SESS = None
+_IDX_REQ_AT = 0.0
 _IDX_REQ_LOCK = threading.Lock()
 
 
@@ -198,7 +199,7 @@ class AdminHandler:
     def _running(self, section: str):
         return (self.config.get("selected_module") or {}).get(section)
 
-    async def _apply(self, section: str) -> dict:
+    async def _apply(self, section: str, *, _defer_llm_retire: bool = False) -> dict:
         merged = await self._blocking(self._merged)
         new_section = merged.get(section, {})
         new_selected = (merged.get("selected_module") or {}).get(section)
@@ -236,13 +237,15 @@ class AdminHandler:
                 commit((candidate.get("selected_module") or {}).get(section) or new_selected)
                 old = getattr(self.ws_server, attr, None)
                 setattr(self.ws_server, attr, modules[key])
-            if section != "LLM" and old is not None:
+            if old is not None and old is not modules[key] and not (_defer_llm_retire and section == "LLM"):
                 in_use = any(
                     getattr(connections.get(item["session_id"]), key, None) is old
                     for item in connections.snapshot()
                 )
                 if not in_use:
                     self._retire(old, modules[key])
+                elif section == "LLM":
+                    llm_router.defer_retire(old)
             return {"applied": True, "note": "已生效，设备重新连接后使用新配置"}
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"热加载 {section} 失败: {e}")
@@ -564,13 +567,21 @@ class AdminHandler:
                     if bak_pcm and len(bak_pcm) >= 400:
                         return bak_pcm[:len(bak_pcm) & ~1]
                 try:
-                    global _IDX_REQ_SESS
+                    global _IDX_REQ_SESS, _IDX_REQ_AT
                     post_fn = _reqs.post
                     if getattr(_reqs.post, "__module__", "").startswith("requests"):
                         with _IDX_REQ_LOCK:
+                            now_m = time.monotonic()
+                            if _IDX_REQ_SESS is not None and _IDX_REQ_AT > 0.0 and (now_m - _IDX_REQ_AT) > 4.0:
+                                try:
+                                    _IDX_REQ_SESS.close()
+                                except Exception:
+                                    pass
+                                _IDX_REQ_SESS = None
                             if _IDX_REQ_SESS is None:
                                 _IDX_REQ_SESS = _reqs.Session()
                                 _IDX_REQ_SESS.trust_env = False
+                            _IDX_REQ_AT = now_m
                             post_fn = _IDX_REQ_SESS.post
                     with post_fn(
                         a_url,
@@ -838,7 +849,7 @@ class AdminHandler:
                     pass
             results["VAD"] = {"applied": True}
         for sec in sections:
-            results[sec] = await self._apply(sec)
+            results[sec] = await self._apply(sec, _defer_llm_retire=True)
         if "LLM" in raw_secs and not body.get("reset_device_llm"):
             llm_applied = results.get("LLM", {}).get("applied", True)
             if llm_applied:
@@ -863,17 +874,6 @@ class AdminHandler:
                                 conn.llm = new_ws_llm
                     except Exception as e:
                         self.logger.bind(tag=TAG).warning(f"热同步在线连接模型实例失败: {e}")
-        if old_ws_llm is not None and "LLM" in sections:
-            to_retire.append(old_ws_llm)
-        if to_retire:
-            cur_ws_llm = getattr(self.ws_server, "_llm", None) if self.ws_server is not None else None
-            still_bound = {
-                getattr(connections.get(item["session_id"]), "llm", None)
-                for item in connections.snapshot()
-            }
-            for p_inst in to_retire:
-                if p_inst not in still_bound:
-                    self._retire(p_inst, cur_ws_llm)
         if "Intent" in raw_secs or "plugins" in raw_secs or "Intent" in sections:
             for item in connections.snapshot():
                 conn = connections.get(item["session_id"])
@@ -970,6 +970,20 @@ class AdminHandler:
                             await self._blocking(conn._init_prompt_enhancement)
                         except Exception as e:
                             self.logger.bind(tag=TAG).warning(f"热更新在线连接系统提示词失败: {e}")
+        if old_ws_llm is not None and "LLM" in sections:
+            to_retire.append(old_ws_llm)
+        if to_retire:
+            cur_ws_llm = getattr(self.ws_server, "_llm", None) if self.ws_server is not None else None
+            still_bound = {
+                getattr(connections.get(item["session_id"]), "llm", None)
+                for item in connections.snapshot()
+            }
+            for p_inst in to_retire:
+                if p_inst is not cur_ws_llm:
+                    if p_inst not in still_bound:
+                        self._retire(p_inst, cur_ws_llm)
+                    else:
+                        llm_router.defer_retire(p_inst)
         if body.get("recycle_idle") or "TTS" in sections or "ASR" in sections:
             for item in connections.snapshot():
                 conn = connections.get(item["session_id"])

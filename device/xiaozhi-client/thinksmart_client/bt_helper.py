@@ -385,10 +385,15 @@ class Helper:
             out({'error': f'setup: {e}'})
         return False
 
+    def _removed(self, _path, ifaces):
+        if any(k in ifaces for k in (ADAPTER, DEVICE, TRANSPORT, PLAYER)):
+            self.report()
+
     def _added(self, path, ifaces):
         if ADAPTER in ifaces:
             GLib.idle_add(self._safe_setup)
-        self.report()
+        if any(k in ifaces for k in (ADAPTER, DEVICE, TRANSPORT, PLAYER)):
+            self.report()
 
     def _owner(self, _name, _old, new):
         # bluetoothd restarted: our agent registration went with it
@@ -403,7 +408,7 @@ class Helper:
                                      bus_name=BUS, path_keyword='path')
         self.bus.add_signal_receiver(self._added, signal_name='InterfacesAdded',
                                      dbus_interface='org.freedesktop.DBus.ObjectManager', bus_name=BUS)
-        self.bus.add_signal_receiver(lambda *_a: self.report(), signal_name='InterfacesRemoved',
+        self.bus.add_signal_receiver(self._removed, signal_name='InterfacesRemoved',
                                      dbus_interface='org.freedesktop.DBus.ObjectManager', bus_name=BUS)
         self.bus.add_signal_receiver(self._owner, signal_name='NameOwnerChanged', dbus_interface='org.freedesktop.DBus',
                                      arg0=BUS)

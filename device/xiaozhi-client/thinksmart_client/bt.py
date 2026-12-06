@@ -290,6 +290,8 @@ class Bluetooth:
                 self.background.push(arr)
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
+        finally:
+            self._capture_ev.set()
 
     async def _stop_capture(self):
         address, source, proc, task = self.capture
@@ -305,6 +307,9 @@ class Bluetooth:
                         proc.kill()
                     with contextlib.suppress(Exception):
                         await proc.wait()
+            else:
+                with contextlib.suppress(Exception):
+                    await proc.wait()
         finally:
             task.cancel()
             self.background.clear()

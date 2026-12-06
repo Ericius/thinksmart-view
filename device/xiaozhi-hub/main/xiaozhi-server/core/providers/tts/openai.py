@@ -1,6 +1,7 @@
 import math
 import os
 import threading
+import time
 import requests
 from requests.adapters import HTTPAdapter
 from core.admin import config_store
@@ -12,20 +13,28 @@ TAG = __name__
 logger = setup_logging()
 _ORIG_REQ_POST = requests.post
 _TTS_SESS = None
+_TTS_SESS_AT = 0.0
 _TTS_SESS_LOCK = threading.Lock()
 
 
 def _get_tts_session() -> requests.Session:
-    global _TTS_SESS
-    if _TTS_SESS is None:
-        with _TTS_SESS_LOCK:
-            if _TTS_SESS is None:
-                s = requests.Session()
-                ad = HTTPAdapter(pool_connections=4, pool_maxsize=8)
-                s.mount("https://", ad)
-                s.mount("http://", ad)
-                _TTS_SESS = s
-    return _TTS_SESS
+    global _TTS_SESS, _TTS_SESS_AT
+    with _TTS_SESS_LOCK:
+        now_m = time.monotonic()
+        if _TTS_SESS is not None and _TTS_SESS_AT > 0.0 and (now_m - _TTS_SESS_AT) > 45.0:
+            try:
+                _TTS_SESS.close()
+            except Exception:
+                pass
+            _TTS_SESS = None
+        if _TTS_SESS is None:
+            s = requests.Session()
+            ad = HTTPAdapter(pool_connections=4, pool_maxsize=8)
+            s.mount("https://", ad)
+            s.mount("http://", ad)
+            _TTS_SESS = s
+        _TTS_SESS_AT = now_m
+        return _TTS_SESS
 
 
 class TTSProvider(TTSProviderBase):

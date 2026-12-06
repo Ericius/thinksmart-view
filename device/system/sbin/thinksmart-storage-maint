@@ -572,6 +572,12 @@ def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
         aec_cache = Path('/usr/local/lib/thinksmart-aec-bridge/__pycache__')
         if aec_cache.is_dir() and not aec_cache.is_symlink():
             shutil.rmtree(aec_cache, ignore_errors=True)
+        oom_protect = Path('/usr/local/sbin/thinksmart-oom-protect')
+        if oom_protect.is_file() and not oom_protect.is_symlink():
+            try:
+                subprocess.run([str(oom_protect)], capture_output=True, timeout=6, check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass
 
     journal_vacuumed = False
     if before.get('journal_bytes', 0) > 32 * 1024 * 1024 and os.environ.get('TS_SKIP_JOURNALCTL') != '1':

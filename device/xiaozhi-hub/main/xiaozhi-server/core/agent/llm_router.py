@@ -36,6 +36,7 @@ LEGACY_KEYS = {}
 
 _pool = {}  # 条目名 -> (创建时的配置, 实例)
 _pool_lock = threading.Lock()
+_retired_pending = []
 _store = None
 
 
@@ -245,11 +246,57 @@ def model_label(name: str) -> str:
 
 
 def _retire(instance) -> None:
+    if instance is None:
+        return
     if callable(getattr(instance, "shutdown", None)):
         try:
             instance.shutdown()
         except Exception as e:
             logger.bind(tag=TAG).warning(f"旧模型实例退役出错: {e}")
+    else:
+        hc = getattr(instance, "_http_client", None)
+        if hc is not None and callable(getattr(hc, "close", None)):
+            try:
+                hc.close()
+            except Exception:
+                pass
+
+
+def defer_retire(instance) -> None:
+    if instance is None:
+        return
+    with _pool_lock:
+        if not any(x is instance for x in _retired_pending):
+            _retired_pending.append(instance)
+
+
+def flush_retired(exclude_conn=None) -> int:
+    with _pool_lock:
+        if not _retired_pending:
+            return 0
+    try:
+        from core.admin import connections
+        active = set()
+        for item in connections.snapshot():
+            c_on = connections.get(item.get("session_id"))
+            if c_on is None or c_on is exclude_conn:
+                continue
+            if getattr(c_on, "llm", None) is not None:
+                active.add(id(c_on.llm))
+    except Exception:
+        return 0
+    ready = []
+    with _pool_lock:
+        keep = []
+        for inst in _retired_pending:
+            if id(inst) in active:
+                keep.append(inst)
+            else:
+                ready.append(inst)
+        _retired_pending[:] = keep
+    for inst in ready:
+        _retire(inst)
+    return len(ready)
 
 
 def get_instance(conn: "ConnectionHandler", name: str):
@@ -280,9 +327,20 @@ def get_instance(conn: "ConnectionHandler", name: str):
                     pass
             return old[1]
         _pool[name] = (entry, instance)
+        evicted_cap = []
+        while len(_pool) > 16:
+            ev_k = next((k for k in _pool if k != name), None)
+            if ev_k is None:
+                break
+            _, ev_inst = _pool.pop(ev_k)
+            evicted_cap.append(ev_inst)
     if old:
         logger.bind(tag=TAG).info(f"模型 {name} 的配置有变化，旧实例退役")
         _retire(old[1])
+    for ev_inst in evicted_cap:
+        defer_retire(ev_inst)
+    if evicted_cap:
+        flush_retired()
     logger.bind(tag=TAG).info(f"已创建模型实例 {name}")
     return instance
 
@@ -409,3 +467,4 @@ def on_conn_close(conn: "ConnectionHandler") -> None:
                 instance.on_conn_close(conn)
             except Exception as e:
                 logger.bind(tag=TAG).error(f"LLM 连接关闭钩子出错: {e}")
+    flush_retired(exclude_conn=conn)
