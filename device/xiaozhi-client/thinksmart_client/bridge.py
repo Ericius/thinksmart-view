@@ -24,6 +24,7 @@ import math
 import os
 import queue
 import re
+import select
 import socket
 import sys
 import threading
@@ -183,6 +184,23 @@ def _clear_pcm_q():
     _flush_seq += 1
 
 
+def _sock_readable_now(sock) -> bool:
+    if not isinstance(sock, socket.socket):
+        return True
+    try:
+        fd = sock.fileno()
+        if fd < 0:
+            return True
+        if hasattr(select, 'poll'):
+            p = select.poll()
+            p.register(fd, select.POLLIN | select.POLLPRI | select.POLLERR | select.POLLHUP | select.POLLNVAL)
+            return bool(p.poll(0))
+        r, _, x = select.select([fd], [], [fd], 0.0)
+        return bool(r or x)
+    except (ValueError, OSError):
+        return True
+
+
 def _socket_reader():
     _audio_hooked.wait()
     try:
@@ -229,30 +247,31 @@ def _socket_reader():
                                 _pcm_q.put(arr, timeout=0.02 if _speaker_held.is_set() else 0.05)
                                 break
                             except queue.Full:
-                                try:
-                                    peek = s.recv(65536, socket.MSG_PEEK | socket.MSG_DONTWAIT)
-                                    if peek == b'':
+                                if _sock_readable_now(s):
+                                    try:
+                                        peek = s.recv(65536, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+                                        if peek == b'':
+                                            _clear_pcm_q()
+                                            drop_conn = True
+                                            break
+                                        if FLUSH_MAGIC in peek:
+                                            rem = peek.index(FLUSH_MAGIC) + len(FLUSH_MAGIC)
+                                            rem += block - len(FLUSH_MAGIC)
+                                            while rem > 0:
+                                                drained = s.recv(min(rem, 16384))
+                                                if not drained:
+                                                    drop_conn = True
+                                                    break
+                                                rem -= len(drained)
+                                            buf.clear()
+                                            _clear_pcm_q()
+                                            break
+                                    except (BlockingIOError, InterruptedError):
+                                        pass
+                                    except OSError:
                                         _clear_pcm_q()
                                         drop_conn = True
                                         break
-                                    if FLUSH_MAGIC in peek:
-                                        rem = peek.index(FLUSH_MAGIC) + len(FLUSH_MAGIC)
-                                        rem += block - len(FLUSH_MAGIC)
-                                        while rem > 0:
-                                            drained = s.recv(min(rem, 16384))
-                                            if not drained:
-                                                drop_conn = True
-                                                break
-                                            rem -= len(drained)
-                                        buf.clear()
-                                        _clear_pcm_q()
-                                        break
-                                except (BlockingIOError, InterruptedError):
-                                    pass
-                                except OSError:
-                                    _clear_pcm_q()
-                                    drop_conn = True
-                                    break
                                 if _speaker_held.is_set():
                                     try:
                                         _pcm_q.get_nowait()

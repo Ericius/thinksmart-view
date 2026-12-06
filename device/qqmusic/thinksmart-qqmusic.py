@@ -33,6 +33,7 @@ import queue
 import random
 import re
 import secrets
+import select
 import signal
 import socket
 import stat
@@ -748,15 +749,33 @@ _HTTP_POOL_LOCK = threading.Lock()
 _HTTP_POOL_MAX_ORIGINS = 16
 
 
+_SOCK_DEAD_POLL_MASK = (
+    getattr(select, 'POLLIN', 1)
+    | getattr(select, 'POLLPRI', 2)
+    | getattr(select, 'POLLERR', 8)
+    | getattr(select, 'POLLHUP', 16)
+    | getattr(select, 'POLLNVAL', 32)
+    | getattr(select, 'POLLRDHUP', 0)
+)
+
+
 def _is_pooled_sock_dead(sock) -> bool:
     if sock is None or not isinstance(sock, socket.socket):
         return False
     try:
-        data = socket.socket.recv(sock, 1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
-        return True  # b'' = peer FIN (CLOSE-WAIT); >0 = unsolicited close_notify/data on idle conn
-    except (BlockingIOError, InterruptedError):
-        return False
-    except OSError:
+        pending_fn = getattr(sock, 'pending', None)
+        if callable(pending_fn) and pending_fn() > 0:
+            return True
+        fd = sock.fileno()
+        if not isinstance(fd, int) or fd < 0:
+            return True
+        if hasattr(select, 'poll'):
+            p = select.poll()
+            p.register(fd, _SOCK_DEAD_POLL_MASK)
+            return bool(p.poll(0))
+        r, _, x = select.select([fd], [], [fd], 0.0)
+        return bool(r or x)
+    except (ValueError, OSError):
         return True
 
 
@@ -786,19 +805,24 @@ def _take_http_connection(key, timeout):
     expired = []
     conn = None
     now = time.monotonic()
-    with _HTTP_POOL_LOCK:
-        bucket = _HTTP_CONN_POOL.get(key)
-        while bucket:
-            candidate, stamp = bucket.pop()
+    try:
+        while True:
+            with _HTTP_POOL_LOCK:
+                bucket = _HTTP_CONN_POOL.get(key)
+                if not bucket:
+                    _HTTP_CONN_POOL.pop(key, None)
+                    break
+                candidate, stamp = bucket.pop()
+                if not bucket:
+                    _HTTP_CONN_POOL.pop(key, None)
             if now - stamp < 25.0 and candidate.sock is not None and not _is_pooled_sock_dead(candidate.sock):
                 conn = candidate
                 break
             expired.append(candidate)
-        if not bucket:
-            _HTTP_CONN_POOL.pop(key, None)
-    for candidate in expired:
-        with contextlib.suppress(OSError):
-            candidate.close()
+    finally:
+        for candidate in expired:
+            with contextlib.suppress(OSError):
+                candidate.close()
     if conn is not None:
         try:
             conn.sock.settimeout(timeout)
@@ -8484,18 +8508,10 @@ def start_aec_unix_server():
                         pass
                     with engine._aec_lock:
                         for old in list(engine.aec_clients):
-                            try:
-                                if old.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b'':
-                                    engine.aec_clients.pop(old, None)
-                                    old.close()
-                            except (BlockingIOError, InterruptedError):
-                                pass
-                            except OSError:
+                            if _is_pooled_sock_dead(old):
                                 engine.aec_clients.pop(old, None)
-                                try:
+                                with contextlib.suppress(OSError):
                                     old.close()
-                                except Exception:
-                                    pass
                         while len(engine.aec_clients) >= 1:
                             evict = next(iter(engine.aec_clients))
                             engine.aec_clients.pop(evict, None)

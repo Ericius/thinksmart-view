@@ -69,10 +69,15 @@ class TestPass2PeriodicAutoOpt(unittest.TestCase):
         # MagicMock stays alive so test_device_audit mock sockets pass
         self.assertFalse(qq._is_pooled_sock_dead(mock.MagicMock()))
 
-        # Real socketpair: open idle -> alive; peer sends close byte -> dead; peer closes FIN -> dead
+        # Real socketpair (including non-zero socket timeout as used by HTTPConnection):
+        # open idle -> alive in <50ms (must never block for sock.gettimeout()!);
+        # peer sends close byte -> dead; peer closes FIN -> dead
         s1, s2 = socket.socketpair()
         try:
+            s1.settimeout(5.0)
+            t0 = qq.time.monotonic()
             self.assertFalse(qq._is_pooled_sock_dead(s1))
+            self.assertLess(qq.time.monotonic() - t0, 0.1)
             s2.sendall(b'\x15\x03\x03')  # simulated TLS alert waiting in Recv-Q
             self.assertTrue(qq._is_pooled_sock_dead(s1))
         finally:
