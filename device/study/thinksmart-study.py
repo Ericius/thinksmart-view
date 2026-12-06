@@ -60,6 +60,7 @@ from zoneinfo import ZoneInfo
 
 import aiohttp
 from aiohttp import web
+from thinksmart_http import accepts_gzip, etag_matches
 
 try:
     from thinksmart_display import send_preview as _send_display_preview
@@ -2604,10 +2605,10 @@ def app_for(c):
             html, etag, gz_html = read_static(PARENT_PAGE, with_gz=True)
         except OSError:
             raise web.HTTPNotFound()
-        want_gz = gz_html is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '')
+        want_gz = gz_html is not None and accepts_gzip(request.headers.get('Accept-Encoding'))
         out_etag = f'"{etag[1:-1]}-gz"' if want_gz else etag
         inm = request.headers.get('If-None-Match')
-        if inm == out_etag or inm == etag:
+        if etag_matches(inm, out_etag):
             resp = no_store(web.Response(status=304, headers={'ETag': out_etag, 'Vary': 'Accept-Encoding'}))
         elif want_gz:
             resp = no_store(web.Response(body=gz_html, content_type='text/html', charset='utf-8',

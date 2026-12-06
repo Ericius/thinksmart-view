@@ -278,7 +278,7 @@ class TestRound1RealUsageFixes(unittest.TestCase):
         self.assertIn("_extract_cookie_candidates", ic_src)
         self.assertIn("/api/alarms/snooze", ic_src)
         self.assertIn("WAN session revoked", ic_src)
-        self.assertIn('len(_ADMIN_HTTP_REQS) >= 24', ic_src)
+        self.assertIn('len(_ADMIN_HTTP_SLOTS) >= 24', ic_src)
 
         mac_vb = REPO_DEV.parent / "mac-companion/study-vision/vision_bridge.py"
         if mac_vb.is_file():

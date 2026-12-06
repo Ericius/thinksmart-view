@@ -50,6 +50,7 @@ import zlib
 from pathlib import Path
 
 from aiohttp import web
+from thinksmart_http import accepts_gzip, etag_matches
 
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 os.environ.setdefault('OMP_NUM_THREADS', '1')
@@ -744,6 +745,52 @@ _SAFE_OPENER_SSL_CTX = None
 _SAFE_OPENER_LOCK = threading.Lock()
 _HTTP_CONN_POOL = {}
 _HTTP_POOL_LOCK = threading.Lock()
+_HTTP_POOL_MAX_ORIGINS = 16
+
+
+def _take_http_connection(key, timeout):
+    expired = []
+    conn = None
+    now = time.monotonic()
+    with _HTTP_POOL_LOCK:
+        bucket = _HTTP_CONN_POOL.get(key)
+        while bucket:
+            candidate, stamp = bucket.pop()
+            if now - stamp < 45.0 and candidate.sock is not None:
+                conn = candidate
+                break
+            expired.append(candidate)
+        if not bucket:
+            _HTTP_CONN_POOL.pop(key, None)
+    for candidate in expired:
+        with contextlib.suppress(OSError):
+            candidate.close()
+    if conn is not None:
+        try:
+            conn.sock.settimeout(timeout)
+        except OSError:
+            with contextlib.suppress(OSError):
+                conn.close()
+            return None
+    return conn
+
+
+def _return_http_connection(key, conn):
+    if conn.sock is None:
+        conn.close()
+        return
+    evicted = []
+    with _HTTP_POOL_LOCK:
+        bucket = _HTTP_CONN_POOL.pop(key, [])
+        if len(bucket) >= 4:
+            evicted.append(bucket.pop(0))
+        bucket.append((conn, time.monotonic()))
+        _HTTP_CONN_POOL[key] = bucket
+        if len(_HTTP_CONN_POOL) > _HTTP_POOL_MAX_ORIGINS:
+            evicted.extend(_HTTP_CONN_POOL.pop(next(iter(_HTTP_CONN_POOL))))
+    for candidate, _ in evicted:
+        with contextlib.suppress(OSError):
+            candidate.close()
 
 
 class _PooledHttpResp:
@@ -824,18 +871,7 @@ def _pooled_safe_urlopen(req, timeout: float = 6):
         raw_resp = None
         conn = None
         for attempt in range(2):
-            now_m = time.monotonic()
-            conn = None
-            if attempt == 0:
-                with _HTTP_POOL_LOCK:
-                    bucket = _HTTP_CONN_POOL.get(pool_key)
-                    while bucket:
-                        cand_c, cand_ts = bucket.pop()
-                        if (now_m - cand_ts) < 45.0 and getattr(cand_c, 'sock', None) is not None:
-                            conn = cand_c
-                            break
-                        with contextlib.suppress(Exception):
-                            cand_c.close()
+            conn = _take_http_connection(pool_key, timeout) if attempt == 0 else None
             fresh_conn = conn is None
             if fresh_conn:
                 conn = (
@@ -843,9 +879,6 @@ def _pooled_safe_urlopen(req, timeout: float = 6):
                     if scheme == 'https'
                     else _hc.HTTPConnection(host, port, timeout=timeout)
                 )
-            elif getattr(conn, 'sock', None) is not None:
-                with contextlib.suppress(Exception):
-                    conn.sock.settimeout(timeout)
             try:
                 conn.request(method, path_q, body=body_data, headers=req_hdrs)
                 r = conn.getresponse()
@@ -862,13 +895,7 @@ def _pooled_safe_urlopen(req, timeout: float = 6):
                     chunks.append(part)
                 raw_resp = (r.status, r.reason, r.headers, b''.join(chunks), r.will_close)
                 if not r.will_close:
-                    with _HTTP_POOL_LOCK:
-                        bkt = _HTTP_CONN_POOL.setdefault(pool_key, [])
-                        if len(bkt) >= 4:
-                            old_c, _ = bkt.pop(0)
-                            with contextlib.suppress(Exception):
-                                old_c.close()
-                        bkt.append((conn, time.monotonic()))
+                    _return_http_connection(pool_key, conn)
                 else:
                     conn.close()
                 break
@@ -940,18 +967,7 @@ def _probe_stream_hop_pooled(cur: str, probe_hdrs: dict, timeout: float = 3.5) -
     req_hdrs = dict(probe_hdrs)
     req_hdrs.setdefault('Connection', 'keep-alive')
     for attempt in range(2):
-        now_m = time.monotonic()
-        conn = None
-        if attempt == 0:
-            with _HTTP_POOL_LOCK:
-                bucket = _HTTP_CONN_POOL.get(pool_key)
-                while bucket:
-                    cand_c, cand_ts = bucket.pop()
-                    if (now_m - cand_ts) < 45.0 and getattr(cand_c, 'sock', None) is not None:
-                        conn = cand_c
-                        break
-                    with contextlib.suppress(Exception):
-                        cand_c.close()
+        conn = _take_http_connection(pool_key, timeout) if attempt == 0 else None
         fresh_conn = conn is None
         if fresh_conn:
             conn = (
@@ -959,9 +975,6 @@ def _probe_stream_hop_pooled(cur: str, probe_hdrs: dict, timeout: float = 3.5) -
                 if scheme == 'https'
                 else _hc.HTTPConnection(host, port, timeout=timeout)
             )
-        elif getattr(conn, 'sock', None) is not None:
-            with contextlib.suppress(Exception):
-                conn.sock.settimeout(timeout)
         try:
             conn.request('GET', path_q, headers=req_hdrs)
             r = conn.getresponse()
@@ -969,13 +982,7 @@ def _probe_stream_hop_pooled(cur: str, probe_hdrs: dict, timeout: float = 3.5) -
             loc = r.getheader('Location') or ''
             if r.length is not None and 0 <= r.length <= 4096 and not r.will_close:
                 r.read()
-                with _HTTP_POOL_LOCK:
-                    bkt = _HTTP_CONN_POOL.setdefault(pool_key, [])
-                    if len(bkt) >= 4:
-                        old_c, _ = bkt.pop(0)
-                        with contextlib.suppress(Exception):
-                            old_c.close()
-                    bkt.append((conn, time.monotonic()))
+                _return_http_connection(pool_key, conn)
             else:
                 conn.close()
             return code, loc
@@ -7903,6 +7910,7 @@ class QQMusicEngine:
                         return
                 except (TypeError, ValueError):
                     pass
+            previous = (nxt.get('url'), nxt.get('_url_ts'))
             mid = str(nxt.get('mid') or '')
             media_mid = str(nxt.get('media_mid') or '')
         if not mid:
@@ -7914,10 +7922,10 @@ class QQMusicEngine:
         if not isinstance(vk, dict) or not vk.get('url'):
             return
         with self._lock:
-            if gen != self._gen or nxt_idx < 0 or nxt_idx >= len(self.queue):
+            if gen != self._gen or nxt_idx >= len(self.queue):
                 return
             cur = self.queue[nxt_idx]
-            if not isinstance(cur, dict) or str(cur.get('mid') or '') != mid or cur.get('url'):
+            if cur is not nxt or (cur.get('url'), cur.get('_url_ts')) != previous:
                 return
             cur.update(vk)
             self._cached_q_seq = 0
@@ -8828,7 +8836,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         except OSError:
             raise web.HTTPNotFound()
         gz = ui_html_cache.get('gz')
-        want_gz = gz is not None and 'gzip' in (req.headers.get('Accept-Encoding') or '').lower()
+        want_gz = gz is not None and accepts_gzip(req.headers.get('Accept-Encoding'))
         out_etag = ui_html_cache['gz_etag'] if want_gz else ui_html_cache['etag']
         headers = {
             'Cache-Control': 'no-cache',
@@ -8839,7 +8847,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         if gz is not None:
             headers['Vary'] = 'Accept-Encoding'
         inm = req.headers.get('If-None-Match')
-        if inm == out_etag or inm == ui_html_cache['etag']:
+        if etag_matches(inm, out_etag):
             return web.Response(status=304, headers=headers)
         if want_gz:
             headers['Content-Encoding'] = 'gzip'

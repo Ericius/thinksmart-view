@@ -47,6 +47,7 @@ import io
 import ipaddress
 import aiohttp
 from aiohttp import web
+from thinksmart_http import accepts_gzip, etag_matches
 if '/usr/lib/python3/dist-packages' not in sys.path:
     sys.path.append('/usr/lib/python3/dist-packages')
 try:
@@ -15834,7 +15835,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             else:
                 _, data, gz_data, etag, gz_etag, _ = cached
                 static_cache['index'] = (sig, data, gz_data, etag, gz_etag, now_m)
-        want_gz = gz_data is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
+        want_gz = gz_data is not None and accepts_gzip(request.headers.get('Accept-Encoding'))
         out_etag = gz_etag if want_gz else etag
         hdrs = {
             'ETag': out_etag,
@@ -15848,7 +15849,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         if gz_data is not None:
             hdrs['Vary'] = 'Accept-Encoding'
         inm = request.headers.get('If-None-Match')
-        if inm == out_etag or inm == etag:
+        if etag_matches(inm, out_etag):
             return web.Response(status=304, headers={'ETag': out_etag, 'Cache-Control': 'no-cache', **({'Vary': 'Accept-Encoding'} if gz_data is not None else {})})
         if want_gz:
             hdrs['Content-Encoding'] = 'gzip'
@@ -16531,10 +16532,10 @@ def make_app(engine: TutorEngine = None) -> web.Application:
                 _, data, gz_data, etag, gz_etag, _ = cached
                 static_cache[name] = (sig, data, gz_data, etag, gz_etag, now_m)
         cc_val = 'no-cache' if name == 'mobile.html' else 'max-age=86400'
-        want_gz = gz_data is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
+        want_gz = gz_data is not None and accepts_gzip(request.headers.get('Accept-Encoding'))
         out_etag = gz_etag if want_gz else etag
         inm = request.headers.get('If-None-Match')
-        if inm == out_etag or inm == etag:
+        if etag_matches(inm, out_etag):
             return web.Response(status=304, headers={'ETag': out_etag, 'Cache-Control': cc_val, **({'Vary': 'Accept-Encoding'} if gz_data is not None else {})})
         hdrs = {'ETag': out_etag, 'Cache-Control': cc_val, 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer'}
         if gz_data is not None:

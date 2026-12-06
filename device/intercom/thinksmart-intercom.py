@@ -26,6 +26,7 @@ with warnings.catch_warnings():
         _audioop = None
 import aiohttp
 from aiohttp import web, WSMsgType
+from thinksmart_http import accepts_gzip, etag_matches
 
 
 def _scale_pcm_s16le(pcm_bytes, factor: float) -> bytes:
@@ -2952,7 +2953,6 @@ HTML_PAGE_ETAG = f'"{hashlib.sha1(HTML_PAGE_BYTES).hexdigest()[:16]}"'
 import gzip as _ic_gzip
 HTML_PAGE_GZ = _ic_gzip.compress(HTML_PAGE_BYTES, compresslevel=6)
 HTML_PAGE_GZ_ETAG = f'"{HTML_PAGE_ETAG.strip(chr(34))}-gz"'
-_PROXY_HTML_GZ = {}
 
 
 _ANY_CALL = object()
@@ -4246,7 +4246,7 @@ class IntercomServer:
     async def handle_index(self, request):
         gz_b = globals().get("HTML_PAGE_GZ")
         gz_et = globals().get("HTML_PAGE_GZ_ETAG")
-        want_gz = bool(gz_b and gz_et and "gzip" in (request.headers.get("Accept-Encoding") or "").lower())
+        want_gz = bool(gz_b and gz_et and accepts_gzip(request.headers.get("Accept-Encoding")))
         use_etag = gz_et if want_gz else HTML_PAGE_ETAG
         headers = {
             "Cache-Control": "no-cache",
@@ -4261,7 +4261,7 @@ class IntercomServer:
                 "media-src 'self' blob:; connect-src 'self' ws: wss:; frame-ancestors 'self'"
             ),
         }
-        if request.headers.get("If-None-Match") == use_etag:
+        if etag_matches(request.headers.get("If-None-Match"), use_etag):
             return web.Response(status=304, headers=headers)
         if want_gz:
             headers["Content-Encoding"] = "gzip"
@@ -4492,6 +4492,7 @@ STUDY_PATHS = re.compile(r"^(|favicon\.svg|apple-touch-icon\.png|api/parent/(sta
 STUDY_FWD_REQ = ("content-type", "origin", "x-study-parent", "host", "if-none-match")
 STUDY_FWD_RESP = (
     "Content-Type",
+    "Vary",
     "Cache-Control",
     "ETag",
     "Referrer-Policy",
@@ -4641,11 +4642,9 @@ async def handle_study(request):
                 raise web.HTTPForbidden()
     up = _up.urlsplit(STUDY_PARENT)
     headers = {k: v for k, v in request.headers.items() if k.lower() in STUDY_FWD_REQ and k.lower() not in ("host", "origin")}
-    want_html_gz = (tail == "" and request.method == "GET" and "gzip" in (hdr_l.get("accept-encoding") or "").lower())
-    if want_html_gz:
-        for hk in list(headers):
-            if hk.lower() == "if-none-match" and headers[hk].endswith('-gz"'):
-                headers[hk] = headers[hk][:-4] + '"'
+    # Relay the representation chosen by the upstream instead of rewriting its cache tag.
+    is_read = request.method == "GET"
+    headers["Accept-Encoding"] = (hdr_l.get("accept-encoding") or "identity") if is_read else "identity"
     if up.netloc:
         headers["Host"] = up.netloc
         if orig is not None:
@@ -4656,35 +4655,19 @@ async def handle_study(request):
         sess = (_app[_sk] if (_sk is not None and _sk in _app) else _app.get("study_session")) if _app is not None else None
         cm = _cl.nullcontext(sess) if sess else _ah.ClientSession(timeout=_ah.ClientTimeout(total=15), trust_env=False)
         async with cm as s, s.request(request.method, f"{STUDY_PARENT}/{tail}", params=request.query,
-                                      headers=headers, data=body, allow_redirects=False) as r:
+                                      headers=headers, data=body, allow_redirects=False,
+                                      auto_decompress=not is_read) as r:
             resp_chunks = bytearray()
             async for chunk in r.content.iter_chunked(65536):
                 resp_chunks.extend(chunk)
                 if len(resp_chunks) > 1048576:
                     return web.Response(status=502, text="学习陪伴响应过大", content_type="text/plain")
             out = {k: r.headers[k] for k in STUDY_FWD_RESP if k in r.headers}
+            if is_read and r.headers.get("Content-Encoding"):
+                out["Content-Encoding"] = r.headers["Content-Encoding"]
             _fr = globals().get("_admin_frameable")    # 2026-11-20: 管理后台同源嵌入（老测试只抽出本函数时没有这个助手）
             if _fr:
                 out = _fr(out)
-            if tail == "" and request.method == "GET":
-                out["Vary"] = "Accept-Encoding"
-                if want_html_gz and r.status == 304 and out.get("ETag") and not out["ETag"].endswith('-gz"'):
-                    out["ETag"] = f'"{out["ETag"].strip(chr(34))}-gz"'
-                elif want_html_gz and r.status == 200 and len(resp_chunks) >= 1024:
-                    import gzip as _gz
-                    _gz_memo = globals().get("_PROXY_HTML_GZ")
-                    et_u = out.get("ETag", "")
-                    hit_g = _gz_memo.get(("s", et_u)) if isinstance(_gz_memo, dict) and et_u else None
-                    if hit_g is None:
-                        hit_g = (_gz.compress(bytes(resp_chunks), compresslevel=6), f'"{et_u.strip(chr(34))}-gz"' if et_u else "")
-                        if isinstance(_gz_memo, dict) and et_u:
-                            if len(_gz_memo) >= 8:
-                                _gz_memo.pop(next(iter(_gz_memo)), None)
-                            _gz_memo[("s", et_u)] = hit_g
-                    out["Content-Encoding"] = "gzip"
-                    if hit_g[1]:
-                        out["ETag"] = hit_g[1]
-                    return web.Response(status=200, body=hit_g[0], headers=out)
             return web.Response(status=r.status, body=bytes(resp_chunks), headers=out)
     except (_ah.ClientError, asyncio.TimeoutError):
         return web.Response(status=502, text="学习陪伴服务暂时不可用", content_type="text/plain")
@@ -5292,12 +5275,10 @@ async def handle_tutor_mobile(request):
         _po_fn = globals().get("_peer_ok")
         if (_rw_fn and _rw_fn(request)) or (_po_fn and _po_fn(_peer)):
             up_headers["X-Tutor-Entry-Base"] = f"{eff_proto}://{entry_host}"
-    want_tm_gz = (tail == "" and request.method == "GET" and "gzip" in (hdr_l.get("accept-encoding") or "").lower())
+    is_read = request.method == "GET"
+    up_headers["Accept-Encoding"] = (hdr_l.get("accept-encoding") or "identity") if is_read else "identity"
     if "if-none-match" in hdr_l:
-        inm_v = request.headers["If-None-Match"]
-        if want_tm_gz and inm_v.endswith('-gz"'):
-            inm_v = inm_v[:-4] + '"'
-        up_headers["If-None-Match"] = inm_v
+        up_headers["If-None-Match"] = hdr_l["if-none-match"]
     if body is not None:
         up_headers["Content-Type"] = "application/json"
 
@@ -5307,7 +5288,7 @@ async def handle_tutor_mobile(request):
     try:
         async with cm as s, s.request(
             request.method, f"{TUTOR_API}{up_path}", params=request.query,
-            headers=up_headers, data=body, allow_redirects=False,
+            headers=up_headers, data=body, allow_redirects=False, auto_decompress=not is_read,
             timeout=_ah.ClientTimeout(total=52 if body is not None else 20),
         ) as r:
             resp_chunks = bytearray()
@@ -5331,28 +5312,11 @@ async def handle_tutor_mobile(request):
                             except TypeError:
                                 srv_obj.wake_screen(hold=False)
             out_hdrs = {k: r.headers[k] for k in STUDY_FWD_RESP if k in r.headers}
+            if is_read and r.headers.get("Content-Encoding"):
+                out_hdrs["Content-Encoding"] = r.headers["Content-Encoding"]
             _fr = globals().get("_admin_frameable")    # 2026-11-20: 管理后台同源嵌入（老测试只抽出本函数时没有这个助手）
             if _fr:
                 out_hdrs = _fr(out_hdrs)
-            if tail == "" and request.method == "GET":
-                out_hdrs["Vary"] = "Accept-Encoding"
-                if want_tm_gz and r.status == 304 and out_hdrs.get("ETag") and not out_hdrs["ETag"].endswith('-gz"'):
-                    out_hdrs["ETag"] = f'"{out_hdrs["ETag"].strip(chr(34))}-gz"'
-                elif want_tm_gz and r.status == 200 and len(resp_bytes) >= 1024:
-                    import gzip as _gz
-                    _gz_memo = globals().get("_PROXY_HTML_GZ")
-                    et_u = out_hdrs.get("ETag", "")
-                    hit_g = _gz_memo.get(("t", et_u)) if isinstance(_gz_memo, dict) and et_u else None
-                    if hit_g is None:
-                        hit_g = (_gz.compress(resp_bytes, compresslevel=6), f'"{et_u.strip(chr(34))}-gz"' if et_u else "")
-                        if isinstance(_gz_memo, dict) and et_u:
-                            if len(_gz_memo) >= 8:
-                                _gz_memo.pop(next(iter(_gz_memo)), None)
-                            _gz_memo[("t", et_u)] = hit_g
-                    out_hdrs["Content-Encoding"] = "gzip"
-                    if hit_g[1]:
-                        out_hdrs["ETag"] = hit_g[1]
-                    return web.Response(status=200, body=hit_g[0], headers=out_hdrs)
             return web.Response(status=r.status, body=resp_bytes, headers=out_hdrs)
     except (_ah.ClientError, asyncio.TimeoutError):
         if tail.startswith("api/"):
@@ -5426,6 +5390,7 @@ _WAN_SESS_CACHE = {"sig": "unset", "data": {}}
 _ADMIN_WS = {"n": 0}
 _ADMIN_WS_OPEN = set()
 _ADMIN_HTTP_REQS = set()
+_ADMIN_HTTP_SLOTS = set()
 # 访问控制规则（2026-11-20）：对讲页和管理后台默认仅限 VPS 隧道（本机）或家里局域网（2026-11-23 加公网外网开关）。
 _LAN_NETS = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fe80::/10", "fc00::/7")
 
@@ -5583,8 +5548,10 @@ async def handle_admin(request):
         body = _body()
     else:
         fwd = {k: v for k, v in fwd.items() if k.lower() not in ("content-length", "content-type")}
-    if len(_ADMIN_HTTP_REQS) >= 24:
+    if len(_ADMIN_HTTP_SLOTS) >= 24:
         return web.json_response({"ok": False, "error": "后台并发请求过多，请稍后重试"}, status=429)
+    slot = object()
+    _ADMIN_HTTP_SLOTS.add(slot)
     out = None
     try:
         async with sess.request(request.method, _admin_url(raw_path), headers=fwd, data=body,
@@ -5650,6 +5617,8 @@ async def handle_admin(request):
                 request.transport.close()
             return out
         return web.json_response({"ok": False, "error": "管理后台暂时没有响应"}, status=502)
+    finally:
+        _ADMIN_HTTP_SLOTS.discard(slot)
 
 
 async def _admin_ws(request, sess, raw_path, fwd):

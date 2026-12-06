@@ -66,6 +66,7 @@ except ImportError:
 
 import aiohttp
 from aiohttp import web, WSMsgType
+from thinksmart_http import accepts_gzip, etag_matches
 from yarl import URL
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s admin: %(message)s')
@@ -2904,13 +2905,13 @@ class Admin:
             return web.Response(status=503, text='管理后台页面文件缺失', content_type='text/plain')
         hit = self.page_cache.get('index.html')
         gz_pair = hit[3] if (hit and len(hit) > 3) else None
-        want_gz = bool(gz_pair and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower())
+        want_gz = bool(gz_pair and accepts_gzip(request.headers.get('Accept-Encoding')))
         use_etag = gz_pair[1] if want_gz else etag
         hdrs = {'Cache-Control': 'no-cache', 'ETag': use_etag, 'Vary': 'Accept-Encoding',
                 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
                 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': PAGE_CSP,
                 'Permissions-Policy': 'camera=(self), microphone=(self), fullscreen=(self)'}
-        if request.headers.get('If-None-Match') == use_etag:
+        if etag_matches(request.headers.get('If-None-Match'), use_etag):
             return web.Response(status=304, headers=hdrs)
         if want_gz:
             hdrs['Content-Encoding'] = 'gzip'
@@ -3888,13 +3889,13 @@ class Admin:
                         cache[rp] = (sig, now_m, raw_b, gz_b, etag, gz_etag)
                 except OSError:
                     return web.FileResponse(rp, headers=hdrs)
-            want_gz = gz_b is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
+            want_gz = gz_b is not None and accepts_gzip(request.headers.get('Accept-Encoding'))
             out_etag = gz_etag if want_gz else etag
             hdrs['ETag'] = out_etag
             if gz_b is not None:
                 hdrs['Vary'] = 'Accept-Encoding'
             inm = request.headers.get('If-None-Match')
-            if inm == out_etag or inm == etag:
+            if etag_matches(inm, out_etag):
                 return web.Response(status=304, headers=hdrs)
             charset = 'utf-8' if ctype != 'image/svg+xml' else None
             if want_gz:

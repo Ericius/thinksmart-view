@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 import aiohttp
 from aiohttp import web
+from thinksmart_http import accepts_gzip, etag_matches
 from thinksmart_display import DisplayControl
 
 LOG = logging.getLogger('thinksmart-monitor')
@@ -3165,7 +3166,7 @@ class Monitor:
                             _, data, gz_data, etag, gz_etag, _ = packed
                 except OSError:
                     raise web.HTTPNotFound()
-                want_gz = gz_data is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
+                want_gz = gz_data is not None and accepts_gzip(request.headers.get('Accept-Encoding'))
                 out_etag = gz_etag if want_gz else etag
                 headers = {'Cache-Control': 'no-cache', 'ETag': out_etag, 'X-Content-Type-Options': 'nosniff'}
                 if gz_data is not None:
@@ -3180,7 +3181,7 @@ class Monitor:
                         "http://127.0.0.1:8095 http://localhost:8095"
                     )
                 inm = request.headers.get('If-None-Match')
-                if inm == out_etag or inm == etag:
+                if etag_matches(inm, out_etag):
                     return web.Response(status=304, headers=headers)
                 if want_gz:
                     headers['Content-Encoding'] = 'gzip'

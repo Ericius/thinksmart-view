@@ -25,6 +25,8 @@ try:
 except Exception:
     _ts_display = None
 
+from thinksmart_http import accepts_gzip, etag_matches
+
 log = logging.getLogger(__name__)
 WEB = ROOT / 'web'
 # changes on every restart (every deploy restarts the client): the page reloads itself when it
@@ -244,7 +246,7 @@ def make_app(client: Client, display_ctl=None):
                 return web.FileResponse(path, headers=hdrs)
             raise web.HTTPNotFound()
         _, _, raw, gz, etag, gz_etag = hit
-        want_gz = gz is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
+        want_gz = gz is not None and accepts_gzip(request.headers.get('Accept-Encoding'))
         out_etag = gz_etag if want_gz else etag
         hdrs = {'Cache-Control': 'no-cache', 'ETag': out_etag}
         if gz is not None:
@@ -252,7 +254,7 @@ def make_app(client: Client, display_ctl=None):
         if extra_headers:
             hdrs.update(extra_headers)
         inm = request.headers.get('If-None-Match')
-        if inm == out_etag or inm == etag:
+        if etag_matches(inm, out_etag):
             return web.Response(status=304, headers=hdrs)
         if want_gz:
             hdrs['Content-Encoding'] = 'gzip'

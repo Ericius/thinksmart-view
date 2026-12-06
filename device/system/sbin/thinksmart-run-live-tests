@@ -10,6 +10,7 @@ trap cleanup EXIT
 cd "$WORK"
 PY=/opt/thinksmart-addons/venv/bin/python; B=/usr/local/bin
 export QQMUSIC_CFG_DIR="$WORK/qqcfg"
+export PYTHONPATH=/usr/local/bin
 cp -a /var/tmp/thinksmart-traffic-20261105 /var/tmp/thinksmart-recheck-20261104 /var/tmp/codex-audit-20261104-round2 /var/tmp/thinksmart-slider-20261104 .
 cp $B/thinksmart-monitor.py thinksmart-traffic-20261105/monitor.py
 for f in study intercom; do cp $B/thinksmart-$f.py thinksmart-recheck-20261104/$f.py; cp $B/thinksmart-$f.py thinksmart-recheck-20261104/thinksmart-$f.py; done

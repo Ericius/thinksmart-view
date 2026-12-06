@@ -59,6 +59,7 @@ from zoneinfo import ZoneInfo
 
 import aiohttp
 from aiohttp import web
+from thinksmart_http import accepts_gzip, etag_matches
 
 sys.path.insert(0, '/opt/thinksmart-addons/vendor')
 import calendar as _pycal
@@ -4016,13 +4017,13 @@ def make_app(inbox=None, countdowns=None):
                         data, gz_data, etag = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_static_entry, name)
             except OSError:
                 raise web.HTTPNotFound()
-            want_gz = gz_data is not None and 'gzip' in (request.headers.get('Accept-Encoding') or '').lower()
+            want_gz = gz_data is not None and accepts_gzip(request.headers.get('Accept-Encoding'))
             out_etag = f'"{etag[1:-1]}-gz"' if want_gz else etag
             headers = {'Cache-Control': 'no-cache', 'ETag': out_etag, 'Vary': 'Accept-Encoding'}
             for k, v in (extra or {}).items():
                 headers[k] = v
             inm = request.headers.get('If-None-Match')
-            if inm == out_etag or inm == etag:
+            if etag_matches(inm, out_etag):
                 return web.Response(status=304, headers=headers)
             if want_gz:
                 headers['Content-Encoding'] = 'gzip'
@@ -4298,8 +4299,8 @@ def make_app(inbox=None, countdowns=None):
     usb_ino_memo = {}
     tutor_sig_cache = {'at': -1e9, 'ns': 0}
     study_dsig_memo = {'at': -1e9, 'val': ((0, 0), (0, 0))}
-    music_pub_memo = {'id': None, 'sr': None, 'val': None}
-    study_pub_memo = {'id': None, 'val': None}
+    music_pub_memo = {'source': None, 'sr': None, 'val': None}
+    study_pub_memo = {'source': None, 'val': None}
     alarms_etag_box = {'etag': None, 'data': None}
     alarms_full_etag_box = {'etag': None, 'data': None}
     alarms_memo = {'at': -1e9, 'items': []}
@@ -4443,21 +4444,19 @@ def make_app(inbox=None, countdowns=None):
                         alarms_memo['items'] = al_built
                         alarms_memo['sig'] = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_built)
                 sr_now = _sunrise_wake_active()
-                if music is not None and music_pub_memo['id'] == id(music) and music_pub_memo['sr'] == sr_now and music_pub_memo['val'] is not None:
+                if music is not None and music_pub_memo['source'] is music and music_pub_memo['sr'] == sr_now:
                     m_val = music_pub_memo['val']
                 else:
                     m_val = _music_public(music)
-                    if music is not None:
-                        music_pub_memo.update(id=id(music), sr=sr_now, val=m_val)
-                if study is not None and study_pub_memo['id'] == id(study) and study_pub_memo['val'] is not None:
+                    music_pub_memo.update(source=music, sr=sr_now, val=m_val)
+                if study is not None and study_pub_memo['source'] is study:
                     s_val = study_pub_memo['val']
                 else:
                     today = (study or {}).get('today') if isinstance((study or {}).get('today'), dict) else {}
                     s_val = {'enabled': bool((study or {}).get('enabled')), 'available': study is not None,
                              'focus': (study or {}).get('focus') if isinstance((study or {}).get('focus'), dict) else {'phase': None},
                              'today_focus': today.get('focus') if isinstance(today.get('focus'), dict) else None}
-                    if study is not None:
-                        study_pub_memo.update(id=id(study), val=s_val)
+                    study_pub_memo.update(source=study, val=s_val)
                 value = {'now': int(time.time()), 'music': m_val, 'study': s_val}
                 if state_gen == g:
                     music_etag_box.update(local_music_box)
@@ -7139,6 +7138,7 @@ def make_app(inbox=None, countdowns=None):
     # ---------- 闹钟留言：吃药提醒（和闹铃一样按 HH:MM 到点响铃语音播报 + 饭前饭后次数管理） ----------
     checkin_path = STATE / 'med_checkins.json'
     checkin_lock = asyncio.Lock()
+    med_alarm_retry = asyncio.Event()
     checkin_memo = {'data': None}
     LEGACY_SLOT_TIMES = {
         '早晨': '08:00', '早间': '08:00', '每日1次': '08:00',
@@ -7405,10 +7405,14 @@ def make_app(inbox=None, countdowns=None):
         return changed
 
     async def _sync_med_client_alarms(session, data: dict) -> bool:
-        if not _want_live_med_alarms() or session is None or session.closed:
+        if not _want_live_med_alarms():
+            return False
+        if session is None or session.closed:
+            med_alarm_retry.set()
             return False
         al_raw = await _get_json(session, f'{CLIENT_API}/api/alarms', 2.5)
         if not isinstance(al_raw, dict) or not isinstance(al_raw.get('items'), list):
+            med_alarm_retry.set()
             return False
         existing_by_id = {}
         for x in al_raw['items']:
@@ -7416,6 +7420,7 @@ def make_app(inbox=None, countdowns=None):
                 existing_by_id[x['id']] = x
         keep_ids = set()
         changed = False
+        incomplete = False
         now_dt = dt.datetime.now(LOCAL_TZ)
         today_s = _checkin_day_str(now_dt)
         if _expire_courses_in_data(data, today_s, now_dt):
@@ -7451,6 +7456,8 @@ def make_app(inbox=None, countdowns=None):
                                 new_map[mkey] = created_id
                                 keep_ids.add(created_id)
                                 changed = True
+                            else:
+                                incomplete = True
                 else:
                     for hm in it.get('times', []):
                         aid = old_map.get(hm)
@@ -7471,6 +7478,8 @@ def make_app(inbox=None, countdowns=None):
                                 new_map[hm] = created_id
                                 keep_ids.add(created_id)
                                 changed = True
+                            else:
+                                incomplete = True
                 if it.get('alarm_say') != want_say:
                     it['alarm_say'] = want_say
                     changed = True
@@ -7479,8 +7488,15 @@ def make_app(inbox=None, countdowns=None):
                 changed = True
         for eid, ex in existing_by_id.items():
             if str(ex.get('label') or '').startswith(MED_ALARM_PREFIX) and eid not in keep_ids:
-                await _post_json(session, f'{CLIENT_API}/api/alarms/delete', {'id': eid}, 3.0)
-                changed = True
+                status, reply = await _post_json(session, f'{CLIENT_API}/api/alarms/delete', {'id': eid}, 3.0)
+                if status == 200 and isinstance(reply, dict):
+                    changed |= reply.get('ok') is True
+                else:
+                    incomplete = True
+        if incomplete:
+            med_alarm_retry.set()
+        else:
+            med_alarm_retry.clear()
         if changed:
             alarms_memo['at'] = -1e9
             alarms_etag_box.update(etag=None, data=None)
@@ -7791,11 +7807,18 @@ def make_app(inbox=None, countdowns=None):
             first = True
             tick = 0
             while True:
-                await asyncio.sleep(2.5 if first else 180.0)
+                if first:
+                    await asyncio.sleep(2.5)
+                else:
+                    with contextlib.suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(med_alarm_retry.wait(), timeout=180.0)
+                    if med_alarm_retry.is_set():
+                        await asyncio.sleep(15.0)
                 if first:
                     _trim_idle_heap()
                 tick += 1
                 if not checkin_path.is_file():
+                    med_alarm_retry.clear()
                     first = False
                     continue
                 with contextlib.suppress(Exception):
@@ -7803,7 +7826,7 @@ def make_app(inbox=None, countdowns=None):
                     today_s = _checkin_day_str(now_dt)
                     cur_mem = _load_checkins() if checkin_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_checkins)
                     has_enabled = any(x.get('enabled', True) for x in cur_mem.get('items', []))
-                    need_run = first or (has_enabled and tick % 2 == 0)
+                    need_run = first or med_alarm_retry.is_set() or (has_enabled and tick % 2 == 0)
                     if not need_run:
                         for x in cur_mem.get('items', []):
                             if not x.get('enabled', True):
@@ -7826,7 +7849,8 @@ def make_app(inbox=None, countdowns=None):
                     first = False
                     if need_run:
                         async with checkin_lock:
-                            data = _clone_checkins(cur_mem)
+                            # A foreground edit can finish while the reconciler waits for the lock.
+                            data = _clone_checkins(_load_checkins())
                             if await _sync_med_client_alarms(app_inst.get(SESSION), data):
                                 await _save_checkins(data)
                                 _forget_state()

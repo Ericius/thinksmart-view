@@ -948,6 +948,7 @@ class Supplement16SecurityTests(unittest.TestCase):
         cfg_reads = [logged_in_cfg, logged_out_cfg]
         mk_resp = json.dumps({'req': {'data': {'musickey': 'NEW_VIP_KEY_123456'}}}).encode('utf-8')
         with mock.patch.object(q, 'load_config', side_effect=lambda: dict(cfg_reads.pop(0))), \
+             mock.patch.object(q, '_has_only_global_ips', return_value=True), \
              mock.patch.object(urllib.request, 'build_opener', return_value=_FakeOpener()), \
              mock.patch.object(q, '_safe_urlopen', return_value=_FakeResp(mk_resp)), \
              mock.patch.object(q, 'save_config') as m_save:
@@ -965,6 +966,7 @@ class Supplement16SecurityTests(unittest.TestCase):
                 raise OSError('network down')
 
         with mock.patch.object(q, 'load_config', return_value=dict(logged_in_cfg)), \
+             mock.patch.object(q, '_has_only_global_ips', return_value=True), \
              mock.patch.object(urllib.request, 'build_opener', return_value=_FailOpener()):
             self.assertFalse(q._refresh_musickey_from_cookies())
             self.assertFalse(q._refresh_musickey_from_cookies())
@@ -1216,7 +1218,9 @@ class Supplement16SecurityTests(unittest.TestCase):
                 _FakeSearchResp(b'ok'),
                 _FakeSearchResp(bad_search),
             ]
-            with mock.patch('urllib.request.build_opener', return_value=fake_opener):
+            with mock.patch.object(q, '_has_only_global_ips', return_value=True), \
+                 mock.patch.object(q, '_BILI_CJ', None), \
+                 mock.patch('urllib.request.build_opener', return_value=fake_opener):
                 self.assertIsNone(q.resolve_hires_fallback('Song', 'Artist'))
             self.assertEqual(fake_opener.open.call_count, 2)
 
