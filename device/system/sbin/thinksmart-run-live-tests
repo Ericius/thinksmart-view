@@ -35,15 +35,18 @@ extra = (
 assert needle in s, 'IdleTests.setUp needle missing'
 p.write_text(s.replace(needle, needle + extra, 1))
 PY
-# 2026-11-11 Claude: test_study.py predates round 109 and does not redirect FOCUS_PATH, so it read (and, as root,
-# rewrote) the live /var/lib/thinksmart-study/focus.json, failing whenever a real focus with study was running.
+# The original study fixture predates the separate focus file and the current default interval.
+# Keep the fixture isolated and verify fallback against the installed default.
 $PY - <<'PY'
 from pathlib import Path
 p = Path('thinksmart-recheck-20261104/test_study.py')
 s = p.read_text()
 needle = "m.STATE=self.p;"
 assert s.count(needle) == 1, 'test_study setUp needle missing'
-p.write_text(s.replace(needle, needle + "m.FOCUS_PATH=self.p/'focus.json';", 1))
+default_check = "self.assertEqual(cfg['interval'],60)"
+assert s.count(default_check) == 1, 'test_study default interval assertion missing'
+s = s.replace(needle, needle + "m.FOCUS_PATH=self.p/'focus.json';", 1)
+p.write_text(s.replace(default_check, "self.assertEqual(cfg['interval'],m.DEFAULTS['interval'])", 1))
 PY
 mkdir final-audit
 cp /opt/thinksmart-addons/test_final_audit.py final-audit/
