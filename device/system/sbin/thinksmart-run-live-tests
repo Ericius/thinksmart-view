@@ -43,10 +43,12 @@ p = Path('thinksmart-recheck-20261104/test_study.py')
 s = p.read_text()
 needle = "m.STATE=self.p;"
 assert s.count(needle) == 1, 'test_study setUp needle missing'
-default_check = "self.assertEqual(cfg['interval'],60)"
-assert s.count(default_check) == 1, 'test_study default interval assertion missing'
 s = s.replace(needle, needle + "m.FOCUS_PATH=self.p/'focus.json';", 1)
-p.write_text(s.replace(default_check, "self.assertEqual(cfg['interval'],m.DEFAULTS['interval'])", 1))
+for key, previous in (('interval', 60), ('burst_gap', 4)):
+    default_check = f"self.assertEqual(cfg[{key!r}],{previous})"
+    assert s.count(default_check) == 1, f'test_study default {key} assertion missing'
+    s = s.replace(default_check, f"self.assertEqual(cfg[{key!r}],m.DEFAULTS[{key!r}])", 1)
+p.write_text(s)
 PY
 mkdir final-audit
 cp /opt/thinksmart-addons/test_final_audit.py final-audit/
