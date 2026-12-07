@@ -14,6 +14,7 @@ import json
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 
 OTA_CONF_ENV = 'THINKSMART_OTA_CONF'
@@ -500,6 +501,10 @@ async def call_ota_ctl_async(payload: dict, timeout: float = 40.0) -> dict:
 
     sock_path = ota_sock_path()
     action = str(payload.get('action') or 'status').strip()
+    if action == 'status':
+        local = build_local_status()
+        if not local['busy'] or time.time() - float(local['updated_at']) <= 15:
+            return local
     if sock_path and os.path.exists(sock_path):
         try:
             rd, wr = await asyncio.wait_for(asyncio.open_unix_connection(sock_path), timeout=2.5)

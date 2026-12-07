@@ -116,7 +116,23 @@ def _proc_pss_mb(pid: int) -> float | None:
     return None
 
 
-def _query_unit_live(scope: str, units: tuple[str, ...]) -> tuple[bool | None, bool | None, float | None]:
+_UNIT_PROPERTIES = ('-p', 'ActiveState', '-p', 'UnitFileState', '-p', 'MainPID')
+
+
+def _query_unit_properties(scope: str, units: tuple[str, ...]) -> dict:
+    if not units or _no_systemctl():
+        return {}
+    rc, report, _ = _run_sys_cmd(scope, ['show', '-p', 'Id', *_UNIT_PROPERTIES, *units], timeout=6)
+    results = {}
+    if rc == 0:
+        for block in report.split('\n\n'):
+            props = dict(line.split('=', 1) for line in block.splitlines() if '=' in line)
+            if 'Id' in props:
+                results[props['Id']] = props
+    return results
+
+
+def _query_unit_live(scope: str, units: tuple[str, ...], snapshot: dict | None = None) -> tuple[bool | None, bool | None, float | None]:
     if not units:
         return None, None, None
     if _no_systemctl():
@@ -128,12 +144,11 @@ def _query_unit_live(scope: str, units: tuple[str, ...]) -> tuple[bool | None, b
     for u in units:
         if u in tp.FORBIDDEN_UNITS:
             continue
-        rc, out, _ = _run_sys_cmd(scope, ['show', '-p', 'ActiveState', '-p', 'UnitFileState', '-p', 'MainPID', u], timeout=5)
-        props = {}
-        for ln in out.splitlines():
-            if '=' in ln:
-                k, _, v = ln.partition('=')
-                props[k.strip()] = v.strip()
+        props = (snapshot or {}).get(u)
+        rc = 0
+        if props is None:
+            rc, out, _ = _run_sys_cmd(scope, ['show', *_UNIT_PROPERTIES, u], timeout=5)
+            props = dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
         if rc == 0 and 'ActiveState' in props:
             act = props.get('ActiveState') == 'active'
             uf = props.get('UnitFileState', '')
@@ -239,6 +254,13 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
     active_mb = 0.0
     saved_est_mb = 0.0
     live_meta: dict[str, tuple[bool | None, bool | None, float | None]] = {}
+    snapshots = {
+        scope: _query_unit_properties(scope, tuple(
+            unit for spec in tp.PLUGIN_SPECS if spec['kind'] == 'service' and spec['scope'] == scope
+            for unit in spec['units'] if unit not in tp.FORBIDDEN_UNITS
+        ))
+        for scope in ('system', 'user')
+    }
     for spec in tp.PLUGIN_SPECS:
         pid = spec['id']
         en = bool(raw.get(pid, True))
@@ -246,7 +268,7 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
         u_en = None
         pss = None
         if spec['kind'] == 'service':
-            act, u_en, pss = _query_unit_live(spec['scope'], tuple(spec['units']))
+            act, u_en, pss = _query_unit_live(spec['scope'], tuple(spec['units']), snapshots[spec['scope']])
             # Import the live state on installations without a saved plugin profile.
             if not cfg_exists and u_en is not None:
                 en = u_en

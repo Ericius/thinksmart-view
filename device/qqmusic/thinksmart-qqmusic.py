@@ -8020,7 +8020,7 @@ class QQMusicEngine:
             self._advance_on_eof(gen, force_next=True)
             return
 
-        threading.Thread(target=self._decode_worker, args=(gen, track, seek_sec), daemon=True).start()
+        threading.Thread(target=self._start_decoder, args=(gen, track, seek_sec), daemon=True).start()
         with self._lock:
             can_prefetch = (len(self.queue) > 1 and self.play_mode not in ('single', 'shuffle') and not getattr(self, '_shutting_down', False))
         if can_prefetch:
@@ -8093,9 +8093,9 @@ class QQMusicEngine:
             got += more
         return got
 
-    def _decode_worker(self, gen: int, track: dict, seek_sec: float):
+    def _start_decoder(self, gen: int, track: dict, seek_sec: float):
         if not track.get('is_subsonic') or track.get('is_local'):
-            self._decode_audio(gen, track, seek_sec)
+            self._decode_worker(gen, track, seek_sec)
             return
         cfg = load_config()
         sid = str(track.get('subsonic_id') or '')
@@ -8109,12 +8109,12 @@ class QQMusicEngine:
         with _NAS_STREAM_LOCK:
             _NAS_STREAMS[ticket] = (cfg, sid, str(cfg.get('quality_level') or 'lossless'))
         try:
-            self._decode_audio(gen, track, seek_sec, ticket=ticket, nas_config=cfg)
+            self._decode_worker(gen, track, seek_sec, ticket=ticket, nas_config=cfg)
         finally:
             with _NAS_STREAM_LOCK:
                 _NAS_STREAMS.pop(ticket, None)
 
-    def _decode_audio(self, gen: int, track: dict, seek_sec: float, *, ticket='', nas_config=None):
+    def _decode_worker(self, gen: int, track: dict, seek_sec: float, *, ticket='', nas_config=None):
         url = track.get('url')
         is_local = bool(track.get('is_local'))
         is_subsonic = bool(ticket)
