@@ -439,7 +439,7 @@
       msgEl.textContent = statusTxt;
     }
   }
-  async function postSubsonic(action) {
+  async function postSubsonic(action, revertEnabled = undefined) {
     if (subDraft.busy) return;
     blurSheetInput();
     if ($('subUrl')) subDraft.url = $('subUrl').value;
@@ -492,6 +492,7 @@
           }
         }
       } else {
+        if (typeof revertEnabled === 'boolean') subDraft.enabled = revertEnabled;
         subDraft.statusKind = 'bad';
         subDraft.statusMsg = (j && j.error) || '操作失败';
         setSaveBadge('');
@@ -499,6 +500,7 @@
       }
     } catch (e) {
       subDraft.busy = false;
+      if (typeof revertEnabled === 'boolean') subDraft.enabled = revertEnabled;
       subDraft.statusKind = 'bad';
       subDraft.statusMsg = '请求失败，稍后再试';
       setSaveBadge('');
@@ -524,22 +526,49 @@
 
   /* ---- 学习 ---- */
   function paintStudy() {
+    const flags = window.__tsPlugins || {};
+    const studyOn = flags.study !== false;
+    const focusOn = flags.focus !== false;
+    const tutorOn = flags.tutor !== false;
     const s = D.study;
-    if (s === undefined) return;
-    if (!s) return put('studyBody', down('学习陪伴'));
-    const sec = x => x >= 60 && x % 60 === 0 ? x / 60 + ' 分钟' : x + ' 秒';
-    const bf = val('study', 'burst_frames', s.burst_frames);
-    const cd = val('study', 'cooldown', s.cooldown);
-    put('studyBody', grp('学习陪伴', s.enabled ? '正在陪伴' : '在「专注睡眠」里开关') + box(
-      `<button type="button" class="rw tap" data-c="open-focus"><div class="lb"><b>专注计时与坐姿守护</b><span>在主页「专注睡眠」里开启陪伴或番茄钟</span></div><span class="val">打开专注<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>`
-      + row('多久看一次', '摄像头看一眼坐姿和专注', step('study', 'interval', s.interval, 30, 300, 30, sec))
-      + row('自动关闭', '', step('study', 'auto_off_hours', s.auto_off_hours, 0, 12, 1, x => x ? x + ' 小时后' : '不自动'))
-      + adv('study', '高级识别与提醒间隔', `连拍 ${bf} 张 · 冷却 ${sec(cd)}`,
-        row('每次连拍', '几张一起判断，免得误报', step('study', 'burst_frames', s.burst_frames, 1, 4, 1, x => x + ' 张'))
-        + row('连拍间隔', '', step('study', 'burst_gap', s.burst_gap, 1, 8, 0.5, x => x + ' 秒'))
-        + row('同一件事多久再提醒', '', step('study', 'cooldown', s.cooldown, 60, 1800, 60, sec))
-        + row('两次提醒至少隔', '', step('study', 'min_gap', s.min_gap, 30, 600, 15, sec))))
-      + grp('AI 讲题') + box(`<button type="button" class="rw tap" data-c="tutor"><div class="lb"><b>讲题设置</b><span>年级、讲解声音、高拍仪方向和补光，在讲题页右上角</span></div><span class="val">打开讲题<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>`));
+    if (studyOn && s === undefined) return;
+    let html = '';
+    if (focusOn || studyOn) {
+      const subSub = !studyOn ? '坐姿视觉守护已在插件中心关闭' : (s && s.enabled ? '正在陪伴' : '在「专注睡眠」里开关');
+      html += grp('学习陪伴', subSub);
+      let inner = '';
+      if (focusOn) {
+        inner += `<button type="button" class="rw tap" data-c="open-focus"><div class="lb"><b>专注计时与坐姿守护</b><span>在主页「专注睡眠」里开启陪伴或番茄钟</span></div><span class="val">打开专注<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>`;
+      }
+      if (!studyOn) {
+        inner += row('摄像头坐姿守护', '已在「插件中心」关闭，开启后可调节识别与提醒间隔', '<span class="val">已关闭</span>');
+      } else if (!s || s.disabled) {
+        if (!focusOn) {
+          inner += down('学习陪伴');
+        } else {
+          inner += row('摄像头坐姿守护', '服务正在待命或暂未响应，稍后再试', '<span class="val">未响应</span>');
+        }
+      } else {
+        const sec = x => x >= 60 && x % 60 === 0 ? x / 60 + ' 分钟' : x + ' 秒';
+        const bf = val('study', 'burst_frames', s.burst_frames);
+        const cd = val('study', 'cooldown', s.cooldown);
+        inner += row('多久看一次', '摄像头看一眼坐姿和专注', step('study', 'interval', s.interval, 30, 300, 30, sec))
+          + row('自动关闭', '', step('study', 'auto_off_hours', s.auto_off_hours, 0, 12, 1, x => x ? x + ' 小时后' : '不自动'))
+          + adv('study', '高级识别与提醒间隔', `连拍 ${bf} 张 · 冷却 ${sec(cd)}`,
+            row('每次连拍', '几张一起判断，免得误报', step('study', 'burst_frames', s.burst_frames, 1, 4, 1, x => x + ' 张'))
+            + row('连拍间隔', '', step('study', 'burst_gap', s.burst_gap, 1, 8, 0.5, x => x + ' 秒'))
+            + row('同一件事多久再提醒', '', step('study', 'cooldown', s.cooldown, 60, 1800, 60, sec))
+            + row('两次提醒至少隔', '', step('study', 'min_gap', s.min_gap, 30, 600, 15, sec)));
+      }
+      html += box(inner);
+    }
+    if (tutorOn) {
+      html += grp('AI 讲题') + box(`<button type="button" class="rw tap" data-c="tutor"><div class="lb"><b>讲题设置</b><span>年级、讲解声音、高拍仪方向和补光，在讲题页右上角</span></div><span class="val">打开讲题<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>`);
+    }
+    if (!html) {
+      html = '<div class="loading">学习与讲题相关功能已在「插件中心」关闭</div>';
+    }
+    put('studyBody', html);
   }
 
   /* ---- 系统 ---- */
@@ -574,7 +603,7 @@
     else if (cur === 'sys') { paintSys(); paintOta(); }
   }
 
-  let otaState = null, otaLoadedAt = 0, otaBusy = false, otaPollT = 0, otaRbArmed = 0;
+  let otaState = null, otaLoadedAt = 0, otaBusy = false, otaAction = '', otaPollT = 0, otaRbArmed = 0;
   function stopOtaPoll() { clearTimeout(otaPollT); otaPollT = 0; }
   function scheduleOtaPoll() {
     stopOtaPoll();
@@ -618,24 +647,26 @@
     const showBar = otaState.busy
       ? `<div class="ota-bar"><i style="width:${Math.max(5, Math.min(100, Number(otaState.progress) || 8))}%"></i></div>` : '';
     const applyBtn = (!otaState.busy && chk && chk.available && chk.download_url)
-      ? `<button type="button" class="bt solid" data-c="ota-apply" ${busy ? 'disabled' : ''}>立即更新</button>` : '';
+      ? `<button type="button" class="bt solid" data-c="ota-apply" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'apply' ? '启动中…' : '立即更新'}</button>` : '';
     const rbArmed = Date.now() < otaRbArmed;
     const rbBtn = (!otaState.busy && bks.length)
-      ? `<button type="button" class="bt${rbArmed ? ' armed' : ''}" data-c="ota-rollback" ${busy ? 'disabled' : ''}>${rbArmed ? '确认回滚' : '回滚上版'}</button>` : '';
+      ? `<button type="button" class="bt${rbArmed ? ' armed' : ''}" data-c="ota-rollback" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'rollback' ? '回滚中…' : (rbArmed ? '确认回滚' : '回滚上版')}</button>` : '';
     const autoOn = !!cfg.auto_update;
     host.innerHTML = `<div class="rw${busy ? ' col' : ''}"><div class="lb"><b>在线更新（稳定版）</b><span>${esc(subTxt)}</span>${showBar}${showNotes}</div>`
-      + `<div class="ota-acts"><button type="button" class="bt" data-c="ota-check" ${busy ? 'disabled' : ''}>${otaBusy ? '检查中…' : '检查更新'}</button>${applyBtn}${rbBtn}</div></div>`
+      + `<div class="ota-acts"><button type="button" class="bt" data-c="ota-check" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'check' ? '检查中…' : '检查更新'}</button>${applyBtn}${rbBtn}</div></div>`
       + `<div class="rw"><div class="lb"><b>凌晨空闲自动更新</b><span>03:30 后检查，播放、通话或专注时跳过，安装异常自动回滚</span></div>`
       + `<button type="button" class="switch" role="switch" aria-checked="${autoOn ? 'true' : 'false'}" aria-label="凌晨空闲自动更新" data-c="ota-auto" data-next="${autoOn ? '0' : '1'}" ${busy ? 'disabled' : ''}><i></i></button></div>`;
   }
   async function postOta(body, msgOk) {
     if (otaBusy) return;
     otaBusy = true;
+    otaAction = (body && body.action) || '';
     setSaveBadge('busy');
     paintOta();
     try {
       const j = await api('/api/ota', body);
       otaBusy = false;
+      otaAction = '';
       if (j && j.ok) {
         otaState = j;
         otaLoadedAt = Date.now();
@@ -650,13 +681,19 @@
       scheduleOtaPoll();
     } catch (e) {
       otaBusy = false;
+      otaAction = '';
       setSaveBadge('');
       paintOta();
       toast('更新服务没有响应，稍后再试', 'error');
     }
   }
 
-  let plgState = null, plgLoadedAt = 0, plgBusy = false;
+  let plgState = null, plgLoadedAt = 0, plgBusy = false, selfPlgEmit = false;
+  function emitPluginsChanged(flags) {
+    selfPlgEmit = true;
+    try { dispatchEvent(new CustomEvent('ts-plugins-changed', { detail: flags || {} })); }
+    finally { selfPlgEmit = false; }
+  }
   async function loadPlugins(force) {
     if (!force && plgState && Date.now() - plgLoadedAt < 20000) { paintPlugins(); return; }
     try {
@@ -666,7 +703,7 @@
         plgState = j;
         plgLoadedAt = Date.now();
         window.__tsPlugins = j.flags || {};
-        dispatchEvent(new CustomEvent('ts-plugins-changed', { detail: j.flags || {} }));
+        emitPluginsChanged(j.flags || {});
         if ($('settings').classList.contains('on') && cur === 'plugins') paintPlugins();
       }
     } catch (e) {}
@@ -736,7 +773,7 @@
         plgState = j;
         plgLoadedAt = Date.now();
         window.__tsPlugins = j.flags || {};
-        dispatchEvent(new CustomEvent('ts-plugins-changed', { detail: j.flags || {} }));
+        emitPluginsChanged(j.flags || {});
         setSaveBadge('ok');
         toast(label);
       } else {
@@ -769,6 +806,28 @@
     for (const k of Object.keys(loadedAt)) delete loadedAt[k];
     if ($('settings').classList.contains('on') && cur !== 'plugins') {
       for (const p of [].concat(PART[cur] || [])) load(p, true);
+    }
+  });
+  addEventListener('ts-plugins-changed', () => {
+    if (selfPlgEmit) return;
+    plgLoadedAt = 0;
+    delete loadedAt.study;
+    if ($('settings').classList.contains('on')) {
+      if (cur === 'plugins' && !plgBusy) loadPlugins(true);
+      else if (cur === 'study') { load('study', true); paintStudy(); }
+    }
+  });
+  addEventListener('ts-ota-changed', e => {
+    const j = e && e.detail;
+    if (!j || typeof j !== 'object') return;
+    otaState = j;
+    otaLoadedAt = Date.now();
+    if ($('settings').classList.contains('on') && cur === 'sys') paintOta();
+    scheduleOtaPoll();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && otaState && otaState.busy && $('settings').classList.contains('on') && cur === 'sys') {
+      loadOta(true);
     }
   });
   let sysTimer = 0;
@@ -930,6 +989,7 @@
       const next = b.dataset.next === '1';
       postOta({ action: 'config', config: { auto_update: next } }, next ? '已开启凌晨 03:30 空闲自动更新' : '已关闭凌晨自动更新');
     } else if (c === 'sub-en') {
+      const prevEn = subDraft.enabled;
       subDraft.enabled = b.dataset.next === '1';
       subDraft.dirty = true;
       paintSubsonic();
@@ -937,7 +997,7 @@
       const hasUser = !!($('subUser') ? $('subUser').value : subDraft.username).trim();
       const hasPw = !!($('subPass') ? $('subPass').value : subDraft.password) || subDraft.hasPassword;
       if (!subDraft.enabled || (hasUrl && hasUser && hasPw)) {
-        postSubsonic('save');
+        postSubsonic('save', prevEn);
       } else {
         toast('请先填好服务器地址、用户名和密码后点「保存配置」');
       }

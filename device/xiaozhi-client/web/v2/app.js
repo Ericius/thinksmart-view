@@ -1736,6 +1736,11 @@ const handlers = {
     applySettingsPluginVisibility(window.__tsPlugins);
     try { window.dispatchEvent(new CustomEvent('ts-plugins-changed', { detail: window.__tsPlugins })); } catch (e) {}
   },
+  ota(d) {
+    if (d && typeof d === 'object') {
+      try { window.dispatchEvent(new CustomEvent('ts-ota-changed', { detail: d })); } catch (e) {}
+    }
+  },
 };
 
 function applySettingsPluginVisibility(flags) {

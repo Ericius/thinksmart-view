@@ -657,14 +657,14 @@ def _playlist_tracks(sub: dict, pub: dict, pid: str, timeout: float) -> list[dic
         return tracks[:60]
     if pid.startswith('subsonic:album:'):
         aid = pid[len('subsonic:album:'):].strip()
-        if not aid:
+        if not aid or not _SONG_ID_RE.fullmatch(aid):
             return []
         sr = _api_get_json(sub, 'getAlbum', {'id': aid}, timeout=timeout)
         anode = sr.get('album') if isinstance(sr.get('album'), dict) else {}
         return _song_list_from(anode.get('song'), sname)
     if pid.startswith('subsonic:pl:'):
         real_id = pid[len('subsonic:pl:'):].strip()
-        if not real_id:
+        if not real_id or not _SONG_ID_RE.fullmatch(real_id):
             return []
         sr = _api_get_json(sub, 'getPlaylist', {'id': real_id}, timeout=timeout)
         pnode = sr.get('playlist') if isinstance(sr.get('playlist'), dict) else {}
@@ -756,7 +756,10 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
                     if lrc:
                         return lrc
                     if not plain_fallback:
-                        plain_fallback = [str(ln.get('value') or '').strip() for ln in lines if isinstance(ln, dict) and str(ln.get('value') or '').strip()]
+                        plain_fallback = [
+                            cleaned for ln in lines
+                            if isinstance(ln, dict) and (cleaned := _clean_lrc_text(ln.get('value') or ''))
+                        ]
 
     if artist or title:
         with contextlib.suppress(Exception):
@@ -767,7 +770,10 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
             if lrc:
                 return lrc
             if not plain_fallback and val.strip():
-                plain_fallback = [x.strip() for x in val.replace('\r\n', '\n').splitlines() if x.strip()]
+                plain_fallback = [
+                    cleaned for x in val.replace('\r\n', '\n').splitlines()
+                    if (cleaned := _clean_lrc_text(x))
+                ]
 
     if plain_fallback:
         return [

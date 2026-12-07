@@ -524,9 +524,9 @@ def make_app(client: Client, display_ctl=None):
         need_mus = kind in ('music', 'all')
         need_cd = kind == 'countdown'
         need_wx = kind in ('weather', 'all')
-        need_sb = kind in ('server', 'all')
-        need_srv = kind == 'server'
-        need_tut = kind in ('study', 'dictation', 'all')
+        need_sb = kind in ('server', 'all') and _plugins.is_plugin_enabled('monitor')
+        need_srv = kind == 'server' and _plugins.is_plugin_enabled('monitor')
+        need_tut = kind in ('study', 'dictation', 'all') and _plugins.is_plugin_enabled('tutor')
         hs = ms = cj = wj = sb = sj = tb = None
         if need_home or need_mus or need_cd or need_wx or need_sb or need_srv or need_tut:
             w_url = ('http://127.0.0.1:8095/api/home/weather/detail?' + urlencode({'city': city})
@@ -825,8 +825,11 @@ def make_app(client: Client, display_ctl=None):
             return web.json_response({'ok': False, 'error': verr or '参数格式错误'}, status=400, headers={'Cache-Control': 'no-store'})
         res = await _plugins.call_plugin_ctl_async(payload, timeout=35.0)
         if res.get('ok'):
-            client.events.publish('plugins', {'flags': res.get('flags', {})})
-            if payload.get('action') == 'preset' or 'airplay' in (payload.get('plugins') or {}):
+            if hasattr(client, 'sync_plugins_now'):
+                client.sync_plugins_now(res.get('flags'), sync_airplay=True)
+            else:
+                client.events.publish('plugins', {'flags': res.get('flags', {})})
+            if (payload.get('action') == 'preset' or 'airplay' in (payload.get('plugins') or {})) and not isinstance(getattr(client, 'airplay_state', None), dict):
                 asyncio.create_task(client.refresh_airplay(force=True))
         raw = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         return web.Response(status=200 if res.get('ok') else 502, body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})

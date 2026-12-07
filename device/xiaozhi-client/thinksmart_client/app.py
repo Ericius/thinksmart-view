@@ -302,6 +302,7 @@ class Client:
         self._plugins_watch_at = 0.0
         self._internal_say_gen = 0
         self._internal_say_tags: dict[str, int] = {}
+        self._internal_say_lock = asyncio.Lock()
         self._suppress_followup_once = False
         bridge.register_client(self)
 
@@ -2120,7 +2121,7 @@ class Client:
                 if not result.get('ok'):
                     st.update(ok=False, error=result.get('error') or 'AirPlay 开关更新失败')
                 else:
-                    self.events.publish('plugins', {'flags': result.get('flags', {})})
+                    self.sync_plugins_now(result.get('flags'), sync_airplay=False)
             else:
                 st = await asyncio.get_running_loop().run_in_executor(None, net_ctl.set_airplay_sync, bool(enabled))
             self.airplay_state = st
@@ -2492,30 +2493,52 @@ class Client:
     async def say_internal(self, text: str, tag: str = '', from_duck: bool = False):
         tag_s = str(tag or '').strip()
         start_gen = self._internal_say_gen
+        say_lock = getattr(self, '_internal_say_lock', None)
+        if say_lock is None:
+            say_lock = self._internal_say_lock = asyncio.Lock()
         try:
-            busy = (
-                self.in_turn()
-                or self.uploading
-                or self.awaiting_text
-                or bool(self.ring)
-                or self._intercom_active()
-                or os.path.exists('/run/user/1000/uxplay-mirroring-active')
-                or os.path.exists('/run/user/1000/uxplay-audio-active')
-            )
-            if busy:
-                return False
-            raw = await self._speech(str(text or '')[:240])
-            if not raw:
-                return False
-            if tag_s and self._internal_say_tags.get(tag_s, 0) > start_gen:
-                return False
-            if self.in_turn() or self.uploading or self.ring or self._intercom_active():
-                return False
-            clips = await asyncio.to_thread(self._clip_sound, raw)
-            if not clips:
-                return False
-            self.audio.player.push(np.concatenate(clips))
-            return True
+            async with say_lock:
+                busy = (
+                    self.in_turn()
+                    or self.uploading
+                    or self.awaiting_text
+                    or bool(self.ring)
+                    or self._intercom_active()
+                    or os.path.exists('/run/user/1000/uxplay-mirroring-active')
+                    or os.path.exists('/run/user/1000/uxplay-audio-active')
+                )
+                if busy:
+                    return False
+                raw = await self._speech(str(text or '')[:240])
+                if not raw:
+                    return False
+                if tag_s and self._internal_say_tags.get(tag_s, 0) > start_gen:
+                    return False
+                if self.in_turn() or self.uploading or self.ring or self._intercom_active():
+                    return False
+                clips = await asyncio.to_thread(self._clip_sound, raw)
+                if not clips:
+                    return False
+                stereo = np.concatenate(clips)
+                if len(stereo) == 0:
+                    return False
+                if tag_s and self._internal_say_tags.get(tag_s, 0) > start_gen:
+                    return False
+                if self.in_turn() or self.uploading or self.ring or self._intercom_active():
+                    return False
+                clip_sec = len(stereo) / float(OUT_RATE)
+                self.audio.player.push(stereo)
+                deadline = time.monotonic() + max(0.3, clip_sec) + 1.5
+                while time.monotonic() < deadline:
+                    if self.in_turn() or self.uploading or self.ring or self._intercom_active():
+                        break
+                    if tag_s and self._internal_say_tags.get(tag_s, 0) > start_gen:
+                        self.audio.player.trim(0)
+                        break
+                    if self.audio.player.buffered() <= 0.05:
+                        break
+                    await asyncio.sleep(0.08)
+                return True
         except Exception:
             log.debug('say_internal failed', exc_info=True)
             return False
@@ -2538,6 +2561,31 @@ class Client:
         except Exception:
             pass
 
+    def sync_plugins_now(self, flags: dict | None = None, *, sync_airplay: bool = True):
+        from . import plugins
+        p = plugins.plugins_file_path()
+        if p is not None:
+            try:
+                st = p.stat()
+                self._plugins_watch_sig = (True, st.st_mtime_ns, st.st_size)
+            except OSError:
+                self._plugins_watch_sig = (False, 0, 0)
+            self._plugins_watch_at = time.monotonic()
+        eff = flags if isinstance(flags, dict) and flags else plugins.effective_flags()
+        self.events.publish('plugins', {'flags': eff})
+        if sync_airplay:
+            ap_state = getattr(self, 'airplay_state', None)
+            if isinstance(ap_state, dict) and bool(ap_state.get('enabled')) != bool(eff.get('airplay', True)):
+                asyncio.create_task(self.refresh_airplay(force=True))
+        ring = getattr(self, 'ring', None)
+        if ring and not ring.get('closing') and not ring['stop'].is_set():
+            items = ring.get('items') or ()
+            if items and all(
+                not eff.get('checkins' if str(it.get('label') or '').startswith(('吃药提醒 · ', '[吃药提醒]')) else 'alarms', True)
+                for it in items
+            ):
+                ring['stop'].set()
+
     async def _sync_external_plugins(self, now: float):
         if now - getattr(self, '_plugins_watch_at', 0.0) < 2.0:
             return
@@ -2556,20 +2604,7 @@ class Client:
             return
         if sig == self._plugins_watch_sig:
             return
-        self._plugins_watch_sig = sig
-        flags = plugins.effective_flags()
-        self.events.publish('plugins', {'flags': flags})
-        ap_state = self.airplay_state
-        if isinstance(ap_state, dict) and bool(ap_state.get('enabled')) != bool(flags.get('airplay', True)):
-            asyncio.create_task(self.refresh_airplay(force=True))
-        ring = self.ring
-        if ring and not ring.get('closing') and not ring['stop'].is_set():
-            items = ring.get('items') or ()
-            if items and all(
-                not flags.get('checkins' if str(it.get('label') or '').startswith(('吃药提醒 · ', '[吃药提醒]')) else 'alarms', True)
-                for it in items
-            ):
-                ring['stop'].set()
+        self.sync_plugins_now(sync_airplay=True)
 
     # ---- models (the hub's local-only /kiosk/llm endpoints) ----
 

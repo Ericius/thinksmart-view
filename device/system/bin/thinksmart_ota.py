@@ -7,7 +7,6 @@ Never modifies third-party upstream update stubs (`update.py` / `thinksmart-upda
 """
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import hashlib
 import json
@@ -249,16 +248,22 @@ def build_local_status(
     cfg = load_ota_config(conf_path)
     inst = load_installed_version(state_dir)
     st = load_ota_state(state_dir)
-    check = st.get('check')
-    if isinstance(check, dict) and (check.get('local_commit'), check.get('local_version')) != (inst.get('commit'), inst.get('version')):
+    raw_check = st.get('check')
+    check = raw_check
+    stale_check_msg = ''
+    if isinstance(raw_check, dict) and (raw_check.get('local_commit'), raw_check.get('local_version')) != (inst.get('commit'), inst.get('version')):
         check = None
+        stale_check_msg = str(raw_check.get('message') or '')
+    msg = str(st.get('message') or '')
+    if stale_check_msg and not st.get('busy') and st.get('state', 'idle') == 'idle' and msg == stale_check_msg:
+        msg = ''
     bks = list_ota_backups(backups_dir)
     return {
         'ok': True,
         'busy': bool(st.get('busy')),
         'state': str(st.get('state') or 'idle'),
         'progress': int(st.get('progress') or 0),
-        'message': str(st.get('message') or ''),
+        'message': msg,
         'rolled_back': bool(st.get('rolled_back')),
         'last_error': str(st.get('last_error') or ''),
         'logs': list(st.get('logs') or [])[-12:],
@@ -496,6 +501,7 @@ def _run_direct_ctl_sync(payload: dict) -> dict:
 
 
 async def call_ota_ctl_async(payload: dict, timeout: float = 40.0) -> dict:
+    import asyncio
     if os.environ.get('THINKSMART_OTA_CTL_DIRECT') == '1':
         return await asyncio.get_running_loop().run_in_executor(None, _run_direct_ctl_sync, payload)
 

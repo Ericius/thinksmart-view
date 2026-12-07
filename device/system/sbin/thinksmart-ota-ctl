@@ -560,7 +560,17 @@ def _validate_install_path(path: Path) -> None:
 
 def _atomic_copy_in(src: Path, dst: Path, mode: int, owner: str, ids: tuple[int, int] | None = None) -> None:
     _validate_install_path(dst)
+    missing_dirs = []
+    probe = dst.parent
+    while not probe.exists() and probe.parent != probe:
+        missing_dirs.append(probe)
+        probe = probe.parent
     dst.parent.mkdir(parents=True, exist_ok=True)
+    ownership = ids or (_ubuntu_ids() if owner == 'ubuntu' else None)
+    if os.name != 'nt' and os.geteuid() == 0 and ownership and (owner == 'ubuntu' or ids is not None):
+        for md in reversed(missing_dirs):
+            with contextlib.suppress(OSError):
+                os.chown(md, *ownership)
     fd, name = tempfile.mkstemp(prefix=f'.{dst.name}.ota.', dir=dst.parent)
     tmp = Path(name)
     try:
@@ -695,9 +705,9 @@ _SHARED_LIB_MODS = {
 }
 
 
-def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_prefix: str, *, is_rollback: bool = False) -> None:
+def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_prefix: str, *, is_rollback: bool = False) -> set[str]:
     if _no_systemd():
-        return
+        return set()
     need_sys_reload = any(p.startswith('/etc/systemd/system/') for p in touched_paths)
     need_user_reload = any(p.startswith(('/home/ubuntu/.config/systemd/user/', '/etc/systemd/user/')) for p in touched_paths)
     def checked(result, label):
@@ -732,6 +742,7 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
     ordered = [m for m in MOD_ORDER if m in want_set] + sorted(want_set - set(MOD_ORDER))
     intercom_busy = os.path.exists('/run/user/1000/intercom-call-active')
 
+    restarted_mods: set[str] = set()
     for mod in ordered:
         if intercom_busy and mod in ('intercom', 'client'):
             if is_rollback:
@@ -766,12 +777,14 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
                 rc, _, err = _run_cmd(['systemctl', 'restart', unit], timeout=20)
                 checked((rc, '', err), unit)
                 restarted = (rc == 0)
-        if restarted and mod in MOD_PORTS:
-            try:
-                _wait_port(MOD_PORTS[mod], MOD_PORT_WAIT.get(mod, DEFAULT_PORT_WAIT))
-            except RuntimeError:
-                if not is_rollback:
-                    raise
+        if restarted:
+            restarted_mods.add(mod)
+            if mod in MOD_PORTS:
+                try:
+                    _wait_port(MOD_PORTS[mod], MOD_PORT_WAIT.get(mod, DEFAULT_PORT_WAIT))
+                except RuntimeError:
+                    if not is_rollback:
+                        raise
 
     if not intercom_busy and not os.path.exists('/run/user/1000/uxplay-mirroring-active'):
         if any(m in touched_mods for m in ('kiosk', 'home', 'client', 'monitor', 'qqmusic')) or 'thinksmart-kiosk.service' in changed_units:
@@ -779,6 +792,7 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
             if rc_k == 0:
                 checked(_run_cmd(['systemctl', 'restart', 'thinksmart-kiosk.service'], timeout=15), '触控屏')
     _restart_aux(touched_paths, intercom_busy, is_rollback=is_rollback)
+    return restarted_mods
 
 
 def _diagnose_issues(script: str = DIAGNOSE_SCRIPT) -> dict | None:
@@ -1007,7 +1021,8 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') 
     idle, reason = _device_is_idle_for_auto()
     if not idle:
         shutil.rmtree(bk_dir)
-        return _save_state(busy=False, state='idle', progress=0, message=f'设备正在使用，已暂缓更新（{reason}）')
+        msg_defer = f'设备正在使用，已暂缓更新（{reason}）'
+        return _save_state(busy=False, state='idle', progress=0, message=msg_defer, append_log=msg_defer)
     baseline = _health_baseline(dev_dir)
     # Leave a durable recovery record before modifying the first installed file.
     ota.atomic_write_json(_pending_path(), {'backup': bk_dir.name}, mode=0o600)
@@ -1017,9 +1032,9 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') 
             _atomic_copy_in(Path(it['local_path']), Path(it['disk_path']), int(it['mode']), str(it['owner']))
         _clean_pycache(root_prefix)
         _save_state(busy=True, state='restarting', progress=84, append_log=f'正在重启受影响的服务：{", ".join(sorted(touched_mods))}')
-        _restart_modules(touched_mods, touched_paths, root_prefix)
+        restarted_mods = _restart_modules(touched_mods, touched_paths, root_prefix)
         _save_state(busy=True, state='verifying', progress=92, append_log='正在运行整机唤醒与服务健康自检…')
-        ok_h, msg_h = _post_update_health_check(touched_mods, baseline)
+        ok_h, msg_h = _post_update_health_check(touched_mods | restarted_mods, baseline)
         if not ok_h:
             raise RuntimeError(msg_h)
         new_inst = {
@@ -1191,6 +1206,7 @@ def _device_is_idle_for_auto() -> tuple[bool, str]:
     if _no_systemd():
         return True, 'OK (sandbox)'
     flags = _ts_plugins.effective_flags() if _ts_plugins is not None else {}
+    step = '语音'
     try:
         voice = _voice_status()
         vp = voice['status']
@@ -1202,19 +1218,23 @@ def _device_is_idle_for_auto() -> tuple[bool, str]:
             for alarm in alarms.get('items', [])
         ):
             return False, '闹钟正在响铃或即将响铃'
+        step = '音乐'
         music = _read_local(8091, '/api/music/status?lite=1')
         if (music.get('playing') and not music.get('paused')) or any(
             music.get(key) for key in ('ambient', 'sleep_session', 'sleep_preview', 'sleep_wake', 'alarm_ringing')
         ):
             return False, '音乐或助眠正在运行'
+        step = '计时器'
         timer = _read_local(8095, '/api/home/timer').get('timer') or {}
         if timer.get('phase') in ('running', 'paused'):
             return False, '计时器正在运行'
         if flags.get('study', True):
+            step = '学习陪伴'
             study = _read_local(8093, '/api/study')
             if study.get('enabled') or (study.get('focus') or {}).get('phase'):
                 return False, '番茄专注正在运行'
         if flags.get('tutor', True):
+            step = '讲题'
             rc, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-tutor.service'], timeout=3)
             if rc == 0:
                 tutor = _read_local(8096, '/api/tutor/state')
@@ -1222,11 +1242,12 @@ def _device_is_idle_for_auto() -> tuple[bool, str]:
                 if tutor.get('recording') or (tutor.get('cowrite') or {}).get('enabled') or session.get('status') in ('thinking', 'streaming', 'running'):
                     return False, '讲题或录音正在运行'
         if flags.get('intercom', True):
+            step = '可视对讲'
             call = _read_local(18091, '/api/intercom/status', {'X-Intercom-Msg': '1'})
             if any(call.get(key) for key in ('in_call', 'viewers', 'listeners', 'mirroring')):
                 return False, '对讲或投屏正在运行'
     except Exception:
-        return False, '无法确认所有服务处于空闲状态'
+        return False, f'无法确认{step}服务处于空闲状态'
     return True, 'idle'
 
 

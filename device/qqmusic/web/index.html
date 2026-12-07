@@ -2715,7 +2715,7 @@ async function pollStatus(force = false, allowHidden = false) {
 
     updateAccountUi(st.user_profile);
     if (st.subsonic && typeof st.subsonic === 'object') {
-      const sSig = `${st.subsonic.active ? 1 : 0}|${st.subsonic.enabled ? 1 : 0}|${st.subsonic.name || ''}|${st.subsonic.url || ''}`;
+      const sSig = `${st.subsonic.active ? 1 : 0}|${st.subsonic.enabled ? 1 : 0}|${st.subsonic.name || ''}|${st.subsonic.url || ''}|${st.subsonic.username || ''}|${st.subsonic.has_password ? 1 : 0}|${st.subsonic_seq || 0}`;
       if (!lastSubSig) {
         lastSubSig = sSig;
         mySubsonicInfo = mySubsonicInfo || st.subsonic;
@@ -3288,7 +3288,7 @@ async function loadLibrary(forceRefresh = false) {
     mySubsonicInfo = data.subsonic || null;
     libraryLoaded = mySubsonicInfo?.ok !== false;
     if (mySubsonicInfo) {
-      lastSubSig = `${mySubsonicInfo.active ? 1 : 0}|${mySubsonicInfo.enabled ? 1 : 0}|${mySubsonicInfo.name || ''}|${mySubsonicInfo.url || ''}`;
+      lastSubSig = `${mySubsonicInfo.active ? 1 : 0}|${mySubsonicInfo.enabled ? 1 : 0}|${mySubsonicInfo.name || ''}|${mySubsonicInfo.url || ''}|${mySubsonicInfo.username || ''}|${mySubsonicInfo.has_password ? 1 : 0}|${mySubsonicInfo.subsonic_seq != null ? mySubsonicInfo.subsonic_seq : ((state && state.subsonic_seq) || 0)}`;
     }
     renderSearchSourceChips();
     if (currentTab === 'library') renderLibraryView(forceRefresh);
@@ -3585,7 +3585,8 @@ async function selectLibNasView(viewId, btnEl, force = false) {
   } catch (e) {
     if (!cached && libSource === 'nas' && libNasView === key && reqSeq === libReqSeq) {
       box._rSig = '';
-      box.innerHTML = '<div class="list-empty">NAS 曲目加载失败，请检查网络连接</div>';
+      const msg = (e && e.message && e.message !== 'Failed to fetch') ? e.message : 'NAS 曲目加载失败，请检查网络连接';
+      box.innerHTML = `<div class="list-empty">${esc(msg)}</div>`;
     }
   }
 }

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 try:
     import fcntl
@@ -20,7 +19,7 @@ except ImportError:
     pwd = None
 import subprocess
 import sys
-import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -142,6 +141,7 @@ def _query_unit_live(scope: str, units: tuple[str, ...], snapshot: dict | None =
     any_enabled = False
     total_pss = 0.0
     got_pss = False
+    has_service = any(not u.endswith('.socket') for u in units if u not in tp.FORBIDDEN_UNITS)
     for u in units:
         if u in tp.FORBIDDEN_UNITS:
             continue
@@ -156,7 +156,7 @@ def _query_unit_live(scope: str, units: tuple[str, ...], snapshot: dict | None =
             en = act or (uf not in ('disabled', 'masked', 'not-found', ''))
             raw_pid = props.get('MainPID', '0')
             pid = int(raw_pid) if raw_pid.isdigit() else 0
-            if act:
+            if act and (not has_service or not u.endswith('.socket')):
                 any_active = True
             if en:
                 any_enabled = True
@@ -168,7 +168,7 @@ def _query_unit_live(scope: str, units: tuple[str, ...], snapshot: dict | None =
         else:
             rc_a, _, _ = _run_sys_cmd(scope, ['is-active', '--quiet', u], timeout=4)
             rc_e, out_e, _ = _run_sys_cmd(scope, ['is-enabled', u], timeout=4)
-            if rc_a == 0:
+            if rc_a == 0 and (not has_service or not u.endswith('.socket')):
                 any_active = True
             if out_e not in ('disabled', 'masked', 'not-found', ''):
                 any_enabled = True
@@ -222,6 +222,7 @@ def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
 
 
 def _write_plugins_file(flags: dict[str, bool]) -> Path:
+    import tempfile
     target = tp.plugins_file_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -269,10 +270,17 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
             'user': _query_unit_properties('user', user_units),
         }
     else:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            fut_sys = pool.submit(_query_unit_properties, 'system', sys_units)
-            fut_usr = pool.submit(_query_unit_properties, 'user', user_units)
-            snapshots = {'system': fut_sys.result(), 'user': fut_usr.result()}
+        snapshots = {}
+        def _fill_sys():
+            snapshots['system'] = _query_unit_properties('system', sys_units)
+        def _fill_usr():
+            snapshots['user'] = _query_unit_properties('user', user_units)
+        t_sys = threading.Thread(target=_fill_sys, daemon=True)
+        t_usr = threading.Thread(target=_fill_usr, daemon=True)
+        t_sys.start()
+        t_usr.start()
+        t_sys.join()
+        t_usr.join()
     for spec in tp.PLUGIN_SPECS:
         pid = spec['id']
         en = bool(raw.get(pid, True))

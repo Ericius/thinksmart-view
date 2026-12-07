@@ -6,7 +6,6 @@ or unreadable config — fails open (all plugins enabled) for backward compatibi
 """
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import json
 import os
@@ -135,7 +134,7 @@ PLUGIN_SPECS = (
         'nav_pages': (),
         'home_tile': '',
         'admin_view': 'study',
-        'port': 8094,
+        'port': 8093,
     },
     {
         'id': 'airplay',
@@ -338,7 +337,7 @@ PLUGIN_SPECS = (
         'nav_pages': (),
         'home_tile': '',
         'admin_view': 'call',
-        'port': 8093,
+        'port': 18091,
     },
 )
 
@@ -593,6 +592,7 @@ def _run_direct_ctl_sync(payload: dict) -> dict:
 
 async def call_plugin_ctl_async(payload: dict, timeout: float = 35.0) -> dict:
     """Send one bounded JSON command to thinksmart-plugin-ctl root socket (or direct mode in tests)."""
+    import asyncio
     if os.environ.get('THINKSMART_PLUGIN_CTL_DIRECT') == '1':
         return await asyncio.get_running_loop().run_in_executor(None, _run_direct_ctl_sync, payload)
 

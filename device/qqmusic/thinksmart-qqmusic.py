@@ -61,6 +61,7 @@ import thinksmart_subsonic as subsonic
 
 _NAS_STREAMS = {}
 _NAS_STREAM_LOCK = threading.Lock()
+_SUBSONIC_CFG_SEQ = 0
 _NAS_AUDIO_FORMATS = 'flac,wav,mp3,mov,ogg,aac,asf,ape,aiff,dsf,iff,wv,tta,matroska,mpegts,ac3,eac3,amr,au,mpc,mpc8'
 
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
@@ -4391,6 +4392,7 @@ class QQMusicEngine:
         self._proc = None
         self._proc2 = None
         self._pacat = None
+        self._active_nas_tickets = set()
         self._gen = 0
         self._starting_gen = -1
         self._fail_streak = 0
@@ -6797,6 +6799,7 @@ class QQMusicEngine:
                     'sleep_preview': self._preview_public_locked(),
                     'sleep_wake': bool(getattr(self, '_wake', None)),
                     'fav_seq': _DIR201_GEN,
+                    'subsonic_seq': _SUBSONIC_CFG_SEQ,
                     'track': lite_track,
                 }
             else:
@@ -6894,6 +6897,7 @@ class QQMusicEngine:
             'sleep_preview': prev_pub,
             'sleep_wake': bool(getattr(self, '_wake', None)),
             'fav_seq': _DIR201_GEN,
+            'subsonic_seq': _SUBSONIC_CFG_SEQ,
             'user_profile': cfg.get('user_profile'),
             'quality_level': cfg.get('quality_level', 'lossless'),
             'radio_audio_mode': _get_radio_audio_mode(cfg),
@@ -7853,6 +7857,12 @@ class QQMusicEngine:
         self._gen += 1
         p2 = getattr(self, '_proc2', None)
         had_proc = self._proc is not None or p2 is not None or self._pacat is not None
+        active_tickets = getattr(self, '_active_nas_tickets', None)
+        if active_tickets:
+            with _NAS_STREAM_LOCK:
+                for tkt in active_tickets:
+                    _NAS_STREAMS.pop(tkt, None)
+            active_tickets.clear()
         for p in (self._proc, p2, self._pacat):
             if p is not None:
                 try:
@@ -8113,11 +8123,24 @@ class QQMusicEngine:
             self._advance_on_eof(gen, force_next=True)
             return
         ticket = secrets.token_urlsafe(24)
-        with _NAS_STREAM_LOCK:
-            _NAS_STREAMS[ticket] = (cfg, sid, str(cfg.get('quality_level') or 'lossless'))
+        with self._lock:
+            if gen != self._gen or not self.playing or self.paused:
+                if self._starting_gen == gen:
+                    self._starting_gen = -1
+                return
+            tickets_set = getattr(self, '_active_nas_tickets', None)
+            if tickets_set is None:
+                tickets_set = self._active_nas_tickets = set()
+            tickets_set.add(ticket)
+            with _NAS_STREAM_LOCK:
+                _NAS_STREAMS[ticket] = (cfg, sid, str(cfg.get('quality_level') or 'lossless'))
         try:
             self._decode_worker(gen, track, seek_sec, ticket=ticket, nas_config=cfg)
         finally:
+            with self._lock:
+                tickets_set = getattr(self, '_active_nas_tickets', None)
+                if tickets_set is not None:
+                    tickets_set.discard(ticket)
             with _NAS_STREAM_LOCK:
                 _NAS_STREAMS.pop(ticket, None)
 
@@ -9426,7 +9449,7 @@ def make_app(ctrl_pool=None) -> web.Application:
 
     toplist_http_memo = {}
     _orig_qq_toplist = qq_toplist
-    playlists_http_memo = {'sig': None, 'body': b'', 'etag': ''}
+    playlists_http_memo = {}
     lyrics_http_memo = {'key': None, 'body': b'', 'etag': ''}
     _FAV_MID_RE = re.compile(r'[0-9A-Za-z]{6,24}')
 
@@ -9474,13 +9497,15 @@ def make_app(ctrl_pool=None) -> web.Application:
 
     async def playlists(req):
         force = req.query.get('refresh') == '1'
+        refresh_nas = req.query.get('refresh_nas') == '1'
         loop = asyncio.get_running_loop()
         cfg = load_config()
         sub_pub = subsonic.public_subsonic_config(cfg)
         include_nas = req.query.get('nas') != '0'
         include_qq = req.query.get('qq') != '0'
+        force_bypass = force or (include_nas and refresh_nas)
         sub_task = (
-            loop.run_in_executor(nas_io, subsonic.get_playlists, cfg, 3.5, req.query.get('refresh_nas') == '1')
+            loop.run_in_executor(nas_io, subsonic.get_playlists, cfg, 3.5, refresh_nas)
             if include_nas and sub_pub.get('active')
             else asyncio.sleep(0, result=([], None))
         )
@@ -9490,8 +9515,9 @@ def make_app(ctrl_pool=None) -> web.Application:
             loop.run_in_executor(None, _cached_local_500),
             sub_task,
         )
-        sub_info = {**sub_pub, 'ok': (sub_err is None), 'error': sub_err or ''}
+        sub_info = {**sub_pub, 'subsonic_seq': _SUBSONIC_CFG_SEQ, 'ok': (sub_err is None), 'error': sub_err or ''}
         usb_on = _usb_mounted()
+        mkey = (include_qq, include_nas)
         psig = (
             include_nas,
             include_qq,
@@ -9504,8 +9530,9 @@ def make_app(ctrl_pool=None) -> web.Application:
             tuple((p.get('id'), p.get('count'), p.get('name')) for p in sub_pls if isinstance(p, dict)),
             tuple(sub_info.items()),
         )
-        if not force and playlists_http_memo['sig'] == psig and playlists_http_memo['etag']:
-            raw_b, etag = playlists_http_memo['body'], playlists_http_memo['etag']
+        memo_hit = playlists_http_memo.get(mkey)
+        if not force_bypass and memo_hit and memo_hit.get('sig') == psig and memo_hit.get('etag'):
+            raw_b, etag = memo_hit['body'], memo_hit['etag']
         else:
             raw_b = _COMPACT_DUMPS({
                 'ok': True,
@@ -9516,11 +9543,9 @@ def make_app(ctrl_pool=None) -> web.Application:
                 'subsonic_playlists': sub_pls,
             }).encode('utf-8')
             etag = f'"pl-{_hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
-            playlists_http_memo['sig'] = psig
-            playlists_http_memo['body'] = raw_b
-            playlists_http_memo['etag'] = etag
+            playlists_http_memo[mkey] = {'sig': psig, 'body': raw_b, 'etag': etag}
         hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
-        if not force and etag_matches(req.headers.get('If-None-Match'), etag):
+        if not force_bypass and etag_matches(req.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
@@ -9556,7 +9581,7 @@ def make_app(ctrl_pool=None) -> web.Application:
             if not isinstance(body.get('on'), bool):
                 return web.json_response({'ok': False, 'error': '要收藏还是取消没说清'}, status=400)
             res = await loop.run_in_executor(nas_io, subsonic.set_star, cfg, sid, body['on'])
-            playlists_http_memo['sig'] = None
+            playlists_http_memo.clear()
             if res.get('ok'):
                 _bump_fav_seq()
             return web.json_response(res, status=200 if res.get('ok') else 400)
@@ -10033,6 +10058,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         want_test = bool(body.get('test'))
 
         def _save_sub():
+            global _SUBSONIC_CFG_SEQ
             with _CFG_LOCK:
                 cfg = load_config()
                 prev_sub = cfg.get('subsonic') if isinstance(cfg.get('subsonic'), dict) else None
@@ -10041,8 +10067,9 @@ def make_app(ctrl_pool=None) -> web.Application:
                     return None, err or '无效配置'
                 cfg['subsonic'] = norm
                 save_config(cfg)
+            _SUBSONIC_CFG_SEQ += 1
             subsonic.clear_caches()
-            playlists_http_memo['sig'] = None
+            playlists_http_memo.clear()
             return norm, None
 
         loop = asyncio.get_running_loop()

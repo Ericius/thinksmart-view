@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 import aiohttp
 from aiohttp import web
 
-from . import __version__, assistant
+from . import __version__, assistant, plugins as _plugins
 from .app import local_ip
 
 try:
@@ -229,6 +229,8 @@ def register(app, client, origin_ok):
         return {'home': {k: data.get(k) for k in ('city', 'extra_cities')} if st == 200 and data else None}
 
     async def read_study():
+        if not _plugins.is_plugin_enabled('study'):
+            return {'study': {'disabled': True}}
         st, data = await ask(STUDY + '/api/study/config', timeout=2.5)
         if st != 200 or not data or any(data.get(k) is None for k in STUDY_KEYS):
             return {'study': None}
@@ -281,10 +283,10 @@ def register(app, client, origin_ok):
                 raise Failed(str((data or {}).get('error') or '语音网关没有响应，稍后再试'), 400 if st == 400 else 502)
             if isinstance(data, dict) and 'tts' in data:
                 _saved_voice_snap = {k: v for k, v in data.items() if k not in ('ok', 'changed', 'note')}
-            if set(rest) & {
+            if (set(rest) & {
                 'tts_engine', 'edge_voice', 'edge_rate', 'edge_pitch', 'edge_volume',
                 'huoshan_rate', 'huoshan_loudness', 'openai_speed',
-            }:
+            }) and _plugins.is_plugin_enabled('study'):
                 study_payload = {'clear_cache': True}
                 if isinstance(rest.get('edge_voice'), str) and rest['edge_voice'].strip():
                     study_payload['edge_voice'] = rest['edge_voice'].strip()
@@ -326,6 +328,8 @@ def register(app, client, origin_ok):
         return res.get('note') or ''
 
     async def set_study(values):
+        if not _plugins.is_plugin_enabled('study'):
+            raise Failed('书桌学习陪伴插件已在插件中心关闭', 409)
         bad = set(values) - STUDY_KEYS
         if bad or not values:
             raise Failed(f'不支持的设置项：{sorted(bad)[0]}' if bad else '没有要保存的内容', 400)
