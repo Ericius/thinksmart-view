@@ -260,7 +260,7 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
         'raw_flags': {it['id']: it['enabled'] for it in items},
         'groups': [dict(g) for g in tp.PLUGIN_GROUPS],
         'plugins': items,
-        'presets': [{'id': p['id'], 'name': p['name'], 'desc': p['desc'], 'plugins': dict(p['plugins'])} for p in tp.PLUGIN_PRESETS],
+        'presets': [],
         'core': [dict(c) for c in tp.CORE_LOCKED],
         'active_service_mb': round(active_mb, 1) if not _no_systemctl() else None,
         'saved_est_mb': round(saved_est_mb, 1),
@@ -292,11 +292,7 @@ def handle_request(req: object) -> dict:
     updates: dict[str, bool] = {}
 
     if action == 'preset':
-        pid = str(req.get('preset') or '').strip()
-        preset = tp.PRESET_BY_ID.get(pid)
-        if not preset:
-            return {'ok': False, 'error': f'未知预设模板: {pid}'}
-        updates = dict(preset['plugins'])
+        return {'ok': False, 'error': '已取消快捷场景模板，请手动逐项开关插件'}
     elif action == 'set':
         expanded, err = tp.expand_plugin_updates(req.get('plugins'))
         if err or expanded is None:
@@ -353,10 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     elif cmd == 'apply':
         res = handle_request({'action': 'apply'})
     elif cmd == 'preset':
-        if len(args) < 2:
-            res = {'ok': False, 'error': '用法: thinksmart-plugin-ctl preset <full|family_kids|audio_clock|minimal>'}
-        else:
-            res = handle_request({'action': 'preset', 'preset': args[1]})
+        res = {'ok': False, 'error': '已取消快捷场景模板，请手动逐项开关插件'}
     elif cmd == 'set':
         plg: dict[str, bool] = {}
         for item in args[1:]:

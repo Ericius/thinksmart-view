@@ -69,14 +69,11 @@ def validate_ctl_payload(body: dict) -> tuple[dict | None, str | None]:
     m = _load_mod()
     if m is None:
         return None, '插件控制模块未安装'
-    if isinstance(body.get('preset'), str) and body['preset'].strip():
-        pid = body['preset'].strip()
-        if pid not in m.PRESET_BY_ID:
-            return None, '未知固件预设模板'
-        return {'action': 'preset', 'preset': pid}, None
+    if 'preset' in body and body['preset'] is not None:
+        return None, '已取消快捷场景模板，请手动逐项开关插件'
     plg, err = m.expand_plugin_updates(body.get('plugins'))
     if not err and plg is not None:
         return {'action': 'set', 'plugins': plg}, None
     if isinstance(body.get('plugins'), dict):
         return None, err or '请求包含无效插件开关'
-    return None, '请求需包含 preset 或 plugins 字段'
+    return None, '请求需包含 plugins 开关字典'

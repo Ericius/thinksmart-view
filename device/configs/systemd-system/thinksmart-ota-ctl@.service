@@ -1,0 +1,14 @@
+[Unit]
+Description=ThinkSmart View privileged GitHub OTA worker (%i)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/sbin/thinksmart-ota-ctl serve-sock
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=65
+Nice=5

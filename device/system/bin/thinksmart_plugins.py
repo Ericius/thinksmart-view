@@ -41,6 +41,7 @@ FORBIDDEN_UNITS = frozenset({
     'display-guard', 'display-guard.service',
     'vcnl4200-proximity-daemon', 'vcnl4200-proximity-daemon.service',
     'thinksmart-gpu-watchdog', 'thinksmart-gpu-watchdog.service',
+    'thinksmart-qqmusic', 'thinksmart-qqmusic.service',
 })
 
 CORE_LOCKED = (
@@ -49,6 +50,9 @@ CORE_LOCKED = (
     {'id': 'home', 'name': '桌面时钟与系统底座', 'desc': '主时钟、农历、节假日与系统设置底座'},
     {'id': 'display', 'name': '屏幕显示与触控守护', 'desc': 'Weston 合成器、WebKit 容器、光感调光与重力转屏'},
     {'id': 'admin', 'name': '统一管理后台与门控反代', 'desc': '局域网/隧道管理入口及密码与外网安全门控'},
+    {'id': 'desktop_ui', 'name': '桌面天气与月历', 'desc': '主页实时天气预报与右侧月历卡片（常驻以保持桌面统一视觉）'},
+    {'id': 'qqmusic', 'name': 'QQ 音乐与广播电台', 'desc': '无损音乐、广播电台、U 盘曲库与助眠声景引擎（常驻保护）'},
+    {'id': 'messages', 'name': '家庭留言与语音传话', 'desc': '手机与屏幕双向留言、日程提醒与到家播报（常驻保护）'},
 )
 
 PLUGIN_GROUPS = (
@@ -73,13 +77,7 @@ PLUGIN_GROUPS = (
     {
         'id': 'family',
         'name': '家庭生活与沟通',
-        'desc': '按家里实际需要单独开启闹钟、留言、吃药、倒数日与可视对讲',
-        'bulk_toggle': True,
-    },
-    {
-        'id': 'desktop',
-        'name': '桌面显示组件',
-        'desc': '控制主页天气预报与右侧月历卡片显示',
+        'desc': '按家里实际需要单独开启闹钟、吃药、倒数日与可视对讲',
         'bulk_toggle': True,
     },
 )
@@ -91,22 +89,6 @@ GROUP_ALIASES: dict[str, tuple[str, ...]] = {
 
 PLUGIN_SPECS = (
     # Group 1: background systemd services (stop/disable frees RAM & CPU)
-    {
-        'id': 'qqmusic',
-        'kind': 'service',
-        'group': 'services',
-        'name': 'QQ 音乐与广播电台',
-        'desc': '独立无损 QQ 音乐、76 广播电台、U 盘曲库与助眠声景引擎',
-        'scope': 'system',
-        'units': ('thinksmart-qqmusic.service',),
-        'est_mb': 65,
-        'default': True,
-        'mcp_tools': ('self.music.play', 'self.music.control', 'self.music.sleep_timer', 'self.music.ambient'),
-        'nav_pages': ('music', 'radio'),
-        'home_tile': 'music',
-        'admin_view': 'songs',
-        'port': 8091,
-    },
     {
         'id': 'tutor',
         'kind': 'service',
@@ -276,7 +258,6 @@ PLUGIN_SPECS = (
         'group': 'focus_sleep',
         'name': '助眠睡眠',
         'desc': '自然声、白噪音、QQ 助眠歌单、夜间画面与温柔叫醒',
-        'parent': 'qqmusic',
         'scope': 'feature',
         'units': (),
         'est_mb': 0,
@@ -287,7 +268,7 @@ PLUGIN_SPECS = (
         'admin_view': '',
         'port': 0,
     },
-    # Group 4: family life & communication (5 features)
+    # Group 4: family life & communication (4 toggleable features)
     {
         'id': 'alarms',
         'kind': 'feature',
@@ -309,22 +290,6 @@ PLUGIN_SPECS = (
         'nav_pages': ('alarms',),
         'home_tile': '',
         'admin_view': '',
-        'port': 0,
-    },
-    {
-        'id': 'messages',
-        'kind': 'feature',
-        'group': 'family',
-        'name': '家庭留言与语音传话',
-        'desc': '手机与屏幕双向文字/语音留言、日常事项提醒与「我到家了」',
-        'scope': 'feature',
-        'units': (),
-        'est_mb': 0,
-        'default': True,
-        'mcp_tools': ('self.home.message', 'self.home.reminder'),
-        'nav_pages': ('messages',),
-        'home_tile': '',
-        'admin_view': 'msg',
         'port': 0,
     },
     {
@@ -375,77 +340,13 @@ PLUGIN_SPECS = (
         'admin_view': 'call',
         'port': 8093,
     },
-    # Group 5: desktop display widgets (2 features)
-    {
-        'id': 'weather',
-        'kind': 'feature',
-        'group': 'desktop',
-        'name': '多城天气与 7 日预报',
-        'desc': '主页实时天气、3 日预报条、7 日空气质量详情与设置天气栏',
-        'scope': 'feature',
-        'units': (),
-        'est_mb': 0,
-        'default': True,
-        'mcp_tools': (),
-        'nav_pages': ('weather',),
-        'home_tile': '',
-        'admin_view': '',
-        'port': 0,
-    },
-    {
-        'id': 'calendar',
-        'kind': 'feature',
-        'group': 'desktop',
-        'name': '桌面月历卡片',
-        'desc': '主页右侧公农历节假日月历与左右滑月',
-        'scope': 'feature',
-        'units': (),
-        'est_mb': 0,
-        'default': True,
-        'mcp_tools': (),
-        'nav_pages': (),
-        'home_tile': '',
-        'admin_view': '',
-        'port': 0,
-    },
 )
 
 PLUGIN_BY_ID = {spec['id']: spec for spec in PLUGIN_SPECS}
 DEFAULT_FLAGS = {spec['id']: bool(spec.get('default', True)) for spec in PLUGIN_SPECS}
 
-PLUGIN_PRESETS = (
-    {
-        'id': 'full',
-        'name': '全功能满血版',
-        'desc': '开启全部 19 项功能，适合完整家庭 AI 伴学与多媒体终端',
-        'plugins': {spec['id']: True for spec in PLUGIN_SPECS},
-    },
-    {
-        'id': 'family_kids',
-        'name': '家庭亲子学习版',
-        'desc': '保留讲题、音乐、伴学、工具箱与生活提醒，关闭极客服务器监控',
-        'plugins': {spec['id']: (spec['id'] != 'monitor') for spec in PLUGIN_SPECS},
-    },
-    {
-        'id': 'audio_clock',
-        'name': '极简时钟音箱版',
-        'desc': '保留 QQ 音乐、助眠、投屏、代理、闹钟留言、天气与月历（省约 116 MB 内存）',
-        'plugins': {
-            spec['id']: (spec['id'] in {'qqmusic', 'airplay', 'mihomo', 'sleep', 'alarms', 'messages', 'weather', 'calendar'})
-            for spec in PLUGIN_SPECS
-        },
-    },
-    {
-        'id': 'minimal',
-        'name': '纯小智语音纯净版',
-        'desc': '关闭全部 6 项独立后台服务，仅留小智语音、闹钟留言、天气与月历（省约 255 MB 内存）',
-        'plugins': {
-            spec['id']: (spec['id'] in {'alarms', 'messages', 'weather', 'calendar'})
-            for spec in PLUGIN_SPECS
-        },
-    },
-)
-PRESET_BY_ID = {p['id']: p for p in PLUGIN_PRESETS}
+PLUGIN_PRESETS = ()
+PRESET_BY_ID: dict[str, dict] = {}
 
 _NAV_PAGE_TO_PLUGIN = {'tools': 'toolbox'}
 for _spec in PLUGIN_SPECS:

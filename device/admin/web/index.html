@@ -431,8 +431,6 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
   margin-top: 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
   padding: 12px 16px; border-radius: 18px; background: var(--surface); border: 1px solid var(--edge);
 }
-.plg-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin-top: 12px; }
-@media (max-width: 599px) { .plg-presets { grid-template-columns: 1fr; } }
 .plg-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .plg-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px;
@@ -447,6 +445,16 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .plg-grp-card { margin-top: 12px; }
 .plg-grp-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .plg-grp-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.ota-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ota-ver { font-size: 14px; font-weight: 700; color: var(--ink); margin-top: 4px; }
+.ota-msg { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.ota-err { font-size: 12px; color: var(--danger); margin-top: 4px; }
+.ota-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 8px; max-width: 420px; }
+.ota-bar i { display: block; height: 100%; background: var(--accent); transition: width 0.25s ease; }
+.ota-notes { margin-top: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 12px; color: var(--muted); white-space: pre-wrap; max-height: 140px; overflow: auto; }
+.ota-logs { margin-top: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); max-height: 120px; overflow: auto; }
+.ota-bk-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.ota-bk-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); font-size: 12px; }
 .plg-sw {
   position: relative; flex-shrink: 0; width: 52px; height: 30px; border-radius: 999px; border: none; padding: 0;
   background: var(--line); cursor: pointer; transition: background .18s ease;
@@ -1952,6 +1960,57 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
             </div>
           </div>
 
+          <div class="card" id="cfgOtaCard">
+            <h3>GitHub 在线更新（仅稳定版 Release）</h3>
+            <div class="ota-head">
+              <div style="flex:1;min-width:220px;">
+                <div class="ota-ver" id="otaVerTxt">正在读取更新状态…</div>
+                <div class="ota-msg" id="otaMsgTxt"></div>
+                <div class="ota-err" id="otaErrTxt" style="display:none;"></div>
+                <div class="ota-bar" id="otaBarWrap" style="display:none;"><i id="otaBarFill" style="width:0%;"></i></div>
+                <div class="ota-notes" id="otaNotesBox" style="display:none;"></div>
+                <div class="ota-logs" id="otaLogsBox" style="display:none;"></div>
+              </div>
+              <div class="btn-row" style="margin-top:0;">
+                <button class="btn primary" type="button" id="btnOtaCheck">检查更新</button>
+                <button class="btn" type="button" id="btnOtaApply" style="display:none;">立即更新</button>
+              </div>
+            </div>
+            <div class="row" style="margin-top:12px;">
+              <div>
+                <label for="otaRepoInp">GitHub 仓库 (owner/repo)</label>
+                <input id="otaRepoInp" placeholder="fubin0478/thinksmart-view">
+              </div>
+              <div>
+                <label for="otaMirrorInp">可选 HTTPS 加速镜像（可留空）</label>
+                <input id="otaMirrorInp" placeholder="https://example.com">
+              </div>
+            </div>
+            <div class="row">
+              <div>
+                <label for="otaAutoSel">凌晨 03:30 空闲自动更新</label>
+                <select id="otaAutoSel">
+                  <option value="0">关闭（手动检查后更新，默认）</option>
+                  <option value="1">开启（仅通话/投屏/专注空闲时静默更新）</option>
+                </select>
+              </div>
+              <div>
+                <label for="otaProxySel">优先尝试本机代理 (127.0.0.1:7890)</label>
+                <select id="otaProxySel">
+                  <option value="1">开启（失败后自动回退直连 / 镜像）</option>
+                  <option value="0">关闭（直接连 GitHub 或镜像）</option>
+                </select>
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top:8px;">
+              <button class="btn" type="button" id="btnOtaSaveCfg">保存更新设置</button>
+            </div>
+            <div style="margin-top:12px;">
+              <div class="muted" style="font-size:12px;">历史回滚快照（最多保留 3 份，安装新版本或启动异常会自动触发回滚）</div>
+              <div class="ota-bk-list" id="otaBkList"><div class="muted">暂无回滚快照</div></div>
+            </div>
+          </div>
+
           <div class="card" id="cfgBackupCard">
             <div class="card-hd">
               <h2>整机配置备份导出与恢复</h2>
@@ -1972,7 +2031,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <h2>系统维护与服务热控</h2>
               <span class="pill" id="sysHealthPill"><i></i>检测中</span>
             </div>
-            <p class="muted small" style="margin:6px 0 0">联想 View × 小智 一体化自主维护系统：支持热重载配置、平滑重启语音服务或安全重启整机。</p>
+            <p class="muted small" style="margin:6px 0 0">联想 View × 小智 终端服务维护：支持热重载配置、平滑重启语音服务或安全重启整机。</p>
             <div class="stats" id="sysHwStats" hidden>
               <div class="stat"><span>机身存储剩余</span><b id="hwDiskFree">—</b></div>
               <div class="stat"><span>可用运行内存</span><b id="hwMemAvail">—</b></div>
@@ -2020,8 +2079,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                 <button class="btn sm" type="button" id="btnPlgRefresh"><svg class="i s"><use href="#i-refresh"/></svg>刷新状态</button>
               </div>
             </div>
-            <p class="muted small" style="margin:6px 0 0">适合刚刷完固件的新用户或按家庭需求精简：关闭后台服务会真正停止对应进程并释放内存，保留全部历史数据，随时可再打开；隐藏的桌面/语音功能也会同步从小智工具列表里移除，缩短回答耗时。</p>
-            <div class="plg-presets" id="plgPresetGrid"></div>
+            <p class="muted small" style="margin:6px 0 0">全手动按需开关各独立后台与桌面功能：关闭后台服务会真正停止对应进程并释放内存（保留全部历史数据）；桌面天气、月历、QQ 音乐与家庭留言固定常驻以维持统一桌面美观；隐藏的插件会同步从小智语音工具列表移除。</p>
           </div>
 
           <div class="card">
@@ -2032,7 +2090,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
           <div id="plgFeatureList"></div>
 
           <div class="card">
-            <div class="card-hd"><h2>系统核心底座（永久保护，防止误关失声或黑屏）</h2></div>
+            <div class="card-hd"><h2>系统核心与桌面常驻（永久保护，维持统一桌面美观与底座稳定）</h2></div>
             <div class="chips" id="plgCoreChips" style="margin-top:8px"></div>
           </div>
         </div>
@@ -2290,7 +2348,7 @@ function buildNav() {
   $('tabs').innerHTML = VIEWS.map(v => `<button class="tab" type="button" data-go="${v.id}" aria-label="${v.t}" title="${v.t}">${ico(v.i)}<span class="tl">${v.t}</span><span class="ts">${v.s || v.t}</span><span class="dot" hidden></span></button>`).join('');
   document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
 }
-const ADMIN_VIEW_TO_PLUGIN = { study: 'study', tutor: 'tutor', songs: 'qqmusic', call: 'intercom', msg: 'messages', cd: 'countdown' };
+const ADMIN_VIEW_TO_PLUGIN = { study: 'study', tutor: 'tutor', call: 'intercom', cd: 'countdown' };
 let adminPluginFlags = {};
 function adminViewAllowed(id) {
   const pid = ADMIN_VIEW_TO_PLUGIN[id];
@@ -2374,7 +2432,7 @@ function enterView(id) {
     toast('用家里局域网地址打开时，浏览器不让网页用手机的麦克风和摄像头：看画面、监听、文字留言都正常；要回话或录语音，请连上 VPS 节点用 https 地址。', '', null, 9000);
   }
   if (id === 'songs') { loadSongs(); loadNowPlaying(); }
-  if (id === 'cfg') { loadSettings(); if (cfgUi.tab === 'clash') clashEnter(); if (cfgUi.tab === 'plugins') loadPlugins(); }
+  if (id === 'cfg') { loadSettings(); if (cfgUi.tab === 'clash') clashEnter(); if (cfgUi.tab === 'plugins') loadPlugins(); if (cfgUi.tab === 'extra') loadOta(true); }
   syncTimers();
 }
 function leaveView(id) {
@@ -3598,7 +3656,8 @@ function switchCfgTab(tab, skipEnter) {
   if (prev === 'llm' && tab !== 'llm') { stopCallLearnPoll(); }
   if (!skipEnter && cur === 'cfg' && tab === 'clash') clashEnter();
   if (!skipEnter && cur === 'cfg' && tab === 'plugins') loadPlugins();
-  if (!skipEnter && cur === 'cfg' && tab === 'extra') loadBackupInfo();
+  if (!skipEnter && cur === 'cfg' && tab === 'extra') { loadBackupInfo(); loadOta(); }
+  if (prev === 'extra' && tab !== 'extra') stopOtaPoll();
 }
 try {
   const savedCtab = sessionStorage.getItem('adm-cfg-tab');
@@ -3622,7 +3681,7 @@ async function loadSettings() {
     renderSettings(j, new Set(cfgDirty));   // 改了没保存的分组不覆盖（切出去复制密钥再回来也还在）
     if (cur === 'cfg') {
       loadChatHistory();
-      if (cfgUi.tab === 'extra') loadBackupInfo();
+      if (cfgUi.tab === 'extra') { loadBackupInfo(); loadOta(true); }
     }
   } catch (e) {
     toast(e.message);
@@ -3634,7 +3693,7 @@ const cfgDirty = new Set();
 let qwJwtDirty = false;
 const CFG_GROUP_NAMES = { llm: '大模型', memory: '长期记忆', voice: '语音', failover: '主备容灾线路', apis: '天气与搜索', study: '学习视觉', device: '大屏显示与声音', nezha: '探针', qqmusic: '音乐音质' };
 function cfgGroupOf(el) {
-  if (!el || !el.closest || el.closest('#cfgPwCard') || el.closest('#cfgSysUpdCard') || el.closest('#cfgBackupCard') || el.closest('#qwJwtBox')) return '';
+  if (!el || !el.closest || el.closest('#cfgPwCard') || el.closest('#cfgSysUpdCard') || el.closest('#cfgOtaCard') || el.closest('#cfgBackupCard') || el.closest('#qwJwtBox')) return '';
   if (el.closest('#cfgMemCard')) return 'memory';
   if (el.closest('#cfgFailoverCard')) return 'failover';
   if (el.closest('#cfgDevCard')) return 'device';
@@ -3668,8 +3727,8 @@ function setCfgDirty(g, on) {
 }
 (() => {
   const view = document.querySelector('[data-view="cfg"]');
-  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'clashDnsHost', 'clashLogLevel', 'clashFindProc', 'clashTcpConc', 'clashUniDelay', 'clashSniffing', 'clashIpv6', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp']);
-  const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup']);
+  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'clashDnsHost', 'clashLogLevel', 'clashFindProc', 'clashTcpConc', 'clashUniDelay', 'clashSniffing', 'clashIpv6', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']);
+  const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg']);
   const onEdit = e => {
     const t = e.target;
     if (t && t.matches && t.matches('input, select, textarea') && !notSetting.has(t.id)) setCfgDirty(cfgGroupOf(t), true);
@@ -4793,10 +4852,11 @@ function renderSettings(j, keep) {
     hp.innerHTML = '<i></i>待读取';
   }
   const verParts = [];
-  if (up.self_managed) verParts.push('自主维护版（已停用第三方在线更新）');
-  if (up.native_hub_modules) verParts.push(`原生网关增强 ${up.native_hub_modules} 项`);
-  if (up.client_current) verParts.push(`语音客户端 v${up.client_current}${up.client_available ? ' → 可升 v' + up.client_available : ''}`);
-  if (up.system_current) verParts.push(`系统固件层 v${up.system_current}${up.system_available ? ' → 可升 v' + up.system_available : ''}`);
+  if (up.client_current) {
+    const cv = String(up.client_current).replace(/-self(?:\+[0-9a-f]+)?$/i, '').replace(/^v/i, '');
+    verParts.push(`版本 ${cv || '1.0.0'}${up.client_available ? ' → 可升 v' + up.client_available : ''}`);
+  }
+  if (up.system_current && up.system_current !== up.client_current) verParts.push(`系统层 v${up.system_current}${up.system_available ? ' → 可升 v' + up.system_available : ''}`);
   if (hv.short) {
     let hTxt = `小智中枢 ${hv.short}`;
     if (hubRunning) {
@@ -4821,7 +4881,7 @@ function renderSettings(j, keep) {
   if (up.job_message) verParts.push(`最近任务：${up.job_message}`);
   if (hUpd.error) verParts.push(`中枢升级提示：${hUpd.error}`);
   if (up.check_error) verParts.push(`提示：${up.check_error}`);
-  un.textContent = verParts.length ? verParts.join(' · ') : '整机自主维护版运行正常。';
+  un.textContent = verParts.length ? verParts.join(' · ') : '系统运行正常。';
   const hChks = Array.isArray(hvObj.checks) ? hvObj.checks : [];
   $('hubEnvChecksBox').hidden = !hChks.length;
   if (hChks.length) {
@@ -6711,18 +6771,11 @@ function renderPlugins(data) {
     else parts.push('全部后台插件已开启');
     pill.innerHTML = `<i></i>${esc(parts.join(' · '))}`;
   }
-  const presets = Array.isArray(data.presets) ? data.presets : [];
   const rawFlags = data.raw_flags || data.flags || {};
-  $('plgPresetGrid').innerHTML = presets.map(pr => {
-    const matched = Object.keys(pr.plugins || {}).every(k => !!rawFlags[k] === !!pr.plugins[k]);
-    return `<button type="button" class="v-card${matched ? ' on' : ''}" data-plg-preset="${esc(pr.id)}" ${plgBusy ? 'disabled' : ''}><b>${esc(pr.name)}<i></i></b><small>${esc(pr.desc)}</small></button>`;
-  }).join('');
   const list = Array.isArray(data.plugins) ? data.plugins : [];
   const effFlags = data.flags || rawFlags;
   const renderRow = it => {
-    const isChild = !!it.parent;
-    const parentOff = isChild && rawFlags[it.parent] === false;
-    const on = !parentOff && !!it.enabled && effFlags[it.id] !== false;
+    const on = !!it.enabled && effFlags[it.id] !== false;
     let badgeHtml = '';
     if (it.kind === 'service') {
       if (it.active === true) {
@@ -6735,18 +6788,16 @@ function renderPlugins(data) {
       } else {
         badgeHtml = on ? `<span class="pill ok"><i></i>已开启</span>` : `<span class="pill">已关闭</span>`;
       }
-    } else if (parentOff) {
-      badgeHtml = `<span class="pill">需先开启「QQ 音乐」</span>`;
     } else {
       badgeHtml = on ? `<span class="pill ok"><i></i>已显示</span>` : `<span class="pill">已隐藏</span>`;
     }
     const warnHtml = (it.warn && on) ? `<div class="plg-warn">${esc(it.warn)}</div>` : '';
-    return `<div class="plg-row${parentOff ? ' muted' : ''}">
+    return `<div class="plg-row">
       <div class="plg-info">
         <div class="plg-title"><span>${esc(it.name)}</span>${badgeHtml}</div>
         <div class="plg-desc">${esc(it.desc)}</div>${warnHtml}
       </div>
-      <button type="button" class="plg-sw${on ? ' on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(it.name)}" data-plg-id="${esc(it.id)}" data-plg-next="${on ? '0' : '1'}" ${(plgBusy || parentOff) ? 'disabled' : ''}></button>
+      <button type="button" class="plg-sw${on ? ' on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(it.name)}" data-plg-id="${esc(it.id)}" data-plg-next="${on ? '0' : '1'}" ${plgBusy ? 'disabled' : ''}></button>
     </div>`;
   };
   $('plgServiceList').innerHTML = list.filter(x => x.kind === 'service').map(renderRow).join('');
@@ -6755,14 +6806,13 @@ function renderPlugins(data) {
     : [
         { id: 'toolbox', name: '学习工具箱', desc: '全部关闭时自动隐藏主页「工具箱」入口', bulk_toggle: true },
         { id: 'focus_sleep', name: '专注与睡眠', desc: '全部关闭时自动隐藏主页「专注睡眠」入口', bulk_toggle: true },
-        { id: 'family', name: '家庭生活与沟通', desc: '按家里实际需要单独开启闹钟、留言、吃药、倒数日与可视对讲', bulk_toggle: true },
-        { id: 'desktop', name: '桌面显示组件', desc: '控制主页天气预报与右侧月历卡片显示', bulk_toggle: true },
+        { id: 'family', name: '家庭生活与沟通', desc: '按家里实际需要单独开启闹钟、吃药、倒数日与可视对讲', bulk_toggle: true },
       ]
   ).filter(g => g.id !== 'services');
   $('plgFeatureList').innerHTML = groups.map(g => {
     const gItems = list.filter(x => x.kind !== 'service' && (x.group || 'family') === g.id);
     if (!gItems.length) return '';
-    const onCnt = gItems.filter(it => !(it.parent && rawFlags[it.parent] === false) && !!it.enabled).length;
+    const onCnt = gItems.filter(it => !!it.enabled).length;
     const bulkBtn = `<button type="button" class="btn sm" data-plg-grp="${esc(g.id)}" data-plg-next="${onCnt > 0 ? '0' : '1'}" ${plgBusy ? 'disabled' : ''}>${onCnt > 0 ? '全部关闭' : '全部开启'}</button>`;
     return `<div class="card plg-grp-card">
       <div class="card-hd plg-grp-hd">
@@ -6820,33 +6870,159 @@ $('cfgPane-plugins')?.addEventListener('click', e => {
   if (grpBtn && !grpBtn.disabled) {
     const gid = grpBtn.dataset.plgGrp;
     const wantOn = grpBtn.dataset.plgNext === '1';
-    const rawFlags = plgData?.raw_flags || plgData?.flags || {};
     const items = (plgData?.plugins || []).filter(x => x.group === gid);
     const upd = {};
-    let skipped = false;
-    for (const it of items) {
-      if (it.parent && rawFlags[it.parent] === false) {
-        skipped = true;
-        continue;
-      }
-      upd[it.id] = wantOn;
-    }
+    for (const it of items) upd[it.id] = wantOn;
     if (!Object.keys(upd).length) {
       toast('该分类下暂无可切换项目');
       return;
     }
     const gObj = (plgData?.groups || []).find(g => g.id === gid);
     const gLabel = gObj ? gObj.name : gid;
-    const tail = (wantOn && skipped) ? '（助眠睡眠需先开启 QQ 音乐）' : '';
-    applyPluginAction({ plugins: upd }, `${gLabel} 已全部${wantOn ? '开启' : '关闭'}${tail}`);
+    applyPluginAction({ plugins: upd }, `${gLabel} 已全部${wantOn ? '开启' : '关闭'}`);
     return;
   }
-  const pr = e.target.closest('[data-plg-preset]');
-  if (pr && !pr.disabled) {
-    const pid = pr.dataset.plgPreset;
-    const pitem = (plgData?.presets || []).find(x => x.id === pid);
-    applyPluginAction({ preset: pid }, `已切换为「${pitem ? pitem.name : pid}」`);
+});
+
+// ==================== GitHub OTA 在线更新 ====================
+let _otaData = null;
+let _otaPollTimer = null;
+let _otaCfgDirty = false;
+for (const id of ['otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']) {
+  const el = $(id);
+  if (el) el.addEventListener('input', () => { _otaCfgDirty = true; });
+  if (el) el.addEventListener('change', () => { _otaCfgDirty = true; });
+}
+function stopOtaPoll() {
+  if (_otaPollTimer) { clearTimeout(_otaPollTimer); _otaPollTimer = null; }
+}
+function scheduleOtaPoll() {
+  stopOtaPoll();
+  if (_otaData && _otaData.busy && !document.hidden && cur === 'cfg' && cfgUi.tab === 'extra') {
+    _otaPollTimer = setTimeout(() => { _otaPollTimer = null; loadOta(true); }, 2000);
   }
+}
+function renderOta(d) {
+  _otaData = d || null;
+  if (!d) return;
+  const cfg = d.config || {};
+  const inst = d.installed || {};
+  const chk = d.check || null;
+  const busy = !!d.busy;
+  const cleanVer = String(inst.version || '1.0.0').replace(/-self(?:\+[0-9a-f]+)?$/i, '').replace(/^v/i, '') || '1.0.0';
+  $('otaVerTxt').textContent = `当前版本：${cleanVer}`;
+  let msg = d.message || (chk && chk.message) || '尚未检查更新';
+  if (busy) msg = `${d.message || '正在更新…'}（${d.progress || 0}%）`;
+  $('otaMsgTxt').textContent = msg;
+  const errEl = $('otaErrTxt');
+  if (d.last_error) {
+    errEl.style.display = 'block';
+    errEl.textContent = d.last_error;
+  } else {
+    errEl.style.display = 'none';
+    errEl.textContent = '';
+  }
+  const barWrap = $('otaBarWrap');
+  if (busy) {
+    barWrap.style.display = 'block';
+    $('otaBarFill').style.width = `${Math.max(5, Math.min(100, Number(d.progress) || 8))}%`;
+  } else {
+    barWrap.style.display = 'none';
+  }
+  const notesEl = $('otaNotesBox');
+  if (!busy && chk && chk.available && chk.notes) {
+    notesEl.style.display = 'block';
+    notesEl.textContent = chk.notes;
+  } else {
+    notesEl.style.display = 'none';
+  }
+  const logsEl = $('otaLogsBox');
+  const logs = Array.isArray(d.logs) ? d.logs : [];
+  if (logs.length && (busy || d.last_error || d.rolled_back)) {
+    logsEl.style.display = 'block';
+    logsEl.textContent = logs.join('\n');
+  } else {
+    logsEl.style.display = 'none';
+  }
+  if (!_otaCfgDirty) {
+    $('otaRepoInp').value = cfg.repo || 'fubin0478/thinksmart-view';
+    $('otaMirrorInp').value = cfg.mirror || '';
+    $('otaAutoSel').value = cfg.auto_update ? '1' : '0';
+    $('otaProxySel').value = cfg.use_local_proxy === false ? '0' : '1';
+  }
+  $('btnOtaCheck').disabled = busy;
+  $('btnOtaSaveCfg').disabled = busy;
+  const apBtn = $('btnOtaApply');
+  if (!busy && chk && chk.available && chk.download_url) {
+    apBtn.style.display = 'inline-flex';
+    apBtn.disabled = false;
+    apBtn.textContent = `立即更新到 ${chk.version || chk.short || '新版'}`;
+  } else {
+    apBtn.style.display = 'none';
+  }
+  const bks = Array.isArray(d.backups) ? d.backups : [];
+  const bkBox = $('otaBkList');
+  bkBox.innerHTML = '';
+  if (!bks.length) {
+    bkBox.innerHTML = '<div class="muted">暂无回滚快照（首次 OTA 更新时自动创建）</div>';
+  } else {
+    for (const bk of bks) {
+      const row = document.createElement('div');
+      row.className = 'ota-bk-row';
+      const info = document.createElement('div');
+      const ts = bk.created_at ? ago(bk.created_at) : bk.name;
+      info.textContent = `${bk.name} · 上版 ${bk.version || '未知'} · ${bk.file_count || 0} 文件 · ${ts}`;
+      const bt = document.createElement('button');
+      bt.type = 'button';
+      bt.className = 'btn';
+      bt.textContent = '回滚到此快照';
+      bt.disabled = busy;
+      bt.addEventListener('click', () => {
+        if (!confirm(`确定要从快照 ${bk.name} 回滚并重启变更服务吗？`)) return;
+        postOta({ action: 'rollback', backup: bk.name }, '已启动后台回滚');
+      });
+      row.append(info, bt);
+      bkBox.appendChild(row);
+    }
+  }
+  scheduleOtaPoll();
+}
+async function loadOta(silent) {
+  try {
+    const r = await api('api/ota', { noEtag: true });
+    if (r && r.ok) renderOta(r);
+  } catch (e) {
+    if (!silent) $('otaVerTxt').textContent = 'OTA 状态读取失败：' + e.message;
+  }
+}
+async function postOta(payload, okMsg) {
+  try {
+    const r = await api('api/ota', { method: 'POST', json: payload, timeout: 65000 });
+    if (payload.action === 'config') _otaCfgDirty = false;
+    renderOta(r);
+    toast(okMsg || r.message || '操作已完成');
+  } catch (e) {
+    toast('OTA 操作失败：' + e.message);
+    loadOta(true);
+  }
+}
+$('btnOtaCheck').addEventListener('click', () => {
+  toast('正在联系 GitHub 检查最新版本…');
+  postOta({ action: 'check' }, '版本检查完成');
+});
+$('btnOtaApply').addEventListener('click', () => {
+  if (!confirm('确认在线下载并安装更新？安装期间请勿断电，若服务异常将自动回滚。')) return;
+  postOta({ action: 'apply' }, '已启动后台在线更新');
+});
+$('btnOtaSaveCfg').addEventListener('click', () => {
+  const cfg = {
+    channel: 'release',
+    repo: $('otaRepoInp').value.trim(),
+    mirror: $('otaMirrorInp').value.trim(),
+    auto_update: $('otaAutoSel').value === '1',
+    use_local_proxy: $('otaProxySel').value === '1',
+  };
+  postOta({ action: 'config', config: cfg }, 'OTA 更新设置已保存');
 });
 
 buildNav();

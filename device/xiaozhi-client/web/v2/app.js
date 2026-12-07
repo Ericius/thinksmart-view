@@ -700,9 +700,8 @@ $('ringSnooze').addEventListener('click', () => {
 /* ---- settings: the version (self-maintained: no online update) ---- */
 let _lastUpdTxt = null;
 function renderUpdate() {
-  const u = ui.update || {}, sys = u.system || {};
-  const cur = !ui.version ? '' : sys.current ? `客户端 ${ui.version} · 系统层 ${sys.current}` : `版本 ${ui.version}`;
-  const txt = [cur, u.note || '自主维护版 · 已停用第三方在线更新'].filter(Boolean).join(' · ');
+  const raw = String(ui.version || '1.0.0').replace(/-self(?:\+[0-9a-f]+)?$/i, '').replace(/^v/i, '');
+  const txt = `版本 ${raw || '1.0.0'}`;
   if (txt === _lastUpdTxt) return;
   _lastUpdTxt = txt;
   $('updSub').textContent = txt;
@@ -1741,14 +1740,12 @@ const handlers = {
 
 function applySettingsPluginVisibility(flags) {
   const f = (flags && typeof flags === 'object') ? flags : {};
-  const dockMap = { '8091': 'qqmusic', '8092': 'monitor', '8096': 'tutor' };
+  const dockMap = { '8092': 'monitor', '8096': 'tutor' };
   for (const [go, pid] of Object.entries(dockMap)) {
     const btn = $('baseDock')?.querySelector(`button[data-go="${go}"]`);
     if (btn) btn.hidden = f[pid] === false;
   }
   const navVis = {
-    weather: f.weather !== false,
-    music: f.qqmusic !== false,
     study: f.study !== false || f.tutor !== false || f.focus !== false,
   };
   for (const [sec, ok] of Object.entries(navVis)) {

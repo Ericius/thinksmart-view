@@ -3315,8 +3315,8 @@ let lastPluginSig = '';
 const pluginOn = pid => pluginFlags[pid] !== false;
 const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
 const focusEnabled = () => pluginOn('focus');
-const sleepEnabled = () => pluginOn('sleep') && pluginOn('qqmusic');
-const enabledMsgTabs = () => ['alarms', 'messages', 'checkins'].filter(t => pluginOn(t));
+const sleepEnabled = () => pluginOn('sleep');
+const enabledMsgTabs = () => ['alarms', 'messages', 'checkins'].filter(t => t === 'messages' || pluginOn(t));
 const dockTileTitle = a => {
   if (!a) return '';
   if (a.id === 'focus') {
@@ -3338,7 +3338,6 @@ function renderDock() {
   const isQuick = a => (a.group ? a.group === 'quick' : QUICK_IDS.includes(a.id));
   const main = [], quick = [];
   apps.forEach((a, i) => {
-    if (a.id === 'music' && !pluginOn('qqmusic')) return;
     if (a.id === 'server' && !pluginOn('monitor')) return;
     if (a.id === 'tutor' && !pluginOn('tutor')) return;
     if (a.id === 'tools' && !enabledToolTabs().length) return;
@@ -3376,9 +3375,7 @@ function applyPluginUi(p) {
   pluginFlags = { ...p };
   const tbAny = enabledToolTabs().length > 0;
   const slOk = sleepEnabled();
-  document.body.classList.toggle('no-music', !pluginOn('qqmusic'));
-  document.body.classList.toggle('no-weather', !pluginOn('weather'));
-  document.body.classList.toggle('no-calendar', !pluginOn('calendar'));
+  document.body.classList.remove('no-music', 'no-weather', 'no-calendar', 'no-messages');
   document.body.classList.toggle('no-toolbox', !tbAny);
   document.body.classList.toggle('no-calc', !pluginOn('calc'));
   document.body.classList.toggle('no-dict', !pluginOn('dict'));
@@ -3389,7 +3386,6 @@ function applyPluginUi(p) {
   document.body.classList.toggle('no-study', !pluginOn('study'));
   document.body.classList.toggle('no-tutor', !pluginOn('tutor'));
   document.body.classList.toggle('no-alarms', !pluginOn('alarms'));
-  document.body.classList.toggle('no-messages', !pluginOn('messages'));
   document.body.classList.toggle('no-checkins', !pluginOn('checkins'));
   document.body.classList.toggle('no-countdown', !pluginOn('countdown'));
   if (tlOpen()) {
@@ -3405,7 +3401,6 @@ function applyPluginUi(p) {
     else if (curMode === 'sleep' && !slOk) { setTpMode('focus'); renderTpage(); }
   }
   if (!pluginOn('countdown') && cpOpen()) closeCountdownPage();
-  if (!pluginOn('weather') && wpOpen()) closeWeatherPage();
   if ($('mpTabs') && $('modal')?.classList.contains('show')) {
     const mAvail = enabledMsgTabs();
     const curMp = $('mpTabMsg')?.classList.contains('on') ? 'messages' : ($('mpTabCheckin')?.classList.contains('on') ? 'checkins' : 'alarms');

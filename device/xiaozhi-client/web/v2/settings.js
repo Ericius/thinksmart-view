@@ -401,7 +401,89 @@
     else if (cur === 'music') paintMusic();
     else if (cur === 'study') paintStudy();
     else if (cur === 'plugins') paintPlugins();
-    else if (cur === 'sys') paintSys();
+    else if (cur === 'sys') { paintSys(); paintOta(); }
+  }
+
+  let otaState = null, otaLoadedAt = 0, otaBusy = false, otaPollT = 0, otaRbArmed = 0;
+  function stopOtaPoll() { clearTimeout(otaPollT); otaPollT = 0; }
+  function scheduleOtaPoll() {
+    stopOtaPoll();
+    if (!otaState || !otaState.busy || !$('settings').classList.contains('on') || cur !== 'sys' || document.hidden) return;
+    otaPollT = setTimeout(() => { otaPollT = 0; loadOta(true); }, 2000);
+  }
+  async function loadOta(force) {
+    if (!force && otaState && !otaState.busy && Date.now() - otaLoadedAt < 25000) { paintOta(); return; }
+    try {
+      const r = await fetch('/api/ota', { cache: 'no-store' });
+      const j = await r.json().catch(() => null);
+      if (j && typeof j === 'object') {
+        otaState = j;
+        otaLoadedAt = Date.now();
+        if ($('settings').classList.contains('on') && cur === 'sys') paintOta();
+        scheduleOtaPoll();
+      }
+    } catch (e) {}
+  }
+  function paintOta() {
+    const host = $('otaBox');
+    if (!host) return;
+    const fmtVer = v => String(v || '1.0.0').replace(/-self(?:\+[0-9a-f]+)?$/i, '').replace(/^v/i, '') || '1.0.0';
+    if (!otaState) {
+      host.innerHTML = '<div class="rw"><div class="lb"><b>在线更新</b><span>正在读取更新状态…</span></div></div>';
+      return;
+    }
+    const cfg = otaState.config || {};
+    const inst = otaState.installed || {};
+    const chk = otaState.check || null;
+    const bks = Array.isArray(otaState.backups) ? otaState.backups : [];
+    const busy = !!(otaState.busy || otaBusy);
+    const ver = fmtVer(inst.version);
+    if ($('updSub')) $('updSub').textContent = `版本 ${ver}`;
+    let subTxt = `当前版本 ${ver}`;
+    if (otaState.busy) subTxt = `${otaState.message || '正在更新…'}（${otaState.progress || 0}%）`;
+    else if (otaState.last_error) subTxt = `${otaState.last_error}`;
+    else if (chk && chk.message) subTxt += ` · ${chk.message}`;
+    const showNotes = !otaState.busy && chk && chk.available && chk.notes
+      ? `<div class="ota-notes">${esc(chk.notes)}</div>` : '';
+    const showBar = otaState.busy
+      ? `<div class="ota-bar"><i style="width:${Math.max(5, Math.min(100, Number(otaState.progress) || 8))}%"></i></div>` : '';
+    const applyBtn = (!otaState.busy && chk && chk.available && chk.download_url)
+      ? `<button type="button" class="bt solid" data-c="ota-apply" ${busy ? 'disabled' : ''}>立即更新</button>` : '';
+    const rbArmed = Date.now() < otaRbArmed;
+    const rbBtn = (!otaState.busy && bks.length)
+      ? `<button type="button" class="bt${rbArmed ? ' armed' : ''}" data-c="ota-rollback" ${busy ? 'disabled' : ''}>${rbArmed ? '确认回滚' : '回滚上版'}</button>` : '';
+    const autoOn = !!cfg.auto_update;
+    host.innerHTML = `<div class="rw${busy ? ' col' : ''}"><div class="lb"><b>在线更新（稳定版）</b><span>${esc(subTxt)}</span>${showBar}${showNotes}</div>`
+      + `<div class="ota-acts"><button type="button" class="bt" data-c="ota-check" ${busy ? 'disabled' : ''}>${otaBusy ? '处理中…' : '检查更新'}</button>${applyBtn}${rbBtn}</div></div>`
+      + `<div class="rw"><div class="lb"><b>凌晨空闲自动更新</b><span>每天 03:30 无通话/专注时静默更新，异常自动回滚</span></div>`
+      + `<button type="button" class="switch" role="switch" aria-checked="${autoOn ? 'true' : 'false'}" aria-label="凌晨空闲自动更新" data-c="ota-auto" data-next="${autoOn ? '0' : '1'}" ${busy ? 'disabled' : ''}><i></i></button></div>`;
+  }
+  async function postOta(body, msgOk) {
+    if (otaBusy) return;
+    otaBusy = true;
+    setSaveBadge('busy');
+    paintOta();
+    try {
+      const j = await api('/api/ota', body);
+      otaBusy = false;
+      if (j && j.ok) {
+        otaState = j;
+        otaLoadedAt = Date.now();
+        setSaveBadge('ok');
+        toast(msgOk || j.message || '操作已提交');
+      } else {
+        setSaveBadge('');
+        if (j && typeof j === 'object' && j.config) otaState = j;
+        toast((j && j.error) || '更新操作失败', 'error');
+      }
+      paintOta();
+      scheduleOtaPoll();
+    } catch (e) {
+      otaBusy = false;
+      setSaveBadge('');
+      paintOta();
+      toast('更新服务没有响应，稍后再试', 'error');
+    }
   }
 
   let plgState = null, plgLoadedAt = 0, plgBusy = false;
@@ -434,30 +516,16 @@
     if (actMb != null) statParts.push(`运行 ${actMb} MB`);
     if (savedMb > 0) statParts.push(`已省约 ${savedMb} MB`);
     else statParts.push('全部后台已开启');
-    const presets = Array.isArray(plgState.presets) ? plgState.presets : [];
-    const presetSubMap = {
-      full: '19 项功能全开，完整家庭伴学终端',
-      family_kids: '关闭服务器监控，保留学习、生活与娱乐',
-      audio_clock: 'QQ 音乐/助眠/投屏/闹钟/天气（省约 116 MB）',
-      minimal: '关 6 项独立后台，极简语音时钟（省约 255 MB）',
-    };
-    const presetHtml = presets.map(pr => {
-      const matched = Object.keys(pr.plugins || {}).every(k => !!rawFlags[k] === !!pr.plugins[k]);
-      return `<button type="button" class="${matched ? 'on' : ''}${plgBusy ? ' off' : ''}" data-c="plg-preset" data-v="${esc(pr.id)}" ${plgBusy ? 'disabled' : ''}><b>${esc(pr.name)}</b><small>${esc(presetSubMap[pr.id] || pr.desc || '')}</small></button>`;
-    }).join('');
     const rowHtml = it => {
-      const parentOff = !!(it.parent && rawFlags[it.parent] === false);
-      const on = !parentOff && !!it.enabled && effFlags[it.id] !== false;
+      const on = !!it.enabled && effFlags[it.id] !== false;
       let sub = it.desc || '';
       if (it.kind === 'service') {
         if (it.active === true && it.pss_mb != null) sub = `运行中 · ${it.pss_mb} MB · ` + sub;
         else if (!on) sub = `已关闭（省约 ${it.est_mb || 0} MB）· ` + sub;
         else if (it.id === 'tutor' && it.active === false) sub = '按需待命 · ' + sub;
         if (it.warn && on) sub += `（${it.warn}）`;
-      } else if (parentOff) {
-        sub = '需先开启「QQ 音乐与广播电台」· ' + sub;
       }
-      return `<div class="rw${(plgBusy || parentOff) ? ' off' : ''}"><div class="lb"><b>${esc(it.name)}</b><span>${esc(sub)}</span></div><button type="button" class="switch" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(it.name)}" data-c="plg-sw" data-v="${esc(it.id)}" data-next="${on ? '0' : '1'}" ${(plgBusy || parentOff) ? 'disabled' : ''}><i></i></button></div>`;
+      return `<div class="rw${plgBusy ? ' off' : ''}"><div class="lb"><b>${esc(it.name)}</b><span>${esc(sub)}</span></div><button type="button" class="switch" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(it.name)}" data-c="plg-sw" data-v="${esc(it.id)}" data-next="${on ? '0' : '1'}" ${plgBusy ? 'disabled' : ''}><i></i></button></div>`;
     };
     const groups = Array.isArray(plgState.groups) && plgState.groups.length
       ? plgState.groups
@@ -466,28 +534,25 @@
           { id: 'toolbox', name: '学习工具箱', desc: '', bulk_toggle: true },
           { id: 'focus_sleep', name: '专注与睡眠', desc: '', bulk_toggle: true },
           { id: 'family', name: '家庭生活与沟通', desc: '', bulk_toggle: true },
-          { id: 'desktop', name: '桌面显示组件', desc: '', bulk_toggle: true },
         ];
     const groupSections = groups.map(g => {
       const items = plgState.plugins.filter(x => (x.group || (x.kind === 'service' ? 'services' : 'family')) === g.id);
       if (!items.length) return '';
-      const onCount = items.filter(it => !(it.parent && rawFlags[it.parent] === false) && !!it.enabled).length;
+      const onCount = items.filter(it => !!it.enabled).length;
       const bulkBtn = g.bulk_toggle
         ? `<button type="button" class="plg-grp-btn" data-c="plg-grp" data-v="${esc(g.id)}" data-next="${onCount > 0 ? '0' : '1'}" ${plgBusy ? 'disabled' : ''}>${onCount > 0 ? '全部关闭' : '全部开启'}</button>`
         : '';
-      const head = `<div class="grp plg-grp"><div class="plg-grp-l"><span>${esc(g.name)}</span>${g.desc ? `<small>${esc(g.desc)}</small>` : ''}</div><div class="plg-grp-r"><span class="plg-grp-cnt${onCount === items.length ? ' all' : ''}">${onCount} / ${items.length}</span>${bulkBtn}</div></div>`;
+      const subDesc = g.id === 'services' ? (statParts.join(' · ') || g.desc) : (g.desc || '');
+      const head = `<div class="grp plg-grp"><div class="plg-grp-l"><span>${esc(g.name)}</span>${subDesc ? `<small>${esc(subDesc)}</small>` : ''}</div><div class="plg-grp-r"><span class="plg-grp-cnt${onCount === items.length ? ' all' : ''}">${onCount} / ${items.length}</span>${bulkBtn}</div></div>`;
       return head + box(items.map(rowHtml).join(''));
     }).join('');
     const cores = Array.isArray(plgState.core) ? plgState.core : [];
     const lockSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
     const coreHtml = cores.length
-      ? grp('系统核心底座', '永久保护，防止误关失声或黑屏')
+      ? grp('系统核心与桌面常驻', '永久保护，维持统一桌面美观与底座稳定')
         + `<div class="box pad"><div class="plg-cores">${cores.map(c => `<span class="plg-core">${lockSvg}${esc(c.name)}</span>`).join('')}</div></div>`
       : '';
-    host.innerHTML = grp('快捷场景模板', statParts.join(' · ') || '按需开关各模块')
-      + `<div class="box pad"><div class="plg-preset-grid">${presetHtml}</div></div>`
-      + groupSections
-      + coreHtml;
+    host.innerHTML = groupSections + coreHtml;
   }
   async function applyPluginPost(body, label) {
     if (plgBusy) return;
@@ -522,7 +587,10 @@
   addEventListener('ts-settings-section', e => {
     cur = e.detail;
     if (cur === 'plugins') loadPlugins(false);
-    else for (const p of [].concat(PART[cur] || [])) load(p);
+    else {
+      for (const p of [].concat(PART[cur] || [])) load(p);
+      if (cur === 'sys') loadOta(false); else stopOtaPoll();
+    }
     paint();
   });
   addEventListener('ts-voice-tool', e => {
@@ -539,10 +607,14 @@
     clearInterval(sysTimer); sysTimer = 0;
     if (on) {
       if (cur === 'plugins') loadPlugins(false);
-      else for (const p of [].concat(PART[cur] || [])) load(p);
+      else {
+        for (const p of [].concat(PART[cur] || [])) load(p);
+        if (cur === 'sys') loadOta(false);
+      }
       sysTimer = setInterval(() => { if (cur === 'sys' && !document.hidden) load('system', true); }, 10000);
       paint();
     } else {
+      stopOtaPoll();
       for (const p of Object.keys(pending)) flush(p);
       clearCitySearch('main');
       clearCitySearch('extra');
@@ -656,29 +728,32 @@
       applyPluginPost({ plugins: { [pid]: next } }, `${item ? item.name : pid} 已${next ? '开启' : '关闭'}`);
     } else if (c === 'plg-grp') {
       const gid = b.dataset.v, wantOn = b.dataset.next === '1';
-      const rawFlags = (plgState && (plgState.raw_flags || plgState.flags)) || {};
       const items = (plgState && plgState.plugins || []).filter(x => x.group === gid);
       const upd = {};
-      let skippedLocked = false;
-      for (const it of items) {
-        if (it.parent && rawFlags[it.parent] === false) {
-          skippedLocked = true;
-          continue;
-        }
-        upd[it.id] = wantOn;
-      }
+      for (const it of items) upd[it.id] = wantOn;
       if (!Object.keys(upd).length) {
         toast('该分类下暂无可切换项目');
         return;
       }
       const grpMeta = (plgState && plgState.groups || []).find(g => g.id === gid);
       const gName = grpMeta ? grpMeta.name : gid;
-      const suffix = (wantOn && skippedLocked) ? '（助眠睡眠需先开 QQ 音乐）' : '';
-      applyPluginPost({ plugins: upd }, `${gName} 已全部${wantOn ? '开启' : '关闭'}${suffix}`);
-    } else if (c === 'plg-preset') {
-      const pid = b.dataset.v;
-      const pr = (plgState && plgState.presets || []).find(x => x.id === pid);
-      applyPluginPost({ preset: pid }, `已切换为「${pr ? pr.name : pid}」`);
+      applyPluginPost({ plugins: upd }, `${gName} 已全部${wantOn ? '开启' : '关闭'}`);
+    } else if (c === 'ota-check') {
+      postOta({ action: 'check' }, '已完成版本检查');
+    } else if (c === 'ota-apply') {
+      postOta({ action: 'apply' }, '已启动后台在线更新，完成后将自动重启相关服务');
+    } else if (c === 'ota-rollback') {
+      if (Date.now() > otaRbArmed) {
+        otaRbArmed = Date.now() + 5000;
+        paintOta();
+        setTimeout(() => { if (Date.now() >= otaRbArmed && cur === 'sys') { otaRbArmed = 0; paintOta(); } }, 5100);
+        return toast('再点一下「确认回滚」即可恢复上一版本');
+      }
+      otaRbArmed = 0;
+      postOta({ action: 'rollback' }, '已启动后台版本回滚');
+    } else if (c === 'ota-auto') {
+      const next = b.dataset.next === '1';
+      postOta({ action: 'config', config: { auto_update: next } }, next ? '已开启凌晨 03:30 空闲自动更新' : '已关闭凌晨自动更新');
     }
   });
   // 重启：点两下

@@ -9,7 +9,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MODE="apply"
 RESTORE_ARCHIVE=""
-PRESET_NAME=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -26,17 +25,12 @@ while [ "$#" -gt 0 ]; do
       RESTORE_ARCHIVE="$2"
       shift 2
       ;;
-    --preset)
-      [ "$#" -ge 2 ] || { echo "缺少预设模板名: --preset <full|family_kids|audio_clock|minimal>" >&2; exit 2; }
-      PRESET_NAME="$2"
-      shift 2
-      ;;
     -h|--help)
-      echo "用法: $0 [--check | --apply [--restore-backup <archive.tar.gz>] [--preset <full|family_kids|audio_clock|minimal>]]"
+      echo "用法: $0 [--check | --apply [--restore-backup <archive.tar.gz>]]"
       exit 0
       ;;
     *)
-      echo "未知参数: $1 (用法: $0 [--check|--apply] [--restore-backup <file.tar.gz>] [--preset <full|family_kids|audio_clock|minimal>])" >&2
+      echo "未知参数: $1 (用法: $0 [--check|--apply] [--restore-backup <file.tar.gz>])" >&2
       exit 2
       ;;
   esac
@@ -92,6 +86,7 @@ py_files = [
     root / "system/sbin/thinksmart-review",
     root / "system/sbin/thinksmart-storage-maint",
     root / "system/sbin/thinksmart-plugin-ctl",
+    root / "system/sbin/thinksmart-ota-ctl",
     root / "system/sbin/thinksmart-oom-protect",
     root / "system/sbin/thinksmart-update",
 ]
@@ -563,10 +558,10 @@ systemctl enable \
   thinksmart-usb-host.service thinksmart-usb-watchdog.service \
   thinksmart-zram.service thinksmart-ssh-hostkeys.service \
   thinksmart-client.service thinksmart-admin.socket thinksmart-tutor.socket \
-  thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket \
+  thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-ota-ctl.socket \
   thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer \
   thinksmart-admin.service thinksmart-tutor.service 2>/dev/null || true
-systemctl start thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer 2>/dev/null || true
+systemctl start thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-ota-ctl.socket thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer 2>/dev/null || true
 
 # 若为热更新且无活跃对讲通话，自动平滑热重启安全业务守护（严禁重启 mic / pipewire / wireplumber / intercom-tunnel）
 if [ ! -e /run/user/1000/intercom-call-active ]; then
@@ -595,9 +590,7 @@ else
   echo "[INFO] 检测到正在进行可视对讲通话，已跳过业务服务自动热重启。"
 fi
 
-if [ -n "$PRESET_NAME" ] && [ -x /usr/local/sbin/thinksmart-plugin-ctl ]; then
-  /usr/local/sbin/thinksmart-plugin-ctl preset "$PRESET_NAME" >/dev/null || echo "[WARN] 应用预设 $PRESET_NAME 失败" >&2
-elif [ -f /etc/thinksmart-plugins.json ] && [ -x /usr/local/sbin/thinksmart-plugin-ctl ]; then
+if [ -f /etc/thinksmart-plugins.json ] && [ -x /usr/local/sbin/thinksmart-plugin-ctl ]; then
   /usr/local/sbin/thinksmart-plugin-ctl apply >/dev/null 2>&1 || true
 fi
 

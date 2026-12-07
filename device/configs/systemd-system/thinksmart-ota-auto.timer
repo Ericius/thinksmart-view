@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly idle OTA timer for ThinkSmart View (enabled only when auto_update=true)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=45m
+AccuracySec=5m
+Persistent=false
+
+[Install]
+WantedBy=timers.target

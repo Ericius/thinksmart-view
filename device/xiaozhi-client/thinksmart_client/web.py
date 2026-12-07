@@ -14,7 +14,7 @@ from urllib.parse import urlencode, urlsplit
 import aiohttp
 from aiohttp import web
 
-from . import __version__, alarms, net_ctl, plugins as _plugins, settings_api, update
+from . import __version__, alarms, net_ctl, ota as _ota, plugins as _plugins, settings_api, update
 from .app import ROOT, Client, local_ip
 
 for _disp_dir in ('/usr/local/bin', str(ROOT.parent / 'kiosk')):
@@ -827,6 +827,26 @@ def make_app(client: Client, display_ctl=None):
         raw = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         return web.Response(status=200 if res.get('ok') else 502, body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
 
+    async def ota_get(_request):
+        res = await _ota.call_ota_ctl_async({'action': 'status'})
+        raw = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
+
+    async def ota_post(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        payload, verr = _ota.validate_ota_payload(body)
+        if verr is not None or payload is None:
+            return web.json_response({'ok': False, 'error': verr or '参数格式错误'}, status=400, headers={'Cache-Control': 'no-store'})
+        res = await _ota.call_ota_ctl_async(payload, timeout=60.0 if payload.get('action') == 'check' else 40.0)
+        if res.get('ok'):
+            client.events.publish('ota', res)
+        raw = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        return web.Response(status=200 if res.get('ok') else 502, body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
+
     async def wifi_get(request):
         cmd = (request.query.get('cmd') or 'wifi_status').strip()
         loop = asyncio.get_running_loop()
@@ -960,6 +980,8 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_post('/api/airplay', airplay_post)
     app.router.add_get('/api/plugins', plugins_get)
     app.router.add_post('/api/plugins', plugins_post)
+    app.router.add_get('/api/ota', ota_get)
+    app.router.add_post('/api/ota', ota_post)
     app.router.add_get('/api/wifi', wifi_get)
     app.router.add_post('/api/wifi', wifi_post)
     settings_api.register(app, client, _local_origin_ok)   # 设置页的全部参数

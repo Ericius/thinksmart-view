@@ -176,7 +176,7 @@ def collect_module_files(selected_modules=None) -> list[dict]:
 
     # 11. system
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
-        mode = 0o644 if p.name in ("thinksmart_http.py", "thinksmart_plugins.py") else 0o755
+        mode = 0o644 if p.name in ("thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_ota.py") else 0o755
         add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)
@@ -790,7 +790,34 @@ def lint_python_files(paths: list[Path]) -> list[str]:
     return all_errors
 
 
+def _local_git_meta() -> dict:
+    meta = {"version": "1.0.0", "commit": "", "short": "", "subject": ""}
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "log", "-1", "--format=%H\n%h\n%s"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if r.returncode == 0:
+            lines = r.stdout.splitlines()
+            if len(lines) >= 1 and lines[0].strip():
+                meta["commit"] = lines[0].strip()
+            if len(lines) >= 2 and lines[1].strip():
+                meta["short"] = lines[1].strip()
+            if len(lines) >= 3 and lines[2].strip():
+                meta["subject"] = lines[2].strip()[:120]
+        rt = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "describe", "--tags", "--exact-match", "HEAD"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if rt.returncode == 0 and rt.stdout.strip():
+            meta["version"] = rt.stdout.strip()
+    except Exception:
+        pass
+    return meta
+
+
 def cmd_apply(host: str, key: str, diffs: list[dict], stale: list[dict], do_verify: bool, port: int = 0) -> None:
+    sync_meta = _local_git_meta()
     if diffs:
         buf = io.BytesIO()
         manifest = []
@@ -817,6 +844,7 @@ MANIFEST = {json.dumps(manifest)}
 STALE = {json.dumps(stale)}
 TAR_B64 = '{b64}'
 DO_VERIFY = {bool(do_verify)}
+SYNC_META = {json.dumps(sync_meta)}
 
 ubuntu_pw = pwd.getpwnam('ubuntu')
 UID_U, GID_U = ubuntu_pw.pw_uid, ubuntu_pw.pw_gid
@@ -1111,6 +1139,8 @@ if MANIFEST or STALE:
                 run(['systemctl', 'enable', '--now', 'thinksmart-storage-maint.socket'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-plugin-ctl.socket'):
                 run(['systemctl', 'enable', '--now', 'thinksmart-plugin-ctl.socket'], check=False)
+            if os.path.isfile('/etc/systemd/system/thinksmart-ota-ctl.socket'):
+                run(['systemctl', 'enable', '--now', 'thinksmart-ota-ctl.socket'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-storage-maint.timer'):
                 run(['systemctl', 'enable', '--now', 'thinksmart-storage-maint.timer'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-oom-protect.service'):
@@ -1230,6 +1260,31 @@ if MANIFEST or STALE:
             run(['systemctl', 'restart', 'thinksmart-usb-watchdog.service'])
     if os.path.isfile('/usr/local/sbin/thinksmart-oom-protect'):
         run(['/usr/local/sbin/thinksmart-oom-protect'], check=False)
+
+    try:
+        os.makedirs('/var/lib/thinksmart-ota', mode=0o755, exist_ok=True)
+        inst_payload = {{
+            'version': SYNC_META.get('version') or '1.0.0',
+            'commit': SYNC_META.get('commit') or '',
+            'short': SYNC_META.get('short') or '',
+            'channel': 'release',
+            'subject': SYNC_META.get('subject') or '',
+            'installed_at': int(time.time()),
+        }}
+        inst_p = '/var/lib/thinksmart-ota/installed.json'
+        fd_i, tmp_i = tempfile.mkstemp(prefix='.installed.', dir='/var/lib/thinksmart-ota')
+        try:
+            with os.fdopen(fd_i, 'w', encoding='utf-8') as f_i:
+                f_i.write(json.dumps(inst_payload, ensure_ascii=False, indent=2) + '\\n')
+            os.chmod(tmp_i, 0o644)
+            os.replace(tmp_i, inst_p)
+        except Exception:
+            try:
+                os.unlink(tmp_i)
+            except OSError:
+                pass
+    except Exception:
+        pass
 
     print(f'SYNCED {{len(MANIFEST)}} updated + {{len(STALE)}} pruned files across modules {{touched_mods}} (backup: {{bk}})')
 else:

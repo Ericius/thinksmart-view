@@ -433,13 +433,6 @@ html.ts-light .toast::before { background: #6fd69a; } html.ts-light .toast.error
 body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", sans-serif; }
 
 /* ---- 插件中心（独立设置页签） ---- */
-.plg-preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
-.plg-preset-grid button { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; min-height: 76px; padding: 12px 16px; border-radius: 18px; background: var(--ctl); color: var(--t1); text-align: left; transition: transform .12s; }
-.plg-preset-grid button:active { transform: scale(.98); }
-.plg-preset-grid button.on { background: var(--sel-soft); color: var(--sel-ink); box-shadow: inset 0 0 0 2px var(--sel); }
-.plg-preset-grid button b { font-size: 18px; line-height: 24px; font-weight: 700; }
-.plg-preset-grid button small { font-size: 15px; line-height: 20px; color: var(--t3); font-weight: 400; }
-.plg-preset-grid button.on small { color: var(--sel-ink); opacity: .88; }
 .plg-grp { justify-content: space-between; align-items: center; }
 .plg-grp-l { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
 .plg-grp-r { display: flex; align-items: center; gap: 10px; flex: none; }
@@ -448,8 +441,14 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
 .plg-grp-btn { height: 36px; padding: 0 14px; border-radius: 12px; background: var(--ctl); color: var(--t1); font-size: 15px; font-weight: 700; white-space: nowrap; transition: transform .12s; }
 .plg-grp-btn:active { transform: scale(.96); }
 .plg-grp-btn:disabled { opacity: .45; }
-html.ts-light .plg-preset-grid button:not(.on), html.ts-light .plg-grp-btn { box-shadow: inset 0 0 0 1px var(--line); }
+html.ts-light .plg-grp-btn { box-shadow: inset 0 0 0 1px var(--line); }
 .plg-cores { display: flex; flex-wrap: wrap; gap: 8px; }
 .plg-core { display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px; border-radius: 12px; background: var(--ctl); color: var(--t2); font-size: 15px; font-weight: 700; }
 .plg-core svg { width: 16px; height: 16px; flex: none; color: var(--t3); }
-@media (orientation: portrait) { html.ts-portrait .plg-preset-grid { grid-template-columns: 1fr; } }
+
+/* ---- 系统在线更新 (GitHub OTA) ---- */
+#otaBox { display: contents; }
+.ota-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.ota-notes { margin-top: 8px; padding: 10px 14px; border-radius: 14px; background: var(--ctl); color: var(--t2); font-size: 15px; line-height: 22px; white-space: pre-line; max-height: 150px; overflow-y: auto; }
+.ota-bar { margin-top: 8px; height: 8px; border-radius: 4px; background: var(--ctl); overflow: hidden; }
+.ota-bar i { display: block; height: 100%; border-radius: 4px; background: var(--sel); transition: width .25s ease; }

@@ -80,17 +80,19 @@ class PluginCenterTests(unittest.TestCase):
 
     def test_01_catalog_presets_and_fail_open_defaults(self):
         cfg = self._with_tmp_cfg()
-        self.assertEqual(len(self.tp.PLUGIN_SPECS), 19)
-        self.assertEqual([g['id'] for g in self.tp.PLUGIN_GROUPS], ['services', 'toolbox', 'focus_sleep', 'family', 'desktop'])
-        self.assertEqual(len(self.tp.PLUGIN_PRESETS), 4)
-        self.assertGreaterEqual(len(self.tp.CORE_LOCKED), 5)
+        self.assertEqual(len(self.tp.PLUGIN_SPECS), 15)
+        self.assertEqual([g['id'] for g in self.tp.PLUGIN_GROUPS], ['services', 'toolbox', 'focus_sleep', 'family'])
+        self.assertEqual(self.tp.PLUGIN_PRESETS, ())
+        self.assertEqual(self.tp.PRESET_BY_ID, {})
+        self.assertGreaterEqual(len(self.tp.CORE_LOCKED), 8)
         self.assertFalse(cfg.exists())
 
         all_ids = {s['id'] for s in self.tp.PLUGIN_SPECS}
-        for pr in self.tp.PLUGIN_PRESETS:
-            self.assertEqual(set(pr['plugins'].keys()), all_ids)
+        for locked in ('qqmusic', 'messages', 'weather', 'calendar'):
+            self.assertNotIn(locked, all_ids)
+            self.assertTrue(self.tp.is_plugin_enabled(locked))
 
-        # Fail-open: all 19 leaf plugins + 2 group summary keys enabled when file missing or corrupt
+        # Fail-open: all 15 leaf plugins + 2 group summary keys enabled when file missing or corrupt
         flags = self.tp.effective_flags()
         self.assertEqual(set(flags.keys()), all_ids | set(self.tp.GROUP_ALIASES.keys()))
         self.assertTrue(all(flags.values()))
@@ -104,14 +106,23 @@ class PluginCenterTests(unittest.TestCase):
     def test_02_parent_cascade_group_aliases_and_redline_guard(self):
         cfg = self._with_tmp_cfg()
 
-        # Parent cascade: qqmusic=False forces sleep=False, while focus remains True
-        res = self.ctl.handle_request({'action': 'set', 'plugins': {'qqmusic': False, 'sleep': True}})
+        # sleep works independently (qqmusic is permanently protected); toggling focus/sleep stays clean
+        res = self.ctl.handle_request({'action': 'set', 'plugins': {'sleep': False, 'focus': True}})
         self.assertTrue(res['ok'])
-        self.assertFalse(res['flags']['qqmusic'])
         self.assertFalse(res['flags']['sleep'])
         self.assertTrue(res['flags']['focus'])
         self.assertTrue(res['flags']['focus_sleep'])
-        self.assertTrue(res['raw_flags']['sleep'])
+
+        # Always-on desktop/media features & presets are rejected cleanly
+        for locked in ('qqmusic', 'messages', 'weather', 'calendar'):
+            rej = self.ctl.handle_request({'action': 'set', 'plugins': {locked: False}})
+            self.assertFalse(rej['ok'], f'{locked} must be locked & rejected')
+            self.assertTrue(self.tp.is_plugin_enabled(locked))
+        self.assertIn('thinksmart-qqmusic.service', self.tp.FORBIDDEN_UNITS)
+
+        rej_pr = self.ctl.handle_request({'action': 'preset', 'preset': 'minimal'})
+        self.assertFalse(rej_pr['ok'])
+        self.assertEqual(res['presets'], [])
 
         # Group alias partial override: disable whole toolbox except calc
         res2 = self.ctl.handle_request({'action': 'set', 'plugins': {'toolbox': False, 'calc': True}})
@@ -148,15 +159,19 @@ class PluginCenterTests(unittest.TestCase):
 
     def test_03_ctl_presets_persistence_and_serve_sock_cli(self):
         cfg = self._with_tmp_cfg()
-        res = self.ctl.handle_request({'action': 'preset', 'preset': 'audio_clock'})
+        res = self.ctl.handle_request({
+            'action': 'set',
+            'plugins': {'tutor': False, 'monitor': False, 'study': False, 'toolbox': False, 'focus': False, 'sleep': True, 'checkins': False, 'countdown': False, 'intercom': False},
+        })
         self.assertTrue(res['ok'])
         self.assertTrue(cfg.is_file())
-        self.assertEqual([g['id'] for g in res['groups']], ['services', 'toolbox', 'focus_sleep', 'family', 'desktop'])
+        self.assertEqual([g['id'] for g in res['groups']], ['services', 'toolbox', 'focus_sleep', 'family'])
+        self.assertEqual(res['presets'], [])
         self.assertTrue(all('group' in it for it in res['plugins']))
-        for on_id in ('qqmusic', 'airplay', 'mihomo', 'sleep', 'alarms', 'messages', 'weather', 'calendar', 'focus_sleep'):
-            self.assertTrue(res['flags'][on_id], f'{on_id} expected True in audio_clock')
+        for on_id in ('airplay', 'mihomo', 'sleep', 'alarms', 'focus_sleep'):
+            self.assertTrue(res['flags'][on_id], f'{on_id} expected True')
         for off_id in ('tutor', 'monitor', 'study', 'calc', 'dict', 'schedule', 'fx', 'toolbox', 'focus', 'checkins', 'countdown', 'intercom'):
-            self.assertFalse(res['flags'][off_id], f'{off_id} expected False in audio_clock')
+            self.assertFalse(res['flags'][off_id], f'{off_id} expected False')
 
         # Pipe JSON via serve-sock protocol (same wire protocol as systemd socket worker)
         proc = subprocess.run(
@@ -184,13 +199,13 @@ class PluginCenterTests(unittest.TestCase):
         self.assertFalse(json.loads(proc_big.stdout.decode('utf-8').strip())['ok'])
 
         # Direct async client wrapper
-        st = asyncio.run(self.tp.call_plugin_ctl_async({'action': 'preset', 'preset': 'minimal'}))
+        st = asyncio.run(self.tp.call_plugin_ctl_async({'action': 'set', 'plugins': {'tutor': False, 'monitor': False, 'study': False, 'airplay': False, 'mihomo': False, 'sleep': False, 'focus': False}}))
         self.assertTrue(st['ok'])
-        self.assertGreater(st['saved_est_mb'], 200)
-        self.assertFalse(self.tp.is_plugin_enabled('qqmusic'))
+        self.assertGreater(st['saved_est_mb'], 170)
         self.assertFalse(self.tp.is_plugin_enabled('sleep'))
         self.assertFalse(self.tp.is_plugin_enabled('focus'))
         self.assertTrue(self.tp.is_plugin_enabled('alarms'))
+        self.assertTrue(self.tp.is_plugin_enabled('qqmusic'))
         self.assertTrue(self.tp.is_plugin_enabled('messages'))
         self.assertTrue(self.tp.is_plugin_enabled('weather'))
         self.assertTrue(self.tp.is_plugin_enabled('calendar'))
@@ -239,25 +254,25 @@ class PluginCenterTests(unittest.TestCase):
         self.assertIn('self.alarm.create', all_names)
         self.assertEqual(len(all_names), len(mcp_mod.TOOLS))
 
-        # Disable monitor, qqmusic, focus, alarms, fx, weather
+        # Disable monitor, focus, sleep, alarms, fx
         self.ctl.handle_request({
             'action': 'set',
-            'plugins': {'monitor': False, 'qqmusic': False, 'focus': False, 'alarms': False, 'fx': False, 'weather': False},
+            'plugins': {'monitor': False, 'focus': False, 'sleep': False, 'alarms': False, 'fx': False},
         })
         r_flt = asyncio.run(mcp_mod.handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}, fc))
         flt_names = {t['name'] for t in r_flt['result']['tools']}
         for blocked in (
             'self.server.status',
-            'self.music.play', 'self.music.control', 'self.music.sleep_timer', 'self.music.ambient',
             'self.study.focus', 'self.home.timer',
             'self.alarm.create', 'self.alarm.list', 'self.alarm.cancel',
             'self.alarm.snooze', 'self.alarm.set_volume', 'self.alarm.get_volume',
         ):
             self.assertNotIn(blocked, flt_names)
-        self.assertEqual(len(flt_names), len(all_names) - 13)
+        self.assertIn('self.music.play', flt_names)
+        self.assertEqual(len(flt_names), len(all_names) - 9)
 
-        # Disabled pages blocked in navigate; still-enabled calc & sleep (blocked by qqmusic cascade) tested
-        for pg in ('music', 'fx', 'timer', 'sleep', 'alarms', 'weather'):
+        # Disabled pages blocked in navigate; locked always-on weather/music/messages navigate normally
+        for pg in ('fx', 'timer', 'sleep', 'alarms'):
             r_nav = asyncio.run(mcp_mod.handle({
                 'jsonrpc': '2.0', 'id': 10, 'method': 'tools/call',
                 'params': {'name': 'self.screen.navigate', 'arguments': {'page': pg}},
@@ -265,13 +280,14 @@ class PluginCenterTests(unittest.TestCase):
             self.assertIn('关闭', r_nav['result']['content'][0]['text'], f'{pg} should be blocked')
         self.assertEqual(fc.nav_calls, [])
 
-        # Enabled calculator still navigates while toolbox is partially active (fx disabled)
-        r_ok = asyncio.run(mcp_mod.handle({
-            'jsonrpc': '2.0', 'id': 11, 'method': 'tools/call',
-            'params': {'name': 'self.screen.navigate', 'arguments': {'page': 'calculator'}},
-        }, fc))
-        self.assertEqual(fc.nav_calls, ['calculator'])
-        self.assertNotIn('关闭', r_ok['result']['content'][0]['text'])
+        # Always-on pages + enabled calculator still navigate while toolbox is partially active
+        for ok_pg in ('calculator', 'weather', 'music', 'messages'):
+            r_ok = asyncio.run(mcp_mod.handle({
+                'jsonrpc': '2.0', 'id': 11, 'method': 'tools/call',
+                'params': {'name': 'self.screen.navigate', 'arguments': {'page': ok_pg}},
+            }, fc))
+            self.assertNotIn('关闭', r_ok['result']['content'][0]['text'])
+        self.assertEqual(fc.nav_calls, ['calculator', 'weather', 'music', 'messages'])
 
         # study=False + focus=True degrades self.study.focus to /api/home/timer countdown
         self.ctl.handle_request({'action': 'set', 'plugins': {'study': False, 'focus': True}})
@@ -318,7 +334,13 @@ class PluginCenterTests(unittest.TestCase):
         self.assertIn('id="cfgPane-plugins"', adm_html)
         self.assertIn('data-plg-grp', adm_html)
         self.assertIn('applyAdminPluginViews', adm_html)
+        self.assertNotIn('plgPresetGrid', adm_html)
+        self.assertNotIn('data-plg-preset', adm_html)
         self.assertEqual(re.findall(r'\d+\.\d+px', adm_html), [])
+
+        v2_set = _resolve('/opt/thinksmart/client/current/web/v2/settings.js', 'xiaozhi-client/web/v2/settings.js').read_text(encoding='utf-8')
+        self.assertNotIn('plg-preset', v2_set)
+        self.assertNotIn('快捷场景模板', v2_set)
 
         if IS_REPO and DEV_DIR is not None:
             adm_svc = (DEV_DIR / 'configs/systemd-system/thinksmart-admin.service').read_text(encoding='utf-8')
