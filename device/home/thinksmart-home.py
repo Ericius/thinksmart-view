@@ -4116,7 +4116,7 @@ def make_app(inbox=None, countdowns=None):
         return handler
 
     csp = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; media-src 'self'; "
-           "img-src 'self' data: https://*.gtimg.cn http://*.gtimg.cn https://gtimg.cn https://*.qq.com http://*.qq.com https://qq.com https://*.qlogo.cn http://*.qlogo.cn https://*.qpic.cn http://*.qpic.cn; connect-src 'self'; "
+           "img-src 'self' data: http://127.0.0.1:8091 http://localhost:8091 https://*.gtimg.cn http://*.gtimg.cn https://gtimg.cn https://*.qq.com http://*.qq.com https://qq.com https://*.qlogo.cn http://*.qlogo.cn https://*.qpic.cn http://*.qpic.cn; connect-src 'self'; "
            "frame-ancestors 'self' http://127.0.0.1:8090 http://localhost:8090")
 
     state_etag_memo = {'sem_key': None, 'etag': ''}

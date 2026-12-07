@@ -1785,7 +1785,16 @@
     return s;
   };
   const msgText = el => el ? walkMsg(el).trim() : '';
-  const okImg = u => typeof u === 'string' && !/[\x00-\x20\x7f\\]/.test(u) && /^(?:https?:\/\/(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|http:\/\/(?:127\.0\.0\.1|localhost):8091\/api\/music\/radio\/emblem\/[A-Za-z0-9_-]+\.svg$)/i.test(u);
+  const safeRcImg = u => {
+    if (typeof u !== 'string') return '';
+    const s = u.trim();
+    if (/[\x00-\x20\x7f\\]/.test(s)) return '';
+    if (/^\/api\/music\/subsonic\/cover\/[A-Za-z0-9_.:@%-]+(?:\?size=\d{2,4})?$/i.test(s)) {
+      return isMusic ? s : ('http://127.0.0.1:8091' + s);
+    }
+    return /^(?:https?:\/\/(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|http:\/\/(?:127\.0\.0\.1|localhost):8091\/api\/music\/(?:radio\/emblem\/[A-Za-z0-9_-]+\.svg|subsonic\/cover\/[A-Za-z0-9_.:@%-]+(?:\?size=\d{2,4})?)$)/i.test(s) ? s : '';
+  };
+  const okImg = u => !!safeRcImg(u);
   const line = (d, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const RC_ICONS = {
     music: line('<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>'),
@@ -1932,7 +1941,8 @@
       const pct = !amb && m.duration > 0 && !t.is_live ? Math.max(0, Math.min(1, (m.elapsed || 0) / m.duration)) : null;
       const skipPrev = amb ? '' : `<button type="button" class="rk" data-rc-act="music-prev" aria-label="上一首">${RC_ICONS.prev}</button>`;
       const skipNext = amb ? '' : `<button type="button" class="rk" data-rc-act="music-next" aria-label="下一首">${RC_ICONS.next}</button>`;
-      return `<div class="rc mus"><div class="rh"><button type="button" class="cv" data-rc-act="open-music" aria-label="打开音乐">${!amb && okImg(t.cover) ? `<img src="${escHtml(t.cover)}" alt="">` : RC_ICONS.music}</button><div class="rt"><b>${escHtml(title)}</b><span>${escHtml(sub)}</span>${pct != null ? `<div class="pb"><i style="transform:scaleX(${pct.toFixed(3)})"></i></div>` : ''}</div>`
+      const covUrl = !amb ? safeRcImg(t.cover) : '';
+      return `<div class="rc mus"><div class="rh"><button type="button" class="cv" data-rc-act="open-music" aria-label="打开音乐">${covUrl ? `<img src="${escHtml(covUrl)}" alt="">` : RC_ICONS.music}</button><div class="rt"><b>${escHtml(title)}</b><span>${escHtml(sub)}</span>${pct != null ? `<div class="pb"><i style="transform:scaleX(${pct.toFixed(3)})"></i></div>` : ''}</div>`
         + `<div class="ra">${skipPrev}<button type="button" class="rk go" data-rc-act="${playing ? 'music-pause' : 'music-resume'}" aria-label="${playing ? '暂停' : '播放'}">${playing ? RC_ICONS.pause : RC_ICONS.play}</button>${skipNext}</div></div></div>`;
     }
     if (k === 'schedule') {

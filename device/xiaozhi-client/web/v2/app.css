@@ -452,3 +452,21 @@ html.ts-light .plg-grp-btn { box-shadow: inset 0 0 0 1px var(--line); }
 .ota-notes { margin-top: 8px; padding: 10px 14px; border-radius: 14px; background: var(--ctl); color: var(--t2); font-size: 15px; line-height: 22px; white-space: pre-line; max-height: 150px; overflow-y: auto; }
 .ota-bar { margin-top: 8px; height: 8px; border-radius: 4px; background: var(--ctl); overflow: hidden; }
 .ota-bar i { display: block; height: 100%; border-radius: 4px; background: var(--sel); transition: width .25s ease; }
+
+/* ---- 私有曲库（OpenSubsonic / Navidrome） ---- */
+.sub-grid { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+html.ts-portrait .sub-grid { grid-template-columns: 1fr; }
+.sub-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sub-field.full { grid-column: 1 / -1; }
+.sub-field small { font-size: 15px; line-height: 20px; color: var(--t3); font-weight: 400; }
+.sub-pass-wrap { display: flex; align-items: center; gap: 8px; }
+.sub-inp { width: 100%; min-width: 0; height: 54px; padding: 0 16px; border-radius: 15px; border: 0; outline: 0; background: var(--ctl); color: var(--t1); font-family: inherit; font-size: 18px; font-weight: 400; caret-color: var(--sel); user-select: text; -webkit-user-select: text; }
+.sub-inp:focus { box-shadow: inset 0 0 0 2px var(--sel); background: var(--inset); }
+.sub-inp::placeholder { color: var(--t3); font-size: 15px; }
+.sub-eye { flex: none; height: 54px; padding: 0 14px; border-radius: 15px; background: var(--ctl); color: var(--t2); font-size: 15px; font-weight: 700; white-space: nowrap; }
+html.ts-light .sub-inp, html.ts-light .sub-eye { box-shadow: inset 0 0 0 1px var(--line); }
+.sub-foot { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sub-msg { font-size: 15px; line-height: 21px; color: var(--t3); min-width: 0; flex: 1; }
+.sub-msg.ok { color: var(--mu-ink); font-weight: 700; }
+.sub-msg.bad { color: var(--bad-ink); font-weight: 700; }
+.sub-acts { display: flex; align-items: center; gap: 10px; flex: none; }

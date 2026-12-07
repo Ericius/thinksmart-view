@@ -3741,6 +3741,7 @@ function safeCover(u) {
   if (typeof u !== 'string') return '';
   const s = u.trim();
   if (/[\x00-\x20\x7f\\]/.test(s)) return '';
+  if (/^\/api\/music\/subsonic\/cover\/[A-Za-z0-9_.:@%-]+(?:\?size=\d{2,4})?$/i.test(s)) return 'http://127.0.0.1:8091' + s;
   return /^(?:https?:\/\/([a-z0-9-]+\.)*(gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$)/i.test(s) ? s : '';
 }
 let mSeekDrag = false, mSeekRect = null, mSeekSec = 0, mSeekRaf = 0, mSeekHoldUntil = 0, mSeekGuardUntil = 0, mSeekQueued = null, mSeekBusy = false, mSeekOffCancel = false, mFingerX = 0, mBarW = 0, lastFillTf = '', lastThumbTf = '', lastTipTf = '', cancelHomeScrub = () => {};

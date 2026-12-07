@@ -337,6 +337,175 @@
   }
 
   /* ---- 音乐（独立一栏） ---- */
+  const subDraft = {
+    dirty: false, enabled: false, name: '群晖音乐', url: '', username: '',
+    password: '', hasPassword: false, rawStream: true, passVisible: false,
+    busy: false, statusMsg: '', statusKind: '',
+  };
+  let subInputsBuilt = false;
+  function syncSubDraftFromData(sub) {
+    const s = sub && typeof sub === 'object' ? sub : {};
+    if (!subDraft.dirty && !subDraft.busy) {
+      subDraft.enabled = !!s.enabled;
+      subDraft.name = s.name || '群晖音乐';
+      subDraft.url = s.url || '';
+      subDraft.username = s.username || '';
+      subDraft.password = '';
+      subDraft.hasPassword = !!s.has_password;
+      subDraft.rawStream = s.raw_stream !== false;
+    } else {
+      subDraft.hasPassword = !!s.has_password;
+    }
+  }
+  function paintSubsonic() {
+    const host = $('musicSubBox');
+    if (!host) return;
+    const m = D.music;
+    if (!m) { host.innerHTML = ''; subInputsBuilt = false; return; }
+    syncSubDraftFromData(m.subsonic);
+    const s = m.subsonic || {};
+    const statusTxt = subDraft.statusMsg || (s.active ? `已连接启用 · ${s.name || '群晖音乐'}` : (s.configured ? '已填写，开启总开关后生效' : '支持群晖 Navidrome / Gonic / Jellyfin'));
+    if (!subInputsBuilt || !$('subUrl')) {
+      subInputsBuilt = true;
+      host.innerHTML = grp('私有曲库（OpenSubsonic / Navidrome）', s.active ? `已启用 · ${s.name || '群晖音乐'}` : '直连 NAS 音乐，封面/歌词/无损原盘')
+        + `<div class="box" id="subCard">`
+        + `<div class="rw"><div class="lb"><b>启用私有曲库</b><span>打开后在音乐页「我的」与搜索里直接播 NAS 歌曲</span></div>`
+        + `<button type="button" class="switch" id="subEnSw" role="switch" aria-checked="${subDraft.enabled ? 'true' : 'false'}" aria-label="启用私有曲库" data-c="sub-en" data-next="${subDraft.enabled ? '0' : '1'}"><i></i></button></div>`
+        + `<div class="rw col"><div class="sub-grid">`
+        + `<div class="sub-field full"><small>服务器地址（如 http://192.168.50.10:4533）</small><input class="sub-inp" id="subUrl" type="text" maxlength="256" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="http://群晖IP:4533"></div>`
+        + `<div class="sub-field"><small>曲库显示名称</small><input class="sub-inp" id="subName" type="text" maxlength="32" data-kb-lang="zh" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="群晖音乐"></div>`
+        + `<div class="sub-field"><small>登录用户名</small><input class="sub-inp" id="subUser" type="text" maxlength="128" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="Navidrome 用户名"></div>`
+        + `<div class="sub-field full"><small>登录密码（与系统相同安全存储，留空保持已保存密码）</small><div class="sub-pass-wrap"><input class="sub-inp" id="subPass" type="${subDraft.passVisible ? 'text' : 'password'}" maxlength="128" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${subDraft.hasPassword ? '已保存（留空不变，输入则更新）' : '输入 Navidrome 密码'}"><button type="button" class="sub-eye" id="subEyeBtn" data-c="sub-eye">${subDraft.passVisible ? '隐藏' : '显示'}</button></div></div>`
+        + `</div></div>`
+        + `<div class="rw"><div class="lb"><b>无损原盘直出（format=raw）</b><span>推荐开启，FLAC/WAV 不经服务器转码直通设备解码</span></div>`
+        + `<button type="button" class="switch" id="subRawSw" role="switch" aria-checked="${subDraft.rawStream ? 'true' : 'false'}" aria-label="无损原盘直出" data-c="sub-raw" data-next="${subDraft.rawStream ? '0' : '1'}"><i></i></button></div>`
+        + `<div class="rw"><div class="sub-foot"><span class="sub-msg${subDraft.statusKind ? ' ' + subDraft.statusKind : ''}" id="subStatusMsg">${esc(statusTxt)}</span>`
+        + `<div class="sub-acts"><button type="button" class="bt" id="subTestBtn" data-c="sub-test">测试连接</button><button type="button" class="bt solid" id="subSaveBtn" data-c="sub-save">保存配置</button></div></div></div>`
+        + `</div>`;
+      $('subUrl').value = subDraft.url;
+      $('subName').value = subDraft.name;
+      $('subUser').value = subDraft.username;
+      $('subPass').value = subDraft.password;
+      const onSubInp = () => {
+        subDraft.url = $('subUrl').value;
+        subDraft.name = $('subName').value;
+        subDraft.username = $('subUser').value;
+        subDraft.password = $('subPass').value;
+        subDraft.dirty = true;
+      };
+      for (const id of ['subUrl', 'subName', 'subUser', 'subPass']) {
+        $(id).addEventListener('input', onSubInp);
+      }
+      return;
+    }
+    const card = $('subCard');
+    const grpSpan = host.querySelector('.grp small');
+    if (grpSpan) grpSpan.textContent = s.active ? `已启用 · ${s.name || '群晖音乐'}` : '直连 NAS 音乐，封面/歌词/无损原盘';
+    const enSw = $('subEnSw'), rawSw = $('subRawSw');
+    if (enSw) {
+      enSw.setAttribute('aria-checked', subDraft.enabled ? 'true' : 'false');
+      enSw.dataset.next = subDraft.enabled ? '0' : '1';
+      enSw.disabled = subDraft.busy;
+    }
+    if (rawSw) {
+      rawSw.setAttribute('aria-checked', subDraft.rawStream ? 'true' : 'false');
+      rawSw.dataset.next = subDraft.rawStream ? '0' : '1';
+      rawSw.disabled = subDraft.busy;
+    }
+    if (card) card.classList.toggle('off', subDraft.busy);
+    if ($('subTestBtn')) $('subTestBtn').disabled = subDraft.busy;
+    if ($('subSaveBtn')) {
+      $('subSaveBtn').disabled = subDraft.busy;
+      $('subSaveBtn').textContent = subDraft.busy ? '处理中…' : '保存配置';
+    }
+    const passEl = $('subPass'), eyeEl = $('subEyeBtn');
+    if (passEl) {
+      const wantType = subDraft.passVisible ? 'text' : 'password';
+      if (passEl.type !== wantType) passEl.type = wantType;
+      passEl.placeholder = subDraft.hasPassword ? '已保存（留空不变，输入则更新）' : '输入 Navidrome 密码';
+    }
+    if (eyeEl) eyeEl.textContent = subDraft.passVisible ? '隐藏' : '显示';
+    const ae = document.activeElement;
+    const editingHere = !!(ae && ae.closest && ae.closest('#musicSubBox'));
+    if (!subDraft.dirty && !editingHere) {
+      if ($('subUrl') && $('subUrl').value !== subDraft.url) $('subUrl').value = subDraft.url;
+      if ($('subName') && $('subName').value !== subDraft.name) $('subName').value = subDraft.name;
+      if ($('subUser') && $('subUser').value !== subDraft.username) $('subUser').value = subDraft.username;
+      if (passEl && passEl.value !== subDraft.password) passEl.value = subDraft.password;
+    }
+    const msgEl = $('subStatusMsg');
+    if (msgEl) {
+      msgEl.className = 'sub-msg' + (subDraft.statusKind ? ' ' + subDraft.statusKind : '');
+      msgEl.textContent = statusTxt;
+    }
+  }
+  async function postSubsonic(action) {
+    if (subDraft.busy) return;
+    blurSheetInput();
+    if ($('subUrl')) subDraft.url = $('subUrl').value;
+    if ($('subName')) subDraft.name = $('subName').value;
+    if ($('subUser')) subDraft.username = $('subUser').value;
+    if ($('subPass')) subDraft.password = $('subPass').value;
+    subDraft.busy = true;
+    subDraft.statusKind = '';
+    subDraft.statusMsg = action === 'test' ? '正在测试连接 OpenSubsonic…' : '正在保存配置…';
+    setSaveBadge('busy');
+    paintSubsonic();
+    const payload = {
+      action,
+      enabled: !!subDraft.enabled,
+      name: (subDraft.name || '').trim() || '群晖音乐',
+      url: (subDraft.url || '').trim(),
+      username: (subDraft.username || '').trim(),
+      raw_stream: !!subDraft.rawStream,
+      test: action === 'save' && !!subDraft.enabled,
+    };
+    if (subDraft.password) payload.password = subDraft.password;
+    try {
+      const j = await api('/api/settings/music/subsonic', payload);
+      subDraft.busy = false;
+      if (j && j.ok) {
+        if (action === 'test') {
+          const ver = j.server_version ? ` (${j.server_type || 'OpenSubsonic'} ${j.server_version})` : '';
+          subDraft.statusKind = 'ok';
+          subDraft.statusMsg = `连接成功${ver}`;
+          setSaveBadge('');
+          toast(subDraft.statusMsg);
+        } else {
+          if (j.music) { D.music = j.music; loadedAt.music = Date.now(); }
+          subDraft.dirty = false;
+          subDraft.password = '';
+          if ($('subPass')) $('subPass').value = '';
+          const tRes = j.test;
+          if (tRes && !tRes.ok) {
+            subDraft.statusKind = 'bad';
+            subDraft.statusMsg = `配置已保存，但连通测试失败：${tRes.error || '请检查地址或密码'}`;
+            setSaveBadge('ok');
+            toast(subDraft.statusMsg, 'error');
+          } else {
+            subDraft.statusKind = 'ok';
+            subDraft.statusMsg = subDraft.enabled
+              ? (tRes && tRes.ok ? `已保存并连通 (${tRes.server_type || 'OpenSubsonic'} ${tRes.server_version || ''})`.trim() : '已启用私有曲库')
+              : '配置已保存（私有曲库当前已关闭）';
+            setSaveBadge('ok');
+            toast(subDraft.statusMsg);
+          }
+        }
+      } else {
+        subDraft.statusKind = 'bad';
+        subDraft.statusMsg = (j && j.error) || '操作失败';
+        setSaveBadge('');
+        toast(subDraft.statusMsg, 'error');
+      }
+    } catch (e) {
+      subDraft.busy = false;
+      subDraft.statusKind = 'bad';
+      subDraft.statusMsg = '请求失败，稍后再试';
+      setSaveBadge('');
+      toast(subDraft.statusMsg, 'error');
+    }
+    paintSubsonic();
+  }
   function paintMusic() {
     const m = D.music;
     if (m === undefined) return;
@@ -350,6 +519,7 @@
         + `<button type="button" class="rw tap" data-c="open-music"><div class="lb"><b>QQ 音乐、电台与助眠声景</b><span>${m.logged_in ? '打开曲库、76 台广播或白噪音' : '打开并扫码登录 QQ 音乐账号'}</span></div><span class="val">${m.logged_in ? '打开音乐' : '扫码登录'}<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>`);
     } else if ((failedPart.music && m === null) || (loadedAt.music && m === null)) h += down('音乐服务');
     put('musicBody', h || '<div class="loading">正在读取…</div>');
+    paintSubsonic();
   }
 
   /* ---- 学习 ---- */
@@ -618,6 +788,11 @@
       for (const p of Object.keys(pending)) flush(p);
       clearCitySearch('main');
       clearCitySearch('extra');
+      subDraft.dirty = false;
+      subDraft.password = '';
+      subDraft.statusMsg = '';
+      subDraft.statusKind = '';
+      subDraft.passVisible = false;
       advOpen.wake = advOpen.listen = advOpen.edgeVoices = advOpen.study = false;
       setSaveBadge('');
     }
@@ -754,6 +929,29 @@
     } else if (c === 'ota-auto') {
       const next = b.dataset.next === '1';
       postOta({ action: 'config', config: { auto_update: next } }, next ? '已开启凌晨 03:30 空闲自动更新' : '已关闭凌晨自动更新');
+    } else if (c === 'sub-en') {
+      subDraft.enabled = b.dataset.next === '1';
+      subDraft.dirty = true;
+      paintSubsonic();
+      const hasUrl = !!($('subUrl') ? $('subUrl').value : subDraft.url).trim();
+      const hasUser = !!($('subUser') ? $('subUser').value : subDraft.username).trim();
+      const hasPw = !!($('subPass') ? $('subPass').value : subDraft.password) || subDraft.hasPassword;
+      if (!subDraft.enabled || (hasUrl && hasUser && hasPw)) {
+        postSubsonic('save');
+      } else {
+        toast('请先填好服务器地址、用户名和密码后点「保存配置」');
+      }
+    } else if (c === 'sub-raw') {
+      subDraft.rawStream = b.dataset.next === '1';
+      subDraft.dirty = true;
+      paintSubsonic();
+    } else if (c === 'sub-eye') {
+      subDraft.passVisible = !subDraft.passVisible;
+      paintSubsonic();
+    } else if (c === 'sub-test') {
+      postSubsonic('test');
+    } else if (c === 'sub-save') {
+      postSubsonic('save');
     }
   });
   // 重启：点两下

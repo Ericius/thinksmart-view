@@ -1,0 +1,828 @@
+"""OpenSubsonic (Navidrome / Gonic / Airsonic / Jellyfin Subsonic) client for ThinkSmart View.
+
+Pure Python stdlib implementation with strict URL/SSRF guards (LAN RFC1918 + public hosts
+allowed; loopback and link-local/metadata addresses blocked), salted MD5 token authentication,
+cover art proxy caching, synced lyrics parsing, and safe stream URL verification.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import secrets
+import socket
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+SUBSONIC_API_VERSION = '1.16.1'
+SUBSONIC_CLIENT_NAME = 'ThinkSmartView'
+
+MAX_API_BYTES = 2 * 1024 * 1024
+MAX_COVER_BYTES = 2 * 1024 * 1024
+_COVER_CACHE_MAX = 48
+_STAR_CACHE_TTL = 20.0
+
+DEFAULT_SUBSONIC_CONFIG: dict[str, object] = {
+    'enabled': False,
+    'name': '群晖音乐',
+    'url': '',
+    'username': '',
+    'subsonic_password': '',
+    'raw_stream': True,
+}
+
+_LOSSLESS_SUFFIXES = frozenset({'FLAC', 'WAV', 'ALAC', 'APE', 'AIFF', 'DSF', 'DFF', 'WV'})
+_COVER_ID_RE = re.compile(r'^[A-Za-z0-9_.:@%-]{1,180}$')
+_SONG_ID_RE = re.compile(r'^[A-Za-z0-9_.:@-]{1,180}$')
+_VALID_ALBUM_TYPES = frozenset({
+    'newest', 'frequent', 'recent', 'random',
+    'alphabeticalByName', 'alphabeticalByArtist', 'starred', 'highest',
+})
+
+_DIRECT_OPENER_LOCK = threading.Lock()
+_COVER_LOCK = threading.Lock()
+_COVER_CACHE: dict[tuple[str, str, int], tuple[float, bytes, str]] = {}
+_STAR_LOCK = threading.Lock()
+_STAR_CACHE: dict[str, tuple[float, set[str]]] = {}
+
+
+def clear_caches() -> None:
+    with _COVER_LOCK:
+        _COVER_CACHE.clear()
+    with _STAR_LOCK:
+        _STAR_CACHE.clear()
+
+
+def _extract_sub_dict(cfg: object) -> dict:
+    if not isinstance(cfg, dict):
+        return {}
+    if isinstance(cfg.get('subsonic'), dict):
+        return cfg['subsonic']
+    if any(k in cfg for k in ('url', 'username', 'subsonic_password', 'raw_stream', 'enabled')):
+        return cfg
+    return {}
+
+
+def _is_forbidden_ip(ip_obj) -> bool:
+    mapped = getattr(ip_obj, 'ipv4_mapped', None)
+    if mapped is not None:
+        ip_obj = mapped
+    if (
+        ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    ):
+        return True
+    if getattr(ip_obj, 'version', 0) == 4:
+        if ip_obj in ipaddress.ip_network('127.0.0.0/8') or ip_obj in ipaddress.ip_network('169.254.0.0/16') or ip_obj in ipaddress.ip_network('0.0.0.0/8'):
+            return True
+    return False
+
+
+def _is_allowed_subsonic_host(host: str, resolve_dns: bool = True) -> bool:
+    h = (host or '').strip().lower().rstrip('.')
+    if not h or h in ('localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback', '0.0.0.0'):
+        return False
+    if h.endswith('.localhost') or h.endswith('.127.0.0.1.nip.io'):
+        return False
+    try:
+        ip = ipaddress.ip_address(h)
+        return not _is_forbidden_ip(ip)
+    except ValueError:
+        pass
+    if not resolve_dns:
+        return True
+    try:
+        infos = socket.getaddrinfo(h, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        addr = (info[4][0] or '').split('%', 1)[0]
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            return False
+        if _is_forbidden_ip(ip):
+            return False
+    return True
+
+
+def validate_subsonic_url(raw_url: object, resolve_dns: bool = True) -> tuple[str | None, str | None]:
+    """Normalize and validate an OpenSubsonic server base URL.
+
+    Allows LAN RFC1918 / CGNAT (Tailscale) / mDNS hostnames and public HTTPS/HTTP domains.
+    Rejects loopback, link-local metadata, multicast, unspecified, and malformed URLs.
+    """
+    if raw_url is None:
+        return '', None
+    s = str(raw_url).strip()
+    if not s:
+        return '', None
+    if len(s) > 512 or any(ord(c) <= 0x20 or ord(c) == 0x7f for c in s):
+        return None, '服务器地址格式无效，不能包含空格或控制字符'
+    if '://' not in s:
+        s = 'http://' + s
+    try:
+        sp = urllib.parse.urlsplit(s)
+        port = sp.port
+    except ValueError:
+        return None, '服务器地址端口或格式无效'
+    if sp.scheme not in ('http', 'https'):
+        return None, '服务器地址只支持 http:// 或 https://'
+    if sp.username is not None or sp.password is not None:
+        return None, '请勿把账号密码写在服务器地址里，请在下方单独填写'
+    if sp.query or sp.fragment:
+        return None, '服务器地址只需填写到域名或端口（或反代路径），不要带参数'
+    host = (sp.hostname or '').strip()
+    if not host:
+        return None, '服务器地址缺少主机名或 IP'
+    if not _is_allowed_subsonic_host(host, resolve_dns=resolve_dns):
+        return None, '服务器地址不允许指向本机回环或链路保留地址'
+    path = sp.path or ''
+    path = re.sub(r'/rest/?$', '', path, flags=re.I)
+    path = path.rstrip('/')
+    host_fmt = f'[{host}]' if ':' in host else host
+    netloc = f'{host_fmt}:{port}' if port is not None else host_fmt
+    norm = f'{sp.scheme}://{netloc}{path}'
+    return norm, None
+
+
+def normalize_subsonic_config(raw: object, prev: object = None) -> tuple[dict[str, object] | None, str | None]:
+    """Validate and merge incoming OpenSubsonic config update while preserving saved password if omitted."""
+    if not isinstance(raw, dict):
+        return None, '配置参数必须是 JSON 对象'
+    prev_sub = dict(DEFAULT_SUBSONIC_CONFIG)
+    for k, v in _extract_sub_dict(prev).items():
+        if k in prev_sub:
+            prev_sub[k] = v
+
+    enabled = bool(raw.get('enabled')) if 'enabled' in raw else bool(prev_sub.get('enabled'))
+    raw_stream = bool(raw.get('raw_stream')) if 'raw_stream' in raw else bool(prev_sub.get('raw_stream', True))
+
+    raw_name = raw.get('name', prev_sub.get('name', '群晖音乐'))
+    name = str(raw_name if raw_name is not None else '').strip()[:32] or '群晖音乐'
+    if any(ord(c) < 0x20 or ord(c) == 0x7f for c in name):
+        return None, '曲库名称包含非法字符'
+
+    raw_url = raw.get('url', prev_sub.get('url', ''))
+    url, u_err = validate_subsonic_url(raw_url, resolve_dns=False)
+    if u_err or url is None:
+        return None, u_err or '服务器地址无效'
+
+    raw_user = raw.get('username', prev_sub.get('username', ''))
+    username = str(raw_user if raw_user is not None else '').strip()[:128]
+    if any(ord(c) < 0x20 or ord(c) == 0x7f for c in username):
+        return None, '用户名包含非法字符'
+
+    if raw.get('clear_password') is True:
+        password = ''
+    else:
+        pw_in = raw['password'] if 'password' in raw else raw.get('subsonic_password')
+        if pw_in is not None and str(pw_in) != '':
+            pw_s = str(pw_in)
+            if len(pw_s) > 256 or any(ord(c) < 0x20 or ord(c) == 0x7f for c in pw_s):
+                return None, '密码长度超限或包含非法控制字符'
+            password = pw_s
+        else:
+            password = str(prev_sub.get('subsonic_password') or '')
+
+    if enabled:
+        if not url:
+            return None, '启用前请先填写 Navidrome / OpenSubsonic 服务器地址'
+        if not username:
+            return None, '启用前请先填写登录用户名'
+        if not password:
+            return None, '启用前请先填写登录密码'
+
+    return {
+        'enabled': enabled,
+        'name': name,
+        'url': url,
+        'username': username,
+        'subsonic_password': password,
+        'raw_stream': raw_stream,
+    }, None
+
+
+def public_subsonic_config(cfg: object) -> dict[str, object]:
+    sub = _extract_sub_dict(cfg)
+    url = str(sub.get('url') or '').strip()
+    user = str(sub.get('username') or '').strip()
+    has_pw = bool(str(sub.get('subsonic_password') or ''))
+    enabled = bool(sub.get('enabled'))
+    configured = bool(url and user and has_pw)
+    return {
+        'enabled': enabled,
+        'configured': configured,
+        'active': bool(enabled and configured),
+        'name': str(sub.get('name') or '群晖音乐').strip() or '群晖音乐',
+        'url': url,
+        'username': user,
+        'has_password': has_pw,
+        'raw_stream': bool(sub.get('raw_stream', True)),
+    }
+
+
+def is_subsonic_active(cfg: object) -> bool:
+    pub = public_subsonic_config(cfg)
+    return bool(pub['active'])
+
+
+def _cfg_sig(sub: dict) -> str:
+    return f"{sub.get('url') or ''}|{sub.get('username') or ''}|{bool(sub.get('raw_stream', True))}"
+
+
+class _SubsonicRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        cur_sp = urllib.parse.urlsplit(req.full_url)
+        nxt = urllib.parse.urljoin(req.full_url, newurl)
+        nxt_sp = urllib.parse.urlsplit(nxt)
+        if nxt_sp.scheme not in ('http', 'https'):
+            raise urllib.error.URLError('Blocked non-HTTP redirect')
+        if (nxt_sp.scheme, nxt_sp.netloc.lower()) != (cur_sp.scheme, cur_sp.netloc.lower()):
+            raise urllib.error.URLError('Blocked cross-origin redirect with Subsonic credentials')
+        if not _is_allowed_subsonic_host(nxt_sp.hostname or '', resolve_dns=True):
+            raise urllib.error.URLError('Blocked unsafe Subsonic redirect host')
+        return super().redirect_request(req, fp, code, msg, headers, nxt)
+
+
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SubsonicRedirectHandler())
+
+
+def _build_rest_url(sub: dict, endpoint: str, params: dict | None = None, *, resolve_dns: bool = True) -> str:
+    base, err = validate_subsonic_url(sub.get('url') or '', resolve_dns=resolve_dns)
+    if err or not base:
+        raise ValueError(err or '未配置 OpenSubsonic 服务器地址')
+    user = str(sub.get('username') or '').strip()
+    pw = str(sub.get('subsonic_password') or '')
+    if not user or not pw:
+        raise ValueError('OpenSubsonic 用户名或密码未配置')
+    ep = str(endpoint).lstrip('/')
+    salt = secrets.token_hex(8)
+    token = hashlib.md5((pw + salt).encode('utf-8')).hexdigest()
+    q_params: list[tuple[str, str]] = [
+        ('u', user),
+        ('t', token),
+        ('s', salt),
+        ('v', SUBSONIC_API_VERSION),
+        ('c', SUBSONIC_CLIENT_NAME),
+        ('f', 'json'),
+    ]
+    if params:
+        for k, v in params.items():
+            if v is None:
+                continue
+            if isinstance(v, (list, tuple)):
+                for item in v:
+                    if item is not None:
+                        q_params.append((str(k), str(item)))
+            else:
+                q_params.append((str(k), str(v)))
+    return f'{base}/rest/{ep}?{urllib.parse.urlencode(q_params)}'
+
+
+def _redact_err_text(msg: object) -> str:
+    s = str(msg or '')
+    s = re.sub(r'([?&](?:t|s|p|u)=)[^&\s\'"]+', r'\1***', s)
+    return s[:180]
+
+
+def _read_bounded(resp, max_bytes: int) -> bytes:
+    buf = bytearray()
+    while True:
+        chunk = resp.read(16384)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise RuntimeError('OpenSubsonic 响应体积超出上限')
+    return bytes(buf)
+
+
+def _friendly_subsonic_error(code: int, message: str) -> str:
+    if code == 40:
+        return '用户名或密码错误（code 40）'
+    if code == 41:
+        return '服务端未开启令牌认证（code 41）'
+    if code == 50:
+        return '该账号没有访问权限（code 50）'
+    if code == 70:
+        return '未找到请求的内容（code 70）'
+    return message or f'服务端返回错误（code {code}）'
+
+
+def _api_get_json(cfg: object, endpoint: str, params: dict | None = None, timeout: float = 5.0) -> dict:
+    sub = _extract_sub_dict(cfg)
+    url = _build_rest_url(sub, endpoint, params, resolve_dns=True)
+    req = urllib.request.Request(
+        url,
+        headers={'User-Agent': 'ThinkSmart-View-Music/1.0', 'Accept': 'application/json'},
+        method='GET',
+    )
+    try:
+        with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
+            raw = _read_bounded(resp, MAX_API_BYTES)
+    except urllib.error.HTTPError as he:
+        raise RuntimeError(f'服务器返回 HTTP {he.code}') from None
+    except urllib.error.URLError as ue:
+        raise RuntimeError(f'无法连接服务器：{_redact_err_text(ue.reason)}') from None
+    except Exception as exc:
+        raise RuntimeError(f'请求失败：{_redact_err_text(exc)}') from None
+
+    try:
+        data = json.loads(raw.decode('utf-8', errors='replace'))
+    except Exception:
+        raise RuntimeError('服务器返回的不是有效的 OpenSubsonic JSON') from None
+    sr = data.get('subsonic-response') if isinstance(data, dict) else None
+    if not isinstance(sr, dict):
+        raise RuntimeError('响应缺少 subsonic-response 字段，请确认地址无误')
+    if sr.get('status') != 'ok':
+        err = sr.get('error') if isinstance(sr.get('error'), dict) else {}
+        try:
+            code = int(err.get('code') or 0)
+        except (TypeError, ValueError):
+            code = 0
+        msg = str(err.get('message') or '').strip()
+        raise RuntimeError(_friendly_subsonic_error(code, msg))
+    return sr
+
+
+def ping(cfg: object, timeout: float = 5.0) -> dict[str, object]:
+    """Ping OpenSubsonic server and return compatibility info."""
+    sub = _extract_sub_dict(cfg)
+    if not str(sub.get('url') or '').strip():
+        return {'ok': False, 'error': '请先填写服务器地址'}
+    if not str(sub.get('username') or '').strip() or not str(sub.get('subsonic_password') or ''):
+        return {'ok': False, 'error': '请先填写用户名与密码'}
+    try:
+        sr = _api_get_json(sub, 'ping', timeout=timeout)
+        return {
+            'ok': True,
+            'server_version': str(sr.get('serverVersion') or sr.get('version') or ''),
+            'server_type': str(sr.get('type') or 'OpenSubsonic'),
+            'open_subsonic': bool(sr.get('openSubsonic')),
+            'error': '',
+        }
+    except Exception as exc:
+        return {'ok': False, 'server_version': '', 'server_type': '', 'open_subsonic': False, 'error': str(exc)}
+
+
+def _cover_urls(cover_id: str) -> tuple[str, str]:
+    cid = str(cover_id or '').strip()
+    if not cid or not _COVER_ID_RE.fullmatch(cid):
+        return '', ''
+    enc = urllib.parse.quote(cid, safe='')
+    return f'/api/music/subsonic/cover/{enc}', f'/api/music/subsonic/cover/{enc}?size=240'
+
+
+def _format_quality_badge(song: dict) -> str:
+    sfx = str(song.get('suffix') or '').strip().upper()
+    try:
+        br = int(song.get('bitRate') or 0)
+    except (TypeError, ValueError):
+        br = 0
+    if sfx in _LOSSLESS_SUFFIXES:
+        return f'{sfx} 无损'
+    if sfx and br > 0:
+        return f'{sfx} {br}k'
+    if sfx:
+        return sfx
+    if br > 0:
+        return f'{br}k'
+    return 'NAS 音频'
+
+
+def format_song(song: dict, server_name: str = '群晖音乐') -> dict:
+    """Convert an OpenSubsonic song object to the unified ThinkSmart track dict."""
+    sid = str(song.get('id') or '').strip()
+    title = str(song.get('title') or song.get('path') or '未知歌曲').strip()
+    artist = str(song.get('artist') or '未知歌手').strip()
+    album = str(song.get('album') or '').strip()
+    try:
+        dur = max(0, int(round(float(song.get('duration') or 0))))
+    except (TypeError, ValueError):
+        dur = 0
+    cid = str(song.get('coverArt') or '').strip()
+    cover, thumb = _cover_urls(cid)
+    return {
+        'mid': f'sub:{sid}',
+        'subsonic_id': sid,
+        'media_mid': '',
+        'title': title,
+        'artist': artist,
+        'album': album,
+        'cover': cover,
+        'thumb': thumb or cover,
+        'duration': dur,
+        'vip': False,
+        'source': server_name or '群晖音乐',
+        'quality': _format_quality_badge(song),
+        'url': None,
+        'is_local': False,
+        'is_live': False,
+        'is_subsonic': True,
+    }
+
+
+def _song_list_from(raw_list, server_name: str) -> list[dict]:
+    if not isinstance(raw_list, list):
+        return []
+    out = []
+    for item in raw_list:
+        if not isinstance(item, dict) or item.get('isDir'):
+            continue
+        sid = str(item.get('id') or '').strip()
+        if not sid or not _SONG_ID_RE.fullmatch(sid):
+            continue
+        out.append(format_song(item, server_name))
+    return out
+
+
+def get_playlists(cfg: object, timeout: float = 4.0) -> tuple[list[dict], str | None]:
+    """Return virtual NAS collections plus user playlists from OpenSubsonic."""
+    sub = _extract_sub_dict(cfg)
+    pub = public_subsonic_config(sub)
+    if not pub['active']:
+        return [], None
+    try:
+        sr = _api_get_json(sub, 'getPlaylists', timeout=timeout)
+    except Exception as exc:
+        return [], str(exc)
+
+    pls_node = sr.get('playlists') if isinstance(sr.get('playlists'), dict) else {}
+    raw_pls = pls_node.get('playlist') if isinstance(pls_node.get('playlist'), list) else []
+    sname = str(pub['name'])
+    out: list[dict] = [
+        {'id': 'subsonic:random', 'name': f'{sname} · 随机漫游', 'count': None, 'cover': '', 'is_subsonic': True, 'kind': 'random'},
+        {'id': 'subsonic:starred', 'name': f'{sname} · 收藏红心', 'count': None, 'cover': '', 'is_subsonic': True, 'kind': 'starred'},
+        {'id': 'subsonic:albums', 'name': f'{sname} · 专辑列表', 'count': None, 'cover': '', 'is_subsonic': True, 'kind': 'albums'},
+    ]
+    for p in raw_pls:
+        if not isinstance(p, dict):
+            continue
+        pid = str(p.get('id') or '').strip()
+        if not pid:
+            continue
+        cov, _ = _cover_urls(str(p.get('coverArt') or '').strip())
+        try:
+            cnt = max(0, int(p.get('songCount') or 0))
+        except (TypeError, ValueError):
+            cnt = 0
+        out.append({
+            'id': f'subsonic:pl:{pid}',
+            'name': str(p.get('name') or 'NAS 歌单').strip(),
+            'count': cnt,
+            'cover': cov,
+            'is_subsonic': True,
+            'kind': 'playlist',
+        })
+    return out, None
+
+
+def get_albums(cfg: object, album_type: str = 'newest', size: int = 40, offset: int = 0, timeout: float = 5.0) -> tuple[list[dict], str | None]:
+    sub = _extract_sub_dict(cfg)
+    pub = public_subsonic_config(sub)
+    if not pub['active']:
+        return [], '私有曲库未启用或配置不完整'
+    at = album_type if album_type in _VALID_ALBUM_TYPES else 'newest'
+    sz = max(1, min(100, int(size or 40)))
+    off = max(0, int(offset or 0))
+    try:
+        sr = _api_get_json(sub, 'getAlbumList2', {'type': at, 'size': sz, 'offset': off}, timeout=timeout)
+    except Exception as exc:
+        return [], str(exc)
+    al2 = sr.get('albumList2') if isinstance(sr.get('albumList2'), dict) else {}
+    raw = al2.get('album') if isinstance(al2.get('album'), list) else []
+    out = []
+    for a in raw:
+        if not isinstance(a, dict):
+            continue
+        aid = str(a.get('id') or '').strip()
+        if not aid:
+            continue
+        cov, th = _cover_urls(str(a.get('coverArt') or '').strip())
+        try:
+            sc = max(0, int(a.get('songCount') or 0))
+        except (TypeError, ValueError):
+            sc = 0
+        try:
+            yr = int(a.get('year') or 0)
+        except (TypeError, ValueError):
+            yr = 0
+        out.append({
+            'id': aid,
+            'pl_id': f'subsonic:album:{aid}',
+            'name': str(a.get('name') or a.get('title') or '未命名专辑').strip(),
+            'artist': str(a.get('artist') or '未知歌手').strip(),
+            'song_count': sc,
+            'year': yr if yr > 0 else None,
+            'cover': th or cov,
+        })
+    return out, None
+
+
+def get_playlist_tracks(cfg: object, pl_id: str, timeout: float = 6.0) -> list[dict]:
+    sub = _extract_sub_dict(cfg)
+    pub = public_subsonic_config(sub)
+    if not pub['active']:
+        return []
+    sname = str(pub['name'])
+    pid = str(pl_id or '').strip()
+    try:
+        if pid == 'subsonic:random':
+            sr = _api_get_json(sub, 'getRandomSongs', {'size': 60}, timeout=timeout)
+            node = sr.get('randomSongs') if isinstance(sr.get('randomSongs'), dict) else {}
+            return _song_list_from(node.get('song'), sname)
+        if pid == 'subsonic:starred':
+            sr = _api_get_json(sub, 'getStarred2', timeout=timeout)
+            node = sr.get('starred2') if isinstance(sr.get('starred2'), dict) else {}
+            tracks = _song_list_from(node.get('song'), sname)
+            with _STAR_LOCK:
+                _STAR_CACHE[_cfg_sig(sub)] = (time.monotonic(), {t['subsonic_id'] for t in tracks})
+            return tracks
+        if pid == 'subsonic:recent':
+            albs, _ = get_albums(sub, 'newest', size=8, timeout=timeout)
+            tracks = []
+            for alb in albs[:6]:
+                sr_a = _api_get_json(sub, 'getAlbum', {'id': alb['id']}, timeout=timeout)
+                anode = sr_a.get('album') if isinstance(sr_a.get('album'), dict) else {}
+                tracks.extend(_song_list_from(anode.get('song'), sname))
+                if len(tracks) >= 60:
+                    break
+            return tracks[:60]
+        if pid.startswith('subsonic:album:'):
+            aid = pid[len('subsonic:album:'):].strip()
+            if not aid:
+                return []
+            sr = _api_get_json(sub, 'getAlbum', {'id': aid}, timeout=timeout)
+            anode = sr.get('album') if isinstance(sr.get('album'), dict) else {}
+            return _song_list_from(anode.get('song'), sname)
+        if pid.startswith('subsonic:pl:'):
+            real_id = pid[len('subsonic:pl:'):].strip()
+            if not real_id:
+                return []
+            sr = _api_get_json(sub, 'getPlaylist', {'id': real_id}, timeout=timeout)
+            pnode = sr.get('playlist') if isinstance(sr.get('playlist'), dict) else {}
+            return _song_list_from(pnode.get('entry'), sname)
+    except Exception:
+        return []
+    return []
+
+
+def search_songs(cfg: object, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0) -> list[dict]:
+    sub = _extract_sub_dict(cfg)
+    pub = public_subsonic_config(sub)
+    if not pub['active']:
+        return []
+    q = str(query or '').strip()[:80]
+    if not q:
+        return []
+    lim = max(1, min(60, int(limit or 30)))
+    off = max(0, int(offset or 0))
+    try:
+        sr = _api_get_json(
+            sub,
+            'search3',
+            {'query': q, 'songCount': lim, 'songOffset': off, 'artistCount': 0, 'albumCount': 0},
+            timeout=timeout,
+        )
+    except Exception:
+        return []
+    s3 = sr.get('searchResult3') if isinstance(sr.get('searchResult3'), dict) else {}
+    return _song_list_from(s3.get('song'), str(pub['name']))
+
+
+def _parse_lrc_lines(raw_text: str) -> list[dict]:
+    raw = str(raw_text or '').replace('\r\n', '\n').replace('\r', '\n')
+    parsed = []
+    for line in raw.splitlines():
+        s = line.strip()
+        tags = re.findall(r'\[(\d+):(\d+(?:[.:]\d+)?)\]', s)
+        if not tags:
+            continue
+        txt = re.sub(r'^(?:\[\d+:\d+(?:[.:]\d+)?\])+', '', s).strip()
+        if txt and not txt.startswith('offset:'):
+            for mm, ss in tags:
+                parsed.append({'time': round(int(mm) * 60 + float(ss.replace(':', '.')), 2), 'text': txt})
+    parsed.sort(key=lambda x: x['time'])
+    return parsed
+
+
+def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', timeout: float = 4.0) -> list[dict]:
+    """Fetch synced lyrics via OpenSubsonic getLyricsBySongId with getLyrics fallback."""
+    sub = _extract_sub_dict(cfg)
+    if not is_subsonic_active(sub):
+        return []
+    sid = str(song_id or '').strip()
+    plain_fallback: list[str] = []
+    if sid and _SONG_ID_RE.fullmatch(sid):
+        with contextlib.suppress(Exception):
+            sr = _api_get_json(sub, 'getLyricsBySongId', {'id': sid}, timeout=timeout)
+            ll = sr.get('lyricsList') if isinstance(sr.get('lyricsList'), dict) else {}
+            items = ll.get('structuredLyrics') if isinstance(ll.get('structuredLyrics'), list) else []
+            # Prefer synced structured lyrics first
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                lines = item.get('line') if isinstance(item.get('line'), list) else []
+                if item.get('synced'):
+                    parsed = []
+                    for ln in lines:
+                        if not isinstance(ln, dict):
+                            continue
+                        val = str(ln.get('value') or '').strip()
+                        if not val:
+                            continue
+                        st_ms = ln.get('start')
+                        if isinstance(st_ms, (int, float)) and not isinstance(st_ms, bool):
+                            parsed.append({'time': round(max(0.0, float(st_ms)) / 1000.0, 2), 'text': val})
+                    if parsed:
+                        parsed.sort(key=lambda x: x['time'])
+                        return parsed
+                else:
+                    raw_blob = '\n'.join(str(ln.get('value') or '') for ln in lines if isinstance(ln, dict))
+                    lrc = _parse_lrc_lines(raw_blob)
+                    if lrc:
+                        return lrc
+                    if not plain_fallback:
+                        plain_fallback = [str(ln.get('value') or '').strip() for ln in lines if isinstance(ln, dict) and str(ln.get('value') or '').strip()]
+
+    if artist or title:
+        with contextlib.suppress(Exception):
+            sr2 = _api_get_json(sub, 'getLyrics', {'artist': str(artist or '').strip(), 'title': str(title or '').strip()}, timeout=timeout)
+            lyr = sr2.get('lyrics') if isinstance(sr2.get('lyrics'), dict) else {}
+            val = str(lyr.get('value') or '')
+            lrc = _parse_lrc_lines(val)
+            if lrc:
+                return lrc
+            if not plain_fallback and val.strip():
+                plain_fallback = [x.strip() for x in val.replace('\r\n', '\n').splitlines() if x.strip()]
+
+    if plain_fallback:
+        return [
+            {'time': 0.0 if i == 0 else 99999.0, 'text': txt}
+            for i, txt in enumerate(plain_fallback[:120])
+        ]
+    return []
+
+
+def is_starred(cfg: object, song_id: str, timeout: float = 4.0) -> bool | None:
+    sub = _extract_sub_dict(cfg)
+    if not is_subsonic_active(sub):
+        return None
+    sid = str(song_id or '').strip()
+    if not _SONG_ID_RE.fullmatch(sid):
+        return None
+    sig = _cfg_sig(sub)
+    now_m = time.monotonic()
+    with _STAR_LOCK:
+        hit = _STAR_CACHE.get(sig)
+        if hit is not None and (now_m - hit[0]) < _STAR_CACHE_TTL:
+            return sid in hit[1]
+    try:
+        sr = _api_get_json(sub, 'getStarred2', timeout=timeout)
+        node = sr.get('starred2') if isinstance(sr.get('starred2'), dict) else {}
+        songs = node.get('song') if isinstance(node.get('song'), list) else []
+        ids = {str(x.get('id') or '').strip() for x in songs if isinstance(x, dict) and x.get('id')}
+        with _STAR_LOCK:
+            if len(_STAR_CACHE) >= 8 and sig not in _STAR_CACHE:
+                _STAR_CACHE.clear()
+            _STAR_CACHE[sig] = (time.monotonic(), ids)
+        return sid in ids
+    except Exception:
+        return None
+
+
+def set_star(cfg: object, song_id: str, on: bool, timeout: float = 4.0) -> dict[str, object]:
+    sub = _extract_sub_dict(cfg)
+    if not is_subsonic_active(sub):
+        return {'ok': False, 'error': '私有曲库未启用'}
+    sid = str(song_id or '').strip()
+    if not _SONG_ID_RE.fullmatch(sid):
+        return {'ok': False, 'error': '无效歌曲 ID'}
+    ep = 'star' if on else 'unstar'
+    try:
+        _api_get_json(sub, ep, {'id': sid}, timeout=timeout)
+    except Exception as exc:
+        return {'ok': False, 'error': str(exc)}
+    sig = _cfg_sig(sub)
+    with _STAR_LOCK:
+        hit = _STAR_CACHE.get(sig)
+        if hit is not None:
+            ids = set(hit[1])
+            if on:
+                ids.add(sid)
+            else:
+                ids.discard(sid)
+            _STAR_CACHE[sig] = (time.monotonic(), ids)
+    return {'ok': True, 'liked': bool(on), 'message': '已收藏到 NAS 曲库' if on else '已取消 NAS 收藏'}
+
+
+def scrobble(cfg: object, song_id: str, submission: bool = True, timeout: float = 3.0) -> bool:
+    sub = _extract_sub_dict(cfg)
+    if not is_subsonic_active(sub):
+        return False
+    sid = str(song_id or '').strip()
+    if not _SONG_ID_RE.fullmatch(sid):
+        return False
+    try:
+        _api_get_json(
+            sub,
+            'scrobble',
+            {'id': sid, 'time': int(time.time() * 1000), 'submission': 'true' if submission else 'false'},
+            timeout=timeout,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def build_stream_url(cfg: object, song_id: str, quality_level: str = 'lossless') -> str | None:
+    sub = _extract_sub_dict(cfg)
+    if not is_subsonic_active(sub):
+        return None
+    sid = str(song_id or '').strip()
+    if not _SONG_ID_RE.fullmatch(sid):
+        return None
+    params: dict[str, object] = {'id': sid}
+    if bool(sub.get('raw_stream', True)) or quality_level == 'lossless':
+        params['format'] = 'raw'
+    elif quality_level == 'hq':
+        params['maxBitRate'] = 320
+        params['format'] = 'mp3'
+    else:
+        params['maxBitRate'] = 128
+        params['format'] = 'mp3'
+    try:
+        return _build_rest_url(sub, 'stream', params, resolve_dns=True)
+    except Exception:
+        return None
+
+
+def is_valid_configured_stream_url(cfg: object, url: object) -> bool:
+    """Verify URL matches the currently configured Subsonic server origin and /rest/stream path."""
+    if not isinstance(url, str) or not url.strip():
+        return False
+    sub = _extract_sub_dict(cfg)
+    if not is_subsonic_active(sub):
+        return False
+    base, err = validate_subsonic_url(sub.get('url') or '', resolve_dns=True)
+    if err or not base:
+        return False
+    try:
+        b_sp = urllib.parse.urlsplit(base)
+        u_sp = urllib.parse.urlsplit(url.strip())
+    except ValueError:
+        return False
+    if u_sp.scheme != b_sp.scheme or u_sp.netloc.lower() != b_sp.netloc.lower():
+        return False
+    expected_path = (b_sp.path.rstrip('/') + '/rest/stream')
+    if u_sp.path != expected_path:
+        return False
+    return _is_allowed_subsonic_host(u_sp.hostname or '', resolve_dns=True)
+
+
+def fetch_cover(cfg: object, cover_id: str, size: int = 500, timeout: float = 5.0) -> tuple[bytes, str] | None:
+    sub = _extract_sub_dict(cfg)
+    if not is_subsonic_active(sub):
+        return None
+    cid = str(cover_id or '').strip()
+    if not _COVER_ID_RE.fullmatch(cid):
+        return None
+    sz = max(64, min(1000, int(size or 500)))
+    ckey = (_cfg_sig(sub), cid, sz)
+    now_m = time.monotonic()
+    with _COVER_LOCK:
+        hit = _COVER_CACHE.get(ckey)
+        if hit is not None and (now_m - hit[0]) < 1800.0:
+            return hit[1], hit[2]
+    try:
+        url = _build_rest_url(sub, 'getCoverArt', {'id': cid, 'size': sz}, resolve_dns=True)
+    except Exception:
+        return None
+    req = urllib.request.Request(url, headers={'User-Agent': 'ThinkSmart-View-Music/1.0'}, method='GET')
+    try:
+        with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
+            ctype = str(resp.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()
+            if not ctype.startswith('image/'):
+                return None
+            data = _read_bounded(resp, MAX_COVER_BYTES)
+            if not data:
+                return None
+    except Exception:
+        return None
+    with _COVER_LOCK:
+        if len(_COVER_CACHE) >= _COVER_CACHE_MAX and ckey not in _COVER_CACHE:
+            _COVER_CACHE.pop(next(iter(_COVER_CACHE)), None)
+        _COVER_CACHE[ckey] = (time.monotonic(), data, ctype)
+    return data, ctype

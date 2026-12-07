@@ -210,9 +210,15 @@ def register(app, client, origin_ok):
         if s1 != 200 or not m:
             return {'music': None}
         prof = m.get('user_profile') if isinstance(m.get('user_profile'), dict) else {}
+        sub = m.get('subsonic') if isinstance(m.get('subsonic'), dict) else None
+        if sub is None:
+            s3, sc = await ask(MUSIC + '/api/music/subsonic/config', timeout=2.0)
+            if s3 == 200 and isinstance(sc, dict) and isinstance(sc.get('subsonic'), dict):
+                sub = sc.get('subsonic')
         out = {'quality_level': m.get('quality_level') or 'lossless', 'max_cache_mb': m.get('max_cache_mb') or 200,
                'radio_audio_mode': m.get('radio_audio_mode') or 'hifi', 'play_mode': m.get('play_mode') or 'loop',
-               'logged_in': bool(prof.get('userId') or prof.get('nickname')), 'vip': bool(prof.get('isVip'))}
+               'logged_in': bool(prof.get('userId') or prof.get('nickname')), 'vip': bool(prof.get('isVip')),
+               'subsonic': sub or {'enabled': False, 'configured': False, 'active': False, 'name': '群晖音乐', 'url': '', 'username': '', 'has_password': False, 'raw_stream': True}}
         if s2 == 200 and sl:
             out.update(sleep_volume=sl.get('sleep_volume') or 25, wake=sl.get('wake') is not False,
                        wake_time=sl.get('wake_time') or '06:30', wake_next=sl.get('wake_next'))
@@ -408,6 +414,37 @@ def register(app, client, origin_ok):
         return web.json_response({'ok': False, 'items': [], 'error': '天气城市搜索暂时没有响应'}, status=502 if st == 0 else 400,
                                  headers={'Cache-Control': 'no-store'})
 
+    async def music_subsonic(request):
+        if not origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        if request.content_length and request.content_length > MAX_BODY:
+            return web.json_response({'ok': False, 'error': '内容太长'}, status=413)
+        try:
+            raw = await request.content.read(MAX_BODY + 1)
+            if len(raw) > MAX_BODY:
+                return web.json_response({'ok': False, 'error': '内容太长'}, status=413)
+            body = json.loads(raw.decode('utf-8'), parse_constant=_reject_json_const)
+            if not isinstance(body, dict):
+                raise ValueError('not dict')
+        except Exception:
+            return web.json_response({'ok': False, 'error': '请求内容无法解析'}, status=400)
+        act = str(body.get('action') or 'save').strip().lower()
+        payload = {k: v for k, v in body.items() if k != 'action'}
+        endpoint = '/api/music/subsonic/test' if act == 'test' else '/api/music/subsonic/config'
+        st, data = await ask(MUSIC + endpoint, payload, timeout=10.0)
+        if st == 0 or not isinstance(data, dict):
+            return web.json_response({'ok': False, 'error': '音乐服务没有响应，稍后再试'}, status=502,
+                                     headers={'Cache-Control': 'no-store'})
+        if st != 200 or not data.get('ok'):
+            return web.json_response({'ok': False, 'error': str(data.get('error') or '操作失败')},
+                                     status=400 if 400 <= st < 500 else 502,
+                                     headers={'Cache-Control': 'no-store'})
+        out = dict(data)
+        if act != 'test':
+            out.update(await read_music())
+        return web.json_response(out, headers={'Cache-Control': 'no-store'})
+
     app.router.add_get('/api/settings', get)
     app.router.add_post('/api/settings', post)
     app.router.add_get('/api/settings/cities', cities_search)
+    app.router.add_post('/api/settings/music/subsonic', music_subsonic)

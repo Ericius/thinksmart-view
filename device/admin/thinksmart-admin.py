@@ -3788,6 +3788,48 @@ class Admin:
         self._qq_lh_cache = (now_m, dict(val) if isinstance(val, dict) else None)
         return val
 
+    async def qq_subsonic(self, request):
+        if request.method == 'GET':
+            try:
+                async with self.sess.get(
+                    QQ_API + '/api/music/subsonic/config',
+                    timeout=aiohttp.ClientTimeout(total=4, sock_connect=2),
+                ) as r:
+                    rj = json.loads((await read_resp_bounded(r, 32768)).decode('utf-8'))
+                    if r.status != 200 or not rj.get('ok'):
+                        raise ApiError(str(rj.get('error') or '读取私有曲库配置失败'), 502)
+                    return web.json_response(rj, headers=NO_STORE)
+            except ApiError:
+                raise
+            except Exception as e:
+                raise ApiError(fmt_net_err(e, '大屏音乐服务'), 502)
+        d = await json_body(request, 8192)
+        act = str(d.get('action') or 'save').strip().lower()
+        payload = {k: v for k, v in d.items() if k != 'action'}
+        endpoint = '/api/music/subsonic/test' if act == 'test' else '/api/music/subsonic/config'
+        try:
+            async with self.sess.post(
+                QQ_API + endpoint,
+                json=payload,
+                timeout=aiohttp.ClientTimeout(total=10, sock_connect=2),
+            ) as r:
+                rj = json.loads((await read_resp_bounded(r, 32768)).decode('utf-8'))
+                if r.status >= 400 or not rj.get('ok'):
+                    raise ApiError(str(rj.get('error') or '私有曲库操作失败'), 400 if 400 <= r.status < 500 else 502)
+        except ApiError:
+            raise
+        except Exception as e:
+            raise ApiError(fmt_net_err(e, '大屏音乐服务'), 502)
+        if act == 'test':
+            return web.json_response(rj, headers=NO_STORE)
+        note = 'NAS 私有曲库配置已保存生效'
+        t_res = rj.get('test') if isinstance(rj.get('test'), dict) else None
+        if t_res and not t_res.get('ok'):
+            note = f"配置已保存，但连接测试未通过：{t_res.get('error') or '请检查地址或密码'}"
+        elif t_res and t_res.get('ok'):
+            note = f"NAS 私有曲库已保存并连通（{t_res.get('server_type') or 'OpenSubsonic'} {t_res.get('server_version') or ''}）".strip()
+        return jok(note=note, subsonic=rj.get('subsonic'), test=t_res, **(await self._full_settings()))
+
     async def music_status(self, _request):
         j, lh = await asyncio.gather(
             self.qq('GET', '/api/music/status?lite=1'),
@@ -4904,12 +4946,24 @@ class Admin:
             {'id': 'pink_noise', 'name': '粉红噪音'},
             {'id': 'white_noise', 'name': '柔和白噪音'},
         ]
+        raw_sub_d = qq_cfg_disk.get('subsonic') if isinstance(qq_cfg_disk, dict) and isinstance(qq_cfg_disk.get('subsonic'), dict) else {}
+        sub_disk = {
+            'enabled': bool(raw_sub_d.get('enabled')),
+            'configured': bool(raw_sub_d.get('url') and raw_sub_d.get('username') and raw_sub_d.get('subsonic_password')),
+            'active': bool(raw_sub_d.get('enabled') and raw_sub_d.get('url') and raw_sub_d.get('username') and raw_sub_d.get('subsonic_password')),
+            'name': str(raw_sub_d.get('name') or '群晖音乐')[:32],
+            'url': str(raw_sub_d.get('url') or '')[:256],
+            'username': str(raw_sub_d.get('username') or '')[:128],
+            'has_password': bool(raw_sub_d.get('subsonic_password')),
+            'raw_stream': raw_sub_d.get('raw_stream') is not False,
+        }
         qq_info = {
             'online': False, 'logged_in': False, 'nickname': '', 'vip': False,
             'quality': 'lossless', 'max_cache_mb': 200,
             'radio_audio_mode': disk_rmode, 'play_mode': disk_pmode,
             'wake': True, 'wake_time': '06:30',
             'sleep_volume': 25, 'sleep_session': None, 'sleep_sounds': default_sleep_sounds,
+            'subsonic': sub_disk,
         }
 
         async def _get_etag_json(url: str, max_b: int, total_s: float, extra_hdrs: dict | None = None):
@@ -4959,6 +5013,7 @@ class Admin:
                                 'max_cache_mb': q_mb,
                                 'radio_audio_mode': rm_val,
                                 'play_mode': pm_val,
+                                **({'subsonic': qj['subsonic']} if isinstance(qj.get('subsonic'), dict) else {}),
                             })
 
             async def _p_q_sl():
@@ -6913,6 +6968,26 @@ class Admin:
             except Exception as e:
                 raise ApiError(fmt_net_err(e, '大屏助眠服务'), 502)
             return jok(note=str(rj.get('message') or s_note)[:80], **(await self._full_settings()))
+
+        if act in ('subsonic_save', 'subsonic_test'):
+            endpoint = '/api/music/subsonic/test' if act == 'subsonic_test' else '/api/music/subsonic/config'
+            payload = {k: v for k, v in d.items() if k != 'action'}
+            try:
+                async with self.sess.post(
+                    QQ_API + endpoint,
+                    json=payload,
+                    timeout=aiohttp.ClientTimeout(total=10, sock_connect=2),
+                ) as r:
+                    rj = json.loads((await read_resp_bounded(r, 32768)).decode('utf-8'))
+                    if r.status >= 400 or not rj.get('ok'):
+                        raise ApiError(str(rj.get('error') or '私有曲库操作失败'), 400 if 400 <= r.status < 500 else 502)
+            except ApiError:
+                raise
+            except Exception as e:
+                raise ApiError(fmt_net_err(e, '大屏音乐服务'), 502)
+            if act == 'subsonic_test':
+                return web.json_response(rj, headers=NO_STORE)
+            return jok(note='NAS 私有曲库配置已保存生效', subsonic=rj.get('subsonic'), test=rj.get('test'), **(await self._full_settings()))
 
         if act == 'qq_quality':
             q_lvl = str(d.get('quality_level') or 'lossless').strip()
@@ -9621,6 +9696,8 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/songs/import/cancel', admin.import_cancel)
     r.add_get('/admin/api/music/status', admin.music_status)
     r.add_post('/admin/api/music/control', admin.music_control)
+    r.add_get('/admin/api/qqmusic/subsonic', admin.qq_subsonic)
+    r.add_post('/admin/api/qqmusic/subsonic', admin.qq_subsonic)
     r.add_get('/admin/api/settings', admin.get_settings)
     r.add_post('/admin/api/settings/llm', admin.save_settings_llm)
     r.add_post('/admin/api/settings/memory', admin.save_settings_memory)

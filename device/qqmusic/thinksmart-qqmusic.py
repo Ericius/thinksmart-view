@@ -49,9 +49,15 @@ import urllib.parse
 import urllib.request
 import zlib
 from pathlib import Path
+import sys as _ts_sys
+
+for _ts_bin in ('/usr/local/bin', str(Path(__file__).resolve().parent.parent / 'system' / 'bin')):
+    if os.path.isdir(_ts_bin) and _ts_bin not in _ts_sys.path:
+        _ts_sys.path.insert(0, _ts_bin)
 
 from aiohttp import web
 from thinksmart_http import accepts_gzip, etag_matches
+import thinksmart_subsonic as subsonic
 
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 os.environ.setdefault('OMP_NUM_THREADS', '1')
@@ -4489,6 +4495,8 @@ class QQMusicEngine:
             'vip': bool(t.get('vip')),
             'is_local': bool(t.get('is_local')),
             'is_live': bool(t.get('is_live')),
+            'is_subsonic': bool(t.get('is_subsonic')),
+            'subsonic_id': str(t.get('subsonic_id') or ''),
             'radio_id': str(t.get('radio_id') or ''),
             'desc': str(t.get('desc') or ''),
         }
@@ -4825,6 +4833,8 @@ class QQMusicEngine:
                                 'url': x.get('url') if x.get('is_local') else None,
                                 'is_local': bool(x.get('is_local')),
                                 'is_live': bool(x.get('is_live')),
+                                'is_subsonic': bool(x.get('is_subsonic')),
+                                'subsonic_id': str(x.get('subsonic_id') or ''),
                                 'radio_id': x.get('radio_id', ''),
                                 'desc': x.get('desc', ''),
                                 **({'_ep_idx': x['_ep_idx']} if isinstance(x.get('_ep_idx'), int) and not isinstance(x.get('_ep_idx'), bool) and x['_ep_idx'] >= 0 else {}),
@@ -6752,6 +6762,7 @@ class QQMusicEngine:
                     'artist': t.get('artist', ''),
                     'cover': t.get('thumb') or t.get('cover', ''),
                     'is_live': bool(t.get('is_live')),
+                    'is_subsonic': bool(t.get('is_subsonic')),
                     'radio_id': t.get('radio_id', ''),
                     'desc': t.get('desc', ''),
                 } if t else None
@@ -6809,6 +6820,8 @@ class QQMusicEngine:
                                 'url': x.get('url') if x.get('is_local') else None,
                                 'is_local': bool(x.get('is_local')),
                                 'is_live': bool(x.get('is_live')),
+                                'is_subsonic': bool(x.get('is_subsonic')),
+                                'subsonic_id': str(x.get('subsonic_id') or ''),
                                 'radio_id': x.get('radio_id', ''),
                                 'desc': x.get('desc', ''),
                                 **({'_ep_idx': x['_ep_idx']} if isinstance(x.get('_ep_idx'), int) and not isinstance(x.get('_ep_idx'), bool) and x['_ep_idx'] >= 0 else {}),
@@ -6822,6 +6835,7 @@ class QQMusicEngine:
         if lite_out is not None:
             if lite_out['track'] is not None:
                 lite_out['track']['missing'] = _local_track_gone(t_ref) if t_ref is not None else False
+            lite_out['subsonic'] = subsonic.public_subsonic_config(load_config())
             return lite_out
         cfg = load_config()
         dur = self._safe_dur(t.get('duration')) if t else 0
@@ -6856,6 +6870,7 @@ class QQMusicEngine:
                 ),
                 'duration': dur,
                 'is_live': bool(t.get('is_live')),
+                'is_subsonic': bool(t.get('is_subsonic')),
                 'radio_id': t.get('radio_id', ''),
                 'desc': t.get('desc', ''),
                 'missing': _local_track_gone(t),
@@ -6873,6 +6888,7 @@ class QQMusicEngine:
             'quality_level': cfg.get('quality_level', 'lossless'),
             'radio_audio_mode': _get_radio_audio_mode(cfg),
             'max_cache_mb': cfg.get('max_cache_mb', 200),
+            'subsonic': subsonic.public_subsonic_config(cfg),
         }
         if lyrics_snap is not None:
             resp['lyrics'] = lyrics_snap
@@ -7310,8 +7326,16 @@ class QQMusicEngine:
             if had_amb_suf and amb_q in amb_suf_only:
                 return _wrap_amb_res(self.set_ambient(amb_suf_only[amb_q]))
         src_norm = str(source or 'auto').strip().lower()
+        cfg_now = load_config()
+        sub_pub = subsonic.public_subsonic_config(cfg_now)
+        sub_name_l = str(sub_pub.get('name') or '').lower()
         explicit_local = src_norm in ('local', 'usb') or ('u盘' in raw_ql or ('本地' in raw_ql and not any(w in raw_ql for w in ('广播', '电台', '调频'))))
-        if not explicit_song and not explicit_local:
+        explicit_subsonic = (
+            src_norm in ('subsonic', 'nas', 'navidrome')
+            or any(k in raw_ql for k in ('nas', '群晖', '局域网', '私有曲库', 'navidrome', 'subsonic'))
+            or (bool(sub_name_l) and len(sub_name_l) >= 2 and sub_name_l in raw_ql)
+        )
+        if not explicit_song and not explicit_local and not explicit_subsonic:
             matched_radio_id = match_radio_voice_query(raw_q, q)
             if matched_radio_id:
                 shuf_r = ('随机' in raw_q or '随便' in raw_q or '换一批' in raw_q)
@@ -7335,10 +7359,41 @@ class QQMusicEngine:
                 return self.play_tracks(loc, 0)
             return {'ok': False, 'error': f'未在本机或U盘找到「{lq or q or "音乐"}」'}
 
+        if explicit_subsonic:
+            if not sub_pub.get('active'):
+                return {'ok': False, 'error': '私有曲库尚未启用，请在「设置 → 音乐」配置 OpenSubsonic 服务'}
+            sub_pat = r'(?i)navidrome|subsonic|nas|群晖|局域网|私有曲库'
+            if sub_pub.get('name') and len(str(sub_pub['name']).strip()) >= 2:
+                sub_pat += '|' + re.escape(str(sub_pub['name']).strip())
+            sq = re.sub(r'^(?:里的|里|的)+', '', re.sub(sub_pat, '', q).strip()).strip()
+            if any(k in raw_ql for k in ('收藏', '红心', '喜欢')):
+                sub_tr = subsonic.get_playlist_tracks(cfg_now, 'subsonic:starred')
+            elif not sq or sq.lower() in ('歌', '音乐', '歌曲', '随便', '随机', '漫游', '好听的歌', 'random'):
+                sub_tr = subsonic.get_playlist_tracks(cfg_now, 'subsonic:random')
+            else:
+                sub_tr = subsonic.search_songs(cfg_now, sq, limit=40)
+                if not sub_tr:
+                    sub_pls, _ = subsonic.get_playlists(cfg_now)
+                    for pl in sub_pls:
+                        if pl.get('kind') == 'playlist' and sq.lower() in str(pl.get('name') or '').lower():
+                            sub_tr = subsonic.get_playlist_tracks(cfg_now, pl['id'])
+                            if sub_tr:
+                                break
+            if sub_tr:
+                if '随机' in raw_q or '随便' in raw_q or 'random' in raw_ql:
+                    random.shuffle(sub_tr)
+                return self.play_tracks(sub_tr, 0)
+            return {'ok': False, 'error': f'未在 {sub_pub["name"]} 找到「{sq or q or "音乐"}」'}
+
         cur_trk = self.current_track()
         if any(k in raw_ql for k in ('收藏这首', '喜欢这首', '加入我喜欢', '加到我喜欢', '收藏当前')) and cur_trk:
             cur_mid = str(cur_trk.get('mid') or '').strip()
             cur_title = str(cur_trk.get('title') or '当前歌曲').strip()
+            if cur_trk.get('is_subsonic') and cur_trk.get('subsonic_id'):
+                fav_res = subsonic.set_star(cfg_now, cur_trk['subsonic_id'], True)
+                if isinstance(fav_res, dict) and fav_res.get('ok'):
+                    return {'ok': True, 'favorited': True, 'track': self._public_track(cur_trk), 'message': f'已把《{cur_title}》收藏到 NAS 曲库'}
+                return fav_res if isinstance(fav_res, dict) else {'ok': False, 'error': '收藏失败'}
             if re.fullmatch(r'[0-9A-Za-z]{6,24}', cur_mid):
                 fav_res = qq_fav_set(cur_mid, True)
                 if isinstance(fav_res, dict) and fav_res.get('ok'):
@@ -7385,8 +7440,10 @@ class QQMusicEngine:
                 return self.play_tracks(tracks, 0)
 
         tracks = qq_search(q, limit=20)
+        if not tracks and sub_pub.get('active'):
+            tracks = subsonic.search_songs(cfg_now, q, limit=20)
         if not tracks:
-            return {'ok': False, 'error': f'未在 QQ 音乐找到「{q}」'}
+            return {'ok': False, 'error': f'未在 QQ 音乐或私有曲库找到「{q}」'}
         return self.play_tracks(tracks, 0)
 
     def seek(self, sec: float):
@@ -7825,7 +7882,23 @@ class QQMusicEngine:
             return
 
         # Fetch synchronized lyrics in background
-        if need_lrc and track.get('mid'):
+        if need_lrc and track.get('is_subsonic') and track.get('subsonic_id'):
+            def _load_sub_lrc(sid, art, ttl, g):
+                lrc = subsonic.get_lyrics(load_config(), sid, art, ttl)
+                changed = False
+                with self._lock:
+                    if g == self._gen and lrc != self.lyrics:
+                        self.lyrics = lrc
+                        self.lyrics_seq += 1
+                        changed = True
+                if changed:
+                    self.save_session(defer=True)
+            threading.Thread(
+                target=_load_sub_lrc,
+                args=(track['subsonic_id'], track.get('artist', ''), track.get('title', ''), gen),
+                daemon=True,
+            ).start()
+        elif need_lrc and track.get('mid'):
             def _load_lrc(m, g):
                 lrc = qq_lyric(m)
                 changed = False
@@ -7843,6 +7916,21 @@ class QQMusicEngine:
             st_live = RADIO_BY_ID.get(str(track.get('radio_id') or ''))
             if st_live and st_live.get('kind') == 'live':
                 track['url'] = st_live['url']
+        elif track.get('is_subsonic') and track.get('subsonic_id'):
+            cfg_sub = load_config()
+            s_url = subsonic.build_stream_url(
+                cfg_sub,
+                track['subsonic_id'],
+                quality_level=cfg_sub.get('quality_level', 'lossless'),
+            )
+            track['url'] = s_url
+            track['_url_ts'] = time.monotonic() if s_url else None
+            if s_url and seek_sec <= 0.5:
+                threading.Thread(
+                    target=subsonic.scrobble,
+                    args=(cfg_sub, track['subsonic_id'], True),
+                    daemon=True,
+                ).start()
         # Refresh signed remote URL if missing or older than 1 hour (vkey expiry)
         elif not track.get('is_local') and track.get('url'):
             try:
@@ -7888,7 +7976,7 @@ class QQMusicEngine:
                 pass
 
         # Resolve stream URL if needed
-        if not track.get('url'):
+        if not track.get('url') and not track.get('is_subsonic'):
             with self._lock:
                 if gen != self._gen or not self.playing or self.paused:
                     if self._starting_gen == gen:
@@ -7960,7 +8048,7 @@ class QQMusicEngine:
                 return
             nxt_idx = (self.index + 1) % len(self.queue)
             nxt = self.queue[nxt_idx]
-            if not isinstance(nxt, dict) or nxt.get('is_local') or nxt.get('is_live') or nxt.get('radio_id'):
+            if not isinstance(nxt, dict) or nxt.get('is_local') or nxt.get('is_live') or nxt.get('radio_id') or nxt.get('is_subsonic'):
                 return
             if nxt.get('url'):
                 try:
@@ -8017,6 +8105,7 @@ class QQMusicEngine:
     def _decode_worker(self, gen: int, track: dict, seek_sec: float):
         url = track['url']
         is_local = bool(track.get('is_local'))
+        is_subsonic = bool(track.get('is_subsonic'))
         if is_local:
             if not _is_allowed_local_audio(url):
                 with self._lock:
@@ -8026,6 +8115,19 @@ class QQMusicEngine:
                 self._advance_on_eof(gen, force_next=True)
                 return
             url = str(Path(url).resolve())
+        elif is_subsonic:
+            if not subsonic.is_valid_configured_stream_url(load_config(), url):
+                track['url'] = None
+                with self._lock:
+                    if self._starting_gen == gen:
+                        self._starting_gen = -1
+                    if gen == self._gen and 0 <= self.index < len(self.queue):
+                        self.queue[self.index]['url'] = None
+                _sp_blk = urllib.parse.urlsplit(str(url or ''))
+                _safe_blk = _sp_blk._replace(query='***' if _sp_blk.query else '', fragment='').geturl()
+                log.warning('Blocked disallowed/unconfigured Subsonic stream URL: %r', _safe_blk)
+                self._advance_on_eof(gen, force_next=True)
+                return
         else:
             orig_url = url
             resolved_url = _resolve_safe_ffmpeg_url(url, track.get('headers'), is_live=bool(track.get('is_live')))
@@ -8039,7 +8141,7 @@ class QQMusicEngine:
                 _sp_blk = urllib.parse.urlsplit(url)
                 _safe_blk = _sp_blk._replace(query='***' if _sp_blk.query else '', fragment='').geturl()
                 log.warning('Blocked/unreachable stream URL in decoder: %r', _safe_blk)
-                if not track.get('_retried') and not track.get('is_local') and not track.get('radio_id'):
+                if not track.get('_retried') and not track.get('is_local') and not track.get('radio_id') and not is_subsonic:
                     with self._lock:
                         if gen != self._gen or not self.playing or self.paused:
                             return
@@ -8074,7 +8176,7 @@ class QQMusicEngine:
         if is_local:
             cmd.extend(['-protocol_whitelist', 'file,pipe'])
         else:
-            hdrs = track.get('headers') or {}
+            hdrs = {} if is_subsonic else (track.get('headers') or {})
             if hdrs:
                 same_root = _cookie_root(urllib.parse.urlsplit(orig_url).hostname or '') == _cookie_root(urllib.parse.urlsplit(url).hostname or '')
                 hdr_str = ''.join(
@@ -8354,7 +8456,8 @@ class QQMusicEngine:
             drop_retries = self._safe_dur(track.get('_drop_retries'))
             if not track.get('is_local') and dur > 30 and cur_elapsed < (dur - 8) and drop_retries < 2:
                 log.warning('Stream EOF early at %.1fs / %ds -> reconnecting at %.1fs', cur_elapsed, dur, cur_elapsed)
-                _evict_safe_ffmpeg_url(track.get('url'))
+                if not is_subsonic:
+                    _evict_safe_ffmpeg_url(track.get('url'))
                 track['_drop_retries'] = drop_retries + 1
                 with self._lock:
                     q_tr = self.queue[self.index] if (gen == self._gen and 0 <= self.index < len(self.queue)) else None
@@ -8382,7 +8485,7 @@ class QQMusicEngine:
             if seek_sec > 0 and dur > 0 and seek_sec >= max(1, dur - 3):
                 self._advance_on_eof(gen, force_next=False)
                 return
-            if not track.get('_retried') and not track.get('is_local') and not track.get('radio_id'):
+            if not track.get('_retried') and not track.get('is_local') and not track.get('radio_id') and not is_subsonic:
                 with self._lock:
                     if gen != self._gen or not self.playing or self.paused:
                         return
@@ -8972,7 +9075,8 @@ def make_app(ctrl_pool=None) -> web.Application:
                 repr(payload.get('ambient')), repr(payload.get('sleep')), repr(payload.get('sleep_session')),
                 repr(payload.get('sleep_preview')), payload.get('sleep_wake'), payload.get('fav_seq'),
                 payload.get('quality_level'), payload.get('radio_audio_mode'), payload.get('max_cache_mb'),
-                repr(payload.get('user_profile')), lh_o.get('state'), lh_o.get('days_left'), lh_o.get('probe'),
+                repr(payload.get('user_profile')), repr(payload.get('subsonic')),
+                lh_o.get('state'), lh_o.get('days_left'), lh_o.get('probe'),
                 payload.get('usb_sig'), payload.get('local_sig'),
             )
             hit_p = paused_full_memo.get(m_slot)
@@ -9018,13 +9122,14 @@ def make_app(ctrl_pool=None) -> web.Application:
         return web.json_response(res)
 
     _SAFE_COVER_RE = re.compile(r'^https?://(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)/', re.I)
+    _SUB_COVER_RE = re.compile(r'^/api/music/subsonic/cover/[A-Za-z0-9_.:@%-]+(?:\?size=\d{2,4})?$')
 
     def _safe_cover_url(u: str) -> str:
         if not isinstance(u, str) or not u:
             return ''
         if any(ord(c) <= 0x20 or ord(c) == 0x7f or c == '\\' for c in u):
             return ''
-        if _SAFE_COVER_RE.match(u):
+        if _SAFE_COVER_RE.match(u) or _SUB_COVER_RE.match(u):
             return u
         return ''
 
@@ -9078,10 +9183,25 @@ def make_app(ctrl_pool=None) -> web.Application:
                 'url': None,
                 'is_local': False,
                 'is_live': False,
+                'is_subsonic': False,
+                'subsonic_id': '',
                 'radio_id': rid if (st_r and st_r.get('kind') == 'channel') else '',
                 'desc': _s(item.get('desc'), 200) if (st_r and st_r.get('kind') == 'channel') else '',
                 **({'_ep_idx': item['_ep_idx']} if isinstance(item.get('_ep_idx'), int) and not isinstance(item.get('_ep_idx'), bool) and item['_ep_idx'] >= 0 else {}),
             }
+            valid_sub = False
+            if item.get('is_subsonic'):
+                sub_id = _s(item.get('subsonic_id'), 180)
+                if not sub_id and tr['mid'].startswith('sub:'):
+                    sub_id = tr['mid'][4:]
+                if sub_id and subsonic._SONG_ID_RE.fullmatch(sub_id):
+                    tr['is_subsonic'] = True
+                    tr['subsonic_id'] = sub_id
+                    if not tr['mid']:
+                        tr['mid'] = f'sub:{sub_id}'
+                    valid_sub = True
+                else:
+                    continue
             raw_url = item.get('url')
             valid_local = False
             if item.get('is_local'):
@@ -9100,7 +9220,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                         pass
                 if not valid_local and not tr['mid']:
                     continue
-            if not (tr['mid'] or tr['title'] or valid_local):
+            if not (tr['mid'] or tr['title'] or valid_local or valid_sub):
                 continue
             if raw_index == selected_index:
                 clean_index = len(clean)
@@ -9177,14 +9297,36 @@ def make_app(ctrl_pool=None) -> web.Application:
         except (TypeError, ValueError, OverflowError):
             page = 1
         q_raw = body.get('query', '')
-        tracks = await asyncio.get_running_loop().run_in_executor(
-            None, qq_search, q_raw, limit, page
-        )
+        src = str(body.get('source') or 'all').strip().lower()
+        if src not in ('all', 'qq', 'subsonic'):
+            src = 'all'
+        loop = asyncio.get_running_loop()
+        cfg = load_config()
+        sub_on = subsonic.is_subsonic_active(cfg)
+        if src == 'subsonic':
+            tracks = await loop.run_in_executor(
+                None, subsonic.search_songs, cfg, q_raw, limit, (page - 1) * limit
+            ) if sub_on else []
+            return web.json_response({'ok': True, 'tracks': tracks, 'page': page, 'has_more': len(tracks) >= limit, 'source': 'subsonic'})
+
+        qq_coro = loop.run_in_executor(None, qq_search, q_raw, limit, page)
+        if src == 'all' and page == 1 and sub_on:
+            sub_coro = asyncio.wait_for(
+                loop.run_in_executor(None, subsonic.search_songs, cfg, q_raw, min(12, limit), 0, 2.8),
+                timeout=3.0,
+            )
+            qq_res, sub_res = await asyncio.gather(qq_coro, sub_coro, return_exceptions=True)
+            tracks_qq = qq_res if isinstance(qq_res, list) else []
+            tracks_sub = sub_res if isinstance(sub_res, list) else []
+            tracks = tracks_sub[:10] + tracks_qq
+        else:
+            tracks = await qq_coro
+            tracks_qq = tracks
         hm_key = (q_raw if isinstance(q_raw, str) else '', limit, page)
         with _SEARCH_HM_LOCK:
-            has_more = _SEARCH_HAS_MORE.get(hm_key, len(tracks) >= limit)
+            has_more = _SEARCH_HAS_MORE.get(hm_key, len(tracks_qq) >= limit)
         # a full page (or backend meta hint when grp=1 collapses duplicates) means there may be more
-        return web.json_response({'ok': True, 'tracks': tracks, 'page': page, 'has_more': bool(has_more)})
+        return web.json_response({'ok': True, 'tracks': tracks, 'page': page, 'has_more': bool(has_more), 'source': src})
 
     async def suggest(req):
         q = _clean_smartbox_query(req.query.get('q', ''))
@@ -9245,21 +9387,41 @@ def make_app(ctrl_pool=None) -> web.Application:
     async def playlists(req):
         force = req.query.get('refresh') == '1'
         loop = asyncio.get_running_loop()
-        pls, usb = await asyncio.gather(
+        cfg = load_config()
+        sub_pub = subsonic.public_subsonic_config(cfg)
+        sub_task = (
+            loop.run_in_executor(None, subsonic.get_playlists, cfg, 3.5)
+            if sub_pub.get('active')
+            else asyncio.sleep(0, result=([], None))
+        )
+        pls, usb, (sub_pls, sub_err) = await asyncio.gather(
             loop.run_in_executor(None, (lambda: qq_user_playlists(force=True)) if force else qq_user_playlists),
             loop.run_in_executor(None, _cached_local_500),
+            sub_task,
         )
+        sub_info = {**sub_pub, 'ok': (sub_err is None), 'error': sub_err or ''}
         psig = (
             tuple((p.get('id'), p.get('count'), p.get('name')) for p in pls if isinstance(p, dict)),
             len(usb),
             usb[0].get('url') if usb else '',
             usb[-1].get('url') if usb else '',
             _LOCAL_ALL_CACHE.get('sig'),
+            tuple((p.get('id'), p.get('count'), p.get('name')) for p in sub_pls if isinstance(p, dict)),
+            sub_info.get('active'),
+            sub_info.get('name'),
+            sub_info.get('ok'),
+            sub_info.get('error'),
         )
-        if playlists_http_memo['sig'] == psig and playlists_http_memo['etag']:
+        if not force and playlists_http_memo['sig'] == psig and playlists_http_memo['etag']:
             raw_b, etag = playlists_http_memo['body'], playlists_http_memo['etag']
         else:
-            raw_b = _COMPACT_DUMPS({'ok': True, 'playlists': pls, 'usb_tracks': usb}).encode('utf-8')
+            raw_b = _COMPACT_DUMPS({
+                'ok': True,
+                'playlists': pls,
+                'usb_tracks': usb,
+                'subsonic': sub_info,
+                'subsonic_playlists': sub_pls,
+            }).encode('utf-8')
             etag = f'"pl-{_hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
             playlists_http_memo['sig'] = psig
             playlists_http_memo['body'] = raw_b
@@ -9271,9 +9433,12 @@ def make_app(ctrl_pool=None) -> web.Application:
 
     async def playlist_tracks(req):
         body = await _json_body(req)
-        tracks = await asyncio.get_running_loop().run_in_executor(
-            None, qq_playlist_tracks, str(body.get('id', ''))
-        )
+        pid = str(body.get('id', ''))
+        loop = asyncio.get_running_loop()
+        if pid.startswith('subsonic:'):
+            tracks = await loop.run_in_executor(None, subsonic.get_playlist_tracks, load_config(), pid)
+        else:
+            tracks = await loop.run_in_executor(None, qq_playlist_tracks, pid)
         return web.json_response({'ok': True, 'tracks': tracks})
 
     async def fav_api(req):
@@ -9283,9 +9448,22 @@ def make_app(ctrl_pool=None) -> web.Application:
         else:
             body = await _json_body(req)
             mid = str(body.get('mid') or '')
+        loop = asyncio.get_running_loop()
+        if mid.startswith('sub:'):
+            sid = mid[4:]
+            if not subsonic._SONG_ID_RE.fullmatch(sid):
+                return web.json_response({'ok': False, 'error': '无效私有曲库歌曲 ID'}, status=400)
+            cfg = load_config()
+            if req.method == 'GET':
+                liked = await loop.run_in_executor(None, subsonic.is_starred, cfg, sid)
+                return web.json_response({'ok': True, 'mid': mid, 'liked': liked})
+            if not isinstance(body.get('on'), bool):
+                return web.json_response({'ok': False, 'error': '要收藏还是取消没说清'}, status=400)
+            res = await loop.run_in_executor(None, subsonic.set_star, cfg, sid, body['on'])
+            playlists_http_memo['sig'] = None
+            return web.json_response(res, status=200 if res.get('ok') else 400)
         if not _FAV_MID_RE.fullmatch(mid):
             return web.json_response({'ok': False, 'error': '不是 QQ 音乐的歌，没法收藏'}, status=400)
-        loop = asyncio.get_running_loop()
         if req.method == 'GET':
             liked = await loop.run_in_executor(None, qq_fav_state, mid)
             return web.json_response({'ok': True, 'mid': mid, 'liked': liked})
@@ -9357,7 +9535,8 @@ def make_app(ctrl_pool=None) -> web.Application:
                         else:
                             nt['url'] = None
                             nt['_url_ts'] = None
-                            nt['quality'] = dq
+                            if not tr.get('is_subsonic'):
+                                nt['quality'] = dq
                         nt.pop('_retried', None)
                         nt.pop('_drop_retries', None)
                         new_queue.append(nt)
@@ -9746,7 +9925,92 @@ def make_app(ctrl_pool=None) -> web.Application:
         res = await loop.run_in_executor(None, engine.set_radio_audio_mode, body.get('mode'))
         return web.json_response(res, status=200 if res.get('ok') else 400)
 
+    async def subsonic_config_api(req):
+        if req.method == 'GET':
+            return web.json_response(
+                {'ok': True, 'subsonic': subsonic.public_subsonic_config(load_config())},
+                headers={'Cache-Control': 'no-store'},
+            )
+        body = await _json_body(req)
+        want_test = bool(body.get('test'))
+
+        def _save_sub():
+            with _CFG_LOCK:
+                cfg = load_config()
+                prev_sub = cfg.get('subsonic') if isinstance(cfg.get('subsonic'), dict) else None
+                norm, err = subsonic.normalize_subsonic_config(body, prev_sub)
+                if err or norm is None:
+                    return None, err or '无效配置'
+                cfg['subsonic'] = norm
+                save_config(cfg)
+            subsonic.clear_caches()
+            playlists_http_memo['sig'] = None
+            return norm, None
+
+        loop = asyncio.get_running_loop()
+        norm, err = await loop.run_in_executor(ctrl_pool, _save_sub)
+        if err or norm is None:
+            return web.json_response({'ok': False, 'error': err or '保存失败'}, status=400)
+        res = {'ok': True, 'subsonic': subsonic.public_subsonic_config(norm)}
+        if want_test and res['subsonic'].get('configured'):
+            res['test'] = await loop.run_in_executor(None, subsonic.ping, norm, 5.0)
+        return web.json_response(res, headers={'Cache-Control': 'no-store'})
+
+    async def subsonic_test_api(req):
+        body = await _json_body(req)
+        cfg = load_config()
+        prev_sub = cfg.get('subsonic') if isinstance(cfg.get('subsonic'), dict) else {}
+        test_patch = dict(body)
+        test_patch['enabled'] = False  # allow validating URL/user/pass even before enabling
+        norm, err = subsonic.normalize_subsonic_config(test_patch, prev_sub)
+        if err or norm is None:
+            return web.json_response({'ok': False, 'error': err or '参数无效'}, status=400)
+        res = await asyncio.get_running_loop().run_in_executor(None, subsonic.ping, norm, 5.0)
+        return web.json_response(res, status=200 if res.get('ok') else 400, headers={'Cache-Control': 'no-store'})
+
+    async def subsonic_albums_api(req):
+        atype = (req.query.get('type') or 'newest').strip()
+        try:
+            size = max(1, min(100, int(req.query.get('size') or 40)))
+        except (TypeError, ValueError):
+            size = 40
+        try:
+            offset = max(0, int(req.query.get('offset') or 0))
+        except (TypeError, ValueError):
+            offset = 0
+        albums, err = await asyncio.get_running_loop().run_in_executor(
+            None, subsonic.get_albums, load_config(), atype, size, offset, 5.0
+        )
+        if err:
+            return web.json_response({'ok': False, 'albums': [], 'error': err}, status=400)
+        return web.json_response({'ok': True, 'albums': albums}, dumps=_COMPACT_DUMPS)
+
+    async def subsonic_cover_api(req):
+        cid = str(req.match_info.get('cover_id') or '').strip()
+        if not subsonic._COVER_ID_RE.fullmatch(cid):
+            return web.Response(status=404)
+        try:
+            sz = max(64, min(1000, int(req.query.get('size') or 500)))
+        except (TypeError, ValueError):
+            sz = 500
+        hit = await asyncio.get_running_loop().run_in_executor(
+            None, subsonic.fetch_cover, load_config(), cid, sz, 5.0
+        )
+        if not hit:
+            return web.Response(status=404)
+        data, ctype = hit
+        return web.Response(
+            body=data,
+            content_type=ctype,
+            headers={'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff'},
+        )
+
     app.router.add_post('/api/music/ambient', ambient_api)
+    app.router.add_get('/api/music/subsonic/config', subsonic_config_api)
+    app.router.add_post('/api/music/subsonic/config', subsonic_config_api)
+    app.router.add_post('/api/music/subsonic/test', subsonic_test_api)
+    app.router.add_get('/api/music/subsonic/albums', subsonic_albums_api)
+    app.router.add_get('/api/music/subsonic/cover/{cover_id}', subsonic_cover_api)
     app.router.add_get('/api/music/radio', radio_list_api)
     app.router.add_get('/api/music/radio/emblem/{id}.svg', radio_emblem_api)
     app.router.add_get('/api/music/radio/episodes', radio_episodes_api)
