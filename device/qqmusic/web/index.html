@@ -3282,6 +3282,7 @@ async function loadLibrary(forceRefresh = false) {
     }
     const data = res && res.data ? res.data : res;
     if (!data || data.error) throw new Error((data && data.error) || 'library failed');
+    if (data.subsonic && Number(data.subsonic.subsonic_seq) < Number(state.subsonic_seq || 0)) return;
     libRetryAfter = 0;
     _applyLocalAndUsbPayload(data);
     mySubsonicPlaylists = data.subsonic_playlists || [];
@@ -4035,7 +4036,8 @@ async function loadMoreSearch() {
       searchFailed = true;
       searchRetryAfter = monoNow() + 3000;
       if (!searchTracks.length) {
-        document.getElementById('searchSongs').innerHTML = '<div class="list-empty">搜索失败，请稍后再试</div>';
+        const message = searchSource === 'subsonic' ? '暂时无法搜索 NAS，请检查曲库连接后重试' : '搜索失败，请稍后再试';
+        document.getElementById('searchSongs').innerHTML = `<div class="list-empty">${message}</div>`;
       }
     }
   } finally {

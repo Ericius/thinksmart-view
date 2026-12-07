@@ -673,13 +673,18 @@ def _playlist_tracks(sub: dict, pub: dict, pid: str, timeout: float) -> list[dic
 
 
 def search_songs(cfg: object, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0) -> list[dict]:
+    tracks, _ = search_songs_checked(cfg, query, limit, offset, timeout)
+    return tracks
+
+
+def search_songs_checked(cfg: object, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0) -> tuple[list[dict], str | None]:
     sub = _extract_sub_dict(cfg)
     pub = public_subsonic_config(sub)
     if not pub['active']:
-        return []
+        return [], 'NAS 曲库未启用或配置不完整'
     q = str(query or '').strip()[:80]
     if not q:
-        return []
+        return [], None
     lim = max(1, min(60, int(limit or 30)))
     off = max(0, int(offset or 0))
     try:
@@ -689,10 +694,10 @@ def search_songs(cfg: object, query: str, limit: int = 30, offset: int = 0, time
             {'query': q, 'songCount': lim, 'songOffset': off, 'artistCount': 0, 'albumCount': 0},
             timeout=timeout,
         )
-    except Exception:
-        return []
+    except Exception as exc:
+        return [], str(exc)
     s3 = sr.get('searchResult3') if isinstance(sr.get('searchResult3'), dict) else {}
-    return _song_list_from(s3.get('song'), str(pub['name']))
+    return _song_list_from(s3.get('song'), str(pub['name'])), None
 
 
 _INLINE_LRC_TAG_RE = re.compile(r'<\d+:\d+(?:[.:]\d+)?>')

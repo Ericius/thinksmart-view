@@ -208,19 +208,32 @@ def load_ota_state(state_dir: str | Path | None = None) -> dict[str, object]:
     }
 
 
+def _revision(meta: object) -> tuple[str, str, bool] | None:
+    if not isinstance(meta, dict) or not meta.get('version'):
+        return None
+    version = str(meta['version']).lower().lstrip('v')
+    return version, str(meta.get('commit') or '').lower(), bool(meta.get('worktree_dirty'))
+
+
 def list_ota_backups(backups_dir: str | Path | None = None) -> list[dict[str, object]]:
     root = ota_backups_dir(backups_dir)
     out: list[dict[str, object]] = []
     try:
         if not root.is_dir():
             return out
+        def order(path):
+            suffix = path.name.removeprefix('thinksmart-ota-')
+            return suffix[:15], int(suffix[16:] or '0')
+
         entries = sorted(
-            (e for e in root.iterdir() if e.is_dir() and not e.is_symlink() and _BACKUP_NAME_RE.match(e.name)),
-            key=lambda p: p.name,
+            (e for e in root.iterdir() if e.is_dir() and not e.is_symlink() and _BACKUP_NAME_RE.fullmatch(e.name)),
+            key=order,
             reverse=True,
         )
         for e in entries[:5]:
             meta_p = e / 'meta.json'
+            if meta_p.is_symlink():
+                continue
             try:
                 meta = json.loads(meta_p.read_text(encoding='utf-8'))
             except (OSError, ValueError):
@@ -234,10 +247,27 @@ def list_ota_backups(backups_dir: str | Path | None = None) -> list[dict[str, ob
                 'version': inst.get('version') or inst.get('short') or '未知版本',
                 'short': inst.get('short') or '',
                 'file_count': len(meta.get('items') or []),
+                '_before': _revision(inst),
+                '_target': _revision(meta.get('target')),
             })
     except OSError:
         pass
     return out
+
+
+def rollback_chain(installed: dict, backups: list[dict]) -> list[dict]:
+    """Find successive incremental snapshots reachable from the installed revision."""
+    current = _revision(installed)
+    chain = []
+    remaining = list(backups)
+    while current is not None:
+        match = next((item for item in remaining if item['_target'] == current and item['_before'] is not None), None)
+        if match is None:
+            break
+        remaining.remove(match)
+        chain.append(match)
+        current = match['_before']
+    return chain
 
 
 def build_local_status(
@@ -257,7 +287,10 @@ def build_local_status(
     msg = str(st.get('message') or '')
     if stale_check_msg and not st.get('busy') and st.get('state', 'idle') == 'idle' and msg == stale_check_msg:
         msg = ''
-    bks = list_ota_backups(backups_dir)
+    bks = [
+        {key: value for key, value in item.items() if not key.startswith('_')}
+        for item in rollback_chain(inst, list_ota_backups(backups_dir))
+    ]
     return {
         'ok': True,
         'busy': bool(st.get('busy')),

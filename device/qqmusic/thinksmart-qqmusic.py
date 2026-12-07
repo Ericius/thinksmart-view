@@ -1266,13 +1266,12 @@ _DIR201_GEN = 0
 _DIR201_LOCK = threading.Lock()
 
 
-def save_config(cfg: dict):
+def save_config(cfg: dict) -> bool:
     global _CFG_CACHE, _CFG_SIG, _DIR201_CACHE, _DIR201_GEN, _LAST_REFRESH_FAIL, _LAST_REFRESH_OK, _DEAD_PSKEY
     auth_changed = True
     with _CFG_LOCK:
         if isinstance(_CFG_CACHE, dict):
             auth_changed = any(cfg.get(k) != _CFG_CACHE.get(k) for k in ('uin', 'qm_keyst', 'cookies_str', 'quality_level'))
-        _CFG_CACHE = dict(cfg)
         tmp = CONFIG_PATH.parent / f'.{CONFIG_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp'
         created = False
         try:
@@ -1290,14 +1289,16 @@ def save_config(cfg: dict):
                 tf.write(json.dumps(cfg, ensure_ascii=False, indent=2))
                 tf.flush()
                 os.fsync(tf.fileno())
+                st = os.fstat(tf.fileno())
             if CONFIG_PATH.is_symlink():
                 raise OSError('Refusing symlink config path')
             os.replace(tmp, CONFIG_PATH)
             created = False
-            st = CONFIG_PATH.stat()
+            _CFG_CACHE = dict(cfg)
             _CFG_SIG = (st.st_ino, st.st_mtime_ns, st.st_size)
         except Exception as e:
             log.error('Failed to save config: %s', e)
+            return False
         finally:
             if created:
                 try:
@@ -1312,6 +1313,7 @@ def save_config(cfg: dict):
         with _DIR201_LOCK:
             _DIR201_CACHE = None
             _DIR201_GEN += 1
+    return True
 
 
 def _is_wx_login(cfg: dict, extra_cookie: str = '') -> bool:
@@ -8901,6 +8903,9 @@ def make_app(ctrl_pool=None) -> web.Application:
             raise web.HTTPNotFound()
         loop = asyncio.get_running_loop()
         async with nas_stream_limit:
+            with _NAS_STREAM_LOCK:
+                if ticket_id not in _NAS_STREAMS:
+                    raise web.HTTPNotFound()
             opening = loop.run_in_executor(nas_stream_io, subsonic.open_stream, *ticket, req.headers.get('Range', ''))
             try:
                 source = await asyncio.shield(opening)
@@ -8913,6 +8918,9 @@ def make_app(ctrl_pool=None) -> web.Application:
             except (OSError, RuntimeError, ValueError):
                 raise web.HTTPBadGateway() from None
             try:
+                with _NAS_STREAM_LOCK:
+                    if ticket_id not in _NAS_STREAMS:
+                        raise web.HTTPNotFound()
                 passthrough = ('Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges')
                 headers = {key: source.headers[key] for key in passthrough if key in source.headers}
                 headers['Cache-Control'] = 'no-store'
@@ -9415,9 +9423,11 @@ def make_app(ctrl_pool=None) -> web.Application:
         cfg = load_config()
         sub_on = subsonic.is_subsonic_active(cfg)
         if src == 'subsonic':
-            tracks = await loop.run_in_executor(
-                nas_io, subsonic.search_songs, cfg, q_raw, limit, (page - 1) * limit
-            ) if sub_on else []
+            tracks, error = await loop.run_in_executor(
+                nas_io, subsonic.search_songs_checked, cfg, q_raw, limit, (page - 1) * limit
+            )
+            if error:
+                return web.json_response({'ok': False, 'tracks': [], 'error': error}, status=502)
             return web.json_response({'ok': True, 'tracks': tracks, 'page': page, 'has_more': len(tracks) >= limit, 'source': 'subsonic'})
 
         qq_coro = loop.run_in_executor(None, qq_search, q_raw, limit, page)
@@ -9499,7 +9509,9 @@ def make_app(ctrl_pool=None) -> web.Application:
         force = req.query.get('refresh') == '1'
         refresh_nas = req.query.get('refresh_nas') == '1'
         loop = asyncio.get_running_loop()
-        cfg = load_config()
+        with _CFG_LOCK:
+            cfg = load_config()
+            nas_revision = _SUBSONIC_CFG_SEQ
         sub_pub = subsonic.public_subsonic_config(cfg)
         include_nas = req.query.get('nas') != '0'
         include_qq = req.query.get('qq') != '0'
@@ -9515,7 +9527,10 @@ def make_app(ctrl_pool=None) -> web.Application:
             loop.run_in_executor(None, _cached_local_500),
             sub_task,
         )
-        sub_info = {**sub_pub, 'subsonic_seq': _SUBSONIC_CFG_SEQ, 'ok': (sub_err is None), 'error': sub_err or ''}
+        if include_nas and nas_revision != _SUBSONIC_CFG_SEQ:
+            return web.json_response({'ok': False, 'error': 'NAS 曲库配置已更新，请重试'},
+                                     status=409, headers={'Cache-Control': 'no-store'})
+        sub_info = {**sub_pub, 'subsonic_seq': nas_revision, 'ok': (sub_err is None), 'error': sub_err or ''}
         usb_on = _usb_mounted()
         mkey = (include_qq, include_nas)
         psig = (
@@ -10066,15 +10081,21 @@ def make_app(ctrl_pool=None) -> web.Application:
                 if err or norm is None:
                     return None, err or '无效配置'
                 cfg['subsonic'] = norm
-                save_config(cfg)
-            _SUBSONIC_CFG_SEQ += 1
+                if not save_config(cfg):
+                    raise OSError('NAS 配置写入失败')
+                _SUBSONIC_CFG_SEQ += 1
             subsonic.clear_caches()
-            playlists_http_memo.clear()
             return norm, None
 
         loop = asyncio.get_running_loop()
         async with subsonic_cfg_lock:
-            norm, err = await loop.run_in_executor(ctrl_pool, _save_sub)
+            try:
+                norm, err = await loop.run_in_executor(ctrl_pool, _save_sub)
+            except OSError:
+                return web.json_response({'ok': False, 'error': 'NAS 配置写入失败，已保留原设置'},
+                                         status=500, headers={'Cache-Control': 'no-store'})
+            if norm is not None:
+                playlists_http_memo.clear()
         if err or norm is None:
             return web.json_response({'ok': False, 'error': err or '保存失败'}, status=400)
         res = {'ok': True, 'subsonic': subsonic.public_subsonic_config(norm)}

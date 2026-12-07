@@ -221,8 +221,10 @@ class Round2PluginAndClientTests(unittest.TestCase):
 
     @staticmethod
     async def _run_sync_check(d, stop_ev, published):
-        d.sync_plugins_now({'alarms': False, 'airplay': True}, sync_airplay=True)
+        # A slower HTTP response may still describe the state before a second editor saved.
+        d.sync_plugins_now({'alarms': True, 'airplay': True}, sync_airplay=True)
         assert len(published) == 1
+        assert published[0][1]['flags']['alarms'] is False
         assert stop_ev.is_set() is True
         # Subsequent _sync_external_plugins with unchanged mtime must NOT publish a duplicate event
         await d._sync_external_plugins(100.0)

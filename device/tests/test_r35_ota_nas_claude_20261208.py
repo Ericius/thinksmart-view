@@ -135,6 +135,45 @@ class TestR35OtaRestarts(unittest.TestCase):
 
 
 class TestR35OtaRollbackSkip(unittest.TestCase):
+    def test_older_rollback_restores_changes_from_every_intermediate_release(self):
+        ctl = _load_ctl()
+        for interrupted in (False, True):
+            with self.subTest(interrupted=interrupted), tempfile.TemporaryDirectory() as td:
+                sb = _Sandbox(td)
+                qq = sb.home_live.with_name('thinksmart-qqmusic.py')
+                qq.write_text('# original music\n', encoding='utf-8')
+                with mock.patch.dict(os.environ, sb.env):
+                    v2 = {'version': 'v1.0.2', 'commit': 'a' * 40}
+                    v3 = {'version': 'v1.0.3', 'commit': 'b' * 40}
+                    ctl.apply_from_dev_dir(sb.release('v2', '# v2 home\n'), v2, str(sb.sb))
+                    dev3 = sb.release('v3', '# v2 home\n')
+                    (dev3 / 'qqmusic').mkdir()
+                    (dev3 / 'qqmusic/thinksmart-qqmusic.py').write_text('# v3 music\n', encoding='utf-8')
+                    ctl.apply_from_dev_dir(dev3, v3, str(sb.sb))
+
+                    backups = ota.build_local_status()['backups']
+                    self.assertEqual(len(backups), 2)
+                    installed = ota.load_installed_version()
+                    metadata = ota.ota_state_dir() / 'installed.json'
+                    ota.atomic_write_json(metadata, {**installed, 'worktree_dirty': True})
+                    self.assertEqual(ota.build_local_status()['backups'], [])
+                    self.assertEqual(ctl._run_rollback_job(backups[-1]['name']), 1)
+                    self.assertEqual(qq.read_text(), '# v3 music\n')
+                    ota.atomic_write_json(metadata, installed)
+
+                    if interrupted:
+                        names = [backup['name'] for backup in backups]
+                        ota.atomic_write_json(ctl._pending_path(), {'backup': names[0], 'backups': names})
+                        self.assertTrue(ctl._recover_pending(str(sb.sb), restart=False))
+                    else:
+                        self.assertEqual(ctl._run_rollback_job(backups[-1]['name']), 0)
+                    self.assertEqual(sb.home_live.read_text(), '# v1 home\n')
+                    self.assertEqual(qq.read_text(), '# original music\n')
+                    self.assertEqual(ota.load_installed_version()['version'], '1.0.0')
+                    self.assertEqual(ota.list_ota_backups(), [])
+                    self.assertTrue(ctl._is_skipped_release(v2['commit'], v2['version']))
+                    self.assertTrue(ctl._is_skipped_release(v3['commit'], v3['version']))
+
     def test_rolled_back_release_is_not_reinstalled_at_night(self):
         ctl = _load_ctl()
         target = {'version': 'v1.0.9', 'commit': SHA, 'short': SHA[:7], 'channel': 'release', 'subject': 'r'}

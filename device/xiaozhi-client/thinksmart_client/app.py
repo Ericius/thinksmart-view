@@ -2564,14 +2564,16 @@ class Client:
     def sync_plugins_now(self, flags: dict | None = None, *, sync_airplay: bool = True):
         from . import plugins
         p = plugins.plugins_file_path()
+        profile_present = False
         if p is not None:
             try:
                 st = p.stat()
-                self._plugins_watch_sig = (True, st.st_mtime_ns, st.st_size)
+                self._plugins_watch_sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+                profile_present = True
             except OSError:
-                self._plugins_watch_sig = (False, 0, 0)
+                self._plugins_watch_sig = (0, 0, 0)
             self._plugins_watch_at = time.monotonic()
-        eff = flags if isinstance(flags, dict) and flags else plugins.effective_flags()
+        eff = plugins.effective_flags() if profile_present or not isinstance(flags, dict) or not flags else flags
         self.events.publish('plugins', {'flags': eff})
         if sync_airplay:
             ap_state = getattr(self, 'airplay_state', None)
@@ -2596,12 +2598,9 @@ class Client:
             return
         try:
             st = p.stat()
-            sig = (True, st.st_mtime_ns, st.st_size)
+            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
         except OSError:
-            sig = (False, 0, 0)
-        if self._plugins_watch_sig is None:
-            self._plugins_watch_sig = sig
-            return
+            sig = (0, 0, 0)
         if sig == self._plugins_watch_sig:
             return
         self.sync_plugins_now(sync_airplay=True)

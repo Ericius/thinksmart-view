@@ -421,6 +421,15 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
                         self.assertTrue(js['subsonic']['active'])
                         self.assertTrue(js['test']['ok'])
 
+                        old_revision = qqm._SUBSONIC_CFG_SEQ
+                        with mock.patch.object(qqm.os, 'replace', side_effect=OSError('test write failure')):
+                            r_failed = await client.post('/api/music/subsonic/config', headers=hdrs, json={'name': '新名称'})
+                            self.assertEqual(r_failed.status, 500)
+                            self.assertFalse((await r_failed.json())['ok'])
+                        current = await client.get('/api/music/subsonic/config', headers=hdrs)
+                        self.assertEqual((await current.json())['subsonic']['name'], '测试群晖')
+                        self.assertEqual(qqm._SUBSONIC_CFG_SEQ, old_revision)
+
                         with mock.patch.object(qqm, 'qq_user_playlists', return_value=[]), mock.patch.object(qqm, 'search_local', return_value=[]):
                             r_pl = await client.get('/api/music/playlists', headers=hdrs)
                             self.assertEqual(r_pl.status, 200)
@@ -445,6 +454,31 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
                                 self.assertEqual(await stream.read(), b'2345')
                         finally:
                             qqm._NAS_STREAMS.pop('local-test-ticket')
+
+                        connected = threading.Event()
+                        release_headers = threading.Event()
+                        opened = []
+                        open_stream = subsonic.open_stream
+
+                        def slow_stream(*args):
+                            upstream = open_stream(*args)
+                            opened.append(upstream)
+                            connected.set()
+                            release_headers.wait(5)
+                            return upstream
+
+                        qqm._NAS_STREAMS['cancelled-ticket'] = (qqm.load_config(), 's1', 'lossless')
+                        with mock.patch.object(subsonic, 'open_stream', side_effect=slow_stream):
+                            pending_stream = asyncio.create_task(client.get('/internal/nas-stream/cancelled-ticket', headers=hdrs))
+                            try:
+                                self.assertTrue(await asyncio.to_thread(connected.wait, 2))
+                            finally:
+                                qqm._NAS_STREAMS.pop('cancelled-ticket')
+                                release_headers.set()
+                            cancelled = await pending_stream
+                            self.assertEqual(cancelled.status, 404)
+                            await cancelled.read()
+                            self.assertTrue(opened[0].closed)
 
                         r_srch = await client.post('/api/music/search', headers=hdrs, json={'query': '海阔', 'source': 'subsonic'})
                         self.assertEqual(r_srch.status, 200)
@@ -489,6 +523,32 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
                         self.assertEqual(safe_tr['subsonic_id'], 's1')
                         self.assertIsNone(safe_tr['url'])
                         self.assertEqual(safe_tr['cover'], '/api/music/subsonic/cover/al-1')
+
+                        started = threading.Event()
+                        respond = threading.Event()
+
+                        def old_catalog(*_args):
+                            started.set()
+                            if not respond.wait(5):
+                                raise TimeoutError('test refresh was not released')
+                            return [{'id': 'old-list', 'name': '旧列表'}], None
+
+                        with mock.patch.object(subsonic, 'get_playlists', side_effect=old_catalog):
+                            pending = asyncio.create_task(client.get('/api/music/playlists?qq=0&refresh_nas=1', headers=hdrs))
+                            try:
+                                self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                                saved = await client.post('/api/music/subsonic/config', headers=hdrs, json={'name': '新名称'})
+                                self.assertTrue((await saved.json())['ok'])
+                            finally:
+                                respond.set()
+                            reply = await pending
+                            self.assertEqual(reply.status, 409)
+                            self.assertFalse((await reply.json())['ok'])
+
+                        with mock.patch.object(subsonic, '_api_get_json', side_effect=RuntimeError('NAS disconnected')):
+                            offline = await client.post('/api/music/search', headers=hdrs, json={'query': '歌曲', 'source': 'subsonic'})
+                        self.assertEqual(offline.status, 502)
+                        self.assertFalse((await offline.json())['ok'])
                 finally:
                     await client.close()
 
