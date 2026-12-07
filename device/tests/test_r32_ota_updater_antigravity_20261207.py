@@ -230,6 +230,13 @@ class TestR32OtaUpdater(unittest.TestCase):
                 self.assertTrue(chk_404['check']['no_release'])
                 self.assertFalse(chk_404['check']['available'])
 
+                # 1b) Default 1.0.0 installed matches v1.0.0 release cleanly (up-to-date)
+                with mock.patch.object(ctl, '_fetch_github_json', return_value={'tag_name': 'v1.0.0', 'name': 'v1.0.0', 'body': ''}):
+                    chk_same = ctl.handle_request({'action': 'check'})
+                self.assertTrue(chk_same['ok'])
+                self.assertFalse(chk_same['check']['available'])
+                self.assertIn('当前已是最新稳定版 (v1.0.0)', chk_same['check']['message'])
+
                 # 2) Release available -> checks tag & tarball_url
                 rel_json = {
                     'tag_name': 'v2.1.0',

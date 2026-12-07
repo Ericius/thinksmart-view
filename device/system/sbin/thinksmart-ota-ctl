@@ -312,10 +312,10 @@ def _check_remote(cfg: dict) -> dict:
         sha = str(c_tag.get('sha') or '').strip()
     short = sha[:7] if sha else tag
     dl_url = f'https://github.com/{repo}/archive/refs/tags/{tag}.tar.gz'
-    norm_cur = cur_ver.lstrip('vV')
+    norm_cur = cur_ver.replace('-self', '').split('+', 1)[0].lstrip('vV')
     norm_tag = tag.lstrip('vV')
     up_to_date = bool(
-        (norm_cur and norm_cur == norm_tag and cur_ver not in ('', '1.0.0', '1.0.0-self'))
+        (norm_cur and norm_cur == norm_tag)
         or (sha and cur_sha and cur_sha[:7] == sha[:7])
     )
     return {
