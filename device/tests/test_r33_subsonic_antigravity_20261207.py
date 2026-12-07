@@ -30,6 +30,8 @@ IS_REPO = (TESTS_DIR.parent / 'home' / 'thinksmart-home.py').is_file()
 DEV_DIR = TESTS_DIR.parent if IS_REPO else None
 SYS_BIN = (DEV_DIR / 'system' / 'bin') if IS_REPO else Path('/usr/local/bin')
 QQMUSIC_PY = (DEV_DIR / 'qqmusic' / 'thinksmart-qqmusic.py') if IS_REPO else Path('/usr/local/bin/thinksmart-qqmusic.py')
+QQ_HTML = (DEV_DIR / 'qqmusic' / 'web' / 'index.html') if IS_REPO else Path('/usr/local/share/thinksmart-qqmusic/index.html')
+OVERLAY_JS = (DEV_DIR / 'monitor' / 'web' / 'home_overlay.js') if IS_REPO else Path('/usr/local/share/thinksmart-monitor/home_overlay.js')
 ADMIN_PY = (DEV_DIR / 'admin' / 'thinksmart-admin.py') if IS_REPO else Path('/usr/local/bin/thinksmart-admin.py')
 CLIENT_PARENT = (DEV_DIR / 'xiaozhi-client') if IS_REPO else Path('/opt/thinksmart/client/1.0.0-self')
 
@@ -393,6 +395,8 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
                             r_pl = await client.get('/api/music/playlists', headers=hdrs)
                             self.assertEqual(r_pl.status, 200)
                             jpl = await r_pl.json()
+                            self.assertIn('usb_mounted', jpl)
+                            self.assertIsInstance(jpl['usb_mounted'], bool)
                             self.assertTrue(jpl['subsonic']['ok'])
                             self.assertEqual(jpl['subsonic_playlists'][3]['id'], 'subsonic:pl:pl-1')
 
@@ -531,6 +535,48 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
                 await m_runner.cleanup()
 
         asyncio.run(_run())
+
+    def test_dedicated_library_tab_and_overlay_deeplink(self):
+        import re as _re
+        html = QQ_HTML.read_text('utf-8')
+        overlay = OVERLAY_JS.read_text('utf-8')
+
+        idx_radio = html.index('id="tabBtnRadio"')
+        idx_lib = html.index('id="tabBtnLibrary"')
+        idx_search = html.index('id="tabBtnSearch"')
+        self.assertLess(idx_radio, idx_lib)
+        self.assertLess(idx_lib, idx_search)
+
+        for marker in (
+            'id="viewLibrary"',
+            'id="libSrcNas"',
+            'id="libSrcLocal"',
+            'id="libSrcUsb"',
+            'id="libSubChips"',
+            'id="libContentBox"',
+            'id="btnLibAlbumSort"',
+            "openMusicSettings('music')",
+            "library: '",
+        ):
+            self.assertIn(marker, html)
+
+        self.assertIn("openUnifiedSettings(typeof d.section === 'string' && d.section ? d.section : true)", overlay)
+
+        try:
+            import gi
+            gi.require_version('JavaScriptCore', '4.1')
+            from gi.repository import JavaScriptCore
+        except Exception:
+            JavaScriptCore = None
+        if JavaScriptCore is not None:
+            ctx = JavaScriptCore.Context.new()
+            for m in _re.finditer(r'<script[^>]*>([\s\S]*?)</script>', html):
+                code = m.group(1).strip()
+                if not code:
+                    continue
+                mode = JavaScriptCore.CheckSyntaxMode.SCRIPT
+                exc = ctx.check_syntax(code, len(code.encode('utf-8')), 'qqmusic.html', 1, mode)
+                self.assertIsNone(exc, f'JS syntax error: {exc}')
 
 
 if __name__ == '__main__':

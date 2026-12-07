@@ -9400,9 +9400,11 @@ def make_app(ctrl_pool=None) -> web.Application:
             sub_task,
         )
         sub_info = {**sub_pub, 'ok': (sub_err is None), 'error': sub_err or ''}
+        usb_on = _usb_mounted()
         psig = (
             tuple((p.get('id'), p.get('count'), p.get('name')) for p in pls if isinstance(p, dict)),
             len(usb),
+            usb_on,
             usb[0].get('url') if usb else '',
             usb[-1].get('url') if usb else '',
             _LOCAL_ALL_CACHE.get('sig'),
@@ -9419,6 +9421,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 'ok': True,
                 'playlists': pls,
                 'usb_tracks': usb,
+                'usb_mounted': usb_on,
                 'subsonic': sub_info,
                 'subsonic_playlists': sub_pls,
             }).encode('utf-8')

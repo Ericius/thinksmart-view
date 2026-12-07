@@ -1300,24 +1300,116 @@ html.tskb-open #searchSongs { padding-bottom: var(--tskb-height, 316px); }
 /* 拼音还没选的时候框里是空的：提示字先藏起来，免得像没在打字 */
 #searchFieldWrap.has-val .search-input::placeholder { color: transparent; }
 
-/* ---- OpenSubsonic 私有曲库卡片、专辑墙与搜索来源切换 ---- */
+/* ---- OpenSubsonic / 本地 / U盘 独立曲库页、专辑墙与搜索来源切换（integer px, font-size >= 15px, weight 400/700） ---- */
 .pl-cover .nas { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: var(--panel); color: var(--green); }
 .pl-cover .nas svg.i { width: 40px; height: 40px; }
 html[data-theme="light"] .pl-cover .nas { background: #c7dfda; color: #0b6864; }
-.pl-cover .nas-tag { position: absolute; top: 5px; left: 5px; padding: 1px 6px; border-radius: 6px; background: rgba(11,16,24,.78); color: #8ff0c4; font-size: 12px; font-weight: 700; line-height: 16px; }
+.pl-cover .nas-tag { position: absolute; top: 5px; left: 5px; padding: 1px 6px; border-radius: 6px; background: rgba(11,16,24,.78); color: #8ff0c4; font-size: 15px; font-weight: 700; line-height: 18px; }
 html[data-theme="light"] .pl-cover .nas-tag { background: rgba(255,252,247,.92); color: #0b6864; box-shadow: 0 0 0 1px var(--line); }
-.row-sub .nas-pill { flex-shrink: 0; font-size: 12px; font-weight: 700; padding: 0 6px; border-radius: 5px; line-height: 18px; background: rgba(30,217,139,.14); color: var(--green); }
+.row-sub .nas-pill, .row-sub .lib-fmt-pill { flex-shrink: 0; font-size: 15px; font-weight: 700; padding: 0 7px; border-radius: 6px; line-height: 20px; background: rgba(30,217,139,.14); color: var(--green); }
+.row-sub .lib-fmt-pill { background: var(--panel-2); color: var(--text); }
 html[data-theme="light"] .row-sub .nas-pill { background: #c7dfda; color: #0b6864; }
-.sub-album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px; padding: 2px 0 8px; }
+html[data-theme="light"] .row-sub .lib-fmt-pill { background: #e8e1d5; color: var(--muted); }
+.sub-album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px; padding: 2px 0 12px; }
 .sub-album-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); color: var(--text); text-align: left; cursor: pointer; transition: transform .12s; }
 .sub-album-card:active { transform: scale(.97); }
 .sub-album-cov { width: 100%; aspect-ratio: 1 / 1; border-radius: 12px; overflow: hidden; background: var(--panel-2); display: flex; align-items: center; justify-content: center; color: var(--green); position: relative; }
 .sub-album-cov img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .sub-album-cov svg.i { width: 38px; height: 38px; }
-.sub-album-cnt { position: absolute; right: 6px; bottom: 6px; padding: 1px 7px; border-radius: 999px; background: rgba(11,16,24,.78); color: #fff; font-size: 13px; font-weight: 700; }
-.sub-album-title { font-size: 15px; line-height: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sub-album-sub { font-size: 13px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub-album-cnt { position: absolute; right: 6px; bottom: 6px; padding: 1px 8px; border-radius: 999px; background: rgba(11,16,24,.78); color: #fff; font-size: 15px; font-weight: 700; line-height: 20px; }
+.sub-album-title { font-size: 16px; line-height: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub-album-sub { font-size: 15px; line-height: 20px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #searchSourceChips { margin-bottom: 10px; }
+
+/* 横屏左侧栏新增「曲库」后 9 项舒适排版（零溢出） */
+@media (orientation: landscape) {
+  .rail { padding: 8px 0 8px; gap: 3px; }
+  .rail > .home-btn:first-child { margin-bottom: 4px; }
+  .rail-acc-btn { margin-top: 0; }
+  .rail .tab-btn, .rail .home-btn { min-height: 56px; padding: 5px 0 5px; gap: 3px; font-size: 15px; line-height: 18px; }
+  .rail .tab-btn svg.i, .rail .home-btn svg.i { width: 24px; height: 24px; }
+  .rail-ava-wrap { width: 26px; height: 26px; }
+  .rail-ava { width: 24px; height: 24px; }
+  .rail-clock { font-size: 20px; line-height: 24px; margin-bottom: 2px; }
+}
+
+/* 独立「曲库」标签页（OpenSubsonic NAS + 本地音乐 + U盘音乐） */
+.lib-source-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; flex-shrink: 0; }
+.lib-src-btn {
+  min-width: 0; min-height: 74px; padding: 10px 12px; border-radius: 18px;
+  background: var(--panel); border: 2px solid var(--line); color: var(--text);
+  display: flex; align-items: center; gap: 10px; text-align: left; cursor: pointer;
+  transition: transform .08s ease, background-color .14s ease, border-color .14s ease;
+}
+.lib-src-btn:active { transform: scale(.97); background: var(--panel-2); }
+.lib-src-btn.active { background: #14291f; border-color: var(--green); }
+.lib-src-ico {
+  width: 42px; height: 42px; border-radius: 13px; flex-shrink: 0;
+  background: var(--panel-2); color: var(--muted);
+  display: flex; align-items: center; justify-content: center;
+}
+.lib-src-ico svg.i { width: 22px; height: 22px; }
+.lib-src-btn.active .lib-src-ico { background: rgba(61, 220, 151, 0.18); color: var(--green); }
+.lib-src-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lib-src-title { font-size: 16px; line-height: 22px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-src-btn.active .lib-src-title { color: #8ff0c4; }
+.lib-src-sub { font-size: 15px; line-height: 20px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; vertical-align: middle; background: var(--dim); }
+.lib-dot.ok { background: var(--green); }
+.lib-dot.err { background: #ff7b7b; }
+.lib-dot.warn { background: var(--gold); }
+#libSubChips { margin-bottom: 10px; flex-shrink: 0; }
+.lib-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; flex-shrink: 0;
+  padding: 10px 14px; border-radius: 18px; background: var(--panel); margin: 0 0 10px;
+}
+.lib-bar-l { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 200px; }
+.lib-bar-meta { min-width: 0; flex: 1; }
+.lib-bar-t-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lib-bar-sub { font-size: 15px; line-height: 20px; font-weight: 400; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-bar .sec-actions { margin-left: auto; flex-wrap: wrap; }
+.lib-sort-pill {
+  height: 34px; padding: 0 12px; border-radius: 10px; cursor: pointer; flex-shrink: 0;
+  border: 1px solid rgba(61, 220, 151, 0.48); background: #142b20; color: #8ff0c4;
+  font-size: 15px; line-height: 32px; font-weight: 700; white-space: nowrap;
+}
+.lib-sort-pill:active { background: #1c3d2d; }
+.lib-sort-pill.ghost { border-color: var(--line); background: var(--panel-2); color: var(--text); }
+.lib-sort-pill.ghost:active { background: #26334f; }
+.lib-empty-card {
+  background: var(--panel); border-radius: 22px; padding: 28px 24px;
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; margin-top: 6px;
+}
+.lib-empty-ico {
+  width: 60px; height: 60px; border-radius: 18px; background: #14291f; color: var(--green);
+  display: flex; align-items: center; justify-content: center;
+}
+.lib-empty-ico svg.i { width: 30px; height: 30px; }
+.lib-empty-card h3 { font-size: 20px; line-height: 28px; font-weight: 700; color: var(--text); }
+.lib-empty-card p { font-size: 16px; line-height: 24px; font-weight: 400; color: var(--muted); max-width: 440px; }
+.lib-empty-acts { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
+.mine-empty-acts { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+
+html[data-theme="light"] .lib-src-btn { background: var(--panel); border-color: var(--line); }
+html[data-theme="light"] .lib-src-btn:active { background: var(--panel-2); }
+html[data-theme="light"] .lib-src-btn.active { background: #cbe3dd; border-color: #0b7470; }
+html[data-theme="light"] .lib-src-ico { background: var(--panel-2); color: var(--muted); }
+html[data-theme="light"] .lib-src-btn.active .lib-src-ico { background: rgba(11, 116, 112, 0.14); color: #0b7470; }
+html[data-theme="light"] .lib-src-btn.active .lib-src-title { color: #07524e; }
+html[data-theme="light"] .lib-dot.ok { background: #0b7470; }
+html[data-theme="light"] .lib-dot.err { background: #c22b2b; }
+html[data-theme="light"] .lib-bar, html[data-theme="light"] .lib-empty-card { box-shadow: 0 0 0 1px var(--line); }
+html[data-theme="light"] .lib-sort-pill { background: #cbe3dd; border-color: #0b7470; color: #07524e; }
+html[data-theme="light"] .lib-sort-pill:active { background: #bcd9d2; }
+html[data-theme="light"] .lib-sort-pill.ghost { background: var(--panel-2); border-color: var(--line); color: var(--text); }
+html[data-theme="light"] .lib-sort-pill.ghost:active { background: #d6cdc0; }
+html[data-theme="light"] .lib-empty-ico { background: #c7dfda; color: #0b6864; }
+html[data-theme="light"] .sub-album-card { box-shadow: 0 0 0 1px var(--line); }
+@media (orientation: portrait) {
+  .lib-source-bar { gap: 8px; }
+  .lib-src-btn { min-height: 70px; padding: 8px 10px; gap: 8px; }
+  .lib-src-ico { width: 38px; height: 38px; border-radius: 11px; }
+}
 </style>
 <style id="login-warn-css">
 /* ===== 2026-12-01 Claude：QQ 登录快到期 / 已过期提醒条。固定在顶部正中，不占版面；点字去扫码，点 × 本次先不提示 ===== */
@@ -1369,6 +1461,8 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
     <symbol id="i-switch" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3 19a6 6 0 0 1 12 0M16 7h5M19 4.5L21.5 7 19 9.5M21 14h-5M18 11.5L15.5 14 18 16.5"/></symbol>
     <symbol id="i-usb" viewBox="0 0 24 24"><rect x="7" y="9" width="10" height="12" rx="2"/><path d="M9 9V3h6v6M10.5 5.5h.01M13.5 5.5h.01"/></symbol>
     <symbol id="i-nas" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="6.5" rx="2"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="2"/><path d="M7.5 7.2h.01M7.5 16.8h.01M12 7.2h4.5M12 16.8h4.5"/></symbol>
+    <symbol id="i-library" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="5" height="15" rx="1.4"/><rect x="10.5" y="4.5" width="4.5" height="15" rx="1.4"/><path d="M17.2 5.2l3.4 13.4a1.2 1.2 0 0 1-1.16 1.4H17.5a1 1 0 0 1-.97-.76L15 13"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4.2l2 2.2h6.8a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
     <symbol id="i-radio" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="12" rx="2.5"/><path d="M7 8l9-5M8 14h4M8 17h2"/><circle cx="16.5" cy="14.5" r="2.5"/></symbol>
     <symbol id="i-qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2"/></symbol>
@@ -1385,6 +1479,7 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
   <button class="tab-btn" id="tabBtnQueue" onclick="switchTab('queue')"><svg class="i"><use href="#i-queue"/></svg>播放列表<span class="tab-badge" id="qCount">0</span></button>
   <button class="tab-btn" id="tabBtnToplist" onclick="switchTab('toplist')"><svg class="i"><use href="#i-chart"/></svg>排行榜</button>
   <button class="tab-btn" id="tabBtnRadio" onclick="switchTab('radio')"><svg class="i"><use href="#i-radio"/></svg>电台</button>
+  <button class="tab-btn" id="tabBtnLibrary" onclick="switchTab('library')"><svg class="i"><use href="#i-library"/></svg>曲库</button>
   <button class="tab-btn" id="tabBtnSearch" onclick="switchTab('search')"><svg class="i"><use href="#i-search"/></svg>搜索</button>
   <div class="rail-spacer"></div>
   <button class="tab-btn" id="tabBtnSet" type="button" onclick="openMusicSettings()" aria-label="亮度与设置"><svg class="i"><use href="#i-sun"/></svg>设置</button>
@@ -1441,7 +1536,6 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
       <div class="section-bar" style="margin-top:8px;">
         <span class="sec-title" id="curPlTitle">我喜欢</span>
         <div class="sec-actions">
-          <button class="btn-ghost" id="btnBackAlbums" style="display:none;" onclick="backToSubsonicAlbums()">← 返回专辑</button>
           <button class="btn-ghost btn-icon" onclick="loadMine(true)" aria-label="刷新歌单"><svg class="i"><use href="#i-refresh"/></svg></button>
           <button class="btn-ghost" id="btnMineGoLogin" style="display:none;" onclick="switchTab('account')"><svg class="i"><use href="#i-qr"/></svg>扫码登录</button>
           <button class="btn-ghost" onclick="shufflePlayList(myPlaylistSongs)"><svg class="i"><use href="#i-shuffle"/></svg>随机</button>
@@ -1454,8 +1548,11 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
     <div id="mineEmptyBox" class="mine-empty-card">
       <div class="me-ico"><svg class="i"><use href="#i-qr"/></svg></div>
       <h3>暂未登录 QQ 音乐账号</h3>
-      <p>点击左下角「账号信息」或下方按钮扫码登录，即可同步「我喜欢」与个人收藏歌单</p>
-      <button class="btn-green" style="height:48px; padding:0 26px; font-size:16px;" onclick="switchTab('account')"><svg class="i"><use href="#i-qr"/></svg>去扫码登录</button>
+      <p>扫码登录即可同步 QQ 音乐「我喜欢」与个人歌单；群晖 NAS / 本地 / U盘音乐在左侧「曲库」中播放</p>
+      <div class="mine-empty-acts">
+        <button class="btn-green" style="height:48px; padding:0 26px; font-size:16px;" onclick="switchTab('account')"><svg class="i"><use href="#i-qr"/></svg>去扫码登录</button>
+        <button class="btn-ghost" style="height:48px; padding:0 22px; font-size:16px;" onclick="switchTab('library')"><svg class="i"><use href="#i-library"/></svg>去「曲库」听 NAS / 本地</button>
+      </div>
     </div>
   </section>
 
@@ -1561,6 +1658,53 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
       </div>
       <div class="song-list" id="radioEpList"></div>
     </div>
+  </section>
+
+  <!-- Tab Library: 私有曲库（OpenSubsonic NAS + 本地音乐 + U盘音乐） -->
+  <section class="tab-view" id="viewLibrary">
+    <div class="lib-source-bar" id="libSourceBar">
+      <button type="button" class="lib-src-btn active" id="libSrcNas" data-src="nas" onclick="selectLibSource('nas')">
+        <span class="lib-src-ico"><svg class="i"><use href="#i-nas"/></svg></span>
+        <span class="lib-src-meta">
+          <span class="lib-src-title" id="libSrcNasName">群晖音乐</span>
+          <span class="lib-src-sub" id="libSrcNasMeta"><i class="lib-dot" id="libNasDot"></i>未配置</span>
+        </span>
+      </button>
+      <button type="button" class="lib-src-btn" id="libSrcLocal" data-src="local" onclick="selectLibSource('local')">
+        <span class="lib-src-ico"><svg class="i"><use href="#i-folder"/></svg></span>
+        <span class="lib-src-meta">
+          <span class="lib-src-title">本地音乐</span>
+          <span class="lib-src-sub" id="libSrcLocalMeta">0 首</span>
+        </span>
+      </button>
+      <button type="button" class="lib-src-btn" id="libSrcUsb" data-src="usb" onclick="selectLibSource('usb')">
+        <span class="lib-src-ico"><svg class="i"><use href="#i-usb"/></svg></span>
+        <span class="lib-src-meta">
+          <span class="lib-src-title">U盘音乐</span>
+          <span class="lib-src-sub" id="libSrcUsbMeta"><i class="lib-dot" id="libUsbDot"></i>未插入</span>
+        </span>
+      </button>
+    </div>
+    <div class="chip-scroll" id="libSubChips" style="display:none"></div>
+    <div class="lib-bar" id="libActionBar">
+      <div class="lib-bar-l">
+        <button type="button" class="rep-back" id="btnLibBackAlbums" style="display:none" onclick="backToLibAlbums()">← 返回专辑</button>
+        <div class="lib-bar-meta">
+          <div class="lib-bar-t-row">
+            <span class="sec-title" id="libTitle">私有曲库</span>
+            <button type="button" class="lib-sort-pill" id="btnLibAlbumSort" style="display:none" onclick="cycleLibAlbumSort()">最新专辑</button>
+            <button type="button" class="lib-sort-pill ghost" id="btnLibNasSet" style="display:none" onclick="openMusicSettings('music')">NAS设置</button>
+          </div>
+          <div class="lib-bar-sub" id="libSub">OpenSubsonic NAS · 本机目录 · U盘直读</div>
+        </div>
+      </div>
+      <div class="sec-actions">
+        <button type="button" class="btn-ghost btn-icon" id="btnLibRefresh" onclick="refreshLibraryView()" aria-label="刷新曲库"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button type="button" class="btn-ghost" id="btnLibShuffle" onclick="shufflePlayList(libTracks)"><svg class="i"><use href="#i-shuffle"/></svg>随机</button>
+        <button type="button" class="btn-green" id="btnLibPlayAll" onclick="playCurrentList(libTracks, 0)"><svg class="i"><use href="#i-play"/></svg>播放全部</button>
+      </div>
+    </div>
+    <div class="song-list" id="libContentBox"></div>
   </section>
 
   <!-- Tab 5: Account -->
@@ -1719,7 +1863,7 @@ const PLAY_MODES = {
   shuffle: ['i-shuffle', '随机播放'],
   single: ['i-one', '单曲循环']
 };
-const TAB_TITLES = { mine: '我的音乐', queue: '正在播放', toplist: '排行榜', radio: '电台 · 故事评书', search: '搜索', account: '账号信息' };
+const TAB_TITLES = { mine: '我的音乐', queue: '正在播放', toplist: '排行榜', radio: '电台 · 故事评书', library: '私有曲库 · 本地与 U盘', search: '搜索', account: '账号信息' };
 
 const SINGERS = [
   '周杰伦', '陈奕迅', '林俊杰', '邓紫棋', '刀郎', '王菲', '张学友', '孙燕姿',
@@ -1739,11 +1883,23 @@ let toplistTracks = [];
 let searchTracks = [];
 let myPlaylists = [];
 let myUsbTracks = [];
+let myLocalTracks = [];
+let myUsbOnlyTracks = [];
+let myUsbMounted = false;
 let mySubsonicPlaylists = [];
 let mySubsonicInfo = null;
 let lastSubSig = '';
 let subAlbumsCache = [];
+let subAlbumsSortCache = '';
 let subActiveAlbumName = '';
+let libTracks = [];
+let libSource = '';
+let libSourceUserPicked = false;
+let libNasView = 'subsonic:random';
+let libAlbumType = 'newest';
+let libFolder = '';
+let libReqSeq = 0;
+const isUsbTrack = t => !!(t && (String(t.url || '').startsWith('/mnt/usb/') || String(t.url || '').includes('/Music/usb/')));
 let searchSource = 'all';
 let myPlaylistSongs = [];
 let selectedPlId = '';
@@ -1993,11 +2149,13 @@ function onSearchInputManual(ev) {
   scheduleSmartbox();
 }
 
-function openMusicSettings() {
+function openMusicSettings(section) {
   try {
     if (window.parent && window.parent !== window) {
       const po = (() => { try { const o = new URL(document.referrer).origin; if (/^http:\/\/(127\.0\.0\.1|localhost):8090$/.test(o)) return o; } catch (e) {} return 'http://127.0.0.1:8090'; })();
-      window.parent.postMessage({ ts: 'sub', cmd: 'brightness' }, po);
+      const msg = { ts: 'sub', cmd: 'brightness' };
+      if (typeof section === 'string' && section) msg.section = section;
+      window.parent.postMessage(msg, po);
     }
   } catch (e) {}
 }
@@ -2135,6 +2293,7 @@ function switchTab(tab) {
     ['queue', 'tabBtnQueue', 'viewQueue'],
     ['toplist', 'tabBtnToplist', 'viewToplist'],
     ['radio', 'tabBtnRadio', 'viewRadio'],
+    ['library', 'tabBtnLibrary', 'viewLibrary'],
     ['search', 'tabBtnSearch', 'viewSearch'],
     ['account', 'tabBtnAccount', 'viewAccount']
   ]) {
@@ -2168,6 +2327,13 @@ function switchTab(tab) {
   if (tab === 'radio') {
     loadRadioCatalog(true);
   }
+  if (tab === 'library') {
+    if (!mineLoadedForAcc && !myUsbTracks.length && !mySubsonicPlaylists.length && !mySubsonicInfo) {
+      loadMine(true);
+    } else {
+      renderLibraryView(false);
+    }
+  }
   if (tab === 'queue') {
     const cur = document.querySelector('#queueList .song-row.playing');
     if (cur) cur.scrollIntoView({ block: 'center' });
@@ -2197,7 +2363,7 @@ function songRowHtml(t, i, listVarName) {
         <img class="row-thumb" src="${thumbUrl ? esc(thumbUrl) : DEFAULT_COVER}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=DEFAULT_COVER">
         <div class="row-info">
           <div class="row-title">${esc(t.title)}</div>
-          <div class="row-sub">${t.vip ? '<span class="tag">VIP</span>' : ''}${t.is_subsonic ? '<span class="nas-pill">NAS</span>' : ''}<span class="tx">${sub}</span></div>
+          <div class="row-sub">${t.vip ? '<span class="tag">VIP</span>' : ''}${t.is_subsonic ? '<span class="nas-pill">NAS</span>' : (t.is_local && t.quality ? `<span class="lib-fmt-pill">${esc(t.quality)}</span>` : '')}<span class="tx">${sub}</span></div>
         </div>
         <div class="row-dur${t.is_live ? ' live-tag' : ''}">${t.duration ? fmtTime(t.duration) : (t.is_live ? '直播' : '')}</div>
       </div>
@@ -2555,9 +2721,12 @@ async function pollStatus(force = false, allowHidden = false) {
         if (!st.subsonic.active && String(selectedPlId || '').startsWith('subsonic:')) selectedPlId = '';
         plTracksCache.clear();
         subAlbumsCache = [];
+        subAlbumsSortCache = '';
+        if (!st.subsonic.active) libNasView = 'subsonic:random';
         renderSearchSourceChips();
         mineLoadedForAcc = '';
         if (isPageActive()) loadMine(true);
+        else renderLibrarySourceCards();
       }
     }
     try { updateLoginWarn(st.login_health); } catch (e) {}
@@ -2566,16 +2735,29 @@ async function pollStatus(force = false, allowHidden = false) {
       if (lastUsbSig === null) {
         if (!loadingMine) {
           lastUsbSig = st.usb_sig;
+          myUsbMounted = st.usb_sig !== '0' || hasMntUsb;
           if ((st.usb_sig !== '0') !== hasMntUsb) {
-            if (st.usb_sig !== '0') selectedPlId = 'usb';
+            if (st.usb_sig !== '0') {
+              selectedPlId = 'usb';
+              libSource = 'usb';
+              libSourceUserPicked = true;
+              libFolder = '';
+            }
             loadMine(true);
           }
         }
       } else if (st.usb_sig !== lastUsbSig) {
         const plugged = lastUsbSig === '0' && st.usb_sig !== '0';
         lastUsbSig = st.usb_sig;
-        if (plugged) selectedPlId = 'usb';
-        else if (st.usb_sig === '0' && selectedPlId === 'usb') selectedPlId = '';
+        myUsbMounted = st.usb_sig !== '0';
+        if (plugged) {
+          selectedPlId = 'usb';
+          libSource = 'usb';
+          libSourceUserPicked = true;
+          libFolder = '';
+        } else if (st.usb_sig === '0' && selectedPlId === 'usb') {
+          selectedPlId = '';
+        }
         loadMine(true);
       }
     }
@@ -2698,15 +2880,14 @@ function updateAccountUi(profile) {
     }
   }
 
-  // Mine tab: show playlists if logged in, local/USB tracks, or OpenSubsonic NAS library exist
-  const hasSub = !!(mySubsonicPlaylists.length > 0 || (mySubsonicInfo && mySubsonicInfo.active));
-  const showMineSongs = logged || myPlaylists.length > 0 || myUsbTracks.length > 0 || hasSub;
+  // Mine tab: exclusively shows QQ Music account playlists (NAS/Local/USB moved to dedicated Library tab)
+  const showMineSongs = logged || myPlaylists.length > 0;
   const wantLoggedDisp = showMineSongs ? 'flex' : 'none';
   const wantEmptyDisp = showMineSongs ? 'none' : 'flex';
   if (loggedInBox.style.display !== wantLoggedDisp) loggedInBox.style.display = wantLoggedDisp;
   if (mineEmptyBox.style.display !== wantEmptyDisp) mineEmptyBox.style.display = wantEmptyDisp;
   if (btnMineGoLogin) {
-    const wantBtnDisp = (!logged && (myPlaylists.length > 0 || myUsbTracks.length > 0 || hasSub)) ? 'inline-flex' : 'none';
+    const wantBtnDisp = (!logged && myPlaylists.length > 0) ? 'inline-flex' : 'none';
     if (btnMineGoLogin.style.display !== wantBtnDisp) btnMineGoLogin.style.display = wantBtnDisp;
   }
 
@@ -3064,7 +3245,7 @@ const plTracksCache = new Map(), topTracksCache = new Map();
 const tracksSig = ts => (ts || []).map(t => t.mid || t.url || t.title || '').join('\x1f');
 async function loadMine(forceRefresh = false, cloudRefresh = false) {
   if (!forceRefresh && (loadingMine || mineLoadedForAcc || myPlaylists.length > 0 || myUsbTracks.length > 0 || mySubsonicPlaylists.length > 0)) return;
-  if (forceRefresh) { plTracksCache.clear(); subAlbumsCache = []; }
+  if (forceRefresh) { plTracksCache.clear(); subAlbumsCache = []; subAlbumsSortCache = ''; }
   const reqSeq = ++mineReqSeq;
   loadingMine = true;
   try {
@@ -3073,6 +3254,7 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
     if (reqSeq !== mineReqSeq) return;
     if (res && res.notModified && (myPlaylists.length > 0 || myUsbTracks.length > 0 || mySubsonicPlaylists.length > 0)) {
       mineRetryAfter = 0;
+      if (currentTab === 'library' && forceRefresh) renderLibraryView(false);
       return;
     }
     const data = res && res.data ? res.data : res;
@@ -3080,6 +3262,9 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
     mineRetryAfter = 0;
     myPlaylists = data.playlists || [];
     myUsbTracks = data.usb_tracks || [];
+    myLocalTracks = myUsbTracks.filter(t => !isUsbTrack(t));
+    myUsbOnlyTracks = myUsbTracks.filter(isUsbTrack);
+    myUsbMounted = !!(data.usb_mounted || myUsbOnlyTracks.length > 0 || (lastUsbSig && lastUsbSig !== '0'));
     mySubsonicPlaylists = data.subsonic_playlists || [];
     mySubsonicInfo = data.subsonic || null;
     if (mySubsonicInfo) {
@@ -3089,66 +3274,435 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
     mineLoadedForAcc = accSigOf(state.user_profile);
 
     const box = document.getElementById('myPlaylistChips');
-    let html = myPlaylists.map(playlistCardHtml).join('');
-    html += mySubsonicPlaylists.map((p, i) => playlistCardHtml(p, myPlaylists.length + i)).join('');
-    if (mySubsonicInfo && mySubsonicInfo.active && !mySubsonicPlaylists.length && mySubsonicInfo.ok === false) {
-      html += `<button class="pl-card" onclick="loadMine(true)">
-        <div class="pl-cover"><div class="nas">${icon('i-nas')}</div><span class="nas-tag">离线</span></div>
-        <div class="pl-name">${esc(mySubsonicInfo.name || 'NAS')} · 点重试</div>
-      </button>`;
-    }
-    if (myUsbTracks.length > 0) {
-      html += `<button class="pl-card ${selectedPlId === 'usb' ? 'active' : ''}" data-plid="usb" onclick="selectUsbPlaylist(this)">
-        <div class="pl-cover"><div class="usb">${icon('i-usb')}</div><span class="cnt">${myUsbTracks.length}</span></div>
-        <div class="pl-name">U盘 / 本地</div>
-      </button>`;
-    }
+    const html = myPlaylists.map(playlistCardHtml).join('');
     if (box._lastHtml !== html) {
       box._lastHtml = html;
       box.innerHTML = html;
     }
 
     const cards = box.querySelectorAll('.pl-card');
-    const findSubCard = id => Array.from(cards).find(c => c.dataset.plid === id) || null;
-    if (selectedPlId === 'usb' && myUsbTracks.length > 0) {
-      selectUsbPlaylist(cards[cards.length - 1]);
-    } else if (String(selectedPlId || '').startsWith('subsonic:album:')) {
-      await selectMyPlaylist(selectedPlId, subActiveAlbumName || 'NAS 专辑', findSubCard('subsonic:albums'));
-    } else if (selectedPlId === 'subsonic:albums' && mySubsonicPlaylists.some(p => p.id === 'subsonic:albums')) {
-      await selectSubsonicAlbums(findSubCard('subsonic:albums'));
-    } else if (String(selectedPlId || '').startsWith('subsonic:') && mySubsonicPlaylists.some(p => String(p.id) === String(selectedPlId))) {
-      const sp = mySubsonicPlaylists.find(p => String(p.id) === String(selectedPlId));
-      await selectMyPlaylist(sp.id, cleanName(sp.name), findSubCard(sp.id));
-    } else if (myPlaylists.length > 0) {
+    if (myPlaylists.length > 0) {
       const target = (selectedPlId && myPlaylists.find(x => String(x.id) === String(selectedPlId))) || myPlaylists[0];
       const idx = myPlaylists.indexOf(target);
       await selectMyPlaylist(target.id, cleanName(target.name), cards[idx >= 0 ? idx : 0]);
-    } else if (mySubsonicPlaylists.length > 0) {
-      const firstSub = mySubsonicPlaylists[0];
-      await selectSubsonicCard(firstSub.id, findSubCard(firstSub.id));
-    } else if (myUsbTracks.length > 0) {
-      selectUsbPlaylist(box.querySelector('.pl-card'));
     } else {
       selectedPlId = '';
       myPlaylistSongs = [];
       updateMineBackBtn();
-      document.getElementById('curPlTitle').textContent = '歌单歌曲';
-      document.getElementById('myPlaylistSongsBox').innerHTML = mySubsonicInfo && mySubsonicInfo.active && mySubsonicInfo.ok === false
-        ? `<div class="list-empty">${esc(mySubsonicInfo.name || 'NAS')} 连接失败：${esc(mySubsonicInfo.error || '请检查网络与服务器状态')}</div>`
-        : '<div class="list-empty">没有找到公开歌单</div>';
+      document.getElementById('curPlTitle').textContent = '我喜欢';
+      document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">没有找到 QQ 音乐歌单</div>';
     }
+    renderLibraryView(forceRefresh);
     updateAccountUi(state.user_profile);
   } catch (e) {
     if (reqSeq === mineReqSeq) {
       mineLoadedForAcc = '';
       mineRetryAfter = monoNow() + 10000;
-      if (!myPlaylists.length && !myUsbTracks.length && !mySubsonicPlaylists.length) {
+      if (!myPlaylists.length) {
         document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">歌单加载失败，正在重试…</div>';
       }
+      renderLibrarySourceCards();
     }
   } finally {
     if (reqSeq === mineReqSeq) loadingMine = false;
   }
+}
+
+/* ======== 独立「曲库」标签页：OpenSubsonic NAS + 本地音乐 + U盘音乐 ======== */
+const LIB_ALBUM_SORTS = [
+  ['newest', '最新专辑'],
+  ['frequent', '最常播放'],
+  ['recent', '最近播放'],
+  ['random', '随机专辑'],
+];
+
+function setLibPlayBtnsVisible(show) {
+  const s = document.getElementById('btnLibShuffle');
+  const p = document.getElementById('btnLibPlayAll');
+  if (s) s.style.display = show ? 'inline-flex' : 'none';
+  if (p) p.style.display = show ? 'inline-flex' : 'none';
+}
+
+function renderLibrarySourceCards() {
+  const nasInfo = mySubsonicInfo || {};
+  const nasName = cleanName(nasInfo.name || '群晖音乐');
+  const nasNameEl = document.getElementById('libSrcNasName');
+  const nasMetaEl = document.getElementById('libSrcNasMeta');
+  if (nasNameEl) nasNameEl.textContent = nasName;
+  if (nasMetaEl) {
+    let dotCls = 'lib-dot';
+    let txt = '未配置';
+    if (nasInfo.active) {
+      if (nasInfo.ok === false) { dotCls = 'lib-dot err'; txt = '连接异常'; }
+      else {
+        dotCls = 'lib-dot ok';
+        const plCnt = mySubsonicPlaylists.filter(p => p.kind === 'playlist').length;
+        txt = plCnt ? `${plCnt} 个歌单 · 已连接` : '已连接';
+      }
+    } else if (nasInfo.configured) {
+      dotCls = 'lib-dot warn';
+      txt = '已停用';
+    }
+    nasMetaEl.innerHTML = `<i class="${dotCls}"></i>${esc(txt)}`;
+  }
+
+  const locMetaEl = document.getElementById('libSrcLocalMeta');
+  if (locMetaEl) locMetaEl.textContent = myLocalTracks.length ? `${myLocalTracks.length} 首无损/本地` : '目录为空';
+
+  const usbMetaEl = document.getElementById('libSrcUsbMeta');
+  if (usbMetaEl) {
+    let uDot = 'lib-dot';
+    let uTxt = '未插入';
+    if (myUsbOnlyTracks.length > 0) {
+      uDot = 'lib-dot ok';
+      uTxt = `${myUsbOnlyTracks.length} 首已就绪`;
+    } else if (myUsbMounted) {
+      uDot = 'lib-dot warn';
+      uTxt = '已插入 · 0 首';
+    }
+    usbMetaEl.innerHTML = `<i class="${uDot}"></i>${esc(uTxt)}`;
+  }
+
+  for (const [id, src] of [['libSrcNas', 'nas'], ['libSrcLocal', 'local'], ['libSrcUsb', 'usb']]) {
+    const btn = document.getElementById(id);
+    if (btn) btn.classList.toggle('active', libSource === src);
+  }
+}
+
+function selectLibSource(src) {
+  if (!['nas', 'local', 'usb'].includes(src)) return;
+  libSource = src;
+  libSourceUserPicked = true;
+  libFolder = '';
+  renderLibraryView(false);
+}
+
+function renderLibraryView(force = false) {
+  if (!libSource || !libSourceUserPicked) {
+    if (mySubsonicInfo && mySubsonicInfo.active) libSource = 'nas';
+    else if (myUsbOnlyTracks.length > 0 || myUsbMounted) libSource = 'usb';
+    else if (myLocalTracks.length > 0) libSource = 'local';
+    else if (!libSource) libSource = 'nas';
+  }
+  renderLibrarySourceCards();
+  if (libSource === 'nas') renderLibNas(force);
+  else renderLibFiles(libSource);
+}
+
+function renderLibNasSubChips() {
+  const chipsBox = document.getElementById('libSubChips');
+  if (!chipsBox) return;
+  const pls = mySubsonicPlaylists || [];
+  if (!pls.length) {
+    chipsBox.style.display = 'none';
+    chipsBox.innerHTML = '';
+    return;
+  }
+  const sname = cleanName((mySubsonicInfo && mySubsonicInfo.name) || '群晖音乐');
+  const activeKey = String(libNasView || '').startsWith('subsonic:album:') ? 'subsonic:albums' : libNasView;
+  chipsBox.style.display = 'flex';
+  chipsBox.innerHTML = pls.map(p => {
+    let lbl = cleanName(p.name);
+    if (lbl.startsWith(sname + ' · ')) lbl = lbl.slice(sname.length + 3);
+    else if (p.id === 'subsonic:albums') lbl = '专辑墙';
+    else if (p.id === 'subsonic:random') lbl = '随机漫游';
+    else if (p.id === 'subsonic:starred') lbl = '收藏红心';
+    if (p.kind === 'playlist' && p.count != null) lbl += ` (${p.count})`;
+    const act = activeKey === p.id;
+    return `<button type="button" class="chip${act ? ' active' : ''}" data-subid="${esc(p.id)}" onclick="selectLibNasView(this.dataset.subid, this, false)">${esc(lbl)}</button>`;
+  }).join('');
+}
+
+function renderLibNas(force = false) {
+  const nasInfo = mySubsonicInfo || {};
+  const nasName = cleanName(nasInfo.name || '群晖音乐');
+  const chipsBox = document.getElementById('libSubChips');
+  const backBtn = document.getElementById('btnLibBackAlbums');
+  const sortBtn = document.getElementById('btnLibAlbumSort');
+  const setBtn = document.getElementById('btnLibNasSet');
+  const box = document.getElementById('libContentBox');
+
+  if (backBtn) backBtn.style.display = 'none';
+  if (sortBtn) sortBtn.style.display = 'none';
+  if (setBtn) setBtn.style.display = 'inline-flex';
+
+  if (!nasInfo.active) {
+    ++libReqSeq;
+    libTracks = [];
+    if (chipsBox) { chipsBox.style.display = 'none'; chipsBox.innerHTML = ''; }
+    document.getElementById('libTitle').textContent = nasName;
+    document.getElementById('libSub').textContent = nasInfo.configured ? '私有曲库当前已停用' : '连接群晖 Navidrome / OpenSubsonic 曲库';
+    setLibPlayBtnsVisible(false);
+    box._rSig = '';
+    box.innerHTML = `<div class="lib-empty-card">
+      <div class="lib-empty-ico">${icon('i-nas')}</div>
+      <h3>${nasInfo.configured ? `${esc(nasName)} 已停用` : '连接你的 NAS 私人无损音乐库'}</h3>
+      <p>支持 Navidrome、Gonic、Jellyfin 等 OpenSubsonic 服务：原盘无损直出、专辑墙、收藏同步、逐字歌词与语音点歌。</p>
+      <div class="lib-empty-acts">
+        <button type="button" class="btn-green" onclick="openMusicSettings('music')"><svg class="i"><use href="#i-sun"/></svg>${nasInfo.configured ? '去设置启用 NAS' : '前往「设置 → 音乐」配置'}</button>
+      </div>
+    </div>`;
+    return;
+  }
+
+  if (!mySubsonicPlaylists.length && nasInfo.ok === false) {
+    ++libReqSeq;
+    libTracks = [];
+    if (chipsBox) { chipsBox.style.display = 'none'; chipsBox.innerHTML = ''; }
+    document.getElementById('libTitle').textContent = `${nasName} · 连接失败`;
+    document.getElementById('libSub').textContent = nasInfo.error || '请检查 NAS 网络与 OpenSubsonic 服务状态';
+    setLibPlayBtnsVisible(false);
+    box._rSig = '';
+    box.innerHTML = `<div class="lib-empty-card">
+      <div class="lib-empty-ico">${icon('i-nas')}</div>
+      <h3>暂时连不上 ${esc(nasName)}</h3>
+      <p>${esc(nasInfo.error || '请检查群晖 Docker 容器是否运行，或设备与 NAS 是否处于同一局域网。')}</p>
+      <div class="lib-empty-acts">
+        <button type="button" class="btn-green" onclick="loadMine(true)"><svg class="i"><use href="#i-refresh"/></svg>重新连接</button>
+        <button type="button" class="btn-ghost" onclick="openMusicSettings('music')"><svg class="i"><use href="#i-sun"/></svg>检查 NAS 设置</button>
+      </div>
+    </div>`;
+    return;
+  }
+
+  const valid = libNasView && (
+    String(libNasView).startsWith('subsonic:album:') ||
+    mySubsonicPlaylists.some(p => String(p.id) === String(libNasView))
+  );
+  if (!valid) libNasView = (mySubsonicPlaylists[0] && mySubsonicPlaylists[0].id) || 'subsonic:random';
+  renderLibNasSubChips();
+  selectLibNasView(libNasView, null, force);
+}
+
+async function selectLibNasView(viewId, btnEl, force = false) {
+  const key = String(viewId || 'subsonic:random');
+  libNasView = key;
+  if (key === 'subsonic:albums') {
+    await selectLibNasAlbums(force);
+    return;
+  }
+  if (libSource !== 'nas') return;
+  renderLibNasSubChips();
+  const reqSeq = ++libReqSeq;
+  const backBtn = document.getElementById('btnLibBackAlbums');
+  const sortBtn = document.getElementById('btnLibAlbumSort');
+  const setBtn = document.getElementById('btnLibNasSet');
+  if (backBtn) backBtn.style.display = key.startsWith('subsonic:album:') ? 'inline-flex' : 'none';
+  if (sortBtn) sortBtn.style.display = 'none';
+  if (setBtn) setBtn.style.display = key.startsWith('subsonic:album:') ? 'none' : 'inline-flex';
+  setLibPlayBtnsVisible(true);
+
+  const nasName = cleanName((mySubsonicInfo && mySubsonicInfo.name) || '群晖音乐');
+  const sp = mySubsonicPlaylists.find(x => String(x.id) === key);
+  const viewTitle = key.startsWith('subsonic:album:')
+    ? (subActiveAlbumName || 'NAS 专辑')
+    : (sp ? cleanName(sp.name) : nasName);
+  document.getElementById('libTitle').textContent = viewTitle;
+  document.getElementById('libSub').textContent = key === 'subsonic:random'
+    ? '每次从 NAS 随机挑 60 首歌 · 点右上刷新换一批'
+    : (sp && sp.count != null ? `${nasName} · 共 ${sp.count} 首` : `${nasName} · OpenSubsonic 原盘直出`);
+
+  const box = document.getElementById('libContentBox');
+  const cached = !force ? plTracksCache.get(key) : null;
+  if (cached) {
+    libTracks = cached.tracks;
+    document.getElementById('libSub').textContent = `${nasName} · ${libTracks.length} 首`;
+    renderSongRows(libTracks, 'libContentBox', 'libTracks', false);
+    if (monoNow() - cached.at <= 180000) return;
+  } else {
+    libTracks = [];
+    box._rSig = '';
+    box.innerHTML = '<div class="list-empty">正在读取 NAS 曲库…</div>';
+  }
+  try {
+    const res = await api('/api/music/playlist/tracks', { id: key });
+    const tracks = res.tracks || [];
+    const nextSig = tracksSig(tracks);
+    plTracksCache.set(key, { tracks, sig: nextSig, at: monoNow() });
+    while (plTracksCache.size > 20) plTracksCache.delete(plTracksCache.keys().next().value);
+    if (libSource !== 'nas' || libNasView !== key || reqSeq !== libReqSeq) return;
+    libTracks = tracks;
+    document.getElementById('libSub').textContent = key === 'subsonic:random'
+      ? `${nasName} · 随机 ${tracks.length} 首（点右上刷新换一批）`
+      : `${nasName} · ${tracks.length} 首`;
+    if (!cached || nextSig !== cached.sig || !box.querySelector('.song-row')) {
+      renderSongRows(libTracks, 'libContentBox', 'libTracks', false);
+    }
+  } catch (e) {
+    if (!cached && libSource === 'nas' && libNasView === key && reqSeq === libReqSeq) {
+      box._rSig = '';
+      box.innerHTML = '<div class="list-empty">NAS 曲目加载失败，请检查网络连接</div>';
+    }
+  }
+}
+
+async function selectLibNasAlbums(force = false) {
+  libNasView = 'subsonic:albums';
+  subActiveAlbumName = '';
+  if (libSource !== 'nas') return;
+  renderLibNasSubChips();
+  const reqSeq = ++libReqSeq;
+  const backBtn = document.getElementById('btnLibBackAlbums');
+  const sortBtn = document.getElementById('btnLibAlbumSort');
+  const setBtn = document.getElementById('btnLibNasSet');
+  if (backBtn) backBtn.style.display = 'none';
+  if (sortBtn) {
+    const pair = LIB_ALBUM_SORTS.find(x => x[0] === libAlbumType) || LIB_ALBUM_SORTS[0];
+    sortBtn.textContent = pair[1];
+    sortBtn.style.display = 'inline-flex';
+  }
+  if (setBtn) setBtn.style.display = 'inline-flex';
+  setLibPlayBtnsVisible(false);
+
+  const nasName = cleanName((mySubsonicInfo && mySubsonicInfo.name) || '群晖音乐');
+  const sortLbl = (LIB_ALBUM_SORTS.find(x => x[0] === libAlbumType) || LIB_ALBUM_SORTS[0])[1];
+  document.getElementById('libTitle').textContent = `${nasName} · 专辑墙`;
+  document.getElementById('libSub').textContent = `当前排序：${sortLbl} · 点击专辑封面进入选歌`;
+  libTracks = [];
+  const box = document.getElementById('libContentBox');
+  const renderAlbums = albs => {
+    box._rSig = '';
+    if (!albs || !albs.length) {
+      box.innerHTML = '<div class="list-empty">私有曲库里还没有扫描到专辑</div>';
+      return;
+    }
+    box.innerHTML = `<div class="sub-album-grid">${albs.map((a, idx) => {
+      const cov = safeImg(a.cover || '');
+      const covHtml = cov ? `<img src="${esc(cov)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=DEFAULT_COVER">` : icon('i-nas');
+      return `<button type="button" class="sub-album-card" onclick="openLibAlbum(${idx})">
+        <div class="sub-album-cov">${covHtml}${a.song_count ? `<span class="sub-album-cnt">${a.song_count} 首</span>` : ''}</div>
+        <div class="sub-album-title">${esc(a.name)}</div>
+        <div class="sub-album-sub">${esc(a.artist)}${a.year ? ` · ${a.year}` : ''}</div>
+      </button>`;
+    }).join('')}</div>`;
+  };
+  if (!force && subAlbumsCache.length && subAlbumsSortCache === libAlbumType) {
+    document.getElementById('libSub').textContent = `${sortLbl} · 共 ${subAlbumsCache.length} 张专辑`;
+    renderAlbums(subAlbumsCache);
+    return;
+  }
+  box._rSig = '';
+  box.innerHTML = '<div class="list-empty">正在读取 NAS 专辑墙…</div>';
+  try {
+    const res = await api(`/api/music/subsonic/albums?type=${encodeURIComponent(libAlbumType)}&size=48`, null, 10000);
+    if (libSource !== 'nas' || libNasView !== 'subsonic:albums' || reqSeq !== libReqSeq) return;
+    subAlbumsCache = (res && res.albums) || [];
+    subAlbumsSortCache = libAlbumType;
+    document.getElementById('libSub').textContent = `${sortLbl} · 共 ${subAlbumsCache.length} 张专辑`;
+    renderAlbums(subAlbumsCache);
+  } catch (e) {
+    if (libSource === 'nas' && libNasView === 'subsonic:albums' && reqSeq === libReqSeq) {
+      box._rSig = '';
+      box.innerHTML = '<div class="list-empty">专辑列表加载失败，请检查 NAS 连接</div>';
+    }
+  }
+}
+
+function openLibAlbum(idx) {
+  const a = subAlbumsCache[idx];
+  if (!a || !a.pl_id) return;
+  subActiveAlbumName = a.name || 'NAS 专辑';
+  selectLibNasView(a.pl_id, null, false);
+}
+
+function backToLibAlbums() {
+  selectLibNasAlbums(false);
+}
+
+function cycleLibAlbumSort() {
+  const idx = LIB_ALBUM_SORTS.findIndex(x => x[0] === libAlbumType);
+  libAlbumType = LIB_ALBUM_SORTS[(idx + 1) % LIB_ALBUM_SORTS.length][0];
+  selectLibNasAlbums(true);
+}
+
+function selectLibFolder(folder) {
+  libFolder = folder || '';
+  renderLibFiles(libSource);
+}
+
+function renderLibFiles(kind) {
+  ++libReqSeq;
+  const isUsb = kind === 'usb';
+  const all = isUsb ? myUsbOnlyTracks : myLocalTracks;
+  const chipsBox = document.getElementById('libSubChips');
+  const backBtn = document.getElementById('btnLibBackAlbums');
+  const sortBtn = document.getElementById('btnLibAlbumSort');
+  const setBtn = document.getElementById('btnLibNasSet');
+  if (backBtn) backBtn.style.display = 'none';
+  if (sortBtn) sortBtn.style.display = 'none';
+  if (setBtn) setBtn.style.display = 'none';
+
+  const folders = [];
+  const fCount = new Map();
+  for (const t of all) {
+    const f = (t && t.album) || '默认目录';
+    if (!fCount.has(f)) folders.push(f);
+    fCount.set(f, (fCount.get(f) || 0) + 1);
+  }
+  if (libFolder && !fCount.has(libFolder)) libFolder = '';
+
+  if (chipsBox) {
+    if (folders.length >= 2) {
+      chipsBox.style.display = 'flex';
+      chipsBox.innerHTML = `<button type="button" class="chip${libFolder === '' ? ' active' : ''}" onclick="selectLibFolder('')">全部 (${all.length})</button>` +
+        folders.map(f => `<button type="button" class="chip${libFolder === f ? ' active' : ''}" data-folder="${esc(f)}" onclick="selectLibFolder(this.dataset.folder)">${esc(f)} (${fCount.get(f)})</button>`).join('');
+    } else {
+      chipsBox.style.display = 'none';
+      chipsBox.innerHTML = '';
+    }
+  }
+
+  libTracks = libFolder ? all.filter(t => ((t && t.album) || '默认目录') === libFolder) : all.slice();
+  document.getElementById('libTitle').textContent = isUsb
+    ? (libFolder ? `U盘 · ${libFolder}` : 'U盘音乐')
+    : (libFolder ? `本地 · ${libFolder}` : '本地音乐');
+  document.getElementById('libSub').textContent = isUsb
+    ? (myUsbMounted ? `/mnt/usb · 共 ${libTracks.length} 首（自动扫描）` : '插入 Type-C U盘自动扫描播放')
+    : `本机曲库 · 共 ${libTracks.length} 首（后台可传歌）`;
+  setLibPlayBtnsVisible(libTracks.length > 0);
+
+  const box = document.getElementById('libContentBox');
+  if (libTracks.length > 0) {
+    renderSongRows(libTracks, 'libContentBox', 'libTracks', false);
+    return;
+  }
+  box._rSig = '';
+  if (isUsb) {
+    box.innerHTML = `<div class="lib-empty-card">
+      <div class="lib-empty-ico">${icon('i-usb')}</div>
+      <h3>${myUsbMounted ? 'U盘已挂载，未发现音频文件' : '尚未检测到 U盘'}</h3>
+      <p>${myUsbMounted
+        ? '支持 MP3 / FLAC / WAV / M4A / AAC / OGG / OPUS / WMA，请确认音频文件没有放在隐藏目录中。'
+        : '将存有音乐的 U盘插入机身底部 Type-C OTG 扩展坞后，曲目会自动识别并展示在这里。'}</p>
+      <div class="lib-empty-acts">
+        <button type="button" class="btn-ghost" onclick="loadMine(true)"><svg class="i"><use href="#i-refresh"/></svg>重新扫描 U盘</button>
+      </div>
+    </div>`;
+  } else {
+    box.innerHTML = `<div class="lib-empty-card">
+      <div class="lib-empty-ico">${icon('i-folder')}</div>
+      <h3>本机曲库目录还是空的</h3>
+      <p>你可以通过电脑/手机打开设备管理后台，将 MP3、FLAC、WAV 无损歌曲上传到设备本机目录永久离线播放。</p>
+      <div class="lib-empty-acts">
+        <button type="button" class="btn-ghost" onclick="loadMine(true)"><svg class="i"><use href="#i-refresh"/></svg>刷新目录</button>
+      </div>
+    </div>`;
+  }
+}
+
+function refreshLibraryView() {
+  if (libSource === 'nas' && mySubsonicInfo && mySubsonicInfo.active) {
+    if (libNasView === 'subsonic:albums') {
+      selectLibNasAlbums(true);
+      return;
+    }
+    if (libNasView === 'subsonic:random') {
+      plTracksCache.delete('subsonic:random');
+      selectLibNasView('subsonic:random', null, true);
+      return;
+    }
+  }
+  loadMine(true);
 }
 
 async function selectSubsonicCard(plId, btnEl) {
@@ -4387,10 +4941,9 @@ async function toggleFav() {
       favHud(r.message || (want ? '已加入「我喜欢」' : '已从「我喜欢」移除'), !!r.liked);
       if (String(mid).startsWith('sub:')) {
         plTracksCache.delete('subsonic:starred');
-        if (currentTab === 'mine' && String(selectedPlId) === 'subsonic:starred') {
-          const cards = document.querySelectorAll('#myPlaylistChips .pl-card');
-          const c = Array.from(cards).find(x => x.dataset.plid === 'subsonic:starred') || null;
-          selectMyPlaylist('subsonic:starred', 'NAS 收藏红心', c);
+        if (currentTab === 'library' && libSource === 'nas' && libNasView === 'subsonic:starred') {
+          const btn = document.querySelector('#libSubChips .chip[data-subid="subsonic:starred"]') || null;
+          selectLibNasView('subsonic:starred', btn, true);
         }
       } else {
         plTracksCache.delete('dir_201');
@@ -4434,10 +4987,14 @@ async function toggleFav() {
 // ===== Round 109: local favorite & sleep timer =====
 function openFavPlaylist() {
   if (state && state.track && state.track.is_subsonic && mySubsonicPlaylists.some(x => x.id === 'subsonic:starred')) {
-    selectedPlId = 'subsonic:starred';
-    if (currentTab !== 'mine') switchTab('mine');
-    const c = Array.from(document.querySelectorAll('#myPlaylistChips .pl-card')).find(x => x.dataset.plid === 'subsonic:starred') || null;
-    selectMyPlaylist('subsonic:starred', 'NAS 收藏红心', c);
+    libSource = 'nas';
+    libSourceUserPicked = true;
+    libNasView = 'subsonic:starred';
+    if (currentTab !== 'library') switchTab('library');
+    else renderLibraryView(false);
+    const lbox = document.getElementById('libContentBox');
+    if (lbox) lbox.scrollTop = 0;
+    return;
   } else {
     selectedPlId = 'dir_201';
     if (currentTab !== 'mine') {

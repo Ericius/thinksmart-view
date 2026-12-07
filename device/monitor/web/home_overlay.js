@@ -1516,7 +1516,7 @@
       }
       if (subOpen && activeSub === matchedSub) {
         if (d?.type === 'CLOSE_QQMUSIC_OVERLAY' || (d?.ts === 'sub' && d.cmd === 'close')) { closeSub(true); return; }
-        if (d?.ts === 'sub' && d.cmd === 'brightness') { openUnifiedSettings(true); return; }
+        if (d?.ts === 'sub' && d.cmd === 'brightness') { openUnifiedSettings(typeof d.section === 'string' && d.section ? d.section : true); return; }
       }
       return;
     }
