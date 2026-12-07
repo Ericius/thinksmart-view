@@ -612,50 +612,61 @@ def get_albums(cfg: object, album_type: str = 'newest', size: int = 40, offset: 
 
 
 def get_playlist_tracks(cfg: object, pl_id: str, timeout: float = 6.0) -> list[dict]:
+    return get_playlist_tracks_checked(cfg, pl_id, timeout)[0]
+
+
+def get_playlist_tracks_checked(cfg: object, pl_id: str, timeout: float = 6.0) -> tuple[list[dict], str | None]:
+    """2026-12-08 Claude r27: like get_playlist_tracks, plus the error text, so the 本地曲库 page can tell
+    "NAS 连不上" apart from an empty list (it used to show 0 首 when the NAS was asleep)."""
     sub = _extract_sub_dict(cfg)
     pub = public_subsonic_config(sub)
     if not pub['active']:
-        return []
-    sname = str(pub['name'])
-    pid = str(pl_id or '').strip()
+        return [], '私有曲库未启用或配置不完整'
     try:
-        if pid == 'subsonic:random':
-            sr = _api_get_json(sub, 'getRandomSongs', {'size': 60}, timeout=timeout)
-            node = sr.get('randomSongs') if isinstance(sr.get('randomSongs'), dict) else {}
-            return _song_list_from(node.get('song'), sname)
-        if pid == 'subsonic:starred':
-            sr = _api_get_json(sub, 'getStarred2', timeout=timeout)
-            node = sr.get('starred2') if isinstance(sr.get('starred2'), dict) else {}
-            tracks = _song_list_from(node.get('song'), sname)
-            with _STAR_LOCK:
-                _STAR_CACHE[_cfg_sig(sub)] = (time.monotonic(), {t['subsonic_id'] for t in tracks})
-            return tracks
-        if pid == 'subsonic:recent':
-            albs, _ = get_albums(sub, 'newest', size=8, timeout=timeout)
-            tracks = []
-            for alb in albs[:6]:
-                sr_a = _api_get_json(sub, 'getAlbum', {'id': alb['id']}, timeout=timeout)
-                anode = sr_a.get('album') if isinstance(sr_a.get('album'), dict) else {}
-                tracks.extend(_song_list_from(anode.get('song'), sname))
-                if len(tracks) >= 60:
-                    break
-            return tracks[:60]
-        if pid.startswith('subsonic:album:'):
-            aid = pid[len('subsonic:album:'):].strip()
-            if not aid:
-                return []
-            sr = _api_get_json(sub, 'getAlbum', {'id': aid}, timeout=timeout)
-            anode = sr.get('album') if isinstance(sr.get('album'), dict) else {}
-            return _song_list_from(anode.get('song'), sname)
-        if pid.startswith('subsonic:pl:'):
-            real_id = pid[len('subsonic:pl:'):].strip()
-            if not real_id:
-                return []
-            sr = _api_get_json(sub, 'getPlaylist', {'id': real_id}, timeout=timeout)
-            pnode = sr.get('playlist') if isinstance(sr.get('playlist'), dict) else {}
-            return _song_list_from(pnode.get('entry'), sname)
-    except Exception:
-        return []
+        return _playlist_tracks(sub, pub, str(pl_id or '').strip(), timeout), None
+    except Exception as exc:
+        return [], _redact_err_text(exc) or 'NAS 曲库读取失败'
+
+
+def _playlist_tracks(sub: dict, pub: dict, pid: str, timeout: float) -> list[dict]:
+    sname = str(pub['name'])
+    if pid == 'subsonic:random':
+        sr = _api_get_json(sub, 'getRandomSongs', {'size': 60}, timeout=timeout)
+        node = sr.get('randomSongs') if isinstance(sr.get('randomSongs'), dict) else {}
+        return _song_list_from(node.get('song'), sname)
+    if pid == 'subsonic:starred':
+        sr = _api_get_json(sub, 'getStarred2', timeout=timeout)
+        node = sr.get('starred2') if isinstance(sr.get('starred2'), dict) else {}
+        tracks = _song_list_from(node.get('song'), sname)
+        with _STAR_LOCK:
+            _STAR_CACHE[_cfg_sig(sub)] = (time.monotonic(), {t['subsonic_id'] for t in tracks})
+        return tracks
+    if pid == 'subsonic:recent':
+        albs, err = get_albums(sub, 'newest', size=8, timeout=timeout)
+        if err:
+            raise RuntimeError(err)
+        tracks = []
+        for alb in albs[:6]:
+            sr_a = _api_get_json(sub, 'getAlbum', {'id': alb['id']}, timeout=timeout)
+            anode = sr_a.get('album') if isinstance(sr_a.get('album'), dict) else {}
+            tracks.extend(_song_list_from(anode.get('song'), sname))
+            if len(tracks) >= 60:
+                break
+        return tracks[:60]
+    if pid.startswith('subsonic:album:'):
+        aid = pid[len('subsonic:album:'):].strip()
+        if not aid:
+            return []
+        sr = _api_get_json(sub, 'getAlbum', {'id': aid}, timeout=timeout)
+        anode = sr.get('album') if isinstance(sr.get('album'), dict) else {}
+        return _song_list_from(anode.get('song'), sname)
+    if pid.startswith('subsonic:pl:'):
+        real_id = pid[len('subsonic:pl:'):].strip()
+        if not real_id:
+            return []
+        sr = _api_get_json(sub, 'getPlaylist', {'id': real_id}, timeout=timeout)
+        pnode = sr.get('playlist') if isinstance(sr.get('playlist'), dict) else {}
+        return _song_list_from(pnode.get('entry'), sname)
     return []
 
 

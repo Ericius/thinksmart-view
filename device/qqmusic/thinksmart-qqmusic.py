@@ -9506,7 +9506,10 @@ def make_app(ctrl_pool=None) -> web.Application:
         pid = str(body.get('id', ''))
         loop = asyncio.get_running_loop()
         if pid.startswith('subsonic:'):
-            tracks = await loop.run_in_executor(nas_io, subsonic.get_playlist_tracks, load_config(), pid)
+            # 2026-12-08 Claude r27: a NAS that is asleep or unreachable is an error the page shows, not an empty list
+            tracks, nas_err = await loop.run_in_executor(nas_io, subsonic.get_playlist_tracks_checked, load_config(), pid)
+            if nas_err:
+                return web.json_response({'ok': False, 'tracks': [], 'error': nas_err}, status=502)
         else:
             tracks = await loop.run_in_executor(None, qq_playlist_tracks, pid)
         return web.json_response({'ok': True, 'tracks': tracks})

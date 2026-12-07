@@ -81,6 +81,24 @@ MOD_PLUGIN_ID = {
     'study': 'study',
     'tutor': 'tutor',
 }
+# 2026-12-08 Claude r27: seconds a restarted service gets to open its port. Measured on the device: the voice client
+# needs 8.1–9.2 s, the hub about 18 s (the old flat 8 s made every update touching them roll itself back).
+MOD_PORT_WAIT = {'client': 45.0, 'hub': 75.0}
+DEFAULT_PORT_WAIT = 20.0
+# Unit files of the module services: a changed unit restarts its module (like tools/sync_device.py).
+_UNIT_MOD = {unit: mod for mod, (_kind, unit) in MOD_RESTARTS.items()}
+# Helper daemons sync_device.py also restarts when their files change: (scope, unit, program files). Only if running.
+AUX_RESTARTS = (
+    ('user', 'idle-blanker.service', ('/usr/local/bin/idle-blanker.py', '/usr/local/bin/thinksmart_display.py')),
+    ('sys', 'screen-wake.service', ('/usr/local/bin/screen-wake-daemon.py', '/usr/local/bin/thinksmart_display.py')),
+    ('user', 'vcnl4200-proximity-daemon.service', ('/usr/local/bin/vcnl4200-proximity-daemon.py',)),
+    ('user', 'thinksmart-airplay.service', ('/usr/local/bin/thinksmart-airplay.py', '/usr/local/sbin/thinksmart-airplay-tune')),
+    ('sys', 'thinksmart-gpu-watchdog.service', ('/usr/local/bin/gpu-watchdog.py',)),
+    ('sys', 'thinksmart-usb-watchdog.service', ('/usr/local/sbin/thinksmart-usb-watchdog',)),
+)
+_ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+DIAGNOSE_SCRIPT = '/usr/local/bin/diagnose-wake.sh'
+BLANKER_RESTART_FLAG = '/run/user/1000/.blanker-restarting'   # idle-blanker: a restart, not a stop
 
 
 def _no_systemd() -> bool:
@@ -307,6 +325,34 @@ def _version_key(version: str) -> tuple[int, int, int] | None:
     return tuple(map(int, match.groups())) if match else None
 
 
+def _is_skipped_release(commit: object, version: object = '') -> bool:
+    """2026-12-08 Claude r27: a release that was rolled back (by hand or after a failed self-check) is not
+    reinstalled by the nightly job; 立即更新 by hand still installs it and clears the mark."""
+    skip = ota.load_ota_state().get('skip')
+    if not isinstance(skip, dict):
+        return False
+    s_commit = str(skip.get('commit') or '').strip().lower()
+    commit = str(commit or '').strip().lower()
+    if s_commit and commit:
+        return commit.startswith(s_commit) or s_commit.startswith(commit)
+    s_ver = str(skip.get('version') or '').strip()
+    return bool(s_ver) and s_ver == str(version or '').strip()
+
+
+def _consume_backup(backup_dir: Path, meta: object, reason: str) -> None:
+    """A snapshot that was just restored is spent. Forget it, so the next 回滚上版 goes one update further back
+    instead of restoring the same files again, and keep the nightly job from reinstalling the release it undid."""
+    target = meta.get('target') if isinstance(meta, dict) else None
+    if isinstance(target, dict):
+        commit = str(target.get('commit') or '').strip().lower()[:40]
+        version = str(target.get('version') or '').strip()[:40]
+        if commit or version:
+            _save_state(skip={'commit': commit, 'version': version, 'reason': reason, 'at': int(time.time())})
+    shutil.rmtree(backup_dir, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        ota.sync_directory(backup_dir.parent)
+
+
 def _check_remote(cfg: dict) -> dict:
     repo = str(ota.DEFAULT_CONFIG['repo'])
     inst = ota.load_installed_version()
@@ -375,6 +421,8 @@ def _check_remote(cfg: dict) -> dict:
                     relation = 'unknown'
         if relation == 'ahead':
             dl_url = f'https://codeload.github.com/{repo}/tar.gz/{sha}'
+            if _is_skipped_release(sha, tag):
+                message += '（这个版本之前回滚过，凌晨不会再自动安装，可手动更新）'
         elif relation in ('identical', 'behind'):
             message = f'当前系统已包含稳定版 {tag}'
         else:
@@ -475,6 +523,21 @@ def _preflight_validate_tree(dev_dir: Path) -> None:
             rc, _, se = _run_cmd([bash_bin, '-n', '--', str(p)], timeout=10)
             if rc:
                 raise RuntimeError(f'脚本语法校验失败 ({p.relative_to(dev_dir)}): {se}')
+    _preflight_sudoers(dev_dir)
+
+
+def _preflight_sudoers(dev_dir: Path) -> None:
+    """2026-12-08 Claude r27: one bad file in /etc/sudoers.d stops sudo for everyone, so check them with visudo."""
+    sd = dev_dir / 'configs' / 'etc' / 'sudoers.d'
+    visudo = shutil.which('visudo') or ('/usr/sbin/visudo' if os.path.exists('/usr/sbin/visudo') else '')
+    if not sd.is_dir() or not visudo or os.name == 'nt' or os.geteuid() != 0:
+        return
+    for p in sorted(sd.iterdir()):
+        if not p.is_file() or p.name.endswith(('.example', '.example.conf')) or p.name.startswith('.'):
+            continue
+        rc, out, se = _run_cmd([visudo, '-c', '-q', '-f', str(p)], timeout=10)
+        if rc:
+            raise RuntimeError(f'sudoers 规则校验失败 ({p.name}): {(se or out or rc)}'[:200])
 
 
 def _check_free_space(target_dir: Path) -> None:
@@ -560,11 +623,73 @@ def _commit_hub_git(root_prefix: str) -> None:
         ], timeout=20)
 
 
+def _unit_of_path(path: str) -> str:
+    """'/etc/systemd/system/x.service' or a drop-in '…/x.service.d/10-y.conf' -> 'x.service'; '' otherwise."""
+    for base in ('/etc/systemd/system/', '/etc/systemd/user/', '/home/ubuntu/.config/systemd/user/'):
+        if path.startswith(base):
+            head = path[len(base):].split('/', 1)[0]
+            return head[:-2] if head.endswith('.d') else head
+    return ''
+
+
+def _wait_port(port: int, secs: float = DEFAULT_PORT_WAIT) -> None:
+    deadline = time.monotonic() + secs
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(('127.0.0.1', port), timeout=0.3):
+                return
+        except OSError:
+            time.sleep(0.25)
+    raise RuntimeError(f'服务端口 {port} 未就绪（等了 {int(secs)} 秒）')
+
+
+def _restart_aux(touched_paths: list[str], intercom_busy: bool) -> None:
+    """Restart the running helper daemons whose program or unit file changed (same list as tools/sync_device.py)."""
+    touched = set(touched_paths)
+    units = {_unit_of_path(p) for p in touched}
+    for scope, unit, progs in AUX_RESTARTS:
+        if unit in ota.FORBIDDEN_RESTART_UNITS or not (touched.intersection(progs) or unit in units):
+            continue
+        if unit == 'thinksmart-airplay.service' and (
+            intercom_busy or os.path.exists('/run/user/1000/uxplay-mirroring-active')
+            or os.path.exists('/run/user/1000/uxplay-audio-active')
+        ):
+            continue
+        if scope == 'user':
+            _, state, _ = _run_user_systemctl(['is-active', unit], timeout=6)
+            if state.strip() != 'active':
+                continue
+            flag = BLANKER_RESTART_FLAG if unit == 'idle-blanker.service' else ''
+            if flag:
+                with contextlib.suppress(OSError):
+                    fd = os.open(flag, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o644)
+                    try:
+                        os.write(fd, b'1\n')
+                        ids = _ubuntu_ids()
+                        if ids:
+                            os.fchown(fd, *ids)
+                    finally:
+                        os.close(fd)
+            try:
+                rc, _, err = _run_user_systemctl(['restart', unit], timeout=20)
+            finally:
+                if flag:
+                    with contextlib.suppress(OSError):
+                        os.unlink(flag)
+        else:
+            rc_a, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', unit], timeout=5)
+            if rc_a:
+                continue
+            rc, _, err = _run_cmd(['systemctl', 'restart', unit], timeout=20)
+        if rc:
+            raise RuntimeError(f'{unit} 失败: {err or rc}')
+
+
 def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_prefix: str) -> None:
     if _no_systemd():
         return
     need_sys_reload = any(p.startswith('/etc/systemd/system/') for p in touched_paths)
-    need_user_reload = any(p.startswith('/home/ubuntu/.config/systemd/user/') for p in touched_paths)
+    need_user_reload = any(p.startswith(('/home/ubuntu/.config/systemd/user/', '/etc/systemd/user/')) for p in touched_paths)
     def checked(result, label):
         rc, _, err = result
         if rc:
@@ -574,6 +699,8 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
         checked(_run_cmd(['systemctl', 'daemon-reload'], timeout=15), '系统单元重载')
     if need_user_reload:
         checked(_run_user_systemctl(['daemon-reload'], timeout=15), '用户单元重载')
+    if any(p.startswith('/etc/udev/rules.d/') for p in touched_paths):
+        _run_cmd(['udevadm', 'control', '--reload'], timeout=10)
 
     extra_mods = set()
     if any(p.startswith('/usr/local/bin/thinksmart_') for p in touched_paths):
@@ -582,19 +709,11 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
         extra_mods.add('qqmusic')
     if '/usr/local/bin/thinksmart_http.py' in touched_paths:
         extra_mods.update({'qqmusic', 'monitor', 'study', 'tutor'})
+    changed_units = {_unit_of_path(p) for p in touched_paths} - {''}
+    extra_mods.update(_UNIT_MOD[u] for u in changed_units if u in _UNIT_MOD)
     want_set = set(touched_mods) | extra_mods
     ordered = [m for m in MOD_ORDER if m in want_set] + sorted(want_set - set(MOD_ORDER))
     intercom_busy = os.path.exists('/run/user/1000/intercom-call-active')
-
-    def _wait_port(port: int, secs: float = 8.0) -> None:
-        deadline = time.monotonic() + secs
-        while time.monotonic() < deadline:
-            try:
-                with socket.create_connection(('127.0.0.1', port), timeout=0.3):
-                    return
-            except OSError:
-                time.sleep(0.2)
-        raise RuntimeError(f'服务端口 {port} 未就绪')
 
     for mod in ordered:
         if intercom_busy and mod in ('intercom', 'client'):
@@ -624,16 +743,44 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
                 checked(_run_cmd(['systemctl', 'restart', unit], timeout=20), unit)
                 restarted = True
         if restarted and mod in MOD_PORTS:
-            _wait_port(MOD_PORTS[mod])
+            _wait_port(MOD_PORTS[mod], MOD_PORT_WAIT.get(mod, DEFAULT_PORT_WAIT))
 
     if not intercom_busy and not os.path.exists('/run/user/1000/uxplay-mirroring-active'):
-        if any(m in touched_mods for m in ('kiosk', 'home', 'client', 'monitor', 'qqmusic')):
+        if any(m in touched_mods for m in ('kiosk', 'home', 'client', 'monitor', 'qqmusic')) or 'thinksmart-kiosk.service' in changed_units:
             rc_k, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-kiosk.service'], timeout=5)
             if rc_k == 0:
                 checked(_run_cmd(['systemctl', 'restart', 'thinksmart-kiosk.service'], timeout=15), '触控屏')
+    _restart_aux(touched_paths, intercom_busy)
 
 
-def _post_update_health_check(touched_mods: set[str]) -> tuple[bool, str]:
+def _diagnose_issues(script: str = DIAGNOSE_SCRIPT) -> dict | None:
+    """Run the read-only self-check (diagnose-wake.sh); its FAIL and WARN lines, or None if it did not finish."""
+    if not os.path.isfile(script):
+        return None
+    _, out, _ = _run_cmd([shutil.which('bash') or '/bin/bash', script], timeout=45)
+    text = _ANSI_RE.sub('', out or '')
+    if '诊断结果' not in text:
+        return None
+    fails, warns = set(), set()
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith('[FAIL]'):
+            fails.add(line[6:].strip())
+        elif line.startswith('[WARN]'):
+            warns.add(line[6:].strip())
+    return {'fails': fails, 'warns': warns}
+
+
+def _health_baseline(dev_dir: Path) -> dict | None:
+    """2026-12-08 Claude r27: the self-check before the update (with the release's own script, so both runs ask the
+    same questions). Afterwards only problems that are new count: an old warning no longer blocks every update."""
+    if _skip_health() or _no_systemd():
+        return None
+    new_script = dev_dir / 'kiosk' / 'diagnose-wake.sh'
+    return _diagnose_issues(str(new_script) if new_script.is_file() else DIAGNOSE_SCRIPT)
+
+
+def _post_update_health_check(touched_mods: set[str], baseline: dict | None = None) -> tuple[bool, str]:
     if _force_health_fail():
         return False, '触发模拟健康检查失败（测试自动回滚）'
     if _skip_health() or _no_systemd():
@@ -643,8 +790,8 @@ def _post_update_health_check(touched_mods: set[str]) -> tuple[bool, str]:
         healthy = False
         while time.monotonic() < deadline:
             try:
-                with urllib.request.urlopen('http://127.0.0.1:8090/api/health', timeout=2.5) as r:
-                    hj = json.loads(r.read().decode('utf-8'))
+                with _open_local(8090, '/api/health') as r:
+                    hj = json.loads(r.read(65536).decode('utf-8'))
                     if hj.get('audio') and hj.get('hub'):
                         healthy = True
                         break
@@ -653,11 +800,22 @@ def _post_update_health_check(touched_mods: set[str]) -> tuple[bool, str]:
             time.sleep(1.0)
         if not healthy:
             return False, 'thinksmart-client / xiaozhi-hub 健康端口未能在 30 秒内就绪'
-    rc, out, se = _run_cmd(['/usr/local/bin/diagnose-wake.sh'], timeout=30)
-    if rc != 0 or '0 个错误，0 个警告' not in out:
-        tail = (out or se).splitlines()[-3:]
-        return False, f'diagnose-wake 校验未通过: {" | ".join(tail)}'
-    return True, 'diagnose-wake 0 错误 / 0 警告'
+
+    def new_issues():
+        cur = _diagnose_issues()
+        if cur is None:
+            return None, ['diagnose-wake 没能运行完']
+        old_f = baseline['fails'] if baseline else set()
+        old_w = baseline['warns'] if baseline else set()
+        return cur, sorted(cur['fails'] - old_f) + sorted(cur['warns'] - old_w)
+
+    cur, issues = new_issues()
+    if issues:
+        time.sleep(10)   # a service restarted a moment ago may still be writing its status file
+        cur, issues = new_issues()
+    if issues:
+        return False, f'diagnose-wake 出现新问题: {" | ".join(issues[:3])}'[:220]
+    return True, f'diagnose-wake 无新增问题（{len(cur["fails"])} 错误 / {len(cur["warns"])} 警告）'
 
 
 def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True) -> tuple[dict, set[str], list[str]]:
@@ -737,8 +895,9 @@ def _recover_pending(root_prefix: str, *, restart: bool = True) -> bool:
     if not isinstance(name, str) or not ota._BACKUP_NAME_RE.fullmatch(name):
         raise RuntimeError('未完成的更新快照名称无效')
     backup = _select_backup(name)
-    _restore_backup(backup, root_prefix, restart=restart)
+    meta, _, _ = _restore_backup(backup, root_prefix, restart=restart)
     _remove_pending()
+    _consume_backup(backup, meta, 'interrupted')
     _save_state(
         busy=False, state='error', progress=0, rolled_back=True,
         last_error='更新中断，已恢复到更新前的版本',
@@ -776,7 +935,7 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') 
         }
         ota.atomic_write_json(ota.ota_state_dir() / 'installed.json', inst_now, mode=0o644)
         return _save_state(
-            busy=False, state='idle', progress=100, rolled_back=False, last_error='', check=None,
+            busy=False, state='idle', progress=100, rolled_back=False, last_error='', check=None, skip=None,
             message='全部文件已是最新，无需替换',
             append_log='文件比对一致，已更新版本记录。',
         )
@@ -821,6 +980,7 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') 
     if not idle:
         shutil.rmtree(bk_dir)
         return _save_state(busy=False, state='idle', progress=0, message=f'设备正在使用，已暂缓更新（{reason}）')
+    baseline = _health_baseline(dev_dir)
     # Leave a durable recovery record before modifying the first installed file.
     ota.atomic_write_json(_pending_path(), {'backup': bk_dir.name}, mode=0o600)
     _prune_old_backups(backups_dir, keep=3)
@@ -832,7 +992,7 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') 
         _save_state(busy=True, state='restarting', progress=84, append_log=f'正在重启受影响的服务：{", ".join(sorted(touched_mods))}')
         _restart_modules(touched_mods, touched_paths, root_prefix)
         _save_state(busy=True, state='verifying', progress=92, append_log='正在运行整机唤醒与服务健康自检…')
-        ok_h, msg_h = _post_update_health_check(touched_mods)
+        ok_h, msg_h = _post_update_health_check(touched_mods, baseline)
         if not ok_h:
             raise RuntimeError(msg_h)
         new_inst = {
@@ -849,8 +1009,9 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') 
         msg = str(exc)[:220]
         with contextlib.suppress(OSError):
             _save_state(busy=True, state='rolling_back', progress=95, append_log=f'更新失败（{msg}），正在自动回滚…')
-        _restore_backup(bk_dir, root_prefix)
+        meta, _, _ = _restore_backup(bk_dir, root_prefix)
         _remove_pending()
+        _consume_backup(bk_dir, meta, 'failed')
         return _save_state(
             busy=False,
             state='error',
@@ -870,6 +1031,7 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') 
         rolled_back=False,
         last_error='',
         check=None,
+        skip=None,
         message=f'已成功更新至 {new_inst["version"]}（替换 {len(changed)} 个文件）',
         append_log=f'更新完成：{new_inst["version"]}（{msg_h}）',
     )
@@ -897,6 +1059,10 @@ def _run_apply_job(*, automatic: bool = False) -> int:
         _save_state(check=chk)
         if not chk.get('available') or not chk.get('download_url'):
             msg = str(chk.get('message') or '当前暂无可安装版本')
+            _save_state(busy=False, state='idle', progress=0, message=msg, append_log=msg)
+            return 0
+        if automatic and _is_skipped_release(chk.get('commit'), chk.get('version')):
+            msg = f'凌晨更新跳过了之前回滚过的 {chk.get("version") or "版本"}（可在设置里手动更新）'
             _save_state(busy=False, state='idle', progress=0, message=msg, append_log=msg)
             return 0
         dl_url = str(chk['download_url'])
@@ -942,6 +1108,7 @@ def _run_rollback_job(backup_name: str = '') -> int:
         ota.atomic_write_json(_pending_path(), {'backup': chosen_name}, mode=0o600)
         meta, _, _ = _restore_backup(bk_dir, _root_prefix())
         _remove_pending()
+        _consume_backup(bk_dir, meta, 'manual')
         prev = meta.get('installed_prev') or {}
         ver_lbl = prev.get('version') or prev.get('short') or chosen_name
         _save_state(
@@ -1086,7 +1253,7 @@ def _launch_job(subcmd: str, arg: str) -> dict:
     _run_cmd(['systemctl', 'reset-failed', 'thinksmart-ota-job.service'], timeout=5)
     cmd = [
         'systemd-run', '--quiet', '--unit=thinksmart-ota-job', '--property=Type=oneshot',
-        '--property=TimeoutStartSec=300',
+        '--property=TimeoutStartSec=600',
         f'--property=ExecStopPost=/opt/thinksmart-addons/venv/bin/python -B {script_p} recover',
         '--no-block', '--', '/opt/thinksmart-addons/venv/bin/python', '-B', script_p, subcmd,
     ]
