@@ -459,10 +459,9 @@ def validate_ota_payload(body: object) -> tuple[dict[str, object] | None, str | 
             return None, '无效的回滚备份名称'
         return {'action': 'rollback', **({'backup': bk} if bk else {})}, None
     if action == 'apply':
-        ref = str(body.get('ref') or '').strip()
-        if ref and (len(ref) > 80 or '..' in ref or not re.match(r'^[A-Za-z0-9_./+-]+$', ref)):
-            return None, '无效的目标版本标识'
-        return {'action': 'apply', **({'ref': ref} if ref else {})}, None
+        if body.get('ref'):
+            return None, '当前仅支持安装最新稳定版 Release'
+        return {'action': 'apply'}, None
     return {'action': action}, None
 
 

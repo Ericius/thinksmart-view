@@ -445,16 +445,16 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .plg-grp-card { margin-top: 12px; }
 .plg-grp-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .plg-grp-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
-.ota-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.ota-ver { font-size: 14px; font-weight: 700; color: var(--ink); margin-top: 4px; }
-.ota-msg { font-size: 12px; color: var(--muted); margin-top: 4px; }
-.ota-err { font-size: 12px; color: var(--danger); margin-top: 4px; }
+.ota-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+.ota-ver { font-size: 14px; font-weight: 700; color: var(--text); }
+.ota-msg { font-size: 13px; color: var(--muted); margin-top: 4px; }
+.ota-err { font-size: 13px; color: var(--bad-ink); margin-top: 6px; }
 .ota-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 8px; max-width: 420px; }
-.ota-bar i { display: block; height: 100%; background: var(--accent); transition: width 0.25s ease; }
-.ota-notes { margin-top: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 12px; color: var(--muted); white-space: pre-wrap; max-height: 140px; overflow: auto; }
-.ota-logs { margin-top: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); max-height: 120px; overflow: auto; }
-.ota-bk-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.ota-bk-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); font-size: 12px; }
+.ota-bar i { display: block; height: 100%; background: var(--accent); transition: width .25s ease; }
+.ota-notes { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); font-size: 13px; color: var(--muted); white-space: pre-wrap; max-height: 140px; overflow: auto; }
+.ota-logs { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); max-height: 120px; overflow: auto; }
+.ota-bk-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.ota-bk-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); font-size: 13px; color: var(--text); }
 .plg-sw {
   position: relative; flex-shrink: 0; width: 52px; height: 30px; border-radius: 999px; border: none; padding: 0;
   background: var(--line); cursor: pointer; transition: background .18s ease;
@@ -1961,53 +1961,49 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
           </div>
 
           <div class="card" id="cfgOtaCard">
-            <h3>GitHub 在线更新（仅稳定版 Release）</h3>
-            <div class="ota-head">
-              <div style="flex:1;min-width:220px;">
-                <div class="ota-ver" id="otaVerTxt">正在读取更新状态…</div>
-                <div class="ota-msg" id="otaMsgTxt"></div>
-                <div class="ota-err" id="otaErrTxt" style="display:none;"></div>
-                <div class="ota-bar" id="otaBarWrap" style="display:none;"><i id="otaBarFill" style="width:0%;"></i></div>
-                <div class="ota-notes" id="otaNotesBox" style="display:none;"></div>
-                <div class="ota-logs" id="otaLogsBox" style="display:none;"></div>
-              </div>
-              <div class="btn-row" style="margin-top:0;">
-                <button class="btn primary" type="button" id="btnOtaCheck">检查更新</button>
-                <button class="btn" type="button" id="btnOtaApply" style="display:none;">立即更新</button>
-              </div>
+            <div class="card-hd">
+              <h2>GitHub 在线更新（稳定版）</h2>
+              <span class="pill" id="otaStatusPill"><i></i>读取中</span>
             </div>
-            <div class="row" style="margin-top:12px;">
-              <div>
-                <label for="otaRepoInp">GitHub 仓库 (owner/repo)</label>
-                <input id="otaRepoInp" placeholder="fubin0478/thinksmart-view">
-              </div>
-              <div>
-                <label for="otaMirrorInp">可选 HTTPS 加速镜像（可留空）</label>
-                <input id="otaMirrorInp" placeholder="https://example.com">
-              </div>
+            <p class="muted small" style="margin:6px 0 0">仅跟踪 GitHub 正式发布的稳定版 Release，更新前自动创建增量备份并保留用户配置与数据，健康自检失败自动回滚。</p>
+            <div class="note" style="margin-top:10px">
+              <div class="ota-ver" id="otaVerTxt">正在读取更新状态…</div>
+              <div class="ota-msg" id="otaMsgTxt"></div>
+              <div class="ota-err" id="otaErrTxt" hidden></div>
+              <div class="ota-bar" id="otaBarWrap" hidden><i id="otaBarFill" style="width:0%"></i></div>
+              <div class="ota-notes" id="otaNotesBox" hidden></div>
+              <div class="ota-logs" id="otaLogsBox" hidden></div>
             </div>
-            <div class="row">
-              <div>
-                <label for="otaAutoSel">凌晨 03:30 空闲自动更新</label>
-                <select id="otaAutoSel">
+            <div class="act-bar">
+              <button class="btn solid sm" type="button" id="btnOtaCheck">检查更新</button>
+              <button class="btn tint sm" type="button" id="btnOtaApply" hidden>立即更新</button>
+            </div>
+            <div class="cfg-grid" style="margin-top:12px">
+              <label class="field">GitHub 仓库（owner/repo）
+                <input class="inp" id="otaRepoInp" placeholder="fubin0478/thinksmart-view">
+              </label>
+              <label class="field">可选 HTTPS 加速镜像（可留空）
+                <input class="inp" id="otaMirrorInp" placeholder="https://example.com">
+              </label>
+              <label class="field">凌晨 03:30 空闲自动更新
+                <select class="sel" id="otaAutoSel">
                   <option value="0">关闭（手动检查后更新，默认）</option>
                   <option value="1">开启（仅通话/投屏/专注空闲时静默更新）</option>
                 </select>
-              </div>
-              <div>
-                <label for="otaProxySel">优先尝试本机代理 (127.0.0.1:7890)</label>
-                <select id="otaProxySel">
+              </label>
+              <label class="field">优先尝试本机代理（127.0.0.1:7890）
+                <select class="sel" id="otaProxySel">
                   <option value="1">开启（失败后自动回退直连 / 镜像）</option>
                   <option value="0">关闭（直接连 GitHub 或镜像）</option>
                 </select>
-              </div>
+              </label>
             </div>
-            <div class="btn-row" style="margin-top:8px;">
-              <button class="btn" type="button" id="btnOtaSaveCfg">保存更新设置</button>
+            <div class="act-bar">
+              <button class="btn sm" type="button" id="btnOtaSaveCfg">保存更新设置</button>
             </div>
-            <div style="margin-top:12px;">
-              <div class="muted" style="font-size:12px;">历史回滚快照（最多保留 3 份，安装新版本或启动异常会自动触发回滚）</div>
-              <div class="ota-bk-list" id="otaBkList"><div class="muted">暂无回滚快照</div></div>
+            <div class="sub-sec">
+              <div class="muted small">历史回滚快照（最多保留 3 份，安装异常时自动回滚）</div>
+              <div class="ota-bk-list" id="otaBkList"><div class="muted small">暂无回滚快照</div></div>
             </div>
           </div>
 
@@ -6911,60 +6907,65 @@ function renderOta(d) {
   const busy = !!d.busy;
   const cleanVer = String(inst.version || '1.0.0').replace(/-self(?:\+[0-9a-f]+)?$/i, '').replace(/^v/i, '') || '1.0.0';
   $('otaVerTxt').textContent = `当前版本：${cleanVer}`;
-  let msg = d.message || (chk && chk.message) || '尚未检查更新';
+  let msg = (chk && chk.message) || d.message || '尚未检查更新';
   if (busy) msg = `${d.message || '正在更新…'}（${d.progress || 0}%）`;
   $('otaMsgTxt').textContent = msg;
+  const pill = $('otaStatusPill');
+  if (pill) {
+    if (busy) {
+      pill.className = 'pill acc';
+      pill.innerHTML = `<i></i>更新中 ${d.progress || 0}%`;
+    } else if (d.last_error) {
+      pill.className = 'pill bad';
+      pill.innerHTML = `<i></i>${d.rolled_back ? '已自动回滚' : '更新异常'}`;
+    } else if (chk && chk.available) {
+      pill.className = 'pill warn';
+      pill.innerHTML = `<i></i>发现 ${esc(chk.version || '新版')}`;
+    } else if (chk && chk.ok) {
+      pill.className = 'pill ok';
+      pill.innerHTML = chk.no_release ? '<i></i>等待发布' : '<i></i>已是最新';
+    } else {
+      pill.className = 'pill';
+      pill.innerHTML = '<i></i>待检查';
+    }
+  }
   const errEl = $('otaErrTxt');
-  if (d.last_error) {
-    errEl.style.display = 'block';
-    errEl.textContent = d.last_error;
-  } else {
-    errEl.style.display = 'none';
-    errEl.textContent = '';
-  }
+  errEl.hidden = !d.last_error;
+  errEl.textContent = d.last_error || '';
   const barWrap = $('otaBarWrap');
-  if (busy) {
-    barWrap.style.display = 'block';
-    $('otaBarFill').style.width = `${Math.max(5, Math.min(100, Number(d.progress) || 8))}%`;
-  } else {
-    barWrap.style.display = 'none';
-  }
+  barWrap.hidden = !busy;
+  if (busy) $('otaBarFill').style.width = `${Math.max(5, Math.min(100, Number(d.progress) || 8))}%`;
   const notesEl = $('otaNotesBox');
-  if (!busy && chk && chk.available && chk.notes) {
-    notesEl.style.display = 'block';
-    notesEl.textContent = chk.notes;
-  } else {
-    notesEl.style.display = 'none';
-  }
+  const showNotes = !busy && !!(chk && chk.available && chk.notes);
+  notesEl.hidden = !showNotes;
+  if (showNotes) notesEl.textContent = chk.notes;
   const logsEl = $('otaLogsBox');
   const logs = Array.isArray(d.logs) ? d.logs : [];
-  if (logs.length && (busy || d.last_error || d.rolled_back)) {
-    logsEl.style.display = 'block';
-    logsEl.textContent = logs.join('\n');
-  } else {
-    logsEl.style.display = 'none';
-  }
+  const showLogs = !!(logs.length && (busy || d.last_error || d.rolled_back));
+  logsEl.hidden = !showLogs;
+  if (showLogs) logsEl.textContent = logs.join('\n');
   if (!_otaCfgDirty) {
     $('otaRepoInp').value = cfg.repo || 'fubin0478/thinksmart-view';
     $('otaMirrorInp').value = cfg.mirror || '';
     $('otaAutoSel').value = cfg.auto_update ? '1' : '0';
     $('otaProxySel').value = cfg.use_local_proxy === false ? '0' : '1';
   }
-  $('btnOtaCheck').disabled = busy;
-  $('btnOtaSaveCfg').disabled = busy;
+  $('btnOtaCheck').disabled = busy || _otaReqBusy;
+  $('btnOtaCheck').textContent = _otaReqBusy ? '检查中…' : '检查更新';
+  $('btnOtaSaveCfg').disabled = busy || _otaReqBusy;
   const apBtn = $('btnOtaApply');
   if (!busy && chk && chk.available && chk.download_url) {
-    apBtn.style.display = 'inline-flex';
-    apBtn.disabled = false;
+    apBtn.hidden = false;
+    apBtn.disabled = _otaReqBusy;
     apBtn.textContent = `立即更新到 ${chk.version || chk.short || '新版'}`;
   } else {
-    apBtn.style.display = 'none';
+    apBtn.hidden = true;
   }
   const bks = Array.isArray(d.backups) ? d.backups : [];
   const bkBox = $('otaBkList');
   bkBox.innerHTML = '';
   if (!bks.length) {
-    bkBox.innerHTML = '<div class="muted">暂无回滚快照（首次 OTA 更新时自动创建）</div>';
+    bkBox.innerHTML = '<div class="muted small">暂无回滚快照（首次 OTA 更新时自动创建）</div>';
   } else {
     for (const bk of bks) {
       const row = document.createElement('div');
@@ -6974,9 +6975,9 @@ function renderOta(d) {
       info.textContent = `${bk.name} · 上版 ${bk.version || '未知'} · ${bk.file_count || 0} 文件 · ${ts}`;
       const bt = document.createElement('button');
       bt.type = 'button';
-      bt.className = 'btn';
+      bt.className = 'btn sm';
       bt.textContent = '回滚到此快照';
-      bt.disabled = busy;
+      bt.disabled = busy || _otaReqBusy;
       bt.addEventListener('click', () => {
         if (!confirm(`确定要从快照 ${bk.name} 回滚并重启变更服务吗？`)) return;
         postOta({ action: 'rollback', backup: bk.name }, '已启动后台回滚');
@@ -6987,6 +6988,7 @@ function renderOta(d) {
   }
   scheduleOtaPoll();
 }
+let _otaReqBusy = false;
 async function loadOta(silent) {
   try {
     const r = await api('api/ota', { noEtag: true });
@@ -6996,13 +6998,19 @@ async function loadOta(silent) {
   }
 }
 async function postOta(payload, okMsg) {
+  if (_otaReqBusy) return;
+  _otaReqBusy = true;
+  if (_otaData) renderOta(_otaData);
   try {
     const r = await api('api/ota', { method: 'POST', json: payload, timeout: 65000 });
+    _otaReqBusy = false;
     if (payload.action === 'config') _otaCfgDirty = false;
     renderOta(r);
     toast(okMsg || r.message || '操作已完成');
   } catch (e) {
+    _otaReqBusy = false;
     toast('OTA 操作失败：' + e.message);
+    if (_otaData) renderOta(_otaData);
     loadOta(true);
   }
 }

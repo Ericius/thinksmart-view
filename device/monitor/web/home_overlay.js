@@ -20,7 +20,7 @@
   window.__tsHomeOverlay = true;
   const framed = window.parent && window.parent !== window;
   const HOME = 'http://127.0.0.1:8095', MON = 'http://127.0.0.1:8092';
-  const PORT_TO_PLUGIN = { '8091': 'qqmusic', '8092': 'monitor', '8096': 'tutor' };
+  const PORT_TO_PLUGIN = { '8092': 'monitor', '8096': 'tutor' };
   const pluginOn = pid => !pid || !(window.__tsPlugins && window.__tsPlugins[pid] === false);
   async function syncPluginsOnBoot() {
     if (!isXZ) return;
@@ -946,7 +946,7 @@
     const u = new URL(url), key = u.origin + '/';
     const pid = PORT_TO_PLUGIN[u.port];
     if (pid && !pluginOn(pid)) {
-      if (typeof window.toast === 'function') window.toast('该功能插件已关闭，可在「设置 → 系统 → 功能插件」中开启');
+      if (typeof window.toast === 'function') window.toast('该功能插件已关闭，可在「设置 → 插件中心」中开启');
       return false;
     }
     closeBrightness(false);

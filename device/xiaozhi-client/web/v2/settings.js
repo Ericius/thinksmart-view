@@ -393,7 +393,7 @@
       + f('内存 · 温度', `${s.mem ? '空闲 ' + gb(s.mem.available) : '—'}${s.temp != null ? ` · ${s.temp}°` : ''}`));
   }
 
-  /* ---- 插件中心（独立设置页签：5 大分类 + 19 项可控制开关） ---- */
+  /* ---- 插件中心（独立设置页签：4 大分类 + 15 项可控制开关） ---- */
   function paint() {
     if (!$('settings').classList.contains('on')) return;
     if (cur === 'voice') paintVoice();
@@ -439,10 +439,10 @@
     const busy = !!(otaState.busy || otaBusy);
     const ver = fmtVer(inst.version);
     if ($('updSub')) $('updSub').textContent = `版本 ${ver}`;
-    let subTxt = `当前版本 ${ver}`;
+    let subTxt = '仅跟踪 GitHub 正式稳定版 Release';
     if (otaState.busy) subTxt = `${otaState.message || '正在更新…'}（${otaState.progress || 0}%）`;
     else if (otaState.last_error) subTxt = `${otaState.last_error}`;
-    else if (chk && chk.message) subTxt += ` · ${chk.message}`;
+    else if (chk && chk.message) subTxt = `${chk.message}`;
     const showNotes = !otaState.busy && chk && chk.available && chk.notes
       ? `<div class="ota-notes">${esc(chk.notes)}</div>` : '';
     const showBar = otaState.busy
@@ -454,7 +454,7 @@
       ? `<button type="button" class="bt${rbArmed ? ' armed' : ''}" data-c="ota-rollback" ${busy ? 'disabled' : ''}>${rbArmed ? '确认回滚' : '回滚上版'}</button>` : '';
     const autoOn = !!cfg.auto_update;
     host.innerHTML = `<div class="rw${busy ? ' col' : ''}"><div class="lb"><b>在线更新（稳定版）</b><span>${esc(subTxt)}</span>${showBar}${showNotes}</div>`
-      + `<div class="ota-acts"><button type="button" class="bt" data-c="ota-check" ${busy ? 'disabled' : ''}>${otaBusy ? '处理中…' : '检查更新'}</button>${applyBtn}${rbBtn}</div></div>`
+      + `<div class="ota-acts"><button type="button" class="bt" data-c="ota-check" ${busy ? 'disabled' : ''}>${otaBusy ? '检查中…' : '检查更新'}</button>${applyBtn}${rbBtn}</div></div>`
       + `<div class="rw"><div class="lb"><b>凌晨空闲自动更新</b><span>每天 03:30 无通话/专注时静默更新，异常自动回滚</span></div>`
       + `<button type="button" class="switch" role="switch" aria-checked="${autoOn ? 'true' : 'false'}" aria-label="凌晨空闲自动更新" data-c="ota-auto" data-next="${autoOn ? '0' : '1'}" ${busy ? 'disabled' : ''}><i></i></button></div>`;
   }
@@ -805,6 +805,7 @@
     if (prewarmed) return;
     prewarmed = true;
     loadPlugins(false);
+    loadOta(false);
     const j = await api('/api/settings?part=all');
     if (j && j.ok) {
       take(j);

@@ -104,7 +104,7 @@ for svc in display-guard.service screen-wake.service thinksmart-gpu-watchdog.ser
     pass "系统服务/Socket 运行中: $svc"
   else
     case "$svc" in
-      thinksmart-qqmusic.service|thinksmart-monitor.service|thinksmart-study.service|thinksmart-tutor.socket)
+      thinksmart-monitor.service|thinksmart-study.service|thinksmart-tutor.socket)
         s_en="$(systemctl is-enabled "$svc" 2>/dev/null || true)"
         case "$s_en" in
           disabled|masked)

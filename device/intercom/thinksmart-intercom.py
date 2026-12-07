@@ -57,7 +57,7 @@ def _plugin_disabled_resp(request, title: str) -> web.Response:
         "<body style='font-family:system-ui;background:#0b0f17;color:#eef2f8;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;text-align:center'>"
         "<div style='max-width:360px;background:#141a26;border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:24px'>"
         f"<h3 style='margin:0 0 10px'>{title}已关闭</h3>"
-        "<p style='margin:0;color:#8a93a6;font-size:14px;line-height:1.6'>该模块已在设备「功能插件中心」停用。如需使用，请在设备设置 → 系统 → 功能插件或管理后台重新开启。</p>"
+        "<p style='margin:0;color:#8a93a6;font-size:14px;line-height:1.6'>该模块已在设备「设置 → 插件中心」停用。如需使用，请在设备设置 → 插件中心或管理后台重新开启。</p>"
         "</div></body>"
     )
     return web.Response(status=503, content_type="text/html", charset="utf-8", text=html_txt)

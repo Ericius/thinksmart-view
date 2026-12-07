@@ -73,7 +73,6 @@ MOD_PORTS = {
     'intercom': 18091,
 }
 MOD_PLUGIN_ID = {
-    'qqmusic': 'qqmusic',
     'monitor': 'monitor',
     'study': 'study',
     'tutor': 'tutor',
@@ -814,9 +813,6 @@ def _run_apply_job(ref_override: str = '') -> int:
             _save_state(busy=False, state='idle', progress=0, message=msg, append_log=msg)
             return 0
         dl_url = str(chk['download_url'])
-        if ref_override:
-            repo = str(cfg['repo'])
-            dl_url = f'https://github.com/{repo}/archive/{ref_override}.tar.gz'
 
         _save_state(busy=True, state='downloading', progress=25, message=f'正在下载 {chk["version"]}…', append_log=f'下载更新包: {dl_url}')
         with tempfile.TemporaryDirectory(prefix='ts-ota-') as td:

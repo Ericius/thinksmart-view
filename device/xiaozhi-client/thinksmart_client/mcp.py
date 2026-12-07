@@ -281,7 +281,7 @@ async def handle(payload, client=None):
         if name in _plugins.disabled_mcp_tools():
             return result({'content': [{'type': 'text', 'text': _dumps({
                 'success': False,
-                'error': '该功能插件已在「功能插件中心」关闭，如需使用请先在设置或管理后台重新开启。',
+                'error': '该功能插件已在「设置 → 插件中心」关闭，如需使用请先在设置或管理后台重新开启。',
             })}], 'isError': False})
         if name == 'self.music.control' and client and str(args.get('action') or '').strip().lower() in ('close_ui', 'close', 'home', 'back', 'exit', '回主页', '主界面'):
             try:

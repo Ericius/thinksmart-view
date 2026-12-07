@@ -138,6 +138,10 @@ class TestR32OtaUpdater(unittest.TestCase):
         self.assertIsNone(p_bad)
         self.assertTrue(pe)
 
+        ref_bad, re_err = ota.validate_ota_payload({'action': 'apply', 'ref': 'main'})
+        self.assertIsNone(ref_bad)
+        self.assertTrue(re_err)
+
     def test_13_module_manifest_and_legacy_untouched(self):
         # Ensure forbidden restart list protects mic/audio/tunnel
         for u in ('thinksmart-mic.service', 'pipewire.service', 'wireplumber.service', 'thinksmart-intercom-tunnel.service'):
@@ -397,6 +401,8 @@ class TestR32OtaUpdater(unittest.TestCase):
 
         admin_txt = ADMIN_HTML.read_text(encoding='utf-8')
         self.assertIn('id="cfgOtaCard"', admin_txt)
+        self.assertIn('id="otaStatusPill"', admin_txt)
+        self.assertNotIn('var(--ink)', admin_txt)
         self.assertIn("'api/ota'", admin_txt)
         self.assertIn('chk.version || chk.short', admin_txt)
         self.assertNotIn('chk.remote_version', admin_txt)
