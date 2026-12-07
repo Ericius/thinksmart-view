@@ -1666,7 +1666,7 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
       <button type="button" class="lib-src-btn active" id="libSrcNas" data-src="nas" onclick="selectLibSource('nas')">
         <span class="lib-src-ico"><svg class="i"><use href="#i-nas"/></svg></span>
         <span class="lib-src-meta">
-          <span class="lib-src-title" id="libSrcNasName">群晖音乐</span>
+          <span class="lib-src-title" id="libSrcNasName">NAS音乐</span>
           <span class="lib-src-sub" id="libSrcNasMeta"><i class="lib-dot" id="libNasDot"></i>未配置</span>
         </span>
       </button>
@@ -3325,7 +3325,7 @@ function setLibPlayBtnsVisible(show) {
 
 function renderLibrarySourceCards() {
   const nasInfo = mySubsonicInfo || {};
-  const nasName = cleanName(nasInfo.name || '群晖音乐');
+  const nasName = cleanName(nasInfo.name || 'NAS音乐');
   const nasNameEl = document.getElementById('libSrcNasName');
   const nasMetaEl = document.getElementById('libSrcNasMeta');
   if (nasNameEl) nasNameEl.textContent = nasName;
@@ -3398,7 +3398,7 @@ function renderLibNasSubChips() {
     chipsBox.innerHTML = '';
     return;
   }
-  const sname = cleanName((mySubsonicInfo && mySubsonicInfo.name) || '群晖音乐');
+  const sname = cleanName((mySubsonicInfo && mySubsonicInfo.name) || 'NAS音乐');
   const activeKey = String(libNasView || '').startsWith('subsonic:album:') ? 'subsonic:albums' : libNasView;
   chipsBox.style.display = 'flex';
   chipsBox.innerHTML = pls.map(p => {
@@ -3415,7 +3415,7 @@ function renderLibNasSubChips() {
 
 function renderLibNas(force = false) {
   const nasInfo = mySubsonicInfo || {};
-  const nasName = cleanName(nasInfo.name || '群晖音乐');
+  const nasName = cleanName(nasInfo.name || 'NAS音乐');
   const chipsBox = document.getElementById('libSubChips');
   const backBtn = document.getElementById('btnLibBackAlbums');
   const sortBtn = document.getElementById('btnLibAlbumSort');
@@ -3492,7 +3492,7 @@ async function selectLibNasView(viewId, btnEl, force = false) {
   if (setBtn) setBtn.style.display = key.startsWith('subsonic:album:') ? 'none' : 'inline-flex';
   setLibPlayBtnsVisible(true);
 
-  const nasName = cleanName((mySubsonicInfo && mySubsonicInfo.name) || '群晖音乐');
+  const nasName = cleanName((mySubsonicInfo && mySubsonicInfo.name) || 'NAS音乐');
   const sp = mySubsonicPlaylists.find(x => String(x.id) === key);
   const viewTitle = key.startsWith('subsonic:album:')
     ? (subActiveAlbumName || 'NAS 专辑')
@@ -3554,7 +3554,7 @@ async function selectLibNasAlbums(force = false) {
   if (setBtn) setBtn.style.display = 'inline-flex';
   setLibPlayBtnsVisible(false);
 
-  const nasName = cleanName((mySubsonicInfo && mySubsonicInfo.name) || '群晖音乐');
+  const nasName = cleanName((mySubsonicInfo && mySubsonicInfo.name) || 'NAS音乐');
   const sortLbl = (LIB_ALBUM_SORTS.find(x => x[0] === libAlbumType) || LIB_ALBUM_SORTS[0])[1];
   document.getElementById('libTitle').textContent = `${nasName} · 专辑墙`;
   document.getElementById('libSub').textContent = `当前排序：${sortLbl} · 点击专辑封面进入选歌`;
@@ -3723,7 +3723,7 @@ async function selectSubsonicAlbums(btnEl) {
     document.querySelectorAll('#myPlaylistChips .pl-card').forEach(b => b.classList.remove('active'));
     btnEl.classList.add('active');
   }
-  const sname = (mySubsonicInfo && mySubsonicInfo.name) || '群晖音乐';
+  const sname = (mySubsonicInfo && mySubsonicInfo.name) || 'NAS音乐';
   document.getElementById('curPlTitle').textContent = `${sname} · 最新专辑`;
   myPlaylistSongs = [];
   const box = document.getElementById('myPlaylistSongsBox');
@@ -3903,7 +3903,7 @@ function renderSearchSourceChips() {
     if (searchSource === 'subsonic') searchSource = 'all';
     return;
   }
-  const sname = cleanName(mySubsonicInfo.name || '群晖音乐');
+  const sname = cleanName(mySubsonicInfo.name || 'NAS音乐');
   box.style.display = 'flex';
   box.innerHTML = [
     ['all', '全部来源'],

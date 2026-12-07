@@ -1931,7 +1931,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   <input class="inp" id="subUrl" placeholder="http://192.168.50.10:4533" autocomplete="off" spellcheck="false">
                 </label>
                 <label class="field">曲库显示名称
-                  <input class="inp" id="subName" maxlength="32" value="群晖音乐" placeholder="群晖音乐" autocomplete="off">
+                  <input class="inp" id="subName" maxlength="32" value="NAS音乐" placeholder="NAS音乐" autocomplete="off">
                 </label>
                 <label class="field">登录用户名
                   <input class="inp" id="subUser" maxlength="128" placeholder="Navidrome 用户名" autocomplete="off" spellcheck="false">
@@ -4935,7 +4935,7 @@ function renderSettings(j, keep) {
     $('subEnabled').checked = !!sb.enabled;
     $('subRawStream').checked = sb.raw_stream !== false;
     $('subUrl').value = sb.url || '';
-    $('subName').value = sb.name || '群晖音乐';
+    $('subName').value = sb.name || 'NAS音乐';
     $('subUser').value = sb.username || '';
     $('subPass').value = '';
     $('subPass').placeholder = sb.has_password ? '已保存（留空不变，输入则更新）' : '输入 Navidrome 登录密码';
@@ -4943,7 +4943,7 @@ function renderSettings(j, keep) {
   const sbMeta = qq.subsonic || {};
   const sbPill = $('subStatePill');
   if (sbMeta.active) {
-    sbPill.className = 'pill ok'; sbPill.innerHTML = `<i></i>已启用 · ${esc(sbMeta.name || '群晖音乐')}`;
+    sbPill.className = 'pill ok'; sbPill.innerHTML = `<i></i>已启用 · ${esc(sbMeta.name || 'NAS音乐')}`;
   } else if (sbMeta.configured) {
     sbPill.className = 'pill'; sbPill.innerHTML = '<i></i>已配置未启用';
   } else {
@@ -5436,7 +5436,7 @@ function _subsonicPayload(extra) {
     enabled: $('subEnabled').checked,
     raw_stream: $('subRawStream').checked,
     url: $('subUrl').value.trim(),
-    name: $('subName').value.trim() || '群晖音乐',
+    name: $('subName').value.trim() || 'NAS音乐',
     username: $('subUser').value.trim(),
     ...(extra || {}),
   };

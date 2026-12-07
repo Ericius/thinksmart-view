@@ -30,7 +30,7 @@ _STAR_CACHE_TTL = 20.0
 
 DEFAULT_SUBSONIC_CONFIG: dict[str, object] = {
     'enabled': False,
-    'name': '群晖音乐',
+    'name': 'NAS音乐',
     'url': '',
     'username': '',
     'subsonic_password': '',
@@ -169,8 +169,8 @@ def normalize_subsonic_config(raw: object, prev: object = None) -> tuple[dict[st
     enabled = bool(raw.get('enabled')) if 'enabled' in raw else bool(prev_sub.get('enabled'))
     raw_stream = bool(raw.get('raw_stream')) if 'raw_stream' in raw else bool(prev_sub.get('raw_stream', True))
 
-    raw_name = raw.get('name', prev_sub.get('name', '群晖音乐'))
-    name = str(raw_name if raw_name is not None else '').strip()[:32] or '群晖音乐'
+    raw_name = raw.get('name', prev_sub.get('name', 'NAS音乐'))
+    name = str(raw_name if raw_name is not None else '').strip()[:32] or 'NAS音乐'
     if any(ord(c) < 0x20 or ord(c) == 0x7f for c in name):
         return None, '曲库名称包含非法字符'
 
@@ -225,7 +225,7 @@ def public_subsonic_config(cfg: object) -> dict[str, object]:
         'enabled': enabled,
         'configured': configured,
         'active': bool(enabled and configured),
-        'name': str(sub.get('name') or '群晖音乐').strip() or '群晖音乐',
+        'name': str(sub.get('name') or 'NAS音乐').strip() or 'NAS音乐',
         'url': url,
         'username': user,
         'has_password': has_pw,
@@ -402,7 +402,7 @@ def _format_quality_badge(song: dict) -> str:
     return 'NAS 音频'
 
 
-def format_song(song: dict, server_name: str = '群晖音乐') -> dict:
+def format_song(song: dict, server_name: str = 'NAS音乐') -> dict:
     """Convert an OpenSubsonic song object to the unified ThinkSmart track dict."""
     sid = str(song.get('id') or '').strip()
     title = str(song.get('title') or song.get('path') or '未知歌曲').strip()
@@ -425,7 +425,7 @@ def format_song(song: dict, server_name: str = '群晖音乐') -> dict:
         'thumb': thumb or cover,
         'duration': dur,
         'vip': False,
-        'source': server_name or '群晖音乐',
+        'source': server_name or 'NAS音乐',
         'quality': _format_quality_badge(song),
         'url': None,
         'is_local': False,

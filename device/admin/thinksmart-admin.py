@@ -4951,7 +4951,7 @@ class Admin:
             'enabled': bool(raw_sub_d.get('enabled')),
             'configured': bool(raw_sub_d.get('url') and raw_sub_d.get('username') and raw_sub_d.get('subsonic_password')),
             'active': bool(raw_sub_d.get('enabled') and raw_sub_d.get('url') and raw_sub_d.get('username') and raw_sub_d.get('subsonic_password')),
-            'name': str(raw_sub_d.get('name') or '群晖音乐')[:32],
+            'name': str(raw_sub_d.get('name') or 'NAS音乐')[:32],
             'url': str(raw_sub_d.get('url') or '')[:256],
             'username': str(raw_sub_d.get('username') or '')[:128],
             'has_password': bool(raw_sub_d.get('subsonic_password')),

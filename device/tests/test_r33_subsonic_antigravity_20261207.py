@@ -296,7 +296,7 @@ class SubsonicCoreTests(unittest.TestCase):
         with _MockSubsonicServer() as srv:
             cfg = {
                 'enabled': True,
-                'name': '群晖音乐',
+                'name': 'NAS音乐',
                 'url': srv.base_url,
                 'username': 'nasuser',
                 'subsonic_password': 'secret123',
@@ -473,7 +473,7 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
         async def _run():
             fake_sub = {
                 'enabled': True, 'configured': True, 'active': True,
-                'name': '群晖音乐', 'url': 'http://192.168.50.10:4533',
+                'name': 'NAS音乐', 'url': 'http://192.168.50.10:4533',
                 'username': 'nasuser', 'has_password': True, 'raw_stream': True,
             }
             m_app = web.Application()
@@ -521,7 +521,8 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
                         async with sess.get(f'http://127.0.0.1:{c_port}/api/settings?part=music') as r1:
                             self.assertEqual(r1.status, 200)
                             j1 = await r1.json()
-                            self.assertEqual(j1['music']['subsonic']['name'], '群晖音乐')
+                            self.assertEqual(subsonic.DEFAULT_SUBSONIC_CONFIG['name'], 'NAS音乐')
+                            self.assertEqual(j1['music']['subsonic']['name'], 'NAS音乐')
                         async with sess.post(
                             f'http://127.0.0.1:{c_port}/api/settings/music/subsonic',
                             json={'action': 'save', 'enabled': True, 'name': '新NAS名', 'url': 'http://192.168.50.10:4533', 'username': 'nasuser'},
