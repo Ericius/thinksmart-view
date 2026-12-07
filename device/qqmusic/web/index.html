@@ -1479,7 +1479,7 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
   <button class="tab-btn" id="tabBtnQueue" onclick="switchTab('queue')"><svg class="i"><use href="#i-queue"/></svg>播放列表<span class="tab-badge" id="qCount">0</span></button>
   <button class="tab-btn" id="tabBtnToplist" onclick="switchTab('toplist')"><svg class="i"><use href="#i-chart"/></svg>排行榜</button>
   <button class="tab-btn" id="tabBtnRadio" onclick="switchTab('radio')"><svg class="i"><use href="#i-radio"/></svg>电台</button>
-  <button class="tab-btn" id="tabBtnLibrary" onclick="switchTab('library')"><svg class="i"><use href="#i-library"/></svg>曲库</button>
+  <button class="tab-btn" id="tabBtnLibrary" onclick="switchTab('library')"><svg class="i"><use href="#i-library"/></svg>本地曲库</button>
   <button class="tab-btn" id="tabBtnSearch" onclick="switchTab('search')"><svg class="i"><use href="#i-search"/></svg>搜索</button>
   <div class="rail-spacer"></div>
   <button class="tab-btn" id="tabBtnSet" type="button" onclick="openMusicSettings()" aria-label="亮度与设置"><svg class="i"><use href="#i-sun"/></svg>设置</button>
@@ -1548,10 +1548,10 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
     <div id="mineEmptyBox" class="mine-empty-card">
       <div class="me-ico"><svg class="i"><use href="#i-qr"/></svg></div>
       <h3>暂未登录 QQ 音乐账号</h3>
-      <p>扫码登录即可同步 QQ 音乐「我喜欢」与个人歌单；群晖 NAS / 本地 / U盘音乐在左侧「曲库」中播放</p>
+      <p>扫码登录即可同步 QQ 音乐「我喜欢」与个人歌单；群晖 NAS / 本地 / U盘音乐在左侧「本地曲库」中播放</p>
       <div class="mine-empty-acts">
         <button class="btn-green" style="height:48px; padding:0 26px; font-size:16px;" onclick="switchTab('account')"><svg class="i"><use href="#i-qr"/></svg>去扫码登录</button>
-        <button class="btn-ghost" style="height:48px; padding:0 22px; font-size:16px;" onclick="switchTab('library')"><svg class="i"><use href="#i-library"/></svg>去「曲库」听 NAS / 本地</button>
+        <button class="btn-ghost" style="height:48px; padding:0 22px; font-size:16px;" onclick="switchTab('library')"><svg class="i"><use href="#i-library"/></svg>去「本地曲库」听 NAS / 本地</button>
       </div>
     </div>
   </section>
@@ -1691,7 +1691,7 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
         <button type="button" class="rep-back" id="btnLibBackAlbums" style="display:none" onclick="backToLibAlbums()">← 返回专辑</button>
         <div class="lib-bar-meta">
           <div class="lib-bar-t-row">
-            <span class="sec-title" id="libTitle">私有曲库</span>
+            <span class="sec-title" id="libTitle">本地曲库</span>
             <button type="button" class="lib-sort-pill" id="btnLibAlbumSort" style="display:none" onclick="cycleLibAlbumSort()">最新专辑</button>
             <button type="button" class="lib-sort-pill ghost" id="btnLibNasSet" style="display:none" onclick="openMusicSettings('music')">NAS设置</button>
           </div>
@@ -1863,7 +1863,7 @@ const PLAY_MODES = {
   shuffle: ['i-shuffle', '随机播放'],
   single: ['i-one', '单曲循环']
 };
-const TAB_TITLES = { mine: '我的音乐', queue: '正在播放', toplist: '排行榜', radio: '电台 · 故事评书', library: '私有曲库 · 本地与 U盘', search: '搜索', account: '账号信息' };
+const TAB_TITLES = { mine: '我的音乐', queue: '正在播放', toplist: '排行榜', radio: '电台 · 故事评书', library: '本地曲库', search: '搜索', account: '账号信息' };
 
 const SINGERS = [
   '周杰伦', '陈奕迅', '林俊杰', '邓紫棋', '刀郎', '王菲', '张学友', '孙燕姿',
