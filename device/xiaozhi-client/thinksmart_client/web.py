@@ -805,7 +805,11 @@ def make_app(client: Client, display_ctl=None):
         st = await client.set_airplay(body['enabled'])
         return web.json_response(st, status=200 if st.get('ok') else 502, headers={'Cache-Control': 'no-store'})
 
-    async def plugins_get(_request):
+    async def plugins_get(request):
+        if request.query.get('lite') == '1':
+            flags = _plugins.effective_flags()
+            raw = json.dumps({'ok': True, 'lite': True, 'flags': flags}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            return web.Response(body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
         res = await _plugins.call_plugin_ctl_async({'action': 'status'})
         raw = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         return web.Response(body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
@@ -930,21 +934,54 @@ def make_app(client: Client, display_ctl=None):
         return web.json_response({'ok': True, 'finished': finished})
 
     async def navigate_page(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
         body, err = await _json_dict(request)
         if err is not None:
             return err
+        target_page = body.get('page', 'home')
+        nav_pid = _plugins.plugin_for_nav_page(target_page)
+        if nav_pid and not _plugins.is_plugin_enabled(nav_pid):
+            return web.json_response({'ok': False, 'error': '该功能已在插件中心关闭'}, status=409,
+                                     headers={'Cache-Control': 'no-store'})
         try:
             q_val = body.get('query')
             if q_val is not None:
                 try:
-                    res = client.navigate_screen(body.get('page', 'home'), body.get('section'), body.get('city'), q_val)
+                    res = client.navigate_screen(target_page, body.get('section'), body.get('city'), q_val)
                 except TypeError:
-                    res = client.navigate_screen(body.get('page', 'home'), body.get('section'), body.get('city'))
+                    res = client.navigate_screen(target_page, body.get('section'), body.get('city'))
             else:
-                res = client.navigate_screen(body.get('page', 'home'), body.get('section'), body.get('city'))
+                res = client.navigate_screen(target_page, body.get('section'), body.get('city'))
         except ValueError as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         return web.json_response({'ok': True, **res})
+
+    async def internal_voice_say(request):
+        if request.remote not in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
+            return web.json_response({'ok': False, 'error': '仅限本机调用'}, status=403)
+        if request.headers.get('Origin') is not None or request.headers.get('X-TS-Internal') != '1':
+            return web.json_response({'ok': False, 'error': '仅限内部服务调用'}, status=403)
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        if body.get('clear_cache') is True:
+            return web.json_response({'ok': True, 'cleared': 0})
+        if isinstance(body.get('cancel_tag'), str):
+            ctag = body['cancel_tag'].strip()[:40]
+            if not ctag:
+                return web.json_response({'ok': False, 'error': 'cancel_tag 不能为空'}, status=400)
+            cancelled = client.cancel_internal_say(ctag) if hasattr(client, 'cancel_internal_say') else 0
+            return web.json_response({'ok': True, 'cancelled': cancelled})
+        text = body.get('text')
+        from_duck = body.get('from_duck') is True
+        tag = body.get('tag').strip()[:40] if isinstance(body.get('tag'), str) else ''
+        if not isinstance(text, str) or not text.strip():
+            return web.json_response({'ok': False, 'error': '缺少播报文本'}, status=400)
+        if hasattr(client, 'say_internal'):
+            asyncio.create_task(client.say_internal(text.strip()[:240], tag=tag, from_duck=from_duck))
+            return web.json_response({'ok': True, 'queued': True})
+        return web.json_response({'ok': False, 'error': '语音客户端未就绪'}, status=503)
 
     app.router.add_get('/', index)
     app.router.add_get('/v2', index)
@@ -955,6 +992,7 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_post('/api/end', action(client.end))
     app.router.add_post('/api/listening/finish', listening_finish)
     app.router.add_post('/api/navigate', navigate_page)
+    app.router.add_post('/api/voice/say', internal_voice_say)
     app.router.add_post('/api/abort', action(client.abort))
     app.router.add_post('/api/ptt/start', ptt_action(client.ptt_start))
     app.router.add_post('/api/ptt/stop', ptt_action(client.ptt_stop))

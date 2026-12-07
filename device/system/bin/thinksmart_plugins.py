@@ -462,8 +462,41 @@ def disabled_mcp_tools(flags: dict[str, bool] | None = None, path: str | Path | 
     return out
 
 
+_NAV_PAGE_ALIASES = {
+    'servers': 'server', 'monitor': 'server', '服务器': 'server', '服务器监控': 'server', '监控': 'server',
+    'blackboard': 'tutor', '讲题': 'tutor', 'ai讲题': 'tutor', '黑板': 'tutor',
+    'toolbox': 'tools', '工具': 'tools', '工具箱': 'tools', '学习工具': 'tools', '学习工具箱': 'tools',
+    'calc': 'calculator', '计算器': 'calculator', '科学计算器': 'calculator', '算草': 'calculator',
+    'dict': 'dictionary', '词典': 'dictionary', '英语词典': 'dictionary', '查单词': 'dictionary',
+    'sched': 'schedule', 'timetable': 'schedule', '课表': 'schedule', '课程表': 'schedule',
+    'currency': 'fx', 'exchange': 'fx', '汇率': 'fx', '汇率换算': 'fx',
+    'focus': 'timer', '计时': 'timer', '计时器': 'timer', '专注': 'timer', '番茄钟': 'timer',
+    '睡眠': 'sleep', '助眠': 'sleep',
+    'alarm': 'alarms', '闹钟': 'alarms',
+    'checkin': 'checkins', '吃药提醒': 'checkins', '用药提醒': 'checkins', '吃药打卡': 'checkins',
+    'countdowns': 'countdown', '倒数日': 'countdown',
+}
+
+
 def plugin_for_nav_page(page: str) -> str | None:
-    return _NAV_PAGE_TO_PLUGIN.get(str(page or '').strip().lower())
+    raw = str(page or '').strip().lower()
+    if not raw:
+        return None
+    canon = _NAV_PAGE_ALIASES.get(raw, raw)
+    pid = _NAV_PAGE_TO_PLUGIN.get(canon)
+    if pid:
+        return pid
+    for kw, mapped in (
+        ('服务器', 'server'), ('讲题', 'tutor'), ('计算器', 'calculator'),
+        ('词典', 'dictionary'), ('单词', 'dictionary'), ('音标', 'dictionary'),
+        ('课表', 'schedule'), ('课程表', 'schedule'), ('汇率', 'fx'),
+        ('计时', 'timer'), ('专注', 'timer'), ('睡眠', 'sleep'), ('助眠', 'sleep'),
+        ('闹钟', 'alarms'), ('吃药', 'checkins'), ('打卡', 'checkins'), ('倒数日', 'countdown'),
+        ('工具箱', 'tools'),
+    ):
+        if kw in raw:
+            return _NAV_PAGE_TO_PLUGIN.get(mapped)
+    return None
 
 
 def build_local_status(flags: dict[str, bool] | None = None, path: str | Path | None = None) -> dict:

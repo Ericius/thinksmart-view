@@ -25,7 +25,7 @@
   async function syncPluginsOnBoot() {
     if (!isXZ) return;
     try {
-      const r = await fetch('/api/plugins', { cache: 'no-store' });
+      const r = await fetch('/api/plugins?lite=1', { cache: 'no-store' });
       const j = await r.json().catch(() => null);
       if (j && j.ok && j.flags) {
         window.__tsPlugins = j.flags;

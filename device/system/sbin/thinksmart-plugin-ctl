@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 try:
     import fcntl
@@ -254,13 +255,24 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
     active_mb = 0.0
     saved_est_mb = 0.0
     live_meta: dict[str, tuple[bool | None, bool | None, float | None]] = {}
-    snapshots = {
-        scope: _query_unit_properties(scope, tuple(
-            unit for spec in tp.PLUGIN_SPECS if spec['kind'] == 'service' and spec['scope'] == scope
-            for unit in spec['units'] if unit not in tp.FORBIDDEN_UNITS
-        ))
-        for scope in ('system', 'user')
-    }
+    sys_units = tuple(
+        unit for spec in tp.PLUGIN_SPECS if spec['kind'] == 'service' and spec['scope'] == 'system'
+        for unit in spec['units'] if unit not in tp.FORBIDDEN_UNITS
+    )
+    user_units = tuple(
+        unit for spec in tp.PLUGIN_SPECS if spec['kind'] == 'service' and spec['scope'] == 'user'
+        for unit in spec['units'] if unit not in tp.FORBIDDEN_UNITS
+    )
+    if _no_systemctl():
+        snapshots = {
+            'system': _query_unit_properties('system', sys_units),
+            'user': _query_unit_properties('user', user_units),
+        }
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_sys = pool.submit(_query_unit_properties, 'system', sys_units)
+            fut_usr = pool.submit(_query_unit_properties, 'user', user_units)
+            snapshots = {'system': fut_sys.result(), 'user': fut_usr.result()}
     for spec in tp.PLUGIN_SPECS:
         pid = spec['id']
         en = bool(raw.get(pid, True))

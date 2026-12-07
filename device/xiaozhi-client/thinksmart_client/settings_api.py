@@ -429,6 +429,9 @@ def register(app, client, origin_ok):
         except Exception:
             return web.json_response({'ok': False, 'error': '请求内容无法解析'}, status=400)
         act = str(body.get('action') or 'save').strip().lower()
+        if act not in ('save', 'test'):
+            return web.json_response({'ok': False, 'error': '不支持的操作类型'}, status=400,
+                                     headers={'Cache-Control': 'no-store'})
         payload = {k: v for k, v in body.items() if k != 'action'}
         endpoint = '/api/music/subsonic/test' if act == 'test' else '/api/music/subsonic/config'
         st, data = await ask(MUSIC + endpoint, payload, timeout=10.0)

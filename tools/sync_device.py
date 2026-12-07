@@ -821,7 +821,7 @@ def _local_git_meta() -> dict:
     return meta
 
 
-def cmd_apply(host: str, key: str, diffs: list[dict], stale: list[dict], do_verify: bool, port: int = 0) -> None:
+def cmd_apply(host: str, key: str, diffs: list[dict], stale: list[dict], do_verify: bool, port: int = 0, *, sync_meta_when_clean: bool = False) -> None:
     sync_meta = _local_git_meta()
     if diffs:
         buf = io.BytesIO()
@@ -845,11 +845,36 @@ def cmd_apply(host: str, key: str, diffs: list[dict], stale: list[dict], do_veri
     remote_apply = f"""
 import base64, hashlib, io, json, os, pwd, shutil, subprocess, sys, tarfile, tempfile, time, urllib.request
 
-MANIFEST = {json.dumps(manifest)}
-STALE = {json.dumps(stale)}
+MANIFEST = {repr(manifest)}
+STALE = {repr(stale)}
 TAR_B64 = '{b64}'
 DO_VERIFY = {bool(do_verify)}
-SYNC_META = {json.dumps(sync_meta)}
+SYNC_META = {repr(sync_meta)}
+SYNC_META_WHEN_CLEAN = {bool(sync_meta_when_clean)}
+
+def _write_installed_meta():
+    os.makedirs('/var/lib/thinksmart-ota', mode=0o755, exist_ok=True)
+    inst_payload = {{
+        'version': SYNC_META.get('version') or '1.0.0',
+        'commit': SYNC_META.get('commit') or '',
+        'short': SYNC_META.get('short') or '',
+        'channel': 'release',
+        'subject': SYNC_META.get('subject') or '',
+        'worktree_dirty': SYNC_META.get('worktree_dirty', True),
+        'installed_at': int(time.time()),
+    }}
+    inst_p = '/var/lib/thinksmart-ota/installed.json'
+    fd_i, tmp_i = tempfile.mkstemp(prefix='.installed.', dir='/var/lib/thinksmart-ota')
+    try:
+        with os.fdopen(fd_i, 'w', encoding='utf-8') as f_i:
+            f_i.write(json.dumps(inst_payload, ensure_ascii=False, indent=2) + '\\n')
+        os.chmod(tmp_i, 0o644)
+        os.replace(tmp_i, inst_p)
+    except Exception:
+        try:
+            os.unlink(tmp_i)
+        except OSError:
+            pass
 
 ubuntu_pw = pwd.getpwnam('ubuntu')
 UID_U, GID_U = ubuntu_pw.pw_uid, ubuntu_pw.pw_gid
@@ -1267,33 +1292,36 @@ if MANIFEST or STALE:
         run(['/usr/local/sbin/thinksmart-oom-protect'], check=False)
 
     try:
-        os.makedirs('/var/lib/thinksmart-ota', mode=0o755, exist_ok=True)
-        inst_payload = {{
-            'version': SYNC_META.get('version') or '1.0.0',
-            'commit': SYNC_META.get('commit') or '',
-            'short': SYNC_META.get('short') or '',
-            'channel': 'release',
-            'subject': SYNC_META.get('subject') or '',
-            'worktree_dirty': SYNC_META.get('worktree_dirty', True),
-            'installed_at': int(time.time()),
-        }}
-        inst_p = '/var/lib/thinksmart-ota/installed.json'
-        fd_i, tmp_i = tempfile.mkstemp(prefix='.installed.', dir='/var/lib/thinksmart-ota')
-        try:
-            with os.fdopen(fd_i, 'w', encoding='utf-8') as f_i:
-                f_i.write(json.dumps(inst_payload, ensure_ascii=False, indent=2) + '\\n')
-            os.chmod(tmp_i, 0o644)
-            os.replace(tmp_i, inst_p)
-        except Exception:
-            try:
-                os.unlink(tmp_i)
-            except OSError:
-                pass
+        _write_installed_meta()
     except Exception:
         pass
 
     print(f'SYNCED {{len(MANIFEST)}} updated + {{len(STALE)}} pruned files across modules {{touched_mods}} (backup: {{bk}})')
 else:
+    if SYNC_META_WHEN_CLEAN:
+        try:
+            cur_inst = {{}}
+            if os.path.isfile('/var/lib/thinksmart-ota/installed.json'):
+                cur_inst = json.loads(open('/var/lib/thinksmart-ota/installed.json', 'r', encoding='utf-8').read())
+            want_keys = (
+                SYNC_META.get('version') or '1.0.0',
+                SYNC_META.get('commit') or '',
+                SYNC_META.get('short') or '',
+                SYNC_META.get('subject') or '',
+                bool(SYNC_META.get('worktree_dirty', True)),
+            )
+            cur_keys = (
+                cur_inst.get('version') or '1.0.0',
+                cur_inst.get('commit') or '',
+                cur_inst.get('short') or '',
+                cur_inst.get('subject') or '',
+                bool(cur_inst.get('worktree_dirty', True)),
+            )
+            if cur_keys != want_keys:
+                _write_installed_meta()
+                print('SYNCED_META: updated installed.json to match clean local commit')
+        except Exception:
+            pass
     print('NO_CHANGES_TO_APPLY')
 
 if DO_VERIFY:
@@ -1371,7 +1399,7 @@ def main():
             sys.exit(1)
 
     if args.apply or args.verify:
-        cmd_apply(args.host, args.key, diffs if args.apply else [], stale if args.apply else [], args.verify, port=args.port)
+        cmd_apply(args.host, args.key, diffs if args.apply else [], stale if args.apply else [], args.verify, port=args.port, sync_meta_when_clean=bool(args.apply and mods is None))
 
 
 if __name__ == "__main__":

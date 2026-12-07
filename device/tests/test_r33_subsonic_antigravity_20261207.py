@@ -622,7 +622,7 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
                 if not code:
                     continue
                 mode = JavaScriptCore.CheckSyntaxMode.SCRIPT
-                exc = ctx.check_syntax(code, len(code.encode('utf-8')), 'qqmusic.html', 1, mode)
+                _res, exc = ctx.check_syntax(code, len(code.encode('utf-8')), mode, 'qqmusic.html', 1)
                 self.assertIsNone(exc, f'JS syntax error: {exc}')
 
 

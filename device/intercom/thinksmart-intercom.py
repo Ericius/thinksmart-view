@@ -5110,6 +5110,8 @@ def _client_loopback_headers(with_origin: bool = False) -> dict:
 
 
 async def handle_alarms_get(request):
+    if not _plugin_enabled("alarms"):
+        return _plugin_disabled_resp(request, "家庭闹钟提醒")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5151,6 +5153,8 @@ async def handle_alarms_post(request):
         raise web.HTTPBadRequest()
 
     act = str(data.get("action") or "").strip()
+    if act not in ("stop", "snooze", "clear_missed") and not _plugin_enabled("alarms"):
+        return _plugin_disabled_resp(request, "家庭闹钟提醒")
     if act == "create":
         up_path = "/api/alarms/create"
         up_body = {
@@ -5202,6 +5206,8 @@ async def handle_alarms_post(request):
         return web.json_response({"ok": False, "error": "家里的屏幕暂时连不上"}, status=502)
 
 async def handle_countdowns_get(request):
+    if not _plugin_enabled("countdown"):
+        return _plugin_disabled_resp(request, "家庭倒数日")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5227,6 +5233,8 @@ async def handle_countdowns_get(request):
 
 
 async def handle_countdown_convert(request):
+    if not _plugin_enabled("countdown"):
+        return _plugin_disabled_resp(request, "家庭倒数日")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5245,14 +5253,20 @@ async def handle_countdown_convert(request):
 
 
 async def handle_countdown_save(request):
+    if not _plugin_enabled("countdown"):
+        return _plugin_disabled_resp(request, "家庭倒数日")
     return await _relay_small_post(request, "/api/home/countdowns", 4096)
 
 
 async def handle_countdown_pin(request):
+    if not _plugin_enabled("countdown"):
+        return _plugin_disabled_resp(request, "家庭倒数日")
     return await _relay_small_post(request, "/api/home/countdowns/pin", 1024)
 
 
 async def handle_countdown_delete(request):
+    if not _plugin_enabled("countdown"):
+        return _plugin_disabled_resp(request, "家庭倒数日")
     return await _relay_small_post(request, "/api/home/countdowns/delete", 1024)
 
 

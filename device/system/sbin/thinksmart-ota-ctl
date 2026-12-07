@@ -312,7 +312,7 @@ def _fetch_github_json(url: str, cfg: dict) -> dict:
         cfg,
         max_bytes=MAX_API_BYTES,
         headers={'Accept': 'application/vnd.github+json'},
-        timeout=15,
+        timeout=8,
     )
     data = json.loads(raw.decode('utf-8'))
     if not isinstance(data, dict):
@@ -386,6 +386,7 @@ def _check_remote(cfg: dict) -> dict:
             }
         raise
     tag = str(rel.get('tag_name') or '').strip()
+    tag_q = urllib.parse.quote(tag, safe='')
     tag_version = _version_key(tag)
     if not tag_version or rel.get('draft') or rel.get('prerelease'):
         raise RuntimeError('GitHub 没有返回有效的正式稳定版')
@@ -401,7 +402,7 @@ def _check_remote(cfg: dict) -> dict:
     elif inst.get('worktree_dirty') is True:
         message = f'设备上有尚未发布的本地修改，已暂缓安装稳定版 {tag}'
     else:
-        c_tag = _fetch_github_json(f'https://api.github.com/repos/{repo}/commits/{tag}', cfg)
+        c_tag = _fetch_github_json(f'https://api.github.com/repos/{repo}/commits/{tag_q}', cfg)
         sha = str(c_tag.get('sha') or '').strip().lower()
         if not _SHA_RE.fullmatch(sha):
             raise RuntimeError('无法验证正式版的提交编号')
@@ -439,7 +440,7 @@ def _check_remote(cfg: dict) -> dict:
         'subject': rel_name,
         'notes': notes,
         'published_at': pub_at,
-        'html_url': f'https://github.com/{repo}/releases/tag/{tag}',
+        'html_url': f'https://github.com/{repo}/releases/tag/{tag_q}',
         'download_url': dl_url,
         'available': bool(dl_url),
         'no_release': False,
@@ -643,7 +644,7 @@ def _wait_port(port: int, secs: float = DEFAULT_PORT_WAIT) -> None:
     raise RuntimeError(f'服务端口 {port} 未就绪（等了 {int(secs)} 秒）')
 
 
-def _restart_aux(touched_paths: list[str], intercom_busy: bool) -> None:
+def _restart_aux(touched_paths: list[str], intercom_busy: bool, *, is_rollback: bool = False) -> None:
     """Restart the running helper daemons whose program or unit file changed (same list as tools/sync_device.py)."""
     touched = set(touched_paths)
     units = {_unit_of_path(p) for p in touched}
@@ -681,34 +682,50 @@ def _restart_aux(touched_paths: list[str], intercom_busy: bool) -> None:
             if rc_a:
                 continue
             rc, _, err = _run_cmd(['systemctl', 'restart', unit], timeout=20)
-        if rc:
+        if rc and not is_rollback:
             raise RuntimeError(f'{unit} 失败: {err or rc}')
 
 
-def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_prefix: str) -> None:
+_SHARED_LIB_MODS = {
+    '/usr/local/bin/thinksmart_subsonic.py': {'qqmusic'},
+    '/usr/local/bin/thinksmart_ota.py': {'client', 'admin'},
+    '/usr/local/bin/thinksmart_plugins.py': {'home', 'client', 'intercom', 'admin', 'tutor'},
+    '/usr/local/bin/thinksmart_display.py': {'client'},
+    '/usr/local/bin/thinksmart_http.py': {'home', 'client', 'intercom', 'admin', 'qqmusic', 'monitor', 'study', 'tutor'},
+}
+
+
+def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_prefix: str, *, is_rollback: bool = False) -> None:
     if _no_systemd():
         return
     need_sys_reload = any(p.startswith('/etc/systemd/system/') for p in touched_paths)
     need_user_reload = any(p.startswith(('/home/ubuntu/.config/systemd/user/', '/etc/systemd/user/')) for p in touched_paths)
     def checked(result, label):
         rc, _, err = result
-        if rc:
+        if rc and not is_rollback:
             raise RuntimeError(f'{label} 失败: {err or rc}')
 
     if need_sys_reload:
         checked(_run_cmd(['systemctl', 'daemon-reload'], timeout=15), '系统单元重载')
+        if not is_rollback:
+            for sock_u in (
+                'thinksmart-plugin-ctl.socket',
+                'thinksmart-ota-ctl.socket',
+                'thinksmart-storage-maint.socket',
+            ):
+                if f'/etc/systemd/system/{sock_u}' in touched_paths:
+                    _run_cmd(['systemctl', 'enable', '--now', sock_u], timeout=10)
     if need_user_reload:
         checked(_run_user_systemctl(['daemon-reload'], timeout=15), '用户单元重载')
     if any(p.startswith('/etc/udev/rules.d/') for p in touched_paths):
         _run_cmd(['udevadm', 'control', '--reload'], timeout=10)
 
     extra_mods = set()
-    if any(p.startswith('/usr/local/bin/thinksmart_') for p in touched_paths):
-        extra_mods.update({'home', 'client', 'intercom', 'admin'})
-    if '/usr/local/bin/thinksmart_subsonic.py' in touched_paths:
-        extra_mods.add('qqmusic')
-    if '/usr/local/bin/thinksmart_http.py' in touched_paths:
-        extra_mods.update({'qqmusic', 'monitor', 'study', 'tutor'})
+    for p in touched_paths:
+        if p in _SHARED_LIB_MODS:
+            extra_mods.update(_SHARED_LIB_MODS[p])
+        elif p.startswith('/usr/local/bin/thinksmart_'):
+            extra_mods.update({'home', 'client', 'intercom', 'admin'})
     changed_units = {_unit_of_path(p) for p in touched_paths} - {''}
     extra_mods.update(_UNIT_MOD[u] for u in changed_units if u in _UNIT_MOD)
     want_set = set(touched_mods) | extra_mods
@@ -717,40 +734,51 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
 
     for mod in ordered:
         if intercom_busy and mod in ('intercom', 'client'):
+            if is_rollback:
+                continue
             raise RuntimeError('可视对讲已开始，暂缓重启相关服务')
         spec = MOD_RESTARTS.get(mod)
         if not spec:
             continue
         kind, unit = spec
         if unit in ota.FORBIDDEN_RESTART_UNITS:
+            if is_rollback:
+                continue
             raise RuntimeError(f'安全红线阻止重启服务: {unit}')
         pid = MOD_PLUGIN_ID.get(mod)
         if pid and _ts_plugins is not None and not _ts_plugins.is_plugin_enabled(pid):
             continue
         restarted = False
         if kind == 'user':
-            checked(_run_user_systemctl(['restart', unit], timeout=20), unit)
-            restarted = True
+            rc, _, err = _run_user_systemctl(['restart', unit], timeout=20)
+            checked((rc, '', err), unit)
+            restarted = (rc == 0)
         elif kind == 'sys':
             _, u_en, _ = _run_cmd(['systemctl', 'is-enabled', unit], timeout=5)
             if u_en in ('disabled', 'masked'):
                 continue
-            checked(_run_cmd(['systemctl', 'restart', unit], timeout=20), unit)
-            restarted = True
+            rc, _, err = _run_cmd(['systemctl', 'restart', unit], timeout=20)
+            checked((rc, '', err), unit)
+            restarted = (rc == 0)
         elif kind == 'sys_if_active':
             rc_a, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', unit], timeout=5)
             if rc_a == 0:
-                checked(_run_cmd(['systemctl', 'restart', unit], timeout=20), unit)
-                restarted = True
+                rc, _, err = _run_cmd(['systemctl', 'restart', unit], timeout=20)
+                checked((rc, '', err), unit)
+                restarted = (rc == 0)
         if restarted and mod in MOD_PORTS:
-            _wait_port(MOD_PORTS[mod], MOD_PORT_WAIT.get(mod, DEFAULT_PORT_WAIT))
+            try:
+                _wait_port(MOD_PORTS[mod], MOD_PORT_WAIT.get(mod, DEFAULT_PORT_WAIT))
+            except RuntimeError:
+                if not is_rollback:
+                    raise
 
     if not intercom_busy and not os.path.exists('/run/user/1000/uxplay-mirroring-active'):
         if any(m in touched_mods for m in ('kiosk', 'home', 'client', 'monitor', 'qqmusic')) or 'thinksmart-kiosk.service' in changed_units:
             rc_k, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-kiosk.service'], timeout=5)
             if rc_k == 0:
                 checked(_run_cmd(['systemctl', 'restart', 'thinksmart-kiosk.service'], timeout=15), '触控屏')
-    _restart_aux(touched_paths, intercom_busy)
+    _restart_aux(touched_paths, intercom_busy, is_rollback=is_rollback)
 
 
 def _diagnose_issues(script: str = DIAGNOSE_SCRIPT) -> dict | None:
@@ -858,11 +886,11 @@ def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True)
 
     _clean_pycache(root_prefix)
     _commit_hub_git(root_prefix)
-    if restart:
-        _restart_modules(touched_mods, touched_paths, root_prefix)
     prev_inst = meta.get('installed_prev')
     if isinstance(prev_inst, dict):
         ota.atomic_write_json(ota.ota_state_dir() / 'installed.json', prev_inst, mode=0o644)
+    if restart:
+        _restart_modules(touched_mods, touched_paths, root_prefix, is_rollback=True)
     return meta, touched_mods, touched_paths
 
 
@@ -983,7 +1011,6 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') 
     baseline = _health_baseline(dev_dir)
     # Leave a durable recovery record before modifying the first installed file.
     ota.atomic_write_json(_pending_path(), {'backup': bk_dir.name}, mode=0o600)
-    _prune_old_backups(backups_dir, keep=3)
     try:
         _save_state(busy=True, state='installing', progress=68, append_log=f'已备份 {len(bk_items)} 项，正在写入更新文件…')
         for it in changed:
@@ -1005,22 +1032,28 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') 
         }
         ota.atomic_write_json(ota.ota_state_dir() / 'installed.json', new_inst, mode=0o644)
         _remove_pending()
+        _prune_old_backups(backups_dir, keep=3)
     except Exception as exc:
         msg = str(exc)[:220]
         with contextlib.suppress(OSError):
             _save_state(busy=True, state='rolling_back', progress=95, append_log=f'更新失败（{msg}），正在自动回滚…')
-        meta, _, _ = _restore_backup(bk_dir, root_prefix)
-        _remove_pending()
-        _consume_backup(bk_dir, meta, 'failed')
+        rb_ok = False
+        try:
+            meta, _, _ = _restore_backup(bk_dir, root_prefix)
+            _remove_pending()
+            _consume_backup(bk_dir, meta, 'failed')
+            rb_ok = True
+        except Exception as rb_exc:
+            msg = f'{msg}; 回滚异常: {rb_exc}'[:220]
         return _save_state(
             busy=False,
             state='error',
             progress=0,
-            rolled_back=True,
+            rolled_back=rb_ok,
             last_error=msg,
             check=None,
-            message=f'更新失败，已自动回滚至原版本（{msg}）',
-            append_log='已自动回滚至更新前版本并恢复服务。',
+            message=(f'更新失败，已自动回滚至原版本（{msg}）' if rb_ok else f'更新及回滚发生异常（{msg}）'),
+            append_log=('已自动回滚至更新前版本并恢复服务。' if rb_ok else f'回滚过程遇到异常：{msg}'),
         )
     if 'hub' in touched_mods:
         _commit_hub_git(root_prefix)

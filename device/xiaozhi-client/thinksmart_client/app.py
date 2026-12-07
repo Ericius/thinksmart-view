@@ -298,6 +298,10 @@ class Client:
         self._airplay_pref = cfg.get('airplay') if isinstance(cfg.get('airplay'), bool) else None
         self.airplay_state = None
         self.airplay_lock = asyncio.Lock()
+        self._plugins_watch_sig = None
+        self._plugins_watch_at = 0.0
+        self._internal_say_gen = 0
+        self._internal_say_tags: dict[str, int] = {}
         self._suppress_followup_once = False
         bridge.register_client(self)
 
@@ -2477,6 +2481,96 @@ class Client:
         await asyncio.shield(ring['task'])
         return True
 
+    def cancel_internal_say(self, tag: str) -> int:
+        t = str(tag or '').strip()
+        if not t:
+            return 0
+        self._internal_say_gen += 1
+        self._internal_say_tags[t] = self._internal_say_gen
+        return 1
+
+    async def say_internal(self, text: str, tag: str = '', from_duck: bool = False):
+        tag_s = str(tag or '').strip()
+        start_gen = self._internal_say_gen
+        try:
+            busy = (
+                self.in_turn()
+                or self.uploading
+                or self.awaiting_text
+                or bool(self.ring)
+                or self._intercom_active()
+                or os.path.exists('/run/user/1000/uxplay-mirroring-active')
+                or os.path.exists('/run/user/1000/uxplay-audio-active')
+            )
+            if busy:
+                return False
+            raw = await self._speech(str(text or '')[:240])
+            if not raw:
+                return False
+            if tag_s and self._internal_say_tags.get(tag_s, 0) > start_gen:
+                return False
+            if self.in_turn() or self.uploading or self.ring or self._intercom_active():
+                return False
+            clips = await asyncio.to_thread(self._clip_sound, raw)
+            if not clips:
+                return False
+            self.audio.player.push(np.concatenate(clips))
+            return True
+        except Exception:
+            log.debug('say_internal failed', exc_info=True)
+            return False
+        finally:
+            if from_duck:
+                await self._unduck_music_study()
+
+    async def _unduck_music_study(self):
+        try:
+            shared = self._get_http_sess()
+            t_out = aiohttp.ClientTimeout(total=1.5)
+            body = {'action': 'unduck', 'source': 'study'}
+            if shared is not None:
+                async with shared.post('http://127.0.0.1:8091/api/music/control', json=body, timeout=t_out) as r:
+                    await r.read()
+            else:
+                async with aiohttp.ClientSession(timeout=t_out, trust_env=False) as s:
+                    async with s.post('http://127.0.0.1:8091/api/music/control', json=body, timeout=t_out) as r:
+                        await r.read()
+        except Exception:
+            pass
+
+    async def _sync_external_plugins(self, now: float):
+        if now - getattr(self, '_plugins_watch_at', 0.0) < 2.0:
+            return
+        self._plugins_watch_at = now
+        from . import plugins
+        p = plugins.plugins_file_path()
+        if p is None:
+            return
+        try:
+            st = p.stat()
+            sig = (True, st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = (False, 0, 0)
+        if self._plugins_watch_sig is None:
+            self._plugins_watch_sig = sig
+            return
+        if sig == self._plugins_watch_sig:
+            return
+        self._plugins_watch_sig = sig
+        flags = plugins.effective_flags()
+        self.events.publish('plugins', {'flags': flags})
+        ap_state = self.airplay_state
+        if isinstance(ap_state, dict) and bool(ap_state.get('enabled')) != bool(flags.get('airplay', True)):
+            asyncio.create_task(self.refresh_airplay(force=True))
+        ring = self.ring
+        if ring and not ring.get('closing') and not ring['stop'].is_set():
+            items = ring.get('items') or ()
+            if items and all(
+                not flags.get('checkins' if str(it.get('label') or '').startswith(('吃药提醒 · ', '[吃药提醒]')) else 'alarms', True)
+                for it in items
+            ):
+                ring['stop'].set()
+
     # ---- models (the hub's local-only /kiosk/llm endpoints) ----
 
     async def _hub_http(self, path, body=None):
@@ -2609,6 +2703,7 @@ class Client:
                         log.info('alarm: asking the phone to pause')
                         await self.bt.pause()
                 now = time.monotonic()
+                await self._sync_external_plugins(now)
                 stalled = self.audio.stalled()
                 if stalled:
                     # PipeWire restarted (or died): the streams won't come back by themselves. systemd

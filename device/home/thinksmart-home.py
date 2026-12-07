@@ -4200,6 +4200,22 @@ def make_app(inbox=None, countdowns=None):
             with contextlib.suppress(Exception):
                 await _post_json(sess, f'{MUSIC}/control', {'action': 'unduck', 'source': 'study'}, 1.5)
 
+    def _plg_on(pid: str) -> bool:
+        return (_ts_plugins is None) or _ts_plugins.is_plugin_enabled(pid)
+
+    def _plg_off_resp(msg: str):
+        return web.json_response({'ok': False, 'error': msg}, status=503, headers={'Cache-Control': 'no-store'})
+
+    async def _voice_say_internal(sess, payload: dict, timeout_s: float = 3.0):
+        if sess is None or getattr(sess, 'closed', False):
+            return 0, None
+        hdrs = {'X-TS-Internal': '1'}
+        if _plg_on('study'):
+            st_c, data = await _post_json(sess, f'{STUDY}/api/voice/say', payload, timeout_s, hdrs)
+            if st_c != 0:
+                return st_c, data
+        return await _post_json(sess, f'{CLIENT_API}/api/voice/say', payload, timeout_s, hdrs)
+
     async def _cancel_timer_voice_say():
         if not timer_say_sent[0]:
             return
@@ -4207,7 +4223,7 @@ def make_app(inbox=None, countdowns=None):
         sess = app.get(SESSION)
         if sess is not None and not sess.closed:
             with contextlib.suppress(Exception):
-                await _post_json(sess, f'{STUDY}/api/voice/say', {'cancel_tag': 'timer_alarm'}, 1.5, {'X-TS-Internal': '1'})
+                await _voice_say_internal(sess, {'cancel_tag': 'timer_alarm'}, 1.5)
 
     def _schedule_unduck_check():
         lp = app_loop[0]
@@ -4362,14 +4378,14 @@ def make_app(inbox=None, countdowns=None):
                 if ducked:
                     say_body['from_duck'] = True
                 timer_say_sent[0] = True
-                st_code, _ = await _post_json(sess, f'{STUDY}/api/voice/say', say_body, 3.0, {'X-TS-Internal': '1'})
+                st_code, _ = await _voice_say_internal(sess, say_body, 3.0)
                 if st_code != 200:
                     timer_say_sent[0] = False
                 else:
                     handed_to_study = ducked
                     if alarm_cancel_ev.is_set() or _alarm_stale(alarm_seq):
                         timer_say_sent[0] = False
-                        await _post_json(sess, f'{STUDY}/api/voice/say', {'cancel_tag': 'timer_alarm'}, 1.5, {'X-TS-Internal': '1'})
+                        await _voice_say_internal(sess, {'cancel_tag': 'timer_alarm'}, 1.5)
         finally:
             if ducked:
                 timer_duck_count[0] = max(0, timer_duck_count[0] - 1)
@@ -5096,6 +5112,8 @@ def make_app(inbox=None, countdowns=None):
         body = await body_of(request)
         act = str(body.get('action') or '').strip().lower()
         if act == 'start':
+            if not _plg_on('focus'):
+                return _plg_off_resp('专注计时插件已关闭')
             lbl = body.get('label', '')
             if not isinstance(lbl, str):
                 raise web.HTTPBadRequest()
@@ -5215,6 +5233,8 @@ def make_app(inbox=None, countdowns=None):
             return _json_etag_resp(request, data)
         body = await body_of(request)
         act = str(body.get('action') or '').strip().lower()
+        if act not in ('stop', 'snooze', 'clear_missed') and not _plg_on('alarms'):
+            return _plg_off_resp('桌面闹钟管理插件已关闭')
         route_map = {
             'create': ('/api/alarms/create', {
                 k: body[k] for k in ('kind', 'time', 'days_from_today', 'date', 'hours', 'minutes', 'seconds',
@@ -5325,8 +5345,8 @@ def make_app(inbox=None, countdowns=None):
                 clip_player.stop()
                 await _unduck_home_audio_if_idle()
                 # read the message out once (shared voice channel: never over XiaoZhi / a call / AirPlay)
-                status, _ = await _post_json(request.app[SESSION], f'{STUDY}/api/voice/say',
-                                             {'text': f'{item.get("who") or ""}留言：{item["text"]}'[:240]}, 3.0, {'X-TS-Internal': '1'})
+                status, _ = await _voice_say_internal(request.app[SESSION],
+                                                        {'text': f'{item.get("who") or ""}留言：{item["text"]}'[:240]}, 3.0)
                 if status != 200:
                     LOG.warning('message read-out not queued (HTTP %s)', status)
         _forget_state()
@@ -5660,7 +5680,7 @@ def make_app(inbox=None, countdowns=None):
             if time.time() - (m.get('due') or 0) <= 3600:   # read it out once (not when it is hours late)
                 who = m.get('who') or ''
                 say = f'{who}，提醒你：{m["text"]}' if who else f'提醒：{m["text"]}'
-                status, _ = await _post_json(app[SESSION], f'{STUDY}/api/voice/say', {'text': say[:240]}, 3.0, {'X-TS-Internal': '1'})
+                status, _ = await _voice_say_internal(app[SESSION], {'text': say[:240]}, 3.0)
                 if status != 200:
                     LOG.warning('reminder read-out not queued (HTTP %s)', status)
             LOG.info('reminder shown (%d chars)', len(m['text']))
@@ -5939,6 +5959,8 @@ def make_app(inbox=None, countdowns=None):
         return web.json_response(res)
 
     async def post_countdown(request):
+        if not _plg_on('countdown'):
+            return _plg_off_resp('家庭倒数日插件已关闭')
         body = await body_of(request)
         try:
             item = await _io(countdowns.upsert, body)
@@ -5952,6 +5974,8 @@ def make_app(inbox=None, countdowns=None):
         return web.json_response({'ok': True, 'item': item, 'seq': countdowns.version})
 
     async def post_countdown_pin(request):
+        if not _plg_on('countdown'):
+            return _plg_off_resp('家庭倒数日插件已关闭')
         body = await body_of(request)
         try:
             item = await _io(countdowns.set_pin, body.get('id'), body.get('pinned'))
@@ -5965,6 +5989,8 @@ def make_app(inbox=None, countdowns=None):
         return web.json_response({'ok': True, 'item': item, 'seq': countdowns.version})
 
     async def post_countdown_delete(request):
+        if not _plg_on('countdown'):
+            return _plg_off_resp('家庭倒数日插件已关闭')
         body = await body_of(request)
         if body.get('clear_expired') is True:
             try:
@@ -5987,6 +6013,8 @@ def make_app(inbox=None, countdowns=None):
     async def post_countdown_tool(request):
         """小麦语音桥接：增删查置顶与打开倒数日页面（不含法定节假日，只管家里自己的日子）。"""
         internal(request)
+        if not _plg_on('countdown'):
+            return _plg_off_resp('家庭倒数日插件已关闭')
         body = await body_of(request)
         act = str(body.get('action') or 'list').strip().lower()
         want_open = bool(body.get('open_ui')) or act in ('open', 'open_ui', 'show')
@@ -6493,6 +6521,8 @@ def make_app(inbox=None, countdowns=None):
                 fut_obj.exception()
 
     async def get_dict_lookup(request):
+        if not _plg_on('dict'):
+            return _plg_off_resp('英语词典与生词本插件已关闭')
         toolbox_last_mono[0] = time.monotonic()
         toolbox_dirty[0] = True
         q = ' '.join(str(request.query.get('q') or '').strip().split())[:60]
@@ -6753,6 +6783,8 @@ def make_app(inbox=None, countdowns=None):
 
     async def get_dict_tts(request):
         nonlocal tts_memo_bytes
+        if not _plg_on('dict'):
+            return _plg_off_resp('英语词典与生词本插件已关闭')
         toolbox_last_mono[0] = time.monotonic()
         toolbox_dirty[0] = True
         w = ' '.join(str(request.query.get('word') or '').strip().split())[:220]
@@ -7000,6 +7032,8 @@ def make_app(inbox=None, countdowns=None):
         return rates, ' + '.join(sources), quote_time
 
     async def get_fx_rates(request):
+        if not _plg_on('fx'):
+            return _plg_off_resp('实时汇率换算插件已关闭')
         force = str(request.query.get('refresh') or '').strip().lower() in ('1', 'true', 'yes')
         now_m = time.monotonic()
         now_ts = int(time.time())
@@ -7080,6 +7114,8 @@ def make_app(inbox=None, countdowns=None):
             if etag_matches(request.headers.get('If-None-Match'), et):
                 return web.Response(status=304, headers=hdrs)
             return web.Response(body=vocab_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
+        if not _plg_on('dict'):
+            return _plg_off_resp('英语词典与生词本插件已关闭')
         body = await body_of(request)
         act = str(body.get('action') or 'toggle').strip()
         w = str(body.get('w') or '').strip()[:48]
@@ -7112,6 +7148,8 @@ def make_app(inbox=None, countdowns=None):
     ipa_inflight: dict[int, asyncio.Future] = {}
 
     async def get_dict_ipa(request):
+        if not _plg_on('dict'):
+            return _plg_off_resp('英语词典与生词本插件已关闭')
         toolbox_last_mono[0] = time.monotonic()
         toolbox_dirty[0] = True
         raw_id = str(request.match_info.get('id') or '').strip().lower()
@@ -7314,6 +7352,8 @@ def make_app(inbox=None, countdowns=None):
             if etag_matches(request.headers.get('If-None-Match'), et):
                 return web.Response(status=304, headers=hdrs)
             return web.Response(body=sched_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
+        if not _plg_on('schedule'):
+            return _plg_off_resp('孩子双周课表插件已关闭')
         body = await body_of(request)
         act = str(body.get('action') or '').strip()
         kid_id = str(body.get('kid') or 'kid1').strip()
@@ -7869,6 +7909,8 @@ def make_app(inbox=None, countdowns=None):
         if now_dt is None:
             now_dt = dt.datetime.now(LOCAL_TZ)
         today_s = _checkin_day_str(now_dt)
+        if not _plg_on('checkins'):
+            return {'day': today_s, 'total': 0, 'done': 0, 'pending': 0, 'due_now': 0, 'due_label': '', 'next_label': '', 'item_count': 0}
         now_min = _now_eff_min(now_dt)
         prev_k = checkin_sum_memo['key']
         if (
@@ -7925,6 +7967,8 @@ def make_app(inbox=None, countdowns=None):
             if etag_matches(request.headers.get('If-None-Match'), et):
                 return web.Response(status=304, headers=hdrs)
             return web.Response(body=checkin_pub_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
+        if not _plg_on('checkins'):
+            return _plg_off_resp('吃药打卡提醒插件已关闭')
         body = await body_of(request)
         act = str(body.get('action') or '').strip()
         need_alarm_sync = False

@@ -36,6 +36,11 @@ def effective_flags(path=None) -> dict[str, bool]:
     return m.effective_flags(path=path) if m is not None else {}
 
 
+def plugins_file_path(path=None) -> Path | None:
+    m = _load_mod()
+    return m.plugins_file_path(path=path) if m is not None else None
+
+
 def has_profile() -> bool:
     m = _load_mod()
     return m is not None and m.plugins_file_path().is_file()

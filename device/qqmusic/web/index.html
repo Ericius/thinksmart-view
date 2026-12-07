@@ -2329,7 +2329,7 @@ function switchTab(tab) {
   }
   if (tab === 'library') {
     if (!libraryLoaded) {
-      loadMine(true);
+      loadLibrary(true);
     } else {
       renderLibraryView(false);
     }
@@ -2588,9 +2588,14 @@ async function pollStatus(force = false, allowHidden = false) {
         favMid = '';
         if (typeof plTracksCache !== 'undefined' && plTracksCache && typeof plTracksCache.delete === 'function') {
           plTracksCache.delete('dir_201');
+          plTracksCache.delete('subsonic:starred');
         }
         if (typeof currentTab !== 'undefined' && currentTab === 'mine' && String(selectedPlId || '') === 'dir_201' && typeof loadMine === 'function') {
           loadMine(true);
+        }
+        if (typeof currentTab !== 'undefined' && currentTab === 'library' && libSource === 'nas' && libNasView === 'subsonic:starred') {
+          const btn = document.querySelector('#libSubChips .chip[data-subid="subsonic:starred"]') || null;
+          selectLibNasView('subsonic:starred', btn, true);
         }
       }
     }
@@ -2725,8 +2730,7 @@ async function pollStatus(force = false, allowHidden = false) {
         if (!st.subsonic.active) libNasView = 'subsonic:random';
         renderSearchSourceChips();
         libraryLoaded = false;
-        mineLoadedForAcc = '';
-        if (isPageActive()) loadMine(true);
+        if (isPageActive()) loadLibrary(true);
         else renderLibrarySourceCards();
       }
     }
@@ -2734,7 +2738,7 @@ async function pollStatus(force = false, allowHidden = false) {
     if (typeof st.usb_sig === 'string') {
       const hasMntUsb = myUsbTracks.some(t => String(t.url || '').startsWith('/mnt/usb/'));
       if (lastUsbSig === null) {
-        if (!loadingMine) {
+        if (!loadingLibrary) {
           lastUsbSig = st.usb_sig;
           myUsbMounted = st.usb_sig !== '0' || hasMntUsb;
           if ((st.usb_sig !== '0') !== hasMntUsb) {
@@ -2744,7 +2748,7 @@ async function pollStatus(force = false, allowHidden = false) {
               libSourceUserPicked = true;
               libFolder = '';
             }
-            loadMine(true);
+            loadLibrary(true);
           }
         }
       } else if (st.usb_sig !== lastUsbSig) {
@@ -2759,7 +2763,7 @@ async function pollStatus(force = false, allowHidden = false) {
         } else if (st.usb_sig === '0' && selectedPlId === 'usb') {
           selectedPlId = '';
         }
-        loadMine(true);
+        loadLibrary(true);
       }
     }
     if (typeof st.local_sig === 'string') {
@@ -2769,10 +2773,10 @@ async function pollStatus(force = false, allowHidden = false) {
         lastLocalSig = st.local_sig;
         clearTimeout(localSigTimer);
         localSigTimer = setTimeout(function again() {
-          if (!isPageActive()) { localSigTimer = 0; mineLoadedForAcc = ''; return; }
-          if (loadingMine) { localSigTimer = setTimeout(again, 2000); return; }
+          if (!isPageActive()) { localSigTimer = 0; libraryLoaded = false; return; }
+          if (loadingLibrary) { localSigTimer = setTimeout(again, 2000); return; }
           localSigTimer = 0;
-          loadMine(true);
+          loadLibrary(true);
         }, 4000);
       }
     }
@@ -3184,7 +3188,15 @@ function renderLyrics(lines, elapsed, mid) {
     firstRender = true;
     lrcUserTouchUntil = 0;
     box = document.getElementById('lyricsBox');
-    box.innerHTML = lines.map((l, i) => `<div class="lrc-line${/\S\s+\S/.test(l.text || '') ? ' ph' : ''}" id="lrc_${i}" onclick="seekToLyric(${Number(l.time) || 0})">${esc(l.text)}</div>`).join('');
+    box.innerHTML = lines.map((l, i) => {
+      const phCls = /\S\s+\S/.test(l.text || '') ? ' ph' : '';
+      const tVal = Number(l.time) || 0;
+      const unsynced = !!(l.unsynced || tVal >= 90000);
+      if (unsynced) {
+        return `<div class="lrc-line${phCls}" id="lrc_${i}" style="cursor:default">${esc(l.text)}</div>`;
+      }
+      return `<div class="lrc-line${phCls}" id="lrc_${i}" onclick="seekToLyric(${tVal})">${esc(l.text)}</div>`;
+    }).join('');
     lrcEls = Array.from(box.children);
   }
   let lo = 0, hi = lines.length - 1, activeIdx = 0;
@@ -3241,45 +3253,77 @@ function updateMineBackBtn() {
   if (b) b.style.display = String(selectedPlId || '').startsWith('subsonic:album:') ? 'inline-flex' : 'none';
 }
 
-let loadingMine = false, mineReqSeq = 0, plReqSeq = 0, mineRetryAfter = 0, libraryLoaded = false;
+let loadingMine = false, mineReqSeq = 0, plReqSeq = 0, mineRetryAfter = 0, libraryLoaded = false, loadingLibrary = false, libMetaReqSeq = 0, libRetryAfter = 0;
 const plTracksCache = new Map(), topTracksCache = new Map();
 const tracksSig = ts => (ts || []).map(t => t.mid || t.url || t.title || '').join('\x1f');
+function _applyLocalAndUsbPayload(data) {
+  myUsbTracks = data.usb_tracks || [];
+  myLocalTracks = myUsbTracks.filter(t => !isUsbTrack(t));
+  myUsbOnlyTracks = myUsbTracks.filter(isUsbTrack);
+  myUsbMounted = !!(data.usb_mounted || myUsbOnlyTracks.length > 0 || (lastUsbSig && lastUsbSig !== '0'));
+}
+async function loadLibrary(forceRefresh = false) {
+  if (!forceRefresh && (loadingLibrary || libraryLoaded)) return;
+  if (forceRefresh) {
+    plTracksCache.clear();
+    subAlbumsCache = [];
+    subAlbumsSortCache = '';
+  }
+  const reqSeq = ++libMetaReqSeq;
+  loadingLibrary = true;
+  try {
+    const params = forceRefresh ? 'qq=0&refresh_nas=1' : 'qq=0';
+    const res = await apiCached('localLibrary', `/api/music/playlists?${params}`, 8000, forceRefresh);
+    if (reqSeq !== libMetaReqSeq) return;
+    if (res && res.notModified && (myUsbTracks.length > 0 || mySubsonicPlaylists.length > 0)) {
+      libRetryAfter = 0;
+      if (currentTab === 'library' && forceRefresh) renderLibraryView(false);
+      return;
+    }
+    const data = res && res.data ? res.data : res;
+    if (!data || data.error) throw new Error((data && data.error) || 'library failed');
+    libRetryAfter = 0;
+    _applyLocalAndUsbPayload(data);
+    mySubsonicPlaylists = data.subsonic_playlists || [];
+    mySubsonicInfo = data.subsonic || null;
+    libraryLoaded = mySubsonicInfo?.ok !== false;
+    if (mySubsonicInfo) {
+      lastSubSig = `${mySubsonicInfo.active ? 1 : 0}|${mySubsonicInfo.enabled ? 1 : 0}|${mySubsonicInfo.name || ''}|${mySubsonicInfo.url || ''}`;
+    }
+    renderSearchSourceChips();
+    if (currentTab === 'library') renderLibraryView(forceRefresh);
+    else renderLibrarySourceCards();
+  } catch (e) {
+    if (reqSeq === libMetaReqSeq) {
+      libraryLoaded = false;
+      libRetryAfter = monoNow() + 10000;
+      renderLibrarySourceCards();
+      if (currentTab === 'library') renderLibraryView(false);
+    }
+  } finally {
+    if (reqSeq === libMetaReqSeq) loadingLibrary = false;
+  }
+}
 async function loadMine(forceRefresh = false, cloudRefresh = false) {
-  const library = currentTab === 'library';
-  if (!forceRefresh && (loadingMine || (library ? libraryLoaded : mineLoadedForAcc))) return;
-  if (forceRefresh) { plTracksCache.clear(); subAlbumsCache = []; subAlbumsSortCache = ''; }
+  if (!forceRefresh && (loadingMine || mineLoadedForAcc)) return;
+  if (forceRefresh) {
+    plTracksCache.delete('dir_201');
+  }
   const reqSeq = ++mineReqSeq;
   loadingMine = true;
   try {
-    const params = library ? (forceRefresh ? 'qq=0&refresh_nas=1' : 'qq=0') : (cloudRefresh ? 'nas=0&refresh=1' : 'nas=0');
-    const res = await apiCached(library ? 'localLibrary' : 'playlists', `/api/music/playlists?${params}`, 8000, forceRefresh || cloudRefresh);
+    const params = cloudRefresh ? 'nas=0&refresh=1' : 'nas=0';
+    const res = await apiCached('playlists', `/api/music/playlists?${params}`, 8000, forceRefresh || cloudRefresh);
     if (reqSeq !== mineReqSeq) return;
-    if (res && res.notModified && (myPlaylists.length > 0 || myUsbTracks.length > 0 || mySubsonicPlaylists.length > 0)) {
+    if (res && res.notModified && (myPlaylists.length > 0 || myUsbTracks.length > 0)) {
       mineRetryAfter = 0;
-      if (currentTab === 'library' && forceRefresh) renderLibraryView(false);
       return;
     }
     const data = res && res.data ? res.data : res;
     if (!data || data.error) throw new Error((data && data.error) || 'playlists failed');
     mineRetryAfter = 0;
-    if (!library) myPlaylists = data.playlists || [];
-    myUsbTracks = data.usb_tracks || [];
-    myLocalTracks = myUsbTracks.filter(t => !isUsbTrack(t));
-    myUsbOnlyTracks = myUsbTracks.filter(isUsbTrack);
-    myUsbMounted = !!(data.usb_mounted || myUsbOnlyTracks.length > 0 || (lastUsbSig && lastUsbSig !== '0'));
-    if (library) {
-      mySubsonicPlaylists = data.subsonic_playlists || [];
-      mySubsonicInfo = data.subsonic || null;
-      libraryLoaded = mySubsonicInfo?.ok !== false;
-    }
-    if (mySubsonicInfo) {
-      lastSubSig = `${mySubsonicInfo.active ? 1 : 0}|${mySubsonicInfo.enabled ? 1 : 0}|${mySubsonicInfo.name || ''}|${mySubsonicInfo.url || ''}`;
-    }
-    renderSearchSourceChips();
-    if (library) {
-      if (currentTab === 'library') renderLibraryView(forceRefresh);
-      return;
-    }
+    myPlaylists = data.playlists || [];
+    _applyLocalAndUsbPayload(data);
     mineLoadedForAcc = accSigOf(state.user_profile);
 
     const box = document.getElementById('myPlaylistChips');
@@ -3301,12 +3345,12 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
       document.getElementById('curPlTitle').textContent = '我喜欢';
       document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">没有找到 QQ 音乐歌单</div>';
     }
-    renderLibraryView(forceRefresh);
+    renderLibrarySourceCards();
+    if (currentTab === 'library' && libSource !== 'nas') renderLibFiles(libSource);
     updateAccountUi(state.user_profile);
   } catch (e) {
     if (reqSeq === mineReqSeq) {
-      if (library) libraryLoaded = false;
-      else mineLoadedForAcc = '';
+      mineLoadedForAcc = '';
       mineRetryAfter = monoNow() + 10000;
       if (!myPlaylists.length) {
         document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">歌单加载失败，正在重试…</div>';
@@ -3468,7 +3512,7 @@ function renderLibNas(force = false) {
       <h3>暂时连不上 ${esc(nasName)}</h3>
       <p>${esc(nasInfo.error || '请检查群晖 Docker 容器是否运行，或设备与 NAS 是否处于同一局域网。')}</p>
       <div class="lib-empty-acts">
-        <button type="button" class="btn-green" onclick="loadMine(true)"><svg class="i"><use href="#i-refresh"/></svg>重新连接</button>
+        <button type="button" class="btn-green" onclick="loadLibrary(true)"><svg class="i"><use href="#i-refresh"/></svg>重新连接</button>
         <button type="button" class="btn-ghost" onclick="openMusicSettings('music')"><svg class="i"><use href="#i-sun"/></svg>检查 NAS 设置</button>
       </div>
     </div>`;
@@ -3685,7 +3729,7 @@ function renderLibFiles(kind) {
         ? '支持 MP3 / FLAC / WAV / M4A / AAC / OGG / OPUS / WMA，请确认音频文件没有放在隐藏目录中。'
         : '将存有音乐的 U盘插入机身底部 Type-C OTG 扩展坞后，曲目会自动识别并展示在这里。'}</p>
       <div class="lib-empty-acts">
-        <button type="button" class="btn-ghost" onclick="loadMine(true)"><svg class="i"><use href="#i-refresh"/></svg>重新扫描 U盘</button>
+        <button type="button" class="btn-ghost" onclick="loadLibrary(true)"><svg class="i"><use href="#i-refresh"/></svg>重新扫描 U盘</button>
       </div>
     </div>`;
   } else {
@@ -3694,7 +3738,7 @@ function renderLibFiles(kind) {
       <h3>本机曲库目录还是空的</h3>
       <p>你可以通过电脑/手机打开设备管理后台，将 MP3、FLAC、WAV 无损歌曲上传到设备本机目录永久离线播放。</p>
       <div class="lib-empty-acts">
-        <button type="button" class="btn-ghost" onclick="loadMine(true)"><svg class="i"><use href="#i-refresh"/></svg>刷新目录</button>
+        <button type="button" class="btn-ghost" onclick="loadLibrary(true)"><svg class="i"><use href="#i-refresh"/></svg>刷新目录</button>
       </div>
     </div>`;
   }
@@ -3706,13 +3750,17 @@ function refreshLibraryView() {
       selectLibNasAlbums(true);
       return;
     }
-    if (libNasView === 'subsonic:random') {
-      plTracksCache.delete('subsonic:random');
-      selectLibNasView('subsonic:random', null, true);
+    if (libNasView) {
+      plTracksCache.delete(libNasView);
+      if (String(libNasView).startsWith('subsonic:pl:')) {
+        loadLibrary(true);
+        return;
+      }
+      selectLibNasView(libNasView, null, true);
       return;
     }
   }
-  loadMine(true);
+  loadLibrary(true);
 }
 
 async function selectSubsonicCard(plId, btnEl) {
@@ -4939,7 +4987,7 @@ async function toggleFav() {
     await toggleRadioStationFav(t.radio_id);
     return;
   }
-  if (!t || !t.mid || t.is_local) { favHud('先播放一首 QQ 音乐的歌', false); return; }
+  if (!t || !t.mid || t.is_local) { favHud('当前曲目暂不支持收藏', false); return; }
   if (favBusy) return;
   const mid = t.mid, prevLiked = favLiked, want = favLiked !== true;
   ++favReqSeq;
@@ -4996,7 +5044,7 @@ async function toggleFav() {
 
 // ===== Round 109: local favorite & sleep timer =====
 function openFavPlaylist() {
-  if (state && state.track && state.track.is_subsonic && mySubsonicPlaylists.some(x => x.id === 'subsonic:starred')) {
+  if (state && state.track && state.track.is_subsonic && ((state.subsonic && state.subsonic.active) || (mySubsonicInfo && mySubsonicInfo.active) || mySubsonicPlaylists.some(x => x.id === 'subsonic:starred'))) {
     libSource = 'nas';
     libSourceUserPicked = true;
     libNasView = 'subsonic:starred';

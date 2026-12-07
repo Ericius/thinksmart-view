@@ -526,11 +526,12 @@ def get_playlists(cfg: object, timeout: float = 4.0, force: bool = False) -> tup
     with _PLAYLIST_LOCK:
         cached = _PLAYLIST_CACHE.get(key)
         if not force and cached and time.monotonic() < cached[0]:
-            return cached[1]
+            return [dict(p) for p in cached[1][0]], cached[1][1]
     try:
         sr = _api_get_json(sub, 'getPlaylists', timeout=timeout)
     except Exception as exc:
-        return _cache_playlists(key, ([], str(exc)), 4)
+        res_pls, res_err = _cache_playlists(key, ([], str(exc)), 4)
+        return [dict(p) for p in res_pls], res_err
 
     pls_node = sr.get('playlists') if isinstance(sr.get('playlists'), dict) else {}
     raw_pls = pls_node.get('playlist') if isinstance(pls_node.get('playlist'), list) else []
@@ -559,7 +560,8 @@ def get_playlists(cfg: object, timeout: float = 4.0, force: bool = False) -> tup
             'is_subsonic': True,
             'kind': 'playlist',
         })
-    return _cache_playlists(key, (out, None), 20)
+    res_pls, res_err = _cache_playlists(key, (out, None), 20)
+    return [dict(p) for p in res_pls], res_err
 
 
 def _cache_playlists(key, result, lifetime):
@@ -693,6 +695,14 @@ def search_songs(cfg: object, query: str, limit: int = 30, offset: int = 0, time
     return _song_list_from(s3.get('song'), str(pub['name']))
 
 
+_INLINE_LRC_TAG_RE = re.compile(r'<\d+:\d+(?:[.:]\d+)?>')
+
+
+def _clean_lrc_text(txt: str) -> str:
+    cleaned = _INLINE_LRC_TAG_RE.sub('', str(txt or ''))
+    return ' '.join(cleaned.split())
+
+
 def _parse_lrc_lines(raw_text: str) -> list[dict]:
     raw = str(raw_text or '').replace('\r\n', '\n').replace('\r', '\n')
     parsed = []
@@ -701,7 +711,7 @@ def _parse_lrc_lines(raw_text: str) -> list[dict]:
         tags = re.findall(r'\[(\d+):(\d+(?:[.:]\d+)?)\]', s)
         if not tags:
             continue
-        txt = re.sub(r'^(?:\[\d+:\d+(?:[.:]\d+)?\])+', '', s).strip()
+        txt = _clean_lrc_text(re.sub(r'^(?:\[\d+:\d+(?:[.:]\d+)?\])+', '', s))
         if txt and not txt.startswith('offset:'):
             for mm, ss in tags:
                 parsed.append({'time': round(int(mm) * 60 + float(ss.replace(':', '.')), 2), 'text': txt})
@@ -731,7 +741,7 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
                     for ln in lines:
                         if not isinstance(ln, dict):
                             continue
-                        val = str(ln.get('value') or '').strip()
+                        val = _clean_lrc_text(ln.get('value') or '')
                         if not val:
                             continue
                         st_ms = ln.get('start')
@@ -761,7 +771,7 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
 
     if plain_fallback:
         return [
-            {'time': 0.0 if i == 0 else 99999.0, 'text': txt}
+            {'time': 0.0 if i == 0 else 99999.0, 'text': txt, 'unsynced': True}
             for i, txt in enumerate(plain_fallback[:120])
         ]
     return []

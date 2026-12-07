@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from . import opus, workdays
+from . import opus, plugins as _plugins, workdays
 from .audio import OUT_RATE
 
 log = logging.getLogger(__name__)
@@ -527,6 +527,12 @@ class Alarms:
         for item in list(self.items):
             t = due(item)
             if t is None or t > now or item.get('id') in ringing_ids or item in ringing:
+                continue
+            lbl = str(item.get('label') or '')
+            want_pid = 'checkins' if lbl.startswith(('吃药提醒 · ', '[吃药提醒]')) else 'alarms'
+            if not _plugins.is_plugin_enabled(want_pid):
+                self._advance(item, now, now)
+                changed = True
                 continue
             late = now - t
             if late <= LATE:

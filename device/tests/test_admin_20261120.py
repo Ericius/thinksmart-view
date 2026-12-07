@@ -792,7 +792,8 @@ class PageTests(unittest.TestCase):
         self.assertIn("def search_local(query: str = '', limit: int = 50) -> list:", q)
         h = Path(QQ_HTML).read_text(encoding='utf-8')
         self.assertIn("typeof st.local_sig === 'string'", h)
-        self.assertIn('loadMine(true);', h.split("typeof st.local_sig === 'string'")[1][:600])
+        local_sig_block = h.split("typeof st.local_sig === 'string'")[1][:600]
+        self.assertTrue('loadLibrary(true);' in local_sig_block or 'loadMine(true);' in local_sig_block)
 
     def test_unit_file(self):
         u = Path(ADMIN_UNIT).read_text(encoding='utf-8')

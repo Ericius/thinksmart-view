@@ -1835,6 +1835,12 @@ _SEARCH_CACHE = {}
 _SEARCH_CACHE_LOCK = threading.Lock()
 
 
+def _bump_fav_seq():
+    global _DIR201_GEN
+    with _DIR201_LOCK:
+        _DIR201_GEN += 1
+
+
 def _clear_dir201_cache():
     global _DIR201_CACHE, _DIR201_GEN
     with _DIR201_LOCK:
@@ -7396,6 +7402,7 @@ class QQMusicEngine:
             if cur_trk.get('is_subsonic') and cur_trk.get('subsonic_id'):
                 fav_res = subsonic.set_star(cfg_now, cur_trk['subsonic_id'], True)
                 if isinstance(fav_res, dict) and fav_res.get('ok'):
+                    _bump_fav_seq()
                     return {'ok': True, 'favorited': True, 'track': self._public_track(cur_trk), 'message': f'已把《{cur_title}》收藏到 NAS 曲库'}
                 return fav_res if isinstance(fav_res, dict) else {'ok': False, 'error': '收藏失败'}
             if re.fullmatch(r'[0-9A-Za-z]{6,24}', cur_mid):
@@ -8851,9 +8858,10 @@ async def watch_xiaozhi_events(ctrl_pool=None):
 def make_app(ctrl_pool=None) -> web.Application:
     app = web.Application(client_max_size=524288)
     nas_io = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix='nas-meta')
-    nas_stream_io = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='nas-audio')
+    nas_stream_io = concurrent.futures.ThreadPoolExecutor(max_workers=6, thread_name_prefix='nas-audio')
     nas_cover_io = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='nas-cover')
-    nas_stream_limit = asyncio.Semaphore(2)
+    nas_stream_limit = asyncio.Semaphore(6)
+    subsonic_cfg_lock = asyncio.Lock()
 
     async def _close_nas_pools(_app):
         nas_io.shutdown(wait=False, cancel_futures=True)
@@ -8863,8 +8871,9 @@ def make_app(ctrl_pool=None) -> web.Application:
     app.on_cleanup.append(_close_nas_pools)
 
     async def _nas_stream(req):
+        ticket_id = req.match_info['ticket']
         with _NAS_STREAM_LOCK:
-            ticket = _NAS_STREAMS.get(req.match_info['ticket'])
+            ticket = _NAS_STREAMS.get(ticket_id)
         if ticket is None or req.headers.get('Origin'):
             raise web.HTTPNotFound()
         loop = asyncio.get_running_loop()
@@ -8887,9 +8896,23 @@ def make_app(ctrl_pool=None) -> web.Application:
                 stream = web.StreamResponse(status=source.status, headers=headers)
                 await stream.prepare(req)
                 if req.method == 'GET':
-                    read = getattr(source, 'read1', source.read)
-                    while chunk := await loop.run_in_executor(nas_stream_io, read, 65536):
+                    read = getattr(source, 'read1', None) or source.read
+                    aborted = False
+                    while True:
+                        with _NAS_STREAM_LOCK:
+                            if ticket_id not in _NAS_STREAMS:
+                                aborted = True
+                                break
+                        chunk = await loop.run_in_executor(nas_stream_io, read, 65536)
+                        if not chunk:
+                            break
+                        with _NAS_STREAM_LOCK:
+                            if ticket_id not in _NAS_STREAMS:
+                                aborted = True
+                                break
                         await stream.write(chunk)
+                    if aborted and req.transport is not None:
+                        req.transport.close()
                 return stream
             except OSError:
                 if req.transport is not None:
@@ -9534,6 +9557,8 @@ def make_app(ctrl_pool=None) -> web.Application:
                 return web.json_response({'ok': False, 'error': '要收藏还是取消没说清'}, status=400)
             res = await loop.run_in_executor(nas_io, subsonic.set_star, cfg, sid, body['on'])
             playlists_http_memo['sig'] = None
+            if res.get('ok'):
+                _bump_fav_seq()
             return web.json_response(res, status=200 if res.get('ok') else 400)
         if not _FAV_MID_RE.fullmatch(mid):
             return web.json_response({'ok': False, 'error': '不是 QQ 音乐的歌，没法收藏'}, status=400)
@@ -10021,7 +10046,8 @@ def make_app(ctrl_pool=None) -> web.Application:
             return norm, None
 
         loop = asyncio.get_running_loop()
-        norm, err = await loop.run_in_executor(ctrl_pool, _save_sub)
+        async with subsonic_cfg_lock:
+            norm, err = await loop.run_in_executor(ctrl_pool, _save_sub)
         if err or norm is None:
             return web.json_response({'ok': False, 'error': err or '保存失败'}, status=400)
         res = {'ok': True, 'subsonic': subsonic.public_subsonic_config(norm)}
