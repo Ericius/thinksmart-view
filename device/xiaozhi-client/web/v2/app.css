@@ -183,7 +183,9 @@ html.ts-portrait .set-body { grid-template-columns: 158px minmax(0, 1fr); gap: 1
 .set-nav [data-sec="weather"] i { background: var(--fo-soft); color: var(--fo-ink); }
 .set-nav [data-sec="music"] i { background: var(--mu-soft); color: var(--mu-ink); }
 .set-nav [data-sec="study"] i { background: var(--xz-soft); color: var(--xz-ink); }
+.set-nav [data-sec="plugins"] i { background: var(--vi-soft); color: var(--vi-ink); }
 .set-nav [data-sec="sys"] i { background: var(--gr-soft); color: var(--gr-ink); }
+.set-nav button[hidden] { display: none; }
 .save-pill { flex: none; padding: 0 14px; height: 34px; line-height: 34px; border-radius: 999px; font-size: 15px; font-weight: 700; background: var(--mu-soft); color: var(--mu-ink); opacity: 0; transition: opacity .16s; white-space: nowrap; }
 .save-pill.on { opacity: 1; }
 .save-pill.busy { background: var(--sv-soft); color: var(--sv-ink); }
@@ -196,7 +198,7 @@ html.ts-portrait .set-nav button { height: 70px; padding: 0 10px; gap: 10px; fon
 .panel > .sec[data-sec="chat"] { flex: 1 1 0; min-height: 0; margin-bottom: -27px; }
 html.tskb-open .panel { padding-bottom: 340px; }
 html.tskb-open .panel > .sec[data-sec="chat"] { margin-bottom: -16px; }
-#voiceBody, #weatherBody, #musicBody, #studyBody { display: flex; flex-direction: column; gap: 10px; }
+#voiceBody, #weatherBody, #musicBody, #studyBody, #pluginsBox { display: flex; flex-direction: column; gap: 10px; }
 #weatherBody[hidden], #wxStateMsg[hidden] { display: none; }
 .grp { margin: 12px 8px 0; font-size: 17px; line-height: 24px; font-weight: 700; color: var(--t2); display: flex; align-items: baseline; gap: 10px; }
 .sec > .grp:first-child { margin-top: 2px; }
@@ -429,3 +431,25 @@ html.ts-light .toast::before { background: #6fd69a; } html.ts-light .toast.error
    别的字一个不变；电脑上没有这个字体时这条规则自动跳过，显示不变。 */
 @font-face { font-family: "TS Dot"; src: local("Noto Sans"), local("NotoSans-Regular"); unicode-range: U+00B7; }
 body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", sans-serif; }
+
+/* ---- 插件中心（独立设置页签） ---- */
+.plg-preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.plg-preset-grid button { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; min-height: 76px; padding: 12px 16px; border-radius: 18px; background: var(--ctl); color: var(--t1); text-align: left; transition: transform .12s; }
+.plg-preset-grid button:active { transform: scale(.98); }
+.plg-preset-grid button.on { background: var(--sel-soft); color: var(--sel-ink); box-shadow: inset 0 0 0 2px var(--sel); }
+.plg-preset-grid button b { font-size: 18px; line-height: 24px; font-weight: 700; }
+.plg-preset-grid button small { font-size: 15px; line-height: 20px; color: var(--t3); font-weight: 400; }
+.plg-preset-grid button.on small { color: var(--sel-ink); opacity: .88; }
+.plg-grp { justify-content: space-between; align-items: center; }
+.plg-grp-l { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.plg-grp-r { display: flex; align-items: center; gap: 10px; flex: none; }
+.plg-grp-cnt { padding: 0 11px; height: 28px; line-height: 28px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.plg-grp-cnt.all { background: var(--mu-soft); color: var(--mu-ink); }
+.plg-grp-btn { height: 36px; padding: 0 14px; border-radius: 12px; background: var(--ctl); color: var(--t1); font-size: 15px; font-weight: 700; white-space: nowrap; transition: transform .12s; }
+.plg-grp-btn:active { transform: scale(.96); }
+.plg-grp-btn:disabled { opacity: .45; }
+html.ts-light .plg-preset-grid button:not(.on), html.ts-light .plg-grp-btn { box-shadow: inset 0 0 0 1px var(--line); }
+.plg-cores { display: flex; flex-wrap: wrap; gap: 8px; }
+.plg-core { display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px; border-radius: 12px; background: var(--ctl); color: var(--t2); font-size: 15px; font-weight: 700; }
+.plg-core svg { width: 16px; height: 16px; flex: none; color: var(--t3); }
+@media (orientation: portrait) { html.ts-portrait .plg-preset-grid { grid-template-columns: 1fr; } }

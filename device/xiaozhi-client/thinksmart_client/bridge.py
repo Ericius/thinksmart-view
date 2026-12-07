@@ -34,6 +34,16 @@ import urllib.parse
 import urllib.request
 import weakref
 
+try:
+    from . import plugins as _plugins
+except Exception:
+    if '/usr/local/bin' not in sys.path:
+        sys.path.append('/usr/local/bin')
+    try:
+        import thinksmart_plugins as _plugins
+    except Exception:
+        _plugins = None
+
 SOCK_PATH = '/run/user/1000/qqmusic-aec.sock'
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _ORIG_NO_PROXY_OPENER = _NO_PROXY_OPENER
@@ -210,6 +220,10 @@ def _socket_reader():
         return
     block = 960 * 2 * 4  # 7680 bytes = 20ms of 48kHz stereo float32
     while not _disabled.is_set():
+        if _plugins is not None and not _plugins.is_plugin_enabled('qqmusic'):
+            _clear_pcm_q()
+            time.sleep(4.0)
+            continue
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
                 try:
@@ -1562,7 +1576,24 @@ async def dispatch_ecosystem_tool(name: str, args_: dict) -> str:
     if name == 'self.music.sleep_timer':
         return await loop.run_in_executor(None, _call_music_sleep_unified, args_)
     if name == 'self.study.focus':
-        return await loop.run_in_executor(None, _call_study_focus, _focus_body(args_))
+        f_body = _focus_body(args_)
+        if _plugins is not None and not _plugins.is_plugin_enabled('qqmusic'):
+            f_body.pop('ambient', None)
+        if _plugins is not None and not _plugins.is_plugin_enabled('study'):
+            f_body['with_study'] = False
+            act_f = str(f_body.get('action') or '').strip().lower()
+            if act_f in ('start', 'stop') and _plugins.is_plugin_enabled('focus'):
+                t_args = {'action': act_f}
+                if act_f == 'start':
+                    t_args.update({
+                        'mode': 'countdown',
+                        'minutes': int(f_body.get('minutes') or 25),
+                        'label': '专注倒计时',
+                    })
+                    if f_body.get('ambient'):
+                        t_args['ambient'] = f_body['ambient']
+                return await loop.run_in_executor(None, _call_home_timer, t_args)
+        return await loop.run_in_executor(None, _call_study_focus, f_body)
     if name == 'self.music.ambient':
         return await loop.run_in_executor(None, _call_music_ambient, args_)
     if name == 'self.home.timer':

@@ -1659,7 +1659,7 @@ class Client:
                         break
             if not target:
                 raise ValueError(f'不支持的页面名称: {page}')
-        valid_secs = {'display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'sys'}
+        valid_secs = {'display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'plugins', 'sys'}
         sec_aliases = {
             '显示': 'display', '亮度': 'display',
             '声音': 'sound', '音量': 'sound', '蓝牙': 'sound', 'airplay': 'sound', '投屏': 'sound',
@@ -1667,7 +1667,9 @@ class Client:
             '对话': 'chat', '聊天': 'chat',
             'home': 'weather', '天气音乐': 'weather', '天气': 'weather',
             '音乐': 'music', 'qq音乐': 'music',
-            '学习': 'study', '系统': 'sys',
+            '学习': 'study',
+            '插件': 'plugins', '插件中心': 'plugins', '功能开关': 'plugins', '功能插件': 'plugins',
+            '系统': 'sys',
         }
         sec = sec_aliases.get(sec, sec)
         if target == 'settings' and (sec in ('sleep', '睡眠', '助眠') or (not sec and ('睡眠' in raw or '助眠' in raw))):
@@ -1679,7 +1681,9 @@ class Client:
                 ('声音', 'sound'), ('音量', 'sound'), ('蓝牙', 'sound'), ('投屏', 'sound'), ('airplay', 'sound'),
                 ('网络', 'net'), ('wifi', 'net'), ('小智', 'voice'), ('小麦', 'voice'), ('语音', 'voice'),
                 ('对话', 'chat'), ('聊天', 'chat'), ('学习', 'study'),
-                ('音乐', 'music'), ('天气', 'weather'), ('系统', 'sys'),
+                ('音乐', 'music'), ('天气', 'weather'),
+                ('插件中心', 'plugins'), ('功能开关', 'plugins'), ('功能插件', 'plugins'), ('插件', 'plugins'),
+                ('系统', 'sys'),
             ):
                 if kw in raw:
                     sec = s_id

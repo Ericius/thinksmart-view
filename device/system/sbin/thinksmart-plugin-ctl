@@ -1,0 +1,385 @@
+#!/opt/thinksmart-addons/venv/bin/python -B
+"""Privileged root helper for ThinkSmart View Plugin Switch Center.
+
+Manages /etc/thinksmart-plugins.json and optional systemd units safely.
+Strictly blocks modifying any core/audio/tunnel red-line unit via FORBIDDEN_UNITS.
+"""
+from __future__ import annotations
+
+import json
+import os
+try:
+    import pwd
+except ImportError:
+    pwd = None
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+os.environ.setdefault('PYTHONDONTWRITEBYTECODE', '1')
+
+for _cand in ('/usr/local/bin', str(Path(__file__).resolve().parent.parent / 'bin')):
+    if os.path.isdir(_cand) and _cand not in sys.path:
+        sys.path.insert(0, _cand)
+
+import thinksmart_plugins as tp
+
+
+def _no_systemctl() -> bool:
+    return os.environ.get('TS_PLUGIN_CTL_NO_SYSTEMCTL') == '1'
+
+
+def _ubuntu_user_env() -> tuple[str, dict[str, str]] | None:
+    if pwd is None:
+        return None
+    target = os.environ.get('THINKSMART_USER', 'ubuntu').strip() or 'ubuntu'
+    try:
+        pw = pwd.getpwnam(target)
+    except KeyError:
+        return None
+    rt = f'/run/user/{pw.pw_uid}'
+    env = {
+        'HOME': pw.pw_dir,
+        'XDG_RUNTIME_DIR': rt,
+        'DBUS_SESSION_BUS_ADDRESS': f'unix:path={rt}/bus',
+    }
+    return target, env
+
+
+def _run_sys_cmd(scope: str, args: list[str], timeout: int = 12) -> tuple[int, str, str]:
+    if _no_systemctl():
+        return 0, '', ''
+    if scope == 'user':
+        info = _ubuntu_user_env()
+        if not info:
+            return 1, '', 'ubuntu user missing'
+        target, uenv = info
+        cmd = [
+            'runuser', '-u', target, '--', 'env',
+            f"HOME={uenv['HOME']}",
+            f"XDG_RUNTIME_DIR={uenv['XDG_RUNTIME_DIR']}",
+            f"DBUS_SESSION_BUS_ADDRESS={uenv['DBUS_SESSION_BUS_ADDRESS']}",
+            'systemctl', '--user', *args,
+        ]
+    else:
+        cmd = ['systemctl', *args]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout or '').strip(), (r.stderr or '').strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, '', str(exc)[:160]
+
+
+def _proc_pss_mb(pid: int) -> float | None:
+    if pid <= 0:
+        return None
+    try:
+        with open(f'/proc/{pid}/smaps_rollup', 'r', encoding='utf-8', errors='ignore') as f:
+            for line in f:
+                if line.startswith('Pss:'):
+                    kb = int(line.split()[1])
+                    return round(kb / 1024.0, 1)
+    except OSError:
+        return None
+    return None
+
+
+def _query_unit_live(scope: str, units: tuple[str, ...]) -> tuple[bool | None, bool | None, float | None]:
+    if not units:
+        return None, None, None
+    if _no_systemctl():
+        return None, None, None
+    any_active = False
+    any_enabled = False
+    total_pss = 0.0
+    got_pss = False
+    for u in units:
+        if u in tp.FORBIDDEN_UNITS:
+            continue
+        rc, out, _ = _run_sys_cmd(scope, ['show', '-p', 'ActiveState', '-p', 'UnitFileState', '-p', 'MainPID', u], timeout=5)
+        props = {}
+        for ln in out.splitlines():
+            if '=' in ln:
+                k, _, v = ln.partition('=')
+                props[k.strip()] = v.strip()
+        if rc == 0 and 'ActiveState' in props:
+            act = props.get('ActiveState') == 'active'
+            uf = props.get('UnitFileState', '')
+            en = act or (uf not in ('disabled', 'masked', 'not-found', ''))
+            raw_pid = props.get('MainPID', '0')
+            pid = int(raw_pid) if raw_pid.isdigit() else 0
+            if act:
+                any_active = True
+            if en:
+                any_enabled = True
+            if pid > 0:
+                pss = _proc_pss_mb(pid)
+                if pss is not None:
+                    total_pss += pss
+                    got_pss = True
+        else:
+            rc_a, _, _ = _run_sys_cmd(scope, ['is-active', '--quiet', u], timeout=4)
+            rc_e, out_e, _ = _run_sys_cmd(scope, ['is-enabled', u], timeout=4)
+            if rc_a == 0:
+                any_active = True
+            if out_e not in ('disabled', 'masked', 'not-found', ''):
+                any_enabled = True
+    return any_active, any_enabled, (round(total_pss, 1) if got_pss else None)
+
+
+def _assert_spec_safe(spec: dict) -> str | None:
+    for u in spec.get('units', ()):
+        if u in tp.FORBIDDEN_UNITS:
+            return f'安全红线禁止操作核心单元: {u}'
+    return None
+
+
+def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
+    err = _assert_spec_safe(spec)
+    if err:
+        return err
+    scope = spec.get('scope')
+    units = tuple(spec.get('units') or ())
+    if scope not in ('system', 'user') or not units:
+        return None
+    if _no_systemctl():
+        return None
+
+    if want_on:
+        for u in units:
+            _run_sys_cmd(scope, ['unmask', u], timeout=6)
+        rc, _, se = _run_sys_cmd(scope, ['enable', '--now', *units], timeout=18)
+        if rc != 0:
+            return f'{spec["id"]} 启动失败: {se or "systemctl error"}'[:160]
+    else:
+        # Disable/stop socket before service (or in exact listed order) so socket won't re-spawn service.
+        rc, _, se = _run_sys_cmd(scope, ['disable', '--now', *units], timeout=18)
+        if rc != 0:
+            return f'{spec["id"]} 停止失败: {se or "systemctl error"}'[:160]
+        if spec['id'] == 'airplay':
+            info = _ubuntu_user_env()
+            if info:
+                rt = info[1]['XDG_RUNTIME_DIR']
+                for flag in ('uxplay-mirroring-active', 'uxplay-audio-active'):
+                    try:
+                        os.unlink(os.path.join(rt, flag))
+                    except OSError:
+                        pass
+    return None
+
+
+def _write_plugins_file(flags: dict[str, bool]) -> Path:
+    target = tp.plugins_file_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        'version': 1,
+        'updated_at': int(time.time()),
+        'plugins': {spec['id']: bool(flags.get(spec['id'], True)) for spec in tp.PLUGIN_SPECS},
+    }
+    raw = (json.dumps(payload, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    fd, tmp_name = tempfile.mkstemp(prefix='.thinksmart-plugins.', dir=str(target.parent))
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, str(target))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
+    tp._CACHE.update({'path': '', 'sig': None, 'flags': None})
+    cfg_exists = tp.plugins_file_path().is_file()
+    raw = dict(raw_flags) if raw_flags is not None else tp.load_plugin_flags()
+    raw_live = dict(raw)
+    active_mb = 0.0
+    saved_est_mb = 0.0
+    live_meta: dict[str, tuple[bool | None, bool | None, float | None]] = {}
+    for spec in tp.PLUGIN_SPECS:
+        pid = spec['id']
+        en = bool(raw.get(pid, True))
+        act = None
+        u_en = None
+        pss = None
+        if spec['kind'] == 'service':
+            act, u_en, pss = _query_unit_live(spec['scope'], tuple(spec['units']))
+            # If no plugins file has been saved yet (or airplay was toggled via Settings sound card), reflect live enabled state.
+            if not cfg_exists and u_en is not None:
+                en = u_en
+            if pid == 'airplay' and u_en is not None:
+                en = u_en
+            if pss is not None:
+                active_mb += pss
+            if not (u_en if u_en is not None else en):
+                saved_est_mb += float(spec.get('est_mb') or 0)
+        raw_live[pid] = en
+        live_meta[pid] = (act, u_en, pss)
+
+    eff = tp.effective_flags(flags=raw_live)
+    items = []
+    for spec in tp.PLUGIN_SPECS:
+        pid = spec['id']
+        en = bool(raw_live.get(pid, True))
+        eff_en = bool(eff.get(pid, True))
+        act, u_en, pss = live_meta[pid]
+        items.append({
+            'id': pid,
+            'kind': spec['kind'],
+            'group': spec['group'],
+            'name': spec['name'],
+            'desc': spec['desc'],
+            'warn': spec.get('warn', ''),
+            'parent': spec.get('parent', ''),
+            'scope': spec['scope'],
+            'units': list(spec['units']),
+            'est_mb': spec['est_mb'],
+            'enabled': en,
+            'effective': eff_en,
+            'active': act,
+            'unit_enabled': u_en,
+            'pss_mb': pss,
+            'mcp_tools': list(spec['mcp_tools']),
+            'home_tile': spec.get('home_tile', ''),
+            'admin_view': spec.get('admin_view', ''),
+        })
+    return {
+        'ok': True,
+        'live': not _no_systemctl(),
+        'config_exists': cfg_exists,
+        'flags': eff,
+        'raw_flags': {it['id']: it['enabled'] for it in items},
+        'groups': [dict(g) for g in tp.PLUGIN_GROUPS],
+        'plugins': items,
+        'presets': [{'id': p['id'], 'name': p['name'], 'desc': p['desc'], 'plugins': dict(p['plugins'])} for p in tp.PLUGIN_PRESETS],
+        'core': [dict(c) for c in tp.CORE_LOCKED],
+        'active_service_mb': round(active_mb, 1) if not _no_systemctl() else None,
+        'saved_est_mb': round(saved_est_mb, 1),
+    }
+
+
+def handle_request(req: object) -> dict:
+    if not isinstance(req, dict):
+        return {'ok': False, 'error': '请求必须是 JSON 对象'}
+    action = str(req.get('action') or 'status').strip()
+    if action == 'status':
+        return collect_status()
+
+    if action == 'apply':
+        raw = tp.load_plugin_flags()
+        errors = []
+        for spec in tp.PLUGIN_SPECS:
+            if spec['kind'] == 'service':
+                err = _apply_unit_state(spec, bool(raw.get(spec['id'], True)))
+                if err:
+                    errors.append(err)
+        st = collect_status(raw)
+        if errors:
+            st['ok'] = False
+            st['error'] = '; '.join(errors)[:220]
+        return st
+
+    current = tp.load_plugin_flags()
+    updates: dict[str, bool] = {}
+
+    if action == 'preset':
+        pid = str(req.get('preset') or '').strip()
+        preset = tp.PRESET_BY_ID.get(pid)
+        if not preset:
+            return {'ok': False, 'error': f'未知预设模板: {pid}'}
+        updates = dict(preset['plugins'])
+    elif action == 'set':
+        expanded, err = tp.expand_plugin_updates(req.get('plugins'))
+        if err or expanded is None:
+            return {'ok': False, 'error': err or '缺少 plugins 开关字典'}
+        updates = expanded
+    else:
+        return {'ok': False, 'error': f'不支持的操作: {action}'}
+
+    new_flags = dict(current)
+    new_flags.update(updates)
+    errors = []
+    for spec in tp.PLUGIN_SPECS:
+        pid = spec['id']
+        if pid not in updates:
+            continue
+        if spec['kind'] == 'service':
+            err = _apply_unit_state(spec, new_flags[pid])
+            if err:
+                errors.append(err)
+                # Keep previous state on unit failure
+                new_flags[pid] = current[pid]
+
+    _write_plugins_file(new_flags)
+    st = collect_status(new_flags)
+    if errors:
+        st['ok'] = False
+        st['error'] = '; '.join(errors)[:220]
+    return st
+
+
+def _serve_sock() -> int:
+    raw = sys.stdin.buffer.read(8193)
+    if len(raw) > 8192:
+        resp = {'ok': False, 'error': '请求体积过大'}
+    else:
+        try:
+            req = json.loads(raw.decode('utf-8', errors='replace').strip() or '{}')
+        except Exception:
+            resp = {'ok': False, 'error': '非法 JSON 请求'}
+        else:
+            resp = handle_request(req)
+    sys.stdout.buffer.write((json.dumps(resp, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8'))
+    sys.stdout.buffer.flush()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    cmd = args[0] if args else 'status'
+    if cmd == 'serve-sock':
+        return _serve_sock()
+    if cmd == 'status':
+        res = handle_request({'action': 'status'})
+    elif cmd == 'apply':
+        res = handle_request({'action': 'apply'})
+    elif cmd == 'preset':
+        if len(args) < 2:
+            res = {'ok': False, 'error': '用法: thinksmart-plugin-ctl preset <full|family_kids|audio_clock|minimal>'}
+        else:
+            res = handle_request({'action': 'preset', 'preset': args[1]})
+    elif cmd == 'set':
+        plg: dict[str, bool] = {}
+        for item in args[1:]:
+            if '=' not in item:
+                res = {'ok': False, 'error': f'参数格式错误: {item}，应为 id=on|off'}
+                print(json.dumps(res, ensure_ascii=False, separators=(',', ':')))
+                return 2
+            k, v = item.split('=', 1)
+            vl = v.strip().lower()
+            if vl in ('1', 'true', 'on', 'yes'):
+                plg[k.strip()] = True
+            elif vl in ('0', 'false', 'off', 'no'):
+                plg[k.strip()] = False
+            else:
+                res = {'ok': False, 'error': f'开关值无效: {item}'}
+                print(json.dumps(res, ensure_ascii=False, separators=(',', ':')))
+                return 2
+        res = handle_request({'action': 'set', 'plugins': plg})
+    else:
+        res = {'ok': False, 'error': f'未知子命令: {cmd}'}
+    print(json.dumps(res, ensure_ascii=False, separators=(',', ':')))
+    return 0 if res.get('ok') else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

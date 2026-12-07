@@ -11,7 +11,7 @@ import math
 import re
 import time
 
-from . import bridge
+from . import bridge, plugins as _plugins
 
 log = logging.getLogger(__name__)
 _NATIVE_ECOSYSTEM_TOOLS = True
@@ -75,8 +75,8 @@ TOOLS = [
                 },
                 'section': {
                     'type': 'string',
-                    'enum': ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'sys'],
-                    'description': '可选：settings 直达分区（display/sound/net/voice/chat/weather/music/study/sys）',
+                    'enum': ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'plugins', 'sys'],
+                    'description': '可选：settings 直达分区（display/sound/net/voice/chat/weather/music/study/plugins/sys）',
                 },
                 'city': {
                     'type': 'string',
@@ -266,7 +266,9 @@ async def handle(payload, client=None):
         return result({'protocolVersion': '2024-11-05', 'capabilities': {'tools': {}},
                        'serverInfo': {'name': 'thinksmart-client', 'version': '0.1.0'}})
     if method == 'tools/list':
-        return result({'tools': TOOLS})
+        dis = _plugins.disabled_mcp_tools()
+        tools_out = [t for t in TOOLS if t.get('name') not in dis] if dis else TOOLS
+        return result({'tools': tools_out})
     if method == 'tools/call':
         name = params.get('name')
         raw_args = params.get('arguments')
@@ -276,6 +278,11 @@ async def handle(payload, client=None):
             except Exception:
                 raw_args = {}
         args = raw_args if isinstance(raw_args, dict) else {}
+        if name in _plugins.disabled_mcp_tools():
+            return result({'content': [{'type': 'text', 'text': _dumps({
+                'success': False,
+                'error': '该功能插件已在「功能插件中心」关闭，如需使用请先在设置或管理后台重新开启。',
+            })}], 'isError': False})
         if name == 'self.music.control' and client and str(args.get('action') or '').strip().lower() in ('close_ui', 'close', 'home', 'back', 'exit', '回主页', '主界面'):
             try:
                 return result({'content': [{'type': 'text', 'text': _dumps(client.navigate_screen('home'))}], 'isError': False})
@@ -331,12 +338,17 @@ async def handle(payload, client=None):
             elif name == 'self.screen.get_brightness' and client:
                 text = json.dumps(client.brightness())
             elif name == 'self.screen.navigate' and client:
-                text = _dumps(client.navigate_screen(
-                    page=args.get('page', 'home'),
-                    section=args.get('section'),
-                    city=args.get('city'),
-                    query=args.get('query'),
-                ))
+                nav_page = args.get('page', 'home')
+                nav_pid = _plugins.plugin_for_nav_page(nav_page)
+                if nav_pid and not _plugins.is_plugin_enabled(nav_pid):
+                    text = _dumps({'success': False, 'error': '该页面对应的功能插件当前已关闭，如需使用请先在「设置 → 插件中心」或管理后台重新开启。'})
+                else:
+                    text = _dumps(client.navigate_screen(
+                        page=nav_page,
+                        section=args.get('section'),
+                        city=args.get('city'),
+                        query=args.get('query'),
+                    ))
             elif name == 'self.alarm.create' and client:
                 # 线上真实语音会话若误把纯倒计时发给 self.alarm.create(kind='timer')，优先桥接到主页大屏圆环计时器
                 if (
@@ -346,6 +358,7 @@ async def handle(payload, client=None):
                     and args.get('days_from_today') is None
                     and not args.get('repeat')
                     and not any(isinstance(args.get(k), bool) for k in ('hours', 'minutes', 'seconds'))
+                    and _plugins.is_plugin_enabled('focus')
                     and getattr(getattr(client, 'hub', None), 'connected', False)
                 ):
                     try:

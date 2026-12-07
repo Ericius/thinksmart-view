@@ -30,7 +30,7 @@ APPS = pathlib.Path(os.environ.get('HOME_APPS', '/usr/local/share/thinksmart-hom
 KEYBOARD = pathlib.Path(os.environ.get('KEYBOARD_JS', '/usr/local/share/thinksmart-kiosk/keyboard.js'))
 SVC = {'home': os.environ.get('HOME_PY', '/usr/local/bin/thinksmart-home.py'), 'qq': os.environ.get('QQ_PY', '/usr/local/bin/thinksmart-qqmusic.py'),
        'study': os.environ.get('STUDY_PY', '/usr/local/bin/thinksmart-study.py'), 'monitor': os.environ.get('MONITOR_PY', '/usr/local/bin/thinksmart-monitor.py')}
-SECTIONS = ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'sys']
+SECTIONS = ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'plugins', 'sys']
 
 
 def _run(py, code, cwd='/tmp', timeout=60, **env):

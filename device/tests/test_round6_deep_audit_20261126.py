@@ -331,7 +331,7 @@ print('CLIENT_R6_OK')
         app_js = _read(str(v2 / 'app.js'))
         set_js = _read(str(v2 / 'settings.js'))
 
-        expected = ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'sys']
+        expected = ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'plugins', 'sys']
         import re
         self.assertEqual(re.findall(r'<button data-sec="(\w+)"', idx), expected)
         self.assertEqual(re.findall(r'<section class="sec(?: on)?" data-sec="(\w+)"', idx), expected)
@@ -3007,7 +3007,7 @@ print("R11_CLI_OK")
 
         # 3. Settings section restructuring & IDs consistency
         secs = re.findall(r'<button data-sec="(\w+)"', idx)
-        self.assertEqual(secs, ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'sys'])
+        self.assertEqual(secs, ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'plugins', 'sys'])
         sound_sec = idx[idx.index('<section class="sec" data-sec="sound">'):]
         sound_sec = sound_sec[:sound_sec.index('</section>')]
         self.assertIn('id="airplayCard"', sound_sec)

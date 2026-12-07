@@ -69,6 +69,14 @@ from aiohttp import web, WSMsgType
 from thinksmart_http import accepts_gzip, etag_matches
 from yarl import URL
 
+for _plg_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
+    if os.path.isdir(_plg_dir) and _plg_dir not in sys.path:
+        sys.path.insert(0, _plg_dir)
+try:
+    import thinksmart_plugins as _ts_plugins
+except Exception:
+    _ts_plugins = None
+
 logging.basicConfig(level=logging.INFO, format='%(levelname)s admin: %(message)s')
 log = logging.getLogger('admin')
 
@@ -3136,6 +3144,7 @@ class Admin:
             lan_url=os.environ.get('ADMIN_LAN_URL', '').strip() if logged_in else '',
             need_setup=False,
             entry=entry,
+            plugins=_ts_plugins.effective_flags() if (_ts_plugins is not None and logged_in) else {},
         )
 
     async def login(self, request):
@@ -3163,7 +3172,11 @@ class Admin:
                 raise ApiError('账号或密码不对', 403)
             self.limiter.ok(key)
         token, ttl = self.auth.create(remember, request.headers.get('User-Agent', ''))
-        resp = jok(username=exp_user, wan_enabled=self.wan_enabled())
+        resp = jok(
+            username=exp_user,
+            wan_enabled=self.wan_enabled(),
+            plugins=_ts_plugins.effective_flags() if _ts_plugins is not None else {},
+        )
         self._cookie(resp, request, token, ttl, remember)
         log.info('login ok')
         asyncio.get_running_loop().call_later(0.2, _trim_admin_heap_now)
@@ -3257,6 +3270,34 @@ class Admin:
         log.info('wan_access changed: enabled=%s', enabled)
         resp = jok(wan_enabled=enabled, wan_url=WAN_PUBLIC_URL)
         return self._sync_wan_cookie(resp, request) if enabled else resp
+
+    async def get_plugins(self, _request):
+        if _ts_plugins is None:
+            raise ApiError('插件管理模块未安装', 500)
+        res = await _ts_plugins.call_plugin_ctl_async({'action': 'status'})
+        raw = _COMPACT_JSON_ENC(res).encode('utf-8')
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=NO_STORE)
+
+    async def set_plugins(self, request):
+        if _ts_plugins is None:
+            raise ApiError('插件管理模块未安装', 500)
+        data = await json_body(request, 8192)
+        if isinstance(data.get('preset'), str) and data['preset'].strip():
+            pid = data['preset'].strip()
+            if pid not in _ts_plugins.PRESET_BY_ID:
+                raise ApiError('未知固件预设模板', 400)
+            payload = {'action': 'preset', 'preset': pid}
+        elif isinstance(data.get('plugins'), dict) and data['plugins']:
+            plg, err = _ts_plugins.expand_plugin_updates(data['plugins'])
+            if err or plg is None:
+                raise ApiError(err or '请求包含无效插件开关', 400)
+            payload = {'action': 'set', 'plugins': plg}
+        else:
+            raise ApiError('请求需包含 preset 或 plugins 字段', 400)
+        res = await _ts_plugins.call_plugin_ctl_async(payload, timeout=35.0)
+        status_code = 200 if res.get('ok') else 502
+        raw = _COMPACT_JSON_ENC(res).encode('utf-8')
+        return web.Response(status=status_code, body=raw, content_type='application/json', charset='utf-8', headers=NO_STORE)
 
     # ---------- 歌曲 ----------
     def _invalidate_songs_cache(self):
@@ -9539,6 +9580,8 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/logout', admin.logout)
     r.add_post('/admin/api/password', admin.change_password)
     r.add_post('/admin/api/wan_access', admin.set_wan_access)
+    r.add_get('/admin/api/plugins', admin.get_plugins)
+    r.add_post('/admin/api/plugins', admin.set_plugins)
     r.add_get('/admin/api/songs', admin.songs)
     r.add_post('/admin/api/songs/upload', admin.upload)
     r.add_get('/admin/api/songs/file', admin.song_file)

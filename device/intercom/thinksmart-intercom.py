@@ -28,6 +28,40 @@ import aiohttp
 from aiohttp import web, WSMsgType
 from thinksmart_http import accepts_gzip, etag_matches
 
+for _plg_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
+    if os.path.isdir(_plg_dir) and _plg_dir not in sys.path:
+        sys.path.insert(0, _plg_dir)
+try:
+    import thinksmart_plugins as _ts_plugins
+except Exception:
+    _ts_plugins = None
+
+
+def _plugin_enabled(pid: str) -> bool:
+    if _ts_plugins is None:
+        return True
+    try:
+        return bool(_ts_plugins.is_plugin_enabled(pid))
+    except Exception:
+        return True
+
+
+def _plugin_disabled_resp(request, title: str) -> web.Response:
+    p = str(getattr(request, "path", "") or "")
+    tail = str((getattr(request, "match_info", None) or {}).get("tail", "") or "")
+    if p.startswith("/api/") or tail.startswith("api/"):
+        return web.json_response({"ok": False, "error": f"{title}插件已关闭"}, status=503)
+    html_txt = (
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+        f"<title>{title}已关闭</title>"
+        "<body style='font-family:system-ui;background:#0b0f17;color:#eef2f8;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;text-align:center'>"
+        "<div style='max-width:360px;background:#141a26;border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:24px'>"
+        f"<h3 style='margin:0 0 10px'>{title}已关闭</h3>"
+        "<p style='margin:0;color:#8a93a6;font-size:14px;line-height:1.6'>该模块已在设备「功能插件中心」停用。如需使用，请在设备设置 → 系统 → 功能插件或管理后台重新开启。</p>"
+        "</div></body>"
+    )
+    return web.Response(status=503, content_type="text/html", charset="utf-8", text=html_txt)
+
 
 def _scale_pcm_s16le(pcm_bytes, factor: float) -> bytes:
     raw = bytes(pcm_bytes) if isinstance(pcm_bytes, memoryview) else pcm_bytes
@@ -4244,6 +4278,15 @@ class IntercomServer:
                     await self.broadcast_status()
 
     async def handle_index(self, request):
+        embed_q = (request.query.get("embed") or "").strip().lower()
+        if embed_q == "msg":
+            if not _plugin_enabled("messages"):
+                return _plugin_disabled_resp(request, "家庭留言板")
+        elif embed_q == "cd":
+            if not _plugin_enabled("countdown"):
+                return _plugin_disabled_resp(request, "家庭倒数日")
+        elif not _plugin_enabled("intercom"):
+            return _plugin_disabled_resp(request, "前置摄像头可视对讲")
         gz_b = globals().get("HTML_PAGE_GZ")
         gz_et = globals().get("HTML_PAGE_GZ_ETAG")
         want_gz = bool(gz_b and gz_et and accepts_gzip(request.headers.get("Accept-Encoding")))
@@ -4279,6 +4322,8 @@ class IntercomServer:
         )
 
     async def handle_ws(self, request):
+        if not _plugin_enabled("intercom"):
+            raise web.HTTPServiceUnavailable(text="可视对讲插件已关闭")
         hdr_l = {k.lower(): v for k, v in request.headers.items()}
         if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
             raise web.HTTPForbidden()
@@ -4546,6 +4591,8 @@ def _via_local_tunnel(peer) -> bool:
 
 
 async def handle_study(request):
+    if not _plugin_enabled("study"):
+        return _plugin_disabled_resp(request, "书桌学习陪伴")
     tail = request.match_info.get("tail", "")
     if not STUDY_PATHS.fullmatch(tail) or request.method not in ("GET", "POST"):
         raise web.HTTPNotFound()
@@ -5226,6 +5273,8 @@ async def handle_tutor_redirect(request):
 
 
 async def handle_tutor_mobile(request):
+    if not _plugin_enabled("tutor"):
+        return _plugin_disabled_resp(request, "AI 黑板讲题")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5325,6 +5374,8 @@ async def handle_tutor_mobile(request):
 
 
 async def handle_tutor_upload(request):
+    if not _plugin_enabled("tutor"):
+        return _plugin_disabled_resp(request, "AI 黑板讲题")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()

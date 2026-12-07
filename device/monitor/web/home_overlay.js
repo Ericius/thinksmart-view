@@ -20,6 +20,20 @@
   window.__tsHomeOverlay = true;
   const framed = window.parent && window.parent !== window;
   const HOME = 'http://127.0.0.1:8095', MON = 'http://127.0.0.1:8092';
+  const PORT_TO_PLUGIN = { '8091': 'qqmusic', '8092': 'monitor', '8096': 'tutor' };
+  const pluginOn = pid => !pid || !(window.__tsPlugins && window.__tsPlugins[pid] === false);
+  async function syncPluginsOnBoot() {
+    if (!isXZ) return;
+    try {
+      const r = await fetch('/api/plugins', { cache: 'no-store' });
+      const j = await r.json().catch(() => null);
+      if (j && j.ok && j.flags) {
+        window.__tsPlugins = j.flags;
+        try { window.dispatchEvent(new CustomEvent('ts-plugins-changed', { detail: j.flags })); } catch (e) {}
+      }
+    } catch (e) {}
+  }
+  if (isXZ) syncPluginsOnBoot();
   function okSubUrl(u) {
     try {
       const p = new URL(u);
@@ -486,6 +500,14 @@
     };
     async function pollInbox() {
       if (document.hidden) { clearTimeout(inboxTimer); inboxTimer = 0; inboxNextDue = 0; return; }
+      if (!pluginOn('messages')) {
+        if (unreadCache.length || unreadTotal || shownMsg !== null) {
+          unreadCache = []; unreadTotal = 0; shownMsg = null;
+          card?.classList.remove('show');
+        }
+        armInboxTimer(10000);
+        return;
+      }
       if (msgBusy) { armInboxTimer(1000); return; }
       if (inboxFetching) { inboxPending = true; return; }
       inboxFetching = true;
@@ -922,6 +944,11 @@
     if (!okSubUrl(url)) return false;
     const cleanSubCmd = (typeof subCmd === 'string' && /^[a-zA-Z0-9_-]{1,24}$/.test(subCmd)) ? subCmd : '';
     const u = new URL(url), key = u.origin + '/';
+    const pid = PORT_TO_PLUGIN[u.port];
+    if (pid && !pluginOn(pid)) {
+      if (typeof window.toast === 'function') window.toast('该功能插件已关闭，可在「设置 → 系统 → 功能插件」中开启');
+      return false;
+    }
     closeBrightness(false);
     forceCloseSheets();
     if (subOpen && activeSub && activeSub.url === key) {
@@ -1076,6 +1103,8 @@
   function prewarmSub(key, title, winName) {
     if (subOpen || !homeOk || isBusy() || subEntries.has(key)) return;
     const u = new URL(key);
+    const pid = PORT_TO_PLUGIN[u.port];
+    if (pid && !pluginOn(pid)) return;
     const f = document.createElement('iframe');
     f.title = title;
     f.dataset.port = u.port;
@@ -1118,7 +1147,7 @@
   }
   async function pollServerBadge(forceCheck = false) {
     clearTimeout(srvBadgeTimer); srvBadgeTimer = 0;
-    if (document.hidden || !homeOk) return;
+    if (document.hidden || !homeOk || !pluginOn('monitor')) return;
     if (srvBadgeBusy) {
       if (forceCheck) srvBadgeForcePending = true;
       return;
@@ -1174,6 +1203,7 @@
   async function pollTutorBadge(forceCheck = false, hotplug = false) {
     clearTimeout(tutorBadgeTimer); tutorBadgeTimer = 0;
     if (document.hidden || !homeOk || !forceCheck) return;
+    if (!pluginOn('tutor')) return;
     if (tutorBadgeBusy) {
       tutorBadgeForcePending = true;
       if (hotplug) tutorBadgeHotplugPending = true;
@@ -1230,7 +1260,37 @@
       srvVoicePollT2 = setTimeout(() => { pollServerBadge(true); triggerInboxPoll(); }, 920);
     }
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && homeOk) { pollServerBadge(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && homeOk && pluginOn('monitor')) { pollServerBadge(); } });
+  addEventListener('ts-plugins-changed', () => {
+    if (!isXZ) return;
+    if (homeOk && homeFrameRef?.contentWindow) {
+      try { homeFrameRef.contentWindow.postMessage({ ts: 'home', plugins: window.__tsPlugins || {} }, HOME); } catch (e) {}
+    }
+    if (!pluginOn('messages') && card) {
+      card.classList.remove('show');
+    }
+    for (const [key, entry] of [...subEntries.entries()]) {
+      const pid = PORT_TO_PLUGIN[entry.port];
+      if (pid && !pluginOn(pid)) {
+        if (subOpen && activeSub === entry) closeSub(true);
+        clearTimeout(subRetryTimers.get(key)); subRetryTimers.delete(key);
+        clearTimeout(subPauseTimers.get(key)); subPauseTimers.delete(key);
+        clearTimeout(subEvictTimers.get(key)); subEvictTimers.delete(key);
+        try { entry.frame.src = 'about:blank'; } catch (e) {}
+        try { entry.frame.remove(); } catch (e) {}
+        subEntries.delete(key);
+      }
+    }
+    if (!pluginOn('monitor')) {
+      clearTimeout(srvBadgeTimer); srvBadgeTimer = 0;
+      lastSrvBadgeSig = '';
+    } else if (!document.hidden && homeOk && !srvBadgeTimer) {
+      srvBadgeTimer = setTimeout(() => pollServerBadge(true), 200);
+    }
+    if (!pluginOn('tutor')) {
+      clearTimeout(tutorBadgeTimer); tutorBadgeTimer = 0;
+    }
+  });
   /* ---------------- 深色 / 浅色 (2026-11-12): picked in the brightness panel, remembered here (8090 storage),
      sent to the home page, the sub pages and the panel; each of them also caches it for a flash-free start ---------------- */
   const THEME_KEY = 'ts.theme';

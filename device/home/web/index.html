@@ -41,6 +41,27 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 .card { background: var(--card); border-radius: 28px; position: relative; overflow: hidden; contain: layout paint; }
 .top { display: grid; grid-template-columns: 1fr 424px; gap: 14px; min-height: 0; }
 .mid { display: grid; grid-template-columns: 1fr 424px; gap: 14px; min-height: 0; }
+body.no-music #musicCard { display: none; }
+body.no-music .mid { grid-template-columns: 1fr; }
+body.no-music .tp-amb, body.no-music #trRowAmb { display: none !important; }
+body.no-music .tp-grid { grid-template-columns: 1fr; }
+body.no-weather #weather, body.no-weather #wDays { display: none; }
+body.no-calendar #calCard { display: none; }
+body.no-calendar .top { grid-template-columns: 1fr; }
+body.no-toolbox #mdCalc, body.no-toolbox #trRowCalc { display: none; }
+body.no-calc #tlTabs [data-tl="calc"], body.no-calc #mdCalc, body.no-calc #trRowCalc { display: none; }
+body.no-dict #tlTabs [data-tl="dict"] { display: none; }
+body.no-schedule #tlTabs [data-tl="sched"] { display: none; }
+body.no-fx #tlTabs [data-tl="fx"] { display: none; }
+body.no-focus #mdFocus, body.no-focus #tpLive { display: none !important; }
+body.no-sleep #mdSleep, body.no-sleep #spLive { display: none !important; }
+body.no-study #tpStudyLiveBtn, body.no-study .tp-study, body.no-study #trRowStudy { display: none !important; }
+body.no-tutor #tpCowriteBtn, body.no-tutor #trRowCowrite { display: none !important; }
+body.no-study.no-tutor #tpStudyLiveBar { display: none !important; }
+body.no-alarms #mpTabAlarm { display: none; }
+body.no-messages #mpTabMsg { display: none; }
+body.no-checkins #sMedBar, body.no-checkins [data-open-chk], body.no-checkins #mpTabCheckin { display: none; }
+body.no-countdown #calCdPill { display: none !important; }
 
 /* press feedback: transform only, short */
 .app, .qk, .m-art, .m-btn, .m-qbtn, .m-sleep, .s-btn, .s-all, .btn, .chip, .cal-now, .w-upd, .w-day, .wp-ref, .wp-alert, .wp-idx, .wp-drow, .amb-card, .amb-rec, .amb-lay, .tp-tab, .tp-pm, .tp-opt, .tp-go, .tp-home, .tp-live, .ta-sc, .ta-adv, .ta-play, .ta-sleep, .tr-btn, .tr-mini, .reply-mic, .reply-q, .v-play-btn, .mlist .msg .ack, .modal h3 > button { transition: transform .12s cubic-bezier(.22,1,.36,1); }
@@ -1389,6 +1410,7 @@ html[data-theme="light"] .qk.on svg, html[data-theme="light"] .qk.on small { col
   #clockCard { grid-column: 1 / -1; grid-row: 1; }
   #side { grid-column: 1; grid-row: 2; padding: 14px 16px 16px; }
   #calCard { grid-column: 2; grid-row: 2; }
+  body.no-calendar #side { grid-column: 1 / -1; }
   #musicCard { grid-column: 1 / -1; grid-row: 3; }
   html[data-theme="light"] .h-left { column-gap: 10px; }
   html[data-theme="light"] .date { font-size: 30px; }
@@ -1786,6 +1808,8 @@ html[data-theme="light"] .app #ab-messages:not(.amber) { color: var(--ms-ink); }
   body.dock-one .cd small { line-height: 15px; margin-top: 0; }
   body.dock-one #upNext { grid-column: 1 / -1; grid-row: 3; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border-radius: 28px; background: var(--card); overflow: hidden; }
   html[data-theme="light"] body.dock-one #upNext { box-shadow: 0 0 0 1px var(--line); }
+  body.dock-one.no-music .wrap { grid-template-rows: 404px 400px 84px minmax(0, 1fr); }
+  body.dock-one.no-music #dock { grid-row: 4; }
 }
 /* 竖版日历下面、音乐上面的「接下来」（横版不显示） */
 .up { display: none; }
@@ -2339,7 +2363,7 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
       <div class="tr-info">
         <div class="tr-row" id="trRow1"><span id="trR1k">接下来</span><b id="trR1v">休息 5 分钟</b></div>
         <div class="tr-row" id="trRow2"><span id="trR2k">今天</span><b id="trR2v">已完成 0 个番茄</b></div>
-        <div class="tr-row"><span>声景</span><b id="trAmbName" class="off">未播放</b><button class="tr-mini" id="trAmbBtn">更换</button></div>
+        <div class="tr-row" id="trRowAmb"><span>声景</span><b id="trAmbName" class="off">未播放</b><button class="tr-mini" id="trAmbBtn">更换</button></div>
         <div class="tr-row" id="trRowStudy"><span>学习陪伴</span><b id="trStudy" class="off">未开启</b><button class="tr-mini" id="trStudyBtn" type="button">开启</button></div>
         <div class="tr-row" id="trRowCowrite"><span>高拍仪伴写</span><b class="off">零语音核对</b><button class="tr-mini" id="trCowriteBtn" type="button">打开看板</button></div>
         <div class="tr-row" id="trRowCalc"><span>计算器</span><b id="trCalcAns" class="num off">分数 · 函数</b><button class="tr-mini" id="trCalcBtn" type="button">打开</button></div>
@@ -2627,9 +2651,8 @@ function upWhen(at) {
 function upItems() {
   const now = Date.now() / 1000, t0 = new Date(); t0.setHours(23, 59, 59, 0);
   const eod = n => t0.getTime() / 1000 + n * 86400, out = [], timed = [];
-  for (const a of (st && Array.isArray(st.alarms) ? st.alarms : [])) if (a && a.at > now) timed.push({ k: a.kind === 'reminder' ? 'remind' : 'alarm', go: 'alarms', at: a.at, title: a.label || a.type || '闹钟', sub: upWhen(a.at) });
-  for (const m of ((st && st.messages && st.messages.recent) || [])) if (m && m.due && !m.fired && m.due > now) timed.push({ k: 'remind', go: 'messages', at: m.due, title: m.text || '提醒', sub: upWhen(m.due) });
-  const chkU = (st && st.checkins) || null;
+  for (const a of (pluginOn('alarms') && st && Array.isArray(st.alarms) ? st.alarms : [])) if (a && a.at > now) timed.push({ k: a.kind === 'reminder' ? 'remind' : 'alarm', go: 'alarms', at: a.at, title: a.label || a.type || '闹钟', sub: upWhen(a.at) });
+  const chkU = (pluginOn('checkins') && st && st.checkins) || null;
   if (chkU && Number(chkU.pending) > 0) {
     const dNow = Number(chkU.due_now !== undefined ? chkU.due_now : chkU.pending) || 0;
     const rawM = String(chkU.due_label || chkU.next_label || '吃药提醒');
@@ -2638,9 +2661,10 @@ function upItems() {
     const upS = hmM ? (dNow > 0 ? `到点 ${hmM[1]}` : `今天 ${hmM[1]}`) : (dNow > 0 ? `到点待吃 ${dNow} 次` : `稍后吃药 ${chkU.pending} 次`);
     timed.push({ k: 'remind', go: 'checkins', at: dNow > 0 ? now + 60 : now + 14400, title: upT || '吃药提醒', sub: upS });
   }
+  for (const m of (pluginOn('messages') ? ((st && st.messages && st.messages.recent) || []) : [])) if (m && m.due && !m.fired && m.due > now) timed.push({ k: 'remind', go: 'messages', at: m.due, title: m.text || '提醒', sub: upWhen(m.due) });
   timed.sort((x, y) => x.at - y.at);
   out.push(...timed.slice(0, 2));
-  const cds = (st && st.countdowns) || {};
+  const cds = (pluginOn('countdown') && st && st.countdowns) || {};
   for (const c of [cds.top, cds.next]) if (c && c.kind !== 'countup' && c.days >= 0 && c.days <= 400 && out.length < 4) out.push({ k: 'cd', go: 'cd', at: eod(c.days), title: c.title || '倒数日', sub: upDays(c.days) });
   for (const x of upComing.slice().sort((p, q) => p.days - q.days)) {
     if (out.length >= 4) break;
@@ -2948,6 +2972,7 @@ function airAdviceText(air) {   // 2026-11-18 Claude: effect + advice, each sent
   return out.join('');
 }
 function openWeatherPage(dayIdx = 0, city = '') {
+  if (!pluginOn('weather')) return toast('天气插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
   if (tpOpen()) closeTimerPage();
@@ -3285,24 +3310,53 @@ function updateWpDaySum(d, i) {
 const dockTiles = new Map();
 const QUICK_IDS = ['study', 'brightness'];
 const QUICK_SUB = { study: '已关闭', brightness: '亮度、主题', settings: '亮度、主题、网络、音量', sleep: '一键入睡' };   // 只在磁贴放进「快捷开关」组时才显示
+let pluginFlags = {};
+let lastPluginSig = '';
+const pluginOn = pid => pluginFlags[pid] !== false;
+const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
+const focusEnabled = () => pluginOn('focus');
+const sleepEnabled = () => pluginOn('sleep') && pluginOn('qqmusic');
+const enabledMsgTabs = () => ['alarms', 'messages', 'checkins'].filter(t => pluginOn(t));
+const dockTileTitle = a => {
+  if (!a) return '';
+  if (a.id === 'focus') {
+    const f = focusEnabled(), s = sleepEnabled();
+    if (f && s) return a.title;
+    return f ? '专注计时' : '助眠睡眠';
+  }
+  if (a.id === 'messages') {
+    const mt = enabledMsgTabs();
+    if (mt.length === 1) return { alarms: '闹钟', messages: '留言板', checkins: '吃药提醒' }[mt[0]] || a.title;
+    if (mt.length === 2 && !mt.includes('messages')) return '闹钟吃药';
+    if (mt.length === 2 && !mt.includes('alarms')) return '留言吃药';
+  }
+  return a.title;
+};
 const tileColor = a => esc(Array.isArray(a.color) ? (a.color[0] || '#7c8cff') : (a.color || '#7c8cff'));
-async function loadApps() {
-  try { const j = await api('/apps.json'); apps = Array.isArray(j && j.apps) ? j.apps : []; } catch (e) { apps = []; }
+function renderDock() {
   if (!apps.length) apps = [{ id: 'xiaozhi', title: '小智', icon: 'xiaozhi', color: '#7c8cff', action: { type: 'xiaozhi' } }];
   const isQuick = a => (a.group ? a.group === 'quick' : QUICK_IDS.includes(a.id));
   const main = [], quick = [];
-  apps.forEach((a, i) => { if (!a.hidden) (isQuick(a) ? quick : main).push([a, i]); });
+  apps.forEach((a, i) => {
+    if (a.id === 'music' && !pluginOn('qqmusic')) return;
+    if (a.id === 'server' && !pluginOn('monitor')) return;
+    if (a.id === 'tutor' && !pluginOn('tutor')) return;
+    if (a.id === 'tools' && !enabledToolTabs().length) return;
+    if (a.id === 'focus' && !focusEnabled() && !sleepEnabled()) return;
+    if (a.id === 'messages' && !enabledMsgTabs().length) return;
+    if (!a.hidden) (isQuick(a) ? quick : main).push([a, i]);
+  });
   $('dock').classList.toggle('dock-5x2', main.length === 5 && quick.length === 2);
   $('dock').classList.toggle('dock-5x1', main.length === 5 && quick.length === 1);
   $('dock').classList.toggle('dock-6x1', main.length === 6 && quick.length === 1);
-  const oneRow = !quick.length && (main.length >= 6 && main.length <= 8);
+  const oneRow = !quick.length && ((main.length >= 6 && main.length <= 8) || (main.length >= 1 && main.length < 6));
   const dock8 = !quick.length && main.length === 8;
   $('dock').classList.toggle('dock-row', oneRow);
   $('dock').classList.toggle('dock-8', dock8);
   document.body.classList.toggle('dock-one', oneRow);
-  $('dock').innerHTML = main.map(([a, i]) => `<button class="app" data-i="${i}" data-app="${esc(a.id)}" style="--ac:${tileColor(a)}"><span class="ai" style="background:${tileColor(a)}">${svg(a.icon)}</span><span class="an">${esc(a.title)}</span><span class="ab" id="ab-${esc(a.id)}"></span></button>`).join('')
+  $('dock').innerHTML = main.map(([a, i]) => `<button class="app" data-i="${i}" data-app="${esc(a.id)}" style="--ac:${tileColor(a)}"><span class="ai" style="background:${tileColor(a)}">${svg(a.icon)}</span><span class="an">${esc(dockTileTitle(a))}</span><span class="ab" id="ab-${esc(a.id)}"></span></button>`).join('')
     + (main.length && quick.length ? '<i class="dock-sep" aria-hidden="true"></i>' : '')
-    + quick.map(([a, i]) => `<button class="qk" data-i="${i}" data-app="${esc(a.id)}">${svg(a.icon)}<b>${esc(a.title)}</b><small id="qs-${esc(a.id)}">${esc(a.sub || QUICK_SUB[a.id] || '')}</small></button>`).join('');
+    + quick.map(([a, i]) => `<button class="qk" data-i="${i}" data-app="${esc(a.id)}">${svg(a.icon)}<b>${esc(dockTileTitle(a))}</b><small id="qs-${esc(a.id)}">${esc(a.sub || QUICK_SUB[a.id] || '')}</small></button>`).join('');
   dockTiles.clear();
   $('dock').querySelectorAll('[data-app]').forEach(b => {
     dockTiles.set(b.dataset.app, b);
@@ -3313,14 +3367,81 @@ async function loadApps() {
     b.onclick = () => runApp(appCfg);
   });
   applySrvBadge();
+}
+function applyPluginUi(p) {
+  if (!p || typeof p !== 'object') return;
+  const sig = JSON.stringify(Object.keys(p).sort().map(k => [k, !!p[k]]));
+  if (sig === lastPluginSig) return;
+  lastPluginSig = sig;
+  pluginFlags = { ...p };
+  const tbAny = enabledToolTabs().length > 0;
+  const slOk = sleepEnabled();
+  document.body.classList.toggle('no-music', !pluginOn('qqmusic'));
+  document.body.classList.toggle('no-weather', !pluginOn('weather'));
+  document.body.classList.toggle('no-calendar', !pluginOn('calendar'));
+  document.body.classList.toggle('no-toolbox', !tbAny);
+  document.body.classList.toggle('no-calc', !pluginOn('calc'));
+  document.body.classList.toggle('no-dict', !pluginOn('dict'));
+  document.body.classList.toggle('no-schedule', !pluginOn('schedule'));
+  document.body.classList.toggle('no-fx', !pluginOn('fx'));
+  document.body.classList.toggle('no-focus', !focusEnabled());
+  document.body.classList.toggle('no-sleep', !slOk);
+  document.body.classList.toggle('no-study', !pluginOn('study'));
+  document.body.classList.toggle('no-tutor', !pluginOn('tutor'));
+  document.body.classList.toggle('no-alarms', !pluginOn('alarms'));
+  document.body.classList.toggle('no-messages', !pluginOn('messages'));
+  document.body.classList.toggle('no-checkins', !pluginOn('checkins'));
+  document.body.classList.toggle('no-countdown', !pluginOn('countdown'));
+  if (tlOpen()) {
+    const tAvail = enabledToolTabs();
+    const curTl = $('toolPage')?.dataset.tool || 'calc';
+    if (!tAvail.length) closeToolPage();
+    else if (!tAvail.includes(curTl)) setToolTab(tAvail[0]);
+  }
+  if (tpOpen()) {
+    const curMode = $('tpage')?.dataset.mode || 'focus';
+    if (!focusEnabled() && !slOk) closeTimerPage();
+    else if (curMode === 'focus' && !focusEnabled()) { setTpMode('sleep'); renderTpage(); }
+    else if (curMode === 'sleep' && !slOk) { setTpMode('focus'); renderTpage(); }
+  }
+  if (!pluginOn('countdown') && cpOpen()) closeCountdownPage();
+  if (!pluginOn('weather') && wpOpen()) closeWeatherPage();
+  if ($('mpTabs') && $('modal')?.classList.contains('show')) {
+    const mAvail = enabledMsgTabs();
+    const curMp = $('mpTabMsg')?.classList.contains('on') ? 'messages' : ($('mpTabCheckin')?.classList.contains('on') ? 'checkins' : 'alarms');
+    if (!mAvail.length) closeModal();
+    else if (!mAvail.includes(curMp)) {
+      const btnId = mAvail[0] === 'messages' ? 'mpTabMsg' : (mAvail[0] === 'checkins' ? 'mpTabCheckin' : 'mpTabAlarm');
+      $(btnId)?.click();
+    }
+  }
+  sideSig = '';
+  upSig = '';
+  renderDock();
+  if (st) { renderSide(); syncAlarmMsgBadge(); }
+  renderUpNext();
+  fitTags();
+}
+async function loadApps() {
+  try { const j = await api('/apps.json'); apps = Array.isArray(j && j.apps) ? j.apps : []; } catch (e) { apps = []; }
+  renderDock();
   if (st) render();
 }
-function lastToolTab() { try { const t = localStorage.getItem('ts.toolTab'); return ['calc', 'dict', 'sched', 'fx'].includes(t) ? t : 'calc'; } catch (e) { return 'calc'; } }
+function lastToolTab() {
+  const avail = enabledToolTabs();
+  try {
+    const t = localStorage.getItem('ts.toolTab');
+    if (t && avail.includes(t)) return t;
+  } catch (e) {}
+  return avail[0] || 'calc';
+}
 function tlOpen() { const p = $('toolPage'); return !!(p && p.classList.contains('show')); }
 function setToolTab(tab) {
   const p = $('toolPage');
   if (!p) return;
-  const t = ['calc', 'dict', 'sched', 'fx'].includes(tab) ? tab : 'calc';
+  const avail = enabledToolTabs();
+  if (!avail.length) { closeToolPage(); return; }
+  let t = avail.includes(tab) ? tab : avail[0];
   p.dataset.tool = t;
   try { localStorage.setItem('ts.toolTab', t); } catch (e) {}   // 2026-12-03 Claude：底栏「工具箱」回到上次用的工具
   const bar = $('tlTabs');
@@ -3338,6 +3459,7 @@ function setToolTab(tab) {
   }
 }
 function openToolPage(tab = 'calc') {
+  if (!enabledToolTabs().length) return toast('学习工具箱插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (wpOpen()) closeWeatherPage();
   if (cpOpen()) closeCountdownPage();
@@ -3376,9 +3498,10 @@ function runApp(a) {
     case 'study-toggle': return toggleStudy();
     case 'tools': return openToolPage(lastToolTab());
     case 'focus':
-      if (focusNow() || timerNow()) { setTpMode('focus'); return openTimerPage('run'); }
-      if (sleepNow()) return openTimerPage('night');
-      setTpMode('focus'); return openTimerPage('setup');
+      if (!focusEnabled() && !sleepEnabled()) return toast('专注与睡眠插件已关闭');
+      if (focusEnabled() && (focusNow() || timerNow())) { setTpMode('focus'); return openTimerPage('run'); }
+      if (sleepEnabled() && sleepNow()) return openTimerPage('night');
+      setTpMode(focusEnabled() ? 'focus' : 'sleep'); return openTimerPage('setup');
     case 'sleep': return quickSleep();
     case 'messages': return openMessages('alarms');
   }
@@ -3444,6 +3567,7 @@ async function poll() {
 let ambReqSeq = 0, ambHoldUntil = 0;
 let lastCdSeq = 0, lastLocalCdOpenSeq = null, lastLocalCdCloseSeq = null, lastHomeTutorWake = '', lastMusicOpenSig = '';
 function render() {
+  if (st && st.plugins) applyPluginUi(st.plugins);
   const cdOpenSeq = (st && st.countdowns && Number(st.countdowns.open_seq)) || 0;
   const cdCloseSeq = (st && st.countdowns && Number(st.countdowns.close_seq)) || 0;
   if (lastLocalCdOpenSeq === null) {
@@ -4596,15 +4720,23 @@ let tpRepT = 0, tpRepI = 0, tpRepFired = false, taDragVol = false;
 function tpOpen() { return $('tpage').classList.contains('show'); }
 function stopTpRepeat() { clearTimeout(tpRepT); clearInterval(tpRepI); tpRepT = 0; tpRepI = 0; }
 function openTimerPage(view = 'setup', tab = '') {
+  if (!focusEnabled() && !sleepEnabled()) return toast('专注与睡眠插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
   if (wpOpen()) closeWeatherPage();
   if (cpOpen()) closeCountdownPage();
   const tp = $('tpage');
-  if (view === 'run' && !focusNow() && !timerNow()) view = 'setup';
+  if (view === 'run' && (!focusEnabled() || (!focusNow() && !timerNow()))) view = 'setup';
+  if (view === 'night' && !sleepEnabled()) view = 'setup';
+  if ((tab === 'focus' || tab === 'timer') && !focusEnabled()) tab = sleepEnabled() ? 'sleep' : '';
+  if (tab === 'sleep' && !sleepEnabled()) tab = focusEnabled() ? 'focus' : '';
   if (tab === 'focus' || tab === 'timer') { tpPick.tab = tab; saveTpPick(); setTpMode('focus'); }
-  if (tab === 'calc') setTpMode('calc');
+  if (tab === 'calc' && pluginOn('calc')) setTpMode('calc');
   if (tab === 'sleep') setTpMode('sleep');
+  if (!tab && view === 'setup') {
+    if (!focusEnabled() && sleepEnabled()) setTpMode('sleep');
+    else if (!sleepEnabled() && focusEnabled()) setTpMode('focus');
+  }
   if (view === 'night') { ntShowCtl(false); ntArmOff(60000); } else ntDisarm();
   tp.dataset.view = view;
   if (!tp.classList.contains('show')) { tp.classList.add('show'); tp.setAttribute('aria-hidden', 'false'); }
@@ -4757,10 +4889,27 @@ function renderTpRun() {
 async function startFocus() {
   invalidateStateEtag();
   if ($('modal').classList.contains('show')) closeModal();
+  if (!focusEnabled()) return toast('专注计时插件已关闭');
   const liveAmb = st && st.music && st.music.ambient;
+  if (!pluginOn('study')) {
+    const tmrBody = { action: 'start', mode: 'countdown', seconds: tpPick.minutes * 60, label: '专注倒计时' };
+    if (tpPick.auto_amb && pluginOn('qqmusic') && ambMeta(tpPick.ambient)) {
+      tmrBody.ambient = tpPick.ambient;
+      if (liveAmb && liveAmb.preset === tpPick.ambient && liveAmb.layer) { tmrBody.layer = liveAmb.layer; tmrBody.layer_gain = liveAmb.layer_gain; }
+    }
+    try {
+      const j = await api('/api/home/timer', tmrBody);
+      if (j && j.ok) {
+        st = st || {};
+        if (st.study) st.study.focus = null;
+        st.timer = j.timer; lastStateAt = monoNow(); render(); openTimerPage('run'); setTimeout(poll, 200);
+      } else toast('专注计时没有开始，请重试');
+    } catch (e) { toast('专注计时启动失败，请重试'); }
+    return;
+  }
   const focBody = { action: 'start', minutes: tpPick.minutes, break_minutes: tpPick.break_minutes, with_study: tpPick.with_study };
   // 自动播放 on: the picked scene plays for this session only; off: a scene the user started by hand keeps playing
-  if (tpPick.auto_amb && ambMeta(tpPick.ambient)) {
+  if (tpPick.auto_amb && pluginOn('qqmusic') && ambMeta(tpPick.ambient)) {
     focBody.ambient = tpPick.ambient;
     if (liveAmb && liveAmb.preset === tpPick.ambient && liveAmb.layer) { focBody.layer = liveAmb.layer; focBody.layer_gain = liveAmb.layer_gain; }
   }
@@ -4947,6 +5096,8 @@ function spLabel(snd) {
 }
 const spKey = snd => !snd ? '' : (snd.kind === 'playlist' ? 'pl:' + snd.id : 'amb:' + snd.preset);
 function setTpMode(m) {   // 约定: the page always opens on 专注计时, so the choice is not remembered
+  if (m === 'sleep' && !sleepEnabled() && focusEnabled()) m = 'focus';
+  else if (m !== 'sleep' && !focusEnabled() && sleepEnabled()) m = 'sleep';
   const tp = $('tpage');
   if (tp.dataset.mode !== m) tp.dataset.mode = m;
   if (m !== 'sleep' && spPreviewNow()) spPreview(false);
@@ -6147,9 +6298,10 @@ const SIDE_STATES = ['st-focus', 'st-break', 'st-tmr', 'st-sleep', 'st-done', 's
 function sideState(cls) { const s = $('side'); SIDE_STATES.forEach(c => toggleCls(s, c, c === cls)); s.classList.remove('has-med'); }
 const sideRing = (stroke, frac, txt, lbl) => `<div class="ring" id="sideRingBox"><svg viewBox="0 0 144 144"><circle cx="72" cy="72" r="62" stroke="#1a2438" stroke-width="12" fill="none"/><circle id="sideRingArc" cx="72" cy="72" r="62" stroke="${stroke}" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="${SIDE_RING_C.toFixed(1)}" stroke-dashoffset="${(SIDE_RING_C * (1 - frac)).toFixed(1)}"/></svg><div class="rt"><b class="num${sideRingCls(txt)}" id="sideRingTime">${txt}</b><small>${lbl}</small></div></div>`;
 function sideMsgHeader(lbl, unr) {
-  const chkDue = Number(st && st.checkins && (st.checkins.due_now !== undefined ? st.checkins.due_now : st.checkins.pending)) || 0;
+  const chkDue = pluginOn('checkins') ? (Number(st && st.checkins && (st.checkins.due_now !== undefined ? st.checkins.due_now : st.checkins.pending)) || 0) : 0;
   const medPill = chkDue > 0 ? `<button class="s-all s-msg-top has-unread" data-open-chk="1" type="button">${svg('checkin')}吃药 · ${chkDue}</button>` : '';
-  return `<div class="s-act-top"><span class="s-act-lbl">${esc(lbl)}</span><span style="display:inline-flex;align-items:center;gap:4px">${medPill}<button class="s-all s-msg-top${unr ? ' has-unread' : ''}" id="sActMsgBtn" type="button">${svg('message')}留言板${unr ? ' · ' + unr : ''}${svg('chev')}</button></span></div>`;
+  const msgPill = pluginOn('messages') ? `<button class="s-all s-msg-top${unr ? ' has-unread' : ''}" id="sActMsgBtn" type="button">${svg('message')}留言板${unr ? ' · ' + unr : ''}${svg('chev')}</button>` : '';
+  return `<div class="s-act-top"><span class="s-act-lbl">${esc(lbl)}</span><span style="display:inline-flex;align-items:center;gap:4px">${medPill}${msgPill}</span></div>`;
 }
 $('side').addEventListener('click', e => {
   if (e.target.closest('[data-open-chk]')) { e.stopPropagation(); openMessages('checkins'); }
@@ -6278,7 +6430,7 @@ function renderSide() {
   if (sig === sideSig) return; sideSig = sig;
   const fresh = !!latest && sideMsgId !== null && latest.id !== sideMsgId;
   sideMsgId = latest ? latest.id : '';
-  if (topCd) {
+  if (topCd && pluginFlags.countdown !== false) {
     sideState('st-cd');
     const isTd = topCd.kind !== 'countup' && topCd.days === 0;
     const subParts = [];
@@ -6295,41 +6447,71 @@ function renderSide() {
     const numHtml = topCd.kind === 'countup'
       ? `<span>累计</span><em class="num">${topCd.days}</em><span>天</span>`
       : (isTd ? `<em>今天</em>` : `<span>还有</span><em class="num">${topCd.days}</em><span>天</span>`);
-    const sHomeBtnCd = `<button class="s-btn" id="sHome">${svg('house')}我到家了</button>`;
+    const sHomeBtnCd = pluginOn('messages') ? `<button class="s-btn" id="sHome">${svg('house')}我到家了</button>` : '';
+    const sReplyBtnCd = pluginOn('messages') ? `<button class="s-btn" id="sReply">${svg('message')}${latest ? `留言板<span class="mb-w"> · ${esc(latest.who || (latest.source === 'screen' ? '已回' : '最新'))}</span>` : '留言板'}</button>` : '';
     const allLbl = cdCount > 1 ? `全部 ${cdCount}` : '全部';
-    const cdChkPill = chkDue > 0 ? `<button class="s-all s-msg-top has-unread" data-open-chk="1" type="button" style="margin-left:auto">${svg('checkin')}吃药 · ${chkDue}</button>` : '';
+    const cdChkPill = (pluginOn('checkins') && chkDue > 0) ? `<button class="s-all s-msg-top has-unread" data-open-chk="1" type="button" style="margin-left:auto">${svg('checkin')}吃药 · ${chkDue}</button>` : '';
     $('side').innerHTML = `<div class="s-head">${svg('flag')}<b>倒数日</b><span class="s-meta${runnerCd ? ' run' : ''}">${esc(runnerBadge)}</span>${cdChkPill}<button class="s-all" id="sCdAll"${cdChkPill ? ' style="margin-left:4px"' : ''}>${esc(allLbl)}${svg('chev')}</button></div>`
       + `<div class="s-cd-box${isTd ? ' is-today' : ''}" id="sCdBox"><div class="s-cd-l"><b>${esc(topCd.title)}</b><small>${esc(subParts.join(' · '))}</small></div><div class="s-cd-r cat-${esc(topCd.category || 'life')}${isTd ? ' is-today' : ''}">${numHtml}</div></div>`
-      + `<div class="s-btns">${sHomeBtnCd}<button class="s-btn" id="sReply">${svg('message')}${latest ? `留言板<span class="mb-w"> · ${esc(latest.who || (latest.source === 'screen' ? '已回' : '最新'))}</span>` : '留言板'}</button></div>`;
+      + ((sHomeBtnCd || sReplyBtnCd) ? `<div class="s-btns">${sHomeBtnCd}${sReplyBtnCd}</div>` : '');
     $('sCdAll').onclick = () => openCountdownPage(topCd.id);
     $('sCdBox').onclick = () => openCountdownPage(topCd.id);
-    $('sHome').onclick = e => {
+    if ($('sHome')) $('sHome').onclick = e => {
       e.stopPropagation();
       if (scrRecOn || scrRecBusy) { toast('正在录音，请先发送或取消'); return; }
       const who = scrWhoNow();
       if (who || msgFamilyList.length < 2) sendArrivedHome(who); else openArrivedWho();
     };
-    $('sReply').onclick = () => openMessages(chkDue > 0 && !latest ? 'checkins' : 'messages');
+    if ($('sReply')) $('sReply').onclick = () => openMessages(chkDue > 0 && !latest && pluginOn('checkins') ? 'checkins' : 'messages');
     return;
   }
-  sideState(latestFromPhoneUnread || chkDue > 0 ? 'st-unread' : '');
+  const sMedRaw = String(chkDue > 0 ? (chkDueLbl || chkNext) : (chkNext || `待吃${chkPend}次`));
+  const sMedCompact = sMedRaw.replace(/（.*?）$/, '');
+  // 2026-12-04 Claude：好几次到点时先说「待吃几次」（原来放在最后，药名一长就被截掉），第一项的钟点省掉
+  const sMedNoTime = s => s.replace(/^\d{1,2}:\d{2}\s+/, '');
+  const medBarHtml = !pluginOn('checkins') ? '' : (chkDue > 0
+    ? `<button class="s-med-bar pend" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">吃药提醒：${chkDue > 1 ? `待吃${chkDue}次 · ${esc(sMedNoTime(sMedRaw))}` : esc(sMedRaw)}</span><span class="s-med-n">${chkDue > 1 ? `待吃${chkDue}次：${esc(sMedNoTime(sMedCompact))}` : `吃药 ${esc(sMedCompact)}`}</span></b><em>去确认</em></button>`
+    : ((chkPend > 0 || (chkTot === 0 && chkNext))
+      ? `<button class="s-med-bar wait" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">吃药提醒：下次 ${esc(sMedRaw)}</span><span class="s-med-n">下次 ${esc(sMedCompact)}</span></b><em>查看</em></button>`
+      : (chkTot > 0
+        ? `<button class="s-med-bar ok" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">✓ 今日吃药提醒已全部完成（${chkDone}/${chkTot}）</span><span class="s-med-n">✓ 今日吃药已全部完成 ${chkDone}/${chkTot}</span></b></button>`
+        : `<button class="s-med-bar idle" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">${chkItemCnt > 0 ? '吃药提醒：当前已暂停或已满疗程' : '吃药提醒：点此设置吃药时间与饭前饭后'}</span><span class="s-med-n">${chkItemCnt > 0 ? '吃药提醒：已暂停或期满' : '吃药提醒：点此设时间与饭前饭后'}</span></b><em>设置</em></button>`)));
+  if (!pluginOn('messages')) {
+    sideState(pluginOn('checkins') && chkDue > 0 ? 'st-unread' : '');
+    if (pluginOn('checkins')) {
+      $('side').classList.toggle('has-med', true);
+      $('side').innerHTML = `<div class="s-head">${svg('checkin')}<b>吃药提醒</b><button class="s-all" id="sMedAll">全部${svg('chev')}</button></div>`
+        + `${medBarHtml}<div class="s-btns"><button class="s-btn" id="sMedSet">${svg('checkin')}管理吃药排程</button></div>`;
+      $('sMedAll').onclick = () => openMessages('checkins');
+      $('sMedSet').onclick = () => openMessages('checkins');
+      if ($('sMedBar')) $('sMedBar').onclick = e => { e.stopPropagation(); openMessages('checkins'); };
+    } else if (pluginOn('alarms')) {
+      const alItems = Array.isArray(st && st.alarms) ? st.alarms : [];
+      const a0 = alItems[0];
+      const ad = a0 && a0.at ? new Date(a0.at * 1000) : null;
+      const alDesc = a0 ? `${ad ? `${pad(ad.getHours())}:${pad(ad.getMinutes())}` : ''} ${a0.label || a0.type || '闹钟'}`.trim() : '';
+      $('side').innerHTML = `<div class="s-head">${svg('alarm')}<b>桌面闹钟</b><button class="s-all" id="sAlAll">全部${svg('chev')}</button></div>`
+        + (a0 ? `<div class="msg-single" id="sAlNext">${esc(alDesc)}</div>` : '<div class="s-empty"><b>还没有闹钟</b>对小智说「明早 7 点叫我」或点下方添加</div>')
+        + `<div class="s-btns"><button class="s-btn" id="sAlSet">${svg('alarm')}闹钟管理</button></div>`;
+      $('sAlAll').onclick = () => openMessages('alarms');
+      $('sAlSet').onclick = () => openMessages('alarms');
+      if ($('sAlNext')) $('sAlNext').onclick = () => openMessages('alarms');
+    } else {
+      $('side').innerHTML = `<div class="s-head">${svg('xiaozhi')}<b>小智语音助手</b></div>`
+        + '<div class="s-empty"><b>随时待命中</b>喊「你好小智」开始语音对话</div>'
+        + `<div class="s-btns"><button class="s-btn" id="sXzWake">${svg('xiaozhi')}唤醒小智</button><button class="s-btn" id="sXzSet">${svg('gear')}设置</button></div>`;
+      $('sXzWake').onclick = () => post({ cmd: 'xiaozhi' });
+      $('sXzSet').onclick = () => post({ cmd: 'xiaozhi', then: 'settings' });
+    }
+    return;
+  }
+  sideState(latestFromPhoneUnread || (pluginOn('checkins') && chkDue > 0) ? 'st-unread' : '');
   const metaTxt = latest ? (latestFromPhoneUnread ? `${unreadN > 1 ? unreadN + ' 条新留言' : (latest.due ? '提醒' : '新留言')}${latest.who ? ' · ' + latest.who : ''} · ${relTime(latest.due && latest.fired ? latest.due : latest.at)}` : (latest.source === 'screen' ? `${latest.due && !latest.fired ? '待提醒' : '已回复'}${latest.who ? ' · ' + latest.who : ''} · ` + relTime(latest.at) : `${latest.who ? latest.who + ' · ' : ''}` + relTime(latest.at))) : '';
   const metaShort = latest && latestFromPhoneUnread ? (unreadN > 1 ? `${unreadN} 条新留言` : `${latest.due ? '提醒' : '新留言'} ${relTime(latest.due && latest.fired ? latest.due : latest.at).split(' ')[0]}`) : '';
   const vSec = isLatestVoice ? Math.max(1, Math.round(Number(latest.duration) || 3)) : 0;
   const dispText = latest ? (isLatestVoice ? (latest.transcript ? `${latest.who || (latest.source === 'screen' ? '家里' : '')}${latest.who || latest.source === 'screen' ? '：' : ''}“${latest.transcript}”` : (latest.source === 'screen' ? `${latest.who || '屏幕'}回复了一段语音（${vSec}″）` : `${latest.who || ''}${latest.who ? '发来' : '收到'}一段语音留言（${vSec}″）`)) : (latest.due ? `提醒${latest.who || ''}：${latest.text}` : (latest.source === 'screen' ? `${latest.who ? latest.who + '：' : '已回：'}${latest.text}` : `${latest.who ? latest.who + '：' : ''}${latest.text}`))) : '';
   const vDefLbl = isLatestVoice ? `播放 ${vSec}″` : '';
   const head = `<div class="s-head">${svg('message')}<b>留言板</b>${metaTxt ? `<span class="s-meta${latestFromPhoneUnread ? ' unread' : ''}">${metaShort ? `<span class="mw">${esc(metaTxt)}</span><span class="mn">${esc(metaShort)}</span>` : esc(metaTxt)}</span>` : ''}<button class="s-all" id="sAll">全部${svg('chev')}</button></div>`;
-  const sMedRaw = String(chkDue > 0 ? (chkDueLbl || chkNext) : (chkNext || `待吃${chkPend}次`));
-  const sMedCompact = sMedRaw.replace(/（.*?）$/, '');
-  // 2026-12-04 Claude：好几次到点时先说「待吃几次」（原来放在最后，药名一长就被截掉），第一项的钟点省掉
-  const sMedNoTime = s => s.replace(/^\d{1,2}:\d{2}\s+/, '');
-  const medBarHtml = chkDue > 0
-    ? `<button class="s-med-bar pend" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">吃药提醒：${chkDue > 1 ? `待吃${chkDue}次 · ${esc(sMedNoTime(sMedRaw))}` : esc(sMedRaw)}</span><span class="s-med-n">${chkDue > 1 ? `待吃${chkDue}次：${esc(sMedNoTime(sMedCompact))}` : `吃药 ${esc(sMedCompact)}`}</span></b><em>去确认</em></button>`
-    : ((chkPend > 0 || (chkTot === 0 && chkNext))
-      ? `<button class="s-med-bar wait" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">吃药提醒：下次 ${esc(sMedRaw)}</span><span class="s-med-n">下次 ${esc(sMedCompact)}</span></b><em>查看</em></button>`
-      : (chkTot > 0
-        ? `<button class="s-med-bar ok" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">✓ 今日吃药提醒已全部完成（${chkDone}/${chkTot}）</span><span class="s-med-n">✓ 今日吃药已全部完成 ${chkDone}/${chkTot}</span></b></button>`
-        : `<button class="s-med-bar idle" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">${chkItemCnt > 0 ? '吃药提醒：当前已暂停或已满疗程' : '吃药提醒：点此设置吃药时间与饭前饭后'}</span><span class="s-med-n">${chkItemCnt > 0 ? '吃药提醒：已暂停或期满' : '吃药提醒：点此设时间与饭前饭后'}</span></b><em>设置</em></button>`));
   let bodyHtml;
   const sHomeBtn = `<button class="s-btn" id="sHome">${svg('house')}我到家了</button>`;
   if (latest) {
@@ -6693,9 +6875,9 @@ function openArrivedWho() {
   });
 }
 function syncAlarmMsgBadge() {
-  const unr = Number(st && st.messages && st.messages.unread) || 0;
-  const actAlarms = Array.isArray(st && st.alarms) ? st.alarms : [];
-  const chkSum = (st && st.checkins) || null;
+  const unr = pluginOn('messages') ? (Number(st && st.messages && st.messages.unread) || 0) : 0;
+  const actAlarms = (pluginOn('alarms') && Array.isArray(st && st.alarms)) ? st.alarms : [];
+  const chkSum = pluginOn('checkins') ? ((st && st.checkins) || null) : null;
   const chkDueBadge = Number(chkSum && (chkSum.due_now !== undefined ? chkSum.due_now : chkSum.pending)) || 0;
   toggleCls(dockTiles.get('messages'), 'live', unr > 0);
   if (unr > 0) {
@@ -6948,11 +7130,14 @@ function renderCheckinListHtml(data) {
 }
 
 async function openMessages(initTab) {
+  const mAvail = enabledMsgTabs();
+  if (!mAvail.length) return toast('闹钟、留言与吃药提醒均已关闭');
   if (tlOpen()) closeToolPage();
   if (wpOpen()) closeWeatherPage();
   if (tpOpen()) closeTimerPage();
   if (cpOpen()) closeCountdownPage();
-  const startTab = (initTab === 'messages' || initTab === 'alarms' || initTab === 'checkins') ? initTab : 'alarms';
+  const reqTab = (initTab === 'messages' || initTab === 'alarms' || initTab === 'checkins') ? initTab : 'alarms';
+  const startTab = mAvail.includes(reqTab) ? reqTab : mAvail[0];
   ckOrder = null;  // 2026-12-04 Claude：吃药提醒列表每次打开按「到点待吃」重新排
   const seed = msgCache || (st && st.messages && Array.isArray(st.messages.recent) ? st.messages.recent : null);
   const quicks = msgQuickList.slice(0, 8);
@@ -7862,6 +8047,7 @@ window.addEventListener('message', e => {
     if (tpOpen()) closeTimerPage();
     if (cpOpen()) closeCountdownPage();
   }
+  if (d.plugins && typeof d.plugins === 'object') applyPluginUi(d.plugins);
   if (d.openAlarms) { if (tlOpen()) closeToolPage(); openMessages('alarms'); }
   if (d.openMessages) { if (tlOpen()) closeToolPage(); openMessages('messages'); }
   if (d.openCheckins) { if (tlOpen()) closeToolPage(); openMessages('checkins'); }
@@ -7869,14 +8055,14 @@ window.addEventListener('message', e => {
   if (d.openCountdown) { if (tlOpen()) closeToolPage(); openCountdownPage(); }
   if (d.closeCountdown) { if ($('modal').classList.contains('cd-edit')) closeModal(); closeCountdownPage(); }
   if (d.openWeather) { if (tlOpen()) closeToolPage(); openWeatherPage(0, typeof d.city === 'string' ? d.city : ''); }
-  if (d.openTimer) { if (tlOpen()) closeToolPage(); setTpMode('focus'); openTimerPage((focusNow() || timerNow()) ? 'run' : 'setup'); }
+  if (d.openTimer) { if (tlOpen()) closeToolPage(); setTpMode(focusEnabled() ? 'focus' : 'sleep'); openTimerPage((focusNow() || timerNow()) ? 'run' : 'setup'); }
   if (d.openCalculator) { openToolPage('calc'); }
   if (d.openTools) { const t = (typeof d.openTools === 'string' && d.openTools && d.openTools !== 'last') ? d.openTools : lastToolTab(); openToolPage(t); if (d.query && typeof window.lookupStudyWord === 'function') window.lookupStudyWord(String(d.query)); }
   if (d.openSleep) { if (tlOpen()) closeToolPage(); openTimerPage(sleepNow() ? 'night' : 'setup', 'sleep'); }
 });
 document.addEventListener('visibilitychange', () => setVisible(parentVisible));
 let weatherAt = 0, weatherTimer = 0;
-function refreshWeather(force = false) { weatherAt = monoNow(); syncWeatherTimer(); loadWeather(force); }
+function refreshWeather(force = false) { if (!pluginOn('weather')) return; weatherAt = monoNow(); syncWeatherTimer(); loadWeather(force); }
 function syncWeatherTimer() {
   clearTimeout(weatherTimer); weatherTimer = 0;
   if (!visible) return;
@@ -8048,6 +8234,7 @@ $('cpCleanBtn').onclick = async () => {
 };
 
 function openCountdownPage(selectId = null, prefillDate = '') {
+  if (!pluginOn('countdown')) return toast('倒数日插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
   if (wpOpen()) closeWeatherPage();

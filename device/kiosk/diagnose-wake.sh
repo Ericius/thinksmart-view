@@ -99,11 +99,29 @@ else
 fi
 
 # 5. 核心系统服务与硬件增强组件检查
-for svc in display-guard.service screen-wake.service thinksmart-gpu-watchdog.service thinksmart-client.service thinksmart-home.service thinksmart-qqmusic.service thinksmart-monitor.service thinksmart-intercom.service thinksmart-study.service thinksmart-kiosk.service thinksmart-usb-host.service thinksmart-usb-watchdog.service thinksmart-admin.socket thinksmart-tutor.socket; do
+for svc in display-guard.service screen-wake.service thinksmart-gpu-watchdog.service thinksmart-client.service thinksmart-home.service thinksmart-qqmusic.service thinksmart-monitor.service thinksmart-intercom.service thinksmart-study.service thinksmart-kiosk.service thinksmart-usb-host.service thinksmart-usb-watchdog.service thinksmart-admin.socket thinksmart-tutor.socket thinksmart-plugin-ctl.socket; do
   if systemctl is-active --quiet "$svc"; then
     pass "系统服务/Socket 运行中: $svc"
   else
-    fail "系统服务/Socket 未运行: $svc（请检查 journalctl -u $svc -n 30）"
+    case "$svc" in
+      thinksmart-qqmusic.service|thinksmart-monitor.service|thinksmart-study.service|thinksmart-tutor.socket)
+        s_en="$(systemctl is-enabled "$svc" 2>/dev/null || true)"
+        case "$s_en" in
+          disabled|masked)
+            pass "系统服务/Socket 已按插件开关关闭: $svc"
+            ;;
+          *)
+            fail "系统服务/Socket 未运行: $svc（请检查 journalctl -u $svc -n 30）"
+            ;;
+        esac
+        ;;
+      thinksmart-plugin-ctl.socket)
+        warn "插件控制 Socket 未运行: $svc"
+        ;;
+      *)
+        fail "系统服务/Socket 未运行: $svc（请检查 journalctl -u $svc -n 30）"
+        ;;
+    esac
   fi
 done
 

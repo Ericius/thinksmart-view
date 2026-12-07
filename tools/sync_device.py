@@ -176,7 +176,7 @@ def collect_module_files(selected_modules=None) -> list[dict]:
 
     # 11. system
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
-        mode = 0o644 if p.name == "thinksmart_http.py" else 0o755
+        mode = 0o644 if p.name in ("thinksmart_http.py", "thinksmart_plugins.py") else 0o755
         add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)
@@ -1109,6 +1109,8 @@ if MANIFEST or STALE:
                 run(['systemctl', 'enable', '--now', 'thinksmart-admin-secret.service'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-storage-maint.socket'):
                 run(['systemctl', 'enable', '--now', 'thinksmart-storage-maint.socket'], check=False)
+            if os.path.isfile('/etc/systemd/system/thinksmart-plugin-ctl.socket'):
+                run(['systemctl', 'enable', '--now', 'thinksmart-plugin-ctl.socket'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-storage-maint.timer'):
                 run(['systemctl', 'enable', '--now', 'thinksmart-storage-maint.timer'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-oom-protect.service'):
@@ -1172,6 +1174,9 @@ if MANIFEST or STALE:
             run_u(['systemctl', '--user', 'restart', unit])
             restarted = True
         elif kind == 'sys':
+            uf_state = run(['systemctl', 'is-enabled', unit], check=False).stdout.strip()
+            if unit in ('thinksmart-qqmusic.service', 'thinksmart-monitor.service', 'thinksmart-study.service') and uf_state in ('disabled', 'masked'):
+                continue
             run(['systemctl', 'restart', unit])
             restarted = True
         elif kind == 'sys_if_active':

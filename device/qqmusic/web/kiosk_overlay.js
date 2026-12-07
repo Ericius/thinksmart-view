@@ -97,6 +97,12 @@
 
   async function tick() {
     if (document.hidden) return;
+    if (window.__tsPlugins && window.__tsPlugins.qqmusic === false) {
+      tick.etag = '';
+      if (pill) pill.classList.remove('show');
+      scheduleTick(15000);
+      return;
+    }
     if (document.documentElement.classList.contains('ts-home') &&
         !document.documentElement.classList.contains('ts-homeload') &&
         !document.documentElement.classList.contains('ts-sub') &&

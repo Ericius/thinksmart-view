@@ -2,7 +2,7 @@
 // 一栏打开时才去读（GET /api/settings?part=…），改一项存一项（POST /api/settings），界面先变、没存上再变回来。
 // 亮度、主题、音量、熄屏、Wi-Fi、蓝牙、AirPlay、清除、关机、对话在 app.js 里。
 (() => {
-  const PART = { voice: 'assistant', weather: 'home', music: 'music', study: 'study', sys: 'system' };
+  const PART = { voice: 'assistant', weather: 'home', music: 'music', study: 'study', plugins: 'plugins', sys: 'system' };
   const D = {};            // last known values per part: assistant, voice, music, home, study, system
   const loadedAt = {};
   const pending = {};      // part -> { values, timer }: changes waiting to be sent
@@ -393,16 +393,163 @@
       + f('内存 · 温度', `${s.mem ? '空闲 ' + gb(s.mem.available) : '—'}${s.temp != null ? ` · ${s.temp}°` : ''}`));
   }
 
+  /* ---- 插件中心（独立设置页签：5 大分类 + 19 项可控制开关） ---- */
   function paint() {
     if (!$('settings').classList.contains('on')) return;
     if (cur === 'voice') paintVoice();
     else if (cur === 'weather') paintWeather();
     else if (cur === 'music') paintMusic();
     else if (cur === 'study') paintStudy();
+    else if (cur === 'plugins') paintPlugins();
     else if (cur === 'sys') paintSys();
   }
 
-  /* ---- 点按（加减键支持长按连调） ---- */
+  let plgState = null, plgLoadedAt = 0, plgBusy = false;
+  async function loadPlugins(force) {
+    if (!force && plgState && Date.now() - plgLoadedAt < 20000) { paintPlugins(); return; }
+    try {
+      const r = await fetch('/api/plugins', { cache: 'no-store' });
+      const j = await r.json().catch(() => null);
+      if (j && j.ok) {
+        plgState = j;
+        plgLoadedAt = Date.now();
+        window.__tsPlugins = j.flags || {};
+        dispatchEvent(new CustomEvent('ts-plugins-changed', { detail: j.flags || {} }));
+        if ($('settings').classList.contains('on') && cur === 'plugins') paintPlugins();
+      }
+    } catch (e) {}
+  }
+  function paintPlugins() {
+    const host = $('pluginsBox');
+    if (!host) return;
+    if (!plgState || !Array.isArray(plgState.plugins)) {
+      host.innerHTML = '<div class="loading">正在读取插件中心…</div>';
+      return;
+    }
+    const rawFlags = plgState.raw_flags || plgState.flags || {};
+    const effFlags = plgState.flags || rawFlags;
+    const actMb = plgState.active_service_mb;
+    const savedMb = Number(plgState.saved_est_mb || 0);
+    const statParts = [];
+    if (actMb != null) statParts.push(`运行 ${actMb} MB`);
+    if (savedMb > 0) statParts.push(`已省约 ${savedMb} MB`);
+    else statParts.push('全部后台已开启');
+    const presets = Array.isArray(plgState.presets) ? plgState.presets : [];
+    const presetSubMap = {
+      full: '19 项功能全开，完整家庭伴学终端',
+      family_kids: '关闭服务器监控，保留学习、生活与娱乐',
+      audio_clock: 'QQ 音乐/助眠/投屏/闹钟/天气（省约 116 MB）',
+      minimal: '关 6 项独立后台，极简语音时钟（省约 255 MB）',
+    };
+    const presetHtml = presets.map(pr => {
+      const matched = Object.keys(pr.plugins || {}).every(k => !!rawFlags[k] === !!pr.plugins[k]);
+      return `<button type="button" class="${matched ? 'on' : ''}${plgBusy ? ' off' : ''}" data-c="plg-preset" data-v="${esc(pr.id)}" ${plgBusy ? 'disabled' : ''}><b>${esc(pr.name)}</b><small>${esc(presetSubMap[pr.id] || pr.desc || '')}</small></button>`;
+    }).join('');
+    const rowHtml = it => {
+      const parentOff = !!(it.parent && rawFlags[it.parent] === false);
+      const on = !parentOff && !!it.enabled && effFlags[it.id] !== false;
+      let sub = it.desc || '';
+      if (it.kind === 'service') {
+        if (it.active === true && it.pss_mb != null) sub = `运行中 · ${it.pss_mb} MB · ` + sub;
+        else if (!on) sub = `已关闭（省约 ${it.est_mb || 0} MB）· ` + sub;
+        else if (it.id === 'tutor' && it.active === false) sub = '按需待命 · ' + sub;
+        if (it.warn && on) sub += `（${it.warn}）`;
+      } else if (parentOff) {
+        sub = '需先开启「QQ 音乐与广播电台」· ' + sub;
+      }
+      return `<div class="rw${(plgBusy || parentOff) ? ' off' : ''}"><div class="lb"><b>${esc(it.name)}</b><span>${esc(sub)}</span></div><button type="button" class="switch" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(it.name)}" data-c="plg-sw" data-v="${esc(it.id)}" data-next="${on ? '0' : '1'}" ${(plgBusy || parentOff) ? 'disabled' : ''}><i></i></button></div>`;
+    };
+    const groups = Array.isArray(plgState.groups) && plgState.groups.length
+      ? plgState.groups
+      : [
+          { id: 'services', name: '后台独立服务', desc: '关掉可停进程省内存', bulk_toggle: false },
+          { id: 'toolbox', name: '学习工具箱', desc: '', bulk_toggle: true },
+          { id: 'focus_sleep', name: '专注与睡眠', desc: '', bulk_toggle: true },
+          { id: 'family', name: '家庭生活与沟通', desc: '', bulk_toggle: true },
+          { id: 'desktop', name: '桌面显示组件', desc: '', bulk_toggle: true },
+        ];
+    const groupSections = groups.map(g => {
+      const items = plgState.plugins.filter(x => (x.group || (x.kind === 'service' ? 'services' : 'family')) === g.id);
+      if (!items.length) return '';
+      const onCount = items.filter(it => !(it.parent && rawFlags[it.parent] === false) && !!it.enabled).length;
+      const bulkBtn = g.bulk_toggle
+        ? `<button type="button" class="plg-grp-btn" data-c="plg-grp" data-v="${esc(g.id)}" data-next="${onCount > 0 ? '0' : '1'}" ${plgBusy ? 'disabled' : ''}>${onCount > 0 ? '全部关闭' : '全部开启'}</button>`
+        : '';
+      const head = `<div class="grp plg-grp"><div class="plg-grp-l"><span>${esc(g.name)}</span>${g.desc ? `<small>${esc(g.desc)}</small>` : ''}</div><div class="plg-grp-r"><span class="plg-grp-cnt${onCount === items.length ? ' all' : ''}">${onCount} / ${items.length}</span>${bulkBtn}</div></div>`;
+      return head + box(items.map(rowHtml).join(''));
+    }).join('');
+    const cores = Array.isArray(plgState.core) ? plgState.core : [];
+    const lockSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+    const coreHtml = cores.length
+      ? grp('系统核心底座', '永久保护，防止误关失声或黑屏')
+        + `<div class="box pad"><div class="plg-cores">${cores.map(c => `<span class="plg-core">${lockSvg}${esc(c.name)}</span>`).join('')}</div></div>`
+      : '';
+    host.innerHTML = grp('快捷场景模板', statParts.join(' · ') || '按需开关各模块')
+      + `<div class="box pad"><div class="plg-preset-grid">${presetHtml}</div></div>`
+      + groupSections
+      + coreHtml;
+  }
+  async function applyPluginPost(body, label) {
+    if (plgBusy) return;
+    plgBusy = true;
+    setSaveBadge('busy');
+    paintPlugins();
+    try {
+      const j = await api('/api/plugins', body);
+      plgBusy = false;
+      if (j && j.ok) {
+        plgState = j;
+        plgLoadedAt = Date.now();
+        window.__tsPlugins = j.flags || {};
+        dispatchEvent(new CustomEvent('ts-plugins-changed', { detail: j.flags || {} }));
+        setSaveBadge('ok');
+        toast(label);
+      } else {
+        setSaveBadge('');
+        toast((j && j.error) || '插件切换失败', 'error');
+        await loadPlugins(true);
+      }
+      paintPlugins();
+    } catch (e) {
+      plgBusy = false;
+      setSaveBadge('');
+      paintPlugins();
+      toast('没有响应，稍后再试', 'error');
+    }
+  }
+
+  /* ---- 打开 / 换栏：读这一栏要的 ---- */
+  addEventListener('ts-settings-section', e => {
+    cur = e.detail;
+    if (cur === 'plugins') loadPlugins(false);
+    else for (const p of [].concat(PART[cur] || [])) load(p);
+    paint();
+  });
+  addEventListener('ts-voice-tool', e => {
+    const t = e && e.detail;
+    if (!t || t.source === 'hub') return;
+    for (const k of Object.keys(loadedAt)) delete loadedAt[k];
+    if ($('settings').classList.contains('on') && cur !== 'plugins') {
+      for (const p of [].concat(PART[cur] || [])) load(p, true);
+    }
+  });
+  let sysTimer = 0;
+  new MutationObserver(() => {
+    const on = $('settings').classList.contains('on');
+    clearInterval(sysTimer); sysTimer = 0;
+    if (on) {
+      if (cur === 'plugins') loadPlugins(false);
+      else for (const p of [].concat(PART[cur] || [])) load(p);
+      sysTimer = setInterval(() => { if (cur === 'sys' && !document.hidden) load('system', true); }, 10000);
+      paint();
+    } else {
+      for (const p of Object.keys(pending)) flush(p);
+      clearCitySearch('main');
+      clearCitySearch('extra');
+      advOpen.wake = advOpen.listen = advOpen.edgeVoices = advOpen.study = false;
+      setSaveBadge('');
+    }
+  }).observe($('settings'), { attributes: true, attributeFilter: ['class'] });
   function stepOnce(b) {
     if (!b || b.disabled) return false;
     const { p, k } = b.dataset;
@@ -503,6 +650,36 @@
     else if (c === 'open-music') { $('settingsClose').click(); if (window.__tsOpenSub) window.__tsOpenSub('http://127.0.0.1:8091/'); }
     else if (c === 'open-weather') { $('settingsClose').click(); if (window.__tsOpenHomeWeather) window.__tsOpenHomeWeather(val('home', 'city', D.home && D.home.city) || ''); }
     else if (c === 'open-focus') { $('settingsClose').click(); if (window.__tsOpenHomeFocus) window.__tsOpenHomeFocus(); }
+    else if (c === 'plg-sw') {
+      const pid = b.dataset.v, next = b.dataset.next === '1';
+      const item = (plgState && plgState.plugins || []).find(x => x.id === pid);
+      applyPluginPost({ plugins: { [pid]: next } }, `${item ? item.name : pid} 已${next ? '开启' : '关闭'}`);
+    } else if (c === 'plg-grp') {
+      const gid = b.dataset.v, wantOn = b.dataset.next === '1';
+      const rawFlags = (plgState && (plgState.raw_flags || plgState.flags)) || {};
+      const items = (plgState && plgState.plugins || []).filter(x => x.group === gid);
+      const upd = {};
+      let skippedLocked = false;
+      for (const it of items) {
+        if (it.parent && rawFlags[it.parent] === false) {
+          skippedLocked = true;
+          continue;
+        }
+        upd[it.id] = wantOn;
+      }
+      if (!Object.keys(upd).length) {
+        toast('该分类下暂无可切换项目');
+        return;
+      }
+      const grpMeta = (plgState && plgState.groups || []).find(g => g.id === gid);
+      const gName = grpMeta ? grpMeta.name : gid;
+      const suffix = (wantOn && skippedLocked) ? '（助眠睡眠需先开 QQ 音乐）' : '';
+      applyPluginPost({ plugins: upd }, `${gName} 已全部${wantOn ? '开启' : '关闭'}${suffix}`);
+    } else if (c === 'plg-preset') {
+      const pid = b.dataset.v;
+      const pr = (plgState && plgState.presets || []).find(x => x.id === pid);
+      applyPluginPost({ preset: pid }, `已切换为「${pr ? pr.name : pid}」`);
+    }
   });
   // 重启：点两下
   const armed = new WeakMap();
@@ -516,34 +693,6 @@
     toast(j.ok ? j.note : (j.error || '没能重启'), j.ok ? '' : 'error');
     setTimeout(() => { b.disabled = false; }, 8000);
   });
-
-  /* ---- 打开 / 换栏：读这一栏要的 ---- */
-  addEventListener('ts-settings-section', e => {
-    cur = e.detail;
-    for (const p of [].concat(PART[cur] || [])) load(p);
-    paint();
-  });
-  addEventListener('ts-voice-tool', e => {
-    const t = e && e.detail;
-    if (!t || t.source === 'hub') return;
-    for (const k of Object.keys(loadedAt)) delete loadedAt[k];
-    if ($('settings').classList.contains('on')) {
-      for (const p of [].concat(PART[cur] || [])) load(p, true);
-    }
-  });
-  let sysTimer = 0;
-  new MutationObserver(() => {
-    const on = $('settings').classList.contains('on');
-    clearInterval(sysTimer); sysTimer = 0;
-    if (on) { for (const p of [].concat(PART[cur] || [])) load(p); sysTimer = setInterval(() => { if (cur === 'sys' && !document.hidden) load('system', true); }, 10000); paint(); }
-    else {
-      for (const p of Object.keys(pending)) flush(p);
-      clearCitySearch('main');
-      clearCitySearch('extra');
-      advOpen.wake = advOpen.listen = advOpen.edgeVoices = advOpen.study = false;
-      setSaveBadge('');
-    }
-  }).observe($('settings'), { attributes: true, attributeFilter: ['class'] });
 
   /* ---- 管理后台的二维码 + 全栏设置静默常驻预热 ---- */
   let qrUrl = null, qrWantUrl = '', qrScript = null;
@@ -580,6 +729,7 @@
   async function prewarmAllSettings() {
     if (prewarmed) return;
     prewarmed = true;
+    loadPlugins(false);
     const j = await api('/api/settings?part=all');
     if (j && j.ok) {
       take(j);

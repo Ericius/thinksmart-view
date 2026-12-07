@@ -76,6 +76,14 @@ try:
 except Exception:  # pragma: no cover
     send_preview = None
 
+for _plg_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
+    if os.path.isdir(_plg_dir) and _plg_dir not in sys.path:
+        sys.path.append(_plg_dir)
+try:
+    import thinksmart_plugins as _ts_plugins
+except Exception:
+    _ts_plugins = None
+
 _IO_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix='home-io')
 atexit.register(_IO_POOL.shutdown, False)
 
@@ -4471,8 +4479,12 @@ def make_app(inbox=None, countdowns=None):
         want_client_alarms = (inbox.path == Path('/var/lib/thinksmart-home/messages.json')) or bool(os.environ.get('HOME_CLIENT_URL'))
         async with state_lock:
             now_m = time.monotonic()
+            pflags = _ts_plugins.effective_flags() if _ts_plugins is not None else {}
+            pflags_sig = tuple(sorted(pflags.items()))
+            qq_en = bool(pflags.get('qqmusic', True))
+            st_en = bool(pflags.get('study', True))
             need_alarms = bool(want_client_alarms and (now_m - alarms_memo['at'] >= 4.0))
-            if state_cache['value'] is not None and now_m - state_cache['at'] < 0.8:
+            if state_cache['value'] is not None and now_m - state_cache['at'] < 0.8 and state_cache.get('pflags_sig') == pflags_sig:
                 value = state_cache['value']
                 if need_alarms:
                     local_al_box = dict(alarms_etag_box)
@@ -4497,22 +4509,32 @@ def make_app(inbox=None, countdowns=None):
                 local_music_box = dict(music_etag_box)
                 local_al_box = dict(alarms_etag_box) if need_alarms else None
                 study_cached = (
-                    use_idle_cache
-                    and isinstance(prev_st, dict)
-                    and not prev_st.get('enabled')
-                    and not ((prev_st.get('focus') or {}).get('phase'))
-                    and cur_dsig == study_idle_memo['dsig']
-                    and (now_m - study_idle_memo['at']) < 15.0
+                    not st_en
+                    or (
+                        use_idle_cache
+                        and isinstance(prev_st, dict)
+                        and not prev_st.get('enabled')
+                        and not ((prev_st.get('focus') or {}).get('phase'))
+                        and cur_dsig == study_idle_memo['dsig']
+                        and (now_m - study_idle_memo['at']) < 15.0
+                    )
                 )
-                coros = [_get_json(session, f'{MUSIC}/status?lite=1', 1.5, etag_box=local_music_box)]
-                if not study_cached:
+                coros = []
+                if qq_en:
+                    coros.append(_get_json(session, f'{MUSIC}/status?lite=1', 1.5, etag_box=local_music_box))
+                if st_en and not study_cached:
                     coros.append(_get_json(session, f'{STUDY}/api/study', 1.5, etag_box=local_study_box))
                 if need_alarms:
                     coros.append(_get_json(session, f'{CLIENT_API}/api/alarms', 1.0, etag_box=local_al_box))
-                res_list = await asyncio.gather(*coros)
+                res_list = await asyncio.gather(*coros) if coros else []
                 idx = 0
-                music = res_list[idx]; idx += 1
-                if study_cached:
+                if qq_en:
+                    music = res_list[idx]; idx += 1
+                else:
+                    music = {'playing': False, 'paused': False, 'disabled': True}
+                if not st_en:
+                    study = {'enabled': False, 'disabled': True}
+                elif study_cached:
                     study = prev_st
                 else:
                     study = res_list[idx]; idx += 1
@@ -4544,7 +4566,8 @@ def make_app(inbox=None, countdowns=None):
                     s_val = study_pub_memo['val']
                 else:
                     today = (study or {}).get('today') if isinstance((study or {}).get('today'), dict) else {}
-                    s_val = {'enabled': bool((study or {}).get('enabled')), 'available': study is not None,
+                    s_avail = (study is not None) and (not bool((study or {}).get('disabled')))
+                    s_val = {'enabled': bool((study or {}).get('enabled')) if s_avail else False, 'available': s_avail,
                              'focus': (study or {}).get('focus') if isinstance((study or {}).get('focus'), dict) else {'phase': None},
                              'today_focus': today.get('focus') if isinstance(today.get('focus'), dict) else None}
                     study_pub_memo.update(source=study, val=s_val)
@@ -4552,7 +4575,7 @@ def make_app(inbox=None, countdowns=None):
                 if state_gen == g:
                     music_etag_box.update(local_music_box)
                     study_etag_box.update(local_study_box)
-                    state_cache.update(at=time.monotonic(), value=value)
+                    state_cache.update(at=time.monotonic(), value=value, pflags_sig=pflags_sig)
                 else:
                     fresh_ok = False
         if fresh_ok:
@@ -4608,14 +4631,15 @@ def make_app(inbox=None, countdowns=None):
         if checkin_memo['data'] is None:
             await _io(_load_checkins)
         chk_sum = _checkins_summary(now_dt)
-        sem_key = (value['music'], value['study'], tmr, ver, amb_owned, today_cd.isoformat(), countdowns.version, cd_oseq, cd_ofresh, cd_cseq, cd_cfresh, tw, al_sig, w_city, chk_sum)
+        sem_key = (value['music'], value['study'], tmr, ver, amb_owned, today_cd.isoformat(), countdowns.version, cd_oseq, cd_ofresh, cd_cseq, cd_cfresh, tw, al_sig, w_city, chk_sum, pflags_sig)
         if state_etag_memo['sem_key'] == sem_key and state_etag_memo.get('sem_bytes'):
             etag = state_etag_memo['etag']
             sem_bytes = state_etag_memo['sem_bytes']
         else:
             sem_bytes = json.dumps({'music': value['music'], 'study': value['study'], 'timer': tmr, 'messages': msgs,
                                     'ambient_owned': amb_owned, 'countdowns': dict(cds_sum, open_seq=cd_oseq, open_fresh=cd_ofresh, close_seq=cd_cseq, close_fresh=cd_cfresh),
-                                    'tutor_wake': tw, 'alarms': al_items, 'weather_city': w_city, 'checkins': chk_sum},
+                                    'tutor_wake': tw, 'alarms': al_items, 'weather_city': w_city, 'checkins': chk_sum,
+                                    'plugins': pflags},
                                    ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             etag = _etag_of(sem_bytes)
             state_etag_memo.update(sem_key=sem_key, etag=etag, sem_bytes=sem_bytes)
@@ -4926,6 +4950,10 @@ def make_app(inbox=None, countdowns=None):
 
     async def sleepmode_api(request):
         # 2026-11-12 (Claude): sleep sessions live in the music service; this only forwards checked requests.
+        if _ts_plugins is not None and not _ts_plugins.is_plugin_enabled('sleep'):
+            if request.method == 'GET':
+                return web.json_response({'ok': False, 'disabled': True})
+            return web.json_response({'ok': False, 'error': '助眠睡眠插件已关闭'}, status=503)
         session = request.app[SESSION]
         if request.method == 'GET':
             data = await _get_json(session, f'{MUSIC}/sleep_session', 4.0)
@@ -5088,11 +5116,12 @@ def make_app(inbox=None, countdowns=None):
             _poke_home_display()
             await _cancel_timer_voice_say()
             cached_foc = ((state_cache.get('value') or {}).get('study') or {}).get('focus', {}).get('phase')
+            study_on = (_ts_plugins is None) or _ts_plugins.is_plugin_enabled('study')
             need_stop_foc = bool(focus_phase[0] or cached_foc)
-            if not need_stop_foc and state_cache.get('value') is None and (STUDY != 'http://127.0.0.1:8093' or inbox.path == Path('/var/lib/thinksmart-home/messages.json')):
+            if not need_stop_foc and study_on and state_cache.get('value') is None and (STUDY != 'http://127.0.0.1:8093' or inbox.path == Path('/var/lib/thinksmart-home/messages.json')):
                 cold_st = await _get_json(request.app[SESSION], f'{STUDY}/api/study', 1.2)
                 need_stop_foc = bool(((cold_st or {}).get('focus') or {}).get('phase'))
-            if need_stop_foc:
+            if need_stop_foc and study_on:
                 focus_phase[0] = None
                 await _post_json(request.app[SESSION], f'{STUDY}/api/study/focus', {'action': 'stop'}, 2.0)
             if amb in VALID_AMBIENTS:
@@ -6225,11 +6254,12 @@ def make_app(inbox=None, countdowns=None):
                 await asyncio.sleep(0.4)
                 while True:
                     with contextlib.suppress(Exception):
-                        cfg_w = load_config()
-                        await weather.get_detail_with_seq(app_[SESSION], city=cfg_w['city'])
-                        for ec in (cfg_w.get('extra_cities') or [])[:2]:
-                            await asyncio.sleep(1.5)
-                            await weather.get_detail_with_seq(app_[SESSION], city=ec)
+                        if _ts_plugins is None or _ts_plugins.is_plugin_enabled('weather'):
+                            cfg_w = load_config()
+                            await weather.get_detail_with_seq(app_[SESSION], city=cfg_w['city'])
+                            for ec in (cfg_w.get('extra_cities') or [])[:2]:
+                                await asyncio.sleep(1.5)
+                                await weather.get_detail_with_seq(app_[SESSION], city=ec)
                     with contextlib.suppress(Exception):
                         for _reap_fn in toolbox_reapers:
                             _reap_fn()

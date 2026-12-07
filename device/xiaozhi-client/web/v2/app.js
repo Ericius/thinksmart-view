@@ -763,12 +763,19 @@ function showSection(name) {
   if (name === 'home') name = 'weather';
   const nav = $('setNav').querySelector(`button[data-sec="${name}"]`);
   if (!nav) return;
+  if (nav.hidden) {
+    const fb = $('setNav').querySelector('button[data-sec="plugins"]') || $('setNav').querySelector('button[data-sec]:not([hidden])');
+    if (!fb || fb === nav) return;
+    name = fb.dataset.sec;
+  }
+  const activeNav = $('setNav').querySelector(`button[data-sec="${name}"]`);
+  if (!activeNav) return;
   if (name !== 'chat') cancelMicHold();
   setSection = name;
   stopSheetScroll(true);
   blurSheetInput();
-  for (const b of $('setNav').children) b.classList.toggle('on', b === nav);
-  if (nav.scrollIntoView) nav.scrollIntoView({ block: 'nearest' });
+  for (const b of $('setNav').children) b.classList.toggle('on', b === activeNav);
+  if (activeNav.scrollIntoView) activeNav.scrollIntoView({ block: 'nearest' });
   for (const el of document.querySelectorAll('#settingsPanel > .sec')) el.classList.toggle('on', el.dataset.sec === name);
   $('settingsPanel').scrollTop = 0;
   if (name === 'display') pollDisplayState();
@@ -1725,7 +1732,37 @@ const handlers = {
       }
     }
   },
+  plugins(d) {
+    window.__tsPlugins = (d && d.flags) ? d.flags : {};
+    applySettingsPluginVisibility(window.__tsPlugins);
+    try { window.dispatchEvent(new CustomEvent('ts-plugins-changed', { detail: window.__tsPlugins })); } catch (e) {}
+  },
 };
+
+function applySettingsPluginVisibility(flags) {
+  const f = (flags && typeof flags === 'object') ? flags : {};
+  const dockMap = { '8091': 'qqmusic', '8092': 'monitor', '8096': 'tutor' };
+  for (const [go, pid] of Object.entries(dockMap)) {
+    const btn = $('baseDock')?.querySelector(`button[data-go="${go}"]`);
+    if (btn) btn.hidden = f[pid] === false;
+  }
+  const navVis = {
+    weather: f.weather !== false,
+    music: f.qqmusic !== false,
+    study: f.study !== false || f.tutor !== false || f.focus !== false,
+  };
+  for (const [sec, ok] of Object.entries(navVis)) {
+    const nb = $('setNav')?.querySelector(`button[data-sec="${sec}"]`);
+    if (nb) nb.hidden = !ok;
+  }
+  if ($('airplayCard')) $('airplayCard').hidden = f.airplay === false;
+  if ($('settings')?.classList.contains('on')) {
+    const curBtn = $('setNav')?.querySelector(`button[data-sec="${setSection}"]`);
+    if (curBtn && curBtn.hidden) showSection('plugins');
+  }
+}
+window.addEventListener('ts-plugins-changed', e => applySettingsPluginVisibility((e && e.detail) || window.__tsPlugins));
+if (window.__tsPlugins) applySettingsPluginVisibility(window.__tsPlugins);
 
 function connectEvents() {
   const es = new EventSource('/events');
