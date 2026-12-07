@@ -2322,13 +2322,13 @@ function switchTab(tab) {
     loadToplist(selectedTopId, chip);
   }
   if (tab === 'mine') {
-    loadMine(!myPlaylists.length && !mySubsonicPlaylists.length && !myUsbTracks.length);
+    loadMine(!mineLoadedForAcc || (!selectedPlId && myPlaylists.length > 0));
   }
   if (tab === 'radio') {
     loadRadioCatalog(true);
   }
   if (tab === 'library') {
-    if (!mineLoadedForAcc && !myUsbTracks.length && !mySubsonicPlaylists.length && !mySubsonicInfo) {
+    if (!libraryLoaded) {
       loadMine(true);
     } else {
       renderLibraryView(false);
@@ -2724,6 +2724,7 @@ async function pollStatus(force = false, allowHidden = false) {
         subAlbumsSortCache = '';
         if (!st.subsonic.active) libNasView = 'subsonic:random';
         renderSearchSourceChips();
+        libraryLoaded = false;
         mineLoadedForAcc = '';
         if (isPageActive()) loadMine(true);
         else renderLibrarySourceCards();
@@ -3240,17 +3241,18 @@ function updateMineBackBtn() {
   if (b) b.style.display = String(selectedPlId || '').startsWith('subsonic:album:') ? 'inline-flex' : 'none';
 }
 
-let loadingMine = false, mineReqSeq = 0, plReqSeq = 0, mineRetryAfter = 0;
+let loadingMine = false, mineReqSeq = 0, plReqSeq = 0, mineRetryAfter = 0, libraryLoaded = false;
 const plTracksCache = new Map(), topTracksCache = new Map();
 const tracksSig = ts => (ts || []).map(t => t.mid || t.url || t.title || '').join('\x1f');
 async function loadMine(forceRefresh = false, cloudRefresh = false) {
-  if (!forceRefresh && (loadingMine || mineLoadedForAcc || myPlaylists.length > 0 || myUsbTracks.length > 0 || mySubsonicPlaylists.length > 0)) return;
+  const library = currentTab === 'library';
+  if (!forceRefresh && (loadingMine || (library ? libraryLoaded : mineLoadedForAcc))) return;
   if (forceRefresh) { plTracksCache.clear(); subAlbumsCache = []; subAlbumsSortCache = ''; }
   const reqSeq = ++mineReqSeq;
   loadingMine = true;
   try {
-    const plUrl = cloudRefresh ? '/api/music/playlists?refresh=1' : '/api/music/playlists';
-    const res = await apiCached('playlists', plUrl, 8000, forceRefresh || cloudRefresh);
+    const params = library ? (forceRefresh ? 'qq=0&refresh_nas=1' : 'qq=0') : (cloudRefresh ? 'nas=0&refresh=1' : 'nas=0');
+    const res = await apiCached(library ? 'localLibrary' : 'playlists', `/api/music/playlists?${params}`, 8000, forceRefresh || cloudRefresh);
     if (reqSeq !== mineReqSeq) return;
     if (res && res.notModified && (myPlaylists.length > 0 || myUsbTracks.length > 0 || mySubsonicPlaylists.length > 0)) {
       mineRetryAfter = 0;
@@ -3260,17 +3262,24 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
     const data = res && res.data ? res.data : res;
     if (!data || data.error) throw new Error((data && data.error) || 'playlists failed');
     mineRetryAfter = 0;
-    myPlaylists = data.playlists || [];
+    if (!library) myPlaylists = data.playlists || [];
     myUsbTracks = data.usb_tracks || [];
     myLocalTracks = myUsbTracks.filter(t => !isUsbTrack(t));
     myUsbOnlyTracks = myUsbTracks.filter(isUsbTrack);
     myUsbMounted = !!(data.usb_mounted || myUsbOnlyTracks.length > 0 || (lastUsbSig && lastUsbSig !== '0'));
-    mySubsonicPlaylists = data.subsonic_playlists || [];
-    mySubsonicInfo = data.subsonic || null;
+    if (library) {
+      mySubsonicPlaylists = data.subsonic_playlists || [];
+      mySubsonicInfo = data.subsonic || null;
+      libraryLoaded = mySubsonicInfo?.ok !== false;
+    }
     if (mySubsonicInfo) {
       lastSubSig = `${mySubsonicInfo.active ? 1 : 0}|${mySubsonicInfo.enabled ? 1 : 0}|${mySubsonicInfo.name || ''}|${mySubsonicInfo.url || ''}`;
     }
     renderSearchSourceChips();
+    if (library) {
+      if (currentTab === 'library') renderLibraryView(forceRefresh);
+      return;
+    }
     mineLoadedForAcc = accSigOf(state.user_profile);
 
     const box = document.getElementById('myPlaylistChips');
@@ -3296,7 +3305,8 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
     updateAccountUi(state.user_profile);
   } catch (e) {
     if (reqSeq === mineReqSeq) {
-      mineLoadedForAcc = '';
+      if (library) libraryLoaded = false;
+      else mineLoadedForAcc = '';
       mineRetryAfter = monoNow() + 10000;
       if (!myPlaylists.length) {
         document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">歌单加载失败，正在重试…</div>';

@@ -823,7 +823,7 @@ def make_app(client: Client, display_ctl=None):
         if res.get('ok'):
             client.events.publish('plugins', {'flags': res.get('flags', {})})
             if payload.get('action') == 'preset' or 'airplay' in (payload.get('plugins') or {}):
-                asyncio.create_task(client.refresh_airplay())
+                asyncio.create_task(client.refresh_airplay(force=True))
         raw = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         return web.Response(status=200 if res.get('ok') else 502, body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
 

@@ -2090,25 +2090,35 @@ class Client:
         return ok
 
     async def _init_airplay(self):
+        from . import plugins
         st = await self.refresh_airplay()
-        pref = getattr(self, '_airplay_pref', None)
+        pref = plugins.is_plugin_enabled('airplay') if plugins.has_profile() else getattr(self, '_airplay_pref', None)
         if isinstance(pref, bool) and st.get('available') and bool(st.get('enabled')) != pref:
             await self.set_airplay(pref)
 
-    async def refresh_airplay(self):
+    async def refresh_airplay(self, force=False):
         from . import net_ctl
-        st = await asyncio.get_running_loop().run_in_executor(None, net_ctl.airplay_status_sync)
+        args = (True,) if force else ()
+        st = await asyncio.get_running_loop().run_in_executor(None, net_ctl.airplay_status_sync, *args)
         self.airplay_state = st
         self.events.publish('airplay', st)
         return st
 
     async def set_airplay(self, enabled: bool):
-        from . import net_ctl
+        from . import net_ctl, plugins
         lock = getattr(self, 'airplay_lock', None)
         if lock is None:
             lock = self.airplay_lock = asyncio.Lock()
         async with lock:
-            st = await asyncio.get_running_loop().run_in_executor(None, net_ctl.set_airplay_sync, bool(enabled))
+            if plugins.has_profile():
+                result = await plugins.call_plugin_ctl_async({'action': 'set', 'plugins': {'airplay': enabled}})
+                st = await asyncio.get_running_loop().run_in_executor(None, net_ctl.airplay_status_sync, True)
+                if not result.get('ok'):
+                    st.update(ok=False, error=result.get('error') or 'AirPlay 开关更新失败')
+                else:
+                    self.events.publish('plugins', {'flags': result.get('flags', {})})
+            else:
+                st = await asyncio.get_running_loop().run_in_executor(None, net_ctl.set_airplay_sync, bool(enabled))
             self.airplay_state = st
             if st.get('ok'):
                 self._airplay_pref = bool(st.get('enabled'))

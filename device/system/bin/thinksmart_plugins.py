@@ -372,7 +372,7 @@ def load_plugin_flags(path: str | Path | None = None) -> dict[str, bool]:
     p_str = str(p)
     try:
         st = p.stat()
-        sig = (int(st.st_mtime_ns), int(st.st_size))
+        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
     except OSError:
         _CACHE.update({'path': p_str, 'sig': None, 'flags': dict(DEFAULT_FLAGS)})
         return dict(DEFAULT_FLAGS)

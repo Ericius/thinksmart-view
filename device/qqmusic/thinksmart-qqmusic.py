@@ -59,6 +59,10 @@ from aiohttp import web
 from thinksmart_http import accepts_gzip, etag_matches
 import thinksmart_subsonic as subsonic
 
+_NAS_STREAMS = {}
+_NAS_STREAM_LOCK = threading.Lock()
+_NAS_AUDIO_FORMATS = 'flac,wav,mp3,mov,ogg,aac,asf,ape,aiff,dsf,iff,wv,tta,matroska,mpegts,ac3,eac3,amr,au,mpc,mpc8'
+
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 os.environ.setdefault('OMP_NUM_THREADS', '1')
 import functools as _functools
@@ -7916,21 +7920,8 @@ class QQMusicEngine:
             st_live = RADIO_BY_ID.get(str(track.get('radio_id') or ''))
             if st_live and st_live.get('kind') == 'live':
                 track['url'] = st_live['url']
-        elif track.get('is_subsonic') and track.get('subsonic_id'):
-            cfg_sub = load_config()
-            s_url = subsonic.build_stream_url(
-                cfg_sub,
-                track['subsonic_id'],
-                quality_level=cfg_sub.get('quality_level', 'lossless'),
-            )
-            track['url'] = s_url
-            track['_url_ts'] = time.monotonic() if s_url else None
-            if s_url and seek_sec <= 0.5:
-                threading.Thread(
-                    target=subsonic.scrobble,
-                    args=(cfg_sub, track['subsonic_id'], True),
-                    daemon=True,
-                ).start()
+        elif track.get('is_subsonic'):
+            track['url'] = None
         # Refresh signed remote URL if missing or older than 1 hour (vkey expiry)
         elif not track.get('is_local') and track.get('url'):
             try:
@@ -8022,7 +8013,7 @@ class QQMusicEngine:
                     self._starting_gen = -1
                 return
 
-        if not track.get('url'):
+        if not track.get('url') and not track.get('is_subsonic'):
             with self._lock:
                 if self._starting_gen == gen:
                     self._starting_gen = -1
@@ -8103,9 +8094,30 @@ class QQMusicEngine:
         return got
 
     def _decode_worker(self, gen: int, track: dict, seek_sec: float):
-        url = track['url']
+        if not track.get('is_subsonic') or track.get('is_local'):
+            self._decode_audio(gen, track, seek_sec)
+            return
+        cfg = load_config()
+        sid = str(track.get('subsonic_id') or '')
+        if not subsonic.is_subsonic_active(cfg) or not subsonic._SONG_ID_RE.fullmatch(sid):
+            with self._lock:
+                if self._starting_gen == gen:
+                    self._starting_gen = -1
+            self._advance_on_eof(gen, force_next=True)
+            return
+        ticket = secrets.token_urlsafe(24)
+        with _NAS_STREAM_LOCK:
+            _NAS_STREAMS[ticket] = (cfg, sid, str(cfg.get('quality_level') or 'lossless'))
+        try:
+            self._decode_audio(gen, track, seek_sec, ticket=ticket, nas_config=cfg)
+        finally:
+            with _NAS_STREAM_LOCK:
+                _NAS_STREAMS.pop(ticket, None)
+
+    def _decode_audio(self, gen: int, track: dict, seek_sec: float, *, ticket='', nas_config=None):
+        url = track.get('url')
         is_local = bool(track.get('is_local'))
-        is_subsonic = bool(track.get('is_subsonic'))
+        is_subsonic = bool(ticket)
         if is_local:
             if not _is_allowed_local_audio(url):
                 with self._lock:
@@ -8116,18 +8128,7 @@ class QQMusicEngine:
                 return
             url = str(Path(url).resolve())
         elif is_subsonic:
-            if not subsonic.is_valid_configured_stream_url(load_config(), url):
-                track['url'] = None
-                with self._lock:
-                    if self._starting_gen == gen:
-                        self._starting_gen = -1
-                    if gen == self._gen and 0 <= self.index < len(self.queue):
-                        self.queue[self.index]['url'] = None
-                _sp_blk = urllib.parse.urlsplit(str(url or ''))
-                _safe_blk = _sp_blk._replace(query='***' if _sp_blk.query else '', fragment='').geturl()
-                log.warning('Blocked disallowed/unconfigured Subsonic stream URL: %r', _safe_blk)
-                self._advance_on_eof(gen, force_next=True)
-                return
+            url = f'http://127.0.0.1:8091/internal/nas-stream/{ticket}'
         else:
             orig_url = url
             resolved_url = _resolve_safe_ffmpeg_url(url, track.get('headers'), is_live=bool(track.get('is_live')))
@@ -8175,6 +8176,12 @@ class QQMusicEngine:
             cmd.extend(['-ss', f'{seek_sec:.1f}'])
         if is_local:
             cmd.extend(['-protocol_whitelist', 'file,pipe'])
+        elif is_subsonic:
+            cmd.extend([
+                '-http_proxy', '', '-rw_timeout', '11000000',
+                '-protocol_whitelist', 'http,tcp', '-format_whitelist', _NAS_AUDIO_FORMATS,
+                '-probesize', '131072', '-analyzeduration', '500000',
+            ])
         else:
             hdrs = {} if is_subsonic else (track.get('headers') or {})
             if hdrs:
@@ -8232,6 +8239,7 @@ class QQMusicEngine:
         pcm_buf = bytearray(block_bytes)
         pcm_mv = memoryview(pcm_buf)
         got_any = False
+        scrobble_pending = is_subsonic and seek_sec <= 0.5 and not track.get('_drop_retries')
         pause_started = None
         paused_idle_release = False
         fade_prev = None
@@ -8347,6 +8355,14 @@ class QQMusicEngine:
                     fade_prev = 0.0
                     unduck_left = 12
                     continue
+
+                if scrobble_pending:
+                    scrobble_pending = False
+                    threading.Thread(
+                        target=subsonic.scrobble,
+                        args=(nas_config, track['subsonic_id'], True),
+                        daemon=True,
+                    ).start()
 
                 if not sent_to_aec:
                     try:
@@ -8834,6 +8850,55 @@ async def watch_xiaozhi_events(ctrl_pool=None):
 
 def make_app(ctrl_pool=None) -> web.Application:
     app = web.Application(client_max_size=524288)
+    nas_io = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix='nas-meta')
+    nas_stream_io = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='nas-audio')
+    nas_cover_io = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='nas-cover')
+    nas_stream_limit = asyncio.Semaphore(2)
+
+    async def _close_nas_pools(_app):
+        nas_io.shutdown(wait=False, cancel_futures=True)
+        nas_stream_io.shutdown(wait=False, cancel_futures=True)
+        nas_cover_io.shutdown(wait=False, cancel_futures=True)
+
+    app.on_cleanup.append(_close_nas_pools)
+
+    async def _nas_stream(req):
+        with _NAS_STREAM_LOCK:
+            ticket = _NAS_STREAMS.get(req.match_info['ticket'])
+        if ticket is None or req.headers.get('Origin'):
+            raise web.HTTPNotFound()
+        loop = asyncio.get_running_loop()
+        async with nas_stream_limit:
+            opening = loop.run_in_executor(nas_stream_io, subsonic.open_stream, *ticket, req.headers.get('Range', ''))
+            try:
+                source = await asyncio.shield(opening)
+            except asyncio.CancelledError:
+                def close_late(fut):
+                    with contextlib.suppress(Exception):
+                        fut.result().close()
+                opening.add_done_callback(close_late)
+                raise
+            except (OSError, RuntimeError, ValueError):
+                raise web.HTTPBadGateway() from None
+            try:
+                passthrough = ('Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges')
+                headers = {key: source.headers[key] for key in passthrough if key in source.headers}
+                headers['Cache-Control'] = 'no-store'
+                stream = web.StreamResponse(status=source.status, headers=headers)
+                await stream.prepare(req)
+                if req.method == 'GET':
+                    read = getattr(source, 'read1', source.read)
+                    while chunk := await loop.run_in_executor(nas_stream_io, read, 65536):
+                        await stream.write(chunk)
+                return stream
+            except OSError:
+                if req.transport is not None:
+                    req.transport.close()
+                return stream
+            finally:
+                source.close()
+
+    app.router.add_get('/internal/nas-stream/{ticket}', _nas_stream)
 
     def _is_loopback_remote(remote) -> bool:
         if not remote or not isinstance(remote, str):
@@ -9305,14 +9370,14 @@ def make_app(ctrl_pool=None) -> web.Application:
         sub_on = subsonic.is_subsonic_active(cfg)
         if src == 'subsonic':
             tracks = await loop.run_in_executor(
-                None, subsonic.search_songs, cfg, q_raw, limit, (page - 1) * limit
+                nas_io, subsonic.search_songs, cfg, q_raw, limit, (page - 1) * limit
             ) if sub_on else []
             return web.json_response({'ok': True, 'tracks': tracks, 'page': page, 'has_more': len(tracks) >= limit, 'source': 'subsonic'})
 
         qq_coro = loop.run_in_executor(None, qq_search, q_raw, limit, page)
         if src == 'all' and page == 1 and sub_on:
             sub_coro = asyncio.wait_for(
-                loop.run_in_executor(None, subsonic.search_songs, cfg, q_raw, min(12, limit), 0, 2.8),
+                loop.run_in_executor(nas_io, subsonic.search_songs, cfg, q_raw, min(12, limit), 0, 2.8),
                 timeout=3.0,
             )
             qq_res, sub_res = await asyncio.gather(qq_coro, sub_coro, return_exceptions=True)
@@ -9389,19 +9454,24 @@ def make_app(ctrl_pool=None) -> web.Application:
         loop = asyncio.get_running_loop()
         cfg = load_config()
         sub_pub = subsonic.public_subsonic_config(cfg)
+        include_nas = req.query.get('nas') != '0'
+        include_qq = req.query.get('qq') != '0'
         sub_task = (
-            loop.run_in_executor(None, subsonic.get_playlists, cfg, 3.5)
-            if sub_pub.get('active')
+            loop.run_in_executor(nas_io, subsonic.get_playlists, cfg, 3.5, req.query.get('refresh_nas') == '1')
+            if include_nas and sub_pub.get('active')
             else asyncio.sleep(0, result=([], None))
         )
         pls, usb, (sub_pls, sub_err) = await asyncio.gather(
-            loop.run_in_executor(None, (lambda: qq_user_playlists(force=True)) if force else qq_user_playlists),
+            loop.run_in_executor(None, (lambda: qq_user_playlists(force=True)) if force else qq_user_playlists)
+            if include_qq else asyncio.sleep(0, result=[]),
             loop.run_in_executor(None, _cached_local_500),
             sub_task,
         )
         sub_info = {**sub_pub, 'ok': (sub_err is None), 'error': sub_err or ''}
         usb_on = _usb_mounted()
         psig = (
+            include_nas,
+            include_qq,
             tuple((p.get('id'), p.get('count'), p.get('name')) for p in pls if isinstance(p, dict)),
             len(usb),
             usb_on,
@@ -9409,10 +9479,7 @@ def make_app(ctrl_pool=None) -> web.Application:
             usb[-1].get('url') if usb else '',
             _LOCAL_ALL_CACHE.get('sig'),
             tuple((p.get('id'), p.get('count'), p.get('name')) for p in sub_pls if isinstance(p, dict)),
-            sub_info.get('active'),
-            sub_info.get('name'),
-            sub_info.get('ok'),
-            sub_info.get('error'),
+            tuple(sub_info.items()),
         )
         if not force and playlists_http_memo['sig'] == psig and playlists_http_memo['etag']:
             raw_b, etag = playlists_http_memo['body'], playlists_http_memo['etag']
@@ -9439,7 +9506,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         pid = str(body.get('id', ''))
         loop = asyncio.get_running_loop()
         if pid.startswith('subsonic:'):
-            tracks = await loop.run_in_executor(None, subsonic.get_playlist_tracks, load_config(), pid)
+            tracks = await loop.run_in_executor(nas_io, subsonic.get_playlist_tracks, load_config(), pid)
         else:
             tracks = await loop.run_in_executor(None, qq_playlist_tracks, pid)
         return web.json_response({'ok': True, 'tracks': tracks})
@@ -9458,11 +9525,11 @@ def make_app(ctrl_pool=None) -> web.Application:
                 return web.json_response({'ok': False, 'error': '无效私有曲库歌曲 ID'}, status=400)
             cfg = load_config()
             if req.method == 'GET':
-                liked = await loop.run_in_executor(None, subsonic.is_starred, cfg, sid)
+                liked = await loop.run_in_executor(nas_io, subsonic.is_starred, cfg, sid)
                 return web.json_response({'ok': True, 'mid': mid, 'liked': liked})
             if not isinstance(body.get('on'), bool):
                 return web.json_response({'ok': False, 'error': '要收藏还是取消没说清'}, status=400)
-            res = await loop.run_in_executor(None, subsonic.set_star, cfg, sid, body['on'])
+            res = await loop.run_in_executor(nas_io, subsonic.set_star, cfg, sid, body['on'])
             playlists_http_memo['sig'] = None
             return web.json_response(res, status=200 if res.get('ok') else 400)
         if not _FAV_MID_RE.fullmatch(mid):
@@ -9956,7 +10023,7 @@ def make_app(ctrl_pool=None) -> web.Application:
             return web.json_response({'ok': False, 'error': err or '保存失败'}, status=400)
         res = {'ok': True, 'subsonic': subsonic.public_subsonic_config(norm)}
         if want_test and res['subsonic'].get('configured'):
-            res['test'] = await loop.run_in_executor(None, subsonic.ping, norm, 5.0)
+            res['test'] = await loop.run_in_executor(nas_io, subsonic.ping, norm, 5.0)
         return web.json_response(res, headers={'Cache-Control': 'no-store'})
 
     async def subsonic_test_api(req):
@@ -9968,7 +10035,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         norm, err = subsonic.normalize_subsonic_config(test_patch, prev_sub)
         if err or norm is None:
             return web.json_response({'ok': False, 'error': err or '参数无效'}, status=400)
-        res = await asyncio.get_running_loop().run_in_executor(None, subsonic.ping, norm, 5.0)
+        res = await asyncio.get_running_loop().run_in_executor(nas_io, subsonic.ping, norm, 5.0)
         return web.json_response(res, status=200 if res.get('ok') else 400, headers={'Cache-Control': 'no-store'})
 
     async def subsonic_albums_api(req):
@@ -9982,7 +10049,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         except (TypeError, ValueError):
             offset = 0
         albums, err = await asyncio.get_running_loop().run_in_executor(
-            None, subsonic.get_albums, load_config(), atype, size, offset, 5.0
+            nas_io, subsonic.get_albums, load_config(), atype, size, offset, 5.0
         )
         if err:
             return web.json_response({'ok': False, 'albums': [], 'error': err}, status=400)
@@ -9997,7 +10064,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         except (TypeError, ValueError):
             sz = 500
         hit = await asyncio.get_running_loop().run_in_executor(
-            None, subsonic.fetch_cover, load_config(), cid, sz, 5.0
+            nas_cover_io, subsonic.fetch_cover, load_config(), cid, sz, 5.0
         )
         if not hit:
             return web.Response(status=404)
@@ -10005,7 +10072,8 @@ def make_app(ctrl_pool=None) -> web.Application:
         return web.Response(
             body=data,
             content_type=ctype,
-            headers={'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff'},
+            headers={'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff',
+                     'Content-Security-Policy': "default-src 'none'; sandbox"},
         )
 
     app.router.add_post('/api/music/ambient', ambient_api)

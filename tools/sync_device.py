@@ -806,11 +806,16 @@ def _local_git_meta() -> dict:
             if len(lines) >= 3 and lines[2].strip():
                 meta["subject"] = lines[2].strip()[:120]
         rt = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "describe", "--tags", "--exact-match", "HEAD"],
+            ["git", "-C", str(REPO_ROOT), "describe", "--tags", "--match", "v[0-9]*.[0-9]*.[0-9]*", "--abbrev=0", "HEAD"],
             capture_output=True, text=True, timeout=5,
         )
         if rt.returncode == 0 and rt.stdout.strip():
             meta["version"] = rt.stdout.strip()
+        dirty = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "status", "--porcelain", "--", "device"],
+            capture_output=True, text=True, timeout=5,
+        )
+        meta["worktree_dirty"] = dirty.returncode != 0 or bool(dirty.stdout.strip())
     except Exception:
         pass
     return meta
@@ -1269,6 +1274,7 @@ if MANIFEST or STALE:
             'short': SYNC_META.get('short') or '',
             'channel': 'release',
             'subject': SYNC_META.get('subject') or '',
+            'worktree_dirty': SYNC_META.get('worktree_dirty', True),
             'installed_at': int(time.time()),
         }}
         inst_p = '/var/lib/thinksmart-ota/installed.json'

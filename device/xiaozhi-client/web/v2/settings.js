@@ -625,7 +625,7 @@
     const autoOn = !!cfg.auto_update;
     host.innerHTML = `<div class="rw${busy ? ' col' : ''}"><div class="lb"><b>在线更新（稳定版）</b><span>${esc(subTxt)}</span>${showBar}${showNotes}</div>`
       + `<div class="ota-acts"><button type="button" class="bt" data-c="ota-check" ${busy ? 'disabled' : ''}>${otaBusy ? '检查中…' : '检查更新'}</button>${applyBtn}${rbBtn}</div></div>`
-      + `<div class="rw"><div class="lb"><b>凌晨空闲自动更新</b><span>每天 03:30 无通话/专注时静默更新，异常自动回滚</span></div>`
+      + `<div class="rw"><div class="lb"><b>凌晨空闲自动更新</b><span>03:30 后检查，播放、通话或专注时跳过，安装异常自动回滚</span></div>`
       + `<button type="button" class="switch" role="switch" aria-checked="${autoOn ? 'true' : 'false'}" aria-label="凌晨空闲自动更新" data-c="ota-auto" data-next="${autoOn ? '0' : '1'}" ${busy ? 'disabled' : ''}><i></i></button></div>`;
   }
   async function postOta(body, msgOk) {

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -26,6 +27,8 @@ SUBSONIC_CLIENT_NAME = 'ThinkSmartView'
 MAX_API_BYTES = 2 * 1024 * 1024
 MAX_COVER_BYTES = 2 * 1024 * 1024
 _COVER_CACHE_MAX = 48
+_COVER_CACHE_BYTES = 8 * 1024 * 1024
+_RASTER_TYPES = frozenset({'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'})
 _STAR_CACHE_TTL = 20.0
 
 DEFAULT_SUBSONIC_CONFIG: dict[str, object] = {
@@ -45,11 +48,12 @@ _VALID_ALBUM_TYPES = frozenset({
     'alphabeticalByName', 'alphabeticalByArtist', 'starred', 'highest',
 })
 
-_DIRECT_OPENER_LOCK = threading.Lock()
 _COVER_LOCK = threading.Lock()
 _COVER_CACHE: dict[tuple[str, str, int], tuple[float, bytes, str]] = {}
 _STAR_LOCK = threading.Lock()
 _STAR_CACHE: dict[str, tuple[float, set[str]]] = {}
+_PLAYLIST_LOCK = threading.Lock()
+_PLAYLIST_CACHE = {}
 
 
 def clear_caches() -> None:
@@ -57,6 +61,8 @@ def clear_caches() -> None:
         _COVER_CACHE.clear()
     with _STAR_LOCK:
         _STAR_CACHE.clear()
+    with _PLAYLIST_LOCK:
+        _PLAYLIST_CACHE.clear()
 
 
 def _extract_sub_dict(cfg: object) -> dict:
@@ -166,6 +172,9 @@ def normalize_subsonic_config(raw: object, prev: object = None) -> tuple[dict[st
         if k in prev_sub:
             prev_sub[k] = v
 
+    for key in ('enabled', 'raw_stream', 'clear_password'):
+        if key in raw and not isinstance(raw[key], bool):
+            return None, f'{key} 必须是布尔值'
     enabled = bool(raw.get('enabled')) if 'enabled' in raw else bool(prev_sub.get('enabled'))
     raw_stream = bool(raw.get('raw_stream')) if 'raw_stream' in raw else bool(prev_sub.get('raw_stream', True))
 
@@ -178,6 +187,7 @@ def normalize_subsonic_config(raw: object, prev: object = None) -> tuple[dict[st
     url, u_err = validate_subsonic_url(raw_url, resolve_dns=False)
     if u_err or url is None:
         return None, u_err or '服务器地址无效'
+    saved_url, _ = validate_subsonic_url(prev_sub.get('url'), resolve_dns=False)
 
     raw_user = raw.get('username', prev_sub.get('username', ''))
     username = str(raw_user if raw_user is not None else '').strip()[:128]
@@ -193,8 +203,10 @@ def normalize_subsonic_config(raw: object, prev: object = None) -> tuple[dict[st
             if len(pw_s) > 256 or any(ord(c) < 0x20 or ord(c) == 0x7f for c in pw_s):
                 return None, '密码长度超限或包含非法控制字符'
             password = pw_s
-        else:
+        elif url == saved_url and username == prev_sub.get('username'):
             password = str(prev_sub.get('subsonic_password') or '')
+        else:
+            password = ''
 
     if enabled:
         if not url:
@@ -239,7 +251,8 @@ def is_subsonic_active(cfg: object) -> bool:
 
 
 def _cfg_sig(sub: dict) -> str:
-    return f"{sub.get('url') or ''}|{sub.get('username') or ''}|{bool(sub.get('raw_stream', True))}"
+    credentials = (sub.get('url'), sub.get('username'), sub.get('subsonic_password'))
+    return hashlib.sha256(repr(credentials).encode('utf-8')).hexdigest()
 
 
 class _SubsonicRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -251,12 +264,67 @@ class _SubsonicRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise urllib.error.URLError('Blocked non-HTTP redirect')
         if (nxt_sp.scheme, nxt_sp.netloc.lower()) != (cur_sp.scheme, cur_sp.netloc.lower()):
             raise urllib.error.URLError('Blocked cross-origin redirect with Subsonic credentials')
-        if not _is_allowed_subsonic_host(nxt_sp.hostname or '', resolve_dns=True):
-            raise urllib.error.URLError('Blocked unsafe Subsonic redirect host')
         return super().redirect_request(req, fp, code, msg, headers, nxt)
 
 
-_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SubsonicRedirectHandler())
+def _connect_checked(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
+    host, port = address
+    if not _is_allowed_subsonic_host(host, resolve_dns=False):
+        raise OSError('不允许连接本机回环或链路保留地址')
+    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if not addresses or any(
+        _is_forbidden_ip(ipaddress.ip_address(entry[4][0].split('%', 1)[0])) for entry in addresses
+    ):
+        raise OSError('服务器解析到禁止访问的地址')
+    last_error = None
+    deadline = None if timeout in (None, socket._GLOBAL_DEFAULT_TIMEOUT) else time.monotonic() + timeout
+    for family, kind, protocol, _, target in addresses:
+        conn = socket.socket(family, kind, protocol)
+        try:
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError('连接 NAS 超时')
+                conn.settimeout(remaining)
+            if source_address is not None:
+                conn.bind(source_address)
+            conn.connect(target)
+            if deadline is not None:
+                conn.settimeout(timeout)
+            return conn
+        except OSError as exc:
+            conn.close()
+            last_error = exc
+    raise last_error or OSError('无法连接服务器')
+
+
+class _CheckedConnection:
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect_checked
+
+
+class _SubsonicHTTPConnection(_CheckedConnection, http.client.HTTPConnection):
+    pass
+
+
+class _SubsonicHTTPSConnection(_CheckedConnection, http.client.HTTPSConnection):
+    pass
+
+
+class _SubsonicHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_SubsonicHTTPConnection, req)
+
+
+class _SubsonicHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_SubsonicHTTPSConnection, req, context=self._context)
+
+
+_DIRECT_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}), _SubsonicRedirectHandler(), _SubsonicHTTPHandler(), _SubsonicHTTPSHandler()
+)
 
 
 def _build_rest_url(sub: dict, endpoint: str, params: dict | None = None, *, resolve_dns: bool = True) -> str:
@@ -323,7 +391,7 @@ def _friendly_subsonic_error(code: int, message: str) -> str:
 
 def _api_get_json(cfg: object, endpoint: str, params: dict | None = None, timeout: float = 5.0) -> dict:
     sub = _extract_sub_dict(cfg)
-    url = _build_rest_url(sub, endpoint, params, resolve_dns=True)
+    url = _build_rest_url(sub, endpoint, params, resolve_dns=False)
     req = urllib.request.Request(
         url,
         headers={'User-Agent': 'ThinkSmart-View-Music/1.0', 'Accept': 'application/json'},
@@ -353,7 +421,7 @@ def _api_get_json(cfg: object, endpoint: str, params: dict | None = None, timeou
         except (TypeError, ValueError):
             code = 0
         msg = str(err.get('message') or '').strip()
-        raise RuntimeError(_friendly_subsonic_error(code, msg))
+        raise RuntimeError(_friendly_subsonic_error(code, _redact_err_text(msg)))
     return sr
 
 
@@ -410,7 +478,7 @@ def format_song(song: dict, server_name: str = 'NAS音乐') -> dict:
     album = str(song.get('album') or '').strip()
     try:
         dur = max(0, int(round(float(song.get('duration') or 0))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         dur = 0
     cid = str(song.get('coverArt') or '').strip()
     cover, thumb = _cover_urls(cid)
@@ -448,16 +516,21 @@ def _song_list_from(raw_list, server_name: str) -> list[dict]:
     return out
 
 
-def get_playlists(cfg: object, timeout: float = 4.0) -> tuple[list[dict], str | None]:
+def get_playlists(cfg: object, timeout: float = 4.0, force: bool = False) -> tuple[list[dict], str | None]:
     """Return virtual NAS collections plus user playlists from OpenSubsonic."""
     sub = _extract_sub_dict(cfg)
     pub = public_subsonic_config(sub)
     if not pub['active']:
         return [], None
+    key = (_cfg_sig(sub), pub['name'])
+    with _PLAYLIST_LOCK:
+        cached = _PLAYLIST_CACHE.get(key)
+        if not force and cached and time.monotonic() < cached[0]:
+            return cached[1]
     try:
         sr = _api_get_json(sub, 'getPlaylists', timeout=timeout)
     except Exception as exc:
-        return [], str(exc)
+        return _cache_playlists(key, ([], str(exc)), 4)
 
     pls_node = sr.get('playlists') if isinstance(sr.get('playlists'), dict) else {}
     raw_pls = pls_node.get('playlist') if isinstance(pls_node.get('playlist'), list) else []
@@ -486,7 +559,14 @@ def get_playlists(cfg: object, timeout: float = 4.0) -> tuple[list[dict], str | 
             'is_subsonic': True,
             'kind': 'playlist',
         })
-    return out, None
+    return _cache_playlists(key, (out, None), 20)
+
+
+def _cache_playlists(key, result, lifetime):
+    with _PLAYLIST_LOCK:
+        _PLAYLIST_CACHE.clear()
+        _PLAYLIST_CACHE[key] = (time.monotonic() + lifetime, result)
+    return result
 
 
 def get_albums(cfg: object, album_type: str = 'newest', size: int = 40, offset: int = 0, timeout: float = 5.0) -> tuple[list[dict], str | None]:
@@ -747,7 +827,7 @@ def scrobble(cfg: object, song_id: str, submission: bool = True, timeout: float 
         return False
 
 
-def build_stream_url(cfg: object, song_id: str, quality_level: str = 'lossless') -> str | None:
+def build_stream_url(cfg: object, song_id: str, quality_level: str = 'lossless', *, resolve_dns: bool = True) -> str | None:
     sub = _extract_sub_dict(cfg)
     if not is_subsonic_active(sub):
         return None
@@ -755,16 +835,16 @@ def build_stream_url(cfg: object, song_id: str, quality_level: str = 'lossless')
     if not _SONG_ID_RE.fullmatch(sid):
         return None
     params: dict[str, object] = {'id': sid}
-    if bool(sub.get('raw_stream', True)) or quality_level == 'lossless':
+    if bool(sub.get('raw_stream', True)):
         params['format'] = 'raw'
     elif quality_level == 'hq':
         params['maxBitRate'] = 320
         params['format'] = 'mp3'
-    else:
+    elif quality_level != 'lossless':
         params['maxBitRate'] = 128
         params['format'] = 'mp3'
     try:
-        return _build_rest_url(sub, 'stream', params, resolve_dns=True)
+        return _build_rest_url(sub, 'stream', params, resolve_dns=resolve_dns)
     except Exception:
         return None
 
@@ -792,6 +872,24 @@ def is_valid_configured_stream_url(cfg: object, url: object) -> bool:
     return _is_allowed_subsonic_host(u_sp.hostname or '', resolve_dns=True)
 
 
+def open_stream(cfg: object, song_id: str, quality: str, byte_range: str = '', timeout: float = 8.0):
+    """Open the authenticated NAS stream without exposing credentials to the decoder."""
+    url = build_stream_url(cfg, song_id, quality, resolve_dns=False)
+    if not url:
+        raise ValueError('NAS 曲库未启用或曲目编号无效')
+    headers = {'User-Agent': 'ThinkSmart-View-Music/1.0', 'Accept-Encoding': 'identity'}
+    if byte_range and re.fullmatch(r'bytes=\d{1,20}-\d{0,20}', byte_range):
+        headers['Range'] = byte_range
+    upstream = _DIRECT_OPENER.open(urllib.request.Request(url, headers=headers), timeout=timeout)
+    ctype = upstream.headers.get_content_type() if 'Content-Type' in upstream.headers else 'application/octet-stream'
+    if upstream.status not in (200, 206) or not (
+        ctype.startswith('audio/') or ctype in ('application/octet-stream', 'binary/octet-stream', 'application/ogg', 'application/x-ogg', 'video/mp4')
+    ):
+        upstream.close()
+        raise RuntimeError('NAS 未返回可播放的音频流')
+    return upstream
+
+
 def fetch_cover(cfg: object, cover_id: str, size: int = 500, timeout: float = 5.0) -> tuple[bytes, str] | None:
     sub = _extract_sub_dict(cfg)
     if not is_subsonic_active(sub):
@@ -807,14 +905,14 @@ def fetch_cover(cfg: object, cover_id: str, size: int = 500, timeout: float = 5.
         if hit is not None and (now_m - hit[0]) < 1800.0:
             return hit[1], hit[2]
     try:
-        url = _build_rest_url(sub, 'getCoverArt', {'id': cid, 'size': sz}, resolve_dns=True)
+        url = _build_rest_url(sub, 'getCoverArt', {'id': cid, 'size': sz}, resolve_dns=False)
     except Exception:
         return None
     req = urllib.request.Request(url, headers={'User-Agent': 'ThinkSmart-View-Music/1.0'}, method='GET')
     try:
         with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
             ctype = str(resp.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()
-            if not ctype.startswith('image/'):
+            if ctype not in _RASTER_TYPES:
                 return None
             data = _read_bounded(resp, MAX_COVER_BYTES)
             if not data:
@@ -822,7 +920,10 @@ def fetch_cover(cfg: object, cover_id: str, size: int = 500, timeout: float = 5.
     except Exception:
         return None
     with _COVER_LOCK:
-        if len(_COVER_CACHE) >= _COVER_CACHE_MAX and ckey not in _COVER_CACHE:
+        _COVER_CACHE.pop(ckey, None)
+        resident = sum(len(entry[1]) for entry in _COVER_CACHE.values())
+        while _COVER_CACHE and (len(_COVER_CACHE) >= _COVER_CACHE_MAX or resident + len(data) > _COVER_CACHE_BYTES):
+            resident -= len(_COVER_CACHE[next(iter(_COVER_CACHE))][1])
             _COVER_CACHE.pop(next(iter(_COVER_CACHE)), None)
         _COVER_CACHE[ckey] = (time.monotonic(), data, ctype)
     return data, ctype

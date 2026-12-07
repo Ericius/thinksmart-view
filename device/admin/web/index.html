@@ -2006,22 +2006,19 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <button class="btn tint sm" type="button" id="btnOtaApply" hidden>立即更新</button>
             </div>
             <div class="cfg-grid" style="margin-top:12px">
-              <label class="field">GitHub 仓库（owner/repo）
-                <input class="inp" id="otaRepoInp" placeholder="fubin0478/thinksmart-view">
+              <label class="field">正式发布仓库
+                <input class="inp" id="otaRepoInp" value="fubin0478/thinksmart-view" readonly>
               </label>
-              <label class="field">可选 HTTPS 加速镜像（可留空）
-                <input class="inp" id="otaMirrorInp" placeholder="https://example.com">
-              </label>
-              <label class="field">凌晨 03:30 空闲自动更新
+              <label class="field">凌晨 03:30 后空闲自动更新
                 <select class="sel" id="otaAutoSel">
                   <option value="0">关闭（手动检查后更新，默认）</option>
-                  <option value="1">开启（仅通话/投屏/专注空闲时静默更新）</option>
+                  <option value="1">开启（播放、通话和专注等活动结束后检查）</option>
                 </select>
               </label>
               <label class="field">优先尝试本机代理（127.0.0.1:7890）
                 <select class="sel" id="otaProxySel">
-                  <option value="1">开启（失败后自动回退直连 / 镜像）</option>
-                  <option value="0">关闭（直接连 GitHub 或镜像）</option>
+                  <option value="1">开启（代理失败后尝试直连 GitHub）</option>
+                  <option value="0">关闭（直连 GitHub）</option>
                 </select>
               </label>
             </div>
@@ -6966,7 +6963,7 @@ $('cfgPane-plugins')?.addEventListener('click', e => {
 let _otaData = null;
 let _otaPollTimer = null;
 let _otaCfgDirty = false;
-for (const id of ['otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']) {
+for (const id of ['otaAutoSel', 'otaProxySel']) {
   const el = $(id);
   if (el) el.addEventListener('input', () => { _otaCfgDirty = true; });
   if (el) el.addEventListener('change', () => { _otaCfgDirty = true; });
@@ -7028,7 +7025,6 @@ function renderOta(d) {
   if (showLogs) logsEl.textContent = logs.join('\n');
   if (!_otaCfgDirty) {
     $('otaRepoInp').value = cfg.repo || 'fubin0478/thinksmart-view';
-    $('otaMirrorInp').value = cfg.mirror || '';
     $('otaAutoSel').value = cfg.auto_update ? '1' : '0';
     $('otaProxySel').value = cfg.use_local_proxy === false ? '0' : '1';
   }
@@ -7107,8 +7103,6 @@ $('btnOtaApply').addEventListener('click', () => {
 $('btnOtaSaveCfg').addEventListener('click', () => {
   const cfg = {
     channel: 'release',
-    repo: $('otaRepoInp').value.trim(),
-    mirror: $('otaMirrorInp').value.trim(),
     auto_update: $('otaAutoSel').value === '1',
     use_local_proxy: $('otaProxySel').value === '1',
   };

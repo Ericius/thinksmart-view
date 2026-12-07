@@ -8,6 +8,11 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 try:
     import pwd
 except ImportError:
@@ -30,6 +35,30 @@ import thinksmart_plugins as tp
 
 def _no_systemctl() -> bool:
     return os.environ.get('TS_PLUGIN_CTL_NO_SYSTEMCTL') == '1'
+
+
+@contextmanager
+def _switch_lock():
+    if fcntl is None:
+        yield
+        return
+    path = (tp.plugins_file_path().parent / '.thinksmart-plugin-ctl.lock'
+            if _no_systemctl() else Path('/run/thinksmart-plugin-ctl.lock'))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    try:
+        end = time.monotonic() + 4.0
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise RuntimeError('另一处正在调整插件，请稍后重试') from None
+                time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)
 
 
 def _ubuntu_user_env() -> tuple[str, dict[str, str]] | None:
@@ -149,16 +178,21 @@ def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
         return None
 
     if want_on:
-        for u in units:
-            _run_sys_cmd(scope, ['unmask', u], timeout=6)
-        rc, _, se = _run_sys_cmd(scope, ['enable', '--now', *units], timeout=18)
+        activation = tuple(u for u in units if u.endswith('.socket')) or units
+        rc, _, se = _run_sys_cmd(scope, ['unmask', *units], timeout=6)
+        if rc == 0:
+            rc, _, se = _run_sys_cmd(scope, ['enable', '--now', *activation], timeout=18)
         if rc != 0:
             return f'{spec["id"]} 启动失败: {se or "systemctl error"}'[:160]
     else:
-        # Disable/stop socket before service (or in exact listed order) so socket won't re-spawn service.
-        rc, _, se = _run_sys_cmd(scope, ['disable', '--now', *units], timeout=18)
-        if rc != 0:
-            return f'{spec["id"]} 停止失败: {se or "systemctl error"}'[:160]
+        # Stop the listening socket before the service it can start.
+        sockets = tuple(u for u in units if u.endswith('.socket'))
+        services = tuple(u for u in units if not u.endswith('.socket'))
+        for group in (sockets, services):
+            if group:
+                rc, _, se = _run_sys_cmd(scope, ['disable', '--now', *group], timeout=12)
+                if rc:
+                    return f'{spec["id"]} 停止失败: {se or "systemctl error"}'[:160]
         if spec['id'] == 'airplay':
             info = _ubuntu_user_env()
             if info:
@@ -213,10 +247,8 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
         pss = None
         if spec['kind'] == 'service':
             act, u_en, pss = _query_unit_live(spec['scope'], tuple(spec['units']))
-            # If no plugins file has been saved yet (or airplay was toggled via Settings sound card), reflect live enabled state.
+            # Import the live state on installations without a saved plugin profile.
             if not cfg_exists and u_en is not None:
-                en = u_en
-            if pid == 'airplay' and u_en is not None:
                 en = u_en
             if pss is not None:
                 active_mb += pss
@@ -275,48 +307,62 @@ def handle_request(req: object) -> dict:
         return collect_status()
 
     if action == 'apply':
-        raw = tp.load_plugin_flags()
-        errors = []
-        for spec in tp.PLUGIN_SPECS:
-            if spec['kind'] == 'service':
-                err = _apply_unit_state(spec, bool(raw.get(spec['id'], True)))
-                if err:
-                    errors.append(err)
-        st = collect_status(raw)
-        if errors:
-            st['ok'] = False
-            st['error'] = '; '.join(errors)[:220]
-        return st
-
-    current = tp.load_plugin_flags()
-    updates: dict[str, bool] = {}
+        try:
+            with _switch_lock():
+                raw = tp.load_plugin_flags()
+                errors = [
+                    err for spec in tp.PLUGIN_SPECS if spec['kind'] == 'service'
+                    if (err := _apply_unit_state(spec, raw[spec['id']]))
+                ]
+        except (OSError, RuntimeError) as exc:
+            return {'ok': False, 'error': str(exc)}
+        return _status_with_errors(errors)
 
     if action == 'preset':
         return {'ok': False, 'error': '已取消快捷场景模板，请手动逐项开关插件'}
-    elif action == 'set':
-        expanded, err = tp.expand_plugin_updates(req.get('plugins'))
-        if err or expanded is None:
-            return {'ok': False, 'error': err or '缺少 plugins 开关字典'}
-        updates = expanded
-    else:
+    if action != 'set':
         return {'ok': False, 'error': f'不支持的操作: {action}'}
+    updates, err = tp.expand_plugin_updates(req.get('plugins'))
+    if err or updates is None:
+        return {'ok': False, 'error': err or '缺少 plugins 开关字典'}
 
-    new_flags = dict(current)
-    new_flags.update(updates)
+    try:
+        with _switch_lock():
+            errors = _set_switches(updates)
+    except (OSError, RuntimeError) as exc:
+        return {'ok': False, 'error': str(exc)}
+    return _status_with_errors(errors)
+
+
+def _set_switches(updates: dict[str, bool]) -> list[str]:
+    profile_exists = tp.plugins_file_path().is_file()
+    current = tp.load_plugin_flags() if profile_exists else collect_status()['raw_flags']
+    new_flags = {**current, **updates}
+    attempted = []
     errors = []
     for spec in tp.PLUGIN_SPECS:
         pid = spec['id']
-        if pid not in updates:
-            continue
-        if spec['kind'] == 'service':
+        if pid in updates and spec['kind'] == 'service':
+            attempted.append(spec)
             err = _apply_unit_state(spec, new_flags[pid])
             if err:
                 errors.append(err)
-                # Keep previous state on unit failure
-                new_flags[pid] = current[pid]
+                break
+    if not errors and (new_flags != current or not profile_exists):
+        try:
+            _write_plugins_file(new_flags)
+        except OSError as exc:
+            errors.append(f'保存插件配置失败: {exc.strerror or exc}')
+    if errors:
+        for spec in reversed(attempted):
+            err = _apply_unit_state(spec, current[spec['id']])
+            if err:
+                errors.append(f'恢复 {err}')
+    return errors
 
-    _write_plugins_file(new_flags)
-    st = collect_status(new_flags)
+
+def _status_with_errors(errors: list[str]) -> dict:
+    st = collect_status()
     if errors:
         st['ok'] = False
         st['error'] = '; '.join(errors)[:220]
@@ -333,7 +379,10 @@ def _serve_sock() -> int:
         except Exception:
             resp = {'ok': False, 'error': '非法 JSON 请求'}
         else:
-            resp = handle_request(req)
+            if isinstance(req, dict) and req.get('action') in ('status', 'set'):
+                resp = handle_request(req)
+            else:
+                resp = {'ok': False, 'error': '仅支持读取状态和修改已登记的插件'}
     sys.stdout.buffer.write((json.dumps(resp, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8'))
     sys.stdout.buffer.flush()
     return 0

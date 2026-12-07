@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import importlib.machinery
 import importlib.util
 import json
@@ -14,7 +15,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 
@@ -227,6 +230,56 @@ class PluginCenterTests(unittest.TestCase):
             self.assertTrue(act)
             self.assertTrue(u_en)
             self.assertEqual(pss, 42.5)
+
+    def test_concurrent_plugin_changes_are_merged(self):
+        self._with_tmp_cfg()
+        if self.ctl.fcntl is None:
+            self.skipTest('flock is used on the device')
+        first_writing = threading.Event()
+        second_started = threading.Event()
+        second_finished = threading.Event()
+        real_write = self.ctl._write_plugins_file
+
+        def delayed_write(flags):
+            if not first_writing.is_set():
+                first_writing.set()
+                self.assertTrue(second_started.wait(2))
+                self.assertFalse(second_finished.wait(0.15))
+            return real_write(flags)
+
+        def turn_off_dictionary():
+            second_started.set()
+            try:
+                return self.ctl.handle_request({'action': 'set', 'plugins': {'dict': False}})
+            finally:
+                second_finished.set()
+
+        with mock.patch.object(self.ctl, '_write_plugins_file', side_effect=delayed_write), ThreadPoolExecutor(2) as pool:
+            calc = pool.submit(self.ctl.handle_request, {'action': 'set', 'plugins': {'calc': False}})
+            self.assertTrue(first_writing.wait(2))
+            dictionary = pool.submit(turn_off_dictionary)
+            self.assertTrue(calc.result(5)['ok'])
+            self.assertTrue(dictionary.result(5)['ok'])
+        self.assertFalse(self.tp.is_plugin_enabled('calc'))
+        self.assertFalse(self.tp.is_plugin_enabled('dict'))
+
+    def test_failed_service_change_restores_switches_and_services(self):
+        self._with_tmp_cfg()
+        operations = []
+
+        def apply(spec, enabled):
+            operations.append((spec['id'], enabled))
+            if spec['id'] == 'monitor' and not enabled:
+                return 'monitor stop failed'
+            return None
+
+        with mock.patch.object(self.ctl, '_apply_unit_state', side_effect=apply):
+            state = self.ctl.handle_request({'action': 'set', 'plugins': {'tutor': False, 'monitor': False, 'calc': False}})
+        self.assertFalse(state['ok'])
+        self.assertEqual(operations, [('tutor', False), ('monitor', False), ('monitor', True), ('tutor', True)])
+        self.assertTrue(state['flags']['calc'])
+        self.assertTrue(state['flags']['monitor'])
+        self.assertTrue(state['flags']['tutor'])
 
     def test_04_mcp_dynamic_tool_and_navigate_filtering(self):
         self._with_tmp_cfg()

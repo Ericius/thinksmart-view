@@ -1,9 +1,12 @@
 [Unit]
 Description=ThinkSmart View privileged GitHub OTA control socket
+Wants=thinksmart-ota-recover.service
+After=thinksmart-ota-recover.service
 
 [Socket]
 ListenStream=/run/thinksmart-ota-ctl.sock
 Accept=yes
+MaxConnections=8
 SocketUser=ubuntu
 SocketGroup=ubuntu
 SocketMode=0600

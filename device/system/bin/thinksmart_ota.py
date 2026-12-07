@@ -10,13 +10,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import ipaddress
 import json
 import os
 import re
 import tempfile
 from pathlib import Path
-from urllib.parse import urlparse
 
 OTA_CONF_ENV = 'THINKSMART_OTA_CONF'
 DEFAULT_OTA_CONF = '/etc/thinksmart-ota.json'
@@ -47,10 +45,6 @@ FORBIDDEN_RESTART_UNITS = frozenset({
     'thinksmart-intercom-tunnel-jp', 'thinksmart-intercom-tunnel-jp.service',
 })
 
-_REPO_RE = re.compile(r'^[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,64}$')
-_BRANCH_RE = re.compile(r'^[A-Za-z0-9_./-]{1,64}$')
-_MIRROR_RE = re.compile(r'^https://[A-Za-z0-9.-]+(?::\d{1,5})?(?:/[A-Za-z0-9_./-]*)?$')
-_WINDOW_RE = re.compile(r'^(?:[01]\d|2[0-3]):[0-5]\d$')
 _BACKUP_NAME_RE = re.compile(r'^thinksmart-ota-\d{8}-\d{6}(?:-\d+)?$')
 
 
@@ -76,28 +70,8 @@ def ota_sock_path() -> str:
     return os.environ.get(OTA_SOCK_ENV, DEFAULT_OTA_SOCK)
 
 
-def _is_forbidden_host(host: str) -> bool:
-    h = host.strip().lower().rstrip('.')
-    if not h or h in ('localhost', '127.0.0.1', '::1', '0.0.0.0'):
-        return True
-    if h.endswith(('.local', '.internal', '.localhost', '.lan')):
-        return True
-    try:
-        ip = ipaddress.ip_address(h)
-        return (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_reserved
-            or ip.is_unspecified
-        )
-    except ValueError:
-        return '.' not in h
-
-
 def validate_ota_config_patch(patch: object) -> tuple[dict[str, object] | None, str | None]:
-    """Validate OTA config patch strictly against SSRF and shell/path injection."""
+    """Allow UI preferences while keeping the system update source fixed."""
     if not isinstance(patch, dict) or not patch:
         return None, '缺少有效配置字段'
     allowed = set(DEFAULT_CONFIG.keys())
@@ -108,9 +82,9 @@ def validate_ota_config_patch(patch: object) -> tuple[dict[str, object] | None, 
     out: dict[str, object] = {}
     if 'repo' in patch:
         repo = str(patch['repo'] or '').strip()
-        if not _REPO_RE.match(repo) or '..' in repo:
-            return None, 'GitHub 仓库格式必须为 owner/repo'
-        out['repo'] = repo
+        if repo.lower() != str(DEFAULT_CONFIG['repo']).lower():
+            return None, '系统更新仅使用设备的正式发布仓库'
+        out['repo'] = DEFAULT_CONFIG['repo']
 
     if 'channel' in patch:
         ch = str(patch['channel'] or '').strip().lower()
@@ -130,20 +104,14 @@ def validate_ota_config_patch(patch: object) -> tuple[dict[str, object] | None, 
 
     if 'auto_window' in patch:
         w = str(patch['auto_window'] or '').strip()
-        if not _WINDOW_RE.match(w):
-            return None, 'auto_window 格式应为 HH:MM（如 03:30）'
+        if w != DEFAULT_CONFIG['auto_window']:
+            return None, '夜间检查从设备本地时间 03:30 开始'
         out['auto_window'] = w
 
     if 'mirror' in patch:
-        mir = str(patch['mirror'] or '').strip().rstrip('/')
-        if mir:
-            if not _MIRROR_RE.match(mir) or '..' in mir:
-                return None, '国内加速镜像必须是以 https:// 开头的合法域名（可留空）'
-            parsed = urlparse(mir)
-            host = parsed.hostname or ''
-            if _is_forbidden_host(host):
-                return None, '国内加速镜像禁止指向内网或本机地址'
-        out['mirror'] = mir
+        if str(patch['mirror'] or '').strip():
+            return None, '更新包需从 GitHub 获取，可使用本机代理'
+        out['mirror'] = ''
 
     return out, None
 
@@ -156,15 +124,24 @@ def atomic_write_json(target: Path, payload: object, mode: int = 0o644) -> None:
         with os.fdopen(fd, 'wb') as f:
             f.write(raw)
             f.flush()
-            with contextlib.suppress(OSError):
-                os.fsync(f.fileno())
-        with contextlib.suppress(OSError):
             os.chmod(tmp_name, mode)
+            os.fsync(f.fileno())
         os.replace(tmp_name, str(target))
+        sync_directory(target.parent)
     except Exception:
         with contextlib.suppress(OSError):
             os.unlink(tmp_name)
         raise
+
+
+def sync_directory(directory: Path) -> None:
+    if not hasattr(os, 'O_DIRECTORY'):
+        return
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def load_ota_config(path: str | Path | None = None) -> dict[str, object]:
@@ -173,10 +150,9 @@ def load_ota_config(path: str | Path | None = None) -> dict[str, object]:
     try:
         raw = json.loads(p.read_text(encoding='utf-8'))
         if isinstance(raw, dict):
-            cleaned = {k: raw[k] for k in DEFAULT_CONFIG if k in raw and k != 'channel'}
-            valid, _ = validate_ota_config_patch(cleaned)
-            if valid:
-                cfg.update(valid)
+            for key in ('auto_update', 'use_local_proxy'):
+                if isinstance(raw.get(key), bool):
+                    cfg[key] = raw[key]
     except Exception:
         pass
     cfg['channel'] = 'release'
@@ -245,9 +221,12 @@ def list_ota_backups(backups_dir: str | Path | None = None) -> list[dict[str, ob
         )
         for e in entries[:5]:
             meta_p = e / 'meta.json'
-            meta = {}
-            with contextlib.suppress(Exception):
+            try:
                 meta = json.loads(meta_p.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(meta, dict) or not isinstance(meta.get('items'), list):
+                continue
             inst = meta.get('installed_prev') if isinstance(meta.get('installed_prev'), dict) else {}
             out.append({
                 'name': e.name,
@@ -269,6 +248,9 @@ def build_local_status(
     cfg = load_ota_config(conf_path)
     inst = load_installed_version(state_dir)
     st = load_ota_state(state_dir)
+    check = st.get('check')
+    if isinstance(check, dict) and (check.get('local_commit'), check.get('local_version')) != (inst.get('commit'), inst.get('version')):
+        check = None
     bks = list_ota_backups(backups_dir)
     return {
         'ok': True,
@@ -282,7 +264,7 @@ def build_local_status(
         'updated_at': st.get('updated_at') or 0,
         'config': cfg,
         'installed': inst,
-        'check': st.get('check'),
+        'check': check,
         'backups': bks,
         'sock_ready': bool(ota_sock_path() and os.path.exists(ota_sock_path())),
     }
@@ -292,7 +274,7 @@ def resolve_disk_path(remote_path: str, root_prefix: str = '') -> Path:
     rp = '/' + str(remote_path).lstrip('/')
     if not root_prefix:
         return Path(rp)
-    return Path(root_prefix) / rp.lstrip('/')
+    return Path(root_prefix).resolve() / rp.lstrip('/')
 
 
 def collect_device_manifest(dev_dir: Path, root_prefix: str = '') -> list[dict[str, object]]:
@@ -455,7 +437,7 @@ def validate_ota_payload(body: object) -> tuple[dict[str, object] | None, str | 
         return {'action': 'config', 'config': valid}, None
     if action == 'rollback':
         bk = str(body.get('backup') or '').strip()
-        if bk and not _BACKUP_NAME_RE.match(bk):
+        if bk and not _BACKUP_NAME_RE.fullmatch(bk):
             return None, '无效的回滚备份名称'
         return {'action': 'rollback', **({'backup': bk} if bk else {})}, None
     if action == 'apply':

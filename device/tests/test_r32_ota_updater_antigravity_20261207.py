@@ -96,13 +96,13 @@ class TestR32OtaUpdater(unittest.TestCase):
         valid, err = ota.validate_ota_config_patch({
             'channel': 'release',
             'auto_update': True,
-            'mirror': 'https://ghproxy.net/',
+            'mirror': '',
             'repo': 'fubin0478/thinksmart-view',
             'use_local_proxy': False,
         })
         self.assertIsNone(err)
         assert valid is not None
-        self.assertEqual(valid['mirror'], 'https://ghproxy.net')
+        self.assertEqual(valid['mirror'], '')
         self.assertEqual(valid['channel'], 'release')
         self.assertTrue(valid['auto_update'])
 
@@ -111,6 +111,7 @@ class TestR32OtaUpdater(unittest.TestCase):
             {'unknown_key': 1},
             {'repo': '../evil/repo'},
             {'repo': 'onlyone'},
+            {'repo': 'upstream-example/another-project'},
             {'channel': 'main'},
             {'channel': 'nightly'},
             {'branch': 'main'},
@@ -124,6 +125,7 @@ class TestR32OtaUpdater(unittest.TestCase):
             {'mirror': 'https://10.0.0.5/gh'},
             {'mirror': 'https://nas.local/gh'},
             {'mirror': 'https://github.com/..'},
+            {'mirror': 'https://public-mirror.example.org'},
         ]
         for patch in bad_cases:
             res, e = ota.validate_ota_config_patch(patch)
@@ -182,7 +184,7 @@ class TestR32OtaUpdater(unittest.TestCase):
     def test_sandbox_check_apply_health_fail_rollback_and_preserve_user_state(self):
         ctl = _load_ota_ctl()
         with tempfile.TemporaryDirectory(prefix='ts_ota_sb_') as td:
-            root = Path(td)
+            root = Path(td).resolve()
             conf_p = root / 'etc' / 'thinksmart-ota.json'
             state_d = root / 'var' / 'lib' / 'thinksmart-ota'
             bk_d = root / 'var' / 'backups'
@@ -250,11 +252,12 @@ class TestR32OtaUpdater(unittest.TestCase):
                     'target_commitish': 'deadbeef1234',
                     'tarball_url': 'https://api.github.com/repos/fubin0478/thinksmart-view/tarball/v2.1.0',
                 }
-                with mock.patch.object(ctl, '_fetch_github_json', return_value=rel_json):
+                with mock.patch.object(ctl, '_fetch_github_json', side_effect=[rel_json, {'sha': '2' * 40}]):
                     chk_ok = ctl.handle_request({'action': 'check'})
                 self.assertTrue(chk_ok['ok'])
                 self.assertTrue(chk_ok['check']['available'])
                 self.assertEqual(chk_ok['check']['version'], 'v2.1.0')
+                self.assertTrue(chk_ok['check']['download_url'].endswith('/' + '2' * 40))
 
                 # 3) Legacy channel='main' on disk is coerced to 'release'; config rejects channel='main'
                 ota.atomic_write_json(conf_p, {'repo': 'fubin0478/thinksmart-view', 'channel': 'main'})
@@ -280,7 +283,7 @@ class TestR32OtaUpdater(unittest.TestCase):
                 self.assertFalse(st_apply['rolled_back'])
                 self.assertEqual(st_apply['progress'], 100)
                 self.assertEqual(home_py.read_text(encoding='utf-8'), '# v2.1.0 updated home\n')
-                self.assertFalse(stale_client.exists(), 'Obsolete file should be pruned cleanly')
+                self.assertTrue(stale_client.exists(), 'Unmanaged local files must be preserved')
                 self.assertEqual(user_plg.read_text(encoding='utf-8'), '{"qqmusic": false}\n')
                 self.assertEqual(hub_db.read_bytes(), b'USER_SQLITE_DATA')
                 self.assertEqual(ota.load_installed_version()['version'], 'v2.1.0')
@@ -312,7 +315,78 @@ class TestR32OtaUpdater(unittest.TestCase):
                 rc_rb = ctl._run_rollback_job(bk1_name)
                 self.assertEqual(rc_rb, 0)
                 self.assertEqual(home_py.read_text(encoding='utf-8'), '# v1 home\n')
-                self.assertTrue(stale_client.exists(), 'Rollback should restore pruned file')
+                self.assertTrue(stale_client.exists(), 'Rollback must also preserve unmanaged files')
+
+    def test_release_preserves_local_changes_and_rejects_old_versions(self):
+        ctl = _load_ota_ctl()
+        release = {'tag_name': 'v1.0.1'}
+        with mock.patch.object(ctl.ota, 'load_installed_version', return_value={'version': 'v1.0.2', 'commit': '1' * 40}), \
+             mock.patch.object(ctl, '_fetch_github_json', return_value=release) as fetch:
+            self.assertFalse(ctl._check_remote({})['available'])
+            fetch.assert_called_once()
+        local_build = {'version': '1.0.0', 'commit': '1' * 40}
+        responses = [release, {'sha': '2' * 40}, {'status': 'behind'}]
+        with mock.patch.object(ctl.ota, 'load_installed_version', return_value=local_build), \
+             mock.patch.object(ctl, '_fetch_github_json', side_effect=responses):
+            self.assertFalse(ctl._check_remote({})['available'])
+        responses[-1] = {'status': 'ahead'}
+        with mock.patch.object(ctl.ota, 'load_installed_version', return_value=local_build), \
+             mock.patch.object(ctl, '_fetch_github_json', side_effect=responses):
+            self.assertTrue(ctl._check_remote({})['available'])
+
+    def test_partial_write_error_and_boot_recovery(self):
+        ctl = _load_ota_ctl()
+        for interruption in (OSError('mocked disk write failure'), KeyboardInterrupt()):
+            with self.subTest(interruption=type(interruption).__name__), tempfile.TemporaryDirectory() as td:
+                root = Path(td).resolve()
+                dev_dir = root / 'device'
+                sb_root = root / 'sysroot'
+                conf = {ota.OTA_STATE_DIR_ENV: str(root / 'state'), ota.OTA_BACKUPS_DIR_ENV: str(root / 'backups'),
+                        'TS_OTA_ROOT': str(sb_root), 'TS_OTA_NO_SYSTEMD': '1'}
+                first = sb_root / 'usr/local/bin/thinksmart-home.py'
+                second = sb_root / 'usr/local/bin/thinksmart_http.py'
+                for path in (first, second):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b'# original\n')
+                    path.chmod(0o640)
+                (dev_dir / 'home').mkdir(parents=True)
+                (dev_dir / 'system/bin').mkdir(parents=True)
+                (dev_dir / 'system/sbin').mkdir(parents=True)
+                (dev_dir / 'home/thinksmart-home.py').write_bytes(b'# changed\n')
+                (dev_dir / 'system/bin/thinksmart_http.py').write_bytes(b'# changed\n')
+                (dev_dir / 'system/sbin/thinksmart-shell').write_bytes(b'#!/bin/bash\nset -eu\nprintf "%s\\n" OK\n')
+                original_copy = ctl._atomic_copy_in
+                def copy(src, dst, *args, **kw):
+                    if dst == second.resolve() and src.is_relative_to(dev_dir):
+                        raise interruption
+                    return original_copy(src, dst, *args, **kw)
+                with mock.patch.dict(os.environ, conf), mock.patch.object(ctl, '_atomic_copy_in', side_effect=copy):
+                    if isinstance(interruption, KeyboardInterrupt):
+                        with self.assertRaises(KeyboardInterrupt):
+                            ctl.apply_from_dev_dir(dev_dir, {'version': 'v1.0.2'}, str(sb_root))
+                        self.assertEqual(first.read_bytes(), b'# changed\n')
+                        self.assertTrue(ctl._recover_pending(str(sb_root), restart=False))
+                    else:
+                        result = ctl.apply_from_dev_dir(dev_dir, {'version': 'v1.0.2'}, str(sb_root))
+                        self.assertEqual(result['state'], 'error')
+                        self.assertTrue(result['rolled_back'])
+                    self.assertFalse(ctl._pending_path().exists())
+                    self.assertEqual(first.read_bytes(), b'# original\n')
+                    self.assertEqual(first.stat().st_mode & 0o777, 0o640)
+                    self.assertEqual(second.read_bytes(), b'# original\n')
+
+    def test_night_switch_preserves_setting_on_timer_failure(self):
+        ctl = _load_ota_ctl()
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {
+            ota.OTA_CONF_ENV: str(Path(td) / 'ota.json'),
+            ota.OTA_STATE_DIR_ENV: str(Path(td) / 'state'),
+            ota.OTA_BACKUPS_DIR_ENV: str(Path(td) / 'backups'),
+            'TS_OTA_ROOT': td,
+            'TS_OTA_NO_SYSTEMD': '1',
+        }), mock.patch.object(ctl, '_sync_auto_timer', side_effect=RuntimeError('timer failure')):
+            result = ctl.handle_request({'action': 'config', 'config': {'auto_update': True}})
+            self.assertFalse(result['ok'])
+            self.assertFalse(ota.load_ota_config()['auto_update'])
 
     def test_tar_security_and_auto_tick_idle_guard(self):
         ctl = _load_ota_ctl()
@@ -342,6 +416,7 @@ class TestR32OtaUpdater(unittest.TestCase):
                 ota.OTA_STATE_DIR_ENV: str(root / 'state'),
                 ota.OTA_BACKUPS_DIR_ENV: str(root / 'backups'),
                 'TS_OTA_NO_SYSTEMD': '1',
+                'TS_OTA_ROOT': str(root / 'sysroot'),
             }
             with mock.patch.dict(os.environ, env_patch):
                 res_dis = ctl.handle_request({'action': 'auto-tick'})

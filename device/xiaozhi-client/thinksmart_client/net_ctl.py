@@ -371,11 +371,11 @@ def _user_bus_env() -> tuple[str, dict]:
     return rt, env
 
 
-def airplay_status_sync() -> dict:
+def airplay_status_sync(force: bool = False) -> dict:
     rt, env = _user_bus_env()
     can_cache = subprocess.run is _ORIG_SUBPROCESS_RUN
     now_m = time.monotonic()
-    if can_cache and _AIRPLAY_MEMO['at'] > 0.0 and (now_m - _AIRPLAY_MEMO['at']) < 5.0:
+    if not force and can_cache and _AIRPLAY_MEMO['at'] > 0.0 and (now_m - _AIRPLAY_MEMO['at']) < 5.0:
         available = _AIRPLAY_MEMO['available']
         active = _AIRPLAY_MEMO['active']
         unit_enabled = _AIRPLAY_MEMO['unit_enabled']
@@ -385,13 +385,13 @@ def airplay_status_sync() -> dict:
         unit_enabled = False
         try:
             r_show = subprocess.run(
-                ['systemctl', '--user', 'show', '-p', 'ActiveState', '-p', 'UnitFileState', '--value', AIRPLAY_UNIT],
+                ['systemctl', '--user', 'show', '-p', 'ActiveState', '-p', 'UnitFileState', AIRPLAY_UNIT],
                 capture_output=True, text=True, timeout=3, env=env,
             )
-            lines = [ln.strip() for ln in (r_show.stdout or '').splitlines() if ln.strip()]
-            if r_show.returncode == 0 and len(lines) >= 2:
-                active = lines[0] == 'active'
-                unit_enabled = active or (lines[1] not in ('disabled', 'masked', 'not-found', ''))
+            props = dict(ln.split('=', 1) for ln in (r_show.stdout or '').splitlines() if '=' in ln)
+            if r_show.returncode == 0 and 'ActiveState' in props and 'UnitFileState' in props:
+                active = props['ActiveState'] == 'active'
+                unit_enabled = active or (props['UnitFileState'] not in ('disabled', 'masked', 'not-found', ''))
             else:
                 r_act = subprocess.run(
                     ['systemctl', '--user', 'is-active', AIRPLAY_UNIT],

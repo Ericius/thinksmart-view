@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -50,6 +51,14 @@ def _load_module(name: str, file_path: Path):
     return mod
 
 
+@contextmanager
+def _allow_local_fake_server():
+    forbidden = subsonic._is_forbidden_ip
+    with mock.patch.object(subsonic, '_is_allowed_subsonic_host', return_value=True), \
+         mock.patch.object(subsonic, '_is_forbidden_ip', side_effect=lambda ip: str(ip) != '127.0.0.1' and forbidden(ip)):
+        yield
+
+
 class _MockSubsonicServer:
     def __init__(self, password: str = 'secret123'):
         self.password = password
@@ -79,7 +88,20 @@ class _MockSubsonicServer:
                     }})
                     return
 
-                if ep == 'ping':
+                if ep == 'stream':
+                    content = b'0123456789' * 4
+                    requested = self.headers.get('Range')
+                    if requested == 'bytes=2-5':
+                        self.send_response(206)
+                        self.send_header('Content-Range', f'bytes 2-5/{len(content)}')
+                        content = content[2:6]
+                    else:
+                        self.send_response(200)
+                    self.send_header('Content-Type', 'audio/flac')
+                    self.send_header('Content-Length', str(len(content)))
+                    self.end_headers()
+                    self.wfile.write(content)
+                elif ep == 'ping':
                     self._send_json({'subsonic-response': {
                         'status': 'ok',
                         'version': '1.16.1',
@@ -274,6 +296,12 @@ class SubsonicCoreTests(unittest.TestCase):
         self.assertTrue(pub['has_password'])
         self.assertNotIn('subsonic_password', pub)
         self.assertNotIn('password', pub)
+        result, error = subsonic.normalize_subsonic_config({'url': '192.168.50.11:4533'}, cfg1)
+        self.assertIsNone(result)
+        self.assertIsNotNone(error)
+        disabled, error = subsonic.normalize_subsonic_config({'enabled': False, 'username': 'other'}, cfg1)
+        self.assertIsNone(error)
+        self.assertEqual(disabled['subsonic_password'], '')
 
     @unittest.skipIf(aiohttp is None, 'aiohttp required (runs in device venv)')
     def test_admin_backup_sanitizer_redacts_subsonic_password(self):
@@ -302,7 +330,7 @@ class SubsonicCoreTests(unittest.TestCase):
                 'subsonic_password': 'secret123',
                 'raw_stream': True,
             }
-            with mock.patch.object(subsonic, '_is_allowed_subsonic_host', return_value=True):
+            with _allow_local_fake_server():
                 res_ok = subsonic.ping(cfg)
                 self.assertTrue(res_ok['ok'])
                 self.assertEqual(res_ok['server_type'], 'navidrome')
@@ -353,6 +381,8 @@ class SubsonicCoreTests(unittest.TestCase):
                 self.assertIn('format=raw', s_url)
                 self.assertTrue(subsonic.is_valid_configured_stream_url(cfg, s_url))
                 self.assertFalse(subsonic.is_valid_configured_stream_url(cfg, 'http://192.168.1.99:4533/rest/stream?id=s1'))
+                transformed = subsonic.build_stream_url({**cfg, 'raw_stream': False}, 's1', 'lossless')
+                self.assertNotIn('format=raw', transformed)
 
 
 @unittest.skipIf(aiohttp is None, 'aiohttp required (runs in device venv)')
@@ -375,7 +405,7 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
                 await client.start_server()
                 try:
                     hdrs = {'Host': '127.0.0.1:8091'}
-                    with _MockSubsonicServer() as srv, mock.patch.object(subsonic, '_is_allowed_subsonic_host', return_value=True):
+                    with _MockSubsonicServer() as srv, _allow_local_fake_server():
                         r_save = await client.post('/api/music/subsonic/config', headers=hdrs, json={
                             'enabled': True,
                             'name': '测试群晖',
@@ -399,6 +429,22 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
                             self.assertIsInstance(jpl['usb_mounted'], bool)
                             self.assertTrue(jpl['subsonic']['ok'])
                             self.assertEqual(jpl['subsonic_playlists'][3]['id'], 'subsonic:pl:pl-1')
+                            before = len(srv.calls)
+                            rsp_qq = await client.get('/api/music/playlists?nas=0', headers=hdrs)
+                            self.assertEqual((await rsp_qq.json())['subsonic_playlists'], [])
+                            self.assertEqual(len(srv.calls), before)
+
+                        ticket = '/internal/nas-stream/local-test-ticket'
+                        async with client.get(ticket, headers=hdrs) as denied:
+                            self.assertEqual(denied.status, 404)
+                        qqm._NAS_STREAMS['local-test-ticket'] = (qqm.load_config(), 's1', 'lossless')
+                        try:
+                            async with client.get(ticket, headers={**hdrs, 'Range': 'bytes=2-5'}) as stream:
+                                self.assertEqual(stream.status, 206)
+                                self.assertEqual(stream.headers['Content-Range'], 'bytes 2-5/40')
+                                self.assertEqual(await stream.read(), b'2345')
+                        finally:
+                            qqm._NAS_STREAMS.pop('local-test-ticket')
 
                         r_srch = await client.post('/api/music/search', headers=hdrs, json={'query': '海阔', 'source': 'subsonic'})
                         self.assertEqual(r_srch.status, 200)

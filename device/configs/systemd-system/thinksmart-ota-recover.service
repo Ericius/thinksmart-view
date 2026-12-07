@@ -1,0 +1,11 @@
+[Unit]
+Description=Restore a ThinkSmart View update interrupted by shutdown
+DefaultDependencies=no
+After=local-fs.target
+Before=thinksmart-ota-ctl.socket thinksmart-client.service thinksmart-home.service thinksmart-qqmusic.service thinksmart-kiosk.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/sbin/thinksmart-ota-ctl recover-boot
+TimeoutStartSec=120
