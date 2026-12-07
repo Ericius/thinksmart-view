@@ -43,7 +43,7 @@
  *   kb.setLang(true, 'zh');  // optional: the 中/英 key, starting in 中 (onKey then also gets words)
  *
  * Shift: one tap capitalises the next letter, a second tap locks caps.
- * Only transform/opacity change on press, which the CPU and GPU paths both draw cheaply.
+ * Only color/opacity change on press (no scale shrink or layer thrashing on WebKitGTK).
  */
 (function () {
   if (window.ThinkSmartKeyboard) return;  // injected and also loaded by the page
@@ -77,16 +77,16 @@
   const CSS = `
   .tskb { --k-bg: #121a2b; --k-line: #2c3a57; --k-key: #1d2840; --k-fn: #172136; --k-hit: #2c3a5c; --k-t: #f2f5fb; --k-t2: #b4bfd4;
           --k-on: #20264a; --k-on-ink: #cfd6ff; --k-on-ring: #7c8cff; --k-go: #7c8cff; --k-go-ink: #0a101c;
-          display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 28px; contain: layout paint;
+          box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 28px;
+          contain: layout paint; touch-action: none; overscroll-behavior: none;
           background: var(--k-bg); box-shadow: 0 0 0 1px var(--k-line); user-select: none; -webkit-user-select: none; }
   html.ts-light .tskb, html[data-theme="light"] .tskb { --k-bg: #f6f2ea; --k-line: #d6cdbf; --k-key: #e8e1d5; --k-fn: #dbd3c6; --k-hit: #cfc5b4;
           --k-t: #18191b; --k-t2: #46484d; --k-on: #d5dae8; --k-on-ink: #2f3f69; --k-on-ring: #3b4c77; --k-go: #3b4c77; --k-go-ink: #faf8f4; }
-  .tskb-row { display: flex; gap: 8px; justify-content: center; }
-  .tskb-key { flex: 1 1 0; max-width: 112px; height: 62px; border: 0; border-radius: 16px; background: var(--k-key); padding: 0; margin: 0;
+  .tskb-row { display: flex; flex-shrink: 0; gap: 8px; justify-content: center; touch-action: none; }
+  .tskb-key { box-sizing: border-box; flex: 1 1 0; max-width: 112px; height: 62px; border: 0; border-radius: 16px; background: var(--k-key); padding: 0; margin: 0;
               color: var(--k-t); font-family: "Noto Sans CJK SC", sans-serif; font-size: 26px; line-height: 32px; font-weight: 400;
-              display: grid; place-items: center; touch-action: manipulation;
-              transition: transform .06s; -webkit-tap-highlight-color: transparent; }
-  .tskb-key:active { transform: scale(.95); background: var(--k-hit); }
+              display: grid; place-items: center; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  .tskb-key:active, .tskb-key.hit { background: var(--k-hit); }
   .tskb-key.fn { background: var(--k-fn); font-size: 19px; color: var(--k-t2); max-width: 132px; flex: 1.5 1 0; }
   .tskb-key.hide { max-width: 104px; flex: 1.2 1 0; font-size: 18px; }
   .tskb-key.on { background: var(--k-on); color: var(--k-on-ink); box-shadow: inset 0 0 0 2px var(--k-on-ring); }
@@ -94,33 +94,36 @@
   .tskb-key.space { flex: 4.5 1 0; max-width: none; font-size: 19px; color: var(--k-t2); }
   .tskb-key.enter { flex: 2 1 0; max-width: 220px; background: var(--k-go); color: var(--k-go-ink); font-size: 22px; font-weight: 700; }
   .tskb-key.enter[disabled] { opacity: .4; }
-  .tskb-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483647; padding: 0 10px 10px;
-               opacity: 0; visibility: hidden; transform: translateY(105%);
+  .tskb-dock { box-sizing: border-box; position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483647; padding: 0 10px 10px;
+               touch-action: none; overscroll-behavior: none; backface-visibility: hidden;
+               opacity: 0; visibility: hidden; transform: translate3d(0, 105%, 0);
                transition: transform .18s ease-out, opacity .15s ease-out, visibility 0s linear .18s; pointer-events: none; }
-  .tskb-dock.open { opacity: 1; visibility: visible; transform: none;
+  .tskb-dock.open { opacity: 1; visibility: visible; transform: translate3d(0, 0, 0); will-change: transform;
                     transition: transform .18s ease-out, opacity .15s ease-out, visibility 0s linear 0s; pointer-events: auto; }
+  .tskb-dock.open.settled { transition: none; }
   .tskb-dock .tskb { max-width: 1180px; margin: 0 auto; box-shadow: 0 0 0 1px var(--k-line), 0 -10px 36px rgba(0, 0, 0, .32); }
   html.ts-light .tskb-dock .tskb, html[data-theme="light"] .tskb-dock .tskb { box-shadow: 0 0 0 1px var(--k-line), 0 -8px 28px rgba(28, 24, 18, .16); }
   /* 2026-12-04 Claude：拼音候选条。中文模式键高 62→48px，加上 46px 的候选条，整块键盘和英文一样高；
-     页面竖版自己定的键高也压过去（选择器更具体）。按下只变 transform/opacity。 */
-  .tskb-cands { display: none; height: 46px; align-items: center; gap: 6px; contain: layout paint; }
+     页面竖版自己定的键高也压过去（选择器更具体）。按下只变背景/透明度，不做缩放防上下抖动。 */
+  .tskb-cands { display: none; height: 46px; flex-shrink: 0; align-items: center; gap: 6px; contain: layout paint; touch-action: none; }
   .tskb.zh .tskb-cands { display: flex; }
   html .tskb-dock .tskb.zh .tskb-key, .tskb.zh .tskb-key { height: 48px; }
   .tskb-py { flex: 0 1 auto; max-width: 32%; min-width: 0; display: flex; justify-content: flex-end; overflow: hidden;
              padding: 0 6px; color: var(--k-t2); font-size: 18px; line-height: 24px; font-weight: 400; }
   .tskb-py span { flex: 0 0 auto; white-space: nowrap; }
-  .tskb-list { position: relative; flex: 1 1 0; min-width: 0; height: 46px; display: flex; gap: 4px; overflow: hidden; }
-  .tskb-cand { flex: 0 0 auto; max-width: 100%; min-width: 52px; height: 46px; padding: 0 12px; margin: 0; border: 0; border-radius: 12px;
+  .tskb-list { position: relative; flex: 1 1 0; min-width: 0; height: 46px; display: flex; gap: 4px; overflow: hidden; touch-action: none; }
+  .tskb-cand { box-sizing: border-box; flex: 0 0 auto; max-width: 100%; min-width: 52px; height: 46px; padding: 0 12px; margin: 0; border: 0; border-radius: 12px;
                background: transparent; color: var(--k-t); font-family: "Noto Sans CJK SC", sans-serif; font-size: 26px; line-height: 32px;
-               font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; touch-action: manipulation;
-               transition: transform .06s, opacity .06s; -webkit-tap-highlight-color: transparent; }
+               font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; touch-action: none;
+               transition: opacity .06s; -webkit-tap-highlight-color: transparent; }
   .tskb-cand.first { background: var(--k-on); color: var(--k-on-ink); font-weight: 700; }
   .tskb-cand.punct { min-width: 56px; padding: 0 8px; }
-  .tskb-pg { flex: 0 0 auto; width: 52px; height: 46px; padding: 0; margin: 0; border: 0; border-radius: 12px; background: var(--k-fn);
+  .tskb-pg { box-sizing: border-box; flex: 0 0 auto; width: 52px; height: 46px; padding: 0; margin: 0; border: 0; border-radius: 12px; background: var(--k-fn);
              color: var(--k-t2); font-family: "Noto Sans CJK SC", sans-serif; font-size: 26px; line-height: 32px; font-weight: 400;
-             touch-action: manipulation; transition: transform .06s, opacity .06s; -webkit-tap-highlight-color: transparent; }
+             touch-action: none; transition: opacity .06s; -webkit-tap-highlight-color: transparent; }
   .tskb-pg[disabled] { opacity: .35; }
-  .tskb-cand:active, .tskb-pg:active { transform: scale(.94); opacity: .72; }
+  .tskb-cand:active, .tskb-pg:active { transform: translateZ(0); opacity: .72; }
+  .tskb-cand.hit, .tskb-pg.hit { opacity: .72; }
   .tskb-cands.idle .tskb-py, .tskb-cands.idle .tskb-pg { display: none; }
   .tskb-key.lang span.on { color: var(--k-t); font-weight: 700; }
   `;
@@ -153,15 +156,33 @@
     }
     const root = document.createElement('div');
     root.className = 'tskb';
+    const blockTouch = e => {
+      if (e && e.cancelable !== false && typeof e.preventDefault === 'function') e.preventDefault();
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+    };
+    root.addEventListener('touchstart', blockTouch, { passive: false });
+    root.addEventListener('touchmove', blockTouch, { passive: false });
     parent.appendChild(root);
 
     let layout = 'abc', shift = 0;  // shift: 0 off, 1 next letter, 2 locked
-    let enterEnabled = true, renderedLayout = '', keyBtns = [], enterBtn = null;
+    let enterEnabled = true, renderedLayout = '', keyBtns = [], enterBtn = null, hitBtn = null;
     let bkspDelay = 0, bkspTick = 0, holdInComp = false;
     // Chinese: zhOK = the field may take Chinese (the 中/英 key is there); comp = pinyin typed so far
     let zhOK = false, lang = 'en', comp = '', cands = [], pageAt = [0], strip = null;
     const zhOn = () => zhOK && lang === 'zh';
+    function clearHit() {
+      if (hitBtn) {
+        hitBtn.classList.remove('hit');
+        hitBtn = null;
+      }
+    }
+    function setHit(b) {
+      clearHit();
+      hitBtn = b;
+      if (b) b.classList.add('hit');
+    }
     function stopBkspHold() {
+      clearHit();
       if (bkspDelay) { clearTimeout(bkspDelay); bkspDelay = 0; }
       if (bkspTick) { clearInterval(bkspTick); bkspTick = 0; }
     }
@@ -221,8 +242,9 @@
             if (k === '{lang}') drawLang(b); else b.textContent = label(k);
             // pointerdown, not click: no 300 ms delay and the field keeps its look
             b.addEventListener('pointerdown', e => {
-              e.preventDefault();
+              if (e && typeof e.preventDefault === 'function') e.preventDefault();
               stopBkspHold();
+              setHit(b);
               const inComp = !!comp;
               press(k);
               if (k === '{bksp}') {
@@ -237,7 +259,10 @@
                 }, 400);
               }
             });
-            if (k === '{bksp}') b.addEventListener('pointerleave', stopBkspHold);
+            b.addEventListener('pointerleave', () => {
+              if (k === '{bksp}') stopBkspHold();
+              else if (hitBtn === b) clearHit();
+            });
             keyBtns.push(b);
             row.appendChild(b);
           }
@@ -282,14 +307,16 @@
       b.className = 'tskb-pg';
       b.textContent = text;
       b.addEventListener('pointerdown', e => {
-        e.preventDefault();
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
         stopBkspHold();
         if (b.disabled || s !== strip) return;
+        setHit(b);
         if (dir > 0 && s.nextAt < cands.length) pageAt.push(s.nextAt);
         else if (dir < 0 && pageAt.length > 1) pageAt.pop();
         else return;
         drawCands();
       });
+      b.addEventListener('pointerleave', () => { if (hitBtn === b) clearHit(); });
       el.appendChild(b);
       return b;
     }
@@ -298,6 +325,7 @@
       const list = strip.list;
       while (list.lastChild) {
         const x = list.removeChild(list.lastChild);
+        if (hitBtn === x) clearHit();
         x._tap = null;
         btnPool.push(x);
       }
@@ -308,10 +336,12 @@
         b = document.createElement('button');
         b.type = 'button';
         b.addEventListener('pointerdown', e => {
-          e.preventDefault();
+          if (e && typeof e.preventDefault === 'function') e.preventDefault();
           stopBkspHold();
+          setHit(b);
           if (b._tap) b._tap();
         });
+        b.addEventListener('pointerleave', () => { if (hitBtn === b) clearHit(); });
       }
       b.className = cls;
       setText(b, text);
@@ -480,7 +510,7 @@
   /* ---- system keyboard: follows the focused text field ---- */
   const TEXT_TYPES = ['text', 'password', 'search', 'url', 'email', 'tel', 'number', ''];
   const ENTER_LABELS = { go: '前往', done: '完成', next: '下一项', send: '发送', search: '搜索', enter: '换行' };
-  let dock = null, kb = null, field = null, hideTimer = 0, watchTimer = 0, shownHeight = 0;
+  let dock = null, kb = null, field = null, hideTimer = 0, watchTimer = 0, scrollTimer = 0, settleTimer = 0, shownHeight = 0;
   // field (id, name or class) -> [the user's last 中/英 there, the page's data-kb-lang then], while the page lives
   const langMemo = new Map();
 
@@ -632,9 +662,25 @@
     if (!dock) {
       dock = document.createElement('div');
       dock.className = 'tskb-dock';
-      // taps on the keyboard never take the focus away from the field
-      dock.addEventListener('pointerdown', e => e.preventDefault());
-      dock.addEventListener('mousedown', e => e.preventDefault());
+      // taps on the keyboard never take the focus away from the field or trigger native WebKitGTK touch scroll
+      const blockDockTouch = e => {
+        if (e && e.cancelable !== false && typeof e.preventDefault === 'function') e.preventDefault();
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      };
+      const stopDockProp = e => { if (e && typeof e.stopPropagation === 'function') e.stopPropagation(); };
+      dock.addEventListener('touchstart', blockDockTouch, { passive: false });
+      dock.addEventListener('touchmove', blockDockTouch, { passive: false });
+      dock.addEventListener('touchend', stopDockProp, { passive: true });
+      dock.addEventListener('touchcancel', stopDockProp, { passive: true });
+      dock.addEventListener('pointerdown', e => {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      });
+      dock.addEventListener('pointermove', stopDockProp);
+      dock.addEventListener('mousedown', e => {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      });
       document.body.appendChild(dock);
       kb = create(dock, {
         onKey: insert,
@@ -656,6 +702,7 @@
     const fType = (el.getAttribute('type') || '').toLowerCase();
     const iMode = (el.getAttribute('inputmode') || '').toLowerCase();
     const wantNum = fType === 'number' || fType === 'tel' || iMode === 'numeric' || iMode === 'decimal' || iMode === 'tel' || (el.dataset && el.dataset.tsNum === '1');
+    const prevField = field;
     if (field && field !== el) restoreNumType(field);
     if (field !== el || kb.label !== label) {
       kb.setLang(zhAllowed(el), fieldLang(el));
@@ -677,23 +724,37 @@
       }, 500);
     }
     const wasOpen = dock.classList.contains('open');
-    dock.classList.add('open');
+    if (!wasOpen) {
+      if (settleTimer) { clearTimeout(settleTimer); settleTimer = 0; }
+      dock.classList.remove('settled');
+      dock.classList.add('open');
+      settleTimer = setTimeout(() => {
+        settleTimer = 0;
+        if (dock && dock.classList.contains('open')) dock.classList.add('settled');
+      }, 220);
+    }
     if (!wasOpen || dock.offsetHeight !== shownHeight) announce(true);
-    // keep the field visible above the keyboard
-    setTimeout(() => {
-      if (field !== el) return;
-      if (document.documentElement.classList.contains('ts-portrait') ||
-          document.documentElement.classList.contains('ts-rot') ||
-          document.documentElement.classList.contains('portrait-ui')) {
-        el.scrollIntoView({ block: 'center', behavior: 'auto' });
-        return;
-      }
-      const r = el.getBoundingClientRect(), top = window.innerHeight - dock.offsetHeight - 16;
-      if (r.bottom > top) el.scrollIntoView({ block: 'center', behavior: 'auto' });
-    }, 200);
+    // keep the field visible above the keyboard (only when newly opening or changing fields)
+    if (!wasOpen || prevField !== el) {
+      if (scrollTimer) { clearTimeout(scrollTimer); scrollTimer = 0; }
+      scrollTimer = setTimeout(() => {
+        scrollTimer = 0;
+        if (field !== el) return;
+        if (document.documentElement.classList.contains('ts-portrait') ||
+            document.documentElement.classList.contains('ts-rot') ||
+            document.documentElement.classList.contains('portrait-ui')) {
+          el.scrollIntoView({ block: 'center', behavior: 'auto' });
+          return;
+        }
+        const r = el.getBoundingClientRect(), top = window.innerHeight - dock.offsetHeight - 16;
+        if (r.bottom > top) el.scrollIntoView({ block: 'center', behavior: 'auto' });
+      }, 200);
+    }
   }
 
   function hide() {
+    if (scrollTimer) { clearTimeout(scrollTimer); scrollTimer = 0; }
+    if (settleTimer) { clearTimeout(settleTimer); settleTimer = 0; }
     if (kb && kb.cancel) kb.cancel();
     if (field) restoreNumType(field);
     field = null;
@@ -702,6 +763,7 @@
       watchTimer = 0;
     }
     if (dock && dock.classList.contains('open')) {
+      dock.classList.remove('settled');
       dock.classList.remove('open');
       announce(false);
     }

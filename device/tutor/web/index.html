@@ -1625,16 +1625,21 @@ html.portrait-ui #viewBoard.is-error .ctrl-left .c-btn { opacity: 0.4; }
 /* 竖版下系统软键盘（.tskb-dock 挂在 body 下）同步旋转到底部 800px 宽正显 */
 html.portrait-ui .tskb-dock {
   left: 0; top: 0; right: auto; bottom: auto; width: 100vh; padding: 0 8px 8px;
-  transform-origin: 0 0; transform: rotate(90deg) translateY(6%);
+  transform-origin: 0 0; transform: rotate(90deg) translate3d(0, 6%, 0); backface-visibility: hidden;
 }
-html.portrait-ui .tskb-dock.open { transform: rotate(90deg) translateY(-100%); }
+html.portrait-ui .tskb-dock.open { transform: rotate(90deg) translate3d(0, -100%, 0); }
 html.portrait-ui.rot-270 .tskb-dock {
-  left: 100vw; top: 100vh; transform: rotate(-90deg) translateY(6%);
+  left: 100vw; top: 100vh; transform: rotate(-90deg) translate3d(0, 6%, 0);
 }
-html.portrait-ui.rot-270 .tskb-dock.open { transform: rotate(-90deg) translateY(-100%); }
+html.portrait-ui.rot-270 .tskb-dock.open { transform: rotate(-90deg) translate3d(0, -100%, 0); }
 html.portrait-ui .tskb-dock .tskb { max-width: none; padding: 10px; gap: 8px; border-radius: 20px; }
 html.portrait-ui .tskb-dock .tskb-row { gap: 6px; }
-html.portrait-ui .tskb-dock .tskb-key { height: 54px; border-radius: 11px; font-size: 22px; font-weight: 700; }
+html.portrait-ui .tskb-dock .tskb-key { height: 58px; border-radius: 11px; font-size: 22px; font-weight: 700; }
+html.portrait-ui .tskb-dock .tskb.zh .tskb-cands,
+html.portrait-ui .tskb-dock .tskb.zh .tskb-list,
+html.portrait-ui .tskb-dock .tskb.zh .tskb-cand,
+html.portrait-ui .tskb-dock .tskb.zh .tskb-pg { height: 44px; }
+html.portrait-ui .tskb-dock .tskb.zh .tskb-key { height: 45px; }
 html.portrait-ui .tskb-dock .tskb-key.fn, html.portrait-ui .tskb-dock .tskb-key.space { font-size: 17px; font-weight: 700; }
 html.portrait-ui .tskb-dock .tskb-key.enter { font-size: 19px; font-weight: 700; }
 html.tskb-open #notesList { padding-bottom: calc(var(--tskb-height, 310px) + 28px); }
@@ -13314,7 +13319,7 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
     pScroll = null;
     if (!isPortraitUi() || (e.button != null && e.button > 0)) return;
     const rawT = e.target, t = rawT && rawT.nodeType === 3 ? rawT.parentElement : rawT;
-    if (!t || !t.closest || t.closest('.crop-overlay, canvas, input, textarea, #boardQuestionTxt')) return;
+    if (!t || !t.closest || t.closest('.crop-overlay, canvas, input, textarea, #boardQuestionTxt, .tskb-dock')) return;
     const sc = findScroller(t, '');
     if (!sc) return;
     pScroll = { startEl: t, el: sc.el, canX: sc.canX, canY: sc.canY, id: e.pointerId, x0: e.clientX, y0: e.clientY,
@@ -13385,6 +13390,7 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
     const t = e.touches && e.touches[0];
     if (!isPortraitUi() || !t || e.touches.length !== 1) { pTouch0 = null; return; }
     const rawEl = e.target, el = rawEl && rawEl.nodeType === 3 ? rawEl.parentElement : rawEl;
+    if (el && el.closest && el.closest('.tskb-dock')) { pTouch0 = null; return; }
     const ownDrag = !!(el && el.closest && el.closest('.crop-overlay, #scratchCanvas.pen-on, #motionSlider'));
     const canPan = ownDrag || !!pScroll || !!(el && el.closest && el.closest('#boardQuestionTxt'));
     pTouch0 = canPan ? { x: t.clientX, y: t.clientY, own: ownDrag } : null;
@@ -13403,7 +13409,7 @@ html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "P
         if (document.activeElement !== el) return;
         const nl = $('notesList');
         if (nl && el.id === 'feynmanTxtInp') nl.scrollTop = nl.scrollHeight;
-        else el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        else el.scrollIntoView({ block: 'center', behavior: 'auto' });
       }, 150);
     }
   });

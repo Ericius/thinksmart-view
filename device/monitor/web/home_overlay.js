@@ -146,13 +146,15 @@
   html.ts-portrait.ts-rot270 #ring,html.ts-portrait.ts-rot270 #powerOff{transform:translateY(100vh) rotate(-90deg)}
   html.ts-portrait #settings,html.ts-portrait #wifi{inset:auto;left:0;top:0;width:100vh;height:100vw;transform-origin:0 0;transform:translateX(100vw) rotate(90deg)}
   html.ts-portrait.ts-rot270 #settings,html.ts-portrait.ts-rot270 #wifi{transform:translateY(100vh) rotate(-90deg)}
-  html.ts-portrait .tskb-dock{left:0;top:0;right:auto;bottom:auto;width:100vh;padding:0 8px 8px;transform-origin:0 0;transform:rotate(90deg) translateY(6%)}
-  html.ts-portrait .tskb-dock.open{transform:rotate(90deg) translateY(-100%)}
-  html.ts-portrait.ts-rot270 .tskb-dock{left:100vw;top:100vh;transform:rotate(-90deg) translateY(6%)}
-  html.ts-portrait.ts-rot270 .tskb-dock.open{transform:rotate(-90deg) translateY(-100%)}
+  html.ts-portrait .tskb-dock{left:0;top:0;right:auto;bottom:auto;width:100vh;padding:0 8px 8px;transform-origin:0 0;transform:rotate(90deg) translate3d(0,6%,0);backface-visibility:hidden}
+  html.ts-portrait .tskb-dock.open{transform:rotate(90deg) translate3d(0,-100%,0)}
+  html.ts-portrait.ts-rot270 .tskb-dock{left:100vw;top:100vh;transform:rotate(-90deg) translate3d(0,6%,0)}
+  html.ts-portrait.ts-rot270 .tskb-dock.open{transform:rotate(-90deg) translate3d(0,-100%,0)}
   html.ts-portrait .tskb-dock .tskb{max-width:none;padding:12px 10px;gap:8px;border-radius:26px}
   html.ts-portrait .tskb-dock .tskb-row{gap:6px}
   html.ts-portrait .tskb-dock .tskb-key{height:58px;border-radius:14px;font-size:24px}
+  html.ts-portrait .tskb-dock .tskb.zh .tskb-cands,html.ts-portrait .tskb-dock .tskb.zh .tskb-list,html.ts-portrait .tskb-dock .tskb.zh .tskb-cand,html.ts-portrait .tskb-dock .tskb.zh .tskb-pg{height:44px}
+  html.ts-portrait .tskb-dock .tskb.zh .tskb-key{height:45px}
   html.ts-portrait .tskb-dock .tskb-key.fn,html.ts-portrait .tskb-dock .tskb-key.space{font-size:18px}
   html.ts-portrait .tskb-dock .tskb-key.enter{font-size:20px}
   html.ts-portrait #hud{transform:translate(-50%,-50%) rotate(90deg) scale(.92)}

@@ -4792,7 +4792,7 @@ let wakeRailClock = () => {};
     document.addEventListener('visibilitychange', () => { if (document.hidden) clearDown(); });
     addEventListener('message', e => { if (e.origin === PO && e.data && (e.data.visible === false || e.data.vis === false)) clearDown(); });
   }
-  const SKIP = 'input, textarea, select, canvas, [data-own-drag], #progTrack';
+  const SKIP = 'input, textarea, select, canvas, [data-own-drag], #progTrack, .tskb-dock';
   const DRAG_GUARD = 'input[type="range"], #progTrack';
   function findScroller(t, axis) {
     for (let n = (t && t.nodeType === 3 ? t.parentElement : t); n && n.nodeType === 1; n = n.parentElement) {
@@ -4950,6 +4950,7 @@ let wakeRailClock = () => {};
     const t = e.touches && e.touches[0];
     if (!rotated() || !t || e.touches.length !== 1) { t0 = null; return; }
     const rawEl = e.target, el = rawEl && rawEl.nodeType === 3 ? rawEl.parentElement : rawEl;
+    if (el && el.closest && el.closest('.tskb-dock')) { t0 = null; return; }
     const isRange = !!(el && el.closest && el.closest(DRAG_GUARD));
     const canPan = isRange || !!ps;
     t0 = canPan ? { x: t.clientX, y: t.clientY, range: isRange } : null;

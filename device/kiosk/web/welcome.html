@@ -389,14 +389,20 @@ html.ts-portrait .tskb-dock {
   width: 100vh;
   padding: 0 8px 8px;
   transform-origin: 0 0;
-  transform: rotate(90deg) translateY(6%);
+  transform: rotate(90deg) translate3d(0, 6%, 0);
+  backface-visibility: hidden;
 }
-html.ts-portrait .tskb-dock.open { transform: rotate(90deg) translateY(-100%); }
-html.ts-portrait.ts-rot270 .tskb-dock { left: 100vw; top: 100vh; transform: rotate(-90deg) translateY(6%); }
-html.ts-portrait.ts-rot270 .tskb-dock.open { transform: rotate(-90deg) translateY(-100%); }
+html.ts-portrait .tskb-dock.open { transform: rotate(90deg) translate3d(0, -100%, 0); }
+html.ts-portrait.ts-rot270 .tskb-dock { left: 100vw; top: 100vh; transform: rotate(-90deg) translate3d(0, 6%, 0); }
+html.ts-portrait.ts-rot270 .tskb-dock.open { transform: rotate(-90deg) translate3d(0, -100%, 0); }
 html.ts-portrait .tskb-dock .tskb { max-width: none; padding: 12px 10px; gap: 8px; border-radius: 26px; }
 html.ts-portrait .tskb-dock .tskb-row { gap: 6px; }
 html.ts-portrait .tskb-dock .tskb-key { height: 58px; border-radius: 14px; font-size: 24px; }
+html.ts-portrait .tskb-dock .tskb.zh .tskb-cands,
+html.ts-portrait .tskb-dock .tskb.zh .tskb-list,
+html.ts-portrait .tskb-dock .tskb.zh .tskb-cand,
+html.ts-portrait .tskb-dock .tskb.zh .tskb-pg { height: 44px; }
+html.ts-portrait .tskb-dock .tskb.zh .tskb-key { height: 45px; }
 html.ts-portrait .tskb-dock .tskb-key.fn,
 html.ts-portrait .tskb-dock .tskb-key.space { font-size: 18px; }
 html.ts-portrait .tskb-dock .tskb-key.enter { font-size: 20px; }
@@ -867,7 +873,7 @@ document.addEventListener('keydown', e => {
     ps = null;
     if (!document.documentElement.classList.contains('ts-portrait') || (e.button != null && e.button > 0)) return;
     const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
-    if (!t || !t.closest || !t.closest('.sheet.open') || t.closest('input')) return;
+    if (!t || !t.closest || !t.closest('.sheet.open') || t.closest('input, .tskb-dock')) return;
     const sc = findSc(t);
     if (!sc) return;
     const p = pt(e.clientX, e.clientY);

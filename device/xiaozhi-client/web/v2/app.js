@@ -196,7 +196,7 @@ function findSheetScroller(t) {
     sheetClickBlockUntil = 0;
     if (e.button != null && e.button > 0) return;
     const t = elTarget(e);
-    if (!t || !t.closest) return;
+    if (!t || !t.closest || t.closest('.tskb-dock')) return;
     const sh = t.closest('.sheet.on') || (document.documentElement.classList.contains('ts-portrait') && (t.closest('.app') || t.closest('#tsVoiceCard.show')));
     if (!sh || t.closest('input[type="text"], input[type="password"], input[type="search"], input[type="range"], .bar, textarea, input[data-rc-range]')) return;
     const sc = findSheetScroller(t);
