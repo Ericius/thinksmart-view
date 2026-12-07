@@ -367,10 +367,10 @@
     const statusTxt = subDraft.statusMsg || (s.active ? `已连接启用 · ${s.name || '群晖音乐'}` : (s.configured ? '已填写，开启总开关后生效' : '支持群晖 Navidrome / Gonic / Jellyfin'));
     if (!subInputsBuilt || !$('subUrl')) {
       subInputsBuilt = true;
-      host.innerHTML = grp('私有曲库（OpenSubsonic / Navidrome）', s.active ? `已启用 · ${s.name || '群晖音乐'}` : '直连 NAS 音乐，封面/歌词/无损原盘')
+      host.innerHTML = grp('本地曲库 · NAS（OpenSubsonic / Navidrome）', s.active ? `已启用 · ${s.name || '群晖音乐'}` : '在音乐页「本地曲库」直连 NAS 无损音乐')
         + `<div class="box" id="subCard">`
-        + `<div class="rw"><div class="lb"><b>启用私有曲库</b><span>打开后在音乐页「我的」与搜索里直接播 NAS 歌曲</span></div>`
-        + `<button type="button" class="switch" id="subEnSw" role="switch" aria-checked="${subDraft.enabled ? 'true' : 'false'}" aria-label="启用私有曲库" data-c="sub-en" data-next="${subDraft.enabled ? '0' : '1'}"><i></i></button></div>`
+        + `<div class="rw"><div class="lb"><b>启用 NAS 曲库</b><span>打开后在音乐页「本地曲库」与搜索里直接播 NAS 歌曲</span></div>`
+        + `<button type="button" class="switch" id="subEnSw" role="switch" aria-checked="${subDraft.enabled ? 'true' : 'false'}" aria-label="启用 NAS 曲库" data-c="sub-en" data-next="${subDraft.enabled ? '0' : '1'}"><i></i></button></div>`
         + `<div class="rw col"><div class="sub-grid">`
         + `<div class="sub-field full"><small>服务器地址（如 http://192.168.50.10:4533）</small><input class="sub-inp" id="subUrl" type="text" maxlength="256" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="http://群晖IP:4533"></div>`
         + `<div class="sub-field"><small>曲库显示名称</small><input class="sub-inp" id="subName" type="text" maxlength="32" data-kb-lang="zh" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="群晖音乐"></div>`
@@ -400,7 +400,7 @@
     }
     const card = $('subCard');
     const grpSpan = host.querySelector('.grp small');
-    if (grpSpan) grpSpan.textContent = s.active ? `已启用 · ${s.name || '群晖音乐'}` : '直连 NAS 音乐，封面/歌词/无损原盘';
+    if (grpSpan) grpSpan.textContent = s.active ? `已启用 · ${s.name || '群晖音乐'}` : '在音乐页「本地曲库」直连 NAS 无损音乐';
     const enSw = $('subEnSw'), rawSw = $('subRawSw');
     if (enSw) {
       enSw.setAttribute('aria-checked', subDraft.enabled ? 'true' : 'false');
@@ -485,8 +485,8 @@
           } else {
             subDraft.statusKind = 'ok';
             subDraft.statusMsg = subDraft.enabled
-              ? (tRes && tRes.ok ? `已保存并连通 (${tRes.server_type || 'OpenSubsonic'} ${tRes.server_version || ''})`.trim() : '已启用私有曲库')
-              : '配置已保存（私有曲库当前已关闭）';
+              ? (tRes && tRes.ok ? `已保存并连通 (${tRes.server_type || 'OpenSubsonic'} ${tRes.server_version || ''})`.trim() : '已启用 NAS 曲库')
+              : '配置已保存（NAS 曲库当前已关闭）';
             setSaveBadge('ok');
             toast(subDraft.statusMsg);
           }
@@ -516,7 +516,7 @@
         + row('播放顺序', '', seg('music', 'play_mode', m.play_mode, [['loop', '列表循环'], ['single', '单曲'], ['shuffle', '随机']]))
         + row('电台和听书', '', seg('music', 'radio_audio_mode', m.radio_audio_mode, [['hifi', '高保真'], ['voice', '听人声'], ['raw', '原声']]))
         + row('缓存上限', '超过就清掉最早的', step('music', 'max_cache_mb', m.max_cache_mb, 50, 500, 50, x => x + ' MB'))
-        + `<button type="button" class="rw tap" data-c="open-music"><div class="lb"><b>QQ 音乐、电台与助眠声景</b><span>${m.logged_in ? '打开曲库、76 台广播或白噪音' : '打开并扫码登录 QQ 音乐账号'}</span></div><span class="val">${m.logged_in ? '打开音乐' : '扫码登录'}<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>`);
+        + `<button type="button" class="rw tap" data-c="open-music"><div class="lb"><b>QQ 音乐、电台与本地曲库</b><span>${m.logged_in ? '打开在线歌单、76 台广播、本地曲库与助眠声景' : '打开扫码登录 QQ 音乐，或前往「本地曲库」播歌'}</span></div><span class="val">${m.logged_in ? '打开音乐' : '扫码登录'}<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>`);
     } else if ((failedPart.music && m === null) || (loadedAt.music && m === null)) h += down('音乐服务');
     put('musicBody', h || '<div class="loading">正在读取…</div>');
     paintSubsonic();
