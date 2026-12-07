@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import json
 import os
+import posixpath
 import re
 import tempfile
 import time
@@ -46,6 +47,56 @@ FORBIDDEN_RESTART_UNITS = frozenset({
 })
 
 _BACKUP_NAME_RE = re.compile(r'^thinksmart-ota-\d{8}-\d{6}(?:-\d+)?$')
+
+_PROTECTED_EXACT_PATHS = frozenset({
+    '/etc/thinksmart-ota.json',
+    '/etc/thinksmart-plugins.json',
+    '/etc/thinksmart-admin-proxy.secret',
+    '/usr/local/share/thinksmart-monitor/servers.json',
+    '/usr/local/share/thinksmart-monitor/traffic.json',
+    '/home/ubuntu/.config/systemd/user/xiaozhi-hub.service.d/proxy.conf',
+})
+_PROTECTED_PREFIXES = (
+    '/etc/thinksmart-intercom/',
+    '/etc/mihomo/',
+    '/var/lib/thinksmart-',
+    '/home/ubuntu/.config/thinksmart-',
+    '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/',
+    '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/models/',
+    '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/music/',
+    '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/tmp/',
+    '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/config/assets/wakeup_words/',
+    '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/.venv/',
+    '/opt/thinksmart/client/1.0.0-self/models/',
+)
+
+
+def backup_sort_key(path: Path) -> tuple[str, int]:
+    suffix = path.name.removeprefix('thinksmart-ota-')
+    return suffix[:15], int(suffix[16:] or '0')
+
+
+def is_protected_user_path(remote_path: str) -> bool:
+    """Return True if remote_path points to live user configuration, credentials, or mutable state."""
+    rp = posixpath.normpath('/' + str(remote_path or '').lstrip('/'))
+    if rp in _PROTECTED_EXACT_PATHS:
+        return True
+    for pfx in _PROTECTED_PREFIXES:
+        if pfx.endswith('/'):
+            if rp == pfx[:-1] or rp.startswith(pfx):
+                return True
+        elif rp.startswith(pfx):
+            return True
+    if rp.startswith(('/etc/systemd/system/', '/home/ubuntu/.config/systemd/user/')) and rp.endswith(('/local.conf', '/proxy.conf')):
+        return True
+    if rp.startswith('/etc/systemd/system/thinksmart-update-') and rp.endswith('/mihomo.conf'):
+        return True
+    if rp.startswith('/etc/') and (
+        rp.endswith(('.secret', '.pem', '.key'))
+        or posixpath.basename(rp) in ('id_ed25519', 'id_rsa', 'known_hosts')
+    ):
+        return True
+    return False
 
 
 def ota_conf_path(path: str | Path | None = None) -> Path:
@@ -221,13 +272,9 @@ def list_ota_backups(backups_dir: str | Path | None = None) -> list[dict[str, ob
     try:
         if not root.is_dir():
             return out
-        def order(path):
-            suffix = path.name.removeprefix('thinksmart-ota-')
-            return suffix[:15], int(suffix[16:] or '0')
-
         entries = sorted(
             (e for e in root.iterdir() if e.is_dir() and not e.is_symlink() and _BACKUP_NAME_RE.fullmatch(e.name)),
-            key=order,
+            key=backup_sort_key,
             reverse=True,
         )
         for e in entries[:5]:
@@ -325,7 +372,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '') -> list[dict[s
         return p.name == '.DS_Store' or p.name.startswith('._')
 
     def add_file(mod: str, lp: Path, rp: str, owner: str = 'root', mode: int = 0o644) -> None:
-        if _is_junk(lp) or not lp.is_file():
+        if _is_junk(lp) or not lp.is_file() or is_protected_user_path(rp):
             return
         data = lp.read_bytes()
         items.append({

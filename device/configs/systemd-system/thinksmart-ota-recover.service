@@ -2,7 +2,7 @@
 Description=Restore a ThinkSmart View update interrupted by shutdown
 DefaultDependencies=no
 After=local-fs.target
-Before=thinksmart-ota-ctl.socket thinksmart-client.service thinksmart-home.service thinksmart-qqmusic.service thinksmart-kiosk.service
+Before=thinksmart-ota-ctl.socket thinksmart-client.service thinksmart-home.service thinksmart-qqmusic.service thinksmart-kiosk.service thinksmart-intercom.service thinksmart-monitor.service thinksmart-study.service thinksmart-admin.socket thinksmart-tutor.socket
 
 [Service]
 Type=oneshot

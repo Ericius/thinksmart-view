@@ -6962,6 +6962,7 @@ $('cfgPane-plugins')?.addEventListener('click', e => {
 // ==================== GitHub OTA 在线更新 ====================
 let _otaData = null;
 let _otaPollTimer = null;
+let _otaPollFails = 0;
 let _otaCfgDirty = false;
 for (const id of ['otaAutoSel', 'otaProxySel']) {
   const el = $(id);
@@ -6971,10 +6972,10 @@ for (const id of ['otaAutoSel', 'otaProxySel']) {
 function stopOtaPoll() {
   if (_otaPollTimer) { clearTimeout(_otaPollTimer); _otaPollTimer = null; }
 }
-function scheduleOtaPoll() {
+function scheduleOtaPoll(delayMs = 2000) {
   stopOtaPoll();
   if (_otaData && _otaData.busy && !document.hidden && cur === 'cfg' && cfgUi.tab === 'extra') {
-    _otaPollTimer = setTimeout(() => { _otaPollTimer = null; loadOta(true); }, 2000);
+    _otaPollTimer = setTimeout(() => { _otaPollTimer = null; loadOta(true); }, delayMs);
   }
 }
 function renderOta(d) {
@@ -7077,9 +7078,25 @@ document.addEventListener('visibilitychange', () => {
 async function loadOta(silent) {
   try {
     const r = await api('api/ota', { noEtag: true });
-    if (r && r.ok) renderOta(r);
+    if (r && r.ok) {
+      _otaPollFails = 0;
+      renderOta(r);
+      return;
+    }
   } catch (e) {
+    if (_otaData && _otaData.busy && _otaPollFails < 45) {
+      _otaPollFails += 1;
+      $('otaMsgTxt').textContent = '服务重启中，正在等待重新连接…';
+      scheduleOtaPoll(2500);
+      return;
+    }
     if (!silent) $('otaVerTxt').textContent = 'OTA 状态读取失败：' + e.message;
+    return;
+  }
+  if (_otaData && _otaData.busy && _otaPollFails < 45) {
+    _otaPollFails += 1;
+    $('otaMsgTxt').textContent = '服务重启中，正在等待重新连接…';
+    scheduleOtaPoll(2500);
   }
 }
 async function postOta(payload, okMsg) {
@@ -7091,12 +7108,24 @@ async function postOta(payload, okMsg) {
     const r = await api('api/ota', { method: 'POST', json: payload, timeout: 65000 });
     _otaReqBusy = false;
     _otaReqAction = '';
+    _otaPollFails = 0;
     if (payload.action === 'config') _otaCfgDirty = false;
     renderOta(r);
     toast(okMsg || r.message || '操作已完成');
   } catch (e) {
     _otaReqBusy = false;
     _otaReqAction = '';
+    if (payload && (payload.action === 'apply' || payload.action === 'rollback')) {
+      _otaPollFails = 0;
+      _otaData = Object.assign({}, _otaData || {}, {
+        busy: true,
+        progress: Math.max(10, Number((_otaData && _otaData.progress) || 10)),
+        message: '服务重启中，正在等待重新连接…',
+      });
+      renderOta(_otaData);
+      scheduleOtaPoll(2500);
+      return;
+    }
     toast('OTA 操作失败：' + e.message);
     if (_otaData) renderOta(_otaData);
     loadOta(true);

@@ -523,6 +523,166 @@ class TestR32OtaUpdater(unittest.TestCase):
                     r = subprocess.run([node_bin, '--check', str(p)], capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_protected_user_config_paths_never_overwritten_or_deleted(self):
+        ctl = _load_ota_ctl()
+        protected_samples = (
+            '/etc/thinksmart-ota.json',
+            '/etc/thinksmart-plugins.json',
+            '/etc/thinksmart-admin-proxy.secret',
+            '/etc/thinksmart-intercom/id_ed25519',
+            '/etc/mihomo/config.yaml',
+            '/etc/systemd/system/thinksmart-intercom-tunnel.service.d/local.conf',
+            '/etc/systemd/system/thinksmart-admin.service.d/local.conf',
+            '/etc/systemd/system/thinksmart-update-check.service.d/mihomo.conf',
+            '/home/ubuntu/.config/systemd/user/xiaozhi-hub.service.d/proxy.conf',
+            '/usr/local/share/thinksmart-monitor/servers.json',
+            '/usr/local/share/thinksmart-monitor/traffic.json',
+            '/home/ubuntu/.config/thinksmart-qqmusic/config.json',
+            '/var/lib/thinksmart-home/config.json',
+            '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/.config.yaml',
+            '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/chat.db',
+            '/etc/thinksmart-ota.json/../thinksmart-plugins.json',
+        )
+        for p in protected_samples:
+            self.assertTrue(ota.is_protected_user_path(p), f'Should protect {p}')
+
+        for ok_p in ('/etc/thinksmart-kiosk.conf', '/etc/thinksmart-update.conf', '/usr/local/bin/thinksmart-home.py'):
+            self.assertFalse(ota.is_protected_user_path(ok_p), f'Should allow {ok_p}')
+
+        if IS_REPO and DEV_DIR is not None:
+            for item in ota.collect_device_manifest(DEV_DIR):
+                self.assertFalse(
+                    ota.is_protected_user_path(str(item['remote_path'])),
+                    f'Repo manifest item marked protected: {item["remote_path"]}',
+                )
+
+        with tempfile.TemporaryDirectory(prefix='ts_ota_cfg_') as td:
+            root = Path(td).resolve()
+            sb = root / 'sysroot'
+            seed_user_files = {
+                'etc/thinksmart-ota.json': b'{"auto_update":true}\n',
+                'etc/thinksmart-plugins.json': b'{"plugins":{"qqmusic":false}}\n',
+                'etc/thinksmart-admin-proxy.secret': b'SECRET_TOKEN\n',
+                'etc/systemd/system/thinksmart-admin.service.d/local.conf': b'[Service]\nEnvironment=USER_KEY=1\n',
+                'home/ubuntu/.config/systemd/user/xiaozhi-hub.service.d/proxy.conf': b'[Service]\nEnvironment=HTTP_PROXY=1\n',
+                'usr/local/share/thinksmart-monitor/servers.json': b'[{"name":"NAS"}]\n',
+                'usr/local/share/thinksmart-monitor/traffic.json': b'{"limit_gb":100}\n',
+                'home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/.config.yaml': b'user: keep\n',
+                'home/ubuntu/.config/thinksmart-qqmusic/config.json': b'{"subsonic":{"url":"http://nas"}}\n',
+            }
+            for rel, raw in seed_user_files.items():
+                p = sb / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(raw)
+
+            home_live = sb / 'usr/local/bin/thinksmart-home.py'
+            home_live.parent.mkdir(parents=True, exist_ok=True)
+            home_live.write_bytes(b'# v1 home\n')
+
+            dev = root / 'rel' / 'device'
+            (dev / 'home').mkdir(parents=True)
+            (dev / 'home/thinksmart-home.py').write_bytes(b'# v2 home\n')
+            # Inject tampered config copies inside release tree
+            tampered_rel = {
+                'configs/etc/thinksmart-ota.json': b'{"auto_update":false}\n',
+                'configs/etc/thinksmart-plugins.json': b'{}\n',
+                'configs/systemd-system/thinksmart-admin.service.d/local.conf': b'WIPED\n',
+                'configs/systemd-user/xiaozhi-hub.service.d/proxy.conf': b'WIPED\n',
+                'monitor/web/servers.json': b'[]\n',
+                'monitor/web/traffic.json': b'{}\n',
+                'xiaozhi-hub/main/xiaozhi-server/data/.config.yaml': b'user: wiped\n',
+            }
+            for rel, raw in tampered_rel.items():
+                tp = dev / rel
+                tp.parent.mkdir(parents=True, exist_ok=True)
+                tp.write_bytes(raw)
+
+            env_patch = {
+                ota.OTA_CONF_ENV: str(root / 'ota.json'),
+                ota.OTA_STATE_DIR_ENV: str(root / 'state'),
+                ota.OTA_BACKUPS_DIR_ENV: str(root / 'backups'),
+                'TS_OTA_NO_SYSTEMD': '1',
+                'TS_OTA_ROOT': str(sb),
+                'TS_OTA_SKIP_HEALTH': '1',
+            }
+            with mock.patch.dict(os.environ, env_patch):
+                st = ctl.apply_from_dev_dir(dev, {'version': 'v1.0.2', 'commit': 'a' * 40, 'channel': 'release'}, str(sb))
+                self.assertEqual(st['state'], 'idle')
+                self.assertEqual(home_live.read_bytes(), b'# v2 home\n')
+                for rel, raw in seed_user_files.items():
+                    self.assertEqual((sb / rel).read_bytes(), raw, f'Apply overwrote {rel}')
+
+                self.assertEqual(ctl._run_rollback_job(''), 0)
+                self.assertEqual(home_live.read_bytes(), b'# v1 home\n')
+                for rel, raw in seed_user_files.items():
+                    self.assertEqual((sb / rel).read_bytes(), raw, f'Rollback overwrote {rel}')
+
+                # Even a tampered backup snapshot must be blocked by _restore_backup
+                bad_bk = root / 'bad_bk'
+                (bad_bk / 'files/etc').mkdir(parents=True)
+                (bad_bk / 'files/etc/thinksmart-ota.json').write_bytes(b'{}')
+                ota.atomic_write_json(bad_bk / 'meta.json', {
+                    'installed_prev': {'version': '1.0.0'},
+                    'target': {'version': 'v1.0.2'},
+                    'items': [{'module': 'configs', 'remote_path': '/etc/thinksmart-ota.json', 'existed': True}],
+                })
+                with self.assertRaises(RuntimeError):
+                    ctl._restore_backup(bad_bk, str(sb), restart=False)
+
+    def test_emergency_manual_rollback_succeeds_when_services_down_and_nightly_stays_strict(self):
+        ctl = _load_ota_ctl()
+        real_exists = os.path.exists
+
+        def no_call_flags(p):
+            if str(p).startswith('/run/user/1000/'):
+                return False
+            return real_exists(p)
+
+        with mock.patch.object(ctl, '_no_systemd', return_value=False), \
+                mock.patch.object(ctl.os.path, 'exists', side_effect=no_call_flags), \
+                mock.patch.object(ctl, '_voice_status', side_effect=ConnectionRefusedError('client crashed')):
+            auto_ok, _ = ctl._device_is_idle_for_auto()
+            self.assertFalse(auto_ok, 'Nightly auto-update must stay fail-closed when a service is unreachable')
+            rb_ok, _ = ctl._device_can_manual_maintain(is_rollback=True)
+            self.assertTrue(rb_ok, 'Emergency manual rollback must succeed even when services are crashed')
+            man_ok, _ = ctl._device_can_manual_maintain(is_rollback=False)
+            self.assertTrue(man_ok, 'Manual update must succeed even when services are down')
+
+        with mock.patch.object(ctl, '_no_systemd', return_value=False), \
+                mock.patch.object(ctl.os.path, 'exists', side_effect=lambda p: True if str(p) == '/run/user/1000/intercom-call-active' else False):
+            rb_busy, _ = ctl._device_can_manual_maintain(is_rollback=True)
+            self.assertFalse(rb_busy)
+            man_busy, _ = ctl._device_can_manual_maintain(is_rollback=False)
+            self.assertFalse(man_busy)
+
+    def test_backup_prune_numeric_order_and_orphan_cleanup(self):
+        ctl = _load_ota_ctl()
+        with tempfile.TemporaryDirectory(prefix='ts_ota_prune_') as td:
+            bdir = Path(td)
+            for suffix in ('20261208-010000', '20261208-010000-1', '20261208-010000-2', '20261208-010000-10'):
+                d = bdir / f'thinksmart-ota-{suffix}'
+                d.mkdir()
+                ota.atomic_write_json(d / 'meta.json', {'items': [], 'installed_prev': {'version': '1.0.0'}, 'target': {'version': '1.0.1'}})
+            orphan = bdir / 'thinksmart-ota-20261208-010000-11'
+            orphan.mkdir()
+
+            ctl._prune_old_backups(bdir, keep=3)
+            self.assertFalse(orphan.exists(), 'Orphan backup directory without meta.json must be removed')
+            kept = sorted(p.name for p in bdir.iterdir() if p.is_dir())
+            self.assertEqual(kept, [
+                'thinksmart-ota-20261208-010000-1',
+                'thinksmart-ota-20261208-010000-10',
+                'thinksmart-ota-20261208-010000-2',
+            ])
+
+    def test_ui_reconnect_polling_markers(self):
+        v2_set_txt = (V2_DIR / 'settings.js').read_text(encoding='utf-8')
+        self.assertIn('otaPollFails', v2_set_txt)
+        self.assertIn('scheduleOtaPoll(2500)', v2_set_txt)
+        admin_txt = ADMIN_HTML.read_text(encoding='utf-8')
+        self.assertIn('_otaPollFails', admin_txt)
+        self.assertIn('scheduleOtaPoll(2500)', admin_txt)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

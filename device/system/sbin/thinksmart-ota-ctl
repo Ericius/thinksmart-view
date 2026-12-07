@@ -242,7 +242,7 @@ class _GitHubRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, str] | None = None, dest_file: Path | None = None, timeout: int = 20) -> tuple[bytes, int]:
+def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, str] | None = None, dest_file: Path | None = None, timeout: int = 20, total_timeout: int | None = None) -> tuple[bytes, int]:
     """Download from GitHub with TLS verification and bounded body reads."""
     if not _is_github_url(url):
         raise RuntimeError('更新地址不属于 GitHub')
@@ -252,6 +252,7 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
         hdrs.update(headers)
     last_exc: Exception | None = None
     last_http_code: int | None = None
+    overall_budget = total_timeout if total_timeout is not None else timeout
 
     for proxy_url, target_url in _build_routes(url, cfg):
         handlers = [urllib.request.HTTPSHandler(context=ctx), _GitHubRedirect()]
@@ -262,7 +263,7 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
         opener = urllib.request.build_opener(*handlers)
         req = urllib.request.Request(target_url, headers=hdrs, method='GET')
         try:
-            deadline = time.monotonic() + timeout
+            deadline = time.monotonic() + overall_budget
             with opener.open(req, timeout=timeout) as resp:
                 code = getattr(resp, 'status', 200) or 200
                 read_chunk = getattr(resp, 'read1', resp.read)
@@ -609,10 +610,16 @@ def _atomic_copy_in(src: Path, dst: Path, mode: int, owner: str, ids: tuple[int,
 def _prune_old_backups(backups_dir: Path, keep: int = 3) -> None:
     if not backups_dir.is_dir():
         return
-    entries = sorted(
-        (e for e in backups_dir.iterdir() if e.is_dir() and not e.is_symlink() and ota._BACKUP_NAME_RE.fullmatch(e.name)),
-        key=lambda p: p.name,
-    )
+    valid: list[Path] = []
+    for e in backups_dir.iterdir():
+        if not e.is_dir() or e.is_symlink() or not ota._BACKUP_NAME_RE.fullmatch(e.name):
+            continue
+        meta_p = e / 'meta.json'
+        if not meta_p.is_file() or meta_p.is_symlink():
+            shutil.rmtree(e, ignore_errors=True)
+            continue
+        valid.append(e)
+    entries = sorted(valid, key=ota.backup_sort_key)
     while len(entries) > keep:
         old = entries.pop(0)
         shutil.rmtree(old, ignore_errors=True)
@@ -802,7 +809,7 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
                         raise
 
     if not intercom_busy and not os.path.exists('/run/user/1000/uxplay-mirroring-active'):
-        if any(m in touched_mods for m in ('kiosk', 'home', 'client', 'monitor', 'qqmusic')) or 'thinksmart-kiosk.service' in changed_units:
+        if any(m in touched_mods for m in ('kiosk', 'home', 'client', 'monitor', 'qqmusic')) or 'thinksmart-kiosk.service' in changed_units or '/etc/thinksmart-kiosk.conf' in touched_paths:
             rc_k, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-kiosk.service'], timeout=5)
             if rc_k == 0:
                 checked(_run_cmd(['systemctl', 'restart', 'thinksmart-kiosk.service'], timeout=15), '触控屏')
@@ -894,6 +901,8 @@ def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True,
             rp = str(item['remote_path'])
             if not rp.startswith('/') or '..' in PurePosixPath(rp).parts or str(PurePosixPath(rp)) != rp:
                 raise RuntimeError('回滚快照路径无效')
+            if ota.is_protected_user_path(rp):
+                raise RuntimeError(f'安全保护阻止回滚修改用户配置路径: {rp}')
             restore_items[rp] = (backup / 'files' / rp.lstrip('/'), item)
     touched_mods: set[str] = set()
     touched_paths = list(restore_items)
@@ -917,7 +926,8 @@ def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True,
                 ota.sync_directory(dp.parent)
 
     _clean_pycache(root_prefix)
-    _commit_hub_git(root_prefix)
+    if 'hub' in touched_mods:
+        _commit_hub_git(root_prefix)
     prev_inst = meta.get('installed_prev')
     if isinstance(prev_inst, dict):
         ota.atomic_write_json(ota.ota_state_dir() / 'installed.json', prev_inst, mode=0o644)
@@ -970,7 +980,7 @@ def _recover_pending(root_prefix: str, *, restart: bool = True) -> bool:
     return True
 
 
-def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') -> dict:
+def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', *, automatic: bool = False) -> dict:
     """Validate, incrementally backup, apply files from dev_dir, restart safely, and auto-rollback on health failure."""
     _preflight_validate_tree(dev_dir)
     _check_free_space(ota.resolve_disk_path('/usr/local', root_prefix))
@@ -979,6 +989,8 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') 
     manifest = ota.collect_device_manifest(dev_dir, root_prefix=root_prefix)
     changed: list[dict] = []
     for it in manifest:
+        if ota.is_protected_user_path(str(it['remote_path'])):
+            raise RuntimeError(f'安全保护阻止覆盖用户配置路径: {it["remote_path"]}')
         dp = Path(it['disk_path'])
         _validate_install_path(dp)
         if dp.is_file():
@@ -1011,35 +1023,38 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '') 
     while bk_dir.exists():
         bk_dir = backups_dir / f'thinksmart-ota-{ts}-{idx}'
         idx += 1
-    (bk_dir / 'files').mkdir(parents=True, exist_ok=True)
-
     prev_inst = ota.load_installed_version()
     bk_items: list[dict] = []
     touched_mods: set[str] = set()
     touched_paths: list[str] = []
 
-    for it in changed:
-        rp = str(it['remote_path'])
-        dp = Path(it['disk_path'])
-        touched_mods.add(str(it['module']))
-        touched_paths.append(rp)
-        existed = dp.is_file()
-        item = {'module': it['module'], 'remote_path': rp, 'owner': it['owner'], 'mode': it['mode'], 'existed': existed}
-        if existed:
-            dst_snap = bk_dir / 'files' / Path(*PurePosixPath(rp.lstrip('/')).parts)
-            info = dp.stat()
-            item.update(mode=stat.S_IMODE(info.st_mode), uid=info.st_uid, gid=info.st_gid)
-            _atomic_copy_in(dp, dst_snap, 0o600, 'root')
-        bk_items.append(item)
+    try:
+        (bk_dir / 'files').mkdir(parents=True, exist_ok=True)
+        for it in changed:
+            rp = str(it['remote_path'])
+            dp = Path(it['disk_path'])
+            touched_mods.add(str(it['module']))
+            touched_paths.append(rp)
+            existed = dp.is_file()
+            item = {'module': it['module'], 'remote_path': rp, 'owner': it['owner'], 'mode': it['mode'], 'existed': existed}
+            if existed:
+                dst_snap = bk_dir / 'files' / Path(*PurePosixPath(rp.lstrip('/')).parts)
+                info = dp.stat()
+                item.update(mode=stat.S_IMODE(info.st_mode), uid=info.st_uid, gid=info.st_gid)
+                _atomic_copy_in(dp, dst_snap, 0o600, 'root')
+            bk_items.append(item)
 
-    ota.atomic_write_json(bk_dir / 'meta.json', {
-        'created_at': int(time.time()),
-        'installed_prev': prev_inst,
-        'target': target_meta,
-        'items': bk_items,
-    }, mode=0o644)
-    ota.sync_directory(backups_dir)
-    idle, reason = _device_is_idle_for_auto()
+        ota.atomic_write_json(bk_dir / 'meta.json', {
+            'created_at': int(time.time()),
+            'installed_prev': prev_inst,
+            'target': target_meta,
+            'items': bk_items,
+        }, mode=0o644)
+        ota.sync_directory(backups_dir)
+    except BaseException:
+        shutil.rmtree(bk_dir, ignore_errors=True)
+        raise
+    idle, reason = _device_is_idle_for_auto() if automatic else _device_can_manual_maintain(is_rollback=False)
     if not idle:
         shutil.rmtree(bk_dir)
         msg_defer = f'设备正在使用，已暂缓更新（{reason}）'
@@ -1118,7 +1133,7 @@ def _run_apply_job(*, automatic: bool = False) -> int:
         cfg = ota.load_ota_config()
         if automatic and not cfg.get('auto_update'):
             return 0
-        idle, reason = _device_is_idle_for_auto()
+        idle, reason = _device_is_idle_for_auto() if automatic else _device_can_manual_maintain(is_rollback=False)
         if not idle:
             message = f'设备正在使用，已暂缓更新（{reason}）'
             _save_state(busy=False, state='idle', progress=0, message=message, append_log=message)
@@ -1140,7 +1155,7 @@ def _run_apply_job(*, automatic: bool = False) -> int:
         with tempfile.TemporaryDirectory(prefix='ts-ota-') as td:
             td_p = Path(td)
             tar_p = td_p / 'release.tar.gz'
-            _download_bytes(dl_url, cfg, max_bytes=MAX_TAR_BYTES, dest_file=tar_p, timeout=45)
+            _download_bytes(dl_url, cfg, max_bytes=MAX_TAR_BYTES, dest_file=tar_p, timeout=25, total_timeout=180)
             _save_state(busy=True, state='validating', progress=38, message='正在校验更新包与代码语法…', append_log='正在解压与安全预检…')
             extract_p = td_p / 'extract'
             extract_p.mkdir()
@@ -1148,7 +1163,7 @@ def _run_apply_job(*, automatic: bool = False) -> int:
             if automatic and not ota.load_ota_config().get('auto_update'):
                 _save_state(busy=False, state='idle', progress=0, message='已关闭夜间自动更新')
                 return 0
-            result = apply_from_dev_dir(dev_dir, chk, root_prefix=_root_prefix())
+            result = apply_from_dev_dir(dev_dir, chk, root_prefix=_root_prefix(), automatic=automatic)
         return 1 if result.get('state') == 'error' else 0
     except Exception as exc:
         err_s = str(exc)[:220]
@@ -1170,7 +1185,7 @@ def _run_rollback_job(backup_name: str = '') -> int:
             return 0
         backups = _select_rollback_backups(backup_name)
         chosen_name = backups[-1].name
-        idle, reason = _device_is_idle_for_auto()
+        idle, reason = _device_can_manual_maintain(is_rollback=True)
         if not idle:
             raise RuntimeError(f'设备正在使用，已暂缓回滚（{reason}）')
         _save_state(busy=True, state='rolling_back', progress=50, last_error='', message=f'正在回滚至 {chosen_name}…', append_log=f'开始回滚: {chosen_name}')
@@ -1270,6 +1285,28 @@ def _device_is_idle_for_auto() -> tuple[bool, str]:
     except Exception:
         return False, f'无法确认{step}服务处于空闲状态'
     return True, 'idle'
+
+
+def _device_can_manual_maintain(*, is_rollback: bool = False) -> tuple[bool, str]:
+    if os.path.exists('/run/user/1000/intercom-call-active'):
+        return False, '正在可视对讲通话中'
+    if _no_systemd():
+        return True, 'OK (sandbox)'
+    if is_rollback:
+        # Emergency manual rollback must work even if services are crashed/unreachable.
+        return True, 'manual-rollback'
+    if os.path.exists('/run/user/1000/uxplay-mirroring-active') or os.path.exists('/run/user/1000/uxplay-audio-active'):
+        return False, 'AirPlay 投屏/音频进行中'
+    # Best-effort check: only defer manual update if an alarm is actively ringing;
+    # do NOT fail-closed if a service is down (manual update may be fixing it).
+    try:
+        voice = _voice_status()
+        alarms = voice.get('alarms') or {}
+        if alarms.get('ringing'):
+            return False, '闹钟正在响铃'
+    except Exception:
+        pass
+    return True, 'manual-apply'
 
 
 def _is_job_unit_active() -> bool:

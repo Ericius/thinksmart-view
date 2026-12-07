@@ -603,25 +603,33 @@
     else if (cur === 'sys') { paintSys(); paintOta(); }
   }
 
-  let otaState = null, otaLoadedAt = 0, otaBusy = false, otaAction = '', otaPollT = 0, otaRbArmed = 0;
+  let otaState = null, otaLoadedAt = 0, otaBusy = false, otaAction = '', otaPollT = 0, otaPollFails = 0, otaRbArmed = 0;
   function stopOtaPoll() { clearTimeout(otaPollT); otaPollT = 0; }
-  function scheduleOtaPoll() {
+  function scheduleOtaPoll(delayMs) {
     stopOtaPoll();
     if (!otaState || !otaState.busy || !$('settings').classList.contains('on') || cur !== 'sys' || document.hidden) return;
-    otaPollT = setTimeout(() => { otaPollT = 0; loadOta(true); }, 2000);
+    otaPollT = setTimeout(() => { otaPollT = 0; loadOta(true); }, delayMs || 2000);
   }
   async function loadOta(force) {
     if (!force && otaState && !otaState.busy && Date.now() - otaLoadedAt < 25000) { paintOta(); return; }
     try {
       const r = await fetch('/api/ota', { cache: 'no-store' });
       const j = await r.json().catch(() => null);
-      if (j && typeof j === 'object') {
+      if (r.ok && j && typeof j === 'object') {
+        otaPollFails = 0;
         otaState = j;
         otaLoadedAt = Date.now();
         if ($('settings').classList.contains('on') && cur === 'sys') paintOta();
         scheduleOtaPoll();
+        return;
       }
     } catch (e) {}
+    if (otaState && otaState.busy && otaPollFails < 45) {
+      otaPollFails += 1;
+      otaState = Object.assign({}, otaState, { message: '服务重启中，正在等待重新连接…' });
+      if ($('settings').classList.contains('on') && cur === 'sys') paintOta();
+      scheduleOtaPoll(2500);
+    }
   }
   function paintOta() {
     const host = $('otaBox');
@@ -668,6 +676,7 @@
       otaBusy = false;
       otaAction = '';
       if (j && j.ok) {
+        otaPollFails = 0;
         otaState = j;
         otaLoadedAt = Date.now();
         setSaveBadge('ok');
@@ -682,6 +691,19 @@
     } catch (e) {
       otaBusy = false;
       otaAction = '';
+      if (body && (body.action === 'apply' || body.action === 'rollback')) {
+        otaPollFails = 0;
+        otaState = Object.assign({}, otaState || {}, {
+          busy: true,
+          state: 'restarting',
+          progress: Math.max(10, Number((otaState && otaState.progress) || 10)),
+          message: '服务正在重启，等待恢复连接…',
+        });
+        setSaveBadge('');
+        paintOta();
+        scheduleOtaPoll(2500);
+        return;
+      }
       setSaveBadge('');
       paintOta();
       toast('更新服务没有响应，稍后再试', 'error');
