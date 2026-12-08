@@ -80,6 +80,13 @@ def load():
     ww = cfg.get('wake_words')
     if not isinstance(ww, list) or not ww or not all(isinstance(w, str) and w.strip() for w in ww):
         cfg['wake_words'] = list(DEFAULTS['wake_words'])
+    else:
+        dedup_ww = []
+        for w in ww:
+            s = w.strip()
+            if s and s not in dedup_ww:
+                dedup_ww.append(s)
+        cfg['wake_words'] = (dedup_ww or list(DEFAULTS['wake_words']))[:2]
     cw = cfg.get('custom_wake_words')
     if not isinstance(cw, list):
         cfg['custom_wake_words'] = []

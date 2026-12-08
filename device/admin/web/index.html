@@ -2307,14 +2307,27 @@ async function api(path, opts = {}) {
   o.signal = ctl.signal;
   let r;
   try { r = await fetch(path, o); } catch (e) {
-    throw new Error(e && e.name === 'AbortError' ? '等太久了，请检查网络' : '连不上家里的设备，请检查网络');
+    const netErr = new Error(e && e.name === 'AbortError' ? '等太久了，请检查网络' : '连不上家里的设备，请检查网络');
+    netErr.isNetwork = true;
+    throw netErr;
   } finally { clearTimeout(tid); }
-  if (r.status === 401 && path.startsWith('api/')) { passwordOn = true; showLogin(); throw new Error('请先登录'); }
+  if (r.status === 401 && path.startsWith('api/')) {
+    passwordOn = true;
+    showLogin();
+    const authErr = new Error('请先登录');
+    authErr.status = 401;
+    throw authErr;
+  }
   if (r.status === 304 && hit) return hit.data;
   if (r.status === 204) return {};
   const ct = r.headers.get('Content-Type') || '';
   const j = ct.includes('json') ? await r.json().catch(() => null) : null;
-  if (!r.ok) throw new Error((j && (j.error || j.message)) || `出错了（${r.status}）`);
+  if (!r.ok) {
+    const httpErr = new Error((j && (j.error || j.message)) || `出错了（${r.status}）`);
+    httpErr.status = r.status;
+    httpErr.hasJsonError = !!(j && (j.error || j.message));
+    throw httpErr;
+  }
   const out = j || {};
   if (canEtag) {
     const et = r.headers.get('ETag');
@@ -2492,6 +2505,7 @@ function leaveView(id) {
   if (VIEWS.find(v => v.id === id).src) leaveFrame(id);
   if (id === 'cfg') {
     clashLeave();
+    stopOtaPoll();
     stopCallLearnPoll();
     stopQqQrPoll();
   }
@@ -4610,7 +4624,7 @@ function renderSettings(j, keep) {
       try {
         const res = await api('api/wake/custom', { method: 'POST', json: { action: 'delete', raw } });
         toast(res.note || '已删除自定义唤醒词', 'ok');
-        renderSettings(res);
+        renderSettings(res, new Set(cfgDirty));
       } catch (err) {
         toast('删除失败：' + err.message, 'error');
         db.disabled = false;
@@ -5262,7 +5276,7 @@ $('btnWkAddCustom').addEventListener('click', async () => {
     _wkPreview = null;
     _wkReadings = null;
     renderAdminWakePreview();
-    renderSettings(res);
+    renderSettings(res, new Set(cfgDirty));
     toast(res.note || '已添加自定义唤醒词', 'ok');
   } catch (err) {
     toast('添加失败：' + err.message, 'error');
@@ -7175,7 +7189,7 @@ function renderOta(d) {
   const busy = !!d.busy;
   const cleanVer = String(inst.version || '1.0.0').replace(/-self(?:\+[0-9a-f]+)?$/i, '').replace(/^v/i, '') || '1.0.0';
   $('otaVerTxt').textContent = `当前版本：${cleanVer}`;
-  let msg = (chk && chk.message) || d.message || '尚未检查更新';
+  let msg = d.message || (chk && chk.message) || '尚未检查更新';
   if (busy) msg = `${d.message || '正在更新…'}（${d.progress || 0}%）`;
   $('otaMsgTxt').textContent = msg;
   const pill = $('otaStatusPill');
@@ -7235,14 +7249,33 @@ function renderOta(d) {
   const bkBox = $('otaBkList');
   bkBox.innerHTML = '';
   if (!bks.length) {
-    bkBox.innerHTML = '<div class="muted small">暂无回滚快照（首次 OTA 更新时自动创建）</div>';
+    if (d.pending_recovery) {
+      const recBtn = document.createElement('button');
+      recBtn.type = 'button';
+      recBtn.className = 'btn sm';
+      recBtn.textContent = '恢复中断快照';
+      recBtn.disabled = busy || _otaReqBusy;
+      recBtn.addEventListener('click', () => {
+        if (!confirm('检测到上次更新中断的恢复快照，确定立即恢复吗？')) return;
+        postOta({ action: 'rollback' }, '已启动快照恢复');
+      });
+      const recRow = document.createElement('div');
+      recRow.className = 'ota-bk-row';
+      const recMsg = document.createElement('div');
+      recMsg.textContent = '检测到上次更新中断残留的恢复快照，可点此恢复原版本';
+      recRow.append(recMsg, recBtn);
+      bkBox.appendChild(recRow);
+    } else {
+      bkBox.innerHTML = '<div class="muted small">暂无回滚快照（首次 OTA 更新时自动创建）</div>';
+    }
   } else {
     for (const bk of bks) {
       const row = document.createElement('div');
       row.className = 'ota-bk-row';
       const info = document.createElement('div');
       const ts = bk.created_at ? ago(bk.created_at) : bk.name;
-      info.textContent = `${bk.name} · 上版 ${bk.version || '未知'} · ${bk.file_count || 0} 文件 · ${ts}`;
+      const bkVer = String(bk.version || '未知').replace(/-self(?:\+[0-9a-f]+)?$/i, '').replace(/^v/i, '') || '未知';
+      info.textContent = `${bk.name} · 上版 ${bkVer} · ${bk.file_count || 0} 文件 · ${ts}`;
       const bt = document.createElement('button');
       bt.type = 'button';
       bt.className = 'btn sm';
@@ -7272,19 +7305,37 @@ async function loadOta(silent) {
       return;
     }
   } catch (e) {
-    if (_otaData && _otaData.busy && _otaPollFails < 45) {
-      _otaPollFails += 1;
-      $('otaMsgTxt').textContent = '服务重启中，正在等待重新连接…';
-      scheduleOtaPoll(2500);
+    if (_otaData && _otaData.busy) {
+      if (_otaPollFails < 45) {
+        _otaPollFails += 1;
+        $('otaMsgTxt').textContent = '服务重启中，正在等待重新连接…';
+        scheduleOtaPoll(2500);
+        return;
+      }
+      _otaData = Object.assign({}, _otaData, {
+        busy: false,
+        last_error: '等待服务恢复超时，请点击「检查更新」重试',
+        message: '',
+      });
+      renderOta(_otaData);
       return;
     }
     if (!silent) $('otaVerTxt').textContent = 'OTA 状态读取失败：' + e.message;
     return;
   }
-  if (_otaData && _otaData.busy && _otaPollFails < 45) {
-    _otaPollFails += 1;
-    $('otaMsgTxt').textContent = '服务重启中，正在等待重新连接…';
-    scheduleOtaPoll(2500);
+  if (_otaData && _otaData.busy) {
+    if (_otaPollFails < 45) {
+      _otaPollFails += 1;
+      $('otaMsgTxt').textContent = '服务重启中，正在等待重新连接…';
+      scheduleOtaPoll(2500);
+    } else {
+      _otaData = Object.assign({}, _otaData, {
+        busy: false,
+        last_error: '等待服务恢复超时，请点击「检查更新」重试',
+        message: '',
+      });
+      renderOta(_otaData);
+    }
   }
 }
 async function postOta(payload, okMsg) {
@@ -7303,7 +7354,8 @@ async function postOta(payload, okMsg) {
   } catch (e) {
     _otaReqBusy = false;
     _otaReqAction = '';
-    if (payload && (payload.action === 'apply' || payload.action === 'rollback')) {
+    const mayRestart = !!(e && (e.isNetwork || ((e.status === 502 || e.status === 503 || e.status === 504) && !e.hasJsonError)));
+    if (mayRestart && payload && (payload.action === 'apply' || payload.action === 'rollback')) {
       _otaPollFails = 0;
       _otaData = Object.assign({}, _otaData || {}, {
         busy: true,

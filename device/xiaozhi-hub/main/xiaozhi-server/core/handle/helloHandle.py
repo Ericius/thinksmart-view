@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
+from config.config_loader import get_project_dir
 from core.utils.dialogue import Message
 from core.utils.util import audio_to_data
 from core.providers.tts.dto.dto import SentenceType
@@ -111,7 +112,7 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
     response = await asyncio.to_thread(wakeup_words_config.get_wakeup_response, voice)
     default_resp = {
         "voice": "default",
-        "file_path": "config/assets/wakeup_words_short.wav",
+        "file_path": os.path.join(get_project_dir(), "config", "assets", "wakeup_words_short.wav"),
         "time": 0,
         "text": "我在这里哦！",
     }
@@ -171,6 +172,10 @@ async def wakeupWordsResponse(conn: "ConnectionHandler"):
             if not result or len(result) == 0:
                 return
 
+            # 在合成前捕获当前音色与采样率，防止热重载切换音色后写入错误缓存键
+            voice = getattr(conn.tts, "voice", "default") or "default"
+            sample_rate = getattr(conn, "sample_rate", 24000)
+
             # 生成TTS音频（捕获线程内是否走备用合成，避免备用音色永久污染本机唤醒词缓存）
             def _synth_wakeup():
                 res_w = conn.tts.to_tts(result)
@@ -185,7 +190,7 @@ async def wakeupWordsResponse(conn: "ConnectionHandler"):
                         tmp_tts_file,
                         is_opus=True,
                         use_cache=False,
-                        sample_rate=int(getattr(conn, "sample_rate", 24000) or 24000),
+                        sample_rate=int(sample_rate or 24000),
                     )
                 finally:
                     try:
@@ -194,10 +199,6 @@ async def wakeupWordsResponse(conn: "ConnectionHandler"):
                         pass
             if not tts_result or used_backup_tts:
                 return
-
-            # 获取当前音色
-            voice = getattr(conn.tts, "voice", "default") or "default"
-            sample_rate = getattr(conn, "sample_rate", 24000)
 
             def _persist_wakeup_audio():
                 wav_bytes = opus_datas_to_wav_bytes(tts_result, sample_rate=sample_rate)

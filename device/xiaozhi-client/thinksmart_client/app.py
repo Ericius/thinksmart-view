@@ -29,6 +29,7 @@ States shown to the page: idle, connecting, listening, thinking, speaking.
   end of the reply, muted while an alarm rings (the phone is asked to pause then and is not resumed).
 """
 import asyncio
+import collections
 import io
 import json
 import logging
@@ -240,9 +241,11 @@ class Client:
         self._send_q = None
         self.encoder = Encoder(16000, 1)
         kws_dir = str(ROOT / 'models' / 'kws-zh')
+        keep_rec = bool(cfg['wake_verify'])
         try:
             self.kws = Kws(kws_dir, cfg['wake_words'],
-                           cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'])
+                           cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'],
+                           keep_recent=keep_rec)
         except ValueError as e:
             log.warning('invalid configured wake_words %r (%s); sanitizing fallback', cfg.get('wake_words'), e)
             valid_words = []
@@ -257,7 +260,8 @@ class Client:
                 valid_words = [assistant.PRESETS[0][0]]
             cfg['wake_words'] = valid_words[:assistant.MAX_ACTIVE_WAKE_WORDS]
             self.kws = Kws(kws_dir, cfg['wake_words'],
-                           cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'])
+                           cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'],
+                           keep_recent=keep_rec)
         self.verifier = wake_verify.make(cfg['wake_verify'], cfg['wake_words'], cfg['hub_http'])
         self.backlog = None           # mic blocks since a wake word hit, uploaded once listening starts
         self.audio = Audio(self._on_block)
@@ -265,6 +269,9 @@ class Client:
         self._alarm_wake = None
         self._kws_obj = None
         self._kws_is_native = False
+        self._kws_paused = False
+        self._user_gen = 0
+        self._wake_test_seq = 0
         self.hub = Hub(cfg['hub_ws'], cfg['device_id'], cfg['client_id'], cfg['token'],
                        self._on_json, self._on_audio, self._on_closed)
         sounds = ROOT / 'web' / 'sounds'
@@ -391,6 +398,7 @@ class Client:
         if self._intercom_active() or (self.keys and not getattr(self.keys, 'mic_on', True)):
             if self.audio.want_mic_level:
                 self.audio.want_mic_level = False
+            self._kws_paused = True
             self.backlog = None
             return
         want_lvl = bool(self.uploading or self.state != 'idle')
@@ -398,17 +406,24 @@ class Client:
             self.audio.want_mic_level = want_lvl
         kws = self.kws
         if kws is None:
+            self._kws_paused = True
             self.backlog = None
             return
         if kws is not self._kws_obj:
             self._kws_obj = kws
             self._kws_is_native = isinstance(kws, Kws)
-        if self.uploading and not self.vad_ended:
+        if (self.uploading and not self.vad_ended) or getattr(self, '_verifying_wake', 0) > 0 or self.state == 'connecting':
+            self._kws_paused = True
             hit = None
-        elif self._kws_is_native:
-            hit = kws.feed(wake_block, energy_sq=wake_energy_sq)
         else:
-            hit = kws.feed(wake_block)
+            if getattr(self, '_kws_paused', False):
+                self._kws_paused = False
+                if hasattr(kws, 'reset'):
+                    kws.reset()
+            if self._kws_is_native:
+                hit = kws.feed(wake_block, energy_sq=wake_energy_sq)
+            else:
+                hit = kws.feed(wake_block)
         backlog = self.backlog
         if hit:
             log.info('wake word: %s', hit)
@@ -416,16 +431,18 @@ class Client:
                 self.uploading = False   # keep what follows for the new question, not the old one
             # keep what follows: checking the hit, the chime and connecting take a moment, and
             # "小麦小麦，今天..." is often said in one go
-            self.backlog = []
-            audio = kws.recent()
+            self.backlog = collections.deque(maxlen=199)
+            audio = kws.recent() if self.verifier is not None else None
             self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self.voice_wake(hit, audio)))
         elif backlog is not None and not self.uploading:
             backlog.append(block)
-            del backlog[:-200]   # 4 s, what the send queue takes at once
+            if isinstance(backlog, list) and len(backlog) > 199:
+                del backlog[:-199]   # compat if tests seed list backlog
         elif self.uploading:
             self.backlog = None
             pkts = []
-            for b in (backlog + [block] if backlog else (block,)):
+            frames = (list(backlog) + [block]) if backlog else (block,)
+            for b in frames:
                 tmp = b * _SCALE_32768
                 np.clip(tmp, -32768.0, 32767.0, out=tmp)
                 pkts.append(self.encoder.encode(tmp.astype(np.int16)))
@@ -504,6 +521,10 @@ class Client:
         log.info('mic switch: %s', 'on' if on else 'off')
         if not on:
             self.ptt_held = False
+            self._user_gen = getattr(self, '_user_gen', 0) + 1
+            self._wake_test_until = 0.0
+            self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
+            self.backlog = None
         self.events.publish('toast', {'kind': 'info', 'text': '麦克风已打开' if on else '麦克风已关'})
         if not on and (self.uploading or self.vad_ended or self.awaiting_text):
             self._reply_gen += 1
@@ -547,6 +568,12 @@ class Client:
         sound = self.sounds.get(name)
         if sound is not None:
             self.audio.player.push(sound)
+            bg = getattr(self.audio, 'background', None)
+            if bg is not None:
+                bg.target = self.background_target()
+            tw = getattr(self, '_ticker_wake', None)
+            if tw is not None:
+                tw.set()
 
     # ---- actions (from the wake word and the page) ----
 
@@ -586,103 +613,136 @@ class Client:
         said meanwhile is kept (backlog) and sent on, and a false wake ends quietly instead of
         with the hub answering the TV or a "didn't catch that"."""
         my_backlog = self.backlog
-        if self._intercom_active():
-            log.info('voice_wake suppressed: intercom call active')
-        elif not self.ring and time.monotonic() < getattr(self, '_wake_test_until', 0.0):
-            self._wake_test_until = 0.0
-            v_ok, v_text = True, ''
-            if self.verifier:
-                res_chk = await self._check_wake(label, audio)
-                v_ok = bool(res_chk.get('ok'))
-                v_text = str(res_chk.get('text') or '')
-            if hasattr(self, 'play'):
-                self.play('wake_plain' if v_ok else 'miss')
-            if hasattr(self, 'events') and self.events is not None:
-                self.events.publish('wake_test', {
-                    'ok': v_ok,
-                    'label': label,
-                    'text': v_text,
-                    'verified': bool(self.verifier),
-                    'at': int(time.time()),
-                })
-        elif not self.verifier or self.ring:
-            await self.wake('voice')
-        elif self.in_turn():
-            # don't cut a reply off for what may not be the wake word
-            gen = self._reply_gen
-            was_vad_ended = bool(self.vad_ended)
-            self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
-            try:
-                ok = (await self._check_wake(label, audio))['ok']
-            finally:
-                self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
-            if not self.ptt_held and gen == self._reply_gen:
-                if ok and (self.in_turn() or self.state in ('idle', 'listening')):
-                    await self.wake('voice')
-                elif (not ok and was_vad_ended and self.state == 'listening'
-                      and not self.uploading and not self.vad_ended and not self.recognising
-                      and not self.awaiting_text and self.hub.connected and self.keys.mic_on):
-                    now_m = time.monotonic()
-                    self.uploading = True
-                    self.listen_since = now_m
-                    self.deadline = now_m + max(3, self.cfg['follow_up_seconds'])
-        elif not self.mic_off_toast():
-            self.chime('voice')
-            self.screen.poke()
-            self.set_state('connecting')
-            self._reply_gen += 1
-            gen = self._reply_gen
-            was_connected = bool(self.hub.connected)
-            conn_task = None
-            if not was_connected and hasattr(self, 'ensure_connected') and callable(getattr(self.hub, 'connect', None)):
-                conn_task = asyncio.create_task(self.ensure_connected(quiet=True))
-            self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
-            try:
-                ok = (await self._check_wake(label, audio))['ok']
-            finally:
-                self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
-            def _cleanup_unused_prewarm():
-                if was_connected or not callable(getattr(self.hub, 'close', None)):
-                    return
-                async def _close_prewarmed_ws():
-                    if conn_task is not None:
-                        try:
-                            await conn_task
-                        except Exception:
-                            pass
-                    if (
-                        self.state == 'idle'
-                        and not self.ptt_held
-                        and self._reply_gen == gen
-                        and getattr(self.hub, 'connected', False)
-                    ):
-                        self._silent_close = True
-                        try:
-                            await self.hub.close()
-                        except Exception:
-                            self._silent_close = False
-                asyncio.create_task(_close_prewarmed_ws())
+        try:
+            if self._intercom_active():
+                log.info('voice_wake suppressed: intercom call active')
+            elif not self.ring and time.monotonic() < getattr(self, '_wake_test_until', 0.0):
+                wt_seq = getattr(self, '_wake_test_seq', 0)
+                self._wake_test_until = 0.0
+                v_ok, v_text = True, ''
+                if self.verifier:
+                    self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
+                    try:
+                        res_chk = await self._check_wake(label, audio)
+                    finally:
+                        self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
+                    v_ok = bool(res_chk.get('ok'))
+                    v_text = str(res_chk.get('text') or '')
+                if wt_seq == getattr(self, '_wake_test_seq', 0):
+                    scr = getattr(self, 'screen', None)
+                    if scr is not None:
+                        scr.poke()
+                    if hasattr(self, 'play'):
+                        self.play('wake_plain' if v_ok else 'miss')
+                    if hasattr(self, 'events') and self.events is not None:
+                        self.events.publish('wake_test', {
+                            'ok': v_ok,
+                            'label': label,
+                            'text': v_text,
+                            'verified': bool(self.verifier),
+                            'at': int(time.time()),
+                        })
+            elif not self.verifier or self.ring:
+                await self.wake('voice')
+            elif self.in_turn():
+                # don't cut a reply off for what may not be the wake word
+                u_gen = getattr(self, '_user_gen', 0)
+                was_vad_ended = bool(self.vad_ended)
+                self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
+                try:
+                    ok = (await self._check_wake(label, audio))['ok']
+                finally:
+                    self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
+                if not ok:
+                    kws_obj = getattr(self, 'kws', None)
+                    if hasattr(kws_obj, 'clear_refractory'):
+                        kws_obj.clear_refractory()
+                if not self.ptt_held and u_gen == getattr(self, '_user_gen', 0):
+                    if ok and (self.in_turn() or self.state in ('idle', 'listening')):
+                        await self.wake('voice')
+                    elif (not ok and was_vad_ended and self.state == 'listening'
+                          and not self.uploading and not self.vad_ended and not self.recognising
+                          and not self.awaiting_text and self.hub.connected and self.keys.mic_on):
+                        now_m = time.monotonic()
+                        self.uploading = True
+                        self.listen_since = now_m
+                        self.deadline = now_m + max(3, self.cfg['follow_up_seconds'])
+            elif not self.mic_off_toast():
+                disp = getattr(self, 'display', None)
+                try:
+                    was_blank = bool(disp is not None and not disp.snapshot().get('screen_on', True))
+                except Exception:
+                    was_blank = False
+                deferred_chime = was_blank and (self.verifier is not None)
+                if not deferred_chime:
+                    self.chime('voice')
+                    self.screen.poke()
+                self.set_state('connecting')
+                self._reply_gen += 1
+                gen = self._reply_gen
+                was_connected = bool(self.hub.connected)
+                conn_task = None
+                if not was_connected and hasattr(self, 'ensure_connected') and callable(getattr(self.hub, 'connect', None)):
+                    conn_task = asyncio.create_task(self.ensure_connected(quiet=True))
+                self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
+                try:
+                    ok = (await self._check_wake(label, audio))['ok']
+                finally:
+                    self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
+                if not ok:
+                    kws_obj = getattr(self, 'kws', None)
+                    if hasattr(kws_obj, 'clear_refractory'):
+                        kws_obj.clear_refractory()
+                def _cleanup_unused_prewarm():
+                    if was_connected or not callable(getattr(self.hub, 'close', None)):
+                        return
+                    async def _close_prewarmed_ws():
+                        if conn_task is not None:
+                            try:
+                                await conn_task
+                            except Exception:
+                                pass
+                        if (
+                            self.state == 'idle'
+                            and not self.ptt_held
+                            and self._reply_gen == gen
+                            and getattr(self.hub, 'connected', False)
+                        ):
+                            self._silent_close = True
+                            try:
+                                await self.hub.close()
+                            except Exception:
+                                self._silent_close = False
+                    asyncio.create_task(_close_prewarmed_ws())
 
-            if self.ptt_held or gen != self._reply_gen:
-                if not self.ptt_held and self.state == 'idle':
-                    if conn_task is not None and not conn_task.done():
-                        conn_task.cancel()
-                    elif not was_connected and getattr(self.hub, 'connected', False) and callable(getattr(self.hub, 'close', None)):
-                        self._silent_close = True
-                        try:
-                            await self.hub.close()
-                        except Exception:
-                            self._silent_close = False
-            elif ok and self.state == 'connecting':
-                await self.wake('voice', chimed=True)
-            elif self.state == 'connecting':
-                log.info('not the wake word after all: back to idle')
-                self.set_state('idle')
-                _cleanup_unused_prewarm()
-            elif self.state == 'idle' and not self.ptt_held:
-                _cleanup_unused_prewarm()
-        if not self.uploading and self.backlog is my_backlog:
-            self.backlog = None
+                conn_failed = (
+                    conn_task is not None and conn_task.done() and not conn_task.cancelled()
+                    and not conn_task.exception() and conn_task.result() is False
+                )
+                if self.ptt_held or gen != self._reply_gen:
+                    if not self.ptt_held and self.state == 'idle':
+                        if conn_task is not None and not conn_task.done():
+                            conn_task.cancel()
+                        elif not was_connected and getattr(self.hub, 'connected', False) and callable(getattr(self.hub, 'close', None)):
+                            self._silent_close = True
+                            try:
+                                await self.hub.close()
+                            except Exception:
+                                self._silent_close = False
+                elif ok and self.state == 'connecting':
+                    if conn_failed:
+                        self.set_state('idle')
+                    else:
+                        await self.wake('voice', chimed=not deferred_chime)
+                elif self.state == 'connecting':
+                    log.info('not the wake word after all: back to idle')
+                    self.set_state('idle')
+                    _cleanup_unused_prewarm()
+                elif self.state == 'idle' and not self.ptt_held:
+                    _cleanup_unused_prewarm()
+        finally:
+            if not self.uploading and self.backlog is my_backlog:
+                self.backlog = None
 
     async def _check_wake(self, label, audio):
         v = self.verifier
@@ -701,16 +761,24 @@ class Client:
         return (self.state in ('thinking', 'speaking') or self.vad_ended) and self.hub.connected
 
     async def wake(self, source='button', chimed=False):
+        self._user_gen = getattr(self, '_user_gen', 0) + 1
+        self._wake_test_until = 0.0
+        self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
+        if source != 'voice':
+            self.backlog = None
         if self._intercom_active():
             log.info('wake (%s) suppressed: intercom call active', source)
+            self.backlog = None
             if self.state == 'connecting' and not self.in_turn():
                 self.set_state('idle')
             return
         if self.ring:
             await self.stop_alarm()   # the wake word stops a ring (no snooze: "再睡 10 分钟" is said next)
+            self.backlog = None
         if self.preview:
             await self._stop_preview()   # a tone being tried: the answer must not queue behind it
         if self.mic_off_toast():
+            self.backlog = None
             if self.state == 'connecting' and not self.in_turn():
                 self.set_state('idle')
             return
@@ -812,6 +880,8 @@ class Client:
 
     async def abort(self, reason=None):
         self._reply_gen += 1
+        self._user_gen = getattr(self, '_user_gen', 0) + 1
+        self.backlog = None
         now = time.monotonic()
         phase = 'recognising' if self.vad_ended or self.awaiting_text else self.state
         # how much of this reply was actually heard: the hub keeps only that in the context
@@ -847,6 +917,9 @@ class Client:
     async def end(self):
         """End the conversation: stop everything and close the channel, which clears the hub's context."""
         self._reply_gen += 1
+        self._user_gen = getattr(self, '_user_gen', 0) + 1
+        self._wake_test_until = 0.0
+        self.backlog = None
         self.ptt_held = False
         if self.in_turn():
             await self.abort()
@@ -865,6 +938,9 @@ class Client:
         text = text.strip()
         if not text:
             return
+        self._user_gen = getattr(self, '_user_gen', 0) + 1
+        self._wake_test_until = 0.0
+        self.backlog = None
         if getattr(self, 'preview', None):
             await self._stop_preview()
         if self.in_turn():
@@ -936,6 +1012,10 @@ class Client:
             await self.stop_alarm()
         if getattr(self, 'preview', None):
             await self._stop_preview()
+        self._user_gen = getattr(self, '_user_gen', 0) + 1
+        self._wake_test_until = 0.0
+        self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
+        self.backlog = None
         self.ptt_held = True
         if self.in_turn():
             await self.abort()
@@ -1108,6 +1188,13 @@ class Client:
                 elif self.recognising:
                     # the mic is still open: back to listening
                     self.recognising = False
+                    if (self.state == 'listening' and not self.uploading
+                            and not getattr(self, '_verifying_wake', 0)
+                            and self.keys.mic_on and self.hub.connected):
+                        now_m = time.monotonic()
+                        self.uploading = True
+                        self.listen_since = now_m
+                        self.deadline = now_m + max(3, self.cfg['follow_up_seconds'])
                     self.set_state(self.state)
         elif kind == 'tts':
             state = msg.get('state')
@@ -1301,6 +1388,8 @@ class Client:
         recognised = self.recognised
         if not await self.start_listening('realtime'):
             return
+        if (gen is not None and gen != self._reply_gen) or getattr(self, 'ring', None) or not self.keys.mic_on:
+            return
         if self.recognised != recognised:
             # the hub cut this reply off for a newer question that arrived while we reopened
             self.uploading, self.listen_after_reply = False, True
@@ -1457,10 +1546,15 @@ class Client:
 
     def start_wake_test(self, seconds: float = 18.0) -> float:
         dur = max(3.0, min(60.0, float(seconds or 18.0)))
+        self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
         self._wake_test_until = time.monotonic() + dur
+        scr = getattr(self, 'screen', None)
+        if scr is not None:
+            scr.poke()
         return dur
 
     def stop_wake_test(self) -> None:
+        self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
         self._wake_test_until = 0.0
 
     async def set_assistant(self, changes):
@@ -1482,28 +1576,38 @@ class Client:
             if not patch:
                 return assistant.view(self.cfg)
             cfg = {**self.cfg, **patch}
+            keep_rec = bool(cfg['wake_verify'])
             kws = None
             if any(k in patch for k in assistant.REBUILD):
                 kws = await asyncio.get_running_loop().run_in_executor(None, lambda: Kws(
                     str(ROOT / 'models' / 'kws-zh'), cfg['wake_words'], cfg['kws_score'], cfg['kws_threshold'],
-                    cfg['kws_paths'], cfg['kws_gain_db']))
+                    cfg['kws_paths'], cfg['kws_gain_db'], keep_recent=keep_rec))
+            verifier = None
+            old_v = None
             if 'wake_verify' in patch or 'wake_words' in patch:
                 old_v = self.verifier
                 verifier = wake_verify.make(cfg['wake_verify'], cfg['wake_words'], cfg['hub_http'])
-                self.verifier = verifier
-                old_chk = getattr(old_v, 'checker', None)
-                if callable(getattr(old_chk, 'close', None)):
-                    old_chk.close()
             await asyncio.to_thread(lambda: config.save(**patch))
             self.cfg.update(patch)
+            if 'wake_verify' in patch or 'wake_words' in patch:
+                self.verifier = verifier
+                old_chk = getattr(old_v, 'checker', None)
+                if callable(getattr(old_chk, 'close', None)) and getattr(self, '_verifying_wake', 0) == 0:
+                    old_chk.close()
             if kws is not None:
                 self.kws = kws
-            elif 'kws_gain_db' in patch:
-                self.kws.set_gain(cfg['kws_gain_db'])
+            else:
+                if hasattr(self.kws, 'set_keep_recent') and 'wake_verify' in patch:
+                    self.kws.set_keep_recent(keep_rec)
+                if 'kws_gain_db' in patch:
+                    self.kws.set_gain(cfg['kws_gain_db'])
             if 'wake_sound' in patch and cfg['wake_sound'] != 'off' and self.state == 'idle' and not self.ring:
                 self.play('wake_plain' if cfg['wake_sound'] == 'chime' else 'wake')   # let it be heard
+            view_res = assistant.view(self.cfg)
+            if hasattr(self, 'events') and self.events is not None:
+                self.events.publish('assistant', view_res)
             log.info('assistant settings: %s', patch)
-            return assistant.view(self.cfg)
+            return view_res
 
     async def clear_history(self, memory_only=False):
         """Clear every model's conversation on the hub (and the page). memory_only: just the summary
@@ -2404,6 +2508,10 @@ class Client:
             self.publish_alarms()
 
     async def _ringing(self, ring):
+        self._user_gen = getattr(self, '_user_gen', 0) + 1
+        self._wake_test_until = 0.0
+        self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
+        self.backlog = None
         answered = False
         note = None
         log.info('ringing: %s%s', [(i['id'], i['kind'], i['label']) for i in ring['items']],

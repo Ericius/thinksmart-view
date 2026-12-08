@@ -9602,9 +9602,9 @@ async def _backup_import_ep(self, request):
             cc = read_json(CLIENT_CFG, {})
             if isinstance(cc, dict):
                 hot_vals = {}
-                for k in ('wake_words', 'wake_sound', 'kws_threshold', 'kws_score', 'kws_gain_db', 'kws_paths', 'follow_up_seconds'):
+                for k in ('custom_wake_words', 'wake_words', 'wake_sound', 'kws_threshold', 'kws_score', 'kws_gain_db', 'kws_paths', 'follow_up_seconds'):
                     if k in cc:
-                        hot_vals[k] = cc[k]
+                        hot_vals[k] = list(cc[k])[:2] if (k == 'wake_words' and isinstance(cc[k], list)) else cc[k]
                 if 'wake_verify' in cc:
                     hot_vals['wake_verify'] = str(cc.get('wake_verify') or '').strip() == 'hub'
                 if hot_vals:

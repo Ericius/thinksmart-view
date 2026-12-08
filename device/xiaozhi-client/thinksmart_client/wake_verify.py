@@ -165,12 +165,21 @@ def _short_name(label):
     return s if len(s) >= 2 else ''
 
 
+_GENERIC_AFFIXES = frozenset({
+    '你好', '您好', '哈喽', '嗨呀', '嘿呀',
+    '同学', '助手', '老师', '管家', '精灵', '宝宝',
+})
+
+
 class Matcher:
     def __init__(self, wake_words, slack=1.0):
         words = list(wake_words)
         self.labels = [w.split('@')[-1].strip() for w in words]
         self.names = list(dict.fromkeys(n for n in (_short_name(lb) for lb in self.labels) if len(n) >= 2))
-        self.name = self.names[0] if len(self.names) == 1 else _common(self.labels)
+        common_nm = _common(self.names) if len(self.names) > 1 else ''
+        self.name = self.names[0] if len(self.names) == 1 else (
+            common_nm if len(common_nm) >= 2 and common_nm not in _GENERIC_AFFIXES else ''
+        )
         self.slack = slack
         self._raw_syls = {}
         for raw, lb in zip(words, self.labels):
@@ -186,15 +195,16 @@ class Matcher:
     def _cost(self, heard, label, wrong_name, heard_chars=None):
         """Lowest mismatch of label against any stretch of heard; wrong_name: cost of a wrong 麦/智."""
         sn = _short_name(label)
-        key_ch = sn[-1] if len(sn) >= 2 else (self.name[-1] if len(self.name) >= 2 else (label[-1] if label else ''))
+        key_ch = sn[-1] if len(sn) >= 2 else (label[-1] if label else '')
         if label in self._raw_syls:
             want = self._raw_syls[label]
-            strict = [bool(key_ch) and ch == key_ch for ch in label]
             want_chars = list(label)
         else:
-            want, strict, want_chars = _pinyin_and_chars(label, key_ch)
+            want, _strict_orig, want_chars = _pinyin_and_chars(label, key_ch)
         if not want:
             return 99.0
+        last_key_idx = max((idx for idx, ch in enumerate(want_chars) if key_ch and ch == key_ch), default=-1)
+        strict = [idx == last_key_idx for idx in range(len(want))]
         best = 99.0
         for start in range(len(heard) - len(want) + 1):
             cost = 0.0
@@ -211,7 +221,8 @@ class Matcher:
         """(wake?, why) for recognised text; see the module docstring for the rules."""
         heard, _, heard_chars = _pinyin_and_chars(text or '')
         for label in self.labels:
-            if self._cost(heard, label, 99, heard_chars=heard_chars) <= self.slack:
+            slack_eff = self.slack + 0.25 if len(label) >= 5 else self.slack
+            if self._cost(heard, label, 99, heard_chars=heard_chars) <= slack_eff:
                 return True, label
         for nm in self.names:
             if self._cost(heard, nm, 99, heard_chars=heard_chars) <= self.slack / 2:
@@ -219,7 +230,8 @@ class Matcher:
         if len(self.name) >= 2 and self._cost(heard, self.name, 99, heard_chars=heard_chars) <= self.slack / 2:
             return True, self.name
         for label in self.labels:
-            if self._cost(heard, label, 1, heard_chars=heard_chars) <= self.slack + 1:
+            slack_eff = self.slack + 0.25 if len(label) >= 5 else self.slack
+            if self._cost(heard, label, 1, heard_chars=heard_chars) <= slack_eff + 1:
                 return False, f'not {label}'
         if len(heard) <= 3:
             return True, 'unclear'
@@ -266,12 +278,19 @@ class HubChecker:
         if urllib.request.urlopen is _ORIG_URLOPEN:
             try:
                 import requests as _req_mod
-                s = self._get_session(_req_mod)
-                with s.post(self.url, data=pcm, headers={'Content-Type': 'audio/L16; rate=16000'}, timeout=self.timeout) as r:
-                    r.raise_for_status()
-                    answer = r.json()
-                log.info('hub recognised %.1f s of audio in %s ms', len(audio) / 16000, answer.get('ms'))
-                return answer['text']
+                hdrs = {'Content-Type': 'audio/L16; rate=16000', 'Connection': 'close'}
+                for attempt in range(2):
+                    s = self._get_session(_req_mod)
+                    try:
+                        with s.post(self.url, data=pcm, headers=hdrs, timeout=self.timeout) as r:
+                            r.raise_for_status()
+                            answer = r.json()
+                        log.info('hub recognised %.1f s of audio in %s ms', len(audio) / 16000, answer.get('ms'))
+                        return answer['text']
+                    except _req_mod.exceptions.ConnectionError:
+                        self.close()
+                        if attempt == 1:
+                            raise
             except ImportError:
                 pass
         req = urllib.request.Request(self.url, data=pcm, headers={'Content-Type': 'audio/L16; rate=16000'})
@@ -312,8 +331,22 @@ class Verifier:
             trim_start = min(max(0, first_act - 4000), max(0, len(audio) - 12800))
             if trim_start >= 1600:
                 audio = audio[trim_start:]
+        tail_slice = audio[-min(len(audio), 28800):]
+        tail_rms = [
+            math.sqrt(float(np.dot(w, w)) / len(w))
+            for i in range(0, max(len(tail_slice) - 1599, 1), 800)
+            for w in (tail_slice[i:i + 1600],)
+            if len(w)
+        ]
+        target_rms = max(tail_rms) if tail_rms else loudest
+        if not np.isfinite(target_rms) or target_rms <= 0.0:
+            target_rms = loudest
+        peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
+        if not np.isfinite(peak):
+            peak = 0.0
+        gain = min(LEVEL / max(target_rms, 1e-6), MAX_GAIN, 0.95 / max(peak, 1e-6))
         padded = np.zeros(len(audio) + TAIL, dtype=np.float32)
-        np.multiply(audio, min(LEVEL / max(loudest, 1e-6), MAX_GAIN), out=padded[:len(audio)])
+        np.multiply(audio, gain, out=padded[:len(audio)])
         audio = padded
         try:
             text = self.checker.text(audio)

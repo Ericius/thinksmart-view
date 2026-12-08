@@ -96,6 +96,8 @@ class Aec:
         """While cancellation is paused: drop the (silent) reference instead of piling it up."""
         if self._far_pending:
             self._far_pending.clear()
+        if len(self._far_buffer):
+            self._far_buffer = self._far_buffer[:0]
         if len(self._linear_far):
             self._linear_far = self._linear_far[:0]
 

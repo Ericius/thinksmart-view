@@ -99,7 +99,6 @@
     if (document.hidden) return;
     if (window.__tsPlugins && window.__tsPlugins.qqmusic === false) {
       tick.etag = '';
-      if (pill) pill.classList.remove('show');
       scheduleTick(15000);
       return;
     }

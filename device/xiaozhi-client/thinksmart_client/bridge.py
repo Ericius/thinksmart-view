@@ -351,7 +351,9 @@ def mix_music_into_player(player, out, n: int, state: dict | None = None):
                 _hold_meta['active'] = False
                 _speaker_held.clear()
         if not _speaker_held.is_set() and len(st['rem']) == 0 and (not _pcm_q.queue if hasattr(_pcm_q, 'queue') else _pcm_q.empty()):
+            st['muted'] = False
             return out
+        prev_muted = bool(st.get('muted', False))
         if not _speaker_held.is_set() and player.level == 0.0 and not player._sounding:
             m_got = 0
             while m_got < n:
@@ -370,7 +372,11 @@ def mix_music_into_player(player, out, n: int, state: dict | None = None):
                         st['rem'] = _pcm_q.get_nowait()
                     except queue.Empty:
                         break
+            st['muted'] = False
             if m_got > 0:
+                if prev_muted and m_got > 1:
+                    ramp = np.linspace(0.0, 1.0, m_got, dtype=np.float32)[:, None]
+                    np.multiply(out[:m_got], ramp, out=out[:m_got])
                 # Crucial: update level and last_sound so Audio._work runs WebRTC AEC
                 # (process_near + linear wake-word canceller) while music is playing!
                 flat = out[:m_got].ravel()
@@ -378,7 +384,9 @@ def mix_music_into_player(player, out, n: int, state: dict | None = None):
                 player.last_sound = time.monotonic()
         else:
             # Player is outputting its own audio (e.g. alarm ring, tone preview, report chime):
-            # drain n music frames per pull so the Unix socket never stalls into pacat fallback.
+            # apply a one-block fade-out on transition, then drain n music frames per pull so
+            # the Unix socket never stalls into pacat fallback.
+            fade_buf = np.zeros((n, 2), dtype=np.float32) if not prev_muted else None
             dropped = 0
             while dropped < n:
                 if st['last_flush'] != _flush_seq:
@@ -388,6 +396,8 @@ def mix_music_into_player(player, out, n: int, state: dict | None = None):
                 rem = st['rem']
                 if len(rem) > 0:
                     take = min(n - dropped, len(rem))
+                    if fade_buf is not None:
+                        fade_buf[dropped:dropped + take] = rem[:take]
                     st['rem'] = rem[take:]
                     dropped += take
                 else:
@@ -395,6 +405,11 @@ def mix_music_into_player(player, out, n: int, state: dict | None = None):
                         st['rem'] = _pcm_q.get_nowait()
                     except queue.Empty:
                         break
+            st['muted'] = True
+            if fade_buf is not None and dropped > 1:
+                ramp = np.linspace(1.0, 0.0, dropped, dtype=np.float32)[:, None]
+                np.add(out[:dropped], fade_buf[:dropped] * ramp, out=out[:dropped])
+                np.clip(out[:dropped], -1.0, 1.0, out=out[:dropped])
     except Exception as e:
         _disable_music_mix(f'{type(e).__name__}: {e}')
     return out

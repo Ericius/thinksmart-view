@@ -1,8 +1,8 @@
 """Shared GitHub OTA updater config, state, manifest, and socket client for ThinkSmart View.
 
-Provides Scheme-A OTA defaults (official GitHub Releases with opt-in `main` branch channel
-and optional nightly auto-update), strict validation/SSRF guards, 13-module device manifest
-collection, and an async socket client to talk to thinksmart-ota-ctl (root).
+Provides Scheme-A OTA defaults (official GitHub Releases only and optional nightly auto-update),
+strict validation/SSRF guards, 13-module device manifest collection, and an async socket client
+to talk to thinksmart-ota-ctl (root).
 Never modifies third-party upstream update stubs (`update.py` / `thinksmart-update.conf`).
 """
 from __future__ import annotations
@@ -54,6 +54,8 @@ _PROTECTED_EXACT_PATHS = frozenset({
     '/etc/thinksmart-admin-proxy.secret',
     '/usr/local/share/thinksmart-monitor/servers.json',
     '/usr/local/share/thinksmart-monitor/traffic.json',
+    '/usr/local/bin/thinksmart-intercom-tunnel.sh',
+    '/usr/local/bin/thinksmart-intercom-tunnel-jp.sh',
     '/home/ubuntu/.config/systemd/user/xiaozhi-hub.service.d/proxy.conf',
 })
 _PROTECTED_PREFIXES = (
@@ -61,6 +63,7 @@ _PROTECTED_PREFIXES = (
     '/etc/mihomo/',
     '/var/lib/thinksmart-',
     '/home/ubuntu/.config/thinksmart-',
+    '/home/ubuntu/.local/share/thinksmart-client/',
     '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/',
     '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/models/',
     '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/music/',
@@ -69,6 +72,13 @@ _PROTECTED_PREFIXES = (
     '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/.venv/',
     '/opt/thinksmart/client/1.0.0-self/models/',
 )
+
+
+def _boot_id() -> str:
+    try:
+        return Path('/proc/sys/kernel/random/boot_id').read_text(encoding='utf-8').strip()
+    except OSError:
+        return ''
 
 
 def backup_sort_key(path: Path) -> tuple[str, int]:
@@ -277,7 +287,7 @@ def list_ota_backups(backups_dir: str | Path | None = None) -> list[dict[str, ob
             key=backup_sort_key,
             reverse=True,
         )
-        for e in entries[:5]:
+        for e in entries:
             meta_p = e / 'meta.json'
             if meta_p.is_symlink():
                 continue
@@ -297,6 +307,8 @@ def list_ota_backups(backups_dir: str | Path | None = None) -> list[dict[str, ob
                 '_before': _revision(inst),
                 '_target': _revision(meta.get('target')),
             })
+            if len(out) >= 5:
+                break
     except OSError:
         pass
     return out
@@ -328,7 +340,13 @@ def build_local_status(
     raw_check = st.get('check')
     check = raw_check
     stale_check_msg = ''
-    if isinstance(raw_check, dict) and (raw_check.get('local_commit'), raw_check.get('local_version')) != (inst.get('commit'), inst.get('version')):
+    if isinstance(raw_check, dict) and (
+        str(raw_check.get('local_commit') or '').lower(),
+        str(raw_check.get('local_version') or ''),
+    ) != (
+        str(inst.get('commit') or '').lower(),
+        str(inst.get('version') or ''),
+    ):
         check = None
         stale_check_msg = str(raw_check.get('message') or '')
     msg = str(st.get('message') or '')
@@ -345,9 +363,11 @@ def build_local_status(
         'progress': int(st.get('progress') or 0),
         'message': msg,
         'rolled_back': bool(st.get('rolled_back')),
+        'pending_recovery': (ota_state_dir(state_dir) / 'pending.json').is_file(),
         'last_error': str(st.get('last_error') or ''),
         'logs': list(st.get('logs') or [])[-12:],
         'updated_at': st.get('updated_at') or 0,
+        'boot_id': str(st.get('boot_id') or ''),
         'config': cfg,
         'installed': inst,
         'check': check,
@@ -589,11 +609,16 @@ async def call_ota_ctl_async(payload: dict, timeout: float = 40.0) -> dict:
     action = str(payload.get('action') or 'status').strip()
     if action == 'status':
         local = build_local_status()
-        if not local['busy'] or time.time() - float(local['updated_at']) <= 15:
+        cur_boot = _boot_id()
+        st_boot = str(local.get('boot_id') or '')
+        same_boot = (not st_boot or not cur_boot or st_boot == cur_boot)
+        if not local['busy'] or (same_boot and abs(time.time() - float(local['updated_at'])) <= 15):
             return local
     if sock_path and os.path.exists(sock_path):
+        connected = False
         try:
             rd, wr = await asyncio.wait_for(asyncio.open_unix_connection(sock_path), timeout=2.5)
+            connected = True
             try:
                 msg = (json.dumps(payload, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8')
                 wr.write(msg)
@@ -601,8 +626,12 @@ async def call_ota_ctl_async(payload: dict, timeout: float = 40.0) -> dict:
                 with contextlib.suppress(OSError):
                     wr.write_eof()
                 buf = bytearray()
+                deadline = asyncio.get_running_loop().time() + float(timeout)
                 while len(buf) < 131072:
-                    ch = await asyncio.wait_for(rd.read(8192), timeout=timeout)
+                    rem = deadline - asyncio.get_running_loop().time()
+                    if rem <= 0:
+                        raise TimeoutError('ota ctl socket total timeout')
+                    ch = await asyncio.wait_for(rd.read(8192), timeout=rem)
                     if not ch:
                         break
                     buf.extend(ch[:131072 - len(buf)])
@@ -610,14 +639,19 @@ async def call_ota_ctl_async(payload: dict, timeout: float = 40.0) -> dict:
                     parsed = json.loads(buf.decode('utf-8', errors='replace').strip().splitlines()[-1])
                     if isinstance(parsed, dict):
                         return parsed
+                return {'ok': False, 'error': 'OTA 更新服务意外中断，请稍后重试'}
             finally:
                 with contextlib.suppress(OSError):
                     wr.close()
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(wr.wait_closed(), timeout=0.5)
         except Exception as exc:
             if action == 'status':
                 st = build_local_status()
                 st['ctl_warning'] = f'root_sock_err:{type(exc).__name__}'
                 return st
+            if connected:
+                return {'ok': False, 'error': f'OTA 更新控制响应超时或中断: {type(exc).__name__}'}
             return {'ok': False, 'error': f'无法连接 OTA 更新控制服务: {type(exc).__name__}'}
 
     if action == 'status':

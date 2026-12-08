@@ -680,6 +680,7 @@
   let subOpen = false, subUrl = '', subShowTimer = 0, activeSub = null;
   const subEntries = new Map(), subPauseTimers = new Map(), subEvictTimers = new Map();
   const BUSY = new Set(['listening', 'thinking', 'speaking']);
+  const AUDIO_BUSY = new Set(['connecting', 'listening', 'thinking', 'speaking']);
   const isBusy = () => BUSY.has(document.body.dataset.state || 'idle') || document.body.classList.contains('ringing');
   // 主页的「小麦」磁贴：叫醒它，在当前画面上弹出胶囊
   function wakeXiaomai() {
@@ -716,7 +717,7 @@
   function syncVoicePill() {
     const st = document.body.dataset.state || 'idle';
     const ringing = document.body.classList.contains('ringing');
-    if (ringing || BUSY.has(st)) {
+    if (ringing || AUDIO_BUSY.has(st)) {
       if (!tutorAudioPausedForVoice) {
         tutorAudioPausedForVoice = true;
         for (const v of subEntries.values()) {
@@ -1587,7 +1588,7 @@
       if (curState === 'speaking' || curState === 'idle' || curState === 'thinking') scheduleVoiceSrvCheck(curState);
     }
     onBodyVoiceMut();
-    if (!isBusy()) return;
+    if (!AUDIO_BUSY.has(curState) && !document.body.classList.contains('ringing')) return;
     stopOverlayClip();
     try { frame.contentWindow?.postMessage({ ts: 'home', stopClip: true }, HOME); } catch (e) {}
     if (document.body.classList.contains('ringing')) {

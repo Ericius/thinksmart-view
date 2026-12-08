@@ -31,8 +31,8 @@
   addEventListener('ts-settings-save', e => setSaveBadge(e.detail || 'ok'));
 
   const getCache = {};
-  const api = async (path, body) => {
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 25000);
+  const api = async (path, body, opts = {}) => {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), opts.timeoutMs || 25000);
     try {
       const prev = !body ? getCache[path] : null;
       const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal }
@@ -47,8 +47,10 @@
         const et = r.headers.get('etag');
         if (et) getCache[path] = { etag: et, json: j };
       }
+      if (opts.throwOnNetErr && !r.ok && !j) throw new Error('HTTP ' + r.status);
       return j || { ok: false, error: '没有响应，稍后再试' };
     } catch (e) {
+      if (opts.throwOnNetErr) throw e;
       return { ok: false, error: '没有响应，稍后再试' };
     } finally { clearTimeout(t); }
   };
@@ -903,7 +905,7 @@
     else if (cur === 'sys') { paintSys(); paintOta(); }
   }
 
-  let otaState = null, otaLoadedAt = 0, otaBusy = false, otaAction = '', otaPollT = 0, otaPollFails = 0, otaRbArmed = 0;
+  let otaState = null, otaLoadedAt = 0, otaBusy = false, otaAction = '', otaPollT = 0, otaPollFails = 0, otaRbArmed = 0, otaApplyArmed = 0;
   function stopOtaPoll() { clearTimeout(otaPollT); otaPollT = 0; }
   function scheduleOtaPoll(delayMs) {
     stopOtaPoll();
@@ -912,8 +914,9 @@
   }
   async function loadOta(force) {
     if (!force && otaState && !otaState.busy && Date.now() - otaLoadedAt < 25000) { paintOta(); return; }
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 10000);
     try {
-      const r = await fetch('/api/ota', { cache: 'no-store' });
+      const r = await fetch('/api/ota', { cache: 'no-store', signal: ctl.signal });
       const j = await r.json().catch(() => null);
       if (r.ok && j && typeof j === 'object') {
         otaPollFails = 0;
@@ -923,12 +926,21 @@
         scheduleOtaPoll();
         return;
       }
-    } catch (e) {}
-    if (otaState && otaState.busy && otaPollFails < 45) {
-      otaPollFails += 1;
-      otaState = Object.assign({}, otaState, { message: '服务重启中，正在等待重新连接…' });
-      if ($('settings').classList.contains('on') && cur === 'sys') paintOta();
-      scheduleOtaPoll(2500);
+    } catch (e) {} finally { clearTimeout(t); }
+    if (otaState && otaState.busy) {
+      if (otaPollFails < 45) {
+        otaPollFails += 1;
+        otaState = Object.assign({}, otaState, { message: '服务重启中，正在等待重新连接…' });
+        if ($('settings').classList.contains('on') && cur === 'sys') paintOta();
+        scheduleOtaPoll(2500);
+      } else {
+        otaState = Object.assign({}, otaState, {
+          busy: false,
+          last_error: '等待服务恢复超时，请点「检查更新」重试',
+          message: '',
+        });
+        if ($('settings').classList.contains('on') && cur === 'sys') paintOta();
+      }
     }
   }
   function paintOta() {
@@ -945,20 +957,23 @@
     const bks = Array.isArray(otaState.backups) ? otaState.backups : [];
     const busy = !!(otaState.busy || otaBusy);
     const ver = fmtVer(inst.version);
+    window.__tsOtaVersion = ver;
     if ($('updSub')) $('updSub').textContent = `版本 ${ver}`;
     let subTxt = '仅跟踪 GitHub 正式稳定版 Release';
     if (otaState.busy) subTxt = `${otaState.message || '正在更新…'}（${otaState.progress || 0}%）`;
     else if (otaState.last_error) subTxt = `${otaState.last_error}`;
     else if (chk && chk.message) subTxt = `${chk.message}`;
+    else if (otaState.message) subTxt = String(otaState.message);
     const showNotes = !otaState.busy && chk && chk.available && chk.notes
       ? `<div class="ota-notes">${esc(chk.notes)}</div>` : '';
     const showBar = otaState.busy
       ? `<div class="ota-bar"><i style="width:${Math.max(5, Math.min(100, Number(otaState.progress) || 8))}%"></i></div>` : '';
+    const applyArmed = Date.now() < otaApplyArmed;
     const applyBtn = (!otaState.busy && chk && chk.available && chk.download_url)
-      ? `<button type="button" class="bt solid" data-c="ota-apply" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'apply' ? '启动中…' : '立即更新'}</button>` : '';
+      ? `<button type="button" class="bt solid${applyArmed ? ' armed' : ''}" data-c="ota-apply" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'apply' ? '启动中…' : (applyArmed ? '确认更新' : '立即更新')}</button>` : '';
     const rbArmed = Date.now() < otaRbArmed;
-    const rbBtn = (!otaState.busy && bks.length)
-      ? `<button type="button" class="bt${rbArmed ? ' armed' : ''}" data-c="ota-rollback" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'rollback' ? '回滚中…' : (rbArmed ? '确认回滚' : '回滚上版')}</button>` : '';
+    const rbBtn = (!otaState.busy && (bks.length || otaState.pending_recovery))
+      ? `<button type="button" class="bt${rbArmed ? ' armed' : ''}" data-c="ota-rollback" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'rollback' ? '回滚中…' : (rbArmed ? '确认回滚' : (bks.length ? '回滚上版' : '恢复快照'))}</button>` : '';
     const autoOn = !!cfg.auto_update;
     host.innerHTML = `<div class="rw${busy ? ' col' : ''}"><div class="lb"><b>在线更新（稳定版）</b><span>${esc(subTxt)}</span>${showBar}${showNotes}</div>`
       + `<div class="ota-acts"><button type="button" class="bt" data-c="ota-check" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'check' ? '检查中…' : '检查更新'}</button>${applyBtn}${rbBtn}</div></div>`
@@ -972,7 +987,8 @@
     setSaveBadge('busy');
     paintOta();
     try {
-      const j = await api('/api/ota', body);
+      const tMs = (body && body.action === 'check') ? 65000 : 45000;
+      const j = await api('/api/ota', body, { timeoutMs: tMs, throwOnNetErr: true });
       otaBusy = false;
       otaAction = '';
       if (j && j.ok) {
@@ -1148,6 +1164,15 @@
     if ($('settings').classList.contains('on') && cur === 'sys') paintOta();
     scheduleOtaPoll();
   });
+  addEventListener('ts-assistant-changed', e => {
+    const d = e && e.detail;
+    if (!d || typeof d !== 'object') return;
+    if (pending.assistant || inflight.assistant) return;
+    D.assistant = d;
+    loadedAt.assistant = Date.now();
+    delete failedPart.assistant;
+    if ($('settings').classList.contains('on') && cur === 'voice') paintVoice();
+  });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && otaState && otaState.busy && $('settings').classList.contains('on') && cur === 'sys') {
       loadOta(true);
@@ -1168,6 +1193,8 @@
     } else {
       stopWakeTest(true);
       stopOtaPoll();
+      otaRbArmed = 0;
+      otaApplyArmed = 0;
       for (const p of Object.keys(pending)) flush(p);
       clearCitySearch('main');
       clearCitySearch('extra');
@@ -1328,6 +1355,13 @@
     } else if (c === 'ota-check') {
       postOta({ action: 'check' }, '已完成版本检查');
     } else if (c === 'ota-apply') {
+      if (Date.now() > otaApplyArmed) {
+        otaApplyArmed = Date.now() + 5000;
+        paintOta();
+        setTimeout(() => { if (Date.now() >= otaApplyArmed && cur === 'sys') { otaApplyArmed = 0; paintOta(); } }, 5100);
+        return toast('再点一下「确认更新」即可开始安装');
+      }
+      otaApplyArmed = 0;
       postOta({ action: 'apply' }, '已启动后台在线更新，完成后将自动重启相关服务');
     } else if (c === 'ota-rollback') {
       if (Date.now() > otaRbArmed) {

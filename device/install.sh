@@ -556,10 +556,41 @@ if [ -d /var/lib/thinksmart-admin ] && [ ! -f /var/lib/thinksmart-admin/.auth_in
   chmod 0600 /var/lib/thinksmart-admin/.auth_initialized
 fi
 
-# 7. 永久停用第三方在线更新监听并刷新 systemd
+# 7. 初始化 OTA 状态与自动更新定时器，停用第三方在线更新监听并刷新 systemd
+install -d -m 0755 /var/lib/thinksmart-ota
+if git -C "$SCRIPT_DIR/.." rev-parse HEAD >/dev/null 2>&1; then
+  python3 -B - "$SCRIPT_DIR/.." <<'PY' >/dev/null 2>&1 || true
+import json, subprocess, sys, time
+from pathlib import Path
+repo = sys.argv[1]
+def git(*args):
+    return subprocess.check_output(['git', '-C', repo, *args], text=True, stderr=subprocess.DEVNULL).strip()
+sha = git('rev-parse', 'HEAD')
+tag = ''
+try:
+    tag = git('describe', '--tags', '--abbrev=0', 'HEAD')
+except Exception:
+    pass
+subj = git('log', '-1', '--pretty=%s')
+dirty = bool(git('status', '--porcelain'))
+out = {
+    'version': tag or '1.0.0',
+    'commit': sha,
+    'short': sha[:7],
+    'channel': 'release',
+    'subject': subj[:160],
+    'worktree_dirty': dirty,
+    'installed_at': int(time.time()),
+}
+Path('/var/lib/thinksmart-ota/installed.json').write_text(json.dumps(out, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+PY
+fi
 systemctl disable --now thinksmart-update-check.timer thinksmart-update-request.path 2>/dev/null || true
 systemctl mask getty@tty1.service 2>/dev/null || true
 systemctl daemon-reload
+if [ -f /etc/thinksmart-ota.json ] && python3 -B -c "import json; d=json.load(open('/etc/thinksmart-ota.json')); raise SystemExit(0 if d.get('auto_update') else 1)" 2>/dev/null; then
+  systemctl enable --now thinksmart-ota-auto.timer 2>/dev/null || true
+fi
 systemctl enable \
   display-guard.service screen-wake.service thinksmart-gpu-watchdog.service \
   thinksmart-home.service thinksmart-qqmusic.service thinksmart-monitor.service \

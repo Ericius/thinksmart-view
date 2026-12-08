@@ -700,7 +700,8 @@ $('ringSnooze').addEventListener('click', () => {
 /* ---- settings: the version (self-maintained: no online update) ---- */
 let _lastUpdTxt = null;
 function renderUpdate() {
-  const raw = String(ui.version || '1.0.0').replace(/-self(?:\+[0-9a-f]+)?$/i, '').replace(/^v/i, '');
+  const verSrc = window.__tsOtaVersion || ui.version || '1.0.0';
+  const raw = String(verSrc).replace(/-self(?:\+[0-9a-f]+)?$/i, '').replace(/^v/i, '');
   const txt = `版本 ${raw || '1.0.0'}`;
   if (txt === _lastUpdTxt) return;
   _lastUpdTxt = txt;
@@ -1744,6 +1745,11 @@ const handlers = {
   wake_test(d) {
     if (d && typeof d === 'object') {
       try { window.dispatchEvent(new CustomEvent('ts-wake-test', { detail: d })); } catch (e) {}
+    }
+  },
+  assistant(d) {
+    if (d && typeof d === 'object') {
+      try { window.dispatchEvent(new CustomEvent('ts-assistant-changed', { detail: d })); } catch (e) {}
     }
   },
 };

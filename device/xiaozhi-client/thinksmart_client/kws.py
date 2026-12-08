@@ -43,12 +43,23 @@ BATCH = 640
 # word isn't lost.
 QUIET_RMS = 10 ** (-50 / 20)
 _QUIET_ENERGY_SQ = QUIET_RMS * QUIET_RMS
-PREROLL = 3
+PREROLL = 4
 # Batches (1 s) to keep decoding after the sound stops. The model needs ~0.5 s after a keyword
 # to report it; with 0.5 s a quietly spoken wake word (-48 dBFS) was often reported only when the
 # next sound started the decoder again (21 of 250 hits; 1 with 1 s; eval/wake)
 HANGOVER = 25
 RECENT = 3.0  # seconds of audio kept for a second look at a hit (wake_verify.py)
+
+
+def _apply_gain(arr, gain: float, *, in_place: bool = False):
+    if gain == 1.0 or len(arr) == 0:
+        return arr
+    peak = float(np.max(np.abs(arr)))
+    eff = min(gain, 0.98 / peak) if peak > 1e-6 else gain
+    if in_place:
+        np.multiply(arr, eff, out=arr)
+        return arr
+    return arr * eff
 
 
 class Kws:
@@ -70,9 +81,9 @@ class Kws:
                         raise ValueError(f'invalid kws keyword token {tok!r} in {line!r}')
         return clean
 
-    def __init__(self, model_dir, keywords, score=2.0, threshold=0.25, paths=8, gain_db=0.0):
+    def __init__(self, model_dir, keywords, score=2.0, threshold=0.25, paths=8, gain_db=0.0, keep_recent=True):
         """keywords: lines like 'x iǎo m ài x iǎo m ài @小麦小麦'. gain_db: applied to what the model
-        hears (not to the quiet gate): the model misses more at low levels."""
+        hears (with peak limiting): the model misses more at low levels."""
         clean_keywords = self._validate_keywords(model_dir, keywords)
         # sherpa-onnx only takes keywords from a file, and reads it here once
         with tempfile.NamedTemporaryFile('w', suffix='.txt') as kw_file:
@@ -93,7 +104,8 @@ class Kws:
             )
         self._stream = self._spotter.create_stream()
         self._gain = 10 ** (gain_db / 20)
-        self._last_hit = 0.0
+        self._last_hit = -REFRACTORY
+        self._keep_recent = bool(keep_recent)
         self._pending = []
         self._pending_n = 0
         self._pending_e = 0.0
@@ -106,16 +118,38 @@ class Kws:
     def set_gain(self, gain_db):
         self._gain = 10 ** (gain_db / 20)
 
+    def set_keep_recent(self, on: bool):
+        self._keep_recent = bool(on)
+        if not self._keep_recent:
+            self._recent.clear()
+            self._recent_n = 0
+
+    def clear_refractory(self):
+        self._last_hit = -REFRACTORY
+
+    def reset(self):
+        """Discard stale buffered audio and decoder state after a capture pause."""
+        self._recent.clear()
+        self._recent_n = 0
+        self._pending = []
+        self._pending_n = 0
+        self._pending_e = 0.0
+        self._hang = 0
+        self._preroll.clear()
+        if hasattr(self, '_spotter') and hasattr(self, '_stream'):
+            self._spotter.reset_stream(self._stream)
+
     def recent(self):
         """The last RECENT seconds of audio fed in (ends where the last hit was found)."""
         return np.concatenate(self._recent) if self._recent else np.zeros(0, np.float32)
 
     def feed(self, samples, rate=16000, energy_sq=None):
         """Returns the keyword's label when it was just spoken, else None."""
-        self._recent.append(samples)
-        self._recent_n += len(samples)
-        while self._recent_n - len(self._recent[0]) >= RECENT * rate:
-            self._recent_n -= len(self._recent.popleft())
+        if getattr(self, '_keep_recent', True):
+            self._recent.append(samples)
+            self._recent_n += len(samples)
+            while self._recent_n - len(self._recent[0]) >= RECENT * rate:
+                self._recent_n -= len(self._recent.popleft())
         self._pending.append(samples)
         self._pending_n += len(samples)
         self._pending_e += float(np.dot(samples, samples)) if energy_sq is None else float(energy_sq)
@@ -127,14 +161,17 @@ class Kws:
         self._pending = []
         self._pending_n = 0
         self._pending_e = 0.0
-        if pending_e < _QUIET_ENERGY_SQ * pending_n and self._hang == 0:
+        gain = self._gain
+        gate_scale = min(gain * gain, 4.0) if gain > 1.0 else 1.0
+        quiet = (pending_e * gate_scale) < (_QUIET_ENERGY_SQ * pending_n)
+        if quiet and self._hang == 0:
             self._preroll.append(tuple(pending))
             return None
-        if pending_e >= _QUIET_ENERGY_SQ * pending_n:
+        if not quiet:
             if self._hang == 0 and self._preroll:
                 flat = [blk for grp in self._preroll for blk in (grp if isinstance(grp, tuple) else (grp,))]
                 pre = flat[0] if len(flat) == 1 else np.concatenate(flat)
-                self._stream.accept_waveform(rate, pre if self._gain == 1.0 else pre * self._gain)
+                self._stream.accept_waveform(rate, _apply_gain(pre, gain))
                 self._preroll.clear()
             self._hang = HANGOVER
         else:
@@ -154,12 +191,10 @@ class Kws:
                     nb = len(b)
                     buf[pos:pos + nb] = b
                     pos += nb
-            if self._gain != 1.0:
-                np.multiply(buf, self._gain, out=buf)
-            wave = buf
+            wave = _apply_gain(buf, gain, in_place=True)
         else:
             batch = pending[0] if len(pending) == 1 else np.concatenate(pending)
-            wave = batch if self._gain == 1.0 else batch * self._gain
+            wave = _apply_gain(batch, gain)
         self._stream.accept_waveform(rate, wave)
         while self._spotter.is_ready(self._stream):
             self._spotter.decode_stream(self._stream)
