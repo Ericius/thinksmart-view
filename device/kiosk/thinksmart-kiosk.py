@@ -511,7 +511,7 @@ def wifi_forget(msg, _progress):
 
 
 _NET_CTL_SCRIPT = '/usr/local/sbin/thinksmart-net-ctl'
-_ALLOWED_NET_CTL = ('status', 'set-dns', 'set-proxy', 'test-proxy', 'apply-active')
+_ALLOWED_NET_CTL = ('status', 'set-dns', 'test-dns', 'set-proxy', 'test-proxy', 'apply-active')
 
 
 def _call_net_ctl(action, payload=None, timeout=22.0):
@@ -543,6 +543,10 @@ def wifi_set_dns(msg, _progress):
     with _WIFI_LOCK:
         _invalidate_wifi_memo()
         return _call_net_ctl('set-dns', msg if isinstance(msg, dict) else {}, timeout=70.0)
+
+
+def wifi_test_dns(msg, _progress):
+    return _call_net_ctl('test-dns', msg if isinstance(msg, dict) else {}, timeout=12.0)
 
 
 def wifi_set_proxy(msg, _progress):
@@ -640,6 +644,7 @@ WIFI_COMMANDS = {
     'forget': wifi_forget,
     'wifi_detail': wifi_detail,
     'set_dns': wifi_set_dns,
+    'test_dns': wifi_test_dns,
     'set_proxy': wifi_set_proxy,
     'test_proxy': wifi_test_proxy,
 }

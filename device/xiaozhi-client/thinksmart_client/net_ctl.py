@@ -362,7 +362,7 @@ def wifi_forget_sync(msg: dict) -> dict:
 
 
 _NET_CTL_SCRIPT = '/usr/local/sbin/thinksmart-net-ctl'
-_ALLOWED_NET_CTL_ACTIONS = ('status', 'set-dns', 'set-proxy', 'test-proxy', 'apply-active')
+_ALLOWED_NET_CTL_ACTIONS = ('status', 'set-dns', 'test-dns', 'set-proxy', 'test-proxy', 'apply-active')
 
 
 def _call_net_ctl(action: str, payload: dict | None = None, timeout: float = 22.0) -> dict:
@@ -394,6 +394,10 @@ def wifi_detail_sync(ssid: str = '') -> dict:
 def wifi_set_dns_sync(msg: dict) -> dict:
     _WIFI_STATUS_MEMO['at'] = 0.0
     return _call_net_ctl('set-dns', msg if isinstance(msg, dict) else {}, timeout=70.0)
+
+
+def wifi_test_dns_sync(msg: dict) -> dict:
+    return _call_net_ctl('test-dns', msg if isinstance(msg, dict) else {}, timeout=12.0)
 
 
 def wifi_set_proxy_sync(msg: dict) -> dict:

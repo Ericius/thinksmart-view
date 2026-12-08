@@ -375,6 +375,8 @@ html.ts-portrait .w-presets { grid-template-columns: minmax(0, 1fr); }
 .w-presets button small { font-size: 15px; line-height: 20px; color: var(--t3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .w-presets button.on small { color: var(--sel-ink); }
 .w-auth-toggle { display: flex; align-items: center; justify-content: space-between; min-height: 54px; padding: 0 18px; border-radius: 16px; background: var(--card); box-shadow: 0 0 0 1px var(--hair); font-size: 17px; font-weight: 700; color: var(--t2); text-align: left; }
+.w-pw-clear { align-self: flex-start; height: 44px; padding: 0 16px; border-radius: 14px; background: var(--bad-soft); color: var(--bad-ink); font-size: 16px; font-weight: 700; }
+.w-pw-clear[hidden] { display: none; }
 html.tskb-open .w-form { padding-bottom: 300px; }
 
 #wJoinTitle { max-width: 52%; overflow: hidden; text-overflow: ellipsis; }

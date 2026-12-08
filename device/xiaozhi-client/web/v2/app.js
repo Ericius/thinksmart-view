@@ -828,7 +828,7 @@ let shellSeq = 0;
 const SHELL_TIMEOUT = 90000;
 async function wifiHttpCall(msg) {
   const ctl = new AbortController();
-  const ms = msg.cmd === 'connect' ? 65000 : (msg.cmd === 'set_dns' || msg.cmd === 'set_proxy') ? 80000 : 30000;
+  const ms = (msg.cmd === 'set_dns' || msg.cmd === 'set_proxy') ? 80000 : msg.cmd === 'connect' ? 65000 : (msg.cmd === 'test_proxy' || msg.cmd === 'test_dns') ? 25000 : 30000;
   const t = setTimeout(() => ctl.abort(), ms);
   try {
     const isGet = msg.cmd === 'wifi_status' || msg.cmd === 'scan' || msg.cmd === 'wifi_detail';
@@ -905,7 +905,14 @@ function proxySummaryText(d) {
     const host = address.includes(':') ? `[${address}]` : address;
     return `${d.proxy.scheme === 'socks5' ? 'SOCKS5' : 'HTTP'} ${host}:${d.proxy.port}`;
   }
-  if (d.proxy.mode === 'pac') return 'PAC 自动';
+  if (d.proxy.mode === 'pac') {
+    try {
+      const h = d.proxy.pac_url ? new URL(d.proxy.pac_url).hostname : '';
+      return h ? `PAC · ${h}` : 'PAC 自动';
+    } catch (e) {
+      return 'PAC 自动';
+    }
+  }
   return '未开启';
 }
 function renderWifiDetail() {
@@ -1273,9 +1280,50 @@ $('wPw').addEventListener('keydown', e => {
 const wifiDns = { from: 'net', ssid: '', uuid: '', mode: 'auto', d1: '', d2: '', d3: '', effective: [], busy: false, seq: 0 };
 const wifiProxy = {
   from: 'net', ssid: '', uuid: '', mode: 'none', scheme: 'http', host: '', port: '7890',
-  bypass: '', username: '', savedProxy: null, password: '', pacUrl: '',
+  bypass: '', username: '', savedProxy: null, password: '', clearSavedPw: false, pacUrl: '',
   showPw: false, authOpen: false, busy: false, localClashUp: false, gateway: '', seq: 0,
 };
+const normNetPunct = s => String(s || '').replace(/。/g, '.').replace(/：/g, ':').replace(/，/g, ',').replace(/；/g, ';');
+function normalizeDnsFields() {
+  for (const k of ['d1', 'd2', 'd3']) wifiDns[k] = normNetPunct(wifiDns[k]).trim();
+  if (/[\s,;]+/.test(wifiDns.d1)) {
+    const parts = wifiDns.d1.split(/[\s,;]+/).filter(Boolean).slice(0, 3);
+    if (parts.length > 1) {
+      wifiDns.d1 = parts[0] || '';
+      if (!wifiDns.d2) wifiDns.d2 = parts[1] || '';
+      if (!wifiDns.d3 && parts[2]) wifiDns.d3 = parts[2] || '';
+    }
+  }
+}
+function applyProxyHostPaste(raw) {
+  const txt = normNetPunct(raw).trim();
+  if (!txt) { wifiProxy.host = ''; return; }
+  if (/^(https?|socks5h?):\/\//i.test(txt)) {
+    try {
+      const u = new URL(txt);
+      wifiProxy.scheme = u.protocol.toLowerCase().startsWith('socks5') ? 'socks5' : 'http';
+      const h = u.hostname || '';
+      wifiProxy.host = (h.startsWith('[') && h.endsWith(']')) ? h.slice(1, -1) : h;
+      if (u.port) wifiProxy.port = u.port;
+      if (u.username) {
+        wifiProxy.username = decodeURIComponent(u.username);
+        if (u.password) {
+          wifiProxy.password = decodeURIComponent(u.password);
+          wifiProxy.clearSavedPw = false;
+        }
+        wifiProxy.authOpen = true;
+      }
+      return;
+    } catch (e) {}
+  }
+  const hp = /^([^:\s/]+):(\d{1,5})$/.exec(txt);
+  if (hp) {
+    wifiProxy.host = hp[1];
+    wifiProxy.port = hp[2];
+    return;
+  }
+  wifiProxy.host = txt;
+}
 const dnsMsg = (txt, kind) => {
   $('wDnsMsg').className = 'w-msg' + (kind ? ' ' + kind : '');
   $('wDnsMsg').innerHTML = (kind === 'wait' ? '<span class="w-spin"></span>' : '') + esc(txt);
@@ -1314,10 +1362,13 @@ function renderWifiDns() {
     b.classList.toggle('on', b.dataset.dns1 === wifiDns.d1.trim() && b.dataset.dns2 === wifiDns.d2.trim() && !wifiDns.d3.trim());
     b.disabled = locked;
   }
+  $('wDnsTestBtn').hidden = wifiDns.mode !== 'manual';
+  $('wDnsTestBtn').disabled = locked;
   $('wDnsSaveBtn').disabled = locked;
 }
 async function openWifiDns(from) {
   if (wifiDns.busy) return;
+  clearWifiPaneTimer();
   const seq = ++wifiDns.seq;
   const ssid = from === 'join' && wifi.target ? wifi.target.ssid : '';
   Object.assign(wifiDns, { from, ssid: ssid || wifiCurStatus?.ssid || '', uuid: '',
@@ -1338,9 +1389,37 @@ async function openWifiDns(from) {
   }
   renderWifiDns();
 }
+async function testWifiDns() {
+  if (wifiDns.busy || !wifiDns.uuid || wifiDns.mode !== 'manual') return;
+  normalizeDnsFields();
+  renderWifiDns();
+  const servers = [wifiDns.d1, wifiDns.d2, wifiDns.d3].filter(Boolean);
+  if (!servers.length) {
+    dnsMsg('请先填写至少一个 DNS 地址', 'bad');
+    $('wDns1').focus();
+    return;
+  }
+  blurSheetInput();
+  wifiDns.busy = true;
+  dnsMsg(`正在并发测试 ${servers.length} 个 DNS 响应速度…`, 'wait');
+  renderWifiDns();
+  try {
+    const r = await shellCall('test_dns', { uuid: wifiDns.uuid, ssid: wifiDns.ssid, servers });
+    if (r?.ok) dnsMsg(`DNS 测试通过：${r.summary}`, 'ok');
+    else {
+      if (r?.reason === 'not_active') wifiDns.uuid = '';
+      dnsMsg(r?.error || 'DNS 连通测试未通过', 'bad');
+    }
+  } finally {
+    wifiDns.busy = false;
+    renderWifiDns();
+  }
+}
 async function saveWifiDns() {
   if (wifiDns.busy || !wifiDns.uuid) return;
-  const servers = [wifiDns.d1, wifiDns.d2, wifiDns.d3].map(value => value.trim()).filter(Boolean);
+  normalizeDnsFields();
+  renderWifiDns();
+  const servers = [wifiDns.d1, wifiDns.d2, wifiDns.d3].filter(Boolean);
   if (wifiDns.mode === 'manual' && !servers.length) {
     dnsMsg('请填写至少一个有效的 DNS 地址（或点上方预设）', 'bad');
     $('wDns1').focus();
@@ -1389,16 +1468,19 @@ function _fillProxyFromDetail(d) {
     scheme: wifiProxy.scheme, host: wifiProxy.host, port: wifiProxy.port, username: wifiProxy.username,
   } : null;
   wifiProxy.password = '';
+  wifiProxy.clearSavedPw = false;
   wifiProxy.showPw = false;
   wifiProxy.pacUrl = px.pac_url || '';
   wifiProxy.authOpen = !!wifiProxy.username;
 }
 function canKeepProxyPassword() {
+  if (wifiProxy.clearSavedPw) return false;
   const saved = wifiProxy.savedProxy;
   return !!(saved && wifiProxy.scheme === saved.scheme && wifiProxy.host.trim().toLowerCase() === saved.host.toLowerCase()
     && Number(wifiProxy.port) === Number(saved.port) && wifiProxy.username.trim() === saved.username);
 }
 function manualWifiProxyPayload() {
+  applyProxyHostPaste(wifiProxy.host);
   const host = wifiProxy.host.trim();
   const port = Number(wifiProxy.port.trim());
   const username = wifiProxy.username.trim();
@@ -1411,7 +1493,7 @@ function manualWifiProxyPayload() {
     return null;
   }
   return { uuid: wifiProxy.uuid, ssid: wifiProxy.ssid, mode: 'manual', scheme: wifiProxy.scheme,
-    host, port, username, password: wifiProxy.password, no_proxy: wifiProxy.bypass.trim(),
+    host, port, username, password: wifiProxy.password, no_proxy: normNetPunct(wifiProxy.bypass).trim(),
     keep_password: !wifiProxy.password && canKeepProxyPassword() };
 }
 function renderWifiProxy() {
@@ -1434,7 +1516,8 @@ function renderWifiProxy() {
       : '关闭此 Wi-Fi 的代理后，各应用恢复自己的网络设置。';
   $('wProxyManualBox').hidden = wifiProxy.mode !== 'manual';
   $('wProxyPacBox').hidden = wifiProxy.mode !== 'pac';
-  $('wProxyTestBtn').hidden = wifiProxy.mode !== 'manual';
+  $('wProxyTestBtn').hidden = wifiProxy.mode === 'none';
+  $('wProxyTestBtn').textContent = wifiProxy.mode === 'pac' ? '测试 PAC' : '测试连通';
   $('wProxyAuthBody').hidden = !wifiProxy.authOpen;
   $('wProxyAuthToggle').textContent = wifiProxy.authOpen ? '收起认证设置' : (wifiProxy.username ? '用户名与密码（已配置，点击展开）' : '用户名与密码（可选）');
   const clashSub = $('wProxyPresetClash')?.querySelector('small');
@@ -1451,19 +1534,23 @@ function renderWifiProxy() {
   if ($('wProxyPass').value !== wifiProxy.password) $('wProxyPass').value = wifiProxy.password;
   if ($('wProxyPacUrl').value !== wifiProxy.pacUrl) $('wProxyPacUrl').value = wifiProxy.pacUrl;
   $('wProxyPass').type = wifiProxy.showPw ? 'text' : 'password';
-  $('wProxyPass').placeholder = canKeepProxyPassword() ? '已保存，留空保持不变' : '如需认证请输入密码';
+  $('wProxyPass').placeholder = wifiProxy.clearSavedPw && !wifiProxy.password
+    ? '保存后将清除已保存的密码'
+    : (canKeepProxyPassword() ? '已保存，留空保持不变' : '如需认证请输入密码');
   $('wProxyPwEye').textContent = wifiProxy.showPw ? '隐藏' : '显示';
+  $('wProxyClearPw').hidden = !(canKeepProxyPassword() && !wifiProxy.password);
 
-  for (const id of ['wProxyHost', 'wProxyPort', 'wProxyBypass', 'wProxyUser', 'wProxyPass', 'wProxyPwEye', 'wProxyPacUrl', 'wProxyPresetClash', 'wProxyPresetGw', 'wProxyAuthToggle', 'wProxyTestBtn', 'wProxySaveBtn']) {
+  for (const id of ['wProxyHost', 'wProxyPort', 'wProxyBypass', 'wProxyUser', 'wProxyPass', 'wProxyPwEye', 'wProxyClearPw', 'wProxyPacUrl', 'wProxyPresetClash', 'wProxyPresetGw', 'wProxyAuthToggle', 'wProxyTestBtn', 'wProxySaveBtn']) {
     $(id).disabled = locked;
   }
 }
 async function openWifiProxy(from) {
   if (wifiProxy.busy) return;
+  clearWifiPaneTimer();
   const seq = ++wifiProxy.seq;
   const ssid = from === 'join' && wifi.target ? wifi.target.ssid : '';
   Object.assign(wifiProxy, { from, ssid: ssid || wifiCurStatus?.ssid || '', uuid: '', mode: 'none', scheme: 'http',
-    host: '', port: '7890', bypass: '', username: '', savedProxy: null, password: '', pacUrl: '',
+    host: '', port: '7890', bypass: '', username: '', savedProxy: null, password: '', clearSavedPw: false, pacUrl: '',
     authOpen: false, showPw: false, localClashUp: false, gateway: '' });
   proxyMsg('正在读取 Wi-Fi 配置…', 'wait');
   $('wifi').classList.add('on');
@@ -1482,17 +1569,29 @@ async function openWifiProxy(from) {
   renderWifiProxy();
 }
 async function testWifiProxy() {
-  if (wifiProxy.busy || !wifiProxy.uuid || wifiProxy.mode !== 'manual') return;
-  const payload = manualWifiProxyPayload();
-  if (!payload) return;
+  if (wifiProxy.busy || !wifiProxy.uuid || wifiProxy.mode === 'none') return;
+  let payload;
+  if (wifiProxy.mode === 'pac') {
+    const pacUrl = normNetPunct(wifiProxy.pacUrl).trim();
+    if (!/^https?:\/\/\S+$/i.test(pacUrl)) {
+      proxyMsg('PAC 地址必须以 http:// 或 https:// 开头', 'bad');
+      return;
+    }
+    wifiProxy.pacUrl = pacUrl;
+    payload = { uuid: wifiProxy.uuid, ssid: wifiProxy.ssid, mode: 'pac', pac_url: pacUrl };
+  } else {
+    payload = manualWifiProxyPayload();
+    if (!payload) return;
+  }
   blurSheetInput();
   wifiProxy.busy = true;
-  proxyMsg('正在通过此代理测试 HTTPS 连接…', 'wait');
+  proxyMsg(wifiProxy.mode === 'pac' ? '正在获取并校验 PAC 脚本…' : '正在通过此代理测试 HTTPS 连接…', 'wait');
   renderWifiProxy();
   try {
     const r = await shellCall('test_proxy', payload);
-    if (r?.ok) proxyMsg(`HTTPS 连接通过（${r.latency_ms} ms）`, 'ok');
-    else {
+    if (r?.ok) {
+      proxyMsg(wifiProxy.mode === 'pac' ? `PAC 脚本有效（${r.latency_ms} ms）` : `HTTPS 连接通过（${r.latency_ms} ms）`, 'ok');
+    } else {
       if (r?.reason === 'not_active') wifiProxy.uuid = '';
       proxyMsg(r?.error || '代理测试未连通', 'bad');
     }
@@ -1508,11 +1607,12 @@ async function saveWifiProxy() {
     payload = manualWifiProxyPayload();
     if (!payload) return;
   } else if (wifiProxy.mode === 'pac') {
-    const pacUrl = wifiProxy.pacUrl.trim();
+    const pacUrl = normNetPunct(wifiProxy.pacUrl).trim();
     if (!/^https?:\/\/\S+$/i.test(pacUrl)) {
       proxyMsg('PAC 地址必须以 http:// 或 https:// 开头', 'bad');
       return;
     }
+    wifiProxy.pacUrl = pacUrl;
     payload.pac_url = pacUrl;
   }
   blurSheetInput();
@@ -1584,6 +1684,7 @@ for (const [id, key] of [['wDns1', 'd1'], ['wDns2', 'd2'], ['wDns3', 'd3']]) {
 $('wDns1').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('wDns2').focus(); } });
 $('wDns2').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('wDns3').focus(); } });
 $('wDns3').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveWifiDns(); } });
+$('wDnsTestBtn').addEventListener('click', testWifiDns);
 $('wDnsSaveBtn').addEventListener('click', saveWifiDns);
 
 $('wProxyModeSeg').addEventListener('click', e => {
@@ -1629,6 +1730,17 @@ $('wProxyAuthToggle').addEventListener('click', () => {
   renderWifiProxy();
 });
 $('wProxyPwEye').addEventListener('pointerdown', e => { e.preventDefault(); wifiProxy.showPw = !wifiProxy.showPw; renderWifiProxy(); });
+$('wProxyClearPw').addEventListener('click', () => {
+  if (wifiProxy.busy) return;
+  wifiProxy.password = '';
+  wifiProxy.clearSavedPw = true;
+  proxyMsg('');
+  renderWifiProxy();
+});
+$('wProxyHost').addEventListener('blur', () => {
+  applyProxyHostPaste($('wProxyHost').value);
+  renderWifiProxy();
+});
 $('wProxyPort').addEventListener('input', () => {
   wifiProxy.port = $('wProxyPort').value.replace(/\D/g, '').slice(0, 5);
   proxyMsg('');
@@ -1636,7 +1748,12 @@ $('wProxyPort').addEventListener('input', () => {
 });
 for (const [id, key] of [['wProxyHost', 'host'], ['wProxyUser', 'username'], ['wProxyPass', 'password'],
                         ['wProxyBypass', 'bypass'], ['wProxyPacUrl', 'pacUrl']]) {
-  $(id).addEventListener('input', () => { wifiProxy[key] = $(id).value; proxyMsg(''); renderWifiProxy(); });
+  $(id).addEventListener('input', () => {
+    wifiProxy[key] = $(id).value;
+    if (key === 'password' && wifiProxy.password) wifiProxy.clearSavedPw = false;
+    proxyMsg('');
+    renderWifiProxy();
+  });
 }
 $('wProxyHost').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('wProxyPort').focus(); } });
 $('wProxyPort').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); blurSheetInput(); } });

@@ -892,6 +892,8 @@ def make_app(client: Client, display_ctl=None):
         elif cmd == 'set_dns':
             async with _wifi_lock:
                 res = await loop.run_in_executor(None, net_ctl.wifi_set_dns_sync, body)
+        elif cmd == 'test_dns':
+            res = await loop.run_in_executor(None, net_ctl.wifi_test_dns_sync, body)
         elif cmd == 'set_proxy':
             async with _wifi_lock:
                 res = await loop.run_in_executor(None, net_ctl.wifi_set_proxy_sync, body)

@@ -7,6 +7,7 @@ and xiaozhi-hub override `zz-wifi-proxy.conf`) without touching forbidden audio/
 """
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import fcntl
 import ipaddress
@@ -18,6 +19,7 @@ import shlex
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -191,7 +193,20 @@ def _systemd_escape(val: str) -> str:
 def _write_text_if_changed(path: Path, content: str, mode: int = 0o644, group_name: str = '', owner_name: str = '') -> bool:
     try:
         if not path.is_symlink() and path.is_file():
-            if path.read_text(encoding='utf-8') == content and (path.stat().st_mode & 0o777) == mode:
+            st = path.stat()
+            uid_ok = True
+            gid_ok = True
+            if os.geteuid() == 0:
+                if owner_name:
+                    with contextlib.suppress(KeyError):
+                        pw = pwd.getpwnam(owner_name)
+                        uid_ok = (st.st_uid == pw.pw_uid)
+                        gid_ok = (st.st_gid == pw.pw_gid)
+                if group_name:
+                    import grp
+                    with contextlib.suppress(KeyError):
+                        gid_ok = (st.st_gid == grp.getgrnam(group_name).gr_gid)
+            if uid_ok and gid_ok and (st.st_mode & 0o777) == mode and path.read_text(encoding='utf-8') == content:
                 return False
     except OSError:
         pass
@@ -207,6 +222,8 @@ def _prune_orphan_profiles(store: dict) -> bool:
     if r.returncode != 0:
         return False
     valid = {line.strip() for line in r.stdout.splitlines() if line.strip()}
+    if not valid:
+        return False
     stale = [k for k in profiles if k not in valid]
     for k in stale:
         profiles.pop(k, None)
@@ -496,6 +513,8 @@ def _build_status(expect_ssid: str = '', *, expect_uuid: str = '') -> dict:
         saved_px = {}
     nm_pac = props.get('proxy.pac-url', '') if props.get('proxy.method') == 'auto' else ''
     px_mode = saved_px.get('mode') or ('pac' if nm_pac else 'none')
+    if px_mode == 'pac' and not nm_pac:
+        px_mode = 'none'
     if px_mode not in ('none', 'manual', 'pac'):
         px_mode = 'none'
     try:
@@ -510,7 +529,7 @@ def _build_status(expect_ssid: str = '', *, expect_uuid: str = '') -> dict:
         'username': str(saved_px.get('username') or ''),
         'has_password': bool(saved_px.get('password')),
         'no_proxy': str(saved_px.get('no_proxy') or ','.join(DEFAULT_NO_PROXY)),
-        'pac_url': str(saved_px.get('pac_url') or nm_pac or ''),
+        'pac_url': str((saved_px.get('pac_url') if px_mode == 'pac' else '') or nm_pac or '') if px_mode == 'pac' else '',
     }
     return {
         'ok': True,
@@ -752,40 +771,50 @@ def cmd_status(payload: dict) -> dict:
     return _build_status(str(payload.get('ssid') or ''))
 
 
+def _parse_dns_servers(raw_servers: object) -> tuple[list[str], dict[str, list[str]]]:
+    if not isinstance(raw_servers, list):
+        raise ValueError('DNS 地址参数格式不对')
+    clean = []
+    addresses: dict[str, list[str]] = {'ipv4': [], 'ipv6': []}
+    for item in raw_servers:
+        s = str(item or '').strip().replace('。', '.').replace('：', ':')
+        if not s:
+            continue
+        try:
+            ip = ipaddress.ip_address(s)
+        except ValueError:
+            raise ValueError(f'DNS 地址无效：{s}') from None
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if (ip.is_unspecified or ip.is_multicast or ip.is_loopback or ip.is_link_local
+                or getattr(ip, 'scope_id', None) or (ip.version == 4 and ip.is_reserved)):
+            raise ValueError(f'不能使用本机回环或特殊 DNS 地址：{s}')
+        norm = str(ip)
+        if norm not in clean:
+            clean.append(norm)
+            addresses[f'ipv{ip.version}'].append(norm)
+    if not clean:
+        raise ValueError('请至少填写一个 DNS 服务器地址')
+    if len(clean) > 3:
+        raise ValueError('最多填写 3 个 DNS 地址')
+    return clean, addresses
+
+
 def cmd_set_dns(payload: dict) -> dict:
     mode = str(payload.get('mode') or '').strip().lower()
     if mode not in ('auto', 'manual'):
         return {'ok': False, 'error': 'DNS 模式只能是 auto 或 manual'}
-    raw_servers = payload.get('servers')
-    addresses = {'ipv4': [], 'ipv6': []}
-    clean = []
+    addresses: dict[str, list[str]] = {'ipv4': [], 'ipv6': []}
+    clean: list[str] = []
     if mode == 'manual':
-        if not isinstance(raw_servers, list):
-            return {'ok': False, 'error': 'DNS 地址参数格式不对'}
-        for item in raw_servers:
-            s = str(item or '').strip()
-            if not s:
-                continue
-            try:
-                ip = ipaddress.ip_address(s)
-            except ValueError:
-                return {'ok': False, 'error': f'DNS 地址无效：{s}'}
-            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-                ip = ip.ipv4_mapped
-            if (ip.is_unspecified or ip.is_multicast or ip.is_loopback or ip.is_link_local
-                    or getattr(ip, 'scope_id', None) or (ip.version == 4 and ip.is_reserved)):
-                return {'ok': False, 'error': f'不能使用本机回环或特殊 DNS 地址：{s}'}
-            norm = str(ip)
-            if norm not in clean:
-                clean.append(norm)
-                addresses[f'ipv{ip.version}'].append(norm)
-        if not clean:
-            return {'ok': False, 'error': '请至少填写一个 DNS 服务器地址'}
-        if len(clean) > 3:
-            return {'ok': False, 'error': '最多填写 3 个 DNS 地址'}
+        try:
+            clean, addresses = _parse_dns_servers(payload.get('servers'))
+        except ValueError as exc:
+            return {'ok': False, 'error': str(exc)}
     try:
         with _net_lock():
             uuid, dev, props = _wifi_profile(payload)
+            prev_manual = set(_split_csv(props.get('ipv4.dns', '')) + _split_csv(props.get('ipv6.dns', '')))
             before, after = {}, {}
             for family, servers in addresses.items():
                 if props.get(f'{family}.method') in ('disabled', 'ignore'):
@@ -802,6 +831,15 @@ def cmd_set_dns(payload: dict) -> dict:
                 if before != after:
                     with contextlib.suppress(OSError, subprocess.SubprocessError):
                         subprocess.run(['resolvectl', 'flush-caches'], capture_output=True, text=True, timeout=3)
+                    if dev:
+                        want_set = set(clean)
+                        for _ in range(8):
+                            cur_eff = _read_resolvectl_dns(dev)
+                            if mode == 'manual' and set(cur_eff) == want_set:
+                                break
+                            if mode == 'auto' and cur_eff and (not prev_manual or set(cur_eff) != prev_manual):
+                                break
+                            time.sleep(0.1)
                 st = _build_status(expect_uuid=uuid)
             effective = set(st['dns']['effective'])
             if mode == 'manual' and not set(clean).issubset(effective):
@@ -813,6 +851,53 @@ def cmd_set_dns(payload: dict) -> dict:
         return _wifi_changed(exc)
     except _NET_ERRORS as exc:
         return {'ok': False, 'error': str(exc) if isinstance(exc, RuntimeError) else '修改 DNS 失败'}
+
+
+def _probe_single_dns(server: str, timeout: float = 2.0, port: int = 53) -> dict:
+    txid = os.urandom(2)
+    qname = b'\x03www\x05baidu\x03com\x00'
+    pkt = txid + struct.pack('!HHHHH', 0x0100, 1, 0, 0, 0) + qname + struct.pack('!HH', 1, 1)
+    family = socket.AF_INET6 if ':' in server else socket.AF_INET
+    start = time.monotonic()
+    try:
+        with socket.socket(family, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(timeout)
+            sock.sendto(pkt, (server, port))
+            resp, _ = sock.recvfrom(512)
+    except socket.timeout:
+        return {'server': server, 'ok': False, 'error': '超时无响应'}
+    except OSError as exc:
+        return {'server': server, 'ok': False, 'error': exc.strerror or '不可达'}
+    if len(resp) < 12 or resp[:2] != txid:
+        return {'server': server, 'ok': False, 'error': '响应格式异常'}
+    _, flags = struct.unpack('!HH', resp[:4])
+    if not (flags & 0x8000):
+        return {'server': server, 'ok': False, 'error': '不是有效 DNS 应答'}
+    rcode = flags & 0x0F
+    if rcode != 0:
+        return {'server': server, 'ok': False, 'error': f'返回错误码 {rcode}'}
+    ms = max(1, round((time.monotonic() - start) * 1000))
+    return {'server': server, 'ok': True, 'latency_ms': ms}
+
+
+def cmd_test_dns(payload: dict) -> dict:
+    try:
+        clean, _ = _parse_dns_servers(payload.get('servers'))
+        if 'uuid' in payload:
+            _wifi_profile(payload)
+    except _WifiChanged as exc:
+        return _wifi_changed(exc)
+    except ValueError as exc:
+        return {'ok': False, 'error': str(exc)}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(clean)) as pool:
+        results = list(pool.map(_probe_single_dns, clean))
+    bad = [r for r in results if not r['ok']]
+    if bad:
+        detail = '；'.join(f'{r["server"]} {r["error"]}' for r in bad)
+        return {'ok': False, 'results': results, 'error': f'DNS 测试未通过：{detail}'}
+    summary = ' · '.join(f'{r["server"]} ({r["latency_ms"]} ms)' for r in results)
+    return {'ok': True, 'results': results, 'summary': summary}
 
 
 def _manual_proxy(payload: dict, previous: dict) -> dict:
@@ -911,7 +996,41 @@ def cmd_set_proxy(payload: dict) -> dict:
         return {'ok': False, 'error': str(exc) if isinstance(exc, (RuntimeError, ValueError)) else '保存代理失败'}
 
 
+def _test_pac_url(payload: dict) -> dict:
+    try:
+        if 'uuid' in payload:
+            _wifi_profile(payload)
+        pac_url = _pac_url(payload.get('pac_url'))
+    except _WifiChanged as exc:
+        return _wifi_changed(exc)
+    except ValueError as exc:
+        return {'ok': False, 'error': str(exc)}
+
+    start = time.monotonic()
+    try:
+        result = subprocess.run(
+            ['curl', '--disable', '--silent', '--show-error', '--noproxy', '*',
+             '--connect-timeout', '3', '--max-time', '6', '--max-filesize', '262144',
+             '--write-out', '\n%{http_code}', pac_url],
+            capture_output=True, text=True, timeout=7,
+        )
+    except OSError:
+        return {'ok': False, 'error': '设备缺少可用的测试工具'}
+    except subprocess.TimeoutExpired:
+        return {'ok': False, 'error': '获取 PAC 脚本超时'}
+    if result.returncode != 0:
+        return {'ok': False, 'error': 'PAC 地址无法访问，请检查网络或地址是否正确'}
+    body, _, code_str = (result.stdout or '').rstrip().rpartition('\n')
+    if code_str.strip() != '200':
+        return {'ok': False, 'error': f'PAC 地址返回异常状态码：{code_str.strip() or "未知"}'}
+    if 'FindProxyForURL' not in body:
+        return {'ok': False, 'error': 'PAC 脚本内容无效（缺少 FindProxyForURL）'}
+    return {'ok': True, 'mode': 'pac', 'latency_ms': max(1, round((time.monotonic() - start) * 1000))}
+
+
 def cmd_test_proxy(payload: dict) -> dict:
+    if str(payload.get('mode') or '').strip().lower() == 'pac':
+        return _test_pac_url(payload)
     try:
         previous = {}
         if 'uuid' in payload or payload.get('keep_password') is True:
@@ -927,45 +1046,71 @@ def cmd_test_proxy(payload: dict) -> dict:
     # Send a fixed HTTPS request through the proxy, including authentication and TLS verification.
     # Passing the proxy URL on stdin keeps credentials out of the command line.
     curl_config = f'proxy = "{_format_proxy_uri(cfg)}"\n'
-    start = time.monotonic()
-    try:
-        result = subprocess.run(
-            ['curl', '--disable', '--silent', '--output', '/dev/null', '--noproxy', '',
-             '--connect-timeout', '3', '--max-time', '6', '--write-out', '%{http_connect}:%{http_code}',
-             '--config', '-', 'https://connectivitycheck.gstatic.com/generate_204'],
-            input=curl_config, capture_output=True, text=True, timeout=7,
-        )
-    except OSError:
-        return {'ok': False, 'error': '设备缺少可用的代理测试工具'}
-    except subprocess.TimeoutExpired:
-        return {'ok': False, 'error': '代理连接测试超时'}
-    connect_code, _, status = result.stdout.strip().partition(':')
-    if connect_code == '407' or result.returncode == 97:
+    probes = (
+        ('https://connectivitycheck.gstatic.com/generate_204', 6, 7),
+        ('https://connect.rom.miui.com/generate_204', 5, 6),
+    )
+    last_rc, last_connect, last_status = 0, '', ''
+    for idx, (probe_url, max_s, run_to) in enumerate(probes):
+        start = time.monotonic()
+        try:
+            result = subprocess.run(
+                ['curl', '--disable', '--silent', '--output', '/dev/null', '--noproxy', '',
+                 '--connect-timeout', '3', '--max-time', str(max_s), '--write-out', '%{http_connect}:%{http_code}',
+                 '--config', '-', probe_url],
+                input=curl_config, capture_output=True, text=True, timeout=run_to,
+            )
+        except OSError:
+            return {'ok': False, 'error': '设备缺少可用的代理测试工具'}
+        except subprocess.TimeoutExpired:
+            last_rc, last_connect, last_status = 28, '', ''
+            continue
+        connect_code, _, status = result.stdout.strip().partition(':')
+        last_rc, last_connect, last_status = result.returncode, connect_code, status
+        if connect_code == '407' or result.returncode == 97:
+            return {'ok': False, 'error': '代理认证或协议握手失败，请检查协议、用户名和密码'}
+        if result.returncode in (5, 7) and idx == 0:
+            return {'ok': False, 'error': '连接代理失败或超时，请检查地址、端口和网络'}
+        if result.returncode == 0 and status == '204':
+            return {'ok': True, 'latency_ms': max(1, round((time.monotonic() - start) * 1000))}
+
+    if last_connect == '407' or last_rc == 97:
         return {'ok': False, 'error': '代理认证或协议握手失败，请检查协议、用户名和密码'}
-    if result.returncode in (5, 7, 28):
+    if last_rc in (5, 7, 28):
         return {'ok': False, 'error': '连接代理失败或超时，请检查地址、端口和网络'}
-    if result.returncode or status != '204':
-        return {'ok': False, 'error': '代理未能完成 HTTPS 连通测试，请检查代理协议和转发规则'}
-    return {'ok': True, 'latency_ms': max(1, round((time.monotonic() - start) * 1000))}
+    if not last_status and last_rc == 28:
+        return {'ok': False, 'error': '代理连接测试超时'}
+    return {'ok': False, 'error': '代理未能完成 HTTPS 连通测试，请检查代理协议和转发规则'}
 
 
 def cmd_apply_active(_payload: dict) -> dict:
-    with _net_lock():
-        with _proxy_file_transaction():
-            store = _load_store()
-            if _prune_orphan_profiles(store):
-                _save_store(store)
-            uuid, dev = _active_wifi()
-            hub_changed = _apply_proxy_for_uuid(uuid)
-            _require_active(uuid, dev)
-        hub_synced = not hub_changed or _reload_hub_proxy_user_unit()
-    return {'ok': True, 'applied': bool(uuid), 'cleaned': not uuid, 'uuid': uuid,
-            'hub_changed': hub_changed, 'hub_synced': hub_synced}
+    try:
+        with _net_lock():
+            for _ in range(3):
+                try:
+                    with _proxy_file_transaction():
+                        store = _load_store()
+                        if _prune_orphan_profiles(store):
+                            _save_store(store)
+                        uuid, dev = _active_wifi()
+                        hub_changed = _apply_proxy_for_uuid(uuid)
+                        _require_active(uuid, dev)
+                    break
+                except _WifiChanged:
+                    continue
+            else:
+                raise _WifiChanged('Wi-Fi 连接频繁切换，稍后将自动重试')
+            hub_synced = not hub_changed or _reload_hub_proxy_user_unit()
+        return {'ok': True, 'applied': bool(uuid), 'cleaned': not uuid, 'uuid': uuid,
+                'hub_changed': hub_changed, 'hub_synced': hub_synced}
+    except _WifiChanged as exc:
+        return _wifi_changed(exc)
 
 
 _DISPATCH = {
     'status': cmd_status,
     'set-dns': cmd_set_dns,
+    'test-dns': cmd_test_dns,
     'set-proxy': cmd_set_proxy,
     'test-proxy': cmd_test_proxy,
     'apply-active': cmd_apply_active,

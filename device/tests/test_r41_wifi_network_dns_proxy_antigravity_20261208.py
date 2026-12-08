@@ -9,6 +9,7 @@ import os
 import pathlib
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -375,6 +376,119 @@ class ThinkSmartNetCtlHelperTests(unittest.TestCase):
             self.assertNotIn('sample', ' '.join(curl.call_args.args[0]))
             self.assertIn('socks5h://tester:sample%3Apass@192.0.2.11:1080', curl.call_args.kwargs['input'])
 
+        # Fallback to connect.rom.miui.com/generate_204 when primary gstatic probe times out (rc=28)
+        with mock.patch.object(subprocess, 'run', side_effect=[
+            subprocess.CompletedProcess([], 28, '000:000', ''),
+            subprocess.CompletedProcess([], 0, '200:204', ''),
+        ]) as curl_fb:
+            res_fb = self.mod.cmd_test_proxy({'scheme': 'http', 'host': '192.0.2.11', 'port': 7890})
+            self.assertTrue(res_fb['ok'], res_fb)
+            self.assertEqual(curl_fb.call_count, 2)
+
+        # Must NOT fall back on 407 authentication failure
+        with mock.patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 56, '407:407', '')) as curl_auth:
+            res_auth = self.mod.cmd_test_proxy({'scheme': 'http', 'host': '192.0.2.11', 'port': 7890})
+            self.assertFalse(res_auth['ok'])
+            self.assertIn('认证', res_auth['error'])
+            self.assertEqual(curl_auth.call_count, 1)
+
+        # PAC URL test: validates FindProxyForURL presence and HTTP 200
+        with mock.patch.object(subprocess, 'run', side_effect=[
+            subprocess.CompletedProcess([], 0, 'function FindProxyForURL(url, host) { return "DIRECT"; }\n200', ''),
+            subprocess.CompletedProcess([], 0, '<html>not a pac</html>\n200', ''),
+            subprocess.CompletedProcess([], 0, 'not found\n404', ''),
+        ]):
+            pac_ok = self.mod.cmd_test_proxy({'mode': 'pac', 'pac_url': 'https://example.test/proxy.pac'})
+            self.assertTrue(pac_ok['ok'], pac_ok)
+            self.assertEqual(pac_ok['mode'], 'pac')
+            pac_bad_body = self.mod.cmd_test_proxy({'mode': 'pac', 'pac_url': 'https://example.test/proxy.pac'})
+            self.assertFalse(pac_bad_body['ok'])
+            self.assertIn('FindProxyForURL', pac_bad_body['error'])
+            pac_bad_code = self.mod.cmd_test_proxy({'mode': 'pac', 'pac_url': 'https://example.test/proxy.pac'})
+            self.assertFalse(pac_bad_code['ok'])
+            self.assertIn('404', pac_bad_code['error'])
+
+    def test_dns_probe_settle_wait_and_apply_active_convergence(self):
+        # 1. Invalid DNS rejected & loopback/special blocked in cmd_test_dns
+        self.assertFalse(self.mod.cmd_test_dns({'servers': []})['ok'])
+        self.assertFalse(self.mod.cmd_test_dns({'servers': ['127.0.0.53']})['ok'])
+
+        # 2. Real UDP wire-format DNS probe against local mock responder
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as srv:
+            srv.bind(('127.0.0.1', 0))
+            srv.settimeout(3)
+            port = srv.getsockname()[1]
+
+            def respond_once(rcode: int = 0):
+                pkt, addr = srv.recvfrom(512)
+                txid = pkt[:2]
+                flags = 0x8180 | (rcode & 0x0F)
+                resp = txid + struct.pack('!HHHHH', flags, 1, 0, 0, 0) + pkt[12:]
+                srv.sendto(resp, addr)
+
+            t1 = threading.Thread(target=respond_once, args=(0,), daemon=True)
+            t1.start()
+            ok_probe = self.mod._probe_single_dns('127.0.0.1', timeout=1.5, port=port)
+            t1.join(3)
+            self.assertTrue(ok_probe['ok'], ok_probe)
+            self.assertIsInstance(ok_probe['latency_ms'], int)
+
+            t2 = threading.Thread(target=respond_once, args=(2,), daemon=True)
+            t2.start()
+            fail_probe = self.mod._probe_single_dns('127.0.0.1', timeout=1.5, port=port)
+            t2.join(3)
+            self.assertFalse(fail_probe['ok'])
+            self.assertIn('错误码 2', fail_probe['error'])
+
+        with mock.patch.object(self.mod, '_probe_single_dns', side_effect=[
+            {'server': '223.5.5.5', 'ok': True, 'latency_ms': 9},
+            {'server': '119.29.29.29', 'ok': True, 'latency_ms': 14},
+        ]):
+            res = self.mod.cmd_test_dns({'servers': ['223。5。5。5', '119.29.29.29']})
+            self.assertTrue(res['ok'], res)
+            self.assertIn('223.5.5.5 (9 ms)', res['summary'])
+
+        # 3. cmd_set_dns settle wait picks up delayed resolvectl update without returning stale warning
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, self._fake_nm_env(td)):
+            props = {
+                '802-11-wireless.ssid': 'TestHome-5G', 'ipv4.method': 'auto', 'ipv6.method': 'disabled',
+                'ipv4.dns': '', 'ipv4.ignore-auto-dns': 'no', 'proxy.method': 'none', 'proxy.pac-url': '',
+            }
+            eff_seq = iter([['192.168.1.1'], ['223.5.5.5'], ['223.5.5.5']])
+            with (
+                mock.patch.object(self.mod, '_active_wifi', return_value=('wifi-A', 'wlan0')),
+                mock.patch.object(self.mod, '_read_wifi_props', side_effect=lambda _u: props.copy()),
+                mock.patch.object(self.mod, '_nmcli', return_value=subprocess.CompletedProcess([], 0, '', '')),
+                mock.patch.object(self.mod, '_read_resolvectl_dns', side_effect=lambda _d: next(eff_seq, ['223.5.5.5'])),
+                mock.patch.object(self.mod.time, 'sleep', return_value=None),
+            ):
+                set_res = self.mod.cmd_set_dns({'uuid': 'wifi-A', 'mode': 'manual', 'servers': ['223.5.5.5']})
+                self.assertTrue(set_res['ok'], set_res)
+                self.assertEqual(set_res['dns']['effective'], ['223.5.5.5'])
+                self.assertEqual(set_res['note'], '手动 DNS 已生效')
+
+        # 4. _prune_orphan_profiles must NOT wipe profiles on empty nmcli stdout, and apply-active converges on Wi-Fi switch
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, self._fake_nm_env(td)):
+            env = {k: os.environ[k] for k in self._fake_nm_env(td)}
+            store = {'profiles': {'uuid-1': {'mode': 'manual', 'host': '127.0.0.1', 'port': 7890}}}
+            with mock.patch.object(self.mod, '_nmcli', return_value=subprocess.CompletedProcess([], 0, '', '')):
+                self.assertFalse(self.mod._prune_orphan_profiles(store))
+                self.assertIn('uuid-1', store['profiles'])
+
+            pathlib.Path(env['TS_NET_CTL_STATE_FILE']).write_text(json.dumps({
+                'profiles': {'uuid-A': {'mode': 'manual', 'scheme': 'http', 'host': '127.0.0.1', 'port': 7890}}
+            }), encoding='utf-8')
+            active_seq = iter([('uuid-A', 'wlan0'), ('uuid-B', 'wlan0'), ('uuid-B', 'wlan0'), ('uuid-B', 'wlan0')])
+            with (
+                mock.patch.object(self.mod, '_nmcli', return_value=subprocess.CompletedProcess([], 0, 'uuid-A\nuuid-B\n', '')),
+                mock.patch.object(self.mod, '_active_wifi', side_effect=lambda: next(active_seq, ('uuid-B', 'wlan0'))),
+                mock.patch.object(self.mod, '_reload_hub_proxy_user_unit', return_value=True),
+            ):
+                res_conv = self.mod.cmd_apply_active({})
+                self.assertTrue(res_conv['ok'], res_conv)
+                self.assertEqual(res_conv['uuid'], 'uuid-B')
+                self.assertFalse(pathlib.Path(env['TS_NET_CTL_ENV_FILE']).exists())
+
     def test_dns_failure_restores_profile_without_reconnecting(self):
         with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, self._fake_nm_env(td)):
             original = {
@@ -508,21 +622,28 @@ class ClientWifiRouteAndLayoutTests(unittest.TestCase):
         used |= {x for t in re.findall(r"slider\('(\w+)', '(\w+)'", js) for x in t}
         self.assertEqual(used - ids, {'pending'})
 
-        for req_id in ('netDnsBtn', 'netProxyBtn', 'wOpenDns', 'wOpenProxy', 'wDns', 'wProxy', 'wDns1', 'wDns3', 'wProxyHost'):
+        for req_id in ('netDnsBtn', 'netProxyBtn', 'wOpenDns', 'wOpenProxy', 'wDns', 'wProxy', 'wDns1', 'wDns3', 'wDnsTestBtn', 'wProxyHost', 'wProxyClearPw'):
             self.assertIn(f'id="{req_id}"', html)
         for removed_id in ('adminQrCard', 'adminQr', 'netDetailBtn', 'wifiBtn'):
             self.assertNotIn(f'id="{removed_id}"', html)
         self.assertNotIn('data-c="open-weather"', html)
         self.assertNotIn('data-c="tutor"', set_js)
 
-        # Frontend disconnect cleanup & async race guards + Enter navigation
+        # Frontend disconnect cleanup, smart paste/DNS test/clear pw, & R24 CSS
+        self.assertIn('.w-pw-clear', css)
         self.assertIn('wifiDetail = null', js)
         self.assertIn('uuid: wifiDns.uuid', js)
         self.assertIn('uuid: wifiProxy.uuid', js)
         self.assertIn('seq !== wifiDns.seq', js)
         self.assertIn('seq !== wifiProxy.seq', js)
         self.assertIn('canKeepProxyPassword()', js)
+        self.assertIn('applyProxyHostPaste', js)
+        self.assertIn('testWifiDns', js)
         self.assertIn("wifiProxy.scheme === 'http'", js)
+
+        # Sudoers includes test-dns
+        sudoers_p = _resolve('/etc/sudoers.d/thinksmart-net-ctl', 'configs/etc/sudoers.d/thinksmart-net-ctl')
+        self.assertIn('/usr/local/sbin/thinksmart-net-ctl test-dns', sudoers_p.read_text(encoding='utf-8'))
         for field_id in ('wDns1', 'wDns2', 'wDns3', 'wProxyHost', 'wProxyPort', 'wProxyUser', 'wProxyPass', 'wProxyPacUrl'):
             tag = re.search(rf'<input id="{field_id}"[^>]*>', html).group()
             self.assertNotIn('data-ts-num', tag)
@@ -588,6 +709,7 @@ class ClientWifiRouteAndLayoutTests(unittest.TestCase):
             seen = []
             with mock.patch.object(net_ctl, 'wifi_detail_sync', return_value={'ok': True, 'connected': True, 'ssid': 'Home5G', 'dns': {'mode': 'auto'}, 'proxy': {'mode': 'none'}}), \
                  mock.patch.object(net_ctl, 'wifi_set_dns_sync', side_effect=lambda b: (seen.append(('dns', b)) or {'ok': True, 'dns': {'mode': b.get('mode')}})), \
+                 mock.patch.object(net_ctl, 'wifi_test_dns_sync', return_value={'ok': True, 'summary': '223.5.5.5 (8 ms)'}), \
                  mock.patch.object(net_ctl, 'wifi_set_proxy_sync', side_effect=lambda b: (seen.append(('proxy', b)) or {'ok': True, 'proxy': {'mode': b.get('mode')}})), \
                  mock.patch.object(net_ctl, 'wifi_test_proxy_sync', return_value={'ok': True, 'latency_ms': 3}):
                 async def _go():
@@ -602,6 +724,10 @@ class ClientWifiRouteAndLayoutTests(unittest.TestCase):
                         r2 = await tc.post('/api/wifi', json={'cmd': 'set_dns', 'mode': 'manual', 'servers': ['223.5.5.5']}, headers=hdr)
                         self.assertEqual(r2.status, 200)
                         self.assertTrue((await r2.json())['ok'])
+
+                        r2t = await tc.post('/api/wifi', json={'cmd': 'test_dns', 'servers': ['223.5.5.5']}, headers=hdr)
+                        self.assertEqual(r2t.status, 200)
+                        self.assertIn('223.5.5.5', (await r2t.json())['summary'])
 
                         r3 = await tc.post('/api/wifi', json={'cmd': 'test_proxy', 'host': '127.0.0.1', 'port': 7890}, headers=hdr)
                         self.assertEqual(r3.status, 200)
