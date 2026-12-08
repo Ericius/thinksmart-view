@@ -87,6 +87,7 @@ py_files = [
     root / "system/sbin/thinksmart-storage-maint",
     root / "system/sbin/thinksmart-plugin-ctl",
     root / "system/sbin/thinksmart-ota-ctl",
+    root / "system/sbin/thinksmart-net-ctl",
     root / "system/sbin/thinksmart-oom-protect",
     root / "system/sbin/thinksmart-update",
 ]

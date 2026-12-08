@@ -1078,15 +1078,18 @@
     if (savedMb > 0) statParts.push(`已省约 ${savedMb} MB`);
     else statParts.push('全部后台已开启');
     const rowHtml = it => {
-      const on = !!it.enabled && effFlags[it.id] !== false;
+      const notInst = it.kind === 'service' && it.installed === false;
+      const on = !notInst && !!it.enabled && effFlags[it.id] !== false;
       let sub = it.desc || '';
       if (it.kind === 'service') {
-        if (it.active === true && it.pss_mb != null) sub = `运行中 · ${it.pss_mb} MB · ` + sub;
+        if (notInst) sub = '本机未安装该可选服务 · ' + sub;
+        else if (it.active === true && it.pss_mb != null) sub = `运行中 · ${it.pss_mb} MB · ` + sub;
         else if (!on) sub = `已关闭（省约 ${it.est_mb || 0} MB）· ` + sub;
         else if (it.id === 'tutor' && it.active === false) sub = '按需待命 · ' + sub;
         if (it.warn && on) sub += `（${it.warn}）`;
       }
-      return `<div class="rw${plgBusy ? ' off' : ''}"><div class="lb"><b>${esc(it.name)}</b><span>${esc(sub)}</span></div><button type="button" class="switch" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(it.name)}" data-c="plg-sw" data-v="${esc(it.id)}" data-next="${on ? '0' : '1'}" ${plgBusy ? 'disabled' : ''}><i></i></button></div>`;
+      const missTag = notInst ? '<em class="plg-miss">未安装</em>' : '';
+      return `<div class="rw${plgBusy ? ' off' : ''}"><div class="lb"><b>${esc(it.name)}${missTag}</b><span>${esc(sub)}</span></div><button type="button" class="switch" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(it.name)}" data-c="plg-sw" data-v="${esc(it.id)}" data-next="${on ? '0' : '1'}" ${plgBusy ? 'disabled' : ''}><i></i></button></div>`;
     };
     const groups = Array.isArray(plgState.groups) && plgState.groups.length
       ? plgState.groups
@@ -1434,37 +1437,7 @@
     setTimeout(() => { b.disabled = false; }, 8000);
   });
 
-  /* ---- 管理后台的二维码 + 全栏设置静默常驻预热 ---- */
-  let qrUrl = null, qrWantUrl = '', qrScript = null;
-  function ensureQrLib(done) {
-    if (typeof window.qrcode === 'function') { if (done) done(); return; }
-    if (qrScript) { if (done) qrScript.addEventListener('load', done, { once: true }); return; }
-    const s = document.createElement('script');
-    qrScript = s;
-    s.src = '/qrcode.js';
-    s.onload = () => { qrScript = null; if (done) done(); };
-    s.onerror = () => { s.remove(); qrScript = null; qrUrl = null; };
-    document.head.appendChild(s);
-  }
-  addEventListener('ts-admin-url', e => {
-    const nextUrl = e.detail || '';
-    qrWantUrl = nextUrl;
-    if (nextUrl === qrUrl && (!nextUrl || typeof window.qrcode === 'function')) return;
-    const draw = () => {
-      if (!qrWantUrl) { qrUrl = ''; $('adminQr').innerHTML = ''; return; }
-      if (typeof window.qrcode !== 'function') { $('adminQr').innerHTML = ''; return; }
-      try {
-        const q = window.qrcode(0, 'M');
-        q.addData(qrWantUrl);
-        q.make();
-        $('adminQr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
-        qrUrl = qrWantUrl;
-      } catch (err) { qrUrl = null; $('adminQr').innerHTML = ''; }
-    };
-    if (!nextUrl || typeof window.qrcode === 'function') return draw();
-    ensureQrLib(draw);
-  });
-
+  /* ---- 全栏设置静默常驻预热 ---- */
   let prewarmed = false;
   async function prewarmAllSettings() {
     if (prewarmed) return;

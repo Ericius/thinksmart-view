@@ -4,6 +4,7 @@ Runs Blocking CLI calls in a worker thread off the asyncio event loop. Mirrors t
 nmcli escaping and saved-profile rollback so Settings -> Network works identically whether called
 through WebKit's message handler or over 127.0.0.1 HTTP.
 """
+import json
 import os
 import re
 import subprocess
@@ -314,6 +315,7 @@ def wifi_connect_sync(msg: dict, progress=None) -> dict:
             cmd += ['hidden', 'yes']
     ok, err = _run_nmcli_watched(cmd, progress)
     if ok:
+        wifi_apply_active_proxy_sync()
         return {'ok': True}
     reason = (
         'password' if 'Secrets were required' in err or 'no-secrets' in err or 'password' in err.lower() else
@@ -356,6 +358,54 @@ def wifi_forget_sync(msg: dict) -> dict:
     except (OSError, subprocess.SubprocessError):
         return {'ok': False}
     return {'ok': True}
+
+
+_NET_CTL_SCRIPT = '/usr/local/sbin/thinksmart-net-ctl'
+_ALLOWED_NET_CTL_ACTIONS = ('status', 'set-dns', 'set-proxy', 'test-proxy', 'apply-active')
+
+
+def _call_net_ctl(action: str, payload: dict | None = None, timeout: float = 22.0) -> dict:
+    if action not in _ALLOWED_NET_CTL_ACTIONS:
+        return {'ok': False, 'error': '未知网络操作'}
+    script = os.environ.get('TS_NET_CTL_BIN', _NET_CTL_SCRIPT)
+    cmd = [script, action] if os.geteuid() == 0 else ['sudo', '-n', script, action]
+    raw_in = json.dumps(payload or {}, ensure_ascii=False)
+    try:
+        r = subprocess.run(cmd, input=raw_in, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {'ok': False, 'error': f'网络助手调用失败：{str(exc)[:80]}'}
+    out = (r.stdout or '').strip()
+    if out:
+        try:
+            data = json.loads(out.splitlines()[-1])
+            if isinstance(data, dict):
+                return data
+        except ValueError:
+            pass
+    err = (r.stderr or out or '网络助手没有响应').strip()
+    return {'ok': False, 'error': err.splitlines()[-1][:120] if err else '网络助手没有响应'}
+
+
+def wifi_detail_sync(ssid: str = '') -> dict:
+    return _call_net_ctl('status', {'ssid': str(ssid or '')}, timeout=10.0)
+
+
+def wifi_set_dns_sync(msg: dict) -> dict:
+    _WIFI_STATUS_MEMO['at'] = 0.0
+    return _call_net_ctl('set-dns', msg if isinstance(msg, dict) else {}, timeout=25.0)
+
+
+def wifi_set_proxy_sync(msg: dict) -> dict:
+    _WIFI_STATUS_MEMO['at'] = 0.0
+    return _call_net_ctl('set-proxy', msg if isinstance(msg, dict) else {}, timeout=25.0)
+
+
+def wifi_test_proxy_sync(msg: dict) -> dict:
+    return _call_net_ctl('test-proxy', msg if isinstance(msg, dict) else {}, timeout=8.0)
+
+
+def wifi_apply_active_proxy_sync() -> dict:
+    return _call_net_ctl('apply-active', {}, timeout=10.0)
 
 
 # ---- AirPlay (ubuntu user systemd unit: thinksmart-airplay.service) ----

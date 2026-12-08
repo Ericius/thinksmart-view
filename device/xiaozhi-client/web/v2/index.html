@@ -131,20 +131,39 @@
       </section>
 
       <section class="sec" data-sec="net">
-        <div class="grp">Wi-Fi 网络<small>点选下方网络输入密码即可连接</small></div>
-        <div class="box" id="wifiCard">
-          <div class="rw">
-            <div class="lb"><b>当前 Wi-Fi</b><span id="wifiSub">正在读取…</span></div>
-            <button class="bt" type="button" id="netWifiScanBtn">刷新</button>
-            <button class="bt" type="button" id="netWifiHiddenBtn">手动添加</button>
-            <button class="bt solid" type="button" id="wifiBtn">全屏选网</button>
+        <div class="grp">当前网络<small>查看 IP、DNS 与网络代理状态</small></div>
+        <div class="box pad" id="wifiCard">
+          <div class="net-cur-hd">
+            <i class="net-cur-ico" id="netCurIcon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 9.5a13 13 0 0 1 18 0M6.3 13a8.4 8.4 0 0 1 11.4 0M9.5 16.3a3.8 3.8 0 0 1 5 0"/><circle cx="12" cy="19.5" r=".8" fill="currentColor"/></svg></i>
+            <div class="net-cur-txt"><b id="netCurSsid">正在读取 Wi-Fi…</b><span id="wifiSub">正在读取网络状态…</span></div>
+            <span class="net-badge" id="netCurBadge">检测中</span>
+          </div>
+          <div class="net-meta-grid" id="netCurMeta" hidden>
+            <div class="net-meta-item"><small>IP 地址</small><b id="netMetaIp">—</b></div>
+            <div class="net-meta-item"><small>路由器网关</small><b id="netMetaGw">—</b></div>
+            <div class="net-meta-item"><small>DNS</small><b id="netMetaDns">—</b></div>
+            <div class="net-meta-item"><small>代理</small><b id="netMetaProxy">未开启</b></div>
+          </div>
+          <div class="net-cur-acts" id="netCurActions" hidden>
+            <button class="bt" type="button" id="netDnsBtn">修改 DNS</button>
+            <button class="bt" type="button" id="netProxyBtn">配置代理</button>
+            <button class="bt solid" type="button" id="netDetailBtn">网络详情</button>
+          </div>
+        </div>
+        <div class="grp">附近 Wi-Fi<small>点选下方网络输入密码即可连接</small></div>
+        <div class="box" id="netWifiPickerCard">
+          <div class="rw net-picker-hd">
+            <div class="lb"><b>选择 Wi-Fi</b><span id="netWifiCount">正在搜索附近的网络…</span></div>
+            <div class="net-picker-btns">
+              <button class="bt" type="button" id="netWifiScanBtn">刷新</button>
+              <button class="bt" type="button" id="netWifiHiddenBtn">手动添加</button>
+              <button class="bt solid" type="button" id="wifiBtn">全屏选网</button>
+            </div>
           </div>
           <div class="rw col" id="netWifiListWrap">
             <div class="net-wifi-list" id="netWifiList"><div class="w-empty">正在搜索附近的 Wi-Fi…</div></div>
           </div>
         </div>
-        <div class="grp">统一管理后台<small>大模型、语音、可视对讲、拍题、传歌、Clash 与备份导出</small></div>
-        <div class="box pad" id="adminQrCard"><div class="qr"><div class="code" id="adminQr"></div><p>同一网络的手机扫码，或在浏览器打开<b id="ipNum"></b><span id="ipSub"></span></p></div></div>
       </section>
 
       <section class="sec" data-sec="voice">
@@ -152,7 +171,7 @@
         <div class="box">
           <button class="rw tap" id="setModel"><div class="lb"><b>回答用的模型</b></div><span class="val"><b id="setModelName">—</b><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
           <button class="rw tap" id="openChatSecBtn" type="button"><div class="lb"><b>近期对话记录</b><span>按模型查看问答记录，或直接打字/说话</span></div><span class="val">去对话<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
-          <button class="rw tap" id="openNetSecBtn" type="button"><div class="lb"><b>接口密钥、人设与联网搜索</b><span>手机扫码打开统一管理后台配置</span></div><span class="val">看二维码<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
+          <button class="rw tap" id="openNetSecBtn" type="button"><div class="lb"><b>接口密钥、人设与联网搜索</b><span>浏览器打开设备内网地址 :18091/admin/ 配置</span></div><span class="val">看地址<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
         </div>
         <div id="voiceBody"><div class="loading">正在读取…</div></div>
         <div class="grp">清除</div>
@@ -243,7 +262,7 @@
             <div class="rw"><div class="lb"><b id="updTitle">系统版本</b><span id="updSub"></span></div></div>
           </div>
           <div id="otaBox"></div>
-          <button class="rw tap" id="openBackupHintBtn" type="button"><div class="lb"><b>配置备份导出与恢复</b><span>在统一管理后台导出脱敏/完整备份包</span></div><span class="val">去扫码<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
+          <button class="rw tap" id="openBackupHintBtn" type="button"><div class="lb"><b>配置备份导出与恢复</b><span>在统一管理后台导出脱敏/完整备份包</span></div><span class="val">看地址<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
         </div>
         <div class="grp">重启和关机<small>点两下确认</small></div>
         <div class="box">
@@ -278,11 +297,101 @@
       <label class="w-field" id="wFieldSsid"><span>网络名称</span>
         <input id="wSsid" type="text" placeholder="输入 Wi-Fi 名称（SSID）" enterkeyhint="next" autocomplete="off" spellcheck="false"></label>
       <label class="w-field" id="wFieldPw"><span>密码</span>
-        <input id="wPw" type="password" maxlength="64" data-kb-enter="连接" autocomplete="off" spellcheck="false">
+        <input id="wPw" type="password" maxlength="64" data-kb-enter="连接" data-ts-num="1" autocomplete="off" spellcheck="false">
         <button class="w-eye" id="wEye" type="button">显示</button></label>
+      <div class="w-info-box" id="wInfoBox" hidden>
+        <div class="w-info-grid">
+          <div class="w-info-item"><small>IP 地址</small><b id="wInfoIp">—</b></div>
+          <div class="w-info-item"><small>路由器网关</small><b id="wInfoGw">—</b></div>
+          <div class="w-info-item"><small>DNS 服务器</small><b id="wInfoDns">—</b></div>
+          <div class="w-info-item"><small>系统代理</small><b id="wInfoProxy">未开启</b></div>
+        </div>
+        <div class="w-actions">
+          <button class="bt" type="button" id="wOpenDns">修改 DNS</button>
+          <button class="bt" type="button" id="wOpenProxy">配置代理</button>
+        </div>
+      </div>
       <div class="w-msg" id="wMsg"></div>
       <div class="w-actions"><button class="bt solid" id="wJoinBtn">连接</button>
         <button class="bt" id="wForget">忘记这个网络</button></div>
+    </div>
+  </section>
+  <section class="w-pane" id="wDns">
+    <div class="sheet-bar">
+      <button class="back" type="button" id="wDnsBack"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+      <h2>修改 DNS</h2><p id="wDnsSub"></p>
+    </div>
+    <div class="w-form">
+      <div class="seg wide" id="wDnsModeSeg" role="group" aria-label="DNS 获取方式">
+        <button type="button" data-dns-mode="auto">自动获取 (DHCP)</button>
+        <button type="button" data-dns-mode="manual">手动设置</button>
+      </div>
+      <div class="w-note" id="wDnsEffective">当前生效 DNS：—</div>
+      <div class="w-subsec" id="wDnsManualBox" hidden>
+        <div class="w-presets" id="wDnsPresets">
+          <button type="button" data-dns1="223.5.5.5" data-dns2="223.6.6.6"><b>阿里 DNS</b><small>223.5.5.5 · 223.6.6.6</small></button>
+          <button type="button" data-dns1="119.29.29.29" data-dns2="182.254.116.116"><b>腾讯 DNSPod</b><small>119.29.29.29 · 182.254.116.116</small></button>
+          <button type="button" data-dns1="114.114.114.114" data-dns2="114.114.115.115"><b>114 DNS</b><small>114.114.114.114 · 114.114.115.115</small></button>
+          <button type="button" data-dns1="1.1.1.1" data-dns2="8.8.8.8"><b>Cloudflare / Google</b><small>1.1.1.1 · 8.8.8.8</small></button>
+        </div>
+        <label class="w-field"><span>首选 DNS</span>
+          <input id="wDns1" type="text" inputmode="decimal" placeholder="例如 223.5.5.5" enterkeyhint="next" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+        <label class="w-field"><span>备用 DNS</span>
+          <input id="wDns2" type="text" inputmode="decimal" placeholder="可选，例如 119.29.29.29" data-kb-enter="保存" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <div class="w-msg" id="wDnsMsg"></div>
+      <div class="w-actions">
+        <button class="bt solid" type="button" id="wDnsSaveBtn">保存并生效</button>
+      </div>
+    </div>
+  </section>
+  <section class="w-pane" id="wProxy">
+    <div class="sheet-bar">
+      <button class="back" type="button" id="wProxyBack"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+      <h2>配置代理</h2><p id="wProxySub"></p>
+    </div>
+    <div class="w-form">
+      <div class="seg wide" id="wProxyModeSeg" role="group" aria-label="代理模式">
+        <button type="button" data-px-mode="none">关闭</button>
+        <button type="button" data-px-mode="manual">手动代理</button>
+        <button type="button" data-px-mode="pac">自动 (PAC)</button>
+      </div>
+      <div class="w-note" id="wProxyHint">关闭后将直连路由器网络，不影响本机已有功能服务。</div>
+      <div class="w-subsec" id="wProxyManualBox" hidden>
+        <div class="seg wide" id="wProxySchemeSeg" role="group" aria-label="代理协议">
+          <button type="button" data-px-scheme="http">HTTP 代理</button>
+          <button type="button" data-px-scheme="socks5">SOCKS5 代理</button>
+        </div>
+        <div class="w-presets">
+          <button type="button" id="wProxyPresetClash"><b>本机 Clash 端口</b><small>HTTP · 127.0.0.1 : 7890</small></button>
+          <button type="button" id="wProxyPresetGw"><b>旁路由 / 电脑代理</b><small>填入路由器或局域网主机端口</small></button>
+        </div>
+        <div class="w-field-row">
+          <label class="w-field"><span>主机地址</span>
+            <input id="wProxyHost" type="text" placeholder="IP 或域名，如 192.168.1.2" enterkeyhint="next" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+          <label class="w-field"><span>端口</span>
+            <input id="wProxyPort" type="text" inputmode="numeric" maxlength="5" placeholder="7890" enterkeyhint="done" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <label class="w-field"><span>绕过列表</span>
+          <input id="wProxyBypass" type="text" placeholder="可选附加绕过域名，本机与局域网始终直连" enterkeyhint="done" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+        <button class="w-auth-toggle" type="button" id="wProxyAuthToggle">用户名与密码（可选）</button>
+        <div class="w-subsec" id="wProxyAuthBody" hidden>
+          <label class="w-field"><span>用户名</span>
+            <input id="wProxyUser" type="text" maxlength="64" placeholder="无需认证请留空" enterkeyhint="next" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+          <label class="w-field"><span>密码</span>
+            <input id="wProxyPass" type="password" maxlength="128" placeholder="如需更改请输入新密码" enterkeyhint="done" data-ts-num="1" autocomplete="off" spellcheck="false">
+            <button class="w-eye" type="button" id="wProxyPwEye">显示</button></label>
+        </div>
+      </div>
+      <div class="w-subsec" id="wProxyPacBox" hidden>
+        <label class="w-field"><span>PAC 地址</span>
+          <input id="wProxyPacUrl" type="url" maxlength="256" placeholder="https://example.com/proxy.pac" data-kb-enter="保存" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <div class="w-msg" id="wProxyMsg"></div>
+      <div class="w-actions">
+        <button class="bt" type="button" id="wProxyTestBtn" hidden>测试连通</button>
+        <button class="bt solid" type="button" id="wProxySaveBtn">保存并生效</button>
+      </div>
     </div>
   </section>
 </div>

@@ -212,6 +212,28 @@ def _release_lock(fd) -> None:
         os.close(fd)
 
 
+def _active_wifi_http_proxy() -> str | None:
+    env_p = Path('/etc/thinksmart-wifi-proxy.env')
+    try:
+        if env_p.is_symlink() or not env_p.is_file():
+            return None
+        vals = {}
+        for line in env_p.read_text(encoding='utf-8').splitlines():
+            k, sep, v = line.strip().partition('=')
+            if sep and k:
+                vals[k.strip()] = v.strip()
+        if vals.get('TS_WIFI_PROXY_MODE') != 'manual' or vals.get('TS_WIFI_PROXY_SCHEME') != 'http':
+            return None
+        url = vals.get('TS_WIFI_PROXY_URL', '')
+        sp = urllib.parse.urlsplit(url)
+        if sp.scheme == 'http' and sp.hostname and sp.port:
+            with socket.create_connection((sp.hostname, int(sp.port)), timeout=0.35):
+                return url
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def _local_proxy_reachable() -> bool:
     try:
         with socket.create_connection(('127.0.0.1', 7890), timeout=0.35):
@@ -222,8 +244,12 @@ def _local_proxy_reachable() -> bool:
 
 def _build_routes(url: str, cfg: dict) -> list[tuple[str | None, str]]:
     routes: list[tuple[str | None, str]] = []
-    if cfg.get('use_local_proxy', True) and _local_proxy_reachable():
-        routes.append(('http://127.0.0.1:7890', url))
+    if cfg.get('use_local_proxy', True):
+        wifi_proxy = _active_wifi_http_proxy()
+        if wifi_proxy:
+            routes.append((wifi_proxy, url))
+        if _local_proxy_reachable():
+            routes.append(('http://127.0.0.1:7890', url))
     routes.append((None, url))
     return routes
 

@@ -465,6 +465,7 @@ def _wifi_connect_locked(msg, progress):
     ok, err = run_nmcli_watched(cmd, progress)
     _invalidate_wifi_memo()
     if ok:
+        _call_net_ctl('apply-active', timeout=10.0)
         return {'ok': True}
     reason =('password' if 'Secrets were required' in err or 'no-secrets' in err or 'password' in err.lower() else
               'notfound' if 'No network with SSID' in err else
@@ -507,6 +508,84 @@ def wifi_forget(msg, _progress):
         return {'ok': True}
 
 
+_NET_CTL_SCRIPT = '/usr/local/sbin/thinksmart-net-ctl'
+_ALLOWED_NET_CTL = ('status', 'set-dns', 'set-proxy', 'test-proxy', 'apply-active')
+
+
+def _call_net_ctl(action, payload=None, timeout=22.0):
+    if action not in _ALLOWED_NET_CTL:
+        return {'ok': False, 'error': '未知网络操作'}
+    script = os.environ.get('TS_NET_CTL_BIN', _NET_CTL_SCRIPT)
+    cmd = [script, action] if os.geteuid() == 0 else ['sudo', '-n', script, action]
+    try:
+        r = subprocess.run(cmd, input=json.dumps(payload or {}, ensure_ascii=False), capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {'ok': False, 'error': f'网络助手调用失败：{str(exc)[:80]}'}
+    out = (r.stdout or '').strip()
+    if out:
+        try:
+            data = json.loads(out.splitlines()[-1])
+            if isinstance(data, dict):
+                return data
+        except ValueError:
+            pass
+    err = (r.stderr or out or '网络助手没有响应').strip()
+    return {'ok': False, 'error': err.splitlines()[-1][:120] if err else '网络助手没有响应'}
+
+
+def wifi_detail(msg, _progress):
+    return _call_net_ctl('status', {'ssid': str(msg.get('ssid') or '') if isinstance(msg, dict) else ''}, timeout=10.0)
+
+
+def wifi_set_dns(msg, _progress):
+    with _WIFI_LOCK:
+        _invalidate_wifi_memo()
+        return _call_net_ctl('set-dns', msg if isinstance(msg, dict) else {}, timeout=25.0)
+
+
+def wifi_set_proxy(msg, _progress):
+    with _WIFI_LOCK:
+        _invalidate_wifi_memo()
+        return _call_net_ctl('set-proxy', msg if isinstance(msg, dict) else {}, timeout=25.0)
+
+
+def wifi_test_proxy(msg, _progress):
+    return _call_net_ctl('test-proxy', msg if isinstance(msg, dict) else {}, timeout=8.0)
+
+
+def _apply_webkit_wifi_proxy(context):
+    if context is None or not hasattr(context, 'set_network_proxy_settings'):
+        return
+    env_p = '/etc/thinksmart-wifi-proxy.env'
+    vals = {}
+    try:
+        if os.path.isfile(env_p) and not os.path.islink(env_p):
+            with open(env_p, encoding='utf-8') as f:
+                for line in f:
+                    k, sep, v = line.strip().partition('=')
+                    if sep and k:
+                        vals[k.strip()] = v.strip()
+    except OSError:
+        vals = {}
+    try:
+        if vals.get('TS_WIFI_PROXY_MODE') == 'manual' and vals.get('TS_WIFI_PROXY_URL'):
+            uri = vals['TS_WIFI_PROXY_URL']
+            if uri.startswith('socks5h://'):
+                uri = 'socks5://' + uri[len('socks5h://'):]
+            raw_np = vals.get('NO_PROXY', '')
+            ignore = []
+            for tok in ('127.0.0.1', 'localhost', '::1', '*.local', '192.168.0.0/16', '10.0.0.0/8', '172.16.0.0/12', *raw_np.split(',')):
+                s = tok.strip()
+                if s and s not in ignore:
+                    ignore.append('*' + s if s.startswith('.') else s)
+            settings_obj = WebKit2.NetworkProxySettings.new(uri, ignore)
+            context.set_network_proxy_settings(WebKit2.NetworkProxyMode.CUSTOM, settings_obj)
+        else:
+            context.set_network_proxy_settings(WebKit2.NetworkProxyMode.DEFAULT, None)
+    except Exception as exc:
+        print(f'thinksmart-kiosk: webkit proxy sync skipped: {exc}', flush=True)
+
+
 def run_command(handler, msg, progress):
     try:
         r = handler(msg, progress)
@@ -516,7 +595,16 @@ def run_command(handler, msg, progress):
 
 
 LOOPBACK = ('127.0.0.1', 'localhost', '::1')
-WIFI_COMMANDS = {'wifi_status': wifi_status, 'scan': wifi_scan, 'connect': wifi_connect, 'forget': wifi_forget}
+WIFI_COMMANDS = {
+    'wifi_status': wifi_status,
+    'scan': wifi_scan,
+    'connect': wifi_connect,
+    'forget': wifi_forget,
+    'wifi_detail': wifi_detail,
+    'set_dns': wifi_set_dns,
+    'set_proxy': wifi_set_proxy,
+    'test_proxy': wifi_test_proxy,
+}
 WELCOME_COMMANDS = dict(WIFI_COMMANDS, orient=lambda _m, _p: {'ok': True, 'orient': read_orient()})
 
 
@@ -1166,6 +1254,7 @@ def main():
     manager.get_cookie_manager().set_persistent_storage(
         os.path.join(data_dir, 'cookies.sqlite'), WebKit2.CookiePersistentStorage.SQLITE)
     context = WebKit2.WebContext.new_with_website_data_manager(manager)
+    _apply_webkit_wifi_proxy(context)
     if hasattr(context, 'set_cache_model') and hasattr(WebKit2, 'CacheModel'):
         try:
             context.set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)
@@ -1355,6 +1444,8 @@ def main():
             st = page_status() if (commands is WELCOME_COMMANDS and msg.get('cmd') != 'orient') else None
 
             def done():
+                if r.get('ok') and msg.get('cmd') in ('set_proxy', 'connect'):
+                    _apply_webkit_wifi_proxy(context)
                 if view.get_uri() != uri:
                     return False
                 run_js('thinksmartReply', r)
