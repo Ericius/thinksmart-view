@@ -75,7 +75,7 @@ class BasePageTests(unittest.TestCase):
     def test_parameters_are_on_the_page(self):
         for i in ('brightRange', 'brightModeSeg', 'brightPresets', 'themeSeg', 'orientSeg', 'offSwitch', 'offMinutes', 'volRange',
                   'airplayCard', 'airplaySwitch', 'btSwitch', 'setModel', 'clearBtn', 'clearMemBtn',
-                  'wifiBtn', 'netWifiList', 'wxMainInp', 'wxExtraInp', 'facts', 'powerBtn'):
+                  'netWifiList', 'wxMainInp', 'wxExtraInp', 'facts', 'powerBtn'):
             self.assertIn(f'id="{i}"', self.html)
         # 闹钟只在主页「闹钟留言」里管；多余入口与旧「睡眠」分类已移除
         for i in ('alarmVolRange', 'alarmList', 'tones', 'mkOpen', 'missedBox', 'sleepSwitch', 'reportPill',

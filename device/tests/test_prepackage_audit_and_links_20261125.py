@@ -266,7 +266,7 @@ asyncio.run(run())
         for fn in ("__tsGoHome", "__tsOpenHomeSleep", "__tsOpenHomeFocus", "__tsOpenHomeWeather"):
             self.assertIn(fn, ov_js)
         self.assertIn("d.openSleep", home_html)
-        for tok in ('data-c="open-weather"', 'data-c="open-music"', 'data-c="open-focus"'):
+        for tok in ('data-c="open-music"', 'data-c="open-focus"'):
             self.assertIn(tok, cli_html + set_js)
 
         # Admin cross-links & backup card

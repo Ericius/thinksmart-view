@@ -292,10 +292,12 @@ class ClientWifiRouteAndLayoutTests(unittest.TestCase):
         used |= {x for t in re.findall(r"slider\('(\w+)', '(\w+)'", js) for x in t}
         self.assertEqual(used - ids, {'pending'})
 
-        for req_id in ('netDnsBtn', 'netProxyBtn', 'netDetailBtn', 'wOpenDns', 'wOpenProxy', 'wDns', 'wProxy', 'wDns1', 'wProxyHost'):
+        for req_id in ('netDnsBtn', 'netProxyBtn', 'wOpenDns', 'wOpenProxy', 'wDns', 'wProxy', 'wDns1', 'wProxyHost'):
             self.assertIn(f'id="{req_id}"', html)
-        for removed_id in ('adminQrCard', 'adminQr'):
+        for removed_id in ('adminQrCard', 'adminQr', 'netDetailBtn', 'wifiBtn'):
             self.assertNotIn(f'id="{removed_id}"', html)
+        self.assertNotIn('data-c="open-weather"', html)
+        self.assertNotIn('data-c="tutor"', set_js)
 
     def test_client_web_wifi_detail_dns_proxy_routes(self):
         client_root = _resolve('/opt/thinksmart/client/current', 'xiaozhi-client')

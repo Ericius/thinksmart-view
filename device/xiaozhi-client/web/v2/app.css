@@ -394,14 +394,14 @@ html.tskb-open .w-form { padding-bottom: 300px; }
 .net-meta-item { padding: 10px 14px; border-radius: 16px; background: var(--ctl); min-width: 0; overflow: hidden; }
 .net-meta-item small { display: block; font-size: 15px; line-height: 20px; color: var(--t3); }
 .net-meta-item b { display: block; margin-top: 2px; font-size: 17px; line-height: 23px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.net-cur-acts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; min-width: 0; }
+.net-cur-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; min-width: 0; }
 .net-cur-acts[hidden] { display: none; }
 .net-cur-acts .bt { min-width: 0; width: 100%; padding: 0 10px; font-size: 17px; }
 .net-picker-hd { gap: 12px; min-width: 0; }
 .net-picker-btns { display: flex; align-items: center; gap: 10px; flex: none; }
 html.ts-portrait .net-picker-hd { flex-wrap: wrap; row-gap: 10px; }
 html.ts-portrait .net-picker-hd .lb { flex: 1 1 100%; }
-html.ts-portrait .net-picker-btns { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+html.ts-portrait .net-picker-btns { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 html.ts-portrait .net-picker-btns .bt { min-width: 0; width: 100%; padding: 0 10px; font-size: 17px; }
 .net-wifi-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; min-width: 0; max-height: 360px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; padding: 2px 0; }
 .net-wifi-list::-webkit-scrollbar { display: none; }

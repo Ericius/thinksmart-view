@@ -946,7 +946,6 @@ async function loadWifiDetail(ssid = '') {
 }
 
 async function renderWifiCard() {
-  $('wifiBtn').hidden = false;
   const r = await shellCall('wifi_status');
   wifiCurStatus = r;
   $('wifiSub').textContent = !r.ok ? '正在准备无线网卡状态…'
@@ -954,12 +953,6 @@ async function renderWifiCard() {
     : '未连接 Wi-Fi · 请在下方点选网络填密码连接';
   renderWifiDetail();
   if (r.ok && r.ssid) loadWifiDetail(r.ssid);
-}
-function openWifi() {
-  $('wifi').classList.add('on');
-  syncSheetOpenClass();
-  wifiList();
-  wifiScan();
 }
 function openWifiJoinDirect(net, hidden) {
   $('wifi').classList.add('on');
@@ -1158,7 +1151,7 @@ async function wifiConnect() {
     wifiPaneTimer = setTimeout(() => {
       wifiPaneTimer = 0;
       if (!wifi.busy && wifi.target === curTarget && $('wifi').classList.contains('on') && $('wJoin').classList.contains('on')) {
-        wifiList(); wifiScan();
+        closeWifi();
       }
     }, 1500);
     return;
@@ -1209,15 +1202,14 @@ async function wifiForget() {
   wifiPaneTimer = setTimeout(() => {
     wifiPaneTimer = 0;
     if (!wifi.busy && wifi.target === curTarget && $('wifi').classList.contains('on') && $('wJoin').classList.contains('on')) {
-      wifiList(); wifiScan();
+      closeWifi();
     }
   }, 1400);
 }
-$('wifiBtn').addEventListener('click', openWifi);
 $('wClose').addEventListener('click', closeWifi);
 $('wScan').addEventListener('click', wifiScan);
 $('wHidden').addEventListener('click', () => wifiJoin(null, true));
-$('wBack').addEventListener('click', () => { if (!wifi.busy) wifiList(); });
+$('wBack').addEventListener('click', () => { if (!wifi.busy) closeWifi(); });
 $('wForget').addEventListener('click', wifiForget);
 $('wJoinBtn').addEventListener('click', wifiConnect);
 // On pointerdown, not click: cancelling a touch's pointerdown (to keep the field focused and the system
@@ -1499,10 +1491,6 @@ async function saveWifiProxy() {
 
 $('netDnsBtn').addEventListener('click', () => openWifiDns('net'));
 $('netProxyBtn').addEventListener('click', () => openWifiProxy('net'));
-$('netDetailBtn').addEventListener('click', () => {
-  const act = wifi.nets.find(n => n.active) || { ssid: (wifiDetail && wifiDetail.ssid) || (wifiCurStatus && wifiCurStatus.ssid) || '', signal: (wifiCurStatus && wifiCurStatus.signal) || 80, secure: true, active: true, saved: true };
-  if (act.ssid) openWifiJoinDirect(act, false);
-});
 $('wOpenDns').addEventListener('click', () => openWifiDns('join'));
 $('wOpenProxy').addEventListener('click', () => openWifiProxy('join'));
 $('wDnsBack').addEventListener('click', () => {

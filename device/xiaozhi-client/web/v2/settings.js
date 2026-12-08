@@ -842,7 +842,6 @@
     const flags = window.__tsPlugins || {};
     const studyOn = flags.study !== false;
     const focusOn = flags.focus !== false;
-    const tutorOn = flags.tutor !== false;
     const s = D.study;
     if (studyOn && s === undefined) return;
     let html = '';
@@ -875,11 +874,8 @@
       }
       html += box(inner);
     }
-    if (tutorOn) {
-      html += grp('AI 讲题') + box(`<button type="button" class="rw tap" data-c="tutor"><div class="lb"><b>讲题设置</b><span>年级、讲解声音、高拍仪方向和补光，在讲题页右上角</span></div><span class="val">打开讲题<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>`);
-    }
     if (!html) {
-      html = '<div class="loading">学习与讲题相关功能已在「插件中心」关闭</div>';
+      html = '<div class="loading">学习陪伴相关功能已在「插件中心」关闭</div>';
     }
     put('studyBody', html);
   }
