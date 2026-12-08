@@ -179,7 +179,7 @@
 伶	líng
 伸	shēn
 伺	cì,sì
-似	shì,sì
+似	sì,shì
 伽	gā,jiā,qié
 佃	diàn,tián
 但	dàn,tǎn,yàn
@@ -194,7 +194,7 @@
 佘	shé
 余	yú,yù,tú,xú
 佚	yì,dié
-佛	fú,fó,bó,bì
+佛	fó,fú,bó,bì
 作	zuò,zuō,zuó
 佝	gōu,kòu,jū
 佞	nìng
@@ -472,7 +472,7 @@
 剁	duò
 剂	jì
 剃	tì
-削	xuē,xiāo,qiào,shào
+削	xiāo,xuē,qiào,shào
 剌	lá,là
 前	qián,jiǎn
 剐	guǎ
@@ -779,7 +779,7 @@
 哏	gén,hěn
 哐	kuāng,qiāng
 哑	yǎ,yā
-哒	dá,dā
+哒	dā,dá
 哓	xiāo
 哔	bì
 哕	huì,yuě
@@ -1427,7 +1427,7 @@
 尺	chǐ,chě
 尻	kāo
 尼	ní,nǐ
-尽	jǐn,jìn
+尽	jìn,jǐn
 尾	wěi,yǐ
 尿	niào,suī
 局	jú

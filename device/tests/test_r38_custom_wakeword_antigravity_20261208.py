@@ -113,12 +113,15 @@ class CustomWakeWordRulesTests(unittest.TestCase):
         abab = wk.analyze_wake_word('冰川冰川')
         self.assertTrue(abab['ok'], abab)
 
-        # Same-tone soft warning
+        # Same-tone soft warning & multi-neutral-tone soft warning
         flat = wk.analyze_wake_word('天天开心')
         self.assertTrue(flat['ok'])
         self.assertTrue(flat['warnings'], 'Same tone 1-1-1-1 should warn gently')
+        multi_neutral = wk.analyze_wake_word('你的我的')
+        self.assertTrue(multi_neutral['ok'])
+        self.assertTrue(any('轻声' in w for w in multi_neutral['warnings']))
 
-        # Rule 4: Polyphone preview & override switching
+        # Rule 4: Polyphone preview & override switching & everyday defaults
         p_def = wk.analyze_wake_word('你好小乐')
         self.assertTrue(p_def['ok'])
         self.assertTrue(p_def['chars'][3]['poly'])
@@ -132,6 +135,16 @@ class CustomWakeWordRulesTests(unittest.TestCase):
 
         p_bad_read = wk.analyze_wake_word('你好小乐', ['nǐ', 'hǎo', 'xiǎo', 'zā'])
         self.assertFalse(p_bad_read['ok'])
+
+        for ch, exp_py in (('佛', 'fó'), ('哒', 'dā'), ('似', 'sì'), ('尽', 'jìn'), ('削', 'xiāo')):
+            self.assertEqual(wk._load_table()[ch][0], exp_py)
+
+        # Raw keyword strict validation
+        for bad_raw in ('x @别的', 'A @你好小智', '○ @你好小智', 'n ǐ h ǎo @你好小智', 'b b b b @你好小智', 'n ǐ h ǎo @你好'):
+            self.assertFalse(wk.is_valid_raw_keyword(bad_raw)[0], f'Should reject malformed raw keyword {bad_raw!r}')
+        self.assertTrue(wk.is_valid_raw_keyword(wk.PRESETS[0][0])[0])
+        self.assertTrue(wk.is_valid_raw_keyword(p_yue['raw'])[0])
+        self.assertTrue(wk.is_valid_raw_keyword(wk.analyze_wake_word('女儿乖巧')['raw'])[0])
 
     def test_all_pinyin_table_entries_tokenize_into_kws_tokens(self):
         table = wk._load_table()
@@ -155,9 +168,11 @@ class CustomWakeWordRulesTests(unittest.TestCase):
         self.assertNotIn('wake_templates', v)
         self.assertEqual([w['label'] for w in v['wake_words']], ['你好小智', '小爱同学', '你好豆包'])
 
-        # Cannot activate 3 wake words
+        # Cannot activate 3 wake words or malformed raw keyword
         with self.assertRaises(ValueError):
             assistant.normalize(base_cfg, {'wake_words': [p[0] for p in wk.PRESETS]})
+        with self.assertRaises(ValueError):
+            assistant.normalize(base_cfg, {'wake_words': ['x @别的']})
 
         # Add custom word #1 -> auto-activated (total 2 active)
         m1 = assistant.build_custom_mutation(base_cfg, 'add', text='你好冰川', activate=True)
@@ -189,9 +204,16 @@ class CustomWakeWordRulesTests(unittest.TestCase):
         self.assertEqual(mdel['patch']['wake_words'], [wk.PRESETS[0][0]])
         self.assertNotIn(m1['item']['raw'], mdel['patch']['custom_wake_words'])
 
-        # Wake verify short_name handles new suffixes
+        # Wake verify short_name handles new suffixes & polyphone + '啰'
         self.assertEqual(wake_verify._short_name('冰川精灵'), '冰川')
         self.assertEqual(wake_verify._short_name('嘿呀冰川'), '冰川')
+        m_poly = wake_verify.Matcher(['n ǐ h ǎo x iǎo y uè @你好小乐'])
+        self.assertTrue(m_poly.judge('你好小月')[0])
+        self.assertTrue(m_poly.judge('你好小乐')[0])
+        self.assertFalse(m_poly.judge('你好小妹今天天气怎么样')[0])
+        m_luo = wake_verify.Matcher(['n ǐ h ǎo l uō s uō @你好啰嗦', 'x iǎo l uó t óng x ué @小啰同学'])
+        self.assertTrue(m_luo.judge('你好啰嗦')[0])
+        self.assertTrue(m_luo.judge('小罗同学')[0])
 
     @unittest.skipIf(sherpa_onnx is None or not KWS_MODEL_DIR.is_dir(), 'sherpa_onnx + kws-zh required on device')
     def test_real_sherpa_onnx_builds_custom_wake_words(self):
@@ -210,6 +232,12 @@ class CustomWakeWordRulesTests(unittest.TestCase):
         for i in range(0, len(samples), 2):
             kws = Kws(str(KWS_MODEL_DIR), samples[i:i + 2], score=2.0, threshold=0.25, paths=8, gain_db=10)
             self.assertIsNotNone(kws)
+
+        # Invalid token must raise clean ValueError rather than aborting inside sherpa_onnx C++
+        with self.assertRaises(ValueError):
+            Kws(str(KWS_MODEL_DIR), ['BADTOKEN @坏词'])
+        with self.assertRaises(ValueError):
+            Kws(str(KWS_MODEL_DIR), [])
 
 
 class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
@@ -243,6 +271,8 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
                 self.verifier = None
                 self.backlog = None
                 self._wake_test_until = 0.0
+                self.keys = types.SimpleNamespace(mic_on=True)
+                self.wake_calls = []
                 self.events = types.SimpleNamespace(publish=lambda name, data: published.append((name, data)))
 
             def _intercom_active(self):
@@ -251,13 +281,16 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
             def play(self, sound):
                 played.append(sound)
 
+            async def _check_wake(self, label, audio):
+                return await self.verifier(label, audio)
+
             async def set_assistant(self, changes):
                 patch = assistant.normalize(self.cfg, changes)
                 self.cfg.update(patch)
                 return assistant.view(self.cfg)
 
-            async def wake(self, *a, **k):
-                raise AssertionError('wake() must NOT run while wake_test is active!')
+            async def wake(self, source='button', **k):
+                self.wake_calls.append(source)
 
         async def _run():
             fc = _FakeClient()
@@ -288,11 +321,40 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
                 self.assertTrue((await r_test.json())['active'])
 
                 # Simulated wake trigger during wake_test mode publishes wake_test without starting chat
+                # and clears _wake_test_until so the next voice_wake wakes normally
                 await fc.voice_wake('你好冰川', None)
                 self.assertEqual(played, ['wake_plain'])
+                self.assertEqual(fc.wake_calls, [])
                 self.assertEqual(published[-1], ('wake_test', {
                     'ok': True, 'label': '你好冰川', 'text': '', 'verified': False, 'at': published[-1][1]['at'],
                 }))
+                await fc.voice_wake('你好冰川', None)
+                self.assertEqual(fc.wake_calls, ['voice'])
+
+                # Rejected wake_verify during wake_test plays 'miss' (not 'wake_plain') and publishes ok=False
+                fc.verifier = lambda _lbl, _aud: asyncio.sleep(0, result={'ok': False, 'text': '小美'})
+                r_test2 = await cli.post('/api/settings/wake/test', json={'action': 'start'})
+                self.assertEqual(r_test2.status, 200)
+                await fc.voice_wake('你好冰川', None)
+                self.assertEqual(played[-1], 'miss')
+                self.assertFalse(published[-1][1]['ok'])
+                fc.verifier = None
+
+                # Active ring (starting during wake_test) bypasses wake_test and triggers normal wake()
+                fc.wake_calls.clear()
+                r_test3 = await cli.post('/api/settings/wake/test', json={'action': 'start'})
+                self.assertEqual(r_test3.status, 200)
+                fc.ring = 'alarm'
+                await fc.voice_wake('你好冰川', None)
+                self.assertEqual(fc.wake_calls, ['voice'])
+                fc.ring = None
+                fc.stop_wake_test()
+
+                # Hardware mic switch off rejects starting wake_test with 409
+                fc.keys.mic_on = False
+                r_muted = await cli.post('/api/settings/wake/test', json={'action': 'start'})
+                self.assertEqual(r_muted.status, 409)
+                fc.keys.mic_on = True
 
                 r_del = await cli.post('/api/settings/wake/custom', json={'action': 'delete', 'raw': j_add['item']['raw']})
                 self.assertEqual(r_del.status, 200)
@@ -332,6 +394,11 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
                 cli = TestClient(srv)
                 await cli.start_server()
                 try:
+                    reload_calls = []
+                    async def _cap_reload(sections, reset_device_llm=False):
+                        reload_calls.append(sections)
+                        return 'ok'
+                    adm._notify_hub_reload = _cap_reload
                     origin = f'http://127.0.0.1:{srv.port}'
                     hdr = {'Origin': origin, 'X-TS-Admin': '1'}
                     r_p = await cli.post('/admin/api/wake/preview', headers=hdr, json={'text': '你好小乐', 'readings': ['nǐ', 'hǎo', 'xiǎo', 'yuè']})
@@ -346,12 +413,14 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
                     self.assertTrue(ja['ok'])
                     self.assertEqual(len(ja['voice']['wakeup']['custom_wake_words']), 1)
                     self.assertEqual(len(ja['voice']['wakeup']['wake_words']), 2)
+                    self.assertTrue(reload_calls and isinstance(reload_calls[-1], list), f'Bad reload args: {reload_calls}')
 
                     r_d = await cli.post('/admin/api/wake/custom', headers=hdr, json={'action': 'delete', 'raw': jp['raw']})
                     self.assertEqual(r_d.status, 200)
                     jd = await r_d.json()
                     self.assertEqual(jd['voice']['wakeup']['custom_wake_words'], [])
                     self.assertEqual(jd['voice']['wakeup']['wake_words'], [wk.PRESETS[0][0]])
+                    self.assertIn('X-TS-Skip-Hub-Sync', ADMIN_PY.read_text(encoding='utf-8'))
                 finally:
                     await cli.close()
 
@@ -376,15 +445,27 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
         self.assertIn('/api/settings/wake/test', set_js)
         self.assertIn('wk-rules', set_js)
         self.assertNotIn('wk-tpl', set_js)
+        self.assertIn('return exec()', set_js)
+        self.assertIn('maxlength="24"', set_js)
+        self.assertIn('compositionstart', set_js)
+        self.assertIn('isComposing', set_js)
+        self.assertIn('syncPendingAssistant', set_js)
         self.assertIn('ts-wake-test', app_js)
         self.assertIn('api/wake/preview', adm_html)
         self.assertIn('api/wake/custom', adm_html)
         self.assertIn('wk-adm-rules', adm_html)
+        self.assertIn('return exec()', adm_html)
+        self.assertIn('maxlength="24"', adm_html)
+        self.assertIn('compositionstart', adm_html)
+        self.assertIn('isComposing', adm_html)
         self.assertNotIn('wkTplBar', adm_html)
         self.assertNotIn('var(--ink)', adm_html)
         adm_py_txt = ADMIN_PY.read_text(encoding='utf-8')
         self.assertIn('小爱同学', adm_py_txt)
         self.assertIn('你好豆包', adm_py_txt)
+        if DEV_DIR is not None:
+            ah_p = DEV_DIR / 'xiaozhi-hub/main/xiaozhi-server/core/admin/admin_handler.py'
+            self.assertIn('isinstance(raw_secs, (list, tuple))', ah_p.read_text(encoding='utf-8'))
 
         for m in re.finditer(r'(\d+\.\d+)\s*px', css_txt):
             self.fail(f'Decimal px in v2/app.css: {m.group(0)}')

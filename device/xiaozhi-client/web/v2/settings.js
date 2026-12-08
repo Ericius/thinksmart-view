@@ -81,28 +81,40 @@
     paint();
   }
   const inflightVals = {};
+  const inflightProm = {};
   async function flush(part) {
     const p = pending[part];
-    if (!p || inflight[part]) return;
+    if (!p || inflight[part]) return inflightProm[part];
     clearTimeout(p.timer);
     delete pending[part];
     inflight[part] = true;
     inflightVals[part] = p.values;
     setSaveBadge('busy');
-    try {
-      const j = await api('/api/settings', { part, values: p.values });
-      take(j);
-      if (!j.ok) { setSaveBadge(''); toast(j.error || '没保存上', 'error'); }
-      else {
-        if (!pending[part]) setSaveBadge('ok');
-        if (j.note) toast(j.note);
+    const run = (async () => {
+      try {
+        const j = await api('/api/settings', { part, values: p.values });
+        take(j);
+        if (!j.ok) { setSaveBadge(''); toast(j.error || '没保存上', 'error'); }
+        else {
+          if (!pending[part]) setSaveBadge('ok');
+          if (j.note) toast(j.note);
+        }
+        if (!j.ok && !(part in j)) load(part, true);
+      } finally {
+        delete inflight[part];
+        delete inflightVals[part];
+        delete inflightProm[part];
+        paint();
+        if (pending[part]) return flush(part);
       }
-      if (!j.ok && !(part in j)) load(part, true);
-    } finally {
-      delete inflight[part];
-      delete inflightVals[part];
-      paint();
-      if (pending[part]) flush(part);
+    })();
+    inflightProm[part] = run;
+    return run;
+  }
+  async function syncPendingAssistant() {
+    while (pending.assistant || inflightProm.assistant) {
+      if (inflightProm.assistant) await inflightProm.assistant;
+      else if (pending.assistant) await flush('assistant');
     }
   }
   const val = (part, key, fallback) => (
@@ -139,7 +151,7 @@
       b.classList.toggle('on', b.dataset.v === grpIdx);
     }
   }
-  const wkCustom = { text: '', readings: null, preview: null, busy: false, seq: 0, timer: 0, armedDel: null };
+  const wkCustom = { text: '', readings: null, preview: null, busy: false, composing: false, seq: 0, timer: 0, armedDel: null };
   let wkTestActive = false, wkTestLeft = 0, wkTestTick = 0, wkTestMsg = '', wkTestKind = '';
 
   function stopWakeTest(notifyServer) {
@@ -170,6 +182,7 @@
   }
   async function startWakeTest() {
     if (wkTestActive) { stopWakeTest(true); return; }
+    await syncPendingAssistant();
     const j = await api('/api/settings/wake/test', { action: 'start' });
     if (!j || !j.ok) {
       wkTestKind = 'bad';
@@ -257,7 +270,7 @@
       wkCustom.readings = null;
       wkCustom.preview = null;
       paintWakePreview();
-      return;
+      return Promise.resolve();
     }
     const exec = async () => {
       const mySeq = ++wkCustom.seq;
@@ -275,8 +288,8 @@
       paintWakePreview();
     };
     paintWakePreview();
-    if (immediate) exec();
-    else wkCustom.timer = setTimeout(exec, 140);
+    if (immediate) return exec();
+    wkCustom.timer = setTimeout(exec, 140);
   }
 
   async function addCustomWakeWord() {
@@ -294,6 +307,7 @@
     paintWakePreview();
     setSaveBadge('busy');
     try {
+      await syncPendingAssistant();
       const j = await api('/api/settings/wake/custom', {
         action: 'add',
         text: raw,
@@ -301,7 +315,7 @@
         activate: true,
       });
       if (j && j.ok) {
-        if (j.assistant) D.assistant = j.assistant;
+        if (j.assistant) { D.assistant = j.assistant; loadedAt.assistant = Date.now(); }
         wkCustom.text = '';
         wkCustom.readings = null;
         wkCustom.preview = null;
@@ -326,9 +340,19 @@
     wkCustom.busy = true;
     setSaveBadge('busy');
     try {
+      if (pending.assistant && pending.assistant.values && Array.isArray(pending.assistant.values.wake_words)) {
+        const filtered = pending.assistant.values.wake_words.filter(w => w !== rawVal);
+        if (filtered.length) pending.assistant.values.wake_words = filtered;
+        else delete pending.assistant.values.wake_words;
+        if (!Object.keys(pending.assistant.values).length) {
+          clearTimeout(pending.assistant.timer);
+          delete pending.assistant;
+        }
+      }
+      await syncPendingAssistant();
       const j = await api('/api/settings/wake/custom', { action: 'delete', raw: rawVal });
       if (j && j.ok) {
-        if (j.assistant) D.assistant = j.assistant;
+        if (j.assistant) { D.assistant = j.assistant; loadedAt.assistant = Date.now(); }
         setSaveBadge('ok');
         toast(j.note || '已删除自定义唤醒词');
         paintVoice();
@@ -354,8 +378,8 @@
         + box('<div id="wkWordsHost"></div><div id="wkCustomHost"></div><div id="wkSensHost"></div>')
         + '<div id="wkVoiceRestHost"></div>');
       put('wkCustomHost', `<div class="rw col wk-custom">`
-        + `<div class="lb"><b>自定义唤醒词</b><span>最多保存 5 个 · 添加后免重启热生效</span></div>`
-        + `<div class="wk-inp-row"><input class="sub-inp" id="wkCustomInp" type="text" maxlength="5" data-kb-lang="zh" enterkeyhint="done" data-kb-enter="添加" autocomplete="off" spellcheck="false" placeholder="输入 4～5 个常用简体汉字"><button type="button" class="bt solid" id="wkAddBtn" disabled>添加并启用</button></div>`
+        + `<div class="lb"><b>自定义唤醒词</b><span id="wkCustomSub">最多保存 5 个 · 添加后免重启热生效</span></div>`
+        + `<div class="wk-inp-row"><input class="sub-inp" id="wkCustomInp" type="text" maxlength="24" data-kb-lang="zh" enterkeyhint="done" data-kb-enter="添加" autocomplete="off" spellcheck="false" placeholder="输入 4～5 个常用简体汉字"><button type="button" class="bt solid" id="wkAddBtn" disabled>添加并启用</button></div>`
         + `<div class="wk-rules">`
         + `<div><b>字数限制：</b>固定 4 或 5 个汉字（其他字数不可用）</div>`
         + `<div><b>字符限制：</b>仅限常用简体汉字，不支持英文、数字、空格或标点</div>`
@@ -365,12 +389,20 @@
         + `<div class="wk-prev" id="wkPreviewBox"></div>`
         + `<div class="wk-test-row"><button type="button" class="bt" id="wkTestBtn">试喊检测</button><span class="wk-test-msg" id="wkTestMsg"></span></div>`
         + `</div>`);
-      $('wkCustomInp').addEventListener('input', () => {
+      $('wkCustomInp').addEventListener('compositionstart', () => { wkCustom.composing = true; });
+      $('wkCustomInp').addEventListener('compositionend', () => {
+        wkCustom.composing = false;
+        wkCustom.readings = null;
+        requestWakePreview(false);
+      });
+      $('wkCustomInp').addEventListener('input', e => {
+        if (wkCustom.composing || (e && e.isComposing)) return;
         wkCustom.readings = null;
         requestWakePreview(false);
       });
       $('wkCustomInp').addEventListener('keydown', e => {
         if (e.key === 'Enter') {
+          if (wkCustom.composing || e.isComposing || e.keyCode === 229) return;
           e.preventDefault();
           addCustomWakeWord();
         }
@@ -381,6 +413,9 @@
       paintWakePreview();
       paintWakeTest();
     }
+    const maxCust = Number(a.max_custom_wake_words || 5);
+    const customCnt = a.wake_words.filter(w => w.custom).length;
+    if ($('wkCustomSub')) $('wkCustomSub').textContent = `已保存 ${customCnt} / ${maxCust} 个 · 添加后免重启热生效`;
 
     const wordsHtml = `<div class="rw col"><div class="lb"><b>唤醒词</b><span>已选 ${words.length} / ${maxAct} 个 · 最多同时启用 ${maxAct} 个，至少留 1 个</span></div>`
       + `<div class="wk-grid">${a.wake_words.map(w => {
@@ -1088,10 +1123,6 @@
     }
     paint();
   });
-  const wkCloseObs = new MutationObserver(() => {
-    if (!$('settings').classList.contains('on')) stopWakeTest(true);
-  });
-  wkCloseObs.observe($('settings'), { attributes: true, attributeFilter: ['class'] });
   addEventListener('ts-voice-tool', e => {
     const t = e && e.detail;
     if (!t || t.source === 'hub') return;
@@ -1135,6 +1166,7 @@
       sysTimer = setInterval(() => { if (cur === 'sys' && !document.hidden) load('system', true); }, 10000);
       paint();
     } else {
+      stopWakeTest(true);
       stopOtaPoll();
       for (const p of Object.keys(pending)) flush(p);
       clearCitySearch('main');

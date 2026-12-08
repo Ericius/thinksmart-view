@@ -732,7 +732,7 @@ class AdminHandler:
         return self._json({"ok": True, "results": await self._kiosk_reload(body.get("sections") or [], body)})
 
     async def _kiosk_reload(self, raw_secs, body) -> dict:
-        sections = [s for s in raw_secs if s in ("LLM", "TTS", "ASR", "Intent")]
+        sections = [s for s in (raw_secs if isinstance(raw_secs, (list, tuple)) else ()) if s in ("LLM", "TTS", "ASR", "Intent")]
         prev_prompt = self.config.get("prompt")
         prev_weather_city = self.config.get("weather_city")
         old_ws_llm = getattr(self.ws_server, "_llm", None) if self.ws_server is not None else None

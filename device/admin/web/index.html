@@ -1307,9 +1307,10 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <div class="wk-adm-box">
                 <div class="lbl-row" style="margin-bottom:6px">
                   <span style="font-weight:700">自定义唤醒词（4～5 个常用简体汉字 · 最多保存 5 个）</span>
+                  <span class="f-h" id="wkCustomCount"></span>
                 </div>
                 <div class="wk-adm-row">
-                  <input class="inp" type="text" id="wkCustomInp" maxlength="5" placeholder="输入 4～5 个常用简体汉字" autocomplete="off" spellcheck="false">
+                  <input class="inp" type="text" id="wkCustomInp" maxlength="24" placeholder="输入 4～5 个常用简体汉字" autocomplete="off" spellcheck="false">
                   <button class="btn sm tint" type="button" id="btnWkAddCustom" disabled>添加自定义唤醒词</button>
                 </div>
                 <div class="wk-adm-rules"><b>规则说明：</b>字数固定 4 或 5 个汉字（其他字数不可用）；仅限常用简体汉字，不支持英文、数字、空格或标点；禁止全同字、连续 3 个同音字及高频日常口语（允许 ABAB 叠词）；蓝色多音字可点击切换声调；最多同时启用 2 个唤醒词、最多保存 5 个自定义词。</div>
@@ -4578,6 +4579,8 @@ function renderSettings(j, keep) {
   $('wkGainDb').value = wk.kws_gain_db != null ? wk.kws_gain_db : 10;
   const wkPresets = wk.presets || [];
   const wkCustoms = Array.isArray(wk.custom_wake_words) ? wk.custom_wake_words : [];
+  const wkMaxCust = Number(wk.max_custom || 5);
+  if ($('wkCustomCount')) $('wkCustomCount').textContent = `已保存 ${wkCustoms.length} / ${wkMaxCust} 个`;
   const wkMaxAct = Number(wk.max_active || 2);
   const wkActive = new Set(wk.wake_words || []);
   const customMap = new Map(wkCustoms.map(c => [c.raw, c]));
@@ -5202,25 +5205,47 @@ function previewAdminWakeWord(immediate) {
     _wkPreview = null;
     _wkReadings = null;
     renderAdminWakePreview();
-    return;
+    return Promise.resolve();
   }
   const exec = async () => {
     const seq = ++_wkPrevSeq;
     const payload = { text: raw };
     if (Array.isArray(_wkReadings) && _wkReadings.length === raw.length) payload.readings = _wkReadings;
-    const j = await api('api/wake/preview', { method: 'POST', json: payload });
-    if (seq !== _wkPrevSeq) return;
-    j._for = raw;
-    _wkPreview = j;
-    if (Array.isArray(j.chars) && j.chars.length === raw.length) _wkReadings = j.chars.map(c => c.pinyin);
+    try {
+      const j = await api('api/wake/preview', { method: 'POST', json: payload });
+      if (seq !== _wkPrevSeq) return;
+      j._for = raw;
+      _wkPreview = j;
+      if (Array.isArray(j.chars) && j.chars.length === raw.length) _wkReadings = j.chars.map(c => c.pinyin);
+    } catch (err) {
+      if (seq !== _wkPrevSeq) return;
+      _wkPreview = { ok: false, error: '校验失败：' + ((err && err.message) || '请重试'), _for: raw };
+    }
     renderAdminWakePreview();
   };
   renderAdminWakePreview();
-  if (immediate) exec();
-  else _wkPrevTimer = setTimeout(exec, 160);
+  if (immediate) return exec();
+  _wkPrevTimer = setTimeout(exec, 160);
 }
-$('wkCustomInp').addEventListener('input', () => { _wkReadings = null; previewAdminWakeWord(false); });
-$('wkCustomInp').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('btnWkAddCustom').click(); } });
+let _wkComposing = false;
+$('wkCustomInp').addEventListener('compositionstart', () => { _wkComposing = true; });
+$('wkCustomInp').addEventListener('compositionend', () => {
+  _wkComposing = false;
+  _wkReadings = null;
+  previewAdminWakeWord(false);
+});
+$('wkCustomInp').addEventListener('input', e => {
+  if (_wkComposing || (e && e.isComposing)) return;
+  _wkReadings = null;
+  previewAdminWakeWord(false);
+});
+$('wkCustomInp').addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    if (_wkComposing || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    $('btnWkAddCustom').click();
+  }
+});
 $('btnWkAddCustom').addEventListener('click', async () => {
   const raw = ($('wkCustomInp').value || '').trim();
   if (!raw) return toast('请先输入 4～5 个汉字唤醒词');
@@ -5246,8 +5271,10 @@ $('btnWkAddCustom').addEventListener('click', async () => {
 });
 
 $('btnSaveVoice').addEventListener('click', e => {
+  const maxAct = Number((cfgState && cfgState.voice && cfgState.voice.wakeup && cfgState.voice.wakeup.max_active) || 2);
   const pickedWw = Array.from($('wkPresetsBox').querySelectorAll('input[data-ww]:checked')).map(x => x.dataset.ww);
-  if (pickedWw.length > 2) return toast('最多同时启用 2 个唤醒词，请先取消一个', 'error');
+  if (!pickedWw.length) return toast('请至少保留 1 个唤醒词', 'error');
+  if (pickedWw.length > maxAct) return toast(`最多同时启用 ${maxAct} 个唤醒词，请先取消一个`, 'error');
   runBtnSave(e.currentTarget, 'api/settings/voice', {
     sync_tts_to_study: $('ttsSyncStudy').checked,
     tts: {

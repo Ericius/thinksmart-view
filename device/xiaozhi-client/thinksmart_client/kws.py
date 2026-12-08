@@ -1,6 +1,7 @@
 """Wake word spotting with sherpa-onnx (open vocabulary: keywords are written as pinyin tokens)."""
 import collections
 import logging
+import pathlib
 import tempfile
 import time
 
@@ -8,6 +9,28 @@ import numpy as np
 import sherpa_onnx
 
 log = logging.getLogger(__name__)
+
+_MODEL_TOKENS: dict[str, frozenset[str]] = {}
+
+
+def _load_model_tokens(model_dir: str) -> frozenset[str] | None:
+    cached = _MODEL_TOKENS.get(model_dir)
+    if cached is not None:
+        return cached
+    tok_path = pathlib.Path(model_dir) / 'tokens.txt'
+    if not tok_path.is_file():
+        return None
+    toks: set[str] = set()
+    for line in tok_path.read_text(encoding='utf-8').splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        tok = s.split()[0]
+        if tok and not tok.startswith('<') and not tok.startswith('#'):
+            toks.add(tok)
+    res = frozenset(toks)
+    _MODEL_TOKENS[model_dir] = res
+    return res
 
 REFRACTORY = 2.0  # seconds after a hit during which the same speech can't wake again
 # Feed the model 40 ms at a time with one thread (onnxruntime's worker threads spin while waiting:
@@ -29,12 +52,31 @@ RECENT = 3.0  # seconds of audio kept for a second look at a hit (wake_verify.py
 
 
 class Kws:
+    @staticmethod
+    def _validate_keywords(model_dir, keywords):
+        clean = [str(k).strip() for k in (keywords or []) if isinstance(k, str) and str(k).strip()]
+        if not clean:
+            raise ValueError('keywords must not be empty')
+        valid_tokens = _load_model_tokens(str(model_dir))
+        if valid_tokens is not None:
+            for line in clean:
+                tok_part = line.split('@', 1)[0].strip() if '@' in line else line
+                raw_toks = [t for t in tok_part.split() if t]
+                phoneme_toks = [t for t in raw_toks if not t.startswith((':', '#'))]
+                if not phoneme_toks:
+                    raise ValueError(f'invalid kws keyword line (empty tokens): {line!r}')
+                for tok in phoneme_toks:
+                    if tok not in valid_tokens:
+                        raise ValueError(f'invalid kws keyword token {tok!r} in {line!r}')
+        return clean
+
     def __init__(self, model_dir, keywords, score=2.0, threshold=0.25, paths=8, gain_db=0.0):
         """keywords: lines like 'x iǎo m ài x iǎo m ài @小麦小麦'. gain_db: applied to what the model
         hears (not to the quiet gate): the model misses more at low levels."""
+        clean_keywords = self._validate_keywords(model_dir, keywords)
         # sherpa-onnx only takes keywords from a file, and reads it here once
         with tempfile.NamedTemporaryFile('w', suffix='.txt') as kw_file:
-            kw_file.write('\n'.join(keywords) + '\n')
+            kw_file.write('\n'.join(clean_keywords) + '\n')
             kw_file.flush()
             self._spotter = sherpa_onnx.KeywordSpotter(
                 tokens=f'{model_dir}/tokens.txt',

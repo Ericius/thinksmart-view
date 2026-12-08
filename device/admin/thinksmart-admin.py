@@ -2447,26 +2447,37 @@ def write_client_cfg_patch(patch: dict) -> None:
     CLIENT_CFG.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     if CLIENT_CFG.is_symlink():
         raise ApiError('拒绝写入符号链接配置文件', 409)
-    data = read_json(CLIENT_CFG, {})
-    if not isinstance(data, dict):
-        data = {}
-    data.update(patch)
-    tmp = CLIENT_CFG.with_name(f'.config.{secrets.token_hex(4)}.tmp')
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o644)
+    lock_path = CLIENT_CFG.with_name('.config.lock')
+    if lock_path.is_symlink():
+        raise ApiError('拒绝写入符号链接配置文件', 409)
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            os.fchmod(f.fileno(), 0o644)
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write('\n')
-            f.flush()
-            os.fsync(f.fileno())
-        if CLIENT_CFG.is_symlink():
-            raise ApiError('拒绝写入符号链接配置文件', 409)
-        os.replace(tmp, CLIENT_CFG)
-    except BaseException:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        data = read_json(CLIENT_CFG, {})
+        if not isinstance(data, dict):
+            data = {}
+        data.update(patch)
+        tmp = CLIENT_CFG.with_name(f'.config.{secrets.token_hex(4)}.tmp')
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o644)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                os.fchmod(f.fileno(), 0o644)
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.write('\n')
+                f.flush()
+                os.fsync(f.fileno())
+            if CLIENT_CFG.is_symlink():
+                raise ApiError('拒绝写入符号链接配置文件', 409)
+            os.replace(tmp, CLIENT_CFG)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+    finally:
         with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        raise
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            os.close(lock_fd)
 
 
 def _split_alias_tokens(raw_val) -> list[str]:
@@ -6285,10 +6296,12 @@ class Admin:
                 existing_ww = set(existing_cc.get('wake_words') or []) if isinstance(existing_cc, dict) else set()
                 existing_cw = set(existing_cc.get('custom_wake_words') or []) if isinstance(existing_cc, dict) else set()
                 clean_ww = []
-                for item in raw_ww[:6]:
-                    s = str(item or '').strip()
+                for item in raw_ww[:10]:
+                    s = item.strip() if isinstance(item, str) else ''
                     valid_custom = _ts_wk is not None and _ts_wk.is_valid_raw_keyword(s)[0]
-                    if (s in WAKE_PRESET_MAP or s in existing_ww or s in existing_cw or valid_custom) and s not in clean_ww:
+                    if not s or (s not in WAKE_PRESET_MAP and s not in existing_ww and s not in existing_cw and not valid_custom):
+                        raise ApiError('唤醒词格式无效或不在列表中')
+                    if s not in clean_ww:
                         clean_ww.append(s)
                 if not clean_ww:
                     raise ApiError('请至少保留一个唤醒词')
@@ -6333,7 +6346,7 @@ class Admin:
                 for keep_w in ('你好小智', '小爱同学', '你好豆包', '小麦小麦', '小麦同学', '嘿你好呀'):
                     if keep_w not in ww_sync:
                         ww_sync.append(keep_w)
-                ops.append({'op': 'set', 'path': ['wakeup_words'], 'value': ww_sync})
+                ops.append({'op': 'set', 'path': ['wakeup_words'], 'value': ww_sync[:12]})
 
         study_num_payload = None
         wk_changed = False
@@ -6451,7 +6464,7 @@ class Admin:
                     async with self.sess.post(
                         CLIENT_API + '/api/settings',
                         json={'part': 'assistant', 'values': hot_vals},
-                        headers={'Origin': CLIENT_API},
+                        headers={'Origin': CLIENT_API, 'X-TS-Skip-Hub-Sync': '1'},
                         timeout=aiohttp.ClientTimeout(total=12),
                     ) as resp:
                         rj = json.loads((await read_resp_bounded(resp, 32768)).decode('utf-8'))
@@ -6540,17 +6553,17 @@ class Admin:
                 for keep_w in ('你好小智', '小爱同学', '你好豆包', '小麦小麦', '小麦同学', '嘿你好呀'):
                     if keep_w not in ww_sync:
                         ww_sync.append(keep_w)
-                mutate_hub_yaml([{'op': 'set', 'path': ['wakeup_words'], 'value': ww_sync}], self.cfg_lock)
+                mutate_hub_yaml([{'op': 'set', 'path': ['wakeup_words'], 'value': ww_sync[:12]}], self.cfg_lock)
 
         await asyncio.get_running_loop().run_in_executor(None, _apply_custom)
-        reload_note = await self._notify_hub_reload(4.0)
+        reload_note = await self._notify_hub_reload([])
         hot_ok = False
         if hot_vals:
             with contextlib.suppress(Exception):
                 async with self.sess.post(
                     CLIENT_API + '/api/settings',
                     json={'part': 'assistant', 'values': hot_vals},
-                    headers={'Origin': CLIENT_API},
+                    headers={'Origin': CLIENT_API, 'X-TS-Skip-Hub-Sync': '1'},
                     timeout=aiohttp.ClientTimeout(total=12),
                 ) as resp:
                     rj = json.loads((await read_resp_bounded(resp, 32768)).decode('utf-8'))
@@ -9598,7 +9611,7 @@ async def _backup_import_ep(self, request):
                     async with self.sess.post(
                         CLIENT_API + '/api/settings',
                         json={'part': 'assistant', 'values': hot_vals},
-                        headers={'Origin': CLIENT_API},
+                        headers={'Origin': CLIENT_API, 'X-TS-Skip-Hub-Sync': '1'},
                         timeout=aiohttp.ClientTimeout(total=12),
                     ) as resp:
                         await resp.read()

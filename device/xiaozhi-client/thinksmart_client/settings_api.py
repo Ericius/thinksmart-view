@@ -263,12 +263,17 @@ def register(app, client, origin_ok):
 
     async def _sync_hub_wakeup_words(labels: list[str]):
         base = ('你好小智', '小爱同学', '你好豆包', '小麦小麦', '小麦同学', '嘿你好呀')
-        st_w, data_w = await hub({'values': {'wakeup_words': labels + [x for x in base if x not in labels]}})
+        dedup = []
+        for x in (*labels, *base):
+            s = x.strip() if isinstance(x, str) else ''
+            if s and s not in dedup:
+                dedup.append(s)
+        st_w, data_w = await hub({'values': {'wakeup_words': dedup[:12]}})
         if st_w == 200 and isinstance(data_w, dict) and data_w.get('ok') and 'tts' in data_w:
             return {k: v for k, v in data_w.items() if k not in ('ok', 'changed', 'note')}
         return None
 
-    async def set_assistant(values):
+    async def set_assistant(values, skip_hub_sync=False):
         nonlocal _saved_voice_snap
         _saved_voice_snap = None
         own = {k: v for k, v in values.items() if k in assistant.LIMITS or k in ('wake_words', 'custom_wake_words', 'wake_verify', 'wake_sound')}
@@ -278,7 +283,7 @@ def register(app, client, origin_ok):
                 await client.set_assistant(own)
             except ValueError as e:
                 raise Failed(str(e), 400) from None
-            if 'wake_words' in own:
+            if 'wake_words' in own and not skip_hub_sync:
                 # the gateway answers these words with its own greeting: keep its list in step
                 labels = [assistant.label_of(w) for w in client.cfg['wake_words']]
                 snap = await _sync_hub_wakeup_words(labels)
@@ -396,7 +401,10 @@ def register(app, client, origin_ok):
             return web.json_response({'ok': False, 'error': '没有这一栏'}, status=404)
         try:
             async with lock:
-                note = await writers[part](values)
+                if part == 'assistant':
+                    note = await set_assistant(values, skip_hub_sync=(request.headers.get('X-TS-Skip-Hub-Sync') == '1'))
+                else:
+                    note = await writers[part](values)
         except Failed as e:
             if part == 'assistant' and e.status >= 502:
                 snap = {'assistant': assistant.view(client.cfg)}
@@ -512,8 +520,12 @@ def register(app, client, origin_ok):
     async def wake_test(request):
         if not origin_ok(request):
             return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        if request.content_length and request.content_length > MAX_BODY:
+            return web.json_response({'ok': False, 'error': '内容太长'}, status=413)
         try:
             raw = await request.content.read(MAX_BODY + 1)
+            if len(raw) > MAX_BODY:
+                return web.json_response({'ok': False, 'error': '内容太长'}, status=413)
             body = json.loads(raw.decode('utf-8'), parse_constant=_reject_json_const) if raw else {}
             if not isinstance(body, dict):
                 raise ValueError('not dict')
@@ -526,6 +538,9 @@ def register(app, client, origin_ok):
             return web.json_response({'ok': True, 'active': False}, headers={'Cache-Control': 'no-store'})
         if client.state != 'idle' or client.ring:
             return web.json_response({'ok': False, 'error': '当前正在通话或响铃，请稍后再试'},
+                                     status=409, headers={'Cache-Control': 'no-store'})
+        if getattr(getattr(client, 'keys', None), 'mic_on', True) is False:
+            return web.json_response({'ok': False, 'error': '机身顶部麦克风开关已关闭，请先拨开麦克风开关再试喊检测'},
                                      status=409, headers={'Cache-Control': 'no-store'})
         dur = client.start_wake_test(18.0) if hasattr(client, 'start_wake_test') else 18.0
         return web.json_response({'ok': True, 'active': True, 'seconds': int(dur)},

@@ -239,8 +239,25 @@ class Client:
         self._seq = 0
         self._send_q = None
         self.encoder = Encoder(16000, 1)
-        self.kws = Kws(str(ROOT / 'models' / 'kws-zh'), cfg['wake_words'],
-                       cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'])
+        kws_dir = str(ROOT / 'models' / 'kws-zh')
+        try:
+            self.kws = Kws(kws_dir, cfg['wake_words'],
+                           cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'])
+        except ValueError as e:
+            log.warning('invalid configured wake_words %r (%s); sanitizing fallback', cfg.get('wake_words'), e)
+            valid_words = []
+            for w in (cfg.get('wake_words') or []):
+                try:
+                    Kws._validate_keywords(kws_dir, [w])
+                except ValueError:
+                    continue
+                if w not in valid_words:
+                    valid_words.append(w)
+            if not valid_words:
+                valid_words = [assistant.PRESETS[0][0]]
+            cfg['wake_words'] = valid_words[:assistant.MAX_ACTIVE_WAKE_WORDS]
+            self.kws = Kws(kws_dir, cfg['wake_words'],
+                           cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'])
         self.verifier = wake_verify.make(cfg['wake_verify'], cfg['wake_words'], cfg['hub_http'])
         self.backlog = None           # mic blocks since a wake word hit, uploaded once listening starts
         self.audio = Audio(self._on_block)
@@ -571,14 +588,15 @@ class Client:
         my_backlog = self.backlog
         if self._intercom_active():
             log.info('voice_wake suppressed: intercom call active')
-        elif time.monotonic() < getattr(self, '_wake_test_until', 0.0):
-            if hasattr(self, 'play'):
-                self.play('wake_plain')
+        elif not self.ring and time.monotonic() < getattr(self, '_wake_test_until', 0.0):
+            self._wake_test_until = 0.0
             v_ok, v_text = True, ''
             if self.verifier:
                 res_chk = await self._check_wake(label, audio)
                 v_ok = bool(res_chk.get('ok'))
                 v_text = str(res_chk.get('text') or '')
+            if hasattr(self, 'play'):
+                self.play('wake_plain' if v_ok else 'miss')
             if hasattr(self, 'events') and self.events is not None:
                 self.events.publish('wake_test', {
                     'ok': v_ok,

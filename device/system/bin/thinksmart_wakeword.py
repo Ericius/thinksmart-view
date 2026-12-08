@@ -150,6 +150,9 @@ def format_raw_pinyin(raw: str) -> str:
     return ' '.join(syls)
 
 
+_NON_PINYIN_KWS_TOKENS: frozenset[str] = frozenset({'○', *(chr(c) for c in range(ord('A'), ord('Z') + 1))})
+
+
 def is_valid_raw_keyword(raw: object) -> tuple[bool, str]:
     if not isinstance(raw, str):
         return False, '唤醒词格式错误'
@@ -160,12 +163,29 @@ def is_valid_raw_keyword(raw: object) -> tuple[bool, str]:
     lbl = lbl.strip()
     if not lbl:
         return False, '唤醒词名称不能为空'
+    if len(lbl) < MIN_WAKE_CHARS or len(lbl) > MAX_WAKE_CHARS or any(not ('\u4e00' <= ch <= '\u9fff') for ch in lbl):
+        return False, f'唤醒词名称必须是 {MIN_WAKE_CHARS}～{MAX_WAKE_CHARS} 个简体汉字'
     toks = [t for t in tok_part.strip().split() if t]
     if not toks:
         return False, '唤醒词缺少拼音音素'
+    syl_count = 0
+    pending_init = ''
     for tok in toks:
-        if tok not in KWS_TOKENS:
+        if tok not in KWS_TOKENS or tok in _NON_PINYIN_KWS_TOKENS:
             return False, f'唤醒词音素不受支持: {tok}'
+        if pending_init:
+            if tok in INITIAL_SET:
+                return False, f'唤醒词声母「{pending_init}」缺少韵母'
+            syl_count += 1
+            pending_init = ''
+        elif tok in INITIAL_SET:
+            pending_init = tok
+        else:
+            syl_count += 1
+    if pending_init:
+        return False, f'唤醒词声母「{pending_init}」缺少韵母'
+    if syl_count != len(lbl):
+        return False, '唤醒词拼音音节数与汉字字数不一致'
     return True, ''
 
 
@@ -260,6 +280,8 @@ def analyze_wake_word(text: object, readings: list[str] | None = None) -> dict[s
     tones = [tone_of(r) for r in chosen_readings]
     if len(set(tones)) == 1:
         warnings.append('几个字的声调完全相同，建议混用三声或四声字以提升辨识度')
+    if tones.count(0) >= 2:
+        warnings.append('包含多个轻声字，部分场景下识别率可能偏低，可点击蓝色多音字切换带声调读音')
 
     raw_kw = f'{" ".join(all_toks)} @{raw_text}'
     return {
