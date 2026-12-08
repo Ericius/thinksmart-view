@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from unittest import mock
@@ -121,7 +122,7 @@ class ThinkSmartNetCtlHelperTests(unittest.TestCase):
                 bad_zero = self.mod.cmd_set_dns({'mode': 'manual', 'servers': ['0.0.0.0']})
                 self.assertFalse(bad_zero['ok'])
 
-                for bad_ip in ('127.0.0.53', '127.0.0.1', '::1', '169.254.1.1', 'fe80::1', '224.0.0.1'):
+                for bad_ip in ('127.0.0.53', '::ffff:127.0.0.1', '::1', '169.254.1.1', 'fe80::1', '224.0.0.1', '255.255.255.255'):
                     bad_r = self.mod.cmd_set_dns({'mode': 'manual', 'servers': [bad_ip]})
                     self.assertFalse(bad_r['ok'], f'{bad_ip} must be rejected')
                 self.assertFalse(any('modify' in c for c in calls))
@@ -252,7 +253,8 @@ class ThinkSmartNetCtlHelperTests(unittest.TestCase):
                     })
                     self.assertTrue(r2['ok'], r2)
                     env_txt2 = pathlib.Path(env['TS_NET_CTL_ENV_FILE']).read_text(encoding='utf-8')
-                    self.assertIn('ALL_PROXY=socks5h://u1:p%40s%3Aword@192.168.1.2:1080', env_txt2)
+                    self.assertIn('ALL_PROXY=socks5h://u1@192.168.1.2:1080', env_txt2)
+                    self.assertNotIn('p%40s%3Aword', env_txt2)
                     self.assertNotIn('HTTP_PROXY=', env_txt2)
                     self.assertFalse(pathlib.Path(env['TS_NET_CTL_APT_FILE']).exists())
                     self.assertFalse(pathlib.Path(env['TS_NET_CTL_HUB_DROPIN']).exists())
@@ -272,6 +274,7 @@ class ThinkSmartNetCtlHelperTests(unittest.TestCase):
                     self.assertEqual(nm_state['proxy.method'], 'none')
                     self.assertFalse(pathlib.Path(env['TS_NET_CTL_ENV_FILE']).exists())
                     self.assertFalse(pathlib.Path(env['TS_NET_CTL_HUB_DROPIN']).exists())
+                    self.assertFalse(pathlib.Path(env['TS_NET_CTL_PROFILE_FILE']).exists())
                     # Base user proxy.conf remains untouched
                     self.assertIn('extra.lan', pathlib.Path(env['TS_NET_CTL_HUB_BASE_PROXY']).read_text(encoding='utf-8'))
 
@@ -345,18 +348,126 @@ class ThinkSmartNetCtlHelperTests(unittest.TestCase):
                 self.assertEqual(run_data['mode'], 'none')
 
     def test_proxy_connectivity_check(self):
-        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        srv.bind(('127.0.0.1', 0))
-        srv.listen(1)
-        port = srv.getsockname()[1]
-        try:
-            ok_r = self.mod.cmd_test_proxy({'host': '127.0.0.1', 'port': port})
-            self.assertTrue(ok_r['ok'], ok_r)
-            self.assertIsInstance(ok_r.get('latency_ms'), int)
-        finally:
-            srv.close()
-        bad_r = self.mod.cmd_test_proxy({'host': '127.0.0.1', 'port': port})
-        self.assertFalse(bad_r['ok'])
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+            server.bind(('127.0.0.1', 0))
+            server.listen(1)
+            server.settimeout(4)
+            port = server.getsockname()[1]
+            request = []
+
+            def reject_auth():
+                with server.accept()[0] as conn:
+                    request.append(conn.recv(4096))
+                    conn.sendall(b'HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n')
+
+            worker = threading.Thread(target=reject_auth, daemon=True)
+            worker.start()
+            result = self.mod.cmd_test_proxy({'scheme': 'http', 'host': '127.0.0.1', 'port': port})
+            worker.join(5)
+            self.assertFalse(result['ok'])
+            self.assertIn('认证', result['error'])
+            self.assertTrue(request[0].startswith(b'CONNECT connectivitycheck.gstatic.com:443 HTTP/'))
+
+        with mock.patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '000:204', '')) as curl:
+            result = self.mod.cmd_test_proxy({'scheme': 'socks5', 'host': '192.0.2.11', 'port': 1080,
+                                             'username': 'tester', 'password': 'sample:pass'})
+            self.assertTrue(result['ok'])
+            self.assertNotIn('sample', ' '.join(curl.call_args.args[0]))
+            self.assertIn('socks5h://tester:sample%3Apass@192.0.2.11:1080', curl.call_args.kwargs['input'])
+
+    def test_dns_failure_restores_profile_without_reconnecting(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, self._fake_nm_env(td)):
+            original = {
+                '802-11-wireless.ssid': 'TestHome-5G', 'ipv4.method': 'auto', 'ipv6.method': 'auto',
+                'ipv4.dns': '192.0.2.53', 'ipv4.ignore-auto-dns': 'yes',
+                'ipv6.dns': '', 'ipv6.ignore-auto-dns': 'no',
+            }
+            stored = original.copy()
+            reapply_count = 0
+
+            def nmcli(*args, **kwargs):
+                nonlocal reapply_count
+                if args[:3] == ('connection', 'modify', 'uuid'):
+                    self.assertEqual(args[3], 'wifi-A')
+                    fields = iter(args[4:])
+                    stored.update(zip(fields, fields))
+                    return subprocess.CompletedProcess(args, 0, '', '')
+                self.assertEqual(args, ('device', 'reapply', 'wlan0'))
+                reapply_count += 1
+                return subprocess.CompletedProcess(args, 1 if reapply_count == 1 else 0, '', '')
+
+            with (
+                mock.patch.object(self.mod, '_active_wifi', return_value=('wifi-A', 'wlan0')),
+                mock.patch.object(self.mod, '_read_wifi_props', side_effect=lambda _uuid: stored.copy()),
+                mock.patch.object(self.mod, '_nmcli', side_effect=nmcli),
+            ):
+                result = self.mod.cmd_set_dns({'uuid': 'wifi-A', 'mode': 'manual', 'servers': ['192.0.2.54']})
+            self.assertFalse(result['ok'])
+            self.assertIn('已恢复', result['error'])
+            self.assertEqual(stored, original)
+            self.assertEqual(reapply_count, 2)
+
+    def test_old_same_name_profile_is_rejected_and_mid_save_switch_never_reconnects(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, self._fake_nm_env(td)):
+            payload = {'uuid': 'wifi-A', 'ssid': 'TestHome-5G', 'mode': 'manual', 'servers': ['192.0.2.53']}
+            with (
+                mock.patch.object(self.mod, '_active_wifi', return_value=('wifi-B', 'wlan0')),
+                mock.patch.object(self.mod, '_nmcli') as calls,
+            ):
+                self.assertEqual(self.mod.cmd_set_dns(payload)['reason'], 'not_active')
+                self.assertEqual(self.mod.cmd_set_proxy({**payload, 'mode': 'none'})['reason'], 'not_active')
+                calls.assert_not_called()
+
+            props = {'802-11-wireless.ssid': 'TestHome-5G', 'ipv4.method': 'auto', 'ipv6.method': 'disabled'}
+            with (
+                mock.patch.object(self.mod, '_active_wifi', side_effect=[
+                    ('wifi-A', 'wlan0'), ('wifi-A', 'wlan0'), ('wifi-B', 'wlan0'), ('wifi-B', 'wlan0'),
+                ]),
+                mock.patch.object(self.mod, '_read_wifi_props', return_value=props),
+                mock.patch.object(self.mod, '_nmcli', return_value=subprocess.CompletedProcess([], 0, '', '')) as calls,
+            ):
+                self.assertEqual(self.mod.cmd_set_dns(payload)['reason'], 'not_active')
+                self.assertEqual([c.args[:4] for c in calls.call_args_list], [
+                    ('connection', 'modify', 'uuid', 'wifi-A'),
+                    ('connection', 'modify', 'uuid', 'wifi-A'),
+                ])
+                self.assertEqual(calls.call_args.args[-4:], ('ipv4.dns', '', 'ipv4.ignore-auto-dns', 'no'))
+
+    def test_proxy_partial_write_restores_profile_and_runtime_files(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, self._fake_nm_env(td)):
+            fields = {'proxy.method': 'none', 'proxy.pac-url': ''}
+
+            def nmcli(*args, **kwargs):
+                if args[:3] == ('connection', 'modify', 'uuid'):
+                    settings = iter(args[4:])
+                    fields.update(zip(settings, settings))
+                return subprocess.CompletedProcess(args, 0, '', '')
+
+            with (
+                mock.patch.object(self.mod, '_active_wifi', return_value=('wifi-A', 'wlan0')),
+                mock.patch.object(self.mod, '_read_wifi_props', side_effect=lambda _uuid: fields.copy()),
+                mock.patch.object(self.mod, '_read_resolvectl_dns', return_value=[]),
+                mock.patch.object(self.mod, '_local_clash_up', return_value=False),
+                mock.patch.object(self.mod, '_reload_hub_proxy_user_unit') as reload_hub,
+                mock.patch.object(self.mod, '_nmcli', side_effect=nmcli),
+            ):
+                saved = self.mod.cmd_set_proxy({'uuid': 'wifi-A', 'mode': 'pac', 'pac_url': 'https://example.test/a.pac'})
+                self.assertTrue(saved['ok'])
+                directory = pathlib.Path(td)
+                previous = {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}
+                write = self.mod._write_text_if_changed
+
+                def fail_apt(path, *args, **kwargs):
+                    if path == self.mod._apt_file():
+                        raise OSError('simulated disk write failure')
+                    return write(path, *args, **kwargs)
+
+                with mock.patch.object(self.mod, '_write_text_if_changed', side_effect=fail_apt):
+                    result = self.mod.cmd_set_proxy({'uuid': 'wifi-A', 'mode': 'manual', 'host': '192.0.2.11', 'port': 3128})
+                self.assertFalse(result['ok'])
+                self.assertEqual(fields, {'proxy.method': 'auto', 'proxy.pac-url': 'https://example.test/a.pac'})
+                self.assertEqual({p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}, previous)
+                reload_hub.assert_not_called()
 
 
 class ClientWifiRouteAndLayoutTests(unittest.TestCase):
@@ -397,7 +508,7 @@ class ClientWifiRouteAndLayoutTests(unittest.TestCase):
         used |= {x for t in re.findall(r"slider\('(\w+)', '(\w+)'", js) for x in t}
         self.assertEqual(used - ids, {'pending'})
 
-        for req_id in ('netDnsBtn', 'netProxyBtn', 'wOpenDns', 'wOpenProxy', 'wDns', 'wProxy', 'wDns1', 'wProxyHost'):
+        for req_id in ('netDnsBtn', 'netProxyBtn', 'wOpenDns', 'wOpenProxy', 'wDns', 'wProxy', 'wDns1', 'wDns3', 'wProxyHost'):
             self.assertIn(f'id="{req_id}"', html)
         for removed_id in ('adminQrCard', 'adminQr', 'netDetailBtn', 'wifiBtn'):
             self.assertNotIn(f'id="{removed_id}"', html)
@@ -406,12 +517,15 @@ class ClientWifiRouteAndLayoutTests(unittest.TestCase):
 
         # Frontend disconnect cleanup & async race guards + Enter navigation
         self.assertIn('wifiDetail = null', js)
-        self.assertIn('wifiDns.dirty', js)
-        self.assertIn('wifiProxy.dirty', js)
+        self.assertIn('uuid: wifiDns.uuid', js)
+        self.assertIn('uuid: wifiProxy.uuid', js)
         self.assertIn('seq !== wifiDns.seq', js)
         self.assertIn('seq !== wifiProxy.seq', js)
-        self.assertIn('wifiProxy.savedUsername', js)
+        self.assertIn('canKeepProxyPassword()', js)
         self.assertIn("wifiProxy.scheme === 'http'", js)
+        for field_id in ('wDns1', 'wDns2', 'wDns3', 'wProxyHost', 'wProxyPort', 'wProxyUser', 'wProxyPass', 'wProxyPacUrl'):
+            tag = re.search(rf'<input id="{field_id}"[^>]*>', html).group()
+            self.assertNotIn('data-ts-num', tag)
 
         # Kiosk WebKit proxy API uses WebsiteDataManager / shlex + dispatcher hook valid
         kiosk_p = _resolve('/usr/local/bin/thinksmart-kiosk.py', 'kiosk/thinksmart-kiosk.py')

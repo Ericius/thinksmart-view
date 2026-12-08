@@ -329,9 +329,11 @@
           <button type="button" data-dns1="1.1.1.1" data-dns2="8.8.8.8"><b>Cloudflare / Google</b><small>1.1.1.1 · 8.8.8.8</small></button>
         </div>
         <label class="w-field"><span>首选 DNS</span>
-          <input id="wDns1" type="text" inputmode="decimal" placeholder="例如 223.5.5.5" enterkeyhint="next" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+          <input id="wDns1" type="text" maxlength="45" placeholder="例如 223.5.5.5 或 2400:3200::1" enterkeyhint="next" autocomplete="off" spellcheck="false"></label>
         <label class="w-field"><span>备用 DNS</span>
-          <input id="wDns2" type="text" inputmode="decimal" placeholder="可选，例如 119.29.29.29" data-kb-enter="保存" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+          <input id="wDns2" type="text" maxlength="45" placeholder="可选，例如 119.29.29.29" enterkeyhint="next" autocomplete="off" spellcheck="false"></label>
+        <label class="w-field"><span>第三个 DNS</span>
+          <input id="wDns3" type="text" maxlength="45" placeholder="可选" data-kb-enter="保存" autocomplete="off" spellcheck="false"></label>
       </div>
       <div class="w-msg" id="wDnsMsg"></div>
       <div class="w-actions">
@@ -350,7 +352,7 @@
         <button type="button" data-px-mode="manual">手动代理</button>
         <button type="button" data-px-mode="pac">自动 (PAC)</button>
       </div>
-      <div class="w-note" id="wProxyHint">关闭后将直连路由器网络，不影响本机已有功能服务。</div>
+      <div class="w-note" id="wProxyHint"></div>
       <div class="w-subsec" id="wProxyManualBox" hidden>
         <div class="seg wide" id="wProxySchemeSeg" role="group" aria-label="代理协议">
           <button type="button" data-px-scheme="http">HTTP 代理</button>
@@ -362,24 +364,24 @@
         </div>
         <div class="w-field-row">
           <label class="w-field"><span>主机地址</span>
-            <input id="wProxyHost" type="text" placeholder="IP 或域名，如 192.168.1.2" enterkeyhint="next" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+            <input id="wProxyHost" type="text" maxlength="128" placeholder="IP 或域名，如 192.168.1.2" enterkeyhint="next" autocomplete="off" spellcheck="false"></label>
           <label class="w-field"><span>端口</span>
-            <input id="wProxyPort" type="text" inputmode="numeric" maxlength="5" placeholder="7890" enterkeyhint="done" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+            <input id="wProxyPort" type="text" inputmode="numeric" maxlength="5" placeholder="7890" enterkeyhint="done" autocomplete="off" spellcheck="false"></label>
         </div>
         <label class="w-field"><span>绕过列表</span>
-          <input id="wProxyBypass" type="text" placeholder="可选附加绕过域名，本机与局域网始终直连" enterkeyhint="done" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+          <input id="wProxyBypass" type="text" placeholder="可选，多个地址用逗号分隔" enterkeyhint="done" autocomplete="off" spellcheck="false"></label>
         <button class="w-auth-toggle" type="button" id="wProxyAuthToggle">用户名与密码（可选）</button>
         <div class="w-subsec" id="wProxyAuthBody" hidden>
           <label class="w-field"><span>用户名</span>
-            <input id="wProxyUser" type="text" maxlength="64" placeholder="无需认证请留空" enterkeyhint="next" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+            <input id="wProxyUser" type="text" maxlength="64" placeholder="无需认证请留空" enterkeyhint="next" autocomplete="off" spellcheck="false"></label>
           <label class="w-field"><span>密码</span>
-            <input id="wProxyPass" type="password" maxlength="128" placeholder="如需更改请输入新密码" enterkeyhint="done" data-ts-num="1" autocomplete="off" spellcheck="false">
+            <input id="wProxyPass" type="password" maxlength="128" placeholder="如需更改请输入新密码" enterkeyhint="done" autocomplete="off" spellcheck="false">
             <button class="w-eye" type="button" id="wProxyPwEye">显示</button></label>
         </div>
       </div>
       <div class="w-subsec" id="wProxyPacBox" hidden>
         <label class="w-field"><span>PAC 地址</span>
-          <input id="wProxyPacUrl" type="url" maxlength="256" placeholder="https://example.com/proxy.pac" data-kb-enter="保存" data-ts-num="1" autocomplete="off" spellcheck="false"></label>
+          <input id="wProxyPacUrl" type="url" maxlength="256" placeholder="https://example.com/proxy.pac" data-kb-enter="保存" autocomplete="off" spellcheck="false"></label>
       </div>
       <div class="w-msg" id="wProxyMsg"></div>
       <div class="w-actions">

@@ -863,7 +863,7 @@ def make_app(client: Client, display_ctl=None):
             rescan = request.query.get('rescan') != '0'
             res = await loop.run_in_executor(None, net_ctl.wifi_scan_sync, rescan)
         elif cmd == 'detail':
-            ssid = (request.query.get('ssid') or '').strip()
+            ssid = request.query.get('ssid') or ''
             res = await loop.run_in_executor(None, net_ctl.wifi_detail_sync, ssid)
         else:
             return web.json_response({'ok': False, 'reason': 'unknown'}, status=400)
@@ -882,7 +882,7 @@ def make_app(client: Client, display_ctl=None):
         elif cmd == 'scan':
             res = await loop.run_in_executor(None, net_ctl.wifi_scan_sync, body.get('rescan') is not False)
         elif cmd in ('wifi_detail', 'detail'):
-            res = await loop.run_in_executor(None, net_ctl.wifi_detail_sync, str(body.get('ssid') or '').strip())
+            res = await loop.run_in_executor(None, net_ctl.wifi_detail_sync, str(body.get('ssid') or ''))
         elif cmd == 'connect':
             async with _wifi_lock:
                 res = await loop.run_in_executor(None, net_ctl.wifi_connect_sync, body, None)

@@ -542,17 +542,17 @@ def wifi_detail(msg, _progress):
 def wifi_set_dns(msg, _progress):
     with _WIFI_LOCK:
         _invalidate_wifi_memo()
-        return _call_net_ctl('set-dns', msg if isinstance(msg, dict) else {}, timeout=25.0)
+        return _call_net_ctl('set-dns', msg if isinstance(msg, dict) else {}, timeout=70.0)
 
 
 def wifi_set_proxy(msg, _progress):
     with _WIFI_LOCK:
         _invalidate_wifi_memo()
-        return _call_net_ctl('set-proxy', msg if isinstance(msg, dict) else {}, timeout=25.0)
+        return _call_net_ctl('set-proxy', msg if isinstance(msg, dict) else {}, timeout=70.0)
 
 
 def wifi_test_proxy(msg, _progress):
-    return _call_net_ctl('test-proxy', msg if isinstance(msg, dict) else {}, timeout=8.0)
+    return _call_net_ctl('test-proxy', msg if isinstance(msg, dict) else {}, timeout=20.0)
 
 
 _WEBKIT_PROXY_APPLIED_SIG = {'sig': object()}

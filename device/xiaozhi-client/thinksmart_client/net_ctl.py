@@ -393,16 +393,16 @@ def wifi_detail_sync(ssid: str = '') -> dict:
 
 def wifi_set_dns_sync(msg: dict) -> dict:
     _WIFI_STATUS_MEMO['at'] = 0.0
-    return _call_net_ctl('set-dns', msg if isinstance(msg, dict) else {}, timeout=25.0)
+    return _call_net_ctl('set-dns', msg if isinstance(msg, dict) else {}, timeout=70.0)
 
 
 def wifi_set_proxy_sync(msg: dict) -> dict:
     _WIFI_STATUS_MEMO['at'] = 0.0
-    return _call_net_ctl('set-proxy', msg if isinstance(msg, dict) else {}, timeout=25.0)
+    return _call_net_ctl('set-proxy', msg if isinstance(msg, dict) else {}, timeout=70.0)
 
 
 def wifi_test_proxy_sync(msg: dict) -> dict:
-    return _call_net_ctl('test-proxy', msg if isinstance(msg, dict) else {}, timeout=8.0)
+    return _call_net_ctl('test-proxy', msg if isinstance(msg, dict) else {}, timeout=20.0)
 
 
 def wifi_apply_active_proxy_sync() -> dict:
