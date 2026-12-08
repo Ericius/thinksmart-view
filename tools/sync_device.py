@@ -1140,8 +1140,9 @@ if MANIFEST or STALE:
 
     if 'hub' in touched_mods and os.path.isdir('/home/ubuntu/xiaozhi-hub-server/.git'):
         hub_paths = ['main/xiaozhi-server', 'scripts']
-        if os.path.isfile('/home/ubuntu/xiaozhi-hub-server/README.md'):
-            hub_paths.append('README.md')
+        for extra_hf in ('README.md', '.gitignore'):
+            if os.path.isfile(f'/home/ubuntu/xiaozhi-hub-server/{{extra_hf}}'):
+                hub_paths.append(extra_hf)
         run_u(['git', '-C', '/home/ubuntu/xiaozhi-hub-server', 'add', '-A', *hub_paths], check=False)
         if run_u(['git', '-C', '/home/ubuntu/xiaozhi-hub-server', 'status', '--porcelain', '--untracked-files=no'], check=False).stdout.strip():
             run_u(

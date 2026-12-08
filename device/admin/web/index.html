@@ -951,6 +951,20 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
             <label class="field" style="margin-top:12px">大屏拍题二维码入口网址（留空自动使用本机局域网内网地址）
               <input class="inp" type="url" id="tutMobUrl" placeholder="留空自动使用内网地址，例如 http://192.168.x.x:18091/tutor/" spellcheck="false">
             </label>
+            <details class="cfg-adv" style="margin-top:10px">
+              <summary>高级超时设置（适配本地视觉 / 慢思考模型，默认已针对拍题优化）</summary>
+              <div class="cfg-grid" style="margin-top:6px">
+                <label class="field">拍题首段正文等待上限（秒，默认 110）
+                  <input class="inp" type="number" id="tutImgFirstSec" min="20" max="420" step="5" value="110">
+                </label>
+                <label class="field">拍题流式总超时（秒，默认 240）
+                  <input class="inp" type="number" id="tutImgTotalSec" min="30" max="600" step="10" value="240">
+                </label>
+                <label class="field">流式静默心跳上限（秒，默认 60）
+                  <input class="inp" type="number" id="tutChunkIdleSec" min="10" max="300" step="5" value="60">
+                </label>
+              </div>
+            </details>
             <div class="act-bar">
               <button class="btn sm tint" type="button" id="btnTestTutor"><svg class="i s"><use href="#i-bolt"/></svg>测试讲题三档模型</button>
               <span class="test-msg" id="resTestTutor"></span>
@@ -4445,6 +4459,10 @@ function renderSettings(j, keep) {
   $('tutCamRotate').value = String([0, 90, 180, 270].includes(Number(tut.cam_rotate)) ? Number(tut.cam_rotate) : 0);
   $('tutCamZoom').value = String([1, 1.5, 2].includes(Number(tut.cam_zoom)) ? Number(tut.cam_zoom) : 1);
   $('tutCamBright').checked = !!tut.cam_bright;
+  const tutTmo = tut.llm_timeouts || {};
+  $('tutImgFirstSec').value = tutTmo.image_first_content_s != null ? tutTmo.image_first_content_s : 110;
+  $('tutImgTotalSec').value = tutTmo.image_http_total_s != null ? tutTmo.image_http_total_s : 240;
+  $('tutChunkIdleSec').value = tutTmo.chunk_idle_s != null ? tutTmo.chunk_idle_s : 60;
   const tHistN = Number(tut.history_count) || 0, tMistN = Number(tut.mistake_count) || 0;
   $('tutStatsSub').hidden = !(tHistN || tMistN);
   if (tHistN || tMistN) {
@@ -5122,6 +5140,11 @@ function buildLlmSavePayload(keepDefault) {
       cam_rotate: Number($('tutCamRotate').value) || 0,
       cam_zoom: Number($('tutCamZoom').value) || 1.0,
       cam_bright: $('tutCamBright').checked,
+      llm_timeouts: {
+        image_first_content_s: parseInt($('tutImgFirstSec').value, 10) || 110,
+        image_http_total_s: parseInt($('tutImgTotalSec').value, 10) || 240,
+        chunk_idle_s: parseInt($('tutChunkIdleSec').value, 10) || 60,
+      },
     },
   };
 }

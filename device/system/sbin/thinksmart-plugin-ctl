@@ -116,7 +116,7 @@ def _proc_pss_mb(pid: int) -> float | None:
     return None
 
 
-_UNIT_PROPERTIES = ('-p', 'ActiveState', '-p', 'UnitFileState', '-p', 'MainPID')
+_UNIT_PROPERTIES = ('-p', 'ActiveState', '-p', 'UnitFileState', '-p', 'LoadState', '-p', 'MainPID')
 
 
 def _query_unit_properties(scope: str, units: tuple[str, ...]) -> dict:
@@ -182,6 +182,28 @@ def _assert_spec_safe(spec: dict) -> str | None:
     return None
 
 
+def _units_missing(scope: str, units: tuple[str, ...], snapshot: dict | None = None) -> bool:
+    """Return True when every controllable unit in spec has no installed unit file."""
+    if _no_systemctl() or not units:
+        return False
+    for u in units:
+        if u in tp.FORBIDDEN_UNITS:
+            continue
+        props = (snapshot or {}).get(u)
+        if props is None:
+            rc, out, _ = _run_sys_cmd(scope, ['show', '-p', 'LoadState', '-p', 'UnitFileState', '-p', 'ActiveState', u], timeout=5)
+            if rc != 0:
+                return False
+            props = dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
+        if props.get('ActiveState') == 'active':
+            return False
+        if props.get('LoadState', '') not in ('', 'not-found'):
+            return False
+        if props.get('UnitFileState', '') not in ('', 'not-found'):
+            return False
+    return True
+
+
 def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
     err = _assert_spec_safe(spec)
     if err:
@@ -193,7 +215,11 @@ def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
     if _no_systemctl():
         return None
 
+    missing = _units_missing(scope, units)
+
     if want_on:
+        if missing:
+            return f'{spec["id"]} 未安装（缺少 {" / ".join(units)}），无法启用'[:160]
         activation = tuple(u for u in units if u.endswith('.socket')) or units
         rc, _, se = _run_sys_cmd(scope, ['unmask', *units], timeout=6)
         if rc == 0:
@@ -201,6 +227,8 @@ def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
         if rc != 0:
             return f'{spec["id"]} 启动失败: {se or "systemctl error"}'[:160]
     else:
+        if missing:
+            return None
         # Stop the listening socket before the service it can start.
         sockets = tuple(u for u in units if u.endswith('.socket'))
         services = tuple(u for u in units if not u.endswith('.socket'))
@@ -288,16 +316,22 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
         u_en = None
         pss = None
         if spec['kind'] == 'service':
-            act, u_en, pss = _query_unit_live(spec['scope'], tuple(spec['units']), snapshots[spec['scope']])
+            unit_tuple = tuple(spec['units'])
+            act, u_en, pss = _query_unit_live(spec['scope'], unit_tuple, snapshots[spec['scope']])
+            missing = _units_missing(spec['scope'], unit_tuple, snapshots[spec['scope']])
             # Import the live state on installations without a saved plugin profile.
             if not cfg_exists and u_en is not None:
                 en = u_en
+            if missing:
+                en = False
             if pss is not None:
                 active_mb += pss
             if not (u_en if u_en is not None else en):
                 saved_est_mb += float(spec.get('est_mb') or 0)
+        else:
+            missing = False
         raw_live[pid] = en
-        live_meta[pid] = (act, u_en, pss)
+        live_meta[pid] = (act, u_en, pss, not missing)
 
     eff = tp.effective_flags(flags=raw_live)
     items = []
@@ -305,7 +339,7 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
         pid = spec['id']
         en = bool(raw_live.get(pid, True))
         eff_en = bool(eff.get(pid, True))
-        act, u_en, pss = live_meta[pid]
+        act, u_en, pss, installed = live_meta[pid]
         items.append({
             'id': pid,
             'kind': spec['kind'],
@@ -319,6 +353,7 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
             'est_mb': spec['est_mb'],
             'enabled': en,
             'effective': eff_en,
+            'installed': installed,
             'active': act,
             'unit_enabled': u_en,
             'pss_mb': pss,
@@ -353,7 +388,8 @@ def handle_request(req: object) -> dict:
             with _switch_lock():
                 raw = tp.load_plugin_flags()
                 errors = [
-                    err for spec in tp.PLUGIN_SPECS if spec['kind'] == 'service'
+                    err for spec in tp.PLUGIN_SPECS
+                    if spec['kind'] == 'service' and not _units_missing(spec['scope'], tuple(spec['units']))
                     if (err := _apply_unit_state(spec, raw[spec['id']]))
                 ]
         except (OSError, RuntimeError) as exc:

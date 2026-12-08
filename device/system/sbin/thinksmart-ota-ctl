@@ -699,7 +699,7 @@ def _commit_hub_git(root_prefix: str) -> None:
     if not (hub_root / '.git').is_dir() or pwd is None:
         return
     target = os.environ.get('THINKSMART_USER', 'ubuntu').strip() or 'ubuntu'
-    paths = [p for p in ('main/xiaozhi-server', 'scripts', 'README.md') if (hub_root / p).exists()]
+    paths = [p for p in ('main/xiaozhi-server', 'scripts', 'README.md', '.gitignore') if (hub_root / p).exists()]
     if not paths:
         return
     _run_cmd(['runuser', '-u', target, '--', 'git', '-C', str(hub_root), 'add', '-A', *paths], timeout=20)

@@ -132,6 +132,14 @@ MONITOR_STATE = _env_path('ADMIN_MONITOR_STATE', '/var/lib/thinksmart-monitor')
 MONITOR_SHARE = _env_path('ADMIN_MONITOR_SHARE', '/usr/local/share/thinksmart-monitor')
 MONITOR_API = os.environ.get('ADMIN_MONITOR_API', 'http://127.0.0.1:8092').rstrip('/')
 CLIENT_API = os.environ.get('ADMIN_CLIENT_API', 'http://127.0.0.1:8090').rstrip('/')
+
+
+def _display_api_base() -> str:
+    if _ts_plugins is not None:
+        with contextlib.suppress(Exception):
+            if not _ts_plugins.is_plugin_enabled('monitor'):
+                return CLIENT_API
+    return MONITOR_API
 INTERCOM_API = os.environ.get('ADMIN_INTERCOM_API', 'http://127.0.0.1:18091').rstrip('/')
 CLIENT_CFG = _env_path('ADMIN_CLIENT_CFG', '/home/ubuntu/.config/thinksmart-client/config.json')
 CLIENT_ALARMS_PATH = _env_path(
@@ -4436,6 +4444,21 @@ class Admin:
 
             tut_hist_cnt = _cached_id_count(TUTOR_STATE / 'history.json')
             tut_mist_cnt = _cached_id_count(TUTOR_STATE / 'mistake_book.json')
+            t_lt = tutor_prefs.get('llm_timeouts') if isinstance(tutor_prefs.get('llm_timeouts'), dict) else {}
+            t_lt_img = t_lt.get('image') if isinstance(t_lt.get('image'), dict) else {}
+
+            def _tmo_int(val, default_v, lo_v, hi_v):
+                if isinstance(val, bool) or val is None:
+                    return default_v
+                try:
+                    return max(lo_v, min(hi_v, int(float(val))))
+                except (TypeError, ValueError, OverflowError):
+                    return default_v
+
+            tut_img_first_s = _tmo_int(t_lt_img.get('first_content_s', t_lt.get('first_content_s')), 110, 20, 420)
+            tut_img_total_s = max(tut_img_first_s + 10, _tmo_int(t_lt_img.get('http_total_s', t_lt.get('http_total_s')), 240, 30, 600))
+            tut_chunk_idle_s = _tmo_int(t_lt_img.get('chunk_idle_s', t_lt.get('chunk_idle_s')), 60, 10, 300)
+
             llm_out = {
                 'selected_entry': sel_llm,
                 'device_override': dev_override,
@@ -4454,6 +4477,11 @@ class Admin:
                     'cam_rotate': t_rot,
                     'cam_zoom': t_zoom,
                     'cam_bright': bool(tutor_prefs.get('cam_bright', False)),
+                    'llm_timeouts': {
+                        'image_first_content_s': tut_img_first_s,
+                        'image_http_total_s': tut_img_total_s,
+                        'chunk_idle_s': tut_chunk_idle_s,
+                    },
                     'history_count': tut_hist_cnt,
                     'mistake_count': tut_mist_cnt,
                     'presets': list(TUTOR_MODEL_PRESETS),
@@ -5118,22 +5146,29 @@ class Admin:
                             }
 
         async def _probe_display():
-            with contextlib.suppress(Exception):
-                async with self.sess.get(MONITOR_API + '/api/display', timeout=aiohttp.ClientTimeout(total=1.2)) as r:
-                    if r.status == 200:
-                        dj = json.loads((await read_resp_bounded(r, 32768)).decode('utf-8'))
-                        if isinstance(dj, dict):
-                            snap['device']['online'] = True
-                            is_auto_d = bool(dj.get('auto', True))
-                            snap['device']['auto_brightness'] = is_auto_d
-                            if isinstance(dj.get('level'), (int, float)):
-                                if is_auto_d or (not dj.get('dimmed') and int(dj['level']) > 0):
-                                    snap['device']['brightness'] = max(0, min(100, int(dj['level'])))
-                            snap['device']['lux'] = dj.get('lux')
-                            snap['device']['sensor_ok'] = bool(dj.get('sensor_ok'))
-                            if 'screen_on' in dj and dj.get('screen_on') is not None:
-                                snap['device']['screen_on'] = bool(dj['screen_on'])
-                            snap['device']['dimmed'] = bool(dj.get('dimmed'))
+            disp_base = _display_api_base()
+            bases = [disp_base, CLIENT_API] if disp_base != CLIENT_API else [CLIENT_API]
+            for base_u in bases:
+                hit_ok = False
+                with contextlib.suppress(Exception):
+                    async with self.sess.get(base_u + '/api/display', timeout=aiohttp.ClientTimeout(total=1.2)) as r:
+                        if r.status == 200:
+                            dj = json.loads((await read_resp_bounded(r, 32768)).decode('utf-8'))
+                            if isinstance(dj, dict):
+                                snap['device']['online'] = True
+                                is_auto_d = bool(dj.get('auto', True))
+                                snap['device']['auto_brightness'] = is_auto_d
+                                if isinstance(dj.get('level'), (int, float)):
+                                    if is_auto_d or (not dj.get('dimmed') and int(dj['level']) > 0):
+                                        snap['device']['brightness'] = max(0, min(100, int(dj['level'])))
+                                snap['device']['lux'] = dj.get('lux')
+                                snap['device']['sensor_ok'] = bool(dj.get('sensor_ok'))
+                                if 'screen_on' in dj and dj.get('screen_on') is not None:
+                                    snap['device']['screen_on'] = bool(dj['screen_on'])
+                                snap['device']['dimmed'] = bool(dj.get('dimmed'))
+                                hit_ok = True
+                if hit_ok:
+                    break
 
         async def _probe_client():
             async def _p_ev():
@@ -5806,7 +5841,14 @@ class Admin:
                     raise ApiError('摄像头画面倍率必须是 1.0 / 1.5 / 2.0')
                 c_zoom = zv
             c_bri = bool(tut['cam_bright']) if 'cam_bright' in tut else None
-            tut_vals = (t_fast, t_deep, t_bak, mob_url, c_rot, c_zoom, c_bri)
+            t_tmo = None
+            raw_tmo = tut.get('llm_timeouts')
+            if isinstance(raw_tmo, dict):
+                t_img_fc = _int_or(raw_tmo.get('image_first_content_s'), 110, 20, 420)
+                t_img_tot = max(t_img_fc + 10, _int_or(raw_tmo.get('image_http_total_s'), 240, 30, 600))
+                t_chk_idle = _int_or(raw_tmo.get('chunk_idle_s'), 60, 10, 300)
+                t_tmo = (t_img_fc, min(600, t_img_tot), t_chk_idle)
+            tut_vals = (t_fast, t_deep, t_bak, mob_url, c_rot, c_zoom, c_bri, t_tmo)
 
         reload_secs = ['LLM']
         cn_reply_changed = False
@@ -5922,7 +5964,7 @@ class Admin:
                             write_private_json(ag_p, ag_d)
 
                 if tut_vals is not None:
-                    t_fast, t_deep, t_bak, mob_url, c_rot, c_zoom, c_bri = tut_vals
+                    t_fast, t_deep, t_bak, mob_url, c_rot, c_zoom, c_bri, t_tmo = tut_vals
                     with state_file_lock(TUTOR_STATE / 'prefs.json'):
                         prefs = read_json(TUTOR_STATE / 'prefs.json', {})
                         if not isinstance(prefs, dict):
@@ -5939,6 +5981,22 @@ class Admin:
                             prefs['cam_zoom'] = c_zoom
                         if c_bri is not None:
                             prefs['cam_bright'] = c_bri
+                        if t_tmo is not None:
+                            t_img_fc, t_img_tot, t_chk_idle = t_tmo
+                            lt = prefs.get('llm_timeouts')
+                            if not isinstance(lt, dict):
+                                lt = {}
+                            lt['chunk_idle_s'] = t_chk_idle
+                            lt_img = lt.get('image')
+                            if not isinstance(lt_img, dict):
+                                lt_img = {}
+                            lt_img['first_content_s'] = t_img_fc
+                            lt_img['http_total_s'] = t_img_tot
+                            lt_img['chunk_idle_s'] = t_chk_idle
+                            lt_img['vision_bridge_s'] = t_img_fc
+                            lt_img['ocr_fallback_s'] = max(t_img_fc, min(420, t_img_tot))
+                            lt['image'] = lt_img
+                            prefs['llm_timeouts'] = lt
                         next_cam = (prefs.get('cam_rotate'), prefs.get('cam_zoom'), prefs.get('cam_bright'))
                         if next_cam != prev_cam:
                             tut_cam_push = (c_rot, c_zoom, c_bri)
@@ -7390,19 +7448,28 @@ class Admin:
 
         if action == 'wake_screen':
             lvl = max(15, min(100, _int_or(d.get('level'), 60, 15, 100)))
-            try:
-                async with self.sess.post(
-                    MONITOR_API + '/api/display/preview',
-                    json={'level': lvl},
-                    headers={'Origin': MONITOR_API},
-                    timeout=aiohttp.ClientTimeout(total=3, sock_connect=1.5),
-                ) as r:
-                    if r.status != 200:
-                        raise ApiError(f'点亮屏幕背光返回 HTTP {r.status}', 502)
-            except ApiError:
-                raise
-            except Exception as e:
-                raise ApiError(fmt_net_err(e, '大屏显示服务'), 502)
+            disp_base = _display_api_base()
+            bases = [disp_base, CLIENT_API] if disp_base != CLIENT_API else [CLIENT_API]
+            last_err = None
+            woke_ok = False
+            for base_u in bases:
+                try:
+                    async with self.sess.post(
+                        base_u + '/api/display/preview',
+                        json={'level': lvl},
+                        headers={'Origin': base_u},
+                        timeout=aiohttp.ClientTimeout(total=3, sock_connect=1.5),
+                    ) as r:
+                        if r.status == 200:
+                            woke_ok = True
+                            break
+                        last_err = ApiError(f'点亮屏幕背光返回 HTTP {r.status}', 502)
+                except Exception as e:
+                    last_err = e
+            if not woke_ok:
+                if isinstance(last_err, ApiError):
+                    raise last_err
+                raise ApiError(fmt_net_err(last_err, '大屏显示服务'), 502)
             await asyncio.sleep(0.1)
             return jok(note='已点亮家里大屏背光（不改变自动感光设置）', **(await self._full_settings()))
 
@@ -7613,28 +7680,32 @@ class Admin:
         prev_bt = bool(prev_cc.get('bluetooth', True)) if isinstance(prev_cc, dict) else True
         prev_vol = prev_cc.get('volume') if isinstance(prev_cc, dict) and isinstance(prev_cc.get('volume'), int) and not isinstance(prev_cc.get('volume'), bool) else None
 
-        # 1) Push display first (:8092 requires single-key body + Origin; manual level internally syncs :8090/api/brightness)
+        # 1) Push display first (:8092 requires single-key body + Origin; if monitor plugin is disabled, target :8090 directly)
         disp_body = {'auto': True} if auto_b else {'level': b_lvl}
         disp_ok = False
         ack_disp = None
         disp_warn = ''
-        with contextlib.suppress(Exception):
-            async with self.sess.post(
-                MONITOR_API + '/api/display',
-                json=disp_body,
-                headers={'Origin': MONITOR_API},
-                timeout=aiohttp.ClientTimeout(total=2.5),
-            ) as r:
-                raw_d = await read_resp_bounded(r, 16384)
-                dj = {}
-                with contextlib.suppress(Exception):
-                    dj = json.loads(raw_d.decode('utf-8'))
-                if r.status == 200 and isinstance(dj, dict):
-                    disp_ok = True
-                    ack_disp = dj
-                elif r.status == 400 and isinstance(dj, dict):
-                    disp_ok = True
-                    disp_warn = str(dj.get('error') or '当前暂无环境光读数，请先手动调节亮度')[:80]
+        disp_base = _display_api_base()
+        for base_u in ([disp_base, CLIENT_API] if disp_base != CLIENT_API else [CLIENT_API]):
+            if disp_ok:
+                break
+            with contextlib.suppress(Exception):
+                async with self.sess.post(
+                    base_u + '/api/display',
+                    json=disp_body,
+                    headers={'Origin': base_u},
+                    timeout=aiohttp.ClientTimeout(total=2.5),
+                ) as r:
+                    raw_d = await read_resp_bounded(r, 16384)
+                    dj = {}
+                    with contextlib.suppress(Exception):
+                        dj = json.loads(raw_d.decode('utf-8'))
+                    if r.status == 200 and isinstance(dj, dict):
+                        disp_ok = True
+                        ack_disp = dj
+                    elif r.status == 400 and isinstance(dj, dict):
+                        disp_ok = True
+                        disp_warn = str(dj.get('error') or '当前暂无环境光读数，请先手动调节亮度')[:80]
 
         # 2) Push client endpoints sequentially on loopback (<10ms total, avoiding concurrent config.json writes)
         cli_steps = []
@@ -9590,10 +9661,11 @@ async def _backup_import_ep(self, request):
                 elif mdisp.get('auto') is False and isinstance(mdisp.get('level'), (int, float)) and not isinstance(mdisp.get('level'), bool):
                     d_body = {'level': max(0, min(100, int(mdisp['level'])))}
                 if d_body is not None:
+                    disp_base = _display_api_base()
                     async with self.sess.post(
-                        MONITOR_API + '/api/display',
+                        disp_base + '/api/display',
                         json=d_body,
-                        headers={'Origin': MONITOR_API},
+                        headers={'Origin': disp_base},
                         timeout=aiohttp.ClientTimeout(total=2.0),
                     ) as mr:
                         await mr.read()

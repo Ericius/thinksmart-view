@@ -339,12 +339,17 @@ rm -rf \
   /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/config/assets/wakeup_words.wav \
   /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/config/assets/max_output_size.wav
 install -d -o ubuntu -g ubuntu -m 0700 /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data
-install -o ubuntu -g ubuntu -m 0644 \
-  "$SCRIPT_DIR/xiaozhi-hub/main/xiaozhi-server/data/.config.example.yaml" \
-  /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/.config.example.yaml
-if [ ! -f /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/.config.yaml ]; then
+_HUB_CFG_SRC="$SCRIPT_DIR/xiaozhi-hub/main/xiaozhi-server/data/.config.example.yaml"
+if [ -f "$_HUB_CFG_SRC" ]; then
+  install -o ubuntu -g ubuntu -m 0644 \
+    "$_HUB_CFG_SRC" \
+    /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/.config.example.yaml
+else
+  _HUB_CFG_SRC="$SCRIPT_DIR/xiaozhi-hub/main/xiaozhi-server/config.yaml"
+fi
+if [ ! -f /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/.config.yaml ] && [ -f "$_HUB_CFG_SRC" ]; then
   install -o ubuntu -g ubuntu -m 0600 \
-    "$SCRIPT_DIR/xiaozhi-hub/main/xiaozhi-server/data/.config.example.yaml" \
+    "$_HUB_CFG_SRC" \
     /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/.config.yaml
   _rand_hex="$(tr -d '-' < /proc/sys/kernel/random/uuid 2>/dev/null || od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
   [ -n "$_rand_hex" ] && sed -i "s/REPLACE_WITH_RANDOM_32_CHAR_SECRET/${_rand_hex}/g" /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/.config.yaml

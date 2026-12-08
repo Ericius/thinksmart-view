@@ -1503,6 +1503,88 @@ _FIRST_TOKEN_TIMEOUT_DEEP = 28.0
 _FIRST_CONTENT_TIMEOUT_FAST = 52.0
 _FIRST_CONTENT_TIMEOUT_DEEP = 64.0
 
+_TUTOR_TIMEOUT_DEFAULTS = {
+    'text': {
+        'first_token_s': _FIRST_TOKEN_TIMEOUT_FAST,
+        'first_content_s': _FIRST_CONTENT_TIMEOUT_FAST,
+        'chunk_idle_s': 28.0,
+        'http_total_s': 90.0,
+        'sock_read_s': 35.0,
+        'vision_bridge_s': 52.0,
+        'ocr_fallback_s': 65.0,
+        'chat_once_s': 26.0,
+    },
+    'deep': {
+        'first_token_s': _FIRST_TOKEN_TIMEOUT_DEEP,
+        'first_content_s': _FIRST_CONTENT_TIMEOUT_DEEP,
+        'chunk_idle_s': 32.0,
+        'http_total_s': 120.0,
+        'sock_read_s': 45.0,
+        'vision_bridge_s': 64.0,
+        'ocr_fallback_s': 80.0,
+        'chat_once_s': 42.0,
+    },
+    'image': {
+        'first_token_s': 35.0,
+        'first_content_s': 110.0,
+        'chunk_idle_s': 60.0,
+        'http_total_s': 240.0,
+        'sock_read_s': 90.0,
+        'vision_bridge_s': 110.0,
+        'ocr_fallback_s': 110.0,
+        'chat_once_s': 65.0,
+    },
+}
+_TUTOR_TIMEOUT_BOUNDS = {
+    'first_token_s': (5.0, 300.0),
+    'first_content_s': (10.0, 420.0),
+    'chunk_idle_s': (10.0, 300.0),
+    'http_total_s': (20.0, 600.0),
+    'sock_read_s': (10.0, 300.0),
+    'vision_bridge_s': (15.0, 420.0),
+    'ocr_fallback_s': (15.0, 420.0),
+    'chat_once_s': (10.0, 300.0),
+}
+
+
+def resolve_llm_timeouts(prefs: object, *, has_image: bool = False, use_mode: str = 'fast') -> dict[str, float]:
+    """Resolve tutor LLM timeouts from prefs.json (`llm_timeouts`), supporting text/deep/image buckets and flat keys."""
+    out = dict(_TUTOR_TIMEOUT_DEFAULTS['text'])
+    if use_mode == 'deep':
+        out.update(_TUTOR_TIMEOUT_DEFAULTS['deep'])
+    if has_image:
+        for k, v in _TUTOR_TIMEOUT_DEFAULTS['image'].items():
+            out[k] = max(out[k], v)
+
+    lt = prefs.get('llm_timeouts') if isinstance(prefs, dict) else None
+    if isinstance(lt, dict):
+        def _apply_bucket(src: object):
+            if not isinstance(src, dict):
+                return
+            for key, (lo, hi) in _TUTOR_TIMEOUT_BOUNDS.items():
+                raw_v = src.get(key)
+                if raw_v is None or isinstance(raw_v, bool):
+                    continue
+                try:
+                    fv = float(raw_v)
+                except (TypeError, ValueError):
+                    continue
+                if fv == fv and abs(fv) != float('inf'):
+                    out[key] = max(lo, min(hi, fv))
+
+        _apply_bucket(lt)
+        _apply_bucket(lt.get('deep' if use_mode == 'deep' else 'text'))
+        if has_image:
+            _apply_bucket(lt.get('image'))
+
+    out['first_content_s'] = max(out['first_content_s'], out['first_token_s'])
+    out['sock_read_s'] = max(out['sock_read_s'], min(out['chunk_idle_s'], _TUTOR_TIMEOUT_BOUNDS['sock_read_s'][1]))
+    out['http_total_s'] = max(
+        out['http_total_s'],
+        min(_TUTOR_TIMEOUT_BOUNDS['http_total_s'][1], max(out['first_content_s'], out['first_token_s']) + 10.0),
+    )
+    return out
+
 
 _TTS_EMOJI_RE = re.compile(r'[\U0001F300-\U0001FAFF\u26A0\u26A1\u2705\u270D\u270F\u2713\u2714\u2728\u274C\u2753\u2757\uFE0F]+')
 _TTS_CIR_REF_MAP = {
@@ -11123,6 +11205,8 @@ class TutorEngine:
         self.latest_parent_nudge = None
         self._mistakes_loaded_path = None
         self._mistakes_sig = None
+        self._prefs_tmo_sig = None
+        self._prefs_tmo_data = {}
         self.mistakes = []
         self._hist_auto_sync = True
         self._hist_loaded_path = None
@@ -13722,7 +13806,18 @@ class TutorEngine:
             out.append({'role': 'user', 'content': prefix.strip()})
         return out
 
-    async def _ask_home_vision_bridge(self, prompt: str, images_b64: list, max_tokens: int = 1200, timeout_s: float = 52.0) -> str:
+    def _llm_timeouts(self, *, has_image: bool = False, use_mode: str = 'fast') -> dict[str, float]:
+        pp = _prefs_path()
+        sig = (pp, self._file_stat_sig(pp))
+        if getattr(self, '_prefs_tmo_sig', None) != sig:
+            raw_p = _read_safe_json(pp, {})
+            self._prefs_tmo_data = raw_p if isinstance(raw_p, dict) else {}
+            self._prefs_tmo_sig = sig
+        return resolve_llm_timeouts(self._prefs_tmo_data, has_image=has_image, use_mode=use_mode)
+
+    async def _ask_home_vision_bridge(self, prompt: str, images_b64: list, max_tokens: int = 1200, timeout_s: float | None = None) -> str:
+        if timeout_s is None:
+            timeout_s = self._llm_timeouts(has_image=True)['vision_bridge_s']
         v_url, secret = self._study_bridge_creds()
         if not (v_url and secret and getattr(self, 'http', None) is not None and images_b64):
             return ''
@@ -13786,10 +13881,10 @@ class TutorEngine:
         )
         valid_imgs = list(images_b64[:4])
         if len(valid_imgs) <= 1:
-            return await self._ask_home_vision_bridge(ocr_prompt, valid_imgs, max_tokens=1100, timeout_s=52.0)
+            return await self._ask_home_vision_bridge(ocr_prompt, valid_imgs, max_tokens=1100, timeout_s=None)
         segs = []
         for i_img, one_b64 in enumerate(valid_imgs, 1):
-            t_one = await self._ask_home_vision_bridge(ocr_prompt, [one_b64], max_tokens=900, timeout_s=50.0)
+            t_one = await self._ask_home_vision_bridge(ocr_prompt, [one_b64], max_tokens=900, timeout_s=None)
             if t_one:
                 segs.append(f'--- 第 {i_img} 张图 ---\n{t_one}')
         return '\n\n'.join(segs)
@@ -13905,7 +14000,13 @@ class TutorEngine:
             return 'AI 老师思考响应超时，请点击重试一次'
         return 'AI 老师暂时开小差了，请稍后重试一次'
 
-    async def _post_chat_once(self, kind: str, messages: list, temperature: float = 0.25, timeout_s: float = 26.0, _exclude_v1=None) -> str:
+    async def _post_chat_once(self, kind: str, messages: list, temperature: float = 0.25, timeout_s: float | None = None, _exclude_v1=None) -> str:
+        has_img = _msgs_have_image(messages)
+        t_cfg = self._llm_timeouts(has_image=has_img, use_mode='deep' if kind == 'deep' else 'fast')
+        if timeout_s is None:
+            timeout_s = t_cfg['chat_once_s']
+        else:
+            timeout_s = max(float(timeout_s), t_cfg['chat_once_s']) if has_img else float(timeout_s)
         has_img = _msgs_have_image(messages)
         targets = self._iter_llm_targets(kind, images=has_img)
         if has_img:
@@ -13979,7 +14080,7 @@ class TutorEngine:
                             log.warning('Stage-2 text reasoning failed after local vision (%s); answering via home Mac vision_bridge directly', txt_exc)
                             sys_parts = [str(m.get('content') or '').strip() for m in (messages or []) if isinstance(m, dict) and m.get('role') == 'system' and isinstance(m.get('content'), str)]
                             full_direct_p = ('\n\n'.join(sys_parts) + '\n\n' if sys_parts else '') + (user_txt or transcript)
-                            direct_ans = await self._ask_home_vision_bridge(full_direct_p, imgs_b64, max_tokens=1200, timeout_s=52.0)
+                            direct_ans = await self._ask_home_vision_bridge(full_direct_p, imgs_b64, max_tokens=1200, timeout_s=None)
                             if direct_ans:
                                 return direct_ans
                             raise
@@ -15201,9 +15302,10 @@ class TutorEngine:
                     ],
                 }
                 try:
-                    first_tok_limit = _FIRST_TOKEN_TIMEOUT_DEEP if use_mode == 'deep' else _FIRST_TOKEN_TIMEOUT_FAST
-                    first_content_limit = _FIRST_CONTENT_TIMEOUT_DEEP if use_mode == 'deep' else _FIRST_CONTENT_TIMEOUT_FAST
-                    chunk_idle_limit = 28.0
+                    t_cfg = self._llm_timeouts(has_image=bool(image_bytes), use_mode=use_mode)
+                    first_tok_limit = t_cfg['first_token_s']
+                    first_content_limit = t_cfg['first_content_s']
+                    chunk_idle_limit = t_cfg['chunk_idle_s']
                     got_first_tok = False
                     got_first_content = False
                     now_mono = time.monotonic()
@@ -15213,7 +15315,7 @@ class TutorEngine:
                         tv1 + '/chat/completions',
                         json=payload,
                         headers={'Authorization': f'Bearer {tkey}', 'User-Agent': 'ThinkSmartTutor/1.0'},
-                        timeout=aiohttp.ClientTimeout(total=92 if use_mode == 'deep' else 78, sock_connect=6, sock_read=30),
+                        timeout=aiohttp.ClientTimeout(total=t_cfg['http_total_s'], sock_connect=6, sock_read=t_cfg['sock_read_s']),
                     ) as resp:
                         if resp.status != 200:
                             err_raw = b''
@@ -15386,6 +15488,7 @@ class TutorEngine:
                             else ex_fb
                         )
                         try:
+                            fb_t = self._llm_timeouts(has_image=True, use_mode=use_mode)
                             buf = ''
                             async with self.http.post(
                                 fb_v1 + '/chat/completions',
@@ -15394,7 +15497,7 @@ class TutorEngine:
                                     {'role': 'user', 'content': fb_prompt},
                                 ]},
                                 headers={'Authorization': f'Bearer {fb_key}', 'User-Agent': 'ThinkSmartTutor/1.0'},
-                                timeout=aiohttp.ClientTimeout(total=65, sock_connect=6, sock_read=40),
+                                timeout=aiohttp.ClientTimeout(total=fb_t['ocr_fallback_s'], sock_connect=6, sock_read=fb_t['sock_read_s']),
                             ) as resp_fb:
                                 if resp_fb.status == 200:
                                     import codecs as _codecs
@@ -15402,8 +15505,8 @@ class TutorEngine:
                                     fb_rem = ''
                                     fb_done = False
                                     fb_got_tok = False
-                                    fb_tok_deadline = time.monotonic() + 18.0
-                                    fb_idle_limit = 26.0
+                                    fb_tok_deadline = time.monotonic() + max(18.0, fb_t['first_token_s'])
+                                    fb_idle_limit = max(26.0, fb_t['chunk_idle_s'])
                                     while True:
                                         if not fb_got_tok:
                                             fb_rem_w = fb_tok_deadline - time.monotonic()
@@ -15483,7 +15586,7 @@ class TutorEngine:
                             self._mark_llm_target_cooldown(fb_v1, m_fb, transient=True)
                 if parsed_count == 0 and v_url_fb and v_sec_fb and await self._mac_online(v_url_fb):
                     with contextlib.suppress(Exception):
-                        direct_ndjson = await self._ask_home_vision_bridge(f'{sys_prompt}\n\n{img_task_txt}', [b64], max_tokens=1300, timeout_s=55.0)
+                        direct_ndjson = await self._ask_home_vision_bridge(f'{sys_prompt}\n\n{img_task_txt}', [b64], max_tokens=1300, timeout_s=None)
                         if direct_ndjson:
                             d_objs, _ = extract_json_objects_from_buffer(direct_ndjson)
                             for fo_d in d_objs:
