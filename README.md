@@ -27,13 +27,13 @@
 
 ---
 
-## 核心功能一览（`v1.0.3`）
+## 核心功能一览（`v1.0.4`）
 
 | 能力域 | 核心特性与最新进展 |
 | --- | --- |
 | **🎙️ 原生融合小智 & 自定义唤醒** | • **三大官方预设**：`你好小智`、`小爱同学`、`你好豆包`（不可删除兜底）<br/>• **自定义 4～5 字中文唤醒词**：内置 `6,764` 字 GB2312 带调拼音库直连 `kws-zh` 模型；支持**蓝色多音字点选切换声调**、自动拦截单字/同音连读/高频日常口语防误醒、最多同时启用 `2` 个，添加即免重启热生效并同步网关<br/>• **18 秒隔离「试喊检测」**：喊一声当场验证灵敏度，不触发 LLM 对话、也不打断正在响铃的闹钟<br/>• **顶部灵动胶囊 + 11 类交互卡片**：唤醒原地浮出天气、音乐、闹钟、计时、倒数日、留言、新闻、服务器、AI 讲题、亮度、音量卡片；内置 11 项 `self.*` 控屏工具、`64kbps` Opus、流式 TTS 与原生 WebRTC AEC |
 | **🎵 NAS 无损音乐 & QQ 音乐 & 电台** | • **NAS 私人曲库（OpenSubsonic / Navidrome）**：支持群晖 / Navidrome 等服务端，**FLAC / WAV 无损原盘直出**、`206` 分段拖动、随机漫游、专辑墙排序、红心收藏双向同步与歌词清洗<br/>• **独立「本地曲库」聚合页**：将 NAS 音乐、本机无损目录与 U 盘曲目统一收纳在音乐左侧边栏，来源一键切换<br/>• **QQ 音乐绿钻 + 76 路电台听书 + 双层助眠声景**：扫码登录自动续期，支持日间听歌唤醒自动柔降音量（`listen_duck`） |
-| **📐 AI 黑板讲题 & 桌面工具箱** | • **AI 拍照讲题（推荐竖版 `800×1280`）**：矢量动态黑板 + 苏格拉底分步引导 + 艾宾浩斯错题本；**手机扫码传图智能优选真实物理局域网 IP**（跨网段可用、过滤 TUN 代理网卡）；外接高拍仪支持停笔静默伴写、错因标红与中英自助听写<br/>• **四合一桌面工具箱**：**科学计算器**（根式/分数精确化简 + 历史纸带）、**初高中英语词典**（含 **48 国际音标真人点读板** + 132 组不规则动词 + 生词本）、**双孩大字课程表**（自动高亮明日课程）、**全球 31 币种实时汇率**<br/>• **大字吃药提醒**：集成在主页留言板与「闹钟留言」，支持按钟点、疗程天数与饭前/饭后到点响铃播报 |
+| **📐 AI 黑板讲题 & 桌面工具箱** | • **AI 拍照讲题（推荐竖版 `800×1280`）**：矢量动态黑板 + 苏格拉底分步引导 + 艾宾浩斯错题本；**手机扫码传图智能优选真实物理局域网 IP**（跨网段可用、过滤 TUN 代理网卡）；**支持管理后台或 `prefs.json` 自定义流式大模型超时**（拍题图片默认放宽至 `110s` 首段正文 / `240s` 总超时），完美适配本地视觉与慢思考模型；外接高拍仪支持停笔静默伴写、错因标红与中英自助听写<br/>• **四合一桌面工具箱**：**科学计算器**（根式/分数精确化简 + 历史纸带）、**初高中英语词典**（含 **48 国际音标真人点读板** + 132 组不规则动词 + 生词本）、**双孩大字课程表**（自动高亮明日课程）、**全球 31 币种实时汇率**<br/>• **大字吃药提醒**：集成在主页留言板与「闹钟留言」，支持按钟点、疗程天数与饭前/饭后到点响铃播报 |
 | **📹 家庭可视对讲 & 哪吒探针** | • **全双工可视对讲（`:18091`）**：基于前置 `S5KC505A` 摄像头 `15fps` 视频通话，空闲 `0%` 占用休眠；`v1.0.3` 恢复通话 `CAP_SETUID` 权限并接入 **WebRTC AEC3 回声消除**<br/>• **哪吒服务器监控自动同步**：管理后台填写哪吒 v1 面板地址后，自动发现并展示公开节点、三网分钟延迟（联通/电信/移动）及 `public_note` 月流量账期/续费提醒 |
 | **🎛️ 10 分区设置 & 插件中心** | • **10 分区触控设置**：`显示 / 声音 / 网络 / 小智 / 对话 / 天气 / 音乐 / 学习 / 插件中心 / 系统`，含触屏选 Wi-Fi、拼音/汉字全国区县搜城（最多 8 城）、AirPlay 重力旋转投屏、蓝牙音箱开关<br/>• **插件中心**：支持后台独立服务（AI 讲题 / 哪吒 / 伴学 / AirPlay / Mihomo 代理）与工具箱共 `15` 项开关，可实时查看各自内存占用，不用即可一键释放<br/>• **全界面 r28 视觉统一**：统一音乐、讲题、主页与设置页字号（`≥15px` 整数像素）、按钮触控区及日出日落自动深/浅主题高对比度配色 |
 | **🔄 一键 OTA 更新 & 统一管理后台** | • **GitHub 正式版一键 OTA 升级**：仅追踪 GitHub Stable Release，支持「设置 → 系统」或后台一键升级、可选 `03:30` 凌晨空闲自动更新（播放/通话/专注时跳过）与自检失败自动回滚<br/>• **代码级用户数据防覆盖**：升级与回滚绝不覆盖 `admin` 密码、Wi-Fi、API Key、唤醒词、聊天记录 `chat.db`、闹钟、音乐登录态及 `.venv`<br/>• **统一 Web 管理后台（`:18091/admin/`）**：初始账号 **`admin/admin`**，公网默认关闭（`外网:关` 返回 `403`）；内置 `20` 项自检与整机脱敏/完整备份导出恢复 |
@@ -44,6 +44,7 @@
 
 | 版本 | 发布重点 | 老版本升级方式 |
 | --- | --- | --- |
+| **`v1.0.4`** | 修复 GitHub 社区反馈：`data/.config.example.yaml` 纳入仓库与 `install.sh` 装机兜底（`#5`）；插件中心兼容在线装机缺失可选单元（`PR #10`）；停用监控后后台调光直连 `:8090` 跳过 `:8092`（`#8`）；AI 讲题支持自定义流式/视觉超时（`#9`）；试喊检测与 OTA 提交校验边界加固 | `v1.0.2`/`v1.0.3` 直接在界面点击升级 |
 | **`v1.0.3`** | 自定义 4～5 字中文唤醒词（含多音字切换、防误醒、18 秒试喊检测）与三大预设焕新；家庭对讲 WebRTC AEC3 回声消除；AI 讲题真局域网 IP 扫码；全界面 r28 大字与对比度统一；OTA 夜间更新与校验加固 | `v1.0.2` 直接在界面点击升级 |
 | **`v1.0.2`** | NAS 音乐（OpenSubsonic / Navidrome）+「本地曲库」聚合页；全页软键盘防抖；OTA 防覆盖保护、紧急回滚与插件中心加固 | `v1.0.0`/`v1.0.1` 需执行下方一次性过渡命令 |
 | **`v1.0.1`** | 集成 GitHub 稳定版 OTA 在线更新与回滚机制、AI 讲题与插件中心增强 | — |
@@ -52,16 +53,16 @@
 - **`v1.0.2` 及以上版本升级**：直接在设备大屏 **「设置 → 系统 → 检查更新 → 立即更新」**（或在统一后台「系统与设备」页面点击检查并安装），全程约 1～2 分钟，自动平滑重启且**保留全部个人配置与聊天数据**。
 
 <details>
-<summary>⚠️ <code>v1.0.0</code> / <code>v1.0.1</code> 设备升级到 <code>v1.0.3</code> 必看（一次性过渡步骤，无需刷机）</summary>
+<summary>⚠️ <code>v1.0.0</code> / <code>v1.0.1</code> 设备升级到 <code>v1.0.4</code> 必看（一次性过渡步骤，无需刷机）</summary>
 
-`v1.0.0` / `v1.0.1` 设备本地自带的旧版 OTA 更新器会把无扩展名的 Bash 脚本 `thinksmart-airplay-tune` 误当成 Python 解析，导致界面直接点更新时报错。只需通过 SSH 登录设备执行下面这组一次性升级更新器命令（已含代理探测、语法预检与权限保护），即可在界面一键直升 `v1.0.3` 正式版：
+`v1.0.0` / `v1.0.1` 设备本地自带的旧版 OTA 更新器会把无扩展名的 Bash 脚本 `thinksmart-airplay-tune` 误当成 Python 解析，导致界面直接点更新时报错。只需通过 SSH 登录设备执行下面这组一次性升级更新器命令（已含代理探测、语法预检与权限保护），即可在界面一键直升 `v1.0.4` 正式版：
 
 ```bash
 bash -c '
 set -e
 PROXY=""
 (echo > /dev/tcp/127.0.0.1/7890) 2>/dev/null && PROXY="-x http://127.0.0.1:7890"
-BASE="https://raw.githubusercontent.com/fubin0478/thinksmart-view/v1.0.3/device/system"
+BASE="https://raw.githubusercontent.com/fubin0478/thinksmart-view/v1.0.4/device/system"
 curl -fsSL $PROXY "$BASE/bin/thinksmart_ota.py" -o /tmp/thinksmart_ota.py || curl -fsSL "$BASE/bin/thinksmart_ota.py" -o /tmp/thinksmart_ota.py
 curl -fsSL $PROXY "$BASE/sbin/thinksmart-ota-ctl" -o /tmp/thinksmart-ota-ctl || curl -fsSL "$BASE/sbin/thinksmart-ota-ctl" -o /tmp/thinksmart-ota-ctl
 python3 -B -c "import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text(encoding=sys.argv[1])) for p in sys.argv[2:]]" utf-8 /tmp/thinksmart_ota.py /tmp/thinksmart-ota-ctl
@@ -270,13 +271,13 @@ flowchart LR
 | [`device/study/`](device/study/) | `/usr/local/bin/thinksmart-study.py` (`:8094`) | 书桌坐姿与专注陪伴守护（`SHAKE256 + HMAC` 端到端密封三连拍、零照片落盘、手机家长统计页 `/study/`） |
 | [`device/kiosk/`](device/kiosk/) & [`device/system/`](device/system/) | `/usr/local/bin/*` + `/usr/local/sbin/*` | WebKit2GTK 全屏容器、防抖软键盘、ALS 环境光调光、息屏休眠、`UxPlay 1.74` 投屏、USB 看门狗、自定义唤醒词词表 `thinksmart_wakeword*` 与 `thinksmart_ota*` / `thinksmart-backup` |
 | [`device/prebuilt/arm64/`](device/prebuilt/arm64/) & [`device/configs/`](device/configs/) | `/boot/*.dtb` + `/etc/systemd/*` + PipeWire | 经 SHA256 校验的前置摄像头设备树补丁、软 ISP 采集器、AirPlay 重力旋转库、蓝牙 AAC 插件与底层音频防爆音规则 |
-| [`tools/`](tools/) | 开发机跨平台维护工具 | `sync_device.py`（`520` 项受管文件 SHA256 零漂移对比、原子备份与热同步）与 `build_baremetal_package.py`（生成全离线裸机装机包） |
+| [`tools/`](tools/) | 开发机跨平台维护工具 | `sync_device.py`（`521` 项受管文件 SHA256 零漂移对比、原子备份与热同步）与 `build_baremetal_package.py`（生成全离线裸机装机包） |
 | [`mac-companion/`](mac-companion/) | Apple Silicon Mac 选配算力端 | `MLX` 本地 `Qwen3-ASR` + `Qwen3-TTS` 多风格流式语音克隆与 `Qwen3.5-9B` 端到端加密伴学视觉桥接 |
 
 ### 日常开发同步与整机备份命令速查
 
 ```bash
-# 1. 开发机只读对比主仓库与设备线上 520 项受管文件差异
+# 1. 开发机只读对比主仓库与设备线上 521 项受管文件差异
 python tools/sync_device.py --host root@<设备IP> --diff
 
 # 2. 原子备份并增量热同步有变更模块至真机 + 自动运行唤醒与红线自检
