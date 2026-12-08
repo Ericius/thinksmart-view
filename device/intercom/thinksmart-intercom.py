@@ -1,7 +1,10 @@
 #!/opt/thinksmart-addons/venv/bin/python
 import asyncio
+from array import array
+import ctypes
 import glob
 import hashlib
+import importlib.util
 import io
 import math
 import os
@@ -69,13 +72,335 @@ def _scale_pcm_s16le(pcm_bytes, factor: float) -> bytes:
         return b""
     if _audioop is not None:
         return _audioop.mul(raw, 2, factor)
-    from array import array
     arr = array("h")
     arr.frombytes(raw)
     for idx, sample in enumerate(arr):
         val = int(sample * factor)
         arr[idx] = 32767 if val > 32767 else (-32768 if val < -32768 else val)
     return arr.tobytes()
+
+
+_ZERO_PCM_1280 = b"\x00" * 1280
+_CALL_SPEAKER_VOL = "70%"
+_CALL_SPEAKER_GAIN = 1.4
+_WEBRTC_APM_MOD = None
+
+
+def _soft_limit_s16le(pcm_bytes, gain: float = _CALL_SPEAKER_GAIN, knee: int = 24000, ceil: int = 30000) -> bytes:
+    """Amplify signed 16-bit LE mono PCM with a smooth tanh soft-knee limiter (zero numpy)."""
+    raw = bytes(pcm_bytes) if isinstance(pcm_bytes, memoryview) else pcm_bytes
+    n_bytes = len(raw) & ~1
+    if n_bytes <= 0:
+        return b""
+    if n_bytes != len(raw):
+        raw = raw[:n_bytes]
+    if _audioop is not None:
+        try:
+            if _audioop.max(raw, 2) * gain <= knee:
+                return _audioop.mul(raw, 2, gain)
+        except Exception:
+            pass
+    arr = array("h")
+    arr.frombytes(raw)
+    if sys.byteorder != "little":
+        arr.byteswap()
+    span = float(max(1, ceil - knee))
+    for idx, sample in enumerate(arr):
+        v = sample * gain
+        av = -v if v < 0.0 else v
+        if av > knee:
+            comp = knee + span * math.tanh((av - knee) / span)
+            v = -comp if v < 0.0 else comp
+        iv = int(round(v))
+        arr[idx] = 32767 if iv > 32767 else (-32768 if iv < -32768 else iv)
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def _fade_out_tail_s16le(raw: bytes, fade_samples: int = 32) -> bytes:
+    """Fade out the last few samples of an underrun chunk to prevent speaker clicks."""
+    n_bytes = len(raw) & ~1
+    if n_bytes <= 0:
+        return b""
+    if n_bytes != len(raw):
+        raw = raw[:n_bytes]
+    total = n_bytes >> 1
+    k = min(fade_samples, total)
+    if k <= 0:
+        return raw
+    arr = array("h")
+    arr.frombytes(raw)
+    if sys.byteorder != "little":
+        arr.byteswap()
+    start = total - k
+    denom = float(k)
+    for i in range(k):
+        arr[start + i] = int(arr[start + i] * ((k - 1 - i) / denom))
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def _pcm_rms_s16le(raw: bytes) -> int:
+    n_bytes = len(raw) & ~1
+    if n_bytes <= 0:
+        return 0
+    if n_bytes != len(raw):
+        raw = raw[:n_bytes]
+    if _audioop is not None:
+        try:
+            return int(_audioop.rms(raw, 2))
+        except Exception:
+            pass
+    arr = array("h")
+    arr.frombytes(raw)
+    if sys.byteorder != "little":
+        arr.byteswap()
+    if not arr:
+        return 0
+    acc = sum(s * s for s in arr)
+    return int(math.sqrt(acc / len(arr)))
+
+
+def _load_webrtc_apm_module():
+    global _WEBRTC_APM_MOD
+    if _WEBRTC_APM_MOD is not None:
+        return _WEBRTC_APM_MOD
+    candidates = (
+        Path("/opt/thinksmart/client/current/thinksmart_client/webrtc_apm/__init__.py"),
+        Path(__file__).resolve().parents[1] / "xiaozhi-client" / "thinksmart_client" / "webrtc_apm" / "__init__.py",
+    )
+    for cand in candidates:
+        try:
+            if not cand.is_file():
+                continue
+            spec = importlib.util.spec_from_file_location("thinksmart_intercom_webrtc_apm", str(cand))
+            if spec is None or spec.loader is None:
+                continue
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules["thinksmart_intercom_webrtc_apm"] = mod
+            spec.loader.exec_module(mod)
+            if hasattr(mod, "WebRTCAudioProcessing"):
+                _WEBRTC_APM_MOD = mod
+                return mod
+        except Exception:
+            sys.modules.pop("thinksmart_intercom_webrtc_apm", None)
+    return None
+
+
+class IntercomAec:
+    """Thread-safe zero-numpy echo canceller for two-way intercom calls (WebRTC APM -> SpeexDSP -> ducker)."""
+
+    def __init__(self, rate: int = 16000, delay_ms: int = 100):
+        self._lock = threading.Lock()
+        self._rate = int(rate)
+        self._frame = self._rate // 100  # 160 samples = 10 ms at 16 kHz
+        self._delay_ms = int(delay_ms)
+        self._closed = False
+        self._far_hold = 0
+        self._backend = "none"
+        self._apm = None
+        self._apm_sc = None
+        self._far_in = None
+        self._far_out = None
+        self._near_in = None
+        self._near_out = None
+        self._spx_lib = None
+        self._spx_echo = None
+        self._spx_pre = None
+        self._spx_near = None
+        self._spx_far = None
+        self._spx_out = None
+        self._init_backend_locked()
+
+    def _teardown_backend_locked(self):
+        apm = self._apm
+        sc = self._apm_sc
+        self._apm = None
+        self._apm_sc = None
+        if sc is not None and apm is not None:
+            with contextlib.suppress(Exception):
+                apm.destroy_stream_config(sc)
+        self._far_in = None
+        self._far_out = None
+        self._near_in = None
+        self._near_out = None
+
+        spx_lib = self._spx_lib
+        spx_pre = self._spx_pre
+        spx_echo = self._spx_echo
+        self._spx_lib = None
+        self._spx_pre = None
+        self._spx_echo = None
+        self._spx_near = None
+        self._spx_far = None
+        self._spx_out = None
+        if spx_lib is not None:
+            if spx_pre:
+                with contextlib.suppress(Exception):
+                    spx_lib.speex_preprocess_state_destroy(spx_pre)
+            if spx_echo:
+                with contextlib.suppress(Exception):
+                    spx_lib.speex_echo_state_destroy(spx_echo)
+
+    def _init_backend_locked(self):
+        self._teardown_backend_locked()
+        self._far_hold = 0
+        mod = _load_webrtc_apm_module()
+        if mod is not None:
+            try:
+                apm = mod.WebRTCAudioProcessing()
+                cfg = mod.create_default_config()
+                cfg.pipeline_config.maximum_internal_processing_rate = self._rate
+                cfg.echo.enabled = True
+                cfg.echo.mobile_mode = False
+                cfg.echo.enforce_high_pass_filtering = True
+                cfg.high_pass.enabled = True
+                cfg.noise_suppress.enabled = True
+                cfg.noise_suppress.noise_level = mod.NoiseSuppressionLevel.HIGH
+                cfg.gain_control2.enabled = True
+                cfg.gain_control2.adaptive_controller.enabled = True
+                cfg.gain_control2.adaptive_controller.headroom_db = 5.0
+                cfg.gain_control2.adaptive_controller.max_gain_db = 22.0
+                cfg.gain_control2.adaptive_controller.initial_gain_db = 14.0
+                cfg.gain_control2.adaptive_controller.max_gain_change_db_per_second = 6.0
+                cfg.gain_control2.adaptive_controller.max_output_noise_level_dbfs = -50.0
+                if apm.apply_config(cfg) != 0:
+                    raise RuntimeError("apply_config failed")
+                sc = apm.create_stream_config(self._rate, 1)
+                apm.set_stream_delay_ms(self._delay_ms)
+                buf_t = ctypes.c_short * self._frame
+                self._far_in = buf_t()
+                self._far_out = buf_t()
+                self._near_in = buf_t()
+                self._near_out = buf_t()
+                self._apm = apm
+                self._apm_sc = sc
+                self._backend = "webrtc_apm"
+                return
+            except Exception:
+                self._teardown_backend_locked()
+
+        for lib_name in ("libspeexdsp.so.1", "/lib/aarch64-linux-gnu/libspeexdsp.so.1", "/opt/homebrew/lib/libspeexdsp.dylib"):
+            try:
+                slib = ctypes.CDLL(lib_name)
+                slib.speex_echo_state_init.argtypes = [ctypes.c_int, ctypes.c_int]
+                slib.speex_echo_state_init.restype = ctypes.c_void_p
+                slib.speex_echo_state_destroy.argtypes = [ctypes.c_void_p]
+                slib.speex_echo_cancellation.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+                slib.speex_echo_ctl.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+                slib.speex_preprocess_state_init.argtypes = [ctypes.c_int, ctypes.c_int]
+                slib.speex_preprocess_state_init.restype = ctypes.c_void_p
+                slib.speex_preprocess_state_destroy.argtypes = [ctypes.c_void_p]
+                slib.speex_preprocess_run.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                slib.speex_preprocess_ctl.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+                spx_frame = self._frame * 2  # 20 ms = 320 samples
+                echo_st = slib.speex_echo_state_init(spx_frame, (self._rate * 250) // 1000)
+                pre_st = slib.speex_preprocess_state_init(spx_frame, self._rate)
+                if not echo_st or not pre_st:
+                    if pre_st:
+                        slib.speex_preprocess_state_destroy(pre_st)
+                    if echo_st:
+                        slib.speex_echo_state_destroy(echo_st)
+                    continue
+                r_c = ctypes.c_int(self._rate)
+                slib.speex_echo_ctl(echo_st, 24, ctypes.byref(r_c))  # SPEEX_ECHO_SET_SAMPLING_RATE
+                slib.speex_preprocess_ctl(pre_st, 24, echo_st)       # SPEEX_PREPROCESS_SET_ECHO_STATE
+                den_on = ctypes.c_int(1)
+                sup_idle = ctypes.c_int(-45)
+                sup_act = ctypes.c_int(-25)
+                slib.speex_preprocess_ctl(pre_st, 0, ctypes.byref(den_on))     # SPEEX_PREPROCESS_SET_DENOISE
+                slib.speex_preprocess_ctl(pre_st, 20, ctypes.byref(sup_idle))  # SPEEX_PREPROCESS_SET_ECHO_SUPPRESS
+                slib.speex_preprocess_ctl(pre_st, 22, ctypes.byref(sup_act))   # SPEEX_PREPROCESS_SET_ECHO_SUPPRESS_ACTIVE
+                sbuf_t = ctypes.c_short * spx_frame
+                self._spx_near = sbuf_t()
+                self._spx_far = sbuf_t()
+                self._spx_out = sbuf_t()
+                self._spx_lib = slib
+                self._spx_echo = echo_st
+                self._spx_pre = pre_st
+                self._backend = "speexdsp"
+                return
+            except Exception:
+                self._teardown_backend_locked()
+
+        self._backend = "ducker"
+
+    def process(self, near_pcm: bytes, far_pcm: bytes) -> bytes:
+        with self._lock:
+            if self._closed:
+                return b"" if not near_pcm else bytes(near_pcm)
+            n_bytes = len(near_pcm) & ~1
+            if n_bytes <= 0:
+                return b""
+            near_b = bytes(near_pcm[:n_bytes])
+            if len(far_pcm) >= n_bytes:
+                far_b = bytes(far_pcm[:n_bytes])
+            else:
+                far_b = bytes(far_pcm) + b"\x00" * (n_bytes - len(far_pcm))
+
+            far_rms = _pcm_rms_s16le(far_b)
+            if far_rms >= 500:
+                self._far_hold = 6
+            elif self._far_hold > 0:
+                self._far_hold -= 1
+
+            if self._backend == "webrtc_apm" and self._apm is not None and self._apm_sc is not None:
+                step = self._frame * 2
+                usable = (n_bytes // step) * step
+                out = bytearray(n_bytes)
+                apm = self._apm
+                sc = self._apm_sc
+                for off in range(0, usable, step):
+                    ctypes.memmove(self._far_in, far_b[off:off + step], step)
+                    apm.process_reverse_stream(self._far_in, sc, sc, self._far_out)
+                    ctypes.memmove(self._near_in, near_b[off:off + step], step)
+                    rc = apm.process_stream(self._near_in, sc, sc, self._near_out)
+                    if rc == 0:
+                        out[off:off + step] = ctypes.string_at(self._near_out, step)
+                    else:
+                        out[off:off + step] = near_b[off:off + step]
+                if usable < n_bytes:
+                    out[usable:] = near_b[usable:]
+            elif self._backend == "speexdsp" and self._spx_lib is not None and self._spx_echo and self._spx_pre:
+                step = self._frame * 4  # 20 ms = 640 bytes
+                usable = (n_bytes // step) * step
+                out = bytearray(n_bytes)
+                slib = self._spx_lib
+                for off in range(0, usable, step):
+                    ctypes.memmove(self._spx_near, near_b[off:off + step], step)
+                    ctypes.memmove(self._spx_far, far_b[off:off + step], step)
+                    slib.speex_echo_cancellation(self._spx_echo, self._spx_near, self._spx_far, self._spx_out)
+                    slib.speex_preprocess_run(self._spx_pre, self._spx_out)
+                    out[off:off + step] = ctypes.string_at(self._spx_out, step)
+                if usable < n_bytes:
+                    out[usable:] = near_b[usable:]
+            else:
+                factor = 0.35 if self._far_hold > 0 else 3.0
+                return _soft_limit_s16le(near_b, gain=factor, knee=26000, ceil=31000)
+
+            out_raw = bytes(out)
+            if self._far_hold > 0:
+                out_rms = _pcm_rms_s16le(out_raw)
+                if out_rms < 140:
+                    return _scale_pcm_s16le(out_raw, 0.25)
+                if out_rms < 260:
+                    return _scale_pcm_s16le(out_raw, 0.25 + 0.75 * ((out_rms - 140) / 120.0))
+            return out_raw
+
+    def reset(self):
+        with self._lock:
+            if not self._closed:
+                self._init_backend_locked()
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            self._teardown_backend_locked()
+
+    def __del__(self):
+        self.close()
 
 
 _LAST_TRIM_MONO = 0.0
@@ -1536,8 +1861,8 @@ function connectWS() {
       src.buffer = abuf;
       src.connect(audioCtx.destination);
       const now = audioCtx.currentTime;
-      if (nextPlayTime < now || nextPlayTime > now + 0.35) {
-        nextPlayTime = now + 0.03;
+      if (nextPlayTime < now || nextPlayTime > now + 0.22) {
+        nextPlayTime = now + 0.025;
       }
       src.start(nextPlayTime);
       nextPlayTime += abuf.duration;
@@ -1588,14 +1913,14 @@ async function toggleCall() {
     await ensureAudioCtx();
     try {
       localStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
         video: { facingMode: facingMode, width: { ideal: 480 }, height: { ideal: 360 } }
       });
       phoneCamEnabled = true;
     } catch (err) {
       try {
         localStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
           video: false
         });
         phoneCamEnabled = false;
@@ -1619,6 +1944,7 @@ async function toggleCall() {
 
     inCall = true;
     callConfirmed = false;
+    nextPlayTime = 0;
     callSeq++;
     micEnabled = true;
     otherInCall = false;
@@ -1684,7 +2010,8 @@ async function toggleCall() {
       };
     }
     micSrcNode = audioCtx.createMediaStreamSource(localStream);
-    scriptNode = audioCtx.createScriptProcessor(2048, 1, 1);
+    const spSize = audioCtx.sampleRate > 64000 ? 2048 : 1024;
+    scriptNode = audioCtx.createScriptProcessor(spSize, 1, 1);
     muteGainNode = audioCtx.createGain();
     muteGainNode.gain.value = 0.0;
     const inRate = audioCtx.sampleRate;
@@ -3014,6 +3341,10 @@ class IntercomServer:
         self.saved_spk_vol = None
         self.saved_ambient = None
         self._last_spk_respawn = 0.0
+        self._far_rx_buf = bytearray()
+        self._far_was_active = False
+        self._call_aec = None
+        self._spk_lock = asyncio.Lock()
         self.ui_stdin_lock = asyncio.Lock()
         self.camera_lock = asyncio.Lock()
         self.mic_lock = asyncio.Lock()
@@ -3101,6 +3432,29 @@ class IntercomServer:
             "flip_h": self.flip_h,
         }
 
+    @staticmethod
+    def _detect_wayland_display(runtime_dir: str = "/run/user/1000") -> str:
+        try:
+            for cand in ("wayland-1", "wayland-0"):
+                p = os.path.join(runtime_dir, cand)
+                try:
+                    if stat.S_ISSOCK(os.stat(p).st_mode):
+                        return cand
+                except OSError:
+                    pass
+            for name in sorted(os.listdir(runtime_dir)):
+                if not name.startswith("wayland-") or name.endswith(".lock"):
+                    continue
+                p = os.path.join(runtime_dir, name)
+                try:
+                    if stat.S_ISSOCK(os.stat(p).st_mode):
+                        return name
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        return "wayland-1"
+
     def ubuntu_env(self):
         env = getattr(self, "_ubuntu_env", None)
         if env is None:
@@ -3110,8 +3464,8 @@ class IntercomServer:
             env["LOGNAME"] = "ubuntu"
             env["XDG_RUNTIME_DIR"] = "/run/user/1000"
             env["PULSE_SERVER"] = "unix:/run/user/1000/pulse/native"
-            env["WAYLAND_DISPLAY"] = "wayland-1"
             self._ubuntu_env = env
+        env["WAYLAND_DISPLAY"] = self._detect_wayland_display()
         return env
 
     async def send_to_ui(self, ftype: int, data: bytes, drop_if_busy: bool = False):
@@ -3501,7 +3855,7 @@ class IntercomServer:
                             continue
                         if payload is None:
                             payload = b"\x01" + jpg
-                        await asyncio.wait_for(ws.send_bytes(payload), timeout=0.4)
+                        await asyncio.wait_for(ws.send_bytes(payload), timeout=0.8)
                     except asyncio.TimeoutError:
                         continue
                     except Exception:
@@ -3625,6 +3979,31 @@ class IntercomServer:
             mtask.cancel()
             await asyncio.gather(mtask, return_exceptions=True)
 
+    async def _spawn_spk_proc(self):
+        await self._kill_stale(self.spk_proc)
+        proc = await asyncio.create_subprocess_exec(
+            "/usr/bin/pacat",
+            "--playback",
+            "--device=alsa_output.platform-c051000.sound-card.HiFi__Speaker__sink",
+            "--format=s16le",
+            "--rate=16000",
+            "--channels=1",
+            "--latency-msec=40",
+            user="ubuntu",
+            group="ubuntu",
+            env=self.ubuntu_env(),
+            stdin=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        if proc.stdin:
+            try:
+                proc.stdin.write(_ZERO_PCM_1280)
+                await asyncio.wait_for(proc.stdin.drain(), timeout=0.25)
+            except Exception:
+                pass
+        self.spk_proc = proc
+        return proc
+
     async def mic_read_loop(self):
         proc = self.mic_proc
         tx_buf = bytearray(1 + 1280)
@@ -3641,7 +4020,66 @@ class IntercomServer:
                     self.mic_restarts.clear()
                 if not self.listeners and not (self.in_call and self.call_owner is not None):
                     continue
-                tx_buf[1:] = _scale_pcm_s16le(pcm, 8.0)
+                if self.in_call and self.call_owner is not None:
+                    buf = getattr(self, "_far_rx_buf", None)
+                    if buf is None:
+                        buf = self._far_rx_buf = bytearray()
+                    blen = len(buf)
+                    if blen >= 1280:
+                        far_pcm = bytes(buf[:1280])
+                        del buf[:1280]
+                        self._far_was_active = True
+                    elif blen > 0:
+                        tail = _fade_out_tail_s16le(bytes(buf))
+                        buf.clear()
+                        far_pcm = tail + b"\x00" * (1280 - len(tail))
+                        self._far_was_active = False
+                    else:
+                        far_pcm = _ZERO_PCM_1280
+                        self._far_was_active = False
+
+                    spk_lock = getattr(self, "_spk_lock", None)
+                    if (self.spk_proc is None or self.spk_proc.returncode is not None) and (time.monotonic() - self._last_spk_respawn) >= 1.5:
+                        self._last_spk_respawn = time.monotonic()
+                        try:
+                            if spk_lock is not None:
+                                async with spk_lock:
+                                    if self.in_call and (self.spk_proc is None or self.spk_proc.returncode is not None):
+                                        await self._spawn_spk_proc()
+                                        aec_r = getattr(self, "_call_aec", None)
+                                        if aec_r is not None:
+                                            aec_r.reset()
+                            else:
+                                await self._spawn_spk_proc()
+                        except Exception:
+                            pass
+
+                    spk_p = self.spk_proc
+                    if spk_p is not None and spk_p.returncode is None and spk_p.stdin:
+                        try:
+                            tr = getattr(spk_p.stdin, "transport", None)
+                            if tr is None or tr.get_write_buffer_size() <= 16384:
+                                spk_p.stdin.write(far_pcm)
+                                await asyncio.wait_for(spk_p.stdin.drain(), timeout=0.25)
+                        except asyncio.TimeoutError:
+                            if self.spk_proc is spk_p:
+                                self.spk_proc = None
+                            await self._kill_stale(spk_p)
+                        except Exception:
+                            pass
+
+                    aec = getattr(self, "_call_aec", None)
+                    if aec is not None:
+                        out_pcm = await asyncio.to_thread(aec.process, pcm, far_pcm)
+                    else:
+                        out_pcm = _scale_pcm_s16le(pcm, 4.0)
+                    if len(out_pcm) >= 1280:
+                        tx_buf[1:] = out_pcm[:1280]
+                    else:
+                        tx_buf[1:1 + len(out_pcm)] = out_pcm
+                        tx_buf[1 + len(out_pcm):] = b"\x00" * (1280 - len(out_pcm))
+                else:
+                    tx_buf[1:] = _scale_pcm_s16le(pcm, 8.0)
                 targets = set(self.listeners)
                 if self.in_call and self.call_owner is not None:
                     targets.add(self.call_owner)
@@ -3650,7 +4088,7 @@ class IntercomServer:
                     try:
                         if self._ws_backpressured(ws, 32768):
                             continue
-                        await asyncio.wait_for(ws.send_bytes(tx_mv), timeout=0.25)
+                        await asyncio.wait_for(ws.send_bytes(tx_mv), timeout=0.6)
                     except asyncio.TimeoutError:
                         continue
                     except Exception:
@@ -4012,26 +4450,24 @@ class IntercomServer:
         self._write_call_flag(json.dumps({"vol": self.saved_spk_vol, "mute": bool(self.saved_spk_mute)}) + "\n")
         if self.saved_spk_mute:
             await self.set_speaker_mute(False)
-        await self.set_speaker_volume("85%")
+        await self.set_speaker_volume(_CALL_SPEAKER_VOL)
         if not self.read_gpio_switches()[0]:
             await self.ensure_camera_running()
-        await self.ensure_mic_running()
 
-        await self._kill_stale(self.spk_proc)
-        self.spk_proc = await asyncio.create_subprocess_exec(
-            "/usr/bin/pacat",
-            "--playback",
-            "--device=alsa_output.platform-c051000.sound-card.HiFi__Speaker__sink",
-            "--format=s16le",
-            "--rate=16000",
-            "--channels=1",
-            "--latency-msec=40",
-            user="ubuntu",
-            group="ubuntu",
-            env=self.ubuntu_env(),
-            stdin=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
+        buf = getattr(self, "_far_rx_buf", None)
+        if buf is None:
+            buf = self._far_rx_buf = bytearray()
+        buf.clear()
+        self._far_was_active = False
+        old_aec = getattr(self, "_call_aec", None)
+        if old_aec is not None:
+            self._call_aec = None
+            old_aec.close()
+        self._call_aec = IntercomAec(rate=16000, delay_ms=100)
+        print(f"[intercom] Call AEC active (backend={self._call_aec._backend})", flush=True)
+
+        await self._spawn_spk_proc()
+        await self.ensure_mic_running()
 
         await self._kill_stale(self.ui_proc)
         self.ui_proc = await asyncio.create_subprocess_exec(
@@ -4041,12 +4477,20 @@ class IntercomServer:
             env=self.ubuntu_env(),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=None,
         )
         if owner_ws is not None and owner_ws.closed:
             raise ConnectionResetError("caller disconnected during start_call")
         await self.sync_ui_orient()
         self.ui_task = asyncio.create_task(self.ui_watch_loop())
+        if owner_ws is not None and owner_ws in self.clients:
+            shutter_closed, hw_mic_muted = self.read_gpio_switches()
+            owner_msg = self.orient_dict("status")
+            owner_msg["shutter_closed"] = shutter_closed
+            owner_msg["hw_mic_muted"] = hw_mic_muted
+            owner_msg["in_call"] = self.in_call
+            owner_msg["is_call_owner"] = True
+            await self._send_json_fast(owner_ws, owner_msg, max_buf=None, timeout=1.5)
         await self.broadcast_status()
         return True
 
@@ -4120,6 +4564,12 @@ class IntercomServer:
         self.ui_proc = None
         self.spk_proc = None
         self.ui_task = None
+        far_buf = getattr(self, "_far_rx_buf", None)
+        if far_buf is not None:
+            far_buf.clear()
+        self._far_was_active = False
+        aec_p = getattr(self, "_call_aec", None)
+        self._call_aec = None
         saved_amb = self.saved_ambient
         saved_amb_owned = getattr(self, "saved_ambient_owned", False)
         saved_sleep_sess = getattr(self, "saved_sleep_session", None)
@@ -4135,6 +4585,8 @@ class IntercomServer:
             if ui_t and ui_t is not asyncio.current_task():
                 ui_t.cancel()
             await asyncio.gather(_kill_fast(ui_p), _kill_fast(spk_p), self.stop_mic_if_idle())
+            if aec_p is not None:
+                aec_p.close()
             if saved_vol:
                 with contextlib.suppress(Exception):
                     await self.set_speaker_volume(saved_vol)
@@ -4453,62 +4905,17 @@ class IntercomServer:
                         if len(b) <= 1_572_865:
                             await self.send_to_ui(1, memoryview(b)[1:], drop_if_busy=True)
                     elif tag == 2 and len(b) <= 65537:
-                        if (self.spk_proc is None or self.spk_proc.returncode is not None) and (time.monotonic() - self._last_spk_respawn) >= 1.5:
-                            self._last_spk_respawn = time.monotonic()
-                            if self.spk_proc is not None and self.spk_proc.stdin:
-                                try:
-                                    self.spk_proc.stdin.close()
-                                except Exception:
-                                    pass
-                            proc = None
-                            try:
-                                proc = await asyncio.create_subprocess_exec(
-                                    "/usr/bin/pacat",
-                                    "--playback",
-                                    "--device=alsa_output.platform-c051000.sound-card.HiFi__Speaker__sink",
-                                    "--format=s16le",
-                                    "--rate=16000",
-                                    "--channels=1",
-                                    "--latency-msec=40",
-                                    user="ubuntu",
-                                    group="ubuntu",
-                                    env=self.ubuntu_env(),
-                                    stdin=asyncio.subprocess.PIPE,
-                                    stderr=asyncio.subprocess.DEVNULL,
-                                )
-                                if not self.in_call or ws is not self.call_owner or (self.spk_proc is not None and self.spk_proc.returncode is None):
-                                    if proc.stdin:
-                                        proc.stdin.close()
-                                    await self._kill_stale(proc)
-                                else:
-                                    self.spk_proc = proc
-                                    proc = None
-                            except BaseException as exc:
-                                if proc is not None:
-                                    try:
-                                        if proc.stdin:
-                                            proc.stdin.close()
-                                        proc.kill()
-                                        await proc.wait()
-                                    except Exception:
-                                        pass
-                                if isinstance(exc, asyncio.CancelledError):
-                                    raise
-                        if self.spk_proc and self.spk_proc.returncode is None:
-                            try:
-                                n = (len(b) - 1) >> 1
-                                if n > 0 and self.spk_proc.stdin:
-                                    tr = getattr(self.spk_proc.stdin, "transport", None)
-                                    if tr is not None and tr.get_write_buffer_size() > 32768:
-                                        continue
-                                    self.spk_proc.stdin.write(_scale_pcm_s16le(memoryview(b)[1:1 + n * 2], 2.5))
-                                    await asyncio.wait_for(self.spk_proc.stdin.drain(), timeout=0.5)
-                            except asyncio.TimeoutError:
-                                stale_spk = self.spk_proc
-                                self.spk_proc = None
-                                await self._kill_stale(stale_spk)
-                            except Exception:
-                                pass
+                        n = (len(b) - 1) >> 1
+                        if n > 0:
+                            scaled_far = _soft_limit_s16le(memoryview(b)[1:1 + n * 2], _CALL_SPEAKER_GAIN)
+                            buf = getattr(self, "_far_rx_buf", None)
+                            if buf is None:
+                                buf = self._far_rx_buf = bytearray()
+                            buf.extend(scaled_far)
+                            if len(buf) > 7680:
+                                drop = (len(buf) - 3840) & ~1
+                                if drop > 0:
+                                    del buf[:drop]
         finally:
             if guard_task is not None:
                 guard_task.cancel()
