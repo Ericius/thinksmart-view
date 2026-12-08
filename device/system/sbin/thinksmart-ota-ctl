@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import gzip
 import hashlib
 import json
 import os
@@ -252,11 +253,15 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
     if headers:
         hdrs.update(headers)
     last_exc: Exception | None = None
-    last_http_code: int | None = None
     rate_limited = False
     overall_budget = total_timeout if total_timeout is not None else max(timeout * 2, 16)
+    deadline = time.monotonic() + overall_budget
 
     for proxy_url, target_url in _build_routes(url, cfg):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            last_exc = TimeoutError('网络请求超过总时限')
+            break
         handlers = [urllib.request.HTTPSHandler(context=ctx), _GitHubRedirect()]
         if proxy_url:
             handlers.insert(0, urllib.request.ProxyHandler({'https': proxy_url, 'http': proxy_url}))
@@ -265,13 +270,16 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
         opener = urllib.request.build_opener(*handlers)
         req = urllib.request.Request(target_url, headers=hdrs, method='GET')
         try:
-            deadline = time.monotonic() + overall_budget
-            with opener.open(req, timeout=timeout) as resp:
+            with opener.open(req, timeout=min(timeout, remaining)) as resp:
                 code = getattr(resp, 'status', 200) or 200
+                if code != 200:
+                    raise RuntimeError(f'更新源返回了意外的 HTTP {code}')
                 try:
                     content_len = int(resp.headers.get('Content-Length') or 0)
                 except (TypeError, ValueError):
                     content_len = 0
+                if content_len > max_bytes:
+                    raise RuntimeError('更新响应体积超出限制')
                 read_chunk = getattr(resp, 'read1', resp.read)
                 total = 0
                 last_cb_t = time.monotonic()
@@ -279,11 +287,11 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
                     with open(dest_file, 'wb') as out_f:
                         while True:
                             chunk = read_chunk(65536)
-                            if not chunk:
-                                break
                             now_t = time.monotonic()
                             if now_t > deadline:
                                 raise RuntimeError('下载更新包超时')
+                            if not chunk:
+                                break
                             total += len(chunk)
                             if total > max_bytes:
                                 raise RuntimeError(f'下载体积超出限制 ({max_bytes // (1024 * 1024)} MB)')
@@ -292,6 +300,8 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
                                 last_cb_t = now_t
                                 with contextlib.suppress(Exception):
                                     progress_cb(total, content_len)
+                    if not total or (content_len > 0 and total != content_len):
+                        raise RuntimeError('更新包下载不完整')
                     if progress_cb is not None:
                         with contextlib.suppress(Exception):
                             progress_cb(total, content_len)
@@ -299,32 +309,32 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
                 buf = bytearray()
                 while True:
                     chunk = read_chunk(16384)
-                    if not chunk:
-                        break
                     if time.monotonic() > deadline:
                         raise RuntimeError('读取发布信息超时')
+                    if not chunk:
+                        break
                     total += len(chunk)
                     if total > max_bytes:
                         raise RuntimeError('接口响应体积超出限制')
                     buf.extend(chunk)
+                if not total or (content_len > 0 and total != content_len):
+                    raise RuntimeError('发布信息响应不完整')
                 return bytes(buf), code
         except urllib.error.HTTPError as he:
             last_exc = he
-            last_http_code = he.code
             if he.code in (403, 429):
                 rem = ''
                 if getattr(he, 'headers', None) is not None:
                     rem = str(he.headers.get('X-RateLimit-Remaining') or '').strip()
                 if he.code == 429 or rem == '0':
                     rate_limited = True
-            if he.code == 404 and proxy_url is None and target_url == url:
+            he.close()
+            if he.code == 404 and proxy_url is None:
                 raise
         except Exception as exc:
             last_exc = exc
             continue
 
-    if last_http_code == 404:
-        raise urllib.error.HTTPError(url, 404, 'Not Found', {}, None)
     if rate_limited:
         raise RuntimeError('GitHub API 请求频率受限，请稍后再试或切换代理节点')
     raise RuntimeError(f'网络请求失败: {last_exc}')
@@ -489,11 +499,27 @@ def _check_remote(cfg: dict) -> dict:
     }
 
 
+class _FirmwareGzip(gzip.GzipFile):
+    def __init__(self, archive: Path):
+        super().__init__(filename=archive, mode='rb')
+        self._unpacked_bytes = 0
+
+    def read(self, size: int = -1) -> bytes:
+        # The allowance covers tar headers, metadata and alignment padding.
+        budget = MAX_UNPACK_BYTES + 16 * 1024 * 1024
+        remaining = budget - self._unpacked_bytes
+        chunk = super().read(remaining + 1 if size < 0 else min(size, remaining + 1))
+        self._unpacked_bytes += len(chunk)
+        if self._unpacked_bytes > budget:
+            raise RuntimeError('更新包解压体积超出安全上限')
+        return chunk
+
+
 def _safe_extract_tar(tar_path: Path, extract_root: Path) -> Path:
     """Safely extract GitHub tarball rejecting traversal, symlinks, special files, and zip bombs."""
     total_size = 0
     seen = set()
-    with tarfile.open(tar_path, 'r|gz') as tf:
+    with _FirmwareGzip(tar_path) as source, tarfile.open(fileobj=source, mode='r|') as tf:
         for count, m in enumerate(tf, 1):
             if count > MAX_TAR_MEMBERS:
                 raise RuntimeError('更新包文件数量超出安全上限')
@@ -523,6 +549,9 @@ def _safe_extract_tar(tar_path: Path, extract_root: Path) -> Path:
                     continue
                 with src_f, target.open('xb') as dst_f:
                     shutil.copyfileobj(src_f, dst_f)
+        # Tar parsing stops at its end marker. Read the gzip trailer to validate the entire download.
+        while source.read(65536):
+            pass
 
     # Locate repo/device directory
     if (extract_root / 'device' / 'home' / 'thinksmart-home.py').is_file():
@@ -922,13 +951,29 @@ def _post_update_health_check(touched_mods: set[str], baseline: dict | None = No
     return True, f'diagnose-wake 无新增问题（{len(cur["fails"])} 错误 / {len(cur["warns"])} 警告）'
 
 
+class _InvalidRecoveryData(RuntimeError):
+    pass
+
+
+def _read_recovery_record(path: Path, label: str) -> dict:
+    if path.is_symlink():
+        raise _InvalidRecoveryData(f'{label}指向无效文件')
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (FileNotFoundError, ValueError) as exc:
+        raise _InvalidRecoveryData(f'{label}缺失或格式损坏') from exc
+    if not isinstance(data, dict):
+        raise _InvalidRecoveryData(f'{label}格式无效')
+    return data
+
+
 def _backup_metadata(backup_dir: Path) -> dict:
     meta_p = backup_dir / 'meta.json'
     if not meta_p.is_file() or meta_p.is_symlink():
-        raise RuntimeError(f'回滚备份元数据不存在: {meta_p}')
-    meta = json.loads(meta_p.read_text(encoding='utf-8'))
-    if not isinstance(meta, dict) or not isinstance(meta.get('items'), list):
-        raise RuntimeError('回滚快照文件清单无效')
+        raise _InvalidRecoveryData('回滚备份元数据不存在')
+    meta = _read_recovery_record(meta_p, '快照元数据')
+    if not isinstance(meta.get('items'), list):
+        raise _InvalidRecoveryData('回滚快照文件清单无效')
     return meta
 
 
@@ -938,9 +983,9 @@ def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True,
     for backup in (backup_dir, *older):
         meta = _backup_metadata(backup)
         for item in meta['items']:
-            rp = str(item['remote_path'])
-            if not rp.startswith('/') or '..' in PurePosixPath(rp).parts or str(PurePosixPath(rp)) != rp:
-                raise RuntimeError('回滚快照路径无效')
+            rp = item.get('remote_path') if isinstance(item, dict) else None
+            if not isinstance(rp, str) or not rp.startswith('/') or '..' in PurePosixPath(rp).parts or str(PurePosixPath(rp)) != rp:
+                raise _InvalidRecoveryData('回滚快照路径无效')
             if ota.is_protected_user_path(rp):
                 raise RuntimeError(f'安全保护阻止回滚修改用户配置路径: {rp}')
             restore_items[rp] = (backup / 'files' / rp.lstrip('/'), item)
@@ -952,7 +997,7 @@ def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True,
         if it.get('existed'):
             _validate_install_path(src)
             if not src.is_file():
-                raise RuntimeError(f'回滚快照文件缺失: {src}')
+                raise _InvalidRecoveryData(f'回滚快照文件缺失: {src}')
 
     for rp, (src, it) in restore_items.items():
         dp = ota.resolve_disk_path(rp, root_prefix)
@@ -1015,34 +1060,31 @@ def _select_rollback_backups(name: str = '') -> list[Path]:
 
 def _recover_pending(root_prefix: str, *, restart: bool = True) -> bool:
     path = _pending_path()
-    if not path.is_file():
+    if not path.is_file() and not path.is_symlink():
         return False
     try:
-        data = json.loads(path.read_text(encoding='utf-8'))
+        data = _read_recovery_record(path, '更新恢复记录')
         names = data.get('backups', [data.get('backup')])
         if (not isinstance(names, list) or not 1 <= len(names) <= 5 or
                 not all(isinstance(name, str) and ota._BACKUP_NAME_RE.fullmatch(name) for name in names)):
-            raise RuntimeError('未完成的更新快照名称无效')
+            raise _InvalidRecoveryData('未完成的更新快照名称无效')
         root = ota.ota_backups_dir()
         backups = [root / name for name in names]
         if any(backup.is_symlink() or not backup.is_dir() for backup in backups):
-            raise RuntimeError('未完成的更新快照不可用')
+            raise _InvalidRecoveryData('未完成的更新快照不可用')
         _restore_backup(backups[0], root_prefix, restart=restart, older=backups[1:])
         _consume_backups(backups, 'interrupted')
-    except Exception as exc:
+    except _InvalidRecoveryData as exc:
         err_s = str(exc)[:220]
-        if any(msg in err_s for msg in ('快照名称无效', '快照不可用', '快照文件缺失', '快照元数据不存在', '快照文件清单无效')):
-            with contextlib.suppress(OSError):
-                os.replace(path, path.with_name('pending.corrupt.json'))
-                ota.sync_directory(path.parent)
-            _save_state(
-                busy=False, state='error', progress=0,
-                last_error=f'中断快照损坏，已隔离以免阻塞系统: {err_s}',
-                message='中断快照已隔离，请重新检查更新',
-                check=None, append_log=f'隔离损坏的 pending.json: {err_s}',
-            )
-            return False
-        raise
+        os.replace(path, path.with_name('pending.corrupt.json'))
+        ota.sync_directory(path.parent)
+        _save_state(
+            busy=False, state='error', progress=0, rolled_back=False,
+            last_error=f'中断快照损坏，已隔离以免阻塞系统: {err_s}',
+            message='中断快照已隔离，请重新检查更新',
+            check=None, append_log=f'隔离损坏的恢复记录: {err_s}',
+        )
+        return False
     _save_state(
         busy=False, state='error', progress=0, rolled_back=True,
         last_error='更新中断，已恢复到更新前的版本',
@@ -1416,15 +1458,16 @@ def _device_can_manual_maintain(*, is_rollback: bool = False) -> tuple[bool, str
     return True, 'manual-apply'
 
 
-def _is_job_unit_active() -> bool:
-    for unit in ('thinksmart-ota-job.service', 'thinksmart-ota-auto.service'):
+def _is_job_unit_active(*, include_auto: bool = True) -> bool:
+    units = ('thinksmart-ota-job.service', 'thinksmart-ota-auto.service') if include_auto else ('thinksmart-ota-job.service',)
+    for unit in units:
         rc, out, _ = _run_cmd(['systemctl', 'show', '-p', 'ActiveState', '--value', unit], timeout=4)
         if rc == 0 and out in ('active', 'activating', 'deactivating', 'reloading'):
             return True
     return False
 
 
-def _clear_stale_busy_if_dead() -> None:
+def _clear_stale_busy_if_dead(*, include_auto: bool = True) -> None:
     """Recover from stale busy=True state if the detached systemd OTA unit crashed or power was lost."""
     if _no_systemd():
         return
@@ -1440,7 +1483,7 @@ def _clear_stale_busy_if_dead() -> None:
         st_boot = str(state.get('boot_id') or '')
         rebooted = bool(cur_boot and st_boot and cur_boot != st_boot)
         age_stale = abs(time.time() - float(state.get('updated_at') or 0)) > 15
-        if state.get('busy') and not _is_job_unit_active() and (rebooted or age_stale):
+        if state.get('busy') and (rebooted or age_stale) and not _is_job_unit_active(include_auto=include_auto):
             pending = _pending_path().is_file()
             msg = '上次更新中断，仍有待处理的恢复快照' if pending else '上次更新意外中断（已自动解锁）'
             _save_state(busy=False, state='error', progress=0, last_error=msg, message=msg)
@@ -1504,11 +1547,12 @@ def handle_request(req: object) -> dict:
         return ota.build_local_status()
 
     if action == 'auto-tick':
-        _clear_stale_busy_if_dead()
+        # This entry point itself runs as thinksmart-ota-auto.service (activating).
+        _clear_stale_busy_if_dead(include_auto=False)
         cfg = ota.load_ota_config()
         if not cfg.get('auto_update'):
             return {'ok': True, 'skipped': True, 'reason': 'auto_update_disabled'}
-        if ota.load_ota_state().get('busy') or _is_job_unit_active():
+        if ota.load_ota_state().get('busy') or _is_job_unit_active(include_auto=False):
             return {'ok': True, 'skipped': True, 'reason': 'ota_busy'}
         idle_ok, reason = _device_is_idle_for_auto()
         if not idle_ok:

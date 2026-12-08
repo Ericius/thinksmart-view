@@ -532,6 +532,9 @@ def register(app, client, origin_ok):
         except Exception:
             return web.json_response({'ok': False, 'error': '请求内容无法解析'}, status=400)
         act = str(body.get('action') or 'start').strip().lower()
+        if act not in ('start', 'stop'):
+            return web.json_response({'ok': False, 'error': '不支持的试喊检测操作'},
+                                     status=400, headers={'Cache-Control': 'no-store'})
         if act == 'stop':
             if hasattr(client, 'stop_wake_test'):
                 client.stop_wake_test()

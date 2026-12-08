@@ -155,28 +155,31 @@
   }
   const wkCustom = { text: '', readings: null, preview: null, busy: false, composing: false, seq: 0, timer: 0, armedDel: null };
   let wkTestActive = false, wkTestLeft = 0, wkTestTick = 0, wkTestMsg = '', wkTestKind = '';
+  let wkTestStarting = false, wkTestRequest = 0, wkTestStop = null;
 
   function stopWakeTest(notifyServer) {
     clearInterval(wkTestTick);
     wkTestTick = 0;
     const wasOn = wkTestActive;
+    if (notifyServer) ++wkTestRequest;
     wkTestActive = false;
     wkTestLeft = 0;
     if (notifyServer && wasOn) {
-      api('/api/settings/wake/test', { action: 'stop' }).catch(() => {});
+      wkTestStop = api('/api/settings/wake/test', { action: 'stop' }).catch(() => {});
     }
     paintWakeTest();
   }
   function paintWakeTest() {
     const btn = $('wkTestBtn'), msgEl = $('wkTestMsg');
     if (!btn || !msgEl) return;
+    btn.disabled = wkTestStarting;
     if (wkTestActive) {
       btn.textContent = `停止检测 (${wkTestLeft}s)`;
       btn.classList.add('armed');
       msgEl.className = 'wk-test-msg on';
       msgEl.textContent = `正在聆听，请对着屏幕喊一声唤醒词…（${wkTestLeft} 秒后自动结束）`;
     } else {
-      btn.textContent = '试喊检测';
+      btn.textContent = wkTestStarting ? '正在准备…' : '试喊检测';
       btn.classList.remove('armed');
       msgEl.className = `wk-test-msg${wkTestKind ? ' ' + wkTestKind : ''}`;
       msgEl.textContent = wkTestMsg || '保存唤醒词后可点「试喊检测」，对着屏幕喊一声直接验证（不会触发对话）';
@@ -184,19 +187,32 @@
   }
   async function startWakeTest() {
     if (wkTestActive) { stopWakeTest(true); return; }
-    await syncPendingAssistant();
-    const j = await api('/api/settings/wake/test', { action: 'start' });
-    if (!j || !j.ok) {
-      wkTestKind = 'bad';
-      wkTestMsg = (j && j.error) || '暂时无法开启试喊检测';
-      paintWakeTest();
-      return toast(wkTestMsg, 'error');
-    }
-    wkTestActive = true;
-    wkTestLeft = Number(j.seconds || 18);
-    wkTestMsg = '';
-    wkTestKind = '';
+    if (wkTestStarting) return;
+    const request = ++wkTestRequest;
+    wkTestStarting = true;
     paintWakeTest();
+    try {
+      await wkTestStop;
+      await syncPendingAssistant();
+      if (request !== wkTestRequest) return;
+      const j = await api('/api/settings/wake/test', { action: 'start' });
+      if (request !== wkTestRequest) {
+        if (j && j.ok) await api('/api/settings/wake/test', { action: 'stop' }).catch(() => {});
+        return;
+      }
+      if (!j || !j.ok) {
+        wkTestKind = 'bad';
+        wkTestMsg = (j && j.error) || '暂时无法开启试喊检测';
+        return toast(wkTestMsg, 'error');
+      }
+      wkTestActive = true;
+      wkTestLeft = Number(j.seconds || 18);
+      wkTestMsg = '';
+      wkTestKind = '';
+    } finally {
+      wkTestStarting = false;
+      paintWakeTest();
+    }
     clearInterval(wkTestTick);
     wkTestTick = setInterval(() => {
       wkTestLeft = Math.max(0, wkTestLeft - 1);

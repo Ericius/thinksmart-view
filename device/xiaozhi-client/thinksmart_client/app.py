@@ -272,6 +272,7 @@ class Client:
         self._kws_paused = False
         self._user_gen = 0
         self._wake_test_seq = 0
+        self._wake_cfg_seq = 0
         self.hub = Hub(cfg['hub_ws'], cfg['device_id'], cfg['client_id'], cfg['token'],
                        self._on_json, self._on_audio, self._on_closed)
         sounds = ROOT / 'web' / 'sounds'
@@ -416,24 +417,37 @@ class Client:
             self._kws_paused = True
             hit = None
         else:
-            if getattr(self, '_kws_paused', False):
+            test_seq = getattr(self, '_wake_test_seq', 0)
+            user_gen = getattr(self, '_user_gen', 0)
+            cfg_seq = getattr(self, '_wake_cfg_seq', 0)
+            test_until = getattr(self, '_wake_test_until', 0.0)
+            testing = bool(test_until and time.monotonic() < test_until)
+            test_changed = test_seq != getattr(self, '_kws_test_seq', 0)
+            if getattr(self, '_kws_paused', False) or test_changed:
                 self._kws_paused = False
+                self._kws_test_seq = test_seq
                 if hasattr(kws, 'reset'):
                     kws.reset()
+                if test_changed and testing and hasattr(kws, 'clear_refractory'):
+                    kws.clear_refractory()
             if self._kws_is_native:
                 hit = kws.feed(wake_block, energy_sq=wake_energy_sq)
             else:
                 hit = kws.feed(wake_block)
         backlog = self.backlog
         if hit:
+            if (kws is not self.kws or test_seq != getattr(self, '_wake_test_seq', 0)
+                    or user_gen != getattr(self, '_user_gen', 0) or cfg_seq != getattr(self, '_wake_cfg_seq', 0)):
+                return
             log.info('wake word: %s', hit)
-            if self.vad_ended:
-                self.uploading = False   # keep what follows for the new question, not the old one
-            # keep what follows: checking the hit, the chime and connecting take a moment, and
-            # "小麦小麦，今天..." is often said in one go
-            self.backlog = collections.deque(maxlen=199)
+            if not testing:
+                if self.vad_ended:
+                    self.uploading = False   # keep what follows for the new question, not the old one
+                # Preserve a question spoken immediately after the wake word.
+                self.backlog = collections.deque(maxlen=199)
+            capture = (kws, test_seq, user_gen, cfg_seq, testing, self.backlog)
             audio = kws.recent() if self.verifier is not None else None
-            self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self.voice_wake(hit, audio)))
+            self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self.voice_wake(hit, audio, capture=capture)))
         elif backlog is not None and not self.uploading:
             backlog.append(block)
             if isinstance(backlog, list) and len(backlog) > 199:
@@ -607,16 +621,28 @@ class Client:
             self.events.publish('state', self.status())
         return True
 
-    async def voice_wake(self, label, audio):
+    async def voice_wake(self, label, audio, *, capture=None):
         """The wake word model fired. With a second look (wake_verify.py), which takes 1-2 s here,
         the chime still comes at once, but connecting and listening wait for its answer: what is
         said meanwhile is kept (backlog) and sent on, and a false wake ends quietly instead of
         with the hub answering the TV or a "didn't catch that"."""
-        my_backlog = self.backlog
+        my_backlog = self.backlog if capture is None else capture[-1]
+        cfg_seq = getattr(self, '_wake_cfg_seq', 0)
+        testing = time.monotonic() < getattr(self, '_wake_test_until', 0.0)
         try:
+            if capture is not None:
+                kws, test_seq, user_gen, captured_cfg, was_testing, _ = capture
+                if (kws is not self.kws or test_seq != getattr(self, '_wake_test_seq', 0)
+                        or user_gen != getattr(self, '_user_gen', 0)
+                        or captured_cfg != cfg_seq or was_testing != testing):
+                    return
+            if getattr(getattr(self, 'keys', None), 'mic_on', True) is False:
+                return
             if self._intercom_active():
                 log.info('voice_wake suppressed: intercom call active')
-            elif not self.ring and time.monotonic() < getattr(self, '_wake_test_until', 0.0):
+            elif testing:
+                if self.ring:
+                    return
                 wt_seq = getattr(self, '_wake_test_seq', 0)
                 self._wake_test_until = 0.0
                 v_ok, v_text = True, ''
@@ -628,7 +654,7 @@ class Client:
                         self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
                     v_ok = bool(res_chk.get('ok'))
                     v_text = str(res_chk.get('text') or '')
-                if wt_seq == getattr(self, '_wake_test_seq', 0):
+                if wt_seq == getattr(self, '_wake_test_seq', 0) and cfg_seq == getattr(self, '_wake_cfg_seq', 0):
                     scr = getattr(self, 'screen', None)
                     if scr is not None:
                         scr.poke()
@@ -748,7 +774,11 @@ class Client:
         v = self.verifier
         if v is None:
             return {'ok': True, 'text': None, 'why': 'disabled'}
-        return await asyncio.get_running_loop().run_in_executor(None, v.check, audio, label)
+        revision = getattr(self, '_wake_cfg_seq', 0)
+        result = await asyncio.get_running_loop().run_in_executor(None, v.check, audio, label)
+        if revision != getattr(self, '_wake_cfg_seq', 0) or self.verifier is not v:
+            return {'ok': False, 'text': None, 'why': 'settings_changed'}
+        return result
 
     def chime(self, source):
         kind = self.cfg.get('wake_sound', 'zai')
@@ -919,6 +949,7 @@ class Client:
         self._reply_gen += 1
         self._user_gen = getattr(self, '_user_gen', 0) + 1
         self._wake_test_until = 0.0
+        self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
         self.backlog = None
         self.ptt_held = False
         if self.in_turn():
@@ -940,6 +971,7 @@ class Client:
             return
         self._user_gen = getattr(self, '_user_gen', 0) + 1
         self._wake_test_until = 0.0
+        self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
         self.backlog = None
         if getattr(self, 'preview', None):
             await self._stop_preview()
@@ -1601,6 +1633,8 @@ class Client:
                     self.kws.set_keep_recent(keep_rec)
                 if 'kws_gain_db' in patch:
                     self.kws.set_gain(cfg['kws_gain_db'])
+            if kws is not None or 'wake_verify' in patch or 'kws_gain_db' in patch:
+                self._wake_cfg_seq = getattr(self, '_wake_cfg_seq', 0) + 1
             if 'wake_sound' in patch and cfg['wake_sound'] != 'off' and self.state == 'idle' and not self.ring:
                 self.play('wake_plain' if cfg['wake_sound'] == 'chime' else 'wake')   # let it be heard
             view_res = assistant.view(self.cfg)

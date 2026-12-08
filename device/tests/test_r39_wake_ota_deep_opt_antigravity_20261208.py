@@ -12,10 +12,13 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
 import types
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -80,6 +83,144 @@ def _load_mod(name: str, path: Path):
 
 
 class WakeDeepAuditTests(unittest.TestCase):
+    def test_delayed_capture_cannot_turn_cancelled_trial_into_voice_wake(self):
+        if np is None or aiohttp is None:
+            self.skipTest('numpy & aiohttp required')
+        from thinksmart_client.app import Client
+
+        async def run():
+            heard = mock.AsyncMock()
+            call = types.SimpleNamespace(
+                backlog=None, kws=object(), _wake_cfg_seq=3, _wake_test_seq=10, _user_gen=2,
+                verifier=None, keys=types.SimpleNamespace(mic_on=True), ring=None,
+                _wake_test_until=time.monotonic() + 10, _intercom_active=lambda: False, wake=heard,
+            )
+            trial = (call.kws, 10, 2, 3, True, None)
+            Client.stop_wake_test(call)
+            await Client.voice_wake(call, '你好小智', None, capture=trial)
+            heard.assert_not_called()
+
+            Client.start_wake_test(call)
+            trial = (call.kws, call._wake_test_seq, 2, 3, True, None)
+            call._wake_test_until = time.monotonic() - 0.1
+            await Client.voice_wake(call, '你好小智', None, capture=trial)
+            heard.assert_not_called()
+
+            # A real trigger decoded by the old keyword recognizer must also be ignored.
+            old = (call.kws, call._wake_test_seq, 2, 3, False, None)
+            call.kws = object()
+            call._wake_cfg_seq += 1
+            await Client.voice_wake(call, '你好小智', None, capture=old)
+            heard.assert_not_called()
+
+            live = (call.kws, call._wake_test_seq, 2, 4, False, None)
+            call.keys.mic_on = False
+            await Client.voice_wake(call, '你好小智', None, capture=live)
+            heard.assert_not_called()
+            call.keys.mic_on = True
+            await Client.voice_wake(call, '你好小智', None, capture=live)
+            heard.assert_awaited_once_with('voice')
+
+            Client.start_wake_test(call)
+            trial = (call.kws, call._wake_test_seq, 2, 4, True, None)
+            call.ring = {'items': []}
+            await Client.voice_wake(call, '你好小智', None, capture=trial)
+            self.assertEqual(heard.await_count, 1)
+
+        asyncio.run(run())
+
+    def test_verification_result_is_discarded_when_wake_settings_change(self):
+        if np is None or aiohttp is None:
+            self.skipTest('numpy & aiohttp required')
+        from thinksmart_client.app import Client
+
+        waiting, release = threading.Event(), threading.Event()
+
+        def verify(_audio, _label):
+            waiting.set()
+            if not release.wait(3):
+                raise TimeoutError('test verifier was not released')
+            return {'ok': True, 'text': '你好小智'}
+
+        async def run():
+            call = types.SimpleNamespace(verifier=types.SimpleNamespace(check=verify), _wake_cfg_seq=1)
+            task = asyncio.create_task(Client._check_wake(call, None, '你好小智'))
+            try:
+                self.assertTrue(await asyncio.to_thread(waiting.wait, 2))
+                call._wake_cfg_seq += 1
+            finally:
+                release.set()
+            self.assertEqual((await task)['why'], 'settings_changed')
+
+        asyncio.run(run())
+
+    def test_ota_auto_tick_allows_its_own_service_and_blocks_other_updates(self):
+        ctl = _load_mod('ts_ota_auto_activating', SYS_SBIN / 'thinksmart-ota-ctl')
+        with (
+            mock.patch.object(ctl, '_clear_stale_busy_if_dead'),
+            mock.patch.object(ctl.ota, 'load_ota_config', return_value={'auto_update': True}),
+            mock.patch.object(ctl.ota, 'load_ota_state', return_value={'busy': False}),
+            mock.patch.object(ctl, '_device_is_idle_for_auto', return_value=(True, 'idle')),
+            mock.patch.object(ctl, '_run_apply_job', return_value=0) as job,
+        ):
+            units = {'thinksmart-ota-job.service': 'inactive', 'thinksmart-ota-auto.service': 'activating'}
+            with mock.patch.object(ctl, '_run_cmd', side_effect=lambda args, **kw: (0, units[args[-1]], '')):
+                self.assertTrue(ctl.handle_request({'action': 'auto-tick'})['ok'])
+                job.assert_called_once_with(automatic=True)
+                units['thinksmart-ota-job.service'] = 'activating'
+                self.assertEqual(ctl.handle_request({'action': 'auto-tick'})['reason'], 'ota_busy')
+                self.assertEqual(job.call_count, 1)
+
+    def test_ota_rejects_partial_download_and_ignores_proxy_only_404(self):
+        ctl = _load_mod('ts_ota_download_complete', SYS_SBIN / 'thinksmart-ota-ctl')
+        url = 'https://codeload.github.com/example/test/tar.gz/1'
+        opener = mock.Mock()
+        response = io.BytesIO(b'firmware')
+        response.status = 200
+        response.headers = {'Content-Length': '16'}
+        opener.open.return_value = response
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch.object(ctl, '_build_routes', return_value=[(None, url)]),
+            mock.patch.object(ctl.urllib.request, 'build_opener', return_value=opener),
+        ):
+            with self.assertRaisesRegex(RuntimeError, '下载不完整'):
+                ctl._download_bytes(url, {}, max_bytes=100, dest_file=Path(td) / 'update.tar.gz')
+        opener.open.side_effect = [urllib.error.HTTPError(url, 404, 'fallback', {}, None), TimeoutError('direct timed out')]
+        routes = [('http://127.0.0.1:7890', url), (None, url)]
+        with (
+            mock.patch.object(ctl, '_build_routes', return_value=routes),
+            mock.patch.object(ctl.urllib.request, 'build_opener', return_value=opener),
+        ):
+            with self.assertRaisesRegex(RuntimeError, 'direct timed out'):
+                ctl._download_bytes(url, {}, max_bytes=100)
+
+    def test_ota_validates_gzip_trailer_before_using_extracted_files(self):
+        ctl = _load_mod('ts_ota_archive_complete', SYS_SBIN / 'thinksmart-ota-ctl')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            good = root / 'valid.tar.gz'
+            with tarfile.open(good, 'w:gz') as archive:
+                for name in ('home/thinksmart-home.py', 'system/bin/thinksmart_plugins.py'):
+                    item = tarfile.TarInfo(f'project/device/{name}')
+                    item.size = 2
+                    archive.addfile(item, io.BytesIO(b'#\n'))
+            self.assertEqual(ctl._safe_extract_tar(good, root / 'valid').name, 'device')
+            short = root / 'truncated.tar.gz'
+            short.write_bytes(good.read_bytes()[:-8])
+            with self.assertRaises((EOFError, tarfile.ReadError)):
+                ctl._safe_extract_tar(short, root / 'truncated')
+
+    def test_ota_quarantines_a_corrupt_recovery_record(self):
+        ctl = _load_mod('ts_ota_recovery_record', SYS_SBIN / 'thinksmart-ota-ctl')
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {ota.OTA_STATE_DIR_ENV: td}):
+            journal = Path(td) / 'pending.json'
+            journal.write_text('{"backup":', encoding='utf-8')
+            self.assertFalse(ctl._recover_pending('', restart=False))
+            self.assertFalse(journal.exists())
+            self.assertEqual(journal.with_name('pending.corrupt.json').read_text(), '{"backup":')
+            self.assertFalse(ota.load_ota_state()['busy'])
+
     @unittest.skipIf(np is None, 'numpy required')
     def test_wake_verify_multiword_affix_pinyin_and_peak_limit(self):
         from thinksmart_client import wake_verify as wv
