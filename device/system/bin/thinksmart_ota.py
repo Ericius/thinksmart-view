@@ -549,6 +549,11 @@ def validate_ota_payload(body: object) -> tuple[dict[str, object] | None, str | 
     if action == 'apply':
         if body.get('ref'):
             return None, '当前仅支持安装最新稳定版 Release'
+        if 'expected_commit' in body:
+            commit = body['expected_commit']
+            if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-fA-F]{40}', commit):
+                return None, '无效的更新提交编号，请重新检查更新'
+            return {'action': 'apply', 'expected_commit': commit.lower()}, None
         return {'action': 'apply'}, None
     return {'action': action}, None
 
@@ -579,9 +584,12 @@ def _run_direct_ctl_sync(payload: dict) -> dict:
     elif action == 'check':
         args.append('check')
     elif action == 'apply':
+        valid, error = validate_ota_payload(payload)
+        if valid is None:
+            return {'ok': False, 'error': error}
         args.append('apply')
-        if payload.get('ref'):
-            args.append(str(payload['ref']))
+        if valid.get('expected_commit'):
+            args.append(str(valid['expected_commit']))
     elif action == 'rollback':
         args.append('rollback')
         if payload.get('backup'):

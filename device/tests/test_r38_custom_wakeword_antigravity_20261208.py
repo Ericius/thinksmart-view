@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import collections
 import importlib.machinery
 import importlib.util
 import json
@@ -271,6 +272,8 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
                 self.verifier = None
                 self.backlog = None
                 self._wake_test_until = 0.0
+                self._wake_test_session = None
+                self._wake_test_canceled = collections.deque(maxlen=32)
                 self.keys = types.SimpleNamespace(mic_on=True)
                 self.wake_calls = []
                 self.events = types.SimpleNamespace(publish=lambda name, data: published.append((name, data)))
@@ -318,7 +321,9 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
 
                 r_test = await cli.post('/api/settings/wake/test', json={'action': 'start'})
                 self.assertEqual(r_test.status, 200)
-                self.assertTrue((await r_test.json())['active'])
+                trial = await r_test.json()
+                self.assertTrue(trial['active'])
+                self.assertTrue(trial['test_id'])
 
                 # Simulated wake trigger during wake_test mode publishes wake_test without starting chat
                 # and clears _wake_test_until so the next voice_wake wakes normally
@@ -326,7 +331,8 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
                 self.assertEqual(played, ['wake_plain'])
                 self.assertEqual(fc.wake_calls, [])
                 self.assertEqual(published[-1], ('wake_test', {
-                    'ok': True, 'label': '你好冰川', 'text': '', 'verified': False, 'at': published[-1][1]['at'],
+                    'ok': True, 'label': '你好冰川', 'text': '', 'verified': False,
+                    'at': published[-1][1]['at'], 'test_id': trial['test_id'],
                 }))
                 await fc.voice_wake('你好冰川', None)
                 self.assertEqual(fc.wake_calls, ['voice'])
@@ -339,6 +345,22 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
                 self.assertEqual(played[-1], 'miss')
                 self.assertFalse(published[-1][1]['ok'])
                 fc.verifier = None
+
+                wake_test = '/api/settings/wake/test'
+                rejected = await cli.post(wake_test, json={'action': 'start', 'test_id': None})
+                self.assertEqual(rejected.status, 400)
+                new_trial = await cli.post(wake_test, json={'action': 'start', 'test_id': 'new-trial'})
+                self.assertEqual((await new_trial.json())['test_id'], 'new-trial')
+                generation = fc._wake_test_seq
+                for old_id in (trial['test_id'], 'stop-arrived-first'):
+                    old_stop = await cli.post(wake_test, json={'action': 'stop', 'test_id': old_id})
+                    self.assertFalse((await old_stop.json())['stopped'])
+                    self.assertEqual(fc._wake_test_seq, generation)
+                late_start = await cli.post(wake_test, json={'action': 'start', 'test_id': 'stop-arrived-first'})
+                self.assertEqual(late_start.status, 409)
+                await fc.voice_wake('你好冰川', None)
+                self.assertEqual(published[-1][1]['test_id'], 'new-trial')
+                self.assertEqual(fc.wake_calls, ['voice'])
 
                 # A trial trigger already in flight cannot turn into a request to stop an alarm.
                 fc.wake_calls.clear()

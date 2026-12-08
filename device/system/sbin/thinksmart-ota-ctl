@@ -1253,7 +1253,7 @@ def _staging_root() -> Path | None:
         return None
 
 
-def _run_apply_job(*, automatic: bool = False) -> int:
+def _run_apply_job(*, automatic: bool = False, expected_commit: str = '') -> int:
     fd = None
     try:
         fd = _acquire_lock(wait_seconds=12 if not automatic else 0)
@@ -1278,6 +1278,10 @@ def _run_apply_job(*, automatic: bool = False) -> int:
         if not chk.get('available') or not chk.get('download_url'):
             msg = str(chk.get('message') or '当前暂无可安装版本')
             _save_state(busy=False, state='idle', progress=0, message=msg, append_log=msg)
+            return 0
+        if expected_commit and chk.get('commit') != expected_commit:
+            msg = '可安装的稳定版已变更，请确认页面显示的新版本后再更新'
+            _save_state(busy=False, state='idle', progress=0, last_error=msg, message=msg, append_log=msg)
             return 0
         if automatic and _is_skipped_release(chk.get('commit'), chk.get('version')):
             msg = f'凌晨更新跳过了之前回滚过的 {chk.get("version") or "版本"}（可在设置里手动更新）'
@@ -1394,6 +1398,8 @@ def _device_is_idle_for_auto() -> tuple[bool, str]:
         vp = voice['status']
         if vp.get('state') not in ('idle', 'sleeping', 'stopped') or vp.get('uploading') or vp.get('recognising'):
             return False, '语音正在交互'
+        if vp.get('wake_busy'):
+            return False, '正在检测唤醒词'
         alarms = voice.get('alarms') or {}
         if alarms.get('ringing') or any(
             isinstance(alarm.get('at'), (float, int)) and -15 <= alarm['at'] - time.time() <= 420
@@ -1494,7 +1500,7 @@ def _clear_stale_busy_if_dead(*, include_auto: bool = True) -> None:
 def _spawn_detached_job(subcmd: str, arg: str = '') -> dict:
     if _no_systemd():
         if subcmd == 'run-apply':
-            rc = _run_apply_job()
+            rc = _run_apply_job(expected_commit=arg)
         else:
             rc = _run_rollback_job(arg)
         res = ota.build_local_status()
@@ -1566,7 +1572,7 @@ def handle_request(req: object) -> dict:
     if error or payload is None:
         return {'ok': False, 'error': error or '无效操作'}
     if action == 'apply':
-        return _spawn_detached_job('run-apply')
+        return _spawn_detached_job('run-apply', payload.get('expected_commit', ''))
     if action == 'rollback':
         return _spawn_detached_job('run-rollback', payload.get('backup', ''))
 
@@ -1634,7 +1640,9 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == 'serve-sock':
         return _serve_sock()
     if cmd == 'run-apply':
-        return 2 if len(args) > 1 else _run_apply_job()
+        if len(args) > 2 or (len(args) == 2 and not _SHA_RE.fullmatch(args[1])):
+            return 2
+        return _run_apply_job(expected_commit=args[1] if len(args) == 2 else '')
     if cmd == 'run-rollback':
         return _run_rollback_job(args[1] if len(args) > 1 else '')
     if cmd in ('recover', 'recover-boot'):
@@ -1652,7 +1660,10 @@ def main(argv: list[str] | None = None) -> int:
     elif cmd == 'check':
         res = handle_request({'action': 'check'})
     elif cmd == 'apply':
-        res = handle_request({'action': 'apply', **({'ref': args[1]} if len(args) > 1 else {})})
+        if len(args) > 2:
+            res = {'ok': False, 'error': '用法: thinksmart-ota-ctl apply [expected_commit]'}
+        else:
+            res = handle_request({'action': 'apply', **({'expected_commit': args[1]} if len(args) == 2 else {})})
     elif cmd == 'rollback':
         res = handle_request({'action': 'rollback', **({'backup': args[1]} if len(args) > 1 else {})})
     elif cmd == 'auto-tick':

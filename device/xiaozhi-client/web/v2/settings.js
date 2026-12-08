@@ -35,7 +35,7 @@
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), opts.timeoutMs || 25000);
     try {
       const prev = !body ? getCache[path] : null;
-      const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal }
+      const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal, keepalive: !!opts.keepalive }
                                        : { cache: 'no-store', headers: prev ? { 'If-None-Match': prev.etag } : {}, signal: ctl.signal });
       if (body) {
         for (const k in getCache) delete getCache[k];
@@ -155,31 +155,32 @@
   }
   const wkCustom = { text: '', readings: null, preview: null, busy: false, composing: false, seq: 0, timer: 0, armedDel: null };
   let wkTestActive = false, wkTestLeft = 0, wkTestTick = 0, wkTestMsg = '', wkTestKind = '';
-  let wkTestStarting = false, wkTestRequest = 0, wkTestStop = null;
+  let wkTestId = '';
 
   function stopWakeTest(notifyServer) {
     clearInterval(wkTestTick);
     wkTestTick = 0;
-    const wasOn = wkTestActive;
-    if (notifyServer) ++wkTestRequest;
+    const id = wkTestId;
+    wkTestId = '';
     wkTestActive = false;
     wkTestLeft = 0;
-    if (notifyServer && wasOn) {
-      wkTestStop = api('/api/settings/wake/test', { action: 'stop' }).catch(() => {});
+    if (notifyServer && id) {
+      api('/api/settings/wake/test', { action: 'stop', test_id: id }, { keepalive: true });
     }
     paintWakeTest();
   }
   function paintWakeTest() {
     const btn = $('wkTestBtn'), msgEl = $('wkTestMsg');
     if (!btn || !msgEl) return;
-    btn.disabled = wkTestStarting;
+    const starting = !!wkTestId && !wkTestActive;
+    btn.disabled = starting;
     if (wkTestActive) {
       btn.textContent = `停止检测 (${wkTestLeft}s)`;
       btn.classList.add('armed');
       msgEl.className = 'wk-test-msg on';
       msgEl.textContent = `正在聆听，请对着屏幕喊一声唤醒词…（${wkTestLeft} 秒后自动结束）`;
     } else {
-      btn.textContent = wkTestStarting ? '正在准备…' : '试喊检测';
+      btn.textContent = starting ? '正在准备…' : '试喊检测';
       btn.classList.remove('armed');
       msgEl.className = `wk-test-msg${wkTestKind ? ' ' + wkTestKind : ''}`;
       msgEl.textContent = wkTestMsg || '保存唤醒词后可点「试喊检测」，对着屏幕喊一声直接验证（不会触发对话）';
@@ -187,52 +188,46 @@
   }
   async function startWakeTest() {
     if (wkTestActive) { stopWakeTest(true); return; }
-    if (wkTestStarting) return;
-    const request = ++wkTestRequest;
-    wkTestStarting = true;
+    if (wkTestId) return;
+    const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    wkTestId = id;
+    wkTestMsg = '';
+    wkTestKind = '';
     paintWakeTest();
     try {
-      await wkTestStop;
       await syncPendingAssistant();
-      if (request !== wkTestRequest) return;
-      const j = await api('/api/settings/wake/test', { action: 'start' });
-      if (request !== wkTestRequest) {
-        if (j && j.ok) await api('/api/settings/wake/test', { action: 'stop' }).catch(() => {});
-        return;
+      if (wkTestId !== id) return;
+      const startedAt = performance.now();
+      const j = await api('/api/settings/wake/test', { action: 'start', test_id: id }, { timeoutMs: 8000 });
+      if (wkTestId !== id) return;
+      if (!j || !j.ok || j.test_id !== id) {
+        throw new Error((j && j.error) || '暂时无法开启试喊检测');
       }
-      if (!j || !j.ok) {
-        wkTestKind = 'bad';
-        wkTestMsg = (j && j.error) || '暂时无法开启试喊检测';
-        return toast(wkTestMsg, 'error');
+      const deadline = startedAt + 1000 * Number(j.seconds || 18);
+      function tick() {
+        wkTestLeft = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+        if (!wkTestLeft) {
+          wkTestMsg = '本次试喊检测已结束，可确认麦克风开关或调高灵敏度';
+          stopWakeTest(true);
+          return;
+        }
+        paintWakeTest();
       }
       wkTestActive = true;
-      wkTestLeft = Number(j.seconds || 18);
-      wkTestMsg = '';
-      wkTestKind = '';
-    } finally {
-      wkTestStarting = false;
-      paintWakeTest();
+      wkTestTick = setInterval(tick, 1000);
+      tick();
+    } catch (e) {
+      if (wkTestId !== id) return;
+      wkTestKind = 'bad';
+      wkTestMsg = e.message || '暂时无法开启试喊检测';
+      stopWakeTest(true);
+      toast(wkTestMsg, 'error');
     }
-    clearInterval(wkTestTick);
-    wkTestTick = setInterval(() => {
-      wkTestLeft = Math.max(0, wkTestLeft - 1);
-      if (wkTestLeft <= 0) {
-        wkTestActive = false;
-        clearInterval(wkTestTick);
-        wkTestTick = 0;
-        wkTestKind = '';
-        wkTestMsg = '本次试喊检测已结束；未检测到请确认麦克风开关或调高灵敏度';
-      }
-      paintWakeTest();
-    }, 1000);
   }
+  addEventListener('pagehide', () => stopWakeTest(true));
   addEventListener('ts-wake-test', e => {
     const d = e && e.detail;
-    if (!d || typeof d !== 'object') return;
-    clearInterval(wkTestTick);
-    wkTestTick = 0;
-    wkTestActive = false;
-    wkTestLeft = 0;
+    if (!wkTestId || !d || d.test_id !== wkTestId) return;
     if (d.ok) {
       wkTestKind = 'ok';
       wkTestMsg = `检测成功！已命中「${d.label || '唤醒词'}」${d.text ? '（复核识别：' + d.text + '）' : ''}`;
@@ -241,7 +236,7 @@
       wkTestKind = 'bad';
       wkTestMsg = `初筛触发「${d.label || '唤醒词'}」，但二次复核未确认${d.text ? '（识别：' + d.text + '）' : ''}`;
     }
-    paintWakeTest();
+    stopWakeTest(false);
   });
 
   function paintWakePreview() {
@@ -922,6 +917,10 @@
   }
 
   let otaState = null, otaLoadedAt = 0, otaBusy = false, otaAction = '', otaPollT = 0, otaPollFails = 0, otaRbArmed = 0, otaApplyArmed = 0;
+  let otaApplyCommit = '';
+  function otaAvailableCommit(chk) {
+    return chk && chk.available && chk.download_url && /^[0-9a-f]{40}$/.test(chk.commit) ? chk.commit : '';
+  }
   function stopOtaPoll() { clearTimeout(otaPollT); otaPollT = 0; }
   function scheduleOtaPoll(delayMs) {
     stopOtaPoll();
@@ -984,8 +983,9 @@
       ? `<div class="ota-notes">${esc(chk.notes)}</div>` : '';
     const showBar = otaState.busy
       ? `<div class="ota-bar"><i style="width:${Math.max(5, Math.min(100, Number(otaState.progress) || 8))}%"></i></div>` : '';
-    const applyArmed = Date.now() < otaApplyArmed;
-    const applyBtn = (!otaState.busy && chk && chk.available && chk.download_url)
+    const commit = otaAvailableCommit(chk);
+    const applyArmed = Date.now() < otaApplyArmed && commit === otaApplyCommit;
+    const applyBtn = (!otaState.busy && commit)
       ? `<button type="button" class="bt solid${applyArmed ? ' armed' : ''}" data-c="ota-apply" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'apply' ? '启动中…' : (applyArmed ? '确认更新' : '立即更新')}</button>` : '';
     const rbArmed = Date.now() < otaRbArmed;
     const rbBtn = (!otaState.busy && (bks.length || otaState.pending_recovery))
@@ -1371,14 +1371,18 @@
     } else if (c === 'ota-check') {
       postOta({ action: 'check' }, '已完成版本检查');
     } else if (c === 'ota-apply') {
-      if (Date.now() > otaApplyArmed) {
+      const chk = otaState && otaState.check;
+      const commit = otaAvailableCommit(chk);
+      if (!commit) return;
+      if (Date.now() >= otaApplyArmed || commit !== otaApplyCommit) {
         otaApplyArmed = Date.now() + 5000;
+        otaApplyCommit = commit;
         paintOta();
         setTimeout(() => { if (Date.now() >= otaApplyArmed && cur === 'sys') { otaApplyArmed = 0; paintOta(); } }, 5100);
-        return toast('再点一下「确认更新」即可开始安装');
+        return toast(`再点一下「确认更新」即可安装 ${chk.version || commit.slice(0, 7)}`);
       }
       otaApplyArmed = 0;
-      postOta({ action: 'apply' }, '已启动后台在线更新，完成后将自动重启相关服务');
+      postOta({ action: 'apply', expected_commit: commit }, '已启动后台在线更新，完成后将自动重启相关服务');
     } else if (c === 'ota-rollback') {
       if (Date.now() > otaRbArmed) {
         otaRbArmed = Date.now() + 5000;

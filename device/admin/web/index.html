@@ -7236,12 +7236,15 @@ function renderOta(d) {
   $('btnOtaSaveCfg').disabled = busy || _otaReqBusy;
   $('btnOtaSaveCfg').textContent = (_otaReqBusy && _otaReqAction === 'config') ? '保存中…' : '保存更新设置';
   const apBtn = $('btnOtaApply');
-  if (!busy && chk && chk.available && chk.download_url) {
+  const canApply = !busy && chk && chk.available && chk.download_url && /^[0-9a-f]{40}$/.test(chk.commit);
+  apBtn.dataset.commit = canApply ? chk.commit : '';
+  apBtn.dataset.version = canApply ? (chk.version || chk.short || '新版') : '';
+  if (canApply) {
     apBtn.hidden = false;
     apBtn.disabled = _otaReqBusy;
     apBtn.textContent = (_otaReqBusy && _otaReqAction === 'apply')
       ? '启动中…'
-      : `立即更新到 ${chk.version || chk.short || '新版'}`;
+      : `立即更新到 ${apBtn.dataset.version}`;
   } else {
     apBtn.hidden = true;
   }
@@ -7375,9 +7378,10 @@ $('btnOtaCheck').addEventListener('click', () => {
   toast('正在联系 GitHub 检查最新版本…');
   postOta({ action: 'check' }, '版本检查完成');
 });
-$('btnOtaApply').addEventListener('click', () => {
-  if (!confirm('确认在线下载并安装更新？安装期间请勿断电，若服务异常将自动回滚。')) return;
-  postOta({ action: 'apply' }, '已启动后台在线更新');
+$('btnOtaApply').addEventListener('click', e => {
+  const { commit, version } = e.currentTarget.dataset;
+  if (!commit || !confirm(`确认在线下载并安装 ${version}？安装期间请勿断电，若服务异常将自动回滚。`)) return;
+  postOta({ action: 'apply', expected_commit: commit }, '已启动后台在线更新');
 });
 $('btnOtaSaveCfg').addEventListener('click', () => {
   const cfg = {

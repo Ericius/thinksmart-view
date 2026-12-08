@@ -286,6 +286,8 @@ class Client:
             self.sounds['wake'] = overlay(self.sounds['wake'], load_wav(sounds / 'zai.wav'), ZAI_AT)
         self.speech_end = 0.0         # monotonic: last time the user was heard talking
         self._wake_test_until = 0.0   # monotonic: > now when settings live wake-test is listening
+        self._wake_test_session = None
+        self._wake_test_canceled = collections.deque(maxlen=32)
         self.tools_listed = asyncio.Event()   # the hub asked for our device tools on this connection
         self.assistant_lock = asyncio.Lock()  # one change of the wake word settings at a time
         self.connecting = asyncio.Lock()      # one connection: a second wake while connecting waits for it
@@ -520,6 +522,8 @@ class Client:
     def status(self):
         return {'state': self.state, 'connected': self.hub.connected, 'uploading': self.uploading,
                 'recognising': self.recognising or self.awaiting_text,
+                'wake_busy': (bool(getattr(self, '_verifying_wake', 0))
+                              or time.monotonic() < getattr(self, '_wake_test_until', 0.0)),
                 'mic': self.keys.mic_on,
                 'brightness': self.brightness(), 'screen_off': self.screen_off,
                 'volume': self.volume}
@@ -644,6 +648,7 @@ class Client:
                 if self.ring:
                     return
                 wt_seq = getattr(self, '_wake_test_seq', 0)
+                session = getattr(self, '_wake_test_session', None)
                 self._wake_test_until = 0.0
                 v_ok, v_text = True, ''
                 if self.verifier:
@@ -654,7 +659,12 @@ class Client:
                         self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
                     v_ok = bool(res_chk.get('ok'))
                     v_text = str(res_chk.get('text') or '')
-                if wt_seq == getattr(self, '_wake_test_seq', 0) and cfg_seq == getattr(self, '_wake_cfg_seq', 0):
+                if wt_seq != getattr(self, '_wake_test_seq', 0):
+                    return
+                self._wake_test_session = None
+                if (cfg_seq == getattr(self, '_wake_cfg_seq', 0) and not self.ring
+                        and not self._intercom_active()
+                        and getattr(getattr(self, 'keys', None), 'mic_on', True)):
                     scr = getattr(self, 'screen', None)
                     if scr is not None:
                         scr.poke()
@@ -663,6 +673,7 @@ class Client:
                     if hasattr(self, 'events') and self.events is not None:
                         self.events.publish('wake_test', {
                             'ok': v_ok,
+                            'test_id': session[1] if session is not None else None,
                             'label': label,
                             'text': v_text,
                             'verified': bool(self.verifier),
@@ -1576,18 +1587,31 @@ class Client:
 
     # ---- wake word and listening settings (the settings page; assistant.py) ----
 
-    def start_wake_test(self, seconds: float = 18.0) -> float:
+    def start_wake_test(self, seconds: float = 18.0, *, test_id: str | None = None) -> float:
+        if test_id is not None and test_id in self._wake_test_canceled:
+            return 0.0
         dur = max(3.0, min(60.0, float(seconds or 18.0)))
         self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
+        self._wake_test_session = (self._wake_test_seq, test_id)
         self._wake_test_until = time.monotonic() + dur
         scr = getattr(self, 'screen', None)
         if scr is not None:
             scr.poke()
         return dur
 
-    def stop_wake_test(self) -> None:
-        self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
+    def stop_wake_test(self, *, test_id: str | None = None) -> bool:
+        seq = getattr(self, '_wake_test_seq', 0)
+        if test_id is not None:
+            # Navigation can send the stop request before the start request reaches us.
+            if test_id not in self._wake_test_canceled:
+                self._wake_test_canceled.append(test_id)
+            if (self._wake_test_session != (seq, test_id)
+                    or 0 < self._wake_test_until <= time.monotonic()):
+                return False
+        self._wake_test_session = None
+        self._wake_test_seq = seq + 1
         self._wake_test_until = 0.0
+        return True
 
     async def set_assistant(self, changes):
         """Change them now, without a restart; raises ValueError. The keyword spotter reads its

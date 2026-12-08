@@ -10,6 +10,8 @@ import copy
 import hashlib
 import json
 import os
+import re
+import secrets
 import shutil
 import time
 from urllib.parse import urlencode
@@ -535,10 +537,14 @@ def register(app, client, origin_ok):
         if act not in ('start', 'stop'):
             return web.json_response({'ok': False, 'error': '不支持的试喊检测操作'},
                                      status=400, headers={'Cache-Control': 'no-store'})
+        test_id = body.get('test_id')
+        if 'test_id' in body and (not isinstance(test_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', test_id)):
+            return web.json_response({'ok': False, 'error': '无效的试喊编号'},
+                                     status=400, headers={'Cache-Control': 'no-store'})
         if act == 'stop':
-            if hasattr(client, 'stop_wake_test'):
-                client.stop_wake_test()
-            return web.json_response({'ok': True, 'active': False}, headers={'Cache-Control': 'no-store'})
+            stopped = bool(client.stop_wake_test(test_id=test_id)) if hasattr(client, 'stop_wake_test') else False
+            return web.json_response({'ok': True, 'active': False, 'stopped': stopped},
+                                     headers={'Cache-Control': 'no-store'})
         if client.state != 'idle' or client.ring:
             return web.json_response({'ok': False, 'error': '当前正在通话或响铃，请稍后再试'},
                                      status=409, headers={'Cache-Control': 'no-store'})
@@ -551,8 +557,12 @@ def register(app, client, origin_ok):
         if getattr(getattr(client, 'keys', None), 'mic_on', True) is False:
             return web.json_response({'ok': False, 'error': '机身顶部麦克风开关已关闭，请先拨开麦克风开关再试喊检测'},
                                      status=409, headers={'Cache-Control': 'no-store'})
-        dur = client.start_wake_test(18.0) if hasattr(client, 'start_wake_test') else 18.0
-        return web.json_response({'ok': True, 'active': True, 'seconds': int(dur)},
+        test_id = test_id or secrets.token_hex(16)
+        dur = client.start_wake_test(18.0, test_id=test_id) if hasattr(client, 'start_wake_test') else 18.0
+        if not dur:
+            return web.json_response({'ok': False, 'error': '本次试喊已取消，请重新开始'},
+                                     status=409, headers={'Cache-Control': 'no-store'})
+        return web.json_response({'ok': True, 'active': True, 'seconds': int(dur), 'test_id': test_id},
                                  headers={'Cache-Control': 'no-store'})
 
     app.router.add_get('/api/settings', get)

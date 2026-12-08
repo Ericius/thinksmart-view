@@ -171,6 +171,62 @@ class WakeDeepAuditTests(unittest.TestCase):
                 self.assertEqual(ctl.handle_request({'action': 'auto-tick'})['reason'], 'ota_busy')
                 self.assertEqual(job.call_count, 1)
 
+    def test_ota_auto_update_defers_while_wake_test_is_active(self):
+        ctl = _load_mod('ts_ota_wake_active', SYS_SBIN / 'thinksmart-ota-ctl')
+        with (
+            mock.patch.object(ctl.os.path, 'exists', return_value=False),
+            mock.patch.object(ctl, '_no_systemd', return_value=False),
+            mock.patch.object(ctl, '_ts_plugins', None),
+            mock.patch.object(ctl, '_voice_status', return_value={'status': {'state': 'idle', 'wake_busy': True}}),
+            mock.patch.object(ctl, '_read_local') as other_services,
+        ):
+            self.assertEqual(ctl._device_is_idle_for_auto(), (False, '正在检测唤醒词'))
+            other_services.assert_not_called()
+
+    def test_ota_apply_respects_confirmed_commit(self):
+        ctl = _load_mod('ts_ota_confirmed_release', SYS_SBIN / 'thinksmart-ota-ctl')
+        sha, old_sha = 'a' * 40, 'b' * 40
+        url = f'https://codeload.github.com/fubin0478/thinksmart-view/tar.gz/{sha}'
+        release = {'available': True, 'version': 'v1.0.4', 'commit': sha, 'download_url': url}
+        with (
+            mock.patch.object(ctl, '_acquire_lock', return_value=None),
+            mock.patch.object(ctl, '_recover_pending'),
+            mock.patch.object(ctl, '_device_can_manual_maintain', return_value=(True, 'idle')),
+            mock.patch.object(ctl.ota, 'load_ota_config', return_value={}),
+            mock.patch.object(ctl, '_save_state') as save,
+            mock.patch.object(ctl, '_check_remote', return_value=release),
+            mock.patch.object(ctl, '_staging_root', return_value=None),
+            mock.patch.object(ctl, '_check_free_space'),
+            mock.patch.object(ctl, '_download_bytes') as download,
+            mock.patch.object(ctl, '_safe_extract_tar', return_value=Path('/unused')),
+            mock.patch.object(ctl, 'apply_from_dev_dir', return_value={'state': 'idle'}) as apply,
+        ):
+            self.assertEqual(ctl._run_apply_job(expected_commit=old_sha), 0)
+            download.assert_not_called()
+            apply.assert_not_called()
+            self.assertIn(mock.call(check=release), save.call_args_list)
+            self.assertFalse(save.call_args.kwargs['busy'])
+            self.assertIn('已变更', save.call_args.kwargs['last_error'])
+
+            self.assertEqual(ctl._run_apply_job(expected_commit=sha), 0)
+            download.assert_called_once()
+            self.assertEqual(download.call_args.args[0], url)
+            apply.assert_called_once()
+            self.assertIs(apply.call_args.args[1], release)
+
+        with mock.patch.object(ctl, '_spawn_detached_job', return_value={'ok': True}) as spawn:
+            self.assertTrue(ctl.handle_request({'action': 'apply', 'expected_commit': sha.upper()})['ok'])
+            spawn.assert_called_once_with('run-apply', sha)
+            for invalid in (None, True, sha[:7], 'main', sha + '\n'):
+                self.assertFalse(ctl.handle_request({'action': 'apply', 'expected_commit': invalid})['ok'])
+            self.assertFalse(ctl.handle_request({'action': 'apply', 'ref': 'main', 'expected_commit': sha})['ok'])
+            self.assertEqual(spawn.call_count, 1)
+
+        with mock.patch.object(ctl, '_run_apply_job', return_value=0) as run:
+            self.assertEqual(ctl.main(['run-apply', sha]), 0)
+            self.assertEqual(ctl.main(['run-apply', 'main']), 2)
+            run.assert_called_once_with(expected_commit=sha)
+
     def test_ota_rejects_partial_download_and_ignores_proxy_only_404(self):
         ctl = _load_mod('ts_ota_download_complete', SYS_SBIN / 'thinksmart-ota-ctl')
         url = 'https://codeload.github.com/example/test/tar.gz/1'
