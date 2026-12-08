@@ -2252,6 +2252,25 @@ html.portrait-ui .nav-seg .nt-long, .nav-seg.five .nt-long { display: none; }
 @font-face { font-family: "TS Dot"; src: local("Noto Sans"), local("NotoSans-Regular"); unicode-range: U+00B7; }
 html, body { font-family: "TS Dot", "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", sans-serif; }
 </style>
+<style id="claude-r28">
+/* ===== 2026-12-08 Claude r28：全页面字体按钮统一（AI 讲题横屏首页）=====
+   竖版（11-20）按钮已经是 17px；横屏首页还是 15px（工具条、演示微课 / AI 现算、最近记录、需复练 / 管理），
+   离远一点就看不清。横屏统一成：按钮 17px，学段 / 讲解 16px，卡片标题 18px、题目 16px，右栏记录标题 16px、
+   日期 15px，需复练 / 管理加高到 40px。顶栏标签（17px，挤了会自动收短）和讲题过程页都不变。 */
+html:not(.portrait-ui) .mode-pill { font-size: 16px; }
+html:not(.portrait-ui) .custom-bar .btn-outline, html:not(.portrait-ui) .custom-bar .btn-solid { font-size: 17px; }
+html:not(.portrait-ui) .sp-acts .btn-solid, html:not(.portrait-ui) .sp-acts .btn-outline { font-size: 17px; }
+html:not(.portrait-ui) .sp-title { font-size: 18px; line-height: 26px; }
+html:not(.portrait-ui) .sp-q { font-size: 16px; line-height: 22px; }
+html:not(.portrait-ui) .side-tab { height: 40px; padding: 0 12px; font-size: 16px; }
+html:not(.portrait-ui) .side-hist .hist-clr-btn { height: 40px; padding: 0 14px; font-size: 16px; line-height: 38px; }
+html:not(.portrait-ui) .hist-t { font-size: 16px; line-height: 22px; }
+html:not(.portrait-ui) .hist-m { font-size: 15px; line-height: 20px; }
+/* 对比度：错题本数字角标（深色 3.8、浅色 3.1）和「要复练」（浅色 4.4）不够 4.5，换深 / 浅一档的同色 */
+.side-tab:not(.on) .mb-badge-cnt { color: #ff9a9a; }
+html[data-theme="light"] .side-tab:not(.on) .mb-badge-cnt { color: #a42020; }
+html[data-theme="light"] .hist-st.weak { color: #7a4706; }
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">

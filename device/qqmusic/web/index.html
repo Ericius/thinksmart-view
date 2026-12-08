@@ -1431,6 +1431,27 @@ html[data-theme="light"] .login-warn.expired{background:#ffecec;color:#a42020;bo
 @font-face { font-family: "TS Dot"; src: local("Noto Sans"), local("NotoSans-Regular"); unicode-range: U+00B7; }
 body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", -apple-system, "Microsoft YaHei", sans-serif; }
 </style>
+<style id="claude-r28">
+/* ===== 2026-12-08 Claude r28：全页面字体按钮统一（音乐页）=====
+   原来侧栏、分类标签、操作按钮大多 15px，比主页（18–24px）小一截，远处看不清。统一成：侧栏字 16px，
+   分类标签和操作按钮 17px 粗体，歌手/专辑/说明这类第二行字 16px；曲库「最新专辑 / NAS设置」和电台「臻享增强」
+   从 34px 加到 40–44px 高，好按。整数 px，字重只用 400/700，字号 ≥15px。 */
+.rail .tab-btn, .rail .home-btn { font-size: 16px; line-height: 20px; }
+.chip, #radioChips .chip { height: 46px; font-size: 17px; line-height: 22px; }
+#radioChips .chip { padding: 0 13px; }
+.btn-green, .btn-ghost, .btn-voice { font-size: 17px; }
+.rep-sort-btn { height: 44px; padding: 0 14px; font-size: 16px; }
+.rep-back { font-size: 16px; }
+.lib-sort-pill { height: 44px; padding: 0 14px; border-radius: 12px; font-size: 16px; line-height: 42px; }
+.radio-dsp-pill { height: 40px; padding: 0 12px; border-radius: 12px; font-size: 16px; line-height: 38px; }
+.hero-s, #toplistDesc, #radioHeroSub, .lib-bar-sub, .row-sub, .rc-sub, .rep-sub, .lib-src-sub, .sub-album-sub { font-size: 16px; }
+.pl-name { font-size: 16px; }
+/* 浅色主题里正在播放那首的歌名（绿字配浅绿底）对比度只有 4.2，换深一档的绿 */
+html[data-theme="light"] .song-row.playing .row-title { color: #07524e; }
+@media (orientation: portrait) {
+  .bb-left .mode-btn { font-size: 16px; }
+}
+</style>
 </head>
 <body>
 

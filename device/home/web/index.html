@@ -2142,6 +2142,18 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
   body.dock-one .un-t small { font-size: 19px; line-height: 26px; font-weight: 400; margin-top: 2px; }
 }
 </style>
+<style id="claude-r28">
+/* ===== 2026-12-08 Claude r28：全页面字体按钮统一（主页）=====
+   「闹钟 / 留言板 / 吃药提醒」是同一个界面：吃药提醒的选项字 20–23px，闹钟这边还是 18px（铃声 17px），
+   一屏两种大小，闹钟的字显得小。闹钟的分钟、重复、标签、铃声按钮跟上：横屏 20px，竖屏 22px（和吃药提醒同档）。
+   铃声名最长 5 个字（阳光小跳跃），格子放得下。整数 px，字重只用 400/700，字号 ≥15px。 */
+.al-chip, .al-tone { font-size: 20px; }
+@media (orientation: portrait) {
+  .al-chip, .al-tone { font-size: 22px; }
+}
+/* 浅色主题课程表「明日」小标签：白字配半透明白底只有 3.3 的对比度，底色改成压暗一档 */
+html[data-theme="light"] .sc-row .sc-dh.tmr em { background: rgba(0, 0, 0, .2); }
+</style>
 </head>
 <body class="dock-one">
 <svg width="0" height="0" style="position:absolute;overflow:hidden;pointer-events:none" aria-hidden="true">
