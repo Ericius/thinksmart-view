@@ -723,6 +723,8 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_ota.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_plugins.py': {'home', 'client', 'intercom', 'admin', 'tutor'},
     '/usr/local/bin/thinksmart_display.py': {'client'},
+    '/usr/local/bin/thinksmart_wakeword.py': {'client', 'admin'},
+    '/usr/local/bin/thinksmart_wakeword_pinyin.txt': {'client', 'admin'},
     '/usr/local/bin/thinksmart_http.py': {'home', 'client', 'intercom', 'admin', 'qqmusic', 'monitor', 'study', 'tutor'},
 }
 

@@ -176,7 +176,7 @@ def collect_module_files(selected_modules=None) -> list[dict]:
 
     # 11. system
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
-        mode = 0o644 if p.name in ("thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_ota.py", "thinksmart_subsonic.py") else 0o755
+        mode = 0o644 if p.name in ("thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_ota.py", "thinksmart_subsonic.py", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt") else 0o755
         add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)

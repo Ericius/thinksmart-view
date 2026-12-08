@@ -470,3 +470,39 @@ html.ts-light .sub-inp, html.ts-light .sub-eye { box-shadow: inset 0 0 0 1px var
 .sub-msg.ok { color: var(--mu-ink); font-weight: 700; }
 .sub-msg.bad { color: var(--bad-ink); font-weight: 700; }
 .sub-acts { display: flex; align-items: center; gap: 10px; flex: none; }
+
+/* ---- 自定义唤醒词与试喊检测 ---- */
+.wk-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+html.ts-portrait .wk-grid { grid-template-columns: repeat(2, 1fr); }
+.wk-chip-wrap { display: flex; align-items: stretch; border-radius: 16px; background: var(--ctl); overflow: hidden; min-width: 0; }
+.wk-chip-wrap.on { background: var(--sel-soft); box-shadow: inset 0 0 0 2px var(--sel); }
+.wk-chip { flex: 1; min-width: 0; min-height: 58px; padding: 8px 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--t2); text-align: center; transition: transform .12s; }
+.wk-chip:active { transform: scale(.97); }
+.wk-chip.on { color: var(--sel-ink); }
+.wk-chip b { font-size: 18px; line-height: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.wk-chip small { font-size: 15px; line-height: 18px; font-weight: 400; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.wk-chip.on small { color: var(--sel-ink); }
+.wk-del { flex: none; min-width: 42px; padding: 0 10px; font-size: 16px; font-weight: 700; color: var(--t3); border-left: 1px solid var(--line); }
+.wk-del.armed { background: var(--bad); color: #faf8f4; }
+.wk-inp-row { display: flex; align-items: center; gap: 10px; }
+.wk-inp-row .sub-inp { flex: 1; }
+.wk-rules { padding: 10px 12px; border-radius: 12px; background: var(--ctl); font-size: 15px; line-height: 22px; color: var(--t2); display: flex; flex-direction: column; gap: 3px; }
+.wk-rules b { color: var(--t1); font-weight: 700; }
+html.ts-light .wk-rules { box-shadow: inset 0 0 0 1px var(--line); }
+.wk-prev { display: flex; flex-direction: column; gap: 8px; }
+.wk-hint { font-size: 15px; line-height: 22px; color: var(--t3); }
+.wk-chars { display: flex; flex-wrap: wrap; gap: 8px; }
+.wk-char { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 68px; padding: 6px 12px; border-radius: 14px; background: var(--ctl); color: var(--t1); }
+.wk-char b { font-size: 20px; line-height: 26px; font-weight: 700; }
+.wk-char small { font-size: 15px; line-height: 20px; color: var(--t3); font-weight: 400; }
+.wk-char.poly { background: var(--sel-soft); color: var(--sel-ink); box-shadow: inset 0 0 0 2px var(--sel); }
+.wk-char.poly small { color: var(--sel-ink); font-weight: 700; }
+.wk-msg { font-size: 15px; line-height: 22px; font-weight: 700; }
+.wk-msg.ok { color: var(--mu-ink); }
+.wk-msg.bad { color: var(--bad-ink); }
+.wk-msg.warn { color: var(--fo-ink); }
+.wk-test-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 4px; border-top: 1px dashed var(--line); }
+.wk-test-msg { flex: 1; min-width: 180px; font-size: 15px; line-height: 22px; color: var(--t3); }
+.wk-test-msg.on { color: var(--sel-ink); font-weight: 700; }
+.wk-test-msg.ok { color: var(--mu-ink); font-weight: 700; }
+.wk-test-msg.bad { color: var(--bad-ink); font-weight: 700; }

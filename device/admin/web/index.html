@@ -373,6 +373,27 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
   border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); color: var(--text); font-size: 14px; font-weight: 400; cursor: pointer;
 }
 .chk-card input { width: 18px; height: 18px; accent-color: var(--accent); flex-shrink: 0; }
+.wk-item-row { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.wk-item-row .chk-card { flex: 1; min-width: 0; }
+.wk-item-lbl { display: flex; flex-direction: column; min-width: 0; }
+.wk-item-lbl small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wk-del-btn { flex: none; padding: 0 10px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); color: var(--muted); font-size: 12px; cursor: pointer; }
+.wk-del-btn:hover { color: var(--bad-ink); border-color: var(--danger); }
+.wk-adm-box { margin-top: 12px; padding: 12px; border-radius: 14px; border: 1px solid var(--edge); background: var(--surface-2); }
+.wk-adm-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.wk-adm-row .inp { flex: 1; min-width: 210px; }
+.wk-adm-rules { margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--edge); background: var(--surface); font-size: 13px; line-height: 20px; color: var(--muted); }
+.wk-adm-rules b { color: var(--text); }
+.wk-adm-chars { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.wk-adm-ch { display: inline-flex; flex-direction: column; align-items: center; padding: 5px 10px; border-radius: 10px; border: 1px solid var(--edge); background: var(--surface); color: var(--text); }
+.wk-adm-ch.poly { border-color: var(--accent); cursor: pointer; background: var(--acc-soft); }
+.wk-adm-ch b { font-size: 15px; line-height: 18px; }
+.wk-adm-ch small { font-size: 12px; color: var(--muted); }
+.wk-adm-ch.poly small { color: var(--acc-ink); font-weight: 700; }
+.wk-adm-msg { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.wk-adm-msg.ok { color: var(--ok-ink); font-weight: 700; }
+.wk-adm-msg.bad { color: var(--bad-ink); font-weight: 700; }
+.wk-adm-msg.warn { color: var(--warn-ink); font-weight: 700; }
 .rng-row { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .rng-row input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
 .rng-val { min-width: 48px; text-align: right; font-size: 14px; font-weight: 700; color: var(--acc-ink); }
@@ -1281,8 +1302,19 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               </div>
               <label class="chk-card"><input type="checkbox" id="wkVerifyHub">开启唤醒词二次语音复核（离线 Sherpa 时防电视误触发）</label>
             </div>
-            <div class="field" style="margin-top:10px">启用的机身本地唤醒词（至少勾选 1 个；保存后实时热生效，无需重启）
+            <div class="field" style="margin-top:10px">启用的机身本地唤醒词（至少勾选 1 个，最多 2 个；保存后实时热生效，无需重启）
               <div class="chk-grid" id="wkPresetsBox"></div>
+              <div class="wk-adm-box">
+                <div class="lbl-row" style="margin-bottom:6px">
+                  <span style="font-weight:700">自定义唤醒词（4～5 个常用简体汉字 · 最多保存 5 个）</span>
+                </div>
+                <div class="wk-adm-row">
+                  <input class="inp" type="text" id="wkCustomInp" maxlength="5" placeholder="输入 4～5 个常用简体汉字" autocomplete="off" spellcheck="false">
+                  <button class="btn sm tint" type="button" id="btnWkAddCustom" disabled>添加自定义唤醒词</button>
+                </div>
+                <div class="wk-adm-rules"><b>规则说明：</b>字数固定 4 或 5 个汉字（其他字数不可用）；仅限常用简体汉字，不支持英文、数字、空格或标点；禁止全同字、连续 3 个同音字及高频日常口语（允许 ABAB 叠词）；蓝色多音字可点击切换声调；最多同时启用 2 个唤醒词、最多保存 5 个自定义词。</div>
+                <div id="wkCustomPreview"><div class="wk-adm-msg">输入汉字后将自动显示声调拼音与多音字切换项</div></div>
+              </div>
             </div>
             <div class="note" id="wkHubSyncNote" hidden style="margin-top:10px">提示：语音网关唤醒词表尚未包含当前机身唤醒词，点一次下方「保存语音识别与合成配置」即可自动同步，让静默秒醒对「你好小智」立即生效。</div>
             <div class="sub-sec">
@@ -4545,14 +4577,43 @@ function renderSettings(j, keep) {
   $('wkPaths').value = wk.kws_paths != null ? wk.kws_paths : 8;
   $('wkGainDb').value = wk.kws_gain_db != null ? wk.kws_gain_db : 10;
   const wkPresets = wk.presets || [];
+  const wkCustoms = Array.isArray(wk.custom_wake_words) ? wk.custom_wake_words : [];
+  const wkMaxAct = Number(wk.max_active || 2);
   const wkActive = new Set(wk.wake_words || []);
-  const extraWw = (wk.wake_words || []).filter(w => !wkPresets.some(p => p.raw === w));
-  $('wkPresetsBox').innerHTML = [
-    ...wkPresets,
-    ...extraWw.map(w => ({ raw: w, label: w.split('@')[1] || w })),
-  ].map(p =>
-    `<label class="chk-card"><input type="checkbox" data-ww="${esc(p.raw)}" ${wkActive.has(p.raw) ? 'checked' : ''}>${esc(p.label)}</label>`
+  const customMap = new Map(wkCustoms.map(c => [c.raw, c]));
+  const extraWw = (wk.wake_words || []).filter(w => !wkPresets.some(p => p.raw === w) && !customMap.has(w));
+  const wkItems = [
+    ...wkPresets.map(p => ({ raw: p.raw, label: p.label, pinyin: p.pinyin || '', custom: false })),
+    ...wkCustoms.map(c => ({ raw: c.raw, label: c.label || (c.raw.split('@')[1] || c.raw), pinyin: c.pinyin || '', custom: true })),
+    ...extraWw.map(w => ({ raw: w, label: w.split('@')[1] || w, pinyin: '', custom: true })),
+  ];
+  $('wkPresetsBox').innerHTML = wkItems.map(p =>
+    `<div class="wk-item-row"><label class="chk-card"><input type="checkbox" data-ww="${esc(p.raw)}" ${wkActive.has(p.raw) ? 'checked' : ''}><span class="wk-item-lbl"><span>${esc(p.label)}</span>${p.pinyin ? `<small>${esc(p.pinyin)}</small>` : ''}</span></label>${p.custom ? `<button type="button" class="wk-del-btn" data-wkdel="${esc(p.raw)}">删除</button>` : ''}</div>`
   ).join('');
+  for (const chk of $('wkPresetsBox').querySelectorAll('input[data-ww]')) {
+    chk.addEventListener('change', () => {
+      const n = $('wkPresetsBox').querySelectorAll('input[data-ww]:checked').length;
+      if (n > wkMaxAct) {
+        chk.checked = false;
+        toast(`最多同时启用 ${wkMaxAct} 个唤醒词，请先取消一个`, 'error');
+      }
+    });
+  }
+  for (const db of $('wkPresetsBox').querySelectorAll('button[data-wkdel]')) {
+    db.addEventListener('click', async () => {
+      const raw = db.dataset.wkdel || '';
+      if (!raw || !confirm('确定删除这个自定义唤醒词吗？')) return;
+      db.disabled = true;
+      try {
+        const res = await api('api/wake/custom', { method: 'POST', json: { action: 'delete', raw } });
+        toast(res.note || '已删除自定义唤醒词', 'ok');
+        renderSettings(res);
+      } catch (err) {
+        toast('删除失败：' + err.message, 'error');
+        db.disabled = false;
+      }
+    });
+  }
 
   const hw = Array.isArray(asr.hotwords) ? asr.hotwords : [];
   $('asrHwCount').textContent = hw.length ? `已设 ${hw.length} 个` : '暂未设置';
@@ -5085,8 +5146,108 @@ $('btnSaveLlm').addEventListener('click', async e => {
   await runBtnSave(btn, 'api/settings/llm', buildLlmSavePayload(false));
 });
 
+let _wkPreview = null;
+let _wkReadings = null;
+let _wkPrevTimer = null;
+let _wkPrevSeq = 0;
+function renderAdminWakePreview() {
+  const box = $('wkCustomPreview'), addBtn = $('btnWkAddCustom');
+  if (!box || !addBtn) return;
+  const raw = ($('wkCustomInp').value || '').trim();
+  if (!raw) {
+    box.innerHTML = '<div class="wk-adm-msg">输入汉字后将自动显示声调拼音与多音字切换项</div>';
+    addBtn.disabled = true;
+    return;
+  }
+  const pr = _wkPreview;
+  if (!pr || pr._for !== raw) {
+    box.innerHTML = '<div class="wk-adm-msg">正在校验汉字与声调拼音…</div>';
+    addBtn.disabled = true;
+    return;
+  }
+  const chHtml = Array.isArray(pr.chars) && pr.chars.length
+    ? `<div class="wk-adm-chars">${pr.chars.map((c, i) =>
+        c.poly
+          ? `<button type="button" class="wk-adm-ch poly" data-wkpoly="${i}" title="点击切换多音字读音"><b>${esc(c.ch)}</b><small>${esc(c.pinyin)} ↻</small></button>`
+          : `<span class="wk-adm-ch"><b>${esc(c.ch)}</b><small>${esc(c.pinyin)}</small></span>`
+      ).join('')}</div>`
+    : '';
+  if (!pr.ok) {
+    box.innerHTML = `${chHtml}<div class="wk-adm-msg bad">${esc(pr.error || '不符合唤醒词规则')}</div>`;
+    addBtn.disabled = true;
+    return;
+  }
+  const warnTxt = Array.isArray(pr.warnings) && pr.warnings.length
+    ? `<div class="wk-adm-msg warn">提示：${esc(pr.warnings[0])}${pr.has_polyphone ? ' · 蓝色字为多音字，点击可切换读音' : ''}</div>`
+    : `<div class="wk-adm-msg ok">${pr.has_polyphone ? '校验通过（蓝色多音字可点击切换声调）' : '校验通过，可添加到设备并热生效'}</div>`;
+  box.innerHTML = `${chHtml}${warnTxt}`;
+  addBtn.disabled = false;
+  for (const pb of box.querySelectorAll('button[data-wkpoly]')) {
+    pb.addEventListener('click', () => {
+      const idx = Number(pb.dataset.wkpoly);
+      const opts = (pr.chars[idx] && pr.chars[idx].options) || [];
+      if (opts.length < 2) return;
+      const curP = pr.chars[idx].pinyin;
+      const nxtP = opts[(opts.indexOf(curP) + 1) % opts.length];
+      _wkReadings = pr.chars.map((c, j) => (j === idx ? nxtP : c.pinyin));
+      previewAdminWakeWord(true);
+    });
+  }
+}
+function previewAdminWakeWord(immediate) {
+  const raw = ($('wkCustomInp').value || '').trim();
+  clearTimeout(_wkPrevTimer);
+  if (!raw) {
+    ++_wkPrevSeq;
+    _wkPreview = null;
+    _wkReadings = null;
+    renderAdminWakePreview();
+    return;
+  }
+  const exec = async () => {
+    const seq = ++_wkPrevSeq;
+    const payload = { text: raw };
+    if (Array.isArray(_wkReadings) && _wkReadings.length === raw.length) payload.readings = _wkReadings;
+    const j = await api('api/wake/preview', { method: 'POST', json: payload });
+    if (seq !== _wkPrevSeq) return;
+    j._for = raw;
+    _wkPreview = j;
+    if (Array.isArray(j.chars) && j.chars.length === raw.length) _wkReadings = j.chars.map(c => c.pinyin);
+    renderAdminWakePreview();
+  };
+  renderAdminWakePreview();
+  if (immediate) exec();
+  else _wkPrevTimer = setTimeout(exec, 160);
+}
+$('wkCustomInp').addEventListener('input', () => { _wkReadings = null; previewAdminWakeWord(false); });
+$('wkCustomInp').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('btnWkAddCustom').click(); } });
+$('btnWkAddCustom').addEventListener('click', async () => {
+  const raw = ($('wkCustomInp').value || '').trim();
+  if (!raw) return toast('请先输入 4～5 个汉字唤醒词');
+  if (!_wkPreview || _wkPreview._for !== raw) await previewAdminWakeWord(true);
+  if (!_wkPreview || !_wkPreview.ok) return toast((_wkPreview && _wkPreview.error) || '请先修正唤醒词', 'error');
+  const btn = $('btnWkAddCustom');
+  btn.disabled = true;
+  try {
+    const res = await api('api/wake/custom', {
+      method: 'POST',
+      json: { action: 'add', text: raw, readings: _wkReadings, activate: true },
+    });
+    $('wkCustomInp').value = '';
+    _wkPreview = null;
+    _wkReadings = null;
+    renderAdminWakePreview();
+    renderSettings(res);
+    toast(res.note || '已添加自定义唤醒词', 'ok');
+  } catch (err) {
+    toast('添加失败：' + err.message, 'error');
+    btn.disabled = false;
+  }
+});
+
 $('btnSaveVoice').addEventListener('click', e => {
   const pickedWw = Array.from($('wkPresetsBox').querySelectorAll('input[data-ww]:checked')).map(x => x.dataset.ww);
+  if (pickedWw.length > 2) return toast('最多同时启用 2 个唤醒词，请先取消一个', 'error');
   runBtnSave(e.currentTarget, 'api/settings/voice', {
     sync_tts_to_study: $('ttsSyncStudy').checked,
     tts: {

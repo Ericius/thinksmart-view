@@ -260,6 +260,7 @@ class Client:
             # the whole chime it came ~0.4 s later
             self.sounds['wake'] = overlay(self.sounds['wake'], load_wav(sounds / 'zai.wav'), ZAI_AT)
         self.speech_end = 0.0         # monotonic: last time the user was heard talking
+        self._wake_test_until = 0.0   # monotonic: > now when settings live wake-test is listening
         self.tools_listed = asyncio.Event()   # the hub asked for our device tools on this connection
         self.assistant_lock = asyncio.Lock()  # one change of the wake word settings at a time
         self.connecting = asyncio.Lock()      # one connection: a second wake while connecting waits for it
@@ -570,6 +571,22 @@ class Client:
         my_backlog = self.backlog
         if self._intercom_active():
             log.info('voice_wake suppressed: intercom call active')
+        elif time.monotonic() < getattr(self, '_wake_test_until', 0.0):
+            if hasattr(self, 'play'):
+                self.play('wake_plain')
+            v_ok, v_text = True, ''
+            if self.verifier:
+                res_chk = await self._check_wake(label, audio)
+                v_ok = bool(res_chk.get('ok'))
+                v_text = str(res_chk.get('text') or '')
+            if hasattr(self, 'events') and self.events is not None:
+                self.events.publish('wake_test', {
+                    'ok': v_ok,
+                    'label': label,
+                    'text': v_text,
+                    'verified': bool(self.verifier),
+                    'at': int(time.time()),
+                })
         elif not self.verifier or self.ring:
             await self.wake('voice')
         elif self.in_turn():
@@ -1420,6 +1437,14 @@ class Client:
 
     # ---- wake word and listening settings (the settings page; assistant.py) ----
 
+    def start_wake_test(self, seconds: float = 18.0) -> float:
+        dur = max(3.0, min(60.0, float(seconds or 18.0)))
+        self._wake_test_until = time.monotonic() + dur
+        return dur
+
+    def stop_wake_test(self) -> None:
+        self._wake_test_until = 0.0
+
     async def set_assistant(self, changes):
         """Change them now, without a restart; raises ValueError. The keyword spotter reads its
         keywords and scores only when built: build the new one in a worker thread (1-2 s of CPU), then
@@ -1429,8 +1454,10 @@ class Client:
             try:
                 if config.PATH.exists() and not config.PATH.is_symlink():
                     disk_cfg = json.loads(config.PATH.read_text(encoding='utf-8'))
-                    if isinstance(disk_cfg, dict) and isinstance(disk_cfg.get('wake_words'), list):
-                        disk_words = [w for w in disk_cfg['wake_words'] if isinstance(w, str)]
+                    if isinstance(disk_cfg, dict):
+                        for k_w in ('wake_words', 'custom_wake_words'):
+                            if isinstance(disk_cfg.get(k_w), list):
+                                disk_words.extend(w for w in disk_cfg[k_w] if isinstance(w, str))
             except (OSError, ValueError):
                 pass
             patch = assistant.normalize(self.cfg, changes, extra_known=disk_words)

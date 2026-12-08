@@ -1741,6 +1741,11 @@ const handlers = {
       try { window.dispatchEvent(new CustomEvent('ts-ota-changed', { detail: d })); } catch (e) {}
     }
   },
+  wake_test(d) {
+    if (d && typeof d === 'object') {
+      try { window.dispatchEvent(new CustomEvent('ts-wake-test', { detail: d })); } catch (e) {}
+    }
+  },
 };
 
 function applySettingsPluginVisibility(flags) {

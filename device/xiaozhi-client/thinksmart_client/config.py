@@ -29,6 +29,7 @@ DEFAULTS = {
     # 30/30, the other two unchanged, 1/10 false wake on 小美同学. 你好小麦 left out: 你好小妹 woke it
     # 8-9/10 at any threshold (the model can't tell 麦 from 妹 there).
     'wake_words': ['n ǐ h ǎo x iǎo zh ì @你好小智'],
+    'custom_wake_words': [],
     'kws_score': 2.0,
     'kws_threshold': 0.25,
     # beam width: with 2 a keyword easily loses its path before it is finished (哈喽阿满 woke only
@@ -79,6 +80,11 @@ def load():
     ww = cfg.get('wake_words')
     if not isinstance(ww, list) or not ww or not all(isinstance(w, str) and w.strip() for w in ww):
         cfg['wake_words'] = list(DEFAULTS['wake_words'])
+    cw = cfg.get('custom_wake_words')
+    if not isinstance(cw, list):
+        cfg['custom_wake_words'] = []
+    else:
+        cfg['custom_wake_words'] = [w.strip() for w in cw if isinstance(w, str) and w.strip()][:5]
     wv = cfg.get('wake_verify')
     if isinstance(wv, bool):
         cfg['wake_verify'] = 'hub' if wv else ''

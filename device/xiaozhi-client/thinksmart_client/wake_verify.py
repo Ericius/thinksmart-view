@@ -108,11 +108,11 @@ def _short_name(label):
         return ''
     if len(s) == 4 and s[:2] == s[2:]:
         return s[:2]
-    for p in ('你好', '您好', '哈喽', '嗨'):
+    for p in ('你好', '您好', '哈喽', '嗨呀', '嘿呀', '嗨', '嘿'):
         if s.startswith(p) and len(s) - len(p) >= 2:
             s = s[len(p):]
             break
-    for sf in ('同学', '助手', '老师', '管家'):
+    for sf in ('同学', '助手', '老师', '管家', '精灵', '宝宝'):
         if s.endswith(sf) and len(s) - len(sf) >= 2:
             s = s[:-len(sf)]
             break
