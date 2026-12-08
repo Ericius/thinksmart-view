@@ -2110,6 +2110,38 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
    竖屏把时间行高收到 20px、去掉列里的空隙，省出 6px，曲线从 76px 开始；圆点仍在风向两行（132px 起）上面。 */
 @media (orientation: portrait) { .wp-hhm { line-height: 20px; } .wp-htop { gap: 0; } .wp-hsvg { top: 76px; } }
 </style>
+<style id="ts-portrait-font-opt">
+/* 2026-12-08：竖版主页日历与「接下来」条放大字号并重平衡行高（12+404+10+384+10+96+10+220+10+112+12 = 1280px；横版不变） */
+@media (orientation: portrait) {
+  body.dock-one .wrap {
+    padding: 12px 16px 12px;
+    row-gap: 10px;
+    column-gap: 12px;
+    grid-template-columns: minmax(0, 1fr) 440px;
+    grid-template-rows: 404px 384px 96px 220px minmax(0, 1fr);
+  }
+  body.dock-one.no-music .wrap {
+    grid-template-rows: 404px 420px 96px minmax(0, 1fr);
+  }
+  body.dock-one #dock.dock-row .app { gap: 8px; }
+  /* 竖版日历：卡片增高至 384px、增宽至 440px；日期 24px、农历/节气 16px、星期 17px、月标题 26px，均大于横版 */
+  body.dock-one #calCard { padding: 10px 10px 8px; }
+  body.dock-one .cal-head { height: 40px; padding: 0 2px 0 6px; }
+  body.dock-one .cal-head b { font-size: 26px; line-height: 32px; }
+  body.dock-one .cal-week { margin: 2px 0; font-size: 17px; line-height: 22px; font-weight: 700; }
+  body.dock-one .cd b { font-size: 24px; line-height: 26px; }
+  body.dock-one .cd small { font-size: 16px; line-height: 18px; margin-top: 0; }
+  body.dock-one .cd.has-cd small { font-size: 15px; line-height: 17px; letter-spacing: -1px; }
+  body.dock-one .cd i { top: 2px; right: 2px; }
+  /* 竖版日历下方「接下来」（周末 / 冬至 / 节假 / 提醒）：条目增高至 96px，标题 23px、副标题 19px */
+  body.dock-one .un { gap: 10px; padding: 0 8px 0 12px; }
+  body.dock-one .un + .un::before { top: 22px; bottom: 22px; }
+  body.dock-one .un-i { width: 42px; height: 42px; border-radius: 14px; }
+  body.dock-one .un-i svg { width: 24px; height: 24px; }
+  body.dock-one .un-t b { font-size: 23px; line-height: 30px; font-weight: 700; }
+  body.dock-one .un-t small { font-size: 19px; line-height: 26px; font-weight: 400; margin-top: 2px; }
+}
+</style>
 </head>
 <body class="dock-one">
 <svg width="0" height="0" style="position:absolute;overflow:hidden;pointer-events:none" aria-hidden="true">

@@ -166,10 +166,10 @@ html.ts-portrait .grid { grid-template-columns: repeat(2, 1fr); }
 
 /* ===== 设置：左边分类，右边内容 ===== */
 #settings { z-index: 22; }
-.set-body { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 16px; }
-html.ts-portrait .set-body { grid-template-columns: 158px minmax(0, 1fr); gap: 14px; }
+.set-body { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 16px; }
+html.ts-portrait .set-body { grid-template-columns: 188px minmax(0, 1fr); gap: 12px; }
 .set-nav { display: flex; flex-direction: column; gap: 5px; min-height: 0; overflow-y: auto; scrollbar-width: none; padding-right: 2px; }
-.set-nav button { position: relative; flex: none; display: flex; align-items: center; gap: 12px; height: 58px; padding: 0 12px; border-radius: 18px; font-size: 19px; font-weight: 700; color: var(--t2); text-align: left; white-space: nowrap; transition: transform .12s; }
+.set-nav button { position: relative; flex: none; display: flex; align-items: center; gap: 12px; height: 58px; padding: 0 12px; border-radius: 18px; font-size: 24px; font-weight: 700; color: var(--t2); text-align: left; white-space: nowrap; transition: transform .12s; }
 .set-nav button:active { transform: scale(.97); }
 .set-nav i { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--gr-soft); color: var(--gr-ink); }
 .set-nav svg { width: 22px; height: 22px; }
@@ -190,7 +190,7 @@ html.ts-portrait .set-body { grid-template-columns: 158px minmax(0, 1fr); gap: 1
 .save-pill.on { opacity: 1; }
 .save-pill.busy { background: var(--sv-soft); color: var(--sv-ink); }
 html.ts-portrait .set-nav { gap: 6px; }
-html.ts-portrait .set-nav button { height: 70px; padding: 0 10px; gap: 10px; font-size: 19px; }
+html.ts-portrait .set-nav button { height: 70px; padding: 0 10px; gap: 10px; font-size: 24px; }
 .panel { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; display: flex; flex-direction: column; padding: 1px 1px 28px; }
 .panel > * { flex-shrink: 0; }
 .sec { display: none; flex-direction: column; gap: 10px; }
