@@ -357,6 +357,7 @@ def wifi_forget_sync(msg: dict) -> dict:
             return {'ok': False}
     except (OSError, subprocess.SubprocessError):
         return {'ok': False}
+    wifi_apply_active_proxy_sync()
     return {'ok': True}
 
 

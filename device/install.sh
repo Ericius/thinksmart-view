@@ -426,6 +426,8 @@ while IFS= read -r -d '' f; do
   [[ "$rel" == *.example* ]] && continue
   if [[ "$rel" == sudoers.d/* ]]; then
     install -D -m 0440 "$f" "/etc/$rel"
+  elif [[ "$rel" == NetworkManager/dispatcher.d/* ]]; then
+    install -D -m 0755 "$f" "/etc/$rel"
   else
     install -D -m 0644 "$f" "/etc/$rel"
   fi

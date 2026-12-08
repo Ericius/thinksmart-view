@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import ssl
@@ -219,9 +220,16 @@ def _active_wifi_http_proxy() -> str | None:
             return None
         vals = {}
         for line in env_p.read_text(encoding='utf-8').splitlines():
-            k, sep, v = line.strip().partition('=')
+            k, sep, raw_v = line.strip().partition('=')
             if sep and k:
-                vals[k.strip()] = v.strip()
+                v = raw_v.strip()
+                if v:
+                    try:
+                        parts = shlex.split(v)
+                        v = parts[0] if parts else ''
+                    except ValueError:
+                        v = v.strip('\'"')
+                vals[k.strip()] = v
         if vals.get('TS_WIFI_PROXY_MODE') != 'manual' or vals.get('TS_WIFI_PROXY_SCHEME') != 'http':
             return None
         url = vals.get('TS_WIFI_PROXY_URL', '')
@@ -248,7 +256,7 @@ def _build_routes(url: str, cfg: dict) -> list[tuple[str | None, str]]:
         wifi_proxy = _active_wifi_http_proxy()
         if wifi_proxy:
             routes.append((wifi_proxy, url))
-        if _local_proxy_reachable():
+        if _local_proxy_reachable() and wifi_proxy != 'http://127.0.0.1:7890':
             routes.append(('http://127.0.0.1:7890', url))
     routes.append((None, url))
     return routes

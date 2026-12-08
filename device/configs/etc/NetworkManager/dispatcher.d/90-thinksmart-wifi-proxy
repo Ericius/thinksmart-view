@@ -1,0 +1,16 @@
+#!/bin/sh
+# Sync per-Wi-Fi proxy configuration when wireless interface state changes.
+IFACE="${1:-}"
+ACTION="${2:-}"
+case "$IFACE" in
+  wlan*|wlp*) ;;
+  *) exit 0 ;;
+esac
+case "$ACTION" in
+  up|down)
+    if [ -x /usr/local/sbin/thinksmart-net-ctl ]; then
+      /usr/local/sbin/thinksmart-net-ctl apply-active >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
+exit 0

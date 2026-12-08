@@ -191,7 +191,7 @@ def collect_module_files(selected_modules=None) -> list[dict]:
         if rel.endswith((".example", ".example.conf", ".example.yaml", ".example.json")):
             continue
         if rel.startswith("etc/"):
-            mode = 0o440 if rel.startswith("etc/sudoers.d/") else 0o644
+            mode = 0o440 if rel.startswith("etc/sudoers.d/") else (0o755 if rel.startswith("etc/NetworkManager/dispatcher.d/") else 0o644)
             add_file("configs", p, f"/{rel}", "root", mode)
         elif rel.startswith("systemd-system/"):
             add_file("configs", p, f"/etc/systemd/system/{rel[len('systemd-system/'):]}", "root", 0o644)

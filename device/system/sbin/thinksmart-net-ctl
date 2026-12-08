@@ -14,6 +14,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -172,6 +173,41 @@ def _atomic_write_text(path: Path, content: str, mode: int = 0o644, group_name: 
     os.replace(str(tmp), str(path))
 
 
+def _sh_quote(val: str) -> str:
+    return shlex.quote(str(val))
+
+
+def _systemd_escape(val: str) -> str:
+    return str(val).replace('%', '%%')
+
+
+def _write_text_if_changed(path: Path, content: str, mode: int = 0o644, group_name: str = '', owner_name: str = '') -> bool:
+    try:
+        if not path.is_symlink() and path.is_file():
+            if path.read_text(encoding='utf-8') == content and (path.stat().st_mode & 0o777) == mode:
+                return False
+    except OSError:
+        pass
+    _atomic_write_text(path, content, mode=mode, group_name=group_name, owner_name=owner_name)
+    return True
+
+
+def _prune_orphan_profiles(store: dict) -> bool:
+    profiles = store.get('profiles')
+    if not isinstance(profiles, dict) or not profiles:
+        return False
+    r = _nmcli('-t', '-f', 'UUID', 'connection', 'show', timeout=6)
+    if r.returncode != 0:
+        return False
+    valid = {line.strip() for line in r.stdout.splitlines() if line.strip()}
+    if not valid:
+        return False
+    stale = [k for k in profiles if k not in valid]
+    for k in stale:
+        profiles.pop(k, None)
+    return bool(stale)
+
+
 def _remove_if_exists(path: Path) -> bool:
     try:
         if path.is_symlink() or path.exists():
@@ -240,7 +276,7 @@ def _read_resolvectl_dns(device: str) -> list[str]:
 def _read_wifi_props(uuid: str) -> dict:
     fields = (
         '802-11-wireless.ssid,ipv4.method,ipv4.dns,ipv4.ignore-auto-dns,'
-        'ipv6.dns,ipv6.ignore-auto-dns,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,'
+        'ipv6.method,ipv6.dns,ipv6.ignore-auto-dns,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,'
         'proxy.method,proxy.pac-url'
     )
     r = _nmcli('-t', '-f', fields, 'con', 'show', 'uuid', uuid, timeout=6)
@@ -321,14 +357,16 @@ def _parse_host(raw_host: str) -> str:
     if not h or len(h) > 128 or _CTRL_RE.search(h) or any(c in h for c in (' ', '\t', '/', '@', ';', '"', "'", '?', '#')):
         raise ValueError('代理服务器地址格式不正确')
     cand_ip = h[1:-1] if (h.startswith('[') and h.endswith(']')) else h
+    ip = None
     try:
         ip = ipaddress.ip_address(cand_ip)
+    except ValueError:
+        ip = None
+    if ip is not None:
         if ip.is_unspecified or ip.is_multicast:
             raise ValueError('代理服务器 IP 无效')
         return str(ip)
-    except ValueError:
-        pass
-    if not _HOST_RE.fullmatch(h):
+    if h.startswith('[') or h.endswith(']') or not _HOST_RE.fullmatch(h):
         raise ValueError('代理服务器地址格式不正确')
     return h
 
@@ -405,9 +443,10 @@ def _build_status(expect_ssid: str = '') -> dict:
     dns_mode = 'manual' if (ign_v4 or ign_v6 or manual_servers) else 'auto'
 
     eff_dns = _read_resolvectl_dns(dev)
-    for d in props.get('_ip4_dns') or []:
-        if d not in eff_dns:
-            eff_dns.append(d)
+    if not eff_dns:
+        for d in props.get('_ip4_dns') or []:
+            if d not in eff_dns:
+                eff_dns.append(d)
 
     store = _load_store()
     saved_px = store.get('profiles', {}).get(uuid)
@@ -455,9 +494,12 @@ def _reapply_or_up(uuid: str, dev: str) -> None:
 
 def _apply_proxy_for_uuid(uuid: str) -> bool:
     """Apply saved proxy artifacts for uuid; returns True if hub drop-in changed."""
-    store = _load_store()
-    cfg = store.get('profiles', {}).get(uuid)
-    if not isinstance(cfg, dict):
+    if uuid:
+        store = _load_store()
+        cfg = store.get('profiles', {}).get(uuid)
+        if not isinstance(cfg, dict):
+            cfg = {'mode': 'none'}
+    else:
         cfg = {'mode': 'none'}
     mode = cfg.get('mode') or 'none'
 
@@ -473,33 +515,46 @@ def _apply_proxy_for_uuid(uuid: str) -> bool:
             old_hub = hub_p.read_text(encoding='utf-8')
 
     if mode == 'manual' and cfg.get('host') and cfg.get('port'):
+        scheme = 'socks5' if cfg.get('scheme') == 'socks5' else 'http'
         uri = _format_proxy_uri(cfg)
         no_proxy = _sanitize_no_proxy(cfg.get('no_proxy', ''))
+        q_uri = _sh_quote(uri)
+        q_np = _sh_quote(no_proxy)
         env_lines = [
-            f'TS_WIFI_PROXY_MODE=manual',
-            f'TS_WIFI_PROXY_SCHEME={cfg.get("scheme") or "http"}',
-            f'TS_WIFI_PROXY_URL={uri}',
-            f'HTTP_PROXY={uri}',
-            f'HTTPS_PROXY={uri}',
-            f'ALL_PROXY={uri}',
-            f'http_proxy={uri}',
-            f'https_proxy={uri}',
-            f'all_proxy={uri}',
-            f'NO_PROXY={no_proxy}',
-            f'no_proxy={no_proxy}',
+            f'TS_WIFI_PROXY_MODE={_sh_quote("manual")}',
+            f'TS_WIFI_PROXY_SCHEME={_sh_quote(scheme)}',
+            f'TS_WIFI_PROXY_URL={q_uri}',
         ]
-        _atomic_write_text(env_p, '\n'.join(env_lines) + '\n', mode=0o640, group_name='ubuntu')
+        if scheme == 'http':
+            env_lines.extend([
+                f'HTTP_PROXY={q_uri}',
+                f'HTTPS_PROXY={q_uri}',
+                f'ALL_PROXY={q_uri}',
+                f'http_proxy={q_uri}',
+                f'https_proxy={q_uri}',
+                f'all_proxy={q_uri}',
+                f'NO_PROXY={q_np}',
+                f'no_proxy={q_np}',
+            ])
+        else:
+            env_lines.extend([
+                f'ALL_PROXY={q_uri}',
+                f'all_proxy={q_uri}',
+                f'NO_PROXY={q_np}',
+                f'no_proxy={q_np}',
+            ])
+        _write_text_if_changed(env_p, '\n'.join(env_lines) + '\n', mode=0o640, group_name='ubuntu')
 
         run_summary = {
             'mode': 'manual',
             'uuid': uuid,
-            'scheme': cfg.get('scheme') or 'http',
+            'scheme': scheme,
             'host': cfg.get('host'),
             'port': int(cfg.get('port')),
             'has_auth': bool(cfg.get('username')),
             'no_proxy': no_proxy,
         }
-        _atomic_write_text(run_p, json.dumps(run_summary, ensure_ascii=False) + '\n', mode=0o644)
+        _write_text_if_changed(run_p, json.dumps(run_summary, ensure_ascii=False) + '\n', mode=0o644)
 
         prof_body = (
             '# ThinkSmart Wi-Fi proxy profile loader (auto-managed)\n'
@@ -509,39 +564,43 @@ def _apply_proxy_for_uuid(uuid: str) -> bool:
             '  set +a\n'
             'fi\n'
         )
-        _atomic_write_text(prof_p, prof_body, mode=0o644)
+        _write_text_if_changed(prof_p, prof_body, mode=0o644)
 
-        if (cfg.get('scheme') or 'http') == 'http':
+        if scheme == 'http':
             apt_body = (
                 f'Acquire::http::Proxy "{uri}";\n'
                 f'Acquire::https::Proxy "{uri}";\n'
             )
-            _atomic_write_text(apt_p, apt_body, mode=0o600 if cfg.get('password') else 0o644)
+            _write_text_if_changed(apt_p, apt_body, mode=0o600 if cfg.get('password') else 0o644)
+
+            hub_np = _sanitize_no_proxy(no_proxy, extra=_read_hub_base_no_proxy())
+            sd_uri = _systemd_escape(uri)
+            sd_np = _systemd_escape(hub_np)
+            hub_body = (
+                '[Service]\n'
+                f'Environment="HTTP_PROXY={sd_uri}"\n'
+                f'Environment="HTTPS_PROXY={sd_uri}"\n'
+                f'Environment="ALL_PROXY={sd_uri}"\n'
+                f'Environment="http_proxy={sd_uri}"\n'
+                f'Environment="https_proxy={sd_uri}"\n'
+                f'Environment="all_proxy={sd_uri}"\n'
+                f'Environment="NO_PROXY={sd_np}"\n'
+                f'Environment="no_proxy={sd_np}"\n'
+            )
+            _write_text_if_changed(hub_p, hub_body, mode=0o600, owner_name='ubuntu')
+            new_hub = hub_body
         else:
             _remove_if_exists(apt_p)
-
-        hub_np = _sanitize_no_proxy(no_proxy, extra=_read_hub_base_no_proxy())
-        hub_body = (
-            '[Service]\n'
-            f'Environment="HTTP_PROXY={uri}"\n'
-            f'Environment="HTTPS_PROXY={uri}"\n'
-            f'Environment="ALL_PROXY={uri}"\n'
-            f'Environment="http_proxy={uri}"\n'
-            f'Environment="https_proxy={uri}"\n'
-            f'Environment="all_proxy={uri}"\n'
-            f'Environment="NO_PROXY={hub_np}"\n'
-            f'Environment="no_proxy={hub_np}"\n'
-        )
-        _atomic_write_text(hub_p, hub_body, mode=0o600, owner_name='ubuntu')
-        new_hub = hub_body
+            _remove_if_exists(hub_p)
+            new_hub = ''
     elif mode == 'pac' and cfg.get('pac_url'):
         pac_url = str(cfg['pac_url'])
         env_lines = [
-            'TS_WIFI_PROXY_MODE=pac',
-            f'TS_WIFI_PROXY_PAC_URL={pac_url}',
+            f'TS_WIFI_PROXY_MODE={_sh_quote("pac")}',
+            f'TS_WIFI_PROXY_PAC_URL={_sh_quote(pac_url)}',
         ]
-        _atomic_write_text(env_p, '\n'.join(env_lines) + '\n', mode=0o640, group_name='ubuntu')
-        _atomic_write_text(
+        _write_text_if_changed(env_p, '\n'.join(env_lines) + '\n', mode=0o640, group_name='ubuntu')
+        _write_text_if_changed(
             run_p,
             json.dumps({'mode': 'pac', 'uuid': uuid, 'pac_url': pac_url}, ensure_ascii=False) + '\n',
             mode=0o644,
@@ -553,7 +612,7 @@ def _apply_proxy_for_uuid(uuid: str) -> bool:
         _remove_if_exists(env_p)
         _remove_if_exists(apt_p)
         _remove_if_exists(hub_p)
-        _atomic_write_text(
+        _write_text_if_changed(
             run_p,
             json.dumps({'mode': 'none', 'uuid': uuid}, ensure_ascii=False) + '\n',
             mode=0o644,
@@ -599,11 +658,10 @@ def cmd_set_dns(payload: dict) -> dict:
     expect_ssid = str(payload.get('ssid') or '').strip()
 
     raw_servers = payload.get('servers')
-    v4, v6 = [], []
+    v4, v6, clean = [], [], []
     if mode == 'manual':
         if not isinstance(raw_servers, list):
             return {'ok': False, 'error': 'DNS 地址参数格式不对'}
-        clean = []
         for item in raw_servers:
             s = str(item or '').strip()
             if not s:
@@ -612,8 +670,8 @@ def cmd_set_dns(payload: dict) -> dict:
                 ip = ipaddress.ip_address(s)
             except ValueError:
                 return {'ok': False, 'error': f'DNS 地址无效：{s}'}
-            if ip.is_unspecified or ip.is_multicast:
-                return {'ok': False, 'error': f'不能使用此 DNS 地址：{s}'}
+            if ip.is_unspecified or ip.is_multicast or ip.is_loopback or ip.is_link_local:
+                return {'ok': False, 'error': f'不能使用本机回环或特殊 DNS 地址：{s}'}
             norm = str(ip)
             if norm not in clean:
                 clean.append(norm)
@@ -631,28 +689,35 @@ def cmd_set_dns(payload: dict) -> dict:
         uuid, dev = _active_wifi()
         if not uuid:
             return {'ok': False, 'error': '当前没有已连接的 Wi-Fi'}
+        props = _read_wifi_props(uuid)
         if expect_ssid:
-            props = _read_wifi_props(uuid)
             cur_ssid = props.get('802-11-wireless.ssid', '')
             if cur_ssid and cur_ssid != expect_ssid:
                 return {'ok': False, 'error': f'当前已连接的网络是「{cur_ssid}」，不是「{expect_ssid}」'}
 
+        v4_off = props.get('ipv4.method', '') in ('disabled', 'ignore')
+        v6_off = props.get('ipv6.method', '') in ('disabled', 'ignore')
         if mode == 'manual':
-            args = [
-                'connection', 'modify', 'uuid', uuid,
-                'ipv4.dns', ','.join(v4),
-                'ipv4.ignore-auto-dns', 'yes',
-                'ipv6.dns', ','.join(v6),
-                'ipv6.ignore-auto-dns', 'yes',
-            ]
-        else:
-            args = [
-                'connection', 'modify', 'uuid', uuid,
-                'ipv4.dns', '',
-                'ipv4.ignore-auto-dns', 'no',
-                'ipv6.dns', '',
-                'ipv6.ignore-auto-dns', 'no',
-            ]
+            if v6 and v6_off and not v4:
+                return {'ok': False, 'error': '当前 Wi-Fi 未启用 IPv6，请填写 IPv4 DNS 地址'}
+            if v4 and v4_off and not v6:
+                return {'ok': False, 'error': '当前 Wi-Fi 未启用 IPv4，请填写 IPv6 DNS 地址'}
+            if v6 and v6_off:
+                return {'ok': False, 'error': '当前 Wi-Fi 未启用 IPv6，请只填写 IPv4 DNS 地址'}
+            if v4 and v4_off:
+                return {'ok': False, 'error': '当前 Wi-Fi 未启用 IPv4，请只填写 IPv6 DNS 地址'}
+
+        args = ['connection', 'modify', 'uuid', uuid]
+        if not v4_off:
+            args.extend([
+                'ipv4.dns', ','.join(v4) if mode == 'manual' else '',
+                'ipv4.ignore-auto-dns', 'yes' if mode == 'manual' else 'no',
+            ])
+        if not v6_off:
+            args.extend([
+                'ipv6.dns', ','.join(v6) if mode == 'manual' else '',
+                'ipv6.ignore-auto-dns', 'yes' if mode == 'manual' else 'no',
+            ])
         rm = _nmcli(*args, timeout=10)
         if rm.returncode != 0:
             err = (rm.stderr or rm.stdout or '修改 DNS 失败').strip()
@@ -660,6 +725,13 @@ def cmd_set_dns(payload: dict) -> dict:
         _reapply_or_up(uuid, dev)
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             subprocess.run(['resolvectl', 'flush-caches'], capture_output=True, text=True, timeout=3)
+        if dev:
+            want_set = set(clean)
+            for _ in range(6):
+                cur_eff = _read_resolvectl_dns(dev)
+                if (mode == 'manual' and cur_eff and want_set.issubset(set(cur_eff))) or (mode == 'auto' and cur_eff):
+                    break
+                time.sleep(0.1)
         st = _build_status()
         st['note'] = '已保存手动 DNS 并立即生效' if mode == 'manual' else '已恢复自动获取 DNS'
         return st
@@ -675,8 +747,8 @@ def cmd_set_proxy(payload: dict) -> dict:
         uuid, dev = _active_wifi()
         if not uuid:
             return {'ok': False, 'error': '当前没有已连接的 Wi-Fi'}
+        props = _read_wifi_props(uuid)
         if expect_ssid:
-            props = _read_wifi_props(uuid)
             cur_ssid = props.get('802-11-wireless.ssid', '')
             if cur_ssid and cur_ssid != expect_ssid:
                 return {'ok': False, 'error': f'当前已连接的网络是「{cur_ssid}」，不是「{expect_ssid}」'}
@@ -685,6 +757,7 @@ def cmd_set_proxy(payload: dict) -> dict:
         profiles = store.setdefault('profiles', {})
         old_cfg = profiles.get(uuid) if isinstance(profiles.get(uuid), dict) else {}
 
+        scheme = 'http'
         if mode == 'manual':
             scheme = str(payload.get('scheme') or 'http').strip().lower()
             if scheme not in ('http', 'socks5'):
@@ -703,7 +776,8 @@ def cmd_set_proxy(payload: dict) -> dict:
             if len(raw_pw) > 128 or _CTRL_RE.search(raw_pw):
                 return {'ok': False, 'error': '代理密码包含非法字符或超过 128 字符'}
             keep_pw = bool(payload.get('keep_password'))
-            eff_pw = raw_pw if raw_pw else (str(old_cfg.get('password') or '') if (keep_pw and user) else '')
+            same_user = bool(user and user == str(old_cfg.get('username') or ''))
+            eff_pw = raw_pw if raw_pw else (str(old_cfg.get('password') or '') if (keep_pw and same_user) else '')
             if not user:
                 eff_pw = ''
 
@@ -716,7 +790,7 @@ def cmd_set_proxy(payload: dict) -> dict:
                 'password': eff_pw,
                 'no_proxy': no_proxy,
             }
-            nm_args = ['connection', 'modify', 'uuid', uuid, 'proxy.method', 'none', 'proxy.pac-url', '']
+            want_nm_method, want_nm_pac = 'none', ''
         elif mode == 'pac':
             pac_url = str(payload.get('pac_url') or '').strip()
             if (
@@ -732,27 +806,41 @@ def cmd_set_proxy(payload: dict) -> dict:
             if sp.scheme not in ('http', 'https') or not sp.hostname:
                 return {'ok': False, 'error': 'PAC 地址必须以 http:// 或 https:// 开头'}
             profiles[uuid] = {'mode': 'pac', 'pac_url': pac_url}
-            nm_args = ['connection', 'modify', 'uuid', uuid, 'proxy.method', 'auto', 'proxy.pac-url', pac_url]
+            want_nm_method, want_nm_pac = 'auto', pac_url
         else:
             profiles.pop(uuid, None)
-            nm_args = ['connection', 'modify', 'uuid', uuid, 'proxy.method', 'none', 'proxy.pac-url', '']
+            want_nm_method, want_nm_pac = 'none', ''
 
+        cur_nm_method = props.get('proxy.method') or 'none'
+        cur_nm_pac = props.get('proxy.pac-url') or ''
+        if (want_nm_method, want_nm_pac) != (cur_nm_method, cur_nm_pac):
+            rm = _nmcli(
+                'connection', 'modify', 'uuid', uuid,
+                'proxy.method', want_nm_method, 'proxy.pac-url', want_nm_pac,
+                timeout=10,
+            )
+            if rm.returncode != 0:
+                err = (rm.stderr or rm.stdout or '更新网络代理设置失败').strip()
+                return {'ok': False, 'error': err.splitlines()[-1][:120] if err else '更新网络代理设置失败'}
+            if dev:
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    _nmcli('device', 'reapply', dev, timeout=12)
+
+        _prune_orphan_profiles(store)
         _save_store(store)
-        rm = _nmcli(*nm_args, timeout=10)
-        if rm.returncode != 0:
-            err = (rm.stderr or rm.stdout or '更新网络代理设置失败').strip()
-            return {'ok': False, 'error': err.splitlines()[-1][:120] if err else '更新网络代理设置失败'}
-        if dev:
-            with contextlib.suppress(OSError, subprocess.SubprocessError):
-                _nmcli('device', 'reapply', dev, timeout=12)
         _apply_proxy_for_uuid(uuid)
 
         st = _build_status()
-        st['note'] = (
-            '已保存手动代理并同步到系统'
-            if mode == 'manual'
-            else ('已启用 PAC 自动代理' if mode == 'pac' else '已关闭该 Wi-Fi 代理')
-        )
+        if mode == 'manual':
+            st['note'] = (
+                '已保存 SOCKS5 代理（已同步到浏览器与终端环境）'
+                if scheme == 'socks5'
+                else '已保存 HTTP 代理并同步到系统'
+            )
+        elif mode == 'pac':
+            st['note'] = '已启用 PAC 自动代理'
+        else:
+            st['note'] = '已关闭该 Wi-Fi 代理'
         return st
 
 
@@ -774,11 +862,18 @@ def cmd_test_proxy(payload: dict) -> dict:
 
 def cmd_apply_active(_payload: dict) -> dict:
     with _net_lock():
+        store = _load_store()
+        if _prune_orphan_profiles(store):
+            _save_store(store)
         uuid, _dev = _active_wifi()
-        if not uuid:
-            return {'ok': True, 'applied': False}
         hub_changed = _apply_proxy_for_uuid(uuid)
-        return {'ok': True, 'applied': True, 'uuid': uuid, 'hub_changed': hub_changed}
+        return {
+            'ok': True,
+            'applied': bool(uuid),
+            'cleaned': not bool(uuid),
+            'uuid': uuid,
+            'hub_changed': hub_changed,
+        }
 
 
 _DISPATCH = {

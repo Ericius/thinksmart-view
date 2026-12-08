@@ -18,6 +18,7 @@ import math
 import os
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import stat
@@ -505,6 +506,7 @@ def wifi_forget(msg, _progress):
             _invalidate_wifi_memo()
         except (OSError, subprocess.SubprocessError):
             return {'ok': False}
+        _call_net_ctl('apply-active', timeout=10.0)
         return {'ok': True}
 
 
@@ -553,20 +555,54 @@ def wifi_test_proxy(msg, _progress):
     return _call_net_ctl('test-proxy', msg if isinstance(msg, dict) else {}, timeout=8.0)
 
 
-def _apply_webkit_wifi_proxy(context):
-    if context is None or not hasattr(context, 'set_network_proxy_settings'):
-        return
-    env_p = '/etc/thinksmart-wifi-proxy.env'
+_WEBKIT_PROXY_APPLIED_SIG = {'sig': object()}
+
+
+def _proxy_env_sig(env_p='/etc/thinksmart-wifi-proxy.env'):
+    try:
+        if os.path.islink(env_p) or not os.path.isfile(env_p):
+            return None
+        st = os.stat(env_p)
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _parse_proxy_env_file(env_p='/etc/thinksmart-wifi-proxy.env'):
     vals = {}
     try:
-        if os.path.isfile(env_p) and not os.path.islink(env_p):
-            with open(env_p, encoding='utf-8') as f:
-                for line in f:
-                    k, sep, v = line.strip().partition('=')
-                    if sep and k:
-                        vals[k.strip()] = v.strip()
+        if os.path.islink(env_p) or not os.path.isfile(env_p):
+            return vals
+        with open(env_p, encoding='utf-8') as f:
+            for line in f:
+                k, sep, raw_v = line.strip().partition('=')
+                if not sep or not k:
+                    continue
+                v = raw_v.strip()
+                if v:
+                    try:
+                        parts = shlex.split(v)
+                        v = parts[0] if parts else ''
+                    except ValueError:
+                        v = v.strip('\'"')
+                vals[k.strip()] = v
     except OSError:
-        vals = {}
+        return {}
+    return vals
+
+
+def _apply_webkit_wifi_proxy(context, force=False):
+    if context is None:
+        return
+    cur_sig = _proxy_env_sig()
+    if not force and cur_sig == _WEBKIT_PROXY_APPLIED_SIG['sig']:
+        return
+    target = context.get_website_data_manager() if hasattr(context, 'get_website_data_manager') else None
+    if target is None or not hasattr(target, 'set_network_proxy_settings'):
+        target = context
+    if target is None or not hasattr(target, 'set_network_proxy_settings'):
+        return
+    vals = _parse_proxy_env_file()
     try:
         if vals.get('TS_WIFI_PROXY_MODE') == 'manual' and vals.get('TS_WIFI_PROXY_URL'):
             uri = vals['TS_WIFI_PROXY_URL']
@@ -576,12 +612,14 @@ def _apply_webkit_wifi_proxy(context):
             ignore = []
             for tok in ('127.0.0.1', 'localhost', '::1', '*.local', '192.168.0.0/16', '10.0.0.0/8', '172.16.0.0/12', *raw_np.split(',')):
                 s = tok.strip()
-                if s and s not in ignore:
-                    ignore.append('*' + s if s.startswith('.') else s)
+                norm = ('*' + s if s.startswith('.') else s) if s else ''
+                if norm and norm not in ignore:
+                    ignore.append(norm)
             settings_obj = WebKit2.NetworkProxySettings.new(uri, ignore)
-            context.set_network_proxy_settings(WebKit2.NetworkProxyMode.CUSTOM, settings_obj)
+            target.set_network_proxy_settings(WebKit2.NetworkProxyMode.CUSTOM, settings_obj)
         else:
-            context.set_network_proxy_settings(WebKit2.NetworkProxyMode.DEFAULT, None)
+            target.set_network_proxy_settings(WebKit2.NetworkProxyMode.DEFAULT, None)
+        _WEBKIT_PROXY_APPLIED_SIG['sig'] = cur_sig
     except Exception as exc:
         print(f'thinksmart-kiosk: webkit proxy sync skipped: {exc}', flush=True)
 
@@ -1254,7 +1292,7 @@ def main():
     manager.get_cookie_manager().set_persistent_storage(
         os.path.join(data_dir, 'cookies.sqlite'), WebKit2.CookiePersistentStorage.SQLITE)
     context = WebKit2.WebContext.new_with_website_data_manager(manager)
-    _apply_webkit_wifi_proxy(context)
+    _apply_webkit_wifi_proxy(context, force=True)
     if hasattr(context, 'set_cache_model') and hasattr(WebKit2, 'CacheModel'):
         try:
             context.set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)
@@ -1444,8 +1482,8 @@ def main():
             st = page_status() if (commands is WELCOME_COMMANDS and msg.get('cmd') != 'orient') else None
 
             def done():
-                if r.get('ok') and msg.get('cmd') in ('set_proxy', 'connect'):
-                    _apply_webkit_wifi_proxy(context)
+                if r.get('ok') and msg.get('cmd') in ('set_proxy', 'connect', 'forget'):
+                    _apply_webkit_wifi_proxy(context, force=True)
                 if view.get_uri() != uri:
                     return False
                 run_js('thinksmartReply', r)
@@ -1795,6 +1833,7 @@ def main():
     def hung_watchdog_tick():
         try:
             _stamp_webkit_oom_scores()
+            _apply_webkit_wifi_proxy(context)
             now_m = time.monotonic()
             if selfcheck.status == 'bad' and selfcheck.reason == 'page-unresponsive' and not web_process_paused():
                 if hung_state['bad_since'] is None:

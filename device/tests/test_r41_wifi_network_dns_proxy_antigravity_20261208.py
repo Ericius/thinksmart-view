@@ -121,6 +121,11 @@ class ThinkSmartNetCtlHelperTests(unittest.TestCase):
                 bad_zero = self.mod.cmd_set_dns({'mode': 'manual', 'servers': ['0.0.0.0']})
                 self.assertFalse(bad_zero['ok'])
 
+                for bad_ip in ('127.0.0.53', '127.0.0.1', '::1', '169.254.1.1', 'fe80::1', '224.0.0.1'):
+                    bad_r = self.mod.cmd_set_dns({'mode': 'manual', 'servers': [bad_ip]})
+                    self.assertFalse(bad_r['ok'], f'{bad_ip} must be rejected')
+                self.assertFalse(any('modify' in c for c in calls))
+
                 # Manual DNS applies both ipv4 and ipv6 ignore-auto-dns + reapplies in-place
                 res = self.mod.cmd_set_dns({'ssid': 'TestHome-5G', 'mode': 'manual', 'servers': ['223.5.5.5', '119.29.29.29']})
                 self.assertTrue(res['ok'], res)
@@ -175,12 +180,17 @@ class ThinkSmartNetCtlHelperTests(unittest.TestCase):
 
                 with mock.patch.object(subprocess, 'run', side_effect=fake_run), \
                      mock.patch.object(self.mod, '_local_clash_up', return_value=False):
-                    # 1. Invalid proxy fields rejected
+                    # 1. Invalid proxy fields rejected (including 0.0.0.0 & multicast IPs)
                     self.assertFalse(self.mod.cmd_set_proxy({'mode': 'manual', 'host': 'bad host/path', 'port': 7890})['ok'])
                     self.assertFalse(self.mod.cmd_set_proxy({'mode': 'manual', 'host': '127.0.0.1', 'port': 70000})['ok'])
+                    for bad_host in ('0.0.0.0', '[0.0.0.0]', '::', '[::]', '224.0.0.1', '[ff02::1]', '[bad]'):
+                        self.assertFalse(
+                            self.mod.cmd_set_proxy({'mode': 'manual', 'host': bad_host, 'port': 7890})['ok'],
+                            f'{bad_host} must be rejected',
+                        )
                     self.assertFalse(self.mod.cmd_set_proxy({'mode': 'pac', 'pac_url': 'ftp://bad/proxy.pac'})['ok'])
 
-                    # 2. Manual HTTP proxy with auth writes env, apt, profile, and hub dropin (merging extra NO_PROXY)
+                    # 2. Manual HTTP proxy with auth writes shell-quoted env, apt, profile, and %%-escaped hub dropin
                     r1 = self.mod.cmd_set_proxy({
                         'mode': 'manual',
                         'scheme': 'http',
@@ -188,26 +198,49 @@ class ThinkSmartNetCtlHelperTests(unittest.TestCase):
                         'port': 7890,
                         'username': 'u1',
                         'password': 'p@s:word',
-                        'no_proxy': 'corp.internal',
+                        'no_proxy': '*.example.com,corp.internal',
                     })
                     self.assertTrue(r1['ok'], r1)
                     self.assertEqual(r1['proxy']['mode'], 'manual')
                     self.assertTrue(r1['proxy']['has_password'])
                     self.assertNotIn('password', r1['proxy'])
 
-                    env_txt = pathlib.Path(env['TS_NET_CTL_ENV_FILE']).read_text(encoding='utf-8')
+                    env_p = pathlib.Path(env['TS_NET_CTL_ENV_FILE'])
+                    env_txt = env_p.read_text(encoding='utf-8')
                     self.assertIn('HTTP_PROXY=http://u1:p%40s%3Aword@192.168.1.2:7890', env_txt)
-                    self.assertIn('192.168.0.0/16', env_txt)
-                    self.assertIn('corp.internal', env_txt)
+                    self.assertIn("NO_PROXY='127.0.0.1,localhost,::1,.local,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,*.example.com,corp.internal'", env_txt)
+                    sh_chk = subprocess.run(['sh', '-n', str(env_p)], capture_output=True, text=True)
+                    self.assertEqual(sh_chk.returncode, 0, sh_chk.stderr)
 
                     hub_txt = pathlib.Path(env['TS_NET_CTL_HUB_DROPIN']).read_text(encoding='utf-8')
+                    self.assertIn('p%%40s%%3Aword', hub_txt)
                     self.assertIn('extra.lan', hub_txt)
                     self.assertIn('corp.internal', hub_txt)
 
                     apt_txt = pathlib.Path(env['TS_NET_CTL_APT_FILE']).read_text(encoding='utf-8')
                     self.assertIn('Acquire::https::Proxy', apt_txt)
 
-                    # 3. Updating port with keep_password=True and empty password preserves saved password
+                    # 3. Changing username with keep_password=True and empty password must NOT keep old user's password
+                    r_other = self.mod.cmd_set_proxy({
+                        'mode': 'manual',
+                        'scheme': 'http',
+                        'host': '192.168.1.2',
+                        'port': 7890,
+                        'username': 'u2',
+                        'password': '',
+                        'keep_password': True,
+                    })
+                    self.assertTrue(r_other['ok'], r_other)
+                    self.assertFalse(r_other['proxy']['has_password'])
+                    env_txt_other = env_p.read_text(encoding='utf-8')
+                    self.assertIn('HTTP_PROXY=http://u2@192.168.1.2:7890', env_txt_other)
+                    self.assertNotIn('word', env_txt_other)
+
+                    # Restore u1 password, then update port as SOCKS5 with keep_password=True
+                    self.assertTrue(self.mod.cmd_set_proxy({
+                        'mode': 'manual', 'scheme': 'http', 'host': '192.168.1.2', 'port': 7890,
+                        'username': 'u1', 'password': 'p@s:word',
+                    })['ok'])
                     r2 = self.mod.cmd_set_proxy({
                         'mode': 'manual',
                         'scheme': 'socks5',
@@ -220,13 +253,16 @@ class ThinkSmartNetCtlHelperTests(unittest.TestCase):
                     self.assertTrue(r2['ok'], r2)
                     env_txt2 = pathlib.Path(env['TS_NET_CTL_ENV_FILE']).read_text(encoding='utf-8')
                     self.assertIn('ALL_PROXY=socks5h://u1:p%40s%3Aword@192.168.1.2:1080', env_txt2)
+                    self.assertNotIn('HTTP_PROXY=', env_txt2)
                     self.assertFalse(pathlib.Path(env['TS_NET_CTL_APT_FILE']).exists())
+                    self.assertFalse(pathlib.Path(env['TS_NET_CTL_HUB_DROPIN']).exists())
 
-                    # 4. PAC mode writes pac_url and clears manual drop-ins
+                    # 4. PAC mode writes quoted pac_url and clears manual drop-ins
                     r3 = self.mod.cmd_set_proxy({'mode': 'pac', 'pac_url': 'http://192.168.1.2:8000/proxy.pac'})
                     self.assertTrue(r3['ok'], r3)
                     self.assertEqual(nm_state['proxy.method'], 'auto')
                     self.assertEqual(nm_state['proxy.pac-url'], 'http://192.168.1.2:8000/proxy.pac')
+                    self.assertIn('TS_WIFI_PROXY_PAC_URL=http://192.168.1.2:8000/proxy.pac', env_p.read_text(encoding='utf-8'))
                     self.assertFalse(pathlib.Path(env['TS_NET_CTL_HUB_DROPIN']).exists())
 
                     # 5. Turning proxy off cleans env/apt/hub dropin and restores proxy.method=none
@@ -238,6 +274,75 @@ class ThinkSmartNetCtlHelperTests(unittest.TestCase):
                     self.assertFalse(pathlib.Path(env['TS_NET_CTL_HUB_DROPIN']).exists())
                     # Base user proxy.conf remains untouched
                     self.assertIn('extra.lan', pathlib.Path(env['TS_NET_CTL_HUB_BASE_PROXY']).read_text(encoding='utf-8'))
+
+    def test_dns_ipv6_disabled_and_apply_active_disconnect_cleanup(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, self._fake_nm_env(td), clear=False):
+            env = {k: os.environ[k] for k in self._fake_nm_env(td)}
+            calls = []
+            active_uuid = 'uuid-wifi-1'
+
+            def fake_run(cmd, **_kw):
+                calls.append(cmd)
+                if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE']:
+                    out = f'{active_uuid}:802-11-wireless:wlan0\n' if active_uuid else 'uuid-lo:loopback:lo\n'
+                    return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr='')
+                if cmd[:4] == ['nmcli', '-t', '-f', 'UUID']:
+                    return subprocess.CompletedProcess(cmd, 0, stdout='uuid-wifi-1\n', stderr='')
+                if cmd[:2] == ['nmcli', '-t'] and 'show' in cmd and 'uuid-wifi-1' in cmd:
+                    lines = [
+                        '802-11-wireless.ssid:TestHome-5G',
+                        'ipv4.method:auto',
+                        'ipv4.dns:',
+                        'ipv4.ignore-auto-dns:no',
+                        'ipv6.method:disabled',
+                        'ipv6.dns:',
+                        'ipv6.ignore-auto-dns:no',
+                        'IP4.ADDRESS[1]:192.168.1.88/24',
+                        'IP4.GATEWAY:192.168.1.1',
+                        'IP4.DNS[1]:192.168.1.1',
+                        'proxy.method:none',
+                        'proxy.pac-url:',
+                    ]
+                    return subprocess.CompletedProcess(cmd, 0, stdout='\n'.join(lines) + '\n', stderr='')
+                if cmd[0] == 'resolvectl' and cmd[1] == 'dns':
+                    return subprocess.CompletedProcess(cmd, 0, stdout='Link 5 (wlan0): 223.5.5.5\n', stderr='')
+                return subprocess.CompletedProcess(cmd, 0, stdout='', stderr='')
+
+            with mock.patch.object(subprocess, 'run', side_effect=fake_run), \
+                 mock.patch.object(self.mod, '_local_clash_up', return_value=False):
+                bad_v6 = self.mod.cmd_set_dns({'mode': 'manual', 'servers': ['2400:3200::1']})
+                self.assertFalse(bad_v6['ok'])
+
+                ok_v4 = self.mod.cmd_set_dns({'mode': 'manual', 'servers': ['223.5.5.5']})
+                self.assertTrue(ok_v4['ok'], ok_v4)
+                mod_cmds = [c for c in calls if c[:4] == ['nmcli', 'connection', 'modify', 'uuid']]
+                self.assertTrue(mod_cmds)
+                self.assertNotIn('ipv6.dns', mod_cmds[-1])
+                self.assertNotIn('ipv6.ignore-auto-dns', mod_cmds[-1])
+
+                # Save a proxy + orphan UUID, then simulate disconnect -> apply-active must clean files & prune orphan
+                pathlib.Path(env['TS_NET_CTL_STATE_FILE']).write_text(json.dumps({
+                    'profiles': {
+                        'uuid-wifi-1': {'mode': 'manual', 'scheme': 'http', 'host': '127.0.0.1', 'port': 7890},
+                        'uuid-deleted': {'mode': 'manual', 'scheme': 'http', 'host': '127.0.0.1', 'port': 7890},
+                    }
+                }), encoding='utf-8')
+                res_up = self.mod.cmd_apply_active({})
+                self.assertTrue(res_up['applied'])
+                self.assertTrue(pathlib.Path(env['TS_NET_CTL_ENV_FILE']).is_file())
+                self.assertTrue(pathlib.Path(env['TS_NET_CTL_HUB_DROPIN']).is_file())
+                stored = json.loads(pathlib.Path(env['TS_NET_CTL_STATE_FILE']).read_text(encoding='utf-8'))
+                self.assertNotIn('uuid-deleted', stored['profiles'])
+
+                active_uuid = ''
+                res_down = self.mod.cmd_apply_active({})
+                self.assertFalse(res_down['applied'])
+                self.assertTrue(res_down['cleaned'])
+                self.assertFalse(pathlib.Path(env['TS_NET_CTL_ENV_FILE']).exists())
+                self.assertFalse(pathlib.Path(env['TS_NET_CTL_APT_FILE']).exists())
+                self.assertFalse(pathlib.Path(env['TS_NET_CTL_HUB_DROPIN']).exists())
+                run_data = json.loads(pathlib.Path(env['TS_NET_CTL_RUN_FILE']).read_text(encoding='utf-8'))
+                self.assertEqual(run_data['mode'], 'none')
 
     def test_proxy_connectivity_check(self):
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -298,6 +403,35 @@ class ClientWifiRouteAndLayoutTests(unittest.TestCase):
             self.assertNotIn(f'id="{removed_id}"', html)
         self.assertNotIn('data-c="open-weather"', html)
         self.assertNotIn('data-c="tutor"', set_js)
+
+        # Frontend disconnect cleanup & async race guards + Enter navigation
+        self.assertIn('wifiDetail = null', js)
+        self.assertIn('wifiDns.dirty', js)
+        self.assertIn('wifiProxy.dirty', js)
+        self.assertIn('seq !== wifiDns.seq', js)
+        self.assertIn('seq !== wifiProxy.seq', js)
+        self.assertIn('wifiProxy.savedUsername', js)
+        self.assertIn("wifiProxy.scheme === 'http'", js)
+
+        # Kiosk WebKit proxy API uses WebsiteDataManager / shlex + dispatcher hook valid
+        kiosk_p = _resolve('/usr/local/bin/thinksmart-kiosk.py', 'kiosk/thinksmart-kiosk.py')
+        kiosk_src = kiosk_p.read_text(encoding='utf-8')
+        self.assertIn('get_website_data_manager', kiosk_src)
+        self.assertIn('shlex.split', kiosk_src)
+        self.assertIn("msg.get('cmd') in ('set_proxy', 'connect', 'forget')", kiosk_src)
+
+        disp_p = _resolve(
+            '/etc/NetworkManager/dispatcher.d/90-thinksmart-wifi-proxy',
+            'configs/etc/NetworkManager/dispatcher.d/90-thinksmart-wifi-proxy',
+        )
+        self.assertTrue(disp_p.is_file())
+        sh_disp = subprocess.run(['sh', '-n', str(disp_p)], capture_output=True, text=True)
+        self.assertEqual(sh_disp.returncode, 0, sh_disp.stderr)
+
+        # OTA helper unquotes shell-quoted /etc/thinksmart-wifi-proxy.env cleanly
+        ota_p = _resolve('/usr/local/sbin/thinksmart-ota-ctl', 'system/sbin/thinksmart-ota-ctl')
+        ota_src = ota_p.read_text(encoding='utf-8')
+        self.assertIn('shlex.split', ota_src)
 
     def test_client_web_wifi_detail_dns_proxy_routes(self):
         client_root = _resolve('/opt/thinksmart/client/current', 'xiaozhi-client')
