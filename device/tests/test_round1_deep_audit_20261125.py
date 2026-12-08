@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -231,7 +232,9 @@ assert cfg["TTS"]["EdgeTTS"]["volume"] == "+50", cfg["TTS"]["EdgeTTS"]
 assert "weather_city" in Path({str(HUB_ROOT / 'core/admin/kiosk_voice.py')!r}).read_text(encoding="utf-8")
 print("OK")
 """
-        rc, out, err = _run_py(HUB_PY, code)
+        # 2026-12-08 Claude：网关日志写在「当前目录/tmp/server.log」，放到自己的临时目录里跑（/tmp/tmp 可能是 root 留下的）
+        with tempfile.TemporaryDirectory() as td:
+            rc, out, err = _run_py(HUB_PY, code, cwd=td)
         self.assertEqual(rc, 0, err)
         self.assertEqual(out.strip(), "OK")
 

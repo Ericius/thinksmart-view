@@ -790,7 +790,9 @@ class Round8FullCheckTest(unittest.TestCase):
         qq_html = PATHS["qqmusic_html"].read_text(encoding="utf-8")
         self.assertIn("async function loadMine(forceRefresh = false, cloudRefresh = false)", qq_html)
         self.assertIn("await loadMine(true, true);", qq_html)
-        self.assertIn("cloudRefresh ? '/api/music/playlists?refresh=1' : '/api/music/playlists'", qq_html)
+        # 2026-12-08 Claude：歌单接口多带 nas=0，刷新仍是 refresh=1，断言跟着改
+        self.assertIn("const params = cloudRefresh ? 'nas=0&refresh=1' : 'nas=0';", qq_html)
+        self.assertIn("`/api/music/playlists?${params}`", qq_html)
 
         # 4) Monitor _reload_traffic_ledger_if_changed reloads even when _ledger_dirty is True
         disp_stub = types.ModuleType("thinksmart_display")

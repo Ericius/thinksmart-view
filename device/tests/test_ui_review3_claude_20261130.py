@@ -57,8 +57,12 @@ class TutorTests(unittest.TestCase):
 class MusicTests(unittest.TestCase):
     def test_lyrics_break_at_spaces_and_wider_page_keys(self):
         q = QQ_HTML.read_text('utf-8')
-        self.assertIn("""`<div class="lrc-line${/\\S\\s+\\S/.test(l.text || '') ? ' ph' : ''}" id="lrc_${i}" onclick""", q)
+        # 2026-12-08 Claude：判断提成 phCls（没有时间轴的歌词也带上），断言跟着改
+        self.assertIn("const phCls = /\\S\\s+\\S/.test(l.text || '') ? ' ph' : '';", q)
+        self.assertIn('`<div class="lrc-line${phCls}" id="lrc_${i}" onclick', q)
         css = layer(q, '2026-11-30 Claude 第三轮：带空格的歌词只在空格处换行')
+        # 2026-12-08 Claude：同一个 <style> 里后面又接了 12-04 键盘层和 NAS 曲库层（有自己的字号），只看 11-30 这一层
+        css = css.split('/* =====', 1)[0]
         self.assertIn('.lrc-line.ph { word-break: keep-all; overflow-wrap: anywhere; }', css)
         self.assertNotIn('.kbd-page-btn', css)  # 2026-12-04 Claude：搜索框改用屏幕键盘，音乐页自己的键盘（连同翻页键）删了
         self.assertNotIn('font-size', css)

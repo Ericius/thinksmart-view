@@ -118,7 +118,7 @@ class CapsuleTests(unittest.TestCase):
             self.assertNotIn(gone, self.js)
         for s in ("voicePill.id = 'tsVoicePill'", "vcEl.id = 'tsVoiceCard'", "noticeEl.id = 'tsNotice'", 'id="tsVpWave"', 'id="tsVcRich"', 'id="tsVcChips"',
                   'function detectRichSpec(', 'function buildRichHtml(', 'function syncNotice(', 'window.__tsDecorateBotMsg', 'window.__tsHasCard',
-                  "addEventListener('ts-settings-section', () => { syncVoiceCard(); });", '--isl-y'):
+                  "addEventListener('ts-settings-section', () => {\n    syncVoiceCard();", '--isl-y'):   # 12-08：监听里后来又加了几行
             self.assertIn(s, self.js)
         for k in ('music', 'weather', 'schedule', 'timer', 'countdown', 'message', 'server', 'tutor', 'volume', 'brightness', 'news'):
             self.assertIn(f"kind: '{k}'", self.js)
@@ -237,9 +237,12 @@ sys.path.insert(0, os.environ['XZ']); sys.path.append('/usr/local/bin')
 os.environ['HOME'] = tempfile.mkdtemp(dir='/tmp')
 from thinksmart_client import assistant, config, settings_api
 assert [w['on'] for w in assistant.view(config.DEFAULTS)['wake_words']] == [True, False, False]
-cfg = {**config.DEFAULTS, 'wake_words': ['x iǎo m ài x iǎo m ài @小麦小麦'], 'kws_threshold': 0.16}
+# 2026-12-08 Claude：预设换成 你好小智/小爱同学/你好豆包（6ebaa14），小麦小麦不再是预设，按自定义词排在后面
+cfg = {**config.DEFAULTS, 'wake_words': [assistant.PRESETS[1][0]], 'kws_threshold': 0.16}
 v = assistant.view(cfg)
-assert [w['on'] for w in v['wake_words']] == [False, True, False] and v['kws_threshold'] == .16 and v['kws_paths'] == 8
+assert [w['on'] for w in v['wake_words']] == [False, True, False] and v['kws_threshold'] == .16 and v['kws_paths'] == 8, v
+old = assistant.view({**config.DEFAULTS, 'wake_words': ['x iǎo m ài x iǎo m ài @小麦小麦']})['wake_words']
+assert [(w['on'], w['custom']) for w in old] == [(False, False)] * 3 + [(True, True)], old
 assert assistant.normalize(cfg, {'kws_threshold': .2, 'follow_up_seconds': 10}) == {'kws_threshold': .2}
 for bad in ({'kws_threshold': .9}, {'wake_words': []}, {'wake_words': ['x @别的']}, {'kws_gain_db': True}, {'foo': 1}, {}, {'wake_verify': 'hub'}, {'wake_sound': 'bang'}):
     try:

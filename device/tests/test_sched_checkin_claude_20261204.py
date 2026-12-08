@@ -247,7 +247,9 @@ class SchedCheckinPageTests(unittest.TestCase):
             self.assertIn(s, pane)
         self.assertEqual(len(re.findall(r'id="sc(?:Name|Custom)Inp"[^>]*enterkeyhint="done"', pane)), 2)
         # 点格子就地更新（不整块重画）也带上字数的字号
-        self.assertIn("cell.className = `sc-cell${subjCatCls(nextVal)}${schedLenCls(nextVal)}${isTmr ? ' tmr' : ''} editable`;", pane)
+        # 2026-12-08 Claude：就地更新收进 paintCell(val)（重画这一格用同一段），断言跟着改
+        self.assertIn("cell.className = `sc-cell${subjCatCls(val)}${schedLenCls(val)}${isTmr ? ' tmr' : ''} editable`;", pane)
+        self.assertIn('paintCell(nextVal);', pane)
         self.assertIn('class="sc-cell${catCls}${schedLenCls(val)}', self.js)
         self.assertEqual(len(re.findall(r'data-kb-lang="zh"', pane)), 2)
 
@@ -282,7 +284,8 @@ class SchedCheckinPageTests(unittest.TestCase):
     def test_05_checkin_wiring_css_and_home_bar(self):
         h = self.home
         om = between(h, 'async function openMessages(initTab) {', '    const switchMpTab = tab => {')
-        self.assertIn("? initTab : 'alarms';\n  ckOrder = null;", om, '每次打开重新排')
+        # 2026-12-08 Claude：中间可以多一行 startTab（没有的分页退回第一个），断言跟着改
+        self.assertRegex(om, r"\? initTab : 'alarms';\n(?:  const startTab = [^\n]*\n)?  ckOrder = null;", '每次打开重新排')
         paint = between(om, '    const paintCheckinModal = d => {', '    const loadCheckinsFresh = async () => {')
         for s in ('if (!ckOrder && Array.isArray(d.items)) ckOrder = ckRankSort(d).map(x => x.id);', 'ckLearnTitles(d.items);'):
             self.assertIn(s, paint)

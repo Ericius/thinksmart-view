@@ -33,7 +33,9 @@ class HomeTests(unittest.TestCase):
 
     def test_calendar_weather_and_editor(self):
         self.assertIn('.cd small { font-size: 14px; line-height: 16px;', self.h)
-        self.assertIn("matchMedia('(orientation: portrait)').matches ? '首要' : '首要污染物'", self.h)
+        # 2026-12-08 Claude：竖屏判断改成共用的 orientPortraitMql，断言跟着改
+        self.assertIn("const orientPortraitMql = matchMedia('(orientation: portrait)');", self.h)
+        self.assertIn("orientPortraitMql.matches ? '首要' : '首要污染物'", self.h)
         i = self.h.index('竖版新建倒数日里「家人 / 事项」词卡换行显示')
         css = self.h[i:self.h.index('</style>', i)]
         self.assertIn('.cde-qline { height: auto; flex-wrap: wrap; overflow: visible;', css)

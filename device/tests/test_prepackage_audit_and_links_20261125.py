@@ -67,7 +67,9 @@ async def run():
 
 asyncio.run(run())
 """
-        r = subprocess.run([HUB_PY, "-B", "-c", probe], cwd="/tmp", capture_output=True, text=True, timeout=20)
+        # 2026-12-08 Claude：网关日志写在「当前目录/tmp/server.log」，放到自己的临时目录里跑（/tmp/tmp 可能是 root 留下的）
+        with tempfile.TemporaryDirectory() as td:
+            r = subprocess.run([HUB_PY, "-B", "-c", probe], cwd=td, capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, f"{r.stderr}\n{r.stdout}")
         self.assertIn("HUB_ADMIN_LOCKDOWN_OK", r.stdout)
 

@@ -226,8 +226,10 @@ class TestTutorAndAdminR85(unittest.TestCase):
                     'pages': [{'id': 'p1', 'seq': 3, 'check_seq': 7, 'check_summary': '全对'}],
                 }
             }), encoding='utf-8')
+            # 2026-12-08 Claude：PREFS_PATH 跟着 STATE_DIR 时 _prefs_path() 会看 HIST_PATH，一起指到临时目录（不然读的是真实 prefs）
             with mock.patch.object(self.tut, 'STATE_DIR', sd), \
-                 mock.patch.object(self.tut, 'PREFS_PATH', prefs):
+                 mock.patch.object(self.tut, 'PREFS_PATH', prefs), \
+                 mock.patch.object(self.tut, 'HIST_PATH', sd / 'history.json'):
                 pm = self.tut.PhoneStudioManager()
                 self.assertEqual(pm.pages[0]['check_seq'], 7)
 
