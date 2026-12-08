@@ -1,8 +1,8 @@
-# Post-Install Configuration & LLM Selection Guide
+# Post-Install Configuration & LLM Selection Guide (`v1.0.3`)
 
 **[🇨🇳 简体中文](USER_GUIDE.md) | [🇺🇸 English](USER_GUIDE_EN.md)** · **[🏠 Back to English Overview](../README_EN.md)**
 
-Once `sudo bash device/install.sh --apply && sudo reboot` completes, hardware drivers, the unified desktop home, **Top Dynamic Voice Capsule & Rich Cards**, **9-Section Touch Settings**, **Unified Web Admin Console (`/admin/`)**, **AI Blackboard Tutor (`/tutor/`)**, 76 radio/audiobook streams, sleep soundscapes, statutory-holiday calendar, LAN video intercom, AirPlay, and Bluetooth speaker mode are all resident and ready.
+Once `sudo bash device/install.sh --apply && sudo reboot` completes, hardware drivers, the unified desktop home, **Top Dynamic Voice Capsule & 11 Rich Cards**, **10-Section Touch Settings (with Custom Wake Words & Plugin Center)**, **Unified Web Admin Console (`/admin/`)**, **AI Blackboard Tutor (`/tutor/`)**, **NAS Lossless Music (OpenSubsonic / Navidrome)**, 76 radio/audiobook streams, sleep soundscapes, statutory-holiday calendar, WebRTC AEC3 video intercom, Nezha v1 auto-discovery monitor, AirPlay, Bluetooth speaker mode, and GitHub one-click OTA updates are all resident and ready.
 
 ---
 
@@ -10,29 +10,38 @@ Once `sudo bash device/install.sh --apply && sudo reboot` completes, hardware dr
 
 | Category | Feature Module | What You Need | Required? | Cost Reference |
 | --- | --- | --- | --- | --- |
-| **Core Required** | **XiaoZhi Voice Assistant (`你好小智`), Screen Navigation & AI Tutor Fallback** | One cloud LLM API key (DeepSeek / Qwen / Zhipu GLM / Doubao / OpenAI-compatible) | **Yes (only required item)** | Zhipu `glm-4-flash` is **free**; typical home use is ~$0.2–$1/month |
+| **Core Required** | **XiaoZhi Voice Assistant (`你好小智` + Custom 4–5 Char Chinese Wake Words), Screen Control & AI Tutor Fallback** | One cloud LLM API key (DeepSeek / Qwen / Zhipu GLM / Doubao / OpenAI-compatible) | **Yes (only required item)** | Zhipu `glm-4-flash` is **free**; typical home use is ~$0.2–$1/month |
 | **Recommended for Tutor** | **AI Blackboard Tutor (Phone Photo / Doc-Cam Silent Co-Write / Dictation)** | 3-tier Vision (VL) + Reasoning LLM keys (**inherits XiaoZhi's LLM if left blank**) + **externally powered 5V/PD USB Hub** for USB Doc-Cam/drives | Strongly recommended for photo homework | `qwen-vl-plus` / free `glm-4v-flash` / `gpt-4o` |
 | **Recommended** | **Live Weather, 24h Curve, AQI & Sunrise/Sunset Auto-Theme** | **QWeather** `API Host` + `API Key` ([dev.qweather.com](https://dev.qweather.com/)) | Recommended | Free personal developer tier |
-| **Optional** | **QQ Music SQ FLAC & Playlists** | Scan QR code on the Music screen with mobile QQ / WeChat (auto-renews session) | Optional (76 radio streams work without login) | Free / VIP for SQ FLAC |
-| **Zero-Config** | **9-Section Touch Settings (Wi-Fi / AirPlay / Pinyin City Search), Admin Console (`admin/admin`), Full Backup/Restore, 76 Radio Streams, Noise Mixer, Offline Sherpa-ONNX ASR & 14 EdgeTTS Voices** | **No external accounts or keys required** | Ready out of the box | **$0** |
+| **Optional** | **NAS Lossless Library (OpenSubsonic / Navidrome)** | OpenSubsonic server URL, username & password (set in Touch Settings → Music or Web Admin) | Optional (bit-perfect FLAC/WAV + two-way favorites) | $0 (self-hosted NAS) |
+| **Optional** | **QQ Music SQ FLAC & Playlists** | Scan QR code on the Music screen with mobile QQ / WeChat (auto-renews session) | Optional (76 radio streams & NAS work without login) | Free / VIP for SQ FLAC |
+| **Optional** | **Nezha Server Probe Dashboard** | Enter your **Nezha v1 dashboard domain** in Web Admin | Optional (can be toggled off in Plugin Center to save ~37 MB RAM) | $0 (auto-discovers all public nodes + 3-carrier latency + `public_note` billing) |
+| **Zero-Config** | **10-Section Settings (Wi-Fi / AirPlay / Pinyin City Search / Custom Wake Words / Plugin Center / OTA Updates), Admin Console (`admin/admin`), Full Backup/Restore, 4-in-1 Toolbox (incl. Timetable & 48-IPA Board), Med Reminders, 76 Radio Streams, Noise Mixer, Offline Sherpa-ONNX ASR & 14 EdgeTTS Voices** | **No external accounts or keys required** | Ready out of the box | **$0** |
 
 ---
 
-## 2. On-Screen 9-Section Settings & Unified Web Admin
+## 2. On-Screen 10-Section Settings · Custom Wake Words · Plugin Center & OTA
 
-1. **On-Screen 9-Section Settings** (tap **Settings** on the bottom Dock or say *"你好小智，打开设置"*):
-   - **Display & Sound**: Responsive touch sliders for brightness (with ALS auto-dimming) and volume, theme/orientation controls, plus instant toggles for **AirPlay Mirroring** and **Bluetooth Speaker** mode.
+1. **On-Screen 10-Section Settings** (tap **Settings** on the bottom Dock or say *"你好小智，打开设置"*):
+   - **Display & Sound**: Responsive touch sliders for brightness (with ALS auto-dimming) and volume, light/dark theme & orientation controls, plus instant toggles for **AirPlay Mirroring** and **Bluetooth Speaker** mode.
    - **Network**: Scan and join Wi-Fi networks directly on screen, or scan the QR code to open the Web Admin Console on your phone.
-   - **XiaoZhi & Chat**: Configure wake words, sensitivity, follow-up window, active LLM, and 14 key-free EdgeTTS voices.
-   - **Weather / Music / Study / System**: Search any Chinese city/county by **Pinyin (e.g., `beijing`, `suzhou`) or Chinese name** for home weather and up to 8 favorite cities; adjust audio quality; inspect CPU temperature, RAM, and disk stats, or safely reboot/power off.
+   - **XiaoZhi & Chat**:
+     - **Official Presets**: `你好小智`, `小爱同学`, `你好豆包` (undeletable fallback).
+     - **Custom Chinese Wake Words**: Enter **4–5 common Simplified Chinese characters** (`6,764`-char toned-pinyin table, blocks spaces/ASCII/repeated homophones/daily spoken phrases, allows ABAB pairs), tap blue polyphone chips to switch tones, keep up to `2` active words at once (up to `5` saved) with zero-restart hot-reload, and test live with the **18s Trial Wake Test** (chimes without triggering an LLM turn or stopping alarms).
+     - Tune sensitivity, hub re-verify, follow-up window, active LLM, and 14 key-free EdgeTTS voices.
+   - **Weather / Music / Study**: Search any Chinese city/county by **Pinyin (e.g., `beijing`, `suzhou`) or Chinese name** for home weather and up to 8 favorite cities; configure OpenSubsonic NAS server or streaming quality.
+   - **Plugin Center**: Toggle `15` background services (AI Tutor / Nezha / Study Monitor / AirPlay / Mihomo Proxy) and Toolbox tools with real-time per-service RAM readout.
+   - **System**: Inspect `v1.0.3` version, CPU temperature, RAM, and storage; run **one-click GitHub Stable Release OTA checks & updates**, toggle `03:30` idle auto-update, or trigger automatic/manual rollback without touching user configs.
 2. **Unified Web Admin Console (`http://<device-lan-ip>:18091/admin/`)**:
    - **Default Login**: **`admin` / `admin`** (LAN-only by default; WAN access defaults to **`外网:关` / `WAN: OFF`** returning HTTP `403` until manually toggled).
-   - **One-Click System Backup & Migration**: Export a **Sanitized Backup** (secrets stripped) or **Full Migration Backup** (including hot-backed `chat.db`, sessions, alarms, cities, and keys) and restore onto any unit with SHA256 verification.
+   - **One-Click System Backup & Migration**: Export a **Sanitized Backup** (secrets stripped) or **Full Migration Backup** (including hot-backed `chat.db`, QQ/NAS sessions, wake words, alarms, cities, and keys) and restore onto any unit with SHA256 verification.
 
 ---
 
-## 3. AI Blackboard Tutor & LLM Pairing Tips
+## 3. AI Blackboard Tutor, AEC3 Intercom & LLM Pairing Tips
 
+- **Real LAN IP Phone QR Upload**: Phone upload QR codes (`http://<real-lan-ip>:18091/tutor/`) automatically prioritize physical LAN interfaces across subnets while filtering TUN proxies and stale addresses.
+- **Full-Duplex AEC3 Video Intercom**: Restored `CAP_SETUID` call-start capability and WebRTC AEC3 echo cancellation with zero idle CPU usage.
 - **Hardware Setup**: Stand the device upright in **Portrait (`800×1280`)** orientation and always connect USB Document Cameras or USB flash drives through an **externally powered 5V/PD USB Hub**.
 - **Voice Chat LLM (`< 0.6s` TTFT)**: Use fast tool-capable models (`deepseek-chat`, `qwen-flash`, `glm-4-flash`, `gpt-4o-mini`)—avoid setting slow reasoning models as the daily voice assistant.
 - **AI Tutor 3-Tier Models**: Pair a Vision-Language model (`qwen-vl-max` / `qwen-vl-plus` / `gpt-4o`) as **Primary Fast**, a reasoning model (`deepseek-reasoner` / `qwen3-max`) as **Deep Reasoning**, and an independent provider as **Backup**.
