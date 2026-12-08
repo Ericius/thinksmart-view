@@ -2420,11 +2420,11 @@ html[data-theme="light"] .hist-st.weak { color: #7a4706; }
       <div class="ph-qr-wrap" id="phoneQrWrap">
         <div class="ph-qr-card">
           <img id="phoneQrImg" src="/api/tutor/phone_qr.svg" alt="手机拍题二维码">
-          <span class="ph-qr-cap">手机先连家里的 VPN，再扫码</span>
+          <span class="ph-qr-cap" id="phoneQrCap">手机连家里 Wi-Fi，直接扫码</span>
         </div>
         <div class="ph-guide-col">
           <h3>用手机拍题，大屏来讲</h3>
-          <p class="ph-guide-sub">手机扫左边的码打开拍题页，可以添加到手机桌面，下次直接点开。在家、在外面都能用。</p>
+          <p class="ph-guide-sub" id="phoneGuideSub">手机连家里 Wi-Fi 扫左边的码打开拍题页，可以添加到手机桌面，下次直接点开。</p>
           <div class="ph-step-list">
             <div class="ph-step-item"><b>① 拍照或选图：</b>直接拍作业，也可以选相册、微信里老师发的图。</div>
             <div class="ph-step-item"><b>② 圈一道题马上讲：</b>在手机上框出不会的那道题，点「投屏开讲」，大屏马上开始讲。</div>
@@ -2886,7 +2886,7 @@ html[data-theme="light"] .hist-st.weak { color: #7a4706; }
   let cowriteState = { enabled: false, phase: 'off', subject: 'auto', pause_mode: 'std', pause_sec: 3.8, pencil_boost: false, rotate_hint: 0, page_epoch: 1, seq: 0, items: [], ok_count: 0, warn_open_count: 0, warn_resolved_count: 0, total_count: 0, last_note: '', digest: { accuracy_pct: 100, first_pass_ok: 0, corrected_count: 0, weak_topics: [], recurring_topics: [], unrecorded_warn_count: 0 } };
   let camSubMode = 'snap', cwAlignPeekOn = false, cwAlignTimer = 0, cwCheckBusy = false, cwRecheckId = '', cwRecheckAllBusy = false, cwVariantBusyId = '', cwEnrollBusy = false, cwModalItemId = '', cwSnapZoomed = false, cwFilterMode = 'all', cwEpochFilter = 0, cwSubjFilter = 'all', cwRenderSig = '', cwExplicitNavUntil = 0, cwSnapSwipeSuppressUntil = 0, cwDismissedBoardSid = '', cwDeepOpenSet = new Set(), cwFormulaOpenSet = new Set();
   try { if (sessionStorage.getItem('ts.camSubMode') === 'cowrite') camSubMode = 'cowrite'; } catch (e) {}
-  let phoneCrop = { x: 0.06, y: 0.12, w: 0.88, h: 0.48 }, phoneShowQrOnly = false, phonePencilBoost = false, lastPhoneSeqSeen = -1, loadedPhoneImgUrl = '';
+  let phoneCrop = { x: 0.06, y: 0.12, w: 0.88, h: 0.48 }, phoneShowQrOnly = false, phonePencilBoost = false, lastPhoneSeqSeen = -1, loadedPhoneImgUrl = '', lastPhoneQrUrl = '';
   try { phonePencilBoost = localStorage.getItem('ts.phonePencil') === '1'; } catch (e) {}
   let session = null, curStepIdx = 0, isPlaying = false, waitingNextStep = false, autoplayMuted = false, silentBoardMode = false;
   let guidedMode = true, unlockedMaxIdx = 0, quizAnsweredMap = {}, quizWrongSet = new Set(), quizShowTip = false;
@@ -5955,6 +5955,21 @@ html[data-theme="light"] .hist-st.weak { color: #7a4706; }
     }
     syncPhonePencilBtn();
 
+    const qrCap = $('phoneQrCap');
+    if (qrCap && phoneState.entry_hint) qrCap.textContent = phoneState.entry_hint;
+    const guideSub = $('phoneGuideSub');
+    if (guideSub && typeof phoneState.entry_url === 'string' && phoneState.entry_url) {
+      if (phoneState.entry_url.startsWith('http://')) {
+        guideSub.textContent = `手机连家里 Wi-Fi 扫左边的码打开拍题页（${phoneState.entry_url}），可添加到手机桌面下次直接点开。`;
+      } else if (phoneState.entry_url.startsWith('https://')) {
+        guideSub.textContent = `手机扫左边的码打开拍题页（${phoneState.entry_url}），可添加到手机桌面下次直接点开。`;
+      }
+    }
+    const qrImg = $('phoneQrImg');
+    if (qrImg && typeof phoneState.entry_url === 'string' && phoneState.entry_url && lastPhoneQrUrl !== phoneState.entry_url) {
+      lastPhoneQrUrl = phoneState.entry_url;
+      qrImg.src = `/api/tutor/phone_qr.svg?v=${encodeURIComponent(phoneState.entry_url)}`;
+    }
     const connStr = phoneState.mobile_online ? '已连上' : '还没连上（用手机扫码打开拍题页）';
     if (phoneState.has_page) {
       const dt = phoneState.uploaded_at ? new Date(phoneState.uploaded_at * 1000) : null;

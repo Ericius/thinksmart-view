@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from array import array
+from unittest import mock
 
 
 def _resolve(device_path: str, repo_rel: str) -> pathlib.Path:
@@ -262,6 +263,93 @@ class IntercomCapAndAecTests(unittest.TestCase):
             tf.flush()
             r = subprocess.run([jsc, '-c', tf.name], capture_output=True, text=True, timeout=10, check=False)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+
+class TutorLanQrTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        p = _resolve('/usr/local/bin/thinksmart-tutor.py', 'tutor/thinksmart-tutor.py')
+        sys_bin = _resolve('/usr/local/bin/thinksmart_http.py', 'system/bin/thinksmart_http.py').parent
+        if str(sys_bin) not in sys.path:
+            sys.path.insert(0, str(sys_bin))
+        spec = importlib.util.spec_from_file_location('ts_tutor_r40', str(p))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules['ts_tutor_r40'] = mod
+        spec.loader.exec_module(mod)
+        cls.tut = mod
+
+    def test_prefs_path_isolation_and_placeholder_rejection(self):
+        with tempfile.TemporaryDirectory() as td:
+            tdp = pathlib.Path(td)
+            p_file = tdp / 'prefs.json'
+            with mock.patch.object(self.tut, 'PREFS_PATH', p_file), \
+                 mock.patch.object(self.tut, 'STATE_DIR', tdp):
+                self.assertEqual(self.tut._prefs_path(), p_file)
+
+        ps_cls = self.tut.PhoneStudioManager
+        for bad in (
+            '',
+            '/tutor/',
+            'https://old.example/tutor/',
+            'https://example.com/tutor/',
+            'https://203.0.113.10:18443/tutor/',
+            'http://127.0.0.1:18091/tutor/',
+            'http://169.254.1.5:18091/tutor/',
+        ):
+            self.assertTrue(ps_cls._is_placeholder_entry_url(bad), f'Should reject {bad!r}')
+
+        for good in (
+            'http://192.168.50.229:18091/tutor/',
+            'https://newap.top/tutor/',
+        ):
+            self.assertFalse(ps_cls._is_placeholder_entry_url(good), f'Should accept {good!r}')
+
+    def test_entry_url_falls_back_to_lan_and_mark_mobile_seen_does_not_overwrite(self):
+        with tempfile.TemporaryDirectory() as td:
+            tdp = pathlib.Path(td)
+            p_file = tdp / 'prefs.json'
+            p_file.write_text('{"mobile_entry_url": "https://old.example/tutor/"}', encoding='utf-8')
+            with mock.patch.object(self.tut, 'PREFS_PATH', p_file), \
+                 mock.patch.object(self.tut, 'STATE_DIR', tdp), \
+                 mock.patch.dict(os.environ, {'TUTOR_MOBILE_URL': ''}, clear=False):
+                pm = self.tut.PhoneStudioManager()
+                with mock.patch.object(self.tut.PhoneStudioManager, '_detect_lan_entry_url', return_value='http://192.168.50.229:18091/tutor/'):
+                    self.assertEqual(pm.entry_url(), 'http://192.168.50.229:18091/tutor/')
+                    pub = pm.public_state()
+                    self.assertEqual(pub.get('entry_url'), 'http://192.168.50.229:18091/tutor/')
+                    self.assertTrue(pub.get('entry_ready'))
+                    self.assertIn('Wi-Fi', pub.get('entry_hint', ''))
+
+                # Clearing placeholder and calling mark_mobile_seen on unset config stays empty (auto-LAN)
+                pm._entry_url = ''
+                pm._save_prefs()
+                pm.mark_mobile_seen('https://wan.mydomain.org')
+                self.assertEqual(pm._entry_url, '')
+                pm.mark_mobile_seen('https://old.example')
+                self.assertEqual(pm._entry_url, '')
+
+    def test_live_device_tutor_lan_qr_and_clean_prefs(self):
+        if not os.path.isdir('/run/systemd/system'):
+            self.skipTest('Not on live Lenovo systemd host')
+        prefs_p = pathlib.Path('/var/lib/thinksmart-tutor/prefs.json')
+        if prefs_p.is_file():
+            self.assertNotIn('old.example', prefs_p.read_text(encoding='utf-8'))
+        import urllib.request
+        import json as _json
+        with urllib.request.urlopen('http://127.0.0.1:8096/api/tutor/state', timeout=5) as r:
+            st = _json.loads(r.read().decode('utf-8'))
+        ps = st.get('phone_studio') or {}
+        entry = ps.get('entry_url') or ''
+        self.assertRegex(entry, r'^http://\d+\.\d+\.\d+\.\d+:18091/tutor/$')
+        self.assertTrue(ps.get('entry_ready'))
+        with urllib.request.urlopen('http://127.0.0.1:8096/api/tutor/phone_qr.svg', timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            svg = r.read()
+            self.assertIn(b'<svg', svg)
+        with urllib.request.urlopen(entry, timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            html_b = r.read()
+            self.assertIn(b'api/mobile/upload', html_b)
 
 
 if __name__ == '__main__':

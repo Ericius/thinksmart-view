@@ -81,6 +81,9 @@ STATE_DIR = Path(os.environ.get('TUTOR_STATE') or os.environ.get('TUTOR_STATE_DI
 SNAP_DIR = STATE_DIR / 'snaps'
 HIST_PATH = STATE_DIR / 'history.json'
 PREFS_PATH = STATE_DIR / 'prefs.json'
+_DEFAULT_STATE_DIR = STATE_DIR
+_DEFAULT_HIST_PATH = HIST_PATH
+_DEFAULT_PREFS_PATH = PREFS_PATH
 
 _URL_CRED_RE = re.compile(r'((?:https?|wss?)://)(?:[^/\s@]+@)?([^\s/\'"<>)\]]+)(?:/[^\s\'"<>)\]]*)?', re.I)
 _BEARER_SK_RE = re.compile(r'(Bearer\s+)[A-Za-z0-9._~+/=-]+|\bsk-[A-Za-z0-9._-]{6,}', re.I)
@@ -118,9 +121,11 @@ def _cowrite_state_path() -> Path:
 
 
 def _prefs_path() -> Path:
-    if PREFS_PATH != STATE_DIR / 'prefs.json':
+    if PREFS_PATH != _DEFAULT_PREFS_PATH:
         return PREFS_PATH
-    if HIST_PATH != STATE_DIR / 'history.json':
+    if STATE_DIR != _DEFAULT_STATE_DIR:
+        return STATE_DIR / 'prefs.json'
+    if HIST_PATH != _DEFAULT_HIST_PATH:
         return HIST_PATH.parent / 'prefs.json'
     return PREFS_PATH
 
@@ -5952,9 +5957,102 @@ class PhoneStudioManager:
     def has_page(self) -> bool:
         return self._active_page() is not None
 
+    @staticmethod
+    def _is_placeholder_entry_url(url: str) -> bool:
+        s = str(url or '').strip()
+        if not s:
+            return True
+        try:
+            sp = urllib.parse.urlsplit(s)
+        except ValueError:
+            return True
+        if sp.scheme not in ('http', 'https') or not sp.hostname:
+            return True
+        hn = sp.hostname.lower().rstrip('.')
+        if hn in ('localhost', 'example.com', 'example.org', 'example.net') or hn.endswith(('.example', '.invalid', '.test', '.localhost')):
+            return True
+        try:
+            ip = ipaddress.ip_address(hn.split('%', 1)[0])
+        except ValueError:
+            ip = None
+        if ip is not None:
+            if ip.is_loopback or ip.is_unspecified or ip.is_link_local or ip.is_multicast:
+                return True
+            if ip.version == 4:
+                for net_s in ('192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24'):
+                    if ip in ipaddress.ip_network(net_s):
+                        return True
+        return False
+
+    @classmethod
+    def _detect_lan_entry_url(cls, port: int = 18091) -> str:
+        now_m = time.monotonic()
+        cached = getattr(cls, '_lan_url_cache', None)
+        if cached is not None:
+            ttl = 10.0 if cached[1] else 2.0
+            if (now_m - cached[0]) < ttl:
+                return cached[1]
+
+        def _usable_lan_ip(raw_ip: str) -> str:
+            try:
+                ip = ipaddress.ip_address(str(raw_ip or '').strip())
+            except ValueError:
+                return ''
+            if ip.version != 4 or ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+                return ''
+            s_ip = str(ip)
+            if s_ip == '172.16.42.1':
+                return ''
+            return s_ip
+
+        chosen = ''
+        for probe in (('114.114.114.114', 80), ('1.1.1.1', 80)):
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    sock.connect(probe)
+                    cand = _usable_lan_ip(sock.getsockname()[0])
+                    if cand:
+                        chosen = cand
+                        break
+                finally:
+                    sock.close()
+            except OSError:
+                pass
+
+        if not chosen:
+            try:
+                import subprocess
+                out = subprocess.run(
+                    ['ip', '-4', '-o', 'addr', 'show'],
+                    capture_output=True, text=True, timeout=1.5, check=False,
+                ).stdout
+                cands = []
+                for line in out.splitlines():
+                    parts = line.split()
+                    if len(parts) >= 4 and parts[2] == 'inet':
+                        iface = parts[1].rstrip(':')
+                        if iface == 'lo' or iface.startswith('usb'):
+                            continue
+                        ip_s = _usable_lan_ip(parts[3].split('/', 1)[0])
+                        if ip_s:
+                            prio = 0 if iface.startswith(('wlan', 'eth', 'end', 'en')) else 1
+                            cands.append((prio, iface, ip_s))
+                if cands:
+                    cands.sort()
+                    chosen = cands[0][2]
+            except Exception:
+                pass
+
+        url = f'http://{chosen}:{int(port)}/tutor/' if chosen else ''
+        cls._lan_url_cache = (now_m, url)
+        return url
+
     def entry_url(self) -> str:
         self._sync_prefs_url()
-        return self._entry_url or '/tutor/'
+        if self._entry_url and not self._is_placeholder_entry_url(self._entry_url):
+            return self._entry_url
+        return self._detect_lan_entry_url() or '/tutor/'
 
     def mark_mobile_seen(self, entry_base: str = ''):
         self.last_mobile_mono = time.monotonic()
@@ -5968,9 +6066,11 @@ class PhoneStudioManager:
                 hn_eb = ''
             if hn_eb and sp_eb.path in ('', '/') and not sp_eb.query and re.fullmatch(r'[a-z0-9][a-z0-9.-]{1,80}\.[a-z]{2,16}', hn_eb):
                 cand = f'https://{sp_eb.netloc}/tutor/'
-                # Only auto-populate when unset, or update port on the same trusted domain (prevents Host-header QR poisoning)
+                if self._is_placeholder_entry_url(cand):
+                    return
+                # Only update port when an explicit custom domain was already configured (prevents overwriting auto-LAN QR)
                 prev_hn = (urllib.parse.urlsplit(self._entry_url).hostname or '').lower().rstrip('.') if self._entry_url.startswith('https://') else ''
-                if not prev_hn or prev_hn == hn_eb:
+                if prev_hn and prev_hn == hn_eb:
                     if cand != self._entry_url:
                         self._entry_url = cand
                         self._save_prefs()
@@ -6440,8 +6540,13 @@ class PhoneStudioManager:
             'check_summary': (act.get('check_summary') or '') if hp else '',
             'check_error': (act.get('check_error') or '') if hp else '',
             'mobile_online': self.is_mobile_online(),
+            'entry_url': url,
             'entry_ready': url.startswith('https://') or url.startswith('http://'),
-            'entry_hint': '已接入专属 VPN 加密隧道（居家与外出通用）',
+            'entry_hint': (
+                '手机连家里 Wi-Fi，直接扫码'
+                if url.startswith('http://')
+                else ('手机连 VPN / 外网后扫码' if url.startswith('https://') else '请先连接家庭 Wi-Fi 或在后台填写入口网址')
+            ),
             'page_url': f"/api/tutor/phone_stage/page.jpg?id={act['id']}&seq={act['seq']}&rot={act['rotate']}" if hp else '',
         }
 
