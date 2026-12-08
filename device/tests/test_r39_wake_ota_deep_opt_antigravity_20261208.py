@@ -91,7 +91,7 @@ class WakeDeepAuditTests(unittest.TestCase):
         async def run():
             heard = mock.AsyncMock()
             call = types.SimpleNamespace(
-                backlog=None, kws=object(), _wake_cfg_seq=3, _wake_test_seq=10, _user_gen=2,
+                backlog=None, uploading=False, kws=object(), _wake_cfg_seq=3, _wake_test_seq=10, _user_gen=2,
                 verifier=None, keys=types.SimpleNamespace(mic_on=True), ring=None,
                 _wake_test_until=time.monotonic() + 10, _intercom_active=lambda: False, wake=heard,
             )

@@ -340,15 +340,18 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
                 self.assertFalse(published[-1][1]['ok'])
                 fc.verifier = None
 
-                # Active ring (starting during wake_test) bypasses wake_test and triggers normal wake()
+                # A trial trigger already in flight cannot turn into a request to stop an alarm.
                 fc.wake_calls.clear()
                 r_test3 = await cli.post('/api/settings/wake/test', json={'action': 'start'})
                 self.assertEqual(r_test3.status, 200)
                 fc.ring = 'alarm'
                 await fc.voice_wake('你好冰川', None)
+                self.assertEqual(fc.wake_calls, [])
+                # _ringing ends the test. A fresh wake after that can still stop the alarm.
+                fc.stop_wake_test()
+                await fc.voice_wake('你好冰川', None)
                 self.assertEqual(fc.wake_calls, ['voice'])
                 fc.ring = None
-                fc.stop_wake_test()
 
                 # Hardware mic switch off rejects starting wake_test with 409
                 fc.keys.mic_on = False
