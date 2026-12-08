@@ -299,7 +299,7 @@ class TutorLanQrTests(unittest.TestCase):
             self.assertTrue(ps_cls._is_placeholder_entry_url(bad), f'Should reject {bad!r}')
 
         for good in (
-            'http://192.168.50.229:18091/tutor/',
+            'http://192.168.1.88:18091/tutor/',
             'https://newap.top/tutor/',
         ):
             self.assertFalse(ps_cls._is_placeholder_entry_url(good), f'Should accept {good!r}')
@@ -313,10 +313,10 @@ class TutorLanQrTests(unittest.TestCase):
                  mock.patch.object(self.tut, 'STATE_DIR', tdp), \
                  mock.patch.dict(os.environ, {'TUTOR_MOBILE_URL': ''}, clear=False):
                 pm = self.tut.PhoneStudioManager()
-                with mock.patch.object(self.tut.PhoneStudioManager, '_detect_lan_entry_url', return_value='http://192.168.50.229:18091/tutor/'):
-                    self.assertEqual(pm.entry_url(), 'http://192.168.50.229:18091/tutor/')
+                with mock.patch.object(self.tut.PhoneStudioManager, '_detect_lan_entry_url', return_value='http://192.168.1.88:18091/tutor/'):
+                    self.assertEqual(pm.entry_url(), 'http://192.168.1.88:18091/tutor/')
                     pub = pm.public_state()
-                    self.assertEqual(pub.get('entry_url'), 'http://192.168.50.229:18091/tutor/')
+                    self.assertEqual(pub.get('entry_url'), 'http://192.168.1.88:18091/tutor/')
                     self.assertTrue(pub.get('entry_ready'))
                     self.assertIn('Wi-Fi', pub.get('entry_hint', ''))
 
@@ -327,6 +327,70 @@ class TutorLanQrTests(unittest.TestCase):
                 self.assertEqual(pm._entry_url, '')
                 pm.mark_mobile_seen('https://old.example')
                 self.assertEqual(pm._entry_url, '')
+
+    def test_dynamic_lan_detection_multi_subnet_and_ignores_vpn_tun_and_stale_ip(self):
+        ps_cls = self.tut.PhoneStudioManager
+        for good_ip in ('192.168.1.88', '192.168.31.102', '10.0.0.15', '172.16.20.9', '172.31.255.10'):
+            self.assertEqual(ps_cls._usable_lan_ip(good_ip), good_ip)
+        for bad_ip in ('172.16.42.1', '198.18.0.1', '100.64.0.1', '127.0.0.1', '169.254.1.5', '203.0.113.10', '8.8.8.8'):
+            self.assertEqual(ps_cls._usable_lan_ip(bad_ip), '', f'Should reject {bad_ip}')
+
+        prev_cache = getattr(ps_cls, '_lan_url_cache', None)
+        try:
+            # 1) Physical LAN interface (10.0.0.15) wins even when UDP route probe raises (offline LAN) or TUN exists
+            ps_cls._lan_url_cache = None
+            with mock.patch.object(
+                ps_cls, '_read_linux_iface_ipv4',
+                side_effect=lambda ifc: ('10.0.0.15', True) if ifc == 'wlan0' else ('', False),
+            ), mock.patch('socket.socket', side_effect=OSError('network unreachable')):
+                self.assertEqual(ps_cls._detect_lan_entry_url(), 'http://10.0.0.15:18091/tutor/')
+
+            # Switching network / DHCP lease updates URL when cache refreshes
+            ps_cls._lan_url_cache = None
+            with mock.patch.object(
+                ps_cls, '_read_linux_iface_ipv4',
+                side_effect=lambda ifc: ('172.16.20.9', True) if ifc == 'eth0' else ('', False),
+            ):
+                self.assertEqual(ps_cls._detect_lan_entry_url(), 'http://172.16.20.9:18091/tutor/')
+
+            # 2) ip -4 -o addr show fallback skips lo/usb/tun/docker/wg/tailscale/mihomo and picks real wireless LAN
+            ps_cls._lan_url_cache = None
+            fake_ip_out = '\n'.join([
+                '1: lo    inet 127.0.0.1/8 scope host lo\\',
+                '2: usb0    inet 172.16.42.1/24 scope global usb0\\',
+                '3: tun0    inet 10.8.0.2/24 scope global tun0\\',
+                '4: docker0    inet 172.17.0.1/16 scope global docker0\\',
+                '5: wg0    inet 10.66.66.2/24 scope global wg0\\',
+                '6: tailscale0    inet 100.64.1.2/32 scope global tailscale0\\',
+                '7: mihomo    inet 198.18.0.1/16 scope global mihomo\\',
+                '8: wlp2s0    inet 192.168.31.77/24 brd 192.168.31.255 scope global dynamic noprefixroute wlp2s0\\',
+            ])
+            fake_cp = subprocess.CompletedProcess(['ip', '-4', '-o', 'addr', 'show'], 0, stdout=fake_ip_out, stderr='')
+            with mock.patch.object(ps_cls, '_read_linux_iface_ipv4', return_value=('', False)), \
+                 mock.patch('subprocess.run', return_value=fake_cp):
+                self.assertEqual(ps_cls._detect_lan_entry_url(), 'http://192.168.31.77:18091/tutor/')
+
+            # 3) Stale saved LAN IP in prefs.json is overridden by live LAN IP, while custom HTTPS domain is preserved
+            with tempfile.TemporaryDirectory() as td:
+                tdp = pathlib.Path(td)
+                p_file = tdp / 'prefs.json'
+                p_file.write_text('{"mobile_entry_url": "http://192.168.1.50:18091/tutor/"}', encoding='utf-8')
+                with mock.patch.object(self.tut, 'PREFS_PATH', p_file), \
+                     mock.patch.object(self.tut, 'STATE_DIR', tdp), \
+                     mock.patch.dict(os.environ, {'TUTOR_MOBILE_URL': ''}, clear=False), \
+                     mock.patch.object(ps_cls, '_detect_lan_entry_url', return_value='http://10.0.0.15:18091/tutor/'):
+                    pm = ps_cls()
+                    self.assertEqual(pm.entry_url(), 'http://10.0.0.15:18091/tutor/')
+
+                p_file.write_text('{"mobile_entry_url": "https://tutor.mydomain.org/tutor/"}', encoding='utf-8')
+                with mock.patch.object(self.tut, 'PREFS_PATH', p_file), \
+                     mock.patch.object(self.tut, 'STATE_DIR', tdp), \
+                     mock.patch.dict(os.environ, {'TUTOR_MOBILE_URL': ''}, clear=False), \
+                     mock.patch.object(ps_cls, '_detect_lan_entry_url', return_value='http://10.0.0.15:18091/tutor/'):
+                    pm = ps_cls()
+                    self.assertEqual(pm.entry_url(), 'https://tutor.mydomain.org/tutor/')
+        finally:
+            ps_cls._lan_url_cache = prev_cache
 
     def test_live_device_tutor_lan_qr_and_clean_prefs(self):
         if not os.path.isdir('/run/systemd/system'):

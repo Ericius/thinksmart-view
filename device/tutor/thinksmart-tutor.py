@@ -5984,6 +5984,54 @@ class PhoneStudioManager:
                         return True
         return False
 
+    _RFC1918_NETS = (
+        ipaddress.ip_network('192.168.0.0/16'),
+        ipaddress.ip_network('10.0.0.0/8'),
+        ipaddress.ip_network('172.16.0.0/12'),
+    )
+    _PHYS_LAN_IFACES = ('wlan0', 'eth0', 'end0', 'wlan1', 'eth1', 'en0')
+    _VIRTUAL_IFACE_PREFIXES = (
+        'lo', 'usb', 'tun', 'tap', 'wg', 'tailscale', 'utun', 'docker',
+        'veth', 'br-', 'virbr', 'cni', 'flannel', 'meta', 'mihomo',
+        'singbox', 'clash', 'zt', 'dummy',
+    )
+
+    @classmethod
+    def _usable_lan_ip(cls, raw_ip: str) -> str:
+        try:
+            ip = ipaddress.ip_address(str(raw_ip or '').strip())
+        except ValueError:
+            return ''
+        if ip.version != 4:
+            return ''
+        s_ip = str(ip)
+        if s_ip == '172.16.42.1':
+            return ''
+        if any(ip in net for net in cls._RFC1918_NETS):
+            return s_ip
+        return ''
+
+    @classmethod
+    def _read_linux_iface_ipv4(cls, ifname: str) -> tuple:
+        if not sys.platform.startswith('linux') or not ifname:
+            return ('', False)
+        ifreq = struct.pack('256s', ifname.encode('ascii', 'ignore')[:15])
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                fd = sock.fileno()
+                flags = struct.unpack('H', fcntl.ioctl(fd, 0x8913, ifreq)[16:18])[0]
+                if not (flags & 0x1):
+                    return ('', False)
+                is_running = bool(flags & 0x40)
+                raw_ip = socket.inet_ntoa(fcntl.ioctl(fd, 0x8915, ifreq)[20:24])
+            finally:
+                sock.close()
+        except OSError:
+            return ('', False)
+        ip_s = cls._usable_lan_ip(raw_ip)
+        return (ip_s, is_running) if ip_s else ('', False)
+
     @classmethod
     def _detect_lan_entry_url(cls, port: int = 18091) -> str:
         now_m = time.monotonic()
@@ -5993,32 +6041,19 @@ class PhoneStudioManager:
             if (now_m - cached[0]) < ttl:
                 return cached[1]
 
-        def _usable_lan_ip(raw_ip: str) -> str:
-            try:
-                ip = ipaddress.ip_address(str(raw_ip or '').strip())
-            except ValueError:
-                return ''
-            if ip.version != 4 or ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
-                return ''
-            s_ip = str(ip)
-            if s_ip == '172.16.42.1':
-                return ''
-            return s_ip
-
         chosen = ''
-        for probe in (('114.114.114.114', 80), ('1.1.1.1', 80)):
-            try:
-                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                try:
-                    sock.connect(probe)
-                    cand = _usable_lan_ip(sock.getsockname()[0])
-                    if cand:
-                        chosen = cand
-                        break
-                finally:
-                    sock.close()
-            except OSError:
-                pass
+        up_fallback = ''
+        for iface in cls._PHYS_LAN_IFACES:
+            ip_s, is_running = cls._read_linux_iface_ipv4(iface)
+            if not ip_s:
+                continue
+            if is_running:
+                chosen = ip_s
+                break
+            if not up_fallback:
+                up_fallback = ip_s
+        if not chosen:
+            chosen = up_fallback
 
         if not chosen:
             try:
@@ -6032,11 +6067,11 @@ class PhoneStudioManager:
                     parts = line.split()
                     if len(parts) >= 4 and parts[2] == 'inet':
                         iface = parts[1].rstrip(':')
-                        if iface == 'lo' or iface.startswith('usb'):
+                        if iface == 'lo' or iface.startswith(cls._VIRTUAL_IFACE_PREFIXES):
                             continue
-                        ip_s = _usable_lan_ip(parts[3].split('/', 1)[0])
+                        ip_s = cls._usable_lan_ip(parts[3].split('/', 1)[0])
                         if ip_s:
-                            prio = 0 if iface.startswith(('wlan', 'eth', 'end', 'en')) else 1
+                            prio = 0 if iface.startswith(('wlan', 'wl', 'eth', 'end', 'en')) else 1
                             cands.append((prio, iface, ip_s))
                 if cands:
                     cands.sort()
@@ -6044,15 +6079,45 @@ class PhoneStudioManager:
             except Exception:
                 pass
 
+        if not chosen:
+            for probe in (('114.114.114.114', 80), ('1.1.1.1', 80)):
+                try:
+                    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    try:
+                        sock.connect(probe)
+                        cand = cls._usable_lan_ip(sock.getsockname()[0])
+                        if cand:
+                            chosen = cand
+                            break
+                    finally:
+                        sock.close()
+                except OSError:
+                    pass
+
         url = f'http://{chosen}:{int(port)}/tutor/' if chosen else ''
         cls._lan_url_cache = (now_m, url)
         return url
 
     def entry_url(self) -> str:
         self._sync_prefs_url()
+        lan_url = self._detect_lan_entry_url()
         if self._entry_url and not self._is_placeholder_entry_url(self._entry_url):
+            try:
+                sp = urllib.parse.urlsplit(self._entry_url)
+            except ValueError:
+                sp = None
+            if (
+                lan_url
+                and sp is not None
+                and sp.scheme == 'http'
+                and (sp.port or 80) == 18091
+                and sp.path.rstrip('/') == '/tutor'
+                and self._usable_lan_ip(sp.hostname or '')
+                and self._entry_url.rstrip('/') != lan_url.rstrip('/')
+            ):
+                return lan_url
             return self._entry_url
-        return self._detect_lan_entry_url() or '/tutor/'
+        return lan_url or '/tutor/'
 
     def mark_mobile_seen(self, entry_base: str = ''):
         self.last_mobile_mono = time.monotonic()

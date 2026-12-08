@@ -3579,7 +3579,7 @@ html[data-theme="light"] .hist-st.weak { color: #7a4706; }
       renderCoWriteBoard(false);
       if (manual) {
         if (currentView === 'phone') {
-          toast(phoneState.has_page ? '已同步最新手机作业页，可拖动绿框选题开讲' : '手机开启 VPN 后扫描左图二维码即可拍照传题');
+          toast(phoneState.has_page ? '已同步最新手机作业页，可拖动绿框选题开讲' : (phoneState.entry_hint ? `${phoneState.entry_hint}即可拍照传题` : '手机连家里 Wi-Fi 扫描左图二维码即可拍照传题'));
         } else {
           toast(camState.connected ? `已连接高拍仪：${camState.name}` : '未检测到 USB 高拍仪（底部 Type-C 需经带 5V 供电的拓展坞/OTG 线连接）');
         }
@@ -5963,6 +5963,8 @@ html[data-theme="light"] .hist-st.weak { color: #7a4706; }
         guideSub.textContent = `手机连家里 Wi-Fi 扫左边的码打开拍题页（${phoneState.entry_url}），可添加到手机桌面下次直接点开。`;
       } else if (phoneState.entry_url.startsWith('https://')) {
         guideSub.textContent = `手机扫左边的码打开拍题页（${phoneState.entry_url}），可添加到手机桌面下次直接点开。`;
+      } else {
+        guideSub.textContent = '请先将设备连上家里 Wi-Fi，连网后二维码会自动更新为本机内网拍题地址。';
       }
     }
     const qrImg = $('phoneQrImg');
