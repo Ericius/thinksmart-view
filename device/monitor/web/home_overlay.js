@@ -1046,7 +1046,7 @@
     return true;
   }
   function scheduleSubEvict(entry) {
-    if (!entry || entry.port !== '8096' || !window.__tsAllowSubEvict) return;
+    if (!entry || entry.port !== '8096' || window.__tsAllowSubEvict === false) return;
     const evictUrl = entry.url;
     clearTimeout(subEvictTimers.get(evictUrl));
     subEvictTimers.set(evictUrl, setTimeout(() => {
@@ -1140,10 +1140,9 @@
     prewarmScheduled = true;
     // Staggered idle prewarm: QQ音乐 (:8091), Server Monitor skeleton (:8092/ with ts-monitor-prewarm
     // which reads static /assets/servers.json ONLY — never /api/state, keeping Nezha WS 100% idle!),
-    // and Brightness (:8092/display). Every dock item opens in <1ms on first tap!
+    // and Brightness (:8092/display). AI讲题 (:8096) is socket-activated on demand so it is NOT prewarmed at boot.
     setTimeout(() => prewarmSub('http://127.0.0.1:8091/', 'QQ音乐', 'ts-prewarm'), 1100);
     setTimeout(() => prewarmSub('http://127.0.0.1:8092/', '服务器监控', 'ts-monitor-prewarm'), 1700);
-    setTimeout(() => prewarmSub('http://127.0.0.1:8096/', 'AI讲题', 'ts-tutor-prewarm'), 2300);
     clearTimeout(srvBadgeTimer);
     srvBadgeTimer = setTimeout(pollServerBadge, 3200);
   }

@@ -3139,14 +3139,14 @@ print("R15_CLI_OK")
         self.assertTrue(any(x['name'] == '苏州' for x in hh), hh)
 
     def test_16_system_speed_and_ram_residency(self):
-        # 1. Resident systemd units & live active daemons
+        # 1. Socket-activated idle auto-sleep systemd units & live listening sockets
         tut_unit = Path('/etc/systemd/system/thinksmart-tutor.service').read_text(encoding='utf-8')
         adm_unit = Path('/etc/systemd/system/thinksmart-admin.service').read_text(encoding='utf-8')
-        self.assertIn('TUTOR_IDLE_EXIT_SEC=0', tut_unit)
-        self.assertIn('ADMIN_IDLE_EXIT_SEC=0', adm_unit)
-        for svc in ('thinksmart-tutor.service', 'thinksmart-admin.service'):
-            st = subprocess.run(['systemctl', 'is-active', svc], capture_output=True, text=True, timeout=5)
-            self.assertEqual(st.stdout.strip(), 'active', f'{svc} should stay resident active')
+        self.assertIn('TUTOR_IDLE_EXIT_SEC=300', tut_unit)
+        self.assertIn('ADMIN_IDLE_EXIT_SEC=300', adm_unit)
+        for sock in ('thinksmart-tutor.socket', 'thinksmart-admin.socket'):
+            st = subprocess.run(['systemctl', 'is-active', sock], capture_output=True, text=True, timeout=5)
+            self.assertEqual(st.stdout.strip(), 'active', f'{sock} should stay active listening')
 
         # 2. WebKit2GTK memory configuration (default backward-compat + kiosk.conf 680MB/0.65/0.85)
         kiosk_src = Path('/usr/local/bin/thinksmart-kiosk.py').read_text(encoding='utf-8')
@@ -3157,10 +3157,10 @@ print("R15_CLI_OK")
         self.assertIn('WEBKIT_MEM_CONS=0.65', kconf)
         self.assertIn('WEBKIT_MEM_STRICT=0.85', kconf)
 
-        # 3. Sub-page WebView prewarm & resident retention
+        # 3. Sub-page WebView: tutor not boot-prewarmed, hidden tutor iframe evicted after 3 min
         ov_js = Path('/usr/local/share/thinksmart-monitor/home_overlay.js').read_text(encoding='utf-8')
-        self.assertIn("prewarmSub('http://127.0.0.1:8096/', 'AI讲题', 'ts-tutor-prewarm')", ov_js)
-        self.assertIn('!window.__tsAllowSubEvict', ov_js)
+        self.assertNotIn("prewarmSub('http://127.0.0.1:8096/'", ov_js)
+        self.assertIn('window.__tsAllowSubEvict === false', ov_js)
         tut_html = Path('/usr/local/share/thinksmart-tutor/index.html').read_text(encoding='utf-8')
         self.assertIn("let subVis = window.name !== 'ts-tutor-prewarm';", tut_html)
 

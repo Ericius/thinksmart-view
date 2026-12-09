@@ -9,7 +9,7 @@ Type=simple
 User=ubuntu
 Group=ubuntu
 ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-admin.py
-Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 ADMIN_IDLE_EXIT_SEC=0
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 ADMIN_IDLE_EXIT_SEC=300
 # mihomo 的密钥只在 root 能读的配置里：systemd 启动时把配置复制给本服务（只本服务能读），浏览器拿不到
 LoadCredential=mihomo.yaml:/etc/mihomo/config.yaml
 LoadCredential=proxy.secret:/etc/thinksmart-admin-proxy.secret
@@ -45,6 +45,3 @@ MemoryHigh=160M
 MemoryMax=220M
 TasksMax=48
 Nice=5
-
-[Install]
-WantedBy=multi-user.target

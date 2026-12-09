@@ -287,8 +287,8 @@ class TestSixMonthHardening(unittest.TestCase):
         adm_path = _resolve('/usr/local/bin/thinksmart-admin.py', 'admin/thinksmart-admin.py')
         adm_src = adm_path.read_text('utf-8')
         adm_svc = _resolve('/etc/systemd/system/thinksmart-admin.service', 'configs/systemd-system/thinksmart-admin.service').read_text('utf-8')
-        # Preserve test_round6 residency invariant
-        self.assertIn('ADMIN_IDLE_EXIT_SEC=0', adm_svc)
+        # Socket-activated idle auto-sleep (300s) with periodic deep trim while active
+        self.assertIn('ADMIN_IDLE_EXIT_SEC=300', adm_svc)
         self.assertIn("_STORAGE_CACHE['data'] = None", adm_src)
         self.assertIn('idle_elapsed >= 900.0', adm_src)
         self.assertIn('admin.auth.purge_expired', adm_src)

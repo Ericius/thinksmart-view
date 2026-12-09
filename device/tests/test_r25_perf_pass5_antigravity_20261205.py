@@ -351,8 +351,8 @@ class TestPass5PerformanceAndUx(unittest.TestCase):
 
         ov_js = _resolve("/usr/local/share/thinksmart-monitor/home_overlay.js", "monitor/web/home_overlay.js").read_text(encoding="utf-8")
         self.assertIn("addEventListener('ts-voice-msg'", ov_js)
-        self.assertIn("prewarmSub('http://127.0.0.1:8096/', 'AI讲题', 'ts-tutor-prewarm')", ov_js)
-        self.assertIn("!window.__tsAllowSubEvict", ov_js)
+        self.assertNotIn("prewarmSub('http://127.0.0.1:8096/'", ov_js)
+        self.assertIn("window.__tsAllowSubEvict === false", ov_js)
         self.assertIn("xiaozhiPrewarm", ov_js)
 
     @unittest.skipUnless(HAS_AIOHTTP, "aiohttp required")
