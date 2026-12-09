@@ -9,7 +9,7 @@
 [![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04%20ARM64-E95420)](https://github.com/justhalfbit/thinksmart-ubuntu-image)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
-[简体中文](README.md) | **English** · [Setup Guide](docs/USER_GUIDE_EN.md) · [Install](#brand-new-machine-complete-installation-guide) · [OTA Updates](#release-history--one-click-ota-updates)
+[简体中文](README.md) | **English** · [Setup Guide](docs/USER_GUIDE_EN.md) · [Install](#brand-new-machine-complete-installation-guide) · [OTA Updates](#one-click-ota-updates)
 
 <p>
 Turn a Lenovo <b>ThinkSmart View (<code>CD-18781Y</code>: APQ8053 / 2GB RAM / 8GB eMMC / 8" <code>1280×800</code> IPS Touch Display / TAS5782M Hi-Fi Amp / Dual DMIC / Front Camera / Accelerometer)</b><br/>
@@ -49,8 +49,8 @@ into a standalone <b>Ubuntu 24.04 + Wayland (Weston) + PipeWire</b> voice deskto
 | --- | --- | :---: | --- |
 | **Brand-New / Factory Firmware** | Flash `Ubuntu 24.04` via EDL, then run one-shot installer | 20–25 min | [Stage 1: Flash Ubuntu Base](#stage-1-flash-base-ubuntu-2404-image-15-min) |
 | **Already Running `thinksmart-ubuntu-image`** | `git clone` and run `install.sh --apply` | 2–3 min | [Stage 2: One-Shot Deploy](#stage-2-one-shot-full-stack-deployment-23-min) |
-| **Running `v1.0.2` – `v1.0.4`** | Tap **Settings → System → Check Update → Update Now** | 1–2 min | [Release History & OTA](#release-history--one-click-ota-updates) |
-| **Older `v1.0.0` / `v1.0.1`** | Run one-time OTA updater bootstrap, then upgrade in UI | ~2 min | [Expand SSH Bootstrap](#release-history--one-click-ota-updates) |
+| **Running `v1.0.2` – `v1.0.4`** | Tap **Settings → System → Check Update → Update Now** | 1–2 min | [Release History & OTA](#one-click-ota-updates) |
+| **Older `v1.0.0` / `v1.0.1`** | Run one-time OTA updater bootstrap, then upgrade in UI | ~2 min | [Expand SSH Bootstrap](#one-click-ota-updates) |
 
 > [!TIP]
 > **Standalone Ready at $0 (No Mac Required)**: Offline Chinese keyword spotting (`Sherpa-ONNX`), local ASR, and **14 free EdgeTTS voices** run directly on the Lenovo unit. Add just **1 cloud LLM API key** (e.g., Zhipu's free `glm-4-flash`, DeepSeek, or Qwen) to unlock every core feature. The Apple Silicon Mac companion is strictly optional for local voice cloning and local vision inference.
@@ -217,19 +217,10 @@ Current Stable Release: **`v1.0.5`**
 
 ---
 
-## Release History & One-Click OTA Updates
-
-| Version | Highlights | Upgrade Path |
-| --- | --- | --- |
-| **`v1.0.5`** | Redesigned touch **Settings → Network** (Wi-Fi/IP/Gateway/DNS/Proxy status card, custom DNS presets & probing, HTTP/SOCKS5/PAC proxy with automatic rollback); AI Tutor slow vision prefill timeout linkage; Plugin Center `Not Installed` badges; centered NAS `Back to Albums` button; wake-trial isolation & OTA recovery/preflight hardening | `v1.0.2`–`v1.0.4`: one-click in UI |
-| **`v1.0.4`** | Community fixes (#5/#8/#9 & PR #10): track `data/.config.example.yaml` + `install.sh` fallback; Plugin Center support for absent optional units (`mihomo.service`); Admin display fallback directly to `:8090` when monitor disabled; configurable AI Tutor LLM/vision timeouts; stricter wake-trial isolation & OTA commit pinning | `v1.0.2`/`v1.0.3`: one-click in UI |
-| **`v1.0.3`** | Custom 4–5 char Chinese wake words (polyphone tones, anti-false-wake, 18s trial test) & new presets (`你好小智 / 小爱同学 / 你好豆包`); Intercom `CAP_SETUID` + WebRTC AEC3; AI Tutor real LAN IP QR upload; r28 UI font/button overhaul; nightly OTA & checksum hardening | `v1.0.2`: one-click in UI |
-| **`v1.0.2`** | OpenSubsonic / Navidrome NAS lossless music + unified Local Library tab; zero-jitter touch keyboard; protected config OTA & emergency rollback; Plugin Center lock hardening | `v1.0.0`/`v1.0.1`: run one-time SSH bootstrap below first |
-| **`v1.0.1`** | GitHub Stable Release OTA updater & rollback, AI Tutor & Plugin Center enhancements | — |
-| **`v1.0.0`** | Initial native unified full-stack release | — |
+## One-Click OTA Updates
 
 > [!NOTE]
-> **Upgrading from `v1.0.2`+**: Tap **Settings → System → Check Update → Update Now** on the touchscreen (or in Web Admin). Takes ~1–2 minutes and preserves all local settings, API keys, Wi-Fi, wake words, alarms, and chat history.
+> **Upgrading from `v1.0.2`+**: Tap **Settings → System → Check Update → Update Now** on the touchscreen (or in Web Admin). Takes ~1–2 minutes and preserves all local settings, API keys, Wi-Fi, wake words, alarms, and chat history. Full changelogs are published under [GitHub Releases](https://github.com/fubin0478/thinksmart-view/releases).
 
 <details>
 <summary>⚠️ Upgrading from <code>v1.0.0</code> / <code>v1.0.1</code> to <code>v1.0.5</code> (One-Time SSH OTA Bootstrap, No Reflash Required)</summary>
