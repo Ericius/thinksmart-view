@@ -3669,7 +3669,7 @@ class IntercomServer:
                                     and -2.0 <= time.time() - float(at_v) <= 15.0
                                 ):
                                     lux = max(0.0, float(lux_v))
-                                    curve = ((0.1, 0), (0.3, 40), (0.8, 65), (1.5, 85), (2.0, 100))
+                                    curve = ((0.1, 0), (0.35, 25), (1.0, 45), (4.0, 70), (15.0, 100))
                                     pct = float(curve[-1][1])
                                     if lux <= curve[0][0]:
                                         pct = float(curve[0][1])

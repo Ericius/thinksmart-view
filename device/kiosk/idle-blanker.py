@@ -58,10 +58,11 @@ PROC_ROOT       = Path("/proc")
 ALS_DEADBAND     = 65      # only adjust if target differs by this much
 # Automatic brightness as (sensor lux, panel %) anchors, interpolated on a log scale; the panel %
 # maps to the backlight exactly like the user's manual level (0% = 1400 ... 100% = 4095).
-# The VCNL4200 sits behind the dark bezel and reads far below true room light: on 2026-11-04
-# 15:17 ordinary daytime indoor light read ~2.4 lux and the user said 100% felt right there;
-# on 2026-11-05 the user lowered the dark-room floor to the manual slider's 0%.
-AUTO_CURVE       = ((0.1, 0), (0.3, 40), (0.8, 65), (1.5, 85), (2.0, 100))
+# The VCNL4200 sits behind the dark bezel and reads far below true room light: on 2026-11-05
+# the user lowered the dark-room floor to 0% (0.1 lux); on 2026-12-09 the user noted ordinary
+# daytime indoor light (~4.0 lux, previously pegged at 100%) is too bright and ~70% feels right,
+# leaving headroom up to 15.0 lux -> 100%.
+AUTO_CURVE       = ((0.1, 0), (0.35, 25), (1.0, 45), (4.0, 70), (15.0, 100))
 _AUTO_CURVE_LOG  = tuple(
     (x0, y0, x1, y1, math.log10(x0), math.log10(x1) - math.log10(x0))
     for (x0, y0), (x1, y1) in zip(AUTO_CURVE, AUTO_CURVE[1:])

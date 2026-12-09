@@ -40,7 +40,7 @@ MIRROR_FLAG_PATH = Path("/run/user/1000/uxplay-mirroring-active")
 INTERCOM_FLAG_PATH = Path("/run/user/1000/intercom-call-active")
 SLEEP_DIM_BRIGHTNESS = 1600
 MAX_BRIGHTNESS = 4095
-AUTO_CURVE = ((0.1, 0), (0.3, 40), (0.8, 65), (1.5, 85), (2.0, 100))
+AUTO_CURVE = ((0.1, 0), (0.35, 25), (1.0, 45), (4.0, 70), (15.0, 100))
 PROC_ROOT = Path("/proc")
 _UID = os.getuid()
 
