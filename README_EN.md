@@ -73,8 +73,6 @@ Current Stable Release: **`v1.0.5`**
 
 ## Live UI Showcase
 
-### A. 10-Section Settings · Custom Wake · Network & `v1.0.5` OTA
-
 <table>
   <tr>
     <td width="50%" align="center">
@@ -99,112 +97,17 @@ Current Stable Release: **`v1.0.5`**
 </table>
 
 <details>
-<summary>Expand: Custom DNS, Dark Home, Sound/AirPlay & Pinyin City Search</summary>
+<summary>Expand More Screens: Study Toolbox · Portrait Views · Web Admin · Nezha Monitor</summary>
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <b>Custom DNS Presets & Probe</b><br/>
-      <img src="docs/images/v105-dns-config.png" alt="Custom DNS Presets and Probe" width="100%" />
-    </td>
-    <td width="50%" align="center">
-      <b>Dark Unified Home</b><br/>
-      <img src="docs/images/fusion-home-landscape.png" alt="Dark Home" width="100%" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <b>Sound & AirPlay Settings</b><br/>
-      <img src="docs/images/settings-9sec-sound.png" alt="Sound Settings" width="100%" />
-    </td>
-    <td width="50%" align="center">
-      <b>Pinyin City Search</b><br/>
-      <img src="docs/images/settings-weather-search.png" alt="Weather City Search" width="100%" />
-    </td>
-  </tr>
-</table>
-
-</details>
-
-### B. AI Blackboard QR Upload & 4-in-1 Study Toolbox
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <b>Phone QR Upload (Real LAN IP)</b><br/>
-      <img src="docs/images/v103-tutor-qr-light.png" alt="AI Tutor QR Upload" width="100%" />
-    </td>
-    <td width="50%" align="center">
+    <td width="33.33%" align="center">
       <b>English Dict & 48-IPA Board</b><br/>
       <img src="docs/images/toolbox-dict.png" alt="English Dictionary" width="100%" />
     </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
+    <td width="33.33%" align="center">
       <b>Scientific Calculator</b><br/>
       <img src="docs/images/toolbox-calc.png" alt="Scientific Calculator" width="100%" />
-    </td>
-    <td width="50%" align="center">
-      <b>31-Currency Live FX</b><br/>
-      <img src="docs/images/toolbox-fx.png" alt="Live FX Converter" width="100%" />
-    </td>
-  </tr>
-</table>
-
-<details>
-<summary>Expand: Portrait Views (<code>800×1280</code> Blackboard · Doc-Cam Co-Write · Home · Dictionary)</summary>
-
-<table>
-  <tr>
-    <td width="25%" align="center">
-      <b>Portrait Blackboard</b><br/>
-      <img src="docs/images/tutor-portrait-blackboard.png" alt="Portrait AI Blackboard" width="100%" />
-    </td>
-    <td width="25%" align="center">
-      <b>Doc-Cam Co-Write</b><br/>
-      <img src="docs/images/tutor-doccam-cowrite.png" alt="USB Doc-Cam Co-Write" width="100%" />
-    </td>
-    <td width="25%" align="center">
-      <b>Portrait Home</b><br/>
-      <img src="docs/images/fusion-home-portrait.png" alt="Portrait Home" width="100%" />
-    </td>
-    <td width="25%" align="center">
-      <b>Portrait Dictionary</b><br/>
-      <img src="docs/images/toolbox-portrait-dict.png" alt="Portrait Dictionary" width="100%" />
-    </td>
-  </tr>
-</table>
-
-</details>
-
-### C. Unified Web Admin (`:18091/admin/`) & Media / Server Dashboards
-
-<table>
-  <tr>
-    <td width="33.33%" align="center">
-      <b>Unified LLM & WAN Gate</b><br/>
-      <img src="docs/images/admin-settings-llm.png" alt="Admin LLM Settings" width="100%" />
-    </td>
-    <td width="33.33%" align="center">
-      <b>3-Tier AI Tutor Models</b><br/>
-      <img src="docs/images/admin-settings-tutor.png" alt="Admin AI Tutor Settings" width="100%" />
-    </td>
-    <td width="33.33%" align="center">
-      <b>EdgeTTS & Offline ASR</b><br/>
-      <img src="docs/images/admin-settings-voice.png" alt="Admin Voice Settings" width="100%" />
-    </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="33.33%" align="center">
-      <b>QQ Music & 76 Radio Streams</b><br/>
-      <img src="docs/images/music-radio.jpg" alt="Lossless Music and Radio" width="100%" />
-    </td>
-    <td width="33.33%" align="center">
-      <b>Pomodoro & Soundscapes</b><br/>
-      <img src="docs/images/focus-soundscape.jpg" alt="Focus and Soundscape" width="100%" />
     </td>
     <td width="33.33%" align="center">
       <b>Nezha Server Monitor</b><br/>
@@ -212,6 +115,38 @@ Current Stable Release: **`v1.0.5`**
     </td>
   </tr>
 </table>
+
+<table>
+  <tr>
+    <td width="33.33%" align="center">
+      <b>Portrait Blackboard</b><br/>
+      <img src="docs/images/tutor-portrait-blackboard.png" alt="Portrait AI Blackboard" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>Doc-Cam Co-Write</b><br/>
+      <img src="docs/images/tutor-doccam-cowrite.png" alt="USB Doc-Cam Co-Write" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>Portrait Home</b><br/>
+      <img src="docs/images/fusion-home-portrait.png" alt="Portrait Home" width="100%" />
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <b>Admin Unified LLM Hub</b><br/>
+      <img src="docs/images/admin-settings-llm.png" alt="Admin LLM Settings" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>3-Tier AI Tutor Models</b><br/>
+      <img src="docs/images/admin-settings-tutor.png" alt="Admin AI Tutor Settings" width="100%" />
+    </td>
+  </tr>
+</table>
+
+</details>
 
 ---
 

@@ -73,8 +73,6 @@
 
 ## 实机成品界面画廊
 
-### A. 10 分区触控设置 · 自定义唤醒 · 网络与 `v1.0.5` 一键 OTA
-
 <table>
   <tr>
     <td width="50%" align="center">
@@ -99,114 +97,17 @@
 </table>
 
 <details>
-<summary>点击展开：自定义 DNS、深色融合主页、声音/AirPlay 与天气拼音搜城</summary>
+<summary>点击展开更多实机界面：桌面工具箱 · 立式竖屏 · 管理后台 · 哪吒探针</summary>
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <b>自定义 DNS 预设与探测</b><br/>
-      <img src="docs/images/v105-dns-config.png" alt="自定义 DNS 预设与探测" width="100%" />
-    </td>
-    <td width="50%" align="center">
-      <b>深色融合主页</b><br/>
-      <img src="docs/images/fusion-home-landscape.png" alt="深色融合主页" width="100%" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <b>声音与 AirPlay 设置</b><br/>
-      <img src="docs/images/settings-9sec-sound.png" alt="声音与 AirPlay 设置" width="100%" />
-    </td>
-    <td width="50%" align="center">
-      <b>天气拼音搜城</b><br/>
-      <img src="docs/images/settings-weather-search.png" alt="天气拼音搜城" width="100%" />
-    </td>
-  </tr>
-</table>
-
-</details>
-
-### B. AI 讲题扫码传图 & 四合一桌面工具箱
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <b>AI 讲题手机扫码传图（真局域网 IP）</b><br/>
-      <img src="docs/images/v103-tutor-qr-light.png" alt="AI 讲题手机扫码传图（真局域网 IP）" width="100%" />
-    </td>
-    <td width="50%" align="center">
+    <td width="33.33%" align="center">
       <b>英语词典与 48 音标</b><br/>
       <img src="docs/images/toolbox-dict.png" alt="英语词典与 48 音标" width="100%" />
     </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
+    <td width="33.33%" align="center">
       <b>科学计算器</b><br/>
       <img src="docs/images/toolbox-calc.png" alt="科学计算器" width="100%" />
-    </td>
-    <td width="50%" align="center">
-      <b>31 币种实时汇率</b><br/>
-      <img src="docs/images/toolbox-fx.png" alt="31 币种实时汇率" width="100%" />
-    </td>
-  </tr>
-</table>
-
-<details>
-<summary>点击展开：立式竖屏视图（<code>800×1280</code> 动态黑板 · 高拍仪伴写 · 竖屏主页 · 词典键盘）</summary>
-
-<table>
-  <tr>
-    <td width="25%" align="center">
-      <b>立式动态黑板</b><br/>
-      <img src="docs/images/tutor-portrait-blackboard.png" alt="竖版动态电子黑板" width="100%" />
-    </td>
-    <td width="25%" align="center">
-      <b>高拍仪静默伴写</b><br/>
-      <img src="docs/images/tutor-doccam-cowrite.png" alt="高拍仪静默伴写" width="100%" />
-    </td>
-    <td width="25%" align="center">
-      <b>立式桌面主页</b><br/>
-      <img src="docs/images/fusion-home-portrait.png" alt="立式竖屏主页" width="100%" />
-    </td>
-    <td width="25%" align="center">
-      <b>立式词典键盘</b><br/>
-      <img src="docs/images/toolbox-portrait-dict.png" alt="立式竖屏词典" width="100%" />
-    </td>
-  </tr>
-</table>
-
-> 工具箱支持深浅双主题与小智语音直达（如：「你好小智，查一下英语单词 perseverance」「打开生词本」「美金汇率换算」）。
-
-</details>
-
-### C. 统一管理后台（`:18091/admin/`）· 音乐电台 · 专注声景 · 哪吒探针
-
-<table>
-  <tr>
-    <td width="33.33%" align="center">
-      <b>大模型总控与外网门控</b><br/>
-      <img src="docs/images/admin-settings-llm.png" alt="管理后台大模型总控" width="100%" />
-    </td>
-    <td width="33.33%" align="center">
-      <b>AI 讲题 3 档模型</b><br/>
-      <img src="docs/images/admin-settings-tutor.png" alt="AI讲题独立模型配置" width="100%" />
-    </td>
-    <td width="33.33%" align="center">
-      <b>EdgeTTS 与离线识别</b><br/>
-      <img src="docs/images/admin-settings-voice.png" alt="语音合成与离线识别" width="100%" />
-    </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="33.33%" align="center">
-      <b>QQ 音乐与 76 路电台</b><br/>
-      <img src="docs/images/music-radio.jpg" alt="QQ音乐与高清电台" width="100%" />
-    </td>
-    <td width="33.33%" align="center">
-      <b>专注计时与助眠声景</b><br/>
-      <img src="docs/images/focus-soundscape.jpg" alt="专注计时与自然声景" width="100%" />
     </td>
     <td width="33.33%" align="center">
       <b>哪吒服务器监控看板</b><br/>
@@ -214,6 +115,38 @@
     </td>
   </tr>
 </table>
+
+<table>
+  <tr>
+    <td width="33.33%" align="center">
+      <b>立式动态黑板</b><br/>
+      <img src="docs/images/tutor-portrait-blackboard.png" alt="竖版动态电子黑板" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>高拍仪静默伴写</b><br/>
+      <img src="docs/images/tutor-doccam-cowrite.png" alt="高拍仪静默伴写" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>立式桌面主页</b><br/>
+      <img src="docs/images/fusion-home-portrait.png" alt="立式竖屏主页" width="100%" />
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <b>管理后台大模型总控</b><br/>
+      <img src="docs/images/admin-settings-llm.png" alt="管理后台大模型总控" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>AI 讲题 3 档模型</b><br/>
+      <img src="docs/images/admin-settings-tutor.png" alt="AI讲题独立模型配置" width="100%" />
+    </td>
+  </tr>
+</table>
+
+</details>
 
 ---
 
