@@ -9,7 +9,7 @@
 [![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04%20ARM64-E95420)](https://github.com/justhalfbit/thinksmart-ubuntu-image)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
-[简体中文](README.md) | **English** · [Setup Guide](docs/USER_GUIDE_EN.md) · [Install](#brand-new-machine-complete-installation-guide) · [OTA Updates](#one-click-ota-updates)
+[简体中文](README.md) | **English** · [Setup Guide](docs/USER_GUIDE_EN.md) · [Install](#brand-new-machine-complete-installation-guide)
 
 <p>
 Turn a Lenovo <b>ThinkSmart View (<code>CD-18781Y</code>: APQ8053 / 2GB RAM / 8GB eMMC / 8" <code>1280×800</code> IPS Touch Display / TAS5782M Hi-Fi Amp / Dual DMIC / Front Camera / Accelerometer)</b><br/>
@@ -22,21 +22,21 @@ into a standalone <b>Ubuntu 24.04 + Wayland (Weston) + PipeWire</b> voice deskto
   <tr>
     <td width="50%" align="center">
       <b>Unified Home</b><br/>
-      <img src="docs/images/v103-home-light.png" alt="Unified Home Light" width="100%" />
+      <img src="docs/images/v103-home-light.png" alt="Unified Home" width="100%" />
     </td>
     <td width="50%" align="center">
-      <b>Custom Wake Words · Trial Test</b><br/>
-      <img src="docs/images/v103-custom-wakeword.png" alt="Custom Wake Words and Trial Test" width="100%" />
+      <b>NAS Lossless Music</b><br/>
+      <img src="docs/images/v103-nas-music.png" alt="NAS Lossless Music" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <b>Settings → Network · Wi-Fi / DNS / Proxy</b><br/>
-      <img src="docs/images/v105-wifi-network.png" alt="Redesigned Network Settings" width="100%" />
+      <b>Dynamic Capsule + Rich Cards</b><br/>
+      <img src="docs/images/fusion-voice-capsule.png" alt="Dynamic Capsule + Rich Cards" width="100%" />
     </td>
     <td width="50%" align="center">
-      <b>NAS Lossless Library · r28 UI</b><br/>
-      <img src="docs/images/v103-nas-music.png" alt="NAS Lossless Music Library" width="100%" />
+      <b>Landscape Dynamic Blackboard</b><br/>
+      <img src="docs/images/tutor-landscape-blackboard.png" alt="Landscape Dynamic Blackboard" width="100%" />
     </td>
   </tr>
 </table>
@@ -49,8 +49,7 @@ into a standalone <b>Ubuntu 24.04 + Wayland (Weston) + PipeWire</b> voice deskto
 | --- | --- | :---: | --- |
 | **Brand-New / Factory Firmware** | Flash `Ubuntu 24.04` via EDL, then run one-shot installer | 20–25 min | [Stage 1: Flash Ubuntu Base](#stage-1-flash-base-ubuntu-2404-image-15-min) |
 | **Already Running `thinksmart-ubuntu-image`** | `git clone` and run `install.sh --apply` | 2–3 min | [Stage 2: One-Shot Deploy](#stage-2-one-shot-full-stack-deployment-23-min) |
-| **Running `v1.0.2` – `v1.0.4`** | Tap **Settings → System → Check Update → Update Now** | 1–2 min | [Release History & OTA](#one-click-ota-updates) |
-| **Older `v1.0.0` / `v1.0.1`** | Run one-time OTA updater bootstrap, then upgrade in UI | ~2 min | [Expand SSH Bootstrap](#one-click-ota-updates) |
+| **Already Running ThinkSmart View** | Tap **Settings → System → Check Update → Update Now** | 1–2 min | [GitHub Releases](https://github.com/fubin0478/thinksmart-view/releases) |
 
 > [!TIP]
 > **Standalone Ready at $0 (No Mac Required)**: Offline Chinese keyword spotting (`Sherpa-ONNX`), local ASR, and **14 free EdgeTTS voices** run directly on the Lenovo unit. Add just **1 cloud LLM API key** (e.g., Zhipu's free `glm-4-flash`, DeepSeek, or Qwen) to unlock every core feature. The Apple Silicon Mac companion is strictly optional for local voice cloning and local vision inference.
@@ -74,17 +73,17 @@ Current Stable Release: **`v1.0.5`**
 
 ## Live UI Showcase
 
-### A. Dynamic Capsule · Custom DNS · Plugin Center & `v1.0.5` OTA
+### A. 10-Section Settings · Custom Wake · Network & `v1.0.5` OTA
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <b>Dynamic Capsule + Rich Cards</b><br/>
-      <img src="docs/images/fusion-voice-capsule.png" alt="Dynamic Voice Capsule" width="100%" />
+      <b>Custom Wake Words · Trial Test</b><br/>
+      <img src="docs/images/v103-custom-wakeword.png" alt="Custom Wake Words and Trial Test" width="100%" />
     </td>
     <td width="50%" align="center">
-      <b>Custom DNS Presets & Probe</b><br/>
-      <img src="docs/images/v105-dns-config.png" alt="Custom DNS Presets and Probe" width="100%" />
+      <b>Settings → Network · Wi-Fi / DNS / Proxy</b><br/>
+      <img src="docs/images/v105-wifi-network.png" alt="Settings Network Wi-Fi DNS Proxy" width="100%" />
     </td>
   </tr>
   <tr>
@@ -100,19 +99,25 @@ Current Stable Release: **`v1.0.5`**
 </table>
 
 <details>
-<summary>Expand: Dark Home View, Sound/AirPlay & Pinyin City Search</summary>
+<summary>Expand: Custom DNS, Dark Home, Sound/AirPlay & Pinyin City Search</summary>
 
 <table>
   <tr>
-    <td width="33.33%" align="center">
+    <td width="50%" align="center">
+      <b>Custom DNS Presets & Probe</b><br/>
+      <img src="docs/images/v105-dns-config.png" alt="Custom DNS Presets and Probe" width="100%" />
+    </td>
+    <td width="50%" align="center">
       <b>Dark Unified Home</b><br/>
       <img src="docs/images/fusion-home-landscape.png" alt="Dark Home" width="100%" />
     </td>
-    <td width="33.33%" align="center">
+  </tr>
+  <tr>
+    <td width="50%" align="center">
       <b>Sound & AirPlay Settings</b><br/>
       <img src="docs/images/settings-9sec-sound.png" alt="Sound Settings" width="100%" />
     </td>
-    <td width="33.33%" align="center">
+    <td width="50%" align="center">
       <b>Pinyin City Search</b><br/>
       <img src="docs/images/settings-weather-search.png" alt="Weather City Search" width="100%" />
     </td>
@@ -121,7 +126,7 @@ Current Stable Release: **`v1.0.5`**
 
 </details>
 
-### B. AI Blackboard Tutor & 4-in-1 Study Toolbox
+### B. AI Blackboard QR Upload & 4-in-1 Study Toolbox
 
 <table>
   <tr>
@@ -130,23 +135,16 @@ Current Stable Release: **`v1.0.5`**
       <img src="docs/images/v103-tutor-qr-light.png" alt="AI Tutor QR Upload" width="100%" />
     </td>
     <td width="50%" align="center">
-      <b>Landscape Dynamic Blackboard</b><br/>
-      <img src="docs/images/tutor-landscape-blackboard.png" alt="Landscape Blackboard" width="100%" />
-    </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="33.33%" align="center">
       <b>English Dict & 48-IPA Board</b><br/>
       <img src="docs/images/toolbox-dict.png" alt="English Dictionary" width="100%" />
     </td>
-    <td width="33.33%" align="center">
+  </tr>
+  <tr>
+    <td width="50%" align="center">
       <b>Scientific Calculator</b><br/>
       <img src="docs/images/toolbox-calc.png" alt="Scientific Calculator" width="100%" />
     </td>
-    <td width="33.33%" align="center">
+    <td width="50%" align="center">
       <b>31-Currency Live FX</b><br/>
       <img src="docs/images/toolbox-fx.png" alt="Live FX Converter" width="100%" />
     </td>
@@ -214,36 +212,6 @@ Current Stable Release: **`v1.0.5`**
     </td>
   </tr>
 </table>
-
----
-
-## One-Click OTA Updates
-
-> [!NOTE]
-> **Upgrading from `v1.0.2`+**: Tap **Settings → System → Check Update → Update Now** on the touchscreen (or in Web Admin). Takes ~1–2 minutes and preserves all local settings, API keys, Wi-Fi, wake words, alarms, and chat history. Full changelogs are published under [GitHub Releases](https://github.com/fubin0478/thinksmart-view/releases).
-
-<details>
-<summary>⚠️ Upgrading from <code>v1.0.0</code> / <code>v1.0.1</code> to <code>v1.0.5</code> (One-Time SSH OTA Bootstrap, No Reflash Required)</summary>
-
-Units running `v1.0.0` or `v1.0.1` contain an older pre-flight check bug that parses the extensionless Bash script `thinksmart-airplay-tune` as Python. Run this one-time SSH command to update the local OTA updater first, then one-click upgrade to `v1.0.5` in the UI:
-
-```bash
-bash -c '
-set -e
-PROXY=""
-(echo > /dev/tcp/127.0.0.1/7890) 2>/dev/null && PROXY="-x http://127.0.0.1:7890"
-BASE="https://raw.githubusercontent.com/fubin0478/thinksmart-view/v1.0.5/device/system"
-curl -fsSL $PROXY "$BASE/bin/thinksmart_ota.py" -o /tmp/thinksmart_ota.py || curl -fsSL "$BASE/bin/thinksmart_ota.py" -o /tmp/thinksmart_ota.py
-curl -fsSL $PROXY "$BASE/sbin/thinksmart-ota-ctl" -o /tmp/thinksmart-ota-ctl || curl -fsSL "$BASE/sbin/thinksmart-ota-ctl" -o /tmp/thinksmart-ota-ctl
-python3 -B -c "import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text(encoding=sys.argv[1])) for p in sys.argv[2:]]" utf-8 /tmp/thinksmart_ota.py /tmp/thinksmart-ota-ctl
-sudo install -m 0644 /tmp/thinksmart_ota.py /usr/local/bin/thinksmart_ota.py
-sudo install -m 0755 /tmp/thinksmart-ota-ctl /usr/local/sbin/thinksmart-ota-ctl
-rm -f /tmp/thinksmart_ota.py /tmp/thinksmart-ota-ctl
-echo "OTA updater updated! Now open Settings -> System on the device to install v1.0.5."
-'
-```
-
-</details>
 
 ---
 

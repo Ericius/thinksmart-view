@@ -9,7 +9,7 @@
 [![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04%20ARM64-E95420)](https://github.com/justhalfbit/thinksmart-ubuntu-image)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
-**简体中文** | [English](README_EN.md) · [配置指南](docs/USER_GUIDE.md) · [安装教程](#全新机器从零安装完整指南) · [在线更新](#在线-ota-更新)
+**简体中文** | [English](README_EN.md) · [配置指南](docs/USER_GUIDE.md) · [安装教程](#全新机器从零安装完整指南)
 
 <p>
 将闲置联想 <b>ThinkSmart View（<code>CD-18781Y</code>：APQ8053 / 2GB RAM / 8GB eMMC / 8" <code>1280×800</code> 触控屏 / TAS5782M Hi-Fi 功放 / 双数字麦 / 前置摄像头 / 重力传感器）</b><br/>
@@ -25,18 +25,18 @@
       <img src="docs/images/v103-home-light.png" alt="融合桌面主页" width="100%" />
     </td>
     <td width="50%" align="center">
-      <b>自定义唤醒词 · 试喊检测</b><br/>
-      <img src="docs/images/v103-custom-wakeword.png" alt="自定义唤醒词与试喊检测" width="100%" />
+      <b>NAS 无损曲库 · 音乐页</b><br/>
+      <img src="docs/images/v103-nas-music.png" alt="NAS 无损曲库 · 音乐页" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <b>设置 → 网络 · Wi-Fi / DNS / 代理</b><br/>
-      <img src="docs/images/v105-wifi-network.png" alt="全新设置网络界面" width="100%" />
+      <b>灵动胶囊与富媒体卡片</b><br/>
+      <img src="docs/images/fusion-voice-capsule.png" alt="灵动胶囊与富媒体卡片" width="100%" />
     </td>
     <td width="50%" align="center">
-      <b>NAS 无损曲库 · r28 大字</b><br/>
-      <img src="docs/images/v103-nas-music.png" alt="NAS 无损曲库与大字界面" width="100%" />
+      <b>横版动态电子黑板</b><br/>
+      <img src="docs/images/tutor-landscape-blackboard.png" alt="横版动态电子黑板" width="100%" />
     </td>
   </tr>
 </table>
@@ -49,8 +49,7 @@
 | --- | --- | :---: | --- |
 | **原厂未拆封 / 原厂系统新机** | EDL 刷入 `Ubuntu 24.04` 底包 + 一键部署全栈脚本 | 20～25 分钟 | [从零安装第一阶段](#第一阶段原厂新机刷入-ubuntu-2404-底包约-15-分钟) |
 | **已刷好 `thinksmart-ubuntu-image`** | 直接 `git clone` 并运行 `install.sh --apply` | 2～3 分钟 | [一键全量安装](#第二阶段一键安装本仓库一体化全栈系统约-23-分钟) |
-| **已在运行 `v1.0.2` ～ `v1.0.4`** | 大屏「设置 → 系统 → 检查更新 → 立即更新」原地升级 | 1～2 分钟 | [查看 OTA 升级说明](#在线-ota-更新) |
-| **老版本 `v1.0.0` / `v1.0.1`** | 先执行一次更新器过渡脚本，再在界面一键升 `v1.0.5` | 约 2 分钟 | [展开过渡升级命令](#在线-ota-更新) |
+| **已在运行本系统** | 大屏「设置 → 系统 → 检查更新 → 立即更新」原地升级 | 1～2 分钟 | [GitHub Releases](https://github.com/fubin0478/thinksmart-view/releases) |
 
 > [!TIP]
 > **零 Mac 依赖 · 0 元即可起步**：机器端已内置离线中文唤醒（`Sherpa-ONNX`）、离线语音识别与 **14 种免费 EdgeTTS 音色**。无需电脑或 Mac 伴侣即可 100% 独立使用；只需在管理后台填入 **1 个云端大模型 API Key**（如智谱免费 `glm-4-flash` / DeepSeek / 通义千问），日常即可完整体验全部功能。Apple Silicon Mac 伴侣仅用于可选的本地语音克隆与本地视觉推理。
@@ -74,45 +73,51 @@
 
 ## 实机成品界面画廊
 
-### A. 灵动胶囊 · 自定义 DNS · 插件中心与 `v1.0.5` 一键 OTA
+### A. 10 分区触控设置 · 自定义唤醒 · 网络与 `v1.0.5` 一键 OTA
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <b>灵动胶囊与富媒体卡片</b><br/>
-      <img src="docs/images/fusion-voice-capsule.png" alt="灵动胶囊与富媒体卡片" width="100%" />
+      <b>自定义唤醒词 · 试喊检测</b><br/>
+      <img src="docs/images/v103-custom-wakeword.png" alt="自定义唤醒词 · 试喊检测" width="100%" />
     </td>
     <td width="50%" align="center">
-      <b>自定义 DNS 预设与探测</b><br/>
-      <img src="docs/images/v105-dns-config.png" alt="自定义DNS预设与探测" width="100%" />
+      <b>设置 → 网络 · Wi-Fi / DNS / 代理</b><br/>
+      <img src="docs/images/v105-wifi-network.png" alt="设置 → 网络 · Wi-Fi / DNS / 代理" width="100%" />
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
       <b>插件中心 15 项开关与内存</b><br/>
-      <img src="docs/images/v103-plugins-center.png" alt="插件中心开关与内存管理" width="100%" />
+      <img src="docs/images/v103-plugins-center.png" alt="插件中心 15 项开关与内存" width="100%" />
     </td>
     <td width="50%" align="center">
       <b>系统 v1.0.5 一键在线更新</b><br/>
-      <img src="docs/images/v105-ota-system.png" alt="系统版本与GitHub在线更新v105" width="100%" />
+      <img src="docs/images/v105-ota-system.png" alt="系统 v1.0.5 一键在线更新" width="100%" />
     </td>
   </tr>
 </table>
 
 <details>
-<summary>点击展开：深色融合主页、声音/AirPlay 设置与天气拼音搜城</summary>
+<summary>点击展开：自定义 DNS、深色融合主页、声音/AirPlay 与天气拼音搜城</summary>
 
 <table>
   <tr>
-    <td width="33.33%" align="center">
+    <td width="50%" align="center">
+      <b>自定义 DNS 预设与探测</b><br/>
+      <img src="docs/images/v105-dns-config.png" alt="自定义 DNS 预设与探测" width="100%" />
+    </td>
+    <td width="50%" align="center">
       <b>深色融合主页</b><br/>
       <img src="docs/images/fusion-home-landscape.png" alt="深色融合主页" width="100%" />
     </td>
-    <td width="33.33%" align="center">
+  </tr>
+  <tr>
+    <td width="50%" align="center">
       <b>声音与 AirPlay 设置</b><br/>
-      <img src="docs/images/settings-9sec-sound.png" alt="声音与投屏设置" width="100%" />
+      <img src="docs/images/settings-9sec-sound.png" alt="声音与 AirPlay 设置" width="100%" />
     </td>
-    <td width="33.33%" align="center">
+    <td width="50%" align="center">
       <b>天气拼音搜城</b><br/>
       <img src="docs/images/settings-weather-search.png" alt="天气拼音搜城" width="100%" />
     </td>
@@ -121,34 +126,27 @@
 
 </details>
 
-### B. AI 拍题黑板老师 & 四合一桌面工具箱
+### B. AI 讲题扫码传图 & 四合一桌面工具箱
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <b>手机扫码传图（真局域网 IP）</b><br/>
-      <img src="docs/images/v103-tutor-qr-light.png" alt="AI讲题手机扫码传图" width="100%" />
+      <b>AI 讲题手机扫码传图（真局域网 IP）</b><br/>
+      <img src="docs/images/v103-tutor-qr-light.png" alt="AI 讲题手机扫码传图（真局域网 IP）" width="100%" />
     </td>
     <td width="50%" align="center">
-      <b>横版动态电子黑板</b><br/>
-      <img src="docs/images/tutor-landscape-blackboard.png" alt="横版电子黑板" width="100%" />
+      <b>英语词典与 48 音标</b><br/>
+      <img src="docs/images/toolbox-dict.png" alt="英语词典与 48 音标" width="100%" />
     </td>
   </tr>
-</table>
-
-<table>
   <tr>
-    <td width="33.33%" align="center">
-      <b>英语词典与 48 音标</b><br/>
-      <img src="docs/images/toolbox-dict.png" alt="英语词典与触控大键盘" width="100%" />
-    </td>
-    <td width="33.33%" align="center">
+    <td width="50%" align="center">
       <b>科学计算器</b><br/>
       <img src="docs/images/toolbox-calc.png" alt="科学计算器" width="100%" />
     </td>
-    <td width="33.33%" align="center">
+    <td width="50%" align="center">
       <b>31 币种实时汇率</b><br/>
-      <img src="docs/images/toolbox-fx.png" alt="全球31币种实时汇率" width="100%" />
+      <img src="docs/images/toolbox-fx.png" alt="31 币种实时汇率" width="100%" />
     </td>
   </tr>
 </table>
@@ -216,36 +214,6 @@
     </td>
   </tr>
 </table>
-
----
-
-## 在线 OTA 更新
-
-> [!NOTE]
-> **`v1.0.2` 及以上版本升级**：直接在设备大屏 **「设置 → 系统 → 检查更新 → 立即更新」**（或在统一后台「系统与设备」页面点击检查并安装），全程约 1～2 分钟，自动平滑重启且**完整保留 API Key、Wi-Fi、唤醒词、闹钟与聊天记录**。完整更新日志见 [GitHub Releases](https://github.com/fubin0478/thinksmart-view/releases)。
-
-<details>
-<summary>⚠️ <code>v1.0.0</code> / <code>v1.0.1</code> 设备升级到 <code>v1.0.5</code> 必看（一次性过渡步骤，无需刷机）</summary>
-
-`v1.0.0` / `v1.0.1` 设备本地自带的旧版 OTA 更新器会把无扩展名的 Bash 脚本 `thinksmart-airplay-tune` 误当成 Python 解析，导致界面直接点更新时报错。只需通过 SSH 登录设备执行下面这组一次性升级更新器命令（已含代理探测、语法预检与权限保护），即可在界面一键直升 `v1.0.5` 正式版：
-
-```bash
-bash -c '
-set -e
-PROXY=""
-(echo > /dev/tcp/127.0.0.1/7890) 2>/dev/null && PROXY="-x http://127.0.0.1:7890"
-BASE="https://raw.githubusercontent.com/fubin0478/thinksmart-view/v1.0.5/device/system"
-curl -fsSL $PROXY "$BASE/bin/thinksmart_ota.py" -o /tmp/thinksmart_ota.py || curl -fsSL "$BASE/bin/thinksmart_ota.py" -o /tmp/thinksmart_ota.py
-curl -fsSL $PROXY "$BASE/sbin/thinksmart-ota-ctl" -o /tmp/thinksmart-ota-ctl || curl -fsSL "$BASE/sbin/thinksmart-ota-ctl" -o /tmp/thinksmart-ota-ctl
-python3 -B -c "import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text(encoding=sys.argv[1])) for p in sys.argv[2:]]" utf-8 /tmp/thinksmart_ota.py /tmp/thinksmart-ota-ctl
-sudo install -m 0644 /tmp/thinksmart_ota.py /usr/local/bin/thinksmart_ota.py
-sudo install -m 0755 /tmp/thinksmart-ota-ctl /usr/local/sbin/thinksmart-ota-ctl
-rm -f /tmp/thinksmart_ota.py /tmp/thinksmart-ota-ctl
-echo "OTA 更新器升级完成！请前往设备「设置 → 系统」或管理后台点击「检查更新 → 立即更新」。"
-'
-```
-
-</details>
 
 ---
 
