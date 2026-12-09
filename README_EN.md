@@ -58,7 +58,7 @@ Pick the path that matches your device:
 
 ## Features
 
-> Features of the current stable release, **v1.0.5**.
+> Features of the current stable release, **v1.0.6**.
 
 ### 🎙️ Voice assistant & custom wake words
 
