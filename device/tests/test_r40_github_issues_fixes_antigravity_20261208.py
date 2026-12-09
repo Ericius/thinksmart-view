@@ -36,6 +36,8 @@ CTL_PATH = (DEV_DIR / 'system' / 'sbin' / 'thinksmart-plugin-ctl') if IS_REPO el
 PLUGINS_PATH = (DEV_DIR / 'system' / 'bin' / 'thinksmart_plugins.py') if IS_REPO else Path('/usr/local/bin/thinksmart_plugins.py')
 ADMIN_PY = (DEV_DIR / 'admin' / 'thinksmart-admin.py') if IS_REPO else Path('/usr/local/bin/thinksmart-admin.py')
 ADMIN_HTML = (DEV_DIR / 'admin' / 'web' / 'index.html') if IS_REPO else Path('/usr/local/share/thinksmart-admin/index.html')
+SETTINGS_JS = (DEV_DIR / 'xiaozhi-client' / 'web' / 'v2' / 'settings.js') if IS_REPO else Path('/opt/thinksmart/client/1.0.0-self/web/v2/settings.js')
+V2_CSS = (DEV_DIR / 'xiaozhi-client' / 'web' / 'v2' / 'app.css') if IS_REPO else Path('/opt/thinksmart/client/1.0.0-self/web/v2/app.css')
 TUTOR_PY = (DEV_DIR / 'tutor' / 'thinksmart-tutor.py') if IS_REPO else Path('/usr/local/bin/thinksmart-tutor.py')
 INSTALL_SH = (DEV_DIR / 'install.sh') if IS_REPO else None
 HUB_EXAMPLE_CFG = (
@@ -178,10 +180,17 @@ class Issue8And9AdminAndTutorTests(unittest.TestCase):
         self.assertEqual(t_text['first_content_s'], 52.0)
 
         t_img = T.resolve_llm_timeouts({}, has_image=True, use_mode='fast')
+        self.assertGreaterEqual(t_img['first_token_s'], 60.0)
         self.assertGreaterEqual(t_img['first_content_s'], 110.0)
         self.assertGreaterEqual(t_img['http_total_s'], 240.0)
         self.assertGreaterEqual(t_img['chunk_idle_s'], 60.0)
         self.assertGreaterEqual(t_img['vision_bridge_s'], 110.0)
+
+        r_slow = T.resolve_llm_timeouts({'llm_timeouts': {'image': {'first_content_s': 180}}}, has_image=True, use_mode='fast')
+        self.assertEqual(r_slow['first_token_s'], 180.0)
+        self.assertEqual(r_slow['sock_read_s'], 180.0)
+        self.assertEqual(r_slow['chat_once_s'], 180.0)
+        self.assertGreaterEqual(r_slow['http_total_s'], 190.0)
 
         custom_prefs = {
             'llm_timeouts': {
@@ -198,9 +207,14 @@ class Issue8And9AdminAndTutorTests(unittest.TestCase):
         self.assertEqual(r_txt['sock_read_s'], 95.0)
 
         r_img = T.resolve_llm_timeouts(custom_prefs, has_image=True, use_mode='fast')
+        self.assertEqual(r_img['first_token_s'], 40.0)
         self.assertEqual(r_img['first_content_s'], 180.0)
         self.assertEqual(r_img['http_total_s'], 190.0)  # enforced >= first_content_s + 10
         self.assertEqual(r_img['vision_bridge_s'], 190.0)
+
+        tutor_src = TUTOR_PY.read_text(encoding='utf-8')
+        self.assertIn('read_wait = max(0.05, rem_w)', tutor_src)
+        self.assertIn('fb_wait = max(0.05, fb_rem_w)', tutor_src)
 
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / 'prefs.json'
@@ -326,8 +340,10 @@ class Issue8And9AdminAndTutorTests(unittest.TestCase):
                         saved_prefs = json.loads((A.TUTOR_STATE / 'prefs.json').read_text(encoding='utf-8'))
                         self.assertEqual(saved_prefs['llm_timeouts']['text']['first_content_s'], 48)
                         self.assertEqual(saved_prefs['llm_timeouts']['image']['first_content_s'], 150)
+                        self.assertEqual(saved_prefs['llm_timeouts']['image']['first_token_s'], 150)
                         self.assertEqual(saved_prefs['llm_timeouts']['image']['http_total_s'], 320)
                         self.assertEqual(saved_prefs['llm_timeouts']['image']['vision_bridge_s'], 150)
+                        self.assertEqual(saved_prefs['llm_timeouts']['image']['chat_once_s'], 150)
                     finally:
                         await cli.close()
                 finally:
@@ -347,12 +363,21 @@ class Issue8And9AdminAndTutorTests(unittest.TestCase):
 
     def test_admin_frontend_syntax_and_markers(self):
         adm_html = ADMIN_HTML.read_text(encoding='utf-8')
-        for marker in ('tutImgFirstSec', 'tutImgTotalSec', 'tutChunkIdleSec'):
+        for marker in ('tutImgFirstSec', 'tutImgTotalSec', 'tutChunkIdleSec', 'it.installed === false', '未安装'):
             self.assertIn(marker, adm_html)
         self.assertNotIn('var(--ink)', adm_html)
         for st in re.finditer(r'<style[^>]*>(.*?)</style>', adm_html, re.S):
             for m in re.finditer(r'(\d+\.\d+)\s*px', st.group(1)):
                 self.fail(f'Decimal px in admin index.html: {m.group(0)}')
+
+        settings_js = SETTINGS_JS.read_text(encoding='utf-8')
+        self.assertIn('it.installed === false', settings_js)
+        self.assertIn('plg-miss', settings_js)
+        v2_css = V2_CSS.read_text(encoding='utf-8')
+        self.assertIn('.plg-miss', v2_css)
+        for m in re.finditer(r'(\d+\.\d+)\s*px', v2_css):
+            self.fail(f'Decimal px in v2 app.css: {m.group(0)}')
+
         for p in (CTL_PATH, ADMIN_PY, TUTOR_PY):
             ast.parse(p.read_text(encoding='utf-8'), filename=str(p))
 
@@ -370,6 +395,8 @@ class Issue8And9AdminAndTutorTests(unittest.TestCase):
                 if code:
                     _r, exc = ctx.check_syntax(code, len(code.encode('utf-8')), mode, f'admin#{i}', 1)
                     self.assertIsNone(exc, f'admin#{i} JS syntax error: {exc}')
+            _r2, exc2 = ctx.check_syntax(settings_js, len(settings_js.encode('utf-8')), mode, 'settings.js', 1)
+            self.assertIsNone(exc2, f'settings.js JS syntax error: {exc2}')
 
 
 if __name__ == '__main__':

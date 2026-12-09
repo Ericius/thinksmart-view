@@ -1158,7 +1158,8 @@ body.live-radio #progTrack { cursor: default; }
 .rep-bar .sec-actions { margin-left: auto; }
 .rep-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 320px; }
 .rep-back {
-  height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line);
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; text-align: center;
+  height: 40px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line);
   background: var(--panel-2); color: var(--text); font-size: 14px; line-height: 20px; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0;
 }
 .rep-back:active { transform: scale(0.96); }
@@ -1166,6 +1167,7 @@ body.live-radio #progTrack { cursor: default; }
 .rep-title { font-size: 18px; line-height: 24px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rep-sub { font-size: 13px; line-height: 18px; font-weight: 400; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rep-sort-btn {
+  display: inline-flex; align-items: center; justify-content: center; text-align: center;
   height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line);
   background: var(--panel-2); color: var(--text); font-size: 13px; line-height: 20px; font-weight: 700; cursor: pointer; white-space: nowrap;
 }
@@ -1369,9 +1371,10 @@ html[data-theme="light"] .row-sub .lib-fmt-pill { background: #e8e1d5; color: va
 .lib-bar-sub { font-size: 15px; line-height: 20px; font-weight: 400; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-bar .sec-actions { margin-left: auto; flex-wrap: wrap; }
 .lib-sort-pill {
+  display: inline-flex; align-items: center; justify-content: center; text-align: center;
   height: 34px; padding: 0 12px; border-radius: 10px; cursor: pointer; flex-shrink: 0;
   border: 1px solid rgba(61, 220, 151, 0.48); background: #142b20; color: #8ff0c4;
-  font-size: 15px; line-height: 32px; font-weight: 700; white-space: nowrap;
+  font-size: 15px; line-height: 20px; font-weight: 700; white-space: nowrap;
 }
 .lib-sort-pill:active { background: #1c3d2d; }
 .lib-sort-pill.ghost { border-color: var(--line); background: var(--panel-2); color: var(--text); }
@@ -1441,8 +1444,8 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
 #radioChips .chip { padding: 0 13px; }
 .btn-green, .btn-ghost, .btn-voice { font-size: 17px; }
 .rep-sort-btn { height: 44px; padding: 0 14px; font-size: 16px; }
-.rep-back { font-size: 16px; }
-.lib-sort-pill { height: 44px; padding: 0 14px; border-radius: 12px; font-size: 16px; line-height: 42px; }
+.rep-back { height: 44px; padding: 0 14px; font-size: 16px; }
+.lib-sort-pill { height: 44px; padding: 0 14px; border-radius: 12px; font-size: 16px; line-height: 20px; }
 .radio-dsp-pill { height: 40px; padding: 0 12px; border-radius: 12px; font-size: 16px; line-height: 38px; }
 .hero-s, #toplistDesc, #radioHeroSub, .lib-bar-sub, .row-sub, .rc-sub, .rep-sub, .lib-src-sub, .sub-album-sub { font-size: 16px; }
 .pl-name { font-size: 16px; }

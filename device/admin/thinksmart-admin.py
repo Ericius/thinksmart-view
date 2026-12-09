@@ -5991,10 +5991,12 @@ class Admin:
                             if not isinstance(lt_img, dict):
                                 lt_img = {}
                             lt_img['first_content_s'] = t_img_fc
+                            lt_img['first_token_s'] = min(300, t_img_fc)
                             lt_img['http_total_s'] = t_img_tot
                             lt_img['chunk_idle_s'] = t_chk_idle
                             lt_img['vision_bridge_s'] = t_img_fc
                             lt_img['ocr_fallback_s'] = max(t_img_fc, min(420, t_img_tot))
+                            lt_img['chat_once_s'] = min(300, t_img_fc)
                             lt['image'] = lt_img
                             prefs['llm_timeouts'] = lt
                         next_cam = (prefs.get('cam_rotate'), prefs.get('cam_zoom'), prefs.get('cam_bright'))

@@ -7075,10 +7075,13 @@ function renderPlugins(data) {
   const list = Array.isArray(data.plugins) ? data.plugins : [];
   const effFlags = data.flags || rawFlags;
   const renderRow = it => {
-    const on = !!it.enabled && effFlags[it.id] !== false;
+    const notInst = it.kind === 'service' && it.installed === false;
+    const on = !notInst && !!it.enabled && effFlags[it.id] !== false;
     let badgeHtml = '';
     if (it.kind === 'service') {
-      if (it.active === true) {
+      if (notInst) {
+        badgeHtml = '<span class="pill warn"><i></i>未安装</span>';
+      } else if (it.active === true) {
         const memTxt = it.pss_mb != null ? ` · ${it.pss_mb} MB` : '';
         badgeHtml = `<span class="pill ok"><i></i>运行中${esc(memTxt)}</span>`;
       } else if (it.active === false && !on) {
@@ -7092,7 +7095,7 @@ function renderPlugins(data) {
       badgeHtml = on ? `<span class="pill ok"><i></i>已显示</span>` : `<span class="pill">已隐藏</span>`;
     }
     const warnHtml = (it.warn && on) ? `<div class="plg-warn">${esc(it.warn)}</div>` : '';
-    return `<div class="plg-row">
+    return `<div class="plg-row${notInst ? ' muted' : ''}">
       <div class="plg-info">
         <div class="plg-title"><span>${esc(it.name)}</span>${badgeHtml}</div>
         <div class="plg-desc">${esc(it.desc)}</div>${warnHtml}

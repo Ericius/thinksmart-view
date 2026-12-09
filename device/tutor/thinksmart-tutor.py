@@ -1525,7 +1525,7 @@ _TUTOR_TIMEOUT_DEFAULTS = {
         'chat_once_s': 42.0,
     },
     'image': {
-        'first_token_s': 35.0,
+        'first_token_s': 60.0,
         'first_content_s': 110.0,
         'chunk_idle_s': 60.0,
         'http_total_s': 240.0,
@@ -1556,6 +1556,7 @@ def resolve_llm_timeouts(prefs: object, *, has_image: bool = False, use_mode: st
         for k, v in _TUTOR_TIMEOUT_DEFAULTS['image'].items():
             out[k] = max(out[k], v)
 
+    explicit_keys: set[str] = set()
     lt = prefs.get('llm_timeouts') if isinstance(prefs, dict) else None
     if isinstance(lt, dict):
         def _apply_bucket(src: object):
@@ -1571,14 +1572,24 @@ def resolve_llm_timeouts(prefs: object, *, has_image: bool = False, use_mode: st
                     continue
                 if fv == fv and abs(fv) != float('inf'):
                     out[key] = max(lo, min(hi, fv))
+                    explicit_keys.add(key)
 
         _apply_bucket(lt)
         _apply_bucket(lt.get('deep' if use_mode == 'deep' else 'text'))
         if has_image:
             _apply_bucket(lt.get('image'))
 
+    if has_image and 'first_content_s' in explicit_keys:
+        if 'first_token_s' not in explicit_keys:
+            out['first_token_s'] = max(out['first_token_s'], min(out['first_content_s'], _TUTOR_TIMEOUT_BOUNDS['first_token_s'][1]))
+        if 'chat_once_s' not in explicit_keys:
+            out['chat_once_s'] = max(out['chat_once_s'], min(out['first_content_s'], _TUTOR_TIMEOUT_BOUNDS['chat_once_s'][1]))
+
     out['first_content_s'] = max(out['first_content_s'], out['first_token_s'])
-    out['sock_read_s'] = max(out['sock_read_s'], min(out['chunk_idle_s'], _TUTOR_TIMEOUT_BOUNDS['sock_read_s'][1]))
+    out['sock_read_s'] = max(
+        out['sock_read_s'],
+        min(max(out['chunk_idle_s'], out['first_token_s']), _TUTOR_TIMEOUT_BOUNDS['sock_read_s'][1]),
+    )
     out['http_total_s'] = max(
         out['http_total_s'],
         min(_TUTOR_TIMEOUT_BOUNDS['http_total_s'][1], max(out['first_content_s'], out['first_token_s']) + 10.0),
@@ -14007,7 +14018,6 @@ class TutorEngine:
             timeout_s = t_cfg['chat_once_s']
         else:
             timeout_s = max(float(timeout_s), t_cfg['chat_once_s']) if has_img else float(timeout_s)
-        has_img = _msgs_have_image(messages)
         targets = self._iter_llm_targets(kind, images=has_img)
         if has_img:
             await self._ensure_mac_for_images(targets)
@@ -15343,7 +15353,7 @@ class TutorEngine:
                                 rem_w = first_tok_deadline - time.monotonic()
                                 if rem_w <= 0:
                                     raise asyncio.TimeoutError('first_token_timeout')
-                                read_wait = min(chunk_idle_limit, max(0.05, rem_w))
+                                read_wait = max(0.05, rem_w)
                             elif not got_first_content:
                                 rem_c = first_content_deadline - time.monotonic()
                                 if rem_c <= 0:
@@ -15512,7 +15522,7 @@ class TutorEngine:
                                             fb_rem_w = fb_tok_deadline - time.monotonic()
                                             if fb_rem_w <= 0:
                                                 raise asyncio.TimeoutError('fallback_first_token_timeout')
-                                            fb_wait = min(fb_idle_limit, max(0.05, fb_rem_w))
+                                            fb_wait = max(0.05, fb_rem_w)
                                         else:
                                             fb_wait = fb_idle_limit
                                         if hasattr(resp_fb.content, 'readany'):
