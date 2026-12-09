@@ -2600,8 +2600,9 @@ function tickClock() {
     t.innerHTML = '<span class="hh"></span><span class="colon">:</span><span class="mm"></span>';
     hhEl = t.querySelector('.hh'); mmEl = t.querySelector('.mm');
   }
-  if (hh !== lastHH) { hhEl.textContent = hh; if (lastHH) replay(hhEl, 'tick'); lastHH = hh; }
-  if (mm !== lastMM) { mmEl.textContent = mm; if (lastMM) replay(mmEl, 'tick'); lastMM = mm; }
+  const anim = !document.body.classList.contains('still');
+  if (hh !== lastHH) { hhEl.textContent = hh; if (lastHH && anim) replay(hhEl, 'tick'); else hhEl.classList.remove('tick'); lastHH = hh; }
+  if (mm !== lastMM) { mmEl.textContent = mm; if (lastMM && anim) replay(mmEl, 'tick'); else mmEl.classList.remove('tick'); lastMM = mm; }
   setText($('date'), `${d.getMonth() + 1}月${d.getDate()}日 ${WEEK[d.getDay()]}`);
   setText($('tpClock'), `${hh}:${mm}`); setText($('trClock'), `${hh}:${mm}`); setText($('ntClock'), `${hh}:${mm}`); setText($('wpClock'), `${hh}:${mm}`); setText($('cpClock'), `${hh}:${mm}`); setText($('tlClock'), `${hh}:${mm}`);
   if ($('mpClock')) setText($('mpClock'), `${hh}:${mm}`);
@@ -8038,7 +8039,10 @@ function armAmbient() {
   if (wasStill) document.body.classList.remove('still');
   if (visible) {
     ambientT = setTimeout(() => { ambientT = 0; document.body.classList.add('still'); }, 30000);
-    if (wasStill && !pollBusy) { clearTimeout(pollT); pollT = setTimeout(poll, 120); }
+    if (wasStill) {
+      if (Math.floor(Date.now() / 60000) !== lastClockMin) tickClock();
+      if (!pollBusy) { clearTimeout(pollT); pollT = setTimeout(poll, 120); }
+    }
   }
 }
 for (const ev of ['pointerdown', 'touchstart', 'keydown']) addEventListener(ev, armAmbient, { capture: true, passive: true });

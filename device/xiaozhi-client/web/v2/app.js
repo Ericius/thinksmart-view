@@ -25,8 +25,10 @@ const SUGGEST = [
 ];
 
 /* ---- clock ---- */
+let _xzClockMin = -1;
 function tick() {
   const now = new Date();
+  _xzClockMin = Math.floor(now.getTime() / 60000);
   const hm = pad(now.getHours()) + ':' + pad(now.getMinutes());
   for (const id of ['setClock', 'bigTime', 'ringTime']) if ($(id).textContent !== hm) $(id).textContent = hm;
   const day = `${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK[now.getDay()]}`;
@@ -2367,7 +2369,10 @@ if (window.__tsPlugins) applySettingsPluginVisibility(window.__tsPlugins);
 
 function connectEvents() {
   const es = new EventSource('/events');
-  for (const [name, fn] of Object.entries(handlers)) es.addEventListener(name, e => fn(JSON.parse(e.data)));
+  for (const [name, fn] of Object.entries(handlers)) es.addEventListener(name, e => {
+    fn(JSON.parse(e.data));
+    if (name === 'status' && Math.floor(Date.now() / 60000) !== _xzClockMin) scheduleXzClock();
+  });
 }
 
 /* ---- buttons ---- */
@@ -2465,6 +2470,8 @@ function scheduleXzClock() {
 }
 scheduleXzClock();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleXzClock(); });
+const _syncXzClockOnWake = () => { if (Math.floor(Date.now() / 60000) !== _xzClockMin) scheduleXzClock(); };
+for (const ev of ['pointerdown', 'touchstart']) addEventListener(ev, _syncXzClockOnWake, { capture: true, passive: true });
 renderStatus();
 renderThread();
 connectEvents();

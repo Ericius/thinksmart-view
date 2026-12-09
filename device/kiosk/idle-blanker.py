@@ -52,6 +52,7 @@ ALS_PATH         = "/tmp/als_lux"
 ALS_INTERVAL     = 3.0     # seconds between ALS adjustments
 ALS_WAKE_COOL    = 4.0      # seconds after wake before ALS kicks in
 RENDER_RECHECK   = 2.0      # catch a renderer replaced while the screen is blank
+CLOCK_PULSE_SECONDS = 1.5   # brief quiet unpause at each minute boundary so the clock updates while blanked
 _EXTRA_SELECT_FDS = []
 PROC_ROOT       = Path("/proc")
 ALS_DEADBAND     = 65      # only adjust if target differs by this much
@@ -137,7 +138,7 @@ def write_user_brightness(val: int):
 _BLANK_PAUSE_MEMO = [0.0, ()]
 
 
-def set_blank_render_paused(paused: bool):
+def set_blank_render_paused(paused: bool, quiet: bool = False):
     """Pause WebKitWebProcess when screen is dark; resume when waking (unless AirPlay/Intercom owns screen)."""
     if not paused and (MIRROR_FLAG_PATH.exists() or INTERCOM_FLAG_PATH.exists()):
         return
@@ -207,7 +208,7 @@ def set_blank_render_paused(paused: bool):
     if paused and PROC_ROOT == Path("/proc") and web_pids:
         _BLANK_PAUSE_MEMO[0] = now_m
         _BLANK_PAUSE_MEMO[1] = tuple(web_pids)
-    if signaled:
+    if signaled and not quiet:
         logger.info(f"WebKitWebProcess {signaled} -> {'PAUSED (blank)' if paused else 'RESUMED (awake)'}")
 
 
@@ -643,6 +644,8 @@ def _run_loop(fds, preview=None):
     last_als      = None
     last_wake     = None
     blanked       = bool(cur_init_bl is not None and cur_init_bl <= BLANK_BRIGHTNESS)
+    last_blank_clock_min = int(time.time() // 60)
+    clock_pulse_until    = None
     target_brightness = read_user_brightness()
     last_written_ub = None
     als_filter    = AmbientFilter()
@@ -706,10 +709,11 @@ def _run_loop(fds, preview=None):
     prev_overlay_active = False
 
     def wake(why):
-        nonlocal blanked, last_wake, target_brightness, night_hold
+        nonlocal blanked, last_wake, target_brightness, night_hold, clock_pulse_until
         night_hold = bool(night_view or in_night())
         logger.info(f"{why} -- restoring brightness" + (" (night: lowest)" if night_hold else ""))
         last_wake = None if switched_to_auto else time.monotonic()
+        clock_pulse_until = None
         set_blank_render_paused(False)
         awake_bl = awake_brightness()
         set_brightness(awake_bl)
@@ -721,6 +725,7 @@ def _run_loop(fds, preview=None):
         nonlocal client_level, dim, manual, night_hold, last_als, last_wake, idle_timeout, timeout, last_input, hold
         nonlocal last_flags, night_view, target_brightness, sunrise_seen, sunrise, sunrise_lvl, back
         nonlocal blanked, last_render_check, last_logged_als, last_written_ub, prev_overlay_active
+        nonlocal last_blank_clock_min, clock_pulse_until
         switched_to_auto = False
         now_r = time.monotonic()
         if now_r - last_rescan >= (0.5 if getattr(drain, 'dev_lost', False) else 10.0):
@@ -741,6 +746,16 @@ def _run_loop(fds, preview=None):
                 poll_wait = 0.5
             elif blanked:
                 poll_wait = RENDER_RECHECK
+                if clock_pulse_until is not None:
+                    poll_wait = max(0.05, min(poll_wait, clock_pulse_until - time.monotonic()))
+                else:
+                    cur_wall = time.time()
+                    if int(cur_wall // 60) != last_blank_clock_min:
+                        poll_wait = 0.05
+                    else:
+                        rem_min = 60.0 - (cur_wall % 60.0) + 0.1
+                        if rem_min < poll_wait:
+                            poll_wait = max(0.05, rem_min)
             else:
                 ov_on = MIRROR_FLAG_PATH.exists() or INTERCOM_FLAG_PATH.exists()
                 rem_blank = max(0.5, timeout - (time.monotonic() - last_input)) if (not hold and not ov_on and idle_timeout) else 15.0
@@ -809,10 +824,14 @@ def _run_loop(fds, preview=None):
             else:
                 hold = bool(hint.get("hold"))
             if blank_req and not hold and sunrise is None and not (MIRROR_FLAG_PATH.exists() or INTERCOM_FLAG_PATH.exists()):
-                logger.info("Voice client requested immediate screen-off -- blanking screen")
-                if set_brightness(BLANK_BRIGHTNESS):
-                    blanked = True
-                    set_blank_render_paused(True)
+                cur_bbl = get_brightness() if blanked else None
+                if not (blanked and (cur_bbl is None or cur_bbl <= BLANK_BRIGHTNESS)):
+                    logger.info("Voice client requested immediate screen-off -- blanking screen")
+                    if set_brightness(BLANK_BRIGHTNESS):
+                        blanked = True
+                        last_blank_clock_min = int(time.time() // 60)
+                        clock_pulse_until = None
+                        set_blank_render_paused(True)
 
         # The separate brightness panel can change mode without touching voice hints.
         auto_mode = automatic_for({'brightness': client_level}, mode_data)
@@ -861,6 +880,7 @@ def _run_loop(fds, preview=None):
                 logger.info(f"Sunrise (温柔叫醒): {start_lvl} -> {sr['to']} over {int(sr['ramp'])}s")
                 night_hold = False
                 if blanked:   # wake at the screen's own level, then brighten
+                    clock_pulse_until = None
                     set_blank_render_paused(False)
                     sunrise_lvl = target_brightness = start_lvl
                     set_brightness(sunrise_lvl)
@@ -905,6 +925,7 @@ def _run_loop(fds, preview=None):
         # External restore (e.g. proximity / motion daemon)
         if blanked and brightness is not None and brightness > BLANK_BRIGHTNESS:
             logger.info("Screen restored externally -- resetting idle timer")
+            clock_pulse_until = None
             set_blank_render_paused(False)
             now        = time.monotonic()
             last_input = now
@@ -945,10 +966,26 @@ def _run_loop(fds, preview=None):
         if not blanked and not hold and sunrise is None and not overlay_active and brightness is not None and brightness <= BLANK_BRIGHTNESS:
             logger.info("Screen blanked externally -- pausing renderer")
             blanked = True
+            last_blank_clock_min = int(time.time() // 60)
+            clock_pulse_until = None
             set_blank_render_paused(True)
 
         if blanked and not overlay_active:
-            if last_render_check is None or now - last_render_check >= RENDER_RECHECK:
+            cur_min = int(time.time() // 60)
+            recycle_on = kiosk_recycle_active()
+            if recycle_on:
+                clock_pulse_until = None
+                last_blank_clock_min = cur_min
+            if not recycle_on and clock_pulse_until is not None:
+                if now >= clock_pulse_until:
+                    clock_pulse_until = None
+                    last_render_check = now
+                    set_blank_render_paused(True, quiet=True)
+            elif not recycle_on and cur_min != last_blank_clock_min:
+                last_blank_clock_min = cur_min
+                clock_pulse_until = now + CLOCK_PULSE_SECONDS
+                set_blank_render_paused(False, quiet=True)
+            elif last_render_check is None or now - last_render_check >= RENDER_RECHECK:
                 last_render_check = now
                 set_blank_render_paused(not kiosk_recycle_active())
 
@@ -1005,6 +1042,8 @@ def _run_loop(fds, preview=None):
                 if set_brightness(BLANK_BRIGHTNESS):
                     logger.info("Screen blanked")
                     blanked = True
+                    last_blank_clock_min = int(time.time() // 60)
+                    clock_pulse_until = None
                     set_blank_render_paused(True)
 
     try:
