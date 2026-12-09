@@ -26,7 +26,7 @@ into a standalone <b>Ubuntu 24.04 + Wayland (Weston) + PipeWire</b> voice deskto
     </td>
     <td width="50%" align="center">
       <b>NAS Lossless Music</b><br/>
-      <img src="docs/images/v103-nas-music.png" alt="NAS Lossless Music" width="100%" />
+      <img src="docs/images/v105-nas-music.png" alt="NAS Lossless Music" width="100%" />
     </td>
   </tr>
   <tr>

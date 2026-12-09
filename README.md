@@ -26,7 +26,7 @@
     </td>
     <td width="50%" align="center">
       <b>NAS 无损曲库 · 音乐页</b><br/>
-      <img src="docs/images/v103-nas-music.png" alt="NAS 无损曲库 · 音乐页" width="100%" />
+      <img src="docs/images/v105-nas-music.png" alt="NAS 无损曲库 · 音乐页" width="100%" />
     </td>
   </tr>
   <tr>
