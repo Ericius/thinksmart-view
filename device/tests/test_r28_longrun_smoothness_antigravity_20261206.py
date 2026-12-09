@@ -204,7 +204,9 @@ class TestLongRunSmoothness(unittest.TestCase):
 
     def test_06_kiosk_settings_watchdog_and_maint_live_network_proc_guard(self):
         ksrc = _resolve('/usr/local/bin/thinksmart-kiosk.py', 'kiosk/thinksmart-kiosk.py').read_text('utf-8')
-        self.assertIn('settings.set_enable_offline_web_application_cache(False)', ksrc)
+        # 2026-12-09 Claude r29: the AppCache setter is a deprecated no-op in this WebKitGTK (a DeprecationWarning at
+        # every kiosk start); it was taken out again, as test_round1_deep_audit_antigravity_20261206 test_02 expects.
+        self.assertNotIn('set_enable_offline_web_application_cache', ksrc)
         self.assertIn('manager.clear(dt.DISK_CACHE, 0, None, None, None)', ksrc)
         self.assertIn('GLib.timeout_add_seconds(60, hung_watchdog_tick)', ksrc)
         self.assertIn('GLib.timeout_add_seconds(6, _ensure_old_web_gone)', ksrc)

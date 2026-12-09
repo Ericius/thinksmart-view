@@ -2826,6 +2826,17 @@ def _qq_client_comm(cfg: dict = None) -> dict:
             'authst': str(cfg.get('qm_keyst') or ''), 'tmeLoginType': '1' if _is_wx_login(cfg) else '2'}
 
 
+def _musickey_age_hours(cfg: dict = None):
+    """How old the musickey is (hours, from the psrf_musickey_createtime cookie a refresh saves), or None. For logs."""
+    cfg = cfg if cfg is not None else load_config()
+    m = re.search(r'(?:^|;\s*)psrf_musickey_createtime=(\d{10,13})(?=;|\s|$)', str(cfg.get('cookies_str') or ''))
+    if not m:
+        return None
+    t = int(m.group(1))
+    t = t / 1000.0 if t > 10 ** 12 else float(t)
+    return (time.time() - t) / 3600.0 if 1.6e9 < t < 4.0e9 else None
+
+
 def _musicu_code(j: dict, rq: dict, default=0):
     top = j.get('code') if isinstance(j, dict) else None
     sub = rq.get('code') if isinstance(rq, dict) and 'code' in rq else None
@@ -2909,7 +2920,9 @@ def qq_fav_set(mid: str, on: bool) -> dict:
            'param': {'dirId': 201, 'v_songInfo': [{'songType': stype, 'songId': sid}]}}
     try:
         code, _ = _qq_musicu_one(_qq_client_comm(cfg), req)
-        if code in (1000, 2001) and _refresh_musickey_from_cookies():
+        # 2026-12-09 Claude r29：80105 = 写入被拒但读取照常。12-09 那三次都在 musickey 约 12.5 小时寿命的最后一小时里，
+        # 续期后的新 key 马上能写。所以 80105 和 1000/2001 一样先静默续期，再试一次。
+        if code in (1000, 2001, 80105) and _refresh_musickey_from_cookies():
             code, _ = _qq_musicu_one(_qq_client_comm(), req)
     except Exception as e:   # noqa: BLE001
         log.warning('我喜欢 write failed: %s', type(e).__name__)
@@ -2917,7 +2930,8 @@ def qq_fav_set(mid: str, on: bool) -> dict:
     if code in (1000, 2001):
         return {'ok': False, 'login': False, 'error': 'QQ 音乐登录过期了，请在「账号信息」里重新扫码登录'}
     if code != 0:
-        log.warning('我喜欢 write refused: code %s', code)
+        age = _musickey_age_hours()
+        log.warning('我喜欢 write refused: code %s (musickey age %s h)', code, '?' if age is None else f'{age:.1f}')
         return {'ok': False, 'error': f'QQ 音乐没有接受（{code}），请稍后再试'}
     with _DIR201_LOCK:
         _DIR201_CACHE = None
@@ -4442,16 +4456,6 @@ class QQMusicEngine:
         self._load_radio_progress()
         self._load_session()
 
-    def _clear_duck_locked(self):
-        self.study_duck_until = 0.0
-        leases = getattr(self, '_duck_leases', None)
-        if isinstance(leases, dict):
-            leases.clear()
-        self.soft_duck_until = 0.0
-        sleases = getattr(self, '_soft_duck_leases', None)
-        if isinstance(sleases, dict):
-            sleases.clear()
-
     def _clear_duck_except_home_locked(self):
         now_m = time.monotonic()
         leases = getattr(self, '_duck_leases', None)
@@ -5011,12 +5015,6 @@ class QQMusicEngine:
                 self._local_vol_mono = time.monotonic()
                 self._vol_synced_xz = synced
         return new_vol
-
-    def get_elapsed(self) -> float:
-        with self._lock:
-            if not self.playing:
-                return 0.0
-            return self.elapsed_base
 
     _AEC_FLUSH_PKT = b'QQM_FLUSH_BUFFER' * 480  # 7680 bytes
 

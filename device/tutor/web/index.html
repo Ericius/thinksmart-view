@@ -13601,14 +13601,6 @@ html[data-theme="light"] .hist-st.weak { color: #7a4706; }
   audioEl.addEventListener('loadstart', () => { if (!ddSwitching && ddUrl && !isDdSrc()) ddClear(); });
   audioEl.addEventListener('pause', () => { if (!ddSwitching && audioEl.paused && ddUrl && !audioEl.ended && isDdSrc()) ddClear(); });
 
-  function sentenceAt(full, idx) {
-    if (idx < 0) return full;
-    const stops = '。！？!?；;\n';
-    let a = idx, b = idx;
-    while (a > 0 && stops.indexOf(full[a - 1]) < 0) a -= 1;
-    while (b < full.length && stops.indexOf(full[b]) < 0) b += 1;
-    return full.slice(a, Math.min(full.length, b + 1)).trim() || full;
-  }
   function sentencesFrom(full, idx) {
     if (idx < 0) return full;
     const stops = '。！？!?；;\n';

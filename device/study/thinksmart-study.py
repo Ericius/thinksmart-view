@@ -47,7 +47,6 @@ import json
 import logging
 import math
 import os
-import random
 import re
 import socket
 import stat

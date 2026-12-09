@@ -27,6 +27,16 @@ def _load_mod(name: str, path: str):
     return mod
 
 
+def _hub_probe(hub_py: str, hub_root: str, probe: str, timeout: float):
+    """2026-12-09 Claude r29: run a hub probe in its own temp dir. The hub logger writes <cwd>/tmp/server.log,
+    so a probe run from the hub folder put test_03's simulated '/kiosk/asr 识别失败: asr backend down' into the
+    live hub log (12-03 .. 12-08), where it reads like a real failure."""
+    with tempfile.TemporaryDirectory() as td:
+        pp = os.environ.get('PYTHONPATH')
+        env = dict(os.environ, PYTHONPATH=hub_root + (os.pathsep + pp if pp else ''))
+        return subprocess.run([hub_py, '-B', '-c', probe], cwd=td, env=env, capture_output=True, text=True, timeout=timeout)
+
+
 def _read(path: str) -> str:
     return Path(path).read_text(encoding='utf-8')
 
@@ -64,7 +74,7 @@ assert oa_bool.speed == 1.0
 
 print('R2_HUB_TTS_OK')
 """
-        r = subprocess.run([hub_py, '-B', '-c', probe], cwd=hub_root, capture_output=True, text=True, timeout=30)
+        r = _hub_probe(hub_py, hub_root, probe, 30)
         self.assertEqual(r.returncode, 0, r.stderr or r.stdout)
         self.assertIn('R2_HUB_TTS_OK', r.stdout)
 
@@ -143,7 +153,7 @@ assert clean_fn('He said "hello""}') == 'He said "hello"'
 
 print('R2_HUB_TURN_OK')
 """
-        r = subprocess.run([hub_py, '-B', '-c', probe], cwd=hub_root, capture_output=True, text=True, timeout=30)
+        r = _hub_probe(hub_py, hub_root, probe, 30)
         self.assertEqual(r.returncode, 0, r.stderr or r.stdout)
         self.assertIn('R2_HUB_TURN_OK', r.stdout)
 
@@ -257,7 +267,7 @@ asyncio.run(_chk_uth())
 
 print('R2_HUB_PLUGINS_OK')
 """
-        r = subprocess.run([hub_py, '-B', '-c', probe], cwd=hub_root, capture_output=True, text=True, timeout=35)
+        r = _hub_probe(hub_py, hub_root, probe, 35)
         self.assertEqual(r.returncode, 0, r.stderr or r.stdout)
         self.assertIn('R2_HUB_PLUGINS_OK', r.stdout)
 

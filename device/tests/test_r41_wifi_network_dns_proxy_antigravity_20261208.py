@@ -643,7 +643,14 @@ class ClientWifiRouteAndLayoutTests(unittest.TestCase):
 
         # Sudoers includes test-dns
         sudoers_p = _resolve('/etc/sudoers.d/thinksmart-net-ctl', 'configs/etc/sudoers.d/thinksmart-net-ctl')
-        self.assertIn('/usr/local/sbin/thinksmart-net-ctl test-dns', sudoers_p.read_text(encoding='utf-8'))
+        if os.access(sudoers_p, os.R_OK):
+            self.assertIn('/usr/local/sbin/thinksmart-net-ctl test-dns', sudoers_p.read_text(encoding='utf-8'))
+        else:
+            # 2026-12-09 Claude r29: on the device the rule file is root-only (0440) and the suites run as ubuntu
+            # (PermissionError before). Ask sudo for ubuntu's effective rules instead: no password needed to list.
+            r = subprocess.run(['sudo', '-n', '-l'], capture_output=True, text=True, timeout=10)
+            self.assertEqual(r.returncode, 0, r.stderr[-300:])
+            self.assertRegex(re.sub(r'\s+', ' ', r.stdout), r'NOPASSWD: [^()]*/usr/local/sbin/thinksmart-net-ctl test-dns')
         for field_id in ('wDns1', 'wDns2', 'wDns3', 'wProxyHost', 'wProxyPort', 'wProxyUser', 'wProxyPass', 'wProxyPacUrl'):
             tag = re.search(rf'<input id="{field_id}"[^>]*>', html).group()
             self.assertNotIn('data-ts-num', tag)

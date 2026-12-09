@@ -1606,9 +1606,6 @@ class Monitor:
                 return base / filename
         return None
 
-    def _resolve_events_path(self, state_dir) -> Path | None:
-        return self._resolve_state_file(state_dir, 'events.json')
-
     def _load_traffic_ledger(self):
         if self._ledger_path is None:
             return

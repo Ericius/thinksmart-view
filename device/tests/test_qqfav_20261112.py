@@ -76,12 +76,27 @@ class FavTests(unittest.TestCase):
         r = self.run_set(True, codes=[80105])
         self.assertFalse(r['ok'])
         self.assertIn('80105', r['error'])
+        # 2026-12-09 Claude r29: 80105 near the end of a musickey's life -> refresh once, then the write goes through
+        n = len(self.calls)
+        r = self.run_set(True, codes=[80105, 0], refresh=True)
+        self.assertTrue(r['ok'])
+        self.assertEqual([c[1]['method'] for c in self.calls[n:] if c[1]['module'].endswith('PlaylistDetailWrite')], ['AddSonglist', 'AddSonglist'])
+        r = self.run_set(True, codes=[80105, 80105], refresh=True)   # still refused after a fresh key: say so
+        self.assertFalse(r['ok'])
+        self.assertIn('80105', r['error'])
         r = self.run_set(True, cfg={'uin': '', 'qm_keyst': ''})
         self.assertEqual((r['ok'], r.get('login')), (False, False))
         with mock.patch.object(Q, 'load_config', return_value=dict(CFG)), \
                 mock.patch.object(Q, '_qq_musicu_one', side_effect=OSError('down')):
             self.assertEqual(Q.qq_fav_set('001fsNdn1zuZnA', True)['ok'], False)
             self.assertIsNone(Q.qq_fav_state('001fsNdn1zuZnA'))
+
+    def test_key_age(self):
+        import time as _t
+        ck = f'uin=1; psrf_musickey_createtime={int(_t.time()) - 7200}; qm_keyst=x'
+        self.assertAlmostEqual(Q._musickey_age_hours({'cookies_str': ck}), 2.0, delta=0.05)
+        self.assertIsNone(Q._musickey_age_hours({'cookies_str': 'uin=1'}))
+        self.assertIsNone(Q._musickey_age_hours({'cookies_str': 'psrf_musickey_createtime=12'}))
 
     def test_state(self):
         with mock.patch.object(Q, 'load_config', return_value=dict(CFG)), mock.patch.object(Q, '_qq_musicu_one', self.fake):

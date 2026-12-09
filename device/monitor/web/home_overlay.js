@@ -359,7 +359,6 @@
 
   /* ---------------- unified settings trigger (legacy standalone /display iframe retired) ---------------- */
   let brightBtn = null, brightFrame = null, homeFrameRef = null, orReleaseChildTouch = () => {};
-  function brightnessOpen() { return false; }
   function closeBrightness() { orReleaseChildTouch(); }
   function openBrightness() {
     if (typeof window.__tsOpenUnifiedSettings === 'function') window.__tsOpenUnifiedSettings(true);
@@ -1797,7 +1796,6 @@
     }
     return /^(?:https?:\/\/(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|http:\/\/(?:127\.0\.0\.1|localhost):8091\/api\/music\/(?:radio\/emblem\/[A-Za-z0-9_-]+\.svg|subsonic\/cover\/[A-Za-z0-9_.:@%-]+(?:\?size=\d{2,4})?)$)/i.test(s) ? s : '';
   };
-  const okImg = u => !!safeRcImg(u);
   const line = (d, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const RC_ICONS = {
     music: line('<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>'),

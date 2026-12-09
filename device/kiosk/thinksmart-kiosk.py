@@ -16,7 +16,6 @@ import hmac
 import json
 import math
 import os
-import re
 import secrets
 import shlex
 import shutil
@@ -1409,8 +1408,6 @@ def main():
     settings.set_media_playback_requires_user_gesture(False)
     if hasattr(settings, 'set_enable_page_cache'):
         settings.set_enable_page_cache(False)
-    if hasattr(settings, 'set_enable_offline_web_application_cache'):
-        settings.set_enable_offline_web_application_cache(False)
     for prop_name in ('enable-java', 'enable-back-forward-navigation-gestures', 'enable-dns-prefetching'):
         if hasattr(settings, 'find_property') and settings.find_property(prop_name) is not None:
             try:

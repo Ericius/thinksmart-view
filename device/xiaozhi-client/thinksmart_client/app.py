@@ -46,7 +46,7 @@ import numpy as np
 
 from . import alarms, assistant, bridge, bt, config, mcp, wake_verify
 from .audio import OUT_RATE, Audio, load_wav
-from .device import DIM_LEVEL, Keys, Screen, normalize_screen_off
+from .device import Keys, Screen, normalize_screen_off
 from .hub import Hub
 from .kws import Kws
 from .opus import Decoder, Encoder

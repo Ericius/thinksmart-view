@@ -3854,11 +3854,6 @@ function openSubsonicAlbum(idx) {
   selectMyPlaylist(a.pl_id, subActiveAlbumName, albBtn);
 }
 
-function backToSubsonicAlbums() {
-  const albBtn = document.querySelector('#myPlaylistChips .pl-card[data-plid="subsonic:albums"]');
-  selectSubsonicAlbums(albBtn);
-}
-
 async function selectMyPlaylist(plId, titleText, btnEl) {
   const key = String(plId);
   selectedPlId = key;
@@ -3902,19 +3897,6 @@ async function selectMyPlaylist(plId, titleText, btnEl) {
       document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">歌单加载失败，请稍后再试</div>';
     }
   }
-}
-
-function selectUsbPlaylist(btnEl) {
-  selectedPlId = 'usb';
-  updateMineBackBtn();
-  ++plReqSeq;
-  if (btnEl) {
-    document.querySelectorAll('#myPlaylistChips .pl-card').forEach(b => b.classList.remove('active'));
-    btnEl.classList.add('active');
-  }
-  document.getElementById('curPlTitle').textContent = `U盘 / 本地音乐 · ${myUsbTracks.length} 首`;
-  myPlaylistSongs = myUsbTracks;
-  renderSongRows(myPlaylistSongs, 'myPlaylistSongsBox', 'myPlaylistSongs', false);
 }
 
 let selectedTopId = 26, topReqSeq = 0, topLoading = false;

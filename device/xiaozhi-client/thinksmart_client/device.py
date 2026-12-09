@@ -20,7 +20,6 @@ log = logging.getLogger(__name__)
 HINT_PATH = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksmart-screen.json'
 SCREEN_OFF_MINUTES = (1, 3, 5, 10, 30)   # the settings page's choices; 5 by default (config.py)
 # the blanker's MANUAL_MIN (0%), MAX_BRIGHTNESS (100%) and DIM_BRIGHTNESS (sleep hours) on the 0-100 scale
-DIM_LEVEL = round((1600 - 1400) * 100 / (4095 - 1400))
 
 EV_KEY, EV_SW = 0x01, 0x05
 KEY_VOLUMEDOWN, KEY_VOLUMEUP = 114, 115

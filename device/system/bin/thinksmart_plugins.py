@@ -11,7 +11,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 PLUGINS_FILE_ENV = 'THINKSMART_PLUGINS_FILE'

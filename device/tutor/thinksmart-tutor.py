@@ -861,7 +861,6 @@ def extract_read_aloud_target(question: str = '', steps: list = None) -> dict:
         return None
     subj = detect_subject(q)
     real_steps = [s for s in (steps or []) if isinstance(s, dict) and int(s.get('step') or 0) > 0]
-    s3 = next((s for s in real_steps if int(s.get('step') or 0) == 3), {})
     s4 = real_steps[-1] if real_steps else {}
 
     if subj == 'english' and not detect_writing_task(q):
@@ -2523,7 +2522,6 @@ def sanitize_quiz(raw_quiz, step_num: int = 1, rng_seed: str = '') -> dict:
         shuffled_whys = whys
         ans_shuffled = ans_idx
     else:
-        correct_val = opts[ans_idx]
         h = int(hashlib.sha256(f'{rng_seed}:{step_num}:{q}'.encode('utf-8')).hexdigest()[:8], 16)
         perm = list(range(len(opts)))
         for i in range(len(opts) - 1, 0, -1):
@@ -8083,13 +8081,6 @@ class CoWriteMonitor:
             })
         return entries[:24]
 
-    def _checked_labels_for_current_page(self, cur_thumb: bytes = b'', manual: bool = False) -> list:
-        out = []
-        for e in self._checked_entries_for_current_page(cur_thumb, manual=manual):
-            if e['no'] and e['no'] not in out:
-                out.append(e['no'])
-        return out[:18]
-
     @staticmethod
     def _normalize_gate_box(b_raw, is_xyxy: bool = False) -> dict:
         """Accept [x,y,w,h] in 0..1 floats OR Qwen-VL [xmin,ymin,xmax,ymax] in 0..1000 / 0..100 / 0..1 without clamping >1 to 0.96."""
@@ -8495,10 +8486,6 @@ class CoWriteMonitor:
         if not isinstance(obj, dict):
             obj = {}
         return obj, crop_jpg
-
-    async def _review_single_item(self, hi_jpg: bytes, cand: dict, subject_pref: str, pencil_boost: bool = False) -> dict:
-        obj, crop_jpg = await self._fetch_review_eval(hi_jpg, cand, subject_pref, pencil_boost=pencil_boost)
-        return self._upsert_reviewed_candidate(cand, obj, crop_jpg)
 
     async def _run_funnel_once(
         self, gate_jpg: bytes, hi_jpg_getter, cur_thumb: bytes = b'', manual: bool = False, pencil_boost: bool = None, stage_page_id: str = '',
@@ -11865,7 +11852,6 @@ class TutorEngine:
             pedagogy if pedagogy in ('elem', 'junior') else (target.get('pedagogy') or 'auto')
         )
         ped_hint = resolve_pedagogy_hint(use_ped, target['question'])
-        w_step = int(target.get('weak_step') or 0)
         w_focus = str(target.get('weak_focus') or target.get('error_tag') or '核心易错关系')[:64]
         stage_lbl = '二次终极销号复测' if int(target.get('stage') or 0) >= 1 else '首轮脱敏换数复测'
         m_is_ec = bool(target.get('essay_critique')) or is_essay_critique_request(target.get('question') or '', target.get('teach_mode') or '')
@@ -12664,7 +12650,6 @@ class TutorEngine:
         qz3 = (s3 or {}).get('quiz') or {}
 
         # Fast deterministic exam formatting for golden samples or clear multi-step math/science lessons, or LLM polish
-        ped_hint = resolve_pedagogy_hint(ped, q)
         ref_board = f"第3步：{s3.get('board', '')}\n第4步：{s4.get('board', '')}"
         if pub.get('essay_critique') or pub.get('writing_task'):
             style_rule = (
@@ -13682,16 +13667,6 @@ class TutorEngine:
         else:
             chain = [(m_fast, _ex(m_fast)), (m_deep, _ex(m_deep)), (m_bak, _ex(m_bak))]
         return v1, api_key, chain
-
-    def _resolve_llm_target(self, kind: str) -> tuple:
-        v1, api_key, chain = self._resolve_llm_chain(kind)
-        pref_model, extra = chain[0]
-        fb_model = chain[1][0] if len(chain) > 1 else pref_model
-        return v1, api_key, pref_model, fb_model, extra
-
-    def _llm_endpoint(self, kind: str) -> tuple:
-        v1, api_key, chain = self._resolve_llm_chain(kind)
-        return v1, api_key, chain[0][0]
 
     def _mac_route_hosts(self) -> set:
         """家里 Mac 的地址：语音识别 / 合成和学习陪伴看图用的那几个（照片只许发到这里）。"""

@@ -1155,7 +1155,8 @@ class TestR8IntercomKioskDaemons(unittest.TestCase):
         # 3) Kiosk single-page BFCache/AppCache disabled & -B flag in launcher
         ksrc = pathlib.Path('/usr/local/bin/thinksmart-kiosk.py').read_text(encoding='utf-8')
         self.assertIn('settings.set_enable_page_cache(False)', ksrc)
-        self.assertIn('settings.set_enable_offline_web_application_cache(False)', ksrc)
+        # 2026-12-09 Claude r29: AppCache setter removed (deprecated no-op, warned at every start)
+        self.assertNotIn('set_enable_offline_web_application_cache', ksrc)
         kasrc = pathlib.Path('/usr/local/bin/thinksmart-kiosk-app').read_text(encoding='utf-8')
         self.assertIn('/usr/bin/python3 -B /usr/local/bin/thinksmart-kiosk.py', kasrc)
         self.assertTrue(any(pathlib.Path('/var/backups').glob('thinksmart-*')))

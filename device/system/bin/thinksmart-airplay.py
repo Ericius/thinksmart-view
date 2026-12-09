@@ -438,30 +438,6 @@ def set_webkit_paused(paused: bool) -> None:
         )
 
 
-def find_bg_voice_pids() -> list[int]:
-    my_pid = os.getpid()
-    pids = []
-    try:
-        entries = os.scandir("/proc")
-    except Exception:
-        return pids
-    with entries:
-        for entry in entries:
-            if not entry.name.isdigit():
-                continue
-            try:
-                pid = int(entry.name)
-                if pid == my_pid or entry.stat(follow_symlinks=False).st_uid != MY_UID:
-                    continue
-                with open(os.path.join(entry.path, "cmdline"), "rb") as f:
-                    raw_cmd = f.read(512)
-                if b"thinksmart_client" in raw_cmd or b"xiaozhi-server" in raw_cmd:
-                    pids.append(pid)
-            except Exception:
-                pass
-    return pids
-
-
 def apply_system_tuning() -> None:
     try:
         r = subprocess.run(

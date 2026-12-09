@@ -2,7 +2,6 @@
 import asyncio
 from array import array
 import ctypes
-import glob
 import hashlib
 import importlib.util
 import io

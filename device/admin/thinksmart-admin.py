@@ -51,7 +51,6 @@ import time
 import unicodedata
 import urllib.parse
 import wave
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 try:
@@ -8033,7 +8032,6 @@ class Admin:
             try:
                 loc_id = ''
                 loc_nm = city
-                chosen_hdrs = auth_candidates[0]
                 last_status = 0
                 last_code = ''
                 nw = None
