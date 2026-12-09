@@ -2371,7 +2371,7 @@ function connectEvents() {
   const es = new EventSource('/events');
   for (const [name, fn] of Object.entries(handlers)) es.addEventListener(name, e => {
     fn(JSON.parse(e.data));
-    if (name === 'status' && Math.floor(Date.now() / 60000) !== _xzClockMin) scheduleXzClock();
+    if (name === 'state' || name === 'snapshot') _syncXzClockOnWake();
   });
 }
 

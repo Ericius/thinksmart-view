@@ -2,9 +2,15 @@
 """Regression tests for R44: Socket-activated auto-sleep for AI Tutor & Web Admin (2026-12-09)."""
 from __future__ import annotations
 
+import ast
+import asyncio
+import contextlib
 import pathlib
+import signal
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 sys.dont_write_bytecode = True
 
@@ -19,6 +25,12 @@ def _resolve(installed: str, repo_rel: str) -> pathlib.Path:
         if p.exists():
             return p
     return pathlib.Path(installed)
+
+def _compile_server(path, name):
+    source = ast.parse(path.read_text(encoding="utf-8"))
+    server = next(node for node in source.body
+                  if isinstance(node, ast.AsyncFunctionDef) and node.name == name)
+    return compile(ast.Module(body=[server], type_ignores=[]), str(path), "exec")
 
 
 class TestTutorAdminAutoSleep(unittest.TestCase):
@@ -86,6 +98,85 @@ class TestTutorAdminAutoSleep(unittest.TestCase):
         self.assertIn("bool(admin.open_clash_reqs)", adm_src)
         self.assertIn("await loop.run_in_executor(None, admin.auth.purge_expired)", adm_src)
         self.assertIn("LISTEN_FDS", adm_src)
+
+    def test_tutor_idles_from_last_request_and_saves_active_lesson_once(self):
+        path = _resolve("/usr/local/bin/thinksmart-tutor.py", "tutor/thinksmart-tutor.py")
+        setup = _compile_server(path, "_serve_tutor")
+
+        async def idle_with_busy_period(busy_until):
+            now = 0.0
+            eng = SimpleNamespace(last_active_mono=0.0)
+            saves = []
+            runner = SimpleNamespace(setup=AsyncMock(), cleanup=AsyncMock())
+            site = SimpleNamespace(start=AsyncMock())
+            loop = SimpleNamespace(add_signal_handler=Mock())
+
+            async def advance(seconds):
+                nonlocal now
+                now += seconds
+                await asyncio.sleep(0)
+
+            scope = {
+                "_systemd_listen_socket": object, "make_app": lambda: {"engine": eng},
+                "_TUTOR_ENGINE_KEY": "engine",
+                "web": SimpleNamespace(AppRunner=Mock(return_value=runner), SockSite=Mock(return_value=site)),
+                "asyncio": SimpleNamespace(Event=asyncio.Event, get_running_loop=lambda: loop,
+                                           create_task=asyncio.create_task, sleep=advance,
+                                           CancelledError=asyncio.CancelledError),
+                "time": SimpleNamespace(monotonic=lambda: now), "signal": signal, "contextlib": contextlib,
+                "os": SimpleNamespace(environ={"TUTOR_IDLE_EXIT_SEC": "1200"}),
+                "logging": Mock(), "_tutor_busy": lambda _: now < busy_until,
+                "_save_tutor_active_pref": lambda _: saves.append(now),
+            }
+            exec(setup, scope)
+            await asyncio.wait_for(scope["_serve_tutor"](), 2)
+            runner.cleanup.assert_awaited_once()
+            return now, saves
+
+        for busy_until, expected_exit in ((600.0, 1200.0), (1350.0, 1350.0)):
+            with self.subTest(busy_until=busy_until):
+                self.assertEqual(asyncio.run(idle_with_busy_period(busy_until)), (expected_exit, [expected_exit]))
+
+    def test_admin_rechecks_activity_after_expiring_sessions(self):
+        path = _resolve("/usr/local/bin/thinksmart-admin.py", "admin/thinksmart-admin.py")
+        setup = _compile_server(path, "_serve_admin")
+
+        async def serve():
+            now = 0.0
+            purges = []
+            admin = SimpleNamespace(last_active_mono=0.0, auth=SimpleNamespace(purge_expired=Mock()))
+            runner = SimpleNamespace(setup=AsyncMock(), cleanup=AsyncMock())
+            site = SimpleNamespace(start=AsyncMock())
+
+            async def advance(seconds):
+                nonlocal now
+                now += seconds
+                await asyncio.sleep(0)
+
+            async def purge(_executor, callback):
+                callback()
+                purges.append(now)
+                if len(purges) == 1:
+                    admin.last_active_mono = now  # a new request completes during the purge
+                await asyncio.sleep(0)
+
+            loop = SimpleNamespace(add_signal_handler=Mock(), run_in_executor=purge)
+            scope = {
+                "_systemd_listen_socket": object, "make_app": Mock(),
+                "web": SimpleNamespace(AppRunner=Mock(return_value=runner), SockSite=Mock(return_value=site)),
+                "asyncio": SimpleNamespace(Event=asyncio.Event, get_running_loop=lambda: loop,
+                                           create_task=asyncio.create_task, sleep=advance,
+                                           CancelledError=asyncio.CancelledError),
+                "time": SimpleNamespace(monotonic=lambda: now), "signal": signal, "contextlib": contextlib,
+                "os": SimpleNamespace(environ={"ADMIN_IDLE_EXIT_SEC": "600"}), "log": Mock(),
+                "_admin_busy": lambda _: False, "Admin": type(admin),
+            }
+            exec(setup, scope)
+            await asyncio.wait_for(scope["_serve_admin"](admin), 2)
+            runner.cleanup.assert_awaited_once()
+            return purges
+
+        self.assertEqual(asyncio.run(serve()), [600.0, 1200.0])
 
 
 if __name__ == "__main__":

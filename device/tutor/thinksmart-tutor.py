@@ -16211,6 +16211,7 @@ def _accel_dir():
 
 
 _TUTOR_ENGINE_KEY = web.AppKey('tutor_engine')
+_TUTOR_IDLE_REAPER_KEY = web.AppKey('tutor_idle_reaper', asyncio.Task)
 
 
 def make_app(engine: TutorEngine = None) -> web.Application:
@@ -16360,12 +16361,12 @@ def make_app(engine: TutorEngine = None) -> web.Application:
                             did_deep = True
                         if did_deep:
                             _trim_tutor_heap_throttled(collect=True)
-        _app['tutor_idle_reaper'] = asyncio.create_task(_idle_buffer_reaper())
+        _app[_TUTOR_IDLE_REAPER_KEY] = asyncio.create_task(_idle_buffer_reaper())
         if engine is None and os.environ.get('TUTOR_WARM_GOLDEN', '0') == '1':
             eng._spawn(eng._warm_golden_step1_cache(), session_work=False)
 
     async def on_cleanup(_app):
-        reaper = _app.pop('tutor_idle_reaper', None)
+        reaper = _app.get(_TUTOR_IDLE_REAPER_KEY)
         if reaper is not None:
             reaper.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -19286,14 +19287,11 @@ async def _serve_tutor():
                 async def _idle_watch():
                     while not stop_ev.is_set():
                         await asyncio.sleep(min(15.0, max(0.5, idle_sec / 3.0)))
-                        if _tutor_busy(eng):
-                            eng.last_active_mono = time.monotonic()
+                        if time.monotonic() - eng.last_active_mono < idle_sec or _tutor_busy(eng):
                             continue
-                        if time.monotonic() - eng.last_active_mono >= idle_sec:
-                            logging.info('tutor idle for %ds, parking cleanly until next request', idle_sec)
-                            _save_tutor_active_pref(eng)
-                            stop_ev.set()
-                            return
+                        logging.info('tutor idle for %ds, parking cleanly until next request', idle_sec)
+                        stop_ev.set()
+                        return
                 idle_task = asyncio.create_task(_idle_watch())
         else:
             site = web.TCPSite(runner, host='127.0.0.1', port=PORT, reuse_address=True, shutdown_timeout=5.0)

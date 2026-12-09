@@ -270,7 +270,7 @@ class TestBlankClockTick(unittest.TestCase):
         self.assertIn("if (hh !== lastHH) { hhEl.textContent = hh; if (lastHH && anim) replay(hhEl, 'tick'); else hhEl.classList.remove('tick'); lastHH = hh; }", home_src)
         self.assertGreaterEqual(home_src.count("if (Math.floor(Date.now() / 60000) !== lastClockMin) tickClock();"), 2)
 
-        app_p = _resolve("/opt/thinksmart/client/thinksmart_client/web/v2/app.js", "xiaozhi-client/web/v2/app.js")
+        app_p = _resolve("/opt/thinksmart/client/current/web/v2/app.js", "xiaozhi-client/web/v2/app.js")
         if not app_p.exists():
             # Alternate client deploy path if installed outside /opt/thinksmart
             for cand in (
@@ -285,6 +285,7 @@ class TestBlankClockTick(unittest.TestCase):
             self.assertIn("let _xzClockMin = -1;", app_src)
             self.assertIn("_xzClockMin = Math.floor(now.getTime() / 60000);", app_src)
             self.assertIn("const _syncXzClockOnWake = () => { if (Math.floor(Date.now() / 60000) !== _xzClockMin) scheduleXzClock(); };", app_src)
+            self.assertIn("if (name === 'state' || name === 'snapshot') _syncXzClockOnWake();", app_src)
 
 
 if __name__ == "__main__":
