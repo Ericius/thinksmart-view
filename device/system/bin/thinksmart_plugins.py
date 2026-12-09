@@ -81,7 +81,7 @@ PLUGIN_GROUPS = (
 )
 
 GROUP_ALIASES: dict[str, tuple[str, ...]] = {
-    'toolbox': ('calc', 'dict', 'schedule', 'fx'),
+    'toolbox': ('calc', 'dict', 'schedule', 'fx', 'worldclock'),
     'focus_sleep': ('focus', 'sleep'),
 }
 
@@ -229,6 +229,22 @@ PLUGIN_SPECS = (
         'default': True,
         'mcp_tools': (),
         'nav_pages': ('fx',),
+        'home_tile': '',
+        'admin_view': '',
+        'port': 0,
+    },
+    {
+        'id': 'worldclock',
+        'kind': 'feature',
+        'group': 'toolbox',
+        'name': '世界时钟',
+        'desc': '多城市大字实时时钟、昼夜时差、夏令时与跨时区时间换算滑块',
+        'scope': 'feature',
+        'units': (),
+        'est_mb': 0,
+        'default': True,
+        'mcp_tools': (),
+        'nav_pages': ('worldclock',),
         'home_tile': '',
         'admin_view': '',
         'port': 0,
@@ -384,7 +400,7 @@ def load_plugin_flags(path: str | Path | None = None) -> dict[str, bool]:
         src = raw.get('plugins') if isinstance(raw, dict) and isinstance(raw.get('plugins'), dict) else raw
         if isinstance(src, dict):
             # Migrate v1 aggregate keys before reading explicit leaf flags
-            if isinstance(src.get('toolbox'), bool) and not any(k in src for k in ('calc', 'dict', 'fx')):
+            if isinstance(src.get('toolbox'), bool) and not any(k in src for k in ('calc', 'dict', 'schedule', 'fx', 'worldclock')):
                 tb_val = bool(src['toolbox'])
                 for child in GROUP_ALIASES['toolbox']:
                     flags[child] = tb_val
@@ -407,7 +423,7 @@ def effective_flags(flags: dict[str, bool] | None = None, path: str | Path | Non
     base = dict(DEFAULT_FLAGS)
     src = load_plugin_flags(path) if flags is None else flags
     if isinstance(src, dict):
-        if isinstance(src.get('toolbox'), bool) and not any(k in src for k in ('calc', 'dict', 'fx')):
+        if isinstance(src.get('toolbox'), bool) and not any(k in src for k in ('calc', 'dict', 'schedule', 'fx', 'worldclock')):
             for child in GROUP_ALIASES['toolbox']:
                 base[child] = bool(src['toolbox'])
         if isinstance(src.get('focus_sleep'), bool) and not any(k in src for k in ('focus', 'sleep')):
@@ -468,6 +484,7 @@ _NAV_PAGE_ALIASES = {
     'dict': 'dictionary', '词典': 'dictionary', '英语词典': 'dictionary', '查单词': 'dictionary',
     'sched': 'schedule', 'timetable': 'schedule', '课表': 'schedule', '课程表': 'schedule',
     'currency': 'fx', 'exchange': 'fx', '汇率': 'fx', '汇率换算': 'fx',
+    'wc': 'worldclock', 'world_clock': 'worldclock', 'world-clock': 'worldclock', 'timezone': 'worldclock', '世界时钟': 'worldclock', '世界时间': 'worldclock', '时区': 'worldclock', '全球时间': 'worldclock',
     'focus': 'timer', '计时': 'timer', '计时器': 'timer', '专注': 'timer', '番茄钟': 'timer',
     '睡眠': 'sleep', '助眠': 'sleep',
     'alarm': 'alarms', '闹钟': 'alarms',
@@ -488,6 +505,7 @@ def plugin_for_nav_page(page: str) -> str | None:
         ('服务器', 'server'), ('讲题', 'tutor'), ('计算器', 'calculator'),
         ('词典', 'dictionary'), ('单词', 'dictionary'), ('音标', 'dictionary'),
         ('课表', 'schedule'), ('课程表', 'schedule'), ('汇率', 'fx'),
+        ('世界时钟', 'worldclock'), ('世界时间', 'worldclock'), ('全球时间', 'worldclock'), ('时区', 'worldclock'),
         ('计时', 'timer'), ('专注', 'timer'), ('睡眠', 'sleep'), ('助眠', 'sleep'),
         ('闹钟', 'alarms'), ('吃药', 'checkins'), ('打卡', 'checkins'), ('倒数日', 'countdown'),
         ('工具箱', 'tools'),

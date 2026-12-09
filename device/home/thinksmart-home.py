@@ -7403,6 +7403,134 @@ def make_app(inbox=None, countdowns=None):
             await _save_schedules(data)
             return web.json_response({'ok': True, **data})
 
+    # ---------- 学习工具箱：世界时钟（多城市时区列表 + 12/24小时制持久化） ----------
+    wc_path = eff_state / 'worldclock.json'
+    wc_lock = asyncio.Lock()
+    wc_memo = {'data': None, 'etag': None, 'body': None}
+    wc_memo_lock = threading.Lock()
+    _RE_IANA_TZ = re.compile(r'^[A-Za-z][A-Za-z0-9_+-]{0,20}(?:/[A-Za-z0-9_+-]{1,32}){1,2}$')
+    _DEFAULT_WC_CITIES = [
+        'Asia/Shanghai',
+        'Asia/Tokyo',
+        'America/New_York',
+        'America/Los_Angeles',
+        'Europe/London',
+        'Europe/Paris',
+    ]
+
+    def _norm_wc_tz(v) -> str:
+        s = str(v or '').strip()
+        if not s or len(s) > 64 or not _RE_IANA_TZ.match(s):
+            return ''
+        return s
+
+    def _norm_wc_data(raw) -> dict:
+        if not isinstance(raw, dict):
+            return {'version': 1, 'hour12': False, 'cities': list(_DEFAULT_WC_CITIES)}
+        hour12 = bool(raw.get('hour12', False))
+        raw_cities = raw.get('cities')
+        if isinstance(raw_cities, list):
+            seen = set()
+            cities = []
+            for item in raw_cities:
+                tz = _norm_wc_tz(item)
+                if tz and tz not in seen:
+                    seen.add(tz)
+                    cities.append(tz)
+                    if len(cities) >= 16:
+                        break
+        else:
+            cities = list(_DEFAULT_WC_CITIES)
+        return {'version': 1, 'hour12': hour12, 'cities': cities}
+
+    def _load_worldclock() -> dict:
+        with wc_memo_lock:
+            if wc_memo['data'] is not None:
+                return wc_memo['data']
+            try:
+                raw = json.loads(_read_regular_bytes(wc_path, 32768, private=True).decode('utf-8'))
+                data = _norm_wc_data(raw)
+            except Exception:
+                data = _norm_wc_data(None)
+            wc_memo['data'] = data
+            wc_memo['etag'] = None
+            wc_memo['body'] = None
+            return data
+
+    async def _save_worldclock(data: dict):
+        norm = _norm_wc_data(data)
+        await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, wc_path, norm)
+        with wc_memo_lock:
+            wc_memo['data'] = norm
+            wc_memo['etag'] = None
+            wc_memo['body'] = None
+
+    async def worldclock_api(request):
+        if request.method == 'GET':
+            d = _load_worldclock() if wc_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_worldclock)
+            with wc_memo_lock:
+                if wc_memo['body'] is None:
+                    raw_b = json.dumps({'ok': True, **d}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                    wc_memo['body'] = raw_b
+                    wc_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+                et = wc_memo['etag']
+                body_b = wc_memo['body']
+            hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
+            if etag_matches(request.headers.get('If-None-Match'), et):
+                return web.Response(status=304, headers=hdrs)
+            return web.Response(body=body_b, content_type='application/json', charset='utf-8', headers=hdrs)
+        if not _plg_on('worldclock'):
+            return _plg_off_resp('世界时钟插件已关闭')
+        body = await body_of(request)
+        act = str(body.get('action') or '').strip()
+        async with wc_lock:
+            cur = _load_worldclock() if wc_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_worldclock)
+            data = {'version': 1, 'hour12': bool(cur.get('hour12', False)), 'cities': list(cur.get('cities') or [])}
+            if act == 'add':
+                tz = _norm_wc_tz(body.get('tz'))
+                if not tz:
+                    raise web.HTTPBadRequest()
+                if tz not in data['cities']:
+                    if len(data['cities']) >= 16:
+                        return web.json_response({'ok': False, 'error': '最多添加 16 个城市'}, status=400)
+                    data['cities'].append(tz)
+            elif act == 'remove':
+                tz = _norm_wc_tz(body.get('tz'))
+                if not tz:
+                    raise web.HTTPBadRequest()
+                data['cities'] = [c for c in data['cities'] if c != tz]
+            elif act == 'move':
+                tz = _norm_wc_tz(body.get('tz'))
+                if not tz or tz not in data['cities']:
+                    raise web.HTTPBadRequest()
+                idx = data['cities'].index(tz)
+                if 'to' in body:
+                    try:
+                        dst = max(0, min(len(data['cities']) - 1, int(body.get('to'))))
+                    except (TypeError, ValueError):
+                        raise web.HTTPBadRequest()
+                else:
+                    try:
+                        step = int(body.get('dir', 0))
+                    except (TypeError, ValueError):
+                        raise web.HTTPBadRequest()
+                    dst = max(0, min(len(data['cities']) - 1, idx + (-1 if step < 0 else (1 if step > 0 else 0))))
+                if dst != idx:
+                    data['cities'].pop(idx)
+                    data['cities'].insert(dst, tz)
+            elif act == 'set_hour12':
+                data['hour12'] = bool(body.get('hour12', False))
+            elif act == 'set_cities':
+                if not isinstance(body.get('cities'), list):
+                    raise web.HTTPBadRequest()
+                data = _norm_wc_data({'hour12': data['hour12'], 'cities': body.get('cities')})
+            elif act == 'reset':
+                data['cities'] = list(_DEFAULT_WC_CITIES)
+            else:
+                raise web.HTTPBadRequest()
+            await _save_worldclock(data)
+            return web.json_response({'ok': True, **data})
+
     # ---------- 闹钟留言：吃药提醒（和闹铃一样按 HH:MM 到点响铃语音播报 + 饭前饭后次数管理） ----------
     checkin_path = eff_state / 'med_checkins.json'
     checkin_lock = asyncio.Lock()
@@ -8168,6 +8296,8 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_post('/api/home/vocab', vocab_api)
     app.router.add_get('/api/home/schedules', schedules_api)
     app.router.add_post('/api/home/schedules', schedules_api)
+    app.router.add_get('/api/home/worldclock', worldclock_api)
+    app.router.add_post('/api/home/worldclock', worldclock_api)
     app.router.add_get('/api/home/checkins', checkins_api)
     app.router.add_post('/api/home/checkins', checkins_api)
     async def preflight(_request):
@@ -8176,7 +8306,7 @@ def make_app(inbox=None, countdowns=None):
     for path in (
         '/api/home/inbox', '/api/home/inbox/ack', '/api/home/orient', '/api/home/messages/play',
         '/api/home/config', '/api/home/cities/search', '/api/home/state', '/api/home/weather', '/api/home/weather/detail', '/api/home/alarms',
-        '/api/home/countdowns', '/api/home/countdowns/convert', '/api/home/dict', '/api/home/fx', '/api/home/vocab', '/api/home/schedules', '/api/home/checkins',
+        '/api/home/countdowns', '/api/home/countdowns/convert', '/api/home/dict', '/api/home/fx', '/api/home/vocab', '/api/home/schedules', '/api/home/worldclock', '/api/home/checkins',
     ):
         app.router.add_route('OPTIONS', path, preflight)
     return app
