@@ -4,32 +4,42 @@
 
 ### 开源一体化 AI 语音桌面中枢 · NAS 无损曲库 · 动态黑板讲题 · 全触控网络与插件化全栈系统
 
-[![Latest Release](https://img.shields.io/github/v/release/fubin0478/thinksmart-view?display_name=tag&color=0b7470)](https://github.com/fubin0478/thinksmart-view/releases/latest)
-[![GitHub Stars](https://img.shields.io/github/stars/fubin0478/thinksmart-view?style=flat&color=d97706)](https://github.com/fubin0478/thinksmart-view/stargazers)
-[![Hardware](https://img.shields.io/badge/Hardware-Lenovo%20CD--18781Y%20(APQ8053)-2a2d31)](https://github.com/fubin0478/thinksmart-view)
-[![OS](https://img.shields.io/badge/OS-Ubuntu%2024.04%20ARM64-E95420)](https://github.com/justhalfbit/thinksmart-ubuntu-image)
-[![Standalone](https://img.shields.io/badge/Standalone-%240%20Ready%20(No%20Mac%20Required)-10b981)](docs/USER_GUIDE.md)
+[![Release](https://img.shields.io/github/v/release/fubin0478/thinksmart-view?display_name=tag&color=0b7470)](https://github.com/fubin0478/thinksmart-view/releases/latest)
+[![Hardware](https://img.shields.io/badge/Hardware-CD--18781Y-2a2d31)](https://github.com/fubin0478/thinksmart-view)
+[![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04%20ARM64-E95420)](https://github.com/justhalfbit/thinksmart-ubuntu-image)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
-**[🇨🇳 简体中文](README.md)** · **[🇺🇸 English](README_EN.md)** · **[📘 配置与大模型指南](docs/USER_GUIDE.md)** · **[⚡ 30 秒上手](#30-秒看懂怎么上车)** · **[✨ 核心能力](#核心能力全景)** · **[📸 界面画廊](#实机成品界面画廊)** · **[🚀 一键装机](#全新机器从零安装完整指南)** · **[🔄 在线 OTA](#版本演进与一键-ota-更新)** · **[❓ FAQ](#常见问题-faq)**
+**简体中文** | [English](README_EN.md) · [配置指南](docs/USER_GUIDE.md) · [安装教程](#全新机器从零安装完整指南) · [在线更新](#版本演进与一键-ota-更新)
 
 <p>
 将闲置联想 <b>ThinkSmart View（<code>CD-18781Y</code>：APQ8053 / 2GB RAM / 8GB eMMC / 8" <code>1280×800</code> 触控屏 / TAS5782M Hi-Fi 功放 / 双数字麦 / 前置摄像头 / 重力传感器）</b><br/>
-改造为运行于 <b>Ubuntu 24.04 + Wayland (Weston) + PipeWire</b> 的全能桌面智能终端，<br/>
-独立运行开箱即用，亦可选配 <b>Apple Silicon Mac（<code>MLX</code> / <code>llama.cpp</code>）</b> 本地语音克隆与端到端加密视觉伴学伴侣。
+改造为独立运行的 <b>Ubuntu 24.04 + Wayland (Weston) + PipeWire</b> 全能桌面智能终端，亦可选配 <b>Apple Silicon Mac</b> 本地语音克隆与视觉伴学。
 </p>
-
-| 🎙️ 原生语音与自定义唤醒 | 📶 触控网络与插件中心 | 🎵 NAS 无损与 AI 黑板 | 🔄 一键 OTA 零丢数据 |
-| :---: | :---: | :---: | :---: |
-| 三大预设 + 4～5 字中文定制<br/>顶部灵动胶囊 + 11 类交互卡片 | 一屏直调 Wi-Fi / DNS / 代理<br/>15 项插件开关 + 实时内存占用 | OpenSubsonic / Navidrome 直出<br/>苏格拉底动态黑板 + 四合一工具箱 | 仅追 GitHub Stable Release<br/>代码级密钥保护 + 自动回滚 |
 
 </div>
 
-| 融合桌面主页（八格底栏 · 日出弧线 · 吃药提醒） | 自定义 4～5 字中文唤醒词 · 多音字切换 · 试喊检测 |
-| :---: | :---: |
-| ![融合桌面主页](docs/images/v103-home-light.png) | ![自定义唤醒词与试喊检测](docs/images/v103-custom-wakeword.png) |
-| **全新「设置 → 网络」（Wi-Fi 状态卡片 · 自定义 DNS · 代理）** | **NAS 无损曲库（OpenSubsonic / Navidrome）· r28 清晰大字** |
-| ![全新设置网络界面](docs/images/v105-wifi-network.png) | ![NAS 无损曲库与大字界面](docs/images/v103-nas-music.png) |
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <b>融合桌面主页</b><br/>
+      <img src="docs/images/v103-home-light.png" alt="融合桌面主页" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>自定义唤醒词 · 试喊检测</b><br/>
+      <img src="docs/images/v103-custom-wakeword.png" alt="自定义唤醒词与试喊检测" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>设置 → 网络 · Wi-Fi / DNS / 代理</b><br/>
+      <img src="docs/images/v105-wifi-network.png" alt="全新设置网络界面" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>NAS 无损曲库 · r28 大字</b><br/>
+      <img src="docs/images/v103-nas-music.png" alt="NAS 无损曲库与大字界面" width="100%" />
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -66,37 +76,106 @@
 
 ### A. 灵动胶囊 · 自定义 DNS · 插件中心与 `v1.0.5` 一键 OTA
 
-| 唤醒「你好小智」灵动胶囊 + 富媒体交互卡片 | 设置 → 网络 · 自定义 DNS 预设与连通探测 |
-| :---: | :---: |
-| ![灵动胶囊与富媒体卡片](docs/images/fusion-voice-capsule.png) | ![自定义DNS预设与探测](docs/images/v105-dns-config.png) |
-| **插件中心（15 项独立开关与实时内存监控）** | **设置 → 系统 `v1.0.5` · 一键检查更新与自动回滚** |
-| ![插件中心开关与内存管理](docs/images/v103-plugins-center.png) | ![系统版本与GitHub在线更新v105](docs/images/v105-ota-system.png) |
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <b>灵动胶囊与富媒体卡片</b><br/>
+      <img src="docs/images/fusion-voice-capsule.png" alt="灵动胶囊与富媒体卡片" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>自定义 DNS 预设与探测</b><br/>
+      <img src="docs/images/v105-dns-config.png" alt="自定义DNS预设与探测" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>插件中心 15 项开关与内存</b><br/>
+      <img src="docs/images/v103-plugins-center.png" alt="插件中心开关与内存管理" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>系统 v1.0.5 一键在线更新</b><br/>
+      <img src="docs/images/v105-ota-system.png" alt="系统版本与GitHub在线更新v105" width="100%" />
+    </td>
+  </tr>
+</table>
 
 <details>
-<summary>点击展开：深色桌面主页、立式竖屏主页（<code>800×1280</code>）、声音/AirPlay 与拼音实时搜城</summary>
+<summary>点击展开：深色融合主页、声音/AirPlay 设置与天气拼音搜城</summary>
 
-| 深色融合桌面主页 | 立式竖屏主页「接下来」日程条 | 声音调优（AirPlay / 蓝牙音箱） | 天气拼音实时搜城（最多 8 城） |
-| :---: | :---: | :---: | :---: |
-| ![深色融合主页](docs/images/fusion-home-landscape.png) | ![立式竖屏主页](docs/images/fusion-home-portrait.png) | ![声音与投屏设置](docs/images/settings-9sec-sound.png) | ![天气拼音搜城](docs/images/settings-weather-search.png) |
+<table>
+  <tr>
+    <td width="33.33%" align="center">
+      <b>深色融合主页</b><br/>
+      <img src="docs/images/fusion-home-landscape.png" alt="深色融合主页" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>声音与 AirPlay 设置</b><br/>
+      <img src="docs/images/settings-9sec-sound.png" alt="声音与投屏设置" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>天气拼音搜城</b><br/>
+      <img src="docs/images/settings-weather-search.png" alt="天气拼音搜城" width="100%" />
+    </td>
+  </tr>
+</table>
 
 </details>
 
 ### B. AI 拍题黑板老师 & 四合一桌面工具箱
 
-| AI 讲题手机扫码传图（真局域网 IP + r28 大字） | 竖版动态电子黑板（推荐立式 `800×1280`） | 高拍仪停笔静默伴写与错因巡检 |
-| :---: | :---: | :---: |
-| ![AI讲题手机扫码传图](docs/images/v103-tutor-qr-light.png) | ![竖版动态电子黑板](docs/images/tutor-portrait-blackboard.png) | ![高拍仪静默伴写](docs/images/tutor-doccam-cowrite.png) |
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <b>手机扫码传图（真局域网 IP）</b><br/>
+      <img src="docs/images/v103-tutor-qr-light.png" alt="AI讲题手机扫码传图" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>横版动态电子黑板</b><br/>
+      <img src="docs/images/tutor-landscape-blackboard.png" alt="横版电子黑板" width="100%" />
+    </td>
+  </tr>
+</table>
 
-| 初高中英语词典 & 48 国际音标点读板 | 科学计算器（根式/分数精确化简） | 全球 31 币种实时汇率换算 |
-| :---: | :---: | :---: |
-| ![英语词典与触控大键盘](docs/images/toolbox-dict.png) | ![科学计算器](docs/images/toolbox-calc.png) | ![全球31币种实时汇率](docs/images/toolbox-fx.png) |
+<table>
+  <tr>
+    <td width="33.33%" align="center">
+      <b>英语词典与 48 音标</b><br/>
+      <img src="docs/images/toolbox-dict.png" alt="英语词典与触控大键盘" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>科学计算器</b><br/>
+      <img src="docs/images/toolbox-calc.png" alt="科学计算器" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>31 币种实时汇率</b><br/>
+      <img src="docs/images/toolbox-fx.png" alt="全球31币种实时汇率" width="100%" />
+    </td>
+  </tr>
+</table>
 
 <details>
-<summary>点击展开：立式竖屏词典大键盘、手机上传裁切台与横版电子黑板</summary>
+<summary>点击展开：立式竖屏视图（<code>800×1280</code> 动态黑板 · 高拍仪伴写 · 竖屏主页 · 词典键盘）</summary>
 
-| 立式竖屏词典大键盘 | 手机作业切题工作台 | 横版动态电子黑板 |
-| :---: | :---: | :---: |
-| ![立式竖屏词典](docs/images/toolbox-portrait-dict.png) | ![手机拍照传题工作台](docs/images/tutor-mobile-upload.png) | ![横版电子黑板](docs/images/tutor-landscape-blackboard.png) |
+<table>
+  <tr>
+    <td width="25%" align="center">
+      <b>立式动态黑板</b><br/>
+      <img src="docs/images/tutor-portrait-blackboard.png" alt="竖版动态电子黑板" width="100%" />
+    </td>
+    <td width="25%" align="center">
+      <b>高拍仪静默伴写</b><br/>
+      <img src="docs/images/tutor-doccam-cowrite.png" alt="高拍仪静默伴写" width="100%" />
+    </td>
+    <td width="25%" align="center">
+      <b>立式桌面主页</b><br/>
+      <img src="docs/images/fusion-home-portrait.png" alt="立式竖屏主页" width="100%" />
+    </td>
+    <td width="25%" align="center">
+      <b>立式词典键盘</b><br/>
+      <img src="docs/images/toolbox-portrait-dict.png" alt="立式竖屏词典" width="100%" />
+    </td>
+  </tr>
+</table>
 
 > 工具箱支持深浅双主题与小智语音直达（如：「你好小智，查一下英语单词 perseverance」「打开生词本」「美金汇率换算」）。
 
@@ -104,13 +183,39 @@
 
 ### C. 统一管理后台（`:18091/admin/`）· 音乐电台 · 专注声景 · 哪吒探针
 
-| 全栈大模型总控 & `外网:关` 门控 | AI 讲题独立 3 档视觉与推理模型 | 语音合成 EdgeTTS & 离线识别 |
-| :---: | :---: | :---: |
-| ![管理后台大模型总控](docs/images/admin-settings-llm.png) | ![AI讲题独立模型配置](docs/images/admin-settings-tutor.png) | ![语音合成与离线识别](docs/images/admin-settings-voice.png) |
+<table>
+  <tr>
+    <td width="33.33%" align="center">
+      <b>大模型总控与外网门控</b><br/>
+      <img src="docs/images/admin-settings-llm.png" alt="管理后台大模型总控" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>AI 讲题 3 档模型</b><br/>
+      <img src="docs/images/admin-settings-tutor.png" alt="AI讲题独立模型配置" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>EdgeTTS 与离线识别</b><br/>
+      <img src="docs/images/admin-settings-voice.png" alt="语音合成与离线识别" width="100%" />
+    </td>
+  </tr>
+</table>
 
-| QQ 音乐 & 76 路高清电台 / 听书 | 番茄专注计时与双层自然声景 | 哪吒服务器实时探针与账期流量 |
-| :---: | :---: | :---: |
-| ![QQ音乐与高清电台](docs/images/music-radio.jpg) | ![专注计时与自然声景](docs/images/focus-soundscape.jpg) | ![服务器实时监控看板](docs/images/server-monitor.jpg) |
+<table>
+  <tr>
+    <td width="33.33%" align="center">
+      <b>QQ 音乐与 76 路电台</b><br/>
+      <img src="docs/images/music-radio.jpg" alt="QQ音乐与高清电台" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>专注计时与助眠声景</b><br/>
+      <img src="docs/images/focus-soundscape.jpg" alt="专注计时与自然声景" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>哪吒服务器监控看板</b><br/>
+      <img src="docs/images/server-monitor.jpg" alt="服务器实时监控看板" width="100%" />
+    </td>
+  </tr>
+</table>
 
 ---
 

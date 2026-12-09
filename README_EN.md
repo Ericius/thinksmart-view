@@ -4,30 +4,42 @@
 
 ### All-in-One Open-Source AI Voice Desktop Hub · Lossless NAS Music · Interactive AI Blackboard · Touch Network & Modular Full-Stack System
 
-[![Latest Release](https://img.shields.io/github/v/release/fubin0478/thinksmart-view?display_name=tag&color=0b7470)](https://github.com/fubin0478/thinksmart-view/releases/latest)
-[![GitHub Stars](https://img.shields.io/github/stars/fubin0478/thinksmart-view?style=flat&color=d97706)](https://github.com/fubin0478/thinksmart-view/stargazers)
-[![Hardware](https://img.shields.io/badge/Hardware-Lenovo%20CD--18781Y%20(APQ8053)-2a2d31)](https://github.com/fubin0478/thinksmart-view)
-[![OS](https://img.shields.io/badge/OS-Ubuntu%2024.04%20ARM64-E95420)](https://github.com/justhalfbit/thinksmart-ubuntu-image)
-[![Standalone](https://img.shields.io/badge/Standalone-%240%20Ready%20(No%20Mac%20Required)-10b981)](docs/USER_GUIDE_EN.md)
+[![Release](https://img.shields.io/github/v/release/fubin0478/thinksmart-view?display_name=tag&color=0b7470)](https://github.com/fubin0478/thinksmart-view/releases/latest)
+[![Hardware](https://img.shields.io/badge/Hardware-CD--18781Y-2a2d31)](https://github.com/fubin0478/thinksmart-view)
+[![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04%20ARM64-E95420)](https://github.com/justhalfbit/thinksmart-ubuntu-image)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
-**[🇨🇳 简体中文](README.md)** · **[🇺🇸 English](README_EN.md)** · **[📘 Setup & LLM Guide](docs/USER_GUIDE_EN.md)** · **[⚡ 30s Quick Start](#30-second-quick-start)** · **[✨ Capabilities](#core-capabilities)** · **[📸 Showcase](#live-ui-showcase)** · **[🚀 Install](#brand-new-machine-complete-installation-guide)** · **[🔄 OTA](#release-history--one-click-ota-updates)** · **[❓ FAQ](#frequently-asked-questions-faq)**
+[简体中文](README.md) | **English** · [Setup Guide](docs/USER_GUIDE_EN.md) · [Install](#brand-new-machine-complete-installation-guide) · [OTA Updates](#release-history--one-click-ota-updates)
 
 <p>
-Turn a Lenovo <b>ThinkSmart View (<code>CD-18781Y</code>: APQ8053 / 2GB RAM / 8GB eMMC / 8" <code>1280×800</code> IPS Touch Display / TAS5782M Hi-Fi Amp / Dual DMIC / Front Camera / Accelerometer)</b> into a standalone <b>Ubuntu 24.04 + Wayland (Weston) + PipeWire</b> voice desktop hub, lossless NAS/QQ music station, interactive AI blackboard tutor, and web admin console—with an optional <b>Apple Silicon Mac (<code>MLX</code> / <code>llama.cpp</code>)</b> companion.
+Turn a Lenovo <b>ThinkSmart View (<code>CD-18781Y</code>: APQ8053 / 2GB RAM / 8GB eMMC / 8" <code>1280×800</code> IPS Touch Display / TAS5782M Hi-Fi Amp / Dual DMIC / Front Camera / Accelerometer)</b><br/>
+into a standalone <b>Ubuntu 24.04 + Wayland (Weston) + PipeWire</b> voice desktop hub, lossless NAS/QQ music station, interactive AI blackboard tutor, and web admin console—with an optional <b>Apple Silicon Mac</b> companion.
 </p>
-
-| 🎙️ Native Voice & Custom Wake | 📶 Touch Network & Plugin Center | 🎵 Lossless NAS & AI Tutor | 🔄 Zero-Loss One-Click OTA |
-| :---: | :---: | :---: | :---: |
-| 3 Presets + 4–5 Char Custom Words<br/>Top Dynamic Capsule + 11 Rich Cards | On-Screen Wi-Fi / DNS / Proxy<br/>15 Plugin Toggles + Live RAM Stats | OpenSubsonic / Navidrome Direct Stream<br/>Dynamic Vector Blackboard + 4-in-1 Toolbox | GitHub Stable Release Only<br/>Code-Protected Secrets + Auto-Rollback |
 
 </div>
 
-| Unified Home (8-Tile Dock · Sunrise Arc · Med Reminders) | Custom 4–5 Char Chinese Wake Words · Polyphone Switcher · Trial Test |
-| :---: | :---: |
-| ![Unified Home Light](docs/images/v103-home-light.png) | ![Custom Wake Words and Trial Test](docs/images/v103-custom-wakeword.png) |
-| **Redesigned Settings → Network (Wi-Fi Card · Custom DNS · Proxy)** | **NAS Lossless Library (OpenSubsonic / Navidrome) · r28 Typography** |
-| ![Redesigned Network Settings](docs/images/v105-wifi-network.png) | ![NAS Lossless Music Library](docs/images/v103-nas-music.png) |
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <b>Unified Home</b><br/>
+      <img src="docs/images/v103-home-light.png" alt="Unified Home Light" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>Custom Wake Words · Trial Test</b><br/>
+      <img src="docs/images/v103-custom-wakeword.png" alt="Custom Wake Words and Trial Test" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>Settings → Network · Wi-Fi / DNS / Proxy</b><br/>
+      <img src="docs/images/v105-wifi-network.png" alt="Redesigned Network Settings" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>NAS Lossless Library · r28 UI</b><br/>
+      <img src="docs/images/v103-nas-music.png" alt="NAS Lossless Music Library" width="100%" />
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -64,49 +76,144 @@ Current Stable Release: **`v1.0.5`**
 
 ### A. Dynamic Capsule · Custom DNS · Plugin Center & `v1.0.5` OTA
 
-| Top Dynamic Capsule + Interactive Weather Card | Settings → Network · Custom DNS Presets & Probe |
-| :---: | :---: |
-| ![Dynamic Voice Capsule](docs/images/fusion-voice-capsule.png) | ![Custom DNS Presets and Probe](docs/images/v105-dns-config.png) |
-| **Plugin Center (15 Toggles & Live RAM Stats)** | **Settings → System `v1.0.5` · One-Click OTA & Rollback** |
-| ![Plugin Center Toggles](docs/images/v103-plugins-center.png) | ![OTA System v1.0.5](docs/images/v105-ota-system.png) |
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <b>Dynamic Capsule + Rich Cards</b><br/>
+      <img src="docs/images/fusion-voice-capsule.png" alt="Dynamic Voice Capsule" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>Custom DNS Presets & Probe</b><br/>
+      <img src="docs/images/v105-dns-config.png" alt="Custom DNS Presets and Probe" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>Plugin Center 15 Toggles & RAM</b><br/>
+      <img src="docs/images/v103-plugins-center.png" alt="Plugin Center Toggles" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>System v1.0.5 One-Click OTA</b><br/>
+      <img src="docs/images/v105-ota-system.png" alt="OTA System v1.0.5" width="100%" />
+    </td>
+  </tr>
+</table>
 
 <details>
-<summary>Expand: Dark Home View, Portrait Home (<code>800×1280</code>), Sound/AirPlay & Pinyin City Search</summary>
+<summary>Expand: Dark Home View, Sound/AirPlay & Pinyin City Search</summary>
 
-| Dark Unified Home | Portrait Home (`800×1280`) | Sound Tuning (AirPlay / BT) | Live Pinyin City Search |
-| :---: | :---: | :---: | :---: |
-| ![Dark Home](docs/images/fusion-home-landscape.png) | ![Portrait Home](docs/images/fusion-home-portrait.png) | ![Sound Settings](docs/images/settings-9sec-sound.png) | ![Weather City Search](docs/images/settings-weather-search.png) |
+<table>
+  <tr>
+    <td width="33.33%" align="center">
+      <b>Dark Unified Home</b><br/>
+      <img src="docs/images/fusion-home-landscape.png" alt="Dark Home" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>Sound & AirPlay Settings</b><br/>
+      <img src="docs/images/settings-9sec-sound.png" alt="Sound Settings" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>Pinyin City Search</b><br/>
+      <img src="docs/images/settings-weather-search.png" alt="Weather City Search" width="100%" />
+    </td>
+  </tr>
+</table>
 
 </details>
 
 ### B. AI Blackboard Tutor & 4-in-1 Study Toolbox
 
-| Phone QR Photo Upload (Real LAN IP + r28 UI) | Portrait Dynamic Blackboard (`800×1280`) | USB Doc-Cam Silent Co-Write (`800×1280`) |
-| :---: | :---: | :---: |
-| ![AI Tutor QR Upload](docs/images/v103-tutor-qr-light.png) | ![Portrait AI Blackboard](docs/images/tutor-portrait-blackboard.png) | ![USB Doc-Cam Co-Write](docs/images/tutor-doccam-cowrite.png) |
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <b>Phone QR Upload (Real LAN IP)</b><br/>
+      <img src="docs/images/v103-tutor-qr-light.png" alt="AI Tutor QR Upload" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>Landscape Dynamic Blackboard</b><br/>
+      <img src="docs/images/tutor-landscape-blackboard.png" alt="Landscape Blackboard" width="100%" />
+    </td>
+  </tr>
+</table>
 
-| English Dictionary & 48-IPA Board | Scientific Calculator (Exact Simplification) | 31-Currency Live FX Converter |
-| :---: | :---: | :---: |
-| ![English Dictionary](docs/images/toolbox-dict.png) | ![Scientific Calculator](docs/images/toolbox-calc.png) | ![Live FX Converter](docs/images/toolbox-fx.png) |
+<table>
+  <tr>
+    <td width="33.33%" align="center">
+      <b>English Dict & 48-IPA Board</b><br/>
+      <img src="docs/images/toolbox-dict.png" alt="English Dictionary" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>Scientific Calculator</b><br/>
+      <img src="docs/images/toolbox-calc.png" alt="Scientific Calculator" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>31-Currency Live FX</b><br/>
+      <img src="docs/images/toolbox-fx.png" alt="Live FX Converter" width="100%" />
+    </td>
+  </tr>
+</table>
 
 <details>
-<summary>Expand: Portrait Dictionary Keyboard, Phone Crop Studio & Landscape Blackboard</summary>
+<summary>Expand: Portrait Views (<code>800×1280</code> Blackboard · Doc-Cam Co-Write · Home · Dictionary)</summary>
 
-| Portrait Dictionary | Phone Crop Studio | Landscape Blackboard |
-| :---: | :---: | :---: |
-| ![Portrait Dictionary](docs/images/toolbox-portrait-dict.png) | ![Phone Crop Studio](docs/images/tutor-mobile-upload.png) | ![Landscape Blackboard](docs/images/tutor-landscape-blackboard.png) |
+<table>
+  <tr>
+    <td width="25%" align="center">
+      <b>Portrait Blackboard</b><br/>
+      <img src="docs/images/tutor-portrait-blackboard.png" alt="Portrait AI Blackboard" width="100%" />
+    </td>
+    <td width="25%" align="center">
+      <b>Doc-Cam Co-Write</b><br/>
+      <img src="docs/images/tutor-doccam-cowrite.png" alt="USB Doc-Cam Co-Write" width="100%" />
+    </td>
+    <td width="25%" align="center">
+      <b>Portrait Home</b><br/>
+      <img src="docs/images/fusion-home-portrait.png" alt="Portrait Home" width="100%" />
+    </td>
+    <td width="25%" align="center">
+      <b>Portrait Dictionary</b><br/>
+      <img src="docs/images/toolbox-portrait-dict.png" alt="Portrait Dictionary" width="100%" />
+    </td>
+  </tr>
+</table>
 
 </details>
 
 ### C. Unified Web Admin (`:18091/admin/`) & Media / Server Dashboards
 
-| Unified LLM Hub & `WAN: OFF` Gate | Dedicated 3-Tier AI Tutor Models | Built-in EdgeTTS & Offline Sherpa-ONNX ASR |
-| :---: | :---: | :---: |
-| ![Admin LLM Settings](docs/images/admin-settings-llm.png) | ![Admin AI Tutor Settings](docs/images/admin-settings-tutor.png) | ![Admin Voice Settings](docs/images/admin-settings-voice.png) |
+<table>
+  <tr>
+    <td width="33.33%" align="center">
+      <b>Unified LLM & WAN Gate</b><br/>
+      <img src="docs/images/admin-settings-llm.png" alt="Admin LLM Settings" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>3-Tier AI Tutor Models</b><br/>
+      <img src="docs/images/admin-settings-tutor.png" alt="Admin AI Tutor Settings" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>EdgeTTS & Offline ASR</b><br/>
+      <img src="docs/images/admin-settings-voice.png" alt="Admin Voice Settings" width="100%" />
+    </td>
+  </tr>
+</table>
 
-| Lossless QQ Music & 76 HD Radio Streams | Pomodoro Focus & Dual-Layer Soundscapes | Nezha Server Probe Dashboard |
-| :---: | :---: | :---: |
-| ![Lossless Music and Radio](docs/images/music-radio.jpg) | ![Focus and Soundscape](docs/images/focus-soundscape.jpg) | ![Server Monitor](docs/images/server-monitor.jpg) |
+<table>
+  <tr>
+    <td width="33.33%" align="center">
+      <b>QQ Music & 76 Radio Streams</b><br/>
+      <img src="docs/images/music-radio.jpg" alt="Lossless Music and Radio" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>Pomodoro & Soundscapes</b><br/>
+      <img src="docs/images/focus-soundscape.jpg" alt="Focus and Soundscape" width="100%" />
+    </td>
+    <td width="33.33%" align="center">
+      <b>Nezha Server Monitor</b><br/>
+      <img src="docs/images/server-monitor.jpg" alt="Server Monitor" width="100%" />
+    </td>
+  </tr>
+</table>
 
 ---
 
