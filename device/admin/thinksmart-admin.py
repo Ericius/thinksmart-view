@@ -10114,6 +10114,8 @@ async def _serve_admin(admin: Admin):
                             continue
                         if time.monotonic() - admin.last_active_mono >= idle_sec:
                             log.info('idle for %ds, parking cleanly until next request', idle_sec)
+                            with contextlib.suppress(Exception):
+                                await loop.run_in_executor(None, admin.auth.purge_expired)
                             stop_ev.set()
                             return
                 idle_task = asyncio.create_task(_idle_watch())

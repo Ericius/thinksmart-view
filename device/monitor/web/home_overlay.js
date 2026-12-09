@@ -1058,7 +1058,7 @@
         entry.frame.remove();
         subEntries.delete(evictUrl);
       }
-    }, 180000));
+    }, 600000));
   }
   function closeSub(toHome = true) {
     if (!subOpen) return;

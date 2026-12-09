@@ -397,7 +397,7 @@ class PluginCenterTests(unittest.TestCase):
 
         if IS_REPO and DEV_DIR is not None:
             adm_svc = (DEV_DIR / 'configs/systemd-system/thinksmart-admin.service').read_text(encoding='utf-8')
-            self.assertIn('ADMIN_IDLE_EXIT_SEC=300', adm_svc)
+            self.assertIn('ADMIN_IDLE_EXIT_SEC=600', adm_svc)
             sock_txt = (DEV_DIR / 'configs/systemd-system/thinksmart-plugin-ctl.socket').read_text(encoding='utf-8')
             self.assertIn('/run/thinksmart-plugin-ctl.sock', sock_txt)
             self.assertTrue((DEV_DIR / 'configs/etc/sudoers.d/thinksmart-plugin-ctl').is_file())

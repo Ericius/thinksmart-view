@@ -40,26 +40,26 @@ class TestTutorAdminAutoSleep(unittest.TestCase):
             "configs/systemd-system/thinksmart-admin.socket",
         ).read_text(encoding="utf-8")
 
-        self.assertIn("TUTOR_IDLE_EXIT_SEC=300", tut_svc)
+        self.assertIn("TUTOR_IDLE_EXIT_SEC=1200", tut_svc)
         self.assertIn("Restart=on-failure", tut_svc)
         self.assertNotIn("WantedBy=multi-user.target", tut_svc)
         self.assertIn("ListenStream=127.0.0.1:8096", tut_sock)
         self.assertIn("WantedBy=sockets.target", tut_sock)
 
-        self.assertIn("ADMIN_IDLE_EXIT_SEC=300", adm_svc)
+        self.assertIn("ADMIN_IDLE_EXIT_SEC=600", adm_svc)
         self.assertIn("Restart=on-failure", adm_svc)
         self.assertNotIn("WantedBy=multi-user.target", adm_svc)
         self.assertIn("ListenStream=127.0.0.1:8097", adm_sock)
         self.assertIn("WantedBy=sockets.target", adm_sock)
 
-    def test_02_overlay_skips_boot_tutor_prewarm_and_enables_3min_evict(self):
+    def test_02_overlay_skips_boot_tutor_prewarm_and_enables_10min_evict(self):
         ov_js = _resolve(
             "/usr/local/share/thinksmart-monitor/home_overlay.js",
             "monitor/web/home_overlay.js",
         ).read_text(encoding="utf-8")
         self.assertNotIn("prewarmSub('http://127.0.0.1:8096/'", ov_js)
         self.assertIn("if (!entry || entry.port !== '8096' || window.__tsAllowSubEvict === false) return;", ov_js)
-        self.assertIn("}, 180000));", ov_js)
+        self.assertIn("}, 600000));", ov_js)
 
     def test_03_installer_enables_sockets_and_disables_resident_boot_services(self):
         if not IS_REPO or DEV_DIR is None:
@@ -84,6 +84,7 @@ class TestTutorAdminAutoSleep(unittest.TestCase):
         self.assertIn("def _admin_busy(admin: Admin) -> bool:", adm_src)
         self.assertIn("bool(admin.open_ws)", adm_src)
         self.assertIn("bool(admin.open_clash_reqs)", adm_src)
+        self.assertIn("await loop.run_in_executor(None, admin.auth.purge_expired)", adm_src)
         self.assertIn("LISTEN_FDS", adm_src)
 
 
