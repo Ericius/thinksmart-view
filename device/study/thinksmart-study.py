@@ -2897,11 +2897,11 @@ if __name__ == '__main__':
         _harden_private_dir(_d)
     if not CONFIG_PATH.exists():
         save_config(dict(DEFAULTS))
-    # one app, two listeners: the kiosk API on loopback (its handlers also refuse non-loopback
-    # peers), and the parent page on the home LAN
+    # one app, two listeners: both loopback-only; the parent page is exposed strictly
+    # through thinksmart-intercom (/study/*) under unified /admin/ authentication.
     lan = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     lan.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    lan.bind(('0.0.0.0', PARENT_PORT))
+    lan.bind(('127.0.0.1', PARENT_PORT))
     try:
         web.run_app(app_for(Companion()), host='127.0.0.1', port=PORT, sock=lan, access_log=None, print=None, shutdown_timeout=5.0)
     finally:

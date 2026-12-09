@@ -4811,6 +4811,7 @@ class IntercomServer:
             call_started_mono = 0.0
             last_wan_chk = time.monotonic()
             is_wan_ws = bool(request.get("ts_is_wan"))
+            is_priv_ws = bool(request.get("ts_is_privileged"))
 
             async def _ws_guard():
                 nonlocal call_started_mono, last_wan_chk
@@ -4819,25 +4820,28 @@ class IntercomServer:
                     if ws.closed:
                         break
                     now_g = time.monotonic()
-                    if is_wan_ws and (now_g - last_wan_chk) >= 8.0:
+                    if not is_priv_ws and (now_g - last_wan_chk) >= 8.0:
                         last_wan_chk = now_g
-                        if not _wan_access_enabled() or not _wan_session_valid(request):
+                        if is_wan_ws and not _wan_access_enabled():
                             with contextlib.suppress(Exception):
-                                await ws.close(code=1008, message=b"WAN session revoked")
+                                await ws.close(code=1008, message=b"WAN access disabled")
                             break
-                    if self.in_call and ws is self.call_owner and call_started_mono > 0 and (now_g - call_started_mono) > 1800.0:
-                        call_started_mono = 0.0
-                        with contextlib.suppress(Exception):
-                            await self.stop_call(expected_owner=ws)
+                        if (is_wan_ws or _auth_password_configured() or ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin")) and not _wan_session_valid(request):
+                            with contextlib.suppress(Exception):
+                                await ws.close(code=1008, message=b"Session revoked")
+                            break
 
             guard_task = asyncio.create_task(_ws_guard())
 
             async for msg in ws:
                 now_loop_m = time.monotonic()
-                if is_wan_ws and (now_loop_m - last_wan_chk) >= 8.0:
+                if not is_priv_ws and (now_loop_m - last_wan_chk) >= 8.0:
                     last_wan_chk = now_loop_m
-                    if not _wan_access_enabled() or not _wan_session_valid(request):
-                        await ws.close(code=1008, message=b"WAN session revoked")
+                    if is_wan_ws and not _wan_access_enabled():
+                        await ws.close(code=1008, message=b"WAN access disabled")
+                        break
+                    if (is_wan_ws or _auth_password_configured() or ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin")) and not _wan_session_valid(request):
+                        await ws.close(code=1008, message=b"Session revoked")
                         break
                 if self.in_call and ws is self.call_owner and call_started_mono > 0 and (now_loop_m - call_started_mono) > 1800.0:
                     await self.stop_call(expected_owner=ws)
@@ -5879,10 +5883,6 @@ _LAN_NETS = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::
 
 def _read_cached_admin_json(name: str, cache: dict, default):
     p = ADMIN_STATE_DIR / name
-    now_m = time.monotonic()
-    use_memo = (ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin"))
-    if use_memo and "sig" in cache and (now_m - float(cache.get("checked_mono") or 0.0)) < 1.5:
-        return cache.get("data", default)
     try:
         if p.parent.is_symlink() or p.is_symlink():
             return default
@@ -5891,7 +5891,6 @@ def _read_cached_admin_json(name: str, cache: dict, default):
     except OSError:
         cache["sig"] = None
         cache["data"] = default
-        cache["checked_mono"] = now_m
         return default
     if sig != cache["sig"]:
         try:
@@ -5900,7 +5899,6 @@ def _read_cached_admin_json(name: str, cache: dict, default):
         except Exception:
             cache["data"] = default
         cache["sig"] = sig
-    cache["checked_mono"] = now_m
     return cache["data"]
 
 
@@ -5951,36 +5949,19 @@ def _load_vpn_tunnel_nets() -> tuple:
     return _VPN_NETS_CACHE["nets"]
 
 
-def _host_is_wan(headers, peer=None) -> bool:
-    """Detect reverse proxies in LAN (e.g., Lucky/Nginx IPv6) exposing public domains or public IPs via Host."""
-    if _via_local_tunnel(peer):
-        return False
-    raw_host = (headers.get("Host") or "").strip() if headers is not None else ""
-    if not raw_host:
-        return False
-    import urllib.parse as _up
-    try:
-        hn = (_up.urlsplit(f"//{raw_host}").hostname or "").lower().rstrip(".")
-    except ValueError:
-        return False
-    return bool(hn and not _is_local_host_name(hn))
-
-
-def _is_trusted_vpn_tunnel(request) -> bool:
+def _headers_match_trusted_vpn(headers, peer=None) -> bool:
     nets = _load_vpn_tunnel_nets()
-    if not nets:
+    if not nets or headers is None:
         return False
     import ipaddress as _ip, urllib.parse as _up
-    peer = getattr(request, "remote", None)
     if not _via_local_tunnel(peer):
         return False
-    h = request.headers
-    if _has_wan_header(h):
+    if _has_wan_header(headers):
         return False
-    if (h.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower() != "https":
+    if (headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower() != "https":
         return False
-    raw_host = (h.get("Host") or "").strip()
-    xfh = (h.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    raw_host = (headers.get("Host") or "").strip()
+    xfh = (headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
     eff_host = raw_host
     try:
         rh_hn = (_up.urlsplit(f"//{raw_host}").hostname or "").lower().rstrip(".")
@@ -5994,7 +5975,7 @@ def _is_trusted_vpn_tunnel(request) -> bool:
         return False
     if port != 18443:
         return False
-    client_ip_raw = ((h.get("X-Real-IP") or "").strip() or (h.get("X-Forwarded-For") or "").split(",")[-1].strip())
+    client_ip_raw = ((headers.get("X-Real-IP") or "").strip() or (headers.get("X-Forwarded-For") or "").split(",")[-1].strip())
     if not client_ip_raw:
         return False
     try:
@@ -6004,6 +5985,41 @@ def _is_trusted_vpn_tunnel(request) -> bool:
     if getattr(ip, "ipv4_mapped", None) is not None:
         ip = ip.ipv4_mapped
     return any(ip in net for net in nets)
+
+
+def _host_is_wan(headers, peer=None, is_trusted_vpn: bool = False) -> bool:
+    """Detect reverse proxies (LAN Lucky/Nginx IPv6 or local loopback FRP/Cloudflared/non-whitelisted :18443)."""
+    if is_trusted_vpn or headers is None:
+        return False
+    import ipaddress as _ip, urllib.parse as _up
+    xfh_raw = (headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    for raw_h in ((headers.get("Host") or "").strip(), xfh_raw):
+        if not raw_h:
+            continue
+        try:
+            hn = (_up.urlsplit(f"//{raw_h}").hostname or "").lower().rstrip(".")
+        except ValueError:
+            continue
+        if hn and not _is_local_host_name(hn):
+            return True
+    if _via_local_tunnel(peer):
+        for ip_hdr in (
+            (headers.get("X-Real-IP") or "").strip(),
+            (headers.get("X-Forwarded-For") or "").split(",")[-1].strip(),
+        ):
+            if not ip_hdr:
+                continue
+            try:
+                _ip.ip_address(ip_hdr.split("%", 1)[0].strip())
+            except ValueError:
+                continue
+            if not _peer_ok(ip_hdr):
+                return True
+    return False
+
+
+def _is_trusted_vpn_tunnel(request) -> bool:
+    return _headers_match_trusted_vpn(request.headers, getattr(request, "remote", None))
 
 
 def _is_direct_loopback_internal(request) -> bool:
@@ -6132,6 +6148,8 @@ def _get_admin_proxy_secret() -> str:
 def _admin_fwd_headers(headers, peer: str) -> dict:
     """转给管理后台的请求头。隧道来的（本机地址）保留 nginx 加的访问者 IP；局域网直连的不信这些头，只报连接地址。"""
     via_tunnel = bool(peer) and _via_local_tunnel(peer)
+    trusted_vpn = _headers_match_trusted_vpn(headers, peer)
+    wan_host = _host_is_wan(headers, peer, is_trusted_vpn=trusted_vpn)
     fwd = {}
     for k, v in headers.items():
         kl = k.lower()
@@ -6140,7 +6158,9 @@ def _admin_fwd_headers(headers, peer: str) -> dict:
         if not via_tunnel and (kl.startswith("x-forwarded-") or kl == "x-real-ip"):
             continue
         fwd[k] = v
-    if (via_tunnel and _has_wan_header(headers)) or not _peer_ok(peer) or _host_is_wan(headers, peer):
+    if not via_tunnel and wan_host and (headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower() == "https":
+        fwd["X-Forwarded-Proto"] = "https"
+    if (via_tunnel and _has_wan_header(headers)) or not _peer_ok(peer) or wan_host:
         fwd["X-TS-WAN"] = "1"
     fwd["X-TS-Orig-Host"] = headers.get("Host", "")
     fwd["X-TS-Peer"] = str(peer or "")
@@ -6309,12 +6329,15 @@ async def _admin_ws(request, sess, raw_path, fwd):
     t2 = asyncio.ensure_future(_pump(up, ws))
     tasks = {t1, t2}
     t_rev = None
-    if request.get("ts_is_wan"):
+    is_wan_ws = bool(request.get("ts_is_wan"))
+    is_priv_ws = bool(request.get("ts_is_privileged"))
+    if not is_priv_ws:
         async def _watch_wan_revoked():
             with contextlib.suppress(asyncio.CancelledError):
                 while not ws.closed and not up.closed:
                     await asyncio.sleep(8.0)
-                    if not _wan_access_enabled() or not _wan_session_valid(request):
+                    need_sess = is_wan_ws or _auth_password_configured() or ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin")
+                    if (is_wan_ws and not _wan_access_enabled()) or (need_sess and not _wan_session_valid(request)):
                         with contextlib.suppress(Exception):
                             await ws.close(code=4401, message=b"revoked")
                         with contextlib.suppress(Exception):
@@ -6412,6 +6435,7 @@ async def main():
     async def intercom_guard(request, handler):
         if shutting_down[0]:
             raise web.HTTPServiceUnavailable()
+        is_trusted_vpn = _is_trusted_vpn_tunnel(request)
         via_tun = _via_local_tunnel(request.remote)
         wan_hdr = via_tun and _has_wan_header(request.headers)
         wan_dir = False
@@ -6422,7 +6446,7 @@ async def main():
             if not wan_en_cache:
                 raise web.HTTPForbidden()
             wan_dir = True
-        elif _host_is_wan(request.headers, request.remote):
+        elif _host_is_wan(request.headers, request.remote, is_trusted_vpn=is_trusted_vpn):
             wan_host = True
         p_req = request.path
         is_admin_p = (p_req == "/admin" or p_req.startswith("/admin/"))
@@ -6452,7 +6476,8 @@ async def main():
                         text="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'><title>外网访问未开启</title><style>:root{--bg:#0a101c;--card:#121a2b;--line:#232e45;--t1:#f2f5fb;--t2:#b4bfd4}@media(prefers-color-scheme:light){:root{--bg:#e3dbce;--card:#f6f2ea;--line:#d6cdbf;--t1:#18191b;--t2:#46484d}}body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--t1);display:grid;place-items:center;min-height:92dvh;margin:0;padding:max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));text-align:center}div{max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px}h3{margin:0 0 10px;font-size:18px;font-weight:700}p{margin:0;color:var(--t2);font-size:15px;line-height:1.6}</style><body><div><h3>外网访问未开启</h3><p>当前管理后台默认仅限局域网访问。如需通过公网域名、IPv6 或反向代理远程访问，请先在局域网登录管理后台，开启「外网访问」开关。</p></div></body>",
                     )
                 raise web.HTTPForbidden()
-        is_privileged = _is_direct_loopback_internal(request) or _is_trusted_vpn_tunnel(request)
+        is_privileged = _is_direct_loopback_internal(request) or is_trusted_vpn
+        request["ts_is_privileged"] = is_privileged
         if not is_privileged and request.method in ("GET", "HEAD") and not is_ws_upg:
             redir = None
             if p_req in ("/home", "/home/"):
@@ -6477,14 +6502,18 @@ async def main():
         wan_sess_ok = None
         if not is_admin_p:
             if not is_privileged and p_req not in ("/favicon.svg", "/apple-touch-icon.png"):
-                if is_wan_req or _auth_password_configured():
+                if is_wan_req or _auth_password_configured() or ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin"):
                     wan_sess_ok = _wan_session_valid(request)
                     if not wan_sess_ok:
                         raise web.HTTPForbidden()
-        elif is_wan_req and p_req.startswith("/admin/api/") and p_req not in ("/admin/api/login", "/admin/api/session", "/admin/api/bootstrap", "/admin/api/auth/status"):
+        elif is_wan_req and p_req.startswith("/admin/api/") and p_req not in ("/admin/api/login", "/admin/api/session"):
             wan_sess_ok = _wan_session_valid(request)
             if not wan_sess_ok:
                 return web.json_response({"ok": False, "error": "请先登录", "login": True}, status=401, headers={"Cache-Control": "no-store"})
+        elif is_wan_req and (p_req == "/admin/clash-ui" or p_req.startswith("/admin/clash-ui/")):
+            wan_sess_ok = _wan_session_valid(request)
+            if not wan_sess_ok:
+                raise web.HTTPFound("/admin/#clash")
         allow_wan_dir = bool(is_wan_req and (is_admin_p or (wan_sess_ok if wan_sess_ok is not None else _wan_session_valid(request))))
         request["ts_allow_wan_dir"] = allow_wan_dir
         if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=allow_wan_dir, is_top_nav=is_top_nav):

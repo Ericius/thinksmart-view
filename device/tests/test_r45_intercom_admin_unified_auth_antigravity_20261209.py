@@ -60,19 +60,28 @@ class TestUnifiedAuthUnit(unittest.TestCase):
         ic_p = _resolve("/usr/local/bin/thinksmart-intercom.py", "intercom/thinksmart-intercom.py")
         ic = _load_mod("ts_r45_ic_unit", ic_p)
 
-        # LAN reverse proxy exposing public domain or public IPv6/IPv4 is classified as WAN
+        # LAN reverse proxy exposing public domain or public IPv6/IPv4 (even with Host rewritten + X-Forwarded-Host)
+        # AND local loopback FRP / unauthorized proxy are classified as WAN
         self.assertTrue(ic._host_is_wan({"Host": "lucky.example.com:8443"}, peer="192.168.1.1"))
         self.assertTrue(ic._host_is_wan({"Host": "[240e:1234::1]:8443"}, peer="192.168.1.1"))
         self.assertTrue(ic._host_is_wan({"Host": "8.8.8.8:8443"}, peer="192.168.1.1"))
+        self.assertTrue(ic._host_is_wan({"Host": "192.168.1.88:18091", "X-Forwarded-Host": "lucky.example.com"}, peer="192.168.1.1"))
+        self.assertTrue(ic._host_is_wan({"Host": "frp.example.com"}, peer="127.0.0.1", is_trusted_vpn=False))
+        self.assertTrue(ic._host_is_wan({"Host": "127.0.0.1:18091", "X-Real-IP": "8.8.8.8"}, peer="127.0.0.1", is_trusted_vpn=False))
         self.assertFalse(ic._host_is_wan({"Host": "192.168.1.88:18091"}, peer="192.168.1.1"))
         self.assertFalse(ic._host_is_wan({"Host": "thinksmart.local:18091"}, peer="192.168.1.1"))
         self.assertFalse(ic._host_is_wan({"Host": "127.0.0.1:18091"}, peer="127.0.0.1"))
+        self.assertFalse(ic._host_is_wan({"Host": "203.0.113.10:18443", "X-Real-IP": "203.0.113.10"}, peer="127.0.0.1", is_trusted_vpn=True))
 
-        # Forwarded headers tag LAN proxy with public domain/IPv6 as X-TS-WAN=1, keep local LAN untagged
-        fwd_lucky = ic._admin_fwd_headers({"Host": "[240e:1234::1]:8443"}, "192.168.1.1")
+        # Forwarded headers tag LAN/loopback proxy as X-TS-WAN=1, preserve HTTPS proto for LAN WAN proxy (strip client IPs), keep local LAN untagged
+        fwd_lucky = ic._admin_fwd_headers({"Host": "[240e:1234::1]:8443", "X-Forwarded-Proto": "https", "X-Real-IP": "8.8.8.8"}, "192.168.1.1")
         self.assertEqual(fwd_lucky.get("X-TS-WAN"), "1")
-        fwd_lan = ic._admin_fwd_headers({"Host": "192.168.1.88:18091"}, "192.168.1.23")
+        self.assertEqual(fwd_lucky.get("X-Forwarded-Proto"), "https")
+        self.assertNotIn("X-Real-IP", fwd_lucky)
+        fwd_lan = ic._admin_fwd_headers({"Host": "192.168.1.88:18091", "X-Forwarded-Proto": "https", "X-Real-IP": "1.2.3.4"}, "192.168.1.23")
         self.assertNotIn("X-TS-WAN", fwd_lan)
+        self.assertNotIn("X-Forwarded-Proto", fwd_lan)
+        self.assertNotIn("X-Real-IP", fwd_lan)
 
         # Cross-site top-level navigation (first click from external link) is allowed ONLY with is_top_nav=True and no Origin
         self.assertTrue(ic._msg_origin_ok(
@@ -101,6 +110,12 @@ class TestUnifiedAuthUnit(unittest.TestCase):
     def test_02_top_frame_guards_present_in_all_embedded_pages(self):
         ic_src = _resolve("/usr/local/bin/thinksmart-intercom.py", "intercom/thinksmart-intercom.py").read_text(encoding="utf-8")
         self.assertIn("if (window.top === window.self) { location.replace('/admin/#'", ic_src)
+        self.assertIn('is_priv_ws = bool(request.get("ts_is_privileged"))', ic_src)
+        self.assertIn('if not is_priv_ws:', ic_src)
+
+        study_src = _resolve("/usr/local/bin/thinksmart-study.py", "study/thinksmart-study.py").read_text(encoding="utf-8")
+        self.assertIn("lan.bind(('127.0.0.1', PARENT_PORT))", study_src)
+        self.assertNotIn("lan.bind(('0.0.0.0', PARENT_PORT))", study_src)
 
         study_html = _resolve("/usr/local/share/thinksmart-study/parent.html", "study/web/parent.html").read_text(encoding="utf-8")
         self.assertIn("if (window.top === window.self) { location.replace('/admin/#study'); }", study_html)
@@ -178,6 +193,7 @@ class TestUnifiedAuthHttp(unittest.IsolatedAsyncioTestCase):
                 ic_app.router.add_get("/api/messages", lambda _r: web.json_response({"ok": True}))
                 ic_app.router.add_get("/admin/", lambda _r: web.Response(text="admin-page"))
                 ic_app.router.add_get("/admin/api/session", lambda _r: web.json_response({"ok": True}))
+                ic_app.router.add_get("/admin/clash-ui/", lambda _r: web.Response(text="clash-ui"))
 
                 # Helper to inject chosen remote peer into requests
                 peer_box = ["192.168.1.23"]
@@ -208,6 +224,12 @@ class TestUnifiedAuthHttp(unittest.IsolatedAsyncioTestCase):
                             fwd_h = ic_mod._admin_fwd_headers({"Host": host}, "192.168.1.1")
                             adm_r = await cli_adm.get("/admin/", headers=fwd_h)
                             self.assertEqual(adm_r.status, 403)
+
+                        # 1b. Local loopback FRP / Cloudflared proxy while wan_access=False -> blocked 403
+                        peer_box[0] = "127.0.0.1"
+                        self.assertEqual((await cli_ic.get("/admin/", headers={"Host": "frp.example.com"}, allow_redirects=False)).status, 403)
+                        self.assertEqual((await cli_ic.get("/?embed=call", headers={"Host": "frp.example.com"})).status, 403)
+                        self.assertEqual((await cli_ic.get("/?embed=call", headers={"Host": "127.0.0.1:18091", "X-Real-IP": "8.8.8.8"})).status, 403)
 
                         # 2. Direct external IPv6 client when wan_access=False -> 403
                         peer_box[0] = "240e:1234::99"
@@ -245,7 +267,7 @@ class TestUnifiedAuthHttp(unittest.IsolatedAsyncioTestCase):
                             r_blk = await cli_ic.get(p_blk, headers={**lan_h, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Dest": "iframe"})
                             self.assertEqual(r_blk.status, 403, f"{p_blk} should be 403 without login on LAN")
 
-                        # 4. LAN HTTP login sets BOTH ts_admin AND ts_wan cookies; ts_wan unlocks embedded iframes
+                        # 4. LAN HTTP login sets BOTH ts_admin AND ts_wan cookies and returns full session metadata
                         fwd_login_get = ic_mod._admin_fwd_headers(lan_h, "192.168.1.23")
                         r_adm_login = await cli_adm.post(
                             "/admin/api/login",
@@ -253,6 +275,11 @@ class TestUnifiedAuthHttp(unittest.IsolatedAsyncioTestCase):
                             headers={**fwd_login_get, "Origin": "http://192.168.1.88:18091", "Sec-Fetch-Site": "same-origin"},
                         )
                         self.assertEqual(r_adm_login.status, 200)
+                        login_j = await r_adm_login.json()
+                        self.assertIn("lan_url", login_j)
+                        self.assertIn("vpn_configured", login_j)
+                        self.assertEqual(login_j.get("entry"), "lan")
+                        self.assertGreaterEqual(int(login_j.get("sessions") or 0), 1)
                         sc = r_adm_login.headers.getall("Set-Cookie", [])
                         jar = SimpleCookie()
                         for c in sc:
@@ -275,6 +302,16 @@ class TestUnifiedAuthHttp(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(r_lucky_root.headers.get("Location"), "/admin/#call")
                         # Unauthenticated iframe through Lucky still 403
                         self.assertEqual((await cli_ic.get("/?embed=call", headers={"Host": "[240e:1234::1]:8443", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Dest": "iframe"})).status, 403)
+                        # Unauthenticated WAN clash-ui redirects to /admin/#clash before hitting upstream
+                        r_cui_unauth = await cli_ic.get("/admin/clash-ui/", headers={"Host": "[240e:1234::1]:8443"}, allow_redirects=False)
+                        self.assertEqual(r_cui_unauth.status, 302)
+                        self.assertEqual(r_cui_unauth.headers.get("Location"), "/admin/#clash")
+                        # Lucky HTTPS proxy preserves Secure flag when syncing ts_wan cookie (clear jar so ts_wan isn't auto-sent)
+                        cli_adm.session.cookie_jar.clear()
+                        lucky_https_fwd = ic_mod._admin_fwd_headers({"Host": "lucky.example.com", "X-Forwarded-Proto": "https", "Cookie": f"ts_admin={jar['ts_admin'].value}"}, "192.168.1.1")
+                        r_https_sess = await cli_adm.get("/admin/api/session", headers=lucky_https_fwd)
+                        self.assertEqual(r_https_sess.status, 200)
+                        self.assertTrue(any("ts_wan=" in c and "Secure" in c for c in r_https_sess.headers.getall("Set-Cookie", [])))
                         # Authenticated iframe through Lucky with ts_wan succeeds 200
                         self.assertEqual((await cli_ic.get("/?embed=call", headers={"Host": "[240e:1234::1]:8443", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Dest": "iframe", "Cookie": f"ts_wan={tok}"})).status, 200)
 

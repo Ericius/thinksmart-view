@@ -3263,9 +3263,16 @@ class Admin:
                 raise ApiError('账号或密码不对', 403)
             self.limiter.ok(key)
         token, ttl = self.auth.create(remember, request.headers.get('User-Agent', ''))
+        wan_req = is_wan_request(request)
         resp = jok(
             username=exp_user,
             wan_enabled=self.wan_enabled(),
+            wan_url=_wan_public_url(),
+            vps_url=os.environ.get('ADMIN_VPS_URL', '').strip(),
+            lan_url=_detect_lan_admin_url(),
+            vpn_configured=bool(_vpn_tunnel_nets()),
+            sessions=self.auth.count(),
+            entry='wan' if wan_req else 'lan',
             plugins=_ts_plugins.effective_flags() if _ts_plugins is not None else {},
         )
         self._cookie(resp, request, token, ttl, remember)

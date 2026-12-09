@@ -7071,6 +7071,14 @@ $('loginForm').addEventListener('submit', async e => {
     passwordOn = true;
     if (j && j.username) curUsername = j.username;
     if (j && typeof j.wan_enabled === 'boolean') wanEnabled = j.wan_enabled;
+    if (j) {
+      if (typeof j.wan_url === 'string') wanUrl = j.wan_url;
+      if (typeof j.vps_url === 'string') VPS_URL = j.vps_url;
+      if (typeof j.lan_url === 'string') LAN_URL = j.lan_url;
+      if (typeof j.vpn_configured === 'boolean') vpnConfigured = j.vpn_configured;
+      if (typeof j.sessions === 'number') curSessions = j.sessions;
+      if (typeof j.entry === 'string' && j.entry) curEntry = j.entry;
+    }
     if (j && j.plugins) applyAdminPluginViews(j.plugins);
     showApp();
   } catch (err) {
