@@ -4830,6 +4830,10 @@ class IntercomServer:
                             with contextlib.suppress(Exception):
                                 await ws.close(code=1008, message=b"Session revoked")
                             break
+                    if self.in_call and ws is self.call_owner and call_started_mono > 0 and (now_g - call_started_mono) > 1800.0:
+                        call_started_mono = 0.0
+                        with contextlib.suppress(Exception):
+                            await self.stop_call(expected_owner=ws)
 
             guard_task = asyncio.create_task(_ws_guard())
 
@@ -6200,6 +6204,7 @@ async def handle_admin(request):
     unq_path = urllib.parse.unquote(path_only)
     if (
         not raw_path.startswith("/admin/")
+        or "//" in path_only
         or any(c in raw_path for c in ("\\", "\x00", "\r", "\n", " ", "#"))
         or any(c in unq_path for c in ("\\", "\x00", "\r", "\n"))
         or "%2e" in path_only.lower()
@@ -6500,20 +6505,29 @@ async def main():
                     raise web.HTTPForbidden()
                 raise web.HTTPFound(redir)
         wan_sess_ok = None
+        need_auth = is_wan_req or _auth_password_configured() or ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin")
         if not is_admin_p:
             if not is_privileged and p_req not in ("/favicon.svg", "/apple-touch-icon.png"):
-                if is_wan_req or _auth_password_configured() or ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin"):
+                if need_auth:
                     wan_sess_ok = _wan_session_valid(request)
                     if not wan_sess_ok:
                         raise web.HTTPForbidden()
-        elif is_wan_req and p_req.startswith("/admin/api/") and p_req not in ("/admin/api/login", "/admin/api/session"):
-            wan_sess_ok = _wan_session_valid(request)
-            if not wan_sess_ok:
-                return web.json_response({"ok": False, "error": "请先登录", "login": True}, status=401, headers={"Cache-Control": "no-store"})
-        elif is_wan_req and (p_req == "/admin/clash-ui" or p_req.startswith("/admin/clash-ui/")):
-            wan_sess_ok = _wan_session_valid(request)
-            if not wan_sess_ok:
-                raise web.HTTPFound("/admin/#clash")
+        else:
+            if "//" in p_req:
+                raise web.HTTPNotFound()
+            is_pub_admin = (
+                (request.method in ("GET", "HEAD") and p_req in ("/admin", "/admin/", "/admin/favicon.svg", "/admin/icon.png", "/admin/api/session"))
+                or (request.method == "POST" and p_req == "/admin/api/login")
+            )
+            if not is_privileged and need_auth and not is_pub_admin:
+                wan_sess_ok = _wan_session_valid(request)
+                if not wan_sess_ok:
+                    p_low = p_req.lower()
+                    if p_low.startswith("/admin/api/"):
+                        return web.json_response({"ok": False, "error": "请先登录", "login": True}, status=401, headers={"Cache-Control": "no-store"})
+                    if p_low == "/admin/clash-ui" or p_low.startswith("/admin/clash-ui/"):
+                        raise web.HTTPFound("/admin/#clash")
+                    raise web.HTTPNotFound()
         allow_wan_dir = bool(is_wan_req and (is_admin_p or (wan_sess_ok if wan_sess_ok is not None else _wan_session_valid(request))))
         request["ts_allow_wan_dir"] = allow_wan_dir
         if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=allow_wan_dir, is_top_nav=is_top_nav):

@@ -112,6 +112,7 @@ class TestUnifiedAuthUnit(unittest.TestCase):
         self.assertIn("if (window.top === window.self) { location.replace('/admin/#'", ic_src)
         self.assertIn('is_priv_ws = bool(request.get("ts_is_privileged"))', ic_src)
         self.assertIn('if not is_priv_ws:', ic_src)
+        self.assertIn('(now_g - call_started_mono) > 1800.0', ic_src)
 
         study_src = _resolve("/usr/local/bin/thinksmart-study.py", "study/thinksmart-study.py").read_text(encoding="utf-8")
         self.assertIn("lan.bind(('127.0.0.1', PARENT_PORT))", study_src)
@@ -193,6 +194,7 @@ class TestUnifiedAuthHttp(unittest.IsolatedAsyncioTestCase):
                 ic_app.router.add_get("/api/messages", lambda _r: web.json_response({"ok": True}))
                 ic_app.router.add_get("/admin/", lambda _r: web.Response(text="admin-page"))
                 ic_app.router.add_get("/admin/api/session", lambda _r: web.json_response({"ok": True}))
+                ic_app.router.add_get("/admin/api/songs", lambda _r: web.json_response({"ok": True}))
                 ic_app.router.add_get("/admin/clash-ui/", lambda _r: web.Response(text="clash-ui"))
 
                 # Helper to inject chosen remote peer into requests
@@ -262,10 +264,18 @@ class TestUnifiedAuthHttp(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(r_doc_em.status, 302)
                         self.assertEqual(r_doc_em.headers.get("Location"), "/admin/#tutor")
 
-                        # Unauthenticated iframe / WS / API on LAN blocked 403
+                        # Unauthenticated iframe / WS / API on LAN blocked 403; unauthenticated LAN /admin/* (including // & case-variants) rejected BEFORE waking upstream
                         for p_blk in ("/?embed=call", "/tutor/?embed=1", "/study/?embed=1", "/ws", "/api/messages"):
                             r_blk = await cli_ic.get(p_blk, headers={**lan_h, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Dest": "iframe"})
                             self.assertEqual(r_blk.status, 403, f"{p_blk} should be 403 without login on LAN")
+                        self.assertEqual((await cli_ic.get("/admin/api/songs", headers=lan_h)).status, 401)
+                        self.assertEqual((await cli_ic.get("/admin/API/songs", headers=lan_h)).status, 401)
+                        self.assertEqual((await cli_ic.get("/admin/api/login", headers=lan_h)).status, 401)
+                        self.assertEqual((await cli_ic.get("/admin//api/songs", headers=lan_h)).status, 404)
+                        self.assertEqual((await cli_ic.get("/admin/wp-admin", headers=lan_h)).status, 404)
+                        r_lan_cui = await cli_ic.get("/admin/clash-ui/", headers=lan_h, allow_redirects=False)
+                        self.assertEqual(r_lan_cui.status, 302)
+                        self.assertEqual(r_lan_cui.headers.get("Location"), "/admin/#clash")
 
                         # 4. LAN HTTP login sets BOTH ts_admin AND ts_wan cookies and returns full session metadata
                         fwd_login_get = ic_mod._admin_fwd_headers(lan_h, "192.168.1.23")
@@ -289,7 +299,7 @@ class TestUnifiedAuthHttp(unittest.IsolatedAsyncioTestCase):
                         tok = jar["ts_wan"].value
 
                         iframe_auth = {**lan_h, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe", "Cookie": f"ts_wan={tok}"}
-                        for p_ok in ("/?embed=call", "/tutor/?embed=1", "/study/?embed=1"):
+                        for p_ok in ("/?embed=call", "/tutor/?embed=1", "/study/?embed=1", "/admin/api/songs", "/admin/clash-ui/"):
                             self.assertEqual((await cli_ic.get(p_ok, headers=iframe_auth)).status, 200, p_ok)
 
                         # 5. Lucky reverse proxy WITH wan_access=True: first-visit /admin/ is 200, embedded subpages require login, logged in works
