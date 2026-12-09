@@ -25,15 +25,15 @@ Turn a Lenovo <b>ThinkSmart View (<code>CD-18781Y</code>: APQ8053 / 2GB RAM / 8G
 
 ---
 
-## Core Capabilities (`v1.0.4`)
+## Core Capabilities (`v1.0.5`)
 
 | Pillar | Highlights |
 | --- | --- |
 | **🎙️ Native XiaoZhi Voice & Custom Wake Words** | • **3 Official Presets**: `你好小智`, `小爱同学`, `你好豆包` (undeletable fallback)<br/>• **Custom 4–5 Char Chinese Wake Words**: Built-in `6,764`-character GB2312 toned-pinyin table mapped to Sherpa-ONNX `kws-zh` tokens; tap blue polyphone chips to toggle tones, blocks single-char/homophone repeats and common daily phrases to stop false wakes, up to `2` simultaneously active words with instant hot-reload (zero restart)<br/>• **18s Isolated Trial Wake Test**: Test your wake word live without triggering an LLM turn or stopping a ringing alarm<br/>• **Top Dynamic Capsule + 11 Rich Cards**: Floats interactive cards (Weather, Music, Alarms, Timer, Countdowns, Messages, News, Server Probes, AI Tutor, Brightness, Volume) over any screen with soft music ducking (`listen_duck`) and `11` built-in `self.*` MCP device tools |
 | **🎵 Lossless NAS Music, QQ Music & Radio** | • **OpenSubsonic / Navidrome NAS Music**: Stream bit-perfect `FLAC / WAV` from Synology/Navidrome with HTTP `206` seeking, random discovery, album wall sorting, two-way favorites sync, and lyric cleanup<br/>• **Unified Local Library Tab**: Switch seamlessly across NAS Music, local lossless tracks, and USB drives<br/>• **QQ Music + 76 HD Radio/Audiobook Streams + Dual-Layer Sleep Soundscapes** |
-| **📐 AI Blackboard Tutor & 4-in-1 Toolbox** | • **AI Blackboard Tutor (Portrait `800×1280` Recommended)**: Dynamic vector blackboard, Socratic 4-step hints, Ebbinghaus mistake book; phone QR upload prioritizes real physical LAN IPs (filtering TUN/stale interfaces); **configurable streaming & vision LLM timeouts** in Web Admin or `prefs.json` (image mode relaxed to `110s` first-content / `240s` total); USB Doc-Cam silent co-write & dictation<br/>• **4-in-1 Desktop Toolbox**: **Scientific Calculator** (exact radical/fraction simplification + tape), **English Dictionary** (with **48-IPA audio board** + 132 irregular verbs + vocab book), **Dual-Child Big-Font Timetable**, and **31-Currency Live FX Converter**<br/>• **Large-Font Medication Reminders**: Integrated into Home Message Board & Alarms with pre/post-meal spoken schedules |
+| **📐 AI Blackboard Tutor & 4-in-1 Toolbox** | • **AI Blackboard Tutor (Portrait `800×1280` Recommended)**: Dynamic vector blackboard, Socratic 4-step hints, Ebbinghaus mistake book; phone QR upload prioritizes real physical LAN IPs (filtering TUN/stale interfaces); **configurable streaming & vision LLM timeouts** in Web Admin or `prefs.json` (image mode relaxed to `60s` first-token / `110s` first-content / `240s` total with auto linkage for slow local vision prefill); USB Doc-Cam silent co-write & dictation<br/>• **4-in-1 Desktop Toolbox**: **Scientific Calculator** (exact radical/fraction simplification + tape), **English Dictionary** (with **48-IPA audio board** + 132 irregular verbs + vocab book), **Dual-Child Big-Font Timetable**, and **31-Currency Live FX Converter**<br/>• **Large-Font Medication Reminders**: Integrated into Home Message Board & Alarms with pre/post-meal spoken schedules |
 | **📹 AEC3 Video Intercom & Nezha Monitor** | • **Full-Duplex Video Intercom (`:18091`)**: `15fps` front-camera calling with zero idle CPU usage, `CAP_SETUID` call-start fix, and **WebRTC AEC3 acoustic echo cancellation**<br/>• **Nezha v1 Auto-Discovery Dashboard**: Point Admin at your Nezha v1 dashboard URL to automatically list all public servers, 3-carrier minute latencies, and billing/renewal alerts parsed from `public_note` |
-| **🎛️ 10-Section Settings & Plugin Center** | • **10 Touch Settings Sections**: `Display / Sound / Network / XiaoZhi / Chat / Weather / Music / Study / Plugins / System` with on-screen Wi-Fi picker, Pinyin/Chinese city search (up to 8 cities), AirPlay mirroring, and Bluetooth speaker toggle<br/>• **Plugin Center**: Toggle `15` background services and toolbox modules on/off with live RAM usage tracking<br/>• **r28 Typography & Contrast Overhaul**: Unified integer-px `>=15px` fonts, larger touch targets, and light/dark high-contrast palettes |
+| **🎛️ 10-Section Settings & Plugin Center** | • **10 Touch Settings Sections**: `Display / Sound / Network / XiaoZhi / Chat / Weather / Music / Study / Plugins / System`, featuring the redesigned **Network UI** (live Wi-Fi/IP/Gateway/DNS/Proxy status card, **custom DNS presets & probe**, and **HTTP/SOCKS5/PAC proxy with WebKit sync & safe rollback**), Pinyin/Chinese city search (up to 8 cities), AirPlay mirroring, and Bluetooth speaker toggle<br/>• **Plugin Center**: Toggle `15` background services and toolbox modules on/off with live RAM readout and explicit `Not Installed` badges for absent optional services<br/>• **r28 Typography & Contrast Overhaul**: Unified integer-px `>=15px` fonts, larger touch targets, and light/dark high-contrast palettes |
 | **🔄 One-Click OTA Updates & Unified Admin** | • **GitHub Stable Release OTA**: One-click upgrade from **Settings → System** or Admin, optional `03:30` idle auto-update (skips active playback, calls, or focus timers), and automatic health-check rollback<br/>• **Code-Level User Data Guard**: Preserves `admin` password, Wi-Fi, API keys, wake words, `chat.db`, alarms, sessions, and `.venv` across upgrades & rollbacks<br/>• **Unified Web Admin (`:18091/admin/`)**: Default **`admin/admin`**, **`WAN: OFF`** by default (HTTP `403`), `20` live diagnostics, and sanitized/full system backup & restore |
 
 ---
@@ -42,6 +42,7 @@ Turn a Lenovo <b>ThinkSmart View (<code>CD-18781Y</code>: APQ8053 / 2GB RAM / 8G
 
 | Version | Highlights | Upgrade Path |
 | --- | --- | --- |
+| **`v1.0.5`** | Redesigned touch **Settings → Network** (Wi-Fi/IP/Gateway/DNS/Proxy status card, custom DNS presets & probing, HTTP/SOCKS5/PAC proxy with automatic rollback); AI Tutor slow vision prefill timeout linkage; Plugin Center `Not Installed` badges; centered NAS `Back to Albums` button; wake-trial isolation & OTA recovery/preflight hardening | `v1.0.2`–`v1.0.4`: one-click in UI |
 | **`v1.0.4`** | Community fixes (#5/#8/#9 & PR #10): track `data/.config.example.yaml` + `install.sh` fallback; Plugin Center support for absent optional units (`mihomo.service`); Admin display fallback directly to `:8090` when monitor disabled; configurable AI Tutor LLM/vision timeouts; stricter wake-trial isolation & OTA commit pinning | `v1.0.2`/`v1.0.3`: one-click in UI |
 | **`v1.0.3`** | Custom 4–5 char Chinese wake words (polyphone tones, anti-false-wake, 18s trial test) & new presets (`你好小智 / 小爱同学 / 你好豆包`); Intercom `CAP_SETUID` + WebRTC AEC3; AI Tutor real LAN IP QR upload; r28 UI font/button overhaul; nightly OTA & checksum hardening | `v1.0.2`: one-click in UI |
 | **`v1.0.2`** | OpenSubsonic / Navidrome NAS lossless music + unified Local Library tab; zero-jitter touch keyboard; protected config OTA & emergency rollback; Plugin Center lock hardening | `v1.0.0`/`v1.0.1`: run one-time SSH bootstrap below first |
@@ -51,23 +52,23 @@ Turn a Lenovo <b>ThinkSmart View (<code>CD-18781Y</code>: APQ8053 / 2GB RAM / 8G
 - **Upgrading from `v1.0.2`+**: Tap **Settings → System → Check Update → Update Now** on the touchscreen (or in Web Admin). Takes ~1–2 minutes and preserves all local settings and history.
 
 <details>
-<summary>⚠️ Upgrading from <code>v1.0.0</code> / <code>v1.0.1</code> to <code>v1.0.4</code> (One-Time SSH OTA Bootstrap, No Reflash Required)</summary>
+<summary>⚠️ Upgrading from <code>v1.0.0</code> / <code>v1.0.1</code> to <code>v1.0.5</code> (One-Time SSH OTA Bootstrap, No Reflash Required)</summary>
 
-Units running `v1.0.0` or `v1.0.1` contain an older pre-flight check bug that parses the extensionless Bash script `thinksmart-airplay-tune` as Python. Run this one-time SSH command to update the local OTA updater first, then one-click upgrade to `v1.0.4` in the UI:
+Units running `v1.0.0` or `v1.0.1` contain an older pre-flight check bug that parses the extensionless Bash script `thinksmart-airplay-tune` as Python. Run this one-time SSH command to update the local OTA updater first, then one-click upgrade to `v1.0.5` in the UI:
 
 ```bash
 bash -c '
 set -e
 PROXY=""
 (echo > /dev/tcp/127.0.0.1/7890) 2>/dev/null && PROXY="-x http://127.0.0.1:7890"
-BASE="https://raw.githubusercontent.com/fubin0478/thinksmart-view/v1.0.4/device/system"
+BASE="https://raw.githubusercontent.com/fubin0478/thinksmart-view/v1.0.5/device/system"
 curl -fsSL $PROXY "$BASE/bin/thinksmart_ota.py" -o /tmp/thinksmart_ota.py || curl -fsSL "$BASE/bin/thinksmart_ota.py" -o /tmp/thinksmart_ota.py
 curl -fsSL $PROXY "$BASE/sbin/thinksmart-ota-ctl" -o /tmp/thinksmart-ota-ctl || curl -fsSL "$BASE/sbin/thinksmart-ota-ctl" -o /tmp/thinksmart-ota-ctl
 python3 -B -c "import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text(encoding=sys.argv[1])) for p in sys.argv[2:]]" utf-8 /tmp/thinksmart_ota.py /tmp/thinksmart-ota-ctl
 sudo install -m 0644 /tmp/thinksmart_ota.py /usr/local/bin/thinksmart_ota.py
 sudo install -m 0755 /tmp/thinksmart-ota-ctl /usr/local/sbin/thinksmart-ota-ctl
 rm -f /tmp/thinksmart_ota.py /tmp/thinksmart-ota-ctl
-echo "OTA updater updated! Now open Settings -> System on the device to install v1.0.4."
+echo "OTA updater updated! Now open Settings -> System on the device to install v1.0.5."
 '
 ```
 
