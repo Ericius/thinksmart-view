@@ -58,7 +58,7 @@ Pick the path that matches your device:
 
 ## Features
 
-> Features of the current stable release, **v1.0.6**.
+> Features of the current stable release, **v1.0.7**.
 
 ### 🎙️ Voice assistant & custom wake words
 
@@ -132,7 +132,7 @@ Pick the path that matches your device:
 
 - **GitHub Stable Release OTA**: upgrade from **Settings → System** or Admin; optional 03:30 idle auto-update; preflight AST / bash validation and automatic rollback when the health check fails
 - **Your data stays**: code-protected paths preserve the `admin` password, Wi-Fi, API keys, wake words, `chat.db`, alarms, sessions and `.venv`
-- **Unified web admin** (`:18091/admin/`): default `admin` / `admin`, WAN access off by default (HTTP 403), 20 live diagnostics, sanitized / full system backup & restore
+- **Unified web admin** (`:18091/admin/`): default `admin` / `admin` (change on first login); unified mandatory login across all entrypoints, WAN access off by default (HTTP 403), socket-activated idle auto-sleep, 20 live diagnostics, and sanitized / full backup & restore
 
 ## Screenshots
 
@@ -320,10 +320,10 @@ About 3 minutes.
 ## Architecture & development
 
 <details>
-<summary>Repository layout (525 tracked device files)</summary>
+<summary>Repository layout (529 tracked device files)</summary>
 
-- [`device/`](device/): 525 tracked device files across [`xiaozhi-client/`](device/xiaozhi-client/), [`xiaozhi-hub/`](device/xiaozhi-hub/), [`home/`](device/home/), [`qqmusic/`](device/qqmusic/), [`monitor/`](device/monitor/), [`intercom/`](device/intercom/), [`study/`](device/study/), [`tutor/`](device/tutor/), [`admin/`](device/admin/), [`kiosk/`](device/kiosk/), [`system/`](device/system/) (`thinksmart-net-ctl`, `thinksmart-plugin-ctl`, `thinksmart_wakeword*`, `thinksmart_ota*`, `thinksmart-ota-ctl`), [`prebuilt/arm64/`](device/prebuilt/arm64/), [`configs/`](device/configs/) (including the NetworkManager proxy dispatcher `90-thinksmart-wifi-proxy`), [`tests/`](device/tests/) and [`install.sh`](device/install.sh)
-- [`tools/`](tools/): `sync_device.py` (525-file SHA256 diff, atomic backup & live sync) and `build_baremetal_package.py`
+- [`device/`](device/): 529 tracked device files across [`xiaozhi-client/`](device/xiaozhi-client/), [`xiaozhi-hub/`](device/xiaozhi-hub/), [`home/`](device/home/), [`qqmusic/`](device/qqmusic/), [`monitor/`](device/monitor/), [`intercom/`](device/intercom/), [`study/`](device/study/), [`tutor/`](device/tutor/), [`admin/`](device/admin/), [`kiosk/`](device/kiosk/), [`system/`](device/system/) (`thinksmart-net-ctl`, `thinksmart-plugin-ctl`, `thinksmart_wakeword*`, `thinksmart_ota*`, `thinksmart-ota-ctl`), [`prebuilt/arm64/`](device/prebuilt/arm64/), [`configs/`](device/configs/) (including the NetworkManager proxy dispatcher `90-thinksmart-wifi-proxy`), [`tests/`](device/tests/) and [`install.sh`](device/install.sh)
+- [`tools/`](tools/): `sync_device.py` (529-file SHA256 diff, atomic backup & live sync) and `build_baremetal_package.py`
 - [`mac-companion/`](mac-companion/): optional Apple Silicon MLX voice cloning (Qwen3-ASR + Qwen3-TTS) & Qwen3.5-9B E2EE study-vision companion
 - [`docs/`](docs/): bilingual guides ([`USER_GUIDE.md`](docs/USER_GUIDE.md) / [`USER_GUIDE_EN.md`](docs/USER_GUIDE_EN.md))
 
@@ -388,7 +388,7 @@ The bottom Type-C OTG port has a limited power budget. Always connect high-draw 
 ## Security
 
 - **Sanitized, zero-credential repo**: no real passwords, API keys, cookies, refresh tokens or EXIF metadata in Git; all secrets and `scrypt` admin hashes are generated locally under `0600` / `0700` permissions
-- **LAN first**: `/admin/`, `/tutor/` and `/study/` return HTTP `403` on WAN unless explicitly enabled
+- **Unified auth & LAN-first**: `/admin/`, `/tutor/`, `/study/` and intercom enforce unified admin login with zero default bypass tunnels, loopback-bound sub-services, strict unauthenticated allowlisting, live WebSocket session revocation, and HTTP `403` on WAN unless explicitly enabled
 
 ## Credits & license
 

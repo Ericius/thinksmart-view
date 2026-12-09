@@ -58,7 +58,7 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
 
 ## 功能亮点
 
-> 以下为当前正式版 **v1.0.6** 的功能。
+> 以下为当前正式版 **v1.0.7** 的功能。
 
 ### 🎙️ 语音助手与自定义唤醒
 
@@ -142,7 +142,7 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
 
 - **一键 OTA**：只跟踪 GitHub 正式版（Stable Release）；可在凌晨 03:30 空闲时自动更新，播放、通话、专注时跳过；更新前预检，自检失败自动回滚
 - **不碰你的数据**：代码级保护，绝不覆盖密钥、密码、Wi-Fi、唤醒词、聊天记录（`chat.db`）和 `.venv`
-- **网页管理后台**（`:18091/admin/`）：初始账号密码 `admin` / `admin`；外网访问默认关闭（返回 403）；内置 20 项健康自检，支持整机脱敏 / 完整备份的导出与恢复
+- **网页管理后台**（`:18091/admin/`）：初始账号密码 `admin` / `admin`（请首次登录后尽快修改）；全通道统一强制登录鉴权，外网访问默认关闭（返回 403）；闲置自动休眠按需唤醒；内置 20 项健康自检，支持整机脱敏 / 完整备份的导出与恢复
 
 ## 实机截图
 
@@ -358,8 +358,8 @@ flowchart LR
         Music["thinksmart-qqmusic (:8091)<br/>NAS无损(OpenSubsonic) + QQ音乐 SQ + 76 电台/听书 + 助眠声景"]
         Monitor["thinksmart-monitor (:8092)<br/>哪吒 v1 自动发现探针 + 三网延迟 + 月流量账本"]
         Intercom["thinksmart-intercom (:18091)<br/>WebRTC AEC3 可视对讲 + /admin/ /tutor/ /study/ 安全门卫"]
-        Tutor["thinksmart-tutor (:8096 常驻)<br/>AI 黑板微课 / 手机真IP扫码传图 / 高拍仪伴写 / 中英听写"]
-        Admin["thinksmart-admin (:8097 常驻)<br/>统一后台 / 20 项自检 / NAS与插件管理 / 整机备份恢复"]
+        Tutor["thinksmart-tutor (:8096 按需休眠)<br/>AI 黑板微课 / 手机真IP扫码传图 / 高拍仪伴写 / 中英听写"]
+        Admin["thinksmart-admin (:8097 按需休眠)<br/>统一后台 / 20 项自检 / NAS与插件管理 / 整机备份恢复"]
         Study["thinksmart-study (:8094)<br/>3 连拍 E2EE 坐姿专注守护 + 番茄钟 + 家长看板"]
         SystemCtl["thinksmart-net-ctl / plugin-ctl / ota-ctl<br/>特权网络(Wi-Fi/DNS/代理) · 插件切换 · GitHub OTA"]
     end
@@ -383,7 +383,7 @@ flowchart LR
 </details>
 
 <details>
-<summary>目录与设备运行路径（525 项受管文件）</summary>
+<summary>目录与设备运行路径（529 项受管文件）</summary>
 
 | 目录 | 设备运行路径 | 说明 |
 | --- | --- | --- |
@@ -392,13 +392,13 @@ flowchart LR
 | [`device/home/`](device/home/) | `/usr/local/bin/thinksmart-home.py`（`:8095`） | 融合桌面主页与四合一工具箱：科学计算器、英语词典与 48 国际音标真人点读板、双孩大字课程表、31 币种实时汇率、闹钟留言与大字吃药提醒、多城天气、日历与倒数日 |
 | [`device/qqmusic/`](device/qqmusic/) | `/usr/local/bin/thinksmart-qqmusic.py`（`:8091`） | NAS 无损音乐（OpenSubsonic / Navidrome）+ QQ 音乐 HD（扫码绿钻自动续期）+「本地曲库」聚合页、76 路电台 / 听书断点续播与双层助眠白噪音 |
 | [`device/monitor/`](device/monitor/) | `/usr/local/bin/thinksmart-monitor.py`（`:8092`） | 哪吒 v1 多节点自动发现监控看板（三网延迟 + `public_note` 月流量账本）+ 顶层全屏路由与灵动胶囊叠加层 `home_overlay.js` |
-| [`device/tutor/`](device/tutor/) | `/usr/local/bin/thinksmart-tutor.py`（`:8096`） | 常驻内存的 AI 拍题黑板老师：苏格拉底 4 步启发、手机真局域网 IP 扫码作业夹、高拍仪静默伴写、中英自助听写、艾宾浩斯错题本与可配置的流式 / 视觉超时 |
-| [`device/admin/`](device/admin/) | `/usr/local/bin/thinksmart-admin.py`（`:8097`） | 常驻内存的统一 Web 管理后台：大模型 / 语音 / 唤醒词 / NAS / 插件全链路管理、20 项自检、Clash 代理面板与整机备份导出恢复 |
+| [`device/tutor/`](device/tutor/) | `/usr/local/bin/thinksmart-tutor.py`（`:8096`） | 按需休眠的 AI 拍题黑板老师（闲置 20 分钟自动释放内存）：苏格拉底 4 步启发、手机真局域网 IP 扫码作业夹、高拍仪静默伴写、中英自助听写、艾宾浩斯错题本与可配置的流式 / 视觉超时 |
+| [`device/admin/`](device/admin/) | `/usr/local/bin/thinksmart-admin.py`（`:8097`） | 按需休眠的统一 Web 管理后台（闲置 10 分钟自动释放内存）：大模型 / 语音 / 唤醒词 / NAS / 插件全链路管理、20 项自检、Clash 代理面板与整机备份导出恢复 |
 | [`device/intercom/`](device/intercom/) | `/usr/local/bin/thinksmart-intercom.py`（`:18091`） | 前置摄像头 15fps 全双工 WebRTC AEC3 可视对讲（空闲零占用休眠）+ `/admin/`、`/tutor/`、`/study/` 内外网三通道安全门卫 |
 | [`device/study/`](device/study/) | `/usr/local/bin/thinksmart-study.py`（`:8094`） | 书桌坐姿与专注陪伴守护（`SHAKE256 + HMAC` 端到端密封三连拍、零照片落盘、手机家长统计页 `/study/`） |
 | [`device/kiosk/`](device/kiosk/) 与 [`device/system/`](device/system/) | `/usr/local/bin/*` + `/usr/local/sbin/*` | WebKit2GTK 全屏容器、防抖软键盘、ALS 环境光调光、UxPlay 1.74 投屏、USB 看门狗、`thinksmart-net-ctl`（Wi-Fi / DNS / 代理）、`thinksmart-plugin-ctl`、`thinksmart_wakeword*`、`thinksmart_ota*` 与 `thinksmart-backup` |
 | [`device/prebuilt/arm64/`](device/prebuilt/arm64/) 与 [`device/configs/`](device/configs/) | `/boot/*.dtb` + `/etc/systemd/*` + NetworkManager / PipeWire | 经 SHA256 校验的前置摄像头设备树补丁、软 ISP 采集器、AirPlay 重力旋转库、蓝牙 AAC 插件、Wi-Fi 代理分发钩子与底层音频防爆音规则 |
-| [`tools/`](tools/) | 开发机跨平台维护工具 | `sync_device.py`（525 项受管文件 SHA256 零漂移对比、原子备份与热同步）与 `build_baremetal_package.py`（生成全离线裸机装机包） |
+| [`tools/`](tools/) | 开发机跨平台维护工具 | `sync_device.py`（529 项受管文件 SHA256 零漂移对比、原子备份与热同步）与 `build_baremetal_package.py`（生成全离线裸机装机包） |
 | [`mac-companion/`](mac-companion/) | Apple Silicon Mac 选配算力端 | MLX 本地 Qwen3-ASR + Qwen3-TTS 多风格流式语音克隆与 Qwen3.5-9B 端到端加密伴学视觉桥接 |
 
 </details>
@@ -406,7 +406,7 @@ flowchart LR
 ### 常用命令
 
 ```bash
-# 1. 开发机只读对比：仓库与设备上的 525 项受管文件
+# 1. 开发机只读对比：仓库与设备上的 529 项受管文件
 python tools/sync_device.py --host root@<设备IP> --diff
 
 # 2. 原子备份并增量同步有变化的模块到设备，再自动运行唤醒与红线自检
@@ -469,7 +469,7 @@ ThinkSmart View 底部 Type-C OTG 的供电能力有限，带不动有补光灯�
 ## 隐私与安全
 
 - **仓库全量脱敏、零凭据**：仓库里不含任何真实密码、API Key、Cookie、Refresh Token、公网域名或图片元数据；所有密钥和口令哈希（`scrypt`）只在设备本地 `0600` / `0700` 目录里生成和读写
-- **内网优先，外网默认关闭**：`/admin/`、`/tutor/`、`/study/` 默认对公网返回 `403`，只对家庭局域网开放，管理员在后台显式开启后才放行外网
+- **统一强制鉴权，外网默认关闭**：`/admin/`、`/tutor/`、`/study/` 与可视对讲全通道统一要求管理员登录（移除默认隧道免密），子服务收紧至本机回环监听，未登录严格白名单放行，改密 / 登出 / 关闭外网时 WebSocket 连接实时吊销；公网默认返回 `403`，仅管理员显式开启后放行
 - **eMMC 护盘与音频保护**：全系统禁止 Python 字节码落盘（`PYTHONDONTWRITEBYTECODE=1`）、日志与缓存封顶、`zram` 调优；同步和 OTA 工具都内置 MSM8953 音频栈与通话中防打断保护
 
 ## 致谢与许可

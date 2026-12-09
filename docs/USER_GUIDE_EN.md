@@ -1,4 +1,4 @@
-# Post-Install Configuration & LLM Selection Guide (`v1.0.6`)
+# Post-Install Configuration & LLM Selection Guide (`v1.0.7`)
 
 **[🇨🇳 简体中文](USER_GUIDE.md) | [🇺🇸 English](USER_GUIDE_EN.md)** · **[🏠 Back to English Overview](../README_EN.md)**
 
@@ -31,9 +31,9 @@ Once `sudo bash device/install.sh --apply && sudo reboot` completes, hardware dr
      - Tune sensitivity, hub re-verify, follow-up window, active LLM, and 14 key-free EdgeTTS voices.
    - **Weather / Music / Study**: Search any Chinese city/county by **Pinyin (e.g., `beijing`, `suzhou`) or Chinese name** for home weather and up to 8 favorite cities; configure OpenSubsonic NAS server or streaming quality.
    - **Plugin Center**: Toggle `15` background services (AI Tutor / Nezha / Study Monitor / AirPlay / Mihomo Proxy) and Toolbox tools with real-time per-service RAM readout.
-   - **System**: Inspect current version (e.g., `1.0.6`), CPU temperature, RAM, and storage; run **one-click GitHub Stable Release OTA checks & updates**, toggle `03:30` idle auto-update, or trigger automatic/manual rollback without touching user configs.
+   - **System**: Inspect current version (e.g., `1.0.7`), CPU temperature, RAM, and storage; run **one-click GitHub Stable Release OTA checks & updates**, toggle `03:30` idle auto-update, or trigger automatic/manual rollback without touching user configs.
 2. **Unified Web Admin Console (`http://<device-lan-ip>:18091/admin/`)**:
-   - **Default Login**: **`admin` / `admin`** (LAN-only by default; WAN access defaults to **`外网:关` / `WAN: OFF`** returning HTTP `403` until manually toggled).
+   - **Default Login**: **`admin` / `admin`** (change on first login; unified mandatory authentication across `/admin/`, `/tutor/`, `/study/`, and intercom with zero default bypass tunnels and live WebSocket session revocation; WAN access defaults to **`外网:关` / `WAN: OFF`** returning HTTP `403` until manually toggled).
    - **One-Click System Backup & Migration**: Export a **Sanitized Backup** (secrets stripped) or **Full Migration Backup** (including hot-backed `chat.db`, QQ/NAS sessions, wake words, alarms, cities, and keys) and restore onto any unit with SHA256 verification.
 
 ---
