@@ -494,8 +494,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>联想 View 摄像头</title>
 <script>try { const t = localStorage.getItem('ts-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
-<script>/* 2026-11-20 Claude：管理后台（/admin/）嵌入本页时只显示一块：call 对讲、msg 留言、cd 倒数日 */
-try { const em = new URLSearchParams(location.search).get('embed') || ''; if (window.parent !== window && /^(call|msg|cd)$/.test(em)) document.documentElement.dataset.embed = em; } catch (e) {}</script>
+<script>/* 2026-11-20 Claude：管理后台（/admin/）嵌入本页时只显示一块：call 对讲、msg 留言、cd 倒数日；不允许独立打开 */
+try { const em = new URLSearchParams(location.search).get('embed') || ''; if (window.top === window.self) { location.replace('/admin/#' + (/^(msg|cd)$/.test(em) ? em : 'call')); } else if (/^(call|msg|cd)$/.test(em)) { document.documentElement.dataset.embed = em; } } catch (e) {}</script>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/apple-touch-icon.png" sizes="180x180" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -5139,24 +5139,29 @@ def _req_allow_wan_dir(request) -> bool:
     return bool(getattr(request, "ts_allow_wan_dir", False))
 
 
-def _msg_origin_ok(hdr_l, peer=None, allow_wan_dir: bool = False) -> bool:
+def _is_local_host_name(hn: str) -> bool:
+    import ipaddress as _ip
+    if not hn or ".." in hn:
+        return False
+    try:
+        pip = _ip.ip_address(hn.split("%", 1)[0])
+        if getattr(pip, "ipv4_mapped", None) is not None:
+            pip = pip.ipv4_mapped
+        return not (pip.is_global or pip.is_multicast or pip.is_unspecified)
+    except ValueError:
+        if "%" in hn:
+            return False
+        return hn == "localhost" or "." not in hn or hn.endswith((".local", ".lan", ".home", ".internal", ".home.arpa"))
+
+
+def _msg_origin_ok(hdr_l, peer=None, allow_wan_dir: bool = False, is_top_nav: bool = False) -> bool:
     import ipaddress as _ip, urllib.parse as _up
     sfs = (hdr_l.get("sec-fetch-site") or "").strip().lower()
     if sfs and sfs not in ("same-origin", "none"):
-        return False
-
-    def _local_hn(hn):
-        if not hn or ".." in hn:
+        if not (is_top_nav and sfs in ("cross-site", "same-site") and hdr_l.get("origin") is None):
             return False
-        try:
-            pip = _ip.ip_address(hn.split("%", 1)[0])
-            if getattr(pip, "ipv4_mapped", None) is not None:
-                pip = pip.ipv4_mapped
-            return not (pip.is_global or pip.is_multicast or pip.is_unspecified)
-        except ValueError:
-            if "%" in hn:
-                return False
-            return hn == "localhost" or "." not in hn or hn.endswith((".local", ".lan", ".home", ".internal", ".home.arpa"))
+
+    _local_hn = _is_local_host_name
 
     via_tunnel = _via_local_tunnel(peer)
     xfp = (hdr_l.get("x-forwarded-proto") or "").split(",")[0].strip().lower() if via_tunnel else ""
@@ -5860,6 +5865,10 @@ _ADMIN_PROXY_SECRET_PATH = Path("/etc/thinksmart-admin-proxy.secret")
 _ADMIN_PROXY_SECRET_CACHE = {"sig": "unset", "val": ""}
 _WAN_CFG_CACHE = {"sig": "unset", "data": {}}
 _WAN_SESS_CACHE = {"sig": "unset", "data": {}}
+_WAN_AUTH_CACHE = {"sig": "unset", "data": {}}
+_DEFAULT_VPN_TUNNEL_NETS = ()
+_ADMIN_LOCAL_CONF_PATH = Path("/etc/systemd/system/thinksmart-admin.service.d/local.conf")
+_VPN_NETS_CACHE = {"key": None, "nets": ()}
 _ADMIN_WS = {"n": 0}
 _ADMIN_WS_OPEN = set()
 _ADMIN_HTTP_REQS = set()
@@ -5898,6 +5907,131 @@ def _read_cached_admin_json(name: str, cache: dict, default):
 def _wan_access_enabled() -> bool:
     d = _read_cached_admin_json("wan_access.json", _WAN_CFG_CACHE, {})
     return bool(isinstance(d, dict) and d.get("enabled"))
+
+
+def _auth_password_configured() -> bool:
+    d = _read_cached_admin_json("auth.json", _WAN_AUTH_CACHE, {})
+    return bool(isinstance(d, dict) and d)
+
+
+def _load_vpn_tunnel_nets() -> tuple:
+    import ipaddress as _ip
+    if "ADMIN_VPN_TUNNEL_NETS" in os.environ:
+        env_raw = os.environ["ADMIN_VPN_TUNNEL_NETS"].strip()
+        cache_key = ("env", env_raw)
+        if _VPN_NETS_CACHE["key"] == cache_key:
+            return _VPN_NETS_CACHE["nets"]
+    else:
+        conf_p = _ADMIN_LOCAL_CONF_PATH
+        try:
+            st = conf_p.stat()
+            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = None
+        cache_key = ("file", sig)
+        if _VPN_NETS_CACHE["key"] == cache_key:
+            return _VPN_NETS_CACHE["nets"]
+        env_raw = ""
+        if sig is not None:
+            with contextlib.suppress(OSError):
+                for line in conf_p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    ls = line.strip()
+                    if "ADMIN_VPN_TUNNEL_NETS=" in ls and not ls.startswith("#"):
+                        rhs = ls.split("ADMIN_VPN_TUNNEL_NETS=", 1)[1].strip().strip('"').strip("'")
+                        if rhs:
+                            env_raw = rhs
+                            break
+    raw_items = list(_DEFAULT_VPN_TUNNEL_NETS) + [x.strip() for x in env_raw.split(",") if x.strip()]
+    nets = []
+    for item in raw_items:
+        with contextlib.suppress(ValueError):
+            nets.append(_ip.ip_network(item, strict=False))
+    _VPN_NETS_CACHE["key"] = cache_key
+    _VPN_NETS_CACHE["nets"] = tuple(nets)
+    return _VPN_NETS_CACHE["nets"]
+
+
+def _host_is_wan(headers, peer=None) -> bool:
+    """Detect reverse proxies in LAN (e.g., Lucky/Nginx IPv6) exposing public domains or public IPs via Host."""
+    if _via_local_tunnel(peer):
+        return False
+    raw_host = (headers.get("Host") or "").strip() if headers is not None else ""
+    if not raw_host:
+        return False
+    import urllib.parse as _up
+    try:
+        hn = (_up.urlsplit(f"//{raw_host}").hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    return bool(hn and not _is_local_host_name(hn))
+
+
+def _is_trusted_vpn_tunnel(request) -> bool:
+    nets = _load_vpn_tunnel_nets()
+    if not nets:
+        return False
+    import ipaddress as _ip, urllib.parse as _up
+    peer = getattr(request, "remote", None)
+    if not _via_local_tunnel(peer):
+        return False
+    h = request.headers
+    if _has_wan_header(h):
+        return False
+    if (h.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower() != "https":
+        return False
+    raw_host = (h.get("Host") or "").strip()
+    xfh = (h.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    eff_host = raw_host
+    try:
+        rh_hn = (_up.urlsplit(f"//{raw_host}").hostname or "").lower().rstrip(".")
+    except ValueError:
+        rh_hn = ""
+    if xfh and rh_hn in ("127.0.0.1", "localhost", "::1", ""):
+        eff_host = xfh
+    try:
+        port = _up.urlsplit(f"//{eff_host}").port
+    except ValueError:
+        return False
+    if port != 18443:
+        return False
+    client_ip_raw = ((h.get("X-Real-IP") or "").strip() or (h.get("X-Forwarded-For") or "").split(",")[-1].strip())
+    if not client_ip_raw:
+        return False
+    try:
+        ip = _ip.ip_address(client_ip_raw.split("%", 1)[0].strip())
+    except ValueError:
+        return False
+    if getattr(ip, "ipv4_mapped", None) is not None:
+        ip = ip.ipv4_mapped
+    return any(ip in net for net in nets)
+
+
+def _is_direct_loopback_internal(request) -> bool:
+    """True only for local loopback service calls without proxy headers (e.g. thinksmart-tutor -> /ws)."""
+    import urllib.parse as _up
+    peer = getattr(request, "remote", None)
+    if not _via_local_tunnel(peer):
+        return False
+    h = request.headers
+    if any(k in h for k in ("X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto", "X-Forwarded-Host", "X-TS-WAN")):
+        return False
+    raw_host = (h.get("Host") or "").strip()
+    if raw_host:
+        try:
+            rh_hn = (_up.urlsplit(f"//{raw_host}").hostname or "").lower().rstrip(".")
+        except ValueError:
+            return False
+        if rh_hn not in ("127.0.0.1", "localhost", "::1"):
+            return False
+    orig = h.get("Origin")
+    if orig is not None:
+        try:
+            po_hn = (_up.urlsplit(orig).hostname or "").lower().rstrip(".")
+        except ValueError:
+            return False
+        if po_hn not in ("127.0.0.1", "localhost", "::1"):
+            return False
+    return True
 
 
 def _extract_cookie_candidates(request, names=("ts_wan", "ts_admin")) -> list[str]:
@@ -6006,7 +6140,7 @@ def _admin_fwd_headers(headers, peer: str) -> dict:
         if not via_tunnel and (kl.startswith("x-forwarded-") or kl == "x-real-ip"):
             continue
         fwd[k] = v
-    if (via_tunnel and _has_wan_header(headers)) or not _peer_ok(peer):
+    if (via_tunnel and _has_wan_header(headers)) or not _peer_ok(peer) or _host_is_wan(headers, peer):
         fwd["X-TS-WAN"] = "1"
     fwd["X-TS-Orig-Host"] = headers.get("Host", "")
     fwd["X-TS-Peer"] = str(peer or "")
@@ -6281,41 +6415,79 @@ async def main():
         via_tun = _via_local_tunnel(request.remote)
         wan_hdr = via_tun and _has_wan_header(request.headers)
         wan_dir = False
+        wan_host = False
         wan_en_cache = None
         if not _peer_ok(request.remote):        # 2026-11-20: 只放行隧道（本机）和家里局域网（开启外网开关后放行受控公网）
             wan_en_cache = _wan_access_enabled()
             if not wan_en_cache:
                 raise web.HTTPForbidden()
             wan_dir = True
+        elif _host_is_wan(request.headers, request.remote):
+            wan_host = True
         p_req = request.path
         is_admin_p = (p_req == "/admin" or p_req.startswith("/admin/"))
-        is_wan_req = bool(wan_hdr or wan_dir)
+        is_wan_req = bool(wan_hdr or wan_dir or wan_host)
         request["ts_is_wan"] = is_wan_req
-        wan_sess_ok = None
+        hdr_l = {k.lower(): v for k, v in request.headers.items()}
+        sfd = (hdr_l.get("sec-fetch-dest") or "").strip().lower()
+        sfm = (hdr_l.get("sec-fetch-mode") or "").strip().lower()
+        is_ws_upg = (hdr_l.get("upgrade") or "").strip().lower() == "websocket"
+        is_api_p = p_req.startswith(("/api/", "/admin/api/", "/study/api/", "/tutor/api/")) or p_req == "/ws"
+        is_top_nav = (
+            request.method in ("GET", "HEAD")
+            and not is_ws_upg
+            and not is_api_p
+            and sfm == "navigate"
+            and sfd == "document"
+        )
         if is_wan_req:
             if wan_en_cache is None:
                 wan_en_cache = _wan_access_enabled()
             if not wan_en_cache:
-                if is_admin_p:
+                if is_admin_p or is_top_nav:
                     if p_req.startswith("/admin/api/"):
                         return web.json_response({"ok": False, "error": "外网访问未开启"}, status=403, headers={"Cache-Control": "no-store"})
                     return web.Response(
                         status=403, content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"},
-                        text="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'><title>外网访问未开启</title><style>:root{--bg:#0a101c;--card:#121a2b;--line:#232e45;--t1:#f2f5fb;--t2:#b4bfd4}@media(prefers-color-scheme:light){:root{--bg:#e3dbce;--card:#f6f2ea;--line:#d6cdbf;--t1:#18191b;--t2:#46484d}}body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--t1);display:grid;place-items:center;min-height:92dvh;margin:0;padding:max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));text-align:center}div{max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px}h3{margin:0 0 10px;font-size:18px;font-weight:700}p{margin:0;color:var(--t2);font-size:15px;line-height:1.6}</style><body><div><h3>外网访问未开启</h3><p>当前管理后台仅限家里内网及专属隧道访问。如需从公网访问，请先在内网进入后台打开「外网访问」按钮。</p></div></body>",
+                        text="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'><title>外网访问未开启</title><style>:root{--bg:#0a101c;--card:#121a2b;--line:#232e45;--t1:#f2f5fb;--t2:#b4bfd4}@media(prefers-color-scheme:light){:root{--bg:#e3dbce;--card:#f6f2ea;--line:#d6cdbf;--t1:#18191b;--t2:#46484d}}body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--t1);display:grid;place-items:center;min-height:92dvh;margin:0;padding:max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));text-align:center}div{max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px}h3{margin:0 0 10px;font-size:18px;font-weight:700}p{margin:0;color:var(--t2);font-size:15px;line-height:1.6}</style><body><div><h3>外网访问未开启</h3><p>当前管理后台默认仅限局域网访问。如需通过公网域名、IPv6 或反向代理远程访问，请先在局域网登录管理后台，开启「外网访问」开关。</p></div></body>",
                     )
                 raise web.HTTPForbidden()
-            if not is_admin_p:
-                wan_sess_ok = _wan_session_valid(request)
-                if not wan_sess_ok:
+        is_privileged = _is_direct_loopback_internal(request) or _is_trusted_vpn_tunnel(request)
+        if not is_privileged and request.method in ("GET", "HEAD") and not is_ws_upg:
+            redir = None
+            if p_req in ("/home", "/home/"):
+                redir = "/admin/#call"
+            elif p_req == "/study":
+                redir = "/admin/#study"
+            elif p_req == "/tutor":
+                redir = "/admin/#tutor"
+            elif p_req in ("/", "/study/", "/tutor/"):
+                em_q = (request.query.get("embed") or "").strip().lower()
+                if not em_q or sfd == "document":
+                    if p_req == "/":
+                        redir = f"/admin/#{em_q}" if em_q in ("msg", "cd") else "/admin/#call"
+                    elif p_req == "/study/":
+                        redir = "/admin/#study"
+                    else:
+                        redir = "/admin/#tutor"
+            if redir is not None:
+                if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=bool(is_wan_req), is_top_nav=is_top_nav):
                     raise web.HTTPForbidden()
-            elif p_req.startswith("/admin/api/") and p_req not in ("/admin/api/login", "/admin/api/session", "/admin/api/bootstrap", "/admin/api/auth/status"):
-                wan_sess_ok = _wan_session_valid(request)
-                if not wan_sess_ok:
-                    return web.json_response({"ok": False, "error": "请先登录", "login": True}, status=401, headers={"Cache-Control": "no-store"})
+                raise web.HTTPFound(redir)
+        wan_sess_ok = None
+        if not is_admin_p:
+            if not is_privileged and p_req not in ("/favicon.svg", "/apple-touch-icon.png"):
+                if is_wan_req or _auth_password_configured():
+                    wan_sess_ok = _wan_session_valid(request)
+                    if not wan_sess_ok:
+                        raise web.HTTPForbidden()
+        elif is_wan_req and p_req.startswith("/admin/api/") and p_req not in ("/admin/api/login", "/admin/api/session", "/admin/api/bootstrap", "/admin/api/auth/status"):
+            wan_sess_ok = _wan_session_valid(request)
+            if not wan_sess_ok:
+                return web.json_response({"ok": False, "error": "请先登录", "login": True}, status=401, headers={"Cache-Control": "no-store"})
         allow_wan_dir = bool(is_wan_req and (is_admin_p or (wan_sess_ok if wan_sess_ok is not None else _wan_session_valid(request))))
         request["ts_allow_wan_dir"] = allow_wan_dir
-        hdr_l = {k.lower(): v for k, v in request.headers.items()}
-        if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=allow_wan_dir):
+        if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=allow_wan_dir, is_top_nav=is_top_nav):
             raise web.HTTPForbidden()
         request["ts_hdr_l"] = hdr_l
         request["ts_origin_ok"] = True

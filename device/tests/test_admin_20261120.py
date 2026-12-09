@@ -20,6 +20,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import aiohttp
 from aiohttp import web
@@ -755,7 +756,7 @@ class PageTests(unittest.TestCase):
         for token in ('selToggle', 'api/songs/import', 'restoreAll', 'webkitGetAsEntry', 'local_dir', 'confirmSheet',
                       "'X-TS-Admin'", '/?embed=call', '/?embed=msg', '/?embed=cd', '/study/?embed=1', '/tutor/?embed=1',
                       'api/songs/upload', 'tsCallBusy', 'tsSetTheme', 'api/clash/', 'clash-ui/', '撤销', "localStorage.getItem('ts-theme')",
-                      'password_on', 'https://203.0.113.10:18443/admin/', 'https://198.51.100.17:18443/admin/', ':18091/admin/', 'isSecureContext',
+                      'password_on', '访问安全与后台账号', '访问方式与账号安全', 'vpnConfigured', ':18091/admin/', 'isSecureContext',
                       'api/settings', 'cfgPane-llm', 'cfgPane-voice', 'cfgPane-apis', 'cfgPane-study', 'cfgPane-clash', 'cfgPane-extra',
                       'ttsSyncStudy', 'btnPreviewTts', 'btnTestWs', 'syncTtsPvBtn', 'saveLlmDraft',
                       'btnFetchModels', 'chMaxMsgs', 'vadSilenceMs', 'wkThreshold', 'asrHwText',
@@ -764,6 +765,8 @@ class PageTests(unittest.TestCase):
         self.assertNotIn('data-view="home"', s)
         self.assertNotIn('data-view="clash"', s)
         self.assertNotIn('ovGrid', s)
+        for forbidden in ('美国优化', '美国小鸡', '日本绿云', '法国', '取消后台密码', '取消登录密码', 'panel.example.com'):
+            self.assertNotIn(forbidden, s)
 
     def test_phone_pages_embed_mode(self):
         p = Path(STUDY_HTML).read_text(encoding='utf-8')
@@ -991,16 +994,15 @@ class SettingsConsoleTests(Base):
         self.client.session.cookie_jar.clear()
         self.assertEqual((await self.client.get('/admin/api/settings')).status, 401)
 
-        # 重新登录后测试输错原密码取消失败、输对原密码成功取消密码
+        # 重新登录后测试输错原密码 / 对原密码均不允许通过网页取消管理密码（网页端不支持消密）
         await self.client.post('/admin/api/login', json={'username': 'admin', 'password': 'first-web-pw'}, headers=self.hdr())
         r_bad_rm = await self.client.post('/admin/api/password', json={'old': 'wrong-pw', 'remove': True}, headers=self.hdr())
-        self.assertEqual(r_bad_rm.status, 403)
+        self.assertEqual(r_bad_rm.status, 400)
         r_ok_rm = await self.client.post('/admin/api/password', json={'old': 'first-web-pw', 'remove': True}, headers=self.hdr())
-        self.assertEqual(r_ok_rm.status, 200)
-        self.assertFalse((await r_ok_rm.json())['password_on'])
-        self.assertFalse((A.STATE_DIR / 'auth.json').exists())
+        self.assertEqual(r_ok_rm.status, 400)
+        self.assertTrue((A.STATE_DIR / 'auth.json').is_file())
         self.client.session.cookie_jar.clear()
-        self.assertEqual((await self.client.get('/admin/api/settings')).status, 200)
+        self.assertEqual((await self.client.get('/admin/api/settings')).status, 401)
 
     async def test_settings_llm_secret_masking_comment_preservation_and_reload(self):
         reloads = []
@@ -2814,24 +2816,39 @@ class Round111AdminAuthAndWanGateTests(Base):
 
         us_vpn = {'X-TS-Peer': '127.0.0.1', 'X-TS-Orig-Host': '203.0.113.10:18443', 'X-Forwarded-Proto': 'https', 'X-Real-IP': '203.0.113.10'}
         jp_vpn = {'X-TS-Peer': '127.0.0.1', 'X-TS-Orig-Host': '198.51.100.17:18443', 'X-Forwarded-Proto': 'https', 'X-Real-IP': '198.51.100.29'}
-        for hdrs in (us_vpn, jp_vpn):
-            rs = await self.client.get('/admin/api/session', headers=hdrs)
-            self.assertEqual(rs.status, 200)
-            js = await rs.json()
-            self.assertTrue(js['logged_in'])
-            self.assertTrue(js['password_on'])
-            self.assertFalse(js['wan_enabled'])
-            self.assertEqual(js['entry'], 'vps')
-            self.assertEqual((await self.client.get('/admin/api/songs', headers=hdrs)).status, 200)
+        cgnat_vpn = {'X-TS-Peer': '127.0.0.1', 'X-TS-Orig-Host': '100.64.0.1:18443', 'X-Forwarded-Proto': 'https', 'X-Real-IP': '100.64.0.1'}
 
-        # 非白名单 IP 或普通局域网不享受 18443 免密，必须凭 Cookie 登录
-        bad_ip = {'X-TS-Peer': '127.0.0.1', 'X-TS-Orig-Host': '203.0.113.10:18443', 'X-Forwarded-Proto': 'https', 'X-Real-IP': '8.8.8.8'}
-        self.assertEqual((await self.client.get('/admin/api/songs', headers=bad_ip)).status, 401)
-        lan = {'X-TS-Peer': '192.168.1.23', 'X-TS-Orig-Host': '192.168.1.88:18091'}
-        rj = await (await self.client.get('/admin/api/session', headers=lan)).json()
-        self.assertFalse(rj['logged_in'])
-        self.assertEqual(rj['entry'], 'lan')
-        self.assertEqual((await self.client.get('/admin/api/songs', headers=lan)).status, 401)
+        # 默认（未私密配置 ADMIN_VPN_TUNNEL_NETS，即公开发布版）无任何免密隧道，即使 :18443 也必须登录
+        with mock.patch.dict(os.environ, {'ADMIN_VPN_TUNNEL_NETS': ''}, clear=False):
+            for hdrs in (us_vpn, jp_vpn, cgnat_vpn):
+                rs = await self.client.get('/admin/api/session', headers=hdrs)
+                self.assertEqual(rs.status, 200)
+                js = await rs.json()
+                self.assertFalse(js['logged_in'])
+                self.assertFalse(js['vpn_configured'])
+                self.assertEqual((await self.client.get('/admin/api/songs', headers=hdrs)).status, 401)
+
+        # 管理员在私密本地配置中填入专属 ADMIN_VPN_TUNNEL_NETS 后，仅白名单 IP 享受 :18443 免密直连
+        with mock.patch.dict(os.environ, {'ADMIN_VPN_TUNNEL_NETS': '203.0.113.10/32,198.51.100.29/32'}, clear=False):
+            for hdrs in (us_vpn, jp_vpn):
+                rs = await self.client.get('/admin/api/session', headers=hdrs)
+                self.assertEqual(rs.status, 200)
+                js = await rs.json()
+                self.assertTrue(js['logged_in'])
+                self.assertTrue(js['password_on'])
+                self.assertTrue(js['vpn_configured'])
+                self.assertFalse(js['wan_enabled'])
+                self.assertEqual(js['entry'], 'vps')
+                self.assertEqual((await self.client.get('/admin/api/songs', headers=hdrs)).status, 200)
+
+            # 非白名单 IP 或普通局域网不享受 18443 免密，必须凭 Cookie 登录
+            bad_ip = {'X-TS-Peer': '127.0.0.1', 'X-TS-Orig-Host': '203.0.113.10:18443', 'X-Forwarded-Proto': 'https', 'X-Real-IP': '8.8.8.8'}
+            self.assertEqual((await self.client.get('/admin/api/songs', headers=bad_ip)).status, 401)
+            lan = {'X-TS-Peer': '192.168.1.23', 'X-TS-Orig-Host': '192.168.1.88:18091'}
+            rj = await (await self.client.get('/admin/api/session', headers=lan)).json()
+            self.assertFalse(rj['logged_in'])
+            self.assertEqual(rj['entry'], 'lan')
+            self.assertEqual((await self.client.get('/admin/api/songs', headers=lan)).status, 401)
 
     async def test_wan_toggle_and_wan_login_gate(self):
         # 未设密码时禁止开启外网访问
@@ -2875,7 +2892,8 @@ class Round111AdminAuthAndWanGateTests(Base):
 
         vpn_post = {'X-TS-Peer': '127.0.0.1', 'X-TS-Orig-Host': '203.0.113.10:18443', 'X-Forwarded-Proto': 'https',
                     'X-Real-IP': '203.0.113.10', 'Origin': 'https://203.0.113.10:18443', 'X-TS-Admin': '1'}
-        self.assertEqual((await self.client.post('/admin/api/wan_access', json={'enabled': False}, headers=vpn_post)).status, 200)
+        with mock.patch.dict(os.environ, {'ADMIN_VPN_TUNNEL_NETS': '203.0.113.10/32'}, clear=False):
+            self.assertEqual((await self.client.post('/admin/api/wan_access', json={'enabled': False}, headers=vpn_post)).status, 200)
         self.assertEqual((await self.client.get('/admin/api/songs', headers={**wan_get, 'Cookie': f'ts_admin={tok}'})).status, 403)
 
     async def test_intercom_wan_guard_and_session_cookie(self):

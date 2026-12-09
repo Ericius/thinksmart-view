@@ -11,6 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script>
 try {
+  if (window.top === window.self) { location.replace('/admin/#study'); }
   const isEmbed = window.parent !== window && new URLSearchParams(location.search).get('embed') === '1';
   if (isEmbed) document.documentElement.dataset.embed = '1';
   const t = localStorage.getItem(isEmbed ? 'ts-theme' : 'study-theme');

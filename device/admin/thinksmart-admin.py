@@ -182,7 +182,11 @@ MIME = {'.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.wav': 'audio/wav', '.m4a'
 ROOT_LABEL = {'local': '本机', 'hub': '本机', 'usb': 'U盘'}
 COOKIE = 'ts_admin'
 COOKIE_WAN = 'ts_wan'
-WAN_PUBLIC_URL = os.environ.get('ADMIN_WAN_URL', 'https://panel.example.com/admin/')
+WAN_PUBLIC_URL = os.environ.get('ADMIN_WAN_URL', '').strip()
+
+
+def _wan_public_url() -> str:
+    return os.environ.get('ADMIN_WAN_URL', '').strip()
 DEFAULT_NEZHA_HOST = os.environ.get('ADMIN_DEFAULT_NEZHA_HOST', 'https://nezha.example.com')
 DEFAULT_HOME_CITY = os.environ.get('WEATHER_DEFAULT_CITY', '北京')
 DEFAULT_EXTRA_CITIES = ('上海', '广州', '深圳')
@@ -587,17 +591,73 @@ def client_key(request) -> str:
     return f'{prefix}{ip or "direct"}'[:64]
 
 
-# 访问控制规则（2026-11-20）：专属隧道或家里局域网（2026-11-23 加公网外网开关）
+# 访问控制规则：默认仅限局域网并强制账号密码登录；仅当管理员私密配置了 ADMIN_VPN_TUNNEL_NETS 时才允许对应 :18443 隧道节点免密
 _LAN_NETS = ('127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '::1/128', 'fe80::/10', 'fc00::/7')
-_DEFAULT_VPN_TUNNEL_NETS = (
-    '100.64.0.0/10', '203.0.113.10/32', '198.51.100.20/32',
-    '198.51.100.17/32', '198.51.100.29/32', '2001:db8:100::/64', '2001:db8:200::/64',
-)
-_EXTRA_VPN_NETS = tuple(
-    n.strip() for n in os.environ.get('ADMIN_VPN_TUNNEL_NETS', '').split(',')
-    if n.strip()
-)
-_VPN_TUNNEL_NETS = _DEFAULT_VPN_TUNNEL_NETS + _EXTRA_VPN_NETS
+_DEFAULT_VPN_TUNNEL_NETS = ()
+
+
+def _vpn_tunnel_nets() -> tuple[str, ...]:
+    extra = tuple(
+        n.strip() for n in os.environ.get('ADMIN_VPN_TUNNEL_NETS', '').split(',')
+        if n.strip()
+    )
+    return _DEFAULT_VPN_TUNNEL_NETS + extra
+
+
+_VPN_TUNNEL_NETS = _vpn_tunnel_nets()
+_LAN_URL_CACHE = {'ts': 0.0, 'val': ''}
+
+
+def _detect_lan_admin_url() -> str:
+    env_u = os.environ.get('ADMIN_LAN_URL', '').strip()
+    if env_u:
+        return env_u
+    now_m = time.monotonic()
+    if _LAN_URL_CACHE['ts'] > 0 and (now_m - _LAN_URL_CACHE['ts']) < 15.0:
+        return _LAN_URL_CACHE['val']
+    ip_found = ''
+    try:
+        out = subprocess.check_output(['ip', '-4', '-o', 'addr', 'show', 'up'], text=True, timeout=1.5, stderr=subprocess.DEVNULL)
+        cands = []
+        skip_pfx = ('lo', 'tun', 'tap', 'utun', 'mihomo', 'clash', 'wg', 'tailscale', 'docker', 'veth', 'br-', 'virbr', 'usb')
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) < 4 or parts[2] != 'inet':
+                continue
+            iface = parts[1].split('@', 1)[0]
+            if iface.startswith(skip_pfx):
+                continue
+            ip_s = parts[3].split('/', 1)[0]
+            ip_o = _parse_ip(ip_s)
+            if ip_o is None or ip_o.is_loopback or ip_o.is_link_local or not ip_o.is_private:
+                continue
+            if _ip_in_nets(str(ip_o), ('100.64.0.0/10',)):
+                continue
+            prio = 0 if iface.startswith(('wlan', 'wlp', 'eth', 'enp', 'end')) else 1
+            cands.append((prio, str(ip_o)))
+        if cands:
+            cands.sort(key=lambda x: x[0])
+            ip_found = cands[0][1]
+    except Exception:
+        pass
+    if not ip_found:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(0.5)
+            try:
+                s.connect(('223.5.5.5', 80))
+                cand = s.getsockname()[0]
+            finally:
+                s.close()
+            ip_o = _parse_ip(cand)
+            if ip_o is not None and ip_o.is_private and not ip_o.is_loopback and not ip_o.is_link_local and not _ip_in_nets(str(ip_o), ('100.64.0.0/10',)):
+                ip_found = str(ip_o)
+        except OSError:
+            pass
+    val = f'http://{ip_found}:18091/admin/' if ip_found else ''
+    _LAN_URL_CACHE['ts'] = now_m
+    _LAN_URL_CACHE['val'] = val
+    return val
 
 
 def _gemini_enabled() -> bool:
@@ -640,10 +700,13 @@ def is_wan_request(request) -> bool:
     peer = h.get('X-TS-Peer')
     if peer is not None and not peer_ok(peer):
         return True
-    return _has_wan_header(h) and (peer is None or _is_loopback(peer))
+    return _has_wan_header(h)
 
 
 def is_vpn_tunnel(request) -> bool:
+    nets = _vpn_tunnel_nets()
+    if not nets:
+        return False
     if not _trusted_proxy(request) or is_wan_request(request):
         return False
     h = request.headers
@@ -662,7 +725,7 @@ def is_vpn_tunnel(request) -> bool:
     if port != 18443:
         return False
     client_ip = ((h.get('X-Real-IP') or '').strip() or (h.get('X-Forwarded-For') or '').split(',')[-1].strip())
-    return bool(client_ip and _ip_in_nets(client_ip, _VPN_TUNNEL_NETS))
+    return bool(client_ip and _ip_in_nets(client_ip, nets))
 
 
 def entry_host_proto(request):
@@ -3123,16 +3186,14 @@ class Admin:
         sec = (proto == 'https')
         resp.set_cookie(COOKIE, token, path='/admin', httponly=True, samesite='Strict',
                         secure=sec, max_age=ttl if remember else None)
-        if sec or is_wan_request(request) or self.wan_enabled():
-            resp.set_cookie(COOKIE_WAN, token, path='/', httponly=True, samesite='Strict',
-                            secure=sec, max_age=ttl if remember else None)
+        resp.set_cookie(COOKIE_WAN, token, path='/', httponly=True, samesite='Strict',
+                        secure=sec, max_age=ttl if remember else None)
 
     def _clear_cookies(self, resp, request):
         _host, proto = entry_host_proto(request)
         sec = (proto == 'https')
         resp.set_cookie(COOKIE, '', path='/admin', httponly=True, samesite='Strict', secure=sec, max_age=0)
-        if sec or COOKIE_WAN in request.cookies or is_wan_request(request):
-            resp.set_cookie(COOKIE_WAN, '', path='/', httponly=True, samesite='Strict', secure=sec, max_age=0)
+        resp.set_cookie(COOKIE_WAN, '', path='/', httponly=True, samesite='Strict', secure=sec, max_age=0)
 
     def _sync_wan_cookie(self, resp, request):
         tok = request.cookies.get(COOKIE)
@@ -3141,14 +3202,13 @@ class Admin:
             return resp
         _host, proto = entry_host_proto(request)
         sec = (proto == 'https')
-        if sec or is_wan_request(request) or self.wan_enabled():
-            now_i = int(time.time())
-            ttl = int(s.get('ttl') or SHORT_SESSION)
-            seen = int(s.get('seen') or now_i)
-            rem = max(60, ttl - max(0, now_i - seen))
-            remember = ttl > SHORT_SESSION
-            resp.set_cookie(COOKIE_WAN, tok, path='/', httponly=True, samesite='Strict',
-                            secure=sec, max_age=rem if remember else None)
+        now_i = int(time.time())
+        ttl = int(s.get('ttl') or SHORT_SESSION)
+        seen = int(s.get('seen') or now_i)
+        rem = max(60, ttl - max(0, now_i - seen))
+        remember = ttl > SHORT_SESSION
+        resp.set_cookie(COOKIE_WAN, tok, path='/', httponly=True, samesite='Strict',
+                        secure=sec, max_age=rem if remember else None)
         return resp
 
     async def session(self, request):
@@ -3160,18 +3220,23 @@ class Admin:
         _host, proto = entry_host_proto(request)
         entry = 'vps' if vpn else ('wan' if wan_req else 'lan')
         logged_in = True if vpn else ((not on and not wan_req) or bool(s))
-        return jok(
+        resp = jok(
             logged_in=logged_in,
             password_on=on,
             username=self.auth.username() if logged_in else '',
             wan_enabled=self.wan_enabled(),
-            wan_url=WAN_PUBLIC_URL,
+            wan_url=_wan_public_url() if logged_in else '',
             vps_url=os.environ.get('ADMIN_VPS_URL', '').strip() if logged_in else '',
-            lan_url=os.environ.get('ADMIN_LAN_URL', '').strip() if logged_in else '',
+            lan_url=_detect_lan_admin_url() if logged_in else '',
+            vpn_configured=bool(_vpn_tunnel_nets()) if logged_in else False,
+            sessions=self.auth.count() if logged_in else 0,
             need_setup=False,
             entry=entry,
             plugins=_ts_plugins.effective_flags() if (_ts_plugins is not None and logged_in) else {},
         )
+        if s is not None and request.cookies.get(COOKIE_WAN) != request.cookies.get(COOKIE):
+            return self._sync_wan_cookie(resp, request)
+        return resp
 
     async def login(self, request):
         data = await json_body(request, 4096)
@@ -3229,24 +3294,7 @@ class Admin:
             raise ApiError(f'输错次数太多，请 {max(1, (wait + 59) // 60)} 分钟后再试', 429)
         rec = self.auth.record()
         if remove:
-            if self.wan_enabled():
-                raise ApiError('请先关闭外网访问，再取消登录密码', 400)
-            if rec is None:
-                return jok(password_on=False)
-            async with self.auth_sem:
-                wait2 = self.limiter.wait(key)
-                if wait2:
-                    raise ApiError(f'输错次数太多，请 {max(1, (wait2 + 59) // 60)} 分钟后再试', 429)
-                ok = isinstance(old, str) and await asyncio.get_running_loop().run_in_executor(None, verify_password, old, rec)
-                if not ok:
-                    self.limiter.fail(key)
-                    raise ApiError('原密码不对', 403)
-                self.limiter.ok(key)
-            self.auth.clear_all()
-            resp = jok(password_on=False)
-            self._clear_cookies(resp, request)
-            log.info('password removed from the page')
-            return resp
+            raise ApiError('为保障设备安全，管理后台必须保留账号与密码，支持修改但不支持取消', 400)
         if rec is None:
             if not isinstance(new, str) or len(new) < MIN_PASSWORD or len(new) > 128:
                 raise ApiError(f'新密码至少 {MIN_PASSWORD} 位')
@@ -3294,7 +3342,7 @@ class Admin:
             raise ApiError('开启外网访问前请先设置后台登录账号与密码', 400)
         self.set_wan_enabled(enabled)
         log.info('wan_access changed: enabled=%s', enabled)
-        resp = jok(wan_enabled=enabled, wan_url=WAN_PUBLIC_URL)
+        resp = jok(wan_enabled=enabled, wan_url=_wan_public_url())
         return self._sync_wan_cookie(resp, request) if enabled else resp
 
     async def get_plugins(self, _request):
@@ -4867,7 +4915,10 @@ class Admin:
                 'password_on': self.auth.record() is not None,
                 'username': self.auth.username(),
                 'wan_enabled': self.wan_enabled(),
-                'wan_url': WAN_PUBLIC_URL,
+                'wan_url': _wan_public_url(),
+                'lan_url': _detect_lan_admin_url(),
+                'vps_url': os.environ.get('ADMIN_VPS_URL', '').strip(),
+                'vpn_configured': bool(_vpn_tunnel_nets()),
                 'sessions': self.auth.count(),
             }
 
@@ -9860,7 +9911,7 @@ def make_app(admin: Admin) -> web.Application:
                     if path == '/admin/':
                         return web.Response(
                             status=403, content_type='text/html', charset='utf-8', headers=NO_STORE,
-                            text="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>外网访问未开启</title><body style='font-family:system-ui;background:#0b0f17;color:#eef2f8;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;text-align:center'><div style='max-width:360px;background:#141a26;border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:24px'><h3 style='margin:0 0 10px'>外网访问未开启</h3><p style='margin:0;color:#8a93a6;font-size:14px;line-height:1.6'>当前管理后台仅限家里内网及专属隧道访问。如需从公网访问，请先在内网进入后台打开「外网访问」按钮。</p></div></body>",
+                            text="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>外网访问未开启</title><body style='font-family:system-ui;background:#0b0f17;color:#eef2f8;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;text-align:center'><div style='max-width:360px;background:#141a26;border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:24px'><h3 style='margin:0 0 10px'>外网访问未开启</h3><p style='margin:0;color:#8a93a6;font-size:14px;line-height:1.6'>当前管理后台默认仅限局域网访问。如需通过公网域名、IPv6 或反向代理远程访问，请先在局域网登录管理后台，开启「外网访问」开关。</p></div></body>",
                         )
                     raise ApiError('外网访问未开启，请先在后台开启外网访问', 403)
             elif peer is not None and not peer_ok(peer):
@@ -10133,6 +10184,14 @@ async def _serve_admin(admin: Admin):
         await runner.cleanup()
 
 
+def _ensure_production_default_auth(admin: Admin) -> bool:
+    if admin.auth.record() is not None:
+        return False
+    admin.auth.set_password_record(hash_password('admin', 'admin'))
+    log.info('initialized default admin credentials (admin/admin)')
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser(description='联想 View 管理后台')
     ap.add_argument('--set-password', action='store_true', help='从标准输入读一行作为新密码')
@@ -10141,6 +10200,7 @@ def main():
         sys.exit(cli_set_password())
     os.umask(0o022)
     admin = Admin()
+    _ensure_production_default_auth(admin)
     if not admin.secret:
         log.warning('mihomo secret not found; Clash calls go without a key')
     asyncio.run(_serve_admin(admin))

@@ -101,7 +101,7 @@ class TestRound1DeepAudit(unittest.TestCase):
             td_p = pathlib.Path(td)
             sec_f = td_p / "proxy.secret"
             sec_f.write_text("0123456789abcdef0123456789abcdef", encoding="utf-8")
-            with mock.patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": td}, clear=False):
+            with mock.patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": td, "ADMIN_VPN_TUNNEL_NETS": ""}, clear=False):
                 adm._PROXY_SECRET_CACHE.update(path="", sig=None, val="")
                 hdrs_spoof = {
                     "Host": "tun.example.com:18443",
@@ -116,6 +116,12 @@ class TestRound1DeepAudit(unittest.TestCase):
                 self.assertEqual(adm.entry_host_proto(req_spoof)[1], "http")
 
                 req_ok = make_mocked_request("GET", "/admin/", headers={**hdrs_spoof, "X-TS-Proxy-Secret": "0123456789abcdef0123456789abcdef"})
+                self.assertTrue(adm._trusted_proxy(req_ok))
+                # Without private ADMIN_VPN_TUNNEL_NETS configured, :18443 is NOT passwordless
+                self.assertFalse(adm.is_vpn_tunnel(req_ok))
+
+            with mock.patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": td, "ADMIN_VPN_TUNNEL_NETS": "100.64.0.0/10"}, clear=False):
+                self.assertFalse(adm.is_vpn_tunnel(req_spoof))
                 self.assertTrue(adm._trusted_proxy(req_ok))
                 self.assertTrue(adm.is_vpn_tunnel(req_ok))
                 self.assertEqual(adm.client_key(req_ok), "100.64.0.1")

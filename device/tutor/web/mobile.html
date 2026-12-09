@@ -14,8 +14,8 @@
 <link rel="icon" href="apple-touch-icon.png" sizes="180x180" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script>
-/* 2026-11-20 Claude：管理后台（/admin/）嵌入本页时，深浅色由后台统一切换 */
-try { if (window.parent !== window && new URLSearchParams(location.search).get('embed') === '1') document.documentElement.dataset.embed = '1'; } catch (e) {}
+/* 2026-11-20 Claude：管理后台（/admin/）嵌入本页时，深浅色由后台统一切换；不允许独立打开 */
+try { if (window.top === window.self) { location.replace('/admin/#tutor'); } else if (window.parent !== window && new URLSearchParams(location.search).get('embed') === '1') { document.documentElement.dataset.embed = '1'; } } catch (e) {}
 (function() {
   try {
     var saved = localStorage.getItem('tutor-mob-theme') || 'auto';

@@ -549,6 +549,37 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
    下面一排板块已经标明在哪；电脑上侧栏底部不再重复右上角那三个按钮（外网 / 深浅色 / 账号） ===== */
 @media (max-width: 480px) { #viewSub { display: none; } }
 @media (min-width: 980px) { .side-foot { display: none; } }
+
+/* ---------- 访问安全与账号管理卡片 / 弹层 ---------- */
+.auth-stack { display: flex; flex-direction: column; gap: 12px; }
+.auth-panel { padding: 14px 16px; border-radius: 16px; border: 1px solid var(--edge); background: var(--surface-2); }
+.auth-panel.solid { background: var(--bg); }
+.auth-panel-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.auth-panel-title { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; color: var(--text); }
+.auth-panel-title svg.i { width: 18px; height: 18px; color: var(--accent); }
+.auth-desc { margin: 8px 0 0; font-size: 13px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
+.auth-url-row { margin-top: 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
+.auth-url { flex: 1 1 180px; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.auth-rules { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.auth-rule { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
+.auth-rule b { display: block; font-size: 13px; font-weight: 700; color: var(--text); margin-bottom: 3px; }
+.auth-rule span { display: block; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.auth-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.auth-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.auth-tip { font-size: 12px; line-height: 1.5; color: var(--dim); overflow-wrap: anywhere; }
+.auth-entries { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.auth-entry { padding: 12px 14px; border-radius: 16px; border: 1px solid var(--edge); background: var(--surface-2); }
+.auth-entry.now { box-shadow: inset 0 0 0 1px var(--accent); }
+.auth-entry-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.auth-entry-name { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; color: var(--text); flex-wrap: wrap; }
+.auth-entry-name svg.i { width: 17px; height: 17px; color: var(--accent); }
+.auth-tag { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--surface); color: var(--muted); border: 1px solid var(--line); }
+.auth-tag.ok { background: var(--ok-soft); color: var(--ok-ink); border-color: transparent; }
+.auth-tag.acc { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; }
+.auth-sess { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.auth-sess .btn { flex: 1 1 150px; }
+@media (max-width: 699px) { .auth-rules { grid-template-columns: 1fr; } }
+@media (max-width: 559px) { .auth-grid { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -619,7 +650,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
       <div class="err" id="loginErr" role="alert"></div>
       <button class="btn solid" type="submit" id="loginBtn">登录</button>
     </form>
-    <div class="setup" id="loginSetup">请使用管理账号与密码登录（初始账号与密码均为 admin）。专属 VPS 节点隧道免密直连；忘了密码可通过 SSH 执行 sudo /usr/local/sbin/thinksmart-set-admin-password 重设。</div>
+    <div class="setup" id="loginSetup">请使用管理账号与密码登录（首次刷机初始账号与密码均为 admin，登录后建议立即修改）。忘记密码时，可通过 SSH 执行 sudo /usr/local/sbin/thinksmart-set-admin-password 重设。</div>
     <div class="conn-box" id="connBox" hidden>
       <div class="err" id="connErr" role="alert"></div>
       <button class="btn solid" type="button" id="connRetry">重新连接</button>
@@ -637,7 +668,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
     <nav id="sideNav"></nav>
     <div class="side-foot">
       <button class="ibtn" id="themeBtnSide" type="button" aria-label="深浅色"><svg class="i"><use href="#i-auto"/></svg></button>
-      <button class="ibtn" id="acctBtnSide" type="button" aria-label="打开方式与密码"><svg class="i"><use href="#i-user"/></svg></button>
+      <button class="ibtn" id="acctBtnSide" type="button" aria-label="访问方式与账号安全"><svg class="i"><use href="#i-user"/></svg></button>
       <button class="wan-btn" id="wanBtnSide" type="button" aria-label="外网访问开关"><svg class="i s"><use href="#i-globe"/></svg><span id="wanSideTxt">外网:关</span></button>
     </div>
   </aside>
@@ -649,7 +680,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
         <button class="wan-btn" id="wanBtn" type="button" aria-label="外网访问开关" title="点击管理外网访问开关"><svg class="i s"><use href="#i-globe"/></svg><span id="wanTopTxt">外网:关</span></button>
         <button class="ibtn" id="refreshBtn" type="button" aria-label="刷新" title="刷新"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="ibtn" id="themeBtn" type="button" aria-label="深浅色"><svg class="i"><use href="#i-auto"/></svg></button>
-        <button class="ibtn" id="acctBtn" type="button" aria-label="打开方式与密码"><svg class="i"><use href="#i-user"/></svg></button>
+        <button class="ibtn" id="acctBtn" type="button" aria-label="访问方式与账号安全"><svg class="i"><use href="#i-user"/></svg></button>
       </div>
       <nav class="tabs" id="tabs" aria-label="导航"></nav>
     </div>
@@ -2129,7 +2160,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
 
           <div class="card" id="cfgPwCard">
             <div class="card-hd">
-              <h2>管理后台登录密码</h2>
+              <h2>访问安全与后台账号</h2>
               <span class="pill" id="cfgPwPill"><i></i>读取中</span>
             </div>
             <div id="cfgPwBody" style="margin-top:10px"></div>
@@ -2272,11 +2303,27 @@ let loggedIn = false;
 let passwordOn = false;
 let curUsername = 'admin';
 let wanEnabled = false;
-let wanUrl = 'https://panel.example.com/admin/';
+let wanUrl = '';
 let curEntry = 'lan';
-let VPS_URL = 'https://203.0.113.10:18443/admin/';
-const VPS_GC_URL = 'https://198.51.100.17:18443/admin/';
-let LAN_URL = 'http://192.168.1.100:18091/admin/';
+let vpnConfigured = false;
+let VPS_URL = '';
+let LAN_URL = '';
+let curSessions = 0;
+
+function resolveLanUrl() {
+  if (!window.isSecureContext && location.port === '18091') return location.origin + '/admin/';
+  return LAN_URL || '';
+}
+
+async function copyText(txt, okMsg) {
+  if (!txt) return;
+  try {
+    await navigator.clipboard.writeText(txt);
+    toast(okMsg || '已复制地址');
+  } catch (e) {
+    toast(txt);
+  }
+}
 
 function syncWanUi() {
   const txt = wanEnabled ? '外网:开' : '外网:关';
@@ -2289,19 +2336,24 @@ function syncWanUi() {
   const pill = $('cfgWanPill'), btn = $('btnCfgToggleWan'), copyBtn = $('btnCfgCopyWan');
   if (pill) {
     pill.className = wanEnabled ? 'pill ok' : 'pill';
-    pill.innerHTML = wanEnabled ? '<i></i>外网访问已开启' : '<i></i>仅内网与专属隧道';
+    pill.innerHTML = wanEnabled ? '<i></i>已开启 · 需账号密码' : (vpnConfigured ? '<i></i>已关闭 · 仅内网与私有隧道' : '<i></i>已关闭 · 仅限局域网');
   }
-  if (btn) btn.textContent = wanEnabled ? '关闭外网访问' : '开启外网访问';
-  if (copyBtn) copyBtn.hidden = !wanEnabled;
+  if (btn) {
+    btn.className = `btn sm ${wanEnabled ? 'bad' : 'solid'}`;
+    btn.textContent = wanEnabled ? '关闭外网访问' : '开启外网访问';
+  }
+  if (copyBtn) copyBtn.hidden = !(wanEnabled && wanUrl);
 }
 
 async function toggleWanAccess(nextOn) {
   const j = await api('api/wan_access', { method: 'POST', json: { enabled: !!nextOn } });
   wanEnabled = !!j.wan_enabled;
-  if (j.wan_url) wanUrl = j.wan_url;
+  if (typeof j.wan_url === 'string') wanUrl = j.wan_url;
   syncWanUi();
   if (cur === 'cfg') renderCfgPasswordBox(true);
-  toast(wanEnabled ? `已开启外网访问：${wanUrl}` : '已关闭外网访问，仅限内网和专属隧道进入');
+  toast(wanEnabled
+    ? (wanUrl ? `已开启外网访问：${wanUrl}` : '已开启外网访问，可通过反代 / IPv6 入口凭账号密码登录')
+    : (vpnConfigured ? '已关闭外网访问，仅限局域网与私有隧道进入' : '已关闭外网访问，仅限局域网登录'));
   return j;
 }
 
@@ -3757,7 +3809,13 @@ async function loadSettings() {
     passwordOn = !!(j.extra && j.extra.password_on);
     if (j.extra && j.extra.username) curUsername = j.extra.username;
     wanEnabled = !!(j.extra && j.extra.wan_enabled);
-    if (j.extra && j.extra.wan_url) wanUrl = j.extra.wan_url;
+    if (j.extra) {
+      if (typeof j.extra.wan_url === 'string') wanUrl = j.extra.wan_url;
+      if (typeof j.extra.lan_url === 'string' && j.extra.lan_url) LAN_URL = j.extra.lan_url;
+      if (typeof j.extra.vps_url === 'string') VPS_URL = j.extra.vps_url;
+      if (typeof j.extra.vpn_configured === 'boolean') vpnConfigured = j.extra.vpn_configured;
+      if (typeof j.extra.sessions === 'number') curSessions = j.extra.sessions;
+    }
     syncWanUi();
     renderSettings(j, new Set(cfgDirty));   // 改了没保存的分组不覆盖（切出去复制密钥再回来也还在）
     if (cur === 'cfg') {
@@ -4230,16 +4288,29 @@ $('qwAddCityInp').addEventListener('keydown', e => { if (e.key === 'Enter') { e.
 function renderCfgPasswordBox(force) {
   const pill = $('cfgPwPill'), box = $('cfgPwBody');
   if (!pill || !box) return;
-  const wantState = `${passwordOn ? 1 : 0}:${wanEnabled ? 1 : 0}:${curUsername}`;
-  const wanHtml = `<div class="note" style="margin:0 0 12px">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      <div><b>公网外网访问</b>：<span class="pill ${wanEnabled ? 'ok' : ''}" id="cfgWanPill"><i></i>${wanEnabled ? '外网访问已开启' : '仅内网与专属隧道'}</span></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn sm ${wanEnabled ? 'bad' : 'solid'}" type="button" id="btnCfgToggleWan">${wanEnabled ? '关闭外网访问' : '开启外网访问'}</button>
-        <button class="btn sm" type="button" id="btnCfgCopyWan" ${wanEnabled ? '' : 'hidden'}>复制外网地址</button>
-      </div>
+  const wantState = `${passwordOn ? 1 : 0}:${wanEnabled ? 1 : 0}:${vpnConfigured ? 1 : 0}:${curUsername}:${wanUrl}`;
+  const wanBadge = wanEnabled ? '已开启 · 需账号密码' : (vpnConfigured ? '已关闭 · 仅内网与私有隧道' : '已关闭 · 仅限局域网');
+  const wanDesc = wanUrl
+    ? '关闭时拒绝一切公网域名、公网 IPv6 及反向代理（Lucky / Nginx / FRP）访问；开启后允许通过下方外网入口凭账号密码登录，所有子功能均统一在后台内安全打开。'
+    : '默认关闭，任何公网域名、公网 IPv6 或内网反向代理（如 Lucky、Nginx、FRP、Cloudflare Tunnel）转发至设备 :18091 端口的请求都会返回 403。配置好反向代理或 IPv6 转发后再开启此开关；开启后外网与内网同样强制校验账号与密码。';
+  const wanUrlRow = wanUrl
+    ? `<div class="auth-url-row"><span class="auth-url">${esc(wanUrl)}</span><button class="btn sm" type="button" id="btnCfgCopyWan" ${wanEnabled ? '' : 'hidden'}>${ico('copy', 's')}复制地址</button></div>`
+    : '';
+  const thirdRule = vpnConfigured
+    ? '<div class="auth-rule"><b>本机私有隧道</b><span>本机已通过私密本地配置启用加密隧道，仅白名单隧道节点保持免密直连。</span></div>'
+    : '<div class="auth-rule"><b>外网默认闭环</b><span>开关关闭期间，外部域名、IPv6 与反向代理入口全部拦截，仅限局域网访问。</span></div>';
+  const wanHtml = `<div class="auth-panel">
+    <div class="auth-panel-hd">
+      <div class="auth-panel-title">${ico('globe')}<span>外网访问控制</span><span class="pill ${wanEnabled ? 'ok' : ''}" id="cfgWanPill"><i></i>${wanBadge}</span></div>
+      <button class="btn sm ${wanEnabled ? 'bad' : 'solid'}" type="button" id="btnCfgToggleWan">${wanEnabled ? '关闭外网访问' : '开启外网访问'}</button>
     </div>
-    <div class="muted small" style="margin-top:6px">公网入口：${esc(wanUrl)}（开启后可不连 VPN 节点直接从公网打开，须验证管理账号与密码登录；原有专属 VPS 隧道 18443 仍保持免密不变）</div>
+    <p class="auth-desc">${wanDesc}</p>
+    ${wanUrlRow}
+    <div class="auth-rules">
+      <div class="auth-rule"><b>全入口强制登录</b><span>内网与外网统一凭账号密码进入（首次刷机默认 admin / admin，建议及时修改）。</span></div>
+      <div class="auth-rule"><b>子页面统一收口</b><span>可视对讲、拍照讲题与学习陪伴禁止独立打开，全部在后台内安全访问。</span></div>
+      ${thirdRule}
+    </div>
   </div>`;
   const bindWanBox = () => {
     const bw = $('btnCfgToggleWan'), bc = $('btnCfgCopyWan');
@@ -4248,23 +4319,26 @@ function renderCfgPasswordBox(force) {
       try { await toggleWanAccess(!wanEnabled); } catch (err) { toast(err.message); }
       finally { bw.disabled = false; }
     });
-    if (bc) bc.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(wanUrl); toast('已复制外网后台地址'); }
-      catch (e) { toast(wanUrl); }
-    });
+    if (bc) bc.addEventListener('click', () => copyText(wanUrl, '已复制外网后台地址'));
   };
   if (!passwordOn) {
-    pill.className = 'pill';
-    pill.innerHTML = '<i></i>未设密码（网络白名单保护）';
+    pill.className = 'pill warn';
+    pill.innerHTML = '<i></i>待设置后台密码';
     if (!force && box.dataset.pwState === wantState && box.children.length) return;
     box.dataset.pwState = wantState;
-    box.innerHTML = `${wanHtml}<p class="muted small" style="margin:0 0 10px">当前未设管理密码，仅允许内网或专属隧道打开。开启外网访问前请先设置后台账号与密码：</p>
-      <form class="cfg-grid three" id="cfgSetPwForm" autocomplete="off" style="margin-top:8px">
+    const setDesc = vpnConfigured
+      ? '请立即设置后台管理账号与密码，用于保护局域网与外网入口：'
+      : '请设置管理账号与密码。开启后局域网与外网入口统一需账号密码登录：';
+    box.innerHTML = `<div class="auth-stack">${wanHtml}<div class="auth-panel">
+      <div class="auth-panel-hd"><div class="auth-panel-title">${ico('lock')}<span>设置管理账号与密码</span></div></div>
+      <p class="auth-desc">${setDesc}</p>
+      <form class="auth-grid" id="cfgSetPwForm" autocomplete="off">
         <label class="field">管理账号<input class="inp" type="text" id="cfgSetUser" value="${esc(curUsername || 'admin')}" minlength="1" maxlength="64" required></label>
         <label class="field">设置新密码（至少 4 位）<input class="inp" type="password" id="cfgPw1" minlength="4" maxlength="128" required></label>
-        <label class="field">再输一遍确认<input class="inp" type="password" id="cfgPw2" minlength="4" maxlength="128" required></label>
+        <label class="field">确认新密码<input class="inp" type="password" id="cfgPw2" minlength="4" maxlength="128" required></label>
       </form>
-      <div class="act-bar"><button class="btn solid sm" type="submit" form="cfgSetPwForm">启用账号与密码</button></div>`;
+      <div class="auth-foot"><button class="btn solid sm" type="submit" form="cfgSetPwForm">启用账号与密码</button></div>
+    </div></div>`;
     bindWanBox();
     box.querySelector('#cfgSetPwForm').addEventListener('submit', async e => {
       e.preventDefault();
@@ -4275,28 +4349,33 @@ function renderCfgPasswordBox(force) {
         const j = await api('api/password', { method: 'POST', json: { username: u, new: p1 } });
         passwordOn = true;
         if (j && j.username) curUsername = j.username;
-        toast('管理后台账号与密码已开启');
+        toast('管理后台账号与密码已启用');
         renderCfgPasswordBox(true);
       } catch (err) { toast(err.message); }
     });
   } else {
     pill.className = 'pill ok';
-    pill.innerHTML = `<i></i>已开启账号密码（${esc(curUsername)}）`;
+    pill.innerHTML = `<i></i>已启用账号密码（${esc(curUsername)}）`;
     if (!force && box.dataset.pwState === wantState && box.children.length) return;
     box.dataset.pwState = wantState;
-    box.innerHTML = `${wanHtml}<p class="muted small" style="margin:0 0 10px">已启用加密账号密码认证（scrypt 哈希存储在设备本机）。可直接修改账号或密码：</p>
+    box.innerHTML = `<div class="auth-stack">${wanHtml}<div class="auth-panel">
+      <div class="auth-panel-hd">
+        <div class="auth-panel-title">${ico('lock')}<span>修改管理账号与密码</span></div>
+        <span class="auth-tip">修改后其他设备需重新登录</span>
+      </div>
       <form id="cfgChgPwForm" autocomplete="off">
-        <div class="cfg-grid">
-          <label class="field">管理账号<input class="inp" type="text" id="cfgNewUser" value="${esc(curUsername)}" minlength="1" maxlength="64" required></label>
-          <label class="field">当前原密码<input class="inp" type="password" id="cfgOldPw" maxlength="128" required></label>
-          <label class="field">新密码（至少 4 位，只改账号可留空）<input class="inp" type="password" id="cfgNewPw1" maxlength="128"></label>
-          <label class="field">确认新密码<input class="inp" type="password" id="cfgNewPw2" maxlength="128"></label>
+        <div class="auth-grid">
+          <label class="field">管理账号<input class="inp" type="text" id="cfgNewUser" name="username" autocomplete="username" value="${esc(curUsername)}" minlength="1" maxlength="64" required></label>
+          <label class="field">当前原密码<input class="inp" type="password" id="cfgOldPw" autocomplete="current-password" maxlength="128" required></label>
+          <label class="field">新密码（至少 4 位，只改账号可留空）<input class="inp" type="password" id="cfgNewPw1" autocomplete="new-password" maxlength="128"></label>
+          <label class="field">确认新密码<input class="inp" type="password" id="cfgNewPw2" autocomplete="new-password" maxlength="128"></label>
         </div>
-        <div class="act-bar">
+        <div class="auth-foot">
           <button class="btn solid sm" type="submit">保存账号与密码</button>
-          <button class="btn bad sm" type="button" id="cfgRmPwBtn">取消后台密码</button>
+          <span class="auth-tip">忘记密码时，可通过 SSH 执行 sudo /usr/local/sbin/thinksmart-set-admin-password 重设</span>
         </div>
-      </form>`;
+      </form>
+    </div></div>`;
     bindWanBox();
     box.querySelector('#cfgChgPwForm').addEventListener('submit', async e => {
       e.preventDefault();
@@ -4311,19 +4390,6 @@ function renderCfgPasswordBox(force) {
         toast('账号与密码已更新，其他设备需重新登录');
         renderCfgPasswordBox(true);
       } catch (err) { toast(err.message); }
-    });
-    box.querySelector('#cfgRmPwBtn').addEventListener('click', e => {
-      if (wanEnabled) { toast('请先关闭上方「外网访问」开关，再取消密码'); return; }
-      const old = $('cfgOldPw').value;
-      if (!old) { toast('请先输入「当前原密码」再取消'); $('cfgOldPw').focus(); return; }
-      armTap(e.currentTarget, '再点一次，确认取消密码', async () => {
-        try {
-          await api('api/password', { method: 'POST', json: { old, remove: true } });
-          passwordOn = false;
-          toast('已取消管理后台密码，恢复为仅限 VPS 节点与局域网打开');
-          renderCfgPasswordBox(true);
-        } catch (err) { toast(err.message); }
-      });
     });
   }
 }
@@ -6747,30 +6813,45 @@ $('backupFileInp').addEventListener('change', () => {
 });
 
 /* ---------------- 账户与外网 ---------------- */
-function accessNote() {
-  const here = curEntry === 'wan'
-    ? '你现在正在通过公网外网加密入口访问（需账号密码登录）。'
-    : (curEntry === 'vps'
-      ? '你现在用的是专属 VPS 节点隧道（免密直连）。'
-      : '你现在用的是家里局域网入口（需账号密码登录）。');
-  return `<div class="note"><b>三种打开方式</b>：<br>
-    · 家里局域网（需账号密码）：${esc((!window.isSecureContext && location.port === '18091') ? (location.origin + '/admin/') : LAN_URL)}<br>
-    · 专属 VPS 隧道（免密不变）：连 <b>美国优化 / 美国小鸡 / 日本绿云 / 法国</b> 节点打开 ${esc(VPS_URL)}<br>
-    · 公网外网直连（默认关闭，需后台开启＋账号密码）：${esc(wanUrl)}<br>${here}</div>`;
-}
-function wanSheetHtml() {
-  return `<div class="note" style="margin:0 0 10px">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-      <span><b>公网外网访问</b>：<b id="shWanStateTxt">${wanEnabled ? '已开启' : '已关闭（仅内网与专属隧道）'}</b></span>
+function accessEntriesHtml() {
+  const lanShown = resolveLanUrl();
+  const lanBody = lanShown
+    ? `<div class="auth-url-row"><span class="auth-url">${esc(lanShown)}</span><button class="btn sm" type="button" id="btnSheetCopyLan">${ico('copy', 's')}复制</button></div>`
+    : '<p class="auth-desc">http://&lt;设备局域网IP&gt;:18091/admin/</p>';
+  const lanCard = `<div class="auth-entry${curEntry === 'lan' ? ' now' : ''}">
+    <div class="auth-entry-top">
+      <div class="auth-entry-name">${ico('screen')}<span>家里局域网</span><span class="auth-tag">需账号密码</span>${curEntry === 'lan' ? '<span class="auth-tag ok">当前使用</span>' : ''}</div>
+    </div>
+    ${lanBody}
+  </div>`;
+  const wanBody = wanUrl
+    ? `<div class="auth-url-row"><span class="auth-url">${esc(wanUrl)}</span><button class="btn sm" type="button" id="btnSheetCopyWan" ${wanEnabled ? '' : 'hidden'}>${ico('copy', 's')}复制</button></div>
+       <p class="auth-desc">关闭后外部域名、IPv6 及反向代理入口将立即返回 403；开启后需凭账号密码登录。</p>`
+    : '<p class="auth-desc">支持通过 Lucky、Nginx、FRP、Cloudflare Tunnel 或 IPv6 反向代理指向设备 :18091 端口；关闭状态下所有外网与反代访问均被拦截，开启后强制凭账号密码登录。</p>';
+  const wanCard = `<div class="auth-entry${curEntry === 'wan' ? ' now' : ''}">
+    <div class="auth-entry-top">
+      <div class="auth-entry-name">${ico('globe')}<span>公网外网访问</span><span class="auth-tag ${wanEnabled ? 'ok' : ''}" id="shWanStateTxt">${wanEnabled ? '已开启 · 需账号密码' : '默认关闭'}</span>${curEntry === 'wan' ? '<span class="auth-tag acc">当前使用</span>' : ''}</div>
       <button class="btn sm ${wanEnabled ? 'bad' : 'solid'}" type="button" id="btnSheetToggleWan">${wanEnabled ? '关闭外网访问' : '开启外网访问'}</button>
     </div>
-    <div class="sheet-acts" style="margin-top:8px;display:${wanEnabled ? 'flex' : 'none'}" id="shWanCopyRow">
-      <button class="btn sm" type="button" id="btnSheetCopyWan">${ico('globe')}复制外网地址（${esc(wanUrl)}）</button>
-    </div>
+    ${wanBody}
   </div>`;
+  const vpsCard = vpnConfigured ? `<div class="auth-entry${curEntry === 'vps' ? ' now' : ''}">
+    <div class="auth-entry-top">
+      <div class="auth-entry-name">${ico('lock')}<span>本机私有隧道</span><span class="auth-tag acc">仅本机 · 免密</span>${curEntry === 'vps' ? '<span class="auth-tag ok">当前使用</span>' : ''}</div>
+    </div>
+    ${VPS_URL ? `<div class="auth-url-row"><span class="auth-url">${esc(VPS_URL)}</span><button class="btn sm" type="button" id="btnSheetCopyVps">${ico('copy', 's')}复制</button></div>` : ''}
+    <p class="auth-desc">仅由本机私密环境配置启用，公开发布的刷机固件不包含免密隧道。</p>
+  </div>` : '';
+  return `<div class="auth-entries">${lanCard}${wanCard}${vpsCard}</div>`;
 }
-function bindWanSheet(sh) {
-  const bw = sh.querySelector('#btnSheetToggleWan'), bc = sh.querySelector('#btnSheetCopyWan');
+
+function bindAccessSheet(sh) {
+  const lanShown = resolveLanUrl();
+  const bl = sh.querySelector('#btnSheetCopyLan');
+  const bw = sh.querySelector('#btnSheetToggleWan');
+  const bc = sh.querySelector('#btnSheetCopyWan');
+  const bv = sh.querySelector('#btnSheetCopyVps');
+  if (bl) bl.addEventListener('click', () => copyText(lanShown, '已复制局域网后台地址'));
   if (bw) bw.addEventListener('click', async () => {
     bw.disabled = true;
     try {
@@ -6778,26 +6859,31 @@ function bindWanSheet(sh) {
       openAccount();
     } catch (err) { toast(err.message); bw.disabled = false; }
   });
-  if (bc) bc.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(wanUrl); toast('已复制外网后台地址'); }
-    catch (e) { toast(wanUrl); }
-  });
+  if (bc) bc.addEventListener('click', () => copyText(wanUrl, '已复制外网后台地址'));
+  if (bv) bv.addEventListener('click', () => copyText(VPS_URL, '已复制私有隧道地址'));
 }
+
 function openAccount() {
+  const subText = vpnConfigured
+    ? `当前账号「${esc(curUsername)}」· 局域网与公网均须账号密码登录；本机私有隧道节点免密直连。`
+    : `当前账号「${esc(curUsername)}」· 局域网与外网统一凭账号密码登录，可视对讲、拍题、学习均收口在后台内。`;
   if (!passwordOn) {
-    openSheet(`<h3>打开方式、外网开关与账号密码</h3>
-      <div class="sub">现在没有设登录密码：默认仅限家里局域网或专属 VPS 节点打开。开启公网外网访问前请先设置管理账号与密码。</div>
-      ${accessNote()}
-      ${wanSheetHtml()}
-      <form class="form" id="pwSetSheet" autocomplete="off">
-        <label class="field">管理账号<input class="inp" type="text" id="shSetUser" value="${esc(curUsername || 'admin')}" minlength="1" maxlength="64" required></label>
-        <label class="field">登录密码（至少 4 位）<input class="inp" type="password" id="shPw1" minlength="4" maxlength="128" required></label>
-        <label class="field">再输一遍密码<input class="inp" type="password" id="shPw2" minlength="4" maxlength="128" required></label>
-        <div class="sheet-acts"><button class="btn solid" type="submit">启用账号与密码</button></div>
-      </form>
-      <div class="note">也可以通过 SSH 执行 sudo /usr/local/sbin/thinksmart-set-admin-password 设置或取消密码。</div>
+    openSheet(`<h3>访问方式与账号安全</h3>
+      <div class="sub">${subText}</div>
+      ${accessEntriesHtml()}
+      <div class="auth-panel" style="margin-top:12px">
+        <div class="auth-panel-hd"><div class="auth-panel-title">${ico('lock')}<span>设置管理账号与密码</span></div></div>
+        <form id="pwSetSheet" autocomplete="off">
+          <div class="auth-grid">
+            <label class="field">管理账号<input class="inp" type="text" id="shSetUser" value="${esc(curUsername || 'admin')}" minlength="1" maxlength="64" required></label>
+            <label class="field">登录密码（至少 4 位）<input class="inp" type="password" id="shPw1" minlength="4" maxlength="128" required></label>
+            <label class="field">确认新密码<input class="inp" type="password" id="shPw2" minlength="4" maxlength="128" required></label>
+          </div>
+          <div class="auth-foot"><button class="btn solid sm" type="submit">启用账号与密码</button></div>
+        </form>
+      </div>
       <div class="sheet-acts"><button class="btn" type="button" data-close>关闭</button></div>`, sh => {
-      bindWanSheet(sh);
+      bindAccessSheet(sh);
       sh.querySelector('#pwSetSheet').addEventListener('submit', async e => {
         e.preventDefault();
         const u = sh.querySelector('#shSetUser').value.trim(), n1 = sh.querySelector('#shPw1').value, n2 = sh.querySelector('#shPw2').value;
@@ -6815,23 +6901,30 @@ function openAccount() {
     });
     return;
   }
-  openSheet(`<h3>打开方式、外网开关与账号密码</h3><div class="sub">当前账号「${esc(curUsername)}」。专属 18443 隧道保持免密，内网与已开启的外网入口均需凭此账号密码登录。</div>
-    ${accessNote()}
-    ${wanSheetHtml()}
-    <form class="form" id="pwForm" autocomplete="on">
-      <label class="field">管理账号<input class="inp" type="text" id="shUser" name="username" value="${esc(curUsername)}" autocomplete="username" minlength="1" maxlength="64" required></label>
-      <label class="field">原密码<input class="inp" type="password" id="pwOld" autocomplete="current-password" required maxlength="128"></label>
-      <label class="field">新密码（至少 4 位，只改账号可留空）<input class="inp" type="password" id="pwNew" autocomplete="new-password" maxlength="128"></label>
-      <label class="field">再输一遍新密码<input class="inp" type="password" id="pwNew2" autocomplete="new-password" maxlength="128"></label>
-      <div class="sheet-acts"><button class="btn solid" type="submit">修改账号或密码</button></div>
-    </form>
-    <div class="menu" style="margin-top:8px">
-      <button type="button" id="rmPwSheetBtn" class="bad">${ico('x')}验证原密码并取消登录密码</button>
-      <button type="button" id="logoutBtn">${ico('logout')}退出登录</button>
-      <button type="button" id="logoutAll" class="bad">${ico('lock')}让所有设备都退出登录</button>
+  openSheet(`<h3>访问方式与账号安全</h3>
+    <div class="sub">${subText}</div>
+    ${accessEntriesHtml()}
+    <div class="auth-panel" style="margin-top:12px">
+      <div class="auth-panel-hd"><div class="auth-panel-title">${ico('lock')}<span>修改账号或密码</span></div></div>
+      <form id="pwForm" autocomplete="on">
+        <div class="auth-grid">
+          <label class="field">管理账号<input class="inp" type="text" id="shUser" name="username" value="${esc(curUsername)}" autocomplete="username" minlength="1" maxlength="64" required></label>
+          <label class="field">当前原密码<input class="inp" type="password" id="pwOld" autocomplete="current-password" required maxlength="128"></label>
+          <label class="field">新密码（至少 4 位，只改账号可留空）<input class="inp" type="password" id="pwNew" autocomplete="new-password" maxlength="128"></label>
+          <label class="field">确认新密码<input class="inp" type="password" id="pwNew2" autocomplete="new-password" maxlength="128"></label>
+        </div>
+        <div class="auth-foot">
+          <button class="btn solid sm" type="submit">保存账号与密码</button>
+          <span class="auth-tip">忘记密码时，可通过 SSH 执行 sudo /usr/local/sbin/thinksmart-set-admin-password 重设</span>
+        </div>
+      </form>
+    </div>
+    <div class="auth-sess">
+      <button class="btn sm" type="button" id="logoutBtn">${ico('logout')}退出当前登录</button>
+      <button class="btn sm bad" type="button" id="logoutAll">${ico('lock')}让所有设备下线</button>
     </div>
     <div class="sheet-acts"><button class="btn" type="button" data-close>关闭</button></div>`, sh => {
-    bindWanSheet(sh);
+    bindAccessSheet(sh);
     sh.querySelector('#pwForm').addEventListener('submit', async e => {
       e.preventDefault();
       const u = sh.querySelector('#shUser').value.trim(), n1 = sh.querySelector('#pwNew').value, n2 = sh.querySelector('#pwNew2').value;
@@ -6847,22 +6940,8 @@ function openAccount() {
         toast('账号或密码已更新');
       } catch (err) { toast(err.message); }
     });
-    sh.querySelector('#rmPwSheetBtn').addEventListener('click', e => {
-      if (wanEnabled) { toast('请先点击上方「关闭外网访问」，再取消登录密码'); return; }
-      const old = sh.querySelector('#pwOld').value;
-      if (!old) { toast('请先在上方填入「原密码」'); sh.querySelector('#pwOld').focus(); return; }
-      armTap(e.currentTarget, `${ico('x')}再点一次，确认取消登录密码`, async () => {
-        try {
-          await api('api/password', { method: 'POST', json: { old, remove: true } });
-          passwordOn = false;
-          if (cur === 'cfg') renderCfgPasswordBox(true);
-          closeSheet();
-          toast('已取消后台登录密码');
-        } catch (err) { toast(err.message); }
-      });
-    });
     sh.querySelector('#logoutBtn').addEventListener('click', () => logout(false));
-    sh.querySelector('#logoutAll').addEventListener('click', e => armTap(e.currentTarget, `${ico('lock')}再点一次，所有设备都退出`, () => logout(true)));
+    sh.querySelector('#logoutAll').addEventListener('click', e => armTap(e.currentTarget, `${ico('lock')}再点一次，所有设备都下线`, () => logout(true)));
   });
 }
 async function logout(all) {
@@ -7012,9 +7091,11 @@ async function bootSession() {
     passwordOn = !!s.password_on;
     if (s.username) curUsername = s.username;
     wanEnabled = !!s.wan_enabled;
-    if (s.wan_url) wanUrl = s.wan_url;
-    if (s.vps_url) VPS_URL = s.vps_url;
-    if (s.lan_url) LAN_URL = s.lan_url;
+    if (typeof s.wan_url === 'string') wanUrl = s.wan_url;
+    if (typeof s.vps_url === 'string') VPS_URL = s.vps_url;
+    if (typeof s.lan_url === 'string') LAN_URL = s.lan_url;
+    vpnConfigured = !!s.vpn_configured;
+    if (typeof s.sessions === 'number') curSessions = s.sessions;
     curEntry = s.entry || 'lan';
     if (s.plugins) applyAdminPluginViews(s.plugins);
     syncWanUi();

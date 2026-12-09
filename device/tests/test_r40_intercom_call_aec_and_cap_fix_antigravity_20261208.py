@@ -410,10 +410,24 @@ class TutorLanQrTests(unittest.TestCase):
             self.assertEqual(r.status, 200)
             svg = r.read()
             self.assertIn(b'<svg', svg)
+        import urllib.error
+
+        class _NoRedir(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        no_redir = urllib.request.build_opener(_NoRedir())
+        try:
+            no_redir.open(entry, timeout=5)
+            self.fail('expected 302 redirect from /tutor/ to /admin/#tutor')
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 302)
+            self.assertEqual(e.headers.get('Location'), '/admin/#tutor')
+
         with urllib.request.urlopen(entry, timeout=5) as r:
             self.assertEqual(r.status, 200)
             html_b = r.read()
-            self.assertIn(b'api/mobile/upload', html_b)
+            self.assertTrue(b'/admin/' in html_b or b'bootSession' in html_b)
 
 
 if __name__ == '__main__':
