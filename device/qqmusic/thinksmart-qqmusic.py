@@ -7345,8 +7345,8 @@ class QQMusicEngine:
         sub_name_l = str(sub_pub.get('name') or '').lower()
         explicit_local = src_norm in ('local', 'usb') or ('u盘' in raw_ql or ('本地' in raw_ql and not any(w in raw_ql for w in ('广播', '电台', '调频'))))
         explicit_subsonic = (
-            src_norm in ('subsonic', 'nas', 'navidrome')
-            or any(k in raw_ql for k in ('nas', '群晖', '局域网', '私有曲库', 'navidrome', 'subsonic'))
+            src_norm in ('subsonic', 'nas', 'navidrome', 'fnmusic', 'fnos', 'smb')
+            or any(k in raw_ql for k in ('nas', '群晖', '飞牛', '飞牛音乐', 'fnos', 'smb', '局域网', '私有曲库', 'navidrome', 'subsonic'))
             or (bool(sub_name_l) and len(sub_name_l) >= 2 and sub_name_l in raw_ql)
         )
         if not explicit_song and not explicit_local and not explicit_subsonic:
@@ -7376,7 +7376,7 @@ class QQMusicEngine:
         if explicit_subsonic:
             if not sub_pub.get('active'):
                 return {'ok': False, 'error': '私有曲库尚未启用，请在「设置 → 音乐」配置 OpenSubsonic 服务'}
-            sub_pat = r'(?i)navidrome|subsonic|nas|群晖|局域网|私有曲库'
+            sub_pat = r'(?i)navidrome|subsonic|fnmusic|fnos|smb|飞牛音乐|飞牛|nas|群晖|局域网|私有曲库'
             if sub_pub.get('name') and len(str(sub_pub['name']).strip()) >= 2:
                 sub_pat += '|' + re.escape(str(sub_pub['name']).strip())
             sq = re.sub(r'^(?:里的|里|的)+', '', re.sub(sub_pat, '', q).strip()).strip()
@@ -8134,6 +8134,30 @@ class QQMusicEngine:
             tickets_set.add(ticket)
             with _NAS_STREAM_LOCK:
                 _NAS_STREAMS[ticket] = (cfg, sid, str(cfg.get('quality_level') or 'lossless'))
+        if self._safe_dur(track.get('duration')) <= 0:
+            def _probe_nas_dur(g=gen, tk=ticket, s_id=sid, nas_c=cfg):
+                try:
+                    cp = subprocess.run(
+                        ['ffprobe', '-v', 'error', '-http_proxy', '', '-protocol_whitelist', 'http,tcp',
+                         '-show_entries', 'format=duration',
+                         '-of', 'default=noprint_wrappers=1:nokey=1',
+                         f'http://127.0.0.1:8091/internal/nas-stream/{tk}'],
+                        capture_output=True, text=True, timeout=6.0,
+                    )
+                    raw_d = (cp.stdout or '').strip().splitlines()
+                    val = float(raw_d[0]) if raw_d else 0.0
+                    dur_i = int(round(val)) if (math.isfinite(val) and 0 < val < 86400) else 0
+                    if dur_i > 0:
+                        with self._lock:
+                            if g == self._gen and 0 <= self.index < len(self.queue):
+                                cur_t = self.queue[self.index]
+                                if str(cur_t.get('subsonic_id') or '') == s_id:
+                                    cur_t['duration'] = dur_i
+                            track['duration'] = dur_i
+                        subsonic.cache_track_duration(nas_c, s_id, dur_i)
+                except Exception:
+                    pass
+            threading.Thread(target=_probe_nas_dur, daemon=True, name='nas-dur-probe').start()
         try:
             self._decode_worker(gen, track, seek_sec, ticket=ticket, nas_config=cfg)
         finally:

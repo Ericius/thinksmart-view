@@ -220,7 +220,7 @@ def register(app, client, origin_ok):
         out = {'quality_level': m.get('quality_level') or 'lossless', 'max_cache_mb': m.get('max_cache_mb') or 200,
                'radio_audio_mode': m.get('radio_audio_mode') or 'hifi', 'play_mode': m.get('play_mode') or 'loop',
                'logged_in': bool(prof.get('userId') or prof.get('nickname')), 'vip': bool(prof.get('isVip')),
-               'subsonic': sub or {'enabled': False, 'configured': False, 'active': False, 'name': 'NAS音乐', 'url': '', 'username': '', 'has_password': False, 'raw_stream': True}}
+               'subsonic': sub or {'enabled': False, 'protocol': 'subsonic', 'configured': False, 'active': False, 'name': 'NAS音乐', 'url': '', 'username': '', 'has_password': False, 'raw_stream': True}}
         if s2 == 200 and sl:
             out.update(sleep_volume=sl.get('sleep_volume') or 25, wake=sl.get('wake') is not False,
                        wake_time=sl.get('wake_time') or '06:30', wake_next=sl.get('wake_next'))
