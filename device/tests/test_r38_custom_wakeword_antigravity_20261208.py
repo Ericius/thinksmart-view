@@ -344,6 +344,15 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
                 await fc.voice_wake('你好冰川', None)
                 self.assertEqual(played[-1], 'miss')
                 self.assertFalse(published[-1][1]['ok'])
+                # A regular wake may accept a gateway failure. A trial must report incomplete verification.
+                fc.verifier = lambda _lbl, _aud: asyncio.sleep(0, result={'ok': True, 'error': 'gateway down'})
+                unavailable = await cli.post('/api/settings/wake/test', json={'action': 'start'})
+                self.assertEqual(unavailable.status, 200)
+                await fc.voice_wake('你好冰川', None)
+                self.assertTrue(published[-1][1]['verification_unavailable'])
+                self.assertFalse(published[-1][1]['verified'])
+                self.assertFalse(published[-1][1]['ok'])
+                self.assertEqual(played[-1], 'miss')
                 fc.verifier = None
 
                 wake_test = '/api/settings/wake/test'

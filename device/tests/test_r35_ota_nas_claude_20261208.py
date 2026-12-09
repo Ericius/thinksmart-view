@@ -135,6 +135,109 @@ class TestR35OtaRestarts(unittest.TestCase):
 
 
 class TestR35OtaRollbackSkip(unittest.TestCase):
+    def test_backup_cleanup_failure_leaves_successful_install_committed(self):
+        ctl = _load_ctl()
+        with tempfile.TemporaryDirectory() as td:
+            sb = _Sandbox(td)
+            target = {'version': 'v1.0.2', 'commit': 'a' * 40}
+            with (
+                mock.patch.dict(os.environ, sb.env),
+                mock.patch.object(ctl, '_prune_old_backups', side_effect=PermissionError('cleanup failed')),
+                mock.patch.object(ctl, '_restore_backup', wraps=ctl._restore_backup) as restore,
+            ):
+                result = ctl.apply_from_dev_dir(sb.release('v2', '# v2 home\n'), target, str(sb.sb))
+                self.assertEqual(result['state'], 'idle')
+                self.assertEqual(result['progress'], 100)
+                self.assertIn('旧快照清理留待下次处理', result['logs'][-1])
+                self.assertEqual(sb.home_live.read_text(), '# v2 home\n')
+                self.assertEqual(ota.load_installed_version()['commit'], target['commit'])
+                self.assertFalse(ctl._pending_path().exists())
+                self.assertEqual(len(ota.build_local_status()['backups']), 1)
+                restore.assert_not_called()
+
+    def test_corrupt_snapshot_is_rejected_before_restoring_any_files(self):
+        ctl = _load_ctl()
+        with tempfile.TemporaryDirectory() as td:
+            sb = _Sandbox(td)
+            music = sb.home_live.with_name('thinksmart-qqmusic.py')
+            music.write_text('# original music\n', encoding='utf-8')
+            dev = sb.release('v2', '# v2 home\n')
+            (dev / 'qqmusic').mkdir()
+            (dev / 'qqmusic/thinksmart-qqmusic.py').write_text('# v2 music\n', encoding='utf-8')
+            target = {'version': 'v1.0.2', 'commit': 'a' * 40}
+            with mock.patch.dict(os.environ, sb.env):
+                ctl.apply_from_dev_dir(dev, target, str(sb.sb))
+                name = ota.build_local_status()['backups'][0]['name']
+                backup = ota.ota_backups_dir() / name
+                damaged = backup / 'files/usr/local/bin/thinksmart-qqmusic.py'
+                damaged.write_text('# truncated\n', encoding='utf-8')
+                ota.atomic_write_json(ctl._pending_path(), {'backup': name})
+                self.assertFalse(ctl._recover_pending(str(sb.sb), restart=False))
+                self.assertTrue(ctl._pending_path().with_name('pending.corrupt.json').is_file())
+                self.assertTrue(backup.is_dir())
+                self.assertIn('快照校验失败', ota.load_ota_state()['last_error'])
+                self.assertEqual(sb.home_live.read_text(), '# v2 home\n')
+                self.assertEqual(music.read_text(), '# v2 music\n')
+                self.assertEqual(ota.load_installed_version()['commit'], target['commit'])
+
+    def test_rollback_recreates_journal_when_unlink_succeeds_but_sync_fails(self):
+        ctl = _load_ctl()
+        with tempfile.TemporaryDirectory() as td:
+            sb = _Sandbox(td)
+            remove = ctl._remove_pending
+            restore = ctl._restore_backup
+            fail_once = True
+
+            def remove_then_fail():
+                nonlocal fail_once
+                remove()
+                if fail_once:
+                    fail_once = False
+                    raise OSError('interrupted directory sync')
+
+            def restore_with_journal(*args, **kwargs):
+                self.assertTrue(ctl._pending_path().is_file())
+                return restore(*args, **kwargs)
+
+            with (
+                mock.patch.dict(os.environ, sb.env),
+                mock.patch.object(ctl, '_remove_pending', side_effect=remove_then_fail),
+                mock.patch.object(ctl, '_restore_backup', side_effect=restore_with_journal) as restoring,
+            ):
+                result = ctl.apply_from_dev_dir(sb.release('v2', '# v2 home\n'), {'version': 'v1.0.2'}, str(sb.sb))
+                self.assertTrue(result['rolled_back'])
+                restoring.assert_called_once()
+                self.assertFalse(ctl._pending_path().exists())
+                self.assertEqual(sb.home_live.read_text(), '# v1 home\n')
+
+    def test_runtime_recovery_checks_call_activity_before_touching_pending_snapshot(self):
+        ctl = _load_ctl()
+        with tempfile.TemporaryDirectory() as td:
+            sb = _Sandbox(td)
+            idle = (False, '正在可视对讲通话中')
+            with (
+                mock.patch.dict(os.environ, sb.env),
+                mock.patch.object(ctl, '_device_can_manual_maintain', return_value=idle) as allowed,
+                mock.patch.object(ctl, '_recover_pending', return_value=True) as restore,
+                mock.patch.object(ctl, '_check_remote') as check,
+            ):
+                ota.atomic_write_json(ctl._pending_path(), {'backup': 'thinksmart-ota-20261209-080000'})
+                self.assertEqual(ctl._run_apply_job(), 0)
+                self.assertEqual(ctl._run_rollback_job(), 1)
+                self.assertEqual(ctl.main(['recover']), 0)
+                restore.assert_not_called()
+                check.assert_not_called()
+                self.assertTrue(ctl._pending_path().is_file())
+                self.assertIn('暂缓', ota.load_ota_state()['last_error'])
+
+                self.assertEqual(ctl.main(['recover-boot']), 0)
+                restore.assert_called_once_with(str(sb.sb), restart=False)
+                restore.reset_mock()
+                allowed.return_value = (True, 'idle')
+                self.assertEqual(ctl._run_apply_job(), 0)
+                restore.assert_called_once_with(str(sb.sb))
+                check.assert_not_called()
+
     def test_older_rollback_restores_changes_from_every_intermediate_release(self):
         ctl = _load_ctl()
         for interrupted in (False, True):

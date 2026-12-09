@@ -425,9 +425,18 @@ class Client:
             test_until = getattr(self, '_wake_test_until', 0.0)
             testing = bool(test_until and time.monotonic() < test_until)
             test_changed = test_seq != getattr(self, '_kws_test_seq', 0)
-            if getattr(self, '_kws_paused', False) or test_changed:
+            cfg_changed = cfg_seq != getattr(self, '_kws_cfg_seq', 0)
+            mode_changed = testing != getattr(self, '_kws_testing', False)
+            if getattr(self, '_kws_paused', False) or test_changed or cfg_changed or mode_changed:
+                # Expiry can end a trial without a settings request or a new generation.
+                # Keep audio on its original side of that boundary.
                 self._kws_paused = False
                 self._kws_test_seq = test_seq
+                self._kws_cfg_seq = cfg_seq
+                self._kws_testing = testing
+                if cfg_changed and self._kws_is_native:
+                    kws.set_keep_recent(bool(self.cfg['wake_verify']))
+                    kws.set_gain(self.cfg['kws_gain_db'])
                 if hasattr(kws, 'reset'):
                     kws.reset()
                 if test_changed and testing and hasattr(kws, 'clear_refractory'):
@@ -651,13 +660,15 @@ class Client:
                 session = getattr(self, '_wake_test_session', None)
                 self._wake_test_until = 0.0
                 v_ok, v_text = True, ''
+                verification_unavailable = False
                 if self.verifier:
                     self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
                     try:
                         res_chk = await self._check_wake(label, audio)
                     finally:
                         self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
-                    v_ok = bool(res_chk.get('ok'))
+                    verification_unavailable = bool(res_chk.get('error')) or res_chk.get('why') == 'empty'
+                    v_ok = bool(res_chk.get('ok')) and not verification_unavailable
                     v_text = str(res_chk.get('text') or '')
                 if wt_seq != getattr(self, '_wake_test_seq', 0):
                     return
@@ -676,7 +687,8 @@ class Client:
                             'test_id': session[1] if session is not None else None,
                             'label': label,
                             'text': v_text,
-                            'verified': bool(self.verifier),
+                            'verified': bool(self.verifier) and not verification_unavailable,
+                            **({'verification_unavailable': True} if verification_unavailable else {}),
                             'at': int(time.time()),
                         })
             elif not self.verifier or self.ring:
@@ -1647,18 +1659,14 @@ class Client:
             self.cfg.update(patch)
             if 'wake_verify' in patch or 'wake_words' in patch:
                 self.verifier = verifier
-                old_chk = getattr(old_v, 'checker', None)
-                if callable(getattr(old_chk, 'close', None)) and getattr(self, '_verifying_wake', 0) == 0:
-                    old_chk.close()
             if kws is not None:
                 self.kws = kws
-            else:
-                if hasattr(self.kws, 'set_keep_recent') and 'wake_verify' in patch:
-                    self.kws.set_keep_recent(keep_rec)
-                if 'kws_gain_db' in patch:
-                    self.kws.set_gain(cfg['kws_gain_db'])
             if kws is not None or 'wake_verify' in patch or 'kws_gain_db' in patch:
+                # The microphone thread applies mutable spotter options together with its next reset.
                 self._wake_cfg_seq = getattr(self, '_wake_cfg_seq', 0) + 1
+            old_chk = getattr(old_v, 'checker', None)
+            if callable(getattr(old_chk, 'close', None)) and getattr(self, '_verifying_wake', 0) == 0:
+                old_chk.close()
             if 'wake_sound' in patch and cfg['wake_sound'] != 'off' and self.state == 'idle' and not self.ring:
                 self.play('wake_plain' if cfg['wake_sound'] == 'chime' else 'wake')   # let it be heard
             view_res = assistant.view(self.cfg)

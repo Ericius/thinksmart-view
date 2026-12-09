@@ -232,6 +232,9 @@
       wkTestKind = 'ok';
       wkTestMsg = `检测成功！已命中「${d.label || '唤醒词'}」${d.text ? '（复核识别：' + d.text + '）' : ''}`;
       toast(`唤醒测试通过：「${d.label || '唤醒词'}」`);
+    } else if (d.verification_unavailable) {
+      wkTestKind = 'bad';
+      wkTestMsg = `初筛命中「${d.label || '唤醒词'}」。语音复核暂不可用，请稍后再试`;
     } else {
       wkTestKind = 'bad';
       wkTestMsg = `初筛触发「${d.label || '唤醒词'}」，但二次复核未确认${d.text ? '（识别：' + d.text + '）' : ''}`;

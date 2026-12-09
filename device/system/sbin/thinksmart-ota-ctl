@@ -1032,6 +1032,8 @@ def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True,
             _validate_install_path(src)
             if not src.is_file():
                 raise _InvalidRecoveryData(f'回滚快照文件缺失: {src}')
+            if 'sha256' in it and hashlib.sha256(src.read_bytes()).hexdigest() != it['sha256']:
+                raise _InvalidRecoveryData(f'回滚快照校验失败: {rp}')
 
     for rp, (src, it) in restore_items.items():
         dp = ota.resolve_disk_path(rp, root_prefix)
@@ -1196,6 +1198,7 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
                 info = dp.stat()
                 item.update(mode=stat.S_IMODE(info.st_mode), uid=info.st_uid, gid=info.st_gid)
                 _atomic_copy_in(dp, dst_snap, 0o600, 'root')
+                item['sha256'] = hashlib.sha256(dst_snap.read_bytes()).hexdigest()
             bk_items.append(item)
 
         ota.atomic_write_json(bk_dir / 'meta.json', {
@@ -1237,13 +1240,15 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
         }
         ota.atomic_write_json(ota.ota_state_dir() / 'installed.json', new_inst, mode=0o644)
         _remove_pending()
-        _prune_old_backups(backups_dir, keep=3)
     except Exception as exc:
         msg = str(exc)[:220]
         with contextlib.suppress(OSError):
             _save_state(busy=True, state='rolling_back', progress=95, append_log=f'更新失败（{msg}），正在自动回滚…')
         rb_ok = False
         try:
+            if not _pending_path().is_file():
+                # Unlink can succeed before its directory sync fails. Re-establish recovery before restoring.
+                ota.atomic_write_json(_pending_path(), {'backup': bk_dir.name}, mode=0o600)
             _restore_backup(bk_dir, root_prefix)
             _consume_backups([bk_dir], 'failed')
             rb_ok = True
@@ -1259,6 +1264,11 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
             message=(f'更新失败，已自动回滚至原版本（{msg}）' if rb_ok else f'更新及回滚发生异常（{msg}）'),
             append_log=('已自动回滚至更新前版本并恢复服务。' if rb_ok else f'回滚过程遇到异常：{msg}'),
         )
+    cleanup_note = ''
+    try:
+        _prune_old_backups(backups_dir, keep=3)
+    except OSError:
+        cleanup_note = '，旧快照清理留待下次处理'
     if 'hub' in touched_mods:
         _commit_hub_git(root_prefix)
     return _save_state(
@@ -1271,7 +1281,7 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
         skip=None,
         skipped_releases=[],
         message=f'已成功更新至 {new_inst["version"]}（替换 {len(changed)} 个文件）',
-        append_log=f'更新完成：{new_inst["version"]}（{msg_h}）',
+        append_log=f'更新完成：{new_inst["version"]}（{msg_h}）{cleanup_note}',
     )
 
 
@@ -1297,7 +1307,6 @@ def _run_apply_job(*, automatic: bool = False, expected_commit: str = '') -> int
         return 1
 
     try:
-        _recover_pending(_root_prefix())
         cfg = ota.load_ota_config()
         if automatic and not cfg.get('auto_update'):
             return 0
@@ -1305,6 +1314,8 @@ def _run_apply_job(*, automatic: bool = False, expected_commit: str = '') -> int
         if not idle:
             message = f'设备正在使用，已暂缓更新（{reason}）'
             _save_state(busy=False, state='idle', progress=0, message=message, append_log=message)
+            return 0
+        if _recover_pending(_root_prefix()):
             return 0
         _save_state(busy=True, state='checking', progress=10, rolled_back=False, last_error='', message='正在获取最新版本信息…', append_log='开始在线更新任务…')
         chk = _check_remote(cfg)
@@ -1365,13 +1376,13 @@ def _run_rollback_job(backup_name: str = '') -> int:
         return 1
 
     try:
+        idle, reason = _device_can_manual_maintain(is_rollback=True)
+        if not idle:
+            raise RuntimeError(f'设备正在使用，已暂缓回滚（{reason}）')
         if _recover_pending(_root_prefix()) and not backup_name:
             return 0
         backups = _select_rollback_backups(backup_name)
         chosen_name = backups[-1].name
-        idle, reason = _device_can_manual_maintain(is_rollback=True)
-        if not idle:
-            raise RuntimeError(f'设备正在使用，已暂缓回滚（{reason}）')
         _save_state(busy=True, state='rolling_back', progress=50, last_error='', message=f'正在回滚至 {chosen_name}…', append_log=f'开始回滚: {chosen_name}')
         ota.atomic_write_json(_pending_path(), {'backup': backups[0].name,
                                                 'backups': [backup.name for backup in backups]}, mode=0o600)
@@ -1682,7 +1693,14 @@ def main(argv: list[str] | None = None) -> int:
     if cmd in ('recover', 'recover-boot'):
         fd = _acquire_lock(wait_seconds=5)
         try:
-            if _pending_path().is_file():
+            pending = _pending_path()
+            if pending.is_file() or pending.is_symlink():
+                if cmd == 'recover':
+                    idle, reason = _device_can_manual_maintain(is_rollback=True)
+                    if not idle:
+                        msg = f'待恢复上次更新快照，已暂缓处理（{reason}）'
+                        _save_state(busy=False, state='error', progress=0, last_error=msg, message=msg)
+                        return 0
                 _recover_pending(_root_prefix(), restart=cmd == 'recover')
             elif ota.load_ota_state().get('busy') and (cmd == 'recover-boot' or not _is_job_unit_active()):
                 _save_state(busy=False, state='error', progress=0, last_error='上次更新意外中断（已自动解锁）', message='上次更新意外中断（已自动解锁）')

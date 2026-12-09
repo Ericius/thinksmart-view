@@ -83,6 +83,62 @@ def _load_mod(name: str, path: Path):
 
 
 class WakeDeepAuditTests(unittest.TestCase):
+    def test_microphone_drops_incomplete_phrase_at_trial_timeout_and_settings_change(self):
+        if np is None:
+            self.skipTest('numpy required')
+        from thinksmart_client import app as app_mod
+
+        class Spotter:
+            pending = False
+            reset_count = 0
+
+            def __init__(self):
+                self.set_gain = mock.Mock()
+                self.set_keep_recent = mock.Mock()
+
+            def reset(self):
+                self.pending = False
+                self.reset_count += 1
+
+            def feed(self, _samples, **_kwargs):
+                if self.pending:
+                    return '你好小智'
+                self.pending = True
+                return None
+
+        spotter = Spotter()
+        queue = mock.Mock()
+        client = types.SimpleNamespace(
+            keys=types.SimpleNamespace(mic_on=True),
+            audio=types.SimpleNamespace(want_mic_level=False),
+            cfg={'wake_verify': '', 'kws_gain_db': 8},
+            _intercom_active=lambda: False,
+            state='idle', uploading=False, vad_ended=False, backlog=None,
+            _wake_test_until=101.0, _wake_test_seq=1, _wake_cfg_seq=0,
+            kws=spotter, _kws_obj=None, verifier=None,
+            loop=types.SimpleNamespace(call_soon_threadsafe=queue),
+        )
+        with (
+            mock.patch.object(app_mod, 'Kws', Spotter),
+            mock.patch.object(app_mod.time, 'monotonic', return_value=100.0) as clock,
+        ):
+            app_mod.Client._on_block(client, None, None)
+            self.assertTrue(spotter.pending)
+            clock.return_value = 102.0
+            app_mod.Client._on_block(client, None, None)
+            self.assertEqual(spotter.reset_count, 2)
+            queue.assert_not_called()
+
+            client._wake_cfg_seq += 1
+            app_mod.Client._on_block(client, None, None)
+            self.assertEqual(spotter.reset_count, 3)
+            spotter.set_gain.assert_called_once_with(8)
+            spotter.set_keep_recent.assert_called_once_with(False)
+            queue.assert_not_called()
+
+            app_mod.Client._on_block(client, None, None)
+            queue.assert_called_once()
+
     def test_delayed_capture_cannot_turn_cancelled_trial_into_voice_wake(self):
         if np is None or aiohttp is None:
             self.skipTest('numpy & aiohttp required')
@@ -190,7 +246,7 @@ class WakeDeepAuditTests(unittest.TestCase):
         release = {'available': True, 'version': 'v1.0.4', 'commit': sha, 'download_url': url}
         with (
             mock.patch.object(ctl, '_acquire_lock', return_value=None),
-            mock.patch.object(ctl, '_recover_pending'),
+            mock.patch.object(ctl, '_recover_pending', return_value=False),
             mock.patch.object(ctl, '_device_can_manual_maintain', return_value=(True, 'idle')),
             mock.patch.object(ctl.ota, 'load_ota_config', return_value={}),
             mock.patch.object(ctl, '_save_state') as save,
