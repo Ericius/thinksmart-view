@@ -849,14 +849,14 @@
     if (studyOn && s === undefined) return;
     let html = '';
     if (focusOn || studyOn) {
-      const subSub = !studyOn ? '坐姿视觉守护已在插件中心关闭' : (s && s.enabled ? '正在陪伴' : '在「专注睡眠」里开关');
+      const subSub = !studyOn ? '坐姿视觉守护已在「插件」中关闭' : (s && s.enabled ? '正在陪伴' : '在「专注睡眠」里开关');
       html += grp('学习陪伴', subSub);
       let inner = '';
       if (focusOn) {
         inner += `<button type="button" class="rw tap" data-c="open-focus"><div class="lb"><b>专注计时与坐姿守护</b><span>在主页「专注睡眠」里开启陪伴或番茄钟</span></div><span class="val">打开专注<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>`;
       }
       if (!studyOn) {
-        inner += row('摄像头坐姿守护', '已在「插件中心」关闭，开启后可调节识别与提醒间隔', '<span class="val">已关闭</span>');
+        inner += row('摄像头坐姿守护', '已在「插件」中关闭，开启后可调节识别与提醒间隔', '<span class="val">已关闭</span>');
       } else if (!s || s.disabled) {
         if (!focusOn) {
           inner += down('学习陪伴');
@@ -878,7 +878,7 @@
       html += box(inner);
     }
     if (!html) {
-      html = '<div class="loading">学习陪伴相关功能已在「插件中心」关闭</div>';
+      html = '<div class="loading">学习陪伴相关功能已在「插件」中关闭</div>';
     }
     put('studyBody', html);
   }
@@ -1065,7 +1065,7 @@
     const host = $('pluginsBox');
     if (!host) return;
     if (!plgState || !Array.isArray(plgState.plugins)) {
-      host.innerHTML = '<div class="loading">正在读取插件中心…</div>';
+      host.innerHTML = '<div class="loading">正在读取插件…</div>';
       return;
     }
     const rawFlags = plgState.raw_flags || plgState.flags || {};
