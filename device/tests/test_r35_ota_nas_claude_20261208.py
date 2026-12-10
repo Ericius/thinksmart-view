@@ -398,6 +398,32 @@ class TestR35OtaHealth(unittest.TestCase):
         self.assertTrue(seen[0][4].endswith('thinksmart-x'))
 
 
+@unittest.skipUnless(IS_REPO, 'tools/sync_device.py is only in the repo')
+class TestSyncDeviceFileList(unittest.TestCase):
+    def test_leftover_copies_are_not_installed(self):
+        """2026-12-11: two computers had changed the repo, and --diff wanted to install 11 Syncthing conflict copies."""
+        spec = importlib.util.spec_from_file_location('sync_device_r35', DEV.parent / 'tools' / 'sync_device.py')
+        sd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sd)
+        mark = '.sync-conflict-20261211-064510-G6RNGJN'
+        with tempfile.TemporaryDirectory() as td:
+            dev = Path(td)
+            for rel in ('xiaozhi-client/web/v2/app.js', 'home/web/study_tools.css', 'admin/web/index.html',
+                        'system/bin/thinksmart_http.py', 'system/sbin/thinksmart-ota-ctl', 'tests/test_one.py',
+                        'configs/systemd-system/thinksmart-home.service', 'xiaozhi-hub/main/xiaozhi-server/app.py'):
+                p = dev / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text('x', 'utf-8')
+                p.with_name(p.stem + mark + p.suffix).write_text('old', 'utf-8')
+                p.with_name('.DS_Store').write_text('x', 'utf-8')
+            with mock.patch.object(sd, 'DEV_DIR', dev):
+                names = [i['local_path'].relative_to(dev).as_posix() for i in sd.collect_module_files()]
+        self.assertEqual([n for n in names if 'conflict' in n or n.endswith('.DS_Store')], [])
+        for rel in ('xiaozhi-client/web/v2/app.js', 'home/web/study_tools.css', 'system/bin/thinksmart_http.py',
+                    'system/sbin/thinksmart-ota-ctl', 'tests/test_one.py', 'xiaozhi-hub/main/xiaozhi-server/app.py'):
+            self.assertIn(rel, names)
+
+
 class TestR35NasErrors(unittest.TestCase):
     CFG = {'subsonic': {'enabled': True, 'url': 'http://192.168.9.20:4533', 'username': 'u', 'subsonic_password': 'pw'}}
 

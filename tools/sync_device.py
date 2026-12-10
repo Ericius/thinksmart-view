@@ -66,13 +66,14 @@ def collect_module_files(selected_modules=None) -> list[dict]:
     """Return list of {'module', 'local_path', 'remote_path', 'owner', 'mode'} entries."""
     items = []
 
-    def _is_macos_junk(p: Path) -> bool:
-        return p.name == ".DS_Store" or p.name.startswith("._")
+    def _is_junk(p: Path) -> bool:
+        """Finder files, and the copies Syncthing keeps when two computers changed the same file."""
+        return p.name == ".DS_Store" or p.name.startswith("._") or ".sync-conflict-" in p.name
 
     def add_file(mod: str, lp: Path, rp: str, owner: str = "root", mode: int = 0o644):
         if selected_modules and mod not in selected_modules:
             return
-        if _is_macos_junk(lp):
+        if _is_junk(lp):
             return
         if lp.is_file():
             items.append({
@@ -90,7 +91,7 @@ def collect_module_files(selected_modules=None) -> list[dict]:
         skip_set = set(skip_rel)
         bad_parts = {"__pycache__", ".git", ".venv", "venv", ".pytest_cache"}
         for p in sorted(ldir.rglob("*")):
-            if not p.is_file() or _is_macos_junk(p) or p.suffix in (".pyc", ".pyo"):
+            if not p.is_file() or _is_junk(p) or p.suffix in (".pyc", ".pyo"):
                 continue
             rel_parts = p.relative_to(ldir).parts
             if any(part in bad_parts for part in rel_parts):
