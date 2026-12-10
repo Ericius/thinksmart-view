@@ -363,6 +363,7 @@ class Client:
         await asyncio.to_thread(self.audio.start)
         self.keys.start()
         self._open_phase_socket()
+        self.screen.ui_hold = False
         self.screen.release()   # a hold left by a previous run must not keep the screen on
         asyncio.create_task(self._sender())
         asyncio.create_task(self._ticker())
@@ -2028,7 +2029,7 @@ class Client:
             self._preview_style = self.screensaver['style']
             self.screen.keep_screensaver()
             self.set_state(self.state)
-            ev_payload = {'phase': 'saver', 'style': self.screensaver['style'], 'reason': 'style'}
+            ev_payload = {'phase': 'saver', 'night': bool(self.screen_night), 'style': self.screensaver['style'], 'reason': 'style'}
             if getattr(self, '_screen_preview', False):
                 ev_payload['preview'] = True
             self.events.publish('screen', ev_payload)
@@ -2036,6 +2037,12 @@ class Client:
             self.set_state(self.state)
         log.info('screensaver: %s', self.screensaver)
         return self.screensaver
+
+    @staticmethod
+    def _in_saver_night():
+        lt = time.localtime()
+        hm = (lt.tm_hour, lt.tm_min)
+        return hm >= (23, 0) or hm < (6, 30)
 
     async def preview_screensaver(self, style=None):
         if getattr(self, 'ring', None):
@@ -2050,12 +2057,13 @@ class Client:
             eff_style = style
         else:
             eff_style = self.screensaver['style']
+        is_night = bool(getattr(getattr(self, 'screen', None), 'dimmed', False) or self._in_saver_night())
         self.screen_phase = 'saver'
-        self.screen_night = False
+        self.screen_night = is_night
         self._preview_style = eff_style
         self._screen_preview = True
         self.screen.preview_screensaver()
-        self.events.publish('screen', {'phase': 'saver', 'style': eff_style, 'preview': True, 'reason': 'preview'})
+        self.events.publish('screen', {'phase': 'saver', 'night': is_night, 'style': eff_style, 'preview': True, 'reason': 'preview'})
         return {'phase': 'saver', 'style': eff_style}
 
     async def wake_screensaver(self):
@@ -2070,6 +2078,18 @@ class Client:
     async def keep_screensaver(self):
         self.screen.keep_screensaver()
         return {'phase': self.screen_phase}
+
+    async def set_screensaver_hold(self, hold):
+        if not isinstance(hold, bool):
+            raise ValueError('hold must be a bool')
+        self.screen.set_ui_hold(hold)
+        if hold and self.screen_phase == 'saver' and not getattr(self, '_screen_preview', False):
+            self.screen_phase = 'awake'
+            self.screen_night = False
+            self._preview_style = None
+            self._screen_preview = False
+            self.events.publish('screen', {'phase': 'awake', 'reason': 'hold'})
+        return {'hold': hold}
 
     def _open_phase_socket(self):
         if self._phase_sock is not None:

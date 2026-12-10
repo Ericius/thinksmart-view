@@ -75,6 +75,7 @@ class Screen:
         self.idle = 300              # the user's screen-off in seconds, 0: never
         self.saver_after = 0         # seconds before entering screensaver, 0: off
         self.saver_night_skip = False
+        self.ui_hold = False         # page focus/QR/CoWrite hold: prevent idle saver/blank
         self._seq = time.time_ns()   # unique across client restarts
         self._blank_seq = 0          # monotonic counter for explicit voice screen-off
         self.saver_preview_seq = 0   # monotonic counter for explicit UI screensaver preview
@@ -136,6 +137,13 @@ class Screen:
     def keep_screensaver(self):
         self._write(activity=False, saver_keep=True)
 
+    def set_ui_hold(self, on):
+        """Suppress idle auto-saver/blank while focus/CoWrite/QR is displayed (does not bump wake seq)."""
+        on_b = bool(on)
+        if self.ui_hold != on_b:
+            self.ui_hold = on_b
+            self._write(activity=False)
+
     def blank_now(self):
         """Request immediate screen-off once the spoken reply finishes (never bumps wake seq)."""
         self.held = False
@@ -191,8 +199,8 @@ class Screen:
             )
         except OSError:
             ext_hold = False
-        hint = {'hold': bool(self.held or self.ringing or ext_hold), 'dim': self.dimmed, 'seq': self._seq,
-                'brightness': self.level, 'idle': self.idle,
+        hint = {'hold': bool(self.held or self.ringing or ext_hold), 'ui_hold': bool(self.ui_hold), 'dim': self.dimmed,
+                'seq': self._seq, 'brightness': self.level, 'idle': self.idle,
                 'saver_after': self.saver_after, 'saver_night_skip': self.saver_night_skip}
         if self._blank_seq > 0:
             hint['blank_seq'] = self._blank_seq

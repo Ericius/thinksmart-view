@@ -58,12 +58,13 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
 
 ## 功能亮点
 
-> 以下为当前正式版 **v1.0.7** 的功能。
+> 以下为当前正式版 **v1.0.8** 的功能。
 
 ### 🎙️ 语音助手与自定义唤醒
 
 - **离线唤醒词**：三个官方预设「你好小智」「小爱同学」「你好豆包」（不可删除，作为兜底），也可以自定义 4～5 字中文唤醒词；最多同时启用 2 个，免重启生效并同步网关
 - **试喊检测**：18 秒内喊一声，当场看灵敏度；不触发大模型对话，也不打断正在响的闹钟
+- **本机零思考语音快答**：问时间 / 日期 / 星期 / 农历及音量、亮度、光感、主城实况天气、计时、闹钟、留言、在听音乐、局域网 IP / CPU 温度 / 内存 / 存储等纯查询短句直接送 TTS 秒答，绕过大模型（零 Token 零延时）且不污染对话历史；复杂句与外地查询自动放行大模型
 - **灵动胶囊 + 11 类交互卡片**：天气、音乐、闹钟、计时、倒数日、留言、新闻、服务器、AI 讲题、亮度、音量，在任意画面顶部原地浮出
 
 <details>
@@ -80,6 +81,7 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
 
 - **设置 → 网络**（v1.0.5 新版）：一屏看当前 Wi-Fi、IP、路由器网关、DNS 和代理状态；下方「附近 Wi-Fi」可刷新、手动添加隐藏网络、点选即连
 - **自定义 DNS 与系统代理**：DHCP / 手动 DNS，代理可选关闭、手动 HTTP·SOCKS5 或自动 PAC；带实时连通探测，异常自动回退，不会失联
+- **纯黑两段式时钟屏保**：「设置 → 显示」支持开启大时钟 / 复古翻页时钟（横竖屏四套钟面），底栏同屏显示农历、主城天气与闹钟/计时提醒；支持无操作 1～10 分钟进入、左右滑切样式、夜间关灯自动跳过直接熄屏与防误触轻触唤醒
 - **10 个设置分区 + 15 项插件中心**：插件中心实时显示每个服务的内存占用，不需要的服务一键关闭、释放内存
 
 <details>
@@ -170,7 +172,20 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
 </table>
 
 <details>
-<summary>更多截图：桌面工具箱 · 竖屏 · 管理后台 · 哪吒监控</summary>
+<summary>更多截图：时钟屏保 · 桌面工具箱 · 竖屏 · 管理后台 · 哪吒监控</summary>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <b>纯黑翻页时钟屏保</b><br/>
+      <img src="docs/images/v108-screensaver-flip.png" alt="纯黑翻页时钟屏保" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>纯黑大字时钟屏保</b><br/>
+      <img src="docs/images/v108-screensaver-classic.png" alt="纯黑大字时钟屏保" width="100%" />
+    </td>
+  </tr>
+</table>
 
 <table>
   <tr>
@@ -383,7 +398,7 @@ flowchart LR
 </details>
 
 <details>
-<summary>目录与设备运行路径（529 项受管文件）</summary>
+<summary>目录与设备运行路径（533 项受管文件）</summary>
 
 | 目录 | 设备运行路径 | 说明 |
 | --- | --- | --- |
@@ -398,7 +413,7 @@ flowchart LR
 | [`device/study/`](device/study/) | `/usr/local/bin/thinksmart-study.py`（`:8094`） | 书桌坐姿与专注陪伴守护（`SHAKE256 + HMAC` 端到端密封三连拍、零照片落盘、手机家长统计页 `/study/`） |
 | [`device/kiosk/`](device/kiosk/) 与 [`device/system/`](device/system/) | `/usr/local/bin/*` + `/usr/local/sbin/*` | WebKit2GTK 全屏容器、防抖软键盘、ALS 环境光调光、UxPlay 1.74 投屏、USB 看门狗、`thinksmart-net-ctl`（Wi-Fi / DNS / 代理）、`thinksmart-plugin-ctl`、`thinksmart_wakeword*`、`thinksmart_ota*` 与 `thinksmart-backup` |
 | [`device/prebuilt/arm64/`](device/prebuilt/arm64/) 与 [`device/configs/`](device/configs/) | `/boot/*.dtb` + `/etc/systemd/*` + NetworkManager / PipeWire | 经 SHA256 校验的前置摄像头设备树补丁、软 ISP 采集器、AirPlay 重力旋转库、蓝牙 AAC 插件、Wi-Fi 代理分发钩子与底层音频防爆音规则 |
-| [`tools/`](tools/) | 开发机跨平台维护工具 | `sync_device.py`（529 项受管文件 SHA256 零漂移对比、原子备份与热同步）与 `build_baremetal_package.py`（生成全离线裸机装机包） |
+| [`tools/`](tools/) | 开发机跨平台维护工具 | `sync_device.py`（533 项受管文件 SHA256 零漂移对比、原子备份与热同步）与 `build_baremetal_package.py`（生成全离线裸机装机包） |
 | [`mac-companion/`](mac-companion/) | Apple Silicon Mac 选配算力端 | MLX 本地 Qwen3-ASR + Qwen3-TTS 多风格流式语音克隆与 Qwen3.5-9B 端到端加密伴学视觉桥接 |
 
 </details>
@@ -406,7 +421,7 @@ flowchart LR
 ### 常用命令
 
 ```bash
-# 1. 开发机只读对比：仓库与设备上的 529 项受管文件
+# 1. 开发机只读对比：仓库与设备上的 533 项受管文件
 python tools/sync_device.py --host root@<设备IP> --diff
 
 # 2. 原子备份并增量同步有变化的模块到设备，再自动运行唤醒与红线自检

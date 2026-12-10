@@ -761,6 +761,7 @@ def _run_loop(fds, preview=None):
     mode_sig      = None
     mode_data     = {}
     hold          = False          # a voice conversation is going: never blank
+    ui_hold       = False          # UI focus/CoWrite/QR hold: prevent idle auto-saver/auto-blank
     dim           = False          # the voice client's sleep hours
     preview_level = None
     client_level  = 100
@@ -907,7 +908,7 @@ def _run_loop(fds, preview=None):
 
     def _tick():
         nonlocal switched_to_auto, last_rescan, last_logged_hold_to, preview_level, mode_sig, mode_data, hint_mtime, hint_seq, last_blank_seq, last_saver_preview_seq, last_saver_keep_seq
-        nonlocal client_level, dim, manual, night_hold, last_als, last_wake, idle_timeout, timeout, last_input, hold
+        nonlocal client_level, dim, manual, night_hold, last_als, last_wake, idle_timeout, timeout, last_input, hold, ui_hold
         nonlocal saver_after, saver_night_skip, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, dark_since, last_dark_poll
         nonlocal last_flags, night_view, target_brightness, sunrise_seen, sunrise, sunrise_lvl, back
         nonlocal blanked, last_render_check, last_logged_als, last_written_ub, prev_overlay_active
@@ -944,7 +945,7 @@ def _run_loop(fds, preview=None):
                             poll_wait = max(0.05, rem_min)
             else:
                 ov_on = MIRROR_FLAG_PATH.exists() or INTERCOM_FLAG_PATH.exists()
-                if hold or ov_on:
+                if hold or ov_on or (ui_hold and not saver_active):
                     rem_blank = 15.0
                 else:
                     rems = []
@@ -1040,6 +1041,7 @@ def _run_loop(fds, preview=None):
                 if not blank_req:
                     last_input = time.monotonic()
                 hold = bool(hint.get("hold"))
+                ui_hold = bool(hint.get("ui_hold"))
                 after = hint.get("after")
                 timeout = (idle_timeout if hold or not idle_timeout or isinstance(after, bool)
                            or not isinstance(after, int) or after <= 0 else after)
@@ -1054,6 +1056,7 @@ def _run_loop(fds, preview=None):
                         exit_saver("Voice client", restore_bl=True)
             else:
                 hold = bool(hint.get("hold"))
+                ui_hold = bool(hint.get("ui_hold"))
             if sv_preview_req and not blank_req and not blanked and not hold and sunrise is None and not (MIRROR_FLAG_PATH.exists() or INTERCOM_FLAG_PATH.exists()):
                 enter_saver("Screensaver preview requested", reason="preview")
                 entered_preview_this_tick = True
@@ -1322,9 +1325,14 @@ def _run_loop(fds, preview=None):
                 idle_secs = 0.0
                 if saver_active:
                     exit_saver("Tutor speaking", restore_bl=True)
+            if ui_hold:
+                last_input = time.monotonic()
+                idle_secs = 0.0
+                if saver_active and not saver_is_preview:
+                    exit_saver("UI hold active", restore_bl=True)
             if saver_active and (hold or overlay_active):
                 exit_saver("Conversation active", restore_bl=True)
-            if not hold and not overlay_active and not tutor_speaking and sunrise is None:
+            if not hold and not ui_hold and not overlay_active and not tutor_speaking and sunrise is None:
                 is_dark_room = dark_since is not None and (now - dark_since) >= SAVER_DARK_HOLD_SEC
                 should_night_skip = bool(saver_night_skip and (in_saver_night() or is_dark_room))
                 if saver_active:

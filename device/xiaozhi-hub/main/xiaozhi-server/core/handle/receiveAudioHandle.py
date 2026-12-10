@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
-from core.agent import clear_command
+from core.agent import clear_command, fast_time
 from core.agent.call_names import handle_call_name
 from core.handle.abortHandle import handleAbortMessage
 from core.handle.intentHandler import handle_user_intent, speak_txt
@@ -122,6 +122,12 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None):
 
     # [xiaozhi-hub] "清除聊天记录"：先问一遍，说确定才清（不交给模型，各种模型都能用）
     actual_text = await clear_command.handle(conn, actual_text)
+    if actual_text is None:
+        return
+
+    # [xiaozhi-hub] 纯查当前时间/日期/星期/今日农历：直接读系统时间送 TTS，
+    # 绕过大模型且不写进对话上下文，避免延时并防止污染后续多轮对话
+    actual_text = await fast_time.handle(conn, actual_text)
     if actual_text is None:
         return
 

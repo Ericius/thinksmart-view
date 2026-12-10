@@ -918,7 +918,7 @@
 
   const nativeRaf = window.requestAnimationFrame.bind(window), nativeCaf = window.cancelAnimationFrame.bind(window);
 
-  let homeVisTimer = 0, lastHomeVis = null, subFadeTimer = 0, subOpaqueTimer = 0;
+  let homeVisTimer = 0, lastHomeVis = null, lastHomeSaver = null, subFadeTimer = 0, subOpaqueTimer = 0;
   const syncSubOpaque = on => {
     clearTimeout(subOpaqueTimer); subOpaqueTimer = 0;
     if (!on) { root.classList.remove('ts-sub-opaque'); return; }
@@ -927,8 +927,10 @@
   function syncHomeVis(vis, immediate = false) {
     clearTimeout(homeVisTimer);
     const send = () => {
-      if (lastHomeVis === vis) return;
+      const wantSaver = !vis && saverShown;
+      if (lastHomeVis === vis && lastHomeSaver === wantSaver) return;
       lastHomeVis = vis;
+      lastHomeSaver = wantSaver;
       try { frame.contentWindow?.postMessage({ ts: 'home', visible: vis, saver: !vis && saverShown }, HOME); } catch (e) {}
     };
     if (vis || immediate) send();
@@ -1187,6 +1189,7 @@
       }
     }
     apply();
+    if (typeof window.__tsSyncScreensaver === 'function') window.__tsSyncScreensaver();
     root.classList.remove('ts-sub');
     if (toHome && cur && cur.port === '8092') setTimeout(pollServerBadge, 350);
   }
@@ -2568,7 +2571,8 @@
       const six = turn => {                              // 9 就是 6 转 180 度
         const f = turn ? (x, y) => [W - x, H - y] : (x, y) => [x, y];
         const Q = (a, c, b) => q(...f(...a), ...f(...c), ...f(...b)), P = (c, a) => { const [x, y] = f(...a); return `${c}${n(x)} ${n(y)}`; };
-        const t6 = H * .392, my = (t6 + B) / 2, ry = rx * 1.06, d = W * .03;
+        const t6 = H * .392, my = (t6 + B) / 2, d = W * .03;
+        const ry = rx * 1.06;
         return P('M', [L, my]) + Q([L, my], [L, t6], [M, t6]) + Q([M, t6], [R, t6], [R, my]) + Q([R, my], [R, B], [M, B]) + Q([M, B], [L, B], [L, my]) + 'Z'
           + P('M', [R - d, T + ry * .93]) + Q([R - d, T + ry * .93], [R - d, T], [M + W * .012, T]) + Q([M + W * .012, T], [L, T], [L, T + ry * 1.12]) + P('L', [L, my]);
       };
@@ -2604,7 +2608,8 @@
       } else if (ch === '6') st = six(false);
       else if (ch === '9') st = six(true);
       else if (ch === '7') {
-        const x1 = W * .975, lx = W * .24, y0 = o + h, y1 = H - o;
+        const x1 = W * .975, y0 = o + h, y1 = H - o;
+        const lx = W * .24;
         let w = S; for (let i = 0; i < 4; i++) w = S * 1.03 / Math.sin(Math.atan2(y1 - y0, x1 - lx - w));   // 斜腿在底边上的宽度
         fl = `M${n(W * .03)} ${n(o)}H${n(x1)}V${n(y0)}L${n(lx + w)} ${n(y1)}H${n(lx)}L${n(x1 - w - (x1 - lx - w) / (y1 - y0) * h)} ${n(o + S)}H${n(W * .03)}Z`;
       } else if (ch === '8') st = oval(L + W * .04, T, R - W * .04, H * .474) + oval(L, H * .474, R, B);
@@ -2664,7 +2669,7 @@
   const svPad = n => String(n).padStart(2, '0');
   let svPhase = 'awake', svNight = false, svIsPreview = false, svStyleOverride = '', svTickT = 0, svPillT = 0, svSwallowUntil = 0, svLocalWakeUntil = 0;
   let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false };
-  let svLastShiftMin = -1, svCounting = false, svAskedAt = 0, svPtr = null, svGuardT = 0, svShield = false;
+  let svLastShiftKey = '', svCounting = false, svAskedAt = 0, svPtr = null, svGuardT = 0, svShield = false, svHoldSent = false;
 
   const svCfg = () => {
     const raw = window.__tsUi?.status?.screensaver;
@@ -2731,8 +2736,9 @@
     }
     svRenderFoot(d);
     const minSlot = Math.floor(d.getTime() / 180000);     // 每 3 分钟整体挪几个像素
-    if (svStage && minSlot !== svLastShiftMin) {
-      svLastShiftMin = minSlot;
+    const shiftKey = `${svPhase === 'saver' ? '1' : '0'}:${minSlot}`;
+    if (svStage && shiftKey !== svLastShiftKey) {
+      svLastShiftKey = shiftKey;
       svStage.style.setProperty('--sv-dx', (svPhase === 'saver' ? ((minSlot * 5) % 13) - 6 : 0) + 'px');
       svStage.style.setProperty('--sv-dy', (svPhase === 'saver' ? ((minSlot * 3) % 9) - 4 : 0) + 'px');
     }
@@ -2760,6 +2766,15 @@
     const voiceOrRing = isBusy() || document.body.classList.contains('ringing');
     const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || !!svHold.night;
     const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || !!svHold.focus || !!(subOpen && activeSub && activeSub.saverHold));
+    const wantUiHold = !!svHold.focus || !!(subOpen && activeSub && activeSub.saverHold);
+    if (wantUiHold !== svHoldSent) {
+      svHoldSent = wantUiHold;
+      fetch('/api/screensaver/hold', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hold: wantUiHold }),
+      }).catch(() => {});
+    }
     let want = false, blankDim = false;
     if (svPhase === 'blank') {
       if (cfg.enabled && !busyOrBlocked) { want = true; blankDim = true; }
@@ -2783,8 +2798,15 @@
       svIsPreview = false;
       svStyleOverride = '';
       svEl.classList.remove('on', 'blank-dim', 'night-dim');
-      svCardH?.classList.remove('flipping');
-      svCardM?.classList.remove('flipping');
+      for (const c of [svCardH, svCardM]) {
+        if (!c) continue;
+        clearTimeout(c._ft); c._ft = 0;
+        c.classList.remove('flipping');
+        if (c.dataset.val && c.dataset.geo) {
+          const botEl = c.querySelectorAll('.ts-sv-d')[1];
+          if (botEl) svPut(botEl, c.dataset.val, c.dataset.geo);
+        }
+      }
       clearTimeout(svTickT); svTickT = 0;
       if (svShield) { svGuardOff(); svEl.classList.add('guard'); }
       else if (!svGuardT) svEl.classList.remove('guard');

@@ -655,6 +655,58 @@ class TestBlankerScreensaver(unittest.TestCase):
             self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('blank', 'external')])
             self.assertEqual(calls, [(False, False), (True, True)], calls)
 
+    def test_09_ui_hold_suppresses_idle_saver_and_exits_active_saver(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            td_p = pathlib.Path(td)
+            m, bl = _isolated_blanker(td_p, init_bl=3200)
+            rx = self._open_dgram(m.PHASE_SOCKET)
+            try:
+                day_wall = self._day_epoch(14, 0)
+                base_mono = 10000.0
+                idle = lambda _m, _bl: False
+
+                def write_hold_on(_m, _bl):
+                    _m.HINT_PATH.write_text(json.dumps({
+                        'hold': False, 'ui_hold': True, 'dim': False, 'seq': 1,
+                        'brightness': 80, 'idle': 180, 'saver_after': 60, 'saver_night_skip': False,
+                    }), encoding='utf-8')
+                    return False
+
+                def write_hold_off(_m, _bl):
+                    _m.HINT_PATH.write_text(json.dumps({
+                        'hold': False, 'ui_hold': False, 'dim': False, 'seq': 1,
+                        'brightness': 80, 'idle': 180, 'saver_after': 60, 'saver_night_skip': False,
+                    }), encoding='utf-8')
+                    return False
+
+                def write_preview_while_held(_m, _bl):
+                    _m.HINT_PATH.write_text(json.dumps({
+                        'hold': False, 'ui_hold': True, 'dim': False, 'seq': 1,
+                        'brightness': 80, 'idle': 180, 'saver_after': 60, 'saver_night_skip': False,
+                        'saver_preview_seq': 7,
+                    }), encoding='utf-8')
+                    return False
+
+                steps = [
+                    (day_wall + 1, base_mono + 1, write_hold_on),
+                    (day_wall + 250, base_mono + 250, idle),         # well past saver(60) & idle(180): stays awake!
+                    (day_wall + 251, base_mono + 251, write_hold_off),
+                    (day_wall + 312, base_mono + 312, idle),         # +61s after release -> enters saver
+                    (day_wall + 315, base_mono + 315, write_hold_on),  # ui_hold re-asserted -> exits saver back to awake
+                    (day_wall + 316, base_mono + 316, write_preview_while_held),  # explicit preview still works
+                ]
+                _drive(m, bl, day_wall, base_mono, steps)
+                msgs = self._recv_all(rx)
+            finally:
+                rx.close()
+
+            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [
+                ('saver', 'idle'),
+                ('awake', 'UI hold active'),
+                ('saver', 'preview'),
+            ])
+            self.assertLess(bl[0], m.manual_brightness(80))
+
 
 class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
     def test_01_device_normalize_and_screen_hint_serialization(self):
@@ -682,11 +734,15 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
             try:
                 sc = dev_mod.Screen()
                 sc.set_screensaver(120, True, idle_seconds=420)
+                seq_before = sc._seq
+                sc.set_ui_hold(True)
                 sc.preview_screensaver()
                 sc.keep_screensaver()
                 data = json.loads(dev_mod.HINT_PATH.read_text('utf-8'))
                 self.assertEqual(data['saver_after'], 120)
                 self.assertIs(data['saver_night_skip'], True)
+                self.assertIs(data['ui_hold'], True)
+                self.assertEqual(data['seq'], seq_before)
                 self.assertEqual(data['idle'], 420)
                 self.assertGreater(data['saver_preview_seq'], 0)
                 self.assertGreater(data['saver_keep_seq'], 0)
@@ -725,9 +781,11 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                 _saver_after_seconds = cli_app.Client._saver_after_seconds
                 _screen_off_seconds = cli_app.Client._screen_off_seconds
                 set_screensaver = cli_app.Client.set_screensaver
+                _in_saver_night = staticmethod(lambda: False)
                 preview_screensaver = cli_app.Client.preview_screensaver
                 wake_screensaver = cli_app.Client.wake_screensaver
                 keep_screensaver = cli_app.Client.keep_screensaver
+                set_screensaver_hold = cli_app.Client.set_screensaver_hold
                 _open_phase_socket = cli_app.Client._open_phase_socket
                 _close_phase_socket = cli_app.Client._close_phase_socket
                 _on_phase_dgram = cli_app.Client._on_phase_dgram
@@ -824,12 +882,40 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                         'phase': 'saver', 'night': False, 'reason': 'preview', 'style': 'flip', 'preview': True,
                     }))
 
-                    # Swiping to change style during preview keeps preview flag intact
+                    # Swiping to change style during preview keeps preview & night flags intact
                     r_sw = await cli.post('/api/screensaver', json={'style': 'classic'})
                     self.assertEqual(r_sw.status, 200)
                     self.assertEqual(fc.events.published[-1], ('screen', {
-                        'phase': 'saver', 'style': 'classic', 'reason': 'style', 'preview': True,
+                        'phase': 'saver', 'night': False, 'style': 'classic', 'reason': 'style', 'preview': True,
                     }))
+
+                    # Night preview sets night=True without altering returned dict contract, and swipe preserves night=True
+                    fc._in_saver_night = lambda: True
+                    r_nprev = await cli.post('/api/screensaver/preview', json={'style': 'flip'})
+                    j_nprev = await r_nprev.json()
+                    self.assertEqual(r_nprev.status, 200)
+                    self.assertEqual(j_nprev, {'ok': True, 'phase': 'saver', 'style': 'flip'})
+                    self.assertTrue(fc.screen_night)
+                    self.assertEqual(fc.events.published[-1], ('screen', {
+                        'phase': 'saver', 'night': True, 'style': 'flip', 'preview': True, 'reason': 'preview',
+                    }))
+                    r_nsw = await cli.post('/api/screensaver', json={'style': 'classic'})
+                    self.assertEqual(r_nsw.status, 200)
+                    self.assertEqual(fc.events.published[-1], ('screen', {
+                        'phase': 'saver', 'night': True, 'style': 'classic', 'reason': 'style', 'preview': True,
+                    }))
+
+                    r_hold = await cli.post('/api/screensaver/hold', json={'hold': True})
+                    self.assertEqual(r_hold.status, 200)
+                    self.assertEqual(await r_hold.json(), {'ok': True, 'hold': True})
+                    self.assertTrue(fc.screen.ui_hold)
+                    r_hold_bad = await cli.post('/api/screensaver/hold', json={'hold': 'yes'})
+                    self.assertEqual(r_hold_bad.status, 400)
+                    r_hold_org = await cli.post('/api/screensaver/hold', json={'hold': False}, headers={'Origin': 'https://evil.example'})
+                    self.assertEqual(r_hold_org.status, 403)
+                    r_unhold = await cli.post('/api/screensaver/hold', json={'hold': False})
+                    self.assertEqual(r_unhold.status, 200)
+                    self.assertFalse(fc.screen.ui_hold)
 
                     r_keep = await cli.post('/api/screensaver/keep', json={})
                     self.assertEqual(r_keep.status, 200)
@@ -875,6 +961,10 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
         self.assertIn("addEventListener('ts-screen-phase'", txt)
         self.assertIn('/api/screensaver/wake', txt)
         self.assertIn('/api/screensaver/keep', txt)
+        self.assertIn('/api/screensaver/hold', txt)
+        self.assertIn('lastHomeSaver', txt)
+        self.assertIn('svLastShiftKey', txt)
+        self.assertIn('clearTimeout(c._ft); c._ft = 0;', txt)
         self.assertIn('html.ts-saver-on #tsVoiceCard,html.ts-saver-on #tsMsgCard,html.ts-saver-on #tsOrHint', txt)
         self.assertIn('html.ts-saver-on #tsRotCover{background:#000!important}', txt)
         self.assertIn('svLocalWakeUntil', txt)

@@ -620,7 +620,10 @@ $('svPreviewBtn').addEventListener('click', async () => {
       body: JSON.stringify({ style }),
     })).json();
     if (r && r.ok === false) { toast(r.error || '暂时无法预览', 'error'); return; }
-    handlers.screen({ phase: 'saver', style: (r && r.style) || style, preview: true, reason: 'preview' });
+    const nowD = new Date();
+    const hm = nowD.getHours() * 60 + nowD.getMinutes();
+    const nightNow = hm >= 23 * 60 || hm < 6 * 60 + 30;
+    handlers.screen({ phase: 'saver', style: (r && r.style) || style, night: nightNow, preview: true, reason: 'preview' });
   } catch (e) {
     toast('预览失败：客户端没有响应', 'error');
   }

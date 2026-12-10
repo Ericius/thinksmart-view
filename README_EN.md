@@ -58,12 +58,13 @@ Pick the path that matches your device:
 
 ## Features
 
-> Features of the current stable release, **v1.0.7**.
+> Features of the current stable release, **v1.0.8**.
 
 ### 🎙️ Voice assistant & custom wake words
 
 - **Offline wake words**: three official presets `你好小智`, `小爱同学` and `你好豆包` (an undeletable fallback), plus your own 4–5 character Chinese wake words; up to 2 active at once, hot-reloaded without a restart
 - **18-second trial wake test**: say it once and check the sensitivity live, without triggering an LLM turn or stopping a ringing alarm
+- **Zero-LLM local direct-TTS fast responder (`fast_time`)**: concise local-state queries (time, date, weekday, lunar calendar, volume, brightness, ALS lux, home weather, timers, alarms, messages, playing music, LAN IP, CPU temp/RAM/disk) route straight to TTS in milliseconds with zero LLM tokens and without polluting `chat.db`, while complex or out-of-town prompts pass through to the LLM
 - **Top dynamic capsule + 11 rich cards**: interactive cards float over any screen
 
 <details>
@@ -80,6 +81,7 @@ Pick the path that matches your device:
 
 - **Settings → Network** (redesigned in v1.0.5): one status card shows the connected Wi-Fi, IP, gateway, DNS and proxy, with a nearby / hidden Wi-Fi picker below
 - **Custom DNS & system proxy**: DHCP or manual DNS with live connectivity probing; proxy Off / Manual HTTP·SOCKS5 / PAC, with safe rollback through the privileged `thinksmart-net-ctl`
+- **Two-stage pure-black clock screensavers**: choose **Classic** or **Retro Flip** dials (4 landscape/portrait layouts) in **Settings → Display**, showing lunar date, weather and upcoming alarms/timers along the bottom bar, with swipe style switching, 1–10 min idle entry, night lights-out direct blanking and an anti-mis-touch wake shield
 - **10 settings sections + 15-toggle plugin center** with a live per-service RAM readout
 
 <details>
@@ -160,7 +162,20 @@ Pick the path that matches your device:
 </table>
 
 <details>
-<summary>More screens: study toolbox · portrait views · web admin · Nezha monitor</summary>
+<summary>More screens: clock screensavers · study toolbox · portrait views · web admin · Nezha monitor</summary>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <b>Pure-Black Flip Clock Screensaver</b><br/>
+      <img src="docs/images/v108-screensaver-flip.png" alt="Pure-Black Flip Clock Screensaver" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>Pure-Black Classic Clock Screensaver</b><br/>
+      <img src="docs/images/v108-screensaver-classic.png" alt="Pure-Black Classic Clock Screensaver" width="100%" />
+    </td>
+  </tr>
+</table>
 
 <table>
   <tr>
@@ -320,10 +335,10 @@ About 3 minutes.
 ## Architecture & development
 
 <details>
-<summary>Repository layout (529 tracked device files)</summary>
+<summary>Repository layout (533 tracked device files)</summary>
 
-- [`device/`](device/): 529 tracked device files across [`xiaozhi-client/`](device/xiaozhi-client/), [`xiaozhi-hub/`](device/xiaozhi-hub/), [`home/`](device/home/), [`qqmusic/`](device/qqmusic/), [`monitor/`](device/monitor/), [`intercom/`](device/intercom/), [`study/`](device/study/), [`tutor/`](device/tutor/), [`admin/`](device/admin/), [`kiosk/`](device/kiosk/), [`system/`](device/system/) (`thinksmart-net-ctl`, `thinksmart-plugin-ctl`, `thinksmart_wakeword*`, `thinksmart_ota*`, `thinksmart-ota-ctl`), [`prebuilt/arm64/`](device/prebuilt/arm64/), [`configs/`](device/configs/) (including the NetworkManager proxy dispatcher `90-thinksmart-wifi-proxy`), [`tests/`](device/tests/) and [`install.sh`](device/install.sh)
-- [`tools/`](tools/): `sync_device.py` (529-file SHA256 diff, atomic backup & live sync) and `build_baremetal_package.py`
+- [`device/`](device/): 533 tracked device files across [`xiaozhi-client/`](device/xiaozhi-client/), [`xiaozhi-hub/`](device/xiaozhi-hub/), [`home/`](device/home/), [`qqmusic/`](device/qqmusic/), [`monitor/`](device/monitor/), [`intercom/`](device/intercom/), [`study/`](device/study/), [`tutor/`](device/tutor/), [`admin/`](device/admin/), [`kiosk/`](device/kiosk/), [`system/`](device/system/) (`thinksmart-net-ctl`, `thinksmart-plugin-ctl`, `thinksmart_wakeword*`, `thinksmart_ota*`, `thinksmart-ota-ctl`), [`prebuilt/arm64/`](device/prebuilt/arm64/), [`configs/`](device/configs/) (including the NetworkManager proxy dispatcher `90-thinksmart-wifi-proxy`), [`tests/`](device/tests/) and [`install.sh`](device/install.sh)
+- [`tools/`](tools/): `sync_device.py` (533-file SHA256 diff, atomic backup & live sync) and `build_baremetal_package.py`
 - [`mac-companion/`](mac-companion/): optional Apple Silicon MLX voice cloning (Qwen3-ASR + Qwen3-TTS) & Qwen3.5-9B E2EE study-vision companion
 - [`docs/`](docs/): bilingual guides ([`USER_GUIDE.md`](docs/USER_GUIDE.md) / [`USER_GUIDE_EN.md`](docs/USER_GUIDE_EN.md))
 

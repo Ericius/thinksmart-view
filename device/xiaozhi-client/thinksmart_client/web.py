@@ -669,6 +669,21 @@ def make_app(client: Client, display_ctl=None):
         res = await client.keep_screensaver()
         return web.json_response({'ok': True, **res})
 
+    async def screensaver_hold(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        raw_hold = body.get('hold', False)
+        if not isinstance(raw_hold, bool):
+            return web.json_response({'ok': False, 'error': 'hold must be a bool'}, status=400)
+        try:
+            res = await client.set_screensaver_hold(raw_hold)
+        except ValueError as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        return web.json_response({'ok': True, **res})
+
     async def volume(request):
         body, err = await _json_dict(request)
         if err is not None:
@@ -1075,6 +1090,7 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_post('/api/screensaver/preview', screensaver_preview)
     app.router.add_post('/api/screensaver/wake', screensaver_wake)
     app.router.add_post('/api/screensaver/keep', screensaver_keep)
+    app.router.add_post('/api/screensaver/hold', screensaver_hold)
     app.router.add_post('/api/volume', volume)
     app.router.add_post('/api/alarm-volume', alarm_volume)
     app.router.add_post('/api/alarm-tone', alarm_tone)
