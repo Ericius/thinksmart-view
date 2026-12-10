@@ -152,6 +152,8 @@ asyncio.run(run())
                 "ADMIN_CLIENT_CFG": str(cli_cfg),
                 "ADMIN_UPDATE_STATE": str(root / "upd"),
                 "ADMIN_RESTORE_BACKUP_DIR": str(restore_bk),
+                # 2026-12-10 Claude：恢复备份以后会把新配置发给各个服务。这里原来没拦，测试数据（亮度、提示音、音质）发给了正在用的设备
+                **{f"ADMIN_{n}_API": "http://127.0.0.1:9" for n in ("QQ", "MONITOR", "CLIENT", "HOME", "STUDY", "TUTOR", "HUB", "INTERCOM", "MIHOMO")},
             }
             adm = _load_mod("ts_adm_backup_test", str(ADMIN_PY), env_ov)
             app = adm.make_app(adm.Admin())

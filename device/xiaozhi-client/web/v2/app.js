@@ -554,7 +554,8 @@ $('orientSeg').addEventListener('click', e => {
 });
 addEventListener('ts-ui-sync', renderBright);
 
-/* ---- settings: pure-black clock screensaver (two-stage with screen-off) ---- */
+/* ---- settings: screensaver (two-stage with screen-off) ----
+   svSwitch is the main switch: it only sends `enabled`. The look (大时钟 / 翻页时钟 / 纯黑) is svStyleSeg's alone. */
 const svEdit = {};
 function svSetting() {
   return Object.assign({ enabled: true, minutes: 2, style: 'flip', night_skip: true }, ui.status.screensaver || {}, svEdit);
@@ -649,7 +650,7 @@ function renderScreenOff() {
   $('offNote').textContent = svBlack
     ? '当前为纯黑屏保，进入屏保即同步熄屏（无亮光）'
     : svOn
-      ? (s.enabled ? `进入屏保后再过 ${s.minutes} 分钟自动熄屏` : '保持纯黑屏保常亮，不自动熄屏')
+      ? (s.enabled ? `进入屏保后再过 ${s.minutes} 分钟自动熄屏` : '屏保会一直亮着，不自动熄屏')
       : (s.enabled ? `${s.minutes} 分钟没人碰、也没在对话就熄屏` : '屏幕一直亮着');
 }
 async function sendScreenOff(changes) {
