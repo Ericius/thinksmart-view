@@ -46,6 +46,7 @@ CONF = '/etc/thinksmart-kiosk.conf'
 SHARE = '/usr/local/share/thinksmart-kiosk'
 WELCOME = SHARE + '/welcome.html'
 KEYBOARD = SHARE + '/keyboard.js'
+TAP_GUARD = SHARE + '/tapguard.js'      # one touch = one press: drops the mouse events WebKitGTK adds after a handled touch
 BOOT_WAIT_SECONDS = 10.0
 RETRY_FAST_SECONDS = 1
 RETRY_SECONDS = 3
@@ -1375,6 +1376,12 @@ def main():
         ucm.remove_all_scripts()
         ucm.add_script(WebKit2.UserScript.new(ipc_guard_js, WebKit2.UserContentInjectedFrames.ALL_FRAMES,
                                               WebKit2.UserScriptInjectionTime.START, kb_allow_list, None))
+        try:
+            with open(TAP_GUARD, encoding='utf-8') as f:      # first on every local page, before the page's own listeners
+                ucm.add_script(WebKit2.UserScript.new(f.read(), WebKit2.UserContentInjectedFrames.ALL_FRAMES,
+                                                      WebKit2.UserScriptInjectionTime.START, kb_allow_list, None))
+        except OSError:
+            pass
         shell_body = 'window.thinksmartShell = {version: 2, keyboard: true, wifi: true};'
         try:
             with open(KEYBOARD, encoding='utf-8') as f:
