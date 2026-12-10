@@ -455,7 +455,7 @@ def register(app, client, origin_ok):
                                      headers={'Cache-Control': 'no-store'})
         payload = {k: v for k, v in body.items() if k != 'action'}
         endpoint = '/api/music/subsonic/test' if act == 'test' else '/api/music/subsonic/config'
-        st, data = await ask(MUSIC + endpoint, payload, timeout=10.0)
+        st, data = await ask(MUSIC + endpoint, payload, timeout=14.0)
         if st == 0 or not isinstance(data, dict):
             return web.json_response({'ok': False, 'error': '音乐服务没有响应，稍后再试'}, status=502,
                                      headers={'Cache-Control': 'no-store'})

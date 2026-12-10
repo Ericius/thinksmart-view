@@ -724,6 +724,12 @@ def _clean_pycache(root_prefix: str) -> None:
         d = ota.resolve_disk_path(rp, root_prefix)
         if d.is_dir() and not d.is_symlink():
             shutil.rmtree(d, ignore_errors=True)
+    v_dir = ota.resolve_disk_path('/opt/thinksmart-addons/vendor', root_prefix)
+    if v_dir.is_dir() and not v_dir.is_symlink():
+        for root, dirs, _ in os.walk(v_dir):
+            if '__pycache__' in dirs:
+                shutil.rmtree(Path(root) / '__pycache__', ignore_errors=True)
+                dirs.remove('__pycache__')
 
 
 def _commit_hub_git(root_prefix: str) -> None:
@@ -1053,7 +1059,8 @@ def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True,
                     str(ota.resolve_disk_path(base, root_prefix))
                     for base in (
                         '/usr/local/bin', '/usr/local/sbin', '/usr/local/share',
-                        '/opt/thinksmart/client/1.0.0-self', '/etc/systemd/system',
+                        '/opt/thinksmart/client/1.0.0-self', '/opt/thinksmart-addons/vendor',
+                        '/etc/systemd/system',
                         '/home/ubuntu/xiaozhi-hub-server', '/home/ubuntu/.config',
                     )
                 }

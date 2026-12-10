@@ -54,7 +54,8 @@ body.no-dict #tlTabs [data-tl="dict"] { display: none; }
 body.no-schedule #tlTabs [data-tl="sched"] { display: none; }
 body.no-fx #tlTabs [data-tl="fx"] { display: none; }
 body.no-worldclock #tlTabs [data-tl="worldclock"] { display: none; }
-body:not(.no-worldclock) .h-left { cursor: pointer; }
+body:not(.no-worldclock) .h-left { cursor: pointer; transition: opacity .12s ease; }
+body:not(.no-worldclock) .h-left:active { opacity: .82; transition-duration: .05s; }
 body.no-focus #mdFocus, body.no-focus #tpLive { display: none !important; }
 body.no-sleep #mdSleep, body.no-sleep #spLive { display: none !important; }
 body.no-study #tpStudyLiveBtn, body.no-study .tp-study, body.no-study #trRowStudy { display: none !important; }
@@ -3520,12 +3521,22 @@ function lastToolTab() {
   return avail[0] || 'calc';
 }
 function tlOpen() { const p = $('toolPage'); return !!(p && p.classList.contains('show')); }
-function setToolTab(tab) {
+function setToolTab(tab, fromTab = false) {
   const p = $('toolPage');
   if (!p) return;
   const avail = enabledToolTabs();
   if (!avail.length) { closeToolPage(); return; }
   let t = avail.includes(tab) ? tab : avail[0];
+  if (p.contains(document.activeElement) && typeof document.activeElement.blur === 'function') document.activeElement.blur();
+  if (fromTab && p.dataset.tool === t) {
+    const bar = $('tlTabs');
+    if (bar) bar.querySelectorAll('[data-tl]').forEach(b => {
+      const on = b.dataset.tl === t;
+      toggleCls(b, 'on', on);
+      setAttr(b, 'aria-selected', on);
+    });
+    return;
+  }
   p.dataset.tool = t;
   try { localStorage.setItem('ts.toolTab', t); } catch (e) {}   // 2026-12-03 Claude：底栏「工具箱」回到上次用的工具
   const bar = $('tlTabs');
@@ -3563,6 +3574,7 @@ function closeToolPage() {
   const aud = $('tlDictAudio');
   if (aud && !aud.paused) { try { aud.pause(); } catch (e) {} }
   if (typeof window.stopStudyTools === 'function') window.stopStudyTools();
+  if (typeof window.resetWorldClockPreview === 'function') window.resetWorldClockPreview();
   calcState.portTapeOpen = false;
   p.classList.remove('show');
   p.setAttribute('aria-hidden', 'true');
@@ -5512,7 +5524,7 @@ if ($('tlHome')) bindFastPress($('tlHome'), closeToolPage);
 if ($('tlTabs')) $('tlTabs').addEventListener('pointerdown', e => {
   if (e.button && e.button !== 0) return;
   const b = e.target.closest('[data-tl]');
-  if (b) { e.preventDefault(); setToolTab(b.dataset.tl); }
+  if (b) { e.preventDefault(); setToolTab(b.dataset.tl, true); }
 });
 
 /* ===== 科学计算器核心（2026-12-03 Claude）：主页「科学计算」和 AI 讲题悬浮计算器用同一份，改一处请两处一起改 =====
@@ -8166,7 +8178,11 @@ $('wUpd').onclick = e => { e.stopPropagation(); etagCache.delete('/api/home/weat
 $('weather').onclick = e => { if (e.target.closest('#wUpd')) return; openWeatherPage(0); };
 (() => {
   const hl = document.querySelector('#clockCard .h-left');
-  if (hl) hl.onclick = () => { if (pluginOn('worldclock')) openToolPage('worldclock'); };
+  if (hl) {
+    hl.setAttribute('role', 'button');
+    hl.setAttribute('aria-label', '打开世界时钟');
+    hl.onclick = () => { if (pluginOn('worldclock')) openToolPage('worldclock'); };
+  }
 })();
 $('wDays').onclick = e => { const c = e.target.closest('.w-day'); if (c) openWeatherPage(+c.dataset.day || 0); };
 $('wpHome').onclick = closeWeatherPage;

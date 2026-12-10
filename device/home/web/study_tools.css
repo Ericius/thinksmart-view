@@ -34,6 +34,7 @@ body.paused .tool-page { transition: none !important; }
 .tool-page.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .16s ease, visibility 0s linear 0s; }
 .tl-shell { position: absolute; inset: 0; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
 .tl-head .tp-clock { margin-left: auto; }
+.tl-tabs .tp-md { overflow: hidden; text-overflow: ellipsis; }
 .tl-tabs .tp-md[data-tl="calc"].on { background: var(--fo-soft); color: var(--fo-ink); box-shadow: inset 0 0 0 2px var(--fo); }
 .tl-tabs .tp-md[data-tl="dict"].on { background: var(--sv-soft); color: var(--sv-ink); box-shadow: inset 0 0 0 2px var(--sv); }
 .tl-tabs .tp-md[data-tl="sched"].on { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu); }
@@ -566,11 +567,11 @@ html[data-theme="light"] .fx-k.tl-press, html[data-theme="light"] .fx-it-hd em {
 .wc-card {
   background: var(--card); border-radius: 26px; padding: 16px 20px; min-width: 0;
   display: flex; flex-direction: column; gap: 8px; contain: layout paint;
-  box-shadow: 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
-.wc-card.is-local { box-shadow: inset 0 0 0 2px var(--wc); }
 .wc-card.is-night { background: var(--inset); }
-html[data-theme="light"] .wc-card.is-night { background: var(--card); box-shadow: 0 0 0 1px var(--line2); }
+html[data-theme="light"] .wc-card.is-night { background: var(--inset); box-shadow: inset 0 0 0 1px var(--line2); }
+.wc-card.is-local, html[data-theme="light"] .wc-card.is-local { box-shadow: inset 0 0 0 2px var(--wc); }
 .wc-hd { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .wc-ico { width: 28px; height: 28px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .wc-ico svg { width: 20px; height: 20px; }
@@ -609,7 +610,7 @@ html[data-theme="light"] .wc-card.is-night { background: var(--card); box-shadow
 .wc-range-row { display: flex; align-items: center; gap: 12px; }
 .wc-range-lbl { font-size: 15px; font-weight: 700; color: var(--t3); white-space: nowrap; flex: none; }
 .wc-slider {
-  flex: 1; height: 36px; appearance: none; -webkit-appearance: none; background: transparent; cursor: pointer; touch-action: pan-x;
+  flex: 1; min-width: 0; height: 44px; appearance: none; -webkit-appearance: none; background: transparent; cursor: pointer; touch-action: none; outline: none;
 }
 .wc-slider::-webkit-slider-runnable-track { height: 10px; border-radius: 999px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line2); }
 .wc-slider::-webkit-slider-thumb {
@@ -618,6 +619,7 @@ html[data-theme="light"] .wc-card.is-night { background: var(--card); box-shadow
 }
 
 .wc-add-card { flex: 1; min-height: 0; }
+html.tskb-open #wcPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16px); }
 .wc-add-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: none; }
 .wc-search {
   flex: 1; min-width: 220px; height: 50px; padding: 0 16px; border-radius: 14px;
@@ -643,7 +645,10 @@ html[data-theme="light"] .wc-card.is-night { background: var(--card); box-shadow
 /* ===== 5. 竖版 800x1280 全量工具自适应 ===== */
 @media (orientation: portrait) {
   .tl-shell { padding: 14px 16px 16px; gap: 12px; }
-  /* 顶部 4 个标签平分「主页」和时钟之间的宽度，字和其他页面竖屏顶栏一样大 */
+  /* 顶部标签平分「主页」和时钟之间的宽度，收窄返回与时钟为 5 标签腾出余裕 */
+  .tl-head { gap: 8px; }
+  .tl-head .tp-home { width: 102px; min-width: 102px; font-size: 20px; }
+  .tl-head .tp-clock { font-size: 24px; flex: none; }
   .tl-head .tl-tabs { flex: 1 1 auto; min-width: 0; }
   .tl-tabs .tp-md { flex: 1 1 0; min-width: 0; padding: 0 4px; }
   .tool-page[data-tool="calc"] .calc-grid { display: flex; flex-direction: column; }

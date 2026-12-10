@@ -6,6 +6,7 @@ from __future__ import annotations
 import atexit
 import logging
 import ntpath
+import threading
 import uuid
 from typing import Literal, Optional
 
@@ -31,6 +32,21 @@ from smbprotocol.tree import TreeConnect
 log = logging.getLogger(__name__)
 
 _SMB_CONNECTIONS = {}
+_CACHE_LOCKS_GUARD = threading.Lock()
+_CACHE_LOCKS: dict[int, threading.RLock] = {}
+
+
+def _cache_lock(connection_cache) -> threading.RLock:
+    cache = _SMB_CONNECTIONS if connection_cache is None else connection_cache
+    cid = id(cache)
+    with _CACHE_LOCKS_GUARD:
+        lk = _CACHE_LOCKS.get(cid)
+        if lk is None:
+            lk = threading.RLock()
+            if len(_CACHE_LOCKS) > 64:
+                _CACHE_LOCKS.clear()
+            _CACHE_LOCKS[cid] = lk
+        return lk
 
 
 class _ConfigSingleton(type):
@@ -222,12 +238,13 @@ def delete_session(server, port=445, connection_cache=None, timeout=60):
     """
     connection_key = f"{server.lower()}:{port}"
 
-    if connection_cache is None:
-        connection_cache = _SMB_CONNECTIONS
-    connection = connection_cache.get(connection_key, None)
-    if connection:
-        del connection_cache[connection_key]
-        connection.disconnect(close=True, timeout=timeout)
+    with _cache_lock(connection_cache):
+        if connection_cache is None:
+            connection_cache = _SMB_CONNECTIONS
+        connection = connection_cache.get(connection_key, None)
+        if connection:
+            del connection_cache[connection_key]
+            connection.disconnect(close=True, timeout=timeout)
 
 
 def get_smb_tree(
@@ -283,83 +300,85 @@ def get_smb_tree(
         raise ValueError("The SMB path specified must contain the server and share to connect to")
 
     # Check if we've already got a referral match for the path specified and use that path instead.
-    referral = client_config.lookup_referral(path_split)
-    if referral and not referral.is_expired:
-        path = path.replace(referral.dfs_path, referral.target_hint.target_path, 1)
-        path_split = [p for p in path.split("\\") if p]
-
-    else:
-        # If there was no referral match, check if the hostname portion matches any known domain names
-        domain_referral = client_config.lookup_domain(path_split[0])
-
-        if domain_referral and not domain_referral.is_valid:
-            # If the path is a valid domain name but our domain referral is not currently valid, issue a DC referral
-            # to our known domain controller.
-            ipc_tree = get_smb_tree(rf"\\{client_config.domain_controller}\IPC$", **get_kwargs)[0]
-            referral_response = dfs_request(ipc_tree, domain_referral.domain_name)
-            domain_referral.process_dc_referral(referral_response)
-
-        if domain_referral:
-            # Use the dc hint as the source for the root referral request
-            ipc_tree = get_smb_tree(rf"\{domain_referral.dc_hint}\IPC$", **get_kwargs)[0]
-            referral_response = dfs_request(ipc_tree, rf"\{path_split[0]}\{path_split[1]}")
-            client_config.cache_referral(referral_response)
-            referral = client_config.lookup_referral(path_split)
-            if not referral:
-                raise ObjectPathNotFound()
-
+    if not client_config.skip_dfs:
+        referral = client_config.lookup_referral(path_split)
+        if referral and not referral.is_expired:
             path = path.replace(referral.dfs_path, referral.target_hint.target_path, 1)
             path_split = [p for p in path.split("\\") if p]
 
+        else:
+            # If there was no referral match, check if the hostname portion matches any known domain names
+            domain_referral = client_config.lookup_domain(path_split[0])
+
+            if domain_referral and not domain_referral.is_valid:
+                # If the path is a valid domain name but our domain referral is not currently valid, issue a DC referral
+                # to our known domain controller.
+                ipc_tree = get_smb_tree(rf"\\{client_config.domain_controller}\IPC$", **get_kwargs)[0]
+                referral_response = dfs_request(ipc_tree, domain_referral.domain_name)
+                domain_referral.process_dc_referral(referral_response)
+
+            if domain_referral:
+                # Use the dc hint as the source for the root referral request
+                ipc_tree = get_smb_tree(rf"\{domain_referral.dc_hint}\IPC$", **get_kwargs)[0]
+                referral_response = dfs_request(ipc_tree, rf"\{path_split[0]}\{path_split[1]}")
+                client_config.cache_referral(referral_response)
+                referral = client_config.lookup_referral(path_split)
+                if not referral:
+                    raise ObjectPathNotFound()
+
+                path = path.replace(referral.dfs_path, referral.target_hint.target_path, 1)
+                path_split = [p for p in path.split("\\") if p]
+
     server = path_split[0]
-    session = register_session(
-        server,
-        username=username,
-        password=password,
-        port=port,
-        encrypt=encrypt,
-        connection_timeout=connection_timeout,
-        connection_cache=connection_cache,
-        auth_protocol=auth_protocol,
-        require_signing=require_signing,
-    )
+    with _cache_lock(connection_cache):
+        session = register_session(
+            server,
+            username=username,
+            password=password,
+            port=port,
+            encrypt=encrypt,
+            connection_timeout=connection_timeout,
+            connection_cache=connection_cache,
+            auth_protocol=auth_protocol,
+            require_signing=require_signing,
+        )
 
-    share_path = rf"\\{server}\{path_split[1]}"
-    tree = next((t for t in session.tree_connect_table.values() if t.share_name == share_path), None)
-    if not tree:
-        tree = TreeConnect(session, share_path)
-        try:
-            tree.connect(require_secure_negotiate=client_config.require_secure_negotiate)
-        except BadNetworkName as err:
-            # If the server doesn't mention it supports DFS then don't try to
-            # resolve the DFS path.
-            if not session.connection.server_capabilities.has_flag(Capabilities.SMB2_GLOBAL_CAP_DFS):
-                raise
-
-            ipc_path = rf"\\{server}\IPC$"
-            if path == ipc_path:  # In case we already tried connecting to IPC$ but that failed.
-                raise
-
-            # The share could be a DFS root, issue a root referral request to the hostname and cache the result.
-            ipc_tree = get_smb_tree(ipc_path, **get_kwargs)[0]
+        share_path = rf"\\{server}\{path_split[1]}"
+        tree = next((t for t in session.tree_connect_table.values() if t.share_name == share_path), None)
+        if not tree:
+            tree = TreeConnect(session, share_path)
             try:
-                referral = dfs_request(ipc_tree, rf"\{path_split[0]}\{path_split[1]}")
-            except FSDriverRequired:
-                # If the DFS Request fails with STATUS_FS_DRIVER_REQUIRED then
-                # the server doesn't support DFS requests and the original
-                # BadNetworkName error should be raised instead of this one.
-                # This provides better context as to why a failure occured, i.e.
-                # a bad share path was provided.
-                # https://github.com/jborean93/smbprotocol/issues/196
-                raise err
+                tree.connect(require_secure_negotiate=client_config.require_secure_negotiate)
+            except BadNetworkName as err:
+                # If the server doesn't mention it supports DFS then don't try to
+                # resolve the DFS path.
+                if client_config.skip_dfs or not session.connection.server_capabilities.has_flag(Capabilities.SMB2_GLOBAL_CAP_DFS):
+                    raise
 
-            client_config.cache_referral(referral)
+                ipc_path = rf"\\{server}\IPC$"
+                if path == ipc_path:  # In case we already tried connecting to IPC$ but that failed.
+                    raise
 
-            # Sometimes a DFS referral may return 0 referrals, this needs to be checked here to avoid repeats.
-            if not client_config.lookup_referral(path_split):
-                raise ObjectPathNotFound()
+                # The share could be a DFS root, issue a root referral request to the hostname and cache the result.
+                ipc_tree = get_smb_tree(ipc_path, **get_kwargs)[0]
+                try:
+                    referral = dfs_request(ipc_tree, rf"\{path_split[0]}\{path_split[1]}")
+                except FSDriverRequired:
+                    # If the DFS Request fails with STATUS_FS_DRIVER_REQUIRED then
+                    # the server doesn't support DFS requests and the original
+                    # BadNetworkName error should be raised instead of this one.
+                    # This provides better context as to why a failure occured, i.e.
+                    # a bad share path was provided.
+                    # https://github.com/jborean93/smbprotocol/issues/196
+                    raise err
 
-            return get_smb_tree(path, **get_kwargs)
+                client_config.cache_referral(referral)
+
+                # Sometimes a DFS referral may return 0 referrals, this needs to be checked here to avoid repeats.
+                if not client_config.lookup_referral(path_split):
+                    raise ObjectPathNotFound()
+
+                return get_smb_tree(path, **get_kwargs)
 
     # When opening a file on a DFS tree the raw path used in the CREATE
     # request is the the original DFS path as the server should normalise
@@ -410,36 +429,37 @@ def register_session(
     """
     connection_key = f"{server.lower()}:{port}"
 
-    if connection_cache is None:
-        connection_cache = _SMB_CONNECTIONS
-    connection = connection_cache.get(connection_key, None)
+    with _cache_lock(connection_cache):
+        if connection_cache is None:
+            connection_cache = _SMB_CONNECTIONS
+        connection = connection_cache.get(connection_key, None)
 
-    # Make sure we ignore any connections that may have had a closed connection
-    if not connection or not connection.transport.connected:
-        connection = Connection(ClientConfig().client_guid, server, port, require_signing=require_signing)
-        connection.connect(timeout=connection_timeout)
-        connection_cache[connection_key] = connection
+        # Make sure we ignore any connections that may have had a closed connection
+        if not connection or not connection.transport.connected:
+            connection = Connection(ClientConfig().client_guid, server, port, require_signing=require_signing)
+            connection.connect(timeout=connection_timeout)
+            connection_cache[connection_key] = connection
 
-    # Find the first session in the connection session list that match the username specified, if not username then
-    # just use the first session found or fall back to creating a new one with implicit auth/kerberos.
-    session = next((s for s in connection.session_table.values() if username is None or s.username == username), None)
-    if not session:
-        session = Session(
-            connection,
-            username=username,
-            password=password,
-            require_encryption=(encrypt is True),
-            auth_protocol=auth_protocol,
-        )
-        session.connect()
-    elif encrypt is not None:
-        # We cannot go from encryption to no encryption on an existing session but we can do the opposite.
-        if session.encrypt_data and not encrypt:
-            raise ValueError("Cannot disable encryption on an already negotiated session.")
-        elif not session.encrypt_data and encrypt:
-            session.encrypt = True
+        # Find the first session in the connection session list that match the username specified, if not username then
+        # just use the first session found or fall back to creating a new one with implicit auth/kerberos.
+        session = next((s for s in list(connection.session_table.values()) if username is None or s.username == username), None)
+        if not session:
+            session = Session(
+                connection,
+                username=username,
+                password=password,
+                require_encryption=(encrypt is True),
+                auth_protocol=auth_protocol,
+            )
+            session.connect()
+        elif encrypt is not None:
+            # We cannot go from encryption to no encryption on an existing session but we can do the opposite.
+            if session.encrypt_data and not encrypt:
+                raise ValueError("Cannot disable encryption on an already negotiated session.")
+            elif not session.encrypt_data and encrypt:
+                session.encrypt = True
 
-    return session
+        return session
 
 
 # Make sure we run the function to close all the sessions when we exit Python
@@ -449,18 +469,19 @@ def reset_connection_cache(fail_on_error=True, connection_cache=None):
     client in case of an unknown problem or they just wish to reset all the connections. It is also run on exit of the
     Python interpreter to ensure the SMB connections are closed.
     """
-    if connection_cache is None:
-        connection_cache = _SMB_CONNECTIONS
+    with _cache_lock(connection_cache):
+        if connection_cache is None:
+            connection_cache = _SMB_CONNECTIONS
 
-    for name in list(connection_cache.keys()):
-        connection = connection_cache.pop(name)
-        try:
-            connection.disconnect()
-        except Exception as e:
-            if fail_on_error:
-                raise
-            else:
-                log.warning("Failed to close connection %s", name, exc_info=e)
+        for name in list(connection_cache.keys()):
+            connection = connection_cache.pop(name)
+            try:
+                connection.disconnect()
+            except Exception as e:
+                if fail_on_error:
+                    raise
+                else:
+                    log.warning("Failed to close connection %s", name, exc_info=e)
 
 
 atexit.register(reset_connection_cache, fail_on_error=False)

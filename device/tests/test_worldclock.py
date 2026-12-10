@@ -26,6 +26,8 @@ PLUGINS_PY = _asset('/usr/local/bin/thinksmart_plugins.py', 'system/bin/thinksma
 OVERLAY_JS = _asset('/usr/local/share/thinksmart-monitor/home_overlay.js', 'monitor/web/home_overlay.js')
 MCP_PY = _asset('/opt/thinksmart/client/1.0.0-self/thinksmart_client/mcp.py', 'xiaozhi-client/thinksmart_client/mcp.py')
 APP_PY = _asset('/opt/thinksmart/client/1.0.0-self/thinksmart_client/app.py', 'xiaozhi-client/thinksmart_client/app.py')
+ADMIN_PY = _asset('/usr/local/bin/thinksmart-admin.py', 'admin/thinksmart-admin.py')
+FAST_TIME_PY = _asset('/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/core/agent/fast_time.py', 'xiaozhi-hub/main/xiaozhi-server/core/agent/fast_time.py')
 
 
 def _load_mod(name: str, path: pathlib.Path):
@@ -97,19 +99,73 @@ class WorldClockStaticAndPluginTests(unittest.TestCase):
         self.assertIn('worldclock', tp.PLUGIN_BY_ID)
         self.assertIn('worldclock', tp.GROUP_ALIASES['toolbox'])
         self.assertEqual(tp.PLUGIN_BY_ID['worldclock']['group'], 'toolbox')
-        for alias in ('worldclock', 'wc', '世界时钟', '时区', '全球时间'):
+
+        wc_aliases = (
+            'worldclock', 'wc', 'world_clock', 'world-clock', 'timezone',
+            '世界时钟', '世界时间', '全球时间', '全球时钟', '时区', '时区换算', '查时差', '时差',
+        )
+        app_src = APP_PY.read_text('utf-8')
+        for alias in wc_aliases:
             self.assertEqual(tp.plugin_for_nav_page(alias), 'worldclock', alias)
+            self.assertIn(f"'{alias}': 'worldclock'", app_src, alias)
 
         overlay = OVERLAY_JS.read_text('utf-8')
         self.assertIn("else if (p === 'worldclock') window.__tsOpenHomeTools('worldclock');", overlay)
         self.assertIn("'worldclock'", MCP_PY.read_text('utf-8'))
-        self.assertIn("'世界时钟': 'worldclock'", APP_PY.read_text('utf-8'))
+        self.assertIn("'home/worldclock.json'", ADMIN_PY.read_text('utf-8'))
+
+        if FAST_TIME_PY.is_file():
+            ft = _load_mod('ts_fast_time_wc_test', FAST_TIME_PY)
+            from datetime import datetime
+            sample_now = datetime.now().astimezone()
+            for phrase in ('打开世界时钟', '查一下东京时间', '纽约现在几点', '打开全球时钟', '查时差'):
+                self.assertIsNone(ft.classify(phrase, now=sample_now), phrase)
+
+    def test_03_js_worldclock_logic(self):
+        node_bin = shutil.which('node')
+        if not node_bin:
+            self.skipTest('node not installed')
+        js_path = str(HOME_SHARE / 'study_tools.js')
+        script = r"""
+const fs = require('fs');
+const assert = require('assert');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const i0 = src.indexOf('  const WC_LOCAL_TZ =');
+const i1 = src.indexOf('\n  async function ensureWorldClock(');
+assert(i0 > 0 && i1 > i0, 'worldclock helpers slice not found');
+const code = 'const WC_MAP = new Map();\n' + src.slice(i0, i1) + '\nmodule.exports = { wcCompute, wcIsDst, wcFmtHours, wcParts };';
+const m = { exports: {} };
+new Function('module', 'exports', code)(m, m.exports);
+const { wcCompute, wcIsDst, wcFmtHours, wcParts } = m.exports;
+
+assert.strictEqual(wcFmtHours(45), '45 分钟');
+assert.strictEqual(wcFmtHours(90), '1.5 小时');
+assert.strictEqual(wcFmtHours(120), '2 小时');
+
+const summerNy = new Date('2026-07-01T12:00:00Z');
+const winterNy = new Date('2026-01-15T12:00:00Z');
+assert.strictEqual(wcIsDst(summerNy, 'America/New_York', wcParts(summerNy, 'America/New_York').offsetMin), true);
+assert.strictEqual(wcIsDst(winterNy, 'America/New_York', wcParts(winterNy, 'America/New_York').offsetMin), false);
+assert.strictEqual(wcIsDst(summerNy, 'Africa/Casablanca', wcParts(summerNy, 'Africa/Casablanca').offsetMin), false);
+
+const pNy = wcParts(summerNy, 'America/New_York');
+const rP2 = wcCompute(summerNy, 'America/New_York', false, pNy.dayNum - 2, -240, true);
+assert(rP2.dateStr.startsWith('后天 · '), rP2.dateStr);
+assert.strictEqual(rP2.dst, true);
+const rM2 = wcCompute(summerNy, 'America/New_York', false, pNy.dayNum + 2, -240, true);
+assert(rM2.dateStr.startsWith('前天 · '), rM2.dateStr);
+const rM3 = wcCompute(summerNy, 'America/New_York', false, pNy.dayNum + 3, -240, true);
+assert(!rM3.dateStr.includes(' · '), rM3.dateStr);
+"""
+        r = subprocess.run([node_bin, '-e', script, js_path], capture_output=True, text=True, timeout=15)
+        self.assertEqual(r.returncode, 0, r.stderr or r.stdout)
 
 
 try:
     from aiohttp.test_utils import AioHTTPTestCase
     _HAS_AIOHTTP = True
 except ImportError:
+    AioHTTPTestCase = unittest.TestCase
     _HAS_AIOHTTP = False
 
 
@@ -124,15 +180,19 @@ class WorldClockApiTests(AioHTTPTestCase):
 
         if str(PLUGINS_PY.parent) not in sys.path:
             sys.path.insert(0, str(PLUGINS_PY.parent))
+        import thinksmart_plugins
+        thinksmart_plugins._CACHE.update({'path': '', 'sig': None, 'flags': None})
         self.home_mod = _load_mod('ts_home_wc_test', HOME_PY)
-        self.home_mod.STATE_DIR = self._tpath
-        self.home_mod.INBOX_PATH = self._tpath / 'messages.json'
+        self.home_mod.STATE = self._tpath
+        self.home_mod.MSG_PATH = self._tpath / 'messages.json'
         self.inbox = self.home_mod.Inbox(self._tpath / 'messages.json')
         self.cd_store = self.home_mod.CountdownStore(self._tpath / 'countdowns.json')
         return self.home_mod.make_app(self.inbox, self.cd_store)
 
     async def asyncTearDown(self):
         await super().asyncTearDown()
+        import thinksmart_plugins
+        thinksmart_plugins._CACHE.update({'path': '', 'sig': None, 'flags': None})
         if self._old_plg is None:
             os.environ.pop('THINKSMART_PLUGINS_FILE', None)
         else:
@@ -198,6 +258,61 @@ class WorldClockApiTests(AioHTTPTestCase):
         thinksmart_plugins._CACHE.update({'path': '', 'sig': None, 'flags': None})
         r_off = await self.client.post('/api/home/worldclock', headers=h, json={'action': 'add', 'tz': 'Australia/Sydney'})
         self.assertEqual(r_off.status, 503)
+
+    async def test_worldclock_validation_and_disk_reload(self):
+        h = {'Host': '127.0.0.1:8095'}
+
+        # Invalid IANA timezones rejected cleanly
+        for bad_tz in ('Foo/Bar', 'Asia/FakeCity', 123, ''):
+            r_bad = await self.client.post('/api/home/worldclock', headers=h, json={'action': 'add', 'tz': bad_tz})
+            self.assertEqual(r_bad.status, 400, f'expected 400 for {bad_tz!r}')
+
+        # Strict type checks on move and set_hour12
+        for bad_move in (
+            {'action': 'move', 'tz': 'Asia/Tokyo', 'to': True},
+            {'action': 'move', 'tz': 'Asia/Tokyo', 'dir': True},
+            {'action': 'move', 'tz': 'Asia/Tokyo', 'dir': 1.5},
+            {'action': 'move', 'tz': 'Asia/Tokyo', 'dir': '1'},
+        ):
+            r_m = await self.client.post('/api/home/worldclock', headers=h, json=bad_move)
+            self.assertEqual(r_m.status, 400, bad_move)
+
+        r_mv = await self.client.post('/api/home/worldclock', headers=h, json={'action': 'move', 'tz': 'Asia/Tokyo', 'dir': -1})
+        self.assertEqual(r_mv.status, 200)
+        self.assertEqual((await r_mv.json())['cities'][0], 'Asia/Tokyo')
+
+        for bad_h12 in ('false', 1, None):
+            r_h = await self.client.post('/api/home/worldclock', headers=h, json={'action': 'set_hour12', 'hour12': bad_h12})
+            self.assertEqual(r_h.status, 400, repr(bad_h12))
+
+        # set_cities rejects invalid entries and enforces 16-city limit
+        r_sc_bad = await self.client.post('/api/home/worldclock', headers=h, json={'action': 'set_cities', 'cities': ['Asia/Shanghai', 'Invalid/Zone']})
+        self.assertEqual(r_sc_bad.status, 400)
+
+        sixteen = [
+            'Asia/Shanghai', 'Asia/Tokyo', 'Asia/Seoul', 'Asia/Singapore',
+            'Asia/Dubai', 'Europe/London', 'Europe/Paris', 'Europe/Berlin',
+            'America/New_York', 'America/Los_Angeles', 'America/Chicago', 'America/Toronto',
+            'Australia/Sydney', 'Pacific/Auckland', 'America/Sao_Paulo', 'Africa/Cairo',
+        ]
+        r_16 = await self.client.post('/api/home/worldclock', headers=h, json={'action': 'set_cities', 'cities': sixteen})
+        self.assertEqual(r_16.status, 200)
+        self.assertEqual(len((await r_16.json())['cities']), 16)
+        r_17 = await self.client.post('/api/home/worldclock', headers=h, json={'action': 'add', 'tz': 'Asia/Bangkok'})
+        self.assertEqual(r_17.status, 400)
+
+        # External file replacement (e.g. backup restore) invalidates in-memory cache and updates ETag
+        r1 = await self.client.get('/api/home/worldclock', headers=h)
+        self.assertEqual(r1.status, 200)
+        et1 = r1.headers.get('ETag')
+        wc_file = self._tpath / 'worldclock.json'
+        wc_file.write_text(json.dumps({'version': 1, 'hour12': True, 'cities': ['Asia/Shanghai', 'Europe/London']}), encoding='utf-8')
+        r2 = await self.client.get('/api/home/worldclock', headers={**h, 'If-None-Match': et1})
+        self.assertEqual(r2.status, 200)
+        j2 = await r2.json()
+        self.assertTrue(j2['hour12'])
+        self.assertEqual(j2['cities'], ['Asia/Shanghai', 'Europe/London'])
+        self.assertNotEqual(r2.headers.get('ETag'), et1)
 
 
 if __name__ == '__main__':

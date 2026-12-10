@@ -168,7 +168,7 @@ PLUGIN_SPECS = (
         'admin_view': '',
         'port': 7890,
     },
-    # Group 2: toolbox (4 features)
+    # Group 2: toolbox (5 features)
     {
         'id': 'calc',
         'kind': 'feature',
@@ -484,7 +484,9 @@ _NAV_PAGE_ALIASES = {
     'dict': 'dictionary', '词典': 'dictionary', '英语词典': 'dictionary', '查单词': 'dictionary',
     'sched': 'schedule', 'timetable': 'schedule', '课表': 'schedule', '课程表': 'schedule',
     'currency': 'fx', 'exchange': 'fx', '汇率': 'fx', '汇率换算': 'fx',
-    'wc': 'worldclock', 'world_clock': 'worldclock', 'world-clock': 'worldclock', 'timezone': 'worldclock', '世界时钟': 'worldclock', '世界时间': 'worldclock', '时区': 'worldclock', '全球时间': 'worldclock',
+    'wc': 'worldclock', 'world_clock': 'worldclock', 'world-clock': 'worldclock', 'timezone': 'worldclock',
+    '世界时钟': 'worldclock', '世界时间': 'worldclock', '全球时间': 'worldclock', '全球时钟': 'worldclock',
+    '时区': 'worldclock', '时区换算': 'worldclock', '查时差': 'worldclock', '时差': 'worldclock',
     'focus': 'timer', '计时': 'timer', '计时器': 'timer', '专注': 'timer', '番茄钟': 'timer',
     '睡眠': 'sleep', '助眠': 'sleep',
     'alarm': 'alarms', '闹钟': 'alarms',
@@ -505,7 +507,7 @@ def plugin_for_nav_page(page: str) -> str | None:
         ('服务器', 'server'), ('讲题', 'tutor'), ('计算器', 'calculator'),
         ('词典', 'dictionary'), ('单词', 'dictionary'), ('音标', 'dictionary'),
         ('课表', 'schedule'), ('课程表', 'schedule'), ('汇率', 'fx'),
-        ('世界时钟', 'worldclock'), ('世界时间', 'worldclock'), ('全球时间', 'worldclock'), ('时区', 'worldclock'),
+        ('世界时钟', 'worldclock'), ('世界时间', 'worldclock'), ('全球时间', 'worldclock'), ('全球时钟', 'worldclock'), ('时区', 'worldclock'), ('时差', 'worldclock'),
         ('计时', 'timer'), ('专注', 'timer'), ('睡眠', 'sleep'), ('助眠', 'sleep'),
         ('闹钟', 'alarms'), ('吃药', 'checkins'), ('打卡', 'checkins'), ('倒数日', 'countdown'),
         ('工具箱', 'tools'),

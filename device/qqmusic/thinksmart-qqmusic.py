@@ -4408,6 +4408,7 @@ class QQMusicEngine:
         self._proc = None
         self._proc2 = None
         self._pacat = None
+        self._dur_probe_proc = None
         self._active_nas_tickets = set()
         self._gen = 0
         self._starting_gen = -1
@@ -7346,8 +7347,14 @@ class QQMusicEngine:
         explicit_local = src_norm in ('local', 'usb') or ('u盘' in raw_ql or ('本地' in raw_ql and not any(w in raw_ql for w in ('广播', '电台', '调频'))))
         explicit_subsonic = (
             src_norm in ('subsonic', 'nas', 'navidrome', 'fnmusic', 'fnos', 'smb')
-            or any(k in raw_ql for k in ('nas', '群晖', '飞牛', '飞牛音乐', 'fnos', 'smb', '局域网', '私有曲库', 'navidrome', 'subsonic'))
-            or (bool(sub_name_l) and len(sub_name_l) >= 2 and sub_name_l in raw_ql)
+            or (
+                (
+                    re.search(r'(?<![a-z0-9])(?:nas|smb|fnos|fnmusic|navidrome|subsonic)(?![a-z0-9])', raw_ql)
+                    and not re.search(r'(?<![a-z0-9])lil\s+nas(?![a-z0-9])', raw_ql)
+                )
+                or any(k in raw_ql for k in ('群晖', '飞牛', '飞牛音乐', '局域网', '私有曲库'))
+                or (bool(sub_name_l) and len(sub_name_l) >= 2 and sub_name_l in raw_ql)
+            )
         )
         if not explicit_song and not explicit_local and not explicit_subsonic:
             matched_radio_id = match_radio_voice_query(raw_q, q)
@@ -7376,9 +7383,14 @@ class QQMusicEngine:
         if explicit_subsonic:
             if not sub_pub.get('active'):
                 return {'ok': False, 'error': '私有曲库尚未启用，请在「设置 → 音乐」配置 NAS 曲库'}
-            sub_pat = r'(?i)navidrome|subsonic|fnmusic|fnos|smb|飞牛音乐|飞牛|nas|群晖|局域网|私有曲库'
+            pats = ['navidrome', 'subsonic', 'fnmusic', 'fnos', 'smb', '飞牛音乐', '飞牛', 'nas', '群晖', '局域网', '私有曲库']
             if sub_pub.get('name') and len(str(sub_pub['name']).strip()) >= 2:
-                sub_pat += '|' + re.escape(str(sub_pub['name']).strip())
+                pats.append(str(sub_pub['name']).strip())
+            pats.sort(key=len, reverse=True)
+            _latin_tok = frozenset({'navidrome', 'subsonic', 'fnmusic', 'fnos', 'smb', 'nas'})
+            sub_pat = '(?i)(?:' + '|'.join(
+                (rf'(?<![a-z0-9]){re.escape(p)}(?![a-z0-9])' if p.lower() in _latin_tok else re.escape(p)) for p in pats
+            ) + r')(?:音乐|共享|文件夹|曲库)?'
             sq = re.sub(r'^(?:里的|里|的)+', '', re.sub(sub_pat, '', q).strip()).strip()
             if any(k in raw_ql for k in ('收藏', '红心', '喜欢')):
                 sub_tr = subsonic.get_playlist_tracks(cfg_now, 'subsonic:starred')
@@ -7856,6 +7868,7 @@ class QQMusicEngine:
     def _stop_proc_locked(self) -> bool:
         self._gen += 1
         p2 = getattr(self, '_proc2', None)
+        dp = getattr(self, '_dur_probe_proc', None)
         had_proc = self._proc is not None or p2 is not None or self._pacat is not None
         active_tickets = getattr(self, '_active_nas_tickets', None)
         if active_tickets:
@@ -7863,7 +7876,7 @@ class QQMusicEngine:
                 for tkt in active_tickets:
                     _NAS_STREAMS.pop(tkt, None)
             active_tickets.clear()
-        for p in (self._proc, p2, self._pacat):
+        for p in (self._proc, p2, self._pacat, dp):
             if p is not None:
                 try:
                     p.kill()
@@ -7872,6 +7885,7 @@ class QQMusicEngine:
         self._proc = None
         self._proc2 = None
         self._pacat = None
+        self._dur_probe_proc = None
         return had_proc
 
     def _start_current_track(self, seek_sec: float = 0.0, expected_gen: int = None):
@@ -8136,27 +8150,57 @@ class QQMusicEngine:
                 _NAS_STREAMS[ticket] = (cfg, sid, str(cfg.get('quality_level') or 'lossless'))
         if self._safe_dur(track.get('duration')) <= 0:
             def _probe_nas_dur(g=gen, tk=ticket, s_id=sid, nas_c=cfg):
+                proc = None
                 try:
-                    cp = subprocess.run(
-                        ['ffprobe', '-v', 'error', '-http_proxy', '', '-protocol_whitelist', 'http,tcp',
-                         '-show_entries', 'format=duration',
-                         '-of', 'default=noprint_wrappers=1:nokey=1',
-                         f'http://127.0.0.1:8091/internal/nas-stream/{tk}'],
-                        capture_output=True, text=True, timeout=6.0,
-                    )
-                    raw_d = (cp.stdout or '').strip().splitlines()
+                    with self._lock:
+                        if g != self._gen or not self.playing or self.paused:
+                            return
+                        old_p = getattr(self, '_dur_probe_proc', None)
+                        if old_p is not None:
+                            with contextlib.suppress(Exception):
+                                old_p.kill()
+                            self._dur_probe_proc = None
+                        proc = subprocess.Popen(
+                            ['ffprobe', '-v', 'error', '-threads', '1', '-http_proxy', '',
+                             '-rw_timeout', '5000000', '-probesize', '131072', '-analyzeduration', '500000',
+                             '-protocol_whitelist', 'http,tcp', '-format_whitelist', _NAS_AUDIO_FORMATS,
+                             '-show_entries', 'format=duration',
+                             '-of', 'default=noprint_wrappers=1:nokey=1',
+                             f'http://127.0.0.1:8091/internal/nas-stream/{tk}'],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                        )
+                        self._dur_probe_proc = proc
+                    try:
+                        out_s, _ = proc.communicate(timeout=6.0)
+                    except subprocess.TimeoutExpired:
+                        with contextlib.suppress(Exception):
+                            proc.kill()
+                            proc.communicate(timeout=1.0)
+                        return
+                    raw_d = (out_s or '').strip().splitlines()
                     val = float(raw_d[0]) if raw_d else 0.0
                     dur_i = int(round(val)) if (math.isfinite(val) and 0 < val < 86400) else 0
                     if dur_i > 0:
+                        saved = False
                         with self._lock:
                             if g == self._gen and 0 <= self.index < len(self.queue):
                                 cur_t = self.queue[self.index]
                                 if str(cur_t.get('subsonic_id') or '') == s_id:
                                     cur_t['duration'] = dur_i
-                            track['duration'] = dur_i
+                                    track['duration'] = dur_i
+                                    self.queue_seq += 1
+                                    self._cached_q_seq = 0
+                                    saved = True
+                        if saved:
+                            self.save_session(defer=True)
                         subsonic.cache_track_duration(nas_c, s_id, dur_i)
                 except Exception:
                     pass
+                finally:
+                    if proc is not None:
+                        with self._lock:
+                            if getattr(self, '_dur_probe_proc', None) is proc:
+                                self._dur_probe_proc = None
             threading.Thread(target=_probe_nas_dur, daemon=True, name='nas-dur-probe').start()
         try:
             self._decode_worker(gen, track, seek_sec, ticket=ticket, nas_config=cfg)
@@ -8937,7 +8981,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                         fut.result().close()
                 opening.add_done_callback(close_late)
                 raise
-            except (OSError, RuntimeError, ValueError):
+            except Exception:
                 raise web.HTTPBadGateway() from None
             try:
                 with _NAS_STREAM_LOCK:
@@ -8946,6 +8990,8 @@ def make_app(ctrl_pool=None) -> web.Application:
                 passthrough = ('Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges')
                 headers = {key: source.headers[key] for key in passthrough if key in source.headers}
                 headers['Cache-Control'] = 'no-store'
+                if source.status == 416:
+                    return web.Response(status=416, headers=headers)
                 stream = web.StreamResponse(status=source.status, headers=headers)
                 await stream.prepare(req)
                 if req.method == 'GET':
@@ -8967,7 +9013,9 @@ def make_app(ctrl_pool=None) -> web.Application:
                     if aborted and req.transport is not None:
                         req.transport.close()
                 return stream
-            except OSError:
+            except asyncio.CancelledError:
+                raise
+            except Exception:
                 if req.transport is not None:
                     req.transport.close()
                 return stream

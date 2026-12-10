@@ -5105,14 +5105,20 @@ function renderSettings(j, keep) {
     $('qqWakeEn').checked = qq.wake !== false;
     $('qqWakeTime').value = qq.wake_time || '06:30';
     const sb = qq.subsonic || {};
+    cfgUi.subSaved = {
+      proto: ['subsonic', 'fnmusic', 'smb'].includes(sb.protocol) ? sb.protocol : 'subsonic',
+      url: String(sb.url || '').trim(),
+      user: String(sb.username || '').trim(),
+      hasPw: !!sb.has_password,
+    };
     $('subEnabled').checked = !!sb.enabled;
     $('subRawStream').checked = sb.raw_stream !== false;
-    $('subProto').value = ['subsonic', 'fnmusic', 'smb'].includes(sb.protocol) ? sb.protocol : 'subsonic';
+    $('subProto').value = cfgUi.subSaved.proto;
     $('subUrl').value = sb.url || '';
     $('subName').value = sb.name || 'NAS音乐';
     $('subUser').value = sb.username || '';
     $('subPass').value = '';
-    syncAdminSubProtoUi(sb.has_password);
+    syncAdminSubProtoUi();
   }
   const sbMeta = qq.subsonic || {};
   const sbPill = $('subStatePill');
@@ -5734,14 +5740,21 @@ $('btnSaveQqQuality').addEventListener('click', e => runBtnSave(e.currentTarget,
   sleep_volume: Math.max(5, Math.min(60, Math.round(numOr('qqSleepVolInp', 25)))),
 }));
 
-function syncAdminSubProtoUi(hasPw) {
+function syncAdminSubProtoUi() {
   const p = $('subProto') ? $('subProto').value : 'subsonic';
+  const curUrl = ($('subUrl') ? $('subUrl').value : '').trim();
+  const curUser = ($('subUser') ? $('subUser').value : '').trim();
+  const sv = cfgUi.subSaved || { proto: 'subsonic', url: '', user: '', hasPw: false };
+  const canKeepPw = !!(sv.hasPw && p === sv.proto && curUrl === sv.url && curUser === sv.user);
   if ($('subRawWrap')) $('subRawWrap').style.display = p === 'subsonic' ? '' : 'none';
   if ($('subUrl')) $('subUrl').placeholder = p === 'smb' ? 'smb://192.168.1.10/music' : (p === 'fnmusic' ? 'http://192.168.1.10:5666' : 'http://192.168.50.10:4533');
   if ($('subUser')) $('subUser').placeholder = p === 'smb' ? '可选，匿名共享可留空' : (p === 'fnmusic' ? '飞牛 fnOS 用户名' : 'Navidrome 用户名');
-  if ($('subPass')) $('subPass').placeholder = hasPw ? '已保存（留空不变，输入则更新）' : (p === 'smb' ? '可选，匿名共享可留空' : '输入登录密码');
+  if ($('subPass')) $('subPass').placeholder = canKeepPw ? '已保存（留空不变，输入则更新）' : (p === 'smb' ? '可选，匿名共享可留空' : '输入登录密码');
 }
-if ($('subProto')) $('subProto').addEventListener('change', () => syncAdminSubProtoUi(false));
+for (const _sid of ['subProto', 'subUrl', 'subUser']) {
+  const _el = $(_sid);
+  if (_el) _el.addEventListener(_sid === 'subProto' ? 'change' : 'input', syncAdminSubProtoUi);
+}
 
 function _subsonicPayload(extra) {
   const out = {
@@ -5764,10 +5777,10 @@ $('btnTestSubsonic').addEventListener('click', async e => {
   btn.disabled = true;
   btn.textContent = '测试中…';
   try {
-    const j = await api('api/qqmusic/subsonic', { method: 'POST', json: _subsonicPayload({ action: 'test' }), timeout: 12000 });
+    const j = await api('api/qqmusic/subsonic', { method: 'POST', json: _subsonicPayload({ action: 'test' }), timeout: 15000 });
     const ver = j.server_version ? `（${j.server_type || 'OpenSubsonic'} ${j.server_version}）` : '';
     $('subStateNote').textContent = `连接成功${ver}，曲库可正常访问。`;
-    toast(`OpenSubsonic 连接成功${ver}`);
+    toast(`${j.server_type || 'NAS'} 连接成功${ver}`);
   } catch (err) {
     $('subStateNote').textContent = `连接测试失败：${err.message}`;
     toast(err.message);

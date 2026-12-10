@@ -655,10 +655,17 @@
   /* ---- 音乐（独立一栏） ---- */
   const subDraft = {
     dirty: false, enabled: false, protocol: 'subsonic', name: 'NAS音乐', url: '', username: '',
-    password: '', hasPassword: false, rawStream: true, passVisible: false,
+    password: '', hasPassword: false, savedProtocol: 'subsonic', savedUrl: '', savedUsername: '',
+    rawStream: true, passVisible: false,
     busy: false, statusMsg: '', statusKind: '',
   };
   let subInputsBuilt = false;
+  function subCanKeepSavedPw() {
+    const p = subDraft.protocol || 'subsonic';
+    const u = ($('subUrl') ? $('subUrl').value : subDraft.url).trim();
+    const usr = ($('subUser') ? $('subUser').value : subDraft.username).trim();
+    return !!(subDraft.hasPassword && p === (subDraft.savedProtocol || 'subsonic') && u === (subDraft.savedUrl || '').trim() && usr === (subDraft.savedUsername || '').trim());
+  }
   function subProtoMeta(proto) {
     if (proto === 'fnmusic') {
       return {
@@ -697,17 +704,19 @@
   }
   function syncSubDraftFromData(sub) {
     const s = sub && typeof sub === 'object' ? sub : {};
+    const srvProto = ['subsonic', 'fnmusic', 'smb'].includes(s.protocol) ? s.protocol : 'subsonic';
+    subDraft.savedProtocol = srvProto;
+    subDraft.savedUrl = s.url || '';
+    subDraft.savedUsername = s.username || '';
+    subDraft.hasPassword = !!s.has_password;
     if (!subDraft.dirty && !subDraft.busy) {
       subDraft.enabled = !!s.enabled;
-      subDraft.protocol = ['subsonic', 'fnmusic', 'smb'].includes(s.protocol) ? s.protocol : 'subsonic';
+      subDraft.protocol = srvProto;
       subDraft.name = s.name || 'NAS音乐';
       subDraft.url = s.url || '';
       subDraft.username = s.username || '';
       subDraft.password = '';
-      subDraft.hasPassword = !!s.has_password;
       subDraft.rawStream = s.raw_stream !== false;
-    } else {
-      subDraft.hasPassword = !!s.has_password;
     }
   }
   function paintSubsonic() {
@@ -735,7 +744,7 @@
         + `<div class="sub-field full"><small id="subUrlLbl">${esc(pm.urlLbl)}</small><input class="sub-inp" id="subUrl" type="text" maxlength="256" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${esc(pm.urlPh)}"></div>`
         + `<div class="sub-field"><small>曲库显示名称</small><input class="sub-inp" id="subName" type="text" maxlength="32" data-kb-lang="zh" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="NAS音乐"></div>`
         + `<div class="sub-field"><small id="subUserLbl">${esc(pm.userLbl)}</small><input class="sub-inp" id="subUser" type="text" maxlength="128" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${esc(pm.userPh)}"></div>`
-        + `<div class="sub-field full"><small id="subPassLbl">${esc(pm.passLbl)}</small><div class="sub-pass-wrap"><input class="sub-inp" id="subPass" type="${subDraft.passVisible ? 'text' : 'password'}" maxlength="128" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${subDraft.hasPassword ? '已保存（留空不变，输入则更新）' : esc(pm.passPh)}"><button type="button" class="sub-eye" id="subEyeBtn" data-c="sub-eye">${subDraft.passVisible ? '隐藏' : '显示'}</button></div></div>`
+        + `<div class="sub-field full"><small id="subPassLbl">${esc(pm.passLbl)}</small><div class="sub-pass-wrap"><input class="sub-inp" id="subPass" type="${subDraft.passVisible ? 'text' : 'password'}" maxlength="128" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${subCanKeepSavedPw() ? '已保存（留空不变，输入则更新）' : esc(pm.passPh)}"><button type="button" class="sub-eye" id="subEyeBtn">${subDraft.passVisible ? '隐藏' : '显示'}</button></div></div>`
         + `</div></div>`
         + `<div class="rw" id="subRawRow" style="${subDraft.protocol === 'subsonic' ? '' : 'display:none'}"><div class="lb"><b>无损原盘直出（format=raw）</b><span>推荐开启，FLAC/WAV 不经服务器转码直通设备解码</span></div>`
         + `<button type="button" class="switch" id="subRawSw" role="switch" aria-checked="${subDraft.rawStream ? 'true' : 'false'}" aria-label="无损原盘直出" data-c="sub-raw" data-next="${subDraft.rawStream ? '0' : '1'}"><i></i></button></div>`
@@ -746,16 +755,28 @@
       $('subName').value = subDraft.name;
       $('subUser').value = subDraft.username;
       $('subPass').value = subDraft.password;
+      const syncPassPh = () => {
+        const pe = $('subPass');
+        if (!pe) return;
+        const mMeta = subProtoMeta(subDraft.protocol);
+        pe.placeholder = subCanKeepSavedPw() ? '已保存（留空不变，输入则更新）' : mMeta.passPh;
+      };
       const onSubInp = () => {
         subDraft.url = $('subUrl').value;
         subDraft.name = $('subName').value;
         subDraft.username = $('subUser').value;
         subDraft.password = $('subPass').value;
         subDraft.dirty = true;
+        syncPassPh();
       };
       for (const id of ['subUrl', 'subName', 'subUser', 'subPass']) {
         $(id).addEventListener('input', onSubInp);
       }
+      if ($('subEyeBtn')) $('subEyeBtn').addEventListener('pointerdown', e => {
+        e.preventDefault();
+        subDraft.passVisible = !subDraft.passVisible;
+        paintSubsonic();
+      });
       return;
     }
     const card = $('subCard');
@@ -790,7 +811,7 @@
     if (passEl) {
       const wantType = subDraft.passVisible ? 'text' : 'password';
       if (passEl.type !== wantType) passEl.type = wantType;
-      passEl.placeholder = subDraft.hasPassword ? '已保存（留空不变，输入则更新）' : pm.passPh;
+      passEl.placeholder = subCanKeepSavedPw() ? '已保存（留空不变，输入则更新）' : pm.passPh;
     }
     if (eyeEl) eyeEl.textContent = subDraft.passVisible ? '隐藏' : '显示';
     const ae = document.activeElement;
@@ -1451,6 +1472,7 @@
       const next = b.dataset.next === '1';
       postOta({ action: 'config', config: { auto_update: next } }, next ? '已开启凌晨 03:30 空闲自动更新' : '已关闭凌晨自动更新');
     } else if (c === 'sub-proto') {
+      if (subDraft.busy) return;
       const nextProto = b.dataset.val;
       if (['subsonic', 'fnmusic', 'smb'].includes(nextProto) && subDraft.protocol !== nextProto) {
         subDraft.protocol = nextProto;
@@ -1466,7 +1488,7 @@
       paintSubsonic();
       const hasUrl = !!($('subUrl') ? $('subUrl').value : subDraft.url).trim();
       const hasUser = !!($('subUser') ? $('subUser').value : subDraft.username).trim();
-      const hasPw = !!($('subPass') ? $('subPass').value : subDraft.password) || subDraft.hasPassword;
+      const hasPw = !!($('subPass') ? $('subPass').value : subDraft.password) || subCanKeepSavedPw();
       const ready = subDraft.protocol === 'smb' ? hasUrl : (hasUrl && hasUser && hasPw);
       if (!subDraft.enabled || ready) {
         postSubsonic('save', prevEn);
@@ -1476,9 +1498,6 @@
     } else if (c === 'sub-raw') {
       subDraft.rawStream = b.dataset.next === '1';
       subDraft.dirty = true;
-      paintSubsonic();
-    } else if (c === 'sub-eye') {
-      subDraft.passVisible = !subDraft.passVisible;
       paintSubsonic();
     } else if (c === 'sub-test') {
       postSubsonic('test');

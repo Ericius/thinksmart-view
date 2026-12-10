@@ -131,7 +131,7 @@ def _resolve_dfs(raw_io):
     :param raw_io: The SMBRawIO to resolve the DFS path for.
     :return: A new Open for each DFS target that was resolved.
     """
-    if not raw_io.fd.tree_connect.is_dfs_share:
+    if ClientConfig().skip_dfs or not raw_io.fd.tree_connect.is_dfs_share:
         return
 
     # Path is on a DFS root that is linked to another server.

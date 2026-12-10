@@ -54,8 +54,9 @@ try:
 except (RuntimeError, ValueError):
     pass
 import time
+import zoneinfo
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import aiohttp
 from aiohttp import web
@@ -7405,10 +7406,15 @@ def make_app(inbox=None, countdowns=None):
 
     # ---------- 学习工具箱：世界时钟（多城市时区列表 + 12/24小时制持久化） ----------
     wc_path = eff_state / 'worldclock.json'
+    _PROD_WC_PATH = Path('/var/lib/thinksmart-home/worldclock.json')
     wc_lock = asyncio.Lock()
-    wc_memo = {'data': None, 'etag': None, 'body': None}
+    wc_memo = {'data': None, 'etag': None, 'body': None, 'sig': None, 'checked_mono': 0.0}
     wc_memo_lock = threading.Lock()
     _RE_IANA_TZ = re.compile(r'^[A-Za-z][A-Za-z0-9_+-]{0,20}(?:/[A-Za-z0-9_+-]{1,32}){1,2}$')
+    try:
+        _VALID_IANA_TZS = frozenset(zoneinfo.available_timezones())
+    except Exception:
+        _VALID_IANA_TZS = frozenset()
     _DEFAULT_WC_CITIES = [
         'Asia/Shanghai',
         'Asia/Tokyo',
@@ -7419,10 +7425,18 @@ def make_app(inbox=None, countdowns=None):
     ]
 
     def _norm_wc_tz(v) -> str:
-        s = str(v or '').strip()
+        if not isinstance(v, str):
+            return ''
+        s = v.strip()
         if not s or len(s) > 64 or not _RE_IANA_TZ.match(s):
             return ''
-        return s
+        if _VALID_IANA_TZS:
+            return s if s in _VALID_IANA_TZS else ''
+        try:
+            ZoneInfo(s)
+            return s
+        except (ZoneInfoNotFoundError, KeyError, ValueError):
+            return ''
 
     def _norm_wc_data(raw) -> dict:
         if not isinstance(raw, dict):
@@ -7443,9 +7457,14 @@ def make_app(inbox=None, countdowns=None):
             cities = list(_DEFAULT_WC_CITIES)
         return {'version': 1, 'hour12': hour12, 'cities': cities}
 
-    def _load_worldclock() -> dict:
+    def _load_worldclock(force: bool = False) -> dict:
         with wc_memo_lock:
-            if wc_memo['data'] is not None:
+            now_m = time.monotonic()
+            if not force and wc_path == _PROD_WC_PATH and wc_memo['data'] is not None and (now_m - wc_memo['checked_mono']) < 1.5:
+                return wc_memo['data']
+            cur_sig = _reg_file_sig(wc_path)
+            wc_memo['checked_mono'] = now_m
+            if wc_memo['data'] is not None and wc_memo['sig'] == cur_sig:
                 return wc_memo['data']
             try:
                 raw = json.loads(_read_regular_bytes(wc_path, 32768, private=True).decode('utf-8'))
@@ -7453,24 +7472,40 @@ def make_app(inbox=None, countdowns=None):
             except Exception:
                 data = _norm_wc_data(None)
             wc_memo['data'] = data
+            wc_memo['sig'] = cur_sig
             wc_memo['etag'] = None
             wc_memo['body'] = None
             return data
 
+    def _wc_fast_cached() -> dict | None:
+        if wc_path != _PROD_WC_PATH:
+            return None
+        with wc_memo_lock:
+            if wc_memo['data'] is not None and (time.monotonic() - wc_memo['checked_mono']) < 1.5:
+                return wc_memo['data']
+        return None
+
     async def _save_worldclock(data: dict):
         norm = _norm_wc_data(data)
-        await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, wc_path, norm)
+        def _write_and_sig():
+            _write_private_json(wc_path, norm)
+            return _reg_file_sig(wc_path)
+        new_sig = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_and_sig)
         with wc_memo_lock:
             wc_memo['data'] = norm
+            wc_memo['sig'] = new_sig
+            wc_memo['checked_mono'] = time.monotonic()
             wc_memo['etag'] = None
             wc_memo['body'] = None
 
     async def worldclock_api(request):
         if request.method == 'GET':
-            d = _load_worldclock() if wc_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_worldclock)
+            fast = _wc_fast_cached()
+            d = fast if fast is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_worldclock, False)
             with wc_memo_lock:
+                cur_d = wc_memo['data'] if wc_memo['data'] is not None else d
                 if wc_memo['body'] is None:
-                    raw_b = json.dumps({'ok': True, **d}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                    raw_b = json.dumps({'ok': True, **cur_d}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
                     wc_memo['body'] = raw_b
                     wc_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
                 et = wc_memo['etag']
@@ -7484,7 +7519,7 @@ def make_app(inbox=None, countdowns=None):
         body = await body_of(request)
         act = str(body.get('action') or '').strip()
         async with wc_lock:
-            cur = _load_worldclock() if wc_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_worldclock)
+            cur = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_worldclock, True)
             data = {'version': 1, 'hour12': bool(cur.get('hour12', False)), 'cities': list(cur.get('cities') or [])}
             if act == 'add':
                 tz = _norm_wc_tz(body.get('tz'))
@@ -7505,30 +7540,47 @@ def make_app(inbox=None, countdowns=None):
                     raise web.HTTPBadRequest()
                 idx = data['cities'].index(tz)
                 if 'to' in body:
-                    try:
-                        dst = max(0, min(len(data['cities']) - 1, int(body.get('to'))))
-                    except (TypeError, ValueError):
+                    raw_to = body.get('to')
+                    if isinstance(raw_to, bool) or not isinstance(raw_to, int):
                         raise web.HTTPBadRequest()
+                    dst = max(0, min(len(data['cities']) - 1, raw_to))
                 else:
-                    try:
-                        step = int(body.get('dir', 0))
-                    except (TypeError, ValueError):
+                    raw_dir = body.get('dir', 0)
+                    if isinstance(raw_dir, bool) or not isinstance(raw_dir, int):
                         raise web.HTTPBadRequest()
-                    dst = max(0, min(len(data['cities']) - 1, idx + (-1 if step < 0 else (1 if step > 0 else 0))))
+                    dst = max(0, min(len(data['cities']) - 1, idx + (-1 if raw_dir < 0 else (1 if raw_dir > 0 else 0))))
                 if dst != idx:
                     data['cities'].pop(idx)
                     data['cities'].insert(dst, tz)
             elif act == 'set_hour12':
-                data['hour12'] = bool(body.get('hour12', False))
-            elif act == 'set_cities':
-                if not isinstance(body.get('cities'), list):
+                raw_h12 = body.get('hour12')
+                if not isinstance(raw_h12, bool):
                     raise web.HTTPBadRequest()
-                data = _norm_wc_data({'hour12': data['hour12'], 'cities': body.get('cities')})
+                data['hour12'] = raw_h12
+            elif act == 'set_cities':
+                raw_cities = body.get('cities')
+                if not isinstance(raw_cities, list):
+                    raise web.HTTPBadRequest()
+                seen = set()
+                cleaned = []
+                for item in raw_cities:
+                    tz = _norm_wc_tz(item)
+                    if not tz:
+                        raise web.HTTPBadRequest()
+                    if tz not in seen:
+                        seen.add(tz)
+                        cleaned.append(tz)
+                if len(cleaned) > 16:
+                    return web.json_response({'ok': False, 'error': '最多添加 16 个城市'}, status=400)
+                data['cities'] = cleaned
             elif act == 'reset':
                 data['cities'] = list(_DEFAULT_WC_CITIES)
             else:
                 raise web.HTTPBadRequest()
-            await _save_worldclock(data)
+            with wc_memo_lock:
+                has_file = bool(wc_memo.get('sig') and wc_memo['sig'][1] not in (None, 'bad'))
+            if data != cur or not has_file:
+                await _save_worldclock(data)
             return web.json_response({'ok': True, **data})
 
     # ---------- 闹钟留言：吃药提醒（和闹铃一样按 HH:MM 到点响铃语音播报 + 饭前饭后次数管理） ----------

@@ -108,7 +108,8 @@ if rt.is_dir():
             with tarfile.open(ap, "r:gz") as tf:
                 assert len(tf.getmembers()) > 0, ap
             rt_count += 1
-print(f"CHECK_OK: directories=16 py_ast_ok={checked} runtime_archives={rt_count}")
+dir_count = len([d for d in (root / "vendor").iterdir() if d.is_dir()]) if (root / "vendor").is_dir() else 0
+print(f"CHECK_OK: directories=19 py_ast_ok={checked} vendor_pkgs={dir_count} runtime_archives={rt_count}")
 PY
   fi
   for sh in "$SCRIPT_DIR"/install.sh "$SCRIPT_DIR"/kiosk/diagnose-wake.sh "$SCRIPT_DIR"/intercom/thinksmart-intercom-tunnel*.sh "$SCRIPT_DIR"/system/bin/*.sh "$SCRIPT_DIR"/system/sbin/*.sh; do
@@ -153,7 +154,7 @@ install -d -m 0755 \
 RUNTIME_DIR="$SCRIPT_DIR/runtime"
 if [ -d "$RUNTIME_DIR" ]; then
   MISSING_APT=()
-  for pkg in python3-dbus python3-gi uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode; do
+  for pkg in python3-dbus python3-gi python3-cryptography uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode; do
     if ! dpkg -s "$pkg" >/dev/null 2>&1; then
       MISSING_APT+=("$pkg")
     fi
@@ -429,6 +430,7 @@ chown -R root:root \
   /opt/thinksmart/client/1.0.0-self \
   /opt/thinksmart-addons/vendor \
   /usr/local/share/thinksmart-{home,qqmusic,monitor,study,tutor,admin,intercom,kiosk}
+chmod -R a+rX /opt/thinksmart-addons/vendor
 compgen -G "/opt/thinksmart-addons/test_*.py" >/dev/null && chown root:root /opt/thinksmart-addons/test_*.py || true
 
 # 4. 系统配置、音频规则、udev 与 systemd 单元

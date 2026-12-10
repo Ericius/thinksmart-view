@@ -2153,7 +2153,10 @@
   })();
   const WC_LOCAL_TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } })();
   const wcFmtCache = new Map();
+  const wcDstCache = new Map();
+  const _WC_NO_DST_ZONES = new Set(['Africa/Casablanca', 'Africa/El_Aaiun']);
   const WC_WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  let wcKbLearned = false;
 
   function wcCityMeta(tz) {
     const m = WC_MAP.get(tz);
@@ -2164,13 +2167,17 @@
 
   function wcGetFmt(tz) {
     let f = wcFmtCache.get(tz);
-    if (!f) {
+    if (f) {
+      wcFmtCache.delete(tz);
+      wcFmtCache.set(tz, f);
+    } else {
       f = new Intl.DateTimeFormat('en-US', {
         timeZone: tz,
         year: 'numeric', month: '2-digit', day: '2-digit',
         hour: '2-digit', minute: '2-digit', second: '2-digit',
         weekday: 'short', hourCycle: 'h23',
       });
+      if (wcFmtCache.size >= 96) wcFmtCache.delete(wcFmtCache.keys().next().value);
       wcFmtCache.set(tz, f);
     }
     return f;
@@ -2192,12 +2199,20 @@
   }
 
   function wcIsDst(date, tz, curOff) {
+    if (_WC_NO_DST_ZONES.has(tz)) return false;
     try {
       const y = date.getUTCFullYear();
-      const jan = wcParts(new Date(Date.UTC(y, 0, 1, 12, 0, 0)), tz);
-      const jul = wcParts(new Date(Date.UTC(y, 6, 1, 12, 0, 0)), tz);
-      if (!jan || !jul || jan.offsetMin === jul.offsetMin) return false;
-      return curOff === Math.max(jan.offsetMin, jul.offsetMin);
+      const key = `${y}|${tz}`;
+      let span = wcDstCache.get(key);
+      if (!span) {
+        const jan = wcParts(new Date(Date.UTC(y, 0, 1, 12, 0, 0)), tz);
+        const jul = wcParts(new Date(Date.UTC(y, 6, 1, 12, 0, 0)), tz);
+        const dstOff = (jan && jul && jan.offsetMin !== jul.offsetMin) ? Math.max(jan.offsetMin, jul.offsetMin) : null;
+        span = { dstOff };
+        if (wcDstCache.size >= 128) wcDstCache.delete(wcDstCache.keys().next().value);
+        wcDstCache.set(key, span);
+      }
+      return span.dstOff !== null && curOff === span.dstOff;
     } catch (e) {
       return false;
     }
@@ -2206,6 +2221,7 @@
   function wcFmtHours(mins) {
     const abs = Math.abs(mins);
     const h = Math.floor(abs / 60), m = abs % 60;
+    if (!h) return `${m} 分钟`;
     if (!m) return `${h} 小时`;
     if (m === 30) return `${h}.5 小时`;
     return `${h} 小时 ${m} 分`;
@@ -2218,7 +2234,7 @@
     return m ? `UTC${sign}${h}:${String(m).padStart(2, '0')}` : `UTC${sign}${h}`;
   }
 
-  function wcCompute(date, tz, hour12, localDayNum, localOffMin) {
+  function wcCompute(date, tz, hour12, localDayNum, localOffMin, needDst = true) {
     const p = wcParts(date, tz);
     if (!p) return null;
     let hh = p.h, ampm = '';
@@ -2228,15 +2244,16 @@
     }
     const hm = `${String(hh).padStart(2, '0')}:${String(p.mi).padStart(2, '0')}`;
     const dDiff = p.dayNum - localDayNum;
-    const rel = dDiff === 0 ? '今天' : (dDiff === 1 ? '明天' : (dDiff === -1 ? '昨天' : `${p.mo}月${p.d}日`));
-    const dateStr = `${rel} · ${p.mo}月${p.d}日 ${WC_WEEK[p.wdIdx]}`;
+    const relMap = { '-2': '前天', '-1': '昨天', '0': '今天', '1': '明天', '2': '后天' };
+    const rel = relMap[String(dDiff)];
+    const dateStr = rel ? `${rel} · ${p.mo}月${p.d}日 ${WC_WEEK[p.wdIdx]}` : `${p.mo}月${p.d}日 ${WC_WEEK[p.wdIdx]}`;
     const diffMin = p.offsetMin - localOffMin;
     const isLocal = tz === WC_LOCAL_TZ;
     const diffStr = isLocal
       ? '本地时间'
       : (diffMin === 0 ? '与本地同区' : (diffMin > 0 ? `快 ${wcFmtHours(diffMin)}` : `慢 ${wcFmtHours(diffMin)}`));
     const phase = (p.h >= 7 && p.h <= 17) ? 'day' : ((p.h >= 5 && p.h < 7) || (p.h >= 18 && p.h <= 19) ? 'twi' : 'night');
-    const dst = wcIsDst(date, tz, p.offsetMin);
+    const dst = needDst ? wcIsDst(date, tz, p.offsetMin) : false;
     return { hm, ampm, dateStr, diffStr, utcStr: wcFmtUtc(p.offsetMin), dst, phase, isLocal };
   }
 
@@ -2256,9 +2273,10 @@
   async function ensureWorldClock() {
     if (stTool.wcLoaded) return;
     if (!wcLoading) {
+      const seq0 = wcSaveSeq;
       wcLoading = apiGetCached('/api/home/worldclock')
         .then(j => {
-          if (j && Array.isArray(j.cities)) {
+          if (seq0 === wcSaveSeq && j && Array.isArray(j.cities)) {
             stTool.wcCities = j.cities.slice();
             stTool.wcHour12 = !!j.hour12;
             stTool.wcLoaded = true;
@@ -2275,14 +2293,16 @@
     try {
       const r = await api('/api/home/worldclock', payload);
       tlGetEtags.delete('/api/home/worldclock');
-      if (seq === wcSaveSeq && r && Array.isArray(r.cities)) {
+      if (seq !== wcSaveSeq) return null;
+      if (r && Array.isArray(r.cities)) {
         stTool.wcCities = r.cities.slice();
         stTool.wcHour12 = !!r.hour12;
+        if (!stTool.wcCities.length) stTool.wcManage = false;
         stTool.wcLoaded = true;
       }
       return r;
     } catch (e) {
-      toast((e && e.message) || '保存世界时钟失败');
+      if (seq === wcSaveSeq) toast((e && e.message) || '保存世界时钟失败');
       return null;
     }
   }
@@ -2304,10 +2324,16 @@
     }, delay);
   }
 
+  function wcLocalRef(nowReal, refTarget) {
+    const localDayNum = Math.floor(Date.UTC(nowReal.getFullYear(), nowReal.getMonth(), nowReal.getDate()) / 86400000);
+    const localOffMin = -(refTarget || nowReal).getTimezoneOffset();
+    return { localDayNum, localOffMin };
+  }
+
   function updateWcTimes() {
+    const nowReal = new Date();
     const target = wcTargetDate();
-    const localDayNum = Math.floor(Date.UTC(target.getFullYear(), target.getMonth(), target.getDate()) / 86400000);
-    const localOffMin = -target.getTimezoneOffset();
+    const { localDayNum, localOffMin } = wcLocalRef(nowReal, target);
     const stat = $('wcScrubStat');
     if (stat) {
       stat.textContent = wcScrubStatusText();
@@ -2318,7 +2344,7 @@
     const sld = $('wcSlider');
     if (sld && +sld.value !== stTool.wcOffsetMin) sld.value = String(stTool.wcOffsetMin);
     document.querySelectorAll('#wcGrid [data-wctz]').forEach(card => {
-      const info = wcCompute(target, card.dataset.wctz, stTool.wcHour12, localDayNum, localOffMin);
+      const info = wcCompute(target, card.dataset.wctz, stTool.wcHour12, localDayNum, localOffMin, true);
       if (!info) return;
       card.classList.toggle('is-night', info.phase === 'night');
       const ico = card.querySelector('.wc-ico');
@@ -2326,6 +2352,8 @@
         ico.className = `wc-ico ${info.phase}`;
         ico.innerHTML = info.phase === 'day' ? ICO_SUN : (info.phase === 'twi' ? ICO_TWI : ICO_MOON);
       }
+      const dstEl = card.querySelector('.wc-dst');
+      if (dstEl) dstEl.style.display = info.dst ? '' : 'none';
       const tm = card.querySelector('.wc-time');
       if (tm) tm.innerHTML = `${esc(info.hm)}${info.ampm ? `<span class="wc-ampm">${esc(info.ampm)}</span>` : ''}`;
       const utc = card.querySelector('.wc-utc');
@@ -2335,19 +2363,43 @@
       const df = card.querySelector('.wc-diff');
       if (df) df.textContent = info.diffStr;
     });
+    const pickRef = wcLocalRef(nowReal, nowReal);
     document.querySelectorAll('#wcPickGrid [data-wcpick]').forEach(btn => {
-      const info = wcCompute(target, btn.dataset.wcpick, stTool.wcHour12, localDayNum, localOffMin);
+      const tz = btn.dataset.wcpick;
+      const info = wcCompute(nowReal, tz, stTool.wcHour12, pickRef.localDayNum, pickRef.localOffMin, false);
+      if (!info) return;
+      const sub = btn.querySelector('.wc-pick-l span');
+      if (sub) sub.textContent = `${wcCityMeta(tz).country} · ${info.utcStr}`;
       const b = btn.querySelector('.wc-pick-r b');
-      if (info && b) b.textContent = info.ampm ? `${info.ampm} ${info.hm}` : info.hm;
+      if (b) b.textContent = info.ampm ? `${info.ampm} ${info.hm}` : info.hm;
     });
+  }
+
+  function wcLearnCityWords() {
+    if (wcKbLearned) return;
+    wcKbLearned = true;
+    const words = [];
+    for (const c of WC_CITIES) {
+      for (const part of String(c.zh || '').split('/')) {
+        const w = part.trim();
+        if (w && w.length >= 2) words.push(w);
+      }
+      const country = String(c.country || '').trim();
+      if (country && country.length >= 2) words.push(country);
+    }
+    kbLearnWords(words);
+  }
+
+  function wcSyncActivePage() {
+    return tlOpen() && $('toolPage').dataset.tool === 'worldclock';
   }
 
   function renderWcPane(opt) {
     const pane = $('tlWcPane');
     if (!pane) return;
+    const nowReal = new Date();
     const target = wcTargetDate();
-    const localDayNum = Math.floor(Date.UTC(target.getFullYear(), target.getMonth(), target.getDate()) / 86400000);
-    const localOffMin = -target.getTimezoneOffset();
+    const { localDayNum, localOffMin } = wcLocalRef(nowReal, target);
 
     const topBar = `
       <div class="tl-subbar wc-bar" id="wcTopBar">
@@ -2365,6 +2417,8 @@
       </div>`;
 
     if (stTool.wcView === 'add') {
+      wcLearnCityWords();
+      let wcComp = '';
       const cats = [
         ['hot', '热门城市'],
         ['all', `全部 ${WC_CITIES.length}`],
@@ -2375,7 +2429,9 @@
       ];
       const q = stTool.wcQuery.trim().toLowerCase();
       const buildPickHtml = () => {
-        const qNow = stTool.wcQuery.trim().toLowerCase();
+        const pickNow = new Date();
+        const pickRef = wcLocalRef(pickNow, pickNow);
+        const qNow = (stTool.wcQuery + wcComp).trim().toLowerCase();
         const addedSet = new Set(stTool.wcCities);
         const list = WC_CITIES.filter(c => {
           if (qNow) return c.zh.toLowerCase().includes(qNow) || c.en.toLowerCase().includes(qNow) || c.country.toLowerCase().includes(qNow) || c.py.toLowerCase().includes(qNow) || c.tz.toLowerCase().includes(qNow);
@@ -2394,7 +2450,7 @@
         }
         return list.length ? `<div class="wc-pick-grid" id="wcPickGrid">${list.map(c => {
           const added = addedSet.has(c.tz);
-          const info = wcCompute(target, c.tz, stTool.wcHour12, localDayNum, localOffMin);
+          const info = wcCompute(pickNow, c.tz, stTool.wcHour12, pickRef.localDayNum, pickRef.localOffMin, false);
           const tDisp = info ? (info.ampm ? `${info.ampm} ${info.hm}` : info.hm) : '--:--';
           return `<button type="button" class="wc-pick-item${added ? ' added' : ''}" data-wcpick="${esc(c.tz)}">
             <div class="wc-pick-l"><b>${esc(c.zh)}</b><span>${esc(c.country)} · ${esc(info ? info.utcStr : c.tz)}</span></div>
@@ -2405,7 +2461,7 @@
       paint(pane, topBar + `
         <section class="tl-card wc-add-card">
           <div class="wc-add-top">
-            <input type="text" class="wc-search" id="wcSearchInp" value="${esc(stTool.wcQuery)}" placeholder="输入城市、国家或拼音，如 海法 / 旧金山 / London / niuyue…">
+            <input type="text" class="wc-search" id="wcSearchInp" maxlength="32" data-kb-lang="zh" enterkeyhint="search" autocomplete="off" spellcheck="false" value="${esc(stTool.wcQuery)}" placeholder="输入城市、国家或拼音，如 海法 / 旧金山 / London / niuyue…">
             <button type="button" class="tl-tag" id="wcSearchClr" style="display:${q ? 'inline-flex' : 'none'}">清空</button>
             <button type="button" class="tl-tag" id="wcResetBtn">恢复默认 6 城</button>
           </div>
@@ -2419,32 +2475,50 @@
       const refreshPick = () => {
         const wrap = $('wcPickWrap');
         if (wrap) wrap.innerHTML = buildPickHtml();
+        const hasQ = !!(stTool.wcQuery + wcComp).trim();
         const clr = $('wcSearchClr');
-        if (clr) clr.style.display = stTool.wcQuery.trim() ? 'inline-flex' : 'none';
+        if (clr) clr.style.display = hasQ ? 'inline-flex' : 'none';
         const cb = $('wcCatBar');
         if (cb) {
-          const hasQ = !!stTool.wcQuery.trim();
           cb.querySelectorAll('[data-wcg]').forEach(b => b.classList.toggle('wc-on', !hasQ && stTool.wcAddGrp === b.dataset.wcg));
         }
       };
       const inp = $('wcSearchInp');
-      if (inp) inp.addEventListener('input', () => {
-        stTool.wcQuery = inp.value;
-        refreshPick();
-      });
+      const blurSearch = () => { if (inp && document.activeElement === inp) inp.blur(); };
+      if (inp) {
+        inp.addEventListener('input', () => {
+          wcComp = '';
+          stTool.wcQuery = inp.value;
+          refreshPick();
+        });
+        inp.addEventListener('tskb-compose', e => {
+          wcComp = String((e && e.detail && e.detail.text) || '');
+          refreshPick();
+        });
+        inp.addEventListener('blur', () => {
+          if (wcComp) {
+            wcComp = '';
+            refreshPick();
+          }
+        });
+      }
       if ($('wcSearchClr')) bindFastPress($('wcSearchClr'), () => {
+        wcComp = '';
         stTool.wcQuery = '';
-        if ($('wcSearchInp')) $('wcSearchInp').value = '';
+        if (inp) inp.value = '';
         refreshPick();
       });
       if ($('wcResetBtn')) bindFastPress($('wcResetBtn'), async () => {
+        blurSearch();
         const r = await postWorldClock({ action: 'reset' });
-        if (r) { toast('已恢复默认 6 个城市'); renderWcPane({ keep: true }); }
+        if (r && wcSyncActivePage()) { toast('已恢复默认 6 个城市'); renderWcPane({ keep: true }); }
       });
       fastTap($('wcCatBar'), '[data-wcg]', el => {
+        blurSearch();
+        wcComp = '';
         stTool.wcQuery = '';
         stTool.wcAddGrp = el.dataset.wcg;
-        if ($('wcSearchInp')) $('wcSearchInp').value = '';
+        if (inp) inp.value = '';
         refreshPick();
       });
       if ($('wcPickWrap')) $('wcPickWrap').addEventListener('click', async e => {
@@ -2454,21 +2528,25 @@
         const exists = stTool.wcCities.includes(tz);
         if (!exists && stTool.wcCities.length >= 16) { toast('最多添加 16 个城市'); return; }
         const r = await postWorldClock({ action: exists ? 'remove' : 'add', tz });
-        if (r) {
-          toast(exists ? `已移除 ${wcCityMeta(tz).zh}` : `已添加 ${wcCityMeta(tz).zh}`);
-          refreshPick();
-          const tabBtn = document.querySelector('#wcTopBar [data-wcv="clocks"]');
-          if (tabBtn) tabBtn.textContent = `我的时钟 (${stTool.wcCities.length})`;
+        if (!r || !wcSyncActivePage()) return;
+        toast(exists ? `已移除 ${wcCityMeta(tz).zh}` : `已添加 ${wcCityMeta(tz).zh}`);
+        if (stTool.wcView === 'clocks') {
+          renderWcPane({ keep: true });
+          return;
         }
+        refreshPick();
+        const tabBtn = document.querySelector('#wcTopBar [data-wcv="clocks"]');
+        if (tabBtn) tabBtn.textContent = `我的时钟 (${stTool.wcCities.length})`;
       });
       return;
     }
 
     const total = stTool.wcCities.length;
+    if (!total && stTool.wcManage) stTool.wcManage = false;
     const cardsHtml = total
       ? `<div class="wc-grid${total <= 4 ? ' few' : ''}" id="wcGrid">${stTool.wcCities.map((tz, i) => {
           const meta = wcCityMeta(tz);
-          const info = wcCompute(target, tz, stTool.wcHour12, localDayNum, localOffMin);
+          const info = wcCompute(target, tz, stTool.wcHour12, localDayNum, localOffMin, true);
           if (!info) return '';
           const ico = info.phase === 'day' ? ICO_SUN : (info.phase === 'twi' ? ICO_TWI : ICO_MOON);
           const acts = stTool.wcManage ? `
@@ -2481,7 +2559,7 @@
             <div class="wc-hd">
               <span class="wc-ico ${info.phase}">${ico}</span>
               <div class="wc-city-wrap"><b class="wc-city">${esc(meta.zh)}</b><span class="wc-country">${esc(meta.country)}</span></div>
-              ${info.dst ? '<span class="wc-dst">夏令时</span>' : ''}
+              <span class="wc-dst"${info.dst ? '' : ' style="display:none"'}>夏令时</span>
             </div>
             <div class="wc-time-row">
               <div class="wc-time num">${esc(info.hm)}${info.ampm ? `<span class="wc-ampm">${esc(info.ampm)}</span>` : ''}</div>
@@ -2532,20 +2610,20 @@
     if ($('wcEmptyAdd')) bindFastPress($('wcEmptyAdd'), () => { stTool.wcView = 'add'; renderWcPane(); });
     if ($('wcEmptyReset')) bindFastPress($('wcEmptyReset'), async () => {
       const r = await postWorldClock({ action: 'reset' });
-      if (r) renderWcPane();
+      if (r && wcSyncActivePage()) renderWcPane();
     });
     if ($('wcGrid')) $('wcGrid').addEventListener('click', async e => {
       const del = e.target.closest('[data-wcdel]');
       if (del) {
         const tz = del.dataset.wcdel;
         const r = await postWorldClock({ action: 'remove', tz });
-        if (r) { toast(`已移除 ${wcCityMeta(tz).zh}`); renderWcPane({ keep: true }); }
+        if (r && wcSyncActivePage()) { toast(`已移除 ${wcCityMeta(tz).zh}`); renderWcPane({ keep: true }); }
         return;
       }
       const mv = e.target.closest('[data-wcmv]');
       if (mv && !mv.disabled) {
         const r = await postWorldClock({ action: 'move', tz: mv.dataset.wcmv, dir: +mv.dataset.wcdir });
-        if (r) renderWcPane({ keep: true });
+        if (r && wcSyncActivePage()) renderWcPane({ keep: true });
       }
     });
   }
@@ -2553,6 +2631,8 @@
   function bindWcTopBar() {
     fastTap($('wcTopBar'), '[data-wcv]', el => {
       if (stTool.wcView === el.dataset.wcv) return;
+      const actEl = document.activeElement;
+      if ($('tlWcPane') && $('tlWcPane').contains(actEl) && typeof actEl.blur === 'function') actEl.blur();
       stTool.wcView = el.dataset.wcv;
       if (stTool.wcView === 'add') stTool.wcManage = false;
       renderWcPane();
@@ -2560,15 +2640,29 @@
     fastTap($('wcTopBar'), '[data-wch12]', async el => {
       const next = el.dataset.wch12 === '1';
       if (stTool.wcHour12 === next) return;
+      const prev = stTool.wcHour12;
       stTool.wcHour12 = next;
-      renderWcPane({ keep: true });
-      await postWorldClock({ action: 'set_hour12', hour12: next });
+      const syncH12Ui = () => {
+        document.querySelectorAll('#wcTopBar [data-wch12]').forEach(b => b.classList.toggle('on', (b.dataset.wch12 === '1') === stTool.wcHour12));
+        updateWcTimes();
+      };
+      syncH12Ui();
+      const seqSent = wcSaveSeq + 1;
+      const r = await postWorldClock({ action: 'set_hour12', hour12: next });
+      if (!r && wcSyncActivePage() && wcSaveSeq === seqSent) {
+        stTool.wcHour12 = prev;
+        syncH12Ui();
+      }
     });
     if ($('wcManageBtn')) bindFastPress($('wcManageBtn'), () => {
       stTool.wcManage = !stTool.wcManage;
       renderWcPane({ keep: true });
     });
   }
+
+  window.resetWorldClockPreview = () => {
+    stTool.wcOffsetMin = 0;
+  };
 
   window.cancelStudyIme = () => {
     if (dcIme && dcIme.py) { setDictPy(''); return true; }
@@ -2587,6 +2681,22 @@
     if (tool === 'worldclock') {
       startWcTimer();
       updateWcTimes();
+      const seq0 = wcSaveSeq;
+      const prevSig = JSON.stringify([stTool.wcHour12, stTool.wcCities]);
+      apiGetCached('/api/home/worldclock').then(j => {
+        if (seq0 !== wcSaveSeq || !j || !Array.isArray(j.cities)) return;
+        stTool.wcCities = j.cities.slice();
+        stTool.wcHour12 = !!j.hour12;
+        stTool.wcLoaded = true;
+        if (wcSyncActivePage() && JSON.stringify([stTool.wcHour12, stTool.wcCities]) !== prevSig) {
+          if (stTool.wcView === 'add' && $('wcSearchInp') && document.activeElement === $('wcSearchInp')) {
+            const tabBtn = document.querySelector('#wcTopBar [data-wcv="clocks"]');
+            if (tabBtn) tabBtn.textContent = `我的时钟 (${stTool.wcCities.length})`;
+          } else {
+            renderWcPane({ keep: true });
+          }
+        }
+      }).catch(() => {});
       return;
     }
     if (tool === 'sched') {
@@ -2642,10 +2752,22 @@
     if (tab !== 'worldclock') stopWcTimer();
     if (tab !== 'dict') stopDictAudio();
     if (tab === 'worldclock') {
+      const firstInit = !stTool.wcLoaded;
+      const prevSig = JSON.stringify([stTool.wcHour12, stTool.wcCities]);
       renderWcPane();
       startWcTimer();
       await ensureWorldClock();
-      if (tlOpen() && $('toolPage').dataset.tool === 'worldclock') renderWcPane({ keep: true });
+      if (wcSyncActivePage()) {
+        const nextSig = JSON.stringify([stTool.wcHour12, stTool.wcCities]);
+        if (firstInit || nextSig !== prevSig) {
+          if (stTool.wcView === 'add' && $('wcSearchInp') && document.activeElement === $('wcSearchInp')) {
+            const tabBtn = document.querySelector('#wcTopBar [data-wcv="clocks"]');
+            if (tabBtn) tabBtn.textContent = `我的时钟 (${stTool.wcCities.length})`;
+          } else {
+            renderWcPane({ keep: true });
+          }
+        }
+      }
       return;
     }
     if (tab === 'fx') {

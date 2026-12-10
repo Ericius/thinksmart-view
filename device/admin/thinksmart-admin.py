@@ -3882,13 +3882,15 @@ class Admin:
                 raise ApiError(fmt_net_err(e, '大屏音乐服务'), 502)
         d = await json_body(request, 8192)
         act = str(d.get('action') or 'save').strip().lower()
+        if act not in ('save', 'test'):
+            raise ApiError('不支持的操作类型', 400)
         payload = {k: v for k, v in d.items() if k != 'action'}
         endpoint = '/api/music/subsonic/test' if act == 'test' else '/api/music/subsonic/config'
         try:
             async with self.sess.post(
                 QQ_API + endpoint,
                 json=payload,
-                timeout=aiohttp.ClientTimeout(total=10, sock_connect=2),
+                timeout=aiohttp.ClientTimeout(total=14, sock_connect=2),
             ) as r:
                 rj = json.loads((await read_resp_bounded(r, 32768)).decode('utf-8'))
                 if r.status >= 400 or not rj.get('ok'):
@@ -5083,7 +5085,7 @@ class Admin:
             'configured': sub_cfg_ok,
             'active': bool(raw_sub_d.get('enabled') and sub_cfg_ok),
             'name': str(raw_sub_d.get('name') or 'NAS音乐')[:32],
-            'url': str(raw_sub_d.get('url') or '')[:256],
+            'url': str(raw_sub_d.get('url') or '')[:512],
             'username': str(raw_sub_d.get('username') or '')[:128],
             'has_password': bool(raw_sub_d.get('subsonic_password')),
             'raw_stream': raw_sub_d.get('raw_stream') is not False,
@@ -9386,6 +9388,16 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                 old_obj = read_json(target, None)
                 if isinstance(parsed, dict) and isinstance(old_obj, dict):
                     parsed = _merge_keep_secrets(parsed, old_obj)
+                    if arc == 'qqmusic/config.json':
+                        p_sub = parsed.get('subsonic')
+                        o_sub = old_obj.get('subsonic')
+                        if isinstance(p_sub, dict) and isinstance(o_sub, dict):
+                            p_key = (str(p_sub.get('protocol') or 'subsonic'), str(p_sub.get('url') or ''), str(p_sub.get('username') or ''))
+                            o_key = (str(o_sub.get('protocol') or 'subsonic'), str(o_sub.get('url') or ''), str(o_sub.get('username') or ''))
+                            if p_key != o_key:
+                                p_sub['subsonic_password'] = ''
+                                if p_key[0] != 'smb':
+                                    p_sub['enabled'] = False
                     json_dirty = True
             if arc == 'admin/wan_access.json' and isinstance(parsed, dict) and parsed.get('enabled'):
                 if not eff_auth_active:

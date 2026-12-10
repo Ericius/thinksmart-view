@@ -14,6 +14,7 @@ import json
 import re
 import secrets
 import socket
+import sys
 import threading
 import time
 import urllib.error
@@ -70,12 +71,14 @@ def clear_caches() -> None:
         _STAR_CACHE.clear()
     with _PLAYLIST_LOCK:
         _PLAYLIST_CACHE.clear()
-    with contextlib.suppress(Exception):
-        import thinksmart_fnmusic as fnm
-        fnm.clear_caches()
-    with contextlib.suppress(Exception):
-        import thinksmart_smb_music as smbm
-        smbm.clear_caches()
+    fnm = sys.modules.get('thinksmart_fnmusic')
+    if fnm is not None and hasattr(fnm, 'clear_caches'):
+        with contextlib.suppress(Exception):
+            fnm.clear_caches()
+    smbm = sys.modules.get('thinksmart_smb_music')
+    if smbm is not None and hasattr(smbm, 'clear_caches'):
+        with contextlib.suppress(Exception):
+            smbm.clear_caches()
 
 
 def _extract_sub_dict(cfg: object) -> dict:
@@ -929,7 +932,7 @@ def set_star(cfg: object, song_id: str, on: bool, timeout: float = 4.0) -> dict[
 
 def scrobble(cfg: object, song_id: str, submission: bool = True, timeout: float = 3.0) -> bool:
     sub = _extract_sub_dict(cfg)
-    if not is_subsonic_active(sub):
+    if _protocol_of(sub) != 'subsonic' or not is_subsonic_active(sub):
         return False
     if _protocol_of(sub) != 'subsonic':
         return False
@@ -950,7 +953,7 @@ def scrobble(cfg: object, song_id: str, submission: bool = True, timeout: float 
 
 def build_stream_url(cfg: object, song_id: str, quality_level: str = 'lossless', *, resolve_dns: bool = True) -> str | None:
     sub = _extract_sub_dict(cfg)
-    if not is_subsonic_active(sub):
+    if _protocol_of(sub) != 'subsonic' or not is_subsonic_active(sub):
         return None
     sid = str(song_id or '').strip()
     if not _SONG_ID_RE.fullmatch(sid):
@@ -975,7 +978,7 @@ def is_valid_configured_stream_url(cfg: object, url: object) -> bool:
     if not isinstance(url, str) or not url.strip():
         return False
     sub = _extract_sub_dict(cfg)
-    if not is_subsonic_active(sub):
+    if _protocol_of(sub) != 'subsonic' or not is_subsonic_active(sub):
         return False
     base, err = validate_subsonic_url(sub.get('url') or '', resolve_dns=True)
     if err or not base:
@@ -1004,14 +1007,19 @@ def cache_track_duration(cfg: object, song_id: str, duration_sec: int) -> None:
 def open_stream(cfg: object, song_id: str, quality: str, byte_range: str = '', timeout: float = 8.0):
     """Open the authenticated NAS stream without exposing credentials to the decoder."""
     sub = _extract_sub_dict(cfg)
+    if not is_subsonic_active(sub):
+        raise ValueError('NAS 曲库未启用或配置不完整')
+    sid = str(song_id or '').strip()
+    if not _SONG_ID_RE.fullmatch(sid):
+        raise ValueError('无效歌曲编号')
     proto = _protocol_of(sub)
     if proto == 'fnmusic':
         import thinksmart_fnmusic as fnm
-        return fnm.open_stream(sub, song_id, byte_range=byte_range, timeout=timeout)
+        return fnm.open_stream(sub, sid, byte_range=byte_range, timeout=timeout)
     if proto == 'smb':
         import thinksmart_smb_music as smbm
-        return smbm.open_stream(sub, song_id, byte_range=byte_range, timeout=timeout)
-    url = build_stream_url(cfg, song_id, quality, resolve_dns=False)
+        return smbm.open_stream(sub, sid, byte_range=byte_range, timeout=timeout)
+    url = build_stream_url(cfg, sid, quality, resolve_dns=False)
     if not url:
         raise ValueError('NAS 曲库未启用或曲目编号无效')
     headers = {'User-Agent': 'ThinkSmart-View-Music/1.0', 'Accept-Encoding': 'identity'}
