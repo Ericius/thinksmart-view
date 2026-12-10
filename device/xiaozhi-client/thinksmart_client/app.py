@@ -320,6 +320,7 @@ class Client:
             self.screensaver = normalize_screensaver(None)
         self.screen.saver_after = self._saver_after_seconds()
         self.screen.saver_night_skip = bool(self.screensaver['enabled'] and self.screensaver['night_skip'])
+        self.screen.saver_style = self.screensaver['style']
         self.screen.idle = self._screen_off_seconds()   # written by start()'s release()
         self.hub_seen = 0.0           # monotonic: last answer from the hub's HTTP side (health check)
         self.keys = Keys(on_step=self.volume_step, on_mic=self._on_mic)
@@ -2017,6 +2018,7 @@ class Client:
             self._saver_after_seconds(),
             bool(self.screensaver['enabled'] and self.screensaver['night_skip']),
             idle_seconds=self._screen_off_seconds(),
+            style=self.screensaver['style'],
         )
         if not self.screensaver['enabled'] and self.screen_phase == 'saver':
             self.screen_phase = 'awake'
@@ -2057,11 +2059,14 @@ class Client:
             eff_style = style
         else:
             eff_style = self.screensaver['style']
-        is_night = bool(getattr(getattr(self, 'screen', None), 'dimmed', False) or self._in_saver_night())
+        in_night_fn = getattr(self, '_in_saver_night', Client._in_saver_night)
+        is_night = bool(getattr(getattr(self, 'screen', None), 'dimmed', False) or in_night_fn())
         self.screen_phase = 'saver'
         self.screen_night = is_night
         self._preview_style = eff_style
         self._screen_preview = True
+        if hasattr(self.screen, 'saver_preview_style'):
+            self.screen.saver_preview_style = eff_style
         self.screen.preview_screensaver()
         self.events.publish('screen', {'phase': 'saver', 'night': is_night, 'style': eff_style, 'preview': True, 'reason': 'preview'})
         return {'phase': 'saver', 'style': eff_style}
@@ -2168,14 +2173,14 @@ class Client:
         reason = str(latest.get('reason') or '')[:32]
         self.screen_phase = phase
         self.screen_night = night if phase != 'awake' else False
-        if phase != 'saver':
+        is_preview = (reason == 'preview' and phase in ('saver', 'blank'))
+        if phase == 'awake' or (phase == 'blank' and not is_preview):
             self._preview_style = None
             self._screen_preview = False
-        elif reason == 'preview':
+        elif is_preview:
             self._screen_preview = True
         else:
             self._screen_preview = False
-        is_preview = (phase == 'saver' and reason == 'preview')
         eff_style = (getattr(self, '_preview_style', None) or self.screensaver['style']) if is_preview else self.screensaver['style']
         payload = {
             'phase': phase,

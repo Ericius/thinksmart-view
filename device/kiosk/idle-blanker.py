@@ -42,6 +42,7 @@ BACKLIGHT_PATH   = "/sys/class/backlight/backlight/brightness"
 MAX_BRIGHTNESS   = 4095
 MIN_BRIGHTNESS   = 2000     # readable automatic floor; WLED goes dark below ~1200
 BLANK_BRIGHTNESS = 10
+PHYSICAL_BLANK_BRIGHTNESS = 0   # hardware WLED cutoff (MOD_EN=0), activated ONLY by pure-black screensaver
 DIM_BRIGHTNESS   = 1600     # sleep hours (WLED goes dark below ~1200)
 MANUAL_MIN       = 1400     # the user's 0% (hint "brightness"); thinksmart-client mirrors it
 NIGHT_FROM, NIGHT_TO = (0, 0), (6, 30)   # 11-12: the night, every day
@@ -63,6 +64,7 @@ BLANK_PAINT_GRACE_SEC = 0.55
 SAVER_TOUCH_DEFER_SEC = 0.70
 SAVER_PREVIEW_GRACE_SEC = 0.65
 SAVER_KEEP_GRACE_SEC = 0.80
+SAVER_BLACK_SWIPE_BLANK_SEC = 2.0
 _TOUCH_EVENT_RDEVS = set()
 _EXTRA_SELECT_FDS = []
 PROC_ROOT       = Path("/proc")
@@ -770,11 +772,14 @@ def _run_loop(fds, preview=None):
     timeout       = IDLE_TIMEOUT   # shortened after a conversation, back to normal on touch
     saver_after   = 0              # seconds before entering Stage-1 pure-black clock screensaver, 0: off
     saver_night_skip = False
+    saver_style   = "flip"
+    saver_preview_style = ""
     saver_active  = False
     saver_is_preview = False
     saver_started_at = None
     saver_touch_wake_at = None
     saver_touch_ignore_until = 0.0
+    black_blank_at = None
     dark_since    = None
     last_dark_poll = None
     night_view    = False          # evaluated on first tick so pre-existing night-view applies NIGHT_LEVEL
@@ -796,7 +801,12 @@ def _run_loop(fds, preview=None):
     def awake_brightness():
         return NIGHT_LEVEL if night_hold else normal_brightness()
 
+    def _active_saver_style():
+        return saver_preview_style if (saver_is_preview and saver_preview_style) else saver_style
+
     def _dim_for_saver(bl):
+        if _active_saver_style() == "black":
+            return MANUAL_MIN
         if bl <= MANUAL_MIN:
             return MANUAL_MIN
         return max(MANUAL_MIN, MANUAL_MIN + round((bl - MANUAL_MIN) * SAVER_BRIGHTNESS_RATIO))
@@ -805,7 +815,7 @@ def _run_loop(fds, preview=None):
         return _dim_for_saver(awake_brightness())
 
     def enter_saver(why, reason="idle"):
-        nonlocal saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, target_brightness
+        nonlocal saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, target_brightness
         if blanked:
             return
         logger.info(f"{why} -- entering pure-black screensaver")
@@ -814,6 +824,7 @@ def _run_loop(fds, preview=None):
         now_s = time.monotonic()
         saver_started_at = now_s
         saver_touch_wake_at = None
+        black_blank_at = None
         saver_touch_ignore_until = (now_s + SAVER_PREVIEW_GRACE_SEC) if reason == "preview" else 0.0
         sv_bl = saver_brightness()
         set_brightness(sv_bl)
@@ -821,9 +832,10 @@ def _run_loop(fds, preview=None):
         notify_screen_phase("saver", night=bool(night_hold or in_saver_night()), reason=reason)
 
     def exit_saver(why, restore_bl=True):
-        nonlocal saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, target_brightness, last_wake
+        nonlocal saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, target_brightness, last_wake
         saver_touch_wake_at = None
         saver_touch_ignore_until = 0.0
+        black_blank_at = None
         saver_is_preview = False
         if not saver_active:
             return
@@ -837,16 +849,18 @@ def _run_loop(fds, preview=None):
             target_brightness = awake_bl
             last_wake = None if switched_to_auto else time.monotonic()
 
-    def enter_blank(why, night=False, reason="idle"):
-        nonlocal blanked, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, last_blank_clock_min, clock_pulse_until
-        logger.info(f"{why} -- blanking screen")
-        if set_brightness(BLANK_BRIGHTNESS):
+    def enter_blank(why, night=False, reason="idle", physical=False):
+        nonlocal blanked, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, last_blank_clock_min, clock_pulse_until
+        target_bl = PHYSICAL_BLANK_BRIGHTNESS if physical else BLANK_BRIGHTNESS
+        logger.info(f"{why} -- blanking screen" + (" (physical backlight off)" if physical else ""))
+        if set_brightness(target_bl):
             blanked = True
             saver_active = False
             saver_is_preview = False
             saver_started_at = None
             saver_touch_wake_at = None
-            saver_touch_ignore_until = 0.0
+            black_blank_at = None
+            saver_touch_ignore_until = (time.monotonic() + SAVER_PREVIEW_GRACE_SEC) if reason == "preview" else 0.0
             last_blank_clock_min = int(time.time() // 60)
             notified = notify_screen_phase("blank", night=bool(night), reason=reason)
             if notified:
@@ -885,7 +899,7 @@ def _run_loop(fds, preview=None):
     prev_overlay_active = False
 
     def wake(why):
-        nonlocal blanked, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, dark_since, last_dark_poll, last_wake, target_brightness, night_hold, clock_pulse_until
+        nonlocal blanked, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, dark_since, last_dark_poll, last_wake, target_brightness, night_hold, clock_pulse_until
         night_hold = bool(night_view or in_night())
         logger.info(f"{why} -- restoring brightness" + (" (night: lowest)" if night_hold else ""))
         last_wake = None if switched_to_auto else time.monotonic()
@@ -895,6 +909,7 @@ def _run_loop(fds, preview=None):
         saver_started_at = None
         saver_touch_wake_at = None
         saver_touch_ignore_until = 0.0
+        black_blank_at = None
         last_dark_poll = None
         w_lux = read_als()
         if w_lux is not None and w_lux >= SAVER_DARK_LUX + 0.08:
@@ -909,7 +924,7 @@ def _run_loop(fds, preview=None):
     def _tick():
         nonlocal switched_to_auto, last_rescan, last_logged_hold_to, preview_level, mode_sig, mode_data, hint_mtime, hint_seq, last_blank_seq, last_saver_preview_seq, last_saver_keep_seq
         nonlocal client_level, dim, manual, night_hold, last_als, last_wake, idle_timeout, timeout, last_input, hold, ui_hold
-        nonlocal saver_after, saver_night_skip, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, dark_since, last_dark_poll
+        nonlocal saver_after, saver_night_skip, saver_style, saver_preview_style, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, dark_since, last_dark_poll
         nonlocal last_flags, night_view, target_brightness, sunrise_seen, sunrise, sunrise_lvl, back
         nonlocal blanked, last_render_check, last_logged_als, last_written_ub, prev_overlay_active
         nonlocal last_blank_clock_min, clock_pulse_until
@@ -953,6 +968,8 @@ def _run_loop(fds, preview=None):
                     if saver_active:
                         if saver_touch_wake_at is not None:
                             rems.append(max(0.05, saver_touch_wake_at - time.monotonic()))
+                        if black_blank_at is not None:
+                            rems.append(max(0.05, black_blank_at - time.monotonic()))
                         if idle_timeout > 0:
                             started = saver_started_at if saver_started_at is not None else last_input
                             post_saver_sec = max(1, idle_timeout - saver_after)
@@ -1010,14 +1027,28 @@ def _run_loop(fds, preview=None):
             raw_sv_after = hint.get("saver_after", 0)
             new_sv_after = 0 if (isinstance(raw_sv_after, bool) or not isinstance(raw_sv_after, int) or raw_sv_after < 0) else raw_sv_after
             new_sv_night_skip = bool(hint.get("saver_night_skip", False))
-            if (new_sv_after, new_sv_night_skip) != (saver_after, saver_night_skip):
+            raw_sv_style = hint.get("saver_style")
+            new_sv_style = raw_sv_style if raw_sv_style in ("classic", "flip", "black") else "flip"
+            raw_sv_pstyle = hint.get("saver_preview_style")
+            new_sv_pstyle = raw_sv_pstyle if raw_sv_pstyle in ("classic", "flip", "black") else ""
+            if (new_sv_after, new_sv_night_skip, new_sv_style, new_sv_pstyle) != (saver_after, saver_night_skip, saver_style, saver_preview_style):
+                old_eff_style = _active_saver_style()
+                old_cfg_triple = (saver_after, saver_night_skip, saver_style)
                 saver_after = new_sv_after
                 saver_night_skip = new_sv_night_skip
+                saver_style = new_sv_style
+                saver_preview_style = new_sv_pstyle
                 if not saver_night_skip:
                     dark_since = None
-                logger.info(f"Voice client: screensaver after {saver_after}s (night_skip={saver_night_skip})" if saver_after else "Voice client: screensaver off")
+                if (saver_after, saver_night_skip, saver_style) != old_cfg_triple:
+                    logger.info(f"Voice client: screensaver after {saver_after}s (style={saver_style}, night_skip={saver_night_skip})" if saver_after else f"Voice client: screensaver off (style={saver_style})")
                 if saver_after == 0 and saver_active and not blanked:
                     exit_saver("Screensaver disabled", restore_bl=True)
+                elif saver_active and not blanked and _active_saver_style() != old_eff_style:
+                    sv_bl = saver_brightness()
+                    set_brightness(sv_bl)
+                    target_brightness = sv_bl
+                    black_blank_at = (time.monotonic() + SAVER_BLACK_SWIPE_BLANK_SEC) if _active_saver_style() == "black" else None
             b_seq = hint.get("blank_seq")
             blank_req = (type(b_seq) is int and b_seq > (last_blank_seq or 0))
             if blank_req:
@@ -1058,7 +1089,11 @@ def _run_loop(fds, preview=None):
                 hold = bool(hint.get("hold"))
                 ui_hold = bool(hint.get("ui_hold"))
             if sv_preview_req and not blank_req and not blanked and not hold and sunrise is None and not (MIRROR_FLAG_PATH.exists() or INTERCOM_FLAG_PATH.exists()):
-                enter_saver("Screensaver preview requested", reason="preview")
+                preview_sty = saver_preview_style or saver_style
+                if preview_sty == "black":
+                    enter_blank("Screensaver preview requested (pure-black)", night=bool(night_hold or in_saver_night()), reason="preview", physical=True)
+                else:
+                    enter_saver("Screensaver preview requested", reason="preview")
                 entered_preview_this_tick = True
             if blank_req and not hold and sunrise is None and not (MIRROR_FLAG_PATH.exists() or INTERCOM_FLAG_PATH.exists()):
                 cur_bbl = get_brightness() if blanked else None
@@ -1131,8 +1166,11 @@ def _run_loop(fds, preview=None):
             timeout = idle_timeout
             cur_ibl = get_brightness()
             if blanked or (cur_ibl is not None and cur_ibl <= BLANK_BRIGHTNESS):
-                wake("Input detected")
-                now = time.monotonic()
+                if blanked and (entered_preview_this_tick or now < saver_touch_ignore_until) and not getattr(drain, "non_touch_event", False):
+                    pass
+                else:
+                    wake("Input detected")
+                    now = time.monotonic()
             elif saver_active:
                 saver_started_at = now
                 if entered_preview_this_tick and not getattr(drain, "non_touch_event", False):
@@ -1181,6 +1219,7 @@ def _run_loop(fds, preview=None):
             saver_started_at = None
             saver_touch_wake_at = None
             saver_touch_ignore_until = 0.0
+            black_blank_at = None
             last_dark_poll = None
             ext_lux = read_als()
             if ext_lux is not None and ext_lux >= SAVER_DARK_LUX + 0.08:
@@ -1235,6 +1274,7 @@ def _run_loop(fds, preview=None):
             saver_started_at = None
             saver_touch_wake_at = None
             saver_touch_ignore_until = 0.0
+            black_blank_at = None
             last_blank_clock_min = int(time.time() // 60)
             notified_ext = notify_screen_phase("blank", night=bool(night_hold or in_saver_night()), reason="external")
             if notified_ext:
@@ -1256,8 +1296,9 @@ def _run_loop(fds, preview=None):
                     set_blank_render_paused(True, quiet=True)
             elif not recycle_on and cur_min != last_blank_clock_min:
                 last_blank_clock_min = cur_min
-                clock_pulse_until = now + CLOCK_PULSE_SECONDS
-                set_blank_render_paused(False, quiet=True)
+                if not (saver_after > 0 and saver_style == "black" and not night_view):
+                    clock_pulse_until = now + CLOCK_PULSE_SECONDS
+                    set_blank_render_paused(False, quiet=True)
             elif last_render_check is None or now - last_render_check >= RENDER_RECHECK:
                 last_render_check = now
                 set_blank_render_paused(not kiosk_recycle_active())
@@ -1336,7 +1377,9 @@ def _run_loop(fds, preview=None):
                 is_dark_room = dark_since is not None and (now - dark_since) >= SAVER_DARK_HOLD_SEC
                 should_night_skip = bool(saver_night_skip and (in_saver_night() or is_dark_room))
                 if saver_active:
-                    if should_night_skip and not saver_is_preview:
+                    if black_blank_at is not None and now >= black_blank_at:
+                        enter_blank("Pure-black screensaver blanking", night=bool(night_hold or in_saver_night()), reason="black_saver", physical=True)
+                    elif should_night_skip and not saver_is_preview:
                         enter_blank("Dark room / night auto-blank", night=True, reason="night_skip")
                     elif idle_timeout > 0 and saver_started_at is not None:
                         post_saver_sec = max(1, idle_timeout - saver_after)
@@ -1344,7 +1387,14 @@ def _run_loop(fds, preview=None):
                             enter_blank("Screensaver duration reached", night=bool(night_hold or in_saver_night()), reason="idle")
                 else:
                     if saver_after > 0 and not night_view and idle_secs >= saver_after:
-                        if should_night_skip:
+                        if saver_style == "black":
+                            enter_blank(
+                                f"Idle for {idle_secs:.1f}s (pure-black saver)",
+                                night=bool(should_night_skip or night_hold or in_saver_night()),
+                                reason="black_saver",
+                                physical=True,
+                            )
+                        elif should_night_skip:
                             enter_blank(f"Idle for {idle_secs:.1f}s (night/dark skip)", night=True, reason="night_skip")
                         else:
                             enter_saver(f"Idle for {idle_secs:.1f}s", reason="idle")
