@@ -132,7 +132,7 @@ class Screen:
             self._write(activity=False)
 
     def preview_screensaver(self):
-        self._write(activity=False, saver_preview=True)
+        return self._write(activity=False, saver_preview=True)
 
     def keep_screensaver(self):
         self._write(activity=False, saver_keep=True)
@@ -140,9 +140,13 @@ class Screen:
     def set_ui_hold(self, on):
         """Suppress idle auto-saver/blank while focus/CoWrite/QR is displayed (does not bump wake seq)."""
         on_b = bool(on)
-        if self.ui_hold != on_b:
-            self.ui_hold = on_b
-            self._write(activity=False)
+        if self.ui_hold == on_b:
+            return True
+        self.ui_hold = on_b
+        if self._write(activity=False):
+            return True
+        self.ui_hold = not on_b
+        return False
 
     def blank_now(self):
         """Request immediate screen-off once the spoken reply finishes (never bumps wake seq)."""
@@ -215,12 +219,14 @@ class Screen:
             HINT_PATH.parent.mkdir(parents=True, exist_ok=True)
             tmp.write_text(json.dumps(hint), encoding='utf-8')
             tmp.replace(HINT_PATH)
+            return True
         except OSError as e:
             try:
                 tmp.unlink()
             except OSError:
                 pass
             log.warning('screen hint not written: %s', e)
+            return False
 
 
 def input_device(name):

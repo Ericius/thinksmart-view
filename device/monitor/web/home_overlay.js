@@ -2669,7 +2669,8 @@
   const svPad = n => String(n).padStart(2, '0');
   let svPhase = 'awake', svNight = false, svIsPreview = false, svStyleOverride = '', svTickT = 0, svPillT = 0, svSwallowUntil = 0, svLocalWakeUntil = 0;
   let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false };
-  let svLastShiftKey = '', svCounting = false, svAskedAt = 0, svPtr = null, svGuardT = 0, svShield = false, svHoldSent = false;
+  let svLastShiftKey = '', svCounting = false, svAskedAt = 0, svPtr = null, svGuardT = 0, svShield = false;
+  let svHoldWanted = false, svHoldConfirmed = false, svHoldPending = false, svHoldRetry = 0;
 
   const svCfg = () => {
     const raw = window.__tsUi?.status?.screensaver;
@@ -2761,20 +2762,41 @@
     clearTimeout(svPillT);
     svPillT = setTimeout(() => { svPillT = 0; svPill.classList.remove('show'); }, 1500);
   }
+  async function svSyncHold() {
+    if (svHoldPending || svHoldRetry || svHoldWanted === svHoldConfirmed) return;
+    const hold = svHoldWanted;
+    svHoldPending = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    try {
+      const r = await fetch('/api/screensaver/hold', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hold }),
+        signal: controller.signal,
+      });
+      if (!r.ok) throw new Error('screensaver hold request failed');
+      svHoldConfirmed = hold;
+    } catch (_) {
+      // The server may have applied the request before the response was lost.
+      svHoldConfirmed = null;
+      svHoldRetry = setTimeout(() => {
+        svHoldRetry = 0;
+        svSyncHold();
+      }, 1500);
+    } finally {
+      clearTimeout(timeout);
+      svHoldPending = false;
+    }
+    if (!svHoldRetry && svHoldWanted !== svHoldConfirmed) svSyncHold();
+  }
   function syncScreensaver() {
     const cfg = svCfg();
     const voiceOrRing = isBusy() || document.body.classList.contains('ringing');
     const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || !!svHold.night;
     const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || !!svHold.focus || !!(subOpen && activeSub && activeSub.saverHold));
-    const wantUiHold = !!svHold.focus || !!(subOpen && activeSub && activeSub.saverHold);
-    if (wantUiHold !== svHoldSent) {
-      svHoldSent = wantUiHold;
-      fetch('/api/screensaver/hold', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hold: wantUiHold }),
-      }).catch(() => {});
-    }
+    svHoldWanted = !!svHold.focus || !!(subOpen && activeSub && activeSub.saverHold);
+    svSyncHold();
     let want = false, blankDim = false;
     if (svPhase === 'blank') {
       if (cfg.enabled && !busyOrBlocked) { want = true; blankDim = true; }
@@ -2845,6 +2867,8 @@
     const d = e.detail || {};
     const ph = d.phase;
     if (ph === 'awake' || ph === 'saver' || ph === 'blank') {
+      const serverHold = window.__tsUi?.status?.screen_hold;
+      if (d.reason === 'snapshot' && !svHoldPending && typeof serverHold === 'boolean') svHoldConfirmed = serverHold;
       const byTouch = ph === 'awake' && (saverShown || svShield) && (d.reason === 'Input detected' || d.reason === 'Touch detected');
       if (byTouch) svSwallowUntil = Math.max(svSwallowUntil, Date.now() + 450);
       if (ph === 'saver' || ph === 'blank') svLocalWakeUntil = 0;
@@ -2876,9 +2900,12 @@
     }
   });
   const initSt = window.__tsUi?.status;
-  if (initSt && (initSt.screen_phase === 'saver' || initSt.screen_phase === 'blank')) {
+  svHoldConfirmed = !!initSt?.screen_hold;
+  if (initSt && ['awake', 'saver', 'blank'].includes(initSt.screen_phase)) {
     svPhase = initSt.screen_phase;
     svNight = !!initSt.screen_night;
+    svIsPreview = svPhase === 'saver' && !!initSt.screen_preview;
+    svStyleOverride = svIsPreview && ['classic', 'flip'].includes(initSt.screen_style) ? initSt.screen_style : '';
     syncScreensaver();
   }
   const svPt = e => (typeof window.sheetPoint === 'function' ? window.sheetPoint(e.clientX, e.clientY) : { x: e.clientX, y: e.clientY });

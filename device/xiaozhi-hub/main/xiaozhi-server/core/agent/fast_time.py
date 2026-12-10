@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING
 import urllib.request
 import uuid
 
+from core.utils import turn_gen
+
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 
@@ -120,10 +122,9 @@ _DEVICE_TEMP_CORE = re.compile(
 )
 _WEATHER_TEMP_CORE = re.compile(
     r"^(?:(?:(?:外面|室外|今天|今日)(?:现在|当前|目前)?|(?:现在|当前|目前))(?:的)?(?:气温|温度)(?:是)?(?:多少|几度|多少度)|"
-    r"(?:(?:外面|室外|今天|今日)(?:现在|当前|目前)?|(?:现在|当前|目前))(?:是)?(?:几度|多少度)|"
-    r"(?:今天|今日)(?:的)?(?:最高|最低)(?:气温|温度)?(?:是)?(?:几度|多少度|多少)|"
-    r"(?:最高|最低)(?:气温|温度)(?:是)?(?:几度|多少度|多少))$"
+    r"(?:(?:外面|室外|今天|今日)(?:现在|当前|目前)?|(?:现在|当前|目前))(?:是)?(?:几度|多少度))$"
 )
+_WEATHER_EXTREME_CORE = re.compile(r"^(?:今天|今日)?(?:的)?(最高|最低)(?:气温|温度)?(?:是)?(?:几度|多少度|多少)$")
 _WEATHER_HUMIDITY_CORE = re.compile(
     r"^(?:(?:外面|室外|今天|今日)(?:现在|当前|目前)?|(?:现在|当前|目前))?(?:的)?(?:空气)?湿度(?:是)?(?:多少|百分之几)$"
 )
@@ -136,15 +137,18 @@ _WEATHER_SUN_CORE = re.compile(
     r"(?:今天|今日)?(?:的)?(?:日出|日落|日出日落)(?:时间)?(?:是)?(?:几点|什么时候|是多少)?)$"
 )
 _TIMER_LEFT_CORE = re.compile(
-    r"^(?:(?:现在|当前)?(?:的)?(?:倒计时|计时器|计时|专注计时|专注|番茄钟)(?:还剩|还有|剩)(?:多久|多少时间|多长时间|几分钟|多少秒)|"
-    r"(?:倒计时|计时器|秒表)(?:走了|过了|跑了)(?:多久|多少时间|多长时间)|"
-    r"(?:倒计时|计时器)(?:状态|进度)(?:怎么样)?)$"
+    r"^(?:现在|当前)?(?:的)?(?:倒计时|计时器|计时)(?:还剩|还有|剩)(?:多久|多少时间|多长时间|几分钟|多少秒)$"
 )
+_FOCUS_LEFT_CORE = re.compile(
+    r"^(?:现在|当前)?(?:的)?(?:专注计时|专注|番茄钟)(?:还剩|还有|剩)(?:多久|多少时间|多长时间|几分钟|多少秒)$"
+)
+_TIMER_ELAPSED_CORE = re.compile(r"^(倒计时|计时器|秒表)(?:走了|过了|跑了)(?:多久|多少时间|多长时间)$")
+_TIMER_STATUS_CORE = re.compile(r"^(?:倒计时|计时器)(?:状态|进度)(?:怎么样)?$")
 _NEXT_ALARM_CORE = re.compile(
     r"^(?:(?:我)?(?:现在|当前|目前)?(?:设了|定了|设置了|有)(?:几个|多少个|哪些|什么)闹钟|"
-    r"(?:下一个|最近的|最近一个)?闹钟(?:是)?(?:几点|什么时候)(?:响)?|"
-    r"(?:明天|今天)(?:有|有没有)(?:设|定)?闹钟)$"
+    r"(?:下一个|最近的|最近一个)?闹钟(?:是)?(?:几点|什么时候)(?:响)?)$"
 )
+_DAY_ALARM_CORE = re.compile(r"^(今天|明天)(?:有|有没有|有几个|有多少个)(?:设|定)?闹钟$")
 _UNREAD_MESSAGES_CORE = re.compile(
     r"^(?:(?:现在|当前)?(?:有|有没有)(?:新的?|未读)?(?:留言|消息)|(?:有)?(?:几条|多少条)(?:新的?|未读)?留言)$"
 )
@@ -192,6 +196,8 @@ _CLASSIFY_RULES = (
     ("weather_aqi", _WEATHER_AQI_CORE),
     ("weather_sun", _WEATHER_SUN_CORE),
     ("timer_left", _TIMER_LEFT_CORE),
+    ("timer_status", _TIMER_STATUS_CORE),
+    ("focus_left", _FOCUS_LEFT_CORE),
     ("next_alarm", _NEXT_ALARM_CORE),
     ("unread_messages", _UNREAD_MESSAGES_CORE),
     ("now_playing", _NOW_PLAYING_CORE),
@@ -277,10 +283,19 @@ def classify(text: str, now: datetime | None = None) -> str | None:
     if not core:
         return None
 
+    if m := _WEATHER_EXTREME_CORE.match(core):
+        return "weather_high" if m[1] == "最高" else "weather_low"
+    if m := _DAY_ALARM_CORE.match(core):
+        return "alarm_today" if m[1] == "今天" else "alarm_tomorrow"
+    if m := _TIMER_ELAPSED_CORE.match(core):
+        return {"倒计时": "countdown_elapsed", "计时器": "timer_elapsed", "秒表": "stopwatch_elapsed"}[m[1]]
+
     for kind, pattern in _CLASSIFY_RULES:
         if pattern.match(core):
             if kind == "time" and "北京" in core and not _is_utc8(cur_now):
                 return None
+            if kind == "weather_sun" and "日出日落" not in core:
+                return "weather_sunrise" if "日出" in core or core.endswith("出来") else "weather_sunset"
             return kind
     return None
 
@@ -371,7 +386,7 @@ def build_reply(kind: str, now: datetime | None = None) -> str | None:
 def _fmt_temp(v) -> str | None:
     try:
         n = round(float(str(v).strip()))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return f"零下{abs(n)}度" if n < 0 else f"{n}度"
 
@@ -381,6 +396,8 @@ def _fmt_hhmm(hhmm: str | None) -> str | None:
     if not m:
         return None
     h, mn = int(m.group(1)), int(m.group(2))
+    if not (0 <= h < 24 and 0 <= mn < 60):
+        return None
     if mn == 0:
         return f"{h}点整"
     if mn < 10:
@@ -499,9 +516,14 @@ async def _resolve_weather_reply(kind: str, cur_now: datetime) -> str | None:
                 parts.append(f"今天{min_t}到{max_t}")
         return "，".join(parts)
 
+    if kind in ("weather_high", "weather_low"):
+        label, field = ("最高", "max") if kind == "weather_high" else ("最低", "min")
+        temp = _fmt_temp(today_d.get(field)) if today_d else None
+        return f"{city}今天{label}气温{temp}" if temp else None
+
     if kind == "weather_humidity":
-        hum = str(now_w.get("humidity") or "").strip().rstrip("%")
-        if not hum or not re.match(r"^\d+(?:\.\d+)?$", hum):
+        hum = str(now_w.get("humidity", "")).strip().rstrip("%")
+        if not re.fullmatch(r"\d+(?:\.\d+)?", hum) or not 0 <= float(hum) <= 100:
             return None
         return f"{city}当前空气湿度百分之{hum}"
 
@@ -517,79 +539,87 @@ async def _resolve_weather_reply(kind: str, cur_now: datetime) -> str | None:
             return f"{city}当前空气质量指数{aqi}"
         return None
 
-    if kind == "weather_sun":
+    if kind in ("weather_sun", "weather_sunrise", "weather_sunset"):
         if not today_d:
             return None
         sr = _fmt_hhmm(today_d.get("sunrise"))
         ss = _fmt_hhmm(today_d.get("sunset"))
-        if sr and ss:
+        if kind == "weather_sun" and sr and ss:
             return f"{city}今天{sr}日出，{ss}日落"
-        if sr:
+        if kind == "weather_sunrise" and sr:
             return f"{city}今天{sr}日出"
-        if ss:
+        if kind == "weather_sunset" and ss:
             return f"{city}今天{ss}日落"
         return None
 
     return None
 
 
-async def _resolve_timer_reply(cur_now: datetime) -> str | None:
-    hs, al = await asyncio.gather(
-        _fetch_json("http://127.0.0.1:8095/api/home/state"),
-        _fetch_json("http://127.0.0.1:8090/api/alarms"),
-    )
-    if hs is None and al is None:
-        return None
-
-    parts = []
-    timer = hs.get("timer") if isinstance(hs, dict) and isinstance(hs.get("timer"), dict) else None
+async def _resolve_timer_reply(kind: str, cur_now: datetime) -> str | None:
+    home = await _fetch_json("http://127.0.0.1:8095/api/home/timer")
+    home_ok = bool(home and home.get("ok") and "timer" in home)
+    timer = home["timer"] if home_ok and isinstance(home["timer"], dict) else None
+    elapsed = kind in ("timer_elapsed", "stopwatch_elapsed", "countdown_elapsed")
     if timer and timer.get("phase") in ("running", "paused", "done"):
         mode = timer.get("mode")
         phase = timer.get("phase")
-        lbl = str(timer.get("label") or "").strip()
-        prefix = f"{lbl}" if lbl else ("秒表" if mode == "stopwatch" else "倒计时")
-        if phase == "done":
-            parts.append(f"{prefix}已经到点了")
-        elif mode == "stopwatch" and _num(timer.get("elapsed")):
-            st = "已暂停，" if phase == "paused" else ""
-            parts.append(f"{prefix}{st}已经过了{_fmt_duration(timer['elapsed'])}")
-        elif _num(timer.get("remaining")):
-            st = "已暂停，" if phase == "paused" else ""
-            parts.append(f"{prefix}{st}还剩{_fmt_duration(timer['remaining'])}")
+        prefix = str(timer.get("label") or "").strip() or ("秒表" if mode == "stopwatch" else "倒计时")
+        paused = "已暂停，" if phase == "paused" else ""
+        if mode == "stopwatch" and kind in ("timer_elapsed", "stopwatch_elapsed", "timer_status"):
+            return f"{prefix}{paused}已经过了{_fmt_duration(timer['elapsed'])}" if _num(timer.get("elapsed")) else None
+        if mode == "countdown" and kind != "stopwatch_elapsed":
+            rem = timer.get("remaining")
+            if elapsed:
+                total = timer.get("total")
+                return f"{prefix}{paused}已经过了{_fmt_duration(total - rem)}" if _num(rem) and _num(total) else None
+            if phase == "done":
+                return f"{prefix}已经到点了"
+            return f"{prefix}{paused}还剩{_fmt_duration(rem)}" if _num(rem) else None
 
-    focus = ((hs.get("study") or {}).get("focus")) if isinstance(hs, dict) and isinstance(hs.get("study"), dict) else None
-    if isinstance(focus, dict) and focus.get("phase") in ("focus", "break") and _num(focus.get("remaining")):
-        f_name = "专注" if focus["phase"] == "focus" else "休息"
-        parts.append(f"{f_name}还剩{_fmt_duration(focus['remaining'])}")
+    if kind == "stopwatch_elapsed":
+        return "当前没有运行中的秒表" if home_ok else None
+    if elapsed:
+        return None  # 小智倒计时的公开列表只提供响铃时间，无法得出已走时间。
 
-    if not parts and isinstance(al, dict):
-        now_ts = cur_now.timestamp()
-        timers = [
-            it for it in (al.get("items") or [])
-            if isinstance(it, dict) and it.get("kind") == "timer" and _num(it.get("at"))
-        ]
-        timers.sort(key=lambda x: float(x["at"]))
-        if timers:
-            nxt = timers[0]
-            rem = max(0.0, float(nxt["at"]) - now_ts)
-            lbl = str(nxt.get("label") or "").strip() or "倒计时"
-            parts.append(f"{lbl}还剩{_fmt_duration(rem)}")
-
-    if not parts:
-        return "当前没有运行中的计时器"
-    return "，".join(parts)
+    al = await _fetch_json("http://127.0.0.1:8090/api/alarms")
+    if not al or not al.get("ok") or al.get("synced") is False or not isinstance(al.get("items"), list):
+        return None
+    now_ts = cur_now.timestamp()
+    nxt = min(
+        (it for it in al["items"] if isinstance(it, dict) and it.get("kind") == "timer"
+         and _num(it.get("at")) and it["at"] >= now_ts),
+        key=lambda it: it["at"], default=None,
+    )
+    if nxt:
+        lbl = str(nxt.get("label") or "").strip() or "倒计时"
+        return f"{lbl}还剩{_fmt_duration(nxt['at'] - now_ts)}"
+    return "当前没有运行中的计时器" if home_ok else None
 
 
-async def _resolve_next_alarm_reply(cur_now: datetime) -> str | None:
-    data = await _fetch_json("http://127.0.0.1:8090/api/alarms")
-    if not data or not data.get("ok"):
+async def _resolve_focus_reply() -> str | None:
+    data = await _fetch_json("http://127.0.0.1:8093/api/study")
+    focus = data.get("focus") if data else None
+    if not isinstance(focus, dict):
+        return None
+    if focus.get("phase") is None:
+        return "当前没有运行中的专注计时"
+    if focus["phase"] not in ("focus", "break") or not _num(focus.get("remaining")):
+        return None
+    label = "专注" if focus["phase"] == "focus" else "休息"
+    return f"{label}还剩{_fmt_duration(focus['remaining'])}"
+
+
+async def _resolve_next_alarm_reply(cur_now: datetime, day: str | None = None) -> str | None:
+    data = await _fetch_json(f"http://127.0.0.1:8090/api/alarms?day={day or 'all'}")
+    if not data or not data.get("ok") or data.get("synced") is False or not isinstance(data.get("items"), list):
         return None
     items = [
-        it for it in (data.get("items") or [])
-        if isinstance(it, dict) and it.get("kind") != "timer"
+        it for it in data["items"]
+        if isinstance(it, dict) and it.get("kind") == "alarm"
     ]
+    day_label = {"today": "今天", "tomorrow": "明天"}.get(day, "当前")
     if not items:
-        return "当前没有设置闹钟"
+        return f"{day_label}没有{'待响的' if day else '设置'}闹钟"
 
     def _sort_key(it):
         return float(it["at"]) if _num(it.get("at")) else float("inf")
@@ -600,14 +630,17 @@ async def _resolve_next_alarm_reply(cur_now: datetime) -> str | None:
     lbl = str(nxt.get("label") or "").strip()
     when_desc = ""
     if _num(nxt.get("at")):
-        dt = datetime.fromtimestamp(float(nxt["at"]), tz=cur_now.tzinfo)
+        try:
+            dt = datetime.fromtimestamp(nxt["at"], tz=cur_now.tzinfo)
+        except (OverflowError, OSError, ValueError):
+            return None
         day_diff = (dt.date() - cur_now.date()).days
         day_prefix = "今天" if day_diff == 0 else ("明天" if day_diff == 1 else f"{dt.month}月{dt.day}日")
         when_desc = f"{day_prefix}{format_spoken_time(dt)}"
     elif nxt.get("when"):
         when_desc = str(nxt["when"]).strip()
 
-    head = f"当前共设置了{n}个闹钟" if n > 1 else "当前设置了1个闹钟"
+    head = f"{day_label}有{n}个待响的闹钟" if day else f"当前设置了{n}个闹钟"
     tail = f"，最近一个是{when_desc}" if when_desc else ""
     if lbl:
         tail += f"，内容是{lbl}"
@@ -742,10 +775,14 @@ async def resolve_reply(kind: str, now: datetime | None = None) -> str | None:
         lux = float(data["lux"])
         lux_str = str(round(lux)) if lux >= 10 else f"{lux:.1f}".rstrip("0").rstrip(".")
         return f"当前环境光照度约{lux_str}勒克斯"
-    if kind in ("weather_temp", "weather_humidity", "weather_aqi", "weather_sun"):
+    if kind.startswith("weather_"):
         return await _resolve_weather_reply(kind, cur_now)
-    if kind == "timer_left":
-        return await _resolve_timer_reply(cur_now)
+    if kind in ("timer_left", "timer_status", "timer_elapsed", "countdown_elapsed", "stopwatch_elapsed"):
+        return await _resolve_timer_reply(kind, cur_now)
+    if kind == "focus_left":
+        return await _resolve_focus_reply()
+    if kind in ("alarm_today", "alarm_tomorrow"):
+        return await _resolve_next_alarm_reply(cur_now, day=kind.removeprefix("alarm_"))
     if kind == "next_alarm":
         return await _resolve_next_alarm_reply(cur_now)
     if kind == "unread_messages":
@@ -786,13 +823,10 @@ async def resolve_reply(kind: str, now: datetime | None = None) -> str | None:
     return None
 
 
-async def _speak(conn: "ConnectionHandler", heard: str, reply: str):
+async def _speak(conn: "ConnectionHandler", heard: str, reply: str, gen: int):
     """不经过大模型、不写入对话历史，直接送 TTS 播报。"""
     from core.handle.sendAudioHandle import send_stt_message
     from core.providers.tts.dto.dto import ContentType, SentenceType, TTSMessageDTO
-    from core.utils import turn_gen
-
-    gen = turn_gen.current(conn)
     is_closing = getattr(conn, "_is_closing", None)
     deadline = asyncio.get_running_loop().time() + TTS_WAIT_SECONDS
     while not getattr(conn, "tts", None) and asyncio.get_running_loop().time() < deadline:
@@ -808,7 +842,7 @@ async def _speak(conn: "ConnectionHandler", heard: str, reply: str):
     conn.sentence_id = sid
     turn_gen.bind(conn, sid, gen)
     conn.client_abort = False
-    await send_stt_message(conn, heard)
+    await send_stt_message(conn, heard, gen=gen)
     if (
         getattr(conn, "client_abort", False)
         or getattr(conn, "sentence_id", None) != sid
@@ -835,8 +869,12 @@ async def _speak(conn: "ConnectionHandler", heard: str, reply: str):
     return True
 
 
-async def handle(conn: "ConnectionHandler", text: str):
+async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None):
     """返回 None 表示已在本地完成直答或已中止；否则返回原文字继续走大模型流程。"""
+    if gen is None:
+        gen = turn_gen.current(conn)
+    if turn_gen.stale(conn, gen):
+        return None
     plain = _unwrap_speaker_content(text)
     if plain.lstrip().startswith("{"):
         return text
@@ -845,14 +883,16 @@ async def handle(conn: "ConnectionHandler", text: str):
     if kind is None:
         return text
     reply = await resolve_reply(kind, now=now)
+    if turn_gen.stale(conn, gen):
+        return None
     if not reply:
         return text
 
-    res = await _speak(conn, plain, reply)
+    res = await _speak(conn, plain, reply, gen)
     if res is True:
-        conn.logger.bind(tag=TAG).info(f"本地直答[{kind}]，跳过大模型：{plain} -> {reply}")
+        conn.logger.bind(tag=TAG).info(f"本地直答[{kind}]，跳过大模型")
         return None
     if res == "aborted":
         return None
-    conn.logger.bind(tag=TAG).warning(f"本地直答[{kind}]时 TTS 尚未就绪，回退正常流程：{plain}")
+    conn.logger.bind(tag=TAG).warning(f"本地直答[{kind}]时 TTS 尚未就绪，回退正常流程")
     return text
