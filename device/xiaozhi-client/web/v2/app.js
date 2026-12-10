@@ -610,23 +610,28 @@ for (const b of $('svMinutes').children) b.addEventListener('click', () => {
   if (!svSetting().enabled) return;
   sendScreensaver({ minutes: Number(b.dataset.m) });
 });
+let screenRevision = 0, svPreviewRequest = 0;
 $('svPreviewBtn').addEventListener('click', async () => {
   if (!svSetting().enabled) return;
   blurSheetInput();
   const style = svSetting().style;
+  const request = ++svPreviewRequest;
+  const revision = screenRevision;
+  const phase = ui.status.screen_phase;
   try {
-    const r = await (await fetch('/api/screensaver/preview', {
+    const response = await fetch('/api/screensaver/preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ style }),
-    })).json();
-    if (r && r.ok === false) { toast(r.error || '暂时无法预览', 'error'); return; }
-    const nowD = new Date();
-    const hm = nowD.getHours() * 60 + nowD.getMinutes();
-    const nightNow = hm >= 23 * 60 || hm < 6 * 60 + 30;
-    handlers.screen({ phase: 'saver', style: (r && r.style) || style, night: nightNow, preview: true, reason: 'preview' });
+    });
+    const r = await response.json();
+    if (request !== svPreviewRequest) return;
+    if (!response.ok || !r?.ok) { toast(r?.error || '暂时无法预览', 'error'); return; }
+    if (revision === screenRevision && phase === ui.status.screen_phase) {
+      handlers.screen({ phase: 'saver', style: r.style || style, night: !!r.night, preview: true, reason: 'preview' });
+    }
   } catch (e) {
-    toast('预览失败：客户端没有响应', 'error');
+    if (request === svPreviewRequest && revision === screenRevision) toast('预览失败：客户端没有响应', 'error');
   }
 });
 
@@ -2275,13 +2280,15 @@ const handlers = {
       handlers.screen({
         phase: s.status.screen_phase,
         night: !!s.status.screen_night,
-        style: s.status.screensaver && s.status.screensaver.style,
+        style: s.status.screen_style || s.status.screensaver?.style,
+        preview: !!s.status.screen_preview,
         reason: 'snapshot',
       });
     }
   },
   screen(d) {
     if (!d || typeof d !== 'object') return;
+    screenRevision++;
     if (d.phase) ui.status.screen_phase = d.phase;
     ui.status.screen_night = !!d.night;
     if (d.phase === 'awake') _syncXzClockOnWake();

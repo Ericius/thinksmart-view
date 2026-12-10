@@ -282,7 +282,7 @@ class Round6RealUsageTest(unittest.TestCase):
         ra_src = (HUB_ROOT / "core/handle/receiveAudioHandle.py").read_text(encoding="utf-8")
         stc_src = ra_src.split("async def startToChat", 1)[1].split("async def ", 1)[0]
         self.assertNotIn('conn.client_listen_mode != "manual"', stc_src)
-        self.assertIn("if conn.client_is_speaking:\n        await handleAbortMessage(conn)", stc_src)
+        self.assertIn("if conn.client_is_speaking:\n        abort_gen = await handleAbortMessage(conn)", stc_src)
 
         # Verify mcp_handler sets ready on JSON-RPC error for id 1 / id 2
         mcp_src = (HUB_ROOT / "core/providers/tools/device_mcp/mcp_handler.py").read_text(encoding="utf-8")

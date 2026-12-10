@@ -169,7 +169,8 @@ function make(o = {}) {
     addEventListener: (t, f) => { (W[t] = W[t] || []).push(f); } };
   const addEventListener = window.addEventListener;
   const emit = (t, detail) => (W[t] || []).forEach(f => f({ type: t, detail }));
-  const fetch = (u, q) => { posts.push([u, q && q.body ? JSON.parse(q.body) : null]); return { catch() {} }; };
+  class AbortController { constructor() { this.signal = {}; } abort() {} }
+  const fetch = (u, q) => { posts.push([u, q && q.body ? JSON.parse(q.body) : null]); return Promise.resolve({ ok: true }); };
   const root = new El('html');
   const frame = { contentWindow: { postMessage: m => homeMsgs.push(m) } }, HOME = 'home';
   let saverShown = false, homeOk = true, subOpen = false, activeSub = null, applied = 0, busy = false, wxOn = true, unread = { n: 0, due: false };
@@ -603,16 +604,20 @@ class Client(unittest.TestCase):
             import thinksmart_client.app as app
         except ImportError as e:
             self.skipTest(f'client deps unavailable here ({e})')
-        sent, asked = [], []
+        sent = []
+        asked = mock.Mock(return_value=True)
         me = types.SimpleNamespace(ring=None, state='speaking', screensaver={'style': 'flip'}, screen_phase='awake',
                                    events=types.SimpleNamespace(publish=lambda *a: sent.append(a)),
-                                   screen=types.SimpleNamespace(preview_screensaver=lambda: asked.append(1)))
+                                   screen=types.SimpleNamespace(preview_screensaver=asked))
         with self.assertRaisesRegex(ValueError, '正在和小智对话'):
             asyncio.run(app.Client.preview_screensaver(me))
-        self.assertEqual((sent, asked, me.screen_phase), ([], [], 'awake'))
+        asked.assert_not_called()
+        self.assertEqual((sent, me.screen_phase), ([], 'awake'))
         me.state = 'idle'
-        self.assertEqual(asyncio.run(app.Client.preview_screensaver(me)), {'phase': 'saver', 'style': 'flip'})
-        self.assertEqual((len(sent), len(asked), me.screen_phase), (1, 1, 'saver'))
+        me.screen.dimmed = True
+        self.assertEqual(asyncio.run(app.Client.preview_screensaver(me)), {'phase': 'saver', 'style': 'flip', 'night': True})
+        asked.assert_called_once_with('flip')
+        self.assertEqual((len(sent), me.screen_phase), (1, 'saver'))
 
     def test_02_main_switch_keeps_the_style(self):
         sys.path.insert(0, str(path_of('client')))

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
-from core.utils import reply_echo, reply_progress, textUtils
+from core.utils import reply_echo, reply_progress, textUtils, turn_gen
 from core.utils.util import audio_to_data
 from core.providers.tts.dto.dto import SentenceType
 from core.utils.audioRateController import AudioRateController
@@ -404,9 +404,9 @@ async def send_tts_message(conn: "ConnectionHandler", state, text=None):
     await conn.websocket.send(json.dumps(message))
 
 
-async def send_stt_message(conn: "ConnectionHandler", text):
+async def send_stt_message(conn: "ConnectionHandler", text, *, gen=None):
     """发送 STT 状态消息"""
-    if getattr(conn, "client_abort", False):
+    if getattr(conn, "client_abort", False) or turn_gen.stale(conn, gen):
         return
     end_prompt_cfg = conn.config.get("end_prompt") or {}
     end_prompt_str = end_prompt_cfg.get("prompt") if isinstance(end_prompt_cfg, dict) else None
@@ -414,7 +414,8 @@ async def send_stt_message(conn: "ConnectionHandler", text):
         if getattr(conn, "client_abort", False):
             return
         await send_tts_message(conn, "start")
-        conn.client_is_speaking = True
+        if not turn_gen.stale(conn, gen):
+            conn.client_is_speaking = True
         return
 
     # 解析JSON格式，提取实际的用户说话内容
@@ -439,11 +440,12 @@ async def send_stt_message(conn: "ConnectionHandler", text):
     if isinstance(cur_m, str) and cur_m:
         stt_msg["model"] = cur_m
     await conn.websocket.send(json.dumps(stt_msg))
-    if getattr(conn, "client_abort", False):
+    if getattr(conn, "client_abort", False) or turn_gen.stale(conn, gen):
         return
     await send_tts_message(conn, "start")
     # 发送start消息后客户端状态会处于说话中状态，同步服务端状态
-    conn.client_is_speaking = True
+    if not turn_gen.stale(conn, gen):
+        conn.client_is_speaking = True
 
 
 async def send_display_message(conn: "ConnectionHandler", text):

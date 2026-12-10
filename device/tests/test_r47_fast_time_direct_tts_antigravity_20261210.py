@@ -263,18 +263,24 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             ("环境光照度多少", "light_lux"),
             # home weather numerics
             ("外面现在多少度", "weather_temp"),
-            ("今天最高气温几度", "weather_temp"),
+            ("今天最高气温几度", "weather_high"),
+            ("今天最低多少度", "weather_low"),
             ("当前空气湿度是多少", "weather_humidity"),
             ("外面现在湿度多少", "weather_humidity"),
             ("今天空气质量怎么样", "weather_aqi"),
             ("AQI是多少", "weather_aqi"),
-            ("今天几点日出", "weather_sun"),
-            ("太阳几点落山", "weather_sun"),
+            ("今天几点日出", "weather_sunrise"),
+            ("太阳几点落山", "weather_sunset"),
             ("今天的日出日落时间", "weather_sun"),
             # timer / alarm / message / music / net / hardware
             ("倒计时还剩多久", "timer_left"),
-            ("专注还剩多少时间", "timer_left"),
-            ("秒表跑了多久", "timer_left"),
+            ("专注还剩多少时间", "focus_left"),
+            ("秒表跑了多久", "stopwatch_elapsed"),
+            ("计时器走了多久", "timer_elapsed"),
+            ("倒计时跑了多久", "countdown_elapsed"),
+            ("倒计时进度怎么样", "timer_status"),
+            ("今天有没有闹钟", "alarm_today"),
+            ("明天有没有闹钟", "alarm_tomorrow"),
             ("我设了几个闹钟", "next_alarm"),
             ("下一个闹钟几点响", "next_alarm"),
             ("帮我看一下我的闹钟", "next_alarm"),
@@ -445,7 +451,7 @@ class TestFastTimeDirectResponder(unittest.TestCase):
         intent_calls = []
         submit_calls = []
 
-        async def _fake_send_stt(c, txt):
+        async def _fake_send_stt(c, txt, *, gen=None):
             stt_calls.append(txt)
 
         async def _fake_intent(c, txt):
@@ -498,7 +504,7 @@ class TestFastTimeDirectResponder(unittest.TestCase):
         submit_calls = []
         conn_abort.executor = types.SimpleNamespace(submit=lambda *a, **kw: submit_calls.append((a, kw)))
 
-        async def _aborting_stt(c, _txt):
+        async def _aborting_stt(c, _txt, *, gen=None):
             c.client_abort = True
 
         with tempfile.TemporaryDirectory(prefix="ts_r47_abort_") as td:
@@ -525,7 +531,7 @@ class TestFastTimeDirectResponder(unittest.TestCase):
         conn_no_tts.executor = types.SimpleNamespace(submit=lambda *a, **kw: fallback_submit.append((a, kw)))
         speaker_json = json.dumps({"speaker": "爸爸", "content": "现在几点了"}, ensure_ascii=False)
 
-        async def _ok_stt(c, txt):
+        async def _ok_stt(c, txt, *, gen=None):
             fallback_stt.append(txt)
 
         async def _pass_intent(c, txt):
@@ -597,15 +603,18 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             self.assertEqual(asyncio.run(ft.resolve_reply("volume", now=FIXED_UTC8)), "当前音量是百分之30，已静音")
 
         now_epoch = FIXED_UTC8.timestamp()
+        alarm = {"id": 1, "kind": "alarm", "label": "起床", "at": now_epoch + 3600}
         mock_map = {
             "http://127.0.0.1:8090/api/alarms": {
                 "ok": True,
                 "volume": 75,
                 "items": [
-                    {"id": 1, "kind": "alarm", "label": "起床", "at": now_epoch + 3600},
+                    alarm,
                     {"id": 2, "kind": "timer", "label": "煮鸡蛋", "at": now_epoch + 150},
                 ],
             },
+            "http://127.0.0.1:8090/api/alarms?day=all": {"ok": True, "synced": True, "items": [alarm]},
+            "http://127.0.0.1:8090/api/alarms?day=tomorrow": {"ok": True, "synced": True, "items": []},
             "http://127.0.0.1:8090/api/display": {
                 "auto": True,
                 "level": 68,
@@ -620,10 +629,12 @@ class TestFastTimeDirectResponder(unittest.TestCase):
                 "track": {"title": "晴天", "artist": "周杰伦"},
             },
             "http://127.0.0.1:8095/api/home/state": {
-                "timer": {"mode": "countdown", "phase": "running", "remaining": 185, "label": "专注"},
-                "study": {"focus": {"phase": "focus", "remaining": 900}},
                 "messages": {"unread": 2},
             },
+            "http://127.0.0.1:8095/api/home/timer": {
+                "ok": True, "timer": {"mode": "countdown", "phase": "running", "total": 300, "remaining": 185},
+            },
+            "http://127.0.0.1:8093/api/study": {"focus": {"phase": "focus", "remaining": 900}},
             "http://127.0.0.1:8095/api/home/weather": {
                 "ok": True,
                 "city": "呼和浩特",
@@ -653,8 +664,11 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             self.assertEqual(asyncio.run(ft.resolve_reply("weather_sun", now=FIXED_UTC8)), "呼和浩特今天7点46分日出，17点零5分日落")
             self.assertEqual(
                 asyncio.run(ft.resolve_reply("timer_left", now=FIXED_UTC8)),
-                "专注还剩3分5秒，专注还剩15分钟",
+                "倒计时还剩3分5秒",
             )
+            self.assertEqual(asyncio.run(ft.resolve_reply("timer_elapsed", now=FIXED_UTC8)), "倒计时已经过了1分55秒")
+            self.assertEqual(asyncio.run(ft.resolve_reply("focus_left", now=FIXED_UTC8)), "专注还剩15分钟")
+            self.assertEqual(asyncio.run(ft.resolve_reply("alarm_tomorrow", now=FIXED_UTC8)), "明天没有待响的闹钟")
             self.assertEqual(
                 asyncio.run(ft.resolve_reply("next_alarm", now=FIXED_UTC8)),
                 "当前设置了1个闹钟，最近一个是今天上午11点37分，内容是起床",
@@ -663,6 +677,22 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             self.assertEqual(asyncio.run(ft.resolve_reply("now_playing", now=FIXED_UTC8)), "当前正在播放周杰伦的晴天")
             self.assertEqual(asyncio.run(ft.resolve_reply("network_ip", now=FIXED_UTC8)), "设备当前局域网IP是192点168点50点229")
             self.assertEqual(asyncio.run(ft.resolve_reply("wifi_info", now=FIXED_UTC8)), "当前连接的Wi-Fi是HomeWiFi-5G，信号强度百分之88")
+
+            weather = mock_map["http://127.0.0.1:8095/api/home/weather"]
+            weather["now"]["temp"] = "inf"
+            self.assertIsNone(asyncio.run(ft.resolve_reply("weather_temp", now=FIXED_UTC8)))
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_high", now=FIXED_UTC8)), "呼和浩特今天最高气温零下6度")
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_low", now=FIXED_UTC8)), "呼和浩特今天最低气温零下15度")
+            weather["daily"][0]["sunrise"] = "25:70"
+            self.assertIsNone(asyncio.run(ft.resolve_reply("weather_sunrise", now=FIXED_UTC8)))
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_sunset", now=FIXED_UTC8)), "呼和浩特今天17点零5分日落")
+            weather["now"]["humidity"] = 0
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_humidity", now=FIXED_UTC8)), "呼和浩特当前空气湿度百分之0")
+
+            # One unavailable source must not yield an authoritative empty result.
+            mock_map["http://127.0.0.1:8095/api/home/timer"] = None
+            mock_map["http://127.0.0.1:8090/api/alarms"]["items"] = []
+            self.assertIsNone(asyncio.run(ft.resolve_reply("timer_left", now=FIXED_UTC8)))
 
             # Stale weather (> 5400s) returns None for safe LLM fallback
             mock_map["http://127.0.0.1:8095/api/home/weather"]["updated"] = now_epoch - 6000
@@ -706,6 +736,70 @@ class TestFastTimeDirectResponder(unittest.TestCase):
         conn_down = _make_fake_conn()
         with mock.patch.object(ft, "_fetch_json", return_value=None):
             self.assertEqual(asyncio.run(ft.handle(conn_down, "现在放的是什么歌")), "现在放的是什么歌")
+
+    def test_09_interruption_during_local_lookup_does_not_reach_stt_tts_or_intent(self):
+        from core.handle import receiveAudioHandle
+
+        for old_reply in ("当前屏幕亮度是百分之68", None):
+            with self.subTest(reply_available=bool(old_reply)):
+                conn = _make_fake_conn()
+
+                async def slow_reply(*_args, **_kwargs):
+                    await asyncio.sleep(0)
+                    self.turn_gen.bump(conn)
+                    return old_reply
+
+                with (
+                    mock.patch.object(self.fast_time, "resolve_reply", side_effect=slow_reply),
+                    mock.patch.object(receiveAudioHandle, "handle_user_intent", new_callable=mock.AsyncMock) as intent,
+                    mock.patch("core.handle.sendAudioHandle.send_stt_message", new_callable=mock.AsyncMock) as stt,
+                ):
+                    asyncio.run(receiveAudioHandle.startToChat(conn, "现在屏幕亮度是多少"))
+
+                stt.assert_not_awaited()
+                intent.assert_not_awaited()
+                self.assertTrue(conn.tts.tts_text_queue.empty())
+                self.assertEqual(conn.sentence_id, "old-sid")
+                self.assertEqual(conn.turn_sids, {})
+
+    def test_10_new_turn_during_stt_does_not_start_old_playback(self):
+        conn = _make_fake_conn()
+        conn.session_id = "local-test"
+        frames = []
+
+        async def send(frame):
+            frames.append(json.loads(frame))
+            if frames[-1]["type"] == "stt":
+                self.turn_gen.bump(conn)
+
+        conn.websocket = types.SimpleNamespace(send=send)
+        with mock.patch.object(self.fast_time, "resolve_reply", return_value="当前亮度百分之68"):
+            self.assertIsNone(asyncio.run(self.fast_time.handle(conn, "现在屏幕亮度是多少")))
+        self.assertEqual([f["type"] for f in frames], ["stt"])
+        self.assertFalse(conn.client_is_speaking)
+        self.assertTrue(conn.tts.tts_text_queue.empty())
+
+    def test_11_new_turn_during_abort_of_previous_playback_discards_old_question(self):
+        from core.handle import receiveAudioHandle
+
+        conn = _make_fake_conn()
+        conn.client_is_speaking = True
+        conn.llm = None
+        conn.clear_queues = lambda: None
+        conn.session_id = "local-test"
+        conn.clearSpeakStatus = mock.Mock()
+
+        async def send(_frame):
+            self.turn_gen.bump(conn)
+
+        conn.websocket = types.SimpleNamespace(send=send)
+        with (
+            mock.patch("core.handle.abortHandle.reply_progress.cut"),
+            mock.patch.object(self.fast_time, "handle", new_callable=mock.AsyncMock) as direct,
+        ):
+            asyncio.run(receiveAudioHandle.startToChat(conn, "现在屏幕亮度是多少"))
+        direct.assert_not_awaited()
+        conn.clearSpeakStatus.assert_not_called()
 
 
 if __name__ == "__main__":

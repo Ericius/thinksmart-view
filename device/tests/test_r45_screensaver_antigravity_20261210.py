@@ -1103,12 +1103,12 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                         'phase': 'saver', 'night': False, 'style': 'classic', 'reason': 'style', 'preview': True,
                     }))
 
-                    # Night preview sets night=True without altering returned dict contract, and swipe preserves night=True
+                    # The response and screen event agree on night mode, including after swiping.
                     fc._in_saver_night = lambda: True
                     r_nprev = await cli.post('/api/screensaver/preview', json={'style': 'flip'})
                     j_nprev = await r_nprev.json()
                     self.assertEqual(r_nprev.status, 200)
-                    self.assertEqual(j_nprev, {'ok': True, 'phase': 'saver', 'style': 'flip'})
+                    self.assertEqual(j_nprev, {'ok': True, 'phase': 'saver', 'style': 'flip', 'night': True})
                     self.assertTrue(fc.screen_night)
                     self.assertEqual(fc.events.published[-1], ('screen', {
                         'phase': 'saver', 'night': True, 'style': 'flip', 'preview': True, 'reason': 'preview',
@@ -1127,6 +1127,13 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(r_hold_bad.status, 400)
                     r_hold_org = await cli.post('/api/screensaver/hold', json={'hold': False}, headers={'Origin': 'https://evil.example'})
                     self.assertEqual(r_hold_org.status, 403)
+                    with mock.patch.object(fc.screen, '_write', return_value=False):
+                        r_hold_fail = await cli.post('/api/screensaver/hold', json={'hold': False})
+                        self.assertEqual(r_hold_fail.status, 503)
+                        self.assertTrue(fc.screen.ui_hold)
+                        r_prev_fail = await cli.post('/api/screensaver/preview', json={'style': 'flip'})
+                        self.assertEqual(r_prev_fail.status, 503)
+                        self.assertEqual(fc._preview_style, 'classic')
                     r_unhold = await cli.post('/api/screensaver/hold', json={'hold': False})
                     self.assertEqual(r_unhold.status, 200)
                     self.assertFalse(fc.screen.ui_hold)
@@ -1146,7 +1153,7 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(j_blk['screensaver']['style'], 'black')
                     r_blk_prev = await cli.post('/api/screensaver/preview', json={'style': 'black'})
                     self.assertEqual(r_blk_prev.status, 200)
-                    self.assertEqual(await r_blk_prev.json(), {'ok': True, 'phase': 'saver', 'style': 'black'})
+                    self.assertEqual(await r_blk_prev.json(), {'ok': True, 'phase': 'saver', 'style': 'black', 'night': True})
                     self.assertEqual(fc.events.published[-1], ('screen', {
                         'phase': 'saver', 'night': True, 'style': 'black', 'preview': True, 'reason': 'preview',
                     }))

@@ -655,6 +655,8 @@ def make_app(client: Client, display_ctl=None):
             res = await client.preview_screensaver(style=style)
         except (TypeError, ValueError) as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        except OSError as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=503)
         return web.json_response({'ok': True, **res})
 
     async def screensaver_wake(request):
@@ -682,6 +684,8 @@ def make_app(client: Client, display_ctl=None):
             res = await client.set_screensaver_hold(raw_hold)
         except ValueError as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        except OSError as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=503)
         return web.json_response({'ok': True, **res})
 
     async def volume(request):
@@ -746,6 +750,17 @@ def make_app(client: Client, display_ctl=None):
     _alarms_memo = {'key': None, 'etag': '', 'raw': b''}
 
     async def alarms_list(request):
+        day = request.query.get('day')
+        if day is not None:
+            offsets = {'all': None, 'today': 0, 'tomorrow': 1}
+            if day not in offsets:
+                return web.json_response({'ok': False, 'error': '无效的闹钟日期'}, status=400)
+            synced = bool(client.clock_ok)
+            items = client.alarms.scheduled_alarms(offsets[day]) if synced else []
+            if items is None:
+                return web.json_response({'ok': False, 'error': '暂时无法读取闹钟'}, status=503)
+            return web.json_response({'ok': True, 'synced': synced, 'items': items},
+                                     headers={'Cache-Control': 'no-store'})
         fast_key = None
         if (
             isinstance(client, Client)

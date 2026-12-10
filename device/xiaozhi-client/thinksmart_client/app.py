@@ -560,6 +560,8 @@ class Client:
                 'brightness': self.brightness(), 'screen_off': self.screen_off,
                 'screensaver': self.screensaver, 'screen_phase': self.screen_phase,
                 'screen_night': self.screen_night,
+                'screen_preview': self._screen_preview, 'screen_style': self._preview_style or self.screensaver['style'],
+                'screen_hold': bool(self.screen.ui_hold),
                 'volume': self.volume}
 
     def mic_off_toast(self):
@@ -2064,15 +2066,15 @@ class Client:
             eff_style = self.screensaver['style']
         in_night_fn = getattr(self, '_in_saver_night', Client._in_saver_night)
         is_night = bool(getattr(getattr(self, 'screen', None), 'dimmed', False) or in_night_fn())
+        if not self.screen.preview_screensaver(eff_style):
+            raise OSError('暂时无法与屏保服务同步')
         self.screen_phase = 'saver'
         self.screen_night = is_night
         self._preview_style = eff_style
         self._screen_preview = True
-        if hasattr(self.screen, 'saver_preview_style'):
-            self.screen.saver_preview_style = eff_style
-        self.screen.preview_screensaver()
-        self.events.publish('screen', {'phase': 'saver', 'night': is_night, 'style': eff_style, 'preview': True, 'reason': 'preview'})
-        return {'phase': 'saver', 'style': eff_style}
+        payload = {'phase': 'saver', 'style': eff_style, 'night': is_night}
+        self.events.publish('screen', {**payload, 'preview': True, 'reason': 'preview'})
+        return payload
 
     async def wake_screensaver(self):
         self.screen_phase = 'awake'
@@ -2090,7 +2092,8 @@ class Client:
     async def set_screensaver_hold(self, hold):
         if not isinstance(hold, bool):
             raise ValueError('hold must be a bool')
-        self.screen.set_ui_hold(hold)
+        if not self.screen.set_ui_hold(hold):
+            raise OSError('暂时无法与屏保服务同步')
         if hold and self.screen_phase == 'saver' and not getattr(self, '_screen_preview', False):
             self.screen_phase = 'awake'
             self.screen_night = False

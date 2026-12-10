@@ -103,7 +103,9 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None):
 
     # 新一轮用户发言开始处理时，若上一轮仍在下发音频流控包（含 manual 按住说话结束松手后），先终止旧轮播放与流控队列
     if conn.client_is_speaking:
-        await handleAbortMessage(conn)
+        abort_gen = await handleAbortMessage(conn)
+        if turn_gen.stale(conn, abort_gen):
+            return
 
     # [xiaozhi-hub] 新的一轮从这里开始：之前的轮次作废；下面呼名、意图识别、发 stt 都要等，
     # 期间设备打断了就不再回答
@@ -117,7 +119,7 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None):
 
     # [xiaozhi-hub] 呼名：句首"嗨 Claude"先去掉称呼；只有称呼时直接回复，不发给模型
     actual_text = await handle_call_name(conn, actual_text)
-    if actual_text is None:
+    if actual_text is None or turn_gen.stale(conn, gen):
         return
 
     # [xiaozhi-hub] "清除聊天记录"：先问一遍，说确定才清（不交给模型，各种模型都能用）
@@ -125,9 +127,8 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None):
     if actual_text is None:
         return
 
-    # [xiaozhi-hub] 纯查当前时间/日期/星期/今日农历：直接读系统时间送 TTS，
-    # 绕过大模型且不写进对话上下文，避免延时并防止污染后续多轮对话
-    actual_text = await fast_time.handle(conn, actual_text)
+    # [xiaozhi-hub] 纯查询直接读取本机状态送 TTS，不写入对话上下文。
+    actual_text = await fast_time.handle(conn, actual_text, gen=gen)
     if actual_text is None:
         return
 

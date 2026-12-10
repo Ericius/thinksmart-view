@@ -143,9 +143,15 @@ class Screen:
             self._write(activity=False)
 
     def preview_screensaver(self, style=None):
+        """Ask the blanker to show the screensaver now. False: it could not be told, and the request is
+        dropped (the next write of some other setting must not start the preview after all)."""
+        before = self.saver_preview_style, self.saver_preview_seq
         if style is not None:
             self.saver_preview_style = style if (isinstance(style, str) and style in SCREENSAVER_STYLES) else ''
-        self._write(activity=False, saver_preview=True)
+        if self._write(activity=False, saver_preview=True):
+            return True
+        self.saver_preview_style, self.saver_preview_seq = before
+        return False
 
     def keep_screensaver(self):
         self._write(activity=False, saver_keep=True)
@@ -153,9 +159,13 @@ class Screen:
     def set_ui_hold(self, on):
         """Suppress idle auto-saver/blank while focus/CoWrite/QR is displayed (does not bump wake seq)."""
         on_b = bool(on)
-        if self.ui_hold != on_b:
-            self.ui_hold = on_b
-            self._write(activity=False)
+        if self.ui_hold == on_b:
+            return True
+        self.ui_hold = on_b
+        if self._write(activity=False):
+            return True
+        self.ui_hold = not on_b
+        return False
 
     def blank_now(self):
         """Request immediate screen-off once the spoken reply finishes (never bumps wake seq)."""
@@ -231,12 +241,14 @@ class Screen:
             HINT_PATH.parent.mkdir(parents=True, exist_ok=True)
             tmp.write_text(json.dumps(hint), encoding='utf-8')
             tmp.replace(HINT_PATH)
+            return True
         except OSError as e:
             try:
                 tmp.unlink()
             except OSError:
                 pass
             log.warning('screen hint not written: %s', e)
+            return False
 
 
 def input_device(name):

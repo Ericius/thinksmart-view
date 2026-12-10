@@ -22,7 +22,7 @@ async def handleAbortMessage(conn: "ConnectionHandler", played_ms=None, drop_aud
         reply_echo.note_reply(conn, None)
     # [xiaozhi-hub] 旧的一轮作废：还在识别的那句、模型还在出的字、合成里的句子迟到了一律丢掉
     # （新的一轮开始时会把 client_abort 清回 False，不能只靠它）
-    turn_gen.bump(conn)
+    gen = turn_gen.bump(conn)
     conn.sentence_id = uuid.uuid4().hex
     if drop_audio:
         _drop_pending_audio(conn)
@@ -44,8 +44,10 @@ async def handleAbortMessage(conn: "ConnectionHandler", played_ms=None, drop_aud
     await conn.websocket.send(
         json.dumps({"type": "tts", "state": "stop", "interrupted": True, "session_id": conn.session_id})
     )
-    conn.clearSpeakStatus()
+    if not turn_gen.stale(conn, gen):
+        conn.clearSpeakStatus()
     conn.logger.bind(tag=TAG).info("Abort message received-end")
+    return gen
 
 
 def _drop_pending_audio(conn: "ConnectionHandler") -> None:

@@ -469,6 +469,33 @@ class Alarms:
         self._sync_external()
         return sorted((i for i in self.items if due(i) is not None), key=due)
 
+    def scheduled_alarms(self, day_offset=None):
+        """Return the first pending occurrence of each alarm, optionally on one local date."""
+        active = self.active()
+        if self._unreadable:
+            return None
+        now = _local_dt(self.clock())
+        if day_offset is None:
+            return [{'kind': 'alarm', 'label': i['label'], 'at': due(i)}
+                    for i in active if i['kind'] == 'alarm']
+        day = now.date() + datetime.timedelta(days=day_offset)
+        start = datetime.datetime.combine(day, datetime.time.min, tzinfo=LOCAL_TZ)
+        after = start - datetime.timedelta(microseconds=1)
+        start_ts, now_ts = start.timestamp(), now.timestamp()
+        upcoming = []
+        for item in active:
+            if item['kind'] != 'alarm':
+                continue
+            at = item.get('at')
+            if at is not None and at < start_ts and item.get('repeat'):
+                at = next_time(item['repeat'], item['time'], after).timestamp()
+            times = (t for t in (at, item.get('snooze'))
+                     if t is not None and t >= now_ts and _local_dt(t).date() == day)
+            when = min(times, default=None)
+            if when is not None:
+                upcoming.append({'kind': 'alarm', 'label': item['label'], 'at': when})
+        return sorted(upcoming, key=lambda row: row['at'])
+
     def create(self, kind, label='', say='', repeat=None, **when):
         if kind not in KINDS:
             raise ValueError('kind 只能是 timer、alarm 或 reminder')

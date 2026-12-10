@@ -186,6 +186,35 @@ print('ALARMS_OK')
         self.assertEqual(rc, 0, err + out)
         self.assertIn('ALARMS_OK', out)
 
+    def test_read_only_daily_schedule_across_midnight_and_holiday(self):
+        code = """
+import datetime as dt, os, sys, tempfile
+sys.path.insert(0, os.environ['XZ'])
+from thinksmart_client import alarms
+def ts(value):
+    return dt.datetime.fromisoformat(value).replace(tzinfo=alarms.LOCAL_TZ).timestamp()
+with tempfile.TemporaryDirectory() as d:
+    store = alarms.Alarms(d, clock=lambda: ts('2026-12-31 06:00'))
+    store.create('alarm', '工作日', repeat='workdays', time='07:00')
+    store.create('alarm', '午夜', repeat='daily', time='00:00')
+    snoozed = store.create('alarm', '小睡', time='08:00')
+    snoozed['snooze'] = ts('2027-01-01 00:03')
+    store.create('alarm', '周四', repeat={'type':'weekly','days':[4]}, time='09:00')
+    store.create('alarm', '跨天一次', time='11:00', days_from_today=1)
+    store.create('reminder', '普通提醒', time='12:00', days_from_today=1)
+    data = store.path.read_bytes()
+    assert [row['label'] for row in store.scheduled_alarms(0)] == ['工作日', '小睡', '周四']
+    tomorrow = store.scheduled_alarms(1)
+    assert [(row['label'], row['at']) for row in tomorrow] == [
+        ('午夜', ts('2027-01-01 00:00')), ('小睡', ts('2027-01-01 00:03')),
+        ('跨天一次', ts('2027-01-01 11:00')),
+    ]
+    assert len(store.scheduled_alarms()) == 5
+    assert store.path.read_bytes() == data
+"""
+        rc, out, err = _run(CLIENT_PY, code, XZ=str(CLIENT), TZ='Asia/Shanghai')
+        self.assertEqual(rc, 0, err + out)
+
     def test_the_package_is_not_imported(self):
         code = "import os, sys; sys.path.insert(0, os.environ['XZ']); from thinksmart_client import alarms, workdays; import datetime as dt; " \
                "workdays.is_workday(dt.date(2027, 1, 1)); assert not [m for m in sys.modules if m.startswith('lunar')]; print('LIGHT_OK')"
@@ -202,11 +231,12 @@ print('ALARMS_OK')
 
 class WordingTests(unittest.TestCase):
     def test_voice_tools(self):
-        for name in ('mcp.py', 'bridge.py'):
-            s = (CLIENT / 'thinksmart_client' / name).read_text('utf-8')
-            self.assertNotIn('工作日（周一到周五）', s, name)
-            self.assertIn('按国家放假安排', s, name)
-        self.assertIn('就用 weekly 配 weekdays [1,2,3,4,5]', (CLIENT / 'thinksmart_client/mcp.py').read_text('utf-8'))
+        mcp = (CLIENT / 'thinksmart_client/mcp.py').read_text('utf-8')
+        bridge = (CLIENT / 'thinksmart_client/bridge.py').read_text('utf-8')
+        self.assertNotIn('工作日（周一到周五）', mcp + bridge)
+        self.assertIn('workdays工作日（按法定放假与调休', mcp)
+        self.assertIn('仅周一至五用 weekly+weekdays[1-5]', mcp)
+        self.assertIn('workdays按法定调休', bridge)
 
     def test_pages(self):
         h = HOME_HTML.read_text('utf-8')
