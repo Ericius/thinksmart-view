@@ -387,6 +387,7 @@
   #favHud.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
   #favHud svg.i { width: 30px; height: 30px; color: #ff6b86; flex: none; }
   #favHud.off svg.i { color: var(--muted); }
+  #favHud.msg svg.i { display: none; }
   .mode-btn.like-nav.liked { color: #ff8fa5; }
   .mode-btn.like-nav.busy { opacity: .6; }
   .mode-btn.like-nav.na { opacity: .45; }
@@ -1363,6 +1364,19 @@ html[data-theme="light"] .row-sub .lib-fmt-pill { background: #e8e1d5; color: va
 .lib-dot.err { background: #ff7b7b; }
 .lib-dot.warn { background: var(--gold); }
 #libSubChips { margin-bottom: 10px; flex-shrink: 0; }
+/* 2026-12-10 Claude r32：读取进度 / 连不上的原因；很长的列表分段显示 */
+.lib-note { display: none; align-items: center; gap: 12px; flex-shrink: 0; margin: 0 0 10px; padding: 8px 8px 8px 14px; border-radius: 14px;
+  background: var(--panel-2); color: var(--text); font-size: 16px; line-height: 22px; font-weight: 400; }
+.lib-note.on { display: flex; }
+.lib-note .tx { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lib-note:not(.warn) { padding: 10px 14px; }
+.lib-note.warn { background: #2f2814; color: #ffc875; }
+html[data-theme="light"] .lib-note.warn { background: #fff3df; color: #84510a; }
+.list-more { flex-shrink: 0; width: 100%; min-height: 52px; margin: 6px 0 4px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  font-size: 17px; line-height: 22px; font-weight: 700; cursor: pointer; }
+.list-more:active { background: var(--panel-2); }
+.song-artist.problem { color: #ffc875; background: #2f2814; border: none; white-space: normal; border-radius: 14px; line-height: 22px; }
+html[data-theme="light"] .song-artist.problem { color: #84510a; background: #fff3df; }
 .lib-bar {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; flex-shrink: 0;
   padding: 10px 14px; border-radius: 18px; background: var(--panel); margin: 0 0 10px;
@@ -1731,12 +1745,12 @@ html[data-theme="light"] .song-row.playing .row-title { color: #07524e; }
     <div class="chip-scroll" id="libSubChips" style="display:none"></div>
     <div class="lib-bar" id="libActionBar">
       <div class="lib-bar-l">
-        <button type="button" class="rep-back" id="btnLibBackAlbums" style="display:none" onclick="backToLibAlbums()">← 返回专辑</button>
+        <button type="button" class="rep-back" id="btnLibBackAlbums" style="display:none" onclick="backToLibAlbums()">← 专辑</button>
         <div class="lib-bar-meta">
           <div class="lib-bar-t-row">
             <span class="sec-title" id="libTitle">本地曲库</span>
             <button type="button" class="lib-sort-pill" id="btnLibAlbumSort" style="display:none" onclick="cycleLibAlbumSort()">最新专辑</button>
-            <button type="button" class="lib-sort-pill ghost" id="btnLibNasSet" style="display:none" onclick="openMusicSettings('music')">NAS设置</button>
+            <button type="button" class="lib-sort-pill ghost" id="btnLibNasSet" style="display:none" onclick="openMusicSettings('music', activeNasSource())">设置</button>
           </div>
           <div class="lib-bar-sub" id="libSub">OpenSubsonic NAS · 本机目录 · U盘直读</div>
         </div>
@@ -1747,6 +1761,7 @@ html[data-theme="light"] .song-row.playing .row-title { color: #07524e; }
         <button type="button" class="btn-green" id="btnLibPlayAll" onclick="playCurrentList(libTracks, 0)"><svg class="i"><use href="#i-play"/></svg>播放全部</button>
       </div>
     </div>
+    <div class="lib-note" id="libNote"><span class="tx"></span><button type="button" class="lib-sort-pill ghost" onclick="loadLibrary(true)">重新连接</button></div>
     <div class="song-list" id="libContentBox"></div>
   </section>
 
@@ -2204,12 +2219,12 @@ function onSearchInputManual(ev) {
   scheduleSmartbox();
 }
 
-function openMusicSettings(section) {
+function openMusicSettings(section, nasSource) {
   try {
     if (window.parent && window.parent !== window) {
       const po = (() => { try { const o = new URL(document.referrer).origin; if (/^http:\/\/(127\.0\.0\.1|localhost):8090$/.test(o)) return o; } catch (e) {} return 'http://127.0.0.1:8090'; })();
       const msg = { ts: 'sub', cmd: 'brightness' };
-      if (typeof section === 'string' && section) msg.section = section;
+      if (typeof section === 'string' && section) msg.section = NAS_SOURCE_ORDER.includes(nasSource) ? `${section}:${nasSource}` : section;
       window.parent.postMessage(msg, po);
     }
   } catch (e) {}
@@ -2289,11 +2304,9 @@ async function api(path, body = null, timeoutMs = 8000) {
   try {
     const r = await fetch(path, opts);
     if (!r.ok) {
-      if (r.status === 400 && (r.headers.get('content-type') || '').includes('application/json')) {
-        const j = await r.json().catch(() => null);
-        if (j && typeof j === 'object' && j.ok === false) return j;
-      }
-      throw new Error('HTTP ' + r.status);
+      const j = (r.headers.get('content-type') || '').includes('application/json') ? await r.json().catch(() => null) : null;
+      if (r.status === 400 && j && typeof j === 'object' && j.ok === false) return j;
+      throw new Error((j && typeof j.error === 'string' && j.error) || 'HTTP ' + r.status);
     }
     return await r.json();
   } finally {
@@ -2384,7 +2397,7 @@ function switchTab(tab) {
   }
   if (tab === 'library') {
     if (!libraryLoaded) {
-      loadLibrary(true);
+      loadLibrary(false);
     } else {
       renderLibraryView(false);
     }
@@ -2425,6 +2438,27 @@ function songRowHtml(t, i, listVarName) {
     `;
 }
 
+const ROWS_STEP = 240;
+function listMoreHtml(text) { return `<button type="button" class="list-more" onclick="listMore(this)">${esc(text)}</button>`; }
+function listMore(btn) {
+  const box = btn.parentElement;
+  if (!box || !box._more || btn.disabled) return;
+  btn.disabled = true;
+  if (box._moreObs) box._moreObs.unobserve(btn);
+  Promise.resolve(box._more(btn)).finally(() => {
+    btn.disabled = false;
+    const next = box.querySelector(':scope > .list-more');
+    if (next && next !== btn && box._moreObs) box._moreObs.observe(next);
+  });
+}
+function watchListMore(box, more) {      // more(btn) puts the next part before btn; it runs when btn comes near or is tapped
+  box._more = more;
+  if (box._moreObs) box._moreObs.disconnect();
+  const btn = box.querySelector(':scope > .list-more');
+  if (!btn || !window.IntersectionObserver) return;
+  box._moreObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) listMore(e.target); }), { root: box, rootMargin: '0px 0px 600px 0px' });
+  box._moreObs.observe(btn);
+}
 function renderSongRows(tracks, containerId, listVarName, highlightActive = false) {
   const box = document.getElementById(containerId);
   if (!tracks || tracks.length === 0) {
@@ -2433,9 +2467,17 @@ function renderSongRows(tracks, containerId, listVarName, highlightActive = fals
     return;
   }
   const rSig = (listVarName || '') + '\x1e' + tracks.map(t => `${t.mid||''}\t${t.url||''}\t${t.title||''}\t${t.artist||''}\t${t.duration||0}\t${t.vip?1:0}`).join('\x1f');
-  if (box._rSig !== rSig || box.children.length !== tracks.length) {
+  const first = Math.min(tracks.length, ROWS_STEP);
+  if (box._rSig !== rSig || box.children.length < first || (first === tracks.length && box.children.length !== first)) {
     box._rSig = rSig;
-    box.innerHTML = tracks.map((t, i) => songRowHtml(t, i, listVarName)).join('');
+    const put = n => {      // 2026-12-10 Claude r32：共享文件夹里一个目录可能有几千首，一次只画 240 行，滚到底再接着画
+      const html = tracks.slice(n, n + ROWS_STEP).map((t, i) => songRowHtml(t, n + i, listVarName)).join('');
+      const left = tracks.length - n - ROWS_STEP;
+      return left > 0 ? html + listMoreHtml(`继续显示（还有 ${left} 首）`) : html;
+    };
+    box.innerHTML = put(0);
+    let shown = first;
+    watchListMore(box, btn => { btn.insertAdjacentHTML('beforebegin', put(shown)); shown += ROWS_STEP; btn.remove(); syncEqState(); });
   }
   syncEqState();
   kbLearn(tracks);
@@ -2480,6 +2522,7 @@ let lastHighlightMid = null;
 let lastQCount = null;
 let lastVolUi = null;
 let lastTrackSig = '';
+let lastProblem = '';
 let lastTimeCur = '';
 let lastTimeTotal = '';
 let progTrackW = 0;
@@ -2692,6 +2735,7 @@ async function pollStatus(force = false, allowHidden = false) {
       const aSig = `amb:${st.ambient.preset || ''}:${st.ambient.layer || ''}:${st.ambient.name || ''}:${st.ambient.desc || ''}`;
       if (aSig !== lastTrackSig) {
         lastTrackSig = aSig;
+        document.getElementById('npArtist').classList.remove('problem');
         document.getElementById('npTitle').textContent = st.ambient.name || '自然声景';
         document.getElementById('npArtist').textContent = st.ambient.desc || '本机立体声采样 · 无缝循环';
         document.getElementById('npQuality').textContent = st.ambient.layer ? '48kHz 双层混音' : '48kHz 立体声';
@@ -2702,7 +2746,12 @@ async function pollStatus(force = false, allowHidden = false) {
       }
     } else if (st.track) {
       // 2026-11-24 Claude：U 盘拔了（文件不在了）就直说，免得按播放没反应；专辑名和歌手一样（U 盘根目录）时不重复写
-      const artistText = st.track.missing ? 'U盘已拔出 · 插回 U 盘或换一首' : st.track.artist + (st.track.album && st.track.album !== st.track.artist ? ` · ${st.track.album}` : '');
+      const problem = String(st.track.problem || '');
+      const artistText = st.track.missing ? 'U盘已拔出 · 插回 U 盘或换一首'
+        : problem ? (problem.length > 22 ? `连不上「${st.track.source || 'NAS'}」，这首歌放不了` : problem)
+        : st.track.artist + (st.track.album && st.track.album !== st.track.artist ? ` · ${st.track.album}` : '');
+      if (problem && problem !== lastProblem && lastTrackSig) favHud(problem, false, 6000);
+      lastProblem = problem;
       const qualText = st.track.quality || st.track.source || 'SQ 无损';
       const tSig = `${st.track.mid || ''}:${st.track.title || ''}:${artistText}:${qualText}`;
       if (tSig !== lastTrackSig) {
@@ -2710,6 +2759,7 @@ async function pollStatus(force = false, allowHidden = false) {
         lastTrackSig = tSig;
         document.getElementById('npTitle').textContent = st.track.title;
         document.getElementById('npArtist').textContent = artistText;
+        document.getElementById('npArtist').classList.toggle('problem', !!problem);
         document.getElementById('npQuality').textContent = qualText;
         if (titleChanged) { replayAnim(document.getElementById('npTitle'), 'swap'); replayAnim(document.getElementById('npArtist'), 'swap'); }
       }
@@ -2723,6 +2773,7 @@ async function pollStatus(force = false, allowHidden = false) {
     } else if (lastTrackSig) {
       lastTrackSig = '';
       lastCoverUrl = '';
+      document.getElementById('npArtist').classList.remove('problem');
       document.getElementById('npTitle').textContent = '未在播放';
       document.getElementById('npArtist').textContent = '点右边任意一首歌开始播放';
       document.getElementById('npQuality').textContent = 'SQ 无损';
@@ -3342,6 +3393,7 @@ async function loadLibrary(forceRefresh = false) {
     plTracksCache.clear();
     for (const s of NAS_SOURCE_ORDER) subAlbumsCacheBySrc[s] = { list: [], sort: '' };
   }
+  const quiet = !forceRefresh && libWasScanning;      // only following the progress: leave the list on screen alone
   const reqSeq = ++libMetaReqSeq;
   loadingLibrary = true;
   try {
@@ -3377,7 +3429,10 @@ async function loadLibrary(forceRefresh = false) {
     libraryLoaded = NAS_SOURCE_ORDER.every(s => !myNasSources[s] || !myNasSources[s].active || myNasSources[s].ok !== false);
     lastSubSig = buildNasSourcesSig(myNasSources, (mySubsonicInfo && mySubsonicInfo.subsonic_seq != null) ? mySubsonicInfo.subsonic_seq : ((state && state.subsonic_seq) || 0));
     renderSearchSourceChips();
-    if (currentTab === 'library') renderLibraryView(forceRefresh);
+    libWasScanning = libScanFollow();
+    if (currentTab === 'library' && quiet && !libViewThin() && !(!libWasScanning && libViewChanged())) {
+      renderLibrarySourceCards(); renderLibNasSubChips(); syncLibNote();
+    } else if (currentTab === 'library') renderLibraryView(quiet ? 'keep' : forceRefresh);
     else renderLibrarySourceCards();
   } catch (e) {
     if (reqSeq === libMetaReqSeq) {
@@ -3387,7 +3442,7 @@ async function loadLibrary(forceRefresh = false) {
       if (currentTab === 'library') renderLibraryView(false);
     }
   } finally {
-    if (reqSeq === libMetaReqSeq) loadingLibrary = false;
+    if (reqSeq === libMetaReqSeq) { loadingLibrary = false; if (libWasScanning && !libraryLoaded) libScanFollow(); }
   }
 }
 async function loadMine(forceRefresh = false, cloudRefresh = false) {
@@ -3456,16 +3511,18 @@ const LIB_ALBUM_SORTS_SUBSONIC = [
   ['random', '随机专辑'],
 ];
 const LIB_ALBUM_SORTS_FN = [
-  ['newest', '默认排序'],
-  ['alphabeticalByName', '专辑名称'],
-  ['alphabeticalByArtist', '歌手名称'],
+  ['newest', '最近添加'],
+  ['alphabeticalByName', '按专辑名'],
   ['random', '随机专辑'],
 ];
 const LIB_ALBUM_SORTS_SMB = [
-  ['alphabeticalByName', '文件夹名称'],
-  ['alphabeticalByArtist', '歌手名称'],
+  ['alphabeticalByName', '按文件夹名'],
+  ['newest', '最近更新'],
+  ['alphabeticalByArtist', '按歌手'],
   ['random', '随机文件夹'],
 ];
+const LIB_ALBUM_PAGE = 48, LIB_FOLDER_CHIPS = 12;
+const libAlbumSortBySrc = {};      // the sorting picked for each source; the first one of its list until then
 function buildNasSourcesSig(srcMap, seqVal) {
   const m = srcMap || {};
   return String(seqVal || 0) + '||' + NAS_SOURCE_ORDER.map(s => {
@@ -3541,7 +3598,8 @@ function renderLibrarySourceCards() {
           dotCls = 'lib-dot ok';
           const pls = myNasPlaylists[src] || [];
           const plCnt = pls.filter(p => p.kind === 'playlist').length;
-          if (plCnt) txt = src === 'smb' ? `${plCnt} 个目录 · 已连接` : `${plCnt} 个歌单 · 已连接`;
+          if (info.scanning && !plCnt) txt = '正在读取…';
+          else if (plCnt) txt = src === 'smb' ? `${plCnt} 个文件夹` : `${plCnt} 个歌单`;
           else txt = '已连接';
         }
       } else if (info.configured) {
@@ -3602,6 +3660,7 @@ function renderLibraryView(force = false) {
   }
   libSource = normLibSource(libSource);
   renderLibrarySourceCards();
+  syncLibNote();
   if (NAS_SOURCE_ORDER.includes(libSource)) renderLibNas(force);
   else renderLibFiles(libSource);
 }
@@ -3622,16 +3681,58 @@ function renderLibNasSubChips() {
   const curView = libNasViewBySrc[src] || `${src}:random`;
   const activeKey = String(curView).startsWith(`${src}:album:`) ? `${src}:albums` : curView;
   chipsBox.style.display = 'flex';
-  chipsBox.innerHTML = pls.map(p => {
+  // 文件夹很多时不一个个排成标签（几百个根本点不到），从「文件夹」里进
+  const many = isSmb && pls.filter(p => p.kind === 'playlist').length > LIB_FOLDER_CHIPS;
+  const html = pls.filter(p => !many || p.kind !== 'playlist' || p.id === curView).map(p => {
     let lbl = cleanName(p.name);
     if (lbl.startsWith(sname + ' · ')) lbl = lbl.slice(sname.length + 3);
-    else if (p.id === `${src}:albums`) lbl = isSmb ? '文件夹列表' : '专辑墙';
+    if (p.id === `${src}:albums`) lbl = isSmb ? '文件夹' : '专辑';
     else if (p.id === `${src}:random`) lbl = '随机漫游';
     else if (p.id === `${src}:starred`) lbl = '收藏红心';
-    if (p.kind === 'playlist' && p.count != null) lbl += ` (${p.count})`;
+    if ((p.kind === 'playlist' || p.id === `${src}:albums`) && p.count != null) lbl += ` (${p.count})`;
     const act = activeKey === p.id;
     return `<button type="button" class="chip${act ? ' active' : ''}" data-subid="${esc(p.id)}" onclick="selectLibNasView(this.dataset.subid, this, false)">${esc(lbl)}</button>`;
   }).join('');
+  if (chipsBox._lastHtml !== html || !chipsBox.firstChild) { chipsBox._lastHtml = html; chipsBox.innerHTML = html; }
+}
+
+// 2026-12-10 Claude r32：连不上时说原因（列表还是上次读到的）；共享文件夹正在读取时说进度，读完自动补上
+let libScanTimer = 0, libWasScanning = false;
+function syncLibNote() {
+  const el = document.getElementById('libNote');
+  if (!el) return;
+  const src = activeNasSource();
+  const info = (isNasNetSource(libSource) && myNasSources[src]) || {};
+  let txt = '', warn = false;
+  if (info.active && (myNasPlaylists[src] || []).length) {
+    if (info.ok === false) { txt = `现在连不上，下面是上次读到的内容。${info.error || ''}`; warn = true; }
+    else txt = info.note || '';
+  }
+  el.classList.toggle('on', !!txt);
+  el.classList.toggle('warn', warn);
+  el.querySelector('.tx').textContent = txt;
+  el.querySelector('button').style.display = warn ? '' : 'none';
+}
+function libScanFollow() {
+  clearTimeout(libScanTimer); libScanTimer = 0;
+  const busy = NAS_SOURCE_ORDER.some(s => myNasSources[s] && myNasSources[s].active && myNasSources[s].scanning);
+  if (busy) {
+    libraryLoaded = false;
+    libScanTimer = setTimeout(() => { if (isPageActive() && currentTab === 'library') loadLibrary(false); }, 2500);
+  }
+  return busy;
+}
+const smbSig = () => (myNasPlaylists.smb || []).map(p => `${p.id}:${p.count}`).join(' ');
+let libSeenSmb = '';
+function libViewChanged() {      // the scan has ended with something new, and the person is still at the top of the list
+  const box = document.getElementById('libContentBox');
+  return activeNasSource() === 'smb' && isNasNetSource(libSource) && libNasViewBySrc.smb !== 'smb:random' && libSeenSmb !== smbSig() && box.scrollTop < 40;
+}
+function libViewThin() {      // what is on screen was read while the folder was still mostly unknown
+  const src = activeNasSource(), key = libNasViewBySrc[src];
+  if (src !== 'smb' || !isNasNetSource(libSource)) return false;
+  if (key === 'smb:albums') return ((subAlbumsCacheBySrc.smb && subAlbumsCacheBySrc.smb.list) || []).length < LIB_ALBUM_PAGE;
+  return key === 'smb:random' && libTracks.length < 60;
 }
 
 function renderLibNas(force = false) {
@@ -3648,7 +3749,7 @@ function renderLibNas(force = false) {
   if (backBtn) backBtn.style.display = 'none';
   if (sortBtn) sortBtn.style.display = 'none';
   if (setBtn) {
-    setBtn.textContent = src === 'fnmusic' ? '飞牛设置' : (src === 'smb' ? 'SMB设置' : 'NAS设置');
+    setBtn.textContent = '设置';
     setBtn.style.display = 'inline-flex';
   }
 
@@ -3658,21 +3759,21 @@ function renderLibNas(force = false) {
     libTracks = [];
     if (chipsBox) { chipsBox.style.display = 'none'; chipsBox.innerHTML = ''; }
     document.getElementById('libTitle').textContent = nasName;
-    document.getElementById('libSub').textContent = nasInfo.configured ? `${nasName} 当前已停用` : `连接你的 ${nasName}（${protoLbl}）`;
+    document.getElementById('libSub').textContent = nasInfo.configured ? '已经填好地址，打开就能用' : '还没有填地址';
     setLibPlayBtnsVisible(false);
     box._rSig = '';
     const emptyDesc = src === 'fnmusic'
-      ? '直连飞牛私有云官方「飞牛音乐」：同步个人歌单、专辑列表、收藏红心、LRC 歌词与原盘音频流。'
+      ? '播放飞牛 NAS「飞牛音乐」里的歌，歌单、专辑、收藏和歌词都能用。'
       : (src === 'smb'
-        ? '免挂载直连局域网 Windows / NAS 共享文件夹：按目录浏览选歌、提取内嵌专辑封面与同目录 LRC 歌词。'
-        : '支持 Navidrome / Gonic / Jellyfin 等 OpenSubsonic 服务：原盘无损直出、专辑浏览、逐字歌词与收藏同步。');
+        ? '直接播放电脑或 NAS 共享文件夹里的歌，按文件夹选歌，自动显示封面和歌词。'
+        : '播放 Navidrome、Gonic 这类音乐服务器里的歌，歌单、专辑、收藏和歌词都能用。');
     const emptyIco = src === 'fnmusic' ? 'i-fnmusic' : (src === 'smb' ? 'i-smb' : 'i-nas');
     box.innerHTML = `<div class="lib-empty-card">
       <div class="lib-empty-ico">${icon(emptyIco)}</div>
-      <h3>${nasInfo.configured ? `${esc(nasName)} 已停用` : `连接你的 ${esc(nasName)}`}</h3>
+      <h3>${nasInfo.configured ? `${esc(nasName)} 没有打开` : `还没有连接 ${esc(nasName)}`}</h3>
       <p>${emptyDesc}</p>
       <div class="lib-empty-acts">
-        <button type="button" class="btn-green" onclick="openMusicSettings('music')"><svg class="i"><use href="#i-sun"/></svg>${nasInfo.configured ? `去设置启用 ${esc(nasName)}` : `前往「设置 → 音乐」配置 ${esc(nasName)}`}</button>
+        <button type="button" class="btn-green" onclick="openMusicSettings('music', '${src}')"><svg class="i"><use href="#i-gear"/></svg>${nasInfo.configured ? '去设置里打开' : '去设置里填地址'}</button>
       </div>
     </div>`;
     return;
@@ -3693,7 +3794,7 @@ function renderLibNas(force = false) {
       <p>${esc(nasInfo.error || `请检查 ${protoLbl} 服务是否运行，或设备与服务器是否处于同一局域网。`)}</p>
       <div class="lib-empty-acts">
         <button type="button" class="btn-green" onclick="loadLibrary(true)"><svg class="i"><use href="#i-refresh"/></svg>重新连接</button>
-        <button type="button" class="btn-ghost" onclick="openMusicSettings('music')"><svg class="i"><use href="#i-sun"/></svg>检查设置</button>
+        <button type="button" class="btn-ghost" onclick="openMusicSettings('music', '${src}')"><svg class="i"><use href="#i-gear"/></svg>检查设置</button>
       </div>
     </div>`;
     return;
@@ -3707,6 +3808,7 @@ function renderLibNas(force = false) {
   if (!valid) viewKey = (pls[0] && pls[0].id) || `${src}:random`;
   libNasViewBySrc[src] = viewKey;
   libNasView = viewKey;
+  if (src === 'smb') libSeenSmb = smbSig();
   renderLibNasSubChips();
   selectLibNasView(viewKey, null, force);
 }
@@ -3726,7 +3828,10 @@ async function selectLibNasView(viewId, btnEl, force = false) {
   const backBtn = document.getElementById('btnLibBackAlbums');
   const sortBtn = document.getElementById('btnLibAlbumSort');
   const setBtn = document.getElementById('btnLibNasSet');
-  if (backBtn) backBtn.style.display = key.startsWith(`${src}:album:`) ? 'inline-flex' : 'none';
+  if (backBtn) {
+    backBtn.style.display = key.startsWith(`${src}:album:`) ? 'inline-flex' : 'none';
+    backBtn.textContent = src === 'smb' ? '← 文件夹' : '← 专辑';
+  }
   if (sortBtn) sortBtn.style.display = 'none';
   if (setBtn) setBtn.style.display = key.startsWith(`${src}:album:`) ? 'none' : 'inline-flex';
   setLibPlayBtnsVisible(true);
@@ -3742,8 +3847,8 @@ async function selectLibNasView(viewId, btnEl, force = false) {
     : (sp ? cleanName(sp.name) : nasName);
   document.getElementById('libTitle').textContent = viewTitle;
   document.getElementById('libSub').textContent = key === `${src}:random`
-    ? `从 ${nasName} 随机漫游选歌 · 点右上刷新换一批`
-    : (sp && sp.count != null ? `${nasName} · 共 ${sp.count} 首` : `${nasName} · ${protoLbl} 无损直出`);
+    ? '随机选一批歌，点刷新换一批'
+    : (sp && sp.count != null ? `${nasName} · 共 ${sp.count} 首` : nasName);
 
   const box = document.getElementById('libContentBox');
   const cached = !force ? plTracksCache.get(key) : null;
@@ -3752,13 +3857,14 @@ async function selectLibNasView(viewId, btnEl, force = false) {
     document.getElementById('libSub').textContent = `${nasName} · ${libTracks.length} 首`;
     renderSongRows(libTracks, 'libContentBox', 'libTracks', false);
     if (monoNow() - cached.at <= 180000) return;
-  } else {
+  } else if (force !== 'keep' || !box.firstChild) {
     libTracks = [];
     box._rSig = '';
-    box.innerHTML = `<div class="list-empty">正在读取 ${esc(nasName)}…</div>`;
+    box.innerHTML = `<div class="list-empty">正在读取${esc(nasName)}…</div>`;
   }
   try {
-    const res = await api('/api/music/playlist/tracks', { id: key });
+    const res = await api('/api/music/playlist/tracks', { id: key }, 12000);
+    if (res && res.ok === false) throw new Error(res.error || '');
     const tracks = res.tracks || [];
     const nextSig = tracksSig(tracks);
     plTracksCache.set(key, { tracks, sig: nextSig, at: monoNow() });
@@ -3766,7 +3872,7 @@ async function selectLibNasView(viewId, btnEl, force = false) {
     if (activeNasSource() !== src || !isNasNetSource(libSource) || libNasViewBySrc[src] !== key || reqSeq !== libReqSeq) return;
     libTracks = tracks;
     document.getElementById('libSub').textContent = key === `${src}:random`
-      ? `${nasName} · 随机 ${tracks.length} 首（点右上刷新换一批）`
+      ? `随机 ${tracks.length} 首，点刷新换一批`
       : `${nasName} · ${tracks.length} 首`;
     if (!cached || nextSig !== cached.sig || !box.querySelector('.song-row')) {
       renderSongRows(libTracks, 'libContentBox', 'libTracks', false);
@@ -3774,10 +3880,14 @@ async function selectLibNasView(viewId, btnEl, force = false) {
   } catch (e) {
     if (!cached && activeNasSource() === src && isNasNetSource(libSource) && libNasViewBySrc[src] === key && reqSeq === libReqSeq) {
       box._rSig = '';
-      const msg = (e && e.message && e.message !== 'Failed to fetch') ? e.message : `${nasName} 曲目加载失败，请检查网络连接`;
-      box.innerHTML = `<div class="list-empty">${esc(msg)}</div>`;
+      box.innerHTML = `<div class="list-empty">${esc(nasErrText(e, nasName))}</div>`;
     }
   }
+}
+
+function nasErrText(e, nasName) {
+  const m = String((e && e.message) || '');
+  return /[\u4e00-\u9fff]/.test(m) ? m : `${nasName}没有响应，请检查网络，或稍后再试`;
 }
 
 async function selectLibNasAlbums(force = false, srcArg = null) {
@@ -3794,7 +3904,7 @@ async function selectLibNasAlbums(force = false, srcArg = null) {
   const setBtn = document.getElementById('btnLibNasSet');
   const isSmb = src === 'smb';
   const sorts = libAlbumSortsForProto(src);
-  if (!sorts.some(x => x[0] === libAlbumType)) libAlbumType = sorts[0][0];
+  libAlbumType = libAlbumSortBySrc[src] || sorts[0][0];
   if (backBtn) backBtn.style.display = 'none';
   if (sortBtn) {
     const pair = sorts.find(x => x[0] === libAlbumType) || sorts[0];
@@ -3805,21 +3915,50 @@ async function selectLibNasAlbums(force = false, srcArg = null) {
   setLibPlayBtnsVisible(false);
 
   const nasName = cleanName((myNasSources[src] && myNasSources[src].name) || NAS_DEFAULT_NAMES[src]);
-  const sortLbl = (sorts.find(x => x[0] === libAlbumType) || sorts[0])[1];
-  const wallLbl = isSmb ? '文件夹列表' : '专辑墙';
+  const wallLbl = isSmb ? '文件夹' : '专辑';
   const unitLbl = isSmb ? '个文件夹' : '张专辑';
-  const fallbackIco = src === 'fnmusic' ? 'i-fnmusic' : (src === 'smb' ? 'i-smb' : 'i-nas');
+  const fallbackIco = src === 'fnmusic' ? 'i-fnmusic' : (src === 'smb' ? 'i-folder' : 'i-nas');
   document.getElementById('libTitle').textContent = `${nasName} · ${wallLbl}`;
-  document.getElementById('libSub').textContent = `当前排序：${sortLbl} · 点击封面进入选歌`;
+  document.getElementById('libSub').textContent = '点封面进去选歌';
   libTracks = [];
   const box = document.getElementById('libContentBox');
-  const renderAlbums = albs => {
+  const random = libAlbumType === 'random';
+  const setSub = () => {
+    const c = subAlbumsCacheBySrc[src], pl = (myNasPlaylists[src] || []).find(p => p.id === albViewId);
+    const total = c.more ? (pl && pl.count) || 0 : c.list.length;
+    document.getElementById('libSub').textContent = random ? `随机 ${c.list.length} ${unitLbl}` : total ? `共 ${total} ${unitLbl}` : `已显示 ${c.list.length} ${unitLbl}`;
+  };
+  const albumUrl = offset => `/api/music/subsonic/albums?source=${encodeURIComponent(src)}&type=${encodeURIComponent(libAlbumType)}&size=${LIB_ALBUM_PAGE}${offset ? `&offset=${offset}` : ''}`;
+  const here = () => isNasNetSource(libSource) && activeNasSource() === src && libNasViewBySrc[src] === albViewId && reqSeq === libReqSeq;
+  const renderAlbums = () => {
+    const albs = subAlbumsCacheBySrc[src].list;
     box._rSig = '';
-    if (!albs || !albs.length) {
-      box.innerHTML = `<div class="list-empty">${isSmb ? 'SMB 共享文件夹里还没有扫描到音频' : `${esc(nasName)} 里还没有扫描到专辑`}</div>`;
+    if (!albs.length) {
+      const busy = isSmb && myNasSources.smb && myNasSources.smb.scanning;
+      box.innerHTML = `<div class="list-empty">${busy ? '正在读取共享文件夹…' : isSmb ? '这个共享文件夹里没有找到歌' : `${esc(nasName)}里还没有专辑`}</div>`;
       return;
     }
-    box.innerHTML = `<div class="sub-album-grid">${albs.map((a, idx) => {
+    box.innerHTML = `<div class="sub-album-grid">${albumCards(albs, 0)}</div>` + (random ? listMoreHtml('换一批') : subAlbumsCacheBySrc[src].more ? listMoreHtml('加载更多') : '');
+    if (random) { box._more = () => selectLibNasAlbums(true, src); if (box._moreObs) box._moreObs.disconnect(); return; }
+    watchListMore(box, async btn => {
+      const c = subAlbumsCacheBySrc[src];
+      try {
+        const res = await api(albumUrl(c.list.length), null, 12000);
+        if (!here() || c !== subAlbumsCacheBySrc[src]) return;
+        if (res && res.ok === false) throw new Error(res.error || '');
+        const n = c.list.length, add = (res && res.albums) || [];
+        c.list.push(...add); c.more = !!(res && res.has_more);
+        box.querySelector('.sub-album-grid').insertAdjacentHTML('beforeend', albumCards(add, n));
+        btn.remove();
+        if (c.more) box.insertAdjacentHTML('beforeend', listMoreHtml('加载更多'));
+        setSub();
+      } catch (e) {
+        if (here()) btn.textContent = `${nasErrText(e, nasName)} · 点这里重试`;
+      }
+    });
+  };
+  const albumCards = (albs, from) => albs.map((a, i) => {
+      const idx = from + i;
       const cov = safeImg(a.cover || '');
       const covHtml = cov ? `<img src="${esc(cov)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=DEFAULT_COVER">` : icon(fallbackIco);
       return `<button type="button" class="sub-album-card" onclick="openLibAlbum(${idx})">
@@ -3827,27 +3966,28 @@ async function selectLibNasAlbums(force = false, srcArg = null) {
         <div class="sub-album-title">${esc(a.name)}</div>
         <div class="sub-album-sub">${esc(a.artist)}${a.year ? ` · ${a.year}` : ''}</div>
       </button>`;
-    }).join('')}</div>`;
-  };
+    }).join('');
   const cacheObj = subAlbumsCacheBySrc[src] || { list: [], sort: '' };
   if (!force && cacheObj.list.length && cacheObj.sort === libAlbumType) {
-    document.getElementById('libSub').textContent = `${sortLbl} · 共 ${cacheObj.list.length} ${unitLbl}`;
-    renderAlbums(cacheObj.list);
+    setSub();
+    renderAlbums();
     return;
   }
-  box._rSig = '';
-  box.innerHTML = `<div class="list-empty">正在读取 ${wallLbl}…</div>`;
+  if (force !== 'keep' || !box.firstChild) {
+    box._rSig = '';
+    box.innerHTML = `<div class="list-empty">正在读取${wallLbl}…</div>`;
+  }
   try {
-    const res = await api(`/api/music/subsonic/albums?source=${encodeURIComponent(src)}&type=${encodeURIComponent(libAlbumType)}&size=48`, null, 10000);
-    if (!isNasNetSource(libSource) || activeNasSource() !== src || libNasViewBySrc[src] !== albViewId || reqSeq !== libReqSeq) return;
-    const albs = (res && res.albums) || [];
-    subAlbumsCacheBySrc[src] = { list: albs, sort: libAlbumType };
-    document.getElementById('libSub').textContent = `${sortLbl} · 共 ${albs.length} ${unitLbl}`;
-    renderAlbums(albs);
+    const res = await api(albumUrl(0), null, 12000);
+    if (!here()) return;
+    if (res && res.ok === false) throw new Error(res.error || '');
+    subAlbumsCacheBySrc[src] = { list: (res && res.albums) || [], sort: libAlbumType, more: !!(res && res.has_more) };
+    setSub();
+    renderAlbums();
   } catch (e) {
-    if (isNasNetSource(libSource) && activeNasSource() === src && libNasViewBySrc[src] === albViewId && reqSeq === libReqSeq) {
+    if (here()) {
       box._rSig = '';
-      box.innerHTML = `<div class="list-empty">${wallLbl}加载失败，请检查 ${esc(nasName)} 连接</div>`;
+      box.innerHTML = `<div class="list-empty">${esc(nasErrText(e, nasName))}</div>`;
     }
   }
 }
@@ -3869,7 +4009,7 @@ function cycleLibAlbumSort() {
   const src = activeNasSource();
   const sorts = libAlbumSortsForProto(src);
   const idx = sorts.findIndex(x => x[0] === libAlbumType);
-  libAlbumType = sorts[(idx + 1) % sorts.length][0];
+  libAlbumSortBySrc[src] = sorts[(idx + 1) % sorts.length][0];
   selectLibNasAlbums(true, src);
 }
 
@@ -3889,6 +4029,7 @@ function renderLibFiles(kind) {
   if (backBtn) backBtn.style.display = 'none';
   if (sortBtn) sortBtn.style.display = 'none';
   if (setBtn) setBtn.style.display = 'none';
+  if (chipsBox) chipsBox._lastHtml = '';
 
   const folders = [];
   const fCount = new Map();
@@ -4720,12 +4861,13 @@ async function startQr() {
 
 // ===== 2026-11-12: 我喜欢 = the playing song's heart (tap: add / remove; long press: open the 我喜欢 list) =====
 let favMid = '', favLiked = null, favBusy = false, favHudT = 0, favPressT = 0, favLong = false;
-function favHud(txt, on = true) {
+function favHud(txt, on = true, ms = 1800) {
   const h = document.getElementById('favHud');
   document.getElementById('favHudTxt').textContent = txt;
   h.classList.toggle('off', !on);
+  h.classList.toggle('msg', ms > 1800);
   h.classList.add('show');
-  clearTimeout(favHudT); favHudT = setTimeout(() => h.classList.remove('show'), 1800);
+  clearTimeout(favHudT); favHudT = setTimeout(() => h.classList.remove('show'), ms);
 }
 let radioStations = [], radioFavSet = new Set(), selectedRadioCat = 'all', activeRadioId = '', radioLoading = false, radioPlayBusy = false;
 let pickerRadioId = '', pickerEpisodes = [], pickerResume = null, pickerLoading = false, pickerDesc = false;
@@ -5201,7 +5343,7 @@ async function toggleFav() {
     return;
   }
   if (!t || !t.mid || t.is_local || isSmbTrack(t)) {
-    favHud(isSmbTrack(t) ? 'SMB 共享文件夹暂不支持红心收藏' : '当前曲目暂不支持收藏', false);
+    favHud(isSmbTrack(t) ? '共享文件夹里的歌不能收藏' : '当前曲目暂不支持收藏', false);
     return;
   }
   if (favBusy) return;
@@ -5568,6 +5710,11 @@ window.addEventListener('message', e => {
       ackedOpenCmdTab = 'account';
       if (state && state.open_ui_seq) window.__lastOpenUiTabSeq = state.open_ui_seq;
       if (currentTab !== 'account') switchTab('account');
+    } else if (/^openLib(?:-|$)/.test(e.data.cmd || '')) {      // 设置 → 音乐 的「去听歌」「打开曲库」
+      ackedOpenCmdTab = 'library';
+      if (state && state.open_ui_seq) window.__lastOpenUiTabSeq = state.open_ui_seq;
+      if (currentTab !== 'library') switchTab('library');
+      if (NAS_SOURCE_ORDER.includes(e.data.cmd.slice(8))) selectLibSource(e.data.cmd.slice(8));
     } else if (e.data.cmd === '' || e.data.cmd === 'open') {
       ackedOpenCmdTab = '';
     }

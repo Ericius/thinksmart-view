@@ -4427,6 +4427,7 @@ class QQMusicEngine:
         self._gen = 0
         self._starting_gen = -1
         self._fail_streak = 0
+        self._nas_problem = None            # (song id, text, only this song) of the last NAS song that did not start
         self._shutting_down = False
         self.aec_clients = {}
         self._aec_lock = threading.Lock()
@@ -6782,6 +6783,7 @@ class QQMusicEngine:
             amb_pub = self._ambient_public_locked()
             ui_mono = getattr(self, '_open_ui_mono', 0.0) or 0.0
             ui_fresh = bool(self.open_ui_seq > 0 and ui_mono > 0.0 and 0.0 <= (time.monotonic() - ui_mono) < 10.0)
+            nas_prob = self._nas_problem_locked(t) if paused else None
             ducked = bool(self.ducked or time.monotonic() < getattr(self, 'study_duck_until', 0.0))
             if lite:
                 lite_track = {
@@ -6911,6 +6913,7 @@ class QQMusicEngine:
                 'radio_id': t.get('radio_id', ''),
                 'desc': t.get('desc', ''),
                 'missing': _local_track_gone(t),
+                **({'problem': nas_prob[1]} if nas_prob else {}),
             } if t else None,
             'index': index,
             'queue_len': queue_len,
@@ -7427,6 +7430,8 @@ class QQMusicEngine:
             wanted = [s for s, flag in (('fnmusic', hint_fnmusic), ('smb', hint_smb), ('subsonic', hint_sub)) if flag]
             candidates = wanted if wanted else list(subsonic.SOURCE_ORDER)
             active_targets = [s for s in candidates if nas_pubs[s].get('active')]
+            if not active_targets and hint_generic_nas:
+                active_targets = [s for s in subsonic.SOURCE_ORDER if nas_pubs[s].get('active')]
             if not active_targets:
                 if len(wanted) == 1:
                     lbl = nas_pubs[wanted[0]]['name']
@@ -7444,16 +7449,17 @@ class QQMusicEngine:
             sq = re.sub(r'^(?:里面的|里面|里的|里|的)+', '', re.sub(sub_pat, '', q).strip()).strip()
             sub_tr = []
             searched_names = []
+            nas_err = ''
             for tgt in active_targets:
                 tgt_cfg = subsonic._extract_sub_dict(cfg_now, source=tgt)
                 searched_names.append(str(nas_pubs[tgt]['name']))
                 if any(k in raw_ql for k in ('收藏', '红心', '喜欢')) and tgt != 'smb':
-                    sub_tr = subsonic.get_playlist_tracks(tgt_cfg, f'{tgt}:starred')
+                    sub_tr, err_t = subsonic.get_playlist_tracks_checked(tgt_cfg, f'{tgt}:starred')
                 elif not sq or sq.lower() in ('歌', '音乐', '歌曲', '随便', '随机', '漫游', '好听的歌', 'random'):
-                    sub_tr = subsonic.get_playlist_tracks(tgt_cfg, f'{tgt}:random')
+                    sub_tr, err_t = subsonic.get_playlist_tracks_checked(tgt_cfg, f'{tgt}:random')
                 else:
-                    sub_tr = subsonic.search_songs(tgt_cfg, sq, limit=40)
-                    if not sub_tr:
+                    sub_tr, err_t = subsonic.search_songs_checked(tgt_cfg, sq, limit=40)
+                    if not sub_tr and not err_t:
                         sub_pls, _ = subsonic.get_playlists(tgt_cfg)
                         for pl in sub_pls:
                             if pl.get('kind') == 'playlist' and sq.lower() in str(pl.get('name') or '').lower():
@@ -7462,10 +7468,16 @@ class QQMusicEngine:
                                     break
                 if sub_tr:
                     break
+                if err_t and not nas_err:
+                    nas_err = f'{nas_pubs[tgt]["name"]}：{err_t}'
             if sub_tr:
                 if '随机' in raw_q or '随便' in raw_q or 'random' in raw_ql:
                     random.shuffle(sub_tr)
                 return self.play_tracks(sub_tr, 0)
+            if nas_err:
+                return {'ok': False, 'error': nas_err}
+            if any(k in raw_ql for k in ('收藏', '红心', '喜欢')) and active_targets != ['smb']:
+                return {'ok': False, 'error': f'{" / ".join(searched_names)} 里还没有收藏的歌'}
             return {'ok': False, 'error': f'未在 {" / ".join(searched_names)} 找到「{sq or q or "音乐"}」'}
 
         cur_trk = self.current_track()
@@ -7477,7 +7489,7 @@ class QQMusicEngine:
                 fav_res = subsonic.set_star(cur_src_cfg, cur_trk['subsonic_id'], True)
                 if isinstance(fav_res, dict) and fav_res.get('ok'):
                     _bump_fav_seq()
-                    return {'ok': True, 'favorited': True, 'track': self._public_track(cur_trk), 'message': f'已把《{cur_title}》收藏到 NAS 曲库'}
+                    return {'ok': True, 'favorited': True, 'track': self._public_track(cur_trk), 'message': f'已把《{cur_title}》收藏到{nas_pubs[_track_nas_source(cur_trk)]["name"]}'}
                 return fav_res if isinstance(fav_res, dict) else {'ok': False, 'error': '收藏失败'}
             if re.fullmatch(r'[0-9A-Za-z]{6,24}', cur_mid):
                 fav_res = qq_fav_set(cur_mid, True)
@@ -8188,10 +8200,23 @@ class QQMusicEngine:
             got += more
         return got
 
+    def note_nas_problem(self, song_id: str, exc: BaseException) -> None:
+        """2026-12-10 Claude r32: why a NAS song did not start; the page shows it while the player rests on that song."""
+        text = (str(exc) if isinstance(exc, (RuntimeError, ValueError)) else '') or 'NAS 没有返回这首歌'
+        log.warning('NAS song did not start: %s', text)
+        with self._lock:
+            self._nas_problem = (str(song_id), text, bool(getattr(exc, 'song_only', False)))
+
+    def _nas_problem_locked(self, track) -> tuple | None:
+        prob = getattr(self, '_nas_problem', None)
+        return prob if prob and track and track.get('is_subsonic') and prob[0] == str(track.get('subsonic_id') or '') else None
+
     def _start_decoder(self, gen: int, track: dict, seek_sec: float):
         if not track.get('is_subsonic') or track.get('is_local'):
             self._decode_worker(gen, track, seek_sec)
             return
+        with self._lock:
+            self._nas_problem = None
         cfg = load_config()
         nas_src = _track_nas_source(track)
         src_cfg = subsonic._extract_sub_dict(cfg, source=nas_src)
@@ -8228,7 +8253,7 @@ class QQMusicEngine:
                             self._dur_probe_proc = None
                         proc = subprocess.Popen(
                             ['ffprobe', '-v', 'error', '-threads', '1', '-http_proxy', '',
-                             '-rw_timeout', '5000000', '-probesize', '131072', '-analyzeduration', '500000',
+                             '-rw_timeout', '25000000', '-probesize', '131072', '-analyzeduration', '500000',
                              '-protocol_whitelist', 'http,tcp', '-format_whitelist', _NAS_AUDIO_FORMATS,
                              '-show_entries', 'format=duration',
                              '-of', 'default=noprint_wrappers=1:nokey=1',
@@ -8237,7 +8262,7 @@ class QQMusicEngine:
                         )
                         self._dur_probe_proc = proc
                     try:
-                        out_s, _ = proc.communicate(timeout=6.0)
+                        out_s, _ = proc.communicate(timeout=27.0)
                     except subprocess.TimeoutExpired:
                         with contextlib.suppress(Exception):
                             proc.kill()
@@ -8342,7 +8367,7 @@ class QQMusicEngine:
             cmd.extend(['-protocol_whitelist', 'file,pipe'])
         elif is_subsonic:
             cmd.extend([
-                '-http_proxy', '', '-rw_timeout', '11000000',
+                '-http_proxy', '', '-rw_timeout', '30000000',      # a NAS disk may have to spin up first
                 '-protocol_whitelist', 'http,tcp', '-format_whitelist', _NAS_AUDIO_FORMATS,
                 '-probesize', '131072', '-analyzeduration', '500000',
             ])
@@ -8665,6 +8690,10 @@ class QQMusicEngine:
             if seek_sec > 0 and dur > 0 and seek_sec >= max(1, dur - 3):
                 self._advance_on_eof(gen, force_next=False)
                 return
+            if is_subsonic:
+                with self._lock:
+                    if gen == self._gen and self._nas_problem_locked(track) is None:      # it arrived, but is no audio
+                        self._nas_problem = (str(track.get('subsonic_id') or ''), '这个文件打不开，可能已损坏或格式不支持', True)
             if not track.get('_retried') and not track.get('is_local') and not track.get('radio_id') and not is_subsonic:
                 with self._lock:
                     if gen != self._gen or not self.playing or self.paused:
@@ -8708,6 +8737,7 @@ class QQMusicEngine:
             next_gen = self._gen
             paused_on_fail = False
             sleep_stop = False
+            nas_away = False
             playable = [idx for idx, tr in enumerate(self.queue) if not _local_track_gone(tr, usb_on=usb_on)]
             if not playable:
                 log.info('No playable tracks remaining (USB unplugged or local files missing) -> pausing playback')
@@ -8721,7 +8751,10 @@ class QQMusicEngine:
                     sleep_stop = True
             if not paused_on_fail and force_next:
                 self._fail_streak += 1
-                if self._fail_streak >= min(max(len(playable), 1), 5):
+                prob = self._nas_problem_locked(self.queue[self.index] if 0 <= self.index < len(self.queue) else None)
+                # NAS away: the next songs cannot play either. Try this one once more (a short Wi-Fi gap), then stop and say so.
+                nas_away = bool(prob and not prob[2])
+                if self._fail_streak >= (2 if nas_away else min(max(len(playable), 1), 5)):
                     log.warning('Consecutive track failures (%d) -> pausing playback to prevent spin loop', self._fail_streak)
                     self.paused = True
                     self.just_started = False
@@ -8729,7 +8762,7 @@ class QQMusicEngine:
                     paused_on_fail = True
             if not paused_on_fail:
                 prev_idx = self.index
-                if self.play_mode == 'single' and not force_next and prev_idx in playable:
+                if (nas_away or (self.play_mode == 'single' and not force_next)) and prev_idx in playable:
                     pass  # Replay current self.index
                 elif self.play_mode == 'shuffle' and len(playable) > 1:
                     cands = [idx for idx in playable if idx != prev_idx] or playable
@@ -8757,6 +8790,8 @@ class QQMusicEngine:
             self._sleep_session_end('timer')
             return
         if not paused_on_fail:
+            if nas_away:
+                time.sleep(1.5)
             self._start_current_track(0.0, next_gen)
 
 
@@ -9047,7 +9082,8 @@ def make_app(ctrl_pool=None) -> web.Application:
                         fut.result().close()
                 opening.add_done_callback(close_late)
                 raise
-            except Exception:
+            except Exception as exc:
+                engine.note_nas_problem(ticket[1], exc)
                 raise web.HTTPBadGateway() from None
             try:
                 with _NAS_STREAM_LOCK:
@@ -9329,11 +9365,11 @@ def make_app(ctrl_pool=None) -> web.Application:
                 payload.get('open_ui_fresh'), payload.get('open_ui_tab'), payload.get('queue_seq'),
                 payload.get('lyrics_seq'), payload.get('volume'), payload.get('elapsed'), payload.get('duration'),
                 payload.get('index'), payload.get('queue_len'), payload.get('play_mode'),
-                tr_o.get('mid'), tr_o.get('file'), tr_o.get('missing'), tr_o.get('quality'),
+                tr_o.get('mid'), tr_o.get('file'), tr_o.get('missing'), tr_o.get('quality'), tr_o.get('problem'),
                 repr(payload.get('ambient')), repr(payload.get('sleep')), repr(payload.get('sleep_session')),
                 repr(payload.get('sleep_preview')), payload.get('sleep_wake'), payload.get('fav_seq'),
                 payload.get('quality_level'), payload.get('radio_audio_mode'), payload.get('max_cache_mb'),
-                repr(payload.get('user_profile')), repr(payload.get('subsonic')),
+                repr(payload.get('user_profile')), repr(payload.get('nas_sources')), payload.get('subsonic_seq'),
                 lh_o.get('state'), lh_o.get('days_left'), lh_o.get('probe'),
                 payload.get('usb_sig'), payload.get('local_sig'),
             )
@@ -9698,6 +9734,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 'ok': (serr is None),
                 'error': serr or '',
                 'playlists': spls,
+                **(subsonic.source_state(src_cfgs[sid], source=sid) if include_nas else {}),
             }
         sub_info = {
             'enabled': pubs['subsonic']['enabled'],
@@ -10287,6 +10324,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 _SUBSONIC_CFG_SEQ += 1
                 pubs_now = subsonic.public_all_sources(cfg)
             subsonic.clear_caches(source=src_id)
+            subsonic.prepare_source(norm, source=src_id)
             return norm, pubs_now, None
 
         loop = asyncio.get_running_loop()
@@ -10346,7 +10384,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         )
         if err:
             return web.json_response({'ok': False, 'albums': [], 'error': err}, status=400)
-        return web.json_response({'ok': True, 'albums': albums}, dumps=_COMPACT_DUMPS)
+        return web.json_response({'ok': True, 'albums': albums, 'has_more': atype != 'random' and len(albums) >= size}, dumps=_COMPACT_DUMPS)
 
     async def subsonic_cover_api(req):
         cid = str(req.match_info.get('cover_id') or '').strip()
@@ -10400,6 +10438,9 @@ async def main():
     io_pool = concurrent.futures.ThreadPoolExecutor(max_workers=6, thread_name_prefix='qqm-io')
     ctrl_pool = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix='qqm-ctrl')
     loop.set_default_executor(io_pool)
+    with contextlib.suppress(Exception):
+        import thinksmart_smb_music
+        thinksmart_smb_music.set_index_dir(Path.home() / '.cache' / 'thinksmart-qqmusic')
     aec_srv = start_aec_unix_server()
     runner = web.AppRunner(make_app(ctrl_pool=ctrl_pool), access_log=None, shutdown_timeout=1.5)
     await runner.setup()

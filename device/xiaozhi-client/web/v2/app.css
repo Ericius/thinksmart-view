@@ -504,19 +504,46 @@ html.ts-light .plg-grp-btn { box-shadow: inset 0 0 0 1px var(--line); }
 .ota-bar { margin-top: 8px; height: 8px; border-radius: 4px; background: var(--ctl); overflow: hidden; }
 .ota-bar i { display: block; height: 100%; border-radius: 4px; background: var(--sel); transition: width .25s ease; }
 
-/* ---- 私有曲库（OpenSubsonic / Navidrome） ---- */
-.sub-grid { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-html.ts-portrait .sub-grid { grid-template-columns: 1fr; }
+/* ---- 音乐：自己的曲库（NAS音乐 / 飞牛音乐 / SMB共享） ----
+   2026-12-10 Claude 重排：三种一张卡，一种一行（图标、名字、连接情况，右边开关），点一下在下面展开填写；
+   横屏用户名、密码、名字排一行，竖屏两列。 */
+#nasGrp .grp { margin-top: 4px; }
+.nas-row { gap: 10px; padding: 6px 0; }
+.nas-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; min-height: 62px; text-align: left; }
+.nas-open:active { opacity: .7; }
+.nas-ico { flex: none; width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; background: var(--ctl); color: var(--t2); }
+.nas-ico svg { width: 25px; height: 25px; }
+.nas-row.on .nas-ico { background: var(--mu-soft); color: var(--mu-ink); }
+.rw .lb .nas-st { display: flex; align-items: center; gap: 7px; }
+.nas-st i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--t3); }
+.nas-st em { font-style: normal; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nas-st.none i { display: none; }
+.nas-st.ok i { background: var(--ok); }
+.nas-st.bad i { background: var(--bad); }
+.rw .lb .nas-st.bad { color: var(--bad-ink); }
+.nas-set { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 44px; padding: 0 10px 0 15px; border-radius: 14px; background: var(--ctl); color: var(--t1); font-size: 16px; font-weight: 700; }
+.nas-set em { font-style: normal; }
+.nas-set svg { width: 20px; height: 20px; color: var(--t3); transition: transform .16s; }
+.nas-open[aria-expanded="true"] .nas-set svg { transform: rotate(180deg); }
+html.ts-light .nas-set { box-shadow: inset 0 0 0 1px var(--line); }
+.nas-body { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 12px; padding: 2px 0 16px; }
+.nas-body[hidden] { display: none; }
+html.ts-portrait .nas-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.nas-body > .full, html.ts-portrait .nas-body > .wide { grid-column: 1 / -1; }
+.nas-raw { display: flex; align-items: center; gap: 16px; }
+.nas-raw .lb { flex: 1; min-width: 0; }
+.nas-raw .lb b { display: block; font-size: 18px; line-height: 26px; font-weight: 700; }
+.nas-raw .lb span { display: block; font-size: 15px; line-height: 21px; color: var(--t3); }
 .sub-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.sub-field.full { grid-column: 1 / -1; }
-.sub-field small { font-size: 15px; line-height: 20px; color: var(--t3); font-weight: 400; }
+.sub-field small { font-size: 15px; line-height: 20px; color: var(--t2); font-weight: 400; }
+.sub-field small em { font-style: normal; margin-left: 10px; color: var(--t3); }
 .sub-pass-wrap { display: flex; align-items: center; gap: 8px; }
 .sub-inp { width: 100%; min-width: 0; height: 54px; padding: 0 16px; border-radius: 15px; border: 0; outline: 0; background: var(--ctl); color: var(--t1); font-family: inherit; font-size: 18px; font-weight: 400; caret-color: var(--sel); user-select: text; -webkit-user-select: text; }
 .sub-inp:focus { box-shadow: inset 0 0 0 2px var(--sel); background: var(--inset); }
 .sub-inp::placeholder { color: var(--t3); font-size: 15px; }
 .sub-eye { flex: none; height: 54px; padding: 0 14px; border-radius: 15px; background: var(--ctl); color: var(--t2); font-size: 15px; font-weight: 700; white-space: nowrap; }
 html.ts-light .sub-inp, html.ts-light .sub-eye { box-shadow: inset 0 0 0 1px var(--line); }
-.sub-foot { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sub-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sub-msg { font-size: 15px; line-height: 21px; color: var(--t3); min-width: 0; flex: 1; }
 .sub-msg.ok { color: var(--mu-ink); font-weight: 700; }
 .sub-msg.bad { color: var(--bad-ink); font-weight: 700; }
@@ -563,6 +590,3 @@ html.ts-light .wk-rules { box-shadow: inset 0 0 0 1px var(--line); }
    NAS 密码「显示 / 隐藏」和 Wi-Fi 密码那颗一样用 16px。 */
 .plg-grp-btn { height: 44px; padding: 0 16px; border-radius: 14px; font-size: 16px; }
 .sub-eye { font-size: 16px; }
-.nas-hd-acts { display: flex; align-items: center; gap: 10px; flex: none; }
-.nas-exp-bt { height: 42px; min-width: 72px; padding: 0 14px; border-radius: 14px; font-size: 16px; }
-.nas-cfg-body { min-width: 0; }

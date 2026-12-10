@@ -880,6 +880,8 @@ function showSection(name) {
   try { window.dispatchEvent(new CustomEvent('ts-settings-section', { detail: name })); } catch (e) { /* no settings.js */ }
 }
 function openSettingsSheet(section) {
+  let part = '';                       // 'music:smb'：开到「音乐」，并展开 SMB 那一项（音乐页的「设置」按钮）
+  if (typeof section === 'string' && section.includes(':')) [section, part] = section.split(':');
   clearWifiPaneTimer();
   if ($('wifi')?.classList.contains('on') && wifi.busy) { ++wifiOpSeq; wifi.busy = false; wifi.connectId = null; }
   $('wifi')?.classList.remove('on');
@@ -891,6 +893,7 @@ function openSettingsSheet(section) {
   else if (section === true || opened) showSection(section === true ? 'display' : setSection);
   renderBright();
   if (setSection === 'display') pollDisplayState();
+  if (part) try { window.dispatchEvent(new CustomEvent('ts-settings-part', { detail: { section, part } })); } catch (e) { /* no settings.js */ }
 }
 $('setNav').addEventListener('click', e => {
   const t = elTarget(e), b = t && t.closest && t.closest('button[data-sec]');

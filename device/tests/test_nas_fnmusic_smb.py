@@ -463,7 +463,8 @@ class SmbMusicTests(unittest.TestCase):
         self.assertEqual(kw_guest.get('username'), 'Guest')
         self.assertEqual(kw_guest.get('password'), '')
         kw_auth = smbm._smb_kwargs(auth_cfg, 445, 6.0)
-        self.assertIs(kw_auth.get('require_signing'), False)
+        # 2026-12-10 Claude：有账号时必须签名。原来这里写的是 False，而 Samba（群晖、飞牛都是它）会拒绝不签名的账号会话，等于永远连不上
+        self.assertIs(kw_auth.get('require_signing'), True)
         self.assertEqual(kw_auth.get('username'), 'alice')
 
         with mock.patch.object(smbm, '_import_smbclient', return_value=FakeSmb), \
@@ -806,7 +807,7 @@ class FrontendMultiSourceMarkersTests(unittest.TestCase):
         qq_txt = qq_html.read_text('utf-8')
         for marker in (
             'id="libSrcNas"', 'id="libSrcFn"', 'id="libSrcSmb"',
-            'myNasSources', 'nasSourceBadge', "openMusicSettings('music')",
+            'myNasSources', 'nasSourceBadge', "openMusicSettings('music'",
             "plTracksCache.delete('subsonic:starred')",
         ):
             self.assertIn(marker, qq_txt, f'qqmusic web missing {marker}')

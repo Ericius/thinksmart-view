@@ -2015,8 +2015,8 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                 <label class="field">曲库显示名称
                   <input class="inp" id="subName" maxlength="32" value="NAS音乐" placeholder="NAS音乐" autocomplete="off">
                 </label>
-                <label class="field">服务器地址（内网 IP / 域名 / 反代路径）
-                  <input class="inp" id="subUrl" placeholder="http://192.168.50.10:4533" autocomplete="off" spellcheck="false">
+                <label class="field">服务器地址（如 http://192.168.1.10:4533）
+                  <input class="inp" id="subUrl" placeholder="http://" autocomplete="off" spellcheck="false">
                 </label>
                 <label class="field">登录用户名
                   <input class="inp" id="subUser" maxlength="128" placeholder="Navidrome 用户名" autocomplete="off" spellcheck="false">
@@ -2043,8 +2043,8 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                 <label class="field">曲库显示名称
                   <input class="inp" id="fnName" maxlength="32" value="飞牛音乐" placeholder="飞牛音乐" autocomplete="off">
                 </label>
-                <label class="field">飞牛服务器地址
-                  <input class="inp" id="fnUrl" placeholder="http://192.168.1.10:5666" autocomplete="off" spellcheck="false">
+                <label class="field">飞牛服务器地址（如 http://192.168.1.10:5666）
+                  <input class="inp" id="fnUrl" placeholder="http://" autocomplete="off" spellcheck="false">
                 </label>
                 <label class="field">飞牛账号用户名
                   <input class="inp" id="fnUser" maxlength="128" placeholder="飞牛 fnOS 用户名" autocomplete="off" spellcheck="false">
@@ -2071,8 +2071,8 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                 <label class="field">曲库显示名称
                   <input class="inp" id="smbName" maxlength="32" value="SMB共享" placeholder="SMB共享" autocomplete="off">
                 </label>
-                <label class="field">SMB 共享路径（支持 smb:// 或 \\\\IP\\共享名）
-                  <input class="inp" id="smbUrl" placeholder="smb://192.168.1.10/music" autocomplete="off" spellcheck="false">
+                <label class="field">SMB 共享地址（如 smb://192.168.1.10/music）
+                  <input class="inp" id="smbUrl" placeholder="smb://" autocomplete="off" spellcheck="false">
                 </label>
                 <label class="field">SMB 用户名（匿名共享可留空）
                   <input class="inp" id="smbUser" maxlength="128" placeholder="可选，匿名共享可留空" autocomplete="off" spellcheck="false">
@@ -5774,28 +5774,34 @@ $('btnSaveQqQuality').addEventListener('click', e => runBtnSave(e.currentTarget,
   sleep_volume: Math.max(5, Math.min(60, Math.round(numOr('qqSleepVolInp', 25)))),
 }));
 
+// 2026-12-10 Claude：地址栏先填好开头（http:// 或 smb://），只剩开头算没填；整条地址接在开头后面时以后面的为准
 const ADMIN_NAS_SPECS = {
   subsonic: {
-    defName: 'NAS音乐', en: 'subEnabled', raw: 'subRawStream', name: 'subName', url: 'subUrl',
+    head: 'http://', defName: 'NAS音乐', en: 'subEnabled', raw: 'subRawStream', name: 'subName', url: 'subUrl',
     user: 'subUser', pass: 'subPass', pill: 'subStatePill', note: 'subStateNote',
     testBtn: 'btnTestSubsonic', saveBtn: 'btnSaveSubsonic', passPh: '输入登录密码',
   },
   fnmusic: {
-    defName: '飞牛音乐', en: 'fnEnabled', raw: '', name: 'fnName', url: 'fnUrl',
+    head: 'http://', defName: '飞牛音乐', en: 'fnEnabled', raw: '', name: 'fnName', url: 'fnUrl',
     user: 'fnUser', pass: 'fnPass', pill: 'fnStatePill', note: 'fnStateNote',
     testBtn: 'btnTestFnmusic', saveBtn: 'btnSaveFnmusic', passPh: '输入飞牛登录密码',
   },
   smb: {
-    defName: 'SMB共享', en: 'smbEnabled', raw: '', name: 'smbName', url: 'smbUrl',
+    head: 'smb://', defName: 'SMB共享', en: 'smbEnabled', raw: '', name: 'smbName', url: 'smbUrl',
     user: 'smbUser', pass: 'smbPass', pill: 'smbStatePill', note: 'smbStateNote',
     testBtn: 'btnTestSmb', saveBtn: 'btnSaveSmb', passPh: '可选，匿名共享可留空',
   },
 };
 
+function adminNasUrl(raw) {
+  const v = String(raw || '').trim().replace(/^(?:(?:https?|smb|cifs):[\/\\]*)+(?=(?:https?|smb|cifs):[\/\\]{2})/i, '');
+  return /^(?:https?|smb|cifs):[\/\\]*$/i.test(v) ? '' : v;
+}
+
 function syncAdminNasPwPh(src) {
   const sp = ADMIN_NAS_SPECS[src];
   if (!sp || !$(sp.pass)) return;
-  const curUrl = ($(sp.url) ? $(sp.url).value : '').trim();
+  const curUrl = adminNasUrl($(sp.url) ? $(sp.url).value : '');
   const curUser = ($(sp.user) ? $(sp.user).value : '').trim();
   const sv = (cfgUi.nasSaved && cfgUi.nasSaved[src]) || { url: '', user: '', hasPw: false };
   const canKeepPw = !!(sv.hasPw && curUrl === sv.url && curUser === sv.user);
@@ -5814,7 +5820,7 @@ function renderAdminAllNas(nasMap, fillInputs) {
       };
       if ($(sp.en)) $(sp.en).checked = !!info.enabled;
       if (sp.raw && $(sp.raw)) $(sp.raw).checked = info.raw_stream !== false;
-      if ($(sp.url)) $(sp.url).value = info.url || '';
+      if ($(sp.url)) $(sp.url).value = info.url || sp.head;
       if ($(sp.name)) $(sp.name).value = info.name || sp.defName;
       if ($(sp.user)) $(sp.user).value = info.username || '';
       if ($(sp.pass)) $(sp.pass).value = '';
@@ -5843,7 +5849,7 @@ function _nasPayload(src, extra) {
     protocol: src,
     enabled: !!($(sp.en) && $(sp.en).checked),
     raw_stream: sp.raw && $(sp.raw) ? !!$(sp.raw).checked : true,
-    url: $(sp.url).value.trim(),
+    url: adminNasUrl($(sp.url).value),
     name: $(sp.name).value.trim() || sp.defName,
     username: $(sp.user).value.trim(),
     ...(extra || {}),
@@ -5857,6 +5863,10 @@ for (const [src, sp] of Object.entries(ADMIN_NAS_SPECS)) {
   for (const fieldId of [sp.url, sp.user]) {
     if ($(fieldId)) $(fieldId).addEventListener('input', () => syncAdminNasPwPh(src));
   }
+  if ($(sp.url)) $(sp.url).addEventListener('blur', e => {
+    const v = adminNasUrl(e.target.value);
+    e.target.value = !v ? sp.head : /^[a-z]+:[\/\\]{2}/i.test(v) ? v : sp.head + v.replace(/^[\/\\]+/, '');
+  });
   if ($(sp.testBtn)) {
     $(sp.testBtn).addEventListener('click', async e => {
       const btn = e.currentTarget;

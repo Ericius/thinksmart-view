@@ -662,7 +662,7 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
             'id="libSubChips"',
             'id="libContentBox"',
             'id="btnLibAlbumSort"',
-            "openMusicSettings('music')",
+            "openMusicSettings('music'",
             "library: '",
         ):
             self.assertIn(marker, html)

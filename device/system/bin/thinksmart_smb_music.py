@@ -2,14 +2,22 @@
 
 Zero kernel CIFS dependency and zero root mount required. Connects to LAN SMB
 shares (`smb://host[:port]/share[/subpath]` or `\\\\host\\share[\\subpath]`),
-indexes lossless/compressed audio files, reads folder covers / embedded FLAC &
-ID3v2 covers / sidecar `.lrc` lyrics, and serves HTTP Range-capable 206 streams.
+indexes lossless/compressed audio files, reads folder covers / embedded FLAC,
+ID3v2 & MP4 covers / sidecar or embedded lyrics, and serves HTTP Range-capable streams.
+
+2026-12-10 Claude r32, checked against a real Samba 4.19 server:
+- sign-in: an account is always signed (SMB 3.1.1 servers refuse an unsigned one), a guest is not (it has no key);
+- the file list is built by one background scan, shown while it grows, kept on disk and used at once after a
+  restart, so playing the next song never waits for a full scan;
+- a lost connection is replaced once per call, and a song that is playing goes on from the same byte.
 """
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import ipaddress
+import json
 import logging
 import mimetypes
 import os
@@ -21,15 +29,20 @@ import struct
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 from pathlib import Path
 
+log = logging.getLogger('qqmusic.smb')
+
 _AUDIO_EXTS = frozenset({
-    '.flac', '.wav', '.mp3', '.m4a', '.aac', '.ogg', '.opus',
-    '.ape', '.alac', '.aiff', '.aif', '.wv', '.dsf', '.dff',
+    '.flac', '.wav', '.mp3', '.m4a', '.aac', '.ogg', '.opus', '.wma',
+    '.ape', '.alac', '.aiff', '.aif', '.wv', '.dsf', '.dff', '.tta', '.mpc',
 })
-_LOSSLESS_EXTS = frozenset({'.flac', '.wav', '.alac', '.ape', '.aiff', '.aif', '.wv', '.dsf', '.dff'})
-_COVER_NAMES = ('cover.jpg', 'cover.jpeg', 'cover.png', 'cover.webp', 'folder.jpg', 'folder.jpeg', 'folder.png', 'front.jpg', 'front.png')
+_LOSSLESS_EXTS = frozenset({'.flac', '.wav', '.alac', '.ape', '.aiff', '.aif', '.wv', '.dsf', '.dff', '.tta'})
+_PICTURE_EXTS = frozenset({'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif'})
+_COVER_STEMS = ('cover', 'folder', 'front', '封面', 'album', 'albumart')
+_TAGGED_COVER_EXTS = frozenset({'.flac', '.mp3', '.m4a', '.alac'})
 _SKIP_DIRS = frozenset({'@eaDir', '#recycle', '#snapshot', '@recycle', '$RECYCLE.BIN', 'System Volume Information', '.Trash', '.Spotlight-V100', 'lost+found'})
 _SKIP_DIRS_LOWER = frozenset(s.lower() for s in _SKIP_DIRS)
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
@@ -42,34 +55,108 @@ _MIME_MAP = {
     '.aac': 'audio/aac',
     '.ogg': 'audio/ogg',
     '.opus': 'audio/opus',
+    '.wma': 'audio/x-ms-wma',
     '.ape': 'audio/x-ape',
     '.aiff': 'audio/aiff',
     '.aif': 'audio/aiff',
     '.wv': 'audio/x-wavpack',
     '.dsf': 'audio/x-dsf',
     '.dff': 'audio/x-dff',
+    '.tta': 'audio/x-tta',
+    '.mpc': 'audio/x-musepack',
 }
-_INDEX_TTL = 300.0
-_INDEX_CACHE_MAX = 1
-_MAX_DEPTH = 6
-_MAX_TRACKS = 4000
-_MAX_COVER_BYTES = 2 * 1024 * 1024
-_COVER_CACHE_MAX = 48
+_INDEX_TTL = 600.0            # browsing a list older than this looks for new files in the background
+_SCAN_RETRY_S = 8.0           # after a failed scan, wait this long before trying again by itself
+_SCAN_LIMIT_S = 900.0
+_PUBLISH_S = 1.0              # a first scan shows what it has found so far this often
+_MAX_DEPTH = 8
+_MAX_TRACKS = 12000
+_MAX_COVER_BYTES = 12 * 1024 * 1024
+_SERVE_COVER_BYTES = 2 * 1024 * 1024
+_COVER_CACHE_MAX = 96
 _COVER_CACHE_BYTES = 8 * 1024 * 1024
 _NEGATIVE_COVER_TTL = 300.0
 _POOL_IDLE_TTL = 300.0
 _RASTER_TYPES = frozenset({'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'})
 
-_INDEX_LOCK = threading.Lock()
-_INDEX_CACHE: dict[str, dict] = {}
-_SCAN_INFLIGHT_LOCK = threading.Lock()
-_SCAN_INFLIGHT: dict[str, dict] = {}
+_LIB_LOCK = threading.Lock()
+_LIBS: dict[str, '_Lib'] = {}
+_INDEX_DIR: Path | None = None
 _COVER_LOCK = threading.Lock()
-_COVER_CACHE: dict[tuple[str, str], tuple[float, bytes | None, str]] = {}
+_COVER_CACHE: dict[tuple[str, str, int], tuple[float, bytes | None, str]] = {}
 _POOL_LOCK = threading.Lock()
-_POOLS: dict[str, dict[str, object]] = {}
+_POOLS: dict[str, '_Pool'] = {}
 _POOL_REAP_TIMER: threading.Timer | None = None
 
+
+class SmbError(RuntimeError):
+    """Its text is meant for the person in front of the screen."""
+
+
+class SmbSongError(SmbError):
+    song_only = True            # the next song may well play
+
+
+class _Pool:
+    """One signed-in connection, shared by the scan, the covers and the song that is playing."""
+    __slots__ = ('at', 'cache', 'users', 'target')
+
+    def __init__(self):
+        self.at = time.monotonic()
+        self.cache: dict = {}
+        self.users = 0          # open songs: an idle timer must not cut a long one off
+        self.target: tuple[str, int, str, str] | None = None
+
+
+class _Track:
+    __slots__ = ('tid', 'rel', 'size', 'title', 'artist', 'album', 'cover', 'lrc', 'duration')
+
+
+class _Folder:
+    __slots__ = ('fid', 'name', 'rel', 'cover', 'mtime', 'tracks', 'picture')
+
+
+class _Index:
+    __slots__ = ('at', 'tracks', 'by_id', 'folders', 'covers', 'partial', 'cut', 'skipped', 'words')
+
+    def __init__(self):
+        self.at = time.monotonic()
+        self.tracks: list[_Track] = []
+        self.by_id: dict[str, _Track] = {}
+        self.folders: dict[str, _Folder] = {}
+        self.covers: dict[str, str] = {}      # id of a folder picture -> its path on the share
+        self.partial = True
+        self.cut = False                      # more than _MAX_TRACKS songs or _SCAN_LIMIT_S
+        self.skipped = 0                      # sub-folders this account may not open
+        self.words: list[tuple[str, str, str, str]] | None = None
+
+    def snapshot(self) -> '_Index':
+        new = _Index()
+        new.tracks, new.by_id = list(self.tracks), dict(self.by_id)
+        new.folders, new.covers = dict(self.folders), dict(self.covers)
+        new.skipped = self.skipped
+        return new
+
+
+class _Lib:
+    """The file list of one configured share and the scan that fills it."""
+
+    def __init__(self, sig: str):
+        self.sig = sig
+        self.idx: _Index | None = None
+        self.lock = threading.Lock()
+        self.scan: threading.Thread | None = None
+        self.done = threading.Event()
+        self.done.set()
+        self.stop = False
+        self.err: Exception | None = None
+        self.err_at = -1e9
+        self.found = 0
+        self.disk_tried = False
+        self.new_durations = 0
+
+
+# ---------------------------------------------------------------- connection
 
 def _close_conn_cache(smbclient_mod, cache: dict | None) -> None:
     if smbclient_mod is not None and cache and hasattr(smbclient_mod, 'reset_connection_cache'):
@@ -79,11 +166,7 @@ def _close_conn_cache(smbclient_mod, cache: dict | None) -> None:
 
 def _schedule_pool_reaper_locked() -> None:
     global _POOL_REAP_TIMER
-    if _POOL_REAP_TIMER is not None:
-        with contextlib.suppress(Exception):
-            _POOL_REAP_TIMER.cancel()
-        _POOL_REAP_TIMER = None
-    if _POOLS:
+    if _POOL_REAP_TIMER is None and _POOLS:
         t = threading.Timer(_POOL_IDLE_TTL + 5.0, _reap_idle_pools)
         t.daemon = True
         t.start()
@@ -91,58 +174,60 @@ def _schedule_pool_reaper_locked() -> None:
 
 
 def _reap_idle_pools() -> None:
+    global _POOL_REAP_TIMER
     now = time.monotonic()
     stale: list[dict] = []
     with _POOL_LOCK:
+        _POOL_REAP_TIMER = None
         for k in list(_POOLS):
-            if (now - float(_POOLS[k].get('at') or 0.0)) > _POOL_IDLE_TTL:
-                stale.append(_POOLS.pop(k)['cache'])
+            if _POOLS[k].users <= 0 and (now - _POOLS[k].at) > _POOL_IDLE_TTL:
+                stale.append(_POOLS.pop(k).cache)
         _schedule_pool_reaper_locked()
-    if stale:
-        smb_mod = sys.modules.get('smbclient')
-        for c in stale:
-            _close_conn_cache(smb_mod, c)
+    smb_mod = sys.modules.get('smbclient')
+    for c in stale:
+        _close_conn_cache(smb_mod, c)
 
 
-def _get_pool_cache(sub: dict, smbclient_mod) -> dict:
+def _get_pool(sub: dict, smbclient_mod) -> _Pool:
     sig = _cfg_sig(sub)
     now = time.monotonic()
     stale: list[dict] = []
     with _POOL_LOCK:
         for k in list(_POOLS):
-            if k != sig or (now - float(_POOLS[k].get('at') or 0.0)) > _POOL_IDLE_TTL:
-                stale.append(_POOLS.pop(k)['cache'])
-        ent = _POOLS.get(sig)
-        if ent is None:
-            cache: dict = {}
-            _POOLS[sig] = {'at': now, 'cache': cache}
-        else:
-            ent['at'] = now
-            cache = ent['cache']
+            if k != sig and _POOLS[k].users <= 0:
+                stale.append(_POOLS.pop(k).cache)
+        pool = _POOLS.get(sig)
+        if pool is None:
+            pool = _POOLS[sig] = _Pool()
+        pool.at = now
         _schedule_pool_reaper_locked()
     for c in stale:
         _close_conn_cache(smbclient_mod, c)
-    return cache
+    return pool
+
+
+def _drop_pool(sub: dict, pool: _Pool, smbclient_mod) -> None:
+    """Forget a broken connection; whoever still holds it reconnects on its next call."""
+    sig = _cfg_sig(sub)
+    with _POOL_LOCK:
+        if _POOLS.get(sig) is pool:
+            _POOLS.pop(sig, None)
+    _close_conn_cache(smbclient_mod, pool.cache)
 
 
 def clear_caches() -> None:
-    global _POOL_REAP_TIMER
-    with _INDEX_LOCK:
-        _INDEX_CACHE.clear()
+    """The settings were saved. A song that is playing keeps its connection; the list is read again from disk."""
+    with _LIB_LOCK:
+        for lib in _LIBS.values():
+            lib.stop = True
+        _LIBS.clear()
     with _COVER_LOCK:
         _COVER_CACHE.clear()
     with _POOL_LOCK:
-        stale = [ent['cache'] for ent in _POOLS.values()]
-        _POOLS.clear()
-        if _POOL_REAP_TIMER is not None:
-            with contextlib.suppress(Exception):
-                _POOL_REAP_TIMER.cancel()
-            _POOL_REAP_TIMER = None
+        stale = [_POOLS.pop(k).cache for k in list(_POOLS) if _POOLS[k].users <= 0]
     smb_mod = sys.modules.get('smbclient')
-    if smb_mod is not None:
-        for c in stale:
-            _close_conn_cache(smb_mod, c)
-        _close_conn_cache(smb_mod, None)
+    for c in stale:
+        _close_conn_cache(smb_mod, c)
 
 
 def _subsonic_helpers():
@@ -158,13 +243,19 @@ def _import_smbclient():
     ):
         if extra and os.path.isdir(extra) and extra not in sys.path:
             sys.path.append(extra)
+    # A server that stops answering is given up after two silent periods of this length. The library's own value is
+    # ten minutes, long enough to block every playback thread of the music service.
+    os.environ.setdefault('SMB_EXPERIMENTAL_TRANSPORT_RECEIVE_TIMEOUT', '10')
     try:
         import smbclient  # type: ignore
         if hasattr(smbclient, 'ClientConfig'):
             with contextlib.suppress(Exception):
-                smbclient.ClientConfig(skip_dfs=True)
+                # password='': without it an empty password becomes None, the library looks for a Kerberos/NTLM
+                # credential file and no guest can ever sign in.
+                smbclient.ClientConfig(skip_dfs=True, password='')
         for name in ('smbprotocol', 'smbclient', 'spnego'):
-            logging.getLogger(name).setLevel(logging.WARNING)
+            # every failure also reaches the caller as an exception; the library would add a stack trace for each
+            logging.getLogger(name).setLevel(logging.CRITICAL)
         return smbclient
     except ImportError as e:
         raise RuntimeError('未安装 smbprotocol / python3-cryptography 依赖，请在设备检查 /opt/thinksmart-addons/vendor 与系统依赖') from e
@@ -208,12 +299,14 @@ def _split_host_port(raw_host: str) -> tuple[str | None, int | None, str | None]
 
 def validate_smb_url(raw_url: object, resolve_dns: bool = True) -> tuple[str | None, str | None]:
     """Validate and normalize `smb://host[:port]/share[/subpath]` or `\\\\host\\share[\\subpath]`."""
-    s = str(raw_url if raw_url is not None else '').strip()
+    ss = _subsonic_helpers()
+    s = ss.tidy_address(raw_url)
     if not s:
         return '', None
     if len(s) > 300 or any(ord(c) < 0x20 or ord(c) == 0x7f for c in s):
         return None, 'SMB 地址长度超限或包含非法字符'
-    ss = _subsonic_helpers()
+    if s[:4].lower() == 'smb:':             # a Windows path (\\\\host\\share) may follow the prefilled start
+        s = 'smb://' + s[4:].lstrip('/\\').replace('\\', '/')
     if s.startswith('\\\\') or s.startswith('//') or '://' not in s:
         body = s.lstrip('\\/').replace('\\', '/')
         segs = body.split('/')
@@ -261,7 +354,7 @@ def validate_smb_url(raw_url: object, resolve_dns: bool = True) -> tuple[str | N
     if not ss._is_allowed_subsonic_host(host, resolve_dns=resolve_dns):
         return None, 'SMB 主机不允许指向本机回环或链路本地地址'
     if not parts:
-        return None, 'SMB 地址必须包含共享名，例如 smb://192.168.1.10/music'
+        return None, '地址最后还要写共享文件夹的名字，例如 smb://192.168.1.10/music'
     host_fmt = f'[{host}]' if ':' in host else host
     netloc = f'{host_fmt}:{port}' if (port is not None and port != 445) else host_fmt
     norm = f'smb://{netloc}/' + '/'.join(parts)
@@ -273,40 +366,39 @@ def _resolve_smb_host(host: str, port: int) -> str:
     try:
         ip_obj = ipaddress.ip_address(host)
         if ss._is_forbidden_ip(ip_obj):
-            raise ValueError('SMB 主机不允许指向本机回环或链路本地地址')
+            raise SmbError('SMB 主机不允许指向本机回环或链路本地地址')
         return host
-    except ValueError as exc:
-        if 'SMB 主机' in str(exc):
-            raise
+    except ValueError:
+        pass
     try:
         addrs = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except OSError as e:
-        raise ValueError(f'无法解析 SMB 主机地址: {ss._redact_err_text(e)}') from None
+    except OSError:
+        addrs = []
     if not addrs:
-        raise ValueError('无法解析 SMB 主机地址')
+        raise SmbError(f'找不到主机「{host}」，请改填它的 IP 地址，例如 smb://192.168.1.10/music')
     for entry in addrs:
         ip_s = entry[4][0].split('%', 1)[0]
         if ss._is_forbidden_ip(ipaddress.ip_address(ip_s)):
-            raise ValueError('SMB 主机解析到禁止访问的地址')
+            raise SmbError('SMB 主机不允许指向本机回环或链路本地地址')
     v4 = [entry[4][0].split('%', 1)[0] for entry in addrs if entry[0] == socket.AF_INET]
     return v4[0] if v4 else addrs[0][4][0].split('%', 1)[0]
 
 
 def _parse_smb_target(raw_url: str, resolve_dns: bool = True) -> tuple[str, int, str, str]:
-    norm, err = validate_smb_url(raw_url, resolve_dns=resolve_dns)
+    norm, err = validate_smb_url(raw_url, resolve_dns=False)
     if err or not norm:
-        raise ValueError(err or 'SMB 共享地址无效')
+        raise SmbError(err or 'SMB 共享地址无效')
     body = norm[len('smb://'):]
     netloc, _, path_part = body.partition('/')
     host, port_opt, h_err = _split_host_port(netloc)
     if h_err or not host:
-        raise ValueError(h_err or 'SMB 共享地址无效')
+        raise SmbError(h_err or 'SMB 共享地址无效')
     port = port_opt or 445
     if resolve_dns:
         host = _resolve_smb_host(host, port)
     parts = [p for p in path_part.split('/') if p]
     if not parts:
-        raise ValueError('SMB 地址缺少共享名')
+        raise SmbError('SMB 地址缺少共享名')
     share = parts[0]
     subpath = '/'.join(parts[1:])
     return host, port, share, subpath
@@ -323,22 +415,136 @@ def _cfg_sig(sub: dict) -> str:
 
 
 def _smb_kwargs(sub: dict, port: int, timeout: float, *, conn_cache: dict | None = None) -> dict:
+    user = str(sub.get('username') or '').strip()
     kw: dict = {
         'port': port,
         'connection_timeout': max(2.0, min(15.0, float(timeout or 6.0))),
-        'require_signing': False,
+        # Samba and Windows drop an account that does not sign on SMB 3.1.1 (STATUS_ACCESS_DENIED at the share).
+        # A guest has no session key, so it cannot sign.
+        'require_signing': bool(user),
+        'username': user or 'Guest',
+        'password': str(sub.get('subsonic_password') or '') if user else '',
     }
     if conn_cache is not None:
         kw['connection_cache'] = conn_cache
-    user = str(sub.get('username') or '').strip()
-    pw = str(sub.get('subsonic_password') or '')
-    if user:
-        kw['username'] = user
-        kw['password'] = pw
-    else:
-        kw['username'] = 'Guest'
-        kw['password'] = ''
     return kw
+
+
+def _sign_in(smbclient_mod, sub: dict, target: tuple, timeout: float, cache: dict) -> dict:
+    """Connect, sign in and open the share; smbclient finds all three in `cache` afterwards."""
+    host, port, share, _root = target
+    kw = _smb_kwargs(sub, port, timeout, conn_cache=cache)
+    register = getattr(smbclient_mod, 'register_session', None)
+    if register is None:
+        return kw
+    session = register(host, username=kw['username'], password=kw['password'], port=port,
+                       connection_timeout=kw['connection_timeout'], connection_cache=cache,
+                       require_signing=kw['require_signing'])
+    if getattr(session, 'signing_key', None) is None:
+        # A guest session cannot double-check the negotiation (it has no key) and smbclient insists on it.
+        share_path = _smb_path(host, share)
+        if not any(t.share_name == share_path for t in list(session.tree_connect_table.values())):
+            from smbprotocol.tree import TreeConnect  # type: ignore
+            TreeConnect(session, share_path).connect(require_secure_negotiate=False)
+    return kw
+
+
+def _nt_status(exc: BaseException) -> int:
+    for name in ('ntstatus', 'status'):
+        val = getattr(exc, name, None)
+        if isinstance(val, int) and not isinstance(val, bool):
+            return val
+    return 0
+
+
+# USER_SESSION_DELETED, NETWORK_NAME_DELETED, NETWORK_SESSION_EXPIRED, FILE_CLOSED, INVALID_HANDLE, CONNECTION_*
+_LOST_STATUS = frozenset({0xC0000203, 0xC00000C9, 0xC000035C, 0xC0000128, 0xC0000008, 0xC000020C, 0xC000020D, 0xC0000241})
+
+
+def _is_lost_connection(exc: BaseException) -> bool:
+    st = _nt_status(exc)
+    if st:
+        return st in _LOST_STATUS
+    if type(exc).__name__ in ('SMBConnectionClosed', 'TimeoutError', 'ConnectionResetError', 'BrokenPipeError', 'ConnectionAbortedError'):
+        return True
+    text = str(exc)
+    return 'Connection timeout' in text or 'socket was closed' in text or 'Bad file descriptor' in text
+
+
+def _with_share(sub: dict, timeout: float, fn, *, hold: bool = False):
+    """Run fn(smbclient, kwargs, target) on the shared connection; a connection that died is replaced once."""
+    smb = _import_smbclient()
+    for last in (False, True):
+        pool = _get_pool(sub, smb)
+        try:
+            if pool.target is None:
+                pool.target = _parse_smb_target(str(sub.get('url') or ''), resolve_dns=True)
+            kw = _sign_in(smb, sub, pool.target, timeout, pool.cache)
+            res = fn(smb, kw, pool.target)
+        except Exception as exc:
+            lost = _is_lost_connection(exc)
+            if lost or not _nt_status(exc):
+                _drop_pool(sub, pool, smb)
+            if lost and not last:
+                continue
+            raise
+        pool.at = time.monotonic()
+        if hold:
+            with _POOL_LOCK:
+                pool.users += 1
+            return res, pool
+        return res
+    raise SmbError('SMB 连接已断开')
+
+
+def _friendly_error(exc: BaseException, sub: dict) -> str:
+    """What went wrong, in words that say what to change."""
+    if isinstance(exc, SmbError):
+        return str(exc)
+    user = str(sub.get('username') or '').strip()
+    share = sub_path = host = ''
+    with contextlib.suppress(Exception):
+        host, _port, share, sub_path = _parse_smb_target(str(sub.get('url') or ''), resolve_dns=False)
+    st = _nt_status(exc)
+    text = str(exc)
+    if st in (0xC000006D, 0xC000006A, 0xC0000064, 0xC0000072, 0xC000006E, 0xC000015B) and not user:
+        return '服务器不允许免密码访问，请填写账号和密码'
+    if st in (0xC000006D, 0xC000006A, 0xC0000064):
+        return '用户名或密码不对，请重新填写'
+    if st == 0xC0000072:
+        return f'账号「{user}」在服务器上已被停用'
+    if st == 0xC0000234:
+        return '密码输错次数太多，账号被服务器暂时锁定，请过一会儿再试'
+    if st in (0xC0000071, 0xC0000224):
+        return '这个账号的密码已过期，请先在服务器上修改密码'
+    if st in (0xC000006E, 0xC000015B):
+        return f'服务器不允许账号「{user}」从网络登录，请换一个账号'
+    if st == 0xC00000CC:
+        return f'服务器上没有名为「{share}」的共享文件夹，请核对共享名'
+    if st in (0xC0000034, 0xC000003A, 0xC0000225):
+        return f'共享「{share}」里找不到文件夹「{sub_path}」' if sub_path else '文件或文件夹不存在，可能已被移动或改名'
+    if st == 0xC0000103:
+        return '这个地址指向一个文件，请填写文件夹'
+    if st == 0xC0000022:
+        return f'账号「{user}」没有权限打开共享「{share}」' if user else f'共享「{share}」不能免密码访问，请填写账号和密码'
+    if 'authenticated as a guest' in text:
+        return f'服务器上没有账号「{user}」，请核对用户名；如果共享允许免密码访问，把账号和密码都清空即可'
+    if 'Failed to connect' in text or isinstance(exc, (ConnectionError, TimeoutError)):
+        low = text.lower()
+        if 'refused' in low:
+            return f'服务器 {host} 没有开启 SMB 共享（445 端口连不上），请在 NAS 上打开 SMB 文件服务'
+        return f'连不上服务器 {host}，请检查地址是否正确、服务器是否开机、设备是否在同一个网络'
+    if _is_lost_connection(exc):
+        return '服务器中断了连接。如果它只支持旧版 SMB1，请在 NAS 上开启 SMB2 或 SMB3'
+    return 'SMB 出错：' + (_subsonic_helpers()._redact_err_text(exc) or type(exc).__name__)
+
+
+# ---------------------------------------------------------------- file list
+
+def set_index_dir(path: str | os.PathLike | None) -> None:
+    """Where the music service keeps the last file list. Unset (tests, other users of this module): memory only."""
+    global _INDEX_DIR
+    _INDEX_DIR = Path(path) if path else None
 
 
 def _scandir_list(smbclient_mod, path: str, kw: dict) -> list:
@@ -355,311 +561,473 @@ def _scandir_list(smbclient_mod, path: str, kw: dict) -> list:
 
 
 def _short_id(prefix: str, text: str) -> str:
-    return f'{prefix}_{hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]}'
+    return f'{prefix}_{hashlib.sha1(text.encode("utf-8", "surrogatepass")).hexdigest()[:16]}'
 
 
-def _parse_filename(fname: str, folder_name: str) -> tuple[str, str, str]:
+def _nat_key(name: str) -> list:
+    """1, 2, 10 in that order; Chinese names by pinyin (GB18030 lists the common characters that way)."""
+    out = []
+    for n, part in enumerate(re.split(r'(\d+)', name.lower())):
+        if n % 2:
+            out.append((0, int(part), b''))
+        elif part:
+            out.append((1, 0, part.encode('gb18030', 'replace')))
+    return out
+
+
+_NUMBERED_RE = re.compile(r'^\d{1,3}[\s._、-]')
+_DISC_RE = re.compile(r'^(?:cd|disc|disk|碟|光盘)\s*[-_.]?\s*\d{1,2}\b', re.I)
+_CJK_RE = re.compile(r'[㐀-鿿぀-ヿ가-힯]')
+
+
+def _split_name(fname: str, numbered: bool) -> tuple[str, list[str]]:
+    """File name without its track number, and its parts around ` - `."""
     stem = os.path.splitext(fname)[0].strip()
-    stem = re.sub(r'^\d{1,3}[\s._-]+', '', stem).strip() or stem
-    artist = '未知歌手'
-    title = stem or '未知歌曲'
-    if ' - ' in stem:
-        left, right = stem.split(' - ', 1)
-        if left.strip() and right.strip():
-            artist = left.strip()
-            title = right.strip()
-    album = folder_name or '根目录'
-    return title, artist, album
+    if numbered or re.match(r'^(?:\d{1,2}[-.])?0\d', stem):
+        stem = re.sub(r'^(?:\d{1,2}[-.](?=\d))?\d{1,3}(?:[\s._、-]+(?=\S)|(?=[^\d\s]))', '', stem, count=1).strip() or stem
+    parts = [p.strip() for p in re.split(r'\s+[-–—]\s+', stem) if p.strip()]
+    if len(parts) < 2 and stem.count('-') == 1:
+        pair = [p.strip() for p in stem.split('-')]
+        if any(_CJK_RE.search(p) for p in pair) and all(_CJK_RE.search(p) or len(re.findall(r'[A-Za-z]', p)) > 2 for p in pair):
+            parts = pair
+    return stem, parts
 
 
-def _scan_library(sub: dict, *, force: bool = False, timeout: float = 8.0) -> dict:
-    sig = _cfg_sig(sub)
-    while True:
-        now = time.monotonic()
-        if not force:
-            with _INDEX_LOCK:
-                hit = _INDEX_CACHE.get(sig)
-                if hit and (now - hit['at']) < _INDEX_TTL:
-                    return hit
-        with _SCAN_INFLIGHT_LOCK:
-            inflight = _SCAN_INFLIGHT.get(sig)
-            if inflight is None:
-                inflight = {'ev': threading.Event(), 'res': None, 'err': None}
-                _SCAN_INFLIGHT[sig] = inflight
-                is_owner = True
-            else:
-                is_owner = False
-        if not is_owner:
-            inflight['ev'].wait(timeout=max(5.0, min(30.0, float(timeout or 8.0) * 3.0)))
-            if inflight['res'] is not None:
-                return inflight['res']
-            if inflight['err'] is not None:
-                raise inflight['err']
-            force = False
+def _naming_of(files: list[str]) -> tuple[bool, bool]:
+    """(numbered, title first) of one folder, seen from all its names together: `7 Years` alone is a title, and
+    `晴天 - 周杰伦`, `稻香 - 周杰伦` have the artist last although `歌手 - 歌名` is what most programs write."""
+    marked = sum(1 for f in files if _NUMBERED_RE.match(f))
+    numbered = marked >= 2 and marked >= len(files) * 0.6
+    pairs = [p for _, p in (_split_name(f, numbered) for f in files) if len(p) == 2]
+    first, second = len({p[0].lower() for p in pairs}), len({p[1].lower() for p in pairs})
+    return numbered, len(pairs) >= 2 and (second == 1 < first or (len(pairs) >= 10 and second < first * 0.7))
+
+
+def _parse_filename(fname: str, folder_name: str, parent_name: str = '', numbered: bool = False, title_first: bool = False) -> tuple[str, str, str]:
+    """Title, artist and album from `NN Artist - Title.ext`, with the folders (artist/album/file) filling the gaps."""
+    stem, parts = _split_name(fname, numbered)
+    artist, title = '', stem or '未知歌曲'
+    if len(parts) == 2 and title_first:
+        title, artist = parts
+    elif len(parts) >= 2:
+        artist = parts[0]
+        rest = parts[2:] if len(parts) > 2 and parts[1].lower() == folder_name.lower() else parts[1:]
+        title = ' - '.join(rest)
+    return title, artist or parent_name or folder_name or '未知歌手', folder_name or '根目录'
+
+
+def _pick_cover(pictures: list[str]) -> str:
+    best = (9, [], '')
+    for nm in pictures:
+        stem = os.path.splitext(nm.lower())[0]
+        if 'small' in stem or 'thumb' in stem:
+            rank = 5
+        elif stem in _COVER_STEMS:
+            rank = _COVER_STEMS.index(stem) / 10
+        elif stem.startswith(_COVER_STEMS):
+            rank = 1
+        elif len(pictures) <= 3:
+            rank = 2                # one odd picture beside the songs is nearly always the cover
+        else:
             continue
-        break
+        best = min(best, (rank, _nat_key(nm), nm))
+    return best[2]
 
-    try:
-        smbclient = _import_smbclient()
-        host, port, share, root_sub = _parse_smb_target(str(sub.get('url') or ''), resolve_dns=True)
-        cache = _get_pool_cache(sub, smbclient)
-        kw = _smb_kwargs(sub, port, timeout, conn_cache=cache)
-        server_name = str(sub.get('name') or 'SMB共享').strip() or 'SMB共享'
 
-        tracks: list[dict] = []
-        by_id: dict[str, dict] = {}
-        folders: dict[str, dict] = {}
-        covers: dict[str, dict] = {}  # cover_id -> {'kind': 'file'|'embedded', 'rel': str, 'mime': str}
-        seen_fids: set[int] = set()
-        deadline = time.monotonic() + min(25.0, max(10.0, float(timeout or 8.0) * 3.0))
+def _add_folder(idx: _Index, root: str, share: str, rel_dir: str, mtime: int, picture: str, files: list) -> None:
+    """Add one folder. files: [(file name, size, name of its .lrc or '', seconds or 0)], already in play order."""
+    below = rel_dir[len(root):].strip('/') if root and rel_dir.startswith(root) else rel_dir
+    parts = [p for p in below.split('/') if p]
+    label = parts[-1] if parts else (os.path.basename(root) or share)
+    named = parts[:-1] if len(parts) > 1 and _DISC_RE.match(parts[-1]) else parts
+    album = named[-1] if named else label
+    parent = named[-2] if len(named) > 1 else ''
+    f = _Folder()
+    f.fid, f.rel, f.mtime, f.tracks, f.picture = _short_id('smbd', rel_dir or '/'), below or '/', mtime, [], picture
+    f.name = f'{album} · {label}' if album != label else label
+    f.cover = ''
+    if picture:
+        f.cover = _short_id('smbc', picture)
+        idx.covers[f.cover] = picture
+    naming = _naming_of([nm for nm, *_ in files])
+    by_name = not parts              # songs lying in the top folder: its name says nothing about the artist
+    for nm, size, lrc, secs in files:
+        t = _Track()
+        t.rel = f'{rel_dir}/{nm}' if rel_dir else nm
+        t.tid = _short_id('smb', t.rel)
+        t.size, t.duration, t.cover = size, secs, f.cover
+        t.lrc = (f'{rel_dir}/{lrc}' if rel_dir else lrc) if lrc else ''
+        t.title, t.artist, t.album = _parse_filename(nm, '' if by_name else album, parent, *naming)
+        if by_name:
+            t.album = label
+        f.tracks.append(t)
+        idx.tracks.append(t)
+        idx.by_id[t.tid] = t
+    if f.tracks:
+        idx.folders[f.fid] = f
 
-        def _walk(rel_dir: str, depth: int) -> None:
-            if depth > _MAX_DEPTH or len(tracks) >= _MAX_TRACKS or time.monotonic() > deadline:
-                return
-            full_dir = _smb_path(host, share, rel_dir)
-            try:
-                entries = _scandir_list(smbclient, full_dir, kw)
-            except Exception:
-                if depth == 0:
-                    raise
-                return
-            entries.sort(key=lambda e: e.name.lower())
 
-            # Pass 1: locate folder cover & sidecar .lrc map
-            folder_cover_rel = ''
-            lrc_by_stem: dict[str, str] = {}
-            subdirs: list[str] = []
-            audio_files: list[tuple[str, str, int]] = []
-            for ent in entries:
-                nm = ent.name
-                if not nm or nm.startswith('.'):
-                    continue
-                smb_info = getattr(ent, 'smb_info', None)
-                attrs = int(getattr(smb_info, 'file_attributes', 0) or 0) if smb_info is not None else 0
-                if attrs & _FILE_ATTRIBUTE_REPARSE_POINT:
-                    continue
-                child_rel = f'{rel_dir}/{nm}' if rel_dir else nm
+def _unique_folder_names(idx: _Index) -> None:
+    """ArtistA/Live and ArtistB/Live -> 「ArtistA · Live」 and 「ArtistB · Live」."""
+    count: dict[str, int] = {}
+    for f in idx.folders.values():
+        count[f.name] = count.get(f.name, 0) + 1
+    for f in idx.folders.values():
+        if count[f.name] > 1 and '/' in f.rel:
+            parent = os.path.basename(os.path.dirname(f.rel))
+            if parent:
+                f.name = f'{parent} · {f.name}'
+
+
+def _entry_seconds(info) -> int:
+    val = getattr(info, 'last_write_time', None)
+    with contextlib.suppress(Exception):
+        return int(val.timestamp())
+    return 0
+
+
+def _read_dir(sub: dict, rel_dir: str, timeout: float) -> tuple[list, list, list, dict]:
+    """(sub-folders [(name, file id, mtime)], songs [(name, size)], pictures, {stem: .lrc name})"""
+    entries = _with_share(sub, timeout, lambda smb, kw, tgt: _scandir_list(smb, _smb_path(tgt[0], tgt[2], rel_dir), kw))
+    dirs, songs, pictures, lrcs = [], [], [], {}
+    for ent in entries:
+        nm = ent.name
+        if not nm or nm.startswith('.'):
+            continue
+        info = getattr(ent, 'smb_info', None)
+        if int(getattr(info, 'file_attributes', 0) or 0) & _FILE_ATTRIBUTE_REPARSE_POINT:
+            continue
+        try:
+            is_dir = ent.is_dir(follow_symlinks=False)
+        except Exception:
+            is_dir = False
+        if is_dir:
+            if nm.lower() not in _SKIP_DIRS_LOWER:
+                dirs.append((nm, int(getattr(info, 'file_id', 0) or 0), _entry_seconds(info)))
+            continue
+        stem, ext = os.path.splitext(nm)
+        ext = ext.lower()
+        if ext == '.lrc':
+            lrcs[stem.lower()] = nm
+        elif ext in _PICTURE_EXTS:
+            pictures.append(nm)
+        elif ext in _AUDIO_EXTS:
+            size = getattr(info, 'end_of_file', None)
+            if size is None:
                 try:
-                    is_dir = ent.is_dir(follow_symlinks=False)
+                    size = ent.stat(follow_symlinks=False).st_size
                 except Exception:
-                    is_dir = False
-                if is_dir:
-                    if nm.lower() in _SKIP_DIRS_LOWER:
-                        continue
-                    fid_num = int(getattr(smb_info, 'file_id', 0) or 0) if smb_info is not None else 0
-                    if fid_num:
-                        if fid_num in seen_fids:
-                            continue
-                        seen_fids.add(fid_num)
-                    subdirs.append(child_rel)
-                    continue
-                low = nm.lower()
-                if not folder_cover_rel and low in _COVER_NAMES:
-                    folder_cover_rel = child_rel
-                elif low.endswith('.lrc'):
-                    lrc_by_stem[os.path.splitext(low)[0]] = child_rel
-                else:
-                    ext = os.path.splitext(low)[1]
-                    if ext in _AUDIO_EXTS:
-                        if smb_info is not None and hasattr(smb_info, 'end_of_file'):
-                            sz = int(smb_info.end_of_file or 0)
-                        else:
-                            try:
-                                sz = int(ent.stat(follow_symlinks=False).st_size)
-                            except Exception:
-                                sz = 0
-                        audio_files.append((nm, child_rel, sz))
+                    size = 1
+            if int(size or 0) > 0:
+                songs.append((nm, int(size)))
+    dirs.sort(key=lambda d: _nat_key(d[0]))
+    songs.sort(key=lambda s: _nat_key(s[0]))
+    return dirs, songs, pictures, lrcs
 
-            if audio_files:
-                rel_display = rel_dir[len(root_sub):].strip('/') if root_sub and rel_dir.startswith(root_sub) else rel_dir
-                folder_label = os.path.basename(rel_display) if rel_display else (os.path.basename(root_sub) or share)
-                dir_id = _short_id('smbd', rel_dir or '/')
-                dir_cover_id = ''
-                if folder_cover_rel:
-                    dir_cover_id = _short_id('smbc', folder_cover_rel)
-                    ctype = (mimetypes.guess_type(folder_cover_rel)[0] or 'image/jpeg').lower()
-                    if ctype == 'image/jpg':
-                        ctype = 'image/jpeg'
-                    covers[dir_cover_id] = {'kind': 'file', 'rel': folder_cover_rel, 'mime': ctype}
-                f_entry = folders.setdefault(dir_id, {
-                    'id': dir_id,
-                    'name': folder_label,
-                    'rel': rel_display or '/',
-                    'cover_id': dir_cover_id,
-                    'tracks': [],
-                })
-                for nm, child_rel, sz in audio_files:
-                    if len(tracks) >= _MAX_TRACKS:
-                        break
-                    ext = os.path.splitext(nm.lower())[1]
-                    fmt = ext.lstrip('.').upper()
-                    is_ll = ext in _LOSSLESS_EXTS
-                    tid = _short_id('smb', child_rel)
-                    title, artist, album = _parse_filename(nm, folder_label)
-                    cid = dir_cover_id
-                    if not cid and ext in ('.flac', '.mp3'):
-                        cid = _short_id('smbe', child_rel)
-                        covers[cid] = {'kind': 'embedded', 'rel': child_rel, 'ext': ext}
-                    q_cid = urllib.parse.quote(cid, safe='') if cid else ''
-                    c1 = f'/api/music/subsonic/cover/{q_cid}?size=500&source=smb' if q_cid else ''
-                    c2 = f'/api/music/subsonic/cover/{q_cid}?size=240&source=smb' if q_cid else ''
-                    lrc_rel = lrc_by_stem.get(os.path.splitext(nm.lower())[0], '')
-                    item = {
-                        'mid': f'smb:{tid}',
-                        'subsonic_id': tid,
-                        'media_mid': '',
-                        'title': title,
-                        'artist': artist,
-                        'album': album,
-                        'cover': c1,
-                        'thumb': c2 or c1,
-                        'duration': 0,
-                        'vip': False,
-                        'source': server_name or 'SMB共享',
-                        'quality': f'无损 {fmt}' if is_ll else (fmt or 'SMB'),
-                        'url': None,
-                        'is_local': False,
-                        'is_live': False,
-                        'is_subsonic': True,
-                        'nas_source': 'smb',
-                        '_suffix': ext.lstrip('.'),
-                        '_rel': child_rel,
-                        '_size': sz,
-                        '_lrc': lrc_rel,
-                    }
-                    tracks.append(item)
-                    by_id[tid] = item
-                    f_entry['tracks'].append(item)
 
-            for sd in subdirs:
-                if len(tracks) >= _MAX_TRACKS or time.monotonic() > deadline:
+def _scan(lib: _Lib, sub: dict, timeout: float) -> None:
+    started = time.monotonic()
+    old = lib.idx
+    known = {t.rel: (t.size, t.duration) for t in old.tracks if t.duration} if old else {}
+    show_growth = old is None or old.partial
+    idx = _Index()
+    try:
+        _host, _port, share, root = _parse_smb_target(str(sub.get('url') or ''), resolve_dns=False)
+        todo = [(root, 0, 0, '', frozenset())]
+        shown = started
+        while todo and not lib.stop:
+            rel_dir, depth, mtime, outer_picture, above = todo.pop()
+            try:
+                dirs, songs, pictures, lrcs = _read_dir(sub, rel_dir, timeout)
+            except Exception as exc:
+                if depth == 0 or not _nt_status(exc) or _is_lost_connection(exc):
+                    raise
+                idx.skipped += 1
+                continue
+            own = _pick_cover(pictures)
+            picture = (f'{rel_dir}/{own}' if rel_dir else own) if own else ''
+            if not picture and _DISC_RE.match(os.path.basename(rel_dir)):
+                picture = outer_picture          # 专辑/CD1 uses the cover of 专辑
+            if songs:
+                room = _MAX_TRACKS - len(idx.tracks)
+                files = []
+                for nm, size in songs[:room]:
+                    rel = f'{rel_dir}/{nm}' if rel_dir else nm
+                    was = known.get(rel)
+                    files.append((nm, size, lrcs.get(os.path.splitext(nm)[0].lower(), ''), was[1] if was and was[0] == size else 0))
+                _add_folder(idx, root, share, rel_dir, mtime, picture, files)
+                lib.found = len(idx.tracks)
+                if len(songs) >= room:
+                    idx.cut = len(songs) > room or bool(todo or dirs)
                     break
-                _walk(sd, depth + 1)
-
-        _walk(root_sub, 0)
-
-        # Disambiguate duplicate leaf folder names (e.g. ArtistA/CD1 & ArtistB/CD1 -> ArtistA · CD1)
-        name_counts: dict[str, int] = {}
-        for f_ent in folders.values():
-            nm = f_ent['name']
-            name_counts[nm] = name_counts.get(nm, 0) + 1
-        for f_ent in folders.values():
-            if name_counts.get(f_ent['name'], 0) > 1 and '/' in f_ent['rel']:
-                parent = os.path.basename(os.path.dirname(f_ent['rel']))
-                if parent:
-                    f_ent['name'] = f"{parent} · {f_ent['name']}"
-
-        idx = {
-            'at': time.monotonic(),
-            'host': host,
-            'port': port,
-            'share': share,
-            'tracks': tracks,
-            'by_id': by_id,
-            'folders': folders,
-            'covers': covers,
-        }
-        with _INDEX_LOCK:
-            while sig not in _INDEX_CACHE and len(_INDEX_CACHE) >= _INDEX_CACHE_MAX:
-                oldest_sig = min(_INDEX_CACHE.items(), key=lambda kv: kv[1].get('at', 0.0))[0]
-                _INDEX_CACHE.pop(oldest_sig, None)
-            _INDEX_CACHE[sig] = idx
-        inflight['res'] = idx
-        return idx
-    except Exception as e:
-        inflight['err'] = e
-        raise
+            if time.monotonic() - started > _SCAN_LIMIT_S:
+                idx.cut = bool(todo or dirs)
+                break
+            if depth < _MAX_DEPTH:
+                for nm, fid, when in reversed(dirs):
+                    if not fid or fid not in above:       # a folder that contains itself (server-side link)
+                        todo.append((f'{rel_dir}/{nm}' if rel_dir else nm, depth + 1, when, picture, above | {fid} if fid else above))
+            if show_growth and idx.tracks and time.monotonic() - shown >= _PUBLISH_S:
+                shown = time.monotonic()
+                lib.idx = idx.snapshot()
+        if lib.stop:
+            return
+        _unique_folder_names(idx)
+        idx.partial = False
+        idx.at = time.monotonic()
+        lib.idx = idx
+        lib.err = None
+        _save_disk(lib, sub)
+        log.info('SMB: %d songs in %d folders, %.1f s%s%s', len(idx.tracks), len(idx.folders), idx.at - started,
+                 f', {idx.skipped} folders not readable' if idx.skipped else '', ', list cut' if idx.cut else '')
+    except Exception as exc:
+        lib.err = exc if isinstance(exc, SmbError) else SmbError(_friendly_error(exc, sub))
+        lib.err_at = time.monotonic()
+        if show_growth and idx.tracks and not lib.stop:
+            lib.idx = idx.snapshot()
+        log.warning('SMB scan stopped: %s', lib.err)
     finally:
-        with _SCAN_INFLIGHT_LOCK:
-            if _SCAN_INFLIGHT.get(sig) is inflight:
-                _SCAN_INFLIGHT.pop(sig, None)
-            inflight['ev'].set()
+        with lib.lock:
+            lib.scan = None
+        lib.done.set()
 
 
-def _public_track(t: dict) -> dict:
-    return {k: v for k, v in t.items() if not k.startswith('_')}
+def _lib_for(sub: dict) -> _Lib:
+    sig = _cfg_sig(sub)
+    with _LIB_LOCK:
+        lib = _LIBS.get(sig)
+        if lib is None:
+            for other in _LIBS.values():
+                other.stop = True
+            _LIBS.clear()
+            lib = _LIBS[sig] = _Lib(sig)
+        return lib
 
+
+def _library(sub: dict, *, wait: float = 0.0, refresh: str = 'stale', timeout: float = 6.0) -> _Lib:
+    """The file list. refresh: 'now' = look again and wait for it, 'stale' = look again in the background when the
+    list is old, 'never' = take what there is (a song is about to play). Only the very first call has to wait."""
+    lib = _lib_for(sub)
+    with lib.lock:
+        if lib.idx is None and not lib.disk_tried:
+            lib.disk_tried = True
+            lib.idx = _load_disk(sub)
+        now = time.monotonic()
+        idx = lib.idx
+        if refresh == 'now' or idx is None or idx.partial:
+            want = refresh == 'now' or now - lib.err_at > _SCAN_RETRY_S
+        else:
+            want = refresh == 'stale' and now - idx.at > _INDEX_TTL and now - lib.err_at > _SCAN_RETRY_S
+        if want and lib.scan is None:
+            lib.done.clear()
+            lib.found = 0
+            lib.scan = threading.Thread(target=_scan, args=(lib, sub, timeout), daemon=True, name='smb-scan')
+            lib.scan.start()
+    if wait > 0 and (refresh == 'now' or idx is None):
+        while not lib.done.wait(0.1):
+            waited = time.monotonic() - now
+            if waited >= wait or (waited >= 1.5 and lib.idx is not None):      # a large share: go on with what is known, the rest follows
+                break
+    if lib.idx is None and lib.err is not None:
+        raise lib.err
+    return lib
+
+
+def start_scan(sub: dict) -> None:
+    """The share was just switched on: have the list ready by the time someone opens it."""
+    with contextlib.suppress(Exception):
+        _library(sub)
+
+
+def scan_state(sub: dict) -> dict:
+    """For the library page: is the list still growing, and is anything missing from it?"""
+    with _LIB_LOCK:
+        lib = _LIBS.get(_cfg_sig(sub))
+    if lib is None:
+        return {}
+    idx = lib.idx
+    if lib.scan is not None:
+        first = idx is None or idx.partial
+        return {'scanning': True, 'found': lib.found, 'note': f'正在读取共享文件夹，已找到 {lib.found} 首…' if first else '正在检查有没有新歌…'}
+    if idx is not None and idx.cut:
+        return {'scanning': False, 'found': len(idx.tracks), 'note': f'歌曲太多，只列出前 {len(idx.tracks)} 首；可以在地址后面加上子文件夹来缩小范围'}
+    if idx is not None and idx.skipped:
+        return {'scanning': False, 'found': len(idx.tracks), 'note': f'有 {idx.skipped} 个文件夹没有权限打开，已跳过'}
+    return {'scanning': False, 'found': len(idx.tracks) if idx is not None else 0, 'note': ''}
+
+
+def _disk_key(sub: dict) -> str:
+    return hashlib.sha256(repr(('smb', sub.get('url'), sub.get('username'))).encode('utf-8')).hexdigest()[:32]
+
+
+def _save_disk(lib: _Lib, sub: dict) -> None:
+    """One JSON line per folder, so the writer never holds the interpreter for long while music is playing."""
+    idx, base = lib.idx, _INDEX_DIR
+    if base is None or idx is None or idx.partial:
+        return
+    tmp = base / f'.smb-index.{os.getpid()}.{threading.get_ident()}.tmp'
+    try:
+        base.mkdir(parents=True, mode=0o700, exist_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8', errors='surrogatepass') as out:
+            age = time.monotonic() - idx.at
+            out.write(json.dumps({'v': 1, 'key': _disk_key(sub), 'at': int(time.time() - age), 'cut': idx.cut, 'skipped': idx.skipped}) + '\n')
+            for f in idx.folders.values():
+                rel_dir = os.path.dirname(f.tracks[0].rel)
+                out.write(json.dumps([rel_dir, f.mtime, f.picture, [
+                    [os.path.basename(t.rel), t.size, os.path.basename(t.lrc), t.duration] for t in f.tracks
+                ]], ensure_ascii=False, separators=(',', ':')) + '\n')
+        os.replace(tmp, base / 'smb-index.jsonl')
+        lib.new_durations = 0
+    except Exception as exc:
+        log.warning('SMB list not saved: %s', exc)
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+
+
+def _load_disk(sub: dict) -> _Index | None:
+    base = _INDEX_DIR
+    if base is None:
+        return None
+    try:
+        _host, _port, share, root = _parse_smb_target(str(sub.get('url') or ''), resolve_dns=False)
+        with open(base / 'smb-index.jsonl', encoding='utf-8', errors='surrogatepass') as src:
+            head = json.loads(src.readline() or '{}')
+            if head.get('v') != 1 or head.get('key') != _disk_key(sub):
+                return None
+            idx = _Index()
+            for line in src:
+                rel_dir, mtime, picture, files = json.loads(line)
+                _add_folder(idx, root, share, str(rel_dir), int(mtime), str(picture),
+                            [(str(n), int(sz), str(lr), int(sec)) for n, sz, lr, sec in files][:_MAX_TRACKS])
+        _unique_folder_names(idx)
+        idx.partial, idx.cut, idx.skipped = False, bool(head.get('cut')), int(head.get('skipped') or 0)
+        age = time.time() - float(head.get('at') or 0)
+        idx.at = time.monotonic() - (age if 0 <= age < 1e8 else _INDEX_TTL + 1)
+        return idx
+    except FileNotFoundError:
+        return None
+    except Exception as exc:
+        log.warning('SMB list on disk not usable: %s', exc)
+        return None
+
+
+def _public_track(t: _Track, server_name: str) -> dict:
+    ext = os.path.splitext(t.rel)[1].lower()
+    fmt = ext.lstrip('.').upper()
+    cid = t.cover or (f'smbe_{t.tid[4:]}' if ext in _TAGGED_COVER_EXTS else '')
+    base = f'/api/music/subsonic/cover/{cid}' if cid else ''
+    return {
+        'mid': f'smb:{t.tid}',
+        'subsonic_id': t.tid,
+        'media_mid': '',
+        'title': t.title,
+        'artist': t.artist,
+        'album': t.album,
+        'cover': f'{base}?size=500&source=smb' if base else '',
+        'thumb': f'{base}?size=240&source=smb' if base else '',
+        'duration': t.duration,
+        'vip': False,
+        'source': server_name or 'SMB共享',
+        'quality': f'无损 {fmt}' if ext in _LOSSLESS_EXTS else (fmt or 'SMB'),
+        'url': None,
+        'is_local': False,
+        'is_live': False,
+        'is_subsonic': True,
+        'nas_source': 'smb',
+    }
+
+
+def _server_name(sub: dict) -> str:
+    return str(sub.get('name') or 'SMB共享').strip() or 'SMB共享'
+
+
+# ---------------------------------------------------------------- what the music service calls
 
 def ping(sub: dict, timeout: float = 6.0) -> dict[str, object]:
     smbclient = None
     tmp_cache: dict = {}
     try:
         smbclient = _import_smbclient()
-        host, port, share, root_sub = _parse_smb_target(str(sub.get('url') or ''), resolve_dns=True)
-        kw = _smb_kwargs(sub, port, timeout, conn_cache=tmp_cache)
-        root_p = _smb_path(host, share, root_sub)
+        target = _parse_smb_target(str(sub.get('url') or ''), resolve_dns=True)
+        kw = _sign_in(smbclient, sub, target, timeout, tmp_cache)
+        root_p = _smb_path(target[0], target[2], target[3])
         st = smbclient.stat(root_p, **kw)
         if not stat.S_ISDIR(st.st_mode):
-            return {'ok': False, 'error': 'SMB 目标路径不是文件夹'}
-        top = [e for e in _scandir_list(smbclient, root_p, kw) if e.name and not e.name.startswith('.') and e.name.lower() not in _SKIP_DIRS_LOWER]
+            return {'ok': False, 'error': '这个地址指向一个文件，请填写文件夹'}
+        dirs = songs = 0
+        for ent in _scandir_list(smbclient, root_p, kw):
+            if not ent.name or ent.name.startswith('.') or ent.name.lower() in _SKIP_DIRS_LOWER:
+                continue
+            if ent.is_dir(follow_symlinks=False):
+                dirs += 1
+            elif os.path.splitext(ent.name)[1].lower() in _AUDIO_EXTS:
+                songs += 1
+        what = '、'.join(x for x in (f'{dirs} 个文件夹' if dirs else '', f'{songs} 首歌' if songs else '') if x)
         return {
             'ok': True,
             'server_type': 'SMB 共享',
-            'server_version': f'已连通 · 根目录 {len(top)} 项',
+            'server_version': f'已连通 · {what or "这里没有文件夹和歌曲，请确认地址"}',
+            'detail': f'看到 {what}' if what else '这里没有文件夹和歌曲，请确认地址',
             'api_version': 'SMB2/3',
             'open_subsonic': False,
         }
     except Exception as e:
-        return {'ok': False, 'error': f'SMB 连接失败: {_subsonic_helpers()._redact_err_text(e)}'}
+        return {'ok': False, 'error': _friendly_error(e, sub)}
     finally:
         _close_conn_cache(smbclient, tmp_cache)
 
 
 def get_playlists(sub: dict, timeout: float = 6.0, force: bool = False) -> tuple[list[dict], str | None]:
-    name = str(sub.get('name') or 'SMB共享').strip() or 'SMB共享'
+    """Both parts can be filled: the last known list plus why the server cannot be reached now."""
+    name = _server_name(sub)
     try:
-        idx = _scan_library(sub, force=force, timeout=timeout)
+        lib = _library(sub, wait=min(4.0, timeout), refresh='now' if force else 'stale', timeout=timeout)
     except Exception as e:
-        return [], _subsonic_helpers()._redact_err_text(e)
+        return [], _friendly_error(e, sub)
+    idx = lib.idx or _Index()
+    folders = sorted(idx.folders.values(), key=lambda f: _nat_key(f.name))
     out = [
-        {'id': 'smb:random', 'name': f'{name} · 随机漫游', 'count': len(idx['tracks']), 'cover': '', 'is_subsonic': True, 'nas_source': 'smb', 'kind': 'random'},
-        {'id': 'smb:albums', 'name': f'{name} · 文件夹列表', 'count': len(idx['folders']), 'cover': '', 'is_subsonic': True, 'nas_source': 'smb', 'kind': 'albums'},
+        {'id': 'smb:random', 'name': f'{name} · 随机漫游', 'count': len(idx.tracks), 'cover': '', 'is_subsonic': True, 'nas_source': 'smb', 'kind': 'random'},
+        {'id': 'smb:albums', 'name': f'{name} · 文件夹列表', 'count': len(folders), 'cover': '', 'is_subsonic': True, 'nas_source': 'smb', 'kind': 'albums'},
     ]
-    for fid, f in sorted(idx['folders'].items(), key=lambda kv: kv[1]['name'].lower()):
-        cid = f.get('cover_id') or ''
-        q_cid = urllib.parse.quote(cid, safe='') if cid else ''
+    for f in folders:
         out.append({
-            'id': f'smb:pl:{fid}',
-            'name': f['name'],
-            'count': len(f['tracks']),
-            'cover': f'/api/music/subsonic/cover/{q_cid}?size=500&source=smb' if q_cid else '',
+            'id': f'smb:pl:{f.fid}',
+            'name': f.name,
+            'count': len(f.tracks),
+            'cover': f'/api/music/subsonic/cover/{f.cover}?size=500&source=smb' if f.cover else '',
             'is_subsonic': True,
             'nas_source': 'smb',
             'kind': 'playlist',
         })
-    return out, None
+    return out, (str(lib.err) if lib.err is not None and lib.scan is None else None)
 
 
 def get_albums(sub: dict, album_type: str = 'newest', size: int = 40, offset: int = 0, timeout: float = 6.0) -> tuple[list[dict], str | None]:
-    name = str(sub.get('name') or 'SMB共享').strip() or 'SMB共享'
     try:
-        idx = _scan_library(sub, timeout=timeout)
+        idx = _library(sub, wait=min(4.0, timeout), timeout=timeout).idx or _Index()
     except Exception as e:
-        return [], _subsonic_helpers()._redact_err_text(e)
-    albums = []
-    for fid, f in idx['folders'].items():
-        cid = f.get('cover_id') or ''
-        q_cid = urllib.parse.quote(cid, safe='') if cid else ''
-        first_art = f['tracks'][0]['artist'] if f['tracks'] else '文件夹'
-        albums.append({
-            'id': fid,
-            'pl_id': f'smb:album:{fid}',
-            'name': f['name'],
-            'artist': first_art,
-            'song_count': len(f['tracks']),
-            'year': None,
-            'cover': (f'/api/music/subsonic/cover/{q_cid}?size=240&source=smb' if q_cid else ''),
-            'nas_source': 'smb',
-        })
+        return [], _friendly_error(e, sub)
+    folders = sorted(idx.folders.values(), key=lambda f: _nat_key(f.name))
     if album_type == 'random':
-        random.shuffle(albums)
+        random.shuffle(folders)
+    elif album_type == 'newest':
+        folders.sort(key=lambda f: -f.mtime)
     elif album_type == 'alphabeticalByArtist':
-        albums.sort(key=lambda x: x['artist'].lower())
-    else:
-        albums.sort(key=lambda x: x['name'].lower())
+        folders.sort(key=lambda f: _nat_key(f.tracks[0].artist))
     off = max(0, int(offset or 0))
     sz = max(1, min(100, int(size or 40)))
-    return albums[off:off + sz], None
+    return [{
+        'id': f.fid,
+        'pl_id': f'smb:album:{f.fid}',
+        'name': f.name,
+        'artist': f.tracks[0].artist,
+        'song_count': len(f.tracks),
+        'year': None,
+        'cover': f"/api/music/subsonic/cover/{f.cover}?size=240&source=smb" if f.cover else _public_track(f.tracks[0], '')['thumb'],
+        'nas_source': 'smb',
+    } for f in folders[off:off + sz]], None
 
 
 def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> tuple[list[dict], str | None]:
@@ -669,64 +1037,189 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
             pid = pid[len(pref):]
             break
     try:
-        idx = _scan_library(sub, timeout=timeout)
+        lib = _library(sub, wait=min(6.0, timeout), timeout=timeout)
     except Exception as e:
-        return [], _subsonic_helpers()._redact_err_text(e)
+        return [], _friendly_error(e, sub)
+    idx, name = lib.idx or _Index(), _server_name(sub)
     if pid in ('newest', 'starred'):
-        return [_public_track(t) for t in idx['tracks'][:300]], None
+        return [_public_track(t, name) for t in idx.tracks[:300]], None
     if pid == 'random':
-        pool = list(idx['tracks'])
-        random.shuffle(pool)
-        return [_public_track(t) for t in pool[:100]], None
-    if pid.startswith('pl:'):
-        fid = pid[len('pl:'):]
-        f = idx['folders'].get(fid)
-        return ([_public_track(t) for t in f['tracks']], None) if f else ([], '未找到该文件夹')
-    if pid.startswith('album:'):
-        fid = pid[len('album:'):]
-        f = idx['folders'].get(fid)
-        return ([_public_track(t) for t in f['tracks']], None) if f else ([], '未找到该文件夹')
+        return [_public_track(t, name) for t in random.sample(idx.tracks, min(100, len(idx.tracks)))], None
+    kind, _, fid = pid.partition(':')
+    if kind in ('pl', 'album') and fid:
+        f = idx.folders.get(fid)
+        return ([_public_track(t, name) for t in f.tracks], None) if f else ([], '这个文件夹已经不在了，请刷新曲库')
     return [], '未知歌单 ID'
 
 
+_NORM_RE = re.compile(r"[\s\-_·・.,，。!！?？'\"“”‘’()（）\[\]【】《》<>&/+、:：~～]+")
+
+
+def _norm(text: str) -> str:
+    return _NORM_RE.sub('', unicodedata.normalize('NFKC', text).lower())
+
+
+def _search(idx: _Index, query: str) -> list[_Track]:
+    """Title first, then artist, then folder; several words (周杰伦 晴天, 周杰伦的晴天) must all be found."""
+    if idx.words is None or len(idx.words) != len(idx.tracks):
+        paths: dict[str, str] = {}
+        words = []
+        for t in idx.tracks:
+            rel_dir = os.path.dirname(t.rel)
+            if rel_dir not in paths:
+                paths[rel_dir] = _norm(rel_dir)
+            words.append((_norm(t.title), _norm(t.artist), _norm(t.album), paths[rel_dir]))
+        idx.words = words
+    whole = _norm(query)
+    if not whole:
+        return []
+
+    def run(need: list[str]) -> list[_Track]:
+        hits = []
+        for n, (title, artist, album, path) in enumerate(idx.words):
+            if title == whole:
+                rank = 0
+            elif title.startswith(whole):
+                rank = 1
+            elif whole in title:
+                rank = 2
+            elif whole in artist:
+                rank = 3
+            elif whole in album:
+                rank = 4
+            elif all(w in title or w in artist for w in need):
+                rank = 5
+            elif all(w in title or w in artist or w in album or w in path for w in need):
+                rank = 6
+            else:
+                continue
+            hits.append((rank, n))
+        hits.sort()
+        return [idx.tracks[n] for _, n in hits]
+
+    found = run([w for w in (_norm(p) for p in re.split(r'[\s,，、/&+·]+', query)) if w] or [whole])
+    if not found and '的' in query:
+        need = [w for w in (_norm(p) for p in re.split(r'[\s,，、/&+·的]+', query)) if w]
+        found = run(need) if need else []
+    return found
+
+
 def search_songs_checked(sub: dict, query: str, limit: int = 30, offset: int = 0, timeout: float = 6.0) -> tuple[list[dict], str | None]:
-    q = str(query or '').strip().lower()
-    if not q:
+    if not str(query or '').strip():
         return [], None
     try:
-        idx = _scan_library(sub, timeout=timeout)
+        lib = _library(sub, wait=min(6.0, timeout), timeout=timeout)
     except Exception as e:
-        return [], _subsonic_helpers()._redact_err_text(e)
-    hits = [
-        _public_track(t)
-        for t in idx['tracks']
-        if q in t['title'].lower() or q in t['artist'].lower() or q in t['album'].lower()
-    ]
+        return [], _friendly_error(e, sub)
+    if lib.err is not None and lib.scan is None:
+        return [], str(lib.err)       # the server is away: do not offer songs that cannot start
     off = max(0, int(offset or 0))
     lim = max(1, min(100, int(limit or 30)))
-    return hits[off:off + lim], None
+    name = _server_name(sub)
+    return [_public_track(t, name) for t in _search(lib.idx or _Index(), str(query))[off:off + lim]], None
+
+
+def _find_track(sub: dict, song_id: str, timeout: float) -> _Track:
+    sid = str(song_id or '').strip()
+    lib = _library(sub, wait=min(8.0, timeout), refresh='never', timeout=timeout)
+    trk = lib.idx.by_id.get(sid) if lib.idx else None
+    if trk is None and lib.scan is not None:          # first scan after a change of settings: it may still turn up
+        deadline = time.monotonic() + min(8.0, timeout)
+        while trk is None and time.monotonic() < deadline and not lib.done.wait(0.3):
+            trk = lib.idx.by_id.get(sid) if lib.idx else None
+        trk = trk or (lib.idx.by_id.get(sid) if lib.idx else None)
+    if trk is None:
+        raise SmbSongError('这首歌已经不在共享文件夹里了，请刷新曲库')
+    return trk
+
+
+def _decode_text(raw: bytes) -> str:
+    for enc in ('utf-8-sig', 'utf-16') if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else ('utf-8-sig', 'gb18030', 'utf-16'):
+        with contextlib.suppress(UnicodeError):
+            return raw.decode(enc)
+    return raw.decode('utf-8', 'replace')
 
 
 def get_lyrics(sub: dict, song_id: str, timeout: float = 4.0) -> list[dict]:
+    """The .lrc beside the song, else the lyrics inside a FLAC or MP3 file."""
     ss = _subsonic_helpers()
     try:
-        idx = _scan_library(sub, timeout=timeout)
-        trk = idx['by_id'].get(str(song_id or '').strip())
-        if not trk or not trk.get('_lrc'):
-            return []
-        smbclient = _import_smbclient()
-        cache = _get_pool_cache(sub, smbclient)
-        kw = _smb_kwargs(sub, idx['port'], timeout, conn_cache=cache)
-        with smbclient.open_file(_smb_path(idx['host'], idx['share'], trk['_lrc']), mode='rb', share_access='rwd', **kw) as f:
-            raw = f.read(256 * 1024)
-        for enc in ('utf-8-sig', 'gb18030', 'utf-16'):
-            try:
-                return ss._parse_lrc_lines(raw.decode(enc))
-            except Exception:
-                continue
+        trk = _find_track(sub, song_id, timeout)
+        if trk.lrc:
+            raw = _read_file(sub, trk.lrc, timeout, lambda f: f.read(256 * 1024))
+            lines = ss._parse_lrc_lines(_decode_text(raw))
+            if lines:
+                return lines
+        ext = os.path.splitext(trk.rel)[1].lower()
+        text = ''
+        if ext == '.flac':
+            text = _read_file(sub, trk.rel, timeout, _read_flac_lyrics)
+        elif ext == '.mp3':
+            text = _read_file(sub, trk.rel, timeout, _read_id3_lyrics)
+        return ss.lyric_lines(text) if text else []
     except Exception:
-        pass
-    return []
+        return []
+
+
+def _read_file(sub: dict, rel: str, timeout: float, fn):
+    def go(smb, kw, tgt):
+        with smb.open_file(_smb_path(tgt[0], tgt[2], rel), mode='rb', share_access='rwd', **kw) as f:
+            return fn(f)
+    return _with_share(sub, timeout, go)
+
+
+def _read_flac_lyrics(fobj) -> str:
+    if fobj.read(4) != b'fLaC':
+        return ''
+    for _ in range(64):
+        hdr = fobj.read(4)
+        if len(hdr) < 4:
+            return ''
+        size = int.from_bytes(hdr[1:4], 'big')
+        if hdr[0] & 0x7F == 4 and size <= 1024 * 1024:
+            block = fobj.read(size)
+            pos = 4 + int.from_bytes(block[:4], 'little')
+            count = int.from_bytes(block[pos:pos + 4], 'little')
+            pos += 4
+            for _n in range(min(count, 2000)):
+                n = int.from_bytes(block[pos:pos + 4], 'little')
+                key, eq, val = block[pos + 4:pos + 4 + n].partition(b'=')
+                pos += 4 + n
+                if eq and key.upper() in (b'LYRICS', b'UNSYNCEDLYRICS', b'SYNCEDLYRICS', b'UNSYNCED LYRICS'):
+                    return val.decode('utf-8', 'replace')
+            return ''
+        if hdr[0] & 0x80:
+            return ''
+        fobj.seek(size, os.SEEK_CUR)
+    return ''
+
+
+def _read_id3_lyrics(fobj) -> str:
+    hdr = fobj.read(10)
+    if len(hdr) < 10 or hdr[:3] != b'ID3' or hdr[3] not in (3, 4) or hdr[5] & 0xC0:
+        return ''
+    end = ((hdr[6] & 0x7F) << 21) | ((hdr[7] & 0x7F) << 14) | ((hdr[8] & 0x7F) << 7) | (hdr[9] & 0x7F)
+    pos = 0
+    while pos + 10 <= end:
+        head = fobj.read(10)
+        if len(head) < 10 or not head[0]:
+            return ''
+        size = int.from_bytes(head[4:8], 'big') if hdr[3] == 3 else (
+            ((head[4] & 0x7F) << 21) | ((head[5] & 0x7F) << 14) | ((head[6] & 0x7F) << 7) | (head[7] & 0x7F))
+        if size <= 0 or pos + 10 + size > end:
+            return ''
+        if head[:4] == b'USLT' and 5 < size <= 512 * 1024 and not head[9]:
+            body = fobj.read(size)
+            wide = body[0] in (1, 2)
+            enc = {0: 'gb18030', 1: 'utf-16', 2: 'utf-16-be', 3: 'utf-8'}.get(body[0], 'utf-8')
+            rest = body[4:]
+            cut = 0
+            while cut < len(rest) and rest[cut:cut + (2 if wide else 1)] != (b'\0\0' if wide else b'\0'):
+                cut += 2 if wide else 1
+            return rest[cut + (2 if wide else 1):].decode(enc, 'replace').strip('﻿\0')
+        fobj.seek(size, os.SEEK_CUR)
+        pos += 10 + size
+    return ''
 
 
 def _parse_flac_picture_block(block: bytes) -> tuple[bytes, str] | None:
@@ -887,28 +1380,79 @@ def _read_id3_picture_stream(fobj) -> tuple[bytes, str] | None:
     return _extract_id3_picture(hdr + fobj.read(want))
 
 
-def _store_cover_cache(ckey: tuple[str, str], raw: bytes | None, ctype: str) -> None:
-    with _COVER_LOCK:
-        if raw is None:
-            while len(_COVER_CACHE) >= _COVER_CACHE_MAX:
-                oldest = min(_COVER_CACHE.items(), key=lambda kv: kv[1][0])[0]
-                _COVER_CACHE.pop(oldest, None)
-            _COVER_CACHE[ckey] = (time.monotonic(), None, '')
-            return
-        while len(_COVER_CACHE) >= _COVER_CACHE_MAX or sum(len(v[1]) for v in _COVER_CACHE.values() if v[1]) + len(raw) > _COVER_CACHE_BYTES:
-            if not _COVER_CACHE:
+def _read_mp4_picture(fobj) -> tuple[bytes, str] | None:
+    """moov/udta/meta/ilst/covr/data of an .m4a file."""
+    pos = 0
+    for _ in range(64):
+        fobj.seek(pos)
+        hdr = fobj.read(16)
+        if len(hdr) < 16:
+            return None
+        size, kind, head = int.from_bytes(hdr[:4], 'big'), hdr[4:8], 8
+        if size == 1:
+            size, head = int.from_bytes(hdr[8:16], 'big'), 16
+        if kind == b'moov':
+            break
+        if size < head:
+            return None
+        pos += size
+    else:
+        return None
+    if not head < size <= _MAX_COVER_BYTES * 2:
+        return None
+    fobj.seek(pos + head)
+    box = fobj.read(size - head)
+    for want, skip in ((b'udta', 0), (b'meta', 4), (b'ilst', 0), (b'covr', 0), (b'data', 8)):
+        at, found = 0, None
+        while at + 8 <= len(box):
+            n = int.from_bytes(box[at:at + 4], 'big')
+            if n < 8:
                 break
-            oldest = min(_COVER_CACHE.items(), key=lambda kv: kv[1][0])[0]
-            _COVER_CACHE.pop(oldest, None)
+            if box[at + 4:at + 8] == want:
+                found = box[at + 8 + skip:at + n]
+                break
+            at += n
+        if found is None:
+            return None
+        box = found
+    mime = 'image/png' if box[:4] == b'\x89PNG' else ('image/jpeg' if box[:2] == b'\xff\xd8' else '')
+    return (box, mime) if mime else None
+
+
+def _fit_picture(raw: bytes, ctype: str, size: int) -> tuple[bytes, str] | None:
+    """Pictures beside the songs are often 3000 px wide; a page of them would not fit into this device's memory."""
+    with contextlib.suppress(Exception):
+        from PIL import Image  # type: ignore
+        im = Image.open(io.BytesIO(raw))
+        if im.width * im.height > 80_000_000:
+            return None
+        if max(im.size) <= size * 1.3 and len(raw) <= 400 * 1024:
+            return raw, ctype
+        im.draft('RGB', (size, size))          # JPEG: decodes at 1/2, 1/4 or 1/8 straight away
+        im = im.convert('RGB')
+        im.thumbnail((size, size), Image.LANCZOS)
+        out = io.BytesIO()
+        im.save(out, 'JPEG', quality=88)
+        return out.getvalue(), 'image/jpeg'
+    return (raw, ctype) if len(raw) <= _SERVE_COVER_BYTES else None
+
+
+def _store_cover_cache(ckey: tuple[str, str, int], raw: bytes | None, ctype: str) -> None:
+    with _COVER_LOCK:
+        _COVER_CACHE.pop(ckey, None)
+        room = _COVER_CACHE_BYTES - len(raw or b'')
+        held = sum(len(v[1] or b'') for v in _COVER_CACHE.values())
+        while _COVER_CACHE and (len(_COVER_CACHE) >= _COVER_CACHE_MAX or held > room):
+            held -= len(_COVER_CACHE.pop(next(iter(_COVER_CACHE)))[1] or b'')
         _COVER_CACHE[ckey] = (time.monotonic(), raw, ctype)
 
 
-def fetch_cover(sub: dict, cover_id: str, timeout: float = 5.0) -> tuple[bytes, str] | None:
+def fetch_cover(sub: dict, cover_id: str, timeout: float = 5.0, size: int = 500) -> tuple[bytes, str] | None:
     cid = str(cover_id or '').strip()
-    if not cid:
+    if not cid.startswith(('smbc_', 'smbe_')):
         return None
-    sig = _cfg_sig(sub)
-    ckey = (sig, cid)
+    size = 240 if int(size or 500) <= 240 else max(64, min(1000, int(size or 500)))
+    ckey = (_cfg_sig(sub), cid, size)
     now = time.monotonic()
     with _COVER_LOCK:
         hit = _COVER_CACHE.get(ckey)
@@ -919,47 +1463,39 @@ def fetch_cover(sub: dict, cover_id: str, timeout: float = 5.0) -> tuple[bytes, 
             elif (now - hit[0]) < 1800:
                 return hit[1], hit[2]
     try:
-        idx = _scan_library(sub, timeout=timeout)
-        meta = idx['covers'].get(cid)
-        if not meta:
-            _store_cover_cache(ckey, None, '')
-            return None
-        smbclient = _import_smbclient()
-        cache = _get_pool_cache(sub, smbclient)
-        kw = _smb_kwargs(sub, idx['port'], timeout, conn_cache=cache)
-        fp = _smb_path(idx['host'], idx['share'], meta['rel'])
-        if meta['kind'] == 'file':
-            with smbclient.open_file(fp, mode='rb', share_access='rwd', **kw) as f:
-                raw = f.read(_MAX_COVER_BYTES + 1)
-            if len(raw) > _MAX_COVER_BYTES:
-                _store_cover_cache(ckey, None, '')
+        idx = _library(sub, wait=timeout, refresh='never', timeout=timeout).idx or _Index()
+        if cid.startswith('smbc_'):
+            rel = idx.covers.get(cid)
+            if not rel:
                 return None
-            ctype = meta.get('mime') or 'image/jpeg'
+            raw = _read_file(sub, rel, timeout, lambda f: f.read(_MAX_COVER_BYTES + 1))
+            got = (raw, (mimetypes.guess_type(rel)[0] or 'image/jpeg').lower()) if len(raw) <= _MAX_COVER_BYTES else None
         else:
-            ext = meta.get('ext', '')
-            with smbclient.open_file(fp, mode='rb', share_access='rwd', **kw) as f:
-                extracted = _read_flac_picture_stream(f) if ext == '.flac' else _read_id3_picture_stream(f)
-            if not extracted:
-                _store_cover_cache(ckey, None, '')
+            trk = idx.by_id.get('smb_' + cid[5:])
+            if trk is None:
                 return None
-            raw, ctype = extracted
-        ctype = (ctype or 'image/jpeg').split(';', 1)[0].strip().lower()
-        if ctype == 'image/jpg':
-            ctype = 'image/jpeg'
-        if not raw or ctype not in _RASTER_TYPES:
-            _store_cover_cache(ckey, None, '')
-            return None
-        _store_cover_cache(ckey, raw, ctype)
-        return raw, ctype
-    except Exception:
+            ext = os.path.splitext(trk.rel)[1].lower()
+            reader = {'.flac': _read_flac_picture_stream, '.mp3': _read_id3_picture_stream}.get(ext, _read_mp4_picture)
+            got = _read_file(sub, trk.rel, timeout, reader)
+        if got:
+            ctype = 'image/jpeg' if got[1] == 'image/jpg' else got[1]
+            got = _fit_picture(got[0], ctype, size) if got[0] and ctype in _RASTER_TYPES else None
+        _store_cover_cache(ckey, *(got or (None, '')))
+        return got
+    except Exception as exc:
+        if _nt_status(exc) and not _is_lost_connection(exc):
+            _store_cover_cache(ckey, None, '')      # this file cannot be opened; the server is fine
         return None
 
 
 class _SmbStreamResponse:
     """File-like HTTP stream adapter compatible with thinksmart-qqmusic `_nas_stream`."""
 
-    def __init__(self, fobj, total_size: int, status: int, start: int, end: int, content_type: str):
+    def __init__(self, fobj, total_size: int, status: int, start: int, end: int, content_type: str, *, reopen=None, pool: _Pool | None = None):
         self._f = fobj
+        self._reopen = reopen
+        self._pool = pool
+        self._pos = max(0, start)
         self.status = status
         if status == 416:
             self._remaining = 0
@@ -970,14 +1506,13 @@ class _SmbStreamResponse:
             }
             self.close()
         else:
-            is_partial = status == 206
             self._remaining = max(0, end - start + 1) if total_size > 0 else 0
             self.headers = {
                 'Content-Type': content_type,
                 'Accept-Ranges': 'bytes',
                 'Content-Length': str(self._remaining),
             }
-            if is_partial and total_size > 0:
+            if status == 206 and total_size > 0:
                 self.headers['Content-Range'] = f'bytes {start}-{end}/{total_size}'
 
     def __enter__(self):
@@ -986,31 +1521,49 @@ class _SmbStreamResponse:
     def __exit__(self, *args):
         self.close()
 
+    def _let_go(self) -> None:
+        f, pool = self._f, self._pool
+        self._f = self._pool = None
+        if f is not None:
+            with contextlib.suppress(Exception):
+                f.close()
+        if pool is not None:
+            with _POOL_LOCK:
+                pool.users = max(0, pool.users - 1)
+                pool.at = time.monotonic()
+
     def read(self, n: int = 65536) -> bytes:
-        if self._remaining <= 0 or self._f is None:
+        if self._remaining <= 0:
             return b''
-        try:
-            chunk = self._f.read(min(int(n or 65536), self._remaining))
-        except OSError:
-            raise
-        except Exception as e:
-            raise OSError(f'SMB 流读取失败: {_subsonic_helpers()._redact_err_text(e)}') from None
+        want = min(int(n or 65536), self._remaining)
+        for tries in range(3):
+            try:
+                if self._f is None:
+                    if self._reopen is None or not tries:
+                        return b''                           # closed by the caller
+                    self._f, self._pool = self._reopen(self._pos)
+                chunk = self._f.read(want)
+                break
+            except Exception as exc:
+                self._let_go()
+                if tries == 2 or self._reopen is None or not (_is_lost_connection(exc) or 'Failed to connect' in str(exc)):
+                    self._remaining = 0
+                    raise OSError(f'SMB 流读取失败: {_subsonic_helpers()._redact_err_text(exc)}') from None
+                log.info('SMB connection lost while playing, going on at byte %d', self._pos)
+                time.sleep(0.3 + tries)
         if not chunk:
             self._remaining = 0
             return b''
         self._remaining -= len(chunk)
+        self._pos += len(chunk)
         return chunk
 
     def read1(self, n: int = 65536) -> bytes:
         return self.read(n)
 
     def close(self) -> None:
-        if self._f is not None:
-            try:
-                self._f.close()
-            except Exception:
-                pass
-            self._f = None
+        self._reopen = None
+        self._let_go()
 
 
 def _parse_byte_range(byte_range: str, total: int) -> tuple[int, int, int]:
@@ -1037,44 +1590,52 @@ def _parse_byte_range(byte_range: str, total: int) -> tuple[int, int, int]:
 
 
 def cache_track_duration(sub: dict, song_id: str, duration_sec: int) -> None:
+    """The player found out how long a song is: remember it for the lists."""
     if duration_sec <= 0:
         return
-    sig = _cfg_sig(sub)
-    sid = str(song_id or '').strip()
-    with _INDEX_LOCK:
-        idx = _INDEX_CACHE.get(sig)
-        if idx and sid in idx['by_id']:
-            idx['by_id'][sid]['duration'] = int(duration_sec)
+    with _LIB_LOCK:
+        lib = _LIBS.get(_cfg_sig(sub))
+    trk = lib.idx.by_id.get(str(song_id or '').strip()) if lib and lib.idx else None
+    if trk is not None and trk.duration != int(duration_sec):
+        trk.duration = int(duration_sec)
+        lib.new_durations += 1
+        if lib.new_durations >= 10 and lib.scan is None:
+            _save_disk(lib, sub)
 
 
 def open_stream(sub: dict, song_id: str, byte_range: str = '', timeout: float = 8.0) -> _SmbStreamResponse:
-    idx = _scan_library(sub, timeout=timeout)
-    trk = idx['by_id'].get(str(song_id or '').strip())
-    if not trk:
-        raise ValueError('SMB 曲目不存在或已更新，请刷新曲库')
-    smbclient = _import_smbclient()
-    cache = _get_pool_cache(sub, smbclient)
-    kw = _smb_kwargs(sub, idx['port'], timeout, conn_cache=cache)
-    fp = _smb_path(idx['host'], idx['share'], trk['_rel'])
     try:
-        fobj = smbclient.open_file(fp, mode='rb', share_access='rwd', **kw)
-    except (OSError, ValueError):
+        trk = _find_track(sub, song_id, timeout)
+
+        def open_at(offset: int):
+            def go(smb, kw, tgt):
+                f = smb.open_file(_smb_path(tgt[0], tgt[2], trk.rel), mode='rb', share_access='rwd', **kw)
+                if offset:
+                    f.seek(offset, os.SEEK_SET)
+                return f
+            return _with_share(sub, timeout, go, hold=True)
+
+        fobj, pool = open_at(0)
+    except SmbError:
         raise
     except Exception as e:
-        raise OSError(f'SMB 打开音频失败: {_subsonic_helpers()._redact_err_text(e)}') from None
+        st = _nt_status(e)
+        if st in (0xC0000034, 0xC000003A, 0xC0000225) or isinstance(e, FileNotFoundError):
+            raise SmbSongError('这首歌已经不在共享文件夹里了，请刷新曲库') from None
+        if st == 0xC0000022:
+            raise SmbSongError('没有权限打开这首歌的文件') from None
+        raise SmbError(_friendly_error(e, sub)) from None
     try:
         fobj.seek(0, os.SEEK_END)
-        total = int(fobj.tell() or trk.get('_size') or 0)
-        fobj.seek(0, os.SEEK_SET)
+        total = int(fobj.tell() or trk.size or 0)
         status, start, end = _parse_byte_range(byte_range, total)
-        if status == 416:
-            return _SmbStreamResponse(fobj, total, 416, 0, -1, 'application/octet-stream')
-        if start > 0:
+        if status != 416:
             fobj.seek(start, os.SEEK_SET)
-        ext = '.' + str(trk.get('_suffix') or '').lower()
-        ctype = _MIME_MAP.get(ext, 'application/octet-stream')
-        return _SmbStreamResponse(fobj, total, status, start, end, ctype)
+        ctype = _MIME_MAP.get(os.path.splitext(trk.rel)[1].lower(), 'application/octet-stream')
+        return _SmbStreamResponse(fobj, total, status, start, end, ctype, reopen=open_at, pool=pool)
     except Exception:
         with contextlib.suppress(Exception):
             fobj.close()
+        with _POOL_LOCK:
+            pool.users = max(0, pool.users - 1)
         raise
