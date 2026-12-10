@@ -5073,10 +5073,15 @@ class Admin:
             {'id': 'white_noise', 'name': '柔和白噪音'},
         ]
         raw_sub_d = qq_cfg_disk.get('subsonic') if isinstance(qq_cfg_disk, dict) and isinstance(qq_cfg_disk.get('subsonic'), dict) else {}
+        sub_proto = str(raw_sub_d.get('protocol') or 'subsonic').strip().lower()
+        if sub_proto not in ('subsonic', 'fnmusic', 'smb'):
+            sub_proto = 'subsonic'
+        sub_cfg_ok = bool(raw_sub_d.get('url')) if sub_proto == 'smb' else bool(raw_sub_d.get('url') and raw_sub_d.get('username') and raw_sub_d.get('subsonic_password'))
         sub_disk = {
             'enabled': bool(raw_sub_d.get('enabled')),
-            'configured': bool(raw_sub_d.get('url') and raw_sub_d.get('username') and raw_sub_d.get('subsonic_password')),
-            'active': bool(raw_sub_d.get('enabled') and raw_sub_d.get('url') and raw_sub_d.get('username') and raw_sub_d.get('subsonic_password')),
+            'protocol': sub_proto,
+            'configured': sub_cfg_ok,
+            'active': bool(raw_sub_d.get('enabled') and sub_cfg_ok),
             'name': str(raw_sub_d.get('name') or 'NAS音乐')[:32],
             'url': str(raw_sub_d.get('url') or '')[:256],
             'username': str(raw_sub_d.get('username') or '')[:128],
