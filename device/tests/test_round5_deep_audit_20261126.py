@@ -17,6 +17,9 @@ sys.dont_write_bytecode = True
 
 
 def _load_mod(name: str, path: str):
+    here = str(Path(path).parent)        # 2026-12-10 Claude: like running the script, so it finds thinksmart_http beside it
+    if here not in sys.path:
+        sys.path.insert(0, here)
     spec = importlib.util.spec_from_file_location(name, Path(path))
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod

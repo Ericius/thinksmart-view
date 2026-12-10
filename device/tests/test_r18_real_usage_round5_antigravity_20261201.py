@@ -532,7 +532,11 @@ class TestRound5RealUsageFixes(unittest.TestCase):
         # 3) Intercom WebSocket background guard enforces WAN session revocation & 30-min call cap
         ic_src = _resolve_file("/usr/local/bin/thinksmart-intercom.py", "intercom/thinksmart-intercom.py").read_text(encoding="utf-8")
         self.assertIn("guard_task = asyncio.create_task(_ws_guard())", ic_src)
-        self.assertIn("WAN session revoked", ic_src)
+        # 2026-12-10 Claude: since 7b49d9d the guard also covers LAN sessions, so the close text is "Session revoked"
+        guard = ic_src[ic_src.index("async def _ws_guard():"):ic_src.index("guard_task = asyncio.create_task(_ws_guard())")]
+        self.assertIn("not _wan_session_valid(request)", guard)
+        self.assertIn('code=1008, message=b"Session revoked"', guard)
+        self.assertIn("now_g - call_started_mono) > 1800.0", guard)
 
         # 4) Study live in-progress Pomodoro minutes + Bridge non-contradictory active Pomodoro summary
         study_src = _resolve_file("/usr/local/bin/thinksmart-study.py", "study/thinksmart-study.py").read_text(encoding="utf-8")
