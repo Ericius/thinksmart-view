@@ -7686,7 +7686,8 @@ def make_app(inbox=None, countdowns=None):
                 break
         days = {str(d.get('date') or ''): [_wc_num(d.get('min')), _wc_num(d.get('max'))] for d in det.get('daily') or [] if isinstance(d, dict)}
         out['days'] = {k: v for k, v in days.items() if None not in v}
-        return {k: v for k, v in out.items() if v}
+        out = {k: v for k, v in out.items() if v}
+        return {**out, 'city': str(det.get('city') or '')[:12]} if out else {}
 
     async def worldclock_weather_api(request):
         items, on = {}, _plg_on('worldclock') and _plg_on('weather')

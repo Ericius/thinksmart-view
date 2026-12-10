@@ -7,7 +7,7 @@
    地图上 16 个城市的标签不重叠、不出界；1～16 个城市各用哪种排法，空格补「添加城市」。
 2. 服务端 /api/home/worldclock/weather：本地那张直接用主页的天气，不另外查；别的城市按坐标查中文天气；
    半小时内再来要不重新查；查不到的 5 分钟后才再试；世界时钟插件关掉就不查；删掉的城市不再留着。
-3. 页面写法：表盘没有了；大字号只给时间和气温用。
+3. 页面写法：表盘没有了；大字号只给时间和气温用；拖滑块时不重画用不着的东西。
 只用假数据，不连天气服务，不碰 /var/lib/thinksmart-* 的真实数据。"""
 import asyncio
 import datetime as dt
@@ -178,7 +178,29 @@ check(wcWeatherAt(w, NOW + 2.4 * 3600000, false).temp === 12 && wcWeatherAt(w, N
 check(wcWeatherAt(w, NOW - 3 * 3600000, false) === null && wcWeatherAt(w, NOW + 9 * 3600000, false) === null, '没有预报的时间不瞎写');
 check(wcWeatherAt({ hours: w.hours }, NOW, true).temp === 11, '没有实况就用最近一小时的预报');
 check(wcWeatherAt(undefined, NOW, true) === null, '没数据');
-""", 6)
+check(wcDayRange({ days: { d: [22, 29] } }, 'd', 19) === '29° / 19°' && wcDayRange({ days: { d: [22, 29] } }, 'd', 31) === '31° / 22°', '最高最低要包住眼前的气温');
+check(wcDayRange({ days: { d: [-16, -6] } }, 'd', -14) === '-6° / -16°' && wcDayRange({ days: {} }, 'd', 3) === '' && wcDayRange({}, 'd', 3) === '', '没有那天的预报就不写');
+""", 8)
+
+    def test_08_what_a_card_says(self):
+        self.js(r"""
+const el = () => ({ k: {}, cls: {}, textContent: '', innerHTML: '', style: {}, firstElementChild: { style: {} }, classList: { toggle() {} },
+  querySelector(s) { return this.k[s] || (this.k[s] = el()); } });
+const card = tz => { const c = el(); c.dataset = { wctz: tz }; c.cls = {}; c.classList = { toggle: (n, on) => { c.cls[n] = on; } };
+  const d = new Date(stTool.wcAt || NOW); wcFillCard(c, d, t => wcCompute(d, t, stTool.wcHour12, wcDayNum(d), -d.getTimezoneOffset())); return s => c.k[s] ? c.k[s].textContent : (s === 'cls' ? c.cls : undefined); };
+NOW = at('2026-12-10T16:28:00Z');      // 北京 12-11 00:28
+stTool.wcWx = { 'Asia/Shanghai': { city: '某市', now: { temp: -14, icon: '150', text: '晴', feels: -17, humidity: 72 }, days: { '2026-12-11': [-16, -6] } },
+  'Australia/Sydney': { now: { temp: 19, icon: '150', text: '晴', feels: 18, humidity: 84 }, days: { '2026-12-11': [22, 29] } } };
+let c = card('Asia/Shanghai');
+check(c('.wc-hm') === '00:28' && c('.wc-diff') === '本地 · 某市' && c('.wc-rel') === '今天' && c('.wc-md') === '12月11日 周五', '本地卡片 ' + [c('.wc-hm'), c('.wc-diff'), c('.wc-rel'), c('.wc-md')]);
+c = card('Australia/Sydney');
+check(c('.wc-hm') === '03:28' && c('.wc-diff') === '快 3 小时' && c('.wc-utc') === 'UTC+11 · 夏令时' && c('cls').night && !c('cls').day, '悉尼 ' + [c('.wc-hm'), c('.wc-diff'), c('.wc-utc')]);
+check(/^日出 05:3\d$/.test(c('.wc-rise')) && /^日落 19:5\d$/.test(c('.wc-set')) && /^白天 14 小时/.test(c('.wc-len')), [c('.wc-rise'), c('.wc-set'), c('.wc-len')]);
+c = card('America/Los_Angeles');
+check(c('.wc-hm') === '08:28' && c('.wc-rel') === '昨天' && c('.wc-diff') === '慢 16 小时' && c('cls').day, '洛杉矶 ' + [c('.wc-hm'), c('.wc-rel'), c('.wc-diff')]);
+stTool.wcWx = {}; c = card('Asia/Shanghai');
+check(c('.wc-diff') === '本地时间', '没有天气时照旧');
+""", 5)
 
     def test_06_map_labels(self):
         self.js(r"""
@@ -242,6 +264,18 @@ class Page(unittest.TestCase):
         load = JS[JS.index('  async function wcLoadWeather('):JS.index('  function wcWeatherAt(')]
         self.assertIn('!wcSyncActivePage()', load)
 
+    def test_04_dragging_stays_smooth(self):
+        # 真屏上量过：一个个圆点重画要 380 毫秒一帧；现在两张底图先画好，拖动时只叠一次
+        draw = JS[JS.index('  function wcDrawMap(ms) {'):JS.index('  function wcMapNote(')]
+        self.assertIn('wcMapLayers(cell, light)', draw)
+        self.assertNotIn('rows[', draw, '画图时不能再一格一格贴圆点')
+        self.assertGreaterEqual(JS.count('wcMapImg = null'), 4, '不看地图、离开、屏保时把底图还回去')
+        self.assertIn("if (box._pic !== pic) {", JS)      # 图标没变就不重新生成
+        self.assertIn('requestAnimationFrame(() => { wcRaf = 0; updateWcTimes(); })', JS)
+        # 工具箱盖满整屏时主页不跟着重画，关掉时没有延迟
+        self.assertIn('body.tl-open > .wrap { visibility: hidden; transition: visibility 0s linear .18s; }', CSS)
+        self.assertIn('<div class="wrap">', HOME_HTML.read_text('utf-8'))
+
 
 try:
     from aiohttp.test_utils import AioHTTPTestCase
@@ -287,7 +321,7 @@ class Server(AioHTTPTestCase or unittest.TestCase):
             case.home_calls += 1
             at = int(time.time())
             hm = dt.datetime.fromtimestamp(at // 3600 * 3600 + 3600, m.LOCAL_TZ).strftime('%H:%M')
-            return {'ok': True, 'updated': at, 'now': {'temp': '-14', 'feels': '-17', 'icon': '150', 'text': '晴', 'humidity': '72'},
+            return {'ok': True, 'city': '某市', 'updated': at, 'now': {'temp': '-14', 'feels': '-17', 'icon': '150', 'text': '晴', 'humidity': '72'},
                     'hourly': [{'time': hm, 'temp': '-15', 'icon': '150', 'text': '晴'}, {'time': 'later', 'temp': '-16', 'icon': '150', 'text': '晴'}],
                     'daily': [{'date': '2026-12-11', 'min': '-17', 'max': '-6'}]}, 1
         m.Weather._get, m.Weather.get_detail_with_seq = fake_get, fake_home
@@ -320,6 +354,8 @@ class Server(AioHTTPTestCase or unittest.TestCase):
         home = j['items']['Asia/Shanghai']
         self.assertEqual((home['now']['temp'], home['now']['feels'], home['days']), (-14, -17, {'2026-12-11': [-17, -6]}))
         self.assertEqual([h[1] for h in home['hours']], [-15, -16])
+        self.assertEqual(home['city'], '某市', '本地那张要写明是哪个城市的天气')
+        self.assertFalse([tz for tz, it in j['items'].items() if tz != 'Asia/Shanghai' and 'city' in it])
         self.assertEqual(home['hours'][0][0] % 3600, 0)
         self.assertTrue(0 < home['hours'][0][0] - time.time() <= 3600)
         self.assertEqual(self.home_calls, 1)

@@ -2265,7 +2265,7 @@
         };
         s = { noon: ((720 - 4 * ll[1] - eot + offMin) % 1440 + 1440) % 1440, half: span(-0.833), twi: span(-6), real: true };
       }
-      if (wcSkyCache.size >= 64) wcSkyCache.clear();
+      if (wcSkyCache.size >= 256) wcSkyCache.clear();      // 16 个城市，地图下面的长条各用 4 天
       wcSkyCache.set(key, s);
     }
     return s;
@@ -2453,7 +2453,7 @@
     dark: { sea: [[10, 16, 30], [22, 50, 76]], land: [[58, 74, 108], [244, 205, 118]], line: 'rgba(180,191,212,.8)', pin: '#84eefb', ring: '#0a101c' },
     light: { sea: [[150, 165, 194], [222, 236, 240]], land: [[78, 94, 132], [190, 132, 34]], line: 'rgba(40,44,52,.65)', pin: '#085c69', ring: '#ffffff' },
   };
-  let wcLandCells = null, wcDots = null, wcShade = null, wcPins = [];
+  let wcMapImg = null, wcPins = [];
 
   function wcMapXy(ll, W) {
     const c = W / WC_LAND.w;
@@ -2500,45 +2500,49 @@
     wcPins = pts.map((p, i) => ({ x: p.x, y: p.y, box: at[i], local: els[i].classList.contains('is-local') }));
   }
 
+  // 全是黑夜、全是白天的两张底图先画好留着：拖滑块时只算哪里是白天，把白天那张按深浅叠上去（一个个点重画要三百多毫秒）
+  function wcMapLayers(cell, light) {
+    const { w, h, rows } = WC_LAND, W = cell * w, H = cell * h, sig = `${cell}|${light}`;
+    if (wcMapImg && wcMapImg.sig === sig) return wcMapImg;
+    const mk = (a, b) => { const c = document.createElement('canvas'); c.width = a; c.height = b; return c; };
+    const land = mk(w, h), lg = land.getContext('2d'), px = lg.createImageData(w, h), pal = light ? WC_MAP_PAL.light : WC_MAP_PAL.dark;
+    for (let i = 0; i < w * h; i++) px.data[i * 4 + 3] = parseInt(rows[i >> 2], 16) >> (3 - (i & 3)) & 1 ? 255 : 0;
+    lg.putImageData(px, 0, 0);
+    const paint = k => {
+      const dot = mk(cell, cell), dg = dot.getContext('2d'), c = mk(W, H), g = c.getContext('2d');
+      dg.fillStyle = `rgb(${pal.land[k]})`;
+      dg.beginPath(); dg.arc(cell / 2, cell / 2, cell * .36, 0, 7); dg.fill();
+      g.imageSmoothingEnabled = false;
+      g.drawImage(land, 0, 0, W, H);                        // 陆地的格子
+      g.globalCompositeOperation = 'source-in';             // 每格换成一个圆点
+      g.fillStyle = g.createPattern(dot, 'repeat'); g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = 'destination-over';      // 底下铺海
+      g.fillStyle = `rgb(${pal.sea[k]})`; g.fillRect(0, 0, W, H);
+      return c;
+    };
+    return wcMapImg = { sig, night: paint(0), day: paint(1), mix: mk(W, H), mask: mk(w, h) };
+  }
+
   function wcDrawMap(ms) {
     const cv = $('wcMapCv');
     if (!cv || !cv.clientWidth) return;
-    const { w, h, lon, lat, step, rows } = WC_LAND, cell = Math.max(1, Math.floor(cv.clientWidth / w)), W = cell * w, H = cell * h;
+    const { w, h, lon, lat, step } = WC_LAND, cell = Math.max(1, Math.floor(cv.clientWidth / w)), W = cell * w, H = cell * h;
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
     const light = document.documentElement.dataset.theme === 'light', pal = light ? WC_MAP_PAL.light : WC_MAP_PAL.dark;
-    const mix = (pair, t) => pair[0].map((v, i) => Math.round(v + (pair[1][i] - v) * t));
-    if (!wcLandCells) {
-      wcLandCells = [];
-      for (let i = 0; i < w * h; i++) if (parseInt(rows[i >> 2], 16) >> (3 - (i & 3)) & 1) wcLandCells.push(i);
-    }
-    const sig = `${cell}|${light}`;
-    if (!wcDots || wcDots.sig !== sig) {      // 8 级亮度的圆点先画好，后面直接贴
-      wcDots = document.createElement('canvas');
-      wcDots.sig = sig; wcDots.width = cell * 8; wcDots.height = cell;
-      const dg = wcDots.getContext('2d');
-      for (let i = 0; i < 8; i++) {
-        dg.fillStyle = `rgb(${mix(pal.land, i / 7)})`;
-        dg.beginPath(); dg.arc(cell * i + cell / 2, cell / 2, cell * .36, 0, 7); dg.fill();
-      }
-    }
-    if (!wcShade) { wcShade = document.createElement('canvas'); wcShade.width = w; wcShade.height = h; }
+    const { night, day, mix, mask } = wcMapLayers(cell, light);
     const sun = wcSunPos(ms), R = Math.PI / 180, sd = Math.sin(sun.dec * R), cd = Math.cos(sun.dec * R);
-    const cosH = [], lv = new Uint8Array(w * h), sg = wcShade.getContext('2d'), img = sg.createImageData(w, h);
+    const cosH = [], sg = mask.getContext('2d'), img = sg.createImageData(w, h);
     for (let c = 0; c < w; c++) cosH.push(Math.cos((lon + (c + .5) * step - sun.lon) * R));
-    for (let r = 0, i = 0; r < h; r++) {
+    for (let r = 0, i = 3; r < h; r++) {
       const la = (lat - (r + .5) * step) * R, a = Math.sin(la) * sd, b = Math.cos(la) * cd;
-      for (let c = 0; c < w; c++, i++) {
-        const t = Math.max(0, Math.min(1, (a + b * cosH[c]) * 4.8 + .5));      // 太阳在地平线下 6° 到上 6° 之间渐变
-        lv[i] = Math.round(t * 7);
-        const px = mix(pal.sea, t);
-        img.data[i * 4] = px[0]; img.data[i * 4 + 1] = px[1]; img.data[i * 4 + 2] = px[2]; img.data[i * 4 + 3] = 255;
-      }
+      for (let c = 0; c < w; c++, i += 4) img.data[i] = Math.max(0, Math.min(1, (a + b * cosH[c]) * 4.8 + .5)) * 255;      // 太阳在地平线下 6° 到上 6° 之间渐变
     }
     sg.putImageData(img, 0, 0);
-    const g = cv.getContext('2d');
-    g.imageSmoothingEnabled = true;
-    g.drawImage(wcShade, 0, 0, W, H);
-    for (const i of wcLandCells) g.drawImage(wcDots, lv[i] * cell, 0, cell, cell, (i % w) * cell, Math.floor(i / w) * cell, cell, cell);
+    const x = mix.getContext('2d'), g = cv.getContext('2d');
+    x.globalCompositeOperation = 'copy'; x.drawImage(mask, 0, 0, W, H);
+    x.globalCompositeOperation = 'source-in'; x.drawImage(day, 0, 0);
+    g.drawImage(night, 0, 0);
+    g.drawImage(mix, 0, 0);
     const s = wcMapXy([sun.dec, sun.lon], W), sr = cell * 1.6;
     const glow = g.createRadialGradient(s.x, s.y, sr * .6, s.x, s.y, sr * 3.4);
     glow.addColorStop(0, 'rgba(255,214,110,.75)'); glow.addColorStop(1, 'rgba(255,214,110,0)');
@@ -2576,31 +2580,42 @@
     if (el && el.textContent !== txt) el.textContent = txt;
   };
 
+  // 当天的最高 / 最低温；预报没包住眼前的气温时把它也算进去（凌晨常见：预报最低 22°，现在 19°）
+  function wcDayRange(w, ymd, temp) {
+    const d = w.days && w.days[ymd];
+    return d ? `${Math.max(d[1], temp)}° / ${Math.min(d[0], temp)}°` : '';
+  }
+
   // 卡片右边的天气：图标和主页用同一套。没有天气（插件关了、断网、换算到过去的时间）就画太阳或月亮
   function wcFillWeather(box, w, x, sky, phase, date) {
     if (!box) return;
-    const n = wcWeatherAt(w, date.getTime(), !stTool.wcAt), r = n && w.days && w.days[x.ymd];
+    const n = wcWeatherAt(w, date.getTime(), !stTool.wcAt), range = n ? wcDayRange(w, x.ymd, n.temp) : '';
     const none = { day: '白天', twi: x.mins < sky.noon ? '天蒙蒙亮' : '天快黑了', night: '夜里' }[phase];
     const more = n && n.feels !== undefined && n.feels !== null ? `体感 ${n.feels}° · 湿度 ${n.humidity}%` : '';
-    const key = n ? `${n.icon}|${n.temp}|${n.text}|${r}|${more}` : phase + none;
+    const key = n ? `${n.icon}|${n.temp}|${n.text}|${range}|${more}` : phase + none;
     if (box._k === key) return;
     box._k = key;
     box.classList.toggle('none', !n);
-    box.querySelector('.wc-wx-i').innerHTML = n ? wIcon(n.icon) : { day: ICO_SUN, twi: ICO_TWI, night: ICO_MOON }[phase];
+    const pic = n ? n.icon : phase;
+    if (box._pic !== pic) {
+      box._pic = pic;
+      box.querySelector('.wc-wx-i').innerHTML = n ? wIcon(n.icon) : { day: ICO_SUN, twi: ICO_TWI, night: ICO_MOON }[phase];
+    }
     wcPut(box, '.wc-wx-t', n ? `${n.temp}°` : '');
     wcPut(box, '.wc-wx-d', n ? n.text : none);
-    wcPut(box, '.wc-wx-r', r ? `${r[1]}° / ${r[0]}°` : '');
+    wcPut(box, '.wc-wx-r', range);
     wcPut(box, '.wc-wx-x', more);
   }
 
-  function wcFillCard(card, date, localDayNum, localOffMin) {
-    const tz = card.dataset.wctz, x = wcCompute(date, tz, stTool.wcHour12, localDayNum, localOffMin, true);
+  function wcFillCard(card, date, calc) {
+    const tz = card.dataset.wctz, x = calc(tz);
     if (!x) return;
     const sky = wcSky(tz, x.dayNum, x.offsetMin), phase = wcPhase(x.mins, sky);
     for (const p of ['day', 'twi', 'night']) card.classList.toggle(p, p === phase);
     wcPut(card, '.wc-hm', x.hm);
     wcPut(card, '.wc-ampm', x.ampm);
-    wcPut(card, '.wc-diff', x.diffStr);
+    const wx = stTool.wcWx[tz];
+    wcPut(card, '.wc-diff', x.isLocal && wx && wx.city ? `本地 · ${wx.city}` : x.diffStr);      // 本地这张的天气和日出是主页那个城市的，写明是哪里
     wcPut(card, '.wc-rel', x.rel);
     wcPut(card, '.wc-md', x.md);
     const rel = card.querySelector('.wc-rel');
@@ -2611,7 +2626,7 @@
       stat.className = `wc-stat ${cls}`;
       if (stat.textContent !== txt) stat.textContent = txt;
     }
-    wcFillWeather(card.querySelector('.wc-wx'), stTool.wcWx[tz], x, sky, phase, date);
+    wcFillWeather(card.querySelector('.wc-wx'), wx, x, sky, phase, date);
     const band = card.querySelector('.wc-band');
     if (band) {
       const t0 = wcBase() - WC_HALF_DAY, axis = stTool.wcView === 'map';      // 地图下面的长条和滑块共用一根时间轴
@@ -2658,9 +2673,9 @@
     ruler.innerHTML = html;
   }
 
-  function wcFillMap(date, localDayNum, localOffMin) {
+  function wcFillMap(date, calc) {
     document.querySelectorAll('#wcMap [data-wcpin]').forEach(pin => {
-      const tz = pin.dataset.wcpin, x = wcCompute(date, tz, stTool.wcHour12, localDayNum, localOffMin, false);
+      const tz = pin.dataset.wcpin, x = calc(tz);
       if (!x) return;
       const phase = wcPhase(x.mins, wcSky(tz, x.dayNum, x.offsetMin));
       for (const p of ['day', 'twi', 'night']) pin.classList.toggle(p, p === phase);
@@ -2683,8 +2698,13 @@
     const target = wcTargetDate();
     const { localDayNum, localOffMin } = wcLocalRef(nowReal, target);
     wcFillScrub();
-    document.querySelectorAll('#wcGrid [data-wctz]').forEach(card => wcFillCard(card, target, localDayNum, localOffMin));
-    if ($('wcMap')) wcFillMap(target, localDayNum, localOffMin);
+    const seen = new Map();      // 竖屏地图下面还有一排长条，同一个城市只算一次
+    const calc = tz => {
+      if (!seen.has(tz)) seen.set(tz, wcCompute(target, tz, stTool.wcHour12, localDayNum, localOffMin));
+      return seen.get(tz);
+    };
+    document.querySelectorAll('#wcGrid [data-wctz]').forEach(card => wcFillCard(card, target, calc));
+    if ($('wcMap')) wcFillMap(target, calc);
     const pickRef = wcLocalRef(nowReal, nowReal);
     document.querySelectorAll('#wcPickGrid [data-wcpick]').forEach(btn => {
       const tz = btn.dataset.wcpick;
@@ -2777,6 +2797,7 @@
     const pane = $('tlWcPane');
     if (!pane) return;
     const nowReal = new Date();
+    if (stTool.wcView !== 'map') wcMapImg = null;      // 地图底图有几兆，不看地图就还回去
     const topBar = `
       <div class="tl-subbar wc-bar" id="wcTopBar">
         <div class="wc-bar-l">
@@ -3020,6 +3041,7 @@
     stopDictAudio(true);
     stopFxTimer();
     stopWcTimer();
+    wcMapImg = null;
   };
   window.resumeStudyTools = () => {
     if (!tlOpen()) return;
@@ -3096,7 +3118,7 @@
   window.renderStudyTools = async tab => {
     bindPressFx();
     if (tab !== 'fx') stopFxTimer();
-    if (tab !== 'worldclock') { stopWcTimer(); stTool.wcAt = 0; }
+    if (tab !== 'worldclock') { stopWcTimer(); stTool.wcAt = 0; wcMapImg = null; }
     if (tab !== 'dict') stopDictAudio();
     if (tab === 'worldclock') {
       const firstInit = !stTool.wcLoaded;

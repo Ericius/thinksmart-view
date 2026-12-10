@@ -12,6 +12,8 @@
 html[data-theme="light"] .app[data-app="tools"] .ai { background: #c4e5eb !important; color: #0a5e6d; }
 body.tl-open #wIcon * { animation: none !important; will-change: auto !important; }
 body.paused .tool-page { transition: none !important; }
+/* 工具箱淡入以后盖满整屏，底下的主页就不画了，不然拖滑块、滚动时两页一起重画。关掉时马上恢复 */
+body.tl-open > .wrap { visibility: hidden; transition: visibility 0s linear .18s; }
 
 @media (orientation: landscape) {
   .dock.dock-8 { gap: 9px; }
