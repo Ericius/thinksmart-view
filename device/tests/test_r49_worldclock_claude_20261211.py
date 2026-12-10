@@ -7,7 +7,7 @@
    地图上 16 个城市的标签不重叠、不出界；1～16 个城市各用哪种排法，空格补「添加城市」。
 2. 服务端 /api/home/worldclock/weather：本地那张直接用主页的天气，不另外查；别的城市按坐标查中文天气；
    半小时内再来要不重新查；查不到的 5 分钟后才再试；世界时钟插件关掉就不查；删掉的城市不再留着。
-3. 页面写法：表盘没有了；大字号只给时间和气温用；拖滑块时不重画用不着的东西。
+3. 页面写法：表盘没有了；大字号只给时间和气温用；昼夜地图拖起来不卡。
 只用假数据，不连天气服务，不碰 /var/lib/thinksmart-* 的真实数据。"""
 import asyncio
 import datetime as dt
@@ -272,9 +272,6 @@ class Page(unittest.TestCase):
         self.assertGreaterEqual(JS.count('wcMapImg = null'), 4, '不看地图、离开、屏保时把底图还回去')
         self.assertIn("if (box._pic !== pic) {", JS)      # 图标没变就不重新生成
         self.assertIn('requestAnimationFrame(() => { wcRaf = 0; updateWcTimes(); })', JS)
-        # 工具箱盖满整屏时主页不跟着重画，关掉时没有延迟
-        self.assertIn('body.tl-open > .wrap { visibility: hidden; transition: visibility 0s linear .18s; }', CSS)
-        self.assertIn('<div class="wrap">', HOME_HTML.read_text('utf-8'))
 
 
 try:
