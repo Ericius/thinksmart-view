@@ -2003,26 +2003,19 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
             </div>
             <div class="sub-sec" id="qqSubBox">
               <div class="lbl-row" style="flex-wrap:wrap">
-                <h3>本地曲库 · NAS（OpenSubsonic / 飞牛音乐 / SMB 共享）</h3>
+                <h3>NAS 音乐 · OpenSubsonic / Navidrome / Gonic</h3>
                 <span class="pill" id="subStatePill"><i></i>未开启</span>
               </div>
-              <div class="note" id="subStateNote" style="margin-top:8px">支持 OpenSubsonic（Navidrome / Gonic）、飞牛私有云「飞牛音乐」原生 API，以及局域网 SMB 共享文件夹无损直出。</div>
+              <div class="note" id="subStateNote" style="margin-top:8px">支持 OpenSubsonic（Navidrome / Gonic / Jellyfin），与飞牛音乐、SMB 共享可同时独立启用并分别显示。</div>
               <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
-                <label class="chk-card"><input type="checkbox" id="subEnabled">启用 NAS 曲库（同步到大屏音乐页「本地曲库」与搜索）</label>
+                <label class="chk-card"><input type="checkbox" id="subEnabled">启用 NAS 音乐（同步到大屏「本地曲库」与搜索）</label>
                 <label class="chk-card" id="subRawWrap"><input type="checkbox" id="subRawStream" checked>无损原盘直出（format=raw，推荐）</label>
               </div>
               <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
-                <label class="field">接入协议
-                  <select class="sel" id="subProto">
-                    <option value="subsonic">OpenSubsonic / Navidrome</option>
-                    <option value="fnmusic">飞牛音乐（fnOS Music）</option>
-                    <option value="smb">SMB 局域网共享文件夹</option>
-                  </select>
-                </label>
                 <label class="field">曲库显示名称
                   <input class="inp" id="subName" maxlength="32" value="NAS音乐" placeholder="NAS音乐" autocomplete="off">
                 </label>
-                <label class="field full" id="subUrlField">服务器地址（支持内网 IP、域名或 SMB 共享路径）
+                <label class="field">服务器地址（内网 IP / 域名 / 反代路径）
                   <input class="inp" id="subUrl" placeholder="http://192.168.50.10:4533" autocomplete="off" spellcheck="false">
                 </label>
                 <label class="field">登录用户名
@@ -2034,7 +2027,63 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               </div>
               <div class="act-bar">
                 <button class="btn sm tint" type="button" id="btnTestSubsonic">测试连接</button>
-                <button class="btn solid sm" type="button" id="btnSaveSubsonic"><svg class="i s"><use href="#i-check"/></svg>保存 NAS 曲库</button>
+                <button class="btn solid sm" type="button" id="btnSaveSubsonic"><svg class="i s"><use href="#i-check"/></svg>保存 NAS 音乐</button>
+              </div>
+            </div>
+            <div class="sub-sec" id="qqFnBox">
+              <div class="lbl-row" style="flex-wrap:wrap">
+                <h3>飞牛音乐（fnOS Music 原生直连）</h3>
+                <span class="pill" id="fnStatePill"><i></i>未开启</span>
+              </div>
+              <div class="note" id="fnStateNote" style="margin-top:8px">直连飞牛私有云官方「飞牛音乐」，支持歌单、专辑、收藏红心、LRC 歌词与音频流。</div>
+              <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+                <label class="chk-card"><input type="checkbox" id="fnEnabled">启用飞牛音乐（大屏「本地曲库」独立显示）</label>
+              </div>
+              <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
+                <label class="field">曲库显示名称
+                  <input class="inp" id="fnName" maxlength="32" value="飞牛音乐" placeholder="飞牛音乐" autocomplete="off">
+                </label>
+                <label class="field">飞牛服务器地址
+                  <input class="inp" id="fnUrl" placeholder="http://192.168.1.10:5666" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="field">飞牛账号用户名
+                  <input class="inp" id="fnUser" maxlength="128" placeholder="飞牛 fnOS 用户名" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="field">飞牛账号密码（留空保持不变）
+                  <input class="inp" type="password" id="fnPass" maxlength="128" placeholder="输入密码或留空保持不变" autocomplete="new-password">
+                </label>
+              </div>
+              <div class="act-bar">
+                <button class="btn sm tint" type="button" id="btnTestFnmusic">测试连接</button>
+                <button class="btn solid sm" type="button" id="btnSaveFnmusic"><svg class="i s"><use href="#i-check"/></svg>保存飞牛音乐</button>
+              </div>
+            </div>
+            <div class="sub-sec" id="qqSmbBox">
+              <div class="lbl-row" style="flex-wrap:wrap">
+                <h3>SMB 局域网共享文件夹</h3>
+                <span class="pill" id="smbStatePill"><i></i>未开启</span>
+              </div>
+              <div class="note" id="smbStateNote" style="margin-top:8px">无需系统挂载，纯用户态直接浏览局域网 Windows / NAS 共享目录与内嵌封面、LRC 歌词。</div>
+              <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+                <label class="chk-card"><input type="checkbox" id="smbEnabled">启用 SMB 共享（大屏「本地曲库」独立显示）</label>
+              </div>
+              <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
+                <label class="field">曲库显示名称
+                  <input class="inp" id="smbName" maxlength="32" value="SMB共享" placeholder="SMB共享" autocomplete="off">
+                </label>
+                <label class="field">SMB 共享路径（支持 smb:// 或 \\\\IP\\共享名）
+                  <input class="inp" id="smbUrl" placeholder="smb://192.168.1.10/music" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="field">SMB 用户名（匿名共享可留空）
+                  <input class="inp" id="smbUser" maxlength="128" placeholder="可选，匿名共享可留空" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="field">SMB 密码（匿名共享可留空）
+                  <input class="inp" type="password" id="smbPass" maxlength="128" placeholder="可选，匿名共享可留空" autocomplete="new-password">
+                </label>
+              </div>
+              <div class="act-bar">
+                <button class="btn sm tint" type="button" id="btnTestSmb">测试连接</button>
+                <button class="btn solid sm" type="button" id="btnSaveSmb"><svg class="i s"><use href="#i-check"/></svg>保存 SMB 共享</button>
               </div>
             </div>
             <div class="sub-sec" id="qqSleepBox">
@@ -5104,30 +5153,15 @@ function renderSettings(j, keep) {
     $('qqCacheMb').value = qq.max_cache_mb != null ? qq.max_cache_mb : 200;
     $('qqWakeEn').checked = qq.wake !== false;
     $('qqWakeTime').value = qq.wake_time || '06:30';
-    const sb = qq.subsonic || {};
-    cfgUi.subSaved = {
-      proto: ['subsonic', 'fnmusic', 'smb'].includes(sb.protocol) ? sb.protocol : 'subsonic',
-      url: String(sb.url || '').trim(),
-      user: String(sb.username || '').trim(),
-      hasPw: !!sb.has_password,
-    };
-    $('subEnabled').checked = !!sb.enabled;
-    $('subRawStream').checked = sb.raw_stream !== false;
-    $('subProto').value = cfgUi.subSaved.proto;
-    $('subUrl').value = sb.url || '';
-    $('subName').value = sb.name || 'NAS音乐';
-    $('subUser').value = sb.username || '';
-    $('subPass').value = '';
-    syncAdminSubProtoUi();
-  }
-  const sbMeta = qq.subsonic || {};
-  const sbPill = $('subStatePill');
-  if (sbMeta.active) {
-    sbPill.className = 'pill ok'; sbPill.innerHTML = `<i></i>已启用 · ${esc(sbMeta.name || 'NAS音乐')}`;
-  } else if (sbMeta.configured) {
-    sbPill.className = 'pill'; sbPill.innerHTML = '<i></i>已配置未启用';
+    const nasMap = (qq.nas_sources && typeof qq.nas_sources === 'object')
+      ? qq.nas_sources
+      : { subsonic: qq.subsonic || {} };
+    renderAdminAllNas(nasMap, true);
   } else {
-    sbPill.className = 'pill'; sbPill.innerHTML = '<i></i>未开启';
+    const nasMap = (qq.nas_sources && typeof qq.nas_sources === 'object')
+      ? qq.nas_sources
+      : { subsonic: qq.subsonic || {} };
+    renderAdminAllNas(nasMap, false);
   }
   const sSnds = Array.isArray(qq.sleep_sounds) && qq.sleep_sounds.length ? qq.sleep_sounds : [{ id: 'last', name: '沿用上次助眠声' }, { id: 'rain', name: '窗外细雨' }];
   const prevSlSnd = $('qqSleepSoundSel').value;
@@ -5740,60 +5774,116 @@ $('btnSaveQqQuality').addEventListener('click', e => runBtnSave(e.currentTarget,
   sleep_volume: Math.max(5, Math.min(60, Math.round(numOr('qqSleepVolInp', 25)))),
 }));
 
-function syncAdminSubProtoUi() {
-  const p = $('subProto') ? $('subProto').value : 'subsonic';
-  const curUrl = ($('subUrl') ? $('subUrl').value : '').trim();
-  const curUser = ($('subUser') ? $('subUser').value : '').trim();
-  const sv = cfgUi.subSaved || { proto: 'subsonic', url: '', user: '', hasPw: false };
-  const canKeepPw = !!(sv.hasPw && p === sv.proto && curUrl === sv.url && curUser === sv.user);
-  if ($('subRawWrap')) $('subRawWrap').style.display = p === 'subsonic' ? '' : 'none';
-  if ($('subUrl')) $('subUrl').placeholder = p === 'smb' ? 'smb://192.168.1.10/music' : (p === 'fnmusic' ? 'http://192.168.1.10:5666' : 'http://192.168.50.10:4533');
-  if ($('subUser')) $('subUser').placeholder = p === 'smb' ? '可选，匿名共享可留空' : (p === 'fnmusic' ? '飞牛 fnOS 用户名' : 'Navidrome 用户名');
-  if ($('subPass')) $('subPass').placeholder = canKeepPw ? '已保存（留空不变，输入则更新）' : (p === 'smb' ? '可选，匿名共享可留空' : '输入登录密码');
-}
-for (const _sid of ['subProto', 'subUrl', 'subUser']) {
-  const _el = $(_sid);
-  if (_el) _el.addEventListener(_sid === 'subProto' ? 'change' : 'input', syncAdminSubProtoUi);
+const ADMIN_NAS_SPECS = {
+  subsonic: {
+    defName: 'NAS音乐', en: 'subEnabled', raw: 'subRawStream', name: 'subName', url: 'subUrl',
+    user: 'subUser', pass: 'subPass', pill: 'subStatePill', note: 'subStateNote',
+    testBtn: 'btnTestSubsonic', saveBtn: 'btnSaveSubsonic', passPh: '输入登录密码',
+  },
+  fnmusic: {
+    defName: '飞牛音乐', en: 'fnEnabled', raw: '', name: 'fnName', url: 'fnUrl',
+    user: 'fnUser', pass: 'fnPass', pill: 'fnStatePill', note: 'fnStateNote',
+    testBtn: 'btnTestFnmusic', saveBtn: 'btnSaveFnmusic', passPh: '输入飞牛登录密码',
+  },
+  smb: {
+    defName: 'SMB共享', en: 'smbEnabled', raw: '', name: 'smbName', url: 'smbUrl',
+    user: 'smbUser', pass: 'smbPass', pill: 'smbStatePill', note: 'smbStateNote',
+    testBtn: 'btnTestSmb', saveBtn: 'btnSaveSmb', passPh: '可选，匿名共享可留空',
+  },
+};
+
+function syncAdminNasPwPh(src) {
+  const sp = ADMIN_NAS_SPECS[src];
+  if (!sp || !$(sp.pass)) return;
+  const curUrl = ($(sp.url) ? $(sp.url).value : '').trim();
+  const curUser = ($(sp.user) ? $(sp.user).value : '').trim();
+  const sv = (cfgUi.nasSaved && cfgUi.nasSaved[src]) || { url: '', user: '', hasPw: false };
+  const canKeepPw = !!(sv.hasPw && curUrl === sv.url && curUser === sv.user);
+  $(sp.pass).placeholder = canKeepPw ? '已保存（留空不变，输入则更新）' : sp.passPh;
 }
 
-function _subsonicPayload(extra) {
+function renderAdminAllNas(nasMap, fillInputs) {
+  cfgUi.nasSaved = cfgUi.nasSaved || {};
+  for (const [src, sp] of Object.entries(ADMIN_NAS_SPECS)) {
+    const info = (nasMap && nasMap[src]) || {};
+    if (fillInputs) {
+      cfgUi.nasSaved[src] = {
+        url: String(info.url || '').trim(),
+        user: String(info.username || '').trim(),
+        hasPw: !!info.has_password,
+      };
+      if ($(sp.en)) $(sp.en).checked = !!info.enabled;
+      if (sp.raw && $(sp.raw)) $(sp.raw).checked = info.raw_stream !== false;
+      if ($(sp.url)) $(sp.url).value = info.url || '';
+      if ($(sp.name)) $(sp.name).value = info.name || sp.defName;
+      if ($(sp.user)) $(sp.user).value = info.username || '';
+      if ($(sp.pass)) $(sp.pass).value = '';
+      syncAdminNasPwPh(src);
+    }
+    const pillEl = $(sp.pill);
+    if (pillEl) {
+      if (info.active) {
+        pillEl.className = 'pill ok';
+        pillEl.innerHTML = `<i></i>已启用 · ${esc(info.name || sp.defName)}`;
+      } else if (info.configured) {
+        pillEl.className = 'pill';
+        pillEl.innerHTML = '<i></i>已配置未启用';
+      } else {
+        pillEl.className = 'pill';
+        pillEl.innerHTML = '<i></i>未开启';
+      }
+    }
+  }
+}
+
+function _nasPayload(src, extra) {
+  const sp = ADMIN_NAS_SPECS[src];
   const out = {
-    enabled: $('subEnabled').checked,
-    protocol: $('subProto') ? $('subProto').value : 'subsonic',
-    raw_stream: $('subRawStream').checked,
-    url: $('subUrl').value.trim(),
-    name: $('subName').value.trim() || 'NAS音乐',
-    username: $('subUser').value.trim(),
+    source: src,
+    protocol: src,
+    enabled: !!($(sp.en) && $(sp.en).checked),
+    raw_stream: sp.raw && $(sp.raw) ? !!$(sp.raw).checked : true,
+    url: $(sp.url).value.trim(),
+    name: $(sp.name).value.trim() || sp.defName,
+    username: $(sp.user).value.trim(),
     ...(extra || {}),
   };
-  const pw = $('subPass').value;
+  const pw = $(sp.pass).value;
   if (pw) out.password = pw;
   return out;
 }
 
-$('btnTestSubsonic').addEventListener('click', async e => {
-  const btn = e.currentTarget;
-  const orig = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = '测试中…';
-  try {
-    const j = await api('api/qqmusic/subsonic', { method: 'POST', json: _subsonicPayload({ action: 'test' }), timeout: 15000 });
-    const ver = j.server_version ? `（${j.server_type || 'OpenSubsonic'} ${j.server_version}）` : '';
-    $('subStateNote').textContent = `连接成功${ver}，曲库可正常访问。`;
-    toast(`${j.server_type || 'NAS'} 连接成功${ver}`);
-  } catch (err) {
-    $('subStateNote').textContent = `连接测试失败：${err.message}`;
-    toast(err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = orig;
+for (const [src, sp] of Object.entries(ADMIN_NAS_SPECS)) {
+  for (const fieldId of [sp.url, sp.user]) {
+    if ($(fieldId)) $(fieldId).addEventListener('input', () => syncAdminNasPwPh(src));
   }
-});
-
-$('btnSaveSubsonic').addEventListener('click', e => runBtnSave(e.currentTarget, 'api/qqmusic/subsonic', _subsonicPayload({
-  action: 'save',
-  test: $('subEnabled').checked,
-})));
+  if ($(sp.testBtn)) {
+    $(sp.testBtn).addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '测试中…';
+      try {
+        const j = await api('api/qqmusic/subsonic', { method: 'POST', json: _nasPayload(src, { action: 'test' }), timeout: 15000 });
+        const ver = j.server_version ? `（${j.server_type || sp.defName} ${j.server_version}）` : '';
+        if ($(sp.note)) $(sp.note).textContent = `连接成功${ver}，曲库可正常访问。`;
+        toast(`${j.server_type || sp.defName} 连接成功${ver}`);
+      } catch (err) {
+        if ($(sp.note)) $(sp.note).textContent = `连接测试失败：${err.message}`;
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+  }
+  if ($(sp.saveBtn)) {
+    $(sp.saveBtn).addEventListener('click', e => runBtnSave(e.currentTarget, 'api/qqmusic/subsonic', _nasPayload(src, {
+      action: 'save',
+      test: !!($(sp.en) && $(sp.en).checked),
+    })));
+  }
+}
 
 async function startQqQrLogin(mode) {
   stopQqQrPoll();

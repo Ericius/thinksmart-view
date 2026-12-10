@@ -213,14 +213,34 @@ def register(app, client, origin_ok):
             return {'music': None}
         prof = m.get('user_profile') if isinstance(m.get('user_profile'), dict) else {}
         sub = m.get('subsonic') if isinstance(m.get('subsonic'), dict) else None
-        if sub is None:
+        nas_sources = m.get('nas_sources') if isinstance(m.get('nas_sources'), dict) else None
+        if sub is None or nas_sources is None:
             s3, sc = await ask(MUSIC + '/api/music/subsonic/config', timeout=2.0)
-            if s3 == 200 and isinstance(sc, dict) and isinstance(sc.get('subsonic'), dict):
-                sub = sc.get('subsonic')
+            if s3 == 200 and isinstance(sc, dict):
+                if sub is None and isinstance(sc.get('subsonic'), dict):
+                    sub = sc.get('subsonic')
+                if nas_sources is None and isinstance(sc.get('nas_sources'), dict):
+                    nas_sources = sc.get('nas_sources')
+        def_sources = {
+            'subsonic': {'enabled': False, 'protocol': 'subsonic', 'configured': False, 'active': False, 'name': 'NAS音乐', 'url': '', 'username': '', 'has_password': False, 'raw_stream': True},
+            'fnmusic': {'enabled': False, 'protocol': 'fnmusic', 'configured': False, 'active': False, 'name': '飞牛音乐', 'url': '', 'username': '', 'has_password': False, 'raw_stream': True},
+            'smb': {'enabled': False, 'protocol': 'smb', 'configured': False, 'active': False, 'name': 'SMB共享', 'url': '', 'username': '', 'has_password': False, 'raw_stream': True},
+        }
+        if not isinstance(nas_sources, dict):
+            nas_sources = {
+                **def_sources,
+                **({'subsonic': sub} if isinstance(sub, dict) else {}),
+            }
+        else:
+            nas_sources = {
+                k: (nas_sources.get(k) if isinstance(nas_sources.get(k), dict) else def_sources[k])
+                for k in ('subsonic', 'fnmusic', 'smb')
+            }
         out = {'quality_level': m.get('quality_level') or 'lossless', 'max_cache_mb': m.get('max_cache_mb') or 200,
                'radio_audio_mode': m.get('radio_audio_mode') or 'hifi', 'play_mode': m.get('play_mode') or 'loop',
                'logged_in': bool(prof.get('userId') or prof.get('nickname')), 'vip': bool(prof.get('isVip')),
-               'subsonic': sub or {'enabled': False, 'protocol': 'subsonic', 'configured': False, 'active': False, 'name': 'NAS音乐', 'url': '', 'username': '', 'has_password': False, 'raw_stream': True}}
+               'subsonic': sub or def_sources['subsonic'],
+               'nas_sources': nas_sources}
         if s2 == 200 and sl:
             out.update(sleep_volume=sl.get('sleep_volume') or 25, wake=sl.get('wake') is not False,
                        wake_time=sl.get('wake_time') or '06:30', wake_next=sl.get('wake_next'))

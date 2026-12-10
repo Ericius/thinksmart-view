@@ -249,7 +249,7 @@ def _cover_urls(cover_id: str) -> tuple[str, str]:
     if not cid:
         return '', ''
     q = urllib.parse.quote(cid, safe='')
-    return f'/api/music/subsonic/cover/{q}?size=500', f'/api/music/subsonic/cover/{q}?size=240'
+    return f'/api/music/subsonic/cover/{q}?size=500&source=fnmusic', f'/api/music/subsonic/cover/{q}?size=240&source=fnmusic'
 
 
 def _num_int(val) -> int:
@@ -295,7 +295,7 @@ def _format_track(t: dict, server_name: str = '飞牛音乐') -> dict:
     else:
         badge = fmt or 'NAS'
     return {
-        'mid': f'sub:{guid}',
+        'mid': f'fn:{guid}',
         'subsonic_id': guid,
         'media_mid': '',
         'title': title,
@@ -311,6 +311,7 @@ def _format_track(t: dict, server_name: str = '飞牛音乐') -> dict:
         'is_local': False,
         'is_live': False,
         'is_subsonic': True,
+        'nas_source': 'fnmusic',
     }
 
 
@@ -359,9 +360,9 @@ def get_playlists(sub: dict, timeout: float = 5.0, force: bool = False) -> tuple
 
     name = str(sub.get('name') or '飞牛音乐').strip() or '飞牛音乐'
     builtin = [
-        {'id': 'subsonic:random', 'name': f'{name} · 随机漫游', 'count': None, 'cover': '', 'is_subsonic': True, 'kind': 'random'},
-        {'id': 'subsonic:starred', 'name': f'{name} · 收藏红心', 'count': None, 'cover': '', 'is_subsonic': True, 'kind': 'starred'},
-        {'id': 'subsonic:albums', 'name': f'{name} · 专辑列表', 'count': None, 'cover': '', 'is_subsonic': True, 'kind': 'albums'},
+        {'id': 'fnmusic:random', 'name': f'{name} · 随机漫游', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'random'},
+        {'id': 'fnmusic:starred', 'name': f'{name} · 收藏红心', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'starred'},
+        {'id': 'fnmusic:albums', 'name': f'{name} · 专辑列表', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'albums'},
     ]
     try:
         data = _api(sub, 'GET', '/playlist/list', timeout=timeout)
@@ -381,11 +382,12 @@ def get_playlists(sub: dict, timeout: float = 5.0, force: bool = False) -> tuple
             pid = str(p['guid'])
             c1, _ = _cover_urls(str(p.get('coverId') or ''))
             custom.append({
-                'id': f'subsonic:pl:{pid}',
+                'id': f'fnmusic:pl:{pid}',
                 'name': str(p.get('name') or '未命名歌单').strip(),
                 'count': counts.get(pid, int(p.get('trackCount') or 0)),
                 'cover': c1,
                 'is_subsonic': True,
+                'nas_source': 'fnmusic',
                 'kind': 'playlist',
             })
         res = builtin + custom
@@ -417,12 +419,13 @@ def get_albums(sub: dict, album_type: str = 'newest', size: int = 40, offset: in
                 yr = int(m_yr.group(1))
             out.append({
                 'id': aid,
-                'pl_id': f'subsonic:album:{aid}',
+                'pl_id': f'fnmusic:album:{aid}',
                 'name': str(a.get('name') or '未知专辑').strip(),
                 'artist': art_name,
                 'song_count': int(a.get('trackCount') or 0),
                 'year': yr if yr > 0 else None,
                 'cover': c2 or c1,
+                'nas_source': 'fnmusic',
             })
         if album_type == 'random':
             random.shuffle(out)
@@ -438,18 +441,22 @@ def get_albums(sub: dict, album_type: str = 'newest', size: int = 40, offset: in
 def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> tuple[list[dict], str | None]:
     ss = _subsonic_helpers()
     pid = str(pl_id or '').strip()
+    for pref in ('fnmusic:', 'subsonic:'):
+        if pid.startswith(pref):
+            pid = pid[len(pref):]
+            break
     name = str(sub.get('name') or '飞牛音乐').strip() or '飞牛音乐'
     try:
-        if pid in ('subsonic:starred', 'starred'):
+        if pid == 'starred':
             data = _api(sub, 'GET', '/favorite-track/list', params={'page': 1, 'size': 200, 'sort': 'favoriteAt,desc'}, timeout=timeout)
             tracks = _track_list(data, name)
             for tr in tracks:
                 tr['starred'] = True
             return tracks, None
-        if pid in ('subsonic:newest', 'newest', 'subsonic:recent', 'recent'):
+        if pid in ('newest', 'recent'):
             data = _api(sub, 'GET', '/track/list', params={'page': 1, 'size': 120}, timeout=timeout)
             return _track_list(data, name), None
-        if pid in ('subsonic:random', 'random'):
+        if pid == 'random':
             data = _api(sub, 'GET', '/track/list', params={'page': 1, 'size': 200}, timeout=timeout)
             tracks = _track_list(data, name)
             total = int(data.get('total') or 0) if isinstance(data, dict) else 0
@@ -464,14 +471,14 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
                             tracks = sampled
             random.shuffle(tracks)
             return tracks[:80], None
-        if pid.startswith('subsonic:album:'):
-            aid = pid[len('subsonic:album:'):]
+        if pid.startswith('album:'):
+            aid = pid[len('album:'):]
             if not ss._SONG_ID_RE.fullmatch(aid):
                 return [], '无效专辑 ID'
             data = _api(sub, 'GET', '/track/album-detail/list', params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=timeout)
             return _track_list(data, name), None
-        if pid.startswith('subsonic:pl:'):
-            real_id = pid[len('subsonic:pl:'):]
+        if pid.startswith('pl:'):
+            real_id = pid[len('pl:'):]
             if not ss._SONG_ID_RE.fullmatch(real_id):
                 return [], '无效歌单 ID'
             data = _api(sub, 'GET', '/track/playlist-detail/list', params={'playlistGUID': real_id, 'page': 1, 'size': 500, 'sort': 'trackAddedAt,asc'}, timeout=timeout)

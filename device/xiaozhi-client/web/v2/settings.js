@@ -652,249 +652,278 @@
     $(clrId).addEventListener('click', () => clearCitySearch(slot));
   }
 
-  /* ---- 音乐（独立一栏） ---- */
-  const subDraft = {
-    dirty: false, enabled: false, protocol: 'subsonic', name: 'NAS音乐', url: '', username: '',
-    password: '', hasPassword: false, savedProtocol: 'subsonic', savedUrl: '', savedUsername: '',
-    rawStream: true, passVisible: false,
-    busy: false, statusMsg: '', statusKind: '',
-  };
-  let subInputsBuilt = false;
-  function subCanKeepSavedPw() {
-    const p = subDraft.protocol || 'subsonic';
-    const u = ($('subUrl') ? $('subUrl').value : subDraft.url).trim();
-    const usr = ($('subUser') ? $('subUser').value : subDraft.username).trim();
-    return !!(subDraft.hasPassword && p === (subDraft.savedProtocol || 'subsonic') && u === (subDraft.savedUrl || '').trim() && usr === (subDraft.savedUsername || '').trim());
-  }
-  function subProtoMeta(proto) {
-    if (proto === 'fnmusic') {
-      return {
-        label: '飞牛音乐',
-        urlLbl: '飞牛 NAS 地址（如 http://192.168.1.10:5666）',
-        urlPh: 'http://飞牛IP:5666',
-        userLbl: '飞牛账号用户名',
-        userPh: 'fnOS 用户名',
-        passLbl: '飞牛账号密码（留空保持已保存密码）',
-        passPh: '输入飞牛登录密码',
-        hint: '直连飞牛私有云官方「飞牛音乐」曲库、歌单、歌词与红心收藏',
-      };
-    }
-    if (proto === 'smb') {
-      return {
-        label: 'SMB 共享',
-        urlLbl: 'SMB 共享路径（如 smb://192.168.1.10/music）',
-        urlPh: 'smb://192.168.1.10/music',
-        userLbl: 'SMB 用户名（匿名共享可留空）',
-        userPh: '可选，留空为访客匿名',
-        passLbl: 'SMB 密码（匿名共享可留空）',
-        passPh: '可选，输入 SMB 密码',
-        hint: '无需挂载，纯用户态直连局域网 SMB/Windows 共享文件夹播无损',
-      };
-    }
-    return {
-      label: 'OpenSubsonic',
+  /* ---- 音乐（独立一栏：NAS音乐 / 飞牛音乐 / SMB共享各自独立配置） ---- */
+  const NAS_ORDER = ['subsonic', 'fnmusic', 'smb'];
+  const NAS_META = {
+    subsonic: {
+      defName: 'NAS音乐',
+      cardTitle: 'NAS音乐（OpenSubsonic / Navidrome）',
       urlLbl: '服务器地址（如 http://192.168.50.10:4533）',
       urlPh: 'http://群晖IP:4533',
       userLbl: '登录用户名',
       userPh: 'Navidrome 用户名',
-      passLbl: '登录密码（与系统相同安全存储，留空保持已保存密码）',
+      passLbl: '登录密码（留空保持已保存密码）',
       passPh: '输入 Navidrome 密码',
-      hint: '支持群晖 Navidrome / Gonic / Jellyfin',
-    };
+      hint: '支持群晖 Navidrome / Gonic / Jellyfin 无损直出',
+    },
+    fnmusic: {
+      defName: '飞牛音乐',
+      cardTitle: '飞牛音乐（fnOS Music）',
+      urlLbl: '飞牛 NAS 地址（如 http://192.168.1.10:5666）',
+      urlPh: 'http://飞牛IP:5666',
+      userLbl: '飞牛账号用户名',
+      userPh: 'fnOS 用户名',
+      passLbl: '飞牛账号密码（留空保持已保存密码）',
+      passPh: '输入飞牛登录密码',
+      hint: '直连飞牛私有云官方「飞牛音乐」歌单、歌词与收藏',
+    },
+    smb: {
+      defName: 'SMB共享',
+      cardTitle: 'SMB 局域网共享文件夹',
+      urlLbl: 'SMB 共享路径（如 smb://192.168.1.10/music）',
+      urlPh: 'smb://192.168.1.10/music',
+      userLbl: 'SMB 用户名（匿名共享可留空）',
+      userPh: '可选，留空为访客匿名',
+      passLbl: 'SMB 密码（匿名共享可留空）',
+      passPh: '可选，输入 SMB 密码',
+      hint: '免挂载纯用户态直连局域网 SMB/Windows 共享文件夹',
+    },
+  };
+  const nasDrafts = Object.fromEntries(NAS_ORDER.map(src => [src, {
+    dirty: false, enabled: false, name: NAS_META[src].defName, url: '', username: '',
+    password: '', hasPassword: false, savedUrl: '', savedUsername: '',
+    rawStream: true, passVisible: false, busy: false, expanded: false, statusMsg: '', statusKind: '',
+  }]));
+  let nasInputsBuilt = false;
+  function nasCanKeepSavedPw(src) {
+    const d = nasDrafts[src];
+    if (!d) return false;
+    const u = ($('nasUrl_' + src) ? $('nasUrl_' + src).value : d.url).trim();
+    const usr = ($('nasUser_' + src) ? $('nasUser_' + src).value : d.username).trim();
+    return !!(d.hasPassword && u === (d.savedUrl || '').trim() && usr === (d.savedUsername || '').trim());
   }
-  function syncSubDraftFromData(sub) {
-    const s = sub && typeof sub === 'object' ? sub : {};
-    const srvProto = ['subsonic', 'fnmusic', 'smb'].includes(s.protocol) ? s.protocol : 'subsonic';
-    subDraft.savedProtocol = srvProto;
-    subDraft.savedUrl = s.url || '';
-    subDraft.savedUsername = s.username || '';
-    subDraft.hasPassword = !!s.has_password;
-    if (!subDraft.dirty && !subDraft.busy) {
-      subDraft.enabled = !!s.enabled;
-      subDraft.protocol = srvProto;
-      subDraft.name = s.name || 'NAS音乐';
-      subDraft.url = s.url || '';
-      subDraft.username = s.username || '';
-      subDraft.password = '';
-      subDraft.rawStream = s.raw_stream !== false;
+  function syncNasDraftsFromData(m) {
+    const map = (m && m.nas_sources && typeof m.nas_sources === 'object')
+      ? m.nas_sources
+      : { subsonic: (m && m.subsonic) || null };
+    for (const src of NAS_ORDER) {
+      const d = nasDrafts[src];
+      const s = map[src] && typeof map[src] === 'object' ? map[src] : {};
+      const meta = NAS_META[src];
+      d.savedUrl = s.url || '';
+      d.savedUsername = s.username || '';
+      d.hasPassword = !!s.has_password;
+      if (!d.dirty && !d.busy) {
+        d.enabled = !!s.enabled;
+        d.name = s.name || meta.defName;
+        d.url = s.url || '';
+        d.username = s.username || '';
+        d.password = '';
+        d.rawStream = s.raw_stream !== false;
+      }
     }
+  }
+  function nasHeaderSub(src, s) {
+    const meta = NAS_META[src];
+    const disp = (s && s.name) || meta.defName;
+    if (s && s.active) return `已启用 · 显示名「${disp}」`;
+    if (s && s.configured) return `已配置（未开启） · ${disp}`;
+    return meta.hint;
+  }
+  function nasMsgText(src, s) {
+    const d = nasDrafts[src];
+    const meta = NAS_META[src];
+    if (d.statusMsg) return d.statusMsg;
+    if (s && s.active) return `已连接启用 · ${s.name || meta.defName}`;
+    if (s && s.configured) return '已填写，开启右侧开关后生效';
+    return meta.hint;
   }
   function paintSubsonic() {
     const host = $('musicSubBox');
     if (!host) return;
     const m = D.music;
-    if (!m) { host.innerHTML = ''; subInputsBuilt = false; return; }
-    syncSubDraftFromData(m.subsonic);
-    const s = m.subsonic || {};
-    const pm = subProtoMeta(subDraft.protocol);
-    const statusTxt = subDraft.statusMsg || (s.active ? `已连接启用 · ${s.name || 'NAS音乐'}` : (s.configured ? '已填写，开启总开关后生效' : pm.hint));
-    if (!subInputsBuilt || !$('subUrl')) {
-      subInputsBuilt = true;
-      host.innerHTML = grp('本地曲库 · NAS（OpenSubsonic / 飞牛音乐 / SMB）', s.active ? `已启用 · ${s.name || 'NAS音乐'}` : '在音乐页「本地曲库」直连 NAS 无损音乐')
-        + `<div class="box" id="subCard">`
-        + `<div class="rw"><div class="lb"><b>启用 NAS 曲库</b><span>打开后在音乐页「本地曲库」与搜索里直接播 NAS 歌曲</span></div>`
-        + `<button type="button" class="switch" id="subEnSw" role="switch" aria-checked="${subDraft.enabled ? 'true' : 'false'}" aria-label="启用 NAS 曲库" data-c="sub-en" data-next="${subDraft.enabled ? '0' : '1'}"><i></i></button></div>`
-        + `<div class="rw"><div class="lb"><b>接入协议</b><span id="subProtoHint">${esc(pm.hint)}</span></div>`
-        + `<div class="seg" id="subProtoSeg">`
-        + `<button type="button" class="${subDraft.protocol === 'subsonic' ? 'on' : ''}" data-c="sub-proto" data-val="subsonic">Subsonic</button>`
-        + `<button type="button" class="${subDraft.protocol === 'fnmusic' ? 'on' : ''}" data-c="sub-proto" data-val="fnmusic">飞牛音乐</button>`
-        + `<button type="button" class="${subDraft.protocol === 'smb' ? 'on' : ''}" data-c="sub-proto" data-val="smb">SMB共享</button>`
-        + `</div></div>`
-        + `<div class="rw col"><div class="sub-grid">`
-        + `<div class="sub-field full"><small id="subUrlLbl">${esc(pm.urlLbl)}</small><input class="sub-inp" id="subUrl" type="text" maxlength="256" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${esc(pm.urlPh)}"></div>`
-        + `<div class="sub-field"><small>曲库显示名称</small><input class="sub-inp" id="subName" type="text" maxlength="32" data-kb-lang="zh" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="NAS音乐"></div>`
-        + `<div class="sub-field"><small id="subUserLbl">${esc(pm.userLbl)}</small><input class="sub-inp" id="subUser" type="text" maxlength="128" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${esc(pm.userPh)}"></div>`
-        + `<div class="sub-field full"><small id="subPassLbl">${esc(pm.passLbl)}</small><div class="sub-pass-wrap"><input class="sub-inp" id="subPass" type="${subDraft.passVisible ? 'text' : 'password'}" maxlength="128" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${subCanKeepSavedPw() ? '已保存（留空不变，输入则更新）' : esc(pm.passPh)}"><button type="button" class="sub-eye" id="subEyeBtn">${subDraft.passVisible ? '隐藏' : '显示'}</button></div></div>`
-        + `</div></div>`
-        + `<div class="rw" id="subRawRow" style="${subDraft.protocol === 'subsonic' ? '' : 'display:none'}"><div class="lb"><b>无损原盘直出（format=raw）</b><span>推荐开启，FLAC/WAV 不经服务器转码直通设备解码</span></div>`
-        + `<button type="button" class="switch" id="subRawSw" role="switch" aria-checked="${subDraft.rawStream ? 'true' : 'false'}" aria-label="无损原盘直出" data-c="sub-raw" data-next="${subDraft.rawStream ? '0' : '1'}"><i></i></button></div>`
-        + `<div class="rw"><div class="sub-foot"><span class="sub-msg${subDraft.statusKind ? ' ' + subDraft.statusKind : ''}" id="subStatusMsg">${esc(statusTxt)}</span>`
-        + `<div class="sub-acts"><button type="button" class="bt" id="subTestBtn" data-c="sub-test">测试连接</button><button type="button" class="bt solid" id="subSaveBtn" data-c="sub-save">保存配置</button></div></div></div>`
-        + `</div>`;
-      $('subUrl').value = subDraft.url;
-      $('subName').value = subDraft.name;
-      $('subUser').value = subDraft.username;
-      $('subPass').value = subDraft.password;
-      const syncPassPh = () => {
-        const pe = $('subPass');
-        if (!pe) return;
-        const mMeta = subProtoMeta(subDraft.protocol);
-        pe.placeholder = subCanKeepSavedPw() ? '已保存（留空不变，输入则更新）' : mMeta.passPh;
-      };
-      const onSubInp = () => {
-        subDraft.url = $('subUrl').value;
-        subDraft.name = $('subName').value;
-        subDraft.username = $('subUser').value;
-        subDraft.password = $('subPass').value;
-        subDraft.dirty = true;
-        syncPassPh();
-      };
-      for (const id of ['subUrl', 'subName', 'subUser', 'subPass']) {
-        $(id).addEventListener('input', onSubInp);
+    if (!m) { host.innerHTML = ''; nasInputsBuilt = false; return; }
+    syncNasDraftsFromData(m);
+    const srcMap = (m.nas_sources && typeof m.nas_sources === 'object') ? m.nas_sources : { subsonic: (m.subsonic || {}) };
+    const activeCount = NAS_ORDER.filter(s => srcMap[s] && srcMap[s].active).length;
+    if (!nasInputsBuilt || !$('nasUrl_' + NAS_ORDER[0])) {
+      nasInputsBuilt = true;
+      const cardsHtml = NAS_ORDER.map(src => {
+        const d = nasDrafts[src];
+        const s = srcMap[src] || {};
+        const meta = NAS_META[src];
+        const rawRowHtml = src === 'subsonic'
+          ? `<div class="rw" id="nasRawRow_subsonic"><div class="lb"><b>无损原盘直出（format=raw）</b><span>推荐开启，FLAC/WAV 不经服务器转码直通设备解码</span></div>`
+            + `<button type="button" class="switch" id="nasRawSw_subsonic" role="switch" aria-checked="${d.rawStream ? 'true' : 'false'}" aria-label="无损原盘直出" data-c="nas-raw" data-src="subsonic" data-next="${d.rawStream ? '0' : '1'}"><i></i></button></div>`
+          : '';
+        return `<div class="box" id="nasCard_${src}">`
+          + `<div class="rw"><div class="lb"><b>${esc(meta.cardTitle)}</b><span id="nasHdSub_${src}">${esc(nasHeaderSub(src, s))}</span></div>`
+          + `<div class="nas-hd-acts"><button type="button" class="bt nas-exp-bt" id="nasExpBtn_${src}" data-c="nas-exp" data-src="${src}">${d.expanded ? '收起' : '配置'}</button>`
+          + `<button type="button" class="switch" id="nasEnSw_${src}" role="switch" aria-checked="${d.enabled ? 'true' : 'false'}" aria-label="启用 ${esc(meta.defName)}" data-c="nas-en" data-src="${src}" data-next="${d.enabled ? '0' : '1'}"><i></i></button></div></div>`
+          + `<div class="nas-cfg-body" id="nasBody_${src}" style="${d.expanded ? '' : 'display:none'}">`
+          + `<div class="rw col"><div class="sub-grid">`
+          + `<div class="sub-field full"><small>${esc(meta.urlLbl)}</small><input class="sub-inp" id="nasUrl_${src}" type="text" maxlength="256" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${esc(meta.urlPh)}"></div>`
+          + `<div class="sub-field"><small>曲库显示名称</small><input class="sub-inp" id="nasName_${src}" type="text" maxlength="32" data-kb-lang="zh" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${esc(meta.defName)}"></div>`
+          + `<div class="sub-field"><small>${esc(meta.userLbl)}</small><input class="sub-inp" id="nasUser_${src}" type="text" maxlength="128" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${esc(meta.userPh)}"></div>`
+          + `<div class="sub-field full"><small>${esc(meta.passLbl)}</small><div class="sub-pass-wrap"><input class="sub-inp" id="nasPass_${src}" type="${d.passVisible ? 'text' : 'password'}" maxlength="128" data-kb-lang="en" enterkeyhint="done" data-kb-enter="完成" autocomplete="off" spellcheck="false" placeholder="${nasCanKeepSavedPw(src) ? '已保存（留空不变，输入则更新）' : esc(meta.passPh)}"><button type="button" class="sub-eye" id="nasEyeBtn_${src}">${d.passVisible ? '隐藏' : '显示'}</button></div></div>`
+          + `</div></div>`
+          + rawRowHtml
+          + `<div class="rw"><div class="sub-foot"><span class="sub-msg${d.statusKind ? ' ' + d.statusKind : ''}" id="nasMsg_${src}">${esc(nasMsgText(src, s))}</span>`
+          + `<div class="sub-acts"><button type="button" class="bt" id="nasTestBtn_${src}" data-c="nas-test" data-src="${src}">测试连接</button><button type="button" class="bt solid" id="nasSaveBtn_${src}" data-c="nas-save" data-src="${src}">保存配置</button></div></div></div>`
+          + `</div></div>`;
+      }).join('');
+      host.innerHTML = grp('私有曲库与共享（可分别独立开启）', activeCount ? `已启用 ${activeCount} 个私有源 · 在音乐页「本地曲库」分别浏览` : '分别为 NAS / 飞牛音乐 / SMB 共享配置开关与名称') + cardsHtml;
+      for (const src of NAS_ORDER) {
+        const d = nasDrafts[src];
+        const meta = NAS_META[src];
+        $('nasUrl_' + src).value = d.url;
+        $('nasName_' + src).value = d.name;
+        $('nasUser_' + src).value = d.username;
+        $('nasPass_' + src).value = d.password;
+        const onSrcInp = () => {
+          d.url = $('nasUrl_' + src).value;
+          d.name = $('nasName_' + src).value;
+          d.username = $('nasUser_' + src).value;
+          d.password = $('nasPass_' + src).value;
+          d.dirty = true;
+          const pe = $('nasPass_' + src);
+          if (pe) pe.placeholder = nasCanKeepSavedPw(src) ? '已保存（留空不变，输入则更新）' : meta.passPh;
+        };
+        for (const pfx of ['nasUrl_', 'nasName_', 'nasUser_', 'nasPass_']) {
+          $(pfx + src).addEventListener('input', onSrcInp);
+        }
+        const eyeBtn = $('nasEyeBtn_' + src);
+        if (eyeBtn) eyeBtn.addEventListener('pointerdown', e => {
+          e.preventDefault();
+          d.passVisible = !d.passVisible;
+          paintSubsonic();
+        });
       }
-      if ($('subEyeBtn')) $('subEyeBtn').addEventListener('pointerdown', e => {
-        e.preventDefault();
-        subDraft.passVisible = !subDraft.passVisible;
-        paintSubsonic();
-      });
       return;
     }
-    const card = $('subCard');
     const grpSpan = host.querySelector('.grp small');
-    if (grpSpan) grpSpan.textContent = s.active ? `已启用 · ${s.name || 'NAS音乐'}` : '在音乐页「本地曲库」直连 NAS 无损音乐';
-    if ($('subProtoHint')) $('subProtoHint').textContent = pm.hint;
-    if ($('subProtoSeg')) $('subProtoSeg').querySelectorAll('[data-val]').forEach(b => b.classList.toggle('on', b.dataset.val === subDraft.protocol));
-    if ($('subUrlLbl')) $('subUrlLbl').textContent = pm.urlLbl;
-    if ($('subUrl')) $('subUrl').placeholder = pm.urlPh;
-    if ($('subUserLbl')) $('subUserLbl').textContent = pm.userLbl;
-    if ($('subUser')) $('subUser').placeholder = pm.userPh;
-    if ($('subPassLbl')) $('subPassLbl').textContent = pm.passLbl;
-    if ($('subRawRow')) $('subRawRow').style.display = subDraft.protocol === 'subsonic' ? '' : 'none';
-    const enSw = $('subEnSw'), rawSw = $('subRawSw');
-    if (enSw) {
-      enSw.setAttribute('aria-checked', subDraft.enabled ? 'true' : 'false');
-      enSw.dataset.next = subDraft.enabled ? '0' : '1';
-      enSw.disabled = subDraft.busy;
-    }
-    if (rawSw) {
-      rawSw.setAttribute('aria-checked', subDraft.rawStream ? 'true' : 'false');
-      rawSw.dataset.next = subDraft.rawStream ? '0' : '1';
-      rawSw.disabled = subDraft.busy;
-    }
-    if (card) card.classList.toggle('off', subDraft.busy);
-    if ($('subTestBtn')) $('subTestBtn').disabled = subDraft.busy;
-    if ($('subSaveBtn')) {
-      $('subSaveBtn').disabled = subDraft.busy;
-      $('subSaveBtn').textContent = subDraft.busy ? '处理中…' : '保存配置';
-    }
-    const passEl = $('subPass'), eyeEl = $('subEyeBtn');
-    if (passEl) {
-      const wantType = subDraft.passVisible ? 'text' : 'password';
-      if (passEl.type !== wantType) passEl.type = wantType;
-      passEl.placeholder = subCanKeepSavedPw() ? '已保存（留空不变，输入则更新）' : pm.passPh;
-    }
-    if (eyeEl) eyeEl.textContent = subDraft.passVisible ? '隐藏' : '显示';
+    if (grpSpan) grpSpan.textContent = activeCount ? `已启用 ${activeCount} 个私有源 · 在音乐页「本地曲库」分别浏览` : '分别为 NAS / 飞牛音乐 / SMB 共享配置开关与名称';
     const ae = document.activeElement;
-    const editingHere = !!(ae && ae.closest && ae.closest('#musicSubBox'));
-    if (!subDraft.dirty && !editingHere) {
-      if ($('subUrl') && $('subUrl').value !== subDraft.url) $('subUrl').value = subDraft.url;
-      if ($('subName') && $('subName').value !== subDraft.name) $('subName').value = subDraft.name;
-      if ($('subUser') && $('subUser').value !== subDraft.username) $('subUser').value = subDraft.username;
-      if (passEl && passEl.value !== subDraft.password) passEl.value = subDraft.password;
-    }
-    const msgEl = $('subStatusMsg');
-    if (msgEl) {
-      msgEl.className = 'sub-msg' + (subDraft.statusKind ? ' ' + subDraft.statusKind : '');
-      msgEl.textContent = statusTxt;
+    for (const src of NAS_ORDER) {
+      const d = nasDrafts[src];
+      const s = srcMap[src] || {};
+      const meta = NAS_META[src];
+      const card = $('nasCard_' + src);
+      if (card) card.classList.toggle('off', d.busy);
+      if ($('nasHdSub_' + src)) $('nasHdSub_' + src).textContent = nasHeaderSub(src, s);
+      if ($('nasExpBtn_' + src)) $('nasExpBtn_' + src).textContent = d.expanded ? '收起' : '配置';
+      if ($('nasBody_' + src)) $('nasBody_' + src).style.display = d.expanded ? '' : 'none';
+      const enSw = $('nasEnSw_' + src);
+      if (enSw) {
+        enSw.setAttribute('aria-checked', d.enabled ? 'true' : 'false');
+        enSw.dataset.next = d.enabled ? '0' : '1';
+        enSw.disabled = d.busy;
+      }
+      if (src === 'subsonic') {
+        const rawSw = $('nasRawSw_subsonic');
+        if (rawSw) {
+          rawSw.setAttribute('aria-checked', d.rawStream ? 'true' : 'false');
+          rawSw.dataset.next = d.rawStream ? '0' : '1';
+          rawSw.disabled = d.busy;
+        }
+      }
+      if ($('nasTestBtn_' + src)) $('nasTestBtn_' + src).disabled = d.busy;
+      if ($('nasSaveBtn_' + src)) {
+        $('nasSaveBtn_' + src).disabled = d.busy;
+        $('nasSaveBtn_' + src).textContent = d.busy ? '处理中…' : '保存配置';
+      }
+      const passEl = $('nasPass_' + src), eyeEl = $('nasEyeBtn_' + src);
+      if (passEl) {
+        const wantType = d.passVisible ? 'text' : 'password';
+        if (passEl.type !== wantType) passEl.type = wantType;
+        passEl.placeholder = nasCanKeepSavedPw(src) ? '已保存（留空不变，输入则更新）' : meta.passPh;
+      }
+      if (eyeEl) eyeEl.textContent = d.passVisible ? '隐藏' : '显示';
+      const editingHere = !!(ae && card && ae.closest && ae.closest('#nasCard_' + src));
+      if (!d.dirty && !editingHere) {
+        if ($('nasUrl_' + src) && $('nasUrl_' + src).value !== d.url) $('nasUrl_' + src).value = d.url;
+        if ($('nasName_' + src) && $('nasName_' + src).value !== d.name) $('nasName_' + src).value = d.name;
+        if ($('nasUser_' + src) && $('nasUser_' + src).value !== d.username) $('nasUser_' + src).value = d.username;
+        if (passEl && passEl.value !== d.password) passEl.value = d.password;
+      }
+      const msgEl = $('nasMsg_' + src);
+      if (msgEl) {
+        msgEl.className = 'sub-msg' + (d.statusKind ? ' ' + d.statusKind : '');
+        msgEl.textContent = nasMsgText(src, s);
+      }
     }
   }
-  async function postSubsonic(action, revertEnabled = undefined) {
-    if (subDraft.busy) return;
+  async function postNasSource(src, action, revertEnabled = undefined) {
+    const d = nasDrafts[src];
+    const meta = NAS_META[src];
+    if (!d || d.busy) return;
     blurSheetInput();
-    if ($('subUrl')) subDraft.url = $('subUrl').value;
-    if ($('subName')) subDraft.name = $('subName').value;
-    if ($('subUser')) subDraft.username = $('subUser').value;
-    if ($('subPass')) subDraft.password = $('subPass').value;
-    subDraft.busy = true;
-    subDraft.statusKind = '';
-    subDraft.statusMsg = action === 'test' ? `正在测试连接 ${subProtoMeta(subDraft.protocol).label}…` : '正在保存配置…';
+    if ($('nasUrl_' + src)) d.url = $('nasUrl_' + src).value;
+    if ($('nasName_' + src)) d.name = $('nasName_' + src).value;
+    if ($('nasUser_' + src)) d.username = $('nasUser_' + src).value;
+    if ($('nasPass_' + src)) d.password = $('nasPass_' + src).value;
+    d.busy = true;
+    d.statusKind = '';
+    d.statusMsg = action === 'test' ? `正在测试连接 ${meta.defName}…` : `正在保存 ${meta.defName}…`;
     setSaveBadge('busy');
     paintSubsonic();
+    const dispName = (d.name || '').trim() || meta.defName;
     const payload = {
       action,
-      enabled: !!subDraft.enabled,
-      protocol: subDraft.protocol || 'subsonic',
-      name: (subDraft.name || '').trim() || 'NAS音乐',
-      url: (subDraft.url || '').trim(),
-      username: (subDraft.username || '').trim(),
-      raw_stream: !!subDraft.rawStream,
-      test: action === 'save' && !!subDraft.enabled,
+      source: src,
+      protocol: src,
+      enabled: !!d.enabled,
+      name: dispName,
+      url: (d.url || '').trim(),
+      username: (d.username || '').trim(),
+      raw_stream: !!d.rawStream,
+      test: action === 'save' && !!d.enabled,
     };
-    if (subDraft.password) payload.password = subDraft.password;
+    if (d.password) payload.password = d.password;
     try {
       const j = await api('/api/settings/music/subsonic', payload);
-      subDraft.busy = false;
+      d.busy = false;
       if (j && j.ok) {
         if (action === 'test') {
-          const ver = j.server_version ? ` (${j.server_type || 'OpenSubsonic'} ${j.server_version})` : '';
-          subDraft.statusKind = 'ok';
-          subDraft.statusMsg = `连接成功${ver}`;
+          const ver = j.server_version ? ` (${j.server_type || meta.defName} ${j.server_version})` : '';
+          d.statusKind = 'ok';
+          d.statusMsg = `连接成功${ver}`;
           setSaveBadge('');
-          toast(subDraft.statusMsg);
+          toast(d.statusMsg);
         } else {
           if (j.music) { D.music = j.music; loadedAt.music = Date.now(); }
-          subDraft.dirty = false;
-          subDraft.password = '';
-          if ($('subPass')) $('subPass').value = '';
+          d.dirty = false;
+          d.password = '';
+          if ($('nasPass_' + src)) $('nasPass_' + src).value = '';
           const tRes = j.test;
           if (tRes && !tRes.ok) {
-            subDraft.statusKind = 'bad';
-            subDraft.statusMsg = `配置已保存，但连通测试失败：${tRes.error || '请检查地址或密码'}`;
+            d.statusKind = 'bad';
+            d.statusMsg = `配置已保存，但连通测试失败：${tRes.error || '请检查地址或密码'}`;
             setSaveBadge('ok');
-            toast(subDraft.statusMsg, 'error');
+            toast(d.statusMsg, 'error');
           } else {
-            subDraft.statusKind = 'ok';
-            subDraft.statusMsg = subDraft.enabled
-              ? (tRes && tRes.ok ? `已保存并连通 (${tRes.server_type || 'OpenSubsonic'} ${tRes.server_version || ''})`.trim() : '已启用 NAS 曲库')
-              : '配置已保存（NAS 曲库当前已关闭）';
+            d.statusKind = 'ok';
+            d.statusMsg = d.enabled
+              ? (tRes && tRes.ok ? `已保存并连通 (${tRes.server_type || dispName} ${tRes.server_version || ''})`.trim() : `已启用 ${dispName}`)
+              : `配置已保存（${dispName} 当前已关闭）`;
             setSaveBadge('ok');
-            toast(subDraft.statusMsg);
+            toast(d.statusMsg);
           }
         }
       } else {
-        if (typeof revertEnabled === 'boolean') subDraft.enabled = revertEnabled;
-        subDraft.statusKind = 'bad';
-        subDraft.statusMsg = (j && j.error) || '操作失败';
+        if (typeof revertEnabled === 'boolean') d.enabled = revertEnabled;
+        d.statusKind = 'bad';
+        d.statusMsg = (j && j.error) || '操作失败';
         setSaveBadge('');
-        toast(subDraft.statusMsg, 'error');
+        toast(d.statusMsg, 'error');
       }
     } catch (e) {
-      subDraft.busy = false;
-      if (typeof revertEnabled === 'boolean') subDraft.enabled = revertEnabled;
-      subDraft.statusKind = 'bad';
-      subDraft.statusMsg = '请求失败，稍后再试';
+      d.busy = false;
+      if (typeof revertEnabled === 'boolean') d.enabled = revertEnabled;
+      d.statusKind = 'bad';
+      d.statusMsg = '请求失败，稍后再试';
       setSaveBadge('');
-      toast(subDraft.statusMsg, 'error');
+      toast(d.statusMsg, 'error');
     }
     paintSubsonic();
   }
@@ -1471,38 +1500,40 @@
     } else if (c === 'ota-auto') {
       const next = b.dataset.next === '1';
       postOta({ action: 'config', config: { auto_update: next } }, next ? '已开启凌晨 03:30 空闲自动更新' : '已关闭凌晨自动更新');
-    } else if (c === 'sub-proto') {
-      if (subDraft.busy) return;
-      const nextProto = b.dataset.val;
-      if (['subsonic', 'fnmusic', 'smb'].includes(nextProto) && subDraft.protocol !== nextProto) {
-        subDraft.protocol = nextProto;
-        subDraft.dirty = true;
-        subDraft.statusMsg = '';
-        subDraft.statusKind = '';
-        paintSubsonic();
-      }
-    } else if (c === 'sub-en') {
-      const prevEn = subDraft.enabled;
-      subDraft.enabled = b.dataset.next === '1';
-      subDraft.dirty = true;
+    } else if (c === 'nas-exp') {
+      const src = b.dataset.src;
+      const d = nasDrafts[src];
+      if (!d) return;
+      d.expanded = !d.expanded;
       paintSubsonic();
-      const hasUrl = !!($('subUrl') ? $('subUrl').value : subDraft.url).trim();
-      const hasUser = !!($('subUser') ? $('subUser').value : subDraft.username).trim();
-      const hasPw = !!($('subPass') ? $('subPass').value : subDraft.password) || subCanKeepSavedPw();
-      const ready = subDraft.protocol === 'smb' ? hasUrl : (hasUrl && hasUser && hasPw);
-      if (!subDraft.enabled || ready) {
-        postSubsonic('save', prevEn);
+    } else if (c === 'nas-en') {
+      const src = b.dataset.src;
+      const d = nasDrafts[src];
+      if (!d || d.busy) return;
+      const prevEn = d.enabled;
+      d.enabled = b.dataset.next === '1';
+      d.dirty = true;
+      const hasUrl = !!($('nasUrl_' + src) ? $('nasUrl_' + src).value : d.url).trim();
+      const hasUser = !!($('nasUser_' + src) ? $('nasUser_' + src).value : d.username).trim();
+      const hasPw = !!($('nasPass_' + src) ? $('nasPass_' + src).value : d.password) || nasCanKeepSavedPw(src);
+      const ready = src === 'smb' ? hasUrl : (hasUrl && hasUser && hasPw);
+      if (d.enabled && !ready) d.expanded = true;
+      paintSubsonic();
+      if (!d.enabled || ready) {
+        postNasSource(src, 'save', prevEn);
       } else {
-        toast(subDraft.protocol === 'smb' ? '请先填好 SMB 共享地址后点「保存配置」' : '请先填好服务器地址、用户名和密码后点「保存配置」');
+        toast(src === 'smb' ? '请先填好 SMB 共享地址后点「保存配置」' : `请先填好 ${NAS_META[src].defName} 地址、用户名和密码后点「保存配置」`);
       }
-    } else if (c === 'sub-raw') {
-      subDraft.rawStream = b.dataset.next === '1';
-      subDraft.dirty = true;
+    } else if (c === 'nas-raw') {
+      const d = nasDrafts.subsonic;
+      if (!d) return;
+      d.rawStream = b.dataset.next === '1';
+      d.dirty = true;
       paintSubsonic();
-    } else if (c === 'sub-test') {
-      postSubsonic('test');
-    } else if (c === 'sub-save') {
-      postSubsonic('save');
+    } else if (c === 'nas-test') {
+      postNasSource(b.dataset.src, 'test');
+    } else if (c === 'nas-save') {
+      postNasSource(b.dataset.src, 'save');
     }
   });
   // 重启：点两下

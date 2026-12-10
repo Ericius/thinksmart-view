@@ -404,7 +404,7 @@ def _scan_library(sub: dict, *, force: bool = False, timeout: float = 8.0) -> di
         host, port, share, root_sub = _parse_smb_target(str(sub.get('url') or ''), resolve_dns=True)
         cache = _get_pool_cache(sub, smbclient)
         kw = _smb_kwargs(sub, port, timeout, conn_cache=cache)
-        server_name = str(sub.get('name') or 'SMB音乐').strip() or 'SMB音乐'
+        server_name = str(sub.get('name') or 'SMB共享').strip() or 'SMB共享'
 
         tracks: list[dict] = []
         by_id: dict[str, dict] = {}
@@ -501,11 +501,11 @@ def _scan_library(sub: dict, *, force: bool = False, timeout: float = 8.0) -> di
                         cid = _short_id('smbe', child_rel)
                         covers[cid] = {'kind': 'embedded', 'rel': child_rel, 'ext': ext}
                     q_cid = urllib.parse.quote(cid, safe='') if cid else ''
-                    c1 = f'/api/music/subsonic/cover/{q_cid}?size=500' if q_cid else ''
-                    c2 = f'/api/music/subsonic/cover/{q_cid}?size=240' if q_cid else ''
+                    c1 = f'/api/music/subsonic/cover/{q_cid}?size=500&source=smb' if q_cid else ''
+                    c2 = f'/api/music/subsonic/cover/{q_cid}?size=240&source=smb' if q_cid else ''
                     lrc_rel = lrc_by_stem.get(os.path.splitext(nm.lower())[0], '')
                     item = {
-                        'mid': f'sub:{tid}',
+                        'mid': f'smb:{tid}',
                         'subsonic_id': tid,
                         'media_mid': '',
                         'title': title,
@@ -515,12 +515,13 @@ def _scan_library(sub: dict, *, force: bool = False, timeout: float = 8.0) -> di
                         'thumb': c2 or c1,
                         'duration': 0,
                         'vip': False,
-                        'source': server_name or 'SMB音乐',
+                        'source': server_name or 'SMB共享',
                         'quality': f'无损 {fmt}' if is_ll else (fmt or 'SMB'),
                         'url': None,
                         'is_local': False,
                         'is_live': False,
                         'is_subsonic': True,
+                        'nas_source': 'smb',
                         '_suffix': ext.lstrip('.'),
                         '_rel': child_rel,
                         '_size': sz,
@@ -605,31 +606,32 @@ def ping(sub: dict, timeout: float = 6.0) -> dict[str, object]:
 
 
 def get_playlists(sub: dict, timeout: float = 6.0, force: bool = False) -> tuple[list[dict], str | None]:
-    name = str(sub.get('name') or 'SMB音乐').strip() or 'SMB音乐'
+    name = str(sub.get('name') or 'SMB共享').strip() or 'SMB共享'
     try:
         idx = _scan_library(sub, force=force, timeout=timeout)
     except Exception as e:
         return [], _subsonic_helpers()._redact_err_text(e)
     out = [
-        {'id': 'subsonic:random', 'name': f'{name} · 随机漫游', 'count': len(idx['tracks']), 'cover': '', 'is_subsonic': True, 'kind': 'random'},
-        {'id': 'subsonic:albums', 'name': f'{name} · 文件夹列表', 'count': len(idx['folders']), 'cover': '', 'is_subsonic': True, 'kind': 'albums'},
+        {'id': 'smb:random', 'name': f'{name} · 随机漫游', 'count': len(idx['tracks']), 'cover': '', 'is_subsonic': True, 'nas_source': 'smb', 'kind': 'random'},
+        {'id': 'smb:albums', 'name': f'{name} · 文件夹列表', 'count': len(idx['folders']), 'cover': '', 'is_subsonic': True, 'nas_source': 'smb', 'kind': 'albums'},
     ]
     for fid, f in sorted(idx['folders'].items(), key=lambda kv: kv[1]['name'].lower()):
         cid = f.get('cover_id') or ''
         q_cid = urllib.parse.quote(cid, safe='') if cid else ''
         out.append({
-            'id': f'subsonic:pl:{fid}',
+            'id': f'smb:pl:{fid}',
             'name': f['name'],
             'count': len(f['tracks']),
-            'cover': f'/api/music/subsonic/cover/{q_cid}?size=500' if q_cid else '',
+            'cover': f'/api/music/subsonic/cover/{q_cid}?size=500&source=smb' if q_cid else '',
             'is_subsonic': True,
+            'nas_source': 'smb',
             'kind': 'playlist',
         })
     return out, None
 
 
 def get_albums(sub: dict, album_type: str = 'newest', size: int = 40, offset: int = 0, timeout: float = 6.0) -> tuple[list[dict], str | None]:
-    name = str(sub.get('name') or 'SMB音乐').strip() or 'SMB音乐'
+    name = str(sub.get('name') or 'SMB共享').strip() or 'SMB共享'
     try:
         idx = _scan_library(sub, timeout=timeout)
     except Exception as e:
@@ -641,12 +643,13 @@ def get_albums(sub: dict, album_type: str = 'newest', size: int = 40, offset: in
         first_art = f['tracks'][0]['artist'] if f['tracks'] else '文件夹'
         albums.append({
             'id': fid,
-            'pl_id': f'subsonic:album:{fid}',
+            'pl_id': f'smb:album:{fid}',
             'name': f['name'],
             'artist': first_art,
             'song_count': len(f['tracks']),
             'year': None,
-            'cover': (f'/api/music/subsonic/cover/{q_cid}?size=240' if q_cid else ''),
+            'cover': (f'/api/music/subsonic/cover/{q_cid}?size=240&source=smb' if q_cid else ''),
+            'nas_source': 'smb',
         })
     if album_type == 'random':
         random.shuffle(albums)
@@ -661,22 +664,26 @@ def get_albums(sub: dict, album_type: str = 'newest', size: int = 40, offset: in
 
 def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> tuple[list[dict], str | None]:
     pid = str(pl_id or '').strip()
+    for pref in ('smb:', 'subsonic:'):
+        if pid.startswith(pref):
+            pid = pid[len(pref):]
+            break
     try:
         idx = _scan_library(sub, timeout=timeout)
     except Exception as e:
         return [], _subsonic_helpers()._redact_err_text(e)
-    if pid in ('subsonic:newest', 'newest', 'subsonic:starred', 'starred'):
+    if pid in ('newest', 'starred'):
         return [_public_track(t) for t in idx['tracks'][:300]], None
-    if pid in ('subsonic:random', 'random'):
+    if pid == 'random':
         pool = list(idx['tracks'])
         random.shuffle(pool)
         return [_public_track(t) for t in pool[:100]], None
-    if pid.startswith('subsonic:pl:'):
-        fid = pid[len('subsonic:pl:'):]
+    if pid.startswith('pl:'):
+        fid = pid[len('pl:'):]
         f = idx['folders'].get(fid)
         return ([_public_track(t) for t in f['tracks']], None) if f else ([], '未找到该文件夹')
-    if pid.startswith('subsonic:album:'):
-        fid = pid[len('subsonic:album:'):]
+    if pid.startswith('album:'):
+        fid = pid[len('album:'):]
         f = idx['folders'].get(fid)
         return ([_public_track(t) for t in f['tracks']], None) if f else ([], '未找到该文件夹')
     return [], '未知歌单 ID'

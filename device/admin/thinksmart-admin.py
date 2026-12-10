@@ -3901,13 +3901,22 @@ class Admin:
             raise ApiError(fmt_net_err(e, '大屏音乐服务'), 502)
         if act == 'test':
             return web.json_response(rj, headers=NO_STORE)
-        note = 'NAS 私有曲库配置已保存生效'
+        src_disp = str((rj.get('config') or rj.get('subsonic') or {}).get('name') or '私有曲库').strip()
+        note = f'{src_disp} 配置已保存生效'
         t_res = rj.get('test') if isinstance(rj.get('test'), dict) else None
         if t_res and not t_res.get('ok'):
             note = f"配置已保存，但连接测试未通过：{t_res.get('error') or '请检查地址或密码'}"
         elif t_res and t_res.get('ok'):
-            note = f"NAS 私有曲库已保存并连通（{t_res.get('server_type') or 'OpenSubsonic'} {t_res.get('server_version') or ''}）".strip()
-        return jok(note=note, subsonic=rj.get('subsonic'), test=t_res, **(await self._full_settings()))
+            note = f"{src_disp} 已保存并连通（{t_res.get('server_type') or 'OpenSubsonic'} {t_res.get('server_version') or ''}）".strip()
+        return jok(
+            note=note,
+            source=rj.get('source'),
+            config=rj.get('config'),
+            subsonic=rj.get('subsonic'),
+            nas_sources=rj.get('nas_sources'),
+            test=t_res,
+            **(await self._full_settings()),
+        )
 
     async def music_status(self, _request):
         j, lh = await asyncio.gather(
@@ -5074,22 +5083,34 @@ class Admin:
             {'id': 'pink_noise', 'name': '粉红噪音'},
             {'id': 'white_noise', 'name': '柔和白噪音'},
         ]
-        raw_sub_d = qq_cfg_disk.get('subsonic') if isinstance(qq_cfg_disk, dict) and isinstance(qq_cfg_disk.get('subsonic'), dict) else {}
-        sub_proto = str(raw_sub_d.get('protocol') or 'subsonic').strip().lower()
-        if sub_proto not in ('subsonic', 'fnmusic', 'smb'):
-            sub_proto = 'subsonic'
-        sub_cfg_ok = bool(raw_sub_d.get('url')) if sub_proto == 'smb' else bool(raw_sub_d.get('url') and raw_sub_d.get('username') and raw_sub_d.get('subsonic_password'))
-        sub_disk = {
-            'enabled': bool(raw_sub_d.get('enabled')),
-            'protocol': sub_proto,
-            'configured': sub_cfg_ok,
-            'active': bool(raw_sub_d.get('enabled') and sub_cfg_ok),
-            'name': str(raw_sub_d.get('name') or 'NAS音乐')[:32],
-            'url': str(raw_sub_d.get('url') or '')[:512],
-            'username': str(raw_sub_d.get('username') or '')[:128],
-            'has_password': bool(raw_sub_d.get('subsonic_password')),
-            'raw_stream': raw_sub_d.get('raw_stream') is not False,
-        }
+        _def_nas_names = {'subsonic': 'NAS音乐', 'fnmusic': '飞牛音乐', 'smb': 'SMB共享'}
+
+        def _disk_src_entry(sk: str) -> dict:
+            raw_d = qq_cfg_disk.get(sk) if isinstance(qq_cfg_disk, dict) and isinstance(qq_cfg_disk.get(sk), dict) else None
+            leg_d = qq_cfg_disk.get('subsonic') if isinstance(qq_cfg_disk, dict) and isinstance(qq_cfg_disk.get('subsonic'), dict) else None
+            if raw_d is not None:
+                if sk == 'subsonic' and str(raw_d.get('protocol') or 'subsonic').strip().lower() != 'subsonic':
+                    raw_d = {}
+            elif sk in ('fnmusic', 'smb') and leg_d and str(leg_d.get('protocol') or 'subsonic').strip().lower() == sk:
+                raw_d = leg_d
+            else:
+                raw_d = {}
+            cfg_ok = bool(raw_d.get('url')) if sk == 'smb' else bool(raw_d.get('url') and raw_d.get('username') and raw_d.get('subsonic_password'))
+            def_nm = _def_nas_names[sk]
+            return {
+                'enabled': bool(raw_d.get('enabled')),
+                'protocol': sk,
+                'configured': cfg_ok,
+                'active': bool(raw_d.get('enabled') and cfg_ok),
+                'name': str(raw_d.get('name') or def_nm)[:32] or def_nm,
+                'url': str(raw_d.get('url') or '')[:512],
+                'username': str(raw_d.get('username') or '')[:128],
+                'has_password': bool(raw_d.get('subsonic_password')),
+                'raw_stream': raw_d.get('raw_stream') is not False,
+            }
+
+        nas_sources_disk = {sk: _disk_src_entry(sk) for sk in ('subsonic', 'fnmusic', 'smb')}
+        sub_disk = nas_sources_disk['subsonic']
         qq_info = {
             'online': False, 'logged_in': False, 'nickname': '', 'vip': False,
             'quality': 'lossless', 'max_cache_mb': 200,
@@ -5097,6 +5118,7 @@ class Admin:
             'wake': True, 'wake_time': '06:30',
             'sleep_volume': 25, 'sleep_session': None, 'sleep_sounds': default_sleep_sounds,
             'subsonic': sub_disk,
+            'nas_sources': nas_sources_disk,
         }
 
         async def _get_etag_json(url: str, max_b: int, total_s: float, extra_hdrs: dict | None = None):
@@ -5147,6 +5169,7 @@ class Admin:
                                 'radio_audio_mode': rm_val,
                                 'play_mode': pm_val,
                                 **({'subsonic': qj['subsonic']} if isinstance(qj.get('subsonic'), dict) else {}),
+                                **({'nas_sources': qj['nas_sources']} if isinstance(qj.get('nas_sources'), dict) else {}),
                             })
 
             async def _p_q_sl():
@@ -7246,7 +7269,7 @@ class Admin:
                 async with self.sess.post(
                     QQ_API + endpoint,
                     json=payload,
-                    timeout=aiohttp.ClientTimeout(total=10, sock_connect=2),
+                    timeout=aiohttp.ClientTimeout(total=14, sock_connect=2),
                 ) as r:
                     rj = json.loads((await read_resp_bounded(r, 32768)).decode('utf-8'))
                     if r.status >= 400 or not rj.get('ok'):
@@ -7257,7 +7280,16 @@ class Admin:
                 raise ApiError(fmt_net_err(e, '大屏音乐服务'), 502)
             if act == 'subsonic_test':
                 return web.json_response(rj, headers=NO_STORE)
-            return jok(note='NAS 私有曲库配置已保存生效', subsonic=rj.get('subsonic'), test=rj.get('test'), **(await self._full_settings()))
+            src_disp = str((rj.get('config') or rj.get('subsonic') or {}).get('name') or '私有曲库').strip()
+            return jok(
+                note=f'{src_disp} 配置已保存生效',
+                source=rj.get('source'),
+                config=rj.get('config'),
+                subsonic=rj.get('subsonic'),
+                nas_sources=rj.get('nas_sources'),
+                test=rj.get('test'),
+                **(await self._full_settings()),
+            )
 
         if act == 'qq_quality':
             q_lvl = str(d.get('quality_level') or 'lossless').strip()
@@ -9389,15 +9421,16 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                 if isinstance(parsed, dict) and isinstance(old_obj, dict):
                     parsed = _merge_keep_secrets(parsed, old_obj)
                     if arc == 'qqmusic/config.json':
-                        p_sub = parsed.get('subsonic')
-                        o_sub = old_obj.get('subsonic')
-                        if isinstance(p_sub, dict) and isinstance(o_sub, dict):
-                            p_key = (str(p_sub.get('protocol') or 'subsonic'), str(p_sub.get('url') or ''), str(p_sub.get('username') or ''))
-                            o_key = (str(o_sub.get('protocol') or 'subsonic'), str(o_sub.get('url') or ''), str(o_sub.get('username') or ''))
-                            if p_key != o_key:
-                                p_sub['subsonic_password'] = ''
-                                if p_key[0] != 'smb':
-                                    p_sub['enabled'] = False
+                        for _sk in ('subsonic', 'fnmusic', 'smb'):
+                            p_sub = parsed.get(_sk)
+                            o_sub = old_obj.get(_sk)
+                            if isinstance(p_sub, dict) and isinstance(o_sub, dict):
+                                p_key = (str(p_sub.get('protocol') or _sk), str(p_sub.get('url') or ''), str(p_sub.get('username') or ''))
+                                o_key = (str(o_sub.get('protocol') or _sk), str(o_sub.get('url') or ''), str(o_sub.get('username') or ''))
+                                if p_key != o_key:
+                                    p_sub['subsonic_password'] = ''
+                                    if p_key[0] != 'smb':
+                                        p_sub['enabled'] = False
                     json_dirty = True
             if arc == 'admin/wan_access.json' and isinstance(parsed, dict) and parsed.get('enabled'):
                 if not eff_auth_active:

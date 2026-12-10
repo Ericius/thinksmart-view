@@ -205,7 +205,7 @@ class FnMusicEndToEndTests(unittest.TestCase):
             # Playlists + albums + search + tracks
             pls, err = ss.get_playlists(cfg)
             self.assertIsNone(err)
-            self.assertTrue(any(x['id'] == 'subsonic:pl:pl-1' for x in pls))
+            self.assertTrue(any(x['id'] == 'fnmusic:pl:pl-1' for x in pls))
 
             albs, err = ss.get_albums(cfg)
             self.assertIsNone(err)
@@ -215,7 +215,9 @@ class FnMusicEndToEndTests(unittest.TestCase):
             trks, err = ss.search_songs_checked(cfg, '晴天')
             self.assertIsNone(err)
             self.assertEqual(len(trks), 1)
-            self.assertEqual(trks[0]['mid'], 'sub:g-1')
+            self.assertEqual(trks[0]['mid'], 'fn:g-1')
+            self.assertEqual(trks[0]['nas_source'], 'fnmusic')
+            self.assertIn('source=fnmusic', trks[0]['cover'])
             self.assertEqual(trks[0]['duration'], 269)
             self.assertIn('Hi-Res', trks[0]['quality'])
 
@@ -553,7 +555,7 @@ class FnMusicEdgeAndSecurityTests(unittest.TestCase):
                 ok_cfg = {'enabled': True, 'protocol': 'fnmusic', 'url': f'http://127.0.0.1:{port}', 'username': 'demo', 'subsonic_password': 'pw123'}
                 pls_ok, err_ok = fnm.get_playlists(ok_cfg)
                 self.assertIsNone(err_ok)
-                self.assertTrue(any(p['id'] == 'subsonic:random' for p in pls_ok))
+                self.assertTrue(any(p['id'] == 'fnmusic:random' for p in pls_ok))
                 with fnm.open_stream(ok_cfg, 'g-1', 'lossless') as resp:
                     self.assertEqual(resp.status, 200)
                     self.assertEqual(resp.read(), b'REALFLACDATA')
@@ -569,20 +571,14 @@ class FnMusicEdgeAndSecurityTests(unittest.TestCase):
         if not qqm_path.is_file():
             qqm_path = REPO_DEVICE / 'qqmusic' / 'thinksmart-qqmusic.py'
         qqm_src = qqm_path.read_text('utf-8')
-        m_det = re.search(r"re\.search\(r'([^']+\(\?:nas\|smb[^']+)', raw_ql\)", qqm_src)
         m_no_lil = re.search(r"not re\.search\(r'([^']*lil\\s\+nas[^']*)', raw_ql\)", qqm_src)
-        self.assertIsNotNone(m_det)
         self.assertIsNotNone(m_no_lil)
-        det_re = re.compile(m_det.group(1))
         nolil_re = re.compile(m_no_lil.group(1))
+        for tok in ('hint_fnmusic', 'hint_smb', 'hint_sub', 'hint_generic_nas'):
+            self.assertIn(tok, qqm_src)
 
-        def _is_nas(phrase: str) -> bool:
-            ql = phrase.lower()
-            return bool(det_re.search(ql) and not nolil_re.search(ql))
-
-        self.assertFalse(_is_nas('Lil Nas X'))
-        self.assertFalse(_is_nas('Bananas'))
-        self.assertTrue(_is_nas('播放NAS音乐里的晴天'))
+        self.assertTrue(bool(nolil_re.search('lil nas x')))
+        self.assertFalse(bool(nolil_re.search('播放nas音乐里的晴天')))
 
         pats = ['navidrome', 'subsonic', 'fnmusic', 'fnos', 'smb', '飞牛音乐', '飞牛', 'nas', '群晖', '局域网', '私有曲库']
         pats.sort(key=len, reverse=True)
@@ -624,19 +620,404 @@ class FnMusicEdgeAndSecurityTests(unittest.TestCase):
                 adm = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(adm)
                 qq_cfg = tp / 'qqmusic' / 'config.json'
-                # Build a sanitized archive for Server A
+                # Build a sanitized archive for Server A with 3 independent NAS sources
                 qq_cfg.write_text(json.dumps({
-                    'subsonic': {'enabled': True, 'protocol': 'fnmusic', 'url': 'http://192.168.1.10:5666', 'username': 'uA', 'subsonic_password': 'secretA'},
+                    'subsonic': {'enabled': True, 'protocol': 'subsonic', 'url': 'http://192.168.1.10:4533', 'username': 'uSub', 'subsonic_password': 'secretSubA'},
+                    'fnmusic': {'enabled': True, 'protocol': 'fnmusic', 'url': 'http://192.168.1.20:5666', 'username': 'uFn', 'subsonic_password': 'secretFnA'},
+                    'smb': {'enabled': True, 'protocol': 'smb', 'url': 'smb://192.168.1.30/music', 'username': 'uSmb', 'subsonic_password': 'secretSmbA'},
                 }), encoding='utf-8')
                 raw_arc, _ = adm.build_backup_archive('sanitized')
-                # Overwrite local config with Server B credentials, then restore sanitized backup from Server A
+                # Overwrite local config: subsonic & smb unchanged URLs; fnmusic has a different URL -> fnmusic secret must clear!
                 qq_cfg.write_text(json.dumps({
-                    'subsonic': {'enabled': True, 'protocol': 'subsonic', 'url': 'http://192.168.1.99:4533', 'username': 'uB', 'subsonic_password': 'secretB'},
+                    'subsonic': {'enabled': True, 'protocol': 'subsonic', 'url': 'http://192.168.1.10:4533', 'username': 'uSub', 'subsonic_password': 'secretSubB'},
+                    'fnmusic': {'enabled': True, 'protocol': 'fnmusic', 'url': 'http://192.168.1.99:5666', 'username': 'uFnB', 'subsonic_password': 'secretFnB'},
+                    'smb': {'enabled': True, 'protocol': 'smb', 'url': 'smb://192.168.1.30/music', 'username': 'uSmb', 'subsonic_password': 'secretSmbB'},
                 }), encoding='utf-8')
                 adm.restore_backup_archive(raw_arc, preserve_secrets=True)
-                after = json.loads(qq_cfg.read_text('utf-8'))['subsonic']
-                self.assertEqual(after.get('subsonic_password'), '')
-                self.assertFalse(after.get('enabled'))
+                after = json.loads(qq_cfg.read_text('utf-8'))
+                self.assertEqual(after['subsonic'].get('subsonic_password'), 'secretSubB')
+                self.assertTrue(after['subsonic'].get('enabled'))
+                self.assertEqual(after['fnmusic'].get('subsonic_password'), '')
+                self.assertFalse(after['fnmusic'].get('enabled'))
+                self.assertEqual(after['smb'].get('subsonic_password'), 'secretSmbB')
+                self.assertTrue(after['smb'].get('enabled'))
+
+
+class MultiSourceConfigAndMigrationTests(unittest.TestCase):
+    def test_legacy_single_slot_zero_loss_migration(self):
+        self.assertEqual(ss.SOURCE_ORDER, ('subsonic', 'fnmusic', 'smb'))
+        self.assertEqual(ss.DEFAULT_SOURCE_NAMES, {
+            'subsonic': 'NAS音乐', 'fnmusic': '飞牛音乐', 'smb': 'SMB共享',
+        })
+        legacy_fn = {
+            'subsonic': {
+                'enabled': True, 'protocol': 'fnmusic', 'name': '我的飞牛',
+                'url': 'http://192.168.1.20:5666', 'username': 'u', 'subsonic_password': 'pw',
+            },
+        }
+        srcs_fn = ss.extract_all_sources(legacy_fn)
+        self.assertFalse(srcs_fn['subsonic']['enabled'])
+        self.assertEqual(srcs_fn['subsonic']['name'], 'NAS音乐')
+        self.assertTrue(srcs_fn['fnmusic']['enabled'])
+        self.assertEqual(srcs_fn['fnmusic']['name'], '我的飞牛')
+        self.assertEqual(srcs_fn['fnmusic']['url'], 'http://192.168.1.20:5666')
+        self.assertFalse(srcs_fn['smb']['enabled'])
+        self.assertTrue(ss.any_source_active(legacy_fn))
+        self.assertTrue(ss.is_subsonic_active(legacy_fn, source='fnmusic'))
+        self.assertFalse(ss.is_subsonic_active(legacy_fn, source='subsonic'))
+
+        legacy_smb = {
+            'subsonic': {
+                'enabled': True, 'protocol': 'smb', 'name': '家庭SMB',
+                'url': 'smb://192.168.1.30/music',
+            },
+        }
+        srcs_smb = ss.extract_all_sources(legacy_smb)
+        self.assertTrue(srcs_smb['smb']['enabled'])
+        self.assertEqual(srcs_smb['smb']['name'], '家庭SMB')
+        self.assertFalse(srcs_smb['subsonic']['enabled'])
+
+    def test_three_simultaneous_sources_independent_switches_names_and_secrets(self):
+        s_sub, err1 = ss.normalize_subsonic_config({
+            'enabled': True, 'name': '客厅群晖', 'url': 'http://192.168.1.10:4533',
+            'username': 'u1', 'password': 'p1',
+        }, source='subsonic')
+        self.assertIsNone(err1)
+        s_fn, err2 = ss.normalize_subsonic_config({
+            'enabled': True, 'name': '书房飞牛', 'url': 'http://192.168.1.20:5666',
+            'username': 'u2', 'password': 'p2',
+        }, source='fnmusic')
+        self.assertIsNone(err2)
+        s_smb, err3 = ss.normalize_subsonic_config({
+            'enabled': False, 'name': '家庭共享盘', 'url': 'smb://192.168.1.30/music',
+        }, source='smb')
+        self.assertIsNone(err3)
+        cfg = {'subsonic': s_sub, 'fnmusic': s_fn, 'smb': s_smb}
+
+        # Omitted/empty password preserves existing per-source secret when URL & username stay unchanged
+        s_fn_keep, err4 = ss.normalize_subsonic_config({
+            'enabled': True, 'name': '书房飞牛2', 'url': 'http://192.168.1.20:5666',
+            'username': 'u2', 'password': '',
+        }, prev=cfg, source='fnmusic')
+        self.assertIsNone(err4)
+        self.assertEqual(s_fn_keep['subsonic_password'], 'p2')
+        cfg['fnmusic'] = s_fn_keep
+
+        pubs = ss.public_all_sources(cfg)
+        self.assertTrue(pubs['subsonic']['active'])
+        self.assertEqual(pubs['subsonic']['name'], '客厅群晖')
+        self.assertTrue(pubs['subsonic']['has_password'])
+        self.assertNotIn('subsonic_password', pubs['subsonic'])
+        self.assertTrue(pubs['fnmusic']['active'])
+        self.assertEqual(pubs['fnmusic']['name'], '书房飞牛2')
+        self.assertFalse(pubs['smb']['active'])
+        self.assertTrue(pubs['smb']['configured'])
+        self.assertEqual(pubs['smb']['name'], '家庭共享盘')
+
+    def test_smb_track_and_playlist_ids_have_smb_namespace(self):
+        ss.clear_caches()
+        audio_bytes = b'fLaC' + b'\x86' + (0).to_bytes(3, 'big') + b'0123456789ABCDEF'
+
+        class FakeStat:
+            def __init__(self, is_dir, size, ino):
+                self.st_mode = (stat.S_IFDIR if is_dir else stat.S_IFREG) | 0o644
+                self.st_size = size
+                self.st_ino = ino
+
+        class FakeEntry:
+            def __init__(self, name, path, is_dir, size, ino):
+                self.name = name
+                self.path = path
+                self._dir = is_dir
+                self._stat = FakeStat(is_dir, size, ino)
+                self.smb_info = type('Info', (), {'file_attributes': 0, 'file_id': ino})()
+            def is_dir(self, follow_symlinks=False):
+                return self._dir
+            def is_file(self, follow_symlinks=False):
+                return not self._dir
+            def stat(self, follow_symlinks=False):
+                return self._stat
+
+        class FakeCtx:
+            def __init__(self, items):
+                self._items = items
+            def __enter__(self):
+                return iter(self._items)
+            def __exit__(self, *a):
+                return False
+
+        root_unc = r'\\192.168.1.30\music'
+        rock_unc = root_unc + r'\Rock'
+        song_unc = rock_unc + r'\Song.flac'
+
+        class FakeSmb:
+            class ClientConfig:
+                def __init__(self, **_kw):
+                    pass
+            @staticmethod
+            def stat(unc, **_kw):
+                u = unc.rstrip('\\')
+                if u in (root_unc, rock_unc):
+                    return FakeStat(True, 0, 1)
+                if u == song_unc:
+                    return FakeStat(False, len(audio_bytes), 11)
+                raise FileNotFoundError(unc)
+            @staticmethod
+            def scandir(unc, **_kw):
+                u = unc.rstrip('\\')
+                if u == root_unc:
+                    return FakeCtx([FakeEntry('Rock', rock_unc, True, 0, 2)])
+                if u == rock_unc:
+                    return FakeCtx([FakeEntry('Song.flac', song_unc, False, len(audio_bytes), 11)])
+                raise FileNotFoundError(unc)
+            @staticmethod
+            def open_file(unc, **_kw):
+                if unc == song_unc:
+                    return io.BytesIO(audio_bytes)
+                raise FileNotFoundError(unc)
+
+        fake_cfg = {'enabled': True, 'protocol': 'smb', 'name': '共享盘', 'url': 'smb://192.168.1.30/music'}
+        with mock.patch.object(smbm, '_import_smbclient', return_value=FakeSmb), \
+             mock.patch.object(ss, '_is_allowed_subsonic_host', return_value=True), \
+             mock.patch.object(ss, '_is_forbidden_ip', return_value=False):
+            pls, err = smbm.get_playlists(fake_cfg)
+            self.assertIsNone(err)
+            ids = {p['id'] for p in pls}
+            self.assertIn('smb:random', ids)
+            self.assertIn('smb:albums', ids)
+            pl_ids = [p['id'] for p in pls if p['id'].startswith('smb:pl:')]
+            self.assertEqual(len(pl_ids), 1)
+            albs, err_a = smbm.get_albums(fake_cfg)
+            self.assertIsNone(err_a)
+            self.assertEqual(len(albs), 1)
+            self.assertTrue(albs[0]['pl_id'].startswith('smb:album:'))
+            trks, err_t = smbm.get_playlist_tracks_checked(fake_cfg, pl_ids[0])
+            self.assertIsNone(err_t)
+            self.assertEqual(len(trks), 1)
+            self.assertTrue(trks[0]['mid'].startswith('smb:'))
+            self.assertEqual(trks[0]['nas_source'], 'smb')
+
+
+class FrontendMultiSourceMarkersTests(unittest.TestCase):
+    def test_bigscreen_settings_and_admin_markers_present(self):
+        qq_html = pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html')
+        if not qq_html.is_file():
+            qq_html = REPO_DEVICE / 'qqmusic' / 'web' / 'index.html'
+        qq_txt = qq_html.read_text('utf-8')
+        for marker in (
+            'id="libSrcNas"', 'id="libSrcFn"', 'id="libSrcSmb"',
+            'myNasSources', 'nasSourceBadge', "openMusicSettings('music')",
+            "plTracksCache.delete('subsonic:starred')",
+        ):
+            self.assertIn(marker, qq_txt, f'qqmusic web missing {marker}')
+
+        v2_js = next(
+            (p for p in (
+                pathlib.Path('/opt/thinksmart/client/1.0.0-self/web/v2/settings.js'),
+                pathlib.Path('/opt/thinksmart/client/current/web/v2/settings.js'),
+                REPO_DEVICE / 'xiaozhi-client' / 'web' / 'v2' / 'settings.js',
+            ) if p.is_file()),
+            REPO_DEVICE / 'xiaozhi-client' / 'web' / 'v2' / 'settings.js',
+        )
+        js_txt = v2_js.read_text('utf-8')
+        for marker in ('NAS_ORDER', 'nasEnSw_', 'nasName_', 'postNasSource'):
+            self.assertIn(marker, js_txt, f'v2 settings.js missing {marker}')
+
+        adm_html = pathlib.Path('/usr/local/share/thinksmart-admin/index.html')
+        if not adm_html.is_file():
+            adm_html = REPO_DEVICE / 'admin' / 'web' / 'index.html'
+        adm_txt = adm_html.read_text('utf-8')
+        for marker in ('id="qqSubBox"', 'id="qqFnBox"', 'id="qqSmbBox"', 'ADMIN_NAS_SPECS', 'syncAdminNasPwPh', 'renderAdminAllNas'):
+            self.assertIn(marker, adm_txt, f'admin html missing {marker}')
+
+
+class QQMusicMultiSourceRoutesAndVoiceTests(unittest.TestCase):
+    def test_qqmusic_multi_source_http_and_voice_routing(self):
+        try:
+            import aiohttp
+            from aiohttp import test_utils
+        except ImportError:
+            self.skipTest('aiohttp not installed in this python environment')
+        import asyncio
+        import importlib.util
+        import tempfile
+
+        qqm_path = pathlib.Path('/usr/local/bin/thinksmart-qqmusic.py')
+        if not qqm_path.is_file():
+            qqm_path = REPO_DEVICE / 'qqmusic' / 'thinksmart-qqmusic.py'
+        with tempfile.TemporaryDirectory() as td:
+            tp = pathlib.Path(td)
+            qq_dir = tp / 'qqmusic'
+            qq_dir.mkdir(parents=True, exist_ok=True)
+            with mock.patch.dict(os.environ, {'QQMUSIC_CFG_DIR': str(qq_dir)}):
+                spec = importlib.util.spec_from_file_location('ts_qqmusic_multi_test', str(qqm_path))
+                qqm = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(qqm)
+
+                search_calls = []
+
+                def fake_playlists(src_cfg, *args, **_kw):
+                    proto = src_cfg.get('protocol', 'subsonic')
+                    return ([{'id': f'{proto}:pl:1', 'name': f'{src_cfg.get("name")}歌单', 'source': proto}], None)
+
+                def fake_pl_tracks(src_cfg, pid, *args, **_kw):
+                    proto = src_cfg.get('protocol', 'subsonic')
+                    pref = {'subsonic': 'sub', 'fnmusic': 'fn', 'smb': 'smb'}[proto]
+                    return ([{
+                        'mid': f'{pref}:t1', 'title': f'{proto}-song', 'artist': 'Tester',
+                        'album': 'Alb', 'duration': 180, 'cover': f'/api/music/subsonic/cover/c1?size=500&source={proto}',
+                        'subsonic_id': 't1', 'nas_source': proto, 'source': proto,
+                    }], None)
+
+                def fake_albums(src_cfg, *args, **_kw):
+                    proto = src_cfg.get('protocol', 'subsonic')
+                    return ([{'id': 'a1', 'name': f'{proto}-album', 'pl_id': f'{proto}:album:a1'}], None)
+
+                def fake_search(src_cfg, kw, *args, **_kw):
+                    proto = src_cfg.get('protocol', 'subsonic')
+                    search_calls.append((proto, src_cfg.get('name'), kw))
+                    if proto == 'subsonic' and kw == '稻香':
+                        return []
+                    pref = {'subsonic': 'sub', 'fnmusic': 'fn', 'smb': 'smb'}[proto]
+                    return [{
+                        'mid': f'{pref}:s1', 'title': f'{kw}-{proto}', 'artist': 'Artist',
+                        'album': 'Alb', 'duration': 210, 'cover': '', 'subsonic_id': 's1',
+                        'nas_source': proto, 'source': proto,
+                    }]
+
+                def fake_search_checked(src_cfg, kw, *args, **_kw):
+                    return (fake_search(src_cfg, kw, *args, **_kw), None)
+
+                def fake_fetch_cover(src_cfg, cid, sz=500, timeout=5.0, **_kw):
+                    proto = src_cfg.get('protocol', 'subsonic')
+                    return (b'PNG-' + proto.encode('ascii'), 'image/png')
+
+                def fake_set_star(src_cfg, sid, starred, **_kw):
+                    return {'ok': True, 'source': src_cfg.get('protocol')}
+
+                def fake_is_starred(src_cfg, sid, **_kw):
+                    return True
+
+                async def run_all():
+                    app = qqm.make_app()
+                    async with test_utils.TestClient(test_utils.TestServer(app)) as cli:
+                        # 1) Configure 3 independent sources with distinct custom names & switches
+                        for payload in (
+                            {'source': 'subsonic', 'enabled': True, 'name': '客厅群晖', 'url': 'http://192.168.1.10:4533', 'username': 'u1', 'password': 'p1'},
+                            {'source': 'fnmusic', 'enabled': True, 'name': '书房飞牛', 'url': 'http://192.168.1.20:5666', 'username': 'u2', 'password': 'p2'},
+                            {'source': 'smb', 'enabled': True, 'name': '家庭共享盘', 'url': 'smb://192.168.1.30/music'},
+                        ):
+                            resp = await cli.post('/api/music/subsonic/config', json=payload)
+                            self.assertEqual(resp.status, 200)
+                            data = await resp.json()
+                            self.assertTrue(data['ok'], data)
+
+                        gcfg = await (await cli.get('/api/music/subsonic/config')).json()
+                        self.assertEqual(gcfg['nas_sources']['subsonic']['name'], '客厅群晖')
+                        self.assertEqual(gcfg['nas_sources']['fnmusic']['name'], '书房飞牛')
+                        self.assertEqual(gcfg['nas_sources']['smb']['name'], '家庭共享盘')
+                        self.assertTrue(gcfg['nas_sources']['subsonic']['active'])
+                        self.assertTrue(gcfg['nas_sources']['fnmusic']['active'])
+                        self.assertTrue(gcfg['nas_sources']['smb']['active'])
+
+                        # 2) Toggle subsonic off -> fnmusic & smb remain active
+                        await cli.post('/api/music/subsonic/config', json={'source': 'subsonic', 'enabled': False})
+                        st_off = await (await cli.get('/api/music/status?omit_heavy=1')).json()
+                        self.assertFalse(st_off['nas_sources']['subsonic']['active'])
+                        self.assertTrue(st_off['nas_sources']['fnmusic']['active'])
+                        self.assertTrue(st_off['nas_sources']['smb']['active'])
+
+                        # Turn subsonic back on for full multi-source assertions
+                        await cli.post('/api/music/subsonic/config', json={'source': 'subsonic', 'enabled': True})
+
+                        with mock.patch.object(qqm.subsonic, 'get_playlists', side_effect=fake_playlists), \
+                             mock.patch.object(qqm.subsonic, 'get_playlist_tracks_checked', side_effect=fake_pl_tracks), \
+                             mock.patch.object(qqm.subsonic, 'get_albums', side_effect=fake_albums), \
+                             mock.patch.object(qqm.subsonic, 'search_songs', side_effect=fake_search), \
+                             mock.patch.object(qqm.subsonic, 'search_songs_checked', side_effect=fake_search_checked), \
+                             mock.patch.object(qqm.subsonic, 'fetch_cover', side_effect=fake_fetch_cover), \
+                             mock.patch.object(qqm.subsonic, 'set_star', side_effect=fake_set_star), \
+                             mock.patch.object(qqm.subsonic, 'is_starred', side_effect=fake_is_starred), \
+                             mock.patch.object(qqm, 'qq_search', return_value=[]):
+                            pls = await (await cli.get('/api/music/playlists?qq=0')).json()
+                            self.assertIn('nas_sources', pls)
+                            self.assertEqual(pls['nas_sources']['subsonic']['playlists'][0]['id'], 'subsonic:pl:1')
+                            self.assertEqual(pls['nas_sources']['fnmusic']['playlists'][0]['id'], 'fnmusic:pl:1')
+                            self.assertEqual(pls['nas_sources']['smb']['playlists'][0]['id'], 'smb:pl:1')
+
+                            tr_fn = await (await cli.post('/api/music/playlist/tracks', json={'id': 'fnmusic:pl:1'})).json()
+                            self.assertEqual(tr_fn['tracks'][0]['mid'], 'fn:t1')
+                            tr_smb = await (await cli.post('/api/music/playlist/tracks', json={'id': 'smb:pl:1'})).json()
+                            self.assertEqual(tr_smb['tracks'][0]['mid'], 'smb:t1')
+
+                            albs = await (await cli.get('/api/music/subsonic/albums?source=fnmusic')).json()
+                            self.assertEqual(albs['albums'][0]['pl_id'], 'fnmusic:album:a1')
+
+                            cov = await cli.get('/api/music/subsonic/cover/cov1?source=smb')
+                            self.assertEqual(cov.status, 200)
+                            self.assertEqual(await cov.read(), b'PNG-smb')
+
+                            sr_all = await (await cli.post('/api/music/search', json={'query': '晴天', 'source': 'all'})).json()
+                            mids_all = {t['mid'] for t in sr_all['tracks']}
+                            self.assertEqual(mids_all, {'sub:s1', 'fn:s1', 'smb:s1'})
+
+                            sr_fn = await (await cli.post('/api/music/search', json={'query': '晴天', 'source': 'fnmusic'})).json()
+                            self.assertEqual([t['mid'] for t in sr_fn['tracks']], ['fn:s1'])
+
+                            fav_res = await (await cli.post('/api/music/fav', json={'mid': 'fn:t1', 'on': True})).json()
+                            self.assertTrue(fav_res['ok'])
+                            fav_chk = await (await cli.get('/api/music/fav?mid=fn:t1')).json()
+                            self.assertEqual(fav_chk, {'ok': True, 'mid': 'fn:t1', 'liked': True})
+
+                            # 3) Voice routing with custom names, protocol words, Lil Nas X exclusion, and QQ-miss fallback
+                            played_batches = []
+
+                            def fake_play_tracks(tr_list, idx=0, **_kw):
+                                played_batches.append(([t['mid'] for t in tr_list], idx))
+                                t0 = tr_list[idx] if tr_list else {}
+                                return {'ok': True, 'title': t0.get('title', ''), 'count': len(tr_list)}
+
+                            with mock.patch.object(qqm.engine, 'play_tracks', side_effect=fake_play_tracks), \
+                                 mock.patch.object(qqm, 'qq_user_playlists', return_value=[]):
+                                search_calls.clear()
+                                qqm.engine.play_query('播放客厅群晖里的晴天')
+                                self.assertEqual([(c[0], c[2]) for c in search_calls], [('subsonic', '晴天')])
+
+                                search_calls.clear()
+                                qqm.engine.play_query('播放书房飞牛里的晴天')
+                                self.assertEqual([(c[0], c[2]) for c in search_calls], [('fnmusic', '晴天')])
+
+                                search_calls.clear()
+                                qqm.engine.play_query('播放SMB里面的晴天')
+                                self.assertEqual([(c[0], c[2]) for c in search_calls], [('smb', '晴天')])
+
+                                search_calls.clear()
+                                qqm.engine.play_query('播放NAS音乐里的稻香')
+                                self.assertEqual([(c[0], c[2]) for c in search_calls], [('subsonic', '稻香'), ('fnmusic', '稻香')])
+
+                                search_calls.clear()
+                                played_batches.clear()
+                                with mock.patch.object(qqm, 'qq_search', return_value=[{'mid': 'qq001', 'title': 'Old Town Road', 'artist': 'Lil Nas X'}]):
+                                    res_lil = qqm.engine.play_query('Lil Nas X')
+                                self.assertTrue(res_lil['ok'])
+                                self.assertEqual(search_calls, [])
+                                self.assertEqual(played_batches[-1][0], ['qq001'])
+
+                                # Disable subsonic -> unprefixed fallback should still hit fnmusic
+                                await cli.post('/api/music/subsonic/config', json={'source': 'subsonic', 'enabled': False})
+                                search_calls.clear()
+                                played_batches.clear()
+                                res_fb = qqm.engine.play_query('晴天')
+                                self.assertTrue(res_fb['ok'], res_fb)
+                                self.assertEqual([(c[0], c[2]) for c in search_calls], [('fnmusic', '晴天')])
+                                self.assertEqual(played_batches[-1][0], ['fn:s1'])
+
+                try:
+                    asyncio.run(run_all())
+                finally:
+                    dt = getattr(qqm.engine, '_defer_save_timer', None)
+                    if dt is not None:
+                        dt.cancel()
 
 
 if __name__ == '__main__':

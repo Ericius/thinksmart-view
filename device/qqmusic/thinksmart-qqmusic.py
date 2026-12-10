@@ -64,6 +64,20 @@ _NAS_STREAM_LOCK = threading.Lock()
 _SUBSONIC_CFG_SEQ = 0
 _NAS_AUDIO_FORMATS = 'flac,wav,mp3,mov,ogg,aac,asf,ape,aiff,dsf,iff,wv,tta,matroska,mpegts,ac3,eac3,amr,au,mpc,mpc8'
 
+
+def _track_nas_source(track: object) -> str:
+    if not isinstance(track, dict):
+        return 'subsonic'
+    ns = str(track.get('nas_source') or '').strip().lower()
+    if ns in subsonic.VALID_PROTOCOLS:
+        return ns
+    mid = str(track.get('mid') or '')
+    if mid.startswith('fn:'):
+        return 'fnmusic'
+    if mid.startswith('smb:') or str(track.get('subsonic_id') or '').startswith('smb_'):
+        return 'smb'
+    return 'subsonic'
+
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 os.environ.setdefault('OMP_NUM_THREADS', '1')
 import functools as _functools
@@ -4516,6 +4530,7 @@ class QQMusicEngine:
             'is_live': bool(t.get('is_live')),
             'is_subsonic': bool(t.get('is_subsonic')),
             'subsonic_id': str(t.get('subsonic_id') or ''),
+            **({'nas_source': _track_nas_source(t)} if t.get('is_subsonic') else {}),
             'radio_id': str(t.get('radio_id') or ''),
             'desc': str(t.get('desc') or ''),
         }
@@ -4854,6 +4869,7 @@ class QQMusicEngine:
                                 'is_live': bool(x.get('is_live')),
                                 'is_subsonic': bool(x.get('is_subsonic')),
                                 'subsonic_id': str(x.get('subsonic_id') or ''),
+                                **({'nas_source': _track_nas_source(x)} if x.get('is_subsonic') else {}),
                                 'radio_id': x.get('radio_id', ''),
                                 'desc': x.get('desc', ''),
                                 **({'_ep_idx': x['_ep_idx']} if isinstance(x.get('_ep_idx'), int) and not isinstance(x.get('_ep_idx'), bool) and x['_ep_idx'] >= 0 else {}),
@@ -6776,6 +6792,7 @@ class QQMusicEngine:
                     'cover': t.get('thumb') or t.get('cover', ''),
                     'is_live': bool(t.get('is_live')),
                     'is_subsonic': bool(t.get('is_subsonic')),
+                    'nas_source': _track_nas_source(t) if t.get('is_subsonic') else '',
                     'radio_id': t.get('radio_id', ''),
                     'desc': t.get('desc', ''),
                 } if t else None
@@ -6836,6 +6853,7 @@ class QQMusicEngine:
                                 'is_live': bool(x.get('is_live')),
                                 'is_subsonic': bool(x.get('is_subsonic')),
                                 'subsonic_id': str(x.get('subsonic_id') or ''),
+                                **({'nas_source': _track_nas_source(x)} if x.get('is_subsonic') else {}),
                                 'radio_id': x.get('radio_id', ''),
                                 'desc': x.get('desc', ''),
                                 **({'_ep_idx': x['_ep_idx']} if isinstance(x.get('_ep_idx'), int) and not isinstance(x.get('_ep_idx'), bool) and x['_ep_idx'] >= 0 else {}),
@@ -6849,9 +6867,13 @@ class QQMusicEngine:
         if lite_out is not None:
             if lite_out['track'] is not None:
                 lite_out['track']['missing'] = _local_track_gone(t_ref) if t_ref is not None else False
-            lite_out['subsonic'] = subsonic.public_subsonic_config(load_config())
+            cfg_lite = load_config()
+            nas_pubs_lite = subsonic.public_all_sources(cfg_lite)
+            lite_out['subsonic'] = nas_pubs_lite['subsonic']
+            lite_out['nas_sources'] = nas_pubs_lite
             return lite_out
         cfg = load_config()
+        nas_pubs_full = subsonic.public_all_sources(cfg)
         dur = self._safe_dur(t.get('duration')) if t else 0
         resp = {
             'playing': bool(playing and not paused and not amb_pub),
@@ -6885,6 +6907,7 @@ class QQMusicEngine:
                 'duration': dur,
                 'is_live': bool(t.get('is_live')),
                 'is_subsonic': bool(t.get('is_subsonic')),
+                'nas_source': _track_nas_source(t) if t.get('is_subsonic') else '',
                 'radio_id': t.get('radio_id', ''),
                 'desc': t.get('desc', ''),
                 'missing': _local_track_gone(t),
@@ -6903,7 +6926,8 @@ class QQMusicEngine:
             'quality_level': cfg.get('quality_level', 'lossless'),
             'radio_audio_mode': _get_radio_audio_mode(cfg),
             'max_cache_mb': cfg.get('max_cache_mb', 200),
-            'subsonic': subsonic.public_subsonic_config(cfg),
+            'subsonic': nas_pubs_full['subsonic'],
+            'nas_sources': nas_pubs_full,
         }
         if lyrics_snap is not None:
             resp['lyrics'] = lyrics_snap
@@ -7342,20 +7366,39 @@ class QQMusicEngine:
                 return _wrap_amb_res(self.set_ambient(amb_suf_only[amb_q]))
         src_norm = str(source or 'auto').strip().lower()
         cfg_now = load_config()
-        sub_pub = subsonic.public_subsonic_config(cfg_now)
-        sub_name_l = str(sub_pub.get('name') or '').lower()
+        nas_pubs = subsonic.public_all_sources(cfg_now)
+        sub_pub = nas_pubs['subsonic']
+        sub_name_l = str(sub_pub.get('name') or '').strip().lower()
+        fn_name_l = str(nas_pubs['fnmusic'].get('name') or '').strip().lower()
+        smb_name_l = str(nas_pubs['smb'].get('name') or '').strip().lower()
         explicit_local = src_norm in ('local', 'usb') or ('u盘' in raw_ql or ('本地' in raw_ql and not any(w in raw_ql for w in ('广播', '电台', '调频'))))
-        explicit_subsonic = (
-            src_norm in ('subsonic', 'nas', 'navidrome', 'fnmusic', 'fnos', 'smb')
-            or (
-                (
-                    re.search(r'(?<![a-z0-9])(?:nas|smb|fnos|fnmusic|navidrome|subsonic)(?![a-z0-9])', raw_ql)
-                    and not re.search(r'(?<![a-z0-9])lil\s+nas(?![a-z0-9])', raw_ql)
-                )
-                or any(k in raw_ql for k in ('群晖', '飞牛', '飞牛音乐', '局域网', '私有曲库'))
-                or (bool(sub_name_l) and len(sub_name_l) >= 2 and sub_name_l in raw_ql)
-            )
+        hint_fnmusic = (
+            src_norm in ('fnmusic', 'fnos')
+            or bool(re.search(r'(?<![a-z0-9])(?:fnos|fnmusic)(?![a-z0-9])', raw_ql))
+            or any(k in raw_ql for k in ('飞牛音乐', '飞牛'))
+            or (bool(fn_name_l) and len(fn_name_l) >= 2 and fn_name_l in raw_ql)
         )
+        hint_smb = (
+            src_norm == 'smb'
+            or bool(re.search(r'(?<![a-z0-9])smb(?![a-z0-9])', raw_ql))
+            or any(k in raw_ql for k in ('smb共享', '共享文件夹', '局域网共享'))
+            or (bool(smb_name_l) and len(smb_name_l) >= 2 and smb_name_l in raw_ql)
+        )
+        hint_sub = (
+            src_norm in ('subsonic', 'navidrome')
+            or bool(re.search(r'(?<![a-z0-9])(?:navidrome|subsonic)(?![a-z0-9])', raw_ql))
+            or '群晖' in raw_ql
+            or (bool(sub_name_l) and len(sub_name_l) >= 2 and sub_name_l in raw_ql)
+        )
+        hint_generic_nas = (
+            src_norm == 'nas'
+            or (
+                bool(re.search(r'(?<![a-z0-9])nas(?![a-z0-9])', raw_ql))
+                and not re.search(r'(?<![a-z0-9])lil\s+nas(?![a-z0-9])', raw_ql)
+            )
+            or any(k in raw_ql for k in ('局域网', '私有曲库'))
+        )
+        explicit_subsonic = hint_fnmusic or hint_smb or hint_sub or hint_generic_nas
         if not explicit_song and not explicit_local and not explicit_subsonic:
             matched_radio_id = match_radio_voice_query(raw_q, q)
             if matched_radio_id:
@@ -7381,42 +7424,57 @@ class QQMusicEngine:
             return {'ok': False, 'error': f'未在本机或U盘找到「{lq or q or "音乐"}」'}
 
         if explicit_subsonic:
-            if not sub_pub.get('active'):
-                return {'ok': False, 'error': '私有曲库尚未启用，请在「设置 → 音乐」配置 NAS 曲库'}
-            pats = ['navidrome', 'subsonic', 'fnmusic', 'fnos', 'smb', '飞牛音乐', '飞牛', 'nas', '群晖', '局域网', '私有曲库']
-            if sub_pub.get('name') and len(str(sub_pub['name']).strip()) >= 2:
-                pats.append(str(sub_pub['name']).strip())
+            wanted = [s for s, flag in (('fnmusic', hint_fnmusic), ('smb', hint_smb), ('subsonic', hint_sub)) if flag]
+            candidates = wanted if wanted else list(subsonic.SOURCE_ORDER)
+            active_targets = [s for s in candidates if nas_pubs[s].get('active')]
+            if not active_targets:
+                if len(wanted) == 1:
+                    lbl = nas_pubs[wanted[0]]['name']
+                    return {'ok': False, 'error': f'{lbl} 尚未启用，请在「设置 → 音乐」配置并开启'}
+                return {'ok': False, 'error': '私有曲库尚未启用，请在「设置 → 音乐」配置 NAS / 飞牛 / SMB 曲库'}
+            pats = ['navidrome', 'subsonic', 'fnmusic', 'fnos', 'smb', '飞牛音乐', '飞牛', 'nas', '群晖', '局域网', '私有曲库', '共享文件夹', '局域网共享']
+            for nm_v in (sub_pub.get('name'), nas_pubs['fnmusic'].get('name'), nas_pubs['smb'].get('name')):
+                if nm_v and len(str(nm_v).strip()) >= 2:
+                    pats.append(str(nm_v).strip())
             pats.sort(key=len, reverse=True)
             _latin_tok = frozenset({'navidrome', 'subsonic', 'fnmusic', 'fnos', 'smb', 'nas'})
             sub_pat = '(?i)(?:' + '|'.join(
                 (rf'(?<![a-z0-9]){re.escape(p)}(?![a-z0-9])' if p.lower() in _latin_tok else re.escape(p)) for p in pats
             ) + r')(?:音乐|共享|文件夹|曲库)?'
-            sq = re.sub(r'^(?:里的|里|的)+', '', re.sub(sub_pat, '', q).strip()).strip()
-            if any(k in raw_ql for k in ('收藏', '红心', '喜欢')):
-                sub_tr = subsonic.get_playlist_tracks(cfg_now, 'subsonic:starred')
-            elif not sq or sq.lower() in ('歌', '音乐', '歌曲', '随便', '随机', '漫游', '好听的歌', 'random'):
-                sub_tr = subsonic.get_playlist_tracks(cfg_now, 'subsonic:random')
-            else:
-                sub_tr = subsonic.search_songs(cfg_now, sq, limit=40)
-                if not sub_tr:
-                    sub_pls, _ = subsonic.get_playlists(cfg_now)
-                    for pl in sub_pls:
-                        if pl.get('kind') == 'playlist' and sq.lower() in str(pl.get('name') or '').lower():
-                            sub_tr = subsonic.get_playlist_tracks(cfg_now, pl['id'])
-                            if sub_tr:
-                                break
+            sq = re.sub(r'^(?:里面的|里面|里的|里|的)+', '', re.sub(sub_pat, '', q).strip()).strip()
+            sub_tr = []
+            searched_names = []
+            for tgt in active_targets:
+                tgt_cfg = subsonic._extract_sub_dict(cfg_now, source=tgt)
+                searched_names.append(str(nas_pubs[tgt]['name']))
+                if any(k in raw_ql for k in ('收藏', '红心', '喜欢')) and tgt != 'smb':
+                    sub_tr = subsonic.get_playlist_tracks(tgt_cfg, f'{tgt}:starred')
+                elif not sq or sq.lower() in ('歌', '音乐', '歌曲', '随便', '随机', '漫游', '好听的歌', 'random'):
+                    sub_tr = subsonic.get_playlist_tracks(tgt_cfg, f'{tgt}:random')
+                else:
+                    sub_tr = subsonic.search_songs(tgt_cfg, sq, limit=40)
+                    if not sub_tr:
+                        sub_pls, _ = subsonic.get_playlists(tgt_cfg)
+                        for pl in sub_pls:
+                            if pl.get('kind') == 'playlist' and sq.lower() in str(pl.get('name') or '').lower():
+                                sub_tr = subsonic.get_playlist_tracks(tgt_cfg, pl['id'])
+                                if sub_tr:
+                                    break
+                if sub_tr:
+                    break
             if sub_tr:
                 if '随机' in raw_q or '随便' in raw_q or 'random' in raw_ql:
                     random.shuffle(sub_tr)
                 return self.play_tracks(sub_tr, 0)
-            return {'ok': False, 'error': f'未在 {sub_pub["name"]} 找到「{sq or q or "音乐"}」'}
+            return {'ok': False, 'error': f'未在 {" / ".join(searched_names)} 找到「{sq or q or "音乐"}」'}
 
         cur_trk = self.current_track()
         if any(k in raw_ql for k in ('收藏这首', '喜欢这首', '加入我喜欢', '加到我喜欢', '收藏当前')) and cur_trk:
             cur_mid = str(cur_trk.get('mid') or '').strip()
             cur_title = str(cur_trk.get('title') or '当前歌曲').strip()
             if cur_trk.get('is_subsonic') and cur_trk.get('subsonic_id'):
-                fav_res = subsonic.set_star(cfg_now, cur_trk['subsonic_id'], True)
+                cur_src_cfg = subsonic._extract_sub_dict(cfg_now, source=_track_nas_source(cur_trk))
+                fav_res = subsonic.set_star(cur_src_cfg, cur_trk['subsonic_id'], True)
                 if isinstance(fav_res, dict) and fav_res.get('ok'):
                     _bump_fav_seq()
                     return {'ok': True, 'favorited': True, 'track': self._public_track(cur_trk), 'message': f'已把《{cur_title}》收藏到 NAS 曲库'}
@@ -7467,8 +7525,12 @@ class QQMusicEngine:
                 return self.play_tracks(tracks, 0)
 
         tracks = qq_search(q, limit=20)
-        if not tracks and sub_pub.get('active'):
-            tracks = subsonic.search_songs(cfg_now, q, limit=20)
+        if not tracks:
+            for _fb_src in subsonic.SOURCE_ORDER:
+                if nas_pubs[_fb_src].get('active'):
+                    tracks = subsonic.search_songs(subsonic._extract_sub_dict(cfg_now, source=_fb_src), q, limit=20)
+                    if tracks:
+                        break
         if not tracks:
             return {'ok': False, 'error': f'未在 QQ 音乐或私有曲库找到「{q}」'}
         return self.play_tracks(tracks, 0)
@@ -7918,8 +7980,10 @@ class QQMusicEngine:
 
         # Fetch synchronized lyrics in background
         if need_lrc and track.get('is_subsonic') and track.get('subsonic_id'):
-            def _load_sub_lrc(sid, art, ttl, g):
-                lrc = subsonic.get_lyrics(load_config(), sid, art, ttl)
+            nas_src = _track_nas_source(track)
+            def _load_sub_lrc(sid, art, ttl, g, src_id):
+                src_cfg = subsonic._extract_sub_dict(load_config(), source=src_id)
+                lrc = subsonic.get_lyrics(src_cfg, sid, art, ttl)
                 changed = False
                 with self._lock:
                     if g == self._gen and lrc != self.lyrics:
@@ -7930,7 +7994,7 @@ class QQMusicEngine:
                     self.save_session(defer=True)
             threading.Thread(
                 target=_load_sub_lrc,
-                args=(track['subsonic_id'], track.get('artist', ''), track.get('title', ''), gen),
+                args=(track['subsonic_id'], track.get('artist', ''), track.get('title', ''), gen, nas_src),
                 daemon=True,
             ).start()
         elif need_lrc and track.get('mid'):
@@ -8129,8 +8193,10 @@ class QQMusicEngine:
             self._decode_worker(gen, track, seek_sec)
             return
         cfg = load_config()
+        nas_src = _track_nas_source(track)
+        src_cfg = subsonic._extract_sub_dict(cfg, source=nas_src)
         sid = str(track.get('subsonic_id') or '')
-        if not subsonic.is_subsonic_active(cfg) or not subsonic._SONG_ID_RE.fullmatch(sid):
+        if not subsonic.is_subsonic_active(src_cfg) or not subsonic._SONG_ID_RE.fullmatch(sid):
             with self._lock:
                 if self._starting_gen == gen:
                     self._starting_gen = -1
@@ -8147,9 +8213,9 @@ class QQMusicEngine:
                 tickets_set = self._active_nas_tickets = set()
             tickets_set.add(ticket)
             with _NAS_STREAM_LOCK:
-                _NAS_STREAMS[ticket] = (cfg, sid, str(cfg.get('quality_level') or 'lossless'))
+                _NAS_STREAMS[ticket] = (src_cfg, sid, str(cfg.get('quality_level') or 'lossless'))
         if self._safe_dur(track.get('duration')) <= 0:
-            def _probe_nas_dur(g=gen, tk=ticket, s_id=sid, nas_c=cfg):
+            def _probe_nas_dur(g=gen, tk=ticket, s_id=sid, nas_c=src_cfg):
                 proc = None
                 try:
                     with self._lock:
@@ -8203,7 +8269,7 @@ class QQMusicEngine:
                                 self._dur_probe_proc = None
             threading.Thread(target=_probe_nas_dur, daemon=True, name='nas-dur-probe').start()
         try:
-            self._decode_worker(gen, track, seek_sec, ticket=ticket, nas_config=cfg)
+            self._decode_worker(gen, track, seek_sec, ticket=ticket, nas_config=src_cfg)
         finally:
             with self._lock:
                 tickets_set = getattr(self, '_active_nas_tickets', None)
@@ -9314,7 +9380,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         return web.json_response(res)
 
     _SAFE_COVER_RE = re.compile(r'^https?://(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)/', re.I)
-    _SUB_COVER_RE = re.compile(r'^/api/music/subsonic/cover/[A-Za-z0-9_.:@%-]+(?:\?size=\d{2,4})?$')
+    _SUB_COVER_RE = re.compile(r'^/api/music/subsonic/cover/[A-Za-z0-9_.:@%-]+(?:\?(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb))(?:&(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb)))?)?$')
 
     def _safe_cover_url(u: str) -> str:
         if not isinstance(u, str) or not u:
@@ -9384,13 +9450,19 @@ def make_app(ctrl_pool=None) -> web.Application:
             valid_sub = False
             if item.get('is_subsonic'):
                 sub_id = _s(item.get('subsonic_id'), 180)
-                if not sub_id and tr['mid'].startswith('sub:'):
-                    sub_id = tr['mid'][4:]
+                if not sub_id:
+                    for _mpref in ('sub:', 'fn:', 'smb:'):
+                        if tr['mid'].startswith(_mpref):
+                            sub_id = tr['mid'][len(_mpref):]
+                            break
                 if sub_id and subsonic._SONG_ID_RE.fullmatch(sub_id):
                     tr['is_subsonic'] = True
                     tr['subsonic_id'] = sub_id
+                    inferred_ns = _track_nas_source({'nas_source': item.get('nas_source'), 'mid': tr['mid'], 'subsonic_id': sub_id})
+                    tr['nas_source'] = inferred_ns
                     if not tr['mid']:
-                        tr['mid'] = f'sub:{sub_id}'
+                        mid_pref = {'fnmusic': 'fn:', 'smb': 'smb:'}.get(inferred_ns, 'sub:')
+                        tr['mid'] = f'{mid_pref}{sub_id}'
                     valid_sub = True
                 else:
                     continue
@@ -9490,29 +9562,39 @@ def make_app(ctrl_pool=None) -> web.Application:
             page = 1
         q_raw = body.get('query', '')
         src = str(body.get('source') or 'all').strip().lower()
-        if src not in ('all', 'qq', 'subsonic'):
+        if src not in ('all', 'qq', 'subsonic', 'fnmusic', 'smb'):
             src = 'all'
         loop = asyncio.get_running_loop()
         cfg = load_config()
-        sub_on = subsonic.is_subsonic_active(cfg)
-        if src == 'subsonic':
+        src_cfgs = subsonic.extract_all_sources(cfg)
+        active_srcs = [s for s in subsonic.SOURCE_ORDER if subsonic.is_subsonic_active(src_cfgs[s])]
+        if src in ('subsonic', 'fnmusic', 'smb'):
             tracks, error = await loop.run_in_executor(
-                nas_io, subsonic.search_songs_checked, cfg, q_raw, limit, (page - 1) * limit
+                nas_io, subsonic.search_songs_checked, src_cfgs[src], q_raw, limit, (page - 1) * limit
             )
             if error:
                 return web.json_response({'ok': False, 'tracks': [], 'error': error}, status=502)
-            return web.json_response({'ok': True, 'tracks': tracks, 'page': page, 'has_more': len(tracks) >= limit, 'source': 'subsonic'})
+            return web.json_response({'ok': True, 'tracks': tracks, 'page': page, 'has_more': len(tracks) >= limit, 'source': src})
 
         qq_coro = loop.run_in_executor(None, qq_search, q_raw, limit, page)
-        if src == 'all' and page == 1 and sub_on:
-            sub_coro = asyncio.wait_for(
-                loop.run_in_executor(nas_io, subsonic.search_songs, cfg, q_raw, min(12, limit), 0, 2.8),
-                timeout=3.0,
-            )
-            qq_res, sub_res = await asyncio.gather(qq_coro, sub_coro, return_exceptions=True)
+        if src == 'all' and page == 1 and active_srcs:
+            per_src_lim = min(8, limit) if len(active_srcs) > 1 else min(12, limit)
+            sub_coros = [
+                asyncio.wait_for(
+                    loop.run_in_executor(nas_io, subsonic.search_songs, src_cfgs[s], q_raw, per_src_lim, 0, 2.8),
+                    timeout=3.0,
+                )
+                for s in active_srcs
+            ]
+            all_res = await asyncio.gather(qq_coro, *sub_coros, return_exceptions=True)
+            qq_res, sub_res_list = all_res[0], all_res[1:]
             tracks_qq = qq_res if isinstance(qq_res, list) else []
-            tracks_sub = sub_res if isinstance(sub_res, list) else []
-            tracks = tracks_sub[:10] + tracks_qq
+            tracks_sub = []
+            per_take = 10 if len(active_srcs) == 1 else 6
+            for sr in sub_res_list:
+                if isinstance(sr, list):
+                    tracks_sub.extend(sr[:per_take])
+            tracks = tracks_sub[:12] + tracks_qq
         else:
             tracks = await qq_coro
             tracks_qq = tracks
@@ -9585,25 +9667,53 @@ def make_app(ctrl_pool=None) -> web.Application:
         with _CFG_LOCK:
             cfg = load_config()
             nas_revision = _SUBSONIC_CFG_SEQ
-        sub_pub = subsonic.public_subsonic_config(cfg)
+        pubs = subsonic.public_all_sources(cfg)
+        src_cfgs = subsonic.extract_all_sources(cfg)
         include_nas = req.query.get('nas') != '0'
         include_qq = req.query.get('qq') != '0'
         force_bypass = force or (include_nas and refresh_nas)
-        sub_task = (
-            loop.run_in_executor(nas_io, subsonic.get_playlists, cfg, 3.5, refresh_nas)
-            if include_nas and sub_pub.get('active')
-            else asyncio.sleep(0, result=([], None))
-        )
-        pls, usb, (sub_pls, sub_err) = await asyncio.gather(
+        sub_tasks = [
+            (
+                loop.run_in_executor(nas_io, subsonic.get_playlists, src_cfgs[sid], 3.5, refresh_nas)
+                if include_nas and pubs[sid]['active']
+                else asyncio.sleep(0, result=([], None))
+            )
+            for sid in subsonic.SOURCE_ORDER
+        ]
+        gathered = await asyncio.gather(
             loop.run_in_executor(None, (lambda: qq_user_playlists(force=True)) if force else qq_user_playlists)
             if include_qq else asyncio.sleep(0, result=[]),
             loop.run_in_executor(None, _cached_local_500),
-            sub_task,
+            *sub_tasks,
         )
+        pls, usb, sub_results = gathered[0], gathered[1], gathered[2:]
         if include_nas and nas_revision != _SUBSONIC_CFG_SEQ:
             return web.json_response({'ok': False, 'error': 'NAS 曲库配置已更新，请重试'},
                                      status=409, headers={'Cache-Control': 'no-store'})
-        sub_info = {**sub_pub, 'subsonic_seq': nas_revision, 'ok': (sub_err is None), 'error': sub_err or ''}
+        nas_sources_out = {}
+        for sid, (spls, serr) in zip(subsonic.SOURCE_ORDER, sub_results):
+            nas_sources_out[sid] = {
+                **pubs[sid],
+                'subsonic_seq': nas_revision,
+                'ok': (serr is None),
+                'error': serr or '',
+                'playlists': spls,
+            }
+        sub_info = {
+            'enabled': pubs['subsonic']['enabled'],
+            'protocol': pubs['subsonic']['protocol'],
+            'configured': pubs['subsonic']['configured'],
+            'active': pubs['subsonic']['active'],
+            'name': pubs['subsonic']['name'],
+            'url': pubs['subsonic']['url'],
+            'username': pubs['subsonic']['username'],
+            'has_password': pubs['subsonic']['has_password'],
+            'raw_stream': pubs['subsonic']['raw_stream'],
+            'subsonic_seq': nas_revision,
+            'ok': nas_sources_out['subsonic']['ok'],
+            'error': nas_sources_out['subsonic']['error'],
+        }
+        sub_pls = nas_sources_out['subsonic']['playlists']
         usb_on = _usb_mounted()
         mkey = (include_qq, include_nas)
         psig = (
@@ -9615,8 +9725,14 @@ def make_app(ctrl_pool=None) -> web.Application:
             usb[0].get('url') if usb else '',
             usb[-1].get('url') if usb else '',
             _LOCAL_ALL_CACHE.get('sig'),
-            tuple((p.get('id'), p.get('count'), p.get('name')) for p in sub_pls if isinstance(p, dict)),
-            tuple(sub_info.items()),
+            tuple(
+                (
+                    sid,
+                    tuple((k, v) for k, v in nas_sources_out[sid].items() if k != 'playlists'),
+                    tuple((p.get('id'), p.get('count'), p.get('name')) for p in nas_sources_out[sid]['playlists'] if isinstance(p, dict)),
+                )
+                for sid in subsonic.SOURCE_ORDER
+            ),
         )
         memo_hit = playlists_http_memo.get(mkey)
         if not force_bypass and memo_hit and memo_hit.get('sig') == psig and memo_hit.get('etag'):
@@ -9629,6 +9745,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 'usb_mounted': usb_on,
                 'subsonic': sub_info,
                 'subsonic_playlists': sub_pls,
+                'nas_sources': nas_sources_out,
             }).encode('utf-8')
             etag = f'"pl-{_hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
             playlists_http_memo[mkey] = {'sig': psig, 'body': raw_b, 'etag': etag}
@@ -9641,9 +9758,10 @@ def make_app(ctrl_pool=None) -> web.Application:
         body = await _json_body(req)
         pid = str(body.get('id', ''))
         loop = asyncio.get_running_loop()
-        if pid.startswith('subsonic:'):
-            # 2026-12-08 Claude r27: a NAS that is asleep or unreachable is an error the page shows, not an empty list
-            tracks, nas_err = await loop.run_in_executor(nas_io, subsonic.get_playlist_tracks_checked, load_config(), pid)
+        if pid.startswith(('subsonic:', 'fnmusic:', 'smb:')):
+            src_id = pid.split(':', 1)[0]
+            src_cfg = subsonic._extract_sub_dict(load_config(), source=src_id)
+            tracks, nas_err = await loop.run_in_executor(nas_io, subsonic.get_playlist_tracks_checked, src_cfg, pid)
             if nas_err:
                 return web.json_response({'ok': False, 'tracks': [], 'error': nas_err}, status=502)
         else:
@@ -9658,17 +9776,18 @@ def make_app(ctrl_pool=None) -> web.Application:
             body = await _json_body(req)
             mid = str(body.get('mid') or '')
         loop = asyncio.get_running_loop()
-        if mid.startswith('sub:'):
-            sid = mid[4:]
+        if mid.startswith(('sub:', 'fn:', 'smb:')):
+            pref, sid = mid.split(':', 1)
+            src_id = {'sub': 'subsonic', 'fn': 'fnmusic', 'smb': 'smb'}[pref]
             if not subsonic._SONG_ID_RE.fullmatch(sid):
                 return web.json_response({'ok': False, 'error': '无效私有曲库歌曲 ID'}, status=400)
-            cfg = load_config()
+            src_cfg = subsonic._extract_sub_dict(load_config(), source=src_id)
             if req.method == 'GET':
-                liked = await loop.run_in_executor(nas_io, subsonic.is_starred, cfg, sid)
+                liked = await loop.run_in_executor(nas_io, subsonic.is_starred, src_cfg, sid)
                 return web.json_response({'ok': True, 'mid': mid, 'liked': liked})
             if not isinstance(body.get('on'), bool):
                 return web.json_response({'ok': False, 'error': '要收藏还是取消没说清'}, status=400)
-            res = await loop.run_in_executor(nas_io, subsonic.set_star, cfg, sid, body['on'])
+            res = await loop.run_in_executor(nas_io, subsonic.set_star, src_cfg, sid, body['on'])
             playlists_http_memo.clear()
             if res.get('ok'):
                 _bump_fav_seq()
@@ -10138,57 +10257,80 @@ def make_app(ctrl_pool=None) -> web.Application:
 
     async def subsonic_config_api(req):
         if req.method == 'GET':
+            pubs = subsonic.public_all_sources(load_config())
+            req_src = str(req.query.get('source') or '').strip().lower()
+            extra = {'source': req_src, 'config': pubs[req_src]} if req_src in subsonic.VALID_PROTOCOLS else {}
             return web.json_response(
-                {'ok': True, 'subsonic': subsonic.public_subsonic_config(load_config())},
+                {'ok': True, 'subsonic': pubs['subsonic'], 'nas_sources': pubs, **extra},
                 headers={'Cache-Control': 'no-store'},
             )
         body = await _json_body(req)
         want_test = bool(body.get('test'))
+        raw_src = body.get('source') or body.get('protocol') or 'subsonic'
+        src_id = str(raw_src).strip().lower() or 'subsonic'
+        if src_id not in subsonic.VALID_PROTOCOLS:
+            return web.json_response({'ok': False, 'error': '协议类型仅支持 subsonic / fnmusic / smb'}, status=400)
 
         def _save_sub():
             global _SUBSONIC_CFG_SEQ
             with _CFG_LOCK:
                 cfg = load_config()
-                prev_sub = cfg.get('subsonic') if isinstance(cfg.get('subsonic'), dict) else None
-                norm, err = subsonic.normalize_subsonic_config(body, prev_sub)
+                prev_sub = subsonic._extract_sub_dict(cfg, source=src_id)
+                norm, err = subsonic.normalize_subsonic_config(body, prev_sub, source=src_id)
                 if err or norm is None:
-                    return None, err or '无效配置'
-                cfg['subsonic'] = norm
+                    return None, None, err or '无效配置'
+                cfg[src_id] = norm
+                if src_id in ('fnmusic', 'smb') and isinstance(cfg.get('subsonic'), dict) and subsonic._protocol_of(cfg['subsonic']) == src_id:
+                    cfg['subsonic'] = subsonic.default_source_config('subsonic')
                 if not save_config(cfg):
                     raise OSError('NAS 配置写入失败')
                 _SUBSONIC_CFG_SEQ += 1
-            subsonic.clear_caches()
-            return norm, None
+                pubs_now = subsonic.public_all_sources(cfg)
+            subsonic.clear_caches(source=src_id)
+            return norm, pubs_now, None
 
         loop = asyncio.get_running_loop()
         async with subsonic_cfg_lock:
             try:
-                norm, err = await loop.run_in_executor(ctrl_pool, _save_sub)
+                norm, pubs_now, err = await loop.run_in_executor(ctrl_pool, _save_sub)
             except OSError:
                 return web.json_response({'ok': False, 'error': 'NAS 配置写入失败，已保留原设置'},
                                          status=500, headers={'Cache-Control': 'no-store'})
             if norm is not None:
                 playlists_http_memo.clear()
-        if err or norm is None:
+        if err or norm is None or pubs_now is None:
             return web.json_response({'ok': False, 'error': err or '保存失败'}, status=400)
-        res = {'ok': True, 'subsonic': subsonic.public_subsonic_config(norm)}
-        if want_test and res['subsonic'].get('configured'):
+        res = {
+            'ok': True,
+            'source': src_id,
+            'config': pubs_now[src_id],
+            'subsonic': pubs_now['subsonic'],
+            'nas_sources': pubs_now,
+        }
+        if want_test and pubs_now[src_id].get('configured'):
             res['test'] = await loop.run_in_executor(nas_io, subsonic.ping, norm, 5.0)
         return web.json_response(res, headers={'Cache-Control': 'no-store'})
 
     async def subsonic_test_api(req):
         body = await _json_body(req)
+        raw_src = body.get('source') or body.get('protocol') or 'subsonic'
+        src_id = str(raw_src).strip().lower() or 'subsonic'
+        if src_id not in subsonic.VALID_PROTOCOLS:
+            return web.json_response({'ok': False, 'error': '协议类型仅支持 subsonic / fnmusic / smb'}, status=400)
         cfg = load_config()
-        prev_sub = cfg.get('subsonic') if isinstance(cfg.get('subsonic'), dict) else {}
+        prev_sub = subsonic._extract_sub_dict(cfg, source=src_id)
         test_patch = dict(body)
         test_patch['enabled'] = False  # allow validating URL/user/pass even before enabling
-        norm, err = subsonic.normalize_subsonic_config(test_patch, prev_sub)
+        norm, err = subsonic.normalize_subsonic_config(test_patch, prev_sub, source=src_id)
         if err or norm is None:
             return web.json_response({'ok': False, 'error': err or '参数无效'}, status=400)
         res = await asyncio.get_running_loop().run_in_executor(nas_io, subsonic.ping, norm, 5.0)
         return web.json_response(res, status=200 if res.get('ok') else 400, headers={'Cache-Control': 'no-store'})
 
     async def subsonic_albums_api(req):
+        src_id = str(req.query.get('source') or 'subsonic').strip().lower() or 'subsonic'
+        if src_id not in subsonic.VALID_PROTOCOLS:
+            return web.json_response({'ok': False, 'albums': [], 'error': '无效曲库来源'}, status=400)
         atype = (req.query.get('type') or 'newest').strip()
         try:
             size = max(1, min(100, int(req.query.get('size') or 40)))
@@ -10198,8 +10340,9 @@ def make_app(ctrl_pool=None) -> web.Application:
             offset = max(0, int(req.query.get('offset') or 0))
         except (TypeError, ValueError):
             offset = 0
+        src_cfg = subsonic._extract_sub_dict(load_config(), source=src_id)
         albums, err = await asyncio.get_running_loop().run_in_executor(
-            nas_io, subsonic.get_albums, load_config(), atype, size, offset, 5.0
+            nas_io, subsonic.get_albums, src_cfg, atype, size, offset, 5.0
         )
         if err:
             return web.json_response({'ok': False, 'albums': [], 'error': err}, status=400)
@@ -10213,8 +10356,17 @@ def make_app(ctrl_pool=None) -> web.Application:
             sz = max(64, min(1000, int(req.query.get('size') or 500)))
         except (TypeError, ValueError):
             sz = 500
+        cfg = load_config()
+        src_q = str(req.query.get('source') or '').strip().lower()
+        if src_q in subsonic.VALID_PROTOCOLS:
+            src_id = src_q
+        elif cid.startswith(('smbc_', 'smbe_')) and subsonic.is_subsonic_active(cfg, source='smb'):
+            src_id = 'smb'
+        else:
+            src_id = 'subsonic'
+        src_cfg = subsonic._extract_sub_dict(cfg, source=src_id)
         hit = await asyncio.get_running_loop().run_in_executor(
-            nas_cover_io, subsonic.fetch_cover, load_config(), cid, sz, 5.0
+            nas_cover_io, subsonic.fetch_cover, src_cfg, cid, sz, 5.0
         )
         if not hit:
             return web.Response(status=404)
