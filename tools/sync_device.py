@@ -180,7 +180,9 @@ def collect_module_files(selected_modules=None) -> list[dict]:
         add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)
-    add_tree("system", DEV_DIR / "vendor/lunar_python", "/opt/thinksmart-addons/vendor/lunar_python", "root")
+    for vpkg in ("lunar_python", "smbprotocol", "smbclient", "spnego"):
+        if (DEV_DIR / "vendor" / vpkg).is_dir():
+            add_tree("system", DEV_DIR / "vendor" / vpkg, f"/opt/thinksmart-addons/vendor/{vpkg}", "root")
 
     # 12. configs (systemd units, PipeWire/WirePlumber, udev, PAM; never restarts audio/tunnel units)
     cfg_dir = DEV_DIR / "configs"

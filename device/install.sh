@@ -53,6 +53,9 @@ REQUIRED_DIRS=(
   "configs/systemd-system"
   "configs/systemd-user"
   "vendor/lunar_python"
+  "vendor/smbprotocol"
+  "vendor/smbclient"
+  "vendor/spnego"
 )
 
 for d in "${REQUIRED_DIRS[@]}"; do
@@ -141,7 +144,10 @@ install -d -m 0755 \
   /usr/local/share/thinksmart-tutor \
   /usr/local/share/thinksmart-admin \
   /usr/local/share/thinksmart-kiosk \
-  /opt/thinksmart-addons/vendor/lunar_python
+  /opt/thinksmart-addons/vendor/lunar_python \
+  /opt/thinksmart-addons/vendor/smbprotocol \
+  /opt/thinksmart-addons/vendor/smbclient \
+  /opt/thinksmart-addons/vendor/spnego
 
 # 0. 可选离线运行时层（仅在完整裸机安装包含 runtime/ 时执行）
 RUNTIME_DIR="$SCRIPT_DIR/runtime"
@@ -220,6 +226,7 @@ else
   ONLINE_APT=(
     python3-venv python3-pip python3-aiohttp python3-numpy python3-gi python3-dbus
     python3-smbus2 python3-yaml python3-ruamel.yaml python3-pil python3-qrcode
+    python3-cryptography
     v4l-utils qrencode i2c-tools wireplumber libspa-0.2-bluetooth gir1.2-webkit2-4.1
     weston ffmpeg pulseaudio-utils libfdk-aac2 avahi-daemon uxplay
     gstreamer1.0-gl gstreamer1.0-plugins-bad gstreamer1.0-plugins-good
@@ -411,9 +418,13 @@ done
 for f in "$SCRIPT_DIR"/system/sbin/*; do
   [ -f "$f" ] && install -m 0755 "$f" "/usr/local/sbin/$(basename "$f")"
 done
-cp -a "$SCRIPT_DIR/vendor/lunar_python/." /opt/thinksmart-addons/vendor/lunar_python/
+for vpkg in lunar_python smbprotocol smbclient spnego; do
+  if [ -d "$SCRIPT_DIR/vendor/$vpkg" ]; then
+    cp -a "$SCRIPT_DIR/vendor/$vpkg/." "/opt/thinksmart-addons/vendor/$vpkg/"
+  fi
+done
 [ -d "$SCRIPT_DIR/tests" ] && cp -a "$SCRIPT_DIR"/tests/test_*.py /opt/thinksmart-addons/
-find /opt/thinksmart/client/1.0.0-self /opt/thinksmart-addons/vendor/lunar_python -maxdepth 6 \( -name '__pycache__' -o -name '*.pyc' -o -name '*.pyo' \) -not -path '*/.venv/*' -exec rm -rf {} + 2>/dev/null || true
+find /opt/thinksmart/client/1.0.0-self /opt/thinksmart-addons/vendor -maxdepth 6 \( -name '__pycache__' -o -name '*.pyc' -o -name '*.pyo' \) -not -path '*/.venv/*' -exec rm -rf {} + 2>/dev/null || true
 chown -R root:root \
   /opt/thinksmart/client/1.0.0-self \
   /opt/thinksmart-addons/vendor \

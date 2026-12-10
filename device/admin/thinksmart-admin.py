@@ -8981,6 +8981,8 @@ def _backup_specs() -> list[dict]:
          'src': HOME_STATE / 'config.json', 'target': HOME_STATE / 'config.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'home/countdowns.json', 'module': 'home', 'label': '家庭倒数日',
          'src': HOME_STATE / 'countdowns.json', 'target': HOME_STATE / 'countdowns.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
+        {'arc': 'home/worldclock.json', 'module': 'home', 'label': '世界时钟城市列表',
+         'src': HOME_STATE / 'worldclock.json', 'target': HOME_STATE / 'worldclock.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
         {'arc': 'home/holidays_extra.json', 'module': 'home', 'label': '自定义节假日调休表',
          'src': HOME_STATE / 'holidays_extra.json', 'target': HOME_STATE / 'holidays_extra.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
         {'arc': 'qqmusic/config.json', 'module': 'qqmusic', 'label': 'QQ 音乐偏好',

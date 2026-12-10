@@ -7375,7 +7375,7 @@ class QQMusicEngine:
 
         if explicit_subsonic:
             if not sub_pub.get('active'):
-                return {'ok': False, 'error': '私有曲库尚未启用，请在「设置 → 音乐」配置 OpenSubsonic 服务'}
+                return {'ok': False, 'error': '私有曲库尚未启用，请在「设置 → 音乐」配置 NAS 曲库'}
             sub_pat = r'(?i)navidrome|subsonic|fnmusic|fnos|smb|飞牛音乐|飞牛|nas|群晖|局域网|私有曲库'
             if sub_pub.get('name') and len(str(sub_pub['name']).strip()) >= 2:
                 sub_pat += '|' + re.escape(str(sub_pub['name']).strip())

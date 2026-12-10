@@ -97,7 +97,7 @@ class PluginDeepAuditTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {'THINKSMART_PLUGINS_FILE': str(cfg), 'TS_PLUGIN_CTL_NO_SYSTEMCTL': '1'}):
                 st = ctl.collect_status()
                 self.assertTrue(st['ok'])
-                self.assertEqual(len(st['plugins']), 15)
+                self.assertEqual(len(st['plugins']), 16)
 
         seen_scopes = []
         with tempfile.TemporaryDirectory() as td:

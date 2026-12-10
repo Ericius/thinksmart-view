@@ -333,6 +333,38 @@ class SmbMusicTests(unittest.TestCase):
         got = smbm._extract_flac_picture(flac)
         self.assertEqual(got, (img, 'image/png'))
 
+    def test_embedded_svg_cover_rejected_and_ota_restart_map(self):
+        import importlib.machinery
+        import importlib.util
+
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+        mime = b'image/svg+xml'
+        pic_block = (
+            struct.pack('>II', 3, len(mime)) + mime
+            + struct.pack('>I', 0)
+            + struct.pack('>IIII', 100, 100, 24, 0)
+            + struct.pack('>I', len(svg)) + svg
+        )
+        flac_svg = b'fLaC' + bytes([0x80 | 6]) + len(pic_block).to_bytes(3, 'big') + pic_block
+        self.assertIsNone(smbm._extract_flac_picture(flac_svg))
+
+        apic_body = b'\x00image/svg+xml\x00\x03\x00' + svg
+        apic_hdr = b'APIC' + struct.pack('>I', len(apic_body)) + b'\x00\x00' + apic_body
+        tag_len = len(apic_hdr)
+        syncsafe = bytes([(tag_len >> 21) & 0x7F, (tag_len >> 14) & 0x7F, (tag_len >> 7) & 0x7F, tag_len & 0x7F])
+        id3_svg = b'ID3\x03\x00\x00' + syncsafe + apic_hdr
+        self.assertIsNone(smbm._extract_id3_picture(id3_svg))
+
+        ctl_path = pathlib.Path('/usr/local/sbin/thinksmart-ota-ctl')
+        if not ctl_path.is_file():
+            ctl_path = REPO_DEVICE / 'system' / 'sbin' / 'thinksmart-ota-ctl'
+        loader = importlib.machinery.SourceFileLoader('ts_ota_ctl_nas_test', str(ctl_path))
+        spec = importlib.util.spec_from_loader('ts_ota_ctl_nas_test', loader)
+        ctl = importlib.util.module_from_spec(spec)
+        loader.exec_module(ctl)
+        self.assertEqual(ctl._SHARED_LIB_MODS['/usr/local/bin/thinksmart_fnmusic.py'], {'qqmusic'})
+        self.assertEqual(ctl._SHARED_LIB_MODS['/usr/local/bin/thinksmart_smb_music.py'], {'qqmusic'})
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

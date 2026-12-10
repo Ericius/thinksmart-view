@@ -15,9 +15,11 @@ import random
 import re
 import stat
 import struct
+import sys
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 
 _AUDIO_EXTS = frozenset({
     '.flac', '.wav', '.mp3', '.m4a', '.aac', '.ogg', '.opus',
@@ -42,11 +44,13 @@ _MIME_MAP = {
     '.dff': 'audio/x-dff',
 }
 _INDEX_TTL = 300.0
+_INDEX_CACHE_MAX = 4
 _MAX_DEPTH = 6
 _MAX_TRACKS = 4000
 _MAX_COVER_BYTES = 2 * 1024 * 1024
 _COVER_CACHE_MAX = 48
 _COVER_CACHE_BYTES = 8 * 1024 * 1024
+_RASTER_TYPES = frozenset({'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'})
 
 _INDEX_LOCK = threading.Lock()
 _INDEX_CACHE: dict[str, dict] = {}
@@ -67,13 +71,20 @@ def _subsonic_helpers():
 
 
 def _import_smbclient():
+    for extra in (
+        str(Path(__file__).resolve().parent.parent / 'vendor'),
+        '/opt/thinksmart-addons/vendor',
+        '/usr/lib/python3/dist-packages',
+    ):
+        if extra and os.path.isdir(extra) and extra not in sys.path:
+            sys.path.append(extra)
     try:
         import smbclient  # type: ignore
         for name in ('smbprotocol', 'smbclient', 'spnego'):
             logging.getLogger(name).setLevel(logging.WARNING)
         return smbclient
     except ImportError as e:
-        raise RuntimeError('未安装 smbprotocol 依赖，请在设备 venv 中执行 pip install smbprotocol') from e
+        raise RuntimeError('未安装 smbprotocol / python3-cryptography 依赖，请在设备检查 /opt/thinksmart-addons/vendor 与系统依赖') from e
 
 
 def validate_smb_url(raw_url: object, resolve_dns: bool = True) -> tuple[str | None, str | None]:
@@ -303,6 +314,9 @@ def _scan_library(sub: dict, *, force: bool = False, timeout: float = 8.0) -> di
         'covers': covers,
     }
     with _INDEX_LOCK:
+        while sig not in _INDEX_CACHE and len(_INDEX_CACHE) >= _INDEX_CACHE_MAX:
+            oldest_sig = min(_INDEX_CACHE.items(), key=lambda kv: kv[1].get('at', 0.0))[0]
+            _INDEX_CACHE.pop(oldest_sig, None)
         _INDEX_CACHE[sig] = idx
     return idx
 
@@ -331,7 +345,7 @@ def ping(sub: dict, timeout: float = 6.0) -> dict[str, object]:
             'open_subsonic': False,
         }
     except Exception as e:
-        return {'ok': False, 'error': f'SMB 连接失败: {e}'}
+        return {'ok': False, 'error': f'SMB 连接失败: {_subsonic_helpers()._redact_err_text(e)}'}
 
 
 def _safe_warm_scan(sub: dict) -> None:
@@ -346,7 +360,7 @@ def get_playlists(sub: dict, timeout: float = 6.0, force: bool = False) -> tuple
     try:
         idx = _scan_library(sub, force=force, timeout=timeout)
     except Exception as e:
-        return [], str(e)
+        return [], _subsonic_helpers()._redact_err_text(e)
     out = [
         {'id': 'subsonic:random', 'name': f'{name} · 随机漫游', 'count': len(idx['tracks']), 'cover': '', 'is_subsonic': True, 'kind': 'random'},
         {'id': 'subsonic:albums', 'name': f'{name} · 文件夹列表', 'count': len(idx['folders']), 'cover': '', 'is_subsonic': True, 'kind': 'albums'},
@@ -370,7 +384,7 @@ def get_albums(sub: dict, album_type: str = 'newest', size: int = 40, offset: in
     try:
         idx = _scan_library(sub, timeout=timeout)
     except Exception as e:
-        return [], str(e)
+        return [], _subsonic_helpers()._redact_err_text(e)
     albums = []
     for fid, f in idx['folders'].items():
         cid = f.get('cover_id') or ''
@@ -401,7 +415,7 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
     try:
         idx = _scan_library(sub, timeout=timeout)
     except Exception as e:
-        return [], str(e)
+        return [], _subsonic_helpers()._redact_err_text(e)
     if pid in ('subsonic:newest', 'newest', 'subsonic:starred', 'starred'):
         return [_public_track(t) for t in idx['tracks'][:300]], None
     if pid in ('subsonic:random', 'random'):
@@ -426,7 +440,7 @@ def search_songs_checked(sub: dict, query: str, limit: int = 30, offset: int = 0
     try:
         idx = _scan_library(sub, timeout=timeout)
     except Exception as e:
-        return [], str(e)
+        return [], _subsonic_helpers()._redact_err_text(e)
     hits = [
         _public_track(t)
         for t in idx['tracks']
@@ -475,13 +489,15 @@ def _extract_flac_picture(head: bytes) -> tuple[bytes, str] | None:
             try:
                 mime_len = struct.unpack('>I', block[4:8])[0]
                 mime = block[8:8 + mime_len].decode('ascii', 'ignore').lower()
+                if mime == 'image/jpg':
+                    mime = 'image/jpeg'
                 p = 8 + mime_len
                 desc_len = struct.unpack('>I', block[p:p + 4])[0]
                 p += 4 + desc_len + 16
                 data_len = struct.unpack('>I', block[p:p + 4])[0]
                 p += 4
                 img = block[p:p + data_len]
-                if img and mime.startswith('image/'):
+                if img and mime in _RASTER_TYPES:
                     return img, mime
             except Exception:
                 pass
@@ -525,7 +541,7 @@ def _extract_id3_picture(head: bytes) -> tuple[bytes, str] | None:
                     d_end = body.find(b'\x00', p)
                     p = (d_end + 1) if d_end >= 0 else p
                 img = body[p:]
-                if img and mime.startswith('image/'):
+                if img and mime in _RASTER_TYPES:
                     return img, mime
         pos += fsize
     return None
@@ -561,7 +577,10 @@ def fetch_cover(sub: dict, cover_id: str, timeout: float = 5.0) -> tuple[bytes, 
             if not extracted:
                 return None
             raw, ctype = extracted
-        if not raw:
+        ctype = (ctype or 'image/jpeg').split(';', 1)[0].strip().lower()
+        if ctype == 'image/jpg':
+            ctype = 'image/jpeg'
+        if not raw or ctype not in _RASTER_TYPES:
             return None
         with _COVER_LOCK:
             while len(_COVER_CACHE) >= _COVER_CACHE_MAX or sum(len(v[1]) for v in _COVER_CACHE.values()) + len(raw) > _COVER_CACHE_BYTES:
