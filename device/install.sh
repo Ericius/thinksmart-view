@@ -108,7 +108,8 @@ if rt.is_dir():
             with tarfile.open(ap, "r:gz") as tf:
                 assert len(tf.getmembers()) > 0, ap
             rt_count += 1
-print(f"CHECK_OK: directories=16 py_ast_ok={checked} runtime_archives={rt_count}")
+dir_count = len([d for d in (root / "vendor").iterdir() if d.is_dir()]) if (root / "vendor").is_dir() else 0
+print(f"CHECK_OK: directories=19 py_ast_ok={checked} vendor_pkgs={dir_count} runtime_archives={rt_count}")
 PY
   fi
   for sh in "$SCRIPT_DIR"/install.sh "$SCRIPT_DIR"/kiosk/diagnose-wake.sh "$SCRIPT_DIR"/intercom/thinksmart-intercom-tunnel*.sh "$SCRIPT_DIR"/system/bin/*.sh "$SCRIPT_DIR"/system/sbin/*.sh; do
@@ -153,7 +154,7 @@ install -d -m 0755 \
 RUNTIME_DIR="$SCRIPT_DIR/runtime"
 if [ -d "$RUNTIME_DIR" ]; then
   MISSING_APT=()
-  for pkg in python3-dbus python3-gi uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode; do
+  for pkg in python3-dbus python3-gi python3-cryptography uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode; do
     if ! dpkg -s "$pkg" >/dev/null 2>&1; then
       MISSING_APT+=("$pkg")
     fi
@@ -225,7 +226,8 @@ else
   # 在线源码克隆安装模式（无离线 runtime/ 目录时自动补齐 apt 依赖包）
   ONLINE_APT=(
     python3-venv python3-pip python3-aiohttp python3-numpy python3-gi python3-dbus
-    python3-smbus2 python3-yaml python3-ruamel.yaml python3-pil python3-qrcode python3-cryptography
+    python3-smbus2 python3-yaml python3-ruamel.yaml python3-pil python3-qrcode
+    python3-cryptography
     v4l-utils qrencode i2c-tools wireplumber libspa-0.2-bluetooth gir1.2-webkit2-4.1
     weston ffmpeg pulseaudio-utils libfdk-aac2 avahi-daemon uxplay
     gstreamer1.0-gl gstreamer1.0-plugins-bad gstreamer1.0-plugins-good
@@ -418,7 +420,9 @@ for f in "$SCRIPT_DIR"/system/sbin/*; do
   [ -f "$f" ] && install -m 0755 "$f" "/usr/local/sbin/$(basename "$f")"
 done
 for vpkg in lunar_python smbprotocol smbclient spnego; do
-  cp -a "$SCRIPT_DIR/vendor/$vpkg/." "/opt/thinksmart-addons/vendor/$vpkg/"
+  if [ -d "$SCRIPT_DIR/vendor/$vpkg" ]; then
+    cp -a "$SCRIPT_DIR/vendor/$vpkg/." "/opt/thinksmart-addons/vendor/$vpkg/"
+  fi
 done
 [ -d "$SCRIPT_DIR/tests" ] && cp -a "$SCRIPT_DIR"/tests/test_*.py /opt/thinksmart-addons/
 find /opt/thinksmart/client/1.0.0-self /opt/thinksmart-addons/vendor -maxdepth 6 \( -name '__pycache__' -o -name '*.pyc' -o -name '*.pyo' \) -not -path '*/.venv/*' -exec rm -rf {} + 2>/dev/null || true
@@ -426,6 +430,7 @@ chown -R root:root \
   /opt/thinksmart/client/1.0.0-self \
   /opt/thinksmart-addons/vendor \
   /usr/local/share/thinksmart-{home,qqmusic,monitor,study,tutor,admin,intercom,kiosk}
+chmod -R a+rX /opt/thinksmart-addons/vendor
 compgen -G "/opt/thinksmart-addons/test_*.py" >/dev/null && chown root:root /opt/thinksmart-addons/test_*.py || true
 
 # 4. 系统配置、音频规则、udev 与 systemd 单元

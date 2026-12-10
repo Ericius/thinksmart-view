@@ -181,7 +181,8 @@ def collect_module_files(selected_modules=None) -> list[dict]:
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)
     for vpkg in ("lunar_python", "smbprotocol", "smbclient", "spnego"):
-        add_tree("system", DEV_DIR / "vendor" / vpkg, f"/opt/thinksmart-addons/vendor/{vpkg}", "root")
+        if (DEV_DIR / "vendor" / vpkg).is_dir():
+            add_tree("system", DEV_DIR / "vendor" / vpkg, f"/opt/thinksmart-addons/vendor/{vpkg}", "root")
 
     # 12. configs (systemd units, PipeWire/WirePlumber, udev, PAM; never restarts audio/tunnel units)
     cfg_dir = DEV_DIR / "configs"
@@ -964,9 +965,24 @@ need_intercom_restart = any(
     ))
     for m in MANIFEST
 )
+_SHARED_LIB_MODS = {{
+    '/usr/local/bin/thinksmart_subsonic.py': {{'qqmusic'}},
+    '/usr/local/bin/thinksmart_fnmusic.py': {{'qqmusic'}},
+    '/usr/local/bin/thinksmart_smb_music.py': {{'qqmusic'}},
+    '/usr/local/bin/thinksmart_ota.py': {{'client', 'admin'}},
+    '/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor'}},
+    '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor'}},
+    '/usr/local/bin/thinksmart_wakeword.py': {{'client', 'admin'}},
+    '/usr/local/bin/thinksmart_wakeword_pinyin.txt': {{'client', 'admin'}},
+    '/usr/local/bin/thinksmart_http.py': {{'home', 'client', 'intercom', 'admin', 'qqmusic', 'monitor', 'study', 'tutor'}},
+}}
 extra_unit_mods = set()
 for m in MANIFEST:
     rp_u = m['remote_path']
+    if rp_u in _SHARED_LIB_MODS:
+        extra_unit_mods.update(_SHARED_LIB_MODS[rp_u])
+    elif rp_u.startswith(('/opt/thinksmart-addons/vendor/smbprotocol/', '/opt/thinksmart-addons/vendor/smbclient/', '/opt/thinksmart-addons/vendor/spnego/')):
+        extra_unit_mods.add('qqmusic')
     if rp_u == '/etc/systemd/system/thinksmart-admin-secret.service':
         extra_unit_mods.add('admin')
 for m in MANIFEST:
@@ -1116,6 +1132,10 @@ if MANIFEST or STALE:
         ):
             if os.path.isdir(pyc_root) and not os.path.islink(pyc_root):
                 shutil.rmtree(pyc_root, ignore_errors=True)
+        for v_root, v_dirs, _ in os.walk('/opt/thinksmart-addons/vendor'):
+            if '__pycache__' in v_dirs:
+                shutil.rmtree(os.path.join(v_root, '__pycache__'), ignore_errors=True)
+                v_dirs.remove('__pycache__')
 
     for s in STALE:
         rp = s['remote_path']
