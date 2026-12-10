@@ -177,8 +177,10 @@ class TestTutorAndAdminR86(unittest.TestCase):
                     reserved_keys=[('song.mp3', 512)],
                 )
                 job.run()
-                self.assertEqual(len(job.imported), 1)
-                self.assertEqual(len(job.skipped), 1)
+                # 2026-12-10 Claude: since b55b23a a finished job drops its name lists and keeps the counts
+                res = job.public()
+                self.assertEqual((res['state'], res['imported'], res['skipped'], res['failed_count']), ('done', 1, 1, 0))
+                self.assertEqual([p.name for p in loc.rglob('*') if p.is_file()], ['song.mp3'])   # one copy, no .part left in .incoming
                 self.assertEqual(job.inflight_remaining, 0)
 
                 # Pre-existing at run time (TOCTOU skip) also releases reserved bytes
@@ -190,7 +192,9 @@ class TestTutorAndAdminR86(unittest.TestCase):
                     reserved_keys=[('song.mp3', 512)],
                 )
                 job2.run()
-                self.assertEqual(len(job2.skipped), 1)
+                res = job2.public()
+                self.assertEqual((res['state'], res['imported'], res['skipped'], res['failed_count']), ('done', 0, 1, 0))
+                self.assertEqual([p.name for p in loc.rglob('*') if p.is_file()], ['song.mp3'])   # one copy, no .part left in .incoming
                 self.assertEqual(job2.inflight_remaining, 0)
 
         # EdgeTTS uses --text=<txt> (handles leading dash) and does NOT fall through on failure when active TTS != EdgeTTS

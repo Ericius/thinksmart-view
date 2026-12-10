@@ -174,6 +174,8 @@ def make_app(client: Client, display_ctl=None):
             await cli_sess.close()
         if display is not None and callable(getattr(display, 'close', None)):
             await display.close()
+        if callable(getattr(client, '_close_phase_socket', None)):
+            client._close_phase_socket()
 
     app.on_cleanup.append(_close_session)
 
@@ -621,6 +623,67 @@ def make_app(client: Client, display_ctl=None):
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         return web.json_response({'ok': True, 'screen_off': value})
 
+    async def screensaver_set(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        changes = {k: body[k] for k in ('enabled', 'minutes', 'style', 'night_skip') if k in body}
+        if not changes:
+            return web.json_response({'ok': False, 'error': '缺少屏保参数'}, status=400)
+        try:
+            value = await client.set_screensaver(**changes)
+        except (TypeError, ValueError, OverflowError) as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        return web.json_response({'ok': True, 'screensaver': value})
+
+    async def screensaver_preview(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        raw = await request.text()
+        style = None
+        if raw and raw.strip():
+            try:
+                body = json.loads(raw, parse_constant=_reject_json_const)
+            except (ValueError, TypeError):
+                return web.json_response({'ok': False, 'error': '请求内容无法解析'}, status=400)
+            if not isinstance(body, dict):
+                return web.json_response({'ok': False, 'error': '无效参数'}, status=400)
+            style = body.get('style')
+        try:
+            res = await client.preview_screensaver(style=style)
+        except (TypeError, ValueError) as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        return web.json_response({'ok': True, **res})
+
+    async def screensaver_wake(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        res = await client.wake_screensaver()
+        return web.json_response({'ok': True, **res})
+
+    async def screensaver_keep(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        res = await client.keep_screensaver()
+        return web.json_response({'ok': True, **res})
+
+    async def screensaver_hold(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        raw_hold = body.get('hold', False)
+        if not isinstance(raw_hold, bool):
+            return web.json_response({'ok': False, 'error': 'hold must be a bool'}, status=400)
+        try:
+            res = await client.set_screensaver_hold(raw_hold)
+        except ValueError as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        return web.json_response({'ok': True, **res})
+
     async def volume(request):
         body, err = await _json_dict(request)
         if err is not None:
@@ -1023,6 +1086,11 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_get('/api/rich/context', rich_context)
     app.router.add_post('/api/rich/music', rich_music_control)
     app.router.add_post('/api/screen-off', screen_off)
+    app.router.add_post('/api/screensaver', screensaver_set)
+    app.router.add_post('/api/screensaver/preview', screensaver_preview)
+    app.router.add_post('/api/screensaver/wake', screensaver_wake)
+    app.router.add_post('/api/screensaver/keep', screensaver_keep)
+    app.router.add_post('/api/screensaver/hold', screensaver_hold)
     app.router.add_post('/api/volume', volume)
     app.router.add_post('/api/alarm-volume', alarm_volume)
     app.router.add_post('/api/alarm-tone', alarm_tone)

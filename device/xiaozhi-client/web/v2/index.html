@@ -91,6 +91,25 @@
               <button type="button" data-orient-btn="landscape">横版</button>
             </div></div>
         </div>
+        <div class="grp">屏保</div>
+        <div class="box" id="saverCard">
+          <div class="rw"><div class="lb"><b>纯黑时钟屏保</b><span id="svNote"></span></div>
+            <button class="switch" id="svSwitch" role="switch" aria-checked="true" aria-label="纯黑时钟屏保"><i></i></button></div>
+          <div class="rw" id="svStyleRow"><div class="lb"><b>屏保样式</b><span>横竖屏纯黑护眼</span></div>
+            <div class="sv-style-ctl">
+              <div class="seg" id="svStyleSeg" role="group" aria-label="屏保样式">
+                <button type="button" data-sv-style="classic">大时钟</button>
+                <button type="button" data-sv-style="flip">翻页时钟</button>
+              </div>
+              <button type="button" class="bt sv-prev-btn" id="svPreviewBtn">预览</button>
+            </div></div>
+          <div class="rw col" id="svMinutesRow"><div class="lb"><b>无操作进入屏保</b></div>
+            <div class="opts five" id="svMinutes">
+              <button type="button" data-m="1">1 分钟</button><button type="button" data-m="2">2 分钟</button><button type="button" data-m="3">3 分钟</button><button type="button" data-m="5">5 分钟</button><button type="button" data-m="10">10 分钟</button>
+            </div></div>
+          <div class="rw" id="svNightRow"><div class="lb"><b>夜间关灯自动熄屏</b><span>深夜或关灯后跳过亮屏保，直接纯黑熄屏</span></div>
+            <button class="switch" id="svNightSwitch" role="switch" aria-checked="true" aria-label="夜间关灯自动熄屏"><i></i></button></div>
+        </div>
         <div class="grp">熄屏</div>
         <div class="box">
           <div class="rw"><div class="lb"><b>自动熄屏</b><span id="offNote"></span></div>
@@ -99,7 +118,7 @@
             <button data-m="1">1 分钟</button><button data-m="3">3 分钟</button><button data-m="5">5 分钟</button><button data-m="10">10 分钟</button><button data-m="30">30 分钟</button>
           </div></div>
         </div>
-        <p class="note">碰一下屏幕、走近或叫「你好小智」就亮。</p>
+        <p class="note">屏保时左右滑动可切样式，轻触返回；碰一下屏幕、走近或叫「你好小智」就亮。</p>
       </section>
 
       <section class="sec" data-sec="sound">

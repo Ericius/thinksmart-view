@@ -2554,6 +2554,35 @@ const setDisp = (el, v) => { if (el && el.style.display !== v) el.style.display 
 const setAttr = (el, k, v) => { v = String(v == null ? '' : v); if (el && el.getAttribute(k) !== v) el.setAttribute(k, v); };
 
 function post(msg) { if (framed) window.parent.postMessage(Object.assign({ ts: 'home' }, msg), PARENT); }
+// 给屏保下面那一行的内容：农历（和它是哪天的）、天气（和几点更新的）、主页上正在走的倒计时几点结束
+const saverMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 };
+let lastSaverMetaSig = '', lastSaverHoldSig = '';
+function syncSaverMeta(patch) {
+  if (patch) Object.assign(saverMeta, patch);
+  const sig = JSON.stringify(saverMeta);
+  if (sig === lastSaverMetaSig) return;
+  lastSaverMetaSig = sig;
+  post({ saverMeta: { ...saverMeta } });
+}
+// 2026-12-10 Claude：屏保盖着时主页自己的定时器都停了，天气和农历会一直是旧的。屏保每分钟叫一次，到点才真的去取
+function saverTick() {
+  if (visible || document.hidden) return;
+  if (new Date().toDateString() !== lastDay) tickClock();
+  if (!weatherAt || elapsedSince(weatherAt) > 595) refreshWeather(false);
+}
+function saverTimerAt() {
+  const fx = focusNow(), tx = fx ? null : timerNow();
+  const rem = fx ? fx.rem : (tx && !tx.isSw && tx.t.phase === 'running' ? tx.rem : 0);
+  return rem > 1 ? Math.round(Date.now() / 1000 + rem) : 0;
+}
+function syncSaverHold() {
+  const focus = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'run';
+  const night = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night';
+  const sig = `${focus ? 1 : 0}|${night ? 1 : 0}`;
+  if (sig === lastSaverHoldSig) return;
+  lastSaverHoldSig = sig;
+  post({ saverHold: { focus, night } });
+}
 // restart a one-shot CSS animation class
 function replay(el, cls) { if (!el || !visible) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 let enterT = 0;
@@ -2766,6 +2795,7 @@ function loadCalendar() {            // start-up and day change: back to this mo
     clearTimeout(calRetryT); calRetryT = 0;
     const t = j.today || {};
     $('lunar').innerHTML = esc(t.lunar || '') + (t.year ? `<span class="ly">${t.lunar ? ' · ' : ''}${esc(t.year)}</span>` : '');
+    syncSaverMeta({ lunar: String(t.lunar || ''), day: String(t.date || '') });
     tagItems = (t.tags || []).slice(0, 2);
     upComing = Array.isArray(t.coming) ? t.coming : [];
     renderUpNext();
@@ -3000,6 +3030,7 @@ async function loadWeather(force = false) {
     $('weather').dataset.sky = wKind(n.icon);
     setText($('wTemp'), `${n.temp ?? '--'}°`);
     setText($('wText'), n.text || '');
+    syncSaverMeta({ wxText: String(n.text || ''), wxTemp: n.temp != null && n.temp !== '' ? String(n.temp) : '', wxKind: wKind(n.icon), wxAt: Number(w.updated) || 0 });
     const metas = [];
     if (n.feels != null && n.feels !== '') metas.push(['体感', `${n.feels}°`]);
     if (n.humidity != null && n.humidity !== '') metas.push(['湿度', `${n.humidity}%`]);
@@ -4792,6 +4823,7 @@ function openTimerPage(view = 'setup', tab = '') {
   document.body.classList.toggle('tp-night', view === 'night');
   syncOverlayOpenCls();
   syncNightWatch();
+  syncSaverHold();
   renderTpage();
   syncSecTimer();
   if (!$('modal').classList.contains('show') && !tp.contains(document.activeElement)) tp.focus({ preventScroll: true });
@@ -4810,12 +4842,14 @@ function closeTimerPage() {
   syncOverlayOpenCls();
   if (tp.contains(document.activeElement)) document.activeElement.blur();
   syncNightDim();
+  syncSaverHold();
 }
 function openTimerFull() { openTimerPage('run'); }
 function openFocusFull() { openTimerPage('run'); }
 function openFocusModal(tab = 'focus') { openTimerPage('setup', tab === 'focus' ? 'focus' : 'timer'); }
 function renderTpage() {
   if (!tpOpen()) return;
+  syncSaverHold();
   const v = $('tpage').dataset.view;
   if (v === 'run') renderTpRun(); else if (v === 'night') renderNight(); else renderTpSetup();
 }
@@ -5365,6 +5399,7 @@ async function syncNightDim() {
 }
 function syncNightWatch() {
   syncNightDim();
+  syncSaverHold();
   const want = visible && !document.hidden && tpOpen() && $('tpage').dataset.view === 'night';
   if (want) {
     if (!ntWatchT) ntWatchT = setInterval(() => {
@@ -8046,7 +8081,7 @@ function armAmbient() {
   }
 }
 for (const ev of ['pointerdown', 'touchstart', 'keydown']) addEventListener(ev, armAmbient, { capture: true, passive: true });
-function setVisible(v) {
+function setVisible(v, bySaver = false) {
   v = v && !document.hidden;
   if (v === visible) return;
   visible = v;
@@ -8068,14 +8103,15 @@ function setVisible(v) {
     else syncNightDim();
     if (tlOpen() && ['fx', 'sched'].includes($('toolPage').dataset.tool) && typeof window.resumeStudyTools === 'function') window.resumeStudyTools();
   }
-  else { syncNightDim(); ntDisarm(); resetCalDrag(); cancelHomeScrub(); stopTpRepeat(); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); }
+  else { syncNightDim(); ntDisarm(); resetCalDrag(); cancelHomeScrub(); stopTpRepeat(); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); }
 }
 window.addEventListener('message', e => {
   if (e.origin !== PARENT && e.origin !== 'http://localhost:8090') return;
   if (!framed || e.source !== window.parent) return;
   const d = e.data;
   if (!d || d.ts !== 'home') return;
-  if (typeof d.visible === 'boolean') { parentVisible = d.visible; syncNightDim(); setVisible(parentVisible); }
+  if (typeof d.visible === 'boolean') { parentVisible = d.visible; syncNightDim(); setVisible(parentVisible, !!d.saver); }
+  if (d.saverTick) saverTick();
   if (d.theme === 'light' || d.theme === 'dark') applyTheme(d.theme);
   if (typeof d.notice === 'boolean') document.documentElement.classList.toggle('ts-notice-on', d.notice);   // 顶部提醒胶囊在不在（home_overlay.js 发来）
   if (d.srvBadge && typeof d.srvBadge === 'object') {
