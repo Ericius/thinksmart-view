@@ -71,10 +71,11 @@
   .app{contain:layout style paint;transition:visibility 0s linear 0s}
   html.ts-homeload .app{visibility:hidden!important;pointer-events:none!important;transition:none!important}
   html.ts-xz-covered .app{visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
-  html.ts-xz-covered body>*:not(#tsHomeLayer):not(#tsSubLayer):not(#tsMsgCard):not(#tsVoicePill):not(#tsNotice):not(#sheet):not(#settings):not(#wifi):not(#toast):not(#hud):not(#powerOff):not(#ring):not(#tsRotCover):not(#tsVoiceCard):not(#tsOrHint):not(.tskb-dock):not(style):not(script){visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
+  html.ts-xz-covered body>*:not(#tsHomeLayer):not(#tsSubLayer):not(#tsSaverLayer):not(#tsMsgCard):not(#tsVoicePill):not(#tsNotice):not(#sheet):not(#settings):not(#wifi):not(#toast):not(#hud):not(#powerOff):not(#ring):not(#tsRotCover):not(#tsVoiceCard):not(#tsOrHint):not(.tskb-dock):not(style):not(script){visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
   #settings,#wifi,#sheet{z-index:9200}
   #wifi{z-index:9205}
   #sheet{z-index:9210}
+  #tsSaverLayer{z-index:9350}
   #toast{z-index:9820}
   #hud{z-index:9850}
   #powerOff{z-index:9900}
@@ -258,6 +259,78 @@
   html.ts-portrait.ts-rot270 #tsVoiceCard.show{transform:rotate(-90deg) translate3d(-50%,calc(16px + var(--isl-y,0px)),0)}
   html.ts-portrait #tsVoiceCard .vc-a{max-height:432px}
 
+  /* ===== 纯黑时钟屏保（大时钟 / 翻页时钟，横屏、竖屏各一套尺寸；息屏时同一画面压暗）=====
+     2026-12-10 Claude 重新设计：数字是自己画的（svGlyph），按这块 1280×800 的屏定尺寸，不靠设备字体。
+     .guard = 退出屏保后的透明挡板：这一下点击只用来退出，不许落到下面的页面上（留言卡、提示胶囊也算，所以它在最上层）。 */
+  #tsSaverLayer{position:fixed;inset:0;z-index:9350;background:#000!important;color:var(--sv-ink);display:flex;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;contain:strict;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:none;transition:opacity .22s ease,visibility 0s linear .22s;font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;--sv-ink:#f4f5f7;--sv-t1:#d3d8e1;--sv-t2:#8d95a3;--sv-acc:#f7b469;--sv-w:1148px;--sv-dw:236px;--sv-dh:396px;--sv-dg:30px;--sv-cw:566px;--sv-ch:500px;--sv-cr:38px}
+  #tsSaverLayer,#tsSaverLayer *{box-sizing:border-box}
+  #tsSaverLayer.on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .4s ease}
+  #tsSaverLayer.guard{visibility:visible;pointer-events:auto;z-index:9995}
+  #tsSaverLayer.blank-dim{transition:none}
+  #tsSaverLayer[data-style="flip"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
+  html.ts-portrait #tsSaverLayer{inset:auto;left:0;top:0;width:100vh;height:100vw;transform-origin:0 0;transform:translateX(100vw) rotate(90deg)}
+  html.ts-portrait.ts-rot270 #tsSaverLayer{transform:translateY(100vh) rotate(-90deg)}
+  html.ts-portrait #tsSaverLayer[data-style="classic"]{--sv-w:644px;--sv-dw:302px;--sv-dh:462px;--sv-dg:40px}
+  html.ts-portrait #tsSaverLayer[data-style="flip"]{--sv-w:664px;--sv-dw:236px;--sv-dh:370px;--sv-dg:26px;--sv-cw:664px;--sv-ch:486px}
+  #tsSaverLayer.night{--sv-ink:#a29a8c;--sv-t1:#837c70;--sv-t2:#625d54;--sv-acc:#a9713a}
+  .ts-sv-stage{flex:none;width:var(--sv-w);transform:translate3d(var(--sv-dx,0px),var(--sv-dy,0px),0);transition:opacity .22s ease,transform .65s ease}
+  #tsSaverLayer.blank-dim .ts-sv-stage{opacity:.46;transition:none}
+  #tsSaverLayer.blank-dim.night-dim .ts-sv-stage{opacity:.32}
+  html.ts-saver-on #tsVoiceCard,html.ts-saver-on #tsMsgCard,html.ts-saver-on #tsOrHint{opacity:0!important;visibility:hidden!important;pointer-events:none!important;transition:none!important}
+  html.ts-saver-on #tsRotCover{background:#000!important}
+  .ts-sv-classic,.ts-sv-flip{display:none}
+  .ts-sv-d{display:flex;gap:var(--sv-dg)}
+  .ts-sv-d svg{display:block;flex:none;width:var(--sv-dw);height:var(--sv-dh)}
+  /* 大时钟 */
+  #tsSaverLayer[data-style="classic"] .ts-sv-classic{display:flex;align-items:center;justify-content:space-between}
+  .ts-sv-col{display:flex;flex-direction:column;gap:104px;color:var(--sv-acc)}
+  .ts-sv-col i{display:block;width:42px;height:42px;border-radius:50%;background:currentColor}
+  html.ts-portrait #tsSaverLayer[data-style="classic"] .ts-sv-classic{flex-direction:column;gap:52px}
+  html.ts-portrait #tsSaverLayer .ts-sv-col{display:none}
+  html.ts-portrait #tsSaverLayer .ts-sv-mm{color:var(--sv-acc)}
+  /* 翻页时钟 */
+  #tsSaverLayer[data-style="flip"] .ts-sv-flip{display:flex;justify-content:space-between}
+  html.ts-portrait #tsSaverLayer[data-style="flip"] .ts-sv-flip{flex-direction:column;gap:26px}
+  .ts-sv-card{position:relative;flex:none;width:var(--sv-cw);height:var(--sv-ch);perspective:1500px}
+  .ts-sv-card::after{content:"";position:absolute;left:0;right:0;top:calc(50% - 2px);height:4px;background:#000;z-index:6;pointer-events:none}
+  .ts-sv-half{position:absolute;left:0;right:0;height:50%;overflow:hidden;-webkit-backface-visibility:hidden;backface-visibility:hidden}
+  .ts-sv-top,.ts-sv-ft{top:0;border-radius:var(--sv-cr) var(--sv-cr) 0 0;background:linear-gradient(#27292e,#1b1d21);box-shadow:inset 0 1px 0 #3b3e45}
+  .ts-sv-bot,.ts-sv-fb{bottom:0;border-radius:0 0 var(--sv-cr) var(--sv-cr);background:linear-gradient(#131417,#1c1e22)}
+  .ts-sv-half .ts-sv-d{position:absolute;left:0;right:0;height:200%;align-items:center;justify-content:center}
+  .ts-sv-top .ts-sv-d,.ts-sv-ft .ts-sv-d{top:0}
+  .ts-sv-bot .ts-sv-d,.ts-sv-fb .ts-sv-d{bottom:0;opacity:.93}
+  .ts-sv-half .ts-sv-d svg.n1{width:calc(var(--sv-dw) * .66)}
+  .ts-sv-pin-l,.ts-sv-pin-r{position:absolute;top:calc(50% - 26px);width:12px;height:52px;border-radius:4px;background:linear-gradient(90deg,#0b0b0c,#34373e 45%,#15161a);box-shadow:0 0 0 3px #000;z-index:7;pointer-events:none}
+  .ts-sv-pin-l{left:-3px}.ts-sv-pin-r{right:-3px}
+  .ts-sv-ft{transform-origin:50% 100%;z-index:4;display:none}
+  .ts-sv-fb{transform-origin:50% 0%;transform:rotateX(90deg);z-index:5;display:none}
+  .ts-sv-ft::after,.ts-sv-fb::after{content:"";position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
+  @keyframes tsSvFlipTop{0%{transform:rotateX(0deg)}100%{transform:rotateX(-90deg)}}
+  @keyframes tsSvFlipBot{0%{transform:rotateX(90deg)}66%{transform:rotateX(0deg)}82%{transform:rotateX(7deg)}100%{transform:rotateX(0deg)}}
+  @keyframes tsSvShade{0%{opacity:0}100%{opacity:.6}}
+  .ts-sv-card.flipping .ts-sv-ft{display:block;animation:tsSvFlipTop .26s ease-in forwards}
+  .ts-sv-card.flipping .ts-sv-ft::after{animation:tsSvShade .26s ease-in forwards}
+  .ts-sv-card.flipping .ts-sv-fb{display:block;animation:tsSvFlipBot .38s ease-out .25s both}
+  .ts-sv-card.flipping .ts-sv-fb::after{animation:tsSvShade .24s ease-in .25s reverse both}
+  #tsSaverLayer.blank-dim .ts-sv-card.flipping .ts-sv-ft,#tsSaverLayer.blank-dim .ts-sv-card.flipping .ts-sv-fb{display:none!important;animation:none!important}
+  #tsSaverLayer.night .ts-sv-half{filter:brightness(.62)}
+  /* 下面一行：左边日期农历，右边天气和要留意的事 */
+  .ts-sv-foot{display:flex;justify-content:space-between;align-items:flex-start;margin-top:60px}
+  #tsSaverLayer[data-style="flip"] .ts-sv-foot{margin-top:42px;padding:0 8px}
+  .ts-sv-fl,.ts-sv-fr{flex:none;display:flex;flex-direction:column;gap:8px}
+  .ts-sv-fr{align-items:flex-end}
+  .ts-sv-f1,.ts-sv-f3{display:flex;align-items:center;gap:13px;height:46px;font-size:37px;line-height:46px;color:var(--sv-t1);white-space:nowrap}
+  .ts-sv-f2,.ts-sv-f4{display:flex;align-items:center;gap:26px;height:36px;font-size:26px;line-height:36px;color:var(--sv-t2);white-space:nowrap}
+  .ts-sv-f3 svg{flex:none;width:42px;height:42px;color:var(--sv-acc)}
+  .ts-sv-neg{display:inline-block;width:.42em;height:3px;margin:0 .1em .3em 0;background:currentColor;vertical-align:baseline}
+  .ts-sv-it{display:inline-flex;align-items:center;gap:9px;font-variant-numeric:tabular-nums}
+  .ts-sv-it svg{flex:none;width:25px;height:25px}
+  .ts-sv-it.hot{color:var(--sv-acc)}
+  .ts-sv-pill{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);padding:0 24px;border-radius:999px;background:#1b1d22;box-shadow:inset 0 0 0 1px #33363e;color:#e6e9ef;font-size:20px;line-height:46px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .2s ease;white-space:nowrap}
+  html.ts-portrait #tsSaverLayer .ts-sv-pill{bottom:18px}
+  .ts-sv-pill.show{opacity:1}
+  #tsSaverLayer.blank-dim .ts-sv-pill{display:none!important}
+
   /* 卡片本体：胶囊里和小麦对话里同一套 */
   .rc{border-radius:22px;background:var(--inset);box-shadow:inset 0 0 0 1px var(--line);padding:16px 18px;font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;color:var(--t1)}
   .msg-rich .rc{background:var(--ctl)}
@@ -389,7 +462,7 @@
   }
 
   /* ---------------- message card (unread phone messages, until 「收到」) ---------------- */
-  let card = null, dismissInboxById = () => {}, triggerInboxPoll = () => {}, isHomeActiveView = () => false, syncInboxSchedule = () => {}, stopOverlayClip = () => {};
+  let card = null, dismissInboxById = () => {}, triggerInboxPoll = () => {}, isHomeActiveView = () => false, isSaverOn = () => false, syncInboxSchedule = () => {}, stopOverlayClip = () => {}, inboxUnread = () => ({ n: 0, due: false });
   if (!framed) {
     card = document.createElement('div'); card.id = 'tsMsgCard'; card.setAttribute('role', 'alert');
     card.innerHTML = `<div class="tm-b"><div class="tm-h"><span class="tm-tag">${msgIco}新留言</span><span id="tsMsgMeta"></span></div><div class="tm-t" id="tsMsgText"></div></div><button id="tsMsgAck">收到</button><button id="tsMsgDismiss" style="display:none">收到</button>`;
@@ -399,14 +472,15 @@
     function armInboxTimer(ms) {
       clearTimeout(inboxTimer); inboxTimer = 0; inboxNextDue = 0;
       if (document.hidden) return;
-      const delay = ms !== undefined ? ms : (isHomeActiveView() ? 30000 : 5000);
+      const slow = isHomeActiveView() || isSaverOn();
+      const delay = ms !== undefined ? ms : (slow ? 30000 : 5000);
       inboxNextDue = Date.now() + delay;
       inboxTimer = setTimeout(() => { inboxTimer = 0; inboxNextDue = 0; pollInbox(); }, delay);
     }
     syncInboxSchedule = () => {
       if (document.hidden) { clearTimeout(inboxTimer); inboxTimer = 0; inboxNextDue = 0; return; }
       if (!inboxTimer) armInboxTimer();
-      else if (!isHomeActiveView() && inboxNextDue - Date.now() > 5000) armInboxTimer(5000);
+      else if (!(isHomeActiveView() || isSaverOn()) && inboxNextDue - Date.now() > 5000) armInboxTimer(5000);
     };
     const settleMessage = () => {
       clearTimeout(msgStillTimer); card.classList.remove('settled');
@@ -436,7 +510,9 @@
       } finally { clearTimeout(timer); }
     }
     const pad = n => String(n).padStart(2, '0');
+    inboxUnread = () => { const n = Math.max(unreadTotal, unreadCache.length); return { n, due: unreadCache.length > 0 && unreadCache.every(x => x.due) }; };
     function renderUnreadCard() {
+      if (typeof window.__tsSaverFoot === 'function') window.__tsSaverFoot();   // 屏保盖着留言卡，改在屏保下面提示还有几条没看
       if (playingVoiceItem && unreadCache.length > 0 && unreadCache[0].id !== playingVoiceItem.id && Number(unreadCache[0].at || 0) >= Number(playingVoiceItem.at || 0)) {
         clearTimeout(voiceDismissTimer); voiceDismissTimer = 0;
         playingVoiceItem = null;
@@ -598,6 +674,7 @@
       }
       const targetId = shownMsg;
       const targetItem = unreadCache.find(x => x.id === targetId) || null;
+      if (typeof window.__tsWakeSaver === 'function') window.__tsWakeSaver();
       retryMsgId = null;
       msgBusy = true;
       msgAckEl.disabled = true;
@@ -677,6 +754,7 @@
 
   let homeOk = false, readyTimer = 0;
   let subOpen = false, subUrl = '', subShowTimer = 0, activeSub = null;
+  let saverShown = false;
   const subEntries = new Map(), subPauseTimers = new Map(), subEvictTimers = new Map();
   const BUSY = new Set(['listening', 'thinking', 'speaking']);
   const AUDIO_BUSY = new Set(['connecting', 'listening', 'thinking', 'speaking']);
@@ -688,7 +766,8 @@
     fetch('/api/wake', { method: 'POST' }).then(r => { if (!r.ok) throw new Error('wake'); }).catch(() => say('小智没有响应，过几秒再试'));
   }
   const sheetOpen = () => !!(getSettings()?.classList.contains('on') || getWifi()?.classList.contains('on') || $('sheet')?.classList.contains('on'));
-  isHomeActiveView = () => homeOk && !subOpen && !sheetOpen();
+  isHomeActiveView = () => homeOk && !subOpen && !sheetOpen() && !saverShown;
+  isSaverOn = () => saverShown;
 
   // 灵动胶囊：小麦被叫醒时出现在当前画面最上面；有话就长成卡片（#tsVoiceCard），胶囊收起
   const ORB = '<span class="vp-orb" aria-hidden="true"><u></u><i></i><i></i></span>';
@@ -843,7 +922,7 @@
     const send = () => {
       if (lastHomeVis === vis) return;
       lastHomeVis = vis;
-      try { frame.contentWindow?.postMessage({ ts: 'home', visible: vis }, HOME); } catch (e) {}
+      try { frame.contentWindow?.postMessage({ ts: 'home', visible: vis, saver: !vis && saverShown }, HOME); } catch (e) {}
     };
     if (vis || immediate) send();
     else homeVisTimer = setTimeout(send, 150);
@@ -862,8 +941,11 @@
   function apply() {
     if (homeOk) root.classList.remove('ts-homeload');
     root.classList.toggle('ts-home', homeOk);
-    root.classList.toggle('ts-xz-covered', homeOk || subOpen || root.classList.contains('ts-homeload'));
-    syncHomeVis(homeOk && !subOpen && !sheetOpen());
+    root.classList.toggle('ts-xz-covered', homeOk || subOpen || saverShown || root.classList.contains('ts-homeload'));
+    syncHomeVis(homeOk && !subOpen && !sheetOpen() && !saverShown);
+    if (subOpen && activeSub && activeSub.ready) {
+      syncSubVis(activeSub, !saverShown && !sheetOpen(), !saverShown);
+    }
     syncInboxSchedule();
     // 2026-12-06 Claude r26：syncVoiceCard 声明在下面「重力感应」那段 try { } 里（严格模式下只在块内可见），这里写
     // `vcSync === syncVoiceCard` 每次都抛 ReferenceError：loadHome() 走不到 frame.src，屏幕一直停在「主页正在打开…」。
@@ -1498,12 +1580,13 @@
         matchedSub.ready = true;
         matchedSub.loading = false;
         matchedSub.failed = false;
+        matchedSub.saverHold = false;
         if (subOpen && activeSub === matchedSub) {
           clearTimeout(subShowTimer);
           subErr.classList.remove('show');
           subLayer.classList.add('ready');
           syncSubOpaque(true);
-          syncSubVis(matchedSub, true, true);
+          syncSubVis(matchedSub, !saverShown, true);
           if (matchedSub.pendingCmd) {
             const cmdToSend = matchedSub.pendingCmd; matchedSub.pendingCmd = '';
             try { matchedSub.frame.contentWindow?.postMessage({ ts: 'sub', cmd: cmdToSend }, matchedSub.origin); } catch (e) {}
@@ -1511,6 +1594,11 @@
         } else {
           syncSubVis(matchedSub, false, true);
         }
+        return;
+      }
+      if (d?.ts === 'sub' && d.cmd === 'saverHold') {       // 扫码登录、静默伴写：看着屏幕但不会去碰它，先不进屏保
+        matchedSub.saverHold = !!d.on;
+        if (typeof window.__tsSyncScreensaver === 'function') window.__tsSyncScreensaver();
         return;
       }
       if (subOpen && activeSub === matchedSub) {
@@ -1522,7 +1610,7 @@
     if (e.origin !== HOME || e.source !== frame.contentWindow) return;
     const d = e.data;
     if (!d || d.ts !== 'home') return;
-    if (d.ready) { homeOk = true; lastHomeVis = null; noticeKey = ''; lastSrvBadgeSig = ''; srvBadgeEtag = ''; clearTimeout(readyTimer); clearTimeout(bootRetryTimer); apply(); scheduleIdlePrewarm(); pollServerBadge(); return; }
+    if (d.ready) { homeOk = true; lastHomeVis = null; if (typeof window.__tsSaverHold === 'function') window.__tsSaverHold({}); noticeKey = ''; lastSrvBadgeSig = ''; srvBadgeEtag = ''; clearTimeout(readyTimer); clearTimeout(bootRetryTimer); apply(); scheduleIdlePrewarm(); pollServerBadge(); return; }
     if (d.cmd === 'xiaozhiPrewarm') {
       if (!isBusy() && !document.body.classList.contains('ringing')) {
         const u = window.__tsUi;
@@ -1540,6 +1628,10 @@
       openSub(d.url, d.subCmd);
     } else if (d.cmd === 'brightness') {
       openUnifiedSettings(true);
+    } else if (d.ts === 'home' && d.saverMeta && typeof window.__tsSaverMeta === 'function') {
+      window.__tsSaverMeta(d.saverMeta);
+    } else if (d.ts === 'home' && d.saverHold && typeof window.__tsSaverHold === 'function') {
+      window.__tsSaverHold(d.saverHold);
     } else if (d.cmd === 'sun') {
       setSun(d.rise, d.set);
     } else if (d.cmd === 'inboxAck' && typeof d.id === 'string') {
@@ -1586,6 +1678,7 @@
       if (curState === 'speaking' || curState === 'idle' || curState === 'thinking') scheduleVoiceSrvCheck(curState);
     }
     onBodyVoiceMut();
+    if (typeof window.__tsSyncScreensaver === 'function') window.__tsSyncScreensaver();
     if (!AUDIO_BUSY.has(curState) && !document.body.classList.contains('ringing')) return;
     stopOverlayClip();
     try { frame.contentWindow?.postMessage({ ts: 'home', stopClip: true }, HOME); } catch (e) {}
@@ -1640,6 +1733,7 @@
     root.classList.toggle('ts-rot270', o === 'p270');
     syncVoicePill();
     syncNotice();
+    if (typeof window.__tsSaverTurn === 'function') window.__tsSaverTurn();
   }
   // 转完以后卡片跟着转
   function orSyncVoiceView() {
@@ -2267,7 +2361,7 @@
   });
   function syncVoiceCard() {
     const busy = isBusy(), st = document.body.dataset.state || 'idle';
-    const want = !document.body.classList.contains('ringing') && !!xzBox && !chatOpen() && (busy || !sheetOpen());
+    const want = !saverShown && !document.body.classList.contains('ringing') && !!xzBox && !chatOpen() && (busy || !sheetOpen());
     if (!want) { const wasShown = vcShown; vcShow(false); syncVoicePill(); if (!wasShown) syncNotice(); return; }
     if (!busy && !vcShown && vcClosed) { syncVoicePill(); syncNotice(); return; }
     let all = [...xzBox.querySelectorAll('.msg:not(.pending)')];
@@ -2452,6 +2546,368 @@
   orSetClasses(orWanted());
   orSchedule(500);
   } catch (e) { if (window.console && console.error) console.error('[home_overlay]', e); }
+
+  /* ===== 纯黑时钟屏保（大时钟 / 翻页时钟 + 息屏同步时钟）===== */
+  try {
+  // 2026-12-10 Claude：钟面数字自己画（等粗线条，像路牌字），不靠设备字体。svGlyph(字, 宽, 高, 笔画粗) 返回 SVG 内容
+  const svGlyph = (() => {
+    const n = v => Math.round(v * 10) / 10, K = .6;      // K：转角比正圆（.5523）略方
+    const q = (ax, ay, cx, cy, bx, by) => `C${n(ax + (cx - ax) * K)} ${n(ay + (cy - ay) * K)} ${n(bx + (cx - bx) * K)} ${n(by + (cy - by) * K)} ${n(bx)} ${n(by)}`;
+    const oval = (l, t, r, b) => { const mx = (l + r) / 2, my = (t + b) / 2; return `M${n(l)} ${n(my)}${q(l, my, l, t, mx, t)}${q(mx, t, r, t, r, my)}${q(r, my, r, b, mx, b)}${q(mx, b, l, b, l, my)}Z`; };
+    const rect = (x0, y0, x1, y1) => `M${n(x0)} ${n(y0)}H${n(x1)}V${n(y1)}H${n(x0)}Z`;
+    return (ch, W, H, S) => {
+      const h = S / 2, L = h, R = W - h, T = h, B = H - h, M = W / 2, o = H * .011, rx = (R - L) / 2;
+      let st = '', fl = '';                              // st：按中心线描边的部分；fl：直接填的部分
+      const six = turn => {                              // 9 就是 6 转 180 度
+        const f = turn ? (x, y) => [W - x, H - y] : (x, y) => [x, y];
+        const Q = (a, c, b) => q(...f(...a), ...f(...c), ...f(...b)), P = (c, a) => { const [x, y] = f(...a); return `${c}${n(x)} ${n(y)}`; };
+        const t6 = H * .392, my = (t6 + B) / 2, ry = rx * 1.06, d = W * .03;
+        return P('M', [L, my]) + Q([L, my], [L, t6], [M, t6]) + Q([M, t6], [R, t6], [R, my]) + Q([R, my], [R, B], [M, B]) + Q([M, B], [L, B], [L, my]) + 'Z'
+          + P('M', [R - d, T + ry * .93]) + Q([R - d, T + ry * .93], [R - d, T], [M + W * .012, T]) + Q([M + W * .012, T], [L, T], [L, T + ry * 1.12]) + P('L', [L, my]);
+      };
+      if (ch === '0') {
+        const ry = rx * 1.14;
+        st = `M${n(L)} ${n(T + ry)}${q(L, T + ry, L, T, M, T)}${q(M, T, R, T, R, T + ry)}V${n(B - ry)}${q(R, B - ry, R, B, M, B)}${q(M, B, L, B, L, B - ry)}Z`;
+      } else if (ch === '1') {
+        const xs = W * .575, x0 = W * .2, y0 = H * .205;
+        fl = rect(xs - h, o, xs + h, H - o) + `M${n(xs - h)} ${n(o)}H${n(xs)}V${n(o + S * 1.24)}L${n(x0)} ${n(y0 + S * 1.02)}V${n(y0)}Z`;
+      } else if (ch === '2') {
+        const d = W * .012, r = R - d, y = T + rx, x0 = W * .035, yb = H - o, fx = W * .355, fy = H * .735;
+        const u0 = x0 + h * .55 - fx, v0 = yb - fy, ul = Math.hypot(u0, v0), ux = u0 / ul, uy = v0 / ul, nx = uy * h, ny = -ux * h;   // 斜腿的方向和半个笔画宽
+        const lx = fx - nx, ly = fy - ny, gx = fx + nx, gy = fy + ny;
+        st = `M${n(L + d)} ${n(T + rx * .96)}${q(L + d, T + rx * .96, L + d, T, M, T)}${q(M, T, r, T, r, y)}C${n(r)} ${n(y + H * .165)} ${n(fx - ux * H * .2)} ${n(fy - uy * H * .2)} ${n(fx)} ${n(fy)}`;
+        fl = `M${n(lx - ux)} ${n(ly - uy)}L${n(x0)} ${n(ly + (x0 - lx) / ux * uy)}V${n(yb)}H${n(W * .985)}V${n(yb - S)}H${n(gx + (yb - S - gy) / uy * ux)}L${n(gx - ux)} ${n(gy - uy)}Z`;
+      } else if (ch === '3') {
+        const ym = H * .474, d = W * .035, m2 = M * .98, a = (ym - T) / 2, b = (B - ym) / 2, xb = W * .34;
+        st = `M${n(L + d)} ${n(T + a * 1.02)}${q(L + d, T + a * 1.02, L + d, T, m2, T)}${q(m2, T, R - d, T, R - d, T + a)}${q(R - d, T + a, R - d, ym, m2, ym)}H${n(xb)}`
+          + `M${n(xb)} ${n(ym)}H${n(m2)}${q(m2, ym, R, ym, R, ym + b)}${q(R, ym + b, R, B, M, B)}${q(M, B, L, B, L, B - b)}`;
+      } else if (ch === '4') {
+        const xs = W * .715, yb = H * .742, y0 = yb - h, y1 = yb + h, xl = W * .012, ox = xs - h * .55, oy = y0 + S * .12;
+        const dx = xl - ox, dy = oy - o, len = Math.hypot(dx, dy), m = dy / dx, px = ox + dy / len * S, py = o - dx / len * S, xi = xs - h;   // 斜边内侧
+        fl = `M${n(xs + h)} ${n(o)}V${n(y0)}H${n(W * .99)}V${n(y1)}H${n(xs + h)}V${n(H - o)}H${n(xi)}V${n(y1)}H${n(xl)}V${n(oy)}L${n(ox)} ${n(o)}Z`
+          + `M${n(xi)} ${n(py + (xi - px) * m)}L${n(px + (y0 - py) / m)} ${n(y0)}H${n(xi)}Z`;
+      } else if (ch === '5') {
+        const xs = W * .062 + h, t5 = H * .405, my = (t5 + B) / 2, fat = S / W > .22, sag = S * (fat ? .18 : .46);
+        const y0 = t5 + sag, cx = W * .12, cy = -sag * .8, cl = Math.hypot(cx, cy);
+        const sx = xs + h + cy / cl * h;                 // 下面的弯从竖笔的右下角接出来
+        st = `M${n(sx)} ${n(y0)}C${n(sx + cx)} ${n(y0 + cy)} ${n(M - W * .11)} ${n(t5)} ${n(M + W * .02)} ${n(t5)}${q(M + W * .02, t5, R, t5, R, my)}${q(R, my, R, B, M, B)}${q(M, B, L, B, L, B - (B - my) * .98)}`;
+        const ye = fat ? H * .535 : y0 + cx / cl * h, e = xs + h, g = M + W * .02, i5 = t5 + h;   // 竖笔末端 ye：粗体落在翻页中缝下面一点，不和缝重合
+        fl = rect(xs - h, o, W * .925, o + S) + rect(xs - h, o, e, ye)
+          + `M${n(e - 1)} ${n(t5)}H${n(g)}V${n(i5)}C${n(g - (g - e) * .5)} ${n(i5)} ${n(e + (g - e) * .36)} ${n(i5 + (ye - i5) * .42)} ${n(e)} ${n(ye)}H${n(e - 1)}Z`;   // 内侧圆顺地接上弯
+      } else if (ch === '6') st = six(false);
+      else if (ch === '9') st = six(true);
+      else if (ch === '7') {
+        const x1 = W * .975, lx = W * .24, y0 = o + h, y1 = H - o;
+        let w = S; for (let i = 0; i < 4; i++) w = S * 1.03 / Math.sin(Math.atan2(y1 - y0, x1 - lx - w));   // 斜腿在底边上的宽度
+        fl = `M${n(W * .03)} ${n(o)}H${n(x1)}V${n(y0)}L${n(lx + w)} ${n(y1)}H${n(lx)}L${n(x1 - w - (x1 - lx - w) / (y1 - y0) * h)} ${n(o + S)}H${n(W * .03)}Z`;
+      } else if (ch === '8') st = oval(L + W * .04, T, R - W * .04, H * .474) + oval(L, H * .474, R, B);
+      return (fl ? `<path d="${fl}" fill="currentColor"/>` : '') + (st ? `<path d="${st}" fill="none" stroke="currentColor" stroke-width="${n(S)}" stroke-linejoin="round"/>` : '');
+    };
+  })();
+  // 样式 + 方向 → 数字的画布宽、高、笔画粗（显示时高度压到 .94，横笔比竖笔略细，看着才一样粗）
+  const SV_GEO = { cl: [236, 421.3, 44], cp: [302, 491.5, 54], fl: [224, 400, 60], fp: [236, 393.6, 62] };
+  const svGlyphs = new Map();
+  const svPut = (el, val, geo) => {
+    const sig = geo + val;
+    if (!el || el.dataset.sig === sig) return;
+    el.dataset.sig = sig;
+    el.innerHTML = [...val].map(ch => {
+      const k = geo + ch;
+      if (!svGlyphs.has(k)) {
+        const [W, H, S] = SV_GEO[geo], one = ch === '1' && geo[0] === 'f';   // 翻页卡片里「1」收窄，两个数字一起居中
+        svGlyphs.set(k, `<svg${one ? ' class="n1"' : ''} viewBox="${one ? W * .1 : 0} 0 ${one ? W * .66 : W} ${H}" preserveAspectRatio="none" aria-hidden="true">${svGlyph(ch, W, H, S)}</svg>`);
+      }
+      return svGlyphs.get(k);
+    }).join('');
+  };
+  const svIcon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const SV_CL = '<path d="M7 14.6h9.7a3.7 3.7 0 0 0 .5-7.37 5.4 5.4 0 0 0-10.35.9A3.25 3.25 0 0 0 7 14.6z"/>';
+  const SV_WX = {
+    sun: svIcon('<circle cx="12" cy="12" r="4.3"/><path d="M12 2.7v2.1M12 19.2v2.1M2.7 12h2.1M19.2 12h2.1M5.42 5.42l1.5 1.5M17.08 17.08l1.5 1.5M5.42 18.58l1.5-1.5M17.08 6.92l1.5-1.5"/>'),
+    moon: svIcon('<path d="M20 14.3A8.3 8.3 0 1 1 9.7 4 6.7 6.7 0 0 0 20 14.3z"/>'),
+    partly: svIcon('<path d="M12.6 7.5a3.7 3.7 0 1 1 5.6 3.9M16 1.9v1.3M22.2 7.6h-1.3M20.3 3.3l-.9.9M11.7 3.3l.9.9"/><path d="M6.4 20.3h8.9a3.4 3.4 0 0 0 .45-6.77 4.95 4.95 0 0 0-9.5.83 2.98 2.98 0 0 0 .15 5.94z"/>'),
+    partlyN: svIcon('<path d="M20.9 9.5a4.7 4.7 0 0 1-2.8 2M12.4 6.7a4.8 4.8 0 0 1 4-3.8 3.9 3.9 0 0 0 4.5 6.6"/><path d="M6.4 20.3h8.9a3.4 3.4 0 0 0 .45-6.77 4.95 4.95 0 0 0-9.5.83 2.98 2.98 0 0 0 .15 5.94z"/>'),
+    cloud: svIcon('<path d="M6.9 18.3h10.3a4 4 0 0 0 .53-7.96 5.85 5.85 0 0 0-11.2.98A3.5 3.5 0 0 0 6.9 18.3z"/>'),
+    rain: svIcon(SV_CL + '<path d="M8.4 17.6l-1 2.7M12.4 17.6l-1 2.7M16.4 17.6l-1 2.7"/>'),
+    thunder: svIcon(SV_CL + '<path d="M12.9 13.2l-2.5 4.1h3.4l-2 3.9"/>'),
+    snow: svIcon(SV_CL + '<path stroke-width="2.5" d="M8 18.2h.01M12 20.2h.01M16 18.2h.01"/>'),
+    fog: svIcon('<path d="M6.5 6.6h9M3.6 10.4h14.8M6 14.2h14.4M4.4 18h11.2"/>'),
+    dust: svIcon('<path d="M3.4 9.4h10.4a2.6 2.6 0 1 0-2.5-3.3M3.4 13.1h14.8a2.6 2.6 0 1 1-2.5 3.3M3.4 16.8h7.4a2.1 2.1 0 1 1-2 2.7"/>'),
+  };
+  const SV_ALARM = svIcon('<circle cx="12" cy="13" r="7.3"/><path d="M12 9.2V13l2.7 1.7M4.1 5.7l2.6-2.2M19.9 5.7l-2.6-2.2"/>');
+  const SV_MAIL = svIcon('<rect x="3.6" y="5.6" width="16.8" height="12.8" rx="2.6"/><path d="M4.7 7.5l7.3 5.7 7.3-5.7"/>');
+
+  const svCardHtml = id => `<div class="ts-sv-card" id="${id}">${['top', 'bot', 'ft', 'fb'].map(k => `<div class="ts-sv-half ts-sv-${k}"><span class="ts-sv-d"></span></div>`).join('')}<i class="ts-sv-pin-l" aria-hidden="true"></i><i class="ts-sv-pin-r" aria-hidden="true"></i></div>`;
+  const svEl = document.createElement('div');
+  svEl.id = 'tsSaverLayer';
+  svEl.dataset.style = 'flip';
+  svEl.setAttribute('role', 'region');
+  svEl.setAttribute('aria-label', '纯黑时钟屏保');
+  svEl.innerHTML = `<div class="ts-sv-stage" id="tsSvStage">`
+    + `<div class="ts-sv-classic"><span class="ts-sv-d ts-sv-hh" id="tsSvCH"></span><span class="ts-sv-col" aria-hidden="true"><i></i><i></i></span><span class="ts-sv-d ts-sv-mm" id="tsSvCM"></span></div>`
+    + `<div class="ts-sv-flip">${svCardHtml('tsSvCardH')}${svCardHtml('tsSvCardM')}</div>`
+    + `<div class="ts-sv-foot"><div class="ts-sv-fl"><div class="ts-sv-f1" id="tsSvF1"></div><div class="ts-sv-f2" id="tsSvF2"></div></div>`
+    + `<div class="ts-sv-fr"><div class="ts-sv-f3" id="tsSvF3"></div><div class="ts-sv-f4" id="tsSvF4"></div></div></div>`
+    + `</div><div class="ts-sv-pill" id="tsSvPill"></div>`;
+  document.body.appendChild(svEl);
+
+  const svStage = $('tsSvStage'), svCH = $('tsSvCH'), svCM = $('tsSvCM'), svCardH = $('tsSvCardH'), svCardM = $('tsSvCardM');
+  const svF1 = $('tsSvF1'), svF2 = $('tsSvF2'), svF3 = $('tsSvF3'), svF4 = $('tsSvF4'), svPill = $('tsSvPill');
+  const SV_WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+  const svPad = n => String(n).padStart(2, '0');
+  let svPhase = 'awake', svNight = false, svIsPreview = false, svStyleOverride = '', svTickT = 0, svPillT = 0, svSwallowUntil = 0, svLocalWakeUntil = 0;
+  let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false };
+  let svLastShiftMin = -1, svCounting = false, svAskedAt = 0, svPtr = null, svGuardT = 0, svShield = false;
+
+  const svCfg = () => {
+    const raw = window.__tsUi?.status?.screensaver;
+    return raw && typeof raw === 'object' ? raw : { enabled: true, minutes: 2, style: 'flip', night_skip: true };
+  };
+  const svStyleNow = () => {
+    const st = svStyleOverride || svCfg().style;
+    return st === 'classic' ? 'classic' : 'flip';
+  };
+  // 2026-12-10 Claude：点一下退出屏保时，WebKit 在手指抬起后才补发「点击」，那时屏保已经收起，这一下就点到了日历、磁贴上。
+  // 所以退出后留一层透明挡板（.guard）：接住这根手指剩下的动作，抬起后再挡 0.35 秒，然后才把触摸交还给页面。
+  // 屏保关着、屏幕全黑时也挂着它（svShield）：点亮屏幕的那一下只负责点亮。
+  const svGuardOff = () => { clearTimeout(svGuardT); svGuardT = 0; svEl.classList.remove('guard'); };
+  const svGuardOn = ms => { clearTimeout(svGuardT); svEl.classList.add('guard'); svGuardT = setTimeout(svGuardOff, ms); };
+  function svFlipCard(card, val, geo, anim) {
+    if (!card) return;
+    const prev = card.dataset.val || '', same = card.dataset.geo === geo;
+    if (prev === val && same) return;
+    clearTimeout(card._ft); card._ft = 0;
+    card.dataset.val = val; card.dataset.geo = geo;
+    const els = [...card.querySelectorAll('.ts-sv-d')], [top, bot, ft, fb] = els;
+    card.classList.remove('flipping');
+    if (!prev || !same || !anim) { for (const el of els) svPut(el, val, geo); return; }
+    svPut(top, val, geo); svPut(bot, prev, geo); svPut(ft, prev, geo); svPut(fb, val, geo);
+    void card.offsetWidth;
+    card.classList.add('flipping');
+    card._ft = setTimeout(() => { card._ft = 0; svPut(bot, val, geo); card.classList.remove('flipping'); }, 700);
+  }
+  function svNextAlarmText(items, now) {
+    const soon = items.filter(v => v.kind !== 'timer' && Number(v.at) - now <= 86400).sort((a, b) => a.at - b.at)[0];
+    return soon ? nHm(soon.at) : '';
+  }
+  const svHtml = (el, html) => { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } };
+  const svItem = (ico, txt, hot = false) => `<span class="ts-sv-it${hot ? ' hot' : ''}">${ico}${nEsc(txt)}</span>`;
+  function svRenderFoot(d) {
+    const now = d.getTime() / 1000, day = `${d.getFullYear()}-${svPad(d.getMonth() + 1)}-${svPad(d.getDate())}`;
+    svHtml(svF1, `${d.getMonth() + 1}月${d.getDate()}日 ${SV_WEEK[d.getDay()]}`);
+    svHtml(svF2, svMeta.lunar && (!svMeta.day || svMeta.day === day) ? nEsc(svMeta.lunar) : '');
+    const t = svMeta.wxTemp, wx = pluginOn('weather') && (svMeta.wxText || t) && !(svMeta.wxAt && now - svMeta.wxAt > 10800);   // 3 小时没更新就不挂着旧天气
+    svHtml(svF3, wx ? (SV_WX[svMeta.wxKind] || '') + `<span>${nEsc(svMeta.wxText)}</span>${t ? `<span>${t[0] === '-' ? '<i class="ts-sv-neg"></i>' : ''}${nEsc(t.replace(/^-/, ''))}°</span>` : ''}` : '');
+    // 要留意的事，按轻重最多两件：没看的留言 / 提醒、错过的闹钟、正在走的倒计时、下一个闹钟（原来屏保把这些都盖住了）
+    const al = window.__tsUi?.alarms || {}, its = [], box = inboxUnread();
+    const list = (Array.isArray(al.items) ? al.items : []).filter(v => v && Number(v.at) > now), miss = Array.isArray(al.missed) ? al.missed : [];
+    if (box.n) its.push(svItem(SV_MAIL, `${box.n} 条${box.due ? '提醒' : '新留言'}`, true));
+    if (miss.length) its.push(svItem(NI.missed, miss.length > 1 ? `错过 ${miss.length} 个` : `错过 ${nHm(miss[0].at)}`, true));
+    const ends = list.filter(v => v.kind === 'timer').map(v => Number(v.at)).concat(svMeta.timerAt > now ? [svMeta.timerAt] : []);
+    svCounting = ends.length > 0 && its.length < 2;
+    if (ends.length) its.push(svItem(NI.timer, nLeft(Math.min(...ends)), true));
+    const alm = svNextAlarmText(list, now);
+    if (alm) its.push(svItem(SV_ALARM, alm));
+    svHtml(svF4, its.slice(0, 2).join(''));
+  }
+  function svRenderClock(snap = false) {
+    const d = new Date(), hh = svPad(d.getHours()), mm = svPad(d.getMinutes()), sty = svStyleNow();
+    const geo = (sty === 'flip' ? 'f' : 'c') + (root.classList.contains('ts-portrait') ? 'p' : 'l');
+    if (svEl.dataset.style !== sty) svEl.dataset.style = sty;
+    if (sty === 'classic') { svPut(svCH, hh, geo); svPut(svCM, mm, geo); }
+    else {
+      const anim = !snap && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden;
+      svFlipCard(svCardH, hh, geo, anim);
+      svFlipCard(svCardM, mm, geo, anim);
+    }
+    svRenderFoot(d);
+    const minSlot = Math.floor(d.getTime() / 180000);     // 每 3 分钟整体挪几个像素
+    if (svStage && minSlot !== svLastShiftMin) {
+      svLastShiftMin = minSlot;
+      svStage.style.setProperty('--sv-dx', (svPhase === 'saver' ? ((minSlot * 5) % 13) - 6 : 0) + 'px');
+      svStage.style.setProperty('--sv-dy', (svPhase === 'saver' ? ((minSlot * 3) % 9) - 4 : 0) + 'px');
+    }
+    // 屏保盖着时主页的定时器是停的：每分钟叫它一声，到点了它自己更新天气、农历（过零点换日）
+    if (svPhase === 'saver' && homeOk && (!svAskedAt || performance.now() - svAskedAt > 50000)) {
+      svAskedAt = performance.now();
+      try { frame.contentWindow?.postMessage({ ts: 'home', saverTick: true }, HOME); } catch (e) {}
+    }
+  }
+  function svScheduleTick() {
+    clearTimeout(svTickT); svTickT = 0;
+    if (!saverShown) return;
+    const now = Date.now(), toMin = 60000 - now % 60000 + 45;
+    svTickT = setTimeout(() => { svTickT = 0; if (saverShown) { svRenderClock(false); svScheduleTick(); } }, svCounting && svPhase === 'saver' ? Math.min(toMin, 1000 - now % 1000 + 15) : toMin);
+  }
+  function svShowPill(msg) {
+    if (!svPill) return;
+    svPill.textContent = msg;
+    svPill.classList.add('show');
+    clearTimeout(svPillT);
+    svPillT = setTimeout(() => { svPillT = 0; svPill.classList.remove('show'); }, 1500);
+  }
+  function syncScreensaver() {
+    const cfg = svCfg();
+    const voiceOrRing = isBusy() || document.body.classList.contains('ringing');
+    const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || !!svHold.night;
+    const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || !!svHold.focus || !!(subOpen && activeSub && activeSub.saverHold));
+    let want = false, blankDim = false;
+    if (svPhase === 'blank') {
+      if (cfg.enabled && !busyOrBlocked) { want = true; blankDim = true; }
+    } else if (svPhase === 'saver') {
+      if ((cfg.enabled || svStyleOverride || svIsPreview) && !saverBlocked) { want = true; blankDim = false; }
+    }
+    const wasShown = saverShown;
+    saverShown = want;
+    svShield = !want && svPhase === 'blank' && !voiceOrRing && !svHold.night;   // 助眠夜间页除外：那里黑屏上点一下就是要出按钮
+    root.classList.toggle('ts-saver-on', want);
+    if (want) {
+      svGuardOff();
+      svEl.classList.toggle('blank-dim', blankDim);
+      svEl.classList.toggle('night-dim', blankDim && svNight);
+      svEl.classList.toggle('night', svNight);
+      if (blankDim && typeof vcDismissCard === 'function') vcDismissCard();
+      svRenderClock(!wasShown || blankDim);
+      svEl.classList.add('on');
+      svScheduleTick();
+    } else {
+      svIsPreview = false;
+      svStyleOverride = '';
+      svEl.classList.remove('on', 'blank-dim', 'night-dim');
+      svCardH?.classList.remove('flipping');
+      svCardM?.classList.remove('flipping');
+      clearTimeout(svTickT); svTickT = 0;
+      if (svShield) { svGuardOff(); svEl.classList.add('guard'); }
+      else if (!svGuardT) svEl.classList.remove('guard');
+    }
+    if (wasShown !== want) apply();
+  }
+  function wakeScreensaverUi() {
+    if (svPhase === 'awake' && !saverShown && !svStyleOverride && !svIsPreview) return;
+    svLocalWakeUntil = Date.now() + 1200;
+    if (window.__tsUi && window.__tsUi.status) {
+      window.__tsUi.status.screen_phase = 'awake';
+      window.__tsUi.status.screen_night = false;
+    }
+    svPhase = 'awake';
+    svNight = false;
+    svIsPreview = false;
+    svStyleOverride = '';
+    syncScreensaver();
+    fetch('/api/screensaver/wake', { method: 'POST' }).catch(() => {});
+  }
+  window.__tsSyncScreensaver = syncScreensaver;
+  window.__tsWakeSaver = wakeScreensaverUi;
+  window.__tsSaverTurn = () => { if (saverShown) svRenderClock(true); };      // 横竖屏转过来了，换另一套数字
+  window.__tsSaverFoot = () => { if (saverShown) { svRenderFoot(new Date()); svScheduleTick(); } };
+  window.__tsSaverMeta = m => {
+    if (!m || typeof m !== 'object') return;
+    svMeta = { lunar: String(m.lunar || ''), day: String(m.day || ''), wxText: String(m.wxText || ''), wxTemp: String(m.wxTemp || ''), wxKind: String(m.wxKind || ''), wxAt: Number(m.wxAt) || 0, timerAt: Number(m.timerAt) || 0 };
+    window.__tsSaverFoot();
+  };
+  window.__tsSaverHold = h => {
+    if (!h || typeof h !== 'object') return;
+    svHold = { focus: !!h.focus, night: !!h.night };
+    syncScreensaver();
+  };
+  addEventListener('ts-screen-phase', e => {
+    const d = e.detail || {};
+    const ph = d.phase;
+    if (ph === 'awake' || ph === 'saver' || ph === 'blank') {
+      const byTouch = ph === 'awake' && (saverShown || svShield) && (d.reason === 'Input detected' || d.reason === 'Touch detected');
+      if (byTouch) svSwallowUntil = Math.max(svSwallowUntil, Date.now() + 450);
+      if (ph === 'saver' || ph === 'blank') svLocalWakeUntil = 0;
+      svPhase = ph;
+      svNight = !!d.night;
+      svIsPreview = (ph === 'saver') && (!!(d.preview || d.reason === 'preview') || (d.reason === 'style' && svIsPreview));
+      svStyleOverride = (d.preview || d.reason === 'preview' || d.reason === 'style') && (d.style === 'classic' || d.style === 'flip') ? d.style : '';
+      syncScreensaver();
+      // 熄屏守护比页面先看到这一下触摸：手指还按着就一直挡到抬起，还没传到页面就等它一会儿
+      if (byTouch && !saverShown) svGuardOn(svPtr ? 4000 : 700);
+    }
+  });
+  addEventListener('ts-ui-sync', () => {
+    if (saverShown) svRenderClock(false);
+  });
+  addEventListener('ts-ui-data', () => {
+    const st = window.__tsUi?.status;
+    const stPh = st?.screen_phase;
+    if ((stPh === 'saver' || stPh === 'blank') && svPhase === 'awake' && Date.now() >= svLocalWakeUntil) {
+      svPhase = stPh;
+      svNight = !!st?.screen_night;
+    }
+    if (svPhase !== 'awake' || saverShown) syncScreensaver();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && saverShown) {
+      svRenderClock(true);
+      svScheduleTick();
+    }
+  });
+  const initSt = window.__tsUi?.status;
+  if (initSt && (initSt.screen_phase === 'saver' || initSt.screen_phase === 'blank')) {
+    svPhase = initSt.screen_phase;
+    svNight = !!initSt.screen_night;
+    syncScreensaver();
+  }
+  const svPt = e => (typeof window.sheetPoint === 'function' ? window.sheetPoint(e.clientX, e.clientY) : { x: e.clientX, y: e.clientY });
+  svEl.addEventListener('pointerdown', e => {
+    e.preventDefault();      // 取消触摸的 pointerdown 后 WebKitGTK 不再补发点击（app.js 的 wEye 那里有同样的说明）
+    e.stopPropagation();
+    if ((e.button && e.button !== 0) || (svPtr && !e.isPrimary)) return;
+    svSwallowUntil = Date.now() + 450;
+    const p = svPt(e);
+    svPtr = { id: e.pointerId, x: p.x, y: p.y, keepSent: false };
+    try { svEl.setPointerCapture(e.pointerId); } catch (err) {}
+    if (!saverShown) svGuardOn(4000);
+  });
+  svEl.addEventListener('pointermove', e => {
+    if (!svPtr || e.pointerId !== svPtr.id || !saverShown) return;
+    const p = svPt(e);
+    const dx = p.x - svPtr.x;
+    const dy = p.y - svPtr.y;
+    if (Math.abs(dx) >= 22 && Math.abs(dx) > Math.abs(dy) && svPhase !== 'blank' && !svPtr.keepSent) {
+      svPtr.keepSent = true;
+      fetch('/api/screensaver/keep', { method: 'POST' }).catch(() => {});
+    }
+  });
+  const svEndPtr = (e, cancel) => {
+    if (!svPtr || e.pointerId !== svPtr.id) return;
+    const cur = svPtr; svPtr = null;
+    try { svEl.releasePointerCapture(e.pointerId); } catch (err) {}
+    if (e.cancelable) e.preventDefault();
+    e.stopPropagation();
+    svSwallowUntil = Date.now() + 450;
+    if ((saverShown || svShield) && !cancel) {
+      const p = svPt(e);
+      const dx = p.x - cur.x;
+      const dy = p.y - cur.y;
+      if (svPhase !== 'blank' && Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        const nextStyle = svStyleNow() === 'flip' ? 'classic' : 'flip';
+        svStyleOverride = nextStyle;
+        svRenderClock(true);
+        svShowPill(nextStyle === 'flip' ? '翻页时钟' : '大时钟');
+        fetch('/api/screensaver', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ style: nextStyle }),
+        }).catch(() => {});
+        return;
+      }
+      wakeScreensaverUi();
+    }
+    if (!saverShown) svGuardOn(350);
+  };
+  svEl.addEventListener('pointerup', e => svEndPtr(e, false));
+  svEl.addEventListener('pointercancel', e => svEndPtr(e, true));
+  svEl.addEventListener('mousedown', e => e.preventDefault());
+  window.addEventListener('click', e => {
+    if (Date.now() < svSwallowUntil || e.target === svEl || svEl.contains(e.target)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+  } catch (e) { if (window.console && console.error) console.error('[screensaver]', e); }
 
   loadHome();
 })();

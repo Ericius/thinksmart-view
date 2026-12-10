@@ -36,6 +36,7 @@ import logging
 import math
 import os
 import socket
+import stat
 import threading
 import time
 import urllib.parse
@@ -46,7 +47,7 @@ import numpy as np
 
 from . import alarms, assistant, bridge, bt, config, mcp, wake_verify
 from .audio import OUT_RATE, Audio, load_wav
-from .device import Keys, Screen, normalize_screen_off
+from .device import Keys, PHASE_SOCKET, SCREENSAVER_STYLES, Screen, normalize_screen_off, normalize_screensaver
 from .hub import Hub
 from .kws import Kws
 from .opus import Decoder, Encoder
@@ -296,6 +297,12 @@ class Client:
         self._silent_close = False
         self._blank_after_reply = False
         self.screen = Screen()
+        self.screen_phase = 'awake'
+        self.screen_night = False
+        self._preview_style = None
+        self._screen_preview = False
+        self._phase_sock = None
+        self._phase_sock_path = PHASE_SOCKET
         level = cfg.get('brightness')
         if isinstance(level, bool) or not isinstance(level, (int, float)):
             log.warning('invalid brightness %r, using 100', level)
@@ -306,6 +313,13 @@ class Client:
         except ValueError:
             log.warning('invalid screen_off %r, using the default', cfg.get('screen_off'))
             self.screen_off = normalize_screen_off(None)
+        try:
+            self.screensaver = normalize_screensaver(cfg.get('screensaver'))
+        except ValueError:
+            log.warning('invalid screensaver %r, using the default', cfg.get('screensaver'))
+            self.screensaver = normalize_screensaver(None)
+        self.screen.saver_after = self._saver_after_seconds()
+        self.screen.saver_night_skip = bool(self.screensaver['enabled'] and self.screensaver['night_skip'])
         self.screen.idle = self._screen_off_seconds()   # written by start()'s release()
         self.hub_seen = 0.0           # monotonic: last answer from the hub's HTTP side (health check)
         self.keys = Keys(on_step=self.volume_step, on_mic=self._on_mic)
@@ -348,6 +362,7 @@ class Client:
         self._alarm_wake = asyncio.Event()
         await asyncio.to_thread(self.audio.start)
         self.keys.start()
+        self._open_phase_socket()
         self.screen.release()   # a hold left by a previous run must not keep the screen on
         asyncio.create_task(self._sender())
         asyncio.create_task(self._ticker())
@@ -521,6 +536,12 @@ class Client:
                             pass
             else:
                 self.screen.hold()
+                if self.screen_phase != 'awake':
+                    self.screen_phase = 'awake'
+                    self.screen_night = False
+                    self._preview_style = None
+                    self._screen_preview = False
+                    self.events.publish('screen', {'phase': 'awake', 'reason': 'voice'})
                 tw = getattr(self, '_ticker_wake', None)
                 if tw is not None:
                     tw.set()
@@ -535,6 +556,8 @@ class Client:
                               or time.monotonic() < getattr(self, '_wake_test_until', 0.0)),
                 'mic': self.keys.mic_on,
                 'brightness': self.brightness(), 'screen_off': self.screen_off,
+                'screensaver': self.screensaver, 'screen_phase': self.screen_phase,
+                'screen_night': self.screen_night,
                 'volume': self.volume}
 
     def mic_off_toast(self):
@@ -1816,6 +1839,12 @@ class Client:
                 self.screen.dim(False)
                 if hasattr(self.screen, 'poke'):
                     self.screen.poke()
+                if self.screen_phase != 'awake':
+                    self.screen_phase = 'awake'
+                    self.screen_night = False
+                    self._preview_style = None
+                    self._screen_preview = False
+                    self.events.publish('screen', {'phase': 'awake', 'reason': 'voice'})
                 notes.append('已点亮屏幕')
 
         if not notes:
@@ -1937,6 +1966,12 @@ class Client:
                 self.screen.poke()
         except Exception:
             pass
+        if self.screen_phase != 'awake':
+            self.screen_phase = 'awake'
+            self.screen_night = False
+            self._preview_style = None
+            self._screen_preview = False
+            self.events.publish('screen', {'phase': 'awake', 'reason': 'voice'})
         payload = {'page': target, 'label': labels[target]}
         if clean_sec:
             payload['section'] = clean_sec
@@ -1952,10 +1987,17 @@ class Client:
             'message': '已回到设备主页（显示时钟、天气、日历与音乐主界面）' if target == 'home' else f"已打开{labels[target]}",
         }
 
-    # ---- auto screen-off (the blanker blanks: device.Screen, idle-blanker.py) ----
+    # ---- auto screen-off & screensaver (the blanker owns the screen: device.Screen, idle-blanker.py) ----
+
+    def _saver_after_seconds(self):
+        return self.screensaver['minutes'] * 60 if self.screensaver['enabled'] else 0
 
     def _screen_off_seconds(self):
-        return self.screen_off['minutes'] * 60 if self.screen_off['enabled'] else 0
+        if not self.screen_off['enabled']:
+            return 0
+        if self.screensaver['enabled']:
+            return (self.screensaver['minutes'] + self.screen_off['minutes']) * 60
+        return self.screen_off['minutes'] * 60
 
     async def set_screen_off(self, **changes):
         """Page: enabled and/or minutes (one of device.SCREEN_OFF_MINUTES); raises ValueError."""
@@ -1965,6 +2007,165 @@ class Client:
         log.info('screen-off: %s', self.screen_off)
         self.set_state(self.state)
         return self.screen_off
+
+    async def set_screensaver(self, **changes):
+        """Page: enabled, minutes, style, night_skip; raises ValueError."""
+        self.screensaver = normalize_screensaver(self.screensaver, changes)
+        await asyncio.to_thread(lambda: config.save(screensaver=self.screensaver))
+        self.screen.set_screensaver(
+            self._saver_after_seconds(),
+            bool(self.screensaver['enabled'] and self.screensaver['night_skip']),
+            idle_seconds=self._screen_off_seconds(),
+        )
+        if not self.screensaver['enabled'] and self.screen_phase == 'saver':
+            self.screen_phase = 'awake'
+            self.screen_night = False
+            self._preview_style = None
+            self._screen_preview = False
+            self.set_state(self.state)
+            self.events.publish('screen', {'phase': 'awake', 'reason': 'disabled'})
+        elif self.screen_phase == 'saver' and 'style' in changes:
+            self._preview_style = self.screensaver['style']
+            self.screen.keep_screensaver()
+            self.set_state(self.state)
+            ev_payload = {'phase': 'saver', 'style': self.screensaver['style'], 'reason': 'style'}
+            if getattr(self, '_screen_preview', False):
+                ev_payload['preview'] = True
+            self.events.publish('screen', ev_payload)
+        else:
+            self.set_state(self.state)
+        log.info('screensaver: %s', self.screensaver)
+        return self.screensaver
+
+    async def preview_screensaver(self, style=None):
+        if getattr(self, 'ring', None):
+            raise ValueError('正在响铃，暂时无法预览')
+        if getattr(self, 'state', 'idle') != 'idle':
+            # the blanker ignores the request while a conversation holds the screen; without this the saver
+            # jumped up by itself once the conversation was over
+            raise ValueError('正在和小智对话，说完再预览')
+        if style is not None:
+            if not isinstance(style, str) or style not in SCREENSAVER_STYLES:
+                raise ValueError(f'style must be one of {SCREENSAVER_STYLES}, got {style!r}')
+            eff_style = style
+        else:
+            eff_style = self.screensaver['style']
+        self.screen_phase = 'saver'
+        self.screen_night = False
+        self._preview_style = eff_style
+        self._screen_preview = True
+        self.screen.preview_screensaver()
+        self.events.publish('screen', {'phase': 'saver', 'style': eff_style, 'preview': True, 'reason': 'preview'})
+        return {'phase': 'saver', 'style': eff_style}
+
+    async def wake_screensaver(self):
+        self.screen_phase = 'awake'
+        self.screen_night = False
+        self._preview_style = None
+        self._screen_preview = False
+        self.screen.poke()
+        self.events.publish('screen', {'phase': 'awake', 'reason': 'ui'})
+        return {'phase': 'awake'}
+
+    async def keep_screensaver(self):
+        self.screen.keep_screensaver()
+        return {'phase': self.screen_phase}
+
+    def _open_phase_socket(self):
+        if self._phase_sock is not None:
+            return
+        sock_path = Path(self._phase_sock_path)
+        try:
+            sock_path.parent.mkdir(parents=True, exist_ok=True)
+            if os.path.lexists(sock_path):
+                info = sock_path.lstat()
+                if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
+                    raise OSError('Unexpected phase socket owner/type')
+                sock_path.unlink()
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            try:
+                old_umask = os.umask(0o177)
+                try:
+                    sock.bind(str(sock_path))
+                finally:
+                    os.umask(old_umask)
+                sock_path.chmod(0o600)
+                sock.setblocking(False)
+            except BaseException:
+                sock.close()
+                raise
+            self._phase_sock = sock
+            self.loop.add_reader(sock.fileno(), self._on_phase_dgram)
+        except OSError as e:
+            log.warning('screen phase socket unavailable: %s', e)
+
+    def _close_phase_socket(self):
+        sock = getattr(self, '_phase_sock', None)
+        if sock is None:
+            return
+        self._phase_sock = None
+        loop = getattr(self, 'loop', None)
+        if loop is not None:
+            try:
+                loop.remove_reader(sock.fileno())
+            except Exception:
+                pass
+        try:
+            sock.close()
+        except OSError:
+            pass
+        try:
+            sock_path = Path(self._phase_sock_path)
+            if os.path.lexists(sock_path):
+                info = sock_path.lstat()
+                if stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid():
+                    sock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _on_phase_dgram(self):
+        sock = self._phase_sock
+        if sock is None:
+            return
+        latest = None
+        for _ in range(32):
+            try:
+                raw = sock.recv(1024)
+            except BlockingIOError:
+                break
+            except OSError:
+                return
+            try:
+                data = json.loads(raw.decode('utf-8'))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if isinstance(data, dict) and data.get('phase') in ('awake', 'saver', 'blank'):
+                latest = data
+        if latest is None:
+            return
+        phase = latest['phase']
+        night = bool(latest.get('night'))
+        reason = str(latest.get('reason') or '')[:32]
+        self.screen_phase = phase
+        self.screen_night = night if phase != 'awake' else False
+        if phase != 'saver':
+            self._preview_style = None
+            self._screen_preview = False
+        elif reason == 'preview':
+            self._screen_preview = True
+        else:
+            self._screen_preview = False
+        is_preview = (phase == 'saver' and reason == 'preview')
+        eff_style = (getattr(self, '_preview_style', None) or self.screensaver['style']) if is_preview else self.screensaver['style']
+        payload = {
+            'phase': phase,
+            'night': night,
+            'reason': reason,
+            'style': eff_style,
+        }
+        if is_preview:
+            payload['preview'] = True
+        self.events.publish('screen', payload)
 
     # ---- volume: the device's (keys, voice, the page) and the alarms' own ----
 
@@ -2594,6 +2795,12 @@ class Client:
             self.deadline = None
             self.set_state('idle')
             self.screen.alarm(True)
+            if self.screen_phase != 'awake':
+                self.screen_phase = 'awake'
+                self.screen_night = False
+                self._preview_style = None
+                self._screen_preview = False
+                self.events.publish('screen', {'phase': 'awake', 'reason': 'alarm'})
             self.publish_alarms()
             await self._hold_speaker(lambda: ring['volume'])
             note = asyncio.create_task(self._speech('，'.join(ring['notes'])[:190])) if ring['notes'] else None

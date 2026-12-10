@@ -14277,6 +14277,17 @@ html[data-theme="light"] .hist-st.weak { color: #7a4706; }
     return out;
   };
 
+  /* 2026-12-10 Claude：静默伴写时孩子在纸上写、眼睛看提示板，手不碰屏幕；10 分钟内有动静就告诉外层先别进屏保 */
+  let cwHoldOn = false, cwHoldSig = '', cwHoldAt = 0;
+  function syncSaverHold() {
+    const cw = cowriteState || {}, sig = `${!!cw.enabled}|${cw.phase}|${cw.seq}|${cw.total_count}|${cw.page_epoch}`;
+    if (sig !== cwHoldSig) { cwHoldSig = sig; cwHoldAt = performance.now(); }
+    const on = !!(cw.enabled && currentView === 'camera' && camSubMode === 'cowrite' && performance.now() - cwHoldAt < 600000);
+    if (on === cwHoldOn || window.parent === window) return;
+    cwHoldOn = on;
+    try { window.parent.postMessage({ ts: 'sub', cmd: 'saverHold', on }, subParentOrigin); } catch (e) {}
+  }
+
   function scheduleTutorStatePoll() {
     if (statePollTimer) { clearTimeout(statePollTimer); statePollTimer = 0; }
     if (!subVis || document.hidden) return;
@@ -14289,6 +14300,7 @@ html[data-theme="light"] .hist-st.weak { color: #7a4706; }
       statePollTimer = 0;
       if (subVis && !document.hidden) {
         if (!recTarget) refreshState(false);
+        syncSaverHold();
         scheduleTutorStatePoll();
       }
     }, busyNow ? 2800 : 5500);

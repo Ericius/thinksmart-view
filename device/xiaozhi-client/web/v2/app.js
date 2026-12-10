@@ -61,6 +61,7 @@ function renderStatus() {
   $('btnMic').classList.toggle('off', micOff);
   renderPending();
   renderBright();
+  renderScreensaver();
   renderScreenOff();
   renderVol();
   renderUpdate();
@@ -553,6 +554,78 @@ $('orientSeg').addEventListener('click', e => {
 });
 addEventListener('ts-ui-sync', renderBright);
 
+/* ---- settings: pure-black clock screensaver (two-stage with screen-off) ---- */
+const svEdit = {};
+function svSetting() {
+  return Object.assign({ enabled: true, minutes: 2, style: 'flip', night_skip: true }, ui.status.screensaver || {}, svEdit);
+}
+let _lastSvSig = '';
+function renderScreensaver() {
+  const s = svSetting();
+  const sig = `${s.enabled?1:0}|${s.minutes}|${s.style}|${s.night_skip?1:0}`;
+  if (sig === _lastSvSig) return;
+  _lastSvSig = sig;
+  $('svSwitch').setAttribute('aria-checked', String(!!s.enabled));
+  $('svStyleRow').classList.toggle('off', !s.enabled);
+  $('svMinutesRow').classList.toggle('off', !s.enabled);
+  $('svMinutes').classList.toggle('off', !s.enabled);
+  $('svNightRow').classList.toggle('off', !s.enabled);
+  $('svPreviewBtn').disabled = !s.enabled;
+  for (const b of $('svStyleSeg').children) b.classList.toggle('on', b.dataset.svStyle === s.style);
+  for (const b of $('svMinutes').children) b.classList.toggle('on', Number(b.dataset.m) === s.minutes);
+  $('svNightSwitch').setAttribute('aria-checked', String(!!s.night_skip));
+  $('svNightSwitch').disabled = !s.enabled;
+  $('svNote').textContent = s.enabled
+    ? `${s.minutes} 分钟无操作进入${s.style === 'classic' ? '大时钟' : '翻页时钟'}`
+    : '已关闭，无操作将按下方设置直接熄屏';
+}
+async function sendScreensaver(changes) {
+  Object.assign(svEdit, changes);
+  renderScreensaver();
+  renderScreenOff();
+  try {
+    const r = await (await fetch('/api/screensaver', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(changes),
+    })).json();
+    if (r.ok === false) toast(r.error || '没保存上', 'error');
+    else if (r.screensaver) ui.status.screensaver = r.screensaver;
+  } catch (e) {
+    toast('没保存上：客户端没有响应', 'error');
+  }
+  for (const k in changes) if (svEdit[k] === changes[k]) delete svEdit[k];
+  renderScreensaver();
+  renderScreenOff();
+}
+$('svSwitch').addEventListener('click', () => sendScreensaver({ enabled: !svSetting().enabled }));
+$('svNightSwitch').addEventListener('click', () => sendScreensaver({ night_skip: !svSetting().night_skip }));
+$('svStyleSeg').addEventListener('click', e => {
+  const t = elTarget(e), b = t && t.closest && t.closest('button[data-sv-style]');
+  if (!b || !svSetting().enabled) return;
+  sendScreensaver({ style: b.dataset.svStyle });
+});
+for (const b of $('svMinutes').children) b.addEventListener('click', () => {
+  if (!svSetting().enabled) return;
+  sendScreensaver({ minutes: Number(b.dataset.m) });
+});
+$('svPreviewBtn').addEventListener('click', async () => {
+  if (!svSetting().enabled) return;
+  blurSheetInput();
+  const style = svSetting().style;
+  try {
+    const r = await (await fetch('/api/screensaver/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ style }),
+    })).json();
+    if (r && r.ok === false) { toast(r.error || '暂时无法预览', 'error'); return; }
+    handlers.screen({ phase: 'saver', style: (r && r.style) || style, preview: true, reason: 'preview' });
+  } catch (e) {
+    toast('预览失败：客户端没有响应', 'error');
+  }
+});
+
 /* ---- settings: auto screen-off (the client hints the system's screen blanker) ---- */
 const offEdit = {};   // a change on its way
 function offSetting() {
@@ -561,13 +634,16 @@ function offSetting() {
 let _lastOffSig = '';
 function renderScreenOff() {
   const s = offSetting();
-  const sig = `${s.enabled?1:0}|${s.minutes}`;
+  const svOn = !!svSetting().enabled;
+  const sig = `${s.enabled?1:0}|${s.minutes}|${svOn?1:0}`;
   if (sig === _lastOffSig) return;
   _lastOffSig = sig;
   $('offSwitch').setAttribute('aria-checked', String(s.enabled));
   $('offMinutes').classList.toggle('off', !s.enabled);
   for (const b of $('offMinutes').children) b.classList.toggle('on', Number(b.dataset.m) === s.minutes);
-  $('offNote').textContent = s.enabled ? `${s.minutes} 分钟没人碰、也没在对话就熄屏` : '屏幕一直亮着';
+  $('offNote').textContent = svOn
+    ? (s.enabled ? `进入屏保后再过 ${s.minutes} 分钟自动熄屏` : '保持纯黑屏保常亮，不自动熄屏')
+    : (s.enabled ? `${s.minutes} 分钟没人碰、也没在对话就熄屏` : '屏幕一直亮着');
 }
 async function sendScreenOff(changes) {
   Object.assign(offEdit, changes);
@@ -2184,6 +2260,21 @@ const handlers = {
     if (s.airplay) ui.airplay = s.airplay;
     if (s.display) handlers.display(s.display);
     renderModels(); renderThread(); renderStatus(); renderAlarms(); renderBluetooth(); renderAirplay();
+    if (s.status && s.status.screen_phase) {   // 'awake' too: the event that ended the screensaver may have been missed while reconnecting
+      handlers.screen({
+        phase: s.status.screen_phase,
+        night: !!s.status.screen_night,
+        style: s.status.screensaver && s.status.screensaver.style,
+        reason: 'snapshot',
+      });
+    }
+  },
+  screen(d) {
+    if (!d || typeof d !== 'object') return;
+    if (d.phase) ui.status.screen_phase = d.phase;
+    ui.status.screen_night = !!d.night;
+    if (d.phase === 'awake') _syncXzClockOnWake();
+    try { window.dispatchEvent(new CustomEvent('ts-screen-phase', { detail: d })); } catch (e) {}
   },
   power(p) {
     const reboot = p.state === 'reboot';

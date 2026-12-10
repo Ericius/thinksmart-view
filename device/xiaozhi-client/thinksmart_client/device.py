@@ -11,6 +11,7 @@ import fcntl
 import json
 import logging
 import os
+import stat
 import struct
 import time
 from pathlib import Path
@@ -18,7 +19,10 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 HINT_PATH = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksmart-screen.json'
+PHASE_SOCKET = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksmart-screen-phase.sock'
 SCREEN_OFF_MINUTES = (1, 3, 5, 10, 30)   # the settings page's choices; 5 by default (config.py)
+SCREENSAVER_MINUTES = (1, 2, 3, 5, 10)
+SCREENSAVER_STYLES = ('classic', 'flip')
 # the blanker's MANUAL_MIN (0%), MAX_BRIGHTNESS (100%) and DIM_BRIGHTNESS (sleep hours) on the 0-100 scale
 
 EV_KEY, EV_SW = 0x01, 0x05
@@ -42,6 +46,22 @@ def normalize_screen_off(setting, changes=None):
     return s
 
 
+def normalize_screensaver(setting, changes=None):
+    """A complete, valid screensaver setting: {'enabled': bool, 'minutes': int, 'style': str, 'night_skip': bool}."""
+    s = {'enabled': True, 'minutes': 2, 'style': 'flip', 'night_skip': True}
+    s.update({k: v for k, v in (setting or {}).items() if k in s})
+    s.update({k: v for k, v in (changes or {}).items() if k in s and v is not None})
+    if not isinstance(s['enabled'], bool):
+        raise ValueError('enabled must be a bool')
+    if not isinstance(s['night_skip'], bool):
+        raise ValueError('night_skip must be a bool')
+    if isinstance(s['minutes'], bool) or not isinstance(s['minutes'], int) or s['minutes'] not in SCREENSAVER_MINUTES:
+        raise ValueError(f'minutes must be one of {SCREENSAVER_MINUTES}, got {s["minutes"]!r}')
+    if not isinstance(s['style'], str) or s['style'] not in SCREENSAVER_STYLES:
+        raise ValueError(f'style must be one of {SCREENSAVER_STYLES}, got {s["style"]!r}')
+    return s
+
+
 class Screen:
     """Hints for the blanker: hold() while a conversation goes on, release() when it ends, dim()
     for the sleep hours, brightness() for the user's level, blank_after() for the user's
@@ -53,8 +73,12 @@ class Screen:
         self.dimmed = False
         self.level = 100             # the user's 0-100
         self.idle = 300              # the user's screen-off in seconds, 0: never
+        self.saver_after = 0         # seconds before entering screensaver, 0: off
+        self.saver_night_skip = False
         self._seq = time.time_ns()   # unique across client restarts
         self._blank_seq = 0          # monotonic counter for explicit voice screen-off
+        self.saver_preview_seq = 0   # monotonic counter for explicit UI screensaver preview
+        self.saver_keep_seq = 0      # monotonic counter to keep screensaver active during swipe
 
     def hold(self):
         if self.held is not True:
@@ -92,14 +116,36 @@ class Screen:
             self.idle = seconds
             self._write(activity=False)
 
+    def set_screensaver(self, after_seconds, night_skip, idle_seconds=None):
+        changed = False
+        if self.saver_after != after_seconds:
+            self.saver_after = after_seconds
+            changed = True
+        if self.saver_night_skip != bool(night_skip):
+            self.saver_night_skip = bool(night_skip)
+            changed = True
+        if idle_seconds is not None and self.idle != idle_seconds:
+            self.idle = idle_seconds
+            changed = True
+        if changed:
+            self._write(activity=False)
+
+    def preview_screensaver(self):
+        self._write(activity=False, saver_preview=True)
+
+    def keep_screensaver(self):
+        self._write(activity=False, saver_keep=True)
+
     def blank_now(self):
         """Request immediate screen-off once the spoken reply finishes (never bumps wake seq)."""
         self.held = False
         self._write(activity=False, blank=True)
 
-    def _write(self, activity, blank=False):
+    def _write(self, activity, blank=False, saver_preview=False, saver_keep=False):
         ext_seq = None
         ext_blank_seq = None
+        ext_saver_preview_seq = None
+        ext_saver_keep_seq = None
         try:
             if HINT_PATH.is_file() and not HINT_PATH.is_symlink():
                 cur = json.loads(HINT_PATH.read_text(encoding='utf-8'))
@@ -108,6 +154,10 @@ class Screen:
                         ext_seq = cur['seq']
                     if type(cur.get('blank_seq')) is int:
                         ext_blank_seq = cur['blank_seq']
+                    if type(cur.get('saver_preview_seq')) is int:
+                        ext_saver_preview_seq = cur['saver_preview_seq']
+                    if type(cur.get('saver_keep_seq')) is int:
+                        ext_saver_keep_seq = cur['saver_keep_seq']
         except (OSError, ValueError, TypeError):
             pass
         if activity:
@@ -118,6 +168,22 @@ class Screen:
             self._blank_seq = max(self._blank_seq + 1, time.time_ns(), (ext_blank_seq + 1) if ext_blank_seq is not None else 0)
         elif ext_blank_seq is not None:
             self._blank_seq = max(self._blank_seq, ext_blank_seq)
+        if saver_preview:
+            self.saver_preview_seq = max(
+                self.saver_preview_seq + 1,
+                time.time_ns(),
+                (ext_saver_preview_seq + 1) if ext_saver_preview_seq is not None else 0,
+            )
+        elif ext_saver_preview_seq is not None:
+            self.saver_preview_seq = max(self.saver_preview_seq, ext_saver_preview_seq)
+        if saver_keep:
+            self.saver_keep_seq = max(
+                self.saver_keep_seq + 1,
+                time.time_ns(),
+                (ext_saver_keep_seq + 1) if ext_saver_keep_seq is not None else 0,
+            )
+        elif ext_saver_keep_seq is not None:
+            self.saver_keep_seq = max(self.saver_keep_seq, ext_saver_keep_seq)
         try:
             ext_hold = (
                 (HINT_PATH.parent / 'uxplay-mirroring-active').exists()
@@ -126,9 +192,14 @@ class Screen:
         except OSError:
             ext_hold = False
         hint = {'hold': bool(self.held or self.ringing or ext_hold), 'dim': self.dimmed, 'seq': self._seq,
-                'brightness': self.level, 'idle': self.idle}
+                'brightness': self.level, 'idle': self.idle,
+                'saver_after': self.saver_after, 'saver_night_skip': self.saver_night_skip}
         if self._blank_seq > 0:
             hint['blank_seq'] = self._blank_seq
+        if self.saver_preview_seq > 0:
+            hint['saver_preview_seq'] = self.saver_preview_seq
+        if self.saver_keep_seq > 0:
+            hint['saver_keep_seq'] = self.saver_keep_seq
         if not hint['hold'] and self.idle:
             hint['after'] = self.idle   # for a blanker older than "idle": the time after a conversation
         tmp = HINT_PATH.with_name(f'.thinksmart-screen.{os.getpid()}.{time.monotonic_ns()}.tmp')
