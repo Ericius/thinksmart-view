@@ -262,7 +262,7 @@
   /* ===== 纯黑时钟屏保（大时钟 / 翻页时钟，横屏、竖屏各一套尺寸；息屏时同一画面压暗）=====
      2026-12-10 Claude 重新设计：数字是自己画的（svGlyph），按这块 1280×800 的屏定尺寸，不靠设备字体。
      .guard = 退出屏保后的透明挡板：这一下点击只用来退出，不许落到下面的页面上（留言卡、提示胶囊也算，所以它在最上层）。 */
-  #tsSaverLayer{position:fixed;inset:0;z-index:9350;background:#000!important;color:var(--sv-ink);display:flex;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;contain:strict;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:none;transition:opacity .22s ease,visibility 0s linear .22s;font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;--sv-ink:#f4f5f7;--sv-t1:#d3d8e1;--sv-t2:#8d95a3;--sv-acc:#f7b469;--sv-w:1148px;--sv-dw:236px;--sv-dh:396px;--sv-dg:30px;--sv-cw:566px;--sv-ch:500px;--sv-cr:38px}
+  #tsSaverLayer{position:fixed;inset:0;z-index:9350;background:#000!important;color:var(--sv-ink);display:flex;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;contain:strict;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:none;transition:opacity .22s ease,visibility 0s linear .22s;font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;--sv-ink:#f4f5f7;--sv-t1:#d3d8e1;--sv-t2:#8d95a3;--sv-acc:#f7b469;--sv-w:862px;--sv-dw:177px;--sv-dh:297px;--sv-dg:22px;--sv-cw:566px;--sv-ch:500px;--sv-cr:38px}
   #tsSaverLayer,#tsSaverLayer *{box-sizing:border-box}
   #tsSaverLayer.on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .4s ease}
   #tsSaverLayer.guard{visibility:visible;pointer-events:auto;z-index:9995}
@@ -270,7 +270,7 @@
   #tsSaverLayer[data-style="flip"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
   html.ts-portrait #tsSaverLayer{inset:auto;left:0;top:0;width:100vh;height:100vw;transform-origin:0 0;transform:translateX(100vw) rotate(90deg)}
   html.ts-portrait.ts-rot270 #tsSaverLayer{transform:translateY(100vh) rotate(-90deg)}
-  html.ts-portrait #tsSaverLayer[data-style="classic"]{--sv-w:644px;--sv-dw:302px;--sv-dh:462px;--sv-dg:40px}
+  html.ts-portrait #tsSaverLayer[data-style="classic"]{--sv-w:482px;--sv-dw:226px;--sv-dh:346px;--sv-dg:30px}
   html.ts-portrait #tsSaverLayer[data-style="flip"]{--sv-w:664px;--sv-dw:236px;--sv-dh:370px;--sv-dg:26px;--sv-cw:664px;--sv-ch:486px}
   #tsSaverLayer.night{--sv-ink:#a29a8c;--sv-t1:#837c70;--sv-t2:#625d54;--sv-acc:#a9713a}
   .ts-sv-stage{flex:none;width:var(--sv-w);transform:translate3d(var(--sv-dx,0px),var(--sv-dy,0px),0);transition:opacity .22s ease,transform .65s ease}
@@ -281,11 +281,15 @@
   .ts-sv-classic,.ts-sv-flip{display:none}
   .ts-sv-d{display:flex;gap:var(--sv-dg)}
   .ts-sv-d svg{display:block;flex:none;width:var(--sv-dw);height:var(--sv-dh)}
-  /* 大时钟 */
+  .ts-sv-d svg.n1{width:calc(var(--sv-dw) * .66)}      /* 「1」瘦，格子也窄，不然 10 点到 19 点中间空一块 */
+  /* 大时钟（12-10 按用户意见缩到第一版的 75%：横屏占屏宽 67%，竖屏 60%） */
   #tsSaverLayer[data-style="classic"] .ts-sv-classic{display:flex;align-items:center;justify-content:space-between}
-  .ts-sv-col{display:flex;flex-direction:column;gap:104px;color:var(--sv-acc)}
-  .ts-sv-col i{display:block;width:42px;height:42px;border-radius:50%;background:currentColor}
-  html.ts-portrait #tsSaverLayer[data-style="classic"] .ts-sv-classic{flex-direction:column;gap:52px}
+  #tsSaverLayer[data-style="classic"] .ts-sv-d{width:calc(var(--sv-dw) * 2 + var(--sv-dg))}      /* 两位数占固定宽度，冒号不动：横屏都靠向冒号，竖屏居中 */
+  .ts-sv-hh{justify-content:flex-end}
+  html.ts-portrait #tsSaverLayer[data-style="classic"] .ts-sv-d{justify-content:center}
+  .ts-sv-col{display:flex;flex-direction:column;gap:78px;color:var(--sv-acc)}
+  .ts-sv-col i{display:block;width:32px;height:32px;border-radius:50%;background:currentColor}
+  html.ts-portrait #tsSaverLayer[data-style="classic"] .ts-sv-classic{flex-direction:column;gap:39px}
   html.ts-portrait #tsSaverLayer .ts-sv-col{display:none}
   html.ts-portrait #tsSaverLayer .ts-sv-mm{color:var(--sv-acc)}
   /* 翻页时钟 */
@@ -299,7 +303,6 @@
   .ts-sv-half .ts-sv-d{position:absolute;left:0;right:0;height:200%;align-items:center;justify-content:center}
   .ts-sv-top .ts-sv-d,.ts-sv-ft .ts-sv-d{top:0}
   .ts-sv-bot .ts-sv-d,.ts-sv-fb .ts-sv-d{bottom:0;opacity:.93}
-  .ts-sv-half .ts-sv-d svg.n1{width:calc(var(--sv-dw) * .66)}
   .ts-sv-pin-l,.ts-sv-pin-r{position:absolute;top:calc(50% - 26px);width:12px;height:52px;border-radius:4px;background:linear-gradient(90deg,#0b0b0c,#34373e 45%,#15161a);box-shadow:0 0 0 3px #000;z-index:7;pointer-events:none}
   .ts-sv-pin-l{left:-3px}.ts-sv-pin-r{right:-3px}
   .ts-sv-ft{transform-origin:50% 100%;z-index:4;display:none}
@@ -315,13 +318,17 @@
   #tsSaverLayer.blank-dim .ts-sv-card.flipping .ts-sv-ft,#tsSaverLayer.blank-dim .ts-sv-card.flipping .ts-sv-fb{display:none!important;animation:none!important}
   #tsSaverLayer.night .ts-sv-half{filter:brightness(.62)}
   /* 下面一行：左边日期农历，右边天气和要留意的事 */
-  .ts-sv-foot{display:flex;justify-content:space-between;align-items:flex-start;margin-top:60px}
+  .ts-sv-foot{display:flex;justify-content:space-between;align-items:flex-start;margin-top:50px}
   #tsSaverLayer[data-style="flip"] .ts-sv-foot{margin-top:42px;padding:0 8px}
-  .ts-sv-fl,.ts-sv-fr{flex:none;display:flex;flex-direction:column;gap:8px}
-  .ts-sv-fr{align-items:flex-end}
+  .ts-sv-fl,.ts-sv-fr{display:flex;flex-direction:column;gap:8px}
+  .ts-sv-fl{flex:none;width:0}            /* 左列不占宽：上下两行各排各的，右列总是和数字的右边对齐 */
+  .ts-sv-fr{flex:1;min-width:0;align-items:flex-end}
   .ts-sv-f1,.ts-sv-f3{display:flex;align-items:center;gap:13px;height:46px;font-size:37px;line-height:46px;color:var(--sv-t1);white-space:nowrap}
   .ts-sv-f2,.ts-sv-f4{display:flex;align-items:center;gap:26px;height:36px;font-size:26px;line-height:36px;color:var(--sv-t2);white-space:nowrap}
   .ts-sv-f3 svg{flex:none;width:42px;height:42px;color:var(--sv-acc)}
+  html.ts-portrait #tsSaverLayer[data-style="classic"] .ts-sv-f1,html.ts-portrait #tsSaverLayer[data-style="classic"] .ts-sv-f3{font-size:30px;gap:10px}
+  html.ts-portrait #tsSaverLayer[data-style="classic"] .ts-sv-f2,html.ts-portrait #tsSaverLayer[data-style="classic"] .ts-sv-f4{font-size:23px;gap:18px}
+  html.ts-portrait #tsSaverLayer[data-style="classic"] .ts-sv-f3 svg{width:35px;height:35px}
   .ts-sv-neg{display:inline-block;width:.42em;height:3px;margin:0 .1em .3em 0;background:currentColor;vertical-align:baseline}
   .ts-sv-it{display:inline-flex;align-items:center;gap:9px;font-variant-numeric:tabular-nums}
   .ts-sv-it svg{flex:none;width:25px;height:25px}
@@ -2614,7 +2621,7 @@
     el.innerHTML = [...val].map(ch => {
       const k = geo + ch;
       if (!svGlyphs.has(k)) {
-        const [W, H, S] = SV_GEO[geo], one = ch === '1' && geo[0] === 'f';   // 翻页卡片里「1」收窄，两个数字一起居中
+        const [W, H, S] = SV_GEO[geo], one = ch === '1';   // 「1」收窄，两个数字靠得匀
         svGlyphs.set(k, `<svg${one ? ' class="n1"' : ''} viewBox="${one ? W * .1 : 0} 0 ${one ? W * .66 : W} ${H}" preserveAspectRatio="none" aria-hidden="true">${svGlyph(ch, W, H, S)}</svg>`);
       }
       return svGlyphs.get(k);
@@ -2692,12 +2699,14 @@
   }
   const svHtml = (el, html) => { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } };
   const svItem = (ico, txt, hot = false) => `<span class="ts-sv-it${hot ? ' hot' : ''}">${ico}${nEsc(txt)}</span>`;
+  // 天气名最多留 4 个字左右，竖屏的日期和天气才不会挤到一起：「雷阵雨伴有冰雹」「暴雨到大暴雨」取要紧的那半
+  const svWxName = t => (t.length > 4 ? t.replace('雷阵雨伴有冰雹', '雷雨冰雹').replace(/^.+到(?=.{2,})/, '').slice(0, 5) : t);
   function svRenderFoot(d) {
     const now = d.getTime() / 1000, day = `${d.getFullYear()}-${svPad(d.getMonth() + 1)}-${svPad(d.getDate())}`;
     svHtml(svF1, `${d.getMonth() + 1}月${d.getDate()}日 ${SV_WEEK[d.getDay()]}`);
     svHtml(svF2, svMeta.lunar && (!svMeta.day || svMeta.day === day) ? nEsc(svMeta.lunar) : '');
     const t = svMeta.wxTemp, wx = pluginOn('weather') && (svMeta.wxText || t) && !(svMeta.wxAt && now - svMeta.wxAt > 10800);   // 3 小时没更新就不挂着旧天气
-    svHtml(svF3, wx ? (SV_WX[svMeta.wxKind] || '') + `<span>${nEsc(svMeta.wxText)}</span>${t ? `<span>${t[0] === '-' ? '<i class="ts-sv-neg"></i>' : ''}${nEsc(t.replace(/^-/, ''))}°</span>` : ''}` : '');
+    svHtml(svF3, wx ? (SV_WX[svMeta.wxKind] || '') + `<span>${nEsc(svWxName(svMeta.wxText))}</span>${t ? `<span>${t[0] === '-' ? '<i class="ts-sv-neg"></i>' : ''}${nEsc(t.replace(/^-/, ''))}°</span>` : ''}` : '');
     // 要留意的事，按轻重最多两件：没看的留言 / 提醒、错过的闹钟、正在走的倒计时、下一个闹钟（原来屏保把这些都盖住了）
     const al = window.__tsUi?.alarms || {}, its = [], box = inboxUnread();
     const list = (Array.isArray(al.items) ? al.items : []).filter(v => v && Number(v.at) > now), miss = Array.isArray(al.missed) ? al.missed : [];

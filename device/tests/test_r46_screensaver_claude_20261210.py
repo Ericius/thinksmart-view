@@ -275,6 +275,7 @@ SCENES = r"""
   r.oldLunar = foot({}, {}, () => ({ day: '2026-12-09' })).f[1];
   r.oldWx = foot({}, {}, s => ({ wxAt: s.sec() - 3 * 3600 - 60 })).f[2];
   r.wxOff = foot({}, { wxOn: false }).f[2];
+  r.names = ['多云', '强沙尘暴', '小到中雨', '雷阵雨伴有冰雹', '暴雨到大暴雨', '大暴雨到特大暴雨'].map(n => foot({}, {}, () => ({ wxText: n })).f[2].split(' ')[0]);
   r.esc = foot({}, {}, () => ({ wxText: '<b>x', lunar: '<i>y' })).s.els.tsSvF3.innerHTML.includes('<b>x');
   const t = foot({ alarms: { items: [at(75, 'timer')], missed: [] } }); r.t0 = t.f[3]; t.s.run(3100); r.t3 = t.s.els.tsSvF4.innerHTML.replace(/<svg.*?<\/svg>/g, '').replace(/<[^>]+>/g, '');
   t.s.run(80000); r.tEnd = t.s.els.tsSvF4.innerHTML;
@@ -389,6 +390,7 @@ class ScreensaverPage(unittest.TestCase):
         self.assertEqual((f['due'], f['missed2'], f['far']), ('1 条提醒', '错过 2 个', ''))
         self.assertEqual((f['oldLunar'], f['oldWx'], f['wxOff'], f['esc']), ('', '', '', False))
         self.assertEqual((f['t0'], f['t3'], f['tEnd'], f['homeTimer']), ('01:15', '01:12', '', '25:00'))
+        self.assertEqual(f['names'], ['多云', '强沙尘暴', '小到中雨', '雷雨冰雹', '大暴雨', '特大暴雨'])     # 长天气名取短的，竖屏才放得下
 
     def test_08_numerals(self):
         for k, sig in (('classic0', 'cl'), ('classic1', 'cp'), ('flip0', 'fl'), ('flip1', 'fp')):
@@ -436,16 +438,24 @@ class ScreensaverStyle(unittest.TestCase):
             'flip-port': (800, 1280, {}, 'html.ts-portrait #tsSaverLayer[data-style="flip"]'),
         }
         foot = 46 + 8 + 36
+        num = lambda pat: int(re.search(pat, self.css).group(1))
+        dot = num(r'\.ts-sv-col i\{display:block;width:(\d+)px')
+        row = num(r'\[data-style="classic"\] \.ts-sv-classic\{flex-direction:column;gap:(\d+)px\}')
+        gap = num(r'\.ts-sv-foot\{[^}]*margin-top:(\d+)px\}')
         for k, (w, h, _, sel) in faces.items():
             g = lambda n: (self.var(sel, n) if sel else None) or self.var(base, n)
             W, dw, dh, dg, cw, ch = (g(n) for n in ('w', 'dw', 'dh', 'dg', 'cw', 'ch'))
             self.assertLessEqual(W + 2 * 30, w, k)                      # 两边至少留 30，挪像素也不贴边
             if k == 'classic-land':
-                self.assertLessEqual(4 * dw + 2 * dg + 42 + 2 * 40, W, k)
-                tall = dh + 60 + foot
+                self.assertLessEqual(4 * dw + 2 * dg + dot + 2 * 36, W, k)      # 冒号两边各留一点
+                self.assertLessEqual(W, w * .68, k)                     # 12-10 用户定的大小：第一版的 75%，不要再放大
+                self.assertLessEqual(dh, 300, k)
+                tall = dh + gap + foot
             elif k == 'classic-port':
                 self.assertEqual(2 * dw + dg, W, k)
-                tall = 2 * dh + 52 + 60 + foot
+                self.assertLessEqual(W, w * .61, k)
+                self.assertLessEqual(dh, 350, k)
+                tall = 2 * dh + row + gap + foot
             elif k == 'flip-land':
                 self.assertLessEqual(2 * cw + 20, W, k)
                 tall = ch + 42 + foot
@@ -456,6 +466,24 @@ class ScreensaverStyle(unittest.TestCase):
                 self.assertLessEqual(2 * dw + dg + 2 * 40, cw, k)
                 self.assertLessEqual(dh + 2 * 50, ch, k)
             self.assertLessEqual(tall + 2 * 50, h, k)
+
+    def test_01b_portrait_date_and_weather_do_not_touch(self):
+        # 「12月30日 星期三」和图标 +「强沙尘暴 -12°」放一行，中间至少空 20
+        f1, g1 = map(int, re.search(r'html\.ts-portrait #tsSaverLayer\[data-style="classic"\] \.ts-sv-f3\{font-size:(\d+)px;gap:(\d+)px\}', self.css).groups())
+        ico = int(re.search(r'\[data-style="classic"\] \.ts-sv-f3 svg\{width:(\d+)px', self.css).group(1))
+        big = int(re.search(r'\.ts-sv-f1,\.ts-sv-f3\{[^}]*font-size:(\d+)px', self.css).group(1))
+        line = lambda f, i, g: (5 + 4 * .555 + .224) * f + i + 2 * g + (4 + .52 + 2 * .555 + .35) * f
+        self.assertLessEqual(line(f1, ico, g1) + 20, self.var('html.ts-portrait #tsSaverLayer[data-style="classic"]', 'w'))
+        self.assertLessEqual(line(big, 42, 13) + 20, self.var('html.ts-portrait #tsSaverLayer[data-style="flip"]', 'w') - 16)
+        self.assertIn('.ts-sv-fl{flex:none;width:0}', self.css)         # 左列不占宽，第二行再长也不会把右列顶出去
+
+    def test_01c_narrow_one(self):
+        # 「1」瘦，格子也窄，10 点到 19 点中间才不会空一块；两位数的总宽固定，冒号不动
+        self.assertIn('.ts-sv-d svg.n1{width:calc(var(--sv-dw) * .66)}', self.css)
+        self.assertIn('#tsSaverLayer[data-style="classic"] .ts-sv-d{width:calc(var(--sv-dw) * 2 + var(--sv-dg))}', self.css)
+        self.assertIn('.ts-sv-hh{justify-content:flex-end}', self.css)
+        self.assertIn('html.ts-portrait #tsSaverLayer[data-style="classic"] .ts-sv-d{justify-content:center}', self.css)
+        self.assertIn("one = ch === '1';", read('overlay'))
 
     def test_02_shield_is_on_top_and_pure_black(self):
         self.assertIn('#tsSaverLayer.guard{visibility:visible;pointer-events:auto;z-index:9995}', self.css)
