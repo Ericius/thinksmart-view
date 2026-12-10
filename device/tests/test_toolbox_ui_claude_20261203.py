@@ -1,7 +1,7 @@
 #!/opt/thinksmart-addons/venv/bin/python
 """学习工具箱的字号、按钮和布局统一校验（科学计算 / 英语词典 / 汇率换算）。
 只读页面文件，不碰任何在跑的服务；数据和功能的检查在 test_toolbox_claude_20261203.py 里。
-1. 字号只用 7 档 15/16/18/20/24/28/40，粗细只用 400/700，不用小数像素；文件开头写着这张表。
+1. 字号只用 7 档 15/16/18/20/24/28/40（世界时钟的时间和气温另有一组大字号），粗细只用 400/700，不用小数像素；文件开头写着这张表。
 2. 按钮高度 3 档：40（加 4px 看不见的触摸边）/ 44 / 50。
 3. 布局：单词下面一行放发音和加入生词；竖屏动词表两行；竖屏子标签铺满；竖屏查词上下两张卡片固定比例（点标签不再误点）；
    竖屏汇率键盘加高。
@@ -19,6 +19,7 @@ E = os.environ.get
 HOME_HTML = pathlib.Path(E('HOME_HTML', '/usr/local/share/thinksmart-home/index.html'))
 SHARE = pathlib.Path(E('HOME_SHARE', str(HOME_HTML.parent)))
 SCALE = {15, 16, 18, 20, 24, 28, 40}
+WC_BIG = {56, 72, 80, 96, 120, 160, 200, 240}      # 2026-12-11 Claude：世界时钟重做，时间数字和气温另用一组大字号，别处不许用
 
 
 class ToolboxUiTests(unittest.TestCase):
@@ -40,7 +41,10 @@ class ToolboxUiTests(unittest.TestCase):
         css = self.tool_css
         sizes = [int(x) for x in re.findall(r'font-size:\s*(\d+)px', css)]
         self.assertGreater(len(sizes), 35)
-        self.assertLessEqual(set(sizes), SCALE, f'工具箱字号只用 {sorted(SCALE)}，多出了 {sorted(set(sizes) - SCALE)}')
+        for sel, body in re.findall(r'([^{}]+)\{([^{}]*)\}', css):
+            for px in map(int, re.findall(r'font-size:\s*(\d+)px', body)):
+                big = all(re.search(r'\.wc-(hm|wx-t)$', one.strip()) for one in sel.split(','))
+                self.assertIn(px, SCALE | WC_BIG if big else SCALE, f'工具箱字号只用 {sorted(SCALE)}：{sel.strip()[:80]}')
         self.assertEqual(re.findall(r'font-size:(?!\s*\d+px)[^;}]*', css), [], '字号只用整数 px')
         self.assertEqual(re.findall(r'\d+\.\d+px', self.css), [], '不用小数像素')
         self.assertLessEqual(set(re.findall(r'font-weight:\s*(\d+)', self.css)), {'400', '700'})

@@ -82,11 +82,14 @@
     wcCities: ['Asia/Shanghai', 'Asia/Tokyo', 'America/New_York', 'America/Los_Angeles', 'Europe/London', 'Europe/Paris'],
     wcHour12: false,
     wcLoaded: false,
-    wcView: 'clocks',      // clocks | add
+    wcView: 'clocks',      // clocks | map | add
     wcManage: false,
     wcAddGrp: 'hot',       // hot | asia | eu | am | other
     wcQuery: '',
-    wcOffsetMin: 0,
+    wcAt: 0,               // 换算的时刻（毫秒），0 = 现在
+    wcAtSet: 0,
+    wcWx: {},              // 时区 -> {now, hours, days}，见 wcLoadWeather
+    wcWxAt: 0,
     wcTimer: 0,
   };
 
@@ -2064,88 +2067,88 @@
     });
   }
 
-  /* ---------- 世界时钟（多城市大字实时时钟 · 昼夜时差 · 夏令时 · 时间换算滑块） ---------- */
+  /* ---------- 世界时钟（2026-12-10 Claude 重做横竖版：大数字铺满屏、各地天气、昼夜条、日出日落、能不能联系、昼夜地图、对准整点的换算滑块） ---------- */
   const WC_CITIES = [
     // 亚洲
-    { tz: 'Asia/Shanghai', zh: '北京 / 上海', en: 'Beijing / Shanghai', country: '中国', grp: 'hot asia', py: 'beijing shanghai zhongguo bj sh shenzhen guangzhou hangzhou chengdu chongqing wuhan nanjing xian suzhou tianjin 深圳 广州 杭州 成都 重庆 武汉 南京 西安 苏州 天津' },
-    { tz: 'Asia/Hong_Kong', zh: '香港', en: 'Hong Kong', country: '中国香港', grp: 'hot asia', py: 'xianggang hk 澳门 aomen macau' },
-    { tz: 'Asia/Taipei', zh: '台北', en: 'Taipei', country: '中国台湾', grp: 'asia', py: 'taibei tw 高雄 gaoxiong 台中 taizhong' },
-    { tz: 'Asia/Urumqi', zh: '乌鲁木齐', en: 'Urumqi', country: '中国新疆', grp: 'asia', py: 'wulumuqi xinjiang 新疆' },
-    { tz: 'Asia/Tokyo', zh: '东京', en: 'Tokyo', country: '日本', grp: 'hot asia', py: 'dongjing riben jp osaka kyoto yokohama sapporo nagoya fukuoka 大阪 京都 横滨 札幌 名古屋 福冈' },
-    { tz: 'Asia/Seoul', zh: '首尔', en: 'Seoul', country: '韩国', grp: 'hot asia', py: 'shouer hanguo kr busan incheon 釜山 仁川' },
-    { tz: 'Asia/Singapore', zh: '新加坡', en: 'Singapore', country: '新加坡', grp: 'hot asia', py: 'xinjiapo sg' },
-    { tz: 'Asia/Bangkok', zh: '曼谷', en: 'Bangkok', country: '泰国', grp: 'asia', py: 'mangu taiguo th phuket chiangmai 普吉 清迈' },
-    { tz: 'Asia/Kuala_Lumpur', zh: '吉隆坡', en: 'Kuala Lumpur', country: '马来西亚', grp: 'asia', py: 'jilongpo malaixiya my penang 槟城' },
-    { tz: 'Asia/Jakarta', zh: '雅加达', en: 'Jakarta', country: '印度尼西亚', grp: 'asia', py: 'yajiada yinni id bali 巴厘岛' },
-    { tz: 'Asia/Manila', zh: '马尼拉', en: 'Manila', country: '菲律宾', grp: 'asia', py: 'manila feilvbin ph cebu 宿务' },
-    { tz: 'Asia/Ho_Chi_Minh', zh: '胡志明市', en: 'Ho Chi Minh', country: '越南', grp: 'asia', py: 'huzhiming yuenan vn hanoi 河内 西贡' },
-    { tz: 'Asia/Yangon', zh: '仰光', en: 'Yangon', country: '缅甸', grp: 'asia', py: 'yangguang miandian mm' },
-    { tz: 'Asia/Dhaka', zh: '达卡', en: 'Dhaka', country: '孟加拉国', grp: 'asia', py: 'daka mengjiala bd' },
-    { tz: 'Asia/Kathmandu', zh: '加德满都', en: 'Kathmandu', country: '尼泊尔', grp: 'asia', py: 'jiademandu niboer np' },
-    { tz: 'Asia/Kolkata', zh: '新德里 / 孟买', en: 'New Delhi / Mumbai', country: '印度', grp: 'asia', py: 'xindeli mengmai yindu in bangalore bengaluru chennai 班加罗尔 加尔各答' },
-    { tz: 'Asia/Colombo', zh: '科伦坡', en: 'Colombo', country: '斯里兰卡', grp: 'asia', py: 'kelunpo sililanka lk' },
-    { tz: 'Asia/Karachi', zh: '卡拉奇', en: 'Karachi', country: '巴基斯坦', grp: 'asia', py: 'kalaqi bajisitan pk islamabad lahore 伊斯兰堡 拉合尔' },
-    { tz: 'Asia/Almaty', zh: '阿拉木图', en: 'Almaty', country: '哈萨克斯坦', grp: 'asia', py: 'alamutu hasakesitan kz astana 阿斯塔纳' },
-    { tz: 'Asia/Tashkent', zh: '塔什干', en: 'Tashkent', country: '乌兹别克斯坦', grp: 'asia', py: 'tashigan wuzibieke uz' },
-    { tz: 'Asia/Ulaanbaatar', zh: '乌兰巴托', en: 'Ulaanbaatar', country: '蒙古', grp: 'asia', py: 'wulanbatuo menggu mn' },
+    { tz: 'Asia/Shanghai', zh: '北京 / 上海', en: 'Beijing / Shanghai', country: '中国', grp: 'hot asia', ll: [39.9, 116.4], py: 'beijing shanghai zhongguo bj sh shenzhen guangzhou hangzhou chengdu chongqing wuhan nanjing xian suzhou tianjin 深圳 广州 杭州 成都 重庆 武汉 南京 西安 苏州 天津' },
+    { tz: 'Asia/Hong_Kong', zh: '香港', en: 'Hong Kong', country: '中国香港', grp: 'hot asia', ll: [22.3, 114.2], py: 'xianggang hk 澳门 aomen macau' },
+    { tz: 'Asia/Taipei', zh: '台北', en: 'Taipei', country: '中国台湾', grp: 'asia', ll: [25, 121.5], py: 'taibei tw 高雄 gaoxiong 台中 taizhong' },
+    { tz: 'Asia/Urumqi', zh: '乌鲁木齐', en: 'Urumqi', country: '中国新疆', grp: 'asia', ll: [43.8, 87.6], py: 'wulumuqi xinjiang 新疆' },
+    { tz: 'Asia/Tokyo', zh: '东京', en: 'Tokyo', country: '日本', grp: 'hot asia', ll: [35.7, 139.7], py: 'dongjing riben jp osaka kyoto yokohama sapporo nagoya fukuoka 大阪 京都 横滨 札幌 名古屋 福冈' },
+    { tz: 'Asia/Seoul', zh: '首尔', en: 'Seoul', country: '韩国', grp: 'hot asia', ll: [37.6, 127], py: 'shouer hanguo kr busan incheon 釜山 仁川' },
+    { tz: 'Asia/Singapore', zh: '新加坡', en: 'Singapore', country: '新加坡', grp: 'hot asia', ll: [1.3, 103.8], py: 'xinjiapo sg' },
+    { tz: 'Asia/Bangkok', zh: '曼谷', en: 'Bangkok', country: '泰国', grp: 'asia', ll: [13.8, 100.5], py: 'mangu taiguo th phuket chiangmai 普吉 清迈' },
+    { tz: 'Asia/Kuala_Lumpur', zh: '吉隆坡', en: 'Kuala Lumpur', country: '马来西亚', grp: 'asia', ll: [3.1, 101.7], py: 'jilongpo malaixiya my penang 槟城' },
+    { tz: 'Asia/Jakarta', zh: '雅加达', en: 'Jakarta', country: '印度尼西亚', grp: 'asia', ll: [-6.2, 106.8], py: 'yajiada yinni id bali 巴厘岛' },
+    { tz: 'Asia/Manila', zh: '马尼拉', en: 'Manila', country: '菲律宾', grp: 'asia', ll: [14.6, 121], py: 'manila feilvbin ph cebu 宿务' },
+    { tz: 'Asia/Ho_Chi_Minh', zh: '胡志明市', en: 'Ho Chi Minh', country: '越南', grp: 'asia', ll: [10.8, 106.7], py: 'huzhiming yuenan vn hanoi 河内 西贡' },
+    { tz: 'Asia/Yangon', zh: '仰光', en: 'Yangon', country: '缅甸', grp: 'asia', ll: [16.8, 96.2], py: 'yangguang miandian mm' },
+    { tz: 'Asia/Dhaka', zh: '达卡', en: 'Dhaka', country: '孟加拉国', grp: 'asia', ll: [23.8, 90.4], py: 'daka mengjiala bd' },
+    { tz: 'Asia/Kathmandu', zh: '加德满都', en: 'Kathmandu', country: '尼泊尔', grp: 'asia', ll: [27.7, 85.3], py: 'jiademandu niboer np' },
+    { tz: 'Asia/Kolkata', zh: '新德里 / 孟买', en: 'New Delhi / Mumbai', country: '印度', grp: 'asia', ll: [28.6, 77.2], py: 'xindeli mengmai yindu in bangalore bengaluru chennai 班加罗尔 加尔各答' },
+    { tz: 'Asia/Colombo', zh: '科伦坡', en: 'Colombo', country: '斯里兰卡', grp: 'asia', ll: [6.9, 79.9], py: 'kelunpo sililanka lk' },
+    { tz: 'Asia/Karachi', zh: '卡拉奇', en: 'Karachi', country: '巴基斯坦', grp: 'asia', ll: [24.9, 67], py: 'kalaqi bajisitan pk islamabad lahore 伊斯兰堡 拉合尔' },
+    { tz: 'Asia/Almaty', zh: '阿拉木图', en: 'Almaty', country: '哈萨克斯坦', grp: 'asia', ll: [43.2, 76.9], py: 'alamutu hasakesitan kz astana 阿斯塔纳' },
+    { tz: 'Asia/Tashkent', zh: '塔什干', en: 'Tashkent', country: '乌兹别克斯坦', grp: 'asia', ll: [41.3, 69.2], py: 'tashigan wuzibieke uz' },
+    { tz: 'Asia/Ulaanbaatar', zh: '乌兰巴托', en: 'Ulaanbaatar', country: '蒙古', grp: 'asia', ll: [47.9, 106.9], py: 'wulanbatuo menggu mn' },
     // 欧洲
-    { tz: 'Europe/London', zh: '伦敦', en: 'London', country: '英国', grp: 'hot eu', py: 'lundun yingguo uk gb manchester edinburgh cambridge oxford 曼彻斯特 爱丁堡 剑桥 牛津' },
-    { tz: 'Europe/Paris', zh: '巴黎', en: 'Paris', country: '法国', grp: 'hot eu', py: 'bali faguo fr lyon marseille nice 里昂 马赛 尼斯' },
-    { tz: 'Europe/Berlin', zh: '柏林', en: 'Berlin', country: '德国', grp: 'hot eu', py: 'bolin deguo de frankfurt munich hamburg cologne 法兰克福 慕尼黑 汉堡 科隆 斯图加特' },
-    { tz: 'Europe/Zurich', zh: '苏黎世', en: 'Zurich', country: '瑞士', grp: 'eu', py: 'sulishi ruishi ch geneva bern 日内瓦 伯尔尼' },
-    { tz: 'Europe/Amsterdam', zh: '阿姆斯特丹', en: 'Amsterdam', country: '荷兰', grp: 'eu', py: 'amusitedan helan nl rotterdam 鹿特丹 海牙' },
-    { tz: 'Europe/Brussels', zh: '布鲁塞尔', en: 'Brussels', country: '比利时', grp: 'eu', py: 'bulusaier bilishi be antwerp 安特卫普' },
-    { tz: 'Europe/Vienna', zh: '维也纳', en: 'Vienna', country: '奥地利', grp: 'eu', py: 'weiyena aodili at' },
-    { tz: 'Europe/Prague', zh: '布拉格', en: 'Prague', country: '捷克', grp: 'eu', py: 'bulage jieke cz' },
-    { tz: 'Europe/Budapest', zh: '布达佩斯', en: 'Budapest', country: '匈牙利', grp: 'eu', py: 'budapeisi xiongyali hu' },
-    { tz: 'Europe/Rome', zh: '罗马', en: 'Rome', country: '意大利', grp: 'eu', py: 'luoma yidali it milan venice florence 米兰 威尼斯 佛罗伦萨' },
-    { tz: 'Europe/Madrid', zh: '马德里', en: 'Madrid', country: '西班牙', grp: 'eu', py: 'madeli xibanya es barcelona valencia 巴塞罗那 瓦伦西亚' },
-    { tz: 'Europe/Lisbon', zh: '里斯本', en: 'Lisbon', country: '葡萄牙', grp: 'eu', py: 'lisiben putaoya pt porto 波尔图' },
-    { tz: 'Europe/Dublin', zh: '都柏林', en: 'Dublin', country: '爱尔兰', grp: 'eu', py: 'dubolin aierlan ie' },
-    { tz: 'Europe/Copenhagen', zh: '哥本哈根', en: 'Copenhagen', country: '丹麦', grp: 'eu', py: 'gebenhagen danmai dk' },
-    { tz: 'Europe/Oslo', zh: '奥斯陆', en: 'Oslo', country: '挪威', grp: 'eu', py: 'aosilu nuowei no' },
-    { tz: 'Europe/Stockholm', zh: '斯德哥尔摩', en: 'Stockholm', country: '瑞典', grp: 'eu', py: 'sidegeermo ruidian se' },
-    { tz: 'Europe/Helsinki', zh: '赫尔辛基', en: 'Helsinki', country: '芬兰', grp: 'eu', py: 'heerxinji fenlan fi' },
-    { tz: 'Europe/Warsaw', zh: '华沙', en: 'Warsaw', country: '波兰', grp: 'eu', py: 'huasha bolan pl krakow 克拉科夫' },
-    { tz: 'Europe/Athens', zh: '雅典', en: 'Athens', country: '希腊', grp: 'eu', py: 'yadian xila gr' },
-    { tz: 'Europe/Bucharest', zh: '布加勒斯特', en: 'Bucharest', country: '罗马尼亚', grp: 'eu', py: 'bujialesite luomaniya ro' },
-    { tz: 'Europe/Kyiv', zh: '基辅', en: 'Kyiv', country: '乌克兰', grp: 'eu', py: 'jifu wukelan ua kiev' },
-    { tz: 'Europe/Moscow', zh: '莫斯科', en: 'Moscow', country: '俄罗斯', grp: 'eu', py: 'mosike eluosi ru saint petersburg 圣彼得堡' },
-    { tz: 'Europe/Istanbul', zh: '伊斯坦布尔', en: 'Istanbul', country: '土耳其', grp: 'eu', py: 'yisitanbuer tuerqi tr ankara 安卡拉' },
-    { tz: 'Atlantic/Reykjavik', zh: '雷克雅未克', en: 'Reykjavik', country: '冰岛', grp: 'eu', py: 'leikeyaweike bingdao is' },
+    { tz: 'Europe/London', zh: '伦敦', en: 'London', country: '英国', grp: 'hot eu', ll: [51.5, -0.1], py: 'lundun yingguo uk gb manchester edinburgh cambridge oxford 曼彻斯特 爱丁堡 剑桥 牛津' },
+    { tz: 'Europe/Paris', zh: '巴黎', en: 'Paris', country: '法国', grp: 'hot eu', ll: [48.9, 2.4], py: 'bali faguo fr lyon marseille nice 里昂 马赛 尼斯' },
+    { tz: 'Europe/Berlin', zh: '柏林', en: 'Berlin', country: '德国', grp: 'hot eu', ll: [52.5, 13.4], py: 'bolin deguo de frankfurt munich hamburg cologne 法兰克福 慕尼黑 汉堡 科隆 斯图加特' },
+    { tz: 'Europe/Zurich', zh: '苏黎世', en: 'Zurich', country: '瑞士', grp: 'eu', ll: [47.4, 8.5], py: 'sulishi ruishi ch geneva bern 日内瓦 伯尔尼' },
+    { tz: 'Europe/Amsterdam', zh: '阿姆斯特丹', en: 'Amsterdam', country: '荷兰', grp: 'eu', ll: [52.4, 4.9], py: 'amusitedan helan nl rotterdam 鹿特丹 海牙' },
+    { tz: 'Europe/Brussels', zh: '布鲁塞尔', en: 'Brussels', country: '比利时', grp: 'eu', ll: [50.8, 4.4], py: 'bulusaier bilishi be antwerp 安特卫普' },
+    { tz: 'Europe/Vienna', zh: '维也纳', en: 'Vienna', country: '奥地利', grp: 'eu', ll: [48.2, 16.4], py: 'weiyena aodili at' },
+    { tz: 'Europe/Prague', zh: '布拉格', en: 'Prague', country: '捷克', grp: 'eu', ll: [50.1, 14.4], py: 'bulage jieke cz' },
+    { tz: 'Europe/Budapest', zh: '布达佩斯', en: 'Budapest', country: '匈牙利', grp: 'eu', ll: [47.5, 19], py: 'budapeisi xiongyali hu' },
+    { tz: 'Europe/Rome', zh: '罗马', en: 'Rome', country: '意大利', grp: 'eu', ll: [41.9, 12.5], py: 'luoma yidali it milan venice florence 米兰 威尼斯 佛罗伦萨' },
+    { tz: 'Europe/Madrid', zh: '马德里', en: 'Madrid', country: '西班牙', grp: 'eu', ll: [40.4, -3.7], py: 'madeli xibanya es barcelona valencia 巴塞罗那 瓦伦西亚' },
+    { tz: 'Europe/Lisbon', zh: '里斯本', en: 'Lisbon', country: '葡萄牙', grp: 'eu', ll: [38.7, -9.1], py: 'lisiben putaoya pt porto 波尔图' },
+    { tz: 'Europe/Dublin', zh: '都柏林', en: 'Dublin', country: '爱尔兰', grp: 'eu', ll: [53.3, -6.3], py: 'dubolin aierlan ie' },
+    { tz: 'Europe/Copenhagen', zh: '哥本哈根', en: 'Copenhagen', country: '丹麦', grp: 'eu', ll: [55.7, 12.6], py: 'gebenhagen danmai dk' },
+    { tz: 'Europe/Oslo', zh: '奥斯陆', en: 'Oslo', country: '挪威', grp: 'eu', ll: [59.9, 10.8], py: 'aosilu nuowei no' },
+    { tz: 'Europe/Stockholm', zh: '斯德哥尔摩', en: 'Stockholm', country: '瑞典', grp: 'eu', ll: [59.3, 18.1], py: 'sidegeermo ruidian se' },
+    { tz: 'Europe/Helsinki', zh: '赫尔辛基', en: 'Helsinki', country: '芬兰', grp: 'eu', ll: [60.2, 24.9], py: 'heerxinji fenlan fi' },
+    { tz: 'Europe/Warsaw', zh: '华沙', en: 'Warsaw', country: '波兰', grp: 'eu', ll: [52.2, 21], py: 'huasha bolan pl krakow 克拉科夫' },
+    { tz: 'Europe/Athens', zh: '雅典', en: 'Athens', country: '希腊', grp: 'eu', ll: [38, 23.7], py: 'yadian xila gr' },
+    { tz: 'Europe/Bucharest', zh: '布加勒斯特', en: 'Bucharest', country: '罗马尼亚', grp: 'eu', ll: [44.4, 26.1], py: 'bujialesite luomaniya ro' },
+    { tz: 'Europe/Kyiv', zh: '基辅', en: 'Kyiv', country: '乌克兰', grp: 'eu', ll: [50.5, 30.5], py: 'jifu wukelan ua kiev' },
+    { tz: 'Europe/Moscow', zh: '莫斯科', en: 'Moscow', country: '俄罗斯', grp: 'eu', ll: [55.8, 37.6], py: 'mosike eluosi ru saint petersburg 圣彼得堡' },
+    { tz: 'Europe/Istanbul', zh: '伊斯坦布尔', en: 'Istanbul', country: '土耳其', grp: 'eu', ll: [41, 29], py: 'yisitanbuer tuerqi tr ankara 安卡拉' },
+    { tz: 'Atlantic/Reykjavik', zh: '雷克雅未克', en: 'Reykjavik', country: '冰岛', grp: 'eu', ll: [64.1, -21.9], py: 'leikeyaweike bingdao is' },
     // 美洲
-    { tz: 'America/New_York', zh: '纽约', en: 'New York', country: '美国', grp: 'hot am', py: 'niuyue meiguo us nyc washington boston miami atlanta philadelphia detroit 华盛顿 波士顿 迈阿密 亚特兰大 费城 底特律' },
-    { tz: 'America/Los_Angeles', zh: '洛杉矶', en: 'Los Angeles', country: '美国', grp: 'hot am', py: 'luoshanji meiguo us la san francisco seattle san jose san diego las vegas silicon valley 旧金山 三藩市 硅谷 西雅图 圣何塞 圣迭戈 拉斯维加斯' },
-    { tz: 'America/Chicago', zh: '芝加哥', en: 'Chicago', country: '美国', grp: 'am', py: 'zhijiage meiguo us houston dallas austin 休斯顿 达拉斯 奥斯汀' },
-    { tz: 'America/Denver', zh: '丹佛', en: 'Denver', country: '美国', grp: 'am', py: 'danfo meiguo us salt lake city 盐湖城' },
-    { tz: 'America/Phoenix', zh: '菲尼克斯', en: 'Phoenix', country: '美国', grp: 'am', py: 'feinikesi fenghuangcheng meiguo us 凤凰城 亚利桑那' },
-    { tz: 'America/Toronto', zh: '多伦多', en: 'Toronto', country: '加拿大', grp: 'hot am', py: 'duolunduo jianada ca montreal ottawa 蒙特利尔 渥太华' },
-    { tz: 'America/Vancouver', zh: '温哥华', en: 'Vancouver', country: '加拿大', grp: 'am', py: 'wengehua jianada ca' },
-    { tz: 'America/Edmonton', zh: '卡尔加里', en: 'Calgary / Edmonton', country: '加拿大', grp: 'am', py: 'kaerjiali aidemengdun jianada ca 埃德蒙顿' },
-    { tz: 'America/Mexico_City', zh: '墨西哥城', en: 'Mexico City', country: '墨西哥', grp: 'am', py: 'moxige mx' },
-    { tz: 'America/Bogota', zh: '波哥大', en: 'Bogota', country: '哥伦比亚', grp: 'am', py: 'bogeda gelunbiya co' },
-    { tz: 'America/Lima', zh: '利马', en: 'Lima', country: '秘鲁', grp: 'am', py: 'lima bilu pe' },
-    { tz: 'America/Santiago', zh: '圣地亚哥', en: 'Santiago', country: '智利', grp: 'am', py: 'shengdiyage zhili cl' },
-    { tz: 'America/Sao_Paulo', zh: '圣保罗', en: 'Sao Paulo', country: '巴西', grp: 'am', py: 'shengbaoluo baxi br rio 里约热内卢' },
-    { tz: 'America/Argentina/Buenos_Aires', zh: '布宜诺斯艾利斯', en: 'Buenos Aires', country: '阿根廷', grp: 'am', py: 'buyinuosiailisi agenting ar' },
-    { tz: 'Pacific/Honolulu', zh: '火奴鲁鲁', en: 'Honolulu', country: '美国夏威夷', grp: 'am', py: 'huonululu xiaweiyi hawaii 檀香山' },
-    { tz: 'America/Anchorage', zh: '安克雷奇', en: 'Anchorage', country: '美国阿拉斯加', grp: 'am', py: 'ankeleiqi alasijia' },
+    { tz: 'America/New_York', zh: '纽约', en: 'New York', country: '美国', grp: 'hot am', ll: [40.7, -74], py: 'niuyue meiguo us nyc washington boston miami atlanta philadelphia detroit 华盛顿 波士顿 迈阿密 亚特兰大 费城 底特律' },
+    { tz: 'America/Los_Angeles', zh: '洛杉矶', en: 'Los Angeles', country: '美国', grp: 'hot am', ll: [34.1, -118.2], py: 'luoshanji meiguo us la san francisco seattle san jose san diego las vegas silicon valley 旧金山 三藩市 硅谷 西雅图 圣何塞 圣迭戈 拉斯维加斯' },
+    { tz: 'America/Chicago', zh: '芝加哥', en: 'Chicago', country: '美国', grp: 'am', ll: [41.9, -87.6], py: 'zhijiage meiguo us houston dallas austin 休斯顿 达拉斯 奥斯汀' },
+    { tz: 'America/Denver', zh: '丹佛', en: 'Denver', country: '美国', grp: 'am', ll: [39.7, -105], py: 'danfo meiguo us salt lake city 盐湖城' },
+    { tz: 'America/Phoenix', zh: '菲尼克斯', en: 'Phoenix', country: '美国', grp: 'am', ll: [33.4, -112.1], py: 'feinikesi fenghuangcheng meiguo us 凤凰城 亚利桑那' },
+    { tz: 'America/Toronto', zh: '多伦多', en: 'Toronto', country: '加拿大', grp: 'hot am', ll: [43.7, -79.4], py: 'duolunduo jianada ca montreal ottawa 蒙特利尔 渥太华' },
+    { tz: 'America/Vancouver', zh: '温哥华', en: 'Vancouver', country: '加拿大', grp: 'am', ll: [49.3, -123.1], py: 'wengehua jianada ca' },
+    { tz: 'America/Edmonton', zh: '卡尔加里', en: 'Calgary / Edmonton', country: '加拿大', grp: 'am', ll: [51, -114.1], py: 'kaerjiali aidemengdun jianada ca 埃德蒙顿' },
+    { tz: 'America/Mexico_City', zh: '墨西哥城', en: 'Mexico City', country: '墨西哥', grp: 'am', ll: [19.4, -99.1], py: 'moxige mx' },
+    { tz: 'America/Bogota', zh: '波哥大', en: 'Bogota', country: '哥伦比亚', grp: 'am', ll: [4.7, -74.1], py: 'bogeda gelunbiya co' },
+    { tz: 'America/Lima', zh: '利马', en: 'Lima', country: '秘鲁', grp: 'am', ll: [-12, -77], py: 'lima bilu pe' },
+    { tz: 'America/Santiago', zh: '圣地亚哥', en: 'Santiago', country: '智利', grp: 'am', ll: [-33.4, -70.7], py: 'shengdiyage zhili cl' },
+    { tz: 'America/Sao_Paulo', zh: '圣保罗', en: 'Sao Paulo', country: '巴西', grp: 'am', ll: [-23.6, -46.6], py: 'shengbaoluo baxi br rio 里约热内卢' },
+    { tz: 'America/Argentina/Buenos_Aires', zh: '布宜诺斯艾利斯', en: 'Buenos Aires', country: '阿根廷', grp: 'am', ll: [-34.6, -58.4], py: 'buyinuosiailisi agenting ar' },
+    { tz: 'Pacific/Honolulu', zh: '火奴鲁鲁', en: 'Honolulu', country: '美国夏威夷', grp: 'am', ll: [21.3, -157.9], py: 'huonululu xiaweiyi hawaii 檀香山' },
+    { tz: 'America/Anchorage', zh: '安克雷奇', en: 'Anchorage', country: '美国阿拉斯加', grp: 'am', ll: [61.2, -149.9], py: 'ankeleiqi alasijia' },
     // 大洋洲 / 中东 / 非洲
-    { tz: 'Australia/Sydney', zh: '悉尼', en: 'Sydney', country: '澳大利亚', grp: 'hot other', py: 'xini aodaliya au canberra 堪培拉' },
-    { tz: 'Australia/Melbourne', zh: '墨尔本', en: 'Melbourne', country: '澳大利亚', grp: 'other', py: 'moerben aodaliya au' },
-    { tz: 'Australia/Brisbane', zh: '布里斯班', en: 'Brisbane', country: '澳大利亚', grp: 'other', py: 'bulisiban aodaliya au gold coast 黄金海岸' },
-    { tz: 'Australia/Perth', zh: '珀斯', en: 'Perth', country: '澳大利亚', grp: 'other', py: 'posi aodaliya au' },
-    { tz: 'Pacific/Auckland', zh: '奥克兰', en: 'Auckland', country: '新西兰', grp: 'other', py: 'aokelan xinxilan nz wellington 惠灵顿' },
-    { tz: 'Asia/Jerusalem', zh: '耶路撒冷 / 特拉维夫', en: 'Jerusalem / Tel Aviv / Haifa', country: '以色列', grp: 'hot other', py: 'yelusaleng telaweifu haifa yiselie il 海法 特拉维夫 以色列' },
-    { tz: 'Asia/Dubai', zh: '迪拜', en: 'Dubai', country: '阿联酋', grp: 'hot other', py: 'dibai alianqiu ae abu dhabi 阿布扎比' },
-    { tz: 'Asia/Qatar', zh: '多哈', en: 'Doha', country: '卡塔尔', grp: 'other', py: 'duoha kataer qa' },
-    { tz: 'Asia/Riyadh', zh: '利雅得', en: 'Riyadh', country: '沙特阿拉伯', grp: 'other', py: 'liyade shate sa jeddah mecca 吉达 麦加' },
-    { tz: 'Asia/Tehran', zh: '德黑兰', en: 'Tehran', country: '伊朗', grp: 'other', py: 'deheilan yilang ir' },
-    { tz: 'Africa/Cairo', zh: '开罗', en: 'Cairo', country: '埃及', grp: 'other', py: 'kailuo aiji eg' },
-    { tz: 'Africa/Johannesburg', zh: '约翰内斯堡', en: 'Johannesburg', country: '南非', grp: 'other', py: 'yuehanneisibao nanfei za cape town 开普敦' },
-    { tz: 'Africa/Nairobi', zh: '内罗毕', en: 'Nairobi', country: '肯尼亚', grp: 'other', py: 'neiluobi kenniya ke' },
-    { tz: 'Africa/Lagos', zh: '拉各斯', en: 'Lagos', country: '尼日利亚', grp: 'other', py: 'lagesi niriliya ng' },
-    { tz: 'Africa/Casablanca', zh: '卡萨布兰卡', en: 'Casablanca', country: '摩洛哥', grp: 'other', py: 'kasabulanka moluoge ma' },
+    { tz: 'Australia/Sydney', zh: '悉尼', en: 'Sydney', country: '澳大利亚', grp: 'hot other', ll: [-33.9, 151.2], py: 'xini aodaliya au canberra 堪培拉' },
+    { tz: 'Australia/Melbourne', zh: '墨尔本', en: 'Melbourne', country: '澳大利亚', grp: 'other', ll: [-37.8, 145], py: 'moerben aodaliya au' },
+    { tz: 'Australia/Brisbane', zh: '布里斯班', en: 'Brisbane', country: '澳大利亚', grp: 'other', ll: [-27.5, 153], py: 'bulisiban aodaliya au gold coast 黄金海岸' },
+    { tz: 'Australia/Perth', zh: '珀斯', en: 'Perth', country: '澳大利亚', grp: 'other', ll: [-32, 115.9], py: 'posi aodaliya au' },
+    { tz: 'Pacific/Auckland', zh: '奥克兰', en: 'Auckland', country: '新西兰', grp: 'other', ll: [-36.8, 174.8], py: 'aokelan xinxilan nz wellington 惠灵顿' },
+    { tz: 'Asia/Jerusalem', zh: '耶路撒冷 / 特拉维夫', en: 'Jerusalem / Tel Aviv / Haifa', country: '以色列', grp: 'hot other', ll: [31.8, 35.2], py: 'yelusaleng telaweifu haifa yiselie il 海法 特拉维夫 以色列' },
+    { tz: 'Asia/Dubai', zh: '迪拜', en: 'Dubai', country: '阿联酋', grp: 'hot other', ll: [25.2, 55.3], py: 'dibai alianqiu ae abu dhabi 阿布扎比' },
+    { tz: 'Asia/Qatar', zh: '多哈', en: 'Doha', country: '卡塔尔', grp: 'other', ll: [25.3, 51.5], py: 'duoha kataer qa' },
+    { tz: 'Asia/Riyadh', zh: '利雅得', en: 'Riyadh', country: '沙特阿拉伯', grp: 'other', ll: [24.7, 46.7], py: 'liyade shate sa jeddah mecca 吉达 麦加' },
+    { tz: 'Asia/Tehran', zh: '德黑兰', en: 'Tehran', country: '伊朗', grp: 'other', ll: [35.7, 51.4], py: 'deheilan yilang ir' },
+    { tz: 'Africa/Cairo', zh: '开罗', en: 'Cairo', country: '埃及', grp: 'other', ll: [30, 31.2], py: 'kailuo aiji eg' },
+    { tz: 'Africa/Johannesburg', zh: '约翰内斯堡', en: 'Johannesburg', country: '南非', grp: 'other', ll: [-26.2, 28], py: 'yuehanneisibao nanfei za cape town 开普敦' },
+    { tz: 'Africa/Nairobi', zh: '内罗毕', en: 'Nairobi', country: '肯尼亚', grp: 'other', ll: [-1.3, 36.8], py: 'neiluobi kenniya ke' },
+    { tz: 'Africa/Lagos', zh: '拉各斯', en: 'Lagos', country: '尼日利亚', grp: 'other', ll: [6.5, 3.4], py: 'lagesi niriliya ng' },
+    { tz: 'Africa/Casablanca', zh: '卡萨布兰卡', en: 'Casablanca', country: '摩洛哥', grp: 'other', ll: [33.6, -7.6], py: 'kasabulanka moluoge ma' },
   ];
   const WC_MAP = new Map(WC_CITIES.map(c => [c.tz, c]));
   const WC_ALL_IANA = (() => {
@@ -2234,6 +2237,82 @@
     return m ? `UTC${sign}${h}:${String(m).padStart(2, '0')}` : `UTC${sign}${h}`;
   }
 
+  // 2026-12-10 Claude：太阳位置离线算，日出日落和天气预报差一两分钟
+  const wcWrap180 = v => ((v % 360) + 540) % 360 - 180;
+  function wcSunPos(ms) {
+    const R = Math.PI / 180, d = ms / 86400000 - 10957.5, e = 23.439 * R;      // d：从 2000-01-01 12:00 UTC 起的天数
+    const g = (357.529 + 0.98560028 * d) * R, q = 280.459 + 0.98564736 * d;
+    const L = (q + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * R;
+    const dec = Math.asin(Math.sin(e) * Math.sin(L)) / R;                       // 直射点纬度
+    const eot = wcWrap180(q - Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)) / R) * 4;
+    return { dec, eot, lon: wcWrap180((720 - (ms % 86400000) / 60000 - eot) / 4) };
+  }
+
+  const wcSkyCache = new Map();
+  const wcDayNum = d => Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+  // 当地这一天：太阳最高的钟点 noon、白天的一半 half、连天蒙蒙亮的一半 twi（都是分钟）。没有坐标的时区按 6 点到 18 点算
+  function wcSkyAt(tz, dayNum, offMin) {
+    const key = `${tz}|${dayNum}|${offMin}`;
+    let s = wcSkyCache.get(key);
+    if (!s) {
+      const ll = wcCityMeta(tz).ll;
+      s = { noon: 720, half: 360, twi: 390, real: false };
+      if (ll) {
+        const R = Math.PI / 180, { dec, eot } = wcSunPos(dayNum * 86400000 + (720 - offMin) * 60000);
+        const span = alt => {
+          const c = (Math.sin(alt * R) - Math.sin(ll[0] * R) * Math.sin(dec * R)) / (Math.cos(ll[0] * R) * Math.cos(dec * R));
+          return c >= 1 ? 0 : (c <= -1 ? 720 : Math.acos(c) / R * 4);
+        };
+        s = { noon: ((720 - 4 * ll[1] - eot + offMin) % 1440 + 1440) % 1440, half: span(-0.833), twi: span(-6), real: true };
+      }
+      if (wcSkyCache.size >= 64) wcSkyCache.clear();
+      wcSkyCache.set(key, s);
+    }
+    return s;
+  }
+  // 本地卡片写的是时区的代表城市，不一定是家里：按主页天气里今天的日出日落整体平移，前后一天也跟着移
+  function wcSky(tz, dayNum, offMin) {
+    const s = wcSkyAt(tz, dayNum, offMin), home = typeof sunTimes === 'undefined' ? null : sunTimes;
+    if (tz !== WC_LOCAL_TZ || !s.real || !home || !(home.set > home.rise)) return s;
+    const t = wcSkyAt(tz, wcDayNum(new Date()), offMin), half = (home.set - home.rise) / 2;
+    const dn = home.rise + half - t.noon, dh = half - t.half;
+    if (Math.abs(dn) > 180 || Math.abs(dh) > 120) return s;
+    return { noon: s.noon + dn, half: s.half + dh, twi: s.twi + dh, real: true, home: true };
+  }
+
+  function wcPhase(mins, sky) {
+    const d = Math.abs(mins - sky.noon), far = d > 720 ? 1440 - d : d;
+    return far < sky.half ? 'day' : (far < sky.twi ? 'twi' : 'night');
+  }
+
+  function wcHm(mins, hour12) {
+    const m = ((Math.round(mins) % 1440) + 1440) % 1440, h = Math.floor(m / 60);
+    return `${String(hour12 ? h % 12 || 12 : h).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  }
+
+  // 现在打过去合不合适，只看当地几点
+  function wcCallHint(h) {
+    if (h >= 8 && h < 21) return ['ok', '适合联系'];
+    if (h >= 21 && h < 23) return ['mid', '有点晚了'];
+    if (h >= 6 && h < 8) return ['mid', '还有点早'];
+    return ['off', '睡觉时间'];
+  }
+
+  // 昼夜条（24 小时宽）：黑夜 → 天蒙蒙亮 → 白天。skies 里的 noon 是离左端多少分钟；卡片只有当地这一天，地图下面的长条要拼前后几天
+  function wcBandCss(skies) {
+    const st = [], add = (c, v) => st.push(`var(--wc-${c}) ${(v / 14.4).toFixed(1)}%`);
+    for (const { noon, half, twi } of skies) {
+      if (half >= 720) return 'var(--wc-day)';
+      if (twi) add('night', noon - twi);
+      if (half) {
+        const k = Math.min(40, half);
+        add('twi', noon - half); add('day', noon - half + k); add('day', noon + half - k); add('twi', noon + half);
+      } else if (twi) add('twi', noon);
+      if (twi) add('night', noon + twi);
+    }
+    return st.length ? `linear-gradient(90deg, ${st.join(', ')})` : 'var(--wc-night)';
+  }
+
   function wcCompute(date, tz, hour12, localDayNum, localOffMin, needDst = true) {
     const p = wcParts(date, tz);
     if (!p) return null;
@@ -2245,8 +2324,8 @@
     const hm = `${String(hh).padStart(2, '0')}:${String(p.mi).padStart(2, '0')}`;
     const dDiff = p.dayNum - localDayNum;
     const relMap = { '-2': '前天', '-1': '昨天', '0': '今天', '1': '明天', '2': '后天' };
-    const rel = relMap[String(dDiff)];
-    const dateStr = rel ? `${rel} · ${p.mo}月${p.d}日 ${WC_WEEK[p.wdIdx]}` : `${p.mo}月${p.d}日 ${WC_WEEK[p.wdIdx]}`;
+    const rel = relMap[String(dDiff)] || '', md = `${p.mo}月${p.d}日 ${WC_WEEK[p.wdIdx]}`;
+    const dateStr = rel ? `${rel} · ${md}` : md;
     const diffMin = p.offsetMin - localOffMin;
     const isLocal = tz === WC_LOCAL_TZ;
     const diffStr = isLocal
@@ -2254,20 +2333,57 @@
       : (diffMin === 0 ? '与本地同区' : (diffMin > 0 ? `快 ${wcFmtHours(diffMin)}` : `慢 ${wcFmtHours(diffMin)}`));
     const phase = (p.h >= 7 && p.h <= 17) ? 'day' : ((p.h >= 5 && p.h < 7) || (p.h >= 18 && p.h <= 19) ? 'twi' : 'night');
     const dst = needDst ? wcIsDst(date, tz, p.offsetMin) : false;
-    return { hm, ampm, dateStr, diffStr, utcStr: wcFmtUtc(p.offsetMin), dst, phase, isLocal };
+    return { hm, ampm, rel, md, dateStr, diffStr, utcStr: wcFmtUtc(p.offsetMin), dst, phase, isLocal, mins: p.h * 60 + p.mi, dayNum: p.dayNum, offsetMin: p.offsetMin, ymd: new Date(p.dayNum * 86400000).toISOString().slice(0, 10) };
   }
 
+  // 换算用的时刻：0 = 跟着现在走；拖动滑块后停在一个整刻钟上（不跟着现在走），5 分钟没再动自己回到现在
+  const WC_QUARTER = 900000, WC_HALF_DAY = 43200000, WC_IDLE_BACK = 300000;
+  const wcBase = () => Math.floor(Date.now() / WC_QUARTER) * WC_QUARTER;
+  function wcSetAt(ms) {
+    stTool.wcAt = ms && Math.abs(ms - wcBase()) <= WC_HALF_DAY ? ms : 0;
+    stTool.wcAtSet = Date.now();
+  }
   function wcTargetDate() {
-    return new Date(Date.now() + stTool.wcOffsetMin * 60000);
+    return new Date(stTool.wcAt || Date.now());
+  }
+  // 上一个 / 下一个整点（按本地钟面）
+  function wcStepHour(dir) {
+    const cur = stTool.wcAt || Date.now(), off = -new Date(cur).getTimezoneOffset() * 60000, H = 3600000;
+    const t = (dir > 0 ? Math.floor((cur + off) / H) + 1 : Math.ceil((cur + off) / H) - 1) * H - off;
+    if (Math.abs(t - wcBase()) <= WC_HALF_DAY) wcSetAt(t);
   }
 
-  function wcScrubStatusText() {
-    if (!stTool.wcOffsetMin) return '实时同步中 · 拖动滑块预览全球对应时间';
-    const sign = stTool.wcOffsetMin > 0 ? '+' : '-';
-    const abs = Math.abs(stTool.wcOffsetMin);
-    const h = Math.floor(abs / 60), m = abs % 60;
-    const span = h && m ? `${h} 小时 ${m} 分` : (h ? `${h} 小时` : `${m} 分钟`);
-    return `预览模式 · 较当前 ${sign}${span}`;
+  // ---- 各城市天气：接天气插件，本地那张和主页是同一份。页面开着才要，10 分钟问一次本机（服务端自己有缓存） ----
+  let wcWxBusy = false;
+  async function wcLoadWeather(force) {
+    const age = Date.now() - stTool.wcWxAt;
+    if (wcWxBusy || !wcSyncActivePage() || stTool.wcView === 'add') return;
+    if (!force && age < 600000 && (age < 15000 || stTool.wcCities.every(tz => stTool.wcWx[tz]))) return;
+    wcWxBusy = true;
+    stTool.wcWxAt = Date.now();
+    try {
+      const j = await apiGetCached('/api/home/worldclock/weather');
+      if (j && j.items) stTool.wcWx = j.items;
+    } catch (e) { stTool.wcWxAt -= 540000; }      // 没拿到：一分钟后再试
+    wcWxBusy = false;
+    if (wcSyncActivePage()) updateWcTimes();
+  }
+
+  // 那个时刻的天气：现在用实况，换算到后面的时间用逐小时预报；已经过去的时间没有，返回 null
+  function wcWeatherAt(w, ms, live) {
+    if (!w) return null;
+    if (live && w.now) return w.now;
+    let best = null;
+    for (const h of w.hours || []) if (!best || Math.abs(h[0] - ms / 1000) < Math.abs(best[0] - ms / 1000)) best = h;
+    return best && Math.abs(best[0] - ms / 1000) <= (live ? 3600 : 2700) ? { temp: best[1], icon: best[2], text: best[3] } : null;
+  }
+
+  function wcScrubText() {
+    if (!stTool.wcAt) return ['现在', '拖动滑块，换算别的时间'];
+    const at = new Date(stTool.wcAt), mins = Math.round((stTool.wcAt - Math.floor(Date.now() / 60000) * 60000) / 60000);
+    const x = wcCompute(at, WC_LOCAL_TZ || 'Asia/Shanghai', stTool.wcHour12, wcDayNum(new Date()), -at.getTimezoneOffset(), false);
+    const when = x ? `本地${x.rel} ${x.ampm ? `${x.ampm} ` : ''}${x.hm}` : '换算中';
+    return [when, mins ? `比现在${mins > 0 ? '晚' : '早'} ${wcFmtHours(mins)}` : '就是现在'];
   }
 
   async function ensureWorldClock() {
@@ -2319,6 +2435,7 @@
       stTool.wcTimer = 0;
       if (tlOpen() && $('toolPage').dataset.tool === 'worldclock') {
         updateWcTimes();
+        wcLoadWeather();
         startWcTimer();
       }
     }, delay);
@@ -2330,39 +2447,244 @@
     return { localDayNum, localOffMin };
   }
 
+  // ---- 昼夜地图：陆地点阵 144×55，每格 2.5°，左上角是西经 30°、北纬 80°（自己照经纬度描的轮廓） ----
+  const WC_LAND = { w: 144, h: 55, lon: -30, lat: 80, step: 2.5, rows: 'f80030000000000000000000000000f9fffff800000000003f80000000000003c3f07ffff00000003007ffe000000000001800f007ffe0000000619fffffff0000040007e2ff03ffc0003fc03ffffffffffff03fffff87e3c3ff0c007fd7fffffffffffffe3fffffffe3e1fe1801f7fffffffffffffff01fffffff80c1f00003e7ffffffffffffe7c03ffffffe0600e00003e3fffffffffff808001e07fffc07e00000214fffffffffffe038001801ffffc7f00000f1fffffffffffff030000000ffffeff800003ffffffffffffff8000000007ffffffc00001ffffffffffffff0000000003fffffce00001fffffffffffffe0000000003fffffe000001ebf1e7fffffffcc000000003fffff000000f86efe7fffffff08000000003ffffe000000f10dff7ffffff208000000001ffffc00000067047ffffffff930000000001ffffc0000007f803ffffffff0e0000000000ffff8000000ffef3ffffffff8000000000007fff0000001ffffbffffffff8000000000003fc10000003ffffff3ffffff0000000000000f810000003ffffdfe1ffffe80000000000007800000007ffffeff0ffff80000000000000389c000007ffffefe07c7e000000000400001d81000007fffff7c0783e080000000000000780000007fffffe00301f0800000000000000e0000003fffffd003016040000000000000063c00001ffffff00001004000000000000003ff00000ffffff000008200000000000000007f8000000fffe000018600000000000000007fe000000fffc00001ce8000000000000000fff000000fff800000ce8400000000000000fffc00000fff0000004487c0000000000000ffff800007ff0000000001e0000000000000ffffc00007ff00000001c0f0000000000000ffffc00007ff0000000000000000000000007fff800007ff100000000e400000000000007fff800007ff300000007ec00000000000001fff000007fe30000000ffe00000000000000fff000007fc72000003fff00000000000000fff000003fc60000007fff80000000000000ffc000003f800000003fff80000000000000ff8000003f800000003fff80000000000000ff0000001f000000003fff80000000000001ff0000001e00000000383f80000000000001fe0000000000000000000f00400000000001f80000000000000000000200200000000001f00000000000000000000200400000000001e00000000000000000000000800000000003c000000000000000000000010000000000038000000000000000000000000000000000038000000000000000000000000000000000038000000000000000000000000000000000018000000000000000000000000000000000000000' };
+  const WC_MAP_PAL = {
+    dark: { sea: [[10, 16, 30], [22, 50, 76]], land: [[58, 74, 108], [244, 205, 118]], line: 'rgba(180,191,212,.8)', pin: '#84eefb', ring: '#0a101c' },
+    light: { sea: [[150, 165, 194], [222, 236, 240]], land: [[78, 94, 132], [190, 132, 34]], line: 'rgba(40,44,52,.65)', pin: '#085c69', ring: '#ffffff' },
+  };
+  let wcLandCells = null, wcDots = null, wcShade = null, wcPins = [];
+
+  function wcMapXy(ll, W) {
+    const c = W / WC_LAND.w;
+    return { x: (((ll[1] - WC_LAND.lon) % 360) + 360) % 360 / WC_LAND.step * c, y: (WC_LAND.lat - ll[0]) / WC_LAND.step * c };
+  }
+
+  // 给每个城市的标签找位置：先贴着圆点放，挤了就往外挪（画图时从圆点拉一条短线过去）
+  function wcPlacePins(pts, W, H) {
+    const hit = (a, b, g) => a.x < b.x + b.w + g && a.x + a.w + g > b.x && a.y < b.y + b.h + g && a.y + a.h + g > b.y;
+    const near = i => Math.min(...pts.map((p, j) => j === i ? 1e6 : Math.abs(p.x - pts[i].x) / 3 + Math.abs(p.y - pts[i].y)));
+    const order = pts.map((_, i) => i).sort((a, b) => near(a) - near(b)), out = [];
+    const dirs = [[1, 0], [-1, 0], [0, -1], [0, 1], [.8, -.8], [.8, .8], [-.8, -.8], [-.8, .8]];
+    for (const i of order) {
+      const p = pts[i];
+      let best = null;
+      for (const d of [11, 24, 42, 64, 92, 126]) {
+        for (const [ux, uy] of dirs) {
+          const b = { x: Math.round(p.x + ux * (d + p.w / 2) - p.w / 2), y: Math.round(p.y + uy * (d + p.h / 2) - p.h / 2), w: p.w, h: p.h };
+          if (b.x < 3 || b.y < 3 || b.x + b.w > W - 3 || b.y + b.h > H - 3) continue;
+          let cost = d + (ux < 0 ? 2 : 0) + (uy ? 3 : 0);
+          out.forEach(o => { if (hit(b, o, 4)) cost += 1000; });
+          pts.forEach((q, j) => {
+            if (j === i) return;
+            const dx = q.x - p.x, dy = q.y - p.y, far = Math.hypot(dx, dy) || 1;
+            if (hit(b, { x: q.x - 8, y: q.y - 8, w: 16, h: 16 }, 0)) cost += 400;
+            if (far < 70) cost += 40 * Math.max(0, (dx * ux + dy * uy) / far);      // 别朝着挨得近的点放，免得看混
+          });
+          if (!best || cost < best.cost) best = { ...b, cost };
+        }
+        if (best && best.cost < 400) break;
+      }
+      out[i] = best || { x: Math.max(3, Math.min(W - p.w - 3, Math.round(p.x - p.w / 2))), y: Math.max(3, Math.min(H - p.h - 3, Math.round(p.y + 11))), w: p.w, h: p.h };
+    }
+    return out;
+  }
+
+  function wcLayoutPins() {
+    const box = $('wcMap');
+    if (!box || !box.clientWidth) return;
+    const W = box.clientWidth, H = box.clientHeight, els = [...box.querySelectorAll('[data-wcpin]')];
+    const pts = els.map(el => ({ ...wcMapXy(wcCityMeta(el.dataset.wcpin).ll, W), w: el.offsetWidth, h: el.offsetHeight }));
+    const at = wcPlacePins(pts, W, H);
+    els.forEach((el, i) => { el.style.left = `${at[i].x}px`; el.style.top = `${at[i].y}px`; });
+    wcPins = pts.map((p, i) => ({ x: p.x, y: p.y, box: at[i], local: els[i].classList.contains('is-local') }));
+  }
+
+  function wcDrawMap(ms) {
+    const cv = $('wcMapCv');
+    if (!cv || !cv.clientWidth) return;
+    const { w, h, lon, lat, step, rows } = WC_LAND, cell = Math.max(1, Math.floor(cv.clientWidth / w)), W = cell * w, H = cell * h;
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const light = document.documentElement.dataset.theme === 'light', pal = light ? WC_MAP_PAL.light : WC_MAP_PAL.dark;
+    const mix = (pair, t) => pair[0].map((v, i) => Math.round(v + (pair[1][i] - v) * t));
+    if (!wcLandCells) {
+      wcLandCells = [];
+      for (let i = 0; i < w * h; i++) if (parseInt(rows[i >> 2], 16) >> (3 - (i & 3)) & 1) wcLandCells.push(i);
+    }
+    const sig = `${cell}|${light}`;
+    if (!wcDots || wcDots.sig !== sig) {      // 8 级亮度的圆点先画好，后面直接贴
+      wcDots = document.createElement('canvas');
+      wcDots.sig = sig; wcDots.width = cell * 8; wcDots.height = cell;
+      const dg = wcDots.getContext('2d');
+      for (let i = 0; i < 8; i++) {
+        dg.fillStyle = `rgb(${mix(pal.land, i / 7)})`;
+        dg.beginPath(); dg.arc(cell * i + cell / 2, cell / 2, cell * .36, 0, 7); dg.fill();
+      }
+    }
+    if (!wcShade) { wcShade = document.createElement('canvas'); wcShade.width = w; wcShade.height = h; }
+    const sun = wcSunPos(ms), R = Math.PI / 180, sd = Math.sin(sun.dec * R), cd = Math.cos(sun.dec * R);
+    const cosH = [], lv = new Uint8Array(w * h), sg = wcShade.getContext('2d'), img = sg.createImageData(w, h);
+    for (let c = 0; c < w; c++) cosH.push(Math.cos((lon + (c + .5) * step - sun.lon) * R));
+    for (let r = 0, i = 0; r < h; r++) {
+      const la = (lat - (r + .5) * step) * R, a = Math.sin(la) * sd, b = Math.cos(la) * cd;
+      for (let c = 0; c < w; c++, i++) {
+        const t = Math.max(0, Math.min(1, (a + b * cosH[c]) * 4.8 + .5));      // 太阳在地平线下 6° 到上 6° 之间渐变
+        lv[i] = Math.round(t * 7);
+        const px = mix(pal.sea, t);
+        img.data[i * 4] = px[0]; img.data[i * 4 + 1] = px[1]; img.data[i * 4 + 2] = px[2]; img.data[i * 4 + 3] = 255;
+      }
+    }
+    sg.putImageData(img, 0, 0);
+    const g = cv.getContext('2d');
+    g.imageSmoothingEnabled = true;
+    g.drawImage(wcShade, 0, 0, W, H);
+    for (const i of wcLandCells) g.drawImage(wcDots, lv[i] * cell, 0, cell, cell, (i % w) * cell, Math.floor(i / w) * cell, cell, cell);
+    const s = wcMapXy([sun.dec, sun.lon], W), sr = cell * 1.6;
+    const glow = g.createRadialGradient(s.x, s.y, sr * .6, s.x, s.y, sr * 3.4);
+    glow.addColorStop(0, 'rgba(255,214,110,.75)'); glow.addColorStop(1, 'rgba(255,214,110,0)');
+    g.fillStyle = glow; g.beginPath(); g.arc(s.x, s.y, sr * 3.4, 0, 7); g.fill();
+    g.fillStyle = '#ffd86b'; g.beginPath(); g.arc(s.x, s.y, sr, 0, 7); g.fill();
+    g.lineWidth = 2;
+    for (const p of wcPins) {
+      const b = p.box, ex = Math.max(b.x + 6, Math.min(b.x + b.w - 6, p.x)), ey = Math.max(b.y + 6, Math.min(b.y + b.h - 6, p.y));
+      g.strokeStyle = pal.line; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(ex, ey); g.stroke();
+    }
+    for (const p of wcPins) {
+      g.fillStyle = pal.ring; g.beginPath(); g.arc(p.x, p.y, 7, 0, 7); g.fill();
+      g.fillStyle = pal.pin; g.beginPath(); g.arc(p.x, p.y, 5, 0, 7); g.fill();
+    }
+  }
+
+  // 地图下面那句话：哪里正午、哪里半夜、这个季节哪边白天长
+  function wcMapNote(ms) {
+    const sun = wcSunPos(ms);
+    const at = lon => {
+      let best = null;
+      for (const c of WC_CITIES) {
+        const d = Math.abs(wcWrap180(c.ll[1] - lon));
+        if (!best || d < best[0]) best = [d, c.zh.split(' / ')[0]];
+      }
+      const l = wcWrap180(lon);
+      return best[0] <= 9 ? `${best[1]}一带` : (l > -60 && l < 0 ? '大西洋上' : '太平洋上');
+    };
+    const season = Math.abs(sun.dec) < 2 ? '南北半球昼夜差不多长' : (sun.dec > 0 ? '北半球昼长夜短' : '北半球昼短夜长');
+    return `正午在${at(sun.lon)} · 半夜在${at(sun.lon + 180)} · ${season}`;
+  }
+
+  const wcPut = (root, sel, txt) => {
+    const el = root.querySelector(sel);
+    if (el && el.textContent !== txt) el.textContent = txt;
+  };
+
+  // 卡片右边的天气：图标和主页用同一套。没有天气（插件关了、断网、换算到过去的时间）就画太阳或月亮
+  function wcFillWeather(box, w, x, sky, phase, date) {
+    if (!box) return;
+    const n = wcWeatherAt(w, date.getTime(), !stTool.wcAt), r = n && w.days && w.days[x.ymd];
+    const none = { day: '白天', twi: x.mins < sky.noon ? '天蒙蒙亮' : '天快黑了', night: '夜里' }[phase];
+    const more = n && n.feels !== undefined && n.feels !== null ? `体感 ${n.feels}° · 湿度 ${n.humidity}%` : '';
+    const key = n ? `${n.icon}|${n.temp}|${n.text}|${r}|${more}` : phase + none;
+    if (box._k === key) return;
+    box._k = key;
+    box.classList.toggle('none', !n);
+    box.querySelector('.wc-wx-i').innerHTML = n ? wIcon(n.icon) : { day: ICO_SUN, twi: ICO_TWI, night: ICO_MOON }[phase];
+    wcPut(box, '.wc-wx-t', n ? `${n.temp}°` : '');
+    wcPut(box, '.wc-wx-d', n ? n.text : none);
+    wcPut(box, '.wc-wx-r', r ? `${r[1]}° / ${r[0]}°` : '');
+    wcPut(box, '.wc-wx-x', more);
+  }
+
+  function wcFillCard(card, date, localDayNum, localOffMin) {
+    const tz = card.dataset.wctz, x = wcCompute(date, tz, stTool.wcHour12, localDayNum, localOffMin, true);
+    if (!x) return;
+    const sky = wcSky(tz, x.dayNum, x.offsetMin), phase = wcPhase(x.mins, sky);
+    for (const p of ['day', 'twi', 'night']) card.classList.toggle(p, p === phase);
+    wcPut(card, '.wc-hm', x.hm);
+    wcPut(card, '.wc-ampm', x.ampm);
+    wcPut(card, '.wc-diff', x.diffStr);
+    wcPut(card, '.wc-rel', x.rel);
+    wcPut(card, '.wc-md', x.md);
+    const rel = card.querySelector('.wc-rel');
+    if (rel) rel.classList.toggle('off', x.rel !== '今天');
+    const stat = card.querySelector('.wc-stat');
+    if (stat) {
+      const [cls, txt] = x.isLocal ? ['', ''] : wcCallHint(Math.floor(x.mins / 60));
+      stat.className = `wc-stat ${cls}`;
+      if (stat.textContent !== txt) stat.textContent = txt;
+    }
+    wcFillWeather(card.querySelector('.wc-wx'), stTool.wcWx[tz], x, sky, phase, date);
+    const band = card.querySelector('.wc-band');
+    if (band) {
+      const t0 = wcBase() - WC_HALF_DAY, axis = stTool.wcView === 'map';      // 地图下面的长条和滑块共用一根时间轴
+      const css = wcBandCss(axis ? [-1, 0, 1, 2].map(k => {
+        const dn = Math.floor((t0 + x.offsetMin * 60000) / 86400000) + k, s = wcSky(tz, dn, x.offsetMin);
+        return { ...s, noon: s.noon + dn * 1440 - x.offsetMin - t0 / 60000 };
+      }) : [sky]);
+      if (band._bg !== css) { band._bg = css; band.style.background = css; }
+      band.firstElementChild.style.left = `${(axis ? (date.getTime() - t0) / 864000 : x.mins / 14.4).toFixed(2)}%`;
+    }
+    const rise = !sky.real ? '' : (sky.half >= 720 ? '极昼' : (sky.half ? `${sky.home ? '本地' : ''}日出 ${wcHm(sky.noon - sky.half, stTool.wcHour12)}` : '极夜'));
+    wcPut(card, '.wc-rise', rise);
+    wcPut(card, '.wc-utc', x.dst ? `${x.utcStr} · 夏令时` : x.utcStr);
+    wcPut(card, '.wc-len', sky.real && sky.half && sky.half < 720 ? `白天 ${wcFmtSpan(sky.half * 2)}` : '');
+    wcPut(card, '.wc-set', sky.real && sky.half && sky.half < 720 ? `日落 ${wcHm(sky.noon + sky.half, stTool.wcHour12)}` : '');
+  }
+
+  const wcFmtSpan = mins => { const m = Math.round(mins), h = Math.floor(m / 60); return m % 60 ? `${h} 小时 ${m % 60} 分` : `${h} 小时`; };
+
+  // 滑块上面的刻度写本地钟点，每 3 小时一个字，零点写「今天 / 明天」
+  function wcFillScrub() {
+    const stat = $('wcScrubStat'), sld = $('wcSlider'), ruler = $('wcRuler'), on = !!stTool.wcAt;
+    if (!stat || !sld || !ruler) return;
+    const [a, b] = wcScrubText(), base = wcBase();
+    wcPut(stat, 'b', a);
+    wcPut(stat, 'span', b);
+    stat.classList.toggle('preview', on);
+    $('wcNowBtn').classList.toggle('wc-on', on);
+    $('tlWcPane').classList.toggle('wc-away', on);
+    const v = String(on ? Math.round((stTool.wcAt - base) / WC_QUARTER) * 15 : 0);
+    if (sld.value !== v) sld.value = v;
+    const key = `${base}|${stTool.wcHour12}`;
+    if (ruler.dataset.k === key) return;
+    ruler.dataset.k = key;
+    const off = -new Date(base).getTimezoneOffset() * 60000, t0 = base - WC_HALF_DAY, today = wcDayNum(new Date());
+    let html = '<i class="now" style="left:50%"></i>';
+    for (let t = Math.ceil((t0 + off) / 3600000) * 3600000; t <= t0 + off + 86400000; t += 3600000) {
+      const h = Math.round(t / 3600000) % 24, pos = (t - t0 - off) / 864000, big = h % 3 === 0;
+      const day = Math.floor(t / 86400000) - today;
+      const txt = !h ? (day > 0 ? '明天' : '今天') : (stTool.wcHour12 ? (h === 12 ? '中午' : `${h < 12 ? '上午' : '下午'}${h % 12}点`) : `${h}:00`);
+      html += `<i class="${big ? 'big' : ''}" style="left:${pos.toFixed(2)}%"></i>`;
+      if (big && pos > 2.5 && pos < 97.5) html += `<b class="${h ? '' : 'day'}" style="left:${pos.toFixed(2)}%">${txt}</b>`;
+    }
+    ruler.innerHTML = html;
+  }
+
+  function wcFillMap(date, localDayNum, localOffMin) {
+    document.querySelectorAll('#wcMap [data-wcpin]').forEach(pin => {
+      const tz = pin.dataset.wcpin, x = wcCompute(date, tz, stTool.wcHour12, localDayNum, localOffMin, false);
+      if (!x) return;
+      const phase = wcPhase(x.mins, wcSky(tz, x.dayNum, x.offsetMin));
+      for (const p of ['day', 'twi', 'night']) pin.classList.toggle(p, p === phase);
+      wcPut(pin, 'span', x.ampm ? `${x.ampm} ${x.hm}` : x.hm);
+    });
+    wcDrawMap(date.getTime());
+    const note = $('wcMapNote');
+    if (note) note.textContent = wcMapNote(date.getTime());
+  }
+
+  let wcRaf = 0;
+  function wcQueueUpdate() {      // 拖滑块时一帧最多重画一次
+    if (!wcRaf) wcRaf = requestAnimationFrame(() => { wcRaf = 0; updateWcTimes(); });
+  }
+
   function updateWcTimes() {
+    $('tlWcPane').classList.toggle('h12', stTool.wcHour12);
+    if (stTool.wcAt && (Date.now() - stTool.wcAtSet > WC_IDLE_BACK || Math.abs(stTool.wcAt - wcBase()) > WC_HALF_DAY)) stTool.wcAt = 0;
     const nowReal = new Date();
     const target = wcTargetDate();
     const { localDayNum, localOffMin } = wcLocalRef(nowReal, target);
-    const stat = $('wcScrubStat');
-    if (stat) {
-      stat.textContent = wcScrubStatusText();
-      stat.classList.toggle('preview', stTool.wcOffsetMin !== 0);
-    }
-    const rst = $('wcNowBtn');
-    if (rst) rst.classList.toggle('wc-on', stTool.wcOffsetMin !== 0);
-    const sld = $('wcSlider');
-    if (sld && +sld.value !== stTool.wcOffsetMin) sld.value = String(stTool.wcOffsetMin);
-    document.querySelectorAll('#wcGrid [data-wctz]').forEach(card => {
-      const info = wcCompute(target, card.dataset.wctz, stTool.wcHour12, localDayNum, localOffMin, true);
-      if (!info) return;
-      card.classList.toggle('is-night', info.phase === 'night');
-      const ico = card.querySelector('.wc-ico');
-      if (ico) {
-        ico.className = `wc-ico ${info.phase}`;
-        ico.innerHTML = info.phase === 'day' ? ICO_SUN : (info.phase === 'twi' ? ICO_TWI : ICO_MOON);
-      }
-      const dstEl = card.querySelector('.wc-dst');
-      if (dstEl) dstEl.style.display = info.dst ? '' : 'none';
-      const tm = card.querySelector('.wc-time');
-      if (tm) tm.innerHTML = `${esc(info.hm)}${info.ampm ? `<span class="wc-ampm">${esc(info.ampm)}</span>` : ''}`;
-      const utc = card.querySelector('.wc-utc');
-      if (utc) utc.textContent = info.utcStr;
-      const dt = card.querySelector('.wc-date');
-      if (dt) dt.textContent = info.dateStr;
-      const df = card.querySelector('.wc-diff');
-      if (df) df.textContent = info.diffStr;
-    });
+    wcFillScrub();
+    document.querySelectorAll('#wcGrid [data-wctz]').forEach(card => wcFillCard(card, target, localDayNum, localOffMin));
+    if ($('wcMap')) wcFillMap(target, localDayNum, localOffMin);
     const pickRef = wcLocalRef(nowReal, nowReal);
     document.querySelectorAll('#wcPickGrid [data-wcpick]').forEach(btn => {
       const tz = btn.dataset.wcpick;
@@ -2373,6 +2695,63 @@
       const b = btn.querySelector('.wc-pick-r b');
       if (b) b.textContent = info.ampm ? `${info.ampm} ${info.hm}` : info.hm;
     });
+  }
+
+  function wcCardHtml(tz, i, total) {
+    const meta = wcCityMeta(tz), q = esc(tz);
+    const acts = stTool.wcManage ? `
+      <div class="wc-acts">
+        <button type="button" class="wc-act-b" data-wcmv="${q}" data-wcto="0"${i === 0 ? ' disabled' : ''}>排最前</button>
+        <button type="button" class="wc-act-b" data-wcmv="${q}" data-wcdir="-1" aria-label="往前移一位"${i === 0 ? ' disabled' : ''}>←</button>
+        <button type="button" class="wc-act-b" data-wcmv="${q}" data-wcdir="1" aria-label="往后移一位"${i === total - 1 ? ' disabled' : ''}>→</button>
+        <button type="button" class="wc-act-b del" data-wcdel="${q}">删除</button>
+      </div>` : '';
+    return `<article class="wc-card${tz === WC_LOCAL_TZ ? ' is-local' : ''}" data-wctz="${q}">
+      <div class="wc-name${meta.zh.length > 8 ? ' long' : ''}"><b class="wc-city">${esc(meta.zh)}</b><span class="wc-country">${esc(meta.country)}</span></div>
+      <span class="wc-diff"></span>
+      <div class="wc-time num"><b class="wc-hm"></b><span class="wc-ampm"></span></div>
+      <div class="wc-wx"><span class="wc-wx-i"></span><b class="wc-wx-t num"></b><div class="wc-wx-l"><span class="wc-wx-d"></span><span class="wc-wx-r num"></span><span class="wc-wx-x num"></span></div></div>
+      <div class="wc-date"><b class="wc-rel"></b><span class="wc-md"></span></div>
+      <span class="wc-stat"></span>
+      <div class="wc-band"><i></i></div>
+      <div class="wc-sun num"><span class="wc-rise"></span><span class="wc-len"></span><span class="wc-utc"></span><span class="wc-set"></span></div>${acts}
+    </article>`;
+  }
+
+  // 按城市个数选排法：wl- 横屏，wp- 竖屏（尺寸在 study_tools.css）。最后一行有空格时补一块「添加城市」
+  function wcGridHtml() {
+    const n = stTool.wcCities.length, cards = stTool.wcCities.map((tz, i) => wcCardHtml(tz, i, n)).join('');
+    if (stTool.wcManage) return `<div class="wc-grid mg" id="wcGrid">${cards}</div>`;
+    const wl = n <= 4 ? n : (n <= 6 ? 6 : (n <= 9 ? 'c' : 'c wl-s')), wp = n <= 4 ? n : (n <= 6 ? 6 : (n <= 8 ? 8 : (n <= 10 ? 'c' : 'c wp-s')));
+    const gapL = n > 4 && n % 3 !== 0, gapP = n > 4 && n % 2 !== 0;
+    const tile = n < 16 && (gapL || gapP) ? `<button type="button" class="wc-addtile${gapL ? ' l' : ''}${gapP ? ' p' : ''}" id="wcAddTile"><b>+</b><span>添加城市</span></button>` : '';
+    return `<div class="wc-grid wl-${wl} wp-${wp}" id="wcGrid">${cards}${tile}</div>`;
+  }
+
+  const wcScrubHtml = () => `
+        <section class="tl-card wc-scrub-card" aria-label="跨时区时间换算滑块">
+          <div class="wc-scrub-stat" id="wcScrubStat"><b></b><span></span></div>
+          <div class="wc-scrub-btns" id="wcScrubBtns">
+            <button type="button" class="tl-tag" id="wcNowBtn">回到现在</button>
+            <button type="button" class="tl-tag" data-wcstep="-60">上个整点</button>
+            <button type="button" class="tl-tag" data-wcstep="60">下个整点</button>
+          </div>
+          <div class="wc-range-row">
+            <div class="wc-ruler num" id="wcRuler" aria-hidden="true"></div>
+            <input type="range" class="wc-slider" id="wcSlider" min="-720" max="720" step="15" value="0" aria-label="拖动换算各地时间">
+          </div>
+        </section>`;
+
+  function wcMapHtml() {
+    const pins = stTool.wcCities.filter(tz => wcCityMeta(tz).ll).map(tz =>
+      `<div class="wc-pin${tz === WC_LOCAL_TZ ? ' is-local' : ''}" data-wcpin="${esc(tz)}"><b>${esc(wcCityMeta(tz).zh.split(' / ')[0])}</b><span class="num">${stTool.wcHour12 ? '下午 00:00' : '00:00'}</span></div>`).join('');
+    const n = stTool.wcCities.length;
+    return `
+        <section class="tl-card wc-map-card${n > 8 ? ' many' : ''}" aria-label="昼夜地图">
+          <div class="wc-map" id="wcMap"><canvas id="wcMapCv"></canvas>${pins}</div>
+          <div class="wc-map-ft"><span class="wc-key day">白天</span><span class="wc-key night">黑夜</span><span class="wc-map-note" id="wcMapNote"></span></div>
+        </section>
+        <div class="tl-scroll wc-rows-wrap" data-sk="wc-rows"><div class="wc-grid rows" id="wcGrid" style="--wc-n:${n}">${stTool.wcCities.map((tz, i) => wcCardHtml(tz, i, n)).join('')}</div></div>`;
   }
 
   function wcLearnCityWords() {
@@ -2398,13 +2777,11 @@
     const pane = $('tlWcPane');
     if (!pane) return;
     const nowReal = new Date();
-    const target = wcTargetDate();
-    const { localDayNum, localOffMin } = wcLocalRef(nowReal, target);
-
     const topBar = `
       <div class="tl-subbar wc-bar" id="wcTopBar">
         <div class="wc-bar-l">
           <button type="button" class="tl-subpill${stTool.wcView === 'clocks' ? ' wc-on' : ''}" data-wcv="clocks">我的时钟 (${stTool.wcCities.length})</button>
+          <button type="button" class="tl-subpill${stTool.wcView === 'map' ? ' wc-on' : ''}" data-wcv="map">昼夜地图</button>
           <button type="button" class="tl-subpill${stTool.wcView === 'add' ? ' wc-on' : ''}" data-wcv="add">+ 添加城市</button>
         </div>
         <div class="wc-bar-r">
@@ -2412,7 +2789,7 @@
             <button type="button" class="tl-seg-b${!stTool.wcHour12 ? ' on' : ''}" data-wch12="0">24h</button>
             <button type="button" class="tl-seg-b${stTool.wcHour12 ? ' on' : ''}" data-wch12="1">12h</button>
           </span>
-          ${stTool.wcView === 'clocks' ? `<button type="button" class="tl-tag${stTool.wcManage ? ' wc-on' : ''}" id="wcManageBtn">${stTool.wcManage ? '完成排序' : '排序管理'}</button>` : ''}
+          ${stTool.wcView === 'clocks' && stTool.wcCities.length ? `<button type="button" class="tl-tag${stTool.wcManage ? ' wc-on' : ''}" id="wcManageBtn">${stTool.wcManage ? '完成' : '排序删除'}</button>` : ''}
         </div>
       </div>`;
 
@@ -2541,73 +2918,36 @@
       return;
     }
 
-    const total = stTool.wcCities.length;
+    const total = stTool.wcCities.length, onMap = stTool.wcView === 'map';
     if (!total && stTool.wcManage) stTool.wcManage = false;
-    const cardsHtml = total
-      ? `<div class="wc-grid${total <= 4 ? ' few' : ''}" id="wcGrid">${stTool.wcCities.map((tz, i) => {
-          const meta = wcCityMeta(tz);
-          const info = wcCompute(target, tz, stTool.wcHour12, localDayNum, localOffMin, true);
-          if (!info) return '';
-          const ico = info.phase === 'day' ? ICO_SUN : (info.phase === 'twi' ? ICO_TWI : ICO_MOON);
-          const acts = stTool.wcManage ? `
-            <div class="wc-acts">
-              <button type="button" class="wc-act-b" data-wcmv="${esc(tz)}" data-wcdir="-1"${i === 0 ? ' disabled' : ''}>← 前移</button>
-              <button type="button" class="wc-act-b" data-wcmv="${esc(tz)}" data-wcdir="1"${i === total - 1 ? ' disabled' : ''}>后移 →</button>
-              <button type="button" class="wc-act-b del" data-wcdel="${esc(tz)}">删除</button>
-            </div>` : '';
-          return `<article class="wc-card${info.isLocal ? ' is-local' : ''}${info.phase === 'night' ? ' is-night' : ''}" data-wctz="${esc(tz)}">
-            <div class="wc-hd">
-              <span class="wc-ico ${info.phase}">${ico}</span>
-              <div class="wc-city-wrap"><b class="wc-city">${esc(meta.zh)}</b><span class="wc-country">${esc(meta.country)}</span></div>
-              <span class="wc-dst"${info.dst ? '' : ' style="display:none"'}>夏令时</span>
-            </div>
-            <div class="wc-time-row">
-              <div class="wc-time num">${esc(info.hm)}${info.ampm ? `<span class="wc-ampm">${esc(info.ampm)}</span>` : ''}</div>
-              <span class="wc-utc num">${esc(info.utcStr)}</span>
-            </div>
-            <div class="wc-ft"><span class="wc-date">${esc(info.dateStr)}</span><span class="wc-diff">${esc(info.diffStr)}</span></div>
-            ${acts}
-          </article>`;
-        }).join('')}</div>`
-      : `<div class="tl-empty">还没有添加城市<div class="tl-hrow"><button type="button" class="tl-retry" id="wcEmptyAdd">去添加城市</button><button type="button" class="tl-tag" id="wcEmptyReset">恢复默认 6 城</button></div></div>`;
-
+    const empty = '<div class="tl-empty">还没有添加城市<div class="tl-hrow"><button type="button" class="tl-retry" id="wcEmptyAdd">去添加城市</button><button type="button" class="tl-tag" id="wcEmptyReset">恢复默认 6 城</button></div></div>';
+    const body = total && onMap ? wcMapHtml() : `<div class="tl-scroll wc-grid-wrap" data-sk="wc-main">${total ? wcGridHtml() : empty}</div>`;
     paint(pane, topBar + `
-      <div class="wc-main">
-        <div class="tl-scroll wc-grid-wrap" data-sk="wc-main">${cardsHtml}</div>
-        <section class="tl-card wc-scrub-card" aria-label="跨时区时间换算滑块">
-          <div class="wc-scrub-hd">
-            <span class="wc-scrub-stat${stTool.wcOffsetMin ? ' preview' : ''}" id="wcScrubStat">${esc(wcScrubStatusText())}</span>
-            <div class="wc-scrub-btns" id="wcScrubBtns">
-              <button type="button" class="tl-tag num" data-wcstep="-60">-1h</button>
-              <button type="button" class="tl-tag num" data-wcstep="60">+1h</button>
-              <button type="button" class="tl-tag${stTool.wcOffsetMin ? ' wc-on' : ''}" id="wcNowBtn">回到现在</button>
-            </div>
-          </div>
-          <div class="wc-range-row">
-            <span class="wc-range-lbl num">-12h</span>
-            <input type="range" class="wc-slider" id="wcSlider" min="-720" max="720" step="15" value="${stTool.wcOffsetMin}" aria-label="拖动预览全球对应时间">
-            <span class="wc-range-lbl num">+12h</span>
-          </div>
-        </section>
+      <div class="wc-main">${body}${total && !stTool.wcManage ? wcScrubHtml() : ''}
       </div>`, opt);
 
     bindWcTopBar();
+    wcLayoutPins();
+    updateWcTimes();
+    wcLoadWeather();
     const sld = $('wcSlider');
     if (sld) sld.addEventListener('input', () => {
-      stTool.wcOffsetMin = +sld.value || 0;
-      updateWcTimes();
+      const v = +sld.value || 0;
+      wcSetAt(v ? wcBase() + v * 60000 : 0);
+      wcQueueUpdate();
     });
     if ($('wcNowBtn')) bindFastPress($('wcNowBtn'), () => {
-      if (stTool.wcOffsetMin === 0) return;
-      stTool.wcOffsetMin = 0;
+      if (!stTool.wcAt) return;
+      wcSetAt(0);
       updateWcTimes();
     });
     fastTap($('wcScrubBtns'), '[data-wcstep]', el => {
-      const next = Math.max(-720, Math.min(720, stTool.wcOffsetMin + (+el.dataset.wcstep || 0)));
-      stTool.wcOffsetMin = next;
+      wcStepHour(+el.dataset.wcstep > 0 ? 1 : -1);
       updateWcTimes();
     });
-    if ($('wcEmptyAdd')) bindFastPress($('wcEmptyAdd'), () => { stTool.wcView = 'add'; renderWcPane(); });
+    const goAdd = () => { stTool.wcView = 'add'; stTool.wcManage = false; renderWcPane(); };
+    if ($('wcEmptyAdd')) bindFastPress($('wcEmptyAdd'), goAdd);
+    if ($('wcAddTile')) $('wcAddTile').addEventListener('click', goAdd);
     if ($('wcEmptyReset')) bindFastPress($('wcEmptyReset'), async () => {
       const r = await postWorldClock({ action: 'reset' });
       if (r && wcSyncActivePage()) renderWcPane();
@@ -2622,7 +2962,8 @@
       }
       const mv = e.target.closest('[data-wcmv]');
       if (mv && !mv.disabled) {
-        const r = await postWorldClock({ action: 'move', tz: mv.dataset.wcmv, dir: +mv.dataset.wcdir });
+        const where = mv.dataset.wcto === undefined ? { dir: +mv.dataset.wcdir } : { to: +mv.dataset.wcto };
+        const r = await postWorldClock({ action: 'move', tz: mv.dataset.wcmv, ...where });
         if (r && wcSyncActivePage()) renderWcPane({ keep: true });
       }
     });
@@ -2634,7 +2975,7 @@
       const actEl = document.activeElement;
       if ($('tlWcPane') && $('tlWcPane').contains(actEl) && typeof actEl.blur === 'function') actEl.blur();
       stTool.wcView = el.dataset.wcv;
-      if (stTool.wcView === 'add') stTool.wcManage = false;
+      if (stTool.wcView !== 'clocks') stTool.wcManage = false;
       renderWcPane();
     });
     fastTap($('wcTopBar'), '[data-wch12]', async el => {
@@ -2644,6 +2985,8 @@
       stTool.wcHour12 = next;
       const syncH12Ui = () => {
         document.querySelectorAll('#wcTopBar [data-wch12]').forEach(b => b.classList.toggle('on', (b.dataset.wch12 === '1') === stTool.wcHour12));
+        document.querySelectorAll('#wcMap .wc-pin span').forEach(el => { el.textContent = stTool.wcHour12 ? '下午 00:00' : '00:00'; });
+        wcLayoutPins();      // 「上午 / 下午」让标签变宽，位置要重新排
         updateWcTimes();
       };
       syncH12Ui();
@@ -2661,8 +3004,11 @@
   }
 
   window.resetWorldClockPreview = () => {
-    stTool.wcOffsetMin = 0;
+    stTool.wcAt = 0;
   };
+  window.addEventListener('resize', () => {      // 转屏：地图换尺寸，标签重新找位置
+    if (wcSyncActivePage() && $('wcMap')) { wcLayoutPins(); updateWcTimes(); }
+  });
 
   window.cancelStudyIme = () => {
     if (dcIme && dcIme.py) { setDictPy(''); return true; }
@@ -2681,6 +3027,7 @@
     if (tool === 'worldclock') {
       startWcTimer();
       updateWcTimes();
+      wcLoadWeather();
       const seq0 = wcSaveSeq;
       const prevSig = JSON.stringify([stTool.wcHour12, stTool.wcCities]);
       apiGetCached('/api/home/worldclock').then(j => {
@@ -2749,10 +3096,14 @@
   window.renderStudyTools = async tab => {
     bindPressFx();
     if (tab !== 'fx') stopFxTimer();
-    if (tab !== 'worldclock') stopWcTimer();
+    if (tab !== 'worldclock') { stopWcTimer(); stTool.wcAt = 0; }
     if (tab !== 'dict') stopDictAudio();
     if (tab === 'worldclock') {
       const firstInit = !stTool.wcLoaded;
+      if (firstInit) {      // 先等一下城市名单，免得闪一下默认的 6 个
+        await Promise.race([ensureWorldClock(), new Promise(r => setTimeout(r, 400))]);
+        if (!wcSyncActivePage()) return;
+      }
       const prevSig = JSON.stringify([stTool.wcHour12, stTool.wcCities]);
       renderWcPane();
       startWcTimer();

@@ -14,6 +14,7 @@ API (loopback only, Host must be 127.0.0.1:8095 / localhost:8095, foreign Origin
   GET  /                      home page              GET /apps.json   app tiles (config driven)
   GET  /api/home/state        music / study / focus / messages summary (one poll for the page)
   GET  /api/home/weather      cached QWeather (key read from the hub's private config)
+  GET  /api/home/worldclock/weather   weather of the cities on the world clock page (asked for only while it is open)
   GET  /api/home/calendar?ym=YYYY-MM   month grid + today (lunar, solar terms, festivals, holidays)
   POST /api/home/music {action}  /sleep {minutes|tracks|cancel}  /study {enabled}  /focus {...}
   GET|POST /api/home/sleepmode   sleep sessions (sound + timer + own volume; screen off), see thinksmart-qqmusic.py
@@ -7583,6 +7584,144 @@ def make_app(inbox=None, countdowns=None):
                 await _save_worldclock(data)
             return web.json_response({'ok': True, **data})
 
+    # ---------- 世界时钟各城市的天气（2026-12-10 Claude：用户要求卡片上的表盘换成天气，接现有的天气插件） ----------
+    # 页面开着才会来要，只查「我的时钟」里的城市：实况 30 分钟查一次，逐小时和三天预报 3 小时查一次；
+    # 本地那张直接用主页的天气，不另外查。查不到就不给，页面改显示太阳 / 月亮。
+    WC_WX_NOW_TTL, WC_WX_FC_TTL, WC_WX_RETRY = 1800.0, 10800.0, 300.0
+    # 时区表里写的是加尔各答、埃德蒙顿，页面上显示的是新德里、卡尔加里
+    _WC_LL_FIX = {'Asia/Kolkata': (28.61, 77.21), 'America/Edmonton': (51.05, -114.07)}
+    _WC_LL_RE = re.compile(r'([+-])(\d{2})(\d{2})(?:\d{2})?([+-])(\d{3})(\d{2})(?:\d{2})?')
+    wc_ll = {}         # 时区 -> (纬度, 经度)，来自系统的时区表
+    wc_wx = {}         # 时区 -> {now, now_at, hours, days, fc_at, fail_at}
+    wc_wx_busy = {}    # 时区 -> 正在查的任务（几个页面同时来要只查一次）
+    wc_wx_sem = asyncio.Semaphore(4)
+
+    def _wc_latlon(tz):
+        if not wc_ll:
+            with contextlib.suppress(OSError, UnicodeDecodeError):
+                for line in Path('/usr/share/zoneinfo/zone.tab').read_text('utf-8').splitlines():
+                    f = line.split('\t')
+                    m = _WC_LL_RE.fullmatch(f[1]) if len(f) > 2 and not line.startswith('#') else None
+                    if m:
+                        lat, lon = int(m[2]) + int(m[3]) / 60, int(m[5]) + int(m[6]) / 60
+                        wc_ll[f[2].strip()] = (-lat if m[1] == '-' else lat, -lon if m[4] == '-' else lon)
+            wc_ll.update(_WC_LL_FIX)
+        return wc_ll.get(tz)
+
+    def _wc_num(v):
+        try:
+            return int(round(float(v)))
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    def _wc_wx_now(n, at):
+        t = _wc_num((n or {}).get('temp'))
+        return None if t is None else {
+            'temp': t, 'icon': str(n.get('icon') or '')[:4], 'text': str(n.get('text') or '')[:12],
+            'feels': _wc_num(n.get('feels', n.get('feelsLike'))), 'humidity': _wc_num(n.get('humidity')), 'at': int(at),
+        }
+
+    async def _wc_wx_pull(sess, tz, lat, lon):
+        slot = wc_wx.setdefault(tz, {})
+        host, key = weather_credentials()
+        loc = {'location': f'{lon:.2f},{lat:.2f}', 'lang': 'zh'}
+        paths = ['/v7/weather/now']
+        if time.monotonic() - slot.get('fc_at', -1e9) >= WC_WX_FC_TTL:
+            paths += ['/v7/weather/24h', '/v7/weather/3d']
+        async with wc_wx_sem:
+            res = await asyncio.gather(*(weather._get(sess, host, key, p, loc) for p in paths), return_exceptions=True)
+        got = {p: r for p, r in zip(paths, res) if isinstance(r, dict)}
+        mono, wall = time.monotonic(), time.time()
+        cur = _wc_wx_now(got.get('/v7/weather/now', {}).get('now'), wall)
+        if cur:
+            slot['now'], slot['now_at'] = cur, mono
+        hours, days = [], {}
+        for h in (got.get('/v7/weather/24h', {}).get('hourly') or [])[:24]:
+            with contextlib.suppress(AttributeError, TypeError, ValueError):
+                t = _wc_num(h.get('temp'))
+                if t is not None:
+                    hours.append([int(dt.datetime.fromisoformat(str(h.get('fxTime'))).timestamp()), t,
+                                  str(h.get('icon') or '')[:4], str(h.get('text') or '')[:12]])
+        for d in (got.get('/v7/weather/3d', {}).get('daily') or [])[:3]:
+            with contextlib.suppress(AttributeError):
+                lo, hi = _wc_num(d.get('tempMin')), _wc_num(d.get('tempMax'))
+                if lo is not None and hi is not None:
+                    days[str(d.get('fxDate') or '')[:10]] = [lo, hi]
+        if hours:
+            slot['hours'] = hours
+        if days:
+            slot['days'] = days
+        if hours and days:
+            slot['fc_at'] = mono
+        was_bad = slot.pop('fail_at', None)
+        if not cur or (len(paths) > 1 and not (hours and days)):
+            slot['fail_at'] = mono      # 哪样没查到：5 分钟后再试，别一直打
+            if was_bad is None:
+                LOG.warning('worldclock weather %s: %d/%d ok', tz, len(got), len(paths))
+
+    def _wc_wx_item(slot):
+        now_m, wall = time.monotonic(), time.time()
+        out = {}
+        if slot.get('now') and now_m - slot.get('now_at', -1e9) < 7200:
+            out['now'] = slot['now']
+        hours = [h for h in slot.get('hours') or [] if h[0] > wall - 3600]
+        if hours:
+            out['hours'] = hours
+        if out and slot.get('days'):
+            out['days'] = slot['days']
+        return out
+
+    def _wc_wx_home(det):
+        """本地那张：主页的天气换成同样的格式。逐小时列表只写了几点，从取到的那一刻往后数。"""
+        if not isinstance(det, dict) or not det.get('ok'):
+            return {}
+        at = int(det.get('updated') or 0)
+        out = {'now': _wc_wx_now(det.get('now'), at)}
+        rows = [h for h in det.get('hourly') or [] if isinstance(h, dict)]
+        for k in range(3):
+            t0 = (at // 3600 + k) * 3600
+            if rows and dt.datetime.fromtimestamp(t0, LOCAL_TZ).strftime('%H:%M') == rows[0].get('time'):
+                hours = [[t0 + i * 3600, _wc_num(h.get('temp')), str(h.get('icon') or ''), str(h.get('text') or '')] for i, h in enumerate(rows)]
+                out['hours'] = [h for h in hours if h[1] is not None and h[0] > time.time() - 3600]
+                break
+        days = {str(d.get('date') or ''): [_wc_num(d.get('min')), _wc_num(d.get('max'))] for d in det.get('daily') or [] if isinstance(d, dict)}
+        out['days'] = {k: v for k, v in days.items() if None not in v}
+        return {k: v for k, v in out.items() if v}
+
+    async def worldclock_weather_api(request):
+        items, on = {}, _plg_on('worldclock') and _plg_on('weather')
+        if on:
+            sess, home_tz = request.app[SESSION], LOCAL_TZ.key
+            data = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_worldclock, False)
+            cities, now_m, jobs, home_job = data['cities'], time.monotonic(), [], None
+            for tz in cities:
+                if tz == home_tz:
+                    home_job = _spawn_bg(weather.get_detail_with_seq(sess))
+                    continue
+                slot, ll = wc_wx.get(tz) or {}, _wc_latlon(tz)
+                due = now_m - slot.get('now_at', -1e9) >= WC_WX_NOW_TTL or now_m - slot.get('fc_at', -1e9) >= WC_WX_FC_TTL
+                if ll and due and now_m - slot.get('fail_at', -1e9) >= WC_WX_RETRY:
+                    if tz not in wc_wx_busy:
+                        wc_wx_busy[tz] = _spawn_bg(_wc_wx_pull(sess, tz, *ll))
+                        wc_wx_busy[tz].add_done_callback(lambda _t, tz=tz: wc_wx_busy.pop(tz, None))
+                    jobs.append(wc_wx_busy[tz])
+            jobs += [home_job] if home_job else []
+            if jobs:
+                await asyncio.wait(jobs, timeout=7.0)      # 页面 9 秒超时；没等到的在后台查完，下次就有
+            for tz in [t for t in wc_wx if t not in cities and t not in wc_wx_busy]:
+                wc_wx.pop(tz, None)
+            for tz in cities:
+                it = _wc_wx_item(wc_wx.get(tz) or {})
+                if tz == home_tz and home_job and home_job.done() and not home_job.cancelled() and not home_job.exception():
+                    it = _wc_wx_home(home_job.result()[0])
+                if it:
+                    items[tz] = it
+        raw = json.dumps({'ok': True, 'on': on, 'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        hdrs = {'ETag': _etag_of(raw), 'Cache-Control': 'no-store'}
+        if etag_matches(request.headers.get('If-None-Match'), hdrs['ETag']):
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
+
     # ---------- 闹钟留言：吃药提醒（和闹铃一样按 HH:MM 到点响铃语音播报 + 饭前饭后次数管理） ----------
     checkin_path = eff_state / 'med_checkins.json'
     checkin_lock = asyncio.Lock()
@@ -8350,6 +8489,7 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_post('/api/home/schedules', schedules_api)
     app.router.add_get('/api/home/worldclock', worldclock_api)
     app.router.add_post('/api/home/worldclock', worldclock_api)
+    app.router.add_get('/api/home/worldclock/weather', worldclock_weather_api)
     app.router.add_get('/api/home/checkins', checkins_api)
     app.router.add_post('/api/home/checkins', checkins_api)
     async def preflight(_request):

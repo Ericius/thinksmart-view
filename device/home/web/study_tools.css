@@ -2,6 +2,7 @@
    2026-12-03 Claude：统一字号、按钮和圆角（第 2 节起都按这张表，改样式时请沿用）
    字号 7 档：15 表头/小标题/角标/说明 · 16 按钮文字/次要文字 · 18 正文/子标签/主按钮 · 20 释义/表格里的词/卡片标题
              24 输入的字/生词/音标符号/字母键 · 28 数字（数字键、换算结果） · 40 大字（词头、音标详解、显示屏）
+             世界时钟的时间数字和气温另有一组大字号，见第 4.5 节
    字重：按钮、标题、单词用 700；正文、说明用 400
    按钮高度 3 档：40 标签/小按钮（外加 4px 看不见的触摸边） · 44 子标签/候选词/喇叭 · 50 主按钮/字母键/输入框
    圆角：8 角标 · 12 小按钮/条目 · 14 子标签/输入框/主按钮 · 18 卡片里的小卡片 · 26 大卡片 · 999 胶囊
@@ -555,67 +556,254 @@ html[data-theme="light"] .fx-k.tl-press, html[data-theme="light"] .fx-it-hd em {
 .fx-val { font-size: 28px; line-height: 34px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fx-unit { font-size: 15px; font-weight: 400; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* ===== 4.5 世界时钟（多城市大字时钟 · 昼夜时差 · 夏令时 · 时间换算滑块） ===== */
+/* ===== 4.5 世界时钟（2026-12-10 Claude 重做：数字按城市个数铺满横竖屏；各地天气、昼夜条、日出日落、能不能联系；昼夜地图） =====
+   数字另用一组大字号：56 72 80 96 120 160 200 240（只用在 .wc-hm）。
+   排法按城市个数选（study_tools.js 的 wcGridHtml）：.wl-1/2/3/4/6/c 是横屏，.wp-1/2/3/4/6/8/c 是竖屏，c 是紧凑版，再多就加 -s 往下滑。 */
+:root { --wc-day: #f0c355; --wc-twi: #dd7b4c; --wc-night: #2b3c60; }
+html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d80a8; }
 .wc-bar { justify-content: space-between; }
 .wc-bar-l, .wc-bar-r { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wc-seg .tl-seg-b.on { background: var(--wc-soft); color: var(--wc-ink); box-shadow: inset 0 0 0 2px var(--wc); }
 .tl-tag.wc-on { background: var(--wc-soft); color: var(--wc-ink); box-shadow: inset 0 0 0 2px var(--wc); }
 .wc-main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .wc-grid-wrap { flex: 1; min-height: 0; }
-.wc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-content: start; }
-.wc-grid.few { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wc-grid { flex: 1 0 auto; display: grid; gap: 12px; grid-template-columns: repeat(var(--wc-cols, 3), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); }
+
 .wc-card {
-  background: var(--card); border-radius: 26px; padding: 16px 20px; min-width: 0;
-  display: flex; flex-direction: column; gap: 8px; contain: layout paint;
-  box-shadow: inset 0 0 0 1px var(--line);
+  --pc: var(--sv);
+  min-width: 0; min-height: 0; padding: 14px 20px; border-radius: 26px; background: var(--inset);
+  box-shadow: inset 0 0 0 1px var(--line); contain: layout paint;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-content: space-between;
+  grid-template-areas: "name diff" "time wx" "date stat" "band band" "sun sun";
 }
-.wc-card.is-night { background: var(--inset); }
-html[data-theme="light"] .wc-card.is-night { background: var(--inset); box-shadow: inset 0 0 0 1px var(--line2); }
+.wc-card.day { --pc: var(--ms); background: var(--card); }
+.wc-card.twi { --pc: var(--fo); background: var(--card); }
 .wc-card.is-local, html[data-theme="light"] .wc-card.is-local { box-shadow: inset 0 0 0 2px var(--wc); }
-.wc-hd { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.wc-ico { width: 28px; height: 28px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.wc-ico svg { width: 20px; height: 20px; }
-.wc-ico.day { background: var(--ms-soft); color: var(--ms); }
-.wc-ico.twi { background: var(--fo-soft); color: var(--fo); }
-.wc-ico.night { background: var(--sv-soft); color: var(--sv); }
-.wc-city-wrap { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; }
-.wc-city { font-size: 20px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wc-country { font-size: 15px; font-weight: 400; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wc-dst {
-  font-size: 15px; font-weight: 700; padding: 2px 8px; border-radius: 8px; flex: none;
-  background: var(--wc-soft); color: var(--wc-ink); white-space: nowrap;
-}
-.wc-time-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.wc-time { font-size: 40px; line-height: 46px; font-weight: 700; color: var(--t1); letter-spacing: -1px; white-space: nowrap; }
-.wc-ampm { font-size: 18px; font-weight: 700; color: var(--t2); margin-left: 4px; }
-.wc-utc { font-size: 15px; font-weight: 700; color: var(--t3); white-space: nowrap; }
-.wc-ft { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 16px; font-weight: 400; color: var(--t2); }
-.wc-date { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wc-diff { font-size: 15px; font-weight: 700; color: var(--t3); white-space: nowrap; flex: none; }
+/* 一行放不下时国家名掉到第二行，第二行不显示 */
+.wc-name { grid-area: name; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; height: var(--nh, 36px); overflow: hidden; white-space: nowrap; }
+.wc-city { font-size: 28px; line-height: var(--nh, 36px); font-weight: 700; color: var(--t1); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.wc-name.long .wc-city { font-size: 24px; }
+.wc-country { font-size: 16px; font-weight: 400; color: var(--t2); }
+.wc-diff { grid-area: diff; justify-self: end; font-size: 20px; line-height: 36px; font-weight: 700; color: var(--t2); white-space: nowrap; }
 .wc-card.is-local .wc-diff { color: var(--wc-ink); }
-.wc-acts { display: flex; align-items: center; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.wc-time { grid-area: time; align-self: center; display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; color: var(--t1); }
+.wc-hm { font-size: 96px; line-height: 88px; font-weight: 700; letter-spacing: -2px; }
+.wc-away .wc-hm, .wc-away .wc-pin span { color: var(--wc-ink); }
+.wc-ampm { font-size: 20px; font-weight: 700; color: var(--t2); }
+.wc-ampm:empty { display: none; }
+/* 天气：图标 + 气温，下面是天气和最低~最高气温；图标和主页一套。没有天气时 .none，画太阳或月亮 */
+.wc-wx { grid-area: wx; align-self: center; justify-self: end; display: grid; grid-template-columns: auto auto; grid-template-areas: "i t" "l l"; align-items: center; justify-content: end; justify-items: end; column-gap: 6px; max-width: 106px; white-space: nowrap; }
+.wc-wx-i { grid-area: i; width: 44px; height: 44px; }
+.wc-wx-i svg { display: block; width: 100%; height: 100%; }
+.wc-wx-t { grid-area: t; font-size: 28px; line-height: 44px; font-weight: 700; color: var(--t1); }
+.wc-wx-l { grid-area: l; max-width: 100%; text-align: center; display: flex; flex-direction: column; align-items: flex-end; gap: 0 8px; font-size: 16px; line-height: 20px; font-weight: 400; color: var(--t2); }
+.wc-wx-d { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.wc-wx-x, .wc-wx span:empty, .wc-wx b:empty { display: none; }
+.wc-wx.none .wc-wx-i { color: var(--pc); }
+.wc-date { grid-area: date; min-width: 0; font-size: 20px; line-height: 28px; font-weight: 400; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wc-rel { font-weight: 700; color: var(--t1); margin-right: 8px; }
+.wc-rel.off { color: var(--ms-ink); }
+.wc-stat { grid-area: stat; align-self: center; justify-self: end; display: inline-flex; align-items: center; gap: 6px; font-size: 16px; line-height: 28px; font-weight: 700; color: var(--t3); white-space: nowrap; }
+.wc-stat:empty { display: none; }
+.wc-stat::before { content: ''; width: 10px; height: 10px; border-radius: 999px; background: currentColor; }
+.wc-stat.ok { color: var(--mu-ink); }
+.wc-stat.mid { color: var(--ms-ink); }
+.wc-stat.off { color: var(--sv-ink); }
+.wc-band { grid-area: band; position: relative; height: 12px; border-radius: 999px; background: var(--wc-night); }
+.wc-band i { position: absolute; top: -5px; width: 6px; height: 22px; margin-left: -3px; border-radius: 999px; background: var(--t1); box-shadow: 0 0 0 2px var(--card); }
+.wc-sun { grid-area: sun; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 16px; line-height: 24px; font-weight: 400; color: var(--t2); white-space: nowrap; }
+.wc-len { display: none; }
+.wc-addtile {
+  display: none; border-radius: 26px; box-shadow: inset 0 0 0 2px var(--line); color: var(--t3);
+  flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 18px; font-weight: 700;
+}
+.wc-addtile b { font-size: 40px; line-height: 44px; font-weight: 400; }
+
+/* 整理（排序、删除）：只留名字、时间和按钮 */
+.wc-grid.mg { flex: none; grid-auto-rows: auto; align-content: start; }
+.mg .wc-card { row-gap: 12px; padding: 14px 16px 16px; grid-template-areas: "name time" "acts acts"; }
+.mg .wc-hm { font-size: 28px; line-height: 36px; letter-spacing: 0; }
+.mg .wc-ampm { font-size: 16px; }
+.mg .wc-diff, .mg .wc-wx, .mg .wc-date, .mg .wc-stat, .mg .wc-band, .mg .wc-sun { display: none; }
+.wc-acts { grid-area: acts; display: flex; align-items: center; gap: 8px; }
 .wc-act-b {
-  position: relative; height: 40px; padding: 0 12px; border-radius: 12px; background: var(--ctl); color: var(--t1);
-  font-size: 16px; font-weight: 700; flex: 1; display: inline-flex; align-items: center; justify-content: center;
+  position: relative; height: 44px; padding: 0 8px; border-radius: 12px; background: var(--ctl); color: var(--t1);
+  font-size: 18px; font-weight: 700; flex: 1; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
 }
 .wc-act-b::before { content: ''; position: absolute; inset: -4px; }
 .wc-act-b.del { background: var(--fest-soft); color: var(--fest-ink); }
 .wc-act-b:disabled { opacity: .4; cursor: default; }
 
-.wc-scrub-card { padding: 14px 20px; gap: 10px; flex: none; }
-.wc-scrub-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.wc-scrub-stat { font-size: 16px; font-weight: 700; color: var(--t2); }
-.wc-scrub-stat.preview { color: var(--wc-ink); }
-.wc-scrub-btns { display: flex; align-items: center; gap: 8px; }
-.wc-range-row { display: flex; align-items: center; gap: 12px; }
-.wc-range-lbl { font-size: 15px; font-weight: 700; color: var(--t3); white-space: nowrap; flex: none; }
+/* 换算滑块：刻度写本地钟点 */
+.wc-scrub-card { flex: none; display: grid; align-items: center; padding: 10px 20px; gap: 6px 20px; grid-template-columns: 232px minmax(0, 1fr) auto; grid-template-areas: "stat range btns"; }
+.wc-scrub-stat { grid-area: stat; min-width: 0; display: flex; flex-direction: column; white-space: nowrap; }
+.wc-scrub-stat b { font-size: 20px; line-height: 28px; font-weight: 700; color: var(--t1); }
+.wc-scrub-stat span { font-size: 16px; line-height: 24px; font-weight: 400; color: var(--t2); }
+.wc-scrub-stat.preview b { color: var(--wc-ink); }
+.wc-scrub-btns { grid-area: btns; display: flex; align-items: center; gap: 8px; }
+#wcNowBtn:not(.wc-on) { visibility: hidden; }
+.wc-range-row { grid-area: range; min-width: 0; position: relative; padding-top: 22px; }
+.wc-ruler { position: absolute; left: 16px; right: 16px; top: 0; height: 34px; pointer-events: none; }
+.wc-ruler b { position: absolute; top: 0; transform: translateX(-50%); font-size: 15px; line-height: 20px; font-weight: 400; color: var(--t2); white-space: nowrap; }
+.wc-ruler b.day { font-weight: 700; color: var(--wc-ink); }
+.wc-ruler i { position: absolute; top: 26px; width: 2px; height: 6px; margin-left: -1px; border-radius: 1px; background: var(--line2); }
+.wc-ruler i.big { top: 22px; height: 10px; background: var(--t3); }
+.wc-ruler i.now { top: 20px; height: 14px; width: 4px; margin-left: -2px; background: var(--wc); }
 .wc-slider {
-  flex: 1; min-width: 0; height: 44px; appearance: none; -webkit-appearance: none; background: transparent; cursor: pointer; touch-action: none; outline: none;
+  display: block; width: 100%; min-width: 0; height: 40px; appearance: none; -webkit-appearance: none; background: transparent; cursor: pointer; touch-action: none; outline: none;
 }
-.wc-slider::-webkit-slider-runnable-track { height: 10px; border-radius: 999px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line2); }
+.wc-slider::-webkit-slider-runnable-track { height: 10px; border-radius: 999px; background: var(--ctl2); }
 .wc-slider::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none; width: 32px; height: 32px; border-radius: 999px;
   background: var(--wc); border: 3px solid var(--card); margin-top: -11px;
+}
+
+/* 昼夜地图：横屏一整张；竖屏下面接一列城市 */
+.wc-map-card { flex: 1; min-height: 0; padding: 14px 20px; gap: 10px; align-items: center; justify-content: center; }
+.wc-map { position: relative; width: 1152px; height: 440px; flex: none; }
+.wc-map canvas { display: block; width: 100%; height: 100%; border-radius: 18px; }
+.wc-pin {
+  position: absolute; display: flex; align-items: baseline; gap: 8px; padding: 4px 12px; border-radius: 12px; white-space: nowrap;
+  background: var(--card); box-shadow: inset 0 0 0 2px var(--line2); color: var(--t1);
+}
+.wc-pin b { font-size: 18px; line-height: 28px; font-weight: 700; }
+.wc-pin span { font-size: 24px; line-height: 28px; font-weight: 700; }
+.wc-pin.day { box-shadow: inset 0 0 0 2px var(--ms); }
+.wc-pin.twi { box-shadow: inset 0 0 0 2px var(--fo); }
+.wc-pin.is-local { background: var(--wc-soft); box-shadow: inset 0 0 0 2px var(--wc); }
+.wc-map-ft { flex: none; align-self: stretch; display: flex; align-items: center; gap: 18px; font-size: 16px; line-height: 24px; font-weight: 400; color: var(--t2); white-space: nowrap; }
+.wc-key { display: inline-flex; align-items: center; gap: 6px; }
+.wc-key::before { content: ''; width: 12px; height: 12px; border-radius: 999px; background: var(--wc-night); }
+.wc-key.day::before { background: var(--wc-day); }
+.wc-map-note { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+@media (orientation: landscape) {
+  .wl-1 { --wc-cols: 1; } .wl-2, .wl-4 { --wc-cols: 2; }
+  .wc-addtile.l { display: flex; }
+  .wl-s { flex: none; grid-auto-rows: 156px; }      /* 第四排露出一截，看得出下面还有 */
+  .wc-rows-wrap { display: none; }
+  .wl-6 .wc-card { padding: 14px 20px 12px; }
+  /* 1～4 个城市：地方宽，多写白天多长、体感和湿度 */
+  .wl-1 .wc-len, .wl-2 .wc-len, .wl-4 .wc-len { display: inline; }
+  .wl-1 .wc-wx-l, .wl-2 .wc-wx-l, .wl-3 .wc-wx-l { flex-flow: row wrap; justify-content: center; }
+  .wl-1 .wc-wx-x, .wl-2 .wc-wx-x, .wl-3 .wc-wx-x { display: block; flex: 0 0 100%; text-align: inherit; }
+  .wl-1 .wc-wx, .wl-2 .wc-wx, .wl-3 .wc-wx, .wl-4 .wc-wx { max-width: none; }
+  .wl-1 .wc-card { padding: 26px 40px; column-gap: 40px; grid-template-areas: "name wx" "diff wx" "time wx" "date wx" "band band" "sun sun"; }
+  .wl-1 .wc-hm { font-size: 240px; line-height: 210px; letter-spacing: -6px; }
+  .wl-1 .wc-wx { justify-content: center; justify-items: center; column-gap: 16px; }
+  .wl-1 .wc-wx-i { width: 190px; height: 190px; } .wl-1 .wc-wx-t { font-size: 120px; line-height: 180px; }
+  .wl-1 .wc-wx-l { font-size: 28px; line-height: 44px; }
+  .wl-2 .wc-card { padding: 24px 24px 20px; grid-template-areas: "name wx" "diff wx" "time time" "date stat" "band band" "sun sun"; }
+  .wl-2 .wc-hm { font-size: 200px; line-height: 180px; letter-spacing: -6px; }
+  .wl-2 .wc-wx-i { width: 92px; height: 92px; } .wl-2 .wc-wx-t { font-size: 56px; line-height: 88px; }
+  .wl-2 .wc-wx-l { justify-content: flex-end; text-align: right; font-size: 20px; line-height: 30px; }
+  .wl-3 .wc-card { padding: 20px 20px 16px; grid-template-areas: "name diff" "wx wx" "time time" "date stat" "band band" "sun sun"; }
+  .wl-3 .wc-wx { justify-self: center; justify-content: center; justify-items: center; column-gap: 12px; }
+  .wl-3 .wc-wx-i { width: 126px; height: 126px; } .wl-3 .wc-wx-t { font-size: 80px; line-height: 120px; }
+  .wl-3 .wc-wx-l { font-size: 20px; line-height: 32px; }
+  .wl-3 .wc-hm { font-size: 120px; line-height: 108px; }
+  .wl-4 .wc-hm { font-size: 120px; line-height: 100px; }
+  .wl-4 .wc-wx-i { width: 72px; height: 72px; } .wl-4 .wc-wx-t { font-size: 40px; line-height: 68px; }
+  .wl-4 .wc-wx-l { flex-direction: row; font-size: 18px; line-height: 26px; }
+  .wl-1 .wc-card, .wl-2 .wc-card { --nh: 50px; } .wl-1 .wc-city, .wl-2 .wc-city { font-size: 40px; }
+  .wl-1 .wc-ampm { font-size: 40px; } .wl-2 .wc-ampm { font-size: 28px; }
+  .wl-1 .wc-diff, .wl-2 .wc-diff { justify-self: start; }
+  .wl-1 .wc-diff, .wl-1 .wc-date, .wl-2 .wc-diff, .wl-2 .wc-date { font-size: 24px; line-height: 34px; }
+  .wl-1 .wc-country, .wl-1 .wc-sun, .wl-2 .wc-country, .wl-2 .wc-stat { font-size: 20px; }
+  .wl-1 .wc-band, .wl-2 .wc-band { height: 16px; } .wl-1 .wc-band i, .wl-2 .wc-band i { height: 28px; top: -6px; }
+  .wl-1 .wc-stat { display: none; }
+  /* 7 个以上：三行，不写日出日落 */
+  .wl-c .wc-card { --nh: 30px; padding: 10px 18px 12px; grid-template-areas: "name diff" "time wx" "date stat" "band band"; }
+  .wl-c .wc-sun { display: none; }
+  .wl-c .wc-city { font-size: 24px; }
+  .wl-c .wc-diff { font-size: 18px; line-height: 30px; }
+  .wl-c .wc-hm { font-size: 72px; line-height: 62px; }
+  .wl-c .wc-wx { max-width: 164px; } .wl-c .wc-wx-l { flex-direction: row; }
+  .wl-c .wc-wx-i { width: 42px; height: 42px; } .wl-c .wc-wx-t { line-height: 40px; }
+  .wl-c .wc-date { font-size: 18px; line-height: 24px; } .wl-c .wc-stat { line-height: 24px; }
+  .wl-c .wc-band { height: 8px; } .wl-c .wc-band i { height: 16px; top: -4px; }
+  /* 12 小时制要写「上午 / 下午」，数字收一档 */
+  .h12 .wl-2 .wc-hm { font-size: 160px; line-height: 150px; }
+  .h12 .wl-3 .wc-hm { font-size: 96px; line-height: 96px; }
+  .h12 .wl-6 .wc-hm { font-size: 80px; line-height: 84px; }
+}
+
+@media (orientation: portrait) {
+  .wc-grid { --wc-cols: 2; }
+  .wp-1, .wp-2, .wp-3, .wp-4 { --wc-cols: 1; }
+  .wc-addtile.p { display: flex; }
+  .wp-s { flex: none; grid-auto-rows: 172px; }
+  .wp-1 .wc-len, .wp-2 .wc-len, .wp-3 .wc-len, .wp-4 .wc-len { display: inline; }
+  .wp-1 .wc-wx-l, .wp-3 .wc-wx-l { flex-flow: row wrap; justify-content: center; }
+  .wp-1 .wc-wx-x, .wp-3 .wc-wx-x { display: block; flex: 0 0 100%; text-align: inherit; }
+  .wp-1 .wc-wx, .wp-2 .wc-wx, .wp-3 .wc-wx, .wp-4 .wc-wx { max-width: none; }
+  .wp-1 .wc-card { padding: 34px 40px; grid-template-areas: "name diff" "wx wx" "time time" "date stat" "band band" "sun sun"; }
+  .wp-1 .wc-wx { justify-self: center; justify-content: center; justify-items: center; column-gap: 20px; }
+  .wp-1 .wc-wx-i { width: 230px; height: 230px; } .wp-1 .wc-wx-t { font-size: 160px; line-height: 220px; }
+  .wp-1 .wc-wx-l { font-size: 28px; line-height: 46px; }
+  .wp-1 .wc-time { justify-self: center; }
+  .wp-1 .wc-hm { font-size: 240px; line-height: 220px; letter-spacing: -6px; }
+  .wp-2 .wc-card { padding: 26px 30px 22px; }
+  .wp-2 .wc-hm { font-size: 200px; line-height: 186px; letter-spacing: -6px; }
+  .wp-2 .wc-wx { grid-template-columns: auto; grid-template-areas: "i" "t" "l"; }
+  .wp-2 .wc-wx-i { width: 96px; height: 96px; } .wp-2 .wc-wx-t { font-size: 56px; line-height: 64px; }
+  .wp-2 .wc-wx-l { flex-direction: row; font-size: 20px; line-height: 28px; }
+  .wp-3 .wc-card { padding: 18px 28px 16px; }
+  .wp-3 .wc-hm { font-size: 160px; line-height: 136px; letter-spacing: -4px; }
+  .wp-3 .wc-wx { column-gap: 10px; }
+  .wp-3 .wc-wx-i { width: 84px; height: 84px; } .wp-3 .wc-wx-t { font-size: 56px; line-height: 80px; }
+  .wp-3 .wc-wx-l { justify-content: flex-end; text-align: right; max-width: 230px; font-size: 18px; line-height: 26px; }
+  .wp-4 .wc-card { padding: 12px 24px; }
+  .wp-4 .wc-hm { font-size: 96px; line-height: 84px; }
+  .wp-4 .wc-wx { grid-template-columns: auto auto auto; grid-template-areas: "i t l"; column-gap: 12px; }
+  .wp-4 .wc-wx-i { width: 76px; height: 76px; } .wp-4 .wc-wx-t { font-size: 56px; line-height: 76px; }
+  .wp-4 .wc-wx-l { align-items: flex-start; font-size: 20px; line-height: 28px; min-width: 72px; }
+  .wp-1 .wc-card, .wp-2 .wc-card { --nh: 50px; } .wp-1 .wc-city, .wp-2 .wc-city { font-size: 40px; }
+  .wp-1 .wc-ampm { font-size: 40px; } .wp-2 .wc-ampm, .wp-3 .wc-ampm { font-size: 28px; }
+  .wp-1 .wc-diff, .wp-1 .wc-date, .wp-2 .wc-diff, .wp-2 .wc-date { font-size: 24px; line-height: 34px; }
+  .wp-1 .wc-country, .wp-1 .wc-stat, .wp-1 .wc-sun, .wp-2 .wc-country, .wp-2 .wc-stat, .wp-2 .wc-sun { font-size: 20px; }
+  .wp-1 .wc-band, .wp-2 .wc-band { height: 16px; } .wp-1 .wc-band i, .wp-2 .wc-band i { height: 28px; top: -6px; }
+  /* 5～6 个：天气挪到右上角，数字占满一整行 */
+  .wp-6 .wc-card { padding: 16px 20px 14px; grid-template-areas: "name wx" "diff wx" "time time" "date stat" "band band" "sun sun"; }
+  .wp-6 .wc-wx { align-self: start; max-width: 150px; } .wp-6 .wc-wx-l { flex-direction: row; }
+  .wp-6 .wc-hm { font-size: 120px; line-height: 106px; }
+  .wp-6 .wc-diff { justify-self: start; line-height: 28px; }
+  .wp-8 .wc-card { --nh: 34px; padding: 12px 20px 10px; }
+  .wp-8 .wc-diff { line-height: 34px; }
+  .wp-8 .wc-hm { font-size: 96px; line-height: 78px; }
+  .wp-8 .wc-wx { max-width: 78px; grid-template-columns: auto; grid-template-areas: "i" "t"; justify-items: center; } .wp-8 .wc-wx-l { display: none; }
+  .wp-8 .wc-wx-t { font-size: 24px; line-height: 28px; }
+  .wp-c .wc-card { --nh: 32px; padding: 10px 18px 12px; grid-template-areas: "name diff" "time wx" "date stat" "band band"; }
+  .wp-c .wc-sun { display: none; }
+  .wp-c .wc-city { font-size: 24px; } .wp-c .wc-diff { font-size: 18px; line-height: 32px; }
+  .wp-c .wc-hm { font-size: 80px; line-height: 70px; }
+  .wp-c .wc-wx { max-width: 124px; } .wp-c .wc-wx-l { flex-direction: row; }
+  .wp-c .wc-wx-i { width: 44px; height: 44px; }
+  .wp-c .wc-date { font-size: 18px; line-height: 26px; } .wp-c .wc-stat { line-height: 26px; }
+  .wp-c .wc-band { height: 8px; } .wp-c .wc-band i { height: 16px; top: -4px; }
+  .h12 .wp-2 .wc-hm { font-size: 160px; line-height: 160px; }
+  .h12 .wp-6 .wc-hm { font-size: 96px; line-height: 104px; }
+  .h12 .wp-8 .wc-hm, .h12 .wp-c .wc-hm { font-size: 72px; line-height: 70px; }
+
+  .wc-scrub-card { padding: 14px 20px 10px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "stat btns" "range range"; }
+  .wc-map-card { flex: none; padding: 14px 16px; }
+  .wc-map { width: 720px; height: 275px; }
+  .wc-map-ft { font-size: 15px; gap: 12px; }
+  .wc-pin { padding: 2px 8px; gap: 6px; border-radius: 8px; }
+  .wc-pin b { font-size: 15px; line-height: 24px; } .wc-pin span { font-size: 18px; line-height: 24px; }
+  .many .wc-pin span { display: none; }
+  .wc-rows-wrap { flex: 1; min-height: 0; }
+  /* 一个城市一行；长条和下面滑块的轨道左右对齐（都比卡片内容窄 16px），竖线上下连成一条 */
+  .wc-grid.rows { --wc-cols: 1; gap: 10px; flex: 1 1 0; min-height: calc(var(--wc-n, 1) * 88px - 10px); grid-auto-rows: minmax(78px, 112px); align-content: start; }
+  .rows .wc-card { padding: 8px 20px 12px; border-radius: 18px; column-gap: 12px; grid-template-areas: "name diff wx date time" "band band band band band"; grid-template-columns: auto minmax(0, 1fr) auto auto auto; }
+  .rows .wc-card { --nh: 40px; } .rows .wc-city { font-size: 24px; }
+  .rows .wc-wx { grid-template-areas: "i t"; width: 84px; justify-content: start; column-gap: 4px; } .rows .wc-wx-l { display: none; }
+  .rows .wc-wx-i { width: 36px; height: 36px; } .rows .wc-wx-t { font-size: 20px; line-height: 40px; }
+  .rows .wc-diff { justify-self: start; align-self: center; font-size: 16px; line-height: 40px; }
+  .rows .wc-hm { font-size: 40px; line-height: 40px; letter-spacing: -1px; } .rows .wc-ampm { font-size: 16px; order: -1; }
+  .rows .wc-date { width: 146px; text-align: right; font-size: 16px; line-height: 40px; align-self: center; }
+  .rows .wc-band { height: 14px; margin: 0 16px; } .rows .wc-band i { height: 26px; top: -6px; }
+  .rows .wc-stat, .rows .wc-sun { display: none; }
 }
 
 .wc-add-card { flex: 1; min-height: 0; }
@@ -638,8 +826,8 @@ html.tskb-open #wcPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16
 .wc-pick-l b { font-size: 18px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wc-pick-l span { font-size: 15px; font-weight: 400; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wc-pick-r { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
-.wc-pick-r b { font-size: 20px; font-weight: 700; color: var(--t1); }
-.wc-pick-r em { font-style: normal; font-size: 15px; font-weight: 700; color: var(--t3); }
+.wc-pick-r b { font-size: 24px; font-weight: 700; color: var(--t1); }
+.wc-pick-r em { font-style: normal; font-size: 15px; font-weight: 700; color: var(--t2); }
 .wc-pick-item.added .wc-pick-r em { color: var(--wc-ink); }
 
 /* ===== 5. 竖版 800x1280 全量工具自适应 ===== */
@@ -701,7 +889,6 @@ html.tskb-open #wcPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16
   .uc-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .uc-pad { height: 336px; flex: none; }
   .vc-grid { grid-template-columns: minmax(0, 1fr); }
-  .wc-grid, .wc-grid.few { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wc-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
