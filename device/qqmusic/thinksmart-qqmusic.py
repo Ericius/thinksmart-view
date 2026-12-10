@@ -9013,12 +9013,15 @@ def make_app(ctrl_pool=None) -> web.Application:
                     if aborted and req.transport is not None:
                         req.transport.close()
                 return stream
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, web.HTTPException):
                 raise
             except Exception:
+                st = locals().get('stream')
+                if st is None:
+                    raise web.HTTPBadGateway() from None
                 if req.transport is not None:
                     req.transport.close()
-                return stream
+                return st
             finally:
                 source.close()
 
