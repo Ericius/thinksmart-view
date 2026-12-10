@@ -320,6 +320,7 @@ class Client:
             self.screensaver = normalize_screensaver(None)
         self.screen.saver_after = self._saver_after_seconds()
         self.screen.saver_night_skip = bool(self.screensaver['enabled'] and self.screensaver['night_skip'])
+        self.screen.saver_style = self.screensaver['style']
         self.screen.idle = self._screen_off_seconds()   # written by start()'s release()
         self.hub_seen = 0.0           # monotonic: last answer from the hub's HTTP side (health check)
         self.keys = Keys(on_step=self.volume_step, on_mic=self._on_mic)
@@ -1873,6 +1874,8 @@ class Client:
             'dictionary': 'dictionary', 'dict': 'dictionary', '词典': 'dictionary', '英语词典': 'dictionary', '查单词': 'dictionary', '不规则动词': 'dictionary', '生词本': 'dictionary', '我的生词本': 'dictionary', '背单词': 'dictionary', '音标': 'dictionary', '国际音标': 'dictionary', '音标点读': 'dictionary',
             'schedule': 'schedule', 'sched': 'schedule', 'timetable': 'schedule', '课表': 'schedule', '课程表': 'schedule', '明日课表': 'schedule', '明天的课': 'schedule', '大宝课表': 'schedule', '二宝课表': 'schedule',
             'fx': 'fx', 'currency': 'fx', 'exchange': 'fx', '汇率': 'fx', '汇率换算': 'fx', '换汇率': 'fx', '货币换算': 'fx', '外币换算': 'fx', '美元换算': 'fx', '日元换算': 'fx',
+            'worldclock': 'worldclock', 'wc': 'worldclock', 'world_clock': 'worldclock', 'world-clock': 'worldclock', 'timezone': 'worldclock',
+            '世界时钟': 'worldclock', '世界时间': 'worldclock', '全球时间': 'worldclock', '全球时钟': 'worldclock', '时区': 'worldclock', '时区换算': 'worldclock', '查时差': 'worldclock', '时差': 'worldclock',
             'weather': 'weather', '天气': 'weather', '天气详情': 'weather',
             'alarms': 'alarms', 'alarm': 'alarms', '闹钟': 'alarms',
             'messages': 'messages', 'message': 'messages', 'inbox': 'messages', '留言': 'messages', '留言板': 'messages',
@@ -1899,6 +1902,7 @@ class Client:
                     ('词典', 'dictionary'), ('单词', 'dictionary'), ('动词', 'dictionary'), ('生词', 'dictionary'), ('音标', 'dictionary'),
                     ('课表', 'schedule'), ('课程表', 'schedule'), ('明天的课', 'schedule'),
                     ('汇率', 'fx'), ('货币', 'fx'), ('外币', 'fx'), ('美元', 'fx'), ('美金', 'fx'), ('日元', 'fx'), ('欧元', 'fx'), ('港币', 'fx'), ('英镑', 'fx'), ('韩元', 'fx'),
+                    ('世界时钟', 'worldclock'), ('世界时间', 'worldclock'), ('全球时间', 'worldclock'), ('全球时钟', 'worldclock'), ('时区', 'worldclock'), ('时差', 'worldclock'),
                     ('计算器', 'calculator'), ('科学计算', 'calculator'), ('工具', 'tools'),
                     ('打卡', 'checkins'), ('吃药', 'checkins'), ('眼药水', 'checkins'), ('维生素', 'checkins'),
                     ('天气', 'weather'), ('闹钟', 'alarms'), ('留言', 'messages'), ('倒数日', 'countdown'),
@@ -1956,7 +1960,7 @@ class Client:
         labels = {
             'home': '设备主页（主界面）', 'music': 'QQ音乐界面', 'radio': '广播电台界面',
             'server': '服务器监控界面', 'tutor': 'AI讲题界面', 'tools': '学习工具箱',
-            'calculator': '科学计算器', 'dictionary': '英语快查词典与音标', 'schedule': '双孩课程表', 'fx': '全球实时汇率换算',
+            'calculator': '科学计算器', 'dictionary': '英语快查词典与音标', 'schedule': '双孩课程表', 'fx': '全球实时汇率换算', 'worldclock': '世界时钟',
             'weather': '天气详情页',
             'alarms': '闹钟页面', 'messages': '家庭留言板', 'checkins': '吃药提醒', 'countdown': '倒数日页面',
             'timer': '计时专注页面', 'sleep': '助眠睡眠页面', 'settings': '系统设置页面',
@@ -2017,6 +2021,7 @@ class Client:
             self._saver_after_seconds(),
             bool(self.screensaver['enabled'] and self.screensaver['night_skip']),
             idle_seconds=self._screen_off_seconds(),
+            style=self.screensaver['style'],
         )
         if not self.screensaver['enabled'] and self.screen_phase == 'saver':
             self.screen_phase = 'awake'
@@ -2057,11 +2062,14 @@ class Client:
             eff_style = style
         else:
             eff_style = self.screensaver['style']
-        is_night = bool(getattr(getattr(self, 'screen', None), 'dimmed', False) or self._in_saver_night())
+        in_night_fn = getattr(self, '_in_saver_night', Client._in_saver_night)
+        is_night = bool(getattr(getattr(self, 'screen', None), 'dimmed', False) or in_night_fn())
         self.screen_phase = 'saver'
         self.screen_night = is_night
         self._preview_style = eff_style
         self._screen_preview = True
+        if hasattr(self.screen, 'saver_preview_style'):
+            self.screen.saver_preview_style = eff_style
         self.screen.preview_screensaver()
         self.events.publish('screen', {'phase': 'saver', 'night': is_night, 'style': eff_style, 'preview': True, 'reason': 'preview'})
         return {'phase': 'saver', 'style': eff_style}
@@ -2168,14 +2176,14 @@ class Client:
         reason = str(latest.get('reason') or '')[:32]
         self.screen_phase = phase
         self.screen_night = night if phase != 'awake' else False
-        if phase != 'saver':
+        is_preview = (reason == 'preview' and phase in ('saver', 'blank'))
+        if phase == 'awake' or (phase == 'blank' and not is_preview):
             self._preview_style = None
             self._screen_preview = False
-        elif reason == 'preview':
+        elif is_preview:
             self._screen_preview = True
         else:
             self._screen_preview = False
-        is_preview = (phase == 'saver' and reason == 'preview')
         eff_style = (getattr(self, '_preview_style', None) or self.screensaver['style']) if is_preview else self.screensaver['style']
         payload = {
             'phase': phase,

@@ -14,6 +14,7 @@ import json
 import re
 import secrets
 import socket
+import sys
 import threading
 import time
 import urllib.error
@@ -30,14 +31,34 @@ _COVER_CACHE_BYTES = 8 * 1024 * 1024
 _RASTER_TYPES = frozenset({'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'})
 _STAR_CACHE_TTL = 20.0
 
+VALID_PROTOCOLS = frozenset({'subsonic', 'fnmusic', 'smb'})
+SOURCE_ORDER = ('subsonic', 'fnmusic', 'smb')
+DEFAULT_SOURCE_NAMES: dict[str, str] = {
+    'subsonic': 'NAS音乐',
+    'fnmusic': '飞牛音乐',
+    'smb': 'SMB共享',
+}
+
 DEFAULT_SUBSONIC_CONFIG: dict[str, object] = {
     'enabled': False,
+    'protocol': 'subsonic',
     'name': 'NAS音乐',
     'url': '',
     'username': '',
     'subsonic_password': '',
     'raw_stream': True,
 }
+
+
+def default_source_config(source: str = 'subsonic') -> dict[str, object]:
+    p = str(source or 'subsonic').strip().lower()
+    if p not in VALID_PROTOCOLS:
+        p = 'subsonic'
+    return {
+        **DEFAULT_SUBSONIC_CONFIG,
+        'protocol': p,
+        'name': DEFAULT_SOURCE_NAMES[p],
+    }
 
 _LOSSLESS_SUFFIXES = frozenset({'FLAC', 'WAV', 'ALAC', 'APE', 'AIFF', 'DSF', 'DFF', 'WV'})
 _COVER_ID_RE = re.compile(r'^[A-Za-z0-9_.:@%-]{1,180}$')
@@ -55,23 +76,69 @@ _PLAYLIST_LOCK = threading.Lock()
 _PLAYLIST_CACHE = {}
 
 
-def clear_caches() -> None:
-    with _COVER_LOCK:
-        _COVER_CACHE.clear()
-    with _STAR_LOCK:
-        _STAR_CACHE.clear()
-    with _PLAYLIST_LOCK:
-        _PLAYLIST_CACHE.clear()
+def _protocol_of(sub: dict) -> str:
+    p = str(sub.get('protocol') or 'subsonic').strip().lower()
+    return p if p in VALID_PROTOCOLS else 'subsonic'
 
 
-def _extract_sub_dict(cfg: object) -> dict:
+def clear_caches(source: str | None = None) -> None:
+    src = str(source).strip().lower() if source else ''
+    if not src or src == 'subsonic':
+        with _COVER_LOCK:
+            _COVER_CACHE.clear()
+        with _STAR_LOCK:
+            _STAR_CACHE.clear()
+        with _PLAYLIST_LOCK:
+            _PLAYLIST_CACHE.clear()
+    if not src or src == 'fnmusic':
+        fnm = sys.modules.get('thinksmart_fnmusic')
+        if fnm is not None and hasattr(fnm, 'clear_caches'):
+            with contextlib.suppress(Exception):
+                fnm.clear_caches()
+    if not src or src == 'smb':
+        smbm = sys.modules.get('thinksmart_smb_music')
+        if smbm is not None and hasattr(smbm, 'clear_caches'):
+            with contextlib.suppress(Exception):
+                smbm.clear_caches()
+
+
+def _extract_sub_dict(cfg: object, source: str | None = None) -> dict:
     if not isinstance(cfg, dict):
-        return {}
+        return default_source_config(source) if source in VALID_PROTOCOLS else {}
+    src = str(source).strip().lower() if source else ''
+    if src in VALID_PROTOCOLS:
+        slot = cfg.get(src)
+        if isinstance(slot, dict):
+            if src == 'subsonic':
+                if _protocol_of(slot) == 'subsonic':
+                    return {**slot, 'protocol': 'subsonic'}
+                return default_source_config('subsonic')
+            return {**slot, 'protocol': src}
+        # Auto-migrate legacy single-slot config where `subsonic` held `fnmusic` or `smb`
+        legacy_sub = cfg.get('subsonic')
+        if src in ('fnmusic', 'smb') and isinstance(legacy_sub, dict) and _protocol_of(legacy_sub) == src:
+            return {**legacy_sub, 'protocol': src}
+        if not any(k in cfg for k in VALID_PROTOCOLS) and any(k in cfg for k in ('url', 'username', 'subsonic_password', 'raw_stream', 'enabled', 'protocol')):
+            if _protocol_of(cfg) == src:
+                return cfg
+        return default_source_config(src)
     if isinstance(cfg.get('subsonic'), dict):
         return cfg['subsonic']
-    if any(k in cfg for k in ('url', 'username', 'subsonic_password', 'raw_stream', 'enabled')):
+    if any(k in cfg for k in ('url', 'username', 'subsonic_password', 'raw_stream', 'enabled', 'protocol')):
         return cfg
     return {}
+
+
+def extract_all_sources(cfg: object) -> dict[str, dict]:
+    return {src: _extract_sub_dict(cfg, source=src) for src in SOURCE_ORDER}
+
+
+def public_all_sources(cfg: object) -> dict[str, dict[str, object]]:
+    return {src: public_subsonic_config(cfg, source=src) for src in SOURCE_ORDER}
+
+
+def any_source_active(cfg: object) -> bool:
+    return any(is_subsonic_active(cfg, source=src) for src in SOURCE_ORDER)
 
 
 def _is_forbidden_ip(ip_obj) -> bool:
@@ -162,12 +229,21 @@ def validate_subsonic_url(raw_url: object, resolve_dns: bool = True) -> tuple[st
     return norm, None
 
 
-def normalize_subsonic_config(raw: object, prev: object = None) -> tuple[dict[str, object] | None, str | None]:
-    """Validate and merge incoming OpenSubsonic config update while preserving saved password if omitted."""
+def normalize_subsonic_config(raw: object, prev: object = None, *, source: str | None = None) -> tuple[dict[str, object] | None, str | None]:
+    """Validate and merge incoming NAS/OpenSubsonic/fnMusic/SMB config update while preserving saved password if omitted."""
     if not isinstance(raw, dict):
         return None, '配置参数必须是 JSON 对象'
-    prev_sub = dict(DEFAULT_SUBSONIC_CONFIG)
-    for k, v in _extract_sub_dict(prev).items():
+    fixed_src = str(source).strip().lower() if source in VALID_PROTOCOLS else ''
+    raw_proto = fixed_src or raw.get('protocol')
+    prev_extracted = _extract_sub_dict(prev, source=fixed_src or None)
+    if not fixed_src:
+        raw_proto = raw.get('protocol', prev_extracted.get('protocol', 'subsonic'))
+    protocol = str(raw_proto if raw_proto is not None else 'subsonic').strip().lower() or 'subsonic'
+    if protocol not in VALID_PROTOCOLS:
+        return None, '协议类型仅支持 subsonic / fnmusic / smb'
+
+    prev_sub = default_source_config(protocol)
+    for k, v in prev_extracted.items():
         if k in prev_sub:
             prev_sub[k] = v
 
@@ -177,16 +253,22 @@ def normalize_subsonic_config(raw: object, prev: object = None) -> tuple[dict[st
     enabled = bool(raw.get('enabled')) if 'enabled' in raw else bool(prev_sub.get('enabled'))
     raw_stream = bool(raw.get('raw_stream')) if 'raw_stream' in raw else bool(prev_sub.get('raw_stream', True))
 
-    raw_name = raw.get('name', prev_sub.get('name', 'NAS音乐'))
-    name = str(raw_name if raw_name is not None else '').strip()[:32] or 'NAS音乐'
+    def_name = DEFAULT_SOURCE_NAMES.get(protocol, 'NAS音乐')
+    raw_name = raw.get('name', prev_sub.get('name', def_name))
+    name = str(raw_name if raw_name is not None else '').strip()[:32] or def_name
     if any(ord(c) < 0x20 or ord(c) == 0x7f for c in name):
         return None, '曲库名称包含非法字符'
 
     raw_url = raw.get('url', prev_sub.get('url', ''))
-    url, u_err = validate_subsonic_url(raw_url, resolve_dns=False)
+    if protocol == 'smb':
+        import thinksmart_smb_music as smbm
+        url, u_err = smbm.validate_smb_url(raw_url, resolve_dns=False)
+        saved_url, _ = smbm.validate_smb_url(prev_sub.get('url'), resolve_dns=False)
+    else:
+        url, u_err = validate_subsonic_url(raw_url, resolve_dns=False)
+        saved_url, _ = validate_subsonic_url(prev_sub.get('url'), resolve_dns=False)
     if u_err or url is None:
         return None, u_err or '服务器地址无效'
-    saved_url, _ = validate_subsonic_url(prev_sub.get('url'), resolve_dns=False)
 
     raw_user = raw.get('username', prev_sub.get('username', ''))
     username = str(raw_user if raw_user is not None else '').strip()[:128]
@@ -202,21 +284,27 @@ def normalize_subsonic_config(raw: object, prev: object = None) -> tuple[dict[st
             if len(pw_s) > 256 or any(ord(c) < 0x20 or ord(c) == 0x7f for c in pw_s):
                 return None, '密码长度超限或包含非法控制字符'
             password = pw_s
-        elif url == saved_url and username == prev_sub.get('username'):
+        elif protocol == _protocol_of(prev_sub) and url == saved_url and username == prev_sub.get('username'):
             password = str(prev_sub.get('subsonic_password') or '')
         else:
             password = ''
 
     if enabled:
         if not url:
+            if protocol == 'smb':
+                return None, '启用前请先填写 SMB 共享地址（如 smb://192.168.1.10/music）'
+            if protocol == 'fnmusic':
+                return None, '启用前请先填写飞牛音乐服务器地址'
             return None, '启用前请先填写 Navidrome / OpenSubsonic 服务器地址'
-        if not username:
-            return None, '启用前请先填写登录用户名'
-        if not password:
-            return None, '启用前请先填写登录密码'
+        if protocol != 'smb':
+            if not username:
+                return None, '启用前请先填写登录用户名'
+            if not password:
+                return None, '启用前请先填写登录密码'
 
     return {
         'enabled': enabled,
+        'protocol': protocol,
         'name': name,
         'url': url,
         'username': username,
@@ -225,18 +313,21 @@ def normalize_subsonic_config(raw: object, prev: object = None) -> tuple[dict[st
     }, None
 
 
-def public_subsonic_config(cfg: object) -> dict[str, object]:
-    sub = _extract_sub_dict(cfg)
+def public_subsonic_config(cfg: object, source: str | None = None) -> dict[str, object]:
+    sub = _extract_sub_dict(cfg, source=source)
+    protocol = source if source in VALID_PROTOCOLS else _protocol_of(sub)
+    def_name = DEFAULT_SOURCE_NAMES.get(protocol, 'NAS音乐')
     url = str(sub.get('url') or '').strip()
     user = str(sub.get('username') or '').strip()
     has_pw = bool(str(sub.get('subsonic_password') or ''))
     enabled = bool(sub.get('enabled'))
-    configured = bool(url and user and has_pw)
+    configured = bool(url) if protocol == 'smb' else bool(url and user and has_pw)
     return {
         'enabled': enabled,
+        'protocol': protocol,
         'configured': configured,
         'active': bool(enabled and configured),
-        'name': str(sub.get('name') or 'NAS音乐').strip() or 'NAS音乐',
+        'name': str(sub.get('name') or def_name).strip() or def_name,
         'url': url,
         'username': user,
         'has_password': has_pw,
@@ -244,13 +335,13 @@ def public_subsonic_config(cfg: object) -> dict[str, object]:
     }
 
 
-def is_subsonic_active(cfg: object) -> bool:
-    pub = public_subsonic_config(cfg)
+def is_subsonic_active(cfg: object, source: str | None = None) -> bool:
+    pub = public_subsonic_config(cfg, source=source)
     return bool(pub['active'])
 
 
 def _cfg_sig(sub: dict) -> str:
-    credentials = (sub.get('url'), sub.get('username'), sub.get('subsonic_password'))
+    credentials = (_protocol_of(sub), sub.get('url'), sub.get('username'), sub.get('subsonic_password'))
     return hashlib.sha256(repr(credentials).encode('utf-8')).hexdigest()
 
 
@@ -424,11 +515,20 @@ def _api_get_json(cfg: object, endpoint: str, params: dict | None = None, timeou
     return sr
 
 
-def ping(cfg: object, timeout: float = 5.0) -> dict[str, object]:
-    """Ping OpenSubsonic server and return compatibility info."""
-    sub = _extract_sub_dict(cfg)
+def ping(cfg: object, timeout: float = 5.0, *, source: str | None = None) -> dict[str, object]:
+    """Ping configured NAS music backend (OpenSubsonic / fnOS Music / SMB)."""
+    sub = _extract_sub_dict(cfg, source=source)
+    proto = _protocol_of(sub)
     if not str(sub.get('url') or '').strip():
         return {'ok': False, 'error': '请先填写服务器地址'}
+    if proto == 'fnmusic':
+        if not str(sub.get('username') or '').strip() or not str(sub.get('subsonic_password') or ''):
+            return {'ok': False, 'error': '请先填写飞牛音乐账号与密码'}
+        import thinksmart_fnmusic as fnm
+        return fnm.ping(sub, timeout=max(timeout, 6.0))
+    if proto == 'smb':
+        import thinksmart_smb_music as smbm
+        return smbm.ping(sub, timeout=max(timeout, 6.0))
     if not str(sub.get('username') or '').strip() or not str(sub.get('subsonic_password') or ''):
         return {'ok': False, 'error': '请先填写用户名与密码'}
     try:
@@ -498,6 +598,7 @@ def format_song(song: dict, server_name: str = 'NAS音乐') -> dict:
         'is_local': False,
         'is_live': False,
         'is_subsonic': True,
+        'nas_source': 'subsonic',
     }
 
 
@@ -515,12 +616,19 @@ def _song_list_from(raw_list, server_name: str) -> list[dict]:
     return out
 
 
-def get_playlists(cfg: object, timeout: float = 4.0, force: bool = False) -> tuple[list[dict], str | None]:
+def get_playlists(cfg: object, timeout: float = 4.0, force: bool = False, *, source: str | None = None) -> tuple[list[dict], str | None]:
     """Return virtual NAS collections plus user playlists from OpenSubsonic."""
-    sub = _extract_sub_dict(cfg)
+    sub = _extract_sub_dict(cfg, source=source)
     pub = public_subsonic_config(sub)
     if not pub['active']:
         return [], None
+    proto = _protocol_of(sub)
+    if proto == 'fnmusic':
+        import thinksmart_fnmusic as fnm
+        return fnm.get_playlists(sub, timeout=max(timeout, 5.0), force=force)
+    if proto == 'smb':
+        import thinksmart_smb_music as smbm
+        return smbm.get_playlists(sub, timeout=max(timeout, 6.0), force=force)
     key = (_cfg_sig(sub), pub['name'])
     with _PLAYLIST_LOCK:
         cached = _PLAYLIST_CACHE.get(key)
@@ -536,9 +644,9 @@ def get_playlists(cfg: object, timeout: float = 4.0, force: bool = False) -> tup
     raw_pls = pls_node.get('playlist') if isinstance(pls_node.get('playlist'), list) else []
     sname = str(pub['name'])
     out: list[dict] = [
-        {'id': 'subsonic:random', 'name': f'{sname} · 随机漫游', 'count': None, 'cover': '', 'is_subsonic': True, 'kind': 'random'},
-        {'id': 'subsonic:starred', 'name': f'{sname} · 收藏红心', 'count': None, 'cover': '', 'is_subsonic': True, 'kind': 'starred'},
-        {'id': 'subsonic:albums', 'name': f'{sname} · 专辑列表', 'count': None, 'cover': '', 'is_subsonic': True, 'kind': 'albums'},
+        {'id': 'subsonic:random', 'name': f'{sname} · 随机漫游', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'subsonic', 'kind': 'random'},
+        {'id': 'subsonic:starred', 'name': f'{sname} · 收藏红心', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'subsonic', 'kind': 'starred'},
+        {'id': 'subsonic:albums', 'name': f'{sname} · 专辑列表', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'subsonic', 'kind': 'albums'},
     ]
     for p in raw_pls:
         if not isinstance(p, dict):
@@ -557,6 +665,7 @@ def get_playlists(cfg: object, timeout: float = 4.0, force: bool = False) -> tup
             'count': cnt,
             'cover': cov,
             'is_subsonic': True,
+            'nas_source': 'subsonic',
             'kind': 'playlist',
         })
     res_pls, res_err = _cache_playlists(key, (out, None), 20)
@@ -570,11 +679,18 @@ def _cache_playlists(key, result, lifetime):
     return result
 
 
-def get_albums(cfg: object, album_type: str = 'newest', size: int = 40, offset: int = 0, timeout: float = 5.0) -> tuple[list[dict], str | None]:
-    sub = _extract_sub_dict(cfg)
+def get_albums(cfg: object, album_type: str = 'newest', size: int = 40, offset: int = 0, timeout: float = 5.0, *, source: str | None = None) -> tuple[list[dict], str | None]:
+    sub = _extract_sub_dict(cfg, source=source)
     pub = public_subsonic_config(sub)
     if not pub['active']:
         return [], '私有曲库未启用或配置不完整'
+    proto = _protocol_of(sub)
+    if proto == 'fnmusic':
+        import thinksmart_fnmusic as fnm
+        return fnm.get_albums(sub, album_type=album_type, size=size, offset=offset, timeout=timeout)
+    if proto == 'smb':
+        import thinksmart_smb_music as smbm
+        return smbm.get_albums(sub, album_type=album_type, size=size, offset=offset, timeout=timeout)
     at = album_type if album_type in _VALID_ALBUM_TYPES else 'newest'
     sz = max(1, min(100, int(size or 40)))
     off = max(0, int(offset or 0))
@@ -608,21 +724,33 @@ def get_albums(cfg: object, album_type: str = 'newest', size: int = 40, offset: 
             'song_count': sc,
             'year': yr if yr > 0 else None,
             'cover': th or cov,
+            'nas_source': 'subsonic',
         })
     return out, None
 
 
-def get_playlist_tracks(cfg: object, pl_id: str, timeout: float = 6.0) -> list[dict]:
-    return get_playlist_tracks_checked(cfg, pl_id, timeout)[0]
+def get_playlist_tracks(cfg: object, pl_id: str, timeout: float = 6.0, *, source: str | None = None) -> list[dict]:
+    return get_playlist_tracks_checked(cfg, pl_id, timeout, source=source)[0]
 
 
-def get_playlist_tracks_checked(cfg: object, pl_id: str, timeout: float = 6.0) -> tuple[list[dict], str | None]:
+def get_playlist_tracks_checked(cfg: object, pl_id: str, timeout: float = 6.0, *, source: str | None = None) -> tuple[list[dict], str | None]:
     """2026-12-08 Claude r27: like get_playlist_tracks, plus the error text, so the 本地曲库 page can tell
     "NAS 连不上" apart from an empty list (it used to show 0 首 when the NAS was asleep)."""
-    sub = _extract_sub_dict(cfg)
+    pid_s = str(pl_id or '').strip()
+    eff_source = source
+    if eff_source is None and pid_s.startswith(('fnmusic:', 'smb:')):
+        eff_source = pid_s.split(':', 1)[0]
+    sub = _extract_sub_dict(cfg, source=eff_source)
     pub = public_subsonic_config(sub)
     if not pub['active']:
         return [], '私有曲库未启用或配置不完整'
+    proto = _protocol_of(sub)
+    if proto == 'fnmusic':
+        import thinksmart_fnmusic as fnm
+        return fnm.get_playlist_tracks_checked(sub, str(pl_id or '').strip(), timeout=timeout)
+    if proto == 'smb':
+        import thinksmart_smb_music as smbm
+        return smbm.get_playlist_tracks_checked(sub, str(pl_id or '').strip(), timeout=timeout)
     try:
         return _playlist_tracks(sub, pub, str(pl_id or '').strip(), timeout), None
     except Exception as exc:
@@ -671,16 +799,23 @@ def _playlist_tracks(sub: dict, pub: dict, pid: str, timeout: float) -> list[dic
     return []
 
 
-def search_songs(cfg: object, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0) -> list[dict]:
-    tracks, _ = search_songs_checked(cfg, query, limit, offset, timeout)
+def search_songs(cfg: object, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0, *, source: str | None = None) -> list[dict]:
+    tracks, _ = search_songs_checked(cfg, query, limit, offset, timeout, source=source)
     return tracks
 
 
-def search_songs_checked(cfg: object, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0) -> tuple[list[dict], str | None]:
-    sub = _extract_sub_dict(cfg)
+def search_songs_checked(cfg: object, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0, *, source: str | None = None) -> tuple[list[dict], str | None]:
+    sub = _extract_sub_dict(cfg, source=source)
     pub = public_subsonic_config(sub)
     if not pub['active']:
         return [], 'NAS 曲库未启用或配置不完整'
+    proto = _protocol_of(sub)
+    if proto == 'fnmusic':
+        import thinksmart_fnmusic as fnm
+        return fnm.search_songs_checked(sub, query, limit=limit, offset=offset, timeout=timeout)
+    if proto == 'smb':
+        import thinksmart_smb_music as smbm
+        return smbm.search_songs_checked(sub, query, limit=limit, offset=offset, timeout=timeout)
     q = str(query or '').strip()[:80]
     if not q:
         return [], None
@@ -723,11 +858,18 @@ def _parse_lrc_lines(raw_text: str) -> list[dict]:
     return parsed
 
 
-def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', timeout: float = 4.0) -> list[dict]:
+def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', timeout: float = 4.0, *, source: str | None = None) -> list[dict]:
     """Fetch synced lyrics via OpenSubsonic getLyricsBySongId with getLyrics fallback."""
-    sub = _extract_sub_dict(cfg)
+    sub = _extract_sub_dict(cfg, source=source)
     if not is_subsonic_active(sub):
         return []
+    proto = _protocol_of(sub)
+    if proto == 'fnmusic':
+        import thinksmart_fnmusic as fnm
+        return fnm.get_lyrics(sub, song_id, timeout=timeout)
+    if proto == 'smb':
+        import thinksmart_smb_music as smbm
+        return smbm.get_lyrics(sub, song_id, timeout=timeout)
     sid = str(song_id or '').strip()
     plain_fallback: list[str] = []
     if sid and _SONG_ID_RE.fullmatch(sid):
@@ -787,10 +929,16 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
     return []
 
 
-def is_starred(cfg: object, song_id: str, timeout: float = 4.0) -> bool | None:
-    sub = _extract_sub_dict(cfg)
+def is_starred(cfg: object, song_id: str, timeout: float = 4.0, *, source: str | None = None) -> bool | None:
+    sub = _extract_sub_dict(cfg, source=source)
     if not is_subsonic_active(sub):
         return None
+    proto = _protocol_of(sub)
+    if proto == 'fnmusic':
+        import thinksmart_fnmusic as fnm
+        return fnm.is_starred(sub, song_id, timeout=timeout)
+    if proto == 'smb':
+        return False
     sid = str(song_id or '').strip()
     if not _SONG_ID_RE.fullmatch(sid):
         return None
@@ -814,10 +962,16 @@ def is_starred(cfg: object, song_id: str, timeout: float = 4.0) -> bool | None:
         return None
 
 
-def set_star(cfg: object, song_id: str, on: bool, timeout: float = 4.0) -> dict[str, object]:
-    sub = _extract_sub_dict(cfg)
+def set_star(cfg: object, song_id: str, on: bool, timeout: float = 4.0, *, source: str | None = None) -> dict[str, object]:
+    sub = _extract_sub_dict(cfg, source=source)
     if not is_subsonic_active(sub):
         return {'ok': False, 'error': '私有曲库未启用'}
+    proto = _protocol_of(sub)
+    if proto == 'fnmusic':
+        import thinksmart_fnmusic as fnm
+        return fnm.set_star(sub, song_id, on, timeout=timeout)
+    if proto == 'smb':
+        return {'ok': False, 'error': 'SMB 共享文件夹不支持服务端红心收藏'}
     sid = str(song_id or '').strip()
     if not _SONG_ID_RE.fullmatch(sid):
         return {'ok': False, 'error': '无效歌曲 ID'}
@@ -839,9 +993,9 @@ def set_star(cfg: object, song_id: str, on: bool, timeout: float = 4.0) -> dict[
     return {'ok': True, 'liked': bool(on), 'message': '已收藏到 NAS 曲库' if on else '已取消 NAS 收藏'}
 
 
-def scrobble(cfg: object, song_id: str, submission: bool = True, timeout: float = 3.0) -> bool:
-    sub = _extract_sub_dict(cfg)
-    if not is_subsonic_active(sub):
+def scrobble(cfg: object, song_id: str, submission: bool = True, timeout: float = 3.0, *, source: str | None = None) -> bool:
+    sub = _extract_sub_dict(cfg, source=source)
+    if _protocol_of(sub) != 'subsonic' or not is_subsonic_active(sub):
         return False
     sid = str(song_id or '').strip()
     if not _SONG_ID_RE.fullmatch(sid):
@@ -860,7 +1014,7 @@ def scrobble(cfg: object, song_id: str, submission: bool = True, timeout: float 
 
 def build_stream_url(cfg: object, song_id: str, quality_level: str = 'lossless', *, resolve_dns: bool = True) -> str | None:
     sub = _extract_sub_dict(cfg)
-    if not is_subsonic_active(sub):
+    if _protocol_of(sub) != 'subsonic' or not is_subsonic_active(sub):
         return None
     sid = str(song_id or '').strip()
     if not _SONG_ID_RE.fullmatch(sid):
@@ -885,7 +1039,7 @@ def is_valid_configured_stream_url(cfg: object, url: object) -> bool:
     if not isinstance(url, str) or not url.strip():
         return False
     sub = _extract_sub_dict(cfg)
-    if not is_subsonic_active(sub):
+    if _protocol_of(sub) != 'subsonic' or not is_subsonic_active(sub):
         return False
     base, err = validate_subsonic_url(sub.get('url') or '', resolve_dns=True)
     if err or not base:
@@ -903,9 +1057,30 @@ def is_valid_configured_stream_url(cfg: object, url: object) -> bool:
     return _is_allowed_subsonic_host(u_sp.hostname or '', resolve_dns=True)
 
 
-def open_stream(cfg: object, song_id: str, quality: str, byte_range: str = '', timeout: float = 8.0):
+def cache_track_duration(cfg: object, song_id: str, duration_sec: int, *, source: str | None = None) -> None:
+    sub = _extract_sub_dict(cfg, source=source)
+    if _protocol_of(sub) == 'smb':
+        with contextlib.suppress(Exception):
+            import thinksmart_smb_music as smbm
+            smbm.cache_track_duration(sub, song_id, duration_sec)
+
+
+def open_stream(cfg: object, song_id: str, quality: str, byte_range: str = '', timeout: float = 8.0, *, source: str | None = None):
     """Open the authenticated NAS stream without exposing credentials to the decoder."""
-    url = build_stream_url(cfg, song_id, quality, resolve_dns=False)
+    sub = _extract_sub_dict(cfg, source=source)
+    if not is_subsonic_active(sub):
+        raise ValueError('NAS 曲库未启用或配置不完整')
+    sid = str(song_id or '').strip()
+    if not _SONG_ID_RE.fullmatch(sid):
+        raise ValueError('无效歌曲编号')
+    proto = _protocol_of(sub)
+    if proto == 'fnmusic':
+        import thinksmart_fnmusic as fnm
+        return fnm.open_stream(sub, sid, byte_range=byte_range, timeout=timeout)
+    if proto == 'smb':
+        import thinksmart_smb_music as smbm
+        return smbm.open_stream(sub, sid, byte_range=byte_range, timeout=timeout)
+    url = build_stream_url(cfg, sid, quality, resolve_dns=False)
     if not url:
         raise ValueError('NAS 曲库未启用或曲目编号无效')
     headers = {'User-Agent': 'ThinkSmart-View-Music/1.0', 'Accept-Encoding': 'identity'}
@@ -921,13 +1096,20 @@ def open_stream(cfg: object, song_id: str, quality: str, byte_range: str = '', t
     return upstream
 
 
-def fetch_cover(cfg: object, cover_id: str, size: int = 500, timeout: float = 5.0) -> tuple[bytes, str] | None:
-    sub = _extract_sub_dict(cfg)
+def fetch_cover(cfg: object, cover_id: str, size: int = 500, timeout: float = 5.0, *, source: str | None = None) -> tuple[bytes, str] | None:
+    sub = _extract_sub_dict(cfg, source=source)
     if not is_subsonic_active(sub):
         return None
     cid = str(cover_id or '').strip()
     if not _COVER_ID_RE.fullmatch(cid):
         return None
+    proto = _protocol_of(sub)
+    if proto == 'fnmusic':
+        import thinksmart_fnmusic as fnm
+        return fnm.fetch_cover(sub, cid, timeout=timeout)
+    if proto == 'smb':
+        import thinksmart_smb_music as smbm
+        return smbm.fetch_cover(sub, cid, timeout=timeout)
     sz = max(64, min(1000, int(size or 500)))
     ckey = (_cfg_sig(sub), cid, sz)
     now_m = time.monotonic()

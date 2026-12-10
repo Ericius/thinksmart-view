@@ -34,17 +34,22 @@ body.paused .tool-page { transition: none !important; }
 .tool-page.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .16s ease, visibility 0s linear 0s; }
 .tl-shell { position: absolute; inset: 0; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
 .tl-head .tp-clock { margin-left: auto; }
+.tl-tabs .tp-md { overflow: hidden; text-overflow: ellipsis; }
 .tl-tabs .tp-md[data-tl="calc"].on { background: var(--fo-soft); color: var(--fo-ink); box-shadow: inset 0 0 0 2px var(--fo); }
 .tl-tabs .tp-md[data-tl="dict"].on { background: var(--sv-soft); color: var(--sv-ink); box-shadow: inset 0 0 0 2px var(--sv); }
 .tl-tabs .tp-md[data-tl="sched"].on { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu); }
 .tl-tabs .tp-md[data-tl="fx"].on { background: var(--ms-soft); color: var(--ms-ink); box-shadow: inset 0 0 0 2px var(--ms); }
+.tl-tabs .tp-md[data-tl="worldclock"].on { background: var(--wc-soft); color: var(--wc-ink); box-shadow: inset 0 0 0 2px var(--wc); }
+:root { --wc: #22c3d6; --wc-soft: #102a33; --wc-ink: #84eefb; }
+html[data-theme="light"] { --wc: #0d8ea0; --wc-soft: #dff4f7; --wc-ink: #085c69; }
 html[data-theme="light"] .tl-tabs { box-shadow: 0 0 0 1px var(--line); }
 .tl-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .tool-page[data-tool="calc"] .calc-grid { display: grid; }
 .tl-pane { flex: 1; min-height: 0; display: none; flex-direction: column; gap: 12px; contain: layout paint; }
 .tool-page[data-tool="dict"] #tlDictPane,
 .tool-page[data-tool="sched"] #tlSchedPane,
-.tool-page[data-tool="fx"] #tlFxPane { display: flex; }
+.tool-page[data-tool="fx"] #tlFxPane,
+.tool-page[data-tool="worldclock"] #tlWcPane { display: flex; }
 
 /* 通用工具箱子标签栏与卡片 */
 .tl-subbar { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
@@ -56,6 +61,7 @@ html[data-theme="light"] .tl-tabs { box-shadow: 0 0 0 1px var(--line); }
 .tl-subpill.on { background: var(--sv-soft); color: var(--sv-ink); box-shadow: inset 0 0 0 2px var(--sv); }
 .tl-subpill.sc-on { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu); }
 .tl-subpill.fx-on { background: var(--ms-soft); color: var(--ms-ink); box-shadow: inset 0 0 0 2px var(--ms); }
+.tl-subpill.wc-on { background: var(--wc-soft); color: var(--wc-ink); box-shadow: inset 0 0 0 2px var(--wc); }
 .tl-subpill.tl-press { opacity: .78; }
 .tl-card {
   background: var(--card); border-radius: 26px; padding: 18px 20px; min-height: 0; min-width: 0;
@@ -549,10 +555,100 @@ html[data-theme="light"] .fx-k.tl-press, html[data-theme="light"] .fx-it-hd em {
 .fx-val { font-size: 28px; line-height: 34px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fx-unit { font-size: 15px; font-weight: 400; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* ===== 4.5 世界时钟（多城市大字时钟 · 昼夜时差 · 夏令时 · 时间换算滑块） ===== */
+.wc-bar { justify-content: space-between; }
+.wc-bar-l, .wc-bar-r { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wc-seg .tl-seg-b.on { background: var(--wc-soft); color: var(--wc-ink); box-shadow: inset 0 0 0 2px var(--wc); }
+.tl-tag.wc-on { background: var(--wc-soft); color: var(--wc-ink); box-shadow: inset 0 0 0 2px var(--wc); }
+.wc-main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.wc-grid-wrap { flex: 1; min-height: 0; }
+.wc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-content: start; }
+.wc-grid.few { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wc-card {
+  background: var(--card); border-radius: 26px; padding: 16px 20px; min-width: 0;
+  display: flex; flex-direction: column; gap: 8px; contain: layout paint;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.wc-card.is-night { background: var(--inset); }
+html[data-theme="light"] .wc-card.is-night { background: var(--inset); box-shadow: inset 0 0 0 1px var(--line2); }
+.wc-card.is-local, html[data-theme="light"] .wc-card.is-local { box-shadow: inset 0 0 0 2px var(--wc); }
+.wc-hd { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wc-ico { width: 28px; height: 28px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.wc-ico svg { width: 20px; height: 20px; }
+.wc-ico.day { background: var(--ms-soft); color: var(--ms); }
+.wc-ico.twi { background: var(--fo-soft); color: var(--fo); }
+.wc-ico.night { background: var(--sv-soft); color: var(--sv); }
+.wc-city-wrap { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; }
+.wc-city { font-size: 20px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wc-country { font-size: 15px; font-weight: 400; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wc-dst {
+  font-size: 15px; font-weight: 700; padding: 2px 8px; border-radius: 8px; flex: none;
+  background: var(--wc-soft); color: var(--wc-ink); white-space: nowrap;
+}
+.wc-time-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.wc-time { font-size: 40px; line-height: 46px; font-weight: 700; color: var(--t1); letter-spacing: -1px; white-space: nowrap; }
+.wc-ampm { font-size: 18px; font-weight: 700; color: var(--t2); margin-left: 4px; }
+.wc-utc { font-size: 15px; font-weight: 700; color: var(--t3); white-space: nowrap; }
+.wc-ft { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 16px; font-weight: 400; color: var(--t2); }
+.wc-date { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wc-diff { font-size: 15px; font-weight: 700; color: var(--t3); white-space: nowrap; flex: none; }
+.wc-card.is-local .wc-diff { color: var(--wc-ink); }
+.wc-acts { display: flex; align-items: center; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.wc-act-b {
+  position: relative; height: 40px; padding: 0 12px; border-radius: 12px; background: var(--ctl); color: var(--t1);
+  font-size: 16px; font-weight: 700; flex: 1; display: inline-flex; align-items: center; justify-content: center;
+}
+.wc-act-b::before { content: ''; position: absolute; inset: -4px; }
+.wc-act-b.del { background: var(--fest-soft); color: var(--fest-ink); }
+.wc-act-b:disabled { opacity: .4; cursor: default; }
+
+.wc-scrub-card { padding: 14px 20px; gap: 10px; flex: none; }
+.wc-scrub-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.wc-scrub-stat { font-size: 16px; font-weight: 700; color: var(--t2); }
+.wc-scrub-stat.preview { color: var(--wc-ink); }
+.wc-scrub-btns { display: flex; align-items: center; gap: 8px; }
+.wc-range-row { display: flex; align-items: center; gap: 12px; }
+.wc-range-lbl { font-size: 15px; font-weight: 700; color: var(--t3); white-space: nowrap; flex: none; }
+.wc-slider {
+  flex: 1; min-width: 0; height: 44px; appearance: none; -webkit-appearance: none; background: transparent; cursor: pointer; touch-action: none; outline: none;
+}
+.wc-slider::-webkit-slider-runnable-track { height: 10px; border-radius: 999px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line2); }
+.wc-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 32px; height: 32px; border-radius: 999px;
+  background: var(--wc); border: 3px solid var(--card); margin-top: -11px;
+}
+
+.wc-add-card { flex: 1; min-height: 0; }
+html.tskb-open #wcPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16px); }
+.wc-add-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: none; }
+.wc-search {
+  flex: 1; min-width: 220px; height: 50px; padding: 0 16px; border-radius: 14px;
+  background: var(--inset); color: var(--t1); border: none; outline: none;
+  box-shadow: inset 0 0 0 2px var(--wc); font-size: 18px; font-weight: 400; font-family: inherit;
+}
+.wc-search::placeholder { color: var(--t3); }
+.wc-cat-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
+.wc-pick-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-content: start; }
+.wc-pick-item {
+  padding: 12px 16px; border-radius: 18px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; cursor: pointer;
+}
+.wc-pick-item.added { background: var(--wc-soft); box-shadow: inset 0 0 0 2px var(--wc); }
+.wc-pick-l { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wc-pick-l b { font-size: 18px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wc-pick-l span { font-size: 15px; font-weight: 400; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wc-pick-r { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
+.wc-pick-r b { font-size: 20px; font-weight: 700; color: var(--t1); }
+.wc-pick-r em { font-style: normal; font-size: 15px; font-weight: 700; color: var(--t3); }
+.wc-pick-item.added .wc-pick-r em { color: var(--wc-ink); }
+
 /* ===== 5. 竖版 800x1280 全量工具自适应 ===== */
 @media (orientation: portrait) {
   .tl-shell { padding: 14px 16px 16px; gap: 12px; }
-  /* 顶部 4 个标签平分「主页」和时钟之间的宽度，字和其他页面竖屏顶栏一样大 */
+  /* 顶部标签平分「主页」和时钟之间的宽度，收窄返回与时钟为 5 标签腾出余裕 */
+  .tl-head { gap: 8px; }
+  .tl-head .tp-home { width: 102px; min-width: 102px; font-size: 20px; }
+  .tl-head .tp-clock { font-size: 24px; flex: none; }
   .tl-head .tl-tabs { flex: 1 1 auto; min-width: 0; }
   .tl-tabs .tp-md { flex: 1 1 0; min-width: 0; padding: 0 4px; }
   .tool-page[data-tool="calc"] .calc-grid { display: flex; flex-direction: column; }
@@ -605,6 +701,8 @@ html[data-theme="light"] .fx-k.tl-press, html[data-theme="light"] .fx-it-hd em {
   .uc-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .uc-pad { height: 336px; flex: none; }
   .vc-grid { grid-template-columns: minmax(0, 1fr); }
+  .wc-grid, .wc-grid.few { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wc-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* ===== 2026-12-04 Claude：课程表格子按课名字数换字号（付总「继续完善优化课程表……包括页面的优化」）=====

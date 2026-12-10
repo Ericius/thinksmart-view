@@ -724,6 +724,12 @@ def _clean_pycache(root_prefix: str) -> None:
         d = ota.resolve_disk_path(rp, root_prefix)
         if d.is_dir() and not d.is_symlink():
             shutil.rmtree(d, ignore_errors=True)
+    v_dir = ota.resolve_disk_path('/opt/thinksmart-addons/vendor', root_prefix)
+    if v_dir.is_dir() and not v_dir.is_symlink():
+        for root, dirs, _ in os.walk(v_dir):
+            if '__pycache__' in dirs:
+                shutil.rmtree(Path(root) / '__pycache__', ignore_errors=True)
+                dirs.remove('__pycache__')
 
 
 def _commit_hub_git(root_prefix: str) -> None:
@@ -810,6 +816,8 @@ def _restart_aux(touched_paths: list[str], intercom_busy: bool, *, is_rollback: 
 
 _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_subsonic.py': {'qqmusic'},
+    '/usr/local/bin/thinksmart_fnmusic.py': {'qqmusic'},
+    '/usr/local/bin/thinksmart_smb_music.py': {'qqmusic'},
     '/usr/local/bin/thinksmart_ota.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_plugins.py': {'home', 'client', 'intercom', 'admin', 'tutor'},
     '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor'},
@@ -857,6 +865,8 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
             extra_mods.update(_SHARED_LIB_MODS[p])
         elif p.startswith('/usr/local/bin/thinksmart_'):
             extra_mods.update({'home', 'client', 'intercom', 'admin'})
+        elif p.startswith(('/opt/thinksmart-addons/vendor/smbprotocol/', '/opt/thinksmart-addons/vendor/smbclient/', '/opt/thinksmart-addons/vendor/spnego/')):
+            extra_mods.add('qqmusic')
     changed_units = {_unit_of_path(p) for p in touched_paths} - {''}
     extra_mods.update(_UNIT_MOD[u] for u in changed_units if u in _UNIT_MOD)
     if 'thinksmart-admin-secret.service' in changed_units:
@@ -1049,7 +1059,8 @@ def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True,
                     str(ota.resolve_disk_path(base, root_prefix))
                     for base in (
                         '/usr/local/bin', '/usr/local/sbin', '/usr/local/share',
-                        '/opt/thinksmart/client/1.0.0-self', '/etc/systemd/system',
+                        '/opt/thinksmart/client/1.0.0-self', '/opt/thinksmart-addons/vendor',
+                        '/etc/systemd/system',
                         '/home/ubuntu/xiaozhi-hub-server', '/home/ubuntu/.config',
                     )
                 }

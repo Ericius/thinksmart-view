@@ -268,6 +268,7 @@
   #tsSaverLayer.guard{visibility:visible;pointer-events:auto;z-index:9995}
   #tsSaverLayer.blank-dim{transition:none}
   #tsSaverLayer[data-style="flip"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
+  #tsSaverLayer[data-style="black"] .ts-sv-stage{display:none!important}
   html.ts-portrait #tsSaverLayer{inset:auto;left:0;top:0;width:100vh;height:100vw;transform-origin:0 0;transform:translateX(100vw) rotate(90deg)}
   html.ts-portrait.ts-rot270 #tsSaverLayer{transform:translateY(100vh) rotate(-90deg)}
   html.ts-portrait #tsSaverLayer[data-style="classic"]{--sv-w:482px;--sv-dw:226px;--sv-dh:346px;--sv-dg:30px}
@@ -1500,6 +1501,7 @@
     else if (p === 'dictionary') window.__tsOpenHomeTools('dict', nav.query || '');
     else if (p === 'schedule') window.__tsOpenHomeTools('sched', nav.query || '');
     else if (p === 'fx') window.__tsOpenHomeTools('fx');
+    else if (p === 'worldclock') window.__tsOpenHomeTools('worldclock');
     else if (p === 'settings') {
       if (subOpen) closeSub(false);
       openUnifiedSettings(nav.section || true);
@@ -2675,15 +2677,28 @@
     const raw = window.__tsUi?.status?.screensaver;
     return raw && typeof raw === 'object' ? raw : { enabled: true, minutes: 2, style: 'flip', night_skip: true };
   };
+  const SV_STYLES = ['classic', 'flip', 'black'];
+  const SV_LABELS = { classic: '大时钟', flip: '翻页时钟', black: '纯黑' };
   const svStyleNow = () => {
     const st = svStyleOverride || svCfg().style;
-    return st === 'classic' ? 'classic' : 'flip';
+    return SV_STYLES.includes(st) ? st : 'flip';
   };
   // 2026-12-10 Claude：点一下退出屏保时，WebKit 在手指抬起后才补发「点击」，那时屏保已经收起，这一下就点到了日历、磁贴上。
   // 所以退出后留一层透明挡板（.guard）：接住这根手指剩下的动作，抬起后再挡 0.35 秒，然后才把触摸交还给页面。
   // 屏保关着、屏幕全黑时也挂着它（svShield）：点亮屏幕的那一下只负责点亮。
   const svGuardOff = () => { clearTimeout(svGuardT); svGuardT = 0; svEl.classList.remove('guard'); };
   const svGuardOn = ms => { clearTimeout(svGuardT); svEl.classList.add('guard'); svGuardT = setTimeout(svGuardOff, ms); };
+  function svSettleCards() {
+    for (const c of [svCardH, svCardM]) {
+      if (!c) continue;
+      clearTimeout(c._ft); c._ft = 0;
+      c.classList.remove('flipping');
+      if (c.dataset.val && c.dataset.geo) {
+        const botEl = c.querySelectorAll('.ts-sv-d')[1];
+        if (botEl) svPut(botEl, c.dataset.val, c.dataset.geo);
+      }
+    }
+  }
   function svFlipCard(card, val, geo, anim) {
     if (!card) return;
     const prev = card.dataset.val || '', same = card.dataset.geo === geo;
@@ -2725,9 +2740,15 @@
     svHtml(svF4, its.slice(0, 2).join(''));
   }
   function svRenderClock(snap = false) {
-    const d = new Date(), hh = svPad(d.getHours()), mm = svPad(d.getMinutes()), sty = svStyleNow();
-    const geo = (sty === 'flip' ? 'f' : 'c') + (root.classList.contains('ts-portrait') ? 'p' : 'l');
+    const sty = svStyleNow();
     if (svEl.dataset.style !== sty) svEl.dataset.style = sty;
+    if (sty === 'black') {
+      svCounting = false;
+      svSettleCards();
+      return;
+    }
+    const d = new Date(), hh = svPad(d.getHours()), mm = svPad(d.getMinutes());
+    const geo = (sty === 'flip' ? 'f' : 'c') + (root.classList.contains('ts-portrait') ? 'p' : 'l');
     if (sty === 'classic') { svPut(svCH, hh, geo); svPut(svCM, mm, geo); }
     else {
       const anim = !snap && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden;
@@ -2750,7 +2771,7 @@
   }
   function svScheduleTick() {
     clearTimeout(svTickT); svTickT = 0;
-    if (!saverShown) return;
+    if (!saverShown || svStyleNow() === 'black') return;
     const now = Date.now(), toMin = 60000 - now % 60000 + 45;
     svTickT = setTimeout(() => { svTickT = 0; if (saverShown) { svRenderClock(false); svScheduleTick(); } }, svCounting && svPhase === 'saver' ? Math.min(toMin, 1000 - now % 1000 + 15) : toMin);
   }
@@ -2777,7 +2798,7 @@
     }
     let want = false, blankDim = false;
     if (svPhase === 'blank') {
-      if (cfg.enabled && !busyOrBlocked) { want = true; blankDim = true; }
+      if ((cfg.enabled || svIsPreview) && !busyOrBlocked) { want = true; blankDim = true; }
     } else if (svPhase === 'saver') {
       if ((cfg.enabled || svStyleOverride || svIsPreview) && !saverBlocked) { want = true; blankDim = false; }
     }
@@ -2798,16 +2819,10 @@
       svIsPreview = false;
       svStyleOverride = '';
       svEl.classList.remove('on', 'blank-dim', 'night-dim');
-      for (const c of [svCardH, svCardM]) {
-        if (!c) continue;
-        clearTimeout(c._ft); c._ft = 0;
-        c.classList.remove('flipping');
-        if (c.dataset.val && c.dataset.geo) {
-          const botEl = c.querySelectorAll('.ts-sv-d')[1];
-          if (botEl) svPut(botEl, c.dataset.val, c.dataset.geo);
-        }
-      }
+      svSettleCards();
       clearTimeout(svTickT); svTickT = 0;
+      clearTimeout(svPillT); svPillT = 0;
+      if (svPill) svPill.classList.remove('show');
       if (svShield) { svGuardOff(); svEl.classList.add('guard'); }
       else if (!svGuardT) svEl.classList.remove('guard');
     }
@@ -2830,7 +2845,7 @@
   window.__tsSyncScreensaver = syncScreensaver;
   window.__tsWakeSaver = wakeScreensaverUi;
   window.__tsSaverTurn = () => { if (saverShown) svRenderClock(true); };      // 横竖屏转过来了，换另一套数字
-  window.__tsSaverFoot = () => { if (saverShown) { svRenderFoot(new Date()); svScheduleTick(); } };
+  window.__tsSaverFoot = () => { if (saverShown && svStyleNow() !== 'black') { svRenderFoot(new Date()); svScheduleTick(); } };
   window.__tsSaverMeta = m => {
     if (!m || typeof m !== 'object') return;
     svMeta = { lunar: String(m.lunar || ''), day: String(m.day || ''), wxText: String(m.wxText || ''), wxTemp: String(m.wxTemp || ''), wxKind: String(m.wxKind || ''), wxAt: Number(m.wxAt) || 0, timerAt: Number(m.timerAt) || 0 };
@@ -2850,8 +2865,8 @@
       if (ph === 'saver' || ph === 'blank') svLocalWakeUntil = 0;
       svPhase = ph;
       svNight = !!d.night;
-      svIsPreview = (ph === 'saver') && (!!(d.preview || d.reason === 'preview') || (d.reason === 'style' && svIsPreview));
-      svStyleOverride = (d.preview || d.reason === 'preview' || d.reason === 'style') && (d.style === 'classic' || d.style === 'flip') ? d.style : '';
+      svIsPreview = (ph === 'saver' || ph === 'blank') && (!!(d.preview || d.reason === 'preview') || (d.reason === 'style' && svIsPreview));
+      svStyleOverride = (d.preview || d.reason === 'preview' || d.reason === 'style') && SV_STYLES.includes(d.style) ? d.style : '';
       syncScreensaver();
       // 熄屏守护比页面先看到这一下触摸：手指还按着就一直挡到抬起，还没传到页面就等它一会儿
       if (byTouch && !saverShown) svGuardOn(svPtr ? 4000 : 700);
@@ -2914,10 +2929,13 @@
       const dx = p.x - cur.x;
       const dy = p.y - cur.y;
       if (svPhase !== 'blank' && Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-        const nextStyle = svStyleNow() === 'flip' ? 'classic' : 'flip';
+        const step = dx > 0 ? 1 : -1;
+        const curIdx = SV_STYLES.indexOf(svStyleNow());
+        const nextStyle = SV_STYLES[(curIdx + step + SV_STYLES.length) % SV_STYLES.length];
         svStyleOverride = nextStyle;
         svRenderClock(true);
-        svShowPill(nextStyle === 'flip' ? '翻页时钟' : '大时钟');
+        svScheduleTick();
+        svShowPill(SV_LABELS[nextStyle]);
         fetch('/api/screensaver', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

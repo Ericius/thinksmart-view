@@ -576,7 +576,7 @@ function renderScreensaver() {
   $('svNightSwitch').setAttribute('aria-checked', String(!!s.night_skip));
   $('svNightSwitch').disabled = !s.enabled;
   $('svNote').textContent = s.enabled
-    ? `${s.minutes} 分钟无操作进入${s.style === 'classic' ? '大时钟' : '翻页时钟'}`
+    ? (s.style === 'black' ? `${s.minutes} 分钟无操作进入纯黑屏保并同步熄屏` : `${s.minutes} 分钟无操作进入${s.style === 'classic' ? '大时钟' : '翻页时钟'}`)
     : '已关闭，无操作将按下方设置直接熄屏';
 }
 async function sendScreensaver(changes) {
@@ -637,16 +637,20 @@ function offSetting() {
 let _lastOffSig = '';
 function renderScreenOff() {
   const s = offSetting();
-  const svOn = !!svSetting().enabled;
-  const sig = `${s.enabled?1:0}|${s.minutes}|${svOn?1:0}`;
+  const sv = svSetting();
+  const svOn = !!sv.enabled;
+  const svBlack = svOn && sv.style === 'black';
+  const sig = `${s.enabled?1:0}|${s.minutes}|${svOn?1:0}|${svBlack?1:0}`;
   if (sig === _lastOffSig) return;
   _lastOffSig = sig;
   $('offSwitch').setAttribute('aria-checked', String(s.enabled));
   $('offMinutes').classList.toggle('off', !s.enabled);
   for (const b of $('offMinutes').children) b.classList.toggle('on', Number(b.dataset.m) === s.minutes);
-  $('offNote').textContent = svOn
-    ? (s.enabled ? `进入屏保后再过 ${s.minutes} 分钟自动熄屏` : '保持纯黑屏保常亮，不自动熄屏')
-    : (s.enabled ? `${s.minutes} 分钟没人碰、也没在对话就熄屏` : '屏幕一直亮着');
+  $('offNote').textContent = svBlack
+    ? '当前为纯黑屏保，进入屏保即同步熄屏（无亮光）'
+    : svOn
+      ? (s.enabled ? `进入屏保后再过 ${s.minutes} 分钟自动熄屏` : '保持纯黑屏保常亮，不自动熄屏')
+      : (s.enabled ? `${s.minutes} 分钟没人碰、也没在对话就熄屏` : '屏幕一直亮着');
 }
 async function sendScreenOff(changes) {
   Object.assign(offEdit, changes);

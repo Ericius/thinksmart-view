@@ -707,6 +707,215 @@ class TestBlankerScreensaver(unittest.TestCase):
             ])
             self.assertLess(bl[0], m.manual_brightness(80))
 
+    def test_10_black_style_auto_blanks_on_idle_preview_and_swipe(self):
+        # 1) Idle with saver_style='black' (even idle=0, night_skip=False) immediately enters PHYSICAL_BLANK_BRIGHTNESS (0) and skips minute pulses
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            td_p = pathlib.Path(td)
+            m, bl = _isolated_blanker(td_p, init_bl=3200)
+            self.assertEqual(m.PHYSICAL_BLANK_BRIGHTNESS, 0)
+            self.assertEqual(m.BLANK_BRIGHTNESS, 10)
+            rx = self._open_dgram(m.PHASE_SOCKET)
+            try:
+                day_wall = self._day_epoch(14, 0)
+                base_mono = 11000.0
+                idle = lambda _m, _bl: False
+
+                def write_black(_m, _bl):
+                    _m.HINT_PATH.write_text(json.dumps({
+                        'hold': False, 'dim': False, 'seq': 1, 'brightness': 80,
+                        'idle': 0, 'saver_after': 60, 'saver_night_skip': False,
+                        'saver_style': 'black',
+                    }), encoding='utf-8')
+                    return False
+
+                bl_snap = []
+
+                def snap(fn):
+                    def wrapped(_m, _bl):
+                        r = fn(_m, _bl)
+                        bl_snap.append(_bl[0])
+                        return r
+                    return wrapped
+
+                steps = [
+                    (day_wall + 1, base_mono + 1, snap(write_black)),
+                    (day_wall + 62, base_mono + 62, snap(idle)),    # -> immediate blank(black_saver, physical=True -> 0)
+                    (day_wall + 130, base_mono + 130, snap(idle)),  # crosses minute boundary: still 0 & paused
+                    (day_wall + 200, base_mono + 200, snap(idle)),
+                ]
+                calls = _drive(m, bl, day_wall, base_mono, steps, als_readings=lambda: 10.0)
+                msgs = self._recv_all(rx)
+            finally:
+                rx.close()
+
+            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('blank', 'black_saver')])
+            self.assertEqual(bl_snap[2], m.PHYSICAL_BLANK_BRIGHTNESS)
+            self.assertEqual(bl[0], m.PHYSICAL_BLANK_BRIGHTNESS)
+            self.assertEqual(calls, [(False, False), (True, True)], calls)
+
+        # 2) Preview with saver_preview_style='black' enters ('blank', 'preview') at PHYSICAL_BLANK_BRIGHTNESS (0), ignores trailing release inside grace, wakes after grace
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            td_p = pathlib.Path(td)
+            m, bl = _isolated_blanker(td_p, init_bl=3200)
+            rx = self._open_dgram(m.PHASE_SOCKET)
+            try:
+                day_wall = self._day_epoch(14, 0)
+                base_mono = 12000.0
+                idle = lambda _m, _bl: False
+
+                def trigger_black_preview(_m, _bl):
+                    _m.HINT_PATH.write_text(json.dumps({
+                        'hold': False, 'dim': False, 'seq': 1, 'brightness': 80,
+                        'idle': 300, 'saver_after': 60, 'saver_night_skip': False,
+                        'saver_style': 'flip', 'saver_preview_style': 'black', 'saver_preview_seq': 11,
+                    }), encoding='utf-8')
+                    return False
+
+                def touch_only(_m, _bl):
+                    m.drain.touch_event = True
+                    m.drain.non_touch_event = False
+                    return True
+
+                bl_snap = []
+
+                def snap(fn):
+                    def wrapped(_m, _bl):
+                        r = fn(_m, _bl)
+                        bl_snap.append(_bl[0])
+                        return r
+                    return wrapped
+
+                steps = [
+                    (day_wall + 1, base_mono + 1, snap(trigger_black_preview)),  # enters blank('preview') at 0 immediately
+                    (day_wall + 1.2, base_mono + 1.2, snap(touch_only)),         # +0.2s release inside grace: stays 0
+                    (day_wall + 1.8, base_mono + 1.8, snap(idle)),
+                    (day_wall + 2.2, base_mono + 2.2, snap(touch_only)),         # +1.2s outside grace: wakes
+                ]
+                _drive(m, bl, day_wall, base_mono, steps)
+                msgs = self._recv_all(rx)
+            finally:
+                rx.close()
+
+            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [
+                ('blank', 'preview'),
+                ('awake', 'Input detected'),
+            ])
+            self.assertEqual(bl_snap[1], m.PHYSICAL_BLANK_BRIGHTNESS)
+            self.assertEqual(bl_snap[2], m.PHYSICAL_BLANK_BRIGHTNESS)
+            self.assertEqual(bl[0], m.manual_brightness(80))
+
+        # 3) Swiping flip -> black in saver cancels if swiped away within 2s, else auto-blanks to PHYSICAL_BLANK_BRIGHTNESS (0) after 2s
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            td_p = pathlib.Path(td)
+            m, bl = _isolated_blanker(td_p, init_bl=3200)
+            rx = self._open_dgram(m.PHASE_SOCKET)
+            try:
+                day_wall = self._day_epoch(14, 0)
+                base_mono = 13000.0
+                idle = lambda _m, _bl: False
+
+                def hint_with(style, keep_seq=None):
+                    d = {
+                        'hold': False, 'dim': False, 'seq': 1, 'brightness': None,
+                        'idle': 300, 'saver_after': 60, 'saver_night_skip': False,
+                        'saver_style': style,
+                    }
+                    if keep_seq is not None:
+                        d['saver_keep_seq'] = keep_seq
+                    return lambda _m, _bl: (_m.HINT_PATH.write_text(json.dumps(d), encoding='utf-8'), False)[1]
+
+                bl_snap = []
+
+                def snap(fn):
+                    def wrapped(_m, _bl):
+                        r = fn(_m, _bl)
+                        bl_snap.append(_bl[0])
+                        return r
+                    return wrapped
+
+                steps = [
+                    (day_wall + 1, base_mono + 1, snap(hint_with('flip'))),
+                    (day_wall + 62, base_mono + 62, snap(idle)),                    # -> saver('flip')
+                    (day_wall + 65, base_mono + 65, snap(hint_with('black', 1))),   # swipe to black -> MANUAL_MIN, timer=2s
+                    (day_wall + 66, base_mono + 66, snap(hint_with('classic', 2))), # [3] saw black MANUAL_MIN; swipe away within 2s cancels blank
+                    (day_wall + 70, base_mono + 70, snap(idle)),                    # [4] classic restored (> MANUAL_MIN), still in saver!
+                    (day_wall + 71, base_mono + 71, snap(hint_with('black', 3))),   # swipe back to black
+                    (day_wall + 73.5, base_mono + 73.5, snap(idle)),                # >= 2.0s on black -> enter_blank('black_saver', physical=True)
+                    (day_wall + 74, base_mono + 74, snap(idle)),                    # [7] confirmed PHYSICAL_BLANK_BRIGHTNESS (0)
+                ]
+                _drive(m, bl, day_wall, base_mono, steps, als_readings=lambda: 10.0)
+                msgs = self._recv_all(rx)
+            finally:
+                rx.close()
+
+            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [
+                ('saver', 'idle'),
+                ('blank', 'black_saver'),
+            ])
+            self.assertEqual(bl_snap[3], m.MANUAL_MIN)
+            self.assertGreater(bl_snap[4], m.MANUAL_MIN)
+            self.assertEqual(bl_snap[7], m.PHYSICAL_BLANK_BRIGHTNESS)
+            self.assertEqual(bl[0], m.PHYSICAL_BLANK_BRIGHTNESS)
+
+        # 4) Night hours / night_skip=True with saver_style='black' STILL enters physical 0; voice blank_seq stays at BLANK_BRIGHTNESS (10)
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            td_p = pathlib.Path(td)
+            m, bl = _isolated_blanker(td_p, init_bl=2200)
+            rx = self._open_dgram(m.PHASE_SOCKET)
+            try:
+                night_wall = self._day_epoch(1, 30)
+                base_mono = 14000.0
+                idle = lambda _m, _bl: False
+
+                def write_night_black(_m, _bl):
+                    _m.HINT_PATH.write_text(json.dumps({
+                        'hold': False, 'dim': False, 'seq': 1, 'brightness': 80,
+                        'idle': 300, 'saver_after': 60, 'saver_night_skip': True,
+                        'saver_style': 'black',
+                    }), encoding='utf-8')
+                    return False
+
+                steps = [
+                    (night_wall + 1, base_mono + 1, write_night_black),
+                    (night_wall + 62, base_mono + 62, idle),
+                ]
+                _drive(m, bl, night_wall, base_mono, steps, als_readings=lambda: 0.05)
+                msgs = self._recv_all(rx)
+            finally:
+                rx.close()
+
+            self.assertEqual([(x['phase'], x['night'], x['reason']) for x in msgs], [('blank', True, 'black_saver')])
+            self.assertEqual(bl[0], m.PHYSICAL_BLANK_BRIGHTNESS)
+
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            td_p = pathlib.Path(td)
+            m, bl = _isolated_blanker(td_p, init_bl=3200)
+            rx = self._open_dgram(m.PHASE_SOCKET)
+            try:
+                day_wall = self._day_epoch(14, 0)
+                base_mono = 15000.0
+                idle = lambda _m, _bl: False
+
+                def voice_blank_req(_m, _bl):
+                    _m.HINT_PATH.write_text(json.dumps({
+                        'hold': False, 'dim': False, 'seq': 2, 'brightness': 80,
+                        'idle': 300, 'saver_after': 60, 'saver_night_skip': False,
+                        'saver_style': 'black', 'blank_seq': 7,
+                    }), encoding='utf-8')
+                    return False
+
+                steps = [
+                    (day_wall + 1, base_mono + 1, voice_blank_req),
+                    (day_wall + 2, base_mono + 2, idle),
+                ]
+                _drive(m, bl, day_wall, base_mono, steps)
+                msgs = self._recv_all(rx)
+            finally:
+                rx.close()
+
+            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('blank', 'voice')])
+            self.assertEqual(bl[0], m.BLANK_BRIGHTNESS)
+
 
 class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
     def test_01_device_normalize_and_screen_hint_serialization(self):
@@ -714,8 +923,11 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
         cfg_mod = _load_mod('ts_r45_cfg', _resolve('/opt/thinksmart/client/current/thinksmart_client/config.py', 'device/xiaozhi-client/thinksmart_client/config.py'))
 
         self.assertEqual(cfg_mod.DEFAULTS['screensaver'], {'enabled': True, 'minutes': 2, 'style': 'flip', 'night_skip': True})
+        self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'black'))
         s = dev_mod.normalize_screensaver(None, {'style': 'classic', 'minutes': 5, 'night_skip': False})
         self.assertEqual(s, {'enabled': True, 'minutes': 5, 'style': 'classic', 'night_skip': False})
+        s_blk = dev_mod.normalize_screensaver(None, {'style': 'black'})
+        self.assertEqual(s_blk, {'enabled': True, 'minutes': 2, 'style': 'black', 'night_skip': True})
 
         for bad in (
             {'enabled': 'yes'},
@@ -733,14 +945,16 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
             dev_mod.HINT_PATH = td_p / 'thinksmart-screen.json'
             try:
                 sc = dev_mod.Screen()
-                sc.set_screensaver(120, True, idle_seconds=420)
+                sc.set_screensaver(120, True, idle_seconds=420, style='black')
                 seq_before = sc._seq
                 sc.set_ui_hold(True)
-                sc.preview_screensaver()
+                sc.preview_screensaver('black')
                 sc.keep_screensaver()
                 data = json.loads(dev_mod.HINT_PATH.read_text('utf-8'))
                 self.assertEqual(data['saver_after'], 120)
                 self.assertIs(data['saver_night_skip'], True)
+                self.assertEqual(data['saver_style'], 'black')
+                self.assertEqual(data['saver_preview_style'], 'black')
                 self.assertIs(data['ui_hold'], True)
                 self.assertEqual(data['seq'], seq_before)
                 self.assertEqual(data['idle'], 420)
@@ -926,6 +1140,20 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(fc.screen_night)
                     self.assertIsNone(fc._preview_style)
 
+                    r_blk = await cli.post('/api/screensaver', json={'style': 'black'})
+                    j_blk = await r_blk.json()
+                    self.assertEqual(r_blk.status, 200)
+                    self.assertEqual(j_blk['screensaver']['style'], 'black')
+                    r_blk_prev = await cli.post('/api/screensaver/preview', json={'style': 'black'})
+                    self.assertEqual(r_blk_prev.status, 200)
+                    self.assertEqual(await r_blk_prev.json(), {'ok': True, 'phase': 'saver', 'style': 'black'})
+                    self.assertEqual(fc.events.published[-1], ('screen', {
+                        'phase': 'saver', 'night': True, 'style': 'black', 'preview': True, 'reason': 'preview',
+                    }))
+                    await cli.post('/api/screensaver/wake', json={})
+                    fc._in_saver_night = lambda: False
+                    await cli.post('/api/screensaver', json={'style': 'classic'})
+
                     # Verify AF_UNIX datagram socket -> SSE 'screen' event path
                     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as tx:
                         tx.sendto(json.dumps({'phase': 'blank', 'night': True, 'reason': 'night_skip'}).encode('utf-8'), str(fc._phase_sock_path))
@@ -955,6 +1183,7 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
         self.assertIn('html.ts-portrait.ts-rot270 #tsSaverLayer', txt)
         self.assertIn('[data-style="classic"]', txt)
         self.assertIn('[data-style="flip"]', txt)
+        self.assertIn('#tsSaverLayer[data-style="black"] .ts-sv-stage{display:none!important}', txt)
         self.assertIn('tsSvFlipTop', txt)
         self.assertIn('tsSvFlipBot', txt)
         self.assertIn('.ts-sv-pin-l', txt)
@@ -982,6 +1211,9 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
             self.assertIn(f'id="{must_id}"', v2_html)
         self.assertIn('data-sv-style="classic"', v2_html)
         self.assertIn('data-sv-style="flip"', v2_html)
+        self.assertIn('data-sv-style="black">纯黑</button>', v2_html)
+        self.assertIn('纯黑屏保并同步熄屏', v2_js)
+        self.assertIn('进入屏保即同步熄屏', v2_js)
         self.assertIn('.sv-style-ctl', v2_css)
         self.assertIn('html.ts-portrait #svStyleRow', v2_css)
         self.assertIn("'/api/screensaver'", v2_js)
@@ -998,6 +1230,58 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
         self.assertIn('_syncXzClockOnWake()', v2_js)
         self.assertIn('syncSaverMeta(', home_html)
         self.assertIn('syncSaverHold()', home_html)
+
+    def test_03_black_style_js_zero_ticks_and_three_way_swipe(self):
+        r46_path = HERE / 'test_r46_screensaver_claude_20261210.py'
+        if not r46_path.is_file():
+            self.skipTest('test_r46 helper unavailable alongside test_r45')
+        r46 = _load_mod('ts_r45_r46_js', r46_path)
+        ov_txt = _resolve('/usr/local/share/thinksmart-monitor/home_overlay.js', 'device/monitor/web/home_overlay.js').read_text('utf-8')
+        js_scenes = r"""
+        { // black style: zero saverTick wakeups across 5 minutes; blank preview works even if saver disabled
+          const s = make({ cfg: { style: 'black' } }); s.phase('saver');
+          const initStyle = s.look().style;
+          s.run(5 * 60000);
+          out.blackTicks = { style: initStyle, ticks: s.homeMsgs.length };
+          // left swipe black -> flip resumes clock & home ticks
+          s.down(330, 300); s.move(200, 302); s.up(200, 302);
+          const pillToFlip = s.els.tsSvPill.textContent;
+          const styleAfterLeft = s.look().style;
+          s.run(65000);
+          out.resumeFromBlack = { pillToFlip, styleAfterLeft, ticksAfterResume: s.homeMsgs.filter(m => m.saverTick).length };
+          const p = make({ cfg: { enabled: false, style: 'flip' } }); p.phase('blank', 'preview', { preview: true, style: 'black' });
+          out.blankPreview = p.look();
+        }
+        { // 3-way right swipe: classic -> flip -> black -> classic; left from classic -> black
+          const s = make({ cfg: { style: 'classic' } }); s.phase('saver');
+          const rSwipe = (x0, x1) => {
+            s.down(x0, 300); s.run(30); s.move((x0 + x1) / 2, 302); s.run(30); s.move(x1, 304); s.up(x1, 304);
+            return [s.look().style, s.els.tsSvPill.textContent];
+          };
+          const a = rSwipe(200, 330);
+          const b = rSwipe(200, 330);
+          const c = rSwipe(200, 330);
+          const d = rSwipe(330, 200);
+          out.ring = { steps: [a, b, c, d], posts: s.posts.filter(p => p[0] === '/api/screensaver').map(p => p[1].style) };
+        }
+        var __out = JSON.stringify(out);
+        """
+        src = r46.HARNESS.replace('/*HELPERS*/', r46.notice_helpers(ov_txt)).replace('/*BLOCK*/', r46.saver_block(ov_txt)) + js_scenes
+        res = r46.run_js(src)
+        if res is None:
+            self.skipTest('no JavaScriptCore available')
+        self.assertEqual(res['blackTicks'], {'style': 'black', 'ticks': 0})
+        self.assertEqual((res['blankPreview']['on'], res['blankPreview']['dim'], res['blankPreview']['style']), (True, True, 'black'))
+        self.assertEqual(res['resumeFromBlack']['pillToFlip'], '翻页时钟')
+        self.assertEqual(res['resumeFromBlack']['styleAfterLeft'], 'flip')
+        self.assertGreaterEqual(res['resumeFromBlack']['ticksAfterResume'], 1)
+        self.assertEqual(res['ring']['steps'], [
+            ['flip', '翻页时钟'],
+            ['black', '纯黑'],
+            ['classic', '大时钟'],
+            ['black', '纯黑'],
+        ])
+        self.assertEqual(res['ring']['posts'], ['flip', 'black', 'classic', 'black'])
 
 
 if __name__ == '__main__':

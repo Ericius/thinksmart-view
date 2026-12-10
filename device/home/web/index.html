@@ -53,6 +53,9 @@ body.no-calc #tlTabs [data-tl="calc"], body.no-calc #mdCalc, body.no-calc #trRow
 body.no-dict #tlTabs [data-tl="dict"] { display: none; }
 body.no-schedule #tlTabs [data-tl="sched"] { display: none; }
 body.no-fx #tlTabs [data-tl="fx"] { display: none; }
+body.no-worldclock #tlTabs [data-tl="worldclock"] { display: none; }
+body:not(.no-worldclock) .h-left { cursor: pointer; transition: opacity .12s ease; }
+body:not(.no-worldclock) .h-left:active { opacity: .82; transition-duration: .05s; }
 body.no-focus #mdFocus, body.no-focus #tpLive { display: none !important; }
 body.no-sleep #mdSleep, body.no-sleep #spLive { display: none !important; }
 body.no-study #tpStudyLiveBtn, body.no-study .tp-study, body.no-study #trRowStudy { display: none !important; }
@@ -2442,6 +2445,7 @@ html[data-theme="light"] .sc-row .sc-dh.tmr em { background: rgba(0, 0, 0, .2); 
         <button class="tp-md" data-tl="dict" role="tab" aria-selected="false" type="button">英语词典</button>
         <button class="tp-md" data-tl="sched" role="tab" aria-selected="false" type="button">课程表</button>
         <button class="tp-md" data-tl="fx" role="tab" aria-selected="false" type="button">汇率换算</button>
+        <button class="tp-md" data-tl="worldclock" role="tab" aria-selected="false" type="button">世界时钟</button>
       </div>
       <span class="tp-clock num" id="tlClock">--:--</span>
     </header>
@@ -2475,6 +2479,7 @@ html[data-theme="light"] .sc-row .sc-dh.tmr em { background: rgba(0, 0, 0, .2); 
       <div class="tl-pane" id="tlDictPane" aria-label="英语词典与48国际音标"></div>
       <div class="tl-pane" id="tlSchedPane" aria-label="双孩全屏大字课程表"></div>
       <div class="tl-pane" id="tlFxPane" aria-label="全球实时汇率换算"></div>
+      <div class="tl-pane" id="tlWcPane" aria-label="全球多时区世界时钟"></div>
     </div>
   </div>
   <audio id="tlDictAudio" preload="auto"></audio>
@@ -3397,7 +3402,7 @@ const QUICK_SUB = { study: '已关闭', brightness: '亮度、主题', settings:
 let pluginFlags = {};
 let lastPluginSig = '';
 const pluginOn = pid => pluginFlags[pid] !== false;
-const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
+const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
 const focusEnabled = () => pluginOn('focus');
 const sleepEnabled = () => pluginOn('sleep');
 const enabledMsgTabs = () => ['alarms', 'messages', 'checkins'].filter(t => t === 'messages' || pluginOn(t));
@@ -3465,6 +3470,7 @@ function applyPluginUi(p) {
   document.body.classList.toggle('no-dict', !pluginOn('dict'));
   document.body.classList.toggle('no-schedule', !pluginOn('schedule'));
   document.body.classList.toggle('no-fx', !pluginOn('fx'));
+  document.body.classList.toggle('no-worldclock', !pluginOn('worldclock'));
   document.body.classList.toggle('no-focus', !focusEnabled());
   document.body.classList.toggle('no-sleep', !slOk);
   document.body.classList.toggle('no-study', !pluginOn('study'));
@@ -3515,12 +3521,22 @@ function lastToolTab() {
   return avail[0] || 'calc';
 }
 function tlOpen() { const p = $('toolPage'); return !!(p && p.classList.contains('show')); }
-function setToolTab(tab) {
+function setToolTab(tab, fromTab = false) {
   const p = $('toolPage');
   if (!p) return;
   const avail = enabledToolTabs();
   if (!avail.length) { closeToolPage(); return; }
   let t = avail.includes(tab) ? tab : avail[0];
+  if (p.contains(document.activeElement) && typeof document.activeElement.blur === 'function') document.activeElement.blur();
+  if (fromTab && p.dataset.tool === t) {
+    const bar = $('tlTabs');
+    if (bar) bar.querySelectorAll('[data-tl]').forEach(b => {
+      const on = b.dataset.tl === t;
+      toggleCls(b, 'on', on);
+      setAttr(b, 'aria-selected', on);
+    });
+    return;
+  }
   p.dataset.tool = t;
   try { localStorage.setItem('ts.toolTab', t); } catch (e) {}   // 2026-12-03 Claude：底栏「工具箱」回到上次用的工具
   const bar = $('tlTabs');
@@ -3558,6 +3574,7 @@ function closeToolPage() {
   const aud = $('tlDictAudio');
   if (aud && !aud.paused) { try { aud.pause(); } catch (e) {} }
   if (typeof window.stopStudyTools === 'function') window.stopStudyTools();
+  if (typeof window.resetWorldClockPreview === 'function') window.resetWorldClockPreview();
   calcState.portTapeOpen = false;
   p.classList.remove('show');
   p.setAttribute('aria-hidden', 'true');
@@ -5507,7 +5524,7 @@ if ($('tlHome')) bindFastPress($('tlHome'), closeToolPage);
 if ($('tlTabs')) $('tlTabs').addEventListener('pointerdown', e => {
   if (e.button && e.button !== 0) return;
   const b = e.target.closest('[data-tl]');
-  if (b) { e.preventDefault(); setToolTab(b.dataset.tl); }
+  if (b) { e.preventDefault(); setToolTab(b.dataset.tl, true); }
 });
 
 /* ===== 科学计算器核心（2026-12-03 Claude）：主页「科学计算」和 AI 讲题悬浮计算器用同一份，改一处请两处一起改 =====
@@ -8101,7 +8118,7 @@ function setVisible(v, bySaver = false) {
     if (tpOpen()) renderTpage();
     if (tpOpen() && $('tpage').dataset.view === 'night') { ntArmOff(15000); syncNightWatch(); }
     else syncNightDim();
-    if (tlOpen() && ['fx', 'sched'].includes($('toolPage').dataset.tool) && typeof window.resumeStudyTools === 'function') window.resumeStudyTools();
+    if (tlOpen() && ['fx', 'sched', 'worldclock'].includes($('toolPage').dataset.tool) && typeof window.resumeStudyTools === 'function') window.resumeStudyTools();
   }
   else { syncNightDim(); ntDisarm(); resetCalDrag(); cancelHomeScrub(); stopTpRepeat(); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); }
 }
@@ -8159,6 +8176,14 @@ function syncWeatherTimer() {
 }
 $('wUpd').onclick = e => { e.stopPropagation(); etagCache.delete('/api/home/weather'); refreshWeather(true); };
 $('weather').onclick = e => { if (e.target.closest('#wUpd')) return; openWeatherPage(0); };
+(() => {
+  const hl = document.querySelector('#clockCard .h-left');
+  if (hl) {
+    hl.setAttribute('role', 'button');
+    hl.setAttribute('aria-label', '打开世界时钟');
+    hl.onclick = () => { if (pluginOn('worldclock')) openToolPage('worldclock'); };
+  }
+})();
 $('wDays').onclick = e => { const c = e.target.closest('.w-day'); if (c) openWeatherPage(+c.dataset.day || 0); };
 $('wpHome').onclick = closeWeatherPage;
 $('wpCities').onclick = e => { const b = e.target.closest('.wp-ctab'); if (b) selectWpCity(b.dataset.city); };
