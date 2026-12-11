@@ -58,7 +58,7 @@ Pick the path that matches your device:
 
 ## Features
 
-> Features of the current stable release, **v1.0.8**.
+> Features of the current stable release, **v1.1.0**.
 
 ### 🎙️ Voice assistant & custom wake words
 
@@ -81,8 +81,8 @@ Pick the path that matches your device:
 
 - **Settings → Network** (redesigned in v1.0.5): one status card shows the connected Wi-Fi, IP, gateway, DNS and proxy, with a nearby / hidden Wi-Fi picker below
 - **Custom DNS & system proxy**: DHCP or manual DNS with live connectivity probing; proxy Off / Manual HTTP·SOCKS5 / PAC, with safe rollback through the privileged `thinksmart-net-ctl`
-- **Two-stage pure-black clock screensavers**: choose **Classic** or **Retro Flip** dials (4 landscape/portrait layouts) in **Settings → Display**, showing lunar date, weather and upcoming alarms/timers along the bottom bar, with swipe style switching, 1–10 min idle entry, night lights-out direct blanking and an anti-mis-touch wake shield
-- **10 settings sections + 15-toggle plugin center** with a live per-service RAM readout
+- **Three-style clock screensavers & true Pure-Black physical screen-off**: choose **Classic** or **Retro Flip** dials (4 landscape/portrait layouts showing lunar date, weather and upcoming alarms/timers along the bottom bar) or the **`Pure Black`** physical off style in **Settings → Display** — selecting Pure Black cuts the WLED hardware backlight directly (`brightness=0`) for zero light bleed; clearly separates the main screensaver toggle (`屏保总开关`) from the style picker, adds a global anti-mis-touch wake shield, focus/QR/tutor hold coordination, and single-tap protection (`tapguard.js`)
+- **10 settings sections + 16-toggle plugin center** with a live per-service RAM readout
 
 <details>
 <summary>Technical details</summary>
@@ -97,24 +97,30 @@ Pick the path that matches your device:
 
 </details>
 
-### 🎵 Lossless NAS music, QQ Music & radio
+### 🎵 Lossless NAS / fnOS Music / SMB libraries, local tracks & QQ Music
 
-- **OpenSubsonic / Navidrome NAS music**: stream bit-perfect FLAC / WAV from Synology or Navidrome
-- **Unified Local Library tab**: switch between NAS music, local lossless tracks and USB drives
+- **Three independent private music sources** (**OpenSubsonic / Navidrome**, **fnOS Music / 飞牛音乐**, and **SMB / Samba shares**):
+  - Each source has its own toggle and custom library name inside a unified collapsible **Settings → Music** card, and switches seamlessly inside the **Local Library** tab
+  - **fnOS Music**: native login, playlists, albums, favorites, lyrics and automatic session re-login
+  - **SMB Shares**: works with Synology, fnOS and PC shared folders with guest/account SMB signing detection, background incremental scanning and local disk cache
+- **Enhanced local & USB playback**: smart `Artist - Title` parsing, subfolder album grouping, folder & embedded cover art, local `.lrc` lyrics and dedicated `source=local` search/mixed results
 - **QQ Music + 76 HD radio / audiobook streams + dual-layer sleep soundscapes**
 
 <details>
 <summary>Technical details</summary>
 
-- HTTP 206 seeking, random discovery, album wall sorting, a centered `Back to Albums` control, two-way favorites sync and lyric cleanup
+- HTTP 206 seeking, random discovery, album/folder sorting, two-way favorites sync and lyric cleanup
+- Local/USB refreshes skip unnecessary LAN scans and preserve NAS caches; clear inline errors with one-tap Reconnect
 
 </details>
 
-### 📐 AI blackboard tutor & 4-in-1 toolbox
+### 📐 AI blackboard tutor & 5-in-1 desktop toolbox
 
 - **AI blackboard tutor** (portrait 800×1280 recommended): dynamic vector blackboard, Socratic 4-step hints and an Ebbinghaus mistake book
 - **Phone QR upload & USB document camera**: silent co-write and dictation with a doc-cam
-- **4-in-1 desktop toolbox**: scientific calculator, English dictionary, dual-child big-font timetable and 31-currency live FX converter, plus spoken medication schedules
+- **Redesigned World Clock & 5-in-1 desktop toolbox**:
+  - **World Clock**: adaptive typography cards for 1–9+ cities in landscape and portrait with per-city live weather, high/low temps, day/night progress bars, sunrise/sunset, daylight duration, DST, contact-window hints, a two-layer smooth **Day/Night World Map**, a ±12 h snapping quarter-hour time scrubber synced to hourly forecasts, and 76-city instant search
+  - Plus scientific calculator, English dictionary, dual-child big-font timetable and 31-currency live FX converter, alongside spoken medication schedules
 
 <details>
 <summary>Technical details</summary>
@@ -141,6 +147,42 @@ Pick the path that matches your device:
 <table>
   <tr>
     <td width="50%" align="center">
+      <b>Redesigned World Clock · Live Weather & Day/Night</b><br/>
+      <img src="docs/images/v110-worldclock-clocks.png" alt="Redesigned World Clock with Live Weather" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>World Clock · Day/Night Map & Time Scrubber</b><br/>
+      <img src="docs/images/v110-worldclock-map.png" alt="World Clock Day/Night Map" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>fnOS Music · SMB · OpenSubsonic Library</b><br/>
+      <img src="docs/images/v110-music-sources.png" alt="fnOS Music and SMB Library" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>Settings → Music · Unified 3-Source Card</b><br/>
+      <img src="docs/images/v110-settings-music.png" alt="Settings Unified Music Sources Card" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>Settings → Display · Pure-Black Physical Off</b><br/>
+      <img src="docs/images/v110-settings-display.png" alt="Pure-Black Physical Screensaver Settings" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>System · GitHub One-Click OTA</b><br/>
+      <img src="docs/images/v105-ota-system.png" alt="OTA System Update" width="100%" />
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>More screens: clock screensavers · wake words & network · toolbox · portrait views · web admin · Nezha monitor</summary>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
       <b>Custom Wake Words · Trial Test</b><br/>
       <img src="docs/images/v103-custom-wakeword.png" alt="Custom Wake Words and Trial Test" width="100%" />
     </td>
@@ -151,28 +193,25 @@ Pick the path that matches your device:
   </tr>
   <tr>
     <td width="50%" align="center">
-      <b>Plugin Center 15 Toggles & RAM</b><br/>
+      <b>Plugin Center Toggles & RAM</b><br/>
       <img src="docs/images/v103-plugins-center.png" alt="Plugin Center Toggles" width="100%" />
     </td>
-    <td width="50%" align="center">
-      <b>System v1.0.5 One-Click OTA</b><br/>
-      <img src="docs/images/v105-ota-system.png" alt="OTA System v1.0.5" width="100%" />
-    </td>
-  </tr>
-</table>
-
-<details>
-<summary>More screens: clock screensavers · study toolbox · portrait views · web admin · Nezha monitor</summary>
-
-<table>
-  <tr>
     <td width="50%" align="center">
       <b>Pure-Black Flip Clock Screensaver</b><br/>
       <img src="docs/images/v108-screensaver-flip.png" alt="Pure-Black Flip Clock Screensaver" width="100%" />
     </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
     <td width="50%" align="center">
       <b>Pure-Black Classic Clock Screensaver</b><br/>
       <img src="docs/images/v108-screensaver-classic.png" alt="Pure-Black Classic Clock Screensaver" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>Nezha Server Monitor</b><br/>
+      <img src="docs/images/server-monitor.jpg" alt="Server Monitor" width="100%" />
     </td>
   </tr>
 </table>
@@ -188,23 +227,19 @@ Pick the path that matches your device:
       <img src="docs/images/toolbox-calc.png" alt="Scientific Calculator" width="100%" />
     </td>
     <td width="33.33%" align="center">
-      <b>Nezha Server Monitor</b><br/>
-      <img src="docs/images/server-monitor.jpg" alt="Server Monitor" width="100%" />
+      <b>Doc-Cam Co-Write</b><br/>
+      <img src="docs/images/tutor-doccam-cowrite.png" alt="USB Doc-Cam Co-Write" width="100%" />
     </td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td width="33.33%" align="center">
+    <td width="50%" align="center">
       <b>Portrait Blackboard</b><br/>
       <img src="docs/images/tutor-portrait-blackboard.png" alt="Portrait AI Blackboard" width="100%" />
     </td>
-    <td width="33.33%" align="center">
-      <b>Doc-Cam Co-Write</b><br/>
-      <img src="docs/images/tutor-doccam-cowrite.png" alt="USB Doc-Cam Co-Write" width="100%" />
-    </td>
-    <td width="33.33%" align="center">
+    <td width="50%" align="center">
       <b>Portrait Home</b><br/>
       <img src="docs/images/fusion-home-portrait.png" alt="Portrait Home" width="100%" />
     </td>
@@ -335,10 +370,10 @@ About 3 minutes.
 ## Architecture & development
 
 <details>
-<summary>Repository layout (533 tracked device files)</summary>
+<summary>Repository layout (600 tracked device files)</summary>
 
-- [`device/`](device/): 533 tracked device files across [`xiaozhi-client/`](device/xiaozhi-client/), [`xiaozhi-hub/`](device/xiaozhi-hub/), [`home/`](device/home/), [`qqmusic/`](device/qqmusic/), [`monitor/`](device/monitor/), [`intercom/`](device/intercom/), [`study/`](device/study/), [`tutor/`](device/tutor/), [`admin/`](device/admin/), [`kiosk/`](device/kiosk/), [`system/`](device/system/) (`thinksmart-net-ctl`, `thinksmart-plugin-ctl`, `thinksmart_wakeword*`, `thinksmart_ota*`, `thinksmart-ota-ctl`), [`prebuilt/arm64/`](device/prebuilt/arm64/), [`configs/`](device/configs/) (including the NetworkManager proxy dispatcher `90-thinksmart-wifi-proxy`), [`tests/`](device/tests/) and [`install.sh`](device/install.sh)
-- [`tools/`](tools/): `sync_device.py` (533-file SHA256 diff, atomic backup & live sync) and `build_baremetal_package.py`
+- [`device/`](device/): 600 tracked device files across [`xiaozhi-client/`](device/xiaozhi-client/), [`xiaozhi-hub/`](device/xiaozhi-hub/), [`home/`](device/home/), [`qqmusic/`](device/qqmusic/), [`monitor/`](device/monitor/), [`intercom/`](device/intercom/), [`study/`](device/study/), [`tutor/`](device/tutor/), [`admin/`](device/admin/), [`kiosk/`](device/kiosk/), [`system/`](device/system/) (`thinksmart-net-ctl`, `thinksmart-plugin-ctl`, `thinksmart_fnmusic.py`, `thinksmart_smb_music.py`, `thinksmart_wakeword*`, `thinksmart_ota*`, `thinksmart-ota-ctl`), [`prebuilt/arm64/`](device/prebuilt/arm64/), [`configs/`](device/configs/) (including the NetworkManager proxy dispatcher `90-thinksmart-wifi-proxy`), [`tests/`](device/tests/) and [`install.sh`](device/install.sh)
+- [`tools/`](tools/): `sync_device.py` (600-file SHA256 diff, atomic backup & live sync) and `build_baremetal_package.py`
 - [`mac-companion/`](mac-companion/): optional Apple Silicon MLX voice cloning (Qwen3-ASR + Qwen3-TTS) & Qwen3.5-9B E2EE study-vision companion
 - [`docs/`](docs/): bilingual guides ([`USER_GUIDE.md`](docs/USER_GUIDE.md) / [`USER_GUIDE_EN.md`](docs/USER_GUIDE_EN.md))
 

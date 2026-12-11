@@ -58,7 +58,7 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
 
 ## 功能亮点
 
-> 以下为当前正式版 **v1.0.8** 的功能。
+> 以下为当前正式版 **v1.1.0** 的功能。
 
 ### 🎙️ 语音助手与自定义唤醒
 
@@ -81,8 +81,8 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
 
 - **设置 → 网络**（v1.0.5 新版）：一屏看当前 Wi-Fi、IP、路由器网关、DNS 和代理状态；下方「附近 Wi-Fi」可刷新、手动添加隐藏网络、点选即连
 - **自定义 DNS 与系统代理**：DHCP / 手动 DNS，代理可选关闭、手动 HTTP·SOCKS5 或自动 PAC；带实时连通探测，异常自动回退，不会失联
-- **纯黑两段式时钟屏保**：「设置 → 显示」支持开启大时钟 / 复古翻页时钟（横竖屏四套钟面），底栏同屏显示农历、主城天气与闹钟/计时提醒；支持无操作 1～10 分钟进入、左右滑切样式、夜间关灯自动跳过直接熄屏与防误触轻触唤醒
-- **10 个设置分区 + 15 项插件中心**：插件中心实时显示每个服务的内存占用，不需要的服务一键关闭、释放内存
+- **三样式时钟屏保与「纯黑」物理熄屏**：「设置 → 显示」支持开启 `大时钟` / `翻页时钟`（横竖屏四套钟面，底栏同屏显示农历、主城天气与闹钟/计时提醒）及 **`纯黑` 物理熄屏样式**——选择「纯黑」到达等待时间后直连硬件 WLED 背光彻底断电（`brightness=0` 零漏光真省电），并拆明「屏保总开关」与样式互不干扰；内置透明防误触护罩、专注/扫码/讲题防进屏保协调及全局单触防双触发（`tapguard.js`）
+- **10 个设置分区 + 16 项插件中心**：插件中心实时显示每个服务的内存占用，不需要的服务一键关闭、释放内存
 
 <details>
 <summary>技术细节</summary>
@@ -96,25 +96,31 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
 
 </details>
 
-### 🎵 音乐：NAS 无损、QQ 音乐与电台
+### 🎵 音乐：NAS / 飞牛音乐 / SMB 三源无损、本地曲库与 QQ 音乐
 
-- **NAS 私人无损曲库**（OpenSubsonic / Navidrome，支持群晖）：FLAC / WAV 原盘直出
-- **「本地曲库」聚合页**：NAS 音乐、本机无损目录和 U 盘歌曲统一收在音乐页左侧栏，来源一键切换
+- **三源合一私有无损曲库**（OpenSubsonic / Navidrome + **飞牛音乐 fnOS Music** + **SMB 共享文件夹**）：
+  - 三大 NAS 来源各自独立开关、自定义曲库名称，统一收进「设置 → 音乐」单卡折叠面板；音乐页「本地曲库」一键切换
+  - **飞牛音乐**：原生接口直连登录、歌单 / 专辑 / 收藏 / 歌词完整支持，票据过期自动重登
+  - **SMB 共享**：支持群晖、飞牛与电脑共享目录，自动识别访客免密或账号 SMB 签名，后台增量扫描＋磁盘索引缓存秒开数千首无损
+- **本机与 U 盘目录增强**：智能拆分 `歌手 - 歌名` 与多级子目录专辑，支持目录封面及内嵌封面、`.lrc` 本地歌词，新增 `只搜 本地/U盘` 与全源混排搜索
 - **QQ 音乐绿钻 + 76 路电台 / 听书 + 双层助眠声景**：扫码登录，自动续期
 
 <details>
 <summary>技术细节</summary>
 
-- NAS 曲库：206 分段拖动、随机漫游、专辑墙排序、专辑页居中返回、红心收藏双向同步、歌词清洗
+- 全源支持 HTTP 206 分段拖动、随机漫游、专辑/文件夹排序、红心收藏与歌词清洗
+- 仅刷本地/U盘时跳过网络曲库缓存清空与冗余局域网扫描；断开时提示原因与「重新连接」
 - 白天听歌时被唤醒，音量自动柔和降低（`listen_duck`）
 
 </details>
 
-### 📐 学习：AI 黑板讲题与桌面工具箱
+### 📐 学习：AI 黑板讲题与五合一桌面工具箱
 
 - **AI 拍照讲题**（推荐竖屏 800×1280）：矢量动态黑板、苏格拉底式分步引导、艾宾浩斯错题本
 - **手机扫码传图、外接高拍仪**：高拍仪支持停笔静默伴写、错因标红和中英自助听写
-- **四合一桌面工具箱**：科学计算器、初高中英语词典、双孩大字课程表、全球 31 币种实时汇率；主页还有大字吃药提醒（响铃打卡）
+- **全新世界时钟 & 五合一桌面工具箱**：
+  - **重新设计的世界时钟**：横竖屏按 1～9+ 城大字自适应卡片排版，每张卡片同屏展示**各城市实时天气与高低温度**、昼夜进度条、日出日落、昼长、夏令时及「适合联系 / 睡觉时间」；内置**双底图加速「昼夜地图」**实时渲染全球晨昏线，支持 **±12 小时整刻钟时间换算滑块**（自动联动对应整点天气预报）与 76 城快速添加
+  - 其余四项效率工具：科学计算器、初高中英语词典、双孩大字课程表、全球 31 币种实时汇率；主页还有大字吃药提醒（响铃打卡）
 
 <details>
 <summary>技术细节</summary>
@@ -151,6 +157,42 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
 <table>
   <tr>
     <td width="50%" align="center">
+      <b>全新世界时钟 · 天气与昼夜条</b><br/>
+      <img src="docs/images/v110-worldclock-clocks.png" alt="全新世界时钟 · 天气与昼夜条" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>世界时钟 · 全球昼夜地图与换算</b><br/>
+      <img src="docs/images/v110-worldclock-map.png" alt="世界时钟 · 全球昼夜地图与换算" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>飞牛音乐 & SMB 三源无损曲库</b><br/>
+      <img src="docs/images/v110-music-sources.png" alt="飞牛音乐与 SMB 三源无损曲库" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>设置 → 音乐 · 三源折叠配置卡</b><br/>
+      <img src="docs/images/v110-settings-music.png" alt="设置音乐三源折叠配置卡" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>设置 → 显示 · 纯黑物理熄屏开关</b><br/>
+      <img src="docs/images/v110-settings-display.png" alt="纯黑物理熄屏设置" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>系统 · GitHub 一键在线更新</b><br/>
+      <img src="docs/images/v105-ota-system.png" alt="系统一键在线更新" width="100%" />
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>更多截图：时钟屏保 · 唤醒/网络/插件 · 桌面工具箱 · 竖屏 · 管理后台 · 哪吒监控</summary>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
       <b>自定义唤醒词 · 试喊检测</b><br/>
       <img src="docs/images/v103-custom-wakeword.png" alt="自定义唤醒词 · 试喊检测" width="100%" />
     </td>
@@ -161,28 +203,25 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
   </tr>
   <tr>
     <td width="50%" align="center">
-      <b>插件中心 15 项开关与内存</b><br/>
-      <img src="docs/images/v103-plugins-center.png" alt="插件中心 15 项开关与内存" width="100%" />
+      <b>插件中心开关与实时内存</b><br/>
+      <img src="docs/images/v103-plugins-center.png" alt="插件中心开关与实时内存" width="100%" />
     </td>
-    <td width="50%" align="center">
-      <b>系统 v1.0.5 一键在线更新</b><br/>
-      <img src="docs/images/v105-ota-system.png" alt="系统 v1.0.5 一键在线更新" width="100%" />
-    </td>
-  </tr>
-</table>
-
-<details>
-<summary>更多截图：时钟屏保 · 桌面工具箱 · 竖屏 · 管理后台 · 哪吒监控</summary>
-
-<table>
-  <tr>
     <td width="50%" align="center">
       <b>纯黑翻页时钟屏保</b><br/>
       <img src="docs/images/v108-screensaver-flip.png" alt="纯黑翻页时钟屏保" width="100%" />
     </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
     <td width="50%" align="center">
       <b>纯黑大字时钟屏保</b><br/>
       <img src="docs/images/v108-screensaver-classic.png" alt="纯黑大字时钟屏保" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <b>哪吒服务器监控看板</b><br/>
+      <img src="docs/images/server-monitor.jpg" alt="哪吒服务器监控看板" width="100%" />
     </td>
   </tr>
 </table>
@@ -198,23 +237,19 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
       <img src="docs/images/toolbox-calc.png" alt="科学计算器" width="100%" />
     </td>
     <td width="33.33%" align="center">
-      <b>哪吒服务器监控看板</b><br/>
-      <img src="docs/images/server-monitor.jpg" alt="哪吒服务器监控看板" width="100%" />
+      <b>高拍仪静默伴写</b><br/>
+      <img src="docs/images/tutor-doccam-cowrite.png" alt="高拍仪静默伴写" width="100%" />
     </td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td width="33.33%" align="center">
+    <td width="50%" align="center">
       <b>竖屏动态黑板</b><br/>
       <img src="docs/images/tutor-portrait-blackboard.png" alt="竖屏动态黑板" width="100%" />
     </td>
-    <td width="33.33%" align="center">
-      <b>高拍仪静默伴写</b><br/>
-      <img src="docs/images/tutor-doccam-cowrite.png" alt="高拍仪静默伴写" width="100%" />
-    </td>
-    <td width="33.33%" align="center">
+    <td width="50%" align="center">
       <b>竖屏桌面主页</b><br/>
       <img src="docs/images/fusion-home-portrait.png" alt="竖屏桌面主页" width="100%" />
     </td>
@@ -369,8 +404,8 @@ flowchart LR
         Client["xiaozhi-client 1.0.0-self (:8090)<br/>常驻唤醒(预设+4-5字自定义) / WebRTC AEC / 10区设置 / 11 项 MCP 工具"]
         Hub["xiaozhi-hub (:16688 / :16689)<br/>原生合入 64kbps Opus / 流式快切 TTS / 本地离线 ASR"]
         Overlay["home_overlay.js + kiosk_overlay.js<br/>顶部灵动胶囊 + 11 类富媒体卡片 + 子页常驻秒切"]
-        Home["thinksmart-home (:8095)<br/>主页 / 工具箱(计算·词典48音标·双孩课表·汇率) / 吃药提醒"]
-        Music["thinksmart-qqmusic (:8091)<br/>NAS无损(OpenSubsonic) + QQ音乐 SQ + 76 电台/听书 + 助眠声景"]
+        Home["thinksmart-home (:8095)<br/>主页 / 五合一工具箱(计算·词典·课表·汇率·世界时钟) / 吃药提醒"]
+        Music["thinksmart-qqmusic (:8091)<br/>OpenSubsonic + 飞牛音乐 + SMB共享 + 本地/U盘 + QQ音乐"]
         Monitor["thinksmart-monitor (:8092)<br/>哪吒 v1 自动发现探针 + 三网延迟 + 月流量账本"]
         Intercom["thinksmart-intercom (:18091)<br/>WebRTC AEC3 可视对讲 + /admin/ /tutor/ /study/ 安全门卫"]
         Tutor["thinksmart-tutor (:8096 按需休眠)<br/>AI 黑板微课 / 手机真IP扫码传图 / 高拍仪伴写 / 中英听写"]
@@ -398,22 +433,22 @@ flowchart LR
 </details>
 
 <details>
-<summary>目录与设备运行路径（533 项受管文件）</summary>
+<summary>目录与设备运行路径（600 项受管文件）</summary>
 
 | 目录 | 设备运行路径 | 说明 |
 | --- | --- | --- |
-| [`device/xiaozhi-client/`](device/xiaozhi-client/) | `/opt/thinksmart/client/1.0.0-self`（`current` 软链） | 自主版语音客户端：Sherpa-ONNX 中文字词唤醒、硬件 WebRTC AEC 桥接、11 项 `self.*` 控屏工具、`:8090` 10 分区触控设置（含 Wi-Fi / DNS / 代理）、自定义唤醒词与 18 秒「试喊检测」 |
+| [`device/xiaozhi-client/`](device/xiaozhi-client/) | `/opt/thinksmart/client/1.0.0-self`（`current` 软链） | 自主版语音客户端：Sherpa-ONNX 中文字词唤醒、硬件 WebRTC AEC 桥接、11 项 `self.*` 控屏工具、`:8090` 10 分区触控设置（含三源音乐折叠卡与三样式屏保）、自定义唤醒词与 18 秒「试喊检测」 |
 | [`device/xiaozhi-hub/`](device/xiaozhi-hub/) | `/home/ubuntu/xiaozhi-hub-server` | 自主版语音对话中枢：原生合入 64kbps Opus、流式 TTS 首句快切、本机离线 ASR、音乐 / 天气 / 联网搜索插件与连接池复用 |
-| [`device/home/`](device/home/) | `/usr/local/bin/thinksmart-home.py`（`:8095`） | 融合桌面主页与四合一工具箱：科学计算器、英语词典与 48 国际音标真人点读板、双孩大字课程表、31 币种实时汇率、闹钟留言与大字吃药提醒、多城天气、日历与倒数日 |
-| [`device/qqmusic/`](device/qqmusic/) | `/usr/local/bin/thinksmart-qqmusic.py`（`:8091`） | NAS 无损音乐（OpenSubsonic / Navidrome）+ QQ 音乐 HD（扫码绿钻自动续期）+「本地曲库」聚合页、76 路电台 / 听书断点续播与双层助眠白噪音 |
+| [`device/home/`](device/home/) | `/usr/local/bin/thinksmart-home.py`（`:8095`） | 融合桌面主页与五合一工具箱：科学计算器、英语词典与 48 国际音标真人点读板、双孩大字课程表、31 币种实时汇率、全新世界时钟（实时天气 / 昼夜地图 / 时间换算）、闹钟留言与大字吃药提醒 |
+| [`device/qqmusic/`](device/qqmusic/) | `/usr/local/bin/thinksmart-qqmusic.py`（`:8091`） | OpenSubsonic + 飞牛音乐（fnOS）+ SMB 共享 + 本地/U盘曲库（封面与 `.lrc` 歌词）+ QQ 音乐 HD + 76 路电台 / 听书断点续播与双层助眠白噪音 |
 | [`device/monitor/`](device/monitor/) | `/usr/local/bin/thinksmart-monitor.py`（`:8092`） | 哪吒 v1 多节点自动发现监控看板（三网延迟 + `public_note` 月流量账本）+ 顶层全屏路由与灵动胶囊叠加层 `home_overlay.js` |
 | [`device/tutor/`](device/tutor/) | `/usr/local/bin/thinksmart-tutor.py`（`:8096`） | 按需休眠的 AI 拍题黑板老师（闲置 20 分钟自动释放内存）：苏格拉底 4 步启发、手机真局域网 IP 扫码作业夹、高拍仪静默伴写、中英自助听写、艾宾浩斯错题本与可配置的流式 / 视觉超时 |
-| [`device/admin/`](device/admin/) | `/usr/local/bin/thinksmart-admin.py`（`:8097`） | 按需休眠的统一 Web 管理后台（闲置 10 分钟自动释放内存）：大模型 / 语音 / 唤醒词 / NAS / 插件全链路管理、20 项自检、Clash 代理面板与整机备份导出恢复 |
+| [`device/admin/`](device/admin/) | `/usr/local/bin/thinksmart-admin.py`（`:8097`） | 按需休眠的统一 Web 管理后台（闲置 10 分钟自动释放内存）：大模型 / 语音 / 唤醒词 / NAS（OpenSubsonic·飞牛·SMB）/ 插件全链路管理、20 项自检、Clash 代理面板与整机备份导出恢复 |
 | [`device/intercom/`](device/intercom/) | `/usr/local/bin/thinksmart-intercom.py`（`:18091`） | 前置摄像头 15fps 全双工 WebRTC AEC3 可视对讲（空闲零占用休眠）+ `/admin/`、`/tutor/`、`/study/` 内外网三通道安全门卫 |
 | [`device/study/`](device/study/) | `/usr/local/bin/thinksmart-study.py`（`:8094`） | 书桌坐姿与专注陪伴守护（`SHAKE256 + HMAC` 端到端密封三连拍、零照片落盘、手机家长统计页 `/study/`） |
-| [`device/kiosk/`](device/kiosk/) 与 [`device/system/`](device/system/) | `/usr/local/bin/*` + `/usr/local/sbin/*` | WebKit2GTK 全屏容器、防抖软键盘、ALS 环境光调光、UxPlay 1.74 投屏、USB 看门狗、`thinksmart-net-ctl`（Wi-Fi / DNS / 代理）、`thinksmart-plugin-ctl`、`thinksmart_wakeword*`、`thinksmart_ota*` 与 `thinksmart-backup` |
+| [`device/kiosk/`](device/kiosk/) 与 [`device/system/`](device/system/) | `/usr/local/bin/*` + `/usr/local/sbin/*` | WebKit2GTK 全屏容器、全局防双触 `tapguard.js`、防抖软键盘、纯黑物理熄屏 `idle-blanker.py`、ALS 调光、UxPlay 1.74、`thinksmart-net-ctl`、`thinksmart-plugin-ctl`、`thinksmart_fnmusic.py`、`thinksmart_smb_music.py`、`thinksmart_ota*` 与 `thinksmart-backup` |
 | [`device/prebuilt/arm64/`](device/prebuilt/arm64/) 与 [`device/configs/`](device/configs/) | `/boot/*.dtb` + `/etc/systemd/*` + NetworkManager / PipeWire | 经 SHA256 校验的前置摄像头设备树补丁、软 ISP 采集器、AirPlay 重力旋转库、蓝牙 AAC 插件、Wi-Fi 代理分发钩子与底层音频防爆音规则 |
-| [`tools/`](tools/) | 开发机跨平台维护工具 | `sync_device.py`（533 项受管文件 SHA256 零漂移对比、原子备份与热同步）与 `build_baremetal_package.py`（生成全离线裸机装机包） |
+| [`tools/`](tools/) | 开发机跨平台维护工具 | `sync_device.py`（600 项受管文件 SHA256 零漂移对比、原子备份与热同步）与 `build_baremetal_package.py`（生成全离线裸机装机包） |
 | [`mac-companion/`](mac-companion/) | Apple Silicon Mac 选配算力端 | MLX 本地 Qwen3-ASR + Qwen3-TTS 多风格流式语音克隆与 Qwen3.5-9B 端到端加密伴学视觉桥接 |
 
 </details>
@@ -421,7 +456,7 @@ flowchart LR
 ### 常用命令
 
 ```bash
-# 1. 开发机只读对比：仓库与设备上的 533 项受管文件
+# 1. 开发机只读对比：仓库与设备上的 600 项受管文件
 python tools/sync_device.py --host root@<设备IP> --diff
 
 # 2. 原子备份并增量同步有变化的模块到设备，再自动运行唤醒与红线自检
