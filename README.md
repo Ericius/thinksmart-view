@@ -18,7 +18,7 @@
 
 <p align="center">
   <b>简体中文</b> · <a href="README_EN.md">English</a><br>
-  <a href="#v11-新功能">新功能</a>&nbsp;· <a href="#功能">全部功能</a>&nbsp;· <a href="#安装教程">安装教程</a>&nbsp;· <a href="docs/USER_GUIDE.md">配置指南</a>&nbsp;· <a href="https://github.com/fubin0478/thinksmart-view/releases">更新日志</a>&nbsp;· <a href="#常见问题">常见问题</a>
+  <a href="#主要功能">主要功能</a>&nbsp;· <a href="#v11-新功能">新功能</a>&nbsp;· <a href="#安装教程">安装教程</a>&nbsp;· <a href="docs/USER_GUIDE.md">配置指南</a>&nbsp;· <a href="https://github.com/fubin0478/thinksmart-view/releases">更新日志</a>&nbsp;· <a href="#常见问题">常见问题</a>
 </p>
 
 ThinkSmart View 原本是联想的办公会议屏。装上这套系统，它就是一台独立的家庭桌面屏：说话能用，点屏幕也能用，横放竖放都合适。
@@ -30,48 +30,7 @@ ThinkSmart View 原本是联想的办公会议屏。装上这套系统，它就�
 
 <sub>最上面是设计示意图，下面都是真实界面，里面的人名、歌曲和服务器是演示内容。</sub>
 
-## v1.1 新功能
-
-### 世界时钟
-
-各地几点、天气怎么样、现在方不方便联系，一屏就能看清。
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/worldclock-dark.webp">
-    <img src="docs/images/worldclock-light.webp" alt="世界时钟：横屏的城市卡片和竖屏的昼夜地图" width="100%">
-  </picture>
-</p>
-
-- 每个城市一张大字卡片：时间、实时天气、日出日落、夏令时，还会提示「适合联系」或「睡觉时间」
-- 拖动下面的时间条，前后 12 小时随便换算，所有城市一起变
-- 昼夜地图直接看出哪里是白天、哪里是黑夜
-- 内置 76 个城市，中文、拼音、英文都能搜
-
-### 时钟屏保
-
-放着不用的时候，它就是一台好看的桌面钟。
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screensaver-dark.webp">
-    <img src="docs/images/screensaver-light.webp" alt="时钟屏保：横屏的翻页时钟和竖屏的大时钟" width="100%">
-  </picture>
-</p>
-
-- 大时钟、翻页时钟、纯黑三种样式，左右滑动就能换，横放竖放各有一套排版
-- 「纯黑」会把屏幕背光彻底关掉，夜里一点光都没有
-- 1～10 分钟没人操作就自动进入，点一下只退出屏保，不会误点到下面的按钮
-
-### 还有这些
-
-- **飞牛音乐和 SMB 共享**：和原来的 NAS 曲库放在一起，随时切换（[音乐](#音乐)）
-- **常用问题秒答**：时间、天气、闹钟这类问题由设备直接回答，不等大模型（[语音助手](#语音助手)）
-- **在屏幕上设置网络**：连 Wi-Fi、改 DNS、设代理都不用电脑，填错了会自动恢复
-- **在线更新**：「设置 → 系统」点一下就升级，也可以让它凌晨自动更新
-- **插件中心**：16 个开关，用不到的功能关掉就能省内存（[服务器和插件](#服务器和插件)）
-
-## 功能
+## 主要功能
 
 ### 语音助手
 
@@ -189,6 +148,47 @@ NAS 里的无损音乐、QQ 音乐和电台，都在一个播放器里。
 - **服务器看板**：填上哪吒 v1 面板的地址，自动列出所有服务器的负载、流量、到期时间和三网延迟
 - **插件中心**：每个后台服务占多少内存都看得到，不用的直接关掉
 - **网页后台**：用手机或电脑管理大模型、音色、曲库和备份，内置 20 项健康自检
+
+## v1.1 新功能
+
+### 世界时钟
+
+各地几点、天气怎么样、现在方不方便联系，一屏就能看清。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/worldclock-dark.webp">
+    <img src="docs/images/worldclock-light.webp" alt="世界时钟：横屏的城市卡片和竖屏的昼夜地图" width="100%">
+  </picture>
+</p>
+
+- 每个城市一张大字卡片：时间、实时天气、日出日落、夏令时，还会提示「适合联系」或「睡觉时间」
+- 拖动下面的时间条，前后 12 小时随便换算，所有城市一起变
+- 昼夜地图直接看出哪里是白天、哪里是黑夜
+- 内置 76 个城市，中文、拼音、英文都能搜
+
+### 时钟屏保
+
+放着不用的时候，它就是一台好看的桌面钟。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screensaver-dark.webp">
+    <img src="docs/images/screensaver-light.webp" alt="时钟屏保：横屏的翻页时钟和竖屏的大时钟" width="100%">
+  </picture>
+</p>
+
+- 大时钟、翻页时钟、纯黑三种样式，左右滑动就能换，横放竖放各有一套排版
+- 「纯黑」会把屏幕背光彻底关掉，夜里一点光都没有
+- 1～10 分钟没人操作就自动进入，点一下只退出屏保，不会误点到下面的按钮
+
+### 还有这些
+
+- **飞牛音乐和 SMB 共享**：和原来的 NAS 曲库放在一起，随时切换（[音乐](#音乐)）
+- **常用问题秒答**：时间、天气、闹钟这类问题由设备直接回答，不等大模型（[语音助手](#语音助手)）
+- **在屏幕上设置网络**：连 Wi-Fi、改 DNS、设代理都不用电脑，填错了会自动恢复
+- **在线更新**：「设置 → 系统」点一下就升级，也可以让它凌晨自动更新
+- **插件中心**：16 个开关，用不到的功能关掉就能省内存（[服务器和插件](#服务器和插件)）
 
 想知道它是怎么做出来的，可以看[架构与开发](docs/ARCHITECTURE.md)。
 

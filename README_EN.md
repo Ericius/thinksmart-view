@@ -18,7 +18,7 @@
 
 <p align="center">
   <a href="README.md">简体中文</a> · <b>English</b><br>
-  <a href="#new-in-v11">What's new</a>&nbsp;· <a href="#features">Features</a>&nbsp;· <a href="#installation">Installation</a>&nbsp;· <a href="docs/USER_GUIDE_EN.md">Setup guide</a>&nbsp;· <a href="https://github.com/fubin0478/thinksmart-view/releases">Releases</a>&nbsp;· <a href="#faq">FAQ</a>
+  <a href="#main-features">Main features</a>&nbsp;· <a href="#new-in-v11">What's new</a>&nbsp;· <a href="#installation">Installation</a>&nbsp;· <a href="docs/USER_GUIDE_EN.md">Setup guide</a>&nbsp;· <a href="https://github.com/fubin0478/thinksmart-view/releases">Releases</a>&nbsp;· <a href="#faq">FAQ</a>
 </p>
 
 The ThinkSmart View was built as an office meeting display. With this system it becomes a standalone home screen you can talk to or tap, in landscape or portrait.
@@ -30,48 +30,7 @@ The ThinkSmart View was built as an office meeting display. With this system it 
 
 <sub>The top picture is a design mock-up. Everything below shows the real interface, with made-up names, songs and servers. The interface and the voice assistant are in Chinese.</sub>
 
-## New in v1.1
-
-### World clock
-
-See the time and weather in every city, and whether it is a good moment to call.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/worldclock-dark.webp">
-    <img src="docs/images/worldclock-light.webp" alt="World clock: city cards in landscape and the day/night map in portrait" width="100%">
-  </picture>
-</p>
-
-- One large card per city with local time, live weather, sunrise, sunset and daylight saving, plus a hint such as "good time to call" or "asleep"
-- Drag the time bar to look up to 12 hours ahead or back; all cities move together
-- The day/night map shows at a glance where it is light and where it is dark
-- 76 built-in cities, searchable in Chinese, Pinyin or English
-
-### Clock screensaver
-
-When nobody is using it, it is simply a good-looking desk clock.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screensaver-dark.webp">
-    <img src="docs/images/screensaver-light.webp" alt="Clock screensaver: flip clock in landscape and large clock in portrait" width="100%">
-  </picture>
-</p>
-
-- Three styles: large clock, flip clock and pure black; swipe to change, with separate landscape and portrait layouts
-- Pure black switches the backlight off completely, so the room stays dark at night
-- It starts after 1–10 idle minutes, and a tap only closes it, so you never hit a button underneath by accident
-
-### Also new
-
-- **fnOS Music and SMB shares**: they sit next to your existing NAS library, one tap apart ([Music](#music))
-- **Instant answers**: time, weather and alarm questions are answered by the device itself ([Voice assistant](#voice-assistant))
-- **Network settings on the screen**: join Wi-Fi, change DNS or set a proxy without a computer; a wrong setting is undone automatically
-- **Online updates**: tap once under **设置 → 系统** (Settings → System), or let it update itself at night
-- **Plugin center**: 16 switches to turn off what you don't use and free up memory ([Servers and plugins](#servers-and-plugins))
-
-## Features
+## Main features
 
 ### Voice assistant
 
@@ -189,6 +148,47 @@ Take a photo of a problem. Like a teacher, it draws, asks step by step and helps
 - **Server dashboard**: enter your Nezha v1 address and every server appears with its load, traffic, expiry date and latency
 - **Plugin center**: see how much memory each service uses and switch off what you don't need
 - **Web admin**: manage the LLM, voices, music libraries and backups from a phone or computer, with 20 built-in health checks
+
+## New in v1.1
+
+### World clock
+
+See the time and weather in every city, and whether it is a good moment to call.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/worldclock-dark.webp">
+    <img src="docs/images/worldclock-light.webp" alt="World clock: city cards in landscape and the day/night map in portrait" width="100%">
+  </picture>
+</p>
+
+- One large card per city with local time, live weather, sunrise, sunset and daylight saving, plus a hint such as "good time to call" or "asleep"
+- Drag the time bar to look up to 12 hours ahead or back; all cities move together
+- The day/night map shows at a glance where it is light and where it is dark
+- 76 built-in cities, searchable in Chinese, Pinyin or English
+
+### Clock screensaver
+
+When nobody is using it, it is simply a good-looking desk clock.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screensaver-dark.webp">
+    <img src="docs/images/screensaver-light.webp" alt="Clock screensaver: flip clock in landscape and large clock in portrait" width="100%">
+  </picture>
+</p>
+
+- Three styles: large clock, flip clock and pure black; swipe to change, with separate landscape and portrait layouts
+- Pure black switches the backlight off completely, so the room stays dark at night
+- It starts after 1–10 idle minutes, and a tap only closes it, so you never hit a button underneath by accident
+
+### Also new
+
+- **fnOS Music and SMB shares**: they sit next to your existing NAS library, one tap apart ([Music](#music))
+- **Instant answers**: time, weather and alarm questions are answered by the device itself ([Voice assistant](#voice-assistant))
+- **Network settings on the screen**: join Wi-Fi, change DNS or set a proxy without a computer; a wrong setting is undone automatically
+- **Online updates**: tap once under **设置 → 系统** (Settings → System), or let it update itself at night
+- **Plugin center**: 16 switches to turn off what you don't use and free up memory ([Servers and plugins](#servers-and-plugins))
 
 Curious how it works? See [Architecture and development](docs/ARCHITECTURE_EN.md).
 
