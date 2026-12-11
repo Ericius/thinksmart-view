@@ -8,9 +8,7 @@
 
 ```mermaid
 flowchart LR
-    phone["手机 / 电脑浏览器"]
-    cloud["大模型 · EdgeTTS · 和风天气"]
-    mac["Mac 伴侣（可选）"]
+    phone["手机 / 电脑<br/>浏览器"]
 
     subgraph device["ThinkSmart View"]
         kiosk["全屏界面<br/>Weston + WebKit"]
@@ -22,8 +20,11 @@ flowchart LR
         tutor["AI 讲题<br/>:8096"]
         study["学习陪伴<br/>:8094"]
         admin["网页后台<br/>:8097"]
-        gate["登录门卫和可视对讲<br/>:18091"]
+        gate["登录和可视对讲<br/>:18091"]
     end
+
+    cloud["大模型<br/>EdgeTTS 朗读<br/>和风天气"]
+    mac["Mac 伴侣<br/>语音克隆、看图<br/>（可选）"]
 
     kiosk --> client
     kiosk --> home
@@ -31,13 +32,12 @@ flowchart LR
     kiosk --> monitor
     kiosk --> tutor
     client <--> hub
-    hub --> cloud
-    hub -.-> mac
     phone --> gate
     gate --> admin
     gate --> tutor
     gate --> study
-    study -.-> mac
+    device --> cloud
+    device -.-> mac
 ```
 
 ## 代码目录

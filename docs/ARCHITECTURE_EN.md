@@ -8,12 +8,10 @@ The system runs on **Ubuntu 24.04 (ARM64)** with Weston (Wayland) for the displa
 
 ```mermaid
 flowchart LR
-    phone["Phone / computer browser"]
-    cloud["LLM · EdgeTTS · QWeather"]
-    mac["Mac companion (optional)"]
+    phone["Phone or<br/>computer"]
 
     subgraph device["ThinkSmart View"]
-        kiosk["Full-screen interface<br/>Weston + WebKit"]
+        kiosk["Full-screen UI<br/>Weston + WebKit"]
         client["Voice client<br/>:8090"]
         hub["Conversation hub<br/>:16688 / :16689"]
         home["Home and toolbox<br/>:8095"]
@@ -22,8 +20,11 @@ flowchart LR
         tutor["AI tutor<br/>:8096"]
         study["Study companion<br/>:8094"]
         admin["Web admin<br/>:8097"]
-        gate["Sign-in gate and video calls<br/>:18091"]
+        gate["Sign-in gate<br/>and video calls<br/>:18091"]
     end
+
+    cloud["LLM<br/>EdgeTTS speech<br/>QWeather"]
+    mac["Mac companion<br/>Voice, images<br/>(optional)"]
 
     kiosk --> client
     kiosk --> home
@@ -31,13 +32,12 @@ flowchart LR
     kiosk --> monitor
     kiosk --> tutor
     client <--> hub
-    hub --> cloud
-    hub -.-> mac
     phone --> gate
     gate --> admin
     gate --> tutor
     gate --> study
-    study -.-> mac
+    device --> cloud
+    device -.-> mac
 ```
 
 ## Repository layout
