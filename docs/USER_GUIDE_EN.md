@@ -1,48 +1,152 @@
-# Post-Install Configuration & LLM Selection Guide (`v1.1.1`)
+# Setup guide
 
-**[🇨🇳 简体中文](USER_GUIDE.md) | [🇺🇸 English](USER_GUIDE_EN.md)** · **[🏠 Back to English Overview](../README_EN.md)**
+[Back to the overview](../README_EN.md) · [简体中文](USER_GUIDE.md) · **English** · [Full installation guide](INSTALL_EN.md) · [Architecture and development](ARCHITECTURE_EN.md)
 
-Once `sudo bash device/install.sh --apply && sudo reboot` completes, hardware drivers, the unified desktop home, **Top Dynamic Voice Capsule & 11 Rich Cards**, **10-Section Touch Settings (with Custom Wake Words & Plugin Center)**, **Unified Web Admin Console (`/admin/`)**, **AI Blackboard Tutor (`/tutor/`)**, **3-Source Lossless Music (OpenSubsonic / fnOS Music / SMB)**, the **5-in-1 Desktop Toolbox (with redesigned World Clock)**, 76 radio/audiobook streams, sleep soundscapes, statutory-holiday calendar, WebRTC AEC3 video intercom, Nezha v1 auto-discovery monitor, AirPlay, Bluetooth speaker mode, and GitHub one-click OTA updates are all resident and ready.
+Most features work right after the installation. This page covers the accounts you still need, where each setting is, and how to choose an LLM. The interface is in Chinese, so menu names are given in Chinese with a translation.
 
----
+- [What you need](#what-you-need)
+- [First visit to the web admin](#first-visit-to-the-web-admin)
+- [Choosing an LLM](#choosing-an-llm)
+- [Settings on the screen](#settings-on-the-screen)
+- [Your own wake word](#your-own-wake-word)
+- [Connecting your music library](#connecting-your-music-library)
+- [AI tutor and document camera](#ai-tutor-and-document-camera)
+- [Updates, backups and a new device](#updates-backups-and-a-new-device)
+- [Optional: Mac companion](#optional-mac-companion)
 
-## 1. Required vs. Out-of-the-Box Features
+## What you need
 
-| Category | Feature Module | What You Need | Required? | Cost Reference |
-| --- | --- | --- | --- | --- |
-| **Core Required** | **XiaoZhi Voice Assistant (`你好小智` + Custom 4–5 Char Chinese Wake Words), Screen Control & AI Tutor Fallback** | One cloud LLM API key (DeepSeek / Qwen / Zhipu GLM / Doubao / OpenAI-compatible) | **Yes (only required item)** | Zhipu `glm-4-flash` is **free**; typical home use is ~$0.2–$1/month |
-| **Recommended for Tutor** | **AI Blackboard Tutor (Phone Photo / Doc-Cam Silent Co-Write / Dictation)** | 3-tier Vision (VL) + Reasoning LLM keys (**inherits XiaoZhi's LLM if left blank**) + **externally powered 5V/PD USB Hub** for USB Doc-Cam/drives | Strongly recommended for photo homework | `qwen-vl-plus` / free `glm-4v-flash` / `gpt-4o` |
-| **Recommended** | **Live Weather, 24h Curve, AQI & Sunrise/Sunset Auto-Theme** | **QWeather** `API Host` + `API Key` ([dev.qweather.com](https://dev.qweather.com/)) | Recommended | Free personal developer tier |
-| **Optional** | **Private Lossless Library (OpenSubsonic / fnOS Music / SMB Shares)** | OpenSubsonic/Navidrome, fnOS Music, or SMB share URL & credentials (SMB also supports guest shares; configured under **Settings → Music** unified card or Web Admin) | Optional (bit-perfect FLAC/WAV, folder/embedded covers, `.lrc` lyrics) | $0 (self-hosted NAS / shares) |
-| **Optional** | **QQ Music SQ FLAC & Playlists** | Scan QR code on the Music screen with mobile QQ / WeChat (auto-renews session) | Optional (76 radio streams & NAS work without login) | Free / VIP for SQ FLAC |
-| **Optional** | **Nezha Server Probe Dashboard** | Enter your **Nezha v1 dashboard domain** in Web Admin | Optional (can be toggled off in Plugin Center to save ~37 MB RAM) | $0 (auto-discovers all public nodes + 3-carrier latency + `public_note` billing) |
-| **Zero-Config** | **10-Section Settings (Wi-Fi / AirPlay / Pinyin City Search / Custom Wake Words / Plugin Center / OTA Updates), Admin Console (`admin/admin`), Full Backup/Restore, 4-in-1 Toolbox (incl. Timetable & 48-IPA Board), Med Reminders, 76 Radio Streams, Noise Mixer, Offline Sherpa-ONNX ASR & 14 EdgeTTS Voices** | **No external accounts or keys required** | Ready out of the box | **$0** |
+**Required**
 
----
+- **One LLM API key** for conversations and screen control. Zhipu, DeepSeek, Qwen, Doubao, Kimi, OpenAI, Claude, Gemini and others work. Zhipu's `glm-4-flash` is free; with DeepSeek or Qwen, a typical home spends about ¥1–5 ($0.2–$1) per month
 
-## 2. On-Screen 10-Section Settings · Custom Wake Words · Plugin Center & OTA
+**Recommended**
 
-1. **On-Screen 10-Section Settings** (tap **Settings** on the bottom Dock or say *"你好小智，打开设置"*):
-   - **Display & Sound**: Responsive touch sliders for brightness (with ALS auto-dimming) and volume, light/dark theme & orientation controls, **3-style clock screensavers & Pure-Black physical screen-off** (**Classic** / **Flip** / **Pure Black** — Pure Black cuts hardware WLED backlight `brightness=0` directly; dedicated main screensaver switch, live **Preview**, 1–10 min idle entry, night lights-out direct blanking), plus instant toggles for **AirPlay Mirroring** and **Bluetooth Speaker** mode.
-   - **Network**: View live Wi-Fi, IP, gateway, DNS, and proxy status on one card, scan and join nearby/hidden Wi-Fi networks, customize **DNS** (with AliDNS/DNSPod/114DNS/Cloudflare presets & probe), or configure **system proxy** (HTTP/SOCKS5/PAC with WebKit sync and safe rollback).
-   - **XiaoZhi & Chat**:
-     - **Official Presets**: `你好小智`, `小爱同学`, `你好豆包` (undeletable fallback).
-     - **Custom Chinese Wake Words**: Enter **4–5 common Simplified Chinese characters** (`6,764`-char toned-pinyin table, blocks spaces/ASCII/repeated homophones/daily spoken phrases, allows ABAB pairs), tap blue polyphone chips to switch tones, keep up to `2` active words at once (up to `5` saved) with zero-restart hot-reload, and test live with the **18s Trial Wake Test** (chimes without triggering an LLM turn or stopping alarms).
-     - Tune sensitivity, hub re-verify, follow-up window, active LLM, and 14 key-free EdgeTTS voices; concise deterministic queries (time, lunar date, volume, brightness, weather, timers, alarms, music, IP, CPU/RAM/disk) use the **zero-LLM direct-TTS fast responder (`fast_time`)**.
-   - **Weather / Music / Study**: Search any Chinese city/county by **Pinyin (e.g., `beijing`, `suzhou`) or Chinese name** for home weather and up to 8 favorite cities (with the redesigned **World Clock** featuring live weather, day/night map, and ±12 h time scrubber in the **5-in-1 Toolbox**); configure **OpenSubsonic / fnOS Music / SMB** independently in the collapsible **Settings → Music** card; local & USB tracks parse `Artist - Title`, folder/embedded covers, and `.lrc` lyrics automatically.
-   - **Plugin Center**: Toggle `16` background services (AI Tutor / Nezha / Study Monitor / AirPlay / Mihomo Proxy) and Toolbox tools (incl. World Clock) with real-time per-service RAM readout.
-   - **System**: Inspect current version (e.g., `1.1.1`), CPU temperature, RAM, and storage; run **one-click GitHub Stable Release OTA checks & updates**, toggle `03:30` idle auto-update, or trigger automatic/manual rollback without touching user configs.
-2. **Unified Web Admin Console (`http://<device-lan-ip>:18091/admin/`)**:
-   - **Default Login**: **`admin` / `admin`** (change on first login; unified mandatory authentication across `/admin/`, `/tutor/`, `/study/`, and intercom with zero default bypass tunnels and live WebSocket session revocation; WAN access defaults to **`外网:关` / `WAN: OFF`** returning HTTP `403` until manually toggled).
-   - **One-Click System Backup & Migration**: Export a **Sanitized Backup** (secrets stripped) or **Full Migration Backup** (including hot-backed `chat.db`, QQ/NAS sessions, wake words, alarms, cities, and keys) and restore onto any unit with SHA256 verification.
+- **A QWeather API Host and API Key** ([dev.qweather.com](https://dev.qweather.com/)) for live weather, hourly forecasts and air quality on the home screen. The free personal plan is enough for one device
+- **A model that understands images** for the photo tutor. Qwen's `qwen-vl-plus` is very cheap and Zhipu's `glm-4v-flash` is free. If you leave this empty, the tutor uses the conversation LLM
 
----
+**If you want these features**
 
-## 3. AI Blackboard Tutor, AEC3 Intercom & LLM Pairing Tips
+- **Your own music library**: address and account for OpenSubsonic / Navidrome, fnOS Music or an SMB shared folder
+- **QQ Music**: scan the QR code on the music page with QQ or WeChat; a VIP account plays lossless music
+- **Server dashboard**: the address of your Nezha v1 dashboard
+- **Web search**: a DeepSeek or Claude API key is enough for live information; add a Metaso (秘塔) key for better Chinese results and an Amap (高德) Web Service key for routes and places nearby
+- **Study companion**: a model that understands images, or an Apple silicon Mac
+- **Document camera or USB drive**: a USB hub with its own power supply
 
-- **Real LAN IP Phone QR Upload**: Phone upload QR codes (`http://<real-lan-ip>:18091/tutor/`) automatically prioritize physical LAN interfaces across subnets while filtering TUN proxies and stale addresses.
-- **Full-Duplex AEC3 Video Intercom**: Restored `CAP_SETUID` call-start capability and WebRTC AEC3 echo cancellation with zero idle CPU usage.
-- **Hardware Setup**: Stand the device upright in **Portrait (`800×1280`)** orientation and always connect USB Document Cameras or USB flash drives through an **externally powered 5V/PD USB Hub**.
-- **Voice Chat LLM (`< 0.6s` TTFT)**: Use fast tool-capable models (`deepseek-chat`, `qwen-flash`, `glm-4-flash`, `gpt-4o-mini`)—avoid setting slow reasoning models as the daily voice assistant.
-- **AI Tutor 3-Tier Models & Configurable Timeouts**: Pair a Vision-Language model (`qwen-vl-max` / `qwen-vl-plus` / `gpt-4o`) as **Primary Fast**, a reasoning model (`deepseek-reasoner` / `qwen3-max`) as **Deep Reasoning**, and an independent provider as **Backup**. For slower local vision or thinking models, adjust streaming/vision timeouts under Web Admin **AI Tutor → Advanced Timeout Settings** or in `/var/lib/thinksmart-tutor/prefs.json` (`llm_timeouts`; image requests default to `110s` first-content / `240s` total).
-- **Optional Apple Silicon Companion (`mac-companion/`)**: Run `bash mac-companion/install-mac.sh` on an M-series Mac for local `Qwen3-ASR` + `Qwen3-TTS` streaming voice cloning and `Qwen3.5-9B` E2EE study-vision inference.
+**Nothing needed**
+
+- Alarms, messages, countdowns, medication reminders and the calendar
+- World clock, scientific calculator, English dictionary, timetable and currency rates
+- 76 radio and audiobook streams, 12 ambient sounds and the focus timer
+- AirPlay, Bluetooth speaker and video calls
+- Offline wake words, speech recognition and 14 voices
+
+## First visit to the web admin
+
+Open `http://<device-ip>:18091/admin/` on a phone or computer. The device IP is shown on the screen under **设置 → 系统** (Settings → System).
+
+1. Sign in with **`admin`** / **`admin`** and change the password at the top right
+2. Under **设置 → 大模型** (Settings → LLM), choose a provider, enter your API key and run the test
+3. Under **设置 → 天气与搜索** (Settings → Weather and search), enter your QWeather host and key and choose your city
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/web-admin-dark.webp">
+    <img src="images/web-admin-light.webp" alt="Web admin: the LLM settings page on a computer and a phone" width="100%">
+  </picture>
+</p>
+
+By default the web admin opens only from your home network, and access from outside is refused. You can turn on remote access in the web admin if you really need it.
+
+> [!TIP]
+> Forgot the password? Reset it on the device: `printf 'admin:NEW_PASSWORD\n' | sudo /usr/local/sbin/thinksmart-set-admin-password`
+
+## Choosing an LLM
+
+**Everyday conversations**: choose a fast model such as `qwen-flash`, `glm-4-flash` or `deepseek-chat`. Avoid models that think for a long time, or you will wait after every sentence.
+
+**The AI tutor** can use three different models, set under **设置 → 大模型** (Settings → LLM) in the card **AI 拍题黑板老师**:
+
+- **主力快讲** (everyday photo questions): a model that understands images, such as `qwen-vl-max`, `qwen-vl-plus`, `glm-4v-flash` or `gpt-4o`
+- **深度推理** (hard problems): for example `deepseek-reasoner` or `qwen3-max`
+- **兜底备份** (takes over when the other two fail): preferably from another provider
+
+For a local or slower model, increase the waiting times under **高级超时设置** (advanced time limits) in the same place.
+
+## Settings on the screen
+
+Tap **设置** (Settings) at the bottom right of the home screen, or say "打开网络设置" (open network settings). There are 10 sections, and you don't need a computer for any of them.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/settings-voice-network-dark.webp">
+    <img src="images/settings-voice-network-light.webp" alt="Settings: the XiaoZhi and network sections" width="100%">
+  </picture>
+</p>
+
+- **显示** (Display): brightness, light or dark mode, orientation, screensaver and automatic screen-off
+- **声音** (Sound): volume, Bluetooth speaker and AirPlay
+- **网络** (Network): join Wi-Fi, change DNS or set a proxy. Test before saving; a wrong setting is undone automatically
+- **小智, 对话** (Voice assistant, Conversation): LLM, wake words, sensitivity, voices and follow-up questions
+- **天气** (Weather): search cities in Pinyin or Chinese, with up to 8 favorites
+- **音乐** (Music): quality, play order and your own libraries
+- **学习** (Study): dictation and the tutor
+- **插件** (Plugins): 16 switches, with the memory used by each service
+- **系统** (System): updates, device status, restart and shutdown
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/settings-music-display-dark.webp">
+    <img src="images/settings-music-display-light.webp" alt="Settings: the music section and the screensaver settings" width="100%">
+  </picture>
+</p>
+
+The screensaver has three styles: 大时钟 (large clock), 翻页时钟 (flip clock) and 纯黑 (pure black). Pure black switches the backlight off completely. Turning off **屏保总开关** (screensaver on/off) stops the screensaver and keeps the style you chose.
+
+## Your own wake word
+
+Add it under **设置 → 小智**. It works right away, without a restart.
+
+- Use 4–5 common Simplified Chinese characters, without spaces, letters, digits or punctuation
+- No single repeated character and no everyday phrases; pairs such as "小杉小杉" are fine
+- Characters with several readings are shown in blue; tap one to change the reading
+- Save up to 5, with 2 active at a time. 你好小智, 小爱同学 and 你好豆包 always stay available
+- Tap **试喊检测** (trial test) and say it within 18 seconds to see how well it works. The test never starts a real conversation
+
+## Connecting your music library
+
+Enter it on the screen under **设置 → 音乐** (Settings → Music) or in the web admin. All three can be on at the same time:
+
+- **NAS** (OpenSubsonic / Navidrome / Gonic): an address like `http://192.168.1.10:4533`
+- **fnOS Music** (飞牛音乐): an address like `http://192.168.1.10:5666`, with your fnOS account
+- **SMB share**: an address like `smb://192.168.1.10/music`; shares without a password need no account
+
+You can rename each library. fnOS Music support is new; if it does not connect, please open an [issue](https://github.com/fubin0478/thinksmart-view/issues).
+
+Songs on the device or a USB drive need no setup: file names like "artist - title" are recognized, and covers and `.lrc` lyrics in the same folder are shown as well.
+
+## AI tutor and document camera
+
+- **With a phone**: scan the QR code on the tutor page; phone and device must be on the same network. Upload a whole page of homework and go through it one problem at a time
+- **With a document camera**: point it at the exercise book. It stays quiet while the child writes, checks the page a few seconds after the pen stops and marks the step that went wrong. It can also photograph word lists for dictation
+- **Placement**: standing upright is best for tutoring; the layout turns to portrait by itself
+- **Power**: always connect document cameras and USB drives to a USB hub with its own 5V or PD power supply, not directly to the device
+
+## Updates, backups and a new device
+
+- **Updates**: **设置 → 系统 → 检查更新** (Settings → System → Check for updates). With automatic updates on, the device updates itself at 03:30 when nobody is using it
+- **Backups**: export them in the web admin under **设置 → 设备与系统** (Settings → Device and system)
+  - **脱敏配置包** (sanitized): no keys or logins, fine for sharing or archiving
+  - **完整迁移备份** (full): all settings, keys and chat history, for moving to a new device; keep it private
+- **New device**: upload the backup in its web admin to restore everything. To restore during the installation, see the [full installation guide](INSTALL_EN.md#offline-installer-and-moving-to-a-new-device)
+
+## Optional: Mac companion
+
+With an Apple silicon Mac you can run voice cloning and image understanding locally instead of in the cloud:
+
+```bash
+bash mac-companion/install-mac.sh
+```
+
+See [`mac-companion/`](../mac-companion/) for details. Everything else works without a Mac.
