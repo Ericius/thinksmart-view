@@ -6,6 +6,7 @@ import ast
 import contextlib
 import gzip
 import hashlib
+import io
 import json
 import os
 import re
@@ -47,7 +48,8 @@ try:
 except Exception:
     _ts_plugins = None
 
-MAX_API_BYTES = 1 * 1024 * 1024
+MAX_API_BYTES = 4 * 1024 * 1024
+MAX_COMPARE_BYTES = 16 * 1024 * 1024
 MAX_TAR_BYTES = 80 * 1024 * 1024
 MAX_UNPACK_BYTES = 120 * 1024 * 1024
 MAX_TAR_MEMBERS = 3000
@@ -284,6 +286,8 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
         raise RuntimeError('更新地址不属于 GitHub')
     ctx = ssl.create_default_context()
     hdrs = {'User-Agent': 'ThinkSmart-View-OTA/1.0'}
+    if dest_file is None:
+        hdrs['Accept-Encoding'] = 'gzip'
     if headers:
         hdrs.update(headers)
     last_exc: Exception | None = None
@@ -353,7 +357,15 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
                     buf.extend(chunk)
                 if not total or (content_len > 0 and total != content_len):
                     raise RuntimeError('发布信息响应不完整')
-                return bytes(buf), code
+                raw_out = bytes(buf)
+                enc = str(resp.headers.get('Content-Encoding') or resp.headers.get('content-encoding') or '').strip().lower()
+                if enc == 'gzip':
+                    with gzip.GzipFile(fileobj=io.BytesIO(raw_out), mode='rb') as gz:
+                        dec = gz.read(max_bytes + 1)
+                    if len(dec) > max_bytes:
+                        raise RuntimeError('接口响应体积超出限制')
+                    raw_out = dec
+                return raw_out, code
         except urllib.error.HTTPError as he:
             last_exc = he
             if he.code in (403, 429):
@@ -374,11 +386,11 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
     raise RuntimeError(f'网络请求失败: {last_exc}')
 
 
-def _fetch_github_json(url: str, cfg: dict) -> dict:
+def _fetch_github_json(url: str, cfg: dict, *, max_bytes: int = MAX_API_BYTES) -> dict:
     raw, _ = _download_bytes(
         url,
         cfg,
-        max_bytes=MAX_API_BYTES,
+        max_bytes=max_bytes,
         headers={'Accept': 'application/vnd.github+json'},
         timeout=8,
     )
@@ -498,7 +510,11 @@ def _check_remote(cfg: dict) -> dict:
                 relation = 'identical'
             else:
                 try:
-                    compare = _fetch_github_json(f'https://api.github.com/repos/{repo}/compare/{cur_sha}...{sha}?per_page=1', cfg)
+                    compare = _fetch_github_json(
+                        f'https://api.github.com/repos/{repo}/compare/{cur_sha}...{sha}?per_page=1',
+                        cfg,
+                        max_bytes=MAX_COMPARE_BYTES,
+                    )
                     relation = compare.get('status')
                 except urllib.error.HTTPError as exc:
                     if exc.code != 404:
@@ -818,6 +834,7 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_subsonic.py': {'qqmusic'},
     '/usr/local/bin/thinksmart_fnmusic.py': {'qqmusic'},
     '/usr/local/bin/thinksmart_smb_music.py': {'qqmusic'},
+    '/usr/local/bin/thinksmart_smb_vendor.zip': {'qqmusic'},
     '/usr/local/bin/thinksmart_ota.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_plugins.py': {'home', 'client', 'intercom', 'admin', 'tutor'},
     '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor'},

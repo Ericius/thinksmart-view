@@ -58,7 +58,7 @@ Pick the path that matches your device:
 
 ## Features
 
-> Features of the current stable release, **v1.1.0**.
+> Features of the current stable release, **v1.1.1**.
 
 ### 🎙️ Voice assistant & custom wake words
 
@@ -370,10 +370,10 @@ About 3 minutes.
 ## Architecture & development
 
 <details>
-<summary>Repository layout (600 tracked device files)</summary>
+<summary>Repository layout (545 tracked device files)</summary>
 
-- [`device/`](device/): 600 tracked device files across [`xiaozhi-client/`](device/xiaozhi-client/), [`xiaozhi-hub/`](device/xiaozhi-hub/), [`home/`](device/home/), [`qqmusic/`](device/qqmusic/), [`monitor/`](device/monitor/), [`intercom/`](device/intercom/), [`study/`](device/study/), [`tutor/`](device/tutor/), [`admin/`](device/admin/), [`kiosk/`](device/kiosk/), [`system/`](device/system/) (`thinksmart-net-ctl`, `thinksmart-plugin-ctl`, `thinksmart_fnmusic.py`, `thinksmart_smb_music.py`, `thinksmart_wakeword*`, `thinksmart_ota*`, `thinksmart-ota-ctl`), [`prebuilt/arm64/`](device/prebuilt/arm64/), [`configs/`](device/configs/) (including the NetworkManager proxy dispatcher `90-thinksmart-wifi-proxy`), [`tests/`](device/tests/) and [`install.sh`](device/install.sh)
-- [`tools/`](tools/): `sync_device.py` (600-file SHA256 diff, atomic backup & live sync) and `build_baremetal_package.py`
+- [`device/`](device/): 545 tracked device files across [`xiaozhi-client/`](device/xiaozhi-client/), [`xiaozhi-hub/`](device/xiaozhi-hub/), [`home/`](device/home/), [`qqmusic/`](device/qqmusic/), [`monitor/`](device/monitor/), [`intercom/`](device/intercom/), [`study/`](device/study/), [`tutor/`](device/tutor/), [`admin/`](device/admin/), [`kiosk/`](device/kiosk/), [`system/`](device/system/) (`thinksmart-net-ctl`, `thinksmart-plugin-ctl`, `thinksmart_fnmusic.py`, `thinksmart_smb_music.py`, `thinksmart_smb_vendor.zip`, `thinksmart_wakeword*`, `thinksmart_ota*`, `thinksmart-ota-ctl`), [`prebuilt/arm64/`](device/prebuilt/arm64/), [`configs/`](device/configs/) (including the NetworkManager proxy dispatcher `90-thinksmart-wifi-proxy`), [`tests/`](device/tests/) and [`install.sh`](device/install.sh)
+- [`tools/`](tools/): `sync_device.py` (545-file SHA256 diff, atomic backup & live sync) and `build_baremetal_package.py`
 - [`mac-companion/`](mac-companion/): optional Apple Silicon MLX voice cloning (Qwen3-ASR + Qwen3-TTS) & Qwen3.5-9B E2EE study-vision companion
 - [`docs/`](docs/): bilingual guides ([`USER_GUIDE.md`](docs/USER_GUIDE.md) / [`USER_GUIDE_EN.md`](docs/USER_GUIDE_EN.md))
 

@@ -53,9 +53,6 @@ REQUIRED_DIRS=(
   "configs/systemd-system"
   "configs/systemd-user"
   "vendor/lunar_python"
-  "vendor/smbprotocol"
-  "vendor/smbclient"
-  "vendor/spnego"
 )
 
 for d in "${REQUIRED_DIRS[@]}"; do
@@ -145,10 +142,7 @@ install -d -m 0755 \
   /usr/local/share/thinksmart-tutor \
   /usr/local/share/thinksmart-admin \
   /usr/local/share/thinksmart-kiosk \
-  /opt/thinksmart-addons/vendor/lunar_python \
-  /opt/thinksmart-addons/vendor/smbprotocol \
-  /opt/thinksmart-addons/vendor/smbclient \
-  /opt/thinksmart-addons/vendor/spnego
+  /opt/thinksmart-addons/vendor/lunar_python
 
 # 0. 可选离线运行时层（仅在完整裸机安装包含 runtime/ 时执行）
 RUNTIME_DIR="$SCRIPT_DIR/runtime"
@@ -408,7 +402,7 @@ for f in "$SCRIPT_DIR"/system/bin/*; do
   [ -f "$f" ] || continue
   bn="$(basename "$f")"
   case "$bn" in
-    thinksmart_http.py|thinksmart_plugins.py|thinksmart_ota.py|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt)
+    thinksmart_http.py|thinksmart_plugins.py|thinksmart_ota.py|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt)
       install -m 0644 "$f" "/usr/local/bin/$bn"
       ;;
     *)

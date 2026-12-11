@@ -236,12 +236,15 @@ def _subsonic_helpers():
 
 
 def _import_smbclient():
+    here = Path(__file__).resolve().parent
     for extra in (
-        str(Path(__file__).resolve().parent.parent.parent / 'vendor'),
+        str(here / 'thinksmart_smb_vendor.zip'),
+        '/usr/local/bin/thinksmart_smb_vendor.zip',
+        str(here.parent.parent / 'vendor'),
         '/opt/thinksmart-addons/vendor',
         '/usr/lib/python3/dist-packages',
     ):
-        if extra and os.path.isdir(extra) and extra not in sys.path:
+        if extra and (os.path.isdir(extra) or os.path.isfile(extra)) and extra not in sys.path:
             sys.path.append(extra)
     # A server that stops answering is given up after two silent periods of this length. The library's own value is
     # ten minutes, long enough to block every playback thread of the music service.

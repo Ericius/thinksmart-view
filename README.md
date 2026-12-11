@@ -58,7 +58,7 @@ AI 语音助手 · NAS 无损音乐 · 动态黑板讲题 · 触控网络设置 
 
 ## 功能亮点
 
-> 以下为当前正式版 **v1.1.0** 的功能。
+> 以下为当前正式版 **v1.1.1** 的功能。
 
 ### 🎙️ 语音助手与自定义唤醒
 
@@ -433,7 +433,7 @@ flowchart LR
 </details>
 
 <details>
-<summary>目录与设备运行路径（600 项受管文件）</summary>
+<summary>目录与设备运行路径（545 项受管文件）</summary>
 
 | 目录 | 设备运行路径 | 说明 |
 | --- | --- | --- |
@@ -448,7 +448,7 @@ flowchart LR
 | [`device/study/`](device/study/) | `/usr/local/bin/thinksmart-study.py`（`:8094`） | 书桌坐姿与专注陪伴守护（`SHAKE256 + HMAC` 端到端密封三连拍、零照片落盘、手机家长统计页 `/study/`） |
 | [`device/kiosk/`](device/kiosk/) 与 [`device/system/`](device/system/) | `/usr/local/bin/*` + `/usr/local/sbin/*` | WebKit2GTK 全屏容器、全局防双触 `tapguard.js`、防抖软键盘、纯黑物理熄屏 `idle-blanker.py`、ALS 调光、UxPlay 1.74、`thinksmart-net-ctl`、`thinksmart-plugin-ctl`、`thinksmart_fnmusic.py`、`thinksmart_smb_music.py`、`thinksmart_ota*` 与 `thinksmart-backup` |
 | [`device/prebuilt/arm64/`](device/prebuilt/arm64/) 与 [`device/configs/`](device/configs/) | `/boot/*.dtb` + `/etc/systemd/*` + NetworkManager / PipeWire | 经 SHA256 校验的前置摄像头设备树补丁、软 ISP 采集器、AirPlay 重力旋转库、蓝牙 AAC 插件、Wi-Fi 代理分发钩子与底层音频防爆音规则 |
-| [`tools/`](tools/) | 开发机跨平台维护工具 | `sync_device.py`（600 项受管文件 SHA256 零漂移对比、原子备份与热同步）与 `build_baremetal_package.py`（生成全离线裸机装机包） |
+| [`tools/`](tools/) | 开发机跨平台维护工具 | `sync_device.py`（545 项受管文件 SHA256 零漂移对比、原子备份与热同步）与 `build_baremetal_package.py`（生成全离线裸机装机包） |
 | [`mac-companion/`](mac-companion/) | Apple Silicon Mac 选配算力端 | MLX 本地 Qwen3-ASR + Qwen3-TTS 多风格流式语音克隆与 Qwen3.5-9B 端到端加密伴学视觉桥接 |
 
 </details>
@@ -456,7 +456,7 @@ flowchart LR
 ### 常用命令
 
 ```bash
-# 1. 开发机只读对比：仓库与设备上的 600 项受管文件
+# 1. 开发机只读对比：仓库与设备上的 545 项受管文件
 python tools/sync_device.py --host root@<设备IP> --diff
 
 # 2. 原子备份并增量同步有变化的模块到设备，再自动运行唤醒与红线自检

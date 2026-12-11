@@ -1,4 +1,4 @@
-# Post-Install Configuration & LLM Selection Guide (`v1.1.0`)
+# Post-Install Configuration & LLM Selection Guide (`v1.1.1`)
 
 **[🇨🇳 简体中文](USER_GUIDE.md) | [🇺🇸 English](USER_GUIDE_EN.md)** · **[🏠 Back to English Overview](../README_EN.md)**
 
@@ -31,7 +31,7 @@ Once `sudo bash device/install.sh --apply && sudo reboot` completes, hardware dr
      - Tune sensitivity, hub re-verify, follow-up window, active LLM, and 14 key-free EdgeTTS voices; concise deterministic queries (time, lunar date, volume, brightness, weather, timers, alarms, music, IP, CPU/RAM/disk) use the **zero-LLM direct-TTS fast responder (`fast_time`)**.
    - **Weather / Music / Study**: Search any Chinese city/county by **Pinyin (e.g., `beijing`, `suzhou`) or Chinese name** for home weather and up to 8 favorite cities (with the redesigned **World Clock** featuring live weather, day/night map, and ±12 h time scrubber in the **5-in-1 Toolbox**); configure **OpenSubsonic / fnOS Music / SMB** independently in the collapsible **Settings → Music** card; local & USB tracks parse `Artist - Title`, folder/embedded covers, and `.lrc` lyrics automatically.
    - **Plugin Center**: Toggle `16` background services (AI Tutor / Nezha / Study Monitor / AirPlay / Mihomo Proxy) and Toolbox tools (incl. World Clock) with real-time per-service RAM readout.
-   - **System**: Inspect current version (e.g., `1.1.0`), CPU temperature, RAM, and storage; run **one-click GitHub Stable Release OTA checks & updates**, toggle `03:30` idle auto-update, or trigger automatic/manual rollback without touching user configs.
+   - **System**: Inspect current version (e.g., `1.1.1`), CPU temperature, RAM, and storage; run **one-click GitHub Stable Release OTA checks & updates**, toggle `03:30` idle auto-update, or trigger automatic/manual rollback without touching user configs.
 2. **Unified Web Admin Console (`http://<device-lan-ip>:18091/admin/`)**:
    - **Default Login**: **`admin` / `admin`** (change on first login; unified mandatory authentication across `/admin/`, `/tutor/`, `/study/`, and intercom with zero default bypass tunnels and live WebSocket session revocation; WAN access defaults to **`外网:关` / `WAN: OFF`** returning HTTP `403` until manually toggled).
    - **One-Click System Backup & Migration**: Export a **Sanitized Backup** (secrets stripped) or **Full Migration Backup** (including hot-backed `chat.db`, QQ/NAS sessions, wake words, alarms, cities, and keys) and restore onto any unit with SHA256 verification.
