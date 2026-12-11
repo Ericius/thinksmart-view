@@ -939,7 +939,8 @@ class QQMusicMultiSourceRoutesAndVoiceTests(unittest.TestCase):
                              mock.patch.object(qqm.subsonic, 'fetch_cover', side_effect=fake_fetch_cover), \
                              mock.patch.object(qqm.subsonic, 'set_star', side_effect=fake_set_star), \
                              mock.patch.object(qqm.subsonic, 'is_starred', side_effect=fake_is_starred), \
-                             mock.patch.object(qqm, 'qq_search', return_value=[]):
+                             mock.patch.object(qqm, 'qq_search', return_value=[]), \
+                             mock.patch.object(qqm, 'search_local', return_value=[]):
                             pls = await (await cli.get('/api/music/playlists?qq=0')).json()
                             self.assertIn('nas_sources', pls)
                             self.assertEqual(pls['nas_sources']['subsonic']['playlists'][0]['id'], 'subsonic:pl:1')

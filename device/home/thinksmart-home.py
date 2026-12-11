@@ -7624,6 +7624,9 @@ def make_app(inbox=None, countdowns=None):
     async def _wc_wx_pull(sess, tz, lat, lon):
         slot = wc_wx.setdefault(tz, {})
         host, key = weather_credentials()
+        if not host:
+            slot['fail_at'] = time.monotonic()
+            return
         loc = {'location': f'{lon:.2f},{lat:.2f}', 'lang': 'zh'}
         paths = ['/v7/weather/now']
         if time.monotonic() - slot.get('fc_at', -1e9) >= WC_WX_FC_TTL:
@@ -7676,10 +7679,11 @@ def make_app(inbox=None, countdowns=None):
         if not isinstance(det, dict) or not det.get('ok'):
             return {}
         at = int(det.get('updated') or 0)
+        h_at = int(det.get('hourly_at') or at)
         out = {'now': _wc_wx_now(det.get('now'), at)}
         rows = [h for h in det.get('hourly') or [] if isinstance(h, dict)]
-        for k in range(3):
-            t0 = (at // 3600 + k) * 3600
+        for k in (0, 1, -1, 2):
+            t0 = (h_at // 3600 + k) * 3600
             if rows and dt.datetime.fromtimestamp(t0, LOCAL_TZ).strftime('%H:%M') == rows[0].get('time'):
                 hours = [[t0 + i * 3600, _wc_num(h.get('temp')), str(h.get('icon') or ''), str(h.get('text') or '')] for i, h in enumerate(rows)]
                 out['hours'] = [h for h in hours if h[1] is not None and h[0] > time.time() - 3600]
@@ -7713,8 +7717,12 @@ def make_app(inbox=None, countdowns=None):
                 wc_wx.pop(tz, None)
             for tz in cities:
                 it = _wc_wx_item(wc_wx.get(tz) or {})
-                if tz == home_tz and home_job and home_job.done() and not home_job.cancelled() and not home_job.exception():
-                    it = _wc_wx_home(home_job.result()[0])
+                if tz == home_tz:
+                    if home_job and home_job.done() and not home_job.cancelled() and not home_job.exception():
+                        it = _wc_wx_home(home_job.result()[0])
+                    else:
+                        cached_home = (weather.detail_map.get(get_config_city()) or {}).get('data')
+                        it = _wc_wx_home(cached_home) if cached_home else {}
                 if it:
                     items[tz] = it
         raw = json.dumps({'ok': True, 'on': on, 'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')

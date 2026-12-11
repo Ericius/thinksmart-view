@@ -1213,6 +1213,132 @@ def _usb_mounted() -> bool:
 _ORIG_USB_MOUNTED = _usb_mounted
 
 
+def _is_usb_path(url: object) -> bool:
+    return isinstance(url, str) and (url.startswith(str(USB_MNT_DIR) + '/') or '/Music/usb/' in url)
+
+
+_LOCAL_COVER_LOCK = threading.Lock()
+_LOCAL_COVER_MAP: dict[str, str] = {}
+_LOCAL_COVER_BYTES: dict[tuple[str, int], tuple[bytes, str]] = {}
+_LOCAL_COVER_IMG_EXTS = frozenset({'.jpg', '.jpeg', '.png', '.webp'})
+
+
+def _register_local_cover(path: object) -> str:
+    try:
+        rp = str(Path(str(path)).resolve())
+    except (OSError, ValueError):
+        return ''
+    if not rp:
+        return ''
+    tok = _hashlib.blake2b(rp.encode('utf-8', 'surrogatepass'), digest_size=8).hexdigest()
+    with _LOCAL_COVER_LOCK:
+        if len(_LOCAL_COVER_MAP) >= 2048 and tok not in _LOCAL_COVER_MAP:
+            _LOCAL_COVER_MAP.pop(next(iter(_LOCAL_COVER_MAP)), None)
+        _LOCAL_COVER_MAP[tok] = rp
+    return f'/api/music/local/cover/{tok}'
+
+
+def _split_local_filename(stem: str, is_usb: bool) -> tuple[str, str]:
+    raw = str(stem or '').strip()
+    parts = [p.strip() for p in re.split(r'\s+[-–—]\s+', raw) if p.strip()]
+    if len(parts) >= 2:
+        artist = re.sub(r'^\d{1,3}[.\s、]+(?=\S)', '', parts[0]).strip() or parts[0]
+        title = ' - '.join(parts[1:])
+        return title, artist
+    return raw, ('U盘' if is_usb else '本地音乐')
+
+
+def _read_local_cover_bytes(tok: str, size: int = 500) -> tuple[bytes, str] | None:
+    if not re.fullmatch(r'[0-9a-f]{16}', str(tok or '')):
+        return None
+    with _LOCAL_COVER_LOCK:
+        raw_path = _LOCAL_COVER_MAP.get(tok)
+    if not raw_path:
+        return None
+    ckey = (tok, size)
+    with _LOCAL_COVER_LOCK:
+        hit = _LOCAL_COVER_BYTES.get(ckey)
+        if hit is not None:
+            return hit
+    try:
+        p = Path(raw_path)
+        if p.is_symlink():
+            return None
+        rp = p.resolve()
+        if not rp.is_file():
+            return None
+        allowed = False
+        for d in LOCAL_DIRS:
+            try:
+                if d.exists() and rp.is_relative_to(d.resolve()):
+                    allowed = True
+                    break
+            except OSError:
+                continue
+        if not allowed:
+            return None
+        ext = rp.suffix.lower()
+        found = None
+        import thinksmart_smb_music as smbm
+        if ext in _LOCAL_COVER_IMG_EXTS:
+            st = rp.stat()
+            if st.st_size <= 5 * 1024 * 1024:
+                raw_img = rp.read_bytes()
+                ctype = 'image/png' if ext == '.png' else ('image/webp' if ext == '.webp' else 'image/jpeg')
+                found = (raw_img, ctype)
+        elif ext in AUDIO_EXTS:
+            with open(rp, 'rb') as f:
+                if ext == '.flac':
+                    found = smbm._read_flac_picture_stream(f)
+                elif ext == '.mp3':
+                    found = smbm._read_id3_picture_stream(f)
+                elif ext == '.m4a':
+                    found = smbm._read_mp4_picture(f)
+        if not found:
+            return None
+        fitted = smbm._fit_picture(found[0], found[1], size)
+        if not fitted or len(fitted[0]) > 512 * 1024:
+            return None
+        with _LOCAL_COVER_LOCK:
+            if len(_LOCAL_COVER_BYTES) >= 24 and ckey not in _LOCAL_COVER_BYTES:
+                _LOCAL_COVER_BYTES.pop(next(iter(_LOCAL_COVER_BYTES)), None)
+            _LOCAL_COVER_BYTES[ckey] = fitted
+        return fitted
+    except Exception:
+        return None
+
+
+def _load_local_lyrics(file_path: str) -> list:
+    if not _is_allowed_local_audio(file_path):
+        return []
+    try:
+        rp = Path(file_path).resolve()
+        import thinksmart_smb_music as smbm
+        for suf in ('.lrc', '.LRC'):
+            cand = rp.with_suffix(suf)
+            if cand.is_symlink() or not cand.is_file():
+                continue
+            if cand.stat().st_size <= 512 * 1024:
+                text = smbm._decode_text(cand.read_bytes())
+                lines = subsonic._parse_lrc_lines(text)
+                if lines:
+                    return lines
+                plain = subsonic.lyric_lines(text)
+                if plain:
+                    return plain
+        ext = rp.suffix.lower()
+        text = ''
+        if ext == '.flac':
+            with open(rp, 'rb') as f:
+                text = smbm._read_flac_lyrics(f)
+        elif ext == '.mp3':
+            with open(rp, 'rb') as f:
+                text = smbm._read_id3_lyrics(f)
+        return subsonic.lyric_lines(text) if text else []
+    except Exception:
+        return []
+
+
 def _local_track_gone(t, usb_on=None) -> bool:
     """2026-11-24 Claude：本机 / U 盘歌曲的文件已经不在了（多半是 U 盘拔了）。
     U 盘上的歌只看 U 盘挂没挂着；本机文件夹在系统盘上，直接看文件在不在。"""
@@ -1221,7 +1347,7 @@ def _local_track_gone(t, usb_on=None) -> bool:
     u = t.get('url')
     if not isinstance(u, str) or not u.strip():
         return False
-    if u.startswith(str(USB_MNT_DIR) + '/') or '/Music/usb/' in u:
+    if _is_usb_path(u):
         return not (_usb_mounted() if usb_on is None else usb_on)
     try:
         return not os.path.isfile(u)
@@ -3250,7 +3376,7 @@ def qq_playlist_tracks(dissid: str, limit: int = 160) -> list:
 
 
 def local_lib_sig() -> str:
-    """本机歌曲文件夹（不含 U 盘，U 盘看 usb_sig）有没有变：加歌、删歌、改名都会改文件夹的 mtime。两次 stat，开销很小。"""
+    """本机歌曲文件夹（不含 U 盘，U 盘看 usb_sig）有没有变：加歌、删歌、改名都会改文件夹的 mtime。包含一级非隐藏子目录。"""
     parts = []
     for d in LOCAL_DIRS:
         if d == USB_MNT_DIR:
@@ -3258,6 +3384,23 @@ def local_lib_sig() -> str:
         try:
             st = d.stat()
             parts.append(f'{st.st_ino}:{st.st_mtime_ns}')
+            subs = []
+            try:
+                with os.scandir(d) as it:
+                    for e in it:
+                        if e.name.startswith('.') or e.name.startswith('$') or e.is_symlink():
+                            continue
+                        if e.is_dir(follow_symlinks=False):
+                            try:
+                                ss = e.stat(follow_symlinks=False)
+                                subs.append((e.name, f'{e.name}:{ss.st_ino}:{ss.st_mtime_ns}'))
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+            if subs:
+                subs.sort(key=lambda x: x[0])
+                parts.extend(x[1] for x in subs[:64])
         except OSError:
             parts.append('0')
     return '|'.join(parts)
@@ -3316,6 +3459,8 @@ def search_local(query: str = '', limit: int = 50) -> list:
                 continue
             seen_dirs.add(identity)
             subdirs = []
+            dir_audio = []
+            dir_pics = []
             with os.scandir(directory) as children:
                 for child in children:
                     entries += 1
@@ -3331,38 +3476,75 @@ def search_local(query: str = '', limit: int = 50) -> list:
                             if any(child_rp.is_relative_to(rt) for rt in allowed_roots):
                                 subdirs.append(p)
                             continue
-                        if p.suffix.lower() not in AUDIO_EXTS:
+                        suf_l = p.suffix.lower()
+                        if suf_l in _LOCAL_COVER_IMG_EXTS and not child.is_symlink():
+                            dir_pics.append(p)
+                            continue
+                        if suf_l not in AUDIO_EXTS:
                             continue
                         rp = p.resolve()
                         if not rp.is_file() or not any(rp.is_relative_to(rt) for rt in allowed_roots):
                             continue
-                        if q and q not in p.stem.lower() and not any(
-                            rp.is_relative_to(rt) and q in '/'.join(rp.relative_to(rt).parts).lower()
-                            for rt in allowed_roots
-                        ):
-                            continue
+                        is_usb = _is_usb_path(str(rp))
+                        title, artist = _split_local_filename(p.stem, is_usb)
+                        rel_parent = None
+                        for rt in allowed_roots:
+                            if rp.is_relative_to(rt):
+                                rel_parent = rp.relative_to(rt).parent
+                                break
+                        if rel_parent is None or str(rel_parent) in ('', '.'):
+                            album = 'U盘' if is_usb else '本地音乐'
+                        else:
+                            album = rel_parent.as_posix()
+                        if q:
+                            hay = (p.stem.lower(), title.lower(), artist.lower(), album.lower())
+                            rel_hit = any(
+                                rp.is_relative_to(rt) and q in '/'.join(rp.relative_to(rt).parts).lower()
+                                for rt in allowed_roots
+                            )
+                            if not any(q in h for h in hay) and not rel_hit:
+                                continue
                         st = rp.stat()
                         identity = (st.st_dev, st.st_ino)
                         if identity in seen_files:
                             continue
                         seen_files.add(identity)
-                        out.append({
+                        dir_audio.append({
                             'mid': '',
-                            'title': p.stem,
-                            'artist': 'U盘/本地音乐',
-                            'album': p.parent.name,
+                            'title': title,
+                            'artist': artist,
+                            'album': album,
                             'cover': '',
                             'duration': 0,
-                            'source': 'U盘无损/本地' if '/mnt/usb' in str(rp) else '本地音乐',
+                            'source': 'U盘无损/本地' if is_usb else '本地音乐',
                             'quality': p.suffix.upper().lstrip('.'),
                             'url': str(rp),
                             'headers': {},
                             'is_local': True,
                         })
-                        if len(out) >= scan_cap:
+                        if len(out) + len(dir_audio) >= scan_cap:
                             break
                     except OSError:
                         continue
+            if dir_audio:
+                dir_cov = ''
+                if dir_pics:
+                    try:
+                        import thinksmart_smb_music as smbm
+                        picked = smbm._pick_cover([cp.name for cp in dir_pics])
+                        if picked:
+                            cp = next((x for x in dir_pics if x.name == picked), None)
+                            if cp is not None:
+                                crp = cp.resolve()
+                                if crp.is_file() and any(crp.is_relative_to(rt) for rt in allowed_roots):
+                                    dir_cov = _register_local_cover(crp)
+                    except Exception:
+                        dir_cov = ''
+                if dir_cov:
+                    for tr_item in dir_audio:
+                        tr_item['cover'] = dir_cov
+                        tr_item['thumb'] = dir_cov
+                out.extend(dir_audio)
             if subdirs:
                 subdirs.sort(
                     key=lambda d: (0 if any(h in d.name.lower() for h in music_hints) else 1, d.name.lower()),
@@ -7374,7 +7556,7 @@ class QQMusicEngine:
         sub_name_l = str(sub_pub.get('name') or '').strip().lower()
         fn_name_l = str(nas_pubs['fnmusic'].get('name') or '').strip().lower()
         smb_name_l = str(nas_pubs['smb'].get('name') or '').strip().lower()
-        explicit_local = src_norm in ('local', 'usb') or ('u盘' in raw_ql or ('本地' in raw_ql and not any(w in raw_ql for w in ('广播', '电台', '调频'))))
+        explicit_local = src_norm in ('local', 'usb') or ('u盘' in raw_ql or (any(w in raw_ql for w in ('本地', '本机')) and not any(w in raw_ql for w in ('广播', '电台', '调频'))))
         hint_fnmusic = (
             src_norm in ('fnmusic', 'fnos')
             or bool(re.search(r'(?<![a-z0-9])(?:fnos|fnmusic)(?![a-z0-9])', raw_ql))
@@ -7416,10 +7598,25 @@ class QQMusicEngine:
                 return self.play_radio(matched_radio_id, shuffle=shuf_r, track_index=ep_idx, restart=rst_r)
 
         if explicit_local:
-            lq = re.sub(r'^(?:里的|里|的)+', '', re.sub(r'(?i)u盘|本地', '', q).strip()).strip()
-            if lq.lower() in ('歌', '音乐', '歌曲', '随便', '随机', '好听的歌', 'random'):
+            want_usb = src_norm == 'usb' or 'u盘' in raw_ql
+            want_local_only = (src_norm == 'local' or any(w in raw_ql for w in ('本地', '本机'))) and not want_usb
+            lq = re.sub(r'(?i)(?:u盘|本地|本机)(?:音乐|歌曲|曲库)?', '', q).strip()
+            lq = re.sub(r'^(?:里面的|里面|里的|里|上的|上|中的|中|的)+', '', lq).strip()
+            if lq.lower() in ('歌', '音乐', '歌曲', '曲库', '全部', '所有', '随便', '随机', '好听的歌', 'random'):
                 lq = ''
-            loc = search_local(lq, 500)
+            loc_all = search_local(lq, 500)
+            if want_usb:
+                loc = [t for t in loc_all if _is_usb_path(t.get('url'))]
+                if not loc:
+                    if not _usb_mounted():
+                        return {'ok': False, 'error': 'U盘未插入，请插入 U 盘后再试'}
+                    return {'ok': False, 'error': f'未在 U 盘找到「{lq or "音频文件"}」'}
+            elif want_local_only:
+                loc = [t for t in loc_all if not _is_usb_path(t.get('url'))]
+                if not loc and lq:
+                    loc = loc_all
+            else:
+                loc = loc_all
             if loc:
                 if '随机' in raw_q or '随便' in raw_q or 'random' in raw_ql:
                     random.shuffle(loc)
@@ -7543,8 +7740,10 @@ class QQMusicEngine:
                     tracks = subsonic.search_songs(subsonic._extract_sub_dict(cfg_now, source=_fb_src), q, limit=20)
                     if tracks:
                         break
+        if not tracks and q:
+            tracks = search_local(q, 50)
         if not tracks:
-            return {'ok': False, 'error': f'未在 QQ 音乐或私有曲库找到「{q}」'}
+            return {'ok': False, 'error': f'未在 QQ 音乐、私有曲库或本地曲库找到「{q}」'}
         return self.play_tracks(tracks, 0)
 
     def seek(self, sec: float):
@@ -7762,7 +7961,7 @@ class QQMusicEngine:
                         None,
                     )
                     if playable_idx is None:
-                        on_usb = any(isinstance(x, dict) and str(x.get('url') or '').startswith(str(USB_MNT_DIR) + '/') for x in self.queue)
+                        on_usb = any(isinstance(x, dict) and _is_usb_path(x.get('url')) for x in self.queue)
                         msg = 'U盘已拔出，列表里的歌放不了，插回 U 盘或换首歌吧' if on_usb else '这几首歌的文件已经不在了，换首歌吧'
                         return {'ok': False, 'error': msg, 'message': msg}
                     if playable_idx != self.index:
@@ -7805,7 +8004,7 @@ class QQMusicEngine:
                     return {'ok': False}
                 if 0 <= j_idx < len(self.queue):
                     if _local_track_gone(self.queue[j_idx]):
-                        on_usb = str(self.queue[j_idx].get('url') or '').startswith(str(USB_MNT_DIR) + '/')
+                        on_usb = _is_usb_path(self.queue[j_idx].get('url'))
                         msg = 'U盘已拔出，这首歌放不了，插回 U 盘或换一首吧' if on_usb else '这首歌的文件已经不在了，换一首吧'
                         return {'ok': False, 'error': msg, 'message': msg}
                     was_amb = bool(getattr(self, 'ambient_preset', None))
@@ -7844,7 +8043,7 @@ class QQMusicEngine:
                 usb_on = _usb_mounted() if has_local else True
                 playable = [i for i, x in enumerate(self.queue) if not _local_track_gone(x, usb_on)]
                 if not playable:
-                    on_usb = any(isinstance(x, dict) and str(x.get('url') or '').startswith(str(USB_MNT_DIR) + '/') for x in self.queue)
+                    on_usb = any(isinstance(x, dict) and _is_usb_path(x.get('url')) for x in self.queue)
                     msg = 'U盘已拔出，列表里的歌放不了，插回 U 盘或换首歌吧' if on_usb else '这几首歌的文件已经不在了，换首歌吧'
                     return {'ok': False, 'error': msg, 'message': msg}
                 was_amb = bool(getattr(self, 'ambient_preset', None))
@@ -7891,7 +8090,7 @@ class QQMusicEngine:
                 usb_on = _usb_mounted() if has_local else True
                 playable = [i for i, x in enumerate(self.queue) if not _local_track_gone(x, usb_on)]
                 if not playable:
-                    on_usb = any(isinstance(x, dict) and str(x.get('url') or '').startswith(str(USB_MNT_DIR) + '/') for x in self.queue)
+                    on_usb = any(isinstance(x, dict) and _is_usb_path(x.get('url')) for x in self.queue)
                     msg = 'U盘已拔出，列表里的歌放不了，插回 U 盘或换首歌吧' if on_usb else '这几首歌的文件已经不在了，换首歌吧'
                     return {'ok': False, 'error': msg, 'message': msg}
                 was_amb = bool(getattr(self, 'ambient_preset', None))
@@ -8009,6 +8208,18 @@ class QQMusicEngine:
                 args=(track['subsonic_id'], track.get('artist', ''), track.get('title', ''), gen, nas_src),
                 daemon=True,
             ).start()
+        elif need_lrc and track.get('is_local') and track.get('url'):
+            def _load_local_lrc(u, g):
+                lrc = _load_local_lyrics(u)
+                changed = False
+                with self._lock:
+                    if g == self._gen and lrc != self.lyrics:
+                        self.lyrics = lrc
+                        self.lyrics_seq += 1
+                        changed = True
+                if changed:
+                    self.save_session(defer=True)
+            threading.Thread(target=_load_local_lrc, args=(track['url'], gen), daemon=True).start()
         elif need_lrc and track.get('mid'):
             def _load_lrc(m, g):
                 lrc = qq_lyric(m)
@@ -8052,26 +8263,117 @@ class QQMusicEngine:
                     self._starting_gen = -1
             self._advance_on_eof(gen, force_next=True)
             return
-        if track.get('is_local') and track.get('url') and not track.get('duration'):
-            try:
-                local_p = str(Path(track['url']).resolve())
-                out = subprocess.check_output(
-                    ['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', '--', local_p],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    timeout=2.5,
-                ).strip()
-                dur_f = float(out)
-                if math.isfinite(dur_f) and dur_f > 0:
-                    track['duration'] = max(1, int(round(dur_f)))
-                    with self._lock:
-                        if gen == self._gen and 0 <= self.index < len(self.queue):
-                            self.queue[self.index] = track
-                            self.queue_seq += 1
-                            self._cached_q_seq = 0
-                    self.save_session(defer=True)
-            except Exception:
-                pass
+        if track.get('is_local') and track.get('url'):
+            need_dur = not track.get('duration')
+            need_tags = str(track.get('artist') or '').strip() in ('本地音乐', 'U盘', 'U盘/本地音乐', '')
+            need_cov = not track.get('cover')
+            if need_dur or need_tags or need_cov:
+                def _probe_local_meta(g=gen, orig_url=track['url'], do_dur=need_dur, do_tags=need_tags, do_cov=need_cov):
+                    proc = None
+                    try:
+                        local_p = str(Path(orig_url).resolve())
+                        upd = {}
+                        if do_dur or do_tags:
+                            with self._lock:
+                                if g != self._gen or not self.playing or self.paused:
+                                    return
+                                old_p = getattr(self, '_dur_probe_proc', None)
+                                if old_p is not None:
+                                    with contextlib.suppress(Exception):
+                                        old_p.kill()
+                                    self._dur_probe_proc = None
+                                proc = subprocess.Popen(
+                                    ['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+                                     '-show_entries', 'format=duration:format_tags=title,artist,album:stream=duration',
+                                     '-of', 'json', '--', local_p],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                )
+                                self._dur_probe_proc = proc
+                            try:
+                                out_s, _ = proc.communicate(timeout=4.0)
+                            except subprocess.TimeoutExpired:
+                                with contextlib.suppress(Exception):
+                                    proc.kill()
+                                    proc.communicate(timeout=1.0)
+                                out_s = ''
+                            finally:
+                                with self._lock:
+                                    if getattr(self, '_dur_probe_proc', None) is proc:
+                                        self._dur_probe_proc = None
+                            if out_s:
+                                info = json.loads(out_s)
+                                fmt = info.get('format') or {}
+                                dur_raw = fmt.get('duration')
+                                dur_f = None
+                                try:
+                                    if dur_raw is not None:
+                                        v = float(dur_raw)
+                                        if math.isfinite(v) and v > 0:
+                                            dur_f = v
+                                except (TypeError, ValueError, OverflowError):
+                                    pass
+                                if dur_f is None:
+                                    for strm in info.get('streams') or []:
+                                        if not isinstance(strm, dict):
+                                            continue
+                                        try:
+                                            v = float(strm.get('duration'))
+                                            if math.isfinite(v) and v > 0:
+                                                dur_f = v
+                                                break
+                                        except (TypeError, ValueError, OverflowError):
+                                            continue
+                                if do_dur and dur_f is not None:
+                                    upd['duration'] = max(1, int(round(dur_f)))
+                                if do_tags:
+                                    tags = fmt.get('tags') or {}
+                                    ci_tags = {str(k).lower(): str(v).strip() for k, v in tags.items() if isinstance(v, (str, int, float)) and str(v).strip()}
+                                    if ci_tags.get('artist'):
+                                        upd['artist'] = ci_tags['artist'][:300]
+                                    if ci_tags.get('title'):
+                                        upd['title'] = ci_tags['title'][:300]
+                                    if ci_tags.get('album'):
+                                        upd['album'] = ci_tags['album'][:300]
+                        if do_cov:
+                            ext = Path(local_p).suffix.lower()
+                            has_emb = False
+                            try:
+                                import thinksmart_smb_music as smbm
+                                with open(local_p, 'rb') as f:
+                                    if ext == '.flac':
+                                        has_emb = smbm._read_flac_picture_stream(f) is not None
+                                    elif ext == '.mp3':
+                                        has_emb = smbm._read_id3_picture_stream(f) is not None
+                                    elif ext == '.m4a':
+                                        has_emb = smbm._read_mp4_picture(f) is not None
+                            except Exception:
+                                has_emb = False
+                            if has_emb:
+                                cov_u = _register_local_cover(local_p)
+                                if cov_u:
+                                    upd['cover'] = cov_u
+                                    upd['thumb'] = cov_u
+                        if not upd:
+                            return
+                        changed = False
+                        with self._lock:
+                            if g == self._gen and 0 <= self.index < len(self.queue):
+                                cur_tr = self.queue[self.index]
+                                if isinstance(cur_tr, dict) and cur_tr.get('is_local') and cur_tr.get('url') == orig_url:
+                                    nt = dict(cur_tr)
+                                    for uk, uv in upd.items():
+                                        if nt.get(uk) != uv:
+                                            nt[uk] = uv
+                                            changed = True
+                                    if changed:
+                                        self.queue[self.index] = nt
+                                        self.queue_seq += 1
+                                        self._cached_q_seq = 0
+                        if changed:
+                            self.save_session(defer=True)
+                    except Exception:
+                        pass
+                threading.Thread(target=_probe_local_meta, daemon=True).start()
 
         # Resolve stream URL if needed
         if not track.get('url') and not track.get('is_subsonic'):
@@ -9417,13 +9719,14 @@ def make_app(ctrl_pool=None) -> web.Application:
 
     _SAFE_COVER_RE = re.compile(r'^https?://(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)/', re.I)
     _SUB_COVER_RE = re.compile(r'^/api/music/subsonic/cover/[A-Za-z0-9_.:@%-]+(?:\?(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb))(?:&(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb)))?)?$')
+    _LOCAL_COVER_RE = re.compile(r'^/api/music/local/cover/[0-9a-f]{16}$')
 
     def _safe_cover_url(u: str) -> str:
         if not isinstance(u, str) or not u:
             return ''
         if any(ord(c) <= 0x20 or ord(c) == 0x7f or c == '\\' for c in u):
             return ''
-        if _SAFE_COVER_RE.match(u) or _SUB_COVER_RE.match(u):
+        if _SAFE_COVER_RE.match(u) or _SUB_COVER_RE.match(u) or _LOCAL_COVER_RE.match(u):
             return u
         return ''
 
@@ -9598,9 +9901,14 @@ def make_app(ctrl_pool=None) -> web.Application:
             page = 1
         q_raw = body.get('query', '')
         src = str(body.get('source') or 'all').strip().lower()
-        if src not in ('all', 'qq', 'subsonic', 'fnmusic', 'smb'):
+        if src not in ('all', 'qq', 'subsonic', 'fnmusic', 'smb', 'local'):
             src = 'all'
         loop = asyncio.get_running_loop()
+        if src == 'local':
+            loc_all = await loop.run_in_executor(None, search_local, q_raw, 500)
+            start_i = (page - 1) * limit
+            page_tracks = loc_all[start_i:start_i + limit]
+            return web.json_response({'ok': True, 'tracks': page_tracks, 'page': page, 'has_more': len(loc_all) > start_i + limit, 'source': src})
         cfg = load_config()
         src_cfgs = subsonic.extract_all_sources(cfg)
         active_srcs = [s for s in subsonic.SOURCE_ORDER if subsonic.is_subsonic_active(src_cfgs[s])]
@@ -9613,8 +9921,9 @@ def make_app(ctrl_pool=None) -> web.Application:
             return web.json_response({'ok': True, 'tracks': tracks, 'page': page, 'has_more': len(tracks) >= limit, 'source': src})
 
         qq_coro = loop.run_in_executor(None, qq_search, q_raw, limit, page)
-        if src == 'all' and page == 1 and active_srcs:
+        if src == 'all' and page == 1:
             per_src_lim = min(8, limit) if len(active_srcs) > 1 else min(12, limit)
+            loc_coro = loop.run_in_executor(None, search_local, q_raw, min(8, limit))
             sub_coros = [
                 asyncio.wait_for(
                     loop.run_in_executor(nas_io, subsonic.search_songs, src_cfgs[s], q_raw, per_src_lim, 0, 2.8),
@@ -9622,15 +9931,16 @@ def make_app(ctrl_pool=None) -> web.Application:
                 )
                 for s in active_srcs
             ]
-            all_res = await asyncio.gather(qq_coro, *sub_coros, return_exceptions=True)
-            qq_res, sub_res_list = all_res[0], all_res[1:]
+            all_res = await asyncio.gather(qq_coro, loc_coro, *sub_coros, return_exceptions=True)
+            qq_res, loc_res, sub_res_list = all_res[0], all_res[1], all_res[2:]
             tracks_qq = qq_res if isinstance(qq_res, list) else []
+            tracks_loc = loc_res[:6] if isinstance(loc_res, list) else []
             tracks_sub = []
             per_take = 10 if len(active_srcs) == 1 else 6
             for sr in sub_res_list:
                 if isinstance(sr, list):
                     tracks_sub.extend(sr[:per_take])
-            tracks = tracks_sub[:12] + tracks_qq
+            tracks = tracks_loc + tracks_sub[:12] + tracks_qq
         else:
             tracks = await qq_coro
             tracks_qq = tracks
@@ -9683,13 +9993,14 @@ def make_app(ctrl_pool=None) -> web.Application:
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
-    def _cached_local_500():
+    def _cached_local_500(force: bool = False):
         if search_local is not _ORIG_SEARCH_LOCAL:
             return search_local('', 500)
         sig = (local_lib_sig(), usb_mount_sig())
-        with _LOCAL_ALL_LOCK:
-            if _LOCAL_ALL_CACHE['sig'] == sig and _LOCAL_ALL_CACHE['val'] is not None:
-                return list(_LOCAL_ALL_CACHE['val'])
+        if not force:
+            with _LOCAL_ALL_LOCK:
+                if _LOCAL_ALL_CACHE['sig'] == sig and _LOCAL_ALL_CACHE['val'] is not None:
+                    return list(_LOCAL_ALL_CACHE['val'])
         tracks = search_local('', 500)
         with _LOCAL_ALL_LOCK:
             _LOCAL_ALL_CACHE['sig'] = sig
@@ -9699,6 +10010,7 @@ def make_app(ctrl_pool=None) -> web.Application:
     async def playlists(req):
         force = req.query.get('refresh') == '1'
         refresh_nas = req.query.get('refresh_nas') == '1'
+        refresh_local = req.query.get('refresh_local') == '1'
         loop = asyncio.get_running_loop()
         with _CFG_LOCK:
             cfg = load_config()
@@ -9707,7 +10019,8 @@ def make_app(ctrl_pool=None) -> web.Application:
         src_cfgs = subsonic.extract_all_sources(cfg)
         include_nas = req.query.get('nas') != '0'
         include_qq = req.query.get('qq') != '0'
-        force_bypass = force or (include_nas and refresh_nas)
+        force_local = force or refresh_local or refresh_nas
+        force_bypass = force or refresh_local or (include_nas and refresh_nas)
         sub_tasks = [
             (
                 loop.run_in_executor(nas_io, subsonic.get_playlists, src_cfgs[sid], 3.5, refresh_nas)
@@ -9719,7 +10032,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         gathered = await asyncio.gather(
             loop.run_in_executor(None, (lambda: qq_user_playlists(force=True)) if force else qq_user_playlists)
             if include_qq else asyncio.sleep(0, result=[]),
-            loop.run_in_executor(None, _cached_local_500),
+            loop.run_in_executor(None, _cached_local_500, force_local),
             *sub_tasks,
         )
         pls, usb, sub_results = gathered[0], gathered[1], gathered[2:]
@@ -10421,7 +10734,18 @@ def make_app(ctrl_pool=None) -> web.Application:
     app.router.add_post('/api/music/subsonic/config', subsonic_config_api)
     app.router.add_post('/api/music/subsonic/test', subsonic_test_api)
     app.router.add_get('/api/music/subsonic/albums', subsonic_albums_api)
+    async def local_cover_api(req):
+        tok = req.match_info.get('token', '')
+        res = await asyncio.get_running_loop().run_in_executor(None, _read_local_cover_bytes, tok)
+        if not res:
+            return web.Response(status=404)
+        return web.Response(
+            body=res[0], content_type=res[1],
+            headers={'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff'},
+        )
+
     app.router.add_get('/api/music/subsonic/cover/{cover_id}', subsonic_cover_api)
+    app.router.add_get('/api/music/local/cover/{token}', local_cover_api)
     app.router.add_get('/api/music/radio', radio_list_api)
     app.router.add_get('/api/music/radio/emblem/{id}.svg', radio_emblem_api)
     app.router.add_get('/api/music/radio/episodes', radio_episodes_api)

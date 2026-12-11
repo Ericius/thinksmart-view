@@ -2303,12 +2303,24 @@
     const st = [], add = (c, v) => st.push(`var(--wc-${c}) ${(v / 14.4).toFixed(1)}%`);
     for (const { noon, half, twi } of skies) {
       if (half >= 720) return 'var(--wc-day)';
-      if (twi) add('night', noon - twi);
+      const lo = noon - 720, hi = noon + 720;
+      const tLo = Math.max(lo, noon - twi), tHi = Math.min(hi, noon + twi);
+      if (twi >= 720) {
+        add('twi', lo);
+      } else if (twi > 0) {
+        add('night', tLo);
+      }
       if (half) {
         const k = Math.min(40, half);
         add('twi', noon - half); add('day', noon - half + k); add('day', noon + half - k); add('twi', noon + half);
-      } else if (twi) add('twi', noon);
-      if (twi) add('night', noon + twi);
+      } else if (twi) {
+        add('twi', noon);
+      }
+      if (twi >= 720) {
+        add('twi', hi);
+      } else if (twi > 0) {
+        add('night', tHi);
+      }
     }
     return st.length ? `linear-gradient(90deg, ${st.join(', ')})` : 'var(--wc-night)';
   }
@@ -2355,15 +2367,33 @@
 
   // ---- 各城市天气：接天气插件，本地那张和主页是同一份。页面开着才要，10 分钟问一次本机（服务端自己有缓存） ----
   let wcWxBusy = false;
+  const wcWxTried = new Set();
   async function wcLoadWeather(force) {
     const age = Date.now() - stTool.wcWxAt;
     if (wcWxBusy || !wcSyncActivePage() || stTool.wcView === 'add') return;
-    if (!force && age < 600000 && (age < 15000 || stTool.wcCities.every(tz => stTool.wcWx[tz]))) return;
+    if (typeof pluginOn === 'function' && !pluginOn('weather')) {
+      const had = Object.keys(stTool.wcWx).length > 0;
+      if (had) {
+        stTool.wcWx = {};
+        wcWxTried.clear();
+        stTool.wcWxAt = 0;
+        updateWcTimes();
+      }
+      return;
+    }
+    const hasUntried = stTool.wcCities.some(tz => !wcWxTried.has(tz));
+    const allHave = stTool.wcCities.every(tz => stTool.wcWx[tz]);
+    if (!force && !hasUntried) {
+      if (allHave ? age < 600000 : age < 300000) return;
+    }
     wcWxBusy = true;
     stTool.wcWxAt = Date.now();
+    const reqCities = stTool.wcCities.slice();
     try {
       const j = await apiGetCached('/api/home/worldclock/weather');
-      if (j && j.items) stTool.wcWx = j.items;
+      if (j && j.on === false) stTool.wcWx = {};
+      else if (j && j.items) stTool.wcWx = j.items;
+      reqCities.forEach(tz => wcWxTried.add(tz));
     } catch (e) { stTool.wcWxAt -= 540000; }      // 没拿到：一分钟后再试
     wcWxBusy = false;
     if (wcSyncActivePage()) updateWcTimes();
@@ -2409,8 +2439,11 @@
     try {
       const r = await api('/api/home/worldclock', payload);
       tlGetEtags.delete('/api/home/worldclock');
+      tlGetEtags.delete('/api/home/worldclock/weather');
       if (seq !== wcSaveSeq) return null;
       if (r && Array.isArray(r.cities)) {
+        const keep = new Set(r.cities);
+        for (const tz of [...wcWxTried]) if (!keep.has(tz)) wcWxTried.delete(tz);
         stTool.wcCities = r.cities.slice();
         stTool.wcHour12 = !!r.hour12;
         if (!stTool.wcCities.length) stTool.wcManage = false;
@@ -2548,14 +2581,15 @@
     glow.addColorStop(0, 'rgba(255,214,110,.75)'); glow.addColorStop(1, 'rgba(255,214,110,0)');
     g.fillStyle = glow; g.beginPath(); g.arc(s.x, s.y, sr * 3.4, 0, 7); g.fill();
     g.fillStyle = '#ffd86b'; g.beginPath(); g.arc(s.x, s.y, sr, 0, 7); g.fill();
-    g.lineWidth = 2;
+    const sx = W / cv.clientWidth, sy = H / (cv.clientHeight || H);
+    g.lineWidth = 2 * Math.max(1, sx);
     for (const p of wcPins) {
       const b = p.box, ex = Math.max(b.x + 6, Math.min(b.x + b.w - 6, p.x)), ey = Math.max(b.y + 6, Math.min(b.y + b.h - 6, p.y));
-      g.strokeStyle = pal.line; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(ex, ey); g.stroke();
+      g.strokeStyle = pal.line; g.beginPath(); g.moveTo(p.x * sx, p.y * sy); g.lineTo(ex * sx, ey * sy); g.stroke();
     }
     for (const p of wcPins) {
-      g.fillStyle = pal.ring; g.beginPath(); g.arc(p.x, p.y, 7, 0, 7); g.fill();
-      g.fillStyle = pal.pin; g.beginPath(); g.arc(p.x, p.y, 5, 0, 7); g.fill();
+      g.fillStyle = pal.ring; g.beginPath(); g.arc(p.x * sx, p.y * sy, 7 * sx, 0, 7); g.fill();
+      g.fillStyle = pal.pin; g.beginPath(); g.arc(p.x * sx, p.y * sy, 5 * sx, 0, 7); g.fill();
     }
   }
 
@@ -2633,7 +2667,7 @@
       const css = wcBandCss(axis ? [-1, 0, 1, 2].map(k => {
         const dn = Math.floor((t0 + x.offsetMin * 60000) / 86400000) + k, s = wcSky(tz, dn, x.offsetMin);
         return { ...s, noon: s.noon + dn * 1440 - x.offsetMin - t0 / 60000 };
-      }) : [sky]);
+      }) : [-1, 0, 1].map(k => ({ ...sky, noon: sky.noon + k * 1440 })));
       if (band._bg !== css) { band._bg = css; band.style.background = css; }
       band.firstElementChild.style.left = `${(axis ? (date.getTime() - t0) / 864000 : x.mins / 14.4).toFixed(2)}%`;
     }
@@ -2928,7 +2962,7 @@
         const r = await postWorldClock({ action: exists ? 'remove' : 'add', tz });
         if (!r || !wcSyncActivePage()) return;
         toast(exists ? `已移除 ${wcCityMeta(tz).zh}` : `已添加 ${wcCityMeta(tz).zh}`);
-        if (stTool.wcView === 'clocks') {
+        if (stTool.wcView !== 'add') {
           renderWcPane({ keep: true });
           return;
         }
@@ -2973,19 +3007,27 @@
       const r = await postWorldClock({ action: 'reset' });
       if (r && wcSyncActivePage()) renderWcPane();
     });
+    let wcManageBusy = false;
     if ($('wcGrid')) $('wcGrid').addEventListener('click', async e => {
+      if (wcManageBusy) return;
       const del = e.target.closest('[data-wcdel]');
       if (del) {
-        const tz = del.dataset.wcdel;
-        const r = await postWorldClock({ action: 'remove', tz });
-        if (r && wcSyncActivePage()) { toast(`已移除 ${wcCityMeta(tz).zh}`); renderWcPane({ keep: true }); }
+        wcManageBusy = true;
+        try {
+          const tz = del.dataset.wcdel;
+          const r = await postWorldClock({ action: 'remove', tz });
+          if (r && wcSyncActivePage()) { toast(`已移除 ${wcCityMeta(tz).zh}`); renderWcPane({ keep: true }); }
+        } finally { wcManageBusy = false; }
         return;
       }
       const mv = e.target.closest('[data-wcmv]');
       if (mv && !mv.disabled) {
-        const where = mv.dataset.wcto === undefined ? { dir: +mv.dataset.wcdir } : { to: +mv.dataset.wcto };
-        const r = await postWorldClock({ action: 'move', tz: mv.dataset.wcmv, ...where });
-        if (r && wcSyncActivePage()) renderWcPane({ keep: true });
+        wcManageBusy = true;
+        try {
+          const where = mv.dataset.wcto === undefined ? { dir: +mv.dataset.wcdir } : { to: +mv.dataset.wcto };
+          const r = await postWorldClock({ action: 'move', tz: mv.dataset.wcmv, ...where });
+          if (r && wcSyncActivePage()) renderWcPane({ keep: true });
+        } finally { wcManageBusy = false; }
       }
     });
   }
@@ -3026,6 +3068,10 @@
 
   window.resetWorldClockPreview = () => {
     stTool.wcAt = 0;
+  };
+  window.syncWorldClockTheme = () => {
+    wcMapImg = null;
+    if (wcSyncActivePage() && $('wcMap')) wcDrawMap(wcTargetDate().getTime());
   };
   window.addEventListener('resize', () => {      // 转屏：地图换尺寸，标签重新找位置
     if (wcSyncActivePage() && $('wcMap')) { wcLayoutPins(); updateWcTimes(); }

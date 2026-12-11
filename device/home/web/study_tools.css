@@ -573,7 +573,7 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
   --pc: var(--sv);
   min-width: 0; min-height: 0; padding: 14px 20px; border-radius: 26px; background: var(--inset);
   box-shadow: inset 0 0 0 1px var(--line); contain: layout paint;
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-content: space-between;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-content: space-between;
   grid-template-areas: "name diff" "time wx" "date stat" "band band" "sun sun";
 }
 .wc-card.day { --pc: var(--ms); background: var(--card); }
@@ -584,7 +584,7 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
 .wc-city { font-size: 28px; line-height: var(--nh, 36px); font-weight: 700; color: var(--t1); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .wc-name.long .wc-city { font-size: 24px; }
 .wc-country { font-size: 16px; font-weight: 400; color: var(--t2); }
-.wc-diff { grid-area: diff; justify-self: end; font-size: 20px; line-height: 36px; font-weight: 700; color: var(--t2); white-space: nowrap; }
+.wc-diff { grid-area: diff; justify-self: end; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 20px; line-height: 36px; font-weight: 700; color: var(--t2); white-space: nowrap; }
 .wc-card.is-local .wc-diff { color: var(--wc-ink); }
 .wc-time { grid-area: time; align-self: center; display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; color: var(--t1); }
 .wc-hm { font-size: 96px; line-height: 88px; font-weight: 700; letter-spacing: -2px; }
@@ -592,7 +592,7 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
 .wc-ampm { font-size: 20px; font-weight: 700; color: var(--t2); }
 .wc-ampm:empty { display: none; }
 /* 天气：图标 + 气温，下面是天气和最低~最高气温；图标和主页一套。没有天气时 .none，画太阳或月亮 */
-.wc-wx { grid-area: wx; align-self: center; justify-self: end; display: grid; grid-template-columns: auto auto; grid-template-areas: "i t" "l l"; align-items: center; justify-content: end; justify-items: end; column-gap: 6px; max-width: 106px; white-space: nowrap; }
+.wc-wx { grid-area: wx; align-self: center; justify-self: end; display: grid; grid-template-columns: auto auto; grid-template-areas: "i t" "l l"; align-items: center; justify-content: end; justify-items: end; column-gap: 4px; max-width: 116px; white-space: nowrap; }
 .wc-wx-i { grid-area: i; width: 44px; height: 44px; }
 .wc-wx-i svg { display: block; width: 100%; height: 100%; }
 .wc-wx-t { grid-area: t; font-size: 28px; line-height: 44px; font-weight: 700; color: var(--t1); }
@@ -660,7 +660,7 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
 
 /* 昼夜地图：横屏一整张；竖屏下面接一列城市 */
 .wc-map-card { flex: 1; min-height: 0; padding: 14px 20px; gap: 10px; align-items: center; justify-content: center; }
-.wc-map { position: relative; width: 1152px; height: 440px; flex: none; }
+.wc-map { position: relative; width: 1152px; max-width: 100%; height: 440px; flex: none; }
 .wc-map canvas { display: block; width: 100%; height: 100%; border-radius: 18px; }
 .wc-pin {
   position: absolute; display: flex; align-items: baseline; gap: 8px; padding: 4px 12px; border-radius: 12px; white-space: nowrap;
@@ -796,7 +796,7 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
   /* 一个城市一行；长条和下面滑块的轨道左右对齐（都比卡片内容窄 16px），竖线上下连成一条 */
   .wc-grid.rows { --wc-cols: 1; gap: 10px; flex: 1 1 0; min-height: calc(var(--wc-n, 1) * 88px - 10px); grid-auto-rows: minmax(78px, 112px); align-content: start; }
   .rows .wc-card { padding: 8px 20px 12px; border-radius: 18px; column-gap: 12px; grid-template-areas: "name diff wx date time" "band band band band band"; grid-template-columns: auto minmax(0, 1fr) auto auto auto; }
-  .rows .wc-card { --nh: 40px; } .rows .wc-city { font-size: 24px; }
+  .rows .wc-card { --nh: 40px; } .rows .wc-name { max-width: 200px; } .rows .wc-country { display: none; } .rows .wc-city { font-size: 24px; }
   .rows .wc-wx { grid-template-areas: "i t"; width: 84px; justify-content: start; column-gap: 4px; } .rows .wc-wx-l { display: none; }
   .rows .wc-wx-i { width: 36px; height: 36px; } .rows .wc-wx-t { font-size: 20px; line-height: 40px; }
   .rows .wc-diff { justify-self: start; align-self: center; font-size: 16px; line-height: 40px; }

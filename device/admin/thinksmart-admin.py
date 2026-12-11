@@ -1064,7 +1064,7 @@ def _incoming(base: Path, name: str) -> Path:
 
 
 def _touch_local_sig(key: str, base: Path) -> None:
-    if key in ('local', 'hub') and base is not None:
+    if key in ('local', 'hub', 'usb') and base is not None:
         with contextlib.suppress(OSError):
             os.utime(base, None)
 
@@ -3763,14 +3763,32 @@ class Admin:
             os.rmdir(p)
         except OSError:
             raise ApiError('文件夹里还有东西，先把歌删掉或移走', 409)
+        _touch_local_sig(key, root_base(key))
         self._invalidate_songs_cache()
         return jok()
 
     @staticmethod
-    def _track(key: str, p: Path, base: Path) -> dict:
+    def _split_name(stem: str, key: str) -> tuple[str, str]:
+        raw = str(stem or '').strip()
+        parts = [pt.strip() for pt in re.split(r'\s+[-–—]\s+', raw) if pt.strip()]
+        if len(parts) >= 2:
+            artist = re.sub(r'^\d{1,3}[.\s、]+(?=\S)', '', parts[0]).strip() or parts[0]
+            return ' - '.join(parts[1:]), artist
+        return raw, ('U盘' if key == 'usb' else '本地音乐')
+
+    @classmethod
+    def _track(cls, key: str, p: Path, base: Path) -> dict:
         folder = p.parent
-        return {'title': p.stem, 'artist': 'U盘' if key == 'usb' else '本地音乐',
-                'album': folder.name if folder != base else ('U盘' if key == 'usb' else '本地音乐'),
+        title, artist = cls._split_name(p.stem, key)
+        if folder == base:
+            album = 'U盘' if key == 'usb' else '本地音乐'
+        else:
+            try:
+                album = folder.relative_to(base).as_posix()
+            except ValueError:
+                album = folder.name
+        return {'title': title, 'artist': artist,
+                'album': album,
                 'source': 'U盘无损/本地' if key == 'usb' else '本地音乐', 'quality': p.suffix[1:].upper(),
                 'url': str(p), 'is_local': True, 'duration': 0, 'cover': ''}
 
@@ -3809,10 +3827,7 @@ class Admin:
         if p.name not in names:
             names.append(p.name)
         idx = names.index(p.name)
-        album = folder.name if folder != base else ('U盘' if key == 'usb' else '本地音乐')
-        tracks = [{'title': os.path.splitext(n)[0], 'artist': 'U盘' if key == 'usb' else '本地音乐', 'album': album,
-                   'source': 'U盘无损/本地' if key == 'usb' else '本地音乐', 'quality': os.path.splitext(n)[1][1:].upper(),
-                   'url': str(folder / n), 'is_local': True, 'duration': 0, 'cover': ''} for n in names]
+        tracks = [self._track(key, folder / n, base) for n in names]
         if len(tracks) > 200:
             start = max(0, min(idx - 100, len(tracks) - 200))
             tracks, idx = tracks[start:start + 200], idx - start

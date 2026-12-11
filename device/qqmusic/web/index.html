@@ -2329,7 +2329,7 @@ function safeImg(u) {
   if (typeof u !== 'string') return '';
   const s = u.trim();
   if (/[\x00-\x20\x7f\\]/.test(s)) return '';
-  return /^(?:https?:\/\/(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|\/api\/music\/radio\/emblem\/[A-Za-z0-9_-]+\.svg$|\/api\/music\/subsonic\/cover\/[A-Za-z0-9_.:@%-]+(?:\?(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb))(?:&(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb)))?)?$)/i.test(s) ? s : '';
+  return /^(?:https?:\/\/(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|\/api\/music\/radio\/emblem\/[A-Za-z0-9_-]+\.svg$|\/api\/music\/local\/cover\/[0-9a-f]{16}$|\/api\/music\/subsonic\/cover\/[A-Za-z0-9_.:@%-]+(?:\?(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb))(?:&(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb)))?)?$)/i.test(s) ? s : '';
 }
 
 // Playlist names from the backend carry a leading emoji (e.g. "❤️ 我喜欢"); strip it for the cleaner card UI.
@@ -2397,6 +2397,7 @@ function switchTab(tab) {
   }
   if (tab === 'library') {
     if (!libraryLoaded) {
+      if (myUsbTracks.length > 0 || ['local', 'usb'].includes(libSource)) renderLibraryView(false);
       loadLibrary(false);
     } else {
       renderLibraryView(false);
@@ -2870,6 +2871,7 @@ async function pollStatus(force = false, allowHidden = false) {
               libSourceUserPicked = true;
               libFolder = '';
             }
+            libLocalOnlyNext = true;
             loadLibrary(true);
           }
         }
@@ -2885,6 +2887,7 @@ async function pollStatus(force = false, allowHidden = false) {
         } else if (st.usb_sig === '0' && selectedPlId === 'usb') {
           selectedPlId = '';
         }
+        libLocalOnlyNext = true;
         loadLibrary(true);
       }
     }
@@ -2898,6 +2901,7 @@ async function pollStatus(force = false, allowHidden = false) {
           if (!isPageActive()) { localSigTimer = 0; libraryLoaded = false; return; }
           if (loadingLibrary) { localSigTimer = setTimeout(again, 2000); return; }
           localSigTimer = 0;
+          libLocalOnlyNext = true;
           loadLibrary(true);
         }, 4000);
       }
@@ -3378,25 +3382,40 @@ function updateMineBackBtn() {
   if (b) b.style.display = String(selectedPlId || '').startsWith('subsonic:album:') ? 'inline-flex' : 'none';
 }
 
-let loadingMine = false, mineReqSeq = 0, plReqSeq = 0, mineRetryAfter = 0, libraryLoaded = false, loadingLibrary = false, libMetaReqSeq = 0, libRetryAfter = 0;
+let loadingMine = false, mineReqSeq = 0, plReqSeq = 0, mineRetryAfter = 0, libraryLoaded = false, loadingLibrary = false, libMetaReqSeq = 0, libRetryAfter = 0, libLocalOnlyNext = false;
 const plTracksCache = new Map(), topTracksCache = new Map();
 const tracksSig = ts => (ts || []).map(t => t.mid || t.url || t.title || '').join('\x1f');
 function _applyLocalAndUsbPayload(data) {
   myUsbTracks = data.usb_tracks || [];
   myLocalTracks = myUsbTracks.filter(t => !isUsbTrack(t));
   myUsbOnlyTracks = myUsbTracks.filter(isUsbTrack);
-  myUsbMounted = !!(data.usb_mounted || myUsbOnlyTracks.length > 0 || (lastUsbSig && lastUsbSig !== '0'));
+  myUsbMounted = typeof data.usb_mounted === 'boolean'
+    ? (data.usb_mounted || myUsbOnlyTracks.length > 0)
+    : !!(myUsbOnlyTracks.length > 0 || (lastUsbSig && lastUsbSig !== '0'));
 }
 async function loadLibrary(forceRefresh = false) {
-  if (!forceRefresh && (loadingLibrary || libraryLoaded)) return;
-  if (forceRefresh) {
+  const localOnly = libLocalOnlyNext;
+  libLocalOnlyNext = false;
+  if (!forceRefresh && !localOnly && (loadingLibrary || libraryLoaded)) return;
+  if (forceRefresh && !localOnly) {
     plTracksCache.clear();
     for (const s of NAS_SOURCE_ORDER) subAlbumsCacheBySrc[s] = { list: [], sort: '' };
   }
-  const quiet = !forceRefresh && libWasScanning;      // only following the progress: leave the list on screen alone
+  const quiet = !forceRefresh && !localOnly && libWasScanning;      // only following the progress: leave the list on screen alone
   const reqSeq = ++libMetaReqSeq;
   loadingLibrary = true;
   try {
+    if (localOnly) {
+      const res = await api('/api/music/playlists?qq=0&nas=0&refresh_local=1', null, 8000);
+      if (reqSeq !== libMetaReqSeq) return;
+      const data = res && res.data ? res.data : res;
+      if (!data || data.error) throw new Error((data && data.error) || 'library local failed');
+      _applyLocalAndUsbPayload(data);
+      renderSearchSourceChips();
+      renderLibrarySourceCards();
+      if (currentTab === 'library' && !isNasNetSource(libSource)) renderLibraryView(false);
+      return;
+    }
     const params = forceRefresh ? 'qq=0&refresh_nas=1' : 'qq=0';
     const res = await apiCached('localLibrary', `/api/music/playlists?${params}`, 8000, forceRefresh);
     if (reqSeq !== libMetaReqSeq) return;
@@ -3486,6 +3505,7 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
       document.getElementById('curPlTitle').textContent = '我喜欢';
       document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">没有找到 QQ 音乐歌单</div>';
     }
+    renderSearchSourceChips();
     renderLibrarySourceCards();
     if (currentTab === 'library' && !isNasNetSource(libSource)) renderLibFiles(libSource);
     updateAccountUi(state.user_profile);
@@ -4074,7 +4094,7 @@ function renderLibFiles(kind) {
         ? '支持 MP3 / FLAC / WAV / M4A / AAC / OGG / OPUS / WMA，请确认音频文件没有放在隐藏目录中。'
         : '将存有音乐的 U盘插入机身底部 Type-C OTG 扩展坞后，曲目会自动识别并展示在这里。'}</p>
       <div class="lib-empty-acts">
-        <button type="button" class="btn-ghost" onclick="loadLibrary(true)"><svg class="i"><use href="#i-refresh"/></svg>重新扫描 U盘</button>
+        <button type="button" class="btn-ghost" onclick="libLocalOnlyNext=true;loadLibrary(true)"><svg class="i"><use href="#i-refresh"/></svg>重新扫描 U盘</button>
       </div>
     </div>`;
   } else {
@@ -4083,7 +4103,7 @@ function renderLibFiles(kind) {
       <h3>本机曲库目录还是空的</h3>
       <p>你可以通过电脑/手机打开设备管理后台，将 MP3、FLAC、WAV 无损歌曲上传到设备本机目录永久离线播放。</p>
       <div class="lib-empty-acts">
-        <button type="button" class="btn-ghost" onclick="loadLibrary(true)"><svg class="i"><use href="#i-refresh"/></svg>刷新目录</button>
+        <button type="button" class="btn-ghost" onclick="libLocalOnlyNext=true;loadLibrary(true)"><svg class="i"><use href="#i-refresh"/></svg>刷新目录</button>
       </div>
     </div>`;
   }
@@ -4108,6 +4128,7 @@ function refreshLibraryView() {
       return;
     }
   }
+  if (!isNasNetSource(libSource)) libLocalOnlyNext = true;
   loadLibrary(true);
 }
 
@@ -4288,12 +4309,16 @@ function renderSearchSourceChips() {
   const box = document.getElementById('searchSourceChips');
   if (!box) return;
   const activeNets = NAS_SOURCE_ORDER.filter(s => myNasSources[s] && myNasSources[s].active);
-  if (!activeNets.length) {
+  const hasLocal = myUsbTracks.length > 0;
+  if (!activeNets.length && !hasLocal) {
     box.style.display = 'none';
-    if (NAS_SOURCE_ORDER.includes(searchSource)) searchSource = 'all';
+    if (NAS_SOURCE_ORDER.includes(searchSource) || searchSource === 'local') searchSource = 'all';
     return;
   }
   if (NAS_SOURCE_ORDER.includes(searchSource) && !activeNets.includes(searchSource)) {
+    searchSource = 'all';
+  }
+  if (searchSource === 'local' && !hasLocal) {
     searchSource = 'all';
   }
   box.style.display = 'flex';
@@ -4302,12 +4327,13 @@ function renderSearchSourceChips() {
     const sname = cleanName((myNasSources[s] && myNasSources[s].name) || NAS_DEFAULT_NAMES[s]);
     items.push([s, `只搜 ${sname}`]);
   }
+  if (hasLocal) items.push(['local', '只搜 本地/U盘']);
   items.push(['qq', '只搜 QQ 音乐']);
   box.innerHTML = items.map(([k, lbl]) => `<button type="button" class="chip${searchSource === k ? ' active' : ''}" onclick="setSearchSource('${k}')">${esc(lbl)}</button>`).join('');
 }
 
 function setSearchSource(src) {
-  if (!['all', 'qq', 'subsonic', 'fnmusic', 'smb'].includes(src) || searchSource === src) return;
+  if (!['all', 'qq', 'subsonic', 'fnmusic', 'smb', 'local'].includes(src) || searchSource === src) return;
   searchSource = src;
   renderSearchSourceChips();
   if ((document.getElementById('searchInput').value || '').trim()) {

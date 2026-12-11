@@ -115,6 +115,9 @@ class WorldClockStaticAndPluginTests(unittest.TestCase):
         self.assertIn("'home/worldclock.json'", ADMIN_PY.read_text('utf-8'))
 
         if FAST_TIME_PY.is_file():
+            xz_root = str(FAST_TIME_PY.parents[2])
+            if xz_root not in sys.path:
+                sys.path.insert(0, xz_root)
             ft = _load_mod('ts_fast_time_wc_test', FAST_TIME_PY)
             from datetime import datetime
             sample_now = datetime.now().astimezone()
