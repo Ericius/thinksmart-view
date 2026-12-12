@@ -588,6 +588,9 @@ class ClashTests(Base):
         self.assertEqual(r.status, 204)
         r = await self.client.put('/admin/api/clash/configs?force=true', json={'path': '', 'payload': ''}, headers=self.hdr())
         self.assertEqual(r.status, 200)
+        r = await self.client.post('/admin/api/clash/configs/geo', json={}, headers=self.hdr())
+        self.assertEqual(r.status, 200)
+        self.assertEqual(self.seen[-1]['path'], '/configs/geo')
 
     async def test_wrong_secret_reported(self):
         self.admin.secret = 'wrong'
@@ -946,10 +949,15 @@ class Round65AdminAuditTests(Base):
         r_bad = await self.client.patch('/admin/api/clash/rules/disable', json={'evil': 'x'}, headers=self.hdr())
         self.assertEqual(r_bad.status, 403)
 
-        # config.js self-heals stale endpointList
+        # config.js self-heals stale endpointList, seeds raw selectedEndpoint + window.metacubexd, skips /setup, and syncs cmyk/night themes
         r_cfg = await self.client.get('/admin/clash-ui/config.js')
         cfg_txt = await r_cfg.text()
         self.assertIn("localStorage.removeItem('endpointList')", cfg_txt)
+        self.assertIn('window.metacubexd', cfg_txt)
+        self.assertIn("localStorage.setItem('selectedEndpoint', String(hit.id))", cfg_txt)
+        self.assertNotIn("JSON.stringify(hit.id)", cfg_txt)
+        for tok in ("'cmyk'", "'night'", 'window.tsSetTheme', 'StorageEvent', '#/setup'):
+            self.assertIn(tok, cfg_txt)
 
     async def test_ambient_sound_status_and_embed_ack_safety(self):
         await self.login()
@@ -967,8 +975,10 @@ class Round65AdminAuditTests(Base):
 
         # Verify page & intercom embed invariants
         adm_html = open(ADMIN_HTML, encoding='utf-8').read()
-        for tok in ('showConnErr', 'bootSession', 'closeClashFull', 'clashStopTimers'):
+        for tok in ('showConnErr', 'bootSession', 'closeClashFull', 'clashStopTimers',
+                    'openClashFull', 'pushClashTheme', "'cmyk'", "'night'"):
             self.assertIn(tok, adm_html)
+        self.assertNotIn('clashMain', adm_html)
         ic_src = open(INTERCOM_PY, encoding='utf-8').read()
         self.assertIn("$('msgBox').offsetParent !== null", ic_src)
         self.assertIn('_msgVisibleInEmbed()', ic_src)
@@ -2276,7 +2286,7 @@ class SettingsConsoleTests(Base):
             'ttsEdgeVolume', 'asrSherpaHwScore', 'sessStopNotifyEn', 'sessEndPromptAi',
             'studyShutterWarn', 'devShutterWarnNote', 'devDeskTimerBar', 'btnStopDeskTimer',
             'btnAbortVoice', 'qqSleepBox', 'qqSleepSoundSel', 'qqSleepVolInp',
-            'btnStartQqSleep', 'btnStopQqSleep', 'updClashGeo', 'clashFindProc',
+            'btnStartQqSleep', 'btnStopQqSleep', 'clashFull', 'fb-clash',
         ):
             self.assertIn(f'id="{dom_id}"', html, dom_id)
         self.assertIn('支持 10 家云端/兼容网关', html)
@@ -2439,8 +2449,8 @@ class SettingsConsoleTests(Base):
         for marker in (
             'id="btnTestVoiceWeather"',
             'id="qqPlayModeSel"', 'id="sysHwStats"', 'id="hwDiskFree"', 'id="hwMemAvail"',
-            'id="hwCpuTemp"', 'id="hwUptime"', 'id="tutStatsSub"', 'data-ndelay=',
-            'function getEffectiveVendorCfg(', 'function testSingleNode(',
+            'id="hwCpuTemp"', 'id="hwUptime"', 'id="tutStatsSub"', 'openClashFull',
+            'function getEffectiveVendorCfg(',
             'clear_metaso_key:', 'clear_amap_key:', 'clear_secret:', 'vendor_drafts:',
             "'btnPullHubTts'",
         ):

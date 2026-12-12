@@ -168,7 +168,7 @@ main { flex: 1; min-width: 0; }
 
 /* ---------- cards ---------- */
 .card { background: var(--surface); border: 1px solid var(--edge); border-radius: 22px; padding: 16px; }
-.view > .card + .card, .view > div > .card + .card, #groupCards > .card, #groupCards > details { margin-top: 12px; }
+.view > .card + .card, .view > div > .card + .card { margin-top: 12px; }
 .card-hd { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 32px; }
 .card-hd h2 { margin: 0; font-size: 17px; line-height: 1.3; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .card-hd .sub { font-size: 13px; color: var(--muted); }
@@ -278,29 +278,10 @@ details.trash > summary h2 { margin: 0; font-size: 17px; line-height: 1.3; grid-
 details.trash > summary .chev { transition: transform .2s; color: var(--dim); }
 details.trash[open] > summary .chev { transform: rotate(90deg); }
 /* ---------- clash ---------- */
-.route { margin-top: 10px; font-size: 14px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
-.route b { color: var(--text); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 12px; }
 .stat { background: var(--surface-2); border-radius: 14px; padding: 10px 12px; }
 .stat span { display: block; font-size: 13px; color: var(--muted); }
 .stat b { display: block; font-size: 18px; line-height: 1.35; font-variant-numeric: tabular-nums; }
-.mode-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
-.mode-hint { font-size: 13px; color: var(--muted); }
-.nodes { margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
-.node {
-  display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 12px; border-radius: 14px; text-align: left;
-  border: 1px solid var(--edge); background: var(--surface-2); color: var(--text);
-}
-.node .nm { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; line-height: 1.35; }
-.node .nm small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
-.node.on { background: var(--acc-soft); color: var(--acc-ink); border-color: transparent; box-shadow: inset 0 0 0 2px var(--accent); }
-.node.on .nm small { color: var(--acc-ink); }
-.node:disabled { cursor: default; }
-.lat { font-size: 13px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--surface); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.lat.ok { background: var(--ok-soft); color: var(--ok-ink); }
-.lat.warn { background: var(--warn-soft); color: var(--warn-ink); }
-.lat.bad { background: var(--bad-soft); color: var(--bad-ink); }
-.node:not(:disabled) .lat[data-ndelay] { cursor: pointer; }
 .note { margin-top: 12px; padding: 12px 14px; border-radius: 14px; background: var(--surface-2); color: var(--muted); font-size: 13px; line-height: 1.6; }
 .note.warn { background: var(--warn-soft); color: var(--warn-ink); }
 .disk-bar { display: flex; height: 12px; border-radius: 99px; overflow: hidden; background: var(--surface-2); gap: 1px; margin-top: 8px; }
@@ -308,9 +289,17 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .disk-leg { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .disk-leg span { display: inline-flex; align-items: center; gap: 5px; }
 .disk-leg u { display: inline-block; width: 8px; height: 8px; border-radius: 50%; text-decoration: none; }
-.fullpanel-bar { display: flex; align-items: center; gap: 10px; padding: 8px 16px; min-height: 56px; }
-#clashFull .frame-box { height: calc(100vh - var(--tb) - 56px); height: calc(100dvh - var(--tb) - 56px); }
-.fullpanel-bar b { flex: 1; font-size: 15px; }
+[data-view="cfg"].clash-mode { max-width: none; padding-bottom: 12px; }
+#clashDownNote { margin-top: 0; margin-bottom: 10px; }
+#clashFull .frame-box {
+  height: calc(100vh - var(--tb) - var(--ctabs, 56px) - 20px);
+  height: calc(100dvh - var(--tb) - var(--ctabs, 56px) - 20px);
+  min-height: 480px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
 
 /* ---------- toast & sheet ---------- */
 .toast {
@@ -364,7 +353,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 @media (min-width: 980px) {
   .cfg-tabs { position: sticky; top: var(--tb); z-index: 20; background: var(--bg); margin-top: -4px; padding-top: 6px; }
 }
-.cfg-pane > .card + .card, .cfg-pane > .card + details, .cfg-pane > details + .card, .cfg-pane > details + details, #clashMain > .card + .card, #clashMain > #groupCards + .card { margin-top: 12px; }
+.cfg-pane > .card + .card, .cfg-pane > .card + details, .cfg-pane > details + .card, .cfg-pane > details + details { margin-top: 12px; }
 .cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 14px; }
 .cfg-grid.three { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .sub-cfg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
@@ -546,7 +535,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
 @media (max-width: 440px) { .top .brand-ic { display: none; } .top { gap: 8px; } }
 @media (max-width: 359px) { .tab { font-size: 13px; } }
 .btn:active:not(:disabled), .ibtn:active:not(:disabled), .wan-btn:active:not(:disabled), .tab:active, .nav-i:active,
-.cfg-tab:active, .v-card:active, button.chip:active, .chip button:active, .node:active:not(:disabled),
+.cfg-tab:active, .v-card:active, button.chip:active, .chip button:active,
 .seg button:active:not(:disabled), .menu button:active:not(:disabled), .folder-list button:active,
 .sec-eye:active, details.cfg-adv > summary:active, details.trash > summary:active { transform: scale(.96); }
 
@@ -2276,78 +2265,8 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
 
         <!-- 6. Clash 代理 -->
         <div class="cfg-pane" id="cfgPane-clash" hidden>
-          <div id="clashMain">
-            <div class="card">
-              <div class="card-hd"><h2>Clash</h2><span class="pill" id="clState"><i></i>读取中</span></div>
-              <div class="route" id="clRoute">&nbsp;</div>
-              <div class="mode-row">
-                <div class="seg" id="modeSeg">
-                  <button type="button" data-mode="rule">规则</button>
-                  <button type="button" data-mode="global">全局</button>
-                  <button type="button" data-mode="direct">直连</button>
-                </div>
-                <span class="mode-hint" id="modeHint"></span>
-              </div>
-              <div class="stats">
-                <div class="stat"><span>下载</span><b id="stDown">—</b></div>
-                <div class="stat"><span>上传</span><b id="stUp">—</b></div>
-                <div class="stat"><span>连接</span><b id="stConn">—</b></div>
-                <div class="stat"><span>累计</span><b id="stTotal">—</b></div>
-              </div>
-              <div class="sheet-acts" style="margin-top:12px">
-                <button class="btn sm" type="button" id="closeConns">断开全部连接</button>
-                <button class="btn sm" type="button" id="flushClashCache">清 DNS / FakeIP 缓存</button>
-                <button class="btn sm" type="button" id="updClashGeo">更新 Geo 数据库</button>
-                <button class="btn sm" type="button" id="reloadClashCfg">重载配置</button>
-                <button class="btn sm" type="button" id="openFull"><svg class="i s"><use href="#i-gauge"/></svg>完整面板</button>
-              </div>
-              <div class="cfg-grid three" style="margin-top:12px;align-items:end">
-                <div class="field">Clash DNS 解析实测（排查域名分流或 FakeIP）
-                  <div style="display:flex;gap:8px">
-                    <input class="inp" type="text" id="clashDnsHost" placeholder="输入域名如 www.google.com" spellcheck="false" value="www.google.com">
-                    <button class="btn sm tint" type="button" id="btnTestClashDns"><svg class="i s"><use href="#i-bolt"/></svg>查询</button>
-                  </div>
-                  <span class="test-msg" id="resClashDns"></span>
-                </div>
-                <label class="field">内核运行日志级别（log-level）
-                  <select class="sel" id="clashLogLevel">
-                    <option value="info">info（标准默认）</option>
-                    <option value="warning">warning（仅警告与错误）</option>
-                    <option value="error">error（仅错误）</option>
-                    <option value="debug">debug（排障详细日志）</option>
-                    <option value="silent">silent（静默省资源）</option>
-                  </select>
-                </label>
-                <label class="field">进程匹配模式（find-process-mode）
-                  <select class="sel" id="clashFindProc">
-                    <option value="strict">strict（严格精准 · 默认）</option>
-                    <option value="always">always（全量识别进程）</option>
-                    <option value="off">off（关闭省 CPU）</option>
-                  </select>
-                </label>
-              </div>
-              <div class="cfg-grid" style="margin-top:10px">
-                <label class="chk-card"><input type="checkbox" id="clashTcpConc">TCP 并发优选连接（tcp-concurrent）</label>
-                <label class="chk-card"><input type="checkbox" id="clashUniDelay">统一握手延迟测速（unified-delay）</label>
-                <label class="chk-card"><input type="checkbox" id="clashSniffing">TLS / HTTP 域名嗅探（sniffing）</label>
-                <label class="chk-card"><input type="checkbox" id="clashIpv6">允许 IPv6 流量代理（ipv6）</label>
-              </div>
-            </div>
-            <div id="groupCards"></div>
-            <div class="card" id="proxyProvCard" hidden>
-              <div class="card-hd"><h2>机场节点订阅</h2><span class="sub" id="proxyProvSub"></span><button class="btn sm" type="button" id="updProxyProvs">更新订阅</button></div>
-            </div>
-            <div class="card">
-              <div class="card-hd"><h2>规则集</h2><span class="sub" id="ruleSub"></span><button class="btn sm" type="button" id="updRules">全部更新</button></div>
-              <div class="note">规则集决定哪些网站直连、哪些走代理，平时会自动更新。改节点只影响设备上需要走代理的功能（比如小智联网搜索），远程打开这个后台不受影响。</div>
-            </div>
-          </div>
+          <div class="note warn" id="clashDownNote" hidden></div>
           <div id="clashFull" hidden>
-            <div class="fullpanel-bar">
-              <button class="btn sm" type="button" id="closeFull"><svg class="i s"><use href="#i-back"/></svg>返回设置</button>
-              <b>完整面板（MetaCubeXD）</b>
-              <a class="btn sm ghost" href="clash-ui/" target="_blank" rel="noopener"><svg class="i s"><use href="#i-ext"/></svg>新窗口</a>
-            </div>
             <div class="frame-box" id="fb-clash"></div>
           </div>
         </div>
@@ -2523,6 +2442,35 @@ function armTap(btn, label, fn) {
 
 /* ---------------- 深浅色（和手机页共用同一套记忆） ---------------- */
 const darkMq = matchMedia('(prefers-color-scheme: dark)');
+const CLASH_LIGHT_THEME = 'cmyk', CLASH_DARK_THEME = 'night';
+function clashThemeFor(pref) {
+  return (pref === 'dark' || (pref === 'auto' && darkMq.matches)) ? CLASH_DARK_THEME : CLASH_LIGHT_THEME;
+}
+function syncClashThemeStorage(pref) {
+  const t = clashThemeFor(pref);
+  try {
+    localStorage.setItem('autoSwitchTheme', 'false');
+    localStorage.setItem('favDayTheme', CLASH_LIGHT_THEME);
+    localStorage.setItem('favNightTheme', CLASH_DARK_THEME);
+    localStorage.setItem('theme', t);
+  } catch (e) {}
+  return t;
+}
+function pushClashTheme(pref) {
+  const t = syncClashThemeStorage(pref);
+  const box = $('fb-clash');
+  const f = box ? box.querySelector('iframe') : null;
+  if (!f) return;
+  try {
+    const w = f.contentWindow;
+    if (w && typeof w.tsSetTheme === 'function') { w.tsSetTheme(pref); return; }
+    const d = f.contentDocument;
+    if (d && d.documentElement) {
+      d.documentElement.setAttribute('data-theme', t);
+      d.documentElement.style.colorScheme = t === CLASH_DARK_THEME ? 'dark' : 'light';
+    }
+  } catch (e) {}
+}
 function themePref() { try { const t = localStorage.getItem('ts-theme'); return t === 'light' || t === 'dark' ? t : 'auto'; } catch (e) { return 'auto'; } }
 function applyTheme(pref) {
   if (pref === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = pref;
@@ -2536,6 +2484,7 @@ function applyTheme(pref) {
   const lbl = '深浅色：' + (pref === 'light' ? '浅色' : pref === 'dark' ? '深色' : '跟随系统');
   for (const id of ['themeBtn', 'themeBtnSide']) { const b = $(id); b.innerHTML = ico(icon); b.setAttribute('aria-label', lbl); b.title = lbl; }
   for (const f of Object.values(frames)) pushTheme(f.el, pref);
+  pushClashTheme(pref);
 }
 function pushTheme(iframe, pref) {
   try {
@@ -2612,11 +2561,6 @@ function show(id) {
   }
   if (id !== 'call') { try { localStorage.setItem('ts-last-view', id); } catch (e) {} }
   const prev = cur;
-  if (id === 'cfg' && prev === 'cfg' && !$('clashFull').hidden) {
-    closeClashFull();
-    loadClash(true);
-    return;
-  }
   cur = id;
   const v = VIEWS.find(x => x.id === id);
   document.querySelectorAll('[data-view]').forEach(s => { s.hidden = s.dataset.view !== id; });
@@ -2661,9 +2605,20 @@ function leaveView(id) {
 function syncTopbar() {
   const h = $('topbar').getBoundingClientRect().height;
   if (h > 20) document.documentElement.style.setProperty('--tb', Math.round(h) + 'px');
+  const ct = $('cfgTabs');
+  if (ct && !ct.hidden) {
+    const ch = ct.getBoundingClientRect().height;
+    if (ch > 20) document.documentElement.style.setProperty('--ctabs', Math.round(ch) + 'px');
+  }
 }
 window.addEventListener('resize', syncTopbar);
-if (typeof ResizeObserver === 'function') { try { new ResizeObserver(syncTopbar).observe($('topbar')); } catch (e) {} }
+if (typeof ResizeObserver === 'function') {
+  try {
+    const ro = new ResizeObserver(syncTopbar);
+    ro.observe($('topbar'));
+    if ($('cfgTabs')) ro.observe($('cfgTabs'));
+  } catch (e) {}
+}
 window.addEventListener('hashchange', () => loggedIn && show(location.hash.slice(1)));
 
 /* ---------------- 嵌入的手机页 ---------------- */
@@ -3436,328 +3391,56 @@ $('npPrev').addEventListener('click', () => npCtl('prev'));
 $('npNext').addEventListener('click', () => npCtl('next'));
 
 /* ---------------- Clash ---------------- */
-const MODE_NAME = { rule: '规则模式', global: '全局模式', direct: '直连模式' };
-const MODE_HINT = { rule: '国内网站直连，国外的走代理（推荐）', global: '所有连接都走选中的节点', direct: '全部不走代理' };
-const GROUP_TYPES = ['Selector', 'Fallback', 'URLTest', 'LoadBalance', 'Relay'];
-const TEST_URL = 'https://www.gstatic.com/generate_204';
-const clash = { cfg: null, P: {}, last: null, connT: 0, pxT: 0, testing: {} };
-function lastDelay(p) { const h = p && p.history; return h && h.length ? Number(h[h.length - 1].delay) || 0 : null; }
-function latCls(d) { return d == null ? '' : d === 0 ? 'bad' : d < 300 ? 'ok' : d < 800 ? 'warn' : 'bad'; }
-function latTxt(d) { return d == null ? '—' : d === 0 ? '超时' : d + ' ms'; }
-function routeChain(P, mode) {
-  const m = String(mode || '').toLowerCase();
-  if (m === 'direct') return ['直连'];
-  let start = m === 'global' ? 'GLOBAL' : (P['节点选择'] ? '节点选择' : Object.keys(P).find(k => P[k].type === 'Selector' && k !== 'GLOBAL'));
-  const chain = [];
-  let n = start;
-  for (let i = 0; i < 6 && n && P[n]; i++) { chain.push(n); if (!GROUP_TYPES.includes(P[n].type) || !P[n].now) break; n = P[n].now; }
-  if (n && !P[n] && n !== chain[chain.length - 1]) chain.push(n);
-  return chain;
-}
-function clashStopTimers() { clearInterval(clash.connT); clash.connT = 0; clearInterval(clash.pxT); clash.pxT = 0; clash.last = null; }
+let clashProbeSeq = 0;
+function clashStopTimers() { clashProbeSeq++; }
 function isClashOn() { return cur === 'cfg' && cfgUi.tab === 'clash' && $('clashFull').hidden; }
 function closeClashFull() {
-  const f = $('fb-clash').querySelector('iframe');
+  clashProbeSeq++;
+  const box = $('fb-clash');
+  const f = box ? box.querySelector('iframe') : null;
   if (f) { try { f.src = 'about:blank'; } catch (e) {} f.remove(); }
-  $('fb-clash').innerHTML = '';
+  if (box) box.innerHTML = '';
   $('clashFull').hidden = true;
-  $('clashMain').hidden = false;
-  $('cfgTabs').hidden = false;
-  document.querySelector('[data-view="cfg"]').classList.remove('frame');
+  if ($('clashDownNote')) $('clashDownNote').hidden = true;
+  document.querySelector('[data-view="cfg"]')?.classList.remove('clash-mode');
 }
-function clashEnter() { loadClash(true); }
-function clashLeave() { clashStopTimers(); closeClashFull(); }
-async function loadClash(first) {
-  try {
-    const [ver, cfg, px] = await Promise.all([api('api/clash/version').catch(() => ({})), api('api/clash/configs'), api('api/clash/proxies')]);
-    clash.cfg = cfg; clash.P = px.proxies || {};
-    $('clState').className = 'pill ok';
-    $('clState').innerHTML = `<i></i>运行中${ver.version ? ' · ' + esc(ver.version) : ''}`;
-    renderClash();
-    if (first && loggedIn && isClashOn()) { loadRules(); loadProxyProviders(); pollConns(); }
-  } catch (e) {
-    $('clState').className = 'pill bad';
-    $('clState').innerHTML = `<i></i>${esc(e.message)}`;
-    $('groupCards').innerHTML = '';
-  }
-}
-function renderClash() {
-  const P = clash.P, mode = String(clash.cfg.mode || 'rule').toLowerCase();
-  $('modeSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
-  $('modeHint').textContent = MODE_HINT[mode] || '';
-  const lv = String(clash.cfg['log-level'] || 'info').toLowerCase();
-  if (['info', 'warning', 'error', 'debug', 'silent'].includes(lv)) $('clashLogLevel').value = lv;
-  const fp = String(clash.cfg['find-process-mode'] || 'strict').toLowerCase();
-  if (['strict', 'always', 'off'].includes(fp)) $('clashFindProc').value = fp;
-  $('clashTcpConc').checked = !!clash.cfg['tcp-concurrent'];
-  $('clashUniDelay').checked = !!clash.cfg['unified-delay'];
-  $('clashSniffing').checked = !!clash.cfg.sniffing;
-  $('clashIpv6').checked = !!clash.cfg.ipv6;
-  const chain = routeChain(P, mode);
-  const last = chain.length ? P[chain[chain.length - 1]] : null;
-  const noLat = last && ['Direct', 'Reject', 'RejectDrop', 'Pass'].includes(last.type);
-  const d = (last && !noLat) ? lastDelay(last) : null;
-  $('clRoute').innerHTML = chain.length ? `现在走：${chain.map((c, i) => i === chain.length - 1 ? `<b>${esc(c)}</b>` : esc(c)).join(' → ')}${d != null ? ` · <span class="lat ${latCls(d)}">${latTxt(d)}</span>` : ''}` : '&nbsp;';
-  const names = Object.keys(P).filter(k => GROUP_TYPES.includes(P[k].type) && (k !== 'GLOBAL' || mode === 'global') && !P[k].hidden);
-  const order = n => n === '节点选择' ? 0 : n === 'GLOBAL' ? 1 : P[n].type === 'Selector' ? 2 : 3;
-  names.sort((a, b) => order(a) - order(b));
-  const main = names.filter(n => order(n) <= 2 && !['全球直连', '广告拦截'].includes(n));
-  const more = names.filter(n => !main.includes(n));
-  let h = main.map(n => groupCard(n, false)).join('');
-  if (more.length) h += `<details class="card trash"><summary><h2>更多分组</h2><span class="sub muted small">${more.length} 个</span>${ico('chev', 's chev')}</summary>${more.map(n => groupCard(n, true)).join('')}</details>`;
-  $('groupCards').innerHTML = h;
-}
-function groupCard(name, inner) {
-  const g = clash.P[name];
-  const sel = g.type === 'Selector';
-  const typeTxt = { Selector: '手动选择', Fallback: '自动：按顺序用第一个能用的', URLTest: '自动：选最快的', LoadBalance: '自动：轮流使用', Relay: '链式' }[g.type] || g.type;
-  const nodes = (g.all || []).map(n => {
-    const p = clash.P[n];
-    const isGroup = p && GROUP_TYPES.includes(p.type);
-    let d = p ? lastDelay(p) : null;
-    if (d == null && isGroup && p.now && clash.P[p.now]) d = lastDelay(clash.P[p.now]);
-    const sub = isGroup ? `分组 · 现在：${p.now || '—'}` : (p ? p.type : '');
-    return `<button class="node${g.now === n ? ' on' : ''}" type="button" data-g="${esc(name)}" data-n="${esc(n)}" ${sel ? '' : 'disabled'}>
-      <span class="nm">${esc(n === 'DIRECT' ? '直连（DIRECT）' : n === 'REJECT' ? '拦截（REJECT）' : n)}<small>${esc(sub)}</small></span>
-      ${n === 'DIRECT' || n === 'REJECT' || n === 'REJECT-DROP' || n === 'PASS' ? '' : `<span class="lat ${latCls(d)}"${sel ? ` data-ndelay="${esc(n)}" title="点此单独测速该节点"` : ''}>${latTxt(d)}</span>`}</button>`;
-  }).join('');
-  return `<div class="${inner ? '' : 'card'}" style="${inner ? 'margin-top:14px' : ''}">
-    <div class="card-hd"><h2>${esc(name)}</h2><span class="sub">${esc(typeTxt)}</span>
-      <button class="btn sm" type="button" data-test="${esc(name)}" ${clash.testing[name] ? 'disabled' : ''}>${ico('bolt', 's')}${clash.testing[name] ? '测速中…' : '测速'}</button></div>
-    <div class="nodes">${nodes}</div></div>`;
-}
-async function testSingleNode(nd, badgeEl) {
-  if (!nd || clash.testing['node:' + nd]) return;
-  clash.testing['node:' + nd] = true;
-  if (badgeEl) badgeEl.textContent = '测速…';
-  try {
-    const j = await api(`api/clash/proxies/${encodeURIComponent(nd)}/delay?url=${encodeURIComponent(TEST_URL)}&timeout=5000`, { timeout: 8000 });
-    const ms = Number(j.delay) || 0;
-    if (clash.P[nd]) clash.P[nd].history = [{ delay: ms }];
-    toast(`「${nd}」延迟：${ms ? ms + ' ms' : '超时'}`);
-  } catch (e) {
-    if (clash.P[nd]) clash.P[nd].history = [{ delay: 0 }];
-    toast(`「${nd}」测速超时或不可达`);
-  } finally {
-    delete clash.testing['node:' + nd];
-    if (loggedIn && isClashOn()) renderClash();
-  }
-}
-$('groupCards').addEventListener('click', async e => {
-  const dl = e.target.closest('[data-ndelay]');
-  if (dl) { e.stopPropagation(); testSingleNode(dl.dataset.ndelay, dl); return; }
-  const t = e.target.closest('[data-test]');
-  if (t) { testGroup(t.dataset.test); return; }
-  const b = e.target.closest('.node');
-  if (!b || b.disabled || b.classList.contains('on')) return;
-  const g = b.dataset.g, n = b.dataset.n;
-  try {
-    await api('api/clash/proxies/' + encodeURIComponent(g), { method: 'PUT', json: { name: n } });
-    toast(`「${g}」改为：${n}`);
-    await loadClash(false);
-  } catch (err) { toast(err.message); }
-});
-async function testGroup(name) {
-  clash.testing[name] = true; renderClash();
-  try { await api(`api/clash/group/${encodeURIComponent(name)}/delay?url=${encodeURIComponent(TEST_URL)}&timeout=5000`, { timeout: 30000 }); }
-  catch (e) { toast('测速：' + e.message); }
-  delete clash.testing[name];
-  if (loggedIn && isClashOn()) await loadClash(false);
-}
-$('modeSeg').addEventListener('click', async e => {
-  const b = e.target.closest('[data-mode]');
-  if (!b || b.classList.contains('on')) return;
-  try { await api('api/clash/configs', { method: 'PATCH', json: { mode: b.dataset.mode } }); toast('已切到' + MODE_NAME[b.dataset.mode]); await loadClash(false); }
-  catch (err) { toast(err.message); }
-});
-async function pollConns() {
-  clearInterval(clash.connT);
-  const tick = async () => {
-    if (!isClashOn() || document.hidden || clash.connBusy) return;
-    clash.connBusy = true;
-    try {
-      const j = await api('api/clash/connections', { timeout: 8000 });
-      const now = performance.now();
-      const c = Array.isArray(j.connections) ? j.connections.length : 0;
-      $('stConn').textContent = c + ' 个';
-      $('stTotal').textContent = fmtSize((j.downloadTotal || 0) + (j.uploadTotal || 0));
-      if (clash.last) {
-        const dt = (now - clash.last.t) / 1000;
-        $('stDown').textContent = fmtSpeed(Math.max(0, (j.downloadTotal - clash.last.d) / dt));
-        $('stUp').textContent = fmtSpeed(Math.max(0, (j.uploadTotal - clash.last.u) / dt));
-      }
-      clash.last = { t: now, d: j.downloadTotal || 0, u: j.uploadTotal || 0 };
-    } catch (e) {} finally { clash.connBusy = false; }
-  };
-  tick();
-  clash.connT = setInterval(tick, 2000);
-  clearInterval(clash.pxT);
-  clash.pxT = setInterval(() => { if (isClashOn() && !document.hidden && !Object.keys(clash.testing).length) loadClash(false); }, 15000);
-}
-function parseIsoMs(s) {
-  if (!s) return 0;
-  return Date.parse(String(s).replace(/(\.\d{3})\d+/, '$1')) || 0;
-}
-async function loadRules() {
-  try {
-    const j = await api('api/clash/providers/rules');
-    const list = Object.values(j.providers || {});
-    const newest = list.reduce((a, p) => Math.max(a, parseIsoMs(p.updatedAt)), 0);
-    $('ruleSub').textContent = list.length ? `${list.length} 个${newest ? ' · 最近更新 ' + ago(newest / 1000) : ''}` : '没有规则集';
-    $('updRules').disabled = !list.length;
-    clash.rules = list.map(p => p.name);
-  } catch (e) { $('ruleSub').textContent = ''; }
-}
-$('updRules').addEventListener('click', async e => {
-  const b = e.currentTarget, all = (clash.rules || []).slice();
-  if (!all.length) return;
-  b.disabled = true;
-  let ok = 0, done = 0, idx = 0;
-  b.textContent = `更新中 0/${all.length}…`;
-  const worker = async () => {
-    while (idx < all.length) {
-      const n = all[idx++];
-      try { await api('api/clash/providers/rules/' + encodeURIComponent(n), { method: 'PUT', timeout: 45000 }); ok++; } catch (err) {}
-      done++;
-      b.textContent = `更新中 ${done}/${all.length}…`;
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(3, all.length) }, worker));
-  b.disabled = false; b.textContent = '全部更新';
-  toast(`规则集更新了 ${ok}/${all.length} 个`);
-  loadRules();
-});
-$('closeConns').addEventListener('click', e => armTap(e.currentTarget, '再点一次断开', async () => {
-  try { await api('api/clash/connections', { method: 'DELETE' }); toast('已断开全部连接，正在用的功能会自动重连'); } catch (err) { toast(err.message); }
-}));
-$('flushClashCache').addEventListener('click', async e => {
-  const b = e.currentTarget; b.disabled = true;
-  try {
-    await Promise.allSettled([
-      api('api/clash/cache/fakeip/flush', { method: 'POST', json: {} }),
-      api('api/clash/cache/dns/flush', { method: 'POST', json: {} }),
-    ]);
-    toast('已清理 Clash DNS 与 FakeIP 缓存');
-  } catch (err) { toast(err.message); }
-  finally { b.disabled = false; }
-});
-$('updClashGeo').addEventListener('click', async e => {
-  const b = e.currentTarget, orig = b.textContent;
-  b.disabled = true; b.textContent = '更新中…';
-  try {
-    await api('api/clash/upgrade/geo', { method: 'POST', json: {}, timeout: 45000 });
-    toast('Clash GeoIP / GeoSite 数据库已更新');
-  } catch (err) { toast(err.message); }
-  finally { b.disabled = false; b.textContent = orig; }
-});
-$('reloadClashCfg').addEventListener('click', e => armTap(e.currentTarget, '再点一次重载', async () => {
-  try {
-    await api('api/clash/configs', { method: 'PUT', json: {} });
-    toast('已重新加载 Clash 配置文件');
-    await loadClash(true);
-  } catch (err) { toast(err.message); }
-}));
-$('clashLogLevel').addEventListener('change', async () => {
-  const lv = $('clashLogLevel').value;
-  try {
-    await api('api/clash/configs', { method: 'PATCH', json: { 'log-level': lv } });
-    if (clash.cfg) clash.cfg['log-level'] = lv;
-    toast('Clash 日志级别已切换为 ' + lv);
-  } catch (err) { toast(err.message); }
-});
-$('clashFindProc').addEventListener('change', async () => {
-  const fp = $('clashFindProc').value;
-  try {
-    await api('api/clash/configs', { method: 'PATCH', json: { 'find-process-mode': fp } });
-    if (clash.cfg) clash.cfg['find-process-mode'] = fp;
-    toast('Clash 进程匹配模式已切换为 ' + fp);
-  } catch (err) { toast(err.message); }
-});
-for (const [elId, cfgKey, lbl] of [
-  ['clashTcpConc', 'tcp-concurrent', 'TCP 并发优选'],
-  ['clashUniDelay', 'unified-delay', '统一握手延迟测速'],
-  ['clashSniffing', 'sniffing', 'TLS / HTTP 域名嗅探'],
-  ['clashIpv6', 'ipv6', 'IPv6 流量代理'],
-]) {
-  $(elId).addEventListener('change', async e => {
-    const val = !!e.currentTarget.checked;
-    try {
-      await api('api/clash/configs', { method: 'PATCH', json: { [cfgKey]: val } });
-      if (clash.cfg) clash.cfg[cfgKey] = val;
-      toast(`${lbl}已${val ? '开启' : '关闭'}`);
-    } catch (err) {
-      e.currentTarget.checked = !val;
-      toast(err.message);
-    }
+function checkClashBackend(seq) {
+  const note = $('clashDownNote');
+  api('api/clash/version', { timeout: 6000 }).then(() => {
+    if (seq === clashProbeSeq && note) note.hidden = true;
+  }).catch(e => {
+    if (seq !== clashProbeSeq || cur !== 'cfg' || cfgUi.tab !== 'clash' || !note) return;
+    note.textContent = 'Clash (mihomo) 当前未响应：' + (e.message || '未在运行') + '，可到「功能插件」检查开关或点右上角刷新重试。';
+    note.hidden = false;
   });
 }
-async function runClashDnsTest() {
-  const host = $('clashDnsHost').value.trim().replace(/^https?:\/\//i, '').split('/')[0].split(':')[0];
-  if (!host) { toast('请输入要查询的域名'); return; }
-  const btn = $('btnTestClashDns');
-  btn.disabled = true;
-  setTestMsg('resClashDns', '正在解析…', '');
-  const t0 = performance.now();
-  try {
-    const j = await api(`api/clash/dns/query?name=${encodeURIComponent(host)}&type=A`, { timeout: 10000 });
-    const ms = Math.round(performance.now() - t0);
-    const ans = Array.isArray(j.Answer) ? j.Answer : [];
-    const ips = ans.filter(a => a && a.type === 1 && a.data).map(a => a.data);
-    const all = ips.length ? ips : ans.map(a => a && a.data).filter(Boolean);
-    if (all.length) {
-      setTestMsg('resClashDns', `✓ ${all.slice(0, 3).join(', ')}（${ms} ms）`, 'ok');
-    } else {
-      setTestMsg('resClashDns', `✕ 未解析到记录（Status=${j.Status != null ? j.Status : '—'} · ${ms} ms）`, 'bad');
-    }
-  } catch (err) {
-    setTestMsg('resClashDns', '✕ ' + err.message, 'bad');
-  } finally { btn.disabled = false; }
-}
-$('btnTestClashDns').addEventListener('click', runClashDnsTest);
-$('clashDnsHost').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runClashDnsTest(); } });
-async function loadProxyProviders() {
-  try {
-    const j = await api('api/clash/providers/proxies');
-    const list = Object.values(j.providers || {}).filter(p => p && p.vehicleType && p.vehicleType !== 'Compatible');
-    $('proxyProvCard').hidden = !list.length;
-    if (!list.length) { clash.proxyProvs = []; return; }
-    const newest = list.reduce((a, p) => Math.max(a, parseIsoMs(p.updatedAt)), 0);
-    $('proxyProvSub').textContent = `${list.length} 个订阅${newest ? ' · 最近更新 ' + ago(newest / 1000) : ''}`;
-    clash.proxyProvs = list.map(p => p.name);
-  } catch (e) { $('proxyProvCard').hidden = true; }
-}
-$('updProxyProvs').addEventListener('click', async e => {
-  const b = e.currentTarget, all = (clash.proxyProvs || []).slice();
-  if (!all.length) return;
-  b.disabled = true; b.textContent = '更新中…';
-  let ok = 0;
-  for (const n of all) {
-    try { await api('api/clash/providers/proxies/' + encodeURIComponent(n), { method: 'PUT', timeout: 45000 }); ok++; } catch (err) {}
-  }
-  b.disabled = false; b.textContent = '更新订阅';
-  toast(`节点订阅已更新 ${ok}/${all.length} 个`);
-  await loadClash(true);
-});
-$('openFull').addEventListener('click', async () => {
+function openClashFull() {
+  const seq = ++clashProbeSeq;
+  const viewEl = document.querySelector('[data-view="cfg"]');
+  if (viewEl) viewEl.classList.add('clash-mode');
+  if ($('clashDownNote')) $('clashDownNote').hidden = true;
+  $('clashFull').hidden = false;
   const box = $('fb-clash');
+  syncClashThemeStorage(themePref());
   if (!box.querySelector('iframe')) {
-    try { await api('api/clash/version'); } catch (e) { return; }
-  }
-  clashStopTimers();
-  $('cfgTabs').hidden = true;
-  document.querySelector('[data-view="cfg"]').classList.add('frame');
-  $('clashMain').hidden = true; $('clashFull').hidden = false;
-  if (!box.querySelector('iframe')) {
-    box.innerHTML = `<div class="frame-wait"><div><div class="spin"></div>正在打开完整面板…</div></div>`;
+    box.innerHTML = `<div class="frame-wait"><div><div class="spin"></div>正在打开 Clash 面板…</div></div>`;
     const el = document.createElement('iframe');
     el.title = 'Clash 完整面板';
-    el.addEventListener('load', () => { const w = box.querySelector('.frame-wait'); if (w) w.classList.add('gone'); });
+    el.addEventListener('load', () => {
+      const w = box.querySelector('.frame-wait');
+      if (w) w.classList.add('gone');
+      pushClashTheme(themePref());
+    });
     el.src = 'clash-ui/';
     box.appendChild(el);
+  } else {
+    pushClashTheme(themePref());
   }
+  checkClashBackend(seq);
   requestAnimationFrame(syncTopbar);
-});
-$('closeFull').addEventListener('click', () => { closeClashFull(); loadClash(true); });
+}
+function clashEnter() { openClashFull(); }
+function clashLeave() { clashStopTimers(); closeClashFull(); }
 
 /* ---------------- 设置（统一配置中心） ---------------- */
 const CFG_TABS = ['llm', 'voice', 'apis', 'study', 'plugins', 'clash', 'extra'];
@@ -3959,7 +3642,7 @@ function setCfgDirty(g, on) {
 }
 (() => {
   const view = document.querySelector('[data-view="cfg"]');
-  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'clashDnsHost', 'clashLogLevel', 'clashFindProc', 'clashTcpConc', 'clashUniDelay', 'clashSniffing', 'clashIpv6', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']);
+  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']);
   const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnApplyTz', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg']);
   const onEdit = e => {
     const t = e.target;
@@ -7278,10 +6961,11 @@ function syncTimers() {
 }
 function refreshCfgOrClash() {
   if (cfgUi.tab === 'clash') {
-    if (!$('clashFull').hidden) {
-      const f = $('fb-clash').querySelector('iframe');
-      if (f) { try { f.contentWindow.location.reload(); } catch (e) { f.src = 'clash-ui/'; } }
-    } else loadClash(false);
+    const f = !$('clashFull').hidden ? $('fb-clash').querySelector('iframe') : null;
+    if (f) {
+      try { f.contentWindow.location.reload(); } catch (e) { f.src = 'clash-ui/'; }
+      checkClashBackend(++clashProbeSeq);
+    } else openClashFull();
   } else if (cfgDirty.size) {
     toast(`「${cfgDirtyNames()}」改了还没保存，刷新会放弃这些改动`, '放弃改动并刷新', () => { cfgDirty.clear(); syncCfgDirty(); loadSettings(); }, 8000);
   } else {
