@@ -1921,10 +1921,11 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   <span class="muted small" id="devTzNote"></span>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                  <input class="inp" type="text" id="devTzFilter" maxlength="40" placeholder="搜城市、国家或时差（如 多伦多 / Toronto / 东八区 / UTC-5）" spellcheck="false" style="flex:1;min-width:170px;min-height:42px">
+                  <input class="inp" type="text" id="devTzFilter" maxlength="40" placeholder="搜索全球时区：城市 / 国家 / 时差（如 芝加哥 / Tokyo / 东八区 / UTC-5）" spellcheck="false" style="flex:1;min-width:170px;min-height:42px">
                   <select class="sel" id="devTzSel" style="flex:1.4;min-width:210px;min-height:42px"></select>
                   <button class="btn sm tint" type="button" id="btnApplyTz"><svg class="i s"><use href="#i-check"/></svg>应用时区</button>
                 </div>
+                <div class="muted small" style="margin-top:6px">下拉默认仅显示主要城市；其他城市或时差请直接在左侧搜索筛选。</div>
               </div>
             </div>
 
@@ -5786,7 +5787,7 @@ $('btnSaveDevice').addEventListener('click', e => runBtnSave(e.currentTarget, 'a
   bluetooth: $('devBtEn').checked,
 }));
 
-const adminTzState = { items: [], current: null, loadedAt: 0, timer: 0, seq: 0, userPicked: '' };
+const adminTzState = { items: [], current: null, q: '', loadedAt: 0, timer: 0, seq: 0, userPicked: '' };
 function renderAdminTz(info) {
   if (info && info.timezone) adminTzState.current = info;
   const cur = adminTzState.current;
@@ -5804,21 +5805,22 @@ function renderAdminTz(info) {
   }
   if (sel) {
     const curId = (cur && cur.timezone) || '';
+    const isSearching = !!adminTzState.q;
     const list = adminTzState.items.slice();
-    if (curId && !list.some(x => x.timezone === curId)) {
+    if (!isSearching && curId && !list.some(x => x.timezone === curId)) {
       list.unshift({
         timezone: curId,
         name: (cur && cur.label) || curId,
         offset: (cur && cur.offset) || '',
       });
     }
-    if (!list.length && curId) {
+    if (!isSearching && !list.length && curId) {
       list.push({ timezone: curId, name: (cur && cur.label) || curId, offset: (cur && cur.offset) || '' });
     }
     const wantVal = (adminTzState.userPicked && list.some(x => x.timezone === adminTzState.userPicked))
       ? adminTzState.userPicked
-      : (curId || (list[0] && list[0].timezone) || '');
-    const sig = list.map(x => `${x.timezone}|${x.offset || ''}`).join(';');
+      : (isSearching ? ((list[0] && list[0].timezone) || '') : (curId || (list[0] && list[0].timezone) || ''));
+    const sig = adminTzState.q + '::' + list.map(x => `${x.timezone}|${x.offset || ''}`).join(';');
     if (sel.dataset.sig !== sig) {
       sel.dataset.sig = sig;
       sel.innerHTML = list.length
@@ -5826,7 +5828,7 @@ function renderAdminTz(info) {
             const lbl = it.name && it.name !== it.timezone ? `${it.name} (${it.timezone})` : it.timezone;
             return `<option value="${esc(it.timezone)}">${esc(lbl)}${it.offset ? ' · ' + esc(it.offset) : ''}</option>`;
           }).join('')
-        : '<option value="">正在读取时区…</option>';
+        : `<option value="">${isSearching ? `未找到「${esc(adminTzState.q)}」匹配的时区` : '正在读取时区…'}</option>`;
     }
     if (wantVal && sel.value !== wantVal) sel.value = wantVal;
   }
@@ -5843,6 +5845,7 @@ async function loadAdminTimezones(q, force) {
     const j = await api('api/timezones?q=' + encodeURIComponent(query));
     if (mySeq !== adminTzState.seq) return;
     if (j && j.ok) {
+      adminTzState.q = query;
       if (j.current) adminTzState.current = j.current;
       adminTzState.items = Array.isArray(j.items) ? j.items : [];
       if (!query) adminTzState.loadedAt = Date.now();

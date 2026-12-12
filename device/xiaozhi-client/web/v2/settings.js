@@ -1074,19 +1074,24 @@
     const resEl = $('tzResults');
     if (!resEl) return;
     if (tzSearch.busy && !tzSearch.items.length) {
+      resEl.classList.remove('tz-single');
       put('tzResults', '<div class="city-empty">正在检索时区列表…</div>');
       return;
     }
     if (tzSearch.err) {
+      resEl.classList.remove('tz-single');
       put('tzResults', `<div class="city-empty">${esc(tzSearch.err)}</div>`);
       return;
     }
     if (!tzSearch.items.length) {
+      resEl.classList.remove('tz-single');
       put('tzResults', '');
       return;
     }
     const curTz = (info && info.timezone) || '';
     const armedTz = tzArmed && Date.now() < tzArmed.until ? tzArmed.tz : '';
+    const isSingleDefault = !tzSearch.q && tzSearch.items.length === 1;
+    resEl.classList.toggle('tz-single', isSingleDefault);
     const html = tzSearch.items.map(it => {
       const tzId = String(it.timezone || '');
       const on = tzId === curTz;
@@ -1094,7 +1099,7 @@
       const title = it.name && it.name !== tzId ? `${it.name}` : tzId;
       const sub = on ? `当前使用 · ${it.offset || tzId}` : (armed ? `再点一下换成这个时区 · ${it.offset || ''}` : (it.sub || tzId));
       return `<button type="button" class="city-hit${on ? ' on' : ''}${armed ? ' armed' : ''}" data-c="pick-tz" data-v="${esc(tzId)}"${tzSearch.saving ? ' disabled' : ''}><b>${esc(title)}</b><small>${esc(sub)}</small></button>`;
-    }).join('');
+    }).join('') + (isSingleDefault ? '<span class="tz-hint-inline">其他时区请在上方直接搜索城市、国家或时差</span>' : '');
     put('tzResults', html);
   }
   async function loadTimezones(force, immediate) {
@@ -1112,7 +1117,10 @@
       tzSearch.busy = true;
       tzSearch.err = '';
       paintTz();
-      const j = await api('/api/settings/timezones?q=' + encodeURIComponent(q) + '&limit=' + (q ? 12 : 9));
+      const reqUrl = q
+        ? '/api/settings/timezones?q=' + encodeURIComponent(q) + '&limit=' + 12
+        : '/api/settings/timezones?q=' + encodeURIComponent('Asia/Shanghai') + '&limit=' + 1;
+      const j = await api(reqUrl);
       if (mySeq !== tzSearch.seq) return;
       tzSearch.busy = false;
       if (j && j.ok) {

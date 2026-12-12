@@ -449,6 +449,35 @@ print('R57_HOME_OK')
         for src in (sa, web, al):
             ast.parse(src)
 
+    def test_14_compact_default_timezone_lists(self):
+        self.assertTrue(hasattr(self.tz, 'MAJOR_TIMEZONES'))
+        maj = self.tz.list_major_timezones(now_ts=WINTER, include_current=False)
+        maj_ids = [x['timezone'] for x in maj]
+        for must_have in ('Asia/Shanghai', 'Europe/London', 'America/New_York', 'America/Toronto', 'Australia/Sydney', 'UTC'):
+            self.assertIn(must_have, maj_ids)
+        for omit_minor in ('Asia/Almaty', 'America/St_Johns'):
+            self.assertNotIn(omit_minor, maj_ids)
+        with mock.patch.object(self.tz, 'read_system_timezone_name', return_value='Pacific/Fiji'):
+            maj_cur = self.tz.list_major_timezones(now_ts=WINTER, include_current=True)
+            cur_ids = [x['timezone'] for x in maj_cur]
+            self.assertEqual(cur_ids[0], 'Pacific/Fiji')
+            self.assertEqual(len(cur_ids), len(set(cur_ids)))
+
+        js = (V2 / 'settings.js').read_text('utf-8')
+        css = (V2 / 'app.css').read_text('utf-8')
+        self.assertIn("encodeURIComponent('Asia/Shanghai') + '&limit=' + 1", js)
+        self.assertIn('tz-single', js)
+        self.assertIn('tz-hint-inline', js)
+        self.assertIn('.city-results.tz-single', css)
+        self.assertIn('.tz-hint-inline', css)
+
+        adm_py = _resolve('/usr/local/bin/thinksmart-admin.py', 'admin/thinksmart-admin.py').read_text('utf-8')
+        adm_html = ADMIN_HTML.read_text('utf-8')
+        self.assertIn('_ts_tz.list_major_timezones()', adm_py)
+        self.assertIn('_ts_tz.search_timezones(q, limit=30)', adm_py)
+        self.assertIn('下拉默认仅显示主要城市', adm_html)
+        self.assertIn('未找到「', adm_html)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

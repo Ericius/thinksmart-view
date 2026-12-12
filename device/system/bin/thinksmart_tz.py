@@ -114,6 +114,26 @@ CURATED_TIMEZONES: tuple[tuple[str, str, str, str, str], ...] = (
     ('UTC', '协调世界时 (UTC)', 'Coordinated Universal Time', '全球标准', 'utc gmt 格林威治 零时区'),
 )
 
+# 主要城市快捷列表（网页后台下拉默认显示，其他城市/时差通过搜索获取）
+MAJOR_TIMEZONES: tuple[str, ...] = (
+    'Asia/Shanghai',
+    'Asia/Hong_Kong',
+    'Asia/Taipei',
+    'Asia/Tokyo',
+    'Asia/Seoul',
+    'Asia/Singapore',
+    'Asia/Dubai',
+    'Europe/London',
+    'Europe/Paris',
+    'Europe/Berlin',
+    'America/New_York',
+    'America/Los_Angeles',
+    'America/Toronto',
+    'America/Vancouver',
+    'Australia/Sydney',
+    'UTC',
+)
+
 
 def _load_zone_links(path: str = '/usr/share/zoneinfo/tzdata.zi') -> dict[str, str]:
     """旧名 → 正式名（Asia/Calcutta → Asia/Kolkata），搜索结果里只放正式名。"""
@@ -491,6 +511,20 @@ def _search_names() -> list[str]:
         extra = {a for a in ZONE_LINKS if a not in VALID_TIMEZONES and canonical_timezone(a) in VALID_TIMEZONES}
         _SEARCH_NAMES.extend(sorted(VALID_TIMEZONES | extra))
     return _SEARCH_NAMES
+
+
+def list_major_timezones(now_ts: float | None = None, include_current: bool = True) -> list[dict]:
+    """Return the compact major-city timezone list for default dropdowns (plus current tz if non-major)."""
+    ts = time.time() if now_ts is None else float(now_ts)
+    picks: list[str] = []
+    if include_current:
+        cur_tz = read_system_timezone_name()
+        if cur_tz and is_valid_timezone(cur_tz):
+            picks.append(cur_tz)
+    for tz in MAJOR_TIMEZONES:
+        if tz not in picks and (tz in VALID_TIMEZONES or is_valid_timezone(tz)):
+            picks.append(tz)
+    return _items(picks, ts, len(picks))
 
 
 def search_timezones(query: str = '', limit: int = 24, now_ts: float | None = None) -> list[dict]:

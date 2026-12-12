@@ -7450,7 +7450,8 @@ class Admin:
         if _ts_tz is None:
             cur = {'timezone': 'Asia/Shanghai', 'label': '北京 / 上海', 'country': '中国', 'offset': 'UTC+08:00', 'dst': False, 'china_holiday': True, 'local_time': ''}
             return jok(current=cur, items=[])
-        return jok(current=_ts_tz.format_tz_info(), items=_ts_tz.search_timezones(q, limit=30))
+        items = _ts_tz.search_timezones(q, limit=30) if q else _ts_tz.list_major_timezones()
+        return jok(current=_ts_tz.format_tz_info(), items=items)
 
     async def save_settings_device(self, request):
         d = await json_body(request, 16384)
