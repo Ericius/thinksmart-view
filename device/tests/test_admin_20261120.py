@@ -2777,6 +2777,92 @@ class SettingsConsoleTests(Base):
         self.assertEqual(disp_state['preview_calls'], [{'level': 75}])
         self.assertIs(j_wake['device']['screen_on'], True)
 
+    async def test_r80_live_adjust_and_extra_subtabs(self):
+        """即时亮度/主音量/闹钟音量调节接口 live_adjust 与设备与系统 4 分组子页签回归。"""
+        await self.login()
+        calls = []
+        dark_room = {'on': False}
+
+        mon_app = web.Application()
+        async def mon_disp(req):
+            body = await req.json()
+            calls.append(('display', body))
+            if body.get('auto') and dark_room['on']:
+                return web.json_response({'error': '暂时没有光线读数，请先手动调整'}, status=400)
+            return web.json_response({'ok': True, 'auto': bool(body.get('auto', False)), 'level': body.get('level', 66)})
+        mon_app.router.add_route('*', '/api/display', mon_disp)
+
+        cli_app = web.Application()
+        async def cli_post(req):
+            calls.append((req.path, await req.json()))
+            return web.json_response({'ok': True})
+        for p in ('/api/volume', '/api/alarm-volume', '/api/brightness', '/api/bluetooth'):
+            cli_app.router.add_post(p, cli_post)
+
+        A.MONITOR_API = await self.fake(mon_app)
+        A.CLIENT_API = await self.fake(cli_app)
+
+        # 1) Brightness only -> only display + CLIENT_CFG.brightness updated
+        r_b = await self.client.post('/admin/api/settings/device', json={
+            'action': 'live_adjust', 'auto_brightness': False, 'brightness': 42,
+        }, headers=self.hdr())
+        self.assertEqual(r_b.status, 200, await r_b.text())
+        jb = await r_b.json()
+        self.assertEqual(jb['applied'], {'auto_brightness': False, 'brightness': 42})
+        self.assertEqual(calls, [('display', {'level': 42})])
+        self.assertEqual(json.loads(A.CLIENT_CFG.read_text(encoding='utf-8'))['brightness'], 42)
+
+        # 2) Auto-brightness with ambient warning in dark room
+        calls.clear()
+        dark_room['on'] = True
+        r_a = await self.client.post('/admin/api/settings/device', json={
+            'action': 'live_adjust', 'auto_brightness': True,
+        }, headers=self.hdr())
+        self.assertEqual(r_a.status, 200, await r_a.text())
+        ja = await r_a.json()
+        self.assertTrue(ja['applied']['auto_brightness'])
+        self.assertIn('光线读数', ja['warn'])
+        self.assertEqual(calls, [('display', {'auto': True})])
+
+        # 3) Main volume only -> only /api/volume + CLIENT_CFG.volume
+        calls.clear()
+        r_v = await self.client.post('/admin/api/settings/device', json={
+            'action': 'live_adjust', 'volume': 38,
+        }, headers=self.hdr())
+        self.assertEqual(r_v.status, 200, await r_v.text())
+        self.assertEqual((await r_v.json())['applied'], {'volume': 38})
+        self.assertEqual(calls, [('/api/volume', {'volume': 38})])
+        self.assertEqual(json.loads(A.CLIENT_CFG.read_text(encoding='utf-8'))['volume'], 38)
+
+        # 4) Alarm volume only -> only /api/alarm-volume + CLIENT_CFG.alarm_volume
+        calls.clear()
+        r_av = await self.client.post('/admin/api/settings/device', json={
+            'action': 'live_adjust', 'alarm_volume': 88,
+        }, headers=self.hdr())
+        self.assertEqual(r_av.status, 200, await r_av.text())
+        self.assertEqual((await r_av.json())['applied'], {'alarm_volume': 88})
+        self.assertEqual(calls, [('/api/alarm-volume', {'volume': 88})])
+        self.assertEqual(json.loads(A.CLIENT_CFG.read_text(encoding='utf-8'))['alarm_volume'], 88)
+
+        # 5) Invalid payloads rejected cleanly
+        for bad in (
+            {'action': 'live_adjust'},
+            {'action': 'live_adjust', 'volume': True},
+            {'action': 'live_adjust', 'brightness': 'bad'},
+        ):
+            r_bad = await self.client.post('/admin/api/settings/device', json=bad, headers=self.hdr())
+            self.assertEqual(r_bad.status, 400, bad)
+
+        # 6) ADMIN_HTML structure & live slider wiring invariants
+        adm_html = open(ADMIN_HTML, encoding='utf-8').read()
+        for tok in (
+            'id="extraSubTabs"', 'id="extraSec-device"', 'id="extraSec-music"',
+            'id="extraSec-system"', 'id="extraSec-security"',
+            'switchExtraSub', "action: 'live_adjust'", 'scheduleDevLive',
+            "'devBri'", "'devAutoBri'", "'devVol'", "'devAlarmVol'",
+        ):
+            self.assertIn(tok, adm_html)
+
 
 class Round111AdminAuthAndWanGateTests(Base):
     """2026-11-23 R111：后台初始账号密码 admin/admin、专属 18443 隧道继续免密、公网外网访问默认关闭且受后台按钮+账号密码双重门控。"""

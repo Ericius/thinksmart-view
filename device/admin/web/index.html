@@ -487,7 +487,46 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
   border-color: transparent; box-shadow: inset 0 0 0 2px var(--warn), 0 8px 26px rgba(0, 0, 0, .2);
 }
 .save-bar.dirty .sv-t { display: none; }
-.save-bar.dirty .sv-d, .card.dirty .sv-d, .sub-sec.dirty .sv-d { display: inline; }
+.save-bar.dirty .sv-d, .card.dirty > .act-bar .sv-d, #cfgDevCard.dirty .sv-d, .sub-sec.dirty .sv-d { display: inline; }
+.extra-subtabs {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; margin-bottom: 12px;
+  border-radius: 16px; background: var(--surface); border: 1px solid var(--edge);
+}
+.extra-sub {
+  flex: 1 1 110px; min-height: 40px; padding: 0 12px; border-radius: 12px; border: none; background: none;
+  color: var(--muted); font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+}
+.extra-sub.on { background: var(--acc-soft); color: var(--acc-ink); box-shadow: inset 0 0 0 2px var(--accent); }
+.extra-sub.dirty::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
+.extra-sec > .card + .card { margin-top: 12px; }
+.dev-live-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+@media (max-width: 820px) { .dev-live-grid { grid-template-columns: minmax(0, 1fr); } }
+.dev-live-tile {
+  padding: 12px 14px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--edge);
+  display: flex; flex-direction: column; gap: 4px;
+}
+.dev-live-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.dev-live-hd b { font-size: 14px; font-weight: 700; color: var(--text); }
+.live-tag {
+  font-size: 12px; font-weight: 700; color: var(--ok-ink); background: var(--ok-soft);
+  padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+}
+.live-st { font-size: 12px; color: var(--muted); min-height: 18px; }
+.live-st.ok { color: var(--ok-ink); font-weight: 700; }
+.live-st.bad { color: var(--bad-ink); font-weight: 700; }
+.extra-links {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px;
+  border-radius: 18px; background: var(--surface); border: 1px solid var(--edge); margin-top: 12px;
+}
+.extra-links > span { font-size: 13px; font-weight: 700; color: var(--muted); margin-right: 4px; }
+details.cfg-adv.sub-sec.nas-fold {
+  margin-top: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2);
+}
+details.nas-fold > summary { gap: 10px; flex-wrap: wrap; }
+details.nas-fold > summary .nas-sum-title { font-size: 15px; font-weight: 700; color: var(--text); }
+details.nas-fold > summary .nas-sum-r { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+details.nas-fold.dirty > summary .nas-sum-title::after { content: ' · 未保存'; font-size: 12px; font-weight: 700; color: var(--warn-ink); }
+details.nas-fold .chk-card { background: var(--surface); border-color: var(--line); }
 @media (max-width: 599px) {
   .save-bar { padding: 10px; }
   .save-bar .sv-t { display: none; }
@@ -1821,419 +1860,458 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
 
         <!-- 5. 设备与系统 -->
         <div class="cfg-pane" id="cfgPane-extra" hidden>
-          <div class="card" id="cfgDevCard">
-            <div class="card-hd">
-              <h2>家里大屏显示、声音与蓝牙</h2>
-              <span class="pill" id="devOnlinePill"><i></i>读取中</span>
-            </div>
-            <div class="note" id="devMicWarnNote" hidden style="margin-top:10px">机身顶侧物理麦克风拨杆当前处于「关闭静音」位置，语音唤醒与可视对讲收音已硬件断开；拨回开启即可恢复。</div>
-            <div class="note" id="devShutterWarnNote" hidden style="margin-top:10px">机身顶侧物理摄像头隐私遮挡盖当前处于「关闭遮挡」位置，学习陪伴、拍照讲题与可视对讲画面已硬件遮挡；拨开镜头盖即可恢复。</div>
-            <div class="note" id="devDeskTimerBar" hidden style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-              <span id="devDeskTimerTxt"></span>
-              <button class="btn sm" type="button" id="btnStopDeskTimer">关闭桌面计时器</button>
-            </div>
-            <div class="cfg-grid">
-              <div class="field">
-                <div class="lbl-row">
-                  <span>屏幕亮度</span>
-                  <label class="chk" style="margin:0;min-height:36px"><input type="checkbox" id="devAutoBri" checked>环境光自动感光</label>
+          <div class="extra-subtabs" id="extraSubTabs" role="tablist" aria-label="设备与系统分组">
+            <button type="button" class="extra-sub on" data-esub="device" role="tab">大屏与声音</button>
+            <button type="button" class="extra-sub" data-esub="music" role="tab">音乐与曲库</button>
+            <button type="button" class="extra-sub" data-esub="system" role="tab">维护与更新</button>
+            <button type="button" class="extra-sub" data-esub="security" role="tab">安全与探针</button>
+          </div>
+
+          <div class="extra-sec" id="extraSec-device">
+            <div class="card" id="cfgDevCard">
+              <div class="card-hd">
+                <h2>家里大屏显示、声音与蓝牙</h2>
+                <span class="pill" id="devOnlinePill"><i></i>读取中</span>
+              </div>
+              <div class="note" id="devMicWarnNote" hidden style="margin-top:10px">机身顶侧物理麦克风拨杆当前处于「关闭静音」位置，语音唤醒与可视对讲收音已硬件断开；拨回开启即可恢复。</div>
+              <div class="note" id="devShutterWarnNote" hidden style="margin-top:10px">机身顶侧物理摄像头隐私遮挡盖当前处于「关闭遮挡」位置，学习陪伴、拍照讲题与可视对讲画面已硬件遮挡；拨开镜头盖即可恢复。</div>
+              <div class="note" id="devDeskTimerBar" hidden style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <span id="devDeskTimerTxt"></span>
+                <button class="btn sm" type="button" id="btnStopDeskTimer">关闭桌面计时器</button>
+              </div>
+
+              <div class="dev-live-grid">
+                <div class="dev-live-tile">
+                  <div class="dev-live-hd">
+                    <b>屏幕亮度</b>
+                    <label class="chk" style="margin:0;min-height:32px;font-size:13px"><input type="checkbox" id="devAutoBri" checked>自动感光</label>
+                  </div>
+                  <div class="rng-row">
+                    <input type="range" id="devBri" min="0" max="100" value="80">
+                    <span class="rng-val" id="devBriVal">80%</span>
+                  </div>
+                  <div class="live-st" id="devBriLive">拖动滑块或切换自动感光即时生效</div>
                 </div>
-                <div class="rng-row">
-                  <input type="range" id="devBri" min="0" max="100" value="80">
-                  <span class="rng-val" id="devBriVal">80%</span>
+                <div class="dev-live-tile">
+                  <div class="dev-live-hd">
+                    <b>外放主音量</b>
+                    <span class="live-tag">即时生效</span>
+                  </div>
+                  <div class="rng-row">
+                    <input type="range" id="devVol" min="0" max="100" value="60">
+                    <span class="rng-val" id="devVolVal">60%</span>
+                  </div>
+                  <div class="live-st" id="devVolLive">拖动即调音量，静默不发提示音</div>
+                </div>
+                <div class="dev-live-tile">
+                  <div class="dev-live-hd">
+                    <b>闹钟专属音量</b>
+                    <span class="live-tag">即时生效</span>
+                  </div>
+                  <div class="rng-row">
+                    <input type="range" id="devAlarmVol" min="0" max="100" value="70">
+                    <span class="rng-val" id="devAlarmVolVal">70%</span>
+                  </div>
+                  <div class="live-st" id="devAlarmVolLive">闹钟、倒计时与定时提醒专用</div>
                 </div>
               </div>
-              <div class="field">大屏外放主音量（不会发出提示音）
-                <div class="rng-row">
-                  <input type="range" id="devVol" min="0" max="100" value="60">
-                  <span class="rng-val" id="devVolVal">60%</span>
+
+              <div class="sub-sec">
+                <div class="cfg-grid" style="margin-top:0">
+                  <div class="field">闹钟与定时提醒铃声（试听仅在当前网页播放）
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                      <select class="sel" id="devAlarmTone" style="flex:1;min-width:140px"></select>
+                      <button class="btn sm tint" type="button" id="btnPreviewAlarmTone"><svg class="i s"><use href="#i-play"/></svg>试听铃声</button>
+                    </div>
+                  </div>
+                  <div class="field">空闲自动息屏（触摸或唤醒自动亮屏）
+                    <div style="display:flex;align-items:center;gap:10px">
+                      <label class="chk-card" style="flex:1"><input type="checkbox" id="devScreenOffEn" checked>开启自动息屏</label>
+                      <select class="sel" id="devScreenOffMin" style="width:126px">
+                        <option value="1">1 分钟</option>
+                        <option value="3">3 分钟</option>
+                        <option value="5" selected>5 分钟</option>
+                        <option value="10">10 分钟</option>
+                        <option value="30">30 分钟</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field" style="grid-column:1 / -1">机身蓝牙音箱功能（手机可连 ThinkSmart 放歌）
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                      <label class="chk-card" style="flex:1;min-width:220px"><input type="checkbox" id="devBtEn" checked>开启蓝牙音箱（关闭即断电省资源）</label>
+                      <button class="btn sm" type="button" id="btnOpenBtWindow">开放手机搜索配对</button>
+                    </div>
+                    <div class="chips" id="devBtDevsBox"></div>
+                  </div>
+                </div>
+
+                <div id="devAlarmsSec" hidden style="margin-top:12px">
+                  <div class="lbl-row" style="flex-wrap:wrap">
+                    <span class="muted small" id="devAlarmsHdr">当前在设闹钟与提醒</span>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap">
+                      <button class="btn sm bad" type="button" id="btnStopRingingAlarm" hidden>停止正在响铃</button>
+                      <button class="btn sm tint" type="button" id="btnSnoozeAlarm" hidden>贪睡 10 分钟</button>
+                      <button class="chip" type="button" id="btnClearMissedAlarms" hidden>清除漏响提示</button>
+                    </div>
+                  </div>
+                  <div class="chips" id="devAlarmsList" style="margin-top:6px"></div>
+                </div>
+
+                <div class="act-bar">
+                  <button class="btn solid sm" type="button" id="btnSaveDevice"><svg class="i s"><use href="#i-check"/></svg>保存铃声、息屏与蓝牙</button>
+                  <button class="btn sm tint" type="button" id="btnWakeScreen" hidden><svg class="i s"><use href="#i-bolt"/></svg>点亮大屏背光</button>
+                  <button class="btn sm bad" type="button" id="btnAbortVoice" hidden>打断大屏当前对话</button>
+                  <span class="sv-d">有改动还没保存</span>
+                </div>
+              </div>
+
+              <div class="sub-sec">
+                <div class="field">系统时区（时间与地区 · 自动处理夏令时与闹钟，点右侧立即应用）
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0 8px">
+                    <span class="pill ok" id="devTzCur"><i></i>读取中</span>
+                    <span class="muted small" id="devTzNote"></span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <input class="inp" type="text" id="devTzFilter" maxlength="40" placeholder="搜索全球时区：城市 / 国家 / 时差（如 芝加哥 / Tokyo / 东八区 / UTC-5）" spellcheck="false" style="flex:1;min-width:170px;min-height:42px">
+                    <select class="sel" id="devTzSel" style="flex:1.4;min-width:210px;min-height:42px"></select>
+                    <button class="btn sm tint" type="button" id="btnApplyTz"><svg class="i s"><use href="#i-check"/></svg>应用时区</button>
+                  </div>
+                  <div class="muted small" style="margin-top:6px">下拉默认仅显示主要城市；其他城市或时差请直接在左侧搜索筛选。</div>
                 </div>
               </div>
             </div>
 
-            <div class="cfg-grid">
-              <div class="field">闹钟、倒计时与定时提醒专属音量
-                <div class="rng-row">
-                  <input type="range" id="devAlarmVol" min="0" max="100" value="70">
-                  <span class="rng-val" id="devAlarmVolVal">70%</span>
-                </div>
-              </div>
-              <div class="field">闹钟与定时提醒铃声（试听仅在当前网页播放，家里大屏不发声）
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                  <select class="sel" id="devAlarmTone" style="flex:1;min-width:140px"></select>
-                  <button class="btn sm tint" type="button" id="btnPreviewAlarmTone"><svg class="i s"><use href="#i-play"/></svg>试听铃声</button>
-                  <button class="btn sm" type="button" id="btnOpenAlarmMsgTab" onclick="go('msg')">去「闹钟留言」</button>
-                  <button class="btn sm" type="button" id="btnOpenCallTab" onclick="go('call')">去「可视对讲」</button>
-                  <button class="btn sm tint" type="button" id="btnJumpBackupCard">整机备份 / 恢复</button>
-                </div>
-              </div>
+            <div class="extra-links">
+              <span>快捷入口</span>
+              <button class="btn sm" type="button" id="btnOpenAlarmMsgTab" onclick="go('msg')">去「闹钟留言」</button>
+              <button class="btn sm" type="button" id="btnOpenCallTab" onclick="go('call')">去「可视对讲」</button>
+              <button class="btn sm tint" type="button" id="btnJumpBackupCard">整机备份 / 恢复</button>
             </div>
+          </div>
 
-            <div id="devAlarmsSec" hidden style="margin-top:10px">
-              <div class="lbl-row" style="flex-wrap:wrap">
-                <span class="muted small" id="devAlarmsHdr">当前在设闹钟与提醒</span>
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <button class="btn sm bad" type="button" id="btnStopRingingAlarm" hidden>停止正在响铃</button>
-                  <button class="btn sm tint" type="button" id="btnSnoozeAlarm" hidden>贪睡 10 分钟</button>
-                  <button class="chip" type="button" id="btnClearMissedAlarms" hidden>清除漏响提示</button>
-                </div>
+          <div class="extra-sec" id="extraSec-music" hidden>
+            <div class="card" id="cfgQqCard">
+              <div class="card-hd">
+                <h2>QQ 音乐大屏账号、音效与助眠叫醒</h2>
+                <span class="pill" id="qqStatePill"><i></i>检测中</span>
               </div>
-              <div class="chips" id="devAlarmsList" style="margin-top:6px"></div>
-            </div>
-
-            <div class="cfg-grid">
-              <div class="field">空闲自动息屏（触摸或唤醒自动亮屏）
-                <div style="display:flex;align-items:center;gap:10px">
-                  <label class="chk-card" style="flex:1"><input type="checkbox" id="devScreenOffEn" checked>开启自动息屏</label>
-                  <select class="sel" id="devScreenOffMin" style="width:126px">
-                    <option value="1">1 分钟</option>
-                    <option value="3">3 分钟</option>
-                    <option value="5" selected>5 分钟</option>
-                    <option value="10">10 分钟</option>
-                    <option value="30">30 分钟</option>
+              <div class="note" id="qqStateNote" style="margin-top:10px">正在读取大屏音乐服务状态…</div>
+              <div class="cfg-grid" id="qqQualityBox" style="margin-top:12px">
+                <label class="field">默认在线串流音质档位（会员推荐无损 FLAC）
+                  <select class="sel" id="qqQualitySel">
+                    <option value="lossless">FLAC 无损音质（绿钻会员推荐）</option>
+                    <option value="hq">HQ 高品质（320kbps MP3）</option>
+                    <option value="standard">标准省流（128kbps）</option>
                   </select>
-                </div>
+                </label>
+                <label class="field">默认播放循环模式（play_mode）
+                  <select class="sel" id="qqPlayModeSel">
+                    <option value="loop">列表循环（loop · 默认）</option>
+                    <option value="shuffle">随机播放（shuffle）</option>
+                    <option value="single">单曲循环（single）</option>
+                  </select>
+                </label>
+                <label class="field">电台与有声书音效模式（radio_audio_mode）
+                  <select class="sel" id="qqRadioModeSel">
+                    <option value="hifi">臻享增强（hifi · 音乐电台推荐）</option>
+                    <option value="voice">清澈人声（voice · 听新闻评书更清楚）</option>
+                    <option value="raw">原声直通（raw · 不加滤波）</option>
+                  </select>
+                </label>
+                <label class="field">在线歌曲本地缓存上限（MB，10~500，默认 200）
+                  <input class="inp" type="number" id="qqCacheMb" min="10" max="500" step="10" value="200">
+                </label>
               </div>
-              <div class="field">机身蓝牙音箱功能（手机可连 ThinkSmart 放歌）
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                  <label class="chk-card" style="flex:1"><input type="checkbox" id="devBtEn" checked>开启蓝牙音箱（关闭即断电省资源）</label>
-                  <button class="btn sm" type="button" id="btnOpenBtWindow">开放手机搜索配对</button>
-                </div>
-                <div class="chips" id="devBtDevsBox"></div>
+              <div class="cfg-grid" style="margin-top:10px;align-items:end">
+                <label class="chk-card"><input type="checkbox" id="qqWakeEn" checked>开启助眠后晨间温柔叫醒（轻音乐渐响唤醒）</label>
+                <label class="field">晨间叫醒时间（04:30 ~ 10:00，默认 06:30）
+                  <input class="inp" type="time" id="qqWakeTime" min="04:30" max="10:00" value="06:30">
+                </label>
               </div>
-            </div>
-
-            <div class="cfg-grid" style="margin-top:12px">
-              <div class="field" style="grid-column:1 / -1">系统时区（时间与地区 · 默认跟随 Ubuntu，自动处理夏令时与闹钟）
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0 8px">
-                  <span class="pill ok" id="devTzCur"><i></i>读取中</span>
-                  <span class="muted small" id="devTzNote"></span>
-                </div>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                  <input class="inp" type="text" id="devTzFilter" maxlength="40" placeholder="搜索全球时区：城市 / 国家 / 时差（如 芝加哥 / Tokyo / 东八区 / UTC-5）" spellcheck="false" style="flex:1;min-width:170px;min-height:42px">
-                  <select class="sel" id="devTzSel" style="flex:1.4;min-width:210px;min-height:42px"></select>
-                  <button class="btn sm tint" type="button" id="btnApplyTz"><svg class="i s"><use href="#i-check"/></svg>应用时区</button>
-                </div>
-                <div class="muted small" style="margin-top:6px">下拉默认仅显示主要城市；其他城市或时差请直接在左侧搜索筛选。</div>
+              <div class="act-bar">
+                <button class="btn solid sm" type="button" id="btnSaveQqQuality"><svg class="i s"><use href="#i-check"/></svg>保存音质、音效与叫醒</button>
+                <button class="btn sm tint" type="button" id="btnQqQrLogin">QQ 扫码登录/续期</button>
+                <button class="btn sm" type="button" id="btnWxQrLogin">微信扫码登录</button>
+                <button class="btn sm" type="button" id="btnOpenSongsTab" onclick="go('songs')">去「本地歌曲」传歌</button>
+                <button class="btn sm bad" type="button" id="btnQqLogout" hidden>退出账号</button>
+                <span class="sv-d">有改动还没保存</span>
               </div>
-            </div>
-
-            <div class="act-bar">
-              <button class="btn solid sm" type="button" id="btnSaveDevice"><svg class="i s"><use href="#i-check"/></svg>保存并实时应用到大屏</button>
-              <button class="btn sm tint" type="button" id="btnWakeScreen" hidden><svg class="i s"><use href="#i-bolt"/></svg>点亮大屏背光</button>
-              <button class="btn sm bad" type="button" id="btnAbortVoice" hidden>打断大屏当前对话</button>
-              <span class="sv-d">有改动还没保存</span>
-            </div>
-          </div>
-
-          <div class="card" id="cfgNzCard">
-            <div class="card-hd">
-              <h2>哪吒服务器监控探针</h2>
-              <span class="pill acc" id="nzSrvPill"><i></i>服务器监控</span>
-            </div>
-            <div class="cfg-grid">
-              <label class="field">哪吒面板地址（nezha_host）
-                <input class="inp" type="url" id="nzHost" placeholder="https://nezha.example.com" spellcheck="false">
-              </label>
-              <label class="field">连接 HTTP 代理地址（留空直连；默认走本机 Clash :7890）
-                <input class="inp" type="text" id="nzProxy" placeholder="http://127.0.0.1:7890" spellcheck="false">
-              </label>
-            </div>
-            <div class="act-bar">
-              <button class="btn solid sm" type="button" id="btnSaveExtra"><svg class="i s"><use href="#i-check"/></svg>保存探针设置</button>
-              <button class="btn sm tint" type="button" id="btnTestNezha"><svg class="i s"><use href="#i-bolt"/></svg>测试探针面板连通</button>
-              <span class="test-msg" id="resTestNezha"></span>
-              <span class="sv-d">有改动还没保存</span>
-            </div>
-          </div>
-
-          <div class="card" id="cfgQqCard">
-            <div class="card-hd">
-              <h2>QQ 音乐大屏账号、音效与助眠叫醒</h2>
-              <span class="pill" id="qqStatePill"><i></i>检测中</span>
-            </div>
-            <div class="note" id="qqStateNote" style="margin-top:10px">正在读取大屏音乐服务状态…</div>
-            <div class="cfg-grid" id="qqQualityBox" style="margin-top:12px">
-              <label class="field">默认在线串流音质档位（会员推荐无损 FLAC）
-                <select class="sel" id="qqQualitySel">
-                  <option value="lossless">FLAC 无损音质（绿钻会员推荐）</option>
-                  <option value="hq">HQ 高品质（320kbps MP3）</option>
-                  <option value="standard">标准省流（128kbps）</option>
-                </select>
-              </label>
-              <label class="field">默认播放循环模式（play_mode）
-                <select class="sel" id="qqPlayModeSel">
-                  <option value="loop">列表循环（loop · 默认）</option>
-                  <option value="shuffle">随机播放（shuffle）</option>
-                  <option value="single">单曲循环（single）</option>
-                </select>
-              </label>
-              <label class="field">电台与有声书音效模式（radio_audio_mode）
-                <select class="sel" id="qqRadioModeSel">
-                  <option value="hifi">臻享增强（hifi · 音乐电台推荐）</option>
-                  <option value="voice">清澈人声（voice · 听新闻评书更清楚）</option>
-                  <option value="raw">原声直通（raw · 不加滤波）</option>
-                </select>
-              </label>
-              <label class="field">在线歌曲本地缓存上限（MB，10~500，默认 200）
-                <input class="inp" type="number" id="qqCacheMb" min="10" max="500" step="10" value="200">
-              </label>
-            </div>
-            <div class="cfg-grid" style="margin-top:10px;align-items:end">
-              <label class="chk-card"><input type="checkbox" id="qqWakeEn" checked>开启助眠后晨间温柔叫醒（轻音乐渐响唤醒）</label>
-              <label class="field">晨间叫醒时间（04:30 ~ 10:00，默认 06:30）
-                <input class="inp" type="time" id="qqWakeTime" min="04:30" max="10:00" value="06:30">
-              </label>
-            </div>
-            <div class="act-bar">
-              <button class="btn solid sm" type="button" id="btnSaveQqQuality"><svg class="i s"><use href="#i-check"/></svg>保存音质、音效与叫醒</button>
-              <button class="btn sm tint" type="button" id="btnQqQrLogin">QQ 扫码登录/续期</button>
-              <button class="btn sm" type="button" id="btnWxQrLogin">微信扫码登录</button>
-              <button class="btn sm" type="button" id="btnOpenSongsTab" onclick="go('songs')">去「本地歌曲」传歌</button>
-              <button class="btn sm bad" type="button" id="btnQqLogout" hidden>退出账号</button>
-              <span class="sv-d">有改动还没保存</span>
-            </div>
-            <div class="sub-sec" id="qqQrBox" hidden>
-              <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-                <img id="qqQrImg" alt="登录二维码" style="width:148px;height:148px;border-radius:10px;background:#fff;padding:6px;border:1px solid var(--line)">
-                <div style="flex:1;min-width:180px">
-                  <div style="font-weight:700" id="qqQrStatus">请用手机扫码登录</div>
-                  <div class="muted small" style="margin-top:4px">扫码并在手机确认后，大屏会自动同步绿钻会员歌单与无损曲库权限。</div>
-                  <div class="act-bar" style="margin-top:10px">
-                    <button class="btn sm" type="button" id="btnCloseQqQr">关闭二维码</button>
+              <div class="sub-sec" id="qqQrBox" hidden>
+                <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+                  <img id="qqQrImg" alt="登录二维码" style="width:148px;height:148px;border-radius:10px;background:#fff;padding:6px;border:1px solid var(--line)">
+                  <div style="flex:1;min-width:180px">
+                    <div style="font-weight:700" id="qqQrStatus">请用手机扫码登录</div>
+                    <div class="muted small" style="margin-top:4px">扫码并在手机确认后，大屏会自动同步绿钻会员歌单与无损曲库权限。</div>
+                    <div class="act-bar" style="margin-top:10px">
+                      <button class="btn sm" type="button" id="btnCloseQqQr">关闭二维码</button>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-            <div class="sub-sec" id="qqSubBox">
-              <div class="lbl-row" style="flex-wrap:wrap">
-                <h3>NAS 音乐 · OpenSubsonic / Navidrome / Gonic</h3>
-                <span class="pill" id="subStatePill"><i></i>未开启</span>
-              </div>
-              <div class="note" id="subStateNote" style="margin-top:8px">支持 OpenSubsonic（Navidrome / Gonic / Jellyfin），与飞牛音乐、SMB 共享可同时独立启用并分别显示。</div>
-              <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
-                <label class="chk-card"><input type="checkbox" id="subEnabled">启用 NAS 音乐（同步到大屏「本地曲库」与搜索）</label>
-                <label class="chk-card" id="subRawWrap"><input type="checkbox" id="subRawStream" checked>无损原盘直出（format=raw，推荐）</label>
-              </div>
-              <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
-                <label class="field">曲库显示名称
-                  <input class="inp" id="subName" maxlength="32" value="NAS音乐" placeholder="NAS音乐" autocomplete="off">
-                </label>
-                <label class="field">服务器地址（如 http://192.168.1.10:4533）
-                  <input class="inp" id="subUrl" placeholder="http://" autocomplete="off" spellcheck="false">
-                </label>
-                <label class="field">登录用户名
-                  <input class="inp" id="subUser" maxlength="128" placeholder="Navidrome 用户名" autocomplete="off" spellcheck="false">
-                </label>
-                <label class="field">登录密码（留空保持不变）
-                  <input class="inp" type="password" id="subPass" maxlength="128" placeholder="输入密码或留空保持不变" autocomplete="new-password">
-                </label>
-              </div>
-              <div class="act-bar">
-                <button class="btn sm tint" type="button" id="btnTestSubsonic">测试连接</button>
-                <button class="btn solid sm" type="button" id="btnSaveSubsonic"><svg class="i s"><use href="#i-check"/></svg>保存 NAS 音乐</button>
-                <span class="sv-d">有改动还没保存</span>
-              </div>
-            </div>
-            <div class="sub-sec" id="qqFnBox">
-              <div class="lbl-row" style="flex-wrap:wrap">
-                <h3>飞牛音乐（fnOS Music 原生直连）</h3>
-                <span class="pill" id="fnStatePill"><i></i>未开启</span>
-              </div>
-              <div class="note" id="fnStateNote" style="margin-top:8px">直连飞牛私有云官方「飞牛音乐」，支持歌单、专辑、收藏红心、LRC 歌词与音频流。</div>
-              <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
-                <label class="chk-card"><input type="checkbox" id="fnEnabled">启用飞牛音乐（大屏「本地曲库」独立显示）</label>
-              </div>
-              <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
-                <label class="field">曲库显示名称
-                  <input class="inp" id="fnName" maxlength="32" value="飞牛音乐" placeholder="飞牛音乐" autocomplete="off">
-                </label>
-                <label class="field">飞牛服务器地址（如 http://192.168.1.10:5666）
-                  <input class="inp" id="fnUrl" placeholder="http://" autocomplete="off" spellcheck="false">
-                </label>
-                <label class="field">飞牛账号用户名
-                  <input class="inp" id="fnUser" maxlength="128" placeholder="飞牛 fnOS 用户名" autocomplete="off" spellcheck="false">
-                </label>
-                <label class="field">飞牛账号密码（留空保持不变）
-                  <input class="inp" type="password" id="fnPass" maxlength="128" placeholder="输入密码或留空保持不变" autocomplete="new-password">
-                </label>
-              </div>
-              <div class="act-bar">
-                <button class="btn sm tint" type="button" id="btnTestFnmusic">测试连接</button>
-                <button class="btn solid sm" type="button" id="btnSaveFnmusic"><svg class="i s"><use href="#i-check"/></svg>保存飞牛音乐</button>
-                <span class="sv-d">有改动还没保存</span>
-              </div>
-            </div>
-            <div class="sub-sec" id="qqSmbBox">
-              <div class="lbl-row" style="flex-wrap:wrap">
-                <h3>SMB 局域网共享文件夹</h3>
-                <span class="pill" id="smbStatePill"><i></i>未开启</span>
-              </div>
-              <div class="note" id="smbStateNote" style="margin-top:8px">无需系统挂载，纯用户态直接浏览局域网 Windows / NAS 共享目录与内嵌封面、LRC 歌词。</div>
-              <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
-                <label class="chk-card"><input type="checkbox" id="smbEnabled">启用 SMB 共享（大屏「本地曲库」独立显示）</label>
-              </div>
-              <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
-                <label class="field">曲库显示名称
-                  <input class="inp" id="smbName" maxlength="32" value="SMB共享" placeholder="SMB共享" autocomplete="off">
-                </label>
-                <label class="field">SMB 共享地址（如 smb://192.168.1.10/music）
-                  <input class="inp" id="smbUrl" placeholder="smb://" autocomplete="off" spellcheck="false">
-                </label>
-                <label class="field">SMB 用户名（匿名共享可留空）
-                  <input class="inp" id="smbUser" maxlength="128" placeholder="可选，匿名共享可留空" autocomplete="off" spellcheck="false">
-                </label>
-                <label class="field">SMB 密码（匿名共享可留空）
-                  <input class="inp" type="password" id="smbPass" maxlength="128" placeholder="可选，匿名共享可留空" autocomplete="new-password">
-                </label>
-              </div>
-              <div class="act-bar">
-                <button class="btn sm tint" type="button" id="btnTestSmb">测试连接</button>
-                <button class="btn solid sm" type="button" id="btnSaveSmb"><svg class="i s"><use href="#i-check"/></svg>保存 SMB 共享</button>
-                <span class="sv-d">有改动还没保存</span>
-              </div>
-            </div>
-            <div class="sub-sec" id="qqSleepBox">
-              <div class="lbl-row" style="flex-wrap:wrap">
-                <h3>睡前助眠白噪音远程启停（自动切轻柔音量，明早自动恢复日常音量）</h3>
-                <span class="muted small" id="qqSleepStatusNote">当前未开启助眠会话</span>
-              </div>
-              <div class="cfg-grid three" style="margin-top:8px">
-                <label class="field">助眠环境音 / 混响配方
-                  <select class="sel" id="qqSleepSoundSel"></select>
-                </label>
-                <label class="field">播放时长
-                  <select class="sel" id="qqSleepDurSel">
-                    <option value="30">30 分钟</option>
-                    <option value="45" selected>45 分钟（推荐）</option>
-                    <option value="60">60 分钟</option>
-                    <option value="90">90 分钟</option>
-                    <option value="night">整夜播放（明早自动停）</option>
-                  </select>
-                </label>
-                <label class="field">助眠专属轻柔音量（5~60%，默认 25%）
-                  <input class="inp" type="number" id="qqSleepVolInp" min="5" max="60" step="5" value="25">
-                </label>
-              </div>
-              <div class="act-bar">
-                <button class="btn sm tint" type="button" id="btnStartQqSleep">启动大屏助眠轻音</button>
-                <button class="btn sm" type="button" id="btnExtendQqSleep" hidden>延长 30 分钟</button>
-                <button class="btn sm" type="button" id="btnDimQqSleep" hidden>立即熄灭背光</button>
-                <button class="btn sm bad" type="button" id="btnStopQqSleep" hidden>停止助眠并恢复音量</button>
-              </div>
-            </div>
-            <div class="sub-sec">
-              <div class="field">免扫码备用通道（粘贴 QQ 号或包含 qm_keyst 的 y.qq.com Cookie 直接绑定）
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                  <div class="sec-wrap" style="flex:1;min-width:200px">
-                    <input class="inp" type="password" id="qqBindInp" autocomplete="off" placeholder="输入 5~20 位 QQ 号或完整 Cookie" spellcheck="false">
-                    <button class="sec-eye" type="button" data-eye="qqBindInp" aria-label="显示或隐藏输入"><svg class="i s"><use href="#i-eye"/></svg></button>
+              <details class="cfg-adv" style="margin-top:12px">
+                <summary><span>免扫码备用通道（QQ 号或 Cookie 直接绑定）</span><span class="muted small">点击展开</span></summary>
+                <div class="field">粘贴 QQ 号或包含 qm_keyst 的 y.qq.com Cookie 直接绑定
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <div class="sec-wrap" style="flex:1;min-width:200px">
+                      <input class="inp" type="password" id="qqBindInp" autocomplete="off" placeholder="输入 5~20 位 QQ 号或完整 Cookie" spellcheck="false">
+                      <button class="sec-eye" type="button" data-eye="qqBindInp" aria-label="显示或隐藏输入"><svg class="i s"><use href="#i-eye"/></svg></button>
+                    </div>
+                    <button class="btn sm" type="button" id="btnQqBind">直接绑定</button>
                   </div>
-                  <button class="btn sm" type="button" id="btnQqBind">直接绑定</button>
+                </div>
+              </details>
+              <div class="sub-sec">
+                <div class="lbl-row" style="flex-wrap:wrap">
+                  <h3>私有云与局域网曲库（可各自独立启用，点击展开配置）</h3>
+                </div>
+                <details class="cfg-adv sub-sec nas-fold" id="qqSubBox">
+                  <summary>
+                    <span class="nas-sum-title">NAS 音乐 · OpenSubsonic / Navidrome / Gonic</span>
+                    <span class="nas-sum-r"><span class="pill" id="subStatePill"><i></i>未开启</span></span>
+                  </summary>
+                  <div class="note" id="subStateNote" style="margin-top:8px">支持 OpenSubsonic（Navidrome / Gonic / Jellyfin），与飞牛音乐、SMB 共享可同时独立启用并分别显示。</div>
+                  <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+                    <label class="chk-card"><input type="checkbox" id="subEnabled">启用 NAS 音乐（同步到大屏「本地曲库」与搜索）</label>
+                    <label class="chk-card" id="subRawWrap"><input type="checkbox" id="subRawStream" checked>无损原盘直出（format=raw，推荐）</label>
+                  </div>
+                  <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
+                    <label class="field">曲库显示名称
+                      <input class="inp" id="subName" maxlength="32" value="NAS音乐" placeholder="NAS音乐" autocomplete="off">
+                    </label>
+                    <label class="field">服务器地址（如 http://192.168.1.10:4533）
+                      <input class="inp" id="subUrl" placeholder="http://" autocomplete="off" spellcheck="false">
+                    </label>
+                    <label class="field">登录用户名
+                      <input class="inp" id="subUser" maxlength="128" placeholder="Navidrome 用户名" autocomplete="off" spellcheck="false">
+                    </label>
+                    <label class="field">登录密码（留空保持不变）
+                      <input class="inp" type="password" id="subPass" maxlength="128" placeholder="输入密码或留空保持不变" autocomplete="new-password">
+                    </label>
+                  </div>
+                  <div class="act-bar">
+                    <button class="btn sm tint" type="button" id="btnTestSubsonic">测试连接</button>
+                    <button class="btn solid sm" type="button" id="btnSaveSubsonic"><svg class="i s"><use href="#i-check"/></svg>保存 NAS 音乐</button>
+                    <span class="sv-d">有改动还没保存</span>
+                  </div>
+                </details>
+                <details class="cfg-adv sub-sec nas-fold" id="qqFnBox">
+                  <summary>
+                    <span class="nas-sum-title">飞牛音乐（fnOS Music 原生直连）</span>
+                    <span class="nas-sum-r"><span class="pill" id="fnStatePill"><i></i>未开启</span></span>
+                  </summary>
+                  <div class="note" id="fnStateNote" style="margin-top:8px">直连飞牛私有云官方「飞牛音乐」，支持歌单、专辑、收藏红心、LRC 歌词与音频流。</div>
+                  <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+                    <label class="chk-card"><input type="checkbox" id="fnEnabled">启用飞牛音乐（大屏「本地曲库」独立显示）</label>
+                  </div>
+                  <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
+                    <label class="field">曲库显示名称
+                      <input class="inp" id="fnName" maxlength="32" value="飞牛音乐" placeholder="飞牛音乐" autocomplete="off">
+                    </label>
+                    <label class="field">飞牛服务器地址（如 http://192.168.1.10:5666）
+                      <input class="inp" id="fnUrl" placeholder="http://" autocomplete="off" spellcheck="false">
+                    </label>
+                    <label class="field">飞牛账号用户名
+                      <input class="inp" id="fnUser" maxlength="128" placeholder="飞牛 fnOS 用户名" autocomplete="off" spellcheck="false">
+                    </label>
+                    <label class="field">飞牛账号密码（留空保持不变）
+                      <input class="inp" type="password" id="fnPass" maxlength="128" placeholder="输入密码或留空保持不变" autocomplete="new-password">
+                    </label>
+                  </div>
+                  <div class="act-bar">
+                    <button class="btn sm tint" type="button" id="btnTestFnmusic">测试连接</button>
+                    <button class="btn solid sm" type="button" id="btnSaveFnmusic"><svg class="i s"><use href="#i-check"/></svg>保存飞牛音乐</button>
+                    <span class="sv-d">有改动还没保存</span>
+                  </div>
+                </details>
+                <details class="cfg-adv sub-sec nas-fold" id="qqSmbBox">
+                  <summary>
+                    <span class="nas-sum-title">SMB 局域网共享文件夹</span>
+                    <span class="nas-sum-r"><span class="pill" id="smbStatePill"><i></i>未开启</span></span>
+                  </summary>
+                  <div class="note" id="smbStateNote" style="margin-top:8px">无需系统挂载，纯用户态直接浏览局域网 Windows / NAS 共享目录与内嵌封面、LRC 歌词。</div>
+                  <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+                    <label class="chk-card"><input type="checkbox" id="smbEnabled">启用 SMB 共享（大屏「本地曲库」独立显示）</label>
+                  </div>
+                  <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
+                    <label class="field">曲库显示名称
+                      <input class="inp" id="smbName" maxlength="32" value="SMB共享" placeholder="SMB共享" autocomplete="off">
+                    </label>
+                    <label class="field">SMB 共享地址（如 smb://192.168.1.10/music）
+                      <input class="inp" id="smbUrl" placeholder="smb://" autocomplete="off" spellcheck="false">
+                    </label>
+                    <label class="field">SMB 用户名（匿名共享可留空）
+                      <input class="inp" id="smbUser" maxlength="128" placeholder="可选，匿名共享可留空" autocomplete="off" spellcheck="false">
+                    </label>
+                    <label class="field">SMB 密码（匿名共享可留空）
+                      <input class="inp" type="password" id="smbPass" maxlength="128" placeholder="可选，匿名共享可留空" autocomplete="new-password">
+                    </label>
+                  </div>
+                  <div class="act-bar">
+                    <button class="btn sm tint" type="button" id="btnTestSmb">测试连接</button>
+                    <button class="btn solid sm" type="button" id="btnSaveSmb"><svg class="i s"><use href="#i-check"/></svg>保存 SMB 共享</button>
+                    <span class="sv-d">有改动还没保存</span>
+                  </div>
+                </details>
+              </div>
+              <div class="sub-sec" id="qqSleepBox">
+                <div class="lbl-row" style="flex-wrap:wrap">
+                  <h3>睡前助眠白噪音远程启停（自动切轻柔音量，明早自动恢复日常音量）</h3>
+                  <span class="muted small" id="qqSleepStatusNote">当前未开启助眠会话</span>
+                </div>
+                <div class="cfg-grid three" style="margin-top:8px">
+                  <label class="field">助眠环境音 / 混响配方
+                    <select class="sel" id="qqSleepSoundSel"></select>
+                  </label>
+                  <label class="field">播放时长
+                    <select class="sel" id="qqSleepDurSel">
+                      <option value="30">30 分钟</option>
+                      <option value="45" selected>45 分钟（推荐）</option>
+                      <option value="60">60 分钟</option>
+                      <option value="90">90 分钟</option>
+                      <option value="night">整夜播放（明早自动停）</option>
+                    </select>
+                  </label>
+                  <label class="field">助眠专属轻柔音量（5~60%，默认 25%）
+                    <input class="inp" type="number" id="qqSleepVolInp" min="5" max="60" step="5" value="25">
+                  </label>
+                </div>
+                <div class="act-bar">
+                  <button class="btn sm tint" type="button" id="btnStartQqSleep">启动大屏助眠轻音</button>
+                  <button class="btn sm" type="button" id="btnExtendQqSleep" hidden>延长 30 分钟</button>
+                  <button class="btn sm" type="button" id="btnDimQqSleep" hidden>立即熄灭背光</button>
+                  <button class="btn sm bad" type="button" id="btnStopQqSleep" hidden>停止助眠并恢复音量</button>
                 </div>
               </div>
             </div>
           </div>
 
-          <div class="card" id="cfgOtaCard">
-            <div class="card-hd">
-              <h2>GitHub 在线更新（稳定版）</h2>
-              <span class="pill" id="otaStatusPill"><i></i>读取中</span>
-            </div>
-            <p class="muted small" style="margin:6px 0 0">仅跟踪 GitHub 正式发布的稳定版 Release，更新前自动创建增量备份并保留用户配置与数据，健康自检失败自动回滚。</p>
-            <div class="note" style="margin-top:10px">
-              <div class="ota-ver" id="otaVerTxt">正在读取更新状态…</div>
-              <div class="ota-msg" id="otaMsgTxt"></div>
-              <div class="ota-err" id="otaErrTxt" hidden></div>
-              <div class="ota-bar" id="otaBarWrap" hidden><i id="otaBarFill" style="width:0%"></i></div>
-              <div class="ota-notes" id="otaNotesBox" hidden></div>
-              <div class="ota-logs" id="otaLogsBox" hidden></div>
-            </div>
-            <div class="act-bar">
-              <button class="btn solid sm" type="button" id="btnOtaCheck">检查更新</button>
-              <button class="btn tint sm" type="button" id="btnOtaApply" hidden>立即更新</button>
-            </div>
-            <div class="cfg-grid" style="margin-top:12px">
-              <label class="field">正式发布仓库
-                <input class="inp" id="otaRepoInp" value="fubin0478/thinksmart-view" readonly>
-              </label>
-              <label class="field">凌晨 03:30 后空闲自动更新
-                <select class="sel" id="otaAutoSel">
-                  <option value="0">关闭（手动检查后更新，默认）</option>
-                  <option value="1">开启（播放、通话和专注等活动结束后检查）</option>
-                </select>
-              </label>
-              <label class="field">优先尝试本机代理（127.0.0.1:7890）
-                <select class="sel" id="otaProxySel">
-                  <option value="1">开启（代理失败后尝试直连 GitHub）</option>
-                  <option value="0">关闭（直连 GitHub）</option>
-                </select>
-              </label>
-            </div>
-            <div class="act-bar">
-              <button class="btn sm" type="button" id="btnOtaSaveCfg">保存更新设置</button>
-            </div>
-            <div class="sub-sec">
-              <div class="muted small">历史回滚快照（最多保留 3 份，安装异常时自动回滚）</div>
-              <div class="ota-bk-list" id="otaBkList"><div class="muted small">暂无回滚快照</div></div>
-            </div>
-          </div>
-
-          <div class="card" id="cfgBackupCard">
-            <div class="card-hd">
-              <h2>整机配置备份导出与恢复</h2>
-              <span class="pill ok" id="backupFmtPill"><i></i>安全校验</span>
-            </div>
-            <p class="muted small" style="margin:6px 0 0">「导出脱敏配置包」不含 API Key、密码和 QQ 登录态，适合分享或留档；「导出完整迁移备份」含密钥与对话数据库，适合整机换机迁移；恢复前自动留存旧配置。</p>
-            <div class="note" id="backupInfoNote" style="margin-top:10px">正在统计可备份配置与数据…</div>
-            <div class="act-bar">
-              <button class="btn solid sm" type="button" id="btnExportSanitized">导出脱敏配置包</button>
-              <button class="btn sm tint" type="button" id="btnExportFull">导出完整迁移备份</button>
-              <button class="btn sm" type="button" id="btnImportBackup">从备份包恢复</button>
-              <input type="file" id="backupFileInp" accept=".tar.gz,.tgz,application/gzip" hidden>
-            </div>
-          </div>
-
-          <div class="card" id="cfgSysUpdCard">
-            <div class="card-hd">
-              <h2>系统维护与服务热控</h2>
-              <span class="pill" id="sysHealthPill"><i></i>检测中</span>
-            </div>
-            <p class="muted small" style="margin:6px 0 0">联想 View × 小智 终端服务维护：支持热重载配置、平滑重启语音服务或安全重启整机。</p>
-            <div class="stats" id="sysHwStats" hidden>
-              <div class="stat"><span>机身存储剩余</span><b id="hwDiskFree">—</b></div>
-              <div class="stat"><span>可用运行内存</span><b id="hwMemAvail">—</b></div>
-              <div class="stat"><span>处理器温度</span><b id="hwCpuTemp">—</b></div>
-              <div class="stat"><span>连续运行时长</span><b id="hwUptime">—</b></div>
-            </div>
-            <div class="sub-sec" id="sysStorageBox" hidden style="margin-top:12px">
-              <div class="lbl-row" style="flex-wrap:wrap">
-                <h3 style="margin:0">eMMC 机身存储构成与备份自动轮转护盘</h3>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                  <span class="pill" id="sysStoragePill"><i></i>正常</span>
-                  <button class="btn sm" type="button" id="btnStorageCleanup">清理旧备份与缓存</button>
-                </div>
+          <div class="extra-sec" id="extraSec-system" hidden>
+            <div class="card" id="cfgSysUpdCard">
+              <div class="card-hd">
+                <h2>系统维护与服务热控</h2>
+                <span class="pill" id="sysHealthPill"><i></i>检测中</span>
               </div>
-              <div class="note warn" id="sysDiskLowWarn" hidden style="margin:8px 0 0">机身剩余可用存储已低于 800 MB 警戒线！建议点击右上角「清理旧备份与缓存」或在歌曲管理中移出大体积无损音频。</div>
-              <div class="disk-bar" id="sysDiskBar"></div>
-              <div class="disk-leg" id="sysDiskLegend"></div>
+              <p class="muted small" style="margin:6px 0 0">联想 View × 小智 终端服务维护：支持热重载配置、平滑重启语音服务或安全重启整机。</p>
+              <div class="stats" id="sysHwStats" hidden>
+                <div class="stat"><span>机身存储剩余</span><b id="hwDiskFree">—</b></div>
+                <div class="stat"><span>可用运行内存</span><b id="hwMemAvail">—</b></div>
+                <div class="stat"><span>处理器温度</span><b id="hwCpuTemp">—</b></div>
+                <div class="stat"><span>连续运行时长</span><b id="hwUptime">—</b></div>
+              </div>
+              <div class="sub-sec" id="sysStorageBox" hidden style="margin-top:12px">
+                <div class="lbl-row" style="flex-wrap:wrap">
+                  <h3 style="margin:0">eMMC 机身存储构成与备份自动轮转护盘</h3>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span class="pill" id="sysStoragePill"><i></i>正常</span>
+                    <button class="btn sm" type="button" id="btnStorageCleanup">清理旧备份与缓存</button>
+                  </div>
+                </div>
+                <div class="note warn" id="sysDiskLowWarn" hidden style="margin:8px 0 0">机身剩余可用存储已低于 800 MB 警戒线！建议点击右上角「清理旧备份与缓存」或在歌曲管理中移出大体积无损音频。</div>
+                <div class="disk-bar" id="sysDiskBar"></div>
+                <div class="disk-leg" id="sysDiskLegend"></div>
+              </div>
+              <div class="note" id="sysUpdNote" style="margin-top:10px">正在读取机身客户端与语音中枢状态…</div>
+              <div class="chips" id="hubEnvChecksBox" hidden style="margin-top:8px"></div>
+              <div class="act-bar">
+                <button class="btn sm tint" type="button" id="btnReloadHubSvc"><svg class="i s"><use href="#i-refresh"/></svg>热重载小智网关配置</button>
+                <button class="btn sm" type="button" id="btnRestartClientSvc">平滑重启语音客户端</button>
+                <button class="btn sm" type="button" id="btnRestartHubSvc">平滑重启语音网关</button>
+                <button class="btn sm bad" type="button" id="btnRebootDevice">整机安全重启</button>
+              </div>
             </div>
-            <div class="note" id="sysUpdNote" style="margin-top:10px">正在读取机身客户端与语音中枢状态…</div>
-            <div class="chips" id="hubEnvChecksBox" hidden style="margin-top:8px"></div>
-            <div class="act-bar">
-              <button class="btn sm tint" type="button" id="btnReloadHubSvc"><svg class="i s"><use href="#i-refresh"/></svg>热重载小智网关配置</button>
-              <button class="btn sm" type="button" id="btnRestartClientSvc">平滑重启语音客户端</button>
-              <button class="btn sm" type="button" id="btnRestartHubSvc">平滑重启语音网关</button>
-              <button class="btn sm bad" type="button" id="btnRebootDevice">整机安全重启</button>
+
+            <div class="card" id="cfgOtaCard">
+              <div class="card-hd">
+                <h2>GitHub 在线更新（稳定版）</h2>
+                <span class="pill" id="otaStatusPill"><i></i>读取中</span>
+              </div>
+              <p class="muted small" style="margin:6px 0 0">仅跟踪 GitHub 正式发布的稳定版 Release，更新前自动创建增量备份并保留用户配置与数据，健康自检失败自动回滚。</p>
+              <div class="note" style="margin-top:10px">
+                <div class="ota-ver" id="otaVerTxt">正在读取更新状态…</div>
+                <div class="ota-msg" id="otaMsgTxt"></div>
+                <div class="ota-err" id="otaErrTxt" hidden></div>
+                <div class="ota-bar" id="otaBarWrap" hidden><i id="otaBarFill" style="width:0%"></i></div>
+                <div class="ota-notes" id="otaNotesBox" hidden></div>
+                <div class="ota-logs" id="otaLogsBox" hidden></div>
+              </div>
+              <div class="act-bar">
+                <button class="btn solid sm" type="button" id="btnOtaCheck">检查更新</button>
+                <button class="btn tint sm" type="button" id="btnOtaApply" hidden>立即更新</button>
+              </div>
+              <details class="cfg-adv" style="margin-top:12px">
+                <summary><span>更新策略与历史回滚快照</span><span class="muted small">自动更新 / 代理 / 快照</span></summary>
+                <div class="cfg-grid" style="margin-top:0">
+                  <label class="field">正式发布仓库
+                    <input class="inp" id="otaRepoInp" value="fubin0478/thinksmart-view" readonly>
+                  </label>
+                  <label class="field">凌晨 03:30 后空闲自动更新
+                    <select class="sel" id="otaAutoSel">
+                      <option value="0">关闭（手动检查后更新，默认）</option>
+                      <option value="1">开启（播放、通话和专注等活动结束后检查）</option>
+                    </select>
+                  </label>
+                  <label class="field">优先尝试本机代理（127.0.0.1:7890）
+                    <select class="sel" id="otaProxySel">
+                      <option value="1">开启（代理失败后尝试直连 GitHub）</option>
+                      <option value="0">关闭（直连 GitHub）</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="act-bar">
+                  <button class="btn sm" type="button" id="btnOtaSaveCfg">保存更新设置</button>
+                </div>
+                <div class="sub-sec">
+                  <div class="muted small">历史回滚快照（最多保留 3 份，安装异常时自动回滚）</div>
+                  <div class="ota-bk-list" id="otaBkList"><div class="muted small">暂无回滚快照</div></div>
+                </div>
+              </details>
+            </div>
+
+            <div class="card" id="cfgBackupCard">
+              <div class="card-hd">
+                <h2>整机配置备份导出与恢复</h2>
+                <span class="pill ok" id="backupFmtPill"><i></i>安全校验</span>
+              </div>
+              <p class="muted small" style="margin:6px 0 0">「导出脱敏配置包」不含 API Key、密码和 QQ 登录态，适合分享或留档；「导出完整迁移备份」含密钥与对话数据库，适合整机换机迁移；恢复前自动留存旧配置。</p>
+              <div class="note" id="backupInfoNote" style="margin-top:10px">正在统计可备份配置与数据…</div>
+              <div class="act-bar">
+                <button class="btn solid sm" type="button" id="btnExportSanitized">导出脱敏配置包</button>
+                <button class="btn sm tint" type="button" id="btnExportFull">导出完整迁移备份</button>
+                <button class="btn sm" type="button" id="btnImportBackup">从备份包恢复</button>
+                <input type="file" id="backupFileInp" accept=".tar.gz,.tgz,application/gzip" hidden>
+              </div>
             </div>
           </div>
 
-          <div class="card" id="cfgPwCard">
-            <div class="card-hd">
-              <h2>访问安全与后台账号</h2>
-              <span class="pill" id="cfgPwPill"><i></i>读取中</span>
+          <div class="extra-sec" id="extraSec-security" hidden>
+            <div class="card" id="cfgPwCard">
+              <div class="card-hd">
+                <h2>访问安全与后台账号</h2>
+                <span class="pill" id="cfgPwPill"><i></i>读取中</span>
+              </div>
+              <div id="cfgPwBody" style="margin-top:10px"></div>
             </div>
-            <div id="cfgPwBody" style="margin-top:10px"></div>
+
+            <div class="card" id="cfgNzCard">
+              <div class="card-hd">
+                <h2>哪吒服务器监控探针</h2>
+                <span class="pill acc" id="nzSrvPill"><i></i>服务器监控</span>
+              </div>
+              <div class="cfg-grid">
+                <label class="field">哪吒面板地址（nezha_host）
+                  <input class="inp" type="url" id="nzHost" placeholder="https://nezha.example.com" spellcheck="false">
+                </label>
+                <label class="field">连接 HTTP 代理地址（留空直连；默认走本机 Clash :7890）
+                  <input class="inp" type="text" id="nzProxy" placeholder="http://127.0.0.1:7890" spellcheck="false">
+                </label>
+              </div>
+              <div class="act-bar">
+                <button class="btn solid sm" type="button" id="btnSaveExtra"><svg class="i s"><use href="#i-check"/></svg>保存探针设置</button>
+                <button class="btn sm tint" type="button" id="btnTestNezha"><svg class="i s"><use href="#i-bolt"/></svg>测试探针面板连通</button>
+                <span class="test-msg" id="resTestNezha"></span>
+                <span class="sv-d">有改动还没保存</span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -3444,9 +3522,11 @@ function clashLeave() { clashStopTimers(); closeClashFull(); }
 
 /* ---------------- 设置（统一配置中心） ---------------- */
 const CFG_TABS = ['llm', 'voice', 'apis', 'study', 'plugins', 'clash', 'extra'];
+const EXTRA_SUBS = ['device', 'music', 'system', 'security'];
 let cfgState = null;
 const cfgUi = {
   tab: 'llm',
+  extraSub: 'device',
   vendor: 'deepseek',
   tutTarget: 'tutFast',
   tts: 'EdgeTTS',
@@ -3567,6 +3647,29 @@ $('cfgTabs').addEventListener('click', e => {
   if (b && b.dataset.ctab !== cfgUi.tab) switchCfgTab(b.dataset.ctab, false);
 });
 
+function switchExtraSub(sub) {
+  if (!EXTRA_SUBS.includes(sub)) sub = 'device';
+  cfgUi.extraSub = sub;
+  try { sessionStorage.setItem('adm-extra-sub', sub); } catch (e) {}
+  $('extraSubTabs')?.querySelectorAll('[data-esub]').forEach(x => x.classList.toggle('on', x.dataset.esub === sub));
+  for (const k of EXTRA_SUBS) {
+    const sec = $('extraSec-' + k);
+    if (sec) sec.hidden = k !== sub;
+  }
+  if (cur === 'cfg' && cfgUi.tab === 'extra' && sub === 'system') {
+    loadBackupInfo();
+    loadOta(true);
+  }
+}
+try {
+  const savedEsub = sessionStorage.getItem('adm-extra-sub');
+  if (savedEsub && EXTRA_SUBS.includes(savedEsub)) switchExtraSub(savedEsub);
+} catch (e) {}
+$('extraSubTabs')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-esub]');
+  if (b && b.dataset.esub !== cfgUi.extraSub) switchExtraSub(b.dataset.esub);
+});
+
 async function loadSettings() {
   try {
     const j = await api('api/settings');
@@ -3633,6 +3736,10 @@ function syncCfgDirty() {
     const c = $(id);
     if (c) c.classList.toggle('dirty', cfgDirty.has(g));
   }
+  const esubDirty = k => k === 'device' ? cfgDirty.has('device')
+    : (k === 'music' ? (cfgDirty.has('qqmusic') || cfgDirty.has('nas_subsonic') || cfgDirty.has('nas_fnmusic') || cfgDirty.has('nas_smb'))
+      : (k === 'security' ? cfgDirty.has('nezha') : false));
+  $('extraSubTabs')?.querySelectorAll('[data-esub]').forEach(b => b.classList.toggle('dirty', esubDirty(b.dataset.esub)));
   document.querySelectorAll('[data-go="cfg"] .dot').forEach(d => { d.classList.add('warn'); d.hidden = !cfgDirty.size; });
 }
 function setCfgDirty(g, on) {
@@ -3642,7 +3749,7 @@ function setCfgDirty(g, on) {
 }
 (() => {
   const view = document.querySelector('[data-view="cfg"]');
-  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']);
+  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'devBri', 'devAutoBri', 'devVol', 'devAlarmVol', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']);
   const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnApplyTz', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg']);
   const onEdit = e => {
     const t = e.target;
@@ -3946,12 +4053,111 @@ $('asrModeGrid').addEventListener('click', e => {
 $('wkThreshold').addEventListener('input', () => {
   $('wkThresholdVal').textContent = Number($('wkThreshold').value).toFixed(2);
 });
+const liveDevState = {
+  timers: {},
+  seq: { bri: 0, vol: 0, avol: 0 },
+  holdUntil: { bri: 0, vol: 0, avol: 0 },
+  lastSent: { bri: '', vol: '', avol: '' },
+  fadeT: {},
+};
+const LIVE_DEV_DEF = {
+  bri: '拖动滑块或切换自动感光即时生效',
+  vol: '拖动即调音量，静默不发提示音',
+  avol: '闹钟、倒计时与定时提醒专用',
+};
+const LIVE_DEV_EL = { bri: 'devBriLive', vol: 'devVolLive', avol: 'devAlarmVolLive' };
+function liveDevHold(ch) { return Date.now() < (liveDevState.holdUntil[ch] || 0); }
+function setLiveDevHint(ch, msg, cls, autoReset) {
+  const el = $(LIVE_DEV_EL[ch]);
+  if (!el) return;
+  clearTimeout(liveDevState.fadeT[ch]);
+  el.textContent = msg;
+  el.className = 'live-st' + (cls ? ' ' + cls : '');
+  if (autoReset) {
+    liveDevState.fadeT[ch] = setTimeout(() => {
+      if (el.textContent === msg) {
+        el.textContent = LIVE_DEV_DEF[ch];
+        el.className = 'live-st';
+      }
+    }, 1800);
+  }
+}
+function scheduleDevLive(ch, payload, delayMs) {
+  liveDevState.holdUntil[ch] = Date.now() + 1800;
+  clearTimeout(liveDevState.timers[ch]);
+  const sig = JSON.stringify(payload);
+  if (delayMs === 0 && liveDevState.lastSent[ch] === sig) return;
+  setLiveDevHint(ch, '正在应用到大屏…', '', false);
+  liveDevState.timers[ch] = setTimeout(async () => {
+    delete liveDevState.timers[ch];
+    liveDevState.holdUntil[ch] = Date.now() + 1600;
+    if (liveDevState.lastSent[ch] === sig) {
+      setLiveDevHint(ch, '✓ 已生效', 'ok', true);
+      return;
+    }
+    const seq = ++liveDevState.seq[ch];
+    try {
+      const j = await api('api/settings/device', {
+        method: 'POST',
+        json: Object.assign({ action: 'live_adjust' }, payload),
+        timeout: 6000,
+      });
+      if (seq !== liveDevState.seq[ch]) return;
+      liveDevState.lastSent[ch] = sig;
+      const app = (j && j.applied) || {};
+      if (cfgState && cfgState.device) Object.assign(cfgState.device, app);
+      if (ch === 'bri') {
+        if (typeof app.auto_brightness === 'boolean') $('devAutoBri').checked = app.auto_brightness;
+        if (app.brightness != null) {
+          $('devBri').value = app.brightness;
+          $('devBriVal').textContent = app.brightness + '%';
+        }
+      }
+      setLiveDevHint(ch, j && j.warn ? '已切换（暂无环境光读数）' : '✓ 已生效', 'ok', true);
+      if (j && j.warn) toast(j.warn);
+    } catch (err) {
+      if (seq !== liveDevState.seq[ch]) return;
+      liveDevState.lastSent[ch] = '';
+      setLiveDevHint(ch, '✕ ' + (err.message || '调节失败'), 'bad', false);
+    }
+  }, delayMs);
+}
 $('devBri').addEventListener('input', () => {
-  $('devBriVal').textContent = $('devBri').value + '%';
+  const v = Number($('devBri').value);
+  $('devBriVal').textContent = v + '%';
   $('devAutoBri').checked = false;
+  scheduleDevLive('bri', { auto_brightness: false, brightness: v }, 110);
 });
-$('devVol').addEventListener('input', () => { $('devVolVal').textContent = $('devVol').value + '%'; });
-$('devAlarmVol').addEventListener('input', () => { $('devAlarmVolVal').textContent = $('devAlarmVol').value + '%'; });
+$('devBri').addEventListener('change', () => {
+  const v = Number($('devBri').value);
+  $('devBriVal').textContent = v + '%';
+  $('devAutoBri').checked = false;
+  scheduleDevLive('bri', { auto_brightness: false, brightness: v }, 0);
+});
+$('devAutoBri').addEventListener('change', () => {
+  const auto = !!$('devAutoBri').checked;
+  scheduleDevLive('bri', auto ? { auto_brightness: true } : { auto_brightness: false, brightness: Number($('devBri').value) }, 0);
+});
+$('devVol').addEventListener('input', () => {
+  const v = Number($('devVol').value);
+  $('devVolVal').textContent = v + '%';
+  scheduleDevLive('vol', { volume: v }, 110);
+});
+$('devVol').addEventListener('change', () => {
+  const v = Number($('devVol').value);
+  $('devVolVal').textContent = v + '%';
+  scheduleDevLive('vol', { volume: v }, 0);
+});
+$('devAlarmVol').addEventListener('input', () => {
+  const v = Number($('devAlarmVol').value);
+  $('devAlarmVolVal').textContent = v + '%';
+  scheduleDevLive('avol', { alarm_volume: v }, 110);
+});
+$('devAlarmVol').addEventListener('change', () => {
+  const v = Number($('devAlarmVol').value);
+  $('devAlarmVolVal').textContent = v + '%';
+  scheduleDevLive('avol', { alarm_volume: v }, 0);
+});
 
 $('wsEnabled').addEventListener('change', () => {
   const cb = $('intentPluginBox').querySelector('input[data-plug="web_search"]');
@@ -4695,17 +4901,26 @@ function renderSettings(j, keep) {
     dp.className = 'pill';
     dp.innerHTML = '<i></i>本地配置模式';
   }
+  if (!liveDevHold('bri')) {
+    $('devAutoBri').checked = dv.auto_brightness !== false;
+    const bri = dv.brightness != null ? dv.brightness : 80;
+    $('devBri').value = bri;
+    $('devBriVal').textContent = bri + '%';
+    liveDevState.lastSent.bri = '';
+  }
+  if (!liveDevHold('vol')) {
+    const vol = dv.volume != null ? dv.volume : 60;
+    $('devVol').value = vol;
+    $('devVolVal').textContent = vol + '%';
+    liveDevState.lastSent.vol = '';
+  }
+  if (!liveDevHold('avol')) {
+    const avol = dv.alarm_volume != null ? dv.alarm_volume : 70;
+    $('devAlarmVol').value = avol;
+    $('devAlarmVolVal').textContent = avol + '%';
+    liveDevState.lastSent.avol = '';
+  }
   if (!keep.has('device')) {
-  $('devAutoBri').checked = dv.auto_brightness !== false;
-  const bri = dv.brightness != null ? dv.brightness : 80;
-  $('devBri').value = bri;
-  $('devBriVal').textContent = bri + '%';
-  const vol = dv.volume != null ? dv.volume : 60;
-  $('devVol').value = vol;
-  $('devVolVal').textContent = vol + '%';
-  const avol = dv.alarm_volume != null ? dv.alarm_volume : 70;
-  $('devAlarmVol').value = avol;
-  $('devAlarmVolVal').textContent = avol + '%';
   const atones = dv.alarm_tones || [{ id: 'coffee', label: '咖啡时光' }];
   $('devAlarmTone').innerHTML = atones.map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join('');
   $('devAlarmTone').value = dv.alarm_tone || 'coffee';
@@ -6694,6 +6909,7 @@ $('btnJumpChatHist').addEventListener('click', () => {
 });
 $('btnJumpBackupCard').addEventListener('click', () => {
   switchCfgTab('extra', false);
+  switchExtraSub('system');
   const el = $('cfgBackupCard');
   if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });

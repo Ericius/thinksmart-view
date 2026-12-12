@@ -7506,9 +7506,117 @@ class Admin:
         items = _ts_tz.search_timezones(q, limit=30) if q else _ts_tz.list_major_timezones()
         return jok(current=_ts_tz.format_tz_info(), items=items)
 
+    async def _push_display(self, auto_b: bool, b_lvl: int | None):
+        """推送亮度或环境光自动感光开关到大屏显示控制接口（失败时回落至客户端直接设亮度）。"""
+        disp_body = {'auto': True} if auto_b else {'level': b_lvl}
+        disp_ok = False
+        ack_disp = None
+        disp_warn = ''
+        disp_base = _display_api_base()
+        for base_u in ([disp_base, CLIENT_API] if disp_base != CLIENT_API else [CLIENT_API]):
+            if disp_ok:
+                break
+            with contextlib.suppress(Exception):
+                async with self.sess.post(
+                    base_u + '/api/display',
+                    json=disp_body,
+                    headers={'Origin': base_u},
+                    timeout=aiohttp.ClientTimeout(total=2.5),
+                ) as r:
+                    raw_d = await read_resp_bounded(r, 16384)
+                    dj = {}
+                    with contextlib.suppress(Exception):
+                        dj = json.loads(raw_d.decode('utf-8'))
+                    if r.status == 200 and isinstance(dj, dict):
+                        disp_ok = True
+                        ack_disp = dj
+                    elif r.status == 400 and isinstance(dj, dict):
+                        disp_ok = True
+                        disp_warn = str(dj.get('error') or '当前暂无环境光读数，请先手动调节亮度')[:80]
+        if not disp_ok and not auto_b and b_lvl is not None:
+            with contextlib.suppress(Exception):
+                async with self.sess.post(
+                    CLIENT_API + '/api/brightness',
+                    json={'level': b_lvl},
+                    timeout=aiohttp.ClientTimeout(total=2.5),
+                ) as resp:
+                    await resp.read()
+        return disp_ok, ack_disp, disp_warn
+
     async def save_settings_device(self, request):
         d = await json_body(request, 16384)
         action = str(d.get('action') or '').strip()
+        if action == 'live_adjust':
+            has_auto = 'auto_brightness' in d
+            has_bri = 'brightness' in d
+            has_vol = 'volume' in d
+            has_avol = 'alarm_volume' in d
+            if not (has_auto or has_bri or has_vol or has_avol):
+                raise ApiError('没有需要实时调节的项目')
+
+            def _parse_pct(raw):
+                if isinstance(raw, bool):
+                    raise ApiError('亮度与音量必须是 0~100 的整数')
+                try:
+                    return max(0, min(100, int(raw)))
+                except (TypeError, ValueError):
+                    raise ApiError('亮度与音量必须是 0~100 的整数')
+
+            applied = {}
+            patch = {}
+            disp_warn = ''
+            if has_auto or has_bri:
+                if has_auto and bool(d.get('auto_brightness')) and not (has_bri and d.get('auto_brightness') is False):
+                    want_auto, b_lvl = True, None
+                elif has_bri:
+                    want_auto, b_lvl = False, _parse_pct(d['brightness'])
+                else:
+                    prev_cc = await asyncio.get_running_loop().run_in_executor(None, read_json, CLIENT_CFG, {})
+                    want_auto = False
+                    b_lvl = _int_or(prev_cc.get('brightness') if isinstance(prev_cc, dict) else None, 80, 0, 100)
+                _disp_ok, ack_disp, disp_warn = await self._push_display(want_auto, b_lvl)
+                eff_auto = bool(ack_disp.get('auto', want_auto)) if isinstance(ack_disp, dict) else want_auto
+                applied['auto_brightness'] = eff_auto
+                if not eff_auto:
+                    eff_lvl = (
+                        max(0, min(100, int(ack_disp['level'])))
+                        if isinstance(ack_disp, dict) and isinstance(ack_disp.get('level'), (int, float))
+                        else b_lvl
+                    )
+                    if eff_lvl is not None:
+                        applied['brightness'] = eff_lvl
+                        patch['brightness'] = eff_lvl
+                elif isinstance(ack_disp, dict) and isinstance(ack_disp.get('level'), (int, float)):
+                    applied['brightness'] = max(0, min(100, int(ack_disp['level'])))
+            if has_vol:
+                vol = _parse_pct(d['volume'])
+                with contextlib.suppress(Exception):
+                    async with self.sess.post(
+                        CLIENT_API + '/api/volume',
+                        json={'volume': vol},
+                        timeout=aiohttp.ClientTimeout(total=2.5),
+                    ) as resp:
+                        await resp.read()
+                applied['volume'] = vol
+                patch['volume'] = vol
+            if has_avol:
+                avol = _parse_pct(d['alarm_volume'])
+                with contextlib.suppress(Exception):
+                    async with self.sess.post(
+                        CLIENT_API + '/api/alarm-volume',
+                        json={'volume': avol},
+                        timeout=aiohttp.ClientTimeout(total=2.5),
+                    ) as resp:
+                        await resp.read()
+                applied['alarm_volume'] = avol
+                patch['alarm_volume'] = avol
+            if patch:
+                def _write_live():
+                    with self.cfg_lock:
+                        write_client_cfg_patch(patch)
+                await asyncio.get_running_loop().run_in_executor(None, _write_live)
+            log.info('settings/device live_adjust: %s', applied)
+            return jok(applied=applied, warn=disp_warn)
         if action == 'set_timezone':
             tz = str(d.get('timezone') or '').strip()
             if _ts_tz is None or not _ts_tz.is_valid_timezone(tz):
@@ -7922,31 +8030,7 @@ class Admin:
         prev_vol = prev_cc.get('volume') if isinstance(prev_cc, dict) and isinstance(prev_cc.get('volume'), int) and not isinstance(prev_cc.get('volume'), bool) else None
 
         # 1) Push display first (:8092 requires single-key body + Origin; if monitor plugin is disabled, target :8090 directly)
-        disp_body = {'auto': True} if auto_b else {'level': b_lvl}
-        disp_ok = False
-        ack_disp = None
-        disp_warn = ''
-        disp_base = _display_api_base()
-        for base_u in ([disp_base, CLIENT_API] if disp_base != CLIENT_API else [CLIENT_API]):
-            if disp_ok:
-                break
-            with contextlib.suppress(Exception):
-                async with self.sess.post(
-                    base_u + '/api/display',
-                    json=disp_body,
-                    headers={'Origin': base_u},
-                    timeout=aiohttp.ClientTimeout(total=2.5),
-                ) as r:
-                    raw_d = await read_resp_bounded(r, 16384)
-                    dj = {}
-                    with contextlib.suppress(Exception):
-                        dj = json.loads(raw_d.decode('utf-8'))
-                    if r.status == 200 and isinstance(dj, dict):
-                        disp_ok = True
-                        ack_disp = dj
-                    elif r.status == 400 and isinstance(dj, dict):
-                        disp_ok = True
-                        disp_warn = str(dj.get('error') or '当前暂无环境光读数，请先手动调节亮度')[:80]
+        disp_ok, ack_disp, disp_warn = await self._push_display(auto_b, None if auto_b else b_lvl)
 
         # 2) Push client endpoints sequentially on loopback (<10ms total, avoiding concurrent config.json writes)
         cli_steps = []
@@ -7957,8 +8041,6 @@ class Admin:
             ('/api/alarm-tone', {'tone': atone}, 2.5),
             ('/api/screen-off', screen_off_val, 2.5),
         ])
-        if not disp_ok and not auto_b:
-            cli_steps.append(('/api/brightness', {'level': b_lvl}, 2.5))
         if bt_en != prev_bt or d.get('force_bluetooth'):
             cli_steps.append(('/api/bluetooth', {'enabled': bt_en}, 5.0))
 
