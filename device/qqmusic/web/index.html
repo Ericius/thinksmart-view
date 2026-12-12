@@ -1457,11 +1457,12 @@ html[data-theme="light"] .sub-album-card { box-shadow: 0 0 0 1px var(--line); }
 }
 #myPlaylistChips.pl-row::-webkit-scrollbar { display: none; }
 #myPlaylistChips .pl-card {
-  width: auto; flex: 0 0 auto; height: 46px; padding: 0 14px 0 10px; border-radius: 999px;
+  width: auto; flex: 0 0 auto; height: 46px; padding: 0 14px; border-radius: 999px;
   background: var(--panel-2); border: none; color: var(--text);
   display: inline-flex; align-items: center; gap: 7px; text-align: left; white-space: nowrap;
   transition: transform .08s ease, background-color .14s ease, color .14s ease;
 }
+#myPlaylistChips .pl-card.has-ico { padding-left: 10px; }
 #myPlaylistChips .pl-card:active { transform: scale(.97); background: #26334f; }
 #myPlaylistChips .pl-card.active { background: #14291f; color: #8ff0c4; box-shadow: inset 0 0 0 2px #3ddc97; }
 #myPlaylistChips .pl-mini {
@@ -1497,7 +1498,8 @@ html[data-theme="light"] #myPlaylistChips .pl-card.active .pl-mini.nas { color: 
   .lib-src-gear { width: 44px; height: 44px; }
   .lib-bar { padding: 5px 8px 5px 12px; }
   #myPlaylistChips.pl-row { gap: 6px; }
-  #myPlaylistChips .pl-card { height: 44px; padding: 0 12px 0 8px; gap: 6px; }
+  #myPlaylistChips .pl-card { height: 44px; padding: 0 12px; gap: 6px; }
+  #myPlaylistChips .pl-card.has-ico { padding-left: 8px; }
 }
 </style>
 <style id="login-warn-css">
@@ -3449,22 +3451,20 @@ function renderLyrics(lines, elapsed, mid) {
 function playlistCardHtml(p, idx) {
   const active = (!selectedPlId && idx === 0) || String(selectedPlId) === String(p.id);
   const name = cleanName(p.name);
-  const pCover = safeImg(p.cover || '');
   const hasCnt = p.count !== null && p.count !== undefined && Number.isFinite(Number(p.count));
   const pCnt = hasCnt ? Math.max(0, Math.trunc(Number(p.count))) : null;
   if (p.is_subsonic) {
     const activeAlbumGrp = (p.id === 'subsonic:albums' && String(selectedPlId || '').startsWith('subsonic:album:'));
     const isAct = active || activeAlbumGrp;
-    return `<button type="button" class="pl-card ${isAct ? 'active' : ''}" data-plid="${esc(p.id)}" onclick="selectSubsonicCard(this.dataset.plid, this)">
+    return `<button type="button" class="pl-card has-ico ${isAct ? 'active' : ''}" data-plid="${esc(p.id)}" onclick="selectSubsonicCard(this.dataset.plid, this)">
       <span class="pl-mini nas">${icon('i-nas')}</span>
       <span class="pl-name">${esc(name)}</span>
       ${pCnt !== null ? `<span class="cnt">${pCnt}</span>` : ''}
     </button>`;
   }
-  const iconHtml = String(p.id) === 'dir_201'
-    ? `<span class="pl-mini fav"><svg class="i"><use href="#i-heart"/></svg></span>`
-    : `<span class="pl-mini"><img src="${esc(pCover || DEFAULT_COVER)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=DEFAULT_COVER"></span>`;
-  return `<button type="button" class="pl-card ${active ? 'active' : ''}" data-plid="${esc(p.id)}" onclick="selectMyPlaylist(this.dataset.plid, '', this)">
+  const isFav = String(p.id) === 'dir_201';
+  const iconHtml = isFav ? `<span class="pl-mini fav"><svg class="i"><use href="#i-heart"/></svg></span>` : '';
+  return `<button type="button" class="pl-card${isFav ? ' has-ico' : ''}${active ? ' active' : ''}" data-plid="${esc(p.id)}" onclick="selectMyPlaylist(this.dataset.plid, '', this)">
     ${iconHtml}
     <span class="pl-name">${esc(name)}</span>
     <span class="cnt">${pCnt || 0}</span>
