@@ -806,6 +806,7 @@ class FrontendMultiSourceMarkersTests(unittest.TestCase):
             qq_html = REPO_DEVICE / 'qqmusic' / 'web' / 'index.html'
         qq_txt = qq_html.read_text('utf-8')
         for marker in (
+            'id="libSrcScroll"', 'id="btnLibSrcGear"',
             'id="libSrcNas"', 'id="libSrcFn"', 'id="libSrcSmb"',
             'myNasSources', 'nasSourceBadge', "openMusicSettings('music'",
             "plTracksCache.delete('subsonic:starred')",
