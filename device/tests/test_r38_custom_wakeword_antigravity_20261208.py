@@ -247,7 +247,7 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
         try:
             from thinksmart_client import settings_api
             from thinksmart_client.app import Client
-        except ImportError:
+        except (ImportError, OSError):
             self.skipTest('thinksmart_client dependencies unavailable locally')
 
         published = []
