@@ -776,7 +776,7 @@ body { grid-template-columns: 94px 536px minmax(0, 1fr); grid-template-rows: min
 .search-clear:active { background: rgba(255, 255, 255, 0.22); transform: scale(0.92); }
 .search-field.has-val .search-clear { display: flex; }
 .search-bar .btn-green, .search-bar .btn-ghost, .search-bar .btn-voice {
-  height: 54px; padding: 0 12px; font-size: 18px; font-weight: 700; gap: 5px; white-space: nowrap;
+  height: 54px; padding: 0 12px; font-size: 17px; line-height: 22px; font-weight: 700; gap: 5px; white-space: nowrap;
 }
 .search-bar .btn-green { padding: 0 16px; }
 #btnVoiceSearch { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
@@ -1370,9 +1370,9 @@ html[data-theme="light"] .row-sub .lib-fmt-pill { background: #e8e1d5; color: va
 }
 .lib-src-ico svg.i { width: 18px; height: 18px; }
 .lib-src-btn.active .lib-src-ico { color: var(--green); }
-.lib-src-title { font-size: 16px; line-height: 20px; font-weight: 700; color: var(--text); max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.lib-src-title { font-size: 17px; line-height: 22px; font-weight: 700; color: var(--text); max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .lib-src-btn.active .lib-src-title { color: #8ff0c4; }
-.lib-src-cnt { font-size: 15px; line-height: 20px; font-weight: 400; color: var(--muted); }
+.lib-src-cnt { font-size: 16px; line-height: 22px; font-weight: 400; color: var(--muted); }
 .lib-src-btn.active .lib-src-cnt { color: #8ff0c4; }
 .lib-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; background: var(--dim); }
 .lib-dot.ok { background: var(--green); }
@@ -1410,10 +1410,10 @@ html[data-theme="light"] .song-artist.problem { color: #84510a; background: #fff
 .lib-bar .sec-title { font-size: 17px; line-height: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-bar-sub { font-size: 16px; line-height: 20px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
 .lib-bar .sec-actions { margin-left: auto; flex-shrink: 0; flex-wrap: nowrap; gap: 6px; }
-.lib-bar .btn-ghost { height: 42px; padding: 0 14px; border-radius: 14px; border: none; background: var(--panel-2); color: var(--text); font-size: 16px; }
+.lib-bar .btn-ghost { height: 42px; padding: 0 14px; border-radius: 14px; border: none; background: var(--panel-2); color: var(--text); font-size: 17px; line-height: 22px; font-weight: 700; }
 .lib-bar .btn-ghost:active { background: #26334f; }
 .lib-bar .btn-icon { width: 42px; height: 42px; padding: 0; }
-.lib-bar .btn-green { height: 42px; padding: 0 16px; border-radius: 999px; border: none; background: #14291f; color: var(--green); font-size: 16px; }
+.lib-bar .btn-green { height: 42px; padding: 0 16px; border-radius: 999px; border: none; background: #14291f; color: var(--green); font-size: 17px; line-height: 22px; font-weight: 700; }
 .lib-bar .btn-green:active { background: var(--green); color: var(--green-ink); }
 .lib-bar .lib-sort-pill { height: 38px; padding: 0 12px; font-size: 15px; line-height: 20px; }
 .lib-sort-pill {
@@ -1486,13 +1486,13 @@ html[data-theme="light"] .sub-album-card { border-color: var(--line); box-shadow
 #myPlaylistChips .pl-mini.fav { background: transparent; color: #ff6b86; }
 #myPlaylistChips .pl-card.active .pl-mini.nas { background: transparent; color: var(--green); }
 #myPlaylistChips .pl-name {
-  margin-top: 0; font-size: 16px; line-height: 20px; font-weight: 700; color: inherit;
-  max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  margin-top: 0; font-size: 17px; line-height: 22px; font-weight: 700; color: inherit;
+  max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #myPlaylistChips .pl-card.active .pl-name { color: #8ff0c4; }
 #myPlaylistChips .cnt {
   position: static; padding: 0; border-radius: 0; background: transparent;
-  font-size: 15px; line-height: 20px; font-weight: 400; color: var(--muted); flex-shrink: 0;
+  font-size: 16px; line-height: 22px; font-weight: 400; color: var(--muted); flex-shrink: 0;
 }
 #myPlaylistChips .pl-card.active .cnt { color: #8ff0c4; }
 html[data-theme="light"] #myPlaylistChips .pl-card { background: var(--panel-2); color: var(--text); }
@@ -1540,15 +1540,19 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
    分类标签和操作按钮 17px 粗体，歌手/专辑/说明这类第二行字 16px；曲库「最新专辑 / NAS设置」和电台「臻享增强」
    从 34px 加到 40–44px 高，好按。整数 px，字重只用 400/700，字号 ≥15px。 */
 .rail .tab-btn, .rail .home-btn { font-size: 16px; line-height: 20px; }
-.chip, #radioChips .chip { height: 46px; font-size: 17px; line-height: 22px; }
+.chip, #radioChips .chip, .seg .chip { height: 46px; font-size: 17px; line-height: 22px; font-weight: 700; font-family: inherit; }
+.seg .chip { height: 42px; }
 #radioChips .chip { padding: 0 13px; }
-.btn-green, .btn-ghost, .btn-voice { font-size: 17px; }
-.rep-sort-btn { height: 44px; padding: 0 14px; font-size: 16px; }
-.rep-back { height: 44px; padding: 0 14px; font-size: 16px; }
-.lib-sort-pill, .lib-bar .lib-sort-pill { height: 44px; padding: 0 14px; border-radius: 12px; font-size: 16px; line-height: 20px; }
+.btn-green, .btn-ghost, .btn-voice,
+.lib-bar .btn-green, .lib-bar .btn-ghost,
+.search-bar .btn-green, .search-bar .btn-ghost, .search-bar .btn-voice,
+.acc-btn-row button { font-size: 17px; line-height: 22px; font-weight: 700; font-family: inherit; }
+.rep-sort-btn { height: 44px; padding: 0 14px; font-size: 17px; line-height: 22px; font-weight: 700; font-family: inherit; }
+.rep-back { height: 44px; padding: 0 14px; font-size: 17px; line-height: 22px; font-weight: 700; font-family: inherit; }
+.lib-sort-pill, .lib-bar .lib-sort-pill { height: 44px; padding: 0 14px; border-radius: 12px; font-size: 17px; line-height: 22px; font-weight: 700; font-family: inherit; }
 .radio-dsp-pill, #btnRadioDsp { height: 40px; padding: 0 12px; border-radius: 12px; font-size: 16px; line-height: 38px; }
 .hero-s, #toplistDesc, #radioHeroSub, .lib-bar-sub, .row-sub, .rc-sub, .rep-sub, .lib-src-sub, .sub-album-sub { font-size: 16px; line-height: 22px; }
-.pl-name { font-size: 16px; }
+.pl-name, #myPlaylistChips .pl-name, .lib-src-title { font-size: 17px; line-height: 22px; font-weight: 700; font-family: inherit; }
 /* 浅色主题里正在播放那首的歌名（绿字配浅绿底）对比度只有 4.2，换深一档的绿 */
 html[data-theme="light"] .song-row.playing .row-title { color: #07524e; }
 @media (orientation: portrait) {
@@ -1684,8 +1688,8 @@ html[data-theme="light"] .song-row.playing .row-title { color: #07524e; }
       <h3>暂未登录 QQ 音乐账号</h3>
       <p>扫码登录即可同步 QQ 音乐「我喜欢」与个人歌单；群晖 NAS / 本地 / U盘音乐在左侧「本地曲库」中播放</p>
       <div class="mine-empty-acts">
-        <button class="btn-green" style="height:48px; padding:0 26px; font-size:16px;" onclick="switchTab('account')"><svg class="i"><use href="#i-qr"/></svg>去扫码登录</button>
-        <button class="btn-ghost" style="height:48px; padding:0 22px; font-size:16px;" onclick="switchTab('library')"><svg class="i"><use href="#i-library"/></svg>去「本地曲库」听 NAS / 本地</button>
+        <button class="btn-green" style="height:48px; padding:0 26px;" onclick="switchTab('account')"><svg class="i"><use href="#i-qr"/></svg>去扫码登录</button>
+        <button class="btn-ghost" style="height:48px; padding:0 22px;" onclick="switchTab('library')"><svg class="i"><use href="#i-library"/></svg>去「本地曲库」听 NAS / 本地</button>
       </div>
     </div>
   </section>
