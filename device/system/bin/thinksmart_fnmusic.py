@@ -51,6 +51,14 @@ _STAR_LOCK = threading.Lock()
 _STAR_CACHE: dict[str, tuple[float, set[str]]] = {}
 _PL_LOCK = threading.Lock()
 _PL_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_CUE_CACHE_TTL = 1800.0
+_CUE_META_TTL = 300.0
+_CUE_FALLBACK_TTL = 30.0
+_CUE_LOCK = threading.Lock()
+_CUE_ALBUM_CACHE: dict[tuple[str, str], tuple[float, float, dict[str, dict]]] = {}
+_CUE_META_CACHE: dict[tuple[str, str], tuple[float, list[dict]]] = {}
+_CUE_IMAGE_DUR_CACHE: dict[tuple[str, str, str, int], tuple[float, float]] = {}
+_CUE_WARMING: set[tuple[str, str]] = set()
 
 
 def clear_caches() -> None:
@@ -63,6 +71,11 @@ def clear_caches() -> None:
         _STAR_CACHE.clear()
     with _PL_LOCK:
         _PL_CACHE.clear()
+    with _CUE_LOCK:
+        _CUE_ALBUM_CACHE.clear()
+        _CUE_META_CACHE.clear()
+        _CUE_IMAGE_DUR_CACHE.clear()
+        _CUE_WARMING.clear()
 
 
 def _login_lock_for(sig: str) -> threading.Lock:
@@ -309,6 +322,7 @@ def _format_track(t: dict, server_name: str = '飞牛音乐') -> dict:
     artist = ' / '.join(str(a.get('name') or '').strip() for a in artists_raw if isinstance(a, dict) and a.get('name')) or '未知歌手'
     album_obj = t.get('album') if isinstance(t.get('album'), dict) else {}
     album = str(album_obj.get('name') or '').strip()
+    album_id = str(album_obj.get('guid') or t.get('albumGuid') or '').strip()
     cover_id = str(album_obj.get('coverId') or t.get('coverId') or '').strip()
     cover, cover_thumb = _cover_urls(cover_id)
     dur_raw = t.get('duration')
@@ -352,6 +366,8 @@ def _format_track(t: dict, server_name: str = '飞牛音乐') -> dict:
         'is_live': False,
         'is_subsonic': True,
         'nas_source': 'fnmusic',
+        **({'album_id': album_id} if album_id else {}),
+        **({'is_cue': True} if t.get('isCue') else {}),
         **({'starred': True} if t.get('isFavorite') is True else {}),
     }
 
@@ -519,7 +535,19 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
             if not ss._SONG_ID_RE.fullmatch(aid):
                 return [], '无效专辑 ID'
             data = _api(sub, 'GET', '/track/album-detail/list', params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=timeout)
-            return _track_list(data, name), None
+            tracks = _track_list(data, name)
+            if any(tr.get('is_cue') for tr in tracks):
+                raw_rows = _rows(data)
+                with _CUE_LOCK:
+                    _cap_put(_CUE_META_CACHE, (_cfg_sig(sub), aid), (time.monotonic(), [dict(r) for r in raw_rows]), max_entries=16)
+                with contextlib.suppress(Exception):
+                    threading.Thread(
+                        target=_warm_album_cue,
+                        args=(dict(sub), aid, min(float(timeout or 6.0), 6.0)),
+                        daemon=True,
+                        name='fn-cue-warm',
+                    ).start()
+            return tracks, None
         if pid.startswith('pl:'):
             real_id = pid[len('pl:'):]
             if not ss._SONG_ID_RE.fullmatch(real_id):
@@ -667,6 +695,281 @@ def _media_request(sub: dict, path: str, params: dict, token: str, extra: dict |
         'authx': _sign_request('GET', pathname, params, ''),
         **(extra or {}),
     })
+
+
+def _skip_id3v2_prefix(buf: bytes) -> int:
+    if len(buf) >= 10 and buf[:3] == b'ID3' and all(b < 0x80 for b in buf[6:10]):
+        flags = buf[5]
+        tag_sz = ((buf[6] & 0x7F) << 21) | ((buf[7] & 0x7F) << 14) | ((buf[8] & 0x7F) << 7) | (buf[9] & 0x7F)
+        return 10 + tag_sz + (10 if (flags & 0x10) else 0)
+    return 0
+
+
+def _parse_image_duration_from_header(buf: bytes, total_bytes: int | None = None) -> float:
+    """Parse exact floating-point duration from lossless whole-image headers (FLAC/WAV/APE)."""
+    if not buf or len(buf) < 16:
+        return 0.0
+    max_dur = 86400.0 * 2.0
+    id3_off = _skip_id3v2_prefix(buf)
+
+    # 1. FLAC STREAMINFO
+    flac_off = 0 if buf[:4] == b'fLaC' else (id3_off if id3_off + 4 <= len(buf) and buf[id3_off:id3_off + 4] == b'fLaC' else -1)
+    if flac_off >= 0:
+        pos = flac_off + 4
+        for _ in range(32):
+            if pos + 4 > len(buf):
+                break
+            hdr = buf[pos]
+            is_last = bool(hdr & 0x80)
+            btype = hdr & 0x7F
+            blen = int.from_bytes(buf[pos + 1:pos + 4], 'big')
+            s = pos + 4
+            if btype == 0 and blen >= 34 and s + 18 <= len(buf):
+                word = int.from_bytes(buf[s + 10:s + 18], 'big')
+                sr = (word >> 44) & 0xFFFFF
+                total_samples = word & 0xFFFFFFFFF
+                if sr > 0 and total_samples > 0:
+                    dur = total_samples / float(sr)
+                    return dur if math.isfinite(dur) and 0.0 < dur < max_dur else 0.0
+                return 0.0
+            pos = s + blen
+            if is_last:
+                break
+        return 0.0
+
+    # 2. WAV RIFF/WAVE
+    if len(buf) >= 44 and buf[:4] == b'RIFF' and buf[8:12] == b'WAVE':
+        pos = 12
+        byte_rate = 0
+        for _ in range(32):
+            if pos + 8 > len(buf):
+                break
+            cid = buf[pos:pos + 4]
+            csz = int.from_bytes(buf[pos + 4:pos + 8], 'little')
+            body_pos = pos + 8
+            if cid == b'fmt ' and csz >= 16 and body_pos + 12 <= len(buf):
+                byte_rate = int.from_bytes(buf[body_pos + 8:body_pos + 12], 'little')
+            elif cid == b'data':
+                if csz == 0xFFFFFFFF and total_bytes and total_bytes > body_pos:
+                    data_sz = total_bytes - body_pos
+                else:
+                    data_sz = csz
+                if byte_rate > 0 and data_sz > 0:
+                    dur = data_sz / float(byte_rate)
+                    return dur if math.isfinite(dur) and 0.0 < dur < max_dur else 0.0
+            if csz == 0xFFFFFFFF:
+                break
+            step = 8 + csz + (csz & 1)
+            if step < 8:
+                break
+            pos += step
+        return 0.0
+
+    # 3. Monkey's Audio APE v3.98+ ("MAC ")
+    ape_off = 0 if buf[:4] == b'MAC ' else (id3_off if id3_off + 12 <= len(buf) and buf[id3_off:id3_off + 4] == b'MAC ' else -1)
+    if ape_off >= 0 and ape_off + 12 <= len(buf):
+        ver = int.from_bytes(buf[ape_off + 4:ape_off + 6], 'little')
+        if ver >= 3980:
+            desc_bytes = int.from_bytes(buf[ape_off + 8:ape_off + 12], 'little')
+            hdr_off = ape_off + desc_bytes
+            if desc_bytes >= 52 and hdr_off + 24 <= len(buf):
+                hdr_b = buf[hdr_off:hdr_off + 24]
+                blocks_per_frame = int.from_bytes(hdr_b[4:8], 'little')
+                final_frame_blocks = int.from_bytes(hdr_b[8:12], 'little')
+                total_frames = int.from_bytes(hdr_b[12:16], 'little')
+                sample_rate = int.from_bytes(hdr_b[20:24], 'little')
+                if total_frames >= 1 and blocks_per_frame > 0 and sample_rate > 0:
+                    total_samples = (total_frames - 1) * blocks_per_frame + final_frame_blocks
+                    if total_samples > 0:
+                        dur = total_samples / float(sample_rate)
+                        return dur if math.isfinite(dur) and 0.0 < dur < max_dur else 0.0
+    return 0.0
+
+
+def _probe_image_duration_header(sub: dict, song_id: str, timeout: float = 5.0) -> float:
+    """Tier-1 duration probe using open_stream (HTTPS/authx/token safe) + 64KB header parse."""
+    eff_to = max(2.0, min(float(timeout or 5.0), 8.0))
+    resp = None
+    try:
+        resp = open_stream(sub, song_id, byte_range='bytes=0-65535', timeout=eff_to)
+        status = getattr(resp, 'status', 0)
+        if status not in (200, 206):
+            return 0.0
+        total_bytes = None
+        hdrs = getattr(resp, 'headers', None) or {}
+        cr = str(hdrs.get('Content-Range') or '')
+        if '/' in cr:
+            tail = cr.rsplit('/', 1)[1].strip()
+            if tail.isdigit():
+                total_bytes = int(tail)
+        elif status == 200:
+            cl = str(hdrs.get('Content-Length') or '').strip()
+            if cl.isdigit():
+                total_bytes = int(cl)
+        raw = resp.read(65536)
+        return _parse_image_duration_from_header(raw, total_bytes)
+    except Exception:
+        return 0.0
+    finally:
+        if resp is not None:
+            with contextlib.suppress(Exception):
+                resp.close()
+
+
+def _resolve_image_duration(sub: dict, album_id: str, song_id: str, audio_path: str, audio_size: int,
+                            timeout: float = 5.0, probe_duration=None) -> float:
+    """Resolve whole-image duration via cached -> Tier-1 header -> optional Tier-2 loopback probe."""
+    sid = str(song_id or '').strip()
+    if not sid:
+        return 0.0
+    cache_key = (_cfg_sig(sub), str(album_id or ''), str(audio_path or ''), int(audio_size or 0))
+    now = time.monotonic()
+    with _CUE_LOCK:
+        hit = _CUE_IMAGE_DUR_CACHE.get(cache_key)
+        if hit and (now - hit[0]) < _CUE_CACHE_TTL:
+            return hit[1]
+    val = _probe_image_duration_header(sub, sid, timeout=timeout)
+    if val <= 0.0 and callable(probe_duration):
+        with contextlib.suppress(Exception):
+            p_val = probe_duration(sid, timeout)
+            val = float(p_val) if p_val is not None else 0.0
+    if not math.isfinite(val) or val <= 0.0 or val >= 86400.0 * 2.0:
+        return 0.0
+    with _CUE_LOCK:
+        _cap_put(_CUE_IMAGE_DUR_CACHE, cache_key, (time.monotonic(), val), max_entries=24)
+    return val
+
+
+def _album_cue_ranges(sub: dict, album_id: str, timeout: float = 6.0, *,
+                      probe_duration=None, cache_degraded: bool = True) -> dict[str, dict]:
+    """Reconstruct each CUE track's start/duration inside the shared whole-image stream."""
+    aid = str(album_id or '').strip()
+    if not aid:
+        return {}
+    sig = _cfg_sig(sub)
+    ckey = (sig, aid)
+    now = time.monotonic()
+    with _CUE_LOCK:
+        hit = _CUE_ALBUM_CACHE.get(ckey)
+        if hit and (now - hit[0]) < hit[1]:
+            return hit[2]
+        mhit = _CUE_META_CACHE.get(ckey)
+        cached_rows = [dict(r) for r in mhit[1]] if (mhit and (now - mhit[0]) < _CUE_META_TTL) else None
+
+    if cached_rows is None:
+        data = _api(sub, 'GET', '/track/album-detail/list',
+                    params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=timeout)
+        cached_rows = _rows(data)
+        with _CUE_LOCK:
+            _cap_put(_CUE_META_CACHE, ckey, (time.monotonic(), [dict(r) for r in cached_rows]), max_entries=16)
+
+    rows = [r for r in cached_rows if r.get('guid') and r.get('accessStatus') in (None, 0) and r.get('isCue')]
+    groups: dict[tuple[str, int], list[tuple[int, dict]]] = {}
+    for orig_idx, r in enumerate(rows):
+        spec = r.get('audioSpec') if isinstance(r.get('audioSpec'), dict) else {}
+        path = str(spec.get('path') or '').strip()
+        try:
+            size = int(spec.get('size') or 0)
+        except (TypeError, ValueError, OverflowError):
+            size = 0
+        if not path and size <= 0:
+            continue
+        groups.setdefault((path, size), []).append((orig_idx, r))
+
+    ranges: dict[str, dict] = {}
+    degraded = False
+    for (path, size), indexed_rows in groups.items():
+        indexed_rows.sort(key=lambda pair: (
+            _num_int(pair[1].get('discNo') or pair[1].get('diskNo') or pair[1].get('discNumber')),
+            _num_int(pair[1].get('trackNo') or pair[1].get('trackNumber')),
+            pair[0],
+        ))
+        grows = [pair[1] for pair in indexed_rows]
+        durs: list[float] = []
+        for r in grows:
+            raw_d = r.get('duration')
+            try:
+                d = float(raw_d) / 1000.0 if (raw_d is not None and not isinstance(raw_d, bool)) else 0.0
+            except (TypeError, ValueError, OverflowError):
+                d = 0.0
+            durs.append(d if math.isfinite(d) and d > 0.0 else 0.0)
+        if not durs or any(d <= 0.0 for d in durs):
+            continue
+
+        lead_gid = str(grows[0].get('guid') or '').strip()
+        file_dur = _resolve_image_duration(
+            sub, aid, lead_gid, path, size, timeout=timeout, probe_duration=probe_duration,
+        )
+        if len(durs) > 1:
+            if file_dur > 0.0:
+                sum_d = sum(durs)
+                if file_dur < sum_d - 5.0:
+                    # Server already returns sliced per-track stream (no image slicing needed).
+                    continue
+                raw_gap = (file_dur - sum_d) / (len(durs) - 1)
+                gap = raw_gap if (math.isfinite(raw_gap) and 0.0 <= raw_gap <= 60.0) else 0.0
+            else:
+                degraded = True
+                if not cache_degraded:
+                    continue
+                gap = 0.0
+            start = 0.0
+            for r, d in zip(grows, durs):
+                gid = str(r.get('guid') or '').strip()
+                if gid:
+                    ranges[gid] = {'start': round(start, 3), 'duration': round(d, 3), 'end': round(start + d, 3)}
+                start += d + gap
+        else:
+            if file_dur > durs[0] + 5.0:
+                gid = lead_gid
+                if gid:
+                    ranges[gid] = {'start': 0.0, 'duration': round(durs[0], 3), 'end': round(durs[0], 3)}
+
+    if not degraded:
+        with _CUE_LOCK:
+            _cap_put(_CUE_ALBUM_CACHE, ckey, (time.monotonic(), _CUE_CACHE_TTL, ranges), max_entries=16)
+    elif cache_degraded and ranges:
+        with _CUE_LOCK:
+            _cap_put(_CUE_ALBUM_CACHE, ckey, (time.monotonic(), _CUE_FALLBACK_TTL, ranges), max_entries=16)
+    return ranges
+
+
+def get_cue_range(sub: dict, song_id: str, album_id: str = '', timeout: float = 6.0, *,
+                  probe_duration=None) -> dict | None:
+    """Where one fnOS CUE-album track starts and how long it runs inside the whole image."""
+    sid = str(song_id or '').strip()
+    aid = str(album_id or '').strip()
+    if not sid or not aid:
+        return None
+    try:
+        rng = _album_cue_ranges(sub, aid, timeout=timeout, probe_duration=probe_duration, cache_degraded=True).get(sid)
+    except Exception:
+        return None
+    if not isinstance(rng, dict):
+        return None
+    try:
+        start = float(rng.get('start') or 0.0)
+        duration = float(rng.get('duration') or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(start) or not math.isfinite(duration) or start < 0.0 or duration <= 0.0:
+        return None
+    return {'start': start, 'duration': duration}
+
+
+def _warm_album_cue(sub: dict, album_id: str, timeout: float = 5.0) -> None:
+    ckey = (_cfg_sig(sub), str(album_id or ''))
+    with _CUE_LOCK:
+        if ckey in _CUE_WARMING:
+            return
+        _CUE_WARMING.add(ckey)
+    try:
+        _album_cue_ranges(sub, album_id, timeout=timeout, probe_duration=None, cache_degraded=False)
+    except Exception:
+        pass
+    finally:
+        with _CUE_LOCK:
+            _CUE_WARMING.discard(ckey)
 
 
 def open_stream(sub: dict, song_id: str, byte_range: str = '', timeout: float = 20.0):
