@@ -1969,7 +1969,11 @@
     if (tool && tool.error) return null;
     if (isNavOnlyTool(tool)) return null;
     if (tn.startsWith('self.music.') || tn === 'play_music') return { kind: 'music', tool };
-    if (tn === 'get_weather') return { kind: 'weather', tool, city: extractCity(q, a) };
+    if (tn === 'get_weather') {
+      const wArgs = parseToolArgs(tool);
+      const argCity = String(wArgs.location || wArgs.city || '').trim();
+      return { kind: 'weather', tool, city: argCity || extractCity(q, a) };
+    }
     if (tn === 'self.alarm.set_volume' || tn === 'self.alarm.get_volume') return { kind: 'volume', alarm: true, tool };
     // 说「倒计时 5 分钟」会转到主页的计时器（mcp.py），卡片也跟着它
     if (tn === 'self.alarm.create' && /"routed":\s*"self\.home\.timer"/.test((tool && tool.result) || '')) return { kind: 'timer', tool };

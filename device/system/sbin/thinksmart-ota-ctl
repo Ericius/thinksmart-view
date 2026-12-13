@@ -836,7 +836,7 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_smb_music.py': {'qqmusic'},
     '/usr/local/bin/thinksmart_smb_vendor.zip': {'qqmusic'},
     '/usr/local/bin/thinksmart_ota.py': {'client', 'admin'},
-    '/usr/local/bin/thinksmart_tz.py': {'home', 'client', 'hub', 'study', 'monitor', 'admin'},
+    '/usr/local/bin/thinksmart_tz.py': {'home', 'client', 'hub', 'study', 'monitor', 'admin', 'qqmusic', 'intercom'},
     '/usr/local/bin/thinksmart_plugins.py': {'home', 'client', 'intercom', 'admin', 'tutor'},
     '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor'},
     '/usr/local/bin/thinksmart_wakeword.py': {'client', 'admin'},
@@ -885,6 +885,8 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
             extra_mods.update({'home', 'client', 'intercom', 'admin'})
         elif p.startswith(('/opt/thinksmart-addons/vendor/smbprotocol/', '/opt/thinksmart-addons/vendor/smbclient/', '/opt/thinksmart-addons/vendor/spnego/')):
             extra_mods.add('qqmusic')
+        elif p.startswith('/opt/thinksmart-addons/vendor/lunar_python/'):
+            extra_mods.update({'home', 'client', 'qqmusic'})
     changed_units = {_unit_of_path(p) for p in touched_paths} - {''}
     extra_mods.update(_UNIT_MOD[u] for u in changed_units if u in _UNIT_MOD)
     if 'thinksmart-admin-secret.service' in changed_units:

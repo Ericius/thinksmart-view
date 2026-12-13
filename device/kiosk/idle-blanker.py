@@ -1152,11 +1152,18 @@ def _run_loop(fds, preview=None):
                 night_hold = False
                 if blanked:   # wake at the screen's own level, then brighten
                     clock_pulse_until = None
+                    saver_active = False
+                    saver_is_preview = False
+                    saver_started_at = None
+                    saver_touch_wake_at = None
+                    saver_touch_ignore_until = 0.0
+                    black_blank_at = None
                     set_blank_render_paused(False)
                     sunrise_lvl = target_brightness = start_lvl
                     set_brightness(sunrise_lvl)
                     blanked = False
                     last_wake = now
+                    notify_screen_phase("awake", night=False, reason="sunrise")
                 last_input = now
                 timeout = idle_timeout
             elif sunrise is not None and sr is not None and sr["start"] == sunrise["start"] and sr["stopped"]:

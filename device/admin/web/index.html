@@ -513,6 +513,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 }
 .live-st { font-size: 12px; color: var(--muted); min-height: 18px; }
 .live-st.ok { color: var(--ok-ink); font-weight: 700; }
+.live-st.warn { color: var(--warn-ink); font-weight: 700; }
 .live-st.bad { color: var(--bad-ink); font-weight: 700; }
 .extra-links {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px;
@@ -3469,8 +3470,8 @@ $('npPrev').addEventListener('click', () => npCtl('prev'));
 $('npNext').addEventListener('click', () => npCtl('next'));
 
 /* ---------------- Clash ---------------- */
-let clashProbeSeq = 0;
-function clashStopTimers() { clashProbeSeq++; }
+let clashProbeSeq = 0, clashHideT = 0;
+function clashStopTimers() { clashProbeSeq++; clearTimeout(clashHideT); clashHideT = 0; }
 function isClashOn() { return cur === 'cfg' && cfgUi.tab === 'clash' && $('clashFull').hidden; }
 function closeClashFull() {
   clashProbeSeq++;
@@ -4113,8 +4114,15 @@ function scheduleDevLive(ch, payload, delayMs) {
           $('devBriVal').textContent = app.brightness + '%';
         }
       }
-      setLiveDevHint(ch, j && j.warn ? '已切换（暂无环境光读数）' : '✓ 已生效', 'ok', true);
-      if (j && j.warn) toast(j.warn);
+      if (j && j.warn) {
+        if (ch === 'bri' && payload.auto_brightness === true && app.auto_brightness === false) {
+          liveDevState.lastSent.bri = '';
+        }
+        setLiveDevHint(ch, '⚠ ' + j.warn, 'warn', false);
+        toast(j.warn);
+      } else {
+        setLiveDevHint(ch, '✓ 已生效', 'ok', true);
+      }
     } catch (err) {
       if (seq !== liveDevState.seq[ch]) return;
       liveDevState.lastSent[ch] = '';
@@ -5752,7 +5760,15 @@ async function loadAdminTimezones(q, force) {
     }
   } catch (e) { /* keep current list */ }
 }
+let admTzComposing = false;
+$('devTzFilter').addEventListener('compositionstart', () => { admTzComposing = true; });
+$('devTzFilter').addEventListener('compositionend', () => {
+  admTzComposing = false;
+  clearTimeout(adminTzState.timer);
+  adminTzState.timer = setTimeout(() => loadAdminTimezones($('devTzFilter').value, true), 120);
+});
 $('devTzFilter').addEventListener('input', () => {
+  if (admTzComposing) return;
   clearTimeout(adminTzState.timer);
   const v = $('devTzFilter').value;
   adminTzState.timer = setTimeout(() => loadAdminTimezones(v, true), 220);
@@ -7190,7 +7206,19 @@ function refreshCfgOrClash() {
 }
 document.addEventListener('visibilitychange', () => {
   syncTimers();
-  if (!document.hidden && loggedIn) {
+  clearTimeout(clashHideT); clashHideT = 0;
+  if (document.hidden) {
+    if (loggedIn && cur === 'cfg' && cfgUi.tab === 'clash' && !$('clashFull').hidden) {
+      clashHideT = setTimeout(() => {
+        clashHideT = 0;
+        if (document.hidden && loggedIn && cur === 'cfg' && cfgUi.tab === 'clash' && !$('clashFull').hidden) {
+          closeClashFull();
+        }
+      }, 45000);
+    }
+    return;
+  }
+  if (loggedIn) {
     if (cur === 'songs') { loadSongs(); loadNowPlaying(); }
     else if (cur === 'cfg') {
       if (cfgUi.tab === 'clash') { if ($('clashFull').hidden) refreshCfgOrClash(); }

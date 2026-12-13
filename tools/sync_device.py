@@ -972,7 +972,7 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_smb_music.py': {{'qqmusic'}},
     '/usr/local/bin/thinksmart_smb_vendor.zip': {{'qqmusic'}},
     '/usr/local/bin/thinksmart_ota.py': {{'client', 'admin'}},
-    '/usr/local/bin/thinksmart_tz.py': {{'home', 'client', 'hub', 'study', 'monitor', 'admin'}},
+    '/usr/local/bin/thinksmart_tz.py': {{'home', 'client', 'hub', 'study', 'monitor', 'admin', 'qqmusic', 'intercom'}},
     '/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor'}},
     '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor'}},
     '/usr/local/bin/thinksmart_wakeword.py': {{'client', 'admin'}},
@@ -986,6 +986,8 @@ for m in MANIFEST:
         extra_unit_mods.update(_SHARED_LIB_MODS[rp_u])
     elif rp_u.startswith(('/opt/thinksmart-addons/vendor/smbprotocol/', '/opt/thinksmart-addons/vendor/smbclient/', '/opt/thinksmart-addons/vendor/spnego/')):
         extra_unit_mods.add('qqmusic')
+    elif rp_u.startswith('/opt/thinksmart-addons/vendor/lunar_python/'):
+        extra_unit_mods.update({{'home', 'client', 'qqmusic'}})
     if rp_u == '/etc/systemd/system/thinksmart-admin-secret.service':
         extra_unit_mods.add('admin')
 for m in MANIFEST:

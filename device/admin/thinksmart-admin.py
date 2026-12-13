@@ -4165,9 +4165,16 @@ class Admin:
             except (aiohttp.ClientError, asyncio.TimeoutError):
                 raise ApiError('Clash 没有在运行', 502)
             ws = web.WebSocketResponse(heartbeat=30, max_msg_size=4 * 1024 * 1024)
-            await ws.prepare(request)
+            try:
+                await ws.prepare(request)
+            except (ConnectionError, OSError, RuntimeError):
+                self.ws_count = max(0, self.ws_count - 1)
+                if up is not None:
+                    with contextlib.suppress(Exception):
+                        await up.close()
+                return ws
         except BaseException:
-            self.ws_count -= 1
+            self.ws_count = max(0, self.ws_count - 1)
             if up is not None:
                 with contextlib.suppress(Exception):
                     await up.close()
@@ -6935,19 +6942,27 @@ class Admin:
                     else:
                         hcfg['extra_cities'] = [x for x in DEFAULT_EXTRA_CITIES if x != city]
                     old_ids = hcfg.get('city_ids') if isinstance(hcfg.get('city_ids'), dict) else {}
+                    kept_names = {city, *hcfg['extra_cities']}
+                    prev_names = {prev_city, *prev_extras}
                     if old_ids:
-                        kept_names = {city, *hcfg['extra_cities']}
-                        prev_names = {prev_city, *prev_extras}
                         cleaned_ids = {
                             k: v for k, v in old_ids.items()
-                            if k in kept_names and (k in prev_names or k != city)
+                            if k in kept_names and k in prev_names
                         }
-                        if city != prev_city:
-                            cleaned_ids.pop(city, None)
                         if cleaned_ids:
                             hcfg['city_ids'] = cleaned_ids
                         else:
                             hcfg.pop('city_ids', None)
+                    old_tzs = hcfg.get('city_timezones') if isinstance(hcfg.get('city_timezones'), dict) else {}
+                    if old_tzs:
+                        cleaned_tzs = {
+                            k: v for k, v in old_tzs.items()
+                            if k in kept_names and k in prev_names
+                        }
+                        if cleaned_tzs:
+                            hcfg['city_timezones'] = cleaned_tzs
+                        else:
+                            hcfg.pop('city_timezones', None)
                     write_private_json(HOME_STATE / 'config.json', hcfg)
 
         await asyncio.get_running_loop().run_in_executor(None, _write)
@@ -7573,19 +7588,26 @@ class Admin:
                 else:
                     prev_cc = await asyncio.get_running_loop().run_in_executor(None, read_json, CLIENT_CFG, {})
                     want_auto = False
-                    b_lvl = _int_or(prev_cc.get('brightness') if isinstance(prev_cc, dict) else None, 80, 0, 100)
+                    raw_prev_b = _int_or(prev_cc.get('brightness') if isinstance(prev_cc, dict) else None, 80, 0, 100)
+                    b_lvl = 50 if raw_prev_b <= 0 else raw_prev_b
                 _disp_ok, ack_disp, disp_warn = await self._push_display(want_auto, b_lvl)
-                eff_auto = bool(ack_disp.get('auto', want_auto)) if isinstance(ack_disp, dict) else want_auto
+                if isinstance(ack_disp, dict):
+                    eff_auto = bool(ack_disp.get('auto', want_auto))
+                elif disp_warn and want_auto:
+                    eff_auto = False
+                else:
+                    eff_auto = want_auto
                 applied['auto_brightness'] = eff_auto
                 if not eff_auto:
                     eff_lvl = (
                         max(0, min(100, int(ack_disp['level'])))
                         if isinstance(ack_disp, dict) and isinstance(ack_disp.get('level'), (int, float))
-                        else b_lvl
+                        else (None if (disp_warn and want_auto) else b_lvl)
                     )
                     if eff_lvl is not None:
                         applied['brightness'] = eff_lvl
-                        patch['brightness'] = eff_lvl
+                        if isinstance(ack_disp, dict) or not disp_warn:
+                            patch['brightness'] = eff_lvl
                 elif isinstance(ack_disp, dict) and isinstance(ack_disp.get('level'), (int, float)):
                     applied['brightness'] = max(0, min(100, int(ack_disp['level'])))
             if has_vol:

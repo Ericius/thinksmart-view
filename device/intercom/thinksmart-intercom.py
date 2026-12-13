@@ -2981,21 +2981,34 @@ function renderCdFamChips() {
   }
 }
 
+let phCdToday = '';
+function cdDevToday() {
+  if (phCdToday) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(phCdToday);
+    if (m) return { y: +m[1], m: +m[2], d: +m[3] };
+  }
+  const p = devParts(Date.now());
+  return { y: p.y, m: p.mo + 1, d: p.d };
+}
+function cdDevIsoOffset(days) {
+  const dt0 = cdDevToday();
+  const u = new Date(Date.UTC(dt0.y, dt0.m - 1, dt0.d + (days || 0)));
+  return `${u.getUTCFullYear()}-${String(u.getUTCMonth() + 1).padStart(2, '0')}-${String(u.getUTCDate()).padStart(2, '0')}`;
+}
+
 (() => {
   const ms = $('cdLunarM'), ds = $('cdLunarD'), ys = $('cdLunarY');
-  const td = new Date();
+  const td = cdDevToday();
   if (ms && ds) {
     ms.innerHTML = PH_LM.slice(1).map((n, i) => `<option value="${i + 1}">${n}</option>`).join('');
     ds.innerHTML = PH_LD.slice(1).map((n, i) => `<option value="${i + 1}">${n}</option>`).join('');
   }
   if (ys) {
     const yrs = [];
-    for (let yr = 1920; yr <= td.getFullYear() + 20; yr++) yrs.push(`<option value="${yr}"${yr === td.getFullYear() ? ' selected' : ''}>${yr}年</option>`);
+    for (let yr = 1920; yr <= td.y + 20; yr++) yrs.push(`<option value="${yr}"${yr === td.y ? ' selected' : ''}>${yr}年</option>`);
     ys.innerHTML = yrs.join('');
   }
-  const defOnce = new Date(td.getTime() + 30 * 86400000);
-  const iso = `${defOnce.getFullYear()}-${String(defOnce.getMonth() + 1).padStart(2, '0')}-${String(defOnce.getDate()).padStart(2, '0')}`;
-  if ($('cdSolarInp')) $('cdSolarInp').value = iso;
+  if ($('cdSolarInp')) $('cdSolarInp').value = cdDevIsoOffset(30);
 })();
 
 let phConv = null, phConvSeq = 0;
@@ -3003,11 +3016,11 @@ async function previewPhoneCd() {
   phConv = null;
   const bar = $('cdPrevBar');
   if (!bar || !$('cdForm').classList.contains('open')) return;
-  const now = new Date();
-  let y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate(), lp = 0;
+  const now = cdDevToday();
+  let y = now.y, m = now.m, d = now.d, lp = 0;
   const syRaw = Number($('cdStartYear').value) || 0;
   if (phCdCal === 'lunar') {
-    y = phCdMode === 'yearly' ? (syRaw >= 1920 && syRaw <= 2099 ? syRaw : now.getFullYear()) : (Number($('cdLunarY').value) || now.getFullYear());
+    y = phCdMode === 'yearly' ? (syRaw >= 1920 && syRaw <= 2099 ? syRaw : now.y) : (Number($('cdLunarY').value) || now.y);
     m = Number($('cdLunarM').value) || 1;
     d = Number($('cdLunarD').value) || 1;
     lp = $('cdLunarLeap').checked ? 1 : 0;
@@ -3027,7 +3040,7 @@ async function previewPhoneCd() {
     if (!j || !j.ok) { bar.innerHTML = '<span>请选择有效日期</span>'; return; }
     phConv = j;
     if (phCdMode === 'yearly') {
-      const occY = Number(j.next_yearly_occ_year) || +(j.next_yearly_solar || '').slice(0, 4) || now.getFullYear();
+      const occY = Number(j.next_yearly_occ_year) || +(j.next_yearly_solar || '').slice(0, 4) || now.y;
       const catGuess = $('cdCatSel').value || (($('cdTitle').value || '').includes('生日') ? 'birthday' : 'anniv');
       const ageS = (syRaw >= 1920 && occY > syRaw) ? ` · 满 ${occY - syRaw}${catGuess === 'birthday' ? '周岁' : '周年'}` : '';
       bar.innerHTML = `<span>下一次：${escHtml(phCdDate(j.next_yearly_solar, true))}${j.lunar_label ? ' · ' + escHtml(j.lunar_label) : ''}${escHtml(ageS)}</span><b>${j.next_yearly_days === 0 ? '就是今天' : '还有 ' + j.next_yearly_days + ' 天'}</b>`;
@@ -3056,8 +3069,7 @@ function syncCdFormUi() {
 function setCdMode(m) {
   phCdMode = m;
   if (m === 'countup' && !phCdEditId) {
-    const n = new Date();
-    $('cdSolarInp').value = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    $('cdSolarInp').value = cdDevIsoOffset(0);
   }
   syncCdFormUi();
 }
@@ -3084,6 +3096,7 @@ function toggleCdForm(forceOpen) {
     $('cdCatSel').value = '';
     $('cdPinChk').checked = false;
     $('cdLunarLeap').checked = false;
+    if ($('cdSolarInp')) $('cdSolarInp').value = cdDevIsoOffset(30);
     phCdMode = 'once'; phCdCal = 'solar';
   }
   f.classList.toggle('open', open);
@@ -3124,7 +3137,7 @@ function editPhoneCd(id) {
     $('cdLunarLeap').checked = !!it.lunar_leap;
   } else if (it.kind === 'yearly_solar') {
     phCdMode = 'yearly'; phCdCal = 'solar';
-    let yr = it.start_year || new Date().getFullYear();
+    let yr = it.start_year || cdDevToday().y;
     if (Number(it.month) === 2 && Number(it.day) === 29 && !((yr % 4 === 0 && yr % 100 !== 0) || yr % 400 === 0)) yr = 2024;
     $('cdSolarInp').value = `${yr}-${String(it.month || 1).padStart(2, '0')}-${String(it.day || 1).padStart(2, '0')}`;
   } else {
@@ -3199,6 +3212,7 @@ async function loadCds(force = false) {
     if (mySeq !== phCdSeq) return;
     const et = r.headers.get('ETag');
     if (et) phCdEtag = et;
+    if (j && typeof j.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(j.today)) phCdToday = j.today;
     if (j && Array.isArray(j.family) && j.family.length) {
       const fam = j.family.filter(x => typeof x === 'string' && x).slice(0, 8);
       if (fam.length && fam.join('|') !== phCdFam.join('|')) { phCdFam = fam; renderCdFamChips(); }
@@ -4836,6 +4850,9 @@ class IntercomServer:
         self.all_ws.add(ws)
         try:
             await ws.prepare(request)
+        except (ConnectionError, OSError, RuntimeError):
+            self.all_ws.discard(ws)
+            return ws
         except BaseException:
             self.all_ws.discard(ws)
             raise
@@ -6388,7 +6405,14 @@ async def _admin_ws(request, sess, raw_path, fwd):
         except (aiohttp.ClientError, asyncio.TimeoutError):
             raise web.HTTPBadGateway()
         ws = web.WebSocketResponse(heartbeat=30.0, max_msg_size=4 * 1024 * 1024)
-        await ws.prepare(request)
+        try:
+            await ws.prepare(request)
+        except (ConnectionError, OSError, aiohttp.ClientError, RuntimeError):
+            _ADMIN_WS["n"] -= 1
+            if up is not None:
+                with contextlib.suppress(Exception):
+                    await up.close()
+            return ws
     except BaseException:
         _ADMIN_WS["n"] -= 1
         if up is not None:

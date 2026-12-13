@@ -201,6 +201,13 @@ class Events:
 
 class Client:
     _NATIVE_SPEAKER_HOLD = True
+    screen_off = {'enabled': False, 'minutes': 5}
+    screen_phase = 'awake'
+    screen_night = False
+    screensaver = {'enabled': False, 'after_sec': 180, 'style': 'flip', 'night_off': True}
+    _preview_style = None
+    _screen_preview = False
+    _silent_close = False
 
     def __init__(self, cfg):
         self.cfg = cfg
@@ -561,7 +568,7 @@ class Client:
                 'screensaver': self.screensaver, 'screen_phase': self.screen_phase,
                 'screen_night': self.screen_night,
                 'screen_preview': self._screen_preview, 'screen_style': self._preview_style or self.screensaver['style'],
-                'screen_hold': bool(self.screen.ui_hold),
+                'screen_hold': bool(getattr(self.screen, 'ui_hold', False)),
                 'volume': self.volume}
 
     def mic_off_toast(self):

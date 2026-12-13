@@ -16261,14 +16261,15 @@ def make_app(engine: TutorEngine = None) -> web.Application:
                 with contextlib.suppress(Exception):
                     eng._inflight_reqs = max(0, (cur_end if isinstance(cur_end, int) else 1) - 1)
                     eng.last_active_mono = time.monotonic()
-        resp.headers['X-Content-Type-Options'] = 'nosniff'
-        if origin in ('http://127.0.0.1:8090', 'http://localhost:8090', 'http://127.0.0.1:8095', 'http://localhost:8095'):
-            resp.headers['Access-Control-Allow-Origin'] = origin
-            resp.headers['Access-Control-Allow-Headers'] = 'Content-Type, If-None-Match'
-            resp.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
-            resp.headers['Access-Control-Expose-Headers'] = 'ETag'
-        if resp.status == 304:
-            resp.headers['Content-Length'] = '0'
+        if not getattr(resp, 'prepared', False):
+            resp.headers['X-Content-Type-Options'] = 'nosniff'
+            if origin in ('http://127.0.0.1:8090', 'http://localhost:8090', 'http://127.0.0.1:8095', 'http://localhost:8095'):
+                resp.headers['Access-Control-Allow-Origin'] = origin
+                resp.headers['Access-Control-Allow-Headers'] = 'Content-Type, If-None-Match'
+                resp.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+                resp.headers['Access-Control-Expose-Headers'] = 'ETag'
+            if resp.status == 304:
+                resp.headers['Content-Length'] = '0'
         return resp
 
     app = web.Application(client_max_size=8 * 1024 * 1024, middlewares=[security_guard])

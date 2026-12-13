@@ -2820,7 +2820,7 @@ class SettingsConsoleTests(Base):
         }, headers=self.hdr())
         self.assertEqual(r_a.status, 200, await r_a.text())
         ja = await r_a.json()
-        self.assertTrue(ja['applied']['auto_brightness'])
+        self.assertFalse(ja['applied']['auto_brightness'])
         self.assertIn('光线读数', ja['warn'])
         self.assertEqual(calls, [('display', {'auto': True})])
 

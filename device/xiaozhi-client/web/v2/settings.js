@@ -1052,6 +1052,10 @@
       + f('地址', s.ip || '没有联网') + f('开机', up)
       + f('存储', diskText, '', diskBar)
       + f('内存 · 温度', `${s.mem ? '空闲 ' + gb(s.mem.available) : '—'}${s.temp != null ? ` · ${s.temp}°` : ''}`));
+    const sysTz = s.timezone && s.timezone.timezone;
+    if (cur === 'sys' && $('settings').classList.contains('on') && !tzSearch.q && !tzSearch.busy && sysTz && tzSearch.items.length === 1 && tzSearch.items[0].timezone !== sysTz) {
+      loadTimezones(true, true);
+    }
     paintTz();
   }
 
@@ -1108,7 +1112,9 @@
     tzSearch.q = q;
     if (clr) clr.hidden = !inp || !inp.value.length;
     clearTimeout(tzSearch.timer);
-    if (!force && !q && tzSearch.items.length && Date.now() - tzSearch.loadedAt < 30000) {
+    const curTzCached = String((D.system && D.system.timezone && D.system.timezone.timezone) || (tzSearch.current && tzSearch.current.timezone) || '').trim();
+    if (!force && !q && tzSearch.items.length && Date.now() - tzSearch.loadedAt < 30000
+        && !(curTzCached && tzSearch.items.length === 1 && tzSearch.items[0].timezone !== curTzCached)) {
       paintTz();
       return;
     }
@@ -1117,9 +1123,12 @@
       tzSearch.busy = true;
       tzSearch.err = '';
       paintTz();
+      const curTz = String((D.system && D.system.timezone && D.system.timezone.timezone) || (tzSearch.current && tzSearch.current.timezone) || '').trim();
       const reqUrl = q
         ? '/api/settings/timezones?q=' + encodeURIComponent(q) + '&limit=' + 12
-        : '/api/settings/timezones?q=' + encodeURIComponent('Asia/Shanghai') + '&limit=' + 1;
+        : (curTz && curTz !== 'Asia/Shanghai'
+            ? '/api/settings/timezones?q=' + encodeURIComponent(curTz) + '&limit=' + 1
+            : '/api/settings/timezones?q=' + encodeURIComponent('Asia/Shanghai') + '&limit=' + 1);
       const j = await api(reqUrl);
       if (mySeq !== tzSearch.seq) return;
       tzSearch.busy = false;
