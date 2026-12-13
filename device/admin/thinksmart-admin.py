@@ -2446,7 +2446,7 @@ def _load_yaml_file(p: Path) -> dict:
                 _YAML_FILE_CACHE.pop(next(iter(_YAML_FILE_CACHE)), None)
             _YAML_FILE_CACHE[key] = (sig, copy.deepcopy(out))
         return out
-    if HUB_PY.is_file():
+    if os.path.isfile(HUB_PY):
         try:
             proc = subprocess.run(
                 [str(HUB_PY), '-B', '-c',
@@ -2478,7 +2478,7 @@ def mutate_hub_yaml(ops: list[dict], lock: threading.RLock) -> None:
         custom_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if custom_path.is_symlink():
             raise ApiError('拒绝写入符号链接配置文件', 409)
-        if HUB_PY.is_file():
+        if os.path.isfile(HUB_PY):
             try:
                 proc = subprocess.run(
                     [str(HUB_PY), '-B', '-c', _RUAMEL_MUTATE_SCRIPT, str(custom_path)],
@@ -5096,7 +5096,7 @@ class Admin:
             hub_ovr_st = read_json(Path('/run/user/1000/xiaozhi-hub-overrides.json'), {})
             br_st = read_json(Path('/run/user/1000/qqmusic-bridge.json'), {})
             update_out = {
-                'enabled': (bool(upd_raw) or (UPDATE_STATE / 'requests').is_dir()) and not bool(upd_raw.get('self_managed')),
+                'enabled': (bool(upd_raw) or os.path.isdir(UPDATE_STATE / 'requests')) and not bool(upd_raw.get('self_managed')),
                 'self_managed': bool(upd_raw.get('self_managed')),
                 'native_hub_modules': len((hub_ovr_st.get('modules') or {})) if isinstance(hub_ovr_st, dict) else 0,
                 'native_bridge_ok': bool(isinstance(br_st, dict) and br_st.get('audio_hook') and br_st.get('voice_tools')),
@@ -7283,7 +7283,7 @@ class Admin:
                         'probe_existing': bool(qw_in.get('probe_existing')),
                     }
 
-        py_bin = str(HUB_PY) if (HUB_PY.is_file() and os.access(HUB_PY, os.X_OK)) else sys.executable
+        py_bin = str(HUB_PY) if (os.path.isfile(HUB_PY) and os.access(HUB_PY, os.X_OK)) else sys.executable
         sub_env = {
             **os.environ,
             'PYTHONDONTWRITEBYTECODE': '1',
@@ -8873,7 +8873,7 @@ class Admin:
                     if not appid or not tok:
                         raise ApiError('请先填写豆包语音识别的 AppID 与 Access Token')
                     probe_cfg = {'appid': appid, 'access_token': tok, 'resource_id': res_id}
-                if HUB_PY.is_file() and (HUB_DIR / 'core' / 'providers' / 'asr' / 'doubao_stream.py').is_file():
+                if os.path.isfile(HUB_PY) and os.path.isfile(HUB_DIR / 'core' / 'providers' / 'asr' / 'doubao_stream.py'):
                     try:
                         proc = await asyncio.create_subprocess_exec(
                             str(HUB_PY), '-B', '-c',
@@ -9320,7 +9320,7 @@ def _dump_yaml_bytes(data: dict) -> bytes:
     if _yaml is not None:
         txt = _yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=4096)
         return txt.encode('utf-8')
-    if HUB_PY.is_file():
+    if os.path.isfile(HUB_PY):
         with contextlib.suppress(Exception):
             proc = subprocess.run(
                 [str(HUB_PY), '-B', '-c',
@@ -9350,7 +9350,7 @@ def _parse_yaml_bytes(raw: bytes) -> dict:
         if not isinstance(d, dict):
             raise ValueError('YAML 顶层必须是字典')
         return d
-    if HUB_PY.is_file():
+    if os.path.isfile(HUB_PY):
         proc = subprocess.run(
             [str(HUB_PY), '-B', '-c',
              'import json, sys; from ruamel.yaml import YAML; y=YAML(typ="safe"); '
@@ -9446,7 +9446,7 @@ def _backup_specs() -> list[dict]:
 
 
 def _has_valid_qweather_jwt() -> bool:
-    if QW_CFG_DIR.is_symlink():
+    if os.path.islink(QW_CFG_DIR):
         return False
     jp = QW_CFG_DIR / 'jwt.json'
     kp = QW_CFG_DIR / 'ed25519-private.pem'

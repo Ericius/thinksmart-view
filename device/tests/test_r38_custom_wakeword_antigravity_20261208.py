@@ -406,9 +406,15 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
             t = Path(td)
             (t / 'xz-hub/data').mkdir(parents=True)
             (t / 'xz-hub/config.yaml').write_text('selected_module:\n  LLM: DeepSeekLLM\n', encoding='utf-8')
-            saved = {k: getattr(A, k) for k in ('STATE_DIR', 'HUB_DIR', 'HUB_API', 'CLIENT_CFG', 'CLIENT_API', 'STUDY_STATE', 'HOME_STATE', 'TUTOR_STATE', 'MONITOR_STATE')}
+            saved = {k: getattr(A, k) for k in (
+                'STATE_DIR', 'HUB_DIR', 'HUB_PY', 'HUB_API', 'CLIENT_CFG', 'CLIENT_API',
+                'STUDY_STATE', 'HOME_STATE', 'TUTOR_STATE', 'MONITOR_STATE',
+                'QQ_CFG_DIR', 'QW_CFG_DIR', 'UPDATE_STATE', 'CLIENT_ALARMS_PATH',
+                'MUSIC_LOCAL', 'MUSIC_HUB',
+            )}
             A.STATE_DIR = t / 'state'
             A.HUB_DIR = t / 'xz-hub'
+            A.HUB_PY = t / 'xz-hub' / '.venv' / 'bin' / 'python'
             A.HUB_API = 'http://127.0.0.1:9'
             A.CLIENT_CFG = t / 'client-cfg' / 'config.json'
             A.CLIENT_API = 'http://127.0.0.1:9'
@@ -416,6 +422,12 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
             A.STUDY_STATE = t / 'study-state'
             A.TUTOR_STATE = t / 'tutor-state'
             A.MONITOR_STATE = t / 'mon-state'
+            A.QQ_CFG_DIR = t / 'qq-cfg'
+            A.QW_CFG_DIR = t / 'qw-cfg'
+            A.UPDATE_STATE = t / 'update-state'
+            A.CLIENT_ALARMS_PATH = t / 'client-cfg' / 'alarms.json'
+            A.MUSIC_LOCAL = t / 'music-local'
+            A.MUSIC_HUB = t / 'music-hub'
             for d in (A.STATE_DIR, A.HOME_STATE, A.STUDY_STATE, A.TUTOR_STATE, A.MONITOR_STATE):
                 d.mkdir(parents=True, exist_ok=True)
             A.CLIENT_CFG.parent.mkdir(parents=True, exist_ok=True)
