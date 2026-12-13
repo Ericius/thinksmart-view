@@ -12,6 +12,8 @@
   - 重启 client / hub 前强制校验大屏处于 idle 空闲态且无活跃对讲通话
   - 自动校验 ubuntu 目录零 root 文件污染、零 .pyc 残留与 xiaozhi-hub 本地 Git 工作树干净
 """
+from __future__ import annotations
+
 import argparse
 import ast
 import base64
@@ -20,9 +22,12 @@ import hashlib
 import io
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -492,15 +497,54 @@ def _collect_module_top_bindings(mod: ast.Module) -> tuple[set[str], bool]:
     return mod_names, has_wildcard
 
 
+def _has_future_annotations(tree: ast.Module) -> bool:
+    return any(
+        isinstance(st, ast.ImportFrom)
+        and st.module == "__future__"
+        and any(a.name == "annotations" for a in st.names)
+        for st in tree.body
+    )
+
+
+def _check_pep604_annotations(tree: ast.Module, filename: str) -> list[str]:
+    """Flag PEP 604 `X | Y` annotations in modules without `from __future__ import annotations`."""
+    if _has_future_annotations(tree):
+        return []
+    bad_lines: set[int] = set()
+
+    def _scan_ann(ann: ast.AST | None) -> None:
+        if ann is None:
+            return
+        for sub in ast.walk(ann):
+            if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
+                ln = getattr(sub, "lineno", 0)
+                if ln:
+                    bad_lines.add(ln)
+
+    for nd in ast.walk(tree):
+        if isinstance(nd, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            _scan_ann(nd.returns)
+            for a in (*nd.args.posonlyargs, *nd.args.args, *nd.args.kwonlyargs, nd.args.vararg, nd.args.kwarg):
+                if a is not None:
+                    _scan_ann(a.annotation)
+        elif isinstance(nd, ast.AnnAssign):
+            _scan_ann(nd.annotation)
+
+    return [
+        f"{filename}:{ln}: PEP 604 '|' type annotation requires 'from __future__ import annotations' for Python 3.9 compatibility"
+        for ln in sorted(bad_lines)
+    ]
+
+
 def lint_python_source(source: str, filename: str = "<string>") -> list[str]:
-    """Static AST syntax & scope validator catching SyntaxError, NameError, and definite UnboundLocalError."""
+    """Static AST syntax & scope validator catching SyntaxError, NameError, definite UnboundLocalError, and unguarded PEP 604 unions."""
     try:
         tree = ast.parse(source, filename=filename)
     except SyntaxError as e:
         return [f"{filename}:{e.lineno or 0}: SyntaxError: {e.msg}"]
 
     mod_all_names, mod_wildcard = _collect_module_top_bindings(tree)
-    errors: list[str] = []
+    errors: list[str] = _check_pep604_annotations(tree, filename)
 
     def _stmt_list_terminates(stmts: list[ast.stmt]) -> bool:
         return any(isinstance(s, (ast.Return, ast.Raise, ast.Break, ast.Continue)) for s in stmts)
@@ -791,6 +835,259 @@ def lint_python_files(paths: list[Path]) -> list[str]:
             continue
         all_errors.extend(lint_python_source(src, filename=str(p)))
     return all_errors
+
+
+_BINARY_EXTS = frozenset({
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".woff", ".woff2",
+    ".ttf", ".wav", ".mp3", ".flac", ".ogg", ".opus", ".so", ".dtb",
+    ".zip", ".xz", ".gz", ".bin", ".onnx", ".db", ".sqlite",
+})
+_MAC_JSC_PATH = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
+
+_POLICY_PRIVACY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("personal host path", re.compile("/" + r"Users/(?!YOUR_USERNAME\b|yourname\b|shared\b|user\b)[A-Za-z0-9_.-]+/")),
+    ("private key header", re.compile("-----BEGIN " + r"[A-Z0-9 ]*PRIVATE KEY-----(?!\\nMC4CAQAwBQYDK2VwBCIEIA==|\s*MC4CAQAwBQYDK2VwBCIEIA==)")),
+    ("API key literal", re.compile(r"\b(?:sk-(?:proj-)?[A-Za-z0-9]{24,}|ghp_[A-Za-z0-9]{20,})\b")),
+    ("personal SSH key name", re.compile(r"\blovebin" + r"_top\b")),
+)
+_FORBIDDEN_UNIT_CMD_RE = re.compile(
+    r"\bsystemctl\b[^\n#;]*(?:restart|stop)\s+(?:--\S+\s+)*"
+    r"(?:thinksmart-mic|pipewire(?:-pulse)?|wireplumber|tas5782m-preinit|thinksmart-intercom-tunnel(?:-jp)?)\b"
+)
+_DEBUGFS_USB_RE = re.compile("/sys/kernel/debug/usb/7000000" + r"\.usb/mode")
+_APT_UPGRADE_RE = re.compile(r"(?:^|[;&|]\s*|sudo\s+)apt(?:-get)?\s+upgrade\b")
+_PGREP_STOP_RE = re.compile(r"\bpgrep\s+-f\b[^\n]*\|\s*(?:xargs\s+)?kill\s+-STOP\b")
+_LIVE_TEST_RM_RE = re.compile(r"\b(?:rmtree|unlink)\s*\([^\n)]*?(?:/var/tmp/(?:thinksmart-|codex-audit-)|/var/lib/thinksmart-(?:tutor|study))")
+_LIVE_TEST_WRITE_RE = re.compile(
+    r"(?:open\s*\([^\n)]*?/var/lib/thinksmart-(?:tutor|study)[^\n)]*['\"][wax+]|"
+    r"/var/lib/thinksmart-(?:tutor|study)[^\n;]*\.(?:write_text|write_bytes)\s*\()"
+)
+_EXT_ASSET_RE = re.compile(r"<(?:script|link)\b[^>]+(?:src|href)\s*=\s*['\"]https?://[^'\"]+['\"]", re.I)
+_MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+_STALE_DOC_COUNT_RE = re.compile(r"(?:545\s*(?:个受管文件|managed files))")
+
+
+def _top_level_sys_modules_mutations(source: str) -> list[int]:
+    """Detect module-level sys.modules writes/setdefaults outside def/class in test files."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    bad: list[int] = []
+    for st in tree.body:
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for nd in ast.walk(st):
+            if isinstance(nd, ast.Assign) and any(
+                isinstance(t, ast.Subscript)
+                and isinstance(t.value, ast.Attribute)
+                and isinstance(t.value.value, ast.Name)
+                and t.value.value.id == "sys"
+                and t.value.attr == "modules"
+                for t in nd.targets
+            ):
+                bad.append(getattr(nd, "lineno", st.lineno))
+            elif (
+                isinstance(nd, ast.Call)
+                and isinstance(nd.func, ast.Attribute)
+                and nd.func.attr == "setdefault"
+                and isinstance(nd.func.value, ast.Attribute)
+                and isinstance(nd.func.value.value, ast.Name)
+                and nd.func.value.value.id == "sys"
+                and nd.func.value.attr == "modules"
+            ):
+                bad.append(getattr(nd, "lineno", st.lineno))
+    return sorted(set(bad))
+
+
+def _iter_policy_files(repo_root: Path) -> list[str]:
+    if (repo_root / ".git").exists():
+        r = subprocess.run(
+            ["git", "-C", str(repo_root), "ls-files"],
+            capture_output=True, text=True, timeout=15,
+        )
+        if r.returncode == 0:
+            return [line.strip() for line in r.stdout.splitlines() if line.strip()]
+    out: list[str] = []
+    for p in repo_root.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(repo_root).as_posix()
+        parts = set(p.relative_to(repo_root).parts)
+        if ".git" in parts or "__pycache__" in parts:
+            continue
+        out.append(rel)
+    return sorted(out)
+
+
+def _check_js_chunks(chunks: list[tuple[str, str]]) -> list[str]:
+    if not chunks:
+        return []
+    jsc_bin = _MAC_JSC_PATH if os.access(_MAC_JSC_PATH, os.X_OK) else None
+    node_bin = None if jsc_bin else shutil.which("node")
+    if not jsc_bin and not node_bin:
+        return []
+
+    errs: list[str] = []
+    with tempfile.TemporaryDirectory() as td:
+        tmp_dir = Path(td)
+        manifest = []
+        for idx, (label, code) in enumerate(chunks):
+            p = tmp_dir / f"chunk_{idx}.js"
+            p.write_text(code, encoding="utf-8")
+            manifest.append({"name": label, "path": str(p)})
+        if jsc_bin:
+            driver = tmp_dir / "driver.js"
+            driver.write_text(
+                "var items = " + json.dumps(manifest) + ";\n"
+                "var failed = false;\n"
+                "for (var i = 0; i < items.length; i++) {\n"
+                "  try { new Function(readFile(items[i].path)); } catch (e) {\n"
+                "    print('JS_ERR::' + items[i].name + '::' + e);\n"
+                "    failed = true;\n"
+                "  }\n"
+                "}\n"
+                "if (failed) quit(1);\n",
+                encoding="utf-8",
+            )
+            r = subprocess.run([jsc_bin, str(driver)], capture_output=True, text=True, timeout=30)
+        else:
+            driver = tmp_dir / "driver.cjs"
+            driver.write_text(
+                "const fs = require('fs');\n"
+                "const items = " + json.dumps(manifest) + ";\n"
+                "let failed = false;\n"
+                "for (const it of items) {\n"
+                "  try { new Function(fs.readFileSync(it.path, 'utf8')); } catch (e) {\n"
+                "    console.log('JS_ERR::' + it.name + '::' + e.message);\n"
+                "    failed = true;\n"
+                "  }\n"
+                "}\n"
+                "if (failed) process.exit(1);\n",
+                encoding="utf-8",
+            )
+            r = subprocess.run([node_bin, str(driver)], capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            for line in (r.stdout + "\n" + r.stderr).splitlines():
+                if line.startswith("JS_ERR::"):
+                    _, name, msg = (line.split("::", 2) + ["", ""])[:3]
+                    errs.append(f"{name}: JavaScript syntax error: {msg}")
+            if not errs:
+                errs.append(f"JavaScript syntax check failed: {(r.stderr or r.stdout).strip()}")
+    return errs
+
+
+def lint_repo_policies(repo_root: Path = REPO_ROOT) -> list[str]:
+    """Verify privacy, hardware audio/USB safety, eMMC zero-bytecode, PEP 604, UI JS, test isolation, and markdown links."""
+    errors: list[str] = []
+    js_chunks: list[tuple[str, str]] = []
+    rel_files = _iter_policy_files(repo_root)
+
+    for rel in rel_files:
+        p = repo_root / rel
+        if not p.is_file():
+            continue
+        parts = Path(rel).parts
+        if "vendor" in parts:
+            continue
+        ext = p.suffix.lower()
+        if ext in _BINARY_EXTS:
+            continue
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+
+        # 1. Privacy & secret guard across all tracked text files
+        for label, pat in _POLICY_PRIVACY_PATTERNS:
+            for ln, line in enumerate(text.splitlines(), 1):
+                if pat.search(line):
+                    errors.append(f"{rel}:{ln}: Privacy/secret violation ({label})")
+
+        is_test = len(parts) >= 2 and parts[0] == "device" and parts[1] == "tests"
+        is_device_exec = len(parts) >= 2 and parts[0] == "device" and not is_test
+
+        # 2. Shell/Python safety rules for device runtime files
+        if is_device_exec and ext in (".py", ".sh", ""):
+            lines = text.splitlines()
+            is_shell = ext == ".sh" or (ext == "" and bool(lines) and lines[0].startswith(("#!/bin/sh", "#!/bin/bash", "#!/usr/bin/env bash")))
+            if ext == ".py" or is_shell:
+                for ln, line in enumerate(lines, 1):
+                    s = line.lstrip()
+                    if s.startswith("#"):
+                        continue
+                    if _FORBIDDEN_UNIT_CMD_RE.search(line):
+                        errors.append(f"{rel}:{ln}: Forbidden restart/stop of hardware audio or tunnel unit")
+                    if _DEBUGFS_USB_RE.search(line):
+                        errors.append(f"{rel}:{ln}: Forbidden debugfs USB mode write (DWC3 drd_work deadlock risk)")
+                    if is_shell and _APT_UPGRADE_RE.search(line):
+                        errors.append(f"{rel}:{ln}: Forbidden apt upgrade (ABI risk for prebuilt PipeWire/UxPlay)")
+                    if is_shell and _PGREP_STOP_RE.search(line):
+                        errors.append(f"{rel}:{ln}: Forbidden pgrep -f piped to kill -STOP (self-match deadlock)")
+                    if is_shell and re.search(r"(^|\s|/)python3?(?:\s|$)", line):
+                        if " -B" not in line and "PYTHONDONTWRITEBYTECODE=1" not in text and "sys.dont_write_bytecode" not in line:
+                            errors.append(f"{rel}:{ln}: Python invocation in device shell script must pass -B or set PYTHONDONTWRITEBYTECODE=1")
+
+        # 3. Systemd service zero-bytecode check
+        if len(parts) >= 3 and parts[0] == "device" and parts[1] == "configs" and ext == ".service":
+            exec_lines = [l for l in text.splitlines() if re.match(r"^\s*ExecStart(?:Pre|Post)?=", l)]
+            if any(("python" in l or ".py" in l) for l in exec_lines):
+                has_guard = "PYTHONDONTWRITEBYTECODE=1" in text or any(" -B " in l or "/python3 -B" in l or "/python -B" in l for l in exec_lines)
+                if not has_guard:
+                    errors.append(f"{rel}: Python systemd service must set PYTHONDONTWRITEBYTECODE=1 or pass -B")
+
+        # 4. PEP 604 `from __future__ import annotations` check on Python files outside lint_python_files (xiaozhi-hub, tools)
+        if ("xiaozhi-hub" in parts or (parts and parts[0] == "tools")) and ext == ".py":
+            try:
+                tree = ast.parse(text, filename=rel)
+                errors.extend(_check_pep604_annotations(tree, rel))
+            except SyntaxError as e:
+                errors.append(f"{rel}:{e.lineno or 0}: SyntaxError: {e.msg}")
+
+        # 5. UI HTML / JS offline & syntax checks
+        if is_device_exec and ext == ".js":
+            js_chunks.append((rel, text))
+        elif is_device_exec and ext == ".html":
+            for ln, line in enumerate(text.splitlines(), 1):
+                if _EXT_ASSET_RE.search(line):
+                    errors.append(f"{rel}:{ln}: External HTTP/HTTPS script or stylesheet link not allowed in offline UI")
+            for idx, m in enumerate(re.finditer(r"<script(?:\s+[^>]*)?>(.*?)</script>", text, re.S | re.I)):
+                attrs = m.group(0).split(">", 1)[0]
+                if re.search(r"\bsrc\s*=", attrs, re.I):
+                    continue
+                body = m.group(1)
+                if body.strip():
+                    js_chunks.append((f"{rel}#script{idx}", body))
+
+        # 6. Test isolation guard
+        if is_test and ext == ".py":
+            for ln, line in enumerate(text.splitlines(), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                if _LIVE_TEST_RM_RE.search(line) or _LIVE_TEST_WRITE_RE.search(line):
+                    errors.append(f"{rel}:{ln}: Destructive access to live state or live-test scratch dir in test suite")
+            if p.name.startswith("test_"):
+                for ln in _top_level_sys_modules_mutations(text):
+                    errors.append(f"{rel}:{ln}: Top-level sys.modules mutation in test module (isolate stubs with setUpClass/mock.patch.dict)")
+
+        # 7. Markdown relative link & stale count verification
+        if ext == ".md":
+            for ln, line in enumerate(text.splitlines(), 1):
+                if _STALE_DOC_COUNT_RE.search(line):
+                    errors.append(f"{rel}:{ln}: Stale hardcoded managed-file count in markdown documentation")
+            cleaned = re.sub(r"```.*?```", "", text, flags=re.S)
+            for m in _MD_LINK_RE.finditer(cleaned):
+                raw_tgt = m.group(1).strip().split()[0]
+                if raw_tgt.startswith(("http://", "https://", "mailto:", "file://", "#")):
+                    continue
+                rel_tgt = raw_tgt.split("#", 1)[0]
+                if not rel_tgt:
+                    continue
+                if not (p.parent / rel_tgt).exists():
+                    errors.append(f"{rel}: Broken relative markdown link target '{raw_tgt}'")
+
+    errors.extend(_check_js_chunks(js_chunks))
+    return errors
 
 
 def _local_git_meta() -> dict:
@@ -1397,11 +1694,14 @@ def main():
     if args.check:
         py_paths = [it["local_path"] for it in items if it["local_path"].suffix == ".py"]
         lint_errs = lint_python_files(py_paths)
-        if lint_errs:
-            for e in lint_errs:
+        policy_errs = lint_repo_policies(REPO_ROOT)
+        all_check_errs = lint_errs + policy_errs
+        if all_check_errs:
+            for e in all_check_errs:
                 sys.stderr.write(f"LINT_ERROR: {e}\n")
             sys.exit(1)
         print(f"LINT_OK: {len(py_paths)} tracked Python file(s) passed static AST syntax & scope check.")
+        print("POLICY_OK: repo policy checks passed.")
         if not args.diff and not args.apply and not args.verify:
             return
 
@@ -1416,12 +1716,17 @@ def main():
         if not args.apply and not args.verify:
             return
 
-    if args.apply and diffs and not args.no_lint:
-        py_diffs = [d["local_path"] for d in diffs if d["local_path"].suffix == ".py"]
-        lint_errs = lint_python_files(py_diffs)
-        if lint_errs:
-            sys.stderr.write("Aborting --apply due to pre-sync Python static lint errors:\n")
-            for e in lint_errs:
+    if args.apply and not args.no_lint:
+        if diffs:
+            py_diffs = [d["local_path"] for d in diffs if d["local_path"].suffix == ".py"]
+            lint_errs = lint_python_files(py_diffs)
+        else:
+            lint_errs = []
+        policy_errs = lint_repo_policies(REPO_ROOT)
+        all_apply_errs = lint_errs + policy_errs
+        if all_apply_errs:
+            sys.stderr.write("Aborting --apply due to pre-sync Python/policy lint errors:\n")
+            for e in all_apply_errs:
                 sys.stderr.write(f"  LINT_ERROR: {e}\n")
             sys.exit(1)
 

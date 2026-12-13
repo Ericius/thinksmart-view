@@ -42,8 +42,6 @@ flowchart LR
 
 ## 代码目录
 
-设备上一共有 545 个受管文件，更新时逐个核对 SHA256。
-
 - [`device/xiaozhi-client/`](../device/xiaozhi-client/)：语音客户端。负责唤醒、录音、回声消除、设置页和屏保
   - 运行位置 `/opt/thinksmart/client/1.0.0-self`，端口 `:8090`
 - [`device/xiaozhi-hub/`](../device/xiaozhi-hub/)：对话中枢。负责语音识别、大模型、朗读和各种工具
@@ -54,9 +52,9 @@ flowchart LR
   - 运行位置 `/usr/local/bin/thinksmart-qqmusic.py`，端口 `:8091`
 - [`device/monitor/`](../device/monitor/)：服务器看板，以及浮在所有页面上面的语音卡片
   - 运行位置 `/usr/local/bin/thinksmart-monitor.py`，端口 `:8092`
-- [`device/tutor/`](../device/tutor/)：AI 讲题、高拍仪、听写和错题本。闲置 20 分钟自动退出，释放内存
+- [`device/tutor/`](../device/tutor/)：AI 讲题、高拍仪、听写和错题本（按需 socket 激活，闲置自动释放内存）
   - 运行位置 `/usr/local/bin/thinksmart-tutor.py`，端口 `:8096`
-- [`device/admin/`](../device/admin/)：网页后台。闲置 10 分钟自动退出，释放内存
+- [`device/admin/`](../device/admin/)：网页后台（按需 socket 激活，闲置自动释放内存）
   - 运行位置 `/usr/local/bin/thinksmart-admin.py`，端口 `:8097`
 - [`device/intercom/`](../device/intercom/)：可视对讲，也是从手机和电脑访问时的统一入口
   - 运行位置 `/usr/local/bin/thinksmart-intercom.py`，端口 `:18091`
@@ -115,7 +113,6 @@ flowchart LR
 - 更新前先预检，更新后自检，不通过就恢复更新前的文件；用户数据在受保护清单里，更新不会碰
 - 各个服务只在本机监听，从手机或电脑访问都要经过 `:18091` 登录；改密码、退出登录或关闭外网访问时，已经打开的连接会立刻断开
 - 密钥和密码只存在设备上，权限为 `0600` / `0700`，后台密码用 `scrypt` 保存
-- 为了保护存储芯片，Python 不写字节码文件，日志和缓存都有上限
 
 ## 常用命令
 

@@ -1,5 +1,6 @@
 #!/opt/thinksmart-addons/venv/bin/python
 """Regression tests for deep audit fixes across the ThinkSmart View music stack (r55)."""
+from __future__ import annotations
 import asyncio
 import http.client
 import http.server

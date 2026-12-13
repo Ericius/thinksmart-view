@@ -1,4 +1,5 @@
 """Wake word spotting with sherpa-onnx (open vocabulary: keywords are written as pinyin tokens)."""
+from __future__ import annotations
 import collections
 import logging
 import pathlib

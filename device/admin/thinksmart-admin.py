@@ -14,6 +14,7 @@
 密码可选：默认不设（和远程可视一样）；用 /usr/local/sbin/thinksmart-set-admin-password 设了以后才要登录，
 只存 scrypt 哈希（输入不回显，不进日志）；输入空行就取消密码。
 """
+from __future__ import annotations
 import argparse
 import asyncio
 import base64

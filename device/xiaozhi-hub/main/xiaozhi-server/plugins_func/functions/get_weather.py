@@ -4,6 +4,7 @@
 没说地点时查「本地」：后台设置的所在地 > 宽带公网 IP 定位的城市 > 配置里的 default_location。
 """
 
+from __future__ import annotations
 import asyncio
 import json
 import os

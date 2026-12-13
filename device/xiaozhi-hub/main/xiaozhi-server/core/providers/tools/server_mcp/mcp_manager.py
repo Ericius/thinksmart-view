@@ -1,5 +1,6 @@
 """服务端MCP管理器"""
 
+from __future__ import annotations
 import asyncio
 import os
 import json

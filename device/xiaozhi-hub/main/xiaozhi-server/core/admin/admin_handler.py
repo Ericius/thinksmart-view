@@ -1,5 +1,6 @@
 """统一后台接管后的精简 Kiosk HTTP 接口：仅保留 /admin/ 引导跳转页、410 停用占位和本机 /kiosk/* 内部控制接口。"""
 
+from __future__ import annotations
 import asyncio
 import atexit
 import copy

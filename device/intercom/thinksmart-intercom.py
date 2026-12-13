@@ -1,4 +1,5 @@
 #!/opt/thinksmart-addons/venv/bin/python
+from __future__ import annotations
 import asyncio
 from array import array
 import ctypes

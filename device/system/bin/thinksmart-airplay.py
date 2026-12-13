@@ -11,6 +11,7 @@ ThinkSmart View Unified AirPlay (Audio + High-FPS Screen Mirroring + Auto-Rotate
   and coordinates cleanly with Intercom calls (/run/user/1000/intercom-call-active) and idle-blanker.
 """
 
+from __future__ import annotations
 import hashlib
 import json
 import math

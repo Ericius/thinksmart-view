@@ -25,6 +25,7 @@ API (loopback only, Host must be 127.0.0.1:8095 / localhost:8095, foreign Origin
   POST /api/home/messages/quick {quick} (internal) sets the screen's quick replies, /messages/cancel {id} drops a
   pending reminder, /messages/tool (internal) is 小麦's: send / read / remind / reminders / cancel
 """
+from __future__ import annotations
 import array
 import asyncio
 import atexit

@@ -1,3 +1,4 @@
+from __future__ import annotations
 from plugins_func.register import register_function, ToolType, ActionResponse, Action
 from config.logger import setup_logging
 from typing import TYPE_CHECKING

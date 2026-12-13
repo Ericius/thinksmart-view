@@ -71,6 +71,8 @@ _PROTECTED_PREFIXES = (
     '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/config/assets/wakeup_words/',
     '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/.venv/',
     '/opt/thinksmart/client/1.0.0-self/models/',
+    '/var/tmp/thinksmart-',
+    '/var/tmp/codex-audit-',
 )
 
 

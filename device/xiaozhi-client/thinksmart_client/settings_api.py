@@ -5,6 +5,7 @@ One place for every parameter the screen can change. The client answers for its 
 with that service's own checks: the voice gateway (音色、停顿、记忆), QQ音乐 (音质、助眠、温柔叫醒),
 the home page (天气城市), 学习陪伴, and this device (状态、重启、关机). Secrets and URLs never pass here.
 """
+from __future__ import annotations
 import asyncio
 import copy
 import hashlib

@@ -4,6 +4,25 @@ from __future__ import annotations
 import threading
 import unicodedata
 from pathlib import Path
+from typing import TypedDict
+
+
+class WakeCharInfo(TypedDict):
+    ch: str
+    pinyin: str
+    options: list[str]
+    poly: bool
+
+
+class WakeWordAnalysis(TypedDict, total=False):
+    ok: bool
+    error: str
+    label: str
+    raw: str
+    pinyin: str
+    chars: list[WakeCharInfo]
+    has_polyphone: bool
+    warnings: list[str]
 
 MIN_WAKE_CHARS = 4
 MAX_WAKE_CHARS = 5
@@ -189,7 +208,7 @@ def is_valid_raw_keyword(raw: object) -> tuple[bool, str]:
     return True, ''
 
 
-def analyze_wake_word(text: object, readings: list[str] | None = None) -> dict[str, object]:
+def analyze_wake_word(text: object, readings: list[str] | None = None) -> WakeWordAnalysis:
     """Validate custom wake-word text against Rules 1–4 and build Sherpa-ONNX keyword entry."""
     raw_text = str(text or '').strip()
     if not raw_text:
@@ -222,7 +241,7 @@ def analyze_wake_word(text: object, readings: list[str] | None = None) -> dict[s
                 'error': '多音字读音列表长度与字数不一致',
             }
 
-    chars_info: list[dict[str, object]] = []
+    chars_info: list[WakeCharInfo] = []
     chosen_readings: list[str] = []
     all_toks: list[str] = []
 

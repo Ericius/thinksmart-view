@@ -1,4 +1,5 @@
 """The page the kiosk shows (127.0.0.1 only): static files, an event stream and button actions."""
+from __future__ import annotations
 import asyncio
 import contextlib
 import datetime

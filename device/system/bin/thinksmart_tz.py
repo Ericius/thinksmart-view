@@ -14,7 +14,34 @@ import re
 import stat
 import threading
 import time
+from typing import TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
+
+
+class TimezoneInfo(TypedDict):
+    timezone: str
+    label: str
+    en: str
+    country: str
+    offset: str
+    offset_minutes: int
+    abbr: str
+    dst: bool
+    china_holiday: bool
+    local_time: str
+    local_iso: str
+
+
+class TimezoneEntry(TypedDict):
+    timezone: str
+    name: str
+    en: str
+    country: str
+    offset: str
+    offset_minutes: int
+    dst: bool
+    local_time: str
+    sub: str
 
 DEFAULT_TZ = 'Asia/Shanghai'
 LOCALTIME_PATH = Path('/etc/localtime')
@@ -380,7 +407,7 @@ def _tz_meta(tz_name: str) -> tuple[str, str, str]:
     return city, city, region
 
 
-def format_tz_info(tz_name: str | None = None, now_ts: float | None = None) -> dict:
+def format_tz_info(tz_name: str | None = None, now_ts: float | None = None) -> TimezoneInfo:
     cur = tz_name.strip() if (isinstance(tz_name, str) and is_valid_timezone(tz_name)) else read_system_timezone_name()
     if cur not in VALID_TIMEZONES and canonical_timezone(cur) in VALID_TIMEZONES:
         cur = canonical_timezone(cur)   # 旧名显示成正式名和它的中文名
@@ -410,9 +437,9 @@ def format_tz_info(tz_name: str | None = None, now_ts: float | None = None) -> d
     }
 
 
-def _items(tz_names, now_ts: float, lim: int) -> list[dict]:
+def _items(tz_names, now_ts: float, lim: int) -> list[TimezoneEntry]:
     """搜索结果：旧名已换成正式名，同一个时区只出现一次。"""
-    out: list[dict] = []
+    out: list[TimezoneEntry] = []
     seen: set[str] = set()
     for tz in tz_names:
         it = _make_search_item(tz, now_ts)
@@ -425,7 +452,7 @@ def _items(tz_names, now_ts: float, lim: int) -> list[dict]:
     return out
 
 
-def _make_search_item(tz_name: str, now_ts: float) -> dict:
+def _make_search_item(tz_name: str, now_ts: float) -> TimezoneEntry:
     info = format_tz_info(tz_name, now_ts=now_ts)
     sub_parts = [p for p in (info['country'], info['timezone'], info['offset']) if p]
     if info['dst']:
@@ -513,7 +540,7 @@ def _search_names() -> list[str]:
     return _SEARCH_NAMES
 
 
-def list_major_timezones(now_ts: float | None = None, include_current: bool = True) -> list[dict]:
+def list_major_timezones(now_ts: float | None = None, include_current: bool = True) -> list[TimezoneEntry]:
     """Return the compact major-city timezone list for default dropdowns (plus current tz if non-major)."""
     ts = time.time() if now_ts is None else float(now_ts)
     picks: list[str] = []
@@ -527,7 +554,7 @@ def list_major_timezones(now_ts: float | None = None, include_current: bool = Tr
     return _items(picks, ts, len(picks))
 
 
-def search_timezones(query: str = '', limit: int = 24, now_ts: float | None = None) -> list[dict]:
+def search_timezones(query: str = '', limit: int = 24, now_ts: float | None = None) -> list[TimezoneEntry]:
     try:
         lim = max(1, min(60, int(limit or 24)))
     except (TypeError, ValueError):

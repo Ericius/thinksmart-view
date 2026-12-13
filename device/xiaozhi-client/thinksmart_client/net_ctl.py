@@ -4,6 +4,7 @@ Runs Blocking CLI calls in a worker thread off the asyncio event loop. Mirrors t
 nmcli escaping and saved-profile rollback so Settings -> Network works identically whether called
 through WebKit's message handler or over 127.0.0.1 HTTP.
 """
+from __future__ import annotations
 import json
 import os
 import re

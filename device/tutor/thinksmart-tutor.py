@@ -12,6 +12,7 @@ Features:
   * Deep Precision Mode (GPT-6.1 Sol + Terra + DeepSeek failover relay)
 - Sequential Semaphore-guarded 24kHz WAV synthesis via local Mac IndexStreamTTS (priority on-demand + retry + zero silent-cache poisoning + natural Chinese math pronunciation normalizer).
 """
+from __future__ import annotations
 import ast
 import asyncio
 import base64

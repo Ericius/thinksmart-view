@@ -1,5 +1,6 @@
 #!/opt/thinksmart-addons/venv/bin/python
 """Local read-only display adapter for the owner's public Nezha stream."""
+from __future__ import annotations
 import argparse
 import asyncio
 import calendar

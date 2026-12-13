@@ -1,5 +1,6 @@
 #!/opt/thinksmart-addons/venv/bin/python
 """Pre-package audit, whole-system backup/export+restore, installer check, and settings cross-links suite (2026-11-25)."""
+from __future__ import annotations
 import importlib.util
 import io
 import json

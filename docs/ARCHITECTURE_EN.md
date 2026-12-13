@@ -42,8 +42,6 @@ flowchart LR
 
 ## Repository layout
 
-There are 545 managed files on the device, each checked by SHA256 during an update.
-
 - [`device/xiaozhi-client/`](../device/xiaozhi-client/): voice client with wake words, recording, echo cancellation, the settings page and the screensaver
   - Runs from `/opt/thinksmart/client/1.0.0-self`, port `:8090`
 - [`device/xiaozhi-hub/`](../device/xiaozhi-hub/): conversation hub with speech recognition, the LLM, speech output and tools
@@ -54,9 +52,9 @@ There are 545 managed files on the device, each checked by SHA256 during an upda
   - Runs from `/usr/local/bin/thinksmart-qqmusic.py`, port `:8091`
 - [`device/monitor/`](../device/monitor/): server dashboard, and the voice cards that float above every page
   - Runs from `/usr/local/bin/thinksmart-monitor.py`, port `:8092`
-- [`device/tutor/`](../device/tutor/): AI tutor, document camera, dictation and mistake book. Exits after 20 idle minutes to free memory
+- [`device/tutor/`](../device/tutor/): AI tutor, document camera, dictation and mistake book (socket-activated on demand, auto-parks when idle)
   - Runs from `/usr/local/bin/thinksmart-tutor.py`, port `:8096`
-- [`device/admin/`](../device/admin/): web admin. Exits after 10 idle minutes to free memory
+- [`device/admin/`](../device/admin/): web admin (socket-activated on demand, auto-parks when idle)
   - Runs from `/usr/local/bin/thinksmart-admin.py`, port `:8097`
 - [`device/intercom/`](../device/intercom/): video calls, and the single entry point for phones and computers
   - Runs from `/usr/local/bin/thinksmart-intercom.py`, port `:18091`
@@ -115,7 +113,6 @@ There are 545 managed files on the device, each checked by SHA256 during an upda
 - Files are checked before an update and tested after it; if a test fails, the previous files come back. User data is on a protected list and is never touched
 - All services listen on the device only. Phones and computers go through `:18091` and have to sign in; changing the password, signing out or turning off remote access closes open connections at once
 - Keys and passwords stay on the device with `0600` / `0700` permissions, and the admin password is stored with `scrypt`
-- To protect the storage chip, Python writes no bytecode files, and logs and caches are limited in size
 
 ## Common commands
 

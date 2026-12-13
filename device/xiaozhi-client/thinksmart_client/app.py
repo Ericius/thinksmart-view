@@ -28,6 +28,7 @@ States shown to the page: idle, connecting, listening, thinking, speaking.
 - Bluetooth speaker (bt.py): a phone's music is mixed under the replies, lowered from the wake to the
   end of the reply, muted while an alarm rings (the phone is asked to pause then and is not resumed).
 """
+from __future__ import annotations
 import asyncio
 import collections
 import io

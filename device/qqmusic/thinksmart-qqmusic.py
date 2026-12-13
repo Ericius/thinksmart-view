@@ -16,6 +16,7 @@ Features:
 - Watches XiaoZhi's SSE stream (http://127.0.0.1:8090/events) externally to auto-duck
   music during voice conversations and auto-end the 8s follow-up window when starting music.
 """
+from __future__ import annotations
 import asyncio
 import base64
 import concurrent.futures
