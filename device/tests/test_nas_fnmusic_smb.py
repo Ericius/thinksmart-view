@@ -369,11 +369,10 @@ class SmbMusicTests(unittest.TestCase):
 
     def test_smb_url_edges_guest_signing_utf16_id3_and_416_range(self):
         ss.clear_caches()
-        # UNC '#' preservation, percent-decoding, query/fragment & empty-user rejection, IPv6 support
-        self.assertEqual(
-            smbm.validate_smb_url(r'\\192.168.1.30\Music\Folder#1', resolve_dns=False),
-            ('smb://192.168.1.30/Music/Folder#1', None),
-        )
+        # UNC '#' preservation & idempotency, percent-decoding, query/fragment & empty-user rejection, IPv6 support
+        norm_hash, err_hash = smbm.validate_smb_url(r'\\192.168.1.30\Music\Folder#1', resolve_dns=False)
+        self.assertEqual((norm_hash, err_hash), ('smb://192.168.1.30/Music/Folder%231', None))
+        self.assertEqual(smbm.validate_smb_url(norm_hash, resolve_dns=False), (norm_hash, None))
         self.assertEqual(
             smbm.validate_smb_url('smb://192.168.1.30/Music/My%20Songs/%E6%99%B4%E5%A4%A9', resolve_dns=False),
             ('smb://192.168.1.30/Music/My Songs/晴天', None),

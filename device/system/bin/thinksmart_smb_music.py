@@ -78,8 +78,18 @@ _COVER_CACHE_BYTES = 4 * 1024 * 1024
 _NEGATIVE_COVER_TTL = 300.0
 _POOL_IDLE_TTL = 300.0
 _RASTER_TYPES = frozenset({'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'})
+_COVER_MIME_MAP = {
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.bmp': 'image/bmp',
+}
 
 _LIB_LOCK = threading.Lock()
+_DISK_LOCK = threading.Lock()
+_SMB_INIT_MOD = None
 _LIBS: dict[str, '_Lib'] = {}
 _INDEX_DIR: Path | None = None
 _COVER_LOCK = threading.Lock()
@@ -112,7 +122,7 @@ class SmbSongError(SmbError):
 
 class _Pool:
     """One signed-in connection on either the metadata channel or the audio streaming channel."""
-    __slots__ = ('at', 'cache', 'users', 'target', 'retired', 'smb')
+    __slots__ = ('at', 'cache', 'users', 'target', 'retired', 'smb', 'lock')
 
     def __init__(self):
         self.at = time.monotonic()
@@ -121,6 +131,7 @@ class _Pool:
         self.target: tuple[str, int, str, str] | None = None
         self.retired = False
         self.smb = None
+        self.lock = threading.Lock()
 
 
 class _Track:
@@ -340,6 +351,10 @@ def _subsonic_helpers():
 
 
 def _import_smbclient():
+    global _SMB_INIT_MOD
+    cached = sys.modules.get('smbclient')
+    if cached is not None and _SMB_INIT_MOD is cached:
+        return cached
     here = Path(__file__).resolve().parent
     for extra in (
         str(here / 'thinksmart_smb_vendor.zip'),
@@ -363,6 +378,7 @@ def _import_smbclient():
         for name in ('smbprotocol', 'smbclient', 'spnego'):
             # every failure also reaches the caller as an exception; the library would add a stack trace for each
             logging.getLogger(name).setLevel(logging.CRITICAL)
+        _SMB_INIT_MOD = smbclient
         return smbclient
     except ImportError as e:
         raise RuntimeError('未安装 smbprotocol / python3-cryptography 依赖，请在设备检查 /opt/thinksmart-addons/vendor 与系统依赖') from e
@@ -464,7 +480,8 @@ def validate_smb_url(raw_url: object, resolve_dns: bool = True) -> tuple[str | N
         return None, '地址最后还要写共享文件夹的名字，例如 smb://192.168.1.10/music'
     host_fmt = f'[{host}]' if ':' in host else host
     netloc = f'{host_fmt}:{port}' if (port is not None and port != 445) else host_fmt
-    norm = f'smb://{netloc}/' + '/'.join(parts)
+    enc_parts = [p.replace('%', '%25').replace('#', '%23').replace('?', '%3F') for p in parts]
+    norm = f'smb://{netloc}/' + '/'.join(enc_parts)
     return norm, None
 
 
@@ -503,7 +520,7 @@ def _parse_smb_target(raw_url: str, resolve_dns: bool = True) -> tuple[str, int,
     port = port_opt or 445
     if resolve_dns:
         host = _resolve_smb_host(host, port)
-    parts = [p for p in path_part.split('/') if p]
+    parts = [urllib.parse.unquote(p) for p in path_part.split('/') if p]
     if not parts:
         raise SmbError('SMB 地址缺少共享名')
     share = parts[0]
@@ -596,9 +613,10 @@ def _with_share(sub: dict, timeout: float, fn, *, hold: bool = False, channel: s
         keep_held = False
         broken = False
         try:
-            if pool.target is None:
-                pool.target = _parse_smb_target(str(sub.get('url') or ''), resolve_dns=True)
-            kw = _sign_in(smb, sub, pool.target, timeout, pool.cache)
+            with pool.lock:
+                if pool.target is None:
+                    pool.target = _parse_smb_target(str(sub.get('url') or ''), resolve_dns=True)
+                kw = _sign_in(smb, sub, pool.target, timeout, pool.cache)
             res = fn(smb, kw, pool.target)
             pool.at = time.monotonic()
             if hold:
@@ -813,7 +831,12 @@ def _unique_folder_names(idx: _Index) -> None:
         count[f.name] = count.get(f.name, 0) + 1
     for f in idx.folders.values():
         if count[f.name] > 1 and '/' in f.rel:
-            parent = os.path.basename(os.path.dirname(f.rel))
+            rel_dir = os.path.dirname(f.rel)
+            parent = os.path.basename(rel_dir)
+            if parent and f.name.startswith(f'{parent} · '):
+                gp = os.path.basename(os.path.dirname(rel_dir))
+                if gp:
+                    parent = gp
             if parent:
                 f.name = f'{parent} · {f.name}'
 
@@ -920,8 +943,17 @@ def _scan(lib: _Lib, sub: dict, timeout: float) -> None:
         _unique_folder_names(idx)
         idx.partial = False
         idx.at = time.monotonic()
-        lib.idx = idx
-        lib.err = None
+        with lib.lock:
+            cur_old = lib.idx
+            if cur_old is not None:
+                cur_known = {t.rel: (t.size, t.duration) for t in cur_old.tracks if t.duration}
+                for t in idx.tracks:
+                    if not t.duration:
+                        hit_k = cur_known.get(t.rel)
+                        if hit_k and hit_k[0] == t.size:
+                            t.duration = hit_k[1]
+            lib.idx = idx
+            lib.err = None
         _cancel_lib_timer(lib)
         _save_disk(lib, sub)
         log.info('SMB: %d songs in %d folders, %.1f s%s%s', len(idx.tracks), len(idx.folders), idx.at - started,
@@ -1012,27 +1044,35 @@ def _disk_key(sub: dict) -> str:
 
 def _save_disk(lib: _Lib, sub: dict) -> None:
     """One JSON line per folder, so the writer never holds the interpreter for long while music is playing."""
-    idx, base = lib.idx, _INDEX_DIR
-    if base is None or idx is None or idx.partial:
-        return
-    tmp = base / f'.smb-index.{os.getpid()}.{threading.get_ident()}.tmp'
-    try:
-        base.mkdir(parents=True, mode=0o700, exist_ok=True)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8', errors='surrogatepass') as out:
-            age = time.monotonic() - idx.at
-            out.write(json.dumps({'v': 1, 'key': _disk_key(sub), 'at': int(time.time() - age), 'cut': idx.cut, 'skipped': idx.skipped}) + '\n')
-            for f in idx.folders.values():
-                rel_dir = os.path.dirname(f.tracks[0].rel)
-                out.write(json.dumps([rel_dir, f.mtime, f.picture, [
-                    [os.path.basename(t.rel), t.size, os.path.basename(t.lrc), t.duration] for t in f.tracks
-                ]], ensure_ascii=False, separators=(',', ':')) + '\n')
-        os.replace(tmp, base / 'smb-index.jsonl')
-        lib.new_durations = 0
-    except Exception as exc:
-        log.warning('SMB list not saved: %s', exc)
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
+    with _DISK_LOCK:
+        idx, base = lib.idx, _INDEX_DIR
+        if base is None or idx is None or idx.partial or lib.stop:
+            return
+        tmp = base / f'.smb-index.{os.getpid()}.{threading.get_ident()}.tmp'
+        try:
+            base.mkdir(parents=True, mode=0o700, exist_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8', errors='surrogatepass') as out:
+                age = time.monotonic() - idx.at
+                out.write(json.dumps({'v': 1, 'key': _disk_key(sub), 'at': int(time.time() - age), 'cut': idx.cut, 'skipped': idx.skipped}) + '\n')
+                for f in idx.folders.values():
+                    rel_dir = os.path.dirname(f.tracks[0].rel)
+                    out.write(json.dumps([rel_dir, f.mtime, f.picture, [
+                        [os.path.basename(t.rel), t.size, os.path.basename(t.lrc), t.duration] for t in f.tracks
+                    ]], ensure_ascii=False, separators=(',', ':')) + '\n')
+            with _LIB_LOCK:
+                is_active_lib = not lib.stop and (_LIBS.get(lib.sig) is lib)
+            if not is_active_lib:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+                return
+            os.replace(tmp, base / 'smb-index.jsonl')
+            with lib.lock:
+                lib.new_durations = 0
+        except Exception as exc:
+            log.warning('SMB list not saved: %s', exc)
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
 
 
 def _load_disk(sub: dict) -> _Index | None:
@@ -1047,9 +1087,12 @@ def _load_disk(sub: dict) -> _Index | None:
                 return None
             idx = _Index()
             for line in src:
+                room = _MAX_TRACKS - len(idx.tracks)
+                if room <= 0:
+                    break
                 rel_dir, mtime, picture, files = json.loads(line)
                 _add_folder(idx, root, share, str(rel_dir), int(mtime), str(picture),
-                            [(str(n), int(sz), str(lr), int(sec)) for n, sz, lr, sec in files][:_MAX_TRACKS])
+                            [(str(n), int(sz), str(lr), int(sec)) for n, sz, lr, sec in files[:room]])
         _unique_folder_names(idx)
         idx.partial, idx.cut, idx.skipped = False, bool(head.get('cut')), int(head.get('skipped') or 0)
         age = time.time() - float(head.get('at') or 0)
@@ -1159,13 +1202,15 @@ def get_albums(sub: dict, album_type: str = 'newest', size: int = 40, offset: in
         idx = _library(sub, wait=min(4.0, timeout), timeout=timeout).idx or _Index()
     except Exception as e:
         return [], _friendly_error(e, sub)
-    folders = sorted(idx.folders.values(), key=lambda f: _nat_key(f.name))
     if album_type == 'random':
+        folders = list(idx.folders.values())
         random.shuffle(folders)
     elif album_type == 'newest':
-        folders.sort(key=lambda f: -f.mtime)
+        folders = sorted(idx.folders.values(), key=lambda f: (-f.mtime, _nat_key(f.name)))
     elif album_type == 'alphabeticalByArtist':
-        folders.sort(key=lambda f: _nat_key(f.tracks[0].artist))
+        folders = sorted(idx.folders.values(), key=lambda f: (_nat_key(f.tracks[0].artist), _nat_key(f.name)))
+    else:
+        folders = sorted(idx.folders.values(), key=lambda f: _nat_key(f.name))
     off = max(0, int(offset or 0))
     sz = max(1, min(100, int(size or 40)))
     return [{
@@ -1295,18 +1340,22 @@ def get_lyrics(sub: dict, song_id: str, timeout: float = 4.0) -> list[dict]:
     ss = _subsonic_helpers()
     try:
         trk = _find_track(sub, song_id, timeout)
+        plain_lrc: list[dict] = []
         if trk.lrc:
-            raw = _read_file(sub, trk.lrc, timeout, lambda f: f.read(256 * 1024))
-            lines = ss._parse_lrc_lines(_decode_text(raw))
-            if lines:
-                return lines
+            with contextlib.suppress(Exception):
+                raw = _read_file(sub, trk.lrc, timeout, lambda f: f.read(256 * 1024))
+                lines = ss.lyric_lines(_decode_text(raw))
+                if lines and not lines[0].get('unsynced'):
+                    return lines
+                plain_lrc = lines
         ext = os.path.splitext(trk.rel)[1].lower()
         text = ''
         if ext == '.flac':
             text = _read_file(sub, trk.rel, timeout, _read_flac_lyrics)
         elif ext == '.mp3':
             text = _read_file(sub, trk.rel, timeout, _read_id3_lyrics)
-        return ss.lyric_lines(text) if text else []
+        emb = ss.lyric_lines(text) if text else []
+        return emb if (emb and not emb[0].get('unsynced')) else (plain_lrc or emb)
     except Exception:
         return []
 
@@ -1323,8 +1372,24 @@ def _read_file(sub: dict, rel: str, timeout: float, fn):
     return _with_share(sub, timeout, go)
 
 
+def _seek_past_id3v2(fobj) -> bytes:
+    """Skip optional ID3v2 header at byte 0 and return the next 4 bytes (or seek back if absent)."""
+    head4 = fobj.read(4)
+    if len(head4) < 4:
+        return head4
+    if head4[:3] == b'ID3':
+        rest6 = fobj.read(6)
+        if len(rest6) == 6 and head4[3] < 0xFF and rest6[0] < 0xFF and all(b < 0x80 for b in rest6[2:6]):
+            flags = rest6[1]
+            tag_sz = ((rest6[2] & 0x7F) << 21) | ((rest6[3] & 0x7F) << 14) | ((rest6[4] & 0x7F) << 7) | (rest6[5] & 0x7F)
+            skip = 10 + tag_sz + (10 if (head4[3] == 4 and (flags & 0x10)) else 0)
+            fobj.seek(skip, os.SEEK_SET)
+            return fobj.read(4)
+    return head4
+
+
 def _read_flac_lyrics(fobj) -> str:
-    if fobj.read(4) != b'fLaC':
+    if _seek_past_id3v2(fobj) != b'fLaC':
         return ''
     for _ in range(64):
         hdr = fobj.read(4)
@@ -1351,29 +1416,57 @@ def _read_flac_lyrics(fobj) -> str:
 
 def _read_id3_lyrics(fobj) -> str:
     hdr = fobj.read(10)
-    if len(hdr) < 10 or hdr[:3] != b'ID3' or hdr[3] not in (3, 4) or hdr[5] & 0xC0:
+    if len(hdr) < 10 or hdr[:3] != b'ID3' or hdr[3] not in (3, 4):
         return ''
+    ver = hdr[3]
+    flags = hdr[5]
     end = ((hdr[6] & 0x7F) << 21) | ((hdr[7] & 0x7F) << 14) | ((hdr[8] & 0x7F) << 7) | (hdr[9] & 0x7F)
+    tag = fobj.read(min(end, 1024 * 1024))
+    if ver == 3 and (flags & 0x80):
+        tag = tag.replace(b'\xff\x00', b'\xff')
     pos = 0
-    while pos + 10 <= end:
-        head = fobj.read(10)
-        if len(head) < 10 or not head[0]:
+    if flags & 0x40:
+        if len(tag) < 4:
             return ''
-        size = int.from_bytes(head[4:8], 'big') if hdr[3] == 3 else (
-            ((head[4] & 0x7F) << 21) | ((head[5] & 0x7F) << 14) | ((head[6] & 0x7F) << 7) | (head[7] & 0x7F))
-        if size <= 0 or pos + 10 + size > end:
-            return ''
-        if head[:4] == b'USLT' and 5 < size <= 512 * 1024 and not head[9]:
-            body = fobj.read(size)
-            wide = body[0] in (1, 2)
-            enc = {0: 'gb18030', 1: 'utf-16', 2: 'utf-16-be', 3: 'utf-8'}.get(body[0], 'utf-8')
-            rest = body[4:]
-            cut = 0
-            while cut < len(rest) and rest[cut:cut + (2 if wide else 1)] != (b'\0\0' if wide else b'\0'):
-                cut += 2 if wide else 1
-            return rest[cut + (2 if wide else 1):].decode(enc, 'replace').strip('﻿\0')
-        fobj.seek(size, os.SEEK_CUR)
-        pos += 10 + size
+        if ver == 4:
+            ext_sz = ((tag[0] & 0x7F) << 21) | ((tag[1] & 0x7F) << 14) | ((tag[2] & 0x7F) << 7) | (tag[3] & 0x7F)
+            pos = max(4, ext_sz)
+        else:
+            pos = 4 + int.from_bytes(tag[0:4], 'big')
+    while pos + 10 <= len(tag):
+        fid = tag[pos:pos + 4]
+        if fid == b'\x00\x00\x00\x00':
+            break
+        size = int.from_bytes(tag[pos + 4:pos + 8], 'big') if ver == 3 else (
+            ((tag[pos + 4] & 0x7F) << 21) | ((tag[pos + 5] & 0x7F) << 14) | ((tag[pos + 6] & 0x7F) << 7) | (tag[pos + 7] & 0x7F))
+        frame_flags = int.from_bytes(tag[pos + 8:pos + 10], 'big')
+        pos += 10
+        if size <= 0 or pos + size > len(tag):
+            break
+        if fid == b'USLT' and 4 < size <= 512 * 1024:
+            body = tag[pos:pos + size]
+            if ver == 4:
+                if frame_flags & 0x0C:
+                    pos += size
+                    continue
+                if frame_flags & 0x01:
+                    body = body[4:]
+                if (flags & 0x80) or (frame_flags & 0x02):
+                    body = body.replace(b'\xff\x00', b'\xff')
+            elif frame_flags & 0xFF:
+                pos += size
+                continue
+            if len(body) > 4:
+                wide = body[0] in (1, 2)
+                enc = {0: 'gb18030', 1: 'utf-16', 2: 'utf-16-be', 3: 'utf-8'}.get(body[0], 'utf-8')
+                rest = body[4:]
+                cut = 0
+                while cut < len(rest) and rest[cut:cut + (2 if wide else 1)] != (b'\0\0' if wide else b'\0'):
+                    cut += 2 if wide else 1
+                val = rest[cut + (2 if wide else 1):].decode(enc, 'replace').strip('﻿\0')
+                if val.strip():
+                    return val
+        pos += size
     return ''
 
 
@@ -1427,7 +1520,7 @@ def _extract_flac_picture(head: bytes) -> tuple[bytes, str] | None:
 
 
 def _read_flac_picture_stream(fobj) -> tuple[bytes, str] | None:
-    if fobj.read(4) != b'fLaC':
+    if _seek_past_id3v2(fobj) != b'fLaC':
         return None
     for _ in range(64):
         hdr = fobj.read(4)
@@ -1567,7 +1660,10 @@ def _find_mp4_atom(fobj, start_pos: int, end_pos: int | None, want: bytes, skip:
 
 def _read_mp4_picture(fobj) -> tuple[bytes, str] | None:
     """moov/udta/meta/ilst/covr/data of an .m4a file."""
-    span = _find_mp4_atom(fobj, 0, None, b'moov')
+    fobj.seek(0, os.SEEK_END)
+    file_sz = fobj.tell()
+    fobj.seek(0, os.SEEK_SET)
+    span = _find_mp4_atom(fobj, 0, file_sz, b'moov')
     if span is None:
         return None
     for want, skip in ((b'udta', 0), (b'meta', 4), (b'ilst', 0), (b'covr', 0), (b'data', 8)):
@@ -1585,8 +1681,11 @@ def _read_mp4_picture(fobj) -> tuple[bytes, str] | None:
 
 def _fit_picture(raw: bytes, ctype: str, size: int) -> tuple[bytes, str] | None:
     """Pictures beside the songs are often 3000 px wide; a page of them would not fit into this device's memory."""
-    with contextlib.suppress(Exception):
+    try:
         from PIL import Image  # type: ignore
+    except ImportError:
+        return (raw, ctype) if len(raw) <= _SERVE_COVER_BYTES else None
+    try:
         with Image.open(io.BytesIO(raw)) as im:
             if im.width * im.height > 25_000_000:
                 return None
@@ -1601,7 +1700,8 @@ def _fit_picture(raw: bytes, ctype: str, size: int) -> tuple[bytes, str] | None:
                 return out.getvalue(), 'image/jpeg'
             finally:
                 rgb.close()
-    return (raw, ctype) if len(raw) <= _SERVE_COVER_BYTES else None
+    except Exception:
+        return None
 
 
 def _store_cover_cache(ckey: tuple[str, str, int], raw: bytes | None, ctype: str) -> None:
@@ -1636,7 +1736,9 @@ def fetch_cover(sub: dict, cover_id: str, timeout: float = 5.0, size: int = 500)
             if not rel:
                 return None
             raw = _read_file(sub, rel, timeout, lambda f: f.read(_MAX_COVER_BYTES + 1))
-            got = (raw, (mimetypes.guess_type(rel)[0] or 'image/jpeg').lower()) if len(raw) <= _MAX_COVER_BYTES else None
+            ext_c = os.path.splitext(rel)[1].lower()
+            c_mime = _COVER_MIME_MAP.get(ext_c) or (mimetypes.guess_type(rel)[0] or 'image/jpeg').lower()
+            got = (raw, c_mime) if len(raw) <= _MAX_COVER_BYTES else None
         else:
             trk = idx.by_id.get('smb_' + cid[5:])
             if trk is None:
@@ -1796,6 +1898,20 @@ class _SmbStreamResponse:
                 if _is_credit_shortage(exc) and tries < 2:
                     if self._close_ev.wait(0.08 + 0.08 * tries):
                         return b''
+                    seek_fn = getattr(fobj, 'seek', None)
+                    if callable(seek_fn):
+                        try:
+                            seek_fn(self._pos, os.SEEK_SET)
+                        except io.UnsupportedOperation:
+                            pass
+                        except Exception as seek_exc:
+                            self._let_go(broken=True)
+                            if self._closed:
+                                return b''
+                            if self._reopen is None:
+                                with self._lock:
+                                    self._remaining = 0
+                                raise OSError(f'SMB 流读取失败: {_subsonic_helpers()._redact_err_text(seek_exc)}') from None
                     continue
                 self._let_go(broken=not _is_credit_shortage(exc))
                 if self._closed:
@@ -1919,14 +2035,17 @@ def open_stream(sub: dict, song_id: str, byte_range: str = '', timeout: float = 
         raise SmbError(_friendly_error(e, sub)) from None
     try:
         fobj.seek(0, os.SEEK_END)
-        total = int(fobj.tell() or trk.size or 0)
+        end_pos = fobj.tell()
+        total = int(end_pos) if end_pos is not None else int(trk.size or 0)
         status, start, end = _parse_byte_range(byte_range, total)
         if status != 416:
             fobj.seek(start, os.SEEK_SET)
         ctype = _MIME_MAP.get(os.path.splitext(trk.rel)[1].lower(), 'application/octet-stream')
         return _SmbStreamResponse(fobj, total, status, start, end, ctype, reopen=open_at, pool=pool)
-    except Exception:
+    except Exception as e:
         with contextlib.suppress(Exception):
             fobj.close()
-        _release_pool(pool)
-        raise
+        _release_pool(pool, broken=_is_lost_connection(e))
+        if isinstance(e, SmbError):
+            raise
+        raise SmbError(_friendly_error(e, sub)) from None

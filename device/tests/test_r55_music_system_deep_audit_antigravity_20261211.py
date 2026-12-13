@@ -182,19 +182,29 @@ class QQMusicBackendAuditTests(unittest.TestCase):
             td_p = pathlib.Path(td)
             qqm = _load_qqm(td_p, 'ts_qq_r55_cov')
             try:
+                import io as _io
+                try:
+                    from PIL import Image as _PilImg
+                    b1, b2 = _io.BytesIO(), _io.BytesIO()
+                    _PilImg.new('RGB', (2, 2), (200, 30, 30)).save(b1, 'JPEG', quality=85)
+                    _PilImg.new('RGB', (4, 4), (30, 200, 30)).save(b2, 'JPEG', quality=85)
+                    jpg1, jpg2 = b1.getvalue(), b2.getvalue()
+                except ImportError:
+                    jpg1, jpg2 = b'\xff\xd8\xff\xd9AAAA', b'\x89PNG\r\n\x1a\nBBBBBB'
                 cov = td_p / 'cover.jpg'
-                cov.write_bytes(b'\xff\xd8\xff\xd9AAAA')
+                cov.write_bytes(jpg1)
                 tok = '1234567890abcdef'
                 with qqm._LOCAL_COVER_LOCK:
                     qqm._LOCAL_COVER_MAP[tok] = str(cov)
                     qqm._LOCAL_COVER_BYTES.clear()
                 with mock.patch.object(qqm, 'LOCAL_DIRS', [td_p]):
                     d1, t1 = qqm._read_local_cover_bytes(tok)
-                    self.assertEqual(d1, b'\xff\xd8\xff\xd9AAAA')
+                    self.assertEqual(d1, jpg1)
                     self.assertEqual(t1, 'image/jpeg')
-                    cov.write_bytes(b'\x89PNG\r\n\x1a\nBBBBBB')
+                    cov.write_bytes(jpg2)
                     d2, t2 = qqm._read_local_cover_bytes(tok)
-                    self.assertEqual(d2, b'\x89PNG\r\n\x1a\nBBBBBB')
+                    self.assertEqual(d2, jpg2)
+                    self.assertNotEqual(d2, d1)
                     self.assertEqual(t2, 'image/jpeg')
             finally:
                 dt = getattr(qqm.engine, '_defer_save_timer', None)

@@ -2072,7 +2072,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   </summary>
                   <div class="note" id="subStateNote" style="margin-top:8px">支持 OpenSubsonic（Navidrome / Gonic / Jellyfin），与飞牛音乐、SMB 共享可同时独立启用并分别显示。</div>
                   <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
-                    <label class="chk-card"><input type="checkbox" id="subEnabled">启用 NAS 音乐（同步到大屏「本地曲库」与搜索）</label>
+                    <label class="chk-card"><input type="checkbox" id="subEnabled">启用 NAS 音乐（同步到大屏「曲库」与搜索）</label>
                     <label class="chk-card" id="subRawWrap"><input type="checkbox" id="subRawStream" checked>无损原盘直出（format=raw，推荐）</label>
                   </div>
                   <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
@@ -2102,7 +2102,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   </summary>
                   <div class="note" id="fnStateNote" style="margin-top:8px">直连飞牛私有云官方「飞牛音乐」，支持歌单、专辑、收藏红心、LRC 歌词与音频流。</div>
                   <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
-                    <label class="chk-card"><input type="checkbox" id="fnEnabled">启用飞牛音乐（大屏「本地曲库」独立显示）</label>
+                    <label class="chk-card"><input type="checkbox" id="fnEnabled">启用飞牛音乐（大屏「曲库」独立显示）</label>
                   </div>
                   <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
                     <label class="field">曲库显示名称
@@ -2131,7 +2131,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   </summary>
                   <div class="note" id="smbStateNote" style="margin-top:8px">无需系统挂载，纯用户态直接浏览局域网 Windows / NAS 共享目录与内嵌封面、LRC 歌词。</div>
                   <div class="chk-grid" style="margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
-                    <label class="chk-card"><input type="checkbox" id="smbEnabled">启用 SMB 共享（大屏「本地曲库」独立显示）</label>
+                    <label class="chk-card"><input type="checkbox" id="smbEnabled">启用 SMB 共享（大屏「曲库」独立显示）</label>
                   </div>
                   <div class="cfg-grid sub-cfg-grid" style="margin-top:10px">
                     <label class="field">曲库显示名称
@@ -2915,7 +2915,7 @@ $('libTabs').addEventListener('click', e => {
 });
 
 /* 选择模式：点歌名勾选，可以全选；下面一条操作栏一直跟着 */
-function selectedFiles() { return tabFiles(lib.tab).filter(f => lib.sel.has(keyOf(f))); }
+function selectedFiles() { return lib.files.filter(f => lib.sel.has(keyOf(f))); }
 function setSelecting(on) {
   lib.selecting = on;
   lib.sel.clear();
@@ -2935,8 +2935,12 @@ function syncSelBar() {
   $('selAll').textContent = allOn ? '全不选' : (lib.q.trim() ? '全选搜到的' : '全选');
   $('selPlay').hidden = false;
   $('selImport').hidden = lib.tab !== 'usb';
-  for (const id of ['selPlay', 'selImport', 'selDel']) $(id).disabled = !n;
+  const usbRo = lib.tab === 'usb' && !(songsCache && songsCache.roots && songsCache.roots.usb && songsCache.roots.usb.writable);
+  $('selPlay').disabled = !n;
+  $('selImport').disabled = !n;
   const del = $('selDel');
+  del.disabled = !n || usbRo;
+  del.title = usbRo ? 'U 盘为只读，无法删除' : '';
   if (del.dataset.armed === '1') { del.dataset.armed = ''; del.classList.remove('armed'); clearTimeout(del._armT); }
   del.innerHTML = `${ico('trash', 's')}删除${n ? ' ' + n + ' 首' : ''}`;
 }
@@ -2948,6 +2952,8 @@ $('selAll').addEventListener('click', () => {
   renderLib();
 });
 $('selDel').addEventListener('click', e => {
+  const usbRo = lib.tab === 'usb' && !(songsCache && songsCache.roots && songsCache.roots.usb && songsCache.roots.usb.writable);
+  if (usbRo) return;
   const sel = selectedFiles();
   if (!sel.length) return;
   armTap(e.currentTarget, `${ico('trash', 's')}再点一次，删除 ${sel.length} 首`, () => deleteSongs(sel));
@@ -3278,7 +3284,7 @@ libCard.addEventListener('drop', async e => {
   addFiles(out, entries.some(en => en.isDirectory));
 });
 function addFiles(list, fromDir) {
-  if (!songsCache) return;
+  if (!songsCache) { toast('正在读取曲库，请稍后再试'); return; }
   const exts = songsCache.exts || [];
   const skipped = [], files = [];
   const have = fromDir ? localSongSet() : null;
@@ -3290,6 +3296,7 @@ function addFiles(list, fromDir) {
     if (file.size > songsCache.max_upload) { skipped.push(file.name + '（超过 1 GB）'); continue; }
     if (have && have.has(file.name + ':' + file.size)) { dupCnt++; continue; }
     if (file.size > 0) files.push(file);
+    else skipped.push(file.name + '（空文件）');
   }
   if (skipped.length) toast(`这些不是能播放的歌，没有传：${skipped.slice(0, 3).join('、')}${skipped.length > 3 ? ` 等 ${skipped.length} 个` : ''}`);
   if (!files.length) {
@@ -3338,7 +3345,14 @@ function startUpload(q) {
     clearTimeout(stallT);
     let j = null;
     try { j = JSON.parse(xhr.responseText); } catch (e) {}
-    if (xhr.status === 401) { q.state = 'fail'; q.msg = '需要重新登录'; showLogin(); }
+    if (xhr.status === 401) {
+      q.state = 'fail'; q.msg = '需要重新登录';
+      for (const item of queue) if (item.state === 'wait') { item.state = 'fail'; item.msg = '需要重新登录'; }
+      q.xhr = null;
+      showLogin();
+      renderQueue();
+      return;
+    }
     else if (xhr.status >= 200 && xhr.status < 300 && j && j.ok) { q.state = 'done'; q.sent = q.file.size; q.msg = j.renamed ? `本机已有同名的，存成了 ${j.name}` : ''; }
     else { q.state = 'fail'; q.msg = (j && j.error) || `没传成功（${xhr.status}）`; }
     finishUpload(q);
@@ -3352,6 +3366,7 @@ let reloadT = 0;
 function finishUpload(q) {
   q.xhr = null;
   renderQueue();
+  if (!loggedIn) return;
   pumpQueue();
   const more = queue.some(x => x.state === 'up' || x.state === 'wait');
   clearTimeout(reloadT);
@@ -3461,9 +3476,13 @@ async function loadNowPlaying() {
     $('npPrev').disabled = $('npNext').disabled = !!j.live;
   } catch (e) { $('npCard').hidden = true; }
 }
+let npCtlBusy = false;
 async function npCtl(action) {
+  if (npCtlBusy) return;
+  npCtlBusy = true;
   try { await api('api/music/control', { method: 'POST', json: { action } }); setTimeout(loadNowPlaying, 600); }
   catch (e) { toast(e.message); }
+  finally { npCtlBusy = false; }
 }
 $('npToggle').addEventListener('click', () => npCtl(npState && npState.playing ? 'pause' : 'resume'));
 $('npPrev').addEventListener('click', () => npCtl('prev'));
@@ -3657,6 +3676,10 @@ function switchExtraSub(sub) {
     const sec = $('extraSec-' + k);
     if (sec) sec.hidden = k !== sub;
   }
+  if (sub !== 'music') {
+    stopQqQrPoll();
+    if ($('qqQrBox')) $('qqQrBox').hidden = true;
+  }
   if (cur === 'cfg' && cfgUi.tab === 'extra' && sub === 'system') {
     loadBackupInfo();
     loadOta(true);
@@ -3750,7 +3773,7 @@ function setCfgDirty(g, on) {
 }
 (() => {
   const view = document.querySelector('[data-view="cfg"]');
-  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'devBri', 'devAutoBri', 'devVol', 'devAlarmVol', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']);
+  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'devBri', 'devAutoBri', 'devVol', 'devAlarmVol', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']);
   const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnApplyTz', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg']);
   const onEdit = e => {
     const t = e.target;
@@ -5099,7 +5122,7 @@ function renderSettings(j, keep) {
   const prevSlSnd = $('qqSleepSoundSel').value;
   $('qqSleepSoundSel').innerHTML = sSnds.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
   if (prevSlSnd && Array.from($('qqSleepSoundSel').options).some(o => o.value === prevSlSnd)) $('qqSleepSoundSel').value = prevSlSnd;
-  if (document.activeElement !== $('qqSleepVolInp')) {
+  if (!keep.has('qqmusic') && document.activeElement !== $('qqSleepVolInp')) {
     $('qqSleepVolInp').value = Math.max(5, Math.min(60, Number(qq.sleep_volume != null ? qq.sleep_volume : 25) || 25));
   }
   const slSess = qq.sleep_session;
@@ -5876,7 +5899,10 @@ function renderAdminAllNas(nasMap, fillInputs) {
     }
     const pillEl = $(sp.pill);
     if (pillEl) {
-      if (info.active) {
+      if (info.active && info.ok === false) {
+        pillEl.className = 'pill warn';
+        pillEl.innerHTML = '<i></i>连接异常';
+      } else if (info.active) {
         pillEl.className = 'pill ok';
         pillEl.innerHTML = `<i></i>已启用 · ${esc(info.name || sp.defName)}`;
       } else if (info.configured) {
@@ -5889,7 +5915,7 @@ function renderAdminAllNas(nasMap, fillInputs) {
     }
     if (doFill && $(sp.note)) {
       if (info.active) {
-        $(sp.note).textContent = `已启用「${info.name || sp.defName}」，可在大屏「本地曲库」与搜索中使用。`;
+        $(sp.note).textContent = `已启用「${info.name || sp.defName}」，可在大屏「曲库」与搜索中使用。`;
       } else if (info.configured) {
         $(sp.note).textContent = `已保存「${info.name || sp.defName}」配置但尚未勾选启用，勾选上方开关并保存即可使用。`;
       } else {
@@ -7243,7 +7269,14 @@ function teardownBg() {
   stopPreview();
   stopCallLearnPoll();
   stopQqQrPoll();
+  if ($('qqQrBox')) $('qqQrBox').hidden = true;
   clearTimeout(jobT); jobT = 0;
+  clearTimeout(reloadT); reloadT = 0;
+  for (const q of queue) {
+    if (q.state === 'wait') { q.state = 'cancel'; q.msg = ''; }
+    else if (q.state === 'up' && q.xhr) { try { q.xhr.abort(); } catch (e) {} }
+  }
+  renderQueue();
   Object.keys(frames).forEach(dropFrame);
 }
 function showLogin() {

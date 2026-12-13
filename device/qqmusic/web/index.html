@@ -258,7 +258,7 @@
 
   /* search */
   .search-bar { display: flex; gap: 8px; margin-bottom: 12px; flex-shrink: 0; }
-  .search-field { flex: 1; position: relative; display: flex; align-items: center; }
+  .search-field { flex: 1; min-width: 0; position: relative; display: flex; align-items: center; }
   .search-field svg.i { position: absolute; left: 14px; width: 19px; height: 19px; color: var(--muted); }
   .search-input {
     width: 100%; height: 46px; padding: 0 16px 0 42px; border-radius: 999px; outline: none;
@@ -1137,6 +1137,7 @@ body.live-radio #progTrack { cursor: default; }
 .rc-sub { font-size: 13px; line-height: 18px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rc-sub.resumed { color: var(--green); font-weight: 700; }
 .rc-acts { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 4px; flex-shrink: 0; }
+.rc-acts.has-ep { gap: 8px; }
 .rc-fav {
   width: 32px; height: 32px; border-radius: 10px; border: none; background: transparent;
   color: var(--dim); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer;
@@ -1207,6 +1208,8 @@ html[data-theme="light"] .chip.active, html[data-theme="light"] #radioChips .chi
 .rc-pill { height: 22px; padding: 0 7px; font-size: 14px; line-height: 22px; }
 .rc-sub { font-size: 14px; line-height: 20px; }
 #radioHeroSub { font-size: 14px; line-height: 20px; }
+#radioMainHero > div:first-child { min-width: 0; flex: 1; }
+#radioMainHero .sec-actions { flex-shrink: 0; }
 #btnRadioDsp { height: 34px; padding: 0 12px; font-size: 14px; line-height: 34px; position: relative; }
 #btnRadioDsp::after { content: ""; position: absolute; left: -4px; right: -4px; top: -6px; bottom: -6px; }
 .rc-fav { width: 40px; height: 40px; border-radius: 12px; }
@@ -1276,17 +1279,17 @@ html[data-theme="light"] #sleepSub.error { color: #b42318; }
 html[data-theme="light"] .btn-voice.err { border-color: #d97373; color: #b42318; background: #fbeaea; }
 html[data-theme="light"] .btn-voice:active { background: var(--green); color: var(--green-ink); }
 html[data-theme="light"] .rr-item:active { background: var(--panel-2); }
-html[data-theme="light"] #sleepMenu .slp-opt:not(.on) { border-color: var(--line); }
+html[data-theme="light"] #sleepMenu .slp-opt:not(.active):not(.slp-cancel) { border-color: var(--line); }
 html[data-theme="light"] #sleepMenu .slp-opt:active { background: #dfd7c8; }
 html[data-theme="light"] .search-input::placeholder { color: var(--muted); }
-.rc-ep-btn::before { content: ""; position: absolute; inset: -8px -6px; }
+.rc-ep-btn::before { content: ""; position: absolute; inset: -4px -6px; }
 .rr-del, .search-clear { position: relative; }
 .rr-del::before, .search-clear::before { content: ""; position: absolute; inset: -6px; }
 .vol-slider { min-height: 40px; }
 .pl-card:active, .rail-acc-btn:active, .user-pill:active, .btn-voice:active, .qual-btn:active, .rr-item:active { transform: scale(.96); }
 @media (orientation: portrait) {
-  .search-bar { gap: 8px; }
-  .search-bar .btn-ghost, .search-bar .btn-green, .search-bar .btn-voice { padding: 0 12px; }
+  .search-bar { gap: 6px; }
+  .search-bar .btn-ghost, .search-bar .btn-green, .search-bar .btn-voice { padding: 0 10px; flex-shrink: 0; }
 }
 
 /* ===== 2026-11-30 Claude 第三轮：带空格的歌词只在空格处换行（「四季日月的更迭 / 都只在你 一眼之间」，
@@ -1314,7 +1317,7 @@ html[data-theme="light"] .pl-cover .nas-tag { background: rgba(255,252,247,.92);
 html[data-theme="light"] .row-sub .nas-pill { background: #c7dfda; color: #0b6864; }
 html[data-theme="light"] .row-sub .lib-fmt-pill { background: #e8e1d5; color: var(--muted); }
 .sub-album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px; padding: 2px 0 12px; }
-.sub-album-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); color: var(--text); text-align: left; cursor: pointer; transition: transform .12s; }
+.sub-album-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); color: var(--text); text-align: left; cursor: pointer; transition: transform .12s; contain: layout paint; content-visibility: auto; contain-intrinsic-size: auto 220px; }
 .sub-album-card:active { transform: scale(.97); }
 .sub-album-cov { width: 100%; aspect-ratio: 1 / 1; border-radius: 12px; overflow: hidden; background: var(--panel-2); display: flex; align-items: center; justify-content: center; color: var(--green); position: relative; }
 .sub-album-cov img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -1323,7 +1326,7 @@ html[data-theme="light"] .row-sub .lib-fmt-pill { background: #e8e1d5; color: va
 .sub-album-title { font-size: 16px; line-height: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sub-album-sub { font-size: 15px; line-height: 20px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sub-album-grid.list { display: flex; flex-direction: column; gap: 8px; }
-.sub-album-grid.list .sub-album-card { flex-direction: row; align-items: center; gap: 12px; padding: 10px 14px 10px 10px; border-radius: 16px; min-height: 76px; }
+.sub-album-grid.list .sub-album-card { flex-direction: row; align-items: center; gap: 12px; padding: 10px 14px 10px 10px; border-radius: 16px; min-height: 76px; contain-intrinsic-size: auto 76px; }
 .sub-album-grid.list .sub-album-cov { width: 56px; height: 56px; flex: 0 0 56px; aspect-ratio: auto; border-radius: 10px; }
 .sub-album-grid.list .sub-album-cov svg.i { width: 24px; height: 24px; }
 .sub-album-grid.list .sub-album-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -1405,7 +1408,7 @@ html[data-theme="light"] .song-artist.problem { color: #84510a; background: #fff
 .lib-bar-meta { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 8px; overflow: hidden; }
 .lib-bar-t-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; }
 .lib-bar .sec-title { font-size: 17px; line-height: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lib-bar-sub { font-size: 16px; line-height: 20px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
+.lib-bar-sub { font-size: 16px; line-height: 20px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
 .lib-bar .sec-actions { margin-left: auto; flex-shrink: 0; flex-wrap: nowrap; gap: 6px; }
 .lib-bar .btn-ghost { height: 42px; padding: 0 14px; border-radius: 14px; border: none; background: var(--panel-2); color: var(--text); font-size: 16px; }
 .lib-bar .btn-ghost:active { background: #26334f; }
@@ -1457,7 +1460,7 @@ html[data-theme="light"] .lib-sort-pill:active { background: #bcd9d2; }
 html[data-theme="light"] .lib-sort-pill.ghost { background: var(--panel-2); border-color: var(--line); color: var(--text); }
 html[data-theme="light"] .lib-sort-pill.ghost:active { background: #d6cdc0; }
 html[data-theme="light"] .lib-empty-ico { background: #c7dfda; color: #0b6864; }
-html[data-theme="light"] .sub-album-card { box-shadow: 0 0 0 1px var(--line); }
+html[data-theme="light"] .sub-album-card { border-color: var(--line); box-shadow: none; }
 
 /* 「我的」歌单栏：与本地曲库 / 电台统一为单行紧凑胶囊 */
 #myPlaylistChips.pl-row {
@@ -1542,7 +1545,7 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
 .btn-green, .btn-ghost, .btn-voice { font-size: 17px; }
 .rep-sort-btn { height: 44px; padding: 0 14px; font-size: 16px; }
 .rep-back { height: 44px; padding: 0 14px; font-size: 16px; }
-.lib-sort-pill { height: 44px; padding: 0 14px; border-radius: 12px; font-size: 16px; line-height: 20px; }
+.lib-sort-pill, .lib-bar .lib-sort-pill { height: 44px; padding: 0 14px; border-radius: 12px; font-size: 16px; line-height: 20px; }
 .radio-dsp-pill, #btnRadioDsp { height: 40px; padding: 0 12px; border-radius: 12px; font-size: 16px; line-height: 38px; }
 .hero-s, #toplistDesc, #radioHeroSub, .lib-bar-sub, .row-sub, .rc-sub, .rep-sub, .lib-src-sub, .sub-album-sub { font-size: 16px; line-height: 22px; }
 .pl-name { font-size: 16px; }
@@ -2534,6 +2537,9 @@ const ROWS_STEP = 80;
 function setListEmpty(box, html) {
   if (!box) return;
   box._rSig = '';
+  box._epSig = '';
+  box._epShown = 0;
+  box._moreTok = (box._moreTok || 0) + 1;
   if (box._moreObs) { box._moreObs.disconnect(); box._moreObs = null; }
   box._more = null;
   box.innerHTML = html;
@@ -2542,15 +2548,18 @@ function listMoreHtml(text) { return `<button type="button" class="list-more" on
 function listMore(btn) {
   const box = btn.parentElement;
   if (!box || !box._more || btn.disabled) return;
+  const tok = box._moreTok;
   btn.disabled = true;
   if (box._moreObs) box._moreObs.unobserve(btn);
   Promise.resolve(box._more(btn)).finally(() => {
+    if (box._moreTok !== tok) return;
     btn.disabled = false;
     const next = box.querySelector(':scope > .list-more');
     if (next && next !== btn && box._moreObs) box._moreObs.observe(next);
   });
 }
 function watchListMore(box, more) {      // more(btn) puts the next part before btn; it runs when btn comes near or is tapped
+  box._moreTok = (box._moreTok || 0) + 1;
   box._more = more;
   if (box._moreObs) box._moreObs.disconnect();
   const btn = box.querySelector(':scope > .list-more');
@@ -2675,7 +2684,7 @@ function paintProgress(el, dur) {
     document.getElementById('progFill').style.transform = tf;
   }
   if (w > 0) {
-    const tt = 'translate3d(' + (ratio * w).toFixed(1) + 'px, -50%, 0px)' + (seekDragging ? ' scale(1.22)' : '');
+    const tt = 'translate3d(' + Math.round(ratio * w) + 'px, -50%, 0px)' + (seekDragging ? ' scale(1.22)' : '');
     if (tt !== lastThumbTf) {
       lastThumbTf = tt;
       document.getElementById('progThumb').style.transform = tt;
@@ -2897,7 +2906,7 @@ async function pollStatus(force = false, allowHidden = false) {
       lastTimeTotal = tt;
       document.getElementById('timeTotal').textContent = tt;
     }
-    const seekHold = seekDragging || seekPumping || pendingSeekSec !== null || monoNow() < seekOptimisticUntil;
+    const seekHold = seekDragging || seekPumping || seekInFlight || pendingSeekSec !== null || monoNow() < seekOptimisticUntil;
     if (!seekHold) {
       progBase = { el, dur, at: monoNow(), playing: !!(st.playing && !st.ducked && !st.buffering && hasTrk && !(st.track && st.track.is_live)) };
       paintProgress(el, dur);
@@ -3317,6 +3326,7 @@ let lrcEls = [];
 async function stopMusicAmbient() {
   if (ctrlBusy) return;
   ctrlBusy = true;
+  trackSwitchBusy = true;
   stateMutSeq++;
   clearPendingSeek();
   state.ambient = null;
@@ -3331,6 +3341,7 @@ async function stopMusicAmbient() {
 async function resumeSavedTrack() {
   if (ctrlBusy) return;
   ctrlBusy = true;
+  trackSwitchBusy = true;
   stateMutSeq++;
   clearPendingSeek();
   try {
@@ -3562,8 +3573,8 @@ async function loadLibrary(forceRefresh = false) {
     const wasScanning = libWasScanning;
     libWasScanning = libScanFollow();
     if (wasScanning && !libWasScanning) {
-      plTracksCache.clear();
-      subAlbumsCacheBySrc.smb = { list: [], sort: '' };
+      for (const k of [...plTracksCache.keys()]) if (String(k).startsWith('smb:')) plTracksCache.delete(k);
+      if (libViewThin() || smbSig() !== libSeenSmb) subAlbumsCacheBySrc.smb = { list: [], sort: '' };
     }
     if (currentTab === 'library' && quiet && !libViewThin() && !(!libWasScanning && libViewChanged())) {
       renderLibrarySourceCards(); renderLibNasSubChips(); syncLibNote();
@@ -3669,8 +3680,10 @@ function libAlbumViewBtnLabel() { return libAlbumView === 'list' ? '封面' : '�
 function toggleLibAlbumView() {
   libAlbumView = libAlbumView === 'list' ? 'grid' : 'list';
   try { localStorage.setItem('ts_lib_album_view', libAlbumView); } catch (e) { }
+  const vb = document.getElementById('btnLibAlbumView');
+  if (vb) vb.textContent = libAlbumViewBtnLabel();
   const src = activeNasSource();
-  if (String(libNasViewBySrc[src] || '') === `${src}:albums`) selectLibNasAlbums(false, src);
+  if (isNasNetSource(libSource) && String(libNasViewBySrc[src] || '') === `${src}:albums`) selectLibNasAlbums(false, src);
 }
 function buildNasSourcesSig(srcMap, seqVal) {
   const m = srcMap || {};
@@ -3861,7 +3874,7 @@ function syncLibNote() {
 function libScanFollow() {
   clearTimeout(libScanTimer); libScanTimer = 0;
   const busy = NAS_SOURCE_ORDER.some(s => myNasSources[s] && myNasSources[s].active && myNasSources[s].scanning);
-  if (busy) {
+  if (busy && isPageActive()) {
     libraryLoaded = false;
     libScanTimer = setTimeout(() => { if (isPageActive() && currentTab === 'library') loadLibrary(false); }, 2500);
   }
@@ -4571,16 +4584,23 @@ function finishCtrlBusy() {
 function clearPendingSeek() {
   pendingSeekSec = null;
   seekOptimisticUntil = 0;
+  seekReqSeq++;
 }
 function previewTrackOptimistic(t, idx) {
   if (!t) return;
   const artistText = (t.artist || '') + (t.album && t.album !== t.artist ? ` · ${t.album}` : '');   // 2026-11-24 Claude：「U盘 · U盘」只写一次
   document.getElementById('npTitle').textContent = t.title || '加载中…';
-  document.getElementById('npArtist').textContent = artistText;
+  const npArt = document.getElementById('npArtist');
+  npArt.classList.remove('problem');
+  npArt.textContent = artistText;
+  document.getElementById('npQuality').textContent = t.quality || (t.is_live ? '在线直播' : 'SQ 无损');
   const pCov = safeImg(t.cover || t.thumb || '');
   lastCoverUrl = pCov;
   document.getElementById('coverImg').src = pCov || DEFAULT_COVER;
   const dur = (typeof t.duration === 'number' && isFinite(t.duration) && t.duration > 0) ? t.duration : 0;
+  const tt = t.is_live ? '直播中' : (dur > 0 ? fmtTime(dur) : '--:--');
+  lastTimeTotal = tt;
+  document.getElementById('timeTotal').textContent = tt;
   progBase = { el: 0, dur, at: monoNow(), playing: false };
   paintProgress(0, dur);
   state.elapsed = 0;
@@ -4721,7 +4741,9 @@ async function togglePlay() {
   if (state.playing) await ctrl('pause');
   else if (state.ambient) {
     ctrlBusy = true;
+    trackSwitchBusy = true;
     stateMutSeq++;
+    clearPendingSeek();
     state.ambient = null;
     applyPlayingUi(false);
     try {
@@ -4747,28 +4769,38 @@ async function togglePlay() {
   }
 }
 
-let pendingSeekSec = null, seekPumping = false;
+let pendingSeekSec = null, seekPumping = false, seekInFlight = false, seekReqSeq = 0;
 async function drainSeekQueue() {
-  if (seekPumping || ctrlBusy || pendingSeekSec === null) return;
+  if (seekPumping || trackSwitchBusy || pendingSeekSec === null) return;
   seekPumping = true;
-  ctrlBusy = true;
   try {
-    while (pendingSeekSec !== null) {
+    while (pendingSeekSec !== null && !trackSwitchBusy) {
       const target = pendingSeekSec;
       pendingSeekSec = null;
+      const mySeekSeq = seekReqSeq;
       stateMutSeq++;
-      const res = await api('/api/music/seek', { sec: target });
+      seekInFlight = true;
+      let res;
+      try {
+        res = await api('/api/music/seek', { sec: target });
+      } finally {
+        seekInFlight = false;
+      }
+      if (mySeekSeq !== seekReqSeq || trackSwitchBusy) return;
       if (!res || !res.ok) throw new Error('seek');
     }
-    seekOptimisticUntil = 0;
-    await pollStatus(true);
+    if (!trackSwitchBusy) {
+      seekOptimisticUntil = 0;
+      await pollStatus(true);
+    }
   } catch (e) {
-    seekOptimisticUntil = 0;
-    await pollStatus(true);
+    if (!trackSwitchBusy) {
+      seekOptimisticUntil = 0;
+      await pollStatus(true);
+    }
   } finally {
     seekPumping = false;
-    ctrlBusy = false;
-    if (pendingSeekSec !== null) drainSeekQueue();
+    if (pendingSeekSec !== null && !trackSwitchBusy) drainSeekQueue();
   }
 }
 
@@ -4787,7 +4819,7 @@ function commitSeek(targetSec) {
     renderLyrics(state.lyrics, clamped, `${clientLSeq}:${curKey}`);
   }
   pendingSeekSec = clamped;
-  if (ctrlBusy && !seekPumping) setTimeout(drainSeekQueue, 120);
+  if (trackSwitchBusy && !seekPumping) setTimeout(drainSeekQueue, 120);
   else drainSeekQueue();
 }
 
@@ -4957,7 +4989,7 @@ async function startQr() {
   } finally {
     if (reqSeq === qrReqSeq) qrCreating = false;
   }
-  if (reqSeq !== qrReqSeq) return;
+  if (reqSeq !== qrReqSeq || !isPageActive()) return;
   if (!res || !res.ok) {
     qrRetryAfter = monoNow() + 10000;
     box.innerHTML = esc((res && res.error) || '生成失败');
@@ -5222,7 +5254,7 @@ function renderRadioView() {
       : '';
     return `<div class="radio-card${isAct ? ' playing' : ''}" data-rid="${esc(s.id)}" onclick="playRadioStation(${jsAttr(s.id)}, false)">
       <div class="rc-cover-wrap">
-        <img class="rc-cover" src="${esc(cover)}" alt="" loading="lazy" decoding="async">
+        <img class="rc-cover" src="${esc(cover)}" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=DEFAULT_COVER">
         <div class="rc-eq">${EQ_HTML}</div>
       </div>
       <div class="rc-body">
@@ -5296,20 +5328,34 @@ function renderPickerEpisodes(autoScroll = false) {
 
   const box = document.getElementById('radioEpList');
   if (!eps.length) {
-    box.innerHTML = '<div class="list-empty">暂无分集</div>';
+    setListEmpty(box, '<div class="list-empty">暂无分集</div>');
     return;
   }
   const curMid = (state.track && state.track.mid) || '';
   const curRid = (state.track && state.track.radio_id) || '';
   const indices = eps.map((_, idx) => idx);
   if (pickerDesc) indices.reverse();
-  box.innerHTML = indices.map(origIdx => {
-    const t = eps[origIdx];
+  let playPos = -1, resPos = -1;
+  for (let p = 0; p < indices.length; p++) {
+    const origIdx = indices[p], t = eps[origIdx];
+    const isCur = !!(curRid === pickerRadioId && ((curMid && t.mid === curMid) || (!curMid && state.index === origIdx)));
+    if (isCur && playPos < 0) { playPos = p; break; }
+    if (resPos < 0 && res && ((res.mid && t.mid === res.mid) || (!res.mid && res.idx === origIdx)) && (res.idx > 0 || res.sec >= 3)) resPos = p;
+  }
+  const targetPos = playPos >= 0 ? playPos : resPos;
+  const epSig = `${pickerRadioId}:${pickerDesc ? 1 : 0}:${indices.length}`;
+  const prevShown = (!autoScroll && box._epSig === epSig && box._epShown) ? box._epShown : 0;
+  const targetMin = targetPos >= 0 ? Math.min(indices.length, Math.ceil((targetPos + 16) / ROWS_STEP) * ROWS_STEP) : 0;
+  const initialCount = autoScroll
+    ? (targetPos >= 0 ? Math.max(ROWS_STEP, targetMin) : Math.min(indices.length, ROWS_STEP))
+    : Math.max(Math.min(indices.length, ROWS_STEP), prevShown, targetMin);
+  const rowHtmlAt = pos => {
+    const origIdx = indices[pos], t = eps[origIdx];
     const isCur = !!(curRid === pickerRadioId && ((curMid && t.mid === curMid) || (!curMid && state.index === origIdx)));
     const isRes = !isCur && !!(res && ((res.mid && t.mid === res.mid) || (!res.mid && res.idx === origIdx)) && (res.idx > 0 || res.sec >= 3));
     const thumbUrl = safeImg(t.thumb || t.cover || '') || DEFAULT_COVER;
     const resPill = isRes ? `<span class="rep-mark">上次 ${fmtTime(res.sec || 0)}</span>` : '';
-    return `<div class="song-row${isCur ? ' playing' : ''}${isRes ? ' bookmarked' : ''}" data-mid="${esc(t.mid || '')}" data-idx="${origIdx}" onclick="playRadioEpisode(${jsAttr(pickerRadioId)}, ${origIdx})">
+    return `<div class="song-row${isCur ? ' playing' : ''}${isRes ? ' bookmarked' : ''}" data-mid="${esc(t.mid || '')}" data-title="${esc(t.title || '')}" data-idx="${origIdx}" onclick="playRadioEpisode(${jsAttr(pickerRadioId)}, ${origIdx})">
       <div class="row-idx">${isCur ? EQ_HTML : origIdx + 1}</div>
       <img class="row-thumb" src="${esc(thumbUrl)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=DEFAULT_COVER">
       <div class="row-info">
@@ -5318,7 +5364,27 @@ function renderPickerEpisodes(autoScroll = false) {
       </div>
       <div class="row-dur">${t.duration ? fmtTime(t.duration) : ''}</div>
     </div>`;
-  }).join('');
+  };
+  const put = (from, count) => {
+    const end = Math.min(indices.length, from + count);
+    const parts = [];
+    for (let p = from; p < end; p++) parts.push(rowHtmlAt(p));
+    const left = indices.length - end;
+    return left > 0 ? parts.join('') + listMoreHtml(`继续显示（还有 ${left} 集）`) : parts.join('');
+  };
+  setListEmpty(box, put(0, initialCount));
+  let shown = initialCount;
+  box._epSig = epSig;
+  box._epShown = shown;
+  if (shown < indices.length) {
+    watchListMore(box, btn => {
+      btn.insertAdjacentHTML('beforebegin', put(shown, ROWS_STEP));
+      shown = Math.min(indices.length, shown + ROWS_STEP);
+      box._epShown = shown;
+      btn.remove();
+      syncEqState();
+    });
+  }
   syncEqState();
   if (autoScroll) {
     requestAnimationFrame(() => {
@@ -5378,6 +5444,7 @@ async function playRadioStation(sid, shuffle = false, trackIndex = null, restart
   if (radioPlayBusy || ctrlBusy) return;
   radioPlayBusy = true;
   ctrlBusy = true;
+  trackSwitchBusy = true;
   stateMutSeq++;
   clearPendingSeek();
   radioReqSeq++;
@@ -5770,6 +5837,7 @@ let cancelActiveScrub = () => {};
   trk.addEventListener('pointerup', e => { if (e.pointerId === seekPointerId) endScrub(true); });
   trk.addEventListener('pointercancel', e => { if (e.pointerId === seekPointerId) endScrub(false); });
   trk.addEventListener('lostpointercapture', e => { if (seekDragging && (seekPointerId === null || e.pointerId === seekPointerId)) endScrub(false); });
+  window.addEventListener('pointermove', e => { if (seekDragging && e.pointerId === seekPointerId) updateScrub(e.clientX); });
   window.addEventListener('pointerup', e => { if (seekDragging && e.pointerId === seekPointerId) endScrub(true); });
   window.addEventListener('pointercancel', e => { if (seekDragging && e.pointerId === seekPointerId) endScrub(false); });
 })();
@@ -5843,10 +5911,16 @@ function syncMusicVisibility() {
     progTrackW = 0;
     armMusicMotion();
     if (typeof wakeRailClock === 'function') wakeRailClock();
-    wakePollT = setTimeout(() => { wakePollT = 0; if (isPageActive()) pollStatus(true); }, 16);
+    wakePollT = setTimeout(() => {
+      wakePollT = 0;
+      if (!isPageActive()) return;
+      pollStatus(true);
+      if (currentTab === 'library' && (!libraryLoaded || libWasScanning)) loadLibrary(false);
+    }, 16);
     requestAnimationFrame(() => { paintProgress(progBase.el, progBase.dur); centerActiveLyric(true); });
   } else {
     clearTimeout(musicStillTimer);
+    clearTimeout(libScanTimer); libScanTimer = 0;
     volDragging = false;
     cancelSuggestWork();
     cancelLrcScroll();

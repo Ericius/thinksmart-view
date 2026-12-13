@@ -12,6 +12,7 @@ import hashlib
 import http.client
 import ipaddress
 import json
+import math
 import re
 import secrets
 import socket
@@ -106,9 +107,9 @@ def clear_caches(source: str | None = None) -> None:
 
 
 def _extract_sub_dict(cfg: object, source: str | None = None) -> dict:
-    if not isinstance(cfg, dict):
-        return default_source_config(source) if source in VALID_PROTOCOLS else {}
     src = str(source).strip().lower() if source else ''
+    if not isinstance(cfg, dict):
+        return default_source_config(src) if src in VALID_PROTOCOLS else {}
     if src in VALID_PROTOCOLS:
         slot = cfg.get(src)
         if isinstance(slot, dict):
@@ -147,7 +148,15 @@ def any_source_active(cfg: object) -> bool:
 def _is_forbidden_ip(ip_obj) -> bool:
     mapped = getattr(ip_obj, 'ipv4_mapped', None)
     if mapped is not None:
-        ip_obj = mapped
+        return _is_forbidden_ip(mapped)
+    s64 = getattr(ip_obj, 'sixtofour', None)
+    if s64 is not None and _is_forbidden_ip(s64):
+        return True
+    trd = getattr(ip_obj, 'teredo', None)
+    if isinstance(trd, tuple):
+        for tip in trd:
+            if tip is not None and _is_forbidden_ip(tip):
+                return True
     if (
         ip_obj.is_loopback
         or ip_obj.is_link_local
@@ -173,6 +182,12 @@ def _is_allowed_subsonic_host(host: str, resolve_dns: bool = True) -> bool:
         return not _is_forbidden_ip(ip)
     except ValueError:
         pass
+    if ':' not in h:
+        try:
+            ip4 = ipaddress.IPv4Address(socket.inet_aton(h))
+            return not _is_forbidden_ip(ip4)
+        except OSError:
+            pass
     if not resolve_dns:
         return True
     try:
@@ -218,6 +233,8 @@ def validate_subsonic_url(raw_url: object, resolve_dns: bool = True) -> tuple[st
         port = sp.port
     except ValueError:
         return None, '服务器地址端口或格式无效'
+    if port is not None and not (1 <= port <= 65535):
+        return None, '服务器地址端口或格式无效'
     if sp.scheme not in ('http', 'https'):
         return None, '服务器地址只支持 http:// 或 https://'
     if sp.username is not None or sp.password is not None:
@@ -242,9 +259,11 @@ def normalize_subsonic_config(raw: object, prev: object = None, *, source: str |
     """Validate and merge incoming NAS/OpenSubsonic/fnMusic/SMB config update while preserving saved password if omitted."""
     if not isinstance(raw, dict):
         return None, '配置参数必须是 JSON 对象'
-    fixed_src = str(source).strip().lower() if source in VALID_PROTOCOLS else ''
+    src_norm = str(source).strip().lower() if source else ''
+    fixed_src = src_norm if src_norm in VALID_PROTOCOLS else ''
     raw_proto = fixed_src or raw.get('protocol')
-    prev_extracted = _extract_sub_dict(prev, source=fixed_src or None)
+    prev_hint = fixed_src or (str(raw.get('protocol') or '').strip().lower() if str(raw.get('protocol') or '').strip().lower() in VALID_PROTOCOLS else '')
+    prev_extracted = _extract_sub_dict(prev, source=prev_hint or None)
     if not fixed_src:
         raw_proto = raw.get('protocol', prev_extracted.get('protocol', 'subsonic'))
     protocol = str(raw_proto if raw_proto is not None else 'subsonic').strip().lower() or 'subsonic'
@@ -323,8 +342,9 @@ def normalize_subsonic_config(raw: object, prev: object = None, *, source: str |
 
 
 def public_subsonic_config(cfg: object, source: str | None = None) -> dict[str, object]:
+    src_norm = str(source).strip().lower() if source else ''
     sub = _extract_sub_dict(cfg, source=source)
-    protocol = source if source in VALID_PROTOCOLS else _protocol_of(sub)
+    protocol = src_norm if src_norm in VALID_PROTOCOLS else _protocol_of(sub)
     def_name = DEFAULT_SOURCE_NAMES.get(protocol, 'NAS音乐')
     url = str(sub.get('url') or '').strip()
     user = str(sub.get('username') or '').strip()
@@ -829,18 +849,26 @@ def _playlist_tracks(sub: dict, pub: dict, pid: str, timeout: float) -> list[dic
         sr = _api_get_json(sub, 'getStarred2', timeout=timeout)
         node = sr.get('starred2') if isinstance(sr.get('starred2'), dict) else {}
         tracks = _song_list_from(node.get('song'), sname)
+        sig = _cfg_sig(sub)
         with _STAR_LOCK:
-            _STAR_CACHE[_cfg_sig(sub)] = (time.monotonic(), {t['subsonic_id'] for t in tracks})
+            if len(_STAR_CACHE) >= 8 and sig not in _STAR_CACHE:
+                _STAR_CACHE.clear()
+            _STAR_CACHE[sig] = (time.monotonic(), {t['subsonic_id'] for t in tracks})
         return tracks
     if pid == 'subsonic:recent':
-        albs, err = get_albums(sub, 'newest', size=8, timeout=timeout)
+        rec_deadline = time.monotonic() + max(2.0, float(timeout or 6.0))
+        albs, err = get_albums(sub, 'newest', size=8, timeout=min(float(timeout or 6.0), max(1.5, rec_deadline - time.monotonic())))
         if err:
             raise RuntimeError(err)
         tracks = []
         for alb in albs[:6]:
-            sr_a = _api_get_json(sub, 'getAlbum', {'id': alb['id']}, timeout=timeout)
-            anode = sr_a.get('album') if isinstance(sr_a.get('album'), dict) else {}
-            tracks.extend(_song_list_from(anode.get('song'), sname))
+            rem_a = rec_deadline - time.monotonic()
+            if rem_a <= 0.4:
+                break
+            with contextlib.suppress(Exception):
+                sr_a = _api_get_json(sub, 'getAlbum', {'id': alb['id']}, timeout=min(float(timeout or 6.0), max(1.0, rem_a)))
+                anode = sr_a.get('album') if isinstance(sr_a.get('album'), dict) else {}
+                tracks.extend(_song_list_from(anode.get('song'), sname))
             if len(tracks) >= 60:
                 break
         return tracks[:60]
@@ -905,6 +933,8 @@ def _clean_lrc_text(txt: str) -> str:
 
 
 _LRC_OFFSET_RE = re.compile(r'^\s*\[offset:\s*([+-]?\d{1,6})\s*\]', re.I | re.M)
+_LRC_TS_TAG_RE = re.compile(r'\[(\d+):(\d+(?:[.:]\d+)?)\]')
+_LRC_LEAD_TS_RE = re.compile(r'^((?:\s*\[\d+:\d+(?:[.:]\d+)?\])+)\s*(.*)$')
 
 
 def _parse_lrc_lines(raw_text: str, early_ms: int = 0) -> list[dict]:
@@ -915,10 +945,13 @@ def _parse_lrc_lines(raw_text: str, early_ms: int = 0) -> list[dict]:
     parsed = []
     for line in raw.splitlines():
         s = line.strip()
-        tags = re.findall(r'\[(\d+):(\d+(?:[.:]\d+)?)\]', s)
+        m_lead = _LRC_LEAD_TS_RE.match(s)
+        if not m_lead:
+            continue
+        tags = _LRC_TS_TAG_RE.findall(m_lead.group(1))
         if not tags:
             continue
-        txt = _clean_lrc_text(re.sub(r'^(?:\[\d+:\d+(?:[.:]\d+)?\])+', '', s))
+        txt = _clean_lrc_text(_LRC_TS_TAG_RE.sub(' ', m_lead.group(2)))
         if txt and not txt.startswith('offset:'):
             for mm, ss in tags:
                 parsed.append({'time': round(max(0.0, int(mm) * 60 + float(ss.replace(':', '.')) - shift), 2), 'text': txt})
@@ -953,10 +986,12 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
         import thinksmart_smb_music as smbm
         return smbm.get_lyrics(sub, song_id, timeout=timeout)
     sid = str(song_id or '').strip()
+    deadline = time.monotonic() + max(1.0, float(timeout or 4.0))
     plain_fallback: list[str] = []
     if sid and _SONG_ID_RE.fullmatch(sid):
         with contextlib.suppress(Exception):
-            sr = _api_get_json(sub, 'getLyricsBySongId', {'id': sid}, timeout=timeout)
+            rem1 = max(1.0, deadline - time.monotonic())
+            sr = _api_get_json(sub, 'getLyricsBySongId', {'id': sid}, timeout=rem1)
             ll = sr.get('lyricsList') if isinstance(sr.get('lyricsList'), dict) else {}
             items = ll.get('structuredLyrics') if isinstance(ll.get('structuredLyrics'), list) else []
             # Prefer synced structured lyrics first
@@ -964,6 +999,10 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
                 if not isinstance(item, dict):
                     continue
                 lines = item.get('line') if isinstance(item.get('line'), list) else []
+                off_raw = item.get('offset')
+                off_ms = 0
+                if isinstance(off_raw, (int, float)) and not isinstance(off_raw, bool) and math.isfinite(float(off_raw)) and abs(float(off_raw)) < 600000:
+                    off_ms = int(round(float(off_raw)))
                 if item.get('synced'):
                     parsed = []
                     for ln in lines:
@@ -973,14 +1012,14 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
                         if not val:
                             continue
                         st_ms = ln.get('start')
-                        if isinstance(st_ms, (int, float)) and not isinstance(st_ms, bool):
-                            parsed.append({'time': round(max(0.0, float(st_ms)) / 1000.0, 2), 'text': val})
+                        if isinstance(st_ms, (int, float)) and not isinstance(st_ms, bool) and math.isfinite(float(st_ms)):
+                            parsed.append({'time': round(max(0.0, float(st_ms) - off_ms) / 1000.0, 2), 'text': val})
                     if parsed:
                         parsed.sort(key=lambda x: x['time'])
                         return parsed
                 else:
                     raw_blob = '\n'.join(str(ln.get('value') or '') for ln in lines if isinstance(ln, dict))
-                    lrc = _parse_lrc_lines(raw_blob)
+                    lrc = _parse_lrc_lines(raw_blob, early_ms=off_ms)
                     if lrc:
                         return lrc
                     if not plain_fallback:
@@ -989,19 +1028,17 @@ def get_lyrics(cfg: object, song_id: str, artist: str = '', title: str = '', tim
                             if isinstance(ln, dict) and (cleaned := _clean_lrc_text(ln.get('value') or ''))
                         ]
 
-    if artist or title:
+    rem2 = deadline - time.monotonic()
+    if (artist or title) and rem2 > 0.5:
         with contextlib.suppress(Exception):
-            sr2 = _api_get_json(sub, 'getLyrics', {'artist': str(artist or '').strip(), 'title': str(title or '').strip()}, timeout=timeout)
+            sr2 = _api_get_json(sub, 'getLyrics', {'artist': str(artist or '').strip(), 'title': str(title or '').strip()}, timeout=max(1.0, rem2))
             lyr = sr2.get('lyrics') if isinstance(sr2.get('lyrics'), dict) else {}
             val = str(lyr.get('value') or '')
-            lrc = _parse_lrc_lines(val)
-            if lrc:
-                return lrc
-            if not plain_fallback and val.strip():
-                plain_fallback = [
-                    cleaned for x in val.replace('\r\n', '\n').splitlines()
-                    if (cleaned := _clean_lrc_text(x))
-                ]
+            lines2 = lyric_lines(val)
+            if lines2 and not lines2[0].get('unsynced'):
+                return lines2
+            if not plain_fallback and lines2:
+                plain_fallback = [ln['text'] for ln in lines2 if ln.get('text')]
 
     return _plain_lyric_lines(plain_fallback)
 
@@ -1113,7 +1150,10 @@ def build_stream_url(cfg: object, song_id: str, quality_level: str = 'lossless',
 
 def is_valid_configured_stream_url(cfg: object, url: object) -> bool:
     """Verify URL matches the currently configured Subsonic server origin and /rest/stream path."""
-    if not isinstance(url, str) or not url.strip():
+    if not isinstance(url, str):
+        return False
+    u_s = url.strip()
+    if not u_s or any(ord(c) <= 0x20 or ord(c) == 0x7f for c in u_s):
         return False
     sub = _extract_sub_dict(cfg)
     if _protocol_of(sub) != 'subsonic' or not is_subsonic_active(sub):
@@ -1248,9 +1288,17 @@ def fetch_cover(cfg: object, cover_id: str, size: int = 500, timeout: float = 5.
                 neg_cache = True
                 data = b''
             else:
-                data = _read_bounded(resp, MAX_COVER_BYTES)
-                if not data:
+                cl = str(resp.headers.get('Content-Length') or '').strip()
+                if cl.isdigit() and int(cl) > MAX_COVER_BYTES:
                     neg_cache = True
+                    data = b''
+                else:
+                    raw = resp.read(MAX_COVER_BYTES + 1)
+                    if not raw or len(raw) > MAX_COVER_BYTES:
+                        neg_cache = True
+                        data = b''
+                    else:
+                        data = raw
     except urllib.error.HTTPError as he:
         he.close()
         if he.code in (404, 410):

@@ -99,7 +99,9 @@
     if (document.hidden) return;
     if (window.__tsPlugins && window.__tsPlugins.qqmusic === false) {
       tick.etag = '';
-      scheduleTick(15000);
+      clearTimeout(tickTimer);
+      tickTimer = 0;
+      tickDueAt = 0;
       return;
     }
     if (document.documentElement.classList.contains('ts-home') &&
@@ -110,8 +112,7 @@
         lastExtSyncAt > 0 && (Date.now() - lastExtSyncAt) < 8000 &&
         !(document.getElementById('settings')?.classList.contains('on') ||
           document.getElementById('wifi')?.classList.contains('on') ||
-          document.getElementById('sheet')?.classList.contains('on')) &&
-        typeof window.__tsQqSyncStatus === 'function') {
+          document.getElementById('sheet')?.classList.contains('on'))) {
       scheduleTick();
       return;
     }
@@ -147,7 +148,19 @@
       lastVoiceBusyAt = Date.now();
       scheduleTick(250);
     }
-  }).observe(document.body, { attributes: true, attributeFilter: ['data-state', 'class'] });
+  }).observe(document.body, { attributes: true, attributeFilter: ['data-state'] });
+
+  window.addEventListener('ts-plugins-changed', e => {
+    const d = e && e.detail;
+    if (d && d.qqmusic === false) {
+      clearTimeout(tickTimer);
+      tickTimer = 0;
+      tickDueAt = 0;
+      tick.etag = '';
+    } else {
+      scheduleTick(0);
+    }
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {

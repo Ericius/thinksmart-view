@@ -947,6 +947,7 @@
     };
     if (!keepSavedOnDisable && !d.url && action === 'save') Object.assign(payload, { username: '', clear_password: true });
     if (!keepSavedOnDisable && d.password) payload.password = d.password;
+    const wasDirty = d.dirty, reqUrl = d.url, reqUser = d.username, reqPass = d.password;
     const j = await api('/api/settings/music/subsonic', payload, { readOnly: action === 'test' });
     const test = action === 'test' ? j : j.ok && j.test;
     d.busy = '';
@@ -962,7 +963,8 @@
       d.statusMsg = '能连上' + (j.detail ? ' · ' + j.detail : '') + (d.dirty || !d.enabled ? '，点右边保存' : '');
     } else {
       if (j.music) { D.music = j.music; loadedAt.music = Date.now(); }
-      if (!keepSavedOnDisable || !d.dirty) {
+      if (!d.enabled || !payload.url) delete nasLive[src];
+      if ((!keepSavedOnDisable || !wasDirty) && d.url === reqUrl && d.username === reqUser && d.password === reqPass) {
         d.dirty = false;
         d.password = '';
       }
@@ -1433,12 +1435,15 @@
     }
   });
   addEventListener('ts-plugins-changed', () => {
+    delete loadedAt.music;
+    delete loadedAt.study;
+    for (const k of NAS_ORDER) delete nasLive[k];
     if (selfPlgEmit) return;
     plgLoadedAt = 0;
-    delete loadedAt.study;
     if ($('settings').classList.contains('on')) {
       if (cur === 'plugins' && !plgBusy) loadPlugins(true);
       else if (cur === 'study') { load('study', true); paintStudy(); }
+      else if (cur === 'music') load('music', true).then(() => nasCheckLive());
     }
   });
   addEventListener('ts-ota-changed', e => {
@@ -1470,7 +1475,7 @@
     if (on) {
       if (cur === 'plugins') loadPlugins(false);
       else {
-        for (const p of [].concat(PART[cur] || [])) load(p);
+        for (const p of [].concat(PART[cur] || [])) load(p).then(() => { if (p === 'music') nasCheckLive(); });
         if (cur === 'sys') { loadOta(false); loadTimezones(false, true); }
       }
       sysTimer = setInterval(() => { if (cur === 'sys' && !document.hidden) load('system', true); }, 10000);
@@ -1485,6 +1490,7 @@
       clearCitySearch('extra');
       clearTzSearch();
       for (const src of NAS_ORDER) {
+        nasDrafts[src].expanded = false;
         nasDrafts[src].dirty = false;
         nasDrafts[src].password = '';
         nasDrafts[src].statusMsg = '';
