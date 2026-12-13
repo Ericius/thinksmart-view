@@ -1238,6 +1238,10 @@ need_usb_wd_restart = any(
     or m['remote_path'].startswith('/etc/systemd/system/thinksmart-usb-watchdog.service.d/')
     for m in MANIFEST
 )
+need_muse_restart = any(
+    m['remote_path'] in ('/etc/systemd/system/musegadget.service', '/usr/local/sbin/thinksmart-muse-ctl')
+    for m in MANIFEST
+)
 need_systemd_reload = any(m['remote_path'].startswith(('/etc/systemd/system/', '/etc/systemd/user/', '/home/ubuntu/.config/systemd/user/')) for m in MANIFEST)
 need_udev_reload = any(m['remote_path'].startswith('/etc/udev/rules.d/') for m in MANIFEST)
 need_client_unit_restart = any(
@@ -1270,7 +1274,7 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_smb_vendor.zip': {{'qqmusic'}},
     '/usr/local/bin/thinksmart_ota.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_tz.py': {{'home', 'client', 'hub', 'study', 'monitor', 'admin', 'qqmusic', 'intercom'}},
-    '/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor'}},
+    '/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor', 'hub'}},
     '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor'}},
     '/usr/local/bin/thinksmart_wakeword.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_wakeword_pinyin.txt': {{'client', 'admin'}},
@@ -1484,6 +1488,24 @@ if MANIFEST or STALE:
             os.chmod(priv_d, 0o700)
             os.chown(priv_d, UID_U, GID_U)
 
+    muse_dir = '/var/lib/thinksmart-muse'
+    if not os.path.islink(muse_dir):
+        import grp as _grp
+        try:
+            muse_gid = _grp.getgrnam('musegadget').gr_gid
+            muse_mode = 0o2775
+        except KeyError:
+            muse_gid = GID_U
+            muse_mode = 0o0775
+        os.makedirs(muse_dir, mode=muse_mode, exist_ok=True)
+        os.chown(muse_dir, UID_U, muse_gid)
+        os.chmod(muse_dir, muse_mode)
+        for fname, fmode in (('.inbox.lock', 0o660), ('inbox.json', 0o664)):
+            fp = os.path.join(muse_dir, fname)
+            if os.path.isfile(fp) and not os.path.islink(fp):
+                os.chown(fp, UID_U, muse_gid)
+                os.chmod(fp, fmode)
+
     if need_systemd_reload:
         if any(m['remote_path'].startswith('/etc/systemd/system/') for m in MANIFEST):
             run(['systemctl', 'daemon-reload'])
@@ -1495,6 +1517,8 @@ if MANIFEST or STALE:
                 run(['systemctl', 'enable', '--now', 'thinksmart-plugin-ctl.socket'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-ota-ctl.socket'):
                 run(['systemctl', 'enable', '--now', 'thinksmart-ota-ctl.socket'], check=False)
+            if os.path.isfile('/etc/systemd/system/thinksmart-muse-ctl.socket'):
+                run(['systemctl', 'enable', '--now', 'thinksmart-muse-ctl.socket'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-storage-maint.timer'):
                 run(['systemctl', 'enable', '--now', 'thinksmart-storage-maint.timer'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-oom-protect.service'):
@@ -1612,6 +1636,10 @@ if MANIFEST or STALE:
     if need_usb_wd_restart:
         if run(['systemctl', 'is-active', 'thinksmart-usb-watchdog.service'], check=False).stdout.strip() == 'active':
             run(['systemctl', 'restart', 'thinksmart-usb-watchdog.service'])
+    if need_muse_restart:
+        if (run(['systemctl', 'is-active', 'musegadget.service'], check=False).stdout.strip() == 'active'
+                and run(['systemctl', 'is-active', 'thinksmart-muse-pair.service'], check=False).stdout.strip() != 'active'):
+            run(['systemctl', 'restart', 'musegadget.service'])
     if os.path.isfile('/usr/local/sbin/thinksmart-oom-protect'):
         run(['/usr/local/sbin/thinksmart-oom-protect'], check=False)
 

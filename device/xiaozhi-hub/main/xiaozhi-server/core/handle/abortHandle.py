@@ -31,6 +31,10 @@ async def handleAbortMessage(conn: "ConnectionHandler", played_ms=None, drop_aud
     conn.client_abort = True
     conn._client_listening = False
     conn._turn_processing = False
+    conn._wake_route = "default"
+    muse_task = getattr(conn, "_muse_task", None)
+    if muse_task is not None and not muse_task.done():
+        muse_task.cancel()
     # [xiaozhi-hub] 让 LLM 立即停止当前回答（claude_cli 向 Claude Code 发送中断，以及备用大模型流式连接）
     if callable(getattr(conn.llm, "abort", None)):
         conn.llm.abort(conn)

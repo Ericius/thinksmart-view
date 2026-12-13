@@ -1,0 +1,14 @@
+[Unit]
+Description=ThinkSmart View privileged Muse control worker (%i)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/sbin/thinksmart-muse-ctl serve-sock
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=45
+Nice=5

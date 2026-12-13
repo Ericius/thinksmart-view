@@ -1,0 +1,13 @@
+[Unit]
+Description=ThinkSmart View privileged Muse control socket
+
+[Socket]
+ListenStream=/run/thinksmart-muse-ctl.sock
+Accept=yes
+MaxConnections=12
+SocketUser=ubuntu
+SocketGroup=ubuntu
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

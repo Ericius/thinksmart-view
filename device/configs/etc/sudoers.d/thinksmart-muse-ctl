@@ -1,0 +1,1 @@
+ubuntu ALL=(root) NOPASSWD: /usr/local/sbin/thinksmart-muse-ctl status, /usr/local/sbin/thinksmart-muse-ctl pair-status

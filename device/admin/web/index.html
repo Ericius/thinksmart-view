@@ -468,6 +468,13 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .ota-bar i { display: block; height: 100%; background: var(--accent); transition: width .25s ease; }
 .ota-notes { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); font-size: 13px; color: var(--muted); white-space: pre-wrap; max-height: 140px; overflow: auto; }
 .ota-logs { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); max-height: 120px; overflow: auto; }
+.muse-pair-box { margin-top: 12px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--accent); background: var(--acc-soft); color: var(--text); }
+.muse-ble { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 20px; font-weight: 700; color: var(--acc-ink); letter-spacing: 1px; margin: 6px 0; }
+.muse-inbox { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-height: 360px; overflow-y: auto; }
+.muse-msg { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); }
+.muse-msg-hd { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.muse-msg-hd b { color: var(--text); font-size: 13px; }
+.muse-msg-txt { font-size: 14px; color: var(--text); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ota-bk-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .ota-bk-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); font-size: 13px; color: var(--text); }
 .plg-sw {
@@ -809,6 +816,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
         <div class="cfg-tabs" id="cfgTabs" role="tablist" aria-label="设置分组">
           <button type="button" class="cfg-tab on" data-ctab="llm" role="tab"><svg class="i"><use href="#i-spark"/></svg>大模型</button>
           <button type="button" class="cfg-tab" data-ctab="voice" role="tab"><svg class="i"><use href="#i-mic"/></svg>语音</button>
+          <button type="button" class="cfg-tab" data-ctab="muse" role="tab" hidden><svg class="i"><use href="#i-spark"/></svg>Muse 云电脑</button>
           <button type="button" class="cfg-tab" data-ctab="apis" role="tab"><svg class="i"><use href="#i-cloud"/></svg>天气与搜索</button>
           <button type="button" class="cfg-tab" data-ctab="study" role="tab"><svg class="i"><use href="#i-eye"/></svg>学习视觉</button>
           <button type="button" class="cfg-tab" data-ctab="clash" role="tab"><svg class="i"><use href="#i-globe"/></svg>Clash 代理</button>
@@ -1397,6 +1405,10 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               </div>
             </div>
             <div class="note" id="wkHubSyncNote" hidden style="margin-top:10px">提示：语音网关唤醒词表尚未包含当前机身唤醒词，点一次下方「保存语音识别与合成配置」即可自动同步，让静默秒醒对「你好小智」立即生效。</div>
+            <div class="note" id="wkMuseNote" hidden style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <span id="wkMuseNoteTxt">Muse 专属第二唤醒词「你好缪斯」可在「Muse 云电脑」中开启</span>
+              <button type="button" class="btn sm" id="btnJumpMuseCfg">前往「Muse 云电脑」</button>
+            </div>
             <div class="sub-sec">
               <h3>对话静音挂断与退出口令</h3>
               <div class="cfg-grid" style="align-items:end">
@@ -1546,6 +1558,87 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <button class="btn sm" type="button" id="btnSaveFailoverNoProbe">仅保存开关/参数</button>
               <button class="btn solid" type="button" id="btnSaveFailover"><svg class="i s"><use href="#i-bolt"/></svg>实测连通并保存备用线路</button>
             </div>
+          </div>
+        </div>
+
+        <!-- 2.5 Muse 云电脑（双唤醒直连 Meta Muse Secure VM） -->
+        <div class="cfg-pane" id="cfgPane-muse" hidden>
+          <div class="card">
+            <div class="card-hd">
+              <h2>Muse 云电脑 · 专属第二唤醒词</h2>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto">
+                <span class="pill" id="museStatusPill"><i></i>读取中…</span>
+                <button class="btn sm" type="button" id="btnMuseRefresh"><svg class="i s"><use href="#i-refresh"/></svg>刷新状态</button>
+                <button class="btn sm tint" type="button" id="btnMuseTest"><svg class="i s"><use href="#i-bolt"/></svg>测试连通</button>
+              </div>
+            </div>
+            <p class="muted small" style="margin:6px 0 0">基于 Meta 官方开源 Linux Gadget SDK：普通唤醒词（你好小智 / 小爱同学 / 你好豆包 / 自定义）继续走上方全部大模型；喊<strong>「你好缪斯」</strong>直接将语音交给你的 Muse 云电脑后台执行，并与手机 Muse App 同步。</p>
+            <div style="margin-top:12px">
+              <label class="chk-card"><input type="checkbox" id="museWakeEn">启用「你好缪斯」Muse 专属第二唤醒词（无需占用常规 2 个唤醒词名额，热生效）</label>
+            </div>
+            <div class="note" id="museWakeGuide" style="margin-top:8px">读音与灵敏度优化：nǐ hǎo miù sī（已针对「你好缪斯」单独增强唤醒召回，长任务完成后将自动语音播报）</div>
+            <div class="test-msg" id="resMuseTest" style="margin-top:8px"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <h2>第 1 步：填入 SDK Token 与网络代理</h2>
+              <span class="sub" id="museTokenHint">尚未配置 SDK Token</span>
+            </div>
+            <p class="muted small" style="margin:6px 0 0">在浏览器登录 <strong>https://gadgets.muse.ai/settings/sdk-tokens</strong>，点击生成 <code>mgst_...</code> 开头的 SDK Token 并粘贴到下方（设备仅保存 <code>0600</code> 权限文件，不回显原文）。</p>
+            <div class="field" style="margin-top:12px">
+              <div class="sec-wrap">
+                <input class="inp" type="password" id="museSdkToken" autocomplete="off" placeholder="粘贴 mgst_ 开头的 48 位 SDK Token" spellcheck="false">
+                <button class="sec-eye" type="button" data-eye="museSdkToken" aria-label="显示或隐藏 SDK Token"><svg class="i s"><use href="#i-eye"/></svg></button>
+              </div>
+            </div>
+            <div class="act-bar">
+              <button class="btn solid sm" type="button" id="btnMuseSaveToken"><svg class="i s"><use href="#i-check"/></svg>保存 SDK Token</button>
+              <button class="btn sm bad" type="button" id="btnMuseClearToken" hidden>清除 Token</button>
+            </div>
+
+            <div class="sub-sec">
+              <h3>Muse 后台服务 HTTP 代理（需翻墙网络可填写 Mihomo，如 http://127.0.0.1:7890）</h3>
+              <div class="cfg-grid" style="align-items:end;margin-top:8px">
+                <label class="field">HTTP 代理地址（留空表示直连 Meta 服务器，不自动走 Mihomo）
+                  <input class="inp" type="url" id="museProxyUrl" placeholder="http://127.0.0.1:7890" spellcheck="false">
+                </label>
+                <div class="act-bar" style="margin-top:0">
+                  <button class="btn sm tint" type="button" id="btnMuseSaveProxy">保存代理并生效</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <h2>第 2 步：手机 Muse App 蓝牙配对绑定</h2>
+              <span class="sub" id="musePairSub">等待操作</span>
+            </div>
+            <p class="muted small" style="margin:6px 0 0">绑定步骤：在手机打开 <strong>Muse App</strong> → 右下角 <strong>Settings</strong> → <strong>Devices</strong> → <strong>Developer mode</strong> 开启 <strong>Allow community devices</strong> → 回到 Devices 点 <strong>Add Device</strong>，点击下方显示的设备名完成配对（配对完成后日常通信走 Wi-Fi，无需一直开蓝牙）。</p>
+            <div class="act-bar">
+              <button class="btn solid sm" type="button" id="btnMusePairStart">开启蓝牙配对（10 分钟）</button>
+              <button class="btn sm" type="button" id="btnMusePairStop" hidden>停止配对</button>
+              <button class="btn sm bad" type="button" id="btnMuseUnpair" hidden>解除配对</button>
+              <button class="btn sm" type="button" id="btnMuseRestart">重启 Muse 服务</button>
+            </div>
+            <div class="muse-pair-box" id="musePairBox" hidden>
+              <div class="small" style="font-weight:700">请在手机 Muse App 中选择此蓝牙设备：<span id="musePairRemain"></span></div>
+              <div class="muse-ble" id="museBleName">MuseGadget</div>
+              <div class="muted small" id="musePairMsg"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <h2>Muse 云端收件箱与任务记录</h2>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-left:auto">
+                <button class="btn sm" type="button" id="btnMuseInboxRefresh"><svg class="i s"><use href="#i-refresh"/></svg>刷新记录</button>
+                <button class="btn sm bad" type="button" id="btnMuseInboxClear"><svg class="i s"><use href="#i-trash"/></svg>清空记录</button>
+              </div>
+            </div>
+            <p class="muted small" style="margin:6px 0 0">记录通过「你好缪斯」发出的任务、后台完成后的自动语音播报摘要，以及 Muse 云端主动推送的提醒与闹钟。</p>
+            <div class="muse-inbox" id="museInboxList"><div class="empty">暂无 Muse 对话记录</div></div>
           </div>
         </div>
 
@@ -2602,13 +2695,19 @@ function applyAdminPluginViews(flags) {
     document.querySelectorAll(`[data-go="${v.id}"]`).forEach(el => { el.hidden = !ok; });
     if (!ok) dropFrame(v.id);
   }
-  const ctabMap = { clash: 'mihomo', study: 'study' };
+  const museOn = adminPluginFlags.muse === true;
+  const ctabMap = { clash: 'mihomo', study: 'study', muse: 'muse' };
   for (const [ctab, pid] of Object.entries(ctabMap)) {
     const btn = $('cfgTabs')?.querySelector(`[data-ctab="${ctab}"]`);
-    if (btn) btn.hidden = adminPluginFlags[pid] === false;
+    const on = pid === 'muse' ? museOn : adminPluginFlags[pid] !== false;
+    if (btn) btn.hidden = !on;
   }
-  if (typeof cfgUi === 'object' && cfgUi && ctabMap[cfgUi.tab] && adminPluginFlags[ctabMap[cfgUi.tab]] === false) {
-    if (typeof switchCfgTab === 'function') switchCfgTab('plugins', true);
+  const wkMuseNote = $('wkMuseNote');
+  if (wkMuseNote) wkMuseNote.hidden = !museOn;
+  if (typeof cfgUi === 'object' && cfgUi && ctabMap[cfgUi.tab]) {
+    const pid = ctabMap[cfgUi.tab];
+    const on = pid === 'muse' ? museOn : adminPluginFlags[pid] !== false;
+    if (!on && typeof switchCfgTab === 'function') switchCfgTab('plugins', true);
   }
   if (cur && !adminViewAllowed(cur)) show('cfg');
 }
@@ -2622,13 +2721,20 @@ function defaultView() {
   return firstVis ? firstVis.id : 'cfg';
 }
 function go(id) { if (location.hash !== '#' + id) location.hash = id; else show(id); }
+function adminCfgTabAllowed(tab) {
+  if (!adminPluginFlags || !Object.keys(adminPluginFlags).length) return true;
+  if (tab === 'clash') return adminPluginFlags.mihomo !== false;
+  if (tab === 'study') return adminPluginFlags.study !== false;
+  if (tab === 'muse') return adminPluginFlags.muse === true;
+  return true;
+}
 function show(id) {
   if (id === 'clash') {
     id = 'cfg';
     switchCfgTab('clash', true);
     try { history.replaceState(null, '', '#cfg'); } catch (e) {}
   } else if (id && id.startsWith('cfg-') && CFG_TABS.includes(id.slice(4))) {
-    const sub = id.slice(4);
+    const sub = adminCfgTabAllowed(id.slice(4)) ? id.slice(4) : 'plugins';
     id = 'cfg';
     switchCfgTab(sub, true);
     try { history.replaceState(null, '', '#cfg'); } catch (e) {}
@@ -2668,7 +2774,7 @@ function enterView(id) {
     toast('用家里局域网地址打开时，浏览器不让网页用手机的麦克风和摄像头：看画面、监听、文字留言都正常；要回话或录语音，请连上 VPS 节点用 https 地址。', '', null, 9000);
   }
   if (id === 'songs') { loadSongs(); loadNowPlaying(); }
-  if (id === 'cfg') { loadSettings(); if (cfgUi.tab === 'clash') clashEnter(); if (cfgUi.tab === 'plugins') loadPlugins(); if (cfgUi.tab === 'extra') loadOta(true); }
+  if (id === 'cfg') { loadSettings(); if (cfgUi.tab === 'clash') clashEnter(); if (cfgUi.tab === 'muse') loadMuse(true); if (cfgUi.tab === 'plugins') loadPlugins(); if (cfgUi.tab === 'extra') loadOta(true); }
   syncTimers();
 }
 function leaveView(id) {
@@ -2677,6 +2783,7 @@ function leaveView(id) {
     clashLeave();
     stopOtaPoll();
     stopCallLearnPoll();
+    stopMusePoll();
     stopQqQrPoll();
   }
   if (id === 'songs' || id === 'cfg') stopPreview();
@@ -3541,7 +3648,7 @@ function clashEnter() { openClashFull(); }
 function clashLeave() { clashStopTimers(); closeClashFull(); }
 
 /* ---------------- 设置（统一配置中心） ---------------- */
-const CFG_TABS = ['llm', 'voice', 'apis', 'study', 'plugins', 'clash', 'extra'];
+const CFG_TABS = ['llm', 'voice', 'muse', 'apis', 'study', 'plugins', 'clash', 'extra'];
 const EXTRA_SUBS = ['device', 'music', 'system', 'security'];
 let cfgState = null;
 const cfgUi = {
@@ -3643,6 +3750,10 @@ document.querySelector('[data-view="cfg"]').addEventListener('input', e => {
 
 function switchCfgTab(tab, skipEnter) {
   if (!CFG_TABS.includes(tab)) tab = 'llm';
+  if (!skipEnter && !adminCfgTabAllowed(tab)) {
+    toast('请先在「插件」中开启该功能后再进入');
+    tab = 'plugins';
+  }
   const prev = cfgUi.tab;
   cfgUi.tab = tab;
   try { sessionStorage.setItem('adm-cfg-tab', tab); } catch (e) {}
@@ -3652,7 +3763,15 @@ function switchCfgTab(tab, skipEnter) {
   if (prev !== tab) stopPreview();
   if (prev === 'extra' && tab !== 'extra') stopQqQrPoll();
   if (prev === 'llm' && tab !== 'llm') { stopCallLearnPoll(); }
+  if (prev === 'muse' && tab !== 'muse') {
+    stopMusePoll();
+    if ($('museSdkToken')) { $('museSdkToken').value = ''; $('museSdkToken').type = 'password'; }
+  }
   if (!skipEnter && cur === 'cfg' && tab === 'clash') clashEnter();
+  if (!skipEnter && cur === 'cfg' && tab === 'muse') {
+    setTestMsg('resMuseTest', '', '');
+    loadMuse(true);
+  }
   if (!skipEnter && cur === 'cfg' && tab === 'plugins') loadPlugins();
   if (!skipEnter && cur === 'cfg' && tab === 'extra') { loadBackupInfo(); loadOta(); }
   if (prev === 'extra' && tab !== 'extra') stopOtaPoll();
@@ -3773,7 +3892,7 @@ function setCfgDirty(g, on) {
 }
 (() => {
   const view = document.querySelector('[data-view="cfg"]');
-  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'devBri', 'devAutoBri', 'devVol', 'devAlarmVol', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']);
+  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'devBri', 'devAutoBri', 'devVol', 'devAlarmVol', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel', 'museWakeEn', 'museSdkToken', 'museProxyUrl']);
   const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnApplyTz', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg']);
   const onEdit = e => {
     const t = e.target;
@@ -4681,6 +4800,13 @@ function renderSettings(j, keep) {
   $('wkSound').value = ['zai', 'chime', 'off'].includes(wk.wake_sound) ? wk.wake_sound : 'zai';
   $('wkVerifyHub').checked = wk.wake_verify === 'hub';
   $('wkHubSyncNote').hidden = wk.hub_wakeup_synced !== false;
+  if ($('museWakeEn')) $('museWakeEn').checked = !!wk.muse_wake_enabled;
+  if ($('wkMuseNoteTxt')) {
+    const mLbl = wk.muse_wake_label || '你好缪斯';
+    $('wkMuseNoteTxt').textContent = wk.muse_wake_enabled
+      ? `已开启「${mLbl}」Muse 专属第二唤醒（普通唤醒词仍走当前大模型）`
+      : `可在「Muse 云电脑」中一键启用「${mLbl}」专属第二唤醒词（不占用上方 2 个名额）`;
+  }
   const kThr = wk.kws_threshold != null ? Number(wk.kws_threshold) : 0.25;
   $('wkThreshold').value = kThr.toFixed(2);
   $('wkThresholdVal').textContent = kThr.toFixed(2);
@@ -7234,6 +7360,7 @@ document.addEventListener('visibilitychange', () => {
   syncTimers();
   clearTimeout(clashHideT); clashHideT = 0;
   if (document.hidden) {
+    stopMusePoll();
     if (loggedIn && cur === 'cfg' && cfgUi.tab === 'clash' && !$('clashFull').hidden) {
       clashHideT = setTimeout(() => {
         clashHideT = 0;
@@ -7248,6 +7375,7 @@ document.addEventListener('visibilitychange', () => {
     if (cur === 'songs') { loadSongs(); loadNowPlaying(); }
     else if (cur === 'cfg') {
       if (cfgUi.tab === 'clash') { if ($('clashFull').hidden) refreshCfgOrClash(); }
+      else if (cfgUi.tab === 'muse') loadMuse(true);
       else if (!cfgDirty.size) refreshCfgOrClash();
       else loadSettings();
     }
@@ -7269,6 +7397,9 @@ function teardownBg() {
   stopPreview();
   stopCallLearnPoll();
   stopQqQrPoll();
+  stopMusePoll();
+  if ($('museSdkToken')) { $('museSdkToken').value = ''; $('museSdkToken').type = 'password'; }
+  setTestMsg('resMuseTest', '', '');
   if ($('qqQrBox')) $('qqQrBox').hidden = true;
   clearTimeout(jobT); jobT = 0;
   clearTimeout(reloadT); reloadT = 0;
@@ -7424,6 +7555,8 @@ function renderPlugins(data) {
         badgeHtml = `<span class="pill">已关闭（省约 ${esc(String(it.est_mb || 0))} MB）</span>`;
       } else if (it.active === false && it.id === 'tutor') {
         badgeHtml = `<span class="pill acc"><i></i>按需待命中</span>`;
+      } else if (it.active === false && it.id === 'muse' && on) {
+        badgeHtml = `<span class="pill acc"><i></i>待安装或待配对</span>`;
       } else {
         badgeHtml = on ? `<span class="pill ok"><i></i>已开启</span>` : `<span class="pill">已关闭</span>`;
       }
@@ -7752,6 +7885,289 @@ $('btnOtaSaveCfg').addEventListener('click', () => {
     use_local_proxy: $('otaProxySel').value === '1',
   };
   postOta({ action: 'config', config: cfg }, 'OTA 更新设置已保存');
+});
+
+// ==================== Muse 云电脑管理 ====================
+let _museData = null;
+let _musePollTimer = null;
+let _museSeq = 0;
+let _museFailCount = 0;
+
+function stopMusePoll() {
+  if (_musePollTimer) {
+    clearTimeout(_musePollTimer);
+    _musePollTimer = null;
+  }
+}
+
+function scheduleMusePoll(ms) {
+  stopMusePoll();
+  if (!document.hidden && loggedIn && cur === 'cfg' && cfgUi.tab === 'muse') {
+    _musePollTimer = setTimeout(() => { loadMuse(true); }, ms || 2000);
+  }
+}
+
+function renderMuse(j, silent) {
+  _museData = j;
+  _museFailCount = 0;
+  const plgOff = j.plugin_enabled === false;
+  const pill = $('museStatusPill');
+  let pillCls = 'pill';
+  let pillTxt = '未就绪';
+  if (plgOff) {
+    pillCls = 'pill warn';
+    pillTxt = 'Muse 插件未开启（请先在「插件」中启用）';
+  } else if (j.ctl_error) {
+    pillCls = 'pill bad';
+    pillTxt = j.ctl_error;
+  } else if (!j.installed) {
+    pillCls = 'pill warn';
+    pillTxt = 'SDK 未安装';
+  } else if (j.connected) {
+    pillCls = 'pill ok';
+    pillTxt = '已连上 Muse 云电脑' + (j.muse_name ? ' · ' + j.muse_name : '');
+  } else if (j.paired && j.service_active) {
+    pillCls = 'pill acc';
+    pillTxt = '已配对 · 正在连接云端…';
+  } else if (j.paired) {
+    pillCls = 'pill warn';
+    pillTxt = '已配对 · 后台服务未运行';
+  } else if (j.token_set && j.token_valid) {
+    pillCls = 'pill acc';
+    pillTxt = '已填 Token · 待手机蓝牙配对';
+  } else {
+    pillTxt = '第 1 步：请先填入 SDK Token';
+  }
+  pill.className = pillCls;
+  pill.innerHTML = '<i></i>' + esc(pillTxt);
+
+  for (const elId of ['museWakeEn', 'museSdkToken', 'btnMuseSaveToken', 'btnMuseClearToken', 'museProxyUrl', 'btnMuseSaveProxy', 'btnMusePairStop', 'btnMuseUnpair', 'btnMuseRestart', 'btnMuseTest', 'btnMuseInboxClear']) {
+    if ($(elId)) $(elId).disabled = plgOff;
+  }
+
+  $('museWakeEn').checked = !!j.muse_wake_enabled;
+  const mLbl = j.muse_wake_label || '你好缪斯';
+  if ($('wkMuseNoteTxt')) {
+    $('wkMuseNoteTxt').textContent = j.muse_wake_enabled
+      ? `已开启「${mLbl}」Muse 专属第二唤醒（普通唤醒词仍走当前大模型）`
+      : `可在「Muse 云电脑」中一键启用「${mLbl}」专属第二唤醒词（不占用上方 2 个名额）`;
+  }
+
+  $('museTokenHint').textContent = (j.token_set && j.token_valid)
+    ? `已配置有效 Token（${j.token_hint || 'mgst_****'}）`
+    : (j.token_set ? '已存在 Token 但格式无效，请重新填写' : '尚未配置 SDK Token');
+  $('btnMuseClearToken').hidden = !j.token_set;
+  if (!silent || document.activeElement !== $('museProxyUrl')) {
+    $('museProxyUrl').value = j.proxy_url || '';
+  }
+
+  const p = j.pairing || {};
+  const pActive = !plgOff && !!p.active;
+  const ble = p.ble_name || j.ble_name || '';
+  $('btnMusePairStart').disabled = plgOff || !j.installed || !j.token_valid || pActive;
+  $('btnMusePairStart').textContent = pActive ? '蓝牙配对进行中…' : (j.paired ? '重新蓝牙配对（10 分钟）' : '开启蓝牙配对（10 分钟）');
+  $('btnMusePairStop').hidden = !pActive;
+  $('btnMuseUnpair').hidden = !j.paired;
+
+  if (pActive) {
+    $('musePairSub').textContent = '蓝牙配对广播中';
+    $('musePairBox').hidden = false;
+    $('museBleName').textContent = ble || '正在生成设备名…';
+    const rem = Number(p.remaining_s || 0);
+    $('musePairRemain').textContent = rem > 0 ? `（剩余 ${Math.floor(rem / 60)} 分 ${rem % 60} 秒）` : '';
+    $('musePairMsg').textContent = p.message || '请在手机 Muse App 中添加上方设备名完成配对';
+    scheduleMusePoll(2000);
+  } else {
+    stopMusePoll();
+    const showHint = !plgOff && !!(p.message && p.state && p.state !== 'idle');
+    $('musePairBox').hidden = !showHint;
+    if (showHint) {
+      $('museBleName').textContent = ble || 'MuseGadget';
+      $('musePairRemain').textContent = '';
+      $('musePairMsg').textContent = p.message;
+    }
+    $('musePairSub').textContent = plgOff
+      ? 'Muse 插件未开启（请先在「插件」中启用）'
+      : (j.paired
+        ? `已绑定设备 ${ble || j.node_id || ''} · 已挂工具 ${Number(j.commands_count || 0)} 个`
+        : '尚未绑定手机 Muse 账号');
+  }
+
+  const rawInbox = Array.isArray(j.inbox) ? j.inbox : [];
+  const terminalReplies = new Set(rawInbox.filter(it => it && it.reply_to && (it.status === 'done' || it.status === 'error')).map(it => it.reply_to));
+  const inbox = rawInbox.filter(it => !(it && it.status === 'running' && it.reply_to && terminalReplies.has(it.reply_to)));
+  if (!inbox.length) {
+    $('museInboxList').innerHTML = `<div class="empty">${plgOff ? 'Muse 插件未开启' : '暂无 Muse 对话记录（启用唤醒词后说「你好缪斯 + 任务」即可开始）'}</div>`;
+  } else {
+    $('museInboxList').innerHTML = inbox.map(it => {
+      const who = it.role === 'user' ? '我对 Muse 说' : 'Muse 回复 / 通知';
+      const stMap = { sent: '已发送', done: '已完成', running: '后台运行中', error: '执行失败', notify: '云端主动播报', alarm: '已设提醒' };
+      const stTxt = stMap[it.status] || it.status || '';
+      const tm = it.at ? new Date(it.at * 1000).toLocaleString() : '';
+      const cleanTxt = String(it.text || '').replace(/\[\[hatch_widget:[\s\S]*?\]\]/g, '').trim() || String(it.text || '');
+      return `<div class="muse-msg"><div class="muse-msg-hd"><b>${esc(who)}</b>${stTxt ? `<span>· ${esc(stTxt)}</span>` : ''}<span style="margin-left:auto">${esc(tm)}</span></div><div class="muse-msg-txt">${esc(cleanTxt)}</div></div>`;
+    }).join('');
+  }
+}
+
+async function loadMuse(silent) {
+  const seq = ++_museSeq;
+  try {
+    const j = await api('api/muse/status', { timeout: 12000 });
+    if (seq !== _museSeq) return;
+    renderMuse(j, silent);
+  } catch (e) {
+    if (seq !== _museSeq) return;
+    if (silent && _museData?.pairing?.active && _museFailCount < 5) {
+      _museFailCount += 1;
+      scheduleMusePoll(Math.min(8000, 2000 + _museFailCount * 1500));
+      return;
+    }
+    stopMusePoll();
+    if ($('museStatusPill')) {
+      $('museStatusPill').className = 'pill bad';
+      $('museStatusPill').innerHTML = '<i></i>读取失败';
+    }
+    if (!silent) {
+      setTestMsg('resMuseTest', '✕ 读取 Muse 状态失败：' + (e.message || '网络异常'), 'bad');
+      toast('读取 Muse 状态失败：' + e.message);
+    }
+  }
+}
+
+$('btnJumpMuseCfg')?.addEventListener('click', () => {
+  switchCfgTab('muse', false);
+});
+$('btnMuseRefresh')?.addEventListener('click', () => loadMuse(false));
+$('btnMuseInboxRefresh')?.addEventListener('click', () => loadMuse(false));
+$('btnMuseTest')?.addEventListener('click', async e => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  setTestMsg('resMuseTest', '正在探测 Muse 云电脑连接…', '');
+  try {
+    const j = await api('api/muse/test', { method: 'POST', json: {}, timeout: 12000 });
+    setTestMsg('resMuseTest', '✓ ' + (j.message || '连接正常'), 'ok');
+    loadMuse(true);
+  } catch (err) {
+    setTestMsg('resMuseTest', '✕ ' + err.message, 'bad');
+  } finally {
+    b.disabled = false;
+  }
+});
+$('museWakeEn')?.addEventListener('change', async e => {
+  const chk = e.currentTarget;
+  const want = !!chk.checked;
+  chk.disabled = true;
+  try {
+    const j = await api('api/muse/config', { method: 'POST', json: { muse_wake_enabled: want }, timeout: 15000 });
+    if (typeof cfgState === 'object' && cfgState && cfgState.voice && cfgState.voice.wakeup) {
+      cfgState.voice.wakeup.muse_wake_enabled = !!j.muse_wake_enabled;
+    }
+    renderMuse(j, true);
+    toast(j.note || (want ? '已开启「你好缪斯」专属唤醒' : '已关闭「你好缪斯」专属唤醒'));
+  } catch (err) {
+    chk.checked = !want;
+    toast('切换失败：' + err.message);
+  } finally {
+    chk.disabled = false;
+  }
+});
+$('museSdkToken')?.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    $('btnMuseSaveToken')?.click();
+  }
+});
+$('btnMuseSaveToken')?.addEventListener('click', async e => {
+  const tok = $('museSdkToken').value.trim();
+  if (!tok) { toast('请先粘贴 mgst_ 开头的 SDK Token'); $('museSdkToken').focus(); return; }
+  const b = e.currentTarget; b.disabled = true;
+  try {
+    const j = await api('api/muse/token', { method: 'POST', json: { token: tok }, timeout: 30000 });
+    $('museSdkToken').value = '';
+    $('museSdkToken').type = 'password';
+    renderMuse(j, false);
+    toast(j.note || 'SDK Token 已保存');
+  } catch (err) {
+    toast('保存失败：' + err.message);
+  } finally { b.disabled = false; }
+});
+$('btnMuseClearToken')?.addEventListener('click', async e => {
+  if (!confirm('确认清除已保存的 Muse SDK Token 吗？')) return;
+  const b = e.currentTarget; b.disabled = true;
+  try {
+    const j = await api('api/muse/token', { method: 'POST', json: { clear: true }, timeout: 25000 });
+    setTestMsg('resMuseTest', '', '');
+    renderMuse(j, false);
+    toast(j.note || '已清除 SDK Token');
+  } catch (err) {
+    toast('清除失败：' + err.message);
+  } finally { b.disabled = false; }
+});
+$('btnMuseSaveProxy')?.addEventListener('click', async e => {
+  const px = $('museProxyUrl').value.trim();
+  const b = e.currentTarget; b.disabled = true;
+  try {
+    const j = await api('api/muse/config', { method: 'POST', json: { proxy_url: px }, timeout: 30000 });
+    renderMuse(j, false);
+    toast(j.note || 'Muse 代理配置已更新');
+  } catch (err) {
+    toast('保存代理失败：' + err.message);
+  } finally { b.disabled = false; }
+});
+$('btnMusePairStart')?.addEventListener('click', async e => {
+  const b = e.currentTarget; b.disabled = true;
+  try {
+    const j = await api('api/muse/pair', { method: 'POST', json: { action: 'start' }, timeout: 30000 });
+    renderMuse(j, false);
+    toast(j.note || '已开启蓝牙配对');
+  } catch (err) {
+    toast('开启配对失败：' + err.message);
+    b.disabled = false;
+  }
+});
+$('btnMusePairStop')?.addEventListener('click', async e => {
+  const b = e.currentTarget; b.disabled = true;
+  try {
+    const j = await api('api/muse/pair', { method: 'POST', json: { action: 'stop' }, timeout: 15000 });
+    renderMuse(j, false);
+    toast(j.note || '已停止蓝牙配对');
+  } catch (err) {
+    toast('停止失败：' + err.message);
+  } finally { b.disabled = false; }
+});
+$('btnMuseUnpair')?.addEventListener('click', async e => {
+  if (!confirm('确认解除当前设备与手机 Muse 账号的绑定吗？')) return;
+  const b = e.currentTarget; b.disabled = true;
+  try {
+    const j = await api('api/muse/pair', { method: 'POST', json: { action: 'unpair' }, timeout: 30000 });
+    setTestMsg('resMuseTest', '', '');
+    renderMuse(j, false);
+    toast(j.note || '已解除 Muse 配对');
+  } catch (err) {
+    toast('解绑失败：' + err.message);
+  } finally { b.disabled = false; }
+});
+$('btnMuseRestart')?.addEventListener('click', async e => {
+  const b = e.currentTarget; b.disabled = true;
+  try {
+    const j = await api('api/muse/pair', { method: 'POST', json: { action: 'restart' }, timeout: 30000 });
+    renderMuse(j, false);
+    toast(j.note || 'Muse 服务已重启');
+  } catch (err) {
+    toast('重启失败：' + err.message);
+  } finally { b.disabled = false; }
+});
+$('btnMuseInboxClear')?.addEventListener('click', async e => {
+  if (!confirm('确认清空全部 Muse 收件箱记录吗？')) return;
+  const b = e.currentTarget; b.disabled = true;
+  try {
+    const j = await api('api/muse/inbox/clear', { method: 'POST', json: {}, timeout: 10000 });
+    renderMuse(j, false);
+    toast(j.note || '已清空记录');
+  } catch (err) {
+    toast('清空失败：' + err.message);
+  } finally { b.disabled = false; }
 });
 
 buildNav();

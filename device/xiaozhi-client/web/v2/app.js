@@ -761,10 +761,10 @@ function dayText(t) {
   const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - today) / 86400000);
   return { '-1': '昨天', 0: '今天', 1: '明天', 2: '后天' }[days] || `${d.getMonth() + 1}月${d.getDate()}日 星期${WEEK[d.getDay()]}`;
 }
-let holdTimer = null, pttSeq = 0, pttCurSeq = 0;
+let holdTimer = null, pttSeq = 0, pttCurSeq = 0, pttCurPid = '';
 function cancelMicHold() {
   if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
-  if (ui.ptt) { const s = pttCurSeq; pttEnd(); post('/api/ptt/stop', { seq: s }); }
+  if (ui.ptt) { const s = pttCurSeq, pid = pttCurPid; pttCurPid = ''; pttEnd(); post('/api/ptt/stop', { seq: s, press_id: pid }); }
 }
 function renderAlarms() {
   const a = ui.alarms;
@@ -2541,8 +2541,9 @@ $('btnMic').addEventListener('pointerdown', e => {
   holdTimer = setTimeout(() => {
     holdTimer = null;
     pttCurSeq = ++pttSeq;
+    pttCurPid = `xz-${Date.now()}-${pttCurSeq}`;
     pttStart();
-    post('/api/ptt/start', { seq: pttCurSeq });
+    post('/api/ptt/start', { seq: pttCurSeq, press_id: pttCurPid });
   }, 350);
 });
 function release() {
@@ -2551,9 +2552,10 @@ function release() {
     holdTimer = null;
     post('/api/wake');
   } else if (ui.ptt) {
-    const s = pttCurSeq;
+    const s = pttCurSeq, pid = pttCurPid;
+    pttCurPid = '';
     pttEnd();
-    post('/api/ptt/stop', { seq: s });
+    post('/api/ptt/stop', { seq: s, press_id: pid });
   }
 }
 $('btnMic').addEventListener('pointerup', release);

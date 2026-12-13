@@ -404,7 +404,7 @@ async def send_tts_message(conn: "ConnectionHandler", state, text=None):
     await conn.websocket.send(json.dumps(message))
 
 
-async def send_stt_message(conn: "ConnectionHandler", text, *, gen=None):
+async def send_stt_message(conn: "ConnectionHandler", text, *, gen=None, route=None):
     """发送 STT 状态消息"""
     if getattr(conn, "client_abort", False) or turn_gen.stale(conn, gen):
         return
@@ -439,6 +439,8 @@ async def send_stt_message(conn: "ConnectionHandler", text, *, gen=None):
     cur_m = (getattr(conn, "hub_route", None) or {}).get("current") or getattr(conn, "llm_model_name", None)
     if isinstance(cur_m, str) and cur_m:
         stt_msg["model"] = cur_m
+    if isinstance(route, str) and route:
+        stt_msg["route"] = route
     await conn.websocket.send(json.dumps(stt_msg))
     if getattr(conn, "client_abort", False) or turn_gen.stale(conn, gen):
         return

@@ -169,6 +169,8 @@ class ConnectionHandler:
         self.client_is_speaking = False
         self.client_listen_mode = "auto"
         self.client_aec = False  # 是否启用了服务端AEC
+        self._wake_route = "default"
+        self._muse_task = None
 
         # 线程任务相关
         self.loop = None  # 在 handle_connection 中获取运行中的事件循环
@@ -1872,6 +1874,10 @@ class ConnectionHandler:
             hub_connections.unregister(self)
             llm_router.on_conn_close(self)
             await asyncio.to_thread(chat_history.sync_all, self)
+
+            if getattr(self, "_muse_task", None) and not self._muse_task.done():
+                self._muse_task.cancel()
+                self._muse_task = None
 
             # 清理 VAD 连接资源
             if (

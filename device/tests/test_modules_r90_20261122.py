@@ -148,7 +148,7 @@ class TestR90Streamlining(unittest.TestCase):
     def test_05_study_merged_into_focus_and_messages_hidden_from_dock(self):
         apps_j = json.loads(_p('/usr/local/share/thinksmart-home/apps.json').read_text('utf-8'))
         apps = apps_j['apps']
-        self.assertEqual(len(apps), 10)   # 2026-12-03：新增「工具箱」，第 10 个
+        self.assertEqual(len(apps), 11)   # 包含工具箱与 Muse 入口
         by_id = {a['id']: a for a in apps}
         self.assertEqual(by_id['tools']['title'], '工具箱')
         self.assertEqual(by_id['focus']['title'], '专注睡眠')

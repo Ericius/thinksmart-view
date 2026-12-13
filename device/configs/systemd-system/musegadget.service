@@ -1,0 +1,25 @@
+[Unit]
+Description=Meta Muse Gadget SDK Daemon (ThinkSmart View Cloud Bridge)
+After=network-online.target bluetooth.service
+Wants=network-online.target
+ConditionPathExists=/opt/musegadget/venv/bin/python
+ConditionPathExists=/var/lib/musegadget/sdk_token
+ConditionPathExists=/var/lib/musegadget/pairing.json
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Environment=PYTHONDONTWRITEBYTECODE=1
+RuntimeDirectory=musegadget
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStartPre=/bin/rm -f /run/musegadget/musegadget.sock
+ExecStart=/opt/musegadget/venv/bin/python -B -m musegadget run --run-as musegadget
+ExecStartPost=/usr/local/sbin/thinksmart-muse-ctl _fix-sock
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -83,7 +83,7 @@ class PluginCenterTests(unittest.TestCase):
 
     def test_01_catalog_presets_and_fail_open_defaults(self):
         cfg = self._with_tmp_cfg()
-        self.assertEqual(len(self.tp.PLUGIN_SPECS), 16)
+        self.assertEqual(len(self.tp.PLUGIN_SPECS), 17)
         self.assertEqual([g['id'] for g in self.tp.PLUGIN_GROUPS], ['services', 'toolbox', 'focus_sleep', 'family'])
         self.assertEqual(self.tp.PLUGIN_PRESETS, ())
         self.assertEqual(self.tp.PRESET_BY_ID, {})
@@ -91,20 +91,24 @@ class PluginCenterTests(unittest.TestCase):
         self.assertFalse(cfg.exists())
 
         all_ids = {s['id'] for s in self.tp.PLUGIN_SPECS}
+        self.assertIn('muse', all_ids)
         for locked in ('qqmusic', 'messages', 'weather', 'calendar'):
             self.assertNotIn(locked, all_ids)
             self.assertTrue(self.tp.is_plugin_enabled(locked))
 
-        # Fail-open: all 15 leaf plugins + 2 group summary keys enabled when file missing or corrupt
+        # Fail-open for core plugins (muse defaults OFF until explicitly enabled)
         flags = self.tp.effective_flags()
         self.assertEqual(set(flags.keys()), all_ids | set(self.tp.GROUP_ALIASES.keys()))
-        self.assertTrue(all(flags.values()))
+        self.assertFalse(flags['muse'])
+        self.assertTrue(all(v for k, v in flags.items() if k != 'muse'))
         self.assertEqual(self.tp.disabled_mcp_tools(), set())
 
-        # Corrupt JSON still fails open
+        # Corrupt JSON preserves default flags cleanly
         cfg.write_text('{broken json', encoding='utf-8')
         self.tp._CACHE.update({'path': '', 'sig': None, 'flags': None})
-        self.assertTrue(all(self.tp.effective_flags().values()))
+        bad_flags = self.tp.effective_flags()
+        self.assertFalse(bad_flags['muse'])
+        self.assertTrue(all(v for k, v in bad_flags.items() if k != 'muse'))
 
     def test_02_parent_cascade_group_aliases_and_redline_guard(self):
         cfg = self._with_tmp_cfg()
@@ -360,6 +364,7 @@ class PluginCenterTests(unittest.TestCase):
             _resolve('/usr/local/bin/thinksmart-home.py', 'home/thinksmart-home.py'),
             _resolve('/usr/local/bin/thinksmart-intercom.py', 'intercom/thinksmart-intercom.py'),
             _resolve('/opt/thinksmart/client/current/thinksmart_client/plugins.py', 'xiaozhi-client/thinksmart_client/plugins.py'),
+            _resolve('/opt/thinksmart/client/current/thinksmart_client/muse_api.py', 'xiaozhi-client/thinksmart_client/muse_api.py'),
             _resolve('/opt/thinksmart/client/current/thinksmart_client/app.py', 'xiaozhi-client/thinksmart_client/app.py'),
             _resolve('/opt/thinksmart/client/current/thinksmart_client/web.py', 'xiaozhi-client/thinksmart_client/web.py'),
             _resolve('/opt/thinksmart/client/current/thinksmart_client/mcp.py', 'xiaozhi-client/thinksmart_client/mcp.py'),
@@ -369,7 +374,7 @@ class PluginCenterTests(unittest.TestCase):
             ast.parse(p.read_text(encoding='utf-8'), filename=str(p))
 
         apps = json.loads(_resolve('/usr/local/share/thinksmart-home/apps.json', 'home/web/apps.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(apps['apps']), 10)
+        self.assertEqual(len(apps['apps']), 11)
 
         v2_html = _resolve('/opt/thinksmart/client/current/web/v2/index.html', 'xiaozhi-client/web/v2/index.html').read_text(encoding='utf-8')
         expected_secs = ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'plugins', 'sys']

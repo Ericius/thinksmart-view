@@ -1,0 +1,5 @@
+{
+  "description": "Read the user's ThinkSmart View smart display local wall-clock time and IANA timezone.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "time"],
+  "timeout_ms": 5000
+}

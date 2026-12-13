@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Reverse-control commands invoked by Meta Muse VM via musegadget (/etc/musegadget/commands.d).
+
+Runs as the unprivileged `musegadget` account (no shell, no sudo). Communicates with
+`thinksmart-client` strictly over loopback HTTP (bypassing any proxy env vars) and
+logs notifications/reminders into `/var/lib/thinksmart-muse/inbox.json`.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+for _sys_dir in ("/usr/local/bin", str(Path(__file__).resolve().parent)):
+    if os.path.isdir(_sys_dir) and _sys_dir not in sys.path:
+        sys.path.append(_sys_dir)
+
+try:
+    import thinksmart_tz
+except Exception:
+    thinksmart_tz = None
+
+try:
+    import thinksmart_plugins as _plugins
+except Exception:
+    _plugins = None
+
+DEFAULT_CLIENT_HTTP = "http://127.0.0.1:8090"
+DEFAULT_INBOX_PATH = "/var/lib/thinksmart-muse/inbox.json"
+MAX_INBOX_ITEMS = 50
+MAX_STDIN_BYTES = 65536
+MAX_HTTP_RESP_BYTES = 65536
+MAX_SPEAK_CHARS = 195
+_TIME_HHMMSS_RE = re.compile(r"^(\d{1,2}:\d{2}):\d{2}$")
+_WIDGET_RE = re.compile(r"\[\[hatch_widget:[\s\S]*?\]\]")
+_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
+_UNCLOSED_CODE_RE = re.compile(r"```[\s\S]*$")
+_MD_IMG_RE = re.compile(r"!\[([^\]]*)\]\([^)\s]*\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+_URL_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'*+,;=%]+", re.IGNORECASE)
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s+[^<>]*)?>")
+_KIND_LABELS = {"alarm": "闹钟", "reminder": "提醒", "timer": "计时"}
+
+
+def _clean_for_display(text: str) -> str:
+    s = _WIDGET_RE.sub("", str(text or ""))
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    return s.strip()
+
+
+def _clean_for_tts(text: str, max_chars: int = MAX_SPEAK_CHARS) -> str:
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    s = _WIDGET_RE.sub("", s)
+    s = _CODE_BLOCK_RE.sub(" 代码片段已跳过 ", s)
+    s = _UNCLOSED_CODE_RE.sub(" 代码片段已跳过 ", s)
+    s = _MD_IMG_RE.sub(lambda m: m.group(1) or "", s)
+    s = _MD_LINK_RE.sub(r"\1", s)
+    s = _URL_RE.sub("", s)
+    s = _HTML_TAG_RE.sub("", s)
+    s = re.sub(r"(?m)^#{1,6}\s*", "", s)
+    s = re.sub(r"(?m)^\s*[-*+•]\s+", "", s)
+    s = re.sub(r"[`*_~>|]+", "", s)
+    s = re.sub(r"(?<![。！？!?.；;：:，,])\s*\n+\s*", "。", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if len(s) > max_chars:
+        tail = "……完整内容请看收件箱"
+        keep = max(20, max_chars - len(tail))
+        s = s[:keep].rstrip("，,。.；;：:、 ") + tail
+    return s
+
+
+def _client_http() -> str:
+    return (os.environ.get("THINKSMART_CLIENT_HTTP") or DEFAULT_CLIENT_HTTP).strip().rstrip("/") or DEFAULT_CLIENT_HTTP
+
+
+def _inbox_path() -> Path:
+    return Path((os.environ.get("THINKSMART_MUSE_INBOX") or DEFAULT_INBOX_PATH).strip() or DEFAULT_INBOX_PATH)
+
+
+def _plugin_enabled(name: str) -> bool:
+    if _plugins is None:
+        return False
+    try:
+        return bool(_plugins.is_plugin_enabled(name))
+    except Exception:
+        return False
+
+
+def _append_inbox(role: str, text: str, status: str, source: str = "cloud") -> bool:
+    msg = _clean_for_display(text)
+    if not msg:
+        return False
+    p = _inbox_path()
+    try:
+        parent = p.parent
+        if parent.is_symlink():
+            return False
+        parent.mkdir(mode=0o775, parents=True, exist_ok=True)
+        if parent.is_symlink() or p.is_symlink():
+            return False
+        lock_p = parent / ".inbox.lock"
+        if lock_p.is_symlink():
+            return False
+        o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+        try:
+            lfd = os.open(lock_p, os.O_CREAT | os.O_RDWR | o_nofollow, 0o660)
+            with contextlib.suppress(OSError):
+                if (os.fstat(lfd).st_mode & 0o060) != 0o060:
+                    os.chmod(lock_p, 0o660)
+        except PermissionError:
+            lfd = os.open(lock_p, os.O_RDONLY | o_nofollow)
+        try:
+            fcntl.flock(lfd, fcntl.LOCK_EX)
+            items: list[dict] = []
+            try:
+                st = os.lstat(p)
+            except FileNotFoundError:
+                st = None
+            if st is not None and stat.S_ISREG(st.st_mode):
+                try:
+                    rfd = os.open(p, os.O_RDONLY | o_nofollow)
+                    with os.fdopen(rfd, "r", encoding="utf-8") as rf:
+                        loaded = json.loads(rf.read())
+                    if isinstance(loaded, list):
+                        items = [x for x in loaded if isinstance(x, dict)]
+                except FileNotFoundError:
+                    items = []
+                except ValueError:
+                    items = []
+            items.append({
+                "id": uuid.uuid4().hex[:12],
+                "at": int(time.time()),
+                "role": str(role)[:16],
+                "status": str(status)[:24],
+                "source": str(source)[:24],
+                "text": msg[:4000],
+            })
+            items = items[-MAX_INBOX_ITEMS:]
+            payload = json.dumps(items, ensure_ascii=False, indent=2)
+            fd, tmp_name = tempfile.mkstemp(dir=str(parent), prefix=".inbox.", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as tf:
+                    tf.write(payload)
+                    tf.flush()
+                    os.fsync(tf.fileno())
+                with contextlib.suppress(OSError):
+                    os.chmod(tmp_name, 0o664)
+                os.replace(tmp_name, p)
+            except Exception:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_name)
+                raise
+            return True
+        finally:
+            with contextlib.suppress(OSError):
+                fcntl.flock(lfd, fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                os.close(lfd)
+    except OSError:
+        return False
+
+
+def _post_local_json(path: str, payload: dict, timeout: float = 5.0) -> tuple[int, dict]:
+    url = _client_http() + path
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-TS-Internal": "1",
+        },
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read(MAX_HTTP_RESP_BYTES + 1)[:MAX_HTTP_RESP_BYTES].decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw.strip() else {}
+            return int(getattr(resp, "status", 200)), data if isinstance(data, dict) else {"raw": raw}
+    except urllib.error.HTTPError as exc:
+        raw = exc.read(MAX_HTTP_RESP_BYTES + 1)[:MAX_HTTP_RESP_BYTES].decode("utf-8", errors="replace")
+        try:
+            data = json.loads(raw)
+        except Exception:
+            data = {"ok": False, "error": raw or f"HTTP {exc.code}"}
+        return int(exc.code), data if isinstance(data, dict) else {"ok": False, "error": str(exc)}
+    except Exception as exc:
+        return 0, {"ok": False, "error": f"thinksmart-client unreachable: {exc}"}
+
+
+def _read_stdin_json() -> dict:
+    raw = sys.stdin.read(MAX_STDIN_BYTES + 1)
+    if len(raw) > MAX_STDIN_BYTES:
+        raise ValueError("parameters payload too large")
+    if not raw or not raw.strip():
+        return {}
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("parameters must be a JSON object")
+    return data
+
+
+def _cmd_notify(params: dict) -> tuple[int, dict]:
+    text = params.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return 1, {"ok": False, "error": "text is required"}
+    title = params.get("title")
+    title_s = _clean_for_display(title)[:60] if isinstance(title, str) and title.strip() else ""
+    body_s = _clean_for_display(text)[:400]
+    if not body_s and not title_s:
+        return 0, {"ok": True, "queued": False, "logged": False}
+    display_spoken = f"{title_s}：{body_s}" if (title_s and body_s) else (body_s or title_s)
+    logged = _append_inbox("muse", display_spoken, "notify", source="cloud")
+    tts_text = _clean_for_tts(display_spoken, max_chars=MAX_SPEAK_CHARS) or display_spoken[:MAX_SPEAK_CHARS]
+    st, data = _post_local_json("/api/voice/say", {"text": tts_text, "tag": "muse-notify"})
+    if 200 <= st < 300 and data.get("ok"):
+        return 0, {"ok": True, "queued": bool(data.get("queued", True)), "logged": logged}
+    return 1, {"ok": False, "logged": logged, "error": str(data.get("error") or f"HTTP {st}")}
+
+
+def _cmd_alarm(params: dict) -> tuple[int, dict]:
+    if not _plugin_enabled("alarms"):
+        return 1, {"ok": False, "disabled": True, "error": "alarms plugin is disabled"}
+    raw_label = params.get("label")
+    if not isinstance(raw_label, str) or not raw_label.strip():
+        return 1, {"ok": False, "error": "label must be a non-empty string"}
+    label = raw_label.strip()[:60]
+    raw_kind = params.get("kind")
+    if raw_kind is None:
+        kind = "reminder"
+    elif isinstance(raw_kind, str):
+        kind = raw_kind.strip().lower() or "reminder"
+    else:
+        return 1, {"ok": False, "error": "kind must be a string"}
+    if kind not in ("reminder", "alarm", "timer"):
+        return 1, {"ok": False, "error": "kind must be reminder, alarm, or timer"}
+    payload: dict[str, object] = {"kind": kind, "label": label}
+    for s_key in ("say", "time", "date"):
+        if s_key in params and params[s_key] is not None and params[s_key] != "":
+            val = params[s_key]
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{s_key} must be a string"}
+            sval = val.strip()
+            if s_key == "time":
+                m_hhmm = _TIME_HHMMSS_RE.fullmatch(sval)
+                if m_hhmm:
+                    sval = m_hhmm.group(1)
+            payload[s_key] = sval[:240]
+    for key in ("hours", "minutes", "seconds", "days_from_today", "repeat", "weekdays", "month_day"):
+        if key in params and params[key] is not None and params[key] != "":
+            payload[key] = params[key]
+    st, data = _post_local_json("/api/alarms/create", payload)
+    if 200 <= st < 300 and data.get("ok"):
+        item = data.get("item") if isinstance(data.get("item"), dict) else {}
+        raw_when = item.get("when")
+        raw_at = item.get("at")
+        when_s = (
+            str(raw_when).strip()
+            if isinstance(raw_when, str) and raw_when.strip()
+            else (
+                str(raw_at).strip()
+                if isinstance(raw_at, str) and raw_at.strip()
+                else str(payload.get("time") or "")
+            )
+        )
+        kind_cn = _KIND_LABELS.get(kind, kind)
+        _append_inbox("muse", f"已设置{kind_cn}「{label}」{(' · ' + when_s) if when_s else ''}", "alarm", source="cloud")
+        return 0, {"ok": True, "item": item}
+    return 1, {"ok": False, "error": str(data.get("error") or f"HTTP {st}")}
+
+
+def _cmd_time(_params: dict) -> tuple[int, dict]:
+    if thinksmart_tz is not None:
+        info = thinksmart_tz.format_tz_info()
+        return 0, {
+            "ok": True,
+            "iso": info.get("local_iso"),
+            "timezone": info.get("timezone"),
+            "tz_name": info.get("label"),
+            "utc_offset": info.get("offset"),
+        }
+    from datetime import datetime
+    now_dt = datetime.now().astimezone()
+    return 0, {
+        "ok": True,
+        "iso": now_dt.isoformat(timespec="seconds"),
+        "timezone": str(now_dt.tzinfo or "local"),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 1 or args[0] not in ("notify", "alarm", "time"):
+        print(json.dumps({"ok": False, "error": "usage: thinksmart-muse-hook {notify|alarm|time}"}), flush=True)
+        return 2
+    subcmd = args[0]
+    try:
+        if not _plugin_enabled("muse"):
+            print(json.dumps({"ok": False, "disabled": True, "error": "muse plugin is disabled"}, ensure_ascii=False), flush=True)
+            return 1
+        try:
+            params = _read_stdin_json()
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": f"invalid stdin JSON: {exc}"}, ensure_ascii=False), flush=True)
+            return 1
+        if subcmd == "notify":
+            rc, out = _cmd_notify(params)
+        elif subcmd == "alarm":
+            rc, out = _cmd_alarm(params)
+        else:
+            rc, out = _cmd_time(params)
+        print(json.dumps(out, ensure_ascii=False), flush=True)
+        return rc
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": f"hook error: {exc}"}, ensure_ascii=False), flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

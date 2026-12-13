@@ -1,0 +1,1118 @@
+#!/usr/bin/env python3
+"""Privileged control helper for Meta Muse Gadget SDK (ThinkSmart View).
+
+Invoked strictly via sudoers subcommands by thinksmart-admin. Never echoes raw
+tokens or credentials, never restarts audio or tunnel units.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import grp
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+for _bin_dir in ("/usr/local/bin", str(Path(__file__).resolve().parent.parent / "bin")):
+    if os.path.isdir(_bin_dir) and _bin_dir not in sys.path:
+        sys.path.append(_bin_dir)
+try:
+    import thinksmart_plugins as _plugins
+except Exception:
+    _plugins = None
+
+DEFAULT_VENV_DIR = "/opt/musegadget/venv"
+DEFAULT_STATE_DIR = "/var/lib/musegadget"
+DEFAULT_RUN_DIR = "/run/musegadget"
+DEFAULT_CTL_RUN_DIR = "/run/thinksmart-muse-ctl"
+DEFAULT_COMMANDS_DIR = "/etc/musegadget/commands.d"
+DEFAULT_PROXY_CONF = "/etc/systemd/system/musegadget.service.d/proxy.conf"
+DEFAULT_SERVICE_NAME = "musegadget.service"
+
+_SDK_TOKEN_RE = re.compile(r"^mgst_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
+_SDK_TOKEN_EXTRACT_RE = re.compile(r"(?:^|[\s='\"`])(mgst_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])(?:$|[\s'\"`])")
+_MGST_FRAG_RE = re.compile(r"mgst_[^\s'\"`=;]+")
+_BLE_NAME_RE = re.compile(r"\b(MuseGadget[A-Za-z0-9_-]+)\b")
+_REDACT_BEARER_RE = re.compile(r"(Bearer\s+)[^\s'\"]+", re.I)
+_REDACT_URL_CRED_RE = re.compile(r"(https?://)[^/\s@]+@")
+_REDACT_JSON_TOK_RE = re.compile(r'("(?:access_token|refresh_token|sdk_token)"\s*:\s*")[^"]+(")', re.I)
+PAIR_UNIT_NAME = "thinksmart-muse-pair.service"
+ALLOWED_SOCK_CMDS = (
+    "status",
+    "set-token",
+    "clear-token",
+    "set-proxy",
+    "pair-start",
+    "pair-status",
+    "pair-stop",
+    "unpair",
+    "service-restart",
+    "doctor",
+)
+_PAIR_TIMEOUT_S = 600
+
+
+def _allow_env_overrides() -> bool:
+    if os.environ.get("SUDO_UID") or os.environ.get("SUDO_USER"):
+        return False
+    if os.geteuid() == 0 and os.environ.get("INVOCATION_ID"):
+        return False
+    return True
+
+
+def _env_or(key: str, default: str) -> str:
+    if _allow_env_overrides():
+        val = (os.environ.get(key) or "").strip()
+        if val:
+            return val
+    return default
+
+
+def _venv_python() -> Path:
+    return Path(_env_or("THINKSMART_MUSE_VENV", DEFAULT_VENV_DIR)) / "bin" / "python"
+
+
+def _state_dir() -> Path:
+    return Path(_env_or("THINKSMART_MUSE_STATE_DIR", DEFAULT_STATE_DIR))
+
+
+def _run_dir() -> Path:
+    return Path(_env_or("THINKSMART_MUSE_RUN_DIR", DEFAULT_RUN_DIR))
+
+
+def _ctl_run_dir() -> Path:
+    return Path(_env_or("THINKSMART_MUSE_RUN_DIR", DEFAULT_CTL_RUN_DIR))
+
+
+def _sock_path() -> Path:
+    return Path(_env_or("THINKSMART_MUSE_SOCK", str(_run_dir() / "musegadget.sock")))
+
+
+def _commands_dir() -> Path:
+    return Path(_env_or("THINKSMART_MUSE_COMMANDS_DIR", DEFAULT_COMMANDS_DIR))
+
+
+def _proxy_conf_path() -> Path:
+    return Path(_env_or("THINKSMART_MUSE_PROXY_CONF", DEFAULT_PROXY_CONF))
+
+
+def _service_name() -> str:
+    return _env_or("THINKSMART_MUSE_SERVICE", DEFAULT_SERVICE_NAME)
+
+
+def _pair_state_path() -> Path:
+    return _ctl_run_dir() / "pair-state.json"
+
+
+def _pair_pid_path() -> Path:
+    return _ctl_run_dir() / "pair.pid"
+
+
+def _atomic_write_text(path: Path, content: str, mode: int = 0o644, dir_mode: int = 0o755) -> None:
+    if path.is_symlink():
+        raise OSError(f"refusing symlink target: {path}")
+    if path.parent.is_symlink():
+        raise OSError(f"refusing symlink parent: {path.parent}")
+    path.parent.mkdir(mode=dir_mode, parents=True, exist_ok=True)
+    dfd = os.open(
+        path.parent,
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+    )
+    os.close(dfd)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tf:
+            tf.write(content)
+            tf.flush()
+            os.fsync(tf.fileno())
+        os.chmod(tmp_name, mode)
+        os.replace(tmp_name, path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+def _read_stdin_json() -> dict:
+    raw = sys.stdin.read()
+    if not raw or not raw.strip():
+        return {}
+    obj = json.loads(raw)
+    if not isinstance(obj, dict):
+        raise ValueError("JSON object expected on stdin")
+    return obj
+
+
+def _mask_token(tok: str) -> str:
+    if len(tok) < 10:
+        return "****"
+    return f"mgst_****{tok[-4:]}"
+
+
+def _redact_secrets(text: object) -> str:
+    s = str(text or "")
+    s = _MGST_FRAG_RE.sub("mgst_****", s)
+    s = _REDACT_BEARER_RE.sub(r"\1***", s)
+    s = _REDACT_URL_CRED_RE.sub(r"\1***@", s)
+    s = _REDACT_JSON_TOK_RE.sub(r"\1***\2", s)
+    return s
+
+
+def _muse_plugin_enabled() -> bool:
+    if _plugins is None:
+        return False
+    try:
+        return bool(_plugins.is_plugin_enabled("muse"))
+    except Exception:
+        return False
+
+
+@contextlib.contextmanager
+def _ctl_lock():
+    rdir = _ctl_run_dir()
+    if rdir.is_symlink():
+        raise OSError(f"refusing symlink run dir: {rdir}")
+    rdir.mkdir(mode=0o755, parents=True, exist_ok=True)
+    dfd = os.open(rdir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+    os.close(dfd)
+    lock_p = rdir / ".ctl.lock"
+    if lock_p.is_symlink():
+        raise OSError(f"refusing symlink lock: {lock_p}")
+    fd = os.open(lock_p, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    deadline = time.monotonic() + 5.0
+    locked = False
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Muse 控制操作繁忙，请稍后再试")
+                time.sleep(0.05)
+        yield
+    finally:
+        if locked:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
+def validate_sdk_token(raw: object) -> tuple[str | None, str | None]:
+    if not isinstance(raw, str):
+        return None, "Token 必须是字符串"
+    t = raw.strip()
+    if not t:
+        return None, "请输入 SDK Token"
+    if _SDK_TOKEN_RE.fullmatch(t):
+        return t, None
+    stripped = t.strip("'\"`")
+    if _SDK_TOKEN_RE.fullmatch(stripped):
+        return stripped, None
+    matches = _SDK_TOKEN_EXTRACT_RE.findall(t)
+    frags = _MGST_FRAG_RE.findall(t)
+    if len(matches) == 1 and len(frags) == 1 and _SDK_TOKEN_RE.fullmatch(matches[0]):
+        return matches[0], None
+    return None, "Token 格式无效：应为 mgst_ 开头的 48 位官方 SDK Token"
+
+
+def validate_proxy_url(raw: object) -> tuple[str | None, str | None]:
+    if raw is None:
+        return "", None
+    if not isinstance(raw, str):
+        return None, "代理地址格式无效"
+    s = raw.strip()
+    if not s:
+        return "", None
+    if any((ord(ch) < 32 or ord(ch) == 127 or ch in ('"', "'", " ", "\\", "%", "$", "@")) for ch in s):
+        return None, "代理地址包含非法字符或认证凭据"
+    if len(s) > 256:
+        return None, "代理地址过长"
+    try:
+        p = urlsplit(s)
+        port = p.port
+    except ValueError:
+        return None, "代理地址解析失败，示例：http://127.0.0.1:7890"
+    if p.username is not None or p.password is not None:
+        return None, "代理地址不支持内嵌账号密码"
+    if p.scheme.lower() != "http" or not p.hostname or port is None or not (1 <= port <= 65535):
+        return None, "Muse SDK 仅支持带端口的 http:// 代理地址，例如 http://127.0.0.1:7890"
+    if p.path not in ("", "/") or p.query or p.fragment:
+        return None, "代理地址只需填写协议、主机和端口，例如 http://127.0.0.1:7890"
+    host = p.hostname
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"http://{host}:{port}", None
+
+
+def _read_token_status() -> tuple[bool, bool, str]:
+    p = _state_dir() / "sdk_token"
+    try:
+        if p.is_symlink():
+            return True, False, ""
+        raw = p.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return False, False, ""
+    except OSError:
+        return False, False, ""
+    if not raw:
+        return False, False, ""
+    ok = bool(_SDK_TOKEN_RE.fullmatch(raw))
+    return True, ok, _mask_token(raw) if ok else "无效格式"
+
+
+def _read_proxy_url() -> str:
+    p = _proxy_conf_path()
+    try:
+        if not p.is_file() or p.is_symlink():
+            return ""
+        txt = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    m = re.search(r'^\s*Environment="?HTTPS?_PROXY=([^"\r\n]+)"?\s*$', txt, re.M)
+    return m.group(1).strip() if m else ""
+
+
+def _build_sdk_env(include_proxy: bool = True) -> dict[str, str]:
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONUNBUFFERED"] = "1"
+    env["MUSEGADGET_STATE_DIR"] = str(_state_dir())
+    env["MUSEGADGET_SOCKET"] = str(_sock_path())
+    env["MUSEGADGET_COMMANDS_DIR"] = str(_commands_dir())
+    if include_proxy:
+        px = _read_proxy_url()
+        if px:
+            env["HTTP_PROXY"] = px
+            env["HTTPS_PROXY"] = px
+            env["NO_PROXY"] = "127.0.0.1,localhost,::1"
+        else:
+            for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+                env.pop(k, None)
+    return env
+
+
+def _read_pairing_summary() -> tuple[bool, str, str]:
+    """Return (paired, ble_name, node_id) without returning credential values."""
+    sd = _state_dir()
+    ble_name = ""
+    node_id = ""
+    id_p = sd / "identity.json"
+    try:
+        if id_p.is_file() and not id_p.is_symlink():
+            id_obj = json.loads(id_p.read_text(encoding="utf-8"))
+            if isinstance(id_obj, dict):
+                if isinstance(id_obj.get("ble_name"), str):
+                    ble_name = id_obj["ble_name"].strip()
+                if isinstance(id_obj.get("node_id"), str):
+                    node_id = id_obj["node_id"].strip()
+    except (OSError, ValueError):
+        pass
+
+    pr_p = sd / "pairing.json"
+    paired = False
+    try:
+        if pr_p.is_file() and not pr_p.is_symlink():
+            pr_obj = json.loads(pr_p.read_text(encoding="utf-8"))
+            if (
+                isinstance(pr_obj, dict)
+                and isinstance(pr_obj.get("access_token"), str)
+                and pr_obj["access_token"].strip()
+                and isinstance(pr_obj.get("refresh_token"), str)
+                and pr_obj["refresh_token"].strip()
+            ):
+                paired = True
+    except (OSError, ValueError):
+        pass
+    return paired, ble_name, node_id
+
+
+def _run_cmd(argv: list[str], timeout: float = 10.0, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout, env=env, check=False)
+    except subprocess.TimeoutExpired as exc:
+        return subprocess.CompletedProcess(argv, 124, stdout="", stderr=str(exc) or "command timeout")
+    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr=str(exc))
+
+
+def _service_state() -> tuple[bool, str]:
+    if not shutil.which("systemctl"):
+        return False, "unavailable"
+    r = _run_cmd(["systemctl", "--no-pager", "is-active", _service_name()], timeout=5.0)
+    st = (r.stdout or r.stderr or "").strip().splitlines()
+    state_str = st[-1].strip() if st else ("active" if r.returncode == 0 else "inactive")
+    return r.returncode == 0 and state_str == "active", state_str
+
+
+def _probe_socket(timeout: float = 1.2) -> tuple[bool, bool, str, str]:
+    """Return (socket_ready, connected, muse_name, error)."""
+    sp = _sock_path()
+    if not os.path.exists(sp):
+        return False, False, "", "socket_missing"
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(str(sp))
+            s.sendall(b'{"op":"muse_name"}\n')
+            with s.makefile("rb") as rf:
+                line = rf.readline(65536)
+        if not line:
+            return True, False, "", "empty_reply"
+        obj = json.loads(line.decode("utf-8", errors="replace"))
+        if isinstance(obj, dict) and obj.get("ok"):
+            return True, True, str(obj.get("muse_name") or "").strip(), ""
+        err = str(obj.get("error") or "") if isinstance(obj, dict) else ""
+        return True, False, "", err
+    except OSError as exc:
+        return True, False, "", str(exc)
+    except ValueError:
+        return True, False, "", "invalid_reply"
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _pair_unit_is_active() -> bool:
+    if os.geteuid() != 0 or "THINKSMART_MUSE_STATE_DIR" in os.environ or not shutil.which("systemctl"):
+        return False
+    r = _run_cmd(["systemctl", "is-active", PAIR_UNIT_NAME], timeout=3.0)
+    st = (r.stdout or "").strip().splitlines()
+    return (st[-1].strip() if st else "") in ("active", "activating")
+
+
+def _read_pair_state() -> dict:
+    default = {
+        "active": False,
+        "state": "idle",
+        "ble_name": "",
+        "started_at": 0,
+        "expires_at": 0,
+        "remaining_s": 0,
+        "message": "",
+    }
+    p = _pair_state_path()
+    data = dict(default)
+    try:
+        if p.is_file() and not p.is_symlink():
+            obj = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(obj, dict):
+                data.update(obj)
+    except (OSError, ValueError):
+        pass
+
+    pid = 0
+    pid_p = _pair_pid_path()
+    try:
+        if pid_p.is_file() and not pid_p.is_symlink():
+            pid = int((pid_p.read_text(encoding="utf-8") or "0").strip() or 0)
+    except (OSError, ValueError):
+        pid = 0
+
+    now = int(time.time())
+    alive = _pid_alive(pid)
+    if data.get("active") and not alive:
+        starting_grace = data.get("state") == "starting" and pid == 0 and 0 <= (now - int(data.get("started_at") or 0)) < 5
+        if starting_grace or _pair_unit_is_active():
+            alive = True
+    if data.get("active") and not alive:
+        data["active"] = False
+        if data.get("state") in ("starting", "waiting"):
+            data["state"] = "stopped"
+            data["message"] = data.get("message") or "配对窗口已结束"
+    if data.get("active") and data.get("expires_at"):
+        data["remaining_s"] = max(0, int(data["expires_at"]) - now)
+    else:
+        data["remaining_s"] = 0
+    return data
+
+
+def _write_pair_state(**fields: object) -> None:
+    cur = _read_pair_state()
+    if "message" in fields and fields["message"] is not None:
+        fields = {**fields, "message": _redact_secrets(fields["message"])}
+    cur.update(fields)
+    with contextlib.suppress(OSError):
+        _atomic_write_text(_pair_state_path(), json.dumps(cur, ensure_ascii=False, indent=2), mode=0o644)
+
+
+def _commands_count() -> int:
+    d = _commands_dir()
+    try:
+        if not d.is_dir() or d.is_symlink():
+            return 0
+        return sum(1 for p in d.iterdir() if p.is_file() and not p.is_symlink() and p.name.endswith(".json"))
+    except OSError:
+        return 0
+
+
+def _bt_is_powered() -> bool:
+    if not shutil.which("bluetoothctl"):
+        return False
+    r = _run_cmd(["bluetoothctl", "show"], timeout=5.0)
+    return "Powered: yes" in (r.stdout or "")
+
+
+def _bt_set_power(on: bool) -> bool:
+    if on and shutil.which("rfkill"):
+        _run_cmd(["rfkill", "unblock", "bluetooth"], timeout=4.0)
+    if not shutil.which("bluetoothctl"):
+        return False
+    r = _run_cmd(["bluetoothctl", "power", "on" if on else "off"], timeout=6.0)
+    return r.returncode == 0 or ("Powered: " + ("yes" if on else "no")) in (r.stdout or "")
+
+
+def cmd_status() -> dict:
+    vpy = _venv_python()
+    installed = os.path.isfile(vpy) and os.access(vpy, os.X_OK)
+    token_set, token_valid, token_hint = _read_token_status()
+    paired, ble_name, node_id = _read_pairing_summary()
+    svc_active, svc_state = _service_state()
+    sock_ready, connected, muse_name, sock_err = _probe_socket() if svc_active else (os.path.exists(_sock_path()), False, "", "")
+    pair_st = _read_pair_state()
+    if not ble_name and pair_st.get("ble_name"):
+        ble_name = str(pair_st["ble_name"])
+    return {
+        "ok": True,
+        "installed": installed,
+        "token_set": token_set,
+        "token_valid": token_valid,
+        "token_hint": token_hint,
+        "paired": paired,
+        "ble_name": ble_name,
+        "node_id": node_id,
+        "proxy_url": _redact_secrets(_read_proxy_url()),
+        "service_active": svc_active,
+        "service_state": svc_state,
+        "socket_ready": sock_ready,
+        "connected": connected,
+        "muse_name": muse_name,
+        "socket_error": sock_err,
+        "pairing": pair_st,
+        "commands_count": _commands_count(),
+    }
+
+
+def cmd_set_token(body: dict | None = None) -> tuple[int, dict]:
+    if body is None:
+        try:
+            body = _read_stdin_json()
+        except Exception as exc:
+            return 1, {"ok": False, "bad_request": True, "error": f"参数格式无效: {exc}"}
+    tok, err = validate_sdk_token(body.get("token"))
+    if err or not tok:
+        return 1, {"ok": False, "bad_request": True, "error": err or "SDK Token 无效"}
+    with _ctl_lock():
+        sd = _state_dir()
+        sd.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chmod(sd, 0o700)
+        _atomic_write_text(sd / "sdk_token", tok + "\n", mode=0o600, dir_mode=0o700)
+        svc_active, _ = _service_state()
+        paired, _, _ = _read_pairing_summary()
+        rst_err = ""
+        if (svc_active or (paired and _muse_plugin_enabled())) and shutil.which("systemctl"):
+            r_rst = _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
+            if r_rst.returncode != 0:
+                rst_err = _redact_secrets((r_rst.stderr or r_rst.stdout or f"exit {r_rst.returncode}").strip())[:120]
+        st = cmd_status()
+        if rst_err:
+            st["service_error"] = rst_err
+            st["note"] = f"SDK Token 已保存（权限 600，仅 root 可读），但 Muse 服务重启未成功：{rst_err}"
+        else:
+            st["note"] = "SDK Token 已保存（权限 600，仅 root 可读）"
+        return 0, st
+
+
+def cmd_clear_token() -> tuple[int, dict]:
+    with _ctl_lock():
+        _stop_pair_worker()
+        p = _state_dir() / "sdk_token"
+        with contextlib.suppress(FileNotFoundError):
+            if not p.is_symlink():
+                p.unlink()
+        if shutil.which("systemctl"):
+            _run_cmd(["systemctl", "disable", "--now", _service_name()], timeout=12.0)
+        st = cmd_status()
+        st["note"] = "已清除 SDK Token"
+        return 0, st
+
+
+def cmd_set_proxy(body: dict | None = None) -> tuple[int, dict]:
+    if body is None:
+        try:
+            body = _read_stdin_json()
+        except Exception as exc:
+            return 1, {"ok": False, "bad_request": True, "error": f"参数格式无效: {exc}"}
+    proxy_url, err = validate_proxy_url(body.get("proxy_url"))
+    if err is not None or proxy_url is None:
+        return 1, {"ok": False, "bad_request": True, "error": err or "代理地址无效"}
+
+    with _ctl_lock():
+        conf = _proxy_conf_path()
+        if not proxy_url:
+            with contextlib.suppress(FileNotFoundError):
+                if not conf.is_symlink():
+                    conf.unlink()
+        else:
+            body_ini = (
+                "[Service]\n"
+                f'Environment="HTTP_PROXY={proxy_url}"\n'
+                f'Environment="HTTPS_PROXY={proxy_url}"\n'
+                'Environment="NO_PROXY=127.0.0.1,localhost,::1"\n'
+            )
+            _atomic_write_text(conf, body_ini, mode=0o644, dir_mode=0o755)
+
+        if shutil.which("systemctl"):
+            _run_cmd(["systemctl", "daemon-reload"], timeout=10.0)
+            svc_active, _ = _service_state()
+            if svc_active:
+                _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
+        st = cmd_status()
+        st["note"] = f"已切换代理为 {proxy_url}" if proxy_url else "已切换为直连（无代理）"
+        return 0, st
+
+
+def _is_pair_worker_pid(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    args = [a.decode("utf-8", errors="ignore") for a in raw.split(b"\x00") if a]
+    return any("thinksmart-muse-ctl" in a for a in args) and "_pair-worker" in args
+
+
+def _stop_pair_worker() -> None:
+    if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemctl"):
+        _run_cmd(["systemctl", "stop", PAIR_UNIT_NAME], timeout=5.0)
+        _run_cmd(["systemctl", "reset-failed", PAIR_UNIT_NAME], timeout=3.0)
+    pid_p = _pair_pid_path()
+    pid = 0
+    try:
+        if pid_p.is_file() and not pid_p.is_symlink():
+            pid = int((pid_p.read_text(encoding="utf-8") or "0").strip() or 0)
+    except (OSError, ValueError):
+        pid = 0
+    if _pid_alive(pid) and _is_pair_worker_pid(pid):
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline and _pid_alive(pid):
+            time.sleep(0.1)
+        if _pid_alive(pid):
+            with contextlib.suppress(OSError):
+                os.killpg(pid, signal.SIGKILL)
+    with contextlib.suppress(FileNotFoundError):
+        if not pid_p.is_symlink():
+            pid_p.unlink()
+
+
+def cmd_pair_start() -> tuple[int, dict]:
+    if not _muse_plugin_enabled():
+        return 1, {"ok": False, "disabled": True, "error": "Muse 插件未开启，请先在插件管理中启用"}
+    vpy = _venv_python()
+    if not os.path.isfile(vpy):
+        return 1, {"ok": False, "error": "Muse SDK 尚未安装到 /opt/musegadget/venv"}
+    token_set, token_valid, _ = _read_token_status()
+    if not token_set or not token_valid:
+        return 1, {"ok": False, "bad_request": True, "error": "请先保存有效的 mgst_ SDK Token"}
+
+    with _ctl_lock():
+        _stop_pair_worker()
+        if shutil.which("systemctl"):
+            svc_active, _ = _service_state()
+            if svc_active:
+                _run_cmd(["systemctl", "stop", _service_name()], timeout=10.0)
+        prev_powered = _bt_is_powered()
+        if not prev_powered:
+            _bt_set_power(True)
+            time.sleep(0.4)
+
+        now = int(time.time())
+        _ctl_run_dir().mkdir(mode=0o755, parents=True, exist_ok=True)
+        _write_pair_state(
+            active=True,
+            state="starting",
+            ble_name="",
+            started_at=now,
+            expires_at=now + _PAIR_TIMEOUT_S,
+            prev_bt_powered=prev_powered,
+            message="正在开启蓝牙广播，请稍候…",
+        )
+
+        sdk_env = _build_sdk_env(include_proxy=True)
+        worker_argv = [
+            sys.executable,
+            "-B",
+            os.path.abspath(__file__),
+            "_pair-worker",
+            "--prev-powered",
+            "yes" if prev_powered else "no",
+        ]
+        if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemd-run"):
+            unit_base = PAIR_UNIT_NAME[:-len(".service")] if PAIR_UNIT_NAME.endswith(".service") else PAIR_UNIT_NAME
+            cmd = [
+                "systemd-run",
+                f"--unit={unit_base}",
+                "--collect",
+                "--quiet",
+                "--property=KillMode=control-group",
+                "--property=TimeoutStopSec=5",
+                f"--property=RuntimeMaxSec={_PAIR_TIMEOUT_S + 30}",
+            ]
+            env_keys = [
+                "PYTHONDONTWRITEBYTECODE",
+                "PYTHONUNBUFFERED",
+                "MUSEGADGET_STATE_DIR",
+                "MUSEGADGET_SOCKET",
+                "MUSEGADGET_COMMANDS_DIR",
+                "THINKSMART_PLUGINS_FILE",
+            ]
+            if sdk_env.get("HTTP_PROXY"):
+                env_keys.extend(["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"])
+            for ek in env_keys:
+                if ek in sdk_env:
+                    cmd.append(f"--setenv={ek}={sdk_env[ek]}")
+            cmd.extend(worker_argv)
+            r_launch = _run_cmd(cmd, timeout=8.0)
+            if r_launch.returncode != 0:
+                if not prev_powered and _bt_is_powered():
+                    _bt_set_power(False)
+                err_msg = _redact_secrets((r_launch.stderr or r_launch.stdout or f"systemd-run exit {r_launch.returncode}").strip())[:200]
+                _write_pair_state(active=False, state="failed", expires_at=0, message=f"启动配对进程失败：{err_msg}")
+                return 1, {"ok": False, "error": f"启动配对进程失败：{err_msg}"}
+        else:
+            proc = subprocess.Popen(
+                worker_argv,
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                env=sdk_env,
+            )
+            _atomic_write_text(_pair_pid_path(), str(proc.pid), mode=0o644)
+
+    deadline = time.monotonic() + 4.5
+    while time.monotonic() < deadline:
+        pst = _read_pair_state()
+        if pst.get("ble_name") or not pst.get("active"):
+            break
+        time.sleep(0.15)
+
+    st = cmd_status()
+    return 0, st
+
+
+def cmd_pair_stop() -> tuple[int, dict]:
+    with _ctl_lock():
+        pst = _read_pair_state()
+        prev_powered = pst.get("prev_bt_powered")
+        _stop_pair_worker()
+        if prev_powered is False and _bt_is_powered():
+            _bt_set_power(False)
+        _write_pair_state(active=False, state="stopped", expires_at=0, message="已手动停止蓝牙配对")
+        token_set, token_valid, _ = _read_token_status()
+        paired, _, _ = _read_pairing_summary()
+        if token_set and token_valid and paired and _muse_plugin_enabled() and shutil.which("systemctl"):
+            _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
+        st = cmd_status()
+        st["note"] = "已停止蓝牙配对"
+        return 0, st
+
+
+def _other_pair_pid_active() -> bool:
+    try:
+        p = _pair_pid_path()
+        if not p.is_file() or p.is_symlink():
+            return False
+        val = int((p.read_text(encoding="utf-8") or "0").strip() or 0)
+        return val > 0 and val != os.getpid() and _pid_alive(val)
+    except (OSError, ValueError):
+        return False
+
+
+def cmd_pair_worker(prev_powered: bool) -> int:
+    vpy = _venv_python()
+    sd = _state_dir()
+    sd.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _ctl_run_dir().mkdir(mode=0o755, parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        _atomic_write_text(_pair_pid_path(), str(os.getpid()), mode=0o644)
+    env = _build_sdk_env(include_proxy=True)
+    ble_name = ""
+    try:
+        id_p = sd / "identity.json"
+        if id_p.is_file() and not id_p.is_symlink():
+            id_obj = json.loads(id_p.read_text(encoding="utf-8"))
+            if isinstance(id_obj, dict) and isinstance(id_obj.get("ble_name"), str):
+                ble_name = id_obj["ble_name"].strip()
+    except (OSError, ValueError):
+        pass
+
+    proc = subprocess.Popen(
+        [str(vpy), "-u", "-B", "-m", "musegadget", "pair", "--force", "--timeout", str(_PAIR_TIMEOUT_S)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        env=env,
+    )
+    stopped_by_signal = False
+
+    def _on_term(_signum: int, _frame: object) -> None:
+        nonlocal stopped_by_signal
+        stopped_by_signal = True
+        with contextlib.suppress(OSError):
+            proc.terminate()
+
+    signal.signal(signal.SIGTERM, _on_term)
+    signal.signal(signal.SIGINT, _on_term)
+
+    now = int(time.time())
+    _write_pair_state(
+        active=True,
+        state="waiting",
+        ble_name=ble_name,
+        started_at=now,
+        expires_at=now + _PAIR_TIMEOUT_S,
+        prev_bt_powered=prev_powered,
+        message=f"蓝牙配对广播中{('：' + ble_name) if ble_name else ''}，请在手机 Muse App 中添加设备",
+    )
+
+    last_lines: list[str] = []
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            s = line.strip()
+            if not s:
+                continue
+            last_lines.append(_redact_secrets(s)[:240])
+            del last_lines[:-8]
+            m = _BLE_NAME_RE.search(s)
+            if m:
+                ble_name = m.group(1)
+                _write_pair_state(
+                    active=True,
+                    state="waiting",
+                    ble_name=ble_name,
+                    message=f"请打开手机 Muse App → Settings → Devices → Add Device，选择 {ble_name}",
+                )
+        rc = proc.wait()
+    finally:
+        is_owner = True
+        with contextlib.suppress(TimeoutError, OSError):
+            with _ctl_lock():
+                pid_p = _pair_pid_path()
+                if pid_p.is_file() and not pid_p.is_symlink():
+                    cur_s = pid_p.read_text(encoding="utf-8").strip()
+                    if cur_s and cur_s != str(os.getpid()):
+                        is_owner = False
+                if is_owner:
+                    with contextlib.suppress(FileNotFoundError):
+                        pid_p.unlink()
+                    if not prev_powered and _bt_is_powered():
+                        _bt_set_power(False)
+
+    with contextlib.suppress(TimeoutError, OSError):
+        with _ctl_lock():
+            if not is_owner or _other_pair_pid_active():
+                return 0
+            if stopped_by_signal:
+                _write_pair_state(
+                    active=False,
+                    state="stopped",
+                    ble_name=ble_name,
+                    expires_at=0,
+                    message="已停止蓝牙配对",
+                )
+                return 0
+
+            if rc == 0:
+                _write_pair_state(
+                    active=False,
+                    state="paired",
+                    ble_name=ble_name,
+                    expires_at=0,
+                    message="蓝牙配对成功！正在连接你的 Muse 云电脑…",
+                )
+                if _muse_plugin_enabled() and shutil.which("systemctl"):
+                    _run_cmd(["systemctl", "enable", _service_name()], timeout=10.0)
+                    _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
+                return 0
+
+            err_tail = " | ".join(last_lines[-2:]) if last_lines else f"exit {rc}"
+            state_name = "timeout" if "closed without pairing" in err_tail.lower() else "failed"
+            _write_pair_state(
+                active=False,
+                state=state_name,
+                ble_name=ble_name,
+                expires_at=0,
+                message="配对超时，未收到手机确认" if state_name == "timeout" else f"配对未完成：{err_tail}",
+            )
+            return rc or 1
+    return 0 if (rc == 0 or stopped_by_signal) else (rc or 1)
+
+
+def cmd_unpair() -> tuple[int, dict]:
+    with _ctl_lock():
+        _stop_pair_worker()
+        vpy = _venv_python()
+        if os.path.isfile(vpy):
+            r = _run_cmd([str(vpy), "-B", "-m", "musegadget", "unpair"], timeout=15.0, env=_build_sdk_env(include_proxy=True))
+            if r.returncode != 0:
+                err_msg = _redact_secrets((r.stderr or r.stdout or "unpair failed").strip())[:240]
+                return 1, {"ok": False, "error": err_msg}
+        if shutil.which("systemctl"):
+            _run_cmd(["systemctl", "disable", "--now", _service_name()], timeout=12.0)
+        _write_pair_state(active=False, state="idle", ble_name="", expires_at=0, message="已解除 Muse 配对")
+        st = cmd_status()
+        st["note"] = "已解除与 Muse 账号的配对绑定"
+        return 0, st
+
+
+def cmd_service_restart() -> tuple[int, dict]:
+    if not _muse_plugin_enabled():
+        return 1, {"ok": False, "disabled": True, "error": "Muse 插件未开启，请先在插件管理中启用"}
+    if not shutil.which("systemctl"):
+        return 1, {"ok": False, "error": "systemctl unavailable"}
+    token_set, token_valid, _ = _read_token_status()
+    paired, _, _ = _read_pairing_summary()
+    if not token_set or not token_valid:
+        return 1, {"ok": False, "bad_request": True, "error": "请先保存有效的 SDK Token"}
+    if not paired:
+        return 1, {"ok": False, "bad_request": True, "error": "设备尚未完成蓝牙配对，请先配对后再启动服务"}
+    with _ctl_lock():
+        _stop_pair_worker()
+        _run_cmd(["systemctl", "enable", _service_name()], timeout=10.0)
+        r = _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
+        if r.returncode != 0:
+            err_msg = _redact_secrets((r.stderr or r.stdout or "restart failed").strip())[:240]
+            return 1, {"ok": False, "error": err_msg}
+        st = cmd_status()
+        st["note"] = "Muse 服务已重启"
+        return 0, st
+
+
+def cmd_doctor() -> tuple[int, dict]:
+    vpy = _venv_python()
+    if not os.path.isfile(vpy):
+        return 1, {"ok": False, "exit_code": 1, "lines": ["Muse SDK venv missing"], "error": "Muse SDK 尚未安装"}
+    r = _run_cmd([str(vpy), "-B", "-m", "musegadget", "doctor"], timeout=20.0, env=_build_sdk_env(include_proxy=True))
+    lines = [_redact_secrets(ln.rstrip()) for ln in (r.stdout or "").splitlines() if ln.strip()]
+    err_lines = [_redact_secrets(ln.rstrip()) for ln in (r.stderr or "").splitlines() if ln.strip()]
+    return (0 if r.returncode == 0 else 1), {
+        "ok": r.returncode == 0,
+        "exit_code": r.returncode,
+        "lines": lines + err_lines,
+    }
+
+
+def cmd_fix_sock() -> int:
+    """Safely chown/chmod musegadget.sock after verifying non-symlink dir & socket via dir_fd."""
+    sp = _sock_path()
+    rdir = sp.parent
+    sname = sp.name
+    try:
+        ubuntu_gid = grp.getgrnam("ubuntu").gr_gid
+    except KeyError:
+        ubuntu_gid = 1000
+
+    o_dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        if rdir.is_dir() and not rdir.is_symlink():
+            try:
+                dfd = os.open(rdir, o_dir_flags)
+            except OSError:
+                dfd = -1
+            if dfd >= 0:
+                try:
+                    dst = os.fstat(dfd)
+                    if dst.st_uid != 0 or (dst.st_mode & 0o022) != 0:
+                        return 1
+                    for step in range(2):
+                        st = os.stat(sname, dir_fd=dfd, follow_symlinks=False)
+                        if not stat.S_ISSOCK(st.st_mode):
+                            return 1
+                        os.chown(sname, 0, ubuntu_gid, dir_fd=dfd, follow_symlinks=False)
+                        target_st = os.lstat(sp)
+                        if not stat.S_ISSOCK(target_st.st_mode):
+                            return 1
+                        os.chmod(sp, 0o660)
+                        if step == 0:
+                            time.sleep(0.2)
+                    return 0
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    pass
+                finally:
+                    os.close(dfd)
+        time.sleep(0.05)
+    return 1
+
+
+def handle_sock_request(req: dict) -> dict:
+    """Dispatch a single whitelisted control command received over the root socket."""
+    if not isinstance(req, dict):
+        return {"ok": False, "bad_request": True, "error": "请求格式无效"}
+    sub = str(req.get("cmd") or "").strip()
+    if sub not in ALLOWED_SOCK_CMDS:
+        return {"ok": False, "bad_request": True, "error": f"不支持的 Muse 操作: {sub}"}
+    body = req.get("body")
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        return {"ok": False, "bad_request": True, "error": "body 必须为对象"}
+    if sub == "status":
+        return cmd_status()
+    if sub == "set-token":
+        _rc, out = cmd_set_token(body)
+        return out
+    if sub == "clear-token":
+        _rc, out = cmd_clear_token()
+        return out
+    if sub == "set-proxy":
+        _rc, out = cmd_set_proxy(body)
+        return out
+    if sub == "pair-start":
+        _rc, out = cmd_pair_start()
+        return out
+    if sub == "pair-status":
+        return {"ok": True, "pairing": _read_pair_state()}
+    if sub == "pair-stop":
+        _rc, out = cmd_pair_stop()
+        return out
+    if sub == "unpair":
+        _rc, out = cmd_unpair()
+        return out
+    if sub == "service-restart":
+        _rc, out = cmd_service_restart()
+        return out
+    if sub == "doctor":
+        _rc, out = cmd_doctor()
+        return out
+    return {"ok": False, "bad_request": True, "error": f"不支持的 Muse 操作: {sub}"}
+
+
+def _serve_sock() -> int:
+    with contextlib.suppress(OSError):
+        if stat.S_ISSOCK(os.fstat(0).st_mode):
+            dup_fd = os.dup(0)
+            try:
+                sock_tmp = socket.socket(fileno=dup_fd)
+                sock_tmp.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, struct.pack("ll", 5, 0))
+                sock_tmp.detach()
+            finally:
+                with contextlib.suppress(OSError):
+                    os.close(dup_fd)
+    try:
+        raw = sys.stdin.buffer.readline(8193)
+    except OSError:
+        raw = b""
+    if len(raw) > 8192:
+        resp = {"ok": False, "bad_request": True, "error": "请求体积过大"}
+    else:
+        try:
+            req = json.loads(raw.decode("utf-8", errors="replace").strip() or "{}")
+        except Exception:
+            resp = {"ok": False, "bad_request": True, "error": "非法 JSON 请求"}
+        else:
+            try:
+                resp = handle_sock_request(req)
+            except TimeoutError as exc:
+                resp = {"ok": False, "busy": True, "error": str(exc)}
+            except Exception as exc:
+                resp = {"ok": False, "error": _redact_secrets(f"控制服务执行异常: {exc}")[:240]}
+    sys.stdout.buffer.write((json.dumps(resp, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+    sys.stdout.buffer.flush()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        print(json.dumps({"ok": False, "error": "missing subcommand"}))
+        return 2
+    sub = args[0]
+    try:
+        if sub == "serve-sock":
+            return _serve_sock()
+        if sub == "_fix-sock":
+            return cmd_fix_sock()
+        if sub == "status":
+            print(json.dumps(cmd_status(), ensure_ascii=False))
+            return 0
+        if sub == "set-token":
+            rc, out = cmd_set_token()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
+        if sub == "clear-token":
+            rc, out = cmd_clear_token()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
+        if sub == "set-proxy":
+            rc, out = cmd_set_proxy()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
+        if sub == "pair-start":
+            rc, out = cmd_pair_start()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
+        if sub == "pair-status":
+            print(json.dumps({"ok": True, "pairing": _read_pair_state()}, ensure_ascii=False))
+            return 0
+        if sub == "pair-stop":
+            rc, out = cmd_pair_stop()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
+        if sub == "_pair-worker":
+            prev_yes = len(args) >= 3 and args[1] == "--prev-powered" and args[2] == "yes"
+            return cmd_pair_worker(prev_yes)
+        if sub == "unpair":
+            rc, out = cmd_unpair()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
+        if sub == "service-restart":
+            rc, out = cmd_service_restart()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
+        if sub == "doctor":
+            rc, out = cmd_doctor()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
+    except TimeoutError as exc:
+        print(json.dumps({"ok": False, "busy": True, "error": str(exc)}, ensure_ascii=False))
+        return 1
+    print(json.dumps({"ok": False, "error": f"unsupported subcommand: {sub}"}, ensure_ascii=False))
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

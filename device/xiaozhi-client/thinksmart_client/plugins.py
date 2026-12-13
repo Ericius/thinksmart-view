@@ -48,7 +48,9 @@ def has_profile() -> bool:
 
 def is_plugin_enabled(plugin_id: str, path=None) -> bool:
     m = _load_mod()
-    return m.is_plugin_enabled(plugin_id, path=path) if m is not None else True
+    if m is not None:
+        return m.is_plugin_enabled(plugin_id, path=path)
+    return plugin_id != 'muse'
 
 
 def disabled_mcp_tools(path=None) -> set[str]:

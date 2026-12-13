@@ -38,6 +38,9 @@ PRESETS = (
     ('n ǐ h ǎo d òu b āo @你好豆包', '你好豆包'),
 )
 PRESET_RAWS = frozenset(p[0] for p in PRESETS)
+XIAOZHI_DEFAULT_WAKE_WORD = PRESETS[0][0]
+MUSE_DEFAULT_WAKE_WORD = 'n ǐ h ǎo m iù s ī @你好缪斯'
+MUSE_DEFAULT_LABEL = '你好缪斯'
 MAX_ACTIVE_WAKE_WORDS = 2
 MAX_CUSTOM_WAKE_WORDS = 5
 
@@ -52,11 +55,109 @@ LIMITS = {
 LABELS = {'kws_threshold': '唤醒灵敏度', 'kws_score': '唤醒词加权', 'kws_gain_db': '远场增益',
           'kws_paths': '搜索宽度', 'follow_up_seconds': '回答完继续听'}
 WAKE_SOUNDS = ('zai', 'chime', 'off')   # 叮+「在」, 只叮一声, 不出声
-REBUILD = ('wake_words', 'kws_threshold', 'kws_score', 'kws_paths')   # these need a new keyword spotter
+REBUILD = ('wake_words', 'muse_wake_enabled', 'muse_wake_word', 'kws_threshold', 'kws_score', 'kws_paths')   # these need a new keyword spotter
 
 
 def label_of(word):
     return word.split('@', 1)[1].strip() if '@' in word else word.strip()
+
+
+def effective_wake_words(cfg, *, muse_allowed=True):
+    """Active keyword-spotter list: user's normal wake words plus optional dedicated Muse wake word."""
+    use_muse = bool(muse_allowed and bool(cfg.get('muse_wake_enabled')))
+    mw = (str(cfg.get('muse_wake_word') or MUSE_DEFAULT_WAKE_WORD).strip() or MUSE_DEFAULT_WAKE_WORD) if use_muse else ''
+    mw_lbl = (label_of(mw) or MUSE_DEFAULT_LABEL) if use_muse else ''
+    words = []
+    for w in (cfg.get('wake_words') or []):
+        if isinstance(w, str) and w.strip():
+            s = w.strip()
+            if use_muse and label_of(s) == mw_lbl:
+                continue
+            if s not in words:
+                words.append(s)
+    if use_muse and mw not in words:
+        words.append(mw)
+    return words
+
+
+def _muse_reserved_labels(cfg, changes=None):
+    src = changes if isinstance(changes, dict) else {}
+    mw = str(src.get('muse_wake_word') if isinstance(src.get('muse_wake_word'), str) and src.get('muse_wake_word').strip()
+             else (cfg.get('muse_wake_word') or MUSE_DEFAULT_WAKE_WORD)).strip()
+    return {MUSE_DEFAULT_LABEL, label_of(mw) or MUSE_DEFAULT_LABEL}
+
+
+def kws_effective_paths(cfg, *, muse_allowed=True):
+    """Beam width for sherpa-onnx Kws (widens automatically under dual-wake shared prefixes)."""
+    p_in = 8 if cfg.get('kws_paths') is None else cfg.get('kws_paths')
+    base_p = _num({'kws_paths': p_in}, 'kws_paths')
+    if len(kws_keyword_lines(cfg, muse_allowed=muse_allowed)) >= 4:
+        return min(16, max(base_p, 10))
+    return base_p
+
+
+def kws_spec_key(cfg, *, muse_allowed=True):
+    """Comparable hashable tuple representing effective KWS + Verifier configuration."""
+    return (
+        tuple(kws_keyword_lines(cfg, muse_allowed=muse_allowed)),
+        _num(cfg, 'kws_score'),
+        _num(cfg, 'kws_threshold'),
+        kws_effective_paths(cfg, muse_allowed=muse_allowed),
+        _num(cfg, 'kws_gain_db'),
+        bool(cfg.get('wake_verify')),
+        tuple(effective_wake_words(cfg, muse_allowed=muse_allowed)),
+        str(cfg.get('hub_http') or ''),
+    )
+
+
+def kws_keyword_lines(cfg, *, muse_allowed=True):
+    """Keyword lines fed to sherpa-onnx Kws with empirical per-phrase acoustic tuning."""
+    sc_in = 2.0 if cfg.get('kws_score') is None else cfg.get('kws_score')
+    th_in = 0.25 if cfg.get('kws_threshold') is None else cfg.get('kws_threshold')
+    base_sc = _num({'kws_score': sc_in}, 'kws_score')
+    base_th = _num({'kws_threshold': th_in}, 'kws_threshold')
+
+    use_muse = bool(muse_allowed and bool(cfg.get('muse_wake_enabled')))
+    mw = (str(cfg.get('muse_wake_word') or MUSE_DEFAULT_WAKE_WORD).strip() or MUSE_DEFAULT_WAKE_WORD) if use_muse else ''
+    mw_lbl = (label_of(mw) or MUSE_DEFAULT_LABEL) if use_muse else ''
+
+    raw_words = [w.strip() for w in (cfg.get('wake_words') or []) if isinstance(w, str) and w.strip()]
+    words = []
+    for w in raw_words:
+        if use_muse and label_of(w) == mw_lbl:
+            continue
+        if w == XIAOZHI_DEFAULT_WAKE_WORD:
+            xz_sc = min(2.4, max(1.2, round(base_sc - 0.5, 2)))
+            xz_th = min(0.50, max(0.18, round(base_th + 0.04, 2)))
+            line = f'n ǐ h ǎo x iǎo zh ì :{xz_sc:g} #{xz_th:g} @你好小智'
+        else:
+            line = w
+        if line not in words:
+            words.append(line)
+
+    if use_muse:
+        if mw == MUSE_DEFAULT_WAKE_WORD:
+            m_delta = max(0.0, base_th - 0.16) * 0.52
+            sc1 = min(3.6, round(base_sc + 0.6, 2))
+            th1 = min(0.40, max(0.14, round(0.14 + m_delta, 2)))
+            sc2 = min(3.4, round(base_sc + 0.4, 2))
+            th2 = min(0.42, max(0.16, round(0.16 + m_delta, 2)))
+            sc3 = min(3.2, round(base_sc + 0.2, 2))
+            th3 = min(0.42, max(0.16, round(0.16 + m_delta, 2)))
+            sc4 = min(3.0, round(base_sc + 0.0, 2))
+            th4 = min(0.44, max(0.18, round(0.18 + m_delta, 2)))
+            tuned = (
+                f'n ǐ h ǎo m iù s ī :{sc1:g} #{th1:g} @{MUSE_DEFAULT_LABEL}',
+                f'n ǐ h ǎo m iū s ī :{sc2:g} #{th2:g} @{MUSE_DEFAULT_LABEL}',
+                f'n ǐ h ǎo m iù s ǐ :{sc3:g} #{th3:g} @{MUSE_DEFAULT_LABEL}',
+                f'n ǐ h ǎo m iào s ī :{sc4:g} #{th4:g} @{MUSE_DEFAULT_LABEL}',
+            )
+            for line in tuned:
+                if line not in words:
+                    words.append(line)
+        elif mw not in words:
+            words.append(mw)
+    return words
 
 
 def _format_pinyin(raw):
@@ -108,6 +209,7 @@ def view(cfg):
     """What the settings page shows."""
     on = [w.strip() for w in cfg.get('wake_words') or [] if isinstance(w, str) and w.strip()]
     items = _all_known_items(cfg)
+    muse_raw = str(cfg.get('muse_wake_word') or MUSE_DEFAULT_WAKE_WORD).strip() or MUSE_DEFAULT_WAKE_WORD
     return {
         'wake_words': [
             {
@@ -119,6 +221,10 @@ def view(cfg):
             }
             for raw, label, is_custom in items
         ],
+        'muse_wake_enabled': bool(cfg.get('muse_wake_enabled')),
+        'muse_wake_word': muse_raw,
+        'muse_wake_label': label_of(muse_raw) or MUSE_DEFAULT_LABEL,
+        'muse_wake_pinyin': _format_pinyin(muse_raw),
         'wake_verify': str(cfg.get('wake_verify') or '') == 'hub',
         'wake_sound': cfg.get('wake_sound') if cfg.get('wake_sound') in WAKE_SOUNDS else 'zai',
         'max_active_wake_words': MAX_ACTIVE_WAKE_WORDS,
@@ -153,6 +259,9 @@ def build_custom_mutation(cfg, action, text='', readings=None, raw='', activate=
             raise ValueError(str(info.get('error') or '自定义唤醒词不符合规则'))
         new_raw = str(info['raw'])
         new_lbl = str(info['label'])
+        reserved_muse = _muse_reserved_labels(cfg)
+        if new_lbl in reserved_muse:
+            raise ValueError(f'「{new_lbl}」是 Muse 专属唤醒词，不能添加为普通唤醒词')
         known_labels = {label_of(raw_x) for raw_x, _, _ in _all_known_items(cfg)}
         if new_raw in PRESET_RAWS or new_raw in cur_custom or new_lbl in known_labels:
             raise ValueError(f'列表中已有「{new_lbl}」，无需重复添加')
@@ -209,6 +318,7 @@ def normalize(cfg, changes, extra_known=None):
     """{config key: value} of what really changes. Raises ValueError with a sentence for the page."""
     if not isinstance(changes, dict) or not changes:
         raise ValueError('没有要保存的内容')
+    reserved_muse = _muse_reserved_labels(cfg, changes)
     out = {}
     for key, v in changes.items():
         if key == 'wake_words':
@@ -221,10 +331,21 @@ def normalize(cfg, changes, extra_known=None):
             if not isinstance(v, list):
                 raise ValueError('唤醒词只能从列表里选')
             clean_in = [w.strip() if isinstance(w, str) else w for w in v]
+            words = []
+            seen_w = set()
+            seen_lbls = set()
             for w in clean_in:
-                if not isinstance(w, str) or (w not in known and not _is_valid_custom_raw(w)[0]):
+                if not isinstance(w, str) or any(c in w for c in ('\r', '\n', '\x00')):
                     raise ValueError('唤醒词格式无效或不在列表中')
-            words = [w for i, w in enumerate(clean_in) if w and w not in clean_in[:i]]
+                lbl = label_of(w)
+                if lbl in reserved_muse:
+                    raise ValueError(f'「{lbl}」是 Muse 专属唤醒词，不能加入普通唤醒词')
+                if w not in known and not _is_valid_custom_raw(w)[0]:
+                    raise ValueError('唤醒词格式无效或不在列表中')
+                if w and w not in seen_w and lbl not in seen_lbls:
+                    seen_w.add(w)
+                    seen_lbls.add(lbl)
+                    words.append(w)
             if not words:
                 raise ValueError('至少要留一个唤醒词')
             if len(words) > MAX_ACTIVE_WAKE_WORDS:
@@ -235,11 +356,13 @@ def normalize(cfg, changes, extra_known=None):
                 raise ValueError('自定义唤醒词列表格式不对')
             customs = []
             for item in v:
-                if not isinstance(item, str) or not item.strip():
+                if not isinstance(item, str) or not item.strip() or any(c in item for c in ('\r', '\n', '\x00')):
                     raise ValueError('自定义唤醒词格式错误')
                 s = item.strip()
                 if s in PRESET_RAWS:
                     continue
+                if label_of(s) in reserved_muse:
+                    raise ValueError(f'「{label_of(s)}」是 Muse 专属唤醒词，不能保存为自定义唤醒词')
                 ok_raw, err_raw = _is_valid_custom_raw(s)
                 if s not in (cfg.get('custom_wake_words') or []) and not ok_raw:
                     raise ValueError(err_raw or '自定义唤醒词音素无效')
@@ -248,6 +371,31 @@ def normalize(cfg, changes, extra_known=None):
             if len(customs) > MAX_CUSTOM_WAKE_WORDS:
                 raise ValueError(f'自定义唤醒词最多保存 {MAX_CUSTOM_WAKE_WORDS} 个')
             out[key] = customs
+        elif key == 'muse_wake_enabled':
+            if not isinstance(v, bool):
+                raise ValueError('Muse 唤醒开关要是开或关')
+            out[key] = v
+        elif key == 'muse_wake_word':
+            if not isinstance(v, str) or not v.strip() or any(c in v for c in ('\r', '\n', '\x00')):
+                raise ValueError('Muse 唤醒词格式不对')
+            s = v.strip()
+            if s != MUSE_DEFAULT_WAKE_WORD:
+                ok_raw, err_raw = _is_valid_custom_raw(s)
+                if not ok_raw:
+                    raise ValueError(err_raw or 'Muse 唤醒词音素无效')
+            lbl = label_of(s)
+            active_labels = {
+                label_of(w)
+                for w in (
+                    [p[0] for p in PRESETS]
+                    + list(changes.get('wake_words') if isinstance(changes.get('wake_words'), list) else cfg.get('wake_words') or [])
+                    + list(changes.get('custom_wake_words') if isinstance(changes.get('custom_wake_words'), list) else cfg.get('custom_wake_words') or [])
+                )
+                if isinstance(w, str)
+            }
+            if lbl in active_labels:
+                raise ValueError(f'Muse 专属唤醒词「{lbl}」不能与普通唤醒词重名')
+            out[key] = s
         elif key == 'wake_verify':
             if not isinstance(v, bool):
                 raise ValueError('唤醒二次确认要是开或关')

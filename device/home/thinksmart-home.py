@@ -3310,15 +3310,17 @@ async def _get_json(session, url, timeout=2.0, max_bytes=262144, etag_box=None):
         return None
 
 
-async def _post_json(session, url, body, timeout=5.0, headers=None):
+async def _post_json(session, url, body, timeout=5.0, headers=None, max_bytes=65536):
     try:
         async with session.post(url, json=body, headers=headers or {}, timeout=aiohttp.ClientTimeout(total=timeout)) as r:
-            raw = await _read_bounded(r.content, 65536)
+            raw = await _read_bounded(r.content, max_bytes)
             try:
-                data = json.loads(raw.decode('utf-8')) if raw and len(raw) <= 65536 else None
+                data = json.loads(raw.decode('utf-8')) if raw and len(raw) <= max_bytes else None
             except ValueError:
                 data = None
             return r.status, data if isinstance(data, dict) else None
+    except asyncio.TimeoutError:
+        return 504, None
     except Exception:
         return 0, None
 
@@ -4471,7 +4473,9 @@ def make_app(inbox=None, countdowns=None):
                 await _post_json(sess, f'{MUSIC}/control', {'action': 'unduck', 'source': 'study'}, 1.5)
 
     def _plg_on(pid: str) -> bool:
-        return (_ts_plugins is None) or _ts_plugins.is_plugin_enabled(pid)
+        if _ts_plugins is None:
+            return pid != 'muse'
+        return _ts_plugins.is_plugin_enabled(pid)
 
     def _plg_off_resp(msg: str):
         return web.json_response({'ok': False, 'error': msg}, status=503, headers={'Cache-Control': 'no-store'})
@@ -5598,6 +5602,179 @@ def make_app(inbox=None, countdowns=None):
             return web.json_response({'ok': False, 'error': '闹钟操作未响应，请稍后重试'}, status=502)
         return web.json_response(data, status=200 if status == 200 else 400, headers={'Cache-Control': 'no-store'})
 
+    def _muse_disabled_resp():
+        return web.json_response({'ok': False, 'error': 'Muse 云电脑插件已关闭', 'disabled': True}, status=409, headers={'Cache-Control': 'no-store'})
+
+    _qr_cache_lock = threading.Lock()
+    _qr_cache: dict[str, object] = {'path': '', 'mtime_ns': -1, 'size': -1, 'raw': b'', 'gz': b'', 'etag': ''}
+
+    def _load_qr_cached():
+        for cand in (Path('/usr/local/share/thinksmart-kiosk/qrcode.js'), Path(__file__).resolve().parents[1] / 'kiosk' / 'web' / 'qrcode.js'):
+            try:
+                st = cand.lstat()
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > 1024 * 1024:
+                continue
+            key = str(cand)
+            with _qr_cache_lock:
+                if (
+                    _qr_cache['path'] == key
+                    and _qr_cache['mtime_ns'] == st.st_mtime_ns
+                    and _qr_cache['size'] == st.st_size
+                    and _qr_cache['raw']
+                ):
+                    return dict(_qr_cache)
+            raw = cand.read_bytes()
+            if len(raw) > 1024 * 1024:
+                continue
+            gz = gzip.compress(raw, compresslevel=6)
+            etag = f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+            snap = {'path': key, 'mtime_ns': st.st_mtime_ns, 'size': st.st_size, 'raw': raw, 'gz': gz, 'etag': etag}
+            with _qr_cache_lock:
+                _qr_cache.clear()
+                _qr_cache.update(snap)
+            return dict(snap)
+        return None
+
+    async def get_qrcode_js(request):
+        cached = await asyncio.to_thread(_load_qr_cached)
+        if not cached:
+            raise web.HTTPNotFound()
+        etag = str(cached['etag'])
+        inm = request.headers.get('If-None-Match', '')
+        inm_match = inm.strip() == '*' or any(t.strip().removeprefix('W/') == etag for t in inm.split(',') if t.strip())
+        base_headers = {
+            'Cache-Control': 'public, max-age=86400',
+            'ETag': etag,
+            'Vary': 'Accept-Encoding',
+        }
+        if inm_match:
+            return web.Response(status=304, headers=base_headers)
+        if accepts_gzip(request.headers.get('Accept-Encoding', '')) and cached['gz']:
+            return web.Response(
+                body=cached['gz'],
+                content_type='application/javascript',
+                charset='utf-8',
+                headers={**base_headers, 'Content-Encoding': 'gzip'},
+            )
+        return web.Response(body=cached['raw'], content_type='application/javascript', charset='utf-8', headers=base_headers)
+
+    def _muse_send_timeout_s() -> float:
+        try:
+            wait_s = int(os.environ.get('THINKSMART_MUSE_SCREEN_WAIT_SEC') or 12)
+        except ValueError:
+            wait_s = 12
+        wait_s = max(1, min(wait_s, 60))
+        return min(75.0, max(20.0, float(wait_s + 12)))
+
+    async def _read_json_body_resp(request, *, allow_empty: bool = False):
+        if allow_empty:
+            raw = await _read_bounded(request.content, 16384)
+            if len(raw) > 16384:
+                return None, web.json_response({'ok': False, 'error': '请求内容过大'}, status=413, headers={'Cache-Control': 'no-store'})
+            if not raw or not raw.strip():
+                return {}, None
+            try:
+                body = json.loads(
+                    raw.decode('utf-8'),
+                    parse_constant=lambda _c: (_ for _ in ()).throw(ValueError('non-finite constant')),
+                )
+            except (ValueError, UnicodeDecodeError):
+                return None, web.json_response({'ok': False, 'error': '请求内容无法解析'}, status=400, headers={'Cache-Control': 'no-store'})
+            if not isinstance(body, dict):
+                return None, web.json_response({'ok': False, 'error': '请求体必须是 JSON 对象'}, status=400, headers={'Cache-Control': 'no-store'})
+            return body, None
+        try:
+            return await body_of(request), None
+        except web.HTTPRequestEntityTooLarge:
+            return None, web.json_response({'ok': False, 'error': '请求内容过大'}, status=413, headers={'Cache-Control': 'no-store'})
+        except web.HTTPException:
+            return None, web.json_response({'ok': False, 'error': '请求体必须是 JSON 对象'}, status=400, headers={'Cache-Control': 'no-store'})
+
+    async def _extract_muse_ptt_fwd(request) -> tuple[dict | None, web.Response | None]:
+        body, err = await _read_json_body_resp(request, allow_empty=True)
+        if err is not None:
+            return None, err
+        fwd = {}
+        if type(body.get('seq')) is int:
+            fwd['seq'] = body['seq']
+        pid = body.get('press_id')
+        if isinstance(pid, str) and pid.strip():
+            fwd['press_id'] = pid.strip()[:80]
+        return fwd, None
+
+    async def muse_status_api(request):
+        if not _plg_on('muse'):
+            return web.json_response({
+                'ok': True,
+                'plugin_enabled': False,
+                'muse_wake_enabled': False,
+                'muse_wake_label': '你好缪斯',
+                'connected': False,
+                'paired': False,
+                'muse_name': '',
+                'voice_state': 'idle',
+                'active_route': 'default',
+                'mic_on': True,
+                'ptt_held': False,
+                'running_tasks': 0,
+                'inbox': [],
+            }, headers={'Cache-Control': 'no-store'})
+        session = request.app[SESSION]
+        qs = '?fresh=1' if request.query.get('fresh') == '1' else ''
+        data = await _get_json(session, f'{CLIENT_API}/api/muse/status{qs}', 4.0, max_bytes=1048576)
+        if not isinstance(data, dict):
+            return web.json_response({'ok': False, 'error': '语音主服务暂时不可用'}, status=502, headers={'Cache-Control': 'no-store'})
+        return web.json_response(data, headers={'Cache-Control': 'no-store'})
+
+    async def _muse_fwd_post(request, client_path: str, payload: dict, timeout_s: float):
+        session = request.app[SESSION]
+        status, data = await _post_json(
+            session, f'{CLIENT_API}{client_path}', payload, timeout_s,
+            headers={'X-TS-Internal': '1'}, max_bytes=1048576,
+        )
+        if status == 504:
+            return web.json_response({'ok': False, 'error': 'Muse 响应超时，请稍后再试'}, status=504, headers={'Cache-Control': 'no-store'})
+        if status == 0 or not isinstance(data, dict):
+            return web.json_response({'ok': False, 'error': '语音主服务暂时不可用'}, status=502, headers={'Cache-Control': 'no-store'})
+        return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
+    async def muse_send_api(request):
+        if not _plg_on('muse'):
+            return _muse_disabled_resp()
+        body, err = await _read_json_body_resp(request)
+        if err is not None:
+            return err
+        return await _muse_fwd_post(request, '/api/muse/send', {'text': body.get('text')}, _muse_send_timeout_s())
+
+    async def muse_replay_api(request):
+        if not _plg_on('muse'):
+            return _muse_disabled_resp()
+        body, err = await _read_json_body_resp(request)
+        if err is not None:
+            return err
+        fwd = {}
+        if body.get('text') is not None:
+            fwd['text'] = body.get('text')
+        if body.get('id') is not None:
+            fwd['id'] = body.get('id')
+        return await _muse_fwd_post(request, '/api/muse/replay', fwd, 4.0)
+
+    async def muse_ptt_start_api(request):
+        if not _plg_on('muse'):
+            return _muse_disabled_resp()
+        fwd, err = await _extract_muse_ptt_fwd(request)
+        if err is not None:
+            return err
+        return await _muse_fwd_post(request, '/api/muse/ptt/start', fwd, 4.0)
+
+    async def muse_ptt_stop_api(request):
+        fwd, err = await _extract_muse_ptt_fwd(request)
+        if err is not None:
+            return err
+        return await _muse_fwd_post(request, '/api/muse/ptt/stop', fwd, 4.0)
+
     async def get_inbox(request):
         inbox.sync_disk()
         cd_seq = countdowns.open_ui_seq
@@ -6675,6 +6852,7 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/apps.json', static_file('apps.json', 'application/json'))
     app.router.add_get('/study_tools.css', static_file('study_tools.css', 'text/css'))
     app.router.add_get('/study_tools.js', static_file('study_tools.js', 'application/javascript'))
+    app.router.add_get('/qrcode.js', get_qrcode_js)
     app.router.add_get('/study_data.json', static_file('study_data.json', 'application/json'))
     app.router.add_get('/api/home/state', get_state)
     app.router.add_get('/api/home/config', get_home_config)
@@ -6694,6 +6872,11 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_post('/api/home/timer', timer_api)
     app.router.add_get('/api/home/alarms', alarms_api)
     app.router.add_post('/api/home/alarms', alarms_api)
+    app.router.add_get('/api/home/muse/status', muse_status_api)
+    app.router.add_post('/api/home/muse/send', muse_send_api)
+    app.router.add_post('/api/home/muse/replay', muse_replay_api)
+    app.router.add_post('/api/home/muse/ptt/start', muse_ptt_start_api)
+    app.router.add_post('/api/home/muse/ptt/stop', muse_ptt_stop_api)
     app.router.add_get('/api/home/inbox', get_inbox)
     app.router.add_post('/api/home/inbox/ack', post_ack)
     app.router.add_get('/api/home/messages', get_messages)

@@ -30,7 +30,7 @@ ProtectHome=read-only
 # 歌曲只在这三处：本机音乐、小智的音乐文件夹、U 盘（没插或没有时跳过）
 ReadWritePaths=-/home/ubuntu/Music -/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/music -/mnt/usb
 # 设置页：小智配置目录、设备客户端配置与各本机服务配置目录（没装时跳过）
-ReadWritePaths=-/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data -/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/tmp -/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/config/assets/wakeup_words -/home/ubuntu/.config/thinksmart-failover -/home/ubuntu/.cache/pip -/home/ubuntu/.config/thinksmart-client -/home/ubuntu/.local/share/thinksmart-client -/home/ubuntu/.config/thinksmart-qqmusic -/home/ubuntu/.config/thinksmart-qweather -/var/lib/thinksmart-home -/var/lib/thinksmart-study -/var/lib/thinksmart-tutor -/var/lib/thinksmart-monitor
+ReadWritePaths=-/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data -/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/tmp -/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/config/assets/wakeup_words -/home/ubuntu/.config/thinksmart-failover -/home/ubuntu/.cache/pip -/home/ubuntu/.config/thinksmart-client -/home/ubuntu/.local/share/thinksmart-client -/home/ubuntu/.config/thinksmart-qqmusic -/home/ubuntu/.config/thinksmart-qweather -/var/lib/thinksmart-home -/var/lib/thinksmart-study -/var/lib/thinksmart-tutor -/var/lib/thinksmart-monitor -/var/lib/thinksmart-muse
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes

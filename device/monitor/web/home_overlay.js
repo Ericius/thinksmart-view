@@ -2678,7 +2678,7 @@
   const svPad = n => String(n).padStart(2, '0');
   let svPhase = 'awake', svPrevPhase = 'awake', svNight = false, svIsPreview = false, svStyleOverride = '', svTickT = 0, svPillT = 0, svSwallowUntil = 0, svLocalWakeUntil = 0;
   window.__tsIsBlankPhase = () => svPhase === 'blank';
-  let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false };
+  let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false, muse: false };
   let svLastShiftKey = '', svCounting = false, svAskedAt = 0, svPtr = null, svGuardT = 0, svShield = false;
   let svHoldWanted = false, svHoldConfirmed = false, svHoldPending = false, svHoldRetry = 0;
 
@@ -2823,8 +2823,8 @@
     const cfg = svCfg();
     const voiceOrRing = isBusy() || document.body.classList.contains('ringing');
     const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || !!svHold.night;
-    const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || !!svHold.focus || !!(subOpen && activeSub && activeSub.saverHold));
-    svHoldWanted = !!svHold.focus || !!(subOpen && activeSub && activeSub.saverHold);
+    const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || !!svHold.focus || !!svHold.muse || !!(subOpen && activeSub && activeSub.saverHold));
+    svHoldWanted = !!svHold.focus || !!svHold.muse || !!(subOpen && activeSub && activeSub.saverHold);
     svSyncHold();
     let want = false, blankDim = false;
     if (svPhase === 'blank') {
@@ -2894,7 +2894,7 @@
   };
   window.__tsSaverHold = h => {
     if (!h || typeof h !== 'object') return;
-    svHold = { focus: !!h.focus, night: !!h.night };
+    svHold = { focus: !!h.focus, night: !!h.night, muse: !!h.muse };
     syncScreensaver();
   };
   addEventListener('ts-screen-phase', e => {

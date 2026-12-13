@@ -1,0 +1,45 @@
+{
+  "description": "Create a local alarm, countdown timer, or voice reminder on the user's ThinkSmart View smart display (survives offline).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "alarm"],
+  "required": {
+    "label": {
+      "type": "string",
+      "description": "Short reminder or alarm title, e.g. 抢演唱会门票."
+    }
+  },
+  "optional": {
+    "kind": {
+      "type": "string",
+      "description": "One of reminder, alarm, or timer (default reminder)."
+    },
+    "time": {
+      "type": "string",
+      "description": "Target wall-clock HH:MM (24-hour) in the device's local timezone."
+    },
+    "date": {
+      "type": "string",
+      "description": "Optional target date YYYY-MM-DD."
+    },
+    "hours": {
+      "type": "integer",
+      "description": "Relative hours offset for timer/reminder."
+    },
+    "minutes": {
+      "type": "integer",
+      "description": "Relative minutes offset for timer/reminder."
+    },
+    "seconds": {
+      "type": "integer",
+      "description": "Relative seconds offset for timer."
+    },
+    "days_from_today": {
+      "type": "integer",
+      "description": "Optional day offset from today (0=today, 1=tomorrow)."
+    },
+    "say": {
+      "type": "string",
+      "description": "Optional spoken announcement text when the reminder rings."
+    }
+  },
+  "timeout_ms": 10000
+}

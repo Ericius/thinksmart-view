@@ -5,6 +5,7 @@ by voice), never copies of the defaults, so a client update can change a default
 import fcntl
 import json
 import logging
+import math
 import os
 import pathlib
 import stat
@@ -30,6 +31,8 @@ DEFAULTS = {
     # 8-9/10 at any threshold (the model can't tell 麦 from 妹 there).
     'wake_words': ['n ǐ h ǎo x iǎo zh ì @你好小智'],
     'custom_wake_words': [],
+    'muse_wake_enabled': False,
+    'muse_wake_word': 'n ǐ h ǎo m iù s ī @你好缪斯',
     'kws_score': 2.0,
     'kws_threshold': 0.25,
     # beam width: with 2 a keyword easily loses its path before it is finished (哈喽阿满 woke only
@@ -79,8 +82,11 @@ def load():
     except (ValueError, TypeError, OSError):
         log.error('%s is not valid JSON, using defaults', PATH)
     changed = False
+    def _bad_kw_line(v):
+        return not isinstance(v, str) or not v.strip() or any(c in v for c in ('\r', '\n', '\x00'))
+
     ww = cfg.get('wake_words')
-    if not isinstance(ww, list) or not ww or not all(isinstance(w, str) and w.strip() for w in ww):
+    if not isinstance(ww, list) or not ww or any(_bad_kw_line(w) for w in ww):
         cfg['wake_words'] = list(DEFAULTS['wake_words'])
     else:
         dedup_ww = []
@@ -93,12 +99,37 @@ def load():
     if not isinstance(cw, list):
         cfg['custom_wake_words'] = []
     else:
-        cfg['custom_wake_words'] = [w.strip() for w in cw if isinstance(w, str) and w.strip()][:5]
+        cfg['custom_wake_words'] = [w.strip() for w in cw if not _bad_kw_line(w)][:5]
+    cfg['muse_wake_enabled'] = bool(cfg.get('muse_wake_enabled', False))
+    mw = cfg.get('muse_wake_word')
+    if _bad_kw_line(mw) or '@' not in mw or not mw.split('@', 1)[0].strip() or not mw.split('@', 1)[1].strip():
+        cfg['muse_wake_word'] = DEFAULTS['muse_wake_word']
+    else:
+        cfg['muse_wake_word'] = mw.strip()
     wv = cfg.get('wake_verify')
     if isinstance(wv, bool):
         cfg['wake_verify'] = 'hub' if wv else ''
     elif not isinstance(wv, str):
         cfg['wake_verify'] = ''
+    for nk, (nlo, nhi, ndigits) in (
+        ('kws_score', (1.0, 4.0, 1)),
+        ('kws_threshold', (0.10, 0.60, 2)),
+        ('kws_paths', (4, 16, 0)),
+        ('kws_gain_db', (0, 24, 0)),
+        ('follow_up_seconds', (0, 30, 0)),
+    ):
+        raw_n = cfg.get(nk)
+        if isinstance(raw_n, bool):
+            val_n = float(DEFAULTS[nk])
+        else:
+            try:
+                val_n = float(raw_n)
+            except (TypeError, ValueError):
+                val_n = float(DEFAULTS[nk])
+        if not math.isfinite(val_n):
+            val_n = float(DEFAULTS[nk])
+        val_n = max(float(nlo), min(float(nhi), val_n))
+        cfg[nk] = round(val_n, ndigits) if ndigits else int(round(val_n))
     if not isinstance(cfg.get('device_id'), str) or not cfg['device_id']:
         cfg['device_id'], changed = _mac() or uuid.uuid4().hex[:12], True
     if not isinstance(cfg.get('client_id'), str) or not cfg['client_id']:

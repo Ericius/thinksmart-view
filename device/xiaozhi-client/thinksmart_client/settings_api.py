@@ -325,7 +325,7 @@ def register(app, client, origin_ok):
     async def set_assistant(values, skip_hub_sync=False):
         nonlocal _saved_voice_snap
         _saved_voice_snap = None
-        own = {k: v for k, v in values.items() if k in assistant.LIMITS or k in ('wake_words', 'custom_wake_words', 'wake_verify', 'wake_sound')}
+        own = {k: v for k, v in values.items() if k in assistant.LIMITS or k in ('wake_words', 'custom_wake_words', 'wake_verify', 'wake_sound', 'muse_wake_enabled', 'muse_wake_word')}
         rest = {k: v for k, v in values.items() if k not in own}
         if own:
             try:
@@ -558,10 +558,12 @@ def register(app, client, origin_ok):
     async def wake_preview(request):
         if not origin_ok(request):
             return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        if request.content_length and request.content_length > MAX_BODY:
+            return web.json_response({'ok': False, 'error': '内容太长'}, status=413)
         try:
             raw = await request.content.read(MAX_BODY + 1)
             if len(raw) > MAX_BODY:
-                return web.json_response({'ok': False, 'error': '内容太长'}, status=400)
+                return web.json_response({'ok': False, 'error': '内容太长'}, status=413)
             body = json.loads(raw.decode('utf-8'), parse_constant=_reject_json_const)
             if not isinstance(body, dict):
                 raise ValueError('not dict')
@@ -573,10 +575,12 @@ def register(app, client, origin_ok):
     async def wake_custom(request):
         if not origin_ok(request):
             return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        if request.content_length and request.content_length > MAX_BODY:
+            return web.json_response({'ok': False, 'error': '内容太长'}, status=413)
         try:
             raw = await request.content.read(MAX_BODY + 1)
             if len(raw) > MAX_BODY:
-                return web.json_response({'ok': False, 'error': '内容太长'}, status=400)
+                return web.json_response({'ok': False, 'error': '内容太长'}, status=413)
             body = json.loads(raw.decode('utf-8'), parse_constant=_reject_json_const)
             if not isinstance(body, dict):
                 raise ValueError('not dict')
@@ -637,6 +641,13 @@ def register(app, client, origin_ok):
                                      status=409, headers={'Cache-Control': 'no-store'})
         if callable(getattr(client, '_intercom_active', None)) and client._intercom_active():
             return web.json_response({'ok': False, 'error': '当前正在可视对讲中，请稍后再试'},
+                                     status=409, headers={'Cache-Control': 'no-store'})
+        if getattr(client, '_verifying_wake', 0) > 0:
+            return web.json_response({'ok': False, 'error': '正在验证刚才的唤醒词，请 2 秒后再试'},
+                                     status=409, headers={'Cache-Control': 'no-store'})
+        prev_t = getattr(client, 'preview', None)
+        if prev_t is not None and not prev_t.done():
+            return web.json_response({'ok': False, 'error': '正在试听提示音，请稍后再试喊检测'},
                                      status=409, headers={'Cache-Control': 'no-store'})
         if getattr(getattr(client, 'assistant_lock', None), 'locked', lambda: False)():
             return web.json_response({'ok': False, 'error': '正在切换唤醒词，请 2 秒后再试喊检测'},

@@ -16,7 +16,7 @@ from urllib.parse import urlencode, urlsplit
 import aiohttp
 from aiohttp import web
 
-from . import __version__, alarms, net_ctl, ota as _ota, plugins as _plugins, settings_api, update
+from . import __version__, alarms, muse_api, net_ctl, ota as _ota, plugins as _plugins, settings_api, update
 from .app import ROOT, Client, local_ip
 
 for _disp_dir in ('/usr/local/bin', str(ROOT.parent / 'kiosk')):
@@ -83,6 +83,8 @@ def _local_host_ok(request) -> bool:
         port = ph.port
     except ValueError:
         return False
+    if ph.username is not None or ph.password is not None or ph.path or ph.query or ph.fragment:
+        return False
     return _is_loopback_host(ph.hostname) and (port is None or 1 <= port <= 65535)
 
 
@@ -98,6 +100,8 @@ def _local_origin_ok(request) -> bool:
     try:
         po = urlsplit(origin)
     except ValueError:
+        return False
+    if po.username is not None or po.password is not None or po.path not in ('', '/') or po.query or po.fragment:
         return False
     return po.scheme in ('http', 'https') and _is_loopback_host(po.hostname)
 
@@ -123,9 +127,42 @@ async def _json_dict(request) -> tuple[dict | None, web.Response | None]:
 
 
 def make_app(client: Client, display_ctl=None):
+    _bg_tasks: set[asyncio.Task] = set()
+    _internal_say_tasks: set[asyncio.Task] = set()
+    _plugins_lock = asyncio.Lock()
+
+    def _track_bg_task(coro, bucket: set[asyncio.Task] = _bg_tasks) -> asyncio.Task:
+        t = asyncio.create_task(coro)
+        bucket.add(t)
+
+        def _done(done_t: asyncio.Task):
+            bucket.discard(done_t)
+            if not done_t.cancelled():
+                exc = done_t.exception()
+                if exc is not None:
+                    log.debug('web background task failed: %s', exc)
+
+        t.add_done_callback(_done)
+        return t
+
+    async def _optional_json_dict(request) -> tuple[dict | None, web.Response | None]:
+        try:
+            raw = await request.text()
+        except Exception:
+            return None, web.json_response({'ok': False, 'error': '请求内容无法解析'}, status=400)
+        if not raw or not raw.strip():
+            return {}, None
+        try:
+            data = json.loads(raw, parse_constant=_reject_json_const)
+        except (ValueError, TypeError):
+            return None, web.json_response({'ok': False, 'error': '请求内容无法解析'}, status=400)
+        if not isinstance(data, dict):
+            return None, web.json_response({'ok': False, 'error': '无效参数'}, status=400)
+        return data, None
+
     @web.middleware
     async def _security_mw(request, handler):
-        if request.remote and request.remote not in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
+        if request.transport is not None and request.remote not in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
             return web.json_response({'ok': False, 'error': '仅限本机访问'}, status=403)
         if not _local_host_ok(request):
             return web.json_response({'ok': False, 'error': '非法 Host 头'}, status=403)
@@ -179,6 +216,7 @@ def make_app(client: Client, display_ctl=None):
             await display.close()
         if callable(getattr(client, '_close_phase_socket', None)):
             client._close_phase_socket()
+        await muse_api.shutdown_tasks()
 
     app.on_cleanup.append(_close_session)
 
@@ -387,14 +425,27 @@ def make_app(client: Client, display_ctl=None):
             return web.json_response({'ok': True})
         return handler
 
+    def _extract_ptt_args(body):
+        seq = None
+        press_id = None
+        if isinstance(body, dict):
+            if type(body.get('seq')) is int:
+                seq = body['seq']
+            raw_pid = body.get('press_id')
+            if isinstance(raw_pid, str) and raw_pid.strip():
+                press_id = raw_pid.strip()[:64]
+        return seq, press_id
+
     def ptt_action(coro_fn):
         async def handler(request):
-            seq = None
+            seq, press_id = (None, None)
             if request.body_exists:
-                body, _ = await _json_dict(request)
-                if isinstance(body, dict) and type(body.get('seq')) is int:
-                    seq = body['seq']
-            asyncio.create_task(coro_fn(seq))
+                body, err = await _optional_json_dict(request)
+                if err is not None:
+                    return err
+                seq, press_id = _extract_ptt_args(body)
+            kw = {'press_id': press_id} if press_id is not None else {}
+            _track_bg_task(coro_fn(seq, **kw))
             return web.json_response({'ok': True})
         return handler
 
@@ -846,7 +897,12 @@ def make_app(client: Client, display_ctl=None):
         return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def alarm_create(request):
-        if not _local_origin_ok(request):
+        internal = (
+            request.remote in ('127.0.0.1', '::1', '::ffff:127.0.0.1')
+            and request.headers.get('Origin') is None
+            and request.headers.get('X-TS-Internal') == '1'
+        )
+        if not internal and not _local_origin_ok(request):
             return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
         body, err = await _json_dict(request)
         if err is not None:
@@ -922,14 +978,15 @@ def make_app(client: Client, display_ctl=None):
         payload, verr = _plugins.validate_ctl_payload(body)
         if verr is not None or payload is None:
             return web.json_response({'ok': False, 'error': verr or '参数格式错误'}, status=400, headers={'Cache-Control': 'no-store'})
-        res = await _plugins.call_plugin_ctl_async(payload, timeout=35.0)
-        if res.get('ok'):
-            if hasattr(client, 'sync_plugins_now'):
-                client.sync_plugins_now(res.get('flags'), sync_airplay=True)
-            else:
-                client.events.publish('plugins', {'flags': res.get('flags', {})})
-            if (payload.get('action') == 'preset' or 'airplay' in (payload.get('plugins') or {})) and not isinstance(getattr(client, 'airplay_state', None), dict):
-                asyncio.create_task(client.refresh_airplay(force=True))
+        async with _plugins_lock:
+            res = await _plugins.call_plugin_ctl_async(payload, timeout=35.0)
+            if res.get('ok'):
+                if hasattr(client, 'sync_plugins_now'):
+                    client.sync_plugins_now(res.get('flags'), sync_airplay=True)
+                else:
+                    client.events.publish('plugins', {'flags': res.get('flags', {})})
+                if (payload.get('action') == 'preset' or 'airplay' in (payload.get('plugins') or {})) and not isinstance(getattr(client, 'airplay_state', None), dict):
+                    asyncio.create_task(client.refresh_airplay(force=True))
         raw = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         return web.Response(status=200 if res.get('ok') else 502, body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
 
@@ -1096,7 +1153,9 @@ def make_app(client: Client, display_ctl=None):
         if not isinstance(text, str) or not text.strip():
             return web.json_response({'ok': False, 'error': '缺少播报文本'}, status=400)
         if hasattr(client, 'say_internal'):
-            asyncio.create_task(client.say_internal(text.strip()[:240], tag=tag, from_duck=from_duck))
+            if sum(1 for t in _internal_say_tasks if not t.done()) >= 4:
+                return web.json_response({'ok': False, 'error': '语音播报队列已满，请稍后再试'}, status=429)
+            _track_bg_task(client.say_internal(text.strip()[:240], tag=tag, from_duck=from_duck), bucket=_internal_say_tasks)
             return web.json_response({'ok': True, 'queued': True})
         return web.json_response({'ok': False, 'error': '语音客户端未就绪'}, status=503)
 
@@ -1141,6 +1200,77 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_post('/api/airplay', airplay_post)
     app.router.add_get('/api/plugins', plugins_get)
     app.router.add_post('/api/plugins', plugins_post)
+    async def muse_status(request):
+        data = await muse_api.build_status(client, force_probe=(request.query.get('fresh') == '1'))
+        raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
+
+    async def muse_send(request):
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        raw_text = body.get('text')
+        if not isinstance(raw_text, str):
+            return web.json_response({'ok': False, 'error': '发送内容格式无效'}, status=400, headers={'Cache-Control': 'no-store'})
+        status, data = await muse_api.send_message(client, raw_text)
+        return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
+    async def muse_replay(request):
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        raw_text = body.get('text')
+        raw_id = body.get('id')
+        if (raw_text is not None and not isinstance(raw_text, str)) or (raw_id is not None and not isinstance(raw_id, str)):
+            return web.json_response({'ok': False, 'error': '请求参数格式无效'}, status=400, headers={'Cache-Control': 'no-store'})
+        status, data = await muse_api.replay_message(
+            client,
+            text=raw_text or '',
+            item_id=raw_id or '',
+        )
+        return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
+    async def muse_ptt_start(request):
+        if not _plugins.is_plugin_enabled('muse'):
+            return web.json_response({'ok': False, 'error': 'Muse 插件未开启，请先在「设置 → 插件」中开启', 'disabled': True}, status=409, headers={'Cache-Control': 'no-store'})
+        if callable(getattr(client, '_intercom_active', None)) and client._intercom_active():
+            return web.json_response({'ok': False, 'error': '正在通话中，请稍后再试', 'intercom': True}, status=409, headers={'Cache-Control': 'no-store'})
+        if not bool(getattr(getattr(client, 'keys', None), 'mic_on', True)):
+            if callable(getattr(client, 'mic_off_toast', None)):
+                client.mic_off_toast()
+            return web.json_response({'ok': False, 'error': '麦克风已关，请拨开机身侧面开关后再说话', 'mic_on': False}, status=200, headers={'Cache-Control': 'no-store'})
+        seq, press_id = (None, None)
+        if request.body_exists:
+            body, err = await _optional_json_dict(request)
+            if err is not None:
+                return err
+            seq, press_id = _extract_ptt_args(body)
+        kw = {'press_id': press_id} if press_id is not None else {}
+        _track_bg_task(client.ptt_start(seq=seq, route='muse', **kw))
+        resp_obj = {'ok': True, 'route': 'muse', 'seq': seq}
+        if press_id is not None:
+            resp_obj['press_id'] = press_id
+        return web.json_response(resp_obj, headers={'Cache-Control': 'no-store'})
+
+    async def muse_ptt_stop(request):
+        seq, press_id = (None, None)
+        if request.body_exists:
+            body, err = await _optional_json_dict(request)
+            if err is not None:
+                return err
+            seq, press_id = _extract_ptt_args(body)
+        kw = {'press_id': press_id} if press_id is not None else {}
+        _track_bg_task(client.ptt_stop(seq=seq, **kw))
+        resp_obj = {'ok': True, 'seq': seq}
+        if press_id is not None:
+            resp_obj['press_id'] = press_id
+        return web.json_response(resp_obj, headers={'Cache-Control': 'no-store'})
+
+    app.router.add_get('/api/muse/status', muse_status)
+    app.router.add_post('/api/muse/send', muse_send)
+    app.router.add_post('/api/muse/replay', muse_replay)
+    app.router.add_post('/api/muse/ptt/start', muse_ptt_start)
+    app.router.add_post('/api/muse/ptt/stop', muse_ptt_stop)
     app.router.add_get('/api/ota', ota_get)
     app.router.add_post('/api/ota', ota_post)
     app.router.add_get('/api/wifi', wifi_get)
@@ -1168,6 +1298,7 @@ def make_app(client: Client, display_ctl=None):
                 q.put_nowait((None, None))
             except Exception:
                 pass
+        await muse_api.shutdown_tasks()
 
     app.on_response_prepare.append(revalidate)
     app.on_shutdown.append(_close_sse_streams)

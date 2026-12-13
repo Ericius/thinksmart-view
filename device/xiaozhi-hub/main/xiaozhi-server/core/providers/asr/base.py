@@ -266,6 +266,7 @@ class ASRProviderBase(ABC):
             total_start_time = time.monotonic()
             # [xiaozhi-hub] 识别要 1～2 秒，期间设备可能打断了这一句（唤醒词、按钮）：识别完代次变了就丢掉
             gen = turn_gen.current(conn)
+            wake_route = getattr(conn, "_wake_route", "default")
             if last_voice_ms is None:
                 last_voice_ms = getattr(conn, "_last_utterance_voice_ms", 0) or getattr(conn, "vad_last_voice_time", 0)
 
@@ -359,7 +360,8 @@ class ASRProviderBase(ABC):
                 text_len = 0
 
             if text_len > 0:
-                await startToChat(conn, enhanced_text, gen=gen)
+                conn._wake_route = wake_route
+                await startToChat(conn, enhanced_text, gen=gen, route=wake_route)
             elif not turn_gen.stale(conn, gen):
                 # 被打断丢掉的不用说：设备已经在听下一句了
                 await send_vad_event(conn, "empty")  # [xiaozhi-hub] 没识别出字，或只是回复的回声

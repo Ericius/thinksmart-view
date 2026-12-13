@@ -232,6 +232,13 @@ def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
         if rc != 0:
             return f'{spec["id"]} 启动失败: {se or "systemctl error"}'[:160]
     else:
+        if spec['id'] == 'muse':
+            muse_ctl = '/usr/local/sbin/thinksmart-muse-ctl'
+            if os.path.isfile(muse_ctl) and os.access(muse_ctl, os.X_OK):
+                try:
+                    subprocess.run([muse_ctl, 'pair-stop'], capture_output=True, text=True, timeout=10, check=False)
+                except (OSError, subprocess.SubprocessError):
+                    pass
         if missing:
             return None
         # Stop the listening socket before the service it can start.

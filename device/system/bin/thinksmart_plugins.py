@@ -168,6 +168,22 @@ PLUGIN_SPECS = (
         'admin_view': '',
         'port': 7890,
     },
+    {
+        'id': 'muse',
+        'kind': 'service',
+        'group': 'services',
+        'name': 'Muse 云电脑助手',
+        'desc': '蓝牙接入 Muse 云端 AI 与「你好缪斯」专属唤醒（无账号可关闭）',
+        'scope': 'system',
+        'units': ('musegadget.service',),
+        'est_mb': 24,
+        'default': False,
+        'mcp_tools': (),
+        'nav_pages': ('muse',),
+        'home_tile': 'muse',
+        'admin_view': '',
+        'port': 0,
+    },
     # Group 2: toolbox (5 features)
     {
         'id': 'calc',
@@ -479,6 +495,7 @@ def disabled_mcp_tools(flags: dict[str, bool] | None = None, path: str | Path | 
 _NAV_PAGE_ALIASES = {
     'servers': 'server', 'monitor': 'server', '服务器': 'server', '服务器监控': 'server', '监控': 'server',
     'blackboard': 'tutor', '讲题': 'tutor', 'ai讲题': 'tutor', '黑板': 'tutor',
+    'muse': 'muse', '缪斯': 'muse', '云电脑': 'muse', 'muse云电脑': 'muse',
     'toolbox': 'tools', '工具': 'tools', '工具箱': 'tools', '学习工具': 'tools', '学习工具箱': 'tools',
     'calc': 'calculator', '计算器': 'calculator', '科学计算器': 'calculator', '算草': 'calculator',
     'dict': 'dictionary', '词典': 'dictionary', '英语词典': 'dictionary', '查单词': 'dictionary',
@@ -504,7 +521,7 @@ def plugin_for_nav_page(page: str) -> str | None:
     if pid:
         return pid
     for kw, mapped in (
-        ('服务器', 'server'), ('讲题', 'tutor'), ('计算器', 'calculator'),
+        ('服务器', 'server'), ('讲题', 'tutor'), ('缪斯', 'muse'), ('云电脑', 'muse'), ('计算器', 'calculator'),
         ('词典', 'dictionary'), ('单词', 'dictionary'), ('音标', 'dictionary'),
         ('课表', 'schedule'), ('课程表', 'schedule'), ('汇率', 'fx'),
         ('世界时钟', 'worldclock'), ('世界时间', 'worldclock'), ('全球时间', 'worldclock'), ('全球时钟', 'worldclock'), ('时区', 'worldclock'), ('时差', 'worldclock'),

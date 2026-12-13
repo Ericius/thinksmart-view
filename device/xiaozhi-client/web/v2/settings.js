@@ -234,6 +234,9 @@
       wkTestKind = 'ok';
       wkTestMsg = `检测成功！已命中「${d.label || '唤醒词'}」${d.text ? '（复核识别：' + d.text + '）' : ''}`;
       toast(`唤醒测试通过：「${d.label || '唤醒词'}」`);
+    } else if (d.cancelled) {
+      wkTestKind = 'bad';
+      wkTestMsg = d.reason === 'mic_off' ? '机身麦克风已关，试喊检测已取消' : '试喊检测已中断，请重新点击检测';
     } else if (d.verification_unavailable) {
       wkTestKind = 'bad';
       wkTestMsg = `初筛命中「${d.label || '唤醒词'}」。语音复核暂不可用，请稍后再试`;
@@ -391,9 +394,9 @@
     const words = val('assistant', 'wake_words', a.wake_words.filter(w => w.on).map(w => w.raw));
     const maxAct = Number(a.max_active_wake_words || 2);
 
-    if (!$('wkWordsHost') || !$('wkCustomHost') || !$('wkSensHost') || !$('wkVoiceRestHost')) {
+    if (!$('wkWordsHost') || !$('wkMuseHost') || !$('wkCustomHost') || !$('wkSensHost') || !$('wkVoiceRestHost')) {
       put('voiceBody', grp('唤醒')
-        + box('<div id="wkWordsHost"></div><div id="wkCustomHost"></div><div id="wkSensHost"></div>')
+        + box('<div id="wkWordsHost"></div><div id="wkMuseHost"></div><div id="wkCustomHost"></div><div id="wkSensHost"></div>')
         + '<div id="wkVoiceRestHost"></div>');
       put('wkCustomHost', `<div class="rw col wk-custom">`
         + `<div class="lb"><b>自定义唤醒词</b><span id="wkCustomSub">最多保存 5 个 · 添加后免重启热生效</span></div>`
@@ -445,33 +448,47 @@
       }).join('')}</div></div>`;
     put('wkWordsHost', wordsHtml);
 
+    const pFlags = (plgState && plgState.flags) || window.__tsPlugins || null;
+    const musePlgOn = !!(pFlags && pFlags.muse === true);
+    if (musePlgOn) {
+      const museLbl = a.muse_wake_label || '你好缪斯';
+      const musePin = a.muse_wake_pinyin ? `（${a.muse_wake_pinyin}）` : '';
+      const museOn = !!val('assistant', 'muse_wake_enabled', !!a.muse_wake_enabled);
+      put('wkMuseHost', row(`Muse 专属唤醒 · ${museLbl}`, `喊「${museLbl}」${musePin}直连 Muse 云电脑；普通唤醒词仍走当前大模型（在管理后台绑定账号）`, sw('assistant', 'muse_wake_enabled', museOn, `Muse 专属唤醒 ${museLbl}`)));
+      if ($('wkMuseHost')) $('wkMuseHost').hidden = false;
+    } else {
+      put('wkMuseHost', '');
+      if ($('wkMuseHost')) $('wkMuseHost').hidden = true;
+    }
+
     const curThr = val('assistant', 'kws_threshold', a.kws_threshold);
     const kwsGain = val('assistant', 'kws_gain_db', a.kws_gain_db);
     const kwsScore = val('assistant', 'kws_score', a.kws_score);
     const kwsPaths = val('assistant', 'kws_paths', a.kws_paths);
-    const sensHtml = `<div class="rw col" id="thrRow"><div class="bar-hd" style="margin:0"><b>灵敏度</b><span id="thrTxt"></span></div><div class="bar"><input type="range" class="range" id="thrRange" min="0" max="100" step="1" aria-label="唤醒灵敏度" data-pad="14"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M8 8.5v7M16 8.5v7M4 11v2M20 11v2"/></svg><span class="bv" id="thrNum"></span></div><div class="opts three" role="group" aria-label="灵敏度预设"><button type="button" data-c="thr-preset" data-v="0.40" class="${curThr > 0.34 ? 'on' : ''}">防误醒</button><button type="button" data-c="thr-preset" data-v="0.25" class="${curThr > 0.19 && curThr <= 0.34 ? 'on' : ''}">平衡推荐</button><button type="button" data-c="thr-preset" data-v="0.16" class="${curThr <= 0.19 ? 'on' : ''}">高灵敏</button></div></div>`
-      + row('唤醒二次确认', '醒来前再听一遍，更准但慢 2 秒左右', sw('assistant', 'wake_verify', a.wake_verify, '唤醒二次确认'))
+    const tailHtml = row('唤醒二次确认', '醒来前再听一遍，更准但慢 2 秒左右', sw('assistant', 'wake_verify', a.wake_verify, '唤醒二次确认'))
       + adv('wake', '高级唤醒调优', `放大 ${kwsGain} dB · 加权 ${Number(kwsScore).toFixed(1)} · 细致 ${kwsPaths}`,
         row('远处说话放大', '离得远、声音小时调大', step('assistant', 'kws_gain_db', a.kws_gain_db, 0, 24, 2, x => x + ' dB'))
         + row('唤醒词加权', '越大越容易醒', step('assistant', 'kws_score', a.kws_score, 1, 4, .5, x => Number(x).toFixed(1)))
         + row('识别细致度', '越大越不漏听，也多用点处理器', step('assistant', 'kws_paths', a.kws_paths, 4, 16, 2, x => x)));
-    if (!$('thrRange')) {
+    const sensHtml = `<div class="rw col" id="thrRow"><div class="bar-hd" style="margin:0"><b>灵敏度</b><span id="thrTxt"></span></div><div class="bar"><input type="range" class="range" id="thrRange" min="0" max="100" step="1" aria-label="唤醒灵敏度" data-pad="14"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M8 8.5v7M16 8.5v7M4 11v2M20 11v2"/></svg><span class="bv" id="thrNum"></span></div><div class="opts three" role="group" aria-label="灵敏度预设"><button type="button" data-c="thr-preset" data-v="0.40" class="${curThr > 0.34 ? 'on' : ''}">防误醒</button><button type="button" data-c="thr-preset" data-v="0.25" class="${curThr > 0.19 && curThr <= 0.34 ? 'on' : ''}">平衡推荐</button><button type="button" data-c="thr-preset" data-v="0.16" class="${curThr <= 0.19 ? 'on' : ''}">高灵敏</button></div></div>`
+      + `<div id="wkSensTail">${tailHtml}</div>`;
+    if (!$('thrRange') || !$('wkSensTail')) {
       put('wkSensHost', sensHtml);
+      if ($('wkSensTail')) $('wkSensTail')._lastHtml = tailHtml;
     } else {
       const thrEl = $('thrRow');
-      const nextBox = document.createElement('div');
-      nextBox.innerHTML = sensHtml;
-      const newNodes = Array.from(nextBox.children).slice(1);
-      if (thrEl && thrEl.parentNode) {
-        const parent = thrEl.parentNode;
-        const buttons = parent.querySelectorAll('#thrRow [data-c="thr-preset"]');
+      const tailEl = $('wkSensTail');
+      if (thrEl) {
+        const buttons = thrEl.querySelectorAll('[data-c="thr-preset"]');
         buttons.forEach(btn => {
           const valNum = Number(btn.dataset.v);
           const onPreset = (valNum === 0.40 && curThr > 0.34) || (valNum === 0.25 && curThr > 0.19 && curThr <= 0.34) || (valNum === 0.16 && curThr <= 0.19);
           btn.classList.toggle('on', onPreset);
         });
-        while (thrEl.nextSibling) thrEl.nextSibling.remove();
-        for (const nd of newNodes) parent.appendChild(nd);
+      }
+      if (tailEl._lastHtml !== tailHtml) {
+        tailEl._lastHtml = tailHtml;
+        put('wkSensTail', tailHtml);
       }
     }
 
@@ -1354,6 +1371,7 @@
         else if (it.active === true && it.pss_mb != null) sub = `运行中 · ${it.pss_mb} MB · ` + sub;
         else if (!on) sub = `已关闭（省约 ${it.est_mb || 0} MB）· ` + sub;
         else if (it.id === 'tutor' && it.active === false) sub = '按需待命 · ' + sub;
+        else if (it.id === 'muse' && it.active === false) sub = '待配对/待安装 · ' + sub;
         if (it.warn && on) sub += `（${it.warn}）`;
       }
       const missTag = notInst ? '<em class="plg-miss">未安装</em>' : '';
@@ -1421,6 +1439,7 @@
     if (cur !== 'voice') stopWakeTest(true);
     if (cur === 'plugins') loadPlugins(false);
     else {
+      if (cur === 'voice' && !plgState) loadPlugins(false);
       for (const p of [].concat(PART[cur] || [])) load(p).then(() => { if (p === 'music') nasCheckLive(); });
       if (cur === 'sys') { loadOta(false); loadTimezones(false, true); } else stopOtaPoll();
     }
@@ -1434,10 +1453,16 @@
       for (const p of [].concat(PART[cur] || [])) load(p, true);
     }
   });
-  addEventListener('ts-plugins-changed', () => {
+  addEventListener('ts-plugins-changed', e => {
+    const det = e && e.detail;
+    if (det && typeof det === 'object') {
+      if (!plgState) plgState = {};
+      plgState.flags = { ...(plgState.flags || {}), ...det };
+    }
     delete loadedAt.music;
     delete loadedAt.study;
     for (const k of NAS_ORDER) delete nasLive[k];
+    if ($('settings').classList.contains('on') && cur === 'voice') paintVoice();
     if (selfPlgEmit) return;
     plgLoadedAt = 0;
     if ($('settings').classList.contains('on')) {
@@ -1475,6 +1500,7 @@
     if (on) {
       if (cur === 'plugins') loadPlugins(false);
       else {
+        if (cur === 'voice' && (!plgState || !plgState.flags)) loadPlugins(false);
         for (const p of [].concat(PART[cur] || [])) load(p).then(() => { if (p === 'music') nasCheckLive(); });
         if (cur === 'sys') { loadOta(false); loadTimezones(false, true); }
       }

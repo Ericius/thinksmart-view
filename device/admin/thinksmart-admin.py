@@ -93,7 +93,7 @@ logging.basicConfig(level=logging.INFO, format='%(levelname)s admin: %(message)s
 log = logging.getLogger('admin')
 
 _URL_SECRET_RE = re.compile(r'((?:https?|wss?)://)(?:[^/\s@]+@)?([^\s/\'"<>)\]]+)(?:/[^\s\'"<>)\]]*)?', re.I)
-_AUTH_TOKEN_RE = re.compile(r'(Bearer\s+)[A-Za-z0-9._~+/=-]+|\bsk-[A-Za-z0-9.*_-]{6,}', re.I)
+_AUTH_TOKEN_RE = re.compile(r'(Bearer\s+)[A-Za-z0-9._~+/=-]+|\bsk-[A-Za-z0-9.*_-]{6,}|\bmgst_[A-Za-z0-9_-]{6,}', re.I)
 
 
 def _redact_err(text: object, *secrets: str) -> str:
@@ -102,7 +102,7 @@ def _redact_err(text: object, *secrets: str) -> str:
         if sec and len(sec) >= 6 and sec not in ('none', 'local'):
             s = s.replace(sec, '***')
     s = _URL_SECRET_RE.sub(r'\1\2/...', s)
-    s = _AUTH_TOKEN_RE.sub(lambda m: (m.group(1) + '***') if m.group(1) else 'sk-***', s)
+    s = _AUTH_TOKEN_RE.sub(lambda m: (m.group(1) + '***') if m.group(1) else ('mgst_***' if m.group(0).lower().startswith('mgst_') else 'sk-***'), s)
     return s
 
 
@@ -164,6 +164,14 @@ UPDATE_STATE = _env_path('ADMIN_UPDATE_STATE', '/var/lib/thinksmart-update')
 RESTORE_BACKUP_DIR = _env_path('ADMIN_RESTORE_BACKUP_DIR', str(STATE_DIR / 'restore-backups'))
 FAILOVER_STATUS_PATH = _env_path('ADMIN_FAILOVER_STATUS', f'/run/user/{os.getuid()}/thinksmart-failover.json')
 FAILOVER_SET_SCRIPT = _env_path('ADMIN_FAILOVER_SCRIPT', '/usr/local/sbin/thinksmart-set-failover-keys')
+MUSE_CTL = os.environ.get('ADMIN_MUSE_CTL', '/usr/local/sbin/thinksmart-muse-ctl')
+MUSE_CTL_SOCK = os.environ.get('ADMIN_MUSE_CTL_SOCK', '/run/thinksmart-muse-ctl.sock')
+MUSE_INBOX_FILE = _env_path('ADMIN_MUSE_INBOX', '/var/lib/thinksmart-muse/inbox.json')
+MUSE_SOCK_PATH = os.environ.get('ADMIN_MUSE_SOCK', '/run/musegadget/musegadget.sock')
+MUSE_DEFAULT_WAKE_WORD = 'n ǐ h ǎo m iù s ī @你好缪斯'
+MUSE_SDK_TOKEN_RE = re.compile(r'^mgst_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$')
+MUSE_SDK_TOKEN_EXTRACT_RE = re.compile(r"(?:^|[\s='\"`])(mgst_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])(?:$|[\s'\"`])")
+MUSE_MGST_FRAG_RE = re.compile(r"mgst_[^\s'\"`=;]+")
 STORAGE_MAINT_SCRIPT = _env_path('ADMIN_STORAGE_MAINT', '/usr/local/sbin/thinksmart-storage-maint')
 SYNC_STATS_PATH = _env_path('ADMIN_SYNC_STATS', '/var/backups/.thinksmart-sync-stats.json')
 STORAGE_WARN_BYTES = int(os.environ.get('ADMIN_STORAGE_WARN_BYTES', str(800 * 1024 * 1024)))
@@ -4961,6 +4969,12 @@ class Admin:
                     'wake_verify': wk_verify,
                     'wake_sound': wk_sound,
                     'hub_wakeup_synced': hub_ww_synced,
+                    'muse_wake_enabled': bool(ccfg.get('muse_wake_enabled', False)),
+                    'muse_wake_label': (
+                        str(ccfg.get('muse_wake_word') or MUSE_DEFAULT_WAKE_WORD).split('@', 1)[1].strip()
+                        if '@' in str(ccfg.get('muse_wake_word') or MUSE_DEFAULT_WAKE_WORD)
+                        else '你好缪斯'
+                    ),
                 },
             }
 
@@ -6596,10 +6610,14 @@ class Admin:
                 existing_cc = read_json(CLIENT_CFG, {})
                 existing_ww = set(existing_cc.get('wake_words') or []) if isinstance(existing_cc, dict) else set()
                 existing_cw = set(existing_cc.get('custom_wake_words') or []) if isinstance(existing_cc, dict) else set()
+                mw_raw, mw_lbl = _muse_reserved_label(existing_cc if isinstance(existing_cc, dict) else {})
                 clean_ww = []
                 for item in raw_ww[:10]:
                     s = item.strip() if isinstance(item, str) else ''
                     valid_custom = _ts_wk is not None and _ts_wk.is_valid_raw_keyword(s)[0]
+                    lbl_s = _ts_wk.label_of(s) if _ts_wk is not None else (s.split('@', 1)[1].strip() if '@' in s else s)
+                    if s == mw_raw or (lbl_s and lbl_s == mw_lbl):
+                        raise ApiError(f'「{mw_lbl}」是 Muse 专属第二唤醒词，请直接在「Muse 云电脑」中启用', 400)
                     if not s or (s not in WAKE_PRESET_MAP and s not in existing_ww and s not in existing_cw and not valid_custom):
                         raise ApiError('唤醒词格式无效或不在列表中')
                     if s not in clean_ww:
@@ -6815,6 +6833,9 @@ class Admin:
                         raise ApiError(str(info.get('error') or '自定义唤醒词不符合规则'), 400)
                     new_raw = str(info['raw'])
                     new_lbl = str(info['label'])
+                    mw_raw, mw_lbl = _muse_reserved_label(cur_cc)
+                    if new_raw == mw_raw or new_lbl == mw_lbl:
+                        raise ApiError(f'「{mw_lbl}」是 Muse 专属第二唤醒词，请直接在「Muse 云电脑」中启用', 400)
                     known_lbls = {_ts_wk.label_of(x) for x in (*WAKE_PRESET_MAP.keys(), *cur_custom, *cur_active)}
                     if new_raw in WAKE_PRESET_MAP or new_raw in cur_custom or new_lbl in known_lbls:
                         raise ApiError(f'列表中已有「{new_lbl}」，无需重复添加', 400)
@@ -10153,6 +10174,10 @@ async def _backup_import_ep(self, request):
                 for k in ('custom_wake_words', 'wake_words', 'wake_sound', 'kws_threshold', 'kws_score', 'kws_gain_db', 'kws_paths', 'follow_up_seconds'):
                     if k in cc:
                         hot_vals[k] = list(cc[k])[:2] if (k == 'wake_words' and isinstance(cc[k], list)) else cc[k]
+                if isinstance(cc.get('muse_wake_enabled'), bool):
+                    hot_vals['muse_wake_enabled'] = cc['muse_wake_enabled']
+                if isinstance(cc.get('muse_wake_word'), str) and cc['muse_wake_word'].strip():
+                    hot_vals['muse_wake_word'] = cc['muse_wake_word'].strip()
                 if 'wake_verify' in cc:
                     hot_vals['wake_verify'] = str(cc.get('wake_verify') or '').strip() == 'hub'
                 if hot_vals:
@@ -10257,6 +10282,429 @@ async def _backup_import_ep(self, request):
 Admin.backup_info_ep = _backup_info_ep
 Admin.backup_export_ep = _backup_export_ep
 Admin.backup_import_ep = _backup_import_ep
+
+
+def _muse_plugin_enabled() -> bool:
+    if _ts_plugins is None:
+        return False
+    try:
+        return bool(_ts_plugins.is_plugin_enabled('muse'))
+    except Exception:
+        return False
+
+
+def _require_muse_plugin() -> None:
+    if not _muse_plugin_enabled():
+        raise ApiError('Muse 插件未开启，请先在「插件」中启用后再操作', 409)
+
+
+_MUSE_WIDGET_RE = re.compile(r'\[\[hatch_widget:[\s\S]*?\]\]')
+
+
+def _muse_reserved_label(cc: dict) -> tuple[str, str]:
+    mw_raw = str((cc or {}).get('muse_wake_word') or MUSE_DEFAULT_WAKE_WORD).strip() or MUSE_DEFAULT_WAKE_WORD
+    mw_lbl = _ts_wk.label_of(mw_raw) if _ts_wk is not None else (mw_raw.split('@', 1)[1].strip() if '@' in mw_raw else '你好缪斯')
+    return mw_raw, (mw_lbl or '你好缪斯')
+
+
+def _read_muse_inbox(limit: int = 20) -> list[dict]:
+    if os.path.islink(MUSE_INBOX_FILE.parent) or not os.path.isfile(MUSE_INBOX_FILE) or os.path.islink(MUSE_INBOX_FILE):
+        return []
+    try:
+        rfd = os.open(MUSE_INBOX_FILE, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+        with os.fdopen(rfd, 'r', encoding='utf-8') as rf:
+            raw = json.loads(rf.read())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for it in raw[-max(1, limit):]:
+        if not isinstance(it, dict):
+            continue
+        raw_txt = str(it.get('text') or '')[:2000]
+        clean_txt = re.sub(r'\n{3,}', '\n\n', _MUSE_WIDGET_RE.sub('', raw_txt)).strip() or raw_txt.strip()
+        item_out = {
+            'id': str(it.get('id') or '')[:32],
+            'at': int(it.get('at') or 0) if isinstance(it.get('at'), (int, float)) else 0,
+            'role': str(it.get('role') or 'muse')[:16],
+            'status': str(it.get('status') or 'done')[:24],
+            'source': str(it.get('source') or 'voice')[:24],
+            'text': clean_txt,
+        }
+        if isinstance(it.get('message_id'), str) and it['message_id']:
+            item_out['message_id'] = it['message_id'][:64]
+        if isinstance(it.get('reply_to'), str) and it['reply_to']:
+            item_out['reply_to'] = it['reply_to'][:64]
+        out.append(item_out)
+    out.reverse()
+    return out
+
+
+def _clear_muse_inbox() -> None:
+    parent = MUSE_INBOX_FILE.parent
+    if os.path.islink(parent):
+        raise ApiError('拒绝访问符号链接收件箱目录', 409)
+    parent.mkdir(mode=0o775, parents=True, exist_ok=True)
+    if os.path.islink(parent) or os.path.islink(MUSE_INBOX_FILE):
+        raise ApiError('拒绝写入符号链接收件箱文件', 409)
+    lock_p = parent / '.inbox.lock'
+    if os.path.islink(lock_p):
+        raise ApiError('拒绝使用符号链接锁文件', 409)
+    o_nofollow = getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        lfd = os.open(lock_p, os.O_CREAT | os.O_RDWR | o_nofollow, 0o660)
+        with contextlib.suppress(OSError):
+            if (os.fstat(lfd).st_mode & 0o060) != 0o060:
+                os.chmod(lock_p, 0o660)
+    except PermissionError:
+        lfd = os.open(lock_p, os.O_RDONLY | o_nofollow)
+    try:
+        fcntl.flock(lfd, fcntl.LOCK_EX)
+        fd, tmp_name = tempfile.mkstemp(dir=str(parent), prefix='.inbox.', suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as tf:
+                tf.write('[]\n')
+                tf.flush()
+                os.fsync(tf.fileno())
+            with contextlib.suppress(OSError):
+                os.chmod(tmp_name, 0o664)
+            os.replace(tmp_name, MUSE_INBOX_FILE)
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
+            raise
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(lfd, fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            os.close(lfd)
+
+
+def _muse_client_wake_info() -> dict:
+    cc = read_json(CLIENT_CFG, {})
+    if not isinstance(cc, dict):
+        cc = {}
+    mw_raw = str(cc.get('muse_wake_word') or MUSE_DEFAULT_WAKE_WORD).strip() or MUSE_DEFAULT_WAKE_WORD
+    lbl = mw_raw.split('@', 1)[1].strip() if '@' in mw_raw else '你好缪斯'
+    return {
+        'muse_wake_enabled': bool(cc.get('muse_wake_enabled', False)),
+        'muse_wake_word': mw_raw,
+        'muse_wake_label': lbl or '你好缪斯',
+    }
+
+
+def _muse_default_ctl_status() -> dict:
+    return {
+        'ok': True,
+        'installed': False,
+        'token_set': False,
+        'token_valid': False,
+        'token_hint': '',
+        'paired': False,
+        'ble_name': '',
+        'node_id': '',
+        'proxy_url': '',
+        'service_active': False,
+        'service_state': 'not-installed',
+        'socket_ready': False,
+        'connected': False,
+        'muse_name': '',
+        'pairing': {
+            'active': False,
+            'state': 'idle',
+            'ble_name': '',
+            'remaining_s': 0,
+            'message': '',
+        },
+        'commands_count': 0,
+    }
+
+
+def _extract_muse_sdk_token(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    t = raw.strip()
+    if not t:
+        return None
+    if MUSE_SDK_TOKEN_RE.fullmatch(t):
+        return t
+    stripped = t.strip("'\"`")
+    if MUSE_SDK_TOKEN_RE.fullmatch(stripped):
+        return stripped
+    matches = MUSE_SDK_TOKEN_EXTRACT_RE.findall(t)
+    frags = MUSE_MGST_FRAG_RE.findall(t)
+    if len(matches) == 1 and len(frags) == 1 and MUSE_SDK_TOKEN_RE.fullmatch(matches[0]):
+        return matches[0]
+    return None
+
+
+async def _admin_run_muse_ctl(self, subcmd: str, stdin_obj: dict | None = None, timeout: float = 25.0) -> dict:
+    ctl = str(MUSE_CTL or '').strip()
+    sock_path = str(MUSE_CTL_SOCK or '').strip()
+    custom_ctl = bool(ctl and ctl != '/usr/local/sbin/thinksmart-muse-ctl' and os.path.isfile(ctl))
+    if not custom_ctl and sock_path and os.path.exists(sock_path):
+        deadline = time.monotonic() + float(timeout)
+        try:
+            rd, wr = await asyncio.wait_for(asyncio.open_unix_connection(sock_path), timeout=min(2.5, max(0.5, float(timeout))))
+        except (asyncio.TimeoutError, OSError) as exc:
+            raise ApiError(_redact_err(f'无法连接 Muse 控制服务: {exc}'), 502)
+        try:
+            payload = {'cmd': subcmd, 'body': stdin_obj or {}}
+            msg = (json.dumps(payload, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8')
+            wr.write(msg)
+            await asyncio.wait_for(wr.drain(), timeout=max(0.5, deadline - time.monotonic()))
+            with contextlib.suppress(OSError):
+                wr.write_eof()
+            buf = bytearray()
+            while len(buf) < 65536:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise asyncio.TimeoutError()
+                chunk = await asyncio.wait_for(rd.read(8192), timeout=rem)
+                if not chunk:
+                    break
+                buf.extend(chunk[:65536 - len(buf)])
+        except asyncio.TimeoutError:
+            raise ApiError('Muse 控制命令执行超时，请稍后再试', 504)
+        except OSError as exc:
+            raise ApiError(_redact_err(f'Muse 控制通信异常: {exc}'), 502)
+        finally:
+            with contextlib.suppress(OSError):
+                wr.close()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(wr.wait_closed(), timeout=1.0)
+        lines = [ln.strip() for ln in buf.decode('utf-8', errors='replace').splitlines() if ln.strip()]
+        parsed = None
+        if lines:
+            with contextlib.suppress(ValueError):
+                obj = json.loads(lines[-1])
+                if isinstance(obj, dict):
+                    parsed = obj
+        if not isinstance(parsed, dict):
+            raise ApiError('Muse 控制服务返回无效响应', 502)
+        if not parsed.get('ok'):
+            err = _redact_err(parsed.get('error') or 'Muse 操作失败')[:240]
+            status_code = 503 if parsed.get('busy') else (409 if parsed.get('disabled') else (400 if parsed.get('bad_request') else 502))
+            raise ApiError(err, status_code)
+        return parsed
+
+    if not custom_ctl and not (os.geteuid() == 0 and ctl and os.path.isfile(ctl)):
+        if subcmd == 'status':
+            return {**_muse_default_ctl_status(), 'ctl_error': 'Muse 控制服务未启动（请检查 thinksmart-muse-ctl.socket）'}
+        raise ApiError('Muse 控制服务尚未启动（请检查 thinksmart-muse-ctl.socket）', 503)
+
+    argv = [ctl, subcmd]
+    in_text = json.dumps(stdin_obj, ensure_ascii=False) if stdin_obj is not None else None
+    loop = asyncio.get_running_loop()
+
+    def _exec():
+        run_kw = {
+            'capture_output': True,
+            'text': True,
+            'errors': 'replace',
+            'timeout': timeout,
+            'check': False,
+        }
+        if in_text is not None:
+            run_kw['input'] = in_text
+        else:
+            run_kw['stdin'] = subprocess.DEVNULL
+        return subprocess.run(argv, **run_kw)
+
+    try:
+        r = await loop.run_in_executor(None, _exec)
+    except subprocess.TimeoutExpired:
+        raise ApiError('Muse 控制命令执行超时，请稍后再试', 504)
+    lines = [ln.strip() for ln in (r.stdout or '').splitlines() if ln.strip()]
+    parsed = None
+    if lines:
+        with contextlib.suppress(ValueError):
+            obj = json.loads(lines[-1])
+            if isinstance(obj, dict):
+                parsed = obj
+    if r.returncode != 0:
+        err = _redact_err((parsed or {}).get('error') or (r.stderr or '').strip() or f'Muse 命令失败 (exit {r.returncode})')
+        status_code = 503 if (parsed and parsed.get('busy')) else (409 if (parsed and parsed.get('disabled')) else (400 if (parsed and (parsed.get('bad_request') or 'error' in parsed)) else 502))
+        raise ApiError(str(err)[:240], status_code)
+    return parsed if isinstance(parsed, dict) else {'ok': True}
+
+
+async def _admin_muse_snapshot(self, ctl_snap: dict | None = None) -> dict:
+    plg_on = _muse_plugin_enabled()
+    if not plg_on:
+        snap = {**_muse_default_ctl_status(), 'plugin_enabled': False}
+    elif isinstance(ctl_snap, dict) and 'installed' in ctl_snap and 'pairing' in ctl_snap:
+        snap = {**{k: v for k, v in ctl_snap.items() if k != 'note'}, 'plugin_enabled': True}
+    else:
+        try:
+            snap = {**(await self._run_muse_ctl('status', timeout=10.0)), 'plugin_enabled': True}
+        except ApiError as exc:
+            snap = {**_muse_default_ctl_status(), 'plugin_enabled': True, 'ctl_error': _redact_err(exc)}
+    wake_info = await asyncio.get_running_loop().run_in_executor(None, _muse_client_wake_info)
+    inbox = await asyncio.get_running_loop().run_in_executor(None, _read_muse_inbox, 20) if plg_on else []
+    return {**snap, **wake_info, 'inbox': inbox}
+
+
+async def _admin_muse_status(self, _request):
+    return jok(**(await self._muse_snapshot()))
+
+
+async def _admin_muse_token(self, request):
+    _require_muse_plugin()
+    d = await json_body(request, 4096)
+    if d.get('clear') is True:
+        res = await self._run_muse_ctl('clear-token', timeout=25.0)
+        snap = await self._muse_snapshot(res)
+        snap['note'] = '已清除 SDK Token'
+        return jok(**snap)
+    tok = _extract_muse_sdk_token(d.get('token'))
+    if not tok:
+        raise ApiError('SDK Token 格式无效：请从 gadgets.muse.ai 复制完整的 mgst_... 密钥（48 位）')
+    res = await self._run_muse_ctl('set-token', {'token': tok}, timeout=25.0)
+    snap = await self._muse_snapshot(res)
+    snap['note'] = 'SDK Token 已保存（权限 600，仅 root 可读）'
+    return jok(**snap)
+
+
+async def _admin_muse_pair(self, request):
+    _require_muse_plugin()
+    d = await json_body(request, 4096)
+    act = str(d.get('action') or '').strip().lower()
+    sub_map = {
+        'start': 'pair-start',
+        'stop': 'pair-stop',
+        'unpair': 'unpair',
+        'restart': 'service-restart',
+    }
+    if act not in sub_map:
+        raise ApiError('不支持的 Muse 配对操作')
+    res = await self._run_muse_ctl(sub_map[act], timeout=30.0)
+    note = str(res.get('note') or (
+        '已开启 10 分钟蓝牙配对广播，请在手机 Muse App 中添加设备' if act == 'start' else '操作已完成'
+    ))
+    snap = await self._muse_snapshot(res)
+    snap['note'] = note
+    return jok(**snap)
+
+
+async def _admin_muse_config(self, request):
+    _require_muse_plugin()
+    d = await json_body(request, 4096)
+    notes = []
+    ctl_res = None
+    if 'muse_wake_enabled' in d:
+        val = d.get('muse_wake_enabled')
+        if not isinstance(val, bool):
+            raise ApiError('muse_wake_enabled 必须是布尔值')
+        pushed = False
+        try:
+            async with self.sess.post(
+                CLIENT_API + '/api/settings',
+                json={'part': 'assistant', 'values': {'muse_wake_enabled': val}},
+                headers={'Origin': CLIENT_API, 'X-TS-Skip-Hub-Sync': '1'},
+                timeout=aiohttp.ClientTimeout(total=12.0),
+            ) as resp:
+                if resp.status == 200:
+                    j = await resp.json(content_type=None)
+                    if isinstance(j, dict) and j.get('ok'):
+                        pushed = True
+                elif resp.status in (400, 409):
+                    j = await resp.json(content_type=None)
+                    raise ApiError(str((j or {}).get('error') or '大屏拒绝切换 Muse 唤醒词'), resp.status)
+        except ApiError:
+            raise
+        except Exception:
+            pushed = False
+        if not pushed:
+            await asyncio.get_running_loop().run_in_executor(
+                None, lambda: self._locked_write_client({'muse_wake_enabled': val})
+            )
+            notes.append(('已开启「你好缪斯」Muse 专属第二唤醒' if val else '已关闭「你好缪斯」Muse 专属唤醒') + '（已写入配置，等待客户端重载生效）')
+        else:
+            notes.append('已开启「你好缪斯」Muse 专属第二唤醒' if val else '已关闭「你好缪斯」Muse 专属唤醒')
+    if 'proxy_url' in d:
+        res_p = await self._run_muse_ctl('set-proxy', {'proxy_url': str(d.get('proxy_url') or '').strip()}, timeout=25.0)
+        ctl_res = res_p
+        notes.append(str(res_p.get('note') or 'Muse 代理配置已更新'))
+    if not notes:
+        raise ApiError('没有可保存的 Muse 配置项')
+    snap = await self._muse_snapshot(ctl_res)
+    snap['note'] = '；'.join(notes)
+    return jok(**snap)
+
+
+async def _admin_muse_inbox_clear(self, _request):
+    _require_muse_plugin()
+    await asyncio.get_running_loop().run_in_executor(None, _clear_muse_inbox)
+    snap = await self._muse_snapshot()
+    snap['note'] = '已清空 Muse 收件箱记录'
+    return jok(**snap)
+
+
+async def _admin_muse_test(self, request):
+    _require_muse_plugin()
+    sem = getattr(self, '_muse_test_sem', None)
+    if sem is None:
+        sem = asyncio.Semaphore(2)
+        self._muse_test_sem = sem
+    d = await json_body(request, 4096)
+    msg = str(d.get('message') or '').strip()[:300]
+    req_obj = {'message': msg, 'wait': 20} if msg else {'op': 'muse_name'}
+    timeout_s = 25.0 if msg else 3.0
+
+    async with sem:
+        wr = None
+        try:
+            deadline = time.monotonic() + timeout_s
+            rd, wr = await asyncio.wait_for(
+                asyncio.open_unix_connection(str(MUSE_SOCK_PATH), limit=1024 * 1024),
+                timeout=min(2.5, timeout_s),
+            )
+            wr.write(json.dumps(req_obj, ensure_ascii=False).encode('utf-8') + b'\n')
+            await asyncio.wait_for(wr.drain(), timeout=max(0.5, deadline - time.monotonic()))
+            line = await asyncio.wait_for(rd.readline(), timeout=max(0.5, deadline - time.monotonic()))
+            rep = json.loads(line.decode('utf-8', errors='replace')) if line else {}
+        except asyncio.TimeoutError:
+            raise ApiError('探测 Muse 连接超时，请稍后再试', 504)
+        except (FileNotFoundError, ConnectionRefusedError, OSError):
+            raise ApiError('Muse 后台服务未运行或 Socket 尚未就绪，请先检查 Token 与配对状态', 502)
+        except ValueError:
+            raise ApiError('Muse 后台返回了无效响应', 502)
+        finally:
+            if wr is not None:
+                with contextlib.suppress(OSError):
+                    wr.close()
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(wr.wait_closed(), timeout=1.0)
+    if not isinstance(rep, dict) or not rep.get('ok'):
+        raise ApiError(_redact_err((rep or {}).get('error') or 'Muse 尚未连上云端')[:240], 502)
+    name = str(rep.get('muse_name') or '').strip()[:80]
+    reply = rep.get('reply')
+    if isinstance(reply, str):
+        reply = _redact_err(reply)[:4000]
+    return jok(
+        connected=True,
+        muse_name=name,
+        reply=reply,
+        message=f'连接正常（{name or "Muse 云电脑"}）',
+    )
+
+
+def _admin_locked_write_client(self, patch: dict) -> None:
+    with self.cfg_lock:
+        write_client_cfg_patch(patch)
+
+
+Admin._run_muse_ctl = _admin_run_muse_ctl
+Admin._muse_snapshot = _admin_muse_snapshot
+Admin._locked_write_client = _admin_locked_write_client
+Admin.muse_status = _admin_muse_status
+Admin.muse_token = _admin_muse_token
+Admin.muse_pair = _admin_muse_pair
+Admin.muse_config = _admin_muse_config
+Admin.muse_inbox_clear = _admin_muse_inbox_clear
+Admin.muse_test = _admin_muse_test
 
 
 async def bridge_ws(a, b):
@@ -10398,6 +10846,12 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/settings/voice', admin.save_settings_voice)
     r.add_post('/admin/api/wake/preview', admin.preview_wake_word)
     r.add_post('/admin/api/wake/custom', admin.mutate_wake_word)
+    r.add_get('/admin/api/muse/status', admin.muse_status)
+    r.add_post('/admin/api/muse/token', admin.muse_token)
+    r.add_post('/admin/api/muse/pair', admin.muse_pair)
+    r.add_post('/admin/api/muse/config', admin.muse_config)
+    r.add_post('/admin/api/muse/inbox/clear', admin.muse_inbox_clear)
+    r.add_post('/admin/api/muse/test', admin.muse_test)
     r.add_post('/admin/api/settings/apis', admin.save_settings_apis)
     r.add_post('/admin/api/settings/study', admin.save_settings_study)
     r.add_post('/admin/api/settings/extra', admin.save_settings_extra)

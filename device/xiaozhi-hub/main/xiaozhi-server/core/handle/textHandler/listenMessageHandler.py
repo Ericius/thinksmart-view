@@ -22,6 +22,18 @@ TAG = __name__
 MAX_LISTEN_TEXT_CHARS = 4096
 
 
+def _resolve_wake_route(conn: "ConnectionHandler", raw_route: Any) -> str:
+    if raw_route != "muse":
+        return "default"
+    try:
+        from core.agent import muse_bridge
+        if muse_bridge.muse_allowed_for_conn(conn):
+            return "muse"
+    except Exception:
+        pass
+    return "default"
+
+
 class ListenTextMessageHandler(TextMessageHandler):
     """Listen消息处理器"""
 
@@ -38,6 +50,9 @@ class ListenTextMessageHandler(TextMessageHandler):
             )
         state = msg_json.get("state")
         if state == "start":
+            from core.utils import turn_gen
+            turn_gen.bump(conn)
+            conn._wake_route = _resolve_wake_route(conn, msg_json.get("route"))
             conn.last_activity_time = time.time() * 1000
             # 设备从播放模式切回录音模式,清除刚唤醒丢帧窗口、队列旧帧及所有音频状态
             conn.just_woken_up = False
@@ -122,10 +137,15 @@ class ListenTextMessageHandler(TextMessageHandler):
                 else:
                     await send_vad_event(conn, "empty")
         elif state == "detect":
+            allowed_route = _resolve_wake_route(conn, msg_json.get("route"))
+            conn._wake_route = allowed_route
             conn.client_have_voice = False
             conn.reset_audio_states()
             conn._client_listening = False
             original_text = msg_json.get("text")
+            if not (isinstance(original_text, str) and original_text.strip()):
+                conn._wake_route = "default"
+                return
             if isinstance(original_text, str) and original_text.strip():
                 if len(original_text) > MAX_LISTEN_TEXT_CHARS:
                     original_text = original_text[:MAX_LISTEN_TEXT_CHARS]
@@ -136,6 +156,7 @@ class ListenTextMessageHandler(TextMessageHandler):
 
                 # 检查是否是设备呼叫指令 [device_call]
                 if original_text.startswith("[device_call]"):
+                    conn._wake_route = "default"
                     # 提取 tag 后的文本
                     call_text = original_text[len("[device_call]"):].strip()
                     if not call_text:
@@ -192,6 +213,7 @@ class ListenTextMessageHandler(TextMessageHandler):
 
                 if is_wakeup_words and not enable_greeting:
                     # 如果是唤醒词，且关闭了唤醒词回复，就不用回答
+                    conn._wake_route = "default"
                     if conn.client_is_speaking:
                         from core.handle.abortHandle import handleAbortMessage
                         await handleAbortMessage(conn)
@@ -206,6 +228,7 @@ class ListenTextMessageHandler(TextMessageHandler):
                     try:
                         await startToChat(conn, original_text)
                     finally:
+                        conn._wake_route = "default"
                         conn._turn_processing = False
                 else:
                     mark_just_woken_up(conn)
@@ -214,4 +237,5 @@ class ListenTextMessageHandler(TextMessageHandler):
                     try:
                         await startToChat(conn, original_text)
                     finally:
+                        conn._wake_route = "default"
                         conn._turn_processing = False

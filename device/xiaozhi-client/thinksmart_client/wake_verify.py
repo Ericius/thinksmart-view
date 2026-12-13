@@ -41,7 +41,8 @@ _ORIG_URLOPEN = urllib.request.urlopen
 TAIL = 8000   # samples of silence after the hit (0.5 s)
 LEVEL = 10 ** (-20 / 20)   # loudest 100 ms brought to this RMS, with at most MAX_GAIN
 MAX_GAIN = 10 ** (30 / 20)
-LATIN = {'hello': ['ha', 'lou'], 'hallo': ['ha', 'lou'], 'halo': ['ha', 'lou']}
+LATIN = {'hello': ['ha', 'lou'], 'hallo': ['ha', 'lou'], 'halo': ['ha', 'lou'], 'muse': ['miu', 'si'], 'muses': ['miu', 'si']}
+_XIAOZHI_NON_NAME_TAIL = frozenset('纸制知指直值织植枝址肢脂止执职质治置致只之支汁芝吱侄殖趾旨')
 
 INITIALS = ('zh', 'ch', 'sh', 'b', 'p', 'm', 'f', 'd', 't', 'n', 'l', 'g', 'k', 'h', 'j', 'q', 'x', 'r',
             'z', 'c', 's', 'y', 'w')
@@ -65,6 +66,8 @@ def _parse_raw_pinyin(raw, label):
     syls = []
     cur = ''
     for tok in head.split():
+        if tok.startswith((':', '#')):
+            continue
         if cur:
             syls.append(cur + tok)
             cur = ''
@@ -132,8 +135,23 @@ def _distance(a, b):
         return 0.0
     if a is None or b is None:
         return 1.0
+    # Polyphone homophone group for 缪 (miu/mou/miao) so 缪斯/妙斯/谋斯 pass short-name check while 没/迷/美 fail
+    if a in ('miu', 'mou', 'miao') and b in ('miu', 'mou', 'miao'):
+        return 0.25
     (ia, fa), (ib, fb) = _split(a), _split(b)
     return 0.5 if ia == ib or fa == fb else 1.0
+
+
+def label_matches(expected_label, matched_why):
+    """Return True if matched_why belongs to expected_label (full phrase or its core short name)."""
+    exp = (expected_label or '').strip()
+    why = (matched_why or '').strip()
+    if not exp or not why or why in ('disabled', 'empty', 'unclear'):
+        return why in ('disabled', 'empty', 'unclear')
+    if why == exp:
+        return True
+    sn = _short_name(exp)
+    return bool(sn and why == sn)
 
 
 def _common(labels):
@@ -211,36 +229,53 @@ class Matcher:
             for k, w in enumerate(want):
                 if heard_chars is not None and want_chars[k] is not None and heard_chars[start + k] == want_chars[k]:
                     d = 0.0
+                elif (
+                    strict[k]
+                    and key_ch == '智'
+                    and len(heard) >= 4
+                    and heard_chars is not None
+                    and heard_chars[start + k] in _XIAOZHI_NON_NAME_TAIL
+                ):
+                    d = 1.0
                 else:
                     d = _distance(heard[start + k], w)
                 cost += wrong_name if strict[k] and d else d
             best = min(best, cost)
         return best
 
-    def judge(self, text):
+    def judge(self, text, expected_label=None):
         """(wake?, why) for recognised text; see the module docstring for the rules."""
         heard, _, heard_chars = _pinyin_and_chars(text or '')
-        for label in self.labels:
+        exp = (expected_label or '').strip() or None
+        ordered_labels = ([exp] + [lb for lb in self.labels if lb != exp]) if exp in self.labels else self.labels
+        for label in ordered_labels:
             slack_eff = self.slack + 0.25 if len(label) >= 5 else self.slack
             if self._cost(heard, label, 99, heard_chars=heard_chars) <= slack_eff:
                 return True, label
-        for nm in self.names:
-            if self._cost(heard, nm, 99, heard_chars=heard_chars) <= self.slack / 2:
+        exp_sn = _short_name(exp) if exp else ''
+        ordered_names = ([exp_sn] + [n for n in self.names if n != exp_sn]) if exp_sn in self.names else self.names
+        for nm in ordered_names:
+            max_c = 0.25 if len(nm) <= 2 else (self.slack / 2)
+            if self._cost(heard, nm, 99, heard_chars=heard_chars) <= max_c:
                 return True, nm
-        if len(self.name) >= 2 and self._cost(heard, self.name, 99, heard_chars=heard_chars) <= self.slack / 2:
-            return True, self.name
-        for label in self.labels:
+        if len(self.name) >= 2:
+            max_c = 0.25 if len(self.name) <= 2 else (self.slack / 2)
+            if self._cost(heard, self.name, 99, heard_chars=heard_chars) <= max_c:
+                return True, self.name
+        for label in ordered_labels:
             slack_eff = self.slack + 0.25 if len(label) >= 5 else self.slack
             if self._cost(heard, label, 1, heard_chars=heard_chars) <= slack_eff + 1:
                 return False, f'not {label}'
         if len(heard) <= 3:
+            if exp and self.labels and exp != self.labels[0] and len(heard) > 1:
+                return False, 'unclear non-primary'
             return True, 'unclear'
         return False, 'other speech'
 
 class HubChecker:
     """Recognise with the hub's own speech recogniser (it is already loaded there)."""
 
-    def __init__(self, url, timeout=4.0):
+    def __init__(self, url, timeout=2.5):
         self.url = url.rstrip('/') + '/kiosk/asr'
         self.timeout = timeout
         self._sess = None
@@ -353,7 +388,7 @@ class Verifier:
         except Exception as e:
             log.warning('wake check failed, accepting the wake: %s', e)
             return {'ok': True, 'text': None, 'error': str(e)}
-        ok, why = self.matcher.judge(text)
+        ok, why = self.matcher.judge(text, expected_label=label)
         log.info('wake check %s: heard %r in %.0f ms -> %s (%s)', label, text, (time.monotonic() - t0) * 1000,
                  'wake' if ok else 'ignored', why)
         return {'ok': ok, 'text': text, 'why': why}

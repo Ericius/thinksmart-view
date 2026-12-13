@@ -56,11 +56,12 @@ async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
     await conn.asr.receive_audio(conn, pcm_frame, have_voice)
 
 
-async def startToChat(conn: "ConnectionHandler", text, gen=None):
+async def startToChat(conn: "ConnectionHandler", text, gen=None, route=None):
     """gen：这句话说完时的轮次代次（turn_gen）；之后设备打断过就不再回答它。"""
     if gen is not None and turn_gen.stale(conn, gen):
         conn.logger.bind(tag=TAG).info(f"这句话说完后被打断过，不再回答: {text}")
         return
+    effective_route = route if route in ("default", "muse") else getattr(conn, "_wake_route", "default")
     # 检查输入是否是JSON格式（包含说话人信息）
     speaker_name = None
     actual_text = text
@@ -71,7 +72,7 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None):
             data = json.loads(text)
             if isinstance(data, dict) and isinstance(data.get("content"), str):
                 raw_spk = data.get("speaker")
-                if isinstance(raw_spk, str) and raw_spk.strip():
+                if effective_route != "muse" and isinstance(raw_spk, str) and raw_spk.strip():
                     speaker_name = raw_spk.strip()
                     actual_content = data["content"]
                     conn.logger.bind(tag=TAG).info(f"解析到说话人信息: {speaker_name}")
@@ -84,8 +85,7 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None):
                     else:
                         actual_text = actual_content
                 else:
-                    # FunASR 等返回 {"content","language","emotion"}：只把识别正文交给 LLM，
-                    # 否则整段 JSON 会进入对话历史
+                    # FunASR 等返回 {"content","language","emotion"}（以及 Muse 路由）：只把识别正文交给下游
                     actual_text = data["content"]
     except (json.JSONDecodeError, KeyError, TypeError, ValueError):
         # 如果解析失败，继续使用原始文本
@@ -116,6 +116,29 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None):
     end_p = end_cfg.get("prompt") if isinstance(end_cfg, dict) else None
     if not end_p or actual_text != end_p:
         conn.close_after_chat = False
+
+    if effective_route == "muse":
+        from core.agent import muse_bridge
+
+        conn._wake_route = "default"
+        conn.client_abort = False
+        prev_task = getattr(conn, "_muse_task", None)
+        if prev_task is not None and not prev_task.done():
+            prev_task.cancel()
+        task = asyncio.create_task(muse_bridge.handle(conn, actual_text, gen=gen))
+        conn._muse_task = task
+
+        def _on_muse_done(done_t: asyncio.Task) -> None:
+            if getattr(conn, "_muse_task", None) is done_t:
+                conn._muse_task = None
+            if done_t.cancelled():
+                return
+            exc = done_t.exception()
+            if exc is not None:
+                conn.logger.bind(tag=TAG).error(f"muse_bridge task error: {exc}")
+
+        task.add_done_callback(_on_muse_done)
+        return
 
     # [xiaozhi-hub] 呼名：句首"嗨 Claude"先去掉称呼；只有称呼时直接回复，不发给模型
     actual_text = await handle_call_name(conn, actual_text, gen=gen)
@@ -201,6 +224,7 @@ async def no_voice_close_connect(conn: "ConnectionHandler", have_voice):
             prompt = end_prompt.get("prompt")
             if not prompt:
                 prompt = "请你以```时间过得真快```未来头，用富有感情、依依不舍的话来结束这场对话吧。！"
+            conn._wake_route = "default"
             await startToChat(conn, prompt)
 
 
