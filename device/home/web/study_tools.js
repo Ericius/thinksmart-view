@@ -2478,8 +2478,11 @@
   }
 
   function wcLocalRef(nowReal, refTarget) {
-    const localDayNum = Math.floor(Date.UTC(nowReal.getFullYear(), nowReal.getMonth(), nowReal.getDate()) / 86400000);
-    const localOffMin = -(refTarget || nowReal).getTimezoneOffset();
+    const ltz = wcLocalTz();
+    const nowP = wcParts(nowReal, ltz);
+    const refP = wcParts(refTarget || nowReal, ltz);
+    const localDayNum = nowP ? nowP.dayNum : Math.floor(Date.UTC(nowReal.getFullYear(), nowReal.getMonth(), nowReal.getDate()) / 86400000);
+    const localOffMin = refP ? refP.offsetMin : -(refTarget || nowReal).getTimezoneOffset();
     return { localDayNum, localOffMin };
   }
 

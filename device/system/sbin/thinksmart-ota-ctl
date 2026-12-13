@@ -374,13 +374,16 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
                     rem = str(he.headers.get('X-RateLimit-Remaining') or '').strip()
                 if he.code == 429 or rem == '0':
                     rate_limited = True
-            he.close()
+            with contextlib.suppress(Exception):
+                he.close()
             if he.code == 404 and proxy_url is None:
                 raise
         except Exception as exc:
             last_exc = exc
             continue
 
+    if isinstance(last_exc, urllib.error.HTTPError) and last_exc.code == 404:
+        raise last_exc
     if rate_limited:
         raise RuntimeError('GitHub API 请求频率受限，请稍后再试或切换代理节点')
     raise RuntimeError(f'网络请求失败: {last_exc}')
@@ -1102,6 +1105,11 @@ def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True,
         ota.atomic_write_json(ota.ota_state_dir() / 'installed.json', prev_inst, mode=0o644)
     if restart:
         _restart_modules(touched_mods, touched_paths, root_prefix, is_rollback=True)
+    elif not _no_systemd() and not root_prefix:
+        if any(p.startswith('/etc/systemd/system/') for p in touched_paths):
+            _run_cmd(['systemctl', 'daemon-reload'], timeout=8)
+        if any(p.startswith('/etc/udev/rules.d/') for p in touched_paths):
+            _run_cmd(['udevadm', 'control', '--reload'], timeout=8)
     return meta, touched_mods, touched_paths
 
 
@@ -1540,13 +1548,14 @@ def _device_can_manual_maintain(*, is_rollback: bool = False) -> tuple[bool, str
     return True, 'manual-apply'
 
 
+def _is_unit_active(unit: str) -> bool:
+    rc, out, _ = _run_cmd(['systemctl', 'show', '-p', 'ActiveState', '--value', unit], timeout=4)
+    return rc == 0 and out in ('active', 'activating', 'deactivating', 'reloading')
+
+
 def _is_job_unit_active(*, include_auto: bool = True) -> bool:
     units = ('thinksmart-ota-job.service', 'thinksmart-ota-auto.service') if include_auto else ('thinksmart-ota-job.service',)
-    for unit in units:
-        rc, out, _ = _run_cmd(['systemctl', 'show', '-p', 'ActiveState', '--value', unit], timeout=4)
-        if rc == 0 and out in ('active', 'activating', 'deactivating', 'reloading'):
-            return True
-    return False
+    return any(_is_unit_active(unit) for unit in units)
 
 
 def _clear_stale_busy_if_dead(*, include_auto: bool = True) -> None:
@@ -1605,7 +1614,7 @@ def _launch_job(subcmd: str, arg: str) -> dict:
     cmd = [
         'systemd-run', '--quiet', '--unit=thinksmart-ota-job', '--property=Type=oneshot',
         '--property=TimeoutStartSec=600',
-        f'--property=ExecStopPost=/opt/thinksmart-addons/venv/bin/python -B {script_p} recover',
+        f'--property=ExecStopPost=/opt/thinksmart-addons/venv/bin/python -B {script_p} recover-post job',
         '--no-block', '--', '/opt/thinksmart-addons/venv/bin/python', '-B', script_p, subcmd,
     ]
     if arg:
@@ -1721,19 +1730,28 @@ def main(argv: list[str] | None = None) -> int:
         return _run_apply_job(expected_commit=args[1] if len(args) == 2 else '')
     if cmd == 'run-rollback':
         return _run_rollback_job(args[1] if len(args) > 1 else '')
-    if cmd in ('recover', 'recover-boot'):
+    if cmd in ('recover', 'recover-post', 'recover-boot'):
         fd = _acquire_lock(wait_seconds=5)
         try:
             pending = _pending_path()
+            is_boot = (cmd == 'recover-boot')
+            post_src = args[1] if (cmd == 'recover-post' and len(args) > 1) else ''
+            other_active = (
+                False if is_boot else
+                _is_job_unit_active(include_auto=False) if post_src == 'auto' else
+                _is_unit_active('thinksmart-ota-auto.service') if post_src == 'job' else
+                False if cmd == 'recover-post' else
+                _is_job_unit_active()
+            )
             if pending.is_file() or pending.is_symlink():
-                if cmd == 'recover':
+                if not is_boot:
                     idle, reason = _device_can_manual_maintain(is_rollback=True)
                     if not idle:
                         msg = f'待恢复上次更新快照，已暂缓处理（{reason}）'
                         _save_state(busy=False, state='error', progress=0, last_error=msg, message=msg)
                         return 0
-                _recover_pending(_root_prefix(), restart=cmd == 'recover')
-            elif ota.load_ota_state().get('busy') and (cmd == 'recover-boot' or not _is_job_unit_active()):
+                _recover_pending(_root_prefix(), restart=not is_boot)
+            elif ota.load_ota_state().get('busy') and not other_active:
                 _save_state(busy=False, state='error', progress=0, last_error='上次更新意外中断（已自动解锁）', message='上次更新意外中断（已自动解锁）')
         finally:
             _release_lock(fd)

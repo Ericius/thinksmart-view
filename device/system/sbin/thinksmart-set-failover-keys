@@ -157,9 +157,17 @@ def check_asr(c, pcm):
     return text, time.monotonic() - t0
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f'拒绝重定向到 {newurl}', headers, fp)
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
 def deepseek_models(base, key):
     req = urllib.request.Request(base.rstrip('/') + '/models', headers={'Authorization': f'Bearer {key}'})
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with _NO_REDIRECT_OPENER.open(req, timeout=10) as r:
         data = json.loads(r.read(1 << 20).decode('utf-8'))
     return [m.get('id') for m in data.get('data') or [] if isinstance(m, dict) and m.get('id')]
 
@@ -167,7 +175,7 @@ def deepseek_models(base, key):
 def deepseek_balance(base, key):
     try:
         req = urllib.request.Request(base.rstrip('/') + '/user/balance', headers={'Authorization': f'Bearer {key}'})
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with _NO_REDIRECT_OPENER.open(req, timeout=10) as r:
             d = json.loads(r.read(1 << 16).decode('utf-8'))
         infos = d.get('balance_infos') or []
         if infos:
@@ -540,13 +548,14 @@ def _run_json_stdin_inner(req: dict) -> dict:
             in_ds_url = str(ds_req.get('base_url') or '').strip()
             in_ds_mod = str(ds_req.get('model_name') or '').strip()
             probe_existing = bool(ds_req.get('probe_existing'))
-            eff_key = in_ds_key or str(cur_llm.get('api_key') or '').strip()
             url_changed = bool(in_ds_url and in_ds_url.rstrip('/') != str(cur_llm.get('base_url') or 'https://api.deepseek.com').rstrip('/'))
+            eff_key = in_ds_key if (in_ds_key or url_changed) else str(cur_llm.get('api_key') or '').strip()
             mod_changed = bool(in_ds_mod and in_ds_mod != str(cur_llm.get('model_name') or 'deepseek-flash'))
             if in_ds_key or url_changed or mod_changed or probe_existing:
                 if not eff_key:
-                    errors.append('请填写备用大模型 API Key')
-                    results['deepseek'] = {'ok': False, 'message': '缺少备用大模型 API Key'}
+                    err_msg = '更改备用大模型地址后请重新填写 API Key' if url_changed else '请填写备用大模型 API Key'
+                    errors.append(err_msg)
+                    results['deepseek'] = {'ok': False, 'message': '修改 API 地址需重新填写 API Key' if url_changed else '缺少备用大模型 API Key'}
                 else:
                     try:
                         safe_base = _check_safe_llm_base_url(in_ds_url or cur_llm.get('base_url') or 'https://api.deepseek.com')
@@ -672,6 +681,7 @@ def run_json_stdin() -> int:
         shm_base = '/dev/shm' if os.path.isdir('/dev/shm') and not os.path.islink('/dev/shm') else None
         with tempfile.TemporaryDirectory(prefix='ts-failover-json-', dir=shm_base) as work_dir:
             os.chdir(work_dir)
+            req = None
             try:
                 req = json.loads(raw_in) if raw_in.strip() else {}
                 if not isinstance(req, dict):

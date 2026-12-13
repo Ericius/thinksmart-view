@@ -1985,7 +1985,7 @@ def clean_math_for_tts(text: str) -> str:
     return s[:560]
 
 
-def extract_json_objects_from_buffer(buf: str) -> tuple:
+def extract_json_objects_from_buffer(buf: str, eof: bool = False) -> tuple:
     """Streaming brace-depth JSON extractor supporting NDJSON, multi-line JSON, markdown fences, and JSON arrays."""
     objs = []
     n = len(buf)
@@ -2012,6 +2012,15 @@ def extract_json_objects_from_buffer(buf: str) -> tuple:
                 end = -1
                 break
         if end == -1:
+            next_nl_brace = buf.find('\n{', start + 1)
+            if next_nl_brace >= 0:
+                i = next_nl_brace + 1
+                last_consumed = i
+                continue
+            if eof:
+                i = start + 1
+                last_consumed = i
+                continue
             # Incomplete JSON object still streaming -> preserve from `start`
             return objs, buf[start:]
         candidate = buf[start:end + 1]
@@ -2026,7 +2035,7 @@ def extract_json_objects_from_buffer(buf: str) -> tuple:
             pass
         i = start + 1
         last_consumed = i
-    return objs, buf[last_consumed:]
+    return objs, ('' if eof else buf[last_consumed:])
 
 
 def _read_regular_bytes(path: Path, max_bytes: int = 2 * 1024 * 1024):
@@ -5642,29 +5651,36 @@ class UVCCameraManager:
         raw_jpg = None
         rot_deg = 0
         try:
-            _sh = getattr(self, '_http', None)
-            _cm = contextlib.nullcontext(_sh) if (_sh is not None and not _sh.closed) else aiohttp.ClientSession(trust_env=False)
-            async with _cm as sess:
-                async with sess.ws_connect('http://127.0.0.1:18091/ws', timeout=aiohttp.ClientWSTimeout(ws_close=1.5)) as ws:
-                    deadline = time.monotonic() + 4.5
-                    while time.monotonic() < deadline:
-                        msg = await ws.receive(timeout=2.5)
-                        if msg.type == aiohttp.WSMsgType.TEXT:
-                            with contextlib.suppress(Exception):
-                                st = json.loads(msg.data)
-                                if isinstance(st, dict) and st.get('type') == 'status':
-                                    if st.get('shutter_closed'):
-                                        raise LookupError('机身物理镜头遮挡拨片已关闭，请先拨开顶部的摄像头遮挡片')
-                                    if st.get('in_call'):
-                                        raise LookupError('当前正在视频通话中，暂时无法拍照')
-                                    rot_deg = int(st.get('rot_deg') or 0) % 360
-                        elif msg.type == aiohttp.WSMsgType.BINARY and msg.data[:1] == b'\x01' and len(msg.data) > 256:
-                            raw_jpg = bytes(msg.data[1:])
-                            # Let auto-exposure settle at least ~0.4s if possible
-                            if time.monotonic() > (deadline - 4.1):
+            async def _ws_capture_loop():
+                nonlocal raw_jpg, rot_deg
+                _sh = getattr(self, '_http', None)
+                _cm = contextlib.nullcontext(_sh) if (_sh is not None and not _sh.closed) else aiohttp.ClientSession(trust_env=False)
+                async with _cm as sess:
+                    async with sess.ws_connect(
+                        'http://127.0.0.1:18091/ws',
+                        timeout=aiohttp.ClientWSTimeout(ws_receive=2.5, ws_close=1.5),
+                    ) as ws:
+                        deadline = time.monotonic() + 4.5
+                        while time.monotonic() < deadline:
+                            rem_t = min(2.5, max(0.05, deadline - time.monotonic()))
+                            msg = await ws.receive(timeout=rem_t)
+                            if msg.type == aiohttp.WSMsgType.TEXT:
+                                with contextlib.suppress(Exception):
+                                    st = json.loads(msg.data)
+                                    if isinstance(st, dict) and st.get('type') == 'status':
+                                        if st.get('shutter_closed'):
+                                            raise LookupError('机身物理镜头遮挡拨片已关闭，请先拨开顶部的摄像头遮挡片')
+                                        if st.get('in_call'):
+                                            raise LookupError('当前正在视频通话中，暂时无法拍照')
+                                        rot_deg = int(st.get('rot_deg') or 0) % 360
+                            elif msg.type == aiohttp.WSMsgType.BINARY and msg.data[:1] == b'\x01' and len(msg.data) > 256:
+                                raw_jpg = bytes(msg.data[1:])
+                                # Let auto-exposure settle at least ~0.4s if possible
+                                if time.monotonic() > (deadline - 4.1):
+                                    break
+                            elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                                 break
-                        elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
-                            break
+            await asyncio.wait_for(_ws_capture_loop(), timeout=5.0)
         except LookupError:
             raise
         except Exception:
@@ -6088,6 +6104,11 @@ class PhoneStudioManager:
         'singbox', 'clash', 'zt', 'dummy',
     )
 
+    _EXCLUDED_NON_LAN_NETS = (
+        ipaddress.ip_network('198.18.0.0/15'),
+        ipaddress.ip_network('100.64.0.0/10'),
+    )
+
     @classmethod
     def _usable_lan_ip(cls, raw_ip: str) -> str:
         try:
@@ -6097,7 +6118,7 @@ class PhoneStudioManager:
         if ip.version != 4:
             return ''
         s_ip = str(ip)
-        if s_ip == '172.16.42.1':
+        if s_ip == '172.16.42.1' or any(ip in net for net in cls._EXCLUDED_NON_LAN_NETS):
             return ''
         if any(ip in net for net in cls._RFC1918_NETS):
             return s_ip
@@ -6147,22 +6168,31 @@ class PhoneStudioManager:
         if not chosen:
             chosen = up_fallback
 
+        virtual_ips = set()
+        up_ips = set()
+        ip_enumerated = False
         if not chosen:
             try:
                 import subprocess
-                out = subprocess.run(
-                    ['ip', '-4', '-o', 'addr', 'show'],
+                proc_ip = subprocess.run(
+                    ['ip', '-4', '-o', 'addr', 'show', 'up'],
                     capture_output=True, text=True, timeout=1.5, check=False,
-                ).stdout
+                )
+                out = proc_ip.stdout
+                if proc_ip.returncode == 0:
+                    ip_enumerated = True
                 cands = []
                 for line in out.splitlines():
                     parts = line.split()
                     if len(parts) >= 4 and parts[2] == 'inet':
-                        iface = parts[1].rstrip(':')
-                        if iface == 'lo' or iface.startswith(cls._VIRTUAL_IFACE_PREFIXES):
-                            continue
+                        iface = parts[1].rstrip(':').split('@', 1)[0].lower()
                         ip_s = cls._usable_lan_ip(parts[3].split('/', 1)[0])
+                        if iface == 'lo' or iface.startswith(cls._VIRTUAL_IFACE_PREFIXES):
+                            if ip_s:
+                                virtual_ips.add(ip_s)
+                            continue
                         if ip_s:
+                            up_ips.add(ip_s)
                             prio = 0 if iface.startswith(('wlan', 'wl', 'eth', 'end', 'en')) else 1
                             cands.append((prio, iface, ip_s))
                 if cands:
@@ -6178,7 +6208,7 @@ class PhoneStudioManager:
                     try:
                         sock.connect(probe)
                         cand = cls._usable_lan_ip(sock.getsockname()[0])
-                        if cand:
+                        if cand and cand not in virtual_ips and (not ip_enumerated or cand in up_ips):
                             chosen = cand
                             break
                     finally:
@@ -8183,7 +8213,7 @@ class CoWriteMonitor:
         self.stats['gate_calls'] = int(self.stats.get('gate_calls') or 0) + 1
         cleaned_txt = re.sub(r'^(?:\s*<think>)?.*?</think>\s*', '', raw_text, flags=re.S)
         cleaned_txt = re.sub(r'<think>.*?(?:</think>|$)', '', cleaned_txt, flags=re.S)
-        objs, _ = extract_json_objects_from_buffer(cleaned_txt)
+        objs, _ = extract_json_objects_from_buffer(cleaned_txt, eof=True)
         obj = next(
             (o for o in objs if isinstance(o, dict) and any(k in o for k in ('nc', 'new_completed', 'hb', 'hand_blocking'))),
             objs[0] if objs else {},
@@ -8482,7 +8512,7 @@ class CoWriteMonitor:
         }]
         raw_txt = await self.eng._post_chat_once('deep', msgs, temperature=0.1, timeout_s=36.0)
         self.stats['review_calls'] = int(self.stats.get('review_calls') or 0) + 1
-        objs, _ = extract_json_objects_from_buffer(raw_txt)
+        objs, _ = extract_json_objects_from_buffer(raw_txt, eof=True)
         obj = next((o for o in objs if isinstance(o, dict) and 'verdict' in o), objs[0] if objs else {})
         if not isinstance(obj, dict):
             obj = {}
@@ -9446,7 +9476,7 @@ class CoWriteMonitor:
             f'只输出一行严格JSON（不要代码块）：{{{calc_fld}"title":"同类变式：{topic[:8]}","question":"完整变式题干文字"}}'
         )
         raw_v = await self.eng._post_chat_once('aux', [{'role': 'user', 'content': prompt}], temperature=0.42, timeout_s=34.0)
-        objs, _ = extract_json_objects_from_buffer(raw_v)
+        objs, _ = extract_json_objects_from_buffer(raw_v, eof=True)
         v_obj = objs[0] if objs and isinstance(objs[0], dict) else {}
         new_q = sanitize_ocr_question(str(v_obj.get('question') or '').strip())
         if len(new_q) < 6:
@@ -10596,7 +10626,7 @@ class DictationManager:
             content = await self.eng._post_chat_once('fast', messages, temperature=0.1, timeout_s=28.0)
             if int(getattr(self, '_session_epoch', 0) or 0) != start_epoch:
                 raise RuntimeError('听写词表已更新，本次旧提取已跳过')
-            objs, _ = extract_json_objects_from_buffer(content)
+            objs, _ = extract_json_objects_from_buffer(content, eof=True)
             extracted = []
             ext_title = title
             if objs and isinstance(objs[0].get('items'), list):
@@ -10805,7 +10835,7 @@ class DictationManager:
                 content = await self.eng._post_chat_once('fast', messages, temperature=0.0, timeout_s=34.0)
                 if self.session_id != my_sid or len(self.items) != items_len:
                     raise RuntimeError('听写词表已更新，本次旧批改已跳过')
-                objs, _ = extract_json_objects_from_buffer(content)
+                objs, _ = extract_json_objects_from_buffer(content, eof=True)
                 if not objs or not isinstance(objs[0].get('items'), list):
                     raise RuntimeError('听写照片识别未返回有效结果，请将听写本放平、对焦清晰后重试')
                 obj = objs[0]
@@ -10872,7 +10902,7 @@ class DictationManager:
                             '{"notes":[{"idx":1,"note":"..."}]}\n' + mm_lines
                         )
                         note_c = await self.eng._post_chat_once('aux', [{'role': 'user', 'content': note_p}], temperature=0.1, timeout_s=12.0)
-                        n_objs, _ = extract_json_objects_from_buffer(note_c)
+                        n_objs, _ = extract_json_objects_from_buffer(note_c, eof=True)
                         if n_objs and isinstance(n_objs[0].get('notes'), list):
                             n_map = {int(x['idx']): str(x.get('note') or '').strip()[:96] for x in n_objs[0]['notes'] if isinstance(x, dict) and str(x.get('idx', '')).isdigit()}
                             prelim = [
@@ -15391,7 +15421,7 @@ class TutorEngine:
                             if done_flag or not raw_bytes:
                                 break
                     if buf.strip():
-                        found_objs, _ = extract_json_objects_from_buffer(buf)
+                        found_objs, _ = extract_json_objects_from_buffer(buf, eof=True)
                         for fo in found_objs:
                             _ingest_obj(fo)
                         buf = ''
@@ -15399,18 +15429,21 @@ class TutorEngine:
                         break
                     self._mark_llm_target_cooldown(tv1, m_try, transient=True)
                     last_http_err = f'{m_try}: empty_stream'
-                    if idx + 1 < len(stream_targets):
-                        log.warning('Stream model %s returned 0 steps, failing over to %s', m_try, stream_targets[idx + 1][2])
+                    if idx + 1 < len(run_stream_targets):
+                        log.warning('Stream model %s returned 0 steps, failing over to %s', m_try, run_stream_targets[idx + 1][2])
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
                     if isinstance(exc, (asyncio.TimeoutError, aiohttp.ClientError)):
                         self._mark_llm_target_cooldown(tv1, m_try, transient=True)
                     last_http_err = _redact_secrets(f'{m_try} {type(exc).__name__}: {exc}', tkey)
-                    if idx + 1 < len(stream_targets) and parsed_count == 0:
-                        log.warning('Stream model %s errored (%s), failing over to %s', m_try, last_http_err, stream_targets[idx + 1][2])
+                    if parsed_count > 0:
+                        log.warning('Stream model %s ended mid-stream with %d steps (%s), preserving partial steps', m_try, parsed_count, last_http_err)
+                        break
+                    if idx + 1 < len(run_stream_targets):
+                        log.warning('Stream model %s errored (%s), failing over to %s', m_try, last_http_err, run_stream_targets[idx + 1][2])
                         continue
-                    if image_bytes and parsed_count == 0:
+                    if image_bytes:
                         log.warning('Stream model %s errored on image (%s), checking OCR text fallback', m_try, last_http_err)
                         break
                     raise RuntimeError(self._humanize_llm_error(last_http_err))
@@ -15491,7 +15524,10 @@ class TutorEngine:
                                     fb_rem = ''
                                     fb_done = False
                                     fb_got_tok = False
-                                    fb_tok_deadline = time.monotonic() + max(18.0, fb_t['first_token_s'])
+                                    fb_got_content = False
+                                    fb_now_mono = time.monotonic()
+                                    fb_tok_deadline = fb_now_mono + max(18.0, fb_t['first_token_s'])
+                                    fb_content_deadline = fb_now_mono + max(18.0, fb_t['first_token_s'], fb_t['first_content_s'])
                                     fb_idle_limit = max(26.0, fb_t['chunk_idle_s'])
                                     while True:
                                         if not fb_got_tok:
@@ -15499,6 +15535,11 @@ class TutorEngine:
                                             if fb_rem_w <= 0:
                                                 raise asyncio.TimeoutError('fallback_first_token_timeout')
                                             fb_wait = max(0.05, fb_rem_w)
+                                        elif not fb_got_content:
+                                            fb_rem_c = fb_content_deadline - time.monotonic()
+                                            if fb_rem_c <= 0:
+                                                raise asyncio.TimeoutError('fallback_first_content_timeout')
+                                            fb_wait = min(fb_idle_limit, max(0.05, fb_rem_c))
                                         else:
                                             fb_wait = fb_idle_limit
                                         if hasattr(resp_fb.content, 'readany'):
@@ -15507,7 +15548,6 @@ class TutorEngine:
                                             raw_b = await asyncio.wait_for(resp_fb.content.read(8192), timeout=fb_wait)
                                         if not raw_b:
                                             break
-                                        fb_got_tok = True
                                         fb_txt = fb_rem + fb_dec.decode(raw_b, final=False)
                                         if fb_txt.endswith(('\n', '\r')):
                                             fb_lines, fb_rem = fb_txt.splitlines(), ''
@@ -15525,8 +15565,15 @@ class TutorEngine:
                                                 break
                                             with contextlib.suppress(Exception):
                                                 j_fb = json.loads(ds_fb)
-                                                c_fb = (((j_fb.get('choices') or [{}])[0].get('delta') or {}).get('content')) or ''
+                                                d_fb = ((j_fb.get('choices') or [{}])[0].get('delta') or {})
+                                                ef_fb = d_fb.get('extra_fields')
+                                                r_fb = d_fb.get('reasoning_content') or (ef_fb.get('reasoning_content') if isinstance(ef_fb, dict) else '') or ''
+                                                if r_fb:
+                                                    fb_got_tok = True
+                                                c_fb = d_fb.get('content') or ''
                                                 if c_fb:
+                                                    fb_got_tok = True
+                                                    fb_got_content = True
                                                     buf += c_fb
                                                     if len(buf) > 131072:
                                                         buf = buf[-65536:]
@@ -15543,12 +15590,14 @@ class TutorEngine:
                                                 j_fb = json.loads(ds_fb)
                                                 c_fb = (((j_fb.get('choices') or [{}])[0].get('delta') or {}).get('content')) or ''
                                                 if c_fb:
+                                                    fb_got_tok = True
+                                                    fb_got_content = True
                                                     buf += c_fb
                                                     f_objs, buf = extract_json_objects_from_buffer(buf)
                                                     for fo in f_objs:
                                                         _ingest_obj(fo)
                                     if buf.strip():
-                                        f_objs, _ = extract_json_objects_from_buffer(buf)
+                                        f_objs, _ = extract_json_objects_from_buffer(buf, eof=True)
                                         for fo in f_objs:
                                             _ingest_obj(fo)
                                 else:
@@ -15567,6 +15616,9 @@ class TutorEngine:
                             raise
                         except Exception as fb_exc:
                             last_http_err = _redact_secrets(f'{m_fb} {type(fb_exc).__name__}: {fb_exc}', fb_key)
+                            if parsed_count > 0:
+                                log.warning('OCR fallback %s ended mid-stream with %d steps (%s), preserving partial steps', m_fb, parsed_count, last_http_err)
+                                break
                             if isinstance(fb_exc, (aiohttp.ClientConnectionError, asyncio.TimeoutError)):
                                 dead_fb_v1.add(fb_v1)
                             self._mark_llm_target_cooldown(fb_v1, m_fb, transient=True)
@@ -15574,7 +15626,7 @@ class TutorEngine:
                     with contextlib.suppress(Exception):
                         direct_ndjson = await self._ask_home_vision_bridge(f'{sys_prompt}\n\n{img_task_txt}', [b64], max_tokens=1300, timeout_s=None)
                         if direct_ndjson:
-                            d_objs, _ = extract_json_objects_from_buffer(direct_ndjson)
+                            d_objs, _ = extract_json_objects_from_buffer(direct_ndjson, eof=True)
                             for fo_d in d_objs:
                                 _ingest_obj(fo_d)
 
@@ -16534,7 +16586,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             state_key = (
                 ui_ver,
                 cam.get('connected'), cam.get('dev'), cam.get('rotate'), cam.get('zoom'), cam.get('bright_boost'), cam.get('frozen'),
-                eng.phone_studio.seq,
+                (eng.phone_studio.seq, eng.phone_studio.entry_url(), eng.phone_studio.is_mobile_online()),
                 (cw_obj.seq, cw_obj.enabled, cw_obj.phase, cw_obj._pipeline_lock.locked(), now_et // 60 if cw_obj.enabled else 0) if cw_is_mon else 0,
                 bool(eng.recorder.is_recording),
                 len(eng.history), hist_sig,
@@ -16559,7 +16611,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             etag_src = '|'.join((
                 ui_ver,
                 f"{cam.get('connected')}:{cam.get('dev')}:{cam.get('rotate')}:{cam.get('zoom')}:{cam.get('bright_boost')}:{cam.get('frozen')}",
-                str(eng.phone_studio.seq),
+                f"{eng.phone_studio.seq}:{eng.phone_studio.entry_url()}:{'1' if eng.phone_studio.is_mobile_online() else '0'}",
                 f"{cw_obj.seq}:{cw_obj.enabled}:{cw_obj.phase}:{cw_obj._pipeline_lock.locked()}:{now_et // 60 if cw_obj.enabled else 0}" if cw_is_mon else '0',
                 '1' if eng.recorder.is_recording else '0',
                 f"{len(eng.history)}:{hist_sig!r}",
@@ -17176,7 +17228,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             mob_key = (
                 eng.active_session_id or '',
                 (act_r or {}).get('seq', 0), (act_r or {}).get('status', ''), _progress_sig((act_r or {}).get('progress')),
-                eng.phone_studio.seq,
+                (eng.phone_studio.seq, eng.phone_studio.entry_url(), eng.phone_studio.is_mobile_online()),
                 (cw_m_pre.seq, cw_m_pre.enabled, cw_m_pre.phase, now_mob // 60 if cw_m_pre.enabled else 0) if isinstance(cw_m_pre, CoWriteMonitor) else 0,
                 (dc_m_pre.seq, getattr(dc_m_pre, '_extracting', 0) > 0, dc_m_pre._grading_lock.locked()) if isinstance(dc_m_pre, DictationManager) else 0,
                 len(m_list_m), (m0_m or {}).get('id', ''), max_u_m, grad_m, pass_m, stage_m, due_m,
@@ -19221,6 +19273,9 @@ def _systemd_listen_socket():
 
 def _tutor_busy(eng: TutorEngine) -> bool:
     cw_b = getattr(eng, 'cowrite', None)
+    now_m = time.monotonic()
+    now_w = time.time()
+    recent_active = (now_m - getattr(eng, 'last_active_mono', 0.0)) < 1800.0
     if (
         any(not t.done() for t in eng.bg_tasks)
         or getattr(eng, '_inflight_reqs', 0) > 0
@@ -19231,7 +19286,15 @@ def _tutor_busy(eng: TutorEngine) -> bool:
         or (isinstance(getattr(eng, 'dictation', None), DictationManager) and eng.dictation.is_busy())
     ):
         return True
-    if eng.is_lesson_in_progress() and (time.monotonic() - getattr(eng, 'last_active_mono', 0.0)) < 1800.0:
+    if recent_active and any(
+        isinstance(sp, dict)
+        and sp.get('items')
+        and (sp.get('_advancing') or len(sp.get('results') or ()) < len(sp['items']))
+        and (now_w - float(sp.get('created_at') or 0)) < 1800.0
+        for sp in (getattr(eng, 'sprints', None) or {}).values()
+    ):
+        return True
+    if eng.is_lesson_in_progress() and recent_active:
         return True
     return False
 
@@ -19300,13 +19363,16 @@ async def _serve_tutor():
             await site.start()
         await stop_ev.wait()
     finally:
-        if sd_sock is not None:
-            _save_tutor_active_pref(eng)
         if idle_task is not None:
             idle_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await idle_task
         await runner.cleanup()
+        if sd_sock is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(_save_tutor_active_pref, eng)
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(eng._sweep_disk_storage)
 
 
 if __name__ == '__main__':

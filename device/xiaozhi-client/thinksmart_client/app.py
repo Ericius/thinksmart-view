@@ -815,6 +815,10 @@ class Client:
                                 self._silent_close = False
                 elif ok and self.state == 'connecting':
                     if conn_failed:
+                        if deferred_chime:
+                            self.screen.poke()
+                        self.play('error')
+                        self.events.publish('toast', {'kind': 'error', 'text': '连不上小智网关，请检查网关是否在运行'})
                         self.set_state('idle')
                     else:
                         await self.wake('voice', chimed=not deferred_chime)
@@ -2589,8 +2593,9 @@ class Client:
     def alarm_view(self):
         now = time.time()
         ring = self.ring
+        missed = self.alarms.missed_snapshot() if hasattr(self.alarms, 'missed_snapshot') else list(self.alarms.missed)
         return {'synced': self.clock_ok, 'items': [self.alarms.view(i, now) for i in self.alarms.active()],
-                'missed': self.alarms.missed[::-1],
+                'missed': missed[::-1],
                 'ringing': ring and {'items': [self.alarms.view(i, now) for i in ring['items']],
                                      'notes': ring['notes'], 'started': ring['started']},
                 'volume': self.alarm_volume, 'tone': self.alarm_tone, 'tones': alarms.TONES}
@@ -2761,9 +2766,10 @@ class Client:
                 now = time.time()
                 if self.clock_ok and now - last_tidy > 60:   # by a clock that is right
                     last_tidy = now
-                    before = (len(self.alarms.items), len(self.alarms.missed))
+                    before = self.alarms.counts() if hasattr(self.alarms, 'counts') else (len(self.alarms.items), len(self.alarms.missed))
                     self.alarms.tidy(now)
-                    if self.alarms.refresh(now) or (len(self.alarms.items), len(self.alarms.missed)) != before:
+                    after = self.alarms.counts() if hasattr(self.alarms, 'counts') else (len(self.alarms.items), len(self.alarms.missed))
+                    if self.alarms.refresh(now) or after != before:
                         self.publish_alarms()
                 await self._alarm_tick(now)
             except Exception:
@@ -2772,7 +2778,7 @@ class Client:
             if self.ring or not self.clock_ok:
                 wait_s = 1.0
             else:
-                dues = [d for item in self.alarms.items if (d := alarms.due(item)) is not None]
+                dues = self.alarms.due_times() if hasattr(self.alarms, 'due_times') else [d for item in self.alarms.items if (d := alarms.due(item)) is not None]
                 wait_s = min(5.0, max(0.25, min(dues) - time.time())) if dues else 5.0
             if aw is not None:
                 aw.clear()
@@ -2788,12 +2794,17 @@ class Client:
         if synced != self.clock_ok:
             self.clock_ok = synced
             log.info('system clock %s', 'synchronised: alarms on' if synced else 'not synchronised: alarms paused')
+            if synced and callable(getattr(self.alarms, 'recompute_for_timezone', None)):
+                if isinstance(self.alarms, alarms.Alarms):
+                    await asyncio.to_thread(self.alarms.recompute_for_timezone, now)
+                else:
+                    self.alarms.recompute_for_timezone(now)
             self.publish_alarms()
         if not synced or self._intercom_active():
             return
         if self.ring and (self.ring['closing'] or self.ring['stop'].is_set()):
             return   # the ring is ending: what is due now rings on its own once it has
-        before = len(self.alarms.missed)
+        before = len(self.alarms.missed_snapshot()) if hasattr(self.alarms, 'missed_snapshot') else len(self.alarms.missed)
         items, notes = self.alarms.take_due(now, self.ring['items'] if self.ring else ())
         if items and self.ring:
             # due while another rings: they ring together, and the ring lasts its full time from now
@@ -2810,7 +2821,7 @@ class Client:
             tw = getattr(self, '_ticker_wake', None)
             if tw is not None:
                 tw.set()
-        elif len(self.alarms.missed) != before:
+        elif (len(self.alarms.missed_snapshot()) if hasattr(self.alarms, 'missed_snapshot') else len(self.alarms.missed)) != before:
             self.publish_alarms()
 
     async def _ringing(self, ring):

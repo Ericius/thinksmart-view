@@ -166,30 +166,256 @@ def _unescape_nmcli(val: str) -> str:
     return ''.join(out)
 
 
+_UBUNTU_FS_OP_SCRIPT = r"""
+import contextlib, json, os, stat, sys
+req = json.loads(sys.stdin.read())
+op = req['op']
+path = req['path']
+anchor = req.get('anchor') or '/'
+
+def _open_parent_dfd(create=False):
+    flags = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    if anchor and anchor != '/' and (path == anchor or path.startswith(anchor.rstrip('/') + '/')):
+        dfd = os.open(anchor, flags)
+        rel = os.path.relpath(os.path.dirname(path), anchor)
+        parts = [] if rel == '.' else [p for p in rel.split('/') if p and p != '.']
+    else:
+        dfd = os.open('/', flags)
+        parts = [p for p in os.path.dirname(path).split('/') if p and p != '.']
+    try:
+        for part in parts:
+            try:
+                nfd = os.open(part, flags, dir_fd=dfd)
+            except FileNotFoundError:
+                if not create:
+                    os.close(dfd)
+                    return None
+                os.mkdir(part, 0o755, dir_fd=dfd)
+                nfd = os.open(part, flags, dir_fd=dfd)
+            os.close(dfd)
+            dfd = nfd
+        return dfd
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.close(dfd)
+        raise
+
+name = os.path.basename(path)
+if not name or name in ('.', '..'):
+    raise RuntimeError('invalid filename')
+
+dfd = _open_parent_dfd(create=(op in ('write', 'write_if_changed')))
+try:
+    if dfd is None:
+        if op in ('read', 'state'):
+            print(json.dumps({'ok': True, 'found': False}))
+        elif op == 'unlink':
+            print(json.dumps({'ok': True, 'removed': False}))
+        sys.exit(0)
+    if op in ('read', 'state'):
+        try:
+            st = os.lstat(name, dir_fd=dfd)
+        except FileNotFoundError:
+            print(json.dumps({'ok': True, 'found': False}))
+            sys.exit(0)
+        if not stat.S_ISREG(st.st_mode):
+            raise RuntimeError('not a regular file')
+        fd = os.open(name, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0), dir_fd=dfd)
+        with os.fdopen(fd, 'r', encoding='utf-8', newline='') as f:
+            txt = f.read()
+        print(json.dumps({'ok': True, 'found': True, 'content': txt, 'mode': stat.S_IMODE(st.st_mode), 'uid': st.st_uid, 'gid': st.st_gid}))
+    elif op == 'unlink':
+        try:
+            st = os.lstat(name, dir_fd=dfd)
+        except FileNotFoundError:
+            print(json.dumps({'ok': True, 'removed': False}))
+            sys.exit(0)
+        if stat.S_ISLNK(st.st_mode) or stat.S_ISDIR(st.st_mode):
+            raise RuntimeError('refusing symlink or dir unlink')
+        os.unlink(name, dir_fd=dfd)
+        print(json.dumps({'ok': True, 'removed': True}))
+    elif op in ('write', 'write_if_changed'):
+        content = req['content']
+        mode = int(req['mode'])
+        if op == 'write_if_changed':
+            try:
+                st = os.lstat(name, dir_fd=dfd)
+                if stat.S_ISREG(st.st_mode) and (st.st_mode & 0o777) == mode:
+                    fd = os.open(name, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0), dir_fd=dfd)
+                    with os.fdopen(fd, 'r', encoding='utf-8', newline='') as f:
+                        if f.read() == content:
+                            print(json.dumps({'ok': True, 'changed': False}))
+                            sys.exit(0)
+            except FileNotFoundError:
+                pass
+        tmp = f'.{name}.tmp.{os.getpid()}'
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp, dir_fd=dfd)
+        tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), mode, dir_fd=dfd)
+        try:
+            with os.fdopen(tfd, 'w', encoding='utf-8', newline='') as f:
+                f.write(content)
+                f.flush()
+                os.fchmod(f.fileno(), mode)
+                os.fsync(f.fileno())
+            os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(tmp, dir_fd=dfd)
+        print(json.dumps({'ok': True, 'changed': True}))
+finally:
+    if dfd is not None:
+        with contextlib.suppress(OSError):
+            os.close(dfd)
+"""
+
+
+def _ubuntu_home_anchor(path: Path) -> str | None:
+    norm = os.path.normpath(str(path))
+    if norm == '/home/ubuntu' or norm.startswith('/home/ubuntu/'):
+        return '/home/ubuntu'
+    return None
+
+
+def _is_ubuntu_scoped(path: Path, owner_name: str = '') -> bool:
+    return owner_name == 'ubuntu' or _ubuntu_home_anchor(path) is not None
+
+
+def _open_verified_parent_dfd(path: Path, *, create: bool = False) -> int | None:
+    anchor = _ubuntu_home_anchor(path)
+    dir_flags = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    if anchor is not None:
+        try:
+            dfd = os.open(anchor, dir_flags)
+        except FileNotFoundError:
+            if not create:
+                return None
+            raise RuntimeError(f'缺少安全根目录：{anchor}') from None
+        except OSError as exc:
+            raise RuntimeError(f'代理配置目录不安全（含符号链接或非目录）：{anchor}') from exc
+        if os.geteuid() == 0:
+            try:
+                pw = pwd.getpwnam('ubuntu')
+                if os.fstat(dfd).st_uid != pw.pw_uid:
+                    os.close(dfd)
+                    raise RuntimeError('代理配置宿主目录归属异常')
+            except KeyError:
+                os.close(dfd)
+                raise
+        rel = os.path.relpath(os.path.normpath(str(path.parent)), anchor)
+        parts = [] if rel == '.' else [p for p in rel.split('/') if p and p != '.']
+        try:
+            for part in parts:
+                try:
+                    nfd = os.open(part, dir_flags, dir_fd=dfd)
+                except FileNotFoundError:
+                    if not create:
+                        os.close(dfd)
+                        return None
+                    os.mkdir(part, 0o755, dir_fd=dfd)
+                    nfd = os.open(part, dir_flags, dir_fd=dfd)
+                except OSError as exc:
+                    raise RuntimeError(f'代理配置路径不安全（含符号链接）：{part}') from exc
+                os.close(dfd)
+                dfd = nfd
+            return dfd
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.close(dfd)
+            raise
+    # Test or non-/home/ubuntu path: guard immediate ancestors against symlinks without failing on macOS /var -> /private/var
+    checks = []
+    cur = path.parent
+    for _ in range(4):
+        if str(cur) in ('/', '', '/tmp', '/var'):
+            break
+        checks.append(cur)
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    for anc in reversed(checks):
+        if anc.is_symlink():
+            raise RuntimeError(f'代理配置路径包含符号链接：{anc.name}')
+        if anc.exists() and not anc.is_dir():
+            raise RuntimeError(f'代理配置父路径不是目录：{anc.name}')
+    if not path.parent.exists():
+        if not create:
+            return None
+        path.parent.mkdir(parents=True, exist_ok=True)
+    return os.open(str(path.parent), dir_flags)
+
+
+def _run_ubuntu_fs_op(op: str, path: Path, content: str = '', mode: int = 0o600) -> dict:
+    # Pre-validate symlink chain before spawning child
+    dfd = _open_verified_parent_dfd(path, create=False)
+    if dfd is not None:
+        os.close(dfd)
+    pw = pwd.getpwnam('ubuntu')
+    uid, gid = pw.pw_uid, pw.pw_gid
+
+    def _drop_privs():
+        if hasattr(os, 'setgroups'):
+            os.setgroups([])
+        os.setgid(gid)
+        os.setuid(uid)
+
+    payload = json.dumps({
+        'op': op,
+        'path': os.path.normpath(str(path)),
+        'anchor': _ubuntu_home_anchor(path) or '',
+        'content': content,
+        'mode': int(mode),
+    })
+    res = subprocess.run(
+        [sys.executable, '-B', '-c', _UBUNTU_FS_OP_SCRIPT],
+        input=payload,
+        text=True,
+        capture_output=True,
+        preexec_fn=_drop_privs,
+        timeout=8,
+        check=False,
+    )
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or '').strip().splitlines()
+        raise RuntimeError(f'用户目录代理操作失败：{(err[-1] if err else res.returncode)[:140]}')
+    return json.loads((res.stdout or '{}').strip().splitlines()[-1])
+
+
 def _atomic_write_text(path: Path, content: str, mode: int = 0o644, group_name: str = '', owner_name: str = '',
                        *, ownership: tuple[int, int] | None = None) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f'.{path.name}.tmp.', dir=path.parent)
+    if os.geteuid() == 0 and _is_ubuntu_scoped(path, owner_name):
+        _run_ubuntu_fs_op('write', path, content=content, mode=mode)
+        return
+    dfd = _open_verified_parent_dfd(path, create=True)
+    assert dfd is not None
+    tmp_name = f'.{path.name}.tmp.{os.getpid()}.{time.time_ns()}'
     try:
-        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as stream:
-            stream.write(content)
-            stream.flush()
-            os.fchmod(stream.fileno(), mode)
-            if os.geteuid() == 0:
-                uid, gid = ownership or (-1, -1)
-                if owner_name:
-                    pw = pwd.getpwnam(owner_name)
-                    uid, gid = pw.pw_uid, pw.pw_gid
-                if group_name:
-                    import grp
-                    gid = grp.getgrnam(group_name).gr_gid
-                if uid != -1 or gid != -1:
-                    os.fchown(stream.fileno(), uid, gid)
-            os.fsync(stream.fileno())
-        os.replace(tmp, path)
+        if path.is_symlink():
+            raise RuntimeError(f'拒绝覆盖符号链接：{path.name}')
+        fd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), mode, dir_fd=dfd)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8', newline='') as stream:
+                stream.write(content)
+                stream.flush()
+                os.fchmod(stream.fileno(), mode)
+                if os.geteuid() == 0:
+                    uid, gid = ownership or (-1, -1)
+                    if owner_name:
+                        pw = pwd.getpwnam(owner_name)
+                        uid, gid = pw.pw_uid, pw.pw_gid
+                    if group_name:
+                        import grp
+                        gid = grp.getgrnam(group_name).gr_gid
+                    if uid != -1 or gid != -1:
+                        os.fchown(stream.fileno(), uid, gid)
+                os.fsync(stream.fileno())
+            os.replace(tmp_name, path.name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(tmp_name, dir_fd=dfd)
     finally:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(tmp)
+        with contextlib.suppress(OSError):
+            os.close(dfd)
 
 
 def _sh_quote(val: str) -> str:
@@ -201,6 +427,15 @@ def _systemd_escape(val: str) -> str:
 
 
 def _write_text_if_changed(path: Path, content: str, mode: int = 0o644, group_name: str = '', owner_name: str = '') -> bool:
+    if os.geteuid() == 0 and _is_ubuntu_scoped(path, owner_name):
+        res = _run_ubuntu_fs_op('write_if_changed', path, content=content, mode=mode)
+        return bool(res.get('changed'))
+    if _ubuntu_home_anchor(path) is not None:
+        st_cur = _file_state(path)
+        if st_cur is not None and st_cur[0] == content and st_cur[1] == mode:
+            return False
+        _atomic_write_text(path, content, mode=mode, group_name=group_name, owner_name=owner_name)
+        return True
     try:
         if not path.is_symlink() and path.is_file():
             st = path.stat()
@@ -241,22 +476,50 @@ def _prune_orphan_profiles(store: dict) -> bool:
 
 
 def _remove_if_exists(path: Path) -> bool:
+    if os.geteuid() == 0 and _is_ubuntu_scoped(path):
+        res = _run_ubuntu_fs_op('unlink', path)
+        return bool(res.get('removed'))
+    dfd = _open_verified_parent_dfd(path, create=False)
+    if dfd is None:
+        return False
     try:
-        path.unlink()
+        try:
+            st = os.lstat(path.name, dir_fd=dfd)
+        except FileNotFoundError:
+            return False
+        if stat.S_ISLNK(st.st_mode):
+            raise RuntimeError(f'拒绝删除符号链接：{path.name}')
+        os.unlink(path.name, dir_fd=dfd)
         return True
     except FileNotFoundError:
         return False
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(dfd)
 
 
 def _file_state(path: Path) -> tuple[str, int, int, int] | None:
+    if os.geteuid() == 0 and _is_ubuntu_scoped(path):
+        res = _run_ubuntu_fs_op('state', path)
+        if not res.get('found'):
+            return None
+        return res['content'], int(res['mode']), int(res['uid']), int(res['gid'])
+    dfd = _open_verified_parent_dfd(path, create=False)
+    if dfd is None:
+        return None
     try:
-        st = path.lstat()
+        try:
+            st = os.lstat(path.name, dir_fd=dfd)
+        except FileNotFoundError:
+            return None
         if not stat.S_ISREG(st.st_mode):
             raise RuntimeError(f'代理配置路径不是普通文件：{path.name}')
-        with path.open(encoding='utf-8', newline='') as stream:
+        fd = os.open(path.name, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0), dir_fd=dfd)
+        with os.fdopen(fd, 'r', encoding='utf-8', newline='') as stream:
             return stream.read(), stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid
-    except FileNotFoundError:
-        return None
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(dfd)
 
 
 @contextlib.contextmanager
@@ -410,10 +673,11 @@ def _sanitize_no_proxy(raw: str, extra: tuple[str, ...] = ()) -> str:
 def _read_hub_base_no_proxy() -> tuple[str, ...]:
     p = _hub_base_proxy_file()
     try:
-        if not p.is_file():
+        st = _file_state(p)
+        if st is None:
             return ()
-        txt = p.read_text(encoding='utf-8')
-    except OSError:
+        txt = st[0]
+    except (OSError, RuntimeError):
         return ()
     m = re.search(r'Environment\s*=\s*"?NO_PROXY=([^"\n]+)"?', txt)
     if not m:
@@ -634,9 +898,10 @@ def _apply_proxy_for_uuid(uuid: str) -> bool:
     hub_p = _hub_dropin_file()
 
     old_hub = ''
-    with contextlib.suppress(OSError):
-        if hub_p.is_file():
-            old_hub = hub_p.read_text(encoding='utf-8')
+    with contextlib.suppress(OSError, RuntimeError):
+        st_hub = _file_state(hub_p)
+        if st_hub is not None:
+            old_hub = st_hub[0]
 
     if mode == 'manual' and cfg.get('host') and cfg.get('port'):
         scheme = 'socks5' if cfg.get('scheme') == 'socks5' else 'http'

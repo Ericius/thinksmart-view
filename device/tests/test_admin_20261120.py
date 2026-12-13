@@ -721,15 +721,20 @@ class IntercomProxyTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(I._peer_ok(ip), ip)
         for ip in ('8.8.8.8', '203.0.113.10', '2408:832a:1c4:31f0::1', '', None, 'x'):
             self.assertFalse(I._peer_ok(ip), ip)
-        hdr = {'Host': '192.168.1.88:18091', 'X-Real-IP': '1.2.3.4', 'X-Forwarded-For': '1.2.3.4', 'X-Forwarded-Proto': 'https',
+        hdr = {'Host': '192.168.1.88:18091', 'X-Real-IP': '192.168.1.99', 'X-Forwarded-For': '192.168.1.99', 'X-Forwarded-Proto': 'https',
                'Cookie': 'a=1', 'X-TS-Peer': 'spoof', 'X-TS-Orig-Host': 'spoof'}
         lan = I._admin_fwd_headers(hdr, '192.168.1.23')          # 局域网直连：不信它自己带的转发头
         self.assertNotIn('X-Real-IP', lan)
         self.assertNotIn('X-Forwarded-Proto', lan)
+        self.assertNotIn('X-TS-WAN', lan)
         self.assertEqual(lan['X-TS-Peer'], '192.168.1.23')
         self.assertEqual(lan['X-TS-Orig-Host'], '192.168.1.88:18091')
         self.assertEqual(lan['Cookie'], 'a=1')
-        tun = I._admin_fwd_headers(hdr, '127.0.0.1')              # 隧道来的：保留 nginx 加的访问者 IP
+        # 公网代理 IP 经局域网反代（Host 被改写成内网地址）时 fail-closed 打标 X-TS-WAN=1，仍剥离伪造 X-Real-IP
+        lan_wan_proxy = I._admin_fwd_headers({**hdr, 'X-Real-IP': '1.2.3.4'}, '192.168.1.23')
+        self.assertNotIn('X-Real-IP', lan_wan_proxy)
+        self.assertEqual(lan_wan_proxy.get('X-TS-WAN'), '1')
+        tun = I._admin_fwd_headers({**hdr, 'X-Real-IP': '1.2.3.4'}, '127.0.0.1')  # 隧道来的：保留 nginx 加的访问者 IP
         self.assertEqual(tun['X-Real-IP'], '1.2.3.4')
         self.assertEqual(tun['X-TS-Peer'], '127.0.0.1')
 
@@ -3051,9 +3056,13 @@ class Round111AdminAuthAndWanGateTests(Base):
                 r_m = await cli.get('/?embed=msg', headers={**wan_h, 'Cookie': f'ts_wan={tok}'})
                 self.assertEqual(r_m.status, 200)
 
-                # 验证 X-TS-WAN 防伪造头：局域网转发清空伪造头，直连非内网地址自动打标 X-TS-WAN=1
-                spoof = I._admin_fwd_headers({'Host': '192.168.1.88:18091', 'X-TS-WAN': '1', 'X-Real-IP': '8.8.8.8'}, '192.168.1.23')
+                # 验证 X-TS-WAN 防伪造头：局域网转发清空伪造头；带公网 X-Real-IP 的反代与直连非内网地址自动打标 X-TS-WAN=1
+                spoof = I._admin_fwd_headers({'Host': '192.168.1.88:18091', 'X-TS-WAN': '1', 'X-Real-IP': '192.168.1.99'}, '192.168.1.23')
                 self.assertNotIn('X-TS-WAN', spoof)
+                self.assertNotIn('X-Real-IP', spoof)
+                lan_proxy = I._admin_fwd_headers({'Host': '192.168.1.88:18091', 'X-TS-WAN': '1', 'X-Real-IP': '8.8.8.8'}, '192.168.1.23')
+                self.assertEqual(lan_proxy.get('X-TS-WAN'), '1')
+                self.assertNotIn('X-Real-IP', lan_proxy)
                 ext = I._admin_fwd_headers({'Host': 'panel.example.com', 'X-Forwarded-Proto': 'https'}, '203.0.113.5')
                 self.assertEqual(ext.get('X-TS-WAN'), '1')
             finally:

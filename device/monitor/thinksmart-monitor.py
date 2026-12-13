@@ -572,21 +572,36 @@ def normalize_extra_traffic_rules(payload, skip_rule_id=None, valid_sids=None, n
     return out
 
 
+def _local_midnight(y: int, m: int, day: int, tz) -> dt.datetime:
+    """Return local midnight for (y, m, day), normalizing spring-forward midnight DST gaps via UTC."""
+    naive = dt.datetime(y, m, day, 0, 0, 0)
+    cand = naive.replace(tzinfo=tz)
+    roundtrip = cand.astimezone(dt.timezone.utc).astimezone(tz)
+    if roundtrip.date() == naive.date() and (roundtrip.hour, roundtrip.minute, roundtrip.second) != (0, 0, 0):
+        return roundtrip
+    return cand
+
+
 def compute_billing_cycle(reset_day: int, now_dt: dt.datetime | None = None) -> tuple[dt.datetime, dt.datetime]:
     """Compute [start, end) monthly billing window in local system timezone anchored at 00:00 on reset_day."""
     rday = max(1, min(31, int(reset_day)))
     tz = _local_tz()
-    cur = dt.datetime.now(tz) if now_dt is None else now_dt.astimezone(tz)
+    if now_dt is None:
+        cur = dt.datetime.now(tz)
+    elif now_dt.tzinfo is None:
+        cur = now_dt.replace(tzinfo=tz)
+    else:
+        cur = now_dt.astimezone(tz)
     y, m = cur.year, cur.month
     cand_day = min(rday, calendar.monthrange(y, m)[1])
-    cand = dt.datetime(y, m, cand_day, 0, 0, 0, tzinfo=tz)
+    cand = _local_midnight(y, m, cand_day, tz)
     if cur >= cand:
         ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
         end_day = min(rday, calendar.monthrange(ny, nm)[1])
-        return cand, dt.datetime(ny, nm, end_day, 0, 0, 0, tzinfo=tz)
+        return cand, _local_midnight(ny, nm, end_day, tz)
     py, pm = (y - 1, 12) if m == 1 else (y, m - 1)
     start_day = min(rday, calendar.monthrange(py, pm)[1])
-    return dt.datetime(py, pm, start_day, 0, 0, 0, tzinfo=tz), cand
+    return _local_midnight(py, pm, start_day, tz), cand
 
 
 def _read_small_text(path: Path, limit: int = 8192) -> str | None:

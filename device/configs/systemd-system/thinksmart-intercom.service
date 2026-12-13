@@ -1,6 +1,7 @@
 [Unit]
 Description=ThinkSmart View Camera Monitor & Two-Way Intercom Server
-After=network.target user@1000.service
+After=network.target user@1000.service thinksmart-admin-secret.service
+Wants=thinksmart-admin-secret.service
 StartLimitIntervalSec=0
 
 [Service]

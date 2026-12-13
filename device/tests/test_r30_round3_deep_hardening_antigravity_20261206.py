@@ -109,7 +109,7 @@ class TestRound3DeepHardening(unittest.TestCase):
         self.assertEqual(oom_mod.classify_oom_score_adj('pipewire', '/usr/bin/pipewire'), -600)
         self.assertEqual(oom_mod.classify_oom_score_adj('python3', '/usr/bin/python3 /usr/local/bin/thinksmart-mic'), -600)
         self.assertEqual(oom_mod.classify_oom_score_adj('sshd', 'sshd: /usr/sbin/sshd -D'), -500)
-        self.assertEqual(oom_mod.classify_oom_score_adj('systemd', '/usr/lib/systemd/systemd --user', uid=1000), -300)
+        self.assertEqual(oom_mod.classify_oom_score_adj('systemd', '/usr/lib/systemd/systemd --user', uid=1000), -500)
         self.assertEqual(oom_mod.classify_oom_score_adj('python', '/opt/thinksmart/client/current/.venv/bin/python -m thinksmart_client'), -300)
         self.assertEqual(oom_mod.classify_oom_score_adj('python', '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/.venv/bin/python app.py'), -300)
         self.assertEqual(oom_mod.classify_oom_score_adj('python3', '/usr/bin/python3 /opt/thinksmart/client/1.0.0-self/thinksmart_client/bt_helper.py'), 0)
@@ -137,7 +137,7 @@ class TestRound3DeepHardening(unittest.TestCase):
             self.assertEqual(res['adjusted'], 3)
             self.assertEqual((pr / '100' / 'oom_score_adj').read_text().strip(), '-600')
             self.assertEqual((pr / '101' / 'oom_score_adj').read_text().strip(), '350')
-            self.assertEqual((pr / '102' / 'oom_score_adj').read_text().strip(), '-300')
+            self.assertEqual((pr / '102' / 'oom_score_adj').read_text().strip(), '-500')
             self.assertEqual((pr / '103' / 'oom_score_adj').read_text().strip(), '0')
 
         k_src = _resolve('/usr/local/bin/thinksmart-kiosk.py', 'kiosk/thinksmart-kiosk.py').read_text('utf-8')

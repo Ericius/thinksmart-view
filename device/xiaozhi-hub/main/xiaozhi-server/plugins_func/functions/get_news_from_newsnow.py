@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 TAG = __name__
 logger = setup_logging()
+_MD_TLS = threading.local()
 
 CHANNEL_MAP = {
     "V2EX": "v2ex-share",
@@ -416,10 +417,10 @@ async def fetch_news_detail(url):
         def _to_markdown():
             from markitdown import MarkItDown, StreamInfo
 
-            md = getattr(_to_markdown, "_md", None)
+            md = getattr(_MD_TLS, "md", None)
             if md is None:
                 md = MarkItDown(enable_plugins=False)
-                _to_markdown._md = md
+                _MD_TLS.md = md
             return md.convert_stream(
                 BytesIO(content_bytes),
                 stream_info=StreamInfo(

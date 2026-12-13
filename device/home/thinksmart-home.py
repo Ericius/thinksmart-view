@@ -921,6 +921,12 @@ def _carry_hourly(old, now_ts):
         return [], 0
     if not isinstance(hourly, list) or not hourly or not old_ts or not 0 <= now_i - src_ts <= 3 * 3600:
         return [], 0
+    if now_i < old_ts:
+        return [], 0
+    has_ts = all(isinstance(h, dict) and isinstance(h.get('ts'), (int, float)) and not isinstance(h.get('ts'), bool) for h in hourly)
+    if has_ts and hourly[-1]['ts'] >= src_ts:
+        rest = [h for h in hourly if h['ts'] > now_i - 3600]
+        return (rest, src_ts) if len(rest) >= 12 else ([], 0)
     drop = now_i // 3600 - old_ts // 3600   # 中国时区整点和 UTC 整点对齐
     if drop < 0:
         return [], 0
@@ -1459,7 +1465,7 @@ class Weather:
                 if a.get('aqi'):
                     air = {'aqi': s(a.get('aqi'), 5), 'category': s(a.get('category'), 8)}
         self.loc = loc
-        return {'ok': True, 'city': loc['name'], 'cities': weather_cities(), 'updated': int(time.time()),
+        return {'ok': True, 'city': loc['name'], 'tz': loc.get('tz', ''), 'cities': weather_cities(), 'updated': int(time.time()),
                 'now': {'temp': s(n.get('temp'), 4), 'feels': s(n.get('feelsLike'), 4), 'text': s(n.get('text')),
                         'icon': s(n.get('icon'), 4), 'humidity': s(n.get('humidity'), 4),
                         'wind_dir': s(n.get('windDir')), 'wind_scale': s(n.get('windScale'), 6)},
@@ -6574,6 +6580,7 @@ def make_app(inbox=None, countdowns=None):
             resp.headers['Content-Length'] = '0'
 
     toolbox_reapers = []
+    toolbox_inflight_dicts: list[dict] = []
 
     async def lifecycle(app_):
         app_loop[0] = asyncio.get_running_loop()
@@ -6601,10 +6608,13 @@ def make_app(inbox=None, countdowns=None):
         keepalive_task = None
         if inbox.path == Path('/var/lib/thinksmart-home/messages.json'):
             async def _timer_screen_keepalive():
+                prev_phase = desk_timer.phase
                 while True:
                     await asyncio.sleep(15.0)
-                    if desk_timer.phase in ('running', 'done'):
+                    cur_phase = desk_timer.phase
+                    if cur_phase == 'done' and prev_phase != 'done':
                         _poke_home_display()
+                    prev_phase = cur_phase
             keepalive_task = asyncio.create_task(_timer_screen_keepalive())
         remind_task = None
         weather_warm_task = None
@@ -6643,6 +6653,7 @@ def make_app(inbox=None, countdowns=None):
                 + list(transcribe_tasks)
                 + list(bg_tasks)
                 + list(desk_timer._alarm_tasks)
+                + [t for d in toolbox_inflight_dicts for t in list(d.values())]
             )
             for t in tasks:
                 t.cancel()
@@ -6793,6 +6804,7 @@ def make_app(inbox=None, countdowns=None):
     tts_memo = {}
     tts_memo_bytes = 0
     tts_inflight: dict[str, asyncio.Future] = {}
+    toolbox_inflight_dicts.extend((dict_inflight, tts_inflight))
     toolbox_last_mono = [time.monotonic()]
     toolbox_dirty = [False]
     tts_sem = asyncio.Semaphore(1)
@@ -6858,6 +6870,18 @@ def make_app(inbox=None, countdowns=None):
             if not fut_obj.cancelled():
                 fut_obj.exception()
 
+    def _launch_inflight(inflight_map: dict, key, coro):
+        task = asyncio.create_task(coro)
+        inflight_map[key] = task
+
+        def _cleanup(t, m=inflight_map, k=key):
+            _consume_fut_exc(t)
+            if m.get(k) is t:
+                m.pop(k, None)
+
+        task.add_done_callback(_cleanup)
+        return task
+
     async def get_dict_lookup(request):
         if not _plg_on('dict'):
             return _plg_off_resp('英语词典与生词本插件已关闭')
@@ -6885,7 +6909,7 @@ def make_app(inbox=None, countdowns=None):
             async with sess.get(
                 'https://dict.youdao.com/suggest',
                 params={'num': '10', 'ver': '3.0', 'doctype': 'json', 'cache': 'false', 'le': 'en', 'q': q},
-                headers=headers, timeout=to,
+                headers=headers, timeout=to, allow_redirects=False,
             ) as r_s:
                 if r_s.status != 200:
                     raise RuntimeError(f'suggest http {r_s.status}')
@@ -6903,7 +6927,7 @@ def make_app(inbox=None, countdowns=None):
             tps = []
             api_url = 'https://dict.youdao.com/jsonapi_s?doctype=json&jsonversion=4'
             form = {'q': q, 'le': 'en', 't': '1', 'client': 'web', 'keyfrom': 'webdict', 'dicts': YOUDAO_DICTS_FILTER}
-            async with sess.post(api_url, data=form, headers=headers, timeout=to) as r_d:
+            async with sess.post(api_url, data=form, headers=headers, timeout=to, allow_redirects=False) as r_d:
                 if r_d.status != 200:
                     raise RuntimeError(f'detail http {r_d.status}')
                 else:
@@ -7022,10 +7046,7 @@ def make_app(inbox=None, countdowns=None):
                         }
             return ent, tps
 
-        fut = asyncio.get_running_loop().create_future()
-        fut.add_done_callback(_consume_fut_exc)
-        dict_inflight[ck] = fut
-        try:
+        async def _run_lookup():
             sug_res, det_res = await asyncio.gather(_fetch_sug(), _fetch_detail(), return_exceptions=True)
             sug_err = isinstance(sug_res, Exception)
             det_err = isinstance(det_res, Exception)
@@ -7041,19 +7062,11 @@ def make_app(inbox=None, countdowns=None):
             elif len(dict_memo) >= 256:
                 dict_memo.pop(next(iter(dict_memo)))
             dict_memo[ck] = (time.monotonic(), ttl, body_b, etag)
-            if not fut.done():
-                fut.set_result((body_b, etag))
-            return _dict_http_resp(request, body_b, etag)
-        except asyncio.CancelledError:
-            if not fut.done():
-                fut.cancel()
-            raise
-        except BaseException as exc:
-            if not fut.done():
-                fut.set_exception(exc)
-            raise
-        finally:
-            dict_inflight.pop(ck, None)
+            return body_b, etag
+
+        task = _launch_inflight(dict_inflight, ck, _run_lookup())
+        body_b, etag = await asyncio.shield(task)
+        return _dict_http_resp(request, body_b, etag)
 
     def _is_valid_mp3(b: bytes) -> bool:
         return len(b) >= 256 and (b[:3] == b'ID3' or (b[0] == 0xFF and (b[1] & 0xE0) == 0xE0))
@@ -7152,14 +7165,11 @@ def make_app(inbox=None, countdowns=None):
                 raise web.HTTPBadGateway()
             return _audio_range_response(request, item[1], item[0], item[2])
 
-        loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        fut.add_done_callback(_consume_fut_exc)
-        tts_inflight[tk] = fut
-        item = None
-        cancelled = False
-        try:
-            sess = request.app[SESSION]
+        sess = request.app[SESSION]
+
+        async def _run_tts():
+            nonlocal tts_memo_bytes
+            item = None
             raw_mp3 = b''
             # 1) Youdao dictvoice (read full stream cleanly via iter_chunked)
             try:
@@ -7168,6 +7178,7 @@ def make_app(inbox=None, countdowns=None):
                     params=yd_params,
                     headers={'User-Agent': 'Mozilla/5.0'},
                     timeout=aiohttp.ClientTimeout(total=6.0, sock_connect=2.5),
+                    allow_redirects=False,
                 ) as resp:
                     if resp.status == 200:
                         cand = await _read_stream_bounded(resp, 524288)
@@ -7193,6 +7204,7 @@ def make_app(inbox=None, countdowns=None):
                         params={'lan': bd_lan, 'text': bd_text, 'spd': '3', 'source': 'web'},
                         headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://fanyi.baidu.com/'},
                         timeout=aiohttp.ClientTimeout(total=6.0, sock_connect=2.5),
+                        allow_redirects=False,
                     ) as resp:
                         if resp.status == 200:
                             cand = await _read_stream_bounded(resp, 524288)
@@ -7214,15 +7226,10 @@ def make_app(inbox=None, countdowns=None):
                 while len(tts_memo) > 32 or (tts_memo_bytes > 6 * 1024 * 1024 and len(tts_memo) > 1):
                     _, ev, _ = tts_memo.pop(next(iter(tts_memo)))
                     tts_memo_bytes -= len(ev)
-        except asyncio.CancelledError:
-            cancelled = True
-            if not fut.done():
-                fut.cancel()
-            raise
-        finally:
-            tts_inflight.pop(tk, None)
-            if not cancelled and not fut.done():
-                fut.set_result(item)
+            return item
+
+        task = _launch_inflight(tts_inflight, tk, _run_tts())
+        item = await asyncio.shield(task)
         if not item:
             raise web.HTTPBadGateway()
         return _audio_range_response(request, item[1], item[0], item[2])
@@ -7288,6 +7295,7 @@ def make_app(inbox=None, countdowns=None):
                 url,
                 headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'},
                 timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
+                allow_redirects=False,
             ) as resp:
                 if resp.status == 200:
                     raw_b = await _read_stream_bounded(resp, 131072)
@@ -7322,6 +7330,7 @@ def make_app(inbox=None, countdowns=None):
                     'https://open.er-api.com/v6/latest/CNY',
                     headers={'User-Agent': 'Mozilla/5.0'},
                     timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
+                    allow_redirects=False,
                 ) as resp:
                     if resp.status == 200:
                         jd = json.loads((await _read_stream_bounded(resp, 524288)).decode('utf-8', 'replace'))
@@ -7348,6 +7357,7 @@ def make_app(inbox=None, countdowns=None):
                     'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/cny.json',
                     headers={'User-Agent': 'Mozilla/5.0'},
                     timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
+                    allow_redirects=False,
                 ) as resp:
                     if resp.status == 200:
                         jd = json.loads((await _read_stream_bounded(resp, 524288)).decode('utf-8', 'replace'))
@@ -7484,6 +7494,7 @@ def make_app(inbox=None, countdowns=None):
     # ---------- 学习工具箱：48 国际音标本地真人录音（转 48kHz WAV 内存缓存，零联网零卡顿） ----------
     ipa_wav_memo: dict[int, tuple[str, bytes, str]] = {}
     ipa_inflight: dict[int, asyncio.Future] = {}
+    toolbox_inflight_dicts.append(ipa_inflight)
 
     async def get_dict_ipa(request):
         if not _plg_on('dict'):
@@ -7509,12 +7520,8 @@ def make_app(inbox=None, countdowns=None):
         if not mp3_file.is_file():
             raise web.HTTPNotFound()
         loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        fut.add_done_callback(_consume_fut_exc)
-        ipa_inflight[idx] = fut
-        item = None
-        cancelled = False
-        try:
+
+        async def _run_ipa():
             raw_mp3 = await loop.run_in_executor(_IO_POOL, lambda: _read_regular_bytes(mp3_file, 2097152, private=False))
             async with tts_sem:
                 wav = await _mp3_to_wav48(raw_mp3)
@@ -7527,15 +7534,10 @@ def make_app(inbox=None, countdowns=None):
             ipa_wav_memo[idx] = item
             while len(ipa_wav_memo) > 24:
                 ipa_wav_memo.pop(next(iter(ipa_wav_memo)))
-        except asyncio.CancelledError:
-            cancelled = True
-            if not fut.done():
-                fut.cancel()
-            raise
-        finally:
-            ipa_inflight.pop(idx, None)
-            if not cancelled and not fut.done():
-                fut.set_result(item)
+            return item
+
+        task = _launch_inflight(ipa_inflight, idx, _run_ipa())
+        item = await asyncio.shield(task)
         if not item:
             raise web.HTTPNotFound()
         return _audio_range_response(request, item[1], item[0], item[2])
@@ -8773,8 +8775,13 @@ def make_app(inbox=None, countdowns=None):
                 if first:
                     await asyncio.sleep(2.5)
                 else:
+                    now_local = dt.datetime.now(_local_tz())
+                    next_0400 = now_local.replace(hour=4, minute=0, second=0, microsecond=0)
+                    if next_0400 <= now_local:
+                        next_0400 += dt.timedelta(days=1)
+                    wait_s = min(180.0, max(0.5, (next_0400 - now_local).total_seconds()))
                     with contextlib.suppress(asyncio.TimeoutError):
-                        await asyncio.wait_for(med_alarm_retry.wait(), timeout=180.0)
+                        await asyncio.wait_for(med_alarm_retry.wait(), timeout=wait_s)
                     if med_alarm_retry.is_set():
                         await asyncio.sleep(15.0)
                 if first:

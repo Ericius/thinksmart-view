@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import re
 import shutil
 import sqlite3
@@ -23,6 +24,147 @@ sys.dont_write_bytecode = True
 os.environ.setdefault('PYTHONDONTWRITEBYTECODE', '1')
 
 _IS_ISOLATED = ('TS_SYNC_TMP_DIR' in os.environ) or ('TS_BACKUPS_DIR' in os.environ)
+_USER_ANCHOR_PREFIXES = ('/home/ubuntu', '/var/lib/thinksmart-study')
+
+
+def _safe_user_path_for_root(path: Path) -> bool:
+    """Reject symlinks and root-owned targets/user-root ancestors before accessing ubuntu-owned paths as root."""
+    norm = os.path.normpath(str(path))
+    dir_flags = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    anchor = next((a for a in _USER_ANCHOR_PREFIXES if norm == a or norm.startswith(a + '/')), '')
+    fds = []
+    try:
+        if anchor:
+            dfd = os.open(anchor, dir_flags)
+            fds.append(dfd)
+            ast = os.fstat(dfd)
+            if os.geteuid() == 0 and ast.st_uid == 0:
+                return False
+            rel = os.path.relpath(norm, anchor)
+            if rel != '.':
+                parts = [p for p in rel.split('/') if p and p != '.']
+                for idx, part in enumerate(parts):
+                    is_last = (idx == len(parts) - 1)
+                    try:
+                        if is_last:
+                            lst = os.lstat(part, dir_fd=dfd)
+                            if stat.S_ISLNK(lst.st_mode) or (os.geteuid() == 0 and lst.st_uid == 0):
+                                return False
+                            if stat.S_ISDIR(lst.st_mode):
+                                cfd = os.open(part, dir_flags, dir_fd=dfd)
+                                fds.append(cfd)
+                                if os.geteuid() == 0 and os.fstat(cfd).st_uid == 0:
+                                    return False
+                        else:
+                            dfd = os.open(part, dir_flags, dir_fd=dfd)
+                            fds.append(dfd)
+                            if os.geteuid() == 0 and os.fstat(dfd).st_uid == 0:
+                                return False
+                    except FileNotFoundError:
+                        return True
+            return True
+        st = path.lstat()
+        if stat.S_ISLNK(st.st_mode) or (os.geteuid() == 0 and st.st_uid == 0):
+            return False
+        pst = path.parent.lstat()
+        if stat.S_ISLNK(pst.st_mode) or (os.geteuid() == 0 and pst.st_uid == 0):
+            return False
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    finally:
+        for fd in fds:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _ubuntu_ids() -> tuple[int, int] | None:
+    try:
+        pw = pwd.getpwnam('ubuntu')
+        return (pw.pw_uid, pw.pw_gid)
+    except KeyError:
+        return None
+
+
+def _run_user_prune_as_ubuntu(
+    now: float,
+    *,
+    do_hub_tmp: bool,
+    do_study_logs: bool,
+    do_chat_db: bool,
+    do_kiosk_cache: bool,
+) -> dict | None:
+    """Execute user-owned cleanup tasks inside a privilege-dropped ubuntu worker process."""
+    ids = _ubuntu_ids()
+    if ids is None:
+        return None
+    uid, gid = ids
+    if uid == 0:
+        return None
+    if do_hub_tmp and not _safe_user_path_for_root(HUB_TMP_DIR):
+        do_hub_tmp = False
+    if do_study_logs and not _safe_user_path_for_root(STUDY_LOG_DIR):
+        do_study_logs = False
+    if do_chat_db and not _safe_user_path_for_root(HUB_CHAT_DB):
+        do_chat_db = False
+    if do_kiosk_cache and not _safe_user_path_for_root(KIOSK_CACHE_DIR):
+        do_kiosk_cache = False
+    if not (do_hub_tmp or do_study_logs or do_chat_db or do_kiosk_cache):
+        return {
+            'removed_hub_logs': 0, 'freed_hub_logs': 0,
+            'removed_study_logs': 0, 'freed_study_logs': 0,
+            'trimmed_chat_db': False, 'freed_chat_db': 0, 'optimized_chat_db': False,
+            'removed_kiosk_cache': 0, 'freed_kiosk_cache': 0,
+        }
+
+    def _drop_privs():
+        if hasattr(os, 'setgroups'):
+            os.setgroups([])
+        os.setgid(gid)
+        os.setuid(uid)
+
+    spec_p = str(Path(__file__).resolve())
+    helper = (
+        'import importlib.util, json, sys; '
+        'p, now_s, flags_s = sys.argv[1], float(sys.argv[2]), json.loads(sys.argv[3]); '
+        'sp = importlib.util.spec_from_file_location("ts_maint_worker", p); '
+        'm = importlib.util.module_from_spec(sp); sp.loader.exec_module(m); '
+        'out = {"removed_hub_logs": 0, "freed_hub_logs": 0, "removed_study_logs": 0, "freed_study_logs": 0, '
+        '"trimmed_chat_db": False, "freed_chat_db": 0, "optimized_chat_db": False, '
+        '"removed_kiosk_cache": 0, "freed_kiosk_cache": 0}; '
+        '\nif flags_s["hub_tmp"]:\n    out["removed_hub_logs"], out["freed_hub_logs"] = m._prune_hub_tmp(now_s)'
+        '\nif flags_s["study_logs"]:\n    out["removed_study_logs"], out["freed_study_logs"] = m._prune_study_logs(now_s)'
+        '\nif flags_s["chat_db"]:\n    out["trimmed_chat_db"], out["freed_chat_db"] = m._prune_hub_chat_db()'
+        '\n    if not out["trimmed_chat_db"]:\n        out["optimized_chat_db"] = m._optimize_hub_chat_db()'
+        '\nif flags_s["kiosk_cache"]:\n    out["removed_kiosk_cache"], out["freed_kiosk_cache"] = m._prune_kiosk_cache(now_s)'
+        '\nprint(json.dumps(out))'
+    )
+    flags = json.dumps({
+        'hub_tmp': do_hub_tmp,
+        'study_logs': do_study_logs,
+        'chat_db': do_chat_db,
+        'kiosk_cache': do_kiosk_cache,
+    })
+    try:
+        res = subprocess.run(
+            [sys.executable, '-B', '-c', helper, spec_p, repr(float(now)), flags],
+            preexec_fn=_drop_privs,
+            capture_output=True,
+            text=True,
+            timeout=35,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            parsed = json.loads(res.stdout.strip().splitlines()[-1])
+            if isinstance(parsed, dict):
+                return parsed
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
 
 BACKUPS_ROOT = Path(os.environ.get('TS_BACKUPS_DIR', '/var/backups'))
 STATS_FILE = BACKUPS_ROOT / '.thinksmart-sync-stats.json'
@@ -252,6 +394,11 @@ def _prune_tmp_dir(now: float) -> tuple[int, int]:
 
 
 def _prune_hub_tmp(now: float) -> tuple[int, int]:
+    if not _safe_user_path_for_root(HUB_TMP_DIR):
+        return (0, 0)
+    if os.geteuid() == 0:
+        w = _run_user_prune_as_ubuntu(now, do_hub_tmp=True, do_study_logs=False, do_chat_db=False, do_kiosk_cache=False)
+        return (int(w.get('removed_hub_logs', 0)), int(w.get('freed_hub_logs', 0))) if w else (0, 0)
     removed = 0
     freed = 0
     keep_gz = _env_int('TS_HUB_LOG_KEEP', 3, minimum=1)
@@ -295,6 +442,11 @@ def _prune_hub_tmp(now: float) -> tuple[int, int]:
 
 
 def _prune_study_logs(now: float) -> tuple[int, int]:
+    if not _safe_user_path_for_root(STUDY_LOG_DIR):
+        return (0, 0)
+    if os.geteuid() == 0:
+        w = _run_user_prune_as_ubuntu(now, do_hub_tmp=False, do_study_logs=True, do_chat_db=False, do_kiosk_cache=False)
+        return (int(w.get('removed_study_logs', 0)), int(w.get('freed_study_logs', 0))) if w else (0, 0)
     removed = 0
     freed = 0
     keep_days = _env_int('TS_STUDY_LOG_KEEP_DAYS', 180, minimum=30)
@@ -351,6 +503,8 @@ def _trim_chat_db_in_process(db_path_str: str, keep_rows: int) -> bool:
 
 
 def _prune_hub_chat_db() -> tuple[bool, int]:
+    if not _safe_user_path_for_root(HUB_CHAT_DB):
+        return (False, 0)
     max_bytes = _env_int('TS_HUB_CHAT_DB_MAX_BYTES', 24 * 1024 * 1024, minimum=64 * 1024)
     keep_rows = _env_int('TS_HUB_CHAT_KEEP_ROWS', 3000, minimum=100)
     try:
@@ -359,12 +513,14 @@ def _prune_hub_chat_db() -> tuple[bool, int]:
         return (False, 0)
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
         return (False, 0)
+    if os.geteuid() == 0 and st.st_uid == 0:
+        return (False, 0)
     before_bytes = _db_file_and_wal_bytes(HUB_CHAT_DB)
     if before_bytes <= max_bytes:
         return (False, 0)
     trimmed = False
     try:
-        if os.geteuid() == 0 and st.st_uid != 0:
+        if os.geteuid() == 0:
             target_uid, target_gid = st.st_uid, st.st_gid
 
             def _drop_privs():
@@ -402,14 +558,18 @@ def _prune_hub_chat_db() -> tuple[bool, int]:
 
 
 def _optimize_hub_chat_db() -> bool:
+    if not _safe_user_path_for_root(HUB_CHAT_DB):
+        return False
     try:
         st = HUB_CHAT_DB.lstat()
     except OSError:
         return False
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
         return False
+    if os.geteuid() == 0 and st.st_uid == 0:
+        return False
     try:
-        if os.geteuid() == 0 and st.st_uid != 0:
+        if os.geteuid() == 0:
             target_uid, target_gid = st.st_uid, st.st_gid
 
             def _drop_privs():
@@ -464,6 +624,11 @@ def _webkit_network_process_running(proc: str = '/proc') -> bool:
 
 
 def _prune_kiosk_cache(now: float) -> tuple[int, int]:
+    if not _safe_user_path_for_root(KIOSK_CACHE_DIR):
+        return (0, 0)
+    if os.geteuid() == 0:
+        w = _run_user_prune_as_ubuntu(now, do_hub_tmp=False, do_study_logs=False, do_chat_db=False, do_kiosk_cache=True)
+        return (int(w.get('removed_kiosk_cache', 0)), int(w.get('freed_kiosk_cache', 0))) if w else (0, 0)
     if 'TS_KIOSK_CACHE_DIR' not in os.environ and _webkit_network_process_running():
         return (0, 0)
     max_bytes = _env_int('TS_KIOSK_CACHE_MAX_BYTES', 20 * 1024 * 1024, minimum=64 * 1024)
@@ -545,28 +710,50 @@ def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
     now = time.time()
     removed_tmp, freed_tmp = _prune_tmp_dir(now)
 
+    do_hub_tmp = (not _IS_ISOLATED) or ('TS_HUB_TMP_DIR' in os.environ)
+    do_study_logs = (not _IS_ISOLATED) or ('TS_STUDY_LOG_DIR' in os.environ)
+    do_chat_db = (not _IS_ISOLATED) or ('TS_HUB_CHAT_DB' in os.environ)
+    do_kiosk_cache = (not _IS_ISOLATED) or ('TS_KIOSK_CACHE_DIR' in os.environ)
+
     removed_hub_logs = 0
     freed_hub_logs = 0
-    if (not _IS_ISOLATED) or ('TS_HUB_TMP_DIR' in os.environ):
-        removed_hub_logs, freed_hub_logs = _prune_hub_tmp(now)
-
     removed_study_logs = 0
     freed_study_logs = 0
-    if (not _IS_ISOLATED) or ('TS_STUDY_LOG_DIR' in os.environ):
-        removed_study_logs, freed_study_logs = _prune_study_logs(now)
-
     trimmed_chat_db = False
     freed_chat_db = 0
     optimized_chat_db = False
-    if (not _IS_ISOLATED) or ('TS_HUB_CHAT_DB' in os.environ):
-        trimmed_chat_db, freed_chat_db = _prune_hub_chat_db()
-        if not trimmed_chat_db:
-            optimized_chat_db = _optimize_hub_chat_db()
-
     removed_kiosk_cache = 0
     freed_kiosk_cache = 0
-    if (not _IS_ISOLATED) or ('TS_KIOSK_CACHE_DIR' in os.environ):
-        removed_kiosk_cache, freed_kiosk_cache = _prune_kiosk_cache(now)
+
+    if os.geteuid() == 0:
+        w = _run_user_prune_as_ubuntu(
+            now,
+            do_hub_tmp=do_hub_tmp,
+            do_study_logs=do_study_logs,
+            do_chat_db=do_chat_db,
+            do_kiosk_cache=do_kiosk_cache,
+        )
+        if w is not None:
+            removed_hub_logs = int(w.get('removed_hub_logs', 0))
+            freed_hub_logs = int(w.get('freed_hub_logs', 0))
+            removed_study_logs = int(w.get('removed_study_logs', 0))
+            freed_study_logs = int(w.get('freed_study_logs', 0))
+            trimmed_chat_db = bool(w.get('trimmed_chat_db', False))
+            freed_chat_db = int(w.get('freed_chat_db', 0))
+            optimized_chat_db = bool(w.get('optimized_chat_db', False))
+            removed_kiosk_cache = int(w.get('removed_kiosk_cache', 0))
+            freed_kiosk_cache = int(w.get('freed_kiosk_cache', 0))
+    else:
+        if do_hub_tmp:
+            removed_hub_logs, freed_hub_logs = _prune_hub_tmp(now)
+        if do_study_logs:
+            removed_study_logs, freed_study_logs = _prune_study_logs(now)
+        if do_chat_db:
+            trimmed_chat_db, freed_chat_db = _prune_hub_chat_db()
+            if not trimmed_chat_db:
+                optimized_chat_db = _optimize_hub_chat_db()
+        if do_kiosk_cache:
+            removed_kiosk_cache, freed_kiosk_cache = _prune_kiosk_cache(now)
 
     if not _IS_ISOLATED:
         aec_cache = Path('/usr/local/lib/thinksmart-aec-bridge/__pycache__')

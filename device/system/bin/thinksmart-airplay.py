@@ -644,6 +644,17 @@ def build_cmd() -> list[str]:
     ]
 
 
+def _acquire_stdout_owner(proc: subprocess.Popen) -> None:
+    _stdout_owner_tid[id(proc)] = threading.get_ident()
+
+
+def _release_stdout_owner(proc: subprocess.Popen) -> None:
+    _stdout_owner_tid.pop(id(proc), None)
+
+
+_stdout_owner_tid: dict[int, int] = {}
+
+
 def stop_proc(proc: subprocess.Popen) -> None:
     try:
         if proc.poll() is None:
@@ -660,7 +671,8 @@ def stop_proc(proc: subprocess.Popen) -> None:
                 pass
     finally:
         out_p = getattr(proc, "stdout", None)
-        if out_p is not None:
+        owner_tid = _stdout_owner_tid.get(id(proc))
+        if out_p is not None and (owner_tid is None or owner_tid == threading.get_ident()):
             try:
                 out_p.close()
             except Exception:
@@ -774,6 +786,7 @@ def main() -> int:
                 bufsize=1,
                 env=env,
             )
+            _acquire_stdout_owner(proc)
             current_proc = proc
             if shutting_down:
                 stop_proc(proc)
@@ -784,99 +797,104 @@ def main() -> int:
             last_meta = {}
 
             assert proc.stdout is not None
-            for raw_line in proc.stdout:
-                line = raw_line.rstrip()
-                if _should_log_uxplay_line(line, last_meta):
-                    print(line, flush=True)
+            try:
+                for raw_line in proc.stdout:
+                    line = raw_line.rstrip()
+                    if _should_log_uxplay_line(line, last_meta):
+                        print(line, flush=True)
 
-                if INTERCOM_FLAG_PATH.exists() and (mirror_active or audio_active):
-                    expected_restart = True
-                    log("intercom call active -> yielding AirPlay session")
-                    if audio_active:
-                        audio_active = False
-                        set_audio_active(False)
-                    if mirror_active:
-                        mirror_active = False
-                        exit_mirror_turbo()
-                    stop_proc(proc)
-                    break
-
-                if "Error communicating with the wayland server" in line or "Error communicating with wayland" in line:
-                    expected_restart = True
-                    log("lost the Wayland connection -> restarting uxplay")
-                    if audio_active:
-                        audio_active = False
-                        set_audio_active(False)
-                    if mirror_active:
-                        mirror_active = False
-                        exit_mirror_turbo()
-                    stop_proc(proc)
-                    break
-
-                if (
-                    "raop_rtp starting audio" in line
-                    or "Begin streaming to GStreamer audio pipeline" in line
-                ):
-                    if INTERCOM_FLAG_PATH.exists():
+                    if INTERCOM_FLAG_PATH.exists() and (mirror_active or audio_active):
                         expected_restart = True
+                        log("intercom call active -> yielding AirPlay session")
+                        if audio_active:
+                            audio_active = False
+                            set_audio_active(False)
+                        if mirror_active:
+                            mirror_active = False
+                            exit_mirror_turbo()
                         stop_proc(proc)
                         break
-                    was_audio = audio_active
-                    audio_active = True
-                    set_audio_active(True)
-                    if not was_audio and not mirror_active:
-                        pause_conflicting_media()
 
-                if audio_active and (
-                    ("raop_rtp_audio" in line and ("exiting" in line or "stopped" in line or "closed" in line))
-                    or "End streaming to GStreamer audio pipeline" in line
-                    or "ntp timeout" in line
-                    or "Resetting" in line
-                    or "Open connections: 0" in line
-                    or "lost connection with client" in line
-                ):
-                    audio_active = False
-                    set_audio_active(False)
-
-                if (
-                    "raop_rtp_mirror starting mirroring" in line
-                    or "Begin streaming to GStreamer video pipeline" in line
-                ):
-                    if INTERCOM_FLAG_PATH.exists():
+                    if "Error communicating with the wayland server" in line or "Error communicating with wayland" in line:
                         expected_restart = True
+                        log("lost the Wayland connection -> restarting uxplay")
+                        if audio_active:
+                            audio_active = False
+                            set_audio_active(False)
+                        if mirror_active:
+                            mirror_active = False
+                            exit_mirror_turbo()
                         stop_proc(proc)
                         break
-                    mirror_active = True
-                    enter_mirror_turbo(proc.pid)
 
-                elif mirror_active and (
-                    "raop_rtp_mirror tcp socket was closed" in line
-                    or "raop_rtp_mirror tcp socket is closed" in line
-                    or "raop_rtp_mirror exiting TCP thread" in line
-                    or "raop_rtp_mirror->running is no longer true" in line
-                    or "End streaming to GStreamer video pipeline" in line
-                    or "ntp timeout" in line
-                    or "Resetting" in line
-                    or "Open connections: 0" in line
-                    or "lost connection with client" in line
-                    or "xdg_wm_base" in line
-                    or "Error communicating with wayland" in line
-                ):
-                    log("mirroring stopped -> restoring UI & closing video window immediately")
-                    expected_restart = True
-                    mirror_active = False
-                    audio_active = False
-                    set_audio_active(False)
-                    exit_mirror_turbo()
-                    stop_proc(proc)
-                    break
+                    if (
+                        "raop_rtp starting audio" in line
+                        or "Begin streaming to GStreamer audio pipeline" in line
+                    ):
+                        if INTERCOM_FLAG_PATH.exists():
+                            expected_restart = True
+                            stop_proc(proc)
+                            break
+                        was_audio = audio_active
+                        audio_active = True
+                        set_audio_active(True)
+                        if not was_audio and not mirror_active:
+                            pause_conflicting_media()
 
-            rc = proc.wait()
-            if proc.stdout is not None:
-                try:
-                    proc.stdout.close()
-                except Exception:
-                    pass
+                    if audio_active and (
+                        ("raop_rtp_audio" in line and ("exiting" in line or "stopped" in line or "closed" in line))
+                        or "End streaming to GStreamer audio pipeline" in line
+                        or "ntp timeout" in line
+                        or "Resetting" in line
+                        or "Open connections: 0" in line
+                        or "lost connection with client" in line
+                    ):
+                        audio_active = False
+                        set_audio_active(False)
+
+                    if (
+                        "raop_rtp_mirror starting mirroring" in line
+                        or "Begin streaming to GStreamer video pipeline" in line
+                    ):
+                        if INTERCOM_FLAG_PATH.exists():
+                            expected_restart = True
+                            stop_proc(proc)
+                            break
+                        mirror_active = True
+                        enter_mirror_turbo(proc.pid)
+
+                    elif mirror_active and (
+                        "raop_rtp_mirror tcp socket was closed" in line
+                        or "raop_rtp_mirror tcp socket is closed" in line
+                        or "raop_rtp_mirror exiting TCP thread" in line
+                        or "raop_rtp_mirror->running is no longer true" in line
+                        or "End streaming to GStreamer video pipeline" in line
+                        or "ntp timeout" in line
+                        or "Resetting" in line
+                        or "Open connections: 0" in line
+                        or "lost connection with client" in line
+                        or "xdg_wm_base" in line
+                        or "Error communicating with wayland" in line
+                    ):
+                        log("mirroring stopped -> restoring UI & closing video window immediately")
+                        expected_restart = True
+                        mirror_active = False
+                        audio_active = False
+                        set_audio_active(False)
+                        exit_mirror_turbo()
+                        stop_proc(proc)
+                        break
+            except (ValueError, OSError):
+                if not (shutting_down or expected_restart):
+                    raise
+            finally:
+                rc = proc.wait()
+                _release_stdout_owner(proc)
+                if proc.stdout is not None:
+                    try:
+                        proc.stdout.close()
+                    except Exception:
+                        pass
             current_proc = None
             set_audio_active(False)
             exit_mirror_turbo()

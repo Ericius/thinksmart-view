@@ -621,22 +621,29 @@ def _detect_lan_admin_url() -> str:
     if _LAN_URL_CACHE['ts'] > 0 and (now_m - _LAN_URL_CACHE['ts']) < 15.0:
         return _LAN_URL_CACHE['val']
     ip_found = ''
+    skip_ips: set[str] = set()
+    skip_pfx = (
+        'lo', 'tun', 'tap', 'utun', 'meta', 'mihomo', 'clash', 'singbox',
+        'zt', 'cni', 'wg', 'tailscale', 'docker', 'veth', 'br-', 'virbr', 'usb',
+    )
     try:
         out = subprocess.check_output(['ip', '-4', '-o', 'addr', 'show', 'up'], text=True, timeout=1.5, stderr=subprocess.DEVNULL)
         cands = []
-        skip_pfx = ('lo', 'tun', 'tap', 'utun', 'mihomo', 'clash', 'wg', 'tailscale', 'docker', 'veth', 'br-', 'virbr', 'usb')
         for line in out.splitlines():
             parts = line.split()
             if len(parts) < 4 or parts[2] != 'inet':
                 continue
-            iface = parts[1].split('@', 1)[0]
-            if iface.startswith(skip_pfx):
-                continue
+            iface = parts[1].rstrip(':').split('@', 1)[0].lower()
             ip_s = parts[3].split('/', 1)[0]
             ip_o = _parse_ip(ip_s)
+            if iface.startswith(skip_pfx):
+                if ip_o is not None:
+                    skip_ips.add(str(ip_o))
+                continue
             if ip_o is None or ip_o.is_loopback or ip_o.is_link_local or not ip_o.is_private:
                 continue
-            if _ip_in_nets(str(ip_o), ('100.64.0.0/10',)):
+            if _ip_in_nets(str(ip_o), ('100.64.0.0/10', '198.18.0.0/15')):
+                skip_ips.add(str(ip_o))
                 continue
             prio = 0 if iface.startswith(('wlan', 'wlp', 'eth', 'enp', 'end')) else 1
             cands.append((prio, str(ip_o)))
@@ -655,7 +662,14 @@ def _detect_lan_admin_url() -> str:
             finally:
                 s.close()
             ip_o = _parse_ip(cand)
-            if ip_o is not None and ip_o.is_private and not ip_o.is_loopback and not ip_o.is_link_local and not _ip_in_nets(str(ip_o), ('100.64.0.0/10',)):
+            if (
+                ip_o is not None
+                and ip_o.is_private
+                and not ip_o.is_loopback
+                and not ip_o.is_link_local
+                and str(ip_o) not in skip_ips
+                and not _ip_in_nets(str(ip_o), ('100.64.0.0/10', '198.18.0.0/15'))
+            ):
                 ip_found = str(ip_o)
         except OSError:
             pass
@@ -708,6 +722,29 @@ def is_wan_request(request) -> bool:
     return _has_wan_header(h)
 
 
+def _hdr_values(h, name: str) -> list[str]:
+    if hasattr(h, 'getall'):
+        return [str(v) for v in h.getall(name, ()) if v is not None]
+    v = h.get(name)
+    return [str(v)] if v is not None else []
+
+
+def _parse_fwd_ip(raw: str):
+    s = str(raw or '').strip().strip('"').strip("'")
+    if not s:
+        return None
+    if s.startswith('['):
+        end = s.find(']')
+        if end <= 1:
+            return None
+        s = s[1:end]
+    elif s.count(':') == 1:
+        host_p, port_p = s.rsplit(':', 1)
+        if port_p.isdigit():
+            s = host_p
+    return _parse_ip(s)
+
+
 def is_vpn_tunnel(request) -> bool:
     nets = _vpn_tunnel_nets()
     if not nets:
@@ -729,8 +766,26 @@ def is_vpn_tunnel(request) -> bool:
         return False
     if port != 18443:
         return False
-    client_ip = ((h.get('X-Real-IP') or '').strip() or (h.get('X-Forwarded-For') or '').split(',')[-1].strip())
-    return bool(client_ip and _ip_in_nets(client_ip, nets))
+    x_real_vals = [v.strip() for v in _hdr_values(h, 'X-Real-IP') if v.strip()]
+    if len(x_real_vals) > 1:
+        return False
+    xff_vals = [v.strip() for v in _hdr_values(h, 'X-Forwarded-For') if v.strip()]
+    cands = []
+    if x_real_vals:
+        ip_r = _parse_fwd_ip(x_real_vals[0])
+        if ip_r is None:
+            return False
+        cands.append(ip_r)
+    if xff_vals:
+        last_part = xff_vals[-1].split(',')[-1].strip()
+        ip_f = _parse_fwd_ip(last_part)
+        if ip_f is None:
+            return False
+        cands.append(ip_f)
+    if not cands:
+        return False
+    net_objs = tuple(ipaddress.ip_network(n) for n in nets)
+    return all(any(ip in net for net in net_objs) for ip in cands)
 
 
 def entry_host_proto(request):
@@ -1251,22 +1306,27 @@ class Trash:
 
 
 def cleanup_partials(max_age: int = 3600) -> None:
-    """服务重启时清掉没传完的临时文件。"""
+    """服务重启时清掉没传完的临时文件（仅非递归扫描 .incoming 目录，避免启动遍历大曲库）。"""
     now = time.time()
     for key in ('local', 'hub', 'usb'):
         base = root_base(key)
-        if base is None or not root_writable(base):
+        if base is None or not root_writable(base) or os.path.islink(base):
             continue
-        for d, _dirs, files in os.walk(base):
-            if TRASH_DIR in Path(d).parts:
-                continue
-            for n in files:
-                if n.startswith(('.upload-', '.import-')) and n.endswith('.part'):
-                    p = Path(d) / n
+        inc = base / INCOMING_DIR
+        if inc.is_symlink() or not inc.is_dir():
+            continue
+        with contextlib.suppress(OSError):
+            with os.scandir(inc) as it:
+                for entry in it:
+                    name = entry.name
+                    if not (name.startswith(('.upload-', '.import-')) and name.endswith('.part')):
+                        continue
                     with contextlib.suppress(OSError):
-                        st = p.lstat()
-                        if not stat.S_ISLNK(st.st_mode) and now - st.st_mtime > max_age:
-                            p.unlink()
+                        if entry.is_symlink():
+                            continue
+                        st = entry.stat(follow_symlinks=False)
+                        if stat.S_ISREG(st.st_mode) and now - st.st_mtime > max_age:
+                            os.unlink(entry.path)
 
 
 class _Stop(Exception):
@@ -6177,30 +6237,40 @@ class Admin:
 
         await asyncio.get_running_loop().run_in_executor(None, _write)
         if tut_cam_push is not None:
-            p_rot, p_zoom, p_bri = tut_cam_push
-            if p_rot is not None:
+            tutor_live = (TUTOR_API != 'http://127.0.0.1:8096')
+            if not tutor_live:
                 with contextlib.suppress(Exception):
-                    async with self.sess.post(
-                        TUTOR_API + '/api/tutor/camera/rotate',
-                        json={'rotate': p_rot},
-                        headers={'Origin': TUTOR_API},
-                        timeout=aiohttp.ClientTimeout(total=1.5),
-                    ) as cr:
-                        await cr.read()
-            ctrl_b = {}
-            if p_zoom is not None:
-                ctrl_b['zoom'] = p_zoom
-            if p_bri is not None:
-                ctrl_b['bright_boost'] = p_bri
-            if ctrl_b:
-                with contextlib.suppress(Exception):
-                    async with self.sess.post(
-                        TUTOR_API + '/api/tutor/camera/ctrl',
-                        json=ctrl_b,
-                        headers={'Origin': TUTOR_API},
-                        timeout=aiohttp.ClientTimeout(total=1.5),
-                    ) as cr2:
-                        await cr2.read()
+                    proc_t = await asyncio.create_subprocess_exec(
+                        'systemctl', 'is-active', '--quiet', 'thinksmart-tutor.service',
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                    )
+                    tutor_live = (await asyncio.wait_for(proc_t.wait(), timeout=2.0)) == 0
+            if tutor_live:
+                p_rot, p_zoom, p_bri = tut_cam_push
+                if p_rot is not None:
+                    with contextlib.suppress(Exception):
+                        async with self.sess.post(
+                            TUTOR_API + '/api/tutor/camera/rotate',
+                            json={'rotate': p_rot},
+                            headers={'Origin': TUTOR_API},
+                            timeout=aiohttp.ClientTimeout(total=1.5),
+                        ) as cr:
+                            await cr.read()
+                ctrl_b = {}
+                if p_zoom is not None:
+                    ctrl_b['zoom'] = p_zoom
+                if p_bri is not None:
+                    ctrl_b['bright_boost'] = p_bri
+                if ctrl_b:
+                    with contextlib.suppress(Exception):
+                        async with self.sess.post(
+                            TUTOR_API + '/api/tutor/camera/ctrl',
+                            json=ctrl_b,
+                            headers={'Origin': TUTOR_API},
+                            timeout=aiohttp.ClientTimeout(total=1.5),
+                        ) as cr2:
+                            await cr2.read()
         note = await self._notify_hub_reload(reload_secs, reset_device_llm=not keep_default)
         if cn_reply_changed:
             await self._clear_hub_tts_cache()
@@ -7646,7 +7716,31 @@ class Admin:
                 raise ApiError('无效的时区名称')
             script = os.environ.get('TS_NET_CTL_BIN', '/usr/local/sbin/thinksmart-net-ctl')
             direct = os.geteuid() == 0 or os.environ.get('TS_NET_CTL_DIRECT') == '1'
-            cmd = [script, 'set-timezone'] if direct else ['sudo', '-n', script, 'set-timezone']
+            if not direct:
+                try:
+                    async with self.sess.post(
+                        CLIENT_API + '/api/settings',
+                        json={'part': 'system', 'values': {'action': 'set_timezone', 'timezone': tz}},
+                        headers={'Origin': CLIENT_API},
+                        timeout=aiohttp.ClientTimeout(total=18, sock_connect=2.0),
+                    ) as rc_resp:
+                        raw_b = await read_resp_bounded(rc_resp, 65536)
+                        rc_json = json.loads(raw_b.decode('utf-8', errors='replace')) if raw_b else {}
+                except ApiError:
+                    raise
+                except Exception as e:
+                    raise ApiError(fmt_net_err(e, '系统时区设置助手'), 502)
+                if not isinstance(rc_json, dict) or rc_resp.status != 200 or not rc_json.get('ok'):
+                    err_s = str((rc_json.get('error') if isinstance(rc_json, dict) else '') or '').strip()
+                    st_code = rc_resp.status if rc_resp.status in (400, 409) else 502
+                    raise ApiError(err_s[:140] or '设置系统时区失败', st_code)
+                if _ts_tz is not None:
+                    _ts_tz.invalidate_cache()
+                tz_info = ((rc_json.get('system') or {}).get('timezone') if isinstance(rc_json.get('system'), dict) else None) or _ts_tz.format_tz_info(tz)
+                note_tz = str(rc_json.get('note') or f'已切换系统时区为 ({tz})')
+                log.info('settings/device set_timezone (via client): tz=%s', tz)
+                return jok(note=note_tz, timezone=tz_info, **(await self._full_settings()))
+            cmd = [script, 'set-timezone']
             raw_in = json.dumps({'timezone': tz}, ensure_ascii=False).encode('utf-8')
             try:
                 proc = await asyncio.create_subprocess_exec(
@@ -7666,6 +7760,8 @@ class Admin:
             if not isinstance(res, dict) or not res.get('ok'):
                 err_s = (res.get('error') if isinstance(res, dict) else '') or (err_b or b'').decode('utf-8', errors='replace').strip()
                 raise ApiError(err_s[:140] or '设置系统时区失败', 502)
+            if _ts_tz is not None:
+                _ts_tz.invalidate_cache()
             with contextlib.suppress(Exception):
                 async with self.sess.post(
                     CLIENT_API + '/api/alarms/refresh',
@@ -7725,21 +7821,43 @@ class Admin:
             return jok(note=msg, **(await self._full_settings()))
 
         if action == 'storage_cleanup':
+            _HUB_KEEP = {'server.log', 'update-state.json', 'update.exit', 'update.log'}
+            _HUB_GZ_RE = re.compile(r'^server\..+\.log\.gz$')
+
             def _walk_user_tmp():
                 freed_u = 0
                 removed_u = 0
                 now_ts = time.time()
+                hub_tmp_dir = HUB_DIR / 'tmp'
                 safe_user_dirs = [
-                    HUB_DIR / 'tmp',
+                    hub_tmp_dir,
                     Path.home() / '.cache' / 'pip',
                 ]
                 for ud in safe_user_dirs:
                     try:
                         if not ud.is_dir() or ud.is_symlink():
                             continue
+                        gz_keep = set()
+                        if ud == hub_tmp_dir:
+                            gz_list = []
+                            for entry in ud.iterdir():
+                                if _HUB_GZ_RE.match(entry.name) and not entry.is_symlink():
+                                    with contextlib.suppress(OSError):
+                                        st_g = entry.lstat()
+                                        if stat.S_ISREG(st_g.st_mode):
+                                            gz_list.append((st_g.st_mtime, entry.name, str(entry)))
+                            if gz_list:
+                                gz_list.sort(key=lambda it: (it[0], it[1]))
+                                gz_keep = {it[2] for it in gz_list[-3:]}
                         for dirpath, _dirnames, filenames in os.walk(ud, topdown=False, followlinks=False):
                             for fn in filenames:
                                 fp = Path(dirpath) / fn
+                                if ud == hub_tmp_dir and (
+                                    fn in _HUB_KEEP
+                                    or fn.startswith('hotwords-')
+                                    or str(fp) in gz_keep
+                                ):
+                                    continue
                                 try:
                                     st = fp.lstat()
                                     if fp.is_symlink() or (ud.name == 'tmp' and now_ts - st.st_mtime < 3600):
@@ -10310,11 +10428,12 @@ def make_app(admin: Admin) -> web.Application:
             if is_real_cs else aiohttp.ClientSession(trust_env=False)
         )
         loop = asyncio.get_running_loop()
-        with contextlib.suppress(Exception):
-            await loop.run_in_executor(None, cleanup_partials, 0)
+        partials_handle = loop.call_later(2.0, lambda: loop.run_in_executor(None, cleanup_partials, 0))
+        app_['_partials_handle'] = partials_handle
         def _trim_admin_heap():
             _trim_admin_heap_now(force=True)
-        loop.call_later(1.5, _trim_admin_heap)
+        heap_handle = loop.call_later(1.5, _trim_admin_heap)
+        app_['_heap_handle'] = heap_handle
 
         async def _purge_loop():
             ticks = 0
@@ -10361,6 +10480,10 @@ def make_app(admin: Admin) -> web.Application:
                 await asyncio.wait_for(asyncio.gather(*close_coros, return_exceptions=True), timeout=1.5)
 
     async def _cleanup(app_):
+        for hk in ('_partials_handle', '_heap_handle'):
+            hd = app_.pop(hk, None)
+            if hd is not None:
+                hd.cancel()
         if admin.job and admin.job.state == 'running':
             admin.job.cancel = True
             if admin.job_thread and admin.job_thread.is_alive():
@@ -10493,7 +10616,7 @@ async def _serve_admin(admin: Admin):
 
 
 def _ensure_production_default_auth(admin: Admin) -> bool:
-    if admin.auth.record() is not None:
+    if (STATE_DIR / '.auth_initialized').exists() or admin.auth.record() is not None:
         return False
     admin.auth.set_password_record(hash_password('admin', 'admin'))
     log.info('initialized default admin credentials (admin/admin)')

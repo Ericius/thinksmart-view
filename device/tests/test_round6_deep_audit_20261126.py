@@ -1892,11 +1892,17 @@ print("R9_CLI_OK")
         self.assertEqual(tun_hdrs.get('X-TS-WAN'), '1')
         self.assertEqual(tun_hdrs.get('X-Forwarded-Proto'), 'https')
         lan_hdrs = ic_mod._admin_fwd_headers(
-            {'Host': '192.168.1.88:8095', 'X-Real-IP': '1.2.3.4', 'X-TS-WAN': '1'},
+            {'Host': '192.168.1.88:8095', 'X-Real-IP': '192.168.1.99', 'X-TS-WAN': '1'},
             '192.168.1.50',
         )
         self.assertNotIn('X-Real-IP', lan_hdrs)
         self.assertNotIn('X-TS-WAN', lan_hdrs)
+        lan_wan_hdrs = ic_mod._admin_fwd_headers(
+            {'Host': '192.168.1.88:8095', 'X-Real-IP': '1.2.3.4', 'X-TS-WAN': '1'},
+            '192.168.1.50',
+        )
+        self.assertNotIn('X-Real-IP', lan_wan_hdrs)
+        self.assertEqual(lan_wan_hdrs.get('X-TS-WAN'), '1')
 
         if '/usr/local/bin' not in sys.path:
             sys.path.insert(0, '/usr/local/bin')

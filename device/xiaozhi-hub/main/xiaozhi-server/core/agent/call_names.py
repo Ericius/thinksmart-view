@@ -9,8 +9,11 @@
 把语音识别实际听到的结果存成别名（Learner）。
 """
 
+from __future__ import annotations
+
 import asyncio
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -379,7 +382,7 @@ def schedule_warm_up(conn: "ConnectionHandler") -> None:
         asyncio.run_coroutine_threadsafe(warm_up(conn), loop)
 
 
-async def _speak(conn: "ConnectionHandler", heard: str, reply: str, cache: bool = False, record_dialogue: bool = True) -> bool:
+async def _speak(conn: "ConnectionHandler", heard: str, reply: str, cache: bool = False, record_dialogue: bool = True, *, gen: int | None = None) -> bool:
     """不经过大模型，直接回一句话。TTS 还没就绪时返回 False。
 
     cache=True 用于固定的回复：第一次照常合成，同时在后台把音频缓存起来，之后直接发缓存的音频。
@@ -390,19 +393,33 @@ async def _speak(conn: "ConnectionHandler", heard: str, reply: str, cache: bool 
     from core.utils.dialogue import Message
 
     from core.utils import turn_gen
-    gen = turn_gen.current(conn)
+    if gen is None:
+        gen = turn_gen.current(conn)
+    if turn_gen.stale(conn, gen):
+        return "aborted"
     # 刚连上时 TTS 可能还在初始化（和唤醒词回复一样，最多等 3 秒）
     deadline = time.monotonic() + 3
     while not conn.tts and time.monotonic() < deadline:
+        if turn_gen.stale(conn, gen):
+            return "aborted"
         await asyncio.sleep(0.1)
-    if not conn.tts:
-        return False
     if turn_gen.stale(conn, gen):
         return "aborted"
+    if not conn.tts:
+        return False
     sid = str(uuid.uuid4().hex)
     conn.sentence_id = sid
+    turn_gen.bind(conn, sid, gen)
     conn.client_abort = False
-    await send_stt_message(conn, heard)
+    try:
+        stt_params = inspect.signature(send_stt_message).parameters
+        supports_gen = ("gen" in stt_params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in stt_params.values()))
+    except (TypeError, ValueError):
+        supports_gen = False
+    if supports_gen:
+        await send_stt_message(conn, heard, gen=gen)
+    else:
+        await send_stt_message(conn, heard)
     if conn.client_abort or conn.sentence_id != sid or turn_gen.stale(conn, gen):
         return "aborted"
     packets = None
@@ -453,11 +470,16 @@ def _is_wakeup_word(conn: "ConnectionHandler", text: str) -> bool:
     return filtered in (conn.config.get("wakeup_words") or [])
 
 
-async def handle_call_name(conn: "ConnectionHandler", text: str):
+async def handle_call_name(conn: "ConnectionHandler", text: str, *, gen: int | None = None):
     """在意图识别和大模型之前处理称呼（以及管理后台开启的录入）。
 
     返回 None 表示这句话已经处理完（录入了一遍，或只有称呼，已回复）；否则返回要交给模型的文字。
     """
+    from core.utils import turn_gen
+    if gen is None:
+        gen = turn_gen.current(conn)
+    if turn_gen.stale(conn, gen):
+        return None
     speaker_tag = None
     plain_text = text
     if text.lstrip().startswith("{"):
@@ -474,10 +496,10 @@ async def handle_call_name(conn: "ConnectionHandler", text: str):
         if got:
             n, total = got
             if n == 0:
-                await _speak(conn, plain_text, "请说出要录入的模型称呼", record_dialogue=False)
+                await _speak(conn, plain_text, "请说出要录入的模型称呼", record_dialogue=False, gen=gen)
                 return None
             conn.logger.bind(tag=TAG).info(f"呼名录入 第 {n}/{total} 遍：{plain_text}")
-            await _speak(conn, plain_text, f"收到第 {n} 遍" if n < total else "录好了，请到管理后台确认", record_dialogue=False)
+            await _speak(conn, plain_text, f"收到第 {n} 遍" if n < total else "录好了，请到管理后台确认", record_dialogue=False, gen=gen)
             return None
 
     cfg = conn.config.get("call_names") or {}
@@ -495,9 +517,11 @@ async def handle_call_name(conn: "ConnectionHandler", text: str):
     except Exception as e:
         conn.logger.bind(tag=TAG).error(f"呼名 {model}：切换模型失败: {e}")
         ok = False
+    if turn_gen.stale(conn, gen):
+        return None
     if not ok:
         conn.logger.bind(tag=TAG).warning(f"呼名 {model}：这个模型没有配置好或加载失败，不切换")
-        if await _speak(conn, plain_text, f"{llm_router.model_label(model)} 还没配置好，请到管理后台检查", record_dialogue=False):
+        if await _speak(conn, plain_text, f"{llm_router.model_label(model)} 还没配置好，请到管理后台检查", record_dialogue=False, gen=gen):
             return None
         if rest:
             return json.dumps({"speaker": speaker_tag, "content": rest}, ensure_ascii=False) if speaker_tag else rest
@@ -507,7 +531,9 @@ async def handle_call_name(conn: "ConnectionHandler", text: str):
         return json.dumps({"speaker": speaker_tag, "content": rest}, ensure_ascii=False) if speaker_tag else rest
 
     reply = reply_text(cfg)
-    if not await _speak(conn, plain_text, reply, cache=True):
+    if not await _speak(conn, plain_text, reply, cache=True, gen=gen):
+        if turn_gen.stale(conn, gen):
+            return None
         conn.logger.bind(tag=TAG).warning("呼名：TTS 尚未就绪，无法回复，按普通对话处理")
         return text
     conn.logger.bind(tag=TAG).info(f"呼名 {model}：只有称呼，直接回复：{reply[:60]}")

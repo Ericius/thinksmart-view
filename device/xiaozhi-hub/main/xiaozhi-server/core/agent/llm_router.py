@@ -336,10 +336,10 @@ def get_instance(conn: "ConnectionHandler", name: str):
             evicted_cap.append(ev_inst)
     if old:
         logger.bind(tag=TAG).info(f"模型 {name} 的配置有变化，旧实例退役")
-        _retire(old[1])
+        defer_retire(old[1])
     for ev_inst in evicted_cap:
         defer_retire(ev_inst)
-    if evicted_cap:
+    if old or evicted_cap:
         flush_retired()
     logger.bind(tag=TAG).info(f"已创建模型实例 {name}")
     return instance
@@ -393,6 +393,8 @@ def on_conn_open(conn: "ConnectionHandler") -> None:
     """连接建立时：通知默认实例，再切到这台设备上次用的模型（还可用的话），只为生效模型加载一次历史。"""
     st = _state(conn)
     st["current"] = default_name(conn)
+    if st["current"]:
+        conn.llm_model_name = st["current"]
     if conn.llm is not None:
         _attach(conn, conn.llm)
     name = remembered(conn)
@@ -429,6 +431,7 @@ def switch(conn: "ConnectionHandler", name: str, remember: bool = True, live: bo
         conn.llm = instance
         logger.bind(tag=TAG).info(f"设备 {_device_key(conn)} 切换模型：{st['current']} → {name}")
         st["current"] = name
+        conn.llm_model_name = name
         if live:
             _apply_intent(conn, name)
     elif name != default_name(conn):

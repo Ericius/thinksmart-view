@@ -35,6 +35,30 @@ _WIFI_STATUS_MEMO = {'at': 0.0, 'val': None}
 _WIFI_SCAN_MEMO = {'at': 0.0, 'val': None}
 _WIFI_PROFILES_MEMO = {'at': 0.0, 'val': None}
 _AIRPLAY_MEMO = {'at': 0.0, 'available': False, 'active': False, 'unit_enabled': False}
+_WIFI_OP_LOCK = threading.Lock()
+_WIFI_OP_GEN = 0
+_RECONNECT_PROC = None
+
+
+def _bump_wifi_op_gen() -> int:
+    global _WIFI_OP_GEN, _RECONNECT_PROC
+    with _WIFI_OP_LOCK:
+        _WIFI_OP_GEN += 1
+        gen = _WIFI_OP_GEN
+        proc = _RECONNECT_PROC
+        _RECONNECT_PROC = None
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=1.5)
+        except Exception:
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+            except Exception:
+                pass
+    return gen
 
 
 def nmcli_fields(line: str) -> list[str]:
@@ -268,16 +292,71 @@ def _run_nmcli_watched(cmd: list[str], progress=None) -> tuple[bool, str]:
     return p.returncode == 0, (err or out).strip()
 
 
-def _reconnect_later(uuid: str):
+def _reconnect_later(uuid: str, expected_gen: int | None = None):
+    with _WIFI_OP_LOCK:
+        gen = _WIFI_OP_GEN if expected_gen is None else expected_gen
+
     def work():
+        global _RECONNECT_PROC
+        with _WIFI_OP_LOCK:
+            if _WIFI_OP_GEN != gen:
+                return
+        use_raw = (getattr(_nmcli, '__code__', None) is _ORIG_NMCLI_CODE and subprocess.run is _ORIG_SUBPROCESS_RUN)
+        if not use_raw:
+            try:
+                _nmcli('connection', 'up', 'uuid', uuid, timeout=45)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            return
+        proc = None
         try:
-            _nmcli('connection', 'up', 'uuid', uuid, timeout=45)
+            proc = subprocess.Popen(
+                ['nmcli', 'connection', 'up', 'uuid', uuid],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            with _WIFI_OP_LOCK:
+                if _WIFI_OP_GEN != gen:
+                    proc_kill = proc
+                    proc = None
+                else:
+                    _RECONNECT_PROC = proc
+                    proc_kill = None
+            if proc_kill is not None:
+                proc_kill.terminate()
+                try:
+                    proc_kill.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    proc_kill.kill()
+                    proc_kill.wait(timeout=1.0)
+                return
+            deadline = time.monotonic() + 45.0
+            while proc.poll() is None:
+                with _WIFI_OP_LOCK:
+                    if _WIFI_OP_GEN != gen:
+                        break
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.2)
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
         except (OSError, subprocess.SubprocessError):
             pass
+        finally:
+            if proc is not None:
+                with _WIFI_OP_LOCK:
+                    if _RECONNECT_PROC is proc:
+                        _RECONNECT_PROC = None
     threading.Thread(target=work, daemon=True).start()
 
 
 def wifi_connect_sync(msg: dict, progress=None) -> dict:
+    my_gen = _bump_wifi_op_gen()
     _WIFI_STATUS_MEMO['at'] = 0.0
     _WIFI_SCAN_MEMO['at'] = 0.0
     _WIFI_PROFILES_MEMO['at'] = 0.0
@@ -337,11 +416,12 @@ def wifi_connect_sync(msg: dict, progress=None) -> dict:
     except (OSError, subprocess.SubprocessError):
         pass
     if previous and (previous != saved or password or hidden):
-        _reconnect_later(previous)
+        _reconnect_later(previous, my_gen)
     return {'ok': False, 'reason': reason, 'detail': err.splitlines()[-1][:120] if err else ''}
 
 
 def wifi_forget_sync(msg: dict) -> dict:
+    _bump_wifi_op_gen()
     _WIFI_STATUS_MEMO['at'] = 0.0
     _WIFI_SCAN_MEMO['at'] = 0.0
     _WIFI_PROFILES_MEMO['at'] = 0.0
@@ -397,6 +477,7 @@ def wifi_detail_sync(ssid: str = '') -> dict:
 
 
 def wifi_set_dns_sync(msg: dict) -> dict:
+    _bump_wifi_op_gen()
     _WIFI_STATUS_MEMO['at'] = 0.0
     return _call_net_ctl('set-dns', msg if isinstance(msg, dict) else {}, timeout=70.0)
 
@@ -406,6 +487,7 @@ def wifi_test_dns_sync(msg: dict) -> dict:
 
 
 def wifi_set_proxy_sync(msg: dict) -> dict:
+    _bump_wifi_op_gen()
     _WIFI_STATUS_MEMO['at'] = 0.0
     return _call_net_ctl('set-proxy', msg if isinstance(msg, dict) else {}, timeout=70.0)
 

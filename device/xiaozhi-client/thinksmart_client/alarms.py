@@ -33,6 +33,7 @@ import os
 import pathlib
 import re
 import sys
+import threading
 import time
 from zoneinfo import ZoneInfo
 
@@ -398,6 +399,7 @@ def due(item):
 
 class Alarms:
     def __init__(self, directory=None, clock=time.time):
+        self._lock = threading.RLock()
         self.dir = pathlib.Path(directory or DIR)
         self.path = self.dir / 'alarms.json'
         self.clock = clock
@@ -422,45 +424,49 @@ class Alarms:
             return 'err'
 
     def _sync_external(self):
-        sig = self._stat_sig()
-        if sig != self._file_sig and sig != 'err':
-            self.load()
-        self.recompute_for_timezone(self.clock())
+        with self._lock:
+            sig = self._stat_sig()
+            if sig != self._file_sig and sig != 'err':
+                self.load()
+            self.recompute_for_timezone(self.clock())
 
     def recompute_for_timezone(self, now=None, *, force=False):
-        cur_tz = _tz_key(_local_tz())
-        saved_tz = getattr(self, '_loaded_tz', None)
-        if not force and cur_tz == getattr(self, '_tz_name', cur_tz) and (not saved_tz or saved_tz == cur_tz):
-            return False
-        now = self.clock() if now is None else now
-        now_dt = _local_dt(now)
-        now_ts = now_dt.timestamp()
-        changed = False
-        for item in self.items:
-            if item.get('repeat') and item.get('time') and item.get('at') is not None:
-                after_ts = max(now_ts, float(item.get('rang') or 0.0))
-                try:
-                    new_at = next_time(item['repeat'], item['time'], _local_dt(after_ts)).timestamp()
-                except ValueError:
-                    continue
-                if new_at != item['at']:
-                    item['at'] = new_at
-                    changed = True
-            elif not item.get('repeat') and item.get('wall') and item.get('at') is not None and item['at'] > now_ts:
-                # a one-off set by clock time: the same date and clock time on the new clock (one already
-                # due is left to take_due, which rings it late or notes it as missed)
-                new_at = wall_at(item['wall'], now_ts)
-                if new_at is not None and new_at != item['at']:
-                    item['at'] = new_at
-                    changed = True
-        self._tz_name = cur_tz
-        self._loaded_tz = cur_tz
-        if changed:
-            self.save()
-            log.info('alarms recomputed for timezone %s', cur_tz)
-        elif saved_tz and saved_tz != cur_tz and self.path.exists():
-            self.save()
-        return changed
+        with self._lock:
+            if not force and self.clock is time.time and not clock_synced():
+                return False
+            cur_tz = _tz_key(_local_tz())
+            saved_tz = getattr(self, '_loaded_tz', None)
+            if not force and cur_tz == getattr(self, '_tz_name', cur_tz) and (not saved_tz or saved_tz == cur_tz):
+                return False
+            now = self.clock() if now is None else now
+            now_dt = _local_dt(now)
+            now_ts = now_dt.timestamp()
+            changed = False
+            for item in self.items:
+                if item.get('repeat') and item.get('time') and item.get('at') is not None:
+                    after_ts = max(now_ts, float(item.get('rang') or 0.0))
+                    try:
+                        new_at = next_time(item['repeat'], item['time'], _local_dt(after_ts)).timestamp()
+                    except ValueError:
+                        continue
+                    if new_at != item['at']:
+                        item['at'] = new_at
+                        changed = True
+                elif not item.get('repeat') and item.get('wall') and item.get('at') is not None and item['at'] > now_ts:
+                    # a one-off set by clock time: the same date and clock time on the new clock (one already
+                    # due is left to take_due, which rings it late or notes it as missed)
+                    new_at = wall_at(item['wall'], now_ts)
+                    if new_at is not None and new_at != item['at']:
+                        item['at'] = new_at
+                        changed = True
+            self._tz_name = cur_tz
+            self._loaded_tz = cur_tz
+            if changed:
+                self.save()
+                log.info('alarms recomputed for timezone %s', cur_tz)
+            elif saved_tz and saved_tz != cur_tz and self.path.exists():
+                self.save()
+            return changed
 
     @staticmethod
     def _clean_loaded_item(i):
@@ -506,157 +512,176 @@ class Alarms:
         }
 
     def load(self):
-        try:
-            if self.path.is_symlink():
-                raise OSError('refusing symlink alarms.json')
-            data = json.loads(self.path.read_text(encoding='utf-8'))
-            if not isinstance(data, dict):
-                raise TypeError('alarms root must be a JSON object')
-            prev_by_id = {
-                x['id']: x
-                for x in getattr(self, 'items', ())
-                if isinstance(x, dict) and 'id' in x
-            }
-            cleaned = []
-            for raw_i in (data.get('items') or []):
-                ci = self._clean_loaded_item(raw_i)
-                if ci is not None:
-                    prev = prev_by_id.get(ci['id'])
-                    if prev is not None and (prev.get('say'), prev.get('label'), prev.get('created')) != (ci.get('say'), ci.get('label'), ci.get('created')):
-                        self._drop_clip(ci)
-                        if (prev.get('say'), prev.get('label')) != (ci.get('say'), ci.get('label')):
-                            ci['clip'] = None
-                    if ci.get('clip') and not self.clip_path(ci).is_file():
-                        ci['clip'] = None
-                    cleaned.append(ci)
-            self.items = cleaned
-            self.missed = [
-                {
-                    'kind': m.get('kind') if m.get('kind') in KINDS else 'alarm',
-                    'label': str(m.get('label') or '')[:60],
-                    'at': float(m['at']) if (m.get('at') is not None and _valid_ts(m.get('at'))) else float(m['noted']),
-                    'why': str(m.get('why') or 'off')[:20],
-                    'noted': float(m['noted']),
-                }
-                for m in (data.get('missed') or [])
-                if isinstance(m, dict) and _valid_ts(m.get('noted')) and (m.get('noted') or 0) > 0
-            ]
-            raw_nid = data.get('next_id')
-            if isinstance(raw_nid, bool):
-                raise TypeError('next_id cannot be bool')
-            self.next_id = max([int(raw_nid or 1), 1] + [i['id'] + 1 for i in self.items])
-            self._unreadable = False
-            self._file_sig = self._stat_sig()
-            self._loaded_tz = str(data.get('timezone') or '').strip() or None
-            self._rev = getattr(self, '_rev', 0) + 1
-        except FileNotFoundError:
-            self.items = []
-            self.missed = []
-            self.next_id = 1
-            self._unreadable = False
-            self._file_sig = None
-            self._loaded_tz = None
-            self._rev = getattr(self, '_rev', 0) + 1
-        except (ValueError, TypeError, AttributeError, UnicodeDecodeError, OverflowError):
-            # can't happen with write_atomic, unless the storage itself broke: keep it for a look
-            log.error('%s is unreadable, starting with no alarms (kept as .bad)', self.path)
-            self.items = []
-            self.missed = []
-            self.next_id = 1
-            self._unreadable = False
+        with self._lock:
             try:
-                if not self.path.is_symlink():
-                    os.replace(self.path, self.path.with_name('alarms.json.bad'))
-            except OSError:
-                pass
-            self._file_sig = self._stat_sig()
-            self._rev = getattr(self, '_rev', 0) + 1
-        except OSError as e:
-            log.error('cannot read %s (%s); keeping in-memory state without overwriting disk', self.path, e)
-            self._unreadable = True
+                if self.path.is_symlink():
+                    raise OSError('refusing symlink alarms.json')
+                data = json.loads(self.path.read_text(encoding='utf-8'))
+                if not isinstance(data, dict):
+                    raise TypeError('alarms root must be a JSON object')
+                prev_by_id = {
+                    x['id']: x
+                    for x in getattr(self, 'items', ())
+                    if isinstance(x, dict) and 'id' in x
+                }
+                cleaned = []
+                for raw_i in (data.get('items') or []):
+                    ci = self._clean_loaded_item(raw_i)
+                    if ci is not None:
+                        prev = prev_by_id.get(ci['id'])
+                        if prev is not None and (prev.get('say'), prev.get('label'), prev.get('created')) != (ci.get('say'), ci.get('label'), ci.get('created')):
+                            self._drop_clip(ci)
+                            if (prev.get('say'), prev.get('label')) != (ci.get('say'), ci.get('label')):
+                                ci['clip'] = None
+                        if ci.get('clip') and not self.clip_path(ci).is_file():
+                            ci['clip'] = None
+                        cleaned.append(ci)
+                self.items = cleaned
+                self.missed = [
+                    {
+                        'kind': m.get('kind') if m.get('kind') in KINDS else 'alarm',
+                        'label': str(m.get('label') or '')[:60],
+                        'at': float(m['at']) if (m.get('at') is not None and _valid_ts(m.get('at'))) else float(m['noted']),
+                        'why': str(m.get('why') or 'off')[:20],
+                        'noted': float(m['noted']),
+                    }
+                    for m in (data.get('missed') or [])
+                    if isinstance(m, dict) and _valid_ts(m.get('noted')) and (m.get('noted') or 0) > 0
+                ]
+                raw_nid = data.get('next_id')
+                if isinstance(raw_nid, bool):
+                    raise TypeError('next_id cannot be bool')
+                self.next_id = max([int(raw_nid or 1), 1] + [i['id'] + 1 for i in self.items])
+                self._unreadable = False
+                self._file_sig = self._stat_sig()
+                self._loaded_tz = str(data.get('timezone') or '').strip() or None
+                self._rev = getattr(self, '_rev', 0) + 1
+            except FileNotFoundError:
+                self.items = []
+                self.missed = []
+                self.next_id = 1
+                self._unreadable = False
+                self._file_sig = None
+                self._loaded_tz = None
+                self._rev = getattr(self, '_rev', 0) + 1
+            except (ValueError, TypeError, AttributeError, UnicodeDecodeError, OverflowError):
+                # can't happen with write_atomic, unless the storage itself broke: keep it for a look
+                log.error('%s is unreadable, starting with no alarms (kept as .bad)', self.path)
+                self.items = []
+                self.missed = []
+                self.next_id = 1
+                self._unreadable = False
+                try:
+                    if not self.path.is_symlink():
+                        os.replace(self.path, self.path.with_name('alarms.json.bad'))
+                except OSError:
+                    pass
+                self._file_sig = self._stat_sig()
+                self._rev = getattr(self, '_rev', 0) + 1
+            except OSError as e:
+                log.error('cannot read %s (%s); keeping in-memory state without overwriting disk', self.path, e)
+                self._unreadable = True
 
     def save(self):
-        if getattr(self, '_unreadable', False) and self._stat_sig() == 'err':
-            return
-        cur_tz = _tz_key(_local_tz())
-        self._tz_name = cur_tz
-        self._loaded_tz = cur_tz
-        data = {'version': 1, 'timezone': cur_tz, 'next_id': self.next_id, 'items': self.items, 'missed': self.missed}
-        write_atomic(self.path, json.dumps(data, ensure_ascii=False, indent=1, allow_nan=False).encode('utf-8'))
-        self._unreadable = False
-        self._file_sig = self._stat_sig()
-        self._rev = getattr(self, '_rev', 0) + 1
+        with self._lock:
+            if getattr(self, '_unreadable', False) and self._stat_sig() == 'err':
+                return
+            cur_tz = _tz_key(_local_tz())
+            self._tz_name = cur_tz
+            self._loaded_tz = cur_tz
+            data = {'version': 1, 'timezone': cur_tz, 'next_id': self.next_id, 'items': self.items, 'missed': self.missed}
+            write_atomic(self.path, json.dumps(data, ensure_ascii=False, indent=1, allow_nan=False).encode('utf-8'))
+            self._unreadable = False
+            self._file_sig = self._stat_sig()
+            self._rev = getattr(self, '_rev', 0) + 1
 
     def clip_path(self, item):
         return self.dir / 'clips' / f"{item['id']}.wav"
 
+    def missed_snapshot(self):
+        with self._lock:
+            return [dict(m) for m in self.missed]
+
+    def due_times(self):
+        with self._lock:
+            return [d for item in self.items if (d := due(item)) is not None]
+
+    def counts(self):
+        with self._lock:
+            return (len(self.items), len(self.missed))
+
     def get(self, item_id):
-        self._sync_external()
-        return next((i for i in self.items if i['id'] == item_id), None)
+        with self._lock:
+            self._sync_external()
+            return next((i for i in self.items if i['id'] == item_id), None)
 
     def active(self):
         """Entries that will ring, soonest first."""
-        self._sync_external()
-        return sorted((i for i in self.items if due(i) is not None), key=due)
+        with self._lock:
+            self._sync_external()
+            return [dict(i) for i in sorted((i for i in self.items if due(i) is not None), key=due)]
 
     def scheduled_alarms(self, day_offset=None):
         """Return the first pending occurrence of each alarm, optionally on one local date."""
-        active = self.active()
-        if self._unreadable:
-            return None
-        now = _local_dt(self.clock())
-        if day_offset is None:
-            return [{'kind': 'alarm', 'label': i['label'], 'at': due(i)}
-                    for i in active if i['kind'] == 'alarm']
-        day = now.date() + datetime.timedelta(days=day_offset)
-        tz = _local_tz()
-        start = _make_local_dt(day, 0, 0, tz)
-        after = _local_dt(start.timestamp() - 0.001)
-        start_ts, now_ts = start.timestamp(), now.timestamp()
-        upcoming = []
-        for item in active:
-            if item['kind'] != 'alarm':
-                continue
-            at = item.get('at')
-            if at is not None and at < start_ts and item.get('repeat'):
-                at = next_time(item['repeat'], item['time'], after).timestamp()
-            times = (t for t in (at, item.get('snooze'))
-                     if t is not None and t >= now_ts and _local_dt(t).date() == day)
-            when = min(times, default=None)
-            if when is not None:
-                upcoming.append({'kind': 'alarm', 'label': item['label'], 'at': when})
-        return sorted(upcoming, key=lambda row: row['at'])
+        with self._lock:
+            active = self.active()
+            if self._unreadable:
+                return None
+            now = _local_dt(self.clock())
+            if day_offset is None:
+                return [{'kind': 'alarm', 'label': i['label'], 'at': due(i)}
+                        for i in active if i['kind'] == 'alarm']
+            day = now.date() + datetime.timedelta(days=day_offset)
+            tz = _local_tz()
+            start = _make_local_dt(day, 0, 0, tz)
+            after = _local_dt(start.timestamp() - 0.001)
+            start_ts, now_ts = start.timestamp(), now.timestamp()
+            upcoming = []
+            for item in active:
+                if item['kind'] != 'alarm':
+                    continue
+                at = item.get('at')
+                if at is not None and at < start_ts and item.get('repeat'):
+                    at = next_time(item['repeat'], item['time'], after).timestamp()
+                times = (t for t in (at, item.get('snooze'))
+                         if t is not None and t >= now_ts and _local_dt(t).date() == day)
+                when = min(times, default=None)
+                if when is not None:
+                    upcoming.append({'kind': 'alarm', 'label': item['label'], 'at': when})
+            return sorted(upcoming, key=lambda row: row['at'])
 
     def create(self, kind, label='', say='', repeat=None, **when):
         if kind not in KINDS:
             raise ValueError('kind 只能是 timer、alarm 或 reminder')
-        if len(self.active()) >= MAX_ITEMS:
-            raise ValueError(f'最多同时 {MAX_ITEMS} 条，先删掉一些')
-        now = self.clock()
-        repeat = normalize_repeat(repeat)
-        at = plan(now, repeat=repeat, **when)
-        req_time = f'{parse_time(when["time"])[0]:02d}:{parse_time(when["time"])[1]:02d}' if (repeat and when.get('time') is not None) else None
-        item = {'id': self.next_id, 'kind': kind, 'label': str(label or '').strip()[:60],
-                'say': str(say or '').strip()[:200], 'repeat': repeat,
-                'time': (req_time or _local_dt(at).strftime('%H:%M')) if repeat else None,
-                'wall': wall_of(at, when['time']) if (not repeat and when.get('time') is not None) else None,
-                'at': at, 'snooze': None, 'rang': None, 'created': now, 'clip': None}
-        self.next_id += 1
-        self.items.append(item)
-        self.save()
-        log.info('alarm %d set: %s %s at %s %s', item['id'], kind, item['label'],
-                 _local_dt(at), describe_repeat(repeat))
-        return item
+        with self._lock:
+            if len(self.active()) >= MAX_ITEMS:
+                raise ValueError(f'最多同时 {MAX_ITEMS} 条，先删掉一些')
+            now = self.clock()
+            repeat = normalize_repeat(repeat)
+            at = plan(now, repeat=repeat, **when)
+            req_time = f'{parse_time(when["time"])[0]:02d}:{parse_time(when["time"])[1]:02d}' if (repeat and when.get('time') is not None) else None
+            item = {'id': self.next_id, 'kind': kind, 'label': str(label or '').strip()[:60],
+                    'say': str(say or '').strip()[:200], 'repeat': repeat,
+                    'time': (req_time or _local_dt(at).strftime('%H:%M')) if repeat else None,
+                    'wall': wall_of(at, when['time']) if (not repeat and when.get('time') is not None) else None,
+                    'at': at, 'snooze': None, 'rang': None, 'created': now, 'clip': None}
+            self.next_id += 1
+            self.items.append(item)
+            self.save()
+            log.info('alarm %d set: %s %s at %s %s', item['id'], kind, item['label'],
+                     _local_dt(at), describe_repeat(repeat))
+            return dict(item)
 
     def remove(self, item_id):
-        item = self.get(item_id)
-        if item is None:
-            return None
-        self.items.remove(item)
-        self._drop_clip(item)
-        self.save()
-        log.info('alarm %d deleted', item_id)
-        return item
+        with self._lock:
+            item = self.get(item_id)
+            if item is None:
+                return None
+            self.items.remove(item)
+            self._drop_clip(item)
+            self.save()
+            log.info('alarm %d deleted', item_id)
+            return item
 
     def _drop_clip(self, item):
         try:
@@ -668,46 +693,48 @@ class Alarms:
 
     def set_clip(self, item_id, wav):
         """The spoken reminder, synthesised by the hub when it was set (None: that failed)."""
-        item = self.get(item_id)
-        if item is None:
-            return False   # deleted meanwhile
-        if wav:
-            write_atomic(self.clip_path(item), wav)
-        item['clip'] = bool(wav)
-        self.save()
-        return True
+        with self._lock:
+            item = self.get(item_id)
+            if item is None:
+                return False   # deleted meanwhile
+            if wav:
+                write_atomic(self.clip_path(item), wav)
+            item['clip'] = bool(wav)
+            self.save()
+            return True
 
     def take_due(self, now, ringing=()):
         """What to ring now (besides what is `ringing` already): (entries, notes); notes are the
         "错过了 7:00 的闹钟" ones (missed while off by under CATCH_UP). Missed by more: noted, and
         moved on to their next time."""
-        self._sync_external()
-        ringing_ids = {r.get('id') for r in (ringing or ()) if isinstance(r, dict) and r.get('id') is not None}
-        ring, notes, changed = [], [], False
-        for item in list(self.items):
-            t = due(item)
-            if t is None or t > now or item.get('id') in ringing_ids or item in ringing:
-                continue
-            lbl = str(item.get('label') or '')
-            want_pid = 'checkins' if lbl.startswith(('吃药提醒 · ', '[吃药提醒]')) else 'alarms'
-            if not _plugins.is_plugin_enabled(want_pid):
-                self._advance(item, now, now)
-                changed = True
-                continue
-            late = now - t
-            if late <= LATE:
-                ring.append(item)
-            elif late <= CATCH_UP:
-                ring.append(item)
-                notes.append(f"错过了 {_local_dt(t):%H:%M} 的{KINDS[item['kind']]}")
-            else:
-                self._note_missed(item, t, 'off', now)
-                self._advance(item, now, now)
-                changed = True
-        if changed:
-            self._purge(now)
-            self.save()
-        return ring, notes
+        with self._lock:
+            self._sync_external()
+            ringing_ids = {r.get('id') for r in (ringing or ()) if isinstance(r, dict) and r.get('id') is not None}
+            ring, notes, changed = [], [], False
+            for item in list(self.items):
+                t = due(item)
+                if t is None or t > now or item.get('id') in ringing_ids or item in ringing:
+                    continue
+                lbl = str(item.get('label') or '')
+                want_pid = 'checkins' if lbl.startswith(('吃药提醒 · ', '[吃药提醒]')) else 'alarms'
+                if not _plugins.is_plugin_enabled(want_pid):
+                    self._advance(item, now, now)
+                    changed = True
+                    continue
+                late = now - t
+                if late <= LATE:
+                    ring.append(dict(item))
+                elif late <= CATCH_UP:
+                    ring.append(dict(item))
+                    notes.append(f"错过了 {_local_dt(t):%H:%M} 的{KINDS[item['kind']]}")
+                else:
+                    self._note_missed(item, t, 'off', now)
+                    self._advance(item, now, now)
+                    changed = True
+            if changed:
+                self._purge(now)
+                self.save()
+            return ring, notes
 
     def _advance(self, item, fired_before, now):
         """After ringing (or being missed): clear what fired; a repeating entry gets its next time."""
@@ -721,46 +748,48 @@ class Alarms:
         """A ring is over: stopped by the user (answered) or given up on after RING_SECONDS. fired:
         item id -> when it began ringing, for those that joined the ring after `started` (what came
         due up to that moment is what rang)."""
-        self._sync_external()
-        now = self.clock() if now is None else now
-        fired = fired or {}
-        by_id = {x.get('id'): x for x in self.items if isinstance(x, dict) and x.get('id') is not None}
-        for item in items:
-            live = by_id.get(item.get('id')) if isinstance(item, dict) else None
-            if live is None:
-                continue   # deleted while it rang
-            if not answered:
-                self._note_missed(live, due(live) or due(item) or started, 'unanswered', now)
-            self._advance(live, max(started, fired.get(live['id'], started)), now)
-            live['rang'] = now
-            if live is not item:
-                item['at'] = live.get('at')
-                item['snooze'] = live.get('snooze')
-                item['rang'] = now
-        self._purge(now)
-        self.save()
+        with self._lock:
+            self._sync_external()
+            now = self.clock() if now is None else now
+            fired = fired or {}
+            by_id = {x.get('id'): x for x in self.items if isinstance(x, dict) and x.get('id') is not None}
+            for item in items:
+                live = by_id.get(item.get('id')) if isinstance(item, dict) else None
+                if live is None:
+                    continue   # deleted while it rang
+                if not answered:
+                    self._note_missed(live, due(live) or due(item) or started, 'unanswered', now)
+                self._advance(live, max(started, fired.get(live['id'], started)), now)
+                live['rang'] = now
+                if live is not item:
+                    item['at'] = live.get('at')
+                    item['snooze'] = live.get('snooze')
+                    item['rang'] = now
+            self._purge(now)
+            self.save()
 
     def snooze(self, minutes, now=None, ringing=()):
         """Hang a new ring time on the entry ringing now or rung within SNOOZE_WINDOW (the latest);
         None when there is none."""
         if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= 60:
             raise ValueError('延后时间要在 1 到 60 分钟之间')
-        self._sync_external()
-        now = self.clock() if now is None else now
-        by_id = {x.get('id'): x for x in self.items if isinstance(x, dict) and x.get('id') is not None}
-        found_ring = []
-        for r in (ringing or ()):
-            live = by_id.get(r.get('id')) if isinstance(r, dict) else None
-            if live is not None and live not in found_ring:
-                found_ring.append(live)
-        found = found_ring or sorted(
-            (i for i in self.items if i.get('rang') and now - i['rang'] <= SNOOZE_WINDOW), key=lambda i: i['rang'])[-1:]
-        for item in found:
-            item['snooze'] = now + minutes * 60
-        if found:
-            self.save()
-            log.info('snoozed %s for %d min', [i['id'] for i in found], minutes)
-        return found
+        with self._lock:
+            self._sync_external()
+            now = self.clock() if now is None else now
+            by_id = {x.get('id'): x for x in self.items if isinstance(x, dict) and x.get('id') is not None}
+            found_ring = []
+            for r in (ringing or ()):
+                live = by_id.get(r.get('id')) if isinstance(r, dict) else None
+                if live is not None and live not in found_ring:
+                    found_ring.append(live)
+            found = found_ring or sorted(
+                (i for i in self.items if i.get('rang') and now - i['rang'] <= SNOOZE_WINDOW), key=lambda i: i['rang'])[-1:]
+            for item in found:
+                item['snooze'] = now + minutes * 60
+            if found:
+                self.save()
+                log.info('snoozed %s for %d min', [i['id'] for i in found], minutes)
+            return [dict(item) for item in found]
 
     def _note_missed(self, item, at, why, now):
         self.missed.append({'kind': item['kind'], 'label': item['label'], 'at': at, 'why': why, 'noted': now})
@@ -782,49 +811,53 @@ class Alarms:
 
     def tidy(self, now=None):
         """Drop what has run out (rung one-offs past the snooze window, old missed notes)."""
-        self._sync_external()
-        now = self.clock() if now is None else now
-        before = (len(self.items), len(self.missed))
-        self._purge(now)
-        if (len(self.items), len(self.missed)) != before:
-            self.save()
+        with self._lock:
+            self._sync_external()
+            now = self.clock() if now is None else now
+            before = (len(self.items), len(self.missed))
+            self._purge(now)
+            if (len(self.items), len(self.missed)) != before:
+                self.save()
 
     def refresh(self, now=None):
         """工作日 entries not due yet get their next day by the holiday table again: it may have been
         updated since they were set. True when one moved. (Not before what already rang or was set:
         the clock may have been put back a little.)"""
-        self._sync_external()
-        now = self.clock() if now is None else now
-        moved = False
-        for item in self.items:
-            if (item.get('repeat') or {}).get('type') != 'workdays' or (item.get('at') or 0) <= now:
-                continue
-            after = max(now, item.get('rang') or 0, item.get('created') or 0)
-            try:
-                at = next_time(item['repeat'], item.get('time'), _local_dt(after)).timestamp()
-            except ValueError:
-                continue
-            if at != item['at']:
-                log.info('alarm %s moved to %s by the holiday table', item['id'], _local_dt(at))
-                item['at'] = at
-                moved = True
-        if moved:
-            self.save()
-        return moved
+        with self._lock:
+            self._sync_external()
+            now = self.clock() if now is None else now
+            moved = False
+            for item in self.items:
+                if (item.get('repeat') or {}).get('type') != 'workdays' or (item.get('at') or 0) <= now:
+                    continue
+                after = max(now, item.get('rang') or 0, item.get('created') or 0)
+                try:
+                    at = next_time(item['repeat'], item.get('time'), _local_dt(after)).timestamp()
+                except ValueError:
+                    continue
+                if at != item['at']:
+                    log.info('alarm %s moved to %s by the holiday table', item['id'], _local_dt(at))
+                    item['at'] = at
+                    moved = True
+            if moved:
+                self.save()
+            return moved
 
     def clear_missed(self):
-        self._sync_external()
-        self.missed = []
-        self.save()
+        with self._lock:
+            self._sync_external()
+            self.missed = []
+            self.save()
 
     def view(self, item, now=None):
         """An entry as the page and the model see it."""
-        now = self.clock() if now is None else now
-        t = due(item)
-        return {'id': item['id'], 'kind': item['kind'], 'type': KINDS[item['kind']], 'label': item['label'],
-                'at': t, 'when': describe_when(t, now) if t else '', 'in': describe_in(t, now) if t else '',
-                'repeat': describe_repeat(item['repeat']), 'snoozed': item.get('snooze') is not None,
-                'spoken': item.get('clip')}
+        with self._lock:
+            now = self.clock() if now is None else now
+            t = due(item)
+            return {'id': item['id'], 'kind': item['kind'], 'type': KINDS[item['kind']], 'label': item['label'],
+                    'at': t, 'when': describe_when(t, now) if t else '', 'in': describe_in(t, now) if t else '',
+                    'repeat': describe_repeat(item['repeat']), 'snoozed': item.get('snooze') is not None,
+                    'spoken': item.get('clip')}
 
 
 # ---- ring tones ----

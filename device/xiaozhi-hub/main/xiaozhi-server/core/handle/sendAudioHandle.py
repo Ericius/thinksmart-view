@@ -436,7 +436,7 @@ async def send_stt_message(conn: "ConnectionHandler", text, *, gen=None):
         display_text = text
     stt_text = textUtils.get_string_no_punctuation_or_emoji(display_text)
     stt_msg = {"type": "stt", "text": stt_text, "session_id": conn.session_id}
-    cur_m = getattr(conn, "llm_model_name", None) or (getattr(conn, "hub_route", None) or {}).get("current")
+    cur_m = (getattr(conn, "hub_route", None) or {}).get("current") or getattr(conn, "llm_model_name", None)
     if isinstance(cur_m, str) and cur_m:
         stt_msg["model"] = cur_m
     await conn.websocket.send(json.dumps(stt_msg))

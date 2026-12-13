@@ -889,7 +889,14 @@ function openSettingsSheet(section) {
   let part = '';                       // 'music:smb'：开到「音乐」，并展开 SMB 那一项（音乐页的「设置」按钮）
   if (typeof section === 'string' && section.includes(':')) [section, part] = section.split(':');
   clearWifiPaneTimer();
-  if ($('wifi')?.classList.contains('on') && wifi.busy) { ++wifiOpSeq; wifi.busy = false; wifi.connectId = null; }
+  if ($('wifi')?.classList.contains('on')) {
+    if (wifi.busy) { ++wifiOpSeq; wifi.busy = false; wifi.connectId = null; }
+    ++wifiDns.seq; wifiDns.busy = false;
+    ++wifiProxy.seq; wifiProxy.busy = false;
+    wifiProxy.password = '';
+    if ($('wProxyPass')) $('wProxyPass').value = '';
+    wifiProxy.showPw = false;
+  }
   $('wifi')?.classList.remove('on');
   $('sheet')?.classList.remove('on');
   const opened = !$('settings').classList.contains('on');
@@ -1494,19 +1501,23 @@ async function testWifiDns() {
     return;
   }
   blurSheetInput();
+  const seq = ++wifiDns.seq;
   wifiDns.busy = true;
   dnsMsg(`正在并发测试 ${servers.length} 个 DNS 响应速度…`, 'wait');
   renderWifiDns();
   try {
     const r = await shellCall('test_dns', { uuid: wifiDns.uuid, ssid: wifiDns.ssid, servers });
+    if (seq !== wifiDns.seq) return;
     if (r?.ok) dnsMsg(`DNS 测试通过：${r.summary}`, 'ok');
     else {
       if (r?.reason === 'not_active') wifiDns.uuid = '';
       dnsMsg(r?.error || 'DNS 连通测试未通过', 'bad');
     }
   } finally {
-    wifiDns.busy = false;
-    renderWifiDns();
+    if (seq === wifiDns.seq) {
+      wifiDns.busy = false;
+      renderWifiDns();
+    }
   }
 }
 async function saveWifiDns() {
@@ -1520,12 +1531,14 @@ async function saveWifiDns() {
     return;
   }
   blurSheetInput();
+  const seq = ++wifiDns.seq;
   wifiDns.busy = true;
   dnsMsg('正在保存并应用 DNS 设置…', 'wait');
   renderWifiDns();
   try { window.dispatchEvent(new CustomEvent('ts-settings-save', { detail: 'busy' })); } catch (e) {}
   try {
     const r = await shellCall('set_dns', { uuid: wifiDns.uuid, ssid: wifiDns.ssid, mode: wifiDns.mode, servers });
+    if (seq !== wifiDns.seq) return;
     if (r && r.ok) {
       ++wifiDetailReq;
       wifiDetail = r;
@@ -1540,8 +1553,10 @@ async function saveWifiDns() {
       try { window.dispatchEvent(new CustomEvent('ts-settings-save', { detail: '' })); } catch (e) {}
     }
   } finally {
-    wifiDns.busy = false;
-    renderWifiDns();
+    if (seq === wifiDns.seq) {
+      wifiDns.busy = false;
+      renderWifiDns();
+    }
   }
 }
 
@@ -1678,11 +1693,13 @@ async function testWifiProxy() {
     if (!payload) return;
   }
   blurSheetInput();
+  const seq = ++wifiProxy.seq;
   wifiProxy.busy = true;
   proxyMsg(wifiProxy.mode === 'pac' ? '正在获取并校验 PAC 脚本…' : '正在通过此代理测试 HTTPS 连接…', 'wait');
   renderWifiProxy();
   try {
     const r = await shellCall('test_proxy', payload);
+    if (seq !== wifiProxy.seq) return;
     if (r?.ok) {
       proxyMsg(wifiProxy.mode === 'pac' ? `PAC 脚本有效（${r.latency_ms} ms）` : `HTTPS 连接通过（${r.latency_ms} ms）`, 'ok');
     } else {
@@ -1690,8 +1707,10 @@ async function testWifiProxy() {
       proxyMsg(r?.error || '代理测试未连通', 'bad');
     }
   } finally {
-    wifiProxy.busy = false;
-    renderWifiProxy();
+    if (seq === wifiProxy.seq) {
+      wifiProxy.busy = false;
+      renderWifiProxy();
+    }
   }
 }
 async function saveWifiProxy() {
@@ -1710,12 +1729,14 @@ async function saveWifiProxy() {
     payload.pac_url = pacUrl;
   }
   blurSheetInput();
+  const seq = ++wifiProxy.seq;
   wifiProxy.busy = true;
   proxyMsg('正在应用代理配置并同步服务…', 'wait');
   renderWifiProxy();
   try { window.dispatchEvent(new CustomEvent('ts-settings-save', { detail: 'busy' })); } catch (e) {}
   try {
     const r = await shellCall('set_proxy', payload);
+    if (seq !== wifiProxy.seq) return;
     if (r && r.ok) {
       ++wifiDetailReq;
       wifiDetail = r;
@@ -1730,8 +1751,10 @@ async function saveWifiProxy() {
       try { window.dispatchEvent(new CustomEvent('ts-settings-save', { detail: '' })); } catch (e) {}
     }
   } finally {
-    wifiProxy.busy = false;
-    renderWifiProxy();
+    if (seq === wifiProxy.seq) {
+      wifiProxy.busy = false;
+      renderWifiProxy();
+    }
   }
 }
 
@@ -1997,6 +2020,11 @@ function closeBaseSheets() {
   blurSheetInput();
   clearWifiPaneTimer();
   if (wifi.busy) { ++wifiOpSeq; wifi.busy = false; wifi.connectId = null; }
+  ++wifiDns.seq; wifiDns.busy = false;
+  ++wifiProxy.seq; wifiProxy.busy = false;
+  wifiProxy.password = '';
+  if ($('wProxyPass')) $('wProxyPass').value = '';
+  wifiProxy.showPw = false;
   clearTimeout(dispPollTimer); dispPollTimer = 0;
   $('settings')?.classList.remove('on');
   $('wifi')?.classList.remove('on');

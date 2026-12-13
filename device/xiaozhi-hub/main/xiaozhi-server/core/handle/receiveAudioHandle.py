@@ -118,13 +118,13 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None):
         conn.close_after_chat = False
 
     # [xiaozhi-hub] 呼名：句首"嗨 Claude"先去掉称呼；只有称呼时直接回复，不发给模型
-    actual_text = await handle_call_name(conn, actual_text)
+    actual_text = await handle_call_name(conn, actual_text, gen=gen)
     if actual_text is None or turn_gen.stale(conn, gen):
         return
 
     # [xiaozhi-hub] "清除聊天记录"：先问一遍，说确定才清（不交给模型，各种模型都能用）
-    actual_text = await clear_command.handle(conn, actual_text)
-    if actual_text is None:
+    actual_text = await clear_command.handle(conn, actual_text, gen=gen)
+    if actual_text is None or turn_gen.stale(conn, gen):
         return
 
     # [xiaozhi-hub] 纯查询直接读取本机状态送 TTS，不写入对话上下文。

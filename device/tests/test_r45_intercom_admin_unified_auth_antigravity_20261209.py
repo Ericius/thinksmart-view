@@ -78,10 +78,14 @@ class TestUnifiedAuthUnit(unittest.TestCase):
         self.assertEqual(fwd_lucky.get("X-TS-WAN"), "1")
         self.assertEqual(fwd_lucky.get("X-Forwarded-Proto"), "https")
         self.assertNotIn("X-Real-IP", fwd_lucky)
-        fwd_lan = ic._admin_fwd_headers({"Host": "192.168.1.88:18091", "X-Forwarded-Proto": "https", "X-Real-IP": "1.2.3.4"}, "192.168.1.23")
+        fwd_lan = ic._admin_fwd_headers({"Host": "192.168.1.88:18091", "X-Forwarded-Proto": "https", "X-Real-IP": "192.168.1.99"}, "192.168.1.23")
         self.assertNotIn("X-TS-WAN", fwd_lan)
         self.assertNotIn("X-Forwarded-Proto", fwd_lan)
         self.assertNotIn("X-Real-IP", fwd_lan)
+        fwd_lan_proxy = ic._admin_fwd_headers({"Host": "192.168.1.88:18091", "X-Forwarded-Proto": "https", "X-Real-IP": "1.2.3.4"}, "192.168.1.1")
+        self.assertEqual(fwd_lan_proxy.get("X-TS-WAN"), "1")
+        self.assertEqual(fwd_lan_proxy.get("X-Forwarded-Proto"), "https")
+        self.assertNotIn("X-Real-IP", fwd_lan_proxy)
 
         # Cross-site top-level navigation (first click from external link) is allowed ONLY with is_top_nav=True and no Origin
         self.assertTrue(ic._msg_origin_ok(

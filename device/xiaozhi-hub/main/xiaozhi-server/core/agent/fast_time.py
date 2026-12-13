@@ -531,7 +531,14 @@ async def _resolve_weather_reply(kind: str, cur_now: datetime) -> str | None:
     city = str(data.get("city") or "本地").strip() or "本地"
     now_w = data.get("now") if isinstance(data.get("now"), dict) else {}
     daily = data.get("daily") if isinstance(data.get("daily"), list) else []
-    today_iso = cur_now.strftime("%Y-%m-%d")
+    city_now = cur_now
+    city_tz = str(data.get("tz") or "").strip()
+    if city_tz:
+        try:
+            city_now = datetime.fromtimestamp(cur_now.timestamp(), tz=ZoneInfo(city_tz))
+        except (KeyError, ValueError, OverflowError, OSError):
+            city_now = cur_now
+    today_iso = city_now.strftime("%Y-%m-%d")
     today_d = next((d for d in daily if isinstance(d, dict) and d.get("date") == today_iso), None)
     if today_d is None and daily and isinstance(daily[0], dict) and not daily[0].get("date"):
         today_d = daily[0]

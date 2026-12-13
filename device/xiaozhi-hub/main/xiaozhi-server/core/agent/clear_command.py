@@ -4,7 +4,10 @@
 问了之后 CONFIRM_SECONDS 秒内：说确认的话就清，说否定的话就不清，说别的就当没问过、照常交给模型。
 """
 
+from __future__ import annotations
+
 import asyncio
+import inspect
 import json
 import re
 import time
@@ -68,8 +71,13 @@ def _unwrap_speaker_content(text: str) -> str:
     return text
 
 
-async def handle(conn: "ConnectionHandler", text: str):
+async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None):
     """返回 None 表示这句话已经处理完；否则返回要继续交给模型的文字。"""
+    from core.utils import turn_gen
+    if gen is None:
+        gen = turn_gen.current(conn)
+    if turn_gen.stale(conn, gen):
+        return None
     plain = _unwrap_speaker_content(text)
     if plain.lstrip().startswith("{"):
         return text
@@ -78,16 +86,20 @@ async def handle(conn: "ConnectionHandler", text: str):
         conn.chat_clear_asked = 0
         if time.monotonic() - pending < CONFIRM_SECONDS:
             if is_confirm(plain):
+                pre_clear_gen = turn_gen.current(conn)
                 result = await clear_now(conn)
                 await _notify_cleared(conn)
-                await _speak(conn, plain, result_text(result))
+                post_clear_gen = turn_gen.current(conn)
+                if post_clear_gen > pre_clear_gen + 1:
+                    return None
+                await _speak(conn, plain, result_text(result), gen=post_clear_gen)
                 return None
             if is_cancel(plain):
-                await _speak(conn, plain, KEPT)
+                await _speak(conn, plain, KEPT, gen=gen)
                 return None
     if is_clear(plain):
         conn.logger.bind(tag=TAG).info(f"语音清除聊天记录，先确认：{plain}")
-        res = await _speak(conn, plain, ASK)
+        res = await _speak(conn, plain, ASK, gen=gen)
         if res is True:
             conn.chat_clear_asked = time.monotonic()
             return None
@@ -123,30 +135,52 @@ async def _notify_cleared(conn: "ConnectionHandler") -> None:
         conn.logger.bind(tag=TAG).warning(f"通知设备聊天记录已清除失败: {e}")
 
 
-async def _speak(conn: "ConnectionHandler", heard: str, reply: str) -> bool:
+async def _speak(conn: "ConnectionHandler", heard: str, reply: str, *, gen: int | None = None) -> bool:
     """不经过大模型直接回一句，也不写进对话。TTS 还没就绪时返回 False。"""
     from core.handle.sendAudioHandle import send_stt_message
     from core.providers.tts.dto.dto import ContentType, SentenceType, TTSMessageDTO
 
     from core.utils import turn_gen
-    gen = turn_gen.current(conn)
-    deadline = time.monotonic() + 3
-    while not conn.tts and time.monotonic() < deadline:
-        await asyncio.sleep(0.1)
-    if not conn.tts:
-        return False
+    if gen is None:
+        gen = turn_gen.current(conn)
     if turn_gen.stale(conn, gen):
         return "aborted"
+    deadline = time.monotonic() + 3
+    while not conn.tts and time.monotonic() < deadline:
+        if turn_gen.stale(conn, gen):
+            return "aborted"
+        await asyncio.sleep(0.1)
+    if turn_gen.stale(conn, gen):
+        return "aborted"
+    if not conn.tts:
+        return False
     sid = str(uuid.uuid4().hex)
     conn.sentence_id = sid
+    turn_gen.bind(conn, sid, gen)
     conn.client_abort = False
-    await send_stt_message(conn, heard)
+    try:
+        stt_params = inspect.signature(send_stt_message).parameters
+        supports_gen = ("gen" in stt_params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in stt_params.values()))
+    except (TypeError, ValueError):
+        supports_gen = False
+    if supports_gen:
+        await send_stt_message(conn, heard, gen=gen)
+    else:
+        await send_stt_message(conn, heard)
     if conn.client_abort or conn.sentence_id != sid or turn_gen.stale(conn, gen):
         return "aborted"
     conn.tts.store_tts_text(sid, reply)
     conn.tts.tts_text_queue.put(TTSMessageDTO(sentence_id=sid, sentence_type=SentenceType.FIRST,
                                               content_type=ContentType.ACTION))
-    conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=reply)
+    try:
+        tts_params = inspect.signature(conn.tts.tts_one_sentence).parameters
+        supports_sid = ("sentence_id" in tts_params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in tts_params.values()))
+    except (TypeError, ValueError):
+        supports_sid = False
+    if supports_sid:
+        conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=reply, sentence_id=sid)
+    else:
+        conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=reply)
     conn.tts.tts_text_queue.put(TTSMessageDTO(sentence_id=sid, sentence_type=SentenceType.LAST,
                                               content_type=ContentType.ACTION))
     return True

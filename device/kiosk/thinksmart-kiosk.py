@@ -1395,13 +1395,14 @@ def main():
                 shell_body += '\n' + f.read()
         except OSError:
             shell_body = shell_body.replace('keyboard: true', 'keyboard: false')
+        kb_block_list = ['http://127.0.0.1:8092/*', 'http://localhost:8092/*']
         shell = (
             "(function(){if((location.protocol==='file:'||location.hostname==='127.0.0.1'"
             "||location.hostname==='localhost'||location.hostname==='[::1]')&&location.port!=='8092'){\n"
             + shell_body + "\n}})();"
         )
         ucm.add_script(WebKit2.UserScript.new(shell, WebKit2.UserContentInjectedFrames.ALL_FRAMES,
-                                              WebKit2.UserScriptInjectionTime.START, kb_allow_list, None))
+                                              WebKit2.UserScriptInjectionTime.START, kb_allow_list, kb_block_list))
         for addon, allow in addon_scripts:
             try:
                 with open(addon, encoding='utf-8') as script:
@@ -1888,4 +1889,12 @@ def main():
 
 
 if __name__ == '__main__':
+    for _tz_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
+        if os.path.isdir(_tz_dir) and _tz_dir not in sys.path:
+            sys.path.append(_tz_dir)
+    try:
+        import thinksmart_tz
+        thinksmart_tz.follow_system_timezone()
+    except Exception:
+        pass
     main()
