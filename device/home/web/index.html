@@ -12,6 +12,7 @@
    小麦 #7c8cff · 音乐 #3ddc97 · 计时 #ff8a5c · 留言 #f5c04a · 服务器 #5ab8ff · ok/warn/bad #3ddc97/#f5c04a/#ff6b6b */
 :root {
   --bg: #0a101c; --card: #121a2b; --ctl: #1d2840; --ctl2: #24314d; --line: #232e45; --inset: #0d1524;
+  --sky: #17273c; --land: #0d1422; --ridge-far: rgba(148,176,224,.08); --arc: rgba(180,191,212,.30); --sun: #f5b942; --sun-halo: rgba(245,185,66,.26);
   --t1: #f2f5fb; --t2: #b4bfd4; --t3: #8a96ad;
   --xz: #7c8cff; --mu: #3ddc97; --fo: #ff8a5c; --ms: #f5c04a; --sv: #5ab8ff;
   --ok: #3ddc97; --warn: #f5c04a; --bad: #ff6b6b; --today: #3b6df0;
@@ -885,34 +886,36 @@ html[data-theme="light"] circle[fill="#fff2bd"], html[data-theme="light"] circle
 html[data-theme="light"] .w-upd:active { background: var(--ctl); }
 html[data-theme="light"] .m-seek-tip { background: var(--t1); color: #faf8f4; border-color: var(--t1); }
 
-/* ===== 浅色主页的时间区 (2026-11-12): the clock card of the light theme — greeting, light digits, a sky that follows the time of day,
-   and the dotted sun path over the hills with 日出 / 距日落 / 日落. Same weather sizes; the column is only packed tighter. ===== */
+/* ===== 主页时间与天气区（深色与浅色统一采用相同比例、排版、字号与日出日落弧线） ===== */
+.hero[data-sky="dawn"] { --sky: #28202c; }
+.hero[data-sky="dusk"] { --sky: #291e27; }
+.hero[data-sky="night"] { --sky: #0e1627; }
 html[data-theme="light"] .hero[data-sky="dawn"] { --sky: #edd1be; }
 html[data-theme="light"] .hero[data-sky="dusk"] { --sky: #eac8b9; }
 html[data-theme="light"] .hero[data-sky="night"] { --sky: #cfd3e0; }
-html[data-theme="light"] .hero { padding: 14px 30px 16px; justify-content: flex-start; gap: 6px;
+.hero { padding: 14px 30px 16px; justify-content: flex-start; gap: 6px;
   background: linear-gradient(180deg, var(--sky) 0%, var(--card) 58%, var(--card) 308px, var(--land) 308px); }
-html[data-theme="light"] .h-top { height: 224px; flex: none; }
-html[data-theme="light"] .h-line { display: none; }
-html[data-theme="light"] .h-left { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 150px 42px; grid-template-areas: "time time" "date lunar"; align-content: start; padding-top: 15px; row-gap: 17px; column-gap: 14px; }
-html[data-theme="light"] .h-lunar { display: contents; }
-/* 11-12: no greeting and no festival / solar-term pill above the time in the light theme */
-html[data-theme="light"] .tags { display: none; }
-html[data-theme="light"] .time { grid-area: time; height: 150px; line-height: 150px; font-weight: 400; margin: 0 0 0 -6px; }
-html[data-theme="light"] .date { grid-area: date; font-size: 32px; line-height: 42px; align-self: baseline; }
-html[data-theme="light"] .lunar { grid-area: lunar; font-size: 21px; line-height: 42px; align-self: baseline; overflow: hidden; text-overflow: ellipsis; }
-html[data-theme="light"] .w-src { height: 22px; margin-top: -2px; }
-html[data-theme="light"] .w-upd { margin-top: -11px; margin-bottom: -11px; }
-html[data-theme="light"] .w-now { height: 92px; margin-top: 0; }
-html[data-theme="light"] .w-ico, html[data-theme="light"] .w-ico svg { width: 98px; height: 98px; }
-html[data-theme="light"] .w-temp { font-size: 98px; line-height: 92px; }
-html[data-theme="light"] .w-foot { margin-top: 14px; gap: 18px; }
-html[data-theme="light"] .w-sub { gap: 7px; }
-html[data-theme="light"] .w-text { font-size: 26px; line-height: 30px; }
-html[data-theme="light"] .w-air { height: 32px; }
-html[data-theme="light"] .w-sep { height: 64px; }
-html[data-theme="light"] .w-meta { row-gap: 2px; font-size: 19px; line-height: 24px; }
-html[data-theme="light"] .sunband { display: block; position: relative; height: 64px; flex: none; }
+.h-top { height: 224px; flex: none; }
+.h-line { display: none; }
+.h-left { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 150px 42px; grid-template-areas: "time time" "date lunar"; align-content: start; padding-top: 15px; row-gap: 17px; column-gap: 14px; }
+.h-lunar { display: contents; }
+/* 深浅主题统一隐藏时间上方标签条，保持一致的比例和干净排版 */
+.tags { display: none; }
+.time { grid-area: time; height: 150px; line-height: 150px; font-weight: 400; margin: 0 0 0 -6px; }
+.date { grid-area: date; font-size: 32px; line-height: 42px; align-self: baseline; }
+.lunar { grid-area: lunar; font-size: 21px; line-height: 42px; align-self: baseline; overflow: hidden; text-overflow: ellipsis; }
+.w-src { height: 22px; margin-top: -2px; }
+.w-upd { margin-top: -11px; margin-bottom: -11px; }
+.w-now { height: 92px; margin-top: 0; }
+.w-ico, .w-ico svg { width: 98px; height: 98px; }
+.w-temp { font-size: 98px; line-height: 92px; }
+.w-foot { margin-top: 14px; gap: 18px; }
+.w-sub { gap: 7px; }
+.w-text { font-size: 26px; line-height: 30px; }
+.w-air { height: 32px; }
+.w-sep { height: 64px; }
+.w-meta { row-gap: 2px; font-size: 19px; line-height: 24px; }
+.sunband { display: block; position: relative; height: 64px; flex: none; }
 .sb-svg { position: absolute; left: -30px; top: 0; width: 806px; height: 64px; display: block; overflow: visible; }
 .sb-far { fill: var(--ridge-far); }
 .sb-near { fill: var(--land); }
@@ -925,8 +928,9 @@ html[data-theme="light"] .sunband { display: block; position: relative; height: 
 .sb-set { left: 642px; }
 .sb-left { left: 340px; width: 286px; text-align: center; bottom: 4px; }
 .sb-rise b, .sb-set b { color: var(--t1); font-weight: 700; }
-html[data-theme="light"] .w-days .w-day { height: 74px; background: rgba(252,249,244,.56); box-shadow: 0 0 0 1px rgba(23,25,28,.05); }
-html[data-theme="light"] .lunar .ly { display: none; }
+.w-days .w-day { height: 74px; background: rgba(24,35,56,.78); box-shadow: 0 0 0 1px rgba(180,191,212,.09); }
+html[data-theme="light"] .w-days .w-day { background: rgba(252,249,244,.56); box-shadow: 0 0 0 1px rgba(23,25,28,.05); }
+.lunar .ly { display: none; }
 /* ===== 2026-11-13 polish (Claude UI polish). One layer at the end, so the rules above stay as they were. ===== */
 /* lighter 浅色: warm-white cards above a sand page, so page / card / control separate */
 html[data-theme="light"] { --bg: #e3dbce; --card: #f6f2ea; --ctl: #e8e1d5; --ctl2: #dbd3c6; --line: #d6cdbf; --inset: #eee8de; --land: #e6dfd3; --run-bg: #e3dbce; --line2: #c3b9aa; --t3: #5a5c61; --t4: #77787c; }
@@ -1424,13 +1428,13 @@ html[data-theme="light"] .qk.on svg, html[data-theme="light"] .qk.on small { col
   #calCard { grid-column: 2; grid-row: 2; }
   body.no-calendar #side { grid-column: 1 / -1; }
   #musicCard { grid-column: 1 / -1; grid-row: 3; }
-  html[data-theme="light"] .h-left { column-gap: 10px; }
-  html[data-theme="light"] .date { font-size: 30px; }
-  html[data-theme="light"] .sunband { overflow: hidden; margin: 0 -30px; padding: 0 30px; }
-  html[data-theme="light"] .sb-svg { left: 0; width: 768px; }
-  html[data-theme="light"] .sb-rise { left: 124px; width: 214px; }
-  html[data-theme="light"] .sb-left { left: 356px; width: 264px; }
-  html[data-theme="light"] .sb-set { left: 638px; }
+  .h-left { column-gap: 10px; }
+  .date { font-size: 30px; }
+  .sunband { overflow: hidden; margin: 0 -30px; padding: 0 30px; }
+  .sb-svg, html[data-theme="light"] .sb-svg { left: 0; width: 768px; }
+  .sb-rise { left: 124px; width: 214px; }
+  .sb-left { left: 356px; width: 264px; }
+  .sb-set { left: 638px; }
 
   /* 正在发生的事：竖长卡片，计时圈放大居中，按钮一排在底下 */
   #side .focus-box { flex-direction: column; align-items: stretch; justify-content: space-between; gap: 10px; }
@@ -3814,7 +3818,6 @@ function setSunTimes(w) {
   renderSunBand();
 }
 function renderSunBand() {
-  if (!isLight()) return;
   const now = new Date(), mins = now.getHours() * 60 + now.getMinutes();
   const card = $('clockCard'), sun = $('sbSun'), halo = $('sbHalo'), done = $('sbDone');
   const hideSun = () => { setAttr(sun, 'cx', -40); setAttr(halo, 'cx', -40); setAttr(done, 'd', 'M370 59'); };
