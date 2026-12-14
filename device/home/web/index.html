@@ -2338,7 +2338,8 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
   .ms-head { height: auto; min-height: 56px; flex-wrap: wrap; row-gap: 10px; }
   .ms-conn { order: 4; flex: 0 0 100%; max-width: 100%; width: 100%; }
   .ms-body { flex-direction: column; gap: 12px; }
-  .ms-side { flex: none; width: 100%; padding: 14px 16px 16px; display: grid; grid-template-columns: 88px minmax(0, 1fr); grid-template-areas: "orb state" "chips chips"; align-items: center; column-gap: 16px; row-gap: 14px; }
+  /* one strip: orb, state, and the four quick replies 2×2 on the right (user 12-14) */
+  .ms-side { flex: none; width: 100%; padding: 14px 16px; display: grid; grid-template-columns: 88px minmax(0, 1fr) 272px; grid-template-areas: "orb state chips"; align-items: center; column-gap: 16px; }
   .ms-orb { grid-area: orb; width: 88px; height: 88px; margin: 0; }
   .ms-orb-core { inset: 12px; }
   .ms-orb-ring { inset: 2px; }
@@ -2347,8 +2348,8 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
   .ms-state { grid-area: state; align-items: flex-start; text-align: left; gap: 4px; }
   .ms-state b { font-size: 24px; line-height: 32px; }
   .ms-chips-cap { display: none; }
-  .ms-chips { grid-area: chips; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-  .ms-q { height: 52px; font-size: 17px; padding: 0 8px; }
+  .ms-chips { grid-area: chips; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ms-q { height: 44px; font-size: 17px; padding: 0 8px; border-radius: 14px; }
   .ms-item { max-width: 94%; }
   .ms-sugs { grid-template-columns: minmax(0, 1fr); }
   .ms-compose { gap: 8px; }
