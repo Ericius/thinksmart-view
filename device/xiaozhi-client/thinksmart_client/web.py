@@ -18,7 +18,7 @@ from urllib.parse import urlencode, urlsplit
 import aiohttp
 from aiohttp import web
 
-from . import __version__, alarms, muse_api, net_ctl, ota as _ota, plugins as _plugins, settings_api, update
+from . import __version__, alarms, muse_api, muse_hook_handlers, net_ctl, ota as _ota, plugins as _plugins, settings_api, update
 from .app import ROOT, Client, local_ip
 
 for _disp_dir in ('/usr/local/bin', str(ROOT.parent / 'kiosk')):
@@ -137,7 +137,7 @@ async def _create_alarm_from_body(client, body: dict) -> web.Response:
     try:
         created = await client.create_alarm(
             kind=kind,
-            label=str(body.get('label') or '').strip()[:60],
+            label=str(body.get('label') or '').strip()[:60] or ('倒计时' if kind == 'timer' else ''),
             say=str(body.get('say') or '').strip()[:200],
             repeat=repeat,
             **when,
@@ -154,46 +154,18 @@ async def _create_alarm_from_body(client, body: dict) -> web.Response:
 # the rest of the kiosk API (settings, plugins, Wi-Fi, mic, family messages on :8095...).
 MUSE_HOOK_SOCK = '/var/lib/thinksmart-muse/hook.sock'
 _MUSE_HOOK_GROUP = 'musegadget'
+_muse_policy = muse_api._muse_policy()
 
 
 def make_muse_hook_app(client) -> web.Application:
-    say_tasks: set[asyncio.Task] = set()
-
-    def _off(name: str):
-        return web.json_response({'ok': False, 'disabled': True, 'error': f'{name} 插件未开启'}, status=409)
-
-    async def hook_say(request):
-        if not _plugins.is_plugin_enabled('muse'):
-            return _off('Muse')
-        body, err = await _json_dict(request)
-        if err is not None:
-            return err
-        text = body.get('text')
-        if not isinstance(text, str) or not text.strip():
-            return web.json_response({'ok': False, 'error': '缺少播报文本'}, status=400)
-        if not callable(getattr(client, 'say_internal', None)):
-            return web.json_response({'ok': False, 'error': '语音客户端未就绪'}, status=503)
-        say_tasks.difference_update([t for t in say_tasks if t.done()])
-        if len(say_tasks) >= 3:
-            return web.json_response({'ok': False, 'error': '语音播报队列已满，请稍后再试'}, status=429)
-        t = asyncio.create_task(client.say_internal(text.strip()[:240], tag='muse-notify'))
-        say_tasks.add(t)
-        t.add_done_callback(say_tasks.discard)
-        return web.json_response({'ok': True, 'queued': True})
-
-    async def hook_alarm(request):
-        if not _plugins.is_plugin_enabled('muse'):
-            return _off('Muse')
-        if not _plugins.is_plugin_enabled('alarms'):
-            return _off('闹钟')
-        body, err = await _json_dict(request)
-        if err is not None:
-            return err
-        return await _create_alarm_from_body(client, body)
-
     hook = web.Application(client_max_size=16 * 1024)
-    hook.router.add_post('/say', hook_say)
-    hook.router.add_post('/alarm', hook_alarm)
+    muse_hook_handlers.register_hook_routes(
+        hook,
+        client,
+        get_plugins=lambda: _plugins,
+        get_policy=lambda: _muse_policy if _muse_policy is not None else muse_api._muse_policy(),
+        create_alarm_fn=_create_alarm_from_body,
+    )
     return hook
 
 
@@ -314,7 +286,7 @@ def make_app(client: Client, display_ctl=None):
             await display.close()
         if callable(getattr(client, '_close_phase_socket', None)):
             client._close_phase_socket()
-        await muse_api.shutdown_tasks()
+        await muse_api.shutdown_tasks(client=client)
 
     app.on_cleanup.append(_close_session)
 
@@ -1235,6 +1207,12 @@ def make_app(client: Client, display_ctl=None):
         tag = body.get('tag').strip()[:40] if isinstance(body.get('tag'), str) else ''
         if not isinstance(text, str) or not text.strip():
             return web.json_response({'ok': False, 'error': '缺少播报文本'}, status=400)
+        if tag == 'muse-done':
+            pol = _muse_policy if _muse_policy is not None else muse_api._muse_policy()
+            if pol is not None and callable(getattr(pol, 'evaluate_dnd', None)):
+                dnd = pol.evaluate_dnd(client)
+                if dnd.get('silent'):
+                    return web.json_response({'ok': True, 'queued': False, 'silent': True, 'reason': dnd.get('reason', 'night_dnd')})
         if hasattr(client, 'say_internal'):
             if sum(1 for t in _internal_say_tasks if not t.done()) >= 4:
                 return web.json_response({'ok': False, 'error': '语音播报队列已满，请稍后再试'}, status=429)
@@ -1318,6 +1296,8 @@ def make_app(client: Client, display_ctl=None):
             return web.json_response({'ok': False, 'error': 'Muse 插件未开启，请先在「设置 → 插件」中开启', 'disabled': True}, status=409, headers={'Cache-Control': 'no-store'})
         if callable(getattr(client, '_intercom_active', None)) and client._intercom_active():
             return web.json_response({'ok': False, 'error': '正在通话中，请稍后再试', 'intercom': True}, status=409, headers={'Cache-Control': 'no-store'})
+        if callable(getattr(client, '_muse_call_active', None)) and client._muse_call_active():
+            return web.json_response({'ok': False, 'error': '正在 Muse 语音通话中，直接说话即可', 'in_call': True}, status=409, headers={'Cache-Control': 'no-store'})
         if not bool(getattr(getattr(client, 'keys', None), 'mic_on', True)):
             if callable(getattr(client, 'mic_off_toast', None)):
                 client.mic_off_toast()
@@ -1349,11 +1329,86 @@ def make_app(client: Client, display_ctl=None):
             resp_obj['press_id'] = press_id
         return web.json_response(resp_obj, headers={'Cache-Control': 'no-store'})
 
+    async def muse_call_start(request):
+        mv = getattr(client, 'muse_voice', None)
+        if mv is None:
+            return web.json_response({'ok': False, 'error': 'Muse 语音通话组件未就绪'}, status=503, headers={'Cache-Control': 'no-store'})
+        status, data = await mv.start()
+        return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
+    async def muse_call_stop(request):
+        mv = getattr(client, 'muse_voice', None)
+        if mv is None:
+            return web.json_response({'ok': True, 'stopped': True}, headers={'Cache-Control': 'no-store'})
+        status, data = await mv.stop(reason='user')
+        return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
+    async def muse_call_status(request):
+        mv = getattr(client, 'muse_voice', None)
+        vc = mv.snapshot() if mv is not None else muse_api._idle_voice_call_snapshot()
+        return web.json_response({'ok': True, 'voice_call': vc}, headers={'Cache-Control': 'no-store'})
+
+    async def muse_call_mute(request):
+        mv = getattr(client, 'muse_voice', None)
+        if mv is None:
+            return web.json_response({'ok': False, 'error': 'Muse 语音通话组件未就绪'}, status=503, headers={'Cache-Control': 'no-store'})
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        muted = body.get('muted')
+        if not isinstance(muted, bool):
+            return web.json_response({'ok': False, 'error': 'muted 必须是布尔值'}, status=400, headers={'Cache-Control': 'no-store'})
+        status, data = await mv.set_muted(muted)
+        return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
+    async def muse_call_barge_in(request):
+        mv = getattr(client, 'muse_voice', None)
+        if mv is None:
+            return web.json_response({'ok': False, 'error': 'Muse 语音通话组件未就绪'}, status=503, headers={'Cache-Control': 'no-store'})
+        status, data = await mv.barge_in()
+        return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
+    async def muse_quick_relay(request):
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        raw_text = body.get('text')
+        if not isinstance(raw_text, str) or not raw_text.strip():
+            return web.json_response({'ok': False, 'error': '传话内容不能为空'}, status=400, headers={'Cache-Control': 'no-store'})
+        status, data = await muse_api.push_report(client, raw_text, category='quick_relay', source='screen')
+        return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
+    async def muse_scene(request):
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        resp = await muse_hook_handlers.run_device_scene(
+            client,
+            body,
+            get_plugins=lambda: _plugins,
+            get_policy=lambda: _muse_policy if _muse_policy is not None else muse_api._muse_policy(),
+            check_perm=False,
+        )
+        resp.headers['Cache-Control'] = 'no-store'
+        return resp
+
+    async def muse_reconnect(request):
+        status, data = await muse_api.reconnect(client)
+        return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
     app.router.add_get('/api/muse/status', muse_status)
     app.router.add_post('/api/muse/send', muse_send)
     app.router.add_post('/api/muse/replay', muse_replay)
     app.router.add_post('/api/muse/ptt/start', muse_ptt_start)
     app.router.add_post('/api/muse/ptt/stop', muse_ptt_stop)
+    app.router.add_post('/api/muse/call/start', muse_call_start)
+    app.router.add_post('/api/muse/call/stop', muse_call_stop)
+    app.router.add_post('/api/muse/call/mute', muse_call_mute)
+    app.router.add_post('/api/muse/call/barge-in', muse_call_barge_in)
+    app.router.add_post('/api/muse/quick-relay', muse_quick_relay)
+    app.router.add_post('/api/muse/scene', muse_scene)
+    app.router.add_post('/api/muse/reconnect', muse_reconnect)
+    app.router.add_get('/api/muse/call/status', muse_call_status)
     app.router.add_get('/api/ota', ota_get)
     app.router.add_post('/api/ota', ota_post)
     app.router.add_get('/api/wifi', wifi_get)
@@ -1381,7 +1436,7 @@ def make_app(client: Client, display_ctl=None):
                 q.put_nowait((None, None))
             except Exception:
                 pass
-        await muse_api.shutdown_tasks()
+        await muse_api.shutdown_tasks(client=client)
 
     app.on_response_prepare.append(revalidate)
     app.on_shutdown.append(_close_sse_streams)

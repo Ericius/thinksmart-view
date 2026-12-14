@@ -4,12 +4,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fcntl
+import importlib.util
 import json
 import logging
 import os
 import re
 import socket
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -19,6 +21,33 @@ from pathlib import Path
 from . import assistant, plugins
 
 log = logging.getLogger(__name__)
+_POLICY_MOD = None
+
+
+def _muse_policy():
+    global _POLICY_MOD
+    if _POLICY_MOD is not None:
+        return _POLICY_MOD
+    existing = sys.modules.get('thinksmart_muse_policy')
+    if existing is not None:
+        _POLICY_MOD = existing
+        return existing
+    for cand in (
+        '/usr/local/bin/thinksmart_muse_policy.py',
+        str(Path(__file__).resolve().parents[2] / 'system' / 'bin' / 'thinksmart_muse_policy.py'),
+    ):
+        if os.path.isfile(cand):
+            try:
+                spec = importlib.util.spec_from_file_location('thinksmart_muse_policy', cand)
+                if spec and spec.loader:
+                    mod = importlib.util.module_from_spec(spec)
+                    sys.modules.setdefault('thinksmart_muse_policy', mod)
+                    spec.loader.exec_module(mod)
+                    _POLICY_MOD = mod
+                    return mod
+            except Exception:
+                pass
+    return None
 
 DEFAULT_SOCK_PATH = '/run/musegadget/musegadget.sock'
 DEFAULT_CTL_SOCK_PATH = '/run/thinksmart-muse-ctl.sock'
@@ -53,12 +82,18 @@ _PROBE_CACHE: dict[str, object] = {'at': 0.0, 'sock': '', 'state': '', 'val': No
 _PROBE_GEN = 0
 _SEND_LOCK: asyncio.Lock | None = None
 _SEND_LOCK_LOOP: asyncio.AbstractEventLoop | None = None
+_REPORT_LOCK: asyncio.Lock | None = None
+_REPORT_LOCK_LOOP: asyncio.AbstractEventLoop | None = None
+_SEND_INFLIGHT = False
+_RECONNECT_INFLIGHT = False
 _WATCH_TASKS: list[asyncio.Task] = []
 _SPEAK_TASKS: list[asyncio.Task] = []
 _BG_SEND_TASKS: set[asyncio.Task] = set()
 _REPLAY_GEN = 0
 _UX_MIRROR_STR = '/run/user/1000/uxplay-mirroring-active'
 _UX_AUDIO_STR = '/run/user/1000/uxplay-audio-active'
+_NOISE_PREFIX_RE = re.compile(r'^(?:音乐控制[:：]\s*\{|远程调节设备：|已将大屏切换到)')
+_NOISE_JSON_RE = re.compile(r'^\s*\{[\s\S]*"(?:ok|track|media_mid|mid|cover)"\s*:')
 
 
 def _env_int(name: str, default: int, lo: int, hi: int) -> int:
@@ -90,6 +125,23 @@ def _send_lock() -> asyncio.Lock:
         _SEND_LOCK = asyncio.Lock()
         _SEND_LOCK_LOOP = loop
     return _SEND_LOCK
+
+
+def _report_lock() -> asyncio.Lock:
+    global _REPORT_LOCK, _REPORT_LOCK_LOOP
+    loop = asyncio.get_running_loop()
+    if _REPORT_LOCK is None or _REPORT_LOCK_LOOP is not loop:
+        _REPORT_LOCK = asyncio.Lock()
+        _REPORT_LOCK_LOOP = loop
+    return _REPORT_LOCK
+
+
+def _strip_widgets_safe(text: object) -> tuple[str, bool]:
+    mp = _muse_policy()
+    if mp is not None and callable(getattr(mp, 'strip_hatch_widgets', None)):
+        return mp.strip_hatch_widgets(text)
+    s = str(text or '')
+    return _WIDGET_RE.sub('', s), bool(_WIDGET_RE.search(s))
 
 
 def _redact_text(text: str) -> str:
@@ -127,8 +179,8 @@ def clean_for_display(text: str) -> str:
     raw = str(text or '').strip()
     if not raw:
         return ''
-    had_widget = bool(_WIDGET_RE.search(raw))
-    cleaned = _WIDGET_RE.sub('', raw).strip()
+    cleaned, had_widget = _strip_widgets_safe(raw)
+    cleaned = cleaned.strip()
     if cleaned:
         return re.sub(r'\n{3,}', '\n\n', cleaned)
     return 'Muse 已生成图表或交互卡片，请在手机 Muse App 查看。' if had_widget else ''
@@ -140,7 +192,7 @@ def clean_for_tts(text: str, max_chars: int = MAX_SPEAK_CHARS) -> str:
     s = str(text or '').strip()
     if not s:
         return ''
-    s = _WIDGET_RE.sub('', s)
+    s, _ = _strip_widgets_safe(s)
     s = _CODE_BLOCK_RE.sub(' 代码片段已跳过。', s)
     s = _UNCLOSED_CODE_RE.sub(' 代码片段已跳过。', s)
     s = _MD_IMG_RE.sub(lambda m: m.group(1) or '', s)
@@ -215,10 +267,34 @@ def _read_inbox_unlocked(p: Path, *, strict_os: bool = False) -> list[dict]:
         return []
 
 
+def _card_summary_text(card: dict) -> str:
+    parts = [str(card.get('title') or '').strip()]
+    metric = str(card.get('metric') or '').strip()
+    delta = str(card.get('delta') or '').strip()
+    if metric:
+        parts[0] = f"{parts[0]} · {metric}" + (f" ({delta})" if delta else '')
+    body = str(card.get('body') or '').strip()
+    if body and body != card.get('title'):
+        parts.append(body)
+    url = str(card.get('url') or '').strip()
+    if url:
+        parts.append(url)
+    return '\n'.join(p for p in parts if p)
+
+
 def _normalize_inbox_entry(entry: dict) -> dict[str, object] | None:
     if not isinstance(entry, dict):
         return None
-    msg = clean_for_display(str(entry.get('text') or '').strip())
+    card_obj = None
+    raw_card = entry.get('card')
+    if isinstance(raw_card, dict):
+        mp = _muse_policy()
+        if mp is not None and callable(getattr(mp, 'sanitize_card', None)):
+            card_obj = mp.sanitize_card(raw_card)
+    raw_text = str(entry.get('text') or '').strip()
+    if not raw_text and card_obj is not None:
+        raw_text = _card_summary_text(card_obj)
+    msg = clean_for_display(raw_text)
     if not msg:
         return None
     item: dict[str, object] = {
@@ -233,6 +309,12 @@ def _normalize_inbox_entry(entry: dict) -> dict[str, object] | None:
         item['reply_to'] = str(entry['reply_to'])[:64]
     if entry.get('message_id'):
         item['message_id'] = str(entry['message_id'])[:64]
+    if entry.get('silent') is True:
+        item['silent'] = True
+    if entry.get('urgent') is True:
+        item['urgent'] = True
+    if card_obj is not None:
+        item['card'] = card_obj
     return item
 
 
@@ -429,7 +511,7 @@ def probe_muse(force: bool = False) -> dict:
                         muse_name = str(rep.get('muse_name') or '').strip()
             except (OSError, ValueError):
                 connected = False
-        if rep_paired is None:
+        if rep_paired is None and not connected:
             ctl_p = ctl_sock_path()
             ctl_override = bool(os.environ.get('THINKSMART_MUSE_CTL_SOCK'))
             if (ctl_override or (sock_p == DEFAULT_SOCK_PATH and state_p == DEFAULT_DEVICE_STATE_PATH)) and _is_sock_file(Path(ctl_p)):
@@ -523,15 +605,45 @@ def _running_task_count(inbox: list[dict]) -> int:
     return max(active_watches, pending)
 
 
+def _is_noise_inbox_item(item: dict) -> bool:
+    if not isinstance(item, dict) or isinstance(item.get('card'), dict):
+        return False
+    st = str(item.get('status') or '').strip().lower()
+    if st == 'control':
+        return True
+    txt = str(item.get('text') or '').strip()
+    if not txt:
+        return False
+    return bool(_NOISE_PREFIX_RE.search(txt) or _NOISE_JSON_RE.search(txt))
+
+
+def _filtered_inbox() -> list[dict]:
+    return [it for it in read_inbox() if not _is_noise_inbox_item(it)]
+
+
 async def build_status(client, force_probe: bool = False) -> dict:
     plugin_enabled = bool(plugins.is_plugin_enabled('muse'))
     if plugin_enabled:
         probe = await asyncio.to_thread(probe_muse, force_probe)
-        inbox = await asyncio.to_thread(read_inbox)
+        inbox = await asyncio.to_thread(_filtered_inbox)
     else:
         probe = {'connected': False, 'paired': False, 'muse_name': ''}
         inbox = []
     cfg = getattr(client, 'cfg', {}) or {}
+    mp = _muse_policy()
+    dnd_info = mp.evaluate_dnd(client) if mp is not None else {'enabled': False, 'active': False, 'silent': False, 'reason': 'daytime'}
+    pol_snap = mp.load_policy() if (mp is not None and callable(getattr(mp, 'load_policy', None))) else {}
+    pro_info = dict(pol_snap.get('proactive_reports') or {}) if isinstance(pol_snap, dict) else {}
+    scene_fn = getattr(client, '_scene_snapshot', None)
+    scene_info = {'name': 'normal', 'quiet_remaining_s': 0, 'since': 0}
+    if callable(scene_fn) and not asyncio.iscoroutinefunction(scene_fn):
+        cand = scene_fn()
+        if asyncio.iscoroutine(cand):
+            cand.close()
+        elif isinstance(cand, dict):
+            scene_info = cand
+    mv = getattr(client, 'muse_voice', None)
+    vc_info = mv.snapshot() if (mv is not None and callable(getattr(mv, 'snapshot', None))) else _idle_voice_call_snapshot()
     return {
         'ok': True,
         'plugin_enabled': plugin_enabled,
@@ -545,7 +657,25 @@ async def build_status(client, force_probe: bool = False) -> dict:
         'running_tasks': _running_task_count(inbox) if plugin_enabled else 0,
         'muse_wake_enabled': bool(cfg.get('muse_wake_enabled')),
         'muse_wake_label': assistant.label_of(cfg.get('muse_wake_word') or assistant.MUSE_DEFAULT_WAKE_WORD),
+        'night_dnd': dnd_info,
+        'proactive_reports': pro_info,
+        'active_scene': scene_info,
+        'voice_call': vc_info,
         'inbox': inbox,
+    }
+
+
+def _idle_voice_call_snapshot() -> dict:
+    return {
+        'active': False,
+        'state': 'idle',
+        'muted': False,
+        'started_at': 0,
+        'connected_at': 0,
+        'duration_s': 0,
+        'live_text': '',
+        'error': '',
+        'reason': '',
     }
 
 
@@ -591,6 +721,9 @@ async def _invoke_say(client, spoken: str, tag: str):
 def _client_busy_for_speak(client) -> bool:
     intercom_fn = getattr(client, '_intercom_active', None)
     if callable(intercom_fn) and intercom_fn():
+        return True
+    muse_call_fn = getattr(client, '_muse_call_active', None)
+    if callable(muse_call_fn) and muse_call_fn():
         return True
     in_turn_fn = getattr(client, 'in_turn', None)
     if callable(in_turn_fn) and in_turn_fn():
@@ -758,14 +891,25 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
                             reply_order.append(key)
                         replies[key] = ext[:MAX_STREAM_CHARS]
                         done_msgs.add(key)
-            if got_eof and not done_msgs and reconnect_attempts < 1 and (deadline - time.monotonic()) > 3.0:
+            if got_eof and not done_msgs and reconnect_attempts < 3 and (deadline - time.monotonic()) > 5.0:
                 reconnect_attempts += 1
-                await asyncio.sleep(0.8)
+                await asyncio.sleep(min(3.0, 1.0 * reconnect_attempts))
                 continue
             break
         except asyncio.CancelledError:
             raise
-        except (OSError, ValueError, asyncio.LimitOverrunError, asyncio.TimeoutError) as exc:
+        except OSError as exc:
+            if not done_msgs and reconnect_attempts < 3 and (deadline - time.monotonic()) > 5.0:
+                reconnect_attempts += 1
+                log.debug('muse watch reconnecting (%d/3) after %s', reconnect_attempts, exc)
+                await asyncio.sleep(min(3.0, 1.0 * reconnect_attempts))
+                continue
+            log.debug('muse watch ended: %s', exc)
+            stream_error = True
+            if not err_msg:
+                err_msg = _friendly_muse_error(exc)
+            break
+        except (ValueError, asyncio.LimitOverrunError, asyncio.TimeoutError) as exc:
             log.debug('muse watch ended: %s', exc)
             stream_error = True
             if not err_msg:
@@ -781,31 +925,42 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
 
     cur_txt = '\n\n'.join(replies[m] for m in reply_order if replies.get(m, '').strip()).strip()
     is_failed = stream_error or terminal_status in _FAILED_STATUSES
+    mp = _muse_policy()
+    dnd = mp.evaluate_dnd(client) if (mp is not None and callable(getattr(mp, 'evaluate_dnd', None))) else {'silent': False}
+    is_silent = bool(dnd.get('silent'))
 
     if is_failed and not cur_txt:
         fail_txt = err_msg or ('Muse 后台任务已取消。' if terminal_status in ('cancelled', 'canceled') else 'Muse 后台任务执行失败，请稍后重试。')
-        await asyncio.to_thread(upsert_inbox_reply, {
+        entry_err: dict[str, object] = {
             'role': 'muse',
             'text': fail_txt,
             'source': 'async',
             'status': 'error',
             'reply_to': msg_ref,
-        })
-        _speak_nonblocking(client, fail_txt, 'muse_done')
+        }
+        if is_silent:
+            entry_err['silent'] = True
+        await asyncio.to_thread(upsert_inbox_reply, entry_err)
+        if not is_silent:
+            _speak_nonblocking(client, fail_txt, 'muse_done')
         return
 
     if cur_txt or terminal_status == 'completed':
         done_txt = cur_txt or seed_reply or 'Muse 云端任务已完成。'
         failed_out = (terminal_status in _FAILED_STATUSES) or (stream_error and not done_msgs)
-        await asyncio.to_thread(upsert_inbox_reply, {
+        entry_ok: dict[str, object] = {
             'role': 'muse',
             'text': done_txt,
             'source': 'async',
             'status': 'error' if failed_out else 'done',
             'reply_to': msg_ref,
-        })
-        prefix = 'Muse 任务异常：' if failed_out else 'Muse 已完成：'
-        _speak_nonblocking(client, done_txt, 'muse_done', prefix=prefix)
+        }
+        if is_silent:
+            entry_ok['silent'] = True
+        await asyncio.to_thread(upsert_inbox_reply, entry_ok)
+        if not is_silent:
+            prefix = 'Muse 任务异常：' if failed_out else 'Muse 已完成：'
+            _speak_nonblocking(client, done_txt, 'muse_done', prefix=prefix)
         return
 
     timeout_txt = 'Muse 云端任务等待超时，请稍后到手机 Muse App 查看结果。'
@@ -840,8 +995,17 @@ def cancel_all_tasks() -> None:
         t.cancel()
 
 
-async def shutdown_tasks(_app=None) -> None:
+async def shutdown_tasks(_app=None, *, client=None) -> None:
+    mv = getattr(client, 'muse_voice', None) if client is not None else None
+    if mv is not None and callable(getattr(mv, 'shutdown', None)):
+        await mv.shutdown()
     tasks = list(_WATCH_TASKS) + list(_SPEAK_TASKS) + list(_BG_SEND_TASKS)
+    if client is not None:
+        for attr in ('_muse_proactive_task', '_scene_restore_task'):
+            bg_t = getattr(client, attr, None)
+            if bg_t is not None and isinstance(bg_t, asyncio.Task):
+                tasks.append(bg_t)
+                setattr(client, attr, None)
     _WATCH_TASKS.clear()
     _SPEAK_TASKS.clear()
     _BG_SEND_TASKS.clear()
@@ -852,7 +1016,74 @@ async def shutdown_tasks(_app=None) -> None:
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+async def push_report(
+    client,
+    text: str,
+    *,
+    category: str = 'report',
+    source: str = 'device',
+    log_inbox: bool = True,
+) -> tuple[int, dict]:
+    """Push a proactive device notification or one-tap relay to the phone's Muse chat (fire-and-forget)."""
+    if not plugins.is_plugin_enabled('muse'):
+        return 409, {'ok': False, 'error': 'Muse 插件未开启，请先在「设置 → 插件」中开启', 'disabled': True}
+    clean = str(text or '').strip()[:360]
+    if not clean:
+        return 400, {'ok': False, 'error': '发送内容不能为空'}
+    sock_p = sock_path()
+    if not _is_sock_file(Path(sock_p)):
+        return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
+
+    lock = _report_lock()
+    try:
+        await asyncio.wait_for(lock.acquire(), timeout=2.0)
+    except asyncio.TimeoutError:
+        return 409, {'ok': False, 'error': 'Muse 通道忙碌，请稍后再试'}
+    try:
+        if not _is_sock_file(Path(sock_p)):
+            return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
+        if category == 'quick_relay':
+            wire = f'【家里大屏快捷传话】{clean}（请直接转告主人，无需调用设备播报）'
+        else:
+            wire = f'【联想设备主动汇报】{clean}（设备自动同步，仅转告主人即可，无需调用设备播报）'
+        try:
+            resp = await asyncio.to_thread(_unix_ndjson_request, sock_p, {'message': wire}, 8.0)
+        except (FileNotFoundError, ConnectionRefusedError, BrokenPipeError):
+            invalidate_probe_cache()
+            return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
+        except (socket.timeout, TimeoutError):
+            return 504, {'ok': False, 'error': 'Muse 响应超时，请稍后再试'}
+        except (OSError, ValueError) as exc:
+            invalidate_probe_cache()
+            return 502, {'ok': False, 'error': _friendly_muse_error(exc)}
+
+        if not resp.get('ok'):
+            return 502, {'ok': False, 'error': _friendly_muse_error(resp.get('error'))}
+
+        ack = resp.get('result') if isinstance(resp.get('result'), dict) else resp
+        msg_id = str(ack.get('message_id') or '') or f'rp-{uuid.uuid4().hex[:10]}'
+        out: dict[str, object] = {
+            'ok': True,
+            'message_id': msg_id,
+            'text': clean,
+            'category': category,
+        }
+        if log_inbox:
+            await asyncio.to_thread(append_inbox, {
+                'role': 'user',
+                'text': clean,
+                'source': str(source or 'device')[:24],
+                'status': 'report',
+                'message_id': msg_id,
+            })
+            out['inbox'] = await asyncio.to_thread(_filtered_inbox)
+        return 200, out
+    finally:
+        lock.release()
+
+
 async def send_message(client, text: str) -> tuple[int, dict]:
+    global _SEND_INFLIGHT
     if not plugins.is_plugin_enabled('muse'):
         return 409, {'ok': False, 'error': 'Muse 插件未开启，请先在「设置 → 插件」中开启', 'disabled': True}
     clean = str(text or '').strip()
@@ -865,91 +1096,104 @@ async def send_message(client, text: str) -> tuple[int, dict]:
         return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
 
     lock = _send_lock()
-    if lock.locked():
+    if lock.locked() or _SEND_INFLIGHT:
         return 409, {'ok': False, 'error': '上一条指令正在发送中，请稍后再试'}
+    _SEND_INFLIGHT = True
 
     async def _run_send_locked() -> tuple[int, dict]:
-        async with lock:
-            if not _is_sock_file(Path(sock_p)):
-                return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
-            wait_s = _env_int('THINKSMART_MUSE_SCREEN_WAIT_SEC', 12, 1, 60)
-            try:
-                resp = await asyncio.to_thread(
-                    _unix_ndjson_request,
-                    sock_p,
-                    {'message': clean, 'wait': wait_s},
-                    float(wait_s) + 6.0,
-                )
-            except (FileNotFoundError, ConnectionRefusedError, BrokenPipeError):
-                invalidate_probe_cache()
-                return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
-            except (socket.timeout, TimeoutError):
-                return 504, {'ok': False, 'error': 'Muse 响应超时，请稍后再试'}
-            except (OSError, ValueError) as exc:
-                invalidate_probe_cache()
-                return 502, {'ok': False, 'error': _friendly_muse_error(exc)}
+        global _SEND_INFLIGHT
+        try:
+            async with lock:
+                if not _is_sock_file(Path(sock_p)):
+                    return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
+                wait_s = _env_int('THINKSMART_MUSE_SCREEN_WAIT_SEC', 12, 1, 60)
+                try:
+                    resp = await asyncio.to_thread(
+                        _unix_ndjson_request,
+                        sock_p,
+                        {'message': clean, 'wait': wait_s},
+                        float(wait_s) + 6.0,
+                    )
+                except (FileNotFoundError, ConnectionRefusedError, BrokenPipeError):
+                    invalidate_probe_cache()
+                    return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
+                except (socket.timeout, TimeoutError):
+                    return 504, {'ok': False, 'error': 'Muse 响应超时，请稍后再试'}
+                except (OSError, ValueError) as exc:
+                    invalidate_probe_cache()
+                    return 502, {'ok': False, 'error': _friendly_muse_error(exc)}
 
-            if not resp.get('ok'):
-                return 502, {'ok': False, 'error': _friendly_muse_error(resp.get('error'))}
+                if not resp.get('ok'):
+                    return 502, {'ok': False, 'error': _friendly_muse_error(resp.get('error'))}
 
-            ack = resp.get('result') if isinstance(resp.get('result'), dict) else resp
-            msg_id = str(ack.get('message_id') or '') or f'mu-{uuid.uuid4().hex[:10]}'
-            raw_reply = resp.get('reply')
-            reply = raw_reply.strip() if isinstance(raw_reply, str) else ''
-            partial = bool(resp.get('partial'))
-            user_entry = {
-                'role': 'user',
-                'text': clean,
-                'source': 'screen',
-                'status': 'sent',
-                'message_id': msg_id,
-            }
-            if isinstance(raw_reply, str) and not partial:
-                done_txt = reply or 'Muse 任务已完成。'
+                ack = resp.get('result') if isinstance(resp.get('result'), dict) else resp
+                msg_id = str(ack.get('message_id') or '') or f'mu-{uuid.uuid4().hex[:10]}'
+                raw_reply = resp.get('reply')
+                reply = raw_reply.strip() if isinstance(raw_reply, str) else ''
+                partial = bool(resp.get('partial'))
+                user_entry = {
+                    'role': 'user',
+                    'text': clean,
+                    'source': 'screen',
+                    'status': 'sent',
+                    'message_id': msg_id,
+                }
+                if isinstance(raw_reply, str) and not partial:
+                    done_txt = reply or 'Muse 任务已完成。'
+                    await asyncio.to_thread(_commit_inbox_batch, [
+                        user_entry,
+                        {
+                            'role': 'muse',
+                            'text': done_txt,
+                            'source': 'screen',
+                            'status': 'done',
+                            'reply_to': msg_id,
+                        },
+                    ])
+                    _speak_nonblocking(client, done_txt, 'muse_reply')
+                    return 200, {
+                        'ok': True,
+                        'status': 'done',
+                        'message_id': msg_id,
+                        'reply': done_txt,
+                        'inbox': await asyncio.to_thread(_filtered_inbox),
+                    }
+
+                running_txt = reply or '任务已交给 Muse 云端执行，完成后会自动播报并更新结果。'
                 await asyncio.to_thread(_commit_inbox_batch, [
                     user_entry,
                     {
                         'role': 'muse',
-                        'text': done_txt,
+                        'text': running_txt,
                         'source': 'screen',
-                        'status': 'done',
+                        'status': 'running',
                         'reply_to': msg_id,
                     },
                 ])
-                _speak_nonblocking(client, done_txt, 'muse_reply')
+                watch_base = dict(resp)
+                watch_base['_msg_ref'] = msg_id
+                _spawn_watcher(client, sock_p, watch_base)
                 return 200, {
                     'ok': True,
-                    'status': 'done',
-                    'message_id': msg_id,
-                    'reply': done_txt,
-                    'inbox': await asyncio.to_thread(read_inbox),
-                }
-
-            running_txt = reply or '任务已交给 Muse 云端执行，完成后会自动播报并更新结果。'
-            await asyncio.to_thread(_commit_inbox_batch, [
-                user_entry,
-                {
-                    'role': 'muse',
-                    'text': running_txt,
-                    'source': 'screen',
                     'status': 'running',
-                    'reply_to': msg_id,
-                },
-            ])
-            watch_base = dict(resp)
-            watch_base['_msg_ref'] = msg_id
-            _spawn_watcher(client, sock_p, watch_base)
-            return 200, {
-                'ok': True,
-                'status': 'running',
-                'message_id': msg_id,
-                'reply': running_txt,
-                'inbox': await asyncio.to_thread(read_inbox),
-            }
+                    'message_id': msg_id,
+                    'reply': running_txt,
+                    'inbox': await asyncio.to_thread(_filtered_inbox),
+                }
+        finally:
+            _SEND_INFLIGHT = False
 
     send_task = asyncio.create_task(_run_send_locked())
     _BG_SEND_TASKS.add(send_task)
-    send_task.add_done_callback(lambda t: _BG_SEND_TASKS.discard(t))
+
+    def _on_send_done(t: asyncio.Task) -> None:
+        _BG_SEND_TASKS.discard(t)
+        if not t.cancelled():
+            exc = t.exception()
+            if exc is not None:
+                log.debug('muse background send failed: %s', exc)
+
+    send_task.add_done_callback(_on_send_done)
     return await asyncio.shield(send_task)
 
 
@@ -962,7 +1206,18 @@ async def replay_message(client, *, text: str = '', item_id: str = '') -> tuple[
     if not raw_txt and want_id:
         for it in await asyncio.to_thread(read_inbox):
             if str(it.get('id') or '') == want_id:
-                raw_txt = str(it.get('text') or '').strip()[:4000]
+                c = it.get('card') if isinstance(it.get('card'), dict) else None
+                if c:
+                    segs = [str(c.get('title') or '').strip()]
+                    if c.get('metric'):
+                        segs.append(str(c['metric']).strip())
+                    if c.get('delta'):
+                        segs.append(str(c['delta']).strip())
+                    if c.get('body') and c['body'] != c.get('title'):
+                        segs.append(str(c['body']).strip())
+                    raw_txt = '，'.join(s for s in segs if s)[:4000]
+                else:
+                    raw_txt = str(it.get('text') or '').strip()[:4000]
                 break
     spoken = clean_for_tts(raw_txt, max_chars=MAX_SPEAK_CHARS)
     if not spoken:
@@ -977,7 +1232,7 @@ async def replay_message(client, *, text: str = '', item_id: str = '') -> tuple[
     my_gen = _REPLAY_GEN
     cancel_fn = getattr(client, 'cancel_internal_say', None)
     if callable(cancel_fn):
-        for mtag in ('muse_replay', 'muse_reply', 'muse_done', 'muse-done', 'muse-notify'):
+        for mtag in ('muse_replay', 'muse_reply', 'muse_done', 'muse-done', 'muse-notify', 'muse-card'):
             with contextlib.suppress(Exception):
                 cancel_fn(mtag)
 
@@ -988,3 +1243,48 @@ async def replay_message(client, *, text: str = '', item_id: str = '') -> tuple[
 
     _track_speak_task(_run_replay())
     return 200, {'ok': True, 'queued': True, 'spoken': spoken}
+
+
+async def reconnect(client) -> tuple[int, dict]:
+    """Restart the Muse gadget daemon via thinksmart-muse-ctl socket and invalidate probe cache."""
+    global _RECONNECT_INFLIGHT
+    if not plugins.is_plugin_enabled('muse'):
+        return 409, {'ok': False, 'disabled': True, 'error': 'Muse 插件未开启，请先在插件中启用'}
+    mv = getattr(client, 'muse_voice', None)
+    call_fn = getattr(client, '_muse_call_active', None)
+    if (mv is not None and bool(getattr(mv, 'active', False))) or (callable(call_fn) and bool(call_fn())):
+        return 409, {'ok': False, 'error': '正在进行 Muse 语音通话，请先挂断后再重连'}
+    if _RECONNECT_INFLIGHT:
+        return 409, {'ok': False, 'busy': True, 'error': '正在重新连接中，请稍候'}
+    _RECONNECT_INFLIGHT = True
+    try:
+        ctl_p = ctl_sock_path()
+        if not _is_sock_file(Path(ctl_p)):
+            return 503, {'ok': False, 'error': 'Muse 控制服务未启动，请稍后重试'}
+        try:
+            rep = await asyncio.to_thread(_unix_ndjson_request, ctl_p, {'cmd': 'service-restart'}, 25.0)
+        except (OSError, ValueError):
+            return 503, {'ok': False, 'error': 'Muse 控制服务通信失败，请稍后重试'}
+        if not isinstance(rep, dict):
+            return 502, {'ok': False, 'error': 'Muse 控制服务返回无效响应'}
+        if not rep.get('ok'):
+            st = (
+                409 if rep.get('disabled')
+                else (429 if rep.get('busy')
+                      else (400 if rep.get('bad_request') else 502))
+            )
+            err_out: dict[str, object] = {'ok': False, 'error': str(rep.get('error') or 'Muse 重连失败')}
+            for extra_k in ('disabled', 'busy', 'retry_after'):
+                if extra_k in rep and rep[extra_k] is not None:
+                    err_out[extra_k] = rep[extra_k]
+            return st, err_out
+        invalidate_probe_cache()
+        return 200, {
+            'ok': True,
+            'note': str(rep.get('note') or '已发起重新连接，正在连接云端…'),
+            'connected': bool(rep.get('connected')),
+            'paired': bool(rep.get('paired')),
+            'service_active': bool(rep.get('service_active')),
+        }
+    finally:
+        _RECONNECT_INFLIGHT = False

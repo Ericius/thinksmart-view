@@ -472,9 +472,21 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .muse-ble { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 20px; font-weight: 700; color: var(--acc-ink); letter-spacing: 1px; margin: 6px 0; }
 .muse-inbox { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-height: 360px; overflow-y: auto; }
 .muse-msg { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); }
-.muse-msg-hd { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.muse-msg-hd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .muse-msg-hd b { color: var(--text); font-size: 13px; }
 .muse-msg-txt { font-size: 14px; color: var(--text); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.muse-msg-tag { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--line); color: var(--text); }
+.muse-msg-tag.urgent { background: var(--bad-soft, rgba(255, 107, 107, .16)); color: var(--bad-ink); }
+.muse-msg-tag.silent { background: var(--acc-soft); color: var(--acc-ink); }
+.muse-msg-card { padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--edge); margin-bottom: 6px; }
+.muse-msg-kpi { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+.muse-msg-kpi strong { font-size: 18px; color: var(--acc-ink); }
+.muse-msg-link { display: inline-block; margin-top: 4px; font-size: 12px; color: var(--acc-ink); word-break: break-all; text-decoration: underline; }
+.muse-perm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; margin-top: 10px; }
+.muse-perm-card { align-items: flex-start; gap: 10px; padding: 10px 12px; }
+.muse-perm-card > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.muse-perm-card strong { font-size: 14px; color: var(--text); }
+.muse-perm-card span { font-size: 12px; color: var(--muted); line-height: 1.4; }
 .ota-bk-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .ota-bk-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); font-size: 13px; color: var(--text); }
 .plg-sw {
@@ -1568,6 +1580,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <h2>Muse 云电脑 · 专属第二唤醒词</h2>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto">
                 <span class="pill" id="museStatusPill"><i></i>读取中…</span>
+                <button class="btn sm tint" type="button" id="btnMuseReconnect" hidden><svg class="i s"><use href="#i-refresh"/></svg>立即重连</button>
                 <button class="btn sm" type="button" id="btnMuseRefresh"><svg class="i s"><use href="#i-refresh"/></svg>刷新状态</button>
                 <button class="btn sm tint" type="button" id="btnMuseTest"><svg class="i s"><use href="#i-bolt"/></svg>测试连通</button>
               </div>
@@ -1577,6 +1590,19 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <label class="chk-card"><input type="checkbox" id="museWakeEn">启用「你好缪斯」Muse 专属第二唤醒词（无需占用常规 2 个唤醒词名额，热生效）</label>
             </div>
             <div class="note" id="museWakeGuide" style="margin-top:8px">读音与灵敏度优化：nǐ hǎo miù sī（已针对「你好缪斯」单独增强唤醒召回，长任务完成后将自动语音播报）</div>
+            <div class="sub-sec" style="margin-top:12px">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <strong class="small">设备快捷场景模式</strong>
+                <span class="pill" id="museScenePill"><i></i>日常模式</span>
+              </div>
+              <div class="act-bar" style="margin-top:8px">
+                <button class="btn sm" type="button" data-adm-muse-scene="goodnight">晚安模式</button>
+                <button class="btn sm" type="button" data-adm-muse-scene="quiet">临时静音 1 小时</button>
+                <button class="btn sm" type="button" data-adm-muse-scene="morning">早安唤醒</button>
+                <button class="btn sm" type="button" data-adm-muse-scene="normal">恢复日常</button>
+                <span class="test-msg" id="resMuseScene"></span>
+              </div>
+            </div>
             <div class="test-msg" id="resMuseTest" style="margin-top:8px"></div>
           </div>
 
@@ -1626,6 +1652,76 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <div class="small" style="font-weight:700">请在手机 Muse App 中选择此蓝牙设备：<span id="musePairRemain"></span></div>
               <div class="muse-ble" id="museBleName">MuseGadget</div>
               <div class="muted small" id="musePairMsg"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <h2>第 3 步：反向控制权限与夜间勿扰分级</h2>
+              <span class="pill" id="musePolicyPill"><i></i>读取中…</span>
+            </div>
+            <p class="muted small" style="margin:6px 0 0">勾选允许 Muse 云端主动调用的本机能力（通过独立 UNIX Socket 沙箱执行，关闭任意项即在服务端立即拦截并返回未授权）。</p>
+            <div class="muse-perm-grid" id="musePermGrid">
+              <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_notify_card" checked><div><strong>语音播报、大喇叭与情报卡片</strong><span>允许主动语音播报、临时大喇叭传话，及推送带高亮指标和二维码的情报卡片</span></div></label>
+              <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_alarms" checked><div><strong>闹钟与定时提醒</strong><span>允许查看、创建、删除或停止本机离线闹钟、倒计时与语音提醒</span></div></label>
+              <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_device_status" checked><div><strong>查询设备状态</strong><span>只读查看音量、亮度、息屏/夜间状态、天气与当前播放</span></div></label>
+              <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_device_display" checked><div><strong>控制屏幕与音量</strong><span>远程调节音量/闹钟音量、亮度、亮屏息屏、主题、屏保、切页与场景模式</span></div></label>
+              <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_device_music" checked><div><strong>控制音乐与助眠</strong><span>远程播放/切歌、开关自然环境音与设置睡眠定时</span></div></label>
+              <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_home_read" checked><div><strong>读取家庭日常摘要</strong><span>只读查询课表、吃药打卡进度、天气、闹钟与倒数日</span></div></label>
+              <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_home_write" checked><div><strong>管理家庭留言、课表、打卡与倒数日</strong><span>管理家庭留言板、双孩课表（调课/录课表）、吃药打卡与家庭倒数日</span></div></label>
+            </div>
+            <div class="sub-sec" style="margin-top:14px">
+              <h3>夜间勿扰分级</h3>
+              <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+                <label class="chk-card"><input type="checkbox" id="museDndEn" checked>开启夜间勿扰（静默时段内，普通云端通知与情报卡片只写入收件箱与卡片墙，不语音播报、不唤醒屏幕）</label>
+                <div class="cfg-grid">
+                  <label class="field">静默开始时间
+                    <select class="inp" id="museDndStart"></select>
+                  </label>
+                  <label class="field">静默结束时间
+                    <select class="inp" id="museDndEnd"></select>
+                  </label>
+                </div>
+                <div class="note" id="museDndEqualWarn" hidden>静默开始与结束时间相同时，定时勿扰不会生效，请分别设置开始和结束小时。</div>
+                <label class="chk-card"><input type="checkbox" id="museDndScreenOff" checked>屏幕息屏或进入夜间深黑屏保时自动联动静音</label>
+                <label class="chk-card"><input type="checkbox" id="museDndUrgent" checked>允许标注「紧急（urgent）」的突发提醒在夜间穿透播报</label>
+              </div>
+            </div>
+            <div class="sub-sec" style="margin-top:14px">
+              <h3>反向主动汇报（设备 → 手机 Muse）</h3>
+              <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+                <label class="chk-card"><input type="checkbox" id="museProEn" checked>开启设备向手机 Muse 主动汇报（事件去重防刷屏）</label>
+                <label class="chk-card"><input type="checkbox" id="museProAlarm" checked>漏响闹钟或定时提醒无人关闭时通知手机 Muse</label>
+                <label class="chk-card"><input type="checkbox" id="museProCheckin" checked>吃药/习惯打卡超时未点完成时主动提醒手机</label>
+                <div class="cfg-grid">
+                  <label class="field">打卡超时提醒阈值
+                    <select class="inp" id="museProOverdueMin">
+                      <option value="5">超时 5 分钟</option>
+                      <option value="10">超时 10 分钟</option>
+                      <option value="15">超时 15 分钟</option>
+                      <option value="30" selected>超时 30 分钟（推荐）</option>
+                      <option value="60">超时 60 分钟</option>
+                      <option value="90">超时 90 分钟</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="chk-card"><input type="checkbox" id="museProMonitor" checked>哪吒监控检测到节点离线、磁盘/内存危急或恢复正常时主动汇报</label>
+                <label class="chk-card"><input type="checkbox" id="museProLight">深夜忘关灯提醒（夜深后桌面持续偏亮时提醒手机，默认关闭）</label>
+                <div class="cfg-grid">
+                  <label class="field">深夜提醒起始小时
+                    <select class="inp" id="museProLightHour"></select>
+                  </label>
+                  <label class="field">忘关灯环境光阈值（lux，0.2~500，默认 1.5）
+                    <input class="inp" type="number" id="museProLightLux" min="0.2" max="500" step="0.1" value="1.5">
+                  </label>
+                </div>
+              </div>
+              <div class="act-bar">
+                <button class="btn solid sm" type="button" id="btnMuseSavePolicy"><svg class="i s"><use href="#i-check"/></svg>保存权限、勿扰与汇报设置</button>
+                <button class="btn sm tint" type="button" id="btnMuseProactiveTest">发送测试汇报到手机</button>
+                <span class="test-msg" id="resMusePolicy"></span>
+                <span class="test-msg" id="resMuseProTest"></span>
+              </div>
             </div>
           </div>
 
@@ -3892,8 +3988,8 @@ function setCfgDirty(g, on) {
 }
 (() => {
   const view = document.querySelector('[data-view="cfg"]');
-  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'devBri', 'devAutoBri', 'devVol', 'devAlarmVol', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel', 'museWakeEn', 'museSdkToken', 'museProxyUrl']);
-  const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnApplyTz', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg']);
+  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'devBri', 'devAutoBri', 'devVol', 'devAlarmVol', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel', 'museWakeEn', 'museSdkToken', 'museProxyUrl', 'musePerm_notify_card', 'musePerm_alarms', 'musePerm_device_status', 'musePerm_device_display', 'musePerm_device_music', 'musePerm_home_read', 'musePerm_home_write', 'museDndEn', 'museDndStart', 'museDndEnd', 'museDndScreenOff', 'museDndUrgent', 'museProEn', 'museProAlarm', 'museProCheckin', 'museProOverdueMin', 'museProMonitor', 'museProLight', 'museProLightHour', 'museProLightLux']);
+  const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnApplyTz', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg', 'btnMuseSavePolicy', 'btnMuseProactiveTest']);
   const onEdit = e => {
     const t = e.target;
     if (t && t.matches && t.matches('input, select, textarea') && !notSetting.has(t.id)) setCfgDirty(cfgGroupOf(t), true);
@@ -7398,8 +7494,13 @@ function teardownBg() {
   stopCallLearnPoll();
   stopQqQrPoll();
   stopMusePoll();
+  _musePolicyDirty = false;
   if ($('museSdkToken')) { $('museSdkToken').value = ''; $('museSdkToken').type = 'password'; }
   setTestMsg('resMuseTest', '', '');
+  setTestMsg('resMusePolicy', '', '');
+  setTestMsg('resMuseProTest', '', '');
+  setTestMsg('resMuseScene', '', '');
+  if ($('museDndEqualWarn')) $('museDndEqualWarn').hidden = true;
   if ($('qqQrBox')) $('qqQrBox').hidden = true;
   clearTimeout(jobT); jobT = 0;
   clearTimeout(reloadT); reloadT = 0;
@@ -7892,12 +7993,60 @@ let _museData = null;
 let _musePollTimer = null;
 let _museSeq = 0;
 let _museFailCount = 0;
+let _musePolicyDirty = false;
+
+function _stripAdmMuseWidgets(raw) {
+  const src = String(raw || '');
+  if (!src.includes('[[hatch_widget:')) return { text: src, hadWidget: false };
+  let out = '', i = 0, hadWidget = false;
+  while (i < src.length) {
+    const start = src.indexOf('[[hatch_widget:', i);
+    if (start < 0) { out += src.slice(i); break; }
+    out += src.slice(i, start);
+    let depth = 0, pos = start, inStr = false, qCh = '', escC = false;
+    while (pos < src.length) {
+      const ch = src[pos];
+      if (inStr) {
+        if (escC) escC = false;
+        else if (ch === '\\') escC = true;
+        else if (ch === qCh) inStr = false;
+      } else if (ch === '"' || ch === "'") {
+        inStr = true; qCh = ch;
+      } else if (ch === '[') {
+        depth++;
+      } else if (ch === ']') {
+        depth = Math.max(0, depth - 1);
+        if (depth === 0) { pos++; break; }
+      }
+      pos++;
+    }
+    hadWidget = true;
+    i = pos;
+  }
+  return { text: out.replace(/\n{3,}/g, '\n\n').trim(), hadWidget };
+}
+
+function updateMuseDndEqualWarn() {
+  const w = $('museDndEqualWarn');
+  if (!w) return;
+  const en = !!$('museDndEn')?.checked;
+  const stH = Number($('museDndStart')?.value ?? 23);
+  const enH = Number($('museDndEnd')?.value ?? 7);
+  w.hidden = !(en && stH === enH);
+}
 
 function stopMusePoll() {
   if (_musePollTimer) {
     clearTimeout(_musePollTimer);
     _musePollTimer = null;
   }
+}
+
+let _museReconnBusy = false;
+let _museReconnTimers = [];
+function clearMuseReconnTimers() {
+  for (const tid of _museReconnTimers) clearTimeout(tid);
+  _museReconnTimers = [];
 }
 
 function scheduleMusePoll(ms) {
@@ -7941,8 +8090,103 @@ function renderMuse(j, silent) {
   pill.className = pillCls;
   pill.innerHTML = '<i></i>' + esc(pillTxt);
 
-  for (const elId of ['museWakeEn', 'museSdkToken', 'btnMuseSaveToken', 'btnMuseClearToken', 'museProxyUrl', 'btnMuseSaveProxy', 'btnMusePairStop', 'btnMuseUnpair', 'btnMuseRestart', 'btnMuseTest', 'btnMuseInboxClear']) {
-    if ($(elId)) $(elId).disabled = plgOff;
+  const _MUSE_PERM_KEYS = ['notify_card', 'alarms', 'device_status', 'device_display', 'device_music', 'home_read', 'home_write'];
+  for (const hSelId of ['museDndStart', 'museDndEnd']) {
+    const sel = $(hSelId);
+    if (sel && !sel.options.length) {
+      sel.innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}:00</option>`).join('');
+    }
+  }
+  const lhSel = $('museProLightHour');
+  if (lhSel && !lhSel.options.length) {
+    lhSel.innerHTML = [20, 21, 22, 23].map(h => `<option value="${h}">${String(h).padStart(2, '0')}:00</option>`).join('');
+  }
+  const policyElIds = [
+    ..._MUSE_PERM_KEYS.map(k => 'musePerm_' + k),
+    'museDndEn', 'museDndStart', 'museDndEnd', 'museDndScreenOff', 'museDndUrgent',
+    'museProEn', 'museProAlarm', 'museProCheckin', 'museProOverdueMin', 'museProMonitor', 'museProLight', 'museProLightHour', 'museProLightLux',
+    'btnMuseSavePolicy', 'btnMuseProactiveTest',
+  ];
+  for (const elId of ['museWakeEn', 'museSdkToken', 'btnMuseSaveToken', 'btnMuseClearToken', 'museProxyUrl', 'btnMuseSaveProxy', 'btnMusePairStop', 'btnMuseUnpair', 'btnMuseRestart', 'btnMuseReconnect', 'btnMuseTest', 'btnMuseInboxClear', ...policyElIds]) {
+    if ($(elId)) $(elId).disabled = plgOff || (_museReconnBusy && (elId === 'btnMuseReconnect' || elId === 'btnMuseRestart'));
+  }
+  if ($('btnMuseReconnect')) {
+    $('btnMuseReconnect').hidden = plgOff || !j.paired || (!!j.connected && !_museReconnBusy);
+  }
+  if (j.connected) clearMuseReconnTimers();
+
+  const sc = j.active_scene || {};
+  const scName = String(sc.name || 'normal');
+  const scLabels = { goodnight: '晚安模式', quiet: '临时静音', morning: '早安模式', normal: '日常模式' };
+  if ($('museScenePill')) {
+    const remS = Number(sc.quiet_remaining_s || 0);
+    const remTxt = scName === 'quiet' && remS > 0 ? ` · 剩 ${Math.max(1, Math.ceil(remS / 60))} 分钟` : '';
+    $('museScenePill').className = scName === 'normal' ? 'pill' : 'pill acc';
+    $('museScenePill').innerHTML = '<i></i>' + esc((scLabels[scName] || scName) + remTxt);
+  }
+  document.querySelectorAll('[data-adm-muse-scene]').forEach(btn => {
+    btn.classList.toggle('tint', btn.dataset.admMuseScene === scName);
+  });
+
+  const pol = j.policy || {};
+  const perms = pol.permissions || {};
+  const dnd = pol.night_dnd || {};
+  const pro = pol.proactive_reports || {};
+  const dndState = j.dnd_state || {};
+  let enabledPermCnt = 0;
+  for (const k of _MUSE_PERM_KEYS) {
+    if (perms[k] !== false) enabledPermCnt++;
+  }
+  if (!(silent && _musePolicyDirty)) {
+    for (const k of _MUSE_PERM_KEYS) {
+      const chk = $('musePerm_' + k);
+      const val = perms[k] !== false;
+      if (chk && (!silent || document.activeElement !== chk)) chk.checked = val;
+    }
+    if ($('museDndEn') && (!silent || document.activeElement !== $('museDndEn'))) $('museDndEn').checked = dnd.enabled !== false;
+    if ($('museDndStart') && (!silent || document.activeElement !== $('museDndStart'))) $('museDndStart').value = String(Number.isInteger(dnd.start_hour) ? dnd.start_hour : 23);
+    if ($('museDndEnd') && (!silent || document.activeElement !== $('museDndEnd'))) $('museDndEnd').value = String(Number.isInteger(dnd.end_hour) ? dnd.end_hour : 7);
+    if ($('museDndScreenOff') && (!silent || document.activeElement !== $('museDndScreenOff'))) $('museDndScreenOff').checked = dnd.respect_screen_off !== false;
+    if ($('museDndUrgent') && (!silent || document.activeElement !== $('museDndUrgent'))) $('museDndUrgent').checked = dnd.allow_urgent !== false;
+    if ($('museProEn') && (!silent || document.activeElement !== $('museProEn'))) $('museProEn').checked = pro.enabled !== false;
+    if ($('museProAlarm') && (!silent || document.activeElement !== $('museProAlarm'))) $('museProAlarm').checked = pro.missed_alarm !== false;
+    if ($('museProCheckin') && (!silent || document.activeElement !== $('museProCheckin'))) $('museProCheckin').checked = pro.overdue_checkin !== false;
+    const odSel = $('museProOverdueMin');
+    if (odSel && (!silent || document.activeElement !== odSel)) {
+      const odVal = String(Number.isInteger(pro.overdue_minutes) ? pro.overdue_minutes : 30);
+      if (!Array.from(odSel.options).some(o => o.value === odVal)) {
+        const opt = document.createElement('option');
+        opt.value = odVal;
+        opt.textContent = `超时 ${odVal} 分钟`;
+        odSel.appendChild(opt);
+      }
+      odSel.value = odVal;
+    }
+    if ($('museProMonitor') && (!silent || document.activeElement !== $('museProMonitor'))) $('museProMonitor').checked = pro.server_offline !== false;
+    if ($('museProLight') && (!silent || document.activeElement !== $('museProLight'))) $('museProLight').checked = !!pro.late_night_light;
+    if ($('museProLightHour') && (!silent || document.activeElement !== $('museProLightHour'))) $('museProLightHour').value = String(Number.isInteger(pro.late_night_hour) ? pro.late_night_hour : 23);
+    if ($('museProLightLux') && (!silent || document.activeElement !== $('museProLightLux'))) {
+      const lx = Number(pro.late_night_lux);
+      $('museProLightLux').value = String(Number.isFinite(lx) && lx >= 0.2 ? lx : 1.5);
+    }
+    if (!silent) _musePolicyDirty = false;
+    updateMuseDndEqualWarn();
+  }
+  if ($('musePolicyPill')) {
+    const pPill = $('musePolicyPill');
+    if (plgOff) {
+      pPill.className = 'pill warn';
+      pPill.innerHTML = '<i></i>Muse 未开启';
+    } else if (dndState.active) {
+      pPill.className = 'pill acc';
+      pPill.innerHTML = `<i></i>已授权 ${enabledPermCnt}/${_MUSE_PERM_KEYS.length} · 夜间勿扰生效中`;
+    } else if (dnd.enabled !== false) {
+      pPill.className = 'pill ok';
+      pPill.innerHTML = `<i></i>已授权 ${enabledPermCnt}/${_MUSE_PERM_KEYS.length} · 日间正常播报`;
+    } else {
+      pPill.className = 'pill';
+      pPill.innerHTML = `<i></i>已授权 ${enabledPermCnt}/${_MUSE_PERM_KEYS.length} · 勿扰已关闭`;
+    }
   }
 
   $('museWakeEn').checked = !!j.muse_wake_enabled;
@@ -7995,17 +8239,38 @@ function renderMuse(j, silent) {
 
   const rawInbox = Array.isArray(j.inbox) ? j.inbox : [];
   const terminalReplies = new Set(rawInbox.filter(it => it && it.reply_to && (it.status === 'done' || it.status === 'error')).map(it => it.reply_to));
-  const inbox = rawInbox.filter(it => !(it && it.status === 'running' && it.reply_to && terminalReplies.has(it.reply_to)));
+  const inbox = rawInbox.filter(it => {
+    if (!it) return false;
+    if (it.status === 'running' && it.reply_to && terminalReplies.has(it.reply_to)) return false;
+    if (!it.card && String(it.status || '').toLowerCase() === 'control') return false;
+    const txt = String(it.text || '').trim();
+    if (!it.card && (/^(?:音乐控制[:：]\s*\{|远程调节设备：|已将大屏切换到)/.test(txt) || /^\s*\{[\s\S]*"(?:ok|track|media_mid|mid|cover|play_mode|sleep_session)"\s*:/.test(txt))) return false;
+    return true;
+  });
   if (!inbox.length) {
     $('museInboxList').innerHTML = `<div class="empty">${plgOff ? 'Muse 插件未开启' : '暂无 Muse 对话记录（启用唤醒词后说「你好缪斯 + 任务」即可开始）'}</div>`;
   } else {
+    const stMap = { sent: '已发送', done: '已完成', running: '后台运行中', error: '执行失败', call: '语音通话', notify: '云端主动播报', alarm: '已设提醒', card: '情报卡片', control: '远程控制', home: '家庭联动', report: '已同步手机' };
     $('museInboxList').innerHTML = inbox.map(it => {
       const who = it.role === 'user' ? '我对 Muse 说' : 'Muse 回复 / 通知';
-      const stMap = { sent: '已发送', done: '已完成', running: '后台运行中', error: '执行失败', notify: '云端主动播报', alarm: '已设提醒' };
-      const stTxt = stMap[it.status] || it.status || '';
+      const c = (it.card && typeof it.card === 'object') ? it.card : null;
+      const stTxt = (c && c.badge) ? String(c.badge) : (stMap[it.status] || it.status || '');
       const tm = it.at ? new Date(it.at * 1000).toLocaleString() : '';
-      const cleanTxt = String(it.text || '').replace(/\[\[hatch_widget:[\s\S]*?\]\]/g, '').trim() || String(it.text || '');
-      return `<div class="muse-msg"><div class="muse-msg-hd"><b>${esc(who)}</b>${stTxt ? `<span>· ${esc(stTxt)}</span>` : ''}<span style="margin-left:auto">${esc(tm)}</span></div><div class="muse-msg-txt">${esc(cleanTxt)}</div></div>`;
+      const flags = ((it.urgent || (c && c.urgent)) ? '<span class="muse-msg-tag urgent">紧急</span>' : '')
+        + ((it.silent || (c && c.dnd_silent)) ? '<span class="muse-msg-tag silent">夜间静音</span>' : '');
+      let bodyHtml = '';
+      if (c) {
+        const kpi = (c.metric || c.delta)
+          ? `<div class="muse-msg-kpi">${c.metric ? `<strong>${esc(c.metric)}</strong>` : ''}${c.delta ? `<span class="muse-msg-tag">${esc(c.delta)}</span>` : ''}</div>`
+          : '';
+        const lnk = c.url ? `<a class="muse-msg-link" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.url_label || c.url)}</a>` : '';
+        bodyHtml = `<div class="muse-msg-card"><b>${esc(c.title || '情报卡片')}</b>${kpi}<div class="muse-msg-txt">${esc(c.body || '')}</div>${lnk}</div>`;
+      } else {
+        const sw = _stripAdmMuseWidgets(it.text || '');
+        const cleanTxt = sw.text || (sw.hadWidget ? 'Muse 已生成图表或交互卡片，请在手机 Muse App 查看。' : String(it.text || ''));
+        bodyHtml = `<div class="muse-msg-txt">${esc(cleanTxt)}</div>`;
+      }
+      return `<div class="muse-msg"><div class="muse-msg-hd"><b>${esc(who)}</b>${stTxt ? `<span>· ${esc(stTxt)}</span>` : ''}${flags}<span style="margin-left:auto">${esc(tm)}</span></div>${bodyHtml}</div>`;
     }).join('');
   }
 }
@@ -8115,6 +8380,76 @@ $('btnMuseSaveProxy')?.addEventListener('click', async e => {
     toast('保存代理失败：' + err.message);
   } finally { b.disabled = false; }
 });
+for (const pid of ['musePerm_notify_card', 'musePerm_alarms', 'musePerm_device_status', 'musePerm_device_display', 'musePerm_device_music', 'musePerm_home_read', 'musePerm_home_write', 'museDndEn', 'museDndStart', 'museDndEnd', 'museDndScreenOff', 'museDndUrgent', 'museProEn', 'museProAlarm', 'museProCheckin', 'museProOverdueMin', 'museProMonitor', 'museProLight', 'museProLightHour', 'museProLightLux']) {
+  const el = $(pid);
+  if (el) {
+    el.addEventListener('change', () => { _musePolicyDirty = true; updateMuseDndEqualWarn(); });
+    if (el.tagName === 'INPUT' && el.type !== 'checkbox') el.addEventListener('input', () => { _musePolicyDirty = true; });
+  }
+}
+$('btnMuseSavePolicy')?.addEventListener('click', async e => {
+  const b = e.currentTarget; b.disabled = true;
+  setTestMsg('resMusePolicy', '正在保存 Muse 权限与勿扰设置…', '');
+  const permissions = {};
+  for (const k of ['notify_card', 'alarms', 'device_status', 'device_display', 'device_music', 'home_read', 'home_write']) {
+    const chk = $('musePerm_' + k);
+    permissions[k] = chk ? !!chk.checked : true;
+  }
+  const night_dnd = {
+    enabled: !!$('museDndEn')?.checked,
+    start_hour: Number($('museDndStart')?.value ?? 23),
+    end_hour: Number($('museDndEnd')?.value ?? 7),
+    respect_screen_off: !!$('museDndScreenOff')?.checked,
+    allow_urgent: !!$('museDndUrgent')?.checked,
+  };
+  const luxVal = Number($('museProLightLux')?.value ?? 1.5);
+  const proactive_reports = {
+    enabled: !!$('museProEn')?.checked,
+    missed_alarm: !!$('museProAlarm')?.checked,
+    overdue_checkin: !!$('museProCheckin')?.checked,
+    overdue_minutes: Number($('museProOverdueMin')?.value ?? 30),
+    server_offline: !!$('museProMonitor')?.checked,
+    late_night_light: !!$('museProLight')?.checked,
+    late_night_hour: Number($('museProLightHour')?.value ?? 23),
+    late_night_lux: Number.isFinite(luxVal) ? luxVal : 1.5,
+  };
+  try {
+    const j = await api('api/muse/config', { method: 'POST', json: { permissions, night_dnd, proactive_reports }, timeout: 15000 });
+    _musePolicyDirty = false;
+    renderMuse(j, false);
+    setTestMsg('resMusePolicy', '✓ ' + (j.note || '已保存并实时生效'), 'ok');
+    toast(j.note || 'Muse 权限、勿扰与主动汇报设置已保存');
+  } catch (err) {
+    setTestMsg('resMusePolicy', '✕ ' + err.message, 'bad');
+    toast('保存失败：' + err.message);
+  } finally { b.disabled = (_museData?.plugin_enabled === false); }
+});
+$('btnMuseProactiveTest')?.addEventListener('click', async e => {
+  const b = e.currentTarget; b.disabled = true;
+  setTestMsg('resMuseProTest', '正在发送测试汇报到手机 Muse…', '');
+  try {
+    const j = await api('api/muse/proactive/test', { method: 'POST', json: {}, timeout: 15000 });
+    setTestMsg('resMuseProTest', '✓ ' + (j.note || '已发送'), 'ok');
+    loadMuse(true);
+  } catch (err) {
+    setTestMsg('resMuseProTest', '✕ ' + err.message, 'bad');
+  } finally { b.disabled = (_museData?.plugin_enabled === false); }
+});
+document.querySelectorAll('[data-adm-muse-scene]').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const sc = String(btn.dataset.admMuseScene || '').trim();
+    if (!sc) return;
+    btn.disabled = true;
+    setTestMsg('resMuseScene', '正在切换设备场景…', '');
+    try {
+      const j = await api('api/muse/scene', { method: 'POST', json: { scene: sc }, timeout: 20000 });
+      setTestMsg('resMuseScene', '✓ ' + (j.message || '场景已切换'), 'ok');
+      loadMuse(true);
+    } catch (err) {
+      setTestMsg('resMuseScene', '✕ ' + err.message, 'bad');
+    } finally { btn.disabled = false; }
+  });
+});
 $('btnMusePairStart')?.addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
   try {
@@ -8123,7 +8458,9 @@ $('btnMusePairStart')?.addEventListener('click', async e => {
     toast(j.note || '已开启蓝牙配对');
   } catch (err) {
     toast('开启配对失败：' + err.message);
-    b.disabled = false;
+  } finally {
+    const d = _museData;
+    b.disabled = !!(d && (d.plugin_enabled === false || !d.installed || !d.token_valid || (d.pairing && d.pairing.active)));
   }
 });
 $('btnMusePairStop')?.addEventListener('click', async e => {
@@ -8134,7 +8471,7 @@ $('btnMusePairStop')?.addEventListener('click', async e => {
     toast(j.note || '已停止蓝牙配对');
   } catch (err) {
     toast('停止失败：' + err.message);
-  } finally { b.disabled = false; }
+  } finally { b.disabled = (_museData?.plugin_enabled === false); }
 });
 $('btnMuseUnpair')?.addEventListener('click', async e => {
   if (!confirm('确认解除当前设备与手机 Muse 账号的绑定吗？')) return;
@@ -8146,18 +8483,42 @@ $('btnMuseUnpair')?.addEventListener('click', async e => {
     toast(j.note || '已解除 Muse 配对');
   } catch (err) {
     toast('解绑失败：' + err.message);
-  } finally { b.disabled = false; }
+  } finally { b.disabled = (_museData?.plugin_enabled === false); }
 });
-$('btnMuseRestart')?.addEventListener('click', async e => {
-  const b = e.currentTarget; b.disabled = true;
+async function triggerMuseReconnect() {
+  if (_museReconnBusy) return;
+  const rBtn = $('btnMuseReconnect'), sBtn = $('btnMuseRestart');
+  const origHtml = rBtn ? rBtn.innerHTML : '';
+  clearMuseReconnTimers();
+  _museReconnBusy = true;
+  if (rBtn) { rBtn.disabled = true; rBtn.textContent = '重连中…'; }
+  if (sBtn) sBtn.disabled = true;
   try {
     const j = await api('api/muse/pair', { method: 'POST', json: { action: 'restart' }, timeout: 30000 });
     renderMuse(j, false);
-    toast(j.note || 'Muse 服务已重启');
+    toast(j.note || '已发起重新连接，正在连接云端…');
+    for (const delayMs of [3500, 8000]) {
+      const tid = setTimeout(() => {
+        if (loggedIn && cur === 'cfg' && cfgUi.tab === 'muse' && (!_museData || !_museData.connected)) {
+          loadMuse(true);
+        }
+      }, delayMs);
+      _museReconnTimers.push(tid);
+    }
   } catch (err) {
-    toast('重启失败：' + err.message);
-  } finally { b.disabled = false; }
-});
+    toast('重连失败：' + err.message);
+  } finally {
+    _museReconnBusy = false;
+    if (rBtn) {
+      if (origHtml) rBtn.innerHTML = origHtml;
+      rBtn.disabled = (_museData?.plugin_enabled === false);
+    }
+    if (sBtn) sBtn.disabled = (_museData?.plugin_enabled === false);
+    if (_museData) renderMuse(_museData, true);
+  }
+}
+$('btnMuseReconnect')?.addEventListener('click', triggerMuseReconnect);
+$('btnMuseRestart')?.addEventListener('click', triggerMuseReconnect);
 $('btnMuseInboxClear')?.addEventListener('click', async e => {
   if (!confirm('确认清空全部 Muse 收件箱记录吗？')) return;
   const b = e.currentTarget; b.disabled = true;
@@ -8167,7 +8528,7 @@ $('btnMuseInboxClear')?.addEventListener('click', async e => {
     toast(j.note || '已清空记录');
   } catch (err) {
     toast('清空失败：' + err.message);
-  } finally { b.disabled = false; }
+  } finally { b.disabled = (_museData?.plugin_enabled === false); }
 });
 
 buildNav();

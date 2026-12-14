@@ -408,6 +408,25 @@ def mix_music_into_player(player, out, n: int, state: dict | None = None):
                     st['muted'] = False
                 # Crucial: update level and last_sound so Audio._work runs WebRTC AEC
                 # (process_near + linear wake-word canceller) while music is playing!
+                cref = _hold_meta.get('client')
+                cobj = cref() if callable(cref) else cref
+                muse_call_fn = getattr(cobj, '_muse_call_active', None) if cobj is not None else None
+                duck_target = 0.15 if (callable(muse_call_fn) and muse_call_fn()) else 1.0
+                call_gain = float(st.get('call_gain', 1.0))
+                if abs(duck_target - call_gain) > 1e-4:
+                    dur_s = 0.3 if duck_target < call_gain else 0.8
+                    step = (1.0 / (dur_s * 48000.0)) * m_got
+                    end_g = max(duck_target, call_gain - step) if duck_target < call_gain else min(duck_target, call_gain + step)
+                    if m_got > 1:
+                        ramp_g = np.linspace(call_gain, end_g, m_got, dtype=np.float32)[:, None]
+                        np.multiply(out[:m_got], ramp_g, out=out[:m_got])
+                    else:
+                        np.multiply(out[:m_got], np.float32(end_g), out=out[:m_got])
+                    st['call_gain'] = float(end_g)
+                else:
+                    st['call_gain'] = duck_target
+                    if duck_target < 0.999:
+                        np.multiply(out[:m_got], np.float32(duck_target), out=out[:m_got])
                 flat = out[:m_got].ravel()
                 rms = math.sqrt(float(np.dot(flat, flat)) / flat.size)
                 player.level = rms
@@ -1532,7 +1551,7 @@ def _call_music_fav_or_status(act: str) -> str:
         state_lbl = '正在播放' if st.get('playing') else ('已暂停' if st.get('paused') else '当前曲目')
         who = f'{singer}的《{title}》' if singer else f'《{title}》'
         return json.dumps({'ok': True, 'playing': bool(st.get('playing')), 'paused': bool(st.get('paused')), 'track': trk, 'message': f'{state_lbl}：{who}'}, ensure_ascii=False)
-    if not mid or not re.fullmatch(r'(?:[0-9A-Za-z]{6,24}|(?:sub|fn):[A-Za-z0-9_.:@-]{1,180})', mid):
+    if not mid or not re.fullmatch(r'(?:[0-9A-Za-z]{6,24}|(?:sub|fn|smb):[A-Za-z0-9_.:@-]{1,180})', mid):
         return json.dumps({'ok': False, 'error': '当前没有正在播放可收藏的 QQ 音乐或 NAS 歌曲'}, ensure_ascii=False)
     on_flag = (act != 'unfav')
     res_raw = _call_qqmusic_api('/api/music/fav', {'mid': mid, 'on': on_flag})
@@ -1580,10 +1599,16 @@ def _call_music_play_unified(args_: dict) -> str:
         return _call_qqmusic_api('/api/music/sleep_session', {'action': 'extend', 'minutes': timer.get('minutes', 30)})
     if q_clean in _SLEEP_START_WORDS or q_clean in _SLEEP_SOUND_WORDS or q_clean in _SLEEP_COMBO_WORDS:
         sound = 'last' if q_clean in _SLEEP_START_WORDS else q_arg
-        return _call_qqmusic_api('/api/music/sleep_session', {'action': 'start', 'sound': sound, **timer})
+        body = {'action': 'start', 'sound': sound, **timer}
+        if isinstance(args_.get('volume'), int) and not isinstance(args_.get('volume'), bool) and 0 <= args_['volume'] <= 100:
+            body['volume'] = args_['volume']
+        return _call_qqmusic_api('/api/music/sleep_session', body)
     if timer:
         try:
-            s_raw = _call_qqmusic_api('/api/music/sleep_session', {'action': 'start', 'sound': q_arg, **timer})
+            body = {'action': 'start', 'sound': q_arg, **timer}
+            if isinstance(args_.get('volume'), int) and not isinstance(args_.get('volume'), bool) and 0 <= args_['volume'] <= 100:
+                body['volume'] = args_['volume']
+            s_raw = _call_qqmusic_api('/api/music/sleep_session', body)
             s_obj = json.loads(s_raw)
             if isinstance(s_obj, dict) and s_obj.get('ok'):
                 return s_raw

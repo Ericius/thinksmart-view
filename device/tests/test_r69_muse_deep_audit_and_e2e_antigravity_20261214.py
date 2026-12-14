@@ -1,0 +1,831 @@
+#!/opt/thinksmart/client/current/.venv/bin/python
+"""r69 (Antigravity, 2026-12-14): Deep audit fixes & end-to-end hardening across Muse ecosystem."""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import time
+import types
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+
+try:
+    import aiohttp
+    from aiohttp import web as aiohttp_web
+    from aiohttp.test_utils import TestClient, TestServer
+except ImportError:
+    aiohttp = None
+    aiohttp_web = None
+    TestClient = None
+    TestServer = None
+
+TESTS_DIR = Path(__file__).resolve().parent
+DEV_DIR = TESTS_DIR.parent
+IS_REPO = (DEV_DIR / 'home' / 'thinksmart-home.py').is_file()
+SYS_BIN = (DEV_DIR / 'system' / 'bin') if IS_REPO else Path('/usr/local/bin')
+SYS_SBIN = (DEV_DIR / 'system' / 'sbin') if IS_REPO else Path('/usr/local/sbin')
+KIOSK_DIR = (DEV_DIR / 'kiosk') if IS_REPO else Path('/usr/local/bin')
+CLIENT_ROOT = (
+    (DEV_DIR / 'xiaozhi-client')
+    if IS_REPO
+    else (
+        Path('/opt/thinksmart/client/1.0.0-self')
+        if Path('/opt/thinksmart/client/1.0.0-self').is_dir()
+        else Path('/opt/thinksmart/client/current')
+    )
+)
+HUB_ROOT = (
+    (DEV_DIR / 'xiaozhi-hub' / 'main' / 'xiaozhi-server')
+    if IS_REPO
+    else Path('/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server')
+)
+HOME_PY = (DEV_DIR / 'home' / 'thinksmart-home.py') if IS_REPO else Path('/usr/local/bin/thinksmart-home.py')
+ADMIN_PY = (DEV_DIR / 'admin' / 'thinksmart-admin.py') if IS_REPO else Path('/usr/local/bin/thinksmart-admin.py')
+MONITOR_PY = (DEV_DIR / 'monitor' / 'thinksmart-monitor.py') if IS_REPO else Path('/usr/local/bin/thinksmart-monitor.py')
+DISPLAY_PY = (DEV_DIR / 'kiosk' / 'thinksmart_display.py') if IS_REPO else Path('/usr/local/bin/thinksmart_display.py')
+HOME_HTML = (DEV_DIR / 'home' / 'web' / 'index.html') if IS_REPO else Path('/usr/local/share/thinksmart-home/index.html')
+STUDY_JS = (DEV_DIR / 'home' / 'web' / 'study_tools.js') if IS_REPO else Path('/usr/local/share/thinksmart-home/study_tools.js')
+ADMIN_HTML = (DEV_DIR / 'admin' / 'web' / 'index.html') if IS_REPO else Path('/usr/local/share/thinksmart-admin/index.html')
+COMMANDS_D = (DEV_DIR / 'configs' / 'etc' / 'musegadget' / 'commands.d') if IS_REPO else Path('/etc/musegadget/commands.d')
+VOICE_SBIN = (DEV_DIR / 'system' / 'sbin' / 'thinksmart-muse-voice') if IS_REPO else Path('/usr/local/sbin/thinksmart-muse-voice')
+
+for _p in (str(SYS_BIN), str(KIOSK_DIR), str(CLIENT_ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+
+def _load_mod(name: str, path: Path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+class PolicyDisplayMonitorHookTests(unittest.TestCase):
+    def test_policy_float_lux_quiet_dnd_and_balanced_widgets(self):
+        import thinksmart_muse_policy as mp
+
+        with tempfile.TemporaryDirectory() as td:
+            pol_p = Path(td) / 'policy.json'
+            self.assertEqual(mp.DEFAULT_PROACTIVE_REPORTS['late_night_lux'], 1.5)
+            saved = mp.save_policy({'proactive_reports': {'late_night_lux': 0.5}}, path=pol_p)
+            self.assertEqual(saved['proactive_reports']['late_night_lux'], 0.5)
+            for bad_lux in (0.1, 501.0, float('nan'), True, 'bad'):
+                with self.assertRaises(ValueError):
+                    mp.save_policy({'proactive_reports': {'late_night_lux': bad_lux}}, path=pol_p)
+
+            class FakeQuietClient:
+                screen_phase = 'blank'
+                screen_night = True
+                _active_scene = {'name': 'quiet'}
+                _quiet_until = time.monotonic() + 180.0
+
+            fc = FakeQuietClient()
+            day_pol = {'permissions': {}, 'night_dnd': {'enabled': True, 'start_hour': 23, 'end_hour': 7, 'respect_screen_off': True, 'allow_urgent': True}, 'proactive_reports': {}}
+            dt_day = datetime(2026, 12, 14, 14, 0, tzinfo=timezone.utc)
+            res_ign = mp.evaluate_dnd(fc, policy=day_pol, now_dt=dt_day, ignore_screen=True)
+            self.assertTrue(res_ign['active'])
+            self.assertEqual(res_ign['reason'], 'quiet_scene')
+            self.assertFalse(res_ign['screen_sleeping'])
+
+            nested = '前缀 [[hatch_widget:{"a":[1,2,{"b":[3,4]}],"s":"escaped ] bracket"}]] 正文回复'
+            cleaned_w, had_w = mp.strip_hatch_widgets(nested)
+            self.assertTrue(had_w)
+            self.assertIn('前缀', cleaned_w)
+            self.assertIn('正文回复', cleaned_w)
+            self.assertNotIn('hatch_widget', cleaned_w)
+
+    def test_display_screen_on_fallback(self):
+        td = _load_mod('thinksmart_display_r69', DISPLAY_PY)
+
+        with tempfile.TemporaryDirectory() as tdir:
+            tp = Path(tdir)
+            hint_p = tp / 'hint.json'
+            mode_p = tp / 'mode.json'
+            als_p = tp / 'als'
+            bl_p = tp / 'missing_bl'
+            als_p.write_text('10.0', encoding='utf-8')
+            mode_p.write_text(json.dumps({'auto': False}), encoding='utf-8')
+
+            async def _mk():
+                return td.DisplayControl(hint=hint_p, mode=mode_p, als=als_p, backlight=bl_p)
+
+            ctl = asyncio.run(_mk())
+            hint_p.write_text(json.dumps({'dim': True}), encoding='utf-8')
+            snap_dim, _ = ctl._snapshot_with_hint()
+            hint_p.write_text(json.dumps({'dim': False}), encoding='utf-8')
+            snap_on, _ = ctl._snapshot_with_hint()
+        self.assertFalse(snap_dim['screen_on'])
+        self.assertTrue(snap_on['screen_on'])
+
+    @unittest.skipIf(aiohttp is None, 'aiohttp required')
+    def test_monitor_badge_inline_fields(self):
+        mon_mod = _load_mod('thinksmart_monitor_r69', MONITOR_PY)
+        with tempfile.TemporaryDirectory() as td:
+            assets_p = Path(td)
+            (assets_p / 'servers.json').write_text(json.dumps([{'id': 1, 'name': '东京VPS'}, {'id': 2, 'name': '家用NAS'}]), encoding='utf-8')
+            (assets_p / 'traffic.json').write_text('{}', encoding='utf-8')
+
+            async def _run_mon():
+                mon = mon_mod.Monitor(assets_p, state_dir=assets_p, auto_discover=False)
+                mon.servers = [{'id': 1, 'name': '东京VPS', 'alive': False}, {'id': 2, 'name': '家用NAS', 'alive': True}]
+                mon.received_at = time.monotonic()
+                return mon.compute_badge()
+
+            badge = asyncio.run(_run_mon())
+        self.assertTrue(badge['bad'])
+        self.assertIn('东京VPS', badge['offline_names'])
+        self.assertIn('alert_kind', badge)
+        self.assertIn('probe_fresh', badge)
+
+    def test_muse_hook_strict_json_fail_fast_fail_closed_and_descriptors(self):
+        hook = _load_mod('thinksmart_muse_hook_r69', SYS_BIN / 'thinksmart-muse-hook')
+        # Strict JSON rejects NaN/Infinity
+        with mock.patch.object(sys, 'stdin', io.StringIO('{"volume": NaN}')):
+            with self.assertRaises(ValueError):
+                hook._read_stdin_json()
+
+        # _post_local_json fails fast with st == 0 when hook.sock missing and THINKSMART_CLIENT_HTTP unset
+        env_no_http = {k: v for k, v in os.environ.items() if k != 'THINKSMART_CLIENT_HTTP'}
+        with mock.patch.object(hook, 'DEFAULT_HOOK_SOCK', '/nonexistent/hook_r69.sock'), \
+                mock.patch.dict(os.environ, env_no_http, clear=True):
+            st_off, out_off = hook._post_local_json('/api/voice/say', {'text': 'hi'})
+            self.assertEqual(st_off, 0)
+            self.assertIn('unavailable', out_off['error'])
+
+        # _cmd_notify does NOT mark logged=True when client returns st == 0
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(hook, '_post_local_json', return_value=(0, {'ok': False, 'error': 'offline'})), \
+                    mock.patch.object(hook, '_plugin_enabled', return_value=True), \
+                    mock.patch.object(hook, '_append_inbox') as log_mock:
+                rc, out = hook._cmd_notify({'text': '测试离线不落盘'})
+                self.assertEqual(rc, 1)
+                self.assertFalse(out['ok'])
+                self.assertFalse(out['logged'])
+                log_mock.assert_not_called()
+
+            # _cmd_music forwards sleep_minutes/sleep_until & bounded _cmd_schedule rejects huge grid
+            with mock.patch.object(hook, '_post_local_json', return_value=(200, {'ok': True})) as post_mock, \
+                    mock.patch.object(hook, '_plugin_enabled', return_value=True):
+                rc_m, _ = hook._SUBCMDS['device_music']({'action': 'play', 'query': '夜曲', 'sleep_minutes': 20, 'sleep_until': '23:00'})
+                self.assertEqual(rc_m, 0)
+                self.assertEqual(post_mock.call_args[0][1]['sleep_minutes'], 20)
+                self.assertEqual(post_mock.call_args[0][1]['sleep_until'], '23:00')
+
+                huge_grid = {'1': ['数学'] * 1200}
+                rc_g, out_g = hook._SUBCMDS['home_schedule']({'action': 'import_grid', 'kid': 'kid1', 'grid': huge_grid})
+                self.assertEqual(rc_g, 1)
+                self.assertFalse(out_g['ok'])
+
+                rc_c0, _ = hook._SUBCMDS['home_checkin']({'action': 'update', 'id': 'c1', 'cyc': 'daily', 'days': 0})
+                self.assertEqual(rc_c0, 0)
+                self.assertEqual(post_mock.call_args[0][1]['days'], 0)
+                rc_cc, _ = hook._SUBCMDS['home_checkin']({'action': 'update', 'id': 'c1', 'cyc': 'course', 'days': 0})
+                self.assertEqual(rc_cc, 1)
+                rc_c1, _ = hook._SUBCMDS['home_checkin']({'action': 'update', 'id': 'c1', 'cyc': 'daily', 'days': 1})
+                self.assertEqual(rc_c1, 1)
+
+        # _cmd_time returns date & weekday_cn
+        rc_t, out_t = hook._cmd_time({})
+        self.assertEqual(rc_t, 0)
+        self.assertIn('date', out_t)
+        self.assertIn('weekday_cn', out_t)
+
+        # Descriptors checks
+        m_desc = json.loads((COMMANDS_D / 'thinksmart.device.music.json').read_text('utf-8'))
+        s_desc = json.loads((COMMANDS_D / 'thinksmart.device.scene.json').read_text('utf-8'))
+        n_desc = json.loads((COMMANDS_D / 'thinksmart.device.navigate.json').read_text('utf-8'))
+        self.assertEqual(m_desc['timeout_ms'], 20000)
+        self.assertEqual(s_desc['timeout_ms'], 20000)
+        self.assertIn('schedule', n_desc['required']['page']['description'])
+        self.assertIn('schedule', n_desc['optional']['query']['description'])
+
+
+class ClientHooksVoiceProactiveTests(unittest.TestCase):
+    @unittest.skipIf(aiohttp is None, 'aiohttp required')
+    def test_music_display_schedule_checkin_scene_hooks_and_web_routes(self):
+        from thinksmart_client import bridge as _bridge, web as client_web
+
+        async def _run():
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                pol_p = td_p / 'pol.json'
+                pol = client_web.muse_api._muse_policy()
+                assert pol is not None
+                pol.save_policy({'permissions': {k: True for k in pol.PERMISSION_IDS}, 'night_dnd': {'enabled': False}}, path=pol_p)
+                plg_state = {'muse': True, 'qqmusic': True, 'alarms': True, 'schedule': True, 'checkins': True}
+
+                async def _mock_music_app():
+                    app = aiohttp_web.Application()
+
+                    async def st_ep(_req):
+                        return aiohttp_web.json_response({'ok': True, 'playing': True, 'play_mode': 'single', 'sleep': {'remaining': 120}})
+
+                    app.router.add_get('/api/music/status', st_ep)
+                    app.router.add_post('/api/music/fav', lambda _r: aiohttp_web.json_response({'ok': False, 'error': '未登录QQ音乐'}, status=401))
+                    return app
+
+                sched_state = {
+                    'kids': [
+                        {'id': 'kid1', 'name': '萌萌', 'periods': 7, 'am_periods': 4, 'has_sat': False, 'grid': {**{str(d): [''] * 9 for d in range(1, 7)}, '1': ['语文', '数学'] + [''] * 7}},
+                        {'id': 'kid2', 'name': '萌宝', 'periods': 6, 'am_periods': 4, 'has_sat': False, 'grid': {**{str(d): [''] * 9 for d in range(1, 7)}, '1': ['英语'] + [''] * 8}},
+                    ]
+                }
+                checkins_state = {
+                    'today': '2026-12-14',
+                    'done': 0,
+                    'total': 1,
+                    'pending': 1,
+                    'due_now': 1,
+                    'items': [
+                        {'id': 'c1', 'title': '维生素', 'who': '大宝', 'cat': 'med', 'enabled': True, 'active_today': True, 'times': ['08:30']},
+                        {'id': 'c2', 'title': '停用钙片', 'who': '大宝', 'cat': 'med', 'enabled': False, 'active_today': True, 'times': ['08:00']},
+                    ],
+                    'today_log': {},
+                    'due_map': {'c1|08:30': True},
+                }
+
+                async def _mock_home_app():
+                    app = aiohttp_web.Application()
+
+                    async def h_sched(req):
+                        if req.method == 'GET':
+                            return aiohttp_web.json_response({'ok': True, **sched_state})
+                        body = await req.json()
+                        act = body.get('action')
+                        kd = sched_state['kids'][0 if body.get('kid', 'kid1') == 'kid1' else 1]
+                        if act == 'set_cell':
+                            kd['grid'].setdefault(str(body['day']), [''] * 9)[int(body['period'])] = body.get('subject', '')
+                        elif act == 'update_kid':
+                            for k in ('periods', 'am_periods', 'has_sat', 'grid', 'name'):
+                                if k in body:
+                                    kd[k] = body[k]
+                        return aiohttp_web.json_response({'ok': True, **sched_state})
+
+                    async def h_chk(req):
+                        if req.method == 'GET':
+                            return aiohttp_web.json_response({'ok': True, **checkins_state})
+                        body = await req.json()
+                        if body.get('action') == 'punch':
+                            checkins_state['today_log'][f"{body['id']}|{body['slot']}"] = '08:35'
+                            checkins_state['done'] = 1
+                        return aiohttp_web.json_response({'ok': True, **checkins_state})
+
+                    app.router.add_get('/api/home/schedules', h_sched)
+                    app.router.add_post('/api/home/schedules', h_sched)
+                    app.router.add_get('/api/home/checkins', h_chk)
+                    app.router.add_post('/api/home/checkins', h_chk)
+                    app.router.add_get('/api/home/weather', lambda _r: aiohttp_web.json_response({'ok': True, 'city': '呼和浩特', 'now': {'text': '晴', 'temp': '5'}}))
+                    return app
+
+                m_srv = TestServer(await _mock_music_app())
+                h_srv = TestServer(await _mock_home_app())
+                await m_srv.start_server()
+                await h_srv.start_server()
+                calls: list[tuple[str, object]] = []
+
+                class FakeClient:
+                    cfg = {'port': 8090}
+                    state = 'idle'
+                    screen_phase = 'blank'
+                    screen_night = False
+                    volume = 60
+                    keys = types.SimpleNamespace(mic_on=True)
+                    ptt_held = False
+                    events = types.SimpleNamespace(queues=set(), publish=lambda *_a: None)
+                    screen = types.SimpleNamespace(blank_now=lambda: calls.append(('blank_now', None)), poke=lambda: calls.append(('poke', None)))
+                    voice = types.SimpleNamespace(status=lambda: {'ok': True})
+
+                    async def control_display(self, **kw):
+                        calls.append(('control_display', kw))
+                        if kw.get('power') == 'on':
+                            self.screen_phase = 'awake'
+                        return {'power': self.screen_phase}
+
+                    async def preview_screensaver(self, style='classic'):
+                        calls.append(('preview_screensaver', (style, self.screen_phase)))
+                        self.screen_phase = 'saver'
+                        return {'phase': 'saver', 'style': style, 'night': False}
+
+                    async def wake_screensaver(self):
+                        calls.append(('wake_screensaver', None))
+
+                    async def device_volume(self):
+                        return self.volume
+
+                    async def set_volume(self, v, src=''):
+                        self.volume = v
+                        calls.append(('set_volume', (v, src)))
+                        return v
+
+                    async def say_internal(self, text, tag='', from_duck=False):
+                        calls.append(('say', (text, tag)))
+                        return True
+
+                    async def create_alarm(self, **kw):
+                        calls.append(('create_alarm', kw))
+                        return {'id': 1, **kw}
+
+                    def cancel_internal_say(self, *_a):
+                        return 0
+
+                    async def end(self, *_a):
+                        pass
+
+                    async def abort(self, *_a):
+                        pass
+
+                    async def ptt_start(self, *_a):
+                        pass
+
+                    async def ptt_stop(self, *_a):
+                        pass
+
+                fc = FakeClient()
+                def _fake_dispatch(name, args):
+                    if name == 'self.music.control' and (args or {}).get('action') == 'fav':
+                        return json.dumps({'ok': False, 'error': '未登录QQ音乐'})
+                    return json.dumps({'ok': True, 'name': name, 'args': args})
+
+                try:
+                    with mock.patch.dict(os.environ, {
+                        'THINKSMART_MUSE_POLICY_FILE': str(pol_p),
+                        'THINKSMART_HOME_URL': f'http://127.0.0.1:{h_srv.port}',
+                        'THINKSMART_QQMUSIC_URL': f'http://127.0.0.1:{m_srv.port}',
+                    }), \
+                            mock.patch.object(client_web._plugins, 'is_plugin_enabled', side_effect=lambda p: plg_state.get(p, True)), \
+                            mock.patch.object(_bridge, 'dispatch_ecosystem_tool', side_effect=_fake_dispatch):
+                        pol.invalidate_cache()
+                        hk_app = client_web.make_muse_hook_app(fc)
+                        async with TestClient(TestServer(hk_app)) as hk:
+                            # 1. device.music status exposes mode & sleep; invalid ambient & sleep_timer 400; fav 400
+                            ms = await hk.post('/device/music', json={'action': 'status'})
+                            self.assertEqual(ms.status, 200)
+                            msj = await ms.json()
+                            self.assertEqual(msj['mode'], 'single')
+                            self.assertEqual((await hk.post('/device/music', json={'action': 'ambient', 'ambient': 'thunder'})).status, 400)
+                            self.assertEqual((await hk.post('/device/music', json={'action': 'sleep_timer'})).status, 400)
+                            self.assertEqual((await hk.post('/device/music', json={'action': 'fav'})).status, 400)
+
+                            # 2. device.display powers on before previewing classic saver when screen was blank
+                            dd = await hk.post('/device/display', json={'screensaver': 'classic'})
+                            self.assertEqual(dd.status, 200)
+                            self.assertIn(('preview_screensaver', ('classic', 'awake')), calls)
+
+                            # 3. home.schedule Sunday list 200, auto-expand periods & has_sat, ambiguous kid 409
+                            s_sun = await hk.post('/home/schedule', json={'action': 'list', 'kid': '萌萌', 'day': '周日'})
+                            self.assertEqual(s_sun.status, 200)
+                            s_sun_j = await s_sun.json()
+                            self.assertEqual(s_sun_j['summary'], '周日无课')
+                            self.assertEqual(s_sun_j['kids'][0]['grid'], {'7': []})
+                            self.assertEqual((await hk.post('/home/schedule', json={'action': 'list', 'kid': '萌'})).status, 409)
+                            s_sat = await hk.post('/home/schedule', json={'action': 'set_cell', 'kid': '萌萌', 'day': '周六', 'period': 8, 'subject': '奥数'})
+                            self.assertEqual(s_sat.status, 200)
+                            self.assertEqual(sched_state['kids'][0]['periods'], 8)
+                            self.assertTrue(sched_state['kids'][0]['has_sat'])
+
+                            # 4. home.checkin fuzzy slot '早' -> '08:30', disabled 400, bad update times 400, daily days=0 OK
+                            cp = await hk.post('/home/checkin', json={'action': 'punch', 'keyword': '维生素', 'slot': '早'})
+                            self.assertEqual(cp.status, 200)
+                            self.assertEqual((await cp.json())['slot'], '08:30')
+                            self.assertEqual((await hk.post('/home/checkin', json={'action': 'punch', 'id': 'c2'})).status, 400)
+                            self.assertEqual((await hk.post('/home/checkin', json={'action': 'update', 'id': 'c1', 'times': ['25:99']})).status, 400)
+                            self.assertEqual((await hk.post('/home/checkin', json={'action': 'update', 'id': 'c1', 'cyc': 'daily', 'days': 0})).status, 200)
+
+                            # 5. device.scene validation before mutation & goodnight volume passthrough
+                            bad_sc = await hk.post('/device/scene', json={'scene': 'quiet', 'minutes': -5})
+                            self.assertEqual(bad_sc.status, 400)
+                            gn = await hk.post('/device/scene', json={'scene': 'goodnight', 'minutes': 15, 'sound': '雨声', 'volume': 28})
+                            self.assertEqual(gn.status, 200)
+
+                        # 6. client web POST /api/muse/scene & timer default label
+                        with mock.patch.object(client_web, '_make_client_display', return_value=None):
+                            w_app = client_web.make_app(fc, display_ctl=None)
+                            async with TestClient(TestServer(w_app)) as wc:
+                                hdr = {'Host': '127.0.0.1:8090', 'Origin': 'http://127.0.0.1:8090'}
+                                rs = await wc.post('/api/muse/scene', json={'scene': 'normal'}, headers=hdr)
+                                self.assertEqual(rs.status, 200)
+                                self.assertEqual((await rs.json())['scene'], 'normal')
+                                ra = await wc.post('/api/alarms/create', json={'kind': 'timer', 'minutes': 3}, headers=hdr)
+                                self.assertEqual(ra.status, 200)
+                                self.assertEqual((await ra.json())['item']['label'], '倒计时')
+                finally:
+                    await h_srv.close()
+                    await m_srv.close()
+
+        asyncio.run(_run())
+
+    @unittest.skipIf(aiohttp is None, 'aiohttp required')
+    def test_proactive_reporter_optimizations_and_persistence(self):
+        from thinksmart_client import muse_api, muse_proactive
+
+        async def _run():
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                pol_p = td_p / 'pol.json'
+                sent_p = td_p / 'proactive_sent.json'
+                pol = muse_api._muse_policy()
+                assert pol is not None
+                pol.save_policy({
+                    'proactive_reports': {
+                        'enabled': True, 'missed_alarm': True, 'overdue_checkin': True,
+                        'overdue_minutes': 20, 'server_offline': True,
+                        'late_night_light': True, 'late_night_hour': 22, 'late_night_lux': 1.5,
+                    },
+                }, path=pol_p)
+
+                pushes: list[tuple[str, str]] = []
+                state_hits = [0]
+
+                async def _mock_home():
+                    app = aiohttp_web.Application()
+                    app.router.add_get('/api/home/checkins', lambda _r: aiohttp_web.json_response({
+                        'ok': True,
+                        'today': '2026-12-14',
+                        'items': [
+                            {'id': 'c1', 'title': '益生菌', 'who': '大宝', 'enabled': True, 'active_today': True, 'times': ['08:00']},
+                            {'id': 'c2', 'title': '跳绳', 'who': '二宝', 'enabled': True, 'active_today': True, 'times': ['08:10']},
+                        ],
+                        'today_log': {},
+                        'due_map': {'c1|08:00': True, 'c2|08:10': True},
+                    }))
+                    return app
+
+                async def _mock_mon():
+                    app = aiohttp_web.Application()
+                    app.router.add_get('/api/badge', lambda _r: aiohttp_web.json_response({
+                        'ok': True, 'bad': True, 'text': '1离线', 'offline_names': ['美国节点'], 'alert_kind': 'offline', 'probe_fresh': True,
+                    }))
+
+                    async def _st(_r):
+                        state_hits[0] += 1
+                        return aiohttp_web.json_response({'servers': []})
+
+                    app.router.add_get('/api/state', _st)
+                    return app
+
+                h_srv = TestServer(await _mock_home())
+                m_srv = TestServer(await _mock_mon())
+                await h_srv.start_server()
+                await m_srv.start_server()
+                try:
+                    fc = types.SimpleNamespace(display=types.SimpleNamespace(snapshot=lambda: {'lux': 3.2}))
+
+                    async def fake_push(_cli, txt: str, *, category: str = 'report', **_kw):
+                        pushes.append((category, txt))
+                        return 200, {'ok': True}
+
+                    with mock.patch.dict(os.environ, {'THINKSMART_MUSE_POLICY_FILE': str(pol_p), 'THINKSMART_MUSE_PROACTIVE_SENT': str(sent_p)}), \
+                            mock.patch.object(muse_proactive.plugins, 'is_plugin_enabled', return_value=True), \
+                            mock.patch.object(muse_proactive.muse_api, 'push_report', side_effect=fake_push):
+                        pol.invalidate_cache()
+                        rep = muse_proactive.MuseProactiveReporter(fc, home_url=f'http://127.0.0.1:{h_srv.port}', monitor_url=f'http://127.0.0.1:{m_srv.port}')
+                        # 1. timer label & started fallback persisted to proactive_sent.json
+                        self.assertTrue(await rep.notify_missed_alarm([{'id': 9, 'kind': 'timer'}], 1797100123.0))
+                        self.assertIn('倒计时', pushes[-1][1])
+                        rep2 = muse_proactive.MuseProactiveReporter(fc, home_url=f'http://127.0.0.1:{h_srv.port}', monitor_url=f'http://127.0.0.1:{m_srv.port}')
+                        self.assertFalse(await rep2.notify_missed_alarm([{'id': 9, 'kind': 'timer'}], 1797100123.0))
+
+                        # 2. batched checkins + inline monitor offline_names (0 calls to /api/state)
+                        rep._last_push_mono = 0.0
+                        async with aiohttp.ClientSession() as sess:
+                            self.assertEqual(await rep.check_overdue_checkins(sess, datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)), 2)
+                            self.assertIn('共 2 项', pushes[-1][1])
+                            self.assertEqual(await rep.check_monitor_alert(sess), 1)
+                            self.assertEqual(state_hits[0], 0)
+                            self.assertIn('美国节点', pushes[-1][1])
+
+                        # 3. late_night_hour window (22 & 0) & lux 1-decimal formatting (< 10)
+                        rep._last_push_mono = 0.0
+                        rep._light_hits = 0
+                        dt_night22 = datetime(2026, 12, 14, 22, 30, tzinfo=timezone.utc)
+                        self.assertEqual(await rep.check_late_night_light(dt_night22), 0)
+                        self.assertEqual(await rep.check_late_night_light(dt_night22), 1)
+                        self.assertIn('3.2 lux', pushes[-1][1])
+                        rep._last_push_mono = 0.0
+                        rep._light_hits = 0
+                        dt_mid = datetime(2026, 12, 14, 0, 30, tzinfo=timezone.utc)
+                        with mock.patch.object(rep, '_policy_cfg', return_value={'enabled': True, 'late_night_light': True, 'late_night_hour': 0, 'late_night_lux': 1.5}):
+                            self.assertEqual(await rep.check_late_night_light(dt_mid), 0)
+                            self.assertEqual(await rep.check_late_night_light(dt_mid), 1)
+                            self.assertIn('00:00', pushes[-1][1])
+                        await rep.aclose()
+                        await rep2.aclose()
+                finally:
+                    await m_srv.close()
+                    await h_srv.close()
+
+        asyncio.run(_run())
+
+    def test_voice_and_hub_bridge_balanced_widget_strip(self):
+        v_src = VOICE_SBIN.read_text('utf-8')
+        for marker in ('cur_resp_id', 'attempt_conn_task', 'cur_state[0] = "listening"'):
+            self.assertIn(marker, v_src)
+        if str(HUB_ROOT) not in sys.path:
+            sys.path.insert(0, str(HUB_ROOT))
+        try:
+            from core.agent import muse_bridge as mb
+        except Exception:
+            # Verify source directly if optional hub deps absent
+            mb_src = (HUB_ROOT / 'core' / 'agent' / 'muse_bridge.py').read_text('utf-8')
+            self.assertIn('def _strip_hatch_widgets', mb_src)
+            return
+        res = mb.clean_for_display('前缀 [[hatch_widget:{"nested":[[1,2]],"text":"]"}]]')
+        self.assertEqual(res, '前缀')
+        self.assertIn('手机 Muse App', mb.clean_for_display('[[hatch_widget:{"k":[1]}]]'))
+
+
+class HomeAdminAndUiContractTests(unittest.TestCase):
+    @unittest.skipIf(aiohttp is None, 'aiohttp required')
+    def test_home_countdown_strict_id_checkin_cat_and_scene_proxy(self):
+        hm = _load_mod('thinksmart_home_r69', HOME_PY)
+
+        async def _run():
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                plg_p = td_p / 'plugins.json'
+                plg_p.write_text(json.dumps({'version': 1, 'plugins': {'muse': True, 'countdown': True, 'checkins': True, 'schedule': True}}), encoding='utf-8')
+                fake_c = aiohttp_web.Application()
+                reconn_state = {'busy': False}
+                fake_c.router.add_post('/api/muse/scene', lambda _r: aiohttp_web.json_response({'ok': True, 'scene': 'normal'}))
+
+                async def c_reconn(_r):
+                    if reconn_state['busy']:
+                        return aiohttp_web.json_response({'ok': False, 'busy': True, 'retry_after': 9, 'error': '刚发起重连'}, status=429)
+                    return aiohttp_web.json_response({'ok': True, 'note': '已发起重新连接'})
+
+                fake_c.router.add_post('/api/muse/reconnect', c_reconn)
+                c_srv = TestServer(fake_c)
+                await c_srv.start_server()
+                try:
+                    with mock.patch.dict(os.environ, {'THINKSMART_PLUGINS_FILE': str(plg_p), 'HOME_CLIENT_URL': f'http://127.0.0.1:{c_srv.port}'}), \
+                            mock.patch.object(hm, 'CLIENT_API', f'http://127.0.0.1:{c_srv.port}'):
+                        h_app = hm.make_app(hm.Inbox(td_p / 'msg.json'), hm.CountdownStore(td_p / 'cd.json'))
+                        async with TestClient(TestServer(h_app)) as cli:
+                            hdr = {'Host': '127.0.0.1:8095'}
+                            tool_hdr = {'Host': '127.0.0.1:8095', 'X-TS-Internal': '1'}
+                            # 1. Countdown bad explicit ID never falls back to title
+                            await cli.post('/api/home/countdowns/tool', headers=tool_hdr, json={'action': 'add', 'title': '开学', 'date': '2027-09-01'})
+                            bad_del = await cli.post('/api/home/countdowns/tool', headers=tool_hdr, json={'action': 'delete', 'id': 'bad999', 'title': '开学'})
+                            self.assertFalse((await bad_del.json())['ok'])
+                            cds = (await (await cli.get('/api/home/countdowns', headers=hdr)).json())['items']
+                            cid = cds[0]['id']
+                            upd = await cli.post('/api/home/countdowns/tool', headers=tool_hdr, json={'action': 'update', 'id': cid, 'date': '2027-09-02'})
+                            self.assertTrue((await upd.json())['ok'])
+                            # 2. Checkin update preserves existing 'vit' category when omitted (even on title without '维')
+                            c_add = await (await cli.post('/api/home/checkins', headers=hdr, json={'action': 'create', 'title': '每日记录', 'cat': 'vit', 'times': ['18:00']})).json()
+                            chk_id = c_add['items'][-1]['id']
+                            c_upd = await (await cli.post('/api/home/checkins', headers=hdr, json={'action': 'update', 'id': chk_id, 'days': 14})).json()
+                            upd_it = next(x for x in c_upd['items'] if x['id'] == chk_id)
+                            self.assertEqual(upd_it['cat'], 'vit')
+                            # 3. Schedules version & /api/home/muse/scene proxy
+                            st1 = await (await cli.get('/api/home/state', headers=hdr)).json()
+                            v1 = st1['schedules_ver']
+                            await cli.post('/api/home/schedules', headers=hdr, json={'action': 'set_cell', 'kid': 'kid1', 'day': '1', 'period': 0, 'subject': '物理'})
+                            st2 = await (await cli.get('/api/home/state', headers=hdr)).json()
+                            self.assertGreater(st2['schedules_ver'], v1)
+                            sc = await cli.post('/api/home/muse/scene', headers=hdr, json={'scene': 'normal'})
+                            self.assertEqual(sc.status, 200)
+                            # 4. /api/home/muse/reconnect proxy (200 & 429 cooldown propagation)
+                            rc1 = await cli.post('/api/home/muse/reconnect', headers=hdr, json={})
+                            self.assertEqual(rc1.status, 200)
+                            self.assertTrue((await rc1.json())['ok'])
+                            reconn_state['busy'] = True
+                            rc2 = await cli.post('/api/home/muse/reconnect', headers=hdr, json={})
+                            self.assertEqual(rc2.status, 429)
+                            self.assertEqual((await rc2.json())['retry_after'], 9)
+                finally:
+                    await c_srv.close()
+
+        asyncio.run(_run())
+
+    @unittest.skipIf(aiohttp is None, 'aiohttp required')
+    def test_admin_inbox_prefilter_atomic_config_and_routes(self):
+        adm = _load_mod('thinksmart_admin_r69', ADMIN_PY)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            inbox_p = td_p / 'inbox.json'
+            entries = [{'id': 'real-1', 'at': 100, 'role': 'muse', 'status': 'done', 'text': '真回答 [[hatch_widget:{"a":[1]}]]'}]
+            entries.extend({'id': f'ctrl-{i}', 'at': 200 + i, 'role': 'muse', 'status': 'control', 'text': '音乐控制: {}'} for i in range(25))
+            inbox_p.write_text(json.dumps(entries), encoding='utf-8')
+            with mock.patch.object(adm, 'MUSE_INBOX_FILE', inbox_p):
+                got = adm._read_muse_inbox(limit=5)
+            self.assertEqual(len(got), 1)
+            self.assertEqual(got[0]['id'], 'real-1')
+            self.assertEqual(got[0]['text'], '真回答')
+
+            specs = adm._backup_specs()
+            self.assertTrue(any(s['arc'] == 'client/muse_policy.json' for s in specs))
+
+        async def _run_adm():
+            with tempfile.TemporaryDirectory() as td2:
+                pol_p = Path(td2) / 'pol.json'
+                cfg_p = Path(td2) / 'cfg.json'
+                cfg_p.write_text(json.dumps({'muse_wake_enabled': False}), encoding='utf-8')
+                seen = []
+                fake_cli = aiohttp_web.Application()
+
+                async def c_st(_r):
+                    return aiohttp_web.json_response({'ok': True, 'night_dnd': {'active': False}, 'active_scene': {'name': 'quiet', 'quiet_remaining_s': 60}, 'voice_call': {'active': True, 'state': 'listening'}})
+
+                async def c_relay(req):
+                    seen.append(('relay', await req.json(), req.headers.get('Origin')))
+                    return aiohttp_web.json_response({'ok': True, 'sent': True})
+
+                async def c_scene(req):
+                    seen.append(('scene', await req.json(), req.headers.get('Origin')))
+                    return aiohttp_web.json_response({'ok': True, 'scene': 'normal'})
+
+                fake_cli.router.add_get('/api/muse/status', c_st)
+                fake_cli.router.add_post('/api/muse/quick-relay', c_relay)
+                fake_cli.router.add_post('/api/muse/scene', c_scene)
+                srv = TestServer(fake_cli)
+                await srv.start_server()
+                try:
+                    base = f'http://127.0.0.1:{srv.port}'
+                    async with aiohttp.ClientSession() as sess:
+                        fake_adm = types.SimpleNamespace(sess=sess, cfg_lock=adm.threading.Lock())
+                        fake_adm._run_muse_ctl = mock.AsyncMock(return_value={'installed': True, 'pairing': {'active': False}})
+                        fake_adm._locked_write_client = lambda p: None
+                        fake_adm._muse_snapshot = lambda ctl=None: adm._admin_muse_snapshot(fake_adm, ctl)
+
+                        with mock.patch.object(adm, 'CLIENT_API', base), \
+                                mock.patch.object(adm, '_muse_plugin_enabled', return_value=True), \
+                                mock.patch.object(adm, 'CLIENT_CFG', cfg_p), \
+                                mock.patch.dict(os.environ, {'THINKSMART_MUSE_POLICY_FILE': str(pol_p)}):
+                            snap = await adm._admin_muse_snapshot(fake_adm)
+                            self.assertEqual(snap['active_scene']['name'], 'quiet')
+                            self.assertTrue(snap['voice_call']['active'])
+                            fake_adm._run_muse_ctl.reset_mock()
+
+                            fake_req_bad = types.SimpleNamespace(content=mock.MagicMock())
+                            with mock.patch.object(adm, 'json_body', new=mock.AsyncMock(return_value={'proxy_url': 'http://127.0.0.1:7890', 'permissions': {'unknown_perm': False}})):
+                                with self.assertRaises(adm.ApiError) as cm:
+                                    await adm._admin_muse_config(fake_adm, fake_req_bad)
+                                self.assertEqual(cm.exception.status, 400)
+                            fake_adm._run_muse_ctl.assert_not_called()
+
+                            with mock.patch.object(adm, 'json_body', new=mock.AsyncMock(return_value={'text': '自检测试'})):
+                                r_pro = await adm._admin_muse_proactive_test(fake_adm, types.SimpleNamespace())
+                                self.assertEqual(r_pro.status, 200)
+                            with mock.patch.object(adm, 'json_body', new=mock.AsyncMock(return_value={'scene': 'normal'})):
+                                r_sc = await adm._admin_muse_scene(fake_adm, types.SimpleNamespace())
+                                self.assertEqual(r_sc.status, 200)
+                            self.assertEqual(seen[0][0], 'relay')
+                            self.assertEqual(seen[0][2], base)
+                            self.assertEqual(seen[1][0], 'scene')
+                            self.assertEqual(seen[1][2], base)
+                finally:
+                    await srv.close()
+
+        asyncio.run(_run_adm())
+
+    def test_ui_static_contracts(self):
+        # Check UI contracts across Home HTML, study_tools.js, and Admin HTML
+        home_html = HOME_HTML.read_text('utf-8')
+        css = home_html[home_html.index('<style id="muse-page-css">'):home_html.index('</head>')]
+        self.assertEqual(re.findall(r'\d+\.\d+px', css), [])
+        sizes = [int(x) for x in re.findall(r'font-size:\s*(\d+)px', css)]
+        self.assertTrue(sizes and min(sizes) >= 15, sizes)
+        for m in ('id="museGlobalCallPill"', 'id="museReconnBtn"', '.ms-reconn {', 'data-muse-scene="goodnight"', 'function stripHatchWidgets(', '__refreshOpenCheckinPane', '__refreshOpenSchedPane'):
+            self.assertIn(m, home_html)
+        self.assertIn('window.__refreshOpenSchedPane', STUDY_JS.read_text('utf-8'))
+
+        adm_html = ADMIN_HTML.read_text('utf-8')
+        for m in ('id="btnMuseReconnect"', 'id="museProLightHour"', 'id="museProLightLux"', 'id="museDndEqualWarn"', 'id="btnMuseProactiveTest"', 'id="museScenePill"', 'data-adm-muse-scene="goodnight"'):
+            self.assertIn(m, adm_html)
+        ns_line = next(ln for ln in adm_html.splitlines() if 'const notSetting = new Set(' in ln)
+        self.assertIn('museProLightHour', ns_line)
+        self.assertIn('museProLightLux', ns_line)
+
+
+class ReconnectControlsTests(unittest.TestCase):
+    def test_ctl_service_restart_reset_failed_and_cooldown(self):
+        ctl = _load_mod('thinksmart_muse_ctl_r69', SYS_SBIN / 'thinksmart-muse-ctl')
+        with tempfile.TemporaryDirectory() as td:
+            run_d = Path(td)
+            cmds: list[list[str]] = []
+
+            def fake_run(argv, **_kw):
+                cmds.append(list(argv))
+                return types.SimpleNamespace(returncode=0, stdout='', stderr='')
+
+            with mock.patch.object(ctl, '_ctl_run_dir', return_value=run_d), \
+                    mock.patch.object(ctl, '_muse_plugin_enabled', return_value=True), \
+                    mock.patch.object(ctl, '_read_token_status', return_value=(True, True, 'mgst_****ok')), \
+                    mock.patch.object(ctl, '_read_pairing_summary', return_value=(True, '', 'node1')), \
+                    mock.patch.object(ctl, '_stop_pair_worker'), \
+                    mock.patch.object(ctl, '_run_cmd', side_effect=fake_run), \
+                    mock.patch.object(ctl, 'cmd_status', return_value={'ok': True, 'paired': True, 'connected': False, 'service_active': True}), \
+                    mock.patch.object(ctl.shutil, 'which', return_value='/bin/systemctl'):
+                rc1, out1 = ctl.cmd_service_restart()
+                self.assertEqual(rc1, 0)
+                self.assertIn('重新连接', out1['note'])
+                self.assertEqual([c[1] for c in cmds], ['reset-failed', 'enable', 'restart'])
+
+                # Second immediate click trips cooldown without invoking systemctl again
+                cmds.clear()
+                rc2, out2 = ctl.cmd_service_restart()
+                self.assertEqual(rc2, 1)
+                self.assertTrue(out2['busy'])
+                self.assertGreaterEqual(int(out2['retry_after']), 1)
+                self.assertEqual(cmds, [])
+
+                # Backdating timestamp allows restart again
+                (run_d / 'last_restart.ts').write_text(str(time.time() - 15.0), encoding='utf-8')
+                rc3, _out3 = ctl.cmd_service_restart()
+                self.assertEqual(rc3, 0)
+                self.assertEqual([c[1] for c in cmds], ['reset-failed', 'enable', 'restart'])
+
+    @unittest.skipIf(aiohttp is None, 'aiohttp required')
+    def test_muse_reconnect_api_and_client_route(self):
+        try:
+            from thinksmart_client import muse_api, plugins
+        except (ImportError, OSError):
+            self.skipTest('thinksmart_client runtime unavailable')
+
+        async def _run():
+            with tempfile.TemporaryDirectory() as td:
+                sock_p = Path(td) / 'ctl.sock'
+                # Unit test socket missing -> 503
+                fc = types.SimpleNamespace(muse_voice=None)
+                with mock.patch.object(plugins, 'is_plugin_enabled', return_value=False):
+                    st_d, d_out = await muse_api.reconnect(fc)
+                    self.assertEqual(st_d, 409)
+                    self.assertTrue(d_out['disabled'])
+
+                fc_busy = types.SimpleNamespace(muse_voice=types.SimpleNamespace(active=True))
+                with mock.patch.object(plugins, 'is_plugin_enabled', return_value=True):
+                    st_v, _ = await muse_api.reconnect(fc_busy)
+                    self.assertEqual(st_v, 409)
+
+                with mock.patch.object(plugins, 'is_plugin_enabled', return_value=True), \
+                        mock.patch.object(muse_api, 'ctl_sock_path', return_value=str(sock_p)), \
+                        mock.patch.object(muse_api, '_is_sock_file', return_value=False):
+                    st_m, _ = await muse_api.reconnect(fc)
+                    self.assertEqual(st_m, 503)
+
+                with mock.patch.object(plugins, 'is_plugin_enabled', return_value=True), \
+                        mock.patch.object(muse_api, 'ctl_sock_path', return_value=str(sock_p)), \
+                        mock.patch.object(muse_api, '_is_sock_file', return_value=True), \
+                        mock.patch.object(muse_api, 'invalidate_probe_cache') as inv_mock, \
+                        mock.patch.object(muse_api, '_unix_ndjson_request', side_effect=[
+                            {'ok': True, 'note': '已发起重新连接', 'connected': False, 'paired': True, 'service_active': True},
+                            {'ok': False, 'busy': True, 'retry_after': 10, 'error': '请稍后再试'},
+                        ]) as req_mock:
+                    st_ok, ok_out = await muse_api.reconnect(fc)
+                    self.assertEqual(st_ok, 200)
+                    self.assertTrue(ok_out['ok'])
+                    self.assertEqual(req_mock.call_args_list[0][0][1], {'cmd': 'service-restart'})
+                    inv_mock.assert_called_once()
+
+                    st_cd, cd_out = await muse_api.reconnect(fc)
+                    self.assertEqual(st_cd, 429)
+                    self.assertEqual(cd_out['retry_after'], 10)
+
+            try:
+                from thinksmart_client import web as client_web
+            except (ImportError, OSError):
+                return
+            w_fc = types.SimpleNamespace(
+                cfg={'port': 8090},
+                state='idle',
+                screen_phase='awake',
+                screen_night=False,
+                volume=60,
+                keys=types.SimpleNamespace(mic_on=True),
+                ptt_held=False,
+                events=types.SimpleNamespace(queues=set(), publish=lambda *_a: None),
+                muse_voice=None,
+                voice=types.SimpleNamespace(status=lambda: {'ok': True}),
+                end=mock.AsyncMock(),
+                abort=mock.AsyncMock(),
+                ptt_start=mock.AsyncMock(),
+                ptt_stop=mock.AsyncMock(),
+            )
+            with mock.patch.object(client_web, '_make_client_display', return_value=None), \
+                    mock.patch.object(muse_api, 'reconnect', new=mock.AsyncMock(return_value=(200, {'ok': True, 'note': '重连中'}))):
+                app = client_web.make_app(w_fc, display_ctl=None)
+                async with TestClient(TestServer(app)) as wc:
+                    r = await wc.post('/api/muse/reconnect', headers={'Host': '127.0.0.1:8090', 'Origin': 'http://127.0.0.1:8090'}, json={})
+                    self.assertEqual(r.status, 200)
+                    self.assertTrue((await r.json())['ok'])
+
+        asyncio.run(_run())
+
+
+if __name__ == '__main__':
+    unittest.main()

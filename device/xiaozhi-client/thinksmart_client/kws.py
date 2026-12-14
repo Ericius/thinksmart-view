@@ -37,6 +37,14 @@ _XZ_BAD_FOLLOW_TONE1 = frozenset({('sh', 'i'), ('j', 'ia'), ('y', 'uan'), ('j', 
 # 斯 is s/z/sh/c + the apical i (sh/c only after a clear m-, so 牛市 stays out; tone rules below).
 # r65, from what the verifier really decoded on ~3000 synthetic clips (see test_r65).
 _MU_FINALS = frozenset({'iu', 'iou', 'ou', 'u', 'o', 'iao', 'ao'})
+_MU_SPLIT_HEAD_EXT = frozenset({'en', 'e', 'in', 'u', 'o'})
+_MU_NEAR_M_FINALS = frozenset({'ian', 'ie', 'in', 'ing', 'i'})
+_MU_LABIAL_BRIDGE = frozenset({('w', 'o'), ('w', 'u'), ('', 'o'), ('', 'u')})
+_MU_YISI_BAD_FOLLOW = frozenset({
+    ('m', 'a'), ('b', 'a'), ('', 'a'), ('n', 'e'), ('d', 'e'), ('m', 'e'),
+    ('y', 'a'), ('l', 'a'), ('sh', 'uo'), ('zh', 'e'), ('n', 'a'),
+    ('w', 'en'), ('y', 'ao'), ('q', 'u'), ('l', 'ai'),
+})
 _LOCAL_VERIFIED_LABELS = frozenset({'你好小智', '你好缪斯'})
 
 
@@ -361,24 +369,40 @@ class Kws:
             n = len(syls)
 
             def mu_unit(k):
-                """(length, strong) of a 缪 starting at k, or (0, False)."""
+                """(length, mode) of a 缪 starting at k, or (0, '')."""
                 a = syls[k]
                 if k + 1 < n:
                     b = syls[k + 1]
-                    if a[0] == 'm' and a[2] in ('ei', 'i') and b[0] in ('y', '') and b[2] in ('ou', 'iu'):
-                        return 2, True                       # méi yǒu / mí yóu (not mì wù: 谬误)
+                    if a[0] == 'm' and b[0] in ('y', '') and b[2] in ('ou', 'iu'):
+                        if a[2] in ('ei', 'i'):
+                            return 2, 'strong'           # méi yǒu / mí yóu (not mì wù: 谬误)
+                        if a[2] in _MU_SPLIT_HEAD_EXT:
+                            return 2, 'split_ext'        # men yòu / me yòu / mu yòu
                 if a[0] == 'm' and a[2] in _MU_FINALS:
-                    return 1, True                           # miù / mòu / mù / mò / miào
+                    return 1, 'strong'                   # miù / mòu / mù / mò / miào
                 if a[0] == 'm' and a[2] == 'ing' and a[3] == 4 and k + 1 == n:
-                    return 1, True                           # English "Muse" heard as mìng, at the very end
+                    return 1, 'strong'                   # English "Muse" heard as mìng, at the very end
+                if a[0] == 'm' and a[2] in _MU_NEAR_M_FINALS:
+                    return 1, 'near_m'                   # miàn / miè / mín / mìng / mì before clear 斯
                 if (a[0] == 'n' and a[2] in ('iu', 'iou', 'ou')) or (a[0] == 'y' and a[2] in ('ou', 'iu')):
-                    return 1, False                          # niǔ / yǒu: m- blurred or swallowed
-                return 0, False
+                    return 1, 'weak'                     # niǔ / yǒu: m- blurred or swallowed
+                if a[0] == 'y' and a[2] in ('i', 'u', 'v', 'vn'):
+                    return 1, 'y_swallow'                # yì / yù: soft /m/ swallowed in English "Muse"
+                return 0, ''
 
             for k in range(1, n):
+                bridged = False
                 if not _greet_ok(syls, k, strict_level):
-                    continue
-                m_len, strong = mu_unit(k)
+                    if (
+                        k >= 3
+                        and syls[k][0] == 'm'
+                        and (syls[k - 1][0], syls[k - 1][2]) in _MU_LABIAL_BRIDGE
+                        and _greet_ok(syls, k - 1, strict_level)
+                    ):
+                        bridged = True
+                    else:
+                        continue
+                m_len, mode = mu_unit(k)
                 if not m_len:
                     continue
                 a = syls[k]
@@ -386,11 +410,29 @@ class Kws:
                     continue                                 # 牡丹
                 j = k + m_len
                 if j == n:
-                    # English "Muse": the final /z/ is often lost -> 你好 méi yǒu / miù at the very end
-                    if strong and (m_len == 2 or a[2] in ('iu', 'iou', 'ing')):
+                    # English "Muse": the final /z/ is often lost -> 你好 méi yǒu / miù / mìng at the very end
+                    if not bridged and mode == 'strong' and (m_len == 2 or a[2] in ('iu', 'iou', 'ing')):
                         return True, 'mu_en_ok'
                     continue
                 si = syls[j]
+                if mode == 'near_m':
+                    if si[2] == 'i' and ((si[0] == 's' and si[3] != 4) or (si[0] == 'z' and si[3] == 1)):
+                        return True, 'mu_near_ok'
+                    continue
+                if mode == 'y_swallow':
+                    strict_greet = (
+                        k >= 2
+                        and syls[k - 2][0] in ('n', 'l')
+                        and syls[k - 2][2] in ('i', 'in', 'ing')
+                        and syls[k - 1][0] == 'h'
+                        and syls[k - 1][2] in ('ao', 'ou')
+                    )
+                    if not bridged and strict_greet and si[2] == 'i' and ((si[0] == 's' and si[3] in (1, 3)) or (si[0] == 'z' and si[3] == 1)):
+                        if a[2] == 'i' and j + 1 < n and (syls[j + 1][0], syls[j + 1][2]) in _MU_YISI_BAD_FOLLOW:
+                            continue
+                        return True, 'mu_yisi_ok'
+                    continue
+                strong = mode in ('strong', 'split_ext')
                 # 斯 is tone 1. After the split méi yǒu only sī/sǐ/si, zī/zi and shī/cī count, so
                 # 没有事 / 没有时间 / 没有四个 stay out; zǐ (木子) never counts.
                 if si[2] == 'i' and ((si[0] == 's' and (m_len == 1 or si[3] != 4))

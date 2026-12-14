@@ -44,13 +44,28 @@ DEFAULT_CLIENT_HTTP = "http://127.0.0.1:8090"
 DEFAULT_HOOK_SOCK = "/var/lib/thinksmart-muse/hook.sock"
 DEFAULT_INBOX_PATH = "/var/lib/thinksmart-muse/inbox.json"
 # loopback route -> hook socket route (thinksmart_client.web.make_muse_hook_app)
-_HOOK_ROUTES = {"/api/voice/say": "/say", "/api/alarms/create": "/alarm"}
+_HOOK_ROUTES = {
+    "/api/voice/say": "/say",
+    "/api/alarms/create": "/alarm",
+    "/api/muse/hook/alarm": "/alarm",
+    "/api/muse/hook/card": "/card",
+    "/api/muse/hook/device/status": "/device/status",
+    "/api/muse/hook/device/display": "/device/display",
+    "/api/muse/hook/device/navigate": "/device/navigate",
+    "/api/muse/hook/device/music": "/device/music",
+    "/api/muse/hook/device/scene": "/device/scene",
+    "/api/muse/hook/home/message": "/home/message",
+    "/api/muse/hook/home/countdown": "/home/countdown",
+    "/api/muse/hook/home/schedule": "/home/schedule",
+    "/api/muse/hook/home/checkin": "/home/checkin",
+    "/api/muse/hook/home/brief": "/home/brief",
+    "/api/muse/hook/broadcast": "/broadcast",
+}
 MAX_INBOX_ITEMS = 50
 MAX_STDIN_BYTES = 65536
 MAX_HTTP_RESP_BYTES = 65536
 MAX_SPEAK_CHARS = 195
 _TIME_HHMMSS_RE = re.compile(r"^(\d{1,2}:\d{2}):\d{2}$")
-_WIDGET_RE = re.compile(r"\[\[hatch_widget:[\s\S]*?\]\]")
 _CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
 _UNCLOSED_CODE_RE = re.compile(r"```[\s\S]*$")
 _MD_IMG_RE = re.compile(r"!\[([^\]]*)\]\([^)\s]*\)")
@@ -58,10 +73,27 @@ _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _URL_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'*+,;=%]+", re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s+[^<>]*)?>")
 _KIND_LABELS = {"alarm": "闹钟", "reminder": "提醒", "timer": "计时"}
+_WEEKDAY_CN = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+try:
+    import thinksmart_muse_policy as _muse_policy
+except Exception:
+    _muse_policy = None
+
+
+def _strip_widgets(text: str) -> str:
+    if _muse_policy is not None and callable(getattr(_muse_policy, "strip_hatch_widgets", None)):
+        cleaned, _ = _muse_policy.strip_hatch_widgets(text)
+        return cleaned
+    return re.sub(r"\[\[hatch_widget:[\s\S]*?\]\]", "", str(text or ""))
+
+
+def _reject_json_const(tok: str):
+    raise ValueError(f"invalid JSON constant: {tok}")
 
 
 def _clean_for_display(text: str) -> str:
-    s = _WIDGET_RE.sub("", str(text or ""))
+    s = _strip_widgets(str(text or ""))
     s = re.sub(r"\n{3,}", "\n\n", s)
     return s.strip()
 
@@ -70,7 +102,7 @@ def _clean_for_tts(text: str, max_chars: int = MAX_SPEAK_CHARS) -> str:
     s = str(text or "").strip()
     if not s:
         return ""
-    s = _WIDGET_RE.sub("", s)
+    s = _strip_widgets(s)
     s = _CODE_BLOCK_RE.sub(" 代码片段已跳过 ", s)
     s = _UNCLOSED_CODE_RE.sub(" 代码片段已跳过 ", s)
     s = _MD_IMG_RE.sub(lambda m: m.group(1) or "", s)
@@ -106,9 +138,18 @@ def _plugin_enabled(name: str) -> bool:
         return False
 
 
-def _append_inbox(role: str, text: str, status: str, source: str = "cloud") -> bool:
+def _append_inbox(
+    role: str,
+    text: str,
+    status: str,
+    source: str = "cloud",
+    *,
+    card: dict | None = None,
+    silent: bool = False,
+    urgent: bool = False,
+) -> bool:
     msg = _clean_for_display(text)
-    if not msg:
+    if not msg and not isinstance(card, dict):
         return False
     p = _inbox_path()
     try:
@@ -147,14 +188,21 @@ def _append_inbox(role: str, text: str, status: str, source: str = "cloud") -> b
                     items = []
                 except ValueError:
                     items = []
-            items.append({
+            rec: dict[str, object] = {
                 "id": uuid.uuid4().hex[:12],
                 "at": int(time.time()),
                 "role": str(role)[:16],
                 "status": str(status)[:24],
                 "source": str(source)[:24],
-                "text": msg[:4000],
-            })
+                "text": (msg or "")[:4000],
+            }
+            if silent:
+                rec["silent"] = True
+            if urgent:
+                rec["urgent"] = True
+            if isinstance(card, dict):
+                rec["card"] = card
+            items.append(rec)
             items = items[-MAX_INBOX_ITEMS:]
             payload = json.dumps(items, ensure_ascii=False, indent=2)
             fd, tmp_name = tempfile.mkstemp(dir=str(parent), prefix=".inbox.", suffix=".tmp")
@@ -207,7 +255,7 @@ def _parse_reply(status: int, raw: str) -> tuple[int, dict]:
 def _post_hook_json(route: str, payload: dict, timeout: float = 5.0) -> tuple[int, dict]:
     conn = _UnixHTTPConnection(DEFAULT_HOOK_SOCK, timeout)
     try:
-        conn.request("POST", route, body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        conn.request("POST", route, body=json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"),
                      headers={"Content-Type": "application/json"})
         resp = conn.getresponse()
         raw = resp.read(MAX_HTTP_RESP_BYTES + 1)[:MAX_HTTP_RESP_BYTES].decode("utf-8", errors="replace")
@@ -225,10 +273,11 @@ def _post_local_json(path: str, payload: dict, timeout: float = 5.0) -> tuple[in
             is_sock = stat.S_ISSOCK(os.stat(DEFAULT_HOOK_SOCK).st_mode)
         except OSError:
             is_sock = False
-        if is_sock:
-            return _post_hook_json(route, payload, timeout)
+        if not is_sock:
+            return 0, {"ok": False, "error": f"thinksmart-client hook socket unavailable: {DEFAULT_HOOK_SOCK}"}
+        return _post_hook_json(route, payload, timeout)
     url = _client_http() + path
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=body,
@@ -261,33 +310,299 @@ def _read_stdin_json() -> dict:
         raise ValueError("parameters payload too large")
     if not raw or not raw.strip():
         return {}
-    data = json.loads(raw)
+    data = json.loads(raw, parse_constant=_reject_json_const)
     if not isinstance(data, dict):
         raise ValueError("parameters must be a JSON object")
     return data
+
+
+def _post_hook_endpoint(loopback_path: str, payload: dict, timeout: float = 10.0) -> tuple[int, dict]:
+    st, data = _post_local_json(loopback_path, payload, timeout=timeout)
+    if 200 <= st < 300 and data.get("ok"):
+        return 0, data
+    out = {"ok": False, "error": str(data.get("error") or f"HTTP {st}")}
+    for k in ("disabled", "forbidden", "permission"):
+        if k in data:
+            out[k] = data[k]
+    return 1, out
 
 
 def _cmd_notify(params: dict) -> tuple[int, dict]:
     text = params.get("text")
     if not isinstance(text, str) or not text.strip():
         return 1, {"ok": False, "error": "text is required"}
+    urgent_raw = params.get("urgent")
+    if urgent_raw is not None and not isinstance(urgent_raw, bool):
+        return 1, {"ok": False, "error": "urgent must be a boolean"}
+    urgent = bool(urgent_raw is True)
     title = params.get("title")
     title_s = _clean_for_display(title)[:60] if isinstance(title, str) and title.strip() else ""
     body_s = _clean_for_display(text)[:400]
     if not body_s and not title_s:
         return 0, {"ok": True, "queued": False, "logged": False}
     display_spoken = f"{title_s}：{body_s}" if (title_s and body_s) else (body_s or title_s)
-    logged = _append_inbox("muse", display_spoken, "notify", source="cloud")
     tts_text = _clean_for_tts(display_spoken, max_chars=MAX_SPEAK_CHARS) or display_spoken[:MAX_SPEAK_CHARS]
-    st, data = _post_local_json("/api/voice/say", {"text": tts_text, "tag": "muse-notify"})
+    say_body: dict[str, object] = {"text": tts_text, "tag": "muse-notify"}
+    if urgent:
+        say_body["urgent"] = True
+    st, data = _post_local_json("/api/voice/say", say_body)
     if 200 <= st < 300 and data.get("ok"):
-        return 0, {"ok": True, "queued": bool(data.get("queued", True)), "logged": logged}
-    return 1, {"ok": False, "logged": logged, "error": str(data.get("error") or f"HTTP {st}")}
+        is_silent = bool(data.get("silent", False))
+        logged = _append_inbox("muse", display_spoken, "notify", source="cloud", silent=is_silent, urgent=urgent)
+        out: dict[str, object] = {
+            "ok": True,
+            "queued": bool(data.get("queued", False)),
+            "silent": is_silent,
+            "logged": logged,
+        }
+        if data.get("reason"):
+            out["reason"] = str(data["reason"])
+        return 0, out
+    if st in (400, 403, 409):
+        out = {"ok": False, "logged": False, "error": str(data.get("error") or f"HTTP {st}")}
+        for k in ("disabled", "forbidden", "permission"):
+            if k in data:
+                out[k] = data[k]
+        return 1, out
+    return 1, {"ok": False, "logged": False, "error": str(data.get("error") or f"HTTP {st}")}
+
+
+def _cmd_card(params: dict) -> tuple[int, dict]:
+    title = params.get("title")
+    body = params.get("body")
+    if not isinstance(title, str) or not title.strip():
+        return 1, {"ok": False, "error": "title is required"}
+    if not isinstance(body, str) or not body.strip():
+        return 1, {"ok": False, "error": "body is required"}
+    payload: dict[str, object] = {"title": _clean_for_display(title)[:80], "body": _clean_for_display(body)[:1200]}
+    for sk, cap in (("metric", 48), ("delta", 48), ("badge", 24), ("tone", 16), ("url", 900), ("url_label", 32)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    for bk in ("speak", "urgent"):
+        if bk in params and params[bk] is not None:
+            if not isinstance(params[bk], bool):
+                return 1, {"ok": False, "error": f"{bk} must be a boolean"}
+            payload[bk] = params[bk]
+    return _post_hook_endpoint("/api/muse/hook/card", payload, timeout=8.0)
+
+
+def _cmd_device_status(_params: dict) -> tuple[int, dict]:
+    return _post_hook_endpoint("/api/muse/hook/device/status", {}, timeout=6.0)
+
+
+def _cmd_device_display(params: dict) -> tuple[int, dict]:
+    allowed = {"volume", "volume_change", "alarm_volume", "brightness", "brightness_change", "auto_brightness", "power", "theme", "screensaver"}
+    payload = {k: params[k] for k in allowed if k in params and params[k] is not None and params[k] != ""}
+    if not payload:
+        return 1, {"ok": False, "error": "at least one display or volume parameter is required"}
+    return _post_hook_endpoint("/api/muse/hook/device/display", payload, timeout=8.0)
+
+
+def _cmd_device_navigate(params: dict) -> tuple[int, dict]:
+    page = params.get("page")
+    if not isinstance(page, str) or not page.strip():
+        return 1, {"ok": False, "error": "page is required"}
+    payload: dict[str, object] = {"page": page.strip()[:32]}
+    for sk in ("section", "city", "query"):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:64]
+    return _post_hook_endpoint("/api/muse/hook/device/navigate", payload, timeout=6.0)
+
+
+def _cmd_device_music(params: dict) -> tuple[int, dict]:
+    action = params.get("action")
+    if action is None:
+        act_s = "status"
+    elif isinstance(action, str) and action.strip():
+        act_s = action.strip().lower()[:32]
+    else:
+        return 1, {"ok": False, "error": "action must be a string"}
+    payload: dict[str, object] = {"action": act_s}
+    for k in ("query", "preset", "layer", "layer_gain", "minutes", "sleep_minutes", "tracks", "until", "sleep_until", "all_night", "extend", "stop_sleep", "cancel"):
+        if k in params and params[k] is not None and params[k] != "":
+            payload[k] = params[k]
+    return _post_hook_endpoint("/api/muse/hook/device/music", payload, timeout=16.0)
+
+
+def _strict_hook_int(val: object, lo: int, hi: int, name: str) -> tuple[int | None, str | None]:
+    if isinstance(val, bool):
+        return None, f"{name} must be an integer"
+    if isinstance(val, float):
+        if not val.is_integer():
+            return None, f"{name} must be an integer"
+        val = int(val)
+    if not isinstance(val, int):
+        try:
+            if isinstance(val, str) and val.strip():
+                val = int(val.strip())
+            else:
+                return None, f"{name} must be an integer"
+        except (TypeError, ValueError, OverflowError):
+            return None, f"{name} must be an integer"
+    if not lo <= val <= hi:
+        return None, f"{name} must be between {lo} and {hi}"
+    return val, None
+
+
+def _cmd_home_message(params: dict) -> tuple[int, dict]:
+    raw_act = params.get("action")
+    if raw_act is None:
+        act = "add"
+    elif isinstance(raw_act, str) and raw_act.strip():
+        act = raw_act.strip().lower()[:24]
+    else:
+        return 1, {"ok": False, "error": "action must be a string"}
+
+    if act in ("add", "post", "send", "create"):
+        text = params.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return 1, {"ok": False, "error": "text is required"}
+        payload: dict[str, object] = {"action": "add", "text": _clean_for_display(text)[:200]}
+        who_raw = params.get("who") if params.get("who") is not None else params.get("from")
+        if who_raw is not None and who_raw != "":
+            if not isinstance(who_raw, str):
+                return 1, {"ok": False, "error": "who must be a string"}
+            payload["who"] = who_raw.strip()[:16]
+        for bk in ("speak", "urgent"):
+            if bk in params and params[bk] is not None:
+                if not isinstance(params[bk], bool):
+                    return 1, {"ok": False, "error": f"{bk} must be a boolean"}
+                payload[bk] = params[bk]
+        return _post_hook_endpoint("/api/muse/hook/home/message", payload, timeout=8.0)
+
+    if act in ("list", "read", "get", "query"):
+        payload = {"action": "list"}
+        if params.get("limit") is not None and params.get("limit") != "":
+            lim, lerr = _strict_hook_int(params["limit"], 1, 20, "limit")
+            if lerr:
+                return 1, {"ok": False, "error": lerr}
+            payload["limit"] = lim
+        return _post_hook_endpoint("/api/muse/hook/home/message", payload, timeout=8.0)
+
+    if act in ("delete", "remove", "cancel"):
+        payload = {"action": "cancel" if act == "cancel" else "delete"}
+        who_raw = params.get("who") if params.get("who") is not None else params.get("from")
+        for sk, cap in (("id", 64), ("keyword", 120)):
+            val = params.get(sk)
+            if val is not None and val != "":
+                if not isinstance(val, str):
+                    return 1, {"ok": False, "error": f"{sk} must be a string"}
+                payload[sk] = val.strip()[:cap]
+        if who_raw is not None and who_raw != "":
+            if not isinstance(who_raw, str):
+                return 1, {"ok": False, "error": "who must be a string"}
+            payload["who"] = who_raw.strip()[:16]
+        for bk in ("latest", "all"):
+            if params.get(bk) is not None:
+                if not isinstance(params[bk], bool):
+                    return 1, {"ok": False, "error": f"{bk} must be a boolean"}
+                payload[bk] = params[bk]
+        return _post_hook_endpoint("/api/muse/hook/home/message", payload, timeout=8.0)
+
+    return 1, {"ok": False, "error": f"unsupported message action: {act}"}
+
+
+def _cmd_home_countdown(params: dict) -> tuple[int, dict]:
+    action = params.get("action")
+    if action is None:
+        act_s = "add"
+    elif isinstance(action, str) and action.strip():
+        act_s = action.strip().lower()[:24]
+    else:
+        return 1, {"ok": False, "error": "action must be a string"}
+    payload: dict[str, object] = {"action": act_s}
+    for bk in ("lunar_leap", "pinned", "open_ui", "all"):
+        if params.get(bk) is not None and not isinstance(params[bk], bool):
+            return 1, {"ok": False, "error": f"{bk} must be a boolean"}
+    for k in ("id", "title", "keyword", "kind", "date", "lunar_date", "lunar_month", "lunar_day", "lunar_leap", "start_year", "category", "who", "pinned", "open_ui", "all"):
+        if k in params and params[k] is not None and params[k] != "":
+            payload[k] = params[k].strip()[:64] if (k == "id" and isinstance(params[k], str)) else params[k]
+    return _post_hook_endpoint("/api/muse/hook/home/countdown", payload, timeout=8.0)
+
+
+def _cmd_home_brief(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    if "sections" in params and params["sections"] is not None:
+        payload["sections"] = params["sections"]
+    return _post_hook_endpoint("/api/muse/hook/home/brief", payload, timeout=8.0)
 
 
 def _cmd_alarm(params: dict) -> tuple[int, dict]:
     if not _plugin_enabled("alarms"):
         return 1, {"ok": False, "disabled": True, "error": "alarms plugin is disabled"}
+    raw_act = params.get("action")
+    if raw_act is None:
+        act = "create"
+    elif isinstance(raw_act, str) and raw_act.strip():
+        act = raw_act.strip().lower()[:24]
+    else:
+        return 1, {"ok": False, "error": "action must be a string"}
+
+    if act in ("list", "query", "get"):
+        payload: dict[str, object] = {"action": "list"}
+        raw_kind = params.get("kind")
+        if raw_kind is not None and raw_kind != "":
+            if not isinstance(raw_kind, str):
+                return 1, {"ok": False, "error": "kind must be a string"}
+            kind = raw_kind.strip().lower()
+            if kind not in ("reminder", "alarm", "timer"):
+                return 1, {"ok": False, "error": "kind must be reminder, alarm, or timer"}
+            payload["kind"] = kind
+        return _post_hook_endpoint("/api/muse/hook/alarm", payload, timeout=8.0)
+
+    if act in ("delete", "remove", "cancel"):
+        payload = {"action": "delete"}
+        if params.get("id") is not None and params.get("id") != "":
+            id_val, id_err = _strict_hook_int(params["id"], 0, 10**9, "id")
+            if id_err:
+                return 1, {"ok": False, "error": id_err}
+            payload["id"] = id_val
+        raw_kind = params.get("kind")
+        if raw_kind is not None and raw_kind != "":
+            if not isinstance(raw_kind, str):
+                return 1, {"ok": False, "error": "kind must be a string"}
+            kind = raw_kind.strip().lower()
+            if kind not in ("reminder", "alarm", "timer"):
+                return 1, {"ok": False, "error": "kind must be reminder, alarm, or timer"}
+            payload["kind"] = kind
+        for sk in ("keyword", "label", "time"):
+            val = params.get(sk)
+            if val is not None and val != "":
+                if not isinstance(val, str):
+                    return 1, {"ok": False, "error": f"{sk} must be a string"}
+                sval = val.strip()[:60]
+                if sk == "time":
+                    m_hhmm = _TIME_HHMMSS_RE.fullmatch(sval)
+                    if m_hhmm:
+                        sval = m_hhmm.group(1)
+                payload[sk] = sval
+        if params.get("all") is not None:
+            if not isinstance(params["all"], bool):
+                return 1, {"ok": False, "error": "all must be a boolean"}
+            payload["all"] = params["all"]
+        return _post_hook_endpoint("/api/muse/hook/alarm", payload, timeout=8.0)
+
+    if act == "stop":
+        return _post_hook_endpoint("/api/muse/hook/alarm", {"action": "stop"}, timeout=8.0)
+
+    if act == "snooze":
+        payload = {"action": "snooze"}
+        if params.get("minutes") is not None and params.get("minutes") != "":
+            mins, merr = _strict_hook_int(params["minutes"], 1, 60, "minutes")
+            if merr:
+                return 1, {"ok": False, "error": merr}
+            payload["minutes"] = mins
+        return _post_hook_endpoint("/api/muse/hook/alarm", payload, timeout=8.0)
+
+    if act not in ("create", "add", "set"):
+        return 1, {"ok": False, "error": f"unsupported alarm action: {act}"}
+
     raw_label = params.get("label")
     if not isinstance(raw_label, str) or not raw_label.strip():
         return 1, {"ok": False, "error": "label must be a non-empty string"}
@@ -301,7 +616,7 @@ def _cmd_alarm(params: dict) -> tuple[int, dict]:
         return 1, {"ok": False, "error": "kind must be a string"}
     if kind not in ("reminder", "alarm", "timer"):
         return 1, {"ok": False, "error": "kind must be reminder, alarm, or timer"}
-    payload: dict[str, object] = {"kind": kind, "label": label}
+    payload = {"kind": kind, "label": label}
     for s_key in ("say", "time", "date"):
         if s_key in params and params[s_key] is not None and params[s_key] != "":
             val = params[s_key]
@@ -333,32 +648,190 @@ def _cmd_alarm(params: dict) -> tuple[int, dict]:
         kind_cn = _KIND_LABELS.get(kind, kind)
         _append_inbox("muse", f"已设置{kind_cn}「{label}」{(' · ' + when_s) if when_s else ''}", "alarm", source="cloud")
         return 0, {"ok": True, "item": item}
-    return 1, {"ok": False, "error": str(data.get("error") or f"HTTP {st}")}
+    out_err = {"ok": False, "error": str(data.get("error") or f"HTTP {st}")}
+    for k in ("disabled", "forbidden", "permission"):
+        if k in data:
+            out_err[k] = data[k]
+    return 1, out_err
 
 
 def _cmd_time(_params: dict) -> tuple[int, dict]:
+    from datetime import datetime
     if thinksmart_tz is not None:
         info = thinksmart_tz.format_tz_info()
+        now_dt = thinksmart_tz.local_now()
+        wd = now_dt.isoweekday()
         return 0, {
             "ok": True,
             "iso": info.get("local_iso"),
+            "date": now_dt.date().isoformat(),
+            "weekday": wd,
+            "weekday_cn": _WEEKDAY_CN[wd - 1],
             "timezone": info.get("timezone"),
             "tz_name": info.get("label"),
             "utc_offset": info.get("offset"),
         }
-    from datetime import datetime
     now_dt = datetime.now().astimezone()
+    wd = now_dt.isoweekday()
     return 0, {
         "ok": True,
         "iso": now_dt.isoformat(timespec="seconds"),
+        "date": now_dt.date().isoformat(),
+        "weekday": wd,
+        "weekday_cn": _WEEKDAY_CN[wd - 1],
         "timezone": str(now_dt.tzinfo or "local"),
     }
 
 
+def _cmd_home_schedule(params: dict) -> tuple[int, dict]:
+    raw_act = params.get("action")
+    if raw_act is None:
+        act = "list"
+    elif isinstance(raw_act, str) and raw_act.strip():
+        act = raw_act.strip().lower()[:24]
+    else:
+        return 1, {"ok": False, "error": "action must be a string"}
+    payload: dict[str, object] = {"action": act}
+    for sk, cap in (("kid", 24), ("day", 16), ("subject", 16), ("from_day", 16), ("from_subject", 16), ("to_day", 16), ("to_subject", 16), ("name", 24)):
+        val = params.get(sk)
+        if val is not None:
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            if val != "" or sk == "subject":
+                payload[sk] = val.strip()[:cap]
+    for ik, lo, hi in (("period", 1, 9), ("from_period", 1, 9), ("to_period", 1, 9), ("periods", 5, 9), ("am_periods", 3, 5)):
+        if params.get(ik) is not None and params.get(ik) != "":
+            iv, ierr = _strict_hook_int(params[ik], lo, hi, ik)
+            if ierr:
+                return 1, {"ok": False, "error": ierr}
+            payload[ik] = iv
+    if params.get("has_sat") is not None:
+        if not isinstance(params["has_sat"], bool):
+            return 1, {"ok": False, "error": "has_sat must be a boolean"}
+        payload["has_sat"] = params["has_sat"]
+    if params.get("subjects") is not None:
+        sub_list = params["subjects"]
+        if not isinstance(sub_list, list) or not all(isinstance(x, str) for x in sub_list):
+            return 1, {"ok": False, "error": "subjects must be an array of strings"}
+        payload["subjects"] = sub_list[:9]
+    if params.get("grid") is not None:
+        if not isinstance(params["grid"], dict):
+            return 1, {"ok": False, "error": "grid must be an object"}
+        if len(json.dumps(params["grid"], ensure_ascii=False, allow_nan=False).encode("utf-8")) > 12000:
+            return 1, {"ok": False, "error": "grid payload too large"}
+        payload["grid"] = params["grid"]
+    return _post_hook_endpoint("/api/muse/hook/home/schedule", payload, timeout=10.0)
+
+
+def _cmd_home_checkin(params: dict) -> tuple[int, dict]:
+    raw_act = params.get("action")
+    if raw_act is None:
+        act = "list"
+    elif isinstance(raw_act, str) and raw_act.strip():
+        act = raw_act.strip().lower()[:24]
+    else:
+        return 1, {"ok": False, "error": "action must be a string"}
+    payload: dict[str, object] = {"action": act}
+    for sk, cap in (("id", 32), ("keyword", 48), ("slot", 16), ("title", 32), ("who", 16), ("cat", 16), ("meal", 16), ("cyc", 16)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    if params.get("days") is not None and params.get("days") != "":
+        dv, derr = _strict_hook_int(params["days"], 0, 90, "days")
+        if derr:
+            return 1, {"ok": False, "error": derr}
+        if dv == 1 or (dv == 0 and payload.get("cyc") not in (None, "daily")):
+            return 1, {"ok": False, "error": "days must be between 2 and 90"}
+        payload["days"] = dv
+    if params.get("enabled") is not None:
+        if not isinstance(params["enabled"], bool):
+            return 1, {"ok": False, "error": "enabled must be a boolean"}
+        payload["enabled"] = params["enabled"]
+    if params.get("times") is not None:
+        t_list = params["times"]
+        if not isinstance(t_list, list) or not all(isinstance(x, str) for x in t_list):
+            return 1, {"ok": False, "error": "times must be an array of strings"}
+        payload["times"] = t_list[:4]
+    return _post_hook_endpoint("/api/muse/hook/home/checkin", payload, timeout=10.0)
+
+
+def _cmd_device_scene(params: dict) -> tuple[int, dict]:
+    raw_sc = params.get("scene")
+    if raw_sc is None:
+        sc = "status"
+    elif isinstance(raw_sc, str) and raw_sc.strip():
+        sc = raw_sc.strip()[:24]
+    else:
+        return 1, {"ok": False, "error": "scene must be a string"}
+    payload: dict[str, object] = {"scene": sc}
+    for sk, cap in (("sound", 40), ("screensaver", 24)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    for ik, lo, hi in (("minutes", 0, 480), ("volume", 0, 100)):
+        if params.get(ik) is not None and params.get(ik) != "":
+            iv, ierr = _strict_hook_int(params[ik], lo, hi, ik)
+            if ierr:
+                return 1, {"ok": False, "error": ierr}
+            payload[ik] = iv
+    if params.get("speak") is not None:
+        if not isinstance(params["speak"], bool):
+            return 1, {"ok": False, "error": "speak must be a boolean"}
+        payload["speak"] = params["speak"]
+    return _post_hook_endpoint("/api/muse/hook/device/scene", payload, timeout=17.0)
+
+
+def _cmd_broadcast(params: dict) -> tuple[int, dict]:
+    text = params.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return 1, {"ok": False, "error": "text is required"}
+    payload: dict[str, object] = {"text": _clean_for_display(text)[:240]}
+    for ik, lo, hi in (("volume", 40, 100), ("repeat", 1, 2)):
+        if params.get(ik) is not None and params.get(ik) != "":
+            iv, ierr = _strict_hook_int(params[ik], lo, hi, ik)
+            if ierr:
+                return 1, {"ok": False, "error": ierr}
+            payload[ik] = iv
+    for bk in ("chime", "urgent"):
+        if params.get(bk) is not None:
+            if not isinstance(params[bk], bool):
+                return 1, {"ok": False, "error": f"{bk} must be a boolean"}
+            payload[bk] = params[bk]
+    if params.get("who") is not None and params.get("who") != "":
+        if not isinstance(params["who"], str):
+            return 1, {"ok": False, "error": "who must be a string"}
+        payload["who"] = params["who"].strip()[:16]
+    return _post_hook_endpoint("/api/muse/hook/broadcast", payload, timeout=12.0)
+
+
+_SUBCMDS = {
+    "notify": _cmd_notify,
+    "broadcast": _cmd_broadcast,
+    "alarm": _cmd_alarm,
+    "time": _cmd_time,
+    "card": _cmd_card,
+    "device_status": _cmd_device_status,
+    "device_display": _cmd_device_display,
+    "device_navigate": _cmd_device_navigate,
+    "device_music": _cmd_device_music,
+    "device_scene": _cmd_device_scene,
+    "home_message": _cmd_home_message,
+    "home_countdown": _cmd_home_countdown,
+    "home_schedule": _cmd_home_schedule,
+    "home_checkin": _cmd_home_checkin,
+    "home_brief": _cmd_home_brief,
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if len(args) != 1 or args[0] not in ("notify", "alarm", "time"):
-        print(json.dumps({"ok": False, "error": "usage: thinksmart-muse-hook {notify|alarm|time}"}), flush=True)
+    if len(args) != 1 or args[0] not in _SUBCMDS:
+        cmds = "|".join(_SUBCMDS)
+        print(json.dumps({"ok": False, "error": f"usage: thinksmart-muse-hook {{{cmds}}}"}), flush=True)
         return 2
     subcmd = args[0]
     try:
@@ -370,12 +843,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(json.dumps({"ok": False, "error": f"invalid stdin JSON: {exc}"}, ensure_ascii=False), flush=True)
             return 1
-        if subcmd == "notify":
-            rc, out = _cmd_notify(params)
-        elif subcmd == "alarm":
-            rc, out = _cmd_alarm(params)
-        else:
-            rc, out = _cmd_time(params)
+        rc, out = _SUBCMDS[subcmd](params)
         print(json.dumps(out, ensure_ascii=False), flush=True)
         return rc
     except Exception as exc:

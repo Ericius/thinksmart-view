@@ -11,6 +11,7 @@ import contextlib
 import fcntl
 import grp
 import json
+import math
 import os
 from pathlib import Path
 import pwd
@@ -50,6 +51,10 @@ _REDACT_BEARER_RE = re.compile(r"(Bearer\s+)[^\s'\"]+", re.I)
 _REDACT_URL_CRED_RE = re.compile(r"(https?://)[^/\s@]+@")
 _REDACT_JSON_TOK_RE = re.compile(r'("(?:access_token|refresh_token|sdk_token)"\s*:\s*")[^"]+(")', re.I)
 PAIR_UNIT_NAME = "thinksmart-muse-pair.service"
+VOICE_UNIT_NAME = "thinksmart-muse-voice.service"
+DEFAULT_VOICE_WORKER = "/usr/local/sbin/thinksmart-muse-voice"
+DEFAULT_VOICE_SOCK = "/var/lib/thinksmart-muse/voice.sock"
+_VOICE_TOKEN_RE = re.compile(r"^[0-9a-f]{32,64}$")
 # Muse runs its commands (system.run, file.*, our commands.d hooks) as this account.
 RUN_AS_USER = "musegadget"
 _RUN_AS_HOME_RE = re.compile(r"^/(?:home|var/lib)/[a-z_][a-z0-9_-]{0,31}$")
@@ -67,9 +72,12 @@ ALLOWED_SOCK_CMDS = (
     "pair-stop",
     "unpair",
     "service-restart",
+    "voice-start",
+    "voice-stop",
     "doctor",
 )
 _PAIR_TIMEOUT_S = 600
+_RESTART_COOLDOWN_S = 12.0
 
 
 def _allow_env_overrides() -> bool:
@@ -126,6 +134,29 @@ def _pair_state_path() -> Path:
 
 def _pair_pid_path() -> Path:
     return _ctl_run_dir() / "pair.pid"
+
+
+def _voice_worker_path() -> Path:
+    return Path(_env_or("THINKSMART_MUSE_VOICE_WORKER", DEFAULT_VOICE_WORKER))
+
+
+def _voice_auth_path() -> Path:
+    return _ctl_run_dir() / "voice-auth.json"
+
+
+def _voice_pid_path() -> Path:
+    return _ctl_run_dir() / "voice.pid"
+
+
+def _voice_lease_cache_path() -> Path:
+    return _ctl_run_dir() / "vm-lease.json"
+
+
+def _clear_voice_lease_cache() -> None:
+    p = _ctl_run_dir() / "vm-lease.json"
+    with contextlib.suppress(FileNotFoundError, OSError):
+        if not p.is_symlink():
+            p.unlink()
 
 
 def _atomic_write_text(path: Path, content: str, mode: int = 0o644, dir_mode: int = 0o755) -> None:
@@ -535,6 +566,7 @@ def cmd_set_token(body: dict | None = None) -> tuple[int, dict]:
     if err or not tok:
         return 1, {"ok": False, "bad_request": True, "error": err or "SDK Token 无效"}
     with _ctl_lock():
+        _clear_voice_lease_cache()
         sd = _state_dir()
         sd.mkdir(mode=0o700, parents=True, exist_ok=True)
         with contextlib.suppress(OSError):
@@ -558,6 +590,8 @@ def cmd_set_token(body: dict | None = None) -> tuple[int, dict]:
 
 def cmd_clear_token() -> tuple[int, dict]:
     with _ctl_lock():
+        _stop_voice_worker()
+        _clear_voice_lease_cache()
         _stop_pair_worker()
         p = _state_dir() / "sdk_token"
         with contextlib.suppress(FileNotFoundError):
@@ -581,6 +615,7 @@ def cmd_set_proxy(body: dict | None = None) -> tuple[int, dict]:
         return 1, {"ok": False, "bad_request": True, "error": err or "代理地址无效"}
 
     with _ctl_lock():
+        _clear_voice_lease_cache()
         conf = _proxy_conf_path()
         if not proxy_url:
             with contextlib.suppress(FileNotFoundError):
@@ -653,6 +688,8 @@ def cmd_pair_start() -> tuple[int, dict]:
         return 1, {"ok": False, "bad_request": True, "error": "请先保存有效的 mgst_ SDK Token"}
 
     with _ctl_lock():
+        _stop_voice_worker()
+        _clear_voice_lease_cache()
         _stop_pair_worker()
         if shutil.which("systemctl"):
             svc_active, _ = _service_state()
@@ -889,8 +926,170 @@ def cmd_pair_worker(prev_powered: bool) -> int:
     return 0 if (rc == 0 or stopped_by_signal) else (rc or 1)
 
 
+def _is_voice_worker_pid(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    args = [a.decode("utf-8", errors="ignore") for a in raw.split(b"\x00") if a]
+    return any("thinksmart-muse-voice" in a for a in args)
+
+
+def _stop_voice_worker() -> None:
+    if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemctl"):
+        _run_cmd(["systemctl", "stop", VOICE_UNIT_NAME], timeout=8.0)
+        _run_cmd(["systemctl", "reset-failed", VOICE_UNIT_NAME], timeout=3.0)
+    pid_p = _voice_pid_path()
+    pid = 0
+    try:
+        if pid_p.is_file() and not pid_p.is_symlink():
+            pid = int((pid_p.read_text(encoding="utf-8") or "0").strip() or 0)
+    except (OSError, ValueError):
+        pid = 0
+    if _pid_alive(pid) and _is_voice_worker_pid(pid):
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline and _pid_alive(pid):
+            time.sleep(0.1)
+        if _pid_alive(pid):
+            with contextlib.suppress(OSError):
+                os.killpg(pid, signal.SIGKILL)
+    for stale in (pid_p, _voice_auth_path()):
+        with contextlib.suppress(FileNotFoundError):
+            if not stale.is_symlink():
+                stale.unlink()
+
+
+def _validate_voice_sock(raw_sock: object) -> tuple[Path | None, str | None]:
+    default_sock = _env_or("THINKSMART_MUSE_VOICE_SOCK", DEFAULT_VOICE_SOCK)
+    if raw_sock is None or str(raw_sock).strip() == "":
+        s = default_sock
+    elif isinstance(raw_sock, str):
+        s = raw_sock.strip()
+    else:
+        return None, "语音通话 socket 路径无效"
+    if not _allow_env_overrides():
+        if s != DEFAULT_VOICE_SOCK:
+            return None, "语音通话 socket 路径不被允许"
+    elif "THINKSMART_MUSE_STATE_DIR" not in os.environ and s != default_sock:
+        return None, "语音通话 socket 路径不被允许"
+    p = Path(s)
+    if not p.is_absolute() or ".." in p.parts:
+        return None, "语音通话 socket 路径必须为绝对路径"
+    if p.parent.is_symlink() or p.is_symlink():
+        return None, "拒绝符号链接语音 socket 路径"
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        return None, "语音通话接收端点未就绪"
+    except OSError as exc:
+        return None, f"语音通话 socket 检查失败: {exc}"
+    if not stat.S_ISSOCK(st.st_mode):
+        return None, "语音通话端点类型无效"
+    return p, None
+
+
+def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
+    if body is None:
+        try:
+            body = _read_stdin_json()
+        except Exception as exc:
+            return 1, {"ok": False, "bad_request": True, "error": f"参数格式无效: {exc}"}
+    if not _muse_plugin_enabled():
+        return 1, {"ok": False, "disabled": True, "error": "Muse 插件未开启，请先在插件管理中启用"}
+    vpy = _venv_python()
+    if not (os.path.isfile(vpy) and os.access(vpy, os.X_OK)):
+        return 1, {"ok": False, "error": "Muse SDK 尚未安装到 /opt/musegadget/venv"}
+    worker_p = _voice_worker_path()
+    if not os.path.isfile(worker_p):
+        return 1, {"ok": False, "error": "Muse 语音通话组件尚未安装"}
+    paired, _, _ = _read_pairing_summary()
+    if not paired:
+        return 1, {"ok": False, "bad_request": True, "error": "Muse 尚未完成配对，请先到管理后台配对"}
+
+    token = str(body.get("token") or "").strip()
+    if not _VOICE_TOKEN_RE.fullmatch(token):
+        return 1, {"ok": False, "bad_request": True, "error": "语音通话令牌格式无效"}
+    sock_p, sock_err = _validate_voice_sock(body.get("sock"))
+    if sock_err or sock_p is None:
+        return 1, {"ok": False, "bad_request": True, "error": sock_err or "语音通话端点无效"}
+
+    with _ctl_lock():
+        _stop_voice_worker()
+        _ctl_run_dir().mkdir(mode=0o755, parents=True, exist_ok=True)
+        auth_p = _voice_auth_path()
+        _atomic_write_text(auth_p, json.dumps({"token": token}), mode=0o600, dir_mode=0o755)
+        sdk_env = _build_sdk_env(include_proxy=True)
+        worker_argv = [
+            str(vpy),
+            "-B",
+            str(worker_p),
+            "--sock",
+            str(sock_p),
+            "--auth-file",
+            str(auth_p),
+        ]
+        if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemd-run"):
+            unit_base = VOICE_UNIT_NAME[:-len(".service")] if VOICE_UNIT_NAME.endswith(".service") else VOICE_UNIT_NAME
+            cmd = [
+                "systemd-run",
+                f"--unit={unit_base}",
+                "--collect",
+                "--quiet",
+                "--property=KillMode=control-group",
+                "--property=TimeoutStopSec=8",
+                "--property=RuntimeMaxSec=660",
+                "--property=PrivateDevices=yes",
+                "--property=PrivateTmp=yes",
+                "--property=ProtectSystem=full",
+                "--property=MemoryMax=192M",
+                "--property=OOMScoreAdjust=400",
+            ]
+            env_keys = [
+                "PYTHONDONTWRITEBYTECODE",
+                "PYTHONUNBUFFERED",
+                "MUSEGADGET_STATE_DIR",
+            ]
+            if sdk_env.get("HTTP_PROXY"):
+                env_keys.extend(["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"])
+            for ek in env_keys:
+                if ek in sdk_env:
+                    cmd.append(f"--setenv={ek}={sdk_env[ek]}")
+            cmd.extend(worker_argv)
+            r_launch = _run_cmd(cmd, timeout=8.0)
+            if r_launch.returncode != 0:
+                with contextlib.suppress(OSError):
+                    if not auth_p.is_symlink():
+                        auth_p.unlink()
+                err_msg = _redact_secrets((r_launch.stderr or r_launch.stdout or f"systemd-run exit {r_launch.returncode}").strip())[:200]
+                return 1, {"ok": False, "error": f"启动 Muse 语音通话失败：{err_msg}"}
+        else:
+            proc = subprocess.Popen(
+                worker_argv,
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                env=sdk_env,
+            )
+            _atomic_write_text(_voice_pid_path(), str(proc.pid), mode=0o644)
+    return 0, {"ok": True, "unit": VOICE_UNIT_NAME}
+
+
+def cmd_voice_stop() -> tuple[int, dict]:
+    with _ctl_lock():
+        _stop_voice_worker()
+    return 0, {"ok": True, "stopped": True}
+
+
 def cmd_unpair() -> tuple[int, dict]:
     with _ctl_lock():
+        _stop_voice_worker()
+        _clear_voice_lease_cache()
         _stop_pair_worker()
         vpy = _venv_python()
         if os.path.isfile(vpy):
@@ -918,14 +1117,25 @@ def cmd_service_restart() -> tuple[int, dict]:
     if not paired:
         return 1, {"ok": False, "bad_request": True, "error": "设备尚未完成蓝牙配对，请先配对后再启动服务"}
     with _ctl_lock():
+        ts_path = _ctl_run_dir() / "last_restart.ts"
+        with contextlib.suppress(OSError, ValueError):
+            if ts_path.is_file() and not ts_path.is_symlink():
+                last_ts = float(ts_path.read_text(encoding="utf-8").strip())
+                elapsed = time.time() - last_ts
+                if 0.0 <= elapsed < _RESTART_COOLDOWN_S:
+                    wait_s = max(1, math.ceil(_RESTART_COOLDOWN_S - elapsed))
+                    return 1, {"ok": False, "busy": True, "retry_after": wait_s, "error": f"刚发起重连，请 {wait_s} 秒后再试"}
         _stop_pair_worker()
+        _run_cmd(["systemctl", "reset-failed", _service_name()], timeout=5.0)
         _run_cmd(["systemctl", "enable", _service_name()], timeout=10.0)
         r = _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
         if r.returncode != 0:
             err_msg = _redact_secrets((r.stderr or r.stdout or "restart failed").strip())[:240]
             return 1, {"ok": False, "error": err_msg}
+        with contextlib.suppress(OSError):
+            _atomic_write_text(ts_path, f"{time.time():.3f}", mode=0o644)
         st = cmd_status()
-        st["note"] = "Muse 服务已重启"
+        st["note"] = "已发起重新连接，正在连接 Muse 云端…"
         return 0, st
 
 
@@ -1126,6 +1336,12 @@ def handle_sock_request(req: dict) -> dict:
     if sub == "service-restart":
         _rc, out = cmd_service_restart()
         return out
+    if sub == "voice-start":
+        _rc, out = cmd_voice_start(body)
+        return out
+    if sub == "voice-stop":
+        _rc, out = cmd_voice_stop()
+        return out
     if sub == "doctor":
         _rc, out = cmd_doctor()
         return out
@@ -1214,6 +1430,14 @@ def main(argv: list[str] | None = None) -> int:
             return rc
         if sub == "service-restart":
             rc, out = cmd_service_restart()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
+        if sub == "voice-start":
+            rc, out = cmd_voice_start()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
+        if sub == "voice-stop":
+            rc, out = cmd_voice_stop()
             print(json.dumps(out, ensure_ascii=False))
             return rc
         if sub == "doctor":

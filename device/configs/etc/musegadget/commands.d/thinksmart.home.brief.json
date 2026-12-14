@@ -1,0 +1,11 @@
+{
+  "description": "Read a consolidated, read-only family daily brief from the ThinkSmart View: kids' schedules, medication/check-in progress, weather, upcoming alarms, countdowns, and unread family messages.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "home_brief"],
+  "optional": {
+    "sections": {
+      "type": "array",
+      "description": "Optional subset of sections to query: weather, alarms, schedules, checkins, countdowns, messages."
+    }
+  },
+  "timeout_ms": 10000
+}

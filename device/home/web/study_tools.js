@@ -142,9 +142,26 @@
     } catch (e) { stTool.vocabLoaded = false; }
   }
 
-  async function ensureSchedules() {
-    if (stTool.schedData) return stTool.schedData;
-    if (!schedLoading) {
+  async function ensureSchedules(force = false) {
+    if (stTool.schedData && !force) {
+      if (!schedLoading) {
+        schedLoading = apiGetCached('/api/home/schedules')
+          .then(j => {
+            if (j && Array.isArray(j.kids)) {
+              stTool.schedData = { version: j.version || 2, kids: JSON.parse(JSON.stringify(j.kids)) };
+              window.__tsSchedKids = j.kids.map(k => k.name).filter(Boolean);
+              if (tlOpen() && $('toolPage') && $('toolPage').dataset.tool === 'sched' && typeof renderSchedPane === 'function') {
+                renderSchedPane({ keep: true });
+              }
+            }
+            schedLoading = null;
+            return stTool.schedData;
+          })
+          .catch(() => { schedLoading = null; return stTool.schedData; });
+      }
+      return stTool.schedData;
+    }
+    if (!schedLoading || force) {
       schedLoading = apiGetCached('/api/home/schedules')
         .then(j => {
           if (j && Array.isArray(j.kids)) {
@@ -154,7 +171,7 @@
           schedLoading = null;
           return stTool.schedData;
         })
-        .catch(() => { schedLoading = null; return null; });
+        .catch(() => { schedLoading = null; return stTool.schedData || null; });
     }
     return schedLoading;
   }
@@ -3166,6 +3183,12 @@
     ensureVocab().then(() => syncVocabUi());
     renderDictPane();
     selectDictWord(word, false);
+  };
+
+  window.__refreshOpenSchedPane = () => {
+    if (tlOpen() && $('toolPage') && $('toolPage').dataset.tool === 'sched' && typeof window.resumeStudyTools === 'function') {
+      window.resumeStudyTools();
+    }
   };
 
   window.renderStudyTools = async tab => {

@@ -2881,7 +2881,7 @@ class Monitor:
         now_s = time.time()
         ui_fresh = bool(self.open_ui_seq > 0 and now_m - self._open_ui_mono < 15.0)
 
-        def _out(text: str, amber: bool, bad: bool):
+        def _out(text: str, amber: bool, bad: bool, *, offline_names: list[str] | None = None, alert_kind: str = 'none', probe_fresh: bool = False):
             return {
                 'ok': True,
                 'text': text,
@@ -2890,6 +2890,9 @@ class Monitor:
                 'open_ui_seq': self.open_ui_seq,
                 'open_ui_fresh': ui_fresh,
                 'open_ui_cmd': self._open_ui_cmd if ui_fresh else '',
+                'offline_names': offline_names or [],
+                'alert_kind': alert_kind,
+                'probe_fresh': bool(probe_fresh),
             }
 
         servers = self.servers if (getattr(self, 'auto_discover', False) and self.servers) or len(self.servers) == len(self.seed) else self._seed_fallback
@@ -2898,7 +2901,8 @@ class Monitor:
         if recent_probe:
             offline = [s for s in servers if s.get('alive') is False]
             if offline:
-                return _out(f'{len(offline)}离线', False, True)
+                names = [str(s.get('name') or s.get('id') or '')[:32] for s in offline[:5] if str(s.get('name') or s.get('id') or '').strip()]
+                return _out(f'{len(offline)}离线', False, True, offline_names=names, alert_kind='offline', probe_fresh=True)
 
         if recent_probe:
             max_disk = 0.0
@@ -2913,9 +2917,9 @@ class Monitor:
                 if mtot > 0:
                     max_mem = max(max_mem, 100.0 * number(s.get('mem_used')) / mtot)
             if max_disk >= 92.0:
-                return _out(f'磁盘{min(99, round(max_disk))}%', False, True)
+                return _out(f'磁盘{min(99, round(max_disk))}%', False, True, alert_kind='disk', probe_fresh=True)
             if max_mem >= 92.0:
-                return _out(f'内存{min(99, round(max_mem))}%', False, True)
+                return _out(f'内存{min(99, round(max_mem))}%', False, True, alert_kind='mem', probe_fresh=True)
 
         min_days = None
         for s in servers:
@@ -2927,9 +2931,9 @@ class Monitor:
                     min_days = days
         if min_days is not None and min_days <= 3:
             txt = '已到期' if min_days < 0 else f'{min_days}天'
-            return _out(txt, False, True)
+            return _out(txt, False, True, alert_kind='expiry', probe_fresh=recent_probe)
         if min_days is not None and min_days <= 14:
-            return _out(f'{min_days}天', True, False)
+            return _out(f'{min_days}天', True, False, alert_kind='expiry', probe_fresh=recent_probe)
 
         quota_sid = self.traffic_config.get('server_id', 3)
         us_srv = next((s for s in servers if s.get('id') == quota_sid), None)
@@ -2941,11 +2945,11 @@ class Monitor:
             bad_cnt = sum(1 for c in top3 if isinstance(c, dict) and c.get('status') == 'bad')
             uni_bad = any(isinstance(c, dict) and '联通' in str(c.get('name') or '') and c.get('status') == 'bad' for c in top3)
             if len(top3) >= 3 and bad_cnt >= 3:
-                return _out('三网故障', False, True)
+                return _out('三网故障', False, True, alert_kind='carrier', probe_fresh=recent_probe)
             if bad_cnt >= 2 or uni_bad:
-                return _out('线路波动', True, False)
+                return _out('线路波动', True, False, alert_kind='carrier', probe_fresh=recent_probe)
 
-        return _out('', False, False)
+        return _out('', False, False, alert_kind='none', probe_fresh=recent_probe)
 
     def _has_offline_server(self) -> bool:
         if any(s.get('alive') is False for s in self.servers):

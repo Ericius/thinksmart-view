@@ -1,0 +1,31 @@
+{
+  "description": "Trigger a one-tap family scene macro or query current scene status on the ThinkSmart View: goodnight (sleep screensaver/screen-off + sleep sound + gentle volume), morning (wake screen + restore daytime volume + optional spoken morning brief), quiet (meeting/nap pause music + mute + suppress non-urgent alerts with auto-restore), normal (restore normal awake state), or status.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_scene"],
+  "optional": {
+    "scene": {
+      "type": "string",
+      "description": "Scene name: goodnight (or sleep), morning, quiet (or meeting/nap), normal (or wake), or status (default)."
+    },
+    "minutes": {
+      "type": "integer",
+      "description": "Duration in minutes: sleep sound timer for goodnight (0-480, default 30, 0 disables music), or auto-restore duration for quiet (1-480, default 60)."
+    },
+    "sound": {
+      "type": "string",
+      "description": "Optional sleep ambient sound name for goodnight (default 雨声, or 'none' to skip music)."
+    },
+    "screensaver": {
+      "type": "string",
+      "description": "Screen behavior for goodnight: off/blank (default), black, flip, or classic."
+    },
+    "volume": {
+      "type": "integer",
+      "description": "Target volume 0-100 for morning, normal, or goodnight."
+    },
+    "speak": {
+      "type": "boolean",
+      "description": "For morning scene: speak today's morning brief aloud (default true)."
+    }
+  },
+  "timeout_ms": 20000
+}

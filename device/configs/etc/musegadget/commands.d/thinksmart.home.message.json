@@ -1,0 +1,47 @@
+{
+  "description": "List, post, or delete messages on the ThinkSmart View family message board (actions: add, list, delete, cancel). Use action=add (default) to post a message, action=list to read recent messages with IDs, action=delete to delete messages by id/keyword/latest/all, or action=cancel to cancel a pending scheduled message reminder.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "home_message"],
+  "optional": {
+    "action": {
+      "type": "string",
+      "description": "Action: add (default, or post/send), list (or read), delete (or remove), or cancel (cancel pending message reminder)."
+    },
+    "text": {
+      "type": "string",
+      "description": "Family message text, up to 200 characters (required for add)."
+    },
+    "who": {
+      "type": "string",
+      "description": "Optional sender label from family list (爸爸, 妈妈, 萌萌, 朵朵)."
+    },
+    "id": {
+      "type": "string",
+      "description": "12-hex message ID for delete/cancel (use action=list to look up IDs)."
+    },
+    "keyword": {
+      "type": "string",
+      "description": "Optional text/sender keyword to match a message for delete/cancel."
+    },
+    "latest": {
+      "type": "boolean",
+      "description": "For delete/cancel: true to delete the most recent message or cancel the latest pending reminder."
+    },
+    "all": {
+      "type": "boolean",
+      "description": "For delete: true to delete all messages on the board."
+    },
+    "limit": {
+      "type": "integer",
+      "description": "For list: max recent messages to return (1-20, default 15)."
+    },
+    "speak": {
+      "type": "boolean",
+      "description": "For add: whether to also speak the message aloud when outside night DND (default false)."
+    },
+    "urgent": {
+      "type": "boolean",
+      "description": "For add: true to bypass quiet screen/DND suppression when allowed."
+    }
+  },
+  "timeout_ms": 10000
+}

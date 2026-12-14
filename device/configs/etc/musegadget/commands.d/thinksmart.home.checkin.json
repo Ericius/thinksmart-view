@@ -1,0 +1,55 @@
+{
+  "description": "Read or manage family medication and habit check-ins on the ThinkSmart View (actions: list, punch, unpunch, create, update, toggle, delete, reset_today). Checking in or adding/editing items automatically keeps device reminder alarms in sync.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "home_checkin"],
+  "optional": {
+    "action": {
+      "type": "string",
+      "description": "Action: list (default, or query/get), punch (complete a slot), unpunch, create (or add), update, toggle, delete (or remove), or reset_today."
+    },
+    "id": {
+      "type": "string",
+      "description": "Check-in item ID (from action=list)."
+    },
+    "keyword": {
+      "type": "string",
+      "description": "Search keyword matching item title (e.g. 维生素, 眼药水) for punch/unpunch/update/toggle/delete."
+    },
+    "slot": {
+      "type": "string",
+      "description": "Time slot HH:MM or Chinese period alias (早/早上/早晨, 午/中午/午间, 晚/晚上/晚间, 睡前) for punch/unpunch; auto-selects next due/undone slot when omitted."
+    },
+    "title": {
+      "type": "string",
+      "description": "Item title up to 20 chars (required for create)."
+    },
+    "who": {
+      "type": "string",
+      "description": "Family member name (e.g. 大宝, 二宝, 爸爸, 妈妈, 爷爷, 奶奶)."
+    },
+    "cat": {
+      "type": "string",
+      "description": "Category: med (medication), eye (eye care), or vit (vitamins/supplements)."
+    },
+    "times": {
+      "type": "array",
+      "description": "List of 1-4 daily HH:MM reminder times, e.g. [\"08:00\", \"20:00\"]."
+    },
+    "meal": {
+      "type": "string",
+      "description": "Timing note: 饭前, 饭后, 空腹, 睡前, or 不限."
+    },
+    "cyc": {
+      "type": "string",
+      "description": "Cycle: daily (每天), course (连续几天疗程), or every (每 N 天一次)."
+    },
+    "days": {
+      "type": "integer",
+      "description": "Cycle days (2-90) when cyc is course or every."
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "Enable or pause reminders for toggle/update."
+    }
+  },
+  "timeout_ms": 10000
+}

@@ -78,6 +78,47 @@ _TERMINAL_TASK_STATUSES = frozenset({"completed"}) | _ERROR_TASK_STATUSES
 _WATCH_TASKS: list[asyncio.Task] = []
 
 
+def _strip_hatch_widgets(raw: object) -> tuple[str, bool]:
+    s = str(raw or "")
+    marker = "[[hatch_widget:"
+    if marker not in s:
+        return s, False
+    out: list[str] = []
+    idx = 0
+    n = len(s)
+    found = False
+    while idx < n:
+        pos = s.find(marker, idx)
+        if pos < 0:
+            out.append(s[idx:])
+            break
+        found = True
+        out.append(s[idx:pos])
+        j = pos + 2
+        depth = 2
+        in_str = False
+        esc = False
+        while j < n and depth > 0:
+            ch = s[j]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "[":
+                    depth += 1
+                elif ch == "]":
+                    depth -= 1
+            j += 1
+        idx = j if depth == 0 else n
+    return "".join(out), found
+
+
 def _redact_secrets(text: object) -> str:
     s = str(text or "")
     s = _MGST_FRAG_RE.sub("mgst_****", s)
@@ -89,9 +130,14 @@ def _redact_secrets(text: object) -> str:
 
 def clean_for_display(text: str) -> str:
     """Strip internal widget directives for readable inbox display."""
-    s = _WIDGET_RE.sub("", str(text or ""))
-    s = re.sub(r"\n{3,}", "\n\n", s)
-    return s.strip()
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    cleaned, had_widget = _strip_hatch_widgets(raw)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if cleaned:
+        return cleaned
+    return "Muse 已生成图表或交互卡片，请在手机 Muse App 查看。" if had_widget else ""
 
 
 def is_muse_plugin_enabled() -> bool:

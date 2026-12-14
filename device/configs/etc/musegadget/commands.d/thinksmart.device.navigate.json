@@ -1,0 +1,25 @@
+{
+  "description": "Switch the ThinkSmart View touchscreen UI to a specific page (e.g. home, muse, music, radio, weather, alarms, messages, countdown, schedule, checkins, timer, tools, calculator, dictionary, fx, worldclock, sleep, server, tutor, settings).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_navigate"],
+  "required": {
+    "page": {
+      "type": "string",
+      "description": "Target page name such as home, muse, music, weather, countdown, messages, schedule, or settings."
+    }
+  },
+  "optional": {
+    "section": {
+      "type": "string",
+      "description": "Optional settings section when page=settings (display, sound, net, voice, chat, weather, music, study, plugins, sys)."
+    },
+    "city": {
+      "type": "string",
+      "description": "Optional city name when page=weather."
+    },
+    "query": {
+      "type": "string",
+      "description": "Optional lookup word when page=dictionary, or child name (e.g. 大宝, 二宝) when page=schedule."
+    }
+  },
+  "timeout_ms": 8000
+}

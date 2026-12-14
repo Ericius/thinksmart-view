@@ -30,6 +30,7 @@ async def main():
         client.screen.set_ui_hold(False)
         if hook_runner is not None:
             await hook_runner.cleanup()
+        await runner.cleanup()
 
 
 if __name__ == '__main__':

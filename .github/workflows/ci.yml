@@ -30,4 +30,9 @@ jobs:
             device.tests.test_r53_ota_compare_smb_zip_20261211 \
             device.tests.test_r60_fnmusic_cue_and_album_list_antigravity_20261213 \
             device.tests.test_r61_music_deep_audit_antigravity_20261213 \
-            device.tests.test_r64_muse_dual_wake_antigravity_20261213
+            device.tests.test_r64_muse_dual_wake_antigravity_20261213 \
+            device.tests.test_r65_muse_hardening_claude_20261214 \
+            device.tests.test_r66_muse_control_cards_dnd_antigravity_20261214 \
+            device.tests.test_r67_muse_voice_call_antigravity_20261214 \
+            device.tests.test_r68_muse_family_scenes_proactive_antigravity_20261214 \
+            device.tests.test_r69_muse_deep_audit_and_e2e_antigravity_20261214

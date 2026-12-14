@@ -795,16 +795,30 @@
   const voicePillTxt = $('tsVoicePillTxt');
   let vcShown = false, tutorAudioPausedForVoice = false, vcTool = () => '', vcSync = () => {};   // 卡片那段在后面，先留好钩子
   const isRecognising = () => { try { return !!(typeof ui !== 'undefined' && ui.status && ui.status.recognising); } catch (e) { return false; } };
+  const isWakeSilent = () => { try { return !!((typeof ui !== 'undefined' && ui.status && ui.status.wake_silent) || window.__tsUi?.status?.wake_silent); } catch (e) { return false; } };
+  const isMuseRoute = () => { try { return ((typeof ui !== 'undefined' && ui.status && ui.status.active_route) || window.__tsUi?.status?.active_route) === 'muse'; } catch (e) { return false; } };
+  const isMuseCall = () => { try { return !!((typeof ui !== 'undefined' && ui.status && ui.status.muse_call) || window.__tsUi?.status?.muse_call); } catch (e) { return false; } };
+  const isMuseMuted = () => { try { return !!((typeof ui !== 'undefined' && ui.status && ui.status.muse_call_muted) || window.__tsUi?.status?.muse_call_muted); } catch (e) { return false; } };
   const modelLabel = () => { try { return typeof modelName === 'function' ? modelName() : ''; } catch (e) { return ''; } };
   function voiceStateText(st) {
-    if (st === 'listening') return isRecognising() ? '听到了，正在识别' : '我在听';
-    if (st === 'thinking') return vcTool() || (modelLabel() && modelLabel() !== '模型' ? `${modelLabel()} 正在想` : '正在想');
-    return { connecting: '正在连接', speaking: '正在回答' }[st] || '';
+    if (st === 'connecting' && isWakeSilent()) return '';
+    if (isMuseCall()) {
+      if (st === 'connecting') return 'Muse 接通中';
+      if (st === 'listening') return isMuseMuted() ? 'Muse 已静音' : 'Muse 通话中';
+      if (st === 'thinking') return 'Muse 思考中';
+      if (st === 'speaking') return 'Muse 说话中';
+    }
+    const muse = isMuseRoute();
+    if (st === 'listening') return isRecognising() ? '听到了，正在识别' : (muse ? 'Muse 在听' : '我在听');
+    if (st === 'thinking') return muse ? 'Muse 正在处理' : (vcTool() || (modelLabel() && modelLabel() !== '模型' ? `${modelLabel()} 正在想` : '正在想'));
+    if (st === 'speaking') return muse ? 'Muse 正在回答' : '正在回答';
+    return { connecting: '正在连接' }[st] || '';
   }
   function syncVoicePill() {
     const st = document.body.dataset.state || 'idle';
     const ringing = document.body.classList.contains('ringing');
-    if (ringing || AUDIO_BUSY.has(st)) {
+    const audioBusy = AUDIO_BUSY.has(st) && !(st === 'connecting' && isWakeSilent());
+    if (ringing || audioBusy) {
       if (!tutorAudioPausedForVoice) {
         tutorAudioPausedForVoice = true;
         for (const v of subEntries.values()) {
@@ -836,13 +850,23 @@
     }
   });
   function stopVoice() {
+    if (isMuseCall()) {
+      fetch('/api/muse/call/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+      return;
+    }
     const st = document.body.dataset.state || 'idle';
     fetch(st === 'speaking' || st === 'thinking' ? '/api/abort' : '/api/end', { method: 'POST' }).catch(() => {});
   }
   const openChat = () => openUnifiedSettings('chat');   // 看全部对话：设置里的「对话」
   $('tsVpExpand').onclick = e => { e.stopPropagation(); openChat(); };
   $('tsVpStop').onclick = e => { e.stopPropagation(); stopVoice(); };
-  voicePill.onclick = () => { if (typeof window.__tsShowVoiceCard === 'function') window.__tsShowVoiceCard(); };
+  voicePill.onclick = () => {
+    if (isMuseCall()) {
+      if (typeof window.__tsOpenHomeMuse === 'function') window.__tsOpenHomeMuse();
+      return;
+    }
+    if (typeof window.__tsShowVoiceCard === 'function') window.__tsShowVoiceCard();
+  };
 
   // 小提示：错过的闹钟和提醒、正在跑的倒计时。只在主页上、没在对话的时候；数据来自底座页（window.__tsUi）
   const noticeEl = document.createElement('div');
@@ -893,6 +917,7 @@
     else window.__tsOpenHomeAlarms();
   };
   addEventListener('ts-ui-data', syncNotice);
+  addEventListener('ts-ui-data', syncVoicePill);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { clearInterval(noticeTick); noticeTick = 0; }
     else {
@@ -1514,6 +1539,7 @@
     else if (p === 'countdown') window.__tsOpenHomeCountdown();
     else if (p === 'timer') window.__tsOpenHomeFocus();
     else if (p === 'sleep') window.__tsOpenHomeSleep();
+    else if (p === 'muse') window.__tsOpenHomeMuse();
   };
   window.__tsOpenHomePanel = payload => {
     window.__tsGoHome();
@@ -1533,6 +1559,7 @@
   window.__tsOpenHomeCountdown = () => window.__tsOpenHomePanel({ openCountdown: true });
   window.__tsOpenHomeMessages = () => window.__tsOpenHomePanel({ openMessages: true });
   window.__tsOpenHomeCheckins = () => window.__tsOpenHomePanel({ openCheckins: true });
+  window.__tsOpenHomeMuse = () => window.__tsOpenHomePanel({ openMuse: true });
 
   let bootRetryTimer = 0, bootDeadline = 0, bootCycles = 0;
   frame.addEventListener('load', () => {
@@ -2379,6 +2406,7 @@
     }
   });
   function syncVoiceCard() {
+    if (isMuseCall()) { const wasShown = vcShown; vcShow(false); syncVoicePill(); if (!wasShown) syncNotice(); return; }
     const busy = isBusy(), st = document.body.dataset.state || 'idle';
     const want = !saverShown && !document.body.classList.contains('ringing') && !!xzBox && !chatOpen() && (busy || !sheetOpen());
     if (!want) { const wasShown = vcShown; vcShow(false); syncVoicePill(); if (!wasShown) syncNotice(); return; }

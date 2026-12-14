@@ -190,7 +190,7 @@ class DisplayControl:
         snap = {'auto': automatic_for(hint, mode), 'level': level,
                 'lux': round(lux, 2) if lux is not None else None,
                 'sensor_ok': lux is not None, 'dimmed': bool(hint.get('dim')),
-                'screen_off': not (type(hint.get('idle')) is int and hint.get('idle') == 0), 'screen_on': raw is not None and raw > 10}
+                'screen_off': not (type(hint.get('idle')) is int and hint.get('idle') == 0), 'screen_on': (raw > 10) if raw is not None else (not bool(hint.get('dim')))}
         if self._is_prod_paths:
             self._snap_memo[0] = time.monotonic()
             self._snap_memo[1] = dict(snap)

@@ -281,6 +281,9 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
             def _intercom_active(self):
                 return False
 
+            def _muse_call_active(self):
+                return False
+
             def play(self, sound):
                 played.append(sound)
 

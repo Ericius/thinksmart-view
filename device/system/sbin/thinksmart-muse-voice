@@ -1,0 +1,686 @@
+#!/opt/musegadget/venv/bin/python -B
+"""Privileged transient worker bridging Meta Muse VoiceCall over a local Unix socket.
+
+Launched strictly by thinksmart-muse-ctl under systemd-run. Reads Muse credentials
+only as root, authenticates to the unprivileged thinksmart-client Unix socket using
+an ephemeral single-use auth file, and relays 24 kHz mono PCM16LE frames + events.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import deque
+import contextlib
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import struct
+import sys
+import tempfile
+import time
+
+log = logging.getLogger("thinksmart-muse-voice")
+
+DEFAULT_MIC_THRESHOLD = 150
+VM_LEASE_TTL_S = 180.0
+FRAME_HDR = struct.Struct("!BI")
+FRAME_MIC = 0x01
+FRAME_SPK = 0x02
+FRAME_FLUSH = 0x03
+FRAME_CTRL = 0x04
+MAX_FRAME_BYTES = 262144
+MAX_TX_AUDIO_ITEMS = 160
+MAX_RX_MIC_ITEMS = 32
+
+_REDACT_BEARER_RE = re.compile(r"(Bearer\s+)[^\s'\"]+", re.I)
+_REDACT_MGST_RE = re.compile(r"mgst_[^\s'\"`=;]+")
+_REDACT_KV_RE = re.compile(r"(?i)\b(sdk_token|access_token|refresh_token|vm_auth_token|token|secret)\s*[:=]\s*[^\s,;]+")
+_REDACT_URL_CRED_RE = re.compile(r"(https?://)[^/\s@]+@")
+
+
+def _redact(text: object) -> str:
+    s = str(text or "").strip()
+    s = _REDACT_BEARER_RE.sub(r"\1***", s)
+    s = _REDACT_MGST_RE.sub("mgst_***", s)
+    s = _REDACT_KV_RE.sub(r"\1=***", s)
+    s = _REDACT_URL_CRED_RE.sub(r"\1***@", s)
+    return s[:220]
+
+
+def pack_frame(kind: int, payload: bytes = b"") -> bytes:
+    if len(payload) > MAX_FRAME_BYTES:
+        raise ValueError(f"frame payload too large: {len(payload)}")
+    return FRAME_HDR.pack(kind & 0xFF, len(payload)) + payload
+
+
+async def read_frame(reader) -> tuple[int, bytes] | None:
+    import asyncio
+
+    try:
+        hdr = await reader.readexactly(FRAME_HDR.size)
+    except (asyncio.IncompleteReadError, EOFError, ConnectionResetError, BrokenPipeError, OSError):
+        return None
+    kind, length = FRAME_HDR.unpack(hdr)
+    if length > MAX_FRAME_BYTES:
+        raise ValueError(f"oversized frame: {length}")
+    if length == 0:
+        return kind, b""
+    try:
+        payload = await reader.readexactly(length)
+    except (asyncio.IncompleteReadError, EOFError, ConnectionResetError, BrokenPipeError, OSError):
+        return None
+    return kind, payload
+
+
+def _default_mic_threshold() -> int:
+    raw = os.environ.get("THINKSMART_MUSE_VOICE_MIC_THRESHOLD", "")
+    if str(raw).strip():
+        try:
+            return max(0, min(4000, int(str(raw).strip())))
+        except ValueError:
+            pass
+    return DEFAULT_MIC_THRESHOLD
+
+
+def _load_vm_lease(cache_path: Path, expected_owner: object) -> dict | None:
+    try:
+        if cache_path.parent.is_symlink() or cache_path.is_symlink():
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(cache_path), flags)
+        try:
+            with os.fdopen(fd, "r", encoding="utf-8") as fp:
+                data = json.load(fp)
+        except Exception:
+            raise
+        if not isinstance(data, dict):
+            return None
+        if data.get("owner") != expected_owner:
+            return None
+        saved_at = float(data.get("saved_at") or 0.0)
+        age = time.time() - saved_at
+        if age < 0 or age > VM_LEASE_TTL_S:
+            return None
+        vm_id = str(data.get("vm_id") or "").strip()
+        vm_tok = str(data.get("vm_auth_token") or "").strip()
+        if not vm_id or not vm_tok:
+            return None
+        return data
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _save_vm_lease(cache_path: Path, payload: dict) -> None:
+    with contextlib.suppress(OSError, ValueError):
+        if cache_path.parent.is_symlink() or cache_path.is_symlink():
+            return
+        cache_path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        dfd = os.open(
+            cache_path.parent,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
+        os.close(dfd)
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        fd, tmp_name = tempfile.mkstemp(dir=str(cache_path.parent), prefix=".vm-lease.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as tf:
+                tf.write(raw)
+                tf.flush()
+            os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, cache_path)
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
+
+
+def _clear_vm_lease(cache_path: Path) -> None:
+    with contextlib.suppress(OSError):
+        if not cache_path.is_symlink():
+            cache_path.unlink()
+
+
+def _read_and_burn_auth_token(auth_path: Path) -> str:
+    if auth_path.is_symlink():
+        raise PermissionError("refusing symlink auth file")
+    if auth_path.parent.is_symlink():
+        raise PermissionError("refusing symlink auth dir")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(auth_path), flags)
+    try:
+        with os.fdopen(fd, "r", encoding="utf-8") as fp:
+            data = json.load(fp)
+    finally:
+        with contextlib.suppress(OSError):
+            if not auth_path.is_symlink():
+                auth_path.unlink()
+    if not isinstance(data, dict):
+        raise ValueError("invalid auth payload")
+    token = str(data.get("token") or "").strip()
+    if not token:
+        raise ValueError("empty voice auth token")
+    return token
+
+
+class _TxQueue:
+    """Bounded async frame TX queue where audio flushes never drop control events."""
+
+    def __init__(self, loop) -> None:
+        import asyncio
+
+        self._loop = loop
+        self._items: deque[tuple[int, bytes]] = deque()
+        self._event = asyncio.Event()
+        self._closed = False
+
+    def enqueue(self, kind: int, payload: bytes = b"") -> None:
+        if self._closed:
+            return
+        if kind == FRAME_SPK:
+            audio_count = sum(1 for k, _ in self._items if k == FRAME_SPK)
+            if audio_count >= MAX_TX_AUDIO_ITEMS:
+                # Drop the oldest queued audio chunk while preserving control frames.
+                kept: deque[tuple[int, bytes]] = deque()
+                dropped = False
+                for item in self._items:
+                    if not dropped and item[0] == FRAME_SPK:
+                        dropped = True
+                        continue
+                    kept.append(item)
+                self._items = kept
+        self._items.append((kind, payload))
+        self._event.set()
+
+    def enqueue_json(self, obj: dict) -> None:
+        self.enqueue(FRAME_CTRL, json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+    def flush_audio(self) -> None:
+        if self._closed:
+            return
+        self._items = deque(item for item in self._items if item[0] != FRAME_SPK)
+        self._items.append((FRAME_FLUSH, b""))
+        self._event.set()
+
+    def close(self) -> None:
+        self._closed = True
+        self._event.set()
+
+    async def next_batch(self) -> list[tuple[int, bytes]] | None:
+        while not self._items:
+            if self._closed:
+                return None
+            self._event.clear()
+            if self._items or self._closed:
+                break
+            await self._event.wait()
+        batch = list(self._items)
+        self._items.clear()
+        return batch
+
+
+class _SocketVoiceOutput:
+    """Nonblocking output adapter consumed synchronously by VoiceCall._playback."""
+
+    def __init__(self, tx: _TxQueue) -> None:
+        self._tx = tx
+
+    def write(self, pcm: bytes) -> None:
+        if pcm:
+            self._tx.enqueue(FRAME_SPK, pcm)
+        return None
+
+    def flush(self) -> None:
+        self._tx.flush_audio()
+        return None
+
+
+def _friendly_error(exc: BaseException) -> str:
+    msg = _redact(exc)
+    low = msg.lower()
+    if "not paired" in low or "node id" in low:
+        return "Muse 尚未完成配对，请先到管理后台配对"
+    if "vm" in low and ("no " in low or "lease" in low or "select" in low or "lookup" in low or "401" in low):
+        return "未能获取 Muse 云端通话实例，请检查手机端账号与网络"
+    if "token" in low or "401" in low or "unauthorized" in low:
+        return "Muse 登录凭证已失效，请重新配对或检查 Token"
+    if "http 400" in low or "request refused" in low or "http 409" in low:
+        return "Muse 语音通道刚关闭或正忙，请稍等 2 秒再试"
+    if "502" in low or "503" in low:
+        return "Muse 云端服务暂时繁忙，请稍后重试"
+    if "timeout" in low or "timed out" in low:
+        return "Muse 语音通话连接超时，请检查代理与网络"
+    return msg or "Muse 语音通话连接异常"
+
+
+async def _run_worker(args: argparse.Namespace) -> int:
+    import asyncio
+
+    # Keep websockets header logs (Authorization) suppressed regardless of log level.
+    logging.getLogger("websockets").setLevel(logging.WARNING)
+
+    from musegadget import __version__, config, identity, muse_api, server_hosts, service, tls
+    from musegadget.link_client import DeviceDescription, LinkSession
+    from musegadget.voice_call import (
+        TRANSPORT_READY_TIMEOUT_S,
+        AudioChunk,
+        PlaybackFlushed,
+        ResponseDone,
+        ResponseStarted,
+        TranscriptDelta,
+        TranscriptDone,
+        VoiceCall,
+        Working,
+    )
+
+    loop = asyncio.get_running_loop()
+    token = _read_and_burn_auth_token(Path(args.auth_file))
+
+    sock_p = Path(args.sock)
+    if sock_p.is_symlink() or sock_p.parent.is_symlink():
+        raise PermissionError("refusing symlink socket path")
+
+    reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(str(sock_p)), timeout=5.0)
+    tx = _TxQueue(loop)
+    mic_q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=MAX_RX_MIC_ITEMS)
+    hangup_ev = asyncio.Event()
+    hangup_reason = ["client_disconnect"]
+    cur_state = ["connecting"]
+    active_call: list[VoiceCall | None] = [None]
+    barge_tasks: set = set()
+
+    def _emit_state(st: str, **extra) -> None:
+        cur_state[0] = st
+        payload = {"type": "state", "state": st}
+        payload.update(extra)
+        tx.enqueue_json(payload)
+
+    tx.enqueue_json({"type": "auth", "token": token})
+    _emit_state("connecting")
+
+    async def _writer_loop() -> None:
+        try:
+            while True:
+                batch = await tx.next_batch()
+                if batch is None:
+                    break
+                buf = bytearray()
+                for kind, payload in batch:
+                    if len(payload) <= MAX_FRAME_BYTES:
+                        buf.extend(pack_frame(kind, payload))
+                    else:
+                        for off in range(0, len(payload), MAX_FRAME_BYTES):
+                            buf.extend(pack_frame(kind, payload[off:off + MAX_FRAME_BYTES]))
+                writer.write(buf)
+                await writer.drain()
+        except (BrokenPipeError, ConnectionResetError, OSError, asyncio.CancelledError):
+            hangup_ev.set()
+
+    async def _reader_loop() -> None:
+        try:
+            while True:
+                frame = await read_frame(reader)
+                if frame is None:
+                    hangup_reason[0] = "eof"
+                    hangup_ev.set()
+                    break
+                kind, payload = frame
+                if kind == FRAME_MIC:
+                    if payload:
+                        if mic_q.full():
+                            with contextlib.suppress(asyncio.QueueEmpty):
+                                mic_q.get_nowait()
+                        mic_q.put_nowait(payload)
+                elif kind == FRAME_CTRL:
+                    try:
+                        msg = json.loads(payload.decode("utf-8", errors="replace"))
+                    except ValueError:
+                        continue
+                    if isinstance(msg, dict) and msg.get("type") == "hangup":
+                        hangup_reason[0] = str(msg.get("reason") or "user")[:32]
+                        hangup_ev.set()
+                        break
+                    if isinstance(msg, dict) and msg.get("type") == "barge_in":
+                        tx.flush_audio()
+                        c_obj = active_call[0]
+                        if c_obj is not None and c_obj.ready.is_set() and not hangup_ev.is_set():
+                            bt = asyncio.create_task(c_obj.barge_in())
+                            barge_tasks.add(bt)
+                            bt.add_done_callback(
+                                lambda t: (barge_tasks.discard(t), t.exception() if not t.cancelled() else None)
+                            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug("reader loop ended: %s", _redact(exc))
+            hangup_ev.set()
+        finally:
+            with contextlib.suppress(asyncio.QueueFull):
+                mic_q.put_nowait(None)
+
+    writer_task = asyncio.create_task(_writer_loop())
+    reader_task = asyncio.create_task(_reader_loop())
+
+    def _on_signal(signum) -> None:
+        hangup_reason[0] = f"signal_{signum}"
+        hangup_ev.set()
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, lambda s=sig: _on_signal(s))
+
+    stop_session = asyncio.Event()
+    conn_task = None
+    call_task = None
+    terminal_sent = False
+    cache_path = Path(args.auth_file).parent / "vm-lease.json"
+    cache_enabled = ("THINKSMART_MUSE_STATE_DIR" not in os.environ) or ("THINKSMART_MUSE_RUN_DIR" in os.environ)
+    mic_threshold = max(0, min(4000, int(args.mic_threshold)))
+
+    try:
+        tls.client_context()
+        pairing = config.load_json(config.PAIRING_FILE)
+        if not pairing or not pairing.get("access_token"):
+            raise ConnectionError("Not paired")
+        ident = identity.load_or_create()
+        if ident.paired is None:
+            raise ConnectionError(config.NO_NODE_ID)
+        node_id = ident.paired_node_id(pairing)
+        if node_id is None:
+            raise ConnectionError(config.NO_NODE_ID)
+        owner = config.pairing_owner(pairing)
+
+        async def _resolve_vm(force_fresh: bool) -> tuple[str, str, str, bool]:
+            nonlocal pairing
+            if not force_fresh and cache_enabled:
+                cached = _load_vm_lease(cache_path, owner)
+                if cached is not None:
+                    nh_c = str(cached.get("noise_host") or server_hosts.noise_host(pairing.get("noise_host")))
+                    return str(cached["vm_id"]), str(cached["vm_auth_token"]), nh_c, True
+
+            api_root = muse_api.api_root(pairing.get("api_url_v2", ""))
+            vms, vm_status = await asyncio.wait_for(
+                asyncio.to_thread(muse_api.fetch_vms_with_status, pairing["access_token"], api_root),
+                muse_api.FETCH_TIMEOUT_S,
+            )
+            if vm_status == 401 and pairing.get("refresh_token"):
+                sdk_tok = config.sdk_token()
+                tokens, _ref_status = await asyncio.to_thread(
+                    muse_api.refresh_device_token,
+                    pairing["refresh_token"],
+                    ident.node_id,
+                    api_root,
+                    sdk_tok,
+                )
+                if tokens and tokens.get("access_token"):
+                    rotated = {
+                        **pairing,
+                        "access_token": tokens["access_token"],
+                        "refresh_token": tokens.get("refresh_token") or pairing["refresh_token"],
+                        "access_token_saved_at": int(time.time()),
+                        "pairing_id": owner,
+                    }
+                    with config.owner_lock():
+                        latest = config.load_json(config.PAIRING_FILE)
+                        if latest == pairing:
+                            config.save_json(config.PAIRING_FILE, rotated)
+                            pairing = rotated
+                        elif latest and latest.get("access_token"):
+                            pairing = latest
+                    api_root = muse_api.api_root(pairing.get("api_url_v2", ""))
+                    vms, vm_status = await asyncio.wait_for(
+                        asyncio.to_thread(muse_api.fetch_vms_with_status, pairing["access_token"], api_root),
+                        muse_api.FETCH_TIMEOUT_S,
+                    )
+
+            if vm_status != 200 or not isinstance(vms, list) or not vms:
+                raise ConnectionError(f"VM lookup failed (HTTP {vm_status})")
+
+            vm = service.select_vm(vms, preferred_vm_id=pairing.get("vm_id"))
+            if not isinstance(vm, dict) or not vm.get("vm_auth_token"):
+                vm = next((v for v in vms if isinstance(v, dict) and v.get("vm_auth_token")), None)
+            if not isinstance(vm, dict) or not vm.get("vm_auth_token"):
+                raise ConnectionError("No VM lease available")
+
+            vm_id = muse_api.vm_session_id(vm)
+            vm_tok = str(vm["vm_auth_token"])
+            nh = server_hosts.noise_host(pairing.get("noise_host"))
+            if cache_enabled:
+                _save_vm_lease(
+                    cache_path,
+                    {
+                        "owner": owner,
+                        "saved_at": time.time(),
+                        "vm_id": vm_id,
+                        "vm_auth_token": vm_tok,
+                        "noise_host": nh,
+                    },
+                )
+            return vm_id, vm_tok, nh, False
+
+        cur_resp_id = [""]
+
+        def _on_voice_event(ev) -> None:
+            if isinstance(ev, ResponseStarted):
+                rid = ev.response_id or ""
+                if cur_state[0] != "thinking" or cur_resp_id[0] != rid:
+                    cur_resp_id[0] = rid
+                    _emit_state("thinking", response_id=rid)
+            elif isinstance(ev, AudioChunk):
+                rid = ev.response_id or ""
+                if cur_state[0] != "speaking" or cur_resp_id[0] != rid:
+                    cur_resp_id[0] = rid
+                    _emit_state("speaking", response_id=rid)
+            elif isinstance(ev, TranscriptDelta):
+                if ev.text:
+                    tx.enqueue_json({"type": "transcript_delta", "response_id": ev.response_id or "", "text": ev.text})
+            elif isinstance(ev, TranscriptDone):
+                tx.enqueue_json({"type": "transcript_done", "response_id": ev.response_id or "", "text": ev.text or ""})
+            elif isinstance(ev, PlaybackFlushed):
+                _emit_state("listening")
+            elif isinstance(ev, Working):
+                tx.enqueue_json({"type": "working", "working": bool(ev.working)})
+                if ev.working and cur_state[0] == "listening":
+                    _emit_state("thinking")
+                elif not ev.working and cur_state[0] == "thinking":
+                    _emit_state("listening")
+            elif isinstance(ev, ResponseDone):
+                tx.enqueue_json({"type": "response_done", "response_id": ev.response_id or "", "status": ev.status or ""})
+                cur_state[0] = "listening"
+
+        async def _pcm_source():
+            while not hangup_ev.is_set():
+                chunk = await mic_q.get()
+                if chunk is None or hangup_ev.is_set():
+                    break
+                yield chunk
+
+        for attempt in range(2):
+            attempt_stop = asyncio.Event()
+            stop_session = attempt_stop
+            attempt_conn_task = None
+            attempt_call_task = None
+            cur_state[0] = "connecting"
+            active_call[0] = None
+            try:
+                vm_id, vm_tok, noise_host, _from_cache = await _resolve_vm(force_fresh=(attempt > 0))
+                session = LinkSession(
+                    noise_host=noise_host,
+                    vm_id=vm_id,
+                    vm_auth_token=vm_tok,
+                    app_id="hatch-web",
+                    register_device=False,
+                    device=DeviceDescription(node_id, "Muse voice", __version__, {}),
+                    run_command=lambda *_unused: {"ok": False, "error": "unsupported command"},
+                    owner_guard=lambda: config.pairing_is(owner),
+                )
+                attempt_conn_task = asyncio.create_task(session.run(attempt_stop))
+                conn_task = attempt_conn_task
+                ready_wait_task = asyncio.create_task(session.wait_transport_ready(TRANSPORT_READY_TIMEOUT_S))
+                hang_wait_task = asyncio.create_task(hangup_ev.wait())
+                done_conn, pending_conn = await asyncio.wait(
+                    {ready_wait_task, hang_wait_task, attempt_conn_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for t in pending_conn:
+                    if t is not attempt_conn_task and not t.done():
+                        t.cancel()
+                if hangup_ev.is_set() and ready_wait_task not in done_conn:
+                    _emit_state("ended", reason=hangup_reason[0])
+                    terminal_sent = True
+                    return 0
+                if attempt_conn_task in done_conn and ready_wait_task not in done_conn:
+                    conn_exc = attempt_conn_task.exception() if not attempt_conn_task.cancelled() else None
+                    raise conn_exc or ConnectionError("session ended before ready")
+                await ready_wait_task
+
+                if hangup_ev.is_set():
+                    _emit_state("ended", reason=hangup_reason[0])
+                    terminal_sent = True
+                    return 0
+
+                call = VoiceCall(
+                    session,
+                    device_id=node_id,
+                    half_duplex=False,
+                    mic_threshold=mic_threshold,
+                    idle_timeout=float(args.idle_timeout),
+                    overall_timeout=float(args.overall_timeout),
+                    screen=False,
+                    on_event=_on_voice_event,
+                )
+                active_call[0] = call
+                output = _SocketVoiceOutput(tx)
+                attempt_call_task = asyncio.create_task(call.run(_pcm_source(), output, realtime_input=True))
+                call_task = attempt_call_task
+
+                call_ready_task = asyncio.create_task(call.ready.wait())
+                hang_ready_task = asyncio.create_task(hangup_ev.wait())
+                pre_done, _pre_pending = await asyncio.wait(
+                    {call_ready_task, attempt_call_task, hang_ready_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for wt in (call_ready_task, hang_ready_task):
+                    if not wt.done():
+                        wt.cancel()
+                if hangup_ev.is_set() and not attempt_call_task.done():
+                    attempt_call_task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await attempt_call_task
+                    _emit_state("ended", reason=hangup_reason[0])
+                    terminal_sent = True
+                    return 0
+                if attempt_call_task in pre_done and not call.ready.is_set():
+                    reason = attempt_call_task.result()
+                    raise ConnectionError(f"voice call ended before ready ({reason})")
+
+                if not hangup_ev.is_set() and cur_state[0] == "connecting":
+                    _emit_state("listening", session_id=call.session_id or "")
+
+                hang_task = asyncio.create_task(hangup_ev.wait())
+                done, pending = await asyncio.wait(
+                    {attempt_call_task, hang_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for wt in pending:
+                    if wt is hang_task and not wt.done():
+                        wt.cancel()
+                if attempt_call_task in done:
+                    reason = attempt_call_task.result()
+                    _emit_state("ended", reason=str(reason or "completed"))
+                    terminal_sent = True
+                else:
+                    attempt_call_task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await attempt_call_task
+                    _emit_state("ended", reason=hangup_reason[0])
+                    terminal_sent = True
+                return 0
+            except Exception as exc:
+                pre_ready = active_call[0] is None or not active_call[0].ready.is_set()
+                if attempt == 0 and pre_ready and not hangup_ev.is_set():
+                    log.info("retrying voice call connect after pre-ready error: %s", _redact(exc))
+                    attempt_stop.set()
+                    if attempt_call_task is not None and not attempt_call_task.done():
+                        attempt_call_task.cancel()
+                        with contextlib.suppress(BaseException):
+                            await attempt_call_task
+                    if attempt_conn_task is not None:
+                        try:
+                            await asyncio.wait_for(attempt_conn_task, timeout=2.0)
+                        except BaseException:
+                            attempt_conn_task.cancel()
+                            with contextlib.suppress(BaseException):
+                                await attempt_conn_task
+                    call_task = None
+                    conn_task = None
+                    active_call[0] = None
+                    if cache_enabled:
+                        _clear_vm_lease(cache_path)
+                    with contextlib.suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(hangup_ev.wait(), timeout=0.8)
+                    if hangup_ev.is_set():
+                        _emit_state("ended", reason=hangup_reason[0])
+                        terminal_sent = True
+                        return 0
+                    continue
+                raise
+        return 1
+    except asyncio.CancelledError:
+        _emit_state("ended", reason="cancelled")
+        terminal_sent = True
+        return 0
+    except Exception as exc:
+        log.warning("voice call worker failed: %s", _redact(exc))
+        _emit_state("error", error=_friendly_error(exc))
+        terminal_sent = True
+        return 1
+    finally:
+        hangup_ev.set()
+        stop_session.set()
+        if call_task is not None and not call_task.done():
+            call_task.cancel()
+            with contextlib.suppress(BaseException):
+                await call_task
+        if conn_task is not None:
+            try:
+                await asyncio.wait_for(conn_task, timeout=3.0)
+            except BaseException:
+                conn_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await conn_task
+        for bt in list(barge_tasks):
+            if not bt.done():
+                bt.cancel()
+        if not terminal_sent:
+            _emit_state("ended", reason=hangup_reason[0])
+        tx.close()
+        with contextlib.suppress(BaseException):
+            await asyncio.wait_for(writer_task, timeout=1.5)
+        if not reader_task.done():
+            reader_task.cancel()
+            with contextlib.suppress(BaseException):
+                await reader_task
+        with contextlib.suppress(OSError):
+            writer.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    import asyncio
+
+    ap = argparse.ArgumentParser(description="ThinkSmart Muse VoiceCall privileged worker")
+    ap.add_argument("--sock", required=True, help="Unix socket path exposed by thinksmart-client")
+    ap.add_argument("--auth-file", required=True, help="Root-only JSON file carrying one-time socket token")
+    ap.add_argument("--idle-timeout", type=float, default=75.0)
+    ap.add_argument("--overall-timeout", type=float, default=600.0)
+    ap.add_argument("--mic-threshold", type=int, default=_default_mic_threshold(), help="Mic RMS noise gate (0..4000)")
+    args = ap.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s: %(message)s")
+    return asyncio.run(_run_worker(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,73 @@
+{
+  "description": "Read or manage family countdowns, birthdays, and anniversaries on the ThinkSmart View (actions: list, query, add, update, delete, pin, unpin).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "home_countdown"],
+  "required": {
+    "action": {
+      "type": "string",
+      "description": "Action: list, query, add, update, delete, pin, or unpin."
+    }
+  },
+  "optional": {
+    "title": {
+      "type": "string",
+      "description": "Countdown title (required for add; optional for update when id is given)."
+    },
+    "id": {
+      "type": "string",
+      "description": "12-hex countdown ID for delete/update/pin/unpin (from action=list)."
+    },
+    "keyword": {
+      "type": "string",
+      "description": "Search keyword for query/delete/pin/unpin."
+    },
+    "all": {
+      "type": "boolean",
+      "description": "For delete: true to delete all family countdowns."
+    },
+    "kind": {
+      "type": "string",
+      "description": "once, yearly_solar, yearly_lunar, or countup."
+    },
+    "date": {
+      "type": "string",
+      "description": "Solar date YYYY-MM-DD or MM-DD."
+    },
+    "lunar_date": {
+      "type": "string",
+      "description": "Chinese lunar date text such as 十月十二."
+    },
+    "lunar_month": {
+      "type": "integer",
+      "description": "Lunar month 1-12."
+    },
+    "lunar_day": {
+      "type": "integer",
+      "description": "Lunar day 1-30."
+    },
+    "lunar_leap": {
+      "type": "boolean",
+      "description": "True if lunar leap month."
+    },
+    "start_year": {
+      "type": "integer",
+      "description": "Optional start year to compute age or anniversary count."
+    },
+    "category": {
+      "type": "string",
+      "description": "Optional category: exam, birthday, anniv, or life."
+    },
+    "who": {
+      "type": "string",
+      "description": "Optional family member label."
+    },
+    "pinned": {
+      "type": "boolean",
+      "description": "Pin to home screen dashboard."
+    },
+    "open_ui": {
+      "type": "boolean",
+      "description": "Open the countdown screen on the device."
+    }
+  },
+  "timeout_ms": 10000
+}

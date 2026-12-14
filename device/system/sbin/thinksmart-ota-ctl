@@ -797,13 +797,18 @@ def _restart_aux(touched_paths: list[str], intercom_busy: bool, *, is_rollback: 
     touched = set(touched_paths)
     units = {_unit_of_path(p) for p in touched}
     for scope, unit, progs in AUX_RESTARTS:
-        if unit in ota.FORBIDDEN_RESTART_UNITS or not (touched.intersection(progs) or unit in units):
+        cmd_d_touched = unit == 'musegadget.service' and any(p.startswith('/etc/musegadget/commands.d/') for p in touched)
+        if unit in ota.FORBIDDEN_RESTART_UNITS or not (touched.intersection(progs) or unit in units or cmd_d_touched):
             continue
         if unit == 'thinksmart-airplay.service' and (
             intercom_busy or os.path.exists('/run/user/1000/uxplay-mirroring-active')
             or os.path.exists('/run/user/1000/uxplay-audio-active')
         ):
             continue
+        if unit == 'musegadget.service':
+            rc_p, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-muse-pair.service'], timeout=5)
+            if rc_p == 0:
+                continue
         if scope == 'user':
             _, state, _ = _run_user_systemctl(['is-active', unit], timeout=6)
             if state.strip() != 'active':
@@ -842,6 +847,7 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_ota.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_tz.py': {'home', 'client', 'hub', 'study', 'monitor', 'admin', 'qqmusic', 'intercom'},
     '/usr/local/bin/thinksmart_plugins.py': {'home', 'client', 'intercom', 'admin', 'tutor', 'hub'},
+    '/usr/local/bin/thinksmart_muse_policy.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor'},
     '/usr/local/bin/thinksmart_wakeword.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_wakeword_pinyin.txt': {'client', 'admin'},

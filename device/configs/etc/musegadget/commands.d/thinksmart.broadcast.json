@@ -1,0 +1,33 @@
+{
+  "description": "Broadcast a loud temporary megaphone announcement on the ThinkSmart View speaker. Temporarily boosts volume (40-100, default 80), optionally plays a chime and repeats 1-2 times, then immediately restores the previous speaker volume. Respects night DND and quiet mode unless urgent=true.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "broadcast"],
+  "required": {
+    "text": {
+      "type": "string",
+      "description": "Announcement text to broadcast aloud (up to 200 chars)."
+    }
+  },
+  "optional": {
+    "volume": {
+      "type": "integer",
+      "description": "Temporary megaphone volume 40-100 (default 80)."
+    },
+    "repeat": {
+      "type": "integer",
+      "description": "Play count: 1 (default) or 2."
+    },
+    "chime": {
+      "type": "boolean",
+      "description": "Play attention chime before speaking (default true)."
+    },
+    "urgent": {
+      "type": "boolean",
+      "description": "True for urgent announcements that bypass night DND/quiet mode when permitted (default false)."
+    },
+    "who": {
+      "type": "string",
+      "description": "Optional caller/sender prefix label (e.g. 爸爸, 妈妈)."
+    }
+  },
+  "timeout_ms": 12000
+}

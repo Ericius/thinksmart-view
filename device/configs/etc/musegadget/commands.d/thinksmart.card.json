@@ -1,0 +1,49 @@
+{
+  "description": "Push a structured intel card (with highlighted metric/delta and auto-generated QR code on URLs) to the ThinkSmart View Muse screen and optionally speak a concise summary (muted silently during night DND unless urgent).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "card"],
+  "required": {
+    "title": {
+      "type": "string",
+      "description": "Short headline for the card, up to 80 chars."
+    },
+    "body": {
+      "type": "string",
+      "description": "Main summary body text for the card, up to 1200 chars."
+    }
+  },
+  "optional": {
+    "metric": {
+      "type": "string",
+      "description": "Optional highlighted key value, e.g. ¥680 or 23:00."
+    },
+    "delta": {
+      "type": "string",
+      "description": "Optional trend or sub-badge next to the metric, e.g. -28% or 开售倒计时."
+    },
+    "badge": {
+      "type": "string",
+      "description": "Optional category tag, e.g. 机票降价 or 演唱会."
+    },
+    "tone": {
+      "type": "string",
+      "description": "Visual accent tone: info, good, warn, or alert."
+    },
+    "url": {
+      "type": "string",
+      "description": "Optional http:// or https:// URL rendered as a scannable QR code on the smart display."
+    },
+    "url_label": {
+      "type": "string",
+      "description": "Optional short label for the QR code button, e.g. 扫码订票."
+    },
+    "speak": {
+      "type": "boolean",
+      "description": "Whether to speak a brief voice summary (default true outside night DND)."
+    },
+    "urgent": {
+      "type": "boolean",
+      "description": "True for time-critical alerts that may bypass night DND if permitted."
+    }
+  },
+  "timeout_ms": 10000
+}

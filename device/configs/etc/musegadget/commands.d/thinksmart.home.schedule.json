@@ -1,0 +1,75 @@
+{
+  "description": "Read or update the two kids' weekly class schedules on the ThinkSmart View (actions: list, set_cell, swap, set_day, import_grid, update_kid, clear). Supports swapping two classes for temporary schedule changes, editing a period/day, or batch-importing a weekly timetable extracted from a photo via import_grid.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "home_schedule"],
+  "optional": {
+    "action": {
+      "type": "string",
+      "description": "Action: list (default, or get/query), set_cell, swap, set_day, import_grid, update_kid, or clear."
+    },
+    "kid": {
+      "type": "string",
+      "description": "Child identifier or name: kid1, kid2, 大宝, 二宝 (optional; default kid1 for edits or both for list)."
+    },
+    "day": {
+      "type": "string",
+      "description": "Weekday for list, set_cell, or set_day: 1-6, 周一..周六, or 今天/明天/后天."
+    },
+    "period": {
+      "type": "integer",
+      "description": "1-based class period number (1-9) for set_cell."
+    },
+    "subject": {
+      "type": "string",
+      "description": "Subject name up to 8 chars (or empty string to clear a cell)."
+    },
+    "subjects": {
+      "type": "array",
+      "description": "Ordered list of subject names for set_day."
+    },
+    "from_day": {
+      "type": "string",
+      "description": "Source weekday for swap (1-6, 周一..周六, or 今天/明天)."
+    },
+    "from_period": {
+      "type": "integer",
+      "description": "1-based source period number (1-9) for swap."
+    },
+    "from_subject": {
+      "type": "string",
+      "description": "Source subject name on from_day for swap when from_period is unknown."
+    },
+    "to_day": {
+      "type": "string",
+      "description": "Target weekday for swap (defaults to from_day)."
+    },
+    "to_period": {
+      "type": "integer",
+      "description": "1-based target period number (1-9) for swap."
+    },
+    "to_subject": {
+      "type": "string",
+      "description": "Target subject name on to_day for swap when to_period is unknown."
+    },
+    "grid": {
+      "type": "object",
+      "description": "Full weekly schedule map for import_grid (replaces existing week grid for that kid), e.g. {\"1\": [\"语文\",\"数学\",...], \"2\": [...]} through \"5\" or \"6\"."
+    },
+    "name": {
+      "type": "string",
+      "description": "Child display name for update_kid/import_grid (up to 12 chars)."
+    },
+    "periods": {
+      "type": "integer",
+      "description": "Periods per day (5-9) for update_kid/import_grid."
+    },
+    "am_periods": {
+      "type": "integer",
+      "description": "Morning periods (3-5) for update_kid/import_grid."
+    },
+    "has_sat": {
+      "type": "boolean",
+      "description": "Whether Saturday classes are enabled for update_kid/import_grid."
+    }
+  },
+  "timeout_ms": 10000
+}

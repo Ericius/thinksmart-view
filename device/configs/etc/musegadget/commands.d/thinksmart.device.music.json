@@ -1,0 +1,57 @@
+{
+  "description": "Control music, radio, ambient soundscapes, and sleep timer on the ThinkSmart View smart display (status, play, pause, resume, stop, next, prev, single, loop, shuffle, fav, unfav, ambient, sleep_timer).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_music"],
+  "required": {
+    "action": {
+      "type": "string",
+      "description": "One of status, play, pause, resume, stop, next, prev, single, loop, shuffle, fav, unfav, ambient, sleep_timer."
+    }
+  },
+  "optional": {
+    "query": {
+      "type": "string",
+      "description": "Song, singer, playlist, or radio station name when action=play (also supports query=sleep or query=stop_sleep with action=play)."
+    },
+    "preset": {
+      "type": "string",
+      "description": "Ambient sound preset (rain, waves, forest, stream, night, singing_bowl, white_noise, pink_noise, brown_noise, sleep_piano, fireplace, library, deep_study, cozy_read, deep_sleep, off) when action=ambient."
+    },
+    "layer": {
+      "type": "string",
+      "description": "Optional secondary ambient sound layer."
+    },
+    "layer_gain": {
+      "type": "number",
+      "description": "Optional secondary layer mix ratio 0.1-1.0."
+    },
+    "minutes": {
+      "type": "integer",
+      "description": "Sleep timer duration in minutes (1-480)."
+    },
+    "tracks": {
+      "type": "integer",
+      "description": "Stop after N more tracks."
+    },
+    "until": {
+      "type": "string",
+      "description": "Stop at HH:MM (24-hour)."
+    },
+    "all_night": {
+      "type": "boolean",
+      "description": "Play all night until 06:30."
+    },
+    "extend": {
+      "type": "boolean",
+      "description": "Extend an active sleep session."
+    },
+    "stop_sleep": {
+      "type": "boolean",
+      "description": "Exit sleep mode."
+    },
+    "cancel": {
+      "type": "boolean",
+      "description": "Cancel active sleep timer."
+    }
+  },
+  "timeout_ms": 20000
+}

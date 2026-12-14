@@ -2440,6 +2440,8 @@ const handlers = {
       window.__tsOpenHomeFocus();
     } else if (p === 'sleep' && typeof window.__tsOpenHomeSleep === 'function') {
       window.__tsOpenHomeSleep();
+    } else if (p === 'muse' && typeof window.__tsOpenHomeMuse === 'function') {
+      window.__tsOpenHomeMuse();
     }
   },
   tool(t) {

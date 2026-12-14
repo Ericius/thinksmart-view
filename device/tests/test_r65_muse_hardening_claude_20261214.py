@@ -21,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import socketserver
 import http.server
 import sys
@@ -49,6 +50,7 @@ CLIENT_ROOT = (
           else Path('/opt/thinksmart/client/current'))
 )
 HOME_HTML = (DEV_DIR / 'home' / 'web' / 'index.html') if IS_REPO else Path('/usr/local/share/thinksmart-home/index.html')
+OVERLAY_JS = (DEV_DIR / 'monitor' / 'web' / 'home_overlay.js') if IS_REPO else Path('/usr/local/share/thinksmart-monitor/home_overlay.js')
 MUSE_UNIT = (DEV_DIR / 'configs' / 'systemd-system' / 'musegadget.service') if IS_REPO else Path('/etc/systemd/system/musegadget.service')
 
 for _p in (str(SYS_BIN), str(CLIENT_ROOT)):
@@ -237,27 +239,39 @@ class HookApp(unittest.TestCase):
         async def run():
             fc = FakeClient()
             flags = {'muse': True, 'alarms': True}
-            with mock.patch.object(web._plugins, 'is_plugin_enabled', side_effect=lambda pid: flags.get(pid, True)):
-                app = web.make_muse_hook_app(fc)
-                async with TestClient(TestServer(app)) as cli:
-                    r = await cli.post('/say', json={'text': '  你好  '})
-                    self.assertEqual(r.status, 200)
-                    await asyncio.sleep(0.05)
-                    self.assertEqual(fc.said, [('你好', 'muse-notify')])
-                    r = await cli.post('/alarm', json={'label': '收快递', 'time': '20:00'})
-                    self.assertEqual(r.status, 200)
-                    self.assertEqual(fc.alarms[0]['label'], '收快递')
-                    self.assertEqual((await cli.post('/say', json={'text': ''})).status, 400)
-                    self.assertEqual((await cli.get('/say')).status, 405)
-                    for path in ('/api/settings', '/api/plugins', '/api/voice/say', '/api/alarms/create', '/'):
-                        self.assertEqual((await cli.post(path, json={})).status, 404, path)
-                    big = await cli.post('/say', data=b'x' * 20000, headers={'Content-Type': 'application/json'})
-                    self.assertIn(big.status, (400, 413))   # over client_max_size: refused, nothing said
-                    flags['alarms'] = False
-                    self.assertEqual((await cli.post('/alarm', json={'label': 'x', 'time': '20:00'})).status, 409)
-                    flags['muse'] = False
-                    self.assertEqual((await cli.post('/say', json={'text': 'x'})).status, 409)
-                    self.assertEqual(len(fc.said), 1)
+            with tempfile.TemporaryDirectory() as td_pol:
+                pol_p = Path(td_pol) / 'policy.json'
+                pol_p.write_text(json.dumps({
+                    'version': 1,
+                    'permissions': {'notify_card': True, 'alarms': True},
+                    'night_dnd': {'enabled': False},
+                }), encoding='utf-8')
+                with mock.patch.dict(os.environ, {'THINKSMART_MUSE_POLICY_FILE': str(pol_p)}), \
+                        mock.patch.object(web._plugins, 'is_plugin_enabled', side_effect=lambda pid: flags.get(pid, True)):
+                    if web._muse_policy is not None:
+                        web._muse_policy.invalidate_cache()
+                    app = web.make_muse_hook_app(fc)
+                    async with TestClient(TestServer(app)) as cli:
+                        r = await cli.post('/say', json={'text': '  你好  '})
+                        self.assertEqual(r.status, 200)
+                        await asyncio.sleep(0.05)
+                        self.assertEqual(fc.said, [('你好', 'muse-notify')])
+                        r = await cli.post('/alarm', json={'label': '收快递', 'time': '20:00'})
+                        self.assertEqual(r.status, 200)
+                        self.assertEqual(fc.alarms[0]['label'], '收快递')
+                        self.assertEqual((await cli.post('/say', json={'text': ''})).status, 400)
+                        self.assertEqual((await cli.get('/say')).status, 405)
+                        for path in ('/api/settings', '/api/plugins', '/api/voice/say', '/api/alarms/create', '/'):
+                            self.assertEqual((await cli.post(path, json={})).status, 404, path)
+                        big = await cli.post('/say', data=b'x' * 20000, headers={'Content-Type': 'application/json'})
+                        self.assertIn(big.status, (400, 413))   # over client_max_size: refused, nothing said
+                        flags['alarms'] = False
+                        self.assertEqual((await cli.post('/alarm', json={'label': 'x', 'time': '20:00'})).status, 409)
+                        flags['muse'] = False
+                        self.assertEqual((await cli.post('/say', json={'text': 'x'})).status, 409)
+                        self.assertEqual(len(fc.said), 1)
+                    if web._muse_policy is not None:
+                        web._muse_policy.invalidate_cache()
 
         asyncio.run(run())
 
@@ -292,6 +306,9 @@ class WakeVerifierRules(unittest.TestCase):
                       'nǐ hǎo niǔ sī', 'nǐ hǎo miù shì', 'nǐ hǎo mù sī', 'nǐ hǎo miù zī', 'hǎo méi yǒu sī',
                       'nǐ hǎo mù shì', 'nǐ hǎo miào sī', 'nǐ hǎo yòu sī', 'nǐ hǎo méi yǒu shī',
                       'nǐ hǎo méi yǒu sǐ', 'nǐ hǎo miù zī', 'nǐ hǎo mǒu zi',
+                      # Real human hearings from device logs (labial bridge, near-m miàn/mìng, /m/ swallowed -> yì)
+                      'nǐ hǎo wǒ men yòu sǐ', 'nǐ hòu miàn sǐ', 'nǐ hǎo yì sī', 'nǐ hǎo yù sī',
+                      'nǐ hǎo mìng sī', 'nǐ hǎo men yòu sī', 'nǐ hǎo yì sī bāng wǒ chá',
                       # English "Muse": the /z/ is often lost at the end of the window
                       'nǐ hǎo méi yǒu', 'nín hǎo méi yǒu', 'nǐ hǎo miù', 'nǐ hǎo mìng'):
             ok, why = self._ok('你好缪斯', heard)
@@ -304,7 +321,10 @@ class WakeVerifierRules(unittest.TestCase):
                       'nǐ hǎo méi yǒu bāng wǒ', 'nǐ hǎo gōng sī', 'nǐ hǎo lǜ shī', 'nǐ hǎo nǐ yǒu sì gè',
                       'nǐ hǎo yǒu shì ma', 'méi yǒu sì gè', 'nǐ hǎo mǔ dān sī', 'nǐ hǎo méi yǒu sì gè',
                       'nǐ hǎo méi yǒu shí', 'nǐ hǎo mù zǐ', 'nǐ hǎo mì wù', 'nǐ hǎo míng',
-                      'nǐ hǎo mìng yùn', 'nǐ hǎo mì', 'nǐ hǎo nǐ'):
+                      'nǐ hǎo mìng yùn', 'nǐ hǎo mì', 'nǐ hǎo nǐ',
+                      'bù hǎo yì sī', 'bù hǎo yì si', 'nǐ hǎo yì sī ma', 'nǐ hǎo yì si',
+                      'nǐ hǎo miàn shì', 'nǐ hǎo miàn zi', 'nǐ hǎo wǒ men yǒu sì gè',
+                      'nǐ hǎo wǒ men yǒu shì', 'nǐ hǎo wǒ men yǒu'):
             ok, why = self._ok('你好缪斯', heard)
             self.assertFalse(ok, f'{heard} -> {why}')
 
@@ -337,6 +357,105 @@ class MusePage(unittest.TestCase):
         js = js[:js.index('return;')]
         self.assertNotIn('sendMuseQuick', js)
         self.assertIn('inp.value', js)
+
+
+class MuseWakeFeedbackAndProbe(unittest.TestCase):
+    def test_silent_verification_and_muse_pill_contract(self):
+        app_src = (CLIENT_ROOT / 'thinksmart_client' / 'app.py').read_text(encoding='utf-8')
+        for marker in (
+            "'active_route': str(getattr(self, '_active_route', 'default') or 'default')",
+            "'wake_silent': bool(getattr(self, '_silent_verifying', False))",
+            'self._silent_verifying = bool(deferred_chime)',
+            "log.info('end session (%s)', reason)",
+        ):
+            self.assertIn(marker, app_src)
+        self.assertLess(
+            app_src.index('self._silent_verifying = bool(deferred_chime)'),
+            app_src.index("self.set_state('connecting', wake_screen=not deferred_chime)"),
+        )
+        fin_block = app_src[app_src.index('self._silent_verifying = bool(deferred_chime)'):]
+        fin_block = fin_block[fin_block.index('finally:'):fin_block.index('if not ok:')]
+        self.assertIn('self._silent_verifying = False', fin_block)
+
+        ov_src = OVERLAY_JS.read_text(encoding='utf-8')
+        for marker in (
+            'wake_silent',
+            "if (st === 'connecting' && isWakeSilent()) return '';",
+            'Muse 在听',
+            'Muse 正在处理',
+            'Muse 正在回答',
+            "addEventListener('ts-ui-data', syncVoicePill);",
+        ):
+            self.assertIn(marker, ov_src)
+
+    def test_probe_muse_skips_ctl_when_connected(self):
+        try:
+            from thinksmart_client import muse_api
+        except Exception as exc:
+            self.skipTest(f'muse_api not importable: {exc}')
+
+        ctl_touched = []
+        stop_ev = threading.Event()
+        with tempfile.TemporaryDirectory() as td:
+            muse_sock = os.path.join(td, 'musegadget.sock')
+            ctl_sock = os.path.join(td, 'ctl.sock')
+            state_path = os.path.join(td, 'device_state.json')
+
+            s_muse = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s_muse.bind(muse_sock)
+            s_muse.listen(4)
+            s_muse.settimeout(0.2)
+
+            s_ctl = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s_ctl.bind(ctl_sock)
+            s_ctl.listen(4)
+            s_ctl.settimeout(0.2)
+
+            def _serve_muse():
+                while not stop_ev.is_set():
+                    try:
+                        conn, _ = s_muse.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    with conn:
+                        conn.recv(1024)
+                        conn.sendall(b'{"ok":true,"muse_name":"Muse"}\n')
+
+            def _serve_ctl():
+                while not stop_ev.is_set():
+                    try:
+                        conn, _ = s_ctl.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    with conn:
+                        ctl_touched.append(conn.recv(1024))
+                        conn.sendall(b'{"ok":true,"paired":true}\n')
+
+            t1 = threading.Thread(target=_serve_muse, daemon=True)
+            t2 = threading.Thread(target=_serve_ctl, daemon=True)
+            t1.start()
+            t2.start()
+            try:
+                with mock.patch.dict(os.environ, {
+                    'THINKSMART_MUSE_SOCK': muse_sock,
+                    'THINKSMART_MUSE_CTL_SOCK': ctl_sock,
+                    'THINKSMART_MUSE_STATE': state_path,
+                }):
+                    muse_api.invalidate_probe_cache()
+                    res = muse_api.probe_muse(force=True)
+                self.assertEqual(res, {'connected': True, 'paired': True, 'muse_name': 'Muse'})
+                self.assertEqual(ctl_touched, [])
+            finally:
+                muse_api.invalidate_probe_cache()
+                stop_ev.set()
+                s_muse.close()
+                s_ctl.close()
+                t1.join(timeout=2)
+                t2.join(timeout=2)
 
 
 if __name__ == '__main__':

@@ -88,6 +88,10 @@ try:
     import thinksmart_tz as _ts_tz
 except Exception:
     _ts_tz = None
+try:
+    import thinksmart_muse_policy as _ts_muse_policy
+except Exception:
+    _ts_muse_policy = None
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s admin: %(message)s')
 log = logging.getLogger('admin')
@@ -9396,6 +9400,8 @@ def _backup_specs() -> list[dict]:
          'src': CLIENT_CFG, 'target': CLIENT_CFG, 'mode': 0o644, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'client/alarms.json', 'module': 'client', 'label': '闹钟与提醒',
          'src': CLIENT_ALARMS_PATH, 'target': CLIENT_ALARMS_PATH, 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
+        {'arc': 'client/muse_policy.json', 'module': 'client', 'label': 'Muse 权限与主动汇报策略',
+         'src': CLIENT_CFG.parent / 'muse_policy.json', 'target': CLIENT_CFG.parent / 'muse_policy.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
         {'arc': 'home/config.json', 'module': 'home', 'label': '主页与城市设置',
          'src': HOME_STATE / 'config.json', 'target': HOME_STATE / 'config.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
         {'arc': 'home/config.json', 'module': 'home', 'label': '主页与城市设置',
@@ -10299,6 +10305,20 @@ def _require_muse_plugin() -> None:
 
 
 _MUSE_WIDGET_RE = re.compile(r'\[\[hatch_widget:[\s\S]*?\]\]')
+_MUSE_CTRL_TXT_RE = re.compile(r'^(?:音乐控制[:：]\s*\{|远程调节设备：|已将大屏切换到)')
+_MUSE_JSON_NOISE_RE = re.compile(r'^\s*\{[\s\S]*"(?:ok|track|media_mid|mid|cover|play_mode|sleep_session)"\s*:')
+
+
+def _strip_muse_widgets(raw_txt: str) -> str:
+    if _ts_muse_policy is not None and callable(getattr(_ts_muse_policy, 'strip_hatch_widgets', None)):
+        clean_txt, had_widget = _ts_muse_policy.strip_hatch_widgets(raw_txt)
+        clean_txt = re.sub(r'\n{3,}', '\n\n', str(clean_txt or '')).strip()
+    else:
+        had_widget = bool(_MUSE_WIDGET_RE.search(raw_txt))
+        clean_txt = re.sub(r'\n{3,}', '\n\n', _MUSE_WIDGET_RE.sub('', raw_txt)).strip()
+    if clean_txt:
+        return clean_txt
+    return 'Muse 已生成图表或交互卡片，请在手机 Muse App 查看。' if had_widget else raw_txt.strip()
 
 
 def _muse_reserved_label(cc: dict) -> tuple[str, str]:
@@ -10318,12 +10338,30 @@ def _read_muse_inbox(limit: int = 20) -> list[dict]:
         return []
     if not isinstance(raw, list):
         return []
-    out = []
-    for it in raw[-max(1, limit):]:
+    terminal_ids = {
+        str(it.get('reply_to') or '')
+        for it in raw
+        if isinstance(it, dict) and it.get('reply_to') and str(it.get('status') or '') in ('done', 'error')
+    }
+    filtered: list[dict] = []
+    for it in raw:
         if not isinstance(it, dict):
             continue
+        st_s = str(it.get('status') or 'done')
+        rto = str(it.get('reply_to') or '')
+        if st_s == 'running' and rto and rto in terminal_ids:
+            continue
+        has_card = isinstance(it.get('card'), dict)
+        if not has_card and st_s.lower() == 'control':
+            continue
         raw_txt = str(it.get('text') or '')[:2000]
-        clean_txt = re.sub(r'\n{3,}', '\n\n', _MUSE_WIDGET_RE.sub('', raw_txt)).strip() or raw_txt.strip()
+        if not has_card and (_MUSE_CTRL_TXT_RE.match(raw_txt.strip()) or _MUSE_JSON_NOISE_RE.match(raw_txt.strip())):
+            continue
+        filtered.append(it)
+    out = []
+    for it in filtered[-max(1, limit):]:
+        raw_txt = str(it.get('text') or '')[:2000]
+        clean_txt = _strip_muse_widgets(raw_txt)
         item_out = {
             'id': str(it.get('id') or '')[:32],
             'at': int(it.get('at') or 0) if isinstance(it.get('at'), (int, float)) else 0,
@@ -10336,6 +10374,14 @@ def _read_muse_inbox(limit: int = 20) -> list[dict]:
             item_out['message_id'] = it['message_id'][:64]
         if isinstance(it.get('reply_to'), str) and it['reply_to']:
             item_out['reply_to'] = it['reply_to'][:64]
+        if it.get('silent') is True:
+            item_out['silent'] = True
+        if it.get('urgent') is True:
+            item_out['urgent'] = True
+        if isinstance(it.get('card'), dict):
+            c_san = _ts_muse_policy.sanitize_card(it['card']) if _ts_muse_policy is not None else it['card']
+            if c_san:
+                item_out['card'] = c_san
         out.append(item_out)
     out.reverse()
     return out
@@ -10543,7 +10589,44 @@ async def _admin_muse_snapshot(self, ctl_snap: dict | None = None) -> dict:
             snap = {**_muse_default_ctl_status(), 'plugin_enabled': True, 'ctl_error': _redact_err(exc)}
     wake_info = await asyncio.get_running_loop().run_in_executor(None, _muse_client_wake_info)
     inbox = await asyncio.get_running_loop().run_in_executor(None, _read_muse_inbox, 20) if plg_on else []
-    return {**snap, **wake_info, 'inbox': inbox}
+    policy_info = (
+        await asyncio.get_running_loop().run_in_executor(None, _ts_muse_policy.public_snapshot)
+        if _ts_muse_policy is not None
+        else {}
+    )
+    dnd_state = None
+    active_scene = {'name': 'normal', 'quiet_remaining_s': 0, 'since': 0}
+    voice_call = {'active': False, 'state': 'idle'}
+    if plg_on and str(CLIENT_API or '').startswith('http://127.0.0.1:'):
+        with contextlib.suppress(Exception):
+            async with self.sess.get(
+                CLIENT_API + '/api/muse/status',
+                timeout=aiohttp.ClientTimeout(total=0.8),
+            ) as resp:
+                if resp.status == 200:
+                    cj = await resp.json(content_type=None)
+                    if isinstance(cj, dict):
+                        if isinstance(cj.get('night_dnd'), dict):
+                            dnd_state = cj['night_dnd']
+                        if isinstance(cj.get('active_scene'), dict):
+                            active_scene = cj['active_scene']
+                        if isinstance(cj.get('voice_call'), dict):
+                            voice_call = cj['voice_call']
+    if dnd_state is None:
+        dnd_state = (
+            _ts_muse_policy.evaluate_dnd(policy=policy_info)
+            if (_ts_muse_policy is not None and policy_info)
+            else {}
+        )
+    return {
+        **snap,
+        **wake_info,
+        'inbox': inbox,
+        'policy': policy_info,
+        'dnd_state': dnd_state,
+        'active_scene': active_scene,
+        'voice_call': voice_call,
+    }
 
 
 async def _admin_muse_status(self, _request):
@@ -10591,12 +10674,27 @@ async def _admin_muse_pair(self, request):
 async def _admin_muse_config(self, request):
     _require_muse_plugin()
     d = await json_body(request, 4096)
+    has_wake = 'muse_wake_enabled' in d
+    if has_wake and not isinstance(d.get('muse_wake_enabled'), bool):
+        raise ApiError('muse_wake_enabled 必须是布尔值')
+    has_pol = any(k in d for k in ('permissions', 'night_dnd', 'proactive_reports'))
+    pol_patch = {k: d[k] for k in ('permissions', 'night_dnd', 'proactive_reports') if k in d} if has_pol else {}
+    if has_pol:
+        if _ts_muse_policy is None:
+            raise ApiError('Muse 权限策略模块未就绪', 503)
+        val_fn = getattr(_ts_muse_policy, '_validate_patch', None)
+        if callable(val_fn):
+            try:
+                val_fn(pol_patch)
+            except ValueError as exc:
+                raise ApiError(str(exc), 400)
+    if not (has_wake or 'proxy_url' in d or has_pol):
+        raise ApiError('没有可保存的 Muse 配置项')
+
     notes = []
     ctl_res = None
-    if 'muse_wake_enabled' in d:
+    if has_wake:
         val = d.get('muse_wake_enabled')
-        if not isinstance(val, bool):
-            raise ApiError('muse_wake_enabled 必须是布尔值')
         pushed = False
         try:
             async with self.sess.post(
@@ -10627,8 +10725,14 @@ async def _admin_muse_config(self, request):
         res_p = await self._run_muse_ctl('set-proxy', {'proxy_url': str(d.get('proxy_url') or '').strip()}, timeout=25.0)
         ctl_res = res_p
         notes.append(str(res_p.get('note') or 'Muse 代理配置已更新'))
-    if not notes:
-        raise ApiError('没有可保存的 Muse 配置项')
+    if has_pol:
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, _ts_muse_policy.save_policy, pol_patch)
+        except ValueError as exc:
+            raise ApiError(str(exc), 400)
+        except OSError as exc:
+            raise ApiError(_redact_err(f'保存 Muse 策略失败: {exc}'), 500)
+        notes.append('Muse 权限、夜间勿扰与主动汇报设置已保存（实时生效）')
     snap = await self._muse_snapshot(ctl_res)
     snap['note'] = '；'.join(notes)
     return jok(**snap)
@@ -10696,6 +10800,56 @@ def _admin_locked_write_client(self, patch: dict) -> None:
         write_client_cfg_patch(patch)
 
 
+async def _admin_muse_proactive_test(self, request):
+    _require_muse_plugin()
+    d = await json_body(request, 4096)
+    txt = str(d.get('text') or '').strip()[:200] or '【管理后台测试】设备 -> 手机 Muse 主动汇报链路正常。'
+    try:
+        async with self.sess.post(
+            CLIENT_API + '/api/muse/quick-relay',
+            json={'text': txt},
+            headers={'Origin': CLIENT_API, 'X-TS-Internal': '1'},
+            timeout=aiohttp.ClientTimeout(total=12.0),
+        ) as resp:
+            j = await resp.json(content_type=None)
+            if resp.status == 200 and isinstance(j, dict) and j.get('ok'):
+                return jok(**j, note='测试汇报已发送至手机 Muse')
+            err_m = _redact_err((j or {}).get('error') if isinstance(j, dict) else '发送测试汇报失败')
+            raise ApiError(err_m or '发送测试汇报失败', resp.status if 400 <= resp.status < 500 else 502)
+    except ApiError:
+        raise
+    except asyncio.TimeoutError:
+        raise ApiError('发送测试汇报超时，请检查 Muse 云端连接', 504)
+    except Exception as exc:
+        raise ApiError(_redact_err(f'语音主服务不可用: {exc}'), 502)
+
+
+async def _admin_muse_scene(self, request):
+    d = await json_body(request, 4096)
+    sc = str(d.get('scene') or '').strip()
+    if not sc:
+        raise ApiError('请指定场景模式 scene')
+    try:
+        async with self.sess.post(
+            CLIENT_API + '/api/muse/scene',
+            json=d,
+            headers={'Origin': CLIENT_API, 'X-TS-Internal': '1'},
+            timeout=aiohttp.ClientTimeout(total=20.0),
+        ) as resp:
+            j = await resp.json(content_type=None)
+            if resp.status == 200 and isinstance(j, dict) and j.get('ok'):
+                snap = await self._muse_snapshot()
+                return jok(**j, active_scene=snap.get('active_scene'))
+            err_m = _redact_err((j or {}).get('error') if isinstance(j, dict) else '切换场景模式失败')
+            raise ApiError(err_m or '切换场景模式失败', resp.status if 400 <= resp.status < 500 else 502)
+    except ApiError:
+        raise
+    except asyncio.TimeoutError:
+        raise ApiError('切换场景模式超时', 504)
+    except Exception as exc:
+        raise ApiError(_redact_err(f'语音主服务不可用: {exc}'), 502)
+
+
 Admin._run_muse_ctl = _admin_run_muse_ctl
 Admin._muse_snapshot = _admin_muse_snapshot
 Admin._locked_write_client = _admin_locked_write_client
@@ -10705,6 +10859,8 @@ Admin.muse_pair = _admin_muse_pair
 Admin.muse_config = _admin_muse_config
 Admin.muse_inbox_clear = _admin_muse_inbox_clear
 Admin.muse_test = _admin_muse_test
+Admin.muse_proactive_test = _admin_muse_proactive_test
+Admin.muse_scene = _admin_muse_scene
 
 
 async def bridge_ws(a, b):
@@ -10852,6 +11008,8 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/muse/config', admin.muse_config)
     r.add_post('/admin/api/muse/inbox/clear', admin.muse_inbox_clear)
     r.add_post('/admin/api/muse/test', admin.muse_test)
+    r.add_post('/admin/api/muse/proactive/test', admin.muse_proactive_test)
+    r.add_post('/admin/api/muse/scene', admin.muse_scene)
     r.add_post('/admin/api/settings/apis', admin.save_settings_apis)
     r.add_post('/admin/api/settings/study', admin.save_settings_study)
     r.add_post('/admin/api/settings/extra', admin.save_settings_extra)

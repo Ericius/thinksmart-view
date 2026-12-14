@@ -1,0 +1,5 @@
+{
+  "description": "Read the current status of the user's ThinkSmart View smart display: volume, brightness, auto-brightness, screen power/phase, active music track, local weather, night DND status, and timezone.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_status"],
+  "timeout_ms": 8000
+}

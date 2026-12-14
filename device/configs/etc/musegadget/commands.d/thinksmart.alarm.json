@@ -1,20 +1,34 @@
 {
-  "description": "Create a local alarm, countdown timer, or voice reminder on the user's ThinkSmart View smart display (survives offline).",
+  "description": "List, create, delete/cancel, stop, or snooze local alarms, countdown timers, and voice reminders on the user's ThinkSmart View smart display (survives offline). Use action=list to inspect active alarms with IDs, action=create (default) to add one, action=delete (or cancel) to delete by id/keyword/label/time/all, action=stop to stop a ringing alarm, or action=snooze to snooze.",
   "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "alarm"],
-  "required": {
+  "optional": {
+    "action": {
+      "type": "string",
+      "description": "Action: create (default, or add), list, delete (or cancel/remove), stop (stop ringing), or snooze."
+    },
+    "id": {
+      "type": "integer",
+      "description": "Numeric alarm/reminder ID for delete (use action=list to look up IDs; 0 stops the active home desk timer)."
+    },
+    "keyword": {
+      "type": "string",
+      "description": "Keyword matching label or time for delete (e.g. '早起' or '07:00')."
+    },
+    "all": {
+      "type": "boolean",
+      "description": "For delete: true to delete all active alarms/reminders (optionally filtered by kind; excludes check-in medication reminders unless matched by id/keyword)."
+    },
     "label": {
       "type": "string",
-      "description": "Short reminder or alarm title, e.g. 抢演唱会门票."
-    }
-  },
-  "optional": {
+      "description": "Short reminder or alarm title (required for create; can also match label for delete)."
+    },
     "kind": {
       "type": "string",
-      "description": "One of reminder, alarm, or timer (default reminder)."
+      "description": "One of reminder, alarm, or timer (default reminder for create; optional filter for list/delete)."
     },
     "time": {
       "type": "string",
-      "description": "Target wall-clock HH:MM (24-hour) in the device's local timezone."
+      "description": "Target wall-clock HH:MM (24-hour) in the device's local timezone (also usable to match when deleting)."
     },
     "date": {
       "type": "string",
@@ -26,7 +40,7 @@
     },
     "minutes": {
       "type": "integer",
-      "description": "Relative minutes offset for timer/reminder."
+      "description": "Relative minutes offset for timer/reminder, or snooze duration (1-60, default 10)."
     },
     "seconds": {
       "type": "integer",
@@ -35,6 +49,18 @@
     "days_from_today": {
       "type": "integer",
       "description": "Optional day offset from today (0=today, 1=tomorrow)."
+    },
+    "repeat": {
+      "type": "string",
+      "description": "Optional repeat rule: daily, workdays, weekly, or monthly."
+    },
+    "weekdays": {
+      "type": "array",
+      "description": "For repeat=weekly: list of ISO weekday integers 1-7 (1=Mon, 7=Sun)."
+    },
+    "month_day": {
+      "type": "integer",
+      "description": "For repeat=monthly: day of month 1-31."
     },
     "say": {
       "type": "string",

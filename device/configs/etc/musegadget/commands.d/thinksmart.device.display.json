@@ -1,0 +1,43 @@
+{
+  "description": "Control the ThinkSmart View display and audio settings: speaker volume, alarm volume, brightness, auto-brightness, dark/light theme, screen on/off, or screensaver style.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_display"],
+  "optional": {
+    "volume": {
+      "type": "integer",
+      "description": "Absolute speaker volume 0-100."
+    },
+    "volume_change": {
+      "type": "integer",
+      "description": "Relative speaker volume delta from -100 to 100."
+    },
+    "alarm_volume": {
+      "type": "integer",
+      "description": "Absolute alarm/ringtone volume 0-100."
+    },
+    "brightness": {
+      "type": "integer",
+      "description": "Absolute screen brightness 0-100."
+    },
+    "brightness_change": {
+      "type": "integer",
+      "description": "Relative screen brightness delta from -100 to 100."
+    },
+    "auto_brightness": {
+      "type": "boolean",
+      "description": "Enable or disable ambient light sensor auto-brightness."
+    },
+    "power": {
+      "type": "string",
+      "description": "Screen power state: on (wake screen) or off (turn off backlight)."
+    },
+    "theme": {
+      "type": "string",
+      "description": "UI color theme: dark, light, or auto."
+    },
+    "screensaver": {
+      "type": "string",
+      "description": "Screensaver action/style: flip, classic, black, or wake."
+    }
+  },
+  "timeout_ms": 10000
+}

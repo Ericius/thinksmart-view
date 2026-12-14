@@ -825,7 +825,9 @@ class MuseDualWakeTests(unittest.TestCase):
             tok_st = json.loads(r_tok.stdout)
             self.assertTrue(tok_st['token_set'])
             self.assertTrue(tok_st['token_valid'])
-            self.assertEqual(tok_st['commands_count'], 3)
+            expected_cmds = sorted(p.name for p in COMMANDS_D.glob('*.json'))
+            self.assertGreaterEqual(len(expected_cmds), 11)
+            self.assertEqual(tok_st['commands_count'], len(expected_cmds))
             self.assertEqual(stat.S_IMODE(os.stat(state_dir / 'sdk_token').st_mode), 0o600)
 
             r_px = subprocess.run(
@@ -888,7 +890,24 @@ class MuseDualWakeTests(unittest.TestCase):
         allowed_keys = {'description', 'exec', 'required', 'optional', 'timeout_ms'}
         param_types = {'string', 'integer', 'number', 'boolean', 'object', 'array'}
         cmd_files = sorted(COMMANDS_D.glob('*.json'))
-        self.assertEqual([p.name for p in cmd_files], ['thinksmart.alarm.json', 'thinksmart.notify.json', 'thinksmart.time.json'])
+        expected_cmd_names = [
+            'thinksmart.alarm.json',
+            'thinksmart.broadcast.json',
+            'thinksmart.card.json',
+            'thinksmart.device.display.json',
+            'thinksmart.device.music.json',
+            'thinksmart.device.navigate.json',
+            'thinksmart.device.scene.json',
+            'thinksmart.device.status.json',
+            'thinksmart.home.brief.json',
+            'thinksmart.home.checkin.json',
+            'thinksmart.home.countdown.json',
+            'thinksmart.home.message.json',
+            'thinksmart.home.schedule.json',
+            'thinksmart.notify.json',
+            'thinksmart.time.json',
+        ]
+        self.assertEqual([p.name for p in cmd_files], expected_cmd_names)
         for p in cmd_files:
             spec = json.loads(p.read_text(encoding='utf-8'))
             self.assertTrue(set(spec).issubset(allowed_keys), f'{p.name} extra keys: {set(spec) - allowed_keys}')
@@ -1370,15 +1389,25 @@ class MuseDualWakeTests(unittest.TestCase):
             hm = _load_mod('test_thinksmart_home_r64', HOME_PY)
 
             async def _run():
+                pol_p = td_p / 'muse_policy.json'
+                pol_p.write_text(json.dumps({
+                    'version': 1,
+                    'permissions': {'notify_card': True},
+                    'night_dnd': {'enabled': False},
+                }), encoding='utf-8')
                 env_patch = {
                     'THINKSMART_PLUGINS_FILE': str(plg_p),
                     'THINKSMART_MUSE_SOCK': str(sock_p),
                     'THINKSMART_MUSE_INBOX': str(inbox_p),
                     'THINKSMART_MUSE_STATE': str(state_p),
+                    'THINKSMART_MUSE_POLICY_FILE': str(pol_p),
                     'THINKSMART_MUSE_WATCH_SEC': '10',
                     'THINKSMART_MUSE_SCREEN_WAIT_SEC': '5',
                 }
                 with mock.patch.dict(os.environ, env_patch):
+                    mp_mod = muse_api._muse_policy()
+                    if mp_mod is not None:
+                        mp_mod.invalidate_cache()
                     cli_app = _make_cli_app()
                     async with TestClient(TestServer(cli_app)) as c_tc:
                         c_url = f'http://127.0.0.1:{c_tc.server.port}'
