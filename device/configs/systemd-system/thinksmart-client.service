@@ -1,7 +1,7 @@
 [Unit]
 Description=ThinkSmart voice client (wake word, talks to xiaozhi-hub, serves the kiosk page on 127.0.0.1:8090)
-After=network.target thinksmart-home.service user@1000.service
-Wants=network-online.target
+After=network.target thinksmart-home.service user@1000.service thinksmart-muse-storage.service thinksmart-muse-ctl.socket
+Wants=network-online.target thinksmart-muse-storage.service thinksmart-muse-ctl.socket
 StartLimitIntervalSec=0
 
 [Service]

@@ -81,10 +81,10 @@ _CHECKIN_WRITE_ACTIONS = frozenset({'punch', 'unpunch', 'create', 'add', 'update
 _SCHED_READ_ACTIONS = frozenset({'list', 'query', 'get', 'check'})
 _SCHED_WRITE_ACTIONS = frozenset({'set_cell', 'swap', 'set_day', 'import_grid', 'update_kid', 'clear'})
 _SCENE_ALIASES = {
-    'goodnight': 'goodnight', 'sleep': 'goodnight', 'night': 'goodnight', '晚安': 'goodnight', '哄睡': 'goodnight', '睡觉': 'goodnight',
+    'normal': 'normal', 'wake': 'normal', 'restore': 'normal', '正常': 'normal', '正常模式': 'normal', '日常': 'normal', '日常模式': 'normal', '恢复': 'normal',
+    'goodnight': 'goodnight', 'sleep': 'goodnight', 'night': 'goodnight', '晚安': 'goodnight', '晚安模式': 'goodnight', '哄睡': 'goodnight', '睡觉': 'goodnight',
+    'quiet': 'quiet', 'meeting': 'quiet', 'nap': 'quiet', '静音': 'quiet', '静音模式': 'quiet', '免打扰': 'quiet', '午睡': 'quiet', '开会': 'quiet',
     'morning': 'morning', '早安': 'morning', '起床': 'morning',
-    'quiet': 'quiet', 'meeting': 'quiet', 'nap': 'quiet', '静音': 'quiet', '免打扰': 'quiet', '午睡': 'quiet', '开会': 'quiet',
-    'normal': 'normal', 'wake': 'normal', 'restore': 'normal', '日常': 'normal', '恢复': 'normal',
     'status': 'status', '查询': 'status',
 }
 
@@ -644,7 +644,7 @@ async def run_device_scene(
     raw_sc = str((body or {}).get('scene') or 'status').strip().lower()
     scene = _SCENE_ALIASES.get(raw_sc)
     if scene is None:
-        return web.json_response({'ok': False, 'error': f'不支持的场景模式: {raw_sc}（支持 goodnight/morning/quiet/normal/status）'}, status=400)
+        return web.json_response({'ok': False, 'error': f'不支持的场景模式: {raw_sc}（支持 normal/goodnight/quiet/status）'}, status=400)
 
     if check_perm and not _plg_on('muse'):
         return web.json_response({'ok': False, 'disabled': True, 'error': 'Muse 插件未开启'}, status=409)
@@ -741,15 +741,23 @@ async def run_device_scene(
             ev.publish('screen', {'phase': 'blank', 'reason': 'muse_scene'})
         return 'off'
 
-    async def _wake_screen() -> None:
+    async def _wake_screen(*, restore_auto_brightness: bool = False) -> None:
         if callable(getattr(client, 'control_display', None)):
             with contextlib.suppress(Exception):
-                await client.control_display(power='on')
+                kw_cd = {'power': 'on', 'auto_brightness': True} if restore_auto_brightness else {'power': 'on'}
+                await client.control_display(**kw_cd)
         if callable(getattr(client, 'wake_screensaver', None)):
             with contextlib.suppress(Exception):
                 await client.wake_screensaver()
         client.screen_phase = 'awake'
         client.screen_night = False
+
+    def _cancel_non_urgent_say() -> None:
+        cancel_fn = getattr(client, 'cancel_internal_say', None)
+        if callable(cancel_fn):
+            for mtag in ('muse_replay', 'muse_reply', 'muse_done', 'muse-done', 'muse-notify', 'muse-card'):
+                with contextlib.suppress(Exception):
+                    cancel_fn(mtag)
 
     async def _stop_sleep_sound_if_active() -> bool:
         if not _plg_on('qqmusic') or (check_perm and not _perm_allowed('device_music')):
@@ -785,10 +793,20 @@ async def run_device_scene(
         saved_prev_vol = cur_sc.get('prev_volume') if isinstance(cur_sc, dict) else None
 
         if scene == 'goodnight':
+            _cancel_non_urgent_say()
             client._quiet_until = 0.0
             cur_v = await _cur_vol()
             prev_v = saved_prev_vol if (isinstance(saved_prev_vol, int) and saved_prev_vol > 0) else (cur_v if (cur_v is not None and cur_v > 0) else None)
-            target_v = req_vol if req_vol is not None else (min(cur_v, 35) if (cur_v is not None and cur_v > 35) else None)
+            sound = str(body.get('sound') or '雨声').strip()[:40]
+            want_music = bool(mins > 0 and sound.lower() not in ('none', 'off', '无', '关') and _plg_on('qqmusic') and (not check_perm or _perm_allowed('device_music')))
+            if req_vol is not None:
+                target_v = req_vol
+            elif cur_v is not None and cur_v > 35:
+                target_v = 35
+            elif want_music and (cur_v is None or cur_v < 15):
+                target_v = min(prev_v, 25) if (isinstance(prev_v, int) and prev_v > 0) else 25
+            else:
+                target_v = None
             notes: list[str] = []
             try:
                 sv_applied = await _blank_or_saver(sv_mode)
@@ -798,8 +816,6 @@ async def run_device_scene(
                 return web.json_response({'ok': False, 'error': str(exc) or '屏保切换失败'}, status=503)
             notes.append('已息屏' if sv_applied == 'off' else f'已切到 {sv_applied} 屏保')
 
-            sound = str(body.get('sound') or '雨声').strip()[:40]
-            want_music = bool(mins > 0 and sound.lower() not in ('none', 'off', '无', '关') and _plg_on('qqmusic') and (not check_perm or _perm_allowed('device_music')))
             music_started = False
             music_error = ''
             if want_music:
@@ -813,12 +829,24 @@ async def run_device_scene(
                         notes.append(f'已开启 {sound} 助眠（{mins} 分钟定时）')
                 except Exception as exc:
                     music_error = str(exc) or '助眠音频启动失败'
+            elif _plg_on('qqmusic') and (not check_perm or _perm_allowed('device_music')):
+                st_m, m_json = await do_http(_music_base(), '/api/music/status?omit_heavy=1', timeout_s=2.0)
+                if st_m == 200 and isinstance(m_json, dict) and (m_json.get('playing') or m_json.get('ambient') or m_json.get('sleep_session')):
+                    with contextlib.suppress(Exception):
+                        if m_json.get('playing'):
+                            await _bridge.dispatch_ecosystem_tool('self.music.control', {'action': 'pause'})
+                        if m_json.get('sleep_session'):
+                            await _bridge.dispatch_ecosystem_tool('self.music.sleep_timer', {'stop_sleep': True})
+                        elif m_json.get('ambient'):
+                            await _bridge.dispatch_ecosystem_tool('self.music.ambient', {'preset': 'off'})
+                        notes.append('已暂停播放')
 
             if target_v is not None:
                 vv = await _set_vol(target_v)
                 if vv is not None:
                     notes.append(f'音量调至 {vv}%')
 
+            notes.append('非紧急消息已静默（闹钟保留）')
             client._active_scene = {'name': 'goodnight', 'since': int(time.time()), 'prev_volume': prev_v}
             await asyncio.to_thread(save_scene_state, client)
             out_gn: dict[str, object] = {'ok': True, 'scene': 'goodnight', 'notes': notes, 'message': '晚安模式已开启：' + '、'.join(notes)}
@@ -827,9 +855,10 @@ async def run_device_scene(
             return web.json_response(out_gn)
 
         if scene == 'quiet':
+            _cancel_non_urgent_say()
             cur_v = await _cur_vol()
             prev_v = saved_prev_vol if (isinstance(saved_prev_vol, int) and saved_prev_vol > 0) else (cur_v if (cur_v is not None and cur_v > 0) else None)
-            notes = []
+            notes = ['保持亮屏可用']
             if _plg_on('qqmusic') and (not check_perm or _perm_allowed('device_music')):
                 st_m, m_json = await do_http(_music_base(), '/api/music/status?omit_heavy=1', timeout_s=2.0)
                 if st_m == 200 and isinstance(m_json, dict) and (m_json.get('playing') or m_json.get('ambient') or m_json.get('sleep_session')):
@@ -842,13 +871,13 @@ async def run_device_scene(
                             await _bridge.dispatch_ecosystem_tool('self.music.ambient', {'preset': 'off'})
                         notes.append('已暂停播放')
             await _set_vol(0)
-            notes.append('音量已临时静音')
+            notes.append('音量已静音至 0%')
             client._quiet_until = time.monotonic() + mins * 60
             client._active_scene = {'name': 'quiet', 'since': int(time.time()), 'prev_volume': prev_v}
-            notes.append(f'非紧急播报将静默 {mins} 分钟')
+            notes.append(f'非紧急播报将静默 {mins} 分钟（闹钟保留）')
             await asyncio.to_thread(save_scene_state, client)
             _arm_quiet_restore(client, gen_cur, float(mins * 60), prev_v)
-            return web.json_response({'ok': True, 'scene': 'quiet', 'minutes': mins, 'message': '临时静音模式已开启：' + '、'.join(notes)})
+            return web.json_response({'ok': True, 'scene': 'quiet', 'minutes': mins, 'message': '静音模式已开启：' + '、'.join(notes)})
 
         if scene == 'morning':
             client._quiet_until = 0.0
@@ -894,19 +923,26 @@ async def run_device_scene(
 
         # normal / wake
         client._quiet_until = 0.0
-        was_goodnight = isinstance(cur_sc, dict) and cur_sc.get('name') == 'goodnight'
-        await _wake_screen()
-        notes = ['已唤醒屏幕']
-        if was_goodnight and await _stop_sleep_sound_if_active():
+        await _wake_screen(restore_auto_brightness=True)
+        notes = ['已唤醒屏幕并开启自动亮度']
+        if await _stop_sleep_sound_if_active():
             notes.append('已关闭夜间助眠声')
-        restore_v = req_vol if req_vol is not None else (saved_prev_vol if (isinstance(saved_prev_vol, int) and saved_prev_vol > 0) else None)
+        cur_v = await _cur_vol()
+        if req_vol is not None:
+            restore_v = req_vol
+        elif isinstance(saved_prev_vol, int) and saved_prev_vol > 0:
+            restore_v = saved_prev_vol
+        elif cur_v is not None and cur_v <= 2:
+            restore_v = 55
+        else:
+            restore_v = None
         if restore_v is not None:
             vv = await _set_vol(restore_v)
             if vv is not None:
                 notes.append(f'音量已恢复至 {vv}%')
         client._active_scene = {'name': 'normal', 'since': int(time.time()), 'prev_volume': None}
         await asyncio.to_thread(save_scene_state, client)
-        return web.json_response({'ok': True, 'scene': 'normal', 'notes': notes, 'message': '已恢复日常模式：' + '、'.join(notes)})
+        return web.json_response({'ok': True, 'scene': 'normal', 'notes': notes, 'message': '已切换为正常模式：' + '、'.join(notes)})
 
 
 def register_hook_routes(
@@ -977,12 +1013,16 @@ def register_hook_routes(
         return True
 
     def _quiet_muted_restore_volume() -> int | None:
-        """Claude r70: the quiet scene mutes the speaker (volume 0). An urgent message that is allowed
-        through must still be heard: return the volume to speak it at, or None when nothing is muted."""
+        """Claude r70: quiet/goodnight can mute the speaker (volume <= 2). An urgent message that is
+        allowed through must still be heard: return the volume to speak it at, or None otherwise."""
         sc = getattr(client, '_active_scene', None)
-        if not (isinstance(sc, dict) and sc.get('name') == 'quiet'):
+        if not isinstance(sc, dict):
             return None
-        if float(getattr(client, '_quiet_until', 0.0) or 0.0) <= time.monotonic():
+        s_name = sc.get('name')
+        if s_name == 'quiet':
+            if float(getattr(client, '_quiet_until', 0.0) or 0.0) <= time.monotonic():
+                return None
+        elif s_name != 'goodnight':
             return None
         cur = getattr(client, 'volume', None)
         if not isinstance(cur, (int, float)) or isinstance(cur, bool) or cur > 2:

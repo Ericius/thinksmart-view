@@ -1,0 +1,14 @@
+[Unit]
+Description=ThinkSmart View Muse 1 GiB Storage Quota Mount
+DefaultDependencies=no
+After=local-fs.target
+Before=thinksmart-client.service thinksmart-admin.service musegadget.service
+ConditionPathExists=/usr/local/sbin/thinksmart-muse-ctl
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/thinksmart-muse-ctl _mount-storage
+
+[Install]
+WantedBy=multi-user.target

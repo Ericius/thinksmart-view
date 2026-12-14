@@ -42,6 +42,11 @@ DEFAULT_CTL_RUN_DIR = "/run/thinksmart-muse-ctl"
 DEFAULT_COMMANDS_DIR = "/etc/musegadget/commands.d"
 DEFAULT_PROXY_CONF = "/etc/systemd/system/musegadget.service.d/proxy.conf"
 DEFAULT_SERVICE_NAME = "musegadget.service"
+MUSE_STORAGE_IMG = "/var/lib/musegadget/storage.img"
+MUSE_STORAGE_MOUNT = "/var/lib/musegadget-space"
+MUSE_SHARED_DIR = "/var/lib/thinksmart-muse"
+MUSE_STORAGE_BYTES = 1024 * 1024 * 1024  # 1 GiB shared quota across home/tmp/shared
+MUSE_STORAGE_RESERVED_PCT = 2            # reserved blocks for ubuntu/root (hook.sock, inbox.json)
 
 _SDK_TOKEN_RE = re.compile(r"^mgst_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
 _SDK_TOKEN_EXTRACT_RE = re.compile(r"(?:^|[\s='\"`])(mgst_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])(?:$|[\s'\"`])")
@@ -126,6 +131,34 @@ def _proxy_conf_path() -> Path:
 
 def _service_name() -> str:
     return _env_or("THINKSMART_MUSE_SERVICE", DEFAULT_SERVICE_NAME)
+
+
+def _storage_img_path() -> Path:
+    explicit = _env_or("THINKSMART_MUSE_STORAGE_IMG", "")
+    if explicit:
+        return Path(explicit)
+    if "THINKSMART_MUSE_STATE_DIR" in os.environ:
+        return _state_dir() / "storage.img"
+    return Path(MUSE_STORAGE_IMG)
+
+
+def _storage_mount_path() -> Path:
+    return Path(_env_or("THINKSMART_MUSE_STORAGE_MOUNT", MUSE_STORAGE_MOUNT))
+
+
+def _shared_dir_path() -> Path:
+    return Path(_env_or("THINKSMART_MUSE_SHARED_DIR", MUSE_SHARED_DIR))
+
+
+def _storage_bytes() -> int:
+    raw = _env_or("THINKSMART_MUSE_STORAGE_BYTES", str(MUSE_STORAGE_BYTES))
+    try:
+        val = int(raw)
+        if 16 * 1024 * 1024 <= val <= 16 * 1024 * 1024 * 1024:
+            return val
+    except ValueError:
+        pass
+    return MUSE_STORAGE_BYTES
 
 
 def _pair_state_path() -> Path:
@@ -553,6 +586,7 @@ def cmd_status() -> dict:
         "pairing": pair_st,
         "commands_count": _commands_count(),
         "egress_guard": _nft_guard_active() if os.geteuid() == 0 else None,
+        "storage": _read_storage_status(),
     }
 
 
@@ -1184,8 +1218,338 @@ def _load_nft_guard(uid: int) -> tuple[bool, str]:
     return True, "loaded"
 
 
+def _find_sbin_tool(name: str) -> str:
+    hit = shutil.which(name)
+    if hit:
+        return hit
+    for prefix in ("/usr/sbin", "/sbin", "/usr/bin", "/bin"):
+        cand = f"{prefix}/{name}"
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return ""
+
+
+def _ubuntu_ids() -> tuple[int, int]:
+    try:
+        pw_u = pwd.getpwnam("ubuntu")
+        return pw_u.pw_uid, pw_u.pw_gid
+    except KeyError:
+        return 1000, 1000
+
+
+def _unescape_mountinfo(raw: str) -> str:
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), raw)
+
+
+def _is_mountpoint(path: Path, mountinfo_text: str | None = None) -> bool:
+    try:
+        if path.is_symlink():
+            return False
+    except OSError:
+        return False
+    target = os.path.normpath(str(path))
+    if mountinfo_text is None:
+        try:
+            mountinfo_text = Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+    for line in mountinfo_text.splitlines():
+        parts = line.split(" ")
+        if len(parts) < 5:
+            continue
+        if _unescape_mountinfo(parts[4]) == target:
+            return True
+    return False
+
+
+@contextlib.contextmanager
+def _storage_lock():
+    rdir = _ctl_run_dir()
+    if rdir.is_symlink():
+        raise OSError(f"refusing symlink run dir: {rdir}")
+    rdir.mkdir(mode=0o755, parents=True, exist_ok=True)
+    lock_p = rdir / ".storage.lock"
+    if lock_p.is_symlink():
+        raise OSError(f"refusing symlink storage lock: {lock_p}")
+    fd = os.open(lock_p, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    deadline = time.monotonic() + 10.0
+    locked = False
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Muse 存储挂载繁忙")
+                time.sleep(0.05)
+        yield
+    finally:
+        if locked:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
+def _copy_dir_files_if_missing(src: Path, dst: Path) -> None:
+    """Copy existing regular files/dirs from src to dst once without touching sockets or symlinks."""
+    if not src.is_dir() or src.is_symlink():
+        return
+    try:
+        entries = list(src.iterdir())
+    except OSError:
+        return
+    for item in entries:
+        if item.name == "lost+found" or item.is_symlink():
+            continue
+        try:
+            st = os.lstat(item)
+        except OSError:
+            continue
+        dst_item = dst / item.name
+        if stat.S_ISDIR(st.st_mode):
+            if not dst_item.exists() and not dst_item.is_symlink():
+                dst_item.mkdir(mode=stat.S_IMODE(st.st_mode), exist_ok=True)
+                with contextlib.suppress(OSError):
+                    os.chown(dst_item, st.st_uid, st.st_gid, follow_symlinks=False)
+                with contextlib.suppress(OSError):
+                    os.chmod(dst_item, stat.S_IMODE(st.st_mode))
+            _copy_dir_files_if_missing(item, dst_item)
+        elif stat.S_ISREG(st.st_mode):
+            if dst_item.exists() or dst_item.is_symlink():
+                continue
+            try:
+                dfd, tmp_p = tempfile.mkstemp(dir=str(dst), prefix=f".{item.name}.", suffix=".mig")
+                try:
+                    with open(item, "rb") as rf, os.fdopen(dfd, "wb") as wf:
+                        shutil.copyfileobj(rf, wf, 65536)
+                        wf.flush()
+                        os.fsync(wf.fileno())
+                    os.chown(tmp_p, st.st_uid, st.st_gid, follow_symlinks=False)
+                    os.chmod(tmp_p, stat.S_IMODE(st.st_mode))
+                    os.replace(tmp_p, dst_item)
+                except Exception:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp_p)
+                    raise
+            except OSError:
+                pass
+
+
+def _clean_dir_contents(path: Path) -> None:
+    if not path.is_dir() or path.is_symlink():
+        return
+    with contextlib.suppress(OSError):
+        for child in list(path.iterdir()):
+            if child.name == "lost+found":
+                continue
+            if child.is_symlink() or not child.is_dir():
+                with contextlib.suppress(OSError):
+                    child.unlink()
+            else:
+                shutil.rmtree(child, ignore_errors=True)
+
+
+def _create_quota_image(img_path: Path, quota_bytes: int, ubuntu_uid: int, ubuntu_gid: int) -> tuple[bool, str]:
+    mkfs = _find_sbin_tool("mkfs.ext4")
+    if not mkfs:
+        return False, "mkfs.ext4 missing"
+    tune = _find_sbin_tool("tune2fs")
+    img_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(img_path.parent), prefix=".storage.img.", suffix=".tmp")
+    tmp_p = Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o600)
+        os.ftruncate(fd, quota_bytes)
+        os.close(fd)
+        fd = -1
+        r = _run_cmd(
+            [mkfs, "-F", "-q", "-L", "muse-quota", "-m", str(MUSE_STORAGE_RESERVED_PCT), "-b", "4096", str(tmp_p)],
+            timeout=30.0,
+        )
+        if r.returncode != 0:
+            err = (r.stderr or r.stdout or f"mkfs.ext4 exit {r.returncode}").strip()[:200]
+            return False, err
+        if tune:
+            _run_cmd([tune, "-u", str(ubuntu_uid), "-g", str(ubuntu_gid), str(tmp_p)], timeout=10.0)
+        os.chmod(tmp_p, 0o600)
+        os.replace(tmp_p, img_path)
+        return True, "created"
+    except Exception as exc:
+        return False, str(exc)
+    finally:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        if tmp_p.exists() and tmp_p != img_path:
+            with contextlib.suppress(OSError):
+                tmp_p.unlink()
+
+
+def _mount_bind_nosuid(src: Path, dst: Path) -> tuple[bool, str]:
+    mount_bin = _find_sbin_tool("mount")
+    if not mount_bin:
+        return False, "mount binary missing"
+    r1 = _run_cmd([mount_bin, "--bind", str(src), str(dst)], timeout=10.0)
+    if r1.returncode != 0:
+        return False, (r1.stderr or r1.stdout or f"bind mount failed ({r1.returncode})").strip()[:200]
+    r2 = _run_cmd([mount_bin, "-o", "remount,bind,nosuid,nodev", str(dst)], timeout=10.0)
+    if r2.returncode != 0:
+        return False, (r2.stderr or r2.stdout or f"remount nosuid failed ({r2.returncode})").strip()[:200]
+    return True, "mounted"
+
+
+def _ensure_storage_quota(pw, *, clean_tmp: bool = False) -> tuple[bool, str]:
+    """Ensure the 1 GiB shared sparse ext4 quota is created, mounted, and bound to home & shared dirs."""
+    home = Path(str(pw.pw_dir or ""))
+    img_path = _storage_img_path()
+    mount_root = _storage_mount_path()
+    shared_dir = _shared_dir_path()
+    quota_bytes = _storage_bytes()
+    u_uid, u_gid = _ubuntu_ids()
+
+    for check_p in (img_path, img_path.parent, mount_root, home, shared_dir):
+        if check_p.is_symlink():
+            return False, f"refusing symlink path: {check_p}"
+
+    mount_bin = _find_sbin_tool("mount")
+    if not mount_bin:
+        return False, "mount binary missing"
+
+    with _storage_lock():
+        if not img_path.exists():
+            ok_mk, why_mk = _create_quota_image(img_path, quota_bytes, u_uid, u_gid)
+            if not ok_mk:
+                return False, f"quota image create: {why_mk}"
+        elif not stat.S_ISREG(os.lstat(img_path).st_mode):
+            return False, f"invalid storage image: {img_path}"
+
+        mount_root.mkdir(mode=0o755, parents=True, exist_ok=True)
+        os.chmod(mount_root, 0o755)
+        if not _is_mountpoint(mount_root):
+            opts = "loop,nosuid,nodev,noatime,discard"
+            r_mnt = _run_cmd([mount_bin, "-o", opts, str(img_path), str(mount_root)], timeout=15.0)
+            if r_mnt.returncode != 0:
+                fsck = _find_sbin_tool("e2fsck")
+                if fsck:
+                    _run_cmd([fsck, "-p", str(img_path)], timeout=20.0)
+                    r_mnt = _run_cmd([mount_bin, "-o", opts, str(img_path), str(mount_root)], timeout=15.0)
+                if r_mnt.returncode != 0:
+                    return False, (r_mnt.stderr or r_mnt.stdout or f"mount failed ({r_mnt.returncode})").strip()[:200]
+
+        q_home = mount_root / "home"
+        q_tmp = mount_root / "tmp"
+        q_shared = mount_root / "shared"
+        for sub in (q_home, q_tmp, q_shared):
+            if sub.is_symlink():
+                return False, f"refusing symlink quota subdir: {sub}"
+
+        q_home.mkdir(mode=0o700, exist_ok=True)
+        os.chown(q_home, pw.pw_uid, pw.pw_gid, follow_symlinks=False)
+        os.chmod(q_home, 0o700)
+
+        q_tmp.mkdir(mode=0o1777, exist_ok=True)
+        os.chown(q_tmp, 0, 0, follow_symlinks=False)
+        os.chmod(q_tmp, 0o1777)
+        if clean_tmp:
+            _clean_dir_contents(q_tmp)
+
+        q_shared.mkdir(mode=0o2775, exist_ok=True)
+        os.chown(q_shared, u_uid, pw.pw_gid, follow_symlinks=False)
+        os.chmod(q_shared, 0o2775)
+
+        if not home.exists():
+            home.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chown(home, pw.pw_uid, pw.pw_gid, follow_symlinks=False)
+            os.chmod(home, 0o700)
+        if not _is_mountpoint(home):
+            _copy_dir_files_if_missing(home, q_home)
+            ok_bh, why_bh = _mount_bind_nosuid(q_home, home)
+            if not ok_bh:
+                return False, f"bind home: {why_bh}"
+        with contextlib.suppress(OSError):
+            os.chown(home, pw.pw_uid, pw.pw_gid, follow_symlinks=False)
+            os.chmod(home, 0o700)
+
+        if not shared_dir.exists():
+            shared_dir.mkdir(mode=0o2775, parents=True, exist_ok=True)
+            os.chown(shared_dir, u_uid, pw.pw_gid, follow_symlinks=False)
+            os.chmod(shared_dir, 0o2775)
+        if not _is_mountpoint(shared_dir):
+            _copy_dir_files_if_missing(shared_dir, q_shared)
+            for fname, fmode in ((".inbox.lock", 0o660), ("inbox.json", 0o664)):
+                fp = q_shared / fname
+                if fp.is_file() and not fp.is_symlink():
+                    with contextlib.suppress(OSError):
+                        os.chown(fp, u_uid, pw.pw_gid, follow_symlinks=False)
+                        os.chmod(fp, fmode)
+            ok_bs, why_bs = _mount_bind_nosuid(q_shared, shared_dir)
+            if not ok_bs:
+                return False, f"bind shared: {why_bs}"
+        with contextlib.suppress(OSError):
+            os.chown(shared_dir, u_uid, pw.pw_gid, follow_symlinks=False)
+            os.chmod(shared_dir, 0o2775)
+
+    return True, "quota_mounted"
+
+
+def _read_storage_status() -> dict:
+    mount_root = _storage_mount_path()
+    img_path = _storage_img_path()
+    shared_dir = _shared_dir_path()
+    home_dir = Path(f"/home/{RUN_AS_USER}")
+    try:
+        pw = pwd.getpwnam(RUN_AS_USER)
+        if pw.pw_dir:
+            home_dir = Path(pw.pw_dir)
+    except KeyError:
+        pass
+    mounted = _is_mountpoint(mount_root)
+    home_mnt = _is_mountpoint(home_dir)
+    shared_mnt = _is_mountpoint(shared_dir)
+    total_b = used_b = avail_b = 0
+    try:
+        img_exists = img_path.is_file()
+    except OSError:
+        img_exists = False
+    if mounted:
+        with contextlib.suppress(OSError):
+            st = os.statvfs(mount_root)
+            total_b = int(st.f_blocks * st.f_frsize)
+            avail_b = int(st.f_bavail * st.f_frsize)
+            used_b = max(0, total_b - int(st.f_bfree * st.f_frsize))
+    return {
+        "quota_bytes": _storage_bytes(),
+        "image_exists": img_exists,
+        "mounted": mounted,
+        "home_mounted": home_mnt,
+        "shared_mounted": shared_mnt,
+        "total_bytes": total_b,
+        "used_bytes": used_b,
+        "avail_bytes": avail_b,
+    }
+
+
+def cmd_mount_storage() -> int:
+    """Ensure the 1 GiB Muse storage quota image is mounted cleanly."""
+    try:
+        pw = pwd.getpwnam(RUN_AS_USER)
+    except KeyError:
+        return 0
+    if pw.pw_uid == 0:
+        print("thinksmart-muse-ctl: refusing a root run-as account", file=sys.stderr)
+        return 1
+    ok_q, why_q = _ensure_storage_quota(pw, clean_tmp=False)
+    if not ok_q:
+        print(f"thinksmart-muse-ctl: storage quota setup failed: {why_q}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _ensure_run_as_home(pw) -> tuple[bool, str]:
-    """The SDK starts every command in the account's home; the installer never creates it."""
+    """The SDK starts every command in the account's home; ensure home & 1 GiB quota mount."""
     home = str(pw.pw_dir or "")
     if not _RUN_AS_HOME_RE.fullmatch(home):
         return False, f"unexpected home {home!r}"
@@ -1205,18 +1569,20 @@ def _ensure_run_as_home(pw) -> tuple[bool, str]:
             os.chmod(home, 0o700)
         except OSError as exc:
             return False, f"mkdir: {exc}"
-        return True, "created"
-    if not stat.S_ISDIR(st.st_mode):
-        return False, "home is not a directory"
-    if st.st_uid != pw.pw_uid:
-        return False, "home owned by another account"
+    else:
+        if not stat.S_ISDIR(st.st_mode):
+            return False, "home is not a directory"
+        if st.st_uid != pw.pw_uid:
+            return False, "home owned by another account"
+    if os.geteuid() == 0 and ("THINKSMART_MUSE_STATE_DIR" not in os.environ or "THINKSMART_MUSE_STORAGE_IMG" in os.environ):
+        return _ensure_storage_quota(pw, clean_tmp=True)
     return True, "ok"
 
 
 def cmd_prepare() -> int:
-    """ExecStartPre=+ of musegadget.service (root): home for the run-as account + egress guard.
+    """ExecStartPre=+ of musegadget.service (root): 1 GiB quota home/shared/tmp + egress guard.
 
-    Fails closed: without the guard the service does not start."""
+    Fails closed: without home quota or the egress guard the service does not start."""
     try:
         pw = pwd.getpwnam(RUN_AS_USER)
     except KeyError:
@@ -1227,7 +1593,8 @@ def cmd_prepare() -> int:
         return 1
     ok_home, why_home = _ensure_run_as_home(pw)
     if not ok_home:
-        print(f"thinksmart-muse-ctl: home for {RUN_AS_USER}: {why_home}", file=sys.stderr)
+        print(f"thinksmart-muse-ctl: home/storage for {RUN_AS_USER}: {why_home}", file=sys.stderr)
+        return 1
     with contextlib.suppress(OSError):
         conf = _proxy_conf_path()
         cst = os.lstat(conf)
@@ -1403,6 +1770,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_fix_sock()
         if sub == "_prepare":
             return cmd_prepare()
+        if sub == "_mount-storage":
+            return cmd_mount_storage()
         if sub == "status":
             print(json.dumps(cmd_status(), ensure_ascii=False))
             return 0

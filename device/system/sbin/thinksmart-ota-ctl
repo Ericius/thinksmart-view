@@ -91,6 +91,21 @@ MOD_PORT_WAIT = {'client': 45.0, 'hub': 75.0}
 DEFAULT_PORT_WAIT = 20.0
 # Unit files of the module services: a changed unit restarts its module (like tools/sync_device.py).
 _UNIT_MOD = {unit: mod for mod, (_kind, unit) in MOD_RESTARTS.items()}
+_MUSE_SHARED_FRESH_MNT = [False]
+
+
+def _is_mnt_path(path: str) -> bool:
+    try:
+        with open('/proc/self/mountinfo', 'r', encoding='utf-8') as f:
+            for line in f:
+                parts = line.split(' ')
+                if len(parts) > 4 and parts[4] == path:
+                    return True
+    except Exception:
+        pass
+    return False
+
+
 # Helper daemons sync_device.py also restarts when their files change: (scope, unit, program files). Only if running.
 AUX_RESTARTS = (
     ('user', 'idle-blanker.service', ('/usr/local/bin/idle-blanker.py', '/usr/local/bin/thinksmart_display.py')),
@@ -99,7 +114,13 @@ AUX_RESTARTS = (
     ('user', 'thinksmart-airplay.service', ('/usr/local/bin/thinksmart-airplay.py', '/usr/local/sbin/thinksmart-airplay-tune')),
     ('sys', 'thinksmart-gpu-watchdog.service', ('/usr/local/bin/gpu-watchdog.py',)),
     ('sys', 'thinksmart-usb-watchdog.service', ('/usr/local/sbin/thinksmart-usb-watchdog',)),
-    ('sys', 'musegadget.service', ('/etc/systemd/system/musegadget.service', '/usr/local/sbin/thinksmart-muse-ctl')),
+    ('sys', 'musegadget.service', (
+        '/etc/systemd/system/musegadget.service',
+        '/etc/systemd/system/thinksmart-muse-storage.service',
+        '/usr/local/sbin/thinksmart-muse-ctl',
+        '/usr/local/sbin/thinksmart-muse-run',
+        '/etc/musegadget/device_guide.md',
+    )),
 )
 _ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 DIAGNOSE_SCRIPT = '/usr/local/bin/diagnose-wake.sh'
@@ -870,6 +891,11 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
     if need_sys_reload:
         checked(_run_cmd(['systemctl', 'daemon-reload'], timeout=15), '系统单元重载')
         if not is_rollback:
+            _MUSE_SHARED_FRESH_MNT[0] = False
+            if '/etc/systemd/system/thinksmart-muse-storage.service' in touched_paths:
+                _was_muse_mnt = _is_mnt_path('/var/lib/thinksmart-muse')
+                _run_cmd(['systemctl', 'enable', '--now', 'thinksmart-muse-storage.service'], timeout=30)
+                _MUSE_SHARED_FRESH_MNT[0] = (not _was_muse_mnt) and _is_mnt_path('/var/lib/thinksmart-muse')
             for sock_u in (
                 'thinksmart-plugin-ctl.socket',
                 'thinksmart-ota-ctl.socket',
@@ -883,7 +909,14 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
                 if f'/etc/systemd/system/{sock_u}' in touched_paths:
                     _run_cmd(['systemctl', 'enable', '--now', sock_u], timeout=10)
             if any(
-                p in ('/usr/local/sbin/thinksmart-muse-ctl', '/usr/local/bin/thinksmart-muse-hook', '/etc/systemd/system/musegadget.service')
+                p in (
+                    '/usr/local/sbin/thinksmart-muse-ctl',
+                    '/usr/local/sbin/thinksmart-muse-run',
+                    '/usr/local/bin/thinksmart-muse-hook',
+                    '/etc/systemd/system/musegadget.service',
+                    '/etc/systemd/system/thinksmart-muse-storage.service',
+                    '/etc/musegadget/device_guide.md',
+                )
                 for p in touched_paths
             ):
                 ids = _ubuntu_ids()
@@ -929,6 +962,9 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
     extra_mods.update(_UNIT_MOD[u] for u in changed_units if u in _UNIT_MOD)
     if 'thinksmart-admin-secret.service' in changed_units:
         extra_mods.update({'admin', 'intercom'})
+    if _MUSE_SHARED_FRESH_MNT[0]:
+        _MUSE_SHARED_FRESH_MNT[0] = False
+        extra_mods.update({'client', 'admin'})
     want_set = set(touched_mods) | extra_mods
     ordered = [m for m in MOD_ORDER if m in want_set] + sorted(want_set - set(MOD_ORDER))
     intercom_busy = os.path.exists('/run/user/1000/intercom-call-active')

@@ -1,6 +1,7 @@
 [Unit]
 Description=Meta Muse Gadget SDK Daemon (ThinkSmart View Cloud Bridge)
-After=network-online.target bluetooth.service
+After=network-online.target bluetooth.service thinksmart-muse-storage.service
+Requires=thinksmart-muse-storage.service
 Wants=network-online.target
 ConditionPathExists=/opt/musegadget/venv/bin/python
 ConditionPathExists=/var/lib/musegadget/sdk_token
@@ -17,7 +18,7 @@ RuntimeDirectoryPreserve=yes
 # root, outside the sandbox: home for the run-as account + nftables egress guard (fails closed)
 ExecStartPre=+/usr/local/sbin/thinksmart-muse-ctl _prepare
 ExecStartPre=/bin/rm -f /run/musegadget/musegadget.sock
-ExecStart=/opt/musegadget/venv/bin/python -B -m musegadget run --run-as musegadget
+ExecStart=/opt/musegadget/venv/bin/python -B /usr/local/sbin/thinksmart-muse-run --run-as musegadget
 ExecStartPost=/usr/local/sbin/thinksmart-muse-ctl _fix-sock
 TimeoutStopSec=10
 Restart=on-failure
@@ -29,6 +30,9 @@ RestartPreventExitStatus=78
 # killed first if the 2 GB device runs out of memory.
 NoNewPrivileges=yes
 PrivateTmp=yes
+BindPaths=/var/lib/musegadget-space/tmp:/tmp /var/lib/musegadget-space/tmp:/var/tmp
+TemporaryFileSystem=/dev/shm:size=64M,mode=1777
+LimitFSIZE=1073741824
 PrivateDevices=yes
 ProtectSystem=full
 ProtectKernelTunables=yes

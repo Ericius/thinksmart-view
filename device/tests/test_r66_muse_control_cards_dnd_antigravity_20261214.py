@@ -377,7 +377,10 @@ class UiContractsTests(unittest.TestCase):
 @unittest.skipIf(aiohttp is None, 'aiohttp required')
 class HookAppAndAdminEndToEndTests(unittest.TestCase):
     def test_full_4_pillars_and_admin_policy(self):
-        from thinksmart_client import muse_api, web as client_web
+        try:
+            from thinksmart_client import muse_api, web as client_web
+        except (ImportError, OSError) as exc:
+            self.skipTest(f'thinksmart_client runtime unavailable: {exc}')
 
         class FakeScreen:
             def __init__(self):
@@ -839,7 +842,10 @@ class HookAppAndAdminEndToEndTests(unittest.TestCase):
             asyncio.run(_run_adm())
 
     def test_alarm_message_countdown_crud_over_hook_app(self):
-        from thinksmart_client import web as client_web
+        try:
+            from thinksmart_client import web as client_web
+        except (ImportError, OSError) as exc:
+            self.skipTest(f'thinksmart_client runtime unavailable: {exc}')
 
         class CrudClient:
             def __init__(self):

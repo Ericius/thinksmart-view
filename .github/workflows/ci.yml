@@ -35,4 +35,5 @@ jobs:
             device.tests.test_r66_muse_control_cards_dnd_antigravity_20261214 \
             device.tests.test_r67_muse_voice_call_antigravity_20261214 \
             device.tests.test_r68_muse_family_scenes_proactive_antigravity_20261214 \
-            device.tests.test_r69_muse_deep_audit_and_e2e_antigravity_20261214
+            device.tests.test_r69_muse_deep_audit_and_e2e_antigravity_20261214 \
+            device.tests.test_r70_muse_linkage_claude_20261214

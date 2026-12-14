@@ -91,6 +91,7 @@ py_files = [
     root / "system/sbin/thinksmart-oom-protect",
     root / "system/sbin/thinksmart-update",
     root / "system/sbin/thinksmart-muse-ctl",
+    root / "system/sbin/thinksmart-muse-run",
     root / "system/sbin/thinksmart-muse-voice",
     root / "system/bin/thinksmart-muse-hook",
 ]
@@ -621,11 +622,11 @@ systemctl enable \
   thinksmart-intercom.service thinksmart-study.service thinksmart-kiosk.service \
   thinksmart-usb-host.service thinksmart-usb-watchdog.service \
   thinksmart-zram.service thinksmart-ssh-hostkeys.service \
-  thinksmart-client.service thinksmart-admin.socket thinksmart-tutor.socket \
+  thinksmart-muse-storage.service thinksmart-client.service thinksmart-admin.socket thinksmart-tutor.socket \
   thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-ota-ctl.socket thinksmart-muse-ctl.socket \
   thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer 2>/dev/null || true
 systemctl disable thinksmart-admin.service thinksmart-tutor.service 2>/dev/null || true
-systemctl start thinksmart-admin.socket thinksmart-tutor.socket thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-ota-ctl.socket thinksmart-muse-ctl.socket thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer 2>/dev/null || true
+systemctl start thinksmart-muse-storage.service thinksmart-admin.socket thinksmart-tutor.socket thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-ota-ctl.socket thinksmart-muse-ctl.socket thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer 2>/dev/null || true
 
 # 若为热更新且无活跃对讲通话，自动平滑热重启安全业务守护（严禁重启 mic / pipewire / wireplumber / intercom-tunnel）
 if [ ! -e /run/user/1000/intercom-call-active ]; then

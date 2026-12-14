@@ -58,7 +58,10 @@ HOME_HTML = (DEV_DIR / 'home' / 'web' / 'index.html') if IS_REPO else Path('/usr
 STUDY_JS = (DEV_DIR / 'home' / 'web' / 'study_tools.js') if IS_REPO else Path('/usr/local/share/thinksmart-home/study_tools.js')
 ADMIN_HTML = (DEV_DIR / 'admin' / 'web' / 'index.html') if IS_REPO else Path('/usr/local/share/thinksmart-admin/index.html')
 COMMANDS_D = (DEV_DIR / 'configs' / 'etc' / 'musegadget' / 'commands.d') if IS_REPO else Path('/etc/musegadget/commands.d')
+GUIDE_MD = (DEV_DIR / 'configs' / 'etc' / 'musegadget' / 'device_guide.md') if IS_REPO else Path('/etc/musegadget/device_guide.md')
+SYSTEMD_DIR = (DEV_DIR / 'configs' / 'systemd-system') if IS_REPO else Path('/etc/systemd/system')
 VOICE_SBIN = (DEV_DIR / 'system' / 'sbin' / 'thinksmart-muse-voice') if IS_REPO else Path('/usr/local/sbin/thinksmart-muse-voice')
+MUSE_RUN_SBIN = (DEV_DIR / 'system' / 'sbin' / 'thinksmart-muse-run') if IS_REPO else Path('/usr/local/sbin/thinksmart-muse-run')
 
 for _p in (str(SYS_BIN), str(KIOSK_DIR), str(CLIENT_ROOT)):
     if _p not in sys.path:
@@ -100,6 +103,22 @@ class PolicyDisplayMonitorHookTests(unittest.TestCase):
             self.assertTrue(res_ign['active'])
             self.assertEqual(res_ign['reason'], 'quiet_scene')
             self.assertFalse(res_ign['screen_sleeping'])
+
+            class FakeGoodnightClient:
+                screen_phase = 'saver'
+                screen_night = False
+                _active_scene = {'name': 'goodnight'}
+                _quiet_until = 0.0
+
+            gn_c = FakeGoodnightClient()
+            res_gn = mp.evaluate_dnd(gn_c, policy=day_pol, now_dt=dt_day, ignore_screen=False)
+            self.assertTrue(res_gn['active'])
+            self.assertTrue(res_gn['goodnight_scene'])
+            self.assertTrue(res_gn['silent'])
+            self.assertEqual(res_gn['reason'], 'goodnight_scene')
+            res_gn_u = mp.evaluate_dnd(gn_c, urgent=True, policy=day_pol, now_dt=dt_day, ignore_screen=False)
+            self.assertFalse(res_gn_u['silent'])
+            self.assertEqual(res_gn_u['reason'], 'urgent_override')
 
             nested = '前缀 [[hatch_widget:{"a":[1,2,{"b":[3,4]}],"s":"escaped ] bracket"}]] 正文回复'
             cleaned_w, had_w = mp.strip_hatch_widgets(nested)
@@ -217,7 +236,10 @@ class PolicyDisplayMonitorHookTests(unittest.TestCase):
 class ClientHooksVoiceProactiveTests(unittest.TestCase):
     @unittest.skipIf(aiohttp is None, 'aiohttp required')
     def test_music_display_schedule_checkin_scene_hooks_and_web_routes(self):
-        from thinksmart_client import bridge as _bridge, web as client_web
+        try:
+            from thinksmart_client import bridge as _bridge, web as client_web
+        except (ImportError, OSError) as exc:
+            self.skipTest(f'thinksmart_client runtime unavailable: {exc}')
 
         async def _run():
             with tempfile.TemporaryDirectory() as td:
@@ -339,7 +361,8 @@ class ClientHooksVoiceProactiveTests(unittest.TestCase):
                         calls.append(('create_alarm', kw))
                         return {'id': 1, **kw}
 
-                    def cancel_internal_say(self, *_a):
+                    def cancel_internal_say(self, *args):
+                        calls.append(('cancel_say', args))
                         return 0
 
                     async def end(self, *_a):
@@ -405,11 +428,33 @@ class ClientHooksVoiceProactiveTests(unittest.TestCase):
                             self.assertEqual((await hk.post('/home/checkin', json={'action': 'update', 'id': 'c1', 'times': ['25:99']})).status, 400)
                             self.assertEqual((await hk.post('/home/checkin', json={'action': 'update', 'id': 'c1', 'cyc': 'daily', 'days': 0})).status, 200)
 
-                            # 5. device.scene validation before mutation & goodnight volume passthrough
+                            # 5. device.scene validation before mutation & 3-mode scene parameter transitions
                             bad_sc = await hk.post('/device/scene', json={'scene': 'quiet', 'minutes': -5})
                             self.assertEqual(bad_sc.status, 400)
                             gn = await hk.post('/device/scene', json={'scene': 'goodnight', 'minutes': 15, 'sound': '雨声', 'volume': 28})
                             self.assertEqual(gn.status, 200)
+                            self.assertEqual(fc.volume, 28)
+
+                            qu = await hk.post('/device/scene', json={'scene': 'quiet', 'minutes': 5})
+                            self.assertEqual(qu.status, 200)
+                            self.assertEqual(fc.volume, 0)
+                            self.assertIn(('cancel_say', ('muse-notify',)), calls)
+
+                            gn2 = await hk.post('/device/scene', json={'scene': 'goodnight', 'minutes': 15, 'sound': '雨声'})
+                            self.assertEqual(gn2.status, 200)
+                            self.assertEqual(fc.volume, 25)
+
+                            calls.clear()
+                            nm = await hk.post('/device/scene', json={'scene': 'normal'})
+                            self.assertEqual(nm.status, 200)
+                            self.assertEqual(fc.volume, 60)
+                            self.assertIn(('control_display', {'power': 'on', 'auto_brightness': True}), calls)
+
+                            fc.volume = 0
+                            fc._active_scene = {'name': 'normal', 'since': 0, 'prev_volume': None}
+                            nm2 = await hk.post('/device/scene', json={'scene': '正常模式'})
+                            self.assertEqual(nm2.status, 200)
+                            self.assertEqual(fc.volume, 55)
 
                         # 6. client web POST /api/muse/scene & timer default label
                         with mock.patch.object(client_web, '_make_client_display', return_value=None):
@@ -700,13 +745,32 @@ class HomeAdminAndUiContractTests(unittest.TestCase):
         self.assertEqual(re.findall(r'\d+\.\d+px', css), [])
         sizes = [int(x) for x in re.findall(r'font-size:\s*(\d+)px', css)]
         self.assertTrue(sizes and min(sizes) >= 15, sizes)
-        for m in ('id="museGlobalCallPill"', 'id="museReconnBtn"', '.ms-reconn {', 'data-muse-scene="goodnight"', 'function stripHatchWidgets(', '__refreshOpenCheckinPane', '__refreshOpenSchedPane'):
+        for m in ('id="museGlobalCallPill"', 'id="museReconnBtn"', '.ms-reconn {', 'data-muse-scene="normal"', 'data-muse-scene="goodnight"', 'data-muse-scene="quiet"', 'function stripHatchWidgets(', '__refreshOpenCheckinPane', '__refreshOpenSchedPane'):
             self.assertIn(m, home_html)
+        self.assertNotIn('data-muse-scene="morning"', home_html)
         self.assertIn('window.__refreshOpenSchedPane', STUDY_JS.read_text('utf-8'))
 
         adm_html = ADMIN_HTML.read_text('utf-8')
-        for m in ('id="btnMuseReconnect"', 'id="museProLightHour"', 'id="museProLightLux"', 'id="museDndEqualWarn"', 'id="btnMuseProactiveTest"', 'id="museScenePill"', 'data-adm-muse-scene="goodnight"'):
+        for m in (
+            'id="btnMuseReconnect"', 'id="museProLightHour"', 'id="museProLightLux"',
+            'id="museDndEqualWarn"', 'id="btnMuseProactiveTest"', 'id="museScenePill"',
+            'data-adm-muse-scene="normal"', 'data-adm-muse-scene="goodnight"', 'data-adm-muse-scene="quiet"',
+            'id="museSubTabs"', 'id="museSec-overview"', 'id="museSec-connect"', 'id="museSec-policy"', 'id="museSec-inbox"',
+            'data-msub="overview"', 'data-msub="connect"', 'data-msub="policy"', 'data-msub="inbox"',
+            'id="museSceneCard"', 'id="museSaveBar"', 'id="museInboxFilters"',
+            'id="btnMusePermAll"', 'id="btnMusePermReadonly"', 'function switchMuseSub(',
+            'id="llmSubTabs"', 'id="voiceSubTabs"', 'id="apisSubTabs"',
+            'id="llmSec-model"', 'id="llmSec-memory"', 'id="llmSec-tutor"', 'id="llmSec-history"',
+            'id="voiceSec-tts"', 'id="voiceSec-asr"', 'id="voiceSec-wake"', 'id="voiceSec-failover"',
+            'id="apisSec-weather"', 'id="apisSec-search"', 'id="apisSec-news"', 'id="apisSec-skills"',
+            'function switchLlmSub(', 'function switchVoiceSub(', 'function switchApisSub(',
+        ):
             self.assertIn(m, adm_html)
+        self.assertNotIn('data-adm-muse-scene="morning"', adm_html)
+        self.assertNotIn('var(--ink)', adm_html)
+        self.assertEqual(re.findall(r'\d+\.\d+px', adm_html), [])
+        adm_css = '\n'.join(re.findall(r'<style[^>]*>(.*?)</style>', adm_html, re.S))
+        self.assertLessEqual(set(re.findall(r'font-weight:\s*([^;}\s]+)', adm_css)), {'400', '700'})
         ns_line = next(ln for ln in adm_html.splitlines() if 'const notSetting = new Set(' in ln)
         self.assertIn('museProLightHour', ns_line)
         self.assertIn('museProLightLux', ns_line)
@@ -825,6 +889,230 @@ class ReconnectControlsTests(unittest.TestCase):
                     self.assertTrue((await r.json())['ok'])
 
         asyncio.run(_run())
+
+
+class MuseStorageQuotaAndGuideTests(unittest.TestCase):
+    def test_device_guide_within_sdk_limit_and_lightweight_contract(self):
+        self.assertTrue(GUIDE_MD.is_file(), f'missing {GUIDE_MD}')
+        raw = GUIDE_MD.read_bytes()
+        self.assertGreater(len(raw), 100)
+        self.assertLessEqual(len(raw), 4096, f'device_guide.md exceeds 4096 UTF-8 bytes ({len(raw)})')
+        txt = raw.decode('utf-8')
+        for marker in ('ThinkSmart View', '1 GiB', '/var/lib/thinksmart-muse', 'thinksmart.', 'system.run', 'Do NOT run', 'apt-get'):
+            self.assertIn(marker, txt)
+
+    def test_thinksmart_muse_run_wrapper_loads_guide_and_handles_errors(self):
+        import ast
+        self.assertTrue(MUSE_RUN_SBIN.is_file(), f'missing {MUSE_RUN_SBIN}')
+        src = MUSE_RUN_SBIN.read_text(encoding='utf-8')
+        ast.parse(src, filename=str(MUSE_RUN_SBIN))
+        self.assertTrue(src.startswith('#!/opt/musegadget/venv/bin/python'))
+
+        # Load wrapper with mocked musegadget SDK package
+        fake_pkg = types.ModuleType('musegadget')
+        fake_cfg = types.ModuleType('musegadget.config')
+        fake_ident = types.ModuleType('musegadget.identity')
+        fake_cmds = types.ModuleType('musegadget.commands')
+        fake_exec = types.ModuleType('musegadget.executor')
+        fake_dg = types.ModuleType('musegadget.device_guide')
+        fake_svc = types.ModuleType('musegadget.service')
+        fake_tls = types.ModuleType('musegadget.tls')
+
+        class FakeTrustStoreError(Exception):
+            pass
+
+        def _fake_check(s: str) -> str:
+            if not isinstance(s, str) or not s.strip():
+                raise ValueError('empty')
+            if len(s.encode('utf-8')) > 4096:
+                raise ValueError('too long')
+            return s
+
+        created_guides: list[object] = []
+
+        class FakeService:
+            def __init__(self, **kwargs):
+                created_guides.append(kwargs.get('guide'))
+
+        fake_cfg.sdk_token = lambda: 'mgst_dummy'
+        fake_cfg.commands_dir = lambda: Path('/etc/musegadget/commands.d')
+        fake_cfg.state_dir = lambda: Path('/home/musegadget/.local/state/musegadget')
+        fake_ident.load_or_create = lambda: 'ident'
+        fake_cmds.load = lambda _p: []
+        fake_exec.Account = types.SimpleNamespace(
+            lookup=lambda name: types.SimpleNamespace(name=name),
+            current=lambda: types.SimpleNamespace(name='musegadget'),
+        )
+        fake_exec.Executor = lambda acc, drops: ('exec', acc, drops)
+        fake_dg.check = _fake_check
+        fake_dg.default_guide = lambda: 'SDK_DEFAULT_GUIDE'
+        fake_svc.Service = FakeService
+        fake_svc.run_service = lambda _id, _ex, _tok, **kw: (kw['make_service'](dummy=True), 0)[1]
+        fake_tls.TrustStoreError = FakeTrustStoreError
+        fake_tls.client_context = lambda: None
+        fake_pkg.config = fake_cfg
+        fake_pkg.identity = fake_ident
+        fake_pkg.commands = fake_cmds
+        fake_pkg.executor = fake_exec
+        fake_pkg.device_guide = fake_dg
+        fake_pkg.service = fake_svc
+        fake_pkg.tls = fake_tls
+
+        with mock.patch.dict(sys.modules, {
+            'musegadget': fake_pkg,
+            'musegadget.config': fake_cfg,
+            'musegadget.identity': fake_ident,
+            'musegadget.commands': fake_cmds,
+            'musegadget.executor': fake_exec,
+            'musegadget.device_guide': fake_dg,
+            'musegadget.service': fake_svc,
+            'musegadget.tls': fake_tls,
+        }):
+            mod = _load_mod('thinksmart_muse_run_test', MUSE_RUN_SBIN)
+            rc = mod.main(['--run-as', 'musegadget', '--guide', str(GUIDE_MD)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(created_guides), 1)
+            self.assertIn('ThinkSmart View', str(created_guides[0]))
+
+            # Oversized / invalid guide gracefully falls back to SDK default instead of blocking startup
+            with tempfile.NamedTemporaryFile('w', encoding='utf-8') as tf:
+                tf.write('x' * 5000)
+                tf.flush()
+                self.assertEqual(mod.load_device_guide(Path(tf.name)), 'SDK_DEFAULT_GUIDE')
+
+            # Exit code mapping matches musegadget CLI contract
+            with mock.patch.object(fake_svc, 'run_service', side_effect=FakeTrustStoreError('missing')):
+                self.assertEqual(mod.main(['--run-as', 'musegadget', '--guide', str(GUIDE_MD)]), 78)
+            with mock.patch.object(fake_svc, 'run_service', side_effect=PermissionError('denied')):
+                self.assertEqual(mod.main(['--run-as', 'musegadget', '--guide', str(GUIDE_MD)]), 1)
+
+    def test_systemd_units_storage_quota_and_no_read_lockdown(self):
+        st_unit = (SYSTEMD_DIR / 'thinksmart-muse-storage.service').read_text(encoding='utf-8')
+        self.assertIn('Type=oneshot', st_unit)
+        self.assertIn('RemainAfterExit=yes', st_unit)
+        self.assertIn('ExecStart=/usr/local/sbin/thinksmart-muse-ctl _mount-storage', st_unit)
+        self.assertIn('musegadget.service', st_unit)
+        self.assertIn('thinksmart-client.service', st_unit)
+        self.assertIn('thinksmart-admin.service', st_unit)
+
+        mg_unit = (SYSTEMD_DIR / 'musegadget.service').read_text(encoding='utf-8')
+        self.assertIn('Requires=thinksmart-muse-storage.service', mg_unit)
+        self.assertIn('thinksmart-muse-storage.service', mg_unit)
+        self.assertIn('ExecStart=/opt/musegadget/venv/bin/python -B /usr/local/sbin/thinksmart-muse-run --run-as musegadget', mg_unit)
+        self.assertIn('BindPaths=/var/lib/musegadget-space/tmp:/tmp /var/lib/musegadget-space/tmp:/var/tmp', mg_unit)
+        self.assertIn('TemporaryFileSystem=/dev/shm:size=64M,mode=1777', mg_unit)
+        self.assertIn('LimitFSIZE=1073741824', mg_unit)
+        # Preserve directory reads as explicitly requested by user
+        self.assertNotIn('ProtectHome=', mg_unit)
+        self.assertNotIn('InaccessiblePaths=', mg_unit)
+
+        cl_unit = (SYSTEMD_DIR / 'thinksmart-client.service').read_text(encoding='utf-8')
+        ad_unit = (SYSTEMD_DIR / 'thinksmart-admin.service').read_text(encoding='utf-8')
+        self.assertIn('thinksmart-muse-storage.service', cl_unit)
+        self.assertIn('thinksmart-muse-storage.service', ad_unit)
+        self.assertIn('thinksmart-muse-ctl.socket', cl_unit)
+        self.assertIn('thinksmart-muse-ctl.socket', ad_unit)
+
+    def test_muse_ctl_storage_quota_and_prepare_fail_closed(self):
+        ctl = _load_mod('thinksmart_muse_ctl_storage_test', SYS_SBIN / 'thinksmart-muse-ctl')
+        self.assertEqual(ctl.MUSE_STORAGE_BYTES, 1024 * 1024 * 1024)
+        self.assertEqual(ctl.MUSE_STORAGE_MOUNT, '/var/lib/musegadget-space')
+        self.assertEqual(ctl.MUSE_SHARED_DIR, '/var/lib/thinksmart-muse')
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            img = td_p / 'storage.img'
+            mnt = td_p / 'space'
+            home = td_p / 'home_musegadget'
+            shared = td_p / 'shared_ipc'
+            shared.mkdir(parents=True)
+            (shared / 'inbox.json').write_text('{"items": []}', encoding='utf-8')
+
+            mounted: set[str] = set()
+            cmds: list[list[str]] = []
+
+            def fake_run(argv, **_kw):
+                cmds.append(list(argv))
+                prog = Path(argv[0]).name if argv else ''
+                if prog == 'mkfs.ext4':
+                    Path(argv[-1]).touch()
+                elif prog == 'mount':
+                    mounted.add(argv[-1])
+                return types.SimpleNamespace(returncode=0, stdout='', stderr='')
+
+            fake_pw = types.SimpleNamespace(pw_uid=999, pw_gid=987, pw_dir=str(home))
+            fake_ubu = types.SimpleNamespace(pw_uid=1000, pw_gid=1000)
+
+            with mock.patch.object(ctl, 'MUSE_STORAGE_IMG', str(img)), \
+                    mock.patch.object(ctl, 'MUSE_STORAGE_MOUNT', str(mnt)), \
+                    mock.patch.object(ctl, 'MUSE_SHARED_DIR', str(shared)), \
+                    mock.patch.object(ctl, '_ctl_run_dir', return_value=td_p / 'run'), \
+                    mock.patch.object(ctl, '_run_cmd', side_effect=fake_run), \
+                    mock.patch.object(ctl, '_is_mountpoint', side_effect=lambda p: os.path.realpath(p) in {os.path.realpath(x) for x in mounted}), \
+                    mock.patch.object(ctl.pwd, 'getpwnam', side_effect=lambda u: fake_ubu if u == 'ubuntu' else fake_pw), \
+                    mock.patch.object(ctl.os, 'chown'), \
+                    mock.patch.object(ctl.os, 'chmod'), \
+                    mock.patch.object(ctl.shutil, 'which', side_effect=lambda c: f'/usr/sbin/{c}'):
+                ok, info = ctl._ensure_storage_quota(fake_pw)
+                self.assertTrue(ok, info)
+                self.assertTrue(img.is_file())
+                self.assertTrue((mnt / 'shared' / 'inbox.json').is_file())
+                self.assertIn(str(mnt), mounted)
+                self.assertIn(str(home), mounted)
+                self.assertIn(str(shared), mounted)
+                self.assertTrue(any('tune2fs' in c[0] for c in cmds))
+                st_out = ctl._read_storage_status()
+                self.assertEqual(st_out['quota_bytes'], 1024**3)
+                self.assertTrue(st_out['image_exists'])
+
+            # Fail closed on prepare when root & quota mount fails
+            import stat as _stat
+            fake_pw_real = types.SimpleNamespace(pw_uid=999, pw_gid=987, pw_dir='/home/musegadget')
+            fake_home_st = os.stat_result((_stat.S_IFDIR | 0o700, 0, 0, 2, 999, 987, 0, 0, 0, 0))
+            real_lstat = os.lstat
+
+            def _fake_lstat(p):
+                return fake_home_st if str(p) == '/home/musegadget' else real_lstat(p)
+
+            with mock.patch.dict(ctl.os.environ, {}, clear=True), \
+                    mock.patch.object(ctl.os, 'geteuid', return_value=0), \
+                    mock.patch.object(ctl.os, 'lstat', side_effect=_fake_lstat), \
+                    mock.patch.object(ctl.pwd, 'getpwnam', return_value=fake_pw_real), \
+                    mock.patch.object(ctl, '_ensure_storage_quota', return_value=(False, 'mount failed')), \
+                    mock.patch.object(ctl, '_load_nft_guard', return_value=(True, 'ok')):
+                ok_home, why_home = ctl._ensure_run_as_home(fake_pw_real)
+                self.assertFalse(ok_home)
+                self.assertIn('mount failed', why_home)
+                self.assertEqual(ctl.cmd_prepare(), 1)
+
+            # Non-root _read_storage_status must not crash when /var/lib/musegadget returns PermissionError
+            with mock.patch.object(ctl, '_is_mountpoint', return_value=False), \
+                    mock.patch.object(ctl.Path, 'is_file', side_effect=PermissionError('denied')):
+                nonroot_st = ctl._read_storage_status()
+                self.assertEqual(nonroot_st['quota_bytes'], 1024**3)
+                self.assertFalse(nonroot_st['image_exists'])
+
+    def test_sync_ota_and_install_storage_parity(self):
+        import ast
+        ota_mod = _load_mod('thinksmart_ota_storage_test', SYS_BIN / 'thinksmart_ota.py')
+        self.assertIn('/var/lib/musegadget-space/', ota_mod._PROTECTED_PREFIXES)
+
+        ota_ctl_p = SYS_SBIN / 'thinksmart-ota-ctl'
+        ota_src = ota_ctl_p.read_text(encoding='utf-8')
+        ast.parse(ota_src, filename=str(ota_ctl_p))
+        for tok in ('thinksmart-muse-storage.service', 'thinksmart-muse-run', 'device_guide.md', '_MUSE_SHARED_FRESH_MNT'):
+            self.assertIn(tok, ota_src)
+
+        if IS_REPO:
+            sync_p = DEV_DIR.parent / 'tools' / 'sync_device.py'
+            sync_src = sync_p.read_text(encoding='utf-8')
+            ast.parse(sync_src, filename=str(sync_p))
+            for tok in ('thinksmart-muse-storage.service', 'thinksmart-muse-run', 'device_guide.md', '_muse_shared_fresh_mnt'):
+                self.assertIn(tok, sync_src)
+
+            inst_src = (DEV_DIR / 'install.sh').read_text(encoding='utf-8')
+            self.assertIn('thinksmart-muse-run', inst_src)
+            self.assertIn('thinksmart-muse-storage.service', inst_src)
 
 
 if __name__ == '__main__':

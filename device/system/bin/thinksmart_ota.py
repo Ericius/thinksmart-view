@@ -63,6 +63,7 @@ _PROTECTED_PREFIXES = (
     '/etc/mihomo/',
     '/var/lib/thinksmart-',
     '/var/lib/musegadget/',
+    '/var/lib/musegadget-space/',
     '/opt/musegadget/',
     '/etc/systemd/system/musegadget.service.d/',
     '/home/ubuntu/.config/thinksmart-',

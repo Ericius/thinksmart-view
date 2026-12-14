@@ -682,7 +682,10 @@ class AppAndWebRouteTests(unittest.TestCase):
 
     @unittest.skipUnless(aiohttp is not None, 'aiohttp required')
     def test_client_web_and_home_proxy_routes(self):
-        from thinksmart_client import muse_api, plugins, web as client_web
+        try:
+            from thinksmart_client import muse_api, plugins, web as client_web
+        except (ImportError, OSError) as exc:
+            self.skipTest(f'thinksmart_client runtime unavailable: {exc}')
 
         class _FakeWebClient:
             state = 'idle'

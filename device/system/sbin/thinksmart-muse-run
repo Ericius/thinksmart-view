@@ -1,0 +1,108 @@
+#!/opt/musegadget/venv/bin/python
+"""Launch Meta Muse Gadget SDK daemon with ThinkSmart View's device.guide."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+from pathlib import Path
+import sys
+
+DEFAULT_GUIDE_PATH = Path("/etc/musegadget/device_guide.md")
+EXIT_TRUST_STORE = 78
+
+log = logging.getLogger("musegadget")
+
+
+def load_device_guide(path: Path = DEFAULT_GUIDE_PATH) -> str:
+    """Return custom device_guide.md if valid (<= 4096 B), else SDK default."""
+    from musegadget import device_guide
+
+    try:
+        if path.is_file() and not path.is_symlink():
+            text = path.read_text(encoding="utf-8")
+            return device_guide.check(text)
+    except Exception as exc:
+        log.warning("using built-in default device.guide (%s: %s)", path, exc)
+    return device_guide.default_guide()
+
+
+def main(argv: list[str] | None = None) -> int:
+    from musegadget import config, identity, tls
+    from musegadget import commands
+    from musegadget.executor import Account, Executor
+    from musegadget.service import Service, run_service
+
+    parser = argparse.ArgumentParser(prog="thinksmart-muse-run")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument(
+        "--run-as",
+        default=os.environ.get("MUSEGADGET_RUN_AS") or os.environ.get("SUDO_USER"),
+        help="account whose permissions commands run with",
+    )
+    parser.add_argument(
+        "--guide",
+        default=str(DEFAULT_GUIDE_PATH),
+        help="path to Markdown device guide passed as device.guide",
+    )
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+    try:
+        tls.client_context()
+        if os.geteuid() == 0:
+            if not args.run_as:
+                print(
+                    "Pass --run-as ACCOUNT (the account whose permissions commands get).",
+                    file=sys.stderr,
+                )
+                return 1
+            try:
+                account = Account.lookup(args.run_as)
+            except KeyError:
+                print(
+                    f"Account {args.run_as!r} does not exist. Create it, or pass --run-as.",
+                    file=sys.stderr,
+                )
+                return 1
+        else:
+            account = Account.current()
+
+        try:
+            sdk_token = config.sdk_token()
+        except ValueError as exc:
+            log.warning("running without an SDK token: %s", exc)
+            sdk_token = None
+
+        guide_text = load_device_guide(Path(args.guide))
+        log.info(
+            "thinksmart-muse-run: commands run as %s (guide=%dB)",
+            account.name,
+            len(guide_text.encode("utf-8")),
+        )
+        drop_ins = commands.load(config.commands_dir())
+        run_service(
+            identity.load_or_create(),
+            Executor(account, drop_ins),
+            sdk_token,
+            make_service=lambda *a, **kw: Service(*a, **kw, guide=guide_text),
+        )
+        return 0
+    except tls.TrustStoreError as exc:
+        print(exc, file=sys.stderr)
+        return EXIT_TRUST_STORE
+    except PermissionError as exc:
+        print(
+            f"Can't access {exc.filename or config.state_dir()}; run this with sudo.",
+            file=sys.stderr,
+        )
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

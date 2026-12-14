@@ -1239,7 +1239,13 @@ need_usb_wd_restart = any(
     for m in MANIFEST
 )
 need_muse_restart = any(
-    m['remote_path'] in ('/etc/systemd/system/musegadget.service', '/usr/local/sbin/thinksmart-muse-ctl')
+    m['remote_path'] in (
+        '/etc/systemd/system/musegadget.service',
+        '/etc/systemd/system/thinksmart-muse-storage.service',
+        '/usr/local/sbin/thinksmart-muse-ctl',
+        '/usr/local/sbin/thinksmart-muse-run',
+        '/etc/musegadget/device_guide.md',
+    )
     or m['remote_path'].startswith('/etc/musegadget/commands.d/')
     for m in MANIFEST
 )
@@ -1508,6 +1514,18 @@ if MANIFEST or STALE:
                 os.chown(fp, UID_U, muse_gid)
                 os.chmod(fp, fmode)
 
+    def _is_mnt_path(p):
+        try:
+            with open('/proc/self/mountinfo', 'r', encoding='utf-8') as f:
+                for line in f:
+                    parts = line.split(' ')
+                    if len(parts) > 4 and parts[4] == p:
+                        return True
+        except Exception:
+            pass
+        return False
+
+    _muse_shared_fresh_mnt = False
     if need_systemd_reload:
         if any(m['remote_path'].startswith('/etc/systemd/system/') for m in MANIFEST):
             run(['systemctl', 'daemon-reload'])
@@ -1519,6 +1537,11 @@ if MANIFEST or STALE:
                 run(['systemctl', 'enable', '--now', 'thinksmart-plugin-ctl.socket'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-ota-ctl.socket'):
                 run(['systemctl', 'enable', '--now', 'thinksmart-ota-ctl.socket'], check=False)
+            if os.path.isfile('/etc/systemd/system/thinksmart-muse-storage.service'):
+                _was_muse_mnt = _is_mnt_path('/var/lib/thinksmart-muse')
+                run(['systemctl', 'enable', '--now', 'thinksmart-muse-storage.service'], check=False)
+                if (not _was_muse_mnt) and _is_mnt_path('/var/lib/thinksmart-muse'):
+                    _muse_shared_fresh_mnt = True
             if os.path.isfile('/etc/systemd/system/thinksmart-muse-ctl.socket'):
                 run(['systemctl', 'enable', '--now', 'thinksmart-muse-ctl.socket'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-storage-maint.timer'):
@@ -1563,6 +1586,8 @@ if MANIFEST or STALE:
         return False
 
     want_set = set(touched_mods) | extra_unit_mods
+    if _muse_shared_fresh_mnt:
+        want_set.update(('client', 'admin'))
     if need_hub_unit_restart:
         want_set.add('hub')
     if need_client_unit_restart:
@@ -1638,7 +1663,7 @@ if MANIFEST or STALE:
     if need_usb_wd_restart:
         if run(['systemctl', 'is-active', 'thinksmart-usb-watchdog.service'], check=False).stdout.strip() == 'active':
             run(['systemctl', 'restart', 'thinksmart-usb-watchdog.service'])
-    if need_muse_restart:
+    if need_muse_restart or _muse_shared_fresh_mnt:
         if (run(['systemctl', 'is-active', 'musegadget.service'], check=False).stdout.strip() == 'active'
                 and run(['systemctl', 'is-active', 'thinksmart-muse-pair.service'], check=False).stdout.strip() != 'active'):
             run(['systemctl', 'restart', 'musegadget.service'])

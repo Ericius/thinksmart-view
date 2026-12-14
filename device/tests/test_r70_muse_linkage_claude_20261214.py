@@ -68,8 +68,11 @@ def _load_mod(name: str, path: Path):
 
 
 def _client_mods():
-    from thinksmart_client import muse_hook_handlers as mhh
-    from thinksmart_client import web as client_web
+    try:
+        from thinksmart_client import muse_hook_handlers as mhh
+        from thinksmart_client import web as client_web
+    except (ImportError, OSError) as exc:
+        raise unittest.SkipTest(f'thinksmart_client runtime unavailable: {exc}')
     return mhh, client_web
 
 

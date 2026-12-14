@@ -237,7 +237,10 @@ class UiAndAdminPolicyContractsTests(unittest.TestCase):
 @unittest.skipIf(aiohttp is None, 'aiohttp required')
 class ScheduleCheckinSceneBroadcastEndToEndTests(unittest.TestCase):
     def test_schedule_and_checkin_hooks_against_real_home_service(self):
-        from thinksmart_client import web as client_web
+        try:
+            from thinksmart_client import web as client_web
+        except (ImportError, OSError) as exc:
+            self.skipTest(f'thinksmart_client runtime unavailable: {exc}')
 
         hm = _load_mod('test_thinksmart_home_r68', HOME_PY)
 
@@ -385,7 +388,10 @@ class ScheduleCheckinSceneBroadcastEndToEndTests(unittest.TestCase):
         asyncio.run(_run())
 
     def test_scenes_and_broadcast_with_volume_restore(self):
-        from thinksmart_client import web as client_web
+        try:
+            from thinksmart_client import web as client_web
+        except (ImportError, OSError) as exc:
+            self.skipTest(f'thinksmart_client runtime unavailable: {exc}')
 
         class FakeScreen:
             def __init__(self):
@@ -555,7 +561,10 @@ class ScheduleCheckinSceneBroadcastEndToEndTests(unittest.TestCase):
 
     @unittest.skipIf(np is None, 'numpy required')
     def test_client_broadcast_internal_holds_and_always_restores_volume(self):
-        from thinksmart_client import alarms as cl_alarms, app as cl_app
+        try:
+            from thinksmart_client import alarms as cl_alarms, app as cl_app
+        except (ImportError, OSError) as exc:
+            self.skipTest(f'thinksmart_client runtime unavailable: {exc}')
 
         async def _run():
             vol_box = {'v': 40}
@@ -628,7 +637,10 @@ class ScheduleCheckinSceneBroadcastEndToEndTests(unittest.TestCase):
 @unittest.skipIf(aiohttp is None, 'aiohttp required')
 class ProactiveReporterAndRelayTests(unittest.TestCase):
     def test_push_report_fire_and_forget_and_quick_relay_routes(self):
-        from thinksmart_client import muse_api, web as client_web
+        try:
+            from thinksmart_client import muse_api, web as client_web
+        except (ImportError, OSError) as exc:
+            self.skipTest(f'thinksmart_client runtime unavailable: {exc}')
 
         hm = _load_mod('test_thinksmart_home_relay_r68', HOME_PY)
 

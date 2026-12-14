@@ -458,6 +458,11 @@ def _quiet_remaining_s(client) -> int:
     return int(math.ceil(rem)) if rem > 0.0 else 0
 
 
+def _goodnight_scene_active(client) -> bool:
+    sc = getattr(client, '_active_scene', None)
+    return isinstance(sc, dict) and str(sc.get('name') or '').strip().lower() == 'goodnight'
+
+
 def evaluate_dnd(
     client=None,
     *,
@@ -520,6 +525,15 @@ def evaluate_dnd(
             out['silent'] = not q_ovr
             out['reason'] = 'urgent_override' if q_ovr else 'quiet_scene'
         if q_ovr:
+            out['urgent_override'] = True
+    elif _goodnight_scene_active(client):
+        gn_ovr = bool(urgent_flag and allow_urgent)
+        out['active'] = True
+        out['goodnight_scene'] = True
+        if not out['silent']:
+            out['silent'] = not gn_ovr
+            out['reason'] = 'urgent_override' if gn_ovr else 'goodnight_scene'
+        if gn_ovr:
             out['urgent_override'] = True
     return out
 

@@ -1,10 +1,10 @@
 {
-  "description": "Trigger a one-tap family scene macro or query current scene status on the ThinkSmart View: goodnight (sleep screensaver/screen-off + sleep sound + gentle volume), morning (wake screen + restore daytime volume + optional spoken morning brief), quiet (meeting/nap pause music + mute + suppress non-urgent alerts with auto-restore), normal (restore normal awake state), or status.",
+  "description": "Switch the ThinkSmart View between 3 quick device scene modes or query status: normal (正常模式: wake screen + restore auto-brightness + stop sleep sound + restore saved volume), goodnight (晚安模式: screen off/screensaver + soft volume <=35% + optional timed sleep sound + pause foreground music if none + silence non-urgent alerts while keeping alarms), quiet (静音模式: stay awake + pause playback + volume 0% + silence non-urgent alerts with auto-restore while keeping alarms), or status.",
   "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_scene"],
   "optional": {
     "scene": {
       "type": "string",
-      "description": "Scene name: goodnight (or sleep), morning, quiet (or meeting/nap), normal (or wake), or status (default)."
+      "description": "Scene mode: normal (正常模式), goodnight (晚安模式), quiet (静音模式), or status (default)."
     },
     "minutes": {
       "type": "integer",
@@ -12,7 +12,7 @@
     },
     "sound": {
       "type": "string",
-      "description": "Optional sleep ambient sound name for goodnight (default 雨声, or 'none' to skip music)."
+      "description": "Optional sleep ambient sound name for goodnight (default 雨声, or 'none' to pause playback without sleep sound)."
     },
     "screensaver": {
       "type": "string",
@@ -20,11 +20,7 @@
     },
     "volume": {
       "type": "integer",
-      "description": "Target volume 0-100 for morning, normal, or goodnight."
-    },
-    "speak": {
-      "type": "boolean",
-      "description": "For morning scene: speak today's morning brief aloud (default true)."
+      "description": "Optional target volume 0-100 override for normal or goodnight."
     }
   },
   "timeout_ms": 20000

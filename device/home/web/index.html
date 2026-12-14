@@ -2617,10 +2617,9 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
           <button class="ms-relay-btn" type="button" data-muse-relay="家里有事找你，方便回个电话">回个电话</button>
           <span class="ms-relay-sep" aria-hidden="true"></span>
           <span class="ms-relay-lbl">场景</span>
+          <button class="ms-relay-btn" type="button" data-muse-scene="normal">正常</button>
           <button class="ms-relay-btn" type="button" data-muse-scene="goodnight">晚安</button>
-          <button class="ms-relay-btn" type="button" data-muse-scene="quiet">静音1h</button>
-          <button class="ms-relay-btn" type="button" data-muse-scene="morning">早安</button>
-          <button class="ms-relay-btn" type="button" data-muse-scene="normal">日常</button>
+          <button class="ms-relay-btn" type="button" data-muse-scene="quiet">静音</button>
         </div>
         <div class="ms-compose">
           <form class="ms-input-form" id="museInputForm">
@@ -9829,7 +9828,18 @@ function renderMuseStage(d) {
   if (dndPill) {
     const dndActive = !!(d && d.plugin_enabled && d.night_dnd && d.night_dnd.active);
     dndPill.hidden = !dndActive;
-    if (dndActive) setText(dndPill, d.night_dnd.screen_sleeping ? '勿扰 · 夜间静默' : '夜间勿扰中');
+    if (dndActive) {
+      let dndTxt = '夜间勿扰中';
+      if (d.night_dnd.quiet_scene) {
+        const remM = Number(d.night_dnd.quiet_remaining_s || 0);
+        dndTxt = remM > 0 ? `静音模式 · 剩 ${Math.max(1, Math.ceil(remM / 60))} 分钟` : '静音模式中';
+      } else if (d.night_dnd.goodnight_scene) {
+        dndTxt = '晚安模式 · 勿扰中';
+      } else if (d.night_dnd.screen_sleeping) {
+        dndTxt = '勿扰 · 夜间静默';
+      }
+      setText(dndPill, dndTxt);
+    }
   }
   if (d && d.connected) clearMuseReconnTimers();
   const recBtn = $('museReconnBtn'), recTxt = $('museReconnTxt');
@@ -9922,7 +9932,7 @@ function renderMuseStatus(forceScroll = false) {
   document.querySelectorAll('#museRelayBar [data-muse-scene]').forEach(btn => {
     const sc = btn.dataset.museScene;
     btn.disabled = museSendBusy;
-    btn.classList.toggle('scene-on', curSceneName === sc && (sc !== 'normal' || curSceneName === 'normal'));
+    btn.classList.toggle('scene-on', curSceneName === sc);
   });
   updateMuseSendBtn();
 
