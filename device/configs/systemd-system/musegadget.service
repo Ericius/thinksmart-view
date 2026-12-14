@@ -14,12 +14,40 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 RuntimeDirectory=musegadget
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
+# root, outside the sandbox: home for the run-as account + nftables egress guard (fails closed)
+ExecStartPre=+/usr/local/sbin/thinksmart-muse-ctl _prepare
 ExecStartPre=/bin/rm -f /run/musegadget/musegadget.sock
 ExecStart=/opt/musegadget/venv/bin/python -B -m musegadget run --run-as musegadget
 ExecStartPost=/usr/local/sbin/thinksmart-muse-ctl _fix-sock
 TimeoutStopSec=10
 Restart=on-failure
 RestartSec=5
+# exit 78: the SDK wants the trust store fixed first; restarting will not help
+RestartPreventExitStatus=78
+# Muse can run shell commands as the musegadget account (system.run, file.read/write):
+# no privilege gain, private /tmp, read-only system, no devices, bounded memory and tasks,
+# killed first if the 2 GB device runs out of memory.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+MemoryHigh=256M
+MemoryMax=384M
+TasksMax=96
+OOMScoreAdjust=500
+CPUWeight=40
+IOWeight=40
 
 [Install]
 WantedBy=multi-user.target

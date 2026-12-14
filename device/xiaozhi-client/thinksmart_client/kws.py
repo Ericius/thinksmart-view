@@ -32,7 +32,11 @@ else:
 _INITIALS = frozenset(('zh', 'ch', 'sh', 'b', 'p', 'm', 'f', 'd', 't', 'n', 'l', 'g', 'k', 'h', 'j', 'q', 'x', 'r', 'z', 'c', 's', 'y', 'w'))
 _STRIP_TONE_MAP = str.maketrans('āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜńǹ', 'aaaaeeeeiiiioooouuuuüüüünn')
 _XZ_BAD_FOLLOW_ANY = frozenset({('p', 'iao'), ('t', 'iao'), ('zh', 'u'), ('z', 'uo')})
-_XZ_BAD_FOLLOW_TONE1 = frozenset({('sh', 'i'), ('j', 'ia'), ('y', 'uan'), ('j', 'in'), ('ch', 'u')})
+_XZ_BAD_FOLLOW_TONE1 = frozenset({('sh', 'i'), ('j', 'ia'), ('y', 'uan'), ('j', 'in'), ('ch', 'u'), ('m', 'a'), ('l', 'iao')})
+# 缪 as the small model hears it alone (miù / mòu / mù / mò / miào) and split in two (méi + yǒu);
+# 斯 is s/z/sh/c + the apical i (sh/c only after a clear m-, so 牛市 stays out; tone rules below).
+# r65, from what the verifier really decoded on ~3000 synthetic clips (see test_r65).
+_MU_FINALS = frozenset({'iu', 'iou', 'ou', 'u', 'o', 'iao', 'ao'})
 _LOCAL_VERIFIED_LABELS = frozenset({'你好小智', '你好缪斯'})
 
 
@@ -334,7 +338,9 @@ class Kws:
                 if not (s_xiao[0] in ('x', 'q', 'j', 's') and s_xiao[2] in ('iao', 'iang', 'ia', 'iu', 'ie', 'ao')):
                     continue
                 zi, _zft, zfb, zt = s_zhi
-                if zfb != 'i' or zt in (2, 3):
+                # zhè / zhèn: how fast and synthetic voices come out; zhēn (知了, 芝麻) stays out
+                zh_e = zi == 'zh' and zfb in ('e', 'en') and zt in (4, 0)
+                if (zfb != 'i' and not zh_e) or zt in (2, 3):
                     continue
                 nxt = (syls[i + 2][0], syls[i + 2][2]) if (i + 2) < len(syls) else None
                 if nxt in _XZ_BAD_FOLLOW_ANY:
@@ -342,50 +348,55 @@ class Kws:
                 if zt == 1 and nxt in _XZ_BAD_FOLLOW_TONE1:
                     continue
                 if zi == 'zh':
-                    return True, 'xz_ok'
-                if zi in ('z', 'sh') and zt in (4, 1, 0):
-                    return True, 'xz_ok_accent'
+                    return True, ('xz_ok' if zfb == 'i' else 'xz_ok_e')
+                if (s_xiao[0], s_xiao[2], s_xiao[3]) == ('x', 'iao', 4):
+                    continue                                 # 你好笑死了: xiào + shì is laughing, not 小智
+                if (zi == 'sh' and zt in (4, 1, 0)) or (zi == 'z' and zt in (4, 1)):
+                    return True, 'xz_ok_accent'              # not a neutral zi: 你好小子
                 if zi == 'ch' and zt in (1, 4):
                     return True, 'xz_ok_far'
             return False, 'xz_reject'
 
         if label == '你好缪斯':
-            for i in range(1, len(syls)):
-                s_si = syls[i]
-                en_muse_tail = (
-                    i == len(syls) - 1
-                    and s_si[2] in ('ou', 'u')
-                    and syls[i - 1][0] == 'm'
-                    and syls[i - 1][2] in ('i', 'ei')
-                    and _greet_ok(syls, i - 1, strict_level)
-                )
-                if en_muse_tail:
-                    return True, 'mu_en_ok'
-                if not (s_si[0] in ('s', 'c', 'z') and s_si[2] == 'i'):
+            n = len(syls)
+
+            def mu_unit(k):
+                """(length, strong) of a 缪 starting at k, or (0, False)."""
+                a = syls[k]
+                if k + 1 < n:
+                    b = syls[k + 1]
+                    if a[0] == 'm' and a[2] in ('ei', 'i') and b[0] in ('y', '') and b[2] in ('ou', 'iu'):
+                        return 2, True                       # méi yǒu / mí yóu (not mì wù: 谬误)
+                if a[0] == 'm' and a[2] in _MU_FINALS:
+                    return 1, True                           # miù / mòu / mù / mò / miào
+                if a[0] == 'm' and a[2] == 'ing' and a[3] == 4 and k + 1 == n:
+                    return 1, True                           # English "Muse" heard as mìng, at the very end
+                if (a[0] == 'n' and a[2] in ('iu', 'iou', 'ou')) or (a[0] == 'y' and a[2] in ('ou', 'iu')):
+                    return 1, False                          # niǔ / yǒu: m- blurred or swallowed
+                return 0, False
+
+            for k in range(1, n):
+                if not _greet_ok(syls, k, strict_level):
                     continue
-                for m_len in (1, 2):
-                    m_start = i - m_len
-                    if m_start < 1 or not _greet_ok(syls, m_start, strict_level):
-                        continue
-                    nxt = (syls[i + 1][0], syls[i + 1][2]) if (i + 1) < len(syls) else None
-                    if m_len == 1:
-                        mi, _mft, mfb, mt = syls[m_start]
-                        if mi == 'l':
-                            continue
-                        if mi == 'm' and mfb == 'i' and mt == 3:
-                            continue
-                        if mi == 'm' and mfb == 'o' and nxt == ('k', 'e'):
-                            continue
-                        if mi == 'm' and mfb == 'u' and nxt == ('d', 'an'):
-                            continue
-                        if mi in ('m', 'y', 'b', 'w', 'n', ''):
-                            return True, 'mu_ok'
-                    else:
-                        a, b = syls[m_start], syls[m_start + 1]
-                        if (a[0] == 'm' and a[2] in ('ei', 'i') and b[0] in ('y', 'm', 'w') and b[2] in ('ou', 'u', 'ao', 'ong')) or (
-                            a[0] == 'b' and b[0] in ('y', 'w')
-                        ):
-                            return True, 'mu_split_ok'
+                m_len, strong = mu_unit(k)
+                if not m_len:
+                    continue
+                a = syls[k]
+                if a[0] == 'm' and a[2] == 'u' and k + 1 < n and (syls[k + 1][0], syls[k + 1][2]) == ('d', 'an'):
+                    continue                                 # 牡丹
+                j = k + m_len
+                if j == n:
+                    # English "Muse": the final /z/ is often lost -> 你好 méi yǒu / miù at the very end
+                    if strong and (m_len == 2 or a[2] in ('iu', 'iou', 'ing')):
+                        return True, 'mu_en_ok'
+                    continue
+                si = syls[j]
+                # 斯 is tone 1. After the split méi yǒu only sī/sǐ/si, zī/zi and shī/cī count, so
+                # 没有事 / 没有时间 / 没有四个 stay out; zǐ (木子) never counts.
+                if si[2] == 'i' and ((si[0] == 's' and (m_len == 1 or si[3] != 4))
+                                     or (si[0] == 'z' and si[3] in (1, 0))
+                                     or (strong and si[0] in ('sh', 'c') and (m_len == 1 or si[3] in (1, 0)))):
+                    return True, ('mu_split_ok' if m_len == 2 else 'mu_ok')
             return False, 'mu_reject'
 
         return True, 'other'
@@ -400,6 +411,7 @@ class Kws:
 
     def verify_local_hit(self, audio, label: str, hit_meta=None, strict_level: int = 1) -> tuple[bool, str]:
         """Run unbiased local zipformer decoding on the trigger window to filter false positives."""
+        self.last_local_heard = ''
         if label not in _LOCAL_VERIFIED_LABELS:
             return True, 'other'
         entry = _get_local_recognizer(getattr(self, '_model_dir', ''))
@@ -413,11 +425,11 @@ class Kws:
                 ts, stream_t = hit_meta
                 end_ago = max(0.0, float(stream_t) - float(ts[-1]))
                 kw_dur = max(0.35, float(ts[-1]) - float(ts[0]))
-                start_ago = min(n / rate, end_ago + kw_dur + 0.30)
-                s_idx = max(0, n - int(min(2.2, start_ago) * rate))
+                start_ago = min(n / rate, end_ago + kw_dur + 0.50)
+                s_idx = max(0, n - int(min(2.6, start_ago) * rate))
                 seg = arr[s_idx:]
             else:
-                seg = arr[-int(2.2 * rate):]
+                seg = arr[-int(2.6 * rate):]
             if len(seg) < 1600:
                 return True, 'short_audio'
             peak = float(np.max(np.abs(seg)))
@@ -434,6 +446,8 @@ class Kws:
                     rec.decode_stream(stream)
                 res = rec.get_result_all(stream)
                 tokens = list(getattr(res, 'tokens', ()) or ())
+            # what the unbiased pass heard, as pinyin (logged on a reject so real voices can tune the rules)
+            self.last_local_heard = ' '.join(i + f for i, f, _b, _t in _tokens_to_syllables(tokens))[:80]
             return self.verify_local_tokens(label, tokens, strict_level=strict_level)
         except Exception as exc:
             log.debug('local wake check error, accepting %r: %s', label, exc)

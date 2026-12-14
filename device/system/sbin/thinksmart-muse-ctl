@@ -13,6 +13,7 @@ import grp
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import signal
@@ -49,6 +50,13 @@ _REDACT_BEARER_RE = re.compile(r"(Bearer\s+)[^\s'\"]+", re.I)
 _REDACT_URL_CRED_RE = re.compile(r"(https?://)[^/\s@]+@")
 _REDACT_JSON_TOK_RE = re.compile(r'("(?:access_token|refresh_token|sdk_token)"\s*:\s*")[^"]+(")', re.I)
 PAIR_UNIT_NAME = "thinksmart-muse-pair.service"
+# Muse runs its commands (system.run, file.*, our commands.d hooks) as this account.
+RUN_AS_USER = "musegadget"
+_RUN_AS_HOME_RE = re.compile(r"^/(?:home|var/lib)/[a-z_][a-z0-9_-]{0,31}$")
+# nftables table that keeps the run-as account off loopback services and the home LAN
+# (2026-12-14 r65): Muse's shell may only reach the internet and the resolver; the three
+# device commands go to thinksmart-client over a Unix socket instead of 127.0.0.1:8090.
+NFT_TABLE = "thinksmart_muse"
 ALLOWED_SOCK_CMDS = (
     "status",
     "set-token",
@@ -513,6 +521,7 @@ def cmd_status() -> dict:
         "socket_error": sock_err,
         "pairing": pair_st,
         "commands_count": _commands_count(),
+        "egress_guard": _nft_guard_active() if os.geteuid() == 0 else None,
     }
 
 
@@ -584,7 +593,8 @@ def cmd_set_proxy(body: dict | None = None) -> tuple[int, dict]:
                 f'Environment="HTTPS_PROXY={proxy_url}"\n'
                 'Environment="NO_PROXY=127.0.0.1,localhost,::1"\n'
             )
-            _atomic_write_text(conf, body_ini, mode=0o644, dir_mode=0o755)
+            # root-only like the SDK installer does: the URL may carry a proxy password
+            _atomic_write_text(conf, body_ini, mode=0o600, dir_mode=0o755)
 
         if shutil.which("systemctl"):
             _run_cmd(["systemctl", "daemon-reload"], timeout=10.0)
@@ -919,6 +929,107 @@ def cmd_service_restart() -> tuple[int, dict]:
         return 0, st
 
 
+def _nft_bin() -> str | None:
+    return shutil.which("nft", path="/usr/sbin:/sbin:/usr/bin:/bin")
+
+
+def nft_guard_ruleset(uid: int) -> str:
+    """Egress guard for Muse's run-as account (uid): resolver only on loopback, no LAN."""
+    u = int(uid)
+    return (
+        f"table inet {NFT_TABLE}\n"
+        f"delete table inet {NFT_TABLE}\n"
+        f"table inet {NFT_TABLE} {{\n"
+        "  chain out {\n"
+        "    type filter hook output priority 0; policy accept;\n"
+        f"    meta skuid {u} ip daddr {{ 127.0.0.53, 127.0.0.54 }} meta l4proto {{ tcp, udp }} th dport 53 accept\n"
+        f'    meta skuid {u} oifname "lo" counter reject\n'
+        f"    meta skuid {u} ip daddr {{ 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, "
+        "192.168.0.0/16, 224.0.0.0/4, 255.255.255.255 } counter reject\n"
+        f"    meta skuid {u} ip6 daddr {{ fc00::/7, fe80::/10, ff00::/8 }} counter reject\n"
+        "  }\n"
+        "}\n"
+    )
+
+
+def _nft_guard_active() -> bool:
+    nft = _nft_bin()
+    if not nft:
+        return False
+    r = _run_cmd([nft, "list", "table", "inet", NFT_TABLE], timeout=5.0)
+    return r.returncode == 0 and "skuid" in (r.stdout or "")
+
+
+def _load_nft_guard(uid: int) -> tuple[bool, str]:
+    nft = _nft_bin()
+    if not nft:
+        return False, "nft not installed"
+    try:
+        r = subprocess.run([nft, "-f", "-"], input=nft_guard_ruleset(uid), capture_output=True,
+                           text=True, errors="replace", timeout=10.0, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+    if r.returncode != 0:
+        return False, (r.stderr or r.stdout or "nft failed").strip()[-300:]
+    return True, "loaded"
+
+
+def _ensure_run_as_home(pw) -> tuple[bool, str]:
+    """The SDK starts every command in the account's home; the installer never creates it."""
+    home = str(pw.pw_dir or "")
+    if not _RUN_AS_HOME_RE.fullmatch(home):
+        return False, f"unexpected home {home!r}"
+    try:
+        st = os.lstat(home)
+    except FileNotFoundError:
+        parent = os.path.dirname(home)
+        try:
+            pst = os.lstat(parent)
+        except OSError as exc:
+            return False, f"parent: {exc}"
+        if not stat.S_ISDIR(pst.st_mode) or pst.st_uid != 0 or (pst.st_mode & 0o022):
+            return False, "unsafe parent directory"
+        try:
+            os.mkdir(home, 0o700)
+            os.chown(home, pw.pw_uid, pw.pw_gid, follow_symlinks=False)
+            os.chmod(home, 0o700)
+        except OSError as exc:
+            return False, f"mkdir: {exc}"
+        return True, "created"
+    if not stat.S_ISDIR(st.st_mode):
+        return False, "home is not a directory"
+    if st.st_uid != pw.pw_uid:
+        return False, "home owned by another account"
+    return True, "ok"
+
+
+def cmd_prepare() -> int:
+    """ExecStartPre=+ of musegadget.service (root): home for the run-as account + egress guard.
+
+    Fails closed: without the guard the service does not start."""
+    try:
+        pw = pwd.getpwnam(RUN_AS_USER)
+    except KeyError:
+        print(f"thinksmart-muse-ctl: account {RUN_AS_USER} missing", file=sys.stderr)
+        return 1
+    if pw.pw_uid == 0:
+        print("thinksmart-muse-ctl: refusing a root run-as account", file=sys.stderr)
+        return 1
+    ok_home, why_home = _ensure_run_as_home(pw)
+    if not ok_home:
+        print(f"thinksmart-muse-ctl: home for {RUN_AS_USER}: {why_home}", file=sys.stderr)
+    with contextlib.suppress(OSError):
+        conf = _proxy_conf_path()
+        cst = os.lstat(conf)
+        if stat.S_ISREG(cst.st_mode) and cst.st_uid == 0 and (cst.st_mode & 0o077):
+            os.chmod(conf, 0o600)
+    ok_nft, why_nft = _load_nft_guard(pw.pw_uid)
+    if not ok_nft:
+        print(f"thinksmart-muse-ctl: egress guard not loaded: {why_nft}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_doctor() -> tuple[int, dict]:
     vpy = _venv_python()
     if not os.path.isfile(vpy):
@@ -1066,6 +1177,8 @@ def main(argv: list[str] | None = None) -> int:
             return _serve_sock()
         if sub == "_fix-sock":
             return cmd_fix_sock()
+        if sub == "_prepare":
+            return cmd_prepare()
         if sub == "status":
             print(json.dumps(cmd_status(), ensure_ascii=False))
             return 0

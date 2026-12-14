@@ -211,6 +211,7 @@ from lunar_python import Solar
 from lunar_python.util import HolidayUtil
 src = open(os.environ['HOME_PY'], encoding='utf-8').read()
 fn = src[src.index('HOL_SHORT = {'):src.index('def today_info():')]
+def _is_china_tz(tz=None): return True    # r57 moved this helper above the slice; this test is the China calendar
 exec(fn)
 def look(*a): return {(x['kind'], x['name']): x for x in coming_days(dt.date(*a))}
 d = look(2026, 11, 25)

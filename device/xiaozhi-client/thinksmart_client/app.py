@@ -87,6 +87,8 @@ MODEL_POLL = 25          # seconds between asking the hub for its models (also r
 MODEL_RETRY = 3          # until the hub answers (it takes over a minute to start after a boot)
 ALARM_VOLUME = 70        # the alarms' own volume until the user sets one
 TTS_TIMEOUT = 30         # seconds for the hub to synthesise a reminder's words
+KIOSK_TTS_MAX_CHARS = 200   # the hub's /kiosk/tts answers 400 above this: say nothing at all
+_TTS_STOPS = '。！？!?；;'
 PREVIEW_SECONDS = 8      # the settings' 试听 plays at most this much of a tone
 CLIP_GAP = 0.8           # seconds of silence after each spoken reminder in a ring
 BACKGROUND_DUCKED = 0.2  # a phone's music (Bluetooth speaker) under a conversation
@@ -104,6 +106,17 @@ BY_MODEL = [
     (('qwen', 'qwq'), 'qwen'), (('doubao',), 'doubao'), (('glm',), 'glm'),
     (('kimi', 'moonshot'), 'kimi'), (('grok',), 'grok'), (('gpt', 'o1-', 'o3', 'o4-'), 'openai'),
 ]
+
+
+def fit_tts_text(text, limit=KIOSK_TTS_MAX_CHARS):
+    """At most `limit` characters for /kiosk/tts, cut after a sentence when one ends in the
+    second half (a 230-character Muse summary was silently not spoken, 2026-12-13)."""
+    s = str(text or '').strip()
+    if len(s) <= limit:
+        return s
+    cut = s[:limit]
+    end = max(cut.rfind(ch) for ch in _TTS_STOPS)
+    return cut[:end + 1] if end >= limit // 2 else cut
 
 
 def describe(option):
@@ -883,7 +896,8 @@ class Client:
                             kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
                         )
                         if not ok_loc:
-                            log.info('local wake check %s -> ignored (%s)', label, why_loc)
+                            log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
+                                     getattr(kws_obj, 'last_local_heard', '') or '-')
                             chk_res = {'ok': False, 'text': None, 'why': why_loc}
                     if ok_loc and self.verifier:
                         chk_res = await self._check_wake(label, verify_audio)
@@ -944,7 +958,8 @@ class Client:
                             kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
                         )
                         if not ok_loc:
-                            log.info('local wake check %s -> ignored (%s)', label, why_loc)
+                            log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
+                                     getattr(kws_obj, 'last_local_heard', '') or '-')
                             chk_res = {'ok': False, 'text': None, 'why': why_loc}
                     if ok_loc and self.verifier:
                         chk_res = await self._check_wake(label, verify_audio)
@@ -3095,6 +3110,7 @@ class Client:
         return sess
 
     async def _speech(self, text):
+        text = fit_tts_text(text)   # the hub refuses longer text outright
         max_bytes = 8 * 1024 * 1024
         try:
             shared = self._get_http_sess()
@@ -3117,7 +3133,9 @@ class Client:
                                 return None
                             chunks.append(chunk)
                         return b''.join(chunks)
-                    log.warning('the hub did not synthesise %r: %s %s', text, r.status, await r.text())
+                    # never the words themselves in the journal (Muse replies, family reminders)
+                    log.warning('the hub did not synthesise %d characters: %s %s', len(text), r.status,
+                                (await r.text())[:120])
                     return None
 
             if shared is not None:
@@ -3125,7 +3143,7 @@ class Client:
             async with aiohttp.ClientSession(timeout=t_out, trust_env=False) as s:
                 return await _do_tts(s)
         except Exception as e:
-            log.warning('the hub did not synthesise %r: %s', text, e)
+            log.warning('the hub did not synthesise %d characters: %s', len(text), e)
         return None
 
     async def _alarm_loop(self):
@@ -3376,7 +3394,7 @@ class Client:
             async with say_lock:
                 if self._say_internal_blocked():
                     return False
-                raw = await self._speech(str(text or '')[:240])
+                raw = await self._speech(fit_tts_text(text))
                 if not raw:
                     return False
                 if tag_s and self._internal_say_tags.get(tag_s, 0) > start_gen:

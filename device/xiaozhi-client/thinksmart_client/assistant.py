@@ -91,7 +91,10 @@ def kws_effective_paths(cfg, *, muse_allowed=True):
     """Beam width for sherpa-onnx Kws (widens automatically under dual-wake shared prefixes)."""
     p_in = 8 if cfg.get('kws_paths') is None else cfg.get('kws_paths')
     base_p = _num({'kws_paths': p_in}, 'kws_paths')
-    if len(kws_keyword_lines(cfg, muse_allowed=muse_allowed)) >= 4:
+    n_lines = len(kws_keyword_lines(cfg, muse_allowed=muse_allowed))
+    if n_lines >= 6:
+        return min(16, max(base_p, 12))
+    if n_lines >= 4:
         return min(16, max(base_p, 10))
     return base_p
 
@@ -127,8 +130,10 @@ def kws_keyword_lines(cfg, *, muse_allowed=True):
         if use_muse and label_of(w) == mw_lbl:
             continue
         if w == XIAOZHI_DEFAULT_WAKE_WORD:
-            xz_sc = min(2.4, max(1.2, round(base_sc - 0.5, 2)))
-            xz_th = min(0.50, max(0.18, round(base_th + 0.04, 2)))
+            # 2026-12-14 r65: a little more sensitive than the slider (the local check turns the
+            # look-alikes away); r64's -0.5 boost / +0.04 threshold missed 1 in 4 more of 228 test clips
+            xz_sc = min(2.8, max(1.2, round(base_sc, 2)))
+            xz_th = min(0.50, max(0.16, round(base_th - 0.04, 2)))
             line = f'n ǐ h ǎo x iǎo zh ì :{xz_sc:g} #{xz_th:g} @你好小智'
         else:
             line = w
@@ -137,22 +142,15 @@ def kws_keyword_lines(cfg, *, muse_allowed=True):
 
     if use_muse:
         if mw == MUSE_DEFAULT_WAKE_WORD:
-            m_delta = max(0.0, base_th - 0.16) * 0.52
-            sc1 = min(3.6, round(base_sc + 0.6, 2))
-            th1 = min(0.40, max(0.14, round(0.14 + m_delta, 2)))
-            sc2 = min(3.4, round(base_sc + 0.4, 2))
-            th2 = min(0.42, max(0.16, round(0.16 + m_delta, 2)))
-            sc3 = min(3.2, round(base_sc + 0.2, 2))
-            th3 = min(0.42, max(0.16, round(0.16 + m_delta, 2)))
-            sc4 = min(3.0, round(base_sc + 0.0, 2))
-            th4 = min(0.44, max(0.18, round(0.18 + m_delta, 2)))
-            tuned = (
-                f'n ǐ h ǎo m iù s ī :{sc1:g} #{th1:g} @{MUSE_DEFAULT_LABEL}',
-                f'n ǐ h ǎo m iū s ī :{sc2:g} #{th2:g} @{MUSE_DEFAULT_LABEL}',
-                f'n ǐ h ǎo m iù s ǐ :{sc3:g} #{th3:g} @{MUSE_DEFAULT_LABEL}',
-                f'n ǐ h ǎo m iào s ī :{sc4:g} #{th4:g} @{MUSE_DEFAULT_LABEL}',
-            )
-            for line in tuned:
+            # 2026-12-14 r65: + 缪斯 heard as miù zī (English "Muse") and split as méi yǒu sī; lower
+            # thresholds. On the test clips (natural voices) "你好 Muse" went from 3/12 to 11/12 hits;
+            # the local check (kws.verify_local_tokens) keeps 秘书 / 美素 / 没有事 out.
+            m_delta = max(0.0, base_th - 0.16) * 0.3
+            for toks, d_sc, th0 in (('m iù s ī', 0.8, 0.13), ('m iū s ī', 0.6, 0.15), ('m iù s ǐ', 0.4, 0.15),
+                                    ('m iào s ī', 0.2, 0.17), ('m iù z ī', 0.6, 0.15), ('m éi y ǒu s ī', 0.4, 0.17)):
+                sc = min(3.6, round(base_sc + d_sc, 2))
+                th = min(0.40, max(th0, round(th0 + m_delta, 2)))
+                line = f'n ǐ h ǎo {toks} :{sc:g} #{th:g} @{MUSE_DEFAULT_LABEL}'
                 if line not in words:
                     words.append(line)
         elif mw not in words:

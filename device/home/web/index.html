@@ -2198,13 +2198,16 @@ html[data-theme="light"] .sc-row .sc-dh.tmr em { background: rgba(0, 0, 0, .2); 
   body.dock-one #dock.dock-row.dock-9 .app .an { font-size: 15px; line-height: 20px; }
 }
 
-.mpage { position: fixed; inset: 0; z-index: 59; background: var(--bg); padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 12px; opacity: 0; visibility: hidden; pointer-events: none; contain: strict; transition: opacity .14s ease, visibility 0s linear .14s; }
+.mpage { position: fixed; inset: 0; z-index: 59; background: var(--bg); padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 12px; opacity: 0; visibility: hidden; pointer-events: none; contain: strict; transition: opacity .14s ease, visibility 0s linear .14s;
+  --muse: #b18cff; --muse2: #5ab8ff; --muse-soft: #221b38; --muse-ink: #dccdff; --muse-line: #4a3c7a; }
 .mpage:focus, .mpage:focus-visible { outline: none; }
 .mpage.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .16s ease, visibility 0s linear 0s; }
 body.paused .mpage { transition: none !important; }
+body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:not(.show) *::before { animation: none !important; }
 
 .ms-head { display: flex; align-items: center; gap: 12px; height: 56px; flex: none; }
-.ms-ttl { font-size: 24px; line-height: 32px; font-weight: 700; white-space: nowrap; }
+.ms-ttl { font-size: 24px; line-height: 32px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; gap: 10px; }
+.ms-mark { width: 30px; height: 30px; border-radius: 50%; flex: none; background: radial-gradient(circle at 35% 30%, #f1e9ff 0%, var(--muse) 45%, var(--muse2) 100%); }
 .ms-conn { height: 38px; padding: 0 14px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 16px; line-height: 22px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; max-width: 440px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ms-conn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ms-conn i { width: 10px; height: 10px; border-radius: 50%; background: var(--t3); flex: none; }
@@ -2218,31 +2221,65 @@ body.paused .mpage { transition: none !important; }
 .ms-ref { height: 48px; padding: 0 16px; border-radius: 16px; background: var(--ctl); color: var(--t1); font-size: 18px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; }
 .ms-ref svg { width: 20px; height: 20px; }
 
-.ms-live { flex: none; min-height: 46px; padding: 8px 16px; border-radius: 16px; background: var(--sv-soft); border: 1px solid var(--sv); color: var(--sv-ink); font-size: 18px; line-height: 26px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
-.ms-live[hidden] { display: none; }
-.ms-live i { width: 10px; height: 10px; border-radius: 50%; background: var(--sv); flex: none; }
-.ms-live.listen { background: var(--mu-soft); border-color: var(--mu); color: var(--mu-ink); }
-.ms-live.listen i { background: var(--ok); }
+.ms-body { flex: 1 1 auto; min-height: 0; display: flex; gap: 14px; }
+.ms-side { flex: 0 0 300px; min-height: 0; padding: 22px 18px 18px; border-radius: 24px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 14px; overflow: hidden; contain: layout paint; }
+.ms-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+
+.ms-orb { position: relative; width: 148px; height: 148px; flex: none; margin-top: 4px; }
+.ms-orb-core { position: absolute; inset: 22px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #f1e9ff 0%, var(--muse) 45%, var(--muse2) 100%); box-shadow: 0 0 34px rgba(177, 140, 255, .34); }
+.ms-orb-ring { position: absolute; inset: 6px; border-radius: 50%; border: 3px solid var(--muse-line); }
+.ms-orb-wave { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; gap: 6px; }
+.ms-orb-wave b { width: 7px; height: 30px; border-radius: 4px; background: #ffffff; opacity: .92; animation: msWave .9s ease-in-out infinite; }
+.ms-orb-wave b:nth-child(2) { animation-delay: .12s; }
+.ms-orb-wave b:nth-child(3) { animation-delay: .24s; }
+.ms-orb-wave b:nth-child(4) { animation-delay: .36s; }
+.ms-side[data-state="off"] .ms-orb-core { background: radial-gradient(circle at 35% 30%, #d4dae6 0%, #77839b 58%, #465169 100%); box-shadow: none; }
+.ms-side[data-state="off"] .ms-orb-ring { border-color: var(--line2); }
+.ms-side[data-state="listen"] .ms-orb-core { background: radial-gradient(circle at 35% 30%, #e9fff5 0%, var(--ok) 55%, #1f9c69 100%); box-shadow: 0 0 38px rgba(61, 220, 151, .4); }
+.ms-side[data-state="listen"] .ms-orb-ring { border-color: var(--ok); animation: msPulse 1.2s ease-out infinite; }
+.ms-side[data-state="think"] .ms-orb-ring { border-color: transparent; border-top-color: var(--muse); border-right-color: var(--muse2); animation: msSpin 1s linear infinite; }
+.ms-side[data-state="speak"] .ms-orb-wave { display: flex; }
+.ms-side[data-state="busy"] .ms-orb-ring { border-style: dashed; border-color: var(--muse); animation: msSpin 8s linear infinite; }
+@keyframes msPulse { 0% { transform: scale(.94); opacity: 1; } 100% { transform: scale(1.14); opacity: 0; } }
+@keyframes msSpin { to { transform: rotate(360deg); } }
+@keyframes msWave { 0%, 100% { transform: scaleY(.4); } 50% { transform: scaleY(1); } }
+
+.ms-state { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; min-width: 0; }
+.ms-state b { font-size: 26px; line-height: 34px; font-weight: 700; color: var(--t1); }
+.ms-state p { font-size: 17px; line-height: 26px; color: var(--t2); }
+.ms-tasks { height: 32px; padding: 0 12px; border-radius: 999px; background: var(--muse-soft); color: var(--muse-ink); font-size: 15px; line-height: 32px; font-weight: 700; white-space: nowrap; }
+.ms-tasks[hidden] { display: none; }
+.ms-live { display: none !important; }
+.ms-chips-cap { width: 100%; margin-top: auto; font-size: 15px; line-height: 20px; color: var(--t3); font-weight: 700; }
+.ms-chips { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ms-q { height: 56px; padding: 0 10px; border-radius: 16px; background: var(--ctl); color: var(--t1); font-size: 18px; font-weight: 700; white-space: nowrap; }
+.ms-q:disabled { color: var(--t3); }
 
 .ms-list-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .ms-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 4px 2px; }
-.ms-new-pill { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 4; height: 42px; padding: 0 18px; border-radius: 999px; background: var(--sv); color: var(--bg); font-size: 17px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, .28); }
+.ms-new-pill { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 4; height: 44px; padding: 0 18px; border-radius: 999px; background: var(--sv); color: var(--bg); font-size: 17px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, .28); }
 .ms-new-pill[hidden] { display: none; }
-.ms-empty { margin: auto; max-width: 720px; width: 100%; padding: 28px 30px; border-radius: 24px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; text-align: center; }
+.ms-empty { margin: auto; max-width: 760px; width: 100%; padding: 26px 28px; border-radius: 24px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; text-align: center; }
 .ms-empty b { font-size: 24px; line-height: 32px; font-weight: 700; color: var(--t1); }
 .ms-empty p { font-size: 18px; line-height: 28px; color: var(--t2); }
 .ms-empty small { font-size: 16px; line-height: 24px; color: var(--warn); }
+.ms-sugs-cap { margin-top: 8px; font-size: 15px; line-height: 20px; color: var(--t3); font-weight: 700; text-align: left; }
+.ms-sugs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ms-sug { min-height: 60px; padding: 10px 16px; border-radius: 16px; background: var(--ctl); color: var(--t1); font-size: 17px; line-height: 24px; text-align: left; display: flex; align-items: center; }
 
-.ms-item { max-width: 88%; padding: 16px 20px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; align-self: flex-start; contain: layout paint; }
+.ms-item { max-width: 86%; padding: 14px 18px 16px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; align-self: flex-start; contain: layout paint; }
 .ms-item.user { align-self: flex-end; background: var(--sv-soft); border-color: var(--ctl2); }
-.ms-item.running { border-color: var(--sv); }
+.ms-item.running { border-color: var(--muse-line); }
 .ms-item.error { border-color: var(--bad); }
 .ms-item-hd { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ms-av { width: 24px; height: 24px; border-radius: 50%; flex: none; background: radial-gradient(circle at 35% 30%, #f1e9ff 0%, var(--muse) 45%, var(--muse2) 100%); }
 .ms-who { font-size: 17px; line-height: 22px; font-weight: 700; color: var(--t2); }
 .ms-item.user .ms-who { color: var(--sv-ink); }
-.ms-badge { height: 26px; padding: 0 10px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 15px; line-height: 26px; font-weight: 700; }
+.ms-badge { height: 26px; padding: 0 10px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 15px; line-height: 26px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
 .ms-badge.done { background: var(--mu-soft); color: var(--mu-ink); }
-.ms-badge.running { background: var(--sv-soft); color: var(--sv-ink); }
+.ms-badge.running { background: var(--muse-soft); color: var(--muse-ink); }
+.ms-badge.running::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muse); animation: msBlink 1.2s ease-in-out infinite; }
+@keyframes msBlink { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 .ms-badge.notify, .ms-badge.alarm { background: var(--ms-soft); color: var(--ms-ink); }
 .ms-badge.error { background: var(--fest-soft); color: var(--bad-ink); }
 .ms-time { margin-left: auto; font-size: 15px; line-height: 20px; color: var(--t3); }
@@ -2255,24 +2292,22 @@ body.paused .mpage { transition: none !important; }
 .ms-txt .ms-link { color: var(--info); text-decoration: underline; cursor: pointer; }
 .ms-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 2px; }
 .ms-act-btn { height: 46px; padding: 0 16px; border-radius: 14px; background: var(--ctl); color: var(--t1); font-size: 17px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; }
+.ms-act-btn svg { width: 20px; height: 20px; }
 .ms-act-btn.qr { background: var(--info-soft); color: var(--info); }
 
-.ms-foot { flex: none; padding: 10px 14px 12px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
-.ms-chips { display: flex; align-items: center; gap: 10px; overflow-x: auto; scrollbar-width: none; }
-.ms-chips::-webkit-scrollbar { display: none; }
-.ms-q { flex: none; height: 44px; padding: 0 18px; border-radius: 14px; background: var(--ctl); color: var(--t1); font-size: 17px; font-weight: 700; white-space: nowrap; }
+.ms-foot { flex: none; padding: 10px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
 .ms-compose { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ms-input-form { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .ms-inp { flex: 1 1 auto; min-width: 0; height: 56px; padding: 0 16px; border-radius: 16px; border: 2px solid var(--ctl2); background: var(--bg); color: var(--t1); font-size: 20px; font-family: inherit; outline: none; }
-.ms-inp:focus { border-color: var(--mu); }
+.ms-inp:focus { border-color: var(--muse); }
 .ms-inp::placeholder { color: var(--t3); }
 .ms-send { flex: none; min-width: 84px; height: 56px; padding: 0 18px; border-radius: 16px; background: var(--sv); color: var(--bg); font-size: 19px; font-weight: 700; white-space: nowrap; }
 .ms-send:disabled { background: var(--ctl); color: var(--t3); }
-.ms-ptt { flex: none; min-width: 172px; height: 56px; padding: 0 20px; border-radius: 16px; background: var(--mu); color: var(--bg); font-size: 19px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; touch-action: none; }
+.ms-ptt { flex: none; min-width: 172px; height: 56px; padding: 0 20px; border-radius: 16px; background: var(--muse); color: #140e24; font-size: 19px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; touch-action: none; }
 .ms-ptt svg { width: 22px; height: 22px; }
-.ms-ptt.rec { background: var(--bad); color: #0a101c; }
+.ms-ptt.rec { background: var(--ok); color: #06140e; }
 .ms-ptt.off { background: var(--ctl); color: var(--t3); }
-.ms-ref:active, .ms-q:active, .ms-act-btn:active, .ms-send:not(:disabled):active, .ms-ptt:not(.off):active { transform: scale(.96); }
+.ms-ref:active, .ms-q:not(:disabled):active, .ms-sug:active, .ms-act-btn:active, .ms-send:not(:disabled):active, .ms-ptt:not(.off):active { transform: scale(.96); }
 .ms-new-pill:active { transform: translateX(-50%) scale(.96); }
 
 .ms-qr-shade { position: fixed; inset: 0; z-index: 64; background: var(--shade); display: none; align-items: center; justify-content: center; padding: 24px; }
@@ -2284,27 +2319,38 @@ body.paused .mpage { transition: none !important; }
 .ms-qr-url { width: 100%; font-size: 15px; line-height: 22px; color: var(--t2); word-break: break-all; max-height: 66px; overflow-y: auto; }
 .ms-qr-close { width: 100%; height: 56px; border-radius: 16px; background: var(--ctl); color: var(--t1); font-size: 20px; font-weight: 700; }
 
-html[data-theme="light"] .mpage { background: var(--bg); }
-html[data-theme="light"] .ms-item, html[data-theme="light"] .ms-empty, html[data-theme="light"] .ms-foot, html[data-theme="light"] .ms-ref { box-shadow: 0 0 0 1px var(--line); }
+html[data-theme="light"] .mpage { background: var(--bg); --muse: #8f63f0; --muse2: #3f8fe0; --muse-soft: #ede5fd; --muse-ink: #4a2a94; --muse-line: #c6b2f3; }
+html[data-theme="light"] .ms-item, html[data-theme="light"] .ms-empty, html[data-theme="light"] .ms-foot, html[data-theme="light"] .ms-side, html[data-theme="light"] .ms-ref { box-shadow: 0 0 0 1px var(--line); }
 html[data-theme="light"] .ms-item.user { background: #dce8f8; border-color: #9ebbe2; }
 html[data-theme="light"] .ms-item.user .ms-who { color: #1f4f8c; }
 html[data-theme="light"] .ms-inp { background: #f2ede3; border-color: var(--line); }
 html[data-theme="light"] .ms-send:not(:disabled) { color: #faf8f4; }
-html[data-theme="light"] .ms-ptt:not(.rec):not(.off) { color: #faf8f4; }
-html[data-theme="light"] .ms-ptt.rec, html[data-theme="light"] .ms-new-pill { color: #faf8f4; }
+html[data-theme="light"] .ms-ptt:not(.off) { color: #faf8f4; }
+html[data-theme="light"] .ms-ptt.rec { background: #1f9c69; }
+html[data-theme="light"] .ms-new-pill { color: #faf8f4; }
 html[data-theme="light"] .ms-act-btn.qr { background: #dcebf5; color: #195685; }
 html.tskb-open .mpage { padding-bottom: calc(var(--tskb-height, 316px) + 10px); gap: 8px; }
-html.tskb-open .mpage .ms-chips { display: none; }
-html.tskb-open .mpage .ms-foot { padding: 8px 10px; }
+html.tskb-open .mpage .ms-side { display: none; }
+html.tskb-open .mpage .ms-foot { padding: 8px; }
 
 @media (orientation: portrait) {
   .mpage { padding: 14px 16px 16px; gap: 12px; }
   .ms-head { height: auto; min-height: 56px; flex-wrap: wrap; row-gap: 10px; }
   .ms-conn { order: 4; flex: 0 0 100%; max-width: 100%; width: 100%; }
-  .ms-item { max-width: 96%; }
-  .ms-foot { gap: 10px; padding: 12px; }
-  .ms-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; overflow: visible; }
-  .ms-q { padding: 0 8px; height: 46px; font-size: 17px; }
+  .ms-body { flex-direction: column; gap: 12px; }
+  .ms-side { flex: none; width: 100%; padding: 14px 16px 16px; display: grid; grid-template-columns: 88px minmax(0, 1fr); grid-template-areas: "orb state" "chips chips"; align-items: center; column-gap: 16px; row-gap: 14px; }
+  .ms-orb { grid-area: orb; width: 88px; height: 88px; margin: 0; }
+  .ms-orb-core { inset: 12px; }
+  .ms-orb-ring { inset: 2px; }
+  .ms-orb-wave { gap: 4px; }
+  .ms-orb-wave b { width: 5px; height: 20px; }
+  .ms-state { grid-area: state; align-items: flex-start; text-align: left; gap: 4px; }
+  .ms-state b { font-size: 24px; line-height: 32px; }
+  .ms-chips-cap { display: none; }
+  .ms-chips { grid-area: chips; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .ms-q { height: 52px; font-size: 17px; padding: 0 8px; }
+  .ms-item { max-width: 94%; }
+  .ms-sugs { grid-template-columns: minmax(0, 1fr); }
   .ms-compose { gap: 8px; }
   .ms-inp { height: 56px; font-size: 18px; padding: 0 12px; }
   .ms-send { min-width: 72px; height: 56px; padding: 0 12px; font-size: 18px; }
@@ -2442,33 +2488,46 @@ html.tskb-open .mpage .ms-foot { padding: 8px 10px; }
 <div class="mpage" id="musePage" tabindex="-1" aria-hidden="true" aria-label="Muse 云电脑">
   <header class="ms-head">
     <button class="tp-home" id="museHome" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg>主页</button>
-    <h3 class="ms-ttl">Muse 云电脑</h3>
+    <h3 class="ms-ttl"><i class="ms-mark" aria-hidden="true"></i>Muse 云电脑</h3>
     <span class="ms-conn" id="museConnPill"><i></i><span>正在检测连接…</span></span>
     <div class="ms-head-r">
       <button class="ms-ref" id="museRefBtn" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0 2 5.3M20 4v7h-7"/></svg><span id="museRefTxt">刷新</span></button>
       <div class="tp-clock num" id="museClock">--:--</div>
     </div>
   </header>
-  <div class="ms-live" id="museLiveBar" hidden><i></i><span id="museLiveTxt"></span></div>
-  <div class="ms-list-wrap">
-    <div class="ms-list" id="museList" aria-live="polite"></div>
-    <button class="ms-new-pill" id="museNewPill" type="button" hidden>有新消息 ↓</button>
+  <div class="ms-body">
+    <aside class="ms-side" id="museSide" data-state="off" aria-label="Muse 状态与快捷回复">
+      <div class="ms-orb" aria-hidden="true"><i class="ms-orb-ring"></i><i class="ms-orb-core"></i><span class="ms-orb-wave"><b></b><b></b><b></b><b></b></span></div>
+      <div class="ms-state" aria-live="polite">
+        <b id="museStateTtl">正在连接…</b>
+        <p id="museStateSub">正在读取 Muse 状态</p>
+        <span class="ms-tasks" id="museTasks" hidden></span>
+      </div>
+      <div class="ms-live" id="museLiveBar" hidden><i></i><span id="museLiveTxt"></span></div>
+      <div class="ms-chips-cap">快捷回复</div>
+      <div class="ms-chips" id="museChips">
+        <button class="ms-q" type="button" data-muse-quick="确认">确认</button>
+        <button class="ms-q" type="button" data-muse-quick="继续">继续</button>
+        <button class="ms-q" type="button" data-muse-quick="取消">取消</button>
+        <button class="ms-q" type="button" data-muse-quick="查看进度">查看进度</button>
+      </div>
+    </aside>
+    <section class="ms-main">
+      <div class="ms-list-wrap">
+        <div class="ms-list" id="museList" aria-live="polite"></div>
+        <button class="ms-new-pill" id="museNewPill" type="button" hidden>有新消息 ↓</button>
+      </div>
+      <footer class="ms-foot">
+        <div class="ms-compose">
+          <form class="ms-input-form" id="museInputForm">
+            <input class="ms-inp" id="museTextInp" type="text" maxlength="500" placeholder="打字给 Muse 发指令（中/英文都行）…" data-kb-lang="zh" enterkeyhint="send" data-kb-enter="发送" autocomplete="off" spellcheck="false">
+            <button class="ms-send" id="museSendBtn" type="submit" disabled>发送</button>
+          </form>
+          <button class="ms-ptt" id="musePttBtn" type="button" data-own-drag="1"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg><span id="musePttTxt">按住说话</span></button>
+        </div>
+      </footer>
+    </section>
   </div>
-  <footer class="ms-foot">
-    <div class="ms-chips" id="museChips">
-      <button class="ms-q" type="button" data-muse-quick="确认">确认</button>
-      <button class="ms-q" type="button" data-muse-quick="继续">继续</button>
-      <button class="ms-q" type="button" data-muse-quick="取消">取消</button>
-      <button class="ms-q" type="button" data-muse-quick="查看进度">查看进度</button>
-    </div>
-    <div class="ms-compose">
-      <form class="ms-input-form" id="museInputForm">
-        <input class="ms-inp" id="museTextInp" type="text" maxlength="500" placeholder="打字给 Muse 发指令（中/英文都行）…" data-kb-lang="zh" enterkeyhint="send" data-kb-enter="发送" autocomplete="off" spellcheck="false">
-        <button class="ms-send" id="museSendBtn" type="submit" disabled>发送</button>
-      </form>
-      <button class="ms-ptt" id="musePttBtn" type="button" data-own-drag="1"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg><span id="musePttTxt">按住说话</span></button>
-    </div>
-  </footer>
   <div class="ms-qr-shade" id="museQrModal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="museQrTitle">
     <div class="ms-qr-card">
       <h4 id="museQrTitle">手机扫码打开链接</h4>
@@ -9459,10 +9518,51 @@ function closeMuseQr() {
   syncSaverHold();
 }
 
+const MUSE_SUGS = ['帮我查一下明天的天气，适合出门吗', '提醒我今晚 8 点收快递', '找 3 条今天的科技新闻讲给我听', '帮我把周末出行要带的东西列个清单'];
+
+/* left panel (landscape) / top strip (portrait): one glanceable state for the whole room */
+function renderMuseStage(d) {
+  const side = $('museSide');
+  if (!side) return;
+  let st = 'off', t = '正在连接…', s = '正在读取 Muse 状态';
+  if (!d) {
+    if (museLoadErr) { t = '暂时连不上'; s = '语音主服务没有响应，稍后会自动重试'; }
+  } else if (!d.plugin_enabled) {
+    t = 'Muse 已关闭'; s = '在「设置 → 插件」里打开 Muse 云电脑';
+  } else if (!d.connected) {
+    t = d.paired ? '正在连接云端…' : '还没有配对';
+    s = d.paired ? '网络恢复后会自动连上' : '到网页管理后台完成配对';
+  } else {
+    const vState = String(d.voice_state || 'idle');
+    const voiceMuse = vState !== 'idle' && d.active_route === 'muse';
+    if (musePttActive || (voiceMuse && vState === 'listening')) {
+      st = 'listen'; t = '正在听'; s = musePttActive ? '说完松开按钮就发送' : '说出要交给 Muse 的事';
+    } else if (museSendBusy || (voiceMuse && vState === 'thinking')) {
+      st = 'think'; t = '正在思考'; s = '正在把指令交给云端 Muse';
+    } else if (voiceMuse && vState === 'speaking') {
+      st = 'speak'; t = '正在回答'; s = 'Muse 正在语音播报';
+    } else if (Number(d.running_tasks || 0) > 0) {
+      st = 'busy'; t = '后台执行中'; s = '完成后会自动播报结果';
+    } else {
+      st = 'idle'; t = '随时待命';
+      s = d.muse_wake_enabled === false ? '按住下方语音按钮说话，或直接打字' : `喊「${d.muse_wake_label || '你好缪斯'}」，或按住说话`;
+    }
+  }
+  if (side.dataset.state !== st) side.dataset.state = st;
+  setText($('museStateTtl'), t);
+  setText($('museStateSub'), s);
+  const tasks = $('museTasks'), n = d && d.connected ? Number(d.running_tasks || 0) : 0;
+  if (tasks) {
+    tasks.hidden = !(n > 0);
+    setText(tasks, n > 0 ? `${n} 个云端任务进行中` : '');
+  }
+}
+
 function renderMuseStatus(forceScroll = false) {
   const pill = $('museConnPill'), live = $('museLiveBar'), liveTxt = $('museLiveTxt'), list = $('museList'), newPill = $('museNewPill');
   if (!pill || !live || !liveTxt || !list) return;
   const d = museData;
+  renderMuseStage(d);
   if (!d) {
     document.querySelectorAll('#museChips .ms-q').forEach(btn => { btn.disabled = true; });
     updateMuseSendBtn();
@@ -9515,12 +9615,13 @@ function renderMuseStatus(forceScroll = false) {
   if (pttBtn && pttTxt) {
     const micOff = d.mic_on === false;
     pttBtn.classList.toggle('rec', musePttActive);
-    pttBtn.classList.toggle('off', !musePttActive && (!d.plugin_enabled || micOff));
+    pttBtn.classList.toggle('off', !musePttActive && (!d.plugin_enabled || micOff || !d.connected));
     setText(pttTxt, musePttActive ? '松开发送' : (micOff ? '麦克风关' : '按住说话'));
   }
 
+  const hasTalk = Array.isArray(d.inbox) && d.inbox.length > 0;
   document.querySelectorAll('#museChips .ms-q').forEach(btn => {
-    btn.disabled = museSendBusy || !d.connected;
+    btn.disabled = museSendBusy || !d.connected || !hasTalk;
   });
   updateMuseSendBtn();
 
@@ -9551,30 +9652,35 @@ function renderMuseStatus(forceScroll = false) {
   if (!inbox.length) {
     if (newPill) newPill.hidden = true;
     const hint = d.connected
-      ? `喊「${esc(d.muse_wake_label || '你好缪斯')} + 任务」，或在下方直接打字 / 按住右侧语音按钮对 Muse 说话`
+      ? (d.muse_wake_enabled === false ? '在下方打字，或按住语音按钮说出任务' : `喊「${esc(d.muse_wake_label || '你好缪斯')}」再说任务，或在下方打字、按住语音按钮说话`)
       : '请先在网页管理后台「设置 → Muse 云电脑」填入 SDK Token 并完成手机 App 蓝牙配对';
-    list.innerHTML = `<div class="ms-empty"><b>Muse 云电脑随时待命</b><p>${hint}</p>${!d.connected ? '<small>连上后，手机、网页后台与本屏会自动同步全部云端任务</small>' : ''}</div>`;
+    const sugs = d.connected
+      ? '<div class="ms-sugs-cap">试试这样说（点一下填进输入框）</div><div class="ms-sugs">'
+        + MUSE_SUGS.map(x => `<button class="ms-sug" type="button" data-muse-sug="${esc(x)}">${esc(x)}</button>`).join('') + '</div>'
+      : '';
+    list.innerHTML = `<div class="ms-empty"><b>${d.connected ? '把事情交给 Muse' : 'Muse 云电脑还没连上'}</b><p>${hint}</p>${!d.connected ? '<small>连上后，手机、网页后台与本屏会自动同步全部云端任务</small>' : ''}${sugs}</div>`;
     return;
   }
 
   const stMap = { sent: '已发送', running: '云端执行中…', done: '已完成', notify: '云端主动播报', alarm: '已设提醒', error: '执行失败' };
   list.innerHTML = visibleInbox.map((it, vIdx) => {
     const isUser = it.role === 'user';
-    const who = isUser ? '我对 Muse 说' : 'Muse';
+    const who = isUser ? '我' : 'Muse';
     const st = String(it.status || '');
     const stTxt = stMap[st] || st;
     const rawTxt = String(it.text || '');
     const urls = extractMuseUrls(rawTxt);
-    const showActs = !isUser || urls.length > 0;
+    const canReplay = !isUser && st !== 'running';
+    const showActs = canReplay || urls.length > 0;
     const actsHtml = showActs
       ? `<div class="ms-acts">`
-        + (!isUser ? `<button class="ms-act-btn" type="button" data-muse-replay="${esc(it.id || '')}" data-muse-idx="${vIdx}">重播</button>` : '')
+        + (canReplay ? `<button class="ms-act-btn" type="button" data-muse-replay="${esc(it.id || '')}" data-muse-idx="${vIdx}">重播</button>` : '')
         + urls.map(u => `<button class="ms-act-btn qr" type="button" data-muse-qr="${esc(u.url)}">扫码打开 · ${esc(u.host)}</button>`).join('')
         + `</div>`
       : '';
     return `<article class="ms-item${isUser ? ' user' : ''}${st === 'running' ? ' running' : ''}${st === 'error' ? ' error' : ''}">`
-      + `<div class="ms-item-hd"><span class="ms-who">${esc(who)}</span>`
-      + (stTxt ? `<span class="ms-badge ${esc(st)}">${esc(stTxt)}</span>` : '')
+      + `<div class="ms-item-hd">${isUser ? '' : '<i class="ms-av" aria-hidden="true"></i>'}<span class="ms-who">${esc(who)}</span>`
+      + (stTxt && !(isUser && st === 'sent') ? `<span class="ms-badge ${esc(st)}">${esc(stTxt)}</span>` : '')
       + `<span class="ms-time num">${esc(fmtMuseTime(it.at))}</span></div>`
       + `<div class="ms-txt">${fmtMuseText(rawTxt)}</div>`
       + actsHtml
@@ -9765,6 +9871,16 @@ $('museChips').onclick = e => {
   if (btn && !btn.disabled) sendMuseQuick(btn.dataset.museQuick);
 };
 $('museList').onclick = async e => {
+  const sugBtn = e.target.closest('[data-muse-sug]');
+  if (sugBtn) {
+    const inp = $('museTextInp');
+    if (inp && !museSendBusy) {
+      inp.value = sugBtn.dataset.museSug || '';
+      updateMuseSendBtn();
+      toast('已填好，点「发送」交给 Muse');
+    }
+    return;
+  }
   const retryBtn = e.target.closest('[data-muse-retry]');
   if (retryBtn) { loadMuseStatus(true, true); return; }
   const qrBtn = e.target.closest('[data-muse-qr]');
@@ -9796,6 +9912,7 @@ $('museList').onclick = async e => {
     if (e.button != null && e.button > 0) return;
     if (!mpMuseOpen() || !pluginOn('muse') || musePttActive || museSendBusy) return;
     if (museData && museData.mic_on === false) { toast('麦克风已关，请拨开机身侧面开关'); return; }
+    if (museData && !museData.connected) { toast('Muse 云电脑尚未连接，请先检查配对或网络状态'); return; }
     hideMuseKeyboard();
     e.preventDefault();
     clearTimeout(musePttFollowT); musePttFollowT = 0;

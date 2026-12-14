@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """Reverse-control commands invoked by Meta Muse VM via musegadget (/etc/musegadget/commands.d).
 
-Runs as the unprivileged `musegadget` account (no shell, no sudo). Communicates with
-`thinksmart-client` strictly over loopback HTTP (bypassing any proxy env vars) and
-logs notifications/reminders into `/var/lib/thinksmart-muse/inbox.json`.
+Runs as the unprivileged `musegadget` account (no shell, no sudo). Talks to
+`thinksmart-client` over its Muse hook socket (/var/lib/thinksmart-muse/hook.sock: only
+"speak" and "set a reminder"; that account is kept off loopback TCP by the egress guard)
+and logs notifications/reminders into `/var/lib/thinksmart-muse/inbox.json`.
+THINKSMART_CLIENT_HTTP (tests) switches back to loopback HTTP.
 """
 
 from __future__ import annotations
 
 import contextlib
 import fcntl
+import http.client
 import json
 import os
 from pathlib import Path
 import re
+import socket
 import stat
 import sys
 import tempfile
@@ -37,7 +41,10 @@ except Exception:
     _plugins = None
 
 DEFAULT_CLIENT_HTTP = "http://127.0.0.1:8090"
+DEFAULT_HOOK_SOCK = "/var/lib/thinksmart-muse/hook.sock"
 DEFAULT_INBOX_PATH = "/var/lib/thinksmart-muse/inbox.json"
+# loopback route -> hook socket route (thinksmart_client.web.make_muse_hook_app)
+_HOOK_ROUTES = {"/api/voice/say": "/say", "/api/alarms/create": "/alarm"}
 MAX_INBOX_ITEMS = 50
 MAX_STDIN_BYTES = 65536
 MAX_HTTP_RESP_BYTES = 65536
@@ -173,7 +180,53 @@ def _append_inbox(role: str, text: str, status: str, source: str = "cloud") -> b
         return False
 
 
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, sock_path: str, timeout: float):
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        try:
+            s.connect(self._sock_path)
+        except OSError:
+            s.close()
+            raise
+        self.sock = s
+
+
+def _parse_reply(status: int, raw: str) -> tuple[int, dict]:
+    try:
+        data = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        data = {"ok": False, "error": raw[:200] or f"HTTP {status}"}
+    return int(status), data if isinstance(data, dict) else {"ok": False, "error": f"HTTP {status}"}
+
+
+def _post_hook_json(route: str, payload: dict, timeout: float = 5.0) -> tuple[int, dict]:
+    conn = _UnixHTTPConnection(DEFAULT_HOOK_SOCK, timeout)
+    try:
+        conn.request("POST", route, body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                     headers={"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        raw = resp.read(MAX_HTTP_RESP_BYTES + 1)[:MAX_HTTP_RESP_BYTES].decode("utf-8", errors="replace")
+        return _parse_reply(resp.status, raw)
+    except (OSError, http.client.HTTPException) as exc:
+        return 0, {"ok": False, "error": f"thinksmart-client unreachable: {exc}"}
+    finally:
+        conn.close()
+
+
 def _post_local_json(path: str, payload: dict, timeout: float = 5.0) -> tuple[int, dict]:
+    route = _HOOK_ROUTES.get(path)
+    if route and not (os.environ.get("THINKSMART_CLIENT_HTTP") or "").strip():
+        try:
+            is_sock = stat.S_ISSOCK(os.stat(DEFAULT_HOOK_SOCK).st_mode)
+        except OSError:
+            is_sock = False
+        if is_sock:
+            return _post_hook_json(route, payload, timeout)
     url = _client_http() + path
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(

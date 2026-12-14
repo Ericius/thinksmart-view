@@ -6,7 +6,7 @@ from aiohttp import web
 
 from . import alarms, app as app_mod, audio, bridge, config, mcp
 from .app import Client
-from .web import make_app
+from .web import make_app, start_muse_hook_site
 
 
 async def main():
@@ -22,11 +22,14 @@ async def main():
     await runner.setup()
     await web.TCPSite(runner, '127.0.0.1', cfg['port']).start()
     logging.getLogger(__name__).info('page on http://127.0.0.1:%d/', cfg['port'])
+    hook_runner = await start_muse_hook_site(client)   # Muse's three device commands; kept for the process lifetime
     await client.start()
     try:
         await asyncio.Event().wait()
     finally:
         client.screen.set_ui_hold(False)
+        if hook_runner is not None:
+            await hook_runner.cleanup()
 
 
 if __name__ == '__main__':

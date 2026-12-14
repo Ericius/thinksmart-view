@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime
+import grp
 import gzip
 import hashlib
 import json
 import logging
 import os
+import stat as _stat
 import sys
 import time
 from pathlib import Path
@@ -124,6 +126,102 @@ async def _json_dict(request) -> tuple[dict | None, web.Response | None]:
     if not isinstance(data, dict):
         return None, web.json_response({'ok': False, 'error': '无效参数'}, status=400)
     return data, None
+
+
+async def _create_alarm_from_body(client, body: dict) -> web.Response:
+    kind = str(body.get('kind') or 'alarm').strip()
+    rule = str(body.get('repeat') or '').strip() or None
+    repeat = rule and {'type': rule, 'days': body.get('weekdays'), 'day': body.get('month_day')}
+    when = {k: body[k] for k in ('hours', 'minutes', 'seconds', 'time', 'date', 'days_from_today')
+            if body.get(k) is not None and body.get(k) != ''}
+    try:
+        created = await client.create_alarm(
+            kind=kind,
+            label=str(body.get('label') or '').strip()[:60],
+            say=str(body.get('say') or '').strip()[:200],
+            repeat=repeat,
+            **when,
+        )
+    except (ValueError, TypeError, OverflowError) as e:
+        return web.json_response({'ok': False, 'error': str(e)}, status=400)
+    return web.json_response({'ok': True, 'item': created})
+
+
+# Muse's device commands (thinksmart-muse-hook, started by musegadget as the musegadget
+# account) reach the client only here: a Unix socket in the setgid Muse state dir, group
+# musegadget, offering exactly "speak this" and "set this reminder". That account is kept off
+# 127.0.0.1 TCP by the egress guard (thinksmart-muse-ctl _prepare), so Muse's shell can't use
+# the rest of the kiosk API (settings, plugins, Wi-Fi, mic, family messages on :8095...).
+MUSE_HOOK_SOCK = '/var/lib/thinksmart-muse/hook.sock'
+_MUSE_HOOK_GROUP = 'musegadget'
+
+
+def make_muse_hook_app(client) -> web.Application:
+    say_tasks: set[asyncio.Task] = set()
+
+    def _off(name: str):
+        return web.json_response({'ok': False, 'disabled': True, 'error': f'{name} 插件未开启'}, status=409)
+
+    async def hook_say(request):
+        if not _plugins.is_plugin_enabled('muse'):
+            return _off('Muse')
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        text = body.get('text')
+        if not isinstance(text, str) or not text.strip():
+            return web.json_response({'ok': False, 'error': '缺少播报文本'}, status=400)
+        if not callable(getattr(client, 'say_internal', None)):
+            return web.json_response({'ok': False, 'error': '语音客户端未就绪'}, status=503)
+        say_tasks.difference_update([t for t in say_tasks if t.done()])
+        if len(say_tasks) >= 3:
+            return web.json_response({'ok': False, 'error': '语音播报队列已满，请稍后再试'}, status=429)
+        t = asyncio.create_task(client.say_internal(text.strip()[:240], tag='muse-notify'))
+        say_tasks.add(t)
+        t.add_done_callback(say_tasks.discard)
+        return web.json_response({'ok': True, 'queued': True})
+
+    async def hook_alarm(request):
+        if not _plugins.is_plugin_enabled('muse'):
+            return _off('Muse')
+        if not _plugins.is_plugin_enabled('alarms'):
+            return _off('闹钟')
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        return await _create_alarm_from_body(client, body)
+
+    hook = web.Application(client_max_size=16 * 1024)
+    hook.router.add_post('/say', hook_say)
+    hook.router.add_post('/alarm', hook_alarm)
+    return hook
+
+
+async def start_muse_hook_site(client, path: str | None = None):
+    """Serve make_muse_hook_app on MUSE_HOOK_SOCK. Best effort: skipped (None) unless the Muse
+    state dir is ours and group musegadget, so only we and that account can open the socket."""
+    p = Path(path or MUSE_HOOK_SOCK)
+    try:
+        gid = grp.getgrnam(_MUSE_HOOK_GROUP).gr_gid
+        dst = os.lstat(p.parent)
+    except (KeyError, OSError):
+        return None
+    if not _stat.S_ISDIR(dst.st_mode) or dst.st_uid != os.geteuid() or dst.st_gid != gid or dst.st_mode & 0o002:
+        log.warning('muse hook socket skipped: %s is not ours with group %s', p.parent, _MUSE_HOOK_GROUP)
+        return None
+    runner = web.AppRunner(make_muse_hook_app(client), access_log=None)
+    await runner.setup()
+    try:
+        await web.UnixSite(runner, str(p)).start()
+        os.chmod(p, 0o660)
+        if os.lstat(p).st_gid != gid:   # the setgid dir gives the socket its group
+            os.chmod(p, 0o600)
+            raise OSError('socket group is not musegadget')
+    except OSError as exc:
+        log.warning('muse hook socket unavailable: %s', exc)
+        await runner.cleanup()
+        return None
+    return runner
 
 
 def make_app(client: Client, display_ctl=None):
@@ -907,22 +1005,7 @@ def make_app(client: Client, display_ctl=None):
         body, err = await _json_dict(request)
         if err is not None:
             return err
-        kind = str(body.get('kind') or 'alarm').strip()
-        rule = str(body.get('repeat') or '').strip() or None
-        repeat = rule and {'type': rule, 'days': body.get('weekdays'), 'day': body.get('month_day')}
-        when = {k: body[k] for k in ('hours', 'minutes', 'seconds', 'time', 'date', 'days_from_today')
-                if body.get(k) is not None and body.get(k) != ''}
-        try:
-            created = await client.create_alarm(
-                kind=kind,
-                label=str(body.get('label') or '').strip()[:60],
-                say=str(body.get('say') or '').strip()[:200],
-                repeat=repeat,
-                **when,
-            )
-        except (ValueError, TypeError, OverflowError) as e:
-            return web.json_response({'ok': False, 'error': str(e)}, status=400)
-        return web.json_response({'ok': True, 'item': created})
+        return await _create_alarm_from_body(client, body)
 
     async def clear_history(request):
         body, err = await _json_dict(request)
