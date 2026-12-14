@@ -17,7 +17,7 @@
       "group": "app",
       "title": "Muse",
       "icon": "muse",
-      "color": "#22b8cf",
+      "color": "#1677ff",
       "action": {
         "type": "muse"
       }

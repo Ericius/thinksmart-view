@@ -866,7 +866,7 @@ html[data-theme="light"] .app[data-app="music"] .ai { background: #c7dfda !impor
 html[data-theme="light"] .app[data-app="focus"] .ai { background: #f2d1b6 !important; color: #9c4606; }
 html[data-theme="light"] .app[data-app="messages"] .ai { background: #eed9b6 !important; color: #84510a; }
 html[data-theme="light"] .app[data-app="server"] .ai { background: #cedbf0 !important; color: #285498; }
-html[data-theme="light"] .app[data-app="muse"] .ai { background: #c5e3ea !important; color: #0c5d72; }
+html[data-theme="light"] .app[data-app="muse"] .ai { background: linear-gradient(180deg, #ffffff, #f1f2f4) !important; box-shadow: 0 0 0 1px rgba(40, 30, 20, .1); }
 html[data-theme="light"] .app .ab { color: #ffffff; }
 /* rings: the scripts write dark-theme stroke colours; map each to its light twin */
 html[data-theme="light"] circle[stroke="#1a2438"] { stroke: #dad2c6; }
@@ -2190,6 +2190,9 @@ html[data-theme="light"] .sc-row .sc-dh.tmr em { background: rgba(0, 0, 0, .2); 
 .dock.dock-9 .app { flex: 1 1 0; min-width: 0; border-radius: 22px; gap: 6px; }
 .dock.dock-9 .app .ai { width: 52px; height: 52px; border-radius: 16px; }
 .dock.dock-9 .app .an { font-size: 18px; line-height: 24px; }
+/* Muse tile = the official app icon: white tile, blue hand-drawn m (user 12-14) */
+.app[data-app="muse"] .ai { background: linear-gradient(180deg, #ffffff, #eceef2) !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .05); }
+.app[data-app="muse"] .ai > svg.i { width: 100% !important; height: 100% !important; }
 @media (orientation: portrait) {
   body.dock-one #dock.dock-row.dock-9 { gap: 6px; }
   body.dock-one #dock.dock-row.dock-9 .app { border-radius: 20px; gap: 6px; }
@@ -2363,6 +2366,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
 <svg width="0" height="0" style="position:absolute;overflow:hidden;pointer-events:none" aria-hidden="true">
   <defs>
     <radialGradient id="wg-sun" cx="38%" cy="34%" r="65%"><stop offset="0%" stop-color="#fff4b2"/><stop offset="48%" stop-color="#ffd24c"/><stop offset="100%" stop-color="#ff9d1c"/></radialGradient>
+    <linearGradient id="tsMuseInk" x1="4" y1="7" x2="20" y2="17" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0a56ec"/><stop offset="1" stop-color="#1c96ff"/></linearGradient>
     <linearGradient id="wg-ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffe484"/><stop offset="100%" stop-color="#ffb129"/></linearGradient>
     <linearGradient id="wg-moon" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff4c2"/><stop offset="100%" stop-color="#f5c65d"/></linearGradient>
     <linearGradient id="wg-cloud" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f5f9ff"/><stop offset="58%" stop-color="#d8e4f6"/><stop offset="100%" stop-color="#b8cbe6"/></linearGradient>
@@ -2759,7 +2763,7 @@ const ICONS = {
   message: '<path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 9h8M8 12.5h5"/>',
   server: '<rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 7h.01M8 17h.01"/>',
   tutor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 16l-2 4M16 16l2 4M7.5 12.5l3.5-4.5 3 2.5 3-3.5"/>',
-  muse: '<path d="M7.5 18h9a4 4 0 0 0 .8-7.9A5.2 5.2 0 0 0 7.2 8.7 3.8 3.8 0 0 0 7.5 18z"/><path d="M12 10v5M9.5 12.5h5"/>',
+  muse: '<path d="M3.82 10.98L6.02 8.29Q7.48 6.51 7.17 8.79L6.39 14.62Q6.08 16.9 7.33 14.97L11.02 9.3Q12.27 7.37 12.08 9.66L11.65 14.87Q11.46 17.17 12.71 15.24L15.38 11.13Q16.63 9.2 16.46 11.5L16.2 15.14Q16.04 17.43 17.57 15.72L20.34 12.65" stroke="url(#tsMuseInk)" stroke-width="2.4"/>',
   toolbox: '<rect x="3" y="7" width="18" height="13" rx="3"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18M10 12v2h4v-2"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/>',
   gear: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
