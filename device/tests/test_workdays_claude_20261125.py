@@ -151,31 +151,36 @@ td = tempfile.mkdtemp()
 a = alarms.Alarms(td, clock=lambda: clock[0])
 it = a.create('alarm', '起床', '', {'type': 'workdays'}, time='07:00')
 assert it['at'] == ts('2026-12-31 07:00') and a.view(it)['repeat'] == '工作日（放假不响，调休上班照响）'
+# r63 起 create / take_due 返回的是副本：下面读、改的都是 a.items 里那一条（Claude 12-14 跟着改）
+iid = it['id']
+def live(): return next(i for i in a.items if i['id'] == iid)
 # 响过以后的下一次：跳过元旦三天
 clock[0] = ts('2026-12-31 07:00'); ring, notes = a.take_due(clock[0]); assert ring == [it] and not notes
-a.finish(ring, clock[0], True, now=clock[0] + 40); assert it['at'] == ts('2027-01-04 07:00'), D.fromtimestamp(it['at'])
+a.finish(ring, clock[0], True, now=clock[0] + 40); assert live()['at'] == ts('2027-01-04 07:00'), D.fromtimestamp(live()['at'])
+assert ring[0]['at'] == live()['at']                            # 传进去的副本也拿到新时间
 assert not a.refresh(clock[0] + 60)
 # 钟往回拨一点，刚响过的不会再响一遍
-assert not a.refresh(clock[0] - 120) and it['at'] == ts('2027-01-04 07:00')
+assert not a.refresh(clock[0] - 120) and live()['at'] == ts('2027-01-04 07:00')
 # 老规则（周一到周五）定下的日子，按表挪过来，并且存盘
-it['at'] = ts('2027-01-01 07:00')
-clock[0] = ts('2026-12-31 20:00'); assert a.refresh() and it['at'] == ts('2027-01-04 07:00') and not a.refresh()
+live()['at'] = ts('2027-01-01 07:00')
+clock[0] = ts('2026-12-31 20:00'); assert a.refresh() and live()['at'] == ts('2027-01-04 07:00') and not a.refresh()
 assert json.loads((pathlib.Path(td) / 'alarms.json').read_text())['items'][0]['at'] == ts('2027-01-04 07:00')
 # 新表里多了一个调休上班日：提前到那天
 saved = workdays.is_workday.days
 try:
     workdays.is_workday.days = {**saved, dt.date(2027, 1, 2): True}
     workdays.is_workday.next_look = float('inf')
-    assert a.refresh() and it['at'] == ts('2027-01-02 07:00')
+    assert a.refresh() and live()['at'] == ts('2027-01-02 07:00')
 finally:
     workdays.is_workday.days, workdays.is_workday.next_look = saved, 0.0
-assert a.refresh() and it['at'] == ts('2027-01-04 07:00')
+assert a.refresh() and live()['at'] == ts('2027-01-04 07:00')
 # 到点的、在睡的、别的循环、坏数据都不动
-clock[0] = ts('2027-01-04 07:00'); assert not a.refresh() and [i['id'] for i in a.take_due(clock[0])[0]] == [it['id']]
-a.finish([it], clock[0], True, now=clock[0] + 30)
-sn = a.snooze(10, now=clock[0] + 60); assert sn and it['snooze'] == clock[0] + 660
-keep = it['snooze']; assert not a.refresh(clock[0] + 90) and it['snooze'] == keep
-d = a.create('alarm', '', '', {'type': 'daily'}, time='06:00'); before = d['at']; a.refresh(); assert d['at'] == before
+clock[0] = ts('2027-01-04 07:00'); assert not a.refresh(); ring, _ = a.take_due(clock[0]); assert [i['id'] for i in ring] == [iid]
+a.finish(ring, clock[0], True, now=clock[0] + 30)
+sn = a.snooze(10, now=clock[0] + 60); assert sn and live()['snooze'] == clock[0] + 660 and sn[0]['snooze'] == live()['snooze']
+keep = live()['snooze']; assert not a.refresh(clock[0] + 90) and live()['snooze'] == keep
+d = a.create('alarm', '', '', {'type': 'daily'}, time='06:00'); before = d['at']; a.refresh()
+assert next(i for i in a.items if i['id'] == d['id'])['at'] == before
 a.items.append({'id': 99, 'kind': 'alarm', 'label': '', 'say': '', 'repeat': {'type': 'workdays'}, 'time': None, 'at': clock[0] + 1e6, 'snooze': None, 'rang': None, 'created': None, 'clip': None})
 assert not a.refresh(clock[0] + 100)
 print('ALARMS_OK')
@@ -198,7 +203,8 @@ with tempfile.TemporaryDirectory() as d:
     store.create('alarm', '工作日', repeat='workdays', time='07:00')
     store.create('alarm', '午夜', repeat='daily', time='00:00')
     snoozed = store.create('alarm', '小睡', time='08:00')
-    snoozed['snooze'] = ts('2027-01-01 00:03')
+    # r63 起 create 返回副本：延后要挂在闹钟本身上（Claude 12-14 跟着改）
+    next(row for row in store.items if row['id'] == snoozed['id'])['snooze'] = ts('2027-01-01 00:03')
     store.create('alarm', '周四', repeat={'type':'weekly','days':[4]}, time='09:00')
     store.create('alarm', '跨天一次', time='11:00', days_from_today=1)
     store.create('reminder', '普通提醒', time='12:00', days_from_today=1)
@@ -225,7 +231,8 @@ with tempfile.TemporaryDirectory() as d:
     def test_the_scheduler_asks(self):
         app = (CLIENT / 'thinksmart_client/app.py').read_text('utf-8')
         loop = app[app.index('async def _alarm_loop'):app.index('async def _alarm_tick')]
-        self.assertIn('if self.alarms.refresh(now) or (', loop)
+        # r63 起先算好 after 再比（after != before），意思没变：表挪了闹钟或清掉了过期的，就推送给页面
+        self.assertRegex(loop, r'if self\.alarms\.refresh\(now\) or [^\n]+:\n\s+self\.publish_alarms\(\)')
         self.assertLess(loop.index('if self.clock_ok and now - last_tidy > 60'), loop.index('self.alarms.refresh(now)'))   # 钟对准了才算
 
 
