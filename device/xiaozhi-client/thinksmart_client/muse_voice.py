@@ -9,6 +9,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import stat
@@ -50,6 +51,21 @@ MAX_FRAME_BYTES = 262144
 MAX_LIVE_TEXT_CHARS = 2000
 WORKER_CONNECT_TIMEOUT_S = 15.0
 AUTH_TIMEOUT_S = 5.0
+
+
+_CJK_RE = re.compile(r'[\u4e00-\u9fff]')
+
+
+def _zh_call_error(raw: object) -> str:
+    """Claude r70: the worker maps known failures to Chinese; anything else it passes is technical text
+    (e.g. an English exception) that must not reach the screen as is."""
+    msg = str(raw or '').strip()[:200]
+    if msg and _CJK_RE.search(msg):
+        return msg
+    low = msg.lower()
+    if 'ready' in low or 'transport' in low or 'noise' in low or 'connect' in low or 'timeout' in low or 'timed out' in low:
+        return 'Muse 云端暂时连不上（可能是 Muse 服务器或网络问题），请稍后再试'
+    return 'Muse 语音通话连接异常，请稍后再试'
 
 
 def pack_frame(kind: int, payload: bytes = b'') -> bytes:
@@ -795,7 +811,7 @@ class MuseVoiceManager:
                 self._reason = str(msg.get('reason') or 'ended')[:64]
             elif st == 'error':
                 self._cancel_drain()
-                self._error = str(msg.get('error') or 'Muse 语音通话连接异常')[:200]
+                self._error = _zh_call_error(msg.get('error'))
                 self._error_at = time.monotonic()
                 self._reason = 'error'
         elif mtype == 'working':

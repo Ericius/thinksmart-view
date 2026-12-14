@@ -165,7 +165,8 @@ def _friendly_muse_error(raw: object) -> str:
     if 'busy' in low or 'in_progress' in low:
         return 'Muse 上一条指令仍在处理中，请稍候'
     if 'not connected' in low or 'disconnected' in low:
-        return 'Muse 蓝牙未连接，请确认手机 Muse App 与蓝牙连接正常'
+        # Claude r70: the daemon says this while its cloud link is down (Bluetooth is only for pairing)
+        return 'Muse 云端暂时没连上（可能是 Muse 服务器或网络问题），请稍后再试'
     if any(k in low for k in ('connect', 'refused', 'reset', 'broken pipe', 'network', 'no such file')):
         return 'Muse 服务连接中断，请检查服务与网络配置'
     return msg[:160]

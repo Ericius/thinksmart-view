@@ -12,7 +12,7 @@
     },
     "who": {
       "type": "string",
-      "description": "Optional sender label from family list (爸爸, 妈妈, 萌萌, 朵朵)."
+      "description": "Optional sender: a family member on the board (action=list returns the names in 'family'); 爸爸/妈妈/大宝/二宝 and kid1/kid2 are mapped to them automatically. An unknown name is not used - the reply then has who_ignored and the family list."
     },
     "id": {
       "type": "string",
@@ -41,6 +41,10 @@
     "urgent": {
       "type": "boolean",
       "description": "For add: true to bypass quiet screen/DND suppression when allowed."
+    },
+    "confirm": {
+      "type": "boolean",
+      "description": "Set true ONLY after you told the user exactly what will be deleted or replaced and they clearly agreed. Deleting with all=true without it returns need_confirm=true (nothing is changed) - ask the user, then call again with confirm=true."
     }
   },
   "timeout_ms": 10000

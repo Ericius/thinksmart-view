@@ -288,7 +288,7 @@ class ScheduleCheckinSceneBroadcastEndToEndTests(unittest.TestCase):
                                 jl = await r_list.json()
                                 self.assertEqual(len(jl['kids']), 2)
 
-                                r_imp = await cli.post('/home/schedule', json={
+                                imp_body = {
                                     'action': 'import_grid',
                                     'kid': '大宝',
                                     'periods': 6,
@@ -296,7 +296,12 @@ class ScheduleCheckinSceneBroadcastEndToEndTests(unittest.TestCase):
                                         '1': ['语文', '数学', '英语', '物理', '历史', '美术'],
                                         '3': ['英语', '语文', '数学', '体育', '信息', '音乐'],
                                     },
-                                })
+                                }
+                                # Claude r70: replacing a timetable that already has classes waits for the user's yes
+                                r_imp_nc = await cli.post('/home/schedule', json=imp_body)
+                                self.assertEqual(r_imp_nc.status, 409)
+                                self.assertTrue((await r_imp_nc.json())['need_confirm'])
+                                r_imp = await cli.post('/home/schedule', json={**imp_body, 'confirm': True})
                                 self.assertEqual(r_imp.status, 200)
                                 ji = await r_imp.json()
                                 self.assertEqual(ji['days_imported'], 2)
@@ -324,7 +329,11 @@ class ScheduleCheckinSceneBroadcastEndToEndTests(unittest.TestCase):
 
                                 r_cell = await cli.post('/home/schedule', json={'action': 'set_cell', 'kid': '二宝', 'day': '1', 'period': 2, 'subject': '编程'})
                                 self.assertEqual(r_cell.status, 200)
-                                r_clr = await cli.post('/home/schedule', json={'action': 'clear', 'kid': '二宝'})
+                                # Claude r70: clearing a timetable that has classes needs the user's yes first
+                                r_clr_nc = await cli.post('/home/schedule', json={'action': 'clear', 'kid': '二宝'})
+                                self.assertEqual(r_clr_nc.status, 409)
+                                self.assertTrue((await r_clr_nc.json())['need_confirm'])
+                                r_clr = await cli.post('/home/schedule', json={'action': 'clear', 'kid': '二宝', 'confirm': True})
                                 self.assertEqual(r_clr.status, 200)
 
                                 # 2. Check-ins: create, list with slot_status, auto-punch, unpunch, toggle, update, delete

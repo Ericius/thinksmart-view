@@ -3271,6 +3271,15 @@ class Client:
             raise
         except Exception:
             log.exception('restore_volume failed')
+        try:
+            # Claude r70: a Muse quiet scene mutes the speaker; if the client restarted meanwhile, finish
+            # the scene now (volume back) or keep counting down - never stay muted for good.
+            from . import muse_hook_handlers
+            await muse_hook_handlers.restore_scene_state(self)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception('restoring the Muse scene failed')
         last_tidy = 0.0
         while True:
             try:

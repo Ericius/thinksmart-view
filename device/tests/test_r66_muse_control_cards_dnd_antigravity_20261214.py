@@ -991,8 +991,14 @@ class HookAppAndAdminEndToEndTests(unittest.TestCase):
                             miss_r = await cli.post('/alarm', json={'action': 'delete', 'id': 999})
                             self.assertEqual(miss_r.status, 404)
 
+                            # Claude r70: all=True first asks for the user's yes (nothing deleted), then runs with confirm
+                            ids_before = [x['id'] for x in fc.alarms]
+                            all_nc = await cli.post('/alarm', json={'action': 'delete', 'all': True})
+                            self.assertEqual(all_nc.status, 409)
+                            self.assertTrue((await all_nc.json())['need_confirm'])
+                            self.assertEqual([x['id'] for x in fc.alarms], ids_before)
                             # Delete all=True skips check-in medication reminder (id=2) & stops desk timer (id=0)
-                            all_r = await cli.post('/alarm', json={'action': 'delete', 'all': True})
+                            all_r = await cli.post('/alarm', json={'action': 'delete', 'all': True, 'confirm': True})
                             self.assertEqual(all_r.status, 200)
                             all_j = await all_r.json()
                             self.assertEqual(all_j['count'], 2)
@@ -1023,7 +1029,11 @@ class HookAppAndAdminEndToEndTests(unittest.TestCase):
                             self.assertEqual(md_lat.status, 200)
                             self.assertEqual((await md_lat.json())['deleted'][0]['id'], 'a1b2c3d4e501')
 
-                            md_all = await cli.post('/home/message', json={'action': 'delete', 'all': True})
+                            md_nc = await cli.post('/home/message', json={'action': 'delete', 'all': True})
+                            self.assertEqual(md_nc.status, 409)
+                            self.assertTrue((await md_nc.json())['need_confirm'])
+                            self.assertEqual(len(msgs_store), 1)
+                            md_all = await cli.post('/home/message', json={'action': 'delete', 'all': True, 'confirm': True})
                             self.assertEqual(md_all.status, 200)
                             self.assertEqual((await md_all.json())['count'], 1)
                             self.assertEqual(msgs_store, [])
@@ -1033,7 +1043,11 @@ class HookAppAndAdminEndToEndTests(unittest.TestCase):
                             self.assertEqual(cd_l['items'][0]['id'], 'fedcba987654')
                             cd_d = await (await cli.post('/home/countdown', json={'action': 'delete', 'id': 'fedcba987654'})).json()
                             self.assertEqual(cd_d['removed']['id'], 'fedcba987654')
-                            cd_all = await (await cli.post('/home/countdown', json={'action': 'delete', 'all': True})).json()
+                            cd_nc = await cli.post('/home/countdown', json={'action': 'delete', 'all': True})
+                            self.assertEqual(cd_nc.status, 409)
+                            self.assertEqual((await cd_nc.json())['items'][0]['id'], 'fedcba987654')
+                            self.assertFalse(any(c[0] == 'cd_tool' and c[1].get('all') for c in home_calls))
+                            cd_all = await (await cli.post('/home/countdown', json={'action': 'delete', 'all': True, 'confirm': True})).json()
                             self.assertEqual(cd_all['count'], 1)
 
                             # Home brief includes ids for alarms, countdowns, and messages

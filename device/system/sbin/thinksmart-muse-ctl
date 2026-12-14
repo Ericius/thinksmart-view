@@ -1377,8 +1377,16 @@ def _serve_sock() -> int:
                 resp = {"ok": False, "busy": True, "error": str(exc)}
             except Exception as exc:
                 resp = {"ok": False, "error": _redact_secrets(f"控制服务执行异常: {exc}")[:240]}
-    sys.stdout.buffer.write((json.dumps(resp, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
-    sys.stdout.buffer.flush()
+    try:
+        sys.stdout.buffer.write((json.dumps(resp, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+        sys.stdout.buffer.flush()
+    except (BrokenPipeError, ConnectionResetError):
+        # Claude r70: the caller already gave up (its own timeout) - the work itself is done, so this is not
+        # a failed unit; point stdout at /dev/null so the interpreter's final flush cannot fail again.
+        with contextlib.suppress(OSError):
+            null_fd = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null_fd, sys.stdout.fileno())
+            os.close(null_fd)
     return 0
 
 

@@ -88,6 +88,178 @@ _SCENE_ALIASES = {
     'status': 'status', '查询': 'status',
 }
 
+# Claude r70 (2026-12-14): Muse may say 大宝/二宝/爸/mom etc.; the home board only keeps exact family
+# names (its FAMILY order: dad, mom, first kid, second kid), so map the common aliases onto that list.
+_WHO_ALIAS_INDEX = {
+    '爸': 0, '老爸': 0, '爸爸': 0, '父亲': 0, 'dad': 0, 'daddy': 0, 'father': 0,
+    '妈': 1, '老妈': 1, '妈妈': 1, '母亲': 1, 'mom': 1, 'mum': 1, 'mommy': 1, 'mother': 1,
+    '大宝': 2, '老大': 2, 'kid1': 2, '孩子1': 2,
+    '二宝': 3, '老二': 3, 'kid2': 3, '孩子2': 3,
+}
+_SCENE_STATE_NAME = 'muse_scene.json'
+
+
+def _map_family_who(raw: object, family: list[str]) -> str:
+    """Return the family member a who/from value means, or '' when it names nobody on the board."""
+    s = str(raw or '').strip()
+    if not s or not family:
+        return ''
+    if s in family:
+        return s
+    idx = _WHO_ALIAS_INDEX.get(s.lower())
+    if idx is not None and idx < len(family):
+        return family[idx]
+    hits = [f for f in family if f and (f in s or s in f)]
+    return hits[0] if len(hits) == 1 else ''
+
+
+def _confirm_flag(body: dict) -> tuple[bool, str | None]:
+    raw = (body or {}).get('confirm')
+    if raw is None:
+        return False, None
+    if not isinstance(raw, bool):
+        return False, 'confirm 必须是布尔值'
+    return raw, None
+
+
+def _need_confirm_resp(what: str, **extra) -> web.Response:
+    """Claude r70: bulk deletes and whole-table overwrites wait for the user's yes (confirm=true)."""
+    out: dict[str, object] = {
+        'ok': False,
+        'need_confirm': True,
+        'error': f'{what}，执行后无法恢复。请先把这件事原样告诉用户并得到明确同意，再带 confirm=true 重新调用。',
+    }
+    out.update(extra)
+    return web.json_response(out, status=409)
+
+
+def _scene_state_path(client) -> Path | None:
+    env_p = (os.environ.get('THINKSMART_MUSE_SCENE_STATE') or '').strip()
+    if env_p:
+        return Path(env_p)
+    a_dir = getattr(getattr(client, 'alarms', None), 'dir', None)
+    return Path(a_dir) / _SCENE_STATE_NAME if a_dir else None
+
+
+def save_scene_state(client) -> None:
+    """Claude r70: keep quiet/goodnight on disk, so a client restart can still put the volume back."""
+    p = _scene_state_path(client)
+    if p is None:
+        return
+    sc = getattr(client, '_active_scene', None)
+    name = str(sc.get('name') or 'normal') if isinstance(sc, dict) else 'normal'
+    if name not in ('quiet', 'goodnight'):
+        with contextlib.suppress(OSError):
+            p.unlink()
+        return
+    q_until = float(getattr(client, '_quiet_until', 0.0) or 0.0)
+    prev_v = sc.get('prev_volume')
+    rec = {
+        'name': name,
+        'since': int(sc.get('since') or 0),
+        'prev_volume': int(prev_v) if isinstance(prev_v, int) and not isinstance(prev_v, bool) and 0 < prev_v <= 100 else None,
+        'quiet_until_wall': round(time.time() + (q_until - time.monotonic()), 1) if (name == 'quiet' and q_until > 0) else 0,
+    }
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(f'.{p.name}.{os.getpid()}.tmp')
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+            json.dump(rec, fh, ensure_ascii=False)
+        os.replace(tmp, p)
+    except OSError as exc:
+        log.warning('cannot save the Muse scene state: %s', exc)
+
+
+async def _client_cur_vol(client) -> int | None:
+    if callable(getattr(client, 'device_volume', None)):
+        with contextlib.suppress(Exception):
+            v = await client.device_volume()
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                return int(round(v))
+    v = getattr(client, 'volume', None)
+    return int(round(v)) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+async def _client_set_vol(client, v: int) -> int | None:
+    if callable(getattr(client, 'set_volume', None)):
+        return await client.set_volume(max(0, min(100, int(v))), 'muse')
+    return None
+
+
+def _arm_quiet_restore(client, my_gen: int, delay_s: float, restore_v: int | None) -> None:
+    """End a quiet scene after delay_s: normal mode, and the volume back if it is still muted."""
+
+    async def _run() -> None:
+        try:
+            await asyncio.sleep(max(0.0, delay_s))
+            if int(getattr(client, '_muse_scene_gen', 0)) != my_gen:
+                return
+            client._quiet_until = 0.0
+            cur_state = getattr(client, '_active_scene', None)
+            if isinstance(cur_state, dict) and cur_state.get('name') == 'quiet':
+                client._active_scene = {'name': 'normal', 'since': int(time.time()), 'prev_volume': None}
+            if restore_v is not None:
+                now_v = await _client_cur_vol(client)
+                if now_v is None or now_v <= 2:
+                    await _client_set_vol(client, restore_v)
+            await asyncio.to_thread(save_scene_state, client)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.debug('quiet scene restore failed', exc_info=True)
+
+    client._scene_restore_task = asyncio.create_task(_run())
+
+
+async def restore_scene_state(client) -> str | None:
+    """Claude r70: at client start, resume a quiet scene that is still running or finish one that ran out
+    while the client was down (volume back), and remember goodnight's volume for the morning."""
+    p = _scene_state_path(client)
+    if p is None or not p.is_file():
+        return None
+    try:
+        rec = json.loads(p.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        rec = None
+    if not isinstance(rec, dict):
+        with contextlib.suppress(OSError):
+            p.unlink()
+        return None
+    name = str(rec.get('name') or '')
+    pv = rec.get('prev_volume')
+    prev_v = int(pv) if isinstance(pv, int) and not isinstance(pv, bool) and 0 < pv <= 100 else None
+    since = int(rec.get('since') or 0) if isinstance(rec.get('since'), (int, float)) else 0
+    if name == 'quiet':
+        try:
+            rem = float(rec.get('quiet_until_wall') or 0) - time.time()
+        except (TypeError, ValueError):
+            rem = 0.0
+        gen = int(getattr(client, '_muse_scene_gen', 0)) + 1
+        client._muse_scene_gen = gen
+        if 1.0 < rem <= 480 * 60 + 60:
+            client._quiet_until = time.monotonic() + rem
+            client._active_scene = {'name': 'quiet', 'since': since, 'prev_volume': prev_v}
+            _arm_quiet_restore(client, gen, rem, prev_v)
+            log.info('Muse quiet scene resumed after restart: %d s left', int(rem))
+            return 'quiet_resumed'
+        client._quiet_until = 0.0
+        client._active_scene = {'name': 'normal', 'since': int(time.time()), 'prev_volume': None}
+        if prev_v is not None:
+            now_v = await _client_cur_vol(client)
+            if now_v is None or now_v <= 2:
+                await _client_set_vol(client, prev_v)
+        with contextlib.suppress(OSError):
+            p.unlink()
+        log.info('Muse quiet scene ran out while the client was down: volume back to %s', prev_v)
+        return 'quiet_restored'
+    if name == 'goodnight':
+        client._active_scene = {'name': 'goodnight', 'since': since, 'prev_volume': prev_v}
+        return 'goodnight_resumed'
+    with contextlib.suppress(OSError):
+        p.unlink()
+    return None
+
 
 _MUSIC_ACTION_LABELS = {
     'pause': '已暂停播放',
@@ -317,6 +489,11 @@ def _resolve_kid(kids: list[dict], raw_kid: object) -> tuple[int | None, dict | 
         return None, None, f'找到多个匹配的孩子（{names}），请说全名或用 kid1/kid2'
     names = '、'.join(str(kd.get('name') or kd.get('id')) for kd in kids)
     return None, None, f'没有找到「{raw_kid}」，目前有：{names}'
+
+
+def _sched_filled_cells(kid: dict) -> int:
+    grid = kid.get('grid') if isinstance(kid.get('grid'), dict) else {}
+    return sum(1 for col in grid.values() if isinstance(col, list) for cell in col if str(cell or '').strip())
 
 
 def _compact_kid_schedule(kid: dict) -> dict[str, object]:
@@ -643,6 +820,7 @@ async def run_device_scene(
                     notes.append(f'音量调至 {vv}%')
 
             client._active_scene = {'name': 'goodnight', 'since': int(time.time()), 'prev_volume': prev_v}
+            await asyncio.to_thread(save_scene_state, client)
             out_gn: dict[str, object] = {'ok': True, 'scene': 'goodnight', 'notes': notes, 'message': '晚安模式已开启：' + '、'.join(notes)}
             if music_error:
                 out_gn['music_error'] = music_error
@@ -668,26 +846,8 @@ async def run_device_scene(
             client._quiet_until = time.monotonic() + mins * 60
             client._active_scene = {'name': 'quiet', 'since': int(time.time()), 'prev_volume': prev_v}
             notes.append(f'非紧急播报将静默 {mins} 分钟')
-
-            async def _auto_restore_quiet(my_gen: int, delay_s: float, restore_v: int | None) -> None:
-                try:
-                    await asyncio.sleep(delay_s)
-                    if int(getattr(client, '_muse_scene_gen', 0)) != my_gen:
-                        return
-                    client._quiet_until = 0.0
-                    cur_state = getattr(client, '_active_scene', None)
-                    if isinstance(cur_state, dict) and cur_state.get('name') == 'quiet':
-                        client._active_scene = {'name': 'normal', 'since': int(time.time()), 'prev_volume': None}
-                    if restore_v is not None:
-                        now_v = await _cur_vol()
-                        if now_v is None or now_v <= 2:
-                            await _set_vol(restore_v)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    pass
-
-            client._scene_restore_task = asyncio.create_task(_auto_restore_quiet(gen_cur, float(mins * 60), prev_v))
+            await asyncio.to_thread(save_scene_state, client)
+            _arm_quiet_restore(client, gen_cur, float(mins * 60), prev_v)
             return web.json_response({'ok': True, 'scene': 'quiet', 'minutes': mins, 'message': '临时静音模式已开启：' + '、'.join(notes)})
 
         if scene == 'morning':
@@ -704,6 +864,7 @@ async def run_device_scene(
                 if vv is not None:
                     notes.append(f'音量恢复至 {vv}%')
             client._active_scene = {'name': 'normal', 'since': int(time.time()), 'prev_volume': None}
+            await asyncio.to_thread(save_scene_state, client)
 
             brief_parts: list[str] = []
             if _perm_allowed('home_read'):
@@ -744,6 +905,7 @@ async def run_device_scene(
             if vv is not None:
                 notes.append(f'音量已恢复至 {vv}%')
         client._active_scene = {'name': 'normal', 'since': int(time.time()), 'prev_volume': None}
+        await asyncio.to_thread(save_scene_state, client)
         return web.json_response({'ok': True, 'scene': 'normal', 'notes': notes, 'message': '已恢复日常模式：' + '、'.join(notes)})
 
 
@@ -814,12 +976,33 @@ def register_hook_routes(
             return bool(pol.is_allowed(perm_key))
         return True
 
-    def _queue_say(text: str, tag: str = 'muse-notify') -> tuple[bool, str | None]:
+    def _quiet_muted_restore_volume() -> int | None:
+        """Claude r70: the quiet scene mutes the speaker (volume 0). An urgent message that is allowed
+        through must still be heard: return the volume to speak it at, or None when nothing is muted."""
+        sc = getattr(client, '_active_scene', None)
+        if not (isinstance(sc, dict) and sc.get('name') == 'quiet'):
+            return None
+        if float(getattr(client, '_quiet_until', 0.0) or 0.0) <= time.monotonic():
+            return None
+        cur = getattr(client, 'volume', None)
+        if not isinstance(cur, (int, float)) or isinstance(cur, bool) or cur > 2:
+            return None
+        pv = sc.get('prev_volume')
+        return int(pv) if isinstance(pv, int) and not isinstance(pv, bool) and 0 < pv <= 100 else 50
+
+    def _queue_say(text: str, tag: str = 'muse-notify', *, urgent: bool = False) -> tuple[bool, str | None]:
         if not callable(getattr(client, 'say_internal', None)):
             return False, '语音客户端未就绪'
         say_tasks.difference_update([t for t in say_tasks if t.done()])
         if len(say_tasks) >= _MAX_SAY_TASKS:
             return False, '语音播报队列已满，请稍后再试'
+        loud_v = _quiet_muted_restore_volume() if urgent else None
+        if loud_v is not None and callable(getattr(client, 'broadcast_internal', None)):
+            # crash-safe hold: the speaker goes back to the muted level right after this message
+            t = asyncio.create_task(client.broadcast_internal(text.strip()[:240], volume=loud_v, repeat=1, chime=True, tag=tag))
+            say_tasks.add(t)
+            t.add_done_callback(say_tasks.discard)
+            return True, None
         t = asyncio.create_task(client.say_internal(text.strip()[:240], tag=tag))
         say_tasks.add(t)
         t.add_done_callback(say_tasks.discard)
@@ -886,7 +1069,7 @@ def register_hook_routes(
             return web.json_response({'ok': True, 'queued': False, 'silent': True, 'reason': dnd.get('reason', 'night_dnd')})
         raw_tag = str(body.get('tag') or 'muse-notify').strip()
         tag = raw_tag if raw_tag in ('muse-notify', 'muse-card') else 'muse-notify'
-        ok_say, say_err = _queue_say(text, tag=tag)
+        ok_say, say_err = _queue_say(text, tag=tag, urgent=urgent)
         if not ok_say:
             status = 429 if say_err and '队列' in say_err else 503
             return web.json_response({'ok': False, 'error': say_err or '无法播报'}, status=status)
@@ -1019,6 +1202,16 @@ def register_hook_routes(
                 })
 
             if all_flag:
+                conf_ok, conf_err = _confirm_flag(body)
+                if conf_err:
+                    return web.json_response({'ok': False, 'error': conf_err}, status=400)
+                if not conf_ok:
+                    del_cand = [_alarm_brief(i) for i in raw_items if not _is_med_alarm(i)]
+                    tmr_now = await _fetch_desk_timer() if kind in (None, 'timer') else None
+                    if tmr_now is not None:
+                        del_cand.append({'id': 0, 'kind': 'timer', 'type': '主页正向计时' if tmr_now.get('mode') == 'stopwatch' else '主页倒计时'})
+                    if del_cand:
+                        return _need_confirm_resp(f'这会删除全部 {len(del_cand)} 个闹钟/提醒/计时（吃药提醒不受影响）', items=del_cand)
                 deleted: list[dict[str, object]] = []
                 for it in raw_items:
                     if _is_med_alarm(it):
@@ -1186,7 +1379,7 @@ def register_hook_routes(
             tts_parts.append(str(card.get('body') or '').strip())
             spoken_src = muse_api.clean_for_tts('。'.join(p for p in tts_parts if p), max_chars=muse_api.MAX_SPEAK_CHARS)
             if spoken_src:
-                spoken, _ = _queue_say(spoken_src, tag='muse-card')
+                spoken, _ = _queue_say(spoken_src, tag='muse-card', urgent=urgent)
 
         url_dropped = bool(isinstance(body.get('url'), str) and body['url'].strip() and not card.get('url'))
         out_resp: dict[str, object] = {
@@ -1651,7 +1844,8 @@ def register_hook_routes(
                 f"#{it.get('id', '')} {it.get('who') or it.get('source', '')}：{it.get('text', '')}".strip('： ')
                 for it in items
             ) or '留言板目前没有留言'
-            return web.json_response({'ok': True, 'action': 'list', 'items': items, 'count': len(items), 'summary': summary})
+            fam_l = [str(f) for f in (h_json.get('family') or []) if isinstance(f, str) and f.strip()]
+            return web.json_response({'ok': True, 'action': 'list', 'items': items, 'count': len(items), 'summary': summary, 'family': fam_l})
 
         if act in ('delete', 'remove', 'cancel'):
             raw_id = body.get('id')
@@ -1679,6 +1873,9 @@ def register_hook_routes(
             if st_c != 200 or not isinstance(h_json, dict):
                 return web.json_response({'ok': False, 'error': f'读取家庭留言失败 (HTTP {st_c})'}, status=502)
             msgs = [m for m in (h_json.get('messages') or []) if isinstance(m, dict) and m.get('id')]
+            fam_del = [str(f) for f in (h_json.get('family') or []) if isinstance(f, str) and f.strip()]
+            if who_f:
+                who_f = _map_family_who(who_f, fam_del) or who_f
 
             def _msg_matches(m: dict) -> bool:
                 if kw:
@@ -1748,6 +1945,11 @@ def register_hook_routes(
                 targets = list(msgs)
                 if not targets:
                     return web.json_response({'ok': True, 'action': 'delete', 'deleted': [], 'count': 0, 'message': '留言板目前没有留言'})
+                conf_ok, conf_err = _confirm_flag(body)
+                if conf_err:
+                    return web.json_response({'ok': False, 'error': conf_err}, status=400)
+                if not conf_ok:
+                    return _need_confirm_resp(f'这会删除留言板上全部 {len(targets)} 条留言', items=[_msg_brief(m) for m in targets])
             elif latest_flag:
                 cand = [m for m in msgs if _msg_matches(m)] if (kw or who_f) else msgs
                 if not cand:
@@ -1793,6 +1995,18 @@ def register_hook_routes(
         if u_err:
             return web.json_response({'ok': False, 'error': u_err}, status=400)
 
+        who_ignored = ''
+        family: list[str] = []
+        if who:
+            f_st, f_json = await _local_http(_home_base(), '/api/home/messages?limit=1', timeout_s=3.0)
+            if f_st == 200 and isinstance(f_json, dict):
+                family = [str(f) for f in (f_json.get('family') or []) if isinstance(f, str) and f.strip()]
+            mapped = _map_family_who(who, family)
+            if mapped:
+                who = mapped
+            elif family:
+                who_ignored, who = who, ''
+
         dnd = _eval_dnd(urgent=urgent)
         is_silent = bool(dnd.get('silent'))
         st_c, h_json = await _local_http(
@@ -1814,17 +2028,22 @@ def register_hook_routes(
             else:
                 spoken_src = muse_api.clean_for_tts(f'家庭留言：{text}', max_chars=muse_api.MAX_SPEAK_CHARS)
                 if spoken_src:
-                    spoken, _ = _queue_say(spoken_src, tag='muse-notify')
+                    spoken, _ = _queue_say(spoken_src, tag='muse-notify', urgent=urgent)
 
         await _log_inbox(f'已写入家庭留言板：{text}', 'home', silent=is_silent, urgent=urgent)
         msg_out: dict[str, object] = {
             'ok': True,
             'action': 'add',
             'message': h_json.get('message'),
+            'who': who,
             'silent': is_silent,
             'spoken': spoken,
             'reason': dnd.get('reason', 'daytime'),
         }
+        if who_ignored:
+            msg_out['who_ignored'] = who_ignored
+            msg_out['family'] = family
+            msg_out['note'] = f"留言已保存，但「{who_ignored}」不是留言板上的家庭成员，所以没有署名（可选：{'、'.join(family)}，也可以说大宝/二宝）"
         if speak_denied:
             msg_out['speak_denied'] = True
         return web.json_response(msg_out)
@@ -1871,6 +2090,21 @@ def register_hook_routes(
                     open_ui_denied = True
                     continue
                 fwd[bk] = body[bk]
+
+        if act in ('delete', 'remove', 'cancel') and fwd.get('all') is True:
+            conf_ok, conf_err = _confirm_flag(body)
+            if conf_err:
+                return web.json_response({'ok': False, 'error': conf_err}, status=400)
+            if not conf_ok:
+                l_st, l_json = await _local_http(_home_base(), '/api/home/countdowns', timeout_s=3.0)
+                if l_st != 200 or not isinstance(l_json, dict):
+                    return web.json_response({'ok': False, 'error': f'读取倒数日失败 (HTTP {l_st})'}, status=502)
+                cd_all = [e for e in (l_json.get('items') or []) if isinstance(e, dict) and e.get('id')]
+                if cd_all:
+                    return _need_confirm_resp(
+                        f'这会删除家里全部 {len(cd_all)} 个倒数日/纪念日',
+                        items=[{k: e.get(k) for k in ('id', 'title', 'date', 'days') if e.get(k) is not None} for e in cd_all[:20]],
+                    )
 
         st_c, h_json = await _local_http(
             _home_base(),
@@ -2122,7 +2356,13 @@ def register_hook_routes(
         periods = int(kd.get('periods') or 7)
         now_dt = _local_now_dt()
 
+        conf_ok, conf_err = _confirm_flag(body)
+        if conf_err:
+            return web.json_response({'ok': False, 'error': conf_err}, status=400)
         if act == 'clear':
+            filled_n = _sched_filled_cells(kd)
+            if filled_n and not conf_ok:
+                return _need_confirm_resp(f'这会清空{kid_name}的整张课程表（现有 {filled_n} 节课）', kid=kid_id, kid_name=kid_name, filled=filled_n)
             p_st, p_json = await _local_http(_home_base(), '/api/home/schedules', method='POST', payload={'action': 'clear_grid', 'kid': kid_id}, timeout_s=4.0)
             if p_st != 200 or not isinstance(p_json, dict) or not p_json.get('ok'):
                 return web.json_response({'ok': False, 'error': '清空课表失败'}, status=502)
@@ -2308,6 +2548,9 @@ def register_hook_routes(
                 upd_pay['has_sat'] = body['has_sat']
             else:
                 upd_pay['has_sat'] = any(new_grid['6'])
+            filled_n = _sched_filled_cells(kd)
+            if filled_n and not conf_ok:
+                return _need_confirm_resp(f'这会用新课表整张替换{kid_name}现有的课程表（现有 {filled_n} 节课）', kid=kid_id, kid_name=kid_name, filled=filled_n, days_parsed=parsed_days)
             p_st, p_json = await _local_http(_home_base(), '/api/home/schedules', method='POST', payload=upd_pay, timeout_s=4.0)
             if p_st != 200 or not isinstance(p_json, dict) or not p_json.get('ok'):
                 return web.json_response({'ok': False, 'error': '批量导入课表失败'}, status=502)
@@ -2393,6 +2636,12 @@ def register_hook_routes(
             })
 
         if act == 'reset_today':
+            conf_ok, conf_err = _confirm_flag(body)
+            if conf_err:
+                return web.json_response({'ok': False, 'error': conf_err}, status=400)
+            done_now = int(c_json.get('done') or 0)
+            if done_now and not conf_ok:
+                return _need_confirm_resp(f'这会清掉今天已打的 {done_now} 次吃药/习惯打卡记录', done=done_now)
             p_st, p_json = await _local_http(_home_base(), '/api/home/checkins', method='POST', payload={'action': 'reset_today'}, timeout_s=8.0)
             if p_st != 200 or not isinstance(p_json, dict) or not p_json.get('ok'):
                 return web.json_response({'ok': False, 'error': str((p_json or {}).get('error') or '重置今日打卡记录失败')}, status=p_st if 400 <= p_st < 500 else 502)
@@ -2422,15 +2671,29 @@ def register_hook_routes(
                     pay['days'] = d_val
                 except ValueError as exc:
                     return web.json_response({'ok': False, 'error': str(exc)}, status=400)
+
+            def _alarm_ids_now() -> set:
+                av_fn = getattr(client, 'alarm_view', None)
+                av_now = av_fn() if callable(av_fn) else None
+                return {i.get('id') for i in ((av_now or {}).get('items') or []) if isinstance(i, dict) and i.get('id') is not None} if isinstance(av_now, dict) else set()
+
+            # Claude r70: the home links a desk alarm to every enabled item with times (any category),
+            # inside this same POST; report what really happened instead of guessing from the category.
+            ids_before = _alarm_ids_now()
             p_st, p_json = await _local_http(_home_base(), '/api/home/checkins', method='POST', payload=pay, timeout_s=8.0)
             if p_st != 200 or not isinstance(p_json, dict) or not p_json.get('ok'):
                 err_m = str((p_json or {}).get('error') or '添加打卡提醒失败')
                 return web.json_response({'ok': False, 'error': err_m}, status=p_st if 400 <= p_st < 500 else 502)
             created_it = (p_json.get('items') or [{}])[-1] if isinstance(p_json.get('items'), list) and p_json.get('items') else {}
-            await _log_inbox(f"已添加打卡提醒：{pay.get('who', '大宝')}·{title}", 'home')
-            has_alarm_sync = (str(created_it.get('cat') or pay.get('cat') or 'med') == 'med') and bool(created_it.get('enabled', True)) and _plg_on('alarms')
-            sync_msg = '，并已同步桌面闹铃提醒' if has_alarm_sync else '（仅作打卡计划，未关联响铃）'
-            return web.json_response({'ok': True, 'action': 'create', 'item': created_it, 'done': int(p_json.get('done') or 0), 'total': int(p_json.get('total') or 0), 'message': f'已添加吃药/习惯打卡「{title}」{sync_msg}'})
+            await _log_inbox(f"已添加打卡提醒：{created_it.get('who') or pay.get('who', '大宝')}·{title}", 'home')
+            new_alarm_n = len(_alarm_ids_now() - ids_before)
+            if new_alarm_n:
+                sync_msg = f'，到点会响铃提醒（已同步 {new_alarm_n} 个桌面闹铃）'
+            elif not _plg_on('alarms'):
+                sync_msg = '（闹钟插件未开启，只记打卡，不会响铃）'
+            else:
+                sync_msg = '（桌面闹铃稍后自动同步）'
+            return web.json_response({'ok': True, 'action': 'create', 'item': created_it, 'alarms_linked': new_alarm_n, 'done': int(p_json.get('done') or 0), 'total': int(p_json.get('total') or 0), 'message': f'已添加吃药/习惯打卡「{title}」{sync_msg}'})
 
         # Resolve target item for punch / unpunch / update / toggle / delete
         cid_in = str(body.get('id') or '').strip()[:16]

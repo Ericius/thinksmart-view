@@ -321,7 +321,10 @@ def _post_hook_endpoint(loopback_path: str, payload: dict, timeout: float = 10.0
     if 200 <= st < 300 and data.get("ok"):
         return 0, data
     out = {"ok": False, "error": str(data.get("error") or f"HTTP {st}")}
-    for k in ("disabled", "forbidden", "permission"):
+    # Claude r70: keep what Muse needs to recover - the candidates to pick an id from (matches/items/
+    # pending), the confirmation request, and partial progress - not only the error text.
+    for k in ("disabled", "forbidden", "permission", "need_confirm", "matches", "items", "pending",
+              "family", "kid", "kid_name", "filled", "done", "busy", "inactive", "deleted", "cancelled"):
         if k in data:
             out[k] = data[k]
     return 1, out
@@ -498,7 +501,7 @@ def _cmd_home_message(params: dict) -> tuple[int, dict]:
             if not isinstance(who_raw, str):
                 return 1, {"ok": False, "error": "who must be a string"}
             payload["who"] = who_raw.strip()[:16]
-        for bk in ("latest", "all"):
+        for bk in ("latest", "all", "confirm"):
             if params.get(bk) is not None:
                 if not isinstance(params[bk], bool):
                     return 1, {"ok": False, "error": f"{bk} must be a boolean"}
@@ -517,10 +520,10 @@ def _cmd_home_countdown(params: dict) -> tuple[int, dict]:
     else:
         return 1, {"ok": False, "error": "action must be a string"}
     payload: dict[str, object] = {"action": act_s}
-    for bk in ("lunar_leap", "pinned", "open_ui", "all"):
+    for bk in ("lunar_leap", "pinned", "open_ui", "all", "confirm"):
         if params.get(bk) is not None and not isinstance(params[bk], bool):
             return 1, {"ok": False, "error": f"{bk} must be a boolean"}
-    for k in ("id", "title", "keyword", "kind", "date", "lunar_date", "lunar_month", "lunar_day", "lunar_leap", "start_year", "category", "who", "pinned", "open_ui", "all"):
+    for k in ("id", "title", "keyword", "kind", "date", "lunar_date", "lunar_month", "lunar_day", "lunar_leap", "start_year", "category", "who", "pinned", "open_ui", "all", "confirm"):
         if k in params and params[k] is not None and params[k] != "":
             payload[k] = params[k].strip()[:64] if (k == "id" and isinstance(params[k], str)) else params[k]
     return _post_hook_endpoint("/api/muse/hook/home/countdown", payload, timeout=8.0)
@@ -586,6 +589,10 @@ def _cmd_alarm(params: dict) -> tuple[int, dict]:
             if not isinstance(params["all"], bool):
                 return 1, {"ok": False, "error": "all must be a boolean"}
             payload["all"] = params["all"]
+        if params.get("confirm") is not None:
+            if not isinstance(params["confirm"], bool):
+                return 1, {"ok": False, "error": "confirm must be a boolean"}
+            payload["confirm"] = params["confirm"]
         return _post_hook_endpoint("/api/muse/hook/alarm", payload, timeout=8.0)
 
     if act == "stop":
@@ -720,6 +727,10 @@ def _cmd_home_schedule(params: dict) -> tuple[int, dict]:
         if len(json.dumps(params["grid"], ensure_ascii=False, allow_nan=False).encode("utf-8")) > 12000:
             return 1, {"ok": False, "error": "grid payload too large"}
         payload["grid"] = params["grid"]
+    if params.get("confirm") is not None:
+        if not isinstance(params["confirm"], bool):
+            return 1, {"ok": False, "error": "confirm must be a boolean"}
+        payload["confirm"] = params["confirm"]
     return _post_hook_endpoint("/api/muse/hook/home/schedule", payload, timeout=10.0)
 
 
@@ -754,6 +765,10 @@ def _cmd_home_checkin(params: dict) -> tuple[int, dict]:
         if not isinstance(t_list, list) or not all(isinstance(x, str) for x in t_list):
             return 1, {"ok": False, "error": "times must be an array of strings"}
         payload["times"] = t_list[:4]
+    if params.get("confirm") is not None:
+        if not isinstance(params["confirm"], bool):
+            return 1, {"ok": False, "error": "confirm must be a boolean"}
+        payload["confirm"] = params["confirm"]
     return _post_hook_endpoint("/api/muse/hook/home/checkin", payload, timeout=10.0)
 
 
