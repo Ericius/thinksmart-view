@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Turn a spare Lenovo ThinkSmart View into an AI voice display for your home</b><br>
-  Voice assistant · Weather &amp; calendar · Lossless music · AI tutor · World clock
+  Meta Muse integration · Voice assistant · Weather &amp; calendar · Lossless music · AI tutor
 </p>
 
 <p align="center">
@@ -18,19 +18,98 @@
 
 <p align="center">
   <a href="README.md">简体中文</a> · <b>English</b><br>
-  <a href="#main-features">Main features</a>&nbsp;· <a href="#new-in-v11">What's new</a>&nbsp;· <a href="#installation">Installation</a>&nbsp;· <a href="docs/USER_GUIDE_EN.md">Setup guide</a>&nbsp;· <a href="https://github.com/fubin0478/thinksmart-view/releases">Releases</a>&nbsp;· <a href="#faq">FAQ</a>
+  <a href="#muse-integration">Muse integration</a>&nbsp;· <a href="#more-features">More features</a>&nbsp;· <a href="#installation">Installation</a>&nbsp;· <a href="docs/USER_GUIDE_EN.md">Setup guide</a>&nbsp;· <a href="https://github.com/fubin0478/thinksmart-view/releases">Releases</a>&nbsp;· <a href="#faq">FAQ</a>
 </p>
 
 The ThinkSmart View was built as an office meeting display. With this system it becomes a standalone home screen you can talk to or tap, in landscape or portrait.
+
+**New in v1.2: Muse, Meta's cloud AI assistant, is built in.** Say "你好缪斯" (Hello Muse) to the screen at home, or send Muse a line from your phone when you are out, and the screen at home does it. When something comes up at home, it tells your phone first.
+
+<sub>The top picture is a design mock-up. Everything below shows the real interface, with made-up conversations, names, songs and servers. The interface and the voice assistants are in Chinese.</sub>
+
+## Muse integration
+
+One screen, two AI assistants, each with its own job:
+
+- **"你好小智" (Hello Xiaozhi)**: things you want answered now, such as the weather, a song or an alarm, answered in seconds by the LLM you chose
+- **"你好缪斯" (Hello Muse)**: things that take time, such as research, price comparisons or trip planning, handed to Muse to work on in its cloud computer; it comes back when it is done
+
+Muse can also operate the screen: call it at home, or send a line from the Muse app on your phone when you are out.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/muse-dark.webp">
+    <img src="docs/images/muse-light.webp" alt="The Muse page on the screen: a background task, a message read out to the kids and a price-drop card with a QR code, in landscape and portrait" width="100%">
+  </picture>
+</p>
+
+### Hand it over, and it reports back
+
+- Say "你好缪斯", or type or hold to talk on the Muse page, to hand something over
+- While it works in the background, the screen shows 后台执行中 (working), with buttons to confirm, continue, cancel or check progress at any time
+- When it is done, it reads the result aloud; for details, it sends a card to the screen with the key number in large type and links turned into QR codes you can scan with your phone
+- For a longer conversation, tap the phone button in the top right to talk directly; the music turns down and comes back after you hang up
+
+### Out of the house, home still listens
+
+Say a line in the Muse app on your phone, and the screen at home does it:
+
+- "Tell the kids: homework first, I'll be home at 7": the screen plays a chime, then reads it out loud
+- "Wake the older kid at 6:40 tomorrow": the alarm is set on the screen at home; workday alarms follow Chinese public holidays and make-up workdays
+- "The older kid's third class tomorrow is now PE": the timetable is updated right away; send it a photo of a timetable to import the whole thing
+- "How is the screen at home?": volume, brightness and the current song in one answer; it can also play music, change the brightness or open a page
+- "What's on at home today?": weather, alarms, the kids' classes, check-ins, countdowns and unread messages in one answer
+
+### When something comes up, it tells you first
+
+No need to keep an eye on it. The screen messages Muse on your phone when:
+
+- an alarm rang and nobody turned it off
+- medicine or another check-in is overdue
+- a server goes offline, or comes back
+- a light is still on late at night (measured by the light sensor, off by default)
+- a child taps 我到家了 (I'm home), 家里缺东西 (we need something) or 回个电话 (call me back) on the screen
+
+### One word changes the whole house
+
+- **Goodnight**: screen off, volume capped at 35%, 30 minutes of rain sounds, do not disturb
+- **Quiet**: the screen stays on, playback pauses and sound is muted for 60 minutes, then it all comes back
+- **Normal**: screen on with auto brightness, sleep sounds off, volume restored
+
+Switch from the screen, the web admin or the Muse app on your phone.
+
+### Safe to hand over
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/muse-admin-dark.webp">
+    <img src="docs/images/muse-admin-light.webp" alt="Muse settings in the web admin: 7 permission switches and night quiet hours on a computer, three scenes and the 你好缪斯 switch on a phone" width="100%">
+  </picture>
+</p>
+
+- **You decide what it can do**: 7 separate permissions, and one tap on 仅只读 (read only) lets it look without touching
+- **Quiet at night**: by default from 23:00 to 07:00, and whenever the screen is off, ordinary messages go to the inbox without a sound; alarms and urgent messages still ring
+- **Asks before deleting**: it must check with you before removing a batch of alarms, messages and the like
+- **No access to your other devices**: Muse cannot reach your home network, and it gets only 1 GB of space and 384 MB of memory; its key stays on the device
+
+### Turn it on in three steps
+
+1. In the web admin, switch on 「Muse 云电脑助手」 under **设置 → 功能插件** (Settings → Plugins)
+2. Create an SDK token on the [Muse website](https://gadgets.muse.ai/settings/sdk-tokens), paste it under **设置 → Muse 云电脑 → 连接与配对** (Settings → Muse → Connection and pairing), then tap 开启蓝牙配对 (start Bluetooth pairing)
+3. In the Muse app on your phone, turn on **Allow community devices** under **Settings → Devices → Developer mode**, then use **Add Device** to add 「MuseGadget」
+
+When the admin shows 已连上 Muse 云电脑 (connected), you are done. To use "你好缪斯", switch it on under 总览与场景 (Overview and scenes); it does not take a custom wake word slot.
+
+<sub>Muse is a Meta service and needs your own Muse account. This project connects through Muse's official Gadget SDK and is not affiliated with Meta.</sub>
+
+## More features
+
+Even without Muse, it is a capable home display:
 
 - **Works on its own**: wake words and speech recognition run on the device, so no extra computer is needed
 - **Can be free to run**: all it needs is one LLM API key, and Zhipu's `glm-4-flash` costs nothing
 - **Your data stays home**: chats, messages and keys are stored on the device, and the admin page opens only from your home network by default
 - **Easy to update**: install new versions with one tap on the screen; if the self-check fails, it goes back to the previous version
-
-<sub>The top picture is a design mock-up. Everything below shows the real interface, with made-up names, songs and servers. The interface and the voice assistant are in Chinese.</sub>
-
-## Main features
 
 ### Voice assistant
 
@@ -43,14 +122,12 @@ Say "你好小智" to chat, check the weather, play music, set alarms or control
   </picture>
 </p>
 
-- Choose your own wake word: besides the presets 你好小智, 小爱同学 and 你好豆包, add a Chinese name of 4–5 characters and test it on the screen right away
-- Answers come with one of 11 cards (weather, music, alarms, messages and more) at the top of whatever page you are on
-- Time, lunar date, weather, alarms, volume and device status are answered by the device, with no LLM and no cost
-- 14 free voices, and you can switch the LLM at any time
+- Choose your own wake word and test it on the screen right away
+- Questions about the time, weather and alarms are answered by the device, with no LLM and no cost
 
 ### Home screen
 
-Time, weather, calendar, the current song and family messages, all on one page.
+Time, weather, calendar, the current song and family messages, all on one page. Stand it upright and the layout turns to portrait by itself.
 
 <p align="center">
   <picture>
@@ -58,10 +135,6 @@ Time, weather, calendar, the current song and family messages, all on one page.
     <img src="docs/images/home-light.webp" alt="Home screen in landscape and portrait" width="100%">
   </picture>
 </p>
-
-- Live weather, a three-day forecast and air quality, with sunrise and sunset drawn as an arc
-- Calendar with the lunar date, solar terms and Chinese public holidays, plus a countdown to birthdays
-- Stand the device upright and the layout turns to portrait by itself
 
 ### Music
 
@@ -74,10 +147,8 @@ Lossless music from your NAS, QQ Music and radio in one player.
   </picture>
 </p>
 
-- Private libraries: OpenSubsonic / Navidrome, fnOS Music and SMB shared folders, all usable at the same time
-- Songs on the device or a USB drive get their title, cover and `.lrc` lyrics automatically
-- Sign in to QQ Music with a QR code (lossless with a VIP account); 76 radio and audiobook streams are included
-- Works as an AirPlay display and as a Bluetooth speaker
+- OpenSubsonic / Navidrome, fnOS Music, SMB shared folders and USB drives, all usable at the same time
+- Also works as an AirPlay display and a Bluetooth speaker
 
 ### AI tutor
 
@@ -90,105 +161,18 @@ Take a photo of a problem. Like a teacher, it draws, asks step by step and helps
   </picture>
 </p>
 
-- Scan a QR code to send homework photos from a phone, or connect a document camera
-- With a document camera it watches quietly, checks the page when the pen stops and marks the step that went wrong
+- Send homework photos by scanning a QR code, or connect a document camera that checks the page a few seconds after the pen stops
 - Missed problems go into a mistake book and come back for review at the right time
-- Chinese and English dictation: photograph a word list to start, then photograph the result to have it checked
 
-### Toolbox
+### And more
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/toolbox-dark.webp">
-    <img src="docs/images/toolbox-light.webp" alt="Toolbox: scientific calculator, English dictionary, timetable and currency converter" width="100%">
-  </picture>
-</p>
-
-- **Scientific calculator**: exact results for roots and fractions, with a history of what you worked out
-- **English dictionary**: school vocabulary, 48 phonetic symbols with audio, 132 irregular verbs and a personal word list
-- **Timetable**: one for each of two children, with the next school day highlighted
-- **Currency converter**: 31 currencies at once
-
-### Messages and reminders
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/family-dark.webp">
-    <img src="docs/images/family-light.webp" alt="Message board and medication reminders" width="100%">
-  </picture>
-</p>
-
-- **Message board**: family members send text or voice from their phones and it appears on the screen right away; reply by recording on the screen
-- **Medication reminders**: set the times and before or after meals; it rings like an alarm, and one tap marks the dose as taken
-- **Alarms and countdowns**: alarms follow Chinese public holidays and make-up workdays; birthdays and trips count down
+- **Toolbox**: scientific calculator, English dictionary, timetable and currency converter
+- **Messages and reminders**: family members leave messages on the screen from their phones; medication reminders, alarms and countdowns
+- **Focus and sleep**: a focus timer with 12 ambient sounds; sleep sounds that fade out, and a screen that slowly brightens to wake you
+- **World clock and screensaver**: time and weather around the world on one screen; large clock, flip clock and pure black screensavers
+- **Server dashboard**: enter your Nezha v1 address and every server's load and traffic appear automatically
 - **Video calls**: open a web page on your phone to call the screen at home
-
-### Focus and sleep
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/focus-dark.webp">
-    <img src="docs/images/focus-light.webp" alt="Focus timer and sleep sounds" width="100%">
-  </picture>
-</p>
-
-- **Focus**: countdown or stopwatch with 12 ambient sounds such as rain, waves and a fireplace; two can be layered
-- **Sleep**: the sound fades out at the time you set, and a slowly brighter screen and rising sound wake you in the morning
-- **Study companion** (optional): uses the camera to watch posture and attention and gives a gentle reminder
-
-### Servers and plugins
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/manage-dark.webp">
-    <img src="docs/images/manage-light.webp" alt="Server dashboard and plugin center" width="100%">
-  </picture>
-</p>
-
-- **Server dashboard**: enter your Nezha v1 address and every server appears with its load, traffic, expiry date and latency
-- **Plugin center**: see how much memory each service uses and switch off what you don't need
-- **Web admin**: manage the LLM, voices, music libraries and backups from a phone or computer, with 20 built-in health checks
-
-## New in v1.1
-
-### World clock
-
-See the time and weather in every city, and whether it is a good moment to call.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/worldclock-dark.webp">
-    <img src="docs/images/worldclock-light.webp" alt="World clock: city cards in landscape and the day/night map in portrait" width="100%">
-  </picture>
-</p>
-
-- One large card per city with local time, live weather, sunrise, sunset and daylight saving, plus a hint such as "good time to call" or "asleep"
-- Drag the time bar to look up to 12 hours ahead or back; all cities move together
-- The day/night map shows at a glance where it is light and where it is dark
-- 76 built-in cities, searchable in Chinese, Pinyin or English
-
-### Clock screensaver
-
-When nobody is using it, it is simply a good-looking desk clock.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screensaver-dark.webp">
-    <img src="docs/images/screensaver-light.webp" alt="Clock screensaver: flip clock in landscape and large clock in portrait" width="100%">
-  </picture>
-</p>
-
-- Three styles: large clock, flip clock and pure black; swipe to change, with separate landscape and portrait layouts
-- Pure black switches the backlight off completely, so the room stays dark at night
-- It starts after 1–10 idle minutes, and a tap only closes it, so you never hit a button underneath by accident
-
-### Also new
-
-- **fnOS Music and SMB shares**: they sit next to your existing NAS library, one tap apart ([Music](#music))
-- **Instant answers**: time, weather and alarm questions are answered by the device itself ([Voice assistant](#voice-assistant))
-- **Network settings on the screen**: join Wi-Fi, change DNS or set a proxy without a computer; a wrong setting is undone automatically
-- **Online updates**: tap once under **设置 → 系统** (Settings → System), or let it update itself at night
-- **Plugin center**: 16 switches to turn off what you don't use and free up memory ([Servers and plugins](#servers-and-plugins))
+- **Plugin center**: switch off any feature you don't use to free up memory
 
 Curious how it works? See [Architecture and development](docs/ARCHITECTURE_EN.md).
 
@@ -201,7 +185,7 @@ Find your situation first:
 
 - **Factory system**: follow the [full installation guide](docs/INSTALL_EN.md) to flash Ubuntu 24.04 from a computer (about 15 minutes), then run the commands below
 - **Already on [`thinksmart-ubuntu-image`](https://github.com/justhalfbit/thinksmart-ubuntu-image)**: run the commands below (2–3 minutes)
-- **Already running this system**: on the screen, tap **设置 → 系统 → 检查更新 → 立即更新** (Settings → System → Check for updates → Update now, 1–2 minutes)
+- **Already running this system**: on the screen, tap **设置 → 系统 → 检查更新 → 立即更新** (Settings → System → Check for updates → Update now, 1–2 minutes). On v1.1.0 or earlier, first run the one-line command in the [v1.2.0 notes](https://github.com/fubin0478/thinksmart-view/releases/tag/v1.2.0)
 
 Log in to the device over SSH and run:
 
@@ -218,6 +202,7 @@ After the restart, open `http://<device-ip>:18091/admin/` on a phone or computer
 1. Sign in with **`admin`** / **`admin`** and change the password right away
 2. Add one API key under **设置 → 大模型** (Settings → LLM)
 3. Say "你好小智" to the screen
+4. To use Muse, follow the [three steps](#turn-it-on-in-three-steps) above
 
 <p align="center">
   <picture>
@@ -241,6 +226,20 @@ The device IP is shown under **设置 → 系统** (Settings → System). For wh
 ## FAQ
 
 <details>
+<summary><b>Does it work without Muse?</b></summary>
+
+Yes. Muse is an optional plugin and is off by default; while it is off it uses no memory, and everything else works as usual.
+
+</details>
+
+<details>
+<summary><b>Will "你好小智" and "你好缪斯" get mixed up?</b></summary>
+
+No. The two wake words are handled separately: "你好小智" goes to the LLM you chose and answers right away; "你好缪斯" goes straight to Muse. "你好缪斯" comes on top and does not take one of the 2 active wake word slots.
+
+</details>
+
+<details>
 <summary><b>Does it work without a Mac? What does it cost per month?</b></summary>
 
 Yes, with every feature. A Mac is optional and only used for local voice cloning and local image understanding.
@@ -252,7 +251,7 @@ You only need one LLM API key. Zhipu's `glm-4-flash` and `glm-4v-flash` are free
 <details>
 <summary><b>Will an update overwrite my settings or chat history?</b></summary>
 
-No. Wi-Fi, API keys, passwords, wake words, alarms, music logins and chat history are protected and are never overwritten or deleted. If the new version fails its self-check, the device returns to the previous one.
+No. Wi-Fi, API keys, passwords, wake words, alarms, music logins, the Muse token and pairing, and chat history are protected and are never overwritten or deleted. If the new version fails its self-check, the device returns to the previous one.
 
 </details>
 
@@ -276,13 +275,6 @@ No. You can test before saving, and if the network stops working after a change,
 </details>
 
 <details>
-<summary><b>Do I have to add servers to the dashboard one by one?</b></summary>
-
-No. Enter your Nezha v1 address in the web admin and all servers visible to guests appear automatically. Hide a server from guests in Nezha to keep it off the screen.
-
-</details>
-
-<details>
 <summary><b>Why does my document camera or USB drive disconnect?</b></summary>
 
 The USB-C port on the device supplies little power, not enough for a camera with a light or a fast USB drive. Use a USB hub with its own 5V or PD power supply.
@@ -294,6 +286,7 @@ The USB-C port on the device supplies little power, not enough for a camera with
 - **No passwords or keys in this repository**: they are created and stored only on your device
 - **Sign-in is required and remote access is off by default**: calls, the tutor and the admin page share one admin account; access from outside your home is refused until you turn it on, and changing the password signs everyone out
 - **What leaves the device**: by default, speech is recognized on the device; the text of a conversation goes to the LLM you chose, and replies are spoken by Microsoft EdgeTTS
+- **What Muse can reach**: what you say to Muse and the tasks you give it go to Muse's cloud; it can operate the screen only through the permissions you switch on, and cannot reach other devices on your home network
 
 ## Credits and license
 
