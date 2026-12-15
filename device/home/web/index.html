@@ -2214,69 +2214,98 @@ html[data-theme="light"] .sc-row .sc-dh.tmr em { background: rgba(0, 0, 0, .2); 
 .dock.dock-10 .app .ai svg { width: 26px; height: 26px; }
 .dock.dock-10 .app .an { font-size: 16px; line-height: 22px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 
-/* Digital Photo Frame Gallery */
-.pf-page { position: fixed; inset: 0; z-index: 62; background: #090b10; color: #f6f7fb; opacity: 0; visibility: hidden; pointer-events: none; contain: strict; overflow: hidden; transition: opacity .22s ease, visibility 0s linear .22s; user-select: none; -webkit-user-select: none; }
+/* Digital Photo Frame Gallery
+   Claude 12-16 重做呈现（参考 ImmichFrame）：比例接近屏幕的照片直接铺满；其余完整显示，空白处用照片自己的柔光虚化填满
+   （小画布缩放出来的，不用 CSS 模糊滤镜，弱 GPU 也不卡）；两张竖图满屏并排；慢速推拉；那年今日；控制栏换成带图标的大按钮。 */
+.pf-page { position: fixed; inset: 0; z-index: 62; background: #07080c; color: #f6f7fb; opacity: 0; visibility: hidden; pointer-events: none; contain: strict; overflow: hidden; transition: opacity .22s ease, visibility 0s linear .22s; user-select: none; -webkit-user-select: none; }
 .pf-page.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .26s ease, visibility 0s linear 0s; }
 .pf-page:focus, .pf-page:focus-visible { outline: none; }
 body.paused .pf-page { transition: none !important; }
 body.paused .pf-page *, .pf-page:not(.show) * { animation: none !important; }
-.pf-stage { position: absolute; inset: 0; overflow: hidden; background: #090b10; touch-action: none; }
-.pf-layer { position: absolute; inset: 0; opacity: 0; transition: opacity .85s ease; will-change: opacity; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.pf-stage { position: absolute; inset: 0; overflow: hidden; background: #07080c; touch-action: none; }
+.pf-layer { position: absolute; inset: 0; opacity: 0; transition: opacity 1.2s ease; will-change: opacity; overflow: hidden; }
 .pf-layer.active { opacity: 1; z-index: 2; }
 .pf-layer.leaving { opacity: 0; z-index: 1; }
-.pf-bg { position: absolute; inset: 0; }
-.pf-single { position: relative; z-index: 2; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.pf-single img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; border-radius: 6px; box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
-.pf-single.cover img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; border-radius: 0; box-shadow: none; }
-.pf-pair { position: relative; z-index: 2; width: 100%; height: 100%; padding: 18px; display: flex; gap: 16px; align-items: center; justify-content: center; }
+.pf-bd { position: absolute; inset: 0; overflow: hidden; }
+.pf-bd canvas { display: block; width: 100%; height: 100%; }
+.pf-bd::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, .16) 0%, rgba(0, 0, 0, .5) 100%); }
+.pf-single { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.pf-single img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; box-shadow: 0 0 48px rgba(0, 0, 0, .55); }
+.pf-single.cover img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; box-shadow: none; }
+.pf-pair { position: absolute; inset: 0; z-index: 2; display: flex; gap: 8px; background: #07080c; }
 .pf-pair.vertical { flex-direction: column; }
-.pf-slot { flex: 1 1 0; width: 100%; height: 100%; min-width: 0; min-height: 0; border-radius: 16px; overflow: hidden; position: relative; background: rgba(15, 18, 26, .6); box-shadow: 0 12px 28px rgba(0, 0, 0, .46); border: 1px solid rgba(255, 255, 255, .09); }
-.pf-slot img { width: 100%; height: 100%; object-fit: cover; display: block; }
-@keyframes pfBreathe { 0% { transform: scale(1); } 100% { transform: scale(1.05); } }
-.pf-page.show.pf-kb .pf-layer.active .pf-single img, .pf-page.show.pf-kb .pf-layer.active .pf-slot img { animation: pfBreathe 18s ease-out forwards; }
+.pf-slot { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
+.pf-slot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* 慢速推拉：铺满的照片轮流推近 / 拉远，起点在几个位置间轮换，看着像轻轻平移；完整显示与双拼只轻轻呼吸 */
+@keyframes pfKbIn { from { transform: scale(1); } to { transform: scale(1.08); } }
+@keyframes pfKbOut { from { transform: scale(1.08); } to { transform: scale(1); } }
+@keyframes pfKbSoft { from { transform: scale(1); } to { transform: scale(1.035); } }
+.pf-page.show.pf-kb .pf-layer.kb-in img { animation: pfKbIn var(--pf-kb-d, 18s) linear forwards; transform-origin: var(--pf-kb-o, 50% 50%); }
+.pf-page.show.pf-kb .pf-layer.kb-out img { animation: pfKbOut var(--pf-kb-d, 18s) linear forwards; transform-origin: var(--pf-kb-o, 50% 50%); }
+.pf-page.show.pf-kb .pf-layer.kb-soft img { animation: pfKbSoft var(--pf-kb-d, 18s) linear forwards; }
 .pf-paused .pf-layer img { animation-play-state: paused !important; }
-.pf-scrim { position: absolute; left: 0; right: 0; bottom: 0; height: 220px; z-index: 4; pointer-events: none; background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .56) 100%); }
-.pf-hud { position: absolute; left: 32px; right: 32px; bottom: 26px; z-index: 5; display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; pointer-events: none; transform: translate(var(--pf-dx, 0px), var(--pf-dy, 0px)); transition: transform .6s ease, bottom .24s ease; }
-.pf-page.ctl-on .pf-hud { bottom: 104px; }
-.pf-clock-box { display: flex; flex-direction: column; gap: 4px; text-shadow: 0 2px 14px rgba(0, 0, 0, .72); }
-.pf-time { font-size: 64px; line-height: 68px; font-weight: 700; letter-spacing: -1px; font-variant-numeric: tabular-nums; color: #ffffff; }
-.pf-meta { display: flex; align-items: center; gap: 14px; font-size: 20px; line-height: 26px; font-weight: 400; color: rgba(255, 255, 255, .88); }
-.pf-cap-box { max-width: 520px; text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-shadow: 0 2px 12px rgba(0, 0, 0, .75); }
-.pf-cap { font-size: 22px; line-height: 30px; font-weight: 700; color: #ffffff; }
-.pf-sub { font-size: 16px; line-height: 22px; color: rgba(255, 255, 255, .82); display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; background: rgba(0, 0, 0, .44); border: 1px solid rgba(255, 255, 255, .14); }
-.pf-top, .pf-bot { position: absolute; left: 20px; right: 20px; z-index: 8; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 20px; background: rgba(14, 17, 25, .88); border: 1px solid rgba(255, 255, 255, .16); opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; }
-.pf-top { top: 18px; transform: translateY(-10px); }
-.pf-bot { bottom: 18px; justify-content: center; transform: translateY(10px); }
-.pf-page.ctl-on .pf-top, .pf-page.ctl-on .pf-bot { opacity: 1; pointer-events: auto; transform: translateY(0); }
-.pf-btn { height: 46px; padding: 0 16px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .1); color: #f8fafc; font-size: 17px; line-height: 22px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; flex: none; }
-#pfAlbumBtn { max-width: 240px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 44px; }
-.pf-btn:active { transform: scale(.96); background: rgba(255, 255, 255, .2); }
-.pf-btn.on { background: rgba(244, 114, 182, .26); border-color: rgba(244, 114, 182, .65); color: #ffd7ea; }
-.pf-btn svg.i { width: 20px; height: 20px; flex: none; }
+.pf-scrim { position: absolute; left: 0; right: 0; bottom: 0; height: 260px; z-index: 4; pointer-events: none; background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .2) 45%, rgba(0, 0, 0, .58) 100%); }
+.pf-hud { position: absolute; left: 36px; right: 36px; bottom: 30px; z-index: 5; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; pointer-events: none; transform: translate(var(--pf-dx, 0px), var(--pf-dy, 0px)); transition: transform .6s ease, bottom .24s ease; }
+.pf-page.ctl-on .pf-hud { bottom: 116px; }
+.pf-clock-box { display: flex; flex-direction: column; gap: 2px; text-shadow: 0 2px 16px rgba(0, 0, 0, .6); }
+.pf-time { font-size: 84px; line-height: 88px; font-weight: 400; letter-spacing: -2px; font-variant-numeric: tabular-nums; color: #ffffff; }
+.pf-meta { display: flex; align-items: center; gap: 12px; font-size: 21px; line-height: 28px; font-weight: 400; color: rgba(255, 255, 255, .92); white-space: nowrap; }
+.pf-meta #pfWx:empty { display: none; }
+.pf-meta #pfWx::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 12px 0 0; border-radius: 50%; background: currentColor; opacity: .7; vertical-align: middle; }
+.pf-cap-box { max-width: 560px; min-width: 0; text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-shadow: 0 2px 12px rgba(0, 0, 0, .72); }
+.pf-mem { height: 34px; padding: 0 14px; border-radius: 999px; background: rgba(236, 72, 153, .88); color: #ffffff; font-size: 16px; line-height: 34px; font-weight: 700; white-space: nowrap; text-shadow: none; margin-bottom: 2px; }
+.pf-mem[hidden] { display: none; }
+.pf-cap { font-size: 24px; line-height: 32px; font-weight: 700; color: #ffffff; overflow-wrap: anywhere; }
+.pf-cap:empty { display: none; }
+.pf-sub { font-size: 18px; line-height: 24px; font-weight: 400; color: rgba(255, 255, 255, .88); }
+.pf-sub[hidden] { display: none; }
+.pf-top, .pf-bot { position: absolute; z-index: 8; display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 22px; background: rgba(12, 14, 20, .8); border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; }
+.pf-top { top: 18px; left: 18px; right: 18px; transform: translateY(-10px); }
+.pf-bot { bottom: 18px; left: 50%; max-width: calc(100% - 36px); transform: translate(-50%, 10px); }
+.pf-page.ctl-on .pf-top { opacity: 1; pointer-events: auto; transform: translateY(0); }
+.pf-page.ctl-on .pf-bot { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.pf-btn { height: 56px; padding: 0 18px; border-radius: 16px; border: 0; background: rgba(255, 255, 255, .09); color: #f8fafc; font-size: 18px; line-height: 24px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; flex: none; }
+.pf-btn svg.i { width: 22px; height: 22px; }
+.pf-btn.main { min-width: 132px; background: #f6f7fb; color: #0b0d12; }
+.pf-btn.on { background: rgba(236, 72, 153, .24); color: #ffd1e6; }
+.pf-btn.on svg.i { fill: #f472b6; stroke: #f472b6; }
+.pf-btn:active { transform: scale(.96); }
+.pf-btn.main:active { background: #dfe3ec; }
+.pf-page.pf-paused .pf-ic-pause, .pf-page:not(.pf-paused) .pf-ic-play { display: none; }
+#pfAlbumBtn { max-width: 300px; min-width: 0; flex: 0 1 auto; }
+#pfAlbumBtn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#pfAlbumBtn .pf-chev { width: 18px; height: 18px; opacity: .7; }
 .pf-spacer { flex: 1 1 auto; }
-.pf-count { font-size: 16px; line-height: 22px; color: rgba(255, 255, 255, .8); font-variant-numeric: tabular-nums; padding: 0 6px; white-space: nowrap; flex: none; }
-.pf-albums { position: absolute; top: 82px; left: 20px; right: 20px; z-index: 9; display: none; flex-wrap: wrap; gap: 10px; padding: 14px; max-height: 45vh; overflow-y: auto; border-radius: 18px; background: rgba(14, 17, 25, .94); border: 1px solid rgba(255, 255, 255, .16); }
+.pf-count { font-size: 17px; line-height: 22px; color: rgba(255, 255, 255, .78); font-variant-numeric: tabular-nums; padding: 0 8px; white-space: nowrap; flex: none; }
+.pf-bot-sep { flex: none; width: 1px; height: 32px; margin: 0 4px; background: rgba(255, 255, 255, .16); }
+.pf-albums { position: absolute; top: 98px; left: 18px; right: 18px; z-index: 9; display: none; flex-wrap: wrap; gap: 10px; padding: 14px; max-height: 45vh; overflow-y: auto; border-radius: 20px; background: rgba(12, 14, 20, .94); border: 1px solid rgba(255, 255, 255, .14); }
 .pf-albums.show { display: flex; }
-.pf-alb-chip { height: 42px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .08); color: #e2e8f0; font-size: 16px; line-height: 22px; font-weight: 700; }
+.pf-alb-chip { height: 48px; padding: 0 18px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .08); color: #e2e8f0; font-size: 17px; line-height: 22px; font-weight: 700; }
 .pf-alb-chip.on { background: #f472b6; border-color: #f472b6; color: #160912; }
-.pf-empty { position: absolute; inset: 0; z-index: 6; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 36px; text-align: center; background: radial-gradient(circle at 50% 35%, #1d2236 0%, #0b0e16 74%); }
+.pf-empty { position: absolute; inset: 0; z-index: 6; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 36px; text-align: center; background: radial-gradient(circle at 50% 32%, #262a40 0%, #0b0e16 72%); }
 .pf-empty.show { display: flex; }
-.pf-empty-ico { width: 84px; height: 84px; border-radius: 26px; background: rgba(244, 114, 182, .16); border: 1px solid rgba(244, 114, 182, .35); display: flex; align-items: center; justify-content: center; color: #f9a8d4; }
-.pf-empty-ico svg { width: 42px; height: 42px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.pf-empty h3 { margin: 0; font-size: 28px; line-height: 36px; font-weight: 700; color: #ffffff; }
-.pf-empty p { margin: 0; max-width: 560px; font-size: 18px; line-height: 28px; color: rgba(226, 232, 240, .82); }
-.pf-pause-badge { position: absolute; top: 24px; right: 28px; z-index: 6; padding: 6px 14px; border-radius: 999px; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .16); font-size: 16px; line-height: 22px; font-weight: 700; color: #fde68a; display: none; pointer-events: none; }
-.pf-page.pf-paused:not(.ctl-on) .pf-pause-badge { display: inline-flex; align-items: center; gap: 6px; }
+.pf-empty-ico { width: 92px; height: 92px; border-radius: 28px; background: rgba(244, 114, 182, .16); border: 1px solid rgba(244, 114, 182, .35); display: flex; align-items: center; justify-content: center; color: #f9a8d4; }
+.pf-empty-ico svg { width: 46px; height: 46px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pf-empty h3 { margin: 0; font-size: 30px; line-height: 38px; font-weight: 700; color: #ffffff; }
+.pf-empty p { margin: 0; max-width: 600px; font-size: 18px; line-height: 28px; color: rgba(226, 232, 240, .84); }
+.pf-empty-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 4px 0 6px; }
+.pf-empty-steps span { height: 44px; padding: 0 16px 0 8px; border-radius: 999px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .1); color: #e8ebf3; font-size: 16px; line-height: 44px; display: inline-flex; align-items: center; gap: 10px; }
+.pf-empty-steps b { width: 28px; height: 28px; border-radius: 50%; background: #f472b6; color: #160912; font-size: 15px; line-height: 28px; font-weight: 700; text-align: center; flex: none; }
+.pf-pause-badge { position: absolute; top: 24px; right: 28px; z-index: 6; height: 40px; padding: 0 16px 0 12px; border-radius: 999px; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .16); font-size: 16px; line-height: 22px; font-weight: 700; color: #fde68a; display: none; align-items: center; gap: 6px; pointer-events: none; }
+.pf-pause-badge svg.i { width: 18px; height: 18px; }
+.pf-page.pf-paused:not(.ctl-on) .pf-pause-badge { display: inline-flex; }
 @media (orientation: portrait) {
-  .pf-hud { left: 24px; right: 24px; bottom: 24px; flex-direction: column; align-items: flex-start; gap: 10px; }
+  .pf-hud { left: 28px; right: 28px; bottom: 30px; flex-direction: column; align-items: flex-start; gap: 14px; }
+  .pf-page.ctl-on .pf-hud { bottom: 116px; }
   .pf-cap-box { align-items: flex-start; text-align: left; max-width: 100%; }
-  .pf-time { font-size: 56px; line-height: 60px; }
-  #pfAlbumBtn { max-width: 170px; }
-  .pf-bot { flex-wrap: wrap; }
+  .pf-time { font-size: 76px; line-height: 80px; }
+  #pfAlbumBtn { max-width: 230px; }
+  .pf-btn { padding: 0 14px; }
+  .pf-btn.main { min-width: 116px; }
 }
 
 .mpage { position: fixed; inset: 0; z-index: 59; background: var(--bg); padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 12px; opacity: 0; visibility: hidden; pointer-events: none; contain: strict; transition: opacity .14s ease, visibility 0s linear .14s;
-  --muse: #b18cff; --muse2: #5ab8ff; --muse-soft: #221b38; --muse-ink: #dccdff; --muse-line: #4a3c7a; }
+  --muse: #b18cff; --muse2: #5ab8ff; --muse-soft: #221b38; --muse-ink: #dccdff; --muse-line: #4a3c7a; --ms-glow: rgba(177, 140, 255, .17); }
 .mpage:focus, .mpage:focus-visible { outline: none; }
 .mpage.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .16s ease, visibility 0s linear 0s; }
 body.paused .mpage { transition: none !important; }
@@ -2285,7 +2314,7 @@ body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:
 .ms-head { display: flex; align-items: center; gap: 12px; height: 56px; flex: none; }
 .ms-ttl { font-size: 24px; line-height: 32px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; gap: 10px; }
 .ms-mark { width: 32px; height: 32px; border-radius: 50%; flex: none; background: #f4f2ee url("/muse-avatar.jpg") center 40% / cover no-repeat; box-shadow: 0 0 0 1px rgba(0, 0, 0, .08); }
-.ms-conn { height: 38px; padding: 0 14px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 16px; line-height: 22px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; max-width: 440px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ms-conn { height: 34px; padding: 0 12px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 15px; line-height: 20px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; max-width: 360px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ms-conn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ms-conn i { width: 10px; height: 10px; border-radius: 50%; background: var(--t3); flex: none; }
 .ms-conn.ok { background: var(--mu-soft); color: var(--mu-ink); }
@@ -2308,11 +2337,11 @@ body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:
 .ms-ref svg { width: 20px; height: 20px; }
 
 .ms-body { flex: 1 1 auto; min-height: 0; display: flex; gap: 14px; }
-.ms-side { flex: 0 0 300px; min-height: 0; padding: 22px 18px 18px; border-radius: 24px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 14px; overflow: hidden; contain: layout paint; }
+.ms-side { flex: 0 0 324px; min-height: 0; padding: 18px 16px 16px; border-radius: 24px; background: radial-gradient(120% 44% at 50% 0%, var(--ms-glow) 0%, transparent 100%), var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 12px; overflow: hidden; contain: layout paint; }
 .ms-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 
-.ms-orb { position: relative; width: 148px; height: 148px; flex: none; margin-top: 4px; }
-.ms-orb-core { position: absolute; inset: 14px; border-radius: 50%; overflow: hidden; background: #f4f2ee; box-shadow: 0 6px 22px rgba(0, 0, 0, .26), 0 0 0 2px rgba(255, 255, 255, .14); }
+.ms-orb { position: relative; width: 124px; height: 124px; flex: none; margin-top: 2px; }
+.ms-orb-core { position: absolute; inset: 12px; border-radius: 50%; overflow: hidden; background: #f4f2ee; box-shadow: 0 6px 22px rgba(0, 0, 0, .26), 0 0 0 2px rgba(255, 255, 255, .14); }
 .ms-orb-img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 42%; transition: filter .18s ease, opacity .18s ease; }
 .ms-orb-ring { position: absolute; inset: 4px; border-radius: 50%; border: 3px solid var(--muse-line); }
 .ms-orb-wave { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); height: 28px; padding: 0 10px; border-radius: 999px; background: rgba(16, 20, 30, .78); display: none; align-items: center; justify-content: center; gap: 4px; }
@@ -2334,6 +2363,8 @@ body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:
 
 .ms-state { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; min-width: 0; }
 .ms-state b { font-size: 26px; line-height: 34px; font-weight: 700; color: var(--t1); }
+.ms-side[data-state="listen"] .ms-state b { color: var(--ok); }
+.ms-side[data-state="think"] .ms-state b, .ms-side[data-state="busy"] .ms-state b { color: var(--muse-ink); }
 .ms-state p { font-size: 17px; line-height: 26px; color: var(--t2); }
 .ms-tasks { height: 32px; padding: 0 12px; border-radius: 999px; background: var(--muse-soft); color: var(--muse-ink); font-size: 15px; line-height: 32px; font-weight: 700; white-space: nowrap; }
 .ms-tasks[hidden] { display: none; }
@@ -2354,7 +2385,7 @@ body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:
 .ms-live { display: none !important; }
 .ms-chips-cap { width: 100%; margin-top: auto; font-size: 15px; line-height: 20px; color: var(--t3); font-weight: 700; }
 .ms-chips { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.ms-q { height: 56px; padding: 0 10px; border-radius: 16px; background: var(--ctl); color: var(--t1); font-size: 18px; font-weight: 700; white-space: nowrap; }
+.ms-q { height: 48px; padding: 0 10px; border-radius: 14px; background: var(--ctl); color: var(--t1); font-size: 18px; font-weight: 700; white-space: nowrap; }
 .ms-q:disabled { color: var(--t3); }
 
 .ms-list-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
@@ -2423,15 +2454,31 @@ body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:
 .ms-act-btn { height: 46px; padding: 0 16px; border-radius: 14px; background: var(--ctl); color: var(--t1); font-size: 17px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; }
 .ms-act-btn svg { width: 20px; height: 20px; }
 .ms-act-btn.qr { background: var(--info-soft); color: var(--info); }
+.ms-replay { position: relative; height: 36px; padding: 0 12px 0 10px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 15px; line-height: 20px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.ms-replay::before { content: ""; position: absolute; left: -6px; right: -6px; top: -8px; bottom: -8px; }
+.ms-replay svg.i { width: 18px; height: 18px; }
+.ms-replay:not(:disabled):active { transform: scale(.96); }
+.ms-replay:disabled { opacity: .55; }
 
 .ms-foot { flex: none; padding: 10px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
-.ms-relay-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ms-relay-lbl { font-size: 15px; line-height: 20px; font-weight: 700; color: var(--t3); white-space: nowrap; margin-right: 2px; }
-.ms-relay-btn { height: 34px; padding: 0 12px; border-radius: 999px; background: var(--ctl); color: var(--t1); font-size: 16px; line-height: 20px; font-weight: 700; white-space: nowrap; }
+.ms-relay-bar { width: 100%; display: flex; flex-direction: column; gap: 14px; margin-top: auto; }
+.ms-sec { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ms-relay-lbl { font-size: 15px; line-height: 20px; font-weight: 700; color: var(--t3); white-space: nowrap; }
+.ms-relay-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ms-relay-btn { min-width: 0; height: 74px; padding: 8px 4px; border-radius: 16px; background: var(--ctl); color: var(--t1); font-size: 16px; line-height: 22px; font-weight: 700; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; }
+.ms-relay-btn svg.i { width: 24px; height: 24px; color: var(--muse); }
+.ms-relay-btn span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .ms-relay-btn:disabled { color: var(--t3); }
-.ms-relay-btn:not(:disabled):active { transform: scale(.96); }
-.ms-relay-btn.scene-on { background: var(--muse-soft); color: var(--muse-ink); box-shadow: inset 0 0 0 1px var(--muse-line); }
-.ms-relay-sep { width: 1px; height: 18px; background: var(--line2); flex: none; margin: 0 2px; }
+.ms-relay-btn:disabled svg.i { color: var(--t3); }
+.ms-relay-btn:not(:disabled):active, .ms-scene:not(:disabled):active { transform: scale(.96); }
+.ms-scene-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 18px; background: var(--ctl); }
+.ms-scene { min-width: 0; height: 56px; padding: 0 4px; border-radius: 14px; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; white-space: nowrap; }
+.ms-scene b { font-size: 17px; line-height: 22px; font-weight: 700; color: var(--t1); }
+.ms-scene small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 15px; line-height: 20px; font-weight: 400; color: var(--t3); }
+.ms-scene.scene-on { background: var(--muse-soft); box-shadow: inset 0 0 0 2px var(--muse); }
+.ms-scene.scene-on b { color: var(--muse-ink); }
+.ms-scene.scene-on small { color: var(--t2); }
+.ms-scene:disabled { opacity: .6; }
 .ms-global-call { position: fixed; right: 18px; top: 14px; z-index: 58; height: 42px; padding: 0 14px; border-radius: 999px; background: rgba(239, 68, 68, .22); color: #ef4444; border: 1px solid #ef4444; font-size: 16px; line-height: 22px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .28); }
 .ms-global-call i { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; flex: none; }
 .ms-global-call[hidden] { display: none; }
@@ -2458,7 +2505,7 @@ body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:
 .ms-qr-url { width: 100%; font-size: 15px; line-height: 22px; color: var(--t2); word-break: break-all; max-height: 66px; overflow-y: auto; }
 .ms-qr-close { width: 100%; height: 56px; border-radius: 16px; background: var(--ctl); color: var(--t1); font-size: 20px; font-weight: 700; }
 
-html[data-theme="light"] .mpage { background: var(--bg); --muse: #8f63f0; --muse2: #3f8fe0; --muse-soft: #ede5fd; --muse-ink: #4a2a94; --muse-line: #c6b2f3; }
+html[data-theme="light"] .mpage { background: var(--bg); --muse: #8f63f0; --muse2: #3f8fe0; --muse-soft: #ede5fd; --muse-ink: #4a2a94; --muse-line: #c6b2f3; --ms-glow: rgba(143, 99, 240, .12); }
 html[data-theme="light"] .ms-item, html[data-theme="light"] .ms-empty, html[data-theme="light"] .ms-foot, html[data-theme="light"] .ms-side, html[data-theme="light"] .ms-ref, html[data-theme="light"] .ms-call:not(.conn):not(.active), html[data-theme="light"] .ms-call-act, html[data-theme="light"] .ms-reconn { box-shadow: 0 0 0 1px var(--line); }
 html[data-theme="light"] .ms-orb-core { box-shadow: 0 6px 20px rgba(32, 26, 20, .14), 0 0 0 1px rgba(0, 0, 0, .08); }
 html[data-theme="light"] .ms-call.conn, html[data-theme="light"] .ms-call.active { background: #fde8e8; color: #dc2626; border-color: #dc2626; box-shadow: none; }
@@ -2483,14 +2530,21 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
 
 @media (orientation: portrait) {
   .mpage { padding: 14px 16px 16px; gap: 12px; }
-  .ms-head { height: auto; min-height: 56px; flex-wrap: wrap; row-gap: 10px; }
+  .ms-head { gap: 10px; }
+  .ms-ttl { font-size: 22px; gap: 8px; }
   .ms-head-r { gap: 8px; }
   .ms-call { min-width: 48px; height: 48px; padding: 0 12px; gap: 6px; font-size: 15px; }
   .ms-call-tm { font-size: 15px; }
-  .ms-conn { order: 4; flex: 0 0 100%; max-width: 100%; width: 100%; }
+  .ms-conn { max-width: 230px; }
   .ms-body { flex-direction: column; gap: 12px; }
   /* one strip: orb, state, and the four quick replies 2×2 on the right (user 12-14) */
-  .ms-side { flex: none; width: 100%; padding: 14px 16px; display: grid; grid-template-columns: 88px minmax(0, 1fr) 272px; grid-template-areas: "orb state chips"; align-items: center; column-gap: 16px; }
+  .ms-side { flex: none; width: 100%; padding: 14px 16px; display: grid; grid-template-columns: 88px minmax(0, 1fr) 272px; grid-template-areas: "orb state chips" "relay relay relay"; align-items: center; column-gap: 16px; row-gap: 14px; background: radial-gradient(60% 80% at 0% 0%, var(--ms-glow) 0%, transparent 100%), var(--card); }
+  .ms-relay-bar { grid-area: relay; flex-direction: row; align-items: stretch; gap: 14px; margin-top: 0; }
+  .ms-sec-relay { flex: 1.2 1 0; }
+  .ms-sec-scene { flex: 1 1 0; }
+  .ms-relay-btn { flex-direction: row; height: 56px; gap: 6px; padding: 0 6px; }
+  .ms-relay-btn svg.i { width: 22px; height: 22px; }
+  .ms-scene { height: 48px; }
   .ms-orb { grid-area: orb; width: 88px; height: 88px; margin: 0; }
   .ms-orb-core { inset: 8px; }
   .ms-orb-ring { inset: 2px; }
@@ -2670,6 +2724,25 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
         </div>
       </div>
       <div class="ms-live" id="museLiveBar" hidden><i></i><span id="museLiveTxt"></span></div>
+      <!-- Claude 12-16：传话与家庭场景从底栏挪进左栏，做成大按钮（底栏只留输入）。id/data-* 不变，JS 照旧 -->
+      <div class="ms-relay-bar" id="museRelayBar">
+        <div class="ms-sec ms-sec-relay">
+          <span class="ms-relay-lbl">传话给手机</span>
+          <div class="ms-relay-grid">
+            <button class="ms-relay-btn" type="button" data-muse-relay="我放学/回到家了"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg><span>我到家了</span></button>
+            <button class="ms-relay-btn" type="button" data-muse-relay="家里缺日用品/买菜，方便时看下"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.4 11h11l2-8H6.2"/><circle cx="9.5" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/></svg><span>家里缺东西</span></button>
+            <button class="ms-relay-btn" type="button" data-muse-relay="家里有事找你，方便回个电话"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16.5v3a2 2 0 0 1-2.2 2A18 18 0 0 1 2.5 5.2 2 2 0 0 1 4.5 3h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.6a2 2 0 0 1-.5 2.1L8.4 10.7a15 15 0 0 0 4.9 4.9l1.3-1.3a2 2 0 0 1 2.1-.5c.8.3 1.7.6 2.6.7a2 2 0 0 1 1.7 2z"/></svg><span>回个电话</span></button>
+          </div>
+        </div>
+        <div class="ms-sec ms-sec-scene">
+          <span class="ms-relay-lbl">家庭场景</span>
+          <div class="ms-scene-seg" role="group" aria-label="家庭场景">
+            <button class="ms-scene" type="button" data-muse-scene="normal"><b>正常</b><small>照常播报</small></button>
+            <button class="ms-scene" type="button" data-muse-scene="goodnight"><b>晚安</b><small>息屏助眠</small></button>
+            <button class="ms-scene" type="button" data-muse-scene="quiet"><b>静音</b><small>静音 1 小时</small></button>
+          </div>
+        </div>
+      </div>
       <div class="ms-chips-cap">快捷回复</div>
       <div class="ms-chips" id="museChips">
         <button class="ms-q" type="button" data-muse-quick="确认">确认</button>
@@ -2684,17 +2757,6 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
         <button class="ms-new-pill" id="museNewPill" type="button" hidden>有新消息 ↓</button>
       </div>
       <footer class="ms-foot">
-        <div class="ms-relay-bar" id="museRelayBar">
-          <span class="ms-relay-lbl">传话手机</span>
-          <button class="ms-relay-btn" type="button" data-muse-relay="我放学/回到家了">我到家了</button>
-          <button class="ms-relay-btn" type="button" data-muse-relay="家里缺日用品/买菜，方便时看下">家里缺东西</button>
-          <button class="ms-relay-btn" type="button" data-muse-relay="家里有事找你，方便回个电话">回个电话</button>
-          <span class="ms-relay-sep" aria-hidden="true"></span>
-          <span class="ms-relay-lbl">场景</span>
-          <button class="ms-relay-btn" type="button" data-muse-scene="normal">正常</button>
-          <button class="ms-relay-btn" type="button" data-muse-scene="goodnight">晚安</button>
-          <button class="ms-relay-btn" type="button" data-muse-scene="quiet">静音</button>
-        </div>
         <div class="ms-compose">
           <form class="ms-input-form" id="museInputForm">
             <input class="ms-inp" id="museTextInp" type="text" maxlength="500" placeholder="打字给 Muse 发指令（中/英文都行）…" data-kb-lang="zh" enterkeyhint="send" data-kb-enter="发送" autocomplete="off" spellcheck="false">
@@ -2722,13 +2784,14 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
     <div class="pf-layer" id="pfLayerB"></div>
   </div>
   <div class="pf-scrim" aria-hidden="true"></div>
-  <div class="pf-pause-badge" id="pfPauseBadge">已暂停轮播</div>
+  <div class="pf-pause-badge" id="pfPauseBadge"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg>已暂停轮播</div>
   <div class="pf-hud" id="pfHud">
     <div class="pf-clock-box" id="pfClockBox">
-      <div class="pf-time" id="pfTime">--:--</div>
+      <div class="pf-time num" id="pfTime">--:--</div>
       <div class="pf-meta"><span id="pfDate"></span><span id="pfWx"></span></div>
     </div>
     <div class="pf-cap-box" id="pfCapBox">
+      <div class="pf-mem" id="pfMem" hidden></div>
       <div class="pf-cap" id="pfCap"></div>
       <div class="pf-sub" id="pfSub" hidden></div>
     </div>
@@ -2736,23 +2799,25 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
   <div class="pf-empty" id="pfEmpty">
     <div class="pf-empty-ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="M21 15l-5-5-6 6-2.5-2.5L3 18"/></svg></div>
     <h3>相框里还没有照片</h3>
-    <p>用手机或电脑打开管理后台「电子相框」，批量上传家庭照片或连接飞牛 NAS / WebDAV / SMB 文件夹，这里就会自动开始画廊轮播。</p>
+    <p>上传家庭照片或连接 NAS 文件夹后，这里会自动开始轮播：竖图两张并排，横图满屏，还会提醒「那年今日」。</p>
+    <div class="pf-empty-steps"><span><b>1</b>手机或电脑打开管理后台</span><span><b>2</b>「电子相框」里上传照片或连 NAS</span><span><b>3</b>回到这里自动播放</span></div>
     <button class="pf-btn" id="pfEmptyClose" type="button">返回主页</button>
   </div>
   <div class="pf-top" id="pfTopBar">
     <button class="pf-btn" id="pfBackBtn" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>主页</button>
-    <button class="pf-btn" id="pfAlbumBtn" type="button">全部照片</button>
+    <button class="pf-btn" id="pfAlbumBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15l-4.8-4.8-5.7 5.7-2.4-2.4L3 18"/></svg><span id="pfAlbumTxt">全部照片</span><svg class="i pf-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <span class="pf-spacer"></span>
-    <span class="pf-count" id="pfCount">0 / 0</span>
-    <button class="pf-btn" id="pfFitBtn" type="button">智能双拼</button>
+    <span class="pf-count num" id="pfCount">0 / 0</span>
+    <button class="pf-btn" id="pfFitBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="8" height="14" rx="2"/><rect x="13" y="5" width="8" height="14" rx="2"/></svg><span id="pfFitTxt">智能双拼</span></button>
   </div>
   <div class="pf-albums" id="pfAlbumDrawer"></div>
   <div class="pf-bot" id="pfBotBar">
-    <button class="pf-btn" id="pfPrevBtn" type="button">上一张</button>
-    <button class="pf-btn" id="pfPlayBtn" type="button">暂停</button>
-    <button class="pf-btn" id="pfNextBtn" type="button">下一张</button>
-    <button class="pf-btn" id="pfFavBtn" type="button">收藏</button>
-    <button class="pf-btn" id="pfHideBtn" type="button">隐藏</button>
+    <button class="pf-btn" id="pfPrevBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>上一张</button>
+    <button class="pf-btn main" id="pfPlayBtn" type="button"><svg class="i pf-ic-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg><svg class="i pf-ic-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg><span id="pfPlayTxt">暂停</span></button>
+    <button class="pf-btn" id="pfNextBtn" type="button">下一张<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
+    <i class="pf-bot-sep" aria-hidden="true"></i>
+    <button class="pf-btn" id="pfFavBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-9.2-8.6A5 5 0 0 1 12 6a5 5 0 0 1 9.2 5.4C19 15.6 12 20 12 20z"/></svg><span id="pfFavTxt">收藏</span></button>
+    <button class="pf-btn" id="pfHideBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 6.1A9.6 9.6 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3.1 3.6M6.6 6.6C4.3 8.1 3 12 3 12s4 6 9 6a9 9 0 0 0 4.4-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>隐藏</button>
   </div>
 </div>
 
@@ -10049,7 +10114,7 @@ function renderMuseStatus(forceScroll = false) {
   if (!d.plugin_enabled) {
     pCls = 'ms-conn bad'; pText = 'Muse 插件已关闭';
   } else if (d.connected) {
-    pCls = 'ms-conn ok'; pText = '已连接' + (d.muse_name ? ` · ${d.muse_name}` : ' · Muse');
+    pCls = 'ms-conn ok'; pText = '云端在线' + (d.muse_name ? ` · ${d.muse_name}` : '');
   } else if (d.paired) {
     pCls = 'ms-conn warn'; pText = '已配对 · 正在连接云端…';
   } else {
@@ -10177,10 +10242,13 @@ function renderMuseStatus(forceScroll = false) {
       : '';
     const extraUrls = urls.filter(u => !inlineQr || !inlineQr.ok || u.url !== inlineQr.url);
     const canReplay = !isUser && st !== 'running';
-    const showActs = canReplay || extraUrls.length > 0 || (primaryUrl && !(inlineQr && inlineQr.ok));
+    // Claude 12-16：重播做成气泡右上角的小按钮，不再单独占一行
+    const replayHtml = canReplay
+      ? `<button class="ms-replay" type="button" data-muse-replay="${esc(it.id || '')}" data-muse-idx="${vIdx}" aria-label="重播这条回复"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>重播</button>`
+      : '';
+    const showActs = extraUrls.length > 0 || (primaryUrl && !(inlineQr && inlineQr.ok));
     const actsHtml = showActs
       ? `<div class="ms-acts">`
-        + (canReplay ? `<button class="ms-act-btn" type="button" data-muse-replay="${esc(it.id || '')}" data-muse-idx="${vIdx}">重播</button>` : '')
         + (primaryUrl && !(inlineQr && inlineQr.ok) ? `<button class="ms-act-btn qr" type="button" data-muse-qr="${esc(primaryUrl)}">${esc((card && card.url_label) || '扫码打开')}</button>` : '')
         + extraUrls.map(u => `<button class="ms-act-btn qr" type="button" data-muse-qr="${esc(u.url)}">扫码打开 · ${esc(u.host)}</button>`).join('')
         + `</div>`
@@ -10204,7 +10272,7 @@ function renderMuseStatus(forceScroll = false) {
       + `<div class="ms-item-hd">${isUser ? '' : '<i class="ms-av" aria-hidden="true"></i>'}<span class="ms-who">${esc(who)}</span>`
       + (stTxt && !(isUser && st === 'sent') ? `<span class="ms-badge ${esc(st)}">${esc(stTxt)}</span>` : '')
       + flagsHtml
-      + `<span class="ms-time num">${esc(fmtMuseTime(it.at))}</span></div>`
+      + `<span class="ms-time num">${esc(fmtMuseTime(it.at))}</span>${replayHtml}</div>`
       + contentHtml
       + actsHtml
       + `</article>`;
@@ -10925,7 +10993,7 @@ post({ ready: true });
 let pfRev = 0, pfCmdSeq = null, pfPhotos = [], pfAlbums = [], pfSlides = [], pfIdx = 0;
 let pfSettings = { interval: 15, order: 'shuffle', fit_mode: 'collage', active_album: '', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
 let pfPaused = false, pfTimer = 0, pfClockT = 0, pfCtlT = 0, pfActiveSlot = 0, pfRenderGen = 0;
-const PF_FIT_LABELS = { collage: '智能双拼', blur: '模糊衬底', cover: '全屏铺满' };
+const PF_FIT_LABELS = { collage: '智能双拼', blur: '完整显示', cover: '全屏铺满' };
 const PF_FIT_CYCLE = ['collage', 'blur', 'cover'];
 function pfOpen() { return !!$('photoFramePage')?.classList.contains('show'); }
 function pfIsPortraitScreen() { return window.innerHeight > window.innerWidth; }
@@ -10938,37 +11006,83 @@ function pfShuffle(arr) {
   }
   return out;
 }
-function pfBuildSlides(list, fitMode, orderMode) {
-  const src = orderMode === 'shuffle' ? pfShuffle(list) : list.slice();
-  if (fitMode !== 'collage') return src.map(p => ({ mode: fitMode, items: [p] }));
+// Claude 12-16：横屏两张竖图（竖屏两张横图）满屏并排，其余单张交给 pfShowSlide 按比例决定铺满还是完整显示
+function pfPairUp(list) {
   const portScreen = pfIsPortraitScreen();
-  const slides = [];
+  const out = [];
   let pending = null;
-  for (const p of src) {
+  for (const p of list) {
     const wantPair = portScreen ? (p.orientation === 'landscape') : (p.orientation === 'portrait');
     if (wantPair) {
-      if (pending) {
-        slides.push({ mode: 'pair', vertical: portScreen, items: [pending, p] });
-        pending = null;
-      } else {
-        pending = p;
-      }
+      if (pending) { out.push({ mode: 'pair', vertical: portScreen, items: [pending, p] }); pending = null; }
+      else pending = p;
     } else {
-      slides.push({ mode: 'blur', items: [p] });
+      out.push({ mode: 'auto', items: [p] });
     }
   }
-  if (pending) slides.push({ mode: 'blur', items: [pending] });
-  return slides;
+  if (pending) out.push({ mode: 'auto', items: [pending] });
+  return out;
+}
+// 那年今日（ImmichFrame 的 memories）：拍摄日期是往年的今天，返回几年前，否则 0
+function pfMemoryYears(p) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String((p && p.taken_at) || ''));
+  if (!m) return 0;
+  const now = new Date();
+  if (+m[2] !== now.getMonth() + 1 || +m[3] !== now.getDate()) return 0;
+  const yrs = now.getFullYear() - (+m[1]);
+  return yrs > 0 ? yrs : 0;
+}
+function pfBuildSlides(list, fitMode, orderMode) {
+  let src = orderMode === 'shuffle' ? pfShuffle(list) : list.slice();
+  if (orderMode === 'shuffle') {
+    const mem = src.filter(p => pfMemoryYears(p) > 0);
+    if (mem.length) src = mem.concat(src.filter(p => !pfMemoryYears(p)));
+  }
+  if (fitMode !== 'collage') return src.map(p => ({ mode: fitMode, items: [p] }));
+  return pfPairUp(src);
 }
 function pfPreload(url) {
   return new Promise(resolve => {
     const img = new Image();
-    img.onload = () => resolve({ ok: true, w: img.naturalWidth || 0, h: img.naturalHeight || 0 });
-    img.onerror = () => resolve({ ok: false, w: 0, h: 0 });
+    img.onload = () => resolve({ ok: true, w: img.naturalWidth || 0, h: img.naturalHeight || 0, img });
+    img.onerror = () => resolve({ ok: false, w: 0, h: 0, img: null });
     img.src = url;
   });
 }
-let pfPrefetchStep = 0, pfClearT = 0;
+// 完整显示时的背景：把照片按屏幕比例裁好，逐级缩到 20×13 再放大回 80×50，拉满全屏就是一层柔光虚化。
+// 全是几十像素的小画布，比 CSS blur 滤镜省得多（设备 GPU 弱）。
+function pfMakeBackdrop(img, sw, sh) {
+  try {
+    const iw = img ? (img.naturalWidth || img.width) : 0, ih = img ? (img.naturalHeight || img.height) : 0;
+    if (!iw || !ih || !sw || !sh) return null;
+    const sa = sw / sh, ia = iw / ih;
+    let sx = 0, sy = 0, cw = iw, ch = ih;
+    if (ia > sa) { cw = Math.max(1, Math.round(ih * sa)); sx = Math.round((iw - cw) / 2); }
+    else { ch = Math.max(1, Math.round(iw / sa)); sy = Math.round((ih - ch) / 2); }
+    const land = [[320, 200], [160, 100], [80, 50], [40, 25], [20, 13], [40, 25], [80, 50]];
+    const steps = sa >= 1 ? land : land.map(([w, h]) => [h, w]);
+    let prev = null;
+    for (const [w, h] of steps) {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const x = c.getContext('2d');
+      if (!x) return null;
+      x.imageSmoothingEnabled = true;
+      if (prev) x.drawImage(prev, 0, 0, w, h);
+      else x.drawImage(img, sx, sy, cw, ch, 0, 0, w, h);
+      prev = c;
+    }
+    return prev;
+  } catch (_) {
+    return null;
+  }
+}
+function pfFmtTaken(t) {
+  const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(String(t || ''));
+  if (!m) return '';
+  return m[3] ? `${+m[1]}年${+m[2]}月${+m[3]}日` : `${+m[1]}年${+m[2]}月`;
+}
+let pfPrefetchStep = 0, pfClearT = 0, pfKbStep = 0;
 const pfBgCss = bg => `background:radial-gradient(ellipse at 50% 45%,${esc(bg)} 0%,#0b0d14 78%,#06080d 100%)`;
 function pfRebuildFutureSlides() {
   if (pfSettings.fit_mode !== 'collage' || pfIdx + 1 >= pfSlides.length) return;
@@ -10976,18 +11090,7 @@ function pfRebuildFutureSlides() {
   for (let i = pfIdx + 1; i < pfSlides.length; i++) {
     for (const p of (pfSlides[i].items || [])) rem.push(p);
   }
-  const portScreen = pfIsPortraitScreen();
-  const tail = [];
-  let pending = null;
-  for (const p of rem) {
-    const wantPair = portScreen ? (p.orientation === 'landscape') : (p.orientation === 'portrait');
-    if (wantPair) {
-      if (pending) { tail.push({ mode: 'pair', vertical: portScreen, items: [pending, p] }); pending = null; }
-      else pending = p;
-    } else tail.push({ mode: 'blur', items: [p] });
-  }
-  if (pending) tail.push({ mode: 'blur', items: [pending] });
-  pfSlides = pfSlides.slice(0, pfIdx + 1).concat(tail);
+  pfSlides = pfSlides.slice(0, pfIdx + 1).concat(pfPairUp(rem));
 }
 function pfMergeRemoteMeta(metaMap) {
   if (!metaMap || typeof metaMap !== 'object') return false;
@@ -11058,8 +11161,8 @@ function pfSyncControls() {
   if (!page) return;
   page.classList.toggle('pf-paused', pfPaused);
   page.classList.toggle('pf-kb', !!pfSettings.ken_burns);
-  setText($('pfPlayBtn'), pfPaused ? '继续' : '暂停');
-  setText($('pfFitBtn'), PF_FIT_LABELS[pfSettings.fit_mode] || '智能双拼');
+  setText($('pfPlayTxt'), pfPaused ? '继续' : '暂停');
+  setText($('pfFitTxt'), PF_FIT_LABELS[pfSettings.fit_mode] || '智能双拼');
   const alb = pfSettings.active_album || '';
   let albLabel = '全部照片';
   if (alb === '__fav__') albLabel = '精选收藏';
@@ -11067,7 +11170,7 @@ function pfSyncControls() {
     const f = pfAlbums.find(a => a.id === alb);
     if (f) albLabel = f.name;
   }
-  setText($('pfAlbumBtn'), albLabel);
+  setText($('pfAlbumTxt'), albLabel);
   setText($('pfCount'), pfSlides.length ? `${(pfIdx % pfSlides.length) + 1} / ${pfSlides.length}` : '0 / 0');
   const sl = pfCurrentSlide();
   const mainP = sl && sl.items && sl.items[0];
@@ -11075,7 +11178,7 @@ function pfSyncControls() {
   if (favBtn) {
     const isFav = !!(mainP && mainP.favorite);
     favBtn.classList.toggle('on', isFav);
-    setText(favBtn, isFav ? '已收藏' : '收藏');
+    setText($('pfFavTxt'), isFav ? '已收藏' : '收藏');
   }
 }
 function pfRenderSlideMeta(sl) {
@@ -11086,19 +11189,21 @@ function pfRenderSlideMeta(sl) {
     return;
   }
   const caps = sl.items.map(p => (p.caption || '').trim()).filter(Boolean);
-  const dates = sl.items.map(p => (p.taken_at || '').trim()).filter(Boolean);
   const p0 = sl.items[0];
   const alb = pfAlbums.find(a => a.id === p0.album);
   const capTxt = caps.join(' · ');
   const subParts = [];
-  if (dates.length) subParts.push(dates[0].replace(/^(\d{4})-(\d{2}).*/, '$1年$2月'));
+  const taken = pfFmtTaken(p0.taken_at);
+  if (taken) subParts.push(taken);
   if (alb && alb.name) subParts.push(alb.name);
-  if (sl.items.length === 2) subParts.push('双拼');
   const subTxt = subParts.join(' · ');
+  const memY = Math.max(0, ...sl.items.map(pfMemoryYears));
   setText($('pfCap'), capTxt);
   const subEl = $('pfSub');
   if (subEl) { subEl.hidden = !subTxt; setText(subEl, subTxt); }
-  setDisp(capBox, (capTxt || subTxt) ? '' : 'none');
+  const memEl = $('pfMem');
+  if (memEl) { memEl.hidden = !memY; setText(memEl, memY ? `那年今日 · ${memY} 年前` : ''); }
+  setDisp(capBox, (capTxt || subTxt || memY) ? '' : 'none');
 }
 async function pfShowSlide(index, skipTry = 0, dir = 1) {
   clearTimeout(pfTimer); pfTimer = 0;
@@ -11132,7 +11237,7 @@ async function pfShowSlide(index, skipTry = 0, dir = 1) {
     }
   });
   if (learnedOri) pfRebuildFutureSlides();
-  const okPairs = sl.items.map((p, i) => ({ p, u: urls[i], ok: !!(resList[i] && resList[i].ok) })).filter(x => x.ok);
+  const okPairs = sl.items.map((p, i) => ({ p, u: urls[i], res: resList[i], ok: !!(resList[i] && resList[i].ok) })).filter(x => x.ok);
   if (!okPairs.length) {
     if (pfSlides.length > 1 && skipTry < Math.min(4, pfSlides.length - 1)) {
       return pfShowSlide(pfIdx + (dir < 0 ? -1 : 1), skipTry + 1, dir);
@@ -11145,27 +11250,50 @@ async function pfShowSlide(index, skipTry = 0, dir = 1) {
   const nextSlot = pfActiveSlot ? 0 : 1;
   const inEl = nextSlot ? $('pfLayerB') : $('pfLayerA');
   const outEl = nextSlot ? $('pfLayerA') : $('pfLayerB');
-  const bgCol = okPairs[0].p.bg_color || '#12151f';
+  const sw = window.innerWidth || 1280, sh = window.innerHeight || 800;
+  const first = okPairs[0];
+  // Claude 12-16：智能模式下单张照片和屏幕比例只差一点（裁掉 ≤7%）就铺满，否则完整显示 + 柔光衬底，不裁人脸
+  let kind = (sl.mode === 'pair' && okPairs.length === 2) ? 'pair' : (sl.mode === 'cover' ? 'cover' : (sl.mode === 'blur' ? 'fit' : 'auto'));
+  if (kind === 'auto') {
+    const pw = first.res.w || first.p.w || 0, ph = first.res.h || first.p.h || 0;
+    const crop = (pw > 0 && ph > 0) ? 1 - Math.min((pw / ph) / (sw / sh), (sw / sh) / (pw / ph)) : 1;
+    kind = crop <= 0.07 ? 'cover' : 'fit';
+  }
   let html = '';
-  if (sl.mode === 'pair' && okPairs.length === 2) {
-    html = `<div class="pf-bg" style="${pfBgCss(bgCol)}"></div>`
-      + `<div class="pf-pair${sl.vertical ? ' vertical' : ''}">`
-      + `<div class="pf-slot"><img src="${esc(okPairs[0].u)}" alt=""></div>`
-      + `<div class="pf-slot"><img src="${esc(okPairs[1].u)}" alt=""></div>`
+  if (kind === 'pair') {
+    html = `<div class="pf-pair${sl.vertical ? ' vertical' : ''}">`
+      + okPairs.map(x => `<div class="pf-slot"><img src="${esc(x.u)}" alt=""></div>`).join('')
       + `</div>`;
-  } else if (sl.mode === 'cover') {
-    html = `<div class="pf-single cover" style="background:${esc(bgCol)}"><img src="${esc(okPairs[0].u)}" alt=""></div>`;
+  } else if (kind === 'cover') {
+    html = `<div class="pf-single cover"><img src="${esc(first.u)}" alt=""></div>`;
   } else {
-    html = `<div class="pf-bg" style="${pfBgCss(bgCol)}"></div>`
-      + `<div class="pf-single"><img src="${esc(okPairs[0].u)}" alt=""></div>`;
+    html = `<div class="pf-bd" style="${pfBgCss(first.p.bg_color || '#12151f')}"></div>`
+      + `<div class="pf-single"><img src="${esc(first.u)}" alt=""></div>`;
   }
   inEl.innerHTML = html;
-  inEl.className = 'pf-layer';
+  if (kind === 'fit') {
+    const cv = pfMakeBackdrop(first.res.img, sw, sh);
+    const bd = inEl.querySelector('.pf-bd');
+    if (cv && bd) bd.appendChild(cv);
+  }
+  // 慢速推拉（ImmichFrame 的 ImageZoom / ImagePan）：时长盖过停留和淡入淡出，画面一直在缓慢动
+  const kbDur = Math.max(5, Math.min(300, Number(pfSettings.interval) || 15)) + 3;
+  let kbCls = 'kb-soft', kbOrigin = '50% 50%';
+  if (kind === 'cover') {
+    const pts = ['50% 42%', '32% 38%', '68% 38%', '38% 62%', '62% 62%'];
+    kbOrigin = pts[pfKbStep % pts.length];
+    kbCls = (pfKbStep % 2) ? 'kb-out' : 'kb-in';
+  }
+  pfKbStep++;
+  inEl.className = `pf-layer ${kbCls}`;
+  inEl.style.setProperty('--pf-kb-d', `${kbDur}s`);
+  inEl.style.setProperty('--pf-kb-o', kbOrigin);
   void inEl.offsetWidth;
   inEl.classList.add('active');
-  outEl.className = 'pf-layer leaving';
+  outEl.classList.remove('active');
+  outEl.classList.add('leaving');
   clearTimeout(pfClearT);
-  pfClearT = setTimeout(() => { pfClearT = 0; if (gen === pfRenderGen && outEl) { outEl.innerHTML = ''; outEl.className = 'pf-layer'; } }, 950);
+  pfClearT = setTimeout(() => { pfClearT = 0; if (gen === pfRenderGen && outEl) { outEl.innerHTML = ''; outEl.className = 'pf-layer'; outEl.removeAttribute('style'); } }, 1350);
   pfActiveSlot = nextSlot;
   pfRenderSlideMeta({ ...sl, items: okPairs.map(x => x.p) });
   pfSyncControls();

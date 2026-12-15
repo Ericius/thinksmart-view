@@ -61,12 +61,12 @@ class ThemeStoreCoreTests(unittest.TestCase):
         self.assertEqual(payload['dock_order'], defaults)
 
     def test_02_apply_update_preserves_cities_and_validates_inputs(self):
-        orig = {'city': '呼和浩特', 'extra_cities': ['北京', '三亚'], 'city_ids': {'北京': '101010100'}}
+        orig = {'city': '杭州', 'extra_cities': ['北京', '三亚'], 'city_ids': {'北京': '101010100'}}
         new_ord = ['settings', 'xiaozhi', 'music', 'photos', 'muse', 'focus', 'tools', 'messages', 'server', 'tutor']
         updated, err, msg = self.themes.apply_theme_update(orig, {'theme_id': 'classic', 'dock_order': new_ord})
         self.assertIsNone(err)
         self.assertIn('经典桌面', msg)
-        self.assertEqual(updated['city'], '呼和浩特')
+        self.assertEqual(updated['city'], '杭州')
         self.assertEqual(updated['extra_cities'], ['北京', '三亚'])
         self.assertEqual(updated['city_ids'], {'北京': '101010100'})
         self.assertEqual(updated['active_theme'], 'classic')
@@ -76,7 +76,7 @@ class ThemeStoreCoreTests(unittest.TestCase):
         reset_cfg, err_r, _ = self.themes.apply_theme_update(updated, {'theme_id': 'classic', 'reset_dock_order': True})
         self.assertIsNone(err_r)
         self.assertEqual(reset_cfg['themes']['classic']['dock_order'], self.themes.default_dock_order('classic'))
-        self.assertEqual(reset_cfg['city'], '呼和浩特')
+        self.assertEqual(reset_cfg['city'], '杭州')
 
         # Reject unknown theme, unknown button ID, unknown field, conflicting reset+order
         for bad_patch in (
@@ -121,7 +121,13 @@ class ThemeStoreCoreTests(unittest.TestCase):
             'photos: \'frame\'',
             '_TS_PREVIEW_RENDERERS',
             '_themeHasUnsaved',
-            '${sideHtml}${calHtml}',
+            # Claude 12-16：手画的 CSS 小模型（${sideHtml}${calHtml}）换成了设备上真实拍的截图，
+            # 底栏按顺序从截图里一格一格摆回去；这些是新版的标记
+            '_tsPaintClassic',
+            '_TS_SHOT_ORDER',
+            'id="themeVariantRow"',
+            'id="themeDockLiveScr"',
+            'ts-dock-grip',
         ):
             self.assertIn(marker, adm_html, f'Missing admin theme marker: {marker}')
 
@@ -159,6 +165,50 @@ class ThemeStoreCoreTests(unittest.TestCase):
         self.assertIsNone(err)
         self.assertEqual(updated['themes']['classic'].get('accent'), '#ff9900')
         self.assertEqual(updated['themes']['future_clock'], {'density': 'compact'})
+
+
+    def test_06_real_screenshot_previews_match_the_screen(self):
+        """Claude 12-16：主题商店的效果图是设备上真实拍的经典桌面。底栏的格子、顺序或尺寸一改，
+        这里就会失败，提醒重新拍图（rk36）并改 _TS_SHOT_VER。"""
+        import re
+        adm_html = ADMIN_HTML.read_text(encoding='utf-8')
+        m = re.search(r"const _TS_SHOT_ORDER = \[(.*?)\];", adm_html, re.S)
+        self.assertIsNotNone(m, 'Missing _TS_SHOT_ORDER')
+        shot_order = re.findall(r"'([a-z_]+)'", m.group(1))
+        self.assertEqual(shot_order, self.themes.default_dock_order('classic'), '截图里的底栏顺序和主题默认顺序不一样了：重新拍图')
+        self.assertIn("_TS_PREVIEW_RENDERERS = {\n  classic: _tsPaintClassic,", adm_html)
+        web_dir = ADMIN_HTML.parent
+        for o in ('land', 'port'):
+            for t in ('dark', 'light'):
+                f = web_dir / f'theme-classic-{o}-{t}.webp'
+                self.assertTrue(f.is_file(), f'missing {f.name}')
+                head = f.read_bytes()[:16]
+                self.assertEqual((head[:4], head[8:12]), (b'RIFF', b'WEBP'), f.name)
+                self.assertGreater(f.stat().st_size, 40_000, f.name)
+        # 后台只放行这一种图片名，别的（路径、别的后缀、别的方向）一律 404
+        admin_src = ADMIN_PY.read_text(encoding='utf-8')
+        m2 = re.search(r"^THEME_SHOT_RE = re\.compile\(r'([^']+)'\)", admin_src, re.M)
+        self.assertIsNotNone(m2, 'Missing THEME_SHOT_RE in admin')
+        rx = re.compile(m2.group(1))
+        for ok in ('theme-classic-land-dark.webp', 'theme-classic-port-light.webp'):
+            self.assertTrue(rx.fullmatch(ok), ok)
+        for bad in ('theme-classic-side-dark.webp', 'theme-classic-land-dark.webp.bak', 'theme-../x-land-dark.webp',
+                    'theme--land-dark.webp', 'index.html', 'theme-classic-land-dark.png'):
+            self.assertIsNone(rx.fullmatch(bad), bad)
+        self.assertIn(r"r.add_get(r'/admin/{name:favicon\.svg|icon\.png|theme-[a-z0-9-]+\.webp}', admin.asset)", admin_src)
+        # 效果图里底栏的尺寸来自大屏的 CSS：这几条一变，截图和 _TS_SHOT_GEO 就过时了
+        home_html = HOME_HTML.read_text(encoding='utf-8')
+        for rule in ('.dock.dock-10 { gap: 6px; }',
+                     '.dock.dock-10 .app { flex: 1 1 0; min-width: 0; border-radius: 20px; gap: 6px; padding: 10px 4px; overflow: hidden; }',
+                     '.dock.dock-10 .app .ai { width: 48px; height: 48px; border-radius: 15px; }',
+                     '.dock.dock-9 { gap: 8px; }',
+                     '.dock.dock-9 .app .ai { width: 52px; height: 52px; border-radius: 16px; }',
+                     'body.dock-one #dock.dock-row.dock-10 { gap: 4px; }',
+                     'body.dock-one #dock.dock-row.dock-10 .app .ai { width: 42px; height: 42px; border-radius: 14px; }',
+                     'body.dock-one #dock.dock-row.dock-9 { gap: 6px; }',
+                     'body.dock-one #dock.dock-row.dock-9 .app .ai { width: 46px; height: 46px; border-radius: 15px; }',
+                     'body.dock-one .wrap { grid-template-rows: 404px 352px 84px 228px minmax(0, 1fr); }'):
+            self.assertIn(rule, home_html, f'大屏底栏样式变了，主题商店效果图要重拍：{rule}')
 
 
 @unittest.skipIf(aiohttp is None, 'aiohttp not installed')

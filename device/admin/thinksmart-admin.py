@@ -223,6 +223,7 @@ SHORT_SESSION = 12 * 3600
 MIN_PASSWORD = 4
 NO_STORE = {'Cache-Control': 'no-store'}
 
+THEME_SHOT_RE = re.compile(r'theme-[a-z0-9_]{1,24}-(?:land|port)-(?:dark|light)\.webp')
 PAGE_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' ws: wss:; frame-src 'self'; "
             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -3254,7 +3255,9 @@ class Admin:
     async def asset(self, request):
         name = request.match_info['name']
         types = {'favicon.svg': 'image/svg+xml', 'icon.png': 'image/png'}
-        if name not in types:
+        # Claude 12-16：主题商店的预览图（设备上真实拍的桌面截图，演示数据），只认这一种文件名
+        ctype = types.get(name) or ('image/webp' if THEME_SHOT_RE.fullmatch(name) else '')
+        if not ctype:
             raise web.HTTPNotFound()
         try:
             data, etag = self._read_ui(name)
@@ -3263,7 +3266,7 @@ class Admin:
         hdrs = {'Cache-Control': 'max-age=86400', 'ETag': etag, 'X-Content-Type-Options': 'nosniff'}
         if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
-        return web.Response(body=data, content_type=types[name], headers=hdrs)
+        return web.Response(body=data, content_type=ctype, headers=hdrs)
 
     async def redirect_slash(self, _request):
         raise web.HTTPPermanentRedirect('/admin/')
@@ -11426,7 +11429,7 @@ def make_app(admin: Admin) -> web.Application:
     r = app.router
     r.add_get('/admin', admin.redirect_slash)
     r.add_get('/admin/', admin.page)
-    r.add_get(r'/admin/{name:favicon\.svg|icon\.png}', admin.asset)
+    r.add_get(r'/admin/{name:favicon\.svg|icon\.png|theme-[a-z0-9-]+\.webp}', admin.asset)
     r.add_get('/admin/api/session', admin.session)
     r.add_post('/admin/api/login', admin.login)
     r.add_post('/admin/api/logout', admin.logout)

@@ -305,7 +305,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .clash-sub-drawer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .clash-sub-modes { display: inline-flex; gap: 6px; background: var(--surface-2); padding: 4px; border-radius: 12px; margin-bottom: 10px; }
 .clash-sub-mode {
-  border: none; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600;
+  border: none; background: transparent; color: var(--muted); font-size: 13px; font-weight: 700;
   padding: 6px 12px; border-radius: 9px; cursor: pointer;
 }
 .clash-sub-mode.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
@@ -328,251 +328,176 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
   border: 1px solid var(--line);
   background: var(--surface);
 }
-/* ---------- 主题商店 ---------- */
-.ts-store-hd {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-  margin-bottom: 14px;
-}
+/* ---------- 主题商店 ----------
+   Claude 12-16 重做：效果图是在设备上真实拍下来的经典桌面（演示数据），底栏图标按你排的顺序从截图里一格一格摆回去。
+   机身外框和说明书里的图同一套。这里只用整数 px。 */
+.ts-store-hd { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 2px 2px 16px; }
 .ts-store-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.ts-store-title h2 { margin: 0; font-size: 20px; }
+.ts-store-title h2 { margin: 0; font-size: 21px; }
+.ts-store-lead { margin: 6px 0 0; max-width: 620px; line-height: 1.6; }
 .ts-preview-ctls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.card-hd .ts-preview-ctls { margin-left: auto; }
 .ts-seg {
-  display: inline-flex; padding: 3px; border-radius: 11px;
+  display: inline-flex; padding: 3px; border-radius: 12px;
   background: var(--surface-2); border: 1px solid var(--line); gap: 2px;
 }
 .ts-seg button {
-  border: none; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600;
-  min-height: 32px; padding: 6px 11px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  border: none; background: transparent; color: var(--muted); font-size: 13px; font-weight: 700;
+  min-height: 34px; padding: 6px 12px; border-radius: 9px; cursor: pointer;
 }
-.ts-seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
-.ts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
-@media (max-width: 520px) {
-  .ts-grid { grid-template-columns: 1fr; }
-  .ts-stage { padding: 12px 8px; }
-  .ts-detail-stage { padding: 12px 8px; }
-  .ts-m-dock { gap: 2px; }
-  .ts-m-tile { padding: 2px 1px; }
-  .ts-m-tic { width: 14px; height: 14px; }
-  .ts-m-tic svg { width: 9px; height: 9px; }
+.ts-seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.14); }
+
+/* 机身（和说明书里的设备图一样的黑色边框）+ 屏幕 */
+.ts-dev {
+  position: relative; flex: none; border-radius: 18px; padding: 9px;
+  background: linear-gradient(155deg, #55585d 0%, #26282c 9%, #17181b 46%, #1d1f22 88%, #43464b 100%);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.07), 0 24px 36px -18px rgba(0,0,0,.72), 0 8px 16px -6px rgba(0,0,0,.42);
 }
+.ts-dev.sm { border-radius: 12px; padding: 5px; }
+.ts-dev.xs { border-radius: 7px; padding: 3px; box-shadow: 0 4px 10px -4px rgba(0,0,0,.5); }
+.ts-scr {
+  position: relative; display: block; overflow: hidden; border-radius: 10px; aspect-ratio: 16 / 10;
+  background: #0a101c no-repeat 0 0; box-shadow: 0 0 0 2px #08090a; user-select: none;
+}
+.ts-scr.port { aspect-ratio: 10 / 16; }
+.ts-scr.light { background-color: #e3dbce; }
+.ts-dev.sm .ts-scr { border-radius: 7px; box-shadow: 0 0 0 1px #08090a; }
+.ts-dev.xs .ts-scr { border-radius: 4px; box-shadow: none; }
+.ts-vs-tile {
+  position: absolute; display: block; overflow: hidden; background: #121a2b;
+  transition: left .28s cubic-bezier(.2,.8,.2,1), transform .2s ease, box-shadow .2s ease;
+}
+.ts-scr.light .ts-vs-tile { background: #f6f2ea; box-shadow: 0 0 0 1px #d6cdbf; }
+.ts-vs-face { position: absolute; display: block; background-repeat: no-repeat; }
+.ts-vs-tile.hl { z-index: 1; transform: translateY(-8%); box-shadow: 0 0 0 2px var(--accent), 0 6px 14px rgba(0,0,0,.4); }
+.ts-scr.light .ts-vs-tile.hl { box-shadow: 0 0 0 2px var(--accent), 0 6px 14px rgba(62,44,14,.3); }
+.ts-vs-gen { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4%; font-style: normal; }
+.ts-vs-gen b { width: 42%; aspect-ratio: 1 / 1; border-radius: 30%; display: flex; align-items: center; justify-content: center; color: #0a101c; }
+.ts-vs-gen b svg.i { width: 58%; height: 58%; }
+.ts-vs-gen em { font-style: normal; font-size: 10px; font-weight: 700; color: #f2f5fb; white-space: nowrap; overflow: hidden; max-width: 96%; }
+.ts-scr.light .ts-vs-gen em { color: #18191b; }
+.ts-scr-msg {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 12px;
+  text-align: center; font-size: 13px; font-weight: 700; color: #b4bfd4; background: #0a101c;
+}
+.ts-scr.light .ts-scr-msg { color: #46484d; background: #e3dbce; }
+
+/* 主题卡：左边横竖两台机器，右边介绍 */
+.ts-grid { display: flex; flex-direction: column; gap: 16px; }
 .ts-card {
-  display: flex; flex-direction: column; overflow: hidden;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
-  transition: border-color .15s ease, box-shadow .15s ease;
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 22px;
 }
 .ts-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.ts-card.coming {
-  border-style: dashed; background: var(--surface-2); justify-content: center; align-items: center;
-  text-align: center; min-height: 320px; padding: 24px; color: var(--muted); gap: 10px;
-}
-.ts-coming-frame {
-  width: 156px; height: 98px; border-radius: 16px; border: 2px dashed var(--line);
-  display: flex; align-items: center; justify-content: center; color: var(--dim);
-  background: var(--surface);
-}
+@media (max-width: 960px) { .ts-card { grid-template-columns: 1fr; } }
 .ts-stage {
-  padding: 18px 16px; display: flex; align-items: center; justify-content: center;
-  background: radial-gradient(circle at 30% 20%, rgba(124,140,255,.12), transparent 60%), var(--surface-2);
-  border-bottom: 1px solid var(--line); min-height: 248px;
+  display: flex; align-items: center; justify-content: center; gap: 4%; min-width: 0;
+  padding: 32px 26px; cursor: pointer;
+  background: radial-gradient(120% 90% at 18% 0%, rgba(90,184,255,.16), transparent 64%), var(--surface-2);
 }
-.ts-card-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.ts-stage .ts-dev.land { width: 66%; }
+.ts-stage .ts-dev.port { width: 27%; }
+@media (max-width: 560px) {
+  .ts-stage { padding: 22px 14px; }
+  .ts-dev { border-radius: 12px; padding: 6px; }
+  .ts-scr { border-radius: 7px; }
+}
+.ts-card-body { padding: 22px 22px 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ts-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.ts-title { font-size: 16px; font-weight: 700; color: var(--text); }
-.ts-en { font-size: 12px; color: var(--muted); font-weight: 500; margin-left: 6px; }
-.ts-desc { font-size: 13px; color: var(--muted); line-height: 1.55; margin: 0; }
+.ts-title { font-size: 20px; font-weight: 700; color: var(--text); }
+.ts-en { font-size: 13px; color: var(--dim); font-weight: 700; margin-left: 8px; }
+.ts-desc { font-size: 14px; color: var(--muted); line-height: 1.6; margin: 0; }
+.ts-feats { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ts-feats li { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 21px; color: var(--text); }
+.ts-feats li svg.i { width: 18px; height: 18px; margin-top: 2px; color: var(--ok); }
 .ts-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.ts-tag { font-size: 12px; padding: 3px 9px; border-radius: 99px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
-.ts-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; }
+.ts-tag { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+.ts-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; padding-top: 4px; }
+.ts-more { margin: 14px 4px 0; font-size: 13px; color: var(--dim); }
 
-/* 拟真 ThinkSmart View 硬件外框 + 1:1 比例经典桌面微缩预览 */
-.ts-hw {
-  width: 100%; max-width: 440px; border-radius: 18px; padding: 8px;
-  background: linear-gradient(155deg, #f3f1ec, #dfdcd4);
-  box-shadow: 0 10px 26px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.8);
-  border: 1px solid rgba(0,0,0,.12);
-  display: flex; align-items: stretch; gap: 7px;
-}
-.ts-hw.port {
-  max-width: 288px; flex-direction: column-reverse; padding: 8px; gap: 7px;
-}
-.ts-hw-spk {
-  width: 24px; flex: none; border-radius: 10px;
-  background-color: #e6e3db;
-  background-image: radial-gradient(rgba(55,58,64,.36) 1px, transparent 1px);
-  background-size: 4px 4px;
-  border: 1px solid rgba(0,0,0,.06);
-  position: relative;
-}
-.ts-hw.port .ts-hw-spk { width: auto; height: 26px; }
-.ts-hw-bezel {
-  flex: 1 1 auto; min-width: 0; border-radius: 11px; padding: 5px;
-  background: #101216; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08);
-  position: relative;
-}
-.ts-hw-cam {
-  position: absolute; top: 50%; right: 2px; width: 3px; height: 3px; border-radius: 50%;
-  background: #2f3b52; transform: translateY(-50%);
-}
-.ts-hw.port .ts-hw-cam { top: 2px; left: 50%; right: auto; transform: translateX(-50%); }
-.ts-scr {
-  width: 100%; aspect-ratio: 16 / 10; border-radius: 7px; overflow: hidden;
-  padding: 6px; display: grid; gap: 5px; grid-template-rows: 47fr 30fr 23fr;
-  --m-bg: #0a101c; --m-card: #121a2b; --m-ctl: #1d2840; --m-inset: #0d1524; --m-line: #232e45;
-  --m-t1: #f2f5fb; --m-t2: #b4bfd4; --m-t3: #8a96ad; --m-today: #3b6df0; --m-mu: #3ddc97;
-  --m-ms: #f5c04a; --m-we: #ff9a9a; --m-aq-bg: #14291f; --m-aq-fg: #8ff0c4;
-  --m-fest-bg: #33201f; --m-fest-fg: #ffb3a8; --m-info-bg: #16283d; --m-info-fg: #7fd4ff;
-  background: var(--m-bg); color: var(--m-t1); font-variant-numeric: tabular-nums;
-  user-select: none;
-}
-.ts-scr.light {
-  --m-bg: #d5ccc0; --m-card: #e7e0d5; --m-ctl: #dad2c6; --m-inset: #dfd8cc; --m-line: #ccc3b6;
-  --m-t1: #18191b; --m-t2: #46484d; --m-t3: #63656a; --m-today: #0b7470; --m-mu: #0b7470;
-  --m-ms: #a26008; --m-we: #bd4136; --m-aq-bg: #d2e6d6; --m-aq-fg: #216e37;
-  --m-fest-bg: #efc9c9; --m-fest-fg: #a82626; --m-info-bg: #cde0ea; --m-info-fg: #286698;
-  background: linear-gradient(150deg, #cfd9d4 0%, #d5ccc0 40%, #dbd0c1 100%);
-}
-.ts-scr.port {
-  aspect-ratio: 10 / 16;
-  grid-template-rows: 30fr 28fr 8fr 18fr 16fr;
-  gap: 5px; padding: 6px;
-}
-.ts-m-row { display: grid; grid-template-columns: 64fr 36fr; gap: 5px; min-height: 0; }
-.ts-scr.port .ts-m-row.port-half { grid-template-columns: 44fr 56fr; }
-.ts-m-card {
-  background: var(--m-card); border-radius: 8px; padding: 6px 7px; min-width: 0; min-height: 0;
-  overflow: hidden; display: flex; flex-direction: column; justify-content: space-between;
-  box-shadow: inset 0 0 0 1px var(--m-line);
-}
-.ts-m-hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
-.ts-m-clock { font-size: 26px; line-height: 26px; font-weight: 800; letter-spacing: -1px; color: var(--m-t1); }
-.ts-scr.port .ts-m-clock { font-size: 24px; line-height: 24px; }
-.ts-m-date { font-size: 8px; line-height: 11px; font-weight: 700; color: var(--m-t1); margin-top: 2px; white-space: nowrap; }
-.ts-m-lunar { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 7px; color: var(--m-t2); white-space: nowrap; overflow: hidden; }
-.ts-m-pill { padding: 1px 4px; border-radius: 99px; font-size: 6px; font-weight: 700; white-space: nowrap; }
-.ts-m-pill.aq { background: var(--m-aq-bg); color: var(--m-aq-fg); }
-.ts-m-pill.fest { background: var(--m-fest-bg); color: var(--m-fest-fg); }
-.ts-m-wx { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
-.ts-m-wx-now { display: flex; align-items: center; gap: 3px; font-size: 16px; line-height: 16px; font-weight: 800; }
-.ts-m-sun { width: 13px; height: 13px; border-radius: 50%; background: linear-gradient(135deg, #ffd166, #f59e0b); box-shadow: 0 0 6px rgba(245,158,11,.45); display: inline-block; flex: none; }
-.ts-m-wx-sub { display: flex; align-items: center; gap: 3px; font-size: 7px; color: var(--m-t2); }
-.ts-m-days { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 4px; }
-.ts-m-day {
-  background: var(--m-inset); border-radius: 5px; padding: 3px 4px;
-  display: flex; justify-content: space-between; align-items: center; font-size: 6px; color: var(--m-t2); white-space: nowrap;
-}
-.ts-m-day b { color: var(--m-t1); font-weight: 700; }
-.ts-m-cal-hd { display: flex; justify-content: space-between; align-items: center; font-size: 8px; font-weight: 700; color: var(--m-t1); }
-.ts-m-cal-wk { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 6px; color: var(--m-t3); margin-top: 2px; }
-.ts-m-cal-wk .we { color: var(--m-we); }
-.ts-m-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; margin-top: 2px; flex: 1; align-items: center; }
-.ts-m-cd { text-align: center; font-size: 6px; line-height: 10px; border-radius: 3px; color: var(--m-t2); font-weight: 600; }
-.ts-m-cd.we { color: var(--m-we); }
-.ts-m-cd.out { opacity: .4; }
-.ts-m-cd.today { background: var(--m-today); color: #fff; font-weight: 800; }
-.ts-m-music { flex-direction: row; align-items: center; gap: 7px; }
-.ts-m-art {
-  width: 38px; height: 38px; border-radius: 7px; flex: none;
-  background: linear-gradient(135deg, #1b5e5a, #3ddc97);
-  display: flex; align-items: center; justify-content: center; color: #fff;
-}
-.ts-scr.port .ts-m-art { width: 32px; height: 32px; }
-.ts-m-art svg { width: 16px; height: 16px; }
-.ts-m-mbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.ts-m-mtitle { font-size: 9px; font-weight: 700; color: var(--m-t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ts-m-mlyr { font-size: 7px; font-weight: 700; color: var(--m-mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ts-m-mbar { height: 3px; border-radius: 2px; background: var(--m-line); overflow: hidden; margin-top: 2px; }
-.ts-m-mbar i { display: block; width: 42%; height: 100%; background: var(--m-mu); border-radius: 2px; }
-.ts-m-mbtns { display: flex; align-items: center; gap: 4px; flex: none; }
-.ts-m-mbtn {
-  width: 16px; height: 16px; border-radius: 50%; background: var(--m-ctl); color: var(--m-t1);
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.ts-m-mbtn.main { width: 22px; height: 22px; background: var(--m-t1); color: var(--m-bg); }
-.ts-m-mbtn svg { width: 9px; height: 9px; }
-.ts-m-side-hd { display: flex; align-items: center; gap: 4px; font-size: 8px; font-weight: 700; color: var(--m-t1); }
-.ts-m-side-hd i { width: 6px; height: 6px; border-radius: 50%; background: var(--m-ms); display: inline-block; }
-.ts-m-side-txt { font-size: 8px; line-height: 11px; color: var(--m-t2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.ts-m-side-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.ts-m-sbtn { font-size: 6px; font-weight: 700; text-align: center; padding: 3px 2px; border-radius: 5px; background: var(--m-ctl); color: var(--m-t1); }
-.ts-m-sbtn.y { background: var(--m-ms); color: #111; }
-.ts-scr.light .ts-m-sbtn.y { color: #faf8f4; }
-.ts-m-upnext {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 5px;
-  background: var(--m-card); border-radius: 7px; padding: 3px 6px; align-items: center;
-  box-shadow: inset 0 0 0 1px var(--m-line); font-size: 7px; color: var(--m-t2);
-}
-.ts-m-upnext b { color: var(--m-t1); margin-right: 3px; }
-.ts-m-dock { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; min-height: 0; }
-.ts-scr.port .ts-m-dock { gap: 2px; }
-.ts-m-tile {
-  background: var(--m-card); border-radius: 7px; padding: 3px 2px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  min-width: 0; box-shadow: inset 0 0 0 1px var(--m-line);
-  transition: transform .18s ease, box-shadow .18s ease;
-}
-.ts-scr.port .ts-m-tile { padding: 2px 1px; border-radius: 5px; }
-.ts-m-tile.hl { box-shadow: inset 0 0 0 2px var(--accent); transform: translateY(-2px); }
-.ts-m-tic {
-  width: 17px; height: 17px; border-radius: 5px; color: #0a101c;
-  display: inline-flex; align-items: center; justify-content: center; flex: none;
-}
-.ts-scr.port .ts-m-tic { width: 13px; height: 13px; border-radius: 4px; }
-.ts-m-tic svg { width: 10px; height: 10px; }
-.ts-scr.port .ts-m-tic svg { width: 9px; height: 9px; }
-.ts-m-tlbl { font-size: 6px; font-weight: 700; color: var(--m-t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; line-height: 8px; }
-
-/* 主题详情页双栏工作台 */
+/* 主题详情：左边大预览，右边排底栏 */
 .ts-detail-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
-.ts-studio { display: grid; grid-template-columns: minmax(340px, 1.1fr) minmax(320px, 1fr); gap: 16px; align-items: start; }
-@media (max-width: 1120px) { .ts-studio { grid-template-columns: 1fr; } }
+.ts-detail-hd h2 { margin: 0; font-size: 20px; }
+.ts-studio { display: grid; grid-template-columns: minmax(0, 5fr) minmax(340px, 4fr); gap: 16px; align-items: start; }
+@media (max-width: 1120px) { .ts-studio { grid-template-columns: minmax(0, 1fr); } }
 .ts-studio-left { position: sticky; top: calc(var(--tb, 64px) + 12px); }
 @media (max-width: 1120px) { .ts-studio-left { position: static; } }
+.ts-studio-right { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .ts-detail-stage {
-  margin-top: 12px; padding: 20px 14px; border-radius: 16px;
-  background: radial-gradient(circle at 25% 20%, rgba(124,140,255,.12), transparent 62%), var(--surface-2);
+  margin-top: 12px; padding: 28px 20px; border-radius: 18px; min-height: 320px;
+  background: radial-gradient(120% 90% at 20% 0%, rgba(90,184,255,.16), transparent 64%), var(--surface-2);
   border: 1px solid var(--line); display: flex; align-items: center; justify-content: center;
 }
-.ts-detail-stage .ts-hw { max-width: 480px; }
-.ts-detail-stage .ts-hw.port { max-width: 304px; }
-.ts-dock-preview {
-  display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; margin-top: 10px;
-  border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line);
+.ts-detail-stage .ts-dev.land { width: min(100%, 680px); }
+.ts-detail-stage .ts-dev.port { width: min(64%, 360px); }
+@media (max-width: 560px) { .ts-detail-stage { padding: 18px 10px; min-height: 0; } }
+.ts-vars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.ts-var {
+  min-width: 0; border: 1px solid var(--line); background: var(--surface-2); border-radius: 14px;
+  padding: 10px 4px 8px; display: flex; flex-direction: column; align-items: center; gap: 8px;
+  color: var(--muted); font-size: 12px; font-weight: 700; line-height: 16px;
 }
-.ts-dock-chip {
-  display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 8px;
-  background: var(--surface); border: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--text);
+.ts-var.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--acc-soft); color: var(--text); }
+.ts-var-pic { height: 64px; width: 100%; display: flex; align-items: center; justify-content: center; }
+.ts-var .ts-dev.land { width: min(100%, 96px); }
+.ts-var .ts-dev.port { width: 41px; }
+.ts-shot-note { margin: 12px 2px 0; font-size: 13px; line-height: 1.6; color: var(--dim); }
+
+/* 底栏顺序 */
+.ts-dock-live { display: none; }
+@media (max-width: 1120px) {
+  .ts-dock-live {
+    display: block; position: sticky; top: var(--tb, 64px); z-index: 3;
+    margin: 12px -6px 0; padding: 8px 6px; border-radius: 0 0 14px 14px; background: var(--surface); box-shadow: 0 10px 16px -12px rgba(0,0,0,.5);
+  }
 }
-.ts-dock-swatch { width: 9px; height: 9px; border-radius: 3px; flex: none; display: inline-block; }
+.ts-strip { position: relative; overflow: hidden; border-radius: 8px; }
+.ts-strip.land { aspect-ratio: 1280 / 136; }
+.ts-strip.port { aspect-ratio: 800 / 136; max-width: 420px; margin: 0 auto; }
+.ts-strip .ts-scr { position: absolute; left: 0; width: 100%; border-radius: 0; box-shadow: none; }
+.ts-strip.land .ts-scr { top: -488%; }
+.ts-strip.port .ts-scr { top: -841%; }
 .ts-dock-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .ts-dock-row {
-  display: flex; align-items: center; gap: 10px; padding: 9px 11px;
-  border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line);
+  display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 4px; border-radius: 16px;
+  background: var(--surface-2); border: 1px solid var(--line);
   transition: border-color .14s ease, box-shadow .14s ease, opacity .14s ease;
 }
-.ts-dock-row.dim { opacity: .66; }
-.ts-dock-row.dragging { opacity: .45; }
-.ts-dock-row.drag-over { border-color: var(--accent); box-shadow: 0 0 0 2px var(--acc-soft); }
+.ts-dock-row.hl { border-color: var(--accent); }
+.ts-dock-row.dim { opacity: .6; }
+.ts-dock-row.dragging { position: relative; z-index: 2; background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 12px 26px -8px rgba(0,0,0,.45); }
 .ts-dock-grip {
-  color: var(--dim); font-size: 14px; letter-spacing: -1px; cursor: grab; user-select: none;
-  padding: 2px 3px; flex: none; line-height: 1;
+  width: 34px; height: 46px; flex: none; padding: 0; border: none; border-radius: 10px; background: none;
+  color: var(--dim); display: inline-flex; align-items: center; justify-content: center; cursor: grab; touch-action: none;
 }
-.ts-dock-grip:active { cursor: grabbing; }
-.ts-dock-num {
-  width: 22px; height: 22px; border-radius: 7px; background: var(--surface); border: 1px solid var(--line);
-  display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700;
-  color: var(--muted); flex: none; font-variant-numeric: tabular-nums;
+.ts-dock-grip:hover { color: var(--text); background: var(--surface); }
+.ts-dock-row.dragging .ts-dock-grip { cursor: grabbing; color: var(--accent); }
+.ts-dock-grip svg { width: 20px; height: 20px; }
+.ts-dock-num { width: 22px; flex: none; text-align: center; font-size: 14px; font-weight: 700; color: var(--dim); font-variant-numeric: tabular-nums; }
+.ts-dock-ic {
+  position: relative; width: 40px; height: 40px; border-radius: 13px; flex: none; overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center; color: #0a101c;
 }
-.ts-dock-ic { width: 32px; height: 32px; border-radius: 10px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: #0a101c; }
-.ts-dock-ic svg { width: 17px; height: 17px; }
-.ts-dock-info { flex: 1 1 auto; min-width: 0; overflow: hidden; }
-.ts-dock-name { font-size: 14px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.ts-dock-sub { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.4; overflow-wrap: anywhere; }
+.ts-dock-ic svg.i { width: 20px; height: 20px; }
+.ts-dock-ic i { position: absolute; inset: 0; background-repeat: no-repeat; }
+.ts-dock-info { flex: 1 1 auto; min-width: 0; }
+.ts-dock-name { font-size: 15px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ts-dock-off { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 99px; background: var(--warn-soft); color: var(--warn-ink); }
+.ts-dock-sub { font-size: 13px; color: var(--muted); margin-top: 2px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ts-dock-btns { display: flex; gap: 6px; flex: none; }
-.ts-dock-btns .btn { min-width: 56px; padding: 6px 9px; }
+.ts-mv {
+  width: 40px; height: 40px; padding: 0; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--text); display: inline-flex; align-items: center; justify-content: center;
+}
+.ts-mv:disabled { opacity: .32; cursor: default; }
+.ts-mv svg.i { width: 18px; height: 18px; }
+.ts-mv.up svg.i { transform: rotate(-90deg); }
+.ts-mv.dn svg.i { transform: rotate(90deg); }
+.ts-dock-acts { margin-top: 14px; }
 @media (max-width: 560px) {
-  .ts-dock-row { flex-wrap: wrap; gap: 8px; }
-  .ts-dock-btns { width: 100%; justify-content: flex-end; }
-  .ts-dock-btns .btn { flex: 1 1 0; min-width: 0; }
+  .ts-dock-sub { display: none; }
+  .ts-dock-row { gap: 8px; }
+  .ts-dock-num { width: 16px; }
 }
 
 /* ---------- toast & sheet ---------- */
@@ -1334,81 +1259,85 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
         </details>
       </section>
 
-      <!-- 主题商店 -->
+      <!-- 主题商店（Claude 12-16 重做：效果图是设备上真实拍的桌面，底栏跟着顺序实时变） -->
       <section class="view" data-view="themes" hidden>
         <div id="themeStoreListView">
-          <div class="card">
-            <div class="ts-store-hd">
-              <div>
-                <div class="ts-store-title">
-                  <h2>大屏主题商店</h2>
-                  <span class="pill ok" id="themeStoreCurPill"><i></i>加载中…</span>
-                </div>
-                <p class="muted small" style="margin:6px 0 0">直观预览每套大屏桌面在横/竖屏与深/浅色下的实机效果；点击进入单套主题可单独定制该主题的功能按钮顺序。</p>
+          <div class="ts-store-hd">
+            <div>
+              <div class="ts-store-title">
+                <h2>大屏主题商店</h2>
+                <span class="pill ok" id="themeStoreCurPill"><i></i>加载中…</span>
               </div>
-              <div class="ts-preview-ctls">
-                <div class="ts-seg" id="tsGlobalOrientSeg" role="group" aria-label="预览方向">
-                  <button type="button" class="on" data-ts-orient="land">横屏</button>
-                  <button type="button" data-ts-orient="port">竖屏</button>
-                </div>
-                <div class="ts-seg" id="tsGlobalToneSeg" role="group" aria-label="预览配色">
-                  <button type="button" class="on" data-ts-tone="dark">深色</button>
-                  <button type="button" data-ts-tone="light">浅色</button>
-                </div>
+              <p class="muted small ts-store-lead">效果图是在设备上真实拍下来的（内容是示例）。点开主题能看横屏、竖屏和深色、浅色四种样子，也能调整底栏图标的顺序。</p>
+            </div>
+            <div class="ts-preview-ctls">
+              <div class="ts-seg" id="tsGlobalToneSeg" role="group" aria-label="效果图配色">
+                <button type="button" class="on" data-ts-tone="dark">深色</button>
+                <button type="button" data-ts-tone="light">浅色</button>
               </div>
             </div>
-            <div class="ts-grid" id="themeCardGrid"></div>
           </div>
+          <div class="ts-grid" id="themeCardGrid"></div>
+          <p class="ts-more">更多主题还在做，上架后会出现在这里。</p>
         </div>
 
         <div id="themeDetailView" hidden>
           <div class="ts-detail-hd">
-            <button class="btn sm" type="button" id="btnThemeBack"><svg class="i s"><use href="#i-back"/></svg>返回主题商店</button>
-            <h2 id="themeDetailName" style="margin:0;font-size:18px">主题配置</h2>
-            <span class="pill ok" id="themeDetailPill"><i></i>当前使用</span>
-            <button class="btn solid sm" type="button" id="btnThemeActivate" hidden style="margin-left:auto">启用此主题</button>
+            <button class="btn sm" type="button" id="btnThemeBack"><svg class="i s"><use href="#i-back"/></svg>主题商店</button>
+            <h2 id="themeDetailName">主题</h2>
+            <span class="pill ok" id="themeDetailPill"><i></i>正在用</span>
+            <button class="btn solid sm" type="button" id="btnThemeActivate" hidden style="margin-left:auto">换上这个主题</button>
           </div>
 
           <div class="ts-studio">
             <div class="ts-studio-left">
               <div class="card">
-                <div class="card-hd" style="flex-wrap:wrap;gap:8px">
-                  <h2>实机效果实时预览</h2>
-                  <div class="ts-preview-ctls" style="margin-left:auto">
-                    <div class="ts-seg" id="tsDetailOrientSeg" role="group" aria-label="详情预览方向">
+                <div class="card-hd">
+                  <h2>装上以后的样子</h2>
+                  <div class="ts-preview-ctls">
+                    <div class="ts-seg" id="tsDetailOrientSeg" role="group" aria-label="屏幕方向">
                       <button type="button" class="on" data-ts-orient="land">横屏</button>
                       <button type="button" data-ts-orient="port">竖屏</button>
                     </div>
-                    <div class="ts-seg" id="tsDetailToneSeg" role="group" aria-label="详情预览配色">
+                    <div class="ts-seg" id="tsDetailToneSeg" role="group" aria-label="配色">
                       <button type="button" class="on" data-ts-tone="dark">深色</button>
                       <button type="button" data-ts-tone="light">浅色</button>
                     </div>
                   </div>
                 </div>
-                <div class="ts-detail-stage" id="themeDetailStage"></div>
-                <p class="ts-desc" id="themeDetailDesc" style="margin-top:12px"></p>
-                <div class="ts-tags" id="themeDetailTags" style="margin-top:8px"></div>
+                <div class="ts-detail-stage" id="themeDetailStage">
+                  <div class="ts-dev land" id="themeDetailDev"><div class="ts-scr" id="themeDockPreview" role="img" aria-label="装机效果预览"></div></div>
+                </div>
+                <div class="ts-vars" id="themeVariantRow" role="group" aria-label="四种样子"></div>
+                <p class="ts-shot-note">在设备上真实拍的，内容是示例；装上后显示你家的天气、日历、音乐和留言。底栏图标跟着右边排的顺序实时变。</p>
               </div>
             </div>
 
             <div class="ts-studio-right">
               <div class="card" id="themeDockCard">
                 <div class="card-hd">
-                  <h2>底栏功能按钮顺序</h2>
-                  <span class="pill warn" id="themeDockDirtyPill" hidden><i></i>有改动未保存</span>
-                  <button class="btn sm" type="button" id="btnThemeDockReset" style="margin-left:auto">恢复默认</button>
+                  <h2>底栏图标顺序</h2>
+                  <span class="pill warn" id="themeDockDirtyPill" hidden><i></i>还没保存</span>
                 </div>
-                <p class="muted small" style="margin:6px 0 0">支持拖拽左侧手柄或点击「上移 / 下移」调整本主题底栏按钮顺序，左侧大屏预览会同步实时变化；关闭的插件会自动跳过不占位。</p>
-                <div class="ts-dock-preview" id="themeDockPreview"></div>
+                <p class="muted small" style="margin:6px 0 0">从左到右排。按住左边的把手上下拖，或者点右边的箭头；没开启的功能在大屏上不显示，也不占位置。</p>
+                <div class="ts-dock-live" aria-hidden="true"><div class="ts-strip land" id="themeDockLive"><div class="ts-scr" id="themeDockLiveScr"></div></div></div>
                 <div class="ts-dock-list" id="themeDockList"></div>
-                <div class="act-bar" style="margin-top:14px">
-                  <button class="btn solid sm" type="button" id="btnThemeDockSave"><svg class="i s"><use href="#i-check"/></svg>保存并同步到大屏</button>
-                  <span class="muted small">大屏约 2～4 秒内自动刷新，无需重启。</span>
+                <div class="act-bar ts-dock-acts">
+                  <button class="btn solid sm" type="button" id="btnThemeDockSave"><svg class="i s"><use href="#i-check"/></svg>保存到大屏</button>
+                  <button class="btn sm" type="button" id="btnThemeDockReset"><svg class="i s"><use href="#i-undo"/></svg>排回默认顺序</button>
+                  <span class="muted small">保存后大屏 2～4 秒内换好，不用重启。</span>
                 </div>
               </div>
 
               <div class="card" id="themeNoCustomNote" hidden>
-                <p class="muted small" style="margin:0">当前主题采用固定布局，暂无可调整的功能按钮项。</p>
+                <p class="muted small" style="margin:0">这套主题的布局是固定的，没有可以调整的底栏图标。</p>
+              </div>
+
+              <div class="card" id="themeAboutCard">
+                <div class="card-hd"><h2>这套主题有什么</h2><span class="sub" id="themeDetailVer"></span></div>
+                <p class="ts-desc" id="themeDetailDesc" style="margin-top:8px"></p>
+                <ul class="ts-feats" id="themeDetailFeats" style="margin-top:12px"></ul>
+                <div class="ts-tags" id="themeDetailTags" style="margin-top:12px"></div>
               </div>
             </div>
           </div>
@@ -1485,13 +1414,13 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
         <div id="pfPane-display" hidden>
           <div class="card">
             <div class="card-hd">
-              <h2>横竖屏适配模式</h2>
-              <span class="sub">专为横竖双屏设计</span>
+              <h2>照片怎么摆</h2>
+              <span class="sub">横屏、竖屏都适用；大屏上的「智能双拼」按钮也能切换</span>
             </div>
             <div class="pf-fit-grid" id="pfFitGrid">
-              <button type="button" class="pf-fit-opt" data-pffit="collage"><b>智能双拼（推荐）</b><span>横屏自动将两张竖图并排拼满，单张横图优雅居中 + 氛围衬底，不裁切人脸。</span></button>
-              <button type="button" class="pf-fit-opt" data-pffit="blur"><b>氛围柔光底衬</b><span>完整展示每一张照片，边缘自动填充同色柔光背景，永不裁边。</span></button>
-              <button type="button" class="pf-fit-opt" data-pffit="cover"><b>全屏铺满</b><span>无黑边铺满整块屏幕（会自动居中裁切多余边缘）。</span></button>
+              <button type="button" class="pf-fit-opt" data-pffit="collage"><b>智能双拼（推荐）</b><span>横屏时两张竖图并排、竖屏时两张横图上下拼满；单张照片只差一点就铺满，差得多就完整显示，空白用照片自己的柔光补上。</span></button>
+              <button type="button" class="pf-fit-opt" data-pffit="blur"><b>完整显示</b><span>每张照片都完整显示、不裁边，空白处用这张照片自己的柔光虚化补上。</span></button>
+              <button type="button" class="pf-fit-opt" data-pffit="cover"><b>全屏铺满</b><span>铺满整块屏幕没有空白，照片边缘会裁掉一些。</span></button>
             </div>
 
             <div class="pf-form-grid" style="margin-top:16px">
@@ -1520,8 +1449,8 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
             <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:14px">
               <label class="chk"><input type="checkbox" id="pfCfgClock"> 角落显示极简时钟与日期</label>
               <label class="chk"><input type="checkbox" id="pfCfgWx"> 角落叠加实时天气</label>
-              <label class="chk"><input type="checkbox" id="pfCfgCap"> 显示照片配字与拍摄年月</label>
-              <label class="chk"><input type="checkbox" id="pfCfgKb"> 开启轻柔慢推呼吸动效</label>
+              <label class="chk"><input type="checkbox" id="pfCfgCap"> 显示照片说明、拍摄日期和「那年今日」</label>
+              <label class="chk"><input type="checkbox" id="pfCfgKb"> 照片慢慢推近、拉远</label>
             </div>
 
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
@@ -9574,15 +9503,20 @@ function renderPlugins(data) {
   const cores = Array.isArray(data.core) ? data.core : [];
   $('plgCoreChips').innerHTML = cores.map(c => `<span class="chip" title="${esc(c.desc)}">${ico('lock')}${esc(c.name)}</span>`).join('');
 }
-/* ---------- 主题商店 ---------- */
+/* ---------- 主题商店 ----------
+   Claude 12-16 重做：效果图是在设备上真实拍下来的桌面（演示数据，横竖屏 × 深浅色四张，
+   admin/web/theme-<主题>-<land|port>-<dark|light>.webp）。每张图的下面多拼了一条默认顺序的底栏，
+   这里按你排的顺序把底栏图标一格一格从那条里取出来摆回屏幕上，所以预览和装上以后的大屏一样。
+   换了底栏的格子或样式，要用 rk36 重新拍图并改 _TS_SHOT_VER。 */
 let _themeStoreData = null;
 let _themeSelectedId = '';
 let _themeDraftOrder = [];
 let _themeBusy = false;
 let _themePrevOrient = 'land';
-let _themePrevTone = 'dark';
+let _themePrevTone = '';
 let _themeHighlightId = '';
 
+// 截图里没有的新功能，用后台自己的图标画一格（列表的图标没加载出来时也先显示它）
 const _TS_DOCK_ICONS = {
   xiaozhi: 'spark',
   muse: 'user',
@@ -9595,129 +9529,109 @@ const _TS_DOCK_ICONS = {
   tutor: 'photo',
   settings: 'gear',
 };
+const _TS_SHOT_VER = '1216';
+// 截图里底栏的顺序（主题默认顺序），测试会核对它和主题目录一致
+const _TS_SHOT_ORDER = ['xiaozhi', 'muse', 'music', 'photos', 'focus', 'tools', 'messages', 'server', 'tutor', 'settings'];
+// 位置都是大屏上的 CSS 像素。tiers：[至少几格, 间距, 圆角, 图标边长]，和大屏 .dock-10 / .dock-9 / .dock-row 一样
+const _TS_SHOT_GEO = {
+  land: { w: 1280, h: 800, dock: [18, 676, 1244, 112], inset: 16, ai: [35.5, 18, 48], tiers: [[10, 6, 20, 48], [9, 8, 22, 52], [1, 10, 24, 56]] },
+  port: { w: 800, h: 1280, dock: [16, 1156, 768, 112], inset: 18, ai: [15.6, 24, 42], tiers: [[10, 4, 16, 42], [9, 6, 20, 46], [1, 8, 24, 58]] },
+};
+const _TS_THEME_FEATURES = {
+  classic: ['大字时钟、农历和三天天气', '万年历：节假日和调休一眼看清', '音乐卡：封面、歌词和进度', '家庭留言和吃药提醒', '底栏功能入口，顺序可以自己排', '横屏竖屏自动切换，深色浅色都有'],
+};
+const _TS_GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></g></svg>';
+const _tsShotState = {};
+const _tsPc = v => (v * 100).toFixed(3) + '%';
 
-function _tsIconFg(hex) {
-  const m = String(hex || '').trim().match(/^#([0-9a-f]{6})$/i);
-  if (!m) return '#ffffff';
-  const n = parseInt(m[1], 16);
-  const lum = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
-  return lum > 152 ? '#0a101c' : '#ffffff';
+function _tsTone() {
+  if (!_themePrevTone) {
+    const t = document.documentElement.dataset.theme;
+    let light = t === 'light';
+    if (t !== 'light' && t !== 'dark') { try { light = matchMedia('(prefers-color-scheme: light)').matches; } catch (_) {} }
+    _themePrevTone = light ? 'light' : 'dark';
+  }
+  return _themePrevTone;
+}
+function _tsStyle(item) { return String((item && (item.preview_style || item.id)) || '').replace(/[^a-z0-9_]/g, ''); }
+function _tsShotUrl(item, o, t) { return `theme-${_tsStyle(item)}-${o}-${t}.webp?v=${_TS_SHOT_VER}`; }
+function _tsPreload(item) {
+  if (!_TS_PREVIEW_RENDERERS[_tsStyle(item)]) return;
+  ['land', 'port'].forEach(o => ['dark', 'light'].forEach(t => {
+    const u = _tsShotUrl(item, o, t);
+    if (_tsShotState[u]) return;
+    _tsShotState[u] = 'loading';
+    const im = new Image();
+    im.onload = () => { _tsShotState[u] = 'ok'; };
+    im.onerror = () => {
+      _tsShotState[u] = 'err';
+      if (_themeSelectedId) renderThemeDetail(); else renderThemeStoreList();
+    };
+    im.src = u;
+  }));
 }
 function _tsSyncPreviewSegs() {
   document.querySelectorAll('[data-ts-orient]').forEach(b => b.classList.toggle('on', b.dataset.tsOrient === _themePrevOrient));
   document.querySelectorAll('[data-ts-tone]').forEach(b => b.classList.toggle('on', b.dataset.tsTone === _themePrevTone));
 }
-function _tsBuildMiniCalendarHtml() {
-  const now = new Date();
-  const y = now.getFullYear(), m = now.getMonth(), today = now.getDate();
-  const firstDow = (new Date(y, m, 1).getDay() + 6) % 7; // Mon=0
-  const daysInMonth = new Date(y, m + 1, 0).getDate();
-  const prevDays = new Date(y, m, 0).getDate();
-  const totalCells = (firstDow + daysInMonth > 35) ? 42 : 35;
-  const cells = [];
-  for (let i = 0; i < totalCells; i++) {
-    const col = i % 7;
-    const isWe = col >= 5;
-    let dNum = 0, out = false, isToday = false;
-    if (i < firstDow) { dNum = prevDays - firstDow + i + 1; out = true; }
-    else if (i < firstDow + daysInMonth) { dNum = i - firstDow + 1; isToday = (dNum === today); }
-    else { dNum = i - firstDow - daysInMonth + 1; out = true; }
-    const cls = `ts-m-cd${isWe ? ' we' : ''}${out ? ' out' : ''}${isToday ? ' today' : ''}`;
-    cells.push(`<span class="${cls}">${dNum}</span>`);
-  }
-  return `<div class="ts-m-card">
-    <div class="ts-m-cal-hd"><span>${y}年${m + 1}月</span><span style="font-size:6px;color:var(--m-t3)">本月</span></div>
-    <div class="ts-m-cal-wk"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span class="we">六</span><span class="we">日</span></div>
-    <div class="ts-m-cal-grid">${cells.join('')}</div>
-  </div>`;
+// 主题的底栏：按 order（缺了用已保存的顺序）排好，草稿里漏掉的格子补在后面
+function _tsSlots(item, order) {
+  const all = Array.isArray(item && item.dock_slots) ? item.dock_slots : [];
+  const map = new Map(all.map(s => [s.id, s]));
+  const ids = Array.isArray(order) && order.length ? order : (item.dock_order || []);
+  const out = ids.map(id => map.get(id)).filter(Boolean);
+  all.forEach(s => { if (!out.includes(s)) out.push(s); });
+  return out;
 }
-function _tsRenderClassicMockup(orderedSlots, highlightId) {
-  const now = new Date();
-  const pad = x => String(x).padStart(2, '0');
-  const wk = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()];
-  const hhmm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  const dateStr = `${now.getMonth() + 1}月${now.getDate()}日 星期${wk}`;
-  const isPort = _themePrevOrient === 'port';
-  const isLight = _themePrevTone === 'light';
-  const visSlots = (orderedSlots || []).filter(s => s && s.visible);
-  const dockSlots = visSlots.length ? visSlots : (orderedSlots || []).slice(0, 6);
-
-  const heroHtml = `<div class="ts-m-card">
-    <div class="ts-m-hero-top">
-      <div style="min-width:0">
-        <div class="ts-m-clock">${hhmm}</div>
-        <div class="ts-m-date">${dateStr}</div>
-        <div class="ts-m-lunar"><span>农历参考</span><span class="ts-m-pill fest">节气提示</span></div>
-      </div>
-      <div class="ts-m-wx">
-        <div class="ts-m-wx-now"><span class="ts-m-sun"></span><span>22°</span></div>
-        <div class="ts-m-wx-sub"><span>晴</span><span class="ts-m-pill aq">优 28</span></div>
-        <div style="font-size:6px;color:var(--m-t3)">湿度 38% · 微风</div>
-      </div>
-    </div>
-    <div class="ts-m-days">
-      <div class="ts-m-day"><span>今天 晴</span><b>12~22°</b></div>
-      <div class="ts-m-day"><span>明天 阴</span><b>10~20°</b></div>
-      <div class="ts-m-day"><span>后天 晴</span><b>11~23°</b></div>
-    </div>
-  </div>`;
-
-  const calHtml = _tsBuildMiniCalendarHtml();
-
-  const musicHtml = `<div class="ts-m-card ts-m-music">
-    <div class="ts-m-art">${ico('music')}</div>
-    <div class="ts-m-mbody">
-      <div class="ts-m-mtitle">稻香 · 周杰伦</div>
-      <div class="ts-m-mlyr">还记得你说家是唯一的城堡</div>
-      <div class="ts-m-mbar"><i></i></div>
-    </div>
-    <div class="ts-m-mbtns">
-      <span class="ts-m-mbtn">${ico('prev')}</span>
-      <span class="ts-m-mbtn main">${ico('play')}</span>
-      <span class="ts-m-mbtn">${ico('next')}</span>
-    </div>
-  </div>`;
-
-  const sideHtml = `<div class="ts-m-card">
-    <div class="ts-m-side-hd"><i></i><span>家庭留言</span><span style="margin-left:auto;font-size:6px;color:var(--m-t3)">刚刚</span></div>
-    <div class="ts-m-side-txt">晚上 6 点半开饭，记得多喝温水，按时休息。</div>
-    <div class="ts-m-side-btns"><span class="ts-m-sbtn y">回复</span><span class="ts-m-sbtn">已读</span></div>
-  </div>`;
-
-  const upNextHtml = `<div class="ts-m-upnext">
-    <div><b>冬至</b><span>节气将至</span></div>
-    <div style="border-left:1px solid var(--m-line);padding-left:6px"><b>元旦</b><span>倒数提醒</span></div>
-  </div>`;
-
-  const dockHtml = `<div class="ts-m-dock">${dockSlots.map(s => {
-    const icName = _TS_DOCK_ICONS[s.id] || 'grid';
-    const hl = highlightId && s.id === highlightId ? ' hl' : '';
-    const bg = s.color || '#7c8cff';
-    const fg = _tsIconFg(bg);
-    return `<div class="ts-m-tile${hl}" title="${esc(s.title)}">
-      <span class="ts-m-tic" style="background:${esc(bg)};color:${fg}">${ico(icName)}</span>
-      <span class="ts-m-tlbl">${esc(s.title)}</span>
-    </div>`;
-  }).join('')}</div>`;
-
-  const inner = isPort
-    ? `${heroHtml}<div class="ts-m-row port-half">${sideHtml}${calHtml}</div>${upNextHtml}${musicHtml}${dockHtml}`
-    : `<div class="ts-m-row">${heroHtml}${calHtml}</div><div class="ts-m-row">${musicHtml}${sideHtml}</div>${dockHtml}`;
-
-  return `<div class="ts-hw${isPort ? ' port' : ''}" aria-label="经典桌面实机模拟预览">
-    <div class="ts-hw-spk" aria-hidden="true"></div>
-    <div class="ts-hw-bezel">
-      <span class="ts-hw-cam" aria-hidden="true"></span>
-      <div class="ts-scr${isPort ? ' port' : ''}${isLight ? ' light' : ''}">${inner}</div>
-    </div>
-  </div>`;
+// 把一块屏幕（.ts-scr）画成真机截图，底栏按 slots 的顺序摆；顺序变了只挪位置（有滑动动画）
+function _tsPaintClassic(scr, item, o, t, slots, hlId) {
+  const G = _TS_SHOT_GEO[o], url = _tsShotUrl(item, o, t);
+  const [dx, dy, dw, dh] = G.dock, SH = G.h + dh, n = slots.length;
+  const tier = G.tiers.find(x => n >= x[0]) || G.tiers[G.tiers.length - 1];
+  const gap = tier[1], rad = tier[2], t10 = G.tiers[0];
+  const w10 = (dw - 9 * t10[1]) / 10, r = tier[3] / t10[3];
+  const sw = w10 - 6, sh = dh - 2 * G.inset, cw = sw * r, ch = sh * r;
+  const tw = n ? (dw - (n - 1) * gap) / n : dw;
+  const err = _tsShotState[url] === 'err';
+  scr.className = `ts-scr ${o} ${t}`;
+  scr.style.backgroundImage = err ? 'none' : `url('${url}')`;
+  scr.style.backgroundSize = `100% ${_tsPc(SH / G.h)}`;
+  const key = [_tsStyle(item), o, t, err ? 'err' : 'ok', slots.map(s => s.id).sort().join(',')].join('|');
+  if (scr.dataset.key !== key) {
+    scr.dataset.key = key;
+    scr.innerHTML = err ? '<b class="ts-scr-msg">效果图没加载出来，刷新一下再看</b>' : slots.map(s => {
+      const k = _TS_SHOT_ORDER.indexOf(s.id);
+      const face = k >= 0
+        ? `<i class="ts-vs-face" style="left:${_tsPc((tw - cw) / 2 / tw)};top:${_tsPc((dh - ch) / 2 / dh)};width:${_tsPc(cw / tw)};height:${_tsPc(ch / dh)};background-image:url('${url}');background-size:${_tsPc(G.w / sw)} ${_tsPc(SH / sh)};background-position:${_tsPc((dx + k * (w10 + t10[1]) + 3) / (G.w - sw))} ${_tsPc((G.h + G.inset) / (SH - sh))}"></i>`
+        : `<i class="ts-vs-gen"><b style="background:${esc(s.color || '#7c8cff')}">${ico(_TS_DOCK_ICONS[s.id] || 'grid')}</b><em>${esc(s.title)}</em></i>`;
+      return `<span class="ts-vs-tile" data-vs-id="${esc(s.id)}" style="top:${_tsPc(dy / G.h)};width:${_tsPc(tw / G.w)};height:${_tsPc(dh / G.h)};border-radius:${_tsPc(rad / tw)} / ${_tsPc(rad / dh)}">${face}</span>`;
+    }).join('');
+  }
+  if (err) return;
+  const byId = {};
+  scr.querySelectorAll('.ts-vs-tile').forEach(el => { byId[el.dataset.vsId] = el; });
+  slots.forEach((s, j) => {
+    const el = byId[s.id];
+    if (!el) return;
+    el.style.left = _tsPc((dx + j * (tw + gap)) / G.w);
+    el.classList.toggle('hl', !!hlId && s.id === hlId);
+  });
+}
+function _tsPaintNone(scr, item, o, t) {
+  scr.className = `ts-scr ${o} ${t}`;
+  scr.style.backgroundImage = 'none';
+  scr.dataset.key = 'none';
+  scr.innerHTML = '<b class="ts-scr-msg">这套主题还没有效果图</b>';
 }
 const _TS_PREVIEW_RENDERERS = {
-  classic_grid: _tsRenderClassicMockup,
+  classic: _tsPaintClassic,
 };
-function _tsRenderThemeMockup(item, orderedSlots, highlightId) {
-  const fn = (item && _TS_PREVIEW_RENDERERS[item.preview_style]) || _tsRenderClassicMockup;
-  return fn(orderedSlots, highlightId);
+function _tsPaint(scr, item, o, t, slots, hlId) {
+  if (!scr || !item) return;
+  (_TS_PREVIEW_RENDERERS[_tsStyle(item)] || _tsPaintNone)(scr, item, o, t, slots, hlId);
+}
+function _tsFrameHtml(item, o, size, extra) {
+  return `<div class="ts-dev ${o}${size ? ' ' + size : ''}"><div class="ts-scr ${o}" data-ts-item="${esc(item.id)}" data-ts-o="${o}"${extra || ''}></div></div>`;
 }
 
 function _findThemeItem(tid) {
@@ -9736,39 +9650,127 @@ function renderThemeStoreList() {
   const d = _themeStoreData;
   const grid = $('themeCardGrid');
   if (!d || !grid) return;
+  const tone = _tsTone();
   _tsSyncPreviewSegs();
   const list = Array.isArray(d.themes) ? d.themes : [];
-  const activeItem = list.find(t => t.active) || list[0] || null;
-  if ($('themeStoreCurPill')) {
-    $('themeStoreCurPill').innerHTML = activeItem ? `<i></i>当前：${esc(activeItem.name)}` : '<i></i>就绪';
-  }
-  const cards = list.map(t => {
-    const tagsHtml = (t.tags || []).map(tag => `<span class="ts-tag">${esc(tag)}</span>`).join('');
-    const custCnt = (t.dock_slots || []).length;
-    const mockupHtml = _tsRenderThemeMockup(t, t.dock_slots || [], '');
-    const openLbl = (t.capabilities && t.capabilities.dock_order) ? '定制布局与按钮排序 →' : '查看主题详情 →';
-    return `<div class="ts-card${t.active ? ' active' : ''}" data-theme-card="${esc(t.id)}">
-      <div class="ts-stage">${mockupHtml}</div>
+  const activeItem = list.find(t => t.active) || null;
+  if ($('themeStoreCurPill')) $('themeStoreCurPill').innerHTML = activeItem ? `<i></i>正在用：${esc(activeItem.name)}` : '<i></i>就绪';
+  grid.innerHTML = list.map(t => {
+    const feats = _TS_THEME_FEATURES[_tsStyle(t)] || [];
+    const canDock = !!(t.capabilities && t.capabilities.dock_order);
+    const nVis = (t.dock_slots || []).filter(s => s.visible).length;
+    return `<article class="ts-card${t.active ? ' active' : ''}" data-theme-card="${esc(t.id)}">
+      <div class="ts-stage" data-theme-open="${esc(t.id)}" role="button" tabindex="0" aria-label="看「${esc(t.name)}」的效果">
+        ${_tsFrameHtml(t, 'land', '')}${_tsFrameHtml(t, 'port', 'sm')}
+      </div>
       <div class="ts-card-body">
         <div class="ts-hd">
-          <div class="ts-title">${esc(t.name)}${t.en_name ? `<span class="ts-en">${esc(t.en_name)} · v${esc(t.version || '1.0')}</span>` : ''}</div>
-          <span class="pill ${t.active ? 'ok' : ''}"><i></i>${t.active ? '当前使用' : (esc(t.badge) || '可用')}</span>
+          <div class="ts-title">${esc(t.name)}<span class="ts-en">${t.en_name ? esc(t.en_name) + ' · ' : ''}v${esc(t.version || '1.0')}</span></div>
+          <span class="pill${t.active ? ' ok' : ''}"><i></i>${t.active ? '正在用' : esc(t.badge || '可以换上')}</span>
         </div>
-        <p class="ts-desc">${esc(t.summary || '')}</p>
-        <div class="ts-tags">${tagsHtml}${custCnt ? `<span class="ts-tag">${custCnt} 项底栏按钮</span>` : ''}</div>
+        ${feats.length ? `<ul class="ts-feats">${feats.slice(0, 4).map(f => `<li>${ico('check')}<span>${esc(f)}</span></li>`).join('')}</ul>` : `<p class="ts-desc">${esc(t.summary || '')}</p>`}
         <div class="ts-acts">
-          <button class="btn solid sm" type="button" data-theme-open="${esc(t.id)}">${openLbl}</button>
-          ${!t.active ? `<button class="btn sm tint" type="button" data-theme-use="${esc(t.id)}">启用此主题</button>` : ''}
+          <button class="btn solid sm" type="button" data-theme-open="${esc(t.id)}">${canDock ? '看效果、排底栏' : '看效果'}</button>
+          ${t.active ? '' : `<button class="btn sm tint" type="button" data-theme-use="${esc(t.id)}">换上这个主题</button>`}
         </div>
+        ${canDock ? `<p class="muted small" style="margin:0">大屏底栏现在有 ${nVis} 个图标，${t.is_default_order ? '默认顺序' : '顺序是你排过的'}。</p>` : ''}
+      </div>
+    </article>`;
+  }).join('') || '<p class="muted">还没有可以用的主题。</p>';
+  grid.querySelectorAll('.ts-scr[data-ts-item]').forEach(scr => {
+    const it = _findThemeItem(scr.dataset.tsItem);
+    if (it) _tsPaint(scr, it, scr.dataset.tsO, tone, _tsSlots(it).filter(s => s.visible), '');
+  });
+}
+// 四种样子的小图（跟着草稿顺序一起变）
+function _tsRenderVariants(item, slots) {
+  const row = $('themeVariantRow');
+  if (!row) return;
+  const vars = [['land', 'dark', '横屏 · 深色'], ['land', 'light', '横屏 · 浅色'], ['port', 'dark', '竖屏 · 深色'], ['port', 'light', '竖屏 · 浅色']];
+  if (row.dataset.item !== item.id) {
+    row.dataset.item = item.id;
+    row.innerHTML = vars.map(([o, t, lbl]) => `<button type="button" class="ts-var" data-ts-var="${o}-${t}" aria-label="${lbl}">
+      <span class="ts-var-pic">${_tsFrameHtml(item, o, 'xs')}</span><span>${lbl}</span></button>`).join('');
+  }
+  const vis = slots.filter(s => s.visible);
+  row.querySelectorAll('[data-ts-var]').forEach(b => {
+    const [o, t] = b.dataset.tsVar.split('-');
+    b.classList.toggle('on', o === _themePrevOrient && t === _themePrevTone);
+    b.setAttribute('aria-pressed', String(o === _themePrevOrient && t === _themePrevTone));
+    _tsPaint(b.querySelector('.ts-scr'), item, o, t, vis, '');
+  });
+}
+// 顺序变了以后：大预览、四张小图、手机上的底栏条、序号、按钮和「还没保存」一起更新（不重建列表，拖动不会断）
+function _tsAfterDraftChange() {
+  const item = _findThemeItem(_themeSelectedId);
+  if (!item) return;
+  const tone = _tsTone(), o = _themePrevOrient;
+  const slots = _tsSlots(item, _themeDraftOrder), vis = slots.filter(s => s.visible);
+  if ($('themeDetailDev')) $('themeDetailDev').className = `ts-dev ${o}`;
+  _tsPaint($('themeDockPreview'), item, o, tone, vis, _themeHighlightId);
+  if ($('themeDockLive')) $('themeDockLive').className = `ts-strip ${o}`;
+  _tsPaint($('themeDockLiveScr'), item, o, tone, vis, _themeHighlightId);
+  _tsRenderVariants(item, slots);
+  const list = $('themeDockList');
+  if (list) {
+    const rows = [...list.querySelectorAll('.ts-dock-row')];
+    let pos = 0;
+    rows.forEach((r, idx) => {
+      const s = slots.find(x => x.id === r.dataset.dockId);
+      r.dataset.dockPos = String(idx);
+      r.classList.toggle('hl', !!_themeHighlightId && r.dataset.dockId === _themeHighlightId);
+      const num = r.querySelector('.ts-dock-num');
+      if (num) num.textContent = s && s.visible ? String(++pos) : '';
+      r.querySelectorAll('[data-dock-move]').forEach(b => {
+        b.dataset.dockIdx = String(idx);
+        b.disabled = _themeBusy || (b.dataset.dockMove === '-1' ? idx === 0 : idx === rows.length - 1);
+      });
+    });
+  }
+  const dirty = _themeDraftDirty(item);
+  if ($('themeDockDirtyPill')) $('themeDockDirtyPill').hidden = !dirty;
+  if ($('btnThemeDockSave')) {
+    $('btnThemeDockSave').disabled = _themeBusy || !dirty;
+    $('btnThemeDockSave').innerHTML = '<svg class="i s"><use href="#i-check"/></svg>' + (_themeBusy ? '保存中…' : '保存到大屏');
+  }
+  if ($('btnThemeDockReset')) {
+    const isDef = Array.isArray(item.default_dock_order) && _themeDraftOrder.join(',') === item.default_dock_order.join(',');
+    $('btnThemeDockReset').disabled = _themeBusy || isDef;
+  }
+}
+function _tsRenderDockList(item, slots) {
+  const list = $('themeDockList');
+  if (!list) return;
+  const G = _TS_SHOT_GEO.land, url = _tsShotUrl(item, 'land', _tsTone());
+  const t10 = G.tiers[0], w10 = (G.dock[2] - 9 * t10[1]) / 10, S = 40 / G.ai[2];
+  const shot = _TS_PREVIEW_RENDERERS[_tsStyle(item)] && _tsShotState[url] !== 'err';
+  list.innerHTML = slots.map(s => {
+    const k = _TS_SHOT_ORDER.indexOf(s.id);
+    const crop = shot && k >= 0
+      ? `<i style="background-image:url('${url}');background-size:${(G.w * S).toFixed(2)}px ${((G.h + G.dock[3]) * S).toFixed(2)}px;background-position:${(-(G.dock[0] + k * (w10 + t10[1]) + G.ai[0]) * S).toFixed(2)}px ${(-(G.h + G.ai[1]) * S).toFixed(2)}px"></i>`
+      : '';
+    const bg = s.color || '#7c8cff';
+    return `<div class="ts-dock-row${s.visible ? '' : ' dim'}" data-dock-id="${esc(s.id)}">
+      <button type="button" class="ts-dock-grip" aria-label="拖动「${esc(s.title)}」" title="按住上下拖">${_TS_GRIP}</button>
+      <span class="ts-dock-num"></span>
+      <span class="ts-dock-ic" style="background:${esc(bg)};color:${_tsIconFg(bg)}">${ico(_TS_DOCK_ICONS[s.id] || 'grid')}${crop}</span>
+      <div class="ts-dock-info">
+        <div class="ts-dock-name">${esc(s.title)}${s.visible ? '' : '<span class="ts-dock-off">没开启，不显示</span>'}</div>
+        <div class="ts-dock-sub">${esc(s.desc || '')}</div>
+      </div>
+      <div class="ts-dock-btns">
+        <button class="ts-mv up" type="button" data-dock-move="-1" aria-label="「${esc(s.title)}」往前挪">${ico('chev')}</button>
+        <button class="ts-mv dn" type="button" data-dock-move="1" aria-label="「${esc(s.title)}」往后挪">${ico('chev')}</button>
       </div>
     </div>`;
-  });
-  cards.push(`<div class="ts-card coming">
-    <div class="ts-coming-frame">${ico('plus')}</div>
-    <div style="font-size:15px;font-weight:700;color:var(--text)">更多桌面主题规划中</div>
-    <p class="ts-desc" style="max-width:260px">后续设计的极简时钟、照片相框、桌搭仪表盘等主题都会上架到这里，每套主题支持独立的功能按钮与专属配置。</p>
-  </div>`);
-  grid.innerHTML = cards.join('');
+  }).join('');
+}
+function _tsIconFg(hex) {
+  const m = String(hex || '').trim().match(/^#([0-9a-f]{6})$/i);
+  if (!m) return '#ffffff';
+  const n = parseInt(m[1], 16);
+  const lum = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+  return lum > 152 ? '#0a101c' : '#ffffff';
 }
 function renderThemeDetail() {
   const item = _findThemeItem(_themeSelectedId);
@@ -9776,76 +9778,34 @@ function renderThemeDetail() {
     closeThemeDetail(true);
     return;
   }
+  _tsTone();
   _tsSyncPreviewSegs();
   if ($('themeStoreListView')) $('themeStoreListView').hidden = true;
   if ($('themeDetailView')) $('themeDetailView').hidden = false;
-  if ($('themeDetailName')) $('themeDetailName').textContent = `${item.name}${item.en_name ? ' · ' + item.en_name : ''}`;
+  if ($('themeDetailName')) $('themeDetailName').textContent = item.name;
   if ($('themeDetailPill')) {
     $('themeDetailPill').className = item.active ? 'pill ok' : 'pill';
-    $('themeDetailPill').innerHTML = item.active ? '<i></i>当前使用' : '<i></i>未启用';
+    $('themeDetailPill').innerHTML = item.active ? '<i></i>正在用' : '<i></i>还没换上';
   }
   if ($('btnThemeActivate')) {
     $('btnThemeActivate').hidden = !!item.active;
     $('btnThemeActivate').disabled = _themeBusy;
   }
+  if ($('themeDetailVer')) $('themeDetailVer').textContent = `${item.en_name ? item.en_name + ' · ' : ''}v${item.version || '1.0'}`;
   if ($('themeDetailDesc')) $('themeDetailDesc').textContent = item.summary || '';
+  if ($('themeDetailFeats')) {
+    const feats = _TS_THEME_FEATURES[_tsStyle(item)] || [];
+    $('themeDetailFeats').hidden = !feats.length;
+    $('themeDetailFeats').innerHTML = feats.map(f => `<li>${ico('check')}<span>${esc(f)}</span></li>`).join('');
+  }
   if ($('themeDetailTags')) {
     $('themeDetailTags').innerHTML = (item.tags || []).map(tag => `<span class="ts-tag">${esc(tag)}</span>`).join('');
   }
   const canDock = !!(item.capabilities && item.capabilities.dock_order && Array.isArray(item.dock_slots) && item.dock_slots.length);
   if ($('themeDockCard')) $('themeDockCard').hidden = !canDock;
   if ($('themeNoCustomNote')) $('themeNoCustomNote').hidden = canDock;
-
-  const slotMap = new Map();
-  (item.dock_slots || []).forEach(s => slotMap.set(s.id, s));
-  const orderedSlots = _themeDraftOrder.map(id => slotMap.get(id)).filter(Boolean);
-  const previewSlots = orderedSlots.length ? orderedSlots : (item.dock_slots || []);
-  if ($('themeDetailStage')) {
-    $('themeDetailStage').innerHTML = _tsRenderThemeMockup(item, previewSlots, _themeHighlightId);
-  }
-  if (!canDock) return;
-
-  const dirty = _themeDraftDirty(item);
-  if ($('themeDockDirtyPill')) $('themeDockDirtyPill').hidden = !dirty;
-  if ($('btnThemeDockSave')) {
-    $('btnThemeDockSave').disabled = _themeBusy || !dirty;
-    $('btnThemeDockSave').innerHTML = '<svg class="i s"><use href="#i-check"/></svg>' + (_themeBusy ? '保存中…' : '保存并同步到大屏');
-  }
-  if ($('btnThemeDockReset')) {
-    const isDef = Array.isArray(item.default_dock_order) && _themeDraftOrder.join(',') === item.default_dock_order.join(',');
-    $('btnThemeDockReset').disabled = _themeBusy || isDef;
-  }
-  if ($('themeDockPreview')) {
-    const vis = orderedSlots.filter(s => s.visible);
-    $('themeDockPreview').innerHTML = vis.length
-      ? vis.map(s => `<span class="ts-dock-chip"><i class="ts-dock-swatch" style="background:${esc(s.color)}"></i>${esc(s.title)}</span>`).join('')
-      : '<span class="muted small">当前无已开启的底栏插件</span>';
-  }
-  if ($('themeDockList')) {
-    $('themeDockList').innerHTML = orderedSlots.map((s, idx) => {
-      const first = idx === 0;
-      const last = idx === orderedSlots.length - 1;
-      const icName = _TS_DOCK_ICONS[s.id] || 'grid';
-      const bg = s.color || '#7c8cff';
-      const fg = _tsIconFg(bg);
-      const badge = s.visible
-        ? '<span class="pill ok"><i></i>主页显示</span>'
-        : '<span class="pill warn" title="插件未开启 · 暂不显示"><i></i>未开启</span>';
-      return `<div class="ts-dock-row${s.visible ? '' : ' dim'}" data-dock-id="${esc(s.id)}" data-dock-pos="${idx}" draggable="${_themeBusy ? 'false' : 'true'}">
-        <span class="ts-dock-grip" title="按住上下拖动排序" aria-hidden="true">⋮⋮</span>
-        <span class="ts-dock-num">${idx + 1}</span>
-        <span class="ts-dock-ic" style="background:${esc(bg)};color:${fg}">${ico(icName)}</span>
-        <div class="ts-dock-info">
-          <div class="ts-dock-name">${esc(s.title)} ${badge}</div>
-          <div class="ts-dock-sub">${esc(s.desc || '')}</div>
-        </div>
-        <div class="ts-dock-btns">
-          <button class="btn sm" type="button" data-dock-move="-1" data-dock-idx="${idx}" ${first || _themeBusy ? 'disabled' : ''}>↑ 上移</button>
-          <button class="btn sm" type="button" data-dock-move="1" data-dock-idx="${idx}" ${last || _themeBusy ? 'disabled' : ''}>↓ 下移</button>
-        </div>
-      </div>`;
-    }).join('');
-  }
+  if (canDock) _tsRenderDockList(item, _tsSlots(item, _themeDraftOrder));
+  _tsAfterDraftChange();
 }
 function openThemeDetail(tid) {
   const item = _findThemeItem(tid);
@@ -9853,11 +9813,13 @@ function openThemeDetail(tid) {
   _themeSelectedId = item.id;
   _themeHighlightId = '';
   _themeDraftOrder = Array.isArray(item.dock_order) ? [...item.dock_order] : [];
+  _tsPreload(item);
   renderThemeDetail();
+  try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch (_) {}
 }
 function closeThemeDetail(force) {
   if (!force && _themeHasUnsaved()) {
-    if (!confirm('底栏按钮顺序有未保存改动，确定放弃并返回吗？')) return;
+    if (!confirm('底栏图标的顺序改了还没保存，确定不要了、回到主题商店吗？')) return;
   }
   _themeSelectedId = '';
   _themeHighlightId = '';
@@ -9870,6 +9832,7 @@ async function loadThemes(silent) {
   try {
     const j = await api('api/themes', { noEtag: true, timeout: 10000 });
     _themeStoreData = j;
+    (Array.isArray(j.themes) ? j.themes : []).forEach(_tsPreload);
     if (_themeSelectedId) {
       const curItem = _findThemeItem(_themeSelectedId);
       if (curItem) {
@@ -9903,82 +9866,102 @@ async function saveThemePatch(patch) {
     } else {
       renderThemeStoreList();
     }
-    toast(j.message || '主题设置已保存');
+    toast(j.message || '已保存，大屏 2～4 秒内换好');
   } catch (e) {
     _themeBusy = false;
     if (_themeSelectedId) renderThemeDetail();
-    toast('保存主题设置失败：' + e.message);
+    toast('保存失败：' + e.message);
   }
 }
 document.querySelector('[data-view="themes"]')?.addEventListener('click', e => {
   const oBtn = e.target.closest('[data-ts-orient]');
-  if (oBtn) {
-    _themePrevOrient = oBtn.dataset.tsOrient === 'port' ? 'port' : 'land';
-    if (_themeSelectedId) renderThemeDetail();
-    else renderThemeStoreList();
-    return;
-  }
   const tBtn = e.target.closest('[data-ts-tone]');
-  if (tBtn) {
-    _themePrevTone = tBtn.dataset.tsTone === 'light' ? 'light' : 'dark';
-    if (_themeSelectedId) renderThemeDetail();
-    else renderThemeStoreList();
+  const vBtn = e.target.closest('[data-ts-var]');
+  if (!oBtn && !tBtn && !vBtn) return;
+  if (oBtn) _themePrevOrient = oBtn.dataset.tsOrient === 'port' ? 'port' : 'land';
+  if (tBtn) _themePrevTone = tBtn.dataset.tsTone === 'light' ? 'light' : 'dark';
+  if (vBtn) {
+    const [o, t] = vBtn.dataset.tsVar.split('-');
+    _themePrevOrient = o === 'port' ? 'port' : 'land';
+    _themePrevTone = t === 'light' ? 'light' : 'dark';
   }
+  if (_themeSelectedId) renderThemeDetail();
+  else renderThemeStoreList();
 });
 $('themeCardGrid')?.addEventListener('click', e => {
-  const openBtn = e.target.closest('[data-theme-open]');
-  if (openBtn) { openThemeDetail(openBtn.dataset.themeOpen); return; }
   const useBtn = e.target.closest('[data-theme-use]');
-  if (useBtn) { saveThemePatch({ active_theme: useBtn.dataset.themeUse }); }
+  if (useBtn) { saveThemePatch({ active_theme: useBtn.dataset.themeUse }); return; }
+  const openEl = e.target.closest('[data-theme-open]');
+  if (openEl) openThemeDetail(openEl.dataset.themeOpen);
+});
+$('themeCardGrid')?.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const st = e.target.closest('.ts-stage[data-theme-open]');
+  if (!st || e.target !== st) return;
+  e.preventDefault();
+  openThemeDetail(st.dataset.themeOpen);
 });
 $('btnThemeBack')?.addEventListener('click', () => closeThemeDetail(false));
 $('btnThemeActivate')?.addEventListener('click', () => {
   if (_themeSelectedId) saveThemePatch({ active_theme: _themeSelectedId });
 });
-let _tsDragIdx = -1;
-$('themeDockList')?.addEventListener('dragstart', e => {
-  if (_themeBusy) { e.preventDefault(); return; }
-  const row = e.target.closest('.ts-dock-row');
-  if (!row) return;
-  _tsDragIdx = Number(row.dataset.dockPos);
-  row.classList.add('dragging');
-  try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(_tsDragIdx)); } catch (_) {}
-});
-$('themeDockList')?.addEventListener('dragover', e => {
-  if (_tsDragIdx < 0) return;
-  const row = e.target.closest('.ts-dock-row');
-  if (!row) return;
-  e.preventDefault();
-  document.querySelectorAll('#themeDockList .ts-dock-row.drag-over').forEach(x => { if (x !== row) x.classList.remove('drag-over'); });
-  if (Number(row.dataset.dockPos) !== _tsDragIdx) row.classList.add('drag-over');
-});
-$('themeDockList')?.addEventListener('dragleave', e => {
-  const row = e.target.closest('.ts-dock-row');
-  if (row) row.classList.remove('drag-over');
-});
-$('themeDockList')?.addEventListener('drop', e => {
-  const row = e.target.closest('.ts-dock-row');
-  document.querySelectorAll('#themeDockList .ts-dock-row.drag-over, #themeDockList .ts-dock-row.dragging').forEach(x => x.classList.remove('drag-over', 'dragging'));
-  const from = _tsDragIdx;
-  _tsDragIdx = -1;
-  if (!row || from < 0 || _themeBusy) return;
-  e.preventDefault();
-  const to = Number(row.dataset.dockPos);
-  if (!Number.isInteger(to) || to === from || to < 0 || to >= _themeDraftOrder.length) return;
-  const next = [..._themeDraftOrder];
-  const [movedId] = next.splice(from, 1);
-  next.splice(to, 0, movedId);
-  _themeDraftOrder = next;
-  _themeHighlightId = movedId;
+// 拖动排序：按住把手上下拖，手机和电脑一样。被拖的那一行一直留在原处的 DOM 里（只挪旁边的行），手指的捕获不会断
+let _tsDrag = null;
+function _tsDragMove(e) {
+  if (!_tsDrag || e.pointerId !== _tsDrag.pid) return;
+  if (e.cancelable) e.preventDefault();
+  const list = $('themeDockList'), row = _tsDrag.row;
+  if (!list || !row.isConnected) return;
+  const y = e.clientY;
+  let moved = false, nx = row.nextElementSibling, pv = row.previousElementSibling;
+  while (nx) {
+    const b = nx.getBoundingClientRect();
+    if (y <= b.top + b.height / 2) break;
+    list.insertBefore(nx, row); moved = true; nx = row.nextElementSibling;
+  }
+  while (!moved && pv) {
+    const b = pv.getBoundingClientRect();
+    if (y >= b.top + b.height / 2) break;
+    list.insertBefore(pv, row.nextElementSibling); moved = true; pv = row.previousElementSibling;
+  }
+  if (y < 72) window.scrollBy(0, -14);
+  else if (y > window.innerHeight - 72) window.scrollBy(0, 14);
+  if (moved) {
+    _themeDraftOrder = [...list.querySelectorAll('.ts-dock-row')].map(r => r.dataset.dockId);
+    _tsAfterDraftChange();
+  }
+}
+function _tsDragEnd(e) {
+  if (!_tsDrag || (e && e.pointerId !== _tsDrag.pid)) return;
+  window.removeEventListener('pointermove', _tsDragMove);
+  window.removeEventListener('pointerup', _tsDragEnd);
+  window.removeEventListener('pointercancel', _tsDragEnd);
+  _tsDrag = null;
   renderThemeDetail();
-});
-$('themeDockList')?.addEventListener('dragend', () => {
-  _tsDragIdx = -1;
-  document.querySelectorAll('#themeDockList .ts-dock-row.drag-over, #themeDockList .ts-dock-row.dragging').forEach(x => x.classList.remove('drag-over', 'dragging'));
+}
+$('themeDockList')?.addEventListener('pointerdown', e => {
+  const grip = e.target.closest('.ts-dock-grip');
+  if (!grip || _themeBusy || _tsDrag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  const row = grip.closest('.ts-dock-row');
+  if (!row) return;
+  e.preventDefault();
+  _tsDrag = { pid: e.pointerId, row };
+  try { grip.setPointerCapture(e.pointerId); } catch (_) {}
+  row.classList.add('dragging');
+  _themeHighlightId = row.dataset.dockId;
+  _tsAfterDraftChange();
+  window.addEventListener('pointermove', _tsDragMove, { passive: false });
+  window.addEventListener('pointerup', _tsDragEnd);
+  window.addEventListener('pointercancel', _tsDragEnd);
 });
 $('themeDockList')?.addEventListener('click', e => {
   const btn = e.target.closest('[data-dock-move]');
-  if (!btn || _themeBusy) return;
+  if (!btn) {
+    const row = e.target.closest('.ts-dock-row');
+    if (row && !e.target.closest('.ts-dock-grip')) { _themeHighlightId = row.dataset.dockId; _tsAfterDraftChange(); }
+    return;
+  }
+  if (_themeBusy) return;
   const idx = Number(btn.dataset.dockIdx);
   const delta = Number(btn.dataset.dockMove);
   const target = idx + delta;
@@ -9999,11 +9982,12 @@ $('btnThemeDockSave')?.addEventListener('click', () => {
   saveThemePatch({ theme_id: _themeSelectedId, dock_order: _themeDraftOrder });
 });
 $('btnThemeDockReset')?.addEventListener('click', () => {
-  if (!_themeSelectedId) return;
   const item = _findThemeItem(_themeSelectedId);
-  if (!item) return;
-  if (!confirm(`确认将「${item.name}」的底栏按钮恢复为默认顺序吗？`)) return;
-  saveThemePatch({ theme_id: _themeSelectedId, reset_dock_order: true });
+  if (!item || !Array.isArray(item.default_dock_order)) return;
+  _themeDraftOrder = [...item.default_dock_order];
+  _themeHighlightId = '';
+  renderThemeDetail();
+  toast(_themeDraftDirty(item) ? '已排回默认顺序，点「保存到大屏」才生效' : '已经是默认顺序了');
 });
 
 async function loadPlugins() {
