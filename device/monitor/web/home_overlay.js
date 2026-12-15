@@ -268,7 +268,43 @@
   #tsSaverLayer.guard{visibility:visible;pointer-events:auto;z-index:9995}
   #tsSaverLayer.blank-dim{transition:none}
   #tsSaverLayer[data-style="flip"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
+  #tsSaverLayer[data-style="photo"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
   #tsSaverLayer[data-style="black"] .ts-sv-stage{display:none!important}
+  #tsSaverLayer[data-style="photo"].has-photos .ts-sv-stage{display:none!important}
+  #tsSaverLayer[data-style="photo"]:not(.has-photos) .ts-sv-flip{display:flex;justify-content:space-between}
+  html.ts-portrait #tsSaverLayer[data-style="photo"]:not(.has-photos){--sv-w:664px;--sv-dw:236px;--sv-dh:370px;--sv-dg:26px;--sv-cw:664px;--sv-ch:486px}
+  html.ts-portrait #tsSaverLayer[data-style="photo"]:not(.has-photos) .ts-sv-flip{flex-direction:column;gap:26px}
+  .ts-sv-photo{position:absolute;inset:0;z-index:1;display:none;background:#080a0f;overflow:hidden}
+  #tsSaverLayer[data-style="photo"].has-photos .ts-sv-photo{display:block}
+  #tsSaverLayer.night .ts-sv-photo::after{content:"";position:absolute;inset:0;z-index:6;pointer-events:none;background:rgba(0,0,0,.44)}
+  #tsSaverLayer.blank-dim .ts-sv-photo{opacity:.42}
+  #tsSaverLayer.blank-dim.night-dim .ts-sv-photo{opacity:.28}
+  .ts-svp-layer{position:absolute;inset:0;opacity:0;transition:opacity .85s ease;overflow:hidden;display:flex;align-items:center;justify-content:center}
+  .ts-svp-layer.active{opacity:1;z-index:2}
+  .ts-svp-layer.leaving{opacity:0;z-index:1}
+  .ts-svp-bg{position:absolute;inset:0}
+  .ts-svp-single{position:relative;z-index:2;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .ts-svp-single img{max-width:100%;max-height:100%;object-fit:contain;display:block;border-radius:6px;box-shadow:0 12px 32px rgba(0,0,0,.48)}
+  .ts-svp-single.cover img{width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;border-radius:0;box-shadow:none}
+  .ts-svp-pair{position:relative;z-index:2;width:100%;height:100%;padding:18px;display:flex;gap:16px;align-items:center;justify-content:center}
+  .ts-svp-pair.vertical{flex-direction:column}
+  .ts-svp-slot{flex:1 1 0;width:100%;height:100%;min-width:0;min-height:0;border-radius:16px;overflow:hidden;background:rgba(12,15,22,.6);box-shadow:0 12px 28px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.09)}
+  .ts-svp-slot img{width:100%;height:100%;object-fit:cover;display:block}
+  @keyframes tsSvpKb{0%{transform:scale(1)}100%{transform:scale(1.05)}}
+  #tsSaverLayer.on .ts-sv-photo.kb .ts-svp-layer.active img{animation:tsSvpKb 18s ease-out forwards}
+  #tsSaverLayer:not(.on) .ts-sv-photo img,#tsSaverLayer.blank-dim .ts-sv-photo img{animation:none!important}
+  .ts-svp-scrim{position:absolute;left:0;right:0;bottom:0;height:210px;z-index:4;pointer-events:none;background:linear-gradient(180deg,rgba(0,0,0,0) 0%,rgba(0,0,0,.58) 100%)}
+  .ts-svp-hud{position:absolute;left:32px;right:32px;bottom:26px;z-index:5;display:flex;align-items:flex-end;justify-content:space-between;gap:18px;pointer-events:none;transform:translate3d(var(--sv-dx,0px),var(--sv-dy,0px),0);transition:transform .65s ease}
+  .ts-svp-cl{display:flex;flex-direction:column;gap:4px;text-shadow:0 2px 14px rgba(0,0,0,.78)}
+  .ts-svp-t{font-size:66px;line-height:70px;font-weight:700;letter-spacing:-1px;font-variant-numeric:tabular-nums;color:#fff}
+  .ts-svp-m{display:flex;align-items:center;gap:14px;font-size:20px;line-height:26px;color:rgba(255,255,255,.88)}
+  .ts-svp-cr{max-width:520px;display:flex;flex-direction:column;align-items:flex-end;gap:6px;text-align:right;text-shadow:0 2px 12px rgba(0,0,0,.78)}
+  .ts-svp-cap{font-size:24px;line-height:32px;font-weight:700;color:#fff}
+  .ts-svp-sub{font-size:20px;line-height:26px;color:rgba(255,255,255,.86);padding:4px 14px;border-radius:999px;background:rgba(0,0,0,.44);border:1px solid rgba(255,255,255,.16)}
+  .ts-svp-nt{display:flex;align-items:center;gap:14px;font-size:20px;line-height:26px;color:var(--sv-acc)}
+  html.ts-portrait .ts-svp-hud{left:22px;right:22px;bottom:22px;flex-direction:column;align-items:flex-start;gap:10px}
+  html.ts-portrait .ts-svp-cr{align-items:flex-start;text-align:left;max-width:100%}
+  html.ts-portrait .ts-svp-t{font-size:56px;line-height:60px}
   html.ts-portrait #tsSaverLayer{inset:auto;left:0;top:0;width:100vh;height:100vw;transform-origin:0 0;transform:translateX(100vw) rotate(90deg)}
   html.ts-portrait.ts-rot270 #tsSaverLayer{transform:translateY(100vh) rotate(-90deg)}
   html.ts-portrait #tsSaverLayer[data-style="classic"]{--sv-w:482px;--sv-dw:226px;--sv-dh:346px;--sv-dg:30px}
@@ -334,7 +370,7 @@
   .ts-sv-it{display:inline-flex;align-items:center;gap:9px;font-variant-numeric:tabular-nums}
   .ts-sv-it svg{flex:none;width:25px;height:25px}
   .ts-sv-it.hot{color:var(--sv-acc)}
-  .ts-sv-pill{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);padding:0 24px;border-radius:999px;background:#1b1d22;box-shadow:inset 0 0 0 1px #33363e;color:#e6e9ef;font-size:20px;line-height:46px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .2s ease;white-space:nowrap}
+  .ts-sv-pill{position:absolute;z-index:10;bottom:26px;left:50%;transform:translateX(-50%);padding:0 24px;border-radius:999px;background:#1b1d22;box-shadow:inset 0 0 0 1px #33363e;color:#e6e9ef;font-size:20px;line-height:46px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .2s ease;white-space:nowrap}
   html.ts-portrait #tsSaverLayer .ts-sv-pill{bottom:18px}
   .ts-sv-pill.show{opacity:1}
   #tsSaverLayer.blank-dim .ts-sv-pill{display:none!important}
@@ -553,7 +589,7 @@
       if (msgDismissEl) msgDismissEl.style.display = isReplaying ? '' : 'none';
       shownMsg = m.id; if (!card.classList.contains('show')) card.classList.add('show');
     }
-    let inboxFetching = false, inboxPending = false, inboxAckEpoch = 0, retryMsgId = null, overlayClipUntil = 0, lastCdOpenSeq = null, lastCdCloseSeq = null;
+    let inboxFetching = false, inboxPending = false, inboxAckEpoch = 0, retryMsgId = null, overlayClipUntil = 0, lastCdOpenSeq = null, lastCdCloseSeq = null, lastPhotoCmdSeq = null;
     stopOverlayClip = () => {
       if (Date.now() < overlayClipUntil) {
         overlayClipUntil = 0;
@@ -629,6 +665,26 @@
             const sendCloseCd = () => { try { homeFrameRef?.contentWindow?.postMessage({ ts: 'home', closeCountdown: true }, HOME); } catch (e) {} };
             sendCloseCd();
             if (!homeOk) setTimeout(sendCloseCd, 140);
+          }
+        }
+        const phSeq = Number(j?.photo_cmd_seq) || 0;
+        if (lastPhotoCmdSeq === null) {
+          lastPhotoCmdSeq = phSeq;
+        } else if (phSeq > lastPhotoCmdSeq) {
+          lastPhotoCmdSeq = phSeq;
+          const phAct = String(j?.photo_cmd_action || '');
+          if (isXZ && j?.photo_cmd_fresh && !document.body.classList.contains('ringing') && (phAct === 'open' || phAct === 'next' || phAct === 'prev')) {
+            if (typeof window.__tsWakeSaver === 'function') window.__tsWakeSaver();
+            closeBrightness(false);
+            forceCloseSheets();
+            if (typeof vcDismissCard === 'function') vcDismissCard();
+            if (subOpen) closeSub(true);
+            else showHome();
+            if (phAct === 'open') {
+              const sendOpenPh = () => { try { homeFrameRef?.contentWindow?.postMessage({ ts: 'home', openPhotos: true }, HOME); } catch (e) {} };
+              sendOpenPh();
+              if (!homeOk) setTimeout(sendOpenPh, 140);
+            }
           }
         }
         const nextTotal = Number(j?.count) || 0;
@@ -878,7 +934,7 @@
     timer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 10v3.5l2.5 1.5M9.5 3h5"/></svg>',
   };
   let noticeKey = '', noticeTick = 0;
-  const nEsc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const nEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nPad = n => String(n).padStart(2, '0');
   const nHm = t => { const d = new Date(t * 1000); return nPad(d.getHours()) + ':' + nPad(d.getMinutes()); };
   const nLeft = t => { const s = Math.max(0, Math.round(t - Date.now() / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}:${nPad(m)}:${nPad(s % 60)}` : `${nPad(m)}:${nPad(s % 60)}`; };
@@ -1540,6 +1596,7 @@
     else if (p === 'timer') window.__tsOpenHomeFocus();
     else if (p === 'sleep') window.__tsOpenHomeSleep();
     else if (p === 'muse') window.__tsOpenHomeMuse();
+    else if (p === 'photos') window.__tsOpenHomePhotos();
   };
   window.__tsOpenHomePanel = payload => {
     window.__tsGoHome();
@@ -1560,6 +1617,7 @@
   window.__tsOpenHomeMessages = () => window.__tsOpenHomePanel({ openMessages: true });
   window.__tsOpenHomeCheckins = () => window.__tsOpenHomePanel({ openCheckins: true });
   window.__tsOpenHomeMuse = () => window.__tsOpenHomePanel({ openMuse: true });
+  window.__tsOpenHomePhotos = () => window.__tsOpenHomePanel({ openPhotos: true });
 
   let bootRetryTimer = 0, bootDeadline = 0, bootCycles = 0;
   frame.addEventListener('load', () => {
@@ -1986,6 +2044,7 @@
     const act = String(args.action || '').trim().toLowerCase();
     if ((tn === 'self.music.control' || tn === 'self_music_control') && ['close_ui', 'close', 'home', 'back', 'exit', '回主页', '主界面', 'open_ui', 'open_radio', '打开电台', 'open_fav', '打开我喜欢', 'open_account'].includes(act)) return true;
     if ((tn === 'self.home.countdown' || tn === 'self_home_countdown') && act === 'close') return true;
+    if ((tn === 'self.home.photos' || tn === 'self_home_photos') && act !== 'status') return true;
     if (tn === 'self.tutor.dictation' || tn === 'self_tutor_dictation') {
       const cmd = String(args.command || args.action || '').trim().toLowerCase();
       if (cmd !== 'status' && (subOpen && activeSub && activeSub.port === '8096')) return true;
@@ -2390,7 +2449,7 @@
     vcHideT = setTimeout(() => { vcHideT = 0; vcShow(false); }, ms);
   }
   function vcTouch() { if (vcHideT) vcLeaveIn(12000); }   // 手指在卡片上：重新计时
-  const TOOL_DOING = { web_search: '正在联网搜索', get_weather: '正在查天气', get_news_from_newsnow: '正在看新闻', play_music: '正在找歌', get_lunar: '正在看日历', 'self.server.status': '正在看服务器', 'self.tutor.explain': '正在打开黑板', 'self.tutor.dictation': '正在控制听写', 'self.study.summary': '正在汇总学情', 'self.screen.navigate': '正在切换页面', 'self.screen.display': '正在调节屏幕' };
+  const TOOL_DOING = { web_search: '正在联网搜索', get_weather: '正在查天气', get_news_from_newsnow: '正在看新闻', play_music: '正在找歌', get_lunar: '正在看日历', 'self.server.status': '正在看服务器', 'self.tutor.explain': '正在打开黑板', 'self.tutor.dictation': '正在控制听写', 'self.study.summary': '正在汇总学情', 'self.screen.navigate': '正在切换页面', 'self.screen.display': '正在调节屏幕', 'self.home.photos': '正在控制电子相框' };
   vcTool = () => (vcTurnTool && !vcTurnTool.error ? (TOOL_DOING[vcTurnTool.name] || (vcTurnTool.name.startsWith('get_news') ? '正在看新闻' : vcTurnTool.name.startsWith('self.music.') ? '正在准备音乐' : '')) : '');
   // 正开着设置里的「对话」：对话就在眼前，只留胶囊
   const chatOpen = () => !!document.querySelector('#settings.on #settingsPanel > .sec.on[data-sec="chat"]');
@@ -2497,6 +2556,9 @@
     if (t && isNavOnlyTool(t)) {
       if (!vcTurnTool || !detectRichSpec('', '', vcTurnTool)) {
         vcTurnTool = t;
+      }
+      if ((t.name === 'self.home.photos' || t.name === 'self_home_photos') && typeof vcDismissCard === 'function') {
+        vcDismissCard();
       }
       syncVoicePill();
       return;
@@ -2697,7 +2759,11 @@
     + `<div class="ts-sv-flip">${svCardHtml('tsSvCardH')}${svCardHtml('tsSvCardM')}</div>`
     + `<div class="ts-sv-foot"><div class="ts-sv-fl"><div class="ts-sv-f1" id="tsSvF1"></div><div class="ts-sv-f2" id="tsSvF2"></div></div>`
     + `<div class="ts-sv-fr"><div class="ts-sv-f3" id="tsSvF3"></div><div class="ts-sv-f4" id="tsSvF4"></div></div></div>`
-    + `</div><div class="ts-sv-pill" id="tsSvPill"></div>`;
+    + `</div>`
+    + `<div class="ts-sv-photo kb" id="tsSvPhoto"><div class="ts-svp-layer" id="tsSvpA"></div><div class="ts-svp-layer" id="tsSvpB"></div><div class="ts-svp-scrim"></div>`
+    + `<div class="ts-svp-hud" id="tsSvpHud"><div class="ts-svp-cl" id="tsSvpCl"><div class="ts-svp-t" id="tsSvpTime">--:--</div><div class="ts-svp-m"><span id="tsSvpDate"></span><span id="tsSvpWx"></span></div></div>`
+    + `<div class="ts-svp-cr"><div class="ts-svp-nt" id="tsSvpNt"></div><div class="ts-svp-cap" id="tsSvpCap"></div><div class="ts-svp-sub" id="tsSvpSub" hidden></div></div></div></div>`
+    + `<div class="ts-sv-pill" id="tsSvPill"></div>`;
   document.body.appendChild(svEl);
 
   const svStage = $('tsSvStage'), svCH = $('tsSvCH'), svCM = $('tsSvCM'), svCardH = $('tsSvCardH'), svCardM = $('tsSvCardM');
@@ -2714,8 +2780,225 @@
     const raw = window.__tsUi?.status?.screensaver;
     return raw && typeof raw === 'object' ? raw : { enabled: true, minutes: 2, style: 'flip', night_skip: true };
   };
-  const SV_STYLES = ['classic', 'flip', 'black'];
-  const SV_LABELS = { classic: '大时钟', flip: '翻页时钟', black: '纯黑' };
+  const SV_STYLES = ['classic', 'flip', 'photo', 'black'];
+  const SV_LABELS = { classic: '大时钟', flip: '翻页时钟', photo: '电子相框', black: '纯黑' };
+  const svPhotoBox = $('tsSvPhoto'), svpA = $('tsSvpA'), svpB = $('tsSvpB'), svpHud = $('tsSvpHud');
+  const svpCl = $('tsSvpCl'), svpTime = $('tsSvpTime'), svpDate = $('tsSvpDate'), svpWx = $('tsSvpWx');
+  const svpNt = $('tsSvpNt'), svpCap = $('tsSvpCap'), svpSub = $('tsSvpSub');
+  let svpPhotos = [], svpAlbums = [], svpSlides = [], svpIdx = 0, svpSlot = 0, svpTimer = 0, svpClearT = 0, svpGen = 0, svpStep = 0, svpActive = false;
+  let svpCfg = { interval: 15, order: 'shuffle', fit_mode: 'collage', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
+  const svpUrl = id => `${HOME}/api/home/photos/file/${encodeURIComponent(id)}`;
+  const svpPreload = url => new Promise(res => { const im = new Image(); im.onload = () => res({ ok: true, w: im.naturalWidth || 0, h: im.naturalHeight || 0 }); im.onerror = () => res({ ok: false, w: 0, h: 0 }); im.src = url; });
+  const svpBgCss = bgc => `background:radial-gradient(ellipse at 50% 45%,${nEsc(bgc)} 0%,#0b0d14 78%,#06080d 100%)`;
+  function svpCollectRemoteIds(startIdx, maxCount = 5) {
+    const ids = [], seen = new Set(), n = svpSlides.length;
+    if (!n) return ids;
+    for (let off = 0; off < n && ids.length < maxCount; off++) {
+      const sl = svpSlides[(startIdx + off) % n];
+      for (const p of (sl.items || [])) {
+        if (p.remote && !seen.has(p.id)) { seen.add(p.id); ids.push(p.id); if (ids.length >= maxCount) break; }
+      }
+    }
+    return ids;
+  }
+  function svpRebuildFutureSlides() {
+    if (svpCfg.fit_mode !== 'collage' || svpIdx + 1 >= svpSlides.length) return;
+    const remPhotos = [];
+    for (let i = svpIdx + 1; i < svpSlides.length; i++) {
+      for (const p of (svpSlides[i].items || [])) remPhotos.push(p);
+    }
+    const port = root.classList.contains('ts-portrait');
+    const tail = [];
+    let pend = null;
+    for (const p of remPhotos) {
+      const wantPair = port ? (p.orientation === 'landscape') : (p.orientation === 'portrait');
+      if (wantPair) {
+        if (pend) { tail.push({ mode: 'pair', vertical: port, items: [pend, p] }); pend = null; }
+        else pend = p;
+      } else tail.push({ mode: 'blur', items: [p] });
+    }
+    if (pend) tail.push({ mode: 'blur', items: [pend] });
+    svpSlides = svpSlides.slice(0, svpIdx + 1).concat(tail);
+  }
+  async function svpPrefetch(startIdx, waitFirst = false) {
+    const ids = svpCollectRemoteIds(startIdx, 5);
+    if (!ids.length) return;
+    try {
+      const r = await fetch(`${HOME}/api/home/photos/prefetch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, wait_first: !!waitFirst }),
+      });
+      if (!r || !r.ok || typeof r.json !== 'function') return;
+      const d = await r.json();
+      if (d && d.meta && typeof d.meta === 'object') {
+        let oriChanged = false;
+        for (const p of svpPhotos) {
+          const m = d.meta[p.id];
+          if (!m) continue;
+          if (m.w) p.w = m.w;
+          if (m.h) p.h = m.h;
+          if (m.orientation && p.orientation !== m.orientation) { p.orientation = m.orientation; oriChanged = true; }
+          if (m.bg_color) p.bg_color = m.bg_color;
+          if (m.taken_at && !p.taken_at) p.taken_at = m.taken_at;
+        }
+        if (oriChanged) svpRebuildFutureSlides();
+      }
+    } catch (_) {}
+  }
+  function svpShuffle(arr) {
+    const out = arr.slice();
+    for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+    return out;
+  }
+  function svpBuildSlides() {
+    const src = svpCfg.order === 'shuffle' ? svpShuffle(svpPhotos) : svpPhotos.slice();
+    if (svpCfg.fit_mode !== 'collage') return src.map(p => ({ mode: svpCfg.fit_mode, items: [p] }));
+    const port = root.classList.contains('ts-portrait');
+    const out = [];
+    let pend = null;
+    for (const p of src) {
+      const wantPair = port ? (p.orientation === 'landscape') : (p.orientation === 'portrait');
+      if (wantPair) {
+        if (pend) { out.push({ mode: 'pair', vertical: port, items: [pend, p] }); pend = null; }
+        else pend = p;
+      } else out.push({ mode: 'blur', items: [p] });
+    }
+    if (pend) out.push({ mode: 'blur', items: [pend] });
+    return out;
+  }
+  function svpStop(clearDom = false) {
+    clearTimeout(svpTimer); svpTimer = 0;
+    clearTimeout(svpClearT); svpClearT = 0;
+    svpGen++;
+    svpActive = false;
+    if (clearDom) {
+      if (svpA) { svpA.innerHTML = ''; svpA.className = 'ts-svp-layer'; }
+      if (svpB) { svpB.innerHTML = ''; svpB.className = 'ts-svp-layer'; }
+    }
+  }
+  function svpUpdateHud(d) {
+    if (!svpTime) return;
+    svpTime.textContent = `${svPad(d.getHours())}:${svPad(d.getMinutes())}`;
+    svpDate.textContent = `${d.getMonth() + 1}月${d.getDate()}日 ${SV_WEEK[d.getDay()]}`;
+    const now = d.getTime() / 1000;
+    const t = svMeta.wxTemp, wxOk = svpCfg.show_weather && pluginOn('weather') && (svMeta.wxText || t) && !(svMeta.wxAt && now - svMeta.wxAt > 10800);
+    svpWx.textContent = wxOk ? `${svWxName(svMeta.wxText || '')}${t ? ' ' + t + '°' : ''}`.trim() : '';
+    if (svpCl) svpCl.style.display = svpCfg.show_clock ? '' : 'none';
+    if (svpNt && svF4) svpNt.innerHTML = svF4.innerHTML;
+  }
+  async function svpShow(index, skipTry = 0) {
+    clearTimeout(svpTimer); svpTimer = 0;
+    if (!svpSlides.length || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) {
+      if (!svpSlides.length) svEl.classList.remove('has-photos');
+      return;
+    }
+    if (index >= svpSlides.length && svpCfg.fit_mode === 'collage' && svpPhotos.length > 1) {
+      svpSlides = svpBuildSlides();
+      index = 0;
+    }
+    svEl.classList.add('has-photos');
+    if (svPhotoBox) svPhotoBox.classList.toggle('kb', !!svpCfg.ken_burns);
+    svpIdx = ((index % svpSlides.length) + svpSlides.length) % svpSlides.length;
+    const sl = svpSlides[svpIdx], gen = ++svpGen;
+    const urls = sl.items.map(p => svpUrl(p.id));
+    const resList = await Promise.all(urls.map(svpPreload));
+    if (gen !== svpGen || !saverShown || svStyleNow() !== 'photo' || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) return;
+    let learnedOri = false;
+    resList.forEach((lr, i) => {
+      const p = sl.items[i];
+      if (lr && lr.ok && lr.w > 0 && lr.h > 0 && p && (!p.w || p.orientation === 'unknown')) {
+        p.w = lr.w; p.h = lr.h;
+        p.orientation = lr.w > lr.h * 1.06 ? 'landscape' : (lr.h > lr.w * 1.06 ? 'portrait' : 'square');
+        learnedOri = true;
+      }
+    });
+    if (learnedOri) svpRebuildFutureSlides();
+    const okPairs = sl.items.map((p, i) => ({ p, u: urls[i], ok: !!(resList[i] && resList[i].ok) })).filter(x => x.ok);
+    if (!okPairs.length) {
+      if (svpSlides.length > 1 && skipTry < Math.min(4, svpSlides.length - 1)) return svpShow(svpIdx + 1, skipTry + 1);
+      svEl.classList.remove('has-photos');
+      return;
+    }
+    const ns = svpSlot ? 0 : 1, inEl = ns ? svpB : svpA, outEl = ns ? svpA : svpB;
+    const bgc = okPairs[0].p.bg_color || '#10131c';
+    if (sl.mode === 'pair' && okPairs.length === 2) {
+      inEl.innerHTML = `<div class="ts-svp-bg" style="${svpBgCss(bgc)}"></div>`
+        + `<div class="ts-svp-pair${sl.vertical ? ' vertical' : ''}"><div class="ts-svp-slot"><img src="${nEsc(okPairs[0].u)}" alt=""></div><div class="ts-svp-slot"><img src="${nEsc(okPairs[1].u)}" alt=""></div></div>`;
+    } else if (sl.mode === 'cover') {
+      inEl.innerHTML = `<div class="ts-svp-single cover" style="background:${nEsc(bgc)}"><img src="${nEsc(okPairs[0].u)}" alt=""></div>`;
+    } else {
+      inEl.innerHTML = `<div class="ts-svp-bg" style="${svpBgCss(bgc)}"></div>`
+        + `<div class="ts-svp-single"><img src="${nEsc(okPairs[0].u)}" alt=""></div>`;
+    }
+    inEl.className = 'ts-svp-layer';
+    void inEl.offsetWidth;
+    inEl.classList.add('active');
+    outEl.className = 'ts-svp-layer leaving';
+    clearTimeout(svpClearT);
+    svpClearT = setTimeout(() => { svpClearT = 0; if (gen === svpGen && outEl) { outEl.innerHTML = ''; outEl.className = 'ts-svp-layer'; } }, 950);
+    svpSlot = ns;
+    if (svpCap && svpSub) {
+      if (svpCfg.show_caption) {
+        const shownItems = okPairs.map(x => x.p);
+        const caps = shownItems.map(p => (p.caption || '').trim()).filter(Boolean);
+        const dates = shownItems.map(p => (p.taken_at || '').trim()).filter(Boolean);
+        const alb = svpAlbums.find(a => a.id === shownItems[0].album);
+        const parts = [];
+        if (dates.length) parts.push(dates[0].replace(/^(\d{4})-(\d{2}).*/, '$1年$2月'));
+        if (alb && alb.name) parts.push(alb.name);
+        if (shownItems.length === 2) parts.push('双拼');
+        svpCap.textContent = caps.join(' · ');
+        const subTxt = parts.join(' · ');
+        svpSub.hidden = !subTxt;
+        svpSub.textContent = subTxt;
+      } else {
+        svpCap.textContent = '';
+        svpSub.hidden = true;
+      }
+    }
+    svpStep++;
+    if (svpSlides.length > 1) {
+      if (svpStep === 1 || svpStep % 2 === 0) svpPrefetch(svpIdx + 1, false);
+      svpSlides[(svpIdx + 1) % svpSlides.length].items.forEach(p => { if (!p.remote) svpPreload(svpUrl(p.id)); });
+    }
+    if (svpSlides.length > 1 && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
+      svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000);
+    }
+  }
+  async function svpStart(forceReload = false) {
+    if (!forceReload && svpActive && svpSlides.length) {
+      svEl.classList.add('has-photos');
+      svpUpdateHud(new Date());
+      if (!svpTimer && svpSlides.length > 1 && svPhase === 'saver' && !svEl.classList.contains('blank-dim')) {
+        svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000);
+      }
+      return;
+    }
+    svpActive = true;
+    const gen = ++svpGen;
+    try {
+      const r = await fetch(`${HOME}/api/home/photos`, { cache: 'no-store' });
+      if (!r || !r.ok || typeof r.json !== 'function') { svpActive = false; return; }
+      const d = await r.json();
+      if (!d || !d.ok || gen !== svpGen) { svpActive = false; return; }
+      svpPhotos = Array.isArray(d.photos) ? d.photos : [];
+      svpAlbums = Array.isArray(d.albums) ? d.albums : [];
+      if (d.settings && typeof d.settings === 'object') svpCfg = Object.assign(svpCfg, d.settings);
+      svpSlides = svpBuildSlides();
+      svpStep = 0;
+      if (!saverShown || svStyleNow() !== 'photo' || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) { svpActive = false; return; }
+      if (svpPhotos.some(p => p.remote)) svpPrefetch(0, false);
+      svpUpdateHud(new Date());
+      if (svpSlides.length) {
+        svEl.classList.add('has-photos');
+        svpShow(0);
+      } else {
+        svpActive = false;
+        svEl.classList.remove('has-photos');
+      }
+    } catch (_) { svpActive = false; }
+  }
   const svStyleNow = () => {
     const st = svStyleOverride || svCfg().style;
     return SV_STYLES.includes(st) ? st : 'flip';
@@ -2739,7 +3022,14 @@
   function svFlipCard(card, val, geo, anim) {
     if (!card) return;
     const prev = card.dataset.val || '', same = card.dataset.geo === geo;
-    if (prev === val && same) return;
+    if (prev === val && same) {
+      if (!anim && (card._ft || card.classList.contains('flipping'))) {
+        clearTimeout(card._ft); card._ft = 0;
+        card.classList.remove('flipping');
+        for (const el of card.querySelectorAll('.ts-sv-d')) svPut(el, val, geo);
+      }
+      return;
+    }
     clearTimeout(card._ft); card._ft = 0;
     card.dataset.val = val; card.dataset.geo = geo;
     const els = [...card.querySelectorAll('.ts-sv-d')], [top, bot, ft, fb] = els;
@@ -2782,23 +3072,37 @@
     if (sty === 'black') {
       svCounting = false;
       svSettleCards();
+      svpStop(true);
       return;
     }
+    if (sty !== 'photo') {
+      svpStop(true);
+      svEl.classList.remove('has-photos');
+    }
     const d = new Date(), hh = svPad(d.getHours()), mm = svPad(d.getMinutes());
-    const geo = (sty === 'flip' ? 'f' : 'c') + (root.classList.contains('ts-portrait') ? 'p' : 'l');
+    const geo = (sty === 'classic' ? 'c' : 'f') + (root.classList.contains('ts-portrait') ? 'p' : 'l');
     if (sty === 'classic') { svPut(svCH, hh, geo); svPut(svCM, mm, geo); }
     else {
-      const anim = !snap && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden;
+      const anim = !snap && sty === 'flip' && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden;
       svFlipCard(svCardH, hh, geo, anim);
       svFlipCard(svCardM, mm, geo, anim);
     }
     svRenderFoot(d);
+    if (sty === 'photo') {
+      svpUpdateHud(d);
+      if (saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && (!svpActive || snap)) {
+        svpStart(snap);
+      }
+    }
     const minSlot = Math.floor(d.getTime() / 180000);     // 每 3 分钟整体挪几个像素
     const shiftKey = `${svPhase === 'saver' ? '1' : '0'}:${minSlot}`;
     if (svStage && shiftKey !== svLastShiftKey) {
       svLastShiftKey = shiftKey;
-      svStage.style.setProperty('--sv-dx', (svPhase === 'saver' ? ((minSlot * 5) % 13) - 6 : 0) + 'px');
-      svStage.style.setProperty('--sv-dy', (svPhase === 'saver' ? ((minSlot * 3) % 9) - 4 : 0) + 'px');
+      const dx = (svPhase === 'saver' ? ((minSlot * 5) % 13) - 6 : 0) + 'px';
+      const dy = (svPhase === 'saver' ? ((minSlot * 3) % 9) - 4 : 0) + 'px';
+      svStage.style.setProperty('--sv-dx', dx);
+      svStage.style.setProperty('--sv-dy', dy);
+      if (svpHud) { svpHud.style.setProperty('--sv-dx', dx); svpHud.style.setProperty('--sv-dy', dy); }
     }
     // 屏保盖着时主页的定时器是停的：每分钟叫它一声，到点了它自己更新天气、农历（过零点换日）
     if (svPhase === 'saver' && homeOk && (!svAskedAt || performance.now() - svAskedAt > 50000)) {
@@ -2810,7 +3114,11 @@
     clearTimeout(svTickT); svTickT = 0;
     if (!saverShown || svStyleNow() === 'black') return;
     const now = Date.now(), toMin = 60000 - now % 60000 + 45;
-    svTickT = setTimeout(() => { svTickT = 0; if (saverShown) { svRenderClock(false); svScheduleTick(); } }, svCounting && svPhase === 'saver' ? Math.min(toMin, 1000 - now % 1000 + 15) : toMin);
+    svTickT = setTimeout(() => {
+      svTickT = 0;
+      if (!saverShown) return;
+      try { svRenderClock(false); } catch (e) {} finally { if (saverShown) svScheduleTick(); }
+    }, svCounting && svPhase === 'saver' ? Math.min(toMin, 1000 - now % 1000 + 15) : toMin);
   }
   function svShowPill(msg) {
     if (!svPill) return;
@@ -2869,6 +3177,8 @@
       svEl.classList.toggle('blank-dim', blankDim);
       svEl.classList.toggle('night-dim', blankDim && svNight);
       svEl.classList.toggle('night', svNight);
+      if (blankDim) svSettleCards();
+      if (blankDim) svpStop(false);
       if (blankDim && typeof vcDismissCard === 'function') vcDismissCard();
       svRenderClock(!wasShown || blankDim);
       svEl.classList.add('on');
@@ -2876,8 +3186,9 @@
     } else {
       svIsPreview = false;
       svStyleOverride = '';
-      svEl.classList.remove('on', 'blank-dim', 'night-dim');
+      svEl.classList.remove('on', 'blank-dim', 'night-dim', 'has-photos');
       svSettleCards();
+      svpStop(true);
       clearTimeout(svTickT); svTickT = 0;
       clearTimeout(svPillT); svPillT = 0;
       if (svPill) svPill.classList.remove('show');
@@ -2913,8 +3224,8 @@
   }
   window.__tsSyncScreensaver = syncScreensaver;
   window.__tsWakeSaver = wakeScreensaverUi;
-  window.__tsSaverTurn = () => { if (saverShown) svRenderClock(true); };      // 横竖屏转过来了，换另一套数字
-  window.__tsSaverFoot = () => { if (saverShown && svStyleNow() !== 'black') { svRenderFoot(new Date()); svScheduleTick(); } };
+  window.__tsSaverTurn = () => { if (saverShown) { if (svStyleNow() === 'photo' && svpPhotos.length) { svpSlides = svpBuildSlides(); svpShow(0); } svRenderClock(true); } };      // 横竖屏转过来了，换另一套数字
+  window.__tsSaverFoot = () => { if (saverShown && svStyleNow() !== 'black') { const nowD = new Date(); svRenderFoot(nowD); if (svStyleNow() === 'photo') svpUpdateHud(nowD); svScheduleTick(); } };
   window.__tsSaverMeta = m => {
     if (!m || typeof m !== 'object') return;
     svMeta = { lunar: String(m.lunar || ''), day: String(m.day || ''), wxText: String(m.wxText || ''), wxTemp: String(m.wxTemp || ''), wxKind: String(m.wxKind || ''), wxAt: Number(m.wxAt) || 0, timerAt: Number(m.timerAt) || 0 };
@@ -2939,6 +3250,14 @@
       svIsPreview = (ph === 'saver' || ph === 'blank') && (!!(d.preview || d.reason === 'preview') || (d.reason === 'style' && svIsPreview));
       svStyleOverride = (d.preview || d.reason === 'preview' || d.reason === 'style') && SV_STYLES.includes(d.style) ? d.style : '';
       syncScreensaver();
+      if (d.reason === 'clock_tick') {
+        if (saverShown) {
+          svRenderClock(true);
+          svScheduleTick();
+        } else if (homeOk) {
+          try { frame.contentWindow?.postMessage({ ts: 'home', clockTick: true }, HOME); } catch (err) {}
+        }
+      }
       // 熄屏守护比页面先看到这一下触摸：手指还按着就一直挡到抬起，还没传到页面就等它一会儿
       if (byTouch && !saverShown) svGuardOn(svPtr ? 4000 : 700);
     }

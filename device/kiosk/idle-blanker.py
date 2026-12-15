@@ -1031,9 +1031,9 @@ def _run_loop(fds, preview=None):
             new_sv_after = 0 if (isinstance(raw_sv_after, bool) or not isinstance(raw_sv_after, int) or raw_sv_after < 0) else raw_sv_after
             new_sv_night_skip = bool(hint.get("saver_night_skip", False))
             raw_sv_style = hint.get("saver_style")
-            new_sv_style = raw_sv_style if raw_sv_style in ("classic", "flip", "black") else "flip"
+            new_sv_style = raw_sv_style if raw_sv_style in ("classic", "flip", "photo", "black") else "flip"
             raw_sv_pstyle = hint.get("saver_preview_style")
-            new_sv_pstyle = raw_sv_pstyle if raw_sv_pstyle in ("classic", "flip", "black") else ""
+            new_sv_pstyle = raw_sv_pstyle if raw_sv_pstyle in ("classic", "flip", "photo", "black") else ""
             if (new_sv_after, new_sv_night_skip, new_sv_style, new_sv_pstyle) != (saver_after, saver_night_skip, saver_style, saver_preview_style):
                 old_eff_style = _active_saver_style()
                 old_cfg_triple = (saver_after, saver_night_skip, saver_style)
@@ -1312,6 +1312,7 @@ def _run_loop(fds, preview=None):
                 if not physical_blank:
                     clock_pulse_until = now + CLOCK_PULSE_SECONDS
                     set_blank_render_paused(False, quiet=True)
+                    notify_screen_phase("blank", night=bool(night_hold or in_saver_night()), reason="clock_tick")
             elif last_render_check is None or now - last_render_check >= RENDER_RECHECK:
                 last_render_check = now
                 set_blank_render_paused(not kiosk_recycle_active())

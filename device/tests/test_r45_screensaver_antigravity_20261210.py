@@ -923,9 +923,11 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
         cfg_mod = _load_mod('ts_r45_cfg', _resolve('/opt/thinksmart/client/current/thinksmart_client/config.py', 'device/xiaozhi-client/thinksmart_client/config.py'))
 
         self.assertEqual(cfg_mod.DEFAULTS['screensaver'], {'enabled': True, 'minutes': 2, 'style': 'flip', 'night_skip': True})
-        self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'black'))
+        self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'photo', 'black'))
         s = dev_mod.normalize_screensaver(None, {'style': 'classic', 'minutes': 5, 'night_skip': False})
         self.assertEqual(s, {'enabled': True, 'minutes': 5, 'style': 'classic', 'night_skip': False})
+        s_ph = dev_mod.normalize_screensaver(None, {'style': 'photo'})
+        self.assertEqual(s_ph, {'enabled': True, 'minutes': 2, 'style': 'photo', 'night_skip': True})
         s_blk = dev_mod.normalize_screensaver(None, {'style': 'black'})
         self.assertEqual(s_blk, {'enabled': True, 'minutes': 2, 'style': 'black', 'night_skip': True})
 
@@ -934,7 +936,7 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
             {'night_skip': 1},
             {'minutes': True},
             {'minutes': 99},
-            {'style': 'photo'},
+            {'style': 'unknown'},
         ):
             with self.assertRaises(ValueError):
                 dev_mod.normalize_screensaver(None, bad)
@@ -1003,6 +1005,7 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                 _open_phase_socket = cli_app.Client._open_phase_socket
                 _close_phase_socket = cli_app.Client._close_phase_socket
                 _on_phase_dgram = cli_app.Client._on_phase_dgram
+                def _invalidate_display_cache(self): pass
 
                 def __init__(self):
                     self.loop = asyncio.get_running_loop()
@@ -1250,16 +1253,16 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
           const initStyle = s.look().style;
           s.run(5 * 60000);
           out.blackTicks = { style: initStyle, ticks: s.homeMsgs.length };
-          // left swipe black -> flip resumes clock & home ticks
+          // left swipe black -> photo resumes clock & home ticks
           s.down(330, 300); s.move(200, 302); s.up(200, 302);
-          const pillToFlip = s.els.tsSvPill.textContent;
+          const pillToPrev = s.els.tsSvPill.textContent;
           const styleAfterLeft = s.look().style;
           s.run(65000);
-          out.resumeFromBlack = { pillToFlip, styleAfterLeft, ticksAfterResume: s.homeMsgs.filter(m => m.saverTick).length };
+          out.resumeFromBlack = { pillToPrev, styleAfterLeft, ticksAfterResume: s.homeMsgs.filter(m => m.saverTick).length };
           const p = make({ cfg: { enabled: false, style: 'flip' } }); p.phase('blank', 'preview', { preview: true, style: 'black' });
           out.blankPreview = p.look();
         }
-        { // 3-way right swipe: classic -> flip -> black -> classic; left from classic -> black
+        { // 4-way right swipe: classic -> flip -> photo -> black -> classic; left from classic -> black
           const s = make({ cfg: { style: 'classic' } }); s.phase('saver');
           const rSwipe = (x0, x1) => {
             s.down(x0, 300); s.run(30); s.move((x0 + x1) / 2, 302); s.run(30); s.move(x1, 304); s.up(x1, 304);
@@ -1268,8 +1271,9 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
           const a = rSwipe(200, 330);
           const b = rSwipe(200, 330);
           const c = rSwipe(200, 330);
-          const d = rSwipe(330, 200);
-          out.ring = { steps: [a, b, c, d], posts: s.posts.filter(p => p[0] === '/api/screensaver').map(p => p[1].style) };
+          const d = rSwipe(200, 330);
+          const e = rSwipe(330, 200);
+          out.ring = { steps: [a, b, c, d, e], posts: s.posts.filter(p => p[0] === '/api/screensaver').map(p => p[1].style) };
         }
         var __out = JSON.stringify(out);
         """
@@ -1279,16 +1283,17 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
             self.skipTest('no JavaScriptCore available')
         self.assertEqual(res['blackTicks'], {'style': 'black', 'ticks': 0})
         self.assertEqual((res['blankPreview']['on'], res['blankPreview']['dim'], res['blankPreview']['style']), (True, True, 'black'))
-        self.assertEqual(res['resumeFromBlack']['pillToFlip'], '翻页时钟')
-        self.assertEqual(res['resumeFromBlack']['styleAfterLeft'], 'flip')
+        self.assertEqual(res['resumeFromBlack']['pillToPrev'], '电子相框')
+        self.assertEqual(res['resumeFromBlack']['styleAfterLeft'], 'photo')
         self.assertGreaterEqual(res['resumeFromBlack']['ticksAfterResume'], 1)
         self.assertEqual(res['ring']['steps'], [
             ['flip', '翻页时钟'],
+            ['photo', '电子相框'],
             ['black', '纯黑'],
             ['classic', '大时钟'],
             ['black', '纯黑'],
         ])
-        self.assertEqual(res['ring']['posts'], ['flip', 'black', 'classic', 'black'])
+        self.assertEqual(res['ring']['posts'], ['flip', 'photo', 'black', 'classic', 'black'])
 
 
 if __name__ == '__main__':

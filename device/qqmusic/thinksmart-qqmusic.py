@@ -9938,6 +9938,8 @@ async def watch_xiaozhi_events(ctrl_pool=None):
                                         pass
                                 st = s_obj.get('state', 'idle')
                                 voice_busy = st in ('connecting', 'thinking', 'speaking')
+                                if st == 'connecting' and bool(s_obj.get('wake_silent')):
+                                    voice_busy = False
                                 listen_duck = (st == 'listening')
                                 await asyncio.get_running_loop().run_in_executor(
                                     ctrl_pool, _apply_duck_state, listen_duck and not alarm_ringing, voice_busy or alarm_ringing

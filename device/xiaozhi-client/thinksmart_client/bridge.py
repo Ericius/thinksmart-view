@@ -808,11 +808,30 @@ MUSIC_TOOLS = [
             },
         },
     },
+    {
+        'name': 'self.home.photos',
+        'description': '控制屏幕电子相框：打开/关闭相框、切上一张/下一张照片、暂停/继续轮播、切换指定相册或精选收藏、查询相册照片数量。',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'action': {
+                    'type': 'string',
+                    'enum': ['open', 'close', 'next', 'prev', 'pause', 'resume', 'album', 'status'],
+                    'description': 'open打开相框/close退出相框/next下一张/prev上一张/pause暂停轮播/resume继续轮播/album切换相册/status查询照片数',
+                },
+                'album': {
+                    'type': 'string',
+                    'description': '可选：相册名称（如「旅行」「收藏」「全部」），action=album 或 open 时生效',
+                },
+            },
+            'required': ['action'],
+        },
+    },
 ]
 _MY_TOOLS = (
     'self.music.play', 'self.music.control', 'self.music.sleep_timer', 'self.study.focus',
     'self.music.ambient', 'self.home.timer', 'self.home.message', 'self.home.reminder',
-    'self.home.countdown', 'self.server.status', 'self.tutor.explain',
+    'self.home.countdown', 'self.home.photos', 'self.server.status', 'self.tutor.explain',
     'self.tutor.dictation', 'self.study.summary',
 )
 
@@ -1129,6 +1148,43 @@ def _call_home_countdown(args_: dict) -> str:
         raise RuntimeError('倒数日服务没有回应')
     return str(data.get('text') or ('好的' if data.get('ok') else '没有办成'))
 
+
+
+def _call_home_photos(args_: dict) -> str:
+    act = str(args_.get('action') or 'open').strip().lower()
+    body = {'action': act}
+    alb = str(args_.get('album') or '').strip()[:32]
+    if alb:
+        body['album'] = alb
+    if act in ('open', 'album', 'next', 'prev', '打开', '开始', '播放', '看照片', '电子相框', '相框', '切换相册', '相册', '下一张', '上一张'):
+        try:
+            wreq = urllib.request.Request(
+                'http://127.0.0.1:8090/api/screensaver/wake',
+                headers={'Host': '127.0.0.1:8090'},
+                method='POST',
+            )
+            with _NO_PROXY_OPENER.open(wreq, timeout=2):
+                pass
+        except Exception:
+            pass
+    req = urllib.request.Request(
+        'http://127.0.0.1:8095/api/home/photos/tool',
+        data=json.dumps(body).encode('utf-8'),
+        headers={'Content-Type': 'application/json', 'Host': '127.0.0.1:8095', 'X-TS-Internal': '1'},
+        method='POST',
+    )
+    try:
+        with _NO_PROXY_OPENER.open(req, timeout=8) as r:
+            data = json.loads(r.read(65536).decode('utf-8', errors='replace'))
+    except urllib.error.HTTPError as e:
+        try:
+            detail = e.read(4096).decode('utf-8', errors='replace').strip()
+        finally:
+            e.close()
+        raise RuntimeError(detail or str(e)) from None
+    if not isinstance(data, dict):
+        raise RuntimeError('电子相框服务没有回应')
+    return str(data.get('text') or ('好的' if data.get('ok') else '没有办成'))
 
 
 _SERVER_OPEN_KW = ('打开', '看面板', '看看面板', '看波形', '波形图', '看详情', '切到', '切屏', '调出', '大盘', '显示面板', '展开面板', '弹出来', '点开')
@@ -1677,6 +1733,8 @@ async def dispatch_ecosystem_tool(name: str, args_: dict) -> str:
         return await loop.run_in_executor(None, _call_home_reminder, args_)
     if name == 'self.home.countdown':
         return await loop.run_in_executor(None, _call_home_countdown, args_)
+    if name == 'self.home.photos':
+        return await loop.run_in_executor(None, _call_home_photos, args_)
     if name == 'self.server.status':
         return await loop.run_in_executor(None, _call_server_status, args_)
     if name == 'self.tutor.explain':

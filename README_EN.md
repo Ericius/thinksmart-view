@@ -92,11 +92,12 @@ Switch from the screen, the web admin or the Muse app on your phone.
 - **Asks before deleting**: it must check with you before removing a batch of alarms, messages and the like
 - **No access to your other devices**: Muse cannot reach your home network, and it gets only 1 GB of space and 384 MB of memory; its key stays on the device
 
-### Turn it on in three steps
+### Turn it on in four steps
 
 1. In the web admin, switch on 「Muse 云电脑助手」 under **设置 → 功能插件** (Settings → Plugins)
-2. Create an SDK token on the [Muse website](https://gadgets.muse.ai/settings/sdk-tokens), paste it under **设置 → Muse 云电脑 → 连接与配对** (Settings → Muse → Connection and pairing), then tap 开启蓝牙配对 (start Bluetooth pairing)
-3. In the Muse app on your phone, turn on **Allow community devices** under **Settings → Devices → Developer mode**, then use **Add Device** to add 「MuseGadget」
+2. Open **设置 → 设备与系统 → 维护与更新** (Settings → Device & System → Maintenance & Updates) and tap **「一键安装 Muse SDK」** in the unified Environment Check & Component Install Center (fill in the shared HTTP proxy if needed; the device installs the SDK runtime, isolated account, and 1 GB quota with live step progress)
+3. Create an SDK token on the [Muse website](https://gadgets.muse.ai/settings/sdk-tokens), paste and save it, then tap 开启蓝牙配对 (start Bluetooth pairing)
+4. In the Muse app on your phone, turn on **Allow community devices** under **Settings → Devices → Developer mode**, then use **Add Device** to add 「MuseGadget」
 
 When the admin shows 已连上 Muse 云电脑 (connected), you are done. To use "你好缪斯", switch it on under 总览与场景 (Overview and scenes); it does not take a custom wake word slot.
 
@@ -202,7 +203,8 @@ After the restart, open `http://<device-ip>:18091/admin/` on a phone or computer
 1. Sign in with **`admin`** / **`admin`** and change the password right away
 2. Add one API key under **设置 → 大模型** (Settings → LLM)
 3. Say "你好小智" to the screen
-4. To use Muse, follow the [three steps](#turn-it-on-in-three-steps) above
+4. To use Muse, follow the [four steps](#turn-it-on-in-four-steps) above
+5. All runtime dependencies and optional components are managed in one place under **设置 → 设备与系统 → 维护与更新** (Environment Check & Component Install Center): run a full environment check and use the three dedicated one-click installers for system dependencies, Clash / Mihomo, and Muse SDK with live step-by-step progress
 
 <p align="center">
   <picture>

@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -57,6 +58,15 @@ _REDACT_URL_CRED_RE = re.compile(r"(https?://)[^/\s@]+@")
 _REDACT_JSON_TOK_RE = re.compile(r'("(?:access_token|refresh_token|sdk_token)"\s*:\s*")[^"]+(")', re.I)
 PAIR_UNIT_NAME = "thinksmart-muse-pair.service"
 VOICE_UNIT_NAME = "thinksmart-muse-voice.service"
+INSTALL_UNIT_NAME = "thinksmart-muse-install.service"
+DEFAULT_SDK_SPEC = "git+https://github.com/facebookincubator/muse-gadget-sdk.git#subdirectory=linux"
+DEFAULT_SDK_ARCHIVE_SPEC = "https://github.com/facebookincubator/muse-gadget-sdk/archive/refs/heads/main.tar.gz#subdirectory=linux"
+_EMUDHRA_CAS = (
+    "mozilla/emSign_ECC_Root_CA_-_G3.crt",
+    "mozilla/emSign_Root_CA_-_C1.crt",
+    "mozilla/emSign_ECC_Root_CA_-_C3.crt",
+)
+_INSTALL_TIMEOUT_S = 420
 DEFAULT_VOICE_WORKER = "/usr/local/sbin/thinksmart-muse-voice"
 DEFAULT_VOICE_SOCK = "/var/lib/thinksmart-muse/voice.sock"
 _VOICE_TOKEN_RE = re.compile(r"^[0-9a-f]{32,64}$")
@@ -69,6 +79,8 @@ _RUN_AS_HOME_RE = re.compile(r"^/(?:home|var/lib)/[a-z_][a-z0-9_-]{0,31}$")
 NFT_TABLE = "thinksmart_muse"
 ALLOWED_SOCK_CMDS = (
     "status",
+    "install-start",
+    "install-status",
     "set-token",
     "clear-token",
     "set-proxy",
@@ -101,8 +113,24 @@ def _env_or(key: str, default: str) -> str:
     return default
 
 
+def _venv_dir() -> Path:
+    return Path(_env_or("THINKSMART_MUSE_VENV", DEFAULT_VENV_DIR))
+
+
 def _venv_python() -> Path:
-    return Path(_env_or("THINKSMART_MUSE_VENV", DEFAULT_VENV_DIR)) / "bin" / "python"
+    return _venv_dir() / "bin" / "python"
+
+
+def _sdk_spec() -> str:
+    return _env_or("THINKSMART_MUSE_SDK_SPEC", DEFAULT_SDK_SPEC)
+
+
+def _install_state_path() -> Path:
+    return _ctl_run_dir() / "install-state.json"
+
+
+def _install_pid_path() -> Path:
+    return _ctl_run_dir() / "install.pid"
 
 
 def _state_dir() -> Path:
@@ -476,6 +504,74 @@ def _pair_unit_is_active() -> bool:
     return (st[-1].strip() if st else "") in ("active", "activating")
 
 
+def _install_unit_is_active() -> bool:
+    if os.geteuid() != 0 or "THINKSMART_MUSE_STATE_DIR" in os.environ or not shutil.which("systemctl"):
+        return False
+    r = _run_cmd(["systemctl", "is-active", INSTALL_UNIT_NAME], timeout=3.0)
+    st = (r.stdout or "").strip().splitlines()
+    return (st[-1].strip() if st else "") in ("active", "activating")
+
+
+def _read_install_state() -> dict:
+    default = {
+        "active": False,
+        "state": "idle",
+        "step": "",
+        "progress": 0,
+        "started_at": 0,
+        "finished_at": 0,
+        "message": "",
+        "error": "",
+    }
+    p = _install_state_path()
+    data = dict(default)
+    try:
+        if p.is_file() and not p.is_symlink():
+            obj = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(obj, dict):
+                data.update(obj)
+    except (OSError, ValueError):
+        pass
+
+    pid = 0
+    pid_p = _install_pid_path()
+    try:
+        if pid_p.is_file() and not pid_p.is_symlink():
+            pid = int((pid_p.read_text(encoding="utf-8") or "0").strip() or 0)
+    except (OSError, ValueError):
+        pid = 0
+
+    now = int(time.time())
+    alive = _pid_alive(pid)
+    if data.get("active") and not alive:
+        starting_grace = data.get("state") == "starting" and pid == 0 and 0 <= (now - int(data.get("started_at") or 0)) < 5
+        if starting_grace or _install_unit_is_active():
+            alive = True
+    if data.get("active") and not alive:
+        data["active"] = False
+        if data.get("state") in ("starting", "running"):
+            data["state"] = "failed"
+            data["finished_at"] = now
+            data["error"] = str(data.get("error") or "安装进程意外中断，请重试")
+            data["message"] = str(data.get("message") or data["error"])
+    try:
+        data["progress"] = max(0, min(100, int(data.get("progress") or 0)))
+    except (TypeError, ValueError):
+        data["progress"] = 0
+    return data
+
+
+def _write_install_state(**fields: object) -> None:
+    cur = _read_install_state()
+    cleaned = dict(fields)
+    for k in ("message", "error"):
+        if k in cleaned and cleaned[k] is not None:
+            cleaned[k] = _redact_secrets(cleaned[k])
+    cur.update(cleaned)
+    with contextlib.suppress(OSError):
+        _atomic_write_text(_install_state_path(), json.dumps(cur, ensure_ascii=False, indent=2), mode=0o644)
+
+
 def _read_pair_state() -> dict:
     default = {
         "active": False,
@@ -557,9 +653,41 @@ def _bt_set_power(on: bool) -> bool:
     return r.returncode == 0 or ("Powered: " + ("yes" if on else "no")) in (r.stdout or "")
 
 
+def _read_installed_sdk_meta() -> tuple[str, str]:
+    """Read installed musegadget version and git short commit from dist-info (fast, offline)."""
+    ver = ""
+    commit = ""
+    lib_dir = _venv_dir() / "lib"
+    if not lib_dir.is_dir():
+        return ver, commit
+    try:
+        for meta_p in sorted(lib_dir.glob("python*/site-packages/musegadget-*.dist-info/METADATA")):
+            if not meta_p.is_file() or meta_p.is_symlink():
+                continue
+            for ln in meta_p.read_text(encoding="utf-8", errors="ignore").splitlines()[:40]:
+                if ln.startswith("Version:"):
+                    ver = ln.split(":", 1)[1].strip()[:32]
+                    break
+            du_p = meta_p.parent / "direct_url.json"
+            if du_p.is_file() and not du_p.is_symlink():
+                try:
+                    du = json.loads(du_p.read_text(encoding="utf-8", errors="ignore"))
+                    cid = str(((du.get("vcs_info") or {}).get("commit_id") or "")).strip()
+                    if re.fullmatch(r"[0-9a-fA-F]{7,40}", cid):
+                        commit = cid.lower()
+                except Exception:
+                    pass
+            if ver or commit:
+                break
+    except OSError:
+        pass
+    return ver, commit
+
+
 def cmd_status() -> dict:
     vpy = _venv_python()
     installed = os.path.isfile(vpy) and os.access(vpy, os.X_OK)
+    sdk_ver, sdk_commit = _read_installed_sdk_meta() if installed else ("", "")
     token_set, token_valid, token_hint = _read_token_status()
     paired, ble_name, node_id = _read_pairing_summary()
     svc_active, svc_state = _service_state()
@@ -570,6 +698,8 @@ def cmd_status() -> dict:
     return {
         "ok": True,
         "installed": installed,
+        "sdk_version": sdk_ver,
+        "sdk_commit": sdk_commit,
         "token_set": token_set,
         "token_valid": token_valid,
         "token_hint": token_hint,
@@ -584,10 +714,615 @@ def cmd_status() -> dict:
         "muse_name": muse_name,
         "socket_error": sock_err,
         "pairing": pair_st,
+        "installing": _read_install_state(),
         "commands_count": _commands_count(),
         "egress_guard": _nft_guard_active() if os.geteuid() == 0 else None,
         "storage": _read_storage_status(),
     }
+
+
+def _tcp_reachable(host: str, port: int, timeout: float = 0.35) -> bool:
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def _active_wifi_http_proxy(wifi_proxy_env: Path = Path("/etc/thinksmart-wifi-proxy.env")) -> str:
+    try:
+        if wifi_proxy_env.is_symlink() or not wifi_proxy_env.is_file():
+            return ""
+        vals: dict[str, str] = {}
+        for line in wifi_proxy_env.read_text(encoding="utf-8", errors="replace").splitlines():
+            k, sep, raw_v = line.strip().partition("=")
+            if sep and k:
+                v = raw_v.strip()
+                if v:
+                    try:
+                        parts = shlex.split(v)
+                        v = parts[0] if parts else ""
+                    except ValueError:
+                        v = v.strip("'\"")
+                vals[k.strip()] = v
+        if vals.get("TS_WIFI_PROXY_MODE") != "manual" or vals.get("TS_WIFI_PROXY_SCHEME") != "http":
+            return ""
+        norm, err = validate_proxy_url(vals.get("TS_WIFI_PROXY_URL", ""))
+        if err or not norm:
+            return ""
+        sp = urlsplit(norm)
+        if sp.hostname and sp.port and _tcp_reachable(sp.hostname, int(sp.port), timeout=0.35):
+            return norm
+    except (OSError, ValueError):
+        return ""
+    return ""
+
+
+def _resolve_install_proxy(explicit_proxy: str = "", *, wifi_proxy_env: Path = Path("/etc/thinksmart-wifi-proxy.env")) -> str:
+    norm_exp, err = validate_proxy_url(explicit_proxy)
+    if not err and norm_exp:
+        return norm_exp
+    cfg_px = _read_proxy_url()
+    if cfg_px:
+        return cfg_px
+    wifi_px = _active_wifi_http_proxy(wifi_proxy_env)
+    if wifi_px:
+        return wifi_px
+    if _tcp_reachable("127.0.0.1", 7890, timeout=0.35):
+        return "http://127.0.0.1:7890"
+    return ""
+
+
+def _disable_emudhra_ca(ca_conf: Path = Path("/etc/ca-certificates.conf")) -> bool:
+    """Comment out eMudhra CA roots rejected by Muse SDK tls.client_context()."""
+    if ca_conf.is_symlink():
+        raise OSError(f"refusing symlink ca-certificates.conf: {ca_conf}")
+    if not ca_conf.is_file():
+        return False
+    txt = ca_conf.read_text(encoding="utf-8", errors="replace")
+    out: list[str] = []
+    changed = False
+    for line in txt.splitlines(keepends=True):
+        if line.strip() in _EMUDHRA_CAS:
+            out.append("!" + line.lstrip())
+            changed = True
+        else:
+            out.append(line)
+    if not changed:
+        return False
+    _atomic_write_text(ca_conf, "".join(out), mode=0o644, dir_mode=0o755)
+    upd = _find_sbin_tool("update-ca-certificates") or shutil.which("update-ca-certificates")
+    if upd:
+        _run_cmd([upd], timeout=60.0)
+    return True
+
+
+def _configure_bluez_for_muse(
+    main_conf: Path = Path("/etc/bluetooth/main.conf"),
+    dropin_path: Path = Path("/etc/systemd/system/bluetooth.service.d/no-sap.conf"),
+) -> bool:
+    """Apply GATT ExchangeMTU=256 and disable noisy BlueZ SAP/audio plugins if present."""
+    changed = False
+    if main_conf.is_file() and not main_conf.is_symlink():
+        txt = main_conf.read_text(encoding="utf-8", errors="replace")
+        new_txt = txt
+        if "[GATT]" not in txt:
+            if new_txt and not new_txt.endswith("\n"):
+                new_txt += "\n"
+            new_txt += "\n[GATT]\nExchangeMTU = 256\n"
+        elif "ExchangeMTU" not in txt:
+            new_txt = txt.replace("[GATT]", "[GATT]\nExchangeMTU = 256", 1)
+        if new_txt != txt:
+            _atomic_write_text(main_conf, new_txt, mode=0o644, dir_mode=0o755)
+            changed = True
+
+    want_dropin = (
+        "[Service]\n"
+        "ExecStart=\n"
+        "ExecStart=/usr/libexec/bluetooth/bluetoothd --noplugin=sap,network,bap,bass,mcp,vcp,micp,csip,battery\n"
+    )
+    sys_dir = dropin_path.parent.parent
+    if sys_dir.is_dir() and not dropin_path.is_symlink():
+        cur_dropin = dropin_path.read_text(encoding="utf-8", errors="replace") if dropin_path.is_file() else ""
+        if cur_dropin != want_dropin:
+            _atomic_write_text(dropin_path, want_dropin, mode=0o644, dir_mode=0o755)
+            changed = True
+
+    if changed and os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemctl"):
+        _run_cmd(["systemctl", "daemon-reload"], timeout=15.0)
+        _run_cmd(["systemctl", "try-restart", "bluetooth.service"], timeout=20.0)
+    return changed
+
+
+def _ensure_muse_account_and_dirs() -> tuple[bool, str, object | None]:
+    pw = None
+    try:
+        pw = pwd.getpwnam(RUN_AS_USER)
+    except KeyError:
+        useradd = _find_sbin_tool("useradd")
+        if not useradd:
+            return False, "缺少 useradd 工具，无法创建 musegadget 系统账号", None
+        r = _run_cmd(
+            [useradd, "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--user-group", RUN_AS_USER],
+            timeout=15.0,
+        )
+        if r.returncode != 0:
+            err = _redact_secrets((r.stderr or r.stdout or f"exit {r.returncode}").strip())[:160]
+            return False, f"创建 {RUN_AS_USER} 账号失败: {err}", None
+        try:
+            pw = pwd.getpwnam(RUN_AS_USER)
+        except KeyError:
+            return False, f"账号 {RUN_AS_USER} 创建后不可读取", None
+
+    if pw.pw_uid == 0:
+        return False, f"拒绝将 root 账号作为 {RUN_AS_USER}", None
+
+    with contextlib.suppress(KeyError, OSError):
+        pw_u = pwd.getpwnam("ubuntu")
+        gr_m = grp.getgrnam(RUN_AS_USER)
+        if "ubuntu" not in gr_m.gr_mem and pw_u.pw_gid != gr_m.gr_gid:
+            usermod = _find_sbin_tool("usermod")
+            if usermod:
+                _run_cmd([usermod, "-aG", RUN_AS_USER, "ubuntu"], timeout=10.0)
+
+    u_uid, _ = _ubuntu_ids()
+    for dpath, dmode, owner_ids in (
+        (_state_dir(), 0o700, (0, 0)),
+        (_commands_dir(), 0o755, (0, 0)),
+        (_proxy_conf_path().parent, 0o755, (0, 0)),
+        (_shared_dir_path(), 0o2775, (u_uid, pw.pw_gid)),
+    ):
+        if dpath.is_symlink():
+            return False, f"拒绝符号链接目录: {dpath}", None
+        dpath.mkdir(mode=dmode, parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chown(dpath, *owner_ids, follow_symlinks=False)
+            os.chmod(dpath, dmode)
+
+    home = Path(str(pw.pw_dir or ""))
+    if _RUN_AS_HOME_RE.fullmatch(str(home)):
+        if home.is_symlink():
+            return False, f"拒绝符号链接家目录: {home}", None
+        if not home.exists():
+            home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chown(home, pw.pw_uid, pw.pw_gid, follow_symlinks=False)
+            os.chmod(home, 0o700)
+    return True, "ok", pw
+
+
+def _find_uv_bin() -> str:
+    for cand in ("/home/ubuntu/.local/bin/uv", "/root/.local/bin/uv", "/usr/local/bin/uv", "/usr/bin/uv"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return shutil.which("uv") or ""
+
+
+def _find_pip_python() -> list[str]:
+    for py in (
+        "/opt/thinksmart-addons/venv/bin/python",
+        "/opt/thinksmart/client/current/.venv/bin/python",
+        sys.executable,
+        "/usr/bin/python3",
+    ):
+        if not py or not (os.path.isfile(py) and os.access(py, os.X_OK)):
+            continue
+        r = _run_cmd([py, "-B", "-m", "pip", "--version"], timeout=5.0)
+        if r.returncode == 0:
+            return [py, "-B", "-m", "pip"]
+    return []
+
+
+def _dpkg_installed(pkg: str) -> bool:
+    dpkg_q = shutil.which("dpkg-query") or ("/usr/bin/dpkg-query" if os.path.isfile("/usr/bin/dpkg-query") else "")
+    if not dpkg_q:
+        return False
+    r = _run_cmd([dpkg_q, "-W", "-f=${Status}", pkg], timeout=5.0)
+    parts = (r.stdout or "").strip().split()
+    return r.returncode == 0 and len(parts) == 3 and parts[0] in ("install", "hold") and parts[1] == "ok" and parts[2] == "installed"
+
+
+def _ensure_muse_system_deps(proxy_url: str = "", progress_cb=None) -> tuple[bool, str]:
+    """Auto-install missing nftables and Python packaging deps needed by Muse."""
+    if os.geteuid() != 0 or "THINKSMART_MUSE_STATE_DIR" in os.environ:
+        return True, "skipped"
+
+    missing: list[str] = []
+    if _nft_bin() is None:
+        missing.append("nftables")
+    for pkg in ("python3-dbus", "python3-gi", "python3-cryptography"):
+        if not _dpkg_installed(pkg):
+            missing.append(pkg)
+
+    has_uv = bool(_find_uv_bin())
+    has_pip = bool(_find_pip_python())
+    if not has_uv and not has_pip:
+        if not _dpkg_installed("python3-venv"):
+            missing.append("python3-venv")
+
+    missing = list(dict.fromkeys(missing))
+    if missing:
+        if callable(progress_cb):
+            progress_cb("apt", 18, f"正在补齐系统依赖（{', '.join(missing)}）…")
+        apt_bin = _find_sbin_tool("apt-get") or shutil.which("apt-get")
+        if not apt_bin:
+            return False, f"缺少 apt-get，无法自动安装系统依赖: {', '.join(missing)}"
+        base_env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+        routes = [""] + ([proxy_url] if proxy_url else [])
+        last_err = ""
+        apt_ok = False
+        for px in routes:
+            env = dict(base_env)
+            proxy_opts: list[str] = []
+            if px:
+                proxy_opts = ["-o", f"Acquire::http::Proxy={px}", "-o", f"Acquire::https::Proxy={px}"]
+            else:
+                for ek in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+                    env.pop(ek, None)
+            r_upd = _run_cmd([apt_bin, *proxy_opts, "update", "-qq"], timeout=90.0, env=env)
+            r_ins = _run_cmd(
+                [apt_bin, *proxy_opts, "install", "-y", "--no-install-recommends", *missing],
+                timeout=240.0,
+                env=env,
+            )
+            if r_ins.returncode == 0:
+                _run_cmd([apt_bin, "clean"], timeout=30.0, env=env)
+                apt_ok = True
+                break
+            err_src = r_ins if r_ins.returncode != 0 else r_upd
+            last_err = _redact_secrets((err_src.stderr or err_src.stdout or f"exit {err_src.returncode}").strip())[-180:]
+        if not apt_ok and last_err:
+            # Verify whether the needed binaries still became present despite partial warnings
+            pass
+
+    if _nft_bin() is None:
+        return False, "缺少 nftables (nft)，Muse 防局域网沙盒无法启动，请检查网络后重试"
+    if not _find_uv_bin() and not _find_pip_python() and not _dpkg_installed("python3-venv"):
+        return False, "缺少 uv 与 python3-venv，无法安装 Muse SDK，请检查网络后重试"
+    return True, "ok"
+
+
+def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None) -> tuple[bool, str]:
+    """Create and populate /opt/musegadget/venv atomically with proxy/archive fallbacks."""
+    if venv_dir.is_symlink() or venv_dir.parent.is_symlink():
+        return False, f"拒绝符号链接路径: {venv_dir}"
+    venv_dir.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+
+    staging = venv_dir.parent / ".venv.installing"
+    old_bak = venv_dir.parent / ".venv.old"
+    cache_dir = venv_dir.parent / ".cache.installing"
+    for tmp_p in (staging, old_bak, cache_dir):
+        if tmp_p.is_symlink():
+            return False, f"拒绝符号链接临时目录: {tmp_p}"
+        if tmp_p.exists():
+            shutil.rmtree(tmp_p, ignore_errors=True)
+
+    base_py = "/usr/bin/python3" if os.path.isfile("/usr/bin/python3") else sys.executable
+    uv_bin = _find_uv_bin()
+
+    try:
+        cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        uv_base_env = {
+            **os.environ,
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "UV_CACHE_DIR": str(cache_dir / "uv"),
+            "UV_PYTHON_DOWNLOADS": "never",
+        }
+        if callable(progress_cb):
+            progress_cb("venv", 38, "正在构建 Python 独立运行环境…")
+        if uv_bin:
+            r_v = _run_cmd(
+                [uv_bin, "venv", "--python", base_py, "--system-site-packages", str(staging)],
+                timeout=60.0,
+                env=uv_base_env,
+            )
+        else:
+            r_v = _run_cmd([base_py, "-m", "venv", "--system-site-packages", str(staging)], timeout=60.0)
+            if r_v.returncode != 0:
+                shutil.rmtree(staging, ignore_errors=True)
+                r_v = _run_cmd(
+                    [base_py, "-m", "venv", "--without-pip", "--system-site-packages", str(staging)],
+                    timeout=60.0,
+                )
+        if r_v.returncode != 0:
+            err = _redact_secrets((r_v.stderr or r_v.stdout or f"exit {r_v.returncode}").strip())[:200]
+            return False, f"创建 venv 失败: {err}"
+
+        stg_py = staging / "bin" / "python"
+        if not stg_py.exists():
+            return False, "venv 构建后缺少 python 可执行文件"
+
+        raw_spec = _sdk_spec()
+        specs = [raw_spec]
+        if raw_spec == DEFAULT_SDK_SPEC:
+            if not shutil.which("git"):
+                specs = [DEFAULT_SDK_ARCHIVE_SPEC]
+            else:
+                specs.append(DEFAULT_SDK_ARCHIVE_SPEC)
+
+        proxy_routes = [proxy_url, ""] if proxy_url else ([""] + (["http://127.0.0.1:7890"] if _tcp_reachable("127.0.0.1", 7890) else []))
+
+        pip_cmd: list[str] = []
+        if not uv_bin:
+            if _run_cmd([str(stg_py), "-B", "-m", "pip", "--version"], timeout=5.0).returncode == 0:
+                pip_cmd = [str(stg_py), "-B", "-m", "pip"]
+            else:
+                pip_cmd = _find_pip_python()
+            if not pip_cmd:
+                return False, "系统缺少 uv 与 pip，请先安装 python3-venv 或 uv"
+
+        if callable(progress_cb):
+            px_lbl = f"（通过代理 {proxy_routes[0]}）" if proxy_routes[0] else "（直连 GitHub）"
+            progress_cb("pip", 62, f"正在下载安装 Meta Muse SDK{px_lbl}…")
+
+        last_err = ""
+        installed_ok = False
+        for sp in specs:
+            for px in proxy_routes:
+                env = dict(os.environ)
+                env["PYTHONDONTWRITEBYTECODE"] = "1"
+                env["UV_CACHE_DIR"] = str(cache_dir / "uv")
+                env["UV_PYTHON_DOWNLOADS"] = "never"
+                env["PIP_CACHE_DIR"] = str(cache_dir / "pip")
+                if px:
+                    env["HTTP_PROXY"] = px
+                    env["HTTPS_PROXY"] = px
+                    env["NO_PROXY"] = "127.0.0.1,localhost,::1"
+                else:
+                    for ek in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+                        env.pop(ek, None)
+
+                if uv_bin:
+                    cmd = [uv_bin, "pip", "install", "--python", str(stg_py), "--no-compile", sp]
+                elif pip_cmd[0] == str(stg_py):
+                    cmd = [*pip_cmd, "install", "--no-compile", "--no-cache-dir", sp]
+                else:
+                    cmd = [*pip_cmd, "install", "--python", str(stg_py), "--no-compile", "--no-cache-dir", sp]
+
+                r_ins = _run_cmd(cmd, timeout=240.0, env=env)
+                if r_ins.returncode == 0:
+                    installed_ok = True
+                    break
+                last_err = _redact_secrets((r_ins.stderr or r_ins.stdout or f"exit {r_ins.returncode}").strip())[-200:]
+            if installed_ok:
+                break
+        if not installed_ok:
+            return False, f"下载或安装 Muse SDK 失败: {last_err}"
+
+        if callable(progress_cb):
+            progress_cb("verify", 80, "正在校验 Muse SDK 模块与 TLS 信任库…")
+        r_chk = _run_cmd(
+            [
+                str(stg_py),
+                "-B",
+                "-c",
+                "import musegadget, dbus, gi, cryptography, websockets; from musegadget import tls; tls.client_context()",
+            ],
+            timeout=20.0,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        )
+        if r_chk.returncode != 0:
+            err = _redact_secrets((r_chk.stderr or r_chk.stdout or f"exit {r_chk.returncode}").strip())[:200]
+            return False, f"SDK 自检失败: {err}"
+
+        bin_dir = staging / "bin"
+        if bin_dir.is_dir() and not bin_dir.is_symlink():
+            old_b = str(staging).encode("utf-8")
+            new_b = str(venv_dir).encode("utf-8")
+            if old_b != new_b:
+                for entry in bin_dir.iterdir():
+                    if entry.is_symlink():
+                        continue
+                    try:
+                        st = entry.lstat()
+                    except OSError:
+                        continue
+                    if not stat.S_ISREG(st.st_mode) or st.st_size > 2 * 1024 * 1024:
+                        continue
+                    raw = entry.read_bytes()
+                    if raw.startswith(b"\x7fELF") or old_b not in raw:
+                        continue
+                    if raw.startswith(b"#!") or entry.name.startswith("activate"):
+                        _atomic_write_text(
+                            entry,
+                            raw.replace(old_b, new_b).decode("utf-8", errors="surrogateescape"),
+                            mode=stat.S_IMODE(st.st_mode),
+                        )
+
+        moved_old = False
+        try:
+            if venv_dir.exists():
+                os.replace(venv_dir, old_bak)
+                moved_old = True
+            os.replace(staging, venv_dir)
+        except Exception as exc:
+            if moved_old and not venv_dir.exists() and old_bak.exists():
+                with contextlib.suppress(OSError):
+                    os.replace(old_bak, venv_dir)
+            return False, f"切换新环境失败: {exc}"
+        finally:
+            if old_bak.exists():
+                shutil.rmtree(old_bak, ignore_errors=True)
+        return True, "installed"
+    finally:
+        if staging.exists() and not staging.is_symlink():
+            shutil.rmtree(staging, ignore_errors=True)
+        if cache_dir.exists() and not cache_dir.is_symlink():
+            shutil.rmtree(cache_dir, ignore_errors=True)
+
+
+def _is_install_worker_pid(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    args = [a.decode("utf-8", errors="ignore") for a in raw.split(b"\x00") if a]
+    return any("thinksmart-muse-ctl" in a for a in args) and "_install-worker" in args
+
+
+def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
+    if body is None:
+        try:
+            body = _read_stdin_json()
+        except Exception as exc:
+            return 1, {"ok": False, "bad_request": True, "error": f"参数格式无效: {exc}"}
+    if not _muse_plugin_enabled():
+        return 1, {"ok": False, "disabled": True, "error": "Muse 插件未开启，请先在功能插件中启用"}
+    if _read_pair_state().get("active"):
+        return 1, {"ok": False, "busy": True, "error": "蓝牙配对进行中，请先等待或停止配对"}
+
+    force = bool(body.get("force"))
+    norm_px, px_err = validate_proxy_url(body.get("proxy_url") or "")
+    if px_err:
+        return 1, {"ok": False, "bad_request": True, "error": px_err}
+
+    with _ctl_lock():
+        cur_inst = _read_install_state()
+        if cur_inst.get("active"):
+            st = cmd_status()
+            st["note"] = "Muse SDK 正在后台安装中，请稍候"
+            return 0, st
+        vpy = _venv_python()
+        if not force and os.path.isfile(vpy) and os.access(vpy, os.X_OK):
+            st = cmd_status()
+            st["note"] = "Muse SDK 已安装就绪"
+            return 0, st
+
+        now = int(time.time())
+        _ctl_run_dir().mkdir(mode=0o755, parents=True, exist_ok=True)
+        _write_install_state(
+            active=True,
+            state="starting",
+            step="prepare",
+            progress=5,
+            started_at=now,
+            finished_at=0,
+            message="正在启动 Muse SDK 自动安装任务…",
+            error="",
+        )
+
+        worker_argv = [sys.executable, "-B", os.path.abspath(__file__), "_install-worker"]
+        if norm_px:
+            worker_argv.extend(["--proxy", norm_px])
+        if force:
+            worker_argv.append("--force")
+
+        if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemd-run"):
+            _run_cmd(["systemctl", "stop", INSTALL_UNIT_NAME], timeout=5.0)
+            _run_cmd(["systemctl", "reset-failed", INSTALL_UNIT_NAME], timeout=3.0)
+            unit_base = INSTALL_UNIT_NAME[:-len(".service")] if INSTALL_UNIT_NAME.endswith(".service") else INSTALL_UNIT_NAME
+            cmd = [
+                "systemd-run",
+                f"--unit={unit_base}",
+                "--collect",
+                "--quiet",
+                "--no-block",
+                "--property=KillMode=control-group",
+                "--property=TimeoutStopSec=10",
+                f"--property=RuntimeMaxSec={_INSTALL_TIMEOUT_S + 30}",
+            ]
+            for ek in ("PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED"):
+                if ek in os.environ:
+                    cmd.append(f"--setenv={ek}={os.environ[ek]}")
+            cmd.extend(worker_argv)
+            r_launch = _run_cmd(cmd, timeout=10.0)
+            if r_launch.returncode != 0:
+                err_msg = _redact_secrets((r_launch.stderr or r_launch.stdout or f"exit {r_launch.returncode}").strip())[:200]
+                _write_install_state(active=False, state="failed", finished_at=int(time.time()), error=err_msg, message=f"启动安装失败：{err_msg}")
+                return 1, {"ok": False, "error": f"启动安装进程失败：{err_msg}"}
+        else:
+            proc = subprocess.Popen(
+                worker_argv,
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+            )
+            _atomic_write_text(_install_pid_path(), str(proc.pid), mode=0o644)
+
+    st = cmd_status()
+    st["note"] = "已启动 Muse SDK 后台自动安装，请稍候 1～2 分钟"
+    return 0, st
+
+
+def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
+    del force
+    _ctl_run_dir().mkdir(mode=0o755, parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        _atomic_write_text(_install_pid_path(), str(os.getpid()), mode=0o644)
+
+    def _step(step: str, pct: int, msg: str) -> None:
+        _write_install_state(active=True, state="running", step=step, progress=pct, message=msg, error="")
+
+    rc = 1
+    try:
+        _step("ca", 10, "正在检查系统 TLS 根证书兼容配置…")
+        _disable_emudhra_ca()
+
+        resolved_proxy = _resolve_install_proxy(proxy_url)
+        ok_deps, why_deps = _ensure_muse_system_deps(resolved_proxy, progress_cb=_step)
+        if not ok_deps:
+            raise RuntimeError(why_deps)
+
+        _step("account", 26, "正在创建 musegadget 隔离账号与运行目录…")
+        ok_acc, why_acc, pw = _ensure_muse_account_and_dirs()
+        if not ok_acc or pw is None:
+            raise RuntimeError(why_acc)
+
+        ok_venv, why_venv = _install_venv_atomic(_venv_dir(), resolved_proxy, progress_cb=_step)
+        if not ok_venv:
+            raise RuntimeError(why_venv)
+
+        _step("bluez", 88, "正在优化 BlueZ 蓝牙 GATT 配对兼容参数…")
+        _configure_bluez_for_muse()
+
+        _step("storage", 94, "正在初始化 1 GiB 共享配额与守护套接字…")
+        if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ:
+            ok_q, why_q = _ensure_storage_quota(pw, clean_tmp=False)
+            if not ok_q:
+                raise RuntimeError(f"存储配额初始化失败: {why_q}")
+            if shutil.which("systemctl"):
+                for unit in ("thinksmart-muse-storage.service", "thinksmart-muse-ctl.socket"):
+                    _run_cmd(["systemctl", "enable", "--now", unit], timeout=20.0)
+                if (not os.path.exists("/run/user/1000/intercom-call-active")
+                        and _run_cmd(["systemctl", "is-active", "--quiet", "thinksmart-client.service"], timeout=4.0).returncode == 0):
+                    _run_cmd(["systemctl", "restart", "thinksmart-client.service"], timeout=22.0)
+                token_set, token_valid, _ = _read_token_status()
+                paired, _, _ = _read_pairing_summary()
+                if token_set and token_valid and paired and _muse_plugin_enabled():
+                    _run_cmd(["systemctl", "enable", _service_name()], timeout=10.0)
+                    _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
+
+        _write_install_state(
+            active=False,
+            state="done",
+            step="done",
+            progress=100,
+            finished_at=int(time.time()),
+            message="Muse SDK 安装完成！现在可以填写 SDK Token 并开启蓝牙配对。",
+            error="",
+        )
+        rc = 0
+    except Exception as exc:
+        err_s = _redact_secrets(str(exc) or type(exc).__name__)[:220]
+        _write_install_state(
+            active=False,
+            state="failed",
+            finished_at=int(time.time()),
+            message=f"安装失败：{err_s}",
+            error=err_s,
+        )
+        print(f"thinksmart-muse-ctl install failed: {err_s}", file=sys.stderr)
+        rc = 1
+    finally:
+        with contextlib.suppress(OSError):
+            pid_p = _install_pid_path()
+            if pid_p.is_file() and not pid_p.is_symlink() and pid_p.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                pid_p.unlink()
+    return rc
 
 
 def cmd_set_token(body: dict | None = None) -> tuple[int, dict]:
@@ -762,6 +1497,7 @@ def cmd_pair_start() -> tuple[int, dict]:
                 f"--unit={unit_base}",
                 "--collect",
                 "--quiet",
+                "--no-block",
                 "--property=KillMode=control-group",
                 "--property=TimeoutStopSec=5",
                 f"--property=RuntimeMaxSec={_PAIR_TIMEOUT_S + 30}",
@@ -1073,6 +1809,7 @@ def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
                 f"--unit={unit_base}",
                 "--collect",
                 "--quiet",
+                "--no-block",
                 "--property=KillMode=control-group",
                 "--property=TimeoutStopSec=8",
                 "--property=RuntimeMaxSec=660",
@@ -1680,6 +2417,11 @@ def handle_sock_request(req: dict) -> dict:
         return {"ok": False, "bad_request": True, "error": "body 必须为对象"}
     if sub == "status":
         return cmd_status()
+    if sub == "install-start":
+        _rc, out = cmd_install_start(body)
+        return out
+    if sub == "install-status":
+        return {"ok": True, "installing": _read_install_state()}
     if sub == "set-token":
         _rc, out = cmd_set_token(body)
         return out
@@ -1775,6 +2517,29 @@ def main(argv: list[str] | None = None) -> int:
         if sub == "status":
             print(json.dumps(cmd_status(), ensure_ascii=False))
             return 0
+        if sub == "install-start":
+            rc, out = cmd_install_start()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
+        if sub == "install-status":
+            print(json.dumps({"ok": True, "installing": _read_install_state()}, ensure_ascii=False))
+            return 0
+        if sub == "install-sdk":
+            px_arg = ""
+            force_arg = "--force" in args[1:]
+            for idx_a, tok_a in enumerate(args[1:], 1):
+                if tok_a == "--proxy" and idx_a + 1 < len(args):
+                    px_arg = args[idx_a + 1]
+            rc = cmd_install_worker(proxy_url=px_arg, force=force_arg)
+            print(json.dumps({"ok": rc == 0, **cmd_status()}, ensure_ascii=False))
+            return rc
+        if sub == "_install-worker":
+            px_arg = ""
+            force_arg = "--force" in args[1:]
+            for idx_a, tok_a in enumerate(args[1:], 1):
+                if tok_a == "--proxy" and idx_a + 1 < len(args):
+                    px_arg = args[idx_a + 1]
+            return cmd_install_worker(proxy_url=px_arg, force=force_arg)
         if sub == "set-token":
             rc, out = cmd_set_token()
             print(json.dumps(out, ensure_ascii=False))

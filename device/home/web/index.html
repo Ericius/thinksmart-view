@@ -863,6 +863,7 @@ html[data-theme="light"] .tr-btn.act { box-shadow: 0 0 0 1px var(--line); }
 html[data-theme="light"] .app .ai { background: var(--ctl) !important; color: var(--t1); }
 html[data-theme="light"] .app[data-app="xiaozhi"] .ai { background: #d5dae8 !important; color: #364770; }
 html[data-theme="light"] .app[data-app="music"] .ai { background: #c7dfda !important; color: #0b6864; }
+html[data-theme="light"] .app[data-app="photos"] .ai { background: #f3d2e4 !important; color: #9c2564; }
 html[data-theme="light"] .app[data-app="focus"] .ai { background: #f2d1b6 !important; color: #9c4606; }
 html[data-theme="light"] .app[data-app="messages"] .ai { background: #eed9b6 !important; color: #84510a; }
 html[data-theme="light"] .app[data-app="server"] .ai { background: #cedbf0 !important; color: #285498; }
@@ -2198,7 +2199,80 @@ html[data-theme="light"] .sc-row .sc-dh.tmr em { background: rgba(0, 0, 0, .2); 
   body.dock-one #dock.dock-row.dock-9 .app { border-radius: 20px; gap: 6px; }
   body.dock-one #dock.dock-row.dock-9 .app .ai { width: 46px; height: 46px; border-radius: 15px; }
   body.dock-one #dock.dock-row.dock-9 .app .ai svg { width: 25px; height: 25px; }
-  body.dock-one #dock.dock-row.dock-9 .app .an { font-size: 15px; line-height: 20px; }
+  body.dock-one #dock.dock-row.dock-9 .app .an { font-size: 15px; line-height: 20px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  body.dock-one #dock.dock-row.dock-9 .app .ab { top: 4px; right: 5px; height: 22px; min-width: 24px; padding: 0 6px; border-radius: 11px; }
+  body.dock-one #dock.dock-row.dock-10 { gap: 4px; }
+  body.dock-one #dock.dock-row.dock-10 .app { border-radius: 16px; gap: 4px; padding: 8px 2px; overflow: hidden; }
+  body.dock-one #dock.dock-row.dock-10 .app .ai { width: 42px; height: 42px; border-radius: 14px; }
+  body.dock-one #dock.dock-row.dock-10 .app .ai svg { width: 22px; height: 22px; }
+  body.dock-one #dock.dock-row.dock-10 .app .an { font-size: 15px; line-height: 18px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  body.dock-one #dock.dock-row.dock-10 .app .ab { top: 4px; right: 4px; height: 22px; min-width: 24px; padding: 0 6px; border-radius: 11px; }
+}
+.dock.dock-10 { gap: 6px; }
+.dock.dock-10 .app { flex: 1 1 0; min-width: 0; border-radius: 20px; gap: 6px; padding: 10px 4px; overflow: hidden; }
+.dock.dock-10 .app .ai { width: 48px; height: 48px; border-radius: 15px; }
+.dock.dock-10 .app .ai svg { width: 26px; height: 26px; }
+.dock.dock-10 .app .an { font-size: 16px; line-height: 22px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+/* Digital Photo Frame Gallery */
+.pf-page { position: fixed; inset: 0; z-index: 62; background: #090b10; color: #f6f7fb; opacity: 0; visibility: hidden; pointer-events: none; contain: strict; overflow: hidden; transition: opacity .22s ease, visibility 0s linear .22s; user-select: none; -webkit-user-select: none; }
+.pf-page.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .26s ease, visibility 0s linear 0s; }
+.pf-page:focus, .pf-page:focus-visible { outline: none; }
+body.paused .pf-page { transition: none !important; }
+body.paused .pf-page *, .pf-page:not(.show) * { animation: none !important; }
+.pf-stage { position: absolute; inset: 0; overflow: hidden; background: #090b10; touch-action: none; }
+.pf-layer { position: absolute; inset: 0; opacity: 0; transition: opacity .85s ease; will-change: opacity; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.pf-layer.active { opacity: 1; z-index: 2; }
+.pf-layer.leaving { opacity: 0; z-index: 1; }
+.pf-bg { position: absolute; inset: 0; }
+.pf-single { position: relative; z-index: 2; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.pf-single img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; border-radius: 6px; box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
+.pf-single.cover img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; border-radius: 0; box-shadow: none; }
+.pf-pair { position: relative; z-index: 2; width: 100%; height: 100%; padding: 18px; display: flex; gap: 16px; align-items: center; justify-content: center; }
+.pf-pair.vertical { flex-direction: column; }
+.pf-slot { flex: 1 1 0; width: 100%; height: 100%; min-width: 0; min-height: 0; border-radius: 16px; overflow: hidden; position: relative; background: rgba(15, 18, 26, .6); box-shadow: 0 12px 28px rgba(0, 0, 0, .46); border: 1px solid rgba(255, 255, 255, .09); }
+.pf-slot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+@keyframes pfBreathe { 0% { transform: scale(1); } 100% { transform: scale(1.05); } }
+.pf-page.show.pf-kb .pf-layer.active .pf-single img, .pf-page.show.pf-kb .pf-layer.active .pf-slot img { animation: pfBreathe 18s ease-out forwards; }
+.pf-paused .pf-layer img { animation-play-state: paused !important; }
+.pf-scrim { position: absolute; left: 0; right: 0; bottom: 0; height: 220px; z-index: 4; pointer-events: none; background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .56) 100%); }
+.pf-hud { position: absolute; left: 32px; right: 32px; bottom: 26px; z-index: 5; display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; pointer-events: none; transform: translate(var(--pf-dx, 0px), var(--pf-dy, 0px)); transition: transform .6s ease, bottom .24s ease; }
+.pf-page.ctl-on .pf-hud { bottom: 104px; }
+.pf-clock-box { display: flex; flex-direction: column; gap: 4px; text-shadow: 0 2px 14px rgba(0, 0, 0, .72); }
+.pf-time { font-size: 64px; line-height: 68px; font-weight: 700; letter-spacing: -1px; font-variant-numeric: tabular-nums; color: #ffffff; }
+.pf-meta { display: flex; align-items: center; gap: 14px; font-size: 20px; line-height: 26px; font-weight: 400; color: rgba(255, 255, 255, .88); }
+.pf-cap-box { max-width: 520px; text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-shadow: 0 2px 12px rgba(0, 0, 0, .75); }
+.pf-cap { font-size: 22px; line-height: 30px; font-weight: 700; color: #ffffff; }
+.pf-sub { font-size: 16px; line-height: 22px; color: rgba(255, 255, 255, .82); display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; background: rgba(0, 0, 0, .44); border: 1px solid rgba(255, 255, 255, .14); }
+.pf-top, .pf-bot { position: absolute; left: 20px; right: 20px; z-index: 8; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 20px; background: rgba(14, 17, 25, .88); border: 1px solid rgba(255, 255, 255, .16); opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; }
+.pf-top { top: 18px; transform: translateY(-10px); }
+.pf-bot { bottom: 18px; justify-content: center; transform: translateY(10px); }
+.pf-page.ctl-on .pf-top, .pf-page.ctl-on .pf-bot { opacity: 1; pointer-events: auto; transform: translateY(0); }
+.pf-btn { height: 46px; padding: 0 16px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .1); color: #f8fafc; font-size: 17px; line-height: 22px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; flex: none; }
+#pfAlbumBtn { max-width: 240px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 44px; }
+.pf-btn:active { transform: scale(.96); background: rgba(255, 255, 255, .2); }
+.pf-btn.on { background: rgba(244, 114, 182, .26); border-color: rgba(244, 114, 182, .65); color: #ffd7ea; }
+.pf-btn svg.i { width: 20px; height: 20px; flex: none; }
+.pf-spacer { flex: 1 1 auto; }
+.pf-count { font-size: 16px; line-height: 22px; color: rgba(255, 255, 255, .8); font-variant-numeric: tabular-nums; padding: 0 6px; white-space: nowrap; flex: none; }
+.pf-albums { position: absolute; top: 82px; left: 20px; right: 20px; z-index: 9; display: none; flex-wrap: wrap; gap: 10px; padding: 14px; max-height: 45vh; overflow-y: auto; border-radius: 18px; background: rgba(14, 17, 25, .94); border: 1px solid rgba(255, 255, 255, .16); }
+.pf-albums.show { display: flex; }
+.pf-alb-chip { height: 42px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .08); color: #e2e8f0; font-size: 16px; line-height: 22px; font-weight: 700; }
+.pf-alb-chip.on { background: #f472b6; border-color: #f472b6; color: #160912; }
+.pf-empty { position: absolute; inset: 0; z-index: 6; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 36px; text-align: center; background: radial-gradient(circle at 50% 35%, #1d2236 0%, #0b0e16 74%); }
+.pf-empty.show { display: flex; }
+.pf-empty-ico { width: 84px; height: 84px; border-radius: 26px; background: rgba(244, 114, 182, .16); border: 1px solid rgba(244, 114, 182, .35); display: flex; align-items: center; justify-content: center; color: #f9a8d4; }
+.pf-empty-ico svg { width: 42px; height: 42px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pf-empty h3 { margin: 0; font-size: 28px; line-height: 36px; font-weight: 700; color: #ffffff; }
+.pf-empty p { margin: 0; max-width: 560px; font-size: 18px; line-height: 28px; color: rgba(226, 232, 240, .82); }
+.pf-pause-badge { position: absolute; top: 24px; right: 28px; z-index: 6; padding: 6px 14px; border-radius: 999px; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .16); font-size: 16px; line-height: 22px; font-weight: 700; color: #fde68a; display: none; pointer-events: none; }
+.pf-page.pf-paused:not(.ctl-on) .pf-pause-badge { display: inline-flex; align-items: center; gap: 6px; }
+@media (orientation: portrait) {
+  .pf-hud { left: 24px; right: 24px; bottom: 24px; flex-direction: column; align-items: flex-start; gap: 10px; }
+  .pf-cap-box { align-items: flex-start; text-align: left; max-width: 100%; }
+  .pf-time { font-size: 56px; line-height: 60px; }
+  #pfAlbumBtn { max-width: 170px; }
+  .pf-bot { flex-wrap: wrap; }
 }
 
 .mpage { position: fixed; inset: 0; z-index: 59; background: var(--bg); padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 12px; opacity: 0; visibility: hidden; pointer-events: none; contain: strict; transition: opacity .14s ease, visibility 0s linear .14s;
@@ -2642,6 +2716,46 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
 </div>
 <button class="ms-global-call" id="museGlobalCallPill" type="button" hidden><i aria-hidden="true"></i><span id="museGlobalCallTxt">Muse 通话中</span></button>
 
+<div class="pf-page pf-kb" id="photoFramePage" tabindex="-1" aria-hidden="true" aria-label="电子相框">
+  <div class="pf-stage" id="pfStage" data-own-drag="1">
+    <div class="pf-layer" id="pfLayerA"></div>
+    <div class="pf-layer" id="pfLayerB"></div>
+  </div>
+  <div class="pf-scrim" aria-hidden="true"></div>
+  <div class="pf-pause-badge" id="pfPauseBadge">已暂停轮播</div>
+  <div class="pf-hud" id="pfHud">
+    <div class="pf-clock-box" id="pfClockBox">
+      <div class="pf-time" id="pfTime">--:--</div>
+      <div class="pf-meta"><span id="pfDate"></span><span id="pfWx"></span></div>
+    </div>
+    <div class="pf-cap-box" id="pfCapBox">
+      <div class="pf-cap" id="pfCap"></div>
+      <div class="pf-sub" id="pfSub" hidden></div>
+    </div>
+  </div>
+  <div class="pf-empty" id="pfEmpty">
+    <div class="pf-empty-ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="M21 15l-5-5-6 6-2.5-2.5L3 18"/></svg></div>
+    <h3>相框里还没有照片</h3>
+    <p>用手机或电脑打开管理后台「电子相框」，批量上传家庭照片或连接飞牛 NAS / WebDAV / SMB 文件夹，这里就会自动开始画廊轮播。</p>
+    <button class="pf-btn" id="pfEmptyClose" type="button">返回主页</button>
+  </div>
+  <div class="pf-top" id="pfTopBar">
+    <button class="pf-btn" id="pfBackBtn" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>主页</button>
+    <button class="pf-btn" id="pfAlbumBtn" type="button">全部照片</button>
+    <span class="pf-spacer"></span>
+    <span class="pf-count" id="pfCount">0 / 0</span>
+    <button class="pf-btn" id="pfFitBtn" type="button">智能双拼</button>
+  </div>
+  <div class="pf-albums" id="pfAlbumDrawer"></div>
+  <div class="pf-bot" id="pfBotBar">
+    <button class="pf-btn" id="pfPrevBtn" type="button">上一张</button>
+    <button class="pf-btn" id="pfPlayBtn" type="button">暂停</button>
+    <button class="pf-btn" id="pfNextBtn" type="button">下一张</button>
+    <button class="pf-btn" id="pfFavBtn" type="button">收藏</button>
+    <button class="pf-btn" id="pfHideBtn" type="button">隐藏</button>
+  </div>
+</div>
+
 <div class="wpage" id="wpage" tabindex="-1" aria-hidden="true" aria-label="天气详情">
   <header class="wp-head">
     <button class="tp-home" id="wpHome"><svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg>主页</button>
@@ -2857,6 +2971,7 @@ let visible = !document.hidden, st = null, apps = [], focusRemainBase = null, la
 const ICONS = {
   xiaozhi: '<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>',
   music: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+  photos: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15l-4.8-4.8-5.7 5.7-2.4-2.4L3 18"/>',
   book: '<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9.5 2h5"/>',
   message: '<path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 9h8M8 12.5h5"/>',
@@ -2935,10 +3050,13 @@ function syncSaverHold() {
   const focus = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'run';
   const night = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night';
   const muse = typeof mpMuseOpen === 'function' && mpMuseOpen() && (museQrOpen || musePttActive || museSendBusy || (typeof isMuseCallActive === 'function' && isMuseCallActive()) || !!($('museTextInp') && document.activeElement === $('museTextInp')));
-  const sig = `${focus ? 1 : 0}|${night ? 1 : 0}|${muse ? 1 : 0}`;
+  // Hold screensaver only during daytime (07:00-23:00) so night auto-blanking still protects sleep
+  const hr = new Date().getHours();
+  const photo = typeof pfOpen === 'function' && pfOpen() && hr >= 7 && hr < 23;
+  const sig = `${focus ? 1 : 0}|${night ? 1 : 0}|${muse ? 1 : 0}|${photo ? 1 : 0}`;
   if (sig === lastSaverHoldSig) return;
   lastSaverHoldSig = sig;
-  post({ saverHold: { focus, night, muse } });
+  post({ saverHold: { focus: focus || photo, night, muse } });
 }
 // restart a one-shot CSS animation class
 function replay(el, cls) { if (!el || !visible) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
@@ -2981,33 +3099,36 @@ const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '
 let clockT = 0, lastClockMin = -1, lastDay = '', lastHH = '', lastMM = '', hhEl = null, mmEl = null;
 function tickClock() {
   const d = new Date(), hh = pad(d.getHours()), mm = pad(d.getMinutes()), t = $('time');
-  lastClockMin = Math.floor(d.getTime() / 60000);
-  if (!mmEl || !mmEl.isConnected) {
-    t.innerHTML = '<span class="hh"></span><span class="colon">:</span><span class="mm"></span>';
-    hhEl = t.querySelector('.hh'); mmEl = t.querySelector('.mm');
+  try {
+    lastClockMin = Math.floor(d.getTime() / 60000);
+    if (!mmEl || !mmEl.isConnected) {
+      t.innerHTML = '<span class="hh"></span><span class="colon">:</span><span class="mm"></span>';
+      hhEl = t.querySelector('.hh'); mmEl = t.querySelector('.mm');
+    }
+    const anim = !document.body.classList.contains('still');
+    if (hh !== lastHH) { hhEl.textContent = hh; if (lastHH && anim) replay(hhEl, 'tick'); else hhEl.classList.remove('tick'); lastHH = hh; }
+    if (mm !== lastMM) { mmEl.textContent = mm; if (lastMM && anim) replay(mmEl, 'tick'); else mmEl.classList.remove('tick'); lastMM = mm; }
+    setText($('date'), `${d.getMonth() + 1}月${d.getDate()}日 ${WEEK[d.getDay()]}`);
+    setText($('tpClock'), `${hh}:${mm}`); setText($('trClock'), `${hh}:${mm}`); setText($('ntClock'), `${hh}:${mm}`); setText($('wpClock'), `${hh}:${mm}`); setText($('cpClock'), `${hh}:${mm}`); setText($('tlClock'), `${hh}:${mm}`);
+    if ($('mpClock')) setText($('mpClock'), `${hh}:${mm}`);
+    if ($('museClock')) setText($('museClock'), `${hh}:${mm}`);
+    if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night') renderNight();
+    if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'setup' && $('tpage').dataset.mode === 'sleep') setText($('spEnd'), spSummary());
+    renderSunBand();
+    const day = d.toDateString();
+    if (day !== lastDay) {
+      lastDay = day;
+      loadCalendar();
+      invalidateStateEtag();
+      if (typeof cpOpen === 'function' && cpOpen()) loadCountdowns(true);
+      if (st) renderSide();
+      const list = $('mlist');
+      if (list && list.isConnected && Array.isArray(msgCache)) paintMsgList(list, msgCache, modalEpoch);
+    }
+  } finally {
+    clearTimeout(clockT);
+    if (visible) clockT = setTimeout(tickClock, 60000 - d.getSeconds() * 1000 - d.getMilliseconds() + 30);
   }
-  const anim = !document.body.classList.contains('still');
-  if (hh !== lastHH) { hhEl.textContent = hh; if (lastHH && anim) replay(hhEl, 'tick'); else hhEl.classList.remove('tick'); lastHH = hh; }
-  if (mm !== lastMM) { mmEl.textContent = mm; if (lastMM && anim) replay(mmEl, 'tick'); else mmEl.classList.remove('tick'); lastMM = mm; }
-  setText($('date'), `${d.getMonth() + 1}月${d.getDate()}日 ${WEEK[d.getDay()]}`);
-  setText($('tpClock'), `${hh}:${mm}`); setText($('trClock'), `${hh}:${mm}`); setText($('ntClock'), `${hh}:${mm}`); setText($('wpClock'), `${hh}:${mm}`); setText($('cpClock'), `${hh}:${mm}`); setText($('tlClock'), `${hh}:${mm}`);
-  if ($('mpClock')) setText($('mpClock'), `${hh}:${mm}`);
-  if ($('museClock')) setText($('museClock'), `${hh}:${mm}`);
-  if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night') renderNight();
-  if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'setup' && $('tpage').dataset.mode === 'sleep') setText($('spEnd'), spSummary());
-  renderSunBand();
-  const day = d.toDateString();
-  if (day !== lastDay) {
-    lastDay = day;
-    loadCalendar();
-    invalidateStateEtag();
-    if (typeof cpOpen === 'function' && cpOpen()) loadCountdowns(true);
-    if (st) renderSide();
-    const list = $('mlist');
-    if (list && list.isConnected && Array.isArray(msgCache)) paintMsgList(list, msgCache, modalEpoch);
-  }
-  clearTimeout(clockT);
-  if (visible) clockT = setTimeout(tickClock, 60000 - d.getSeconds() * 1000 - d.getMilliseconds() + 30);
 }
 
 /* ---------- calendar: swipe carousel [prev | current | next] ---------- */
@@ -3419,6 +3540,7 @@ function openWeatherPage(dayIdx = 0, city = '') {
   if (tlOpen()) closeToolPage();
   if (tpOpen()) closeTimerPage();
   if (cpOpen()) closeCountdownPage();
+  if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
   if (mpMuseOpen()) closeMusePage();
   wpDayIdx = Math.max(0, Math.min(6, +dayIdx || 0));
   wpCurCity = (typeof city === 'string' && city) ? city : homeCityName();
@@ -3755,6 +3877,8 @@ const QUICK_IDS = ['study', 'brightness'];
 const QUICK_SUB = { study: '已关闭', brightness: '亮度、主题', settings: '亮度、主题、网络、音量', sleep: '一键入睡' };   // 只在磁贴放进「快捷开关」组时才显示
 let pluginFlags = {};
 let lastPluginSig = '';
+let homeThemeState = { active: 'classic', dock_order: [] };
+let lastHomeThemeSig = '';
 const DEFAULT_OFF_PLUGINS = new Set(['muse']);
 const pluginOn = pid => (pid in pluginFlags) ? pluginFlags[pid] !== false : !DEFAULT_OFF_PLUGINS.has(pid);
 const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
@@ -3790,15 +3914,27 @@ function renderDock() {
     if (a.id === 'messages' && !enabledMsgTabs().length) return;
     if (!a.hidden) (isQuick(a) ? quick : main).push([a, i]);
   });
+  const ord = Array.isArray(homeThemeState.dock_order) ? homeThemeState.dock_order : [];
+  if (ord.length && main.length > 1) {
+    const rank = new Map();
+    ord.forEach((id, idx) => { if (typeof id === 'string' && !rank.has(id)) rank.set(id, idx); });
+    main.sort((x, y) => {
+      const rx = rank.has(x[0].id) ? rank.get(x[0].id) : 1000 + x[1];
+      const ry = rank.has(y[0].id) ? rank.get(y[0].id) : 1000 + y[1];
+      return rx - ry;
+    });
+  }
   $('dock').classList.toggle('dock-5x2', main.length === 5 && quick.length === 2);
   $('dock').classList.toggle('dock-5x1', main.length === 5 && quick.length === 1);
   $('dock').classList.toggle('dock-6x1', main.length === 6 && quick.length === 1);
-  const oneRow = !quick.length && ((main.length >= 6 && main.length <= 9) || (main.length >= 1 && main.length < 6));
+  const oneRow = !quick.length && main.length >= 1;
   const dock8 = !quick.length && main.length === 8;
-  const dock9 = !quick.length && main.length >= 9;
+  const dock9 = !quick.length && main.length === 9;
+  const dock10 = !quick.length && main.length >= 10;
   $('dock').classList.toggle('dock-row', oneRow);
   $('dock').classList.toggle('dock-8', dock8);
   $('dock').classList.toggle('dock-9', dock9);
+  $('dock').classList.toggle('dock-10', dock10);
   document.body.classList.toggle('dock-one', oneRow);
   $('dock').innerHTML = main.map(([a, i]) => `<button class="app" data-i="${i}" data-app="${esc(a.id)}" style="--ac:${tileColor(a)}"><span class="ai" style="background:${tileColor(a)}">${svg(a.icon)}</span><span class="an">${esc(dockTileTitle(a))}</span><span class="ab" id="ab-${esc(a.id)}"></span></button>`).join('')
     + (main.length && quick.length ? '<i class="dock-sep" aria-hidden="true"></i>' : '')
@@ -3813,6 +3949,19 @@ function renderDock() {
     b.onclick = () => runApp(appCfg);
   });
   applySrvBadge();
+}
+function applyHomeTheme(t) {
+  if (!t || typeof t !== 'object') return;
+  const active = (typeof t.active === 'string' && t.active.trim()) ? t.active.trim() : 'classic';
+  const dockOrder = Array.isArray(t.dock_order) ? t.dock_order.filter(x => typeof x === 'string' && x) : [];
+  const sig = active + '|' + dockOrder.join(',');
+  if (sig === lastHomeThemeSig) return;
+  lastHomeThemeSig = sig;
+  homeThemeState = { active, dock_order: dockOrder };
+  document.documentElement.dataset.homeTheme = active;
+  renderDock();
+  if (typeof syncAlarmMsgBadge === 'function') syncAlarmMsgBadge();
+  if (st && typeof applyStudyUi === 'function') applyStudyUi(!!(st.study && st.study.active));
 }
 function applyPluginUi(p) {
   if (!p || typeof p !== 'object') return;
@@ -3919,6 +4068,7 @@ function openToolPage(tab = 'calc') {
   if (wpOpen()) closeWeatherPage();
   if (cpOpen()) closeCountdownPage();
   if (mpMuseOpen()) closeMusePage();
+  if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
   if (tpOpen() && $('tpage').dataset.view !== 'run') closeTimerPage();
   const p = $('toolPage');
   if (!p) return;
@@ -3947,6 +4097,7 @@ function runApp(a) {
   if (cpOpen()) closeCountdownPage();
   if (tlOpen()) closeToolPage();
   if (mpMuseOpen()) closeMusePage();
+  if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
   const act = (a && a.action) || {};
   switch (act.type) {
     case 'xiaozhi': return post({ cmd: 'xiaozhi' });
@@ -3956,6 +4107,7 @@ function runApp(a) {
     case 'study-toggle': return toggleStudy();
     case 'tools': return openToolPage(lastToolTab());
     case 'muse': return openMusePage();
+    case 'photos': return openPhotoFrame();
     case 'focus':
       if (!focusEnabled() && !sleepEnabled()) return toast('专注与睡眠插件已关闭');
       if (focusEnabled() && (focusNow() || timerNow())) { setTpMode('focus'); return openTimerPage('run'); }
@@ -4000,7 +4152,7 @@ function nextPollDelay() {
   const ambOn = !!(st && st.music && st.music.ambient);
   const idleStill = document.body.classList.contains('still') && !(mBase && mBase.playing) && !ambOn && !tmrOn
     && !(st && st.study && st.study.focus && st.study.focus.phase)
-    && !$('modal').classList.contains('show') && !tpOpen() && !wpOpen() && !cpOpen() && !tlOpen() && !mpMuseOpen();
+    && !$('modal').classList.contains('show') && !tpOpen() && !wpOpen() && !cpOpen() && !tlOpen() && !mpMuseOpen() && !(typeof pfOpen === 'function' && pfOpen());
   return idleStill ? 3500 : 2000;
 }
 async function poll() {
@@ -4028,6 +4180,8 @@ let lastCdSeq = 0, lastLocalCdOpenSeq = null, lastLocalCdCloseSeq = null, lastHo
 let lastHomeSchedVer = null, lastHomeChkVer = null;
 function render() {
   if (st && st.plugins) applyPluginUi(st.plugins);
+  if (st && st.home_theme) applyHomeTheme(st.home_theme);
+  if (st && st.photos && typeof handlePhotoStateSync === 'function') handlePhotoStateSync(st.photos);
   const cdOpenSeq = (st && st.countdowns && Number(st.countdowns.open_seq)) || 0;
   const cdCloseSeq = (st && st.countdowns && Number(st.countdowns.close_seq)) || 0;
   if (lastLocalCdOpenSeq === null) {
@@ -4658,7 +4812,7 @@ $('mSleep').onclick = () => { if (sleepNow()) { openTimerPage('setup', 'sleep');
 
 /* ---------- modal helpers ---------- */
 function syncOverlayOpenCls() {
-  document.body.classList.toggle('overlay-open', !!($('tpage')?.classList.contains('show') || $('cpage')?.classList.contains('show') || $('musePage')?.classList.contains('show') || $('modal')?.classList.contains('show')));
+  document.body.classList.toggle('overlay-open', !!($('tpage')?.classList.contains('show') || $('cpage')?.classList.contains('show') || $('musePage')?.classList.contains('show') || $('photoFramePage')?.classList.contains('show') || $('modal')?.classList.contains('show')));
 }
 let modalEpoch = 0, modalFocus = null, modalCleanT = 0, onModalCloseHook = null;
 function openModal(html, wide = false, setup = null) {
@@ -4703,6 +4857,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && tpOpen()) { e.preventDefault(); closeTimerPage(); return; }
     if (e.key === 'Escape' && wpOpen()) { e.preventDefault(); closeWeatherPage(); return; }
     if (e.key === 'Escape' && cpOpen()) { e.preventDefault(); closeCountdownPage(); return; }
+    if (e.key === 'Escape' && typeof pfOpen === 'function' && pfOpen()) { e.preventDefault(); closePhotoFrame(); return; }
     if (e.key === 'Escape' && mpMuseOpen()) {
       e.preventDefault();
       if ($('museQrModal')?.classList.contains('show')) closeMuseQr();
@@ -5208,6 +5363,7 @@ function openTimerPage(view = 'setup', tab = '') {
   if (tlOpen()) closeToolPage();
   if (wpOpen()) closeWeatherPage();
   if (cpOpen()) closeCountdownPage();
+  if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
   if (mpMuseOpen()) closeMusePage();
   const tp = $('tpage');
   if (view === 'run' && (!focusEnabled() || (!focusNow() && !timerNow()))) view = 'setup';
@@ -7623,6 +7779,7 @@ async function openMessages(initTab) {
   if (tlOpen()) closeToolPage();
   if (wpOpen()) closeWeatherPage();
   if (tpOpen()) closeTimerPage();
+  if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
   if (cpOpen()) closeCountdownPage();
   if (mpMuseOpen()) closeMusePage();
   const reqTab = (initTab === 'messages' || initTab === 'alarms' || initTab === 'checkins') ? initTab : 'alarms';
@@ -8510,8 +8667,14 @@ function setVisible(v, bySaver = false) {
     else syncNightDim();
     if (tlOpen() && ['fx', 'sched', 'worldclock'].includes($('toolPage').dataset.tool) && typeof window.resumeStudyTools === 'function') window.resumeStudyTools();
     if (mpMuseOpen() || isMuseCallActive()) loadMuseStatus(false, false);
+    if (typeof pfOpen === 'function' && pfOpen()) {
+      clearInterval(pfClockT);
+      pfUpdateHudClock();
+      pfClockT = setInterval(pfUpdateHudClock, 15000);
+      pfScheduleNext();
+    }
   }
-  else { if (typeof hideMuseKeyboard === 'function') hideMuseKeyboard(); if (typeof stopMusePtt === 'function') stopMusePtt(true); clearTimeout(musePttFollowT); musePttFollowT = 0; clearTimeout(musePollT); musePollT = 0; syncNightDim(); ntDisarm(); resetCalDrag(); cancelHomeScrub(); stopTpRepeat(); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); }
+  else { if (typeof pfOpen === 'function' && pfOpen()) { clearTimeout(pfTimer); pfTimer = 0; clearInterval(pfClockT); pfClockT = 0; pfRenderGen++; } if (typeof hideMuseKeyboard === 'function') hideMuseKeyboard(); if (typeof stopMusePtt === 'function') stopMusePtt(true); clearTimeout(musePttFollowT); musePttFollowT = 0; clearTimeout(musePollT); musePollT = 0; syncNightDim(); ntDisarm(); resetCalDrag(); cancelHomeScrub(); stopTpRepeat(); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); }
 }
 window.addEventListener('message', e => {
   if (e.origin !== PARENT && e.origin !== 'http://localhost:8090') return;
@@ -8520,6 +8683,7 @@ window.addEventListener('message', e => {
   if (!d || d.ts !== 'home') return;
   if (typeof d.visible === 'boolean') { parentVisible = d.visible; syncNightDim(); setVisible(parentVisible, !!d.saver); }
   if (d.saverTick) saverTick();
+  if (d.clockTick) tickClock();
   if (d.theme === 'light' || d.theme === 'dark') applyTheme(d.theme);
   if (typeof d.notice === 'boolean') document.documentElement.classList.toggle('ts-notice-on', d.notice);   // 顶部提醒胶囊在不在（home_overlay.js 发来）
   if (d.srvBadge && typeof d.srvBadge === 'object') {
@@ -8543,8 +8707,10 @@ window.addEventListener('message', e => {
     if (tpOpen()) closeTimerPage();
     if (cpOpen()) closeCountdownPage();
     if (mpMuseOpen()) closeMusePage();
+    if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
   }
   if (d.plugins && typeof d.plugins === 'object') applyPluginUi(d.plugins);
+  if (d.home_theme && typeof d.home_theme === 'object') applyHomeTheme(d.home_theme);
   if (d.openAlarms) { if (tlOpen()) closeToolPage(); openMessages('alarms'); }
   if (d.openMessages) { if (tlOpen()) closeToolPage(); openMessages('messages'); }
   if (d.openCheckins) { if (tlOpen()) closeToolPage(); openMessages('checkins'); }
@@ -8557,6 +8723,7 @@ window.addEventListener('message', e => {
   if (d.openTools) { const t = (typeof d.openTools === 'string' && d.openTools && d.openTools !== 'last') ? d.openTools : lastToolTab(); openToolPage(t); if (d.query && typeof window.lookupStudyWord === 'function') window.lookupStudyWord(String(d.query)); }
   if (d.openSleep) { if (tlOpen()) closeToolPage(); openTimerPage(sleepNow() ? 'night' : 'setup', 'sleep'); }
   if (d.openMuse) { openMusePage(); }
+  if (d.openPhotos) { openPhotoFrame(); }
 });
 document.addEventListener('visibilitychange', () => setVisible(parentVisible));
 let weatherAt = 0, weatherTimer = 0;
@@ -8745,6 +8912,7 @@ function openCountdownPage(selectId = null, prefillDate = '') {
   if (tlOpen()) closeToolPage();
   if (wpOpen()) closeWeatherPage();
   if (tpOpen()) closeTimerPage();
+  if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
   if (mpMuseOpen()) closeMusePage();
   const cp = $('cpage');
   if (!cp.classList.contains('show')) {
@@ -9465,7 +9633,7 @@ let museCallBusy = false, museCallTimerT = 0, museLastCallErr = '';
 
 function museCallState(d = museData) {
   const vc = d && d.voice_call && typeof d.voice_call === 'object' ? d.voice_call : null;
-  return vc || { active: false, state: 'idle', muted: false, started_at: 0, connected_at: 0, duration_s: 0, live_text: '', error: '', reason: '' };
+  return vc || { active: false, state: 'idle', muted: false, started_at: 0, connected_at: 0, duration_s: 0, live_text: '', user_live_text: '', error: '', reason: '' };
 }
 
 function isMuseCallActive(d = museData) {
@@ -9944,9 +10112,15 @@ function renderMuseStatus(forceScroll = false) {
   const inbox = Array.isArray(d.inbox) ? d.inbox : [];
   const visibleInbox = collapseMuseInbox(inbox);
   const liveCallTxt = (vc.active && vc.live_text) ? String(vc.live_text) : '';
+  const rawLiveUserTxt = (vc.active && vc.user_live_text)
+    ? String(vc.user_live_text).trim()
+    : (!vc.active && d.live_user_text ? String(d.live_user_text).trim() : '');
+  const lastVisItem = visibleInbox.length ? visibleInbox[visibleInbox.length - 1] : null;
+  const liveUserTxt = (rawLiveUserTxt && !(lastVisItem && lastVisItem.role === 'user' && String(lastVisItem.text || '').trim() === rawLiveUserTxt))
+    ? rawLiveUserTxt : '';
   const qrLibReady = typeof window.qrcode === 'function';
-  const sig = (inbox.length || liveCallTxt)
-    ? JSON.stringify([qrLibReady, !!vc.active, liveCallTxt, visibleInbox.map(x => [x.id, x.status, x.text, x.silent || false, x.urgent || false, x.card || null])])
+  const sig = (inbox.length || liveCallTxt || liveUserTxt)
+    ? JSON.stringify([qrLibReady, !!vc.active, liveUserTxt, liveCallTxt, visibleInbox.map(x => [x.id, x.status, x.text, x.silent || false, x.urgent || false, x.card || null])])
     : JSON.stringify([!!d.connected, !!d.paired, !!d.plugin_enabled, d.muse_wake_label || '']);
   if (sig === museLastListSig) {
     if (forceScroll) {
@@ -9956,15 +10130,15 @@ function renderMuseStatus(forceScroll = false) {
     return;
   }
   const nearBottom = forceScroll || (list.scrollHeight - list.scrollTop - list.clientHeight < 120);
-  const tailId = liveCallTxt
-    ? `live:${liveCallTxt.length}`
+  const tailId = (liveCallTxt || liveUserTxt)
+    ? `live:${liveUserTxt.length}:${liveCallTxt.length}`
     : (visibleInbox.length ? String(visibleInbox[visibleInbox.length - 1].id || `${visibleInbox[visibleInbox.length - 1].at || ''}:${visibleInbox.length}`) : '');
   const prevTailId = museLastTailId;
   museLastListSig = sig;
   museLastCount = inbox.length;
   museLastTailId = tailId;
 
-  if (!inbox.length && !liveCallTxt) {
+  if (!inbox.length && !liveCallTxt && !liveUserTxt) {
     if (newPill) newPill.hidden = true;
     const hint = d.connected
       ? (d.muse_wake_enabled === false ? '在下方打字，或按住语音按钮说出任务' : `喊「${esc(d.muse_wake_label || '你好缪斯')}」再说任务，或在下方打字、按住语音按钮说话`)
@@ -9978,6 +10152,9 @@ function renderMuseStatus(forceScroll = false) {
   }
 
   const stMap = { sent: '已发送', running: '云端执行中…', done: '已完成', call: '语音通话', notify: '云端主动播报', alarm: '已设提醒', card: '情报卡片', control: '远程控制', home: '家庭联动', report: '已同步手机', error: '执行失败' };
+  const liveUserBubbleHtml = liveUserTxt
+    ? `<article class="ms-item user running"><div class="ms-item-hd"><span class="ms-who">我</span><span class="ms-badge ${vc.active ? 'call' : 'running'}">${vc.active ? '语音通话' : '语音识别'}</span></div><div class="ms-txt">${fmtMuseText(liveUserTxt)}</div></article>`
+    : '';
   const liveBubbleHtml = liveCallTxt
     ? `<article class="ms-item running"><div class="ms-item-hd"><i class="ms-av" aria-hidden="true"></i><span class="ms-who">Muse</span><span class="ms-badge call">语音通话</span></div><div class="ms-txt">${fmtMuseText(liveCallTxt)}</div></article>`
     : '';
@@ -10031,7 +10208,7 @@ function renderMuseStatus(forceScroll = false) {
       + contentHtml
       + actsHtml
       + `</article>`;
-  }).join('') + liveBubbleHtml;
+  }).join('') + liveUserBubbleHtml + liveBubbleHtml;
 
   if (nearBottom) {
     if (newPill) newPill.hidden = true;
@@ -10152,6 +10329,7 @@ function openMusePage() {
   if (tlOpen()) closeToolPage();
   if (wpOpen()) closeWeatherPage();
   if (tpOpen()) closeTimerPage();
+  if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
   if (cpOpen()) closeCountdownPage();
   const mp = $('musePage');
   if (!mp) return;
@@ -10742,6 +10920,515 @@ post({ ready: true });
     const t = e.touches && e.touches[0];
     if (t0 && t && Math.max(Math.abs(t.clientX - t0.x), Math.abs(t.clientY - t0.y)) >= 10) e.preventDefault();
   }, { capture: true, passive: false });
+})();
+/* ---------- Digital Photo Frame Gallery ---------- */
+let pfRev = 0, pfCmdSeq = null, pfPhotos = [], pfAlbums = [], pfSlides = [], pfIdx = 0;
+let pfSettings = { interval: 15, order: 'shuffle', fit_mode: 'collage', active_album: '', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
+let pfPaused = false, pfTimer = 0, pfClockT = 0, pfCtlT = 0, pfActiveSlot = 0, pfRenderGen = 0;
+const PF_FIT_LABELS = { collage: '智能双拼', blur: '模糊衬底', cover: '全屏铺满' };
+const PF_FIT_CYCLE = ['collage', 'blur', 'cover'];
+function pfOpen() { return !!$('photoFramePage')?.classList.contains('show'); }
+function pfIsPortraitScreen() { return window.innerHeight > window.innerWidth; }
+function pfPhotoUrl(id) { return `/api/home/photos/file/${encodeURIComponent(id)}`; }
+function pfShuffle(arr) {
+  const out = arr.slice();
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+function pfBuildSlides(list, fitMode, orderMode) {
+  const src = orderMode === 'shuffle' ? pfShuffle(list) : list.slice();
+  if (fitMode !== 'collage') return src.map(p => ({ mode: fitMode, items: [p] }));
+  const portScreen = pfIsPortraitScreen();
+  const slides = [];
+  let pending = null;
+  for (const p of src) {
+    const wantPair = portScreen ? (p.orientation === 'landscape') : (p.orientation === 'portrait');
+    if (wantPair) {
+      if (pending) {
+        slides.push({ mode: 'pair', vertical: portScreen, items: [pending, p] });
+        pending = null;
+      } else {
+        pending = p;
+      }
+    } else {
+      slides.push({ mode: 'blur', items: [p] });
+    }
+  }
+  if (pending) slides.push({ mode: 'blur', items: [pending] });
+  return slides;
+}
+function pfPreload(url) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => resolve({ ok: true, w: img.naturalWidth || 0, h: img.naturalHeight || 0 });
+    img.onerror = () => resolve({ ok: false, w: 0, h: 0 });
+    img.src = url;
+  });
+}
+let pfPrefetchStep = 0, pfClearT = 0;
+const pfBgCss = bg => `background:radial-gradient(ellipse at 50% 45%,${esc(bg)} 0%,#0b0d14 78%,#06080d 100%)`;
+function pfRebuildFutureSlides() {
+  if (pfSettings.fit_mode !== 'collage' || pfIdx + 1 >= pfSlides.length) return;
+  const rem = [];
+  for (let i = pfIdx + 1; i < pfSlides.length; i++) {
+    for (const p of (pfSlides[i].items || [])) rem.push(p);
+  }
+  const portScreen = pfIsPortraitScreen();
+  const tail = [];
+  let pending = null;
+  for (const p of rem) {
+    const wantPair = portScreen ? (p.orientation === 'landscape') : (p.orientation === 'portrait');
+    if (wantPair) {
+      if (pending) { tail.push({ mode: 'pair', vertical: portScreen, items: [pending, p] }); pending = null; }
+      else pending = p;
+    } else tail.push({ mode: 'blur', items: [p] });
+  }
+  if (pending) tail.push({ mode: 'blur', items: [pending] });
+  pfSlides = pfSlides.slice(0, pfIdx + 1).concat(tail);
+}
+function pfMergeRemoteMeta(metaMap) {
+  if (!metaMap || typeof metaMap !== 'object') return false;
+  let updated = false;
+  for (const p of pfPhotos) {
+    const m = metaMap[p.id];
+    if (!m) continue;
+    if (m.w) p.w = m.w;
+    if (m.h) p.h = m.h;
+    if (m.orientation && p.orientation !== m.orientation) { p.orientation = m.orientation; updated = true; }
+    if (m.bg_color) p.bg_color = m.bg_color;
+    if (m.taken_at && !p.taken_at) p.taken_at = m.taken_at;
+  }
+  if (updated) pfRebuildFutureSlides();
+  return updated;
+}
+function pfCollectUpcomingRemoteIds(startIdx, maxCount = 5) {
+  const ids = [], seen = new Set();
+  const n = pfSlides.length;
+  if (!n) return ids;
+  for (let off = 0; off < n && ids.length < maxCount; off++) {
+    const sl = pfSlides[(startIdx + off) % n];
+    for (const p of (sl.items || [])) {
+      if (p.remote && !seen.has(p.id)) {
+        seen.add(p.id);
+        ids.push(p.id);
+        if (ids.length >= maxCount) break;
+      }
+    }
+  }
+  return ids;
+}
+async function pfPrefetchWindow(startIdx, waitFirst = false) {
+  const ids = pfCollectUpcomingRemoteIds(startIdx, 5);
+  if (!ids.length) return;
+  try {
+    const r = await fetch('/api/home/photos/prefetch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, wait_first: !!waitFirst }),
+    });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d && d.meta) pfMergeRemoteMeta(d.meta);
+  } catch (_) {}
+}
+function pfUpdateHudClock() {
+  if (!pfOpen()) return;
+  syncSaverHold();
+  const d = new Date();
+  const wk = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+  setText($('pfTime'), `${pad(d.getHours())}:${pad(d.getMinutes())}`);
+  setText($('pfDate'), `${d.getMonth() + 1}月${d.getDate()}日 ${wk[d.getDay()]}`);
+  const nowS = d.getTime() / 1000;
+  const wxOk = pfSettings.show_weather && pluginOn('weather') && (saverMeta.wxText || saverMeta.wxTemp) && !(saverMeta.wxAt && nowS - saverMeta.wxAt > 10800);
+  setText($('pfWx'), wxOk ? `${saverMeta.wxText || ''}${saverMeta.wxTemp ? ' ' + saverMeta.wxTemp + '°' : ''}`.trim() : '');
+  setDisp($('pfClockBox'), pfSettings.show_clock ? '' : 'none');
+  const slot = Math.floor(d.getTime() / 180000);
+  const hud = $('pfHud');
+  if (hud) {
+    hud.style.setProperty('--pf-dx', (((slot * 5) % 11) - 5) + 'px');
+    hud.style.setProperty('--pf-dy', (((slot * 3) % 7) - 3) + 'px');
+  }
+}
+function pfCurrentSlide() { return pfSlides.length ? pfSlides[((pfIdx % pfSlides.length) + pfSlides.length) % pfSlides.length] : null; }
+function pfSyncControls() {
+  const page = $('photoFramePage');
+  if (!page) return;
+  page.classList.toggle('pf-paused', pfPaused);
+  page.classList.toggle('pf-kb', !!pfSettings.ken_burns);
+  setText($('pfPlayBtn'), pfPaused ? '继续' : '暂停');
+  setText($('pfFitBtn'), PF_FIT_LABELS[pfSettings.fit_mode] || '智能双拼');
+  const alb = pfSettings.active_album || '';
+  let albLabel = '全部照片';
+  if (alb === '__fav__') albLabel = '精选收藏';
+  else if (alb) {
+    const f = pfAlbums.find(a => a.id === alb);
+    if (f) albLabel = f.name;
+  }
+  setText($('pfAlbumBtn'), albLabel);
+  setText($('pfCount'), pfSlides.length ? `${(pfIdx % pfSlides.length) + 1} / ${pfSlides.length}` : '0 / 0');
+  const sl = pfCurrentSlide();
+  const mainP = sl && sl.items && sl.items[0];
+  const favBtn = $('pfFavBtn');
+  if (favBtn) {
+    const isFav = !!(mainP && mainP.favorite);
+    favBtn.classList.toggle('on', isFav);
+    setText(favBtn, isFav ? '已收藏' : '收藏');
+  }
+}
+function pfRenderSlideMeta(sl) {
+  const capBox = $('pfCapBox');
+  if (!capBox) return;
+  if (!pfSettings.show_caption || !sl || !sl.items || !sl.items.length) {
+    setDisp(capBox, 'none');
+    return;
+  }
+  const caps = sl.items.map(p => (p.caption || '').trim()).filter(Boolean);
+  const dates = sl.items.map(p => (p.taken_at || '').trim()).filter(Boolean);
+  const p0 = sl.items[0];
+  const alb = pfAlbums.find(a => a.id === p0.album);
+  const capTxt = caps.join(' · ');
+  const subParts = [];
+  if (dates.length) subParts.push(dates[0].replace(/^(\d{4})-(\d{2}).*/, '$1年$2月'));
+  if (alb && alb.name) subParts.push(alb.name);
+  if (sl.items.length === 2) subParts.push('双拼');
+  const subTxt = subParts.join(' · ');
+  setText($('pfCap'), capTxt);
+  const subEl = $('pfSub');
+  if (subEl) { subEl.hidden = !subTxt; setText(subEl, subTxt); }
+  setDisp(capBox, (capTxt || subTxt) ? '' : 'none');
+}
+async function pfShowSlide(index, skipTry = 0, dir = 1) {
+  clearTimeout(pfTimer); pfTimer = 0;
+  const emptyEl = $('pfEmpty');
+  if (!pfSlides.length) {
+    if (emptyEl) emptyEl.classList.add('show');
+    $('pfLayerA').innerHTML = ''; $('pfLayerA').className = 'pf-layer';
+    $('pfLayerB').innerHTML = ''; $('pfLayerB').className = 'pf-layer';
+    pfRenderSlideMeta(null);
+    pfSyncControls();
+    return;
+  }
+  if (index >= pfSlides.length && pfSettings.fit_mode === 'collage' && pfPhotos.length > 1) {
+    pfSlides = pfBuildSlides(pfPhotos, pfSettings.fit_mode, pfSettings.order);
+    index = 0;
+  }
+  if (emptyEl) emptyEl.classList.remove('show');
+  pfIdx = ((index % pfSlides.length) + pfSlides.length) % pfSlides.length;
+  const sl = pfSlides[pfIdx];
+  const gen = ++pfRenderGen;
+  const urls = sl.items.map(p => pfPhotoUrl(p.id));
+  const resList = await Promise.all(urls.map(pfPreload));
+  if (gen !== pfRenderGen || !pfOpen() || !visible) return;
+  let learnedOri = false;
+  resList.forEach((lr, i) => {
+    const p = sl.items[i];
+    if (lr && lr.ok && lr.w > 0 && lr.h > 0 && p && (!p.w || p.orientation === 'unknown')) {
+      p.w = lr.w; p.h = lr.h;
+      p.orientation = lr.w > lr.h * 1.06 ? 'landscape' : (lr.h > lr.w * 1.06 ? 'portrait' : 'square');
+      learnedOri = true;
+    }
+  });
+  if (learnedOri) pfRebuildFutureSlides();
+  const okPairs = sl.items.map((p, i) => ({ p, u: urls[i], ok: !!(resList[i] && resList[i].ok) })).filter(x => x.ok);
+  if (!okPairs.length) {
+    if (pfSlides.length > 1 && skipTry < Math.min(4, pfSlides.length - 1)) {
+      return pfShowSlide(pfIdx + (dir < 0 ? -1 : 1), skipTry + 1, dir);
+    }
+    toast('NAS 暂时离线，稍后自动重试');
+    pfScheduleNext();
+    return;
+  }
+
+  const nextSlot = pfActiveSlot ? 0 : 1;
+  const inEl = nextSlot ? $('pfLayerB') : $('pfLayerA');
+  const outEl = nextSlot ? $('pfLayerA') : $('pfLayerB');
+  const bgCol = okPairs[0].p.bg_color || '#12151f';
+  let html = '';
+  if (sl.mode === 'pair' && okPairs.length === 2) {
+    html = `<div class="pf-bg" style="${pfBgCss(bgCol)}"></div>`
+      + `<div class="pf-pair${sl.vertical ? ' vertical' : ''}">`
+      + `<div class="pf-slot"><img src="${esc(okPairs[0].u)}" alt=""></div>`
+      + `<div class="pf-slot"><img src="${esc(okPairs[1].u)}" alt=""></div>`
+      + `</div>`;
+  } else if (sl.mode === 'cover') {
+    html = `<div class="pf-single cover" style="background:${esc(bgCol)}"><img src="${esc(okPairs[0].u)}" alt=""></div>`;
+  } else {
+    html = `<div class="pf-bg" style="${pfBgCss(bgCol)}"></div>`
+      + `<div class="pf-single"><img src="${esc(okPairs[0].u)}" alt=""></div>`;
+  }
+  inEl.innerHTML = html;
+  inEl.className = 'pf-layer';
+  void inEl.offsetWidth;
+  inEl.classList.add('active');
+  outEl.className = 'pf-layer leaving';
+  clearTimeout(pfClearT);
+  pfClearT = setTimeout(() => { pfClearT = 0; if (gen === pfRenderGen && outEl) { outEl.innerHTML = ''; outEl.className = 'pf-layer'; } }, 950);
+  pfActiveSlot = nextSlot;
+  pfRenderSlideMeta({ ...sl, items: okPairs.map(x => x.p) });
+  pfSyncControls();
+
+  // Rolling 5-photo RAM prefetch: every 2nd advance (e.g. at slide 3 of 5), warm next 5 remote photos & auto-evict old ones
+  pfPrefetchStep++;
+  if (pfSlides.length > 1) {
+    if (pfPrefetchStep === 1 || pfPrefetchStep % 2 === 0) {
+      pfPrefetchWindow(pfIdx + 1, false);
+    }
+    const nxt = pfSlides[(pfIdx + 1) % pfSlides.length];
+    nxt.items.forEach(p => { if (!p.remote) pfPreload(pfPhotoUrl(p.id)); });
+  }
+  pfScheduleNext();
+}
+function pfScheduleNext() {
+  clearTimeout(pfTimer); pfTimer = 0;
+  if (!pfOpen() || pfPaused || pfSlides.length <= 1 || !visible || document.hidden) return;
+  const ms = Math.max(5, Math.min(300, Number(pfSettings.interval) || 15)) * 1000;
+  pfTimer = setTimeout(() => { pfTimer = 0; pfShowSlide(pfIdx + 1, 0, 1); }, ms);
+}
+function pfShowControls(on) {
+  const page = $('photoFramePage');
+  if (!page) return;
+  clearTimeout(pfCtlT); pfCtlT = 0;
+  page.classList.toggle('ctl-on', !!on);
+  if (!on && $('pfAlbumDrawer')) $('pfAlbumDrawer').classList.remove('show');
+  if (on && !$('pfAlbumDrawer')?.classList.contains('show')) {
+    pfCtlT = setTimeout(() => { pfCtlT = 0; pfShowControls(false); }, 8000);
+  }
+}
+function pfRenderAlbumDrawer() {
+  const dr = $('pfAlbumDrawer');
+  if (!dr) return;
+  const cur = pfSettings.active_album || '';
+  const chips = [
+    { id: '', label: '全部照片' },
+    { id: '__fav__', label: '精选收藏' },
+    ...pfAlbums.map(a => ({ id: a.id, label: `${a.name} (${a.count || 0})` })),
+  ];
+  dr.innerHTML = chips.map(c => `<button class="pf-alb-chip${cur === c.id ? ' on' : ''}" type="button" data-pf-alb="${esc(c.id)}">${esc(c.label)}</button>`).join('');
+}
+async function pfLoadData(keepIndex = false) {
+  try {
+    const r = await fetch('/api/home/photos', { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (!d || !d.ok) return;
+    pfRev = Number(d.rev) || pfRev;
+    pfPhotos = Array.isArray(d.photos) ? d.photos : [];
+    pfAlbums = Array.isArray(d.albums) ? d.albums : [];
+    if (d.settings && typeof d.settings === 'object') pfSettings = { ...pfSettings, ...d.settings };
+    pfSlides = pfBuildSlides(pfPhotos, pfSettings.fit_mode, pfSettings.order);
+    pfRenderAlbumDrawer();
+    if (!keepIndex) pfIdx = 0;
+    pfPrefetchStep = 0;
+    if (pfPhotos.some(p => p.remote)) {
+      pfPrefetchWindow(pfIdx, false);
+    }
+    pfUpdateHudClock();
+    await pfShowSlide(pfIdx, 0, 1);
+  } catch (_) {}
+}
+function openPhotoFrame() {
+  if ($('modal').classList.contains('show')) closeModal();
+  if (wpOpen()) closeWeatherPage();
+  if (cpOpen()) closeCountdownPage();
+  if (tlOpen()) closeToolPage();
+  if (mpMuseOpen()) closeMusePage();
+  if (tpOpen()) closeTimerPage();
+  const page = $('photoFramePage');
+  if (!page) return;
+  const wasOpen = pfOpen();
+  page.classList.add('show');
+  page.setAttribute('aria-hidden', 'false');
+  syncOverlayOpenCls();
+  pfPaused = false;
+  pfShowControls(false);
+  syncSaverHold();
+  clearInterval(pfClockT);
+  pfUpdateHudClock();
+  pfClockT = setInterval(pfUpdateHudClock, 15000);
+  if (!wasOpen || !pfSlides.length) pfLoadData(false);
+  else pfScheduleNext();
+  if (tValidFocus(page)) page.focus({ preventScroll: true });
+}
+function closePhotoFrame() {
+  const page = $('photoFramePage');
+  if (!page || !page.classList.contains('show')) return;
+  clearTimeout(pfTimer); pfTimer = 0;
+  clearInterval(pfClockT); pfClockT = 0;
+  clearTimeout(pfCtlT); pfCtlT = 0;
+  clearTimeout(pfClearT); pfClearT = 0;
+  pfRenderGen++;
+  page.classList.remove('show', 'ctl-on', 'pf-paused');
+  page.setAttribute('aria-hidden', 'true');
+  if ($('pfLayerA')) { $('pfLayerA').innerHTML = ''; $('pfLayerA').className = 'pf-layer'; }
+  if ($('pfLayerB')) { $('pfLayerB').innerHTML = ''; $('pfLayerB').className = 'pf-layer'; }
+  if ($('pfAlbumDrawer')) $('pfAlbumDrawer').classList.remove('show');
+  if (page.contains(document.activeElement)) document.activeElement.blur();
+  syncOverlayOpenCls();
+  syncSaverHold();
+}
+function handlePhotoStateSync(p) {
+  if (!p || typeof p !== 'object') return;
+  const rev = Number(p.rev) || 0;
+  const seq = Number(p.cmd_seq) || 0;
+  if (pfCmdSeq === null) {
+    pfCmdSeq = seq;
+  } else if (seq > pfCmdSeq) {
+    pfCmdSeq = seq;
+    if (p.cmd_fresh) {
+      const act = String(p.cmd_action || '');
+      if (act === 'open') {
+        const wasOpen = pfOpen();
+        openPhotoFrame();
+        if (wasOpen) pfLoadData(false);
+      } else if (act === 'close') {
+        closePhotoFrame();
+      } else if (act === 'next') {
+        if (!pfOpen()) openPhotoFrame();
+        else pfShowSlide(pfIdx + 1, 0, 1);
+      } else if (act === 'prev') {
+        if (!pfOpen()) openPhotoFrame();
+        else pfShowSlide(pfIdx - 1, 0, -1);
+      } else if (act === 'pause') {
+        pfPaused = true;
+        clearTimeout(pfTimer); pfTimer = 0;
+        pfSyncControls();
+      } else if (act === 'resume') {
+        pfPaused = false;
+        pfSyncControls();
+        pfScheduleNext();
+      }
+      return;
+    }
+  }
+  if (rev && rev !== pfRev && pfOpen()) {
+    pfRev = rev;
+    pfLoadData(true);
+  }
+}
+(() => {
+  const page = $('photoFramePage'), stage = $('pfStage');
+  if (!page || !stage) return;
+  let sx = 0, sy = 0, pid = null, lastTouchAt = 0;
+  stage.addEventListener('pointerdown', e => {
+    if ((e.button && e.button !== 0) || pid !== null) return;
+    if (e.pointerType === 'mouse' && Date.now() - lastTouchAt < 900) return;
+    if (e.cancelable) e.preventDefault();   // 告知 tapguard.js 已接管本次触摸，拦截 WebKitGTK 补发的鼠标幽灵事件避免菜单闪一下又消失
+    sx = e.clientX; sy = e.clientY; pid = e.pointerId;
+    try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  stage.addEventListener('pointerup', e => {
+    if (pid === null || e.pointerId !== pid) return;
+    pid = null;
+    try { stage.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (e.pointerType !== 'mouse') lastTouchAt = Date.now();
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      if (pfSlides.length > 1) pfShowSlide(dx < 0 ? pfIdx + 1 : pfIdx - 1, 0, dx < 0 ? 1 : -1);
+      return;
+    }
+    if (Math.abs(dx) < 24 && Math.abs(dy) < 24) {
+      pfShowControls(!page.classList.contains('ctl-on'));
+    }
+  });
+  const resetPfPtr = e => {
+    if (pid !== null && e.pointerId === pid) {
+      pid = null;
+      if (e.pointerType !== 'mouse') lastTouchAt = Date.now();
+      try { stage.releasePointerCapture(e.pointerId); } catch (_) {}
+    }
+  };
+  stage.addEventListener('pointercancel', resetPfPtr);
+  stage.addEventListener('lostpointercapture', resetPfPtr);
+  for (const barId of ['pfTopBar', 'pfBotBar']) {
+    const bar = $(barId);
+    if (bar) bar.addEventListener('pointerdown', () => { if (page.classList.contains('ctl-on')) pfShowControls(true); }, { passive: true });
+  }
+  $('pfBackBtn').onclick = closePhotoFrame;
+  $('pfEmptyClose').onclick = closePhotoFrame;
+  $('pfPrevBtn').onclick = () => { pfShowControls(true); if (pfSlides.length) pfShowSlide(pfIdx - 1, 0, -1); };
+  $('pfNextBtn').onclick = () => { pfShowControls(true); if (pfSlides.length) pfShowSlide(pfIdx + 1, 0, 1); };
+  $('pfPlayBtn').onclick = () => {
+    pfPaused = !pfPaused;
+    pfShowControls(true);
+    pfSyncControls();
+    if (pfPaused) { clearTimeout(pfTimer); pfTimer = 0; }
+    else pfScheduleNext();
+  };
+  $('pfFitBtn').onclick = async () => {
+    pfShowControls(true);
+    const cur = pfSettings.fit_mode || 'collage';
+    const nxt = PF_FIT_CYCLE[(PF_FIT_CYCLE.indexOf(cur) + 1) % PF_FIT_CYCLE.length];
+    pfSettings.fit_mode = nxt;
+    pfSlides = pfBuildSlides(pfPhotos, nxt, pfSettings.order);
+    await pfShowSlide(0, 0, 1);
+    try {
+      const r = await fetch('/api/home/photos/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fit_mode: nxt }) });
+      const d = r.ok ? await r.json() : null;
+      if (d && d.rev) pfRev = Number(d.rev) || pfRev;
+    } catch (_) {}
+  };
+  $('pfFavBtn').onclick = async () => {
+    pfShowControls(true);
+    const sl = pfCurrentSlide();
+    const items = (sl && sl.items) || [];
+    const p0 = items[0];
+    if (!p0) return;
+    const want = !p0.favorite;
+    items.forEach(p => { p.favorite = want; });
+    pfSyncControls();
+    toast(want ? (items.length === 2 ? '已收藏本组双拼照片' : '已加入精选收藏') : '已取消收藏');
+    for (const p of items) {
+      try {
+        const r = await fetch('/api/home/photos/favorite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: p.id, favorite: want }) });
+        const d = r.ok ? await r.json() : null;
+        if (d && d.rev) pfRev = Number(d.rev) || pfRev;
+      } catch (_) {}
+    }
+  };
+  $('pfHideBtn').onclick = async () => {
+    pfShowControls(true);
+    const sl = pfCurrentSlide();
+    const p0 = sl && sl.items && sl.items[0];
+    if (!p0) return;
+    try {
+      const r = await fetch('/api/home/photos/hide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: p0.id, hidden: true }) });
+      const d = r.ok ? await r.json() : null;
+      if (d && d.rev) pfRev = Number(d.rev) || pfRev;
+    } catch (_) {}
+    pfPhotos = pfPhotos.filter(x => x.id !== p0.id);
+    pfSlides = pfBuildSlides(pfPhotos, pfSettings.fit_mode, pfSettings.order);
+    toast('已隐藏该照片（后台可恢复）');
+    pfShowSlide(pfIdx, 0, 1);
+  };
+  $('pfAlbumBtn').onclick = () => {
+    const dr = $('pfAlbumDrawer');
+    const willOpen = !dr.classList.contains('show');
+    dr.classList.toggle('show', willOpen);
+    pfShowControls(true);
+  };
+  $('pfAlbumDrawer').onclick = async e => {
+    const btn = e.target.closest('[data-pf-alb]');
+    if (!btn) return;
+    const alb = btn.dataset.pfAlb || '';
+    $('pfAlbumDrawer').classList.remove('show');
+    pfShowControls(true);
+    pfSettings.active_album = alb;
+    try {
+      const r = await fetch('/api/home/photos/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active_album: alb }) });
+      const d = r.ok ? await r.json() : null;
+      if (d && d.rev) pfRev = Number(d.rev) || pfRev;
+    } catch (_) {}
+    pfLoadData(false);
+  };
+  window.addEventListener('resize', () => {
+    if (pfOpen() && pfSettings.fit_mode === 'collage' && pfPhotos.length) {
+      pfSlides = pfBuildSlides(pfPhotos, pfSettings.fit_mode, pfSettings.order);
+      pfShowSlide(0, 0, 1);
+    }
+  });
 })();
 </script>
 </body>

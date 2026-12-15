@@ -864,6 +864,225 @@ class MusePagePhoneUiTests(unittest.TestCase):
         home_src = HOME_PY.read_text(encoding='utf-8')
         self.assertIn("add_get('/muse-avatar.jpg', static_file('muse-avatar.jpg', 'image/jpeg'))", home_src)
         self.assertIn("if is_text:", home_src)
+        for marker in ('user_live_text', 'live_user_text', 'liveUserBubbleHtml'):
+            self.assertIn(marker, html)
+        self.assertLess(html.index('liveUserBubbleHtml + liveBubbleHtml'), len(html))
+
+
+class UserTranscriptTrackerAndStreamTapTests(unittest.TestCase):
+    def test_tracker_delta_completed_suppressed_fallback_and_flush(self):
+        vm = _load_mod('thinksmart_muse_voice_utr', SYS_SBIN / 'thinksmart-muse-voice')
+
+        class _FakeTx:
+            def __init__(self):
+                self.events = []
+
+            def enqueue_json(self, obj):
+                self.events.append(obj)
+
+        tx = _FakeTx()
+        tr = vm._UserTranscriptTracker(tx)
+
+        # 1. Normal delta -> completed
+        tr.feed({'type': 'input_audio_buffer.speech_started', 'item_id': 'u1'})
+        tr.feed({'type': 'conversation.item.input_audio_transcription.delta', 'item_id': 'u1', 'delta': '明天'})
+        tr.feed({'type': 'conversation.item.input_audio_transcription.delta', 'item_id': 'u1', 'delta': '天气'})
+        tr.feed({'type': 'conversation.item.input_audio_transcription.completed', 'item_id': 'u1', 'transcript': '明天北京天气怎么样'})
+        # Exact duplicate ignored
+        tr.feed({'type': 'conversation.item.input_audio_transcription.completed', 'item_id': 'u1', 'transcript': '明天北京天气怎么样'})
+        self.assertEqual(
+            tx.events,
+            [
+                {'type': 'user_transcript_delta', 'item_id': 'u1', 'text': '明天'},
+                {'type': 'user_transcript_delta', 'item_id': 'u1', 'text': '天气'},
+                {'type': 'user_transcript_done', 'item_id': 'u1', 'text': '明天北京天气怎么样'},
+            ],
+        )
+
+        # 2. Suppressed turn clears live text and blocks late completed
+        tx.events.clear()
+        tr.feed({'type': 'input_audio_buffer.speech_started', 'item_id': 'u2'})
+        tr.feed({'type': 'conversation.item.input_audio_transcription.delta', 'item_id': 'u2', 'delta': '嗯'})
+        tr.feed({'type': 'hatch.voice.input_suppressed', 'item_id': 'u2'})
+        tr.feed({'type': 'conversation.item.input_audio_transcription.completed', 'item_id': 'u2', 'transcript': '嗯'})
+        self.assertEqual(
+            tx.events,
+            [
+                {'type': 'user_transcript_delta', 'item_id': 'u2', 'text': '嗯'},
+                {'type': 'user_transcript_clear', 'item_id': 'u2'},
+            ],
+        )
+
+        # 3. Fallback conversation.item.added (user)
+        tx.events.clear()
+        tr.feed({
+            'type': 'conversation.item.added',
+            'item': {
+                'id': 'u3',
+                'role': 'user',
+                'content': [{'type': 'input_audio', 'transcript': '帮我定明天八点闹钟'}],
+            },
+        })
+        self.assertEqual(
+            tx.events,
+            [{'type': 'user_transcript_done', 'item_id': 'u3', 'text': '帮我定明天八点闹钟'}],
+        )
+
+        # 4. Flush pending before Muse reply, then upgrade on late fuller completed
+        tx.events.clear()
+        tr.feed({'type': 'conversation.item.input_audio_transcription.delta', 'item_id': 'u4', 'delta': '打开客厅'})
+        tr.flush_pending()
+        tr.feed({'type': 'conversation.item.input_audio_transcription.completed', 'item_id': 'u4', 'transcript': '打开客厅空调'})
+        self.assertEqual(
+            tx.events,
+            [
+                {'type': 'user_transcript_delta', 'item_id': 'u4', 'text': '打开客厅'},
+                {'type': 'user_transcript_done', 'item_id': 'u4', 'text': '打开客厅'},
+                {'type': 'user_transcript_done', 'item_id': 'u4', 'text': '打开客厅空调'},
+            ],
+        )
+
+    def test_tap_ndjson_stream_fragmentation_and_isolation(self):
+        vm = _load_mod('thinksmart_muse_voice_tap', SYS_SBIN / 'thinksmart-muse-voice')
+
+        class _FakeStream:
+            def __init__(self, chunks):
+                self._chunks = list(chunks)
+                self.extra_flag = 'ok'
+
+            async def read(self):
+                return self._chunks.pop(0) if self._chunks else None
+
+        rec1 = json.dumps({'type': 'conversation.item.input_audio_transcription.delta', 'item_id': 'x1', 'delta': '你好'}, ensure_ascii=False).encode()
+        rec2 = json.dumps({'type': 'response.created', 'response': {'id': 'r1'}}, ensure_ascii=False).encode()
+        wire = rec1 + b'\n' + rec2 + b'\n'
+        # Split right in the middle of UTF-8 bytes and newline boundary
+        chunks = [wire[:15], wire[15:len(rec1) + 5], wire[len(rec1) + 5:]]
+
+        seen = []
+
+        def _on_rec(obj):
+            seen.append(obj)
+            if obj.get('type') == 'response.created':
+                raise RuntimeError('observer boom must not break stream')
+
+        async def _run():
+            tap = vm._TapNdjsonStream(_FakeStream(chunks), _on_rec)
+            self.assertEqual(tap.extra_flag, 'ok')
+            out = bytearray()
+            async for ch in tap:
+                out.extend(ch)
+            self.assertEqual(bytes(out), wire)
+            self.assertEqual(len(seen), 2)
+            self.assertEqual(seen[0]['delta'], '你好')
+            self.assertEqual(seen[1]['type'], 'response.created')
+
+        asyncio.run(_run())
+
+
+@unittest.skipUnless(hasattr(socket, 'AF_UNIX') and hasattr(asyncio, 'start_unix_server') and HAS_FCNTL, 'AF_UNIX + fcntl required')
+class MuseUserTranscriptOrderingTests(unittest.TestCase):
+    def test_voice_call_user_transcript_order_and_ptt_live_stt(self):
+        import time as _t
+        from thinksmart_client import muse_api, muse_voice, plugins
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            inbox_p = td_p / 'inbox.json'
+            voice_sock = td_p / 'voice.sock'
+            ctl_sock = td_p / 'ctl.sock'
+            ctl_sock.write_text('', encoding='utf-8')
+
+            class _FakeClient:
+                def __init__(self):
+                    self.state = 'idle'
+                    self._active_route = 'default'
+                    self._muse_live_stt = ''
+                    self._muse_live_stt_at = 0.0
+                    self.cfg = {}
+                    self.keys = types.SimpleNamespace(mic_on=True)
+                    self.ptt_held = False
+                    self.uploading = False
+                    self.vad_ended = False
+                    self.recognising = False
+                    self.awaiting_text = False
+                    self.hub_pending = False
+                    self.deadline = None
+                    self.backlog = None
+                    self.ring = None
+                    self.preview = None
+                    self.audio = types.SimpleNamespace(
+                        player=types.SimpleNamespace(push=lambda _a: None, trim=lambda _s: None, buffered=lambda: 0.0),
+                        background=types.SimpleNamespace(target=1.0),
+                        aec_hold=False,
+                        want_mic_level=False,
+                    )
+                    self.events = types.SimpleNamespace(publish=lambda *_a: None)
+
+                def _intercom_active(self):
+                    return False
+
+                def _muse_call_active(self):
+                    return bool(getattr(self, 'muse_voice', None) and self.muse_voice.active)
+
+                def background_target(self):
+                    return 0.0 if self._muse_call_active() else 1.0
+
+                def set_state(self, st):
+                    self.state = st
+
+                def play(self, _name):
+                    pass
+
+                def cancel_internal_say(self, _tag):
+                    return 0
+
+                def mic_off_toast(self):
+                    return False
+
+            async def _run():
+                client = _FakeClient()
+                mgr = muse_voice.MuseVoiceManager(client, sock_path=voice_sock, ctl_sock=str(ctl_sock), allow_self_uid=True)
+                client.muse_voice = mgr
+
+                with mock.patch.dict(os.environ, {'THINKSMART_MUSE_INBOX': str(inbox_p)}, clear=False), \
+                     mock.patch.object(plugins, 'is_plugin_enabled', return_value=True), \
+                     mock.patch.object(muse_api, 'probe_muse', return_value={'connected': True, 'paired': True, 'muse_name': 'Muse'}):
+                    # 1. PTT live_user_text exposed when fresh & not yet in inbox, hidden once committed
+                    client._muse_live_stt = '帮我查一下明天天气'
+                    client._muse_live_stt_at = _t.monotonic()
+                    st_ptt = await muse_api.build_status(client)
+                    self.assertEqual(st_ptt['live_user_text'], '帮我查一下明天天气')
+                    muse_api.append_inbox({'role': 'user', 'text': '帮我查一下明天天气', 'source': 'voice', 'status': 'sent'}, path=inbox_p)
+                    st_ptt2 = await muse_api.build_status(client)
+                    self.assertEqual(st_ptt2['live_user_text'], '')
+
+                    # 2. VoiceCall user_transcript_delta -> user_transcript_done -> transcript_done -> late upsert
+                    mgr._state = 'listening'
+                    mgr._call_gen = 1
+                    await mgr._handle_ctrl_event({'type': 'user_transcript_delta', 'item_id': 'u1', 'text': '明天北京'}, 1)
+                    self.assertEqual(mgr.snapshot()['user_live_text'], '明天北京')
+                    await mgr._handle_ctrl_event({'type': 'user_transcript_delta', 'item_id': 'u1', 'text': '冷吗'}, 1)
+                    self.assertEqual(mgr.snapshot()['user_live_text'], '明天北京冷吗')
+                    await mgr._handle_ctrl_event({'type': 'user_transcript_done', 'item_id': 'u1', 'text': '明天北京冷吗'}, 1)
+                    self.assertEqual(mgr.snapshot()['user_live_text'], '')
+                    await mgr._handle_ctrl_event({'type': 'transcript_done', 'response_id': 'r1', 'text': '明天北京最高 8 度，记得穿外套。'}, 1)
+                    # Late fuller transcript for u1 updates in-place instead of duplicating
+                    await mgr._handle_ctrl_event({'type': 'user_transcript_done', 'item_id': 'u1', 'text': '明天北京冷吗？'}, 1)
+                    if mgr._inbox_tasks:
+                        await asyncio.gather(*list(mgr._inbox_tasks))
+
+                    items = muse_api.read_inbox(inbox_p)
+                    call_items = [x for x in items if x.get('source') == 'voice_call']
+                    self.assertEqual(len(call_items), 2, call_items)
+                    self.assertEqual(call_items[0]['role'], 'user')
+                    self.assertEqual(call_items[0]['status'], 'call')
+                    self.assertEqual(call_items[0]['text'], '明天北京冷吗？')
+                    self.assertEqual(call_items[1]['role'], 'muse')
+                    self.assertEqual(call_items[1]['status'], 'call')
+                    self.assertIn('记得穿外套', call_items[1]['text'])
+
+            asyncio.run(_run())
 
 
 if __name__ == '__main__':

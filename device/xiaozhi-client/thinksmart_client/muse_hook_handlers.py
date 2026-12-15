@@ -687,8 +687,8 @@ async def run_device_scene(
             return web.json_response({'ok': False, 'error': sp_err}, status=400)
 
     sv_mode = str(body.get('screensaver') or 'off').strip().lower()
-    if scene == 'goodnight' and sv_mode not in ('off', 'blank', 'none', 'black', 'flip', 'classic'):
-        return web.json_response({'ok': False, 'error': 'screensaver 必须是 off / black / flip / classic'}, status=400)
+    if scene == 'goodnight' and sv_mode not in ('off', 'blank', 'none', 'black', 'flip', 'classic', 'photo'):
+        return web.json_response({'ok': False, 'error': 'screensaver 必须是 off / black / flip / classic / photo'}, status=400)
 
     lock = getattr(client, '_muse_scene_lock', None)
     if lock is None:
@@ -721,8 +721,8 @@ async def run_device_scene(
 
     async def _blank_or_saver(sv_m: str) -> str:
         mode = (sv_m or 'off').strip().lower()
-        if mode in ('black', 'flip', 'classic') and callable(getattr(client, 'preview_screensaver', None)):
-            if mode in ('flip', 'classic') and str(getattr(client, 'screen_phase', 'awake') or 'awake').lower() == 'blank' and callable(getattr(client, 'control_display', None)):
+        if mode in ('black', 'flip', 'classic', 'photo') and callable(getattr(client, 'preview_screensaver', None)):
+            if mode in ('flip', 'classic', 'photo') and str(getattr(client, 'screen_phase', 'awake') or 'awake').lower() == 'blank' and callable(getattr(client, 'control_display', None)):
                 await client.control_display(power='on')
             await client.preview_screensaver(style=mode)
             return mode
@@ -1592,8 +1592,8 @@ def register_hook_routes(
                 if not isinstance(body['screensaver'], str) or not body['screensaver'].strip():
                     raise ValueError('screensaver 必须是非空字符串')
                 saver = body['screensaver'].strip().lower()
-                if saver not in ('flip', 'classic', 'black', 'wake', 'off'):
-                    raise ValueError('screensaver 必须是 flip / classic / black / wake')
+                if saver not in ('flip', 'classic', 'photo', 'black', 'wake', 'off'):
+                    raise ValueError('screensaver 必须是 flip / classic / photo / black / wake')
 
             if power is None and saver is None and theme is None and bri_level is None and bri_chg is None and auto_bri is None and vol_target is None and al_vol_target is None:
                 raise ValueError('请至少提供一项有效控制参数')
@@ -1637,7 +1637,7 @@ def register_hook_routes(
                     notes.append('已退出屏保')
                 else:
                     if (
-                        saver in ('flip', 'classic')
+                        saver in ('flip', 'classic', 'photo')
                         and str(getattr(client, 'screen_phase', 'awake') or 'awake').lower() == 'blank'
                         and callable(getattr(client, 'control_display', None))
                     ):

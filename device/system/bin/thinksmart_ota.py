@@ -497,7 +497,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '') -> list[dict[s
 
     if (dev_dir / 'system/bin').is_dir():
         for p in sorted((dev_dir / 'system/bin').glob('*')):
-            mode = 0o644 if p.name in ('thinksmart_http.py', 'thinksmart_plugins.py', 'thinksmart_ota.py', 'thinksmart_tz.py', 'thinksmart_muse_policy.py', 'thinksmart_subsonic.py', 'thinksmart_fnmusic.py', 'thinksmart_smb_music.py', 'thinksmart_smb_vendor.zip', 'thinksmart_wakeword.py', 'thinksmart_wakeword_pinyin.txt') else 0o755
+            mode = 0o644 if p.name in ('thinksmart_http.py', 'thinksmart_plugins.py', 'thinksmart_themes.py', 'thinksmart_photos.py', 'thinksmart_ota.py', 'thinksmart_deps.py', 'thinksmart_tz.py', 'thinksmart_muse_policy.py', 'thinksmart_subsonic.py', 'thinksmart_fnmusic.py', 'thinksmart_smb_music.py', 'thinksmart_smb_vendor.zip', 'thinksmart_wakeword.py', 'thinksmart_wakeword_pinyin.txt') else 0o755
             add_file('system', p, f'/usr/local/bin/{p.name}', 'root', mode)
     if (dev_dir / 'system/sbin').is_dir():
         for p in sorted((dev_dir / 'system/sbin').glob('*')):
@@ -535,12 +535,77 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '') -> list[dict[s
     return items
 
 
+def _validate_aux_proxy_url(raw: object) -> tuple[str, str | None]:
+    import urllib.parse as _up
+    if raw is None:
+        return '', None
+    s = str(raw).strip()
+    if not s:
+        return '', None
+    if len(s) > 256 or any(ch.isspace() or ord(ch) < 32 for ch in s):
+        return '', '代理地址不能包含空格或控制字符'
+    parsed = _up.urlsplit(s)
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+        return '', '代理地址仅支持 http:// 或 https:// 协议'
+    if parsed.username is not None or parsed.password is not None:
+        return '', '代理地址不支持内嵌账号密码'
+    if parsed.port is not None and not (1 <= parsed.port <= 65535):
+        return '', '代理端口无效'
+    return s.rstrip('/'), None
+
+
 def validate_ota_payload(body: object) -> tuple[dict[str, object] | None, str | None]:
     if not isinstance(body, dict):
         return None, '请求必须是 JSON 对象'
     action = str(body.get('action') or '').strip().lower()
-    if action not in ('status', 'config', 'check', 'apply', 'rollback'):
+    if action not in (
+        'status', 'config', 'check', 'apply', 'rollback',
+        'deps-check', 'deps-repair', 'clash-status', 'clash-install', 'components-check',
+        'clash-sub-status', 'clash-sub-import', 'clash-sub-rollback',
+    ):
         return None, f'不支持的 OTA 操作: {action or "empty"}'
+    if action in ('clash-sub-status', 'clash-sub-rollback'):
+        return {'action': action}, None
+    if action == 'clash-sub-import':
+        mode = str(body.get('mode') or '').strip().lower()
+        if mode not in ('url', 'yaml'):
+            return None, '导入模式仅支持 url 或 yaml'
+        out_sub: dict[str, object] = {'action': 'clash-sub-import', 'mode': mode}
+        if mode == 'url':
+            use_saved = bool(body.get('use_saved'))
+            if 'use_saved' in body and not isinstance(body.get('use_saved'), bool):
+                return None, 'use_saved 必须是布尔值'
+            out_sub['use_saved'] = use_saved
+            if not use_saved:
+                raw_u = str(body.get('url') or '').strip()
+                if not raw_u or len(raw_u) > 2048 or any(ch.isspace() or ord(ch) < 32 for ch in raw_u):
+                    return None, '订阅链接格式无效'
+                out_sub['url'] = raw_u
+            px, px_err = _validate_aux_proxy_url(body.get('proxy_url'))
+            if px_err:
+                return None, px_err
+            if px:
+                out_sub['proxy_url'] = px
+        else:
+            raw_y = body.get('yaml_text')
+            if not isinstance(raw_y, str) or not raw_y.strip():
+                return None, '请粘贴或上传 Clash YAML 配置内容'
+            if len(raw_y.encode('utf-8')) > 2 * 1024 * 1024:
+                return None, 'YAML 配置体积不能超过 2 MiB'
+            out_sub['yaml_text'] = raw_y
+        return out_sub, None
+    if action in ('deps-repair', 'clash-install', 'components-check'):
+        px, px_err = _validate_aux_proxy_url(body.get('proxy_url'))
+        if px_err:
+            return None, px_err
+        out: dict[str, object] = {'action': action}
+        if px:
+            out['proxy_url'] = px
+        if action == 'clash-install':
+            if 'force' in body and not isinstance(body.get('force'), bool):
+                return None, 'force 必须是布尔值'
+            out['force'] = bool(body.get('force'))
+        return out, None
     if action == 'config':
         cfg_patch = body.get('config') if isinstance(body.get('config'), dict) else {
             k: body[k] for k in DEFAULT_CONFIG if k in body
@@ -604,6 +669,24 @@ def _run_direct_ctl_sync(payload: dict) -> dict:
             args.append(str(payload['backup']))
     elif action == 'config':
         args.extend(['config', json.dumps(payload.get('config') or {}, ensure_ascii=False)])
+    elif action in ('deps-check', 'clash-status', 'clash-sub-status', 'clash-sub-rollback'):
+        args.append(action)
+    elif action == 'clash-sub-import':
+        args.extend(['clash-sub-import', json.dumps(payload, ensure_ascii=False)])
+    elif action == 'deps-repair':
+        args.append('deps-repair')
+        if payload.get('proxy_url'):
+            args.extend(['--proxy', str(payload['proxy_url'])])
+    elif action == 'clash-install':
+        args.append('clash-install')
+        if payload.get('proxy_url'):
+            args.extend(['--proxy', str(payload['proxy_url'])])
+        if payload.get('force'):
+            args.append('--force')
+    elif action == 'components-check':
+        args.append('components-check')
+        if payload.get('proxy_url'):
+            args.extend(['--proxy', str(payload['proxy_url'])])
     else:
         return {'ok': False, 'error': f'不支持的操作: {action}'}
     r = subprocess.run(args, capture_output=True, text=True, timeout=45)

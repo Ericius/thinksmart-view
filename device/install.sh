@@ -152,7 +152,7 @@ install -d -m 0755 \
 RUNTIME_DIR="$SCRIPT_DIR/runtime"
 if [ -d "$RUNTIME_DIR" ]; then
   MISSING_APT=()
-  for pkg in python3-dbus python3-gi python3-cryptography uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode; do
+  for pkg in python3-venv nftables python3-dbus python3-gi python3-cryptography uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode; do
     if ! dpkg -s "$pkg" >/dev/null 2>&1; then
       MISSING_APT+=("$pkg")
     fi
@@ -167,7 +167,7 @@ if [ -d "$RUNTIME_DIR" ]; then
   if [ -d "$RUNTIME_DIR/mihomo" ]; then
     if [ ! -x /usr/bin/mihomo ]; then
       for deb in "$RUNTIME_DIR"/mihomo/mihomo-linux-arm64-*.deb; do
-        [ -f "$deb" ] && dpkg -i "$deb" && break
+        [ -f "$deb" ] && dpkg --force-confdef --force-confold -i "$deb" && break
       done
       if [ ! -x /usr/bin/mihomo ] && [ -f "$RUNTIME_DIR/mihomo/mihomo" ]; then
         install -m 0755 "$RUNTIME_DIR/mihomo/mihomo" /usr/bin/mihomo
@@ -223,9 +223,9 @@ if [ -d "$RUNTIME_DIR" ]; then
 else
   # 在线源码克隆安装模式（无离线 runtime/ 目录时自动补齐 apt 依赖包）
   ONLINE_APT=(
-    python3-venv python3-pip python3-aiohttp python3-numpy python3-gi python3-dbus
+    python3-venv python3-aiohttp python3-numpy python3-gi python3-dbus
     python3-smbus2 python3-yaml python3-ruamel.yaml python3-pil python3-qrcode
-    python3-cryptography
+    python3-cryptography nftables
     v4l-utils qrencode i2c-tools wireplumber libspa-0.2-bluetooth gir1.2-webkit2-4.1
     weston ffmpeg pulseaudio-utils libfdk-aac2 avahi-daemon uxplay
     gstreamer1.0-gl gstreamer1.0-plugins-bad gstreamer1.0-plugins-good
@@ -406,7 +406,7 @@ for f in "$SCRIPT_DIR"/system/bin/*; do
   [ -f "$f" ] || continue
   bn="$(basename "$f")"
   case "$bn" in
-    thinksmart_http.py|thinksmart_plugins.py|thinksmart_ota.py|thinksmart_tz.py|thinksmart_muse_policy.py|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt)
+    thinksmart_http.py|thinksmart_plugins.py|thinksmart_themes.py|thinksmart_photos.py|thinksmart_ota.py|thinksmart_deps.py|thinksmart_tz.py|thinksmart_muse_policy.py|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt)
       install -m 0644 "$f" "/usr/local/bin/$bn"
       ;;
     *)
@@ -660,4 +660,5 @@ if [ -f /etc/thinksmart-plugins.json ] && [ -x /usr/local/sbin/thinksmart-plugin
 fi
 
 echo "[DONE] ThinkSmart View 安装完成。如首次部署底层音频/摄像头配置，请重启一次设备 (sudo reboot)。"
+echo "[INFO] 如需启用 Meta Muse 联动：请在管理后台「设置 → 功能插件」启用后，在「Muse 云电脑」点击「一键安装 Muse SDK」（或执行 sudo /usr/local/sbin/thinksmart-muse-ctl install-sdk）。"
 /usr/local/bin/diagnose-wake.sh || true

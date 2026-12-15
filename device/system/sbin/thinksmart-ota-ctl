@@ -42,6 +42,7 @@ for _cand in ('/usr/local/bin', str(Path(__file__).resolve().parent.parent / 'bi
     if os.path.isdir(_cand) and _cand not in sys.path:
         sys.path.insert(0, _cand)
 
+import thinksmart_deps as deps
 import thinksmart_ota as ota
 try:
     import thinksmart_plugins as _ts_plugins
@@ -868,6 +869,7 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_ota.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_tz.py': {'home', 'client', 'hub', 'study', 'monitor', 'admin', 'qqmusic', 'intercom'},
     '/usr/local/bin/thinksmart_plugins.py': {'home', 'client', 'intercom', 'admin', 'tutor', 'hub'},
+    '/usr/local/bin/thinksmart_themes.py': {'home', 'admin'},
     '/usr/local/bin/thinksmart_muse_policy.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor'},
     '/usr/local/bin/thinksmart_wakeword.py': {'client', 'admin'},
@@ -1715,6 +1717,112 @@ def _launch_job(subcmd: str, arg: str) -> dict:
     return res
 
 
+def _parse_proxy_force_args(args: list[str]) -> tuple[str, bool, str | None]:
+    px = ''
+    force = False
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == '--force':
+            force = True
+            i += 1
+        elif tok == '--proxy':
+            if i + 1 >= len(args):
+                return '', False, '缺少 --proxy 参数值'
+            px = args[i + 1]
+            i += 2
+        else:
+            return '', False, f'未知参数: {tok}'
+    norm_px, px_err = deps.validate_proxy_url(px)
+    if px_err:
+        return '', False, px_err
+    return norm_px, force, None
+
+
+def _spawn_aux_job(
+    *,
+    unit_name: str,
+    state_file: str,
+    subcmd: str,
+    proxy_url: str = '',
+    force: bool = False,
+    start_msg: str = '',
+    status_fn=None,
+) -> dict:
+    norm_px, px_err = deps.validate_proxy_url(proxy_url)
+    if px_err:
+        return {'ok': False, 'error': px_err}
+    st_dir = ota.ota_state_dir()
+    st_path = st_dir / state_file
+    st_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+
+    extra_args: list[str] = []
+    if norm_px:
+        extra_args.extend(['--proxy', norm_px])
+    if force:
+        extra_args.append('--force')
+
+    if _no_systemd():
+        rc = (
+            deps.run_deps_repair(proxy_url=norm_px, state_dir=st_dir, root_prefix=_root_prefix())
+            if subcmd == 'run-deps-repair'
+            else deps.run_clash_install(proxy_url=norm_px, force=force, state_dir=st_dir, root_prefix=_root_prefix())
+        )
+        res = status_fn() if callable(status_fn) else {'ok': rc == 0}
+        res['started'] = True
+        if rc != 0:
+            res['ok'] = False
+        return res
+
+    if ota.load_ota_state().get('busy') or _is_job_unit_active():
+        return {'ok': False, 'error': '当前正在执行 OTA 系统更新或回滚，请完成后再试'}
+
+    deps.clear_stale_task_state(st_path, unit_active=_is_unit_active(unit_name))
+    cur_st = deps.read_task_state(st_path)
+    if cur_st.get('active') or _is_unit_active(unit_name):
+        res = status_fn() if callable(status_fn) else {'ok': True}
+        res['note'] = '后台任务正在运行中，请稍候'
+        return res
+
+    deps.write_task_state(
+        st_path,
+        active=True,
+        state='starting',
+        step='prepare',
+        progress=5,
+        started_at=int(time.time()),
+        finished_at=0,
+        message=start_msg or '正在启动后台任务…',
+        error='',
+        repaired=[],
+    )
+
+    script_p = ota._resolve_ctl_script() or ota.OTA_CTL_SCRIPT
+    unit_base = unit_name[:-len('.service')] if unit_name.endswith('.service') else unit_name
+    _run_cmd(['systemctl', 'reset-failed', unit_name], timeout=5)
+    cmd = [
+        'systemd-run', '--quiet', '--collect', f'--unit={unit_base}', '--property=Type=oneshot',
+        '--property=TimeoutStartSec=600',
+        '--no-block', '--', '/opt/thinksmart-addons/venv/bin/python', '-B', script_p, subcmd, *extra_args,
+    ]
+    rc, _, se = _run_cmd(cmd, timeout=10)
+    if rc != 0:
+        err_m = deps.redact_secrets(se or f'exit {rc}')[:180]
+        deps.write_task_state(
+            st_path,
+            active=False,
+            state='failed',
+            step='failed',
+            finished_at=int(time.time()),
+            message=f'启动后台任务失败：{err_m}',
+            error=err_m,
+        )
+        return {'ok': False, 'error': f'无法启动后台任务: {err_m}'}
+    res = status_fn() if callable(status_fn) else {'ok': True}
+    res['started'] = True
+    return res
+
+
 def handle_request(req: object) -> dict:
     if not isinstance(req, dict):
         return {'ok': False, 'error': '请求必须是 JSON 对象'}
@@ -1723,6 +1831,22 @@ def handle_request(req: object) -> dict:
     if action == 'status':
         _clear_stale_busy_if_dead()
         return ota.build_local_status()
+
+    if action == 'deps-check':
+        return deps.collect_deps_check(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
+
+    if action == 'clash-status':
+        return deps.collect_clash_status(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
+
+    if action == 'clash-sub-status':
+        return deps.collect_clash_subscription_status(root_prefix=_root_prefix())
+
+    if action == 'clash-sub-rollback':
+        return deps.rollback_clash_subscription(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
+
+    if action == 'components-check':
+        px = str(req.get('proxy_url') or '').strip()
+        return deps.check_components_updates(proxy_url=px, state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
 
     if action == 'auto-tick':
         # This entry point itself runs as thinksmart-ota-auto.service (activating).
@@ -1743,6 +1867,35 @@ def handle_request(req: object) -> dict:
     payload, error = ota.validate_ota_payload(req)
     if error or payload is None:
         return {'ok': False, 'error': error or '无效操作'}
+    if action == 'clash-sub-import':
+        return deps.import_clash_subscription(
+            mode=str(payload.get('mode') or ''),
+            url=str(payload.get('url') or ''),
+            use_saved=bool(payload.get('use_saved')),
+            yaml_text=str(payload.get('yaml_text') or ''),
+            proxy_url=str(payload.get('proxy_url') or ''),
+            state_dir=ota.ota_state_dir(),
+            root_prefix=_root_prefix(),
+        )
+    if action == 'deps-repair':
+        return _spawn_aux_job(
+            unit_name='thinksmart-deps-job.service',
+            state_file='deps-repair-state.json',
+            subcmd='run-deps-repair',
+            proxy_url=str(payload.get('proxy_url') or ''),
+            start_msg='正在启动系统依赖体检与一键补齐任务…',
+            status_fn=lambda: deps.collect_deps_check(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix()),
+        )
+    if action == 'clash-install':
+        return _spawn_aux_job(
+            unit_name='thinksmart-clash-job.service',
+            state_file='clash-install-state.json',
+            subcmd='run-clash-install',
+            proxy_url=str(payload.get('proxy_url') or ''),
+            force=bool(payload.get('force')),
+            start_msg='正在启动 Clash / Mihomo 后台自动安装任务…',
+            status_fn=lambda: deps.collect_clash_status(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix()),
+        )
     if action == 'apply':
         return _spawn_detached_job('run-apply', payload.get('expected_commit', ''))
     if action == 'rollback':
@@ -1787,8 +1940,9 @@ def handle_request(req: object) -> dict:
 
 
 def _serve_sock() -> int:
-    raw = sys.stdin.buffer.readline(16385)
-    if len(raw) > 16384:
+    max_large = 3 * 1024 * 1024
+    raw = sys.stdin.buffer.readline(max_large + 1)
+    if len(raw) > max_large:
         resp = {'ok': False, 'error': '请求体积过大'}
     else:
         try:
@@ -1796,11 +1950,14 @@ def _serve_sock() -> int:
         except Exception:
             resp = {'ok': False, 'error': '非法 JSON 请求'}
         else:
-            payload, err = ota.validate_ota_payload(req)
-            if err or payload is None:
-                resp = {'ok': False, 'error': err or '无效操作'}
+            if not (isinstance(req, dict) and str(req.get('action') or '').strip().lower() == 'clash-sub-import') and len(raw) > 16384:
+                resp = {'ok': False, 'error': '请求体积过大'}
             else:
-                resp = handle_request(payload)
+                payload, err = ota.validate_ota_payload(req)
+                if err or payload is None:
+                    resp = {'ok': False, 'error': err or '无效操作'}
+                else:
+                    resp = handle_request(payload)
     sys.stdout.buffer.write((json.dumps(resp, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8'))
     sys.stdout.buffer.flush()
     return 0
@@ -1817,6 +1974,18 @@ def main(argv: list[str] | None = None) -> int:
         return _run_apply_job(expected_commit=args[1] if len(args) == 2 else '')
     if cmd == 'run-rollback':
         return _run_rollback_job(args[1] if len(args) > 1 else '')
+    if cmd == 'run-deps-repair':
+        px, _force, perr = _parse_proxy_force_args(args[1:])
+        if perr:
+            print(perr, file=sys.stderr)
+            return 2
+        return deps.run_deps_repair(proxy_url=px, state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
+    if cmd == 'run-clash-install':
+        px, force, perr = _parse_proxy_force_args(args[1:])
+        if perr:
+            print(perr, file=sys.stderr)
+            return 2
+        return deps.run_clash_install(proxy_url=px, force=force, state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
     if cmd in ('recover', 'recover-post', 'recover-boot'):
         fd = _acquire_lock(wait_seconds=5)
         try:
@@ -1856,6 +2025,32 @@ def main(argv: list[str] | None = None) -> int:
         res = handle_request({'action': 'rollback', **({'backup': args[1]} if len(args) > 1 else {})})
     elif cmd == 'auto-tick':
         res = handle_request({'action': 'auto-tick'})
+    elif cmd == 'deps-check':
+        res = handle_request({'action': 'deps-check'})
+    elif cmd == 'deps-repair':
+        px, _force, perr = _parse_proxy_force_args(args[1:])
+        res = {'ok': False, 'error': perr} if perr else handle_request({'action': 'deps-repair', **({'proxy_url': px} if px else {})})
+    elif cmd == 'clash-status':
+        res = handle_request({'action': 'clash-status'})
+    elif cmd == 'clash-sub-status':
+        res = handle_request({'action': 'clash-sub-status'})
+    elif cmd == 'clash-sub-rollback':
+        res = handle_request({'action': 'clash-sub-rollback'})
+    elif cmd == 'clash-sub-import':
+        if len(args) < 2:
+            res = {'ok': False, 'error': '用法: thinksmart-ota-ctl clash-sub-import \'<json>\''}
+        else:
+            try:
+                body = json.loads(args[1])
+            except Exception:
+                body = {}
+            res = handle_request({'action': 'clash-sub-import', **(body if isinstance(body, dict) else {})})
+    elif cmd == 'clash-install':
+        px, force, perr = _parse_proxy_force_args(args[1:])
+        res = {'ok': False, 'error': perr} if perr else handle_request({'action': 'clash-install', 'force': force, **({'proxy_url': px} if px else {})})
+    elif cmd == 'components-check':
+        px, _force, perr = _parse_proxy_force_args(args[1:])
+        res = {'ok': False, 'error': perr} if perr else handle_request({'action': 'components-check', **({'proxy_url': px} if px else {})})
     elif cmd == 'config':
         if len(args) < 2:
             res = {'ok': False, 'error': '用法: thinksmart-ota-ctl config \'{"channel":"release"}\''}

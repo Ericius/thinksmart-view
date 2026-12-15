@@ -189,6 +189,8 @@ class MuseVoiceManager:
         self._started_at = 0
         self._connected_at = 0
         self._live_text = ''
+        self._user_live_text = ''
+        self._active_user_item_id = ''
         self._error = ''
         self._error_at = 0.0
         self._reason = ''
@@ -211,8 +213,11 @@ class MuseVoiceManager:
         self._mic_q: asyncio.Queue[bytes] | None = None
         self._conv: _AudioConverter | None = None
         self._committed_resps: set[str] = set()
+        self._committed_user_items: dict[str, str] = {}
         self._active_sock_path: Path | None = None
         self._inbox_tasks: set[asyncio.Task] = set()
+        self._inbox_serial_lock: asyncio.Lock | None = None
+        self._inbox_serial_loop: asyncio.AbstractEventLoop | None = None
         self._mute_blk_acc = 0
 
     def _get_op_lock(self) -> asyncio.Lock:
@@ -221,6 +226,25 @@ class MuseVoiceManager:
             self._op_lock = asyncio.Lock()
             self._op_lock_loop = loop
         return self._op_lock
+
+    def _get_inbox_serial_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._inbox_serial_lock is None or self._inbox_serial_loop is not loop:
+            self._inbox_serial_lock = asyncio.Lock()
+            self._inbox_serial_loop = loop
+        return self._inbox_serial_lock
+
+    def _enqueue_inbox_write(self, entry: dict, *, upsert_msg: bool = False) -> None:
+        fn = muse_api.upsert_inbox_message if upsert_msg else muse_api.append_inbox
+        lock = self._get_inbox_serial_lock()
+
+        async def _write() -> None:
+            async with lock:
+                await asyncio.to_thread(fn, entry)
+
+        itask = asyncio.create_task(_write())
+        self._inbox_tasks.add(itask)
+        itask.add_done_callback(lambda t: (self._inbox_tasks.discard(t), t.exception() if not t.cancelled() else None))
 
     def voice_sock_path(self) -> Path:
         if self._sock_override is not None:
@@ -257,6 +281,7 @@ class MuseVoiceManager:
             'connected_at': self._connected_at,
             'duration_s': dur,
             'live_text': self._live_text,
+            'user_live_text': self._user_live_text,
             'error': err,
             'reason': self._reason,
         }
@@ -426,6 +451,7 @@ class MuseVoiceManager:
         self._uplink_paused = False
         self._working = False
         self._active_resp_id = ''
+        self._active_user_item_id = ''
         self._last_spk_at = 0.0
 
     async def start(self) -> tuple[int, dict]:
@@ -502,10 +528,16 @@ class MuseVoiceManager:
             self._started_at = int(time.time())
             self._connected_at = 0
             self._live_text = ''
+            self._user_live_text = ''
+            self._active_user_item_id = ''
             self._error = ''
             self._error_at = 0.0
             self._reason = ''
             self._committed_resps.clear()
+            self._committed_user_items.clear()
+            if hasattr(c, '_muse_live_stt'):
+                c._muse_live_stt = ''
+                c._muse_live_stt_at = 0.0
             self._conv = _AudioConverter()
             self._mic_q = asyncio.Queue(maxsize=32)
             self._worker_connected = asyncio.Event()
@@ -820,11 +852,65 @@ class MuseVoiceManager:
             rid = str(msg.get('response_id') or '').strip()
             self._cancel_drain()
             self._drain_task = asyncio.create_task(self._drain_to_listening(gen, rid))
+        elif mtype == 'user_transcript_delta':
+            iid = str(msg.get('item_id') or '').strip()[:64]
+            delta = msg.get('text')
+            if isinstance(delta, str) and delta:
+                if iid and self._active_user_item_id and iid != self._active_user_item_id:
+                    self._user_live_text = ''
+                if iid:
+                    self._active_user_item_id = iid
+                if len(self._user_live_text) < MAX_LIVE_TEXT_CHARS:
+                    self._user_live_text = (self._user_live_text + delta)[:MAX_LIVE_TEXT_CHARS]
+        elif mtype == 'user_transcript_clear':
+            iid = str(msg.get('item_id') or '').strip()[:64]
+            if not iid or not self._active_user_item_id or iid == self._active_user_item_id:
+                self._user_live_text = ''
+                self._active_user_item_id = ''
+        elif mtype == 'user_transcript_done':
+            iid = str(msg.get('item_id') or '').strip()[:64]
+            txt = str(msg.get('text') or '').strip()
+            if not txt and (not iid or not self._active_user_item_id or iid == self._active_user_item_id):
+                txt = self._user_live_text.strip()
+            if not iid or not self._active_user_item_id or iid == self._active_user_item_id:
+                self._user_live_text = ''
+                self._active_user_item_id = ''
+            if txt and (not iid or self._committed_user_items.get(iid) != txt):
+                if iid:
+                    self._committed_user_items[iid] = txt
+                    while len(self._committed_user_items) > 256:
+                        self._committed_user_items.pop(next(iter(self._committed_user_items)))
+                entry_u = {
+                    'role': 'user',
+                    'text': txt,
+                    'source': 'voice_call',
+                    'status': 'call',
+                    **({'message_id': iid} if iid else {}),
+                }
+                self._enqueue_inbox_write(entry_u, upsert_msg=bool(iid))
         elif mtype == 'transcript_delta':
             delta = msg.get('text')
             if isinstance(delta, str) and delta and len(self._live_text) < MAX_LIVE_TEXT_CHARS:
                 self._live_text = (self._live_text + delta)[:MAX_LIVE_TEXT_CHARS]
         elif mtype == 'transcript_done':
+            pending_u = self._user_live_text.strip()
+            pending_u_id = self._active_user_item_id
+            if pending_u:
+                self._user_live_text = ''
+                self._active_user_item_id = ''
+                if not pending_u_id or self._committed_user_items.get(pending_u_id) != pending_u:
+                    if pending_u_id:
+                        self._committed_user_items[pending_u_id] = pending_u
+                    self._enqueue_inbox_write(
+                        {
+                            'role': 'user',
+                            'text': pending_u,
+                            'source': 'voice_call',
+                            'status': 'call',
+                            **({'message_id': pending_u_id} if pending_u_id else {}),
+                        },
+                        upsert_msg=bool(pending_u_id),
+                    )
             rid = str(msg.get('response_id') or '')
             txt = str(msg.get('text') or '').strip() or self._live_text.strip()
             self._live_text = ''
@@ -838,27 +924,44 @@ class MuseVoiceManager:
                     'status': 'call',
                     **({'message_id': rid[:64]} if rid else {}),
                 }
-                itask = asyncio.create_task(asyncio.to_thread(muse_api.append_inbox, entry_tr))
-                self._inbox_tasks.add(itask)
-                itask.add_done_callback(lambda t: (self._inbox_tasks.discard(t), t.exception() if not t.cancelled() else None))
+                self._enqueue_inbox_write(entry_tr, upsert_msg=False)
 
     async def _abort_from_worker(self, gen: int, *, error: str = '', reason: str = 'ended') -> None:
         async with self._get_op_lock():
             if gen != self._call_gen or not self.active:
                 return
             self._stopping = True
+            pending_u = self._user_live_text.strip()
+            pending_u_id = self._active_user_item_id
+            self._user_live_text = ''
+            self._active_user_item_id = ''
             pending_txt = self._live_text.strip()
             self._live_text = ''
+            if self._inbox_tasks:
+                with contextlib.suppress(BaseException):
+                    await asyncio.wait_for(asyncio.gather(*list(self._inbox_tasks), return_exceptions=True), timeout=2.0)
+                self._inbox_tasks.clear()
+            if pending_u and (not pending_u_id or self._committed_user_items.get(pending_u_id) != pending_u):
+                if pending_u_id:
+                    self._committed_user_items[pending_u_id] = pending_u
+                with contextlib.suppress(Exception):
+                    fn_u = muse_api.upsert_inbox_message if pending_u_id else muse_api.append_inbox
+                    await asyncio.to_thread(
+                        fn_u,
+                        {
+                            'role': 'user',
+                            'text': pending_u,
+                            'source': 'voice_call',
+                            'status': 'call',
+                            **({'message_id': pending_u_id} if pending_u_id else {}),
+                        },
+                    )
             if pending_txt:
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(
                         muse_api.append_inbox,
                         {'role': 'muse', 'text': pending_txt, 'source': 'voice_call', 'status': 'call'},
                     )
-            if self._inbox_tasks:
-                with contextlib.suppress(BaseException):
-                    await asyncio.wait_for(asyncio.gather(*list(self._inbox_tasks), return_exceptions=True), timeout=2.0)
-                self._inbox_tasks.clear()
             if self._ctl_started:
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(
@@ -882,6 +985,8 @@ class MuseVoiceManager:
             self._cancel_drain()
             if not was_active and not self._ctl_started and self._server is None:
                 self._live_text = ''
+                self._user_live_text = ''
+                self._active_user_item_id = ''
                 self._muted = False
                 self._uplink_paused = False
                 return 200, {'ok': True, 'stopped': True, 'voice_call': self.snapshot()}
@@ -905,19 +1010,37 @@ class MuseVoiceManager:
             self._session_task = None
 
             self._call_gen += 1
+            pending_u = self._user_live_text.strip()
+            pending_u_id = self._active_user_item_id
+            self._user_live_text = ''
+            self._active_user_item_id = ''
             pending_txt = self._live_text.strip()
             self._live_text = ''
+            if self._inbox_tasks:
+                with contextlib.suppress(BaseException):
+                    await asyncio.wait_for(asyncio.gather(*list(self._inbox_tasks), return_exceptions=True), timeout=2.0)
+                self._inbox_tasks.clear()
+            if pending_u and (not pending_u_id or self._committed_user_items.get(pending_u_id) != pending_u):
+                if pending_u_id:
+                    self._committed_user_items[pending_u_id] = pending_u
+                with contextlib.suppress(Exception):
+                    fn_u = muse_api.upsert_inbox_message if pending_u_id else muse_api.append_inbox
+                    await asyncio.to_thread(
+                        fn_u,
+                        {
+                            'role': 'user',
+                            'text': pending_u,
+                            'source': 'voice_call',
+                            'status': 'call',
+                            **({'message_id': pending_u_id} if pending_u_id else {}),
+                        },
+                    )
             if pending_txt:
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(
                         muse_api.append_inbox,
                         {'role': 'muse', 'text': pending_txt, 'source': 'voice_call', 'status': 'call'},
                     )
-
-            if self._inbox_tasks:
-                with contextlib.suppress(BaseException):
-                    await asyncio.wait_for(asyncio.gather(*list(self._inbox_tasks), return_exceptions=True), timeout=2.0)
-                self._inbox_tasks.clear()
             if self._ctl_started:
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(

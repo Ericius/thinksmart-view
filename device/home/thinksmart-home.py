@@ -87,12 +87,22 @@ try:
 except Exception:
     _ts_plugins = None
 try:
+    import thinksmart_themes as _ts_themes
+except Exception:
+    _ts_themes = None
+try:
+    import thinksmart_photos as _ts_photos
+except Exception:
+    _ts_photos = None
+try:
     import thinksmart_tz as _tz_mod
 except Exception:
     _tz_mod = None
 
 _IO_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix='home-io')
 atexit.register(_IO_POOL.shutdown, False)
+_PHOTO_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='home-photo')
+atexit.register(_PHOTO_POOL.shutdown, False)
 
 LOG = logging.getLogger('home')
 PORT = 8095
@@ -343,11 +353,23 @@ def _clean_city_ids(raw_ids, allowed_names=None) -> dict[str, str]:
     return out
 
 
+def _default_home_theme_payload() -> dict:
+    if _ts_themes is not None:
+        return _ts_themes.active_home_theme_payload({})
+    return {'active': 'classic', 'dock_order': []}
+
+
 def load_config():
     now_m = time.monotonic()
     if CONFIG_PATH == _PROD_CONFIG_PATH and _HOME_CFG_MEMO['val'] is not None and (now_m - _HOME_CFG_MEMO['checked_mono']) < 1.5:
         v = _HOME_CFG_MEMO['val']
-        return {'city': v['city'], 'extra_cities': list(v['extra_cities']), 'city_ids': dict(v['city_ids'])}
+        ht = v.get('home_theme') or _default_home_theme_payload()
+        return {
+            'city': v['city'],
+            'extra_cities': list(v['extra_cities']),
+            'city_ids': dict(v['city_ids']),
+            'home_theme': {'active': ht['active'], 'dock_order': list(ht['dock_order'])},
+        }
     p_str = str(CONFIG_PATH)
     try:
         st = os.lstat(CONFIG_PATH)
@@ -357,8 +379,19 @@ def load_config():
     _HOME_CFG_MEMO['checked_mono'] = now_m
     if _HOME_CFG_MEMO['key'] == sig and _HOME_CFG_MEMO['val'] is not None:
         v = _HOME_CFG_MEMO['val']
-        return {'city': v['city'], 'extra_cities': list(v['extra_cities']), 'city_ids': dict(v['city_ids'])}
-    cfg = {'city': DEFAULT_CITY, 'extra_cities': list(EXTRA_WEATHER_CITIES), 'city_ids': {}}
+        ht = v.get('home_theme') or _default_home_theme_payload()
+        return {
+            'city': v['city'],
+            'extra_cities': list(v['extra_cities']),
+            'city_ids': dict(v['city_ids']),
+            'home_theme': {'active': ht['active'], 'dock_order': list(ht['dock_order'])},
+        }
+    cfg = {
+        'city': DEFAULT_CITY,
+        'extra_cities': list(EXTRA_WEATHER_CITIES),
+        'city_ids': {},
+        'home_theme': _default_home_theme_payload(),
+    }
     if sig[1] not in (None, 'bad'):
         with contextlib.suppress(OSError, ValueError, UnicodeDecodeError):
             raw = json.loads(_read_regular_bytes(CONFIG_PATH, 65536, private=True).decode('utf-8'))
@@ -374,8 +407,16 @@ def load_config():
                                 extras.append(s)
                     cfg['extra_cities'] = extras
                 cfg['city_ids'] = _clean_city_ids(raw.get('city_ids'), [cfg['city']] + cfg['extra_cities'])
+                if _ts_themes is not None:
+                    cfg['home_theme'] = _ts_themes.active_home_theme_payload(raw)
     _HOME_CFG_MEMO['key'] = sig
-    _HOME_CFG_MEMO['val'] = {'city': cfg['city'], 'extra_cities': list(cfg['extra_cities']), 'city_ids': dict(cfg['city_ids'])}
+    ht_c = cfg['home_theme']
+    _HOME_CFG_MEMO['val'] = {
+        'city': cfg['city'],
+        'extra_cities': list(cfg['extra_cities']),
+        'city_ids': dict(cfg['city_ids']),
+        'home_theme': {'active': ht_c['active'], 'dock_order': list(ht_c['dock_order'])},
+    }
     return cfg
 
 
@@ -384,6 +425,14 @@ def get_config_city() -> str:
     if CONFIG_PATH == _PROD_CONFIG_PATH and _HOME_CFG_MEMO['val'] is not None and (now_m - _HOME_CFG_MEMO['checked_mono']) < 1.5:
         return _HOME_CFG_MEMO['val']['city']
     return load_config()['city']
+
+
+def get_config_home_theme() -> dict:
+    now_m = time.monotonic()
+    if CONFIG_PATH == _PROD_CONFIG_PATH and _HOME_CFG_MEMO['val'] is not None and (now_m - _HOME_CFG_MEMO['checked_mono']) < 1.5:
+        ht = _HOME_CFG_MEMO['val'].get('home_theme') or _default_home_theme_payload()
+        return {'active': ht['active'], 'dock_order': list(ht['dock_order'])}
+    return load_config()['home_theme']
 
 
 # ---- weather (QWeather, same key as the hub's get_weather plugin) -----------------------
@@ -4922,11 +4971,23 @@ def make_app(inbox=None, countdowns=None):
         if al_sig is None:
             al_sig = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_items)
         w_city = get_config_city()
+        h_theme = get_config_home_theme()
+        theme_sig = (str(h_theme.get('active') or 'classic'), tuple(h_theme.get('dock_order') or ()))
+        ph_sum = _photos_summary_fast()
+        ph_cmd_fresh = bool(photo_cmd_box['seq'] > 0 and (time.monotonic() - photo_cmd_box['at']) < 12.0)
+        ph_out = {
+            **ph_sum,
+            'cmd_seq': photo_cmd_box['seq'],
+            'cmd_action': photo_cmd_box['action'] if ph_cmd_fresh else '',
+            'cmd_album': photo_cmd_box['album'] if ph_cmd_fresh else '',
+            'cmd_fresh': ph_cmd_fresh,
+        }
+        ph_sig = (ph_sum['count'], ph_sum['rev'], ph_sum['fit_mode'], ph_sum['interval'], ph_sum['active_album'], photo_cmd_box['seq'], ph_cmd_fresh)
         if checkin_memo['data'] is None:
             await _io(_load_checkins)
         chk_sum = _checkins_summary(now_dt)
         sched_ver = sched_ver_box['ver']
-        sem_key = (tz_key_cur, value['music'], value['study'], tmr, ver, amb_owned, today_cd.isoformat(), countdowns.version, cd_oseq, cd_ofresh, cd_cseq, cd_cfresh, tw, al_sig, w_city, chk_sum, sched_ver, pflags_sig)
+        sem_key = (tz_key_cur, value['music'], value['study'], tmr, ver, amb_owned, today_cd.isoformat(), countdowns.version, cd_oseq, cd_ofresh, cd_cseq, cd_cfresh, tw, al_sig, w_city, chk_sum, sched_ver, pflags_sig, theme_sig, ph_sig)
         if state_etag_memo['sem_key'] == sem_key and state_etag_memo.get('sem_bytes'):
             etag = state_etag_memo['etag']
             sem_bytes = state_etag_memo['sem_bytes']
@@ -4934,7 +4995,7 @@ def make_app(inbox=None, countdowns=None):
             sem_bytes = json.dumps({'music': value['music'], 'study': value['study'], 'timer': tmr, 'messages': msgs,
                                     'ambient_owned': amb_owned, 'countdowns': dict(cds_sum, open_seq=cd_oseq, open_fresh=cd_ofresh, close_seq=cd_cseq, close_fresh=cd_cfresh),
                                     'tutor_wake': tw, 'alarms': al_items, 'weather_city': w_city, 'checkins': chk_sum,
-                                    'schedules_ver': sched_ver, 'plugins': pflags},
+                                    'schedules_ver': sched_ver, 'plugins': pflags, 'home_theme': h_theme, 'photos': ph_out},
                                    ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             etag = _etag_of(sem_bytes)
             state_etag_memo.update(sem_key=sem_key, etag=etag, sem_bytes=sem_bytes)
@@ -5833,9 +5894,12 @@ def make_app(inbox=None, countdowns=None):
         cd_fresh = countdowns.is_open_ui_fresh()
         cd_cseq = countdowns.close_ui_seq
         cd_cfresh = countdowns.is_close_ui_fresh()
+        ph_seq = int(photo_cmd_box['seq'])
+        ph_act = str(photo_cmd_box['action'])
+        ph_fresh = bool(ph_seq > 0 and (time.monotonic() - photo_cmd_box['at']) < 15.0)
         tw = await _tutor_wake_token_async()
-        return _memo_resp(request, inbox_memo, (inbox.version, cd_seq, cd_fresh, cd_cseq, cd_cfresh, tw),
-                          lambda: (lambda u: {'count': len(u), 'unread': u[:5], 'cd_open_seq': cd_seq, 'cd_open_fresh': cd_fresh, 'cd_close_seq': cd_cseq, 'cd_close_fresh': cd_cfresh, 'tutor_wake': tw})(inbox.unread()), 4)
+        return _memo_resp(request, inbox_memo, (inbox.version, cd_seq, cd_fresh, cd_cseq, cd_cfresh, ph_seq, ph_act, ph_fresh, tw),
+                          lambda: (lambda u: {'count': len(u), 'unread': u[:5], 'cd_open_seq': cd_seq, 'cd_open_fresh': cd_fresh, 'cd_close_seq': cd_cseq, 'cd_close_fresh': cd_cfresh, 'photo_cmd_seq': ph_seq, 'photo_cmd_action': ph_act, 'photo_cmd_fresh': ph_fresh, 'tutor_wake': tw})(inbox.unread()), 4)
 
     async def post_ack(request):
         body = await body_of(request)
@@ -9160,6 +9224,255 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/api/home/worldclock/weather', worldclock_weather_api)
     app.router.add_get('/api/home/checkins', checkins_api)
     app.router.add_post('/api/home/checkins', checkins_api)
+
+    # ---- Digital Photo Frame APIs (shared storage via thinksmart_photos) ----
+    photo_sum_memo = {'sig': None, 'val': {'count': 0, 'rev': 1, 'fit_mode': 'collage', 'interval': 15, 'active_album': ''}}
+    photo_cmd_box = {'seq': 0, 'action': '', 'album': '', 'at': 0.0}
+
+    def _photos_summary_fast():
+        if _ts_photos is None:
+            return dict(photo_sum_memo['val'])
+        idx_p = _ts_photos.photos_root(STATE) / 'index.json'
+        try:
+            st = idx_p.stat()
+            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = None
+        if sig == photo_sum_memo['sig'] and photo_sum_memo['val'] is not None:
+            return dict(photo_sum_memo['val'])
+        val = _ts_photos.state_summary(STATE)
+        photo_sum_memo['sig'] = sig
+        photo_sum_memo['val'] = val
+        return dict(val)
+
+    async def get_photos_playback(request):
+        if _ts_photos is None:
+            return web.json_response({'ok': False, 'error': '电子相框模块未安装', 'photos': [], 'albums': []}, status=503)
+        alb = (request.query.get('album') or '').strip()[:32]
+        res = await _io(lambda: _ts_photos.list_playback(STATE, album_override=alb))
+        return web.json_response(res, headers={'Cache-Control': 'no-cache'})
+
+    async def _photo_io(fn):
+        return await asyncio.get_running_loop().run_in_executor(_PHOTO_POOL, fn)
+
+    async def get_photo_file(request):
+        if _ts_photos is None:
+            raise web.HTTPNotFound()
+        pid = request.match_info.get('id', '')
+        thumb = request.query.get('thumb') == '1' or request.query.get('size') == 'thumb'
+        try:
+            loaded = await _photo_io(lambda: _ts_photos.load_photo_media(pid, thumb=thumb, home_state=STATE))
+        except _ts_photos.PhotoError as e:
+            return web.Response(status=e.status, text=e.message)
+        except Exception:
+            return web.Response(status=502, text='NAS 照片暂时无法读取')
+        if loaded is None:
+            raise web.HTTPNotFound()
+        raw, etag, meta, is_remote = loaded
+        cc = 'public, max-age=600' if is_remote else 'public, max-age=86400, immutable'
+        if etag_matches(request.headers.get('If-None-Match'), etag):
+            return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': cc})
+        hdrs = {
+            'ETag': etag,
+            'Cache-Control': cc,
+            'X-Content-Type-Options': 'nosniff',
+        }
+        if meta:
+            if meta.get('w'):
+                hdrs['X-Photo-W'] = str(meta['w'])
+            if meta.get('h'):
+                hdrs['X-Photo-H'] = str(meta['h'])
+            if meta.get('orientation'):
+                hdrs['X-Photo-Ori'] = str(meta['orientation'])
+            if meta.get('bg_color'):
+                hdrs['X-Photo-Bg'] = str(meta['bg_color'])
+            if meta.get('taken_at'):
+                hdrs['X-Photo-Taken'] = str(meta['taken_at'])
+        return web.Response(body=raw, content_type='image/webp', headers=hdrs)
+
+    async def post_photo_prefetch(request):
+        if _ts_photos is None:
+            return web.json_response({'ok': False, 'error': '电子相框模块未安装'}, status=503)
+        body = await body_of(request, 4096)
+        raw_ids = body.get('ids') if isinstance(body.get('ids'), list) else []
+        wait_first = bool(body.get('wait_first', False))
+        try:
+            res = await _photo_io(lambda: _ts_photos.prefetch_photos(raw_ids, home_state=STATE, wait_first=wait_first))
+        except _ts_photos.PhotoError as e:
+            return web.json_response({'ok': False, 'error': e.message}, status=e.status)
+        except Exception as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=500)
+        return web.json_response(res, headers={'Cache-Control': 'no-cache'})
+
+    async def post_photo_favorite(request):
+        if _ts_photos is None:
+            return web.json_response({'ok': False, 'error': '电子相框模块未安装'}, status=503)
+        body = await body_of(request, 2048)
+        pid = str(body.get('id') or '').strip().lower()
+        fav = bool(body.get('favorite', True))
+        try:
+            res = await _io(lambda: _ts_photos.update_photos([pid], {'favorite': fav}, home_state=STATE))
+        except _ts_photos.PhotoError as e:
+            return web.json_response({'ok': False, 'error': e.message}, status=e.status)
+        _forget_state()
+        return web.json_response({'ok': True, 'id': pid, 'favorite': fav, 'rev': res.get('rev')})
+
+    async def post_photo_hide(request):
+        if _ts_photos is None:
+            return web.json_response({'ok': False, 'error': '电子相框模块未安装'}, status=503)
+        body = await body_of(request, 2048)
+        pid = str(body.get('id') or '').strip().lower()
+        hid = bool(body.get('hidden', True))
+        try:
+            res = await _io(lambda: _ts_photos.update_photos([pid], {'hidden': hid}, home_state=STATE))
+        except _ts_photos.PhotoError as e:
+            return web.json_response({'ok': False, 'error': e.message}, status=e.status)
+        _forget_state()
+        return web.json_response({'ok': True, 'id': pid, 'hidden': hid, 'rev': res.get('rev')})
+
+    async def post_photo_settings(request):
+        if _ts_photos is None:
+            return web.json_response({'ok': False, 'error': '电子相框模块未安装'}, status=503)
+        body = await body_of(request, 4096)
+        try:
+            res = await _io(lambda: _ts_photos.update_settings(body, home_state=STATE))
+        except _ts_photos.PhotoError as e:
+            return web.json_response({'ok': False, 'error': e.message}, status=e.status)
+        _forget_state()
+        return web.json_response({'ok': True, 'settings': res.get('settings'), 'rev': res.get('rev')})
+
+    async def post_photo_tool(request):
+        internal(request)
+        if _ts_photos is None:
+            return web.json_response({'ok': False, 'text': '电子相框模块还没有安装'})
+        body = await body_of(request, 4096)
+        raw_act = str(body.get('action') or 'open').strip().lower()
+        act_map = {
+            '打开': 'open', '开始': 'open', '播放': 'open', '看照片': 'open', '电子相框': 'open', '相框': 'open',
+            '关闭': 'close', '退出': 'close', '返回': 'close', '关掉': 'close',
+            '下一张': 'next', '换一张': 'next', '切换': 'next', '下张': 'next',
+            '上一张': 'prev', '上张': 'prev', '前一张': 'prev',
+            '暂停': 'pause', '停一下': 'pause', '定格': 'pause',
+            '继续': 'resume', '继续播放': 'resume', '恢复': 'resume',
+            '切换相册': 'album', '相册': 'album',
+            '状态': 'status', '查询': 'status', '有几张': 'status',
+        }
+        act = act_map.get(raw_act, raw_act)
+        alb_q = str(body.get('album') or '').strip()[:32]
+        lib = await _io(lambda: _ts_photos.list_playback(STATE))
+        vis_cnt = int(lib.get('total_visible') or 0)
+        albums = lib.get('albums') or []
+
+        if act == 'status':
+            if vis_cnt <= 0:
+                return web.json_response({'ok': True, 'text': '相框里还没有照片，可以在手机管理后台的电子相框页面上传照片。'})
+            alb_names = '、'.join(a['name'] for a in albums if a.get('count', 0) > 0) or '家庭相册'
+            return web.json_response({'ok': True, 'text': f'电子相框里共有 {vis_cnt} 张照片，包含相册：{alb_names}。'})
+
+        chosen_album = ''
+        chosen_label = ''
+        if act == 'album' or (act == 'open' and alb_q):
+            if alb_q in ('全部', '所有', 'all', ''):
+                chosen_album = ''
+                chosen_label = '全部照片'
+            elif alb_q in ('收藏', '精选', '喜欢', '我的收藏', '__fav__', 'fav'):
+                chosen_album = '__fav__'
+                chosen_label = '精选收藏'
+            else:
+                match = next((a for a in albums if a['id'] == alb_q or a['name'] == alb_q), None)
+                if match is None:
+                    match = next((a for a in albums if alb_q in a['name']), None)
+                if match is None:
+                    avail = '、'.join(a['name'] for a in albums) or '家庭相册'
+                    return web.json_response({'ok': False, 'text': f'没有找到叫「{alb_q}」的相册，目前有：{avail}。'})
+                chosen_album = match['id']
+                chosen_label = match['name']
+            await _io(lambda: _ts_photos.update_settings({'active_album': chosen_album}, home_state=STATE))
+
+        if act not in ('open', 'close', 'next', 'prev', 'pause', 'resume', 'album'):
+            return web.json_response({'ok': False, 'text': f'不支持的相框操作：{raw_act}'}, status=400)
+
+        photo_cmd_box['seq'] += 1
+        photo_cmd_box['action'] = 'open' if act == 'album' else act
+        photo_cmd_box['album'] = chosen_album
+        photo_cmd_box['at'] = time.monotonic()
+        _forget_state()
+
+        if act == 'open':
+            if vis_cnt <= 0:
+                return web.json_response({'ok': True, 'text': '已打开电子相框，不过里面还没有照片，可以在管理后台上传。'})
+            extra = f'，当前播放{chosen_label}' if chosen_label else ''
+            return web.json_response({'ok': True, 'text': f'好的，已打开电子相框{extra}。'})
+        if act == 'album':
+            return web.json_response({'ok': True, 'text': f'好的，已切换到「{chosen_label}」并打开相框。'})
+        if act == 'close':
+            return web.json_response({'ok': True, 'text': '好的，已退出电子相框。'})
+        if act == 'next':
+            return web.json_response({'ok': True, 'text': '好的，已切换到下一张照片。'})
+        if act == 'prev':
+            return web.json_response({'ok': True, 'text': '好的，已切回上一张照片。'})
+        if act == 'pause':
+            return web.json_response({'ok': True, 'text': '好的，已暂停照片轮播。'})
+        return web.json_response({'ok': True, 'text': '好的，继续轮播照片。'})
+
+    nas_auto_task = {'t': None}
+
+    async def _boot_nas_photo_sync(_app_inst):
+        if _ts_photos is None or STATE != Path('/var/lib/thinksmart-home'):
+            return
+        async def _nas_loop():
+            await asyncio.sleep(10.0)
+            # 1. Boot maintenance: re-optimize any oversized local photos & ingest dropped raw files in photos/import/
+            with contextlib.suppress(Exception):
+                opt = await _photo_io(lambda: _ts_photos.optimize_existing_local_photos(STATE))
+                if opt.get('optimized'):
+                    _forget_state()
+            with contextlib.suppress(Exception):
+                imp0 = await _photo_io(lambda: _ts_photos.ingest_local_inbox(STATE))
+                if imp0.get('imported'):
+                    _forget_state()
+            last_nas_check = 0.0
+            while True:
+                # 2. Ultra-lightweight 30s watcher: any raw image copied to photos/import/ or photos/ is auto-oriented & compressed to native WebP
+                with contextlib.suppress(Exception):
+                    if _ts_photos.has_local_inbox_files(STATE):
+                        imp = await _photo_io(lambda: _ts_photos.ingest_local_inbox(STATE))
+                        if imp.get('imported'):
+                            _forget_state()
+                # 3. Scheduled NAS auto-sync check every 10 minutes
+                now_m = time.monotonic()
+                if (now_m - last_nas_check) >= 600.0:
+                    last_nas_check = now_m
+                    with contextlib.suppress(Exception):
+                        lib = await _photo_io(lambda: _ts_photos.list_library(STATE, redact_nas=False))
+                        nas = lib.get('nas') or {}
+                        hrs = int(nas.get('auto_sync_hours') or 0)
+                        if nas.get('host') and hrs > 0:
+                            last_at = int(nas.get('last_sync_at') or 0)
+                            interval_s = 1800 if nas.get('last_sync_ok') is False else (hrs * 3600)
+                            if (time.time() - last_at) >= interval_s:
+                                await _photo_io(lambda: _ts_photos.sync_nas_blocking(STATE))
+                                _forget_state()
+                await asyncio.sleep(30.0)
+        nas_auto_task['t'] = asyncio.create_task(_nas_loop())
+
+    async def _stop_nas_photo_sync(_app_inst):
+        t = nas_auto_task.get('t')
+        if t is not None:
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
+
+    app.on_startup.append(_boot_nas_photo_sync)
+    app.on_cleanup.append(_stop_nas_photo_sync)
+
+    app.router.add_get('/api/home/photos', get_photos_playback)
+    app.router.add_get('/api/home/photos/file/{id}', get_photo_file)
+    app.router.add_post('/api/home/photos/prefetch', post_photo_prefetch)
+    app.router.add_post('/api/home/photos/favorite', post_photo_favorite)
+    app.router.add_post('/api/home/photos/hide', post_photo_hide)
+    app.router.add_post('/api/home/photos/settings', post_photo_settings)
+    app.router.add_post('/api/home/photos/tool', post_photo_tool)
     async def preflight(_request):
         return web.Response(status=204)
 
@@ -9167,6 +9480,7 @@ def make_app(inbox=None, countdowns=None):
         '/api/home/inbox', '/api/home/inbox/ack', '/api/home/orient', '/api/home/messages/play',
         '/api/home/config', '/api/home/cities/search', '/api/home/state', '/api/home/weather', '/api/home/weather/detail', '/api/home/alarms',
         '/api/home/countdowns', '/api/home/countdowns/convert', '/api/home/dict', '/api/home/fx', '/api/home/vocab', '/api/home/schedules', '/api/home/worldclock', '/api/home/checkins',
+        '/api/home/photos', '/api/home/photos/prefetch', '/api/home/photos/favorite', '/api/home/photos/hide', '/api/home/photos/settings',
     ):
         app.router.add_route('OPTIONS', path, preflight)
     return app

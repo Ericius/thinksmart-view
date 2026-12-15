@@ -221,6 +221,231 @@ class _TxQueue:
         return batch
 
 
+class _UserTranscriptTracker:
+    """Tracks user speech transcription events from Muse /voice/realtime NDJSON."""
+
+    MAX_TEXT_CHARS = 2000
+    MAX_ITEMS = 128
+
+    def __init__(self, tx: _TxQueue) -> None:
+        self._tx = tx
+        self._active_item = ""
+        self._live_item = ""
+        self._live_buf = ""
+        self._suppressed: set[str] = set()
+        self._emitted: dict[str, str] = {}
+
+    @staticmethod
+    def _norm_id(val: object) -> str:
+        if isinstance(val, str):
+            s = val.strip()
+            return s[:128] if s else ""
+        return ""
+
+    @staticmethod
+    def _extract_item_text(item: dict) -> str:
+        content = item.get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+        if isinstance(content, list):
+            parts: list[str] = []
+            for seg in content:
+                if not isinstance(seg, dict):
+                    continue
+                for key in ("transcript", "text"):
+                    val = seg.get(key)
+                    if isinstance(val, str) and val.strip():
+                        parts.append(val.strip())
+                        break
+            if parts:
+                return " ".join(parts).strip()
+        for key in ("transcript", "text"):
+            val = item.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        return ""
+
+    def _trim_sets(self) -> None:
+        if len(self._suppressed) > self.MAX_ITEMS:
+            self._suppressed = set(list(self._suppressed)[-self.MAX_ITEMS // 2:])
+        while len(self._emitted) > self.MAX_ITEMS:
+            self._emitted.pop(next(iter(self._emitted)))
+
+    def _emit_done(self, item_id: str, text: str) -> None:
+        clean = str(text or "").strip()[:self.MAX_TEXT_CHARS]
+        if not clean:
+            return
+        if item_id and item_id in self._suppressed:
+            return
+        if item_id and self._emitted.get(item_id) == clean:
+            return
+        if item_id:
+            self._emitted[item_id] = clean
+            self._trim_sets()
+        self._tx.enqueue_json({"type": "user_transcript_done", "item_id": item_id, "text": clean})
+
+    def flush_pending(self) -> None:
+        pending = self._live_buf.strip()
+        item_id = self._live_item
+        self._live_buf = ""
+        self._live_item = ""
+        if pending and (not item_id or item_id not in self._suppressed):
+            self._emit_done(item_id, pending)
+
+    def feed(self, event: dict) -> None:
+        if not isinstance(event, dict):
+            return
+        kind = event.get("type")
+        if not isinstance(kind, str):
+            return
+
+        if kind == "input_audio_buffer.speech_started":
+            item_id = self._norm_id(event.get("item_id"))
+            if self._live_buf.strip() and item_id and item_id != self._live_item:
+                self.flush_pending()
+            if item_id:
+                self._active_item = item_id
+            return
+
+        if kind in ("hatch.voice.input_suppressed", "conversation.item.input_audio_transcription.failed"):
+            item_id = self._norm_id(event.get("item_id")) or self._live_item or self._active_item
+            if item_id:
+                self._suppressed.add(item_id)
+                self._trim_sets()
+            if not item_id or item_id == self._live_item or not self._live_item:
+                self._live_buf = ""
+                self._live_item = ""
+                self._tx.enqueue_json({"type": "user_transcript_clear", "item_id": item_id})
+            return
+
+        if kind in ("conversation.item.input_audio_transcription.delta", "input_audio_transcription.delta"):
+            item_id = self._norm_id(event.get("item_id")) or self._live_item or self._active_item
+            if item_id and item_id in self._suppressed:
+                return
+            raw_delta = event.get("delta")
+            if not isinstance(raw_delta, str) or not raw_delta:
+                raw_delta = event.get("text")
+            if not isinstance(raw_delta, str) or not raw_delta:
+                return
+            if self._live_item and item_id and item_id != self._live_item:
+                self.flush_pending()
+            if item_id:
+                self._live_item = item_id
+                self._active_item = item_id
+            if len(self._live_buf) < self.MAX_TEXT_CHARS:
+                rem = self.MAX_TEXT_CHARS - len(self._live_buf)
+                piece = raw_delta[:rem]
+                self._live_buf += piece
+                self._tx.enqueue_json({"type": "user_transcript_delta", "item_id": item_id, "text": piece})
+            return
+
+        if kind in ("conversation.item.input_audio_transcription.completed", "input_audio_transcription.completed"):
+            item_id = self._norm_id(event.get("item_id")) or self._live_item or self._active_item
+            if item_id and item_id in self._suppressed:
+                return
+            raw_txt = event.get("transcript")
+            if not isinstance(raw_txt, str) or not raw_txt.strip():
+                raw_txt = event.get("text")
+            txt = str(raw_txt or "").strip()
+            if not txt and (not item_id or item_id == self._live_item):
+                txt = self._live_buf.strip()
+            if not item_id or item_id == self._live_item:
+                self._live_buf = ""
+                self._live_item = ""
+            if txt:
+                self._emit_done(item_id, txt)
+            return
+
+        if kind in ("conversation.item.added", "conversation.item.created", "conversation.item.done"):
+            item = event.get("item")
+            if not isinstance(item, dict) or item.get("role") != "user":
+                return
+            item_id = self._norm_id(item.get("id") or event.get("item_id")) or self._active_item
+            if item_id and item_id in self._suppressed:
+                return
+            txt = self._extract_item_text(item)
+            if txt:
+                if not item_id or item_id == self._live_item:
+                    self._live_buf = ""
+                    self._live_item = ""
+                self._emit_done(item_id, txt)
+            return
+
+        if kind == "hatch.voice.turn_started":
+            item_id = self._norm_id(event.get("item_id")) or self._live_item or self._active_item
+            if item_id:
+                self._active_item = item_id
+            for key in ("transcript", "user_transcript", "text", "content"):
+                val = event.get(key)
+                if isinstance(val, str) and val.strip():
+                    if not item_id or item_id == self._live_item:
+                        self._live_buf = ""
+                        self._live_item = ""
+                    self._emit_done(item_id, val.strip())
+                    break
+            return
+
+
+class _TapNdjsonStream:
+    """Transparent async-iterable stream proxy that observes NDJSON records without altering bytes."""
+
+    MAX_LINE_BYTES = 1024 * 1024
+
+    def __init__(self, inner, on_record) -> None:
+        self._inner = inner
+        self._on_record = on_record
+        self._pending = bytearray()
+        self._overflow = False
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+    def _tap_chunk(self, chunk: bytes) -> None:
+        offset = 0
+        n = len(chunk)
+        while offset < n:
+            nl = chunk.find(b"\n", offset)
+            end = n if nl < 0 else nl + 1
+            if not self._overflow:
+                if len(self._pending) + (end - offset) > self.MAX_LINE_BYTES:
+                    self._pending.clear()
+                    self._overflow = True
+                else:
+                    self._pending.extend(chunk[offset:end])
+            offset = end
+            if nl >= 0:
+                if not self._overflow and self._pending.strip():
+                    with contextlib.suppress(Exception):
+                        rec = json.loads(self._pending)
+                        if isinstance(rec, dict):
+                            self._on_record(rec)
+                self._pending.clear()
+                self._overflow = False
+
+    async def read(self) -> bytes | None:
+        chunk = await self._inner.read()
+        if chunk:
+            with contextlib.suppress(Exception):
+                self._tap_chunk(chunk)
+        return chunk
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> bytes:
+        chunk = await self.read()
+        if chunk is None:
+            raise StopAsyncIteration
+        return chunk
+
+    async def __aenter__(self):
+        await self._inner.__aenter__()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return await self._inner.__aexit__(exc_type, exc, tb)
+
+
 class _SocketVoiceOutput:
     """Nonblocking output adapter consumed synchronously by VoiceCall._playback."""
 
@@ -463,6 +688,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
             return vm_id, vm_tok, nh, False
 
         cur_resp_id = [""]
+        user_tracker = _UserTranscriptTracker(tx)
 
         def _on_voice_event(ev) -> None:
             if isinstance(ev, ResponseStarted):
@@ -479,6 +705,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 if ev.text:
                     tx.enqueue_json({"type": "transcript_delta", "response_id": ev.response_id or "", "text": ev.text})
             elif isinstance(ev, TranscriptDone):
+                user_tracker.flush_pending()
                 tx.enqueue_json({"type": "transcript_done", "response_id": ev.response_id or "", "text": ev.text or ""})
             elif isinstance(ev, PlaybackFlushed):
                 _emit_state("listening")
@@ -489,6 +716,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 elif not ev.working and cur_state[0] == "thinking":
                     _emit_state("listening")
             elif isinstance(ev, ResponseDone):
+                user_tracker.flush_pending()
                 tx.enqueue_json({"type": "response_done", "response_id": ev.response_id or "", "status": ev.status or ""})
                 cur_state[0] = "listening"
 
@@ -518,6 +746,15 @@ async def _run_worker(args: argparse.Namespace) -> int:
                     run_command=lambda *_unused: {"ok": False, "error": "unsupported command"},
                     owner_guard=lambda: config.pairing_is(owner),
                 )
+                _orig_stream_request = session.stream_request
+
+                async def _tapped_stream_request(method: str, path: str, *s_args, **s_kwargs):
+                    stream = await _orig_stream_request(method, path, *s_args, **s_kwargs)
+                    if isinstance(path, str) and "/voice/realtime" in path:
+                        return _TapNdjsonStream(stream, on_record=user_tracker.feed)
+                    return stream
+
+                session.stream_request = _tapped_stream_request
                 attempt_conn_task = asyncio.create_task(session.run(attempt_stop))
                 conn_task = attempt_conn_task
                 ready_wait_task = asyncio.create_task(session.wait_transport_ready(TRANSPORT_READY_TIMEOUT_S))

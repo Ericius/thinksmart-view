@@ -336,7 +336,13 @@ def _write_inbox_items(items: list[dict], p: Path) -> None:
         raise
 
 
-def _commit_inbox_batch(entries: list[dict], *, replace_running_reply_to: str = '', path: Path | None = None) -> list[dict] | None:
+def _commit_inbox_batch(
+    entries: list[dict],
+    *,
+    replace_running_reply_to: str = '',
+    replace_message_id: tuple[str, str] | None = None,
+    path: Path | None = None,
+) -> list[dict] | None:
     p = path or inbox_path()
     normalized = [it for it in (_normalize_inbox_entry(e) for e in entries) if it is not None]
     if not normalized:
@@ -358,6 +364,7 @@ def _commit_inbox_batch(entries: list[dict], *, replace_running_reply_to: str = 
                 items = _read_inbox_unlocked(p, strict_os=True)
                 for item in normalized:
                     rto = str(item.get('reply_to') or '')
+                    mid = str(item.get('message_id') or '')
                     replaced = False
                     if replace_running_reply_to and rto == replace_running_reply_to:
                         for idx in range(len(items) - 1, -1, -1):
@@ -368,6 +375,28 @@ def _commit_inbox_batch(entries: list[dict], *, replace_running_reply_to: str = 
                                 and str(prev.get('reply_to') or '') == rto
                             ):
                                 items[idx] = item
+                                replaced = True
+                                break
+                    if (
+                        not replaced
+                        and replace_message_id is not None
+                        and replace_message_id[1]
+                        and mid == replace_message_id[1]
+                        and item.get('role') == replace_message_id[0]
+                    ):
+                        for idx in range(len(items) - 1, -1, -1):
+                            prev = items[idx]
+                            if (
+                                prev.get('role') == replace_message_id[0]
+                                and str(prev.get('message_id') or '') == replace_message_id[1]
+                            ):
+                                merged = dict(prev)
+                                merged.update({
+                                    'text': item['text'],
+                                    'status': item['status'],
+                                    'source': item['source'],
+                                })
+                                items[idx] = merged
                                 replaced = True
                                 break
                     if not replaced:
@@ -388,6 +417,15 @@ def _commit_inbox_batch(entries: list[dict], *, replace_running_reply_to: str = 
 def append_inbox(entry: dict, path: Path | None = None) -> dict | None:
     """Atomically append one record to the shared Muse inbox log."""
     res = _commit_inbox_batch([entry], path=path)
+    return res[0] if res else None
+
+
+def upsert_inbox_message(entry: dict, path: Path | None = None) -> dict | None:
+    """Update an existing inbox entry with matching (role, message_id) in-place, or append."""
+    role = str(entry.get('role') or '')[:16] if isinstance(entry, dict) else ''
+    mid = str(entry.get('message_id') or '')[:64] if isinstance(entry, dict) else ''
+    match = (role, mid) if (role and mid) else None
+    res = _commit_inbox_batch([entry], replace_message_id=match, path=path)
     return res[0] if res else None
 
 
@@ -645,6 +683,14 @@ async def build_status(client, force_probe: bool = False) -> dict:
             scene_info = cand
     mv = getattr(client, 'muse_voice', None)
     vc_info = mv.snapshot() if (mv is not None and callable(getattr(mv, 'snapshot', None))) else _idle_voice_call_snapshot()
+    live_user_txt = ''
+    if plugin_enabled and not vc_info.get('active'):
+        raw_stt = str(getattr(client, '_muse_live_stt', '') or '').strip()
+        stt_at = float(getattr(client, '_muse_live_stt_at', 0.0) or 0.0)
+        if raw_stt and stt_at > 0.0 and (time.monotonic() - stt_at) <= 45.0:
+            last_user = next((it for it in reversed(inbox) if it.get('role') == 'user'), None)
+            if not (last_user and str(last_user.get('text') or '').strip() == raw_stt):
+                live_user_txt = raw_stt[:400]
     return {
         'ok': True,
         'plugin_enabled': plugin_enabled,
@@ -662,6 +708,7 @@ async def build_status(client, force_probe: bool = False) -> dict:
         'proactive_reports': pro_info,
         'active_scene': scene_info,
         'voice_call': vc_info,
+        'live_user_text': live_user_txt,
         'inbox': inbox,
     }
 
@@ -675,6 +722,7 @@ def _idle_voice_call_snapshot() -> dict:
         'connected_at': 0,
         'duration_s': 0,
         'live_text': '',
+        'user_live_text': '',
         'error': '',
         'reason': '',
     }

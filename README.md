@@ -92,11 +92,12 @@ Muse 还能操作这块屏：在家里喊它，或者出门在外用手机 Muse 
 - **删东西先确认**：要一次删掉一批闹钟、留言这类内容，它必须先问过你
 - **碰不到家里别的设备**：Muse 访问不了家里的局域网，只能用 1 GB 空间和 384 MB 内存；密钥只存在设备上
 
-### 三步开启
+### 四步开启
 
 1. 在网页后台「设置 → 功能插件」里打开「Muse 云电脑助手」
-2. 到 [Muse 官网](https://gadgets.muse.ai/settings/sdk-tokens)生成一个 SDK Token，填进「设置 → Muse 云电脑 → 连接与配对」，再点「开启蓝牙配对」
-3. 在手机 Muse App 里打开 **Settings → Devices → Developer mode** 下的 **Allow community devices**，再用 **Add Device** 添加「MuseGadget」
+2. 进入「设置 → 设备与系统 → 维护与更新」，在「环境体检与组件安装中心」点 **「一键安装 Muse SDK」**（如需走代理，可在上方填写统一安装代理后安装；设备会自动安装运行环境、配置隔离账号与 1 GB 共享存储配额并实时显示安装进度）
+3. 到 [Muse 官网](https://gadgets.muse.ai/settings/sdk-tokens)生成一个 SDK Token，粘贴保存，再点「开启蓝牙配对」
+4. 在手机 Muse App 里打开 **Settings → Devices → Developer mode** 下的 **Allow community devices**，再用 **Add Device** 添加「MuseGadget」
 
 看到「已连上 Muse 云电脑」就好了。想喊「你好缪斯」，再到「总览与场景」里打开它，不占自定义唤醒词的名额。
 
@@ -202,7 +203,8 @@ sudo reboot                             # 重启后生效
 1. 用初始账号 **`admin`**、密码 **`admin`** 登录，并马上改掉密码
 2. 在「设置 → 大模型」里填一个 API Key
 3. 对着屏幕说「你好小智」
-4. 想用 Muse，照着上面的[三步开启](#三步开启)做
+4. 想用 Muse，照着上面的[四步开启](#四步开启)做
+5. 所有依赖与扩展组件安装均统一收口在「设置 → 设备与系统 → 维护与更新」的「环境体检与组件安装中心」：支持一键全量体检，并分别提供「一键补齐缺失依赖」「一键安装 Clash / Mihomo」「一键安装 Muse SDK」三个独立安装按钮与实时步骤进度条
 
 <p align="center">
   <picture>

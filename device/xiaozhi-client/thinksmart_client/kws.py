@@ -223,9 +223,11 @@ def _tokens_to_syllables(tokens) -> list[tuple[str, str, str, int]]:
 def _greet_ok(syls: list[tuple[str, str, str, int]], target_idx: int, strict_level: int) -> bool:
     if target_idx >= 2:
         g1, g2 = syls[target_idx - 2], syls[target_idx - 1]
-        g2_ok = (g2[0] in ('h', 'p', 'k', '') and g2[2] in ('ao', 'ou', 'a', 'uo', 'ang')) or g2[2] in ('ao', 'ou')
         g1_ok = g1[0] in ('n', 'l', 'y', 'm', 'b', 'd', '') and g1[2] in ('i', 'e', 'in', 'ing', 'v', 'u', 'ei', 'a')
-        return g2_ok and (g1_ok or strict_level == 0)
+        g2_ok = (g2[0] in ('h', 'p', 'k', '') and g2[2] in ('ao', 'ou', 'a', 'uo', 'ang')) or g2[2] in ('ao', 'ou')
+        # h <-> f voiceless-fricative confusion (Mandarin lacks f+ao, so the small transducer emits fang/fa/fo/fou after ni)
+        g2_f_ok = g1_ok and g2[0] == 'f' and g2[2] in ('ang', 'ao', 'ou', 'o', 'uo', 'a')
+        return (g2_ok and (g1_ok or strict_level == 0)) or g2_f_ok
     if target_idx == 1:
         g2 = syls[0]
         return g2[0] in ('h', 'p', 'k') or g2[2] in ('ao', 'ou')
@@ -259,7 +261,7 @@ class Kws:
                         raise ValueError(f'invalid kws keyword token {tok!r} in {line!r}')
         return clean
 
-    def __init__(self, model_dir, keywords, score=2.0, threshold=0.25, paths=8, gain_db=0.0, keep_recent=True):
+    def __init__(self, model_dir, keywords, score=2.0, threshold=0.25, paths=8, gain_db=0.0, keep_recent=True, local_verify=True):
         """keywords: lines like 'x iǎo m ài x iǎo m ài @小麦小麦'. gain_db: applied to what the model
         hears (with peak limiting): the model misses more at low levels."""
         clean_keywords = self._validate_keywords(model_dir, keywords)
@@ -298,7 +300,11 @@ class Kws:
         self._hpf_prev_x = 0.0
         self._hpf_prev_y = 0.0
         self._last_hit_meta: tuple[list[float], float] | None = None
-        if any(line.split('@', 1)[1].strip() in _LOCAL_VERIFIED_LABELS for line in clean_keywords if '@' in line):
+        self._local_verify = bool(local_verify)
+        self._has_local_label = any(
+            line.split('@', 1)[1].strip() in _LOCAL_VERIFIED_LABELS for line in clean_keywords if '@' in line
+        )
+        if self._local_verify and self._has_local_label:
             _warmup_local_recognizer(self._model_dir)
 
     @staticmethod
@@ -360,6 +366,8 @@ class Kws:
                 if (s_xiao[0], s_xiao[2], s_xiao[3]) == ('x', 'iao', 4):
                     continue                                 # 你好笑死了: xiào + shì is laughing, not 小智
                 if (zi == 'sh' and zt in (4, 1, 0)) or (zi == 'z' and zt in (4, 1)):
+                    if zi == 'sh' and syls[i - 1][0] == 'f' and syls[i - 1][2] == 'a':
+                        continue                             # 你发小是...: keep conversational fā + xiǎo + shì out
                     return True, 'xz_ok_accent'              # not a neutral zi: 你好小子
                 if zi == 'ch' and zt in (1, 4):
                     return True, 'xz_ok_far'
@@ -411,7 +419,8 @@ class Kws:
                 j = k + m_len
                 if j == n:
                     # English "Muse": the final /z/ is often lost -> 你好 méi yǒu / miù / mìng at the very end
-                    if not bridged and mode == 'strong' and (m_len == 2 or a[2] in ('iu', 'iou', 'ing')):
+                    # Keep conversational "你发没有" / "你放没有" (f-initial greeting without 斯) out.
+                    if not bridged and mode == 'strong' and syls[k - 1][0] != 'f' and (m_len == 2 or a[2] in ('iu', 'iou', 'ing')):
                         return True, 'mu_en_ok'
                     continue
                 si = syls[j]
@@ -443,7 +452,14 @@ class Kws:
 
         return True, 'other'
 
+    def set_local_verify(self, on: bool):
+        self._local_verify = bool(on)
+        if self._local_verify and getattr(self, '_has_local_label', True) and getattr(self, '_model_dir', ''):
+            _warmup_local_recognizer(self._model_dir)
+
     def has_local_verifier(self) -> bool:
+        if not getattr(self, '_local_verify', True):
+            return False
         md = getattr(self, '_model_dir', '')
         return bool(md and md in _LOCAL_RECOGNIZERS)
 

@@ -37,6 +37,7 @@ import json
 import logging
 import math
 import os
+import re
 import socket
 import stat
 import threading
@@ -266,6 +267,8 @@ class Client:
         self._send_q = None
         self.encoder = Encoder(16000, 1)
         self._active_route = 'default'
+        self._muse_live_stt = ''
+        self._muse_live_stt_at = 0.0
         self._silent_verifying = False
         self._screen_held = False
         self._internal_say_playing = False
@@ -287,7 +290,7 @@ class Client:
         try:
             self.kws = Kws(kws_dir, kws_lines,
                            cfg['kws_score'], cfg['kws_threshold'], kws_paths, cfg['kws_gain_db'],
-                           keep_recent=keep_rec)
+                           keep_recent=keep_rec, local_verify=bool(assistant.local_verify_labels(cfg)))
         except ValueError as e:
             log.warning('invalid configured wake_words %r (%s); sanitizing fallback', cfg.get('wake_words'), e)
             valid_words = []
@@ -312,7 +315,7 @@ class Client:
             kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=muse_ok)
             self.kws = Kws(kws_dir, kws_lines,
                            cfg['kws_score'], cfg['kws_threshold'], kws_paths, cfg['kws_gain_db'],
-                           keep_recent=keep_rec)
+                           keep_recent=keep_rec, local_verify=bool(assistant.local_verify_labels(cfg)))
         self.verifier = wake_verify.make(cfg['wake_verify'], eff_words, cfg['hub_http'])
         self._kws_spec = assistant.kws_spec_key(cfg, muse_allowed=muse_ok)
         self._rebuild_task = None
@@ -544,9 +547,11 @@ class Client:
                 if cfg_changed and self._kws_is_native:
                     muse_ok_cb = self._muse_plugin_enabled() if hasattr(self, '_muse_plugin_enabled') else bool(getattr(self, '_muse_plugin_on', False))
                     eff_w_cb = assistant.effective_wake_words(self.cfg, muse_allowed=muse_ok_cb)
+                    lv_labels_cb = assistant.local_verify_labels(self.cfg)
                     need_rec_cb = bool(self.cfg.get('wake_verify')) or (
-                        hasattr(kws, 'has_local_verifier')
-                        and any(assistant.label_of(w) in ('你好小智', '你好缪斯') for w in eff_w_cb)
+                        bool(lv_labels_cb)
+                        and hasattr(kws, 'has_local_verifier')
+                        and any(assistant.label_of(w) in lv_labels_cb for w in eff_w_cb)
                         and kws.has_local_verifier()
                     )
                     kws.set_keep_recent(need_rec_cb)
@@ -575,7 +580,7 @@ class Client:
             need_rec = bool(
                 self.verifier is not None
                 or (
-                    hit in ('你好小智', '你好缪斯')
+                    hit in assistant.local_verify_labels(self.cfg)
                     and hasattr(kws, 'has_local_verifier')
                     and kws.has_local_verifier()
                 )
@@ -808,7 +813,10 @@ class Client:
     def _need_keep_recent(cfg, eff_words, kws_dir: str) -> bool:
         if bool(cfg.get('wake_verify')):
             return True
-        if not any(assistant.label_of(w) in ('你好小智', '你好缪斯') for w in (eff_words or ())):
+        lv_labels = assistant.local_verify_labels(cfg)
+        if not lv_labels:
+            return False
+        if not any(assistant.label_of(w) in lv_labels for w in (eff_words or ())):
             return False
         kp = Path(kws_dir)
         return (kp / 'encoder.onnx').is_file() and (kp / 'tokens.txt').is_file()
@@ -867,9 +875,10 @@ class Client:
         wake_kw = {'route': route, 'wake_label': label} if route == 'muse' else {}
         chime_kw = {'route': route, 'label': label} if route == 'muse' else {}
         kws_obj = getattr(self, 'kws', None)
+        lv_labels = assistant.local_verify_labels(getattr(self, 'cfg', None))
         has_local_v = bool(
             audio is not None
-            and label in ('你好小智', '你好缪斯')
+            and label in lv_labels
             and kws_obj is not None
             and hasattr(kws_obj, 'has_local_verifier')
             and kws_obj.has_local_verifier()
@@ -1215,6 +1224,8 @@ class Client:
             self.chime(source, route=eff_route, label=wake_label)
         self.screen.poke()
         reused = bool(self.hub.connected)
+        if not reused and self.state == 'connecting':
+            self.set_state('connecting')
         if not await self.ensure_connected():
             if gen == getattr(self, '_reply_gen', gen):
                 self._active_route = 'default'
@@ -1357,6 +1368,8 @@ class Client:
             self.publish_message(self.question)
         self.question = None
         self._active_route = 'default'
+        self._muse_live_stt = ''
+        self._muse_live_stt_at = 0.0
         self.set_state('idle')
 
     async def end(self, reason='button'):
@@ -1683,6 +1696,15 @@ class Client:
                 if stt_route == 'muse':
                     self._cur_turn_route = 'muse'
                     self.question = None
+                    clean_muse_stt = re.sub(
+                        r'^\s*(?:你好[，,\s]*(?:缪斯|谬斯|缪丝|妙斯|妙思|缪思|谋斯|谋思|muse\b)|muse\b)[，,。！!？?\s:：]*',
+                        '',
+                        text,
+                        flags=re.IGNORECASE,
+                    ).strip()
+                    if clean_muse_stt and not re.fullmatch(r'在[。！？!?.，,\s]*', clean_muse_stt):
+                        self._muse_live_stt = clean_muse_stt[:400]
+                        self._muse_live_stt_at = time.monotonic()
                     self.set_state('thinking')
                 else:
                     self._cur_turn_route = 'default'
@@ -1777,6 +1799,8 @@ class Client:
                         self.publish_message(self.bot_msg)
             elif state == 'stop':
                 self._cur_turn_route = 'default'
+                self._muse_live_stt = ''
+                self._muse_live_stt_at = 0.0
                 # the hub cut the reply off (a newer question); an older hub without vad_end doesn't say so,
                 # whereas xiaozhi-hub always sets 'interrupted': True on aborts and omits it on normal completion
                 interrupted = (
@@ -2166,7 +2190,8 @@ class Client:
             if need_kws:
                 kws = await asyncio.get_running_loop().run_in_executor(None, lambda: Kws(
                     kws_dir, kws_lines, cfg['kws_score'], cfg['kws_threshold'],
-                    kws_paths, cfg['kws_gain_db'], keep_recent=keep_rec))
+                    kws_paths, cfg['kws_gain_db'], keep_recent=keep_rec,
+                    local_verify=bool(assistant.local_verify_labels(cfg))))
             verifier = None
             old_v = None
             if need_verifier:
@@ -2179,8 +2204,10 @@ class Client:
                 self.verifier = verifier
             if kws is not None:
                 self.kws = kws
+            elif 'wake_local_verify' in patch and getattr(self, 'kws', None) is not None and hasattr(self.kws, 'set_local_verify'):
+                self.kws.set_local_verify(bool(assistant.local_verify_labels(cfg)))
             self._kws_spec = new_spec
-            if kws is not None or need_verifier or 'wake_verify' in patch or 'kws_gain_db' in patch:
+            if kws is not None or need_verifier or 'wake_verify' in patch or 'wake_local_verify' in patch or 'kws_gain_db' in patch:
                 # The microphone thread applies mutable spotter options together with its next reset.
                 self._wake_cfg_seq = getattr(self, '_wake_cfg_seq', 0) + 1
             old_chk = getattr(old_v, 'checker', None)
@@ -2387,6 +2414,7 @@ class Client:
             'timer': 'timer', 'focus': 'timer', '计时': 'timer', '计时器': 'timer', '专注': 'timer', '番茄钟': 'timer',
             'sleep': 'sleep', '睡眠': 'sleep', '助眠': 'sleep',
             'muse': 'muse', '缪斯': 'muse', 'muse云电脑': 'muse', '缪斯云电脑': 'muse',
+            'photos': 'photos', 'photo': 'photos', 'gallery': 'photos', '相框': 'photos', '电子相框': 'photos', '相册': 'photos', '家庭相册': 'photos',
             'settings': 'settings', 'setting': 'settings', 'config': 'settings', '设置': 'settings', '系统设置': 'settings',
         }
         sec_shortcuts = {
@@ -2411,6 +2439,7 @@ class Client:
                     ('打卡', 'checkins'), ('吃药', 'checkins'), ('眼药水', 'checkins'), ('维生素', 'checkins'),
                     ('天气', 'weather'), ('闹钟', 'alarms'), ('留言', 'messages'), ('倒数日', 'countdown'),
                     ('计时', 'timer'), ('专注', 'timer'), ('睡眠', 'sleep'), ('muse', 'muse'), ('缪斯', 'muse'),
+                    ('相框', 'photos'), ('相册', 'photos'), ('照片', 'photos'),
                 ):
                     if kw in raw:
                         target = mapped
@@ -2467,7 +2496,7 @@ class Client:
             'calculator': '科学计算器', 'dictionary': '英语快查词典与音标', 'schedule': '双孩课程表', 'fx': '全球实时汇率换算', 'worldclock': '世界时钟',
             'weather': '天气详情页',
             'alarms': '闹钟页面', 'messages': '家庭留言板', 'checkins': '吃药提醒', 'countdown': '倒数日页面',
-            'timer': '计时专注页面', 'sleep': '助眠睡眠页面', 'muse': 'Muse 云电脑', 'settings': '系统设置页面',
+            'timer': '计时专注页面', 'sleep': '助眠睡眠页面', 'muse': 'Muse 云电脑', 'photos': '电子相框', 'settings': '系统设置页面',
         }
         try:
             self.screen.dim(False)
@@ -3035,7 +3064,7 @@ class Client:
         ):
             return 0.0
         if (
-            self.state != 'idle'
+            (self.state != 'idle' and not getattr(self, '_silent_verifying', False))
             or self.audio.player.buffered() > 0
             or tutor_active
         ):
@@ -3823,7 +3852,8 @@ class Client:
                 kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=eff_ok)
                 kws = await asyncio.get_running_loop().run_in_executor(None, lambda: Kws(
                     kws_dir, kws_lines, cfg['kws_score'], cfg['kws_threshold'],
-                    kws_paths, cfg['kws_gain_db'], keep_recent=keep_rec))
+                    kws_paths, cfg['kws_gain_db'], keep_recent=keep_rec,
+                    local_verify=bool(assistant.local_verify_labels(cfg))))
                 old_v = self.verifier
                 verifier = wake_verify.make(cfg['wake_verify'], eff_words, cfg['hub_http'])
                 self.verifier = verifier

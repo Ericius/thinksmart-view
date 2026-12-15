@@ -45,6 +45,7 @@ DEFAULTS = {
     # whether the wake word is really there, '' trusts the wake word model. Off for now: the hub
     # takes 2-2.5 s here, which delays the answer to "小麦小麦今天天气怎么样" said in one go by ~4 s
     'wake_verify': '',
+    'wake_local_verify': True,  # local offline zipformer second-pass check for 你好小智 / 你好缪斯
     'follow_up_seconds': 10,   # after a reply: keep listening this long for a follow-up (0: don't)
     'wake_sound': 'zai',       # what a wake answers with: 'zai' (the chime and 在), 'chime', 'off'
     'port': 8090,
@@ -111,6 +112,17 @@ def load():
         cfg['wake_verify'] = 'hub' if wv else ''
     elif not isinstance(wv, str):
         cfg['wake_verify'] = ''
+    wlv = cfg.get('wake_local_verify', True)
+    if isinstance(wlv, str):
+        s_wlv = wlv.strip().lower()
+        if s_wlv in ('muse', 'muse_only'):
+            cfg['wake_local_verify'] = 'muse'
+        elif s_wlv in ('false', '0', 'off', 'no', ''):
+            cfg['wake_local_verify'] = False
+        else:
+            cfg['wake_local_verify'] = True
+    else:
+        cfg['wake_local_verify'] = bool(wlv)
     for nk, (nlo, nhi, ndigits) in (
         ('kws_score', (1.0, 4.0, 1)),
         ('kws_threshold', (0.10, 0.60, 2)),

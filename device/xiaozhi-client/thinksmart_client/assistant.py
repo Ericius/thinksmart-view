@@ -62,6 +62,30 @@ def label_of(word):
     return word.split('@', 1)[1].strip() if '@' in word else word.strip()
 
 
+def normalize_local_verify_mode(val):
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s in ('muse', 'muse_only'):
+            return 'muse'
+        if s in ('false', '0', 'off', 'no', ''):
+            return False
+        if s in ('true', '1', 'on', 'yes', 'all'):
+            return True
+    return bool(val)
+
+
+def local_verify_labels(cfg) -> frozenset[str]:
+    """Wake-word labels guarded by the local offline zipformer second-pass check."""
+    mode = normalize_local_verify_mode((cfg or {}).get('wake_local_verify', True))
+    if mode is False:
+        return frozenset()
+    if mode == 'muse':
+        return frozenset({MUSE_DEFAULT_LABEL})
+    return frozenset({'你好小智', MUSE_DEFAULT_LABEL})
+
+
 def effective_wake_words(cfg, *, muse_allowed=True):
     """Active keyword-spotter list: user's normal wake words plus optional dedicated Muse wake word."""
     use_muse = bool(muse_allowed and bool(cfg.get('muse_wake_enabled')))
@@ -142,17 +166,51 @@ def kws_keyword_lines(cfg, *, muse_allowed=True):
 
     if use_muse:
         if mw == MUSE_DEFAULT_WAKE_WORD:
-            # 2026-12-14 r65: + 缪斯 heard as miù zī (English "Muse") and split as méi yǒu sī; lower
-            # thresholds. On the test clips (natural voices) "你好 Muse" went from 3/12 to 11/12 hits;
-            # the local check (kws.verify_local_tokens) keeps 秘书 / 美素 / 没有事 out.
-            m_delta = max(0.0, base_th - 0.16) * 0.3
-            for toks, d_sc, th0 in (('m iù s ī', 0.8, 0.13), ('m iū s ī', 0.6, 0.15), ('m iù s ǐ', 0.4, 0.15),
-                                    ('m iào s ī', 0.2, 0.17), ('m iù z ī', 0.6, 0.15), ('m éi y ǒu s ī', 0.4, 0.17)):
-                sc = min(3.6, round(base_sc + d_sc, 2))
-                th = min(0.40, max(th0, round(th0 + m_delta, 2)))
-                line = f'n ǐ h ǎo {toks} :{sc:g} #{th:g} @{MUSE_DEFAULT_LABEL}'
-                if line not in words:
-                    words.append(line)
+            lv_mode = normalize_local_verify_mode(cfg.get('wake_local_verify', True))
+            if lv_mode is True:
+                # 2026-12-14 r65: + 缪斯 heard as miù zī (English "Muse") and split as méi yǒu sī; lower
+                # thresholds. On the test clips (natural voices) "你好 Muse" went from 3/12 to 11/12 hits;
+                # the local check (kws.verify_local_tokens) keeps 秘书 / 美素 / 没有事 out.
+                m_delta = max(0.0, base_th - 0.16) * 0.3
+                for toks, d_sc, th0 in (('m iù s ī', 0.8, 0.13), ('m iū s ī', 0.6, 0.15), ('m iù s ǐ', 0.4, 0.15),
+                                        ('m iào s ī', 0.2, 0.17), ('m iù z ī', 0.6, 0.15), ('m éi y ǒu s ī', 0.4, 0.17)):
+                    sc = min(3.6, round(base_sc + d_sc, 2))
+                    th = min(0.40, max(th0, round(th0 + m_delta, 2)))
+                    line = f'n ǐ h ǎo {toks} :{sc:g} #{th:g} @{MUSE_DEFAULT_LABEL}'
+                    if line not in words:
+                        words.append(line)
+            elif lv_mode == 'muse':
+                # Muse-only local verify mode: maximize fast-speech recall (+ miào / mò / mù + slightly
+                # stronger boost/headroom) while silent local verification filters background hits.
+                m_delta = max(0.0, base_th - 0.16) * 0.25
+                for toks, d_sc, th0 in (
+                    ('m iù s ī', 0.9, 0.12),
+                    ('m iū s ī', 0.7, 0.14),
+                    ('m iào s ī', 0.5, 0.14),
+                    ('m iù z ī', 0.7, 0.14),
+                    ('m iù s ǐ', 0.4, 0.15),
+                    ('m éi y ǒu s ī', 0.5, 0.15),
+                    ('m ò s ī', 0.4, 0.16),
+                    ('m ù s ī', 0.4, 0.16),
+                ):
+                    sc = min(3.6, round(base_sc + d_sc, 2))
+                    th = min(0.38, max(th0, round(th0 + m_delta, 2)))
+                    line = f'n ǐ h ǎo {toks} :{sc:g} #{th:g} @{MUSE_DEFAULT_LABEL}'
+                    if line not in words:
+                        words.append(line)
+            else:
+                # Without local second-pass verification, drop false-wake variants (méi yǒu sī / miào sī / sǐ / mù sī)
+                # while keeping flat-tone m iū s ī for fast speech and tracking the sensitivity slider 1:1.
+                for toks, d_sc, d_th, th_lo, th_hi, sc_hi in (
+                    ('m iù s ī', 0.5, -0.12, 0.22, 0.44, 3.0),
+                    ('m iū s ī', 0.3, -0.10, 0.24, 0.46, 2.8),
+                    ('m iù z ī', 0.3, -0.10, 0.24, 0.46, 2.8),
+                ):
+                    sc = min(sc_hi, max(1.2, round(base_sc + d_sc, 2)))
+                    th = min(th_hi, max(th_lo, round(base_th + d_th, 2)))
+                    line = f'n ǐ h ǎo {toks} :{sc:g} #{th:g} @{MUSE_DEFAULT_LABEL}'
+                    if line not in words:
+                        words.append(line)
         elif mw not in words:
             words.append(mw)
     return words
@@ -224,6 +282,7 @@ def view(cfg):
         'muse_wake_label': label_of(muse_raw) or MUSE_DEFAULT_LABEL,
         'muse_wake_pinyin': _format_pinyin(muse_raw),
         'wake_verify': str(cfg.get('wake_verify') or '') == 'hub',
+        'wake_local_verify': normalize_local_verify_mode(cfg.get('wake_local_verify', True)),
         'wake_sound': cfg.get('wake_sound') if cfg.get('wake_sound') in WAKE_SOUNDS else 'zai',
         'max_active_wake_words': MAX_ACTIVE_WAKE_WORDS,
         'max_custom_wake_words': MAX_CUSTOM_WAKE_WORDS,
@@ -398,6 +457,13 @@ def normalize(cfg, changes, extra_known=None):
             if not isinstance(v, bool):
                 raise ValueError('唤醒二次确认要是开或关')
             out[key] = 'hub' if v else ''
+        elif key == 'wake_local_verify':
+            if isinstance(v, bool):
+                out[key] = v
+            elif isinstance(v, str) and v.strip().lower() in ('muse', 'muse_only'):
+                out[key] = 'muse'
+            else:
+                raise ValueError('本地唤醒二次确认要是开、关或 muse')
         elif key == 'wake_sound':
             if v not in WAKE_SOUNDS:
                 raise ValueError('没有这个提示音')

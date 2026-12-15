@@ -1115,5 +1115,235 @@ class MuseStorageQuotaAndGuideTests(unittest.TestCase):
             self.assertIn('thinksmart-muse-storage.service', inst_src)
 
 
+class MuseSdkAutoInstallTests(unittest.TestCase):
+    def test_disable_emudhra_ca_and_bluez_config_idempotent(self):
+        ctl = _load_mod('thinksmart_muse_ctl_inst1', SYS_SBIN / 'thinksmart-muse-ctl')
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            ca_p = td_p / 'ca-certificates.conf'
+            ca_p.write_text(
+                'mozilla/DigiCert_Global_Root_CA.crt\n'
+                'mozilla/emSign_ECC_Root_CA_-_G3.crt\n'
+                'mozilla/emSign_Root_CA_-_C1.crt\n'
+                'mozilla/emSign_ECC_Root_CA_-_C3.crt\n',
+                encoding='utf-8',
+            )
+            upd_calls: list[list[str]] = []
+
+            def fake_run(argv, **_kw):
+                upd_calls.append(list(argv))
+                return types.SimpleNamespace(returncode=0, stdout='', stderr='')
+
+            with mock.patch.object(ctl, '_find_sbin_tool', return_value='/usr/sbin/update-ca-certificates'), \
+                    mock.patch.object(ctl, '_run_cmd', side_effect=fake_run):
+                self.assertTrue(ctl._disable_emudhra_ca(ca_p))
+                txt = ca_p.read_text(encoding='utf-8')
+                self.assertIn('!mozilla/emSign_ECC_Root_CA_-_G3.crt', txt)
+                self.assertIn('!mozilla/emSign_Root_CA_-_C1.crt', txt)
+                self.assertIn('!mozilla/emSign_ECC_Root_CA_-_C3.crt', txt)
+                self.assertEqual(len(upd_calls), 1)
+                self.assertFalse(ctl._disable_emudhra_ca(ca_p))
+                self.assertEqual(len(upd_calls), 1)
+
+            bt_main = td_p / 'main.conf'
+            bt_main.write_text('[General]\nName = ThinkSmart\n', encoding='utf-8')
+            drop_p = td_p / 'systemd-sys' / 'bluetooth.service.d' / 'no-sap.conf'
+            drop_p.parent.parent.mkdir(parents=True)
+            with mock.patch.object(ctl.os, 'geteuid', return_value=1000):
+                self.assertTrue(ctl._configure_bluez_for_muse(bt_main, drop_p))
+                self.assertIn('[GATT]\nExchangeMTU = 256', bt_main.read_text(encoding='utf-8'))
+                self.assertIn('--noplugin=sap,network,bap,bass,mcp,vcp,micp,csip,battery', drop_p.read_text(encoding='utf-8'))
+                self.assertFalse(ctl._configure_bluez_for_muse(bt_main, drop_p))
+
+    def test_resolve_install_proxy_precedence(self):
+        ctl = _load_mod('thinksmart_muse_ctl_inst2', SYS_SBIN / 'thinksmart-muse-ctl')
+        with tempfile.TemporaryDirectory() as td:
+            w_env = Path(td) / 'wifi.env'
+            w_env.write_text(
+                'TS_WIFI_PROXY_MODE=manual\nTS_WIFI_PROXY_SCHEME=http\nTS_WIFI_PROXY_URL=http://192.168.1.9:8888\n',
+                encoding='utf-8',
+            )
+            with mock.patch.object(ctl, '_read_proxy_url', return_value='http://127.0.0.1:7899'), \
+                    mock.patch.object(ctl, '_tcp_reachable', return_value=True):
+                self.assertEqual(ctl._resolve_install_proxy('http://10.0.0.2:8080/', wifi_proxy_env=w_env), 'http://10.0.0.2:8080')
+                self.assertEqual(ctl._resolve_install_proxy('', wifi_proxy_env=w_env), 'http://127.0.0.1:7899')
+            with mock.patch.object(ctl, '_read_proxy_url', return_value=''), \
+                    mock.patch.object(ctl, '_tcp_reachable', return_value=True):
+                self.assertEqual(ctl._resolve_install_proxy('', wifi_proxy_env=w_env), 'http://192.168.1.9:8888')
+            w_env.unlink()
+            with mock.patch.object(ctl, '_read_proxy_url', return_value=''), \
+                    mock.patch.object(ctl, '_tcp_reachable', side_effect=lambda h, p, **_kw: (h, p) == ('127.0.0.1', 7890)):
+                self.assertEqual(ctl._resolve_install_proxy('', wifi_proxy_env=w_env), 'http://127.0.0.1:7890')
+            with mock.patch.object(ctl, '_read_proxy_url', return_value=''), \
+                    mock.patch.object(ctl, '_tcp_reachable', return_value=False):
+                self.assertEqual(ctl._resolve_install_proxy('', wifi_proxy_env=w_env), '')
+
+    def test_cmd_install_start_guards_and_launch(self):
+        ctl = _load_mod('thinksmart_muse_ctl_inst3', SYS_SBIN / 'thinksmart-muse-ctl')
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            run_d = td_p / 'run'
+            venv_p = td_p / 'venv'
+
+            with mock.patch.object(ctl, '_ctl_run_dir', return_value=run_d), \
+                    mock.patch.object(ctl, '_muse_plugin_enabled', return_value=False):
+                rc, out = ctl.cmd_install_start({})
+                self.assertEqual(rc, 1)
+                self.assertTrue(out['disabled'])
+
+            with mock.patch.object(ctl, '_ctl_run_dir', return_value=run_d), \
+                    mock.patch.object(ctl, '_muse_plugin_enabled', return_value=True), \
+                    mock.patch.object(ctl, '_read_pair_state', return_value={'active': True}):
+                rc, out = ctl.cmd_install_start({})
+                self.assertEqual(rc, 1)
+                self.assertTrue(out['busy'])
+
+            with mock.patch.object(ctl, '_ctl_run_dir', return_value=run_d), \
+                    mock.patch.object(ctl, '_muse_plugin_enabled', return_value=True), \
+                    mock.patch.object(ctl, '_read_pair_state', return_value={'active': False}):
+                rc, out = ctl.cmd_install_start({'proxy_url': 'socks5://127.0.0.1:1080'})
+                self.assertEqual(rc, 1)
+                self.assertTrue(out['bad_request'])
+
+            spawned: list[list[str]] = []
+
+            def fake_popen(argv, **_kw):
+                spawned.append(list(argv))
+                return types.SimpleNamespace(pid=43210)
+
+            with mock.patch.object(ctl, '_ctl_run_dir', return_value=run_d), \
+                    mock.patch.object(ctl, '_venv_dir', return_value=venv_p), \
+                    mock.patch.object(ctl, '_muse_plugin_enabled', return_value=True), \
+                    mock.patch.object(ctl, '_read_pair_state', return_value={'active': False}), \
+                    mock.patch.object(ctl, '_read_token_status', return_value=(False, False, '')), \
+                    mock.patch.object(ctl, '_read_pairing_summary', return_value=(False, '', '')), \
+                    mock.patch.object(ctl, '_service_state', return_value=(False, 'inactive')), \
+                    mock.patch.object(ctl, '_read_storage_status', return_value={'quota_bytes': 1024**3}), \
+                    mock.patch.object(ctl.os, 'geteuid', return_value=1000), \
+                    mock.patch.object(ctl, '_pid_alive', return_value=True), \
+                    mock.patch.object(ctl.subprocess, 'Popen', side_effect=fake_popen):
+                rc, out = ctl.cmd_install_start({'proxy_url': 'http://127.0.0.1:7890'})
+                self.assertEqual(rc, 0)
+                self.assertTrue(out['installing']['active'])
+                self.assertIn('_install-worker', spawned[0])
+                self.assertIn('--proxy', spawned[0])
+
+    def test_cmd_install_worker_uv_pip_archive_and_rollback(self):
+        ctl = _load_mod('thinksmart_muse_ctl_inst4', SYS_SBIN / 'thinksmart-muse-ctl')
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            run_d = td_p / 'run'
+            opt_dir = td_p / 'opt_muse'
+            venv_dir = opt_dir / 'venv'
+            fake_pw = types.SimpleNamespace(pw_uid=999, pw_gid=987, pw_dir='/home/musegadget')
+
+            seen_cmds: list[tuple[list[str], dict[str, str]]] = []
+
+            def fake_run_uv(argv, **kw):
+                seen_cmds.append((list(argv), dict(kw.get('env') or {})))
+                if len(argv) >= 2 and argv[1] == 'venv':
+                    stg = Path(argv[-1])
+                    (stg / 'bin').mkdir(parents=True, exist_ok=True)
+                    (stg / 'bin' / 'python').write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+                    os.chmod(stg / 'bin' / 'python', 0o755)
+                return types.SimpleNamespace(returncode=0, stdout='ok', stderr='')
+
+            with mock.patch.object(ctl, '_ctl_run_dir', return_value=run_d), \
+                    mock.patch.object(ctl, '_venv_dir', return_value=venv_dir), \
+                    mock.patch.object(ctl, '_disable_emudhra_ca', return_value=True), \
+                    mock.patch.object(ctl, '_ensure_muse_account_and_dirs', return_value=(True, 'ok', fake_pw)), \
+                    mock.patch.object(ctl, '_resolve_install_proxy', return_value='http://127.0.0.1:7890'), \
+                    mock.patch.object(ctl, '_find_uv_bin', return_value='/usr/local/bin/uv'), \
+                    mock.patch.object(ctl, '_configure_bluez_for_muse', return_value=True), \
+                    mock.patch.object(ctl.shutil, 'which', return_value=None), \
+                    mock.patch.object(ctl, '_run_cmd', side_effect=fake_run_uv), \
+                    mock.patch.object(ctl.os, 'geteuid', return_value=1000):
+                rc = ctl.cmd_install_worker(proxy_url='http://127.0.0.1:7890')
+                self.assertEqual(rc, 0)
+                self.assertTrue((venv_dir / 'bin' / 'python').is_file())
+                self.assertFalse((opt_dir / '.venv.installing').exists())
+                st_done = ctl._read_install_state()
+                self.assertFalse(st_done['active'])
+                self.assertEqual(st_done['state'], 'done')
+                self.assertEqual(st_done['progress'], 100)
+                # git absent -> automatically uses archive tarball URL spec
+                pip_cmds = [c for c, _ in seen_cmds if 'install' in c]
+                self.assertEqual(pip_cmds[0][-1], ctl.DEFAULT_SDK_ARCHIVE_SPEC)
+
+            # Existing venv preserved when install step fails (plus token redaction)
+            marker = venv_dir / 'KEEP_ME'
+            marker.write_text('keep', encoding='utf-8')
+
+            def fake_run_fail(argv, **kw):
+                if len(argv) >= 2 and argv[1] == 'venv':
+                    stg = Path(argv[-1])
+                    (stg / 'bin').mkdir(parents=True, exist_ok=True)
+                    (stg / 'bin' / 'python').write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+                    return types.SimpleNamespace(returncode=0, stdout='', stderr='')
+                return types.SimpleNamespace(returncode=1, stdout='', stderr='failed https://user:secret@host mgst_abc123')
+
+            with mock.patch.object(ctl, '_ctl_run_dir', return_value=run_d), \
+                    mock.patch.object(ctl, '_venv_dir', return_value=venv_dir), \
+                    mock.patch.object(ctl, '_disable_emudhra_ca', return_value=False), \
+                    mock.patch.object(ctl, '_ensure_muse_account_and_dirs', return_value=(True, 'ok', fake_pw)), \
+                    mock.patch.object(ctl, '_resolve_install_proxy', return_value=''), \
+                    mock.patch.object(ctl, '_find_uv_bin', return_value='/usr/local/bin/uv'), \
+                    mock.patch.object(ctl.shutil, 'which', return_value='/usr/bin/git'), \
+                    mock.patch.object(ctl, '_tcp_reachable', return_value=False), \
+                    mock.patch.object(ctl, '_run_cmd', side_effect=fake_run_fail), \
+                    mock.patch.object(ctl.os, 'geteuid', return_value=1000):
+                rc_err = ctl.cmd_install_worker()
+                self.assertEqual(rc_err, 1)
+                self.assertTrue(marker.is_file())
+                self.assertFalse((opt_dir / '.venv.installing').exists())
+                st_fail = ctl._read_install_state()
+                self.assertEqual(st_fail['state'], 'failed')
+                self.assertNotIn('secret', st_fail['error'])
+                self.assertNotIn('mgst_abc123', st_fail['error'])
+
+    def test_sock_routes_and_docs_install_contracts(self):
+        ctl = _load_mod('thinksmart_muse_ctl_inst5', SYS_SBIN / 'thinksmart-muse-ctl')
+        self.assertIn('install-start', ctl.ALLOWED_SOCK_CMDS)
+        self.assertIn('install-status', ctl.ALLOWED_SOCK_CMDS)
+        with mock.patch.object(ctl, 'cmd_install_start', return_value=(0, {'ok': True, 'note': 'started'})):
+            res = ctl.handle_sock_request({'cmd': 'install-start', 'body': {'force': False}})
+            self.assertTrue(res['ok'])
+        with mock.patch.object(ctl, '_read_install_state', return_value={'active': True, 'progress': 62}):
+            res_st = ctl.handle_sock_request({'cmd': 'install-status'})
+            self.assertTrue(res_st['installing']['active'])
+
+        adm_html = ADMIN_HTML.read_text(encoding='utf-8')
+        for marker in ('id="museSdkInstallCard"', 'id="btnMuseInstallSdk"', 'id="btnMuseReinstallSdk"', 'id="museInstallPill"', 'id="museInstallBar"', 'api/muse/install'):
+            self.assertIn(marker, adm_html)
+
+        if IS_REPO:
+            readme = (DEV_DIR.parent / 'README.md').read_text(encoding='utf-8')
+            readme_en = (DEV_DIR.parent / 'README_EN.md').read_text(encoding='utf-8')
+            self.assertIn('一键安装 Muse SDK', readme)
+            self.assertIn('### 四步开启', readme)
+            self.assertIn('一键安装 Muse SDK', readme_en)
+
+    @unittest.skipIf(aiohttp is None, 'aiohttp required')
+    def test_admin_api_muse_install_route(self):
+        adm = _load_mod('thinksmart_admin_inst_r69', ADMIN_PY)
+        calls: list[tuple[str, object]] = []
+        fake_adm = types.SimpleNamespace(
+            _run_muse_ctl=mock.AsyncMock(side_effect=lambda sub, body=None, **_kw: calls.append((sub, body)) or {'ok': True, 'installed': False, 'pairing': {'active': False}, 'installing': {'active': True, 'progress': 5}, 'note': 'started'}),
+            _muse_snapshot=mock.AsyncMock(side_effect=lambda snap: {**snap}),
+        )
+
+        async def _run():
+            with mock.patch.object(adm, '_require_muse_plugin'), \
+                    mock.patch.object(adm, 'json_body', new=mock.AsyncMock(return_value={'force': True, 'proxy_url': 'http://127.0.0.1:7890'})):
+                resp = await adm._admin_muse_install(fake_adm, types.SimpleNamespace())
+                self.assertEqual(resp.status, 200)
+                payload = json.loads(resp.body.decode('utf-8'))
+                self.assertTrue(payload['ok'])
+                self.assertEqual(calls[0][0], 'install-start')
+                self.assertEqual(calls[0][1], {'force': True, 'proxy_url': 'http://127.0.0.1:7890'})
+
+        asyncio.run(_run())
+
+
 if __name__ == '__main__':
     unittest.main()
