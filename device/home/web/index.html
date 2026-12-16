@@ -55,6 +55,7 @@ body.no-dict #tlTabs [data-tl="dict"] { display: none; }
 body.no-schedule #tlTabs [data-tl="sched"] { display: none; }
 body.no-fx #tlTabs [data-tl="fx"] { display: none; }
 body.no-worldclock #tlTabs [data-tl="worldclock"] { display: none; }
+body.no-tide #tlTabs [data-tl="tide"] { display: none; }
 body:not(.no-worldclock) .h-left { cursor: pointer; transition: opacity .12s ease; }
 body:not(.no-worldclock) .h-left:active { opacity: .82; transition-duration: .05s; }
 body.no-focus #mdFocus, body.no-focus #tpLive { display: none !important; }
@@ -2971,14 +2972,16 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
 
 <div class="tool-page" id="toolPage" data-tool="calc" tabindex="-1" aria-hidden="true" aria-label="学习工具箱">
   <div class="tl-shell">
-    <header class="tp-head tl-head">
+    <header class="tp-head tl-head" id="tlHead">
       <button class="tp-home" id="tlHome" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg><span id="tlHomeTxt">主页</span></button>
+      <span class="tl-head-title" id="tlHeadTitle">学习工具箱</span>
       <div class="tp-mode tl-tabs" id="tlTabs" role="tablist" aria-label="学习工具切换">
         <button class="tp-md on" data-tl="calc" role="tab" aria-selected="true" type="button">科学计算</button>
         <button class="tp-md" data-tl="dict" role="tab" aria-selected="false" type="button">英语词典</button>
         <button class="tp-md" data-tl="sched" role="tab" aria-selected="false" type="button">课程表</button>
         <button class="tp-md" data-tl="fx" role="tab" aria-selected="false" type="button">汇率换算</button>
         <button class="tp-md" data-tl="worldclock" role="tab" aria-selected="false" type="button">世界时钟</button>
+        <button class="tp-md" data-tl="tide" role="tab" aria-selected="false" type="button">潮汐</button>
       </div>
       <span class="tp-clock num" id="tlClock">--:--</span>
     </header>
@@ -3013,6 +3016,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
       <div class="tl-pane" id="tlSchedPane" aria-label="双孩全屏大字课程表"></div>
       <div class="tl-pane" id="tlFxPane" aria-label="全球实时汇率换算"></div>
       <div class="tl-pane" id="tlWcPane" aria-label="全球多时区世界时钟"></div>
+      <div class="tl-pane" id="tlTidePane" aria-label="全国沿海潮汐预报"></div>
     </div>
   </div>
   <audio id="tlDictAudio" preload="auto"></audio>
@@ -3332,7 +3336,7 @@ function fitTags(preItems) {
   tg.innerHTML = tagItems.filter(x => x.kind !== 'jq-next' || !up.some(n => x.text.endsWith(n))).map(x => `<span class="tag ${esc(x.kind)}">${esc(x.text)}</span>`).join('');
   while (tg.lastElementChild && tg.scrollWidth > tg.clientWidth + 1) tg.lastElementChild.remove();
 }
-window.addEventListener('resize', () => fitTags());
+window.addEventListener('resize', () => { fitTags(); syncToolTabsLayout(); });
 let calRetryT = 0;
 function loadCalendar() {            // start-up and day change: back to this month, refresh "today"
   clearTimeout(calRetryT); calRetryT = 0;
@@ -3949,9 +3953,35 @@ let pluginFlags = {};
 let lastPluginSig = '';
 let homeThemeState = { active: 'classic', dock_order: [] };
 let lastHomeThemeSig = '';
-const DEFAULT_OFF_PLUGINS = new Set(['muse']);
+const DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide']);
 const pluginOn = pid => (pid in pluginFlags) ? pluginFlags[pid] !== false : !DEFAULT_OFF_PLUGINS.has(pid);
-const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
+const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
+function syncToolTabsLayout() {
+  const head = $('tlHead');
+  const tabs = $('tlTabs');
+  if (!head || !tabs) return;
+  const n = enabledToolTabs().length;
+  const portrait = window.innerHeight > window.innerWidth;
+  // 竖屏超过 4 个工具或横屏超过 6 个工具时，顶栏自动开第二行铺满标签栏；若单排仍放不下则标签栏再折成两排
+  let twoRowHead = portrait ? (n >= 5) : (n >= 7);
+  head.classList.toggle('tl-head-2r', twoRowHead);
+  tabs.classList.remove('tl-tabs-2r');
+  if (!twoRowHead && n > 1 && tlOpen()) {
+    const btns = Array.from(tabs.querySelectorAll('.tp-md')).filter(b => b.offsetWidth > 0);
+    if (head.scrollWidth > head.clientWidth + 2 || tabs.scrollWidth > tabs.clientWidth + 2 || btns.some(b => b.scrollWidth > b.clientWidth + 1)) {
+      twoRowHead = true;
+      head.classList.add('tl-head-2r');
+    }
+  }
+  if (twoRowHead) {
+    let wrapTabs = portrait ? (n >= 7) : (n >= 9);
+    if (!wrapTabs && tlOpen()) {
+      const btns = Array.from(tabs.querySelectorAll('.tp-md')).filter(b => b.offsetWidth > 0);
+      if (tabs.scrollWidth > tabs.clientWidth + 2 || btns.some(b => b.scrollWidth > b.clientWidth + 1)) wrapTabs = true;
+    }
+    tabs.classList.toggle('tl-tabs-2r', wrapTabs);
+  }
+}
 const focusEnabled = () => pluginOn('focus');
 const sleepEnabled = () => pluginOn('sleep');
 const enabledMsgTabs = () => ['alarms', 'messages', 'checkins'].filter(t => t === 'messages' || pluginOn(t));
@@ -4049,6 +4079,7 @@ function applyPluginUi(p) {
   document.body.classList.toggle('no-schedule', !pluginOn('schedule'));
   document.body.classList.toggle('no-fx', !pluginOn('fx'));
   document.body.classList.toggle('no-worldclock', !pluginOn('worldclock'));
+  document.body.classList.toggle('no-tide', !pluginOn('tide'));
   document.body.classList.toggle('no-focus', !focusEnabled());
   document.body.classList.toggle('no-sleep', !slOk);
   document.body.classList.toggle('no-study', !pluginOn('study'));
@@ -4088,6 +4119,7 @@ function applyPluginUi(p) {
   if (st) { renderSide(); syncAlarmMsgBadge(); }
   renderUpNext();
   fitTags();
+  syncToolTabsLayout();
 }
 async function loadApps() {
   try { const j = await api('/apps.json'); apps = Array.isArray(j && j.apps) ? j.apps : []; } catch (e) { apps = []; }
@@ -4148,6 +4180,7 @@ function openToolPage(tab = 'calc') {
   const overRun = tpOpen() && $('tpage').dataset.view === 'run';
   setText($('tlHomeTxt'), overRun ? '回专注' : '主页');
   if (!p.classList.contains('show')) { p.classList.add('show'); p.setAttribute('aria-hidden', 'false'); document.body.classList.add('tl-open'); }
+  syncToolTabsLayout();
   setToolTab(tab);
   if (tValidFocus(p)) p.focus({ preventScroll: true });
 }
@@ -8738,7 +8771,7 @@ function setVisible(v, bySaver = false) {
     if (tpOpen()) renderTpage();
     if (tpOpen() && $('tpage').dataset.view === 'night') { ntArmOff(15000); syncNightWatch(); }
     else syncNightDim();
-    if (tlOpen() && ['fx', 'sched', 'worldclock'].includes($('toolPage').dataset.tool) && typeof window.resumeStudyTools === 'function') window.resumeStudyTools();
+    if (tlOpen() && ['fx', 'sched', 'worldclock', 'tide'].includes($('toolPage').dataset.tool) && typeof window.resumeStudyTools === 'function') window.resumeStudyTools();
     if (mpMuseOpen() || isMuseCallActive()) {
       syncMuseCallUi(museData);
       loadMuseStatus(false, false);

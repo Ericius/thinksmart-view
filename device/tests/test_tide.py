@@ -1,0 +1,314 @@
+#!/opt/thinksmart-addons/venv/bin/python
+"""潮汐预报功能自动化测试：静态/样式红线校验、默认关闭插件开关、两行自适应工具栏、JWT/负潮位/离线安全门控。"""
+from __future__ import annotations
+
+import datetime as dt
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO_DEVICE = pathlib.Path(__file__).resolve().parent.parent
+
+
+def _asset(live: str, repo_rel: str) -> pathlib.Path:
+    repo_p = REPO_DEVICE / repo_rel
+    return repo_p if repo_p.exists() else pathlib.Path(live)
+
+
+HOME_HTML = pathlib.Path(os.environ.get('HOME_HTML', str(_asset('/usr/local/share/thinksmart-home/index.html', 'home/web/index.html'))))
+HOME_SHARE = HOME_HTML.parent
+HOME_PY = pathlib.Path(os.environ.get('HOME_PY', str(_asset('/usr/local/bin/thinksmart-home.py', 'home/thinksmart-home.py'))))
+PLUGINS_PY = _asset('/usr/local/bin/thinksmart_plugins.py', 'system/bin/thinksmart_plugins.py')
+OVERLAY_JS = _asset('/usr/local/share/thinksmart-monitor/home_overlay.js', 'monitor/web/home_overlay.js')
+MCP_PY = _asset('/opt/thinksmart/client/1.0.0-self/thinksmart_client/mcp.py', 'xiaozhi-client/thinksmart_client/mcp.py')
+APP_PY = _asset('/opt/thinksmart/client/1.0.0-self/thinksmart_client/app.py', 'xiaozhi-client/thinksmart_client/app.py')
+
+
+def _load_mod(name: str, path: pathlib.Path):
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TideStaticAndPluginTests(unittest.TestCase):
+    def test_01_html_css_js_pins(self):
+        html = HOME_HTML.read_text('utf-8')
+        css = (HOME_SHARE / 'study_tools.css').read_text('utf-8')
+        js = (HOME_SHARE / 'study_tools.js').read_text('utf-8')
+
+        for needle in (
+            'body.no-tide #tlTabs [data-tl="tide"] { display: none; }',
+            'id="tlHead"',
+            'id="tlHeadTitle"',
+            'data-tl="tide"',
+            'id="tlTidePane"',
+            "DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide'])",
+            "['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide']",
+            "document.body.classList.toggle('no-tide', !pluginOn('tide'));",
+            'function syncToolTabsLayout()',
+            "head.classList.toggle('tl-head-2r', twoRowHead);",
+            "tabs.classList.toggle('tl-tabs-2r', wrapTabs);",
+        ):
+            self.assertIn(needle, html)
+
+        sizes = [int(x) for x in re.findall(r'font-size:\s*(\d+)px', css)]
+        self.assertGreaterEqual(min(sizes), 15)
+        self.assertEqual(re.findall(r'\d+\.\d+px', css), [])
+        self.assertLessEqual(set(re.findall(r'font-weight:\s*(\d+)', css)), {'400', '700'})
+        self.assertNotIn('font:', css)
+        for needle in (
+            '.tl-head.tl-head-2r',
+            '.tl-tabs.tl-tabs-2r',
+            '.tl-tabs .tp-md[data-tl="tide"].on',
+            '.tool-page[data-tool="tide"] #tlTidePane',
+            '.td-split',
+            '.td-canvas-wrap',
+            '.td-offline-warn',
+            '.td-src-tag.offline',
+            '.td-moon-svg',
+            '.td-pick-grid',
+        ):
+            self.assertIn(needle, css)
+
+        for needle in (
+            'function tdEvalAt(',
+            'function tdBuildChartSvg(',
+            'function syncTideSvgAspect(',
+            'function updateTideCursorDom(',
+            'function renderTidePane(',
+            "apiGetCached('/api/home/tide/config')",
+            "api('/api/home/tide/config', payload)",
+            '/api/home/tide/stations?q=',
+            '/api/home/tide/data?',
+            'id="tdSvg"',
+            'preserveAspectRatio="xMidYMid meet"',
+            'id="tdModeSeg"',
+            'data-tdmode="forage"',
+            '切勿作为赶海安全依据',
+        ):
+            self.assertIn(needle, js)
+        self.assertNotIn('preserveAspectRatio="none"', js)
+        self.assertNotIn('AudioContext', js)
+
+        node_bin = shutil.which('node')
+        if node_bin:
+            r = subprocess.run([node_bin, '--check', str(HOME_SHARE / 'study_tools.js')], capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_02_plugin_default_off_and_voice_navigation(self):
+        tp = _load_mod('ts_plugins_tide_test', PLUGINS_PY)
+        self.assertIn('tide', tp.PLUGIN_BY_ID)
+        self.assertIn('tide', tp.GROUP_ALIASES['toolbox'])
+        self.assertEqual(tp.PLUGIN_BY_ID['tide']['group'], 'toolbox')
+        self.assertFalse(tp.PLUGIN_BY_ID['tide']['default'])
+        self.assertFalse(tp.DEFAULT_FLAGS['tide'])
+        for alias in ('tide', 'tides', '潮汐', '赶海', '涨潮', '退潮', '海钓'):
+            self.assertEqual(tp.plugin_for_nav_page(alias), 'tide', alias)
+
+        self.assertIn("else if (p === 'tide') window.__tsOpenHomeTools('tide');", OVERLAY_JS.read_text('utf-8'))
+        self.assertIn("'tide'", MCP_PY.read_text('utf-8'))
+        self.assertIn("'潮汐': 'tide'", APP_PY.read_text('utf-8'))
+
+
+try:
+    from aiohttp.test_utils import AioHTTPTestCase
+    _HAS_AIOHTTP = True
+except ImportError:
+    AioHTTPTestCase = unittest.TestCase
+    _HAS_AIOHTTP = False
+
+
+@unittest.skipUnless(_HAS_AIOHTTP, 'aiohttp not installed in this python environment')
+class TideApiTests(AioHTTPTestCase):
+    async def get_application(self):
+        self._td = tempfile.TemporaryDirectory()
+        self._tpath = pathlib.Path(self._td.name)
+        self._old_plg = os.environ.get('THINKSMART_PLUGINS_FILE')
+        self._plg_cfg = self._tpath / 'plugins.json'
+        os.environ['THINKSMART_PLUGINS_FILE'] = str(self._plg_cfg)
+
+        if str(PLUGINS_PY.parent) not in sys.path:
+            sys.path.insert(0, str(PLUGINS_PY.parent))
+        self.home_mod = _load_mod('ts_home_tide_test', HOME_PY)
+        self.home_mod.STATE = self._tpath
+        self.home_mod.CONFIG_PATH = self._tpath / 'config.json'
+        self.home_mod.MSG_PATH = self._tpath / 'messages.json'
+        self.home_mod.COUNTDOWN_PATH = self._tpath / 'countdowns.json'
+        self.home_mod.HUB_CONFIG = self._tpath / 'missing_hub.yaml'
+        self._orig_wc = self.home_mod.weather_credentials
+        self._orig_qh = self.home_mod.qweather_headers
+        self._orig_qf = self.home_mod.qweather_jwt_fast
+        self.home_mod.weather_credentials = lambda *a, **k: ('', '')
+        self.inbox = self.home_mod.Inbox(self._tpath / 'messages.json')
+        self.cd_store = self.home_mod.CountdownStore(self._tpath / 'countdowns.json')
+        return self.home_mod.make_app(self.inbox, self.cd_store)
+
+    async def asyncTearDown(self):
+        self.home_mod.weather_credentials = self._orig_wc
+        self.home_mod.qweather_headers = self._orig_qh
+        self.home_mod.qweather_jwt_fast = self._orig_qf
+        await super().asyncTearDown()
+        if self._old_plg is None:
+            os.environ.pop('THINKSMART_PLUGINS_FILE', None)
+        else:
+            os.environ['THINKSMART_PLUGINS_FILE'] = self._old_plg
+        self._td.cleanup()
+
+    def _set_tide_plugin(self, enabled: bool):
+        self._plg_cfg.write_text(json.dumps({'version': 2, 'plugins': {'tide': enabled}}), encoding='utf-8')
+        import thinksmart_plugins
+        thinksmart_plugins._CACHE.update({'path': '', 'sig': None, 'flags': None})
+
+    async def test_01_default_disabled_gates_all_active_endpoints(self):
+        h = {'Host': '127.0.0.1:8095'}
+        import thinksmart_plugins
+        thinksmart_plugins._CACHE.update({'path': '', 'sig': None, 'flags': None})
+
+        # Default OFF: stations / data / config POST all return 503
+        self.assertEqual((await self.client.get('/api/home/tide/stations?q=大连', headers=h)).status, 503)
+        self.assertEqual((await self.client.get('/api/home/tide/data?station=P2951', headers=h)).status, 503)
+        self.assertEqual((await self.client.post('/api/home/tide/config', headers=h, json={'action': 'reset'})).status, 503)
+
+    async def test_02_config_stations_offline_data_and_coord_sanitization(self):
+        h = {'Host': '127.0.0.1:8095'}
+        self._set_tide_plugin(True)
+
+        # 1. Default config GET + ETag 304
+        r = await self.client.get('/api/home/tide/config', headers=h)
+        self.assertEqual(r.status, 200)
+        et = r.headers.get('ETag')
+        self.assertTrue(et)
+        j = await r.json()
+        self.assertTrue(j['ok'])
+        self.assertEqual(j['active'], 'P2951')
+        self.assertEqual(len(j['stations']), 3)
+
+        r304 = await self.client.get('/api/home/tide/config', headers={**h, 'If-None-Match': et})
+        self.assertEqual(r304.status, 304)
+
+        # 2. Search built-in stations
+        rs = await self.client.get('/api/home/tide/stations?q=三亚', headers=h)
+        self.assertEqual(rs.status, 200)
+        js = await rs.json()
+        self.assertTrue(any(s['id'] == 'P2356' for s in js['stations']))
+
+        # 3. Add station with bogus lat/lon -> sanitized cleanly (falls back or empty, never NaN)
+        ra = await self.client.post('/api/home/tide/config', headers=h, json={
+            'action': 'add',
+            'station': {'id': 'P9999', 'name': '测试港', 'adm': '测试', 'lat': 'not-a-num', 'lon': '999'},
+        })
+        self.assertEqual(ra.status, 200)
+        ja = await ra.json()
+        added = next(s for s in ja['stations'] if s['id'] == 'P9999')
+        self.assertEqual(added['lat'], '')
+        self.assertEqual(added['lon'], '')
+
+        # 4. Data endpoint falls back cleanly to offline astronomical model when no QWeather key
+        rd = await self.client.get('/api/home/tide/data?station=P2356&date=2026-12-11', headers=h)
+        self.assertEqual(rd.status, 200)
+        jd = await rd.json()
+        self.assertTrue(jd['ok'])
+        self.assertTrue(jd['offline'])
+        self.assertEqual(len(jd['hourly']), 24)
+        self.assertGreaterEqual(len(jd['table']), 3)
+        self.assertTrue(1 <= jd['tide_score'] <= 10)
+        self.assertIn(jd['tide_kind'], ('大潮 (活汛)', '中潮', '小潮 (死汛)'))
+
+        # 5. Disable again -> 503
+        self._set_tide_plugin(False)
+        roff = await self.client.get('/api/home/tide/data?station=P2356&date=2026-12-11', headers=h)
+        self.assertEqual(roff.status, 503)
+
+    async def test_03_jwt_only_qweather_negative_tide_and_table_fallback(self):
+        h = {'Host': '127.0.0.1:8095'}
+        self._set_tide_plugin(True)
+        today_iso = dt.datetime.now(self.home_mod._local_tz()).date().isoformat()
+
+        # Simulate pure Ed25519 JWT user (host set, legacy api_key=None)
+        self.home_mod.weather_credentials = lambda *a, **k: ('mock.re.qweatherapi.com', None)
+
+        async def _noop_jwt_fast():
+            return None
+
+        self.home_mod.qweather_jwt_fast = _noop_jwt_fast
+        self.home_mod.qweather_headers = lambda _k: ({'Authorization': 'Bearer mock.jwt.tok'}, True)
+
+        # Find the Weather instance captured by make_app via closure on tide_data_api
+        # Patch Weather._get on the class cleanly for this test
+        orig_get = self.home_mod.Weather._get
+        calls = []
+
+        async def _mock_get(_self, _sess, _host, _key, path, params=None):
+            calls.append((path, dict(params or {})))
+            if path == '/v7/ocean/tide':
+                if (params or {}).get('location') == 'P2525':
+                    # Table-only response (no tideHourly) with negative spring low tide
+                    return {
+                        'code': '200',
+                        'tideHourly': [],
+                        'tideTable': [
+                            {'fxTime': f'{today_iso}T03:15+08:00', 'height': '-0.18', 'type': 'L'},
+                            {'fxTime': f'{today_iso}T09:30+08:00', 'height': '3.42', 'type': 'H'},
+                            {'fxTime': f'{today_iso}T15:45+08:00', 'height': '0.12', 'type': 'L'},
+                            {'fxTime': f'{today_iso}T22:00+08:00', 'height': '3.10', 'type': 'H'},
+                        ],
+                    }
+                return {
+                    'code': '200',
+                    'tideHourly': [{'fxTime': f'{today_iso}T{hr:02d}:00+08:00', 'height': str(round(-0.2 + hr * 0.12, 2))} for hr in range(24)],
+                    'tideTable': [
+                        {'fxTime': f'{today_iso}T00:00+08:00', 'height': '-0.20', 'type': 'L'},
+                        {'fxTime': f'{today_iso}T12:15+08:00', 'height': '3.20', 'type': 'H'},
+                    ],
+                }
+            if path == '/v7/astronomy/sun':
+                return {'code': '200', 'sunrise': f'{today_iso}T06:42+08:00', 'sunset': f'{today_iso}T16:58+08:00'}
+            if path == '/v7/astronomy/moon':
+                return {'code': '200', 'moonrise': f'{today_iso}T08:10+08:00', 'moonset': f'{today_iso}T20:25+08:00',
+                        'moonPhase': [{'name': '满月', 'illumination': '98', 'value': '0.50'}]}
+            if path == '/v7/weather/now':
+                return {'code': '200', 'now': {'temp': '9', 'text': '晴', 'windDir': '西北风', 'windScale': '3', 'windSpeed': '16', 'pressure': '1021', 'humidity': '55'}}
+            if path == '/geo/v2/poi/lookup':
+                return {'code': '200', 'poi': [{'id': 'P2951', 'name': '大连老虎滩', 'adm1': '辽宁', 'adm2': '大连', 'lat': '38.87', 'lon': '121.68'}]}
+            return {'code': '404'}
+
+        self.home_mod.Weather._get = _mock_get
+        try:
+            # 1. Pure JWT station search works
+            rs = await self.client.get('/api/home/tide/stations?q=老虎滩', headers=h)
+            self.assertEqual(rs.status, 200)
+            js = await rs.json()
+            self.assertEqual(js['stations'][0]['name'], '大连老虎滩')
+
+            # 2. Pure JWT live tide data works & preserves negative low-tide height (-0.20)
+            rd = await self.client.get(f'/api/home/tide/data?station=P2951&date={today_iso}', headers=h)
+            self.assertEqual(rd.status, 200)
+            jd = await rd.json()
+            self.assertFalse(jd['offline'])
+            self.assertEqual(jd['source'], '和风海洋潮汐')
+            self.assertAlmostEqual(jd['hourly'][0]['height'], -0.20, places=2)
+            self.assertAlmostEqual(jd['table'][0]['height'], -0.20, places=2)
+            self.assertEqual(jd['weather']['temp'], '9')
+
+            # 3. Table-only QWeather response synthesizes 24 hourly points & preserves negative -0.18
+            rt = await self.client.get(f'/api/home/tide/data?station=P2525&date={today_iso}', headers=h)
+            self.assertEqual(rt.status, 200)
+            jt = await rt.json()
+            self.assertFalse(jt['offline'])
+            self.assertEqual(len(jt['hourly']), 24)
+            self.assertLess(min(x['height'] for x in jt['hourly']), 0.0)
+        finally:
+            self.home_mod.Weather._get = orig_get
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

@@ -1181,7 +1181,7 @@ class MuseDualWakeTests(unittest.TestCase):
             'id="museQrModal"',
             '/qrcode.js',
             'dock-9',
-            "DEFAULT_OFF_PLUGINS = new Set(['muse'])",
+            "DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide'])",
             'openMusePage',
             'closeMusePage',
             "if (a.id === 'muse' && !pluginOn('muse')) return;",

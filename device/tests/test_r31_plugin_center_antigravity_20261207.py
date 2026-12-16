@@ -83,7 +83,7 @@ class PluginCenterTests(unittest.TestCase):
 
     def test_01_catalog_presets_and_fail_open_defaults(self):
         cfg = self._with_tmp_cfg()
-        self.assertEqual(len(self.tp.PLUGIN_SPECS), 17)
+        self.assertEqual(len(self.tp.PLUGIN_SPECS), 18)
         self.assertEqual([g['id'] for g in self.tp.PLUGIN_GROUPS], ['services', 'toolbox', 'focus_sleep', 'family'])
         self.assertEqual(self.tp.PLUGIN_PRESETS, ())
         self.assertEqual(self.tp.PRESET_BY_ID, {})
@@ -93,6 +93,7 @@ class PluginCenterTests(unittest.TestCase):
         all_ids = {s['id'] for s in self.tp.PLUGIN_SPECS}
         self.assertIn('muse', all_ids)
         self.assertIn('photos', all_ids)
+        self.assertIn('tide', all_ids)
         self.assertNotIn('airplay', all_ids)
         self.assertEqual(self.tp.plugin_for_nav_page('photos'), 'photos')
         self.assertEqual(self.tp.plugin_for_nav_page('打开电子相框'), 'photos')
@@ -100,11 +101,12 @@ class PluginCenterTests(unittest.TestCase):
             self.assertNotIn(locked, all_ids)
             self.assertTrue(self.tp.is_plugin_enabled(locked))
 
-        # Fail-open for core plugins (muse defaults OFF until explicitly enabled)
+        # Fail-open for core plugins (muse & tide default OFF until explicitly enabled)
         flags = self.tp.effective_flags()
         self.assertEqual(set(flags.keys()), all_ids | set(self.tp.GROUP_ALIASES.keys()))
         self.assertFalse(flags['muse'])
-        self.assertTrue(all(v for k, v in flags.items() if k != 'muse'))
+        self.assertFalse(flags['tide'])
+        self.assertTrue(all(v for k, v in flags.items() if k not in ('muse', 'tide')))
         self.assertEqual(self.tp.disabled_mcp_tools(), set())
 
         # Corrupt JSON preserves default flags cleanly
@@ -112,7 +114,8 @@ class PluginCenterTests(unittest.TestCase):
         self.tp._CACHE.update({'path': '', 'sig': None, 'flags': None})
         bad_flags = self.tp.effective_flags()
         self.assertFalse(bad_flags['muse'])
-        self.assertTrue(all(v for k, v in bad_flags.items() if k != 'muse'))
+        self.assertFalse(bad_flags['tide'])
+        self.assertTrue(all(v for k, v in bad_flags.items() if k not in ('muse', 'tide')))
 
     def test_02_parent_cascade_group_aliases_and_redline_guard(self):
         cfg = self._with_tmp_cfg()
@@ -162,8 +165,14 @@ class PluginCenterTests(unittest.TestCase):
         cfg.write_text(json.dumps({'version': 1, 'plugins': {'toolbox': False}}), encoding='utf-8')
         self.tp._CACHE.update({'path': '', 'sig': None, 'flags': None})
         migrated = self.tp.effective_flags()
-        for k in ('calc', 'dict', 'schedule', 'fx', 'worldclock', 'toolbox'):
+        for k in ('calc', 'dict', 'schedule', 'fx', 'worldclock', 'tide', 'toolbox'):
             self.assertFalse(migrated[k], f'{k} must inherit legacy toolbox=False')
+        # Legacy v1 {"plugins": {"toolbox": true}} keeps opt-in tide=False
+        cfg.write_text(json.dumps({'version': 1, 'plugins': {'toolbox': True}}), encoding='utf-8')
+        self.tp._CACHE.update({'path': '', 'sig': None, 'flags': None})
+        migrated_on = self.tp.effective_flags()
+        self.assertTrue(migrated_on['calc'])
+        self.assertFalse(migrated_on['tide'])
 
         # Unknown / core / forbidden names rejected cleanly
         for bad in ('thinksmart-mic', 'pipewire', 'wireplumber', 'weston', 'thinksmart-kiosk',
@@ -190,7 +199,7 @@ class PluginCenterTests(unittest.TestCase):
         self.assertTrue(all('group' in it for it in res['plugins']))
         for on_id in ('mihomo', 'sleep', 'alarms', 'focus_sleep'):
             self.assertTrue(res['flags'][on_id], f'{on_id} expected True')
-        for off_id in ('tutor', 'monitor', 'study', 'calc', 'dict', 'schedule', 'fx', 'worldclock', 'toolbox', 'focus', 'checkins', 'countdown', 'intercom'):
+        for off_id in ('tutor', 'monitor', 'study', 'calc', 'dict', 'schedule', 'fx', 'worldclock', 'tide', 'toolbox', 'focus', 'checkins', 'countdown', 'intercom'):
             self.assertFalse(res['flags'][off_id], f'{off_id} expected False')
 
         # Pipe JSON via serve-sock protocol (same wire protocol as systemd socket worker)

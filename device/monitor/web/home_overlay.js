@@ -1601,6 +1601,7 @@
     else if (p === 'schedule') window.__tsOpenHomeTools('sched', nav.query || '');
     else if (p === 'fx') window.__tsOpenHomeTools('fx');
     else if (p === 'worldclock') window.__tsOpenHomeTools('worldclock');
+    else if (p === 'tide') window.__tsOpenHomeTools('tide');
     else if (p === 'settings') {
       if (subOpen) closeSub(false);
       openUnifiedSettings(nav.section || true);
