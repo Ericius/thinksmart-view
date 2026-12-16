@@ -101,7 +101,7 @@ except Exception:
 
 _IO_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix='home-io')
 atexit.register(_IO_POOL.shutdown, False)
-_PHOTO_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='home-photo')
+_PHOTO_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix='home-photo')
 atexit.register(_PHOTO_POOL.shutdown, False)
 _PHOTO_BG_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix='home-photo-bg')
 atexit.register(_PHOTO_BG_POOL.shutdown, False)
@@ -9908,11 +9908,12 @@ def make_app(inbox=None, countdowns=None):
             return _plg_off_resp('电子相框插件已关闭')
         if _ts_photos is None:
             return web.json_response({'ok': False, 'error': '电子相框模块未安装'}, status=503)
-        body = await body_of(request, 4096)
+        body = await body_of(request, 8192)
         raw_ids = body.get('ids') if isinstance(body.get('ids'), list) else []
         wait_first = bool(body.get('wait_first', False))
+        runner = _photo_io if wait_first else _io
         try:
-            res = await _photo_io(lambda: _ts_photos.prefetch_photos(raw_ids, home_state=STATE, wait_first=wait_first))
+            res = await runner(lambda: _ts_photos.prefetch_photos(raw_ids, home_state=STATE, wait_first=wait_first))
         except _ts_photos.PhotoError as e:
             return web.json_response({'ok': False, 'error': e.message}, status=e.status)
         except Exception as e:

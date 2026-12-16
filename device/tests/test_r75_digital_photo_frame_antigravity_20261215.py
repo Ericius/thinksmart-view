@@ -512,6 +512,69 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
             self.assertEqual(lib3['photos'][0]['w'], entry['w'])
             self.assertEqual(lib3['photos'][0]['h'], entry['h'])
 
+    @unittest.skipIf(Image is None, 'Pillow required')
+    def test_06_header_probe_collage_reliability_and_watchdog_contracts(self):
+        ph = _load_mod('thinksmart_photos_r75_r6', SYS_BIN / 'thinksmart_photos.py')
+        self.assertGreaterEqual(ph.RAM_DISPLAY_WINDOW, 12)
+        self.assertGreaterEqual(ph.PREFETCH_BATCH_SIZE, 6)
+
+        # 1. Fast header-only probe handles EXIF-rotated JPEG, truncated PNG, and square WebP without full pixel decode
+        jpg_rot = _make_jpeg_bytes(2400, 1600, (90, 130, 200), exif_date='2025:05:20', exif_ori=6)
+        m_jpg = ph._probe_image_header_meta(jpg_rot[:8192], fallback_name='IMG_001.jpg')
+        self.assertIsNotNone(m_jpg)
+        self.assertEqual(m_jpg['orientation'], 'portrait')
+        self.assertGreater(m_jpg['h'], m_jpg['w'])
+        self.assertEqual(m_jpg['taken_at'], '2025-05-20')
+
+        png_buf = io.BytesIO()
+        Image.new('RGB', (1600, 1000), (30, 140, 80)).save(png_buf, format='PNG')
+        m_png = ph._probe_image_header_meta(png_buf.getvalue()[:512], fallback_name='20240901_trip.png')
+        self.assertIsNotNone(m_png)
+        self.assertEqual(m_png['orientation'], 'landscape')
+        self.assertEqual(m_png['taken_at'], '2024-09-01')
+
+        webp_buf = io.BytesIO()
+        Image.new('RGB', (900, 900), (180, 90, 60)).save(webp_buf, format='WEBP')
+        m_sq = ph._probe_image_header_meta(webp_buf.getvalue()[:512], fallback_name='sq.webp')
+        self.assertIsNotNone(m_sq)
+        self.assertEqual(m_sq['orientation'], 'square')
+
+        # 2. _persist_meta_entry never wipes a real dominant bg_color with default fallback from a header probe
+        with tempfile.TemporaryDirectory() as td:
+            root = ph.photos_root(Path(td))
+            pid = 'a1b2c3d4e5f6'
+            ph._persist_meta_entry(root, pid, {'w': 800, 'h': 1067, 'orientation': 'portrait', 'bg_color': '#2b1f24', 'taken_at': '2025-05-20'})
+            ph._persist_meta_entry(root, pid, {'w': 800, 'h': 1067, 'orientation': 'portrait', 'bg_color': '#12151f', 'taken_at': ''}, preserve_larger_dims=True)
+            saved = json.loads((root / 'meta_cache.json').read_text(encoding='utf-8'))
+            self.assertEqual(saved[pid]['bg_color'], '#2b1f24')
+            self.assertEqual(saved[pid]['taken_at'], '2025-05-20')
+
+        # 3. Frontend playback timeout, GC-rooted preload, canvas cleanup, watchdog, and CSS grid collage contracts
+        home_html = HOME_HTML.read_text(encoding='utf-8')
+        for mk in (
+            'grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)',
+            'pfInflightImgs',
+            'function pfClearLayer(',
+            'pfScratchA',
+            'pfPhotoOri',
+            'pfLastAdvanceAt',
+            'pfMetaPollT',
+            'pfLoadRetryT',
+            'unknown_count',
+        ):
+            self.assertIn(mk, home_html)
+
+        ov_js = OVERLAY_JS.read_text(encoding='utf-8')
+        for mk in (
+            'grid-template-columns:minmax(0,1fr) minmax(0,1fr)',
+            'svpInflightImgs',
+            'svpClearLayer',
+            'svpPairList',
+            'svpLastAdvanceAt',
+            'svpMetaT',
+        ):
+            self.assertIn(mk, ov_js)
+
 
 if __name__ == '__main__':
     unittest.main()

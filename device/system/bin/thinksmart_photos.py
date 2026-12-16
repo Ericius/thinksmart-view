@@ -57,9 +57,11 @@ VALID_ORDERS = ('shuffle', 'newest', 'oldest')
 VALID_NAS_PROTOCOLS = ('webdav', 'smb')
 VALID_NAS_MODES = ('stream', 'cache')
 MAX_STREAM_PHOTOS = int(os.environ.get('THINKSMART_PHOTOS_MAX_STREAM', '2000'))
-RAM_DISPLAY_WINDOW = max(5, min(16, int(os.environ.get('THINKSMART_PHOTOS_RAM_WINDOW', '8'))))
+RAM_DISPLAY_WINDOW = max(5, min(20, int(os.environ.get('THINKSMART_PHOTOS_RAM_WINDOW', '12'))))
 RAM_THUMB_WINDOW = max(16, min(96, int(os.environ.get('THINKSMART_PHOTOS_RAM_THUMB_WINDOW', '48'))))
-PREFETCH_BATCH_SIZE = 5
+PREFETCH_BATCH_SIZE = 6
+HEADER_PROBE_BYTES = 131072
+META_PROBE_MAX_BATCH = 60
 VALID_IMAGE_EXTS = frozenset({'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif', '.tif', '.tiff'})
 PHOTO_ID_RE = re.compile(r'^[a-f0-9]{12}$')
 ALBUM_ID_RE = re.compile(r'^[a-z0-9_-]{1,32}$')
@@ -129,6 +131,14 @@ _INFLIGHT: dict[tuple[str, str], threading.Event] = {}
 _PREFETCH_COND = threading.Condition()
 _PREFETCH_BATCH: list[tuple[str, Path | None]] = []
 _PREFETCH_THREAD: threading.Thread | None = None
+
+_FG_FETCH_LOCK = threading.Lock()
+_FG_FETCH_COUNT = 0
+
+_META_PROBE_COND = threading.Condition()
+_META_PROBE_BATCH: list[tuple[str, Path | None]] = []
+_META_PROBE_THREAD: threading.Thread | None = None
+_META_PROBE_FAILED: dict[str, float] = {}
 
 _SMB_POOL_LOCK = threading.Lock()
 _SMB_IO_LOCK = threading.Lock()
@@ -300,11 +310,16 @@ def _persist_meta_entry(root: Path, pid: str, meta: dict[str, Any], *, preserve_
                         cur = loaded
             save_meta = dict(meta)
             prev = cur.get(pid)
-            if preserve_larger_dims and isinstance(prev, dict):
-                pw, ph_v = int(prev.get('w') or 0), int(prev.get('h') or 0)
-                if max(pw, ph_v) > max(int(save_meta.get('w') or 0), int(save_meta.get('h') or 0)):
-                    save_meta['w'] = pw
-                    save_meta['h'] = ph_v
+            if isinstance(prev, dict):
+                if preserve_larger_dims:
+                    pw, ph_v = int(prev.get('w') or 0), int(prev.get('h') or 0)
+                    if max(pw, ph_v) > max(int(save_meta.get('w') or 0), int(save_meta.get('h') or 0)):
+                        save_meta['w'] = pw
+                        save_meta['h'] = ph_v
+                if save_meta.get('bg_color') in ('', '#12151f') and prev.get('bg_color') not in ('', '#12151f', None):
+                    save_meta['bg_color'] = str(prev['bg_color'])
+                if not save_meta.get('taken_at') and prev.get('taken_at'):
+                    save_meta['taken_at'] = str(prev['taken_at'])
             if prev == save_meta:
                 with _RAM_LOCK:
                     _RAM_META[pid] = dict(save_meta)
@@ -418,6 +433,9 @@ def clear_ram_cache() -> None:
         _RAM_THUMB.clear()
         _RAM_META.clear()
         _META_DISK_MTIME.clear()
+    with _META_PROBE_COND:
+        _META_PROBE_BATCH.clear()
+        _META_PROBE_FAILED.clear()
 
 
 def ram_cache_stats() -> dict[str, int]:
@@ -990,6 +1008,79 @@ def _apply_exif_orientation(im):
     if ori == 8:
         return im.transpose(Image.Transpose.ROTATE_90)
     return im
+
+
+def _scale_dims_to_display_box(w: int, h: int) -> tuple[int, int]:
+    """Scale raw pixel dimensions proportionally into the native screen long×short display box."""
+    if w <= 0 or h <= 0:
+        return 0, 0
+    max_w, max_h = (DISPLAY_MAX_LONG, DISPLAY_MAX_SHORT) if w >= h else (DISPLAY_MAX_SHORT, DISPLAY_MAX_LONG)
+    if w <= max_w and h <= max_h:
+        return int(w), int(h)
+    scale = min(max_w / float(w), max_h / float(h))
+    return max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+
+
+def _probe_webp_header_dims(head_bytes: bytes) -> tuple[int, int] | None:
+    """Parse (width, height) from a truncated WebP RIFF header (VP8 / VP8L / VP8X) when libwebp rejects partial streams."""
+    if len(head_bytes) < 30 or head_bytes[:4] != b'RIFF' or head_bytes[8:12] != b'WEBP':
+        return None
+    chunk = head_bytes[12:16]
+    if chunk == b'VP8X':
+        w = int.from_bytes(head_bytes[24:27], 'little') + 1
+        h = int.from_bytes(head_bytes[27:30], 'little') + 1
+        return (w, h) if w > 0 and h > 0 else None
+    if chunk == b'VP8L' and head_bytes[20] == 0x2F:
+        bits = int.from_bytes(head_bytes[21:25], 'little')
+        w = (bits & 0x3FFF) + 1
+        h = ((bits >> 14) & 0x3FFF) + 1
+        return (w, h) if w > 0 and h > 0 else None
+    if chunk == b'VP8 ' and head_bytes[23:26] == b'\x9d\x01\x2a':
+        w = int.from_bytes(head_bytes[26:28], 'little') & 0x3FFF
+        h = int.from_bytes(head_bytes[28:30], 'little') & 0x3FFF
+        return (w, h) if w > 0 and h > 0 else None
+    return None
+
+
+def _probe_image_header_meta(head_bytes: bytes, fallback_name: str = '') -> dict[str, Any] | None:
+    """Parse upright (w, h, orientation, taken_at) from the first <=128 KB of an image without decoding pixels."""
+    if not head_bytes or len(head_bytes) < 16:
+        return None
+    w = h = 0
+    ori_tag = 1
+    taken_at = ''
+    if Image is not None:
+        try:
+            with Image.open(io.BytesIO(head_bytes)) as src:
+                w, h = int(src.width or 0), int(src.height or 0)
+                fmt = (src.format or '').upper()
+                # Pillow's PngImageFile.getexif() triggers full decode on truncated streams, so skip EXIF for partial PNGs.
+                if fmt != 'PNG':
+                    with contextlib.suppress(Exception):
+                        exif = src.getexif()
+                        if exif:
+                            ori_tag = int(exif.get(274) or 1)
+                    with contextlib.suppress(Exception):
+                        taken_at = _extract_taken_date(src)
+        except Exception:
+            w = h = 0
+    if w <= 0 or h <= 0:
+        dims = _probe_webp_header_dims(head_bytes)
+        if dims is not None:
+            w, h = dims
+    if w <= 0 or h <= 0:
+        return None
+    if ori_tag in (5, 6, 7, 8):
+        w, h = h, w
+    dw, dh = _scale_dims_to_display_box(w, h)
+    ori = 'landscape' if dw > dh * 1.06 else ('portrait' if dh > dw * 1.06 else 'square')
+    return {
+        'w': dw,
+        'h': dh,
+        'orientation': ori,
+        'bg_color': '#12151f',
+        'taken_at': taken_at or _extract_date_from_name(fallback_name),
+    }
 
 
 def _fit_screen_box(im, resamp, *, in_place: bool = False):
@@ -1734,6 +1825,25 @@ def _webdav_download(url: str, nas: dict[str, Any], timeout: float = 20.0) -> by
         return bytes(buf)
 
 
+def _webdav_download_head(url: str, nas: dict[str, Any], max_bytes: int = HEADER_PROBE_BYTES, timeout: float = 8.0) -> bytes:
+    """Download only the leading <=128 KB of a WebDAV image for fast orientation/EXIF probing."""
+    cap = max(4096, min(262144, int(max_bytes)))
+    req = urllib.request.Request(
+        url,
+        headers=_webdav_headers(nas, {'Range': f'bytes=0-{cap - 1}'}),
+        method='GET',
+    )
+    opener = _webdav_opener(nas)
+    with opener.open(req, timeout=timeout) as resp:
+        buf = bytearray()
+        while len(buf) < cap:
+            chunk = resp.read(min(65536, cap - len(buf)))
+            if not chunk:
+                break
+            buf.extend(chunk)
+        return bytes(buf)
+
+
 def _smb_nt_status(exc: BaseException) -> int:
     for name in ('ntstatus', 'status'):
         val = getattr(exc, name, None)
@@ -1859,6 +1969,18 @@ def _smb_read_file(smb: Any, unc_path: str, cache: dict, *, port: int = 445) -> 
     return bytes(buf)
 
 
+def _smb_read_head(smb: Any, unc_path: str, cache: dict, *, port: int = 445, max_bytes: int = HEADER_PROBE_BYTES) -> bytes:
+    cap = max(4096, min(262144, int(max_bytes)))
+    buf = bytearray()
+    with smb.open_file(unc_path, mode='rb', buffering=0, port=port, connection_cache=cache) as fp:
+        while len(buf) < cap:
+            chunk = fp.read(min(65536, cap - len(buf)))
+            if not chunk:
+                break
+            buf.extend(chunk)
+    return bytes(buf)
+
+
 def _smb_test_folder(nas: dict[str, Any], timeout: float = 10.0) -> tuple[int, int]:
     host, port, share, sub_parts = _parse_smb_target(nas)
     smb = _import_smbclient()
@@ -1875,8 +1997,8 @@ def _smb_test_folder(nas: dict[str, Any], timeout: float = 10.0) -> tuple[int, i
             smb.reset_connection_cache(fail_on_error=False, connection_cache=cache)
 
 
-def _smb_pool_read(unc_path: str, nas: dict[str, Any], timeout: float = 12.0) -> bytes:
-    """Read an SMB2/3 file using a short-lived idle-reaped session pool (retrying once on dropped socket)."""
+def _smb_pool_read(unc_path: str, nas: dict[str, Any], timeout: float = 12.0, *, max_bytes: int = 0) -> bytes:
+    """Read an SMB2/3 file (or its leading max_bytes header) using a short-lived idle-reaped session pool."""
     global _SMB_POOL_SIG, _SMB_POOL_CACHE, _SMB_POOL_LAST_AT
     host, port, share, _ = _parse_smb_target(nas)
     smb = _import_smbclient()
@@ -1903,7 +2025,10 @@ def _smb_pool_read(unc_path: str, nas: dict[str, Any], timeout: float = 12.0) ->
             try:
                 if not cache:
                     _smb_connect(smb, nas, host, port, share, timeout, cache)
-                raw = _smb_read_file(smb, unc_path, cache, port=port)
+                if max_bytes > 0:
+                    raw = _smb_read_head(smb, unc_path, cache, port=port, max_bytes=max_bytes)
+                else:
+                    raw = _smb_read_file(smb, unc_path, cache, port=port)
                 with _SMB_POOL_LOCK:
                     _SMB_POOL_LAST_AT = time.monotonic()
                     _schedule_smb_reaper_locked()
@@ -1943,8 +2068,10 @@ def _fetch_remote_into_ram(
     *,
     want_display: bool,
     root: Path | None = None,
+    foreground: bool = False,
 ) -> tuple[bytes, str, dict[str, Any]]:
     """Fetch & transcode one NAS-streamed photo into RAM rolling LRU cache (0 bytes on disk)."""
+    global _FG_FETCH_COUNT
     ik = (pid, 'd' if want_display else 't')
     while True:
         with _RAM_LOCK:
@@ -1964,7 +2091,7 @@ def _fetch_remote_into_ram(
                 ev = threading.Event()
                 _INFLIGHT[ik] = ev
                 break
-        if not ev.wait(timeout=20.0):
+        if not ev.wait(timeout=25.0):
             raise PhotoError('NAS 读取繁忙，请稍候重试', 504)
         # Re-loop to check cache (or cleanly claim ownership if previous fetch failed)
         with _RAM_LOCK:
@@ -1978,6 +2105,9 @@ def _fetch_remote_into_ram(
                 _INFLIGHT[ik] = ev
                 break
 
+    if foreground:
+        with _FG_FETCH_LOCK:
+            _FG_FETCH_COUNT += 1
     try:
         ref = str(photo_rec.get('remote_ref') or '')
         proto = str(photo_rec.get('remote_proto') or nas.get('protocol') or 'smb')
@@ -2026,6 +2156,9 @@ def _fetch_remote_into_ram(
             return disp_bytes, disp_etag, meta
         return thumb_bytes, thumb_etag, meta
     finally:
+        if foreground:
+            with _FG_FETCH_LOCK:
+                _FG_FETCH_COUNT = max(0, _FG_FETCH_COUNT - 1)
         with _RAM_LOCK:
             if _INFLIGHT.get(ik) is ev:
                 _INFLIGHT.pop(ik, None)
@@ -2068,8 +2201,125 @@ def load_photo_media(
     rec = next((p for p in data['photos'] if p['id'] == clean_id), None)
     if rec is None or not rec.get('remote_ref'):
         return None
-    webp_bytes, etag, meta = _fetch_remote_into_ram(clean_id, rec, data['nas'], want_display=(not thumb), root=root)
+    webp_bytes, etag, meta = _fetch_remote_into_ram(
+        clean_id, rec, data['nas'], want_display=(not thumb), root=root, foreground=True
+    )
     return webp_bytes, etag, meta, True
+
+
+def _wait_if_fg_active(max_wait: float = 1.5) -> None:
+    deadline = time.monotonic() + max_wait
+    while time.monotonic() < deadline:
+        with _FG_FETCH_LOCK:
+            if _FG_FETCH_COUNT <= 0:
+                return
+        time.sleep(0.08)
+
+
+def _probe_remote_meta_once(pid: str, photo_rec: dict[str, Any], nas: dict[str, Any], root: Path) -> dict[str, Any] | None:
+    """Quickly fetch only <=128 KB header of a remote photo to discover orientation/dimensions for smart collage."""
+    ref = str(photo_rec.get('remote_ref') or '')
+    proto = str(photo_rec.get('remote_proto') or nas.get('protocol') or 'smb')
+    _validate_remote_ref_for_nas(ref, proto, nas)
+    if proto == 'webdav':
+        head = _webdav_download_head(ref, nas, max_bytes=HEADER_PROBE_BYTES, timeout=8.0)
+    else:
+        head = _smb_pool_read(ref, nas, timeout=8.0, max_bytes=HEADER_PROBE_BYTES)
+    probed = _probe_image_header_meta(head, fallback_name=str(photo_rec.get('name') or ''))
+    if not probed:
+        return None
+    if photo_rec.get('taken_at_cleared'):
+        probed['taken_at'] = ''
+    elif photo_rec.get('taken_at'):
+        probed['taken_at'] = str(photo_rec['taken_at'])
+    with _RAM_LOCK:
+        prev = _RAM_META.get(pid)
+        if isinstance(prev, dict) and prev.get('orientation') in ('landscape', 'portrait', 'square'):
+            return dict(prev)
+        if len(_RAM_META) > MAX_STREAM_PHOTOS + 200:
+            _RAM_META.clear()
+        _RAM_META[pid] = dict(probed)
+    _persist_meta_entry(root, pid, probed, preserve_larger_dims=True)
+    return probed
+
+
+def _meta_probe_worker_loop() -> None:
+    while True:
+        with _META_PROBE_COND:
+            while not _META_PROBE_BATCH:
+                _META_PROBE_COND.wait(timeout=30.0)
+                if not _META_PROBE_BATCH:
+                    continue
+            pid, hs = _META_PROBE_BATCH.pop(0)
+        try:
+            _wait_if_fg_active(2.0)
+            root = photos_root(hs)
+            _sync_meta_cache_from_disk(root)
+            with _RAM_LOCK:
+                cur_m = _RAM_META.get(pid)
+                known = bool(isinstance(cur_m, dict) and cur_m.get('orientation') in ('landscape', 'portrait', 'square'))
+            if known:
+                continue
+            now_m = time.monotonic()
+            with _META_PROBE_COND:
+                fail_at = _META_PROBE_FAILED.get(pid, 0.0)
+            if fail_at and (now_m - fail_at) < 300.0:
+                continue
+            data = _read_index_unlocked(root)
+            rec = next((p for p in data['photos'] if p['id'] == pid), None)
+            if rec is None or not rec.get('remote_ref'):
+                continue
+            res = _probe_remote_meta_once(pid, rec, data['nas'], root)
+            if res is None:
+                with _META_PROBE_COND:
+                    if len(_META_PROBE_FAILED) > 1000:
+                        _META_PROBE_FAILED.clear()
+                    _META_PROBE_FAILED[pid] = time.monotonic()
+        except Exception as exc:
+            with _META_PROBE_COND:
+                if len(_META_PROBE_FAILED) > 1000:
+                    _META_PROBE_FAILED.clear()
+                _META_PROBE_FAILED[pid] = time.monotonic()
+            LOG.debug('Photo meta probe skipped (%s): %s', pid, exc)
+        time.sleep(0.02)
+
+
+def queue_meta_probe(ids: list[str], *, home_state: Path | None = None) -> int:
+    """Queue lightweight <=128 KB header probes for remote photos with unknown orientation."""
+    global _META_PROBE_THREAD
+    if not ids:
+        return 0
+    clean: list[str] = []
+    seen: set[str] = set()
+    now_m = time.monotonic()
+    with _RAM_LOCK:
+        known_ids = {
+            pid for pid, m in _RAM_META.items()
+            if isinstance(m, dict) and m.get('orientation') in ('landscape', 'portrait', 'square')
+        }
+    with _META_PROBE_COND:
+        for raw in ids[:META_PROBE_MAX_BATCH]:
+            pid = str(raw or '').strip().lower()
+            if not PHOTO_ID_RE.fullmatch(pid) or pid in seen or pid in known_ids:
+                continue
+            fail_at = _META_PROBE_FAILED.get(pid, 0.0)
+            if fail_at and (now_m - fail_at) < 300.0:
+                continue
+            seen.add(pid)
+            clean.append(pid)
+        if not clean:
+            return 0
+        existing = {p for p, _ in _META_PROBE_BATCH}
+        add_items = [(pid, home_state) for pid in clean if pid not in existing]
+        if add_items:
+            _META_PROBE_BATCH[:] = (add_items + _META_PROBE_BATCH)[:META_PROBE_MAX_BATCH]
+        if _META_PROBE_THREAD is None or not _META_PROBE_THREAD.is_alive():
+            _META_PROBE_THREAD = threading.Thread(
+                target=_meta_probe_worker_loop, name='photo-meta-probe', daemon=True
+            )
+            _META_PROBE_THREAD.start()
+        _META_PROBE_COND.notify_all()
+        return len(add_items)
 
 
 def _prefetch_worker_loop() -> None:
@@ -2081,6 +2331,7 @@ def _prefetch_worker_loop() -> None:
                     continue
             pid, hs = _PREFETCH_BATCH.pop(0)
         try:
+            _wait_if_fg_active(1.5)
             with _RAM_LOCK:
                 already = pid in _RAM_DISPLAY
             if already:
@@ -2093,6 +2344,7 @@ def _prefetch_worker_loop() -> None:
             _fetch_remote_into_ram(pid, rec, data['nas'], want_display=True, root=root)
         except Exception as exc:
             LOG.debug('Photo prefetch skipped (%s): %s', pid, exc)
+        time.sleep(0.03)
 
 
 def prefetch_photos(
@@ -2100,26 +2352,30 @@ def prefetch_photos(
     *,
     home_state: Path | None = None,
     wait_first: bool = False,
+    probe_unknown: bool = True,
 ) -> dict[str, Any]:
-    """Queue up to 6 upcoming NAS-stream photos into the RAM rolling cache (evicting old ones automatically)."""
+    """Queue up to PREFETCH_BATCH_SIZE upcoming NAS photos into RAM, probe unknown orientations, and return known meta."""
     global _PREFETCH_THREAD
     clean_ids: list[str] = []
     seen: set[str] = set()
-    for raw in (ids or [])[:8]:
+    for raw in (ids or [])[:META_PROBE_MAX_BATCH]:
         pid = str(raw or '').strip().lower()
         if PHOTO_ID_RE.fullmatch(pid) and pid not in seen:
             seen.add(pid)
             clean_ids.append(pid)
 
     root = photos_root(home_state)
+    _sync_meta_cache_from_disk(root)
     data = _read_index_unlocked(root)
     by_id = {p['id']: p for p in data['photos']}
     remote_ids = [pid for pid in clean_ids if pid in by_id and by_id[pid].get('remote_ref')]
 
     cached: list[str] = []
     queued: list[str] = []
+    # Only the immediate lookahead slice needs full WebP display transcoding in RAM
+    ram_targets = remote_ids[:PREFETCH_BATCH_SIZE + 2]
     with _RAM_LOCK:
-        for pid in remote_ids:
+        for pid in ram_targets:
             if pid in _RAM_DISPLAY:
                 _RAM_DISPLAY.move_to_end(pid)
                 cached.append(pid)
@@ -2149,18 +2405,30 @@ def prefetch_photos(
                 _PREFETCH_COND.notify_all()
 
     meta_out: dict[str, dict[str, Any]] = {}
+    unknown_remote: list[str] = []
     with _RAM_LOCK:
         for pid in clean_ids:
-            if pid in _RAM_META:
-                m_copy = dict(_RAM_META[pid])
+            m = _RAM_META.get(pid)
+            if isinstance(m, dict):
+                m_copy = dict(m)
                 rec_p = by_id.get(pid)
                 if isinstance(rec_p, dict) and rec_p.get('taken_at_cleared'):
                     m_copy['taken_at'] = ''
                 meta_out[pid] = m_copy
+                if pid in by_id and by_id[pid].get('remote_ref') and m_copy.get('orientation') not in ('landscape', 'portrait', 'square'):
+                    unknown_remote.append(pid)
+            elif pid in by_id and by_id[pid].get('remote_ref'):
+                unknown_remote.append(pid)
+    probed_queued = 0
+    if probe_unknown and unknown_remote:
+        # Probe unknown remote orientations quickly (<=128 KB headers) so smart collage works right away
+        probed_queued = queue_meta_probe(unknown_remote, home_state=home_state)
     return {
         'ok': True,
         'cached': cached,
-        'queued': queued,
+        'queued': queued[:PREFETCH_BATCH_SIZE],
+        'probing': probed_queued,
+        'unknown_count': len(unknown_remote),
         'meta': meta_out,
         'ram': ram_cache_stats(),
     }
@@ -2466,7 +2734,7 @@ def sync_nas_blocking(
                     _prune_meta_cache(root, drop_ram)
                 if prefetch_after and stream_ids_order:
                     with contextlib.suppress(Exception):
-                        prefetch_photos(stream_ids_order[:PREFETCH_BATCH_SIZE], home_state=home_state)
+                        prefetch_photos(stream_ids_order[:META_PROBE_MAX_BATCH], home_state=home_state)
                 _set_sync_state(
                     home_state,
                     running=False, phase='done', scanned=len(remote_items), added=added,

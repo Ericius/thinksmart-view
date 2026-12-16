@@ -2234,10 +2234,10 @@ body.paused .pf-page *, .pf-page:not(.show) * { animation: none !important; }
 .pf-single { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .pf-single img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; box-shadow: 0 0 48px rgba(0, 0, 0, .55); }
 .pf-single.cover img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; box-shadow: none; }
-.pf-pair { position: absolute; inset: 0; z-index: 2; display: flex; gap: 8px; background: #07080c; }
-.pf-pair.vertical { flex-direction: column; }
-.pf-slot { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
-.pf-slot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pf-pair { position: absolute; inset: 0; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; background: #07080c; }
+.pf-pair.vertical { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+.pf-slot { min-width: 0; min-height: 0; overflow: hidden; position: relative; }
+.pf-slot img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
 /* 慢速推拉：铺满的照片轮流推近 / 拉远，起点在几个位置间轮换，看着像轻轻平移；完整显示与双拼只轻轻呼吸 */
 @keyframes pfKbIn { from { transform: scale(1); } to { transform: scale(1.08); } }
 @keyframes pfKbOut { from { transform: scale(1.08); } to { transform: scale(1); } }
@@ -8805,7 +8805,7 @@ function setVisible(v, bySaver = false) {
     }
     syncSaverHold();
   }
-  else { if (typeof pfOpen === 'function' && pfOpen()) { clearTimeout(pfTimer); pfTimer = 0; clearInterval(pfClockT); pfClockT = 0; clearTimeout(pfClearT); pfClearT = 0; pfRenderGen++; for (const lid of ['pfLayerA', 'pfLayerB']) { const lel = $(lid); if (lel && lel.classList.contains('leaving')) { lel.innerHTML = ''; lel.className = 'pf-layer'; lel.removeAttribute('style'); } } } if (typeof hideMuseKeyboard === 'function') hideMuseKeyboard(); if (typeof stopMusePtt === 'function') stopMusePtt(true); clearTimeout(musePttFollowT); musePttFollowT = 0; clearTimeout(musePollT); musePollT = 0; clearInterval(museCallTimerT); museCallTimerT = 0; if (typeof clearMuseReconnTimers === 'function') clearMuseReconnTimers(); syncNightDim(); ntDisarm(); resetCalDrag(); cancelHomeScrub(); stopTpRepeat(); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); if (!bySaver) syncSaverHold(); }
+  else { if (typeof pfOpen === 'function' && pfOpen()) { clearTimeout(pfTimer); pfTimer = 0; clearInterval(pfClockT); pfClockT = 0; clearTimeout(pfClearT); pfClearT = 0; clearTimeout(pfMetaPollT); pfMetaPollT = 0; clearTimeout(pfLoadRetryT); pfLoadRetryT = 0; pfLoading = false; pfRenderGen++; for (const lid of ['pfLayerA', 'pfLayerB']) { const lel = $(lid); if (lel && lel.classList.contains('leaving')) pfClearLayer(lel); } } if (typeof hideMuseKeyboard === 'function') hideMuseKeyboard(); if (typeof stopMusePtt === 'function') stopMusePtt(true); clearTimeout(musePttFollowT); musePttFollowT = 0; clearTimeout(musePollT); musePollT = 0; clearInterval(museCallTimerT); museCallTimerT = 0; if (typeof clearMuseReconnTimers === 'function') clearMuseReconnTimers(); syncNightDim(); ntDisarm(); resetCalDrag(); cancelHomeScrub(); stopTpRepeat(); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); if (!bySaver) syncSaverHold(); }
 }
 window.addEventListener('message', e => {
   if (e.origin !== PARENT && e.origin !== 'http://localhost:8090') return;
@@ -11117,8 +11117,11 @@ post({ ready: true });
 let pfRev = 0, pfCmdSeq = null, pfPhotos = [], pfAlbums = [], pfSlides = [], pfIdx = 0;
 let pfSettings = { interval: 15, order: 'shuffle', fit_mode: 'collage', active_album: '', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
 let pfPaused = false, pfTimer = 0, pfClockT = 0, pfCtlT = 0, pfActiveSlot = 0, pfRenderGen = 0, pfLoadGen = 0, pfLastLoadAt = 0;
+let pfLoading = false, pfLoadStartedAt = 0, pfLastAdvanceAt = 0, pfMetaPollT = 0, pfLoadRetryT = 0;
 const PF_FIT_LABELS = { collage: '智能双拼', blur: '完整显示', cover: '全屏铺满' };
 const PF_FIT_CYCLE = ['collage', 'blur', 'cover'];
+const pfInflightImgs = new Set();
+let pfScratchA = null, pfScratchB = null;
 function pfOpen() { return !!$('photoFramePage')?.classList.contains('show'); }
 function pfIsPortraitScreen() { return window.innerHeight > window.innerWidth; }
 function pfPhotoUrl(p) {
@@ -11134,21 +11137,46 @@ function pfShuffle(arr) {
   }
   return out;
 }
-// Claude 12-16：横屏两张竖图（竖屏两张横图）满屏并排，其余单张交给 pfShowSlide 按比例决定铺满还是完整显示
+function pfPhotoOri(p) {
+  if (!p) return 'unknown';
+  const o = String(p.orientation || '').toLowerCase();
+  if (o === 'landscape' || o === 'portrait' || o === 'square') return o;
+  const w = Number(p.w) || 0, h = Number(p.h) || 0;
+  if (w > 0 && h > 0) return w > h * 1.06 ? 'landscape' : (h > w * 1.06 ? 'portrait' : 'square');
+  return 'unknown';
+}
+// 横屏两张竖图/方图并排，竖屏两张横图/方图上下拼；原地向后就近配对（不把第一张竖图推迟到一堆横图后面）
 function pfPairUp(list) {
   const portScreen = pfIsPortraitScreen();
+  const primaryOri = portScreen ? 'landscape' : 'portrait';
+  const oris = list.map(pfPhotoOri);
+  const used = new Uint8Array(list.length);
   const out = [];
-  let pending = null;
-  for (const p of list) {
-    const wantPair = portScreen ? (p.orientation === 'landscape') : (p.orientation === 'portrait');
-    if (wantPair) {
-      if (pending) { out.push({ mode: 'pair', vertical: portScreen, items: [pending, p] }); pending = null; }
-      else pending = p;
+  for (let i = 0; i < list.length; i++) {
+    if (used[i]) continue;
+    const o = oris[i];
+    if (o !== primaryOri && o !== 'square') {
+      used[i] = 1;
+      out.push({ mode: 'auto', items: [list[i]] });
+      continue;
+    }
+    let partner = -1, fallback = -1;
+    for (let j = i + 1; j < list.length; j++) {
+      if (used[j]) continue;
+      const oj = oris[j];
+      if (oj === o) { partner = j; break; }
+      if (fallback < 0 && (oj === primaryOri || oj === 'square')) fallback = j;
+    }
+    const pick = partner >= 0 ? partner : fallback;
+    if (pick >= 0) {
+      used[i] = 1;
+      used[pick] = 1;
+      out.push({ mode: 'pair', vertical: portScreen, items: [list[i], list[pick]] });
     } else {
-      out.push({ mode: 'auto', items: [p] });
+      used[i] = 1;
+      out.push({ mode: 'auto', items: [list[i]] });
     }
   }
-  if (pending) out.push({ mode: 'auto', items: [pending] });
   return out;
 }
 // 那年今日（ImmichFrame 的 memories）：拍摄日期是往年的今天，返回几年前，否则 0
@@ -11169,16 +11197,42 @@ function pfBuildSlides(list, fitMode, orderMode) {
   if (fitMode !== 'collage') return src.map(p => ({ mode: fitMode, items: [p] }));
   return pfPairUp(src);
 }
-function pfPreload(url) {
+function pfPreload(url, timeoutMs = 18000) {
   return new Promise(resolve => {
     const img = new Image();
-    img.onload = () => resolve({ ok: true, w: img.naturalWidth || 0, h: img.naturalHeight || 0, img });
-    img.onerror = () => resolve({ ok: false, w: 0, h: 0, img: null });
+    let done = false;
+    pfInflightImgs.add(img);
+    const finish = (ok, timedOut = false) => {
+      if (done) return;
+      done = true;
+      clearTimeout(tid);
+      img.onload = null;
+      img.onerror = null;
+      pfInflightImgs.delete(img);
+      if (!ok) {
+        try { img.src = ''; } catch (_) {}
+        resolve({ ok: false, w: 0, h: 0, img: null, timedOut });
+      } else {
+        resolve({ ok: true, w: img.naturalWidth || 0, h: img.naturalHeight || 0, img, timedOut: false });
+      }
+    };
+    const tid = setTimeout(() => finish(false, true), timeoutMs);
+    img.onload = () => finish(true, false);
+    img.onerror = () => finish(false, false);
     img.src = url;
   });
 }
-// 完整显示时的背景：把照片按屏幕比例裁好，逐级缩到 20×13 再放大回 80×50，拉满全屏就是一层柔光虚化。
-// 全是几十像素的小画布，比 CSS blur 滤镜省得多（设备 GPU 弱）。
+function pfClearLayer(el) {
+  if (!el) return;
+  try {
+    el.querySelectorAll('canvas').forEach(c => { c.width = 0; c.height = 0; });
+    el.querySelectorAll('img').forEach(im => { im.onload = null; im.onerror = null; im.removeAttribute('src'); });
+  } catch (_) {}
+  el.innerHTML = '';
+  el.className = 'pf-layer';
+  el.removeAttribute('style');
+}
+// 完整显示时的背景：复用两张小离屏画布乒乓逐级缩到 20×13 再放大回 80×50，拉满全屏就是一层柔光虚化，避免每张新建 7 个 canvas 堆积显存。
 function pfMakeBackdrop(img, sw, sh) {
   try {
     const iw = img ? (img.naturalWidth || img.width) : 0, ih = img ? (img.naturalHeight || img.height) : 0;
@@ -11187,20 +11241,30 @@ function pfMakeBackdrop(img, sw, sh) {
     let sx = 0, sy = 0, cw = iw, ch = ih;
     if (ia > sa) { cw = Math.max(1, Math.round(ih * sa)); sx = Math.round((iw - cw) / 2); }
     else { ch = Math.max(1, Math.round(iw / sa)); sy = Math.round((ih - ch) / 2); }
-    const land = [[320, 200], [160, 100], [80, 50], [40, 25], [20, 13], [40, 25], [80, 50]];
+    const land = [[320, 200], [160, 100], [80, 50], [40, 25], [20, 13], [40, 25]];
     const steps = sa >= 1 ? land : land.map(([w, h]) => [h, w]);
-    let prev = null;
+    const finalW = sa >= 1 ? 80 : 50, finalH = sa >= 1 ? 50 : 80;
+    if (!pfScratchA) pfScratchA = document.createElement('canvas');
+    if (!pfScratchB) pfScratchB = document.createElement('canvas');
+    let srcCanvas = null, useA = true;
     for (const [w, h] of steps) {
-      const c = document.createElement('canvas');
-      c.width = w; c.height = h;
-      const x = c.getContext('2d');
-      if (!x) return null;
-      x.imageSmoothingEnabled = true;
-      if (prev) x.drawImage(prev, 0, 0, w, h);
-      else x.drawImage(img, sx, sy, cw, ch, 0, 0, w, h);
-      prev = c;
+      const dst = useA ? pfScratchA : pfScratchB;
+      if (dst.width !== w || dst.height !== h) { dst.width = w; dst.height = h; }
+      const ctx = dst.getContext('2d');
+      if (!ctx) return null;
+      ctx.imageSmoothingEnabled = true;
+      if (srcCanvas) ctx.drawImage(srcCanvas, 0, 0, srcCanvas.width, srcCanvas.height, 0, 0, w, h);
+      else ctx.drawImage(img, sx, sy, cw, ch, 0, 0, w, h);
+      srcCanvas = dst;
+      useA = !useA;
     }
-    return prev;
+    const out = document.createElement('canvas');
+    out.width = finalW; out.height = finalH;
+    const octx = out.getContext('2d');
+    if (!octx || !srcCanvas) return null;
+    octx.imageSmoothingEnabled = true;
+    octx.drawImage(srcCanvas, 0, 0, srcCanvas.width, srcCanvas.height, 0, 0, finalW, finalH);
+    return out;
   } catch (_) {
     return null;
   }
@@ -11219,6 +11283,7 @@ function pfRebuildFutureSlides() {
     for (const p of (pfSlides[i].items || [])) rem.push(p);
   }
   pfSlides = pfSlides.slice(0, pfIdx + 1).concat(pfPairUp(rem));
+  pfSyncControls();
 }
 function pfMergeRemoteMeta(metaMap) {
   if (!metaMap || typeof metaMap !== 'object') return false;
@@ -11229,13 +11294,13 @@ function pfMergeRemoteMeta(metaMap) {
     if (m.w) p.w = m.w;
     if (m.h) p.h = m.h;
     if (m.orientation && p.orientation !== m.orientation) { p.orientation = m.orientation; updated = true; }
-    if (m.bg_color) p.bg_color = m.bg_color;
+    if (m.bg_color && m.bg_color !== '#12151f') p.bg_color = m.bg_color;
     if (m.taken_at && !p.taken_at) p.taken_at = m.taken_at;
   }
   if (updated) pfRebuildFutureSlides();
   return updated;
 }
-function pfCollectUpcomingRemoteIds(startIdx, maxCount = 5) {
+function pfCollectUpcomingRemoteIds(startIdx, maxCount = 24) {
   const ids = [], seen = new Set();
   const n = pfSlides.length;
   if (!n) return ids;
@@ -11251,19 +11316,33 @@ function pfCollectUpcomingRemoteIds(startIdx, maxCount = 5) {
   }
   return ids;
 }
-async function pfPrefetchWindow(startIdx, waitFirst = false) {
-  const ids = pfCollectUpcomingRemoteIds(startIdx, 5);
-  if (!ids.length) return;
+async function pfPrefetchWindow(startIdx, waitFirst = false, followUp = true) {
+  const ids = pfCollectUpcomingRemoteIds(startIdx, 24);
+  if (!ids.length) return null;
+  const ctl = new AbortController();
+  const to = setTimeout(() => ctl.abort(), 10000);
   try {
     const r = await fetch('/api/home/photos/prefetch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids, wait_first: !!waitFirst }),
+      signal: ctl.signal,
     });
-    if (!r.ok) return;
+    if (!r.ok) return null;
     const d = await r.json();
     if (d && d.meta) pfMergeRemoteMeta(d.meta);
-  } catch (_) {}
+    if (followUp && pfOpen() && d && Number(d.unknown_count) > 0 && !pfMetaPollT) {
+      pfMetaPollT = setTimeout(() => {
+        pfMetaPollT = 0;
+        if (pfOpen() && visible) pfPrefetchWindow(pfIdx + 1, false, false);
+      }, 2600);
+    }
+    return d;
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(to);
+  }
 }
 function pfUpdateHudClock() {
   if (!pfOpen()) return;
@@ -11281,6 +11360,18 @@ function pfUpdateHudClock() {
   if (hud) {
     hud.style.setProperty('--pf-dx', (((slot * 5) % 11) - 5) + 'px');
     hud.style.setProperty('--pf-dy', (((slot * 3) % 7) - 3) + 'px');
+  }
+  // 播放看门狗：避免任何单次图片超时、网络抖动或后台刷新异常导致轮播永久卡停
+  if (visible && !document.hidden && !pfPaused && pfSlides.length > 1) {
+    const ivMs = Math.max(5, Math.min(300, Number(pfSettings.interval) || 15)) * 1000;
+    const nowMs = Date.now();
+    if (pfLoading && pfLoadStartedAt && (nowMs - pfLoadStartedAt) > 25000) {
+      pfLoading = false;
+      pfShowSlide(pfIdx + 1, 0, 1);
+    } else if (!pfTimer && !pfLoading) {
+      if (pfLastAdvanceAt && (nowMs - pfLastAdvanceAt) >= ivMs) pfShowSlide(pfIdx + 1, 0, 1);
+      else pfScheduleNext();
+    }
   }
 }
 function pfCurrentSlide() { return pfSlides.length ? pfSlides[((pfIdx % pfSlides.length) + pfSlides.length) % pfSlides.length] : null; }
@@ -11324,6 +11415,7 @@ function pfRenderSlideMeta(sl) {
   const taken = pfFmtTaken(p0.taken_at);
   if (taken) subParts.push(taken);
   if (alb && alb.name) subParts.push(alb.name);
+  if (sl.items.length === 2) subParts.push('双拼');
   const subTxt = subParts.join(' · ');
   const memY = Math.max(0, ...sl.items.map(pfMemoryYears));
   setText($('pfCap'), capTxt);
@@ -11339,16 +11431,17 @@ async function pfShowSlide(index, skipTry = 0, dir = 1) {
   const emptyEl = $('pfEmpty');
   const emptyAllBtn = $('pfEmptyAll');
   if (!pfSlides.length) {
+    pfLoading = false;
     if (emptyEl) emptyEl.classList.add('show');
     if (emptyAllBtn) emptyAllBtn.hidden = !(pfSettings.active_album && pfSettings.active_album !== '');
-    $('pfLayerA').innerHTML = ''; $('pfLayerA').className = 'pf-layer';
-    $('pfLayerB').innerHTML = ''; $('pfLayerB').className = 'pf-layer';
+    pfClearLayer($('pfLayerA'));
+    pfClearLayer($('pfLayerB'));
     pfRenderSlideMeta(null);
     pfSyncControls();
     pfShowControls(true);
     return;
   }
-  if (index >= pfSlides.length && pfSettings.fit_mode === 'collage' && pfPhotos.length > 1) {
+  if (index >= pfSlides.length && pfPhotos.length > 1 && (pfSettings.fit_mode === 'collage' || pfSettings.order === 'shuffle')) {
     pfSlides = pfBuildSlides(pfPhotos, pfSettings.fit_mode, pfSettings.order);
     index = 0;
   }
@@ -11361,97 +11454,107 @@ async function pfShowSlide(index, skipTry = 0, dir = 1) {
   pfIdx = ((index % pfSlides.length) + pfSlides.length) % pfSlides.length;
   const sl = pfSlides[pfIdx];
   const gen = ++pfRenderGen;
-  const urls = sl.items.map(p => pfPhotoUrl(p));
-  const resList = await Promise.all(urls.map(pfPreload));
-  if (gen !== pfRenderGen || !pfOpen() || !visible) return;
-  let learnedOri = false;
-  resList.forEach((lr, i) => {
-    const p = sl.items[i];
-    if (lr && lr.ok && lr.w > 0 && lr.h > 0 && p && (!p.w || p.orientation === 'unknown')) {
-      p.w = lr.w; p.h = lr.h;
-      p.orientation = lr.w > lr.h * 1.06 ? 'landscape' : (lr.h > lr.w * 1.06 ? 'portrait' : 'square');
-      learnedOri = true;
-    }
-  });
-  if (learnedOri) pfRebuildFutureSlides();
-  const okPairs = sl.items.map((p, i) => ({ p, u: urls[i], res: resList[i], ok: !!(resList[i] && resList[i].ok) })).filter(x => x.ok);
-  if (!okPairs.length) {
-    if (pfSlides.length > 1 && skipTry < Math.min(4, pfSlides.length - 1)) {
-      return pfShowSlide(pfIdx + (dir < 0 ? -1 : 1), skipTry + 1, dir);
-    }
-    const anyRemote = sl.items.some(p => p && p.remote);
-    toast(anyRemote ? 'NAS 暂时离线，稍后自动重试' : '照片加载失败，稍后自动重试');
-    if (pfSlides.length <= 1) {
-      if (pfOpen() && !pfPaused && visible && !document.hidden) {
-        pfTimer = setTimeout(() => { pfTimer = 0; pfShowSlide(pfIdx, 0, 1); }, 15000);
+  pfLoading = true;
+  pfLoadStartedAt = Date.now();
+  try {
+    const urls = sl.items.map(p => pfPhotoUrl(p));
+    const resList = await Promise.all(urls.map(u => pfPreload(u, 18000)));
+    if (gen !== pfRenderGen || !pfOpen() || !visible) return;
+    let learnedOri = false;
+    resList.forEach((lr, i) => {
+      const p = sl.items[i];
+      if (lr && lr.ok && lr.w > 0 && lr.h > 0 && p && (!p.w || p.orientation === 'unknown')) {
+        p.w = lr.w; p.h = lr.h;
+        p.orientation = lr.w > lr.h * 1.06 ? 'landscape' : (lr.h > lr.w * 1.06 ? 'portrait' : 'square');
+        learnedOri = true;
       }
+    });
+    if (learnedOri) pfRebuildFutureSlides();
+    const okPairs = sl.items.map((p, i) => ({ p, u: urls[i], res: resList[i], ok: !!(resList[i] && resList[i].ok) })).filter(x => x.ok);
+    if (!okPairs.length) {
+      if (pfSlides.length > 1 && skipTry < Math.min(4, pfSlides.length - 1)) {
+        return pfShowSlide(pfIdx + (dir < 0 ? -1 : 1), skipTry + 1, dir);
+      }
+      const anyRemote = sl.items.some(p => p && p.remote);
+      toast(anyRemote ? 'NAS 暂时离线，稍后自动重试' : '照片加载失败，稍后自动重试');
+      pfLastAdvanceAt = Date.now();
+      if (pfSlides.length <= 1) {
+        if (pfOpen() && !pfPaused && visible && !document.hidden) {
+          pfTimer = setTimeout(() => { pfTimer = 0; pfShowSlide(pfIdx, 0, 1); }, 15000);
+        }
+      } else {
+        pfScheduleNext();
+      }
+      return;
+    }
+
+    const nextSlot = pfActiveSlot ? 0 : 1;
+    const inEl = nextSlot ? $('pfLayerB') : $('pfLayerA');
+    const outEl = nextSlot ? $('pfLayerA') : $('pfLayerB');
+    const sw = window.innerWidth || 1280, sh = window.innerHeight || 800;
+    const first = okPairs[0];
+    // 智能模式下单张照片和屏幕比例只差一点（裁掉 ≤7%）就铺满，否则完整显示 + 柔光衬底，不裁人脸
+    let kind = (sl.mode === 'pair' && okPairs.length === 2) ? 'pair' : (sl.mode === 'cover' ? 'cover' : (sl.mode === 'blur' ? 'fit' : 'auto'));
+    if (kind === 'auto') {
+      const pw = first.res.w || first.p.w || 0, ph = first.res.h || first.p.h || 0;
+      const crop = (pw > 0 && ph > 0) ? 1 - Math.min((pw / ph) / (sw / sh), (sw / sh) / (pw / ph)) : 1;
+      kind = crop <= 0.07 ? 'cover' : 'fit';
+    }
+    let html = '';
+    if (kind === 'pair') {
+      html = `<div class="pf-pair${sl.vertical ? ' vertical' : ''}">`
+        + okPairs.map(x => `<div class="pf-slot"><img src="${esc(x.u)}" alt=""></div>`).join('')
+        + `</div>`;
+    } else if (kind === 'cover') {
+      html = `<div class="pf-single cover"><img src="${esc(first.u)}" alt=""></div>`;
     } else {
-      pfScheduleNext();
+      html = `<div class="pf-bd" style="${pfBgCss(first.p.bg_color || '#12151f')}"></div>`
+        + `<div class="pf-single"><img src="${esc(first.u)}" alt=""></div>`;
     }
-    return;
-  }
-
-  const nextSlot = pfActiveSlot ? 0 : 1;
-  const inEl = nextSlot ? $('pfLayerB') : $('pfLayerA');
-  const outEl = nextSlot ? $('pfLayerA') : $('pfLayerB');
-  const sw = window.innerWidth || 1280, sh = window.innerHeight || 800;
-  const first = okPairs[0];
-  // Claude 12-16：智能模式下单张照片和屏幕比例只差一点（裁掉 ≤7%）就铺满，否则完整显示 + 柔光衬底，不裁人脸
-  let kind = (sl.mode === 'pair' && okPairs.length === 2) ? 'pair' : (sl.mode === 'cover' ? 'cover' : (sl.mode === 'blur' ? 'fit' : 'auto'));
-  if (kind === 'auto') {
-    const pw = first.res.w || first.p.w || 0, ph = first.res.h || first.p.h || 0;
-    const crop = (pw > 0 && ph > 0) ? 1 - Math.min((pw / ph) / (sw / sh), (sw / sh) / (pw / ph)) : 1;
-    kind = crop <= 0.07 ? 'cover' : 'fit';
-  }
-  let html = '';
-  if (kind === 'pair') {
-    html = `<div class="pf-pair${sl.vertical ? ' vertical' : ''}">`
-      + okPairs.map(x => `<div class="pf-slot"><img src="${esc(x.u)}" alt=""></div>`).join('')
-      + `</div>`;
-  } else if (kind === 'cover') {
-    html = `<div class="pf-single cover"><img src="${esc(first.u)}" alt=""></div>`;
-  } else {
-    html = `<div class="pf-bd" style="${pfBgCss(first.p.bg_color || '#12151f')}"></div>`
-      + `<div class="pf-single"><img src="${esc(first.u)}" alt=""></div>`;
-  }
-  inEl.innerHTML = html;
-  if (kind === 'fit') {
-    const cv = pfMakeBackdrop(first.res.img, sw, sh);
-    const bd = inEl.querySelector('.pf-bd');
-    if (cv && bd) bd.appendChild(cv);
-  }
-  // 慢速推拉（ImmichFrame 的 ImageZoom / ImagePan）：时长盖过停留和淡入淡出，画面一直在缓慢动
-  const kbDur = Math.max(5, Math.min(300, Number(pfSettings.interval) || 15)) + 3;
-  let kbCls = 'kb-soft', kbOrigin = '50% 50%';
-  if (kind === 'cover') {
-    const pts = ['50% 42%', '32% 38%', '68% 38%', '38% 62%', '62% 62%'];
-    kbOrigin = pts[pfKbStep % pts.length];
-    kbCls = (pfKbStep % 2) ? 'kb-out' : 'kb-in';
-  }
-  pfKbStep++;
-  inEl.className = `pf-layer ${kbCls}`;
-  inEl.style.setProperty('--pf-kb-d', `${kbDur}s`);
-  inEl.style.setProperty('--pf-kb-o', kbOrigin);
-  void inEl.offsetWidth;
-  inEl.classList.add('active');
-  outEl.classList.remove('active');
-  outEl.classList.add('leaving');
-  clearTimeout(pfClearT);
-  pfClearT = setTimeout(() => { pfClearT = 0; if (gen === pfRenderGen && outEl) { outEl.innerHTML = ''; outEl.className = 'pf-layer'; outEl.removeAttribute('style'); } }, 1350);
-  pfActiveSlot = nextSlot;
-  pfRenderSlideMeta({ ...sl, items: okPairs.map(x => x.p) });
-  pfSyncControls();
-
-  // Rolling 5-photo RAM prefetch: every 2nd advance (e.g. at slide 3 of 5), warm next 5 remote photos & auto-evict old ones
-  pfPrefetchStep++;
-  if (pfSlides.length > 1) {
-    if (pfPrefetchStep === 1 || pfPrefetchStep % 2 === 0) {
-      pfPrefetchWindow(pfIdx + 1, false);
+    pfClearLayer(inEl);
+    inEl.innerHTML = html;
+    if (kind === 'fit') {
+      const cv = pfMakeBackdrop(first.res.img, sw, sh);
+      const bd = inEl.querySelector('.pf-bd');
+      if (cv && bd) bd.appendChild(cv);
     }
-    const nxt = pfSlides[(pfIdx + 1) % pfSlides.length];
-    nxt.items.forEach(p => { if (!p.remote) pfPreload(pfPhotoUrl(p)); });
+    resList.forEach(r => { if (r && r.img) r.img = null; });
+    // 慢速推拉（ImmichFrame 的 ImageZoom / ImagePan）：时长盖过停留和淡入淡出，画面一直在缓慢动
+    const kbDur = Math.max(5, Math.min(300, Number(pfSettings.interval) || 15)) + 3;
+    let kbCls = 'kb-soft', kbOrigin = '50% 50%';
+    if (kind === 'cover') {
+      const pts = ['50% 42%', '32% 38%', '68% 38%', '38% 62%', '62% 62%'];
+      kbOrigin = pts[pfKbStep % pts.length];
+      kbCls = (pfKbStep % 2) ? 'kb-out' : 'kb-in';
+    }
+    pfKbStep++;
+    inEl.className = `pf-layer ${kbCls}`;
+    inEl.style.setProperty('--pf-kb-d', `${kbDur}s`);
+    inEl.style.setProperty('--pf-kb-o', kbOrigin);
+    void inEl.offsetWidth;
+    inEl.classList.add('active');
+    outEl.classList.remove('active');
+    outEl.classList.add('leaving');
+    clearTimeout(pfClearT);
+    pfClearT = setTimeout(() => { pfClearT = 0; if (gen === pfRenderGen && outEl) pfClearLayer(outEl); }, 1350);
+    pfActiveSlot = nextSlot;
+    pfLastAdvanceAt = Date.now();
+    pfRenderSlideMeta({ ...sl, items: okPairs.map(x => x.p) });
+    pfSyncControls();
+
+    // Rolling 6-photo RAM prefetch + 24-photo metadata lookahead for smart collage
+    pfPrefetchStep++;
+    if (pfSlides.length > 1) {
+      if (pfPrefetchStep === 1 || pfPrefetchStep % 2 === 0) {
+        pfPrefetchWindow(pfIdx + 1, false, true);
+      }
+      const nxt = pfSlides[(pfIdx + 1) % pfSlides.length];
+      nxt.items.forEach(p => { if (!p.remote) pfPreload(pfPhotoUrl(p), 12000); });
+    }
+    pfScheduleNext();
+  } finally {
+    if (gen === pfRenderGen) pfLoading = false;
   }
-  pfScheduleNext();
 }
 function pfScheduleNext() {
   clearTimeout(pfTimer); pfTimer = 0;
@@ -11483,27 +11586,55 @@ function pfRenderAlbumDrawer() {
 }
 async function pfLoadData(keepIndex = false) {
   if (!pluginOn('photos')) return;
+  clearTimeout(pfLoadRetryT); pfLoadRetryT = 0;
   const loadGen = ++pfLoadGen;
   pfLastLoadAt = Date.now();
+  const prevPid = keepIndex ? (pfCurrentSlide()?.items?.[0]?.id || '') : '';
+  const ctl = new AbortController();
+  const to = setTimeout(() => ctl.abort(), 12000);
   try {
-    const r = await fetch('/api/home/photos', { cache: 'no-store' });
-    if (!r.ok || loadGen !== pfLoadGen || !pfOpen()) return;
+    const r = await fetch('/api/home/photos', { cache: 'no-store', signal: ctl.signal });
+    if (!r.ok || loadGen !== pfLoadGen || !pfOpen()) {
+      if (loadGen === pfLoadGen && pfOpen()) {
+        if (pfSlides.length > 1) pfScheduleNext();
+        else pfLoadRetryT = setTimeout(() => { pfLoadRetryT = 0; if (pfOpen()) pfLoadData(keepIndex); }, 15000);
+      }
+      return;
+    }
     const d = await r.json();
-    if (!d || !d.ok || loadGen !== pfLoadGen || !pfOpen()) return;
+    if (!d || !d.ok || loadGen !== pfLoadGen || !pfOpen()) {
+      if (loadGen === pfLoadGen && pfOpen()) {
+        if (pfSlides.length > 1) pfScheduleNext();
+        else pfLoadRetryT = setTimeout(() => { pfLoadRetryT = 0; if (pfOpen()) pfLoadData(keepIndex); }, 15000);
+      }
+      return;
+    }
     pfRev = Number(d.rev) || pfRev;
     pfPhotos = Array.isArray(d.photos) ? d.photos : [];
     pfAlbums = Array.isArray(d.albums) ? d.albums : [];
     if (d.settings && typeof d.settings === 'object') pfSettings = { ...pfSettings, ...d.settings };
     pfSlides = pfBuildSlides(pfPhotos, pfSettings.fit_mode, pfSettings.order);
     pfRenderAlbumDrawer();
-    if (!keepIndex) pfIdx = 0;
+    if (!keepIndex) {
+      pfIdx = 0;
+    } else if (prevPid) {
+      const keptIdx = pfSlides.findIndex(sl => sl.items && sl.items.some(x => x.id === prevPid));
+      if (keptIdx >= 0) pfIdx = keptIdx;
+    }
     pfPrefetchStep = 0;
     if (pfPhotos.some(p => p.remote)) {
-      pfPrefetchWindow(pfIdx, false);
+      pfPrefetchWindow(pfIdx, false, true);
     }
     pfUpdateHudClock();
     await pfShowSlide(pfIdx, 0, 1);
-  } catch (_) {}
+  } catch (_) {
+    if (loadGen === pfLoadGen && pfOpen()) {
+      if (pfSlides.length > 1) pfScheduleNext();
+      else pfLoadRetryT = setTimeout(() => { pfLoadRetryT = 0; if (pfOpen()) pfLoadData(keepIndex); }, 15000);
+    }
+  } finally {
+    clearTimeout(to);
+  }
 }
 function openPhotoFrame() {
   if (!pluginOn('photos')) return toast('电子相框插件已关闭');
@@ -11538,12 +11669,17 @@ function closePhotoFrame() {
   clearInterval(pfClockT); pfClockT = 0;
   clearTimeout(pfCtlT); pfCtlT = 0;
   clearTimeout(pfClearT); pfClearT = 0;
+  clearTimeout(pfMetaPollT); pfMetaPollT = 0;
+  clearTimeout(pfLoadRetryT); pfLoadRetryT = 0;
+  pfLoading = false;
   pfRenderGen++;
   pfLoadGen++;
   page.classList.remove('show', 'ctl-on', 'pf-paused');
   page.setAttribute('aria-hidden', 'true');
-  if ($('pfLayerA')) { $('pfLayerA').innerHTML = ''; $('pfLayerA').className = 'pf-layer'; }
-  if ($('pfLayerB')) { $('pfLayerB').innerHTML = ''; $('pfLayerB').className = 'pf-layer'; }
+  pfClearLayer($('pfLayerA'));
+  pfClearLayer($('pfLayerB'));
+  if (pfScratchA) { pfScratchA.width = 0; pfScratchA.height = 0; }
+  if (pfScratchB) { pfScratchB.width = 0; pfScratchB.height = 0; }
   if ($('pfAlbumDrawer')) $('pfAlbumDrawer').classList.remove('show');
   if (page.contains(document.activeElement)) document.activeElement.blur();
   syncOverlayOpenCls();
@@ -11665,13 +11801,33 @@ function handlePhotoStateSync(p) {
     const cur = pfSettings.fit_mode || 'collage';
     const nxt = PF_FIT_CYCLE[(PF_FIT_CYCLE.indexOf(cur) + 1) % PF_FIT_CYCLE.length];
     const seq = ++pfFitSeq;
+    const curPid = pfCurrentSlide()?.items?.[0]?.id || '';
     pfSettings.fit_mode = nxt;
     pfSlides = pfBuildSlides(pfPhotos, nxt, pfSettings.order);
     const saveP = fetch('/api/home/photos/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fit_mode: nxt }) })
       .then(async r => (r.ok ? await r.json() : null))
       .then(d => { if (seq === pfFitSeq && d && d.ok && d.rev) pfRev = Number(d.rev) || pfRev; })
       .catch(() => {});
-    await pfShowSlide(0, 0, 1);
+    let targetIdx = 0;
+    if (nxt === 'collage') {
+      const pairCount = pfSlides.filter(s => s.mode === 'pair').length;
+      const curPairIdx = curPid ? pfSlides.findIndex(s => s.mode === 'pair' && s.items.some(x => x.id === curPid)) : -1;
+      const firstPairIdx = pfSlides.findIndex(s => s.mode === 'pair');
+      targetIdx = curPairIdx >= 0 ? curPairIdx : (firstPairIdx >= 0 ? firstPairIdx : 0);
+      if (pairCount > 0) {
+        toast(`智能双拼（共 ${pairCount} 组双拼）`);
+      } else if (pfPhotos.some(p => p.remote && pfPhotoOri(p) === 'unknown')) {
+        toast('智能双拼（正在识别 NAS 照片方向…）');
+        pfPrefetchWindow(0, false, true);
+      } else {
+        toast(pfIsPortraitScreen() ? '智能双拼（竖屏需至少 2 张横图或方图才会双拼）' : '智能双拼（横屏需至少 2 张竖图或方图才会双拼）');
+      }
+    } else {
+      const keptIdx = curPid ? pfSlides.findIndex(s => s.items && s.items.some(x => x.id === curPid)) : -1;
+      targetIdx = keptIdx >= 0 ? keptIdx : 0;
+      toast(`已切换：${PF_FIT_LABELS[nxt] || nxt}`);
+    }
+    await pfShowSlide(targetIdx, 0, 1);
     await saveP;
   };
   let pfFavBusy = false;

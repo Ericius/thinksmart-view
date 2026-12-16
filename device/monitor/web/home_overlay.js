@@ -286,10 +286,10 @@
   .ts-svp-single{position:relative;z-index:2;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden}
   .ts-svp-single img{max-width:100%;max-height:100%;object-fit:contain;display:block;border-radius:6px;box-shadow:0 12px 32px rgba(0,0,0,.48)}
   .ts-svp-single.cover img{width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;border-radius:0;box-shadow:none}
-  .ts-svp-pair{position:relative;z-index:2;width:100%;height:100%;padding:18px;display:flex;gap:16px;align-items:center;justify-content:center}
-  .ts-svp-pair.vertical{flex-direction:column}
-  .ts-svp-slot{flex:1 1 0;width:100%;height:100%;min-width:0;min-height:0;border-radius:16px;overflow:hidden;background:rgba(12,15,22,.6);box-shadow:0 12px 28px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.09)}
-  .ts-svp-slot img{width:100%;height:100%;object-fit:cover;display:block}
+  .ts-svp-pair{position:relative;z-index:2;width:100%;height:100%;padding:18px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:16px}
+  .ts-svp-pair.vertical{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+  .ts-svp-slot{position:relative;min-width:0;min-height:0;border-radius:16px;overflow:hidden;background:rgba(12,15,22,.6);box-shadow:0 12px 28px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.09)}
+  .ts-svp-slot img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
   @keyframes tsSvpKb{0%{transform:scale(1)}100%{transform:scale(1.05)}}
   #tsSaverLayer.on .ts-sv-photo.kb .ts-svp-layer.active img{animation:tsSvpKb 18s ease-out forwards}
   #tsSaverLayer:not(.on) .ts-sv-photo img,#tsSaverLayer.blank-dim .ts-sv-photo img{animation:none!important}
@@ -2806,16 +2806,86 @@
   const svPhotoBox = $('tsSvPhoto'), svpA = $('tsSvpA'), svpB = $('tsSvpB'), svpHud = $('tsSvpHud');
   const svpCl = $('tsSvpCl'), svpTime = $('tsSvpTime'), svpDate = $('tsSvpDate'), svpWx = $('tsSvpWx');
   const svpNt = $('tsSvpNt'), svpCap = $('tsSvpCap'), svpSub = $('tsSvpSub');
-  let svpPhotos = [], svpAlbums = [], svpSlides = [], svpIdx = 0, svpSlot = 0, svpTimer = 0, svpClearT = 0, svpGen = 0, svpStep = 0, svpActive = false, svpRetryAfter = 0;
+  let svpPhotos = [], svpAlbums = [], svpSlides = [], svpIdx = 0, svpSlot = 0, svpTimer = 0, svpClearT = 0, svpMetaT = 0, svpGen = 0, svpStep = 0, svpActive = false, svpRetryAfter = 0;
+  let svpLoading = false, svpLoadStartedAt = 0, svpLastAdvanceAt = 0;
   let svpCfg = { interval: 15, order: 'shuffle', fit_mode: 'collage', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
+  const svpInflightImgs = new Set();
   const svpUrl = p => {
     const id = (p && typeof p === 'object') ? p.id : p;
     const base = `${HOME}/api/home/photos/file/${encodeURIComponent(id)}`;
     return (p && typeof p === 'object' && !p.remote && p.size_bytes) ? `${base}?v=${encodeURIComponent(p.size_bytes)}` : base;
   };
-  const svpPreload = url => new Promise(res => { const im = new Image(); im.onload = () => res({ ok: true, w: im.naturalWidth || 0, h: im.naturalHeight || 0 }); im.onerror = () => res({ ok: false, w: 0, h: 0 }); im.src = url; });
+  const svpPreload = (url, timeoutMs = 18000) => new Promise(res => {
+    const im = new Image();
+    let done = false;
+    svpInflightImgs.add(im);
+    const fin = ok => {
+      if (done) return;
+      done = true;
+      clearTimeout(tid);
+      im.onload = null;
+      im.onerror = null;
+      svpInflightImgs.delete(im);
+      if (!ok) {
+        try { im.src = ''; } catch (_) {}
+        res({ ok: false, w: 0, h: 0 });
+      } else {
+        res({ ok: true, w: im.naturalWidth || 0, h: im.naturalHeight || 0 });
+      }
+    };
+    const tid = setTimeout(() => fin(false), timeoutMs);
+    im.onload = () => fin(true);
+    im.onerror = () => fin(false);
+    im.src = url;
+  });
+  const svpClearLayer = el => {
+    if (!el) return;
+    try { el.querySelectorAll('img').forEach(im => { im.onload = null; im.onerror = null; im.removeAttribute('src'); }); } catch (_) {}
+    el.innerHTML = '';
+    el.className = 'ts-svp-layer';
+  };
   const svpBgCss = bgc => `background:radial-gradient(ellipse at 50% 45%,${nEsc(bgc)} 0%,#0b0d14 78%,#06080d 100%)`;
-  function svpCollectRemoteIds(startIdx, maxCount = 5) {
+  function svpOri(p) {
+    if (!p) return 'unknown';
+    const o = String(p.orientation || '').toLowerCase();
+    if (o === 'landscape' || o === 'portrait' || o === 'square') return o;
+    const w = Number(p.w) || 0, h = Number(p.h) || 0;
+    if (w > 0 && h > 0) return w > h * 1.06 ? 'landscape' : (h > w * 1.06 ? 'portrait' : 'square');
+    return 'unknown';
+  }
+  function svpPairList(list) {
+    const port = root.classList.contains('ts-portrait');
+    const primaryOri = port ? 'landscape' : 'portrait';
+    const oris = list.map(svpOri);
+    const used = new Uint8Array(list.length);
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      if (used[i]) continue;
+      const o = oris[i];
+      if (o !== primaryOri && o !== 'square') {
+        used[i] = 1;
+        out.push({ mode: 'auto', items: [list[i]] });
+        continue;
+      }
+      let partner = -1, fallback = -1;
+      for (let j = i + 1; j < list.length; j++) {
+        if (used[j]) continue;
+        const oj = oris[j];
+        if (oj === o) { partner = j; break; }
+        if (fallback < 0 && (oj === primaryOri || oj === 'square')) fallback = j;
+      }
+      const pick = partner >= 0 ? partner : fallback;
+      if (pick >= 0) {
+        used[i] = 1; used[pick] = 1;
+        out.push({ mode: 'pair', vertical: port, items: [list[i], list[pick]] });
+      } else {
+        used[i] = 1;
+        out.push({ mode: 'auto', items: [list[i]] });
+      }
+    }
+    return out;
+  }
+  function svpCollectRemoteIds(startIdx, maxCount = 24) {
     const ids = [], seen = new Set(), n = svpSlides.length;
     if (!n) return ids;
     for (let off = 0; off < n && ids.length < maxCount; off++) {
@@ -2832,27 +2902,19 @@
     for (let i = svpIdx + 1; i < svpSlides.length; i++) {
       for (const p of (svpSlides[i].items || [])) remPhotos.push(p);
     }
-    const port = root.classList.contains('ts-portrait');
-    const tail = [];
-    let pend = null;
-    for (const p of remPhotos) {
-      const wantPair = port ? (p.orientation === 'landscape') : (p.orientation === 'portrait');
-      if (wantPair) {
-        if (pend) { tail.push({ mode: 'pair', vertical: port, items: [pend, p] }); pend = null; }
-        else pend = p;
-      } else tail.push({ mode: 'blur', items: [p] });
-    }
-    if (pend) tail.push({ mode: 'blur', items: [pend] });
-    svpSlides = svpSlides.slice(0, svpIdx + 1).concat(tail);
+    svpSlides = svpSlides.slice(0, svpIdx + 1).concat(svpPairList(remPhotos));
   }
-  async function svpPrefetch(startIdx, waitFirst = false) {
-    const ids = svpCollectRemoteIds(startIdx, 5);
+  async function svpPrefetch(startIdx, waitFirst = false, followUp = true) {
+    const ids = svpCollectRemoteIds(startIdx, 24);
     if (!ids.length) return;
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 10000);
     try {
       const r = await fetch(`${HOME}/api/home/photos/prefetch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids, wait_first: !!waitFirst }),
+        signal: ctl.signal,
       });
       if (!r || !r.ok || typeof r.json !== 'function') return;
       const d = await r.json();
@@ -2864,12 +2926,21 @@
           if (m.w) p.w = m.w;
           if (m.h) p.h = m.h;
           if (m.orientation && p.orientation !== m.orientation) { p.orientation = m.orientation; oriChanged = true; }
-          if (m.bg_color) p.bg_color = m.bg_color;
+          if (m.bg_color && m.bg_color !== '#12151f') p.bg_color = m.bg_color;
           if (m.taken_at && !p.taken_at) p.taken_at = m.taken_at;
         }
         if (oriChanged) svpRebuildFutureSlides();
       }
-    } catch (_) {}
+      if (followUp && svpActive && saverShown && svPhase === 'saver' && d && Number(d.unknown_count) > 0 && !svpMetaT) {
+        svpMetaT = setTimeout(() => {
+          svpMetaT = 0;
+          if (svpActive && saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim')) svpPrefetch(svpIdx + 1, false, false);
+        }, 2600);
+      }
+    } catch (_) {
+    } finally {
+      clearTimeout(to);
+    }
   }
   function svpShuffle(arr) {
     const out = arr.slice();
@@ -2879,28 +2950,19 @@
   function svpBuildSlides() {
     const src = svpCfg.order === 'shuffle' ? svpShuffle(svpPhotos) : svpPhotos.slice();
     if (svpCfg.fit_mode !== 'collage') return src.map(p => ({ mode: svpCfg.fit_mode, items: [p] }));
-    const port = root.classList.contains('ts-portrait');
-    const out = [];
-    let pend = null;
-    for (const p of src) {
-      const wantPair = port ? (p.orientation === 'landscape') : (p.orientation === 'portrait');
-      if (wantPair) {
-        if (pend) { out.push({ mode: 'pair', vertical: port, items: [pend, p] }); pend = null; }
-        else pend = p;
-      } else out.push({ mode: 'blur', items: [p] });
-    }
-    if (pend) out.push({ mode: 'blur', items: [pend] });
-    return out;
+    return svpPairList(src);
   }
   function svpStop(clearDom = false) {
     clearTimeout(svpTimer); svpTimer = 0;
     clearTimeout(svpClearT); svpClearT = 0;
+    clearTimeout(svpMetaT); svpMetaT = 0;
+    svpLoading = false;
     svpGen++;
     svpActive = false;
     svpRetryAfter = 0;
     if (clearDom) {
-      if (svpA) { svpA.innerHTML = ''; svpA.className = 'ts-svp-layer'; }
-      if (svpB) { svpB.innerHTML = ''; svpB.className = 'ts-svp-layer'; }
+      svpClearLayer(svpA);
+      svpClearLayer(svpB);
     }
   }
   function svpUpdateHud(d) {
@@ -2916,10 +2978,11 @@
   async function svpShow(index, skipTry = 0) {
     clearTimeout(svpTimer); svpTimer = 0;
     if (!svpSlides.length || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) {
+      svpLoading = false;
       if (!svpSlides.length) svEl.classList.remove('has-photos');
       return;
     }
-    if (index >= svpSlides.length && svpCfg.fit_mode === 'collage' && svpPhotos.length > 1) {
+    if (index >= svpSlides.length && svpPhotos.length > 1 && (svpCfg.fit_mode === 'collage' || svpCfg.order === 'shuffle')) {
       svpSlides = svpBuildSlides();
       index = 0;
     }
@@ -2927,74 +2990,91 @@
     if (svPhotoBox) svPhotoBox.classList.toggle('kb', !!svpCfg.ken_burns);
     svpIdx = ((index % svpSlides.length) + svpSlides.length) % svpSlides.length;
     const sl = svpSlides[svpIdx], gen = ++svpGen;
-    const urls = sl.items.map(p => svpUrl(p));
-    const resList = await Promise.all(urls.map(svpPreload));
-    if (gen !== svpGen || !saverShown || svStyleNow() !== 'photo' || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) return;
-    let learnedOri = false;
-    resList.forEach((lr, i) => {
-      const p = sl.items[i];
-      if (lr && lr.ok && lr.w > 0 && lr.h > 0 && p && (!p.w || p.orientation === 'unknown')) {
-        p.w = lr.w; p.h = lr.h;
-        p.orientation = lr.w > lr.h * 1.06 ? 'landscape' : (lr.h > lr.w * 1.06 ? 'portrait' : 'square');
-        learnedOri = true;
+    svpLoading = true;
+    svpLoadStartedAt = Date.now();
+    try {
+      const urls = sl.items.map(p => svpUrl(p));
+      const resList = await Promise.all(urls.map(u => svpPreload(u, 18000)));
+      if (gen !== svpGen || !saverShown || svStyleNow() !== 'photo' || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) return;
+      let learnedOri = false;
+      resList.forEach((lr, i) => {
+        const p = sl.items[i];
+        if (lr && lr.ok && lr.w > 0 && lr.h > 0 && p && (!p.w || p.orientation === 'unknown')) {
+          p.w = lr.w; p.h = lr.h;
+          p.orientation = lr.w > lr.h * 1.06 ? 'landscape' : (lr.h > lr.w * 1.06 ? 'portrait' : 'square');
+          learnedOri = true;
+        }
+      });
+      if (learnedOri) svpRebuildFutureSlides();
+      const okPairs = sl.items.map((p, i) => ({ p, u: urls[i], res: resList[i], ok: !!(resList[i] && resList[i].ok) })).filter(x => x.ok);
+      if (!okPairs.length) {
+        if (svpSlides.length > 1 && skipTry < Math.min(4, svpSlides.length - 1)) return svpShow(svpIdx + 1, skipTry + 1);
+        svpActive = false;
+        svpRetryAfter = Date.now() + 30000;
+        svEl.classList.remove('has-photos');
+        if (saverShown && svStyleNow() === 'photo' && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
+          svpTimer = setTimeout(() => { svpTimer = 0; svpStart(true); }, 30000);
+        }
+        return;
       }
-    });
-    if (learnedOri) svpRebuildFutureSlides();
-    const okPairs = sl.items.map((p, i) => ({ p, u: urls[i], ok: !!(resList[i] && resList[i].ok) })).filter(x => x.ok);
-    if (!okPairs.length) {
-      if (svpSlides.length > 1 && skipTry < Math.min(4, svpSlides.length - 1)) return svpShow(svpIdx + 1, skipTry + 1);
-      svpActive = false;
-      svpRetryAfter = Date.now() + 30000;
-      svEl.classList.remove('has-photos');
-      if (saverShown && svStyleNow() === 'photo' && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
-        svpTimer = setTimeout(() => { svpTimer = 0; svpStart(true); }, 30000);
+      const ns = svpSlot ? 0 : 1, inEl = ns ? svpB : svpA, outEl = ns ? svpA : svpB;
+      const bgc = okPairs[0].p.bg_color || '#10131c';
+      const port = root.classList.contains('ts-portrait');
+      const sw = port ? (window.innerHeight || 800) : (window.innerWidth || 1280);
+      const sh = port ? (window.innerWidth || 1280) : (window.innerHeight || 800);
+      let kind = (sl.mode === 'pair' && okPairs.length === 2) ? 'pair' : (sl.mode === 'cover' ? 'cover' : (sl.mode === 'blur' ? 'blur' : 'auto'));
+      if (kind === 'auto') {
+        const pw = okPairs[0].res.w || okPairs[0].p.w || 0, ph = okPairs[0].res.h || okPairs[0].p.h || 0;
+        const crop = (pw > 0 && ph > 0) ? 1 - Math.min((pw / ph) / (sw / sh), (sw / sh) / (pw / ph)) : 1;
+        kind = crop <= 0.07 ? 'cover' : 'blur';
       }
-      return;
-    }
-    const ns = svpSlot ? 0 : 1, inEl = ns ? svpB : svpA, outEl = ns ? svpA : svpB;
-    const bgc = okPairs[0].p.bg_color || '#10131c';
-    if (sl.mode === 'pair' && okPairs.length === 2) {
-      inEl.innerHTML = `<div class="ts-svp-bg" style="${svpBgCss(bgc)}"></div>`
-        + `<div class="ts-svp-pair${sl.vertical ? ' vertical' : ''}"><div class="ts-svp-slot"><img src="${nEsc(okPairs[0].u)}" alt=""></div><div class="ts-svp-slot"><img src="${nEsc(okPairs[1].u)}" alt=""></div></div>`;
-    } else if (sl.mode === 'cover') {
-      inEl.innerHTML = `<div class="ts-svp-single cover" style="background:${nEsc(bgc)}"><img src="${nEsc(okPairs[0].u)}" alt=""></div>`;
-    } else {
-      inEl.innerHTML = `<div class="ts-svp-bg" style="${svpBgCss(bgc)}"></div>`
-        + `<div class="ts-svp-single"><img src="${nEsc(okPairs[0].u)}" alt=""></div>`;
-    }
-    inEl.className = 'ts-svp-layer';
-    void inEl.offsetWidth;
-    inEl.classList.add('active');
-    outEl.className = 'ts-svp-layer leaving';
-    clearTimeout(svpClearT);
-    svpClearT = setTimeout(() => { svpClearT = 0; if (gen === svpGen && outEl) { outEl.innerHTML = ''; outEl.className = 'ts-svp-layer'; } }, 950);
-    svpSlot = ns;
-    if (svpCap && svpSub) {
-      if (svpCfg.show_caption) {
-        const shownItems = okPairs.map(x => x.p);
-        const caps = shownItems.map(p => (p.caption || '').trim()).filter(Boolean);
-        const dates = shownItems.map(p => (p.taken_at || '').trim()).filter(Boolean);
-        const alb = svpAlbums.find(a => a.id === shownItems[0].album);
-        const parts = [];
-        if (dates.length) parts.push(dates[0].replace(/^(\d{4})-(\d{2}).*/, '$1年$2月'));
-        if (alb && alb.name) parts.push(alb.name);
-        if (shownItems.length === 2) parts.push('双拼');
-        svpCap.textContent = caps.join(' · ');
-        const subTxt = parts.join(' · ');
-        svpSub.hidden = !subTxt;
-        svpSub.textContent = subTxt;
+      svpClearLayer(inEl);
+      if (kind === 'pair') {
+        inEl.innerHTML = `<div class="ts-svp-bg" style="${svpBgCss(bgc)}"></div>`
+          + `<div class="ts-svp-pair${sl.vertical ? ' vertical' : ''}"><div class="ts-svp-slot"><img src="${nEsc(okPairs[0].u)}" alt=""></div><div class="ts-svp-slot"><img src="${nEsc(okPairs[1].u)}" alt=""></div></div>`;
+      } else if (kind === 'cover') {
+        inEl.innerHTML = `<div class="ts-svp-single cover" style="background:${nEsc(bgc)}"><img src="${nEsc(okPairs[0].u)}" alt=""></div>`;
       } else {
-        svpCap.textContent = '';
-        svpSub.hidden = true;
+        inEl.innerHTML = `<div class="ts-svp-bg" style="${svpBgCss(bgc)}"></div>`
+          + `<div class="ts-svp-single"><img src="${nEsc(okPairs[0].u)}" alt=""></div>`;
       }
-    }
-    svpStep++;
-    if (svpSlides.length > 1) {
-      if (svpStep === 1 || svpStep % 2 === 0) svpPrefetch(svpIdx + 1, false);
-      svpSlides[(svpIdx + 1) % svpSlides.length].items.forEach(p => { if (!p.remote) svpPreload(svpUrl(p)); });
-    }
-    if (svpSlides.length > 1 && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
-      svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000);
+      inEl.className = 'ts-svp-layer';
+      void inEl.offsetWidth;
+      inEl.classList.add('active');
+      outEl.className = 'ts-svp-layer leaving';
+      clearTimeout(svpClearT);
+      svpClearT = setTimeout(() => { svpClearT = 0; if (gen === svpGen && outEl) svpClearLayer(outEl); }, 950);
+      svpSlot = ns;
+      svpLastAdvanceAt = Date.now();
+      if (svpCap && svpSub) {
+        if (svpCfg.show_caption) {
+          const shownItems = okPairs.map(x => x.p);
+          const caps = shownItems.map(p => (p.caption || '').trim()).filter(Boolean);
+          const dates = shownItems.map(p => (p.taken_at || '').trim()).filter(Boolean);
+          const alb = svpAlbums.find(a => a.id === shownItems[0].album);
+          const parts = [];
+          if (dates.length) parts.push(dates[0].replace(/^(\d{4})-(\d{2}).*/, '$1年$2月'));
+          if (alb && alb.name) parts.push(alb.name);
+          if (shownItems.length === 2) parts.push('双拼');
+          svpCap.textContent = caps.join(' · ');
+          const subTxt = parts.join(' · ');
+          svpSub.hidden = !subTxt;
+          svpSub.textContent = subTxt;
+        } else {
+          svpCap.textContent = '';
+          svpSub.hidden = true;
+        }
+      }
+      svpStep++;
+      if (svpSlides.length > 1) {
+        if (svpStep === 1 || svpStep % 2 === 0) svpPrefetch(svpIdx + 1, false, true);
+        svpSlides[(svpIdx + 1) % svpSlides.length].items.forEach(p => { if (!p.remote) svpPreload(svpUrl(p), 12000); });
+      }
+      if (svpSlides.length > 1 && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
+        svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000);
+      }
+    } finally {
+      if (gen === svpGen) svpLoading = false;
     }
   }
   async function svpStart(forceReload = false) {
@@ -3014,22 +3094,24 @@
     if (forceReload) svpRetryAfter = 0;
     svpActive = true;
     const gen = ++svpGen;
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 12000);
     try {
-      const r = await fetch(`${HOME}/api/home/photos`, { cache: 'no-store' });
+      const r = await fetch(`${HOME}/api/home/photos`, { cache: 'no-store', signal: ctl.signal });
       if (!r || !r.ok || typeof r.json !== 'function') {
-        if (gen === svpGen) { svpActive = false; svpRetryAfter = Date.now() + 30000; }
+        if (gen === svpGen) { svpActive = false; svpRetryAfter = Date.now() + 15000; }
         return;
       }
       const d = await r.json();
       if (gen !== svpGen) return;
-      if (!d || !d.ok) { svpActive = false; svpRetryAfter = Date.now() + 30000; return; }
+      if (!d || !d.ok) { svpActive = false; svpRetryAfter = Date.now() + 15000; return; }
       svpPhotos = Array.isArray(d.photos) ? d.photos : [];
       svpAlbums = Array.isArray(d.albums) ? d.albums : [];
       if (d.settings && typeof d.settings === 'object') svpCfg = Object.assign(svpCfg, d.settings);
       svpSlides = svpBuildSlides();
       svpStep = 0;
       if (!saverShown || svStyleNow() !== 'photo' || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) { svpActive = false; return; }
-      if (svpPhotos.some(p => p.remote)) svpPrefetch(0, false);
+      if (svpPhotos.some(p => p.remote)) svpPrefetch(0, false, true);
       svpUpdateHud(new Date());
       if (svpSlides.length) {
         svpRetryAfter = 0;
@@ -3041,7 +3123,9 @@
         svEl.classList.remove('has-photos');
       }
     } catch (_) {
-      if (gen === svpGen) { svpActive = false; svpRetryAfter = Date.now() + 30000; }
+      if (gen === svpGen) { svpActive = false; svpRetryAfter = Date.now() + 15000; }
+    } finally {
+      clearTimeout(to);
     }
   }
   const svStyleNow = () => {
@@ -3137,8 +3221,20 @@
     svRenderFoot(d);
     if (sty === 'photo') {
       svpUpdateHud(d);
-      if (saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && (snap || (!svpActive && Date.now() >= svpRetryAfter))) {
-        svpStart(snap);
+      if (saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim')) {
+        if (snap || (!svpActive && Date.now() >= svpRetryAfter)) {
+          svpStart(snap);
+        } else if (svpActive && svpSlides.length > 1 && !document.hidden) {
+          const ivMs = Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000;
+          const nowMs = Date.now();
+          if (svpLoading && svpLoadStartedAt && (nowMs - svpLoadStartedAt) > 25000) {
+            svpLoading = false;
+            svpShow(svpIdx + 1);
+          } else if (!svpTimer && !svpLoading) {
+            if (svpLastAdvanceAt && (nowMs - svpLastAdvanceAt) >= ivMs) svpShow(svpIdx + 1);
+            else svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, ivMs);
+          }
+        }
       }
     }
     const minSlot = Math.floor(d.getTime() / 180000);     // 每 3 分钟整体挪几个像素
@@ -3347,7 +3443,7 @@
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && saverShown) {
-      svRenderClock(true);
+      svRenderClock(svStyleNow() !== 'photo' || !svpActive);
       svScheduleTick();
     }
   });
