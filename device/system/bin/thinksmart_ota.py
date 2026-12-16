@@ -72,6 +72,7 @@ _PROTECTED_PREFIXES = (
     '/var/lib/musegadget-storage/',
     '/var/lib/musegadget-space/',
     '/opt/musegadget/',
+    '/opt/thinksmart-study-local/',
     '/etc/systemd/system/musegadget.service.d/',
     '/home/ubuntu/.config/thinksmart-',
     '/home/ubuntu/.local/share/thinksmart-client/',
@@ -546,6 +547,8 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
     add_tree('intercom', dev_dir / 'intercom/web', '/usr/local/share/thinksmart-intercom', 'root')
 
     add_file('study', dev_dir / 'study/thinksmart-study.py', '/usr/local/bin/thinksmart-study.py', 'root', 0o755)
+    add_file('study', dev_dir / 'study/thinksmart_study_local.py', '/usr/local/bin/thinksmart_study_local.py', 'root', 0o644)
+    add_file('study', dev_dir / 'study/thinksmart_study_worker.py', '/usr/local/bin/thinksmart_study_worker.py', 'root', 0o755)
     add_tree('study', dev_dir / 'study/web', '/usr/local/share/thinksmart-study', 'root')
 
     add_file('tutor', dev_dir / 'tutor/thinksmart-tutor.py', '/usr/local/bin/thinksmart-tutor.py', 'root', 0o755)
@@ -721,11 +724,12 @@ def validate_ota_payload(body: object) -> tuple[dict[str, object] | None, str | 
     action = str(body.get('action') or '').strip().lower()
     if action not in (
         'status', 'config', 'check', 'apply', 'rollback',
-        'deps-check', 'deps-repair', 'clash-status', 'clash-install', 'components-check',
+        'deps-check', 'deps-repair', 'clash-status', 'clash-install', 'clash-uninstall', 'components-check',
         'clash-sub-status', 'clash-sub-import', 'clash-sub-rollback',
+        'study-local-status', 'study-local-install', 'study-local-uninstall',
     ):
         return None, f'不支持的 OTA 操作: {action or "empty"}'
-    if action in ('clash-sub-status', 'clash-sub-rollback'):
+    if action in ('clash-sub-status', 'clash-sub-rollback', 'clash-uninstall', 'study-local-status', 'study-local-uninstall'):
         return {'action': action}, None
     if action == 'clash-sub-import':
         mode = str(body.get('mode') or '').strip().lower()
@@ -755,14 +759,14 @@ def validate_ota_payload(body: object) -> tuple[dict[str, object] | None, str | 
                 return None, 'YAML 配置体积不能超过 2 MiB'
             out_sub['yaml_text'] = raw_y
         return out_sub, None
-    if action in ('deps-repair', 'clash-install', 'components-check'):
+    if action in ('deps-repair', 'clash-install', 'study-local-install', 'components-check'):
         px, px_err = _validate_aux_proxy_url(body.get('proxy_url'))
         if px_err:
             return None, px_err
         out: dict[str, object] = {'action': action}
         if px:
             out['proxy_url'] = px
-        if action == 'clash-install':
+        if action in ('clash-install', 'study-local-install'):
             if 'force' in body and not isinstance(body.get('force'), bool):
                 return None, 'force 必须是布尔值'
             out['force'] = bool(body.get('force'))
@@ -830,7 +834,7 @@ def _run_direct_ctl_sync(payload: dict, timeout: float = 45.0) -> dict:
             args.append(str(payload['backup']))
     elif action == 'config':
         args.extend(['config', json.dumps(payload.get('config') or {}, ensure_ascii=False)])
-    elif action in ('deps-check', 'clash-status', 'clash-sub-status', 'clash-sub-rollback'):
+    elif action in ('deps-check', 'clash-status', 'clash-uninstall', 'clash-sub-status', 'clash-sub-rollback', 'study-local-status', 'study-local-uninstall'):
         args.append(action)
     elif action == 'clash-sub-import':
         args.extend(['clash-sub-import', '--stdin'])
@@ -838,8 +842,8 @@ def _run_direct_ctl_sync(payload: dict, timeout: float = 45.0) -> dict:
         args.append('deps-repair')
         if payload.get('proxy_url'):
             args.extend(['--proxy', str(payload['proxy_url'])])
-    elif action == 'clash-install':
-        args.append('clash-install')
+    elif action in ('clash-install', 'study-local-install'):
+        args.append(action)
         if payload.get('proxy_url'):
             args.extend(['--proxy', str(payload['proxy_url'])])
         if payload.get('force'):

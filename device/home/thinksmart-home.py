@@ -10063,7 +10063,7 @@ def make_app(inbox=None, countdowns=None):
                                 _forget_state()
                     # 2. Ultra-lightweight 30s watcher: any raw image copied to photos/import/ or photos/ is auto-oriented & compressed to native WebP
                     with contextlib.suppress(Exception):
-                        if _ts_photos.has_local_inbox_files(STATE):
+                        if await _photo_bg_io(lambda: _ts_photos.has_local_inbox_files(STATE)):
                             imp = await _photo_bg_io(lambda: _ts_photos.ingest_local_inbox(STATE))
                             if imp.get('imported'):
                                 _forget_state()

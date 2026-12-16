@@ -363,13 +363,8 @@ proxy-groups:
                 ph._build_webdav_base_url({'host': 'http://192.168.50.10:badport', 'path': '/'})
 
             # 2) XML DOCTYPE rejected in _webdav_propfind
-            fake_resp = mock.MagicMock()
-            fake_resp.read.return_value = b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "boom">]><d:multistatus xmlns:d="DAV:"/>'
-            fake_resp.__enter__.return_value = fake_resp
-            fake_resp.__exit__.return_value = False
-            fake_opener = mock.Mock()
-            fake_opener.open.return_value = fake_resp
-            with mock.patch.object(ph, '_webdav_opener', return_value=fake_opener):
+            xxe_xml = b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "boom">]><d:multistatus xmlns:d="DAV:"/>'
+            with mock.patch.object(ph, '_webdav_request', return_value=(207, xxe_xml, False)):
                 with self.assertRaises(ph.PhotoError):
                     ph._webdav_propfind('http://192.168.50.10:5005/', {'host': 'http://192.168.50.10:5005'})
 

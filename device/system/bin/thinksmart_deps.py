@@ -50,6 +50,15 @@ TRUSTED_DOWNLOAD_HOSTS = frozenset({
 
 MIHOMO_RELEASES_API = 'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest'
 MUSE_SDK_COMMIT_API = 'https://api.github.com/repos/facebookincubator/muse-gadget-sdk/commits/main'
+STUDY_LOCAL_RELEASES_API = 'https://api.github.com/repos/fubin0478/thinksmart-view/releases?per_page=50'
+STUDY_LOCAL_DIR = '/opt/thinksmart-study-local'
+STUDY_LOCAL_ASSET_RE = re.compile(r'^thinksmart-study-local-arm64-(v[0-9A-Za-z._-]+)\.tar\.gz$')
+STUDY_LOCAL_MIN_FREE_BYTES = 400 * 1024 * 1024
+STUDY_LOCAL_MAX_TAR_BYTES = 220 * 1024 * 1024
+STUDY_LOCAL_MAX_UNPACK_BYTES = 450 * 1024 * 1024
+STUDY_LOCAL_MAX_FILES = 15000
+STUDY_LOCAL_JOB_UNIT = 'thinksmart-study-local-job.service'
+STUDY_LOCAL_STATE_FILE = 'study-local-install-state.json'
 METACUBEXD_TAR_URL = 'https://github.com/MetaCubeX/metacubexd/releases/latest/download/compressed-dist.tgz'
 COUNTRY_MMDB_URL = 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/country.mmdb'
 GEOSITE_DAT_URL = 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat'
@@ -83,6 +92,8 @@ REQUIRED_APT_SPECS: tuple[tuple[str, str], ...] = (
     ('python3-yaml', 'YAML 配置解析'),
     ('python3-ruamel.yaml', '保留注释的 YAML 读写'),
     ('python3-pil', '图片处理与封面缩略图'),
+    ('libheif1', '电子相框 iPhone HEIC 解码库'),
+    ('libheif-plugin-libde265', '电子相框 HEIC/H.265 解码插件'),
     ('weston', '触控屏 Wayland 合成器'),
     ('gir1.2-webkit2-4.1', '大屏 WebKit 渲染引擎'),
     ('wireplumber', 'PipeWire 音频策略管理'),
@@ -392,6 +403,7 @@ def download_trusted_https(
     headers: dict[str, str] | None = None,
     timeout: int = 25,
     total_timeout: int = 180,
+    progress_cb=None,
 ) -> bytes:
     """Download from a trusted GitHub HTTPS URL with redirect, size, and timeout guards."""
     if not is_trusted_download_url(url):
@@ -431,6 +443,7 @@ def download_trusted_https(
                 read_chunk = getattr(resp, 'read1', resp.read)
                 total = 0
                 if dest_file is not None:
+                    last_cb_t = 0.0
                     with open(dest_file, 'wb') as out_f:
                         while True:
                             chunk = read_chunk(65536)
@@ -442,8 +455,17 @@ def download_trusted_https(
                             if total > max_bytes:
                                 raise RuntimeError('下载体积超出安全上限')
                             out_f.write(chunk)
+                            if callable(progress_cb):
+                                now_cb = time.monotonic()
+                                if (now_cb - last_cb_t) >= 2.0:
+                                    last_cb_t = now_cb
+                                    with contextlib.suppress(Exception):
+                                        progress_cb(total, content_len)
                     if total <= 0 or (content_len > 0 and total != content_len):
                         raise RuntimeError('文件下载不完整')
+                    if callable(progress_cb):
+                        with contextlib.suppress(Exception):
+                            progress_cb(total, content_len)
                     return b''
                 buf = bytearray()
                 while True:
@@ -890,6 +912,8 @@ def _parse_sha256sums(text: str) -> dict[str, str]:
             fname = posixpath.basename(parts[1].lstrip('*'))
             if fname:
                 out[fname] = parts[0].lower()
+        elif len(parts) == 1 and _SHA256_RE.fullmatch(parts[0]) and '' not in out:
+            out[''] = parts[0].lower()
     return out
 
 
@@ -1291,6 +1315,7 @@ def collect_clash_status(
     job_active_fn=None,
     plugin_enabled_fn=_mihomo_plugin_enabled,
     run_cmd_fn=_run_cmd,
+    include_disk_bytes: bool = True,
 ) -> dict[str, object]:
     """Return current Clash (mihomo) core, panel, rules, service, and installer status."""
     st_dir = state_dir or _default_state_dir()
@@ -1323,9 +1348,13 @@ def collect_clash_status(
         st_dir / 'clash-install-state.json',
         unit_active=bool(job_fn('thinksmart-clash-job.service')),
     )
+    disk_bytes = _clash_reclaimable_bytes(root_prefix) if (include_disk_bytes and not inst_st.get('active')) else 0
+    has_files = bool(bin_ok or unit_ok or ui_ok or mmdb_ok or geosite_ok or disk_bytes > 0)
     return {
         'ok': True,
         'installed': bool(bin_ok and unit_ok and ui_ok),
+        'has_files': has_files,
+        'disk_bytes': disk_bytes,
         'binary_ok': bin_ok,
         'version': version,
         'unit_ok': unit_ok,
@@ -1340,6 +1369,171 @@ def collect_clash_status(
         'plugin_enabled': plg_on,
         'installing': inst_st,
     }
+
+
+_CLASH_DATA_FILES = (
+    'country.mmdb', 'Country.mmdb',
+    'geosite.dat', 'GeoSite.dat',
+    'geoip.dat', 'GeoIP.dat',
+    'cache.db', 'cache.db-wal', 'cache.db-shm',
+)
+
+
+def _unmask_mihomo_unit_if_devnull(root_prefix: str = '') -> None:
+    unit_p = _resolve_path('/etc/systemd/system/mihomo.service', root_prefix)
+    if unit_p.is_symlink():
+        with contextlib.suppress(OSError):
+            if os.readlink(unit_p) == '/dev/null':
+                unit_p.unlink()
+
+
+def _clash_reclaimable_bytes(root_prefix: str = '') -> int:
+    """Measure reclaimable disk bytes occupied by Clash core, UI, and GeoIP/cache files (excludes user configs)."""
+    total = 0
+    for bp_s in ('/usr/bin/mihomo', '/usr/local/bin/mihomo'):
+        bp = _resolve_path(bp_s, root_prefix)
+        with contextlib.suppress(OSError):
+            if not bp.is_symlink() and bp.is_file():
+                total += int(bp.lstat().st_size)
+    etc_m = _resolve_path('/etc/mihomo', root_prefix)
+    if etc_m.is_dir() and not etc_m.is_symlink():
+        total += _dir_tree_bytes(etc_m / 'ui')
+        seen_inodes: set[tuple[int, int]] = set()
+        for fn in _CLASH_DATA_FILES:
+            fp = etc_m / fn
+            with contextlib.suppress(OSError):
+                st = fp.lstat()
+                if stat.S_ISREG(st.st_mode):
+                    key = (st.st_dev, st.st_ino)
+                    if key not in seen_inodes:
+                        seen_inodes.add(key)
+                        total += int(st.st_size)
+    return total
+
+
+def run_clash_uninstall(
+    *,
+    state_dir: Path | None = None,
+    root_prefix: str = '',
+    run_cmd_fn=_run_cmd,
+    unit_active_fn=_default_unit_active,
+    unit_enabled_fn=_default_unit_enabled,
+    job_active_fn=_default_job_unit_active,
+    plugin_enabled_fn=_mihomo_plugin_enabled,
+) -> dict[str, object]:
+    """Uninstall Clash / Mihomo binary, MetaCubeXD UI, and GeoIP rules without removing system apt deps or user configs."""
+    st_dir = state_dir or _default_state_dir()
+    st_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+    st_path = st_dir / 'clash-install-state.json'
+    if not root_prefix and job_active_fn('thinksmart-clash-job.service'):
+        return {'ok': False, 'error': 'Clash / Mihomo 正在安装中，请完成后再卸载'}
+
+    etc_m = _resolve_path('/etc/mihomo', root_prefix)
+    if etc_m.is_symlink():
+        return {'ok': False, 'error': '拒绝操作符号链接目录 /etc/mihomo'}
+
+    lock_p = st_dir / 'clash-sub.lock'
+    with open(lock_p, 'a+b') as lock_f:
+        if fcntl is not None:
+            try:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return {'ok': False, 'error': '正在处理 Clash 订阅任务，请稍候再卸载'}
+        try:
+            sc_bin = _find_tool('systemctl')
+            if sc_bin and not root_prefix and os.geteuid() == 0:
+                run_cmd_fn([sc_bin, 'disable', '--now', 'mihomo.service'], timeout=20.0)
+                for _ in range(8):
+                    if not unit_active_fn('mihomo.service'):
+                        break
+                    time.sleep(0.35)
+
+            before_bytes = _clash_reclaimable_bytes(root_prefix)
+
+            dpkg_bin = _find_tool('dpkg')
+            if dpkg_bin and not root_prefix and os.geteuid() == 0:
+                rc_q, out_q, _ = run_cmd_fn([dpkg_bin, '-s', 'mihomo'], timeout=8.0)
+                if rc_q == 0 and 'not-installed' not in (out_q or ''):
+                    env_dp = {**os.environ, 'DEBIAN_FRONTEND': 'noninteractive'}
+                    run_cmd_fn([dpkg_bin, '-r', 'mihomo'], timeout=60.0, env=env_dp)
+
+            _unmask_mihomo_unit_if_devnull(root_prefix)
+            for bp_s in (
+                '/usr/bin/mihomo',
+                '/usr/local/bin/mihomo',
+                '/etc/systemd/system/mihomo.service',
+                '/usr/lib/systemd/system/mihomo.service',
+                '/lib/systemd/system/mihomo.service',
+            ):
+                bp = _resolve_path(bp_s, root_prefix)
+                if bp.exists() and not bp.is_symlink():
+                    with contextlib.suppress(OSError):
+                        bp.unlink()
+
+            if sc_bin and not root_prefix and os.geteuid() == 0:
+                run_cmd_fn([sc_bin, 'daemon-reload'], timeout=15.0)
+                run_cmd_fn([sc_bin, 'reset-failed', 'mihomo.service'], timeout=5.0)
+
+            extra_stage_freed = 0
+            if etc_m.is_dir() and not etc_m.is_symlink():
+                ui_d = etc_m / 'ui'
+                if ui_d.exists() and not ui_d.is_symlink():
+                    shutil.rmtree(ui_d, ignore_errors=True)
+                for fn in _CLASH_DATA_FILES:
+                    fp = etc_m / fn
+                    if fp.is_symlink() or fp.is_file():
+                        with contextlib.suppress(OSError):
+                            fp.unlink()
+                with contextlib.suppress(OSError):
+                    for child in etc_m.iterdir():
+                        if child.name.startswith(('.ui.staging', '.ui.flat', '.ui.old.', '.ui-stage.')) and not child.is_symlink():
+                            extra_stage_freed += _dir_tree_bytes(child)
+                            shutil.rmtree(child, ignore_errors=True)
+
+            still_bin = any(
+                _resolve_path(bp_s, root_prefix).exists() and not _resolve_path(bp_s, root_prefix).is_symlink()
+                for bp_s in ('/usr/bin/mihomo', '/usr/local/bin/mihomo')
+            )
+            if still_bin:
+                return {'ok': False, 'error': '无法删除 mihomo 主程序，请检查文件权限或磁盘状态后重试'}
+
+            after_bytes = _clash_reclaimable_bytes(root_prefix)
+            freed_bytes = max(0, before_bytes - after_bytes) + extra_stage_freed
+
+            freed_mb = freed_bytes / (1024 * 1024)
+            msg = (
+                f'已卸载 Clash / Mihomo 内核、面板与规则库，共释放约 {freed_mb:.1f} MB 空间（节点订阅配置已保留，系统基础依赖未改动）。'
+                if freed_bytes > 0
+                else 'Clash / Mihomo 组件已清理完成。'
+            )
+            write_task_state(
+                st_path,
+                active=False,
+                state='idle',
+                step='idle',
+                progress=0,
+                finished_at=int(time.time()),
+                message=msg,
+                error='',
+            )
+            res = collect_clash_status(
+                state_dir=st_dir,
+                root_prefix=root_prefix,
+                unit_active_fn=unit_active_fn,
+                unit_enabled_fn=unit_enabled_fn,
+                job_active_fn=job_active_fn,
+                plugin_enabled_fn=plugin_enabled_fn,
+                run_cmd_fn=run_cmd_fn,
+            )
+            res['freed_bytes'] = freed_bytes
+            res['note'] = msg
+            return res
+        except Exception as exc:
+            return {'ok': False, 'error': redact_secrets(str(exc) or type(exc).__name__)[:220]}
+        finally:
+            if fcntl is not None:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
 
 def _select_mihomo_asset(release_meta: dict) -> tuple[str, str, str]:
@@ -1403,7 +1597,11 @@ def _safe_extract_ui_tar(tgz_bytes: bytes, ui_dir: Path) -> None:
             self._seen = 0
 
         def read(self, size: int = -1) -> bytes:
-            data = super().read(size)
+            rem = (max_gzip_bytes + 1) - self._seen
+            if rem <= 0:
+                raise RuntimeError('MetaCubeXD 压缩包解压后体积超出安全上限')
+            req_n = rem if (size is None or size < 0 or size > rem) else size
+            data = super().read(req_n)
             self._seen += len(data)
             if self._seen > max_gzip_bytes:
                 raise RuntimeError('MetaCubeXD 压缩包解压后体积超出安全上限')
@@ -1444,6 +1642,9 @@ def _safe_extract_ui_tar(tgz_bytes: bytes, ui_dir: Path) -> None:
                         with src_f, open(dst, 'wb') as out_f:
                             shutil.copyfileobj(src_f, out_f)
                         os.chmod(dst, 0o644)
+            # Drain remaining gzip stream to enforce gzip CRC32/ISIZE trailer verification
+            while gz_f.read(65536):
+                pass
 
         # Support either flat compressed-dist or single dist/ wrapper directory
         if not ((staging / 'index.html').is_file() or (staging / '200.html').is_file()):
@@ -1612,6 +1813,7 @@ def run_clash_install(
             else:
                 _atomic_write_bytes(_resolve_path('/usr/bin/mihomo', root_prefix), core_bytes, mode=0o755)
 
+        _unmask_mihomo_unit_if_devnull(root_prefix)
         if _find_mihomo_unit(root_prefix) is None:
             _atomic_write_text(_resolve_path('/etc/systemd/system/mihomo.service', root_prefix), MIHOMO_SYSTEMD_UNIT, mode=0o644)
 
@@ -1686,7 +1888,8 @@ def run_clash_install(
                 if pid_s.isdigit() and int(pid_s) > 1:
                     with contextlib.suppress(OSError):
                         mi_txt = Path(f'/proc/{pid_s}/mountinfo').read_text(encoding='utf-8', errors='replace')
-                        if '/run/thinksmart-admin/clash-ui' not in mi_txt:
+                        ui_lines = [ln for ln in mi_txt.splitlines() if '/run/thinksmart-admin/clash-ui' in ln]
+                        if not ui_lines or any('//deleted' in ln for ln in ui_lines):
                             need_admin_restart = True
             if need_admin_restart:
                 sd_run = _find_tool('systemd-run')
@@ -1710,10 +1913,18 @@ def run_clash_install(
 
 
 def _parse_semver_tuple(raw: str) -> tuple[int, ...] | None:
-    m = re.search(r'(\d+)\.(\d+)(?:\.(\d+))?', str(raw or ''))
-    if not m:
+    s = str(raw or '').strip()
+    if not s:
         return None
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+    # Prefer standard dotted semver (e.g. v1.19.35, 2.0.0) without grabbing stray numbers in alpha-9c8a2f / arm64-v2
+    m = re.search(r'(?:^|[^0-9A-Za-z])v?(\d+)\.(\d+)(?:\.(\d+))?', s, re.IGNORECASE)
+    if m:
+        return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+    # Fallback: anchored major-only version token (e.g. "v2", "v2-rc1")
+    m_maj = re.fullmatch(r'v?(\d+)(?:-[0-9A-Za-z._-]+)?', s, re.IGNORECASE)
+    if m_maj:
+        return (int(m_maj.group(1)), 0, 0)
+    return None
 
 
 def _is_version_newer(latest: str, current: str) -> bool:
@@ -1724,7 +1935,10 @@ def _is_version_newer(latest: str, current: str) -> bool:
     lt = _parse_semver_tuple(lat)
     ct = _parse_semver_tuple(cur)
     if lt is not None and ct is not None:
-        return lt > ct
+        if lt != ct:
+            return lt > ct
+        # Same numeric tuple: treat stable release as newer than prerelease (e.g. v1.19.35 > v1.19.35-beta.1)
+        return ('-' in cur) and ('-' not in lat)
     return lat.lstrip('vV') != cur.lstrip('vV')
 
 
@@ -1775,7 +1989,7 @@ def check_components_updates(
     checked_at = int(time.time())
 
     # 1. Clash / Mihomo latest release check
-    clash_st = collect_clash_status(state_dir=state_dir, root_prefix=root_prefix, run_cmd_fn=run_cmd_fn)
+    clash_st = collect_clash_status(state_dir=state_dir, root_prefix=root_prefix, run_cmd_fn=run_cmd_fn, include_disk_bytes=False)
     cur_clash_ver = str(clash_st.get('version') or '').strip()
     clash_base: dict[str, object] = {
         'ok': False,
@@ -1850,26 +2064,88 @@ def check_components_updates(
             res['error'] = redact_secrets(str(exc) or type(exc).__name__)[:160]
         muse_slot.append(res)
 
+    # 3. Study Local Vision Engine latest release asset check
+    sl_st = collect_study_local_status(state_dir=state_dir, root_prefix=root_prefix, include_disk_bytes=False)
+    cur_sl_ver = str(sl_st.get('version') or '').strip()
+    cur_sl_tag = str(sl_st.get('release_tag') or '').strip()
+    cur_sl_sha = str(sl_st.get('bundle_sha256') or '').strip().lower()
+    sl_base: dict[str, object] = {
+        'ok': False,
+        'installed': bool(sl_st.get('installed')),
+        'installed_version': cur_sl_ver,
+        'installed_tag': cur_sl_tag,
+        'latest_version': '',
+        'latest_tag': '',
+        'asset_name': '',
+        'asset_size': 0,
+        'update_available': False,
+        'error': '',
+    }
+    sl_slot: list[dict[str, object]] = []
+
+    def _check_study_local() -> None:
+        res = dict(sl_base)
+        try:
+            raw_rels = download_fn(
+                STUDY_LOCAL_RELEASES_API,
+                max_bytes=2 * 1024 * 1024,
+                proxy_routes=routes,
+                headers={'Accept': 'application/vnd.github+json'},
+                timeout=10,
+                total_timeout=22,
+            )
+            rels = json.loads(raw_rels.decode('utf-8'))
+            picked = _select_study_local_asset(rels if isinstance(rels, list) else [])
+            if picked is None:
+                res['ok'] = True
+                res['error'] = 'GitHub Release 尚未发布本机视觉离线包资产'
+            else:
+                tag, a_name, _a_url, a_size, sha_hex, _sha_url, a_ver = picked
+                res['ok'] = True
+                res['latest_tag'] = tag
+                res['latest_version'] = a_ver or tag
+                res['asset_name'] = a_name
+                res['asset_size'] = int(a_size or 0)
+                if res['installed']:
+                    if cur_sl_sha and sha_hex and cur_sl_sha == sha_hex.lower():
+                        res['update_available'] = False
+                    elif cur_sl_tag and tag:
+                        res['update_available'] = _is_version_newer(tag, cur_sl_tag) if tag != cur_sl_tag else False
+                    elif cur_sl_ver and a_ver:
+                        res['update_available'] = _is_version_newer(a_ver, cur_sl_ver)
+        except Exception as exc:
+            res['error'] = redact_secrets(str(exc) or type(exc).__name__)[:160]
+        sl_slot.append(res)
+
     t_c = threading.Thread(target=_check_clash, daemon=True)
     t_m = threading.Thread(target=_check_muse, daemon=True)
+    t_s = threading.Thread(target=_check_study_local, daemon=True)
     t_c.start()
     t_m.start()
+    t_s.start()
     deadline = time.monotonic() + 24.0
     t_c.join(timeout=max(0.0, deadline - time.monotonic()))
     t_m.join(timeout=max(0.0, deadline - time.monotonic()))
+    t_s.join(timeout=max(0.0, deadline - time.monotonic()))
 
     clash_info = clash_slot[0] if clash_slot else {**clash_base, 'error': '检查 Clash 版本超时，请稍后重试'}
     muse_info = muse_slot[0] if muse_slot else {**muse_base, 'error': '检查 Muse SDK 版本超时，请稍后重试'}
+    sl_info = sl_slot[0] if sl_slot else {**sl_base, 'error': '检查本机视觉引擎版本超时，请稍后重试'}
 
-    any_ok = bool(clash_info['ok'] or muse_info['ok'])
-    updates_cnt = int(bool(clash_info['update_available'])) + int(bool(muse_info['update_available']))
+    any_ok = bool(clash_info['ok'] or muse_info['ok'] or sl_info['ok'])
+    updates_cnt = (
+        int(bool(clash_info['update_available']))
+        + int(bool(muse_info['update_available']))
+        + int(bool(sl_info['update_available']))
+    )
     return {
         'ok': any_ok,
         'checked_at': checked_at,
         'updates_count': updates_cnt,
         'clash': clash_info,
         'muse': muse_info,
-        'error': '' if any_ok else (str(clash_info['error'] or muse_info['error'] or '检查组件更新失败')),
+        'study_local': sl_info,
+        'error': '' if any_ok else (str(clash_info['error'] or muse_info['error'] or sl_info['error'] or '检查组件更新失败')),
     }
 
 
@@ -2775,7 +3051,6 @@ def import_clash_subscription(
                 with contextlib.suppress(OSError):
                     fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
-
 def rollback_clash_subscription(
     *,
     state_dir: Path | None = None,
@@ -2856,3 +3131,833 @@ def rollback_clash_subscription(
             if fcntl is not None:
                 with contextlib.suppress(OSError):
                     fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
+
+# ============================== 本机学习视觉引擎（离线大模型）一键安装与卸载 ==============================
+
+def _dir_tree_bytes(path: Path) -> int:
+    """Safely measure total file bytes under a directory without following symlinks."""
+    total = 0
+    if not path.exists() or path.is_symlink():
+        return 0
+    try:
+        for root, dirs, files in os.walk(path, followlinks=False):
+            dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
+            for fn in files:
+                fp = Path(root) / fn
+                with contextlib.suppress(OSError):
+                    st = fp.lstat()
+                    if stat.S_ISREG(st.st_mode):
+                        total += int(st.st_size)
+    except OSError:
+        pass
+    return total
+
+
+def _chown_root_tree(path: Path) -> None:
+    """Ensure /opt/thinksmart-study-local is owned by root:root (read-only for ubuntu) when running as root."""
+    if os.name != 'posix' or os.geteuid() != 0:
+        return
+    with contextlib.suppress(OSError):
+        os.lchown(path, 0, 0)
+        os.chmod(path, 0o755)
+    for root, dirs, files in os.walk(path, followlinks=False):
+        with contextlib.suppress(OSError):
+            os.lchown(root, 0, 0)
+            os.chmod(root, 0o755)
+        for nm in files:
+            fp = os.path.join(root, nm)
+            with contextlib.suppress(OSError):
+                st = os.lstat(fp)
+                os.lchown(fp, 0, 0)
+                if stat.S_ISREG(st.st_mode):
+                    os.chmod(fp, 0o755 if (st.st_mode & 0o111) else 0o644)
+
+
+def _study_plugin_enabled() -> bool:
+    try:
+        import thinksmart_plugins as _tp  # type: ignore
+        return bool(_tp.is_plugin_enabled('study'))
+    except Exception:
+        return True
+
+
+def _study_local_free_bytes(base_dir: Path) -> int | None:
+    probe = base_dir
+    while not probe.exists() and probe.parent != probe:
+        probe = probe.parent
+    try:
+        return int(shutil.disk_usage(probe).free)
+    except OSError:
+        return None
+
+
+def _open_study_local_lock(st_dir: Path):
+    st_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+    lock_p = st_dir / 'study-local.lock'
+    if lock_p.is_symlink():
+        raise RuntimeError('拒绝使用符号链接锁文件')
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
+    fd = os.open(str(lock_p), flags, 0o600)
+    return os.fdopen(fd, 'a+b')
+
+
+def collect_study_local_status(
+    *,
+    state_dir: Path | None = None,
+    root_prefix: str = '',
+    job_active_fn=_default_job_unit_active,
+    plugin_enabled_fn=_study_plugin_enabled,
+    include_disk_bytes: bool = True,
+) -> dict[str, object]:
+    """Inspect on-device Study Companion local CV runtime & models (/opt/thinksmart-study-local)."""
+    st_dir = state_dir or _default_state_dir()
+    st_path = st_dir / STUDY_LOCAL_STATE_FILE
+    job_up = False if root_prefix else bool(job_active_fn(STUDY_LOCAL_JOB_UNIT))
+    installing = clear_stale_task_state(st_path, unit_active=job_up)
+    if job_up and not installing.get('active'):
+        installing['active'] = True
+        installing['state'] = 'running'
+
+    base_dir = _resolve_path(STUDY_LOCAL_DIR, root_prefix)
+    site_dir = base_dir / 'site-packages'
+    models_dir = base_dir / 'models'
+    worker_p = _resolve_path('/usr/local/bin/thinksmart_study_worker.py', root_prefix)
+
+    dir_exists = base_dir.is_dir() and not base_dir.is_symlink()
+    mp_ok = (site_dir / 'mediapipe').is_dir()
+    ort_ok = (site_dir / 'onnxruntime').is_dir()
+    face_ok = (models_dir / 'face_landmarker.task').is_file()
+    pose_full_ok = (models_dir / 'pose_landmarker_full.task').is_file()
+    pose_lite_ok = (models_dir / 'pose_landmarker_lite.task').is_file()
+    pose_ok = pose_full_ok or pose_lite_ok
+    obj_ok = (
+        ((models_dir / 'nanodet-plus-m_416.onnx').is_file() and ort_ok)
+        or ((models_dir / 'efficientdet_lite0.tflite').is_file() and mp_ok)
+    )
+    emo_ok = (
+        ((models_dir / 'enet_b0_8_va_mtl.onnx').is_file() or (models_dir / 'mbf_va_mtl.onnx').is_file())
+        and ort_ok
+    )
+    worker_ok = worker_p.is_file()
+    installed = bool(dir_exists and mp_ok and face_ok and pose_ok and worker_ok)
+    is_pro = bool(
+        installed
+        and pose_full_ok
+        and (models_dir / 'nanodet-plus-m_416.onnx').is_file()
+        and (models_dir / 'enet_b0_8_va_mtl.onnx').is_file()
+        and ort_ok
+    )
+    disk_bytes = _dir_tree_bytes(base_dir) if (dir_exists and include_disk_bytes and not installing.get('active')) else 0
+    has_any_entry = False
+    if dir_exists and not installed and not installing.get('active'):
+        if disk_bytes > 0:
+            has_any_entry = True
+        else:
+            with contextlib.suppress(OSError):
+                has_any_entry = any(base_dir.iterdir())
+    partial = bool(has_any_entry)
+
+    manifest: dict[str, object] = {}
+    man_p = base_dir / 'manifest.json'
+    if man_p.is_file() and not man_p.is_symlink():
+        with contextlib.suppress(OSError, ValueError):
+            raw_m = json.loads(man_p.read_text(encoding='utf-8'))
+            if isinstance(raw_m, dict):
+                manifest = raw_m
+
+    version = str(manifest.get('version') or ('2.0.0' if is_pro else ('1.0.0' if installed else ''))).strip()
+    release_tag = str(manifest.get('release_tag') or '').strip()
+    bundle_sha256 = str(manifest.get('bundle_sha256') or '').strip().lower()
+    free_b = _study_local_free_bytes(base_dir)
+    return {
+        'ok': True,
+        'installed': installed,
+        'partial': partial,
+        'profile': 'pro' if is_pro else ('standard' if installed else 'none'),
+        'version': version,
+        'release_tag': release_tag,
+        'bundle_sha256': bundle_sha256,
+        'dir': str(base_dir),
+        'disk_bytes': disk_bytes,
+        'free_bytes': int(free_b or 0),
+        'worker_ok': worker_ok,
+        'mediapipe_ok': mp_ok,
+        'onnxruntime_ok': ort_ok,
+        'face_ok': face_ok,
+        'pose_ok': pose_ok,
+        'object_ok': obj_ok,
+        'emotion_ok': emo_ok,
+        'plugin_enabled': bool(plugin_enabled_fn()),
+        'installing': installing,
+    }
+
+
+def _select_study_local_asset(releases: list) -> tuple[str, str, str, int, str, str, str] | None:
+    """Find the newest non-draft/non-prerelease GitHub Release carrying thinksmart-study-local-arm64-*.tar.gz."""
+    if not isinstance(releases, list):
+        return None
+    for rel in releases:
+        if not isinstance(rel, dict) or rel.get('draft') or rel.get('prerelease'):
+            continue
+        assets = rel.get('assets')
+        if not isinstance(assets, list):
+            continue
+        matched = []
+        sha_map: dict[str, str] = {}
+        sums_url = ''
+        for a in assets:
+            if not isinstance(a, dict):
+                continue
+            name = str(a.get('name') or '').strip()
+            dl_url = str(a.get('browser_download_url') or '').strip()
+            if not name or not dl_url or not is_trusted_download_url(dl_url):
+                continue
+            if name.endswith('.sha256'):
+                sha_map[name[:-len('.sha256')]] = dl_url
+            elif name.lower() in ('sha256sums', 'sha256sums.txt', 'checksums.txt'):
+                sums_url = dl_url
+            else:
+                m = STUDY_LOCAL_ASSET_RE.fullmatch(name)
+                if m:
+                    matched.append((m.group(1), name, dl_url, int(a.get('size') or 0), str(a.get('digest') or '').strip()))
+        if not matched:
+            continue
+        # Prefer highest version asset in this release
+        matched.sort(key=lambda item: _parse_semver_tuple(item[0]) or (0, 0, 0), reverse=True)
+        a_ver, a_name, a_url, a_size, a_digest = matched[0]
+        sha_hex = ''
+        if a_digest.lower().startswith('sha256:'):
+            cand = a_digest.split(':', 1)[1].strip().lower()
+            if _SHA256_RE.fullmatch(cand):
+                sha_hex = cand
+        sha_url = sha_map.get(a_name) or sums_url
+        tag = str(rel.get('tag_name') or '').strip()
+        return tag, a_name, a_url, a_size, sha_hex, sha_url, a_ver
+    return None
+
+
+def _safe_extract_study_local_tar(tar_path: Path, dest_dir: Path) -> dict[str, object]:
+    """Safely stream-extract verified study-local tarball into dest_dir with bounded gzip & strict path/link/hash guards."""
+    if dest_dir.is_symlink():
+        raise RuntimeError('拒绝解压到符号链接目标目录')
+    dest_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(dest_dir, 0o755)
+    dest_real = dest_dir.resolve()
+    file_count = 0
+    member_count = 0
+    total_bytes = 0
+    max_members = STUDY_LOCAL_MAX_FILES + 2500
+    max_gzip_bytes = STUDY_LOCAL_MAX_UNPACK_BYTES + 32 * 1024 * 1024
+    seen_paths: set[str] = set()
+
+    class _BoundedGzipFile(gzip.GzipFile):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self._seen = 0
+
+        def read(self, size: int = -1) -> bytes:
+            rem = (max_gzip_bytes + 1) - self._seen
+            if rem <= 0:
+                raise RuntimeError('离线包解压流体积超出安全上限')
+            req_n = rem if (size is None or size < 0 or size > rem) else size
+            data = super().read(req_n)
+            self._seen += len(data)
+            if self._seen > max_gzip_bytes:
+                raise RuntimeError('离线包解压流体积超出安全上限')
+            return data
+
+    with open(tar_path, 'rb') as raw_f, _BoundedGzipFile(fileobj=raw_f, mode='rb') as gz_f:
+        with tarfile.open(fileobj=gz_f, mode='r|') as tf:
+            for member in tf:
+                member_count += 1
+                if member_count > max_members:
+                    raise RuntimeError('离线包条目数量超出安全上限')
+                raw_orig = str(member.name or '')
+                if raw_orig.startswith('/') or '\\' in raw_orig or '\x00' in raw_orig:
+                    raise RuntimeError(f'离线包包含非法路径: {raw_orig[:80]}')
+                raw_name = raw_orig
+                while raw_name.startswith('./'):
+                    raw_name = raw_name[2:]
+                if not raw_name or raw_name == '.':
+                    continue
+                if raw_name.startswith('/'):
+                    raise RuntimeError(f'离线包包含绝对路径: {raw_orig[:80]}')
+                norm = posixpath.normpath(raw_name)
+                if norm in ('.', '..') or norm.startswith('../') or '/..' in norm:
+                    raise RuntimeError(f'离线包路径越界: {raw_orig[:80]}')
+                if member.issym() or member.islnk() or member.isdev() or member.isfifo() or getattr(member, 'sparse', None):
+                    raise RuntimeError(f'离线包包含不允许的链接、稀疏或特殊节点: {norm[:80]}')
+                if member.size is not None and int(member.size) < 0:
+                    raise RuntimeError(f'离线包包含非法文件大小: {norm[:80]}')
+                top = norm.split('/', 1)[0]
+                if norm == 'manifest.json':
+                    if not member.isreg():
+                        raise RuntimeError('离线包 manifest.json 必须为普通文件')
+                    if int(member.size or 0) > 256 * 1024:
+                        raise RuntimeError('离线包 manifest.json 体积异常')
+                elif top not in ('models', 'site-packages'):
+                    continue
+                target = (dest_real / norm).resolve()
+                if target != dest_real and dest_real not in target.parents:
+                    raise RuntimeError(f'离线包目标越界: {norm[:80]}')
+                if member.isdir():
+                    target.mkdir(mode=0o755, parents=True, exist_ok=True)
+                    continue
+                if not member.isreg():
+                    raise RuntimeError(f'离线包包含不支持的条目类型: {norm[:80]}')
+                if norm in seen_paths:
+                    raise RuntimeError(f'离线包包含重复文件路径: {norm[:80]}')
+                seen_paths.add(norm)
+                file_count += 1
+                if file_count > STUDY_LOCAL_MAX_FILES:
+                    raise RuntimeError('离线包文件数量超出安全上限')
+                total_bytes += int(member.size or 0)
+                if total_bytes > STUDY_LOCAL_MAX_UNPACK_BYTES:
+                    raise RuntimeError('离线包解压体积超出安全上限')
+                target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                src_f = tf.extractfile(member)
+                if src_f is None:
+                    continue
+                with src_f, open(target, 'xb') as out_f:
+                    shutil.copyfileobj(src_f, out_f, length=65536)
+                os.chmod(target, 0o755 if (member.mode & 0o111) else 0o644)
+        # Drain remaining gzip stream so CRC32/ISIZE trailer is strictly verified
+        while gz_f.read(65536):
+            pass
+
+    if not (dest_real / 'site-packages' / 'mediapipe').is_dir():
+        raise RuntimeError('离线包校验失败：缺少 mediapipe 运行库')
+    if not (dest_real / 'models' / 'face_landmarker.task').is_file():
+        raise RuntimeError('离线包校验失败：缺少 face_landmarker.task')
+    if not (
+        (dest_real / 'models' / 'pose_landmarker_full.task').is_file()
+        or (dest_real / 'models' / 'pose_landmarker_lite.task').is_file()
+    ):
+        raise RuntimeError('离线包校验失败：缺少骨骼姿态模型')
+
+    manifest: dict[str, object] = {}
+    man_p = dest_real / 'manifest.json'
+    if man_p.is_file() and not man_p.is_symlink():
+        try:
+            parsed = json.loads(man_p.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f'离线包 manifest.json 格式损坏: {exc}') from exc
+        if not isinstance(parsed, dict):
+            raise RuntimeError('离线包 manifest.json 必须为 JSON 对象')
+        manifest = parsed
+
+    model_hashes = manifest.get('model_sha256')
+    if model_hashes is not None:
+        if not isinstance(model_hashes, dict):
+            raise RuntimeError('离线包 manifest.json 的 model_sha256 格式非法')
+        for m_name, want_h in model_hashes.items():
+            if not isinstance(m_name, str) or not m_name or '/' in m_name or '\\' in m_name or '..' in m_name:
+                raise RuntimeError(f'离线包 model_sha256 包含非法模型名: {m_name!r}')
+            if not isinstance(want_h, str) or not _SHA256_RE.fullmatch(want_h.strip()):
+                raise RuntimeError(f'离线包 model_sha256 包含非法哈希值: {m_name}')
+            mp = dest_real / 'models' / m_name
+            if not mp.is_file() or mp.is_symlink():
+                raise RuntimeError(f'离线包模型缺失：{m_name}')
+            hm = hashlib.sha256()
+            with open(mp, 'rb') as mf:
+                for ch in iter(lambda: mf.read(1024 * 1024), b''):
+                    hm.update(ch)
+            if hm.hexdigest().lower() != want_h.strip().lower():
+                raise RuntimeError(f'离线包模型 SHA-256 校验失败：{m_name}')
+    return manifest
+
+
+def _stop_study_local_worker(*, root_prefix: str = '', run_cmd_fn=_run_cmd) -> None:
+    """Stop any running thinksmart_study_worker.py child (ubuntu user only) via /proc scan."""
+    _ = run_cmd_fn
+    if root_prefix or os.name != 'posix':
+        return
+    try:
+        target_uid = pwd.getpwnam('ubuntu').pw_uid
+    except KeyError:
+        return
+    my_pid = os.getpid()
+    pids: list[int] = []
+    proc_root = Path('/proc')
+    if not proc_root.is_dir():
+        return
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == my_pid:
+            continue
+        try:
+            st = entry.stat()
+            if st.st_uid != target_uid:
+                continue
+            raw_cmd = (entry / 'cmdline').read_bytes()
+        except OSError:
+            continue
+        args = [a.decode('utf-8', errors='ignore') for a in raw_cmd.split(b'\x00') if a]
+        if len(args) >= 2 and 'python' in os.path.basename(args[0]) and any(a == '/usr/local/bin/thinksmart_study_worker.py' for a in args[1:]):
+            pids.append(pid)
+    if not pids:
+        return
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.kill(pid, 15)
+    deadline = time.monotonic() + 1.5
+    while pids and time.monotonic() < deadline:
+        alive = []
+        for pid in pids:
+            try:
+                os.kill(pid, 0)
+                stat_txt = (proc_root / str(pid) / 'stat').read_text(encoding='utf-8', errors='ignore')
+                rp = stat_txt.rfind(')')
+                if rp > 0 and stat_txt[rp + 1:].strip().startswith('Z'):
+                    continue
+                alive.append(pid)
+            except (ProcessLookupError, OSError):
+                pass
+        pids = alive
+        if pids:
+            time.sleep(0.1)
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.kill(pid, 9)
+
+
+def _verify_study_local_worker(base_dir: Path, *, root_prefix: str = '') -> tuple[bool, str, dict]:
+    """Run an isolated startup/quit handshake on thinksmart_study_worker.py to prove ARM64 runtime health."""
+    if root_prefix:
+        return True, 'sandbox', {}
+    worker_p = Path('/usr/local/bin/thinksmart_study_worker.py')
+    py_bin = Path('/opt/thinksmart-addons/venv/bin/python')
+    if not worker_p.is_file() or not py_bin.is_file():
+        return False, '缺少 thinksmart_study_worker.py 或系统虚拟环境', {}
+    env = {
+        'PATH': os.environ.get('PATH', '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'),
+        'HOME': '/home/ubuntu',
+        'STUDY_LOCAL_BASE_DIR': str(base_dir),
+        'STUDY_LOCAL_SITE_DIR': str(base_dir / 'site-packages'),
+        'STUDY_LOCAL_MODELS_DIR': str(base_dir / 'models'),
+        'STUDY_LOCAL_EMOTION': '1',
+        'OMP_NUM_THREADS': '2',
+        'OPENBLAS_NUM_THREADS': '2',
+        'MALLOC_ARENA_MAX': '2',
+    }
+    pop_kw: dict[str, object] = {
+        'stdin': subprocess.PIPE,
+        'stdout': subprocess.PIPE,
+        'stderr': subprocess.PIPE,
+        'env': env,
+    }
+    if os.name == 'posix' and os.geteuid() == 0:
+        try:
+            pw = pwd.getpwnam('ubuntu')
+        except KeyError:
+            return False, '缺少 ubuntu 运行用户，拒绝以 root 执行离线视觉自检', {}
+        pop_kw['user'] = pw.pw_uid
+        pop_kw['group'] = pw.pw_gid
+        pop_kw['extra_groups'] = []
+    proc = None
+    try:
+        proc = subprocess.Popen([str(py_bin), '-B', str(worker_p)], **pop_kw)
+        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+        out_b, err_b = proc.communicate(input=b'{"cmd":"quit"}\n', timeout=30.0)
+        lines = [ln for ln in out_b.decode('utf-8', errors='replace').splitlines() if ln.strip()]
+        if not lines:
+            err_s = redact_secrets(err_b.decode('utf-8', errors='replace').strip())[:160]
+            return False, f'离线视觉自检无输出 (rc={proc.returncode}): {err_s}', {}
+        hello = json.loads(lines[0])
+        if not isinstance(hello, dict) or not hello.get('ready'):
+            return False, f'离线视觉自检握手失败: {str(hello)[:120]}', {}
+        return True, f"load={hello.get('load_ms', 0)}ms", hello.get('models') if isinstance(hello.get('models'), dict) else {}
+    except subprocess.TimeoutExpired:
+        if proc is not None and proc.poll() is None:
+            with contextlib.suppress(OSError):
+                proc.kill()
+                proc.wait(timeout=2.0)
+        return False, '离线视觉引擎自检超时（30秒）', {}
+    except Exception as exc:
+        if proc is not None and proc.poll() is None:
+            with contextlib.suppress(OSError):
+                proc.kill()
+                proc.wait(timeout=2.0)
+        return False, redact_secrets(f'离线视觉自检异常：{exc}')[:160], {}
+
+
+def _prune_study_local_temps(opt_parent: Path) -> None:
+    if not opt_parent.is_dir() or opt_parent.is_symlink():
+        return
+    with contextlib.suppress(OSError):
+        for child in opt_parent.iterdir():
+            if child.name.startswith(('.thinksmart-study-local.stage.', '.thinksmart-study-local.bak.', '.ts-study-local-dl-')) and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
+
+
+def run_study_local_install(
+    *,
+    proxy_url: str = '',
+    force: bool = False,
+    state_dir: Path | None = None,
+    root_prefix: str = '',
+    download_fn=download_trusted_https,
+    run_cmd_fn=_run_cmd,
+    selftest_fn=_verify_study_local_worker,
+    local_bundle_path: str = '',
+) -> int:
+    """Download, SHA256-verify, selftest, and atomically deploy the ARM64 study-local vision bundle."""
+    st_dir = state_dir or _default_state_dir()
+    st_path = st_dir / STUDY_LOCAL_STATE_FILE
+    started_at = int(time.time())
+    norm_px, px_err = validate_proxy_url(proxy_url)
+    if px_err:
+        write_task_state(
+            st_path,
+            active=False, state='failed', step='prepare', progress=0,
+            started_at=started_at, finished_at=int(time.time()),
+            message=f'参数校验失败：{px_err}', error=px_err,
+        )
+        return 1
+
+    base_dir = _resolve_path(STUDY_LOCAL_DIR, root_prefix)
+    opt_parent = base_dir.parent
+    allow_env_bundle = bool(root_prefix or os.geteuid() != 0 or (not os.environ.get('INVOCATION_ID') and not os.environ.get('SUDO_UID')))
+    env_bundle = os.environ.get('THINKSMART_STUDY_LOCAL_BUNDLE_FILE', '') if allow_env_bundle else ''
+    bundle_override = str(local_bundle_path or env_bundle).strip()
+
+    lock_f = None
+    try:
+        lock_f = _open_study_local_lock(st_dir)
+        if fcntl is not None:
+            try:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                write_task_state(
+                    st_path,
+                    active=False, state='failed', step='prepare', progress=0,
+                    started_at=started_at, finished_at=int(time.time()),
+                    message='已有正在进行的本机学习视觉引擎安装或卸载任务',
+                    error='已有正在进行的本机学习视觉引擎安装或卸载任务',
+                )
+                return 1
+
+        write_task_state(
+            st_path,
+            active=True, state='running', step='prepare', progress=8,
+            started_at=started_at, finished_at=0,
+            message='正在检查磁盘可用空间与下载通道…', error='',
+        )
+        if base_dir.is_symlink():
+            raise RuntimeError('拒绝向符号链接目录安装本机学习视觉引擎')
+        opt_parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        _prune_study_local_temps(opt_parent)
+
+        free_b = _study_local_free_bytes(base_dir)
+        if not root_prefix and free_b is not None and free_b < STUDY_LOCAL_MIN_FREE_BYTES:
+            free_mb = free_b / (1024 * 1024)
+            raise RuntimeError(f'设备剩余空间不足（当前可用 {free_mb:.0f} MB，安装需要至少 400 MB）')
+
+        routes = resolve_proxy_routes(norm_px)
+        release_tag = ''
+        asset_name = ''
+        asset_url = ''
+        asset_size = 0
+        want_sha = ''
+        sha_url = ''
+        asset_ver = ''
+
+        cur_manifest: dict[str, object] = {}
+        man_cur = base_dir / 'manifest.json'
+        if man_cur.is_file() and not man_cur.is_symlink():
+            with contextlib.suppress(OSError, ValueError):
+                parsed_c = json.loads(man_cur.read_text(encoding='utf-8'))
+                if isinstance(parsed_c, dict):
+                    cur_manifest = parsed_c
+
+        with tempfile.TemporaryDirectory(prefix='.ts-study-local-dl-', dir=str(opt_parent)) as dl_td:
+            dl_tar = Path(dl_td) / 'bundle.tar.gz'
+            if bundle_override:
+                src_p = Path(bundle_override)
+                if not src_p.is_file() or src_p.is_symlink():
+                    raise RuntimeError(f'指定的本地离线包不存在：{bundle_override}')
+                if src_p.stat().st_size > STUDY_LOCAL_MAX_TAR_BYTES:
+                    raise RuntimeError('指定的本地离线包体积超出安全上限')
+                write_task_state(
+                    st_path,
+                    active=True, state='running', step='download', progress=45,
+                    message=f'正在读取本地离线包 {src_p.name}…',
+                )
+                shutil.copy2(src_p, dl_tar)
+                asset_name = src_p.name
+                sha_side = src_p.with_name(src_p.name + '.sha256')
+                if sha_side.is_file() and not sha_side.is_symlink():
+                    s_map = _parse_sha256sums(sha_side.read_text(encoding='utf-8', errors='ignore'))
+                    want_sha = s_map.get(src_p.name) or s_map.get('') or next(iter(s_map.values()), '')
+                    if not want_sha or not _SHA256_RE.fullmatch(want_sha):
+                        raise RuntimeError(f'本地校验文件格式无效：{sha_side.name}')
+            else:
+                write_task_state(
+                    st_path,
+                    active=True, state='running', step='fetch_meta', progress=18,
+                    message='正在查询 GitHub Release 最新本机视觉离线包…',
+                )
+                raw_rels = download_fn(
+                    STUDY_LOCAL_RELEASES_API,
+                    max_bytes=2 * 1024 * 1024,
+                    proxy_routes=routes,
+                    headers={'Accept': 'application/vnd.github+json'},
+                    timeout=18,
+                    total_timeout=45,
+                )
+                rels = json.loads(raw_rels.decode('utf-8'))
+                picked = _select_study_local_asset(rels if isinstance(rels, list) else [])
+                if picked is None:
+                    raise RuntimeError('GitHub Release 中尚未找到 ARM64 本机学习视觉离线包（thinksmart-study-local-arm64-*.tar.gz）')
+                release_tag, asset_name, asset_url, asset_size, want_sha, sha_url, asset_ver = picked
+                if not want_sha and sha_url:
+                    raw_sha = download_fn(
+                        sha_url,
+                        max_bytes=256 * 1024,
+                        proxy_routes=routes,
+                        timeout=15,
+                        total_timeout=35,
+                    ).decode('utf-8', errors='ignore')
+                    s_map = _parse_sha256sums(raw_sha)
+                    want_sha = s_map.get(asset_name) or (s_map.get('') or next(iter(s_map.values()), '') if sha_url.endswith('.sha256') else '')
+                if not want_sha or not _SHA256_RE.fullmatch(want_sha):
+                    raise RuntimeError('GitHub Release 缺少有效的 SHA-256 校验值，已拒绝安装')
+
+                # Honor force=False: skip re-downloading ~84 MB if the exact verified SHA-256 is already installed
+                if (
+                    not force
+                    and str(cur_manifest.get('bundle_sha256') or '').lower() == want_sha.lower()
+                    and collect_study_local_status(state_dir=st_dir, root_prefix=root_prefix, job_active_fn=lambda _u: True, include_disk_bytes=False).get('installed')
+                ):
+                    if release_tag and str(cur_manifest.get('release_tag') or '').strip() != release_tag:
+                        updated_man = dict(cur_manifest, release_tag=release_tag)
+                        with contextlib.suppress(OSError):
+                            _atomic_write_json(base_dir / 'manifest.json', updated_man, mode=0o644)
+                            if os.name == 'posix' and os.geteuid() == 0:
+                                os.lchown(base_dir / 'manifest.json', 0, 0)
+                    ver_lbl = str(cur_manifest.get('version') or asset_ver or '2.0.0').lstrip('vV')
+                    write_task_state(
+                        st_path,
+                        active=False, state='done', step='done', progress=100,
+                        finished_at=int(time.time()),
+                        message=f'本机学习视觉引擎 v{ver_lbl} 已是最新版本，无需重复下载。',
+                        error='',
+                    )
+                    return 0
+
+                sz_mb = f'{asset_size / (1024 * 1024):.1f} MB' if asset_size > 0 else '约 84 MB'
+                write_task_state(
+                    st_path,
+                    active=True, state='running', step='download', progress=25,
+                    message=f'正在下载 {asset_name}（{sz_mb}）…',
+                )
+                last_prog = [25, 0.0]
+
+                def _on_dl_prog(done_b: int, tot_b: int) -> None:
+                    denom = tot_b if tot_b > 0 else asset_size
+                    frac = min(1.0, done_b / denom) if denom > 0 else 0.3
+                    pct = min(67, 25 + int(round(frac * 42)))
+                    now_t = time.monotonic()
+                    if pct == last_prog[0] and (now_t - last_prog[1]) < 4.0:
+                        return
+                    last_prog[0] = pct
+                    last_prog[1] = now_t
+                    done_mb = done_b / (1024 * 1024)
+                    tot_txt = f' / {denom / (1024 * 1024):.1f} MB' if denom > 0 else ''
+                    write_task_state(
+                        st_path,
+                        active=True, state='running', step='download', progress=pct,
+                        message=f'正在下载 {asset_name}（{done_mb:.1f} MB{tot_txt}）…',
+                    )
+
+                dl_kw: dict[str, object] = {
+                    'max_bytes': STUDY_LOCAL_MAX_TAR_BYTES,
+                    'dest_file': dl_tar,
+                    'proxy_routes': routes,
+                    'timeout': 30,
+                    'total_timeout': 480,
+                }
+                if download_fn is download_trusted_https:
+                    dl_kw['progress_cb'] = _on_dl_prog
+                res_bytes = download_fn(asset_url, **dl_kw)
+                if not dl_tar.is_file() and isinstance(res_bytes, (bytes, bytearray)) and res_bytes:
+                    dl_tar.write_bytes(res_bytes)
+
+            write_task_state(
+                st_path,
+                active=True, state='running', step='verify', progress=72,
+                message='正在校验 SHA-256 完整性并解压模型与运行库…',
+            )
+            h_sha = hashlib.sha256()
+            with open(dl_tar, 'rb') as rf:
+                for ch in iter(lambda: rf.read(1024 * 1024), b''):
+                    h_sha.update(ch)
+            got_sha = h_sha.hexdigest().lower()
+            if want_sha and got_sha != want_sha.lower():
+                raise RuntimeError('离线包 SHA-256 校验不匹配，已中止安装（防止下载损坏）')
+
+            stage_dir = Path(tempfile.mkdtemp(prefix='.thinksmart-study-local.stage.', dir=str(opt_parent)))
+            bak_dir = opt_parent / f'.thinksmart-study-local.bak.{os.getpid()}.{int(time.time())}'
+            shutil.rmtree(bak_dir, ignore_errors=True)
+            moved_bak = False
+            swapped = False
+            try:
+                manifest = _safe_extract_study_local_tar(dl_tar, stage_dir)
+                # Reclaim ~84 MB tarball immediately after extraction succeeds
+                with contextlib.suppress(OSError):
+                    dl_tar.unlink(missing_ok=True)
+                manifest['installed_at'] = int(time.time())
+                manifest['bundle_sha256'] = got_sha
+                if release_tag:
+                    manifest['release_tag'] = release_tag
+                if asset_name:
+                    manifest['asset_name'] = asset_name
+                if asset_ver and not manifest.get('version'):
+                    manifest['version'] = asset_ver.lstrip('vV')
+                _atomic_write_json(stage_dir / 'manifest.json', manifest, mode=0o644)
+                _chown_root_tree(stage_dir)
+
+                # Selftest staged directory BEFORE touching any live installation
+                write_task_state(
+                    st_path,
+                    active=True, state='running', step='selftest', progress=84,
+                    message='正在执行 ARM64 离线模型启动自检…',
+                )
+                ok_st, st_msg, _st_models = selftest_fn(stage_dir, root_prefix=root_prefix)
+                if not ok_st:
+                    raise RuntimeError(st_msg or '本机离线视觉引擎自检未通过')
+
+                write_task_state(
+                    st_path,
+                    active=True, state='running', step='install', progress=94,
+                    message='正在原子替换至 /opt/thinksmart-study-local…',
+                )
+                _stop_study_local_worker(root_prefix=root_prefix, run_cmd_fn=run_cmd_fn)
+                if base_dir.exists():
+                    os.replace(base_dir, bak_dir)
+                    moved_bak = True
+                os.replace(stage_dir, base_dir)
+                swapped = True
+            except BaseException:
+                if swapped:
+                    _stop_study_local_worker(root_prefix=root_prefix, run_cmd_fn=run_cmd_fn)
+                    with contextlib.suppress(OSError):
+                        shutil.rmtree(base_dir, ignore_errors=True)
+                if moved_bak and bak_dir.exists() and not base_dir.exists():
+                    with contextlib.suppress(OSError):
+                        os.replace(bak_dir, base_dir)
+                shutil.rmtree(stage_dir, ignore_errors=True)
+                raise
+            # Post-swap cleanup of old backup is best-effort and MUST sit outside the rollback try/except
+            if moved_bak and bak_dir.exists():
+                shutil.rmtree(bak_dir, ignore_errors=True)
+
+        disk_mb = _dir_tree_bytes(base_dir) / (1024 * 1024)
+        ver_lbl = str(manifest.get('version') or asset_ver or '2.0.0').lstrip('vV')
+        write_task_state(
+            st_path,
+            active=False,
+            state='done',
+            step='done',
+            progress=100,
+            finished_at=int(time.time()),
+            message=f'本机学习视觉引擎 v{ver_lbl} 安装与自检完成（占 {disk_mb:.0f} MB），可在「学习视觉」随时启用。',
+            error='',
+        )
+        return 0
+    except Exception as exc:
+        err_s = redact_secrets(str(exc) or type(exc).__name__)[:220]
+        write_task_state(
+            st_path,
+            active=False,
+            state='failed',
+            finished_at=int(time.time()),
+            message=f'本机视觉引擎安装失败：{err_s}',
+            error=err_s,
+        )
+        return 1
+    finally:
+        if lock_f is not None:
+            if fcntl is not None:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                lock_f.close()
+
+
+def run_study_local_uninstall(
+    *,
+    state_dir: Path | None = None,
+    root_prefix: str = '',
+    run_cmd_fn=_run_cmd,
+    job_active_fn=_default_job_unit_active,
+) -> dict[str, object]:
+    """Uninstall /opt/thinksmart-study-local cleanly, stop any worker, and reclaim ~151 MB disk space."""
+    st_dir = state_dir or _default_state_dir()
+    st_path = st_dir / STUDY_LOCAL_STATE_FILE
+    if not root_prefix and job_active_fn(STUDY_LOCAL_JOB_UNIT):
+        return {'ok': False, 'error': '本机视觉引擎正在安装中，请完成后再卸载'}
+
+    base_dir = _resolve_path(STUDY_LOCAL_DIR, root_prefix)
+    if base_dir.is_symlink():
+        return {'ok': False, 'error': '拒绝卸载符号链接路径'}
+
+    lock_f = None
+    try:
+        lock_f = _open_study_local_lock(st_dir)
+        if fcntl is not None:
+            try:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return {'ok': False, 'error': '本机视觉引擎正在安装或卸载中，请完成后再试'}
+
+        _stop_study_local_worker(root_prefix=root_prefix, run_cmd_fn=run_cmd_fn)
+        freed_bytes = _dir_tree_bytes(base_dir) if base_dir.is_dir() else 0
+        if base_dir.exists():
+            try:
+                shutil.rmtree(base_dir)
+            except OSError as exc:
+                return {'ok': False, 'error': f'删除模型目录失败：{exc}'}
+        # Stop again after rmtree in case thinksmart-study spawned a worker from its 3s status cache mid-deletion
+        _stop_study_local_worker(root_prefix=root_prefix, run_cmd_fn=run_cmd_fn)
+
+        # Clean up any leftover staging/backup directories under /opt
+        opt_parent = base_dir.parent
+        if opt_parent.is_dir() and not opt_parent.is_symlink():
+            with contextlib.suppress(OSError):
+                for child in opt_parent.iterdir():
+                    if child.name.startswith(('.thinksmart-study-local.stage.', '.thinksmart-study-local.bak.', '.ts-study-local-dl-')) and not child.is_symlink():
+                        freed_bytes += _dir_tree_bytes(child)
+                        shutil.rmtree(child, ignore_errors=True)
+
+        freed_mb = freed_bytes / (1024 * 1024)
+        msg = (
+            f'已卸载本机学习视觉引擎，共释放约 {freed_mb:.1f} MB 空间（历史学习记录与坐姿基线已保留）。'
+            if freed_bytes > 0
+            else '本机学习视觉引擎目录已清理完成。'
+        )
+        write_task_state(
+            st_path,
+            active=False,
+            state='idle',
+            step='idle',
+            progress=0,
+            finished_at=int(time.time()),
+            message=msg,
+            error='',
+        )
+        res = collect_study_local_status(state_dir=st_dir, root_prefix=root_prefix, job_active_fn=job_active_fn)
+        res['freed_bytes'] = freed_bytes
+        res['note'] = msg
+        return res
+    finally:
+        if lock_f is not None:
+            if fcntl is not None:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                lock_f.close()

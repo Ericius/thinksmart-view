@@ -82,6 +82,7 @@ ALLOWED_SOCK_CMDS = (
     "status",
     "install-start",
     "install-status",
+    "uninstall",
     "set-token",
     "clear-token",
     "set-proxy",
@@ -143,6 +144,9 @@ def _run_dir() -> Path:
 
 
 def _ctl_run_dir() -> Path:
+    explicit = _env_or("THINKSMART_MUSE_CTL_RUN_DIR", "")
+    if explicit:
+        return Path(explicit)
     return Path(_env_or("THINKSMART_MUSE_RUN_DIR", DEFAULT_CTL_RUN_DIR))
 
 
@@ -691,6 +695,62 @@ def _read_installed_sdk_meta() -> tuple[str, str]:
     return ver, commit
 
 
+def _file_actual_bytes(st) -> int:
+    sz = int(st.st_size)
+    if hasattr(st, "st_blocks"):
+        alloc = int(st.st_blocks or 0) * 512
+        if alloc > 0:
+            return min(sz, alloc)
+        # Treat large zero-block files (>= 64 MiB, e.g., newly truncated sparse ext4 image) as 0 allocated bytes
+        if sz >= 64 * 1024 * 1024:
+            return 0
+    return sz
+
+
+def _safe_dir_bytes(path: Path) -> int:
+    total = 0
+    if not path.exists() or path.is_symlink():
+        return 0
+    seen: set[tuple[int, int]] = set()
+    try:
+        for root, dirs, files in os.walk(path, followlinks=False):
+            dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
+            for fn in files:
+                fp = Path(root) / fn
+                with contextlib.suppress(OSError):
+                    st = fp.lstat()
+                    if stat.S_ISREG(st.st_mode):
+                        key = (st.st_dev, st.st_ino)
+                        if key not in seen:
+                            seen.add(key)
+                            total += _file_actual_bytes(st)
+    except OSError:
+        pass
+    return total
+
+
+def _muse_reclaimable_bytes() -> int:
+    """Measure actual disk space (bytes) reclaimable by uninstalling Muse SDK & storage sandbox."""
+    total = 0
+    vdir = _venv_dir()
+    opt_root = vdir.parent if vdir.name == "venv" else vdir
+    total += _safe_dir_bytes(opt_root)
+    seen: set[tuple[int, int]] = set()
+    img_candidates = [_storage_img_path()]
+    env_ok = _allow_env_overrides()
+    if not (env_ok and ("THINKSMART_MUSE_STORAGE_IMG" in os.environ or "THINKSMART_MUSE_STATE_DIR" in os.environ)):
+        img_candidates.append(Path(LEGACY_MUSE_STORAGE_IMG))
+    for ip in img_candidates:
+        with contextlib.suppress(OSError):
+            if ip.is_file() and not ip.is_symlink():
+                st = ip.lstat()
+                key = (st.st_dev, st.st_ino)
+                if key not in seen:
+                    seen.add(key)
+                    total += _file_actual_bytes(st)
+    return total
+
+
 def cmd_status() -> dict:
     vpy = _venv_python()
     installed = os.path.isfile(vpy) and os.access(vpy, os.X_OK)
@@ -702,9 +762,13 @@ def cmd_status() -> dict:
     pair_st = _read_pair_state()
     if not ble_name and pair_st.get("ble_name"):
         ble_name = str(pair_st["ble_name"])
+    inst_st = _read_install_state()
+    disk_bytes = 0 if inst_st.get("active") else _muse_reclaimable_bytes()
     return {
         "ok": True,
         "installed": installed,
+        "has_files": bool(installed or disk_bytes > 0),
+        "disk_bytes": disk_bytes,
         "sdk_version": sdk_ver,
         "sdk_commit": sdk_commit,
         "token_set": token_set,
@@ -721,7 +785,7 @@ def cmd_status() -> dict:
         "muse_name": muse_name,
         "socket_error": sock_err,
         "pairing": pair_st,
-        "installing": _read_install_state(),
+        "installing": inst_st,
         "commands_count": _commands_count(),
         "egress_guard": _nft_guard_active() if os.geteuid() == 0 else None,
         "storage": _read_storage_status(),
@@ -1193,6 +1257,7 @@ def _other_sys_job_active() -> str:
     for unit in (
         "thinksmart-deps-job.service",
         "thinksmart-clash-job.service",
+        "thinksmart-study-local-job.service",
         "thinksmart-ota-job.service",
         "thinksmart-ota-auto.service",
     ):
@@ -1334,6 +1399,12 @@ def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
             raise RuntimeError(why_deps)
 
         _step("account", 26, "正在创建 musegadget 隔离账号与运行目录…")
+        had_muse_grp = False
+        try:
+            grp.getgrnam(RUN_AS_USER)
+            had_muse_grp = True
+        except KeyError:
+            had_muse_grp = False
         ok_acc, why_acc, pw = _ensure_muse_account_and_dirs()
         if not ok_acc or pw is None:
             raise RuntimeError(why_acc)
@@ -1346,15 +1417,22 @@ def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
         _configure_bluez_for_muse()
 
         _step("storage", 94, "正在初始化 1 GiB 共享配额与守护套接字…")
+        need_admin_bounce = False
         if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ:
+            was_shared_mnt = _is_mountpoint(_shared_dir_path())
             ok_q, why_q = _ensure_storage_quota(pw, clean_tmp=False)
             if not ok_q:
                 raise RuntimeError(f"存储配额初始化失败: {why_q}")
+            fresh_mnt = (not was_shared_mnt) and _is_mountpoint(_shared_dir_path())
+            need_admin_bounce = fresh_mnt or (not had_muse_grp)
             if shutil.which("systemctl"):
                 for unit in ("thinksmart-muse-storage.service", "thinksmart-muse-ctl.socket"):
                     _run_cmd(["systemctl", "enable", "--now", unit], timeout=20.0)
-                if (not os.path.exists("/run/user/1000/intercom-call-active")
-                        and _run_cmd(["systemctl", "is-active", "--quiet", "thinksmart-client.service"], timeout=4.0).returncode == 0):
+                if (
+                    need_admin_bounce
+                    and not os.path.exists("/run/user/1000/intercom-call-active")
+                    and _run_cmd(["systemctl", "is-active", "--quiet", "thinksmart-client.service"], timeout=4.0).returncode == 0
+                ):
                     _run_cmd(["systemctl", "restart", "thinksmart-client.service"], timeout=22.0)
                 token_set, token_valid, _ = _read_token_status()
                 paired, _, _ = _read_pairing_summary()
@@ -1371,6 +1449,14 @@ def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
             message="Muse SDK 安装完成！现在可以填写 SDK Token 并开启蓝牙配对。",
             error="",
         )
+        if need_admin_bounce and os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ:
+            sd_run = _find_sbin_tool("systemd-run") or shutil.which("systemd-run")
+            sc = _find_sbin_tool("systemctl") or shutil.which("systemctl")
+            if sd_run and sc and _run_cmd([sc, "is-active", "--quiet", "thinksmart-admin.service"], timeout=4.0).returncode == 0:
+                _run_cmd(
+                    [sd_run, "--on-active=3s", "--collect", "--quiet", sc, "try-restart", "thinksmart-admin.service"],
+                    timeout=8.0,
+                )
         rc = 0
     except Exception as exc:
         err_s = _redact_secrets(str(exc) or type(exc).__name__)[:220]
@@ -1389,6 +1475,158 @@ def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
             if pid_p.is_file() and not pid_p.is_symlink() and pid_p.read_text(encoding="utf-8").strip() == str(os.getpid()):
                 pid_p.unlink()
     return rc
+
+
+def cmd_uninstall() -> tuple[int, dict]:
+    """Uninstall Meta Muse SDK venv and 1 GiB storage sandbox cleanly without removing system apt deps."""
+    with _ctl_lock(), _storage_lock():
+        inst_st = _read_install_state()
+        if inst_st.get("active"):
+            return 1, {"ok": False, "busy": True, "error": "Muse SDK 正在安装中，请完成后再卸载"}
+        other_job = _other_sys_job_active()
+        if other_job:
+            return 1, {"ok": False, "busy": True, "error": f"系统正在执行维护任务 ({other_job})，请完成后再卸载"}
+
+        sandbox_mode = bool(
+            _allow_env_overrides()
+            and (
+                "THINKSMART_MUSE_VENV" in os.environ
+                or "THINKSMART_MUSE_STATE_DIR" in os.environ
+                or "THINKSMART_MUSE_STORAGE_IMG" in os.environ
+            )
+        )
+
+        # Validate opt_root safety before touching services or disk
+        vdir = _venv_dir()
+        opt_root = vdir.parent if vdir.name == "venv" else vdir
+        if opt_root.is_symlink():
+            return 1, {"ok": False, "error": "拒绝删除符号链接目录"}
+        if opt_root.resolve() in {Path("/"), Path("/opt"), Path("/tmp"), Path("/var"), Path("/home"), Path("/usr")}:
+            return 1, {"ok": False, "error": f"拒绝删除系统根目录：{opt_root}"}
+
+        before_bytes = _muse_reclaimable_bytes()
+
+        # 1) Stop pair/voice workers (restoring BT + clearing voice secrets) and Muse services + nftables egress guard
+        if not sandbox_mode and os.geteuid() == 0:
+            with contextlib.suppress(Exception):
+                _stop_voice_worker()
+            with contextlib.suppress(Exception):
+                _clear_voice_lease_cache()
+            with contextlib.suppress(Exception):
+                _stop_pair_worker(restore_bt=True, clear_state_msg="已卸载 Muse SDK，蓝牙配对已停止")
+            sc = _find_sbin_tool("systemctl") or shutil.which("systemctl")
+            if sc:
+                _run_cmd([sc, "stop", _service_name(), "thinksmart-muse-storage.service"], timeout=18.0)
+                _run_cmd([sc, "disable", _service_name()], timeout=8.0)
+                _run_cmd([sc, "reset-failed", _service_name()], timeout=5.0)
+            nft = _nft_bin()
+            if nft and _nft_guard_active():
+                _run_cmd([nft, "delete", "table", "inet", NFT_TABLE], timeout=5.0)
+
+        # 2) Unmount bind mounts first, then loop ext4 storage sandbox, and detach loop devices before deleting opt_root
+        mount_root = _storage_mount_path()
+        home_mp: Path | None = None
+        if not sandbox_mode and os.geteuid() == 0:
+            with contextlib.suppress(KeyError):
+                pw = pwd.getpwnam(RUN_AS_USER)
+                if _RUN_AS_HOME_RE.fullmatch(pw.pw_dir):
+                    home_mp = Path(pw.pw_dir)
+        deferred_reclaim = False
+        img_candidates = [_storage_img_path()]
+        if not sandbox_mode:
+            img_candidates.append(Path(LEGACY_MUSE_STORAGE_IMG))
+        if not sandbox_mode and os.geteuid() == 0:
+            umount_bin = _find_sbin_tool("umount") or shutil.which("umount")
+            losetup_bin = _find_sbin_tool("losetup") or shutil.which("losetup")
+            if umount_bin:
+                unmount_order: list[Path] = [_shared_dir_path()]
+                if home_mp is not None:
+                    unmount_order.append(home_mp)
+                unmount_order.append(mount_root)
+                for mp in unmount_order:
+                    if _is_mountpoint(mp):
+                        r_u = _run_cmd([umount_bin, str(mp)], timeout=10.0)
+                        if r_u.returncode != 0 or _is_mountpoint(mp):
+                            time.sleep(0.25)
+                            _run_cmd([umount_bin, "-l", str(mp)], timeout=8.0)
+            if losetup_bin:
+                for ip in img_candidates:
+                    r_lo = _run_cmd([losetup_bin, "-j", str(ip)], timeout=5.0)
+                    for ln in (r_lo.stdout or "").splitlines():
+                        dev = ln.split(":", 1)[0].strip()
+                        if dev.startswith("/dev/loop"):
+                            # losetup -d detaches immediately or marks LO_FLAGS_AUTOCLEAR if a private mount ns still holds it
+                            _run_cmd([losetup_bin, "-d", dev], timeout=5.0)
+                    r_lo2 = _run_cmd([losetup_bin, "-j", str(ip)], timeout=5.0)
+                    if (r_lo2.stdout or "").strip():
+                        deferred_reclaim = True
+
+        # 3) Verify storage mountpoints are detached before removing storage.img & opt_root
+        check_mps = [_shared_dir_path(), mount_root]
+        if home_mp is not None:
+            check_mps.append(home_mp)
+        still_mounted = [mp for mp in check_mps if (not sandbox_mode and _is_mountpoint(mp))]
+        if still_mounted:
+            return 1, {"ok": False, "error": "Muse 沙盒挂载点仍被占用，无法卸载，请稍后重试"}
+
+        for ip in img_candidates:
+            if ip.exists() and not ip.is_symlink():
+                with contextlib.suppress(OSError):
+                    ip.unlink()
+        if not sandbox_mode and mount_root.is_dir() and not mount_root.is_symlink():
+            with contextlib.suppress(OSError):
+                shutil.rmtree(mount_root, ignore_errors=True)
+
+        # 4) Remove Muse SDK venv (/opt/musegadget) after storage is cleanly detached
+        if opt_root.exists():
+            try:
+                shutil.rmtree(opt_root)
+            except OSError as exc:
+                return 1, {"ok": False, "error": f"删除 Muse SDK 目录失败：{exc}"}
+
+        # 5) Clean runtime sockets & residual voice secrets
+        for resid in (_sock_path(), _ctl_run_dir() / "voice-auth.json", _ctl_run_dir() / "vm-lease.json"):
+            if resid.exists() and not resid.is_symlink():
+                with contextlib.suppress(OSError):
+                    resid.unlink()
+
+        # If a private mount namespace (thinksmart-admin / thinksmart-client) still held the loop device,
+        # schedule a brief deferred restart so LO_FLAGS_AUTOCLEAR releases the unlinked image blocks immediately.
+        if deferred_reclaim and not sandbox_mode and os.geteuid() == 0:
+            sd_run = _find_sbin_tool("systemd-run") or shutil.which("systemd-run")
+            sc = _find_sbin_tool("systemctl") or shutil.which("systemctl")
+            if sd_run and sc:
+                units_to_bounce = ["thinksmart-admin.service"]
+                if not os.path.exists("/run/user/1000/intercom-call-active"):
+                    units_to_bounce.append("thinksmart-client.service")
+                _run_cmd(
+                    [sd_run, "--on-active=3s", "--collect", "--quiet", sc, "try-restart", *units_to_bounce],
+                    timeout=8.0,
+                )
+
+        after_bytes = _muse_reclaimable_bytes()
+        freed_bytes = max(0, before_bytes - after_bytes)
+        freed_mb = freed_bytes / (1024 * 1024)
+        extra_note = "（若后台服务或通话正占用挂载句柄，空间将在数秒内或下次重启后完全释放）" if deferred_reclaim else ""
+        msg = (
+            f"已卸载 Meta Muse SDK 与存储沙盒，共释放约 {freed_mb:.1f} MB 空间（系统基础依赖与 SDK 凭据已保留）{extra_note}。"
+            if freed_bytes > 0
+            else f"Meta Muse SDK 与存储沙盒已清理完成{extra_note}。"
+        )
+        _write_install_state(
+            active=False,
+            state="idle",
+            step="idle",
+            progress=0,
+            finished_at=int(time.time()),
+            message=msg,
+            error="",
+        )
+        out = cmd_status()
+        out["freed_bytes"] = freed_bytes
+        out["deferred_reclaim"] = deferred_reclaim
+        out["note"] = msg
+        return 0, out
 
 
 def cmd_set_token(body: dict | None = None) -> tuple[int, dict]:
@@ -2506,7 +2744,9 @@ def _read_storage_status() -> dict:
 
 
 def cmd_mount_storage() -> int:
-    """Ensure the 1 GiB Muse storage quota image is mounted cleanly."""
+    """Ensure the 1 GiB Muse storage quota image is mounted cleanly when Muse SDK is installed."""
+    if not _venv_python().is_file():
+        return 0
     try:
         pw = pwd.getpwnam(RUN_AS_USER)
     except KeyError:
@@ -2658,6 +2898,9 @@ def handle_sock_request(req: dict) -> dict:
         return out
     if sub == "install-status":
         return {"ok": True, "installing": _read_install_state()}
+    if sub == "uninstall":
+        _rc, out = cmd_uninstall()
+        return out
     if sub == "set-token":
         _rc, out = cmd_set_token(body)
         return out
@@ -2760,6 +3003,10 @@ def main(argv: list[str] | None = None) -> int:
         if sub == "install-status":
             print(json.dumps({"ok": True, "installing": _read_install_state()}, ensure_ascii=False))
             return 0
+        if sub == "uninstall":
+            rc, out = cmd_uninstall()
+            print(json.dumps(out, ensure_ascii=False))
+            return rc
         if sub == "install-sdk":
             px_arg = ""
             force_arg = "--force" in args[1:]

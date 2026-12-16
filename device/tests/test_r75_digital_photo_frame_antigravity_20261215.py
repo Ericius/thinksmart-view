@@ -661,8 +661,613 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
         ):
             self.assertIn(mk, ov_js)
         adm_html = ADMIN_HTML.read_text(encoding='utf-8')
-        for mk in ('_pfThumbInflight', '_pfEditOrigDate', 'clear_taken_at'):
+        for mk in ('_pfThumbInflight', '_pfEditOrigDate', 'clear_taken_at', 'accept="image/*,.heic,.heif"', 'id="pfNasWarn"'):
             self.assertIn(mk, adm_html)
+
+    @unittest.skipIf(Image is None, 'Pillow required')
+    def test_08_deep_nas_scan_warnings_and_heic_support(self):
+        ph = _load_mod('thinksmart_photos_r75_r8', SYS_BIN / 'thinksmart_photos.py')
+        self.assertGreaterEqual(ph.NAS_SCAN_MAX_DEPTH, 4)
+        self.assertGreaterEqual(ph.NAS_SCAN_MAX_DIRS, 500)
+        self.assertIn('.heic', ph.VALID_IMAGE_EXTS)
+        self.assertIn('.heif', ph.VALID_IMAGE_EXTS)
+
+        # 1. HEIF magic detection (accept HEIC/HEIF brands, reject JPEG/MP4/MOV)
+        self.assertTrue(ph._is_heif_bytes(b'\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic'))
+        self.assertTrue(ph._is_heif_bytes(b'\x00\x00\x00\x1cftypmif1\x00\x00\x00\x00msf1heix'))
+        self.assertFalse(ph._is_heif_bytes(b'\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41'))
+        self.assertFalse(ph._is_heif_bytes(b'\x00\x00\x00\x14ftypqt  \x20\x05\x03\x00qt  '))
+        self.assertFalse(ph._is_heif_bytes(_make_jpeg_bytes(64, 64)))
+
+        # 2. ISO 23008-12 HEIF Exif block date extraction (4-byte offset + TIFF)
+        ex = Image.new('RGB', (16, 16)).getexif()
+        ex[36867] = '2026:05:18 09:20:00'
+        tiff_raw = ex.tobytes()
+        heif_exif_blk = (0).to_bytes(4, 'big') + tiff_raw
+        self.assertEqual(ph._extract_heif_exif_date(heif_exif_blk), '2026-05-18')
+        heif_exif_prefixed = (6).to_bytes(4, 'big') + b'Exif\x00\x00' + tiff_raw
+        self.assertEqual(ph._extract_heif_exif_date(heif_exif_prefixed), '2026-05-18')
+
+        # 3. Missing HEIC decoder produces actionable Chinese HTTP 415 error
+        fake_heic = b'\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic' + b'\x00' * 32
+        with mock.patch.object(ph, '_get_heif_backend', return_value=None):
+            with self.assertRaises(ph.PhotoError) as ctx_heif:
+                ph._transcode_photo_bytes(fake_heic)
+            self.assertEqual(ctx_heif.exception.status, 415)
+            self.assertIn('环境体检', ctx_heif.exception.message)
+
+        # 4. Active HEIC backend (mocked for cross-platform tests) probes & transcodes upright without double-rotation
+        class _FakeHeifBackend:
+            kind = 'fake_heif'
+            def probe_header(self, _head):
+                return 3024, 4032, '2026-06-01'
+            def decode(self, _raw, *, thumb_only=False, resamp=None, max_threads=2):
+                return Image.new('RGB', (300, 400) if thumb_only else (900, 1200), (80, 140, 210)), '2026-06-01'
+
+        with mock.patch.object(ph, '_get_heif_backend', return_value=_FakeHeifBackend()):
+            pm = ph._probe_image_header_meta(fake_heic, fallback_name='IMG_001.HEIC')
+            self.assertIsNotNone(pm)
+            self.assertEqual(pm['orientation'], 'portrait')
+            self.assertEqual(pm['taken_at'], '2026-06-01')
+            with tempfile.TemporaryDirectory() as td:
+                rec_h = ph.ingest_photo_bytes(fake_heic, filename='IMG_001.HEIC', home_state=Path(td))
+                self.assertEqual(rec_h['orientation'], 'portrait')
+                self.assertGreater(rec_h['h'], rec_h['w'])
+                self.assertEqual(rec_h['taken_at'], '2026-06-01')
+
+        # 5. WebDAV 4-level deep scan (年/月/日 + 相册/年/月/日), newest-first order, depth-5 warning & HEIC skip hint
+        dav_tree = {
+            'http://192.168.50.10:5005/photos/': [
+                ('http://192.168.50.10:5005/photos/2024/', True, '2024'),
+                ('http://192.168.50.10:5005/photos/2026/', True, '2026'),
+                ('http://192.168.50.10:5005/photos/album/', True, 'album'),
+            ],
+            'http://192.168.50.10:5005/photos/2024/': [
+                ('http://192.168.50.10:5005/photos/2024/01/', True, '01'),
+            ],
+            'http://192.168.50.10:5005/photos/2024/01/': [
+                ('http://192.168.50.10:5005/photos/2024/01/02/', True, '02'),
+            ],
+            'http://192.168.50.10:5005/photos/2024/01/02/': [
+                ('http://192.168.50.10:5005/photos/2024/01/02/old.jpg', False, 'old.jpg'),
+            ],
+            'http://192.168.50.10:5005/photos/2026/': [
+                ('http://192.168.50.10:5005/photos/2026/12/', True, '12'),
+            ],
+            'http://192.168.50.10:5005/photos/2026/12/': [
+                ('http://192.168.50.10:5005/photos/2026/12/16/', True, '16'),
+            ],
+            'http://192.168.50.10:5005/photos/2026/12/16/': [
+                ('http://192.168.50.10:5005/photos/2026/12/16/new.jpg', False, 'new.jpg'),
+                ('http://192.168.50.10:5005/photos/2026/12/16/iphone.HEIC', False, 'iphone.HEIC'),
+            ],
+            'http://192.168.50.10:5005/photos/album/': [
+                ('http://192.168.50.10:5005/photos/album/2026/', True, '2026'),
+            ],
+            'http://192.168.50.10:5005/photos/album/2026/': [
+                ('http://192.168.50.10:5005/photos/album/2026/08/', True, '08'),
+            ],
+            'http://192.168.50.10:5005/photos/album/2026/08/': [
+                ('http://192.168.50.10:5005/photos/album/2026/08/15/', True, '15'),
+            ],
+            'http://192.168.50.10:5005/photos/album/2026/08/15/': [
+                ('http://192.168.50.10:5005/photos/album/2026/08/15/depth4.jpg', False, 'depth4.jpg'),
+                ('http://192.168.50.10:5005/photos/album/2026/08/15/extra/', True, 'extra'),
+            ],
+        }
+        nas_cfg = {'protocol': 'webdav', 'host': 'http://192.168.50.10:5005', 'path': '/photos'}
+        with mock.patch.object(ph, '_webdav_propfind', side_effect=lambda u, _n, timeout=12.0: list(dav_tree.get(u, []))), \
+                mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None):
+            with mock.patch.object(ph, 'is_heif_supported', return_value=True):
+                items_ok = ph._collect_webdav_images(nas_cfg, 100)
+                names_ok = [nm for _, nm in items_ok]
+                self.assertIn('depth4.jpg', names_ok)
+                self.assertIn('new.jpg', names_ok)
+                self.assertIn('iphone.HEIC', names_ok)
+                self.assertIn('old.jpg', names_ok)
+                self.assertLess(names_ok.index('new.jpg'), names_ok.index('old.jpg'))
+                st_ok = ph._SCAN_STATS.value
+                self.assertEqual(st_ok['depth_skipped_dirs'], 1)
+                self.assertEqual(st_ok['heic_skipped'], 0)
+                self.assertTrue(st_ok['truncated'])
+
+            # Without HEIC support, .HEIC is skipped AND sync_nas_blocking surfaces BOTH depth & HEIC warnings
+            with tempfile.TemporaryDirectory() as td, mock.patch.object(ph, 'is_heif_supported', return_value=False):
+                hs = Path(td)
+                ph.save_nas_config({'enabled': True, 'protocol': 'webdav', 'mode': 'stream', 'host': 'http://192.168.50.10:5005', 'path': '/photos'}, home_state=hs)
+                st_sync = ph.sync_nas_blocking(hs, prefetch_after=False)
+                self.assertEqual(st_sync['added'], 3)
+                warns = st_sync.get('warnings') or []
+                self.assertTrue(any('HEIC' in w for w in warns))
+                self.assertTrue(any('4 层' in w for w in warns))
+                lib_w = ph.list_library(hs)
+                self.assertEqual(lib_w['nas']['last_sync_warnings'], warns)
+
+        # 6. SMB 4-level deep scan (年/月/日 + 相册/年/月/日) + dir cap & depth-5 truncation warnings
+        import stat as _stat
+
+        class _FakeStat:
+            def __init__(self, is_dir: bool, size: int = 1024):
+                self.st_mode = (_stat.S_IFDIR if is_dir else _stat.S_IFREG) | 0o644
+                self.st_size = size
+                self.st_file_attributes = 0
+
+        class _FakeEnt:
+            def __init__(self, name: str, is_dir: bool, size: int = 1024):
+                self.name = name
+                self._st = _FakeStat(is_dir, size)
+            def stat(self, follow_symlinks=False):
+                return self._st
+
+        smb_tree = {
+            r'\\192.168.50.190\photo': [_FakeEnt('2024', True), _FakeEnt('2026', True), _FakeEnt('trip', True)],
+            r'\\192.168.50.190\photo\2024': [_FakeEnt('01', True)],
+            r'\\192.168.50.190\photo\2024\01': [_FakeEnt('01', True)],
+            r'\\192.168.50.190\photo\2024\01\01': [_FakeEnt('old_smb.jpg', False)],
+            r'\\192.168.50.190\photo\2026': [_FakeEnt('12', True)],
+            r'\\192.168.50.190\photo\2026\12': [_FakeEnt('16', True)],
+            r'\\192.168.50.190\photo\2026\12\16': [_FakeEnt('new_smb.heic', False)],
+            r'\\192.168.50.190\photo\trip': [_FakeEnt('2026', True)],
+            r'\\192.168.50.190\photo\trip\2026': [_FakeEnt('08', True)],
+            r'\\192.168.50.190\photo\trip\2026\08': [_FakeEnt('15', True)],
+            r'\\192.168.50.190\photo\trip\2026\08\15': [_FakeEnt('depth4_smb.jpg', False), _FakeEnt('deep5', True)],
+        }
+
+        class _FakeSmb:
+            @staticmethod
+            def scandir(unc, port=445, connection_cache=None):
+                return list(smb_tree.get(unc, []))
+
+        with mock.patch.object(ph, 'is_heif_supported', return_value=True):
+            smb_res, top_d = ph._smb_scan_dir(_FakeSmb, r'\\192.168.50.190\photo', '', {}, max_items=100)
+            self.assertEqual(top_d, 3)
+            smb_names = [nm for _, _, nm, _ in smb_res]
+            self.assertIn('depth4_smb.jpg', smb_names)
+            self.assertIn('new_smb.heic', smb_names)
+            self.assertIn('old_smb.jpg', smb_names)
+            self.assertLess(smb_names.index('new_smb.heic'), smb_names.index('old_smb.jpg'))
+            self.assertEqual(ph._SCAN_STATS.value['depth_skipped_dirs'], 1)
+
+            # Tight max_dirs cap records dir_cap_hit cleanly
+            ph._smb_scan_dir(_FakeSmb, r'\\192.168.50.190\photo', '', {}, max_items=100, max_dirs=3)
+            self.assertTrue(ph._SCAN_STATS.value['dir_cap_hit'])
+            self.assertTrue(ph._SCAN_STATS.value['truncated'])
+
+        # 7. Dependency specs in thinksmart_deps.py and install.sh (both online & offline paths) include libheif1 + libheif-plugin-libde265
+        deps_mod = _load_mod('thinksmart_deps_r75_r8', SYS_BIN / 'thinksmart_deps.py')
+        apt_pkgs = {p for p, _ in deps_mod.REQUIRED_APT_SPECS}
+        self.assertIn('libheif1', apt_pkgs)
+        self.assertIn('libheif-plugin-libde265', apt_pkgs)
+        if IS_REPO:
+            inst_sh = (DEV_DIR / 'install.sh').read_text(encoding='utf-8')
+            self.assertGreaterEqual(inst_sh.count('libheif1'), 2)
+            self.assertGreaterEqual(inst_sh.count('libheif-plugin-libde265'), 2)
+
+    @unittest.skipIf(Image is None, 'Pillow required')
+    def test_09_audit_regressions_memoryview_smb_fastpath_natural_sort_and_pruning_safety(self):
+        ph = _load_mod('thinksmart_photos_r75_r9', SYS_BIN / 'thinksmart_photos.py')
+
+        # 1. memoryview(bytearray(heic)) works end-to-end (Admin upload_photo path!) + AVIF not misclassified as HEIC
+        heic_mv = memoryview(bytearray(b'\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic' + b'\x00' * 32))
+        self.assertTrue(ph._is_heif_bytes(heic_mv))
+        ptr_arg, ptr_len, keep = ph._pin_ctypes_buffer(heic_mv)
+        self.assertEqual(ptr_len, len(heic_mv))
+        self.assertIsNotNone(ptr_arg)
+        del keep
+        avif_bytes = b'\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1miaf'
+        self.assertFalse(ph._is_heif_bytes(avif_bytes))
+
+        class _FakeHeif4:
+            kind = 'fake_heif4'
+            def decode(self, raw, *, thumb_only=False, resamp=None, max_threads=2):
+                # Returns 4-tuple with primary dims (4032x3024) even on thumb_only
+                return Image.new('RGB', (320, 240) if thumb_only else (1200, 800), (40, 110, 190)), '2026-07-04', 4032, 3024
+
+        with mock.patch.object(ph, '_get_heif_backend', return_value=_FakeHeif4()):
+            with tempfile.TemporaryDirectory() as td:
+                rec_mv = ph.ingest_photo_bytes(heic_mv, filename='iphone.HEIC', home_state=Path(td))
+                self.assertEqual(rec_mv['orientation'], 'landscape')
+                self.assertEqual(rec_mv['taken_at'], '2026-07-04')
+                # thumb_only preserves primary display box dims (not tiny 320x240)
+                _, th_b, pw, ph_v, ori, _, _ = ph._transcode_photo_bytes(heic_mv, thumb_only=True)
+                self.assertGreater(len(th_b), 0)
+                self.assertEqual(ori, 'landscape')
+                self.assertGreater(pw, 800)
+
+        # 2. _LibHeifBackend calls heif_deinit when HEVC plugin is missing (no refcount leak blocking hot-detect!)
+        deinit_calls = []
+
+        class _FakeErr:
+            def __init__(self, code=0):
+                self.code = code
+                self.subcode = 0
+                self.message = b'ok'
+
+        class _FakeFn:
+            def __init__(self, fn):
+                self._fn = fn
+                self.argtypes = None
+                self.restype = None
+            def __call__(self, *a):
+                return self._fn(*a)
+
+        class _FakeNoHevcLib:
+            heif_init = _FakeFn(lambda _p: _FakeErr(0))
+            heif_deinit = _FakeFn(lambda: deinit_calls.append(1))
+            heif_have_decoder_for_format = _FakeFn(lambda _fmt: 0)
+
+        with self.assertRaises(RuntimeError):
+            ph._LibHeifBackend(_FakeNoHevcLib())
+        self.assertEqual(len(deinit_calls), 1)
+
+        # 3. SMB smb_info fast-path (ZERO entry.stat() calls!) + natural numeric order ('12' before '9') + trailing spaces
+        stat_calls = []
+
+        class _FakeSmbInfo:
+            def __init__(self, is_dir: bool, size: int = 2048):
+                self.file_attributes = 0x0010 if is_dir else 0x0020
+                self.end_of_file = size
+
+        class _FastSmbEnt:
+            def __init__(self, name: str, is_dir: bool, size: int = 2048):
+                self.name = name
+                self.smb_info = _FakeSmbInfo(is_dir, size)
+            def stat(self, follow_symlinks=False):
+                stat_calls.append(self.name)
+                raise AssertionError('stat() must NOT be called when smb_info is present!')
+
+        smb_fast_tree = {
+            r'\\192.168.50.190\photo': [
+                _FastSmbEnt('9月', True),
+                _FastSmbEnt('12月 ', True),
+            ],
+            r'\\192.168.50.190\photo\9月': [_FastSmbEnt('IMG_9.jpg', False)],
+            r'\\192.168.50.190\photo\12月 ': [_FastSmbEnt('IMG_2.jpg', False), _FastSmbEnt('IMG_10.jpg', False)],
+        }
+
+        class _FastSmbMod:
+            @staticmethod
+            def scandir(unc, port=445, connection_cache=None):
+                return list(smb_fast_tree.get(unc, []))
+
+        with mock.patch.object(ph, 'is_heif_supported', return_value=True):
+            res_fast, _ = ph._smb_scan_dir(_FastSmbMod, r'\\192.168.50.190\photo', '', {}, port=4445, max_items=20)
+            self.assertEqual(stat_calls, [])
+            names_fast = [nm for _, _, nm, _ in res_fast]
+            self.assertEqual(names_fast, ['IMG_10.jpg', 'IMG_2.jpg', 'IMG_9.jpg'])
+
+        # 4. heic_skipped > 0 sets truncated=True so existing indexed HEIC photos are NEVER wiped by stream sync!
+        with tempfile.TemporaryDirectory() as td:
+            hs = Path(td)
+            ph.save_nas_config({'enabled': True, 'protocol': 'webdav', 'mode': 'stream', 'host': 'http://192.168.50.10:5005', 'path': '/photos'}, home_state=hs)
+            dav_heic_only = {
+                'http://192.168.50.10:5005/photos/': [
+                    ('http://192.168.50.10:5005/photos/live.heic', False, 'live.heic', 4096),
+                ],
+            }
+            with mock.patch.object(ph, '_webdav_propfind', side_effect=lambda u, _n, timeout=12.0: list(dav_heic_only.get(u, []))), \
+                    mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None):
+                with mock.patch.object(ph, 'is_heif_supported', return_value=True):
+                    s1 = ph.sync_nas_blocking(hs, prefetch_after=False)
+                    self.assertEqual(s1['added'], 1)
+                with mock.patch.object(ph, 'is_heif_supported', return_value=False):
+                    s2 = ph.sync_nas_blocking(hs, prefetch_after=False)
+                    self.assertEqual(s2['pruned'], 0)
+                    self.assertEqual(len(ph.list_library(hs)['photos']), 1)
+                # Lightweight poll state omits full photos array
+                poll = ph.get_nas_poll_state(hs)
+                self.assertNotIn('photos', poll)
+                self.assertIn('sync_status', poll)
+
+        # 5. ingest_local_inbox does NOT quarantine HEIC-inside-.jpg when libheif is missing
+        with tempfile.TemporaryDirectory() as td:
+            hs = Path(td)
+            imp = hs / 'photos' / 'import'
+            imp.mkdir(parents=True)
+            disguised = imp / 'wechat_photo.jpg'
+            disguised.write_bytes(bytes(heic_mv))
+            with mock.patch.object(ph, 'is_heif_supported', return_value=False):
+                ir = ph.ingest_local_inbox(hs, min_age_sec=0.0)
+                self.assertEqual(ir['imported'], 0)
+                self.assertEqual(ir['failed'], 0)
+                self.assertTrue(disguised.is_file())
+
+        # 6. Admin CSS still has zero fractional px and uses real theme tokens for pf-nas-warn
+        adm_html = ADMIN_HTML.read_text(encoding='utf-8')
+        self.assertIn('.pf-nas-warn', adm_html)
+        self.assertIn('var(--warn-soft)', adm_html)
+        self.assertIn('pfNasBarWrap', adm_html)
+        adm_css = '\n'.join(re.findall(r'<style[^>]*>(.*?)</style>', adm_html, re.S))
+        self.assertEqual(re.findall(r'\d+\.\d+px', adm_css), [])
+
+    @unittest.skipIf(Image is None, 'Pillow required')
+    def test_10_round2_audit_regressions(self):
+        ph = _load_mod('thinksmart_photos_r75_r10', SYS_BIN / 'thinksmart_photos.py')
+
+        # 1. _natural_sort_key never crashes on Unicode superscripts / non-ASCII digits
+        self.assertLess(ph._natural_sort_key('IMG_9.jpg'), ph._natural_sort_key('IMG_10.jpg'))
+        k_sup = ph._natural_sort_key('12²34³.jpg')
+        self.assertIsInstance(k_sup, tuple)
+        self.assertTrue(any(p == (1, '²') for p in k_sup))
+
+        # 2. _webdav_propfind handles Unicode .lower() length expansion (İ) + double slashes + separates 403 vs 401
+        dav_xml = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<d:multistatus xmlns:d="DAV:">'
+            b'<d:response><d:href>/\xc4\xb0stanbul/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>'
+            b'<d:response><d:href>/\xc4\xb0stanbul//photo_1.jpg</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>4096</d:getcontentlength></d:prop></d:propstat></d:response>'
+            b'<d:response><d:href>/\xc4\xb0stanbul/sub/deep.jpg</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>'
+            b'</d:multistatus>'
+        )
+        nas_dav = {'protocol': 'webdav', 'host': 'http://192.168.50.10:5005', 'path': '/\u0130stanbul'}
+        with mock.patch.object(ph, '_webdav_request', return_value=(207, dav_xml, False)):
+            ents = ph._webdav_propfind('http://192.168.50.10:5005/%C4%B0stanbul/', nas_dav)
+            self.assertEqual(len(ents), 1)
+            self.assertEqual(ents[0][2], 'photo_1.jpg')
+        with mock.patch.object(ph, '_webdav_request', return_value=(403, b'forbidden', False)):
+            with self.assertRaises(ph.PhotoError) as ctx403:
+                ph._webdav_propfind('http://192.168.50.10:5005/p/', nas_dav)
+            self.assertEqual(ctx403.exception.status, 403)
+        with mock.patch.object(ph, '_webdav_request', return_value=(401, b'unauth', False)):
+            with self.assertRaises(ph.PhotoError) as ctx401:
+                ph._webdav_propfind('http://192.168.50.10:5005/p/', nas_dav)
+            self.assertEqual(ctx401.exception.status, 401)
+
+        # 3. WebDAV subfolder 403 skips into dir_errors and continues (does NOT abort sync), while 401 aborts; 5 consecutive errors -> error_abort
+        def _fake_pf_403(u, _n, timeout=12.0):
+            if u.endswith('/photos/'):
+                return [
+                    ('http://192.168.50.10:5005/photos/2026_priv/', True, '2026_priv', 0),
+                    ('http://192.168.50.10:5005/photos/2025_ok/', True, '2025_ok', 0),
+                ]
+            if u.endswith('/2026_priv/'):
+                raise ph.PhotoError('forbidden', 403)
+            return [('http://192.168.50.10:5005/photos/2025_ok/ok.jpg', False, 'ok.jpg', 2048)]
+
+        nas_dav2 = {'protocol': 'webdav', 'host': 'http://192.168.50.10:5005', 'path': '/photos'}
+        with mock.patch.object(ph, '_webdav_propfind', side_effect=_fake_pf_403), \
+                mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None), \
+                mock.patch.object(ph, 'is_heif_supported', return_value=True):
+            got_403 = ph._collect_webdav_images(nas_dav2, 100)
+            self.assertEqual([nm for _, nm in got_403], ['ok.jpg'])
+            self.assertEqual(ph._SCAN_STATS.value['dir_errors'], 1)
+            self.assertFalse(ph._SCAN_STATS.value['error_abort'])
+
+        def _fake_pf_401(u, _n, timeout=12.0):
+            if u.endswith('/photos/'):
+                return [('http://192.168.50.10:5005/photos/sub/', True, 'sub', 0)]
+            raise ph.PhotoError('auth', 401)
+
+        with mock.patch.object(ph, '_webdav_propfind', side_effect=_fake_pf_401), \
+                mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None):
+            with self.assertRaises(ph.PhotoError) as ctx_sub401:
+                ph._collect_webdav_images(nas_dav2, 100)
+            self.assertEqual(ctx_sub401.exception.status, 401)
+
+        # 4. _webdav_download_head handles 404 -> 404, 416 -> b'', TimeoutError -> 504 (never leaks raw exceptions)
+        with mock.patch.object(ph, '_webdav_request', return_value=(404, b'', False)):
+            with self.assertRaises(ph.PhotoError) as ctx_h404:
+                ph._webdav_download_head('http://192.168.50.10:5005/a.jpg', nas_dav2)
+            self.assertEqual(ctx_h404.exception.status, 404)
+            # Single-file 404 must NOT trip global NAS backoff
+            self.assertEqual(ph._trip_bg_nas_backoff(ctx_h404.exception), 0.0)
+        with mock.patch.object(ph, '_webdav_request', return_value=(416, b'', False)):
+            self.assertEqual(ph._webdav_download_head('http://192.168.50.10:5005/a.jpg', nas_dav2), b'')
+        with mock.patch.object(ph, '_webdav_request', side_effect=TimeoutError('slow')):
+            with self.assertRaises(ph.PhotoError) as ctx_hto:
+                ph._webdav_download_head('http://192.168.50.10:5005/a.jpg', nas_dav2)
+            self.assertEqual(ctx_hto.exception.status, 504)
+
+        # 5. Pure-Python ISOBMFF parser: rejects missing pitm/ipma, composes clap + irot in ipma order, extracts iinf+iloc Exif date
+        def _box(btype: bytes, payload: bytes) -> bytes:
+            return (len(payload) + 8).to_bytes(4, 'big') + btype + payload
+
+        ftyp = _box(b'ftyp', b'heic\x00\x00\x00\x00mif1heic')
+        # 5a. Missing pitm/ipma with only tile ispe (512x512) MUST return None (never guess!)
+        tile_ispe = _box(b'ispe', b'\x00\x00\x00\x00' + (512).to_bytes(4, 'big') + (512).to_bytes(4, 'big'))
+        bad_meta = _box(b'meta', b'\x00\x00\x00\x00' + _box(b'iprp', _box(b'ipco', tile_ispe)))
+        self.assertIsNone(ph._probe_heif_isobmff_meta(ftyp + bad_meta))
+
+        # 5b. Full pitm + ipco(ispe 4032x3024, clap 3000x2000, irot 90deg) + ipma + iinf/iref/iloc raw-TIFF Exif (no Exif\0\0 prefix!)
+        ex_obj = Image.Exif()
+        ex_obj[36867] = '2026:12:16 18:30:00'
+        tiff_raw = ex_obj.tobytes()
+        if tiff_raw.startswith(b'Exif\x00\x00'):
+            tiff_raw = tiff_raw[6:]
+        exif_item_blob = (0).to_bytes(4, 'big') + tiff_raw  # ISO/IEC 23008-12 Exif item: 4-byte offset=0 + TIFF header
+
+        ispe_prim = _box(b'ispe', b'\x00\x00\x00\x00' + (4032).to_bytes(4, 'big') + (3024).to_bytes(4, 'big'))
+        clap_box = _box(
+            b'clap',
+            (3000).to_bytes(4, 'big') + (1).to_bytes(4, 'big')
+            + (2000).to_bytes(4, 'big') + (1).to_bytes(4, 'big')
+            + (0).to_bytes(4, 'big') + (1).to_bytes(4, 'big')
+            + (0).to_bytes(4, 'big') + (1).to_bytes(4, 'big'),
+        )
+        irot_box = _box(b'irot', bytes([1]))  # 90 deg CCW -> swaps 3000x2000 to 2000x3000!
+        pitm_box = _box(b'pitm', b'\x00\x00\x00\x00' + (1).to_bytes(2, 'big'))
+        ipma_box = _box(
+            b'ipma',
+            b'\x00\x00\x00\x00' + (1).to_bytes(4, 'big')
+            + (1).to_bytes(2, 'big') + bytes([3, 1, 2, 3]),  # item 1 -> props 1(ispe), 2(clap), 3(irot)
+        )
+        infe_exif = _box(b'infe', b'\x02\x00\x00\x00' + (2).to_bytes(2, 'big') + b'\x00\x00' + b'Exif' + b'Exif\x00')
+        iinf_box = _box(b'iinf', b'\x00\x00\x00\x00' + (1).to_bytes(2, 'big') + infe_exif)
+        iref_box = _box(b'iref', b'\x00\x00\x00\x00' + _box(b'cdsc', (2).to_bytes(2, 'big') + (1).to_bytes(2, 'big') + (1).to_bytes(2, 'big')))
+        iprp_box = _box(b'iprp', _box(b'ipco', ispe_prim + clap_box + irot_box) + ipma_box)
+
+        # Build once with placeholder iloc offset=0 to know exact file offset where exif_item_blob lands
+        def _build_heic_with_iloc(exif_off: int) -> bytes:
+            iloc_payload = (
+                b'\x00\x00\x00\x00'  # ver=0 flags=0
+                + bytes([(4 << 4) | 4, (0 << 4) | 0])  # off_sz=4, len_sz=4, base_sz=0, idx_sz=0
+                + (1).to_bytes(2, 'big')  # item_count=1
+                + (2).to_bytes(2, 'big')  # item_ID=2 (Exif)
+                + (0).to_bytes(2, 'big')  # dref=0
+                + (1).to_bytes(2, 'big')  # extent_count=1
+                + exif_off.to_bytes(4, 'big')
+                + len(exif_item_blob).to_bytes(4, 'big')
+            )
+            meta_box = _box(b'meta', b'\x00\x00\x00\x00' + pitm_box + iinf_box + iref_box + iprp_box + _box(b'iloc', iloc_payload))
+            return ftyp + meta_box
+
+        prefix_hdr = _build_heic_with_iloc(0)
+        mdat_payload_off = len(prefix_hdr) + 8
+        synth_heic = _build_heic_with_iloc(mdat_payload_off) + _box(b'mdat', exif_item_blob + b'\x00' * 1024)
+        probed = ph._probe_heif_isobmff_meta(synth_heic[:len(prefix_hdr) + 8 + len(exif_item_blob) + 64])
+        self.assertEqual(probed, (2000, 3000, '2026-12-16'))
+
+        # 6. _BAD_MEDIA_ERR: does NOT cache missing-lib 415; DOES cache download 413; cross-process last_sync_at clears it
+        with tempfile.TemporaryDirectory() as td:
+            hs = Path(td)
+            ph.clear_ram_cache()
+            ph.save_nas_config({'enabled': True, 'protocol': 'webdav', 'mode': 'stream', 'host': 'http://192.168.50.10:5005', 'path': '/photos'}, home_state=hs)
+            dav_items = {
+                'http://192.168.50.10:5005/photos/': [
+                    ('http://192.168.50.10:5005/photos/a.heic', False, 'a.heic', 4096),
+                    ('http://192.168.50.10:5005/photos/big.jpg', False, 'big.jpg', 4096),
+                ],
+            }
+            with mock.patch.object(ph, '_webdav_propfind', side_effect=lambda u, _n, timeout=12.0: list(dav_items.get(u, []))), \
+                    mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None), \
+                    mock.patch.object(ph, 'is_heif_supported', return_value=True):
+                ph.sync_nas_blocking(hs, prefetch_after=False)
+            lib = ph.list_library(hs)
+            by_nm = {p['name']: p['id'] for p in lib['photos']}
+            heic_id, big_id = by_nm['a.heic'], by_nm['big.jpg']
+
+            # Missing HEIC decoder 415 MUST NOT be cached in _BAD_MEDIA_ERR
+            with mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None), \
+                    mock.patch.object(ph, '_webdav_download', return_value=b'\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic' + b'\x00' * 32), \
+                    mock.patch.object(ph, '_get_heif_backend', return_value=None):
+                with self.assertRaises(ph.PhotoError) as ctx_noheif:
+                    ph.load_photo_media(heic_id, thumb=False, home_state=hs)
+                self.assertEqual(ctx_noheif.exception.status, 415)
+                self.assertFalse(ctx_noheif.exception.cache_negative)
+            with ph._RAM_LOCK:
+                self.assertNotIn(heic_id, ph._BAD_MEDIA_ERR)
+
+            # Download 413 (>50MB) MUST be cached in _BAD_MEDIA_ERR and skipped by prefetch_photos
+            with mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None), \
+                    mock.patch.object(ph, '_webdav_download', side_effect=ph.PhotoError('远程图片过大，已跳过', 413)):
+                with self.assertRaises(ph.PhotoError) as ctx_413:
+                    ph.load_photo_media(big_id, thumb=False, home_state=hs)
+                self.assertEqual(ctx_413.exception.status, 413)
+            with ph._RAM_LOCK:
+                self.assertIn(big_id, ph._BAD_MEDIA_ERR)
+            pf_res = ph.prefetch_photos([big_id], home_state=hs, probe_unknown=False)
+            self.assertEqual(pf_res['queued'], [])
+
+            # Cross-process index last_sync_at bump clears _BAD_MEDIA_ERR automatically
+            root = ph.photos_root(hs)
+            with ph._index_lock(root):
+                idx_d = ph._read_index_unlocked(root)
+                idx_d['nas']['last_sync_at'] = int(idx_d['nas'].get('last_sync_at') or 0) + 10
+                ph._write_index_unlocked(root, idx_d)
+            ph._sync_ram_cache_with_index(root)
+            with ph._RAM_LOCK:
+                self.assertNotIn(big_id, ph._BAD_MEDIA_ERR)
+
+            # 7. localize_photos: remote NAS 404 is failed (in failed_ids + last_error); mid-batch 507 returns partial quota_full=True
+            img_buf = io.BytesIO()
+            Image.new('RGB', (640, 480), (20, 120, 200)).save(img_buf, format='JPEG', quality=85)
+            good_jpg = img_buf.getvalue()
+
+            def _dl_one_404(u, _n, timeout=20.0):
+                if u.endswith('big.jpg'):
+                    raise ph.PhotoError('远程照片已不存在', 404)
+                return good_jpg
+
+            with mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None), \
+                    mock.patch.object(ph, '_webdav_download', side_effect=_dl_one_404):
+                loc_r = ph.localize_photos([heic_id, big_id], home_state=hs)
+                self.assertEqual(loc_r['localized'], 1)
+                self.assertEqual(loc_r['failed'], 1)
+                self.assertEqual(loc_r['failed_ids'], [big_id])
+                self.assertIn('不存在', loc_r['last_error'])
+                self.assertFalse(loc_r['quota_full'])
+
+            # Mid-batch 507 returns partial progress with quota_full=True
+            with mock.patch.object(ph, '_webdav_propfind', side_effect=lambda u, _n, timeout=12.0: [
+                ('http://192.168.50.10:5005/photos/q1.jpg', False, 'q1.jpg', 2048),
+                ('http://192.168.50.10:5005/photos/q2.jpg', False, 'q2.jpg', 2048),
+            ]), mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None):
+                ph.sync_nas_blocking(hs, prefetch_after=False)
+            lib2 = ph.list_library(hs)
+            q_ids = [p['id'] for p in lib2['photos'] if p['name'] in ('q1.jpg', 'q2.jpg')]
+            self.assertEqual(len(q_ids), 2)
+            orig_ingest = ph.ingest_photo_bytes
+            call_n = {'n': 0}
+
+            def _ingest_quota(*a, **kw):
+                call_n['n'] += 1
+                if call_n['n'] == 2:
+                    raise ph.PhotoError('相框存储空间已达上限', 507)
+                return orig_ingest(*a, **kw)
+
+            with mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None), \
+                    mock.patch.object(ph, '_webdav_download', return_value=good_jpg), \
+                    mock.patch.object(ph, 'ingest_photo_bytes', side_effect=_ingest_quota):
+                loc_q = ph.localize_photos(q_ids, home_state=hs)
+                self.assertEqual(loc_q['localized'], 1)
+                self.assertTrue(loc_q['quota_full'])
+                self.assertIn('上限', loc_q['last_error'])
+
+        # 8. SMB skips >50 MB during scan without burning max_items slots + consec_errs>=5 sets error_abort
+        class _SmbInf:
+            def __init__(self, is_dir: bool, size: int):
+                self.file_attributes = 0x0010 if is_dir else 0x0020
+                self.end_of_file = size
+
+        class _SmbEnt:
+            def __init__(self, name: str, is_dir: bool, size: int = 1024):
+                self.name = name
+                self.smb_info = _SmbInf(is_dir, size)
+
+        huge = ph.MAX_RAW_UPLOAD_BYTES + 1024
+        smb_oversize_tree = {
+            r'\\192.168.50.190\photo': [
+                _SmbEnt('huge1.jpg', False, huge),
+                _SmbEnt('huge2.jpg', False, huge),
+                _SmbEnt('ok1.jpg', False, 4096),
+                _SmbEnt('ok2.jpg', False, 4096),
+            ],
+        }
+
+        class _SmbModOv:
+            @staticmethod
+            def scandir(unc, port=445, connection_cache=None):
+                return list(smb_oversize_tree.get(unc, []))
+
+        with mock.patch.object(ph, 'is_heif_supported', return_value=True):
+            ov_res, _ = ph._smb_scan_dir(_SmbModOv, r'\\192.168.50.190\photo', '', {}, max_items=2)
+            self.assertEqual(len(ov_res), 2)
+            self.assertEqual(ph._SCAN_STATS.value['oversized_skipped'], 2)
+            self.assertFalse(ph._SCAN_STATS.value['item_cap_hit'])
+
+        class _SmbModErr5:
+            @staticmethod
+            def scandir(unc, port=445, connection_cache=None):
+                if unc == r'\\192.168.50.190\photo':
+                    return [_SmbEnt(f'bad_{i}', True) for i in range(6)]
+                raise OSError('perm denied')
+
+        with mock.patch.object(ph, 'is_heif_supported', return_value=True):
+            ph._smb_scan_dir(_SmbModErr5, r'\\192.168.50.190\photo', '', {}, max_items=20)
+            self.assertTrue(ph._SCAN_STATS.value['error_abort'])
+            hints_e = ph._format_scan_hints(ph._SCAN_STATS.value, max_items=20, found_count=0)
+            self.assertTrue(any('提前停止' in h for h in hints_e))
+
+        # 9. Admin API never maps upstream NAS PhotoError(401) to HTTP 401 (prevents Admin auto-logout)
+        if IS_REPO:
+            adm_py = (DEV_DIR / 'admin' / 'thinksmart-admin.py').read_text(encoding='utf-8')
+            self.assertIn('502 if e.status == 401 else e.status', adm_py)
+            self.assertIn('400 if e.status == 401 else e.status', adm_py)
+            self.assertIn('if code_e == 401:', adm_py)
+            self.assertIn('asyncio.Semaphore(1)', adm_py)
+            adm_html2 = ADMIN_HTML.read_text(encoding='utf-8')
+            self.assertIn('stillRemote', adm_html2)
+            self.assertIn('j.quota_full', adm_html2)
 
 
 if __name__ == '__main__':

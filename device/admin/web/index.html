@@ -833,7 +833,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
   background-image: linear-gradient(45deg, rgba(255, 255, 255, .24) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, .24) 50%, rgba(255, 255, 255, .24) 75%, transparent 75%, transparent);
   background-size: 20px 20px; animation: ic-stripe 1s linear infinite;
 }
-.ic-probes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.ic-probes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .ic-probe {
   padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface);
   color: var(--text); text-align: left; display: flex; flex-direction: column; gap: 3px;
@@ -926,6 +926,9 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .ic-detail-fold .plg-list { margin-top: 8px; max-height: 320px; overflow-y: auto; }
 .ic-jump-card { border-color: var(--accent); }
 .ic-jump-card .ota-bar { max-width: none; height: 6px; border-radius: 999px; }
+@media (max-width: 1180px) {
+  .ic-probes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 680px) {
   .ic-probes { grid-template-columns: minmax(0, 1fr); }
   .ic-stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1063,6 +1066,8 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
 .pf-fit-opt b { font-size: 14px; }
 .pf-fit-opt span { font-size: 12px; color: var(--muted); line-height: 1.45; }
 .pf-remote { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.pf-nas-warn { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--warn-soft); border: 1px solid var(--warn); color: var(--warn-ink); font-size: 12px; line-height: 1.6; }
+.pf-nas-warn[hidden] { display: none; }
 .pf-modal-bg { position: fixed; inset: 0; z-index: 95; background: rgba(6, 8, 14, .68); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .pf-modal-bg[hidden] { display: none; }
 .pf-modal { width: 100%; max-width: 520px; max-height: 90vh; overflow-y: auto; border-radius: 18px; background: var(--surface); border: 1px solid var(--edge); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
@@ -1368,7 +1373,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <button class="btn sm" type="button" id="btnPfPreviewSaver">预览屏保</button>
             </div>
           </div>
-          <input type="file" id="pfFileInput" accept="image/*" multiple hidden>
+          <input type="file" id="pfFileInput" accept="image/*,.heic,.heif" multiple hidden>
           <div id="pfUpProgBox" hidden style="margin-top:12px">
             <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700"><span id="pfUpTxt">正在上传…</span><span id="pfUpPct">0%</span></div>
             <div class="ic-bar" style="margin-top:6px"><i id="pfUpBar" style="width:0%"></i></div>
@@ -1387,7 +1392,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
             <div class="pf-drop" id="pfDropZone">
               <div>
                 <b style="font-size:14px">手机选图或拖拽图片到这里上传</b>
-                <div class="muted small" style="margin-top:4px">支持 JPG / PNG / WebP，拷入或通过 SMB 移入本地时自动校正照片方向，并压缩为 1280×800 屏幕原生 WebP（约 80～150 KB/张，节省 95%+ 空间）。</div>
+                <div class="muted small" style="margin-top:4px">支持 JPG / PNG / WebP / iPhone HEIC，拷入或通过 SMB / WebDAV 移入本地时自动校正照片方向，并压缩为 1280×800 屏幕原生 WebP（约 80～150 KB/张，节省 95%+ 空间）。</div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <select class="inp" id="pfUpAlbumSel" style="width:auto;min-height:38px;padding:6px 10px;font-size:13px" aria-label="上传到相册"></select>
@@ -1492,7 +1497,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <h2>家里 NAS / 飞牛 fnOS 文件夹同步</h2>
               <span class="pill" id="pfNasStatPill"><i></i>未同步</span>
             </div>
-            <p class="muted small" style="margin:6px 0 0" id="pfNasModeNote">支持飞牛 fnOS / 群晖 / 威联通的 WebDAV 或 SMB (v2/v3) 共享目录；默认「NAS 直连」仅建立轻量路径索引，播放时在内存滚动预缓 5 张并自动淘汰旧图，0 硬盘占用且不损耗闪存。</p>
+            <p class="muted small" style="margin:6px 0 0" id="pfNasModeNote">支持飞牛 fnOS / 群晖 / 威联通的 WebDAV 或 SMB (v2/v3) 共享目录，自动递归扫描最多 4 层子目录（如 相册/年/月/日）与 iPhone HEIC 照片；默认「NAS 直连」仅建立轻量路径索引，播放时在内存滚动预缓 5 张并自动淘汰旧图，0 硬盘占用且不损耗闪存。</p>
 
             <div class="pf-form-grid" style="margin-top:14px">
               <label class="field">同步协议
@@ -1559,9 +1564,10 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
             </div>
 
             <div id="pfNasProg" hidden style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--edge)">
-              <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700"><span id="pfNasMsg">同步中…</span><span id="pfNasCnt"></span></div>
-              <div class="ic-bar" style="margin-top:6px"><i id="pfNasBar" style="width:0%"></i></div>
+              <div style="display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:700"><span id="pfNasMsg">同步中…</span><span id="pfNasCnt" style="white-space:nowrap"></span></div>
+              <div class="ic-bar" id="pfNasBarWrap" style="margin-top:6px"><i id="pfNasBar" style="width:0%"></i></div>
             </div>
+            <div id="pfNasWarn" class="pf-nas-warn" hidden></div>
           </div>
         </div>
 
@@ -2875,9 +2881,11 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
         <div class="cfg-pane" id="cfgPane-study" hidden>
           <div class="card">
             <div class="card-hd">
-              <h2>学习陪伴 · 视觉网关</h2>
-              <span class="sub">端到端加密 · 不留照片</span>
+              <h2>学习陪伴 · 视觉引擎与网关</h2>
+              <span class="sub">纯本机离线 · 本机+Mac · 本机+云端大模型 · 不留照片</span>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto">
+                <span class="pill" id="studyLocalPill"><i></i>检测本机引擎…</span>
+                <button class="btn sm warn" type="button" id="btnStudyGoInstall" hidden>去「维护与更新」安装 →</button>
                 <span class="pill" id="studyRunPill"><i></i>已关闭</span>
                 <button class="btn sm tint" type="button" id="btnToggleStudy">立即开启陪伴</button>
                 <button class="btn sm" type="button" id="btnOpenStudyTab" onclick="go('study')">打开「学习陪伴」看板</button>
@@ -2885,30 +2893,72 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
             </div>
             <div class="note" id="studyShutterWarn" hidden style="margin-top:10px">物理隐私镜头盖已关闭，请拨开镜头盖以恢复检测与拍题。</div>
             <div class="note" id="studyTodayNote" hidden style="margin-top:10px"></div>
-            <div class="cfg-grid">
-              <label class="field">视觉网关地址（vision_url）
-                <input class="inp" type="url" id="stVisionUrl" placeholder="http://网关地址/study/v1" spellcheck="false">
+            <div class="cfg-grid" style="margin-top:10px">
+              <label class="field">视觉分析引擎模式
+                <select class="inp" id="stEngine">
+                  <option value="local">纯本机离线（零流量 / 零 Token）</option>
+                  <option value="hybrid">本机 + 家庭 Mac 增强（内网加密复核）</option>
+                  <option value="cloud_hybrid">本机 + 复用已配云端大模型（高精度全量复核）</option>
+                </select>
               </label>
-              <div class="field">
-                <div class="lbl-row">
-                  <span>64 位密封密钥（hex）</span>
-                  <button class="chip" type="button" data-clrsec="stSecret" id="clrBtn-stSecret" hidden>清除已存密钥</button>
+              <label class="field" style="justify-content:flex-end">
+                <span style="display:flex;align-items:center;gap:8px;min-height:38px">
+                  <input type="checkbox" id="stLocalEmotion" checked>
+                  <span>启用本机情绪识别（HSEmotion）</span>
+                </span>
+              </label>
+            </div>
+            <div class="note" id="studyLocalBox" hidden style="margin-top:10px">纯本机离线模式：完全由设备端离线模型实时分析坐姿、眼距、情绪与专注度，无需 Mac、零网络流量、零 Token 消耗。</div>
+            <div id="studyCloudBox" hidden style="margin-top:10px">
+              <div class="cfg-grid">
+                <label class="field">复用的云端大模型（来自「大模型」页配置）
+                  <select class="inp" id="stCloudLlmEntry">
+                    <option value="">跟随小智当前主模型（推荐）</option>
+                  </select>
+                </label>
+                <div class="field" style="justify-content:flex-end">
+                  <div class="note" id="studyCloudNote" style="margin:0"></div>
                 </div>
-                <div class="sec-wrap">
-                  <input class="inp" type="password" id="stSecret" autocomplete="off" maxlength="64" placeholder="64 位 hex 密钥" spellcheck="false">
-                  <button class="sec-eye" type="button" data-eye="stSecret" aria-label="显示或隐藏密钥"><svg class="i s"><use href="#i-eye"/></svg></button>
+              </div>
+            </div>
+            <div id="studyMacBox" style="margin-top:10px">
+              <div class="cfg-grid" style="margin-bottom:10px">
+                <label class="field">Mac 定期复核间隔（0=仅疑点触发）
+                  <input class="inp" type="number" id="stHybridEvery" min="0" max="20" value="4">
+                </label>
+                <div class="field" style="justify-content:flex-end">
+                  <div class="note" style="margin:0">日常检测走本机离线引擎；出现疑点或每 N 次自动发给家庭 Mac VLM 语义复核，Mac 离线自动降级本机。</div>
                 </div>
-                <div class="chips">
-                  <button type="button" class="chip" id="btnGenStudySec"><svg class="i s"><use href="#i-bolt"/></svg>随机生成密钥</button>
-                  <button type="button" class="chip" id="btnCopyStudySec"><svg class="i s"><use href="#i-copy"/></svg>复制密钥</button>
+              </div>
+              <div class="cfg-grid">
+                <label class="field">家庭 Mac 视觉网关地址（vision_url）
+                  <input class="inp" type="url" id="stVisionUrl" placeholder="http://网关地址/study/v1" spellcheck="false">
+                </label>
+                <div class="field">
+                  <div class="lbl-row">
+                    <span>64 位密封密钥（hex）</span>
+                    <button class="chip" type="button" data-clrsec="stSecret" id="clrBtn-stSecret" hidden>清除已存密钥</button>
+                  </div>
+                  <div class="sec-wrap">
+                    <input class="inp" type="password" id="stSecret" autocomplete="off" maxlength="64" placeholder="64 位 hex 密钥" spellcheck="false">
+                    <button class="sec-eye" type="button" data-eye="stSecret" aria-label="显示或隐藏密钥"><svg class="i s"><use href="#i-eye"/></svg></button>
+                  </div>
+                  <div class="chips">
+                    <button type="button" class="chip" id="btnGenStudySec"><svg class="i s"><use href="#i-bolt"/></svg>随机生成密钥</button>
+                    <button type="button" class="chip" id="btnCopyStudySec"><svg class="i s"><use href="#i-copy"/></svg>复制密钥</button>
+                  </div>
                 </div>
               </div>
             </div>
             <div class="act-bar">
-              <button class="btn sm tint" type="button" id="btnTestStudy"><svg class="i s"><use href="#i-bolt"/></svg>测试视觉网关</button>
+              <button class="btn sm tint" type="button" id="btnTestStudy"><svg class="i s"><use href="#i-bolt"/></svg>测试 Mac 网关</button>
+              <button class="btn sm tint" type="button" id="btnTestStudyCloud" hidden><svg class="i s"><use href="#i-bolt"/></svg>测试云端看图</button>
               <button class="btn sm" type="button" id="btnStudyCheckNow"><svg class="i s"><use href="#i-eye"/></svg>立即抓拍检测</button>
+              <button class="btn sm" type="button" id="btnStudyCalibrate"><svg class="i s"><use href="#i-check"/></svg>校准标准坐姿 (3秒)</button>
+              <button class="chip" type="button" id="btnStudyClearCal" hidden>清除校准</button>
               <span class="test-msg" id="resTestStudy"></span>
             </div>
+            <div class="note" id="studyBaseNote" hidden style="margin-top:8px"></div>
           </div>
 
           <div class="card">
@@ -3344,6 +3394,53 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               </div>
             </div>
 
+            <div class="card" id="cfgOtaCard">
+              <div class="card-hd">
+                <h2>GitHub 在线更新（稳定版）</h2>
+                <span class="pill" id="otaStatusPill"><i></i>读取中</span>
+              </div>
+              <p class="muted small" style="margin:6px 0 0">保留本地配置与数据，自检异常自动回滚。</p>
+              <div class="note" style="margin-top:10px">
+                <div class="ota-ver" id="otaVerTxt">正在读取更新状态…</div>
+                <div class="ota-msg" id="otaMsgTxt"></div>
+                <div class="ota-err" id="otaErrTxt" hidden></div>
+                <div class="ota-bar" id="otaBarWrap" hidden><i id="otaBarFill" style="width:0%"></i></div>
+                <div class="ota-notes" id="otaNotesBox" hidden></div>
+                <div class="ota-logs" id="otaLogsBox" hidden></div>
+              </div>
+              <div class="act-bar">
+                <button class="btn solid sm" type="button" id="btnOtaCheck">检查更新</button>
+                <button class="btn tint sm" type="button" id="btnOtaApply" hidden>立即更新</button>
+              </div>
+              <details class="cfg-adv" style="margin-top:12px">
+                <summary><span>更新策略与回滚快照</span><span class="muted small">自动更新 / 代理 / 快照</span></summary>
+                <div class="cfg-grid" style="margin-top:0">
+                  <label class="field">发布仓库
+                    <input class="inp" id="otaRepoInp" value="fubin0478/thinksmart-view" readonly>
+                  </label>
+                  <label class="field">凌晨 03:30 空闲自动更新
+                    <select class="sel" id="otaAutoSel">
+                      <option value="0">关闭（手动更新）</option>
+                      <option value="1">开启（空闲时自动）</option>
+                    </select>
+                  </label>
+                  <label class="field">优先本机代理（127.0.0.1:7890）
+                    <select class="sel" id="otaProxySel">
+                      <option value="1">开启（失败转直连）</option>
+                      <option value="0">关闭（直连）</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="act-bar">
+                  <button class="btn sm" type="button" id="btnOtaSaveCfg">保存更新设置</button>
+                </div>
+                <div class="sub-sec">
+                  <div class="muted small">历史快照（最多保留 3 份）</div>
+                  <div class="ota-bk-list" id="otaBkList"><div class="muted small">暂无回滚快照</div></div>
+                </div>
+              </details>
+            </div>
+
             <div class="card" id="cfgDepsCard">
               <div class="card-hd">
                 <div>
@@ -3360,7 +3457,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <!-- 统一体检进度与总览 -->
               <div class="ic-check-panel" id="icCheckPanel">
                 <div class="ic-check-top">
-                  <span class="ic-check-txt" id="depsSummaryNote">正在扫描系统核心依赖、Clash 代理与 Muse SDK…</span>
+                  <span class="ic-check-txt" id="depsSummaryNote">正在扫描系统核心依赖、Clash 代理、Muse SDK 与本机学习视觉引擎…</span>
                   <span class="ic-check-meta" id="depsCheckMeta">检测中…</span>
                 </div>
                 <div class="ic-bar busy" id="depsCheckBarWrap"><i id="depsCheckBar" style="width:15%"></i></div>
@@ -3380,6 +3477,11 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                     <strong class="ic-probe-val" id="icProbeMuseVal">扫描中…</strong>
                     <span class="ic-probe-sub" id="icProbeMuseSub">检查 SDK 环境 / 蓝牙 / 1 GB 沙盒</span>
                   </button>
+                  <button type="button" class="ic-probe busy" id="icProbeStudyLocal" data-ic-focus="studyLocalInstallCard">
+                    <span class="ic-probe-hd"><span>04 本机学习视觉</span><i class="ic-probe-dot"></i></span>
+                    <strong class="ic-probe-val" id="icProbeStudyLocalVal">扫描中…</strong>
+                    <span class="ic-probe-sub" id="icProbeStudyLocalSub">检查离线视觉模型 / 运行库 / 空间</span>
+                  </button>
                 </div>
               </div>
 
@@ -3387,14 +3489,14 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <div class="ic-proxy-bar">
                 <div class="ic-proxy-meta">
                   <b>统一安装代理（可选）</b>
-                  <span>留空优先本机代理或直连；填写后对下方 3 个安装 / 修复任务同时生效。</span>
+                  <span>留空优先本机代理或直连；填写后对下方 4 个安装 / 修复任务同时生效。</span>
                 </div>
                 <div class="ic-proxy-inp">
                   <input class="inp" type="url" id="clashInstallProxyInp" placeholder="http://192.168.1.10:7890" spellcheck="false" aria-label="统一安装代理地址">
                 </div>
               </div>
 
-              <!-- 3 个功能独立安装模块 -->
+              <!-- 4 个功能独立安装模块 -->
               <div class="ic-mod-list">
                 <!-- 模块 1：系统基础依赖 -->
                 <div class="ic-mod" id="icModDeps">
@@ -3455,6 +3557,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   <div class="act-bar">
                     <button class="btn solid sm" type="button" id="btnClashInstall">一键安装最新版 Clash / Mihomo</button>
                     <button class="btn sm" type="button" id="btnClashReinstall" hidden>升级最新版 / 修复重装 Clash</button>
+                    <button class="btn sm bad" type="button" id="btnClashUninstall" hidden>卸载释放空间</button>
                     <button class="btn sm tint" type="button" id="btnClashOpenPanel" hidden>打开 Clash 面板 →</button>
                     <button class="btn sm warn" type="button" id="btnClashGoPlugins" hidden>去「功能插件」开启 Clash →</button>
                   </div>
@@ -3487,58 +3590,45 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   <div class="act-bar">
                     <button class="btn solid sm" type="button" id="btnMuseInstallSdk">一键安装最新版 Muse SDK</button>
                     <button class="btn sm" type="button" id="btnMuseReinstallSdk" hidden>升级最新版 / 修复重装 Muse SDK</button>
+                    <button class="btn sm bad" type="button" id="btnMuseUninstallSdk" hidden>卸载释放空间</button>
                     <button class="btn sm tint" type="button" id="btnMuseGoTab" hidden>前往 Muse 配对 →</button>
                     <button class="btn sm warn" type="button" id="btnMuseGoPlugins" hidden>去「功能插件」开启 Muse →</button>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            <div class="card" id="cfgOtaCard">
-              <div class="card-hd">
-                <h2>GitHub 在线更新（稳定版）</h2>
-                <span class="pill" id="otaStatusPill"><i></i>读取中</span>
-              </div>
-              <p class="muted small" style="margin:6px 0 0">保留本地配置与数据，自检异常自动回滚。</p>
-              <div class="note" style="margin-top:10px">
-                <div class="ota-ver" id="otaVerTxt">正在读取更新状态…</div>
-                <div class="ota-msg" id="otaMsgTxt"></div>
-                <div class="ota-err" id="otaErrTxt" hidden></div>
-                <div class="ota-bar" id="otaBarWrap" hidden><i id="otaBarFill" style="width:0%"></i></div>
-                <div class="ota-notes" id="otaNotesBox" hidden></div>
-                <div class="ota-logs" id="otaLogsBox" hidden></div>
-              </div>
-              <div class="act-bar">
-                <button class="btn solid sm" type="button" id="btnOtaCheck">检查更新</button>
-                <button class="btn tint sm" type="button" id="btnOtaApply" hidden>立即更新</button>
-              </div>
-              <details class="cfg-adv" style="margin-top:12px">
-                <summary><span>更新策略与回滚快照</span><span class="muted small">自动更新 / 代理 / 快照</span></summary>
-                <div class="cfg-grid" style="margin-top:0">
-                  <label class="field">发布仓库
-                    <input class="inp" id="otaRepoInp" value="fubin0478/thinksmart-view" readonly>
-                  </label>
-                  <label class="field">凌晨 03:30 空闲自动更新
-                    <select class="sel" id="otaAutoSel">
-                      <option value="0">关闭（手动更新）</option>
-                      <option value="1">开启（空闲时自动）</option>
-                    </select>
-                  </label>
-                  <label class="field">优先本机代理（127.0.0.1:7890）
-                    <select class="sel" id="otaProxySel">
-                      <option value="1">开启（失败转直连）</option>
-                      <option value="0">关闭（直连）</option>
-                    </select>
-                  </label>
+                <!-- 模块 4：本机学习视觉引擎（离线大模型） -->
+                <div class="ic-mod" id="studyLocalInstallCard">
+                  <div class="ic-mod-hd">
+                    <div class="ic-mod-title-wrap">
+                      <span class="ic-mod-num">04</span>
+                      <div>
+                        <div class="ic-mod-title">本机学习视觉引擎（离线大模型）</div>
+                        <div class="ic-mod-desc">部署预适配 ARM64 离线视觉运行库与 4 组模型至 <code>/opt/thinksmart-study-local</code>（约 151 MB，下载约 84 MB）：支持 478 点人脸虹膜、33 点全量骨骼、手机/书本检测与 HSEmotion 情绪识别；不再使用时可随时一键卸载释放空间。</div>
+                      </div>
+                    </div>
+                    <span class="pill" id="studyLocalInstallPill"><i></i>检测中…</span>
+                  </div>
+                  <div class="chips ic-chips" id="studyLocalCompChips"></div>
+                  <div class="ota-msg" id="studyLocalUpdHint" hidden></div>
+                  <div class="ic-prog-box" id="studyLocalProgBox" hidden>
+                    <div class="ic-prog-head">
+                      <span class="ic-prog-stage" id="studyLocalProgStage">准备中…</span>
+                      <span class="ic-prog-meta"><span id="studyLocalProgElapsed"></span><strong class="ic-prog-pct" id="studyLocalProgPct">0%</strong></span>
+                    </div>
+                    <div class="ota-bar ic-anim" id="studyLocalInstallBarWrap"><i id="studyLocalInstallBar" style="width:0%"></i></div>
+                    <div class="ic-stepper" id="studyLocalStepper"></div>
+                    <div class="ota-msg" id="studyLocalInstallMsg" hidden></div>
+                    <div class="ota-err" id="studyLocalInstallErr" hidden></div>
+                  </div>
+                  <div class="act-bar">
+                    <button class="btn solid sm" type="button" id="btnStudyLocalInstall">一键安装本机视觉引擎（约 84 MB）</button>
+                    <button class="btn sm" type="button" id="btnStudyLocalReinstall" hidden>升级最新版 / 修复重装</button>
+                    <button class="btn sm bad" type="button" id="btnStudyLocalUninstall" hidden>卸载释放空间</button>
+                    <button class="btn sm tint" type="button" id="btnStudyLocalGoTab" hidden>前往「学习视觉」设置 →</button>
+                    <button class="btn sm" type="button" id="btnStudyLocalGoPlugins" hidden>前往「功能插件」开启 →</button>
+                  </div>
                 </div>
-                <div class="act-bar">
-                  <button class="btn sm" type="button" id="btnOtaSaveCfg">保存更新设置</button>
-                </div>
-                <div class="sub-sec">
-                  <div class="muted small">历史快照（最多保留 3 份）</div>
-                  <div class="ota-bk-list" id="otaBkList"><div class="muted small">暂无回滚快照</div></div>
-                </div>
-              </details>
+              </div>
             </div>
 
             <div class="card" id="cfgBackupCard">
@@ -4031,6 +4121,7 @@ function leaveView(id) {
     stopDepsPoll();
     stopCallLearnPoll();
     stopMusePoll();
+    stopStudyLocalPoll();
     stopQqQrPoll();
     stopIcElapsedTimer();
   }
@@ -4869,11 +4960,20 @@ const IC_STEPS = {
     { id: 'verify', label: '环境校验', keys: ['verify'] },
     { id: 'storage', label: '蓝牙沙盒', keys: ['bluez', 'storage', 'done'] },
   ],
+  study_local: [
+    { id: 'prepare', label: '查空间', keys: ['prepare'] },
+    { id: 'fetch_meta', label: '查版本', keys: ['fetch_meta'] },
+    { id: 'download', label: '下载包', keys: ['download'] },
+    { id: 'verify', label: '校验解压', keys: ['verify'] },
+    { id: 'selftest', label: '启动自检', keys: ['selftest'] },
+    { id: 'install', label: '原子部署', keys: ['install', 'done'] },
+  ],
 };
 let _authGen = 0;
 let _depsSeq = 0;
 let _clashSetupSeq = 0;
 let _clashSubSeq = 0;
+let _studyLocalSeq = 0;
 let _settingsSeq = 0;
 let _pfUpHideT = 0;
 let _museActionBusy = false;
@@ -4883,16 +4983,25 @@ let _depsData = null;
 let _depsPollTimer = null;
 let _depsReqBusy = false;
 let _depsFailCount = 0;
+let _clashUninstalling = false;
+let _studyLocalUninstalling = false;
+let _museUninstalling = false;
+let _studyCalBusy = false;
+let _musePostUninstTimer = null;
+let _studyLocalData = null;
+let _studyLocalPoll = null;
+let _studyLocalBusy = false;
+let _studyLocalFailCount = 0;
 let _icElapsedTimer = null;
 let _icFlashTimer = null;
-const _icLocalStart = { deps: 0, clash: 0, muse: 0 };
+const _icLocalStart = { deps: 0, clash: 0, muse: 0, study_local: 0 };
 const _icCheck = {
   running: false,
   seq: 0,
   startedAt: 0,
   lastAt: 0,
   elapsedMs: 0,
-  mods: { deps: 'idle', clash: 'idle', muse: 'idle' },
+  mods: { deps: 'idle', clash: 'idle', muse: 'idle', study_local: 'idle' },
 };
 let _otaData = null;
 let _otaPollTimer = null;
@@ -5035,6 +5144,7 @@ function renderClashSetup(d, fromPoll) {
       h.hidden = true;
     }
   }
+  const clashDiskMb = d.disk_bytes ? Math.max(1, Math.round(Number(d.disk_bytes) / 1048576)) : 0;
   if ($('clashCompChips')) {
     const comps = [
       ['mihomo 内核', !!d.binary_ok],
@@ -5042,9 +5152,11 @@ function renderClashSetup(d, fromPoll) {
       ['GeoIP 规则库', !!(d.mmdb_ok && d.geosite_ok)],
       ['配置与服务', !!(d.config_has_controller && (plgOff || d.service_active))],
     ];
-    $('clashCompChips').innerHTML = comps.map(([lbl, ok]) =>
+    let cHtml = comps.map(([lbl, ok]) =>
       `<span class="chip ${ok ? 'ok' : 'warn'}">${ico(ok ? 'check' : 'warn', 's')}${esc(lbl)}</span>`
     ).join('');
+    if (clashDiskMb > 0) cHtml += `<span class="chip">已占 ${clashDiskMb} MB</span>`;
+    $('clashCompChips').innerHTML = cHtml;
   }
   renderIcModuleProgress('clash', inst, {
     boxId: 'clashProgBox',
@@ -5072,6 +5184,12 @@ function renderClashSetup(d, fromPoll) {
     rb.textContent = clashHasUpd
       ? `升级到最新版 Clash (${clashUpd.latest_version})`
       : '升级最新版 / 修复重装 Clash';
+  }
+  if ($('btnClashUninstall')) {
+    const cu = $('btnClashUninstall');
+    cu.hidden = !(d.installed || d.has_files) || busy;
+    cu.disabled = busy || _clashSetupBusy;
+    cu.textContent = _clashUninstalling ? '正在卸载…' : (clashDiskMb > 0 ? `卸载释放空间 (${clashDiskMb} MB)` : '卸载释放空间');
   }
   if ($('btnClashOpenPanel')) {
     $('btnClashOpenPanel').hidden = !(d.installed && d.ui_ok && d.service_active && !plgOff) || busy;
@@ -5418,6 +5536,7 @@ async function loadClashSetup(silent, fromCenter) {
 async function startClashInstall(force) {
   if (_clashSetupBusy) return;
   const gen = _authGen;
+  stopClashSetupPoll();
   _clashSetupBusy = true;
   _clashSetupFailCount = 0;
   if (_clashSetupData) renderClashSetup(_clashSetupData, false);
@@ -5425,15 +5544,17 @@ async function startClashInstall(force) {
   const body = { force: !!force };
   if (px) body.proxy_url = px;
   try {
-    const j = await api('api/clash-setup/install', { method: 'POST', json: body, timeout: 25000 });
+    const j = await api('api/clash-setup/install', { method: 'POST', json: body, timeout: 32000 });
     if (gen !== _authGen || !loggedIn) return;
     _clashSetupBusy = false;
+    ++_clashSetupSeq;
     _icLocalStart.clash = Date.now();
     renderClashSetup(j, false);
     toast(j.note || '已启动 Clash 后台安装');
   } catch (err) {
     if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     _clashSetupBusy = false;
+    if (_clashSetupData) renderClashSetup(_clashSetupData, false);
     toast('启动 Clash 安装失败：' + err.message);
     loadClashSetup(false);
   }
@@ -5443,6 +5564,36 @@ $('btnClashReinstall')?.addEventListener('click', () => {
   const lat = _icUpdates?.clash?.update_available ? `（最新 ${_icUpdates.clash.latest_version}）` : '';
   if (!confirm(`确认拉取最新版${lat}并原地升级或修复重装 Clash / Mihomo 内核、面板与规则库吗？现有节点与订阅配置会完整保留。`)) return;
   startClashInstall(true);
+});
+$('btnClashUninstall')?.addEventListener('click', async () => {
+  if (_clashSetupBusy) return;
+  const mb = _clashSetupData?.disk_bytes ? Math.max(1, Math.round(Number(_clashSetupData.disk_bytes) / 1048576)) : 0;
+  const mbTxt = mb > 0 ? `约 ${mb} MB ` : '';
+  if (!confirm(`确认卸载 Clash / Mihomo 内核、控制面板与规则库并释放${mbTxt}空间吗？\n\n您的节点订阅配置（config.yaml）与系统基础依赖都会保留，之后随时可重新一键安装。`)) return;
+  const gen = _authGen;
+  stopClashSetupPoll();
+  _clashSetupBusy = true;
+  _clashUninstalling = true;
+  if (_clashSetupData) renderClashSetup(_clashSetupData, false);
+  try {
+    const j = await api('api/clash-setup/uninstall', { method: 'POST', json: {}, timeout: 98000 });
+    if (gen !== _authGen || !loggedIn) return;
+    _clashSetupBusy = false;
+    _clashUninstalling = false;
+    ++_clashSetupSeq;
+    if (_icUpdates) _icUpdates.clash = null;
+    renderClashSetup(j, false);
+    toast(j.note || '已卸载 Clash / Mihomo 并释放空间');
+    loadSettings({ skipCenter: true });
+    if (isOnInstallCenter()) loadDeps(true, true);
+  } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+    _clashSetupBusy = false;
+    _clashUninstalling = false;
+    if (_clashSetupData) renderClashSetup(_clashSetupData, false);
+    toast('卸载 Clash 失败：' + err.message);
+    loadClashSetup(false);
+  }
 });
 $('btnClashOpenPanel')?.addEventListener('click', () => switchCfgTab('clash', false));
 $('btnClashGoPlugins')?.addEventListener('click', () => switchCfgTab('plugins', false));
@@ -5587,12 +5738,14 @@ function switchCfgTab(tab, skipEnter) {
     loadMuse(true);
   }
   if (!skipEnter && cur === 'cfg' && tab === 'plugins') loadPlugins();
+  if (!skipEnter && cur === 'cfg' && tab === 'study') loadSettings({ skipCenter: true, silent: true });
   if (!skipEnter && cur === 'cfg' && tab === 'extra' && cfgUi.extraSub === 'system') { loadBackupInfo(); loadOta(true); loadInstallCenter(true); }
   if (prev === 'extra' && tab !== 'extra') {
     stopOtaPoll();
     stopDepsPoll();
     if (tab !== 'clash') stopClashSetupPoll();
     if (tab !== 'muse') stopMusePoll();
+    stopStudyLocalPoll();
     stopIcElapsedTimer();
   }
 }
@@ -5685,6 +5838,7 @@ function switchExtraSub(sub) {
     stopDepsPoll();
     if (cfgUi.tab !== 'clash') stopClashSetupPoll();
     if (cfgUi.tab !== 'muse') stopMusePoll();
+    stopStudyLocalPoll();
     stopIcElapsedTimer();
   }
   if (cur === 'cfg' && cfgUi.tab === 'extra' && sub === 'system') {
@@ -5728,8 +5882,10 @@ $('museSubTabs')?.addEventListener('click', e => {
   if (b && b.dataset.msub !== cfgUi.museSub) switchMuseSub(b.dataset.msub);
 });
 
-async function loadSettings() {
+async function loadSettings(opts) {
   const gen = _authGen, seq = ++_settingsSeq;
+  const skipCenter = !!(opts && opts.skipCenter);
+  const silentErr = !!(opts && opts.silent);
   try {
     const j = await api('api/settings');
     if (gen !== _authGen || seq !== _settingsSeq || !loggedIn) return;
@@ -5748,10 +5904,10 @@ async function loadSettings() {
     renderSettings(j, new Set(cfgDirty));   // 改了没保存的分组不覆盖（切出去复制密钥再回来也还在）
     if (cur === 'cfg' && cfgUi.tab === 'llm' && cfgUi.llmSub === 'history') loadChatHistory();
   } catch (e) {
-    if (gen !== _authGen || !loggedIn || e?.status === 401) return;
+    if (gen !== _authGen || !loggedIn || e?.status === 401 || silentErr) return;
     toast(e.message);
   } finally {
-    if (gen === _authGen && loggedIn && cur === 'cfg' && isOnInstallCenter()) {
+    if (!skipCenter && gen === _authGen && loggedIn && cur === 'cfg' && isOnInstallCenter()) {
       loadBackupInfo();
       loadOta(true);
       loadInstallCenter(true);
@@ -5843,7 +5999,7 @@ function setCfgDirty(g, on) {
 (() => {
   const view = document.querySelector('[data-view="cfg"]');
   const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'devBri', 'devAutoBri', 'devVol', 'devAlarmVol', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel', 'clashInstallProxyInp', 'museWakeEn', 'museSdkToken', 'museProxyUrl', 'musePerm_notify_card', 'musePerm_alarms', 'musePerm_device_status', 'musePerm_device_display', 'musePerm_device_music', 'musePerm_home_read', 'musePerm_home_write', 'museDndEn', 'museDndStart', 'museDndEnd', 'museDndScreenOff', 'museDndUrgent', 'museProEn', 'museProAlarm', 'museProCheckin', 'museProOverdueMin', 'museProMonitor', 'museProLight', 'museProLightHour', 'museProLightLux']);
-  const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnApplyTz', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg', 'btnMuseSavePolicy', 'btnMuseProactiveTest', 'btnMusePermAll', 'btnMusePermReadonly', 'btnMuseGoConnect']);
+  const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnApplyTz', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnStudyClearCal', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg', 'btnMuseSavePolicy', 'btnMuseProactiveTest', 'btnMusePermAll', 'btnMusePermReadonly', 'btnMuseGoConnect']);
   const onEdit = e => {
     const t = e.target;
     if (t && t.matches && t.matches('input, select, textarea') && !notSetting.has(t.id)) {
@@ -6939,6 +7095,45 @@ function renderSettings(j, keep) {
       autoOffTxt = aHrs > 0 ? `${aHrs} 小时 ${aMins} 分后自动关` : `约 ${aMins} 分钟后自动关`;
     }
   }
+  const le = stLive.local_engine || {};
+  const lpEl = $('studyLocalPill');
+  if (lpEl) {
+    if (le.ready) {
+      const caps = ['人脸', '坐姿'];
+      if (le.object_ready) caps.push('手机');
+      if (le.emotion_ready) caps.push('情绪');
+      const prof = le.profile === 'pro' ? 'Pro · ' : '';
+      lpEl.className = 'pill ok';
+      lpEl.innerHTML = `<i></i>本机引擎就绪（${esc(prof + caps.join('+'))}${le.worker_running ? ' · 运行中' : ''}）`;
+    } else {
+      lpEl.className = 'pill';
+      lpEl.innerHTML = '<i></i>本机引擎未安装';
+    }
+  }
+  if ($('btnStudyGoInstall')) $('btnStudyGoInstall').hidden = !!le.ready;
+  if ($('btnStudyCalibrate')) {
+    $('btnStudyCalibrate').disabled = !le.ready || _studyCalBusy;
+    $('btnStudyCalibrate').title = le.ready ? '' : '请先在「维护与更新」安装本机学习视觉引擎后再校准';
+  }
+  const stBase = stLive.baseline;
+  const bnEl = $('studyBaseNote');
+  const bcEl = $('btnStudyClearCal');
+  if (bcEl) bcEl.hidden = !stBase;
+  if (bnEl) {
+    const bParts = [];
+    if (stBase && stBase.calibrated_at) {
+      const bits = [];
+      if (stBase.dist_cm != null) bits.push(`基准眼距 ${stBase.dist_cm}cm`);
+      if (stBase.yaw != null) bits.push(`基准偏角 ${stBase.yaw}°`);
+      if (stBase.nose_shoulder != null) bits.push(`鼻肩比 ${stBase.nose_shoulder}`);
+      bParts.push(`已校准个性化标准坐姿（${bits.join(' · ') || '生效中'}）`);
+    }
+    if (stLive.lux != null) {
+      bParts.push(`当前书桌光照 ${stLive.lux} lux${stLive.lux < 1.2 ? '（偏暗，建议开台灯）' : '（良好）'}`);
+    }
+    bnEl.hidden = !bParts.length;
+    if (bParts.length) bnEl.textContent = bParts.join(' · ');
+  }
   $('studyRunPill').className = 'pill ' + (stLive.enabled ? 'ok' : '');
   $('studyRunPill').innerHTML = `<i></i>${stLive.enabled ? '陪伴开启中' + (autoOffTxt ? ' · ' + esc(autoOffTxt) : '') : '当前已关闭'}`;
   $('btnToggleStudy').textContent = stLive.enabled ? '关闭学习陪伴' : '立即开启陪伴';
@@ -6950,10 +7145,13 @@ function renderSettings(j, keep) {
     stParts.push(tdTxt);
   }
   if (stLast && stLast.ts) {
+    const _engM = { local: '本机', hybrid: '本机+Mac', cloud_hybrid: '本机+云端', cloud_llm: '云端大模型', local_fallback: '本机兜底', mac: 'Mac' };
+    const eTag = _engM[stLast.engine_used] ? `[${_engM[stLast.engine_used]}] ` : '';
+    const emoTag = stLast.emotion_cn ? ` · 情绪${stLast.emotion_cn}` : '';
     const lSt = stLast.error
       ? `异常（${stLast.error}）`
       : (stLast.present === false ? '未检测到在座' : (stLast.issue ? `提醒「${stLast.issue}」` : (stLast.note || '坐姿端正')));
-    stParts.push(`最近检测（${ago(stLast.ts)}）：${lSt}`);
+    stParts.push(`最近检测（${ago(stLast.ts)}）：${eTag}${lSt}${emoTag}`);
   }
   $('studyTodayNote').hidden = !stParts.length;
   if (stParts.length) $('studyTodayNote').textContent = stParts.join(' · ');
@@ -6966,8 +7164,34 @@ function renderSettings(j, keep) {
   } else {
     $('focusStatusNote').textContent = '当前未开启番茄专注';
   }
+  const clInfo = stLive.cloud_llm || {};
+  const clSel = $('stCloudLlmEntry');
+  if (clSel) {
+    const prevVal = keep.has('study') ? clSel.value : (stLive.cloud_llm_entry || '');
+    const opts = Array.isArray(clInfo.options) ? clInfo.options : [];
+    if (opts.length === 0 && keep.has('study') && clSel.options.length > 1) {
+      // Transient study-service probe timeout: preserve current dropdown options & unsaved selection
+    } else {
+      const selHub = clInfo.selected_hub || '';
+      const hubMatch = opts.find(o => o.entry === selHub);
+      const followLbl = hubMatch
+        ? `跟随小智当前主模型（${hubMatch.model}）`
+        : '跟随小智当前主模型（推荐）';
+      let optHtml = `<option value="">${esc(followLbl)}</option>`
+        + opts.map(o => `<option value="${esc(o.entry)}">${esc(o.entry)} · ${esc(o.model)}</option>`).join('');
+      if (prevVal && !opts.some(o => o.entry === prevVal)) {
+        optHtml += `<option value="${esc(prevVal)}">${esc(prevVal)}（${opts.length ? '已存配置' : '服务探测中'}）</option>`;
+      }
+      clSel.innerHTML = optHtml;
+      clSel.value = prevVal;
+    }
+  }
   if (!keep.has('study')) {
   const st = stLive;
+  const engUi = (st.engine === 'mac' ? 'hybrid' : (st.engine || 'local'));
+  if ($('stEngine')) $('stEngine').value = ['local', 'hybrid', 'cloud_hybrid'].includes(engUi) ? engUi : 'local';
+  if ($('stHybridEvery')) $('stHybridEvery').value = st.hybrid_vlm_every != null ? st.hybrid_vlm_every : 4;
+  if ($('stLocalEmotion')) $('stLocalEmotion').checked = st.local_emotion !== false;
   $('stVisionUrl').value = st.vision_url || '';
   setSecretHint('stSecret', st.secret_set, st.secret_hint, '输入 64 位十六进制密钥');
   $('stTtsUrl').value = st.tts_url || '';
@@ -6979,6 +7203,7 @@ function renderSettings(j, keep) {
   $('stBurstFrames').value = st.burst_frames != null ? st.burst_frames : 3;
   $('stBurstGap').value = st.burst_gap != null ? st.burst_gap : 2.5;
   }
+  syncStudyEngineUi(stLive);
 
   // 5) Device & System
   const dv = j.device || {};
@@ -7655,15 +7880,64 @@ $('btnToggleStudy').addEventListener('click', async e => {
 });
 
 $('btnStudyCheckNow').addEventListener('click', async e => {
-  const b = e.currentTarget, orig = b.innerHTML;
+  const b = e.currentTarget, orig = b.innerHTML, gen = _authGen;
+  const reqId = (b._reqId = (b._reqId || 0) + 1);
+  const dirtyHint = cfgDirty.has('study') ? '（注：当前按已保存配置抓拍，新改动请先点底部保存）' : '';
   b.disabled = true; b.textContent = '抓拍检测中…';
-  setTestMsg('resTestStudy', '正在触发摄像头连拍并加密分析坐姿…', '');
+  setTestMsg('resTestStudy', '正在触发摄像头连拍并分析坐姿…' + dirtyHint, '');
   try {
     const j = await api('api/settings/study', { method: 'POST', json: { action: 'check_now', speak: false }, timeout: 120000 });
-    setTestMsg('resTestStudy', '✓ ' + (j.note || '检测完成'), 'ok');
+    if (gen !== _authGen || !loggedIn) return;
+    setTestMsg('resTestStudy', '✓ ' + (j.note || '检测完成') + dirtyHint, 'ok');
+    loadSettings({ skipCenter: true, silent: true });
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     setTestMsg('resTestStudy', '✕ ' + err.message, 'bad');
-  } finally { b.disabled = false; b.innerHTML = orig; }
+  } finally {
+    if (b._reqId === reqId) { b.disabled = false; b.innerHTML = orig; }
+  }
+});
+
+if ($('btnStudyCalibrate')) $('btnStudyCalibrate').addEventListener('click', async e => {
+  if (_studyCalBusy) return;
+  const b = e.currentTarget, orig = b.innerHTML, gen = _authGen;
+  const reqId = (b._reqId = (b._reqId || 0) + 1);
+  _studyCalBusy = true;
+  b.disabled = true; b.textContent = '校准中 (3秒)…';
+  setTestMsg('resTestStudy', '请让孩子保持端正写字坐姿 3 秒，正在采集个人基线…', '');
+  try {
+    const j = await api('api/settings/study', { method: 'POST', json: { action: 'calibrate_study' }, timeout: 60000 });
+    if (gen !== _authGen || !loggedIn) return;
+    cfgState = j; renderSettings(j, new Set(cfgDirty));
+    setTestMsg('resTestStudy', '✓ ' + (j.note || '坐姿校准完成'), 'ok');
+    toast(j.note || '坐姿校准完成');
+  } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+    setTestMsg('resTestStudy', '✕ ' + err.message, 'bad');
+  } finally {
+    if (b._reqId === reqId) {
+      _studyCalBusy = false;
+      b.innerHTML = orig;
+      b.disabled = !(cfgState?.study?.local_engine?.ready);
+    }
+  }
+});
+
+if ($('btnStudyClearCal')) $('btnStudyClearCal').addEventListener('click', async e => {
+  const b = e.currentTarget, gen = _authGen;
+  const reqId = (b._reqId = (b._reqId || 0) + 1);
+  b.disabled = true;
+  try {
+    const j = await api('api/settings/study', { method: 'POST', json: { action: 'clear_baseline' }, timeout: 10000 });
+    if (gen !== _authGen || !loggedIn) return;
+    cfgState = j; renderSettings(j, new Set(cfgDirty));
+    toast(j.note || '已清除坐姿校准');
+  } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+    toast(err.message);
+  } finally {
+    if (b._reqId === reqId) b.disabled = false;
+  }
 });
 
 $('btnStartFocus').addEventListener('click', async e => {
@@ -7794,7 +8068,45 @@ $('btnPullHubTts').addEventListener('click', () => {
   toast('已填入小智克隆语音地址与音色，请点底部「保存学习视觉配置」生效');
 });
 
+function syncStudyEngineUi(stObj) {
+  const eng = ($('stEngine') && $('stEngine').value) || 'local';
+  if ($('studyLocalBox')) $('studyLocalBox').hidden = (eng !== 'local');
+  if ($('studyMacBox')) $('studyMacBox').hidden = (eng !== 'hybrid');
+  if ($('studyCloudBox')) $('studyCloudBox').hidden = (eng !== 'cloud_hybrid');
+  if ($('btnTestStudy')) $('btnTestStudy').hidden = (eng !== 'hybrid');
+  if ($('btnTestStudyCloud')) $('btnTestStudyCloud').hidden = (eng !== 'cloud_hybrid');
+  const noteEl = $('studyCloudNote');
+  if (noteEl && eng === 'cloud_hybrid') {
+    const src = (stObj && typeof stObj === 'object' && !('target' in stObj)) ? stObj : (cfgState && cfgState.study);
+    const cl = (src && src.cloud_llm) || {};
+    const leReady = !!(src && src.local_engine && src.local_engine.ready);
+    const opts = Array.isArray(cl.options) ? cl.options : [];
+    const pick = ($('stCloudLlmEntry') && $('stCloudLlmEntry').value) || '';
+    const chosen = pick
+      ? opts.find(o => o.entry === pick)
+      : (opts.find(o => o.entry === cl.selected_hub) || opts[0]);
+    if (chosen) {
+      const cntTxt = cl.calls_today ? ` · 今日已复核 ${cl.calls_today} 次` : '';
+      noteEl.textContent = leReady
+        ? `复用「大模型」页已配凭据（${chosen.model}）：空座由本机拦截不消耗，在座每次高清连拍全量复核保准确，异常自动回退本机${cntTxt}。`
+        : `复用「大模型」页已配凭据（${chosen.model}）：当前未装本机视觉引擎，将直接调用云端大模型看图（安装本机引擎后可开启空座拦截与断网兜底）${cntTxt}。`;
+    } else if (opts.length === 0 && $('stCloudLlmEntry') && $('stCloudLlmEntry').options.length > 1) {
+      noteEl.textContent = '学习陪伴服务正在重新探测大模型列表，已保留您当前的模型选择。';
+    } else if (pick && opts.length > 0) {
+      noteEl.textContent = `已选模型条目「${pick}」当前不在可用列表中，请重新选择或切换为「跟随小智当前主模型」。`;
+    } else {
+      noteEl.textContent = '尚未在「大模型」页检测到已配好的云端大模型，请先配置 API Key 或切换其他引擎。';
+    }
+  }
+}
+if ($('stEngine')) $('stEngine').addEventListener('change', e => { setTestMsg('resTestStudy', '', ''); syncStudyEngineUi(e); });
+if ($('stCloudLlmEntry')) $('stCloudLlmEntry').addEventListener('change', e => { setTestMsg('resTestStudy', '', ''); syncStudyEngineUi(e); });
+
 $('btnSaveStudy').addEventListener('click', e => runBtnSave(e.currentTarget, 'api/settings/study', {
+  engine: $('stEngine') ? $('stEngine').value : 'local',
+  hybrid_vlm_every: numOr('stHybridEvery', 4),
+  local_emotion: $('stLocalEmotion') ? !!$('stLocalEmotion').checked : true,
+  cloud_llm_entry: $('stCloudLlmEntry') ? $('stCloudLlmEntry').value : '',
   vision_url: $('stVisionUrl').value.trim(),
   secret: $('stSecret').value.trim(),
   clear_secret: !!cfgUi.clearSecrets.stSecret,
@@ -8674,12 +8986,12 @@ $('asrRecentList').addEventListener('click', e => {
 });
 
 /* 在线连通测试与语音试听 */
-async function runLiveTest(btn, msgId, payload) {
+async function runLiveTest(btn, msgId, payload, timeoutMs = 25000) {
   const orig = btn.innerHTML;
   btn.disabled = true;
   setTestMsg(msgId, '正在连接测试…', '');
   try {
-    const j = await api('api/settings/test', { method: 'POST', json: payload, timeout: 25000 });
+    const j = await api('api/settings/test', { method: 'POST', json: payload, timeout: timeoutMs });
     setTestMsg(msgId, '✓ ' + (j.message || '测试通过'), 'ok');
     return j;
   } catch (e) {
@@ -8769,6 +9081,10 @@ $('btnTestStudy').addEventListener('click', e => runLiveTest(e.currentTarget, 'r
   secret: $('stSecret').value.trim(),
   clear_secret: !!cfgUi.clearSecrets.stSecret,
 }));
+if ($('btnTestStudyCloud')) $('btnTestStudyCloud').addEventListener('click', e => runLiveTest(e.currentTarget, 'resTestStudy', {
+  kind: 'study_cloud_vision',
+  cloud_llm_entry: $('stCloudLlmEntry') ? $('stCloudLlmEntry').value : '',
+}, 36000));
 
 $('btnTestNezha').addEventListener('click', e => runLiveTest(e.currentTarget, 'resTestNezha', {
   kind: 'nezha',
@@ -9363,6 +9679,7 @@ document.addEventListener('visibilitychange', () => {
     stopMusePoll();
     stopDepsPoll();
     stopClashSetupPoll();
+    stopStudyLocalPoll();
     stopIcElapsedTimer();
     stopPfNasPoll();
     if (loggedIn && cur === 'cfg' && cfgUi.tab === 'clash' && !$('clashFull').hidden) {
@@ -9404,6 +9721,7 @@ function teardownBg() {
   _depsSeq++;
   _clashSetupSeq++;
   _clashSubSeq++;
+  _studyLocalSeq++;
   _settingsSeq++;
   _museSeq++;
   _otaSeq++;
@@ -9421,6 +9739,7 @@ function teardownBg() {
   clearMuseReconnTimers();
   stopDepsPoll();
   stopClashSetupPoll();
+  stopStudyLocalPoll();
   stopIcElapsedTimer();
   stopPfNasPoll();
   pfCancelThumbQueue();
@@ -9429,6 +9748,7 @@ function teardownBg() {
   if ($('pfEditModal')) $('pfEditModal').hidden = true;
   _depsData = null;
   _clashSetupData = null;
+  _studyLocalData = null;
   _museData = null;
   _otaData = null;
   _pfData = null;
@@ -9441,6 +9761,13 @@ function teardownBg() {
   _otaReqBusy = false;
   _icUpdBusy = false;
   _museInstallReqBusy = false;
+  _studyLocalBusy = false;
+  _clashUninstalling = false;
+  _studyLocalUninstalling = false;
+  _museUninstalling = false;
+  _studyCalBusy = false;
+  clearTimeout(_musePostUninstTimer);
+  _musePostUninstTimer = null;
   _museReconnBusy = false;
   _museActionBusy = false;
   _museWakeBusy = false;
@@ -9449,10 +9776,14 @@ function teardownBg() {
   _clashSetupFailCount = 0;
   _depsFailCount = 0;
   _museFailCount = 0;
+  _studyLocalFailCount = 0;
+  clearTimeout(_icFlashTimer);
+  _icFlashTimer = null;
+  _icLocalStart.deps = _icLocalStart.clash = _icLocalStart.muse = _icLocalStart.study_local = 0;
   _icUpdates = null;
   _icCheck.running = false;
   _icCheck.lastAt = 0;
-  _icCheck.mods = { deps: 'idle', clash: 'idle', muse: 'idle' };
+  _icCheck.mods = { deps: 'idle', clash: 'idle', muse: 'idle', study_local: 'idle' };
   if ($('clashSubUrlInp')) $('clashSubUrlInp').value = '';
   if ($('clashSubProxyInp')) $('clashSubProxyInp').value = '';
   if ($('clashSubYamlInp')) $('clashSubYamlInp').value = '';
@@ -10191,7 +10522,7 @@ async function applyPluginAction(body, msgOk) {
     const j = await api('api/plugins', { method: 'POST', json: body, timeout: 40000 });
     plgBusy = false;
     _icCheck.lastAt = 0;
-    _icCheck.mods = { deps: 'idle', clash: 'idle', muse: 'idle' };
+    _icCheck.mods = { deps: 'idle', clash: 'idle', muse: 'idle', study_local: 'idle' };
     renderPlugins(j);
     if (j.error) toast('部分操作未完成：' + j.error);
     else toast(msgOk);
@@ -10254,10 +10585,12 @@ function stopIcElapsedTimer() {
   if (_icElapsedTimer) { clearInterval(_icElapsedTimer); _icElapsedTimer = null; }
 }
 function _updateIcElapsedLabels() {
+  const museTask = (_museData?.plugin_enabled !== false) ? _museData?.installing : null;
   const specs = [
     ['deps', _depsData?.repair, 'depsProgElapsed'],
     ['clash', _clashSetupData?.installing, 'clashProgElapsed'],
-    ['muse', _museData?.installing, 'museProgElapsed'],
+    ['muse', museTask, 'museProgElapsed'],
+    ['study_local', _studyLocalData?.installing, 'studyLocalProgElapsed'],
   ];
   let anyActive = false;
   for (const [key, task, elId] of specs) {
@@ -10283,7 +10616,8 @@ function _updateIcElapsedLabels() {
 }
 function syncIcElapsedTimer() {
   _updateIcElapsedLabels();
-  const anyActive = !!(_depsData?.repair?.active || _clashSetupData?.installing?.active || _museData?.installing?.active);
+  const museBusy = !!(_museData?.plugin_enabled !== false && _museData?.installing?.active);
+  const anyActive = !!(_depsData?.repair?.active || _clashSetupData?.installing?.active || museBusy || _studyLocalData?.installing?.active);
   if (anyActive && !document.hidden && isOnInstallCenter()) {
     if (!_icElapsedTimer) _icElapsedTimer = setInterval(_updateIcElapsedLabels, 1000);
   } else {
@@ -10391,13 +10725,19 @@ function openInstallCenter(focusCardId) {
     if (cfgUi.extraSub !== 'system') switchExtraSub('system');
     else if (wasOnCenter) loadInstallCenter(true);
   }
-  if (focusCardId) setTimeout(() => focusInstallModule(focusCardId), 140);
+  if (focusCardId) {
+    const gen = _authGen;
+    setTimeout(() => { if (gen === _authGen && loggedIn && isOnInstallCenter()) focusInstallModule(focusCardId); }, 140);
+    // Re-center after async OTA/deps cards above finish expanding
+    setTimeout(() => { if (gen === _authGen && loggedIn && isOnInstallCenter()) focusInstallModule(focusCardId); }, 650);
+  }
 }
 function renderInstallCenterOverview() {
   const depsBusy = !!_depsData?.repair?.active;
   const clashBusy = !!_clashSetupData?.installing?.active;
   const museBusy = !!(_museData?.plugin_enabled !== false && _museData?.installing?.active);
-  const anyBusy = depsBusy || clashBusy || museBusy;
+  const studyBusy = !!_studyLocalData?.installing?.active;
+  const anyBusy = depsBusy || clashBusy || museBusy || studyBusy;
 
   const setProbe = (tileId, vId, sId, cls, vTxt, sTxt) => {
     const t = $(tileId);
@@ -10494,43 +10834,77 @@ function renderInstallCenterOverview() {
     }
   }
 
+  // 4. 本机学习视觉引擎探针
+  let studyReady = false, studyFail = false;
+  if (_icCheck.mods.study_local === 'scanning' && !_studyLocalData) {
+    setProbe('icProbeStudyLocal', 'icProbeStudyLocalVal', 'icProbeStudyLocalSub', 'busy', '体检扫描中…', '检测离线视觉模型 / 运行库 / 空间');
+  } else if (_icCheck.mods.study_local === 'err' && !_studyLocalData) {
+    studyFail = true;
+    setProbe('icProbeStudyLocal', 'icProbeStudyLocalVal', 'icProbeStudyLocalSub', 'bad', '体检读取失败', '点上方「一键全量体检」重试');
+  } else if (_studyLocalData) {
+    const sl = _studyLocalData;
+    const si = sl.installing || {};
+    const mbTxt = sl.disk_bytes ? `${Math.max(1, Math.round(Number(sl.disk_bytes) / 1048576))} MB` : '';
+    if (studyBusy) {
+      setProbe('icProbeStudyLocal', 'icProbeStudyLocalVal', 'icProbeStudyLocalSub', 'busy', `安装中 ${Number(si.progress || 5)}%`, si.message || '正在后台部署离线视觉模型…');
+    } else if (si.state === 'failed') {
+      studyFail = true;
+      setProbe('icProbeStudyLocal', 'icProbeStudyLocalVal', 'icProbeStudyLocalSub', 'bad', '安装未完成', si.error || '请查看下方错误信息');
+    } else if (sl.plugin_enabled === false) {
+      setProbe('icProbeStudyLocal', 'icProbeStudyLocalVal', 'icProbeStudyLocalSub', 'warn', '插件已关闭', sl.installed ? `模型已装（${mbTxt || '约 151 MB'}），开启学习陪伴即可启用` : '未安装且学习陪伴插件未开启');
+    } else if (sl.installed) {
+      studyReady = true;
+      const su = _icUpdates?.study_local;
+      const profTxt = sl.profile === 'pro' ? 'Pro' : '标准版';
+      if (su && su.ok && su.update_available && su.latest_version) {
+        setProbe('icProbeStudyLocal', 'icProbeStudyLocalVal', 'icProbeStudyLocalSub', 'warn', `有新版 · ${su.latest_version}`, `当前 v${sl.version || '2.0.0'}（${mbTxt || '约 151 MB'}），可升级或卸载`);
+      } else {
+        setProbe('icProbeStudyLocal', 'icProbeStudyLocalVal', 'icProbeStudyLocalSub', 'ok', `已就绪 · ${profTxt}`, `占 ${mbTxt || '约 151 MB'} · 可随时卸载释放空间`);
+      }
+    } else if (sl.partial) {
+      setProbe('icProbeStudyLocal', 'icProbeStudyLocalVal', 'icProbeStudyLocalSub', 'warn', '文件不完整', `残留 ${mbTxt || ''}，可重装或一键卸载清理`);
+    } else {
+      setProbe('icProbeStudyLocal', 'icProbeStudyLocalVal', 'icProbeStudyLocalSub', 'warn', '尚未安装', '点下方一键安装离线视觉模型（约 84 MB）');
+    }
+  }
+
   // 顶部总体检进度条与徽章
-  const doneCnt = ['deps', 'clash', 'muse'].filter(k => _icCheck.mods[k] === 'done' || _icCheck.mods[k] === 'err').length;
-  const readyCnt = (depsReady ? 1 : 0) + (clashReady ? 1 : 0) + (museReady ? 1 : 0);
+  const doneCnt = ['deps', 'clash', 'muse', 'study_local'].filter(k => _icCheck.mods[k] === 'done' || _icCheck.mods[k] === 'err').length;
+  const readyCnt = (depsReady ? 1 : 0) + (clashReady ? 1 : 0) + (museReady ? 1 : 0) + (studyReady ? 1 : 0);
   const missReq = Number(_depsData?.summary?.missing_required || 0);
   const checkBarWrap = $('depsCheckBarWrap');
   const checkBar = $('depsCheckBar');
   if (_icCheck.running) {
-    const cpct = Math.min(96, 16 + doneCnt * 28);
+    const cpct = Math.min(96, 16 + doneCnt * 20);
     if (checkBarWrap) checkBarWrap.className = 'ic-bar busy';
     if (checkBar) checkBar.style.width = `${cpct}%`;
-    if ($('depsSummaryNote')) $('depsSummaryNote').textContent = `正在执行全量环境体检（已完成 ${doneCnt}/3 项探测）…`;
+    if ($('depsSummaryNote')) $('depsSummaryNote').textContent = `正在执行全量环境体检（已完成 ${doneCnt}/4 项探测）…`;
     if ($('depsCheckMeta')) $('depsCheckMeta').textContent = `${cpct}%`;
   } else {
-    const barCls = anyBusy ? 'busy' : ((depsFail || clashFail || museFail) ? 'bad' : (missReq > 0 || readyCnt < 3 ? 'warn' : 'ok'));
+    const barCls = anyBusy ? 'busy' : ((depsFail || clashFail || museFail || studyFail) ? 'bad' : (missReq > 0 || readyCnt < 4 ? 'warn' : 'ok'));
     if (checkBarWrap) checkBarWrap.className = `ic-bar ${barCls}`;
     if (checkBar) {
       const pct = anyBusy
-        ? Math.max(8, Number(_depsData?.repair?.active ? _depsData.repair.progress : 0), Number(_clashSetupData?.installing?.active ? _clashSetupData.installing.progress : 0), Number(_museData?.installing?.active ? _museData.installing.progress : 0))
-        : (readyCnt === 3 ? 100 : Math.max(33, Math.round((readyCnt / 3) * 100)));
+        ? Math.max(8, Number(depsBusy ? _depsData.repair.progress : 0), Number(clashBusy ? _clashSetupData.installing.progress : 0), Number(museBusy ? _museData.installing.progress : 0), Number(studyBusy ? _studyLocalData.installing.progress : 0))
+        : (readyCnt === 4 ? 100 : Math.max(25, Math.round((readyCnt / 4) * 100)));
       checkBar.style.width = `${pct}%`;
     }
     if ($('depsSummaryNote')) {
       if (anyBusy) {
-        const runningNames = [depsBusy ? '系统基础依赖' : '', clashBusy ? 'Clash 代理' : '', museBusy ? 'Muse SDK' : ''].filter(Boolean).join('、');
+        const runningNames = [depsBusy ? '系统基础依赖' : '', clashBusy ? 'Clash 代理' : '', museBusy ? 'Muse SDK' : '', studyBusy ? '本机学习视觉引擎' : ''].filter(Boolean).join('、');
         $('depsSummaryNote').textContent = `后台正在安装 / 修复：${runningNames}（进度实时自动刷新）`;
-      } else if (readyCnt === 3) {
-        $('depsSummaryNote').textContent = '全量体检通过：系统基础依赖、Clash 代理与 Muse SDK 均已就绪。';
+      } else if (readyCnt === 4) {
+        $('depsSummaryNote').textContent = '全量体检通过：系统依赖、Clash 代理、Muse SDK 与本机学习视觉引擎均已就绪。';
       } else if (missReq > 0) {
         $('depsSummaryNote').textContent = `体检发现 ${missReq} 项核心依赖缺失，建议先点击下方模块 01 一键补齐。`;
       } else {
-        $('depsSummaryNote').textContent = `全量体检完成：3 个模块中 ${readyCnt}/3 已安装就绪，未安装项可按需在下方一键安装。`;
+        $('depsSummaryNote').textContent = `全量体检完成：4 个模块中 ${readyCnt}/4 已安装就绪，未安装项可按需在下方一键安装或卸载。`;
       }
     }
     if ($('depsCheckMeta')) {
       const tm = _icCheck.lastAt ? formatIcClock(_icCheck.lastAt) : '';
       const dur = _icCheck.elapsedMs > 0 ? ` · 耗时 ${(_icCheck.elapsedMs / 1000).toFixed(1)}s` : '';
-      $('depsCheckMeta').textContent = tm ? `上次体检 ${tm}${dur}` : `${readyCnt}/3 就绪`;
+      $('depsCheckMeta').textContent = tm ? `上次体检 ${tm}${dur}` : `${readyCnt}/4 就绪`;
     }
   }
 
@@ -10538,22 +10912,22 @@ function renderInstallCenterOverview() {
   if (pill) {
     if (_icCheck.running) {
       pill.className = 'pill acc';
-      pill.innerHTML = `<i></i>全量体检中 ${doneCnt}/3`;
+      pill.innerHTML = `<i></i>全量体检中 ${doneCnt}/4`;
     } else if (anyBusy) {
       pill.className = 'pill acc';
       pill.innerHTML = '<i></i>组件安装中…';
-    } else if (depsFail || clashFail || museFail) {
+    } else if (depsFail || clashFail || museFail || studyFail) {
       pill.className = 'pill bad';
       pill.innerHTML = '<i></i>存在异常';
     } else if (missReq > 0) {
       pill.className = 'pill warn';
       pill.innerHTML = `<i></i>缺 ${missReq} 项核心依赖`;
-    } else if (readyCnt === 3) {
+    } else if (readyCnt === 4) {
       pill.className = 'pill ok';
-      pill.innerHTML = '<i></i>3/3 全部就绪';
+      pill.innerHTML = '<i></i>4/4 全部就绪';
     } else {
       pill.className = 'pill ok';
-      pill.innerHTML = `<i></i>核心健康 · ${readyCnt}/3 已装`;
+      pill.innerHTML = `<i></i>核心健康 · ${readyCnt}/4 已装`;
     }
   }
   if ($('btnDepsCheck')) {
@@ -10735,13 +11109,268 @@ async function loadDeps(silent, fromCenter) {
     return { ok: false, error: e };
   }
 }
+function stopStudyLocalPoll() {
+  if (_studyLocalPoll) { clearTimeout(_studyLocalPoll); _studyLocalPoll = null; }
+}
+function scheduleStudyLocalPoll(delayMs = 2000) {
+  stopStudyLocalPoll();
+  if (!document.hidden && isOnInstallCenter() && _studyLocalData?.installing?.active) {
+    _studyLocalPoll = setTimeout(() => { _studyLocalPoll = null; loadStudyLocal(true, false); }, delayMs);
+  }
+}
+function renderStudyLocal(d, fromPoll) {
+  const prevBusy = !!(_studyLocalData?.installing?.active);
+  _studyLocalData = d || null;
+  if (!d) return;
+  const inst = d.installing || {};
+  const busy = !!inst.active;
+  const failed = !busy && inst.state === 'failed';
+  const plgOff = d.plugin_enabled === false;
+  const ready = !!d.installed && !busy && !plgOff;
+  const pct = Math.min(100, Math.max(4, Number(inst.progress) || 5));
+  const diskMb = d.disk_bytes ? Math.max(1, Math.round(Number(d.disk_bytes) / 1048576)) : 0;
+  const freeMb = d.free_bytes ? Math.round(Number(d.free_bytes) / 1048576) : 0;
+
+  const mod = $('studyLocalInstallCard');
+  if (mod) {
+    mod.classList.remove('ok', 'warn', 'bad', 'busy');
+    if (busy) mod.classList.add('busy');
+    else if (failed) mod.classList.add('bad');
+    else if (ready) mod.classList.add('ok');
+    else mod.classList.add('warn');
+  }
+  const slUpd = _icUpdates?.study_local || null;
+  const slHasUpd = !!(slUpd && slUpd.ok && slUpd.update_available && slUpd.latest_version && d.installed && !busy);
+  const pill = $('studyLocalInstallPill');
+  if (pill) {
+    if (busy) {
+      pill.className = 'pill acc';
+      pill.innerHTML = `<i></i>安装中 · ${pct}%`;
+    } else if (failed) {
+      pill.className = 'pill bad';
+      pill.innerHTML = '<i></i>安装失败';
+    } else if (plgOff) {
+      pill.className = 'pill warn';
+      pill.innerHTML = `<i></i>插件已关闭${d.installed && diskMb ? ` (${diskMb} MB)` : ''}`;
+    } else if (slHasUpd) {
+      pill.className = 'pill warn';
+      pill.innerHTML = `<i></i>发现新版 ${esc(slUpd.latest_version)}`;
+    } else if (d.installed) {
+      const prof = d.profile === 'pro' ? 'Pro' : '标准版';
+      pill.className = 'pill ok';
+      pill.innerHTML = `<i></i>已就绪 · ${esc(prof)}${diskMb ? ` (${diskMb} MB)` : ''}`;
+    } else if (d.partial) {
+      pill.className = 'pill warn';
+      pill.innerHTML = `<i></i>文件不完整${diskMb ? ` (${diskMb} MB)` : ''}`;
+    } else {
+      pill.className = 'pill warn';
+      pill.innerHTML = '<i></i>尚未安装';
+    }
+  }
+  if ($('studyLocalUpdHint')) {
+    const h = $('studyLocalUpdHint');
+    if (slUpd && !busy) {
+      if (slUpd.ok && slHasUpd) {
+        h.hidden = false;
+        h.textContent = `当前版本 v${d.version || '2.0.0'} → 最新离线包 ${slUpd.latest_version}（点击下方可一键升级，保留个人坐姿校准与学习日志）。`;
+      } else if (slUpd.ok && slUpd.asset_name && d.installed) {
+        h.hidden = false;
+        h.textContent = `已检查远端离线包：当前 v${d.version || '2.0.0'} 已是最新（${slUpd.asset_name}）。`;
+      } else if (slUpd.ok && slUpd.asset_name && !d.installed) {
+        h.hidden = false;
+        const szTxt = slUpd.asset_size ? `（约 ${Math.max(1, Math.round(Number(slUpd.asset_size) / 1048576))} MB）` : '';
+        const spTxt = freeMb > 0 ? ` · 设备当前可用空间 ${freeMb} MB` : '';
+        h.textContent = `远端离线包 ${slUpd.asset_name}${szTxt} 已就绪${spTxt}，可一键安装。`;
+      } else if (slUpd.error) {
+        h.hidden = false;
+        h.textContent = `离线包检查提示：${slUpd.error}`;
+      } else {
+        h.hidden = true;
+      }
+    } else if (!busy && !d.installed && freeMb > 0) {
+      h.hidden = false;
+      h.textContent = `设备当前可用空间 ${freeMb} MB（安装需 ≥ 400 MB，装完后占用约 151 MB，支持随时一键卸载释放空间）。`;
+    } else {
+      h.hidden = true;
+    }
+  }
+  if ($('studyLocalCompChips')) {
+    const comps = [
+      ['人脸/虹膜 478点', !!d.face_ok],
+      ['33点骨骼姿态', !!d.pose_ok],
+      ['手机/书本检测', !!d.object_ok],
+      ['情绪与运行库', !!(d.emotion_ok && d.mediapipe_ok && d.onnxruntime_ok)],
+    ];
+    let html = comps.map(([lbl, ok]) =>
+      `<span class="chip ${ok ? 'ok' : 'warn'}">${ico(ok ? 'check' : 'warn', 's')}${esc(lbl)}</span>`
+    ).join('');
+    if (diskMb > 0) {
+      html += `<span class="chip">已占 ${diskMb} MB</span>`;
+    }
+    $('studyLocalCompChips').innerHTML = html;
+  }
+  renderIcModuleProgress('study_local', inst, {
+    boxId: 'studyLocalProgBox',
+    stageId: 'studyLocalProgStage',
+    pctId: 'studyLocalProgPct',
+    elapsedId: 'studyLocalProgElapsed',
+    barWrapId: 'studyLocalInstallBarWrap',
+    barId: 'studyLocalInstallBar',
+    stepperId: 'studyLocalStepper',
+    msgId: 'studyLocalInstallMsg',
+    errId: 'studyLocalInstallErr',
+    doneStage: '本机学习视觉引擎安装与自检完成',
+    failStage: '本机学习视觉引擎安装未完成',
+  });
+  if ($('btnStudyLocalInstall')) {
+    $('btnStudyLocalInstall').hidden = !!d.installed && !busy;
+    $('btnStudyLocalInstall').disabled = busy || _studyLocalBusy;
+    $('btnStudyLocalInstall').textContent = busy
+      ? `正在安装本机视觉引擎（${pct}%）…`
+      : (failed ? '重试一键安装本机视觉引擎' : '一键安装本机视觉引擎（约 84 MB）');
+  }
+  if ($('btnStudyLocalReinstall')) {
+    const rb = $('btnStudyLocalReinstall');
+    rb.hidden = !d.installed || busy;
+    rb.disabled = busy || _studyLocalBusy;
+    rb.className = slHasUpd ? 'btn solid sm' : 'btn sm';
+    rb.textContent = slHasUpd ? `升级到新版 (${slUpd.latest_version})` : '升级最新版 / 修复重装';
+  }
+  if ($('btnStudyLocalUninstall')) {
+    const ub = $('btnStudyLocalUninstall');
+    ub.hidden = !(d.installed || d.partial) || busy;
+    ub.disabled = busy || _studyLocalBusy;
+    ub.textContent = _studyLocalUninstalling ? '正在卸载…' : (diskMb > 0 ? `卸载释放空间 (${diskMb} MB)` : '卸载释放空间');
+  }
+  if ($('btnStudyLocalGoTab')) {
+    $('btnStudyLocalGoTab').hidden = !d.installed || busy || plgOff;
+  }
+  if ($('btnStudyLocalGoPlugins')) {
+    $('btnStudyLocalGoPlugins').hidden = !plgOff || busy;
+  }
+
+  renderInstallCenterOverview();
+  syncIcElapsedTimer();
+
+  if (busy) {
+    scheduleStudyLocalPoll(2000);
+  } else {
+    stopStudyLocalPoll();
+    if (prevBusy && fromPoll) {
+      if (inst.state === 'done') {
+        if (_icUpdates) _icUpdates.study_local = null;
+        toast('本机学习视觉引擎安装与自检完成！');
+        loadSettings({ skipCenter: true });
+      } else if (failed) {
+        toast('本机学习视觉引擎安装未完成：' + (inst.error || '请查看提示'));
+      }
+    }
+  }
+}
+async function loadStudyLocal(silent, fromCenter) {
+  const gen = _authGen, seq = ++_studyLocalSeq;
+  try {
+    const j = await api('api/study-local/status', { noEtag: true, timeout: 20000 });
+    if (gen !== _authGen || seq !== _studyLocalSeq || !loggedIn) return { ok: true, stale: true };
+    _studyLocalFailCount = 0;
+    if (!fromCenter && !_icCheck.running) _icCheck.mods.study_local = 'done';
+    renderStudyLocal(j, !!silent);
+    return { ok: true, data: j };
+  } catch (e) {
+    if (gen !== _authGen || seq !== _studyLocalSeq || !loggedIn || e?.status === 401) return { ok: false, stale: true };
+    const wasActive = !!_studyLocalData?.installing?.active;
+    if (silent && wasActive && _studyLocalFailCount < 10) {
+      _studyLocalFailCount += 1;
+      scheduleStudyLocalPoll(2500);
+      return { ok: false, error: e };
+    }
+    stopStudyLocalPoll();
+    if (wasActive && _studyLocalData?.installing) {
+      _studyLocalData.installing.active = false;
+      renderStudyLocal(_studyLocalData, false);
+      syncIcElapsedTimer();
+      toast('本机视觉引擎安装进度轮询中断，后台可能仍在运行，请点击「一键全量体检」刷新');
+    } else if (!_studyLocalData && $('studyLocalInstallPill')) {
+      $('studyLocalInstallPill').className = 'pill bad';
+      $('studyLocalInstallPill').innerHTML = '<i></i>读取失败';
+    }
+    if (!fromCenter && !_icCheck.running) _icCheck.mods.study_local = 'err';
+    renderInstallCenterOverview();
+    return { ok: false, error: e };
+  }
+}
+async function startStudyLocalInstall(force) {
+  if (_studyLocalBusy) return;
+  const gen = _authGen;
+  stopStudyLocalPoll();
+  _studyLocalBusy = true;
+  _studyLocalFailCount = 0;
+  if (_studyLocalData) renderStudyLocal(_studyLocalData, false);
+  const px = ($('clashInstallProxyInp')?.value || '').trim();
+  const body = { force: !!force };
+  if (px) body.proxy_url = px;
+  try {
+    const j = await api('api/study-local/install', { method: 'POST', json: body, timeout: 32000 });
+    if (gen !== _authGen || !loggedIn) return;
+    _studyLocalBusy = false;
+    ++_studyLocalSeq;
+    _icLocalStart.study_local = Date.now();
+    renderStudyLocal(j, false);
+    toast(j.note || '已启动本机学习视觉引擎后台安装');
+  } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+    _studyLocalBusy = false;
+    if (_studyLocalData) renderStudyLocal(_studyLocalData, false);
+    toast('启动本机视觉引擎安装失败：' + err.message);
+    loadStudyLocal(false, false);
+  }
+}
+async function startStudyLocalUninstall() {
+  if (_studyLocalBusy) return;
+  const diskMb = _studyLocalData?.disk_bytes ? Math.max(1, Math.round(Number(_studyLocalData.disk_bytes) / 1048576)) : 151;
+  if (!confirm(`确认卸载「本机学习视觉引擎」并立即释放约 ${diskMb} MB 空间吗？\n\n卸载后不会删除历史学习记录与坐姿校准基线，之后随时可以在这里重新一键安装。`)) return;
+  const gen = _authGen;
+  stopStudyLocalPoll();
+  _studyLocalBusy = true;
+  _studyLocalUninstalling = true;
+  if (_studyLocalData) renderStudyLocal(_studyLocalData, false);
+  try {
+    const j = await api('api/study-local/uninstall', { method: 'POST', json: {}, timeout: 42000 });
+    if (gen !== _authGen || !loggedIn) return;
+    _studyLocalBusy = false;
+    _studyLocalUninstalling = false;
+    ++_studyLocalSeq;
+    if (_icUpdates) _icUpdates.study_local = null;
+    renderStudyLocal(j, false);
+    toast(j.note || '已卸载本机学习视觉引擎并释放空间');
+    loadSettings({ skipCenter: true, silent: true });
+  } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+    _studyLocalBusy = false;
+    _studyLocalUninstalling = false;
+    if (_studyLocalData) renderStudyLocal(_studyLocalData, false);
+    toast('卸载失败：' + err.message);
+    loadStudyLocal(false, false);
+  }
+}
+$('btnStudyLocalInstall')?.addEventListener('click', () => startStudyLocalInstall(false));
+$('btnStudyLocalReinstall')?.addEventListener('click', () => {
+  const lat = _icUpdates?.study_local?.update_available ? `（最新 ${_icUpdates.study_local.latest_version}）` : '';
+  if (!confirm(`确认下载最新离线包${lat}并原地重装本机学习视觉引擎吗？历史学习日志与坐姿校准会完整保留。`)) return;
+  startStudyLocalInstall(true);
+});
+$('btnStudyLocalUninstall')?.addEventListener('click', () => startStudyLocalUninstall());
+$('btnStudyLocalGoTab')?.addEventListener('click', () => switchCfgTab('study', false));
+$('btnStudyLocalGoPlugins')?.addEventListener('click', () => switchCfgTab('plugins', false));
+$('btnStudyGoInstall')?.addEventListener('click', () => openInstallCenter('studyLocalInstallCard'));
+
 async function runInstallCenterCheck(interactive) {
   if (_icCheck.running || !loggedIn) return;
   const gen = _authGen;
   const seq = ++_icCheck.seq;
   _icCheck.running = true;
   _icCheck.startedAt = Date.now();
-  _icCheck.mods = { deps: 'scanning', clash: 'scanning', muse: 'scanning' };
+  _icCheck.mods = { deps: 'scanning', clash: 'scanning', muse: 'scanning', study_local: 'scanning' };
   renderInstallCenterOverview();
   const track = (key, p) => p.then(r => {
     if (gen !== _authGen || seq !== _icCheck.seq || !loggedIn) return r;
@@ -10758,6 +11387,7 @@ async function runInstallCenterCheck(interactive) {
     track('deps', loadDeps(true, true)),
     track('clash', loadClashSetup(true, true)),
     track('muse', loadMuse(true, true)),
+    track('study_local', loadStudyLocal(true, true)),
   ]);
   if (gen !== _authGen || seq !== _icCheck.seq || !loggedIn) return;
   _icCheck.running = false;
@@ -10769,16 +11399,19 @@ async function runInstallCenterCheck(interactive) {
     const depsOk = !!(_depsData && Number(_depsData.summary?.missing_required || 0) === 0 && _depsData.repair?.state !== 'failed');
     const clashOk = !!(_clashSetupData?.installed && _clashSetupData?.ui_ok && _clashSetupData?.service_active && _clashSetupData?.plugin_enabled !== false && _clashSetupData?.installing?.state !== 'failed');
     const museOk = !!(_museData?.installed && _museData?.plugin_enabled !== false && _museData?.installing?.state !== 'failed');
-    const readyCnt = (depsOk ? 1 : 0) + (clashOk ? 1 : 0) + (museOk ? 1 : 0);
-    toast(readyCnt === 3 ? '全量体检完成：3/3 模块全部就绪' : `全量体检完成：${readyCnt}/3 模块就绪，可按需在下方一键安装`);
+    const studyOk = !!(_studyLocalData?.installed && _studyLocalData?.plugin_enabled !== false && _studyLocalData?.installing?.state !== 'failed');
+    const readyCnt = (depsOk ? 1 : 0) + (clashOk ? 1 : 0) + (museOk ? 1 : 0) + (studyOk ? 1 : 0);
+    toast(readyCnt === 4 ? '全量体检完成：4/4 模块全部就绪' : `全量体检完成：${readyCnt}/4 模块就绪，可按需在下方一键安装或卸载`);
   }
 }
 function loadInstallCenter(silent) {
-  const anyBusy = !!(_depsData?.repair?.active || _clashSetupData?.installing?.active || _museData?.installing?.active);
+  const museBusy = !!(_museData?.plugin_enabled !== false && _museData?.installing?.active);
+  const anyBusy = !!(_depsData?.repair?.active || _clashSetupData?.installing?.active || museBusy || _studyLocalData?.installing?.active);
   if (silent && anyBusy) {
     if (_depsData?.repair?.active) loadDeps(true, false);
     if (_clashSetupData?.installing?.active) loadClashSetup(true, false);
-    if (_museData?.installing?.active) loadMuse(true, false);
+    if (museBusy) loadMuse(true, false);
+    if (_studyLocalData?.installing?.active) loadStudyLocal(true, false);
     syncIcElapsedTimer();
     return;
   }
@@ -10786,7 +11419,8 @@ function loadInstallCenter(silent) {
     && (Date.now() - _icCheck.lastAt) < 60000
     && _icCheck.mods.deps === 'done'
     && _icCheck.mods.clash === 'done'
-    && _icCheck.mods.muse === 'done';
+    && _icCheck.mods.muse === 'done'
+    && _icCheck.mods.study_local === 'done';
   if (silent && !anyBusy && freshOk) {
     renderInstallCenterOverview();
     return;
@@ -10809,10 +11443,13 @@ async function checkComponentsUpdates() {
     _icUpdates = j;
     if (_clashSetupData) renderClashSetup(_clashSetupData, true);
     if (_museData) renderMuse(_museData, true);
+    if (_studyLocalData) renderStudyLocal(_studyLocalData, true);
     renderInstallCenterOverview();
     const n = Number(j.updates_count || 0);
+    const partialFail = [j.clash, j.muse, j.study_local].some(x => !x || !x.ok || !!x.error);
     if (n > 0) toast(`检查完成：发现 ${n} 个组件有官方新版本，可点击下方按钮一键升级！`);
-    else if (j.ok) toast('检查完成：Clash 与 Muse SDK 均已是官方最新版本');
+    else if (j.ok && !partialFail) toast('检查完成：Clash、Muse SDK 与本机学习视觉引擎均已是最新');
+    else if (j.ok) toast('部分组件版本检查已完成，个别组件暂未获取到远端信息（请查看下方卡片提示）');
     else toast('检查组件更新失败：' + (j.error || '网络异常'));
   } catch (err) {
     if (gen !== _authGen || !loggedIn || err?.status === 401) return;
@@ -11396,6 +12033,7 @@ function renderMuse(j, silent) {
       mh.hidden = true;
     }
   }
+  const museDiskMb = j.disk_bytes ? Math.max(1, Math.round(Number(j.disk_bytes) / 1048576)) : 0;
   if ($('museCompChips')) {
     const st = j.storage || {};
     const mComps = [
@@ -11404,9 +12042,11 @@ function renderMuse(j, silent) {
       ['SDK Token', !!(j.token_set && j.token_valid)],
       ['手机蓝牙配对', !!j.paired],
     ];
-    $('museCompChips').innerHTML = mComps.map(([lbl, ok]) =>
+    let mHtml = mComps.map(([lbl, ok]) =>
       `<span class="chip ${ok ? 'ok' : 'warn'}">${ico(ok ? 'check' : 'warn', 's')}${esc(lbl)}</span>`
     ).join('');
+    if (museDiskMb > 0) mHtml += `<span class="chip">已占 ${museDiskMb} MB</span>`;
+    $('museCompChips').innerHTML = mHtml;
   }
   renderIcModuleProgress('muse', plgOff ? {} : inst, {
     boxId: 'museProgBox',
@@ -11434,6 +12074,13 @@ function renderMuse(j, silent) {
     mr.textContent = museHasUpd
       ? `升级到最新版 Muse SDK (${String(museUpd.latest_commit || '').slice(0, 7)})`
       : '升级最新版 / 修复重装 Muse SDK';
+  }
+  if ($('btnMuseUninstallSdk')) {
+    const mu = $('btnMuseUninstallSdk');
+    const realInstAct = !!inst.active;
+    mu.hidden = !(j.installed || j.has_files) || realInstAct;
+    mu.disabled = realInstAct || pActive || _museInstallReqBusy;
+    mu.textContent = _museUninstalling ? '正在卸载…' : (museDiskMb > 0 ? `卸载释放空间 (${museDiskMb} MB)` : '卸载释放空间');
   }
   if ($('btnMuseGoTab')) {
     $('btnMuseGoTab').hidden = plgOff || !j.installed || instAct;
@@ -11881,6 +12528,7 @@ document.querySelectorAll('[data-adm-muse-scene]').forEach(btn => {
 async function startMuseSdkInstall(force) {
   if (_museInstallReqBusy) return;
   const gen = _authGen;
+  stopMusePoll();
   _museInstallReqBusy = true;
   _museFailCount = 0;
   const b = force ? $('btnMuseReinstallSdk') : $('btnMuseInstallSdk');
@@ -11889,9 +12537,10 @@ async function startMuseSdkInstall(force) {
   try {
     const body = { force: !!force };
     if (px) body.proxy_url = px;
-    const j = await api('api/muse/install', { method: 'POST', json: body, timeout: 30000 });
+    const j = await api('api/muse/install', { method: 'POST', json: body, timeout: 32000 });
     if (gen !== _authGen || !loggedIn) return;
     _museInstallReqBusy = false;
+    ++_museSeq;
     _icLocalStart.muse = Date.now();
     renderMuse(j, true);
     toast(j.note || '已启动 Muse SDK 后台自动安装');
@@ -11901,6 +12550,7 @@ async function startMuseSdkInstall(force) {
     toast('启动安装失败：' + err.message);
     if (_museData) renderMuse(_museData, true);
     else if (b) b.disabled = false;
+    loadMuse(true, isOnInstallCenter());
   }
 }
 $('btnMuseInstallSdk')?.addEventListener('click', () => startMuseSdkInstall(false));
@@ -11908,6 +12558,47 @@ $('btnMuseReinstallSdk')?.addEventListener('click', () => {
   const lat = _icUpdates?.muse?.update_available ? `（最新提交 ${String(_icUpdates.muse.latest_commit || '').slice(0, 7)}）` : '';
   if (!confirm(`确认拉取 Meta 官方最新 Muse SDK${lat} 原地升级或修复重装吗？现有 SDK Token、蓝牙配对与 1 GB 沙盒数据会完整保留。`)) return;
   startMuseSdkInstall(true);
+});
+$('btnMuseUninstallSdk')?.addEventListener('click', async () => {
+  if (_museInstallReqBusy) return;
+  const mb = _museData?.disk_bytes ? Math.max(1, Math.round(Number(_museData.disk_bytes) / 1048576)) : 0;
+  const mbTxt = mb > 0 ? `约 ${mb} MB ` : '';
+  if (!confirm(`确认卸载 Meta Muse SDK 与存储沙盒并立即释放${mbTxt}空间吗？\n\n卸载会停用 Muse 服务并清理沙盒镜像，不会删除系统基础依赖与已存 SDK Token，之后随时可重新一键安装。`)) return;
+  const gen = _authGen;
+  stopMusePoll();
+  _museInstallReqBusy = true;
+  _museUninstalling = true;
+  if (_museData) renderMuse(_museData, true);
+  try {
+    const j = await api('api/muse/uninstall', { method: 'POST', json: {}, timeout: 68000 });
+    if (gen !== _authGen || !loggedIn) return;
+    _museInstallReqBusy = false;
+    _museUninstalling = false;
+    ++_museSeq;
+    if (_icUpdates) _icUpdates.muse = null;
+    renderMuse(j, true);
+    toast(j.note || '已卸载 Meta Muse SDK 并释放空间');
+    clearTimeout(_musePostUninstTimer);
+    if (j.deferred_reclaim) {
+      // thinksmart-muse-ctl scheduled a 3s deferred admin restart to release pinned loop blocks; refresh silently afterwards
+      _musePostUninstTimer = setTimeout(() => {
+        _musePostUninstTimer = null;
+        if (gen !== _authGen || !loggedIn) return;
+        loadSettings({ skipCenter: true, silent: true });
+        if (isOnInstallCenter()) loadDeps(true, true);
+      }, 6000);
+    } else {
+      loadSettings({ skipCenter: true, silent: true });
+      if (isOnInstallCenter()) loadDeps(true, true);
+    }
+  } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+    _museInstallReqBusy = false;
+    _museUninstalling = false;
+    if (_museData) renderMuse(_museData, true);
+    toast('卸载 Muse 失败：' + err.message);
+    loadMuse(true, isOnInstallCenter());
+  }
 });
 $('btnMusePairStart')?.addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
@@ -12268,6 +12959,7 @@ function pfRenderAll(silent = false) {
   }
 
   if (_pfNasDirty) {
+    pfSyncNasProtoUi();
     pfRenderNasSyncStatus(d.sync_status, d.nas || {});
   } else {
     pfRenderNasForm();
@@ -12280,27 +12972,70 @@ function pfSyncNasProtoUi() {
   if ($('pfNasTlsRow')) $('pfNasTlsRow').hidden = isSmb;
   if ($('btnPfNasSync')) $('btnPfNasSync').textContent = isStream ? '刷新 NAS 照片列表（0 硬盘占用）' : '立即增量同步到本地';
   if ($('pfNasModeNote')) {
-    $('pfNasModeNote').textContent = isStream
+    const maxD = Number(_pfData?.scan_limits?.max_depth) || 4;
+    const scanNote = `支持最多 ${maxD} 层子目录自动递归扫描（如 相册/年/月/日）与 iPhone HEIC。`;
+    const heicWarn = (_pfData && _pfData.heic_supported === false)
+      ? ' 提示：本机尚未安装 HEIC 解码库，如需读取 iPhone HEIC 请到「维护与更新 → 环境体检」一键修复。'
+      : '';
+    $('pfNasModeNote').textContent = (isStream
       ? 'NAS 直连模式：只建立轻量路径清单（0 硬盘占用、不损耗闪存），大屏播放时自动在内存滚动预缓 5 张并淘汰旧图，支持上千张大相册。'
-      : '本地缓存模式：通过 SMB / WebDAV 移入本地时自动校正方向并转为 1280×800 屏幕原生 WebP（约 80～150 KB/张，节省 95%+ 空间），NAS 休眠或断网也能离线播放。';
+      : '本地缓存模式：通过 SMB / WebDAV 移入本地时自动校正方向并转为 1280×800 屏幕原生 WebP（约 80～150 KB/张，节省 95%+ 空间），NAS 休眠或断网也能离线播放。') + scanNote + heicWarn;
   }
 }
 function pfRenderNasSyncStatus(ss, nas) {
-  const pill = $('pfNasStatPill'), box = $('pfNasProg');
+  const pill = $('pfNasStatPill'), box = $('pfNasProg'), warnBox = $('pfNasWarn'), barWrap = $('pfNasBarWrap');
+  const isRun = !!(ss && ss.running);
+  const ssFinished = !!(ss && !isRun && ss.phase && ss.phase !== 'idle');
+  const warns = isRun
+    ? []
+    : (ssFinished
+        ? (Array.isArray(ss.warnings) ? ss.warnings : [])
+        : (Array.isArray(nas?.last_sync_warnings) ? nas.last_sync_warnings : []));
+  const okFlag = ssFinished ? ss.ok : nas?.last_sync_ok;
+  const addedN = ssFinished ? (ss.added || 0) : (nas?.last_sync_added || 0);
   if (pill) {
-    if (ss && ss.running) { pill.className = 'pill warn'; pill.innerHTML = '<i></i>正在同步…'; }
-    else if (nas && nas.last_sync_ok === true) { pill.className = 'pill ok'; pill.innerHTML = `<i></i>上次成功 (+${nas.last_sync_added || 0})`; }
-    else if (nas && nas.last_sync_ok === false) { pill.className = 'pill bad'; pill.innerHTML = '<i></i>上次失败'; }
+    if (isRun) { pill.className = 'pill warn'; pill.innerHTML = '<i></i>正在同步…'; }
+    else if (okFlag === true && warns.length) {
+      pill.className = 'pill warn';
+      pill.innerHTML = addedN > 0 ? `<i></i>上次完成 (+${addedN} · 有提示)` : '<i></i>上次完成（有提示）';
+    }
+    else if (okFlag === true) { pill.className = 'pill ok'; pill.innerHTML = `<i></i>上次成功 (+${addedN})`; }
+    else if (okFlag === false) { pill.className = 'pill bad'; pill.innerHTML = '<i></i>上次失败'; }
     else { pill.className = 'pill'; pill.innerHTML = '<i></i>未同步'; }
   }
   if (box) {
-    const showBox = !!(ss && (ss.running || ss.message));
+    const useSs = isRun || ssFinished;
+    const msgTxt = (useSs && ss && ss.message) ? ss.message : ((nas && nas.last_sync_msg) || '');
+    const showBox = !!(isRun || msgTxt);
     box.hidden = !showBox;
     if (showBox) {
-      if ($('pfNasMsg')) $('pfNasMsg').textContent = ss.message || '';
-      const pct = ss.total > 0 ? Math.min(100, Math.round((ss.scanned || 0) * 100 / ss.total)) : (ss.running ? 20 : 100);
-      if ($('pfNasCnt')) $('pfNasCnt').textContent = ss.total > 0 ? `${ss.scanned || 0} / ${ss.total}` : '';
+      if ($('pfNasMsg')) $('pfNasMsg').textContent = msgTxt;
+      const rawPct = (useSs && ss && ss.total > 0) ? Math.min(100, Math.round((ss.scanned || 0) * 100 / ss.total)) : (isRun ? 35 : 100);
+      const pct = isRun ? Math.max(8, rawPct) : rawPct;
+      let cntTxt = '';
+      if (useSs && ss && ss.total > 0) cntTxt = `${ss.scanned || 0} / ${ss.total}`;
+      else if (isRun && ss?.scan_stats && (ss.scan_stats.dirs_scanned > 0 || ss.scan_stats.found > 0)) {
+        cntTxt = `${ss.scan_stats.dirs_scanned || 0} 目录 · ${ss.scan_stats.found || 0} 张`;
+      }
+      if ($('pfNasCnt')) $('pfNasCnt').textContent = cntTxt;
       if ($('pfNasBar')) $('pfNasBar').style.width = pct + '%';
+      if (barWrap) {
+        barWrap.classList.toggle('busy', isRun);
+        barWrap.classList.toggle('bad', !isRun && okFlag === false);
+        barWrap.classList.toggle('warn', !isRun && okFlag === true && warns.length > 0);
+        barWrap.classList.toggle('ok', !isRun && okFlag === true && warns.length === 0);
+      }
+    }
+  }
+  if (warnBox) {
+    warnBox.hidden = !warns.length;
+    warnBox.textContent = '';
+    if (warns.length) {
+      warns.forEach((w, i) => {
+        const line = document.createElement('div');
+        line.textContent = (i === 0 ? '⚠ 扫描提示：' : '• ') + String(w || '');
+        warnBox.appendChild(line);
+      });
     }
   }
 }
@@ -12365,7 +13100,7 @@ async function pfUploadFiles(fileList) {
   const alb = $('pfUpAlbumSel')?.value || 'default';
   const box = $('pfUpProgBox'), txt = $('pfUpTxt'), pctEl = $('pfUpPct'), bar = $('pfUpBar');
   if (box) box.hidden = false;
-  let okN = 0, failN = 0, abortedAuth = false;
+  let okN = 0, failN = 0, lastErr = '', abortedAuth = false;
   for (let i = 0; i < files.length; i++) {
     if (gen !== _authGen || !loggedIn) { abortedAuth = true; break; }
     const f = files[i];
@@ -12395,19 +13130,20 @@ async function pfUploadFiles(fileList) {
       okN++;
     } catch (err) {
       failN++;
-      toast(`上传 ${f.name} 失败：${err.message}`);
+      lastErr = err.message || '未知错误';
+      toast(`上传 ${f.name} 失败：${lastErr}`, null, null, 6000);
       if (err.status === 409 || err.status === 507) break;
     }
   }
   if (bar) bar.style.width = '100%';
   if (pctEl) pctEl.textContent = '100%';
   if (txt) txt.textContent = `上传完成：成功 ${okN} 张` + (failN ? `，失败 ${failN} 张` : '');
-  _pfUpHideT = setTimeout(() => { _pfUpHideT = 0; if (box && !_pfUpBusy) box.hidden = true; }, 2200);
+  _pfUpHideT = setTimeout(() => { _pfUpHideT = 0; if (box && !_pfUpBusy) box.hidden = true; }, 2600);
   _pfUpBusy = false;
   if ($('pfFileInput')) $('pfFileInput').value = '';
   if (abortedAuth || gen !== _authGen || !loggedIn) return;
-  if (okN > 0) toast(`已上传 ${okN} 张照片到相框` + (failN ? `（${failN} 张失败）` : ''));
-  else if (failN > 0) toast(`照片上传失败（共 ${failN} 张）`);
+  if (okN > 0) toast(`已上传 ${okN} 张照片到相框` + (failN ? `（${failN} 张失败：${lastErr}）` : ''), null, null, failN ? 6000 : 3400);
+  else if (failN > 0) toast(`照片上传失败（共 ${failN} 张）：${lastErr}`, null, null, 6500);
   loadPhotos(true);
 }
 function pfOpenEdit(pid) {
@@ -12559,25 +13295,41 @@ $('btnPfBatchFav')?.addEventListener('click', async e => {
 $('btnPfBatchLocalize')?.addEventListener('click', async e => {
   const ids = Array.from(_pfSelIds).filter(id => (_pfData?.photos || []).some(p => p.id === id && p.remote));
   if (!ids.length) return;
+  const gen = _authGen;
   const b = e.currentTarget; b.disabled = true;
-  if (ids.length > 60) {
-    toast(`单次最多移入 60 张（已选 ${ids.length} 张），本次将先移入前 60 张并自动校正方向压缩…`);
-  } else {
-    toast(`正在将 ${ids.length} 张照片移入本地并自动校正方向压缩…`);
-  }
+  const batchIds = ids.slice(0, 60);
+  const chunkSz = 6;
+  let totalLoc = 0, totalFail = 0, lastErr = '', quotaFull = false, hadCatch = false;
   try {
-    const batchIds = ids.slice(0, 60);
-    const j = await api('api/photos/localize', { method: 'POST', json: { ids: batchIds }, timeout: 120000 });
-    batchIds.forEach(id => _pfSelIds.delete(id));
-    _pfData = j; pfRenderAll(true);
-    const failTxt = j.failed ? `，${j.failed} 张失败` : '';
+    for (let off = 0; off < batchIds.length; off += chunkSz) {
+      if (gen !== _authGen || !loggedIn) return;
+      const chunk = batchIds.slice(off, off + chunkSz);
+      toast(`正在移入本地 ${Math.min(off + chunk.length, batchIds.length)} / ${batchIds.length}（自动校正方向压缩）…`, null, null, 5000);
+      try {
+        const j = await api('api/photos/localize', { method: 'POST', json: { ids: chunk }, timeout: 55000 });
+        const stillRemote = new Set((j.photos || []).filter(p => p.remote).map(p => p.id));
+        const failedSet = new Set(Array.isArray(j.failed_ids) ? j.failed_ids : []);
+        chunk.forEach(id => { if (!stillRemote.has(id) && !failedSet.has(id)) _pfSelIds.delete(id); });
+        totalLoc += (j.localized || 0);
+        totalFail += (j.failed || 0);
+        if (j.last_error) lastErr = j.last_error;
+        _pfData = j;
+        pfRenderAll(true);
+        if (j.quota_full) { quotaFull = true; break; }
+      } catch (err) {
+        if (err?.status === 401) return;
+        hadCatch = true;
+        totalFail += chunk.length;
+        lastErr = err.message || '网络超时';
+        if (err?.status === 507) { quotaFull = true; break; }
+      }
+    }
+    const failTxt = totalFail ? `，${totalFail} 张失败${lastErr ? '（' + lastErr + '）' : ''}` : '';
+    const quotaTxt = quotaFull ? `（本地空间已满${lastErr ? '：' + lastErr : ''}）` : '';
     const remTxt = ids.length > 60 ? `（剩余 ${ids.length - 60} 张保留勾选）` : '';
-    toast(`已移入本地 ${j.localized || 0} 张${failTxt}${remTxt}`);
-  } catch (err) {
-    toast('移入本地失败：' + err.message);
-    loadPhotos(true);
-  }
-  finally { b.disabled = false; }
+    toast(`已移入本地 ${totalLoc} 张${failTxt}${quotaTxt}${remTxt}`, null, null, (totalFail || quotaFull) ? 6500 : 4000);
+    if (hadCatch) loadPhotos(true);
+  } finally { b.disabled = false; }
 });
 $('btnPfBatchDel')?.addEventListener('click', async e => {
   const ids = Array.from(_pfSelIds);
@@ -12634,9 +13386,14 @@ $('btnPfEditLocalize')?.addEventListener('click', async e => {
   try {
     const j = await api('api/photos/localize', { method: 'POST', json: { ids: [pid] }, timeout: 45000 });
     _pfData = j;
-    if (_pfEditId === pid && $('btnPfEditLocalize')) $('btnPfEditLocalize').hidden = true;
     pfRenderAll();
-    toast('已移入本地并自动校正方向、压缩为屏幕适配尺寸');
+    const updated = (j.photos || []).find(p => p.id === pid);
+    if ((j.localized || 0) > 0 || (updated && !updated.remote)) {
+      if (_pfEditId === pid && $('btnPfEditLocalize')) $('btnPfEditLocalize').hidden = true;
+      toast('已移入本地并自动校正方向、压缩为屏幕适配尺寸');
+    } else {
+      toast(j.last_error || '照片已被删除或暂未移入本地');
+    }
   } catch (err) { toast('移入本地失败：' + err.message); }
   finally { b.disabled = false; }
 });
@@ -12734,8 +13491,9 @@ $('btnPfNasTest')?.addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/photos/nas', { method: 'POST', json: pfCollectNasBody('test'), timeout: 18000 });
-    toast(j.message || '连接测试成功');
-  } catch (err) { toast('测试失败：' + err.message); }
+    const msg = j.message || '连接测试成功';
+    toast(msg, null, null, msg.length > 36 ? 6500 : 3800);
+  } catch (err) { toast('测试失败：' + err.message, null, null, 6000); }
   finally { b.disabled = false; }
 });
 $('btnPfNasSave')?.addEventListener('click', async e => {
@@ -12761,9 +13519,13 @@ $('btnPfNasSync')?.addEventListener('click', async e => {
     const j = await api('api/photos/nas/sync', { method: 'POST', json: {}, timeout: 10000 });
     if (_pfData) _pfData.sync_status = j.sync_status;
     pfRenderNasSyncStatus(j.sync_status, _pfData?.nas);
-    pfPollNasSync();
+    if (j.sync_status && j.sync_status.running) pfPollNasSync();
+    else loadPhotos(true);
     toast(j.message || '已开始同步');
-  } catch (err) { toast('同步启动失败：' + err.message); }
+  } catch (err) {
+    toast('同步启动失败：' + err.message, null, null, 6000);
+    loadPhotos(true);
+  }
   finally { b.disabled = false; }
 });
 

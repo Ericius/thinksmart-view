@@ -54,8 +54,11 @@ import sys
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote as url_quote, urlsplit
 from zoneinfo import ZoneInfo
+
+if os.path.isdir('/usr/lib/python3/dist-packages') and '/usr/lib/python3/dist-packages' not in sys.path:
+    sys.path.append('/usr/lib/python3/dist-packages')
 
 import aiohttp
 from aiohttp import web
@@ -65,13 +68,17 @@ try:
     from thinksmart_display import send_preview as _send_display_preview
 except Exception:
     _send_display_preview = None
-for _tz_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
+for _tz_dir in ('/usr/local/bin', str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
     if os.path.isdir(_tz_dir) and _tz_dir not in sys.path:
         sys.path.append(_tz_dir)
 try:
     import thinksmart_tz as _tz_mod
 except Exception:
     _tz_mod = None
+try:
+    import thinksmart_study_local as _study_local
+except Exception:
+    _study_local = None
 
 STATE = Path(os.environ.get('STATE_DIRECTORY', '/var/lib/thinksmart-study'))
 _ORIG_CLIENT_SESSION = aiohttp.ClientSession
@@ -85,9 +92,15 @@ def _get_ssl_ctx():
         _SHARED_SSL_CTX = ssl.create_default_context()
     return _SHARED_SSL_CTX
 CONFIG_PATH = STATE / 'config.json'
+BASELINE_PATH = STATE / 'baseline.json'
 SECRET_PATH = STATE / 'secret'
 VOICE_DIR = STATE / 'voice'
 LOG_DIR = STATE / 'log'
+ALS_PATH = Path('/run/user/1000/thinksmart-als.json')
+HUB_CFG_DEFAULT = Path('/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/.config.yaml')
+LOW_LIGHT_LUX = 1.2
+LOW_LIGHT_COOLDOWN = 1800
+LOW_LIGHT_PHRASE = '书桌光线有点暗啦，记得把台灯打开保护眼睛哦。'
 RUN = Path('/run/user/1000')
 _DEFAULT_RUN = RUN
 _PLAY_ENV = dict(os.environ, XDG_RUNTIME_DIR=str(RUN), PULSE_SERVER=f'unix:{RUN}/pulse/native')
@@ -147,6 +160,7 @@ def _local_tz():
     return _tz_mod.get_local_tz() if _tz_mod is not None else LOCAL_TZ
 ACTIVITIES = {'studying', 'reading', 'phone', 'playing', 'daydreaming', 'sleeping', 'absent', 'other'}
 POSTURES = {'good', 'slouch', 'lying', 'tilted', 'unknown'}
+ENGINES = ('mac', 'local', 'hybrid', 'cloud_hybrid')
 
 DEFAULTS = {
     'enabled': False,                    # manual switch (home page button)
@@ -160,6 +174,10 @@ DEFAULTS = {
     'vision_url': '',                    # http://<gateway>/<token>/study/v1
     'tts_url': '',                       # http://<gateway>/<token>/tts  (same voice as XiaoZhi)
     'voice': 'xiaohe',
+    'engine': 'mac',                     # 'local' | 'hybrid' (本机+Mac) | 'cloud_hybrid' (本机+复用云端大模型) | 'mac' (兼容)
+    'hybrid_vlm_every': 4,               # 混合模式下每 N 次在座巡检触发 1 次大模型语义复核 (0=仅疑点触发)
+    'local_emotion': True,               # 本机/混合模式下是否启用 HSEmotion 情绪与愉悦度识别
+    'cloud_llm_entry': '',               # cloud_hybrid 模式下可选指定 xiaozhi-hub 的 LLM 节点名；留空=跟随小智当前大模型
 }
 
 PROMPT = """你是陪伴孩子学习的助手，正在通过书桌上正对孩子的摄像头查看孩子的学习状态。
@@ -182,9 +200,10 @@ FRAMES_MANY = ('上面是按时间先后、每隔约 {gap} 秒连拍的 {n} 张�
                '只在一张里出现的一瞬间动作（拿起文具、抬头、伸手、转头）不算问题。\n')
 
 
-def build_prompt(n, gap):
+def build_prompt(n, gap, extra=''):
     frames = FRAMES_MANY.format(n=n, gap=round(gap)) if n > 1 else FRAMES_ONE
-    return PROMPT.format(extra='', frames=frames)
+    extra_s = f'{extra.strip()}\n' if isinstance(extra, str) and extra.strip() else ''
+    return PROMPT.format(extra=extra_s, frames=frames)
 
 
 # issue -> (consecutive checks needed, phrases)
@@ -200,6 +219,7 @@ ISSUES = {
 # Mac 不在线就不开学习陪伴并说明原因；开着的时候断了，只说一次，Mac 回来后自动继续。
 MAC_OFFLINE_SWITCH = 'Mac 现在不在线，学习陪伴要用 Mac 看图，暂时开不了。'
 MAC_OFFLINE_PAUSE = 'Mac 现在连不上，学习陪伴先暂停看图，Mac 回来后会自动继续。'
+LOCAL_UNAVAILABLE_SWITCH = '本机离线视觉引擎未就绪，请先安装模型或切回 Mac 视觉模式。'
 MAC_PROBE_TIMEOUT = float(os.environ.get('STUDY_MAC_PROBE_TIMEOUT', '3.0'))
 SWITCH_PHRASES = {'on': '学习陪伴已开启，加油哦！', 'off': '学习陪伴已关闭，辛苦啦！',
                   'auto_off': '学习陪伴已经开了很久，先自动关闭啦，休息一下吧。'}
@@ -308,10 +328,14 @@ def load_config():
     except (OSError, ValueError):
         _CONFIG_CACHE = (None, None)
     for key, lo, hi in (('interval', 30, 600), ('cooldown', 60, 3600), ('min_gap', 30, 1800),
-                        ('auto_off_hours', 0, 12), ('burst_frames', 1, 4)):
+                        ('auto_off_hours', 0, 12), ('burst_frames', 1, 4), ('hybrid_vlm_every', 0, 20)):
         value = cfg[key]
         if type(value) is not int or not lo <= value <= hi:
             cfg[key] = DEFAULTS[key]
+    if cfg.get('engine') not in ENGINES:
+        cfg['engine'] = DEFAULTS['engine']
+    if type(cfg.get('local_emotion')) is not bool:
+        cfg['local_emotion'] = DEFAULTS['local_emotion']
     if type(cfg['burst_gap']) not in (int, float) or not math.isfinite(cfg['burst_gap']) or not 1 <= cfg['burst_gap'] <= 8:
         cfg['burst_gap'] = DEFAULTS['burst_gap']
     if type(cfg['enabled']) is not bool:
@@ -324,7 +348,7 @@ def load_config():
             or not math.isfinite(cfg['enabled_at'])
             or not 0 < cfg['enabled_at'] <= time.time() + 120):
         cfg['enabled_at'], cfg['enabled'] = 0, False
-    for key in ('vision_url', 'tts_url', 'voice'):
+    for key in ('vision_url', 'tts_url', 'voice', 'cloud_llm_entry'):
         if not isinstance(cfg[key], str):
             cfg[key] = DEFAULTS[key]
     return cfg
@@ -376,6 +400,440 @@ def save_config(cfg):
                          {k: v for k, v in cfg.items() if k in DEFAULTS})
     except OSError:
         _CONFIG_CACHE = (None, None)
+
+
+_BASELINE_CACHE = (None, None)
+
+
+def load_baseline():
+    global _BASELINE_CACHE
+    try:
+        st = os.lstat(BASELINE_PATH)
+        if not stat.S_ISREG(st.st_mode):
+            _BASELINE_CACHE = (None, None)
+            return None
+        sig = (str(BASELINE_PATH), st.st_ino, st.st_mtime_ns, st.st_size)
+        if _BASELINE_CACHE[0] == sig and _BASELINE_CACHE[1] is not None:
+            return dict(_BASELINE_CACHE[1])
+        d = json.loads(_read_regular_text(BASELINE_PATH, 16384, private=True))
+        if isinstance(d, dict) and d:
+            _BASELINE_CACHE = (sig, dict(d))
+            return d
+        _BASELINE_CACHE = (None, None)
+        return None
+    except (OSError, ValueError):
+        _BASELINE_CACHE = (None, None)
+        return None
+
+
+def save_baseline(data: dict) -> None:
+    global _BASELINE_CACHE
+    BASELINE_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = BASELINE_PATH.parent / f'.{BASELINE_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp'
+    created = False
+    try:
+        if BASELINE_PATH.is_symlink():
+            raise OSError('Refusing symlink baseline path')
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        created = True
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(json.dumps(data, ensure_ascii=False, indent=1))
+            f.flush()
+            os.fsync(f.fileno())
+        if BASELINE_PATH.is_symlink():
+            raise OSError('Refusing symlink baseline path')
+        os.replace(tmp, BASELINE_PATH)
+        created = False
+    finally:
+        if created:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+    try:
+        st = os.lstat(BASELINE_PATH)
+        _BASELINE_CACHE = ((str(BASELINE_PATH), st.st_ino, st.st_mtime_ns, st.st_size), dict(data))
+    except OSError:
+        _BASELINE_CACHE = (None, None)
+
+
+def clear_baseline() -> bool:
+    global _BASELINE_CACHE
+    _BASELINE_CACHE = (None, None)
+    try:
+        if BASELINE_PATH.is_file() and not BASELINE_PATH.is_symlink():
+            BASELINE_PATH.unlink()
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def read_ambient_lux():
+    """Read fresh VCNL4200 ambient light sensor lux (0 CPU cost, None when unavailable/stale)."""
+    if STATE != Path('/var/lib/thinksmart-study') and not os.environ.get('STUDY_ALS_PATH'):
+        return None
+    als_p = Path(os.environ.get('STUDY_ALS_PATH') or str(ALS_PATH))
+    try:
+        raw = json.loads(_read_regular_text(als_p, 4096))
+        if not isinstance(raw, dict):
+            return None
+        lux = raw.get('lux')
+        at = raw.get('at')
+        if type(lux) not in (int, float) or type(at) not in (int, float):
+            return None
+        age = time.time() - float(at)
+        if math.isfinite(lux) and 0.0 <= lux <= 2000.0 and -2.0 <= age < 15.0:
+            return round(float(lux), 2)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def maybe_auto_update_baseline(result: dict) -> bool:
+    """Silently learn/refine desk baseline from high-confidence upright studying checks when not manually locked."""
+    if (not isinstance(result, dict) or not result.get('present') or result.get('posture') != 'good'
+            or result.get('activity') not in ('studying', 'reading') or not result.get('focused')
+            or result.get('too_close')):
+        return False
+    m = result.get('metrics')
+    if not isinstance(m, dict) or (m.get('face_frames') or 0) < 2 or (m.get('pose_frames') or 0) < 2:
+        return False
+    try:
+        roll = float(m['roll']) if m.get('roll') is not None else None
+        tilt = float(m['shoulder_tilt']) if m.get('shoulder_tilt') is not None else None
+        yaw = float(m['yaw']) if m.get('yaw') is not None else None
+        dist_v = float(m['dist_cm']) if m.get('dist_cm') is not None else None
+        ns_v = float(m['nose_shoulder']) if m.get('nose_shoulder') is not None else None
+    except (TypeError, ValueError):
+        return False
+    # Healthy upright quality bounds to prevent downward ratchet corruption
+    if (roll is not None and (not math.isfinite(roll) or abs(roll) >= 15.0)) or (tilt is not None and (not math.isfinite(tilt) or tilt >= 12.0)):
+        return False
+    if yaw is not None and (not math.isfinite(yaw) or abs(yaw) > 35.0):
+        return False
+    if dist_v is not None and (not math.isfinite(dist_v) or dist_v < 38.0 or dist_v > 140.0):
+        return False
+    if ns_v is not None and (not math.isfinite(ns_v) or ns_v < 0.28 or ns_v > 1.50):
+        return False
+    if dist_v is None and ns_v is None:
+        return False
+    cur = load_baseline()
+    if cur is not None and not cur.get('auto'):
+        return False  # respect explicit manual calibration
+    try:
+        prev_samples = int(cur.get('samples') or 0) if cur else 0
+    except (TypeError, ValueError):
+        prev_samples = 0
+    # Reset legacy v1 auto-baseline or orientation-switched auto-baseline so v2 metrics learn cleanly
+    cur_ns_v = 1
+    if cur is not None:
+        raw_ns_v = cur.get('ns_v')
+        if not isinstance(raw_ns_v, bool):
+            try:
+                cur_ns_v = int(raw_ns_v) if raw_ns_v is not None else 1
+            except (TypeError, ValueError):
+                cur_ns_v = 1
+    orient_changed = False
+    if cur is not None and type(result.get('rot')) is int and cur.get('rot') is not None and not isinstance(cur.get('rot'), bool):
+        try:
+            orient_changed = ((int(cur['rot']) % 360) % 180) != ((int(result['rot']) % 360) % 180)
+        except (TypeError, ValueError):
+            orient_changed = False
+    if cur is not None and (cur_ns_v < 2 or orient_changed):
+        cur = None
+        prev_samples = 0
+    alpha = max(0.05, 1.0 / (prev_samples + 1)) if cur else 1.0
+    out = dict(cur) if cur else {}
+    max_rel_delta = 0.0
+    for k in ('dist_cm', 'face_h_ratio', 'yaw', 'roll', 'pitch', 'nose_shoulder', 'shoulder_tilt'):
+        val = m.get(k)
+        if type(val) in (int, float) and math.isfinite(val):
+            prev = out.get(k)
+            if type(prev) in (int, float) and math.isfinite(prev):
+                nxt = round(float(prev) * (1.0 - alpha) + float(val) * alpha, 3)
+                denom = max(1.0 if k in ('dist_cm', 'yaw', 'roll', 'pitch', 'shoulder_tilt') else 0.1, abs(float(prev)))
+                max_rel_delta = max(max_rel_delta, abs(nxt - float(prev)) / denom)
+                out[k] = nxt
+            else:
+                out[k] = round(float(val), 3)
+                max_rel_delta = 1.0
+    # Once converged (>= 12 samples), skip tiny delta writes to protect eMMC flash and ETag stability
+    if cur is not None and prev_samples >= 12 and max_rel_delta < 0.03:
+        return False
+    out['calibrated_at'] = int(time.time())
+    out['auto'] = True
+    out['source'] = 'auto_verified_upright'
+    out['samples'] = prev_samples + 1
+    out['ns_v'] = 2
+    if type(result.get('rot')) is int:
+        out['rot'] = int(result['rot']) % 360
+    with contextlib.suppress(OSError):
+        save_baseline(out)
+        return True
+    return False
+
+
+_HUB_LLM_CACHE = (None, None)
+
+
+def _hub_cfg_paths():
+    env_p = os.environ.get('STUDY_HUB_CONFIG', '').strip()
+    if env_p:
+        return [Path(env_p)]
+    hub_root = HUB_CFG_DEFAULT.parents[1]
+    base_p = hub_root / 'config.yaml'
+    paths = []
+    if base_p.is_file():
+        paths.append(base_p)
+    if HUB_CFG_DEFAULT.is_file():
+        paths.append(HUB_CFG_DEFAULT)
+    return paths
+
+
+def _deep_merge_cfg(base, over):
+    if not isinstance(base, dict) or not isinstance(over, dict):
+        return over if over is not None else base
+    out = dict(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge_cfg(out[k], v)
+        elif v is not None:
+            out[k] = v
+    return out
+
+
+_INTERNAL_BLOCKED_PORTS = frozenset({7890, 8090, 8091, 8092, 8093, 8094, 8095, 8096, 8097, 9090, 16688, 18091})
+
+
+def _parse_url_ip(host: str):
+    """Parse canonical or non-canonical IPv4/IPv6 host literal; unwrap IPv4-mapped IPv6 addresses."""
+    h = host.strip().lower().rstrip('.')
+    if not h:
+        return None
+    if '%' in h:
+        # Strip IPv6 zone ID for ipaddress parsing
+        h = h.split('%', 1)[0]
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        # Catch glibc-accepted octal/hex/short IPv4 literals (127.1, 0x7f000001, 2130706433, 0177.0.0.1)
+        if re.fullmatch(r'[0-9a-fx.]+', h) and any(c.isdigit() for c in h):
+            try:
+                ip = ipaddress.IPv4Address(socket.inet_aton(h))
+            except OSError:
+                return None
+        else:
+            return None
+    mapped = getattr(ip, 'ipv4_mapped', None)
+    return mapped if mapped is not None else ip
+
+
+def _is_safe_cloud_llm_url(url: str) -> bool:
+    if not url or len(url) > 512 or any(ord(ch) < 32 or ch.isspace() for ch in url):
+        return False
+    try:
+        sp = urlsplit(url)
+        port = sp.port
+    except ValueError:
+        return False
+    if sp.scheme not in ('http', 'https') or not sp.hostname:
+        return False
+    if sp.username is not None or sp.password is not None or sp.query or sp.fragment:
+        return False
+    raw_host = sp.hostname.strip().lower()
+    host = raw_host.rstrip('.')
+    if not host:
+        return False
+    if port is not None and not (1 <= port <= 65535):
+        return False
+    eff_port = port or (443 if sp.scheme == 'https' else 80)
+    ip = _parse_url_ip(raw_host)
+    if ip is not None:
+        if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+            return False
+        if ip.is_loopback and eff_port in _INTERNAL_BLOCKED_PORTS:
+            return False
+    else:
+        if '%' in raw_host:
+            return False
+        if (host in ('localhost', 'localhost.localdomain') or host.endswith('.localhost')) and eff_port in _INTERNAL_BLOCKED_PORTS:
+            return False
+    return True
+
+
+def _is_loopback_or_private_url(url: str) -> bool:
+    try:
+        raw_host = (urlsplit(url).hostname or '').strip().lower()
+    except ValueError:
+        return True
+    host = raw_host.rstrip('.')
+    if not host or host in ('localhost', 'localhost.localdomain') or host.endswith(('.local', '.localhost')):
+        return True
+    ip = _parse_url_ip(raw_host)
+    if ip is not None:
+        return not ip.is_global
+    return False
+
+
+class _CloudHTTPError(ConnectionError):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = int(status)
+
+
+def _redact_cloud_err(text: str, api_key: str = '') -> str:
+    s = str(text or '')[:2048]
+    if api_key:
+        s = s.replace(api_key, '***')
+        enc_k = url_quote(api_key, safe='')
+        if enc_k != api_key:
+            s = s.replace(enc_k, '***')
+        if len(api_key) >= 8:
+            s = s.replace(api_key[:8], '***')
+    s = re.sub(r'(?i)(Bearer\s+)[^\s"\',;]+', r'\1***', s)
+    s = re.sub(r'(?i)([?&](?:api_?)?key=)[^\s&"\']+', r'\1***', s)
+    s = re.sub(r'\bsk-[A-Za-z0-9_-]{6,}', 'sk-***', s)
+    s = re.sub(r'\bAIza[A-Za-z0-9_-]{12,}', 'AIza***', s)
+    return s[:220]
+
+
+def load_hub_llm_catalog():
+    """Read configured LLM entries from xiaozhi-hub base+data configs (cached by stat; never logs secrets)."""
+    global _HUB_LLM_CACHE
+    paths = _hub_cfg_paths()
+    if not paths:
+        return {'selected': '', 'entries': []}
+    sigs = []
+    try:
+        for p in paths:
+            st = os.lstat(p)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 1024 * 1024:
+                return {'selected': '', 'entries': []}
+            sigs.append((str(p), st.st_ino, st.st_mtime_ns, st.st_size))
+        sig_key = tuple(sigs)
+        if _HUB_LLM_CACHE[0] == sig_key and _HUB_LLM_CACHE[1] is not None:
+            return _HUB_LLM_CACHE[1]
+        import yaml as _yaml
+        merged = {}
+        for p in paths:
+            part = _yaml.safe_load(_read_regular_text(p, 1024 * 1024)) or {}
+            if isinstance(part, dict):
+                merged = _deep_merge_cfg(merged, part)
+    except Exception:
+        return {'selected': '', 'entries': []}
+    if not isinstance(merged, dict):
+        return {'selected': '', 'entries': []}
+    sel_mod = merged.get('selected_module')
+    sel = str(sel_mod.get('LLM') or '').strip() if isinstance(sel_mod, dict) else ''
+    llms = merged.get('LLM') or {}
+    entries = []
+    if isinstance(llms, dict):
+        for name, item in llms.items():
+            if not isinstance(item, dict):
+                continue
+            ltype = str(item.get('type') or '').strip().lower()
+            if ltype in ('claude_cli', 'ollama_cli'):
+                continue
+            key = str(item.get('api_key') or '').strip()
+            # Prefer base_url over url (matches thinksmart-admin.py override behavior on merged base+data configs)
+            url = str(item.get('base_url') or item.get('url') or '').strip()
+            mdl = str(item.get('model_name') or '').strip()
+            if not url or not mdl or not _is_safe_cloud_llm_url(url):
+                continue
+            is_custom = (str(name) == 'CustomOpenAILLM')
+            key_l = key.lower()
+            is_placeholder = ('你的' in key or key_l.startswith(('your', 'sk-your')) or 'your_' in key_l or 'your ' in key_l)
+            if is_placeholder:
+                continue
+            if not is_custom and (not key or len(key) < 8):
+                continue
+            entries.append({'entry': str(name), 'model': mdl, 'url': url, 'api_key': key})
+    out = {'selected': sel, 'entries': entries}
+    _HUB_LLM_CACHE = (sig_key, out)
+    return out
+
+
+def resolve_cloud_llm(cfg, entry_override=None):
+    """Resolve active cloud LLM credentials from xiaozhi-hub config (returns dict or None)."""
+    cat = load_hub_llm_catalog()
+    entries = cat.get('entries') or []
+    explicit = str(entry_override).strip() if entry_override is not None else str(cfg.get('cloud_llm_entry') or '').strip()
+    want = explicit or str(cat.get('selected') or '').strip()
+    hit = next((e for e in entries if e['entry'] == want), None)
+    if hit is None and not explicit and entries:
+        hit = entries[0]
+    return dict(hit) if hit else None
+
+
+def public_cloud_llm_info(cfg):
+    """Secret-free summary of configured xiaozhi-hub LLMs for Admin UI."""
+    cat = load_hub_llm_catalog()
+    active = resolve_cloud_llm(cfg)
+    return {
+        'ready': bool(active),
+        'selected_hub': cat.get('selected') or '',
+        'active_entry': active['entry'] if active else '',
+        'active_model': active['model'] if active else '',
+        'options': [{'entry': e['entry'], 'model': e['model']} for e in (cat.get('entries') or [])],
+    }
+
+
+def _encode_cloud_frames_b64(frames, rot, max_side=1600, quality=92):
+    """Turn burst frames upright at full native camera resolution (no downscale up to 1600px, JPEG Q92) for max VLM accuracy."""
+    from PIL import Image
+    out = []
+    r = int(rot or 0) % 360
+    for raw in frames:
+        with Image.open(io.BytesIO(raw)) as im:
+            w, h = im.size
+            if r == 0 and max(w, h) <= max_side and raw[:3] == b'\xff\xd8\xff':
+                out.append(base64.b64encode(raw).decode('ascii'))
+                continue
+            im = im.convert('RGB')
+            if r == 90:
+                im = im.transpose(Image.Transpose.ROTATE_270)
+            elif r == 180:
+                im = im.transpose(Image.Transpose.ROTATE_180)
+            elif r == 270:
+                im = im.transpose(Image.Transpose.ROTATE_90)
+            w, h = im.size
+            if max(w, h) > max_side:
+                sc = max_side / float(max(w, h))
+                im = im.resize((max(32, int(round(w * sc))), max(32, int(round(h * sc)))), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, format='JPEG', quality=int(quality))
+            out.append(base64.b64encode(buf.getvalue()).decode('ascii'))
+    return out
+
+
+def _cloud_sensor_hint(local_res, lux=None, consecutive_issues=None):
+    """Build a concise, non-biasing physical-sensor hint for the cloud VLM (always subordinate to images)."""
+    if not isinstance(local_res, dict):
+        return ''
+    m = local_res.get('metrics') if isinstance(local_res.get('metrics'), dict) else {}
+    bits = []
+    if consecutive_issues:
+        zh_iss = '、'.join(ISSUE_NAMES.get(k, k) for k in consecutive_issues)
+        bits.append(f'本机已连续多次检测到「{zh_iss}」异常，请结合这几张照片重点核实是否确实存在')
+    base = load_baseline() if m.get('baseline_used') else None
+    dist = m.get('dist_cm')
+    if isinstance(dist, (int, float)):
+        if isinstance(base, dict) and isinstance(base.get('dist_cm'), (int, float)):
+            bits.append(f"测距约{dist:.0f}cm(校准端正基准{base['dist_cm']:.0f}cm)")
+        else:
+            bits.append(f"测距约{dist:.0f}cm")
+    post_zh = {'lying': '趴桌', 'slouch': '弯腰驼背', 'tilted': '头肩歪斜'}
+    if local_res.get('posture') in post_zh:
+        bits.append(f"骨骼提示可能{post_zh[local_res['posture']]}")
+    if float(m.get('phone_score') or 0.0) >= 0.30:
+        bits.append('画面疑似出现手机轮廓，请重点查看手中与桌面')
+    if isinstance(m.get('blink'), (int, float)) and float(m['blink']) >= 0.50:
+        bits.append('眼睑闭合度偏高，请仔细辨认是正常低头写字还是闭眼打瞌睡')
+    if isinstance(lux, (int, float)):
+        bits.append(f'环境光约{lux:.1f}lux')
+    if not bits:
+        return ''
+    return '本机传感器辅助参考（仅作提示，请严格以照片实际画面为准）：' + '；'.join(bits) + '。'
 
 
 def auto_off_at(cfg):
@@ -498,6 +956,7 @@ class Companion:
             self.secret = None
         self.session = None
         self.streak = {k: 0 for k in ISSUES}
+        self._local_issue_streak = {k: 0 for k in ISSUES}
         self.last_said = {k: -math.inf for k in ISSUES}
         self.last_any = -math.inf
         self.phrase_turn = {k: 0 for k in ISSUES}
@@ -524,6 +983,20 @@ class Companion:
         self.focus_task = None
         self._enabled_mono = None
         self._enabled_unsynced = False
+        self.local_engine = _study_local.LocalStudyEngine() if _study_local is not None else None
+        self._checks_since_vlm = 0
+        self._mac_backoff_until = 0.0
+        self._cloud_backoff_until = 0.0
+        self._cloud_hard_backoff_until = 0.0
+        self._cloud_prefer_proxy = {}
+        self._cloud_test_lock = asyncio.Lock()
+        self._cloud_calls_day = ''
+        self._cloud_calls_today = 0
+        self._manual_local_warm = False
+        self._absent_streak = 0
+        self._low_light_streak = 0
+        self._last_low_light_said = -math.inf
+        self._cur_lux = None
         self.last_day = local_now().date().isoformat()
         self.last = self._load_day_last(self.last_day)
 
@@ -559,6 +1032,9 @@ class Companion:
 
     def reset_streak(self):
         self.streak = {k: 0 for k in ISSUES}
+        self._local_issue_streak = {k: 0 for k in ISSUES}
+        self._absent_streak = 0
+        self._low_light_streak = 0
 
     @staticmethod
     def _focus_use_ends_mono(f: dict) -> bool:
@@ -791,7 +1267,272 @@ class Companion:
             await asyncio.wait_for(w.wait_closed(), 1.0)
         return True
 
-    async def judge(self, cfg, frames, rot):
+    def local_status(self) -> dict:
+        if self.local_engine is not None:
+            return self.local_engine.status()
+        if _study_local is not None:
+            return _study_local.local_engine_status()
+        return {'ready': False, 'worker_ok': False, 'mediapipe_ok': False, 'onnxruntime_ok': False, 'models_ok': False, 'missing_models': []}
+
+    def local_ready(self) -> bool:
+        return bool(self.local_status().get('ready'))
+
+    def has_vision_backend(self, cfg) -> bool:
+        eng = cfg.get('engine') or 'mac'
+        if eng == 'local':
+            return self.local_ready()
+        if eng == 'hybrid':
+            return self.local_ready() or bool(cfg.get('vision_url'))
+        if eng == 'cloud_hybrid':
+            return self.local_ready() or bool(resolve_cloud_llm(cfg))
+        return bool(cfg.get('vision_url'))
+
+    def _mac_configured(self, cfg) -> bool:
+        if not str(cfg.get('vision_url') or '').strip():
+            return False
+        try:
+            self._ensure_secret()
+            return True
+        except Exception:
+            return False
+
+    def _cloud_configured(self, cfg) -> bool:
+        return bool(resolve_cloud_llm(cfg))
+
+    def _bump_cloud_call_count(self):
+        today_s = local_now().date().isoformat()
+        if self._cloud_calls_day != today_s:
+            self._cloud_calls_day = today_s
+            self._cloud_calls_today = 0
+        self._cloud_calls_today += 1
+
+    def cloud_calls_today(self) -> int:
+        today_s = local_now().date().isoformat()
+        return self._cloud_calls_today if self._cloud_calls_day == today_s else 0
+
+    async def can_start_vision(self, cfg) -> tuple[bool, str, bool]:
+        """Return (ok, error_message, is_mac_offline) for enabling study companion."""
+        eng = cfg.get('engine') or 'mac'
+        if eng == 'local':
+            if self.local_ready():
+                return True, '', False
+            return False, LOCAL_UNAVAILABLE_SWITCH, False
+        if eng == 'cloud_hybrid':
+            if self.local_ready() or self._cloud_configured(cfg):
+                return True, '', False
+            return False, '本机离线引擎与已配云端大模型均未就绪，请先配置大模型或安装本机引擎。', False
+        if eng == 'hybrid':
+            if self.local_ready():
+                return True, '', False
+            if str(cfg.get('vision_url') or '').strip() and await self.vision_reachable(cfg):
+                return True, '', False
+            return False, MAC_OFFLINE_SWITCH, True
+        if await self.vision_reachable(cfg):
+            return True, '', False
+        return False, MAC_OFFLINE_SWITCH, True
+
+    async def _post_cloud_chat(self, llm: dict, payload: dict, timeout_s: float = 30.0) -> dict:
+        ep = llm['url'].rstrip('/')
+        if not ep.endswith('/chat/completions'):
+            ep = ep + '/chat/completions'
+        if not _is_safe_cloud_llm_url(ep):
+            raise _CloudHTTPError(400, 'cloud LLM URL not allowed')
+        api_key = str(llm.get('api_key') or '').strip()
+        hdrs = {
+            'Content-Type': 'application/json',
+            'User-Agent': 'thinksmart-study/1.0',
+        }
+        if api_key:
+            hdrs['Authorization'] = f'Bearer {api_key}'
+        total_budget = max(4.0, float(timeout_s))
+        deadline = time.monotonic() + total_budget
+        allow_proxy = not _is_loopback_or_private_url(ep)
+        host_key = (urlsplit(ep).hostname or '').strip().lower().rstrip('.')
+        clash_up = False
+        if allow_proxy:
+            try:
+                _r, w = await asyncio.wait_for(asyncio.open_connection('127.0.0.1', 7890), timeout=0.25)
+                w.close()
+                with contextlib.suppress(Exception):
+                    await w.wait_closed()
+                clash_up = True
+            except Exception:
+                clash_up = False
+        prefer_map = getattr(self, '_cloud_prefer_proxy', None)
+        if not isinstance(prefer_map, dict):
+            prefer_map = {}
+            self._cloud_prefer_proxy = prefer_map
+        prefer_px = clash_up and bool(host_key and prefer_map.get(host_key, 0.0) > time.monotonic())
+        if clash_up:
+            proxies = ('http://127.0.0.1:7890', None) if prefer_px else (None, 'http://127.0.0.1:7890')
+        else:
+            proxies = (None,)
+        last_exc = None
+        for idx, proxy_url in enumerate(proxies):
+            rem = deadline - time.monotonic()
+            if rem <= 1.0:
+                break
+            has_next = (idx + 1) < len(proxies)
+            # Reserve >= 60% of the budget for the fallback route so a GFW TLS/multi-IP blackhole never starves Clash
+            if has_next and proxy_url is None:
+                att_total = min(rem, max(5.0, min(10.0, total_budget * 0.40)))
+                att_conn = min(3.5, att_total)
+            elif has_next:
+                att_total = min(rem, max(8.0, total_budget * 0.65))
+                att_conn = min(5.0, att_total)
+            else:
+                att_total = rem
+                att_conn = min(8.0, att_total)
+            to = aiohttp.ClientTimeout(total=att_total, sock_connect=att_conn)
+            try:
+                async with self.session.post(ep, json=payload, headers=hdrs, proxy=proxy_url,
+                                             allow_redirects=False, timeout=to) as r:
+                    chunks = []
+                    total = 0
+                    async for chunk in r.content.iter_chunked(65536):
+                        total += len(chunk)
+                        if total > 262144:
+                            raise _CloudHTTPError(502, 'cloud LLM response too large (>256 KiB)')
+                        chunks.append(chunk)
+                    raw = b''.join(chunks)
+                    if r.status != 200:
+                        err_snip = _redact_cloud_err(raw.decode('utf-8', 'replace'), api_key)
+                        raise _CloudHTTPError(r.status, f'cloud LLM HTTP {r.status}: {err_snip}')
+                    data = json.loads(raw.decode('utf-8', 'replace'))
+                    if not isinstance(data, dict):
+                        raise ValueError('cloud LLM returned non-object JSON')
+                    if host_key:
+                        if proxy_url is not None and idx > 0:
+                            prefer_map[host_key] = time.monotonic() + 300.0
+                        elif proxy_url is None and host_key in prefer_map:
+                            prefer_map.pop(host_key, None)
+                    return data
+            except (_CloudHTTPError, ValueError):
+                raise
+            except Exception as exc:
+                last_exc = exc
+                if proxy_url is not None and host_key in prefer_map:
+                    prefer_map.pop(host_key, None)
+                continue
+        raise ConnectionError(f'cloud LLM unreachable: {type(last_exc).__name__}')
+
+    @staticmethod
+    def _extract_chat_text(j: dict) -> str:
+        if not isinstance(j, dict):
+            return ''
+        choices = j.get('choices')
+        if not isinstance(choices, list) or not choices:
+            return ''
+        first = choices[0]
+        if not isinstance(first, dict):
+            return ''
+        msg = first.get('message')
+        if not isinstance(msg, dict):
+            return ''
+        content = msg.get('content')
+        if isinstance(content, list):
+            parts = []
+            for p in content:
+                if isinstance(p, dict) and isinstance(p.get('text'), str):
+                    parts.append(p['text'])
+                elif isinstance(p, str):
+                    parts.append(p)
+            return '\n'.join(parts)
+        return str(content or '')
+
+    async def judge_cloud_llm(self, cfg, frames, rot, local_hint=None, consecutive_issues=None):
+        llm = resolve_cloud_llm(cfg)
+        if not llm:
+            raise PermissionError('missing cloud LLM config')
+        t0 = time.monotonic()
+        imgs_b64 = await asyncio.to_thread(_encode_cloud_frames_b64, frames, rot, 1600, 92)
+        hint_txt = _cloud_sensor_hint(local_hint, getattr(self, '_cur_lux', None), consecutive_issues=consecutive_issues)
+        prompt = build_prompt(len(imgs_b64), self.burst_of(cfg)[1], extra=hint_txt)
+        content = [{'type': 'text', 'text': prompt}]
+        for b64 in imgs_b64:
+            content.append({'type': 'image_url', 'image_url': {'url': f'data:image/jpeg;base64,{b64}'}})
+        payload = {
+            'model': llm['model'],
+            'max_tokens': 512,
+            'temperature': 0,
+            'messages': [{'role': 'user', 'content': content}],
+        }
+        j = await self._post_cloud_chat(llm, payload, timeout_s=35.0)
+        if isinstance(j, dict) and j.get('error'):
+            err_obj = j.get('error')
+            msg = err_obj.get('message') if isinstance(err_obj, dict) else str(err_obj)
+            raise _CloudHTTPError(502, f'cloud LLM API error: {_redact_cloud_err(msg, llm.get("api_key", ""))}')
+        ms = int(round((time.monotonic() - t0) * 1000))
+        txt = self._extract_chat_text(j)
+        parsed = parse_result(txt)
+        usage = j.get('usage') if isinstance(j.get('usage'), dict) else {}
+        try:
+            toks = int(usage.get('total_tokens') or 0)
+        except (TypeError, ValueError):
+            toks = 0
+        self._bump_cloud_call_count()
+        return dict(parsed, **{
+            'rot': int(rot or 0) % 360,
+            'ms': ms,
+            'frames': len(imgs_b64),
+            'engine_used': 'cloud_llm',
+            'cloud_model': llm['model'],
+            'cloud_tokens': toks,
+        })
+
+    async def test_cloud_vision(self, cfg, entry_override=None):
+        llm = resolve_cloud_llm(cfg, entry_override=entry_override)
+        if not llm:
+            raise RuntimeError('小智主配置中尚未找到可用的云端大模型（请先在「大模型」页配置 API Key）')
+
+        def _make_probe():
+            from PIL import Image, ImageDraw
+            im = Image.new('RGB', (256, 256), (30, 80, 180))
+            dr = ImageDraw.Draw(im)
+            dr.ellipse((40, 40, 140, 140), fill=(230, 40, 40))
+            dr.rectangle((140, 140, 220, 220), fill=(245, 220, 40))
+            buf = io.BytesIO()
+            im.save(buf, format='JPEG', quality=85)
+            return base64.b64encode(buf.getvalue()).decode('ascii')
+
+        b64 = await asyncio.to_thread(_make_probe)
+        payload = {
+            'model': llm['model'],
+            'max_tokens': 256,
+            'temperature': 0,
+            'messages': [{
+                'role': 'user',
+                'content': [
+                    {'type': 'text', 'text': '请简短说出图片里的背景颜色和两个几何图形。'},
+                    {'type': 'image_url', 'image_url': {'url': f'data:image/jpeg;base64,{b64}'}},
+                ],
+            }],
+        }
+        t0 = time.monotonic()
+        j = await self._post_cloud_chat(llm, payload, timeout_s=26.0)
+        if isinstance(j, dict) and j.get('error'):
+            err_obj = j.get('error')
+            msg = err_obj.get('message') if isinstance(err_obj, dict) else str(err_obj)
+            raise RuntimeError(f'模型返回错误：{_redact_cloud_err(msg, llm.get("api_key", ""))}')
+        ms = int(round((time.monotonic() - t0) * 1000))
+        txt = self._extract_chat_text(j).strip()[:120]
+        if not txt:
+            raise RuntimeError('模型返回空内容，该模型可能不支持图片理解（Vision）')
+        usage = j.get('usage') if isinstance(j.get('usage'), dict) else {}
+        try:
+            toks = int(usage.get('total_tokens') or 0)
+        except (TypeError, ValueError):
+            toks = 0
+        return {
+            'ok': True,
+            'entry': llm['entry'],
+            'model': llm['model'],
+            'ms': ms,
+            'tokens': toks,
+            'reply': txt,
+        }
+
+    async def judge_mac(self, cfg, frames, rot):
         # Landscape / portrait / upside down: the Mac turns the frame upright (clockwise by the
         # intercom's gravity-sensor rot_deg, same convention as its phone page) before the model sees it.
         secret = self._ensure_secret()
@@ -817,7 +1558,200 @@ class Companion:
             'rot': reply.get('rotated', 0),
             'ms': reply.get('ms'),
             'frames': len(frames),
+            'engine_used': 'mac',
         })
+
+    async def judge_local(self, cfg, frames, rot):
+        if self.local_engine is None:
+            raise RuntimeError(LOCAL_UNAVAILABLE_SWITCH)
+        lux = getattr(self, '_cur_lux', None)
+        low_light = bool(lux is not None and 0.0 < lux < 1.5)
+        raw = await self.local_engine.analyze_burst(
+            frames, rot,
+            emotion=bool(cfg.get('local_emotion', True)),
+            baseline=load_baseline(),
+            low_light=low_light,
+        )
+        # Validate canonical fields while preserving rich local telemetry (emotion, fatigue, VA, metrics).
+        clean = parse_result(raw) if not (raw.get('present') and raw.get('posture') == 'unknown' and raw.get('activity') == 'other') else {
+            'present': True, 'posture': 'unknown', 'too_close': bool(raw.get('too_close')),
+            'activity': 'other', 'focused': False, 'note': str(raw.get('note') or '局部遮挡待复核')[:40],
+        }
+        out = dict(clean)
+        for k in ('rot', 'ms', 'frames', 'emotion', 'emotion_cn', 'valence', 'arousal', 'fatigue', 'needs_vlm', 'vlm_reason', 'metrics'):
+            if k in raw and raw[k] is not None:
+                out[k] = raw[k]
+        out['engine_used'] = 'local'
+        return out
+
+    async def calibrate_posture(self, cfg) -> dict:
+        if self.local_engine is None or not self.local_ready():
+            raise RuntimeError(LOCAL_UNAVAILABLE_SWITCH)
+        if self.media_busy():
+            raise RuntimeError('当前正在视频对讲或投屏，请结束后再校准')
+        cal_cfg = dict(cfg, burst_frames=3, burst_gap=1.8)
+        try:
+            frames, status = await self.snapshot(cal_cfg)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+            raise RuntimeError('无法连接摄像头服务，请稍后重试') from exc
+        if status.get('skip') == 'call_or_mirroring':
+            raise RuntimeError('当前正在视频对讲或投屏，请结束后再校准')
+        if status.get('skip') == 'orientation_changed':
+            raise RuntimeError('校准过程中屏幕旋转了，请放稳设备后重试')
+        if status.get('shutter_closed'):
+            raise RuntimeError('物理隐私镜头盖已关闭，请先拨开镜头盖再校准')
+        if status.get('skip') == 'dark_room':
+            raise RuntimeError('当前房间过暗，请开灯后再校准标准坐姿')
+        if not frames:
+            raise RuntimeError('未采集到摄像头画面，请稍后重试')
+        raw_rot = status.get('rot_deg')
+        rot_deg = 0 if isinstance(raw_rot, bool) else int(raw_rot or 0)
+        try:
+            cal = await self.local_engine.calibrate_burst(frames, rot_deg)
+            save_baseline(cal)
+            return cal
+        finally:
+            if not load_config().get('enabled') and self.local_engine.is_running():
+                self._manual_local_warm = True
+                self.wake.set()
+
+    def effective_interval(self, cfg) -> int:
+        base = int(cfg.get('interval') or DEFAULTS['interval'])
+        if (cfg.get('engine') or 'mac') in ('local', 'hybrid', 'cloud_hybrid') and self.local_ready():
+            if any(0 < self.streak.get(k, 0) < ISSUES[k][0] for k in ISSUES):
+                return min(base, 25)
+            if getattr(self, '_absent_streak', 0) >= 3:
+                return min(180, max(base, 150))
+        return base
+
+    async def judge(self, cfg, frames, rot):
+        manual = bool(getattr(self, '_cur_manual_check', False))
+        eng = cfg.get('engine') or 'mac'
+        if eng == 'mac':
+            return await self.judge_mac(cfg, frames, rot)
+        if eng == 'local':
+            res = await self.judge_local(cfg, frames, rot)
+            if res.get('present') and res.get('posture') == 'unknown' and res.get('activity') == 'other':
+                raise ValueError('unclear frame')
+            return res
+        if eng == 'cloud_hybrid':
+            # Accuracy-first cloud hybrid: local CV filters empty desk & provides physical metrics/emotion/fatigue,
+            # while every present check (and manual check) is verified by the configured cloud multimodal LLM at full clarity.
+            # When local detects consecutive issues, bypass transient backoff and retry once so cloud always confirms.
+            if not self.local_ready():
+                return await self.judge_cloud_llm(cfg, frames, rot)
+            local_res = await self.judge_local(cfg, frames, rot)
+            if not local_res.get('present') and not manual:
+                self._local_issue_streak = {k: 0 for k in ISSUES}
+                return local_res
+            local_issues = self.issues_of(local_res)
+            consec_issues = sorted(
+                k for k in local_issues
+                if self.streak.get(k, 0) >= 1 or self._local_issue_streak.get(k, 0) >= 1
+            )
+            if not manual:
+                for k in ISSUES:
+                    self._local_issue_streak[k] = (self._local_issue_streak.get(k, 0) + 1) if k in local_issues else 0
+            force_confirm = bool(consec_issues) and not manual
+            now_m = time.monotonic()
+            cloud_ok_cfg = self._cloud_configured(cfg) and (
+                manual
+                or (force_confirm and now_m >= getattr(self, '_cloud_hard_backoff_until', 0.0))
+                or now_m >= self._cloud_backoff_until
+            )
+            reason = (
+                'manual_verify' if manual
+                else ('local_consecutive_confirm' if force_confirm else (str(local_res.get('vlm_reason') or '') or 'cloud_always'))
+            )
+            if cloud_ok_cfg:
+                attempts = 2 if force_confirm else 1
+                for attempt in range(attempts):
+                    try:
+                        cloud_res = await self.judge_cloud_llm(
+                            cfg, frames, rot,
+                            local_hint=local_res,
+                            consecutive_issues=consec_issues if force_confirm else None,
+                        )
+                        self._checks_since_vlm = 0
+                        self._cloud_backoff_until = 0.0
+                        self._cloud_hard_backoff_until = 0.0
+                        self.vision_down_logged = False
+                        # Reset local consecutive counters for any issue overruled by cloud VLM
+                        cloud_issues = self.issues_of(cloud_res)
+                        if not manual:
+                            for k in ISSUES:
+                                if k not in cloud_issues:
+                                    self._local_issue_streak[k] = 0
+                        if _study_local is not None:
+                            merged = _study_local.merge_local_and_vlm(local_res, cloud_res, reason)
+                        else:
+                            merged = dict(cloud_res, vlm_reason=reason)
+                        merged['engine_used'] = 'cloud_hybrid'
+                        return merged
+                    except ValueError as exc:
+                        if str(exc) == 'unclear frame':
+                            raise
+                        if attempt + 1 < attempts:
+                            await asyncio.sleep(0.8)
+                            continue
+                        LOG.warning('cloud_hybrid fallback to local (%s: ValueError: %s)', reason, str(exc)[:60])
+                        local_res['engine_used'] = 'local_fallback'
+                        local_res['vlm_reason'] = f'{reason}:cloud_parse'
+                    except Exception as exc:
+                        non_retryable = isinstance(exc, _CloudHTTPError) and exc.status in (400, 401, 402, 403, 404)
+                        if not non_retryable and attempt + 1 < attempts:
+                            await asyncio.sleep(1.0)
+                            continue
+                        self._cloud_backoff_until = time.monotonic() + 60.0
+                        if non_retryable:
+                            self._cloud_hard_backoff_until = time.monotonic() + 60.0
+                        LOG.warning('cloud_hybrid fallback to local (%s: %s)', reason, type(exc).__name__)
+                        local_res['engine_used'] = 'local_fallback'
+                        local_res['vlm_reason'] = f'{reason}:cloud_err'
+                        break
+            if local_res.get('present') and local_res.get('posture') == 'unknown' and local_res.get('activity') == 'other':
+                raise ValueError('unclear frame')
+            return local_res
+        # Hybrid mode: local CV first, smart optional escalation to Mac VLM
+        if not self.local_ready():
+            return await self.judge_mac(cfg, frames, rot)
+        local_res = await self.judge_local(cfg, frames, rot)
+        mac_ok_cfg = self._mac_configured(cfg) and (manual or time.monotonic() >= self._mac_backoff_until)
+        esc, reason = (_study_local.should_escalate_to_vlm(
+            local_res,
+            checks_since_vlm=self._checks_since_vlm,
+            vlm_every=int(cfg.get('hybrid_vlm_every', 4)),
+            manual=manual,
+            mac_configured=mac_ok_cfg,
+        ) if _study_local is not None else (False, ''))
+        if esc:
+            try:
+                vlm_res = await self.judge_mac(cfg, frames, rot)
+                self._checks_since_vlm = 0
+                self._mac_backoff_until = 0.0
+                self.vision_down_logged = False
+                return _study_local.merge_local_and_vlm(local_res, vlm_res, reason)
+            except ValueError as exc:
+                if str(exc) == 'unclear frame':
+                    raise
+                LOG.info('hybrid Mac VLM parse fallback (%s: %s)', reason, str(exc)[:60])
+                local_res['engine_used'] = 'local_fallback'
+                local_res['vlm_reason'] = f'{reason}:mac_parse'
+            except BufferError:
+                LOG.info('hybrid Mac VLM busy, fallback to local (%s)', reason)
+                local_res['engine_used'] = 'local_fallback'
+                local_res['vlm_reason'] = f'{reason}:mac_busy'
+            except Exception as exc:
+                self._mac_backoff_until = time.monotonic() + 120.0
+                LOG.info('hybrid Mac VLM fallback to local (%s: %s)', reason, type(exc).__name__)
+                local_res['engine_used'] = 'local_fallback'
+                local_res['vlm_reason'] = f'{reason}:mac_offline'
+        else:
+            if local_res.get('present') and not manual:
+                self._checks_since_vlm += 1
+        if local_res.get('present') and local_res.get('posture') == 'unknown' and local_res.get('activity') == 'other':
+            raise ValueError('unclear frame')
+        return local_res
 
     @staticmethod
     def issues_of(r):
@@ -859,7 +1793,7 @@ class Companion:
     def _fixed_voice_names(self):
         v = load_config().get('voice') or DEFAULTS['voice']
         fixed = {t for _, (_, ts) in ISSUES.items() for t in ts} | set(SWITCH_PHRASES.values())
-        fixed |= {FOCUS_BREAK_OVER, MAC_OFFLINE_SWITCH, MAC_OFFLINE_PAUSE} | {focus_done_phrase(b) for b in (0, 5, 10)}
+        fixed |= {FOCUS_BREAK_OVER, MAC_OFFLINE_SWITCH, MAC_OFFLINE_PAUSE, LOW_LIGHT_PHRASE} | {focus_done_phrase(b) for b in (0, 5, 10)}
         fixed |= {focus_start_phrase(m) for m in (15, 25, 30, 45, 60)}
         return {self.phrase_file(t, v).name for t in fixed} | {self.phrase_file(t, DEFAULTS['voice']).name for t in fixed}
 
@@ -1371,6 +2305,10 @@ class Companion:
             rot_deg = 0 if isinstance(raw_rot, bool) else int(raw_rot or 0)
         except (TypeError, ValueError):
             rot_deg = 0
+        prev_manual_flag = getattr(self, '_cur_manual_check', False)
+        self._cur_manual_check = bool(manual)
+        cur_lux = read_ambient_lux()
+        self._cur_lux = cur_lux
         try:
             r = await self.judge(cfg, frames, rot_deg)
             self.vision_down_logged = False
@@ -1382,15 +2320,23 @@ class Companion:
             if not self.vision_down_logged:
                 LOG.warning('vision unavailable (%s); skipping checks until it is back', type(e).__name__)
                 self.vision_down_logged = True
+                eng_now = cfg.get('engine') or 'mac'
                 if (not manual and allow_speak and not isinstance(e, PermissionError) and active()
-                        and not self._in_quiet_night()):
+                        and not self._in_quiet_night()
+                        and (eng_now == 'mac' or (eng_now == 'hybrid' and not self.local_ready()))):
                     self._announce(MAC_OFFLINE_PAUSE)
             return skipped(f'vision:{type(e).__name__}')
         finally:
+            self._cur_manual_check = prev_manual_flag
+            self._cur_lux = None
             del frames
         if not active():
             return skipped('disabled')
+        if cur_lux is not None:
+            r['lux'] = cur_lux
         entry.update(r)
+        if not manual:
+            maybe_auto_update_baseline(r)
         found = self.issues_of(r)
         entry['issues'] = sorted(found)
         if manual:
@@ -1400,6 +2346,15 @@ class Companion:
                     if await self.say(due_m[0]):
                         entry['reminded'] = due_m[0]
             return self.record(entry)  # diagnostics don't create extra study minutes or streaks
+        if not r.get('present') or r.get('activity') == 'absent':
+            self._absent_streak = getattr(self, '_absent_streak', 0) + 1
+            self._low_light_streak = 0
+        else:
+            self._absent_streak = 0
+            if cur_lux is not None and 0.15 < cur_lux < LOW_LIGHT_LUX:
+                self._low_light_streak = getattr(self, '_low_light_streak', 0) + 1
+            else:
+                self._low_light_streak = 0
         for k in ISSUES:
             self.streak[k] = self.streak[k] + 1 if k in found else 0
         now = time.monotonic()
@@ -1413,15 +2368,26 @@ class Companion:
                     reminded_key = due[0]
                     self.last_said[reminded_key] = self.last_any = time.monotonic()
                     self.streak[reminded_key] = 0
+                    self._local_issue_streak[reminded_key] = 0
                     if reminded_key in DISTRACTED:
                         for dk in DISTRACTED:
                             self.streak[dk] = 0
+                            self._local_issue_streak[dk] = 0
                     entry['reminded'] = reminded_key
                     LOG.info('reminded: %s', reminded_key)
                 elif active():
                     entry['deferred'] = due[0]
             elif active():
                 entry['deferred'] = due[0]
+        elif (not due and allow_speak and getattr(self, '_low_light_streak', 0) >= 2
+              and now - getattr(self, '_last_low_light_said', -math.inf) >= LOW_LIGHT_COOLDOWN
+              and now - self.last_any >= cfg['min_gap'] and active() and not self._in_quiet_night()):
+            if not self.media_busy() and await self.client_idle():
+                if await self.play(LOW_LIGHT_PHRASE, soft_duck=True):
+                    self._last_low_light_said = self.last_any = time.monotonic()
+                    self._low_light_streak = 0
+                    entry['low_light_reminded'] = True
+                    LOG.info('reminded: low_light (lux=%.2f)', cur_lux or 0.0)
         if not active():
             return skipped('disabled')
         return self.record(entry)
@@ -1548,9 +2514,15 @@ class Companion:
                     self._enabled_mono = time.monotonic()
                     self._enabled_unsynced = _boot_clock_unsynced()
                     self.vision_down_logged = False
+                    self._checks_since_vlm = 0
+                    self._mac_backoff_until = 0.0
+                    self._cloud_backoff_until = 0.0
+                    self._cloud_hard_backoff_until = 0.0
+                    self._manual_local_warm = False
                 else:
                     self._enabled_mono = None
                     self._enabled_unsynced = False
+                    self._manual_local_warm = False
                 save_config(cfg)
         if same:
             if not on and self.check_task is not None:
@@ -1590,6 +2562,9 @@ class Companion:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if self.local_engine is not None:
+            with contextlib.suppress(Exception):
+                await self.local_engine.close()
         def_res = getattr(self, '_deferred_resume', None)
         def_age = time.monotonic() - getattr(self, '_deferred_resume_at', 0.0)
         if def_res is not None and def_age <= 20.0 and not self.media_busy() and self.session and not self.session.closed:
@@ -1669,20 +2644,34 @@ class Companion:
             if off_at and time.time() >= off_at:
                 self.switch(False, 'auto_off')
                 continue
-            if not cfg['enabled'] or not cfg['vision_url']:
+            if not cfg['enabled'] or not self.has_vision_backend(cfg):
                 self.reset_streak()
                 next_check, last_started, last_finished = 0.0, 0.0, 0.0
+                if self.local_engine is not None and not self.busy.locked():
+                    with contextlib.suppress(Exception):
+                        if self._manual_local_warm:
+                            if not self.local_engine.is_running() or await self.local_engine.maybe_unload_idle(90.0):
+                                self._manual_local_warm = False
+                        else:
+                            await self.local_engine.close()
                 if not self.voice_lock.locked() and not self.announcements:
                     reap_parent = getattr(self, '_idle_parent_reaper', None)
                     cleared_p = bool(callable(reap_parent) and reap_parent())
                     if getattr(self, '_heap_dirty', False) or cleared_p:
                         self._heap_dirty = False
                         _trim_idle_heap()
-                idle_wait = 15 if _PRE_NTP_PENDING else (60 if not voice_ready and can_prep_tts else 600)
+                w_alive = bool(self.local_engine is not None and self.local_engine.is_running())
+                idle_wait = 30 if w_alive else (15 if _PRE_NTP_PENDING else (60 if not voice_ready and can_prep_tts else 600))
                 await self.wait_wake(idle_wait)
                 continue
+            if self.local_engine is not None and not self.busy.locked():
+                with contextlib.suppress(Exception):
+                    if (cfg.get('engine') or 'mac') == 'mac' and self.local_engine.is_running():
+                        await self.local_engine.close()
+                    else:
+                        await self.local_engine.maybe_unload_idle()
             if last_started > 0.0:
-                next_check = min(next_check, max(last_finished + 15.0, last_started + max(15, cfg['interval'])))
+                next_check = min(next_check, max(last_finished + 15.0, last_started + max(15, self.effective_interval(cfg))))
             delay = max(0, cfg['enabled_at'] + 10 - time.time(), next_check - time.monotonic())
             remaining = max(0, off_at - time.time()) if off_at else None
             if delay:
@@ -1715,7 +2704,7 @@ class Companion:
                     _sync_enabled_clock(cur_cfg)
                     cur_hold = self._focus_holding_study()
                     off_at = None if (cur_hold or getattr(self, '_enabled_unsynced', False)) else auto_off_at(cur_cfg)
-                    if (not cur_cfg['enabled'] or not cur_cfg['vision_url']
+                    if (not cur_cfg['enabled'] or not self.has_vision_backend(cur_cfg)
                             or self.generation != generation
                             or (off_at and time.time() >= off_at)):
                         if off_at and time.time() >= off_at and cur_cfg['enabled']:
@@ -1738,7 +2727,7 @@ class Companion:
             if not check.cancelled():
                 last_started = started
                 last_finished = time.monotonic()
-                next_check = last_finished + max(15, load_config()['interval'] - (last_finished - started))
+                next_check = last_finished + max(15, self.effective_interval(load_config()) - (last_finished - started))
 
     # -- round 109: retrying announcements, pomodoro focus timer
     def _announce_retry(self, text, tries=12, gap=10.0, from_duck=False):
@@ -2107,7 +3096,8 @@ _SUMMARY_CACHE = {}
 _STATIC_CACHE = {}
 _PUBLIC_KEEP = ('t', 'skip', 'event', 'by', 'present', 'posture', 'too_close', 'activity', 'focused',
                 'note', 'issues', 'reminded', 'deferred', 'frames', 'at', 'interval', 'manual',
-                'minutes', 'minutes_done')
+                'minutes', 'minutes_done', 'engine_used', 'emotion', 'emotion_cn', 'valence', 'arousal',
+                'fatigue', 'lux', 'vlm_reason', 'ms', 'local_ms', 'vlm_ms', 'cloud_model', 'cloud_tokens')
 
 
 def _etag_of(raw_bytes):
@@ -2431,13 +3421,21 @@ def app_for(c):
     def state(cfg):
         return {'enabled': cfg['enabled'], 'since': cfg['enabled_at'] or None,
                 'auto_off_at': _effective_auto_off(cfg), 'auto_off_hours': cfg.get('auto_off_hours'),
+                'engine': cfg.get('engine', 'mac'), 'hybrid_vlm_every': cfg.get('hybrid_vlm_every', 4),
+                'local_emotion': bool(cfg.get('local_emotion', True)), 'local_engine': c.local_status(),
+                'cloud_llm_entry': cfg.get('cloud_llm_entry', ''),
+                'cloud_llm': dict(public_cloud_llm_info(cfg), calls_today=c.cloud_calls_today()),
+                'baseline': load_baseline(), 'lux': read_ambient_lux(),
                 'last': c.last_today(), 'today': c.today(), 'focus': c.focus_public(),
                 'vision_down': bool(c.vision_down_logged)}
 
     async def status(request):
         local(request)
         st = state(load_config())
-        return cors(request, _json_etag_resp(request, st, st))
+        sem = dict(st)
+        if type(sem.get('lux')) in (int, float):
+            sem['lux'] = int(round(float(sem['lux']) / 2.0) * 2)
+        return cors(request, _json_etag_resp(request, st, sem))
 
     async def preflight(request):
         local(request)
@@ -2450,11 +3448,13 @@ def app_for(c):
             return cors(request, web.json_response({'ok': False}, status=400))
         if body['enabled']:
             cfg_now = load_config()
-            if not cfg_now['enabled'] and not await c.vision_reachable(cfg_now):
-                LOG.warning('switch on refused: Mac vision route unreachable (no other route by design)')
-                c._announce(MAC_OFFLINE_SWITCH)
-                return cors(request, web.json_response(dict(ok=False, error=MAC_OFFLINE_SWITCH, mac_offline=True,
-                                                            **state(cfg_now))))
+            if not cfg_now['enabled']:
+                ok_v, err_v, is_mac_off = await c.can_start_vision(cfg_now)
+                if not ok_v:
+                    LOG.warning('switch on refused: %s', err_v)
+                    c._announce(err_v)
+                    return cors(request, web.json_response(dict(ok=False, error=err_v, mac_offline=is_mac_off,
+                                                                **state(cfg_now))))
         return cors(request, web.json_response(dict(ok=True, **state(c.switch(body['enabled'])))))
 
     async def config_get(request):
@@ -2464,7 +3464,11 @@ def app_for(c):
         n, gap = c.burst_of(cfg)
         out_c = {'ok': True, 'enabled': bool(cfg['enabled']), 'interval': cfg['interval'],
                  'cooldown': cfg['cooldown'], 'min_gap': cfg['min_gap'], 'burst_frames': n,
-                 'burst_gap': gap, 'auto_off_hours': cfg.get('auto_off_hours') or 0}
+                 'burst_gap': gap, 'auto_off_hours': cfg.get('auto_off_hours') or 0,
+                 'engine': cfg.get('engine', 'mac'), 'hybrid_vlm_every': cfg.get('hybrid_vlm_every', 4),
+                 'local_emotion': bool(cfg.get('local_emotion', True)), 'local_engine': c.local_status(),
+                 'cloud_llm_entry': cfg.get('cloud_llm_entry', ''),
+                 'cloud_llm': dict(public_cloud_llm_info(cfg), calls_today=c.cloud_calls_today())}
         return cors(request, _json_etag_resp(request, out_c, out_c))
 
     async def config(request):
@@ -2473,15 +3477,33 @@ def app_for(c):
         if not isinstance(body, dict) or not body:
             raise web.HTTPBadRequest()
         limits = {'interval': (30, 600), 'cooldown': (60, 3600), 'min_gap': (30, 1800),
-                  'auto_off_hours': (0, 12), 'burst_frames': (1, 4), 'burst_gap': (1, 8)}
+                  'auto_off_hours': (0, 12), 'burst_frames': (1, 4), 'burst_gap': (1, 8),
+                  'hybrid_vlm_every': (0, 20)}
         updates = {}
         for key, value in body.items():
+            if key == 'engine':
+                if not isinstance(value, str) or value not in ENGINES:
+                    raise web.HTTPBadRequest()
+                updates[key] = value
+                continue
+            if key == 'local_emotion':
+                if type(value) is not bool:
+                    raise web.HTTPBadRequest()
+                updates[key] = value
+                continue
+            if key == 'cloud_llm_entry':
+                if not isinstance(value, str) or len(value) > 64 or any(ord(ch) < 32 for ch in value):
+                    raise web.HTTPBadRequest()
+                updates[key] = value.strip()
+                continue
             valid_type = type(value) in (int, float) if key == 'burst_gap' else type(value) is int
             if key not in limits or not valid_type or not math.isfinite(value) or not limits[key][0] <= value <= limits[key][1]:
                 raise web.HTTPBadRequest()
             updates[key] = value
         with _config_lock_cm():
             cfg = load_config()
+            old_eng = cfg.get('engine')
+            old_entry = cfg.get('cloud_llm_entry', '')
             if _PRE_NTP_PENDING:
                 with contextlib.suppress(OSError, ValueError):
                     raw_disk = json.loads(_read_regular_text(CONFIG_PATH, 262144, private=True))
@@ -2491,6 +3513,13 @@ def app_for(c):
                             cfg['enabled_at'] = raw_disk['enabled_at']
             cfg.update(updates)
             save_config(cfg)
+        if ('engine' in updates or 'cloud_llm_entry' in updates
+                or cfg.get('engine') != old_eng or cfg.get('cloud_llm_entry', '') != old_entry):
+            c._cloud_backoff_until = 0.0
+            c._cloud_hard_backoff_until = 0.0
+            c._mac_backoff_until = 0.0
+            c.vision_down_logged = False
+            c._local_issue_streak = {k: 0 for k in ISSUES}
         c.wake.set()
         return cors(request, web.json_response({'ok': True}))
 
@@ -2506,7 +3535,8 @@ def app_for(c):
         except RuntimeError:
             raise web.HTTPConflict(text='已有检查正在进行')
         try:
-            return cors(request, web.json_response(await task))
+            res_now = await task
+            return cors(request, web.json_response(res_now))
         except RuntimeError:
             raise web.HTTPConflict(text='已有检查正在进行')
         except asyncio.CancelledError:
@@ -2516,6 +3546,54 @@ def app_for(c):
                 await asyncio.gather(task, return_exceptions=True)
                 raise
             return cors(request, web.json_response({'ok': False, 'skip': 'disabled'}, status=409))
+        finally:
+            if not load_config().get('enabled') and c.local_engine is not None and c.local_engine.is_running():
+                c._manual_local_warm = True
+                c.wake.set()
+
+    async def calibrate(request):
+        local_json(request, optional=True)
+        body = await request.json() if request.can_read_body else {}
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest()
+        if 'clear' in body and type(body['clear']) is not bool:
+            raise web.HTTPBadRequest()
+        if body.get('clear') is True:
+            if c.busy.locked() or (c.check_task is not None and not c.check_task.done()):
+                raise web.HTTPConflict(text='已有检测正在进行，请稍后再清除校准')
+            async with c.busy:
+                cleared = clear_baseline()
+            return cors(request, web.json_response({'ok': True, 'cleared': cleared, 'baseline': None}))
+        if c.busy.locked() or (c.check_task is not None and not c.check_task.done()):
+            raise web.HTTPConflict(text='已有检测正在进行，请稍后再校准')
+        async with c.busy:
+            try:
+                cal = await c.calibrate_posture(load_config())
+            except (ValueError, RuntimeError) as exc:
+                return cors(request, web.json_response({'ok': False, 'error': str(exc)}, status=400))
+            except OSError:
+                return cors(request, web.json_response({'ok': False, 'error': '保存校准基线失败，请检查磁盘空间'}, status=500))
+        return cors(request, web.json_response({'ok': True, 'baseline': cal}))
+
+    async def test_cloud(request):
+        local_json(request, optional=True)
+        body = await request.json() if request.can_read_body else {}
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest()
+        entry_ov = None
+        if 'cloud_llm_entry' in body:
+            raw_ov = body['cloud_llm_entry']
+            if not isinstance(raw_ov, str) or len(raw_ov) > 64 or any(ord(ch) < 32 for ch in raw_ov):
+                raise web.HTTPBadRequest()
+            entry_ov = raw_ov.strip()
+        if c._cloud_test_lock.locked():
+            return cors(request, web.json_response({'ok': False, 'error': '云端看图测试正在进行中，请稍候'}, status=409))
+        async with c._cloud_test_lock:
+            try:
+                res = await c.test_cloud_vision(load_config(), entry_override=entry_ov)
+            except Exception as exc:
+                return cors(request, web.json_response({'ok': False, 'error': str(exc)}, status=400))
+        return cors(request, web.json_response(res))
 
     async def focus_get(request):
         local(request)
@@ -2534,14 +3612,19 @@ def app_for(c):
                     or type(with_study) is not bool):
                 raise web.HTTPBadRequest()
             mac_off = False
+            study_err = ''
             cfg_now = load_config()
-            if with_study and not cfg_now.get('enabled') and not await c.vision_reachable(cfg_now):
-                with_study = False
-                mac_off = True
+            if with_study and not cfg_now.get('enabled'):
+                ok_v, err_v, is_mac_off = await c.can_start_vision(cfg_now)
+                if not ok_v:
+                    with_study = False
+                    mac_off = is_mac_off
+                    study_err = err_v
             res_f = dict(ok=True, **c.focus_start(minutes, brk, with_study))
-            if mac_off:
-                res_f['mac_offline'] = True
-                res_f['study_note'] = MAC_OFFLINE_SWITCH
+            if study_err:
+                if mac_off:
+                    res_f['mac_offline'] = True
+                res_f['study_note'] = study_err
             return cors(request, web.json_response(res_f))
         if action == 'stop':
             return cors(request, web.json_response(dict(ok=True, **c.focus_stop())))
@@ -2638,8 +3721,11 @@ def app_for(c):
         n, gap = c.burst_of(cfg)
         now = time.time()
         today = local_now(now).date().isoformat()
+        c_info = public_cloud_llm_info(cfg)
         return {'enabled': cfg['enabled'], 'since': cfg['enabled_at'] or None, 'auto_off_at': _effective_auto_off(cfg),
                 'auto_off_hours': cfg.get('auto_off_hours'), 'interval': cfg['interval'],
+                'engine': cfg.get('engine', 'mac'), 'local_ready': c.local_ready(),
+                'cloud_llm_model': c_info.get('active_model') or '',
                 'burst': [n, gap], 'last': c.last_today(today), 'focus': c.focus_public(), 'now': int(now),
                 'today': today, 'tz': getattr(_local_tz(), 'key', None) or 'Asia/Shanghai'}
 
@@ -2839,9 +3925,11 @@ def app_for(c):
             raise web.HTTPBadRequest()
         if body['enabled']:
             cfg_now = load_config()
-            if not cfg_now['enabled'] and not await c.vision_reachable(cfg_now):
-                LOG.warning('parent switch on refused: Mac vision route unreachable (no other route by design)')
-                return no_store(web.json_response(dict(ok=False, error=MAC_OFFLINE_SWITCH, mac_offline=True, **parent_state(cfg_now))))
+            if not cfg_now['enabled']:
+                ok_v, err_v, is_mac_off = await c.can_start_vision(cfg_now)
+                if not ok_v:
+                    LOG.warning('parent switch on refused: %s', err_v)
+                    return no_store(web.json_response(dict(ok=False, error=err_v, mac_offline=is_mac_off, **parent_state(cfg_now))))
         return no_store(web.json_response(dict(ok=True, **parent_state(c.switch(body['enabled'], 'parent')))))
 
     async def lifecycle(_app):
@@ -2880,6 +3968,10 @@ def app_for(c):
     app.router.add_route('OPTIONS', '/api/study/toggle', preflight)
     app.router.add_route('OPTIONS', '/api/study/check-now', preflight)
     app.router.add_post('/api/study/check-now', check_now)
+    app.router.add_route('OPTIONS', '/api/study/calibrate', preflight)
+    app.router.add_post('/api/study/calibrate', calibrate)
+    app.router.add_route('OPTIONS', '/api/study/test-cloud', preflight)
+    app.router.add_post('/api/study/test-cloud', test_cloud)
     app.router.add_get('/api/study/focus', focus_get)
     app.router.add_post('/api/study/focus', focus_post)
     app.router.add_route('OPTIONS', '/api/study/focus', preflight)

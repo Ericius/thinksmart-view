@@ -54,7 +54,7 @@ class TestR90Streamlining(unittest.TestCase):
         self.assertIn('Restart=on-failure', adm_svc)
         self.assertNotIn('Restart=always', adm_svc)
         self.assertIn('NoNewPrivileges=yes', adm_svc)
-        self.assertIn('MemoryMax=220M', adm_svc)
+        self.assertIn('MemoryMax=300M', adm_svc)
 
         self.assertIn('Restart=on-failure', tut_svc)
         self.assertNotIn('Restart=always', tut_svc)

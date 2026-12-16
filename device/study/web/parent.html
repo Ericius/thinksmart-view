@@ -512,14 +512,27 @@ function renderState() {
   } else {
     sub.push('开启后每 ' + state.interval + ' 秒检查一次，每次 ' + state.burst[0] + ' 张 · ' + (state.auto_off_hours ? state.auto_off_hours + ' 小时后自动关闭' : '不自动关闭'));
   }
+  const engLbl = {
+    hybrid: '本机+Mac增强',
+    cloud_hybrid: '本机+云端大模型' + (state.cloud_llm_model ? ' (' + state.cloud_llm_model + ')' : ''),
+    local: '纯本机离线',
+    mac: 'Mac 视觉',
+  }[state.engine];
+  if (engLbl) sub.push('引擎：' + engLbl);
   const foc = state.focus;
   if (foc && foc.phase) {
     const remM = Math.max(1, Math.ceil((foc.remaining || 0) / 60));
     sub.push((foc.phase === 'break' ? '番茄休息中（剩 ' : '番茄专注中（剩 ') + remM + ' 分钟）');
   }
+  const visionSkipText = () => {
+    const eng = state && state.engine;
+    if (eng === 'local' || (eng === 'hybrid' && state && state.local_ready)) return '本机离线视觉引擎暂不可用';
+    if (eng === 'cloud_hybrid') return '云端看图服务暂时连不上';
+    return 'Mac 看图服务暂时连不上';
+  };
   const last = state.last;
   if (on && last && last.t && (!state.since || !last.at || last.at >= state.since)) {
-    const sk = last.skip ? (SKIP[last.skip] || (last.skip.startsWith('vision') ? 'Mac 看图服务暂时连不上' : last.skip.startsWith('camera') ? '摄像头暂时不可用' : '这次没检查')) : '';
+    const sk = last.skip ? (SKIP[last.skip] || (last.skip.startsWith('vision') ? visionSkipText() : last.skip.startsWith('camera') ? '摄像头暂时不可用' : '这次没检查')) : '';
     if (last.skip) sub.push('最近 ' + last.t.slice(0, 5) + '：' + sk);
     else sub.push('最近 ' + last.t.slice(0, 5) + '：' + (last.note || describe(last) || (!last.present || last.activity === 'absent' ? '不在座位' : '专注学习')));
   }
@@ -546,7 +559,11 @@ $('toggle').addEventListener('click', async () => {
     state = j;
     useTz(j && j.tz);
     if (j && j.ok === false) {
-      toast(j.error || '暂时无法开启，请确认家里 Mac 在线');
+      const eng = state && state.engine;
+      const defErr = eng === 'local' ? '暂时无法开启，请先在后台安装本机离线视觉引擎'
+        : eng === 'cloud_hybrid' ? '暂时无法开启，请确认云端大模型或本机引擎已就绪'
+        : '暂时无法开启，请确认家里 Mac 在线';
+      toast(j.error || defErr);
       busy = false; renderState(); syncPollTimer();
       return;
     }
@@ -677,7 +694,9 @@ function renderDay(day) {
           if (e.reminded) c.classList.add('rem');
           c.tabIndex = firstCell ? 0 : -1;
           firstCell = false;
-          const show = () => showTip(c, [(e._spanOf ? key + '（' + e._spanOf + ' 采样覆盖）  ' : key + '  ') + st[1], e.note, describe(e),
+          const engTag = { local: '本机离线', hybrid: '本机+Mac增强', cloud_hybrid: '本机+云端大模型', cloud_llm: '云端大模型', local_fallback: '本机兜底', mac: 'Mac视觉' }[e.engine_used] || '';
+          const metaLine = [engTag ? '引擎：' + engTag : '', e.emotion_cn ? '情绪：' + e.emotion_cn : ''].filter(Boolean).join(' · ');
+          const show = () => showTip(c, [(e._spanOf ? key + '（' + e._spanOf + ' 采样覆盖）  ' : key + '  ') + st[1], e.note, describe(e), metaLine,
             e.reminded ? '已语音提醒：' + (ISSUE[e.reminded] || e.reminded) : (e.deferred ? '本该提醒，小智正在对话所以推迟' : '')], st[2]);
           c._showTip = show;
           c.addEventListener('pointerenter', ev => { if (ev.pointerType === 'mouse') show(); });
@@ -766,12 +785,18 @@ function renderDetail(day) {
       const by = BY[e.by] || e.by || '';
       body.appendChild(el('div', 'ev', (e.event === 'on' ? '开启学习陪伴' : '关闭学习陪伴') + (by ? '（' + by + '）' : '')));
     } else if (e.skip) {
-      const sk = SKIP[e.skip] || (e.skip.startsWith('vision') ? 'Mac 看图服务暂时连不上' : e.skip.startsWith('camera') ? '摄像头暂时不可用' : e.skip);
+      const eng = state && state.engine;
+      const vSkip = (eng === 'local' || (eng === 'hybrid' && state && state.local_ready))
+        ? '本机离线视觉引擎暂不可用'
+        : (eng === 'cloud_hybrid' ? '云端看图服务暂时连不上' : 'Mac 看图服务暂时连不上');
+      const sk = SKIP[e.skip] || (e.skip.startsWith('vision') ? vSkip : e.skip.startsWith('camera') ? '摄像头暂时不可用' : e.skip);
       body.appendChild(el('div', 'ev', (e.manual ? '手动检查 · ' : '') + '没有检查：' + sk));
     } else {
       const st = STATE[stateOf(e)], tag = el('div', 'tag'), i = el('i');
       i.style.background = st[2]; tag.append(i, (e.manual ? '手动检查 · ' : '') + st[1] + (e.reminded ? ' · 已提醒' : ''));
-      body.append(tag, el('div', 'note', [e.note, describe(e)].filter(Boolean).join(' — ')));
+      const engTag = { local: '本机离线', hybrid: '本机+Mac增强', cloud_hybrid: '本机+云端大模型', cloud_llm: '云端大模型', local_fallback: '本机兜底', mac: 'Mac视觉' }[e.engine_used] || '';
+      const meta = [engTag, e.emotion_cn ? '情绪：' + e.emotion_cn : '', e.fatigue ? '略显疲惫' : ''].filter(Boolean).join(' · ');
+      body.append(tag, el('div', 'note', [e.note, describe(e), meta].filter(Boolean).join(' — ')));
     }
     li.append(el('div', 't', e.t.slice(0, 5)), body); df.appendChild(li);
   });

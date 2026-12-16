@@ -170,6 +170,8 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
 
     # 7. study
     add_file("study", DEV_DIR / "study/thinksmart-study.py", "/usr/local/bin/thinksmart-study.py", "root", 0o755)
+    add_file("study", DEV_DIR / "study/thinksmart_study_local.py", "/usr/local/bin/thinksmart_study_local.py", "root", 0o644)
+    add_file("study", DEV_DIR / "study/thinksmart_study_worker.py", "/usr/local/bin/thinksmart_study_worker.py", "root", 0o755)
     add_tree("study", DEV_DIR / "study/web", "/usr/local/share/thinksmart-study", "root")
 
     # 8. tutor
@@ -1365,6 +1367,8 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor', 'hub'}},
     '/usr/local/bin/thinksmart_muse_policy.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor'}},
+    '/usr/local/bin/thinksmart_study_local.py': {{'study'}},
+    '/usr/local/bin/thinksmart_study_worker.py': {{'study'}},
     '/usr/local/bin/thinksmart_wakeword.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_wakeword_pinyin.txt': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_http.py': {{'home', 'client', 'intercom', 'admin', 'qqmusic', 'monitor', 'study', 'tutor'}},
@@ -1582,7 +1586,7 @@ if MANIFEST or STALE:
         import grp as _grp
         try:
             muse_gid = _grp.getgrnam('musegadget').gr_gid
-            muse_mode = 0o2775
+            muse_mode = 0o3775
         except KeyError:
             muse_gid = GID_U
             muse_mode = 0o0775

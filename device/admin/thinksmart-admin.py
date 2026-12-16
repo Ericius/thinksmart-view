@@ -3537,7 +3537,9 @@ class Admin:
         err_s = str(res.get('error') or '')
         if res.get('ok'):
             status_code = 200
-        elif any(k in err_s for k in ('已有正在进行', '正在执行', '正在运行', '正在处理', '请完成后再试')):
+        elif err_s.startswith('OTA 更新控制响应超时'):
+            status_code = 504
+        elif any(k in err_s for k in ('已有正在进行', '正在执行', '正在运行', '正在处理', '正在安装', '进行中', '请完成后再试', '请完成后再卸载')):
             status_code = 409
         else:
             status_code = 502
@@ -3588,6 +3590,55 @@ class Admin:
         if isinstance(c_ui, dict):
             c_ui.clear()
         _res, resp = await self._ota_aux_call(payload, timeout=25.0)
+        return resp
+
+    async def post_clash_setup_uninstall(self, _request):
+        if _ts_ota is None:
+            raise ApiError('系统运维模块未安装', 500)
+        res, resp = await self._ota_aux_call({'action': 'clash-uninstall'}, timeout=90.0)
+        c_ui = getattr(self, '_clash_ui_cache', None)
+        if isinstance(c_ui, dict):
+            c_ui.clear()
+        if res.get('ok'):
+            _STORAGE_CACHE['at'] = 0.0
+            _STORAGE_CACHE['data'] = None
+        return resp
+
+    async def get_study_local_status(self, _request):
+        res, resp = await self._ota_aux_call({'action': 'study-local-status'}, timeout=15.0)
+        st_inst = res.get('installing') if isinstance(res.get('installing'), dict) else {}
+        if res.get('installed') and st_inst.get('state') == 'done':
+            memo_map = getattr(self, '_probe_etag_memo', None)
+            if isinstance(memo_map, dict):
+                memo_map.pop(STUDY_API + '/api/study', None)
+        return resp
+
+    async def post_study_local_install(self, request):
+        if _ts_ota is None:
+            raise ApiError('系统运维模块未安装', 500)
+        data = await json_body(request, 4096)
+        raw_req: dict[str, object] = {
+            'action': 'study-local-install',
+            'force': bool(data.get('force')),
+        }
+        if isinstance(data.get('proxy_url'), str) and data['proxy_url'].strip():
+            raw_req['proxy_url'] = data['proxy_url'].strip()
+        payload, err = _ts_ota.validate_ota_payload(raw_req)
+        if err or payload is None:
+            raise ApiError(err or '无效本机视觉引擎安装请求', 400)
+        _res, resp = await self._ota_aux_call(payload, timeout=25.0)
+        return resp
+
+    async def post_study_local_uninstall(self, _request):
+        if _ts_ota is None:
+            raise ApiError('系统运维模块未安装', 500)
+        res, resp = await self._ota_aux_call({'action': 'study-local-uninstall'}, timeout=35.0)
+        if res.get('ok'):
+            _STORAGE_CACHE['at'] = 0.0
+            _STORAGE_CACHE['data'] = None
+            memo_map = getattr(self, '_probe_etag_memo', None)
+            if isinstance(memo_map, dict):
+                memo_map.pop(STUDY_API + '/api/study', None)
         return resp
 
     async def get_clash_sub_status(self, _request):
@@ -3715,7 +3766,7 @@ class Admin:
             raise ApiError('电子相框模块未安装', 500)
         plg_on = _photos_plugin_enabled()
         loop = asyncio.get_running_loop()
-        if plg_on and _ts_photos.has_local_inbox_files(HOME_STATE):
+        if plg_on and await loop.run_in_executor(None, lambda: _ts_photos.has_local_inbox_files(HOME_STATE)):
             _schedule_adm_inbox_bg()
         res = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
         res['plugin_enabled'] = plg_on
@@ -3740,7 +3791,7 @@ class Admin:
         loop = asyncio.get_running_loop()
         sem = getattr(self, '_photo_upload_sem', None)
         if sem is None or getattr(self, '_photo_upload_sem_loop', None) is not loop:
-            sem = asyncio.Semaphore(2)
+            sem = asyncio.Semaphore(1)
             self._photo_upload_sem = sem
             self._photo_upload_sem_loop = loop
         async with sem:
@@ -3753,8 +3804,10 @@ class Admin:
                     if len(buf) > max_b:
                         raise ApiError(f'单张图片不能超过 {max_b // (1024 * 1024)} MB', 413)
             except ApiError:
+                buf.clear()
                 raise
             except (aiohttp.ClientPayloadError, ConnectionError):
+                buf.clear()
                 raise ApiError('图片没有上传完，请重试', 400)
             try:
                 entry = await loop.run_in_executor(
@@ -3768,9 +3821,11 @@ class Admin:
                         home_state=HOME_STATE,
                     ),
                 )
-                lib = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
             except _ts_photos.PhotoError as e:
-                raise ApiError(e.message, e.status)
+                raise ApiError(e.message, 400 if e.status == 401 else e.status)
+            finally:
+                buf.clear()
+            lib = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
         pub_entry = _ts_photos._public_photo_dict(entry) if hasattr(_ts_photos, '_public_photo_dict') else entry
         return jok(photo=pub_entry, storage=lib['storage'], albums=lib['albums'], rev=lib['rev'])
 
@@ -3794,7 +3849,8 @@ class Admin:
         try:
             loaded = await loop.run_in_executor(pool, lambda: _ts_photos.load_photo_media(pid, thumb=thumb, home_state=HOME_STATE))
         except _ts_photos.PhotoError as e:
-            return web.Response(status=e.status, text=e.message)
+            # Never emit HTTP 401 for upstream NAS auth errors — Admin frontend treats 401 as session expiry
+            return web.Response(status=502 if e.status == 401 else e.status, text=e.message)
         except Exception:
             return web.Response(status=502, text='NAS 照片暂时无法读取')
         if loaded is None:
@@ -3859,7 +3915,7 @@ class Admin:
         try:
             res = await loop.run_in_executor(_ADM_PHOTO_BG_POOL, _do_localize)
         except _ts_photos.PhotoError as e:
-            raise ApiError(e.message, e.status)
+            raise ApiError(e.message, 502 if e.status == 401 else e.status)
         res['screensaver'] = await self._fetch_client_screensaver()
         return web.Response(status=200, body=_COMPACT_JSON_ENC(res).encode('utf-8'), content_type='application/json', charset='utf-8', headers=NO_STORE)
 
@@ -3989,14 +4045,18 @@ class Admin:
             res = await loop.run_in_executor(None, lambda: _ts_photos.save_nas_config(body, home_state=HOME_STATE))
             return web.Response(status=200, body=_COMPACT_JSON_ENC(res).encode('utf-8'), content_type='application/json', charset='utf-8', headers=NO_STORE)
         except _ts_photos.PhotoError as e:
-            raise ApiError(e.message, e.status)
+            # Never emit HTTP 401 for upstream NAS auth failure — Admin api() logs out on 401
+            raise ApiError(e.message, 400 if e.status == 401 else e.status)
 
     async def nas_sync_photos_ep(self, _request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
         _require_photos_plugin()
         loop = asyncio.get_running_loop()
-        lib_chk = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
+        if hasattr(_ts_photos, 'get_nas_poll_state'):
+            lib_chk = await loop.run_in_executor(None, lambda: _ts_photos.get_nas_poll_state(HOME_STATE))
+        else:
+            lib_chk = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
         if not str((lib_chk.get('nas') or {}).get('host') or '').strip():
             raise ApiError('请先配置 NAS 地址再同步', 400)
         st = lib_chk.get('sync_status') or _ts_photos.get_sync_status(HOME_STATE)
@@ -4044,6 +4104,8 @@ class Admin:
             msg_e, code_e = early_err[0]
             if code_e == 409:
                 return jok(sync_status=st_now, message='NAS 正在同步中')
+            if code_e == 401:
+                code_e = 400
             raise ApiError(msg_e, code_e if 400 <= code_e < 600 else 400)
         if st_now.get('ok') is False and not st_now.get('running'):
             raise ApiError(str(st_now.get('message') or 'NAS 同步启动失败'), 400)
@@ -4053,8 +4115,11 @@ class Admin:
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
         loop = asyncio.get_running_loop()
-        lib = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
-        return jok(plugin_enabled=_photos_plugin_enabled(), sync_status=lib['sync_status'], nas=lib['nas'], storage=lib['storage'], rev=lib['rev'])
+        if hasattr(_ts_photos, 'get_nas_poll_state'):
+            snap = await loop.run_in_executor(None, lambda: _ts_photos.get_nas_poll_state(HOME_STATE))
+        else:
+            snap = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
+        return jok(plugin_enabled=_photos_plugin_enabled(), sync_status=snap['sync_status'], nas=snap['nas'], storage=snap['storage'], rev=snap['rev'])
 
     async def post_components_check(self, request):
         if _ts_ota is None:
@@ -5656,6 +5721,14 @@ class Admin:
             sec_set, sec_hint = mask_secret(sec_raw)
             study_out = {
                 'enabled': bool(study_cfg.get('enabled', False)),
+                'engine': str(study_cfg.get('engine') or 'mac') if str(study_cfg.get('engine') or '') in ('mac', 'local', 'hybrid', 'cloud_hybrid') else 'mac',
+                'hybrid_vlm_every': _int_or(study_cfg.get('hybrid_vlm_every'), 4, 0, 20),
+                'local_emotion': bool(study_cfg.get('local_emotion', True)),
+                'cloud_llm_entry': str(study_cfg.get('cloud_llm_entry') or '')[:64],
+                'cloud_llm': {'ready': False, 'active_entry': '', 'active_model': '', 'options': [], 'calls_today': 0},
+                'local_engine': {'ready': False},
+                'baseline': None,
+                'lux': None,
                 'vision_url': str(study_cfg.get('vision_url') or ''),
                 'tts_url': str(study_cfg.get('tts_url') or ''),
                 'voice': str(study_cfg.get('voice') or 'xiaohe'),
@@ -6178,72 +6251,117 @@ class Admin:
 
         async def _probe_study():
             got_focus_inline = False
+            probed_ok = False
             with contextlib.suppress(Exception):
-                sj = await _get_etag_json(STUDY_API + '/api/study', 32768, 0.9)
+                sj = await _get_etag_json(STUDY_API + '/api/study', 32768, 1.5)
                 if isinstance(sj, dict):
-                    if True:
-                        if isinstance(sj, dict):
-                            if 'enabled' in sj:
-                                snap['study']['enabled'] = bool(sj['enabled'])
-                            ao = sj.get('auto_off_at')
-                            snap['study']['auto_off_at'] = int(ao) if isinstance(ao, (int, float)) and ao > 0 else None
-                            if isinstance(sj.get('focus'), dict):
-                                fj_in = sj['focus']
-                                snap['study']['focus'] = {
-                                    'active': bool(fj_in.get('active') or fj_in.get('running') or fj_in.get('phase') in ('focus', 'break')),
-                                    'phase': str(fj_in.get('phase') or ''),
-                                    'remaining': max(0, int(fj_in.get('remaining') or fj_in.get('seconds_left') or 0)) if isinstance(fj_in.get('remaining') or fj_in.get('seconds_left'), (int, float)) else 0,
-                                    'minutes': _int_or(fj_in.get('minutes'), 25, 1, 180),
-                                    'break_minutes': _int_or(fj_in.get('break_minutes'), 5, 0, 60),
-                                }
-                                got_focus_inline = True
-                            if isinstance(sj.get('last'), dict):
-                                lo = sj['last']
-                                _iss_zh = {
-                                    'slouch': '趴桌驼背', 'close': '离书太近', 'tilt': '歪头侧身',
-                                    'phone': '看手机', 'playing': '走神玩耍', 'eyes': '揉眼犯困', 'focus': '东张西望',
-                                }
-                                def _fmt_iss_tok(v):
-                                    s = str(v or '').strip()
-                                    if not s or s.lower() in ('none', 'good', 'ok'):
-                                        return ''
-                                    return _iss_zh.get(s.lower(), s)
-                                raw_iss = _fmt_iss_tok(lo.get('issue'))
-                                if not raw_iss:
-                                    rem_v = lo.get('reminded')
-                                    if isinstance(rem_v, str) and rem_v.strip():
-                                        raw_iss = _fmt_iss_tok(rem_v)
-                                    elif isinstance(rem_v, list) and rem_v:
-                                        raw_iss = '、'.join(filter(None, (_fmt_iss_tok(x) for x in rem_v)))
-                                    elif isinstance(lo.get('issues'), list) and lo['issues']:
-                                        raw_iss = '、'.join(filter(None, (_fmt_iss_tok(x) for x in lo['issues'])))
-                                raw_at = lo.get('ts') if isinstance(lo.get('ts'), (int, float)) else lo.get('at')
-                                snap['study']['last'] = {
-                                    'ts': int(raw_at) if isinstance(raw_at, (int, float)) else 0,
-                                    'present': bool(lo['present']) if 'present' in lo and lo.get('present') is not None else None,
-                                    'posture': str(lo.get('posture') or '')[:24],
-                                    'issue': str(raw_iss or '')[:60],
-                                    'spoken': bool(lo.get('spoken') or lo.get('reminded')),
-                                    'error': str(lo.get('error') or lo.get('skip') or '')[:80],
-                                    'note': str(lo.get('note') or '')[:80],
-                                }
-                            if isinstance(sj.get('today'), dict):
-                                td = sj['today']
-                                rem_v = td.get('reminders')
-                                if isinstance(rem_v, dict):
-                                    rem_cnt = sum(_int_or(v, 0, 0, 9999) for v in rem_v.values())
-                                elif isinstance(rem_v, list):
-                                    rem_cnt = len(rem_v)
-                                else:
-                                    rem_cnt = _int_or(td.get('reminders_count'), 0, 0, 9999)
-                                foc = td.get('focus') if isinstance(td.get('focus'), dict) else {}
-                                snap['study']['today'] = {
-                                    'checks': _int_or(td.get('checks'), 0, 0, 99999),
-                                    'present': _int_or(td.get('present'), 0, 0, 99999),
-                                    'reminders_count': rem_cnt,
-                                    'focus_sessions': _int_or(foc.get('sessions', td.get('focus_sessions')), 0, 0, 999),
-                                    'focus_minutes': _int_or(foc.get('minutes', td.get('focus_minutes')), 0, 0, 9999),
-                                }
+                    probed_ok = True
+                    if 'enabled' in sj:
+                        snap['study']['enabled'] = bool(sj['enabled'])
+                    if isinstance(sj.get('engine'), str) and sj['engine'] in ('mac', 'local', 'hybrid', 'cloud_hybrid'):
+                        snap['study']['engine'] = sj['engine']
+                    if type(sj.get('hybrid_vlm_every')) is int:
+                        snap['study']['hybrid_vlm_every'] = max(0, min(20, sj['hybrid_vlm_every']))
+                    if isinstance(sj.get('local_emotion'), bool):
+                        snap['study']['local_emotion'] = sj['local_emotion']
+                    if isinstance(sj.get('cloud_llm_entry'), str):
+                        snap['study']['cloud_llm_entry'] = sj['cloud_llm_entry'][:64]
+                    if isinstance(sj.get('cloud_llm'), dict):
+                        snap['study']['cloud_llm'] = sj['cloud_llm']
+                    if isinstance(sj.get('local_engine'), dict):
+                        snap['study']['local_engine'] = sj['local_engine']
+                    if 'baseline' in sj:
+                        snap['study']['baseline'] = sj['baseline'] if isinstance(sj.get('baseline'), dict) else None
+                    if type(sj.get('lux')) in (int, float):
+                        snap['study']['lux'] = round(float(sj['lux']), 2)
+                    ao = sj.get('auto_off_at')
+                    snap['study']['auto_off_at'] = int(ao) if isinstance(ao, (int, float)) and ao > 0 else None
+                    if isinstance(sj.get('focus'), dict):
+                        fj_in = sj['focus']
+                        snap['study']['focus'] = {
+                            'active': bool(fj_in.get('active') or fj_in.get('running') or fj_in.get('phase') in ('focus', 'break')),
+                            'phase': str(fj_in.get('phase') or ''),
+                            'remaining': max(0, int(fj_in.get('remaining') or fj_in.get('seconds_left') or 0)) if isinstance(fj_in.get('remaining') or fj_in.get('seconds_left'), (int, float)) else 0,
+                            'minutes': _int_or(fj_in.get('minutes'), 25, 1, 180),
+                            'break_minutes': _int_or(fj_in.get('break_minutes'), 5, 0, 60),
+                        }
+                        got_focus_inline = True
+                    if isinstance(sj.get('last'), dict):
+                        lo = sj['last']
+                        _iss_zh = {
+                            'slouch': '弯腰驼背', 'lying': '趴在桌上', 'close': '离书太近', 'eyes': '离书太近',
+                            'tilt': '歪头侧身', 'tilted': '歪头侧身', 'posture': '坐姿不正',
+                            'sleep': '犯困打盹', 'sleeping': '犯困打盹',
+                            'phone': '看手机', 'playing': '走神玩耍', 'focus': '东张西望',
+                        }
+                        def _fmt_iss_tok(v):
+                            s = str(v or '').strip()
+                            if not s or s.lower() in ('none', 'good', 'ok'):
+                                return ''
+                            return _iss_zh.get(s.lower(), s)
+                        raw_iss = _fmt_iss_tok(lo.get('issue'))
+                        if not raw_iss:
+                            rem_v = lo.get('reminded')
+                            if isinstance(rem_v, str) and rem_v.strip():
+                                raw_iss = _fmt_iss_tok(rem_v)
+                            elif isinstance(rem_v, list) and rem_v:
+                                raw_iss = '、'.join(filter(None, (_fmt_iss_tok(x) for x in rem_v)))
+                            elif isinstance(lo.get('issues'), list) and lo['issues']:
+                                raw_iss = '、'.join(filter(None, (_fmt_iss_tok(x) for x in lo['issues'])))
+                        raw_at = lo.get('ts') if isinstance(lo.get('ts'), (int, float)) else lo.get('at')
+                        snap['study']['last'] = {
+                            'ts': int(raw_at) if isinstance(raw_at, (int, float)) else 0,
+                            'present': bool(lo['present']) if 'present' in lo and lo.get('present') is not None else None,
+                            'posture': str(lo.get('posture') or '')[:24],
+                            'issue': str(raw_iss or '')[:60],
+                            'spoken': bool(lo.get('spoken') or lo.get('reminded')),
+                            'error': str(lo.get('error') or lo.get('skip') or '')[:80],
+                            'note': str(lo.get('note') or '')[:80],
+                            'engine_used': str(lo.get('engine_used') or '')[:24],
+                            'emotion_cn': str(lo.get('emotion_cn') or '')[:16],
+                            'cloud_model': str(lo.get('cloud_model') or '')[:48],
+                        }
+                    if isinstance(sj.get('today'), dict):
+                        td = sj['today']
+                        rem_v = td.get('reminders')
+                        if isinstance(rem_v, dict):
+                            rem_cnt = sum(_int_or(v, 0, 0, 9999) for v in rem_v.values())
+                        elif isinstance(rem_v, list):
+                            rem_cnt = len(rem_v)
+                        else:
+                            rem_cnt = _int_or(td.get('reminders_count'), 0, 0, 9999)
+                        foc = td.get('focus') if isinstance(td.get('focus'), dict) else {}
+                        snap['study']['today'] = {
+                            'checks': _int_or(td.get('checks'), 0, 0, 99999),
+                            'present': _int_or(td.get('present'), 0, 0, 99999),
+                            'reminders_count': rem_cnt,
+                            'focus_sessions': _int_or(foc.get('sessions', td.get('focus_sessions')), 0, 0, 999),
+                            'focus_minutes': _int_or(foc.get('minutes', td.get('focus_minutes')), 0, 0, 9999),
+                        }
+            if not probed_ok:
+                # Fallback lightweight disk check aligned with thinksmart_study_local.py so transient study restart doesn't flash "未安装"
+                with contextlib.suppress(OSError):
+                    sl_root = Path(os.environ.get('STUDY_LOCAL_BASE_DIR', '/opt/thinksmart-study-local'))
+                    site_d = sl_root / 'site-packages'
+                    mdl_d = sl_root / 'models'
+                    mp_ok = (site_d / 'mediapipe').is_dir()
+                    ort_ok = (site_d / 'onnxruntime').is_dir()
+                    face_ok = (mdl_d / 'face_landmarker.task').is_file()
+                    pose_full = (mdl_d / 'pose_landmarker_full.task').is_file()
+                    pose_ok = pose_full or (mdl_d / 'pose_landmarker_lite.task').is_file()
+                    worker_ok = Path('/usr/local/bin/thinksmart_study_worker.py').is_file()
+                    if mp_ok and face_ok and pose_ok and worker_ok:
+                        nd_ok = (mdl_d / 'nanodet-plus-m_416.onnx').is_file()
+                        enet_ok = (mdl_d / 'enet_b0_8_va_mtl.onnx').is_file()
+                        mbf_ok = (mdl_d / 'mbf_va_mtl.onnx').is_file()
+                        eff_ok = (mdl_d / 'efficientdet_lite0.tflite').is_file()
+                        is_pro = bool(pose_full and nd_ok and enet_ok and ort_ok)
+                        snap['study']['local_engine'] = {
+                            'ready': True,
+                            'profile': 'pro' if is_pro else 'standard',
+                            'object_ready': bool((nd_ok and ort_ok) or (eff_ok and mp_ok)),
+                            'emotion_ready': bool((enet_ok or mbf_ok) and ort_ok),
+                        }
             if not got_focus_inline:
                 with contextlib.suppress(Exception):
                     async with self.sess.get(STUDY_API + '/api/study/focus', timeout=aiohttp.ClientTimeout(total=0.9)) as rf:
@@ -7723,16 +7841,21 @@ class Admin:
                     raw_c = await read_resp_bounded(r, 65536)
                     if r.status == 409:
                         raise ApiError('大屏已有一次检测正在进行中，请稍候几秒再试', 409)
-                    rj = json.loads(raw_c.decode('utf-8', errors='replace')) if raw_c else {}
-                    if r.status != 200 or (isinstance(rj, dict) and rj.get('ok') is False):
-                        raise ApiError(str((rj or {}).get('error') or f'立即检测返回 HTTP {r.status}'), 502)
+                    try:
+                        rj = json.loads(raw_c.decode('utf-8', errors='replace')) if raw_c else {}
+                    except ValueError:
+                        rj = {}
+                    if r.status != 200 or not isinstance(rj, dict) or rj.get('ok') is False:
+                        raise ApiError(str((rj if isinstance(rj, dict) else {}).get('error') or f'立即检测返回 HTTP {r.status}'), 502)
             except ApiError:
                 raise
             except Exception as e:
                 raise ApiError(fmt_net_err(e, '学习陪伴服务'), 502)
             _iss_zh_c = {
-                'good': '坐姿端正', 'ok': '坐姿端正', 'slouch': '趴桌驼背', 'close': '离书太近',
-                'tilt': '歪头侧身', 'phone': '看手机', 'playing': '走神玩耍', 'eyes': '揉眼犯困', 'focus': '东张西望',
+                'good': '坐姿端正', 'ok': '坐姿端正', 'slouch': '弯腰驼背', 'lying': '趴在桌上',
+                'close': '离书太近', 'eyes': '离书太近', 'tilt': '歪头侧身', 'tilted': '歪头侧身',
+                'posture': '坐姿不正', 'sleep': '犯困打盹', 'sleeping': '犯困打盹',
+                'phone': '看手机', 'playing': '走神玩耍', 'focus': '东张西望', 'unknown': '画面不清',
             }
             raw_post = str(rj.get('posture') or '').strip()
             st_lbl = str(
@@ -7744,10 +7867,62 @@ class Admin:
                 rem_s = '、'.join(_iss_zh_c.get(str(x).strip().lower(), str(x).strip()) for x in raw_rem if str(x or '').strip() and str(x).strip().lower() not in ('none', 'good', 'ok'))[:60]
             else:
                 rem_s = _iss_zh_c.get(str(raw_rem).strip().lower(), str(raw_rem).strip())[:60]
+            _eng_zh_c = {
+                'local': '本机离线', 'hybrid': '本机+Mac增强', 'cloud_hybrid': '本机+云端大模型',
+                'cloud_llm': '云端大模型', 'local_fallback': '本机兜底', 'mac': 'Mac大模型',
+            }
+            eng_tag = _eng_zh_c.get(str(rj.get('engine_used') or '').strip(), '')
+            mdl_tag = str(rj.get('cloud_model') or '').strip()
+            emo_tag = str(rj.get('emotion_cn') or '').strip()
+            fat_tag = '略显疲惫' if rj.get('fatigue') else ''
+            ms_val = rj.get('ms')
+            extra_bits = [b for b in (
+                f'{eng_tag}({mdl_tag})' if (eng_tag and mdl_tag) else eng_tag,
+                fat_tag or (f'情绪:{emo_tag}' if emo_tag else ''),
+                f'{int(ms_val)}ms' if isinstance(ms_val, (int, float)) and ms_val > 0 else '',
+            ) if b]
             return jok(
                 check_res=rj,
-                note=f"单次抓拍检测完成（状态：{st_lbl}" + (f" · {rem_s}" if rem_s and rem_s != st_lbl else '') + '）',
+                note=f"单次抓拍检测完成（状态：{st_lbl}"
+                + (f" · {rem_s}" if rem_s and rem_s != st_lbl else '')
+                + (f" · {' / '.join(extra_bits)}" if extra_bits else '')
+                + '）',
             )
+
+        if d.get('action') in ('calibrate_study', 'clear_baseline'):
+            is_clr = d.get('action') == 'clear_baseline'
+            try:
+                async with self.sess.post(
+                    STUDY_API + '/api/study/calibrate',
+                    json={'clear': True} if is_clr else {},
+                    timeout=aiohttp.ClientTimeout(total=55, sock_connect=2),
+                ) as r:
+                    raw_cal = await read_resp_bounded(r, 32768)
+                    if r.status == 409:
+                        raise ApiError('大屏已有检测正在进行，请稍候几秒再试', 409)
+                    try:
+                        rj = json.loads(raw_cal.decode('utf-8', errors='replace')) if raw_cal else {}
+                    except ValueError:
+                        rj = {}
+                    if r.status != 200 or not isinstance(rj, dict) or rj.get('ok') is False:
+                        raise ApiError(str((rj if isinstance(rj, dict) else {}).get('error') or f'坐姿校准返回 HTTP {r.status}'), 400 if r.status == 400 else 502)
+            except ApiError:
+                raise
+            except Exception as e:
+                raise ApiError(fmt_net_err(e, '学习陪伴服务'), 502)
+            b = rj.get('baseline') if isinstance(rj.get('baseline'), dict) else None
+            if is_clr:
+                note_c = '已清除个性化坐姿基线，恢复通用标准阈值'
+            else:
+                b_bits = []
+                if b and b.get('dist_cm') is not None:
+                    b_bits.append(f"眼距 {b['dist_cm']}cm")
+                if b and b.get('yaw') is not None:
+                    b_bits.append(f"基准偏角 {b['yaw']}°")
+                if b and b.get('nose_shoulder') is not None:
+                    b_bits.append(f"鼻肩比 {b['nose_shoulder']}")
+                note_c = '标准坐姿校准完成' + (f"（{' · '.join(b_bits)}）" if b_bits else '')
+            return jok(baseline=b, note=note_c, **(await self._full_settings()))
 
         if d.get('action') in ('focus_start', 'focus_stop'):
             is_st = d.get('action') == 'focus_start'
@@ -7772,6 +7947,12 @@ class Admin:
             f_note = f"已开启大屏番茄专注（{f_body['minutes']} 分钟专注 + {f_body['break_minutes']} 分钟休息）" if is_st else '已结束大屏番茄专注计时'
             return jok(note=f_note, **(await self._full_settings()))
 
+        eng_raw = str(d.get('engine') or '').strip().lower()
+        engine = eng_raw if eng_raw in ('mac', 'local', 'hybrid', 'cloud_hybrid') else ''
+        raw_cl = str(d.get('cloud_llm_entry') or '').strip()[:64]
+        if any(ord(ch) < 32 for ch in raw_cl):
+            raise ApiError('云端模型条目名称包含非法控制字符')
+        cloud_llm_entry = raw_cl
         v_url = check_safe_url(d.get('vision_url', ''), '学习视觉接口地址', allow_empty=True)
         t_url = check_safe_url(d.get('tts_url', ''), '学习陪伴语音地址', allow_empty=True)
         voice = str(d.get('voice') or 'xiaohe').strip()[:64] or 'xiaohe'
@@ -7782,8 +7963,10 @@ class Admin:
             min_gap = max(30, min(1800, int(d.get('min_gap', 75))))
             burst_frames = max(1, min(4, int(d.get('burst_frames', 3))))
             burst_gap = _clamp_burst_gap(d.get('burst_gap', 2.5))
+            hybrid_vlm_every = max(0, min(20, int(d.get('hybrid_vlm_every', 4))))
         except (TypeError, ValueError):
             raise ApiError('时间间隔与连拍参数必须是数字')
+        local_emotion = bool(d.get('local_emotion', True))
         sec_raw = str(d.get('secret') or '').strip()
         sec_in = '' if _is_masked_or_placeholder_secret(sec_raw) else sec_raw
         if sec_in and not re.fullmatch(r'[0-9a-fA-F]{64}', sec_in):
@@ -7796,7 +7979,12 @@ class Admin:
             'min_gap': min_gap,
             'burst_frames': burst_frames,
             'burst_gap': burst_gap,
+            'hybrid_vlm_every': hybrid_vlm_every,
+            'local_emotion': local_emotion,
+            'cloud_llm_entry': cloud_llm_entry,
         }
+        if engine:
+            study_num_patch['engine'] = engine
         study_patch = {
             'vision_url': v_url,
             'tts_url': t_url,
@@ -9635,6 +9823,39 @@ class Admin:
             except Exception as e:
                 raise ApiError(fmt_net_err(e, '学习视觉网关'), 502)
 
+        if kind == 'study_cloud_vision':
+            entry_ov = str(d.get('cloud_llm_entry') or '').strip()[:64]
+            if any(ord(ch) < 32 for ch in entry_ov):
+                raise ApiError('云端模型条目名称包含非法控制字符')
+            try:
+                async with self.sess.post(
+                    STUDY_API + '/api/study/test-cloud',
+                    json={'cloud_llm_entry': entry_ov},
+                    timeout=aiohttp.ClientTimeout(total=30, sock_connect=2),
+                ) as r:
+                    raw = await read_resp_bounded(r, 32768)
+                    try:
+                        rj = json.loads(raw.decode('utf-8', errors='replace')) if raw else {}
+                    except ValueError:
+                        rj = {}
+                    if r.status == 409:
+                        raise ApiError(str((rj if isinstance(rj, dict) else {}).get('error') or '云端看图测试正在进行中，请稍候'), 409)
+                    if r.status != 200 or not isinstance(rj, dict) or not rj.get('ok'):
+                        err_msg = str((rj if isinstance(rj, dict) else {}).get('error') or f'云端看图测试返回 HTTP {r.status}')
+                        raise ApiError(err_msg, 400 if r.status == 400 else 502)
+            except ApiError:
+                raise
+            except Exception as e:
+                raise ApiError(fmt_net_err(e, '学习陪伴服务'), 502)
+            c_ms = int(rj.get('ms') or 0)
+            c_mdl = str(rj.get('model') or '')[:48]
+            c_tok = int(rj.get('tokens') or 0)
+            c_rep = str(rj.get('reply') or '').strip()[:60]
+            tok_part = f' · {c_tok} tok' if c_tok > 0 else ''
+            rep_part = f'：{c_rep}' if c_rep else ''
+            return jok(ms=c_ms, model=c_mdl, tokens=c_tok,
+                       message=f'云端看图通过（{c_mdl} · {c_ms} ms{tok_part}）{rep_part}')
+
         if kind == 'tts_preview':
             txt = re.sub(r'\s+', ' ', str(d.get('text') or '你好，我是家里的小智语音助手，现在声音正常。')).strip()[:120]
             if not txt:
@@ -11242,7 +11463,13 @@ async def _admin_run_muse_ctl(self, subcmd: str, stdin_obj: dict | None = None, 
 async def _admin_muse_snapshot(self, ctl_snap: dict | None = None) -> dict:
     plg_on = _muse_plugin_enabled()
     if not plg_on:
-        snap = {**_muse_default_ctl_status(), 'plugin_enabled': False}
+        if isinstance(ctl_snap, dict) and 'installed' in ctl_snap:
+            snap = {**{k: v for k, v in ctl_snap.items() if k != 'note'}, 'plugin_enabled': False}
+        else:
+            try:
+                snap = {**(await self._run_muse_ctl('status', timeout=6.0)), 'plugin_enabled': False}
+            except ApiError:
+                snap = {**_muse_default_ctl_status(), 'plugin_enabled': False}
     elif isinstance(ctl_snap, dict) and 'installed' in ctl_snap and 'pairing' in ctl_snap:
         snap = {**{k: v for k, v in ctl_snap.items() if k != 'note'}, 'plugin_enabled': True}
     else:
@@ -11352,6 +11579,19 @@ async def _admin_muse_install(self, request):
     note = str(res.get('note') or '已启动 Muse SDK 后台自动安装，请稍候')
     snap = await self._muse_snapshot(res)
     snap['note'] = note
+    return jok(**snap)
+
+
+async def _admin_muse_uninstall(self, _request):
+    # Allow uninstalling Muse SDK even when Muse plugin toggle is off so users can always reclaim disk space.
+    res = await self._run_muse_ctl('uninstall', timeout=60.0)
+    _STORAGE_CACHE['at'] = 0.0
+    _STORAGE_CACHE['data'] = None
+    note = str(res.get('note') or '已卸载 Meta Muse SDK 并释放空间')
+    snap = await self._muse_snapshot(res)
+    snap['note'] = note
+    snap['freed_bytes'] = int(res.get('freed_bytes') or 0)
+    snap['deferred_reclaim'] = bool(res.get('deferred_reclaim'))
     return jok(**snap)
 
 
@@ -11540,6 +11780,7 @@ Admin._locked_write_client = _admin_locked_write_client
 Admin.muse_status = _admin_muse_status
 Admin.muse_token = _admin_muse_token
 Admin.muse_install = _admin_muse_install
+Admin.muse_uninstall = _admin_muse_uninstall
 Admin.muse_pair = _admin_muse_pair
 Admin.muse_config = _admin_muse_config
 Admin.muse_inbox_clear = _admin_muse_inbox_clear
@@ -11681,6 +11922,10 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/deps/repair', admin.post_deps_repair)
     r.add_get('/admin/api/clash-setup/status', admin.get_clash_setup_status)
     r.add_post('/admin/api/clash-setup/install', admin.post_clash_setup_install)
+    r.add_post('/admin/api/clash-setup/uninstall', admin.post_clash_setup_uninstall)
+    r.add_get('/admin/api/study-local/status', admin.get_study_local_status)
+    r.add_post('/admin/api/study-local/install', admin.post_study_local_install)
+    r.add_post('/admin/api/study-local/uninstall', admin.post_study_local_uninstall)
     r.add_get('/admin/api/clash-sub/status', admin.get_clash_sub_status)
     r.add_post('/admin/api/clash-sub/import', admin.post_clash_sub_import)
     r.add_post('/admin/api/clash-sub/rollback', admin.post_clash_sub_rollback)
@@ -11712,6 +11957,7 @@ def make_app(admin: Admin) -> web.Application:
     r.add_get('/admin/api/muse/status', admin.muse_status)
     r.add_post('/admin/api/muse/token', admin.muse_token)
     r.add_post('/admin/api/muse/install', admin.muse_install)
+    r.add_post('/admin/api/muse/uninstall', admin.muse_uninstall)
     r.add_post('/admin/api/muse/pair', admin.muse_pair)
     r.add_post('/admin/api/muse/config', admin.muse_config)
     r.add_post('/admin/api/muse/inbox/clear', admin.muse_inbox_clear)

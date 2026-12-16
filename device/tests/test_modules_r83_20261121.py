@@ -458,7 +458,7 @@ class TestHomeMonitorStudyIntercomSystemdR83(unittest.TestCase):
             self.assertIn('cut -d. -f1 /proc/uptime > $UP_FILE', t)
             self.assertIn('pkill -TERM -P "$SSH_PID"', t)
 
-        self.assertIn('MemoryMax=144M', _p('/etc/systemd/system/thinksmart-home.service').read_text('utf-8'))
+        self.assertIn('MemoryMax=280M', _p('/etc/systemd/system/thinksmart-home.service').read_text('utf-8'))
         self.assertIn('MemoryMax=200M', _p('/etc/systemd/system/thinksmart-tutor.service').read_text('utf-8'))
         self.assertIn('MemoryMax=240M', _p('/etc/systemd/system/thinksmart-intercom.service').read_text('utf-8'))
         self.assertIn('TasksMax=48', _p('/etc/systemd/system/thinksmart-study.service').read_text('utf-8'))

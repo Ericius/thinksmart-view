@@ -152,7 +152,7 @@ install -d -m 0755 \
 RUNTIME_DIR="$SCRIPT_DIR/runtime"
 if [ -d "$RUNTIME_DIR" ]; then
   MISSING_APT=()
-  for pkg in python3-venv nftables python3-dbus python3-gi python3-cryptography uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode; do
+  for pkg in python3-venv nftables python3-dbus python3-gi python3-cryptography uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode libheif1 libheif-plugin-libde265; do
     if ! dpkg -s "$pkg" >/dev/null 2>&1; then
       MISSING_APT+=("$pkg")
     fi
@@ -225,7 +225,7 @@ else
   ONLINE_APT=(
     python3-venv python3-aiohttp python3-numpy python3-gi python3-dbus
     python3-smbus2 python3-yaml python3-ruamel.yaml python3-pil python3-qrcode
-    python3-cryptography nftables
+    python3-cryptography nftables libheif1 libheif-plugin-libde265
     v4l-utils qrencode i2c-tools wireplumber libspa-0.2-bluetooth gir1.2-webkit2-4.1
     weston ffmpeg pulseaudio-utils libfdk-aac2 avahi-daemon uxplay
     gstreamer1.0-gl gstreamer1.0-plugins-bad gstreamer1.0-plugins-good
@@ -384,6 +384,8 @@ for svc in home qqmusic monitor study tutor admin; do
   install -m 0755 "$SCRIPT_DIR/$svc/thinksmart-$svc.py" "/usr/local/bin/thinksmart-$svc.py"
   cp -a "$SCRIPT_DIR/$svc/web/." "/usr/local/share/thinksmart-$svc/"
 done
+install -m 0644 "$SCRIPT_DIR/study/thinksmart_study_local.py" /usr/local/bin/thinksmart_study_local.py
+install -m 0755 "$SCRIPT_DIR/study/thinksmart_study_worker.py" /usr/local/bin/thinksmart_study_worker.py
 [ ! -f /usr/local/share/thinksmart-monitor/servers.json ] && printf '[]\n' > /usr/local/share/thinksmart-monitor/servers.json && chmod 0644 /usr/local/share/thinksmart-monitor/servers.json
 rm -f /usr/local/share/thinksmart-monitor/*.example.json /usr/local/share/thinksmart-monitor/display.html
 install -m 0755 "$SCRIPT_DIR/intercom/thinksmart-intercom.py" /usr/local/bin/thinksmart-intercom.py

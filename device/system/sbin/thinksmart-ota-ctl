@@ -885,6 +885,8 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_themes.py': {'home', 'admin'},
     '/usr/local/bin/thinksmart_muse_policy.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor'},
+    '/usr/local/bin/thinksmart_study_local.py': {'study'},
+    '/usr/local/bin/thinksmart_study_worker.py': {'study'},
     '/usr/local/bin/thinksmart_wakeword.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_wakeword_pinyin.txt': {'client', 'admin'},
     '/usr/local/bin/thinksmart_http.py': {'home', 'client', 'intercom', 'admin', 'qqmusic', 'monitor', 'study', 'tutor'},
@@ -1444,8 +1446,16 @@ def _run_apply_job(*, automatic: bool = False, expected_commit: str = '') -> int
             message = f'设备正在使用，已暂缓更新（{reason}）'
             _save_state(busy=False, state='idle', progress=0, message=message, append_log=message)
             return 0
-        if (not _no_systemd() and (_is_unit_active(_DEPS_JOB_UNIT) or _is_unit_active(_CLASH_JOB_UNIT) or _is_unit_active(_MUSE_JOB_UNIT))) or _is_clash_sub_locked():
-            message = '正在执行依赖修复、Clash 订阅/安装或 Muse 安装，已暂缓更新'
+        if (
+            not _no_systemd()
+            and (
+                _is_unit_active(_DEPS_JOB_UNIT)
+                or _is_unit_active(_CLASH_JOB_UNIT)
+                or _is_unit_active(_STUDY_LOCAL_JOB_UNIT)
+                or _is_unit_active(_MUSE_JOB_UNIT)
+            )
+        ) or _is_clash_sub_locked():
+            message = '正在执行依赖修复、Clash、Muse 或本机学习视觉引擎安装，已暂缓更新'
             _save_state(busy=False, state='idle', progress=0, message=message, append_log=message)
             return 0
         if _recover_pending(_root_prefix()):
@@ -1715,6 +1725,7 @@ def _spawn_detached_job(subcmd: str, arg: str = '') -> dict:
 
 _DEPS_JOB_UNIT = 'thinksmart-deps-job.service'
 _CLASH_JOB_UNIT = 'thinksmart-clash-job.service'
+_STUDY_LOCAL_JOB_UNIT = 'thinksmart-study-local-job.service'
 _MUSE_JOB_UNIT = 'thinksmart-muse-install.service'
 
 
@@ -1744,8 +1755,8 @@ def _launch_job(subcmd: str, arg: str) -> dict:
     st_now = ota.load_ota_state()
     if st_now.get('busy') or _is_job_unit_active():
         return {'ok': False, 'error': '已有正在进行的更新或回滚任务，请稍候'}
-    if _is_unit_active(_DEPS_JOB_UNIT) or _is_unit_active(_CLASH_JOB_UNIT) or _is_unit_active(_MUSE_JOB_UNIT):
-        return {'ok': False, 'error': '当前正在执行依赖修复、Clash 或 Muse 安装，请完成后再试'}
+    if _is_unit_active(_DEPS_JOB_UNIT) or _is_unit_active(_CLASH_JOB_UNIT) or _is_unit_active(_STUDY_LOCAL_JOB_UNIT) or _is_unit_active(_MUSE_JOB_UNIT):
+        return {'ok': False, 'error': '当前正在执行依赖修复、Clash、Muse 或本机视觉引擎安装，请完成后再试'}
     if _is_clash_sub_locked():
         return {'ok': False, 'error': '正在处理 Clash 订阅任务，请稍候重试'}
 
@@ -1815,11 +1826,12 @@ def _spawn_aux_job(
         extra_args.append('--force')
 
     if _no_systemd():
-        rc = (
-            deps.run_deps_repair(proxy_url=norm_px, state_dir=st_dir, root_prefix=_root_prefix())
-            if subcmd == 'run-deps-repair'
-            else deps.run_clash_install(proxy_url=norm_px, force=force, state_dir=st_dir, root_prefix=_root_prefix())
-        )
+        if subcmd == 'run-deps-repair':
+            rc = deps.run_deps_repair(proxy_url=norm_px, state_dir=st_dir, root_prefix=_root_prefix())
+        elif subcmd == 'run-study-local-install':
+            rc = deps.run_study_local_install(proxy_url=norm_px, force=force, state_dir=st_dir, root_prefix=_root_prefix())
+        else:
+            rc = deps.run_clash_install(proxy_url=norm_px, force=force, state_dir=st_dir, root_prefix=_root_prefix())
         res = status_fn() if callable(status_fn) else {'ok': rc == 0}
         res['started'] = True
         if rc != 0:
@@ -1836,8 +1848,8 @@ def _spawn_aux_job(
         if ota.load_ota_state().get('busy') or _is_job_unit_active():
             return {'ok': False, 'error': '当前正在执行 OTA 系统更新或回滚，请完成后再试'}
 
-        other_unit = _CLASH_JOB_UNIT if unit_name == _DEPS_JOB_UNIT else _DEPS_JOB_UNIT
-        if _is_unit_active(other_unit) or _is_unit_active(_MUSE_JOB_UNIT):
+        other_units = [u for u in (_DEPS_JOB_UNIT, _CLASH_JOB_UNIT, _STUDY_LOCAL_JOB_UNIT, _MUSE_JOB_UNIT) if u != unit_name]
+        if any(_is_unit_active(u) for u in other_units):
             return {'ok': False, 'error': '当前有另一项系统安装或修复任务正在运行，请完成后再试'}
         if unit_name == _CLASH_JOB_UNIT and _is_clash_sub_locked():
             return {'ok': False, 'error': '正在处理 Clash 订阅任务，请稍候重试'}
@@ -1907,10 +1919,51 @@ def handle_request(req: object) -> dict:
     if action == 'clash-status':
         return deps.collect_clash_status(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
 
+    if action == 'clash-uninstall':
+        _clear_stale_busy_if_dead()
+        try:
+            lock_fd = _acquire_lock(wait_seconds=3)
+        except RuntimeError:
+            return {'ok': False, 'error': '已有正在进行的系统维护任务，请完成后再卸载'}
+        try:
+            if ota.load_ota_state().get('busy') or (
+                not _no_systemd()
+                and (
+                    _is_unit_active(_CLASH_JOB_UNIT)
+                    or _is_unit_active(_DEPS_JOB_UNIT)
+                    or _is_unit_active(_STUDY_LOCAL_JOB_UNIT)
+                    or _is_unit_active(_MUSE_JOB_UNIT)
+                    or _is_job_unit_active()
+                )
+            ):
+                return {'ok': False, 'error': '系统更新、依赖修复或组件安装进行中，请完成后再卸载'}
+            if _is_clash_sub_locked():
+                return {'ok': False, 'error': '正在处理 Clash 订阅任务，请稍候再卸载'}
+            return deps.run_clash_uninstall(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
+        finally:
+            _release_lock(lock_fd)
+
+    if action == 'study-local-status':
+        return deps.collect_study_local_status(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
+
+    if action == 'study-local-uninstall':
+        _clear_stale_busy_if_dead()
+        try:
+            lock_fd = _acquire_lock(wait_seconds=3)
+        except RuntimeError:
+            return {'ok': False, 'error': '已有正在进行的系统维护任务，请完成后再卸载'}
+        try:
+            if ota.load_ota_state().get('busy') or (not _no_systemd() and (_is_unit_active(_STUDY_LOCAL_JOB_UNIT) or _is_job_unit_active())):
+                return {'ok': False, 'error': '系统更新或本机视觉引擎安装进行中，请完成后再卸载'}
+            return deps.run_study_local_uninstall(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
+        finally:
+            _release_lock(lock_fd)
+
     if action == 'clash-sub-status':
         return deps.collect_clash_subscription_status(root_prefix=_root_prefix())
 
     if action == 'clash-sub-rollback':
+        _clear_stale_busy_if_dead()
         if ota.load_ota_state().get('busy') or (not _no_systemd() and (_is_unit_active(_CLASH_JOB_UNIT) or _is_job_unit_active())):
             return {'ok': False, 'error': '系统更新或 Clash 安装进行中，请完成后再恢复备份'}
         return deps.rollback_clash_subscription(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
@@ -1930,6 +1983,7 @@ def handle_request(req: object) -> dict:
             or _is_job_unit_active(include_auto=False)
             or _is_unit_active(_DEPS_JOB_UNIT)
             or _is_unit_active(_CLASH_JOB_UNIT)
+            or _is_unit_active(_STUDY_LOCAL_JOB_UNIT)
             or _is_unit_active(_MUSE_JOB_UNIT)
             or _is_clash_sub_locked()
         ):
@@ -1946,6 +2000,7 @@ def handle_request(req: object) -> dict:
     if error or payload is None:
         return {'ok': False, 'error': error or '无效操作'}
     if action == 'clash-sub-import':
+        _clear_stale_busy_if_dead()
         if ota.load_ota_state().get('busy') or (not _no_systemd() and (_is_unit_active(_CLASH_JOB_UNIT) or _is_job_unit_active())):
             return {'ok': False, 'error': '系统更新或 Clash 安装进行中，请完成后再导入订阅'}
         return deps.import_clash_subscription(
@@ -1975,6 +2030,16 @@ def handle_request(req: object) -> dict:
             force=bool(payload.get('force')),
             start_msg='正在启动 Clash / Mihomo 后台自动安装任务…',
             status_fn=lambda: deps.collect_clash_status(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix()),
+        )
+    if action == 'study-local-install':
+        return _spawn_aux_job(
+            unit_name=_STUDY_LOCAL_JOB_UNIT,
+            state_file=deps.STUDY_LOCAL_STATE_FILE,
+            subcmd='run-study-local-install',
+            proxy_url=str(payload.get('proxy_url') or ''),
+            force=bool(payload.get('force')),
+            start_msg='正在启动本机学习视觉引擎后台安装任务…',
+            status_fn=lambda: deps.collect_study_local_status(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix()),
         )
     if action == 'apply':
         return _spawn_detached_job('run-apply', payload.get('expected_commit', ''))
@@ -2066,6 +2131,12 @@ def main(argv: list[str] | None = None) -> int:
             print(perr, file=sys.stderr)
             return 2
         return deps.run_clash_install(proxy_url=px, force=force, state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
+    if cmd == 'run-study-local-install':
+        px, force, perr = _parse_proxy_force_args(args[1:])
+        if perr:
+            print(perr, file=sys.stderr)
+            return 2
+        return deps.run_study_local_install(proxy_url=px, force=force, state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
     if cmd in ('recover', 'recover-post', 'recover-boot'):
         fd = _acquire_lock(wait_seconds=5)
         try:
@@ -2112,6 +2183,8 @@ def main(argv: list[str] | None = None) -> int:
         res = {'ok': False, 'error': perr} if perr else handle_request({'action': 'deps-repair', **({'proxy_url': px} if px else {})})
     elif cmd == 'clash-status':
         res = handle_request({'action': 'clash-status'})
+    elif cmd == 'clash-uninstall':
+        res = handle_request({'action': 'clash-uninstall'})
     elif cmd == 'clash-sub-status':
         res = handle_request({'action': 'clash-sub-status'})
     elif cmd == 'clash-sub-rollback':
@@ -2138,6 +2211,13 @@ def main(argv: list[str] | None = None) -> int:
     elif cmd == 'clash-install':
         px, force, perr = _parse_proxy_force_args(args[1:])
         res = {'ok': False, 'error': perr} if perr else handle_request({'action': 'clash-install', 'force': force, **({'proxy_url': px} if px else {})})
+    elif cmd == 'study-local-status':
+        res = handle_request({'action': 'study-local-status'})
+    elif cmd == 'study-local-uninstall':
+        res = handle_request({'action': 'study-local-uninstall'})
+    elif cmd == 'study-local-install':
+        px, force, perr = _parse_proxy_force_args(args[1:])
+        res = {'ok': False, 'error': perr} if perr else handle_request({'action': 'study-local-install', 'force': force, **({'proxy_url': px} if px else {})})
     elif cmd == 'components-check':
         px, _force, perr = _parse_proxy_force_args(args[1:])
         res = {'ok': False, 'error': perr} if perr else handle_request({'action': 'components-check', **({'proxy_url': px} if px else {})})
