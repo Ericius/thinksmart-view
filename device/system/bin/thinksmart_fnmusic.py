@@ -579,7 +579,17 @@ def search_songs_checked(sub: dict, query: str, limit: int = 30, offset: int = 0
         off = max(0, int(offset or 0))
         lim = max(1, min(100, int(limit or 30)))
         data = _api(sub, 'GET', '/search/track', params={'q': q, 'page': off // lim + 1, 'size': lim}, timeout=timeout)
-        return _track_list(data, name)[:lim], None
+        tracks = _track_list(data, name)[:lim]
+        if not tracks and off == 0:
+            ss = _subsonic_helpers()
+            alt_q = ss.query_cjk_fallback(q) if hasattr(ss, 'query_cjk_fallback') else ''
+            if alt_q:
+                try:
+                    data2 = _api(sub, 'GET', '/search/track', params={'q': alt_q, 'page': 1, 'size': lim}, timeout=min(float(timeout or 5.0), 4.0))
+                    tracks = _track_list(data2, name)[:lim]
+                except Exception:
+                    pass
+        return tracks, None
     except Exception as e:
         return [], _subsonic_helpers()._redact_err_text(e) or '搜索飞牛音乐失败'
 

@@ -889,6 +889,74 @@ def _playlist_tracks(sub: dict, pub: dict, pid: str, timeout: float) -> list[dic
     return []
 
 
+_CJK_ST_PAIRS = (
+    '伤傷', '爱愛', '梦夢', '风風', '语語', '岁歲', '恋戀', '泪淚', '华華', '国國',
+    '粤粵', '独獨', '听聽', '说說', '谁誰', '让讓', '过過', '还還', '这這', '来來',
+    '时時', '间間', '离離', '红紅', '蓝藍', '云雲', '飞飛', '鸟鳥', '鱼魚', '龙龍',
+    '凤鳳', '声聲', '乐樂', '记記', '忆憶', '尘塵', '缘緣', '叹嘆', '愿願', '灯燈',
+    '烟煙', '烛燭', '温溫', '旧舊', '双雙', '单單', '无無', '万萬', '阳陽', '阴陰',
+    '飘飄', '远遠', '边邊', '乡鄉', '岛島', '岭嶺', '峡峽', '湾灣', '樱櫻', '叶葉',
+    '树樹', '惊驚', '错錯', '对對', '给給', '总總', '会會', '没沒', '为為', '从從',
+    '两兩', '点點', '头頭', '脸臉', '关關', '开開', '门門', '问問', '见見', '觉覺',
+    '亲親', '欢歡', '难難', '绝絕', '断斷', '残殘', '终終', '经經', '网網', '线線',
+    '结結', '续續', '轻輕', '车車', '轮輪', '转轉', '载載', '辉輝', '辈輩', '达達',
+    '选選', '遗遺', '医醫', '释釋', '铁鐵', '银銀', '镜鏡', '长長', '闪閃', '阁閣',
+    '阅閱', '际際', '随隨', '隐隱', '电電', '雾霧', '静靜', '响響', '页頁', '顶頂',
+    '顺順', '须須', '预預', '领領', '频頻', '题題', '额額', '颜顏', '类類', '顾顧',
+    '显顯', '饮飲', '饭飯', '饰飾', '馆館', '马馬', '驱驅', '验驗', '体體', '闹鬧',
+    '郁鬱', '鲜鮮', '鲸鯨', '鸣鳴', '鸦鴉', '鸭鴨', '鸿鴻', '鸽鴿', '鹅鵝', '鹏鵬',
+    '鹤鶴', '鹰鷹', '丽麗', '麦麥', '黄黃', '齐齊', '齿齒', '龄齡', '龟龜', '伦倫',
+    '刘劉', '张張', '学學', '荣榮', '陈陳', '邓鄧', '许許', '谦謙', '杨楊', '钰鈺',
+    '莹瑩', '苏蘇', '联聯', '谭譚', '咏詠', '罗羅', '卢盧', '赵趙', '传傳', '郑鄭',
+    '恒恆', '费費', '驹駒', '宝寶', '滚滾', '辑輯', '录錄', '专專', '怀懷', '剧劇',
+    '场場', '视視', '动動', '画畫', '戏戲', '钢鋼', '萨薩', '团團', '现現', '实實',
+    '买買', '卖賣', '东東', '书書', '写寫', '归歸', '变變', '弯彎', '当當', '战戰',
+    '拥擁', '择擇', '摇搖', '摆擺', '携攜', '敌敵', '数數', '昼晝', '晓曉', '杀殺',
+    '极極', '桥橋', '档檔', '样樣', '检檢', '楼樓', '气氣', '决決', '浅淺', '济濟',
+    '满滿', '灭滅', '灵靈', '热熱', '烧燒', '牵牽', '犹猶', '狱獄', '环環', '产產',
+    '异異', '疯瘋', '痴癡', '尽盡', '盘盤', '众眾', '睁睜', '礼禮', '祸禍', '禅禪',
+    '种種', '积積', '称稱', '稳穩', '穷窮', '竞競', '笔筆', '笼籠', '简簡', '节節',
+    '苍蒼', '荡蕩', '药藥', '莲蓮', '获獲', '营營', '艺藝', '虚虛', '号號', '蚀蝕',
+    '装裝', '补補', '袭襲', '观觀', '览覽', '触觸', '词詞', '诗詩', '话話', '认認',
+    '设設', '访訪', '证證', '评評', '诉訴', '诚誠', '误誤', '请請', '诺諾', '读讀',
+    '课課', '调調', '谈談', '谋謀', '谢謝', '谣謠', '谱譜', '贝貝', '负負', '财財',
+    '贤賢', '质質', '贵貴', '贴貼', '贺賀', '贼賊', '资資', '赋賦', '赏賞', '赔賠',
+    '赖賴', '赞贊', '赠贈', '赢贏', '跃躍', '踪蹤', '软軟', '较較', '辅輔', '辆輛',
+    '输輸', '辞辭', '辽遼', '迁遷', '迈邁', '运運', '进進', '违違', '连連', '迟遲',
+    '迹跡', '逊遜', '递遞', '遥遙', '邻鄰', '酿釀', '针針', '钉釘', '钟鐘', '钦欽',
+    '钩鉤', '钮鈕', '钱錢', '钻鑽', '铃鈴', '铜銅', '铭銘', '锁鎖', '锐銳', '锡錫',
+    '锦錦', '键鍵', '镇鎮', '闭閉', '闯闖', '闲閒', '闷悶', '闻聞', '阔闊', '队隊',
+    '阵陣', '阶階', '陆陸', '险險', '雏雛', '韦韋', '韩韓', '韵韻', '项項', '顽頑',
+    '顿頓', '颁頒', '颂頌', '颇頗', '颈頸', '颗顆', '颠顛', '饥饑', '饱飽', '饶饒',
+    '驭馭', '驯馴', '驰馳', '驳駁', '驻駐', '驼駝', '驾駕', '驿驛', '骄驕', '骤驟',
+    '鲁魯', '鲤鯉', '党黨',
+)
+_CJK_S2T_TABLE = str.maketrans({p[0]: p[1] for p in _CJK_ST_PAIRS})
+_CJK_T2S_TABLE = str.maketrans({p[1]: p[0] for p in _CJK_ST_PAIRS})
+
+
+def to_traditional_query(text: str) -> str:
+    return str(text or '').translate(_CJK_S2T_TABLE)
+
+
+def to_simplified_query(text: str) -> str:
+    return str(text or '').translate(_CJK_T2S_TABLE)
+
+
+def query_cjk_fallback(query: str) -> str:
+    """Return opposite-script Chinese variant for zero-hit NAS search fallback, or '' if unchanged."""
+    q = str(query or '').strip()
+    if not q:
+        return ''
+    trad = to_traditional_query(q)
+    if trad != q:
+        return trad
+    simp = to_simplified_query(q)
+    if simp != q:
+        return simp
+    return ''
+
+
 def search_songs(cfg: object, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0, *, source: str | None = None) -> list[dict]:
     tracks, _ = search_songs_checked(cfg, query, limit, offset, timeout, source=source)
     return tracks
@@ -921,7 +989,22 @@ def search_songs_checked(cfg: object, query: str, limit: int = 30, offset: int =
     except Exception as exc:
         return [], str(exc)
     s3 = sr.get('searchResult3') if isinstance(sr.get('searchResult3'), dict) else {}
-    return _song_list_from(s3.get('song'), str(pub['name'])), None
+    tracks = _song_list_from(s3.get('song'), str(pub['name']))
+    if not tracks and off == 0:
+        alt_q = query_cjk_fallback(q)
+        if alt_q:
+            try:
+                sr2 = _api_get_json(
+                    sub,
+                    'search3',
+                    {'query': alt_q, 'songCount': lim, 'songOffset': 0, 'artistCount': 0, 'albumCount': 0},
+                    timeout=min(float(timeout or 5.0), 4.0),
+                )
+                s3_alt = sr2.get('searchResult3') if isinstance(sr2.get('searchResult3'), dict) else {}
+                tracks = _song_list_from(s3_alt.get('song'), str(pub['name']))
+            except Exception:
+                pass
+    return tracks, None
 
 
 _INLINE_LRC_TAG_RE = re.compile(r'<\d+:\d+(?:[.:]\d+)?>')

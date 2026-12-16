@@ -1251,7 +1251,11 @@ _NORM_RE = re.compile(r"[\s\-_·・.,，。!！?？'\"“”‘’()（）\[\]�
 
 
 def _norm(text: str) -> str:
-    return _NORM_RE.sub('', unicodedata.normalize('NFKC', text).lower())
+    s = unicodedata.normalize('NFKC', text).lower()
+    ss = _subsonic_helpers()
+    if hasattr(ss, 'to_simplified_query'):
+        s = ss.to_simplified_query(s)
+    return _NORM_RE.sub('', s)
 
 
 def _search(idx: _Index, query: str) -> list[_Track]:

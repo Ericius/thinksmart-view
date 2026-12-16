@@ -9225,9 +9225,12 @@ class QQMusicEngine:
                 '-http_proxy', '', '-rw_timeout', '30000000',      # a NAS disk may have to spin up first
                 '-reconnect', '1', '-reconnect_streamed', '1',
                 '-reconnect_on_network_error', '1', '-reconnect_delay_max', '3',
+                '-short_seek_size', '262144',
                 '-protocol_whitelist', 'http,tcp', '-format_whitelist', _NAS_AUDIO_FORMATS,
                 '-probesize', '1048576', '-analyzeduration', '500000',
             ])
+            if input_seek > 0 and cue_duration <= 0:
+                cmd.extend(['-fflags', '+fastseek'])
         else:
             hdrs = {} if is_subsonic else (track.get('headers') or {})
             if hdrs:
@@ -9323,7 +9326,7 @@ class QQMusicEngine:
                     alarm_ring = bool(getattr(self, 'alarm_ringing', False))
                     is_paused = user_paused or ducked or study_duck or alarm_ring
                     if user_paused:
-                        idle_pause_lim = 3.0 if track.get('is_local') else (8.0 if track.get('is_live') else 45.0)
+                        idle_pause_lim = 3.0 if track.get('is_local') else (8.0 if track.get('is_live') else (180.0 if is_subsonic else 45.0))
                         if pause_started is None:
                             pause_started = time.monotonic()
                         elif time.monotonic() - pause_started >= idle_pause_lim:
@@ -10807,8 +10810,8 @@ def make_app(ctrl_pool=None) -> web.Application:
             loc_coro = loop.run_in_executor(None, search_local, q_raw, min(8, limit))
             sub_coros = [
                 asyncio.wait_for(
-                    loop.run_in_executor(nas_io, subsonic.search_songs, src_cfgs[s], q_raw, per_src_lim, 0, 2.8),
-                    timeout=3.0,
+                    loop.run_in_executor(nas_io, subsonic.search_songs, src_cfgs[s], q_raw, per_src_lim, 0, 5.5),
+                    timeout=6.0,
                 )
                 for s in active_srcs
             ]
@@ -10818,9 +10821,11 @@ def make_app(ctrl_pool=None) -> web.Application:
             tracks_loc = loc_res[:6] if isinstance(loc_res, list) else []
             tracks_sub = []
             per_take = 10 if len(active_srcs) == 1 else 6
-            for sr in sub_res_list:
+            for s_id, sr in zip(active_srcs, sub_res_list):
                 if isinstance(sr, list):
                     tracks_sub.extend(sr[:per_take])
+                elif isinstance(sr, Exception):
+                    log.warning('NAS search in all-source skipped (%s): %s', s_id, type(sr).__name__)
             tracks = tracks_loc + tracks_sub[:12] + tracks_qq
         else:
             tracks = await qq_coro
