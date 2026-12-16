@@ -103,6 +103,8 @@ _IO_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_pref
 atexit.register(_IO_POOL.shutdown, False)
 _PHOTO_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='home-photo')
 atexit.register(_PHOTO_POOL.shutdown, False)
+_PHOTO_BG_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix='home-photo-bg')
+atexit.register(_PHOTO_BG_POOL.shutdown, False)
 
 LOG = logging.getLogger('home')
 PORT = 8095
@@ -4973,16 +4975,18 @@ def make_app(inbox=None, countdowns=None):
         w_city = get_config_city()
         h_theme = get_config_home_theme()
         theme_sig = (str(h_theme.get('active') or 'classic'), tuple(h_theme.get('dock_order') or ()))
-        ph_sum = _photos_summary_fast()
-        ph_cmd_fresh = bool(photo_cmd_box['seq'] > 0 and (time.monotonic() - photo_cmd_box['at']) < 12.0)
+        ph_on = _plg_on('photos')
+        ph_sum = await _photos_summary_fast_async() if ph_on else {'count': 0, 'rev': 0, 'fit_mode': 'collage', 'interval': 15, 'active_album': ''}
+        ph_cmd_fresh = bool(ph_on and photo_cmd_box['seq'] > 0 and (time.monotonic() - photo_cmd_box['at']) < 12.0)
         ph_out = {
             **ph_sum,
-            'cmd_seq': photo_cmd_box['seq'],
+            'enabled': ph_on,
+            'cmd_seq': photo_cmd_box['seq'] if ph_on else 0,
             'cmd_action': photo_cmd_box['action'] if ph_cmd_fresh else '',
             'cmd_album': photo_cmd_box['album'] if ph_cmd_fresh else '',
             'cmd_fresh': ph_cmd_fresh,
         }
-        ph_sig = (ph_sum['count'], ph_sum['rev'], ph_sum['fit_mode'], ph_sum['interval'], ph_sum['active_album'], photo_cmd_box['seq'], ph_cmd_fresh)
+        ph_sig = (ph_on, ph_sum['count'], ph_sum['rev'], ph_sum['fit_mode'], ph_sum['interval'], ph_sum['active_album'], ph_out['cmd_seq'], ph_cmd_fresh)
         if checkin_memo['data'] is None:
             await _io(_load_checkins)
         chk_sum = _checkins_summary(now_dt)
@@ -5848,7 +5852,7 @@ def make_app(inbox=None, countdowns=None):
         return await _muse_fwd_post(request, '/api/muse/call/start', {}, 20.0)
 
     async def muse_call_stop_api(request):
-        return await _muse_fwd_post(request, '/api/muse/call/stop', {}, 10.0)
+        return await _muse_fwd_post(request, '/api/muse/call/stop', {}, 18.0)
 
     async def muse_call_mute_api(request):
         if not _plg_on('muse'):
@@ -5894,9 +5898,10 @@ def make_app(inbox=None, countdowns=None):
         cd_fresh = countdowns.is_open_ui_fresh()
         cd_cseq = countdowns.close_ui_seq
         cd_cfresh = countdowns.is_close_ui_fresh()
-        ph_seq = int(photo_cmd_box['seq'])
-        ph_act = str(photo_cmd_box['action'])
-        ph_fresh = bool(ph_seq > 0 and (time.monotonic() - photo_cmd_box['at']) < 15.0)
+        ph_on = _plg_on('photos')
+        ph_seq = int(photo_cmd_box['seq']) if ph_on else 0
+        ph_act = str(photo_cmd_box['action']) if ph_on else ''
+        ph_fresh = bool(ph_on and ph_seq > 0 and (time.monotonic() - photo_cmd_box['at']) < 15.0)
         tw = await _tutor_wake_token_async()
         return _memo_resp(request, inbox_memo, (inbox.version, cd_seq, cd_fresh, cd_cseq, cd_cfresh, ph_seq, ph_act, ph_fresh, tw),
                           lambda: (lambda u: {'count': len(u), 'unread': u[:5], 'cd_open_seq': cd_seq, 'cd_open_fresh': cd_fresh, 'cd_close_seq': cd_cseq, 'cd_close_fresh': cd_cfresh, 'photo_cmd_seq': ph_seq, 'photo_cmd_action': ph_act, 'photo_cmd_fresh': ph_fresh, 'tutor_wake': tw})(inbox.unread()), 4)
@@ -9229,7 +9234,7 @@ def make_app(inbox=None, countdowns=None):
     photo_sum_memo = {'sig': None, 'val': {'count': 0, 'rev': 1, 'fit_mode': 'collage', 'interval': 15, 'active_album': ''}}
     photo_cmd_box = {'seq': 0, 'action': '', 'album': '', 'at': 0.0}
 
-    def _photos_summary_fast():
+    async def _photos_summary_fast_async():
         if _ts_photos is None:
             return dict(photo_sum_memo['val'])
         idx_p = _ts_photos.photos_root(STATE) / 'index.json'
@@ -9240,12 +9245,14 @@ def make_app(inbox=None, countdowns=None):
             sig = None
         if sig == photo_sum_memo['sig'] and photo_sum_memo['val'] is not None:
             return dict(photo_sum_memo['val'])
-        val = _ts_photos.state_summary(STATE)
+        val = await _io(lambda: _ts_photos.state_summary(STATE))
         photo_sum_memo['sig'] = sig
         photo_sum_memo['val'] = val
         return dict(val)
 
     async def get_photos_playback(request):
+        if not _plg_on('photos'):
+            return _plg_off_resp('电子相框插件已关闭')
         if _ts_photos is None:
             return web.json_response({'ok': False, 'error': '电子相框模块未安装', 'photos': [], 'albums': []}, status=503)
         alb = (request.query.get('album') or '').strip()[:32]
@@ -9255,13 +9262,27 @@ def make_app(inbox=None, countdowns=None):
     async def _photo_io(fn):
         return await asyncio.get_running_loop().run_in_executor(_PHOTO_POOL, fn)
 
+    async def _photo_bg_io(fn):
+        return await asyncio.get_running_loop().run_in_executor(_PHOTO_BG_POOL, fn)
+
     async def get_photo_file(request):
-        if _ts_photos is None:
+        if not _plg_on('photos') or _ts_photos is None:
             raise web.HTTPNotFound()
         pid = request.match_info.get('id', '')
         thumb = request.query.get('thumb') == '1' or request.query.get('size') == 'thumb'
+        local_fp = _ts_photos.resolve_photo_file(pid, thumb=thumb, home_state=STATE)
+        inm = request.headers.get('If-None-Match')
+        if local_fp is not None and inm:
+            try:
+                st = local_fp.stat()
+                loc_etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+                if etag_matches(inm, loc_etag):
+                    return web.Response(status=304, headers={'ETag': loc_etag, 'Cache-Control': 'public, max-age=86400, immutable'})
+            except OSError:
+                pass
+        runner = _io if local_fp is not None else _photo_io
         try:
-            loaded = await _photo_io(lambda: _ts_photos.load_photo_media(pid, thumb=thumb, home_state=STATE))
+            loaded = await runner(lambda: _ts_photos.load_photo_media(pid, thumb=thumb, home_state=STATE))
         except _ts_photos.PhotoError as e:
             return web.Response(status=e.status, text=e.message)
         except Exception:
@@ -9291,6 +9312,8 @@ def make_app(inbox=None, countdowns=None):
         return web.Response(body=raw, content_type='image/webp', headers=hdrs)
 
     async def post_photo_prefetch(request):
+        if not _plg_on('photos'):
+            return _plg_off_resp('电子相框插件已关闭')
         if _ts_photos is None:
             return web.json_response({'ok': False, 'error': '电子相框模块未安装'}, status=503)
         body = await body_of(request, 4096)
@@ -9305,6 +9328,8 @@ def make_app(inbox=None, countdowns=None):
         return web.json_response(res, headers={'Cache-Control': 'no-cache'})
 
     async def post_photo_favorite(request):
+        if not _plg_on('photos'):
+            return _plg_off_resp('电子相框插件已关闭')
         if _ts_photos is None:
             return web.json_response({'ok': False, 'error': '电子相框模块未安装'}, status=503)
         body = await body_of(request, 2048)
@@ -9318,6 +9343,8 @@ def make_app(inbox=None, countdowns=None):
         return web.json_response({'ok': True, 'id': pid, 'favorite': fav, 'rev': res.get('rev')})
 
     async def post_photo_hide(request):
+        if not _plg_on('photos'):
+            return _plg_off_resp('电子相框插件已关闭')
         if _ts_photos is None:
             return web.json_response({'ok': False, 'error': '电子相框模块未安装'}, status=503)
         body = await body_of(request, 2048)
@@ -9331,6 +9358,8 @@ def make_app(inbox=None, countdowns=None):
         return web.json_response({'ok': True, 'id': pid, 'hidden': hid, 'rev': res.get('rev')})
 
     async def post_photo_settings(request):
+        if not _plg_on('photos'):
+            return _plg_off_resp('电子相框插件已关闭')
         if _ts_photos is None:
             return web.json_response({'ok': False, 'error': '电子相框模块未安装'}, status=503)
         body = await body_of(request, 4096)
@@ -9343,6 +9372,8 @@ def make_app(inbox=None, countdowns=None):
 
     async def post_photo_tool(request):
         internal(request)
+        if not _plg_on('photos'):
+            return web.json_response({'ok': False, 'disabled': True, 'text': '电子相框插件已在「设置 → 插件中心」关闭，如需使用请先在设置或管理后台重新开启。'})
         if _ts_photos is None:
             return web.json_response({'ok': False, 'text': '电子相框模块还没有安装'})
         body = await body_of(request, 4096)
@@ -9369,25 +9400,29 @@ def make_app(inbox=None, countdowns=None):
             alb_names = '、'.join(a['name'] for a in albums if a.get('count', 0) > 0) or '家庭相册'
             return web.json_response({'ok': True, 'text': f'电子相框里共有 {vis_cnt} 张照片，包含相册：{alb_names}。'})
 
-        chosen_album = ''
+        chosen_album = str((lib.get('settings') or {}).get('active_album') or '') if act == 'open' else ''
         chosen_label = ''
         if act == 'album' or (act == 'open' and alb_q):
-            if alb_q in ('全部', '所有', 'all', ''):
+            alb_low = alb_q.lower()
+            if alb_low in ('全部', '所有', 'all', ''):
                 chosen_album = ''
                 chosen_label = '全部照片'
-            elif alb_q in ('收藏', '精选', '喜欢', '我的收藏', '__fav__', 'fav'):
+            elif alb_low in ('收藏', '精选', '喜欢', '我的收藏', '__fav__', 'fav'):
                 chosen_album = '__fav__'
                 chosen_label = '精选收藏'
             else:
-                match = next((a for a in albums if a['id'] == alb_q or a['name'] == alb_q), None)
+                match = next((a for a in albums if str(a['id']).lower() == alb_low or str(a['name']).lower() == alb_low), None)
                 if match is None:
-                    match = next((a for a in albums if alb_q in a['name']), None)
+                    match = next((a for a in albums if alb_low in str(a['name']).lower()), None)
                 if match is None:
                     avail = '、'.join(a['name'] for a in albums) or '家庭相册'
                     return web.json_response({'ok': False, 'text': f'没有找到叫「{alb_q}」的相册，目前有：{avail}。'})
                 chosen_album = match['id']
                 chosen_label = match['name']
-            await _io(lambda: _ts_photos.update_settings({'active_album': chosen_album}, home_state=STATE))
+            try:
+                await _io(lambda: _ts_photos.update_settings({'active_album': chosen_album}, home_state=STATE))
+            except _ts_photos.PhotoError as e:
+                return web.json_response({'ok': False, 'text': e.message}, status=e.status)
 
         if act not in ('open', 'close', 'next', 'prev', 'pause', 'resume', 'album'):
             return web.json_response({'ok': False, 'text': f'不支持的相框操作：{raw_act}'}, status=400)
@@ -9422,37 +9457,37 @@ def make_app(inbox=None, countdowns=None):
             return
         async def _nas_loop():
             await asyncio.sleep(10.0)
-            # 1. Boot maintenance: re-optimize any oversized local photos & ingest dropped raw files in photos/import/
-            with contextlib.suppress(Exception):
-                opt = await _photo_io(lambda: _ts_photos.optimize_existing_local_photos(STATE))
-                if opt.get('optimized'):
-                    _forget_state()
-            with contextlib.suppress(Exception):
-                imp0 = await _photo_io(lambda: _ts_photos.ingest_local_inbox(STATE))
-                if imp0.get('imported'):
-                    _forget_state()
+            did_boot_opt = False
             last_nas_check = 0.0
             while True:
-                # 2. Ultra-lightweight 30s watcher: any raw image copied to photos/import/ or photos/ is auto-oriented & compressed to native WebP
-                with contextlib.suppress(Exception):
-                    if _ts_photos.has_local_inbox_files(STATE):
-                        imp = await _photo_io(lambda: _ts_photos.ingest_local_inbox(STATE))
-                        if imp.get('imported'):
-                            _forget_state()
-                # 3. Scheduled NAS auto-sync check every 10 minutes
-                now_m = time.monotonic()
-                if (now_m - last_nas_check) >= 600.0:
-                    last_nas_check = now_m
-                    with contextlib.suppress(Exception):
-                        lib = await _photo_io(lambda: _ts_photos.list_library(STATE, redact_nas=False))
-                        nas = lib.get('nas') or {}
-                        hrs = int(nas.get('auto_sync_hours') or 0)
-                        if nas.get('host') and hrs > 0:
-                            last_at = int(nas.get('last_sync_at') or 0)
-                            interval_s = 1800 if nas.get('last_sync_ok') is False else (hrs * 3600)
-                            if (time.time() - last_at) >= interval_s:
-                                await _photo_io(lambda: _ts_photos.sync_nas_blocking(STATE))
+                if _plg_on('photos'):
+                    if not did_boot_opt:
+                        did_boot_opt = True
+                        # 1. Boot maintenance: re-optimize any oversized local photos once
+                        with contextlib.suppress(Exception):
+                            opt = await _photo_bg_io(lambda: _ts_photos.optimize_existing_local_photos(STATE))
+                            if opt.get('optimized'):
                                 _forget_state()
+                    # 2. Ultra-lightweight 30s watcher: any raw image copied to photos/import/ or photos/ is auto-oriented & compressed to native WebP
+                    with contextlib.suppress(Exception):
+                        if _ts_photos.has_local_inbox_files(STATE):
+                            imp = await _photo_bg_io(lambda: _ts_photos.ingest_local_inbox(STATE))
+                            if imp.get('imported'):
+                                _forget_state()
+                    # 3. Scheduled NAS auto-sync check every 10 minutes
+                    now_m = time.monotonic()
+                    if (now_m - last_nas_check) >= 600.0:
+                        last_nas_check = now_m
+                        with contextlib.suppress(Exception):
+                            lib = await _photo_bg_io(lambda: _ts_photos.list_library(STATE, redact_nas=False))
+                            nas = lib.get('nas') or {}
+                            hrs = int(nas.get('auto_sync_hours') or 0)
+                            if nas.get('enabled') and nas.get('host') and hrs > 0:
+                                last_at = int(nas.get('last_sync_at') or 0)
+                                interval_s = 1800 if nas.get('last_sync_ok') is False else (hrs * 3600)
+                                if (time.time() - last_at) >= interval_s:
+                                    await _photo_bg_io(lambda: _ts_photos.sync_nas_blocking(STATE))
+                                    _forget_state()
                 await asyncio.sleep(30.0)
         nas_auto_task['t'] = asyncio.create_task(_nas_loop())
 

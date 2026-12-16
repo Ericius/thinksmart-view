@@ -673,7 +673,7 @@
         } else if (phSeq > lastPhotoCmdSeq) {
           lastPhotoCmdSeq = phSeq;
           const phAct = String(j?.photo_cmd_action || '');
-          if (isXZ && j?.photo_cmd_fresh && !document.body.classList.contains('ringing') && (phAct === 'open' || phAct === 'next' || phAct === 'prev')) {
+          if (isXZ && pluginOn('photos') && j?.photo_cmd_fresh && !document.body.classList.contains('ringing') && (phAct === 'open' || phAct === 'next' || phAct === 'prev')) {
             if (typeof window.__tsWakeSaver === 'function') window.__tsWakeSaver();
             closeBrightness(false);
             forceCloseSheets();
@@ -849,7 +849,14 @@
     + `<span class="vp-acts"><button type="button" class="vp-btn vp-exp" id="tsVpExpand" aria-label="看对话">${VP_EXPAND}</button><button type="button" class="vp-btn vp-stop" id="tsVpStop" aria-label="停下">${VP_STOP}</button></span>`;
   document.body.appendChild(voicePill);
   const voicePillTxt = $('tsVoicePillTxt');
-  let vcShown = false, tutorAudioPausedForVoice = false, vcTool = () => '', vcSync = () => {};   // 卡片那段在后面，先留好钩子
+  let vcShown = false, musePageOpen = false, tutorAudioPausedForVoice = false, vcTool = () => '', vcSync = () => {};   // 卡片那段在后面，先留好钩子
+  window.__tsSetMusePageOpen = on => {
+    const next = !!on;
+    if (next !== musePageOpen) {
+      musePageOpen = next;
+      syncVoicePill();
+    }
+  };
   const isRecognising = () => { try { return !!(typeof ui !== 'undefined' && ui.status && ui.status.recognising); } catch (e) { return false; } };
   const isWakeSilent = () => { try { return !!((typeof ui !== 'undefined' && ui.status && ui.status.wake_silent) || window.__tsUi?.status?.wake_silent); } catch (e) { return false; } };
   const isMuseRoute = () => { try { return ((typeof ui !== 'undefined' && ui.status && ui.status.active_route) || window.__tsUi?.status?.active_route) === 'muse'; } catch (e) { return false; } };
@@ -886,7 +893,8 @@
     } else {
       tutorAudioPausedForVoice = false;
     }
-    const lbl = !vcShown && !ringing ? voiceStateText(st) : '';
+    const hideForMusePage = musePageOpen && isHomeActiveView() && (isMuseCall() || isMuseRoute());
+    const lbl = !vcShown && !ringing && !hideForMusePage ? voiceStateText(st) : '';
     if (lbl) {
       if (voicePill.dataset.st !== st) voicePill.dataset.st = st;
       if (voicePillTxt.textContent !== lbl) voicePillTxt.textContent = lbl;
@@ -914,10 +922,17 @@
     fetch(st === 'speaking' || st === 'thinking' ? '/api/abort' : '/api/end', { method: 'POST' }).catch(() => {});
   }
   const openChat = () => openUnifiedSettings('chat');   // 看全部对话：设置里的「对话」
-  $('tsVpExpand').onclick = e => { e.stopPropagation(); openChat(); };
+  $('tsVpExpand').onclick = e => {
+    e.stopPropagation();
+    if (isMuseCall() || isMuseRoute()) {
+      if (typeof window.__tsOpenHomeMuse === 'function') window.__tsOpenHomeMuse();
+    } else {
+      openChat();
+    }
+  };
   $('tsVpStop').onclick = e => { e.stopPropagation(); stopVoice(); };
   voicePill.onclick = () => {
-    if (isMuseCall()) {
+    if (isMuseCall() || isMuseRoute()) {
       if (typeof window.__tsOpenHomeMuse === 'function') window.__tsOpenHomeMuse();
       return;
     }
@@ -1198,6 +1213,7 @@
       root.classList.add('ts-sub');
       syncSubOpaque(true);
       apply();
+      if (typeof window.__tsSyncScreensaver === 'function') window.__tsSyncScreensaver();
       syncSubVis(entry, true, true);
       if (entry.pendingCmd) {
         const cmdToSend = entry.pendingCmd; entry.pendingCmd = '';
@@ -1210,6 +1226,7 @@
     subLabelEl.textContent = u.port === '8091' ? '正在打开 QQ音乐' : (u.port === '8096' ? '正在打开 AI讲题' : '正在连接服务器');
     root.classList.add('ts-sub');
     apply();
+    if (typeof window.__tsSyncScreensaver === 'function') window.__tsSyncScreensaver();
     if (!entry.loading) {
       entry.loading = true;
       entry.startedAt = Date.now();
@@ -1596,7 +1613,7 @@
     else if (p === 'timer') window.__tsOpenHomeFocus();
     else if (p === 'sleep') window.__tsOpenHomeSleep();
     else if (p === 'muse') window.__tsOpenHomeMuse();
-    else if (p === 'photos') window.__tsOpenHomePhotos();
+    else if (p === 'photos') { if (pluginOn('photos')) window.__tsOpenHomePhotos(); }
   };
   window.__tsOpenHomePanel = payload => {
     window.__tsGoHome();
@@ -1617,7 +1634,7 @@
   window.__tsOpenHomeMessages = () => window.__tsOpenHomePanel({ openMessages: true });
   window.__tsOpenHomeCheckins = () => window.__tsOpenHomePanel({ openCheckins: true });
   window.__tsOpenHomeMuse = () => window.__tsOpenHomePanel({ openMuse: true });
-  window.__tsOpenHomePhotos = () => window.__tsOpenHomePanel({ openPhotos: true });
+  window.__tsOpenHomePhotos = () => { if (pluginOn('photos')) window.__tsOpenHomePanel({ openPhotos: true }); };
 
   let bootRetryTimer = 0, bootDeadline = 0, bootCycles = 0;
   frame.addEventListener('load', () => {
@@ -1631,6 +1648,7 @@
   function loadHome() {
     homeOk = false;
     lastHomeVis = null;
+    if (typeof window.__tsSaverHold === 'function') window.__tsSaverHold({});
     bootCycles++;
     bootDeadline = Date.now() + 14000;
     if (bootCycles === 1) {   // a plain cover for the first seconds; after that the base page's clock shows while we retry
@@ -1755,6 +1773,7 @@
   const sheetObs = new MutationObserver(() => {
     apply();
     if (typeof syncXzTick === 'function') syncXzTick();
+    if (typeof window.__tsSyncScreensaver === 'function') window.__tsSyncScreensaver();
   });
   const bindSheetObs = () => {
     for (const el of [getSettings(), getWifi(), $('sheet')]) {
@@ -2465,7 +2484,7 @@
     }
   });
   function syncVoiceCard() {
-    if (isMuseCall()) { const wasShown = vcShown; vcShow(false); syncVoicePill(); if (!wasShown) syncNotice(); return; }
+    if (isMuseCall() || (isBusy() && isMuseRoute())) { const wasShown = vcShown; vcShow(false); syncVoicePill(); if (!wasShown) syncNotice(); return; }
     const busy = isBusy(), st = document.body.dataset.state || 'idle';
     const want = !saverShown && !document.body.classList.contains('ringing') && !!xzBox && !chatOpen() && (busy || !sheetOpen());
     if (!want) { const wasShown = vcShown; vcShow(false); syncVoicePill(); if (!wasShown) syncNotice(); return; }
@@ -2772,7 +2791,7 @@
   const svPad = n => String(n).padStart(2, '0');
   let svPhase = 'awake', svPrevPhase = 'awake', svNight = false, svIsPreview = false, svStyleOverride = '', svTickT = 0, svPillT = 0, svSwallowUntil = 0, svLocalWakeUntil = 0;
   window.__tsIsBlankPhase = () => svPhase === 'blank';
-  let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false, muse: false };
+  let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false, muse: false, photo: false };
   let svLastShiftKey = '', svCounting = false, svAskedAt = 0, svPtr = null, svGuardT = 0, svShield = false;
   let svHoldWanted = false, svHoldConfirmed = false, svHoldPending = false, svHoldRetry = 0;
 
@@ -2781,13 +2800,18 @@
     return raw && typeof raw === 'object' ? raw : { enabled: true, minutes: 2, style: 'flip', night_skip: true };
   };
   const SV_STYLES = ['classic', 'flip', 'photo', 'black'];
+  const svAvailStyles = () => (pluginOn('photos') ? SV_STYLES : ['classic', 'flip', 'black']);
   const SV_LABELS = { classic: '大时钟', flip: '翻页时钟', photo: '电子相框', black: '纯黑' };
   const svPhotoBox = $('tsSvPhoto'), svpA = $('tsSvpA'), svpB = $('tsSvpB'), svpHud = $('tsSvpHud');
   const svpCl = $('tsSvpCl'), svpTime = $('tsSvpTime'), svpDate = $('tsSvpDate'), svpWx = $('tsSvpWx');
   const svpNt = $('tsSvpNt'), svpCap = $('tsSvpCap'), svpSub = $('tsSvpSub');
-  let svpPhotos = [], svpAlbums = [], svpSlides = [], svpIdx = 0, svpSlot = 0, svpTimer = 0, svpClearT = 0, svpGen = 0, svpStep = 0, svpActive = false;
+  let svpPhotos = [], svpAlbums = [], svpSlides = [], svpIdx = 0, svpSlot = 0, svpTimer = 0, svpClearT = 0, svpGen = 0, svpStep = 0, svpActive = false, svpRetryAfter = 0;
   let svpCfg = { interval: 15, order: 'shuffle', fit_mode: 'collage', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
-  const svpUrl = id => `${HOME}/api/home/photos/file/${encodeURIComponent(id)}`;
+  const svpUrl = p => {
+    const id = (p && typeof p === 'object') ? p.id : p;
+    const base = `${HOME}/api/home/photos/file/${encodeURIComponent(id)}`;
+    return (p && typeof p === 'object' && !p.remote && p.size_bytes) ? `${base}?v=${encodeURIComponent(p.size_bytes)}` : base;
+  };
   const svpPreload = url => new Promise(res => { const im = new Image(); im.onload = () => res({ ok: true, w: im.naturalWidth || 0, h: im.naturalHeight || 0 }); im.onerror = () => res({ ok: false, w: 0, h: 0 }); im.src = url; });
   const svpBgCss = bgc => `background:radial-gradient(ellipse at 50% 45%,${nEsc(bgc)} 0%,#0b0d14 78%,#06080d 100%)`;
   function svpCollectRemoteIds(startIdx, maxCount = 5) {
@@ -2872,6 +2896,7 @@
     clearTimeout(svpClearT); svpClearT = 0;
     svpGen++;
     svpActive = false;
+    svpRetryAfter = 0;
     if (clearDom) {
       if (svpA) { svpA.innerHTML = ''; svpA.className = 'ts-svp-layer'; }
       if (svpB) { svpB.innerHTML = ''; svpB.className = 'ts-svp-layer'; }
@@ -2901,7 +2926,7 @@
     if (svPhotoBox) svPhotoBox.classList.toggle('kb', !!svpCfg.ken_burns);
     svpIdx = ((index % svpSlides.length) + svpSlides.length) % svpSlides.length;
     const sl = svpSlides[svpIdx], gen = ++svpGen;
-    const urls = sl.items.map(p => svpUrl(p.id));
+    const urls = sl.items.map(p => svpUrl(p));
     const resList = await Promise.all(urls.map(svpPreload));
     if (gen !== svpGen || !saverShown || svStyleNow() !== 'photo' || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) return;
     let learnedOri = false;
@@ -2917,7 +2942,12 @@
     const okPairs = sl.items.map((p, i) => ({ p, u: urls[i], ok: !!(resList[i] && resList[i].ok) })).filter(x => x.ok);
     if (!okPairs.length) {
       if (svpSlides.length > 1 && skipTry < Math.min(4, svpSlides.length - 1)) return svpShow(svpIdx + 1, skipTry + 1);
+      svpActive = false;
+      svpRetryAfter = Date.now() + 30000;
       svEl.classList.remove('has-photos');
+      if (saverShown && svStyleNow() === 'photo' && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
+        svpTimer = setTimeout(() => { svpTimer = 0; svpStart(true); }, 30000);
+      }
       return;
     }
     const ns = svpSlot ? 0 : 1, inEl = ns ? svpB : svpA, outEl = ns ? svpA : svpB;
@@ -2960,13 +2990,18 @@
     svpStep++;
     if (svpSlides.length > 1) {
       if (svpStep === 1 || svpStep % 2 === 0) svpPrefetch(svpIdx + 1, false);
-      svpSlides[(svpIdx + 1) % svpSlides.length].items.forEach(p => { if (!p.remote) svpPreload(svpUrl(p.id)); });
+      svpSlides[(svpIdx + 1) % svpSlides.length].items.forEach(p => { if (!p.remote) svpPreload(svpUrl(p)); });
     }
     if (svpSlides.length > 1 && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
       svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000);
     }
   }
   async function svpStart(forceReload = false) {
+    if (!pluginOn('photos')) {
+      svpStop(true);
+      svEl.classList.remove('has-photos');
+      return;
+    }
     if (!forceReload && svpActive && svpSlides.length) {
       svEl.classList.add('has-photos');
       svpUpdateHud(new Date());
@@ -2975,13 +3010,18 @@
       }
       return;
     }
+    if (forceReload) svpRetryAfter = 0;
     svpActive = true;
     const gen = ++svpGen;
     try {
       const r = await fetch(`${HOME}/api/home/photos`, { cache: 'no-store' });
-      if (!r || !r.ok || typeof r.json !== 'function') { svpActive = false; return; }
+      if (!r || !r.ok || typeof r.json !== 'function') {
+        if (gen === svpGen) { svpActive = false; svpRetryAfter = Date.now() + 30000; }
+        return;
+      }
       const d = await r.json();
-      if (!d || !d.ok || gen !== svpGen) { svpActive = false; return; }
+      if (gen !== svpGen) return;
+      if (!d || !d.ok) { svpActive = false; svpRetryAfter = Date.now() + 30000; return; }
       svpPhotos = Array.isArray(d.photos) ? d.photos : [];
       svpAlbums = Array.isArray(d.albums) ? d.albums : [];
       if (d.settings && typeof d.settings === 'object') svpCfg = Object.assign(svpCfg, d.settings);
@@ -2991,17 +3031,22 @@
       if (svpPhotos.some(p => p.remote)) svpPrefetch(0, false);
       svpUpdateHud(new Date());
       if (svpSlides.length) {
+        svpRetryAfter = 0;
         svEl.classList.add('has-photos');
         svpShow(0);
       } else {
         svpActive = false;
+        svpRetryAfter = Date.now() + 30000;
         svEl.classList.remove('has-photos');
       }
-    } catch (_) { svpActive = false; }
+    } catch (_) {
+      if (gen === svpGen) { svpActive = false; svpRetryAfter = Date.now() + 30000; }
+    }
   }
   const svStyleNow = () => {
     const st = svStyleOverride || svCfg().style;
-    return SV_STYLES.includes(st) ? st : 'flip';
+    const avail = svAvailStyles();
+    return avail.includes(st) ? st : 'flip';
   };
   // 2026-12-10 Claude：点一下退出屏保时，WebKit 在手指抬起后才补发「点击」，那时屏保已经收起，这一下就点到了日历、磁贴上。
   // 所以退出后留一层透明挡板（.guard）：接住这根手指剩下的动作，抬起后再挡 0.35 秒，然后才把触摸交还给页面。
@@ -3073,6 +3118,7 @@
       svCounting = false;
       svSettleCards();
       svpStop(true);
+      svEl.classList.remove('has-photos');
       return;
     }
     if (sty !== 'photo') {
@@ -3090,7 +3136,7 @@
     svRenderFoot(d);
     if (sty === 'photo') {
       svpUpdateHud(d);
-      if (saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && (!svpActive || snap)) {
+      if (saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && (snap || (!svpActive && Date.now() >= svpRetryAfter))) {
         svpStart(snap);
       }
     }
@@ -3158,9 +3204,12 @@
   function syncScreensaver() {
     const cfg = svCfg();
     const voiceOrRing = isBusy() || document.body.classList.contains('ringing');
-    const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || !!svHold.night;
-    const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || !!svHold.focus || !!svHold.muse || !!(subOpen && activeSub && activeSub.saverHold));
-    svHoldWanted = !!svHold.focus || !!svHold.muse || !!(subOpen && activeSub && activeSub.saverHold);
+    const homeVisNow = homeOk && !subOpen && !(typeof sheetOpen === 'function' && sheetOpen());
+    const homeNight = homeVisNow && !!svHold.night;
+    const homeHold = homeVisNow && (!!svHold.focus || !!svHold.muse || !!svHold.photo);
+    const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || homeNight;
+    const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || homeHold || !!(subOpen && activeSub && activeSub.saverHold));
+    svHoldWanted = homeHold || !!(subOpen && activeSub && activeSub.saverHold);
     svSyncHold();
     let want = false, blankDim = false;
     if (svPhase === 'blank') {
@@ -3170,7 +3219,7 @@
     }
     const wasShown = saverShown;
     saverShown = want;
-    svShield = !want && svPhase === 'blank' && !voiceOrRing && !svHold.night;   // 助眠夜间页除外：那里黑屏上点一下就是要出按钮
+    svShield = !want && svPhase === 'blank' && !voiceOrRing && !homeNight;   // 助眠夜间页除外：那里黑屏上点一下就是要出按钮
     root.classList.toggle('ts-saver-on', want);
     if (want) {
       svGuardOff();
@@ -3224,7 +3273,16 @@
   }
   window.__tsSyncScreensaver = syncScreensaver;
   window.__tsWakeSaver = wakeScreensaverUi;
-  window.__tsSaverTurn = () => { if (saverShown) { if (svStyleNow() === 'photo' && svpPhotos.length) { svpSlides = svpBuildSlides(); svpShow(0); } svRenderClock(true); } };      // 横竖屏转过来了，换另一套数字
+  window.__tsSaverTurn = () => {
+    if (!saverShown) return;
+    if (svStyleNow() === 'photo' && svpPhotos.length) {
+      svpSlides = svpBuildSlides();
+      svpShow(0);
+      svRenderClock(false);
+    } else {
+      svRenderClock(true);
+    }
+  };      // 横竖屏转过来了，换另一套数字
   window.__tsSaverFoot = () => { if (saverShown && svStyleNow() !== 'black') { const nowD = new Date(); svRenderFoot(nowD); if (svStyleNow() === 'photo') svpUpdateHud(nowD); svScheduleTick(); } };
   window.__tsSaverMeta = m => {
     if (!m || typeof m !== 'object') return;
@@ -3233,9 +3291,21 @@
   };
   window.__tsSaverHold = h => {
     if (!h || typeof h !== 'object') return;
-    svHold = { focus: !!h.focus, night: !!h.night, muse: !!h.muse };
+    svHold = { focus: !!h.focus, night: !!h.night, muse: !!h.muse, photo: !!h.photo };
+    if (typeof window.__tsSetMusePageOpen === 'function') window.__tsSetMusePageOpen(!!h.museOpen);
     syncScreensaver();
   };
+  addEventListener('ts-plugins-changed', () => {
+    if (!pluginOn('photos')) {
+      svpStop(true);
+      svEl.classList.remove('has-photos');
+      svHold.photo = false;
+      if (svStyleOverride === 'photo') svStyleOverride = '';
+      syncScreensaver();
+    } else if (saverShown) {
+      svRenderClock(false);
+    }
+  });
   addEventListener('ts-screen-phase', e => {
     const d = e.detail || {};
     const ph = d.phase;
@@ -3323,8 +3393,9 @@
       const dy = p.y - cur.y;
       if (svPhase !== 'blank' && Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
         const step = dx > 0 ? 1 : -1;
-        const curIdx = SV_STYLES.indexOf(svStyleNow());
-        const nextStyle = SV_STYLES[(curIdx + step + SV_STYLES.length) % SV_STYLES.length];
+        const avail = svAvailStyles();
+        const curIdx = Math.max(0, avail.indexOf(svStyleNow()));
+        const nextStyle = avail[(curIdx + step + avail.length) % avail.length];
         svStyleOverride = nextStyle;
         svRenderClock(true);
         svScheduleTick();

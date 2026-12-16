@@ -308,6 +308,60 @@ class ClashSubscriptionUnitTests(unittest.TestCase):
         ):
             self.assertIn(marker, html, f'Missing UI marker {marker}')
 
+    def test_06_round2_provider_confinement_ssrf_and_malformed_proxy(self):
+        import yaml  # type: ignore
+
+        tricky_yaml = SAMPLE_CLASH_YAML + """
+external-ui-url: https://evil.example/ui.zip
+external-ui-name: evil
+proxy-providers:
+  "香港节点":
+    type: http
+    url: https://sub.example/hk
+    path: ui/index.html
+  "日本节点":
+    type: http
+    url: https://sub.example/jp
+    path: ./ui/index.html
+rule-providers:
+  escape_ui:
+    type: http
+    url: https://sub.example/r
+    path: ui/assets/app.js
+"""
+        norm, _, _ = self.deps.normalize_clash_config_yaml(tricky_yaml)
+        parsed = yaml.safe_load(norm)
+        self.assertNotIn('external-ui-url', parsed)
+        self.assertNotIn('external-ui-name', parsed)
+        hk_p = parsed['proxy-providers']['香港节点']['path']
+        jp_p = parsed['proxy-providers']['日本节点']['path']
+        ru_p = parsed['rule-providers']['escape_ui']['path']
+        self.assertTrue(hk_p.startswith('./proxy_provider/'), hk_p)
+        self.assertTrue(jp_p.startswith('./proxy_provider/'), jp_p)
+        self.assertNotEqual(hk_p, jp_p)
+        self.assertTrue(ru_p.startswith('./rule_provider/'), ru_p)
+        self.assertNotIn('ui/index.html', norm)
+        self.assertNotIn('ui/assets/app.js', norm)
+
+        # Malformed proxy URLs must return validation error instead of raising ValueError
+        for bad_px in ('http://127.0.0.1:notaport', 'http://[::1', 'http://127.0.0.1:99999'):
+            v1, e1 = self.deps.validate_proxy_url(bad_px)
+            self.assertEqual(v1, '')
+            self.assertIsNotNone(e1)
+            v2, e2 = self.ota._validate_aux_proxy_url(bad_px)
+            self.assertEqual(v2, '')
+            self.assertIsNotNone(e2)
+
+        # DNS resolving to loopback must raise immediately and NEVER fall through to local proxy :7890
+        fake_addr = [(2, 1, 6, '', ('127.0.0.1', 443))]
+        with mock.patch.object(self.deps.socket, 'getaddrinfo', return_value=fake_addr), \
+                mock.patch.object(self.deps.urllib.request, 'build_opener', side_effect=AssertionError('must not open socket')):
+            with self.assertRaises(self.deps._SubBlockedError):
+                self.deps.download_clash_subscription(
+                    'https://rebind.example.com/sub',
+                    tcp_check_fn=lambda _h, _p: True,
+                )
+
 
 @unittest.skipIf(aiohttp is None, 'aiohttp not installed')
 class ClashSubscriptionAdminApiTests(unittest.IsolatedAsyncioTestCase):

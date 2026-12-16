@@ -433,7 +433,7 @@ class Round6RealUsageTest(unittest.TestCase):
         adm_src = adm_p.read_text(encoding="utf-8")
         self.assertIn("out_b, _ = await _communicate_bounded(proc, None, 12.0)", adm_src)
         self.assertIn("('/api/bluetooth', {'enabled': cc['bluetooth']}, 4.0)", adm_src)
-        self.assertIn("('/api/airplay', {'enabled': cc['airplay']}, 8.0)", adm_src)
+        self.assertIn("('/api/airplay', {'enabled': cc['airplay']}, 18.0)", adm_src)
         self.assertIn("('/api/brightness', {'level': max(0, min(100, int(cc['brightness'])))}, 2.0)", adm_src)
 
         adm_html = _resolve_file("/usr/local/share/thinksmart-admin/index.html", "admin/web/index.html").read_text(

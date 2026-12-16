@@ -37,6 +37,19 @@ STDOUT_PIPE_BYTES = 1048576  # 1 MiB (~5.4 s) cushion so CPU/eMMC spikes never s
 FIFO_PIPE_BYTES = 262144
 MAX_ARECORD_RESPAWNS = 5
 RESPAWN_WINDOW_SECONDS = 60.0
+FAST_RETRY_DELAY = 0.15
+BACKOFF_BASE_SECONDS = 5.0
+BACKOFF_MAX_SECONDS = 300.0
+HEALTHY_RESET_SECONDS = 30.0
+HEALTHY_RESET_BYTES = int(CHUNK * (HEALTHY_RESET_SECONDS / 0.02))  # 30 s of continuous 48 kHz stereo S16 PCM
+
+
+def next_retry_delay(consec_failures: int) -> float:
+    """First MAX_ARECORD_RESPAWNS retries stay fast (0.15s); then back off 5s -> 300s in-process."""
+    if consec_failures <= MAX_ARECORD_RESPAWNS:
+        return FAST_RETRY_DELAY
+    exp = consec_failures - MAX_ARECORD_RESPAWNS - 1
+    return min(BACKOFF_MAX_SECONDS, BACKOFF_BASE_SECONDS * (2 ** min(exp, 10)))
 
 
 def _try_enlarge_pipe(fd, size):
@@ -188,28 +201,43 @@ def main():
             except OSError:
                 pass
 
-    respawn_times = []
+    consec_failures = 0
+    bytes_read = 0
     rec = _spawn_arecord()
     try:
         rest = b''
         while True:
             data = rec.stdout.read(CHUNK)
             if not data:
-                rc = rec.wait()
-                _stop_arecord(rec)
+                try:
+                    rc = rec.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    _stop_arecord(rec)
+                    rc = rec.poll()
+                else:
+                    _stop_arecord(rec)
                 rec = None
-                now_m = time.monotonic()
-                respawn_times = [t for t in respawn_times if now_m - t < RESPAWN_WINDOW_SECONDS]
-                if len(respawn_times) >= MAX_ARECORD_RESPAWNS:
-                    sys.exit(f'arecord exited ({rc}) {len(respawn_times) + 1} times within {int(RESPAWN_WINDOW_SECONDS)}s')
-                respawn_times.append(now_m)
-                print(f'arecord exited ({rc}), respawning in-process ({len(respawn_times)}/{MAX_ARECORD_RESPAWNS})',
-                      file=sys.stderr, flush=True)
+                consec_failures += 1
+                delay = next_retry_delay(consec_failures)
+                if consec_failures <= MAX_ARECORD_RESPAWNS:
+                    print(
+                        f'arecord exited ({rc}), respawning in-process ({consec_failures}/{MAX_ARECORD_RESPAWNS})',
+                        file=sys.stderr, flush=True,
+                    )
+                else:
+                    print(
+                        f'arecord exited ({rc}), backing off {delay:.0f}s in-process (attempt {consec_failures})',
+                        file=sys.stderr, flush=True,
+                    )
                 rest = b''
-                time.sleep(0.15)
+                bytes_read = 0
+                time.sleep(delay)
                 pactl('set-card-profile', 'alsa_card.comprC0', 'off')
                 rec = _spawn_arecord()
                 continue
+            bytes_read += len(data)
+            if consec_failures and bytes_read >= HEALTHY_RESET_BYTES:
+                consec_failures = 0
             data, rest = rest + data, b''
             cut = len(data) - len(data) % FRAME
             data, rest = data[:cut], data[cut:]

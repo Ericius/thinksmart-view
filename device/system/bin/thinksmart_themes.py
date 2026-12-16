@@ -32,7 +32,7 @@ HOME_THEMES_CATALOG: tuple[dict[str, Any], ...] = (
             {'id': 'xiaozhi', 'title': '小智', 'color': '#7c8cff', 'desc': '语音助手对话入口', 'plugin_dep': None},
             {'id': 'muse', 'title': 'Muse', 'color': '#1677ff', 'desc': 'Muse 云电脑与实时语音通话', 'plugin_dep': 'muse'},
             {'id': 'music', 'title': '音乐', 'color': '#3ddc97', 'desc': '本地曲库 / QQ 音乐 / NAS 音乐', 'plugin_dep': None},
-            {'id': 'photos', 'title': '相框', 'color': '#f472b6', 'desc': '电子相框画廊与 NAS 照片同步', 'plugin_dep': None},
+            {'id': 'photos', 'title': '相框', 'color': '#f472b6', 'desc': '电子相框画廊与 NAS 照片同步', 'plugin_dep': 'photos'},
             {'id': 'focus', 'title': '专注睡眠', 'color': '#ff8a5c', 'desc': '番茄专注计时与白噪音助眠', 'plugin_dep': ('focus', 'sleep')},
             {'id': 'tools', 'title': '工具箱', 'color': '#22c3d6', 'desc': '计算器 / 词典 / 课程表 / 汇率 / 世界时钟', 'plugin_dep': ('calc', 'dict', 'schedule', 'fx', 'worldclock')},
             {'id': 'messages', 'title': '闹钟留言', 'color': '#f5c04a', 'desc': '闹钟 / 家庭留言 / 吃药提醒', 'plugin_dep': None},

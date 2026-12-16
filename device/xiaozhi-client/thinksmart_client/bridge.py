@@ -1734,6 +1734,8 @@ async def dispatch_ecosystem_tool(name: str, args_: dict) -> str:
     if name == 'self.home.countdown':
         return await loop.run_in_executor(None, _call_home_countdown, args_)
     if name == 'self.home.photos':
+        if _plugins is not None and not _plugins.is_plugin_enabled('photos'):
+            return '电子相框插件已在「设置 → 插件中心」关闭，如需使用请先在设置或管理后台重新开启。'
         return await loop.run_in_executor(None, _call_home_photos, args_)
     if name == 'self.server.status':
         return await loop.run_in_executor(None, _call_server_status, args_)

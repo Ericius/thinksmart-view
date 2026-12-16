@@ -236,7 +236,7 @@ def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
             muse_ctl = '/usr/local/sbin/thinksmart-muse-ctl'
             if os.path.isfile(muse_ctl) and os.access(muse_ctl, os.X_OK):
                 try:
-                    subprocess.run([muse_ctl, 'pair-stop'], capture_output=True, text=True, timeout=10, check=False)
+                    subprocess.run([muse_ctl, 'pair-stop', '--no-restart'], capture_output=True, text=True, timeout=10, check=False)
                 except (OSError, subprocess.SubprocessError):
                     pass
         if missing:
@@ -249,21 +249,14 @@ def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
                 rc, _, se = _run_sys_cmd(scope, ['disable', '--now', *group], timeout=12)
                 if rc:
                     return f'{spec["id"]} 停止失败: {se or "systemctl error"}'[:160]
-        if spec['id'] == 'airplay':
-            info = _ubuntu_user_env()
-            if info:
-                rt = info[1]['XDG_RUNTIME_DIR']
-                for flag in ('uxplay-mirroring-active', 'uxplay-audio-active'):
-                    try:
-                        os.unlink(os.path.join(rt, flag))
-                    except OSError:
-                        pass
     return None
 
 
 def _write_plugins_file(flags: dict[str, bool]) -> Path:
     import tempfile
     target = tp.plugins_file_path()
+    if target.parent.is_symlink() or target.is_symlink():
+        raise OSError('拒绝写入符号链接插件配置路径')
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         'version': 1,
@@ -279,6 +272,14 @@ def _write_plugins_file(flags: dict[str, bool]) -> Path:
             os.fsync(f.fileno())
         os.chmod(tmp_name, 0o644)
         os.replace(tmp_name, str(target))
+        try:
+            dfd = os.open(str(target.parent), os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+        except OSError:
+            pass
     except Exception:
         try:
             os.unlink(tmp_name)
@@ -304,7 +305,7 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
         unit for spec in tp.PLUGIN_SPECS if spec['kind'] == 'service' and spec['scope'] == 'user'
         for unit in spec['units'] if unit not in tp.FORBIDDEN_UNITS
     )
-    if _no_systemctl():
+    if _no_systemctl() or not user_units:
         snapshots = {
             'system': _query_unit_properties('system', sys_units),
             'user': _query_unit_properties('user', user_units),
@@ -426,7 +427,15 @@ def handle_request(req: object) -> dict:
 
 def _set_switches(updates: dict[str, bool]) -> list[str]:
     profile_exists = tp.plugins_file_path().is_file()
-    current = tp.load_plugin_flags() if profile_exists else collect_status()['raw_flags']
+    if profile_exists:
+        current = tp.load_plugin_flags()
+    else:
+        st_init = collect_status()
+        current = dict(st_init['raw_flags'])
+        # Preserve DEFAULT_FLAGS for uninstalled service units (e.g. mihomo before Clash install)
+        for it in st_init['plugins']:
+            if it['kind'] == 'service' and not it['installed'] and it['id'] not in updates:
+                current[it['id']] = bool(tp.DEFAULT_FLAGS.get(it['id'], True))
     new_flags = {**current, **updates}
     attempted = []
     errors = []
@@ -445,6 +454,10 @@ def _set_switches(updates: dict[str, bool]) -> list[str]:
             errors.append(f'保存插件配置失败: {exc.strerror or exc}')
     if errors:
         for spec in reversed(attempted):
+            if current[spec['id']] == new_flags[spec['id']]:
+                continue
+            if _units_missing(spec['scope'], tuple(spec.get('units') or ())):
+                continue
             err = _apply_unit_state(spec, current[spec['id']])
             if err:
                 errors.append(f'恢复 {err}')

@@ -97,7 +97,7 @@ class PluginDeepAuditTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {'THINKSMART_PLUGINS_FILE': str(cfg), 'TS_PLUGIN_CTL_NO_SYSTEMCTL': '1'}):
                 st = ctl.collect_status()
                 self.assertTrue(st['ok'])
-                self.assertEqual(len(st['plugins']), 16)
+                self.assertEqual(len(st['plugins']), 17)
 
         seen_scopes = []
         with tempfile.TemporaryDirectory() as td:
@@ -122,7 +122,7 @@ class PluginDeepAuditTests(unittest.TestCase):
             self.assertIn('_plugin_enabled(', m.group(1))
         home_src = HOME_PY.read_text(encoding='utf-8')
         self.assertIn('async def _voice_say_internal(', home_src)
-        for pid in ('focus', 'alarms', 'countdown', 'dict', 'fx', 'schedule', 'checkins'):
+        for pid in ('focus', 'alarms', 'countdown', 'dict', 'fx', 'schedule', 'checkins', 'photos'):
             self.assertIn(f"_plg_on('{pid}')", home_src)
 
     @unittest.skipIf(aiohttp is None, 'aiohttp required (runs in device venv)')

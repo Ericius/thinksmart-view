@@ -159,6 +159,20 @@ def _display_api_base() -> str:
             if not _ts_plugins.is_plugin_enabled('monitor'):
                 return CLIENT_API
     return MONITOR_API
+
+
+def _photos_plugin_enabled() -> bool:
+    if _ts_plugins is None:
+        return True
+    try:
+        return bool(_ts_plugins.is_plugin_enabled('photos'))
+    except Exception:
+        return True
+
+
+def _require_photos_plugin() -> None:
+    if not _photos_plugin_enabled():
+        raise ApiError('电子相框插件未开启，请先在「插件」中启用后再操作', 409)
 INTERCOM_API = os.environ.get('ADMIN_INTERCOM_API', 'http://127.0.0.1:18091').rstrip('/')
 CLIENT_CFG = _env_path('ADMIN_CLIENT_CFG', '/home/ubuntu/.config/thinksmart-client/config.json')
 CLIENT_ALARMS_PATH = _env_path(
@@ -3479,12 +3493,21 @@ class Admin:
         if _ts_ota is None:
             raise ApiError('OTA 更新模块未安装', 500)
         data = await json_body(request, 8192)
+        act_raw = str(data.get('action') or '').strip().lower()
+        if act_raw not in ('status', 'config', 'check', 'apply', 'rollback'):
+            raise ApiError(f'不支持的 OTA 操作: {act_raw or "empty"}', 400)
         payload, err = _ts_ota.validate_ota_payload(data)
         if err or payload is None:
             raise ApiError(err or '无效更新请求', 400)
         timeout_s = 60.0 if payload.get('action') == 'check' else 40.0
         res = await _ts_ota.call_ota_ctl_async(payload, timeout=timeout_s)
-        status_code = 200 if res.get('ok') else 502
+        err_s = str(res.get('error') or '')
+        if res.get('ok'):
+            status_code = 200
+        elif any(k in err_s for k in ('正在执行', '正在运行', '已有正在进行', '请完成后再试')):
+            status_code = 409
+        else:
+            status_code = 502
         raw = _COMPACT_JSON_ENC(res).encode('utf-8')
         return web.Response(status=status_code, body=raw, content_type='application/json', charset='utf-8', headers=NO_STORE)
 
@@ -3492,7 +3515,13 @@ class Admin:
         if _ts_ota is None:
             raise ApiError('系统运维模块未安装', 500)
         res = await _ts_ota.call_ota_ctl_async(payload, timeout=timeout)
-        status_code = 200 if res.get('ok') else 502
+        err_s = str(res.get('error') or '')
+        if res.get('ok'):
+            status_code = 200
+        elif any(k in err_s for k in ('已有正在进行', '正在执行', '正在运行', '正在处理', '请完成后再试')):
+            status_code = 409
+        else:
+            status_code = 502
         raw = _COMPACT_JSON_ENC(res).encode('utf-8')
         return res, web.Response(status=status_code, body=raw, content_type='application/json', charset='utf-8', headers=NO_STORE)
 
@@ -3549,7 +3578,7 @@ class Admin:
     async def post_clash_sub_import(self, request):
         if _ts_ota is None:
             raise ApiError('系统运维模块未安装', 500)
-        data = await json_body(request, 2 * 1024 * 1024 + 16384)
+        data = await json_body(request, 3 * 1024 * 1024)
         mode = str(data.get('mode') or '').strip().lower()
         raw_req: dict[str, object] = {'action': 'clash-sub-import', 'mode': mode}
         if mode == 'url':
@@ -3564,16 +3593,36 @@ class Admin:
         payload, err = _ts_ota.validate_ota_payload(raw_req)
         if err or payload is None:
             raise ApiError(err or '无效 Clash 订阅导入请求', 400)
-        res = await _ts_ota.call_ota_ctl_async(payload, timeout=55.0)
-        status_code = 200 if res.get('ok') else 400
+        res = await _ts_ota.call_ota_ctl_async(payload, timeout=80.0)
+        err_s = str(res.get('error') or '')
+        if res.get('ok'):
+            status_code = 200
+        elif err_s.startswith('OTA 更新控制响应超时'):
+            status_code = 504
+        elif err_s.startswith(('OTA 更新控制连接中断', '无法连接 OTA', 'OTA 控制 Socket', 'OTA 更新服务意外中断')):
+            status_code = 502
+        elif any(k in err_s for k in ('正在处理', '正在安装')):
+            status_code = 409
+        else:
+            status_code = 400
         raw = _COMPACT_JSON_ENC(res).encode('utf-8')
         return web.Response(status=status_code, body=raw, content_type='application/json', charset='utf-8', headers=NO_STORE)
 
     async def post_clash_sub_rollback(self, _request):
         if _ts_ota is None:
             raise ApiError('系统运维模块未安装', 500)
-        res = await _ts_ota.call_ota_ctl_async({'action': 'clash-sub-rollback'}, timeout=25.0)
-        status_code = 200 if res.get('ok') else 400
+        res = await _ts_ota.call_ota_ctl_async({'action': 'clash-sub-rollback'}, timeout=50.0)
+        err_s = str(res.get('error') or '')
+        if res.get('ok'):
+            status_code = 200
+        elif err_s.startswith('OTA 更新控制响应超时'):
+            status_code = 504
+        elif err_s.startswith(('OTA 更新控制连接中断', '无法连接 OTA', 'OTA 控制 Socket', 'OTA 更新服务意外中断')):
+            status_code = 502
+        elif any(k in err_s for k in ('正在处理', '正在安装')):
+            status_code = 409
+        else:
+            status_code = 400
         raw = _COMPACT_JSON_ENC(res).encode('utf-8')
         return web.Response(status=status_code, body=raw, content_type='application/json', charset='utf-8', headers=NO_STORE)
 
@@ -3614,27 +3663,52 @@ class Admin:
     async def _fetch_client_screensaver(self) -> dict:
         try:
             async with self.sess.get(
-                f'{CLIENT_API}/api/snapshot',
+                f'{CLIENT_API}/api/screensaver',
                 headers={'Host': '127.0.0.1:8090'},
                 timeout=aiohttp.ClientTimeout(total=2.5),
             ) as r:
                 if r.status == 200:
                     d = await r.json()
-                    sv = (d.get('status') or {}).get('screensaver')
+                    sv = d.get('screensaver') if isinstance(d, dict) else None
                     if isinstance(sv, dict):
-                        return sv
+                        sv_out = dict(sv)
+                        eff_st = d.get('effective_style')
+                        if isinstance(eff_st, str) and eff_st.strip():
+                            sv_out['style'] = eff_st.strip()
+                        return sv_out
         except Exception:
             pass
+        cc = read_json(CLIENT_CFG, {})
+        sv_cfg = cc.get('screensaver') if isinstance(cc, dict) else None
+        if isinstance(sv_cfg, dict):
+            style = str(sv_cfg.get('style') or 'flip')
+            if style == 'photo' and not _photos_plugin_enabled():
+                style = 'flip'
+            return {
+                'enabled': bool(sv_cfg.get('enabled', True)),
+                'minutes': int(sv_cfg.get('minutes') or 3),
+                'style': style,
+            }
         return {}
 
     async def get_photos(self, _request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
+        plg_on = _photos_plugin_enabled()
         loop = asyncio.get_running_loop()
-        if _ts_photos.has_local_inbox_files(HOME_STATE):
+        if plg_on and _ts_photos.has_local_inbox_files(HOME_STATE):
             with contextlib.suppress(Exception):
-                await loop.run_in_executor(_ADM_PHOTO_POOL, lambda: _ts_photos.ingest_local_inbox(HOME_STATE))
+                imp_res = await loop.run_in_executor(_ADM_PHOTO_POOL, lambda: _ts_photos.ingest_local_inbox(HOME_STATE, max_items=6))
+                if (
+                    isinstance(imp_res, dict)
+                    and imp_res.get('imported', 0) > 0
+                    and not imp_res.get('quota_full')
+                    and not imp_res.get('busy')
+                    and _ts_photos.has_local_inbox_files(HOME_STATE)
+                ):
+                    _schedule_adm_inbox_bg()
         res = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
+        res['plugin_enabled'] = plg_on
         res['screensaver'] = await self._fetch_client_screensaver()
         raw = _COMPACT_JSON_ENC(res).encode('utf-8')
         return web.Response(status=200, body=raw, content_type='application/json', charset='utf-8', headers=NO_STORE)
@@ -3642,52 +3716,73 @@ class Admin:
     async def upload_photo(self, request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
+        _require_photos_plugin()
         q = request.query
-        raw_name = urllib.parse.unquote(request.headers.get('X-Photo-Name') or q.get('name') or 'photo.jpg')
+        hdr_name = request.headers.get('X-Photo-Name')
+        raw_name = urllib.parse.unquote(hdr_name) if hdr_name else (q.get('name') or 'photo.jpg')
         album = (q.get('album') or 'default').strip().lower()[:32] or 'default'
-        caption = urllib.parse.unquote(request.headers.get('X-Photo-Caption') or q.get('caption') or '').strip()[:80]
+        hdr_cap = request.headers.get('X-Photo-Caption')
+        caption = (urllib.parse.unquote(hdr_cap) if hdr_cap else (q.get('caption') or '')).strip()[:80]
         max_b = _ts_photos.MAX_RAW_UPLOAD_BYTES
         cl = request.content_length
         if cl is not None and cl > max_b:
             raise ApiError(f'单张图片不能超过 {max_b // (1024 * 1024)} MB', 413)
-        buf = bytearray()
-        try:
-            async for chunk in request.content.iter_chunked(256 * 1024):
-                if not chunk:
-                    continue
-                buf.extend(chunk)
-                if len(buf) > max_b:
-                    raise ApiError(f'单张图片不能超过 {max_b // (1024 * 1024)} MB', 413)
-        except ApiError:
-            raise
-        except (aiohttp.ClientPayloadError, ConnectionError):
-            raise ApiError('图片没有上传完，请重试', 400)
         loop = asyncio.get_running_loop()
-        try:
-            entry = await loop.run_in_executor(
-                _ADM_PHOTO_POOL,
-                lambda: _ts_photos.ingest_photo_bytes(
-                    memoryview(buf),
-                    filename=raw_name,
-                    album=album,
-                    caption=caption,
-                    source='upload',
-                    home_state=HOME_STATE,
-                ),
-            )
-            lib = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
-        except _ts_photos.PhotoError as e:
-            raise ApiError(e.message, e.status)
-        return jok(photo=entry, storage=lib['storage'], albums=lib['albums'], rev=lib['rev'])
+        sem = getattr(self, '_photo_upload_sem', None)
+        if sem is None or getattr(self, '_photo_upload_sem_loop', None) is not loop:
+            sem = asyncio.Semaphore(2)
+            self._photo_upload_sem = sem
+            self._photo_upload_sem_loop = loop
+        async with sem:
+            buf = bytearray()
+            try:
+                async for chunk in request.content.iter_chunked(256 * 1024):
+                    if not chunk:
+                        continue
+                    buf.extend(chunk)
+                    if len(buf) > max_b:
+                        raise ApiError(f'单张图片不能超过 {max_b // (1024 * 1024)} MB', 413)
+            except ApiError:
+                raise
+            except (aiohttp.ClientPayloadError, ConnectionError):
+                raise ApiError('图片没有上传完，请重试', 400)
+            try:
+                entry = await loop.run_in_executor(
+                    _ADM_PHOTO_POOL,
+                    lambda: _ts_photos.ingest_photo_bytes(
+                        memoryview(buf),
+                        filename=raw_name,
+                        album=album,
+                        caption=caption,
+                        source='upload',
+                        home_state=HOME_STATE,
+                    ),
+                )
+                lib = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
+            except _ts_photos.PhotoError as e:
+                raise ApiError(e.message, e.status)
+        pub_entry = _ts_photos._public_photo_dict(entry) if hasattr(_ts_photos, '_public_photo_dict') else entry
+        return jok(photo=pub_entry, storage=lib['storage'], albums=lib['albums'], rev=lib['rev'])
 
     async def get_photo_file(self, request):
-        if _ts_photos is None:
+        if _ts_photos is None or not _photos_plugin_enabled():
             raise web.HTTPNotFound()
         pid = request.match_info.get('id', '')
         thumb = request.query.get('thumb') == '1' or request.query.get('size') == 'thumb'
+        local_fp = _ts_photos.resolve_photo_file(pid, thumb=thumb, home_state=HOME_STATE)
+        inm = request.headers.get('If-None-Match')
+        if local_fp is not None and inm:
+            try:
+                st = local_fp.stat()
+                loc_etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+                if etag_matches(inm, loc_etag):
+                    return web.Response(status=304, headers={'ETag': loc_etag, 'Cache-Control': 'private, max-age=86400, immutable'})
+            except OSError:
+                pass
         loop = asyncio.get_running_loop()
+        pool = None if local_fp is not None else _ADM_PHOTO_POOL
         try:
-            loaded = await loop.run_in_executor(_ADM_PHOTO_POOL, lambda: _ts_photos.load_photo_media(pid, thumb=thumb, home_state=HOME_STATE))
+            loaded = await loop.run_in_executor(pool, lambda: _ts_photos.load_photo_media(pid, thumb=thumb, home_state=HOME_STATE))
         except _ts_photos.PhotoError as e:
             return web.Response(status=e.status, text=e.message)
         except Exception:
@@ -3707,6 +3802,7 @@ class Admin:
     async def update_photos_ep(self, request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
+        _require_photos_plugin()
         body = await json_body(request, 32768)
         ids = body.get('ids') if isinstance(body.get('ids'), list) else ([body.get('id')] if body.get('id') else [])
         patch = {k: body[k] for k in ('caption', 'album', 'favorite', 'hidden', 'taken_at') if k in body}
@@ -3721,6 +3817,7 @@ class Admin:
     async def delete_photos_ep(self, request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
+        _require_photos_plugin()
         body = await json_body(request, 32768)
         ids = body.get('ids') if isinstance(body.get('ids'), list) else ([body.get('id')] if body.get('id') else [])
         loop = asyncio.get_running_loop()
@@ -3734,11 +3831,12 @@ class Admin:
     async def localize_photos_ep(self, request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
+        _require_photos_plugin()
         body = await json_body(request, 32768)
         ids = body.get('ids') if isinstance(body.get('ids'), list) else ([body.get('id')] if body.get('id') else [])
         loop = asyncio.get_running_loop()
         try:
-            res = await loop.run_in_executor(_ADM_PHOTO_POOL, lambda: _ts_photos.localize_photos(ids, home_state=HOME_STATE))
+            res = await loop.run_in_executor(_ADM_PHOTO_BG_POOL, lambda: _ts_photos.localize_photos(ids, home_state=HOME_STATE))
         except _ts_photos.PhotoError as e:
             raise ApiError(e.message, e.status)
         res['screensaver'] = await self._fetch_client_screensaver()
@@ -3747,6 +3845,7 @@ class Admin:
     async def albums_photos_ep(self, request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
+        _require_photos_plugin()
         body = await json_body(request, 8192)
         act = str(body.get('action') or '').strip().lower()
         aid = str(body.get('album_id') or body.get('id') or '').strip()
@@ -3762,6 +3861,7 @@ class Admin:
     async def settings_photos_ep(self, request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
+        _require_photos_plugin()
         body = await json_body(request, 8192)
         loop = asyncio.get_running_loop()
         try:
@@ -3778,10 +3878,12 @@ class Admin:
             style = str(body.get('style') or 'photo').strip().lower()
             if style not in ('classic', 'flip', 'photo', 'black'):
                 raise ApiError('屏保样式无效', 400)
+            if style == 'photo':
+                _require_photos_plugin()
             payload = {'style': style}
             if 'enabled' in body:
                 payload['enabled'] = bool(body['enabled'])
-            if 'minutes' in body and isinstance(body['minutes'], int) and body['minutes'] in (1, 2, 3, 5, 10):
+            if 'minutes' in body and not isinstance(body['minutes'], bool) and isinstance(body['minutes'], int) and body['minutes'] in (1, 2, 3, 5, 10):
                 payload['minutes'] = body['minutes']
             try:
                 async with self.sess.post(
@@ -3798,6 +3900,7 @@ class Admin:
                 raise
             except Exception as exc:
                 raise ApiError(f'无法连接设备客户端：{exc}', 502)
+        _require_photos_plugin()
         if act == 'preview_screensaver':
             try:
                 with contextlib.suppress(Exception):
@@ -3854,6 +3957,7 @@ class Admin:
     async def nas_photos_ep(self, request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
+        _require_photos_plugin()
         body = await json_body(request, 16384)
         act = str(body.get('action') or 'save').strip().lower()
         loop = asyncio.get_running_loop()
@@ -3869,12 +3973,20 @@ class Admin:
     async def nas_sync_photos_ep(self, _request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
-        st = _ts_photos.get_sync_status(HOME_STATE)
+        _require_photos_plugin()
+        loop = asyncio.get_running_loop()
+        lib_chk = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
+        if not str((lib_chk.get('nas') or {}).get('host') or '').strip():
+            raise ApiError('请先配置 NAS 地址再同步', 400)
+        st = lib_chk.get('sync_status') or _ts_photos.get_sync_status(HOME_STATE)
         if st.get('running'):
             return jok(sync_status=st, message='NAS 正在同步中')
+        started_ev = threading.Event()
+        early_err: list[tuple[str, int]] = []
+
         def _run():
-            with contextlib.suppress(Exception):
-                res = _ts_photos.sync_nas_blocking(HOME_STATE, prefetch_after=False)
+            try:
+                res = _ts_photos.sync_nas_blocking(HOME_STATE, prefetch_after=False, started_event=started_ev)
                 if res.get('ok'):
                     pb = _ts_photos.list_playback(HOME_STATE)
                     rem_ids = [p['id'] for p in (pb.get('photos') or []) if p.get('remote')][:5]
@@ -3886,17 +3998,32 @@ class Admin:
                             method='POST',
                         )
                         with contextlib.suppress(Exception):
-                            urllib.request.urlopen(req, timeout=3.0).close()
+                            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=3.0).close()
+            except _ts_photos.PhotoError as pe:
+                early_err.append((pe.message, pe.status))
+            except Exception as exc:
+                early_err.append((str(exc) or 'NAS 同步启动失败', 502))
+            finally:
+                started_ev.set()
+
         threading.Thread(target=_run, name='adm-nas-photo-sync', daemon=True).start()
-        await asyncio.sleep(0.08)
-        return jok(sync_status=_ts_photos.get_sync_status(HOME_STATE), message='已开始同步 NAS 照片')
+        await loop.run_in_executor(None, lambda: started_ev.wait(2.0))
+        st_now = _ts_photos.get_sync_status(HOME_STATE)
+        if early_err and not st_now.get('running'):
+            msg_e, code_e = early_err[0]
+            if code_e == 409:
+                return jok(sync_status=st_now, message='NAS 正在同步中')
+            raise ApiError(msg_e, code_e if 400 <= code_e < 600 else 400)
+        if st_now.get('ok') is False and not st_now.get('running'):
+            raise ApiError(str(st_now.get('message') or 'NAS 同步启动失败'), 400)
+        return jok(sync_status=st_now, message='已开始同步 NAS 照片')
 
     async def nas_status_photos_ep(self, _request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
         loop = asyncio.get_running_loop()
         lib = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
-        return jok(sync_status=lib['sync_status'], nas=lib['nas'], storage=lib['storage'], rev=lib['rev'])
+        return jok(plugin_enabled=_photos_plugin_enabled(), sync_status=lib['sync_status'], nas=lib['nas'], storage=lib['storage'], rev=lib['rev'])
 
     async def post_components_check(self, request):
         if _ts_ota is None:
@@ -5592,6 +5719,14 @@ class Admin:
                     'name': 'ThinkSmart',
                     'devices': [],
                 },
+                'airplay': bool(ccfg.get('airplay', True)),
+                'airplay_detail': {
+                    'available': True,
+                    'enabled': bool(ccfg.get('airplay', True)),
+                    'mirroring': False,
+                    'streaming': False,
+                    'name': 'ThinkSmart',
+                },
                 'alarms_detail': {
                     'items': [],
                     'missed_count': 0,
@@ -5928,6 +6063,22 @@ class Admin:
                                             }
                                         elif isinstance(cj.get('bluetooth'), bool):
                                             snap['device']['bluetooth'] = cj['bluetooth']
+                                        if isinstance(cj.get('airplay'), dict):
+                                            ap_o = cj['airplay']
+                                            ap_en_live = bool(ap_o.get('enabled', True))
+                                            snap['device']['airplay'] = ap_en_live
+                                            snap['device']['airplay_detail'] = {
+                                                'available': bool(ap_o.get('available', True)),
+                                                'enabled': ap_en_live,
+                                                'mirroring': bool(ap_o.get('mirroring')),
+                                                'streaming': bool(ap_o.get('streaming')),
+                                                'name': str(ap_o.get('name') or 'ThinkSmart')[:40],
+                                            }
+                                            if ap_o.get('mirroring'):
+                                                snap['device']['airplay_mirroring'] = True
+                                        elif isinstance(cj.get('airplay'), bool):
+                                            snap['device']['airplay'] = cj['airplay']
+                                            snap['device']['airplay_detail']['enabled'] = cj['airplay']
                                         cu = cj.get('update')
                                         if isinstance(cu, dict) and cu.get('self_managed'):
                                             snap['device']['update']['self_managed'] = True
@@ -6101,7 +6252,8 @@ class Admin:
                                 snap['device']['shutter_closed'] = bool(ij['shutter_closed'])
                             if snap['device']['mic_on'] is None and 'hw_mic_muted' in ij:
                                 snap['device']['mic_on'] = not bool(ij['hw_mic_muted'])
-                            snap['device']['airplay_mirroring'] = bool(ij.get('mirroring'))
+                            if ij.get('mirroring'):
+                                snap['device']['airplay_mirroring'] = True
                             snap['device']['intercom_in_call'] = bool(ij.get('in_call'))
                             snap['device']['intercom_viewers'] = _int_or(ij.get('viewers'), 0, 0, 99)
                             snap['device']['intercom_listeners'] = _int_or(ij.get('listeners'), 0, 0, 99)
@@ -8627,9 +8779,12 @@ class Admin:
         screen_off_val = {'enabled': bool(so_in.get('enabled', True)), 'minutes': so_min}
 
         bt_en = bool(d.get('bluetooth', True))
+        has_ap = 'airplay' in d and isinstance(d.get('airplay'), bool)
 
         prev_cc = await asyncio.get_running_loop().run_in_executor(None, read_json, CLIENT_CFG, {})
         prev_bt = bool(prev_cc.get('bluetooth', True)) if isinstance(prev_cc, dict) else True
+        prev_ap = prev_cc.get('airplay') if isinstance(prev_cc, dict) and isinstance(prev_cc.get('airplay'), bool) else None
+        ap_en = bool(d['airplay']) if has_ap else (prev_ap if isinstance(prev_ap, bool) else True)
         prev_vol = prev_cc.get('volume') if isinstance(prev_cc, dict) and isinstance(prev_cc.get('volume'), int) and not isinstance(prev_cc.get('volume'), bool) else None
 
         # 1) Push display first (:8092 requires single-key body + Origin; if monitor plugin is disabled, target :8090 directly)
@@ -8656,6 +8811,29 @@ class Admin:
                 ) as resp:
                     await resp.read()
 
+        ap_persist = has_ap
+        ap_warn = ''
+        if has_ap and (prev_ap is None or ap_en != prev_ap or d.get('force_airplay')):
+            try:
+                async with self.sess.post(
+                    CLIENT_API + '/api/airplay',
+                    json={'enabled': ap_en},
+                    timeout=aiohttp.ClientTimeout(total=18.0),
+                ) as resp:
+                    raw_ap = await read_resp_bounded(resp, 8192)
+                    aj = {}
+                    with contextlib.suppress(Exception):
+                        aj = json.loads(raw_ap.decode('utf-8'))
+                    if resp.status != 200 or (isinstance(aj, dict) and aj.get('ok') is False):
+                        ap_persist = False
+                        ap_warn = str((aj.get('error') if isinstance(aj, dict) else '') or f'HTTP {resp.status}')[:80]
+            except (asyncio.TimeoutError, TimeoutError):
+                ap_persist = False
+                ap_warn = '切换超时，请稍后重试'
+            except Exception:
+                # Offline local-config mode: allow persisting preference for next startup
+                pass
+
         # 3) Persist after HTTP handlers finish so offline mode & mock tests stay consistent without file races
         def _write():
             with self.cfg_lock:
@@ -8665,6 +8843,8 @@ class Admin:
                     'screen_off': screen_off_val,
                     'bluetooth': bt_en,
                 }
+                if ap_persist:
+                    patch['airplay'] = ap_en
                 if not auto_b:
                     patch['brightness'] = b_lvl
                 write_client_cfg_patch(patch)
@@ -8675,7 +8855,12 @@ class Admin:
             snap['device']['auto_brightness'] = bool(ack_disp.get('auto', auto_b))
             if not snap['device']['auto_brightness'] and isinstance(ack_disp.get('level'), (int, float)):
                 snap['device']['brightness'] = max(0, min(100, int(ack_disp['level'])))
-        note_s = f'大屏显示与音量已生效（自动亮度：{disp_warn}）' if disp_warn else '大屏显示与音量设置已实时生效'
+        warns = []
+        if disp_warn:
+            warns.append(f'自动亮度：{disp_warn}')
+        if ap_warn:
+            warns.append(f'AirPlay：{ap_warn}')
+        note_s = f'大屏显示与音量已保存（{"；".join(warns)}）' if warns else '大屏显示与音量设置已实时生效'
         log.info('settings/device updated: auto=%s level=%s vol=%s bt=%s', auto_b, b_lvl, vol, bt_en)
         return jok(note=note_s, **snap)
 
@@ -10644,7 +10829,7 @@ async def _backup_import_ep(self, request):
                 if isinstance(cc.get('bluetooth'), bool):
                     cli_sync.append(('/api/bluetooth', {'enabled': cc['bluetooth']}, 4.0))
                 if isinstance(cc.get('airplay'), bool):
-                    cli_sync.append(('/api/airplay', {'enabled': cc['airplay']}, 8.0))
+                    cli_sync.append(('/api/airplay', {'enabled': cc['airplay']}, 18.0))
                 if (
                     not restored_auto_bright
                     and 'monitor' not in (res.get('modules') or ())
@@ -11091,7 +11276,13 @@ async def _admin_muse_token(self, request):
         raise ApiError('SDK Token 格式无效：请从 gadgets.muse.ai 复制完整的 mgst_... 密钥（48 位）')
     res = await self._run_muse_ctl('set-token', {'token': tok}, timeout=25.0)
     snap = await self._muse_snapshot(res)
-    snap['note'] = 'SDK Token 已保存（权限 600，仅 root 可读）'
+    svc_err = str(res.get('service_error') or '').strip()
+    if res.get('note'):
+        snap['note'] = str(res['note'])
+    elif svc_err:
+        snap['note'] = f'SDK Token 已保存，但 Muse 服务重启失败：{svc_err}'
+    else:
+        snap['note'] = 'SDK Token 已保存（权限 600，仅 root 可读）'
     return jok(**snap)
 
 
@@ -11107,7 +11298,7 @@ async def _admin_muse_pair(self, request):
     }
     if act not in sub_map:
         raise ApiError('不支持的 Muse 配对操作')
-    res = await self._run_muse_ctl(sub_map[act], timeout=30.0)
+    res = await self._run_muse_ctl(sub_map[act], timeout=45.0 if act == 'unpair' else 30.0)
     note = str(res.get('note') or (
         '已开启 10 分钟蓝牙配对广播，请在手机 Muse App 中添加设备' if act == 'start' else '操作已完成'
     ))
@@ -11429,7 +11620,7 @@ def make_app(admin: Admin) -> web.Application:
     r = app.router
     r.add_get('/admin', admin.redirect_slash)
     r.add_get('/admin/', admin.page)
-    r.add_get(r'/admin/{name:favicon\.svg|icon\.png|theme-[a-z0-9-]+\.webp}', admin.asset)
+    r.add_get(r'/admin/{name:favicon\.svg|icon\.png|theme-[a-z0-9_-]+\.webp}', admin.asset)
     r.add_get('/admin/api/session', admin.session)
     r.add_post('/admin/api/login', admin.login)
     r.add_post('/admin/api/logout', admin.logout)
@@ -11658,6 +11849,35 @@ def _systemd_listen_socket():
 
 _ADM_PHOTO_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='adm-photo')
 atexit.register(_ADM_PHOTO_POOL.shutdown, False)
+_ADM_PHOTO_BG_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix='adm-photo-bg')
+atexit.register(_ADM_PHOTO_BG_POOL.shutdown, False)
+_ADM_INBOX_BG_LOCK = threading.Lock()
+_ADM_INBOX_BG_ACTIVE = False
+
+
+def _schedule_adm_inbox_bg() -> None:
+    global _ADM_INBOX_BG_ACTIVE
+    with _ADM_INBOX_BG_LOCK:
+        if _ADM_INBOX_BG_ACTIVE:
+            return
+        _ADM_INBOX_BG_ACTIVE = True
+
+    def _run_inbox() -> None:
+        global _ADM_INBOX_BG_ACTIVE
+        try:
+            if _ts_photos is not None:
+                _ts_photos.ingest_local_inbox(HOME_STATE)
+        except Exception:
+            pass
+        finally:
+            with _ADM_INBOX_BG_LOCK:
+                _ADM_INBOX_BG_ACTIVE = False
+
+    try:
+        _ADM_PHOTO_BG_POOL.submit(_run_inbox)
+    except Exception:
+        with _ADM_INBOX_BG_LOCK:
+            _ADM_INBOX_BG_ACTIVE = False
 
 
 def _admin_busy(admin: Admin) -> bool:
@@ -11667,6 +11887,7 @@ def _admin_busy(admin: Admin) -> bool:
         or getattr(admin, 'active_reqs', 0) > 0
         or sum(admin.inflight_bytes.values()) > 0
         or bool(admin.job and admin.job.state == 'running')
+        or bool(_ADM_INBOX_BG_ACTIVE)
         or bool(_ts_photos is not None and _ts_photos.get_sync_status(HOME_STATE).get('running'))
     )
 

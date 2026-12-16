@@ -78,7 +78,7 @@ class Screen:
         self.saver_style = 'flip'
         self.saver_preview_style = ''
         self.ui_hold = False         # page focus/QR/CoWrite hold: prevent idle saver/blank
-        self._seq = time.time_ns()   # unique across client restarts
+        self._seq = 0                # passive until first real activity (prevents cold-boot spurious wake)
         self._blank_seq = 0          # monotonic counter for explicit voice screen-off
         self.saver_preview_seq = 0   # monotonic counter for explicit UI screensaver preview
         self.saver_keep_seq = 0      # monotonic counter to keep screensaver active during swipe
@@ -89,11 +89,11 @@ class Screen:
             self.saver_preview_style = ''
             self._write(activity=True)
 
-    def release(self):
+    def release(self, activity=True):
         if self.held is not False:
             self.held = False
             self.saver_preview_style = ''
-            self._write(activity=True)
+            self._write(activity=activity)
 
     def alarm(self, on):
         """An alarm rings: light the screen (it may be blank) and keep it on; when it stops, blank after

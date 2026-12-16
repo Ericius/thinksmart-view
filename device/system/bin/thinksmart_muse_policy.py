@@ -259,16 +259,17 @@ def _stat_sig(p: Path) -> tuple[int, int, int] | None:
         return None
 
 
-def _read_policy_unlocked(p: Path) -> dict[str, object]:
+def _read_policy_unlocked(p: Path) -> tuple[dict[str, object], tuple[int, int, int] | None]:
     try:
         if os.path.islink(p.parent) or os.path.islink(p):
-            return _default_policy()
+            return _default_policy(), None
         flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
         fd = os.open(p, flags)
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_size > 65536:
-                return _default_policy()
+                return _default_policy(), None
+            actual_sig = (st.st_ino, st.st_mtime_ns, st.st_size)
             with os.fdopen(fd, 'r', encoding='utf-8') as rf:
                 fd = -1
                 raw = json.loads(rf.read())
@@ -276,21 +277,21 @@ def _read_policy_unlocked(p: Path) -> dict[str, object]:
             if fd >= 0:
                 with contextlib.suppress(OSError):
                     os.close(fd)
-        return normalize_policy(raw)
+        return normalize_policy(raw), actual_sig
     except (OSError, ValueError):
-        return _default_policy()
+        return _default_policy(), None
 
 
 def load_policy(path: str | Path | None = None) -> dict[str, object]:
     p = policy_path(path)
     p_str = str(p)
-    sig = _stat_sig(p)
     with _LOCK:
+        sig = _stat_sig(p)
         if _CACHE['path'] == p_str and _CACHE['sig'] == sig and isinstance(_CACHE['policy'], dict):
             return normalize_policy(_CACHE['policy'])
-        data = _read_policy_unlocked(p)
+        data, actual_sig = _read_policy_unlocked(p)
         _CACHE['path'] = p_str
-        _CACHE['sig'] = sig
+        _CACHE['sig'] = actual_sig
         _CACHE['policy'] = data
         return normalize_policy(data)
 
@@ -367,7 +368,7 @@ def save_policy(patch: dict, path: str | Path | None = None) -> dict[str, object
         lfd = os.open(lock_p, os.O_CREAT | os.O_RDWR | o_nofollow, 0o600)
         try:
             fcntl.flock(lfd, fcntl.LOCK_EX)
-            cur = _read_policy_unlocked(p)
+            cur, _cur_sig = _read_policy_unlocked(p)
             perms = dict(cur['permissions'])  # type: ignore[arg-type]
             perms.update(perm_patch)
             dnd = dict(cur['night_dnd'])  # type: ignore[arg-type]
@@ -458,9 +459,52 @@ def _quiet_remaining_s(client) -> int:
     return int(math.ceil(rem)) if rem > 0.0 else 0
 
 
-def _goodnight_scene_active(client) -> bool:
+def goodnight_scene_expired(
+    since: int,
+    *,
+    now_dt: datetime | None = None,
+    end_h: int | None = None,
+    policy: dict | None = None,
+    path: str | Path | None = None,
+) -> bool:
+    """Single authoritative expiry check for overnight goodnight scene across DND, snapshot, and restart."""
+    try:
+        since_i = int(since or 0)
+    except (TypeError, ValueError):
+        return False
+    if since_i <= 0:
+        return False
+    if now_dt is None:
+        if _tz is not None and callable(getattr(_tz, 'local_now', None)):
+            now_dt = _tz.local_now()
+        else:
+            now_dt = datetime.now().astimezone()
+    if end_h is None:
+        pol = normalize_policy(policy) if policy is not None else load_policy(path)
+        dnd = pol['night_dnd']  # type: ignore[index]
+        end_h = int(dnd['end_hour'])  # type: ignore[index]
+    now_ts = int(now_dt.timestamp())
+    age_s = now_ts - since_i
+    if age_s >= 14 * 3600:
+        return True
+    if age_s >= 3600:
+        since_dt = datetime.fromtimestamp(since_i, tz=now_dt.tzinfo)
+        if (now_dt.date() > since_dt.date() or since_dt.hour < end_h) and now_dt.hour >= end_h:
+            return True
+    return False
+
+
+def _goodnight_scene_active(client, now_dt: datetime | None = None, end_h: int = 7) -> bool:
     sc = getattr(client, '_active_scene', None)
-    return isinstance(sc, dict) and str(sc.get('name') or '').strip().lower() == 'goodnight'
+    if not (isinstance(sc, dict) and str(sc.get('name') or '').strip().lower() == 'goodnight'):
+        return False
+    try:
+        since = int(sc.get('since') or 0)
+    except (TypeError, ValueError):
+        since = 0
+    if since > 0 and goodnight_scene_expired(since, now_dt=now_dt, end_h=end_h):
+        return False
+    return True
 
 
 def evaluate_dnd(
@@ -526,7 +570,7 @@ def evaluate_dnd(
             out['reason'] = 'urgent_override' if q_ovr else 'quiet_scene'
         if q_ovr:
             out['urgent_override'] = True
-    elif _goodnight_scene_active(client):
+    elif _goodnight_scene_active(client, now_dt, end_h):
         gn_ovr = bool(urgent_flag and allow_urgent)
         out['active'] = True
         out['goodnight_scene'] = True

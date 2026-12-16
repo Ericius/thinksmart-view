@@ -35,7 +35,7 @@ from . import muse_api, plugins
 
 log = logging.getLogger(__name__)
 
-DEFAULT_VOICE_SOCK = '/var/lib/thinksmart-muse/voice.sock'
+DEFAULT_VOICE_SOCK = '/run/user/1000/thinksmart-muse-voice.sock'
 MIC_SAMPLE_RATE = 16000
 VOICE_SAMPLE_RATE = 24000
 OUT_SAMPLE_RATE = 48000
@@ -212,7 +212,7 @@ class MuseVoiceManager:
         self._session_task: asyncio.Task | None = None
         self._mic_q: asyncio.Queue[bytes] | None = None
         self._conv: _AudioConverter | None = None
-        self._committed_resps: set[str] = set()
+        self._committed_resps: dict[str, None] = {}
         self._committed_user_items: dict[str, str] = {}
         self._active_sock_path: Path | None = None
         self._inbox_tasks: set[asyncio.Task] = set()
@@ -386,7 +386,7 @@ class MuseVoiceManager:
     def _prepare_sock_file(self, sock_p: Path) -> None:
         if sock_p.parent.is_symlink() or sock_p.is_symlink():
             raise OSError(f'refusing symlink voice socket path: {sock_p}')
-        sock_p.parent.mkdir(mode=0o775, parents=True, exist_ok=True)
+        sock_p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if sock_p.parent.is_symlink() or sock_p.is_symlink():
             raise OSError(f'refusing symlink voice socket path: {sock_p}')
         with contextlib.suppress(FileNotFoundError):
@@ -495,6 +495,9 @@ class MuseVoiceManager:
             if getattr(c, 'preview', None) and callable(getattr(c, '_stop_preview', None)):
                 with contextlib.suppress(Exception):
                     await c._stop_preview()
+            if callable(getattr(c, '_stop_broadcast', None)):
+                with contextlib.suppress(Exception):
+                    await c._stop_broadcast()
             cancel_say = getattr(c, 'cancel_internal_say', None)
             if callable(cancel_say):
                 for tag in ('muse_replay', 'muse_reply', 'muse_done', 'muse-done', 'muse-notify', 'muse-card', 'muse-broadcast'):
@@ -614,6 +617,7 @@ class MuseVoiceManager:
             if player is not None and callable(getattr(player, 'trim', None)):
                 player.trim(0)
             self._live_text = ''
+            self._barge_suppress_until = time.monotonic() + 1.5
             wr = self._worker_writer
             if wr is not None:
                 with contextlib.suppress(OSError):
@@ -632,6 +636,18 @@ class MuseVoiceManager:
         except asyncio.TimeoutError:
             if gen == self._call_gen and self.active and not self._stopping:
                 await self._abort_from_worker(gen, error='Muse 语音通话进程启动超时', reason='connect_timeout')
+            return
+        except asyncio.CancelledError:
+            raise
+        # Guard against hung cloud VM / Noise / realtime handshake after local socket authenticates
+        cloud_deadline = time.monotonic() + 75.0
+        try:
+            while time.monotonic() < cloud_deadline:
+                if gen != self._call_gen or not self.active or self._stopping or self._connected_at > 0:
+                    return
+                await asyncio.sleep(0.5)
+            if gen == self._call_gen and self.active and not self._stopping and self._connected_at == 0:
+                await self._abort_from_worker(gen, error='连接 Muse 云端语音超时，请检查网络或代理后重试', reason='cloud_timeout')
         except asyncio.CancelledError:
             raise
 
@@ -694,12 +710,6 @@ class MuseVoiceManager:
                 if not self._active_sock_path.is_symlink():
                     self._active_sock_path.unlink()
             self._active_sock_path = None
-        cur_t = None
-        with contextlib.suppress(RuntimeError):
-            cur_t = asyncio.current_task()
-        if self._connect_watch_task is not None and not self._connect_watch_task.done() and self._connect_watch_task is not cur_t:
-            self._connect_watch_task.cancel()
-        self._connect_watch_task = None
         if self._worker_connected is not None:
             self._worker_connected.set()
 
@@ -717,7 +727,7 @@ class MuseVoiceManager:
                         exc = t.exception()
                         if exc is not None:
                             log.debug('muse_voice duplex task ended: %s', exc)
-                if uplink_task in done and self._uplink_paused and not downlink_task.done():
+                if uplink_task in done and (self._uplink_paused or self._stopping) and not downlink_task.done():
                     with contextlib.suppress(BaseException):
                         await downlink_task
                 break
@@ -763,6 +773,8 @@ class MuseVoiceManager:
                     break
                 kind, payload = frame
                 if kind == FRAME_SPK:
+                    if time.monotonic() < getattr(self, '_barge_suppress_until', 0.0):
+                        continue
                     self._cancel_drain()
                     self._last_spk_at = time.monotonic()
                     if self._conv is not None and player is not None and callable(getattr(player, 'push', None)):
@@ -772,12 +784,15 @@ class MuseVoiceManager:
                     if not self._stopping and self._state in ('listening', 'thinking'):
                         self._set_client_state('speaking')
                 elif kind == FRAME_FLUSH:
+                    self._barge_suppress_until = 0.0
                     self._cancel_drain()
                     if self._conv is not None:
                         self._conv.reset_downlink()
                     self._live_text = ''
                     if player is not None and callable(getattr(player, 'trim', None)):
                         player.trim(0)
+                    if not self._stopping and self._state == 'speaking':
+                        self._set_client_state('listening')
                 elif kind == FRAME_CTRL:
                     try:
                         msg = json.loads(payload.decode('utf-8', errors='replace'))
@@ -802,7 +817,7 @@ class MuseVoiceManager:
                     return
                 buf_s = float(buffered_fn() or 0.0) if callable(buffered_fn) else 0.0
                 quiet_s = time.monotonic() - self._last_spk_at
-                if buf_s <= 0.05 and quiet_s >= 0.18:
+                if buf_s <= 0.05 and (self._state == 'thinking' or quiet_s >= 0.18):
                     break
                 await asyncio.sleep(0.06)
         except asyncio.CancelledError:
@@ -811,7 +826,7 @@ class MuseVoiceManager:
             gen == self._call_gen
             and self.active
             and not self._stopping
-            and self._state == 'speaking'
+            and self._state in ('speaking', 'thinking')
             and not self._working
             and (not self._active_resp_id or not response_id or response_id == self._active_resp_id)
         ):
@@ -826,6 +841,8 @@ class MuseVoiceManager:
             st = str(msg.get('state') or '')
             rid = str(msg.get('response_id') or '').strip()
             if rid:
+                if rid != getattr(self, '_active_resp_id', ''):
+                    self._barge_suppress_until = 0.0
                 self._active_resp_id = rid
             if st in ('connecting', 'listening', 'thinking', 'speaking'):
                 just_connected = (st != 'connecting' and self._connected_at == 0)
@@ -916,13 +933,17 @@ class MuseVoiceManager:
             self._live_text = ''
             if txt and (not rid or rid not in self._committed_resps):
                 if rid:
-                    self._committed_resps.add(rid)
+                    self._committed_resps[rid] = None
+                    while len(self._committed_resps) > 256:
+                        self._committed_resps.pop(next(iter(self._committed_resps)))
+                reply_u_id = pending_u_id or self._active_user_item_id or str(msg.get('user_item_id') or '').strip()[:64]
                 entry_tr = {
                     'role': 'muse',
                     'text': txt,
                     'source': 'voice_call',
                     'status': 'call',
                     **({'message_id': rid[:64]} if rid else {}),
+                    **({'reply_to': reply_u_id[:64]} if reply_u_id else {}),
                 }
                 self._enqueue_inbox_write(entry_tr, upsert_msg=False)
 
@@ -930,7 +951,12 @@ class MuseVoiceManager:
         async with self._get_op_lock():
             if gen != self._call_gen or not self.active:
                 return
+            self._call_gen += 1
             self._stopping = True
+            stask = self._session_task
+            self._session_task = None
+            if stask is not None and stask is not asyncio.current_task() and not stask.done():
+                stask.cancel()
             pending_u = self._user_live_text.strip()
             pending_u_id = self._active_user_item_id
             self._user_live_text = ''
@@ -980,6 +1006,7 @@ class MuseVoiceManager:
     async def stop(self, reason: str = 'user') -> tuple[int, dict]:
         if self.active and not self._stopping:
             self._stopping = True
+            self._uplink_paused = True
         async with self._get_op_lock():
             was_active = self.active
             self._cancel_drain()
@@ -989,6 +1016,7 @@ class MuseVoiceManager:
                 self._active_user_item_id = ''
                 self._muted = False
                 self._uplink_paused = False
+                self._stopping = False
                 return 200, {'ok': True, 'stopped': True, 'voice_call': self.snapshot()}
 
             self._stopping = True

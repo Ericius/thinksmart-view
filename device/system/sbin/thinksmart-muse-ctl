@@ -43,7 +43,8 @@ DEFAULT_CTL_RUN_DIR = "/run/thinksmart-muse-ctl"
 DEFAULT_COMMANDS_DIR = "/etc/musegadget/commands.d"
 DEFAULT_PROXY_CONF = "/etc/systemd/system/musegadget.service.d/proxy.conf"
 DEFAULT_SERVICE_NAME = "musegadget.service"
-MUSE_STORAGE_IMG = "/var/lib/musegadget/storage.img"
+MUSE_STORAGE_IMG = "/var/lib/musegadget-storage/storage.img"
+LEGACY_MUSE_STORAGE_IMG = "/var/lib/musegadget/storage.img"
 MUSE_STORAGE_MOUNT = "/var/lib/musegadget-space"
 MUSE_SHARED_DIR = "/var/lib/thinksmart-muse"
 MUSE_STORAGE_BYTES = 1024 * 1024 * 1024  # 1 GiB shared quota across home/tmp/shared
@@ -68,7 +69,7 @@ _EMUDHRA_CAS = (
 )
 _INSTALL_TIMEOUT_S = 420
 DEFAULT_VOICE_WORKER = "/usr/local/sbin/thinksmart-muse-voice"
-DEFAULT_VOICE_SOCK = "/var/lib/thinksmart-muse/voice.sock"
+DEFAULT_VOICE_SOCK = "/run/user/1000/thinksmart-muse-voice.sock"
 _VOICE_TOKEN_RE = re.compile(r"^[0-9a-f]{32,64}$")
 # Muse runs its commands (system.run, file.*, our commands.d hooks) as this account.
 RUN_AS_USER = "musegadget"
@@ -418,6 +419,10 @@ def _read_pairing_summary() -> tuple[bool, str, str]:
             if isinstance(id_obj, dict):
                 if isinstance(id_obj.get("ble_name"), str):
                     ble_name = id_obj["ble_name"].strip()
+                if not ble_name and isinstance(id_obj.get("mac"), str):
+                    mac_hex = re.sub(r"[^0-9A-Fa-f]", "", id_obj["mac"])
+                    if len(mac_hex) >= 6:
+                        ble_name = f"MuseGadget{mac_hex[-6:].upper()}"
                 if isinstance(id_obj.get("node_id"), str):
                     node_id = id_obj["node_id"].strip()
     except (OSError, ValueError):
@@ -428,14 +433,16 @@ def _read_pairing_summary() -> tuple[bool, str, str]:
     try:
         if pr_p.is_file() and not pr_p.is_symlink():
             pr_obj = json.loads(pr_p.read_text(encoding="utf-8"))
-            if (
-                isinstance(pr_obj, dict)
-                and isinstance(pr_obj.get("access_token"), str)
-                and pr_obj["access_token"].strip()
-                and isinstance(pr_obj.get("refresh_token"), str)
-                and pr_obj["refresh_token"].strip()
-            ):
-                paired = True
+            if isinstance(pr_obj, dict):
+                if not node_id and isinstance(pr_obj.get("node_id"), str):
+                    node_id = pr_obj["node_id"].strip()
+                if (
+                    isinstance(pr_obj.get("access_token"), str)
+                    and pr_obj["access_token"].strip()
+                    and isinstance(pr_obj.get("refresh_token"), str)
+                    and pr_obj["refresh_token"].strip()
+                ):
+                    paired = True
     except (OSError, ValueError):
         pass
     return paired, ble_name, node_id
@@ -542,7 +549,7 @@ def _read_install_state() -> dict:
         pid = 0
 
     now = int(time.time())
-    alive = _pid_alive(pid)
+    alive = _pid_alive(pid) and _is_install_worker_pid(pid)
     if data.get("active") and not alive:
         starting_grace = data.get("state") == "starting" and pid == 0 and 0 <= (now - int(data.get("started_at") or 0)) < 5
         if starting_grace or _install_unit_is_active():
@@ -553,7 +560,7 @@ def _read_install_state() -> dict:
             data["state"] = "failed"
             data["finished_at"] = now
             data["error"] = str(data.get("error") or "安装进程意外中断，请重试")
-            data["message"] = str(data.get("message") or data["error"])
+            data["message"] = data["error"]
     try:
         data["progress"] = max(0, min(100, int(data.get("progress") or 0)))
     except (TypeError, ValueError):
@@ -601,7 +608,7 @@ def _read_pair_state() -> dict:
         pid = 0
 
     now = int(time.time())
-    alive = _pid_alive(pid)
+    alive = _pid_alive(pid) and _is_pair_worker_pid(pid)
     if data.get("active") and not alive:
         starting_grace = data.get("state") == "starting" and pid == 0 and 0 <= (now - int(data.get("started_at") or 0)) < 5
         if starting_grace or _pair_unit_is_active():
@@ -870,7 +877,7 @@ def _ensure_muse_account_and_dirs() -> tuple[bool, str, object | None]:
         (_state_dir(), 0o700, (0, 0)),
         (_commands_dir(), 0o755, (0, 0)),
         (_proxy_conf_path().parent, 0o755, (0, 0)),
-        (_shared_dir_path(), 0o2775, (u_uid, pw.pw_gid)),
+        (_shared_dir_path(), 0o3775, (u_uid, pw.pw_gid)),
     ):
         if dpath.is_symlink():
             return False, f"拒绝符号链接目录: {dpath}", None
@@ -1051,14 +1058,28 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None) -> tu
             if not pip_cmd:
                 return False, "系统缺少 uv 与 pip，请先安装 python3-venv 或 uv"
 
+        pip_has_python_opt = False
+        stg_site_dir = ""
+        if not uv_bin and pip_cmd and pip_cmd[0] != str(stg_py):
+            pip_has_python_opt = _run_cmd([*pip_cmd, "--python", str(stg_py), "--version"], timeout=5.0).returncode == 0
+            if not pip_has_python_opt:
+                r_sp = _run_cmd([str(stg_py), "-B", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], timeout=5.0)
+                if r_sp.returncode == 0:
+                    stg_site_dir = (r_sp.stdout or "").strip()
+
         if callable(progress_cb):
             px_lbl = f"（通过代理 {proxy_routes[0]}）" if proxy_routes[0] else "（直连 GitHub）"
             progress_cb("pip", 62, f"正在下载安装 Meta Muse SDK{px_lbl}…")
 
         last_err = ""
         installed_ok = False
+        install_deadline = time.monotonic() + 340.0
         for sp in specs:
             for px in proxy_routes:
+                rem_t = install_deadline - time.monotonic()
+                if rem_t < 15.0:
+                    last_err = last_err or "安装超时，请填写可用代理后重试"
+                    break
                 env = dict(os.environ)
                 env["PYTHONDONTWRITEBYTECODE"] = "1"
                 env["UV_CACHE_DIR"] = str(cache_dir / "uv")
@@ -1076,10 +1097,14 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None) -> tu
                     cmd = [uv_bin, "pip", "install", "--python", str(stg_py), "--no-compile", sp]
                 elif pip_cmd[0] == str(stg_py):
                     cmd = [*pip_cmd, "install", "--no-compile", "--no-cache-dir", sp]
+                elif pip_has_python_opt:
+                    cmd = [*pip_cmd, "--python", str(stg_py), "install", "--no-compile", "--no-cache-dir", sp]
+                elif stg_site_dir:
+                    cmd = [*pip_cmd, "install", "--target", stg_site_dir, "--no-compile", "--no-cache-dir", sp]
                 else:
-                    cmd = [*pip_cmd, "install", "--python", str(stg_py), "--no-compile", "--no-cache-dir", sp]
+                    return False, "当前 pip 版本不支持跨 venv 安装，请先安装 uv 或 python3-venv"
 
-                r_ins = _run_cmd(cmd, timeout=240.0, env=env)
+                r_ins = _run_cmd(cmd, timeout=min(115.0, rem_t), env=env)
                 if r_ins.returncode == 0:
                     installed_ok = True
                     break
@@ -1162,6 +1187,39 @@ def _is_install_worker_pid(pid: int) -> bool:
     return any("thinksmart-muse-ctl" in a for a in args) and "_install-worker" in args
 
 
+def _other_sys_job_active() -> str:
+    if os.geteuid() != 0 or "THINKSMART_MUSE_STATE_DIR" in os.environ or not shutil.which("systemctl"):
+        return ""
+    for unit in (
+        "thinksmart-deps-job.service",
+        "thinksmart-clash-job.service",
+        "thinksmart-ota-job.service",
+        "thinksmart-ota-auto.service",
+    ):
+        r = _run_cmd(["systemctl", "is-active", unit], timeout=3.0)
+        st = (r.stdout or "").strip().splitlines()
+        if (st[-1].strip() if st else "") in ("active", "activating"):
+            return unit
+    return ""
+
+
+def _voice_unit_is_active() -> bool:
+    if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemctl"):
+        r = _run_cmd(["systemctl", "is-active", VOICE_UNIT_NAME], timeout=3.0)
+        st = (r.stdout or "").strip().splitlines()
+        if (st[-1].strip() if st else "") in ("active", "activating"):
+            return True
+    pid_p = _voice_pid_path()
+    try:
+        if pid_p.is_file() and not pid_p.is_symlink():
+            pid = int((pid_p.read_text(encoding="utf-8") or "0").strip() or 0)
+            if _pid_alive(pid) and _is_voice_worker_pid(pid):
+                return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
     if body is None:
         try:
@@ -1170,8 +1228,6 @@ def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
             return 1, {"ok": False, "bad_request": True, "error": f"参数格式无效: {exc}"}
     if not _muse_plugin_enabled():
         return 1, {"ok": False, "disabled": True, "error": "Muse 插件未开启，请先在功能插件中启用"}
-    if _read_pair_state().get("active"):
-        return 1, {"ok": False, "busy": True, "error": "蓝牙配对进行中，请先等待或停止配对"}
 
     force = bool(body.get("force"))
     norm_px, px_err = validate_proxy_url(body.get("proxy_url") or "")
@@ -1179,6 +1235,12 @@ def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
         return 1, {"ok": False, "bad_request": True, "error": px_err}
 
     with _ctl_lock():
+        if _read_pair_state().get("active"):
+            return 1, {"ok": False, "busy": True, "error": "蓝牙配对进行中，请先等待或停止配对"}
+        if _voice_unit_is_active():
+            return 1, {"ok": False, "busy": True, "error": "Muse 语音通话进行中，请先挂断后再安装"}
+        if _other_sys_job_active():
+            return 1, {"ok": False, "busy": True, "error": "当前正在执行系统更新、依赖修复或 Clash 安装，请完成后再试"}
         cur_inst = _read_install_state()
         if cur_inst.get("active"):
             st = cmd_status()
@@ -1192,6 +1254,10 @@ def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
 
         now = int(time.time())
         _ctl_run_dir().mkdir(mode=0o755, parents=True, exist_ok=True)
+        with contextlib.suppress(FileNotFoundError, OSError):
+            ip_p = _install_pid_path()
+            if not ip_p.is_symlink():
+                ip_p.unlink()
         _write_install_state(
             active=True,
             state="starting",
@@ -1361,7 +1427,7 @@ def cmd_clear_token() -> tuple[int, dict]:
     with _ctl_lock():
         _stop_voice_worker()
         _clear_voice_lease_cache()
-        _stop_pair_worker()
+        _stop_pair_worker(restore_bt=True, clear_state_msg="已清除 SDK Token，蓝牙配对已停止")
         p = _state_dir() / "sdk_token"
         with contextlib.suppress(FileNotFoundError):
             if not p.is_symlink():
@@ -1421,7 +1487,8 @@ def _is_pair_worker_pid(pid: int) -> bool:
     return any("thinksmart-muse-ctl" in a for a in args) and "_pair-worker" in args
 
 
-def _stop_pair_worker() -> None:
+def _stop_pair_worker(*, restore_bt: bool = True, clear_state_msg: str | None = None) -> dict:
+    pst = _read_pair_state()
     if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemctl"):
         _run_cmd(["systemctl", "stop", PAIR_UNIT_NAME], timeout=5.0)
         _run_cmd(["systemctl", "reset-failed", PAIR_UNIT_NAME], timeout=3.0)
@@ -1444,6 +1511,11 @@ def _stop_pair_worker() -> None:
     with contextlib.suppress(FileNotFoundError):
         if not pid_p.is_symlink():
             pid_p.unlink()
+    if restore_bt and pst.get("prev_bt_powered") is False and _bt_is_powered():
+        _bt_set_power(False)
+    if clear_state_msg is not None and pst.get("active"):
+        _write_pair_state(active=False, state="stopped", expires_at=0, message=clear_state_msg)
+    return pst
 
 
 def cmd_pair_start() -> tuple[int, dict]:
@@ -1457,15 +1529,23 @@ def cmd_pair_start() -> tuple[int, dict]:
         return 1, {"ok": False, "bad_request": True, "error": "请先保存有效的 mgst_ SDK Token"}
 
     with _ctl_lock():
+        if _read_install_state().get("active"):
+            return 1, {"ok": False, "busy": True, "error": "Muse SDK 正在安装中，请完成后再配对"}
+        if _other_sys_job_active():
+            return 1, {"ok": False, "busy": True, "error": "当前正在执行系统更新、依赖修复或 Clash 安装，请完成后再配对"}
+        _maybe_migrate_legacy_storage()
         _stop_voice_worker()
         _clear_voice_lease_cache()
-        _stop_pair_worker()
+        old_pst = _stop_pair_worker(restore_bt=False)
         if shutil.which("systemctl"):
             svc_active, _ = _service_state()
             if svc_active:
                 _run_cmd(["systemctl", "stop", _service_name()], timeout=10.0)
-        prev_powered = _bt_is_powered()
-        if not prev_powered:
+        if old_pst.get("active") and old_pst.get("prev_bt_powered") is not None:
+            prev_powered = bool(old_pst.get("prev_bt_powered"))
+        else:
+            prev_powered = _bt_is_powered()
+        if not _bt_is_powered():
             _bt_set_power(True)
             time.sleep(0.4)
 
@@ -1546,18 +1626,17 @@ def cmd_pair_start() -> tuple[int, dict]:
     return 0, st
 
 
-def cmd_pair_stop() -> tuple[int, dict]:
+def cmd_pair_stop(*, restart_service: bool = True) -> tuple[int, dict]:
     with _ctl_lock():
-        pst = _read_pair_state()
-        prev_powered = pst.get("prev_bt_powered")
-        _stop_pair_worker()
-        if prev_powered is False and _bt_is_powered():
-            _bt_set_power(False)
+        if not restart_service:
+            _stop_voice_worker()
+        _stop_pair_worker(restore_bt=True)
         _write_pair_state(active=False, state="stopped", expires_at=0, message="已手动停止蓝牙配对")
-        token_set, token_valid, _ = _read_token_status()
-        paired, _, _ = _read_pairing_summary()
-        if token_set and token_valid and paired and _muse_plugin_enabled() and shutil.which("systemctl"):
-            _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
+        if restart_service:
+            token_set, token_valid, _ = _read_token_status()
+            paired, _, _ = _read_pairing_summary()
+            if token_set and token_valid and paired and _muse_plugin_enabled() and shutil.which("systemctl"):
+                _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
         st = cmd_status()
         st["note"] = "已停止蓝牙配对"
         return 0, st
@@ -1642,32 +1721,60 @@ def cmd_pair_worker(prev_powered: bool) -> int:
                 )
         rc = proc.wait()
     finally:
-        is_owner = True
-        with contextlib.suppress(TimeoutError, OSError):
-            with _ctl_lock():
-                pid_p = _pair_pid_path()
-                if pid_p.is_file() and not pid_p.is_symlink():
-                    cur_s = pid_p.read_text(encoding="utf-8").strip()
-                    if cur_s and cur_s != str(os.getpid()):
-                        is_owner = False
-                if is_owner:
-                    with contextlib.suppress(FileNotFoundError):
-                        pid_p.unlink()
-                    if not prev_powered and _bt_is_powered():
-                        _bt_set_power(False)
+        if stopped_by_signal:
+            # Non-blocking cleanup when killed externally (e.g. systemd RuntimeMaxSec or SIGTERM);
+            # if ctl already holds .ctl.lock, exit immediately without deadlocking.
+            lfd = -1
+            got_lock = False
+            try:
+                lock_p = _ctl_run_dir() / ".ctl.lock"
+                if lock_p.parent.is_dir() and not lock_p.is_symlink():
+                    lfd = os.open(lock_p, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                    fcntl.flock(lfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    got_lock = True
+                    pid_p = _pair_pid_path()
+                    sig_owner = True
+                    if pid_p.is_file() and not pid_p.is_symlink():
+                        cur_s = pid_p.read_text(encoding="utf-8").strip()
+                        if cur_s and cur_s != str(os.getpid()):
+                            sig_owner = False
+                    if sig_owner:
+                        with contextlib.suppress(FileNotFoundError, OSError):
+                            if not pid_p.is_symlink():
+                                pid_p.unlink()
+                        if not prev_powered and _bt_is_powered():
+                            _bt_set_power(False)
+                        _write_pair_state(active=False, state="stopped", expires_at=0, message="蓝牙配对已停止或超时")
+            except (BlockingIOError, OSError):
+                pass
+            finally:
+                if got_lock and lfd >= 0:
+                    with contextlib.suppress(OSError):
+                        fcntl.flock(lfd, fcntl.LOCK_UN)
+                if lfd >= 0:
+                    with contextlib.suppress(OSError):
+                        os.close(lfd)
+        else:
+            is_owner = True
+            with contextlib.suppress(TimeoutError, OSError):
+                with _ctl_lock():
+                    pid_p = _pair_pid_path()
+                    if pid_p.is_file() and not pid_p.is_symlink():
+                        cur_s = pid_p.read_text(encoding="utf-8").strip()
+                        if cur_s and cur_s != str(os.getpid()):
+                            is_owner = False
+                    if is_owner:
+                        with contextlib.suppress(FileNotFoundError):
+                            pid_p.unlink()
+                        if not prev_powered and _bt_is_powered():
+                            _bt_set_power(False)
+
+    if stopped_by_signal:
+        return 0
 
     with contextlib.suppress(TimeoutError, OSError):
         with _ctl_lock():
             if not is_owner or _other_pair_pid_active():
-                return 0
-            if stopped_by_signal:
-                _write_pair_state(
-                    active=False,
-                    state="stopped",
-                    ble_name=ble_name,
-                    expires_at=0,
-                    message="已停止蓝牙配对",
-                )
                 return 0
 
             if rc == 0:
@@ -1759,6 +1866,19 @@ def _validate_voice_sock(raw_sock: object) -> tuple[Path | None, str | None]:
         return None, f"语音通话 socket 检查失败: {exc}"
     if not stat.S_ISSOCK(st.st_mode):
         return None, "语音通话端点类型无效"
+    try:
+        pst = os.lstat(p.parent)
+    except OSError as exc:
+        return None, f"语音通话目录检查失败: {exc}"
+    if not stat.S_ISDIR(pst.st_mode):
+        return None, "语音通话 socket 父目录无效"
+    u_uid, _ = _ubuntu_ids()
+    strict_prod = os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ
+    allowed_uids = {u_uid} if strict_prod else {u_uid, os.geteuid()}
+    if pst.st_uid not in allowed_uids or (stat.S_IMODE(pst.st_mode) & 0o077) != 0:
+        return None, "语音通话 socket 目录归属或权限不安全"
+    if st.st_uid not in allowed_uids:
+        return None, "语音通话端点归属不安全"
     return p, None
 
 
@@ -1859,20 +1979,32 @@ def cmd_voice_stop() -> tuple[int, dict]:
 
 def cmd_unpair() -> tuple[int, dict]:
     with _ctl_lock():
+        _maybe_migrate_legacy_storage()
         _stop_voice_worker()
         _clear_voice_lease_cache()
-        _stop_pair_worker()
+        _stop_pair_worker(restore_bt=True)
+        if shutil.which("systemctl"):
+            _run_cmd(["systemctl", "stop", _service_name()], timeout=12.0)
+        unpair_warn = ""
         vpy = _venv_python()
+        pf = _state_dir() / "pairing.json"
         if os.path.isfile(vpy):
             r = _run_cmd([str(vpy), "-B", "-m", "musegadget", "unpair"], timeout=15.0, env=_build_sdk_env(include_proxy=True))
             if r.returncode != 0:
-                err_msg = _redact_secrets((r.stderr or r.stdout or "unpair failed").strip())[:240]
-                return 1, {"ok": False, "error": err_msg}
+                unpair_warn = _redact_secrets((r.stderr or r.stdout or "unpair failed").strip())[:180]
+                # Offline or already-revoked local cleanup so user isn't trapped paired to a dead token
+                with contextlib.suppress(OSError):
+                    if pf.is_file() and not pf.is_symlink():
+                        pf.unlink()
+        else:
+            with contextlib.suppress(OSError):
+                if pf.is_file() and not pf.is_symlink():
+                    pf.unlink()
         if shutil.which("systemctl"):
-            _run_cmd(["systemctl", "disable", "--now", _service_name()], timeout=12.0)
+            _run_cmd(["systemctl", "disable", _service_name()], timeout=10.0)
         _write_pair_state(active=False, state="idle", ble_name="", expires_at=0, message="已解除 Muse 配对")
         st = cmd_status()
-        st["note"] = "已解除与 Muse 账号的配对绑定"
+        st["note"] = "已本地解除与 Muse 账号的配对绑定（云端同步稍后生效）" if unpair_warn else "已解除与 Muse 账号的配对绑定"
         return 0, st
 
 
@@ -1896,7 +2028,7 @@ def cmd_service_restart() -> tuple[int, dict]:
                 if 0.0 <= elapsed < _RESTART_COOLDOWN_S:
                     wait_s = max(1, math.ceil(_RESTART_COOLDOWN_S - elapsed))
                     return 1, {"ok": False, "busy": True, "retry_after": wait_s, "error": f"刚发起重连，请 {wait_s} 秒后再试"}
-        _stop_pair_worker()
+        _stop_pair_worker(restore_bt=True, clear_state_msg="已重启 Muse 服务，蓝牙配对已停止")
         _run_cmd(["systemctl", "reset-failed", _service_name()], timeout=5.0)
         _run_cmd(["systemctl", "enable", _service_name()], timeout=10.0)
         r = _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
@@ -2058,19 +2190,36 @@ def _copy_dir_files_if_missing(src: Path, dst: Path) -> None:
             if dst_item.exists() or dst_item.is_symlink():
                 continue
             try:
-                dfd, tmp_p = tempfile.mkstemp(dir=str(dst), prefix=f".{item.name}.", suffix=".mig")
+                sfd = os.open(item, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
                 try:
-                    with open(item, "rb") as rf, os.fdopen(dfd, "wb") as wf:
-                        shutil.copyfileobj(rf, wf, 65536)
-                        wf.flush()
-                        os.fsync(wf.fileno())
-                    os.chown(tmp_p, st.st_uid, st.st_gid, follow_symlinks=False)
-                    os.chmod(tmp_p, stat.S_IMODE(st.st_mode))
-                    os.replace(tmp_p, dst_item)
-                except Exception:
-                    with contextlib.suppress(OSError):
-                        os.unlink(tmp_p)
-                    raise
+                    fst = os.fstat(sfd)
+                    if not stat.S_ISREG(fst.st_mode):
+                        os.close(sfd)
+                        continue
+                    dfd, tmp_p = tempfile.mkstemp(dir=str(dst), prefix=f".{item.name}.", suffix=".mig")
+                    try:
+                        with os.fdopen(sfd, "rb") as rf:
+                            sfd = -1
+                            with os.fdopen(dfd, "wb") as wf:
+                                dfd = -1
+                                shutil.copyfileobj(rf, wf, 65536)
+                                wf.flush()
+                                os.fsync(wf.fileno())
+                                with contextlib.suppress(OSError):
+                                    os.fchown(wf.fileno(), fst.st_uid, fst.st_gid)
+                                os.fchmod(wf.fileno(), stat.S_IMODE(fst.st_mode))
+                        os.replace(tmp_p, dst_item)
+                    except Exception:
+                        if dfd >= 0:
+                            with contextlib.suppress(OSError):
+                                os.close(dfd)
+                        with contextlib.suppress(OSError):
+                            os.unlink(tmp_p)
+                        raise
+                finally:
+                    if sfd >= 0:
+                        with contextlib.suppress(OSError):
+                            os.close(sfd)
             except OSError:
                 pass
 
@@ -2138,6 +2287,90 @@ def _mount_bind_nosuid(src: Path, dst: Path) -> tuple[bool, str]:
     return True, "mounted"
 
 
+def _safe_chown_chmod_reg(fp: Path, uid: int, gid: int, mode: int, *, create: bool = False) -> None:
+    if fp.is_symlink():
+        return
+    flags = (os.O_CREAT | os.O_RDWR) if create else os.O_RDONLY
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    fd = -1
+    try:
+        fd = os.open(fp, flags, mode)
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            return
+        with contextlib.suppress(OSError):
+            os.fchown(fd, uid, gid)
+        with contextlib.suppress(OSError):
+            os.fchmod(fd, mode)
+    except OSError:
+        pass
+    finally:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def _migrate_legacy_storage_img(img_path: Path) -> tuple[bool, str]:
+    if img_path.exists() or str(img_path) != MUSE_STORAGE_IMG:
+        return True, "ok"
+    legacy_img = Path(LEGACY_MUSE_STORAGE_IMG)
+    try:
+        if legacy_img.is_symlink() or not legacy_img.is_file():
+            return True, "ok"
+    except OSError:
+        return True, "ok"
+    img_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(img_path.parent, 0o700)
+    try:
+        os.replace(legacy_img, img_path)
+        return True, "migrated"
+    except OSError as exc:
+        if getattr(exc, "errno", None) != 18:  # EXDEV
+            return False, f"migrate legacy storage image: {exc}"
+    sfd = -1
+    dfd = -1
+    tmp_p = ""
+    try:
+        sfd = os.open(legacy_img, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        if not stat.S_ISREG(os.fstat(sfd).st_mode):
+            return True, "ok"
+        dfd, tmp_p = tempfile.mkstemp(dir=str(img_path.parent), prefix=".storage.mig.", suffix=".tmp")
+        with os.fdopen(sfd, "rb") as rf:
+            sfd = -1
+            with os.fdopen(dfd, "wb") as wf:
+                dfd = -1
+                shutil.copyfileobj(rf, wf, 1024 * 1024)
+                wf.flush()
+                os.fsync(wf.fileno())
+                os.fchmod(wf.fileno(), 0o600)
+        os.replace(tmp_p, img_path)
+        tmp_p = ""
+        with contextlib.suppress(OSError):
+            legacy_img.unlink()
+        return True, "migrated_copy"
+    except OSError as exc:
+        return False, f"migrate legacy storage image (copy): {exc}"
+    finally:
+        if sfd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(sfd)
+        if dfd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(dfd)
+        if tmp_p:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_p)
+
+
+def _maybe_migrate_legacy_storage() -> None:
+    if os.geteuid() != 0 or "THINKSMART_MUSE_STATE_DIR" in os.environ:
+        return
+    with contextlib.suppress(TimeoutError, OSError):
+        with _storage_lock():
+            _migrate_legacy_storage_img(_storage_img_path())
+
+
 def _ensure_storage_quota(pw, *, clean_tmp: bool = False) -> tuple[bool, str]:
     """Ensure the 1 GiB shared sparse ext4 quota is created, mounted, and bound to home & shared dirs."""
     home = Path(str(pw.pw_dir or ""))
@@ -2156,6 +2389,11 @@ def _ensure_storage_quota(pw, *, clean_tmp: bool = False) -> tuple[bool, str]:
         return False, "mount binary missing"
 
     with _storage_lock():
+        img_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(img_path.parent, 0o700)
+        ok_mig, why_mig = _migrate_legacy_storage_img(img_path)
+        if not ok_mig:
+            return False, why_mig
         if not img_path.exists():
             ok_mk, why_mk = _create_quota_image(img_path, quota_bytes, u_uid, u_gid)
             if not ok_mk:
@@ -2193,9 +2431,9 @@ def _ensure_storage_quota(pw, *, clean_tmp: bool = False) -> tuple[bool, str]:
         if clean_tmp:
             _clean_dir_contents(q_tmp)
 
-        q_shared.mkdir(mode=0o2775, exist_ok=True)
+        q_shared.mkdir(mode=0o3775, exist_ok=True)
         os.chown(q_shared, u_uid, pw.pw_gid, follow_symlinks=False)
-        os.chmod(q_shared, 0o2775)
+        os.chmod(q_shared, 0o3775)
 
         if not home.exists():
             home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -2211,23 +2449,21 @@ def _ensure_storage_quota(pw, *, clean_tmp: bool = False) -> tuple[bool, str]:
             os.chmod(home, 0o700)
 
         if not shared_dir.exists():
-            shared_dir.mkdir(mode=0o2775, parents=True, exist_ok=True)
+            shared_dir.mkdir(mode=0o3775, parents=True, exist_ok=True)
             os.chown(shared_dir, u_uid, pw.pw_gid, follow_symlinks=False)
-            os.chmod(shared_dir, 0o2775)
+            os.chmod(shared_dir, 0o3775)
         if not _is_mountpoint(shared_dir):
             _copy_dir_files_if_missing(shared_dir, q_shared)
-            for fname, fmode in ((".inbox.lock", 0o660), ("inbox.json", 0o664)):
-                fp = q_shared / fname
-                if fp.is_file() and not fp.is_symlink():
-                    with contextlib.suppress(OSError):
-                        os.chown(fp, u_uid, pw.pw_gid, follow_symlinks=False)
-                        os.chmod(fp, fmode)
+            _safe_chown_chmod_reg(q_shared / ".inbox.lock", u_uid, pw.pw_gid, 0o660, create=True)
+            _safe_chown_chmod_reg(q_shared / "inbox.json", u_uid, pw.pw_gid, 0o664, create=False)
             ok_bs, why_bs = _mount_bind_nosuid(q_shared, shared_dir)
             if not ok_bs:
                 return False, f"bind shared: {why_bs}"
+        # Also ensure .inbox.lock exists with ubuntu:musegadget 0660 on already-mounted shared_dir
+        _safe_chown_chmod_reg(shared_dir / ".inbox.lock", u_uid, pw.pw_gid, 0o660, create=True)
         with contextlib.suppress(OSError):
             os.chown(shared_dir, u_uid, pw.pw_gid, follow_symlinks=False)
-            os.chmod(shared_dir, 0o2775)
+            os.chmod(shared_dir, 0o3775)
 
     return True, "quota_mounted"
 
@@ -2248,7 +2484,7 @@ def _read_storage_status() -> dict:
     shared_mnt = _is_mountpoint(shared_dir)
     total_b = used_b = avail_b = 0
     try:
-        img_exists = img_path.is_file()
+        img_exists = img_path.is_file() or (str(img_path) == MUSE_STORAGE_IMG and Path(LEGACY_MUSE_STORAGE_IMG).is_file())
     except OSError:
         img_exists = False
     if mounted:
@@ -2437,7 +2673,7 @@ def handle_sock_request(req: dict) -> dict:
     if sub == "pair-status":
         return {"ok": True, "pairing": _read_pair_state()}
     if sub == "pair-stop":
-        _rc, out = cmd_pair_stop()
+        _rc, out = cmd_pair_stop(restart_service=not bool(body.get("no_restart")))
         return out
     if sub == "unpair":
         _rc, out = cmd_unpair()
@@ -2560,7 +2796,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"ok": True, "pairing": _read_pair_state()}, ensure_ascii=False))
             return 0
         if sub == "pair-stop":
-            rc, out = cmd_pair_stop()
+            rc, out = cmd_pair_stop(restart_service="--no-restart" not in args[1:])
             print(json.dumps(out, ensure_ascii=False))
             return rc
         if sub == "_pair-worker":

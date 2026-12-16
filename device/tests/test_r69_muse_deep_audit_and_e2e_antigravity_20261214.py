@@ -1221,6 +1221,7 @@ class MuseSdkAutoInstallTests(unittest.TestCase):
                     mock.patch.object(ctl, '_read_storage_status', return_value={'quota_bytes': 1024**3}), \
                     mock.patch.object(ctl.os, 'geteuid', return_value=1000), \
                     mock.patch.object(ctl, '_pid_alive', return_value=True), \
+                    mock.patch.object(ctl, '_is_install_worker_pid', return_value=True), \
                     mock.patch.object(ctl.subprocess, 'Popen', side_effect=fake_popen):
                 rc, out = ctl.cmd_install_start({'proxy_url': 'http://127.0.0.1:7890'})
                 self.assertEqual(rc, 0)
@@ -1343,6 +1344,40 @@ class MuseSdkAutoInstallTests(unittest.TestCase):
                 self.assertEqual(calls[0][1], {'force': True, 'proxy_url': 'http://127.0.0.1:7890'})
 
         asyncio.run(_run())
+
+    def test_round2_unpair_offline_and_storage_img_outside_state_dir(self):
+        ctl = _load_mod('thinksmart_muse_ctl_r2', SYS_SBIN / 'thinksmart-muse-ctl')
+        # 1. Default storage.img must live outside /var/lib/musegadget so upstream _forget_owner_locked() cannot unlink it
+        self.assertFalse(ctl.MUSE_STORAGE_IMG.startswith(ctl.DEFAULT_STATE_DIR + '/'))
+        self.assertEqual(ctl.MUSE_STORAGE_IMG, '/var/lib/musegadget-storage/storage.img')
+
+        # 2. Offline unpair (rc=1 from SDK) must cleanly remove local pairing.json without NameError
+        with tempfile.TemporaryDirectory() as td:
+            sd = Path(td) / 'state'
+            rd = Path(td) / 'run'
+            venv_dir = Path(td) / 'venv'
+            sd.mkdir()
+            rd.mkdir()
+            (venv_dir / 'bin').mkdir(parents=True)
+            vpy = venv_dir / 'bin' / 'python'
+            vpy.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')
+            vpy.chmod(0o755)
+            pf = sd / 'pairing.json'
+            pf.write_text(json.dumps({'access_token': 'a', 'refresh_token': 'b'}), encoding='utf-8')
+
+            with mock.patch.object(ctl, '_state_dir', return_value=sd), \
+                    mock.patch.object(ctl, '_ctl_run_dir', return_value=rd), \
+                    mock.patch.object(ctl, '_venv_dir', return_value=venv_dir), \
+                    mock.patch.object(ctl, '_stop_voice_worker'), \
+                    mock.patch.object(ctl, '_stop_pair_worker'), \
+                    mock.patch.object(ctl, '_clear_voice_lease_cache'), \
+                    mock.patch.object(ctl.shutil, 'which', return_value=None), \
+                    mock.patch.object(ctl, '_run_cmd', return_value=types.SimpleNamespace(returncode=1, stdout='', stderr='offline')), \
+                    mock.patch.object(ctl, 'cmd_status', return_value={'ok': True, 'paired': False}):
+                rc, res = ctl.cmd_unpair()
+                self.assertEqual(rc, 0)
+                self.assertTrue(res['ok'])
+                self.assertFalse(pf.exists())
 
 
 if __name__ == '__main__':

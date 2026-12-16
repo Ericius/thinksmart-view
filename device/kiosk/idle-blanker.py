@@ -1070,8 +1070,10 @@ def _run_loop(fds, preview=None):
                     last_input = now_k
                     saver_started_at = now_k
                     saver_touch_ignore_until = now_k + SAVER_KEEP_GRACE_SEC
-            if hint.get("seq") != hint_seq:
-                hint_seq = hint.get("seq")
+            new_seq = hint.get("seq")
+            is_wake_seq = (new_seq is not None and new_seq != 0 and new_seq != hint_seq)
+            if is_wake_seq:
+                hint_seq = new_seq
                 if not blank_req:
                     last_input = time.monotonic()
                 hold = bool(hint.get("hold"))
@@ -1089,8 +1091,17 @@ def _run_loop(fds, preview=None):
                     elif saver_active:
                         exit_saver("Voice client", restore_bl=True)
             else:
+                prev_hold = hold
                 hold = bool(hint.get("hold"))
                 ui_hold = bool(hint.get("ui_hold"))
+                if prev_hold and not hold and not blanked and not blank_req:
+                    last_input = time.monotonic()
+                    after = hint.get("after")
+                    timeout = (idle_timeout if not idle_timeout or isinstance(after, bool)
+                               or not isinstance(after, int) or after <= 0 else after)
+                    if (hold, timeout) != last_logged_hold_to:
+                        last_logged_hold_to = (hold, timeout)
+                        logger.info(f"Voice client: hold={hold} timeout={timeout}s")
             if sv_preview_req and not blank_req and not blanked and not hold and sunrise is None and not (MIRROR_FLAG_PATH.exists() or INTERCOM_FLAG_PATH.exists()):
                 preview_sty = saver_preview_style or saver_style
                 if preview_sty == "black":

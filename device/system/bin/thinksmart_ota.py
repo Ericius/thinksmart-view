@@ -63,6 +63,7 @@ _PROTECTED_PREFIXES = (
     '/etc/mihomo/',
     '/var/lib/thinksmart-',
     '/var/lib/musegadget/',
+    '/var/lib/musegadget-storage/',
     '/var/lib/musegadget-space/',
     '/opt/musegadget/',
     '/etc/systemd/system/musegadget.service.d/',
@@ -535,7 +536,16 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '') -> list[dict[s
     return items
 
 
+_AUX_PROTECTED_LOOPBACK_PORTS = frozenset({
+    22, 8000, 8003,
+    8090, 8091, 8092, 8093, 8094, 8095, 8096, 8097, 8098,
+    9090, 16688, 16689, 18022, 18023, 18090, 18091, 18092,
+})
+
+
 def _validate_aux_proxy_url(raw: object) -> tuple[str, str | None]:
+    import ipaddress as _ip
+    import socket as _sock
     import urllib.parse as _up
     if raw is None:
         return '', None
@@ -544,13 +554,60 @@ def _validate_aux_proxy_url(raw: object) -> tuple[str, str | None]:
         return '', None
     if len(s) > 256 or any(ch.isspace() or ord(ch) < 32 for ch in s):
         return '', '代理地址不能包含空格或控制字符'
-    parsed = _up.urlsplit(s)
+    try:
+        parsed = _up.urlsplit(s)
+        port = parsed.port
+    except ValueError:
+        return '', '代理地址或端口格式无效'
     if parsed.scheme not in ('http', 'https') or not parsed.hostname:
         return '', '代理地址仅支持 http:// 或 https:// 协议'
     if parsed.username is not None or parsed.password is not None:
         return '', '代理地址不支持内嵌账号密码'
-    if parsed.port is not None and not (1 <= parsed.port <= 65535):
+    if parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+        return '', '代理地址不应包含路径或查询参数'
+    if port is not None and not (1 <= port <= 65535):
         return '', '代理端口无效'
+    host = parsed.hostname.lower().rstrip('.')
+    if not host or '%' in host:
+        return '', '代理主机名无效'
+    eff_port = port if port is not None else (443 if parsed.scheme == 'https' else 80)
+
+    def _check_ip(ip_o) -> str | None:
+        if isinstance(ip_o, _ip.IPv6Address) and ip_o.ipv4_mapped is not None:
+            ip_o = ip_o.ipv4_mapped
+        if ip_o.is_unspecified or ip_o.is_link_local or ip_o.is_multicast or ip_o.is_reserved:
+            return '代理地址不能指向受限或保留 IP'
+        if ip_o.is_loopback and eff_port in _AUX_PROTECTED_LOOPBACK_PORTS:
+            return '代理端口指向受保护的本机内部服务，已拦截'
+        return None
+
+    try:
+        ip_obj = _ip.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        err_ip = _check_ip(ip_obj)
+        if err_ip:
+            return '', err_ip
+    elif host in ('localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback') or host.endswith('.localhost'):
+        if eff_port in _AUX_PROTECTED_LOOPBACK_PORTS:
+            return '', '代理端口指向受保护的本机内部服务，已拦截'
+    elif all(bool(re.fullmatch(r'(?:0x[0-9a-f]+|0[0-7]+|\d+)', p)) for p in host.split('.')):
+        return '', '不支持非常规数字格式的代理主机名'
+    else:
+        try:
+            infos = _sock.getaddrinfo(host, eff_port, 0, _sock.SOCK_STREAM)
+        except OSError:
+            infos = []
+        for _fam, _st, _pr, _cn, sockaddr in infos:
+            ip_s = str(sockaddr[0]).split('%', 1)[0]
+            try:
+                resolved = _ip.ip_address(ip_s)
+            except ValueError:
+                continue
+            err_r = _check_ip(resolved)
+            if err_r:
+                return '', err_r
     return s.rstrip('/'), None
 
 
@@ -643,7 +700,7 @@ def _resolve_ctl_script() -> str | None:
     return None
 
 
-def _run_direct_ctl_sync(payload: dict) -> dict:
+def _run_direct_ctl_sync(payload: dict, timeout: float = 45.0) -> dict:
     import subprocess
     import sys
 
@@ -672,7 +729,7 @@ def _run_direct_ctl_sync(payload: dict) -> dict:
     elif action in ('deps-check', 'clash-status', 'clash-sub-status', 'clash-sub-rollback'):
         args.append(action)
     elif action == 'clash-sub-import':
-        args.extend(['clash-sub-import', json.dumps(payload, ensure_ascii=False)])
+        args.extend(['clash-sub-import', '--stdin'])
     elif action == 'deps-repair':
         args.append('deps-repair')
         if payload.get('proxy_url'):
@@ -689,7 +746,19 @@ def _run_direct_ctl_sync(payload: dict) -> dict:
             args.extend(['--proxy', str(payload['proxy_url'])])
     else:
         return {'ok': False, 'error': f'不支持的操作: {action}'}
-    r = subprocess.run(args, capture_output=True, text=True, timeout=45)
+    stdin_text = json.dumps(payload, ensure_ascii=False) if action == 'clash-sub-import' else None
+    try:
+        r = subprocess.run(
+            args,
+            input=stdin_text,
+            capture_output=True,
+            text=True,
+            timeout=max(10.0, float(timeout or 45.0)),
+        )
+    except subprocess.TimeoutExpired:
+        return {'ok': False, 'error': 'OTA 更新控制响应超时: TimeoutExpired'}
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {'ok': False, 'error': f'ota-ctl 执行失败: {type(exc).__name__}'}
     out = (r.stdout or '').strip().splitlines()
     if out:
         with contextlib.suppress(Exception):
@@ -702,7 +771,7 @@ def _run_direct_ctl_sync(payload: dict) -> dict:
 async def call_ota_ctl_async(payload: dict, timeout: float = 40.0) -> dict:
     import asyncio
     if os.environ.get('THINKSMART_OTA_CTL_DIRECT') == '1':
-        return await asyncio.get_running_loop().run_in_executor(None, _run_direct_ctl_sync, payload)
+        return await asyncio.get_running_loop().run_in_executor(None, lambda: _run_direct_ctl_sync(payload, timeout=timeout))
 
     sock_path = ota_sock_path()
     action = str(payload.get('action') or 'status').strip()
@@ -719,13 +788,16 @@ async def call_ota_ctl_async(payload: dict, timeout: float = 40.0) -> dict:
             rd, wr = await asyncio.wait_for(asyncio.open_unix_connection(sock_path), timeout=2.5)
             connected = True
             try:
+                deadline = asyncio.get_running_loop().time() + float(timeout)
                 msg = (json.dumps(payload, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8')
                 wr.write(msg)
-                await wr.drain()
+                rem_w = deadline - asyncio.get_running_loop().time()
+                if rem_w <= 0:
+                    raise TimeoutError('ota ctl socket write timeout')
+                await asyncio.wait_for(wr.drain(), timeout=rem_w)
                 with contextlib.suppress(OSError):
                     wr.write_eof()
                 buf = bytearray()
-                deadline = asyncio.get_running_loop().time() + float(timeout)
                 while len(buf) < 131072:
                     rem = deadline - asyncio.get_running_loop().time()
                     if rem <= 0:
@@ -750,7 +822,9 @@ async def call_ota_ctl_async(payload: dict, timeout: float = 40.0) -> dict:
                 st['ctl_warning'] = f'root_sock_err:{type(exc).__name__}'
                 return st
             if connected:
-                return {'ok': False, 'error': f'OTA 更新控制响应超时或中断: {type(exc).__name__}'}
+                if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+                    return {'ok': False, 'error': f'OTA 更新控制响应超时: {type(exc).__name__}'}
+                return {'ok': False, 'error': f'OTA 更新控制连接中断: {type(exc).__name__}'}
             return {'ok': False, 'error': f'无法连接 OTA 更新控制服务: {type(exc).__name__}'}
 
     if action == 'status':

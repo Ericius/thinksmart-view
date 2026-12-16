@@ -93,7 +93,7 @@ class ThemeStoreCoreTests(unittest.TestCase):
     def test_03_plugin_visibility_flags_in_admin_response(self):
         resp = self.themes.build_admin_themes_response(
             {},
-            plugin_flags={'muse': False, 'tutor': False, 'monitor': True, 'focus': False, 'sleep': True},
+            plugin_flags={'muse': False, 'tutor': False, 'monitor': True, 'focus': False, 'sleep': True, 'photos': False},
         )
         self.assertTrue(resp['ok'])
         classic = resp['themes'][0]
@@ -101,6 +101,7 @@ class ThemeStoreCoreTests(unittest.TestCase):
         self.assertTrue(by_id['xiaozhi']['visible'])
         self.assertFalse(by_id['muse']['visible'])
         self.assertFalse(by_id['tutor']['visible'])
+        self.assertFalse(by_id['photos']['visible'])
         self.assertTrue(by_id['server']['visible'])
         self.assertTrue(by_id['focus']['visible'])  # sleep=True keeps focus/sleep tile visible
 
@@ -190,12 +191,12 @@ class ThemeStoreCoreTests(unittest.TestCase):
         m2 = re.search(r"^THEME_SHOT_RE = re\.compile\(r'([^']+)'\)", admin_src, re.M)
         self.assertIsNotNone(m2, 'Missing THEME_SHOT_RE in admin')
         rx = re.compile(m2.group(1))
-        for ok in ('theme-classic-land-dark.webp', 'theme-classic-port-light.webp'):
+        for ok in ('theme-classic-land-dark.webp', 'theme-classic-port-light.webp', 'theme-warm_wood-land-dark.webp'):
             self.assertTrue(rx.fullmatch(ok), ok)
         for bad in ('theme-classic-side-dark.webp', 'theme-classic-land-dark.webp.bak', 'theme-../x-land-dark.webp',
                     'theme--land-dark.webp', 'index.html', 'theme-classic-land-dark.png'):
             self.assertIsNone(rx.fullmatch(bad), bad)
-        self.assertIn(r"r.add_get(r'/admin/{name:favicon\.svg|icon\.png|theme-[a-z0-9-]+\.webp}', admin.asset)", admin_src)
+        self.assertIn(r"r.add_get(r'/admin/{name:favicon\.svg|icon\.png|theme-[a-z0-9_-]+\.webp}', admin.asset)", admin_src)
         # 效果图里底栏的尺寸来自大屏的 CSS：这几条一变，截图和 _TS_SHOT_GEO 就过时了
         home_html = HOME_HTML.read_text(encoding='utf-8')
         for rule in ('.dock.dock-10 { gap: 6px; }',

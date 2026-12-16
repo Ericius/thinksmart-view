@@ -330,6 +330,8 @@ def _write_inbox_items(items: list[dict], p: Path) -> None:
         with contextlib.suppress(OSError):
             os.chmod(tmp_name, 0o660)
         os.replace(tmp_name, p)
+        with _INBOX_CACHE_LOCK:
+            _INBOX_CACHE.pop(str(p), None)
     except Exception:
         with contextlib.suppress(OSError):
             os.unlink(tmp_name)
@@ -400,7 +402,17 @@ def _commit_inbox_batch(
                                 replaced = True
                                 break
                     if not replaced:
-                        items.append(item)
+                        # If a late user ASR item arrives after its Muse reply (reply_to == mid), insert right before that reply
+                        ins_at = None
+                        if item.get('role') == 'user' and mid:
+                            for idx, prev in enumerate(items):
+                                if prev.get('role') == 'muse' and str(prev.get('reply_to') or '') == mid:
+                                    ins_at = idx
+                                    break
+                        if ins_at is not None:
+                            items.insert(ins_at, item)
+                        else:
+                            items.append(item)
                 items = items[-MAX_INBOX_ITEMS:]
                 _write_inbox_items(items, p)
                 return normalized
@@ -470,6 +482,9 @@ def read_inbox(path: Path | None = None) -> list[dict]:
                 fcntl.flock(lfd, fcntl.LOCK_UN)
             with contextlib.suppress(OSError):
                 os.close(lfd)
+
+
+_ORIG_READ_INBOX = read_inbox
 
 
 def _unix_ndjson_request(sock_p: str, payload: dict, timeout: float = 12.0) -> dict:
@@ -656,8 +671,72 @@ def _is_noise_inbox_item(item: dict) -> bool:
     return bool(_NOISE_PREFIX_RE.search(txt) or _NOISE_JSON_RE.search(txt))
 
 
+_INBOX_CACHE_LOCK = threading.Lock()
+_INBOX_CACHE: dict[str, tuple[tuple[int, int, int], list[dict]]] = {}
+_STT_PUNCT_RE = re.compile(r'[\s\.,!?;:，。！？；：、…~～]+')
+
+
+def _norm_stt_cmp(text: str) -> str:
+    return _STT_PUNCT_RE.sub('', str(text or '').strip()).lower()
+
+
 def _filtered_inbox() -> list[dict]:
-    return [it for it in read_inbox() if not _is_noise_inbox_item(it)]
+    if read_inbox is not _ORIG_READ_INBOX:
+        return [it for it in read_inbox() if not _is_noise_inbox_item(it)]
+    p = inbox_path()
+    key = str(p)
+    with _INBOX_LOCK:
+        try:
+            if not p.parent.is_dir() or os.path.islink(p.parent) or os.path.islink(p):
+                return []
+        except OSError:
+            return []
+        lfd = _open_inbox_lock(p.parent)
+        fd = -1
+        try:
+            if lfd is not None:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lfd, fcntl.LOCK_SH)
+            flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+            try:
+                fd = os.open(str(p), flags)
+            except FileNotFoundError:
+                with _INBOX_CACHE_LOCK:
+                    _INBOX_CACHE.pop(key, None)
+                return []
+            except OSError:
+                return []
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                return []
+            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+            with _INBOX_CACHE_LOCK:
+                hit = _INBOX_CACHE.get(key)
+                if hit is not None and hit[0] == sig:
+                    return list(hit[1])
+            try:
+                f = os.fdopen(fd, 'r', encoding='utf-8')
+                fd = -1
+                with f:
+                    loaded = json.load(f)
+            except (OSError, ValueError):
+                return []
+            raw_items = [x for x in loaded if isinstance(x, dict)][-MAX_INBOX_ITEMS:] if isinstance(loaded, list) else []
+            filtered = [it for it in raw_items if not _is_noise_inbox_item(it)]
+            with _INBOX_CACHE_LOCK:
+                if len(_INBOX_CACHE) > 8:
+                    _INBOX_CACHE.clear()
+                _INBOX_CACHE[key] = (sig, filtered)
+            return list(filtered)
+        finally:
+            if fd >= 0:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+            if lfd is not None:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lfd, fcntl.LOCK_UN)
+                with contextlib.suppress(OSError):
+                    os.close(lfd)
 
 
 async def build_status(client, force_probe: bool = False) -> dict:
@@ -689,7 +768,12 @@ async def build_status(client, force_probe: bool = False) -> dict:
         stt_at = float(getattr(client, '_muse_live_stt_at', 0.0) or 0.0)
         if raw_stt and stt_at > 0.0 and (time.monotonic() - stt_at) <= 45.0:
             last_user = next((it for it in reversed(inbox) if it.get('role') == 'user'), None)
-            if not (last_user and str(last_user.get('text') or '').strip() == raw_stt):
+            recent_dup = bool(
+                last_user
+                and abs(time.time() - float(last_user.get('at') or 0)) <= 50.0
+                and _norm_stt_cmp(last_user.get('text') or '') == _norm_stt_cmp(raw_stt)
+            )
+            if not recent_dup:
                 live_user_txt = raw_stt[:400]
     return {
         'ok': True,
@@ -1042,6 +1126,8 @@ def cancel_all_tasks() -> None:
         t.cancel()
     for t in list(_SPEAK_TASKS):
         t.cancel()
+    for t in list(_BG_SEND_TASKS):
+        t.cancel()
 
 
 async def shutdown_tasks(_app=None, *, client=None) -> None:
@@ -1174,6 +1260,8 @@ async def send_message(client, text: str) -> tuple[int, dict]:
 
                 if not resp.get('ok'):
                     return 502, {'ok': False, 'error': _friendly_muse_error(resp.get('error'))}
+                if not plugins.is_plugin_enabled('muse'):
+                    return 409, {'ok': False, 'error': 'Muse 插件未开启，已中止后续播报与写入', 'disabled': True}
 
                 ack = resp.get('result') if isinstance(resp.get('result'), dict) else resp
                 msg_id = str(ack.get('message_id') or '') or f'mu-{uuid.uuid4().hex[:10]}'

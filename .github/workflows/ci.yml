@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: '24'
       - name: Install pure-Python test dependencies
-        run: python -B -m pip install --no-cache-dir aiohttp cryptography numpy pillow
+        run: python -B -m pip install --no-cache-dir aiohttp cryptography numpy pillow pyyaml
       - name: Run static AST & repo policy checks
         run: python -B tools/sync_device.py --check
       - name: Run cross-platform unit test suites
@@ -37,4 +37,9 @@ jobs:
             device.tests.test_r68_muse_family_scenes_proactive_antigravity_20261214 \
             device.tests.test_r69_muse_deep_audit_and_e2e_antigravity_20261214 \
             device.tests.test_r70_muse_linkage_claude_20261214 \
-            device.tests.test_r71_deps_and_clash_install_antigravity_20261215
+            device.tests.test_r71_deps_and_clash_install_antigravity_20261215 \
+            device.tests.test_r72_clash_subscription_import_antigravity_20261215 \
+            device.tests.test_r73_theme_store_dock_order_antigravity_20261215 \
+            device.tests.test_r75_digital_photo_frame_antigravity_20261215 \
+            device.tests.test_r76_adsp_resilience_antigravity_20261216 \
+            device.tests.test_r77_round4_deep_audit_antigravity_20261216

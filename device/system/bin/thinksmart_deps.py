@@ -15,6 +15,7 @@ except ImportError:  # pragma: no cover - Windows local tests
 import grp
 import gzip
 import hashlib
+import http.client
 import io
 import ipaddress
 import json
@@ -31,6 +32,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -165,10 +167,11 @@ def _atomic_write_bytes(path: Path, data: bytes, *, mode: int = 0o644, dir_mode:
     fd, tmp_name = tempfile.mkstemp(prefix=f'.{path.name}.', suffix='.tmp', dir=str(path.parent))
     tmp_p = Path(tmp_name)
     try:
-        os.write(fd, data)
-        os.fsync(fd)
-        os.close(fd)
-        fd = -1
+        with os.fdopen(fd, 'wb') as out_f:
+            fd = -1
+            out_f.write(data)
+            out_f.flush()
+            os.fsync(out_f.fileno())
         os.chmod(tmp_p, mode)
         os.replace(tmp_p, path)
     finally:
@@ -218,8 +221,33 @@ def redact_secrets(text: object) -> str:
     return raw
 
 
+_PROTECTED_PROXY_LOOPBACK_PORTS = frozenset({
+    22, 8000, 8003,
+    8090, 8091, 8092, 8093, 8094, 8095, 8096, 8097, 8098,
+    9090, 16688, 16689, 18022, 18023, 18090, 18091, 18092,
+})
+
+
+_LOOPBACK_HOST_NAMES = frozenset({'localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback'})
+
+
+def _is_noncanonical_numeric_host(host: str) -> bool:
+    parts = host.split('.')
+    return bool(parts) and all(bool(re.fullmatch(r'(?:0x[0-9a-f]+|0[0-7]+|\d+)', p)) for p in parts)
+
+
+def _check_proxy_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, eff_port: int) -> str | None:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    if ip_obj.is_unspecified or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved:
+        return '代理地址不能指向受限或保留 IP'
+    if ip_obj.is_loopback and eff_port in _PROTECTED_PROXY_LOOPBACK_PORTS:
+        return '代理端口指向受保护的本机内部服务，已拦截'
+    return None
+
+
 def validate_proxy_url(raw: object) -> tuple[str, str | None]:
-    """Validate optional HTTP/HTTPS proxy URL without credentials or whitespace."""
+    """Validate optional HTTP/HTTPS proxy URL with SSRF guards on internal/reserved addresses."""
     if raw is None:
         return '', None
     s = str(raw).strip()
@@ -227,13 +255,50 @@ def validate_proxy_url(raw: object) -> tuple[str, str | None]:
         return '', None
     if len(s) > 256 or any(ch.isspace() or ord(ch) < 32 for ch in s):
         return '', '代理地址不能包含空格或控制字符'
-    parsed = urllib.parse.urlsplit(s)
+    try:
+        parsed = urllib.parse.urlsplit(s)
+        port = parsed.port
+    except ValueError:
+        return '', '代理地址或端口格式无效'
     if parsed.scheme not in ('http', 'https') or not parsed.hostname:
         return '', '代理地址仅支持 http:// 或 https:// 协议'
     if parsed.username is not None or parsed.password is not None:
         return '', '代理地址不支持内嵌账号密码'
-    if parsed.port is not None and not (1 <= parsed.port <= 65535):
+    if parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+        return '', '代理地址不应包含路径或查询参数'
+    if port is not None and not (1 <= port <= 65535):
         return '', '代理端口无效'
+    host = parsed.hostname.lower().rstrip('.')
+    if not host or '%' in host:
+        return '', '代理主机名无效'
+    eff_port = port if port is not None else (443 if parsed.scheme == 'https' else 80)
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        err_ip = _check_proxy_ip(ip_obj, eff_port)
+        if err_ip:
+            return '', err_ip
+    elif host in _LOOPBACK_HOST_NAMES or host.endswith('.localhost'):
+        if eff_port in _PROTECTED_PROXY_LOOPBACK_PORTS:
+            return '', '代理端口指向受保护的本机内部服务，已拦截'
+    elif _is_noncanonical_numeric_host(host):
+        return '', '不支持非常规数字格式的代理主机名'
+    else:
+        try:
+            infos = socket.getaddrinfo(host, eff_port, 0, socket.SOCK_STREAM)
+        except OSError:
+            infos = []
+        for _fam, _st, _pr, _cn, sockaddr in infos:
+            ip_s = str(sockaddr[0]).split('%', 1)[0]
+            try:
+                resolved = ipaddress.ip_address(ip_s)
+            except ValueError:
+                continue
+            err_r = _check_proxy_ip(resolved, eff_port)
+            if err_r:
+                return '', err_r
     return s.rstrip('/'), None
 
 
@@ -241,6 +306,7 @@ def is_trusted_download_url(url: str) -> bool:
     """Verify download URL is HTTPS on an allowlisted GitHub release/raw host."""
     try:
         parsed = urllib.parse.urlsplit(str(url or ''))
+        port = parsed.port
     except ValueError:
         return False
     return (
@@ -248,7 +314,7 @@ def is_trusted_download_url(url: str) -> bool:
         and parsed.hostname in TRUSTED_DOWNLOAD_HOSTS
         and parsed.username is None
         and parsed.password is None
-        and parsed.port in (None, 443)
+        and port in (None, 443)
     )
 
 
@@ -309,6 +375,8 @@ def resolve_proxy_routes(
 
 
 class _TrustedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    http_error_308 = urllib.request.HTTPRedirectHandler.http_error_307
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not is_trusted_download_url(newurl):
             raise urllib.error.URLError(f'受限下载策略已拦截不受信任的重定向目标: {newurl}')
@@ -391,6 +459,21 @@ def download_trusted_https(
                 if total <= 0 or (content_len > 0 and total != content_len):
                     raise RuntimeError('远程响应不完整')
                 return bytes(buf)
+        except urllib.error.HTTPError as exc:
+            code = getattr(exc, 'code', 0)
+            rem = ''
+            with contextlib.suppress(Exception):
+                rem = str((exc.headers or {}).get('X-RateLimit-Remaining') or '')
+            with contextlib.suppress(Exception):
+                exc.close()
+            if code in (403, 429) and (rem == '0' or 'github.com' in url):
+                last_exc = RuntimeError('GitHub API 请求频率受限，请在上方填写代理地址或稍后再试')
+            else:
+                last_exc = exc
+            if dest_file is not None and dest_file.exists():
+                with contextlib.suppress(OSError):
+                    dest_file.unlink()
+            continue
         except Exception as exc:
             last_exc = exc
             if dest_file is not None and dest_file.exists():
@@ -544,7 +627,7 @@ def _mihomo_plugin_enabled() -> bool:
         if sys_bin not in sys.path:
             sys.path.insert(0, sys_bin)
         import thinksmart_plugins as plg
-        return bool(plg.is_plugin_enabled('mihomo', default=True))
+        return bool(plg.is_plugin_enabled('mihomo'))
     except Exception:
         return True
 
@@ -798,13 +881,22 @@ def _apt_install_with_proxy(
     missing_apt: list[str],
     proxy_routes: list[str],
     run_cmd_fn=_run_cmd,
+    *,
+    prefer_proxy: bool = False,
 ) -> tuple[bool, str]:
     apt_bin = _find_tool('apt-get')
     if not apt_bin:
         return False, '缺少 apt-get 工具，无法安装系统依赖包'
     base_env = {**os.environ, 'DEBIAN_FRONTEND': 'noninteractive'}
-    # Try direct first, then proxy routes if direct fails
-    ordered_routes = [''] + [p for p in proxy_routes if p]
+    # Respect explicit user proxy first only when prefer_proxy is True; otherwise direct first then proxy fallback
+    ordered_routes: list[str] = []
+    if prefer_proxy and proxy_routes and proxy_routes[0]:
+        ordered_routes.append(proxy_routes[0])
+    if '' not in ordered_routes:
+        ordered_routes.append('')
+    for p in proxy_routes:
+        if p and p not in ordered_routes:
+            ordered_routes.append(p)
     last_err = ''
     for px in ordered_routes:
         env = dict(base_env)
@@ -817,6 +909,8 @@ def _apt_install_with_proxy(
         rc_u, out_u, err_u = run_cmd_fn([apt_bin, *proxy_opts, 'update', '-qq'], timeout=120.0, env=env)
         if rc_u != 0:
             last_err = redact_secrets(err_u or out_u or f'apt-get update exit {rc_u}')[-200:]
+            if px:
+                continue
         rc_i, out_i, err_i = run_cmd_fn(
             [apt_bin, *proxy_opts, 'install', '-y', '--no-install-recommends', *missing_apt],
             timeout=300.0,
@@ -849,7 +943,7 @@ def run_deps_repair(
 
     norm_px, px_err = validate_proxy_url(proxy_url)
     if px_err:
-        write_task_state(st_path, active=False, state='failed', finished_at=int(time.time()), message=px_err, error=px_err)
+        write_task_state(st_path, active=False, state='failed', step='prepare', progress=0, finished_at=int(time.time()), message=px_err, error=px_err)
         return 1
 
     routes = resolve_proxy_routes(norm_px)
@@ -858,6 +952,13 @@ def run_deps_repair(
     cur_euid = os.geteuid() if euid is None else int(euid)
     repaired: list[str] = []
     errors: list[str] = []
+    first_err_step = ''
+
+    def _add_err(step_name: str, msg: str) -> None:
+        nonlocal first_err_step
+        if not first_err_step:
+            first_err_step = step_name
+        errors.append(msg)
 
     def _step(step: str, pct: int, msg: str) -> None:
         write_task_state(st_path, active=True, state='running', step=step, progress=pct, message=msg, error='', repaired=list(repaired))
@@ -869,13 +970,18 @@ def run_deps_repair(
         if missing_apt:
             _step('apt', 20, f"正在补齐 {len(missing_apt)} 个系统依赖包（{', '.join(missing_apt[:4])}{'…' if len(missing_apt) > 4 else ''}）…")
             if cur_euid == 0 or root_prefix:
-                ok_apt, why_apt = _apt_install_with_proxy(missing_apt, routes, run_cmd_fn=run_cmd_fn)
+                ok_apt, why_apt = _apt_install_with_proxy(
+                    missing_apt,
+                    routes,
+                    run_cmd_fn=run_cmd_fn,
+                    prefer_proxy=bool(norm_px),
+                )
                 if ok_apt:
                     repaired.append(f'apt ({len(missing_apt)} 项)')
                 else:
-                    errors.append(why_apt)
+                    _add_err('apt', why_apt)
             else:
-                errors.append('需要 root 权限补齐系统 apt 依赖')
+                _add_err('apt', '需要 root 权限补齐系统 apt 依赖')
 
         _step('groups', 48, '正在检查硬件权限组与 I2C 模块配置…')
         existing_grps, member_grps = ubuntu_groups_fn()
@@ -888,7 +994,7 @@ def run_deps_repair(
                     if rc_g == 0:
                         repaired.append(f'用户组 {grp_name}')
                     else:
-                        errors.append(f'添加用户组 {grp_name} 失败: {err_g[:80]}')
+                        _add_err('groups', f'添加用户组 {grp_name} 失败: {err_g[:80]}')
         i2c_conf = _resolve_path('/etc/modules-load.d/thinksmart-i2c.conf', root_prefix)
         if not i2c_conf.is_file():
             _atomic_write_text(i2c_conf, 'i2c-dev\n', mode=0o644)
@@ -908,7 +1014,7 @@ def run_deps_repair(
             if rc_v == 0:
                 repaired.append('/opt/thinksmart-addons/venv')
             else:
-                errors.append(f'创建 /opt/thinksmart-addons/venv 失败: {err_v[:120]}')
+                _add_err('venv', f'创建 /opt/thinksmart-addons/venv 失败: {err_v[:120]}')
         elif py_cfg.is_file():
             cfg_txt = py_cfg.read_text(encoding='utf-8', errors='replace')
             if re.search(r'^include-system-site-packages\s*=\s*false\b', cfg_txt, re.M):
@@ -920,6 +1026,9 @@ def run_deps_repair(
         cli_venv_link = cli_dir / '.venv'
         envs_root = _resolve_path('/opt/thinksmart/envs', root_prefix)
         if cli_dir.is_dir() and not cli_venv_link.exists() and envs_root.is_dir():
+            if cli_venv_link.is_symlink():
+                with contextlib.suppress(OSError):
+                    cli_venv_link.unlink()
             for env_d in sorted(envs_root.iterdir()):
                 if (env_d / 'bin' / 'python').is_file():
                     os.symlink(f'../../envs/{env_d.name}', cli_venv_link)
@@ -931,25 +1040,38 @@ def run_deps_repair(
         hub_req = hub_dir / 'requirements.txt'
         hub_core_req = hub_dir / 'requirements-hub-core.txt'
         if hub_dir.is_dir() and hub_req.is_file() and not hub_vpy.is_file():
+            hub_venv_p = hub_dir / '.venv'
             base_py = '/usr/bin/python3' if os.path.isfile('/usr/bin/python3') else sys.executable
-            rc_hv, _, err_hv = run_cmd_fn([base_py, '-m', 'venv', str(hub_dir / '.venv')], timeout=90.0)
-            if rc_hv == 0 and (hub_dir / '.venv' / 'bin' / 'pip').is_file():
+            rc_hv, _, err_hv = run_cmd_fn([base_py, '-m', 'venv', str(hub_venv_p)], timeout=90.0)
+            if rc_hv == 0 and (hub_venv_p / 'bin' / 'pip').is_file():
                 pip_args = (
-                    [str(hub_dir / '.venv' / 'bin' / 'pip'), 'install', '--no-cache-dir', '-c', str(hub_req), '-r', str(hub_core_req)]
+                    [str(hub_venv_p / 'bin' / 'pip'), 'install', '--no-cache-dir', '-c', str(hub_req), '-r', str(hub_core_req)]
                     if hub_core_req.is_file()
-                    else [str(hub_dir / '.venv' / 'bin' / 'pip'), 'install', '--no-cache-dir', '-r', str(hub_req)]
+                    else [str(hub_venv_p / 'bin' / 'pip'), 'install', '--no-cache-dir', '-r', str(hub_req)]
                 )
-                pip_env = {**os.environ}
-                if any(r for r in routes if r):
-                    px_first = next(r for r in routes if r)
-                    pip_env['HTTP_PROXY'] = px_first
-                    pip_env['HTTPS_PROXY'] = px_first
-                rc_hp, _, err_hp = run_cmd_fn(pip_args, timeout=300.0, env=pip_env)
+                rc_hp = 1
+                err_hp = ''
+                pip_routes: list[str] = []
+                for r_px in routes:
+                    if r_px not in pip_routes:
+                        pip_routes.append(r_px)
+                if '' not in pip_routes:
+                    pip_routes.append('')
+                for r_px in pip_routes:
+                    pip_env = {**os.environ}
+                    if r_px:
+                        pip_env['HTTP_PROXY'] = r_px
+                        pip_env['HTTPS_PROXY'] = r_px
+                    else:
+                        for ek in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'):
+                            pip_env.pop(ek, None)
+                    rc_hp, _, err_hp = run_cmd_fn(pip_args, timeout=240.0, env=pip_env)
+                    if rc_hp == 0:
+                        break
                 if rc_hp == 0:
                     if not root_prefix and cur_euid == 0:
                         with contextlib.suppress(KeyError, OSError):
                             pw_u = pwd.getpwnam('ubuntu')
-                            hub_venv_p = hub_dir / '.venv'
                             os.chown(hub_venv_p, pw_u.pw_uid, pw_u.pw_gid)
                             for r_d, dirs_l, files_l in os.walk(hub_venv_p):
                                 for dn in dirs_l:
@@ -960,9 +1082,17 @@ def run_deps_repair(
                                         os.lchown(os.path.join(r_d, fn), pw_u.pw_uid, pw_u.pw_gid)
                     repaired.append('xiaozhi-hub .venv')
                 else:
-                    errors.append(f'安装 xiaozhi-hub 依赖失败: {redact_secrets(err_hp)[:120]}')
+                    if hub_venv_p.is_dir() and not hub_venv_p.is_symlink():
+                        shutil.rmtree(hub_venv_p, ignore_errors=True)
+                    _add_err('venv', f'安装 xiaozhi-hub 依赖失败: {redact_secrets(err_hp)[:120]}')
             elif rc_hv != 0:
-                errors.append(f'创建 xiaozhi-hub .venv 失败: {err_hv[:120]}')
+                if hub_venv_p.is_dir() and not hub_venv_p.is_symlink():
+                    shutil.rmtree(hub_venv_p, ignore_errors=True)
+                _add_err('venv', f'创建 xiaozhi-hub .venv 失败: {err_hv[:120]}')
+            else:
+                if hub_venv_p.is_dir() and not hub_venv_p.is_symlink():
+                    shutil.rmtree(hub_venv_p, ignore_errors=True)
+                _add_err('venv', 'xiaozhi-hub .venv 缺少 pip，请确认 python3-venv 已完整安装')
 
         if is_arm64:
             missing_prebuilt = [
@@ -973,38 +1103,47 @@ def run_deps_repair(
                 _step('prebuilt', 80, f"正在下载并校验 {len(missing_prebuilt)} 个 ARM64 硬件增强组件…")
                 ref = _installed_repo_ref(st_dir)
                 raw_base = PREBUILT_RAW_BASE.format(ref=ref)
+                sums_map: dict[str, str] | None = None
                 try:
                     sums_raw = download_fn(f'{raw_base}/SHA256SUMS', max_bytes=65536, proxy_routes=routes, timeout=20, total_timeout=60)
                     sums_map = _parse_sha256sums(sums_raw.decode('utf-8', errors='replace'))
                 except Exception as exc:
                     if ref != 'main':
-                        sums_raw = download_fn(
-                            f"{PREBUILT_RAW_BASE.format(ref='main')}/SHA256SUMS",
-                            max_bytes=65536,
-                            proxy_routes=routes,
-                            timeout=20,
-                            total_timeout=60,
-                        )
-                        raw_base = PREBUILT_RAW_BASE.format(ref='main')
-                        sums_map = _parse_sha256sums(sums_raw.decode('utf-8', errors='replace'))
+                        try:
+                            sums_raw = download_fn(
+                                f"{PREBUILT_RAW_BASE.format(ref='main')}/SHA256SUMS",
+                                max_bytes=65536,
+                                proxy_routes=routes,
+                                timeout=20,
+                                total_timeout=60,
+                            )
+                            raw_base = PREBUILT_RAW_BASE.format(ref='main')
+                            sums_map = _parse_sha256sums(sums_raw.decode('utf-8', errors='replace'))
+                        except Exception as exc2:
+                            _add_err('prebuilt', f'下载硬件组件校验清单失败: {redact_secrets(exc2)[:120]}')
                     else:
-                        raise RuntimeError(f'下载硬件组件校验清单失败: {exc}') from exc
+                        _add_err('prebuilt', f'下载硬件组件校验清单失败: {redact_secrets(exc)[:120]}')
 
                 need_ldconfig = False
-                for fname, dst, mode, _desc in missing_prebuilt:
-                    expected_sha = sums_map.get(fname)
-                    if not expected_sha:
-                        errors.append(f'SHA256SUMS 中缺少 {fname}')
-                        continue
-                    blob = download_fn(f'{raw_base}/{fname}', max_bytes=8 * 1024 * 1024, proxy_routes=routes, timeout=30, total_timeout=120)
-                    actual_sha = hashlib.sha256(blob).hexdigest().lower()
-                    if actual_sha != expected_sha.lower():
-                        errors.append(f'{fname} SHA256 校验不匹配，已拒绝写入')
-                        continue
-                    _atomic_write_bytes(_resolve_path(dst, root_prefix), blob, mode=mode)
-                    repaired.append(fname)
-                    if dst.endswith('.so'):
-                        need_ldconfig = True
+                if sums_map is not None:
+                    for fname, dst, mode, _desc in missing_prebuilt:
+                        expected_sha = sums_map.get(fname)
+                        if not expected_sha:
+                            _add_err('prebuilt', f'SHA256SUMS 中缺少 {fname}')
+                            continue
+                        try:
+                            blob = download_fn(f'{raw_base}/{fname}', max_bytes=8 * 1024 * 1024, proxy_routes=routes, timeout=30, total_timeout=120)
+                        except Exception as dl_exc:
+                            _add_err('prebuilt', f'下载 {fname} 失败: {redact_secrets(dl_exc)[:120]}')
+                            continue
+                        actual_sha = hashlib.sha256(blob).hexdigest().lower()
+                        if actual_sha != expected_sha.lower():
+                            _add_err('prebuilt', f'{fname} SHA256 校验不匹配，已拒绝写入')
+                            continue
+                        _atomic_write_bytes(_resolve_path(dst, root_prefix), blob, mode=mode)
+                        repaired.append(fname)
+                        if dst.endswith('.so'):
+                            need_ldconfig = True
                 if need_ldconfig and not root_prefix and cur_euid == 0:
                     ldcfg = _find_tool('ldconfig')
                     if ldcfg:
@@ -1019,7 +1158,7 @@ def run_deps_repair(
                     if rc_s == 0:
                         repaired.append(sock_u)
                     else:
-                        errors.append(f'启动 {sock_u} 失败: {err_s[:80]}')
+                        _add_err('sockets', f'启动 {sock_u} 失败: {err_s[:80]}')
 
         after = collect_deps_check(
             state_dir=st_dir,
@@ -1036,8 +1175,8 @@ def run_deps_repair(
                 st_path,
                 active=False,
                 state='failed',
-                step='failed',
-                progress=100 if not miss_req else 95,
+                step=first_err_step or 'prepare',
+                progress=95 if miss_req else 100,
                 finished_at=int(time.time()),
                 message=f'部分依赖未补齐：{err_msg}',
                 error=err_msg,
@@ -1068,7 +1207,6 @@ def run_deps_repair(
             st_path,
             active=False,
             state='failed',
-            step='failed',
             finished_at=int(time.time()),
             message=f'依赖补齐失败：{err_s}',
             error=err_s,
@@ -1094,19 +1232,26 @@ def _inspect_mihomo_config(cfg_path: Path) -> tuple[bool, bool, bool]:
     except OSError:
         return True, False, False
     has_ctrl = bool(re.search(r'(?m)^\s*external-controller\s*:', txt))
-    has_proxies = bool(re.search(r'(?m)^\s*(?:proxies|proxy-providers)\s*:\s*\S+', txt))
-    if not has_proxies:
-        lines = txt.splitlines()
-        for idx, ln in enumerate(lines):
-            if re.match(r'^\s*(?:proxies|proxy-providers)\s*:\s*$', ln):
-                for nxt in lines[idx + 1:]:
-                    if not nxt.strip() or nxt.lstrip().startswith('#'):
-                        continue
-                    if re.match(r'^\s+(?:-\s+|\S+:)', nxt):
-                        has_proxies = True
-                    break
-                if has_proxies:
-                    break
+    has_proxies = False
+    lines = txt.splitlines()
+    for idx, ln in enumerate(lines):
+        m = re.match(r'^\s*(?:proxies|proxy-providers)\s*:(.*)$', ln)
+        if not m:
+            continue
+        rest = re.split(r'\s+#', m.group(1), maxsplit=1)[0].strip()
+        if rest and not rest.startswith('#'):
+            if rest.lower() not in ('[]', '{}', 'null', '~'):
+                has_proxies = True
+                break
+            continue
+        for nxt in lines[idx + 1:]:
+            if not nxt.strip() or nxt.lstrip().startswith('#'):
+                continue
+            if re.match(r'^\s+(?:-\s+|\S+:)', nxt):
+                has_proxies = True
+            break
+        if has_proxies:
+            break
     return True, has_ctrl, has_proxies
 
 
@@ -1221,41 +1366,57 @@ def _safe_extract_ui_tar(tgz_bytes: bytes, ui_dir: Path) -> None:
 
     max_members = 1500
     max_total_bytes = 64 * 1024 * 1024
+    max_gzip_bytes = 80 * 1024 * 1024
     extracted_bytes = 0
+    member_count = 0
+
+    class _BoundedGzipFile(gzip.GzipFile):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self._seen = 0
+
+        def read(self, size: int = -1) -> bytes:
+            data = super().read(size)
+            self._seen += len(data)
+            if self._seen > max_gzip_bytes:
+                raise RuntimeError('MetaCubeXD 压缩包解压后体积超出安全上限')
+            return data
+
+    stg_resolved = staging.resolve()
     try:
-        with tarfile.open(fileobj=io.BytesIO(tgz_bytes), mode='r:gz') as tf:
-            members = tf.getmembers()
-            if len(members) > max_members:
-                raise RuntimeError('MetaCubeXD 压缩包文件数超出安全上限')
-            for m in members:
-                if m.issym() or m.islnk() or m.ischr() or m.isblk() or m.isfifo():
-                    raise RuntimeError(f'MetaCubeXD 包含不允许的链接或设备节点: {m.name}')
-                if m.name.startswith('/'):
-                    raise RuntimeError(f'MetaCubeXD 包含绝对路径: {m.name}')
-                raw_rel = m.name[2:] if m.name.startswith('./') else m.name
-                raw_rel = raw_rel.lstrip('/')
-                if not raw_rel or raw_rel == '.':
-                    continue
-                norm_rel = posixpath.normpath(raw_rel)
-                if norm_rel in ('', '.') or norm_rel == '..' or norm_rel.startswith('../'):
-                    raise RuntimeError(f'MetaCubeXD 包含越界路径: {m.name}')
-                dst = (staging / norm_rel).resolve()
-                stg_resolved = staging.resolve()
-                if not dst.is_relative_to(stg_resolved):
-                    raise RuntimeError(f'MetaCubeXD 路径校验失败: {m.name}')
-                if m.isdir():
-                    dst.mkdir(mode=0o755, parents=True, exist_ok=True)
-                elif m.isreg():
-                    extracted_bytes += int(m.size or 0)
-                    if extracted_bytes > max_total_bytes:
-                        raise RuntimeError('MetaCubeXD 解压体积超出安全上限')
-                    dst.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-                    src_f = tf.extractfile(m)
-                    if src_f is None:
-                        raise RuntimeError(f'无法读取面板文件: {m.name}')
-                    with src_f, open(dst, 'wb') as out_f:
-                        shutil.copyfileobj(src_f, out_f)
-                    os.chmod(dst, 0o644)
+        with _BoundedGzipFile(fileobj=io.BytesIO(tgz_bytes), mode='rb') as gz_f:
+            with tarfile.open(fileobj=gz_f, mode='r|') as tf:
+                for m in tf:
+                    member_count += 1
+                    if member_count > max_members:
+                        raise RuntimeError('MetaCubeXD 压缩包文件数超出安全上限')
+                    if m.issym() or m.islnk() or m.ischr() or m.isblk() or m.isfifo() or getattr(m, 'sparse', None):
+                        raise RuntimeError(f'MetaCubeXD 包含不允许的链接、稀疏或设备节点: {m.name}')
+                    if m.name.startswith('/') or '\\' in m.name or '\x00' in m.name:
+                        raise RuntimeError(f'MetaCubeXD 包含非法或绝对路径: {m.name}')
+                    raw_rel = m.name[2:] if m.name.startswith('./') else m.name
+                    raw_rel = raw_rel.lstrip('/')
+                    if not raw_rel or raw_rel == '.':
+                        continue
+                    norm_rel = posixpath.normpath(raw_rel)
+                    if norm_rel in ('', '.') or norm_rel == '..' or norm_rel.startswith('../'):
+                        raise RuntimeError(f'MetaCubeXD 包含越界路径: {m.name}')
+                    dst = (staging / norm_rel).resolve()
+                    if not dst.is_relative_to(stg_resolved):
+                        raise RuntimeError(f'MetaCubeXD 路径校验失败: {m.name}')
+                    if m.isdir():
+                        dst.mkdir(mode=0o755, parents=True, exist_ok=True)
+                    elif m.isreg():
+                        extracted_bytes += int(m.size or 0)
+                        if extracted_bytes > max_total_bytes:
+                            raise RuntimeError('MetaCubeXD 解压体积超出安全上限')
+                        dst.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                        src_f = tf.extractfile(m)
+                        if src_f is None:
+                            raise RuntimeError(f'无法读取面板文件: {m.name}')
+                        with src_f, open(dst, 'wb') as out_f:
+                            shutil.copyfileobj(src_f, out_f)
+                        os.chmod(dst, 0o644)
 
         # Support either flat compressed-dist or single dist/ wrapper directory
         if not ((staging / 'index.html').is_file() or (staging / '200.html').is_file()):
@@ -1271,14 +1432,36 @@ def _safe_extract_ui_tar(tgz_bytes: bytes, ui_dir: Path) -> None:
         if not ((staging / 'index.html').is_file() or (staging / '200.html').is_file()):
             raise RuntimeError('MetaCubeXD 压缩包中缺少 index.html / 200.html')
 
-        # In-place sync preserves ui_dir inode so BindReadOnlyPaths mount keeps working
-        for child in list(ui_dir.iterdir()):
-            if child.is_dir() and not child.is_symlink():
-                shutil.rmtree(child)
-            else:
-                child.unlink()
-        for child in list(staging.iterdir()):
-            shutil.move(str(child), str(ui_dir / child.name))
+        # Transactional in-place swap preserves ui_dir inode while keeping rollback on partial move failure
+        old_backup = ui_dir.parent / f'.ui.old.{os.getpid()}'
+        if old_backup.exists():
+            shutil.rmtree(old_backup, ignore_errors=True)
+        old_backup.mkdir(mode=0o755, parents=True, exist_ok=True)
+        moved_old: list[str] = []
+        moved_new: list[str] = []
+        try:
+            for child in list(ui_dir.iterdir()):
+                shutil.move(str(child), str(old_backup / child.name))
+                moved_old.append(child.name)
+            for child in list(staging.iterdir()):
+                shutil.move(str(child), str(ui_dir / child.name))
+                moved_new.append(child.name)
+        except Exception:
+            for nm in moved_new:
+                p_rm = ui_dir / nm
+                with contextlib.suppress(OSError):
+                    if p_rm.is_dir() and not p_rm.is_symlink():
+                        shutil.rmtree(p_rm, ignore_errors=True)
+                    else:
+                        p_rm.unlink(missing_ok=True)
+            for nm in moved_old:
+                src_old = old_backup / nm
+                if src_old.exists() or src_old.is_symlink():
+                    with contextlib.suppress(OSError):
+                        shutil.move(str(src_old), str(ui_dir / nm))
+            raise
+        finally:
+            shutil.rmtree(old_backup, ignore_errors=True)
         for root_d, dirs, files in os.walk(ui_dir):
             with contextlib.suppress(OSError):
                 os.chmod(root_d, 0o755)
@@ -1328,7 +1511,7 @@ def run_clash_install(
 
     norm_px, px_err = validate_proxy_url(proxy_url)
     if px_err:
-        write_task_state(st_path, active=False, state='failed', finished_at=int(time.time()), message=px_err, error=px_err)
+        write_task_state(st_path, active=False, state='failed', step='prepare', progress=0, finished_at=int(time.time()), message=px_err, error=px_err)
         return 1
 
     routes = resolve_proxy_routes(norm_px)
@@ -1415,24 +1598,43 @@ def run_clash_install(
         _ensure_case_alias(etc_mihomo / 'geosite.dat', etc_mihomo / 'GeoSite.dat')
 
         _step('config_service', 92, '正在检查配置文件并启动 mihomo 服务…')
-        cfg_p = etc_mihomo / 'config.yaml'
-        cfg_exists, cfg_ctrl, cfg_proxies = _inspect_mihomo_config(cfg_p)
-        if not cfg_exists or (not cfg_ctrl and not cfg_proxies):
-            _atomic_write_text(cfg_p, MIHOMO_CONFIG_TEMPLATE, mode=0o600, dir_mode=0o700)
+        sub_lock_p = st_dir / 'clash-sub.lock'
+        with open(sub_lock_p, 'a+', encoding='utf-8') as sub_lock_f:
+            if fcntl is not None:
+                fcntl.flock(sub_lock_f.fileno(), fcntl.LOCK_EX)
+            try:
+                cfg_p = etc_mihomo / 'config.yaml'
+                cfg_exists, cfg_ctrl, cfg_proxies = _inspect_mihomo_config(cfg_p)
+                if not cfg_exists or (not cfg_ctrl and not cfg_proxies):
+                    _atomic_write_text(cfg_p, MIHOMO_CONFIG_TEMPLATE, mode=0o600, dir_mode=0o700)
 
-        plg_on = bool(plugin_enabled_fn())
-        sc_bin = _find_tool('systemctl')
-        if sc_bin and not root_prefix and os.geteuid() == 0:
-            run_cmd_fn([sc_bin, 'daemon-reload'], timeout=15.0)
-            if plg_on:
-                run_cmd_fn([sc_bin, 'enable', 'mihomo.service'], timeout=12.0)
-                rc_r, out_r, err_r = run_cmd_fn([sc_bin, 'restart', 'mihomo.service'], timeout=25.0)
-                if rc_r != 0:
-                    raise RuntimeError(f'启动 mihomo.service 失败: {redact_secrets(err_r or out_r)[:160]}')
+                plg_on = bool(plugin_enabled_fn())
+                sc_bin = _find_tool('systemctl')
+                if sc_bin and not root_prefix and os.geteuid() == 0:
+                    run_cmd_fn([sc_bin, 'daemon-reload'], timeout=15.0)
+                    if plg_on:
+                        run_cmd_fn([sc_bin, 'enable', 'mihomo.service'], timeout=12.0)
+                        rc_r, out_r, err_r = run_cmd_fn([sc_bin, 'restart', 'mihomo.service'], timeout=25.0)
+                        if rc_r != 0:
+                            raise RuntimeError(f'启动 mihomo.service 失败: {redact_secrets(err_r or out_r)[:160]}')
 
-        svc_up = bool(unit_active_fn('mihomo.service')) if plg_on else False
-        if plg_on and not root_prefix and os.geteuid() == 0 and not svc_up:
-            raise RuntimeError('mihomo.service 未进入运行状态，请检查配置或系统日志')
+                svc_up = False
+                if plg_on:
+                    real_systemd = (not root_prefix and os.geteuid() == 0 and unit_active_fn is _default_unit_active)
+                    if real_systemd:
+                        for _ in range(12):
+                            if unit_active_fn('mihomo.service') and _tcp_reachable('127.0.0.1', 9090, timeout=0.5):
+                                svc_up = True
+                                break
+                            time.sleep(0.4)
+                    else:
+                        svc_up = bool(unit_active_fn('mihomo.service'))
+                if plg_on and not root_prefix and os.geteuid() == 0 and not svc_up:
+                    raise RuntimeError('mihomo.service 未进入运行状态或 9090 面板端口未监听，请检查配置或系统日志')
+            finally:
+                if fcntl is not None:
+                    with contextlib.suppress(OSError):
+                        fcntl.flock(sub_lock_f.fileno(), fcntl.LOCK_UN)
 
         msg = (
             'Clash / Mihomo 安装与启动完成！可在面板中导入订阅或切换节点。'
@@ -1449,19 +1651,23 @@ def run_clash_install(
             message=msg,
             error='',
         )
-        if (
-            sc_bin
-            and not root_prefix
-            and os.geteuid() == 0
-            and (not had_ui_before or not had_cfg_before)
-            and unit_active_fn('thinksmart-admin.service')
-        ):
-            sd_run = _find_tool('systemd-run')
-            if sd_run:
-                run_cmd_fn(
-                    [sd_run, '--on-active=3s', '--collect', '--quiet', sc_bin, 'try-restart', 'thinksmart-admin.service'],
-                    timeout=10.0,
-                )
+        need_admin_restart = (not had_ui_before or not had_cfg_before)
+        if sc_bin and not root_prefix and os.geteuid() == 0 and unit_active_fn('thinksmart-admin.service'):
+            rc_pid, out_pid, _ = run_cmd_fn([sc_bin, 'show', '-p', 'MainPID', '--value', 'thinksmart-admin.service'], timeout=4.0)
+            if rc_pid == 0:
+                pid_s = (out_pid or '').strip()
+                if pid_s.isdigit() and int(pid_s) > 1:
+                    with contextlib.suppress(OSError):
+                        mi_txt = Path(f'/proc/{pid_s}/mountinfo').read_text(encoding='utf-8', errors='replace')
+                        if '/run/thinksmart-admin/clash-ui' not in mi_txt:
+                            need_admin_restart = True
+            if need_admin_restart:
+                sd_run = _find_tool('systemd-run')
+                if sd_run:
+                    run_cmd_fn(
+                        [sd_run, '--on-active=3s', '--collect', '--quiet', sc_bin, 'try-restart', 'thinksmart-admin.service'],
+                        timeout=10.0,
+                    )
         return 0
     except Exception as exc:
         err_s = redact_secrets(str(exc) or type(exc).__name__)[:220]
@@ -1469,7 +1675,6 @@ def run_clash_install(
             st_path,
             active=False,
             state='failed',
-            step='failed',
             finished_at=int(time.time()),
             message=f'Clash 安装失败：{err_s}',
             error=err_s,
@@ -1545,7 +1750,7 @@ def check_components_updates(
     # 1. Clash / Mihomo latest release check
     clash_st = collect_clash_status(state_dir=state_dir, root_prefix=root_prefix, run_cmd_fn=run_cmd_fn)
     cur_clash_ver = str(clash_st.get('version') or '').strip()
-    clash_info: dict[str, object] = {
+    clash_base: dict[str, object] = {
         'ok': False,
         'installed': bool(clash_st.get('installed')),
         'installed_version': cur_clash_ver,
@@ -1554,30 +1759,35 @@ def check_components_updates(
         'update_available': False,
         'error': '',
     }
-    try:
-        raw_rel = download_fn(
-            MIHOMO_RELEASES_API,
-            max_bytes=2 * 1024 * 1024,
-            proxy_routes=routes,
-            headers={'Accept': 'application/vnd.github+json'},
-            timeout=12,
-            total_timeout=30,
-        )
-        rel = json.loads(raw_rel.decode('utf-8'))
-        tag = str(rel.get('tag_name') or '').strip()
-        clash_info['latest_version'] = tag
-        clash_info['published_at'] = str(rel.get('published_at') or '')[:20]
-        clash_info['ok'] = bool(tag)
-        if tag and clash_info['installed'] and cur_clash_ver:
-            clash_info['update_available'] = _is_version_newer(tag, cur_clash_ver)
-    except Exception as exc:
-        clash_info['error'] = redact_secrets(str(exc) or type(exc).__name__)[:160]
+    clash_slot: list[dict[str, object]] = []
+
+    def _check_clash() -> None:
+        res = dict(clash_base)
+        try:
+            raw_rel = download_fn(
+                MIHOMO_RELEASES_API,
+                max_bytes=2 * 1024 * 1024,
+                proxy_routes=routes,
+                headers={'Accept': 'application/vnd.github+json'},
+                timeout=10,
+                total_timeout=22,
+            )
+            rel = json.loads(raw_rel.decode('utf-8'))
+            tag = str(rel.get('tag_name') or '').strip()
+            res['latest_version'] = tag
+            res['published_at'] = str(rel.get('published_at') or '')[:20]
+            res['ok'] = bool(tag)
+            if tag and res['installed'] and cur_clash_ver:
+                res['update_available'] = _is_version_newer(tag, cur_clash_ver)
+        except Exception as exc:
+            res['error'] = redact_secrets(str(exc) or type(exc).__name__)[:160]
+        clash_slot.append(res)
 
     # 2. Meta Muse SDK latest commit on main branch
     muse_py = _resolve_path('/opt/musegadget/venv/bin/python', root_prefix)
     muse_installed = muse_py.is_file()
     muse_ver, muse_commit = read_muse_sdk_meta(root_prefix=root_prefix) if muse_installed else ('', '')
-    muse_info: dict[str, object] = {
+    muse_base: dict[str, object] = {
         'ok': False,
         'installed': muse_installed,
         'installed_version': muse_ver,
@@ -1587,26 +1797,42 @@ def check_components_updates(
         'update_available': False,
         'error': '',
     }
-    try:
-        raw_cm = download_fn(
-            MUSE_SDK_COMMIT_API,
-            max_bytes=1 * 1024 * 1024,
-            proxy_routes=routes,
-            headers={'Accept': 'application/vnd.github+json'},
-            timeout=12,
-            total_timeout=30,
-        )
-        cm = json.loads(raw_cm.decode('utf-8'))
-        sha = str(cm.get('sha') or '').strip().lower()
-        cdate = str((((cm.get('commit') or {}).get('committer') or {}).get('date') or ''))[:20]
-        if re.fullmatch(r'[0-9a-f]{7,40}', sha):
-            muse_info['latest_commit'] = sha
-            muse_info['latest_date'] = cdate
-            muse_info['ok'] = True
-            if muse_installed and muse_commit:
-                muse_info['update_available'] = (sha != muse_commit)
-    except Exception as exc:
-        muse_info['error'] = redact_secrets(str(exc) or type(exc).__name__)[:160]
+    muse_slot: list[dict[str, object]] = []
+
+    def _check_muse() -> None:
+        res = dict(muse_base)
+        try:
+            raw_cm = download_fn(
+                MUSE_SDK_COMMIT_API,
+                max_bytes=1 * 1024 * 1024,
+                proxy_routes=routes,
+                headers={'Accept': 'application/vnd.github+json'},
+                timeout=10,
+                total_timeout=22,
+            )
+            cm = json.loads(raw_cm.decode('utf-8'))
+            sha = str(cm.get('sha') or '').strip().lower()
+            cdate = str((((cm.get('commit') or {}).get('committer') or {}).get('date') or ''))[:20]
+            if re.fullmatch(r'[0-9a-f]{7,40}', sha):
+                res['latest_commit'] = sha
+                res['latest_date'] = cdate
+                res['ok'] = True
+                if muse_installed and muse_commit:
+                    res['update_available'] = not (sha.startswith(muse_commit) or muse_commit.startswith(sha))
+        except Exception as exc:
+            res['error'] = redact_secrets(str(exc) or type(exc).__name__)[:160]
+        muse_slot.append(res)
+
+    t_c = threading.Thread(target=_check_clash, daemon=True)
+    t_m = threading.Thread(target=_check_muse, daemon=True)
+    t_c.start()
+    t_m.start()
+    deadline = time.monotonic() + 24.0
+    t_c.join(timeout=max(0.0, deadline - time.monotonic()))
+    t_m.join(timeout=max(0.0, deadline - time.monotonic()))
+
+    clash_info = clash_slot[0] if clash_slot else {**clash_base, 'error': '检查 Clash 版本超时，请稍后重试'}
+    muse_info = muse_slot[0] if muse_slot else {**muse_base, 'error': '检查 Muse SDK 版本超时，请稍后重试'}
 
     any_ok = bool(clash_info['ok'] or muse_info['ok'])
     updates_cnt = int(bool(clash_info['update_available'])) + int(bool(muse_info['update_available']))
@@ -1624,6 +1850,7 @@ def check_components_updates(
 
 CLASH_SUB_MAX_BYTES = 2 * 1024 * 1024  # 2 MiB max Clash/Mihomo YAML config
 CLASH_SUB_META_PATH = '/etc/mihomo/subscription.json'
+CLASH_SUB_META_BAK_PATH = '/etc/mihomo/subscription.json.bak'
 CLASH_CONFIG_PATH = '/etc/mihomo/config.yaml'
 CLASH_CONFIG_BAK_PATH = '/etc/mihomo/config.yaml.bak'
 _CLASH_SUB_SAFE_QUERY_KEYS = frozenset({'flag', 'target', 'type', 'ver', 'emoji', 'udp', 'scv', 'tfo', 'list'})
@@ -1660,7 +1887,7 @@ def validate_clash_subscription_url(raw: object) -> tuple[str, str | None]:
     host = sp.hostname.lower().rstrip('.')
     if not host or '%' in host:
         return '', '订阅链接主机名无效'
-    if host == 'localhost' or host.endswith('.localhost'):
+    if host in _LOOPBACK_HOST_NAMES or host.endswith('.localhost'):
         return '', '订阅链接不能指向本机地址'
     try:
         port = sp.port
@@ -1672,8 +1899,11 @@ def validate_clash_subscription_url(raw: object) -> tuple[str, str | None]:
         ip_obj = ipaddress.ip_address(host)
     except ValueError:
         ip_obj = None
-    if ip_obj is not None and _is_blocked_sub_ip(ip_obj):
-        return '', '订阅链接不能指向本机回环或链路本地地址'
+    if ip_obj is not None:
+        if _is_blocked_sub_ip(ip_obj):
+            return '', '订阅链接不能指向本机回环或链路本地地址'
+    elif _is_noncanonical_numeric_host(host):
+        return '', '订阅链接不支持非常规数字格式的主机名'
     return s, None
 
 
@@ -1775,12 +2005,25 @@ def _count_mihomo_yaml_stats(cfg_path: Path) -> dict[str, int]:
 
 
 def _sanitize_provider_paths(mapping: object, subdir: str) -> None:
-    """Prevent path traversal or absolute filesystem writes in proxy-providers / rule-providers."""
+    """Confine proxy-providers / rule-providers file paths strictly under ./<subdir>/ and validate HTTP URLs."""
     if not isinstance(mapping, dict):
         return
+    prefix = f'{subdir}/'
     for name, item in mapping.items():
         if not isinstance(item, dict):
             continue
+        ptype = str(item.get('type') or '').strip().lower()
+        if ptype == 'http' and item.get('url') is not None:
+            u_norm, u_err = validate_clash_subscription_url(item.get('url'))
+            if u_err or not u_norm:
+                raise RuntimeError(f'订阅中的 Provider ({name}) URL 不安全：{u_err}')
+            _verify_sub_host_dns(u_norm, allow_resolve_fail=True)
+        hc = item.get('health-check')
+        if isinstance(hc, dict) and hc.get('url') is not None:
+            hc_u, hc_err = validate_clash_subscription_url(hc.get('url'))
+            if hc_err or not hc_u:
+                raise RuntimeError(f'订阅中的 Provider ({name}) health-check URL 不安全：{hc_err}')
+            _verify_sub_host_dns(hc_u, allow_resolve_fail=True)
         raw_p = item.get('path')
         if raw_p is None:
             continue
@@ -1800,13 +2043,90 @@ def _sanitize_provider_paths(mapping: object, subdir: str) -> None:
         norm = posixpath.normpath(s)
         if not norm or norm in ('.', '..') or norm.startswith('../') or '/..' in norm or norm.startswith('/'):
             raise RuntimeError(f'订阅中的 Provider ({name}) 包含越界路径，已拒绝')
-        if not _CLASH_PROVIDER_SAFE_PATH_RE.fullmatch(norm):
-            safe_base = re.sub(r'[^A-Za-z0-9._-]+', '_', str(name or 'provider'))[:48] or 'provider'
+        norm_segs = [seg for seg in norm.split('/') if seg]
+        safe_ascii = bool(_CLASH_PROVIDER_SAFE_PATH_RE.fullmatch(norm)) and all(not seg.startswith('.') for seg in norm_segs)
+        if safe_ascii and norm.startswith(prefix) and len(norm) > len(prefix):
+            confined = norm
+        elif safe_ascii and '/' not in norm:
+            confined = f'{prefix}{norm}'
+        else:
+            safe_base = re.sub(r'[^A-Za-z0-9._-]+', '_', str(name or 'provider')).strip('._-')[:36] or 'provider'
+            digest = hashlib.sha256(f'{name}\x00{raw_p}'.encode('utf-8', errors='replace')).hexdigest()[:8]
             ext = '.mrs' if norm.lower().endswith('.mrs') else '.yaml'
-            norm = f'{subdir}/{safe_base}{ext}'
-        elif '/' not in norm:
-            norm = f'{subdir}/{norm}'
-        item['path'] = f'./{norm}'
+            confined = f'{prefix}{safe_base}_{digest}{ext}'
+        item['path'] = f'./{confined}'
+
+
+def _assert_yaml_tree_bounded(obj: object, *, max_nodes: int = 120_000, max_depth: int = 32) -> None:
+    """Walk expanded YAML graph without container memoization to block Billion-Laughs alias DAG bombs."""
+    seen_nodes = 0
+    stack: list[tuple[object, int, bool]] = [(obj, 0, False)]
+    ancestors: set[int] = set()
+    while stack:
+        cur, depth, leaving = stack.pop()
+        if leaving:
+            ancestors.discard(id(cur))
+            continue
+        seen_nodes += 1
+        if seen_nodes > max_nodes:
+            raise RuntimeError('YAML 结构过于庞大或包含过度别名展开，已拒绝解析')
+        if isinstance(cur, (dict, list, tuple)):
+            if depth >= max_depth:
+                raise RuntimeError('YAML 嵌套层级过深，已拒绝解析')
+            cid = id(cur)
+            if cid in ancestors:
+                raise RuntimeError('YAML 包含循环引用，已拒绝解析')
+            ancestors.add(cid)
+            stack.append((cur, depth, True))
+            if isinstance(cur, dict):
+                for k, v in cur.items():
+                    stack.append((v, depth + 1, False))
+                    stack.append((k, depth + 1, False))
+            else:
+                for item in cur:
+                    stack.append((item, depth + 1, False))
+
+
+def _load_clash_yaml_bounded(txt: str):
+    import yaml  # type: ignore
+
+    base_loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+    max_nodes = 120_000
+
+    class _BoundedSafeLoader(base_loader):  # type: ignore[misc,valid-type]
+        _node_cnt = 0
+
+        def construct_object(self, node, deep=False):
+            self._node_cnt += 1
+            if self._node_cnt > max_nodes:
+                raise RuntimeError('YAML 结构过于庞大或包含过度别名展开，已拒绝解析')
+            return super().construct_object(node, deep=deep)
+
+    loaded = yaml.load(txt, Loader=_BoundedSafeLoader)
+    _assert_yaml_tree_bounded(loaded, max_nodes=max_nodes)
+    return loaded
+
+
+def _sanitize_dns_listen(dns_obj: dict) -> bool:
+    """Drop dns.listen if it binds outside loopback or collides with privileged/internal ports."""
+    raw = dns_obj.get('listen')
+    if raw is None:
+        return False
+    s = str(raw).strip()
+    if not s:
+        dns_obj.pop('listen', None)
+        return False
+    try:
+        sp = urllib.parse.urlsplit('dns://' + s)
+        host = (sp.hostname or '').lower().rstrip('.')
+        port = sp.port
+    except ValueError:
+        dns_obj.pop('listen', None)
+        return True
+    if host not in ('127.0.0.1', '::1') or port is None or port < 1024 or port == 5353 or port in _PROTECTED_PROXY_LOOPBACK_PORTS or port == 7890:
+        dns_obj.pop('listen', None)
+        return True
+    return False
 
 
 def normalize_clash_config_yaml(
@@ -1836,9 +2156,10 @@ def normalize_clash_config_yaml(
     except ImportError as exc:
         raise RuntimeError(f'缺少 PyYAML 解析依赖: {exc}') from exc
 
-    loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
     try:
-        data = yaml.load(txt, Loader=loader)
+        data = _load_clash_yaml_bounded(txt)
+    except RuntimeError:
+        raise
     except Exception as exc:
         raise RuntimeError(f'YAML 语法解析失败：{redact_secrets(exc)[:180]}') from exc
 
@@ -1858,15 +2179,38 @@ def normalize_clash_config_yaml(
     notes: list[str] = []
     # Enforce ThinkSmart View local proxy & MetaCubeXD controller contract
     data['mixed-port'] = 7890
-    for collide_key in ('port', 'socks-port'):
-        if data.get(collide_key) == 7890:
-            data.pop(collide_key, None)
     data['allow-lan'] = False
     data['bind-address'] = '127.0.0.1'
     data['external-controller'] = '127.0.0.1:9090'
     data['external-ui'] = '/etc/mihomo/ui'
-    for danger_ctrl in ('external-controller-unix', 'external-controller-tls', 'external-controller-pipe'):
-        data.pop(danger_ctrl, None)
+    for danger_key in (
+        'port',
+        'socks-port',
+        'redir-port',
+        'tproxy-port',
+        'listeners',
+        'tunnels',
+        'ebpf',
+        'geox-url',
+        'geo-auto-update',
+        'geo-update-interval',
+        'external-controller-unix',
+        'external-controller-tls',
+        'external-controller-pipe',
+        'external-controller-cors',
+        'external-doh-server',
+        'external-ui-url',
+        'external-ui-name',
+        'authentication',
+        'skip-auth-prefixes',
+        'hosts',
+        'tls',
+        'ntp',
+    ):
+        data.pop(danger_key, None)
+
+    if isinstance(data.get('dns'), dict):
+        _sanitize_dns_listen(data['dns'])
 
     if existing_secret:
         data['secret'] = existing_secret
@@ -1888,37 +2232,136 @@ def normalize_clash_config_yaml(
         'provider_count': len(providers) if isinstance(providers, dict) else 0,
         'group_count': len(data['proxy-groups']) if isinstance(data.get('proxy-groups'), list) else 0,
     }
-    dumper = getattr(yaml, 'CSafeDumper', yaml.SafeDumper)
-    normalized = yaml.dump(data, Dumper=dumper, allow_unicode=True, sort_keys=False, width=4096)
+    base_dumper = getattr(yaml, 'CSafeDumper', yaml.SafeDumper)
+
+    class _NoAliasDumper(base_dumper):  # type: ignore[misc,valid-type]
+        def ignore_aliases(self, _data):
+            return True
+
+    normalized = yaml.dump(data, Dumper=_NoAliasDumper, allow_unicode=True, sort_keys=False, width=4096)
+    if len(normalized.encode('utf-8')) > 4 * 1024 * 1024:
+        raise RuntimeError('规范化后的 YAML 配置体积超出安全上限，已拒绝写入')
     return normalized, stats, notes
 
 
-def _verify_sub_host_dns(url: str) -> None:
+class _SubBlockedError(RuntimeError):
+    """Non-retryable SSRF / policy block error during subscription download."""
+
+
+_LOCAL_IF_IPS_CACHE: tuple[float, frozenset[str]] = (0.0, frozenset())
+
+
+def _local_interface_ips() -> frozenset[str]:
+    global _LOCAL_IF_IPS_CACHE
+    now = time.monotonic()
+    if (now - _LOCAL_IF_IPS_CACHE[0]) < 30.0:
+        return _LOCAL_IF_IPS_CACHE[1]
+    ips: set[str] = set()
+    ip_bin = _find_tool('ip')
+    if ip_bin:
+        rc, out, _ = _run_cmd([ip_bin, '-o', 'addr', 'show'], timeout=2.0)
+        if rc == 0 and out:
+            for m in re.finditer(r'\binet6?\s+([0-9a-fA-F:.]+)/\d+', out):
+                with contextlib.suppress(ValueError):
+                    ips.add(str(ipaddress.ip_address(m.group(1))))
+    res = frozenset(ips)
+    _LOCAL_IF_IPS_CACHE = (now, res)
+    return res
+
+
+def _check_sub_ip_allowed(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, port: int) -> None:
+    if _is_blocked_sub_ip(ip_obj):
+        raise _SubBlockedError('订阅地址解析为受限本机/链路本地 IP，已拦截')
+    norm_ip = ip_obj.ipv4_mapped if (isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None) else ip_obj
+    if str(norm_ip) in _local_interface_ips() and port in _PROTECTED_PROXY_LOOPBACK_PORTS:
+        raise _SubBlockedError('订阅地址指向本机受保护服务端口，已拦截')
+
+
+def _verify_sub_host_dns(url: str, *, allow_resolve_fail: bool = False) -> None:
     sp = urllib.parse.urlsplit(url)
     host = (sp.hostname or '').lower().rstrip('.')
     if not host:
-        raise RuntimeError('订阅主机名为空')
+        raise _SubBlockedError('订阅主机名为空')
+    port = sp.port or (443 if sp.scheme.lower() == 'https' else 80)
     try:
         ip_obj = ipaddress.ip_address(host)
     except ValueError:
         ip_obj = None
     if ip_obj is not None:
-        if _is_blocked_sub_ip(ip_obj):
-            raise RuntimeError('订阅地址解析为受限本机/链路本地 IP，已拦截')
+        _check_sub_ip_allowed(ip_obj, port)
         return
-    port = sp.port or (443 if sp.scheme.lower() == 'https' else 80)
     try:
         infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
     except OSError as exc:
+        if allow_resolve_fail:
+            return
         raise RuntimeError(f'无法解析订阅域名 {host}: {exc}') from exc
     for _fam, _st, _pr, _cn, sockaddr in infos:
         ip_s = str(sockaddr[0]).split('%', 1)[0]
         with contextlib.suppress(ValueError):
-            if _is_blocked_sub_ip(ipaddress.ip_address(ip_s)):
-                raise RuntimeError('订阅域名解析到受限本机/链路本地地址，已拦截')
+            _check_sub_ip_allowed(ipaddress.ip_address(ip_s), port)
+
+
+def _create_pinned_sub_socket(host: str, port: int, timeout: float | None, source_address=None) -> socket.socket:
+    """Resolve DNS once, verify every resolved IP is allowed, and connect directly (anti DNS-rebinding)."""
+    clean_h = (host or '').strip('[]').lower().rstrip('.')
+    if not clean_h:
+        raise _SubBlockedError('订阅主机名为空')
+    infos = socket.getaddrinfo(clean_h, port, 0, socket.SOCK_STREAM)
+    if not infos:
+        raise OSError(f'无法解析订阅主机 {clean_h}')
+    for _fam, _st, _pr, _cn, sockaddr in infos:
+        ip_s = str(sockaddr[0]).split('%', 1)[0]
+        with contextlib.suppress(ValueError):
+            _check_sub_ip_allowed(ipaddress.ip_address(ip_s), int(port))
+    last_err: OSError | None = None
+    for fam, stype, proto, _cn, sockaddr in infos:
+        sock = None
+        try:
+            sock = socket.socket(fam, stype, proto)
+            if timeout is not None:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sockaddr)
+            return sock
+        except OSError as exc:
+            last_err = exc
+            if sock is not None:
+                with contextlib.suppress(OSError):
+                    sock.close()
+    raise last_err or OSError(f'无法连接订阅服务器 {clean_h}:{port}')
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def connect(self) -> None:
+        self.sock = _create_pinned_sub_socket(self.host, self.port, self.timeout, self.source_address)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        raw = _create_pinned_sub_socket(self.host, self.port, self.timeout, self.source_address)
+        try:
+            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+        except Exception:
+            with contextlib.suppress(OSError):
+                raw.close()
+            raise
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_PinnedHTTPConnection, req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_PinnedHTTPSConnection, req, context=self._context)
 
 
 class _ClashSubRedirectHandler(urllib.request.HTTPRedirectHandler):
+    http_error_308 = urllib.request.HTTPRedirectHandler.http_error_307
+
     def __init__(self, check_dns: bool) -> None:
         super().__init__()
         self._check_dns = check_dns
@@ -1927,12 +2370,14 @@ class _ClashSubRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         self._hops += 1
         if self._hops > 5:
-            raise urllib.error.URLError('订阅重定向次数过多（超过 5 次）')
+            raise _SubBlockedError('订阅重定向次数过多（超过 5 次）')
         norm, err = validate_clash_subscription_url(newurl)
         if err or not norm:
-            raise urllib.error.URLError(f'订阅重定向目标被拦截：{err or "无效地址"}')
-        if self._check_dns:
-            _verify_sub_host_dns(norm)
+            raise _SubBlockedError(f'订阅重定向目标被拦截：{err or "无效地址"}')
+        if str(getattr(req, 'type', '') or '').lower() == 'https':
+            if urllib.parse.urlsplit(norm).scheme.lower() != 'https':
+                raise _SubBlockedError('拒绝从 HTTPS 订阅降级重定向到明文 HTTP')
+        _verify_sub_host_dns(norm, allow_resolve_fail=(not self._check_dns))
         return super().redirect_request(req, fp, code, msg, headers, norm)
 
 
@@ -1941,11 +2386,11 @@ def download_clash_subscription(
     *,
     explicit_proxy: str = '',
     max_bytes: int = CLASH_SUB_MAX_BYTES,
-    timeout: int = 18,
-    total_timeout: int = 38,
+    timeout: int = 14,
+    total_timeout: int = 25,
     tcp_check_fn=_tcp_reachable,
 ) -> tuple[str, dict[str, int]]:
-    """Fetch Clash/Mihomo subscription YAML (direct first, then proxy fallback) with SSRF/size guards."""
+    """Fetch Clash/Mihomo subscription YAML (direct first, then proxy fallback) with SSRF/size/gzip guards."""
     norm_url, err = validate_clash_subscription_url(url)
     if err or not norm_url:
         raise RuntimeError(err or '订阅地址无效')
@@ -1965,6 +2410,9 @@ def download_clash_subscription(
     if tcp_check_fn('127.0.0.1', 7890) and 'http://127.0.0.1:7890' not in routes:
         routes.append('http://127.0.0.1:7890')
 
+    # Fail-closed DNS SSRF screen before trying any route (including local proxies).
+    _verify_sub_host_dns(norm_url, allow_resolve_fail=any(bool(r) for r in routes))
+
     ctx = ssl.create_default_context()
     hdrs = {
         'User-Agent': 'clash.meta/1.19 (mihomo; ThinkSmart-View)',
@@ -1979,13 +2427,20 @@ def download_clash_subscription(
             last_exc = TimeoutError('拉取订阅超过总时限')
             break
         try:
-            if not px:
-                _verify_sub_host_dns(norm_url)
-            handlers: list[urllib.request.BaseHandler] = [
-                urllib.request.ProxyHandler({'https': px, 'http': px} if px else {}),
-                urllib.request.HTTPSHandler(context=ctx),
-                _ClashSubRedirectHandler(check_dns=(not px)),
-            ]
+            _verify_sub_host_dns(norm_url, allow_resolve_fail=bool(px))
+            if px:
+                handlers: list[urllib.request.BaseHandler] = [
+                    urllib.request.ProxyHandler({'https': px, 'http': px}),
+                    urllib.request.HTTPSHandler(context=ctx),
+                    _ClashSubRedirectHandler(check_dns=False),
+                ]
+            else:
+                handlers = [
+                    urllib.request.ProxyHandler({}),
+                    _PinnedHTTPHandler(),
+                    _PinnedHTTPSHandler(context=ctx),
+                    _ClashSubRedirectHandler(check_dns=True),
+                ]
             opener = urllib.request.build_opener(*handlers)
             req = urllib.request.Request(norm_url, headers=hdrs, method='GET')
             with opener.open(req, timeout=min(float(timeout), rem)) as resp:
@@ -2011,9 +2466,29 @@ def download_clash_subscription(
                         raise RuntimeError(f'订阅体积超出上限（最大 {max_bytes // (1024 * 1024)} MiB）')
                 if not buf:
                     raise RuntimeError('订阅服务器返回空内容')
+                if cl > 0 and len(buf) != cl:
+                    raise RuntimeError('订阅数据下载不完整，请重试')
+                raw_bytes = bytes(buf)
+                ce = str(resp.headers.get('Content-Encoding') or '').lower()
+                if 'gzip' in ce or raw_bytes[:2] == b'\x1f\x8b':
+                    try:
+                        with gzip.GzipFile(fileobj=io.BytesIO(raw_bytes)) as gzf:
+                            decomp = gzf.read(max_bytes + 1)
+                    except OSError as gexc:
+                        raise RuntimeError(f'订阅 gzip 解压失败：{gexc}') from gexc
+                    if len(decomp) > max_bytes:
+                        raise RuntimeError(f'订阅解压体积超出上限（最大 {max_bytes // (1024 * 1024)} MiB）')
+                    raw_bytes = decomp
                 userinfo = parse_subscription_userinfo(resp.headers.get('Subscription-Userinfo') or '')
-                text = bytes(buf).decode('utf-8', errors='replace')
+                text = raw_bytes.decode('utf-8', errors='replace')
                 return text, userinfo
+        except _SubBlockedError:
+            raise
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            with contextlib.suppress(Exception):
+                exc.close()
+            continue
         except Exception as exc:
             last_exc = exc
             continue
@@ -2040,6 +2515,7 @@ def collect_clash_subscription_status(
     cfg_p = _resolve_path(CLASH_CONFIG_PATH, root_prefix)
     bak_p = _resolve_path(CLASH_CONFIG_BAK_PATH, root_prefix)
     meta_p = _resolve_path(CLASH_SUB_META_PATH, root_prefix)
+    meta_bak_p = _resolve_path(CLASH_SUB_META_BAK_PATH, root_prefix)
 
     meta = _read_clash_sub_meta(meta_p)
     saved_url = str(meta.get('url') or '').strip()
@@ -2079,7 +2555,7 @@ def _validate_mihomo_config_file(
     bin_p = _resolve_path('/usr/bin/mihomo', root_prefix)
     if not bin_p.is_file() or not os.access(bin_p, os.X_OK):
         return
-    rc, out, err = run_cmd_fn([str(bin_p), '-t', '-d', str(mihomo_dir), '-f', str(cfg_file)], timeout=20.0)
+    rc, out, err = run_cmd_fn([str(bin_p), '-t', '-d', str(mihomo_dir), '-f', str(cfg_file)], timeout=12.0)
     if rc != 0:
         detail = redact_secrets(err or out or f'mihomo -t 退出码 {rc}')[:220]
         raise RuntimeError(f'Mihomo 配置校验未通过：{detail}')
@@ -2097,14 +2573,20 @@ def _restart_mihomo_and_verify(
     sc_bin = _find_tool('systemctl')
     if not sc_bin:
         return True, ''
-    rc, out, err = run_cmd_fn([sc_bin, 'restart', 'mihomo.service'], timeout=20.0)
+    rc, out, err = run_cmd_fn([sc_bin, 'restart', 'mihomo.service'], timeout=15.0)
     if rc != 0:
         return False, redact_secrets(err or out or 'systemctl restart mihomo 失败')[:180]
-    for _ in range(8):
+    real_systemd = (unit_active_fn is _default_unit_active)
+    for _ in range(12):
         if unit_active_fn('mihomo.service'):
-            return True, ''
+            if not real_systemd or _tcp_reachable('127.0.0.1', 9090, timeout=0.5):
+                if real_systemd:
+                    time.sleep(0.25)
+                    if not unit_active_fn('mihomo.service'):
+                        return False, 'mihomo 服务启动后异常退出'
+                return True, ''
         time.sleep(0.4)
-    return False, 'mihomo 服务重启后未能保持运行状态'
+    return False, 'mihomo 服务重启后未能监听 9090 面板端口或未能保持运行状态'
 
 
 def import_clash_subscription(
@@ -2129,6 +2611,7 @@ def import_clash_subscription(
     cfg_p = _resolve_path(CLASH_CONFIG_PATH, root_prefix)
     bak_p = _resolve_path(CLASH_CONFIG_BAK_PATH, root_prefix)
     meta_p = _resolve_path(CLASH_SUB_META_PATH, root_prefix)
+    meta_bak_p = _resolve_path(CLASH_SUB_META_BAK_PATH, root_prefix)
 
     with open(lock_p, 'a+', encoding='utf-8') as lock_f:
         if fcntl is not None:
@@ -2171,11 +2654,30 @@ def import_clash_subscription(
                     if val_tmp.exists():
                         val_tmp.unlink()
 
+            if not root_prefix:
+                if not _resolve_path('/usr/bin/mihomo', root_prefix).is_file() or _find_mihomo_unit(root_prefix) is None:
+                    return {'ok': False, 'error': 'Clash / Mihomo 尚未安装，请先在「维护与更新」中一键安装后再导入订阅'}
+
+            plg_on = bool(plugin_enabled_fn())
+
             had_old = cfg_p.is_file() and not cfg_p.is_symlink()
             old_bytes = cfg_p.read_bytes() if had_old else b''
+            had_bak = bak_p.is_file() and not bak_p.is_symlink()
+            prev_bak_bytes = bak_p.read_bytes() if had_bak else b''
+            had_meta = meta_p.is_file() and not meta_p.is_symlink()
+            old_meta_bytes = meta_p.read_bytes() if had_meta else b''
+            had_meta_bak = meta_bak_p.is_file() and not meta_bak_p.is_symlink()
+            prev_meta_bak_bytes = meta_bak_p.read_bytes() if had_meta_bak else b''
             norm_bytes = norm_yaml.encode('utf-8')
+            wrote_bak = False
             if had_old and old_bytes and old_bytes != norm_bytes:
                 _atomic_write_bytes(bak_p, old_bytes, mode=0o600, dir_mode=0o700)
+                if had_meta and old_meta_bytes:
+                    _atomic_write_bytes(meta_bak_p, old_meta_bytes, mode=0o600, dir_mode=0o700)
+                elif meta_bak_p.exists() and not meta_bak_p.is_symlink():
+                    with contextlib.suppress(OSError):
+                        meta_bak_p.unlink()
+                wrote_bak = True
 
             _atomic_write_bytes(cfg_p, norm_bytes, mode=0o600, dir_mode=0o700)
 
@@ -2186,9 +2688,21 @@ def import_clash_subscription(
                 plugin_enabled_fn=plugin_enabled_fn,
             )
             if not ok_svc:
-                if had_old and old_bytes:
-                    with contextlib.suppress(Exception):
+                with contextlib.suppress(Exception):
+                    if had_old and old_bytes:
                         _atomic_write_bytes(cfg_p, old_bytes, mode=0o600, dir_mode=0o700)
+                    elif cfg_p.exists():
+                        cfg_p.unlink()
+                    if wrote_bak:
+                        if had_bak and prev_bak_bytes:
+                            _atomic_write_bytes(bak_p, prev_bak_bytes, mode=0o600, dir_mode=0o700)
+                        elif bak_p.exists():
+                            bak_p.unlink()
+                        if had_meta_bak and prev_meta_bak_bytes:
+                            _atomic_write_bytes(meta_bak_p, prev_meta_bak_bytes, mode=0o600, dir_mode=0o700)
+                        elif meta_bak_p.exists() and not meta_bak_p.is_symlink():
+                            meta_bak_p.unlink()
+                    if had_old and old_bytes:
                         _restart_mihomo_and_verify(
                             root_prefix=root_prefix,
                             run_cmd_fn=run_cmd_fn,
@@ -2214,7 +2728,11 @@ def import_clash_subscription(
                 if stats['proxy_count'] > 0
                 else f'{stats["provider_count"]} 个节点集合'
             )
-            msg = f'订阅导入成功（{cnt_desc}，{stats["group_count"]} 个策略组），Clash 已生效'
+            msg = (
+                f'订阅导入成功（{cnt_desc}，{stats["group_count"]} 个策略组），Clash 已生效'
+                if plg_on
+                else f'订阅导入成功（{cnt_desc}，{stats["group_count"]} 个策略组），配置已保存，开启 Clash 插件后生效'
+            )
             if notes:
                 msg += '；' + '；'.join(notes)
             return {
@@ -2247,6 +2765,7 @@ def rollback_clash_subscription(
     cfg_p = _resolve_path(CLASH_CONFIG_PATH, root_prefix)
     bak_p = _resolve_path(CLASH_CONFIG_BAK_PATH, root_prefix)
     meta_p = _resolve_path(CLASH_SUB_META_PATH, root_prefix)
+    meta_bak_p = _resolve_path(CLASH_SUB_META_BAK_PATH, root_prefix)
 
     with open(lock_p, 'a+', encoding='utf-8') as lock_f:
         if fcntl is not None:
@@ -2280,15 +2799,30 @@ def rollback_clash_subscription(
                 return {'ok': False, 'error': f'恢复备份失败：{svc_err}'}
             if cur_bytes:
                 _atomic_write_bytes(bak_p, cur_bytes, mode=0o600, dir_mode=0o700)
-            meta = _read_clash_sub_meta(meta_p)
+            cur_meta_bytes = meta_p.read_bytes() if (meta_p.is_file() and not meta_p.is_symlink()) else b''
+            if meta_bak_p.is_file() and not meta_bak_p.is_symlink():
+                meta = _read_clash_sub_meta(meta_bak_p)
+            else:
+                meta = {'source': 'yaml', 'url': '', 'userinfo': {}}
+            if cur_meta_bytes:
+                _atomic_write_bytes(meta_bak_p, cur_meta_bytes, mode=0o600, dir_mode=0o700)
+            elif meta_bak_p.exists() and not meta_bak_p.is_symlink():
+                with contextlib.suppress(OSError):
+                    meta_bak_p.unlink()
             stats = _count_mihomo_yaml_stats(cfg_p)
             meta['updated_at'] = int(time.time())
             meta['proxy_count'] = int(stats['proxy_count'])
             meta['provider_count'] = int(stats['provider_count'])
             meta['group_count'] = int(stats['group_count'])
             _atomic_write_json(meta_p, meta, mode=0o600)
+            plg_on = bool(plugin_enabled_fn())
             st = collect_clash_subscription_status(root_prefix=root_prefix, unit_active_fn=unit_active_fn)
-            return {'ok': True, 'message': '已恢复上一版 Clash 配置并重启生效', 'status': st}
+            rb_msg = (
+                '已恢复上一版 Clash 配置并重启生效'
+                if plg_on
+                else '已恢复上一版 Clash 配置（当前 Clash 插件未开启，开启后生效）'
+            )
+            return {'ok': True, 'message': rb_msg, 'status': st}
         except Exception as exc:
             return {'ok': False, 'error': redact_secrets(str(exc) or type(exc).__name__)[:220]}
         finally:

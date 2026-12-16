@@ -92,6 +92,10 @@ class PluginCenterTests(unittest.TestCase):
 
         all_ids = {s['id'] for s in self.tp.PLUGIN_SPECS}
         self.assertIn('muse', all_ids)
+        self.assertIn('photos', all_ids)
+        self.assertNotIn('airplay', all_ids)
+        self.assertEqual(self.tp.plugin_for_nav_page('photos'), 'photos')
+        self.assertEqual(self.tp.plugin_for_nav_page('打开电子相框'), 'photos')
         for locked in ('qqmusic', 'messages', 'weather', 'calendar'):
             self.assertNotIn(locked, all_ids)
             self.assertTrue(self.tp.is_plugin_enabled(locked))
@@ -145,6 +149,15 @@ class PluginCenterTests(unittest.TestCase):
         self.assertTrue(res3['ok'])
         self.assertFalse(res3['flags']['toolbox'])
 
+        # Disable photos -> self.home.photos MCP tool disabled; re-enable restores it
+        res_ph = self.ctl.handle_request({'action': 'set', 'plugins': {'photos': False}})
+        self.assertTrue(res_ph['ok'])
+        self.assertFalse(res_ph['flags']['photos'])
+        self.assertIn('self.home.photos', self.tp.disabled_mcp_tools())
+        res_ph_on = self.ctl.handle_request({'action': 'set', 'plugins': {'photos': True}})
+        self.assertTrue(res_ph_on['ok'])
+        self.assertNotIn('self.home.photos', self.tp.disabled_mcp_tools())
+
         # Legacy v1 disk migration: {"plugins": {"toolbox": false}} disables all 4 toolbox items
         cfg.write_text(json.dumps({'version': 1, 'plugins': {'toolbox': False}}), encoding='utf-8')
         self.tp._CACHE.update({'path': '', 'sig': None, 'flags': None})
@@ -175,7 +188,7 @@ class PluginCenterTests(unittest.TestCase):
         self.assertEqual([g['id'] for g in res['groups']], ['services', 'toolbox', 'focus_sleep', 'family'])
         self.assertEqual(res['presets'], [])
         self.assertTrue(all('group' in it for it in res['plugins']))
-        for on_id in ('airplay', 'mihomo', 'sleep', 'alarms', 'focus_sleep'):
+        for on_id in ('mihomo', 'sleep', 'alarms', 'focus_sleep'):
             self.assertTrue(res['flags'][on_id], f'{on_id} expected True')
         for off_id in ('tutor', 'monitor', 'study', 'calc', 'dict', 'schedule', 'fx', 'worldclock', 'toolbox', 'focus', 'checkins', 'countdown', 'intercom'):
             self.assertFalse(res['flags'][off_id], f'{off_id} expected False')
@@ -206,7 +219,7 @@ class PluginCenterTests(unittest.TestCase):
         self.assertFalse(json.loads(proc_big.stdout.decode('utf-8').strip())['ok'])
 
         # Direct async client wrapper
-        st = asyncio.run(self.tp.call_plugin_ctl_async({'action': 'set', 'plugins': {'tutor': False, 'monitor': False, 'study': False, 'airplay': False, 'mihomo': False, 'sleep': False, 'focus': False}}))
+        st = asyncio.run(self.tp.call_plugin_ctl_async({'action': 'set', 'plugins': {'tutor': False, 'monitor': False, 'study': False, 'mihomo': False, 'sleep': False, 'focus': False}}))
         self.assertTrue(st['ok'])
         self.assertGreater(st['saved_est_mb'], 170)
         self.assertFalse(self.tp.is_plugin_enabled('sleep'))
@@ -374,7 +387,7 @@ class PluginCenterTests(unittest.TestCase):
             ast.parse(p.read_text(encoding='utf-8'), filename=str(p))
 
         apps = json.loads(_resolve('/usr/local/share/thinksmart-home/apps.json', 'home/web/apps.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(apps['apps']), 11)
+        self.assertEqual(len(apps['apps']), 12)
 
         v2_html = _resolve('/opt/thinksmart/client/current/web/v2/index.html', 'xiaozhi-client/web/v2/index.html').read_text(encoding='utf-8')
         expected_secs = ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'plugins', 'sys']

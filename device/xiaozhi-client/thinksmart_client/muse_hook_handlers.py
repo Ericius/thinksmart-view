@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import time
 from typing import Callable
 
@@ -160,15 +161,24 @@ def save_scene_state(client) -> None:
         'prev_volume': int(prev_v) if isinstance(prev_v, int) and not isinstance(prev_v, bool) and 0 < prev_v <= 100 else None,
         'quiet_until_wall': round(time.time() + (q_until - time.monotonic()), 1) if (name == 'quiet' and q_until > 0) else 0,
     }
+    tmp_name = ''
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f'.{p.name}.{os.getpid()}.tmp')
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd, tmp_name = tempfile.mkstemp(dir=str(p.parent), prefix=f'.{p.name}.', suffix='.tmp')
         with os.fdopen(fd, 'w', encoding='utf-8') as fh:
             json.dump(rec, fh, ensure_ascii=False)
-        os.replace(tmp, p)
+            fh.flush()
+            os.fsync(fh.fileno())
+            with contextlib.suppress(OSError):
+                os.fchmod(fh.fileno(), 0o600)
+        os.replace(tmp_name, p)
+        tmp_name = ''
     except OSError as exc:
         log.warning('cannot save the Muse scene state: %s', exc)
+    finally:
+        if tmp_name:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
 
 
 async def _client_cur_vol(client) -> int | None:
@@ -187,23 +197,39 @@ async def _client_set_vol(client, v: int) -> int | None:
     return None
 
 
+def _is_goodnight_expired(since: int, pol=None) -> bool:
+    if since <= 0:
+        return False
+    if pol is None:
+        pol = muse_api._muse_policy()
+    exp_fn = getattr(pol, 'goodnight_scene_expired', None) if pol is not None else None
+    if callable(exp_fn):
+        return bool(exp_fn(since))
+    return (time.time() - since) >= 14 * 3600
+
+
 def _arm_quiet_restore(client, my_gen: int, delay_s: float, restore_v: int | None) -> None:
     """End a quiet scene after delay_s: normal mode, and the volume back if it is still muted."""
 
     async def _run() -> None:
         try:
             await asyncio.sleep(max(0.0, delay_s))
-            if int(getattr(client, '_muse_scene_gen', 0)) != my_gen:
-                return
-            client._quiet_until = 0.0
-            cur_state = getattr(client, '_active_scene', None)
-            if isinstance(cur_state, dict) and cur_state.get('name') == 'quiet':
-                client._active_scene = {'name': 'normal', 'since': int(time.time()), 'prev_volume': None}
-            if restore_v is not None:
-                now_v = await _client_cur_vol(client)
-                if now_v is None or now_v <= 2:
-                    await _client_set_vol(client, restore_v)
-            await asyncio.to_thread(save_scene_state, client)
+            lock = getattr(client, '_muse_scene_lock', None)
+            if lock is None:
+                lock = asyncio.Lock()
+                client._muse_scene_lock = lock
+            async with lock:
+                if int(getattr(client, '_muse_scene_gen', 0)) != my_gen:
+                    return
+                client._quiet_until = 0.0
+                cur_state = getattr(client, '_active_scene', None)
+                if isinstance(cur_state, dict) and cur_state.get('name') == 'quiet':
+                    client._active_scene = {'name': 'normal', 'since': int(time.time()), 'prev_volume': None}
+                if restore_v is not None:
+                    now_v = await _client_cur_vol(client)
+                    if now_v is None or now_v <= 2:
+                        await _client_set_vol(client, restore_v)
+                await asyncio.to_thread(save_scene_state, client)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -254,6 +280,12 @@ async def restore_scene_state(client) -> str | None:
         log.info('Muse quiet scene ran out while the client was down: volume back to %s', prev_v)
         return 'quiet_restored'
     if name == 'goodnight':
+        if _is_goodnight_expired(since):
+            client._active_scene = {'name': 'normal', 'since': int(time.time()), 'prev_volume': None}
+            with contextlib.suppress(OSError):
+                p.unlink()
+            log.info('Muse goodnight scene expired: reset to normal')
+            return 'goodnight_expired'
         client._active_scene = {'name': 'goodnight', 'since': since, 'prev_volume': prev_v}
         return 'goodnight_resumed'
     with contextlib.suppress(OSError):
@@ -788,11 +820,21 @@ async def run_device_scene(
         return True, None
 
     async with lock:
-        gen_cur = _cancel_restore()
         cur_sc = getattr(client, '_active_scene', None)
+        if isinstance(cur_sc, dict) and cur_sc.get('name') == 'goodnight' and _is_goodnight_expired(int(cur_sc.get('since') or 0), pol=pol):
+            cur_sc = {'name': 'normal', 'since': 0, 'prev_volume': None}
+            client._active_scene = cur_sc
         saved_prev_vol = cur_sc.get('prev_volume') if isinstance(cur_sc, dict) else None
 
         if scene == 'goodnight':
+            notes: list[str] = []
+            try:
+                sv_applied = await _blank_or_saver(sv_mode)
+            except ValueError as exc:
+                return web.json_response({'ok': False, 'error': str(exc)}, status=409)
+            except OSError as exc:
+                return web.json_response({'ok': False, 'error': str(exc) or '屏保切换失败'}, status=503)
+            _cancel_restore()
             _cancel_non_urgent_say()
             client._quiet_until = 0.0
             cur_v = await _cur_vol()
@@ -807,13 +849,6 @@ async def run_device_scene(
                 target_v = min(prev_v, 25) if (isinstance(prev_v, int) and prev_v > 0) else 25
             else:
                 target_v = None
-            notes: list[str] = []
-            try:
-                sv_applied = await _blank_or_saver(sv_mode)
-            except ValueError as exc:
-                return web.json_response({'ok': False, 'error': str(exc)}, status=409)
-            except OSError as exc:
-                return web.json_response({'ok': False, 'error': str(exc) or '屏保切换失败'}, status=503)
             notes.append('已息屏' if sv_applied == 'off' else f'已切到 {sv_applied} 屏保')
 
             music_started = False
@@ -855,6 +890,7 @@ async def run_device_scene(
             return web.json_response(out_gn)
 
         if scene == 'quiet':
+            gen_cur = _cancel_restore()
             _cancel_non_urgent_say()
             cur_v = await _cur_vol()
             prev_v = saved_prev_vol if (isinstance(saved_prev_vol, int) and saved_prev_vol > 0) else (cur_v if (cur_v is not None and cur_v > 0) else None)
@@ -880,6 +916,7 @@ async def run_device_scene(
             return web.json_response({'ok': True, 'scene': 'quiet', 'minutes': mins, 'message': '静音模式已开启：' + '、'.join(notes)})
 
         if scene == 'morning':
+            _cancel_restore()
             client._quiet_until = 0.0
             was_goodnight = isinstance(cur_sc, dict) and cur_sc.get('name') == 'goodnight'
             await _wake_screen()
@@ -922,6 +959,7 @@ async def run_device_scene(
             return web.json_response({'ok': True, 'scene': 'morning', 'spoken': spoken, 'notes': notes, 'brief': morning_txt, 'message': f"早安模式已就绪：{'、'.join(notes)}"})
 
         # normal / wake
+        _cancel_restore()
         client._quiet_until = 0.0
         await _wake_screen(restore_auto_brightness=True)
         notes = ['已唤醒屏幕并开启自动亮度']
@@ -1022,7 +1060,10 @@ def register_hook_routes(
         if s_name == 'quiet':
             if float(getattr(client, '_quiet_until', 0.0) or 0.0) <= time.monotonic():
                 return None
-        elif s_name != 'goodnight':
+        elif s_name == 'goodnight':
+            if _is_goodnight_expired(int(sc.get('since') or 0), pol=get_policy()):
+                return None
+        else:
             return None
         cur = getattr(client, 'volume', None)
         if not isinstance(cur, (int, float)) or isinstance(cur, bool) or cur > 2:

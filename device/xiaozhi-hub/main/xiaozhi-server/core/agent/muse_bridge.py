@@ -58,7 +58,7 @@ _INBOX_THREAD_LOCK = threading.Lock()
 
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _WAKE_PREFIX_RE = re.compile(
-    r"^\s*(?:你好[，,\s]*(?:缪斯|谬斯|缪丝|妙斯|妙思|缪思|谋斯|谋思|muse\b)|muse\b)[，,。！!？?\s:：]*",
+    r"^\s*(?:你好[，,\s]*(?:缪斯|谬斯|缪丝|妙斯|妙思|缪思|谋斯|谋思|muse(?![A-Za-z0-9_]))|muse(?![A-Za-z0-9_]))[，,。！!？?\s:：]*",
     re.IGNORECASE,
 )
 _URL_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'*+,;=%]+", re.IGNORECASE)
@@ -66,7 +66,6 @@ _MD_IMG_RE = re.compile(r"!\[([^\]]*)\]\([^)\s]*\)")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
 _UNCLOSED_CODE_RE = re.compile(r"```[\s\S]*$")
-_WIDGET_RE = re.compile(r"\[\[hatch_widget:[\s\S]*?\]\]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s+[^<>]*)?>")
 _MGST_FRAG_RE = re.compile(r"mgst_[^\s'\"`=;]+")
 _REDACT_BEARER_RE = re.compile(r"(Bearer\s+)[^\s'\"]+", re.I)
@@ -228,7 +227,7 @@ def clean_for_tts(text: str, max_chars: int = 360) -> str:
     s = str(text or "").strip()
     if not s:
         return ""
-    s = _WIDGET_RE.sub("", s)
+    s, _ = _strip_hatch_widgets(s)
     s = _CODE_BLOCK_RE.sub(" 代码片段已跳过 ", s)
     s = _UNCLOSED_CODE_RE.sub(" 代码片段已跳过 ", s)
     s = _MD_IMG_RE.sub(lambda m: m.group(1) or "", s)
@@ -499,7 +498,7 @@ async def send_chat_message_async(
         return {"ok": False, "error": str(exc)}
     finally:
         if wr is not None:
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError, asyncio.TimeoutError):
                 wr.close()
                 await asyncio.wait_for(wr.wait_closed(), timeout=1.0)
 
@@ -626,6 +625,9 @@ class _ChatStreamState:
                 return True, self.cur_text() or err_msg or None, "error"
             if st == "completed":
                 return True, self.cur_text() or (self.seed_reply or None), "done"
+            return False, None, ""
+
+        if parent_id and parent_id not in self.user_ids and parent_id not in self.replies:
             return False, None, ""
 
         belongs = (
@@ -889,6 +891,8 @@ def _spawn_watch_task(baseline: dict) -> None:
 
     async def _watch() -> None:
         final_text, outcome = await _watch_completion_async(base_copy, limit_s, target_sock)
+        if not is_muse_plugin_enabled():
+            return
         if outcome == "done":
             recorded = (final_text or "").strip() or "Muse 云电脑任务已完成。"
             await asyncio.to_thread(

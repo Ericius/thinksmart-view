@@ -654,15 +654,15 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .plg-row.muted { opacity: .62; }
 .plg-info { flex: 1; min-width: 0; }
 .plg-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 15px; font-weight: 700; color: var(--text); }
-.plg-desc { margin-top: 3px; font-size: 13px; color: var(--muted); line-height: 1.45; }
+.plg-desc { margin-top: 3px; font-size: 13px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
 .plg-warn { margin-top: 4px; font-size: 12px; color: var(--warn-ink); }
 .plg-grp-card { margin-top: 12px; }
 .plg-grp-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .plg-grp-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .ota-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
 .ota-ver { font-size: 14px; font-weight: 700; color: var(--text); }
-.ota-msg { font-size: 13px; color: var(--muted); margin-top: 4px; }
-.ota-err { font-size: 13px; color: var(--bad-ink); margin-top: 6px; }
+.ota-msg { font-size: 13px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+.ota-err { font-size: 13px; color: var(--bad-ink); margin-top: 6px; overflow-wrap: anywhere; }
 .ota-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 8px; max-width: 420px; }
 .ota-bar i { display: block; height: 100%; background: var(--accent); transition: width .25s ease; }
 .ota-notes { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); font-size: 13px; color: var(--muted); white-space: pre-wrap; max-height: 140px; overflow: auto; }
@@ -760,6 +760,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .extra-sub b { font-weight: 400; font-size: 12px; opacity: .82; font-variant-numeric: tabular-nums; }
 .ota-bk-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .ota-bk-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-2); font-size: 13px; color: var(--text); }
+.ota-bk-row > div { min-width: 0; overflow-wrap: anywhere; }
 .plg-sw {
   position: relative; flex-shrink: 0; width: 52px; height: 30px; border-radius: 999px; border: none; padding: 0;
   background: var(--line); cursor: pointer; transition: background .18s ease;
@@ -871,6 +872,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .ic-mod.bad { border-color: var(--bad-line); }
 .ic-mod.ic-flash { border-color: var(--accent); box-shadow: 0 0 0 3px var(--acc-soft), inset 0 0 0 1px var(--accent); }
 .ic-mod-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ic-mod-hd .pill, .clash-sub-info .pill { max-width: 100%; white-space: normal; }
 .ic-mod-title-wrap { display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex: 1; }
 .ic-mod-num {
   width: 28px; height: 28px; border-radius: 10px; background: var(--acc-soft); color: var(--acc-ink);
@@ -881,7 +883,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .ic-mod.warn .ic-mod-num { background: var(--warn-soft); color: var(--warn-ink); }
 .ic-mod.bad .ic-mod-num { background: var(--bad-soft); color: var(--bad-ink); }
 .ic-mod-title { font-size: 15px; font-weight: 700; color: var(--text); line-height: 1.3; }
-.ic-mod-desc { font-size: 13px; color: var(--muted); line-height: 1.45; margin-top: 3px; }
+.ic-mod-desc { font-size: 13px; color: var(--muted); line-height: 1.45; margin-top: 3px; overflow-wrap: anywhere; }
 .ic-chips { margin-top: 10px; }
 .ic-chips .chip { min-height: 30px; padding: 0 10px; font-size: 12px; background: var(--surface); }
 .ic-chips .chip.ok { border-color: var(--ok); background: var(--ok-soft); color: var(--ok-ink); }
@@ -928,6 +930,9 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
   .ic-probes { grid-template-columns: minmax(0, 1fr); }
   .ic-stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+@media (max-width: 440px) {
+  .ic-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 details.cfg-adv.sub-sec.nas-fold {
   margin-top: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2);
 }
@@ -964,7 +969,7 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
 .chat-msg-tag { display: inline-block; padding: 1px 6px; border-radius: 999px; background: var(--warn-soft); color: var(--warn-ink); font-size: 11px; font-weight: 700; margin-left: 6px; }
 .chat-msg-txt { font-size: 14px; line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* ===== 2026-12-04 手机与桌面统一触控体验、防 iOS 自动缩放与整数像素优化 ===== */
-.search .inp, .sel, .txt { font-size: 16px; }
+.search .inp, .sel, .txt, .clash-sub-ta, .ic-proxy-inp .inp { font-size: 16px; }
 .disk-leg, .chat-msg-meta, .chat-msg-tag { font-size: 13px; }
 .btn.sm, .seg button { min-height: 42px; font-size: 14px; }
 button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
@@ -3050,6 +3055,12 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                       </select>
                     </div>
                   </div>
+                  <div class="field" style="grid-column:1 / -1">AirPlay 无线投屏与隔空播放
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                      <label class="chk-card" style="flex:1;min-width:220px"><input type="checkbox" id="devAirplayEn" checked>开启 AirPlay 投屏与隔空播放（苹果设备无线投屏/音频）</label>
+                    </div>
+                    <div class="muted small" id="devAirplayNote" style="margin-top:4px"></div>
+                  </div>
                   <div class="field" style="grid-column:1 / -1">蓝牙音箱
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                       <label class="chk-card" style="flex:1;min-width:220px"><input type="checkbox" id="devBtEn" checked>开启蓝牙音箱（关闭更省资源）</label>
@@ -3072,7 +3083,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                 </div>
 
                 <div class="act-bar">
-                  <button class="btn solid sm" type="button" id="btnSaveDevice"><svg class="i s"><use href="#i-check"/></svg>保存铃声、息屏与蓝牙</button>
+                  <button class="btn solid sm" type="button" id="btnSaveDevice"><svg class="i s"><use href="#i-check"/></svg>保存铃声、息屏、蓝牙与 AirPlay</button>
                   <button class="btn sm tint" type="button" id="btnWakeScreen" hidden><svg class="i s"><use href="#i-bolt"/></svg>点亮背光</button>
                   <button class="btn sm bad" type="button" id="btnAbortVoice" hidden>打断当前对话</button>
                   <span class="sv-d">有改动还没保存</span>
@@ -3657,9 +3668,9 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   <button class="btn solid sm" type="button" id="btnClashSubApplyYaml">校验并应用 YAML</button>
                 </div>
               </div>
-              <div class="clash-sub-err" id="clashSubErr" hidden></div>
               <div class="clash-sub-hint" style="margin-top:8px">安全保护：自动保留本机 <code>7890</code> 代理端口、<code>127.0.0.1:9090</code> 面板端口与原密钥；原有配置自动备份为 <code>config.yaml.bak</code>，支持随时一键恢复。</div>
             </div>
+            <div class="clash-sub-err" id="clashSubErr" hidden></div>
           </div>
           <div id="clashFull" hidden>
             <div class="frame-box" id="fb-clash"></div>
@@ -3909,7 +3920,7 @@ function buildNav() {
   $('tabs').innerHTML = VIEWS.map(v => `<button class="tab" type="button" data-go="${v.id}" aria-label="${v.t}" title="${v.t}">${ico(v.i)}<span class="tl">${v.t}</span><span class="ts">${v.s || v.t}</span><span class="dot" hidden></span></button>`).join('');
   document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
 }
-const ADMIN_VIEW_TO_PLUGIN = { study: 'study', tutor: 'tutor', call: 'intercom', cd: 'countdown' };
+const ADMIN_VIEW_TO_PLUGIN = { study: 'study', tutor: 'tutor', call: 'intercom', cd: 'countdown', photos: 'photos' };
 let adminPluginFlags = {};
 function adminViewAllowed(id) {
   const pid = ADMIN_VIEW_TO_PLUGIN[id];
@@ -3936,7 +3947,10 @@ function applyAdminPluginViews(flags) {
     const on = pid === 'muse' ? museOn : adminPluginFlags[pid] !== false;
     if (!on && typeof switchCfgTab === 'function') switchCfgTab('plugins', true);
   }
-  if (cur && !adminViewAllowed(cur)) show('cfg');
+  if (cur && !adminViewAllowed(cur)) {
+    try { history.replaceState(null, '', '#cfg'); } catch (_) {}
+    show('cfg');
+  }
 }
 function defaultView() {
   try {
@@ -4004,12 +4018,13 @@ function enterView(id) {
   if (id === 'songs') { loadSongs(); loadNowPlaying(); }
   if (id === 'themes') { loadThemes(false); }
   if (id === 'photos') { loadPhotos(false); }
-  if (id === 'cfg') { loadSettings(); if (cfgUi.tab === 'clash') clashEnter(); if (cfgUi.tab === 'muse') loadMuse(true); if (cfgUi.tab === 'plugins') loadPlugins(); if (cfgUi.tab === 'extra') { loadOta(true); if (cfgUi.extraSub === 'system') loadInstallCenter(true); } }
+  if (id === 'cfg') { loadSettings(); if (cfgUi.tab === 'clash') clashEnter(); if (cfgUi.tab === 'muse') loadMuse(true); if (cfgUi.tab === 'plugins') loadPlugins(); }
   syncTimers();
 }
 function leaveView(id) {
   if (VIEWS.find(v => v.id === id).src) leaveFrame(id);
-  if (id === 'photos') { stopPfNasPoll(); pfCancelThumbQueue(); }
+  if (id === 'themes' && typeof _tsCancelDrag === 'function') _tsCancelDrag();
+  if (id === 'photos') { stopPfNasPoll(); pfCancelThumbQueue(); if ($('pfEditModal')) $('pfEditModal').hidden = true; }
   if (id === 'cfg') {
     clashLeave();
     stopOtaPoll();
@@ -4855,6 +4870,15 @@ const IC_STEPS = {
     { id: 'storage', label: '蓝牙沙盒', keys: ['bluez', 'storage', 'done'] },
   ],
 };
+let _authGen = 0;
+let _depsSeq = 0;
+let _clashSetupSeq = 0;
+let _clashSubSeq = 0;
+let _settingsSeq = 0;
+let _pfUpHideT = 0;
+let _museActionBusy = false;
+let _museWakeBusy = false;
+let _museSceneBusy = false;
 let _depsData = null;
 let _depsPollTimer = null;
 let _depsReqBusy = false;
@@ -4951,6 +4975,9 @@ function renderClashSetup(d, fromPoll) {
   const busy = !!inst.active;
   const failed = inst.state === 'failed';
   const plgOff = d.plugin_enabled === false;
+  if (d.installed && !plgOff && adminPluginFlags.mihomo === false) {
+    applyAdminPluginViews({ ...adminPluginFlags, mihomo: true });
+  }
   const ready = !!(d.installed && d.ui_ok && d.service_active && !busy && !failed && !plgOff);
   const pct = Math.min(100, Math.max(4, Number(inst.progress) || 5));
 
@@ -5090,18 +5117,22 @@ function renderClashSetup(d, fromPoll) {
   }
   stopClashSetupPoll();
   if (prevBusy && fromPoll) {
-    if (ready) {
+    if (failed) {
+      toast('Clash 安装未完成：' + (inst.error || '请查看提示'));
+    } else if (ready) {
       if (_icUpdates) _icUpdates.clash = null;
       toast(onClashTab ? 'Clash / Mihomo 升级安装完成，正在打开控制面板…' : 'Clash / Mihomo 升级 / 安装完成，可点击「打开 Clash 面板」使用');
       if (isOnInstallCenter()) loadDeps(true, true);
-    } else if (failed) {
-      toast('Clash 安装未完成：' + (inst.error || '请查看提示'));
+    } else if (d.installed && d.ui_ok && plgOff) {
+      if (_icUpdates) _icUpdates.clash = null;
+      toast('Clash / Mihomo 组件安装完成！请前往「功能插件」开启 Clash 代理服务。');
+      if (isOnInstallCenter()) loadDeps(true, true);
     }
   }
   if (onClashTab) {
     const canManageSub = !!(d.installed && !plgOff);
     if ($('clashSubCard')) $('clashSubCard').hidden = !canManageSub;
-    if (canManageSub) loadClashSubStatus(true);
+    if (canManageSub && !_clashSubBusy) loadClashSubStatus(true);
     if (ready) {
       openClashFull();
     } else {
@@ -5223,16 +5254,32 @@ function renderClashSub(d) {
   }
 }
 async function loadClashSubStatus(silent) {
+  const gen = _authGen, seq = ++_clashSubSeq;
   try {
     const j = await api('api/clash-sub/status', { noEtag: true, timeout: 12000 });
+    if (gen !== _authGen || seq !== _clashSubSeq || !loggedIn) return null;
     renderClashSub(j);
     return j;
   } catch (e) {
+    if (gen !== _authGen || !loggedIn || e?.status === 401) return null;
     if (!silent) toast('读取 Clash 订阅状态失败：' + e.message);
     return null;
   }
 }
+function syncClashSubBusyBtns() {
+  if ($('btnClashSubRefresh')) $('btnClashSubRefresh').disabled = _clashSubBusy;
+  if ($('btnClashSubRollback')) $('btnClashSubRollback').disabled = _clashSubBusy;
+  if ($('btnClashSubApplyUrl')) {
+    $('btnClashSubApplyUrl').disabled = _clashSubBusy;
+    $('btnClashSubApplyUrl').textContent = _clashSubBusy ? '正在拉取并校验…' : '拉取并应用订阅';
+  }
+  if ($('btnClashSubApplyYaml')) {
+    $('btnClashSubApplyYaml').disabled = _clashSubBusy;
+    $('btnClashSubApplyYaml').textContent = _clashSubBusy ? '正在校验并应用…' : '校验并应用 YAML';
+  }
+}
 function reloadClashIframeAfterSub() {
+  if (!loggedIn || cur !== 'cfg' || cfgUi.tab !== 'clash') return;
   const f = !$('clashFull')?.hidden ? $('fb-clash')?.querySelector('iframe') : null;
   if (f) {
     try { f.contentWindow.location.reload(); } catch (e) { f.src = 'clash-ui/'; }
@@ -5243,22 +5290,27 @@ function reloadClashIframeAfterSub() {
 }
 async function submitClashSubImport(payload) {
   if (_clashSubBusy) return;
+  const gen = _authGen;
   setClashSubError('');
   _clashSubBusy = true;
   if (_clashSubData) renderClashSub(_clashSubData);
+  else syncClashSubBusyBtns();
   try {
-    const j = await api('api/clash-sub/import', { method: 'POST', json: payload, timeout: 60000 });
+    const j = await api('api/clash-sub/import', { method: 'POST', json: payload, timeout: 85000 });
+    if (gen !== _authGen || !loggedIn) return;
     _clashSubBusy = false;
     if (j.status) renderClashSub(j.status);
-    else await loadClashSubStatus(true);
+    else { syncClashSubBusyBtns(); await loadClashSubStatus(true); }
     if ($('clashSubUrlInp')) $('clashSubUrlInp').value = '';
     if ($('clashSubYamlInp')) $('clashSubYamlInp').value = '';
     toggleClashSubDrawer(false);
     toast(j.message || 'Clash 订阅已导入并生效');
     setTimeout(reloadClashIframeAfterSub, 350);
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     _clashSubBusy = false;
     if (_clashSubData) renderClashSub(_clashSubData);
+    else syncClashSubBusyBtns();
     setClashSubError(err.message || '导入失败');
     toast('订阅导入失败：' + (err.message || '请检查链接或配置'));
   }
@@ -5266,19 +5318,24 @@ async function submitClashSubImport(payload) {
 async function rollbackClashSub() {
   if (_clashSubBusy) return;
   if (!confirm('确认恢复到导入前的上一版 Clash 配置并重启 Mihomo 吗？')) return;
+  const gen = _authGen;
   setClashSubError('');
   _clashSubBusy = true;
   if (_clashSubData) renderClashSub(_clashSubData);
+  else syncClashSubBusyBtns();
   try {
-    const j = await api('api/clash-sub/rollback', { method: 'POST', json: {}, timeout: 25000 });
+    const j = await api('api/clash-sub/rollback', { method: 'POST', json: {}, timeout: 55000 });
+    if (gen !== _authGen || !loggedIn) return;
     _clashSubBusy = false;
     if (j.status) renderClashSub(j.status);
-    else await loadClashSubStatus(true);
+    else { syncClashSubBusyBtns(); await loadClashSubStatus(true); }
     toast(j.message || '已恢复上一版 Clash 配置');
     setTimeout(reloadClashIframeAfterSub, 350);
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     _clashSubBusy = false;
     if (_clashSubData) renderClashSub(_clashSubData);
+    else syncClashSubBusyBtns();
     setClashSubError(err.message || '恢复失败');
     toast('恢复失败：' + (err.message || '请重试'));
   }
@@ -5329,41 +5386,53 @@ $('btnClashSubApplyYaml')?.addEventListener('click', () => {
   submitClashSubImport({ mode: 'yaml', yaml_text: txt });
 });
 async function loadClashSetup(silent, fromCenter) {
+  const gen = _authGen, seq = ++_clashSetupSeq;
   try {
     const j = await api('api/clash-setup/status', { noEtag: true, timeout: 12000 });
+    if (gen !== _authGen || seq !== _clashSetupSeq || !loggedIn) return { ok: true, stale: true };
     _clashSetupFailCount = 0;
-    if (!fromCenter && _icCheck.mods.clash !== 'ok') _icCheck.mods.clash = 'done';
+    if (!fromCenter && !_icCheck.running) _icCheck.mods.clash = 'done';
     renderClashSetup(j, !!silent);
     return { ok: true, data: j };
   } catch (e) {
-    if (silent && _clashSetupData?.installing?.active && _clashSetupFailCount < 5) {
+    if (gen !== _authGen || seq !== _clashSetupSeq || !loggedIn || e?.status === 401) return { ok: false, stale: true };
+    const wasActive = !!_clashSetupData?.installing?.active;
+    if (silent && wasActive && _clashSetupFailCount < 10) {
       _clashSetupFailCount += 1;
       scheduleClashSetupPoll(2500);
       return { ok: false, error: e };
     }
     stopClashSetupPoll();
-    if (!fromCenter) {
-      _icCheck.mods.clash = 'err';
-      renderInstallCenterOverview();
+    if (wasActive && _clashSetupData?.installing) {
+      _clashSetupData.installing.active = false;
+      renderClashSetup(_clashSetupData, false);
+      syncIcElapsedTimer();
+      toast('Clash 安装进度轮询中断，后台可能仍在运行，请点击「一键全量体检」刷新');
     }
+    if (!fromCenter && !_icCheck.running) _icCheck.mods.clash = 'err';
+    renderInstallCenterOverview();
     if (!silent && cur === 'cfg' && cfgUi.tab === 'clash') openClashFull();
     return { ok: false, error: e };
   }
 }
 async function startClashInstall(force) {
   if (_clashSetupBusy) return;
+  const gen = _authGen;
   _clashSetupBusy = true;
+  _clashSetupFailCount = 0;
   if (_clashSetupData) renderClashSetup(_clashSetupData, false);
   const px = ($('clashInstallProxyInp')?.value || '').trim();
   const body = { force: !!force };
   if (px) body.proxy_url = px;
   try {
     const j = await api('api/clash-setup/install', { method: 'POST', json: body, timeout: 25000 });
+    if (gen !== _authGen || !loggedIn) return;
     _clashSetupBusy = false;
     _icLocalStart.clash = Date.now();
     renderClashSetup(j, false);
     toast(j.note || '已启动 Clash 后台安装');
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     _clashSetupBusy = false;
     toast('启动 Clash 安装失败：' + err.message);
     loadClashSetup(false);
@@ -5518,7 +5587,7 @@ function switchCfgTab(tab, skipEnter) {
     loadMuse(true);
   }
   if (!skipEnter && cur === 'cfg' && tab === 'plugins') loadPlugins();
-  if (!skipEnter && cur === 'cfg' && tab === 'extra') { loadBackupInfo(); loadOta(); if (cfgUi.extraSub === 'system') loadInstallCenter(true); }
+  if (!skipEnter && cur === 'cfg' && tab === 'extra' && cfgUi.extraSub === 'system') { loadBackupInfo(); loadOta(true); loadInstallCenter(true); }
   if (prev === 'extra' && tab !== 'extra') {
     stopOtaPoll();
     stopDepsPoll();
@@ -5612,6 +5681,7 @@ function switchExtraSub(sub) {
     if ($('qqQrBox')) $('qqQrBox').hidden = true;
   }
   if (sub !== 'system') {
+    stopOtaPoll();
     stopDepsPoll();
     if (cfgUi.tab !== 'clash') stopClashSetupPoll();
     if (cfgUi.tab !== 'muse') stopMusePoll();
@@ -5659,8 +5729,10 @@ $('museSubTabs')?.addEventListener('click', e => {
 });
 
 async function loadSettings() {
+  const gen = _authGen, seq = ++_settingsSeq;
   try {
     const j = await api('api/settings');
+    if (gen !== _authGen || seq !== _settingsSeq || !loggedIn) return;
     cfgState = j;
     passwordOn = !!(j.extra && j.extra.password_on);
     if (j.extra && j.extra.username) curUsername = j.extra.username;
@@ -5674,12 +5746,16 @@ async function loadSettings() {
     }
     syncWanUi();
     renderSettings(j, new Set(cfgDirty));   // 改了没保存的分组不覆盖（切出去复制密钥再回来也还在）
-    if (cur === 'cfg') {
-      loadChatHistory();
-      if (cfgUi.tab === 'extra') { loadBackupInfo(); loadOta(true); if (cfgUi.extraSub === 'system') loadInstallCenter(true); }
-    }
+    if (cur === 'cfg' && cfgUi.tab === 'llm' && cfgUi.llmSub === 'history') loadChatHistory();
   } catch (e) {
+    if (gen !== _authGen || !loggedIn || e?.status === 401) return;
     toast(e.message);
+  } finally {
+    if (gen === _authGen && loggedIn && cur === 'cfg' && isOnInstallCenter()) {
+      loadBackupInfo();
+      loadOta(true);
+      loadInstallCenter(true);
+    }
   }
 }
 
@@ -6967,6 +7043,27 @@ function renderSettings(j, keep) {
   $('devScreenOffEn').checked = so.enabled !== false;
   $('devScreenOffMin').value = String(so.minutes || 5);
   $('devBtEn').checked = dv.bluetooth !== false;
+  if ($('devAirplayEn')) {
+    const apd = dv.airplay_detail || {};
+    const apOn = dv.airplay !== false;
+    $('devAirplayEn').checked = apOn;
+    $('devAirplayEn').disabled = apd.available === false;
+    window._lastDevAirplay = apOn;
+  }
+  }
+  if ($('devAirplayNote')) {
+    const apd = dv.airplay_detail || {};
+    const apOn = dv.airplay !== false;
+    const devNm = apd.name || 'ThinkSmart';
+    $('devAirplayNote').textContent = apd.available === false
+      ? '未检测到投屏组件（uxplay）'
+      : (!apOn
+        ? '已关闭 · 开启后苹果设备可无线投屏画面或隔空播放音频'
+        : (apd.mirroring
+          ? `正在投屏画面 · 设备名「${devNm}」`
+          : (apd.streaming
+            ? `正在隔空播放音频 · 设备名「${devNm}」`
+            : `已开启 · iPhone / iPad 控制中心选「${devNm}」即可投屏或隔空播放`)));
   }
   const btd = dv.bluetooth_detail || {};
   renderAdminTz(dv.timezone || null);
@@ -7711,18 +7808,26 @@ $('btnSaveStudy').addEventListener('click', e => runBtnSave(e.currentTarget, 'ap
   burst_gap: Number($('stBurstGap').value) || 2.5,
 }));
 
-$('btnSaveDevice').addEventListener('click', e => runBtnSave(e.currentTarget, 'api/settings/device', {
-  auto_brightness: $('devAutoBri').checked,
-  brightness: Number($('devBri').value),
-  volume: Number($('devVol').value),
-  alarm_volume: Number($('devAlarmVol').value),
-  alarm_tone: $('devAlarmTone').value,
-  screen_off: {
-    enabled: $('devScreenOffEn').checked,
-    minutes: Number($('devScreenOffMin').value) || 5,
-  },
-  bluetooth: $('devBtEn').checked,
-}));
+$('btnSaveDevice').addEventListener('click', e => {
+  const payload = {
+    auto_brightness: $('devAutoBri').checked,
+    brightness: Number($('devBri').value),
+    volume: Number($('devVol').value),
+    alarm_volume: Number($('devAlarmVol').value),
+    alarm_tone: $('devAlarmTone').value,
+    screen_off: {
+      enabled: $('devScreenOffEn').checked,
+      minutes: Number($('devScreenOffMin').value) || 5,
+    },
+    bluetooth: $('devBtEn').checked,
+  };
+  const apEl = $('devAirplayEn');
+  if (apEl && !apEl.disabled) {
+    payload.airplay = apEl.checked;
+    payload.force_airplay = (apEl.checked !== window._lastDevAirplay);
+  }
+  return runBtnSave(e.currentTarget, 'api/settings/device', payload);
+});
 
 const adminTzState = { items: [], current: null, q: '', loadedAt: 0, timer: 0, seq: 0, userPicked: '' };
 function renderAdminTz(info) {
@@ -9236,6 +9341,14 @@ function refreshCfgOrClash() {
       try { f.contentWindow.location.reload(); } catch (e) { f.src = 'clash-ui/'; }
       checkClashBackend(++clashProbeSeq);
     } else loadClashSetup(false);
+  } else if (cfgUi.tab === 'plugins') {
+    loadPlugins();
+  } else if (cfgUi.tab === 'muse') {
+    loadMuse(false);
+  } else if (isOnInstallCenter()) {
+    runInstallCenterCheck(true);
+    loadOta(false);
+    loadBackupInfo();
   } else if (cfgDirty.size) {
     toast(`「${cfgDirtyNames()}」改了还没保存，刷新会放弃这些改动`, '放弃改动并刷新', () => { cfgDirty.clear(); syncCfgDirty(); loadSettings(); }, 8000);
   } else {
@@ -9246,10 +9359,12 @@ document.addEventListener('visibilitychange', () => {
   syncTimers();
   clearTimeout(clashHideT); clashHideT = 0;
   if (document.hidden) {
+    stopOtaPoll();
     stopMusePoll();
     stopDepsPoll();
     stopClashSetupPoll();
     stopIcElapsedTimer();
+    stopPfNasPoll();
     if (loggedIn && cur === 'cfg' && cfgUi.tab === 'clash' && !$('clashFull').hidden) {
       clashHideT = setTimeout(() => {
         clashHideT = 0;
@@ -9262,8 +9377,10 @@ document.addEventListener('visibilitychange', () => {
   }
   if (loggedIn) {
     if (cur === 'songs') { loadSongs(); loadNowPlaying(); }
+    else if (cur === 'photos') { if (_pfData?.sync_status?.running) pfPollNasSync(); else loadPhotos(true); }
+    else if (cur === 'themes') { if (!_themeHasUnsaved()) loadThemes(true); }
     else if (cur === 'cfg') {
-      if (cfgUi.tab === 'clash') { if ($('clashFull').hidden) refreshCfgOrClash(); }
+      if (cfgUi.tab === 'clash') { if ($('clashFull').hidden) loadClashSetup(true); }
       else if (cfgUi.tab === 'muse') loadMuse(true);
       else if (isOnInstallCenter()) loadInstallCenter(true);
       else if (!cfgDirty.size) refreshCfgOrClash();
@@ -9283,16 +9400,65 @@ $('refreshBtn').addEventListener('click', () => {
 function teardownBg() {
   loggedIn = false;
   cur = '';
+  _authGen++;
+  _depsSeq++;
+  _clashSetupSeq++;
+  _clashSubSeq++;
+  _settingsSeq++;
+  _museSeq++;
+  _otaSeq++;
+  _pfDisplayDirty = false;
+  _pfNasDirty = false;
+  _icCheck.seq++;
   _apiGetCache.clear();
   syncTimers();
   clashLeave();
   stopPreview();
+  stopOtaPoll();
   stopCallLearnPoll();
   stopQqQrPoll();
   stopMusePoll();
+  clearMuseReconnTimers();
   stopDepsPoll();
   stopClashSetupPoll();
   stopIcElapsedTimer();
+  stopPfNasPoll();
+  pfCancelThumbQueue();
+  clearTimeout(_pfUpHideT); _pfUpHideT = 0;
+  if (typeof _tsCancelDrag === 'function') _tsCancelDrag();
+  if ($('pfEditModal')) $('pfEditModal').hidden = true;
+  _depsData = null;
+  _clashSetupData = null;
+  _museData = null;
+  _otaData = null;
+  _pfData = null;
+  _themeStoreData = null;
+  _clashSubData = null;
+  _clashSubAutoOpened = false;
+  _depsReqBusy = false;
+  _clashSetupBusy = false;
+  _clashSubBusy = false;
+  _otaReqBusy = false;
+  _icUpdBusy = false;
+  _museInstallReqBusy = false;
+  _museReconnBusy = false;
+  _museActionBusy = false;
+  _museWakeBusy = false;
+  _museSceneBusy = false;
+  _pfUpBusy = false;
+  _clashSetupFailCount = 0;
+  _depsFailCount = 0;
+  _museFailCount = 0;
+  _icUpdates = null;
+  _icCheck.running = false;
+  _icCheck.lastAt = 0;
+  _icCheck.mods = { deps: 'idle', clash: 'idle', muse: 'idle' };
+  if ($('clashSubUrlInp')) $('clashSubUrlInp').value = '';
+  if ($('clashSubProxyInp')) $('clashSubProxyInp').value = '';
+  if ($('clashSubYamlInp')) $('clashSubYamlInp').value = '';
+  if ($('clashSubFileHint')) $('clashSubFileHint').textContent = '或直接在下方粘贴完整 Clash / Mihomo YAML 配置（最大 2 MiB）';
+  toggleClashSubDrawer(false);
+  setClashSubError('');
   _musePolicyDirty = false;
   if ($('museSdkToken')) { $('museSdkToken').value = ''; $('museSdkToken').type = 'password'; }
   setTestMsg('resMuseTest', '', '');
@@ -9464,12 +9630,15 @@ function renderPlugins(data) {
       badgeHtml = on ? `<span class="pill ok"><i></i>已显示</span>` : `<span class="pill">已隐藏</span>`;
     }
     const warnHtml = (it.warn && on) ? `<div class="plg-warn">${esc(it.warn)}</div>` : '';
+    const ctlHtml = (notInst && it.id === 'mihomo')
+      ? `<button type="button" class="btn sm" data-plg-install="${esc(it.id)}">去安装中心 →</button>`
+      : `<button type="button" class="plg-sw${on ? ' on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(it.name)}" data-plg-id="${esc(it.id)}" data-plg-next="${on ? '0' : '1'}" ${plgBusy ? 'disabled' : ''}></button>`;
     return `<div class="plg-row${notInst ? ' muted' : ''}">
       <div class="plg-info">
         <div class="plg-title"><span>${esc(it.name)}</span>${badgeHtml}</div>
         <div class="plg-desc">${esc(it.desc)}</div>${warnHtml}
       </div>
-      <button type="button" class="plg-sw${on ? ' on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(it.name)}" data-plg-id="${esc(it.id)}" data-plg-next="${on ? '0' : '1'}" ${plgBusy ? 'disabled' : ''}></button>
+      ${ctlHtml}
     </div>`;
   };
   $('plgServiceList').innerHTML = list.filter(x => x.kind === 'service').map(renderRow).join('');
@@ -9478,7 +9647,7 @@ function renderPlugins(data) {
     : [
         { id: 'toolbox', name: '学习工具箱', desc: '全关自动隐藏主页「工具箱」', bulk_toggle: true },
         { id: 'focus_sleep', name: '专注与睡眠', desc: '全关自动隐藏主页「专注睡眠」', bulk_toggle: true },
-        { id: 'family', name: '家庭生活与沟通', desc: '按需开关闹钟、打卡、倒数日与对讲', bulk_toggle: true },
+        { id: 'family', name: '家庭生活与沟通', desc: '按需开关电子相框、闹钟、打卡、倒数日与对讲', bulk_toggle: true },
       ]
   ).filter(g => g.id !== 'services');
   $('plgFeatureList').innerHTML = groups.map(g => {
@@ -9565,6 +9734,7 @@ function _tsPreload(item) {
     im.onload = () => { _tsShotState[u] = 'ok'; };
     im.onerror = () => {
       _tsShotState[u] = 'err';
+      if (!loggedIn || cur !== 'themes' || _tsDrag) return;
       if (_themeSelectedId) renderThemeDetail(); else renderThemeStoreList();
     };
     im.src = u;
@@ -9821,6 +9991,7 @@ function closeThemeDetail(force) {
   if (!force && _themeHasUnsaved()) {
     if (!confirm('底栏图标的顺序改了还没保存，确定不要了、回到主题商店吗？')) return;
   }
+  if (typeof _tsCancelDrag === 'function') _tsCancelDrag();
   _themeSelectedId = '';
   _themeHighlightId = '';
   _themeDraftOrder = [];
@@ -9829,8 +10000,15 @@ function closeThemeDetail(force) {
   renderThemeStoreList();
 }
 async function loadThemes(silent) {
+  const gen = _authGen;
+  if (!silent) {
+    for (const k of Object.keys(_tsShotState)) {
+      if (_tsShotState[k] === 'err') delete _tsShotState[k];
+    }
+  }
   try {
     const j = await api('api/themes', { noEtag: true, timeout: 10000 });
+    if (gen !== _authGen || !loggedIn) return;
     _themeStoreData = j;
     (Array.isArray(j.themes) ? j.themes : []).forEach(_tsPreload);
     if (_themeSelectedId) {
@@ -9847,6 +10025,7 @@ async function loadThemes(silent) {
       renderThemeStoreList();
     }
   } catch (e) {
+    if (gen !== _authGen || !loggedIn || e?.status === 401) return;
     if (!silent) toast('读取主题商店失败：' + e.message);
   }
 }
@@ -9931,13 +10110,18 @@ function _tsDragMove(e) {
     _tsAfterDraftChange();
   }
 }
-function _tsDragEnd(e) {
-  if (!_tsDrag || (e && e.pointerId !== _tsDrag.pid)) return;
+function _tsCancelDrag() {
+  if (!_tsDrag) return;
   window.removeEventListener('pointermove', _tsDragMove);
   window.removeEventListener('pointerup', _tsDragEnd);
   window.removeEventListener('pointercancel', _tsDragEnd);
+  if (_tsDrag.row) _tsDrag.row.classList.remove('dragging');
   _tsDrag = null;
-  renderThemeDetail();
+}
+function _tsDragEnd(e) {
+  if (!_tsDrag || (e && e.pointerId !== _tsDrag.pid)) return;
+  _tsCancelDrag();
+  if (_themeSelectedId) renderThemeDetail();
 }
 $('themeDockList')?.addEventListener('pointerdown', e => {
   const grip = e.target.closest('.ts-dock-grip');
@@ -9947,6 +10131,7 @@ $('themeDockList')?.addEventListener('pointerdown', e => {
   e.preventDefault();
   _tsDrag = { pid: e.pointerId, row };
   try { grip.setPointerCapture(e.pointerId); } catch (_) {}
+  grip.addEventListener('lostpointercapture', _tsDragEnd, { once: true });
   row.classList.add('dragging');
   _themeHighlightId = row.dataset.dockId;
   _tsAfterDraftChange();
@@ -10003,19 +10188,27 @@ async function applyPluginAction(body, msgOk) {
   plgBusy = true;
   if (plgData) renderPlugins(plgData);
   try {
-    const j = await api('api/plugins', { method: 'POST', json: body });
+    const j = await api('api/plugins', { method: 'POST', json: body, timeout: 40000 });
     plgBusy = false;
+    _icCheck.lastAt = 0;
+    _icCheck.mods = { deps: 'idle', clash: 'idle', muse: 'idle' };
     renderPlugins(j);
     if (j.error) toast('部分操作未完成：' + j.error);
     else toast(msgOk);
   } catch (e) {
     plgBusy = false;
-    if (plgData) renderPlugins(plgData);
     toast(e.message || '操作失败');
+    loadPlugins();
   }
 }
 $('btnPlgRefresh')?.addEventListener('click', loadPlugins);
 $('cfgPane-plugins')?.addEventListener('click', e => {
+  const instBtn = e.target.closest('[data-plg-install]');
+  if (instBtn) {
+    const pid = instBtn.dataset.plgInstall;
+    openInstallCenter(pid === 'mihomo' ? 'clashInstallCard' : (pid === 'muse' ? 'museSdkInstallCard' : ''));
+    return;
+  }
   const sw = e.target.closest('[data-plg-id]');
   if (sw && !sw.disabled) {
     const pid = sw.dataset.plgId;
@@ -10187,10 +10380,17 @@ function focusInstallModule(cardId) {
 }
 function openInstallCenter(focusCardId) {
   const wasOnCenter = isOnInstallCenter();
-  if (cur !== 'cfg') go('cfg');
-  if (cfgUi.tab !== 'extra') switchCfgTab('extra', false);
-  if (cfgUi.extraSub !== 'system') switchExtraSub('system');
-  else if (wasOnCenter) loadInstallCenter(true);
+  if (cur !== 'cfg') {
+    cfgUi.tab = 'extra';
+    cfgUi.extraSub = 'system';
+    switchCfgTab('extra', true);
+    switchExtraSub('system');
+    go('cfg');
+  } else {
+    if (cfgUi.tab !== 'extra') switchCfgTab('extra', false);
+    if (cfgUi.extraSub !== 'system') switchExtraSub('system');
+    else if (wasOnCenter) loadInstallCenter(true);
+  }
   if (focusCardId) setTimeout(() => focusInstallModule(focusCardId), 140);
 }
 function renderInstallCenterOverview() {
@@ -10276,9 +10476,9 @@ function renderInstallCenterOverview() {
       setProbe('icProbeMuse', 'icProbeMuseVal', 'icProbeMuseSub', 'warn', '插件未开启', m.installed ? 'SDK 已装，开启插件即可使用' : '请先在「功能插件」开启 Muse');
     } else if (museBusy) {
       setProbe('icProbeMuse', 'icProbeMuseVal', 'icProbeMuseSub', 'busy', `安装中 ${Number(mi.progress || 5)}%`, mi.message || '正在后台安装 Muse SDK…');
-    } else if (!m.installed && mi.state === 'failed') {
+    } else if (mi.state === 'failed') {
       museFail = true;
-      setProbe('icProbeMuse', 'icProbeMuseVal', 'icProbeMuseSub', 'bad', '安装未完成', mi.error || '请查看下方错误信息');
+      setProbe('icProbeMuse', 'icProbeMuseVal', 'icProbeMuseSub', 'bad', m.installed ? '升级未完成' : '安装未完成', mi.error || '请查看下方错误信息');
     } else if (m.installed) {
       museReady = true;
       const mu = _icUpdates?.muse;
@@ -10422,10 +10622,10 @@ function renderDeps(d, fromPoll) {
         const okC = items.filter(x => x.ok).length;
         chipItems.push([`apt 系统包 ${okC}/${items.length}`, okC === items.length]);
       } else if (cat.id === 'runtime') {
-        const grp = items.filter(x => x.id.startsWith('group:') || x.id.startsWith('mod:'));
+        const grp = items.filter(x => x.id === 'hw:groups_i2c' || x.id.startsWith('group:') || x.id.startsWith('mod:'));
         const vnv = items.filter(x => x.id.startsWith('venv:'));
         const pre = items.filter(x => x.id.startsWith('prebuilt:'));
-        const sck = items.filter(x => x.id.startsWith('sock:'));
+        const sck = items.filter(x => x.id.startsWith('socket:') || x.id.startsWith('sock:'));
         if (grp.length) chipItems.push(['硬件权限与 I2C', grp.every(x => x.ok)]);
         if (vnv.length) chipItems.push(['Python 虚拟环境', vnv.every(x => x.ok)]);
         if (pre.length) chipItems.push(['ARM64 增强组件', pre.every(x => x.ok)]);
@@ -10504,23 +10704,31 @@ function renderDeps(d, fromPoll) {
   }
 }
 async function loadDeps(silent, fromCenter) {
+  const gen = _authGen, seq = ++_depsSeq;
   try {
     const j = await api('api/deps/status', { noEtag: true, timeout: 15000 });
+    if (gen !== _authGen || seq !== _depsSeq || !loggedIn) return { ok: true, stale: true };
     _depsFailCount = 0;
-    if (!fromCenter && _icCheck.mods.deps !== 'ok') _icCheck.mods.deps = 'done';
+    if (!fromCenter && !_icCheck.running) _icCheck.mods.deps = 'done';
     renderDeps(j, !!silent);
     return { ok: true, data: j };
   } catch (e) {
-    if (silent && _depsData?.repair?.active && _depsFailCount < 5) {
+    if (gen !== _authGen || seq !== _depsSeq || !loggedIn || e?.status === 401) return { ok: false, stale: true };
+    const wasActive = !!_depsData?.repair?.active;
+    if (silent && wasActive && _depsFailCount < 10) {
       _depsFailCount += 1;
       scheduleDepsPoll(2500);
       return { ok: false, error: e };
     }
     stopDepsPoll();
-    if (!fromCenter) {
-      _icCheck.mods.deps = 'err';
-      renderInstallCenterOverview();
+    if (wasActive && _depsData?.repair) {
+      _depsData.repair.active = false;
+      renderDeps(_depsData, false);
+      syncIcElapsedTimer();
+      toast('依赖补齐轮询中断，后台可能仍在运行，请点击「一键全量体检」刷新');
     }
+    if (!fromCenter && !_icCheck.running) _icCheck.mods.deps = 'err';
+    renderInstallCenterOverview();
     if (!silent && $('depsSummaryNote')) {
       $('depsSummaryNote').textContent = '依赖体检读取失败：' + (e.message || '网络异常');
     }
@@ -10528,19 +10736,20 @@ async function loadDeps(silent, fromCenter) {
   }
 }
 async function runInstallCenterCheck(interactive) {
-  if (_icCheck.running) return;
+  if (_icCheck.running || !loggedIn) return;
+  const gen = _authGen;
   const seq = ++_icCheck.seq;
   _icCheck.running = true;
   _icCheck.startedAt = Date.now();
   _icCheck.mods = { deps: 'scanning', clash: 'scanning', muse: 'scanning' };
   renderInstallCenterOverview();
   const track = (key, p) => p.then(r => {
-    if (seq !== _icCheck.seq) return r;
+    if (gen !== _authGen || seq !== _icCheck.seq || !loggedIn) return r;
     _icCheck.mods[key] = (r && r.ok) ? 'done' : 'err';
     renderInstallCenterOverview();
     return r;
   }).catch(err => {
-    if (seq !== _icCheck.seq) return { ok: false, error: err };
+    if (gen !== _authGen || seq !== _icCheck.seq || !loggedIn) return { ok: false, error: err };
     _icCheck.mods[key] = 'err';
     renderInstallCenterOverview();
     return { ok: false, error: err };
@@ -10550,22 +10759,29 @@ async function runInstallCenterCheck(interactive) {
     track('clash', loadClashSetup(true, true)),
     track('muse', loadMuse(true, true)),
   ]);
-  if (seq !== _icCheck.seq) return;
+  if (gen !== _authGen || seq !== _icCheck.seq || !loggedIn) return;
   _icCheck.running = false;
   _icCheck.lastAt = Date.now();
   _icCheck.elapsedMs = Math.max(100, _icCheck.lastAt - _icCheck.startedAt);
   renderInstallCenterOverview();
   syncIcElapsedTimer();
   if (interactive) {
-    const missReq = Number(_depsData?.summary?.missing_required || 0);
-    const clashOk = !!(_clashSetupData?.installed && _clashSetupData?.ui_ok && _clashSetupData?.service_active);
-    const museOk = !!(_museData?.installed && _museData?.plugin_enabled !== false);
-    const readyCnt = (missReq === 0 ? 1 : 0) + (clashOk ? 1 : 0) + (museOk ? 1 : 0);
+    const depsOk = !!(_depsData && Number(_depsData.summary?.missing_required || 0) === 0 && _depsData.repair?.state !== 'failed');
+    const clashOk = !!(_clashSetupData?.installed && _clashSetupData?.ui_ok && _clashSetupData?.service_active && _clashSetupData?.plugin_enabled !== false && _clashSetupData?.installing?.state !== 'failed');
+    const museOk = !!(_museData?.installed && _museData?.plugin_enabled !== false && _museData?.installing?.state !== 'failed');
+    const readyCnt = (depsOk ? 1 : 0) + (clashOk ? 1 : 0) + (museOk ? 1 : 0);
     toast(readyCnt === 3 ? '全量体检完成：3/3 模块全部就绪' : `全量体检完成：${readyCnt}/3 模块就绪，可按需在下方一键安装`);
   }
 }
 function loadInstallCenter(silent) {
   const anyBusy = !!(_depsData?.repair?.active || _clashSetupData?.installing?.active || _museData?.installing?.active);
+  if (silent && anyBusy) {
+    if (_depsData?.repair?.active) loadDeps(true, false);
+    if (_clashSetupData?.installing?.active) loadClashSetup(true, false);
+    if (_museData?.installing?.active) loadMuse(true, false);
+    syncIcElapsedTimer();
+    return;
+  }
   const freshOk = _icCheck.lastAt > 0
     && (Date.now() - _icCheck.lastAt) < 60000
     && _icCheck.mods.deps === 'done'
@@ -10582,12 +10798,14 @@ $('btnDepsCheck')?.addEventListener('click', () => {
 });
 async function checkComponentsUpdates() {
   if (_icUpdBusy) return;
+  const gen = _authGen;
   _icUpdBusy = true;
   renderInstallCenterOverview();
   const px = ($('clashInstallProxyInp')?.value || '').trim();
   const body = px ? { proxy_url: px } : {};
   try {
-    const j = await api('api/components/check', { method: 'POST', json: body, timeout: 35000 });
+    const j = await api('api/components/check', { method: 'POST', json: body, timeout: 40000 });
+    if (gen !== _authGen || !loggedIn) return;
     _icUpdates = j;
     if (_clashSetupData) renderClashSetup(_clashSetupData, true);
     if (_museData) renderMuse(_museData, true);
@@ -10597,10 +10815,13 @@ async function checkComponentsUpdates() {
     else if (j.ok) toast('检查完成：Clash 与 Muse SDK 均已是官方最新版本');
     else toast('检查组件更新失败：' + (j.error || '网络异常'));
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     toast('检查组件更新失败：' + err.message);
   } finally {
-    _icUpdBusy = false;
-    renderInstallCenterOverview();
+    if (gen === _authGen) {
+      _icUpdBusy = false;
+      renderInstallCenterOverview();
+    }
   }
 }
 $('btnComponentsCheck')?.addEventListener('click', () => checkComponentsUpdates());
@@ -10608,18 +10829,22 @@ $('btnDepsRepair')?.addEventListener('click', async () => {
   if (_depsReqBusy) return;
   const repCnt = Number(_depsData?.summary?.repairable_count || 0);
   if (repCnt <= 0 && !confirm('当前系统核心依赖均已就绪，是否再执行一次深度校验与修复？')) return;
+  const gen = _authGen;
   _depsReqBusy = true;
+  _depsFailCount = 0;
   if (_depsData) renderDeps(_depsData, false);
   const px = ($('clashInstallProxyInp')?.value || '').trim();
   const body = px ? { proxy_url: px } : {};
   try {
     const j = await api('api/deps/repair', { method: 'POST', json: body, timeout: 25000 });
     _depsReqBusy = false;
+    if (gen !== _authGen || !loggedIn) return;
     _icLocalStart.deps = Date.now();
     renderDeps(j, false);
     toast(j.repair?.message || '已启动系统依赖校验与补齐');
   } catch (err) {
     _depsReqBusy = false;
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     toast('启动依赖补齐失败：' + err.message);
     loadDeps(false);
   }
@@ -10651,7 +10876,7 @@ function stopOtaPoll() {
 }
 function scheduleOtaPoll(delayMs = 2000) {
   stopOtaPoll();
-  if (_otaData && _otaData.busy && !document.hidden && cur === 'cfg' && cfgUi.tab === 'extra') {
+  if (_otaData && _otaData.busy && !document.hidden && isOnInstallCenter()) {
     _otaPollTimer = setTimeout(() => { _otaPollTimer = null; loadOta(true); }, delayMs);
   }
 }
@@ -10771,18 +10996,23 @@ function renderOta(d) {
 }
 let _otaReqBusy = false;
 let _otaReqAction = '';
+let _otaSeq = 0;
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && _otaData && _otaData.busy && cur === 'cfg' && cfgUi.tab === 'extra') loadOta(true);
+  if (!document.hidden && _otaData && _otaData.busy && isOnInstallCenter()) loadOta(true);
 });
 async function loadOta(silent) {
+  const gen = _authGen;
+  const seq = ++_otaSeq;
   try {
     const r = await api('api/ota', { noEtag: true });
+    if (gen !== _authGen || seq !== _otaSeq || !loggedIn) return;
     if (r && r.ok) {
       _otaPollFails = 0;
       renderOta(r);
       return;
     }
   } catch (e) {
+    if (gen !== _authGen || seq !== _otaSeq || !loggedIn || e?.status === 401) return;
     if (_otaData && _otaData.busy) {
       if (_otaPollFails < 45) {
         _otaPollFails += 1;
@@ -10801,6 +11031,7 @@ async function loadOta(silent) {
     if (!silent) $('otaVerTxt').textContent = 'OTA 状态读取失败：' + e.message;
     return;
   }
+  if (gen !== _authGen || seq !== _otaSeq || !loggedIn) return;
   if (_otaData && _otaData.busy) {
     if (_otaPollFails < 45) {
       _otaPollFails += 1;
@@ -10871,6 +11102,7 @@ $('btnOtaSaveCfg').addEventListener('click', () => {
 let _museSeq = 0;
 let _museFailCount = 0;
 let _musePolicyDirty = false;
+let _museInstallReqBusy = false;
 
 function _stripAdmMuseWidgets(raw) {
   const src = String(raw || '');
@@ -10998,8 +11230,14 @@ function renderMuse(j, silent) {
     'museProEn', 'museProAlarm', 'museProCheckin', 'museProOverdueMin', 'museProMonitor', 'museProLight', 'museProLightHour', 'museProLightLux',
     'btnMuseSavePolicy', 'btnMuseProactiveTest',
   ];
+  const _instMutBtns = new Set(['btnMuseClearToken', 'btnMuseUnpair', 'btnMuseRestart', 'btnMuseReconnect']);
   for (const elId of ['museWakeEn', 'museSdkToken', 'btnMuseSaveToken', 'btnMuseClearToken', 'museProxyUrl', 'btnMuseSaveProxy', 'btnMusePairStop', 'btnMuseUnpair', 'btnMuseRestart', 'btnMuseReconnect', 'btnMuseTest', 'btnMuseInboxClear', 'btnMusePermAll', 'btnMusePermReadonly', ...policyElIds]) {
-    if ($(elId)) $(elId).disabled = plgOff || (_museReconnBusy && (elId === 'btnMuseReconnect' || elId === 'btnMuseRestart'));
+    if (!$(elId)) continue;
+    let dis = plgOff;
+    if (elId === 'museWakeEn' && _museWakeBusy) dis = true;
+    if (_museReconnBusy && (elId === 'btnMuseReconnect' || elId === 'btnMuseRestart')) dis = true;
+    if (_instMutBtns.has(elId) && (instAct || _museActionBusy)) dis = true;
+    $(elId).disabled = dis;
   }
   if ($('btnMuseReconnect')) {
     $('btnMuseReconnect').hidden = plgOff || !j.paired || (!!j.connected && !_museReconnBusy);
@@ -11019,6 +11257,7 @@ function renderMuse(j, silent) {
     const match = btn.dataset.admMuseScene === scName;
     btn.classList.toggle('on', match);
     btn.classList.toggle('tint', match);
+    btn.disabled = plgOff || _museSceneBusy;
   });
 
   const pol = j.policy || {};
@@ -11083,7 +11322,7 @@ function renderMuse(j, silent) {
     }
   }
 
-  $('museWakeEn').checked = !!j.muse_wake_enabled;
+  if (!_museWakeBusy) $('museWakeEn').checked = !!j.muse_wake_enabled;
   const mLbl = j.muse_wake_label || '你好缪斯';
   if ($('wkMuseNoteTxt')) {
     $('wkMuseNoteTxt').textContent = j.muse_wake_enabled
@@ -11105,7 +11344,7 @@ function renderMuse(j, silent) {
   if (museMod) {
     museMod.classList.remove('ok', 'warn', 'bad', 'busy');
     if (instAct) museMod.classList.add('busy');
-    else if (!plgOff && !j.installed && inst.state === 'failed') museMod.classList.add('bad');
+    else if (!plgOff && inst.state === 'failed') museMod.classList.add('bad');
     else if (!plgOff && j.installed) museMod.classList.add('ok');
     else museMod.classList.add('warn');
   }
@@ -11122,9 +11361,9 @@ function renderMuse(j, silent) {
     } else if (instAct) {
       instPill.className = 'pill acc';
       instPill.innerHTML = `<i></i>安装 / 升级中 · ${instPct}%`;
-    } else if (!j.installed && inst.state === 'failed') {
+    } else if (inst.state === 'failed') {
       instPill.className = 'pill bad';
-      instPill.innerHTML = '<i></i>安装未完成';
+      instPill.innerHTML = j.installed ? '<i></i>升级失败' : '<i></i>安装未完成';
     } else if (museHasUpd) {
       instPill.className = 'pill warn';
       instPill.innerHTML = `<i></i>发现新版 (${esc(String(museUpd.latest_commit || '').slice(0, 7))})`;
@@ -11184,13 +11423,13 @@ function renderMuse(j, silent) {
   });
   if ($('btnMuseInstallSdk')) {
     $('btnMuseInstallSdk').hidden = !!j.installed && !instAct;
-    $('btnMuseInstallSdk').disabled = plgOff || instAct || pActive;
+    $('btnMuseInstallSdk').disabled = plgOff || instAct || pActive || _museInstallReqBusy;
     $('btnMuseInstallSdk').textContent = instAct ? `正在安装 / 升级 Muse SDK（${instPct}%）…` : (inst.state === 'failed' ? '重试一键安装最新版 Muse SDK' : '一键安装最新版 Muse SDK');
   }
   if ($('btnMuseReinstallSdk')) {
     const mr = $('btnMuseReinstallSdk');
     mr.hidden = !j.installed || instAct;
-    mr.disabled = plgOff || instAct || pActive;
+    mr.disabled = plgOff || instAct || pActive || _museInstallReqBusy;
     mr.className = museHasUpd ? 'btn solid sm' : 'btn sm';
     mr.textContent = museHasUpd
       ? `升级到最新版 Muse SDK (${String(museUpd.latest_commit || '').slice(0, 7)})`
@@ -11225,12 +11464,12 @@ function renderMuse(j, silent) {
     $('btnMuseGoInstallCenter').textContent = instAct ? '查看安装进度（维护与更新）→' : '前往「维护与更新」安装 Muse SDK →';
   }
   if (prevInstAct && silent && !instAct) {
-    if (j.installed) {
+    if (inst.state === 'failed') {
+      toast('Muse SDK 安装 / 升级未完成：' + (inst.error || '请查看提示'));
+    } else if (j.installed) {
       if (_icUpdates) _icUpdates.muse = null;
       toast('Meta Muse SDK 升级 / 安装完成！可前往「Muse 云电脑」填写 Token 并配对。');
       if (isOnInstallCenter()) loadDeps(true, true);
-    } else if (inst.state === 'failed') {
-      toast('Muse SDK 安装未完成：' + (inst.error || '请查看提示'));
     }
   }
   renderInstallCenterOverview();
@@ -11389,25 +11628,34 @@ function renderMuseInbox() {
 }
 
 async function loadMuse(silent, fromCenter) {
-  const seq = ++_museSeq;
+  const gen = _authGen, seq = ++_museSeq;
   try {
     const j = await api('api/muse/status', { noEtag: true, timeout: 12000 });
-    if (seq !== _museSeq) return { ok: true, stale: true };
-    if (!fromCenter && _icCheck.mods.muse !== 'ok') _icCheck.mods.muse = 'done';
+    if (gen !== _authGen || seq !== _museSeq || !loggedIn) return { ok: true, stale: true };
+    if (!fromCenter && !_icCheck.running) _icCheck.mods.muse = 'done';
     renderMuse(j, silent);
     return { ok: true, data: j };
   } catch (e) {
-    if (seq !== _museSeq) return { ok: false, stale: true };
-    if (silent && (_museData?.pairing?.active || _museData?.installing?.active) && _museFailCount < 5) {
+    if (gen !== _authGen || seq !== _museSeq || !loggedIn || e?.status === 401) return { ok: false, stale: true };
+    const wasActive = !!(_museData?.pairing?.active || _museData?.installing?.active);
+    if (silent && wasActive && _museFailCount < 10) {
       _museFailCount += 1;
       scheduleMusePoll(Math.min(8000, 2000 + _museFailCount * 1500));
       return { ok: false, error: e };
     }
     stopMusePoll();
-    if (!fromCenter) {
-      _icCheck.mods.muse = 'err';
-      renderInstallCenterOverview();
+    const instWas = !!_museData?.installing?.active;
+    const pairWas = !!_museData?.pairing?.active;
+    if (instWas || pairWas) {
+      if (instWas) _museData.installing.active = false;
+      if (pairWas) _museData.pairing.active = false;
+      renderMuse(_museData, true);
+      syncIcElapsedTimer();
+      if (instWas) toast('Muse 安装进度轮询中断，后台可能仍在运行，请点击「一键全量体检」刷新');
+      else toast('Muse 蓝牙配对状态轮询中断，请手动点击刷新确认');
     }
+    if (!fromCenter && !_icCheck.running) _icCheck.mods.muse = 'err';
+    renderInstallCenterOverview();
     if ($('museStatusPill')) {
       $('museStatusPill').className = 'pill bad';
       $('museStatusPill').innerHTML = '<i></i>读取失败';
@@ -11436,25 +11684,29 @@ $('btnMuseTest')?.addEventListener('click', async e => {
   } catch (err) {
     setTestMsg('resMuseTest', '✕ ' + err.message, 'bad');
   } finally {
-    b.disabled = false;
+    b.disabled = (_museData?.plugin_enabled === false);
   }
 });
 $('museWakeEn')?.addEventListener('change', async e => {
   const chk = e.currentTarget;
   const want = !!chk.checked;
+  _museWakeBusy = true;
   chk.disabled = true;
   try {
     const j = await api('api/muse/config', { method: 'POST', json: { muse_wake_enabled: want }, timeout: 15000 });
     if (typeof cfgState === 'object' && cfgState && cfgState.voice && cfgState.voice.wakeup) {
       cfgState.voice.wakeup.muse_wake_enabled = !!j.muse_wake_enabled;
     }
+    _museWakeBusy = false;
     renderMuse(j, true);
     toast(j.note || (want ? '已开启「你好缪斯」专属唤醒' : '已关闭「你好缪斯」专属唤醒'));
   } catch (err) {
+    _museWakeBusy = false;
     chk.checked = !want;
     toast('切换失败：' + err.message);
   } finally {
-    chk.disabled = false;
+    _museWakeBusy = false;
+    chk.disabled = (_museData?.plugin_enabled === false);
   }
 });
 $('museSdkToken')?.addEventListener('keydown', e => {
@@ -11471,34 +11723,37 @@ $('btnMuseSaveToken')?.addEventListener('click', async e => {
     const j = await api('api/muse/token', { method: 'POST', json: { token: tok }, timeout: 30000 });
     $('museSdkToken').value = '';
     $('museSdkToken').type = 'password';
-    renderMuse(j, false);
+    renderMuse(j, true);
     toast(j.note || 'SDK Token 已保存');
   } catch (err) {
     toast('保存失败：' + err.message);
-  } finally { b.disabled = false; }
+  } finally { b.disabled = (_museData?.plugin_enabled === false); }
 });
 $('btnMuseClearToken')?.addEventListener('click', async e => {
+  if (_museActionBusy) return;
   if (!confirm('确认清除已保存的 Muse SDK Token 吗？')) return;
-  const b = e.currentTarget; b.disabled = true;
+  const b = e.currentTarget; _museActionBusy = true; b.disabled = true;
   try {
     const j = await api('api/muse/token', { method: 'POST', json: { clear: true }, timeout: 25000 });
     setTestMsg('resMuseTest', '', '');
-    renderMuse(j, false);
+    _museActionBusy = false;
+    renderMuse(j, true);
     toast(j.note || '已清除 SDK Token');
   } catch (err) {
+    _museActionBusy = false;
     toast('清除失败：' + err.message);
-  } finally { b.disabled = false; }
+  } finally { _museActionBusy = false; b.disabled = (_museData?.plugin_enabled === false); }
 });
 $('btnMuseSaveProxy')?.addEventListener('click', async e => {
   const px = $('museProxyUrl').value.trim();
   const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/muse/config', { method: 'POST', json: { proxy_url: px }, timeout: 30000 });
-    renderMuse(j, false);
+    renderMuse(j, true);
     toast(j.note || 'Muse 代理配置已更新');
   } catch (err) {
     toast('保存代理失败：' + err.message);
-  } finally { b.disabled = false; }
+  } finally { b.disabled = (_museData?.plugin_enabled === false); }
 });
 for (const pid of ['musePerm_notify_card', 'musePerm_alarms', 'musePerm_device_status', 'musePerm_device_display', 'musePerm_device_music', 'musePerm_home_read', 'musePerm_home_write', 'museDndEn', 'museDndStart', 'museDndEnd', 'museDndScreenOff', 'museDndUrgent', 'museProEn', 'museProAlarm', 'museProCheckin', 'museProOverdueMin', 'museProMonitor', 'museProLight', 'museProLightHour', 'museProLightLux']) {
   const el = $(pid);
@@ -11606,8 +11861,9 @@ $('btnMuseProactiveTest')?.addEventListener('click', async e => {
 document.querySelectorAll('[data-adm-muse-scene]').forEach(btn => {
   btn.addEventListener('click', async () => {
     const sc = String(btn.dataset.admMuseScene || '').trim();
-    if (!sc) return;
-    btn.disabled = true;
+    if (!sc || _museSceneBusy) return;
+    _museSceneBusy = true;
+    document.querySelectorAll('[data-adm-muse-scene]').forEach(x => { x.disabled = true; });
     setTestMsg('resMuseScene', '正在切换设备场景…', '');
     try {
       const j = await api('api/muse/scene', { method: 'POST', json: { scene: sc }, timeout: 20000 });
@@ -11615,24 +11871,36 @@ document.querySelectorAll('[data-adm-muse-scene]').forEach(btn => {
       loadMuse(true);
     } catch (err) {
       setTestMsg('resMuseScene', '✕ ' + err.message, 'bad');
-    } finally { btn.disabled = false; }
+    } finally {
+      _museSceneBusy = false;
+      const plgOffNow = _museData?.plugin_enabled === false;
+      document.querySelectorAll('[data-adm-muse-scene]').forEach(x => { x.disabled = plgOffNow; });
+    }
   });
 });
 async function startMuseSdkInstall(force) {
+  if (_museInstallReqBusy) return;
+  const gen = _authGen;
+  _museInstallReqBusy = true;
+  _museFailCount = 0;
   const b = force ? $('btnMuseReinstallSdk') : $('btnMuseInstallSdk');
   if (b) b.disabled = true;
-  const px = ($('clashInstallProxyInp')?.value || $('museProxyUrl')?.value || '').trim();
+  const px = (($('clashInstallProxyInp')?.value || '').trim() || ($('museProxyUrl')?.value || '').trim());
   try {
     const body = { force: !!force };
     if (px) body.proxy_url = px;
     const j = await api('api/muse/install', { method: 'POST', json: body, timeout: 30000 });
+    if (gen !== _authGen || !loggedIn) return;
+    _museInstallReqBusy = false;
     _icLocalStart.muse = Date.now();
-    renderMuse(j, false);
+    renderMuse(j, true);
     toast(j.note || '已启动 Muse SDK 后台自动安装');
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+    _museInstallReqBusy = false;
     toast('启动安装失败：' + err.message);
-  } finally {
     if (_museData) renderMuse(_museData, true);
+    else if (b) b.disabled = false;
   }
 }
 $('btnMuseInstallSdk')?.addEventListener('click', () => startMuseSdkInstall(false));
@@ -11643,38 +11911,42 @@ $('btnMuseReinstallSdk')?.addEventListener('click', () => {
 });
 $('btnMusePairStart')?.addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
+  _museFailCount = 0;
   try {
     const j = await api('api/muse/pair', { method: 'POST', json: { action: 'start' }, timeout: 30000 });
-    renderMuse(j, false);
+    renderMuse(j, true);
     toast(j.note || '已开启蓝牙配对');
   } catch (err) {
     toast('开启配对失败：' + err.message);
   } finally {
     const d = _museData;
-    b.disabled = !!(d && (d.plugin_enabled === false || !d.installed || !d.token_valid || (d.pairing && d.pairing.active)));
+    b.disabled = !!(d && (d.plugin_enabled === false || !d.installed || !d.token_valid || (d.installing && d.installing.active) || (d.pairing && d.pairing.active)));
   }
 });
 $('btnMusePairStop')?.addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/muse/pair', { method: 'POST', json: { action: 'stop' }, timeout: 15000 });
-    renderMuse(j, false);
+    renderMuse(j, true);
     toast(j.note || '已停止蓝牙配对');
   } catch (err) {
     toast('停止失败：' + err.message);
   } finally { b.disabled = (_museData?.plugin_enabled === false); }
 });
 $('btnMuseUnpair')?.addEventListener('click', async e => {
+  if (_museActionBusy) return;
   if (!confirm('确认解除当前设备与手机 Muse 账号的绑定吗？')) return;
-  const b = e.currentTarget; b.disabled = true;
+  const b = e.currentTarget; _museActionBusy = true; b.disabled = true;
   try {
-    const j = await api('api/muse/pair', { method: 'POST', json: { action: 'unpair' }, timeout: 30000 });
+    const j = await api('api/muse/pair', { method: 'POST', json: { action: 'unpair' }, timeout: 45000 });
     setTestMsg('resMuseTest', '', '');
-    renderMuse(j, false);
+    _museActionBusy = false;
+    renderMuse(j, true);
     toast(j.note || '已解除 Muse 配对');
   } catch (err) {
+    _museActionBusy = false;
     toast('解绑失败：' + err.message);
-  } finally { b.disabled = (_museData?.plugin_enabled === false); }
+  } finally { _museActionBusy = false; b.disabled = (_museData?.plugin_enabled === false); }
 });
 async function triggerMuseReconnect() {
   if (_museReconnBusy) return;
@@ -11686,7 +11958,7 @@ async function triggerMuseReconnect() {
   if (sBtn) sBtn.disabled = true;
   try {
     const j = await api('api/muse/pair', { method: 'POST', json: { action: 'restart' }, timeout: 30000 });
-    renderMuse(j, false);
+    renderMuse(j, true);
     toast(j.note || '已发起重新连接，正在连接云端…');
     for (const delayMs of [3500, 8000]) {
       const tid = setTimeout(() => {
@@ -11723,7 +11995,8 @@ $('btnMuseInboxClear')?.addEventListener('click', async e => {
 });
 
 /* ---------------- 电子相框 ---------------- */
-let _pfData = null, _pfFilterAlb = '', _pfSelIds = new Set(), _pfEditId = '', _pfNasPollT = 0, _pfUpBusy = false;
+let _pfData = null, _pfFilterAlb = '', _pfSelIds = new Set(), _pfEditId = '', _pfNasPollT = 0, _pfNasPollFails = 0, _pfUpBusy = false;
+let _pfDisplayDirty = false, _pfNasDirty = false;
 const _PF_PAGE_SIZE = 24;
 let _pfShownCount = _PF_PAGE_SIZE, _pfThumbTok = 0, _pfThumbQueue = [], _pfThumbActive = 0, _pfThumbObs = null;
 function stopPfNasPoll() { if (_pfNasPollT) { clearTimeout(_pfNasPollT); _pfNasPollT = 0; } }
@@ -11818,8 +12091,9 @@ function pfCardHtml(p, albNameMap) {
     srcLbl ? `<span class="pf-bdg">${esc(srcLbl)}</span>` : '',
     p.hidden ? '<span class="pf-bdg">已隐藏</span>' : '',
   ].filter(Boolean).join('');
+  const pVer = (!p.remote && p.size_bytes) ? `&v=${encodeURIComponent(p.size_bytes)}` : '';
   return `<div class="pf-card${sel ? ' sel' : ''}${p.hidden ? ' hid' : ''}" data-pid="${esc(p.id)}">`
-    + `<div class="pf-thumb-wrap" data-pf-edit="${esc(p.id)}"><img data-pf-src="api/photos/file/${esc(p.id)}?thumb=1" alt="">`
+    + `<div class="pf-thumb-wrap" data-pf-edit="${esc(p.id)}"><img data-pf-src="api/photos/file/${esc(p.id)}?thumb=1${pVer}" alt="">`
     + `<div class="pf-badges">${badges}</div>`
     + `<button type="button" class="pf-sel-chk" data-pf-sel="${esc(p.id)}" aria-label="选择">${sel ? '✓' : ''}</button></div>`
     + `<div class="pf-cinfo"><div class="pf-cname">${esc(p.caption || p.name || p.id)}</div>`
@@ -11880,15 +12154,11 @@ function pfRenderAlbumBar() {
   }
   bar.innerHTML = chips.join('');
 }
-function pfRenderAll() {
+function pfRenderHeaderPills() {
   const d = _pfData;
   if (!d) return;
   const st = d.storage || {};
   const sv = d.screensaver || {};
-  const albums = Array.isArray(d.albums) ? d.albums : [];
-  const cfg = d.settings || {};
-  const nas = d.nas || {};
-
   if ($('pfAdmCountPill')) $('pfAdmCountPill').innerHTML = `<i></i>${st.visible_count || 0} 张可播（共 ${st.count || 0} 张）`;
   if ($('pfAdmQuotaPill')) {
     const remTxt = (st.remote_count || 0) > 0 ? ` · 直连 ${st.remote_count} 张 (0占用)` : '';
@@ -11898,43 +12168,23 @@ function pfRenderAll() {
   const svOn = sv.enabled !== false && sv.style === 'photo';
   if ($('pfAdmSaverPill')) {
     $('pfAdmSaverPill').className = 'pill ' + (svOn ? 'ok' : '');
-    $('pfAdmSaverPill').innerHTML = `<i></i>屏保：${sv.enabled === false ? '已关闭' : (svNames[sv.style] || sv.style || '翻页时钟')}`;
+    const svLabel = sv.enabled === false ? '已关闭' : (svNames[sv.style] || esc(sv.style || '翻页时钟'));
+    $('pfAdmSaverPill').innerHTML = `<i></i>屏保：${svLabel}`;
   }
-
-  // Album dropdowns
+}
+function pfRenderNasForm() {
+  const d = _pfData;
+  if (!d) return;
+  const albums = Array.isArray(d.albums) ? d.albums : [];
+  const nas = d.nas || {};
   const albOpts = albums.map(a => `<option value="${esc(a.id)}">${esc(a.name)} (${a.count || 0})</option>`).join('');
-  for (const selId of ['pfUpAlbumSel', 'pfBatchMoveSel', 'pfEditAlb']) {
-    const el = $(selId);
-    if (!el) continue;
-    const prev = el.value;
-    el.innerHTML = albOpts;
-    if (prev && albums.some(a => a.id === prev)) el.value = prev;
-  }
-  const cfgAlb = $('pfCfgAlbum');
-  if (cfgAlb) {
-    cfgAlb.innerHTML = `<option value="">全部可见照片</option><option value="__fav__">仅播放精选收藏</option>${albOpts}`;
-    cfgAlb.value = cfg.active_album || '';
-  }
   const nasAlb = $('pfNasAlbum');
   if (nasAlb) {
     const hasNasAlb = albums.some(a => a.id === 'nas');
     nasAlb.innerHTML = (hasNasAlb ? '' : '<option value="nas">NAS 相册（同步时自动创建）</option>') + albOpts;
-    nasAlb.value = nas.album || 'nas';
+    const wantAlb = nas.album || 'nas';
+    nasAlb.value = Array.from(nasAlb.options).some(o => o.value === wantAlb) ? wantAlb : (nasAlb.options[0]?.value || 'nas');
   }
-
-  pfRenderAlbumBar();
-  pfRenderGrid(0);
-
-  // Playback settings form
-  document.querySelectorAll('#pfFitGrid [data-pffit]').forEach(b => b.classList.toggle('on', b.dataset.pffit === (cfg.fit_mode || 'collage')));
-  if ($('pfCfgInterval')) $('pfCfgInterval').value = String(cfg.interval || 15);
-  if ($('pfCfgOrder')) $('pfCfgOrder').value = cfg.order || 'shuffle';
-  if ($('pfCfgClock')) $('pfCfgClock').checked = cfg.show_clock !== false;
-  if ($('pfCfgWx')) $('pfCfgWx').checked = cfg.show_weather !== false;
-  if ($('pfCfgCap')) $('pfCfgCap').checked = cfg.show_caption !== false;
-  if ($('pfCfgKb')) $('pfCfgKb').checked = cfg.ken_burns !== false;
-
-  // NAS form
   if ($('pfNasProto')) $('pfNasProto').value = nas.protocol || 'webdav';
   if ($('pfNasMode')) $('pfNasMode').value = nas.mode || 'stream';
   if ($('pfNasHost')) $('pfNasHost').value = nas.host || '';
@@ -11959,6 +12209,52 @@ function pfRenderAll() {
   if ($('pfNasTls')) $('pfNasTls').checked = !!nas.tls_insecure;
   pfSyncNasProtoUi();
   pfRenderNasSyncStatus(d.sync_status, nas);
+}
+function pfRenderAll(silent = false) {
+  const d = _pfData;
+  if (!d) return;
+  const albums = Array.isArray(d.albums) ? d.albums : [];
+  const cfg = d.settings || {};
+
+  if (_pfFilterAlb && _pfFilterAlb !== '__fav__' && !albums.some(a => a.id === _pfFilterAlb)) {
+    _pfFilterAlb = '';
+  }
+
+  pfRenderHeaderPills();
+
+  // Album dropdowns
+  const albOpts = albums.map(a => `<option value="${esc(a.id)}">${esc(a.name)} (${a.count || 0})</option>`).join('');
+  for (const selId of ['pfUpAlbumSel', 'pfBatchMoveSel', 'pfEditAlb']) {
+    const el = $(selId);
+    if (!el) continue;
+    const prev = el.value;
+    el.innerHTML = albOpts;
+    if (prev && albums.some(a => a.id === prev)) el.value = prev;
+  }
+
+  pfRenderAlbumBar();
+  pfRenderGrid(0);
+
+  if (!(silent && _pfDisplayDirty)) {
+    const cfgAlb = $('pfCfgAlbum');
+    if (cfgAlb) {
+      cfgAlb.innerHTML = `<option value="">全部可见照片</option><option value="__fav__">仅播放精选收藏</option>${albOpts}`;
+      cfgAlb.value = cfg.active_album || '';
+    }
+    document.querySelectorAll('#pfFitGrid [data-pffit]').forEach(b => b.classList.toggle('on', b.dataset.pffit === (cfg.fit_mode || 'collage')));
+    if ($('pfCfgInterval')) $('pfCfgInterval').value = String(cfg.interval || 15);
+    if ($('pfCfgOrder')) $('pfCfgOrder').value = cfg.order || 'shuffle';
+    if ($('pfCfgClock')) $('pfCfgClock').checked = cfg.show_clock !== false;
+    if ($('pfCfgWx')) $('pfCfgWx').checked = cfg.show_weather !== false;
+    if ($('pfCfgCap')) $('pfCfgCap').checked = cfg.show_caption !== false;
+    if ($('pfCfgKb')) $('pfCfgKb').checked = cfg.ken_burns !== false;
+  }
+
+  if (silent && _pfNasDirty) {
+    pfRenderNasSyncStatus(d.sync_status, d.nas || {});
+  } else {
+    pfRenderNasForm();
+  }
 }
 function pfSyncNasProtoUi() {
   const isSmb = ($('pfNasProto')?.value || 'webdav') === 'smb';
@@ -11992,38 +12288,69 @@ function pfRenderNasSyncStatus(ss, nas) {
   }
 }
 async function loadPhotos(silent) {
+  const gen = _authGen;
   try {
     const j = await api('api/photos', { noEtag: true, timeout: 10000 });
+    if (gen !== _authGen || !loggedIn) return;
     _pfData = j;
-    pfRenderAll();
+    if (j.plugin_enabled === false) {
+      applyAdminPluginViews({ ...adminPluginFlags, photos: false });
+      return;
+    }
+    pfRenderAll(!!silent);
     if (j.sync_status && j.sync_status.running) pfPollNasSync();
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     if (!silent) toast('读取电子相框失败：' + err.message);
   }
 }
 function pfPollNasSync() {
   stopPfNasPoll();
+  const gen = _authGen;
   _pfNasPollT = setTimeout(async () => {
     _pfNasPollT = 0;
-    if (cur !== 'photos') return;
+    if (gen !== _authGen || !loggedIn || cur !== 'photos' || document.hidden) return;
     try {
       const j = await api('api/photos/nas/status', { noEtag: true, timeout: 8000 });
+      if (gen !== _authGen || !loggedIn) return;
+      _pfNasPollFails = 0;
+      if (j.plugin_enabled === false) {
+        applyAdminPluginViews({ ...adminPluginFlags, photos: false });
+        return;
+      }
       if (_pfData) { _pfData.sync_status = j.sync_status; _pfData.nas = j.nas; _pfData.storage = j.storage; }
+      pfRenderHeaderPills();
       pfRenderNasSyncStatus(j.sync_status, j.nas);
       if (j.sync_status && j.sync_status.running) pfPollNasSync();
       else loadPhotos(true);
-    } catch (_) {}
+    } catch (err) {
+      if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+      if (_pfNasPollFails < 5) {
+        _pfNasPollFails += 1;
+        pfPollNasSync();
+      } else {
+        _pfNasPollFails = 0;
+      }
+    }
   }, 1500);
 }
 async function pfUploadFiles(fileList) {
   const files = Array.from(fileList || []).filter(f => f && f.size > 0);
-  if (!files.length || _pfUpBusy) return;
+  if (!files.length) return;
+  if (_pfUpBusy) {
+    toast('当前有照片正在上传中，请稍候再试');
+    if ($('pfFileInput')) $('pfFileInput').value = '';
+    return;
+  }
+  const gen = _authGen;
   _pfUpBusy = true;
+  clearTimeout(_pfUpHideT); _pfUpHideT = 0;
   const alb = $('pfUpAlbumSel')?.value || 'default';
   const box = $('pfUpProgBox'), txt = $('pfUpTxt'), pctEl = $('pfUpPct'), bar = $('pfUpBar');
   if (box) box.hidden = false;
-  let okN = 0, failN = 0;
+  let okN = 0, failN = 0, abortedAuth = false;
   for (let i = 0; i < files.length; i++) {
+    if (gen !== _authGen || !loggedIn) { abortedAuth = true; break; }
     const f = files[i];
     const pct = Math.round((i * 100) / files.length);
     if (txt) txt.textContent = `正在上传 ${i + 1} / ${files.length}：${f.name}`;
@@ -12037,27 +12364,41 @@ async function pfUploadFiles(fileList) {
         body: f,
       });
       const j = await resp.json().catch(() => ({}));
-      if (!resp.ok || !j.ok) throw new Error(j.error || `HTTP ${resp.status}`);
+      if (resp.status === 401) {
+        abortedAuth = true;
+        toast('登录状态已失效，请重新登录');
+        showLogin();
+        break;
+      }
+      if (!resp.ok || !j.ok) {
+        const err = new Error(j.error || `HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
       okN++;
     } catch (err) {
       failN++;
       toast(`上传 ${f.name} 失败：${err.message}`);
+      if (err.status === 409 || err.status === 507) break;
     }
   }
   if (bar) bar.style.width = '100%';
   if (pctEl) pctEl.textContent = '100%';
   if (txt) txt.textContent = `上传完成：成功 ${okN} 张` + (failN ? `，失败 ${failN} 张` : '');
-  setTimeout(() => { if (box) box.hidden = true; }, 2200);
+  _pfUpHideT = setTimeout(() => { _pfUpHideT = 0; if (box && !_pfUpBusy) box.hidden = true; }, 2200);
   _pfUpBusy = false;
   if ($('pfFileInput')) $('pfFileInput').value = '';
-  toast(`已上传 ${okN} 张照片到相框`);
+  if (abortedAuth || gen !== _authGen || !loggedIn) return;
+  if (okN > 0) toast(`已上传 ${okN} 张照片到相框` + (failN ? `（${failN} 张失败）` : ''));
+  else if (failN > 0) toast(`照片上传失败（共 ${failN} 张）`);
   loadPhotos(true);
 }
 function pfOpenEdit(pid) {
   const p = (_pfData?.photos || []).find(x => x.id === pid);
   if (!p) return;
   _pfEditId = pid;
-  if ($('pfEditImg')) $('pfEditImg').src = `api/photos/file/${encodeURIComponent(pid)}`;
+  const pVer = (!p.remote && p.size_bytes) ? `?v=${encodeURIComponent(p.size_bytes)}` : '';
+  if ($('pfEditImg')) $('pfEditImg').src = `api/photos/file/${encodeURIComponent(pid)}${pVer}`;
   if ($('pfEditCap')) $('pfEditCap').value = p.caption || '';
   if ($('pfEditAlb')) $('pfEditAlb').value = p.album || 'default';
   if ($('pfEditDate')) $('pfEditDate').value = p.taken_at || '';
@@ -12177,35 +12518,46 @@ $('btnPfSelClear')?.addEventListener('click', () => {
   });
   pfSyncBatchBar();
 });
-$('btnPfBatchMove')?.addEventListener('click', async () => {
+$('btnPfBatchMove')?.addEventListener('click', async e => {
   const ids = Array.from(_pfSelIds), alb = $('pfBatchMoveSel')?.value || 'default';
   if (!ids.length) return;
+  const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/photos/update', { method: 'POST', json: { ids, album: alb } });
     _pfSelIds.clear(); _pfData = j; pfRenderAll(); toast(`已移动 ${ids.length} 张照片`);
   } catch (err) { toast('移动失败：' + err.message); }
+  finally { b.disabled = false; }
 });
-$('btnPfBatchFav')?.addEventListener('click', async () => {
+$('btnPfBatchFav')?.addEventListener('click', async e => {
   const ids = Array.from(_pfSelIds);
   if (!ids.length) return;
+  const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/photos/update', { method: 'POST', json: { ids, favorite: true } });
     _pfSelIds.clear(); _pfData = j; pfRenderAll(); toast(`已将 ${ids.length} 张设为精选`);
   } catch (err) { toast('操作失败：' + err.message); }
+  finally { b.disabled = false; }
 });
 $('btnPfBatchLocalize')?.addEventListener('click', async e => {
   const ids = Array.from(_pfSelIds).filter(id => (_pfData?.photos || []).some(p => p.id === id && p.remote));
   if (!ids.length) return;
   const b = e.currentTarget; b.disabled = true;
-  toast(`正在将 ${ids.length} 张照片移入本地并自动校正方向压缩…`);
+  if (ids.length > 60) {
+    toast(`单次最多移入 60 张（已选 ${ids.length} 张），本次将先移入前 60 张并自动校正方向压缩…`);
+  } else {
+    toast(`正在将 ${ids.length} 张照片移入本地并自动校正方向压缩…`);
+  }
   try {
     const j = await api('api/photos/localize', { method: 'POST', json: { ids }, timeout: 120000 });
     _pfSelIds.clear(); _pfData = j; pfRenderAll();
     toast(`已移入本地 ${j.localized || 0} 张（已自动校正方向并转为屏幕尺寸 WebP）`);
-  } catch (err) { toast('移入本地失败：' + err.message); }
+  } catch (err) {
+    toast('移入本地失败：' + err.message);
+    loadPhotos(true);
+  }
   finally { b.disabled = false; }
 });
-$('btnPfBatchDel')?.addEventListener('click', async () => {
+$('btnPfBatchDel')?.addEventListener('click', async e => {
   const ids = Array.from(_pfSelIds);
   if (!ids.length) return;
   const hasNas = ids.some(id => {
@@ -12216,20 +12568,24 @@ $('btnPfBatchDel')?.addEventListener('click', async () => {
     ? `确定删除选中的 ${ids.length} 张照片吗？\n\n提示：其中包含 NAS 来源照片，删除仅移除本机索引，下次 NAS 同步时会再次收录；若只想不在相框展示，建议点击「编辑 → 暂在相框中隐藏」。`
     : `确定永久删除选中的 ${ids.length} 张照片吗？`;
   if (!confirm(msg)) return;
+  const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/photos/delete', { method: 'POST', json: { ids } });
     _pfSelIds.clear(); _pfData = j; pfRenderAll(); toast(`已删除 ${j.deleted || ids.length} 张照片`);
   } catch (err) { toast('删除失败：' + err.message); }
+  finally { b.disabled = false; }
 });
 $('btnPfEditClose')?.addEventListener('click', () => { if ($('pfEditModal')) $('pfEditModal').hidden = true; });
 $('pfEditModal')?.addEventListener('click', e => { if (e.target === $('pfEditModal')) $('pfEditModal').hidden = true; });
-$('btnPfEditSave')?.addEventListener('click', async () => {
-  if (!_pfEditId) return;
+$('btnPfEditSave')?.addEventListener('click', async e => {
+  const pid = _pfEditId;
+  if (!pid) return;
+  const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/photos/update', {
       method: 'POST',
       json: {
-        ids: [_pfEditId],
+        ids: [pid],
         caption: $('pfEditCap')?.value || '',
         album: $('pfEditAlb')?.value || 'default',
         taken_at: $('pfEditDate')?.value || '',
@@ -12242,42 +12598,53 @@ $('btnPfEditSave')?.addEventListener('click', async () => {
     pfRenderAll();
     toast('照片信息已保存');
   } catch (err) { toast('保存失败：' + err.message); }
+  finally { b.disabled = false; }
 });
 $('btnPfEditLocalize')?.addEventListener('click', async e => {
-  if (!_pfEditId) return;
+  const pid = _pfEditId;
+  if (!pid) return;
   const b = e.currentTarget; b.disabled = true;
   try {
-    const j = await api('api/photos/localize', { method: 'POST', json: { ids: [_pfEditId] }, timeout: 45000 });
+    const j = await api('api/photos/localize', { method: 'POST', json: { ids: [pid] }, timeout: 45000 });
     _pfData = j;
-    if ($('btnPfEditLocalize')) $('btnPfEditLocalize').hidden = true;
+    if (_pfEditId === pid && $('btnPfEditLocalize')) $('btnPfEditLocalize').hidden = true;
     pfRenderAll();
     toast('已移入本地并自动校正方向、压缩为屏幕适配尺寸');
   } catch (err) { toast('移入本地失败：' + err.message); }
   finally { b.disabled = false; }
 });
-$('btnPfEditDel')?.addEventListener('click', async () => {
-  if (!_pfEditId) return;
-  const curP = (_pfData?.photos || []).find(x => x.id === _pfEditId);
+$('btnPfEditDel')?.addEventListener('click', async e => {
+  const pid = _pfEditId;
+  if (!pid) return;
+  const curP = (_pfData?.photos || []).find(x => x.id === pid);
   const isNas = !!(curP && (curP.remote || (curP.source && curP.source !== 'upload')));
   const msg = isNas
     ? '这是一张 NAS 来源照片：删除仅移除本机索引，下次 NAS 同步会再次收录。\n\n若不想在大屏看到，建议勾选「暂在相框中隐藏」。仍要删除吗？'
     : '确定删除这张照片吗？';
   if (!confirm(msg)) return;
+  const b = e.currentTarget; b.disabled = true;
   try {
-    const j = await api('api/photos/delete', { method: 'POST', json: { ids: [_pfEditId] } });
+    const j = await api('api/photos/delete', { method: 'POST', json: { ids: [pid] } });
     _pfData = j;
     if ($('pfEditModal')) $('pfEditModal').hidden = true;
     pfRenderAll();
     toast('已删除照片');
   } catch (err) { toast('删除失败：' + err.message); }
+  finally { b.disabled = false; }
 });
 $('pfFitGrid')?.addEventListener('click', e => {
   const b = e.target.closest('[data-pffit]');
   if (!b) return;
+  _pfDisplayDirty = true;
   document.querySelectorAll('#pfFitGrid [data-pffit]').forEach(x => x.classList.toggle('on', x === b));
 });
-$('btnPfSaveCfg')?.addEventListener('click', async () => {
+$('pfPane-display')?.addEventListener('input', () => { _pfDisplayDirty = true; });
+$('pfPane-display')?.addEventListener('change', () => { _pfDisplayDirty = true; });
+$('pfPane-nas')?.addEventListener('input', () => { _pfNasDirty = true; });
+$('pfPane-nas')?.addEventListener('change', () => { _pfNasDirty = true; });
+$('btnPfSaveCfg')?.addEventListener('click', async e => {
   const fitBtn = document.querySelector('#pfFitGrid .pf-fit-opt.on');
+  const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/photos/settings', {
       method: 'POST',
@@ -12292,13 +12659,15 @@ $('btnPfSaveCfg')?.addEventListener('click', async () => {
         ken_burns: !!$('pfCfgKb')?.checked,
       },
     });
-    _pfData = j; pfRenderAll(); toast('播放设置已保存并同步到大屏');
+    _pfDisplayDirty = false;
+    _pfData = j; pfRenderAll(false); toast('播放设置已保存并同步到大屏');
   } catch (err) { toast('保存失败：' + err.message); }
+  finally { b.disabled = false; }
 });
 async function pfSendControl(payload) {
   try {
     const j = await api('api/photos/control', { method: 'POST', json: payload, timeout: 8000 });
-    if (j.screensaver && _pfData) { _pfData.screensaver = j.screensaver; pfRenderAll(); }
+    if (j.screensaver && _pfData) { _pfData.screensaver = j.screensaver; pfRenderHeaderPills(); }
     toast(j.message || '已发送到大屏');
   } catch (err) { toast('操作失败：' + err.message); }
 }
@@ -12346,18 +12715,22 @@ $('btnPfNasSave')?.addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/photos/nas', { method: 'POST', json: pfCollectNasBody('save'), timeout: 10000 });
-    if (_pfData) { _pfData.nas = j.nas; pfRenderAll(); }
+    _pfNasDirty = false;
+    if (_pfData) { _pfData.nas = j.nas; pfRenderNasForm(); }
     toast('NAS 同步配置已保存');
   } catch (err) { toast('保存失败：' + err.message); }
   finally { b.disabled = false; }
 });
 $('btnPfNasSync')?.addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
+  _pfNasPollFails = 0;
   try {
     if (($('pfNasHost')?.value || '').trim() && $('pfNasEnabled') && !$('pfNasEnabled').checked) {
       $('pfNasEnabled').checked = true;
     }
-    await api('api/photos/nas', { method: 'POST', json: pfCollectNasBody('save'), timeout: 10000 });
+    const saveRes = await api('api/photos/nas', { method: 'POST', json: pfCollectNasBody('save'), timeout: 10000 });
+    _pfNasDirty = false;
+    if (_pfData && saveRes?.nas) { _pfData.nas = saveRes.nas; }
     const j = await api('api/photos/nas/sync', { method: 'POST', json: {}, timeout: 10000 });
     if (_pfData) _pfData.sync_status = j.sync_status;
     pfRenderNasSyncStatus(j.sync_status, _pfData?.nas);

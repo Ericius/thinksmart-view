@@ -576,7 +576,7 @@ if [ -d /var/lib/thinksmart-admin ] && [ ! -f /var/lib/thinksmart-admin/.auth_in
 fi
 
 if getent group musegadget >/dev/null 2>&1; then
-  install -d -m 2775 -o ubuntu -g musegadget /var/lib/thinksmart-muse
+  install -d -m 3775 -o ubuntu -g musegadget /var/lib/thinksmart-muse
 else
   install -d -m 0775 -o ubuntu -g ubuntu /var/lib/thinksmart-muse
 fi
@@ -650,6 +650,29 @@ if [ ! -e /run/user/1000/intercom-call-active ]; then
     runuser -u ubuntu -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
       systemctl --user try-restart xiaozhi-hub.service idle-blanker.service vcnl4200-proximity-daemon.service 2>/dev/null || true
     rm -f /run/user/1000/.blanker-restarting 2>/dev/null || true
+    if [ -f /home/ubuntu/.config/systemd/user/thinksmart-airplay.service ]; then
+      AP_LIVE_PREF="${AP_PREF:-}"
+      if [ "$AP_LIVE_PREF" = "false" ]; then
+        runuser -u ubuntu -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+          systemctl --user disable --now thinksmart-airplay.service 2>/dev/null || true
+        rm -f /run/user/1000/uxplay-mirroring-active /run/user/1000/uxplay-audio-active 2>/dev/null || true
+      elif [ "$AP_LIVE_PREF" = "true" ]; then
+        runuser -u ubuntu -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+          systemctl --user unmask thinksmart-airplay.service 2>/dev/null || true
+        if [ ! -e /run/user/1000/uxplay-mirroring-active ] && [ ! -e /run/user/1000/uxplay-audio-active ]; then
+          runuser -u ubuntu -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+            systemctl --user enable --now thinksmart-airplay.service 2>/dev/null || true
+          runuser -u ubuntu -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+            systemctl --user try-restart thinksmart-airplay.service 2>/dev/null || true
+        else
+          runuser -u ubuntu -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+            systemctl --user enable thinksmart-airplay.service 2>/dev/null || true
+        fi
+      elif [ ! -e /run/user/1000/uxplay-mirroring-active ] && [ ! -e /run/user/1000/uxplay-audio-active ]; then
+        runuser -u ubuntu -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+          systemctl --user try-restart thinksmart-airplay.service 2>/dev/null || true
+      fi
+    fi
   fi
 else
   echo "[INFO] 检测到正在进行可视对讲通话，已跳过业务服务自动热重启。"

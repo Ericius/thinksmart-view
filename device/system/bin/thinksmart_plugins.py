@@ -75,7 +75,7 @@ PLUGIN_GROUPS = (
     {
         'id': 'family',
         'name': '家庭生活与沟通',
-        'desc': '按家里实际需要单独开启闹钟、吃药、倒数日与可视对讲',
+        'desc': '按家里实际需要单独开启闹钟、吃药、倒数日、电子相框与可视对讲',
         'bulk_toggle': True,
     },
 )
@@ -134,22 +134,6 @@ PLUGIN_SPECS = (
         'home_tile': '',
         'admin_view': 'study',
         'port': 8093,
-    },
-    {
-        'id': 'airplay',
-        'kind': 'service',
-        'group': 'services',
-        'name': 'AirPlay 无线投屏',
-        'desc': '苹果隔空播放无损音频与屏幕镜像（自动重力旋转）',
-        'scope': 'user',
-        'units': ('thinksmart-airplay.service',),
-        'est_mb': 40,
-        'default': True,
-        'mcp_tools': (),
-        'nav_pages': (),
-        'home_tile': '',
-        'admin_view': '',
-        'port': 0,
     },
     {
         'id': 'mihomo',
@@ -370,6 +354,22 @@ PLUGIN_SPECS = (
         'admin_view': 'call',
         'port': 18091,
     },
+    {
+        'id': 'photos',
+        'kind': 'feature',
+        'group': 'family',
+        'name': '电子相框与家庭画廊',
+        'desc': '大屏全屏相册轮播、智能双拼、NAS 照片同步与电子相框屏保',
+        'scope': 'feature',
+        'units': (),
+        'est_mb': 0,
+        'default': True,
+        'mcp_tools': ('self.home.photos',),
+        'nav_pages': ('photos',),
+        'home_tile': 'photos',
+        'admin_view': 'photos',
+        'port': 0,
+    },
 )
 
 PLUGIN_BY_ID = {spec['id']: spec for spec in PLUGIN_SPECS}
@@ -509,6 +509,8 @@ _NAV_PAGE_ALIASES = {
     'alarm': 'alarms', '闹钟': 'alarms',
     'checkin': 'checkins', '吃药提醒': 'checkins', '用药提醒': 'checkins', '吃药打卡': 'checkins',
     'countdowns': 'countdown', '倒数日': 'countdown',
+    'photo': 'photos', 'gallery': 'photos', 'photoframe': 'photos',
+    '相框': 'photos', '电子相框': 'photos', '相册': 'photos', '家庭相册': 'photos',
 }
 
 
@@ -527,6 +529,7 @@ def plugin_for_nav_page(page: str) -> str | None:
         ('世界时钟', 'worldclock'), ('世界时间', 'worldclock'), ('全球时间', 'worldclock'), ('全球时钟', 'worldclock'), ('时区', 'worldclock'), ('时差', 'worldclock'),
         ('计时', 'timer'), ('专注', 'timer'), ('睡眠', 'sleep'), ('助眠', 'sleep'),
         ('闹钟', 'alarms'), ('吃药', 'checkins'), ('打卡', 'checkins'), ('倒数日', 'countdown'),
+        ('相框', 'photos'), ('相册', 'photos'), ('照片', 'photos'),
         ('工具箱', 'tools'),
     ):
         if kw in raw:
@@ -561,6 +564,7 @@ def build_local_status(flags: dict[str, bool] | None = None, path: str | Path | 
             'est_mb': spec['est_mb'],
             'enabled': en,
             'effective': eff_en,
+            'installed': True if spec['kind'] != 'service' else None,
             'active': None,
             'unit_enabled': None,
             'pss_mb': None,

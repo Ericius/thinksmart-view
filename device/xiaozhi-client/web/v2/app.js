@@ -563,7 +563,9 @@ function svSetting() {
 let _lastSvSig = '';
 function renderScreensaver() {
   const s = svSetting();
-  const sig = `${s.enabled?1:0}|${s.minutes}|${s.style}|${s.night_skip?1:0}`;
+  const photosOn = !(window.__tsPlugins && window.__tsPlugins.photos === false);
+  const effStyle = (!photosOn && s.style === 'photo') ? 'flip' : s.style;
+  const sig = `${s.enabled?1:0}|${s.minutes}|${effStyle}|${s.night_skip?1:0}|${photosOn?1:0}`;
   if (sig === _lastSvSig) return;
   _lastSvSig = sig;
   $('svSwitch').setAttribute('aria-checked', String(!!s.enabled));
@@ -572,12 +574,12 @@ function renderScreensaver() {
   $('svMinutes').classList.toggle('off', !s.enabled);
   $('svNightRow').classList.toggle('off', !s.enabled);
   $('svPreviewBtn').disabled = !s.enabled;
-  for (const b of $('svStyleSeg').children) b.classList.toggle('on', b.dataset.svStyle === s.style);
+  for (const b of $('svStyleSeg').children) b.classList.toggle('on', b.dataset.svStyle === effStyle);
   for (const b of $('svMinutes').children) b.classList.toggle('on', Number(b.dataset.m) === s.minutes);
   $('svNightSwitch').setAttribute('aria-checked', String(!!s.night_skip));
   $('svNightSwitch').disabled = !s.enabled;
   $('svNote').textContent = s.enabled
-    ? (s.style === 'black' ? `${s.minutes} 分钟无操作进入纯黑屏保并同步熄屏` : `${s.minutes} 分钟无操作进入${s.style === 'classic' ? '大时钟' : (s.style === 'photo' ? '电子相框' : '翻页时钟')}`)
+    ? (effStyle === 'black' ? `${s.minutes} 分钟无操作进入纯黑屏保并同步熄屏` : `${s.minutes} 分钟无操作进入${effStyle === 'classic' ? '大时钟' : (effStyle === 'photo' ? '电子相框' : '翻页时钟')}`)
     : '已关闭，无操作将按下方设置直接熄屏';
 }
 async function sendScreensaver(changes) {
@@ -603,7 +605,7 @@ $('svSwitch').addEventListener('click', () => sendScreensaver({ enabled: !svSett
 $('svNightSwitch').addEventListener('click', () => sendScreensaver({ night_skip: !svSetting().night_skip }));
 $('svStyleSeg').addEventListener('click', e => {
   const t = elTarget(e), b = t && t.closest && t.closest('button[data-sv-style]');
-  if (!b || !svSetting().enabled) return;
+  if (!b || b.hidden || !svSetting().enabled) return;
   sendScreensaver({ style: b.dataset.svStyle });
 });
 for (const b of $('svMinutes').children) b.addEventListener('click', () => {
@@ -614,7 +616,9 @@ let screenRevision = 0, svPreviewRequest = 0;
 $('svPreviewBtn').addEventListener('click', async () => {
   if (!svSetting().enabled) return;
   blurSheetInput();
-  const style = svSetting().style;
+  const s0 = svSetting();
+  const photosOn = !(window.__tsPlugins && window.__tsPlugins.photos === false);
+  const style = (!photosOn && s0.style === 'photo') ? 'flip' : s0.style;
   const request = ++svPreviewRequest;
   const revision = screenRevision;
   const phase = ui.status.screen_phase;
@@ -1940,6 +1944,7 @@ function renderAirplay() {
   const swEl = $('airplaySwitch'), noteEl = $('airplayNote');
   if (!swEl || !noteEl) return;
   if (!ap) {
+    swEl.disabled = true;
     noteEl.textContent = '正在读取状态…';
     return;
   }
@@ -1968,7 +1973,7 @@ async function pollAirplay() {
   } catch (e) {}
 }
 $('airplaySwitch').addEventListener('click', async () => {
-  if (airplayBusy) return;
+  if (airplayBusy || !ui.airplay) return;
   airplayEtag = '';
   const want = !(ui.airplay && ui.airplay.enabled);
   airplayBusy = true;
@@ -2497,7 +2502,10 @@ function applySettingsPluginVisibility(flags) {
     const nb = $('setNav')?.querySelector(`button[data-sec="${sec}"]`);
     if (nb) nb.hidden = !ok;
   }
-  if ($('airplayCard')) $('airplayCard').hidden = f.airplay === false;
+  const svPhotoBtn = $('svStyleSeg')?.querySelector('button[data-sv-style="photo"]');
+  if (svPhotoBtn) svPhotoBtn.hidden = f.photos === false;
+  _lastSvSig = '';
+  if (typeof renderScreensaver === 'function') renderScreensaver();
   if ($('settings')?.classList.contains('on')) {
     const curBtn = $('setNav')?.querySelector(`button[data-sec="${setSection}"]`);
     if (curBtn && curBtn.hidden) showSection('plugins');

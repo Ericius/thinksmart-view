@@ -272,21 +272,68 @@ class Audio:
         self._q = queue.SimpleQueue()
         self._on_block_energy = bool(getattr(on_block, '_accepts_energy_sq', False))
         self._streams = []
+        self._worker_started = False
+        self._started_at = 0.0
+        self._audio_op_lock = threading.Lock()
         self.last_in = self.last_out = 0.0   # monotonic: last mic block handled, last speaker callback
+        self._in_ticks = 0
+        self._out_ticks = 0
+
+    def _close_streams_unlocked(self):
+        streams = list(self._streams)
+        self._streams = []
+        for s in streams:
+            for meth in ('stop', 'close'):
+                try:
+                    getattr(s, meth)()
+                except Exception:
+                    pass
+
+    def stop(self):
+        lock = getattr(self, '_audio_op_lock', None)
+        if lock is not None:
+            with lock:
+                self._close_streams_unlocked()
+        else:
+            self._close_streams_unlocked()
 
     def start(self):
-        self.last_in = self.last_out = time.monotonic()
-        threading.Thread(target=self._work, name='mic', daemon=True).start()
-        in_cls = getattr(sd, 'RawInputStream', None) or sd.InputStream
-        out_cls = getattr(sd, 'RawOutputStream', None) or sd.OutputStream
-        self._streams = [
-            in_cls(samplerate=MIC_RATE, channels=1, dtype='float32', blocksize=BLOCK,
-                   latency='high', callback=self._in_cb),
-            out_cls(samplerate=OUT_RATE, channels=2, dtype='float32', blocksize=OUT_BLOCK,
-                    latency='high', callback=self._out_cb),
-        ]
-        for s in self._streams:
-            s.start()
+        lock = getattr(self, '_audio_op_lock', None)
+        if lock is None:
+            lock = self._audio_op_lock = threading.Lock()
+        with lock:
+            if not getattr(self, '_worker_started', False):
+                self._worker_started = True
+                threading.Thread(target=self._work, name='mic', daemon=True).start()
+            self._close_streams_unlocked()
+            now_m = time.monotonic()
+            self.last_in = self.last_out = self._started_at = now_m
+            self._in_ticks = 0
+            self._out_ticks = 0
+            in_cls = getattr(sd, 'RawInputStream', None) or sd.InputStream
+            out_cls = getattr(sd, 'RawOutputStream', None) or sd.OutputStream
+            created = []
+            try:
+                created.append(in_cls(samplerate=MIC_RATE, channels=1, dtype='float32', blocksize=BLOCK,
+                                      latency='high', callback=self._in_cb))
+                created.append(out_cls(samplerate=OUT_RATE, channels=2, dtype='float32', blocksize=OUT_BLOCK,
+                                       latency='high', callback=self._out_cb))
+                for s in created:
+                    s.start()
+                self._streams = created
+            except Exception:
+                for s in created:
+                    for meth in ('stop', 'close'):
+                        try:
+                            getattr(s, meth)()
+                        except Exception:
+                            pass
+                self._streams = []
+                raise
+
+    def restart(self):
+        """Safely tear down dead PortAudio streams and reopen without spawning duplicate worker threads."""
+        self.start()
 
     def _in_cb(self, indata, _frames, _time, status):
         if status:
@@ -296,6 +343,7 @@ class Audio:
 
     def _out_cb(self, outdata, frames, _time, status):
         self.last_out = time.monotonic()
+        self._out_ticks += 1
         player = self.player
         if status and len(player.late) < 100:
             player.late.append(str(status))
@@ -338,6 +386,7 @@ class Audio:
             item = self._q.get()
             block = raw = np.frombuffer(item, dtype=_F32) if type(item) is bytes else item
             self.last_in = time.monotonic()
+            self._in_ticks += 1
             wake_block = None
             blk_e = None
             wake_e = None
@@ -386,19 +435,46 @@ class Audio:
                 log.exception('mic block handler failed')
 
 
+    def _streams_active(self):
+        streams = list(self._streams)
+        if not streams:
+            return False
+        try:
+            return all(s.active for s in streams)
+        except Exception:
+            return False
+
     def stalled(self):
         """Why the audio is dead (a stream stopped, or no mic block / speaker callback for STALL
         seconds), or None. The mic time is taken on the worker thread: a hung worker is as deaf."""
         if not self._streams:
             return None
         now = time.monotonic()
-        if not all(s.active for s in self._streams):
+        if not self._streams_active():
             return 'stream stopped'
         if now - self.last_in > STALL:
             return f'no microphone block for {now - self.last_in:.0f} s'
         if now - self.last_out > STALL:
             return f'no speaker callback for {now - self.last_out:.0f} s'
         return None
+
+    def callbacks_healthy(self):
+        """True once streams are open, active, not stalled, and both mic & speaker callbacks ran."""
+        return (
+            self._streams_active()
+            and self._in_ticks > 0
+            and self._out_ticks > 0
+            and self.stalled() is None
+        )
+
+    def sustained_healthy(self, min_seconds: float = 60.0, min_in_ticks: int = 1500, min_out_ticks: int = 1000):
+        """True only after continuous healthy callbacks over min_seconds (prevents premature breaker reset)."""
+        if not self.callbacks_healthy():
+            return False
+        started = getattr(self, '_started_at', 0.0)
+        if started <= 0.0 or (time.monotonic() - started) < float(min_seconds):
+            return False
+        return self._in_ticks >= min_in_ticks and self._out_ticks >= min_out_ticks
 
     def take_echo_levels(self):
         """dBFS at the mic while something played since the last call: raw, after the full canceller,

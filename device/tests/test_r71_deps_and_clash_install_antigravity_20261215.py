@@ -12,6 +12,7 @@ import os
 import re
 import tarfile
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -529,7 +530,9 @@ class OtaSocketAndAdminRoutesTests(unittest.TestCase):
             st_d.mkdir()
             with mock.patch.dict(os.environ, {'THINKSMART_OTA_STATE_DIR': str(st_d)}, clear=False):
                 # OTA busy blocks starting aux jobs
-                with mock.patch.object(ctl.ota, 'load_ota_state', return_value={'busy': True}), \
+                with mock.patch.object(ctl.ota, 'load_ota_state', return_value={'busy': True, 'updated_at': int(time.time())}), \
+                        mock.patch.object(ctl, '_is_job_unit_active', return_value=True), \
+                        mock.patch.object(ctl, '_run_cmd', side_effect=AssertionError('must not launch systemd-run when OTA busy')), \
                         mock.patch.object(ctl, '_no_systemd', return_value=False):
                     r_busy = ctl.handle_request({'action': 'clash-install', 'force': False})
                     self.assertFalse(r_busy['ok'])
@@ -758,6 +761,27 @@ class OtaSocketAndAdminRoutesTests(unittest.TestCase):
         self.assertIn('clockTick: true', ov_src)
         hm_src = hm_path.read_text(encoding='utf-8')
         self.assertIn('if (d.clockTick) tickClock();', hm_src)
+
+    def test_mihomo_plugin_flag_and_muse_pip_option_order(self):
+        deps = _load_mod('thinksmart_deps_plg_r71', SYS_BIN / 'thinksmart_deps.py')
+        tp = _load_mod('thinksmart_plugins_r71', SYS_BIN / 'thinksmart_plugins.py')
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / 'plugins.json'
+            cfg.write_text(json.dumps({'version': 2, 'plugins': {'mihomo': False}}), encoding='utf-8')
+            with mock.patch.dict(os.environ, {'THINKSMART_PLUGINS_FILE': str(cfg)}):
+                tp._CACHE.update({'path': '', 'sig': None, 'flags': None})
+                with mock.patch.dict('sys.modules', {'thinksmart_plugins': tp}):
+                    self.assertFalse(deps._mihomo_plugin_enabled())
+            cfg.write_text(json.dumps({'version': 2, 'plugins': {'mihomo': True}}), encoding='utf-8')
+            with mock.patch.dict(os.environ, {'THINKSMART_PLUGINS_FILE': str(cfg)}):
+                tp._CACHE.update({'path': '', 'sig': None, 'flags': None})
+                with mock.patch.dict('sys.modules', {'thinksmart_plugins': tp}):
+                    self.assertTrue(deps._mihomo_plugin_enabled())
+
+        ctl_src = (SYS_SBIN / 'thinksmart-muse-ctl').read_text(encoding='utf-8')
+        # Global --python must precede pip subcommand `install` (uv uses `uv pip install --python`)
+        self.assertIn('[*pip_cmd, "--python", str(stg_py), "install",', ctl_src)
+        self.assertNotIn('[*pip_cmd, "install", "--python"', ctl_src)
 
 
 if __name__ == '__main__':

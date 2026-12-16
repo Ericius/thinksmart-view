@@ -15,6 +15,10 @@ import json
 import logging
 import os
 from pathlib import Path
+try:
+    import pwd
+except ImportError:  # pragma: no cover - Windows local tests
+    pwd = None  # type: ignore[assignment]
 import re
 import signal
 import socket
@@ -195,7 +199,15 @@ class _TxQueue:
         self._event.set()
 
     def enqueue_json(self, obj: dict) -> None:
-        self.enqueue(FRAME_CTRL, json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(raw) > MAX_FRAME_BYTES:
+            trimmed = dict(obj)
+            if isinstance(trimmed.get("text"), str):
+                trimmed["text"] = trimmed["text"][:16000]
+                raw = json.dumps(trimmed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            if len(raw) > MAX_FRAME_BYTES:
+                return
+        self.enqueue(FRAME_CTRL, raw)
 
     def flush_audio(self) -> None:
         if self._closed:
@@ -232,8 +244,12 @@ class _UserTranscriptTracker:
         self._active_item = ""
         self._live_item = ""
         self._live_buf = ""
-        self._suppressed: set[str] = set()
+        self._suppressed: dict[str, None] = {}
         self._emitted: dict[str, str] = {}
+
+    @property
+    def active_item(self) -> str:
+        return self._active_item or self._live_item
 
     @staticmethod
     def _norm_id(val: object) -> str:
@@ -266,8 +282,8 @@ class _UserTranscriptTracker:
         return ""
 
     def _trim_sets(self) -> None:
-        if len(self._suppressed) > self.MAX_ITEMS:
-            self._suppressed = set(list(self._suppressed)[-self.MAX_ITEMS // 2:])
+        while len(self._suppressed) > self.MAX_ITEMS:
+            self._suppressed.pop(next(iter(self._suppressed)))
         while len(self._emitted) > self.MAX_ITEMS:
             self._emitted.pop(next(iter(self._emitted)))
 
@@ -292,6 +308,10 @@ class _UserTranscriptTracker:
         if pending and (not item_id or item_id not in self._suppressed):
             self._emit_done(item_id, pending)
 
+    def end_turn(self) -> None:
+        if not self._live_item:
+            self._active_item = ""
+
     def feed(self, event: dict) -> None:
         if not isinstance(event, dict):
             return
@@ -310,8 +330,10 @@ class _UserTranscriptTracker:
         if kind in ("hatch.voice.input_suppressed", "conversation.item.input_audio_transcription.failed"):
             item_id = self._norm_id(event.get("item_id")) or self._live_item or self._active_item
             if item_id:
-                self._suppressed.add(item_id)
+                self._suppressed[item_id] = None
                 self._trim_sets()
+            if not item_id or item_id == self._active_item:
+                self._active_item = ""
             if not item_id or item_id == self._live_item or not self._live_item:
                 self._live_buf = ""
                 self._live_item = ""
@@ -482,6 +504,30 @@ def _friendly_error(exc: BaseException) -> str:
     return msg or "Muse 语音通话连接异常"
 
 
+def _expected_voice_server_uids() -> set[int]:
+    u_uid = 1000
+    if pwd is not None:
+        with contextlib.suppress(KeyError, OSError):
+            u_uid = pwd.getpwnam("ubuntu").pw_uid
+    strict_prod = hasattr(os, "geteuid") and os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ
+    if strict_prod:
+        return {u_uid}
+    return {u_uid, os.geteuid()} if hasattr(os, "geteuid") else {u_uid}
+
+
+def _verify_server_peer_uid(writer) -> None:
+    if not hasattr(socket, "SO_PEERCRED"):
+        return
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        raise PermissionError("missing unix socket for peer credential verification")
+    creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    _pid, uid, _gid = struct.unpack("3i", creds)
+    allowed = _expected_voice_server_uids()
+    if uid not in allowed:
+        raise PermissionError(f"unexpected voice socket peer uid={uid}")
+
+
 async def _run_worker(args: argparse.Namespace) -> int:
     import asyncio
 
@@ -510,6 +556,12 @@ async def _run_worker(args: argparse.Namespace) -> int:
         raise PermissionError("refusing symlink socket path")
 
     reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(str(sock_p)), timeout=5.0)
+    try:
+        _verify_server_peer_uid(writer)
+    except Exception:
+        with contextlib.suppress(OSError):
+            writer.close()
+        raise
     tx = _TxQueue(loop)
     mic_q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=MAX_RX_MIC_ITEMS)
     hangup_ev = asyncio.Event()
@@ -537,9 +589,12 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 for kind, payload in batch:
                     if len(payload) <= MAX_FRAME_BYTES:
                         buf.extend(pack_frame(kind, payload))
+                    elif kind == FRAME_SPK:
+                        step = MAX_FRAME_BYTES - (MAX_FRAME_BYTES % 2)
+                        for off in range(0, len(payload), step):
+                            buf.extend(pack_frame(kind, payload[off:off + step]))
                     else:
-                        for off in range(0, len(payload), MAX_FRAME_BYTES):
-                            buf.extend(pack_frame(kind, payload[off:off + MAX_FRAME_BYTES]))
+                        LOG.warning("dropping oversized non-audio frame kind=%s bytes=%d", kind, len(payload))
                 writer.write(buf)
                 await writer.drain()
         except (BrokenPipeError, ConnectionResetError, OSError, asyncio.CancelledError):
@@ -634,12 +689,15 @@ async def _run_worker(args: argparse.Namespace) -> int:
             )
             if vm_status == 401 and pairing.get("refresh_token"):
                 sdk_tok = config.sdk_token()
-                tokens, _ref_status = await asyncio.to_thread(
-                    muse_api.refresh_device_token,
-                    pairing["refresh_token"],
-                    ident.node_id,
-                    api_root,
-                    sdk_tok,
+                tokens, _ref_status = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        muse_api.refresh_device_token,
+                        pairing["refresh_token"],
+                        ident.node_id,
+                        api_root,
+                        sdk_tok,
+                    ),
+                    timeout=muse_api.FETCH_TIMEOUT_S,
                 )
                 if tokens and tokens.get("access_token"):
                     rotated = {
@@ -688,25 +746,43 @@ async def _run_worker(args: argparse.Namespace) -> int:
             return vm_id, vm_tok, nh, False
 
         cur_resp_id = [""]
-        user_tracker = _UserTranscriptTracker(tx)
+        user_tracker_box = [_UserTranscriptTracker(tx)]
+        resp_user_map: dict[str, str] = {}
+
+        def _bind_resp_user(rid: str, uid: str) -> None:
+            if not rid or not uid or rid in resp_user_map:
+                return
+            resp_user_map[rid] = uid
+            while len(resp_user_map) > 64:
+                resp_user_map.pop(next(iter(resp_user_map)))
 
         def _on_voice_event(ev) -> None:
+            ut = user_tracker_box[0]
             if isinstance(ev, ResponseStarted):
                 rid = ev.response_id or ""
+                _bind_resp_user(rid, ut.active_item)
                 if cur_state[0] != "thinking" or cur_resp_id[0] != rid:
                     cur_resp_id[0] = rid
                     _emit_state("thinking", response_id=rid)
             elif isinstance(ev, AudioChunk):
                 rid = ev.response_id or ""
+                _bind_resp_user(rid, ut.active_item)
                 if cur_state[0] != "speaking" or cur_resp_id[0] != rid:
                     cur_resp_id[0] = rid
                     _emit_state("speaking", response_id=rid)
             elif isinstance(ev, TranscriptDelta):
                 if ev.text:
-                    tx.enqueue_json({"type": "transcript_delta", "response_id": ev.response_id or "", "text": ev.text})
+                    tx.enqueue_json({"type": "transcript_delta", "response_id": ev.response_id or "", "text": ev.text[:16000]})
             elif isinstance(ev, TranscriptDone):
-                user_tracker.flush_pending()
-                tx.enqueue_json({"type": "transcript_done", "response_id": ev.response_id or "", "text": ev.text or ""})
+                ut.flush_pending()
+                rid = ev.response_id or ""
+                uid = resp_user_map.pop(rid, "") or ut.active_item
+                tx.enqueue_json({
+                    "type": "transcript_done",
+                    "response_id": rid,
+                    "text": (ev.text or "")[:16000],
+                    **({"user_item_id": uid} if uid else {}),
+                })
             elif isinstance(ev, PlaybackFlushed):
                 _emit_state("listening")
             elif isinstance(ev, Working):
@@ -716,7 +792,8 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 elif not ev.working and cur_state[0] == "thinking":
                     _emit_state("listening")
             elif isinstance(ev, ResponseDone):
-                user_tracker.flush_pending()
+                ut.flush_pending()
+                ut.end_turn()
                 tx.enqueue_json({"type": "response_done", "response_id": ev.response_id or "", "status": ev.status or ""})
                 cur_state[0] = "listening"
 
@@ -734,8 +811,24 @@ async def _run_worker(args: argparse.Namespace) -> int:
             attempt_call_task = None
             cur_state[0] = "connecting"
             active_call[0] = None
+            user_tracker_box[0] = _UserTranscriptTracker(tx)
             try:
-                vm_id, vm_tok, noise_host, _from_cache = await _resolve_vm(force_fresh=(attempt > 0))
+                resolve_task = asyncio.create_task(_resolve_vm(force_fresh=(attempt > 0)))
+                hang_res_task = asyncio.create_task(hangup_ev.wait())
+                res_done, _res_pending = await asyncio.wait(
+                    {resolve_task, hang_res_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if hang_res_task not in res_done and not hang_res_task.done():
+                    hang_res_task.cancel()
+                if hangup_ev.is_set() and resolve_task not in res_done:
+                    resolve_task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await resolve_task
+                    _emit_state("ended", reason=hangup_reason[0])
+                    terminal_sent = True
+                    return 0
+                vm_id, vm_tok, noise_host, _from_cache = await resolve_task
                 session = LinkSession(
                     noise_host=noise_host,
                     vm_id=vm_id,
@@ -751,13 +844,14 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 async def _tapped_stream_request(method: str, path: str, *s_args, **s_kwargs):
                     stream = await _orig_stream_request(method, path, *s_args, **s_kwargs)
                     if isinstance(path, str) and "/voice/realtime" in path:
-                        return _TapNdjsonStream(stream, on_record=user_tracker.feed)
+                        return _TapNdjsonStream(stream, on_record=user_tracker_box[0].feed)
                     return stream
 
                 session.stream_request = _tapped_stream_request
                 attempt_conn_task = asyncio.create_task(session.run(attempt_stop))
                 conn_task = attempt_conn_task
-                ready_wait_task = asyncio.create_task(session.wait_transport_ready(TRANSPORT_READY_TIMEOUT_S))
+                ready_timeout = 15.0 if (_from_cache and attempt == 0) else TRANSPORT_READY_TIMEOUT_S
+                ready_wait_task = asyncio.create_task(session.wait_transport_ready(ready_timeout))
                 hang_wait_task = asyncio.create_task(hangup_ev.wait())
                 done_conn, pending_conn = await asyncio.wait(
                     {ready_wait_task, hang_wait_task, attempt_conn_task},
@@ -787,6 +881,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                     mic_threshold=mic_threshold,
                     idle_timeout=float(args.idle_timeout),
                     overall_timeout=float(args.overall_timeout),
+                    cleanup_timeout=3.5,
                     screen=False,
                     on_event=_on_voice_event,
                 )
@@ -799,6 +894,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 hang_ready_task = asyncio.create_task(hangup_ev.wait())
                 pre_done, _pre_pending = await asyncio.wait(
                     {call_ready_task, attempt_call_task, hang_ready_task},
+                    timeout=20.0,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 for wt in (call_ready_task, hang_ready_task):
@@ -807,10 +903,12 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 if hangup_ev.is_set() and not attempt_call_task.done():
                     attempt_call_task.cancel()
                     with contextlib.suppress(BaseException):
-                        await attempt_call_task
+                        await asyncio.wait_for(attempt_call_task, timeout=4.0)
                     _emit_state("ended", reason=hangup_reason[0])
                     terminal_sent = True
                     return 0
+                if not pre_done and not call.ready.is_set():
+                    raise TimeoutError("voice call handshake timed out waiting for cloud ready")
                 if attempt_call_task in pre_done and not call.ready.is_set():
                     reason = attempt_call_task.result()
                     raise ConnectionError(f"voice call ended before ready ({reason})")
@@ -833,7 +931,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 else:
                     attempt_call_task.cancel()
                     with contextlib.suppress(BaseException):
-                        await attempt_call_task
+                        await asyncio.wait_for(attempt_call_task, timeout=4.0)
                     _emit_state("ended", reason=hangup_reason[0])
                     terminal_sent = True
                 return 0
@@ -841,14 +939,14 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 pre_ready = active_call[0] is None or not active_call[0].ready.is_set()
                 if attempt == 0 and pre_ready and not hangup_ev.is_set():
                     log.info("retrying voice call connect after pre-ready error: %s", _redact(exc))
-                    attempt_stop.set()
                     if attempt_call_task is not None and not attempt_call_task.done():
                         attempt_call_task.cancel()
                         with contextlib.suppress(BaseException):
-                            await attempt_call_task
+                            await asyncio.wait_for(attempt_call_task, timeout=4.0)
+                    attempt_stop.set()
                     if attempt_conn_task is not None:
                         try:
-                            await asyncio.wait_for(attempt_conn_task, timeout=2.0)
+                            await asyncio.wait_for(attempt_conn_task, timeout=2.5)
                         except BaseException:
                             attempt_conn_task.cancel()
                             with contextlib.suppress(BaseException):
@@ -878,11 +976,11 @@ async def _run_worker(args: argparse.Namespace) -> int:
         return 1
     finally:
         hangup_ev.set()
-        stop_session.set()
         if call_task is not None and not call_task.done():
             call_task.cancel()
             with contextlib.suppress(BaseException):
-                await call_task
+                await asyncio.wait_for(call_task, timeout=4.0)
+        stop_session.set()
         if conn_task is not None:
             try:
                 await asyncio.wait_for(conn_task, timeout=3.0)
