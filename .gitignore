@@ -4,6 +4,7 @@ __pycache__/
 venv/
 *.onnx
 *.bin
+!device/hardware/*/firmware/*.bin
 *.pt
 *.pth
 *.db
