@@ -3716,16 +3716,7 @@ class Admin:
         plg_on = _photos_plugin_enabled()
         loop = asyncio.get_running_loop()
         if plg_on and _ts_photos.has_local_inbox_files(HOME_STATE):
-            with contextlib.suppress(Exception):
-                imp_res = await loop.run_in_executor(_ADM_PHOTO_POOL, lambda: _ts_photos.ingest_local_inbox(HOME_STATE, max_items=6))
-                if (
-                    isinstance(imp_res, dict)
-                    and imp_res.get('imported', 0) > 0
-                    and not imp_res.get('quota_full')
-                    and not imp_res.get('busy')
-                    and _ts_photos.has_local_inbox_files(HOME_STATE)
-                ):
-                    _schedule_adm_inbox_bg()
+            _schedule_adm_inbox_bg()
         res = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
         res['plugin_enabled'] = plg_on
         res['screensaver'] = await self._fetch_client_screensaver()
@@ -3824,7 +3815,7 @@ class Admin:
         _require_photos_plugin()
         body = await json_body(request, 32768)
         ids = body.get('ids') if isinstance(body.get('ids'), list) else ([body.get('id')] if body.get('id') else [])
-        patch = {k: body[k] for k in ('caption', 'album', 'favorite', 'hidden', 'taken_at') if k in body}
+        patch = {k: body[k] for k in ('caption', 'album', 'favorite', 'hidden', 'taken_at', 'clear_taken_at') if k in body}
         loop = asyncio.get_running_loop()
         try:
             res = await loop.run_in_executor(None, lambda: _ts_photos.update_photos(ids, patch, home_state=HOME_STATE))
@@ -3854,8 +3845,19 @@ class Admin:
         body = await json_body(request, 32768)
         ids = body.get('ids') if isinstance(body.get('ids'), list) else ([body.get('id')] if body.get('id') else [])
         loop = asyncio.get_running_loop()
+
+        def _do_localize():
+            global _ADM_LOCALIZE_ACTIVE
+            with _ADM_INBOX_BG_LOCK:
+                _ADM_LOCALIZE_ACTIVE += 1
+            try:
+                return _ts_photos.localize_photos(ids, home_state=HOME_STATE)
+            finally:
+                with _ADM_INBOX_BG_LOCK:
+                    _ADM_LOCALIZE_ACTIVE = max(0, _ADM_LOCALIZE_ACTIVE - 1)
+
         try:
-            res = await loop.run_in_executor(_ADM_PHOTO_BG_POOL, lambda: _ts_photos.localize_photos(ids, home_state=HOME_STATE))
+            res = await loop.run_in_executor(_ADM_PHOTO_BG_POOL, _do_localize)
         except _ts_photos.PhotoError as e:
             raise ApiError(e.message, e.status)
         res['screensaver'] = await self._fetch_client_screensaver()
@@ -4007,8 +4009,18 @@ class Admin:
             try:
                 res = _ts_photos.sync_nas_blocking(HOME_STATE, prefetch_after=False, started_event=started_ev)
                 if res.get('ok'):
+                    max_probe = getattr(_ts_photos, 'META_PROBE_MAX_BATCH', 60)
                     pb = _ts_photos.list_playback(HOME_STATE)
-                    rem_ids = [p['id'] for p in (pb.get('photos') or []) if p.get('remote')][:5]
+                    rem_ids = [p['id'] for p in (pb.get('photos') or []) if p.get('remote')][:max_probe]
+                    if len(rem_ids) < max_probe:
+                        lib_all = _ts_photos.list_library(HOME_STATE, redact_nas=True)
+                        seen_r = set(rem_ids)
+                        for p in (lib_all.get('photos') or []):
+                            if p.get('remote') and not p.get('hidden') and p['id'] not in seen_r:
+                                seen_r.add(p['id'])
+                                rem_ids.append(p['id'])
+                                if len(rem_ids) >= max_probe:
+                                    break
                     if rem_ids:
                         req = urllib.request.Request(
                             f'{HOME_API}/api/home/photos/prefetch',
@@ -11874,6 +11886,7 @@ _ADM_PHOTO_BG_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread
 atexit.register(_ADM_PHOTO_BG_POOL.shutdown, False)
 _ADM_INBOX_BG_LOCK = threading.Lock()
 _ADM_INBOX_BG_ACTIVE = False
+_ADM_LOCALIZE_ACTIVE = 0
 
 
 def _schedule_adm_inbox_bg() -> None:
@@ -11909,6 +11922,7 @@ def _admin_busy(admin: Admin) -> bool:
         or sum(admin.inflight_bytes.values()) > 0
         or bool(admin.job and admin.job.state == 'running')
         or bool(_ADM_INBOX_BG_ACTIVE)
+        or _ADM_LOCALIZE_ACTIVE > 0
         or bool(_ts_photos is not None and _ts_photos.get_sync_status(HOME_STATE).get('running'))
     )
 

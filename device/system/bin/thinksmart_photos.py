@@ -123,7 +123,8 @@ _TRANSCODE_SEM = threading.Semaphore(1)
 _RAM_DISPLAY: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _RAM_THUMB: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _RAM_META: dict[str, dict[str, Any]] = {}
-_META_DISK_MTIME: dict[str, tuple[int, int]] = {}
+_META_DISK_MTIME: dict[str, tuple[int, int, int]] = {}
+_META_WRITE_GEN: int = 0
 _RAM_INDEX_SIG: dict[str, tuple[int, int, int]] = {}
 _SCAN_TRUNCATED = threading.local()
 _INFLIGHT: dict[tuple[str, str], threading.Event] = {}
@@ -139,6 +140,8 @@ _META_PROBE_COND = threading.Condition()
 _META_PROBE_BATCH: list[tuple[str, Path | None]] = []
 _META_PROBE_THREAD: threading.Thread | None = None
 _META_PROBE_FAILED: dict[str, float] = {}
+_BG_NAS_BACKOFF_LOCK = threading.Lock()
+_BG_NAS_BACKOFF_UNTIL: float = 0.0
 
 _SMB_POOL_LOCK = threading.Lock()
 _SMB_IO_LOCK = threading.Lock()
@@ -171,6 +174,49 @@ def _clear_smb_pool_locked_io() -> None:
 def _clear_smb_pool() -> None:
     with _SMB_IO_LOCK:
         _clear_smb_pool_locked_io()
+
+
+def _clear_smb_pool_nonblocking() -> None:
+    """Invalidate pooled SMB credentials immediately without blocking HTTP callers behind a stalled read."""
+    global _SMB_POOL_SIG
+    if _SMB_IO_LOCK.acquire(blocking=False):
+        try:
+            _clear_smb_pool_locked_io()
+        finally:
+            _SMB_IO_LOCK.release()
+    else:
+        with _SMB_POOL_LOCK:
+            _SMB_POOL_SIG = None
+
+
+def _reset_bg_nas_backoff() -> None:
+    global _BG_NAS_BACKOFF_UNTIL
+    with _BG_NAS_BACKOFF_LOCK:
+        _BG_NAS_BACKOFF_UNTIL = 0.0
+
+
+def _trip_bg_nas_backoff(exc: BaseException) -> float:
+    """Pause background NAS workers after host/auth errors to prevent lock starvation and NAS account lockout."""
+    global _BG_NAS_BACKOFF_UNTIL
+    sec = 0.0
+    if isinstance(exc, PhotoError):
+        if exc.status in (401, 403):
+            sec = 120.0
+        elif exc.status in (502, 504):
+            sec = 30.0
+    elif isinstance(exc, (TimeoutError, socket.timeout, ConnectionRefusedError, OSError)):
+        sec = 30.0
+    if sec > 0:
+        until = time.monotonic() + sec
+        with _BG_NAS_BACKOFF_LOCK:
+            if until > _BG_NAS_BACKOFF_UNTIL:
+                _BG_NAS_BACKOFF_UNTIL = until
+    return sec
+
+
+def _bg_nas_backoff_active() -> bool:
+    with _BG_NAS_BACKOFF_LOCK:
+        return time.monotonic() < _BG_NAS_BACKOFF_UNTIL
 
 
 def _schedule_smb_reaper_locked() -> None:
@@ -227,12 +273,13 @@ def _sync_meta_cache_from_disk(root: Path) -> None:
         if mp.is_symlink():
             return
         st = mp.stat()
-        sig = (st.st_mtime_ns, st.st_size)
+        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
     except OSError:
         return
     with _RAM_LOCK:
         if _META_DISK_MTIME.get(key) == sig:
             return
+        gen_before = _META_WRITE_GEN
     try:
         raw = json.loads(mp.read_text(encoding='utf-8'))
     except Exception:
@@ -240,19 +287,16 @@ def _sync_meta_cache_from_disk(root: Path) -> None:
     if not isinstance(raw, dict):
         return
     with _RAM_LOCK:
+        if _META_WRITE_GEN != gen_before:
+            # Another thread persisted fresher metadata while we were reading disk; skip stale rewind.
+            return
         disk_keys: set[str] = set()
         for pid, m in raw.items():
             if PHOTO_ID_RE.fullmatch(str(pid)) and isinstance(m, dict):
                 disk_keys.add(pid)
-                nw, nh = int(m.get('w') or 0), int(m.get('h') or 0)
-                prev = _RAM_META.get(pid)
-                if isinstance(prev, dict):
-                    pw, ph_v = int(prev.get('w') or 0), int(prev.get('h') or 0)
-                    if max(pw, ph_v) > max(nw, nh):
-                        nw, nh = pw, ph_v
                 _RAM_META[pid] = {
-                    'w': nw,
-                    'h': nh,
+                    'w': int(m.get('w') or 0),
+                    'h': int(m.get('h') or 0),
                     'orientation': str(m.get('orientation') or 'unknown'),
                     'bg_color': str(m.get('bg_color') or '#12151f'),
                     'taken_at': str(m.get('taken_at') or ''),
@@ -295,6 +339,7 @@ def _sync_ram_cache_with_index(root: Path) -> None:
 
 def _persist_meta_entry(root: Path, pid: str, meta: dict[str, Any], *, preserve_larger_dims: bool = False) -> None:
     """Persist lightweight learned metadata for NAS stream photos without bumping index.json rev."""
+    global _META_WRITE_GEN
     mp = root / 'meta_cache.json'
     lp = root / '.meta.lock'
     try:
@@ -311,7 +356,7 @@ def _persist_meta_entry(root: Path, pid: str, meta: dict[str, Any], *, preserve_
             save_meta = dict(meta)
             prev = cur.get(pid)
             if isinstance(prev, dict):
-                if preserve_larger_dims:
+                if preserve_larger_dims and prev.get('orientation') == save_meta.get('orientation'):
                     pw, ph_v = int(prev.get('w') or 0), int(prev.get('h') or 0)
                     if max(pw, ph_v) > max(int(save_meta.get('w') or 0), int(save_meta.get('h') or 0)):
                         save_meta['w'] = pw
@@ -322,6 +367,7 @@ def _persist_meta_entry(root: Path, pid: str, meta: dict[str, Any], *, preserve_
                     save_meta['taken_at'] = str(prev['taken_at'])
             if prev == save_meta:
                 with _RAM_LOCK:
+                    _META_WRITE_GEN += 1
                     _RAM_META[pid] = dict(save_meta)
                 return
             cur[pid] = save_meta
@@ -332,22 +378,17 @@ def _persist_meta_entry(root: Path, pid: str, meta: dict[str, Any], *, preserve_
             _atomic_write_bytes(mp, json.dumps(cur, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), fsync=False)
             st = mp.stat()
             with _RAM_LOCK:
+                _META_WRITE_GEN += 1
                 for k, v in cur.items():
                     if PHOTO_ID_RE.fullmatch(str(k)) and isinstance(v, dict):
-                        nw, nh = int(v.get('w') or 0), int(v.get('h') or 0)
-                        prev_rm = _RAM_META.get(k)
-                        if isinstance(prev_rm, dict):
-                            pw, ph_v = int(prev_rm.get('w') or 0), int(prev_rm.get('h') or 0)
-                            if max(pw, ph_v) > max(nw, nh):
-                                nw, nh = pw, ph_v
                         _RAM_META[k] = {
-                            'w': nw,
-                            'h': nh,
+                            'w': int(v.get('w') or 0),
+                            'h': int(v.get('h') or 0),
                             'orientation': str(v.get('orientation') or 'unknown'),
                             'bg_color': str(v.get('bg_color') or '#12151f'),
                             'taken_at': str(v.get('taken_at') or ''),
                         }
-                _META_DISK_MTIME[str(root)] = (st.st_mtime_ns, st.st_size)
+                _META_DISK_MTIME[str(root)] = (st.st_ino, st.st_mtime_ns, st.st_size)
         finally:
             with contextlib.suppress(OSError):
                 fcntl.flock(fd, fcntl.LOCK_UN)
@@ -357,6 +398,7 @@ def _persist_meta_entry(root: Path, pid: str, meta: dict[str, Any], *, preserve_
 
 
 def _prune_meta_cache(root: Path, drop_ids: set[str]) -> None:
+    global _META_WRITE_GEN
     if not drop_ids:
         return
     mp = root / 'meta_cache.json'
@@ -376,12 +418,11 @@ def _prune_meta_cache(root: Path, drop_ids: set[str]) -> None:
                         changed = True
                 if changed:
                     _atomic_write_bytes(mp, json.dumps(loaded, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), fsync=False)
-                    with contextlib.suppress(OSError):
-                        st = mp.stat()
-                        with _RAM_LOCK:
-                            for pid in drop_ids:
-                                _RAM_META.pop(pid, None)
-                            _META_DISK_MTIME[str(root)] = (st.st_mtime_ns, st.st_size)
+                    with _RAM_LOCK:
+                        _META_WRITE_GEN += 1
+                        for pid in drop_ids:
+                            _RAM_META.pop(pid, None)
+                        _META_DISK_MTIME.pop(str(root), None)
         finally:
             with contextlib.suppress(OSError):
                 fcntl.flock(fd, fcntl.LOCK_UN)
@@ -391,6 +432,7 @@ def _prune_meta_cache(root: Path, drop_ids: set[str]) -> None:
 
 
 def _clear_meta_taken_at(root: Path, pids: set[str]) -> None:
+    global _META_WRITE_GEN
     if not pids:
         return
     with _RAM_LOCK:
@@ -415,10 +457,9 @@ def _clear_meta_taken_at(root: Path, pids: set[str]) -> None:
                         changed = True
                 if changed:
                     _atomic_write_bytes(mp, json.dumps(loaded, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), fsync=False)
-                    with contextlib.suppress(OSError):
-                        st = mp.stat()
-                        with _RAM_LOCK:
-                            _META_DISK_MTIME[str(root)] = (st.st_mtime_ns, st.st_size)
+                    with _RAM_LOCK:
+                        _META_WRITE_GEN += 1
+                        _META_DISK_MTIME.pop(str(root), None)
         finally:
             with contextlib.suppress(OSError):
                 fcntl.flock(fd, fcntl.LOCK_UN)
@@ -428,14 +469,18 @@ def _clear_meta_taken_at(root: Path, pids: set[str]) -> None:
 
 
 def clear_ram_cache() -> None:
+    global _META_WRITE_GEN
     with _RAM_LOCK:
+        _META_WRITE_GEN += 1
         _RAM_DISPLAY.clear()
         _RAM_THUMB.clear()
         _RAM_META.clear()
         _META_DISK_MTIME.clear()
+        _RAM_INDEX_SIG.clear()
     with _META_PROBE_COND:
         _META_PROBE_BATCH.clear()
         _META_PROBE_FAILED.clear()
+    _reset_bg_nas_backoff()
 
 
 def ram_cache_stats() -> dict[str, int]:
@@ -814,6 +859,7 @@ def _set_sync_state(home_state: Path | None = None, **updates: Any) -> None:
 def list_library(home_state: Path | None = None, *, redact_nas: bool = True) -> dict[str, Any]:
     root = photos_root(home_state)
     _sync_meta_cache_from_disk(root)
+    _sync_ram_cache_with_index(root)
     data = _read_index_unlocked(root)
     counts: dict[str, int] = {}
     for p in data['photos']:
@@ -837,6 +883,7 @@ def list_playback(home_state: Path | None = None, *, album_override: str = '') -
     """Return playback-ready visible photos, albums, settings and rev for the device screen."""
     root = photos_root(home_state)
     _sync_meta_cache_from_disk(root)
+    _sync_ram_cache_with_index(root)
     data = _read_index_unlocked(root)
     settings = data['settings']
     target = album_override.strip() if album_override else settings['active_album']
@@ -1027,6 +1074,9 @@ def _probe_webp_header_dims(head_bytes: bytes) -> tuple[int, int] | None:
         return None
     chunk = head_bytes[12:16]
     if chunk == b'VP8X':
+        # RFC 9649: EXIF chunk sits after bitstream (past 128 KB). Defer to full decode if EXIF flag (bit 3) is set.
+        if head_bytes[20] & 0x08:
+            return None
         w = int.from_bytes(head_bytes[24:27], 'little') + 1
         h = int.from_bytes(head_bytes[27:30], 'little') + 1
         return (w, h) if w > 0 and h > 0 else None
@@ -1042,6 +1092,22 @@ def _probe_webp_header_dims(head_bytes: bytes) -> tuple[int, int] | None:
     return None
 
 
+def _extract_date_from_exif_obj(exif: Any) -> str:
+    if not exif:
+        return ''
+    sub = {}
+    with contextlib.suppress(Exception):
+        sub = exif.get_ifd(0x8769) or {}
+    for val in (sub.get(36867), sub.get(36868), exif.get(36867), exif.get(36868), exif.get(306)):
+        if isinstance(val, str):
+            m = re.match(r'^(\d{4})[:\-](\d{2})[:\-](\d{2})', val.strip())
+            if m:
+                y, mo, da = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                if 1970 <= y <= 2100 and 1 <= mo <= 12 and 1 <= da <= 31:
+                    return f'{y:04d}-{mo:02d}-{da:02d}'
+    return ''
+
+
 def _probe_image_header_meta(head_bytes: bytes, fallback_name: str = '') -> dict[str, Any] | None:
     """Parse upright (w, h, orientation, taken_at) from the first <=128 KB of an image without decoding pixels."""
     if not head_bytes or len(head_bytes) < 16:
@@ -1054,14 +1120,21 @@ def _probe_image_header_meta(head_bytes: bytes, fallback_name: str = '') -> dict
             with Image.open(io.BytesIO(head_bytes)) as src:
                 w, h = int(src.width or 0), int(src.height or 0)
                 fmt = (src.format or '').upper()
-                # Pillow's PngImageFile.getexif() triggers full decode on truncated streams, so skip EXIF for partial PNGs.
-                if fmt != 'PNG':
+                if fmt == 'PNG':
+                    # PngImageFile.getexif() calls load() on truncated streams, but pre-IDAT eXIf is already in src.info.
+                    raw_ex = src.info.get('exif') if isinstance(src.info, dict) else None
+                    if isinstance(raw_ex, (bytes, bytearray)) and raw_ex:
+                        with contextlib.suppress(Exception):
+                            ex = Image.Exif()
+                            ex.load(raw_ex)
+                            ori_tag = int(ex.get(274) or 1)
+                            taken_at = _extract_date_from_exif_obj(ex)
+                else:
                     with contextlib.suppress(Exception):
                         exif = src.getexif()
                         if exif:
                             ori_tag = int(exif.get(274) or 1)
-                    with contextlib.suppress(Exception):
-                        taken_at = _extract_taken_date(src)
+                            taken_at = _extract_date_from_exif_obj(exif)
         except Exception:
             w = h = 0
     if w <= 0 or h <= 0:
@@ -1220,6 +1293,7 @@ def ingest_photo_bytes(
     source: str = 'upload',
     source_key: str = '',
     pinned_local: bool = False,
+    require_existing_id: str = '',
     home_state: Path | None = None,
 ) -> dict[str, Any]:
     """Transcode and add one photo to the gallery index atomically."""
@@ -1227,8 +1301,11 @@ def ingest_photo_bytes(
     clean_name = re.sub(r'[\r\n\x00/\\]+', '_', str(filename or '').strip())[:80] or 'photo.webp'
     clean_cap = str(caption or '').strip()[:80]
     clean_sk = str(source_key or '').strip()[:320]
+    req_id = str(require_existing_id or '').strip().lower()
     # Fast quota pre-check before expensive Pillow transcoding for genuinely new local entries
     pre_data = _read_index_unlocked(root)
+    if req_id and not any(p['id'] == req_id for p in pre_data['photos']):
+        raise PhotoError('目标照片已被删除，已跳过移入本地', 404)
     already_local = bool(clean_sk and any(p.get('source_key') == clean_sk and not p.get('remote_ref') for p in pre_data['photos']))
     if not already_local:
         pre_local_cnt = sum(1 for p in pre_data['photos'] if not p.get('remote_ref'))
@@ -1244,9 +1321,10 @@ def ingest_photo_bytes(
         data = _read_index_unlocked(root)
         used = sum(int(p.get('size_bytes') or 0) for p in data['photos'] if not p.get('remote_ref'))
         local_cnt = sum(1 for p in data['photos'] if not p.get('remote_ref'))
-        if clean_sk:
+        if req_id or clean_sk:
             for existing in data['photos']:
-                if existing.get('source_key') == clean_sk:
+                matched = (existing['id'] == req_id) if req_id else (existing.get('source_key') == clean_sk)
+                if matched:
                     if not existing.get('remote_ref'):
                         if pinned_local and not existing.get('pinned_local'):
                             existing['pinned_local'] = True
@@ -1284,6 +1362,8 @@ def ingest_photo_bytes(
                     _evict_ram_ids({pid})
                     _prune_meta_cache(root, {pid})
                     return existing
+            if req_id:
+                raise PhotoError('目标照片已被删除，已跳过移入本地', 404)
         if local_cnt >= MAX_PHOTOS:
             raise PhotoError(f'相册已达上限（最多 {MAX_PHOTOS} 张），请先删除不需要的照片', 507)
         if used + total_new > MAX_TOTAL_BYTES:
@@ -1366,9 +1446,13 @@ def update_photos(ids: list[str], patch: dict[str, Any], home_state: Path | None
             if 'taken_at' in patch:
                 raw_t = str(patch.get('taken_at') or '').strip()[:16]
                 if not raw_t:
+                    with _RAM_LOCK:
+                        rm_taken = str((_RAM_META.get(p['id']) or {}).get('taken_at') or '')
+                    had_taken = bool(p.get('taken_at') or (p.get('remote_ref') and rm_taken))
                     p['taken_at'] = ''
-                    p['taken_at_cleared'] = True
-                    cleared_taken_ids.add(p['id'])
+                    if had_taken or patch.get('clear_taken_at'):
+                        p['taken_at_cleared'] = True
+                        cleared_taken_ids.add(p['id'])
                 else:
                     norm_t = raw_t.replace('/', '-').replace('.', '-')
                     m_d = re.fullmatch(r'(\d{4})-(\d{1,2})(?:-(\d{1,2}))?', norm_t)
@@ -1804,6 +1888,9 @@ def _webdav_propfind(url: str, nas: dict[str, Any], timeout: float = 12.0) -> li
         name = cur_norm.rsplit('/', 1)[-1]
         if not name or name.startswith('.'):
             continue
+        low_nm = name.lower()
+        if low_nm in _SMB_SKIP_DIRS or low_nm in ('thumbs.db', '.@__thumb'):
+            continue
         if is_dir and not full_u.endswith('/'):
             full_u += '/'
         items.append((full_u, is_dir, name))
@@ -1919,6 +2006,7 @@ def _smb_scan_dir(
         except Exception:
             if depth == 0:
                 raise
+            _SCAN_TRUNCATED.value = True
             continue
         for entry in entries:
             name = str(getattr(entry, 'name', '') or '').strip()
@@ -1951,7 +2039,7 @@ def _smb_scan_dir(
                     _SCAN_TRUNCATED.value = True
                     break
     found.sort(key=lambda it: it[1].lower())
-    if len(found) > max_items:
+    if queue or len(found) > max_items:
         _SCAN_TRUNCATED.value = True
     return found[:max_items], top_dir_cnt
 
@@ -2035,7 +2123,14 @@ def _smb_pool_read(unc_path: str, nas: dict[str, Any], timeout: float = 12.0, *,
                 return raw
             except Exception as exc:
                 _clear_smb_pool_locked_io()
-                if attempt == 0 and not isinstance(exc, (PhotoError, FileNotFoundError, PermissionError)):
+                st_code = _smb_nt_status(exc)
+                low_err = str(exc).lower()
+                no_retry = (
+                    isinstance(exc, (PhotoError, FileNotFoundError, PermissionError, TimeoutError, socket.timeout, ConnectionRefusedError))
+                    or st_code in (0xC000006D, 0xC000006E, 0xC0000072, 0xC0000022, 0xC00000CC, 0xC0000034, 0xC000003A)
+                    or any(k in low_err for k in ('logon_failure', 'access_denied', 'bad_network_name', 'object_name_not_found', 'timed out', 'timeout', 'connection refused'))
+                )
+                if attempt == 0 and not no_retry:
                     continue
                 raise _smb_friendly_error(exc, share) from None
     raise PhotoError('无法从 SMB 读取照片', 502)
@@ -2132,9 +2227,10 @@ def _fetch_remote_into_ram(
         thumb_etag = f'"rt-{pid}-{len(thumb_bytes):x}"'
         with _RAM_LOCK:
             if len(_RAM_META) > MAX_STREAM_PHOTOS + 200:
-                _RAM_META.clear()
+                for k in list(_RAM_META.keys())[:200]:
+                    _RAM_META.pop(k, None)
             prev_m = _RAM_META.get(pid)
-            if not want_display and isinstance(prev_m, dict):
+            if not want_display and isinstance(prev_m, dict) and prev_m.get('orientation') == ori:
                 pw, ph_v = int(prev_m.get('w') or 0), int(prev_m.get('h') or 0)
                 if max(pw, ph_v) > max(w, h):
                     meta['w'] = pw
@@ -2152,6 +2248,7 @@ def _fetch_remote_into_ram(
                     _RAM_THUMB.popitem(last=False)
         if root is not None:
             _persist_meta_entry(root, pid, meta, preserve_larger_dims=(not want_display))
+        _reset_bg_nas_backoff()
         if want_display:
             return disp_bytes, disp_etag, meta
         return thumb_bytes, thumb_etag, meta
@@ -2237,9 +2334,11 @@ def _probe_remote_meta_once(pid: str, photo_rec: dict[str, Any], nas: dict[str, 
         if isinstance(prev, dict) and prev.get('orientation') in ('landscape', 'portrait', 'square'):
             return dict(prev)
         if len(_RAM_META) > MAX_STREAM_PHOTOS + 200:
-            _RAM_META.clear()
+            for k in list(_RAM_META.keys())[:200]:
+                _RAM_META.pop(k, None)
         _RAM_META[pid] = dict(probed)
     _persist_meta_entry(root, pid, probed, preserve_larger_dims=True)
+    _reset_bg_nas_backoff()
     return probed
 
 
@@ -2250,9 +2349,14 @@ def _meta_probe_worker_loop() -> None:
                 _META_PROBE_COND.wait(timeout=30.0)
                 if not _META_PROBE_BATCH:
                     continue
+            if _bg_nas_backoff_active():
+                _META_PROBE_BATCH.clear()
+                continue
             pid, hs = _META_PROBE_BATCH.pop(0)
         try:
             _wait_if_fg_active(2.0)
+            if _bg_nas_backoff_active():
+                continue
             root = photos_root(hs)
             _sync_meta_cache_from_disk(root)
             with _RAM_LOCK:
@@ -2276,10 +2380,14 @@ def _meta_probe_worker_loop() -> None:
                         _META_PROBE_FAILED.clear()
                     _META_PROBE_FAILED[pid] = time.monotonic()
         except Exception as exc:
+            tripped = _trip_bg_nas_backoff(exc)
             with _META_PROBE_COND:
-                if len(_META_PROBE_FAILED) > 1000:
-                    _META_PROBE_FAILED.clear()
-                _META_PROBE_FAILED[pid] = time.monotonic()
+                if tripped > 0:
+                    _META_PROBE_BATCH.clear()
+                else:
+                    if len(_META_PROBE_FAILED) > 1000:
+                        _META_PROBE_FAILED.clear()
+                    _META_PROBE_FAILED[pid] = time.monotonic()
             LOG.debug('Photo meta probe skipped (%s): %s', pid, exc)
         time.sleep(0.02)
 
@@ -2287,7 +2395,7 @@ def _meta_probe_worker_loop() -> None:
 def queue_meta_probe(ids: list[str], *, home_state: Path | None = None) -> int:
     """Queue lightweight <=128 KB header probes for remote photos with unknown orientation."""
     global _META_PROBE_THREAD
-    if not ids:
+    if not ids or _bg_nas_backoff_active():
         return 0
     clean: list[str] = []
     seen: set[str] = set()
@@ -2329,9 +2437,14 @@ def _prefetch_worker_loop() -> None:
                 _PREFETCH_COND.wait(timeout=30.0)
                 if not _PREFETCH_BATCH:
                     continue
+            if _bg_nas_backoff_active():
+                _PREFETCH_BATCH.clear()
+                continue
             pid, hs = _PREFETCH_BATCH.pop(0)
         try:
             _wait_if_fg_active(1.5)
+            if _bg_nas_backoff_active():
+                continue
             with _RAM_LOCK:
                 already = pid in _RAM_DISPLAY
             if already:
@@ -2343,6 +2456,9 @@ def _prefetch_worker_loop() -> None:
                 continue
             _fetch_remote_into_ram(pid, rec, data['nas'], want_display=True, root=root)
         except Exception as exc:
+            if _trip_bg_nas_backoff(exc) > 0:
+                with _PREFETCH_COND:
+                    _PREFETCH_BATCH.clear()
             LOG.debug('Photo prefetch skipped (%s): %s', pid, exc)
         time.sleep(0.03)
 
@@ -2366,6 +2482,7 @@ def prefetch_photos(
 
     root = photos_root(home_state)
     _sync_meta_cache_from_disk(root)
+    _sync_ram_cache_with_index(root)
     data = _read_index_unlocked(root)
     by_id = {p['id']: p for p in data['photos']}
     remote_ids = [pid for pid in clean_ids if pid in by_id and by_id[pid].get('remote_ref')]
@@ -2389,11 +2506,11 @@ def prefetch_photos(
             queued = queued[1:]
             for pid in warm_now:
                 try:
-                    _fetch_remote_into_ram(pid, by_id[pid], data['nas'], want_display=True, root=root)
+                    _fetch_remote_into_ram(pid, by_id[pid], data['nas'], want_display=True, root=root, foreground=True)
                     cached.append(pid)
                 except Exception as exc:
                     LOG.debug('Warm prefetch failed (%s): %s', pid, exc)
-        if queued:
+        if queued and not _bg_nas_backoff_active():
             with _PREFETCH_COND:
                 # Replace stale pending window with the latest requested lookahead batch
                 _PREFETCH_BATCH[:] = [(pid, home_state) for pid in queued[:PREFETCH_BATCH_SIZE]]
@@ -2478,7 +2595,10 @@ def save_nas_config(patch: dict[str, Any], home_state: Path | None = None) -> di
                     _assert_safe_nas_host(sp_h.hostname)
         data['nas'] = norm
         _write_index_unlocked(root, data)
-    _clear_smb_pool()
+    _clear_smb_pool_nonblocking()
+    _reset_bg_nas_backoff()
+    with _META_PROBE_COND:
+        _META_PROBE_FAILED.clear()
     return {'ok': True, 'nas': _redact_nas(norm)}
 
 
@@ -2533,6 +2653,7 @@ def _collect_webdav_images(nas: dict[str, Any], max_items: int) -> list[tuple[st
         except Exception:
             if depth == 0:
                 raise
+            _SCAN_TRUNCATED.value = True
             continue
         entries.sort(key=lambda it: (it[1], it[2].lower()))
         for item_url, is_dir, name in entries:
@@ -2928,12 +3049,16 @@ def localize_photos(ids: list[str], home_state: Path | None = None) -> dict[str,
                 source=proto,
                 source_key=sk,
                 pinned_local=True,
+                require_existing_id=pid,
                 home_state=home_state,
             )
             localized += 1
         except PhotoError as exc:
             if exc.status == 507:
                 raise
+            if exc.status == 404:
+                skipped += 1
+                continue
             failed += 1
             last_err = exc.message
         except Exception as exc:
@@ -3041,7 +3166,9 @@ def ingest_local_inbox(home_state: Path | None = None, *, min_age_sec: float = 1
                 if fp.is_symlink() or not fp.is_file():
                     continue
                 st = fp.stat()
-                if min_age_sec > 0 and (now - st.st_mtime) < min_age_sec:
+                now_f = time.time()
+                eff_ts = st.st_ctime if st.st_mtime > now_f + 1.0 else st.st_mtime
+                if min_age_sec > 0 and (now_f - eff_ts) < min_age_sec:
                     continue
                 if st.st_size < 16 or st.st_size > MAX_RAW_UPLOAD_BYTES:
                     failed += 1

@@ -575,6 +575,95 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
         ):
             self.assertIn(mk, ov_js)
 
+    @unittest.skipIf(Image is None, 'Pillow required')
+    def test_07_round2_deep_audit_regressions(self):
+        ph = _load_mod('thinksmart_photos_r75_r7', SYS_BIN / 'thinksmart_photos.py')
+
+        # 1. WebP VP8X with EXIF flag (bit 3 = 0x08) must defer to full decode (return None)
+        vp8x_exif = b'RIFF' + (1000).to_bytes(4, 'little') + b'WEBP' + b'VP8X' + (10).to_bytes(4, 'little') + bytes([0x08, 0, 0, 0]) + (999).to_bytes(3, 'little') + (799).to_bytes(3, 'little')
+        self.assertIsNone(ph._probe_webp_header_dims(vp8x_exif))
+        vp8x_plain = b'RIFF' + (1000).to_bytes(4, 'little') + b'WEBP' + b'VP8X' + (10).to_bytes(4, 'little') + bytes([0x00, 0, 0, 0]) + (999).to_bytes(3, 'little') + (799).to_bytes(3, 'little')
+        self.assertEqual(ph._probe_webp_header_dims(vp8x_plain), (1000, 800))
+
+        # 2. Truncated PNG with pre-IDAT eXIf Orientation=6 probes as upright portrait
+        png_im = Image.new('RGB', (1600, 1000), (40, 120, 180))
+        ex = png_im.getexif()
+        ex[274] = 6
+        ex[36867] = '2025:11:11 10:00:00'
+        pbuf = io.BytesIO()
+        png_im.save(pbuf, format='PNG', exif=ex.tobytes())
+        m_png_rot = ph._probe_image_header_meta(pbuf.getvalue()[:512], fallback_name='rot.png')
+        self.assertIsNotNone(m_png_rot)
+        self.assertEqual(m_png_rot['orientation'], 'portrait')
+        self.assertGreater(m_png_rot['h'], m_png_rot['w'])
+        self.assertEqual(m_png_rot['taken_at'], '2025-11-11')
+
+        # 3. _persist_meta_entry never mixes mismatched orientation dims (e.g. stale landscape dims onto upright portrait)
+        with tempfile.TemporaryDirectory() as td:
+            hs = Path(td)
+            root = ph.photos_root(hs)
+            pid = '112233445566'
+            ph._persist_meta_entry(root, pid, {'w': 1067, 'h': 800, 'orientation': 'landscape', 'bg_color': '#12151f', 'taken_at': ''})
+            ph._persist_meta_entry(root, pid, {'w': 240, 'h': 320, 'orientation': 'portrait', 'bg_color': '#201824', 'taken_at': ''}, preserve_larger_dims=True)
+            saved = json.loads((root / 'meta_cache.json').read_text(encoding='utf-8'))
+            self.assertEqual(saved[pid]['orientation'], 'portrait')
+            self.assertLess(saved[pid]['w'], saved[pid]['h'])
+
+            # 4. Empty taken_at patch on an unprobed photo without prior date does NOT permanently suppress future EXIF
+            p_raw = _make_jpeg_bytes(900, 600)
+            rec = ph.ingest_photo_bytes(p_raw, filename='nodate.jpg', home_state=hs)
+            ph.update_photos([rec['id']], {'caption': '新标题', 'taken_at': ''}, home_state=hs)
+            idx_after = ph._read_index_unlocked(root)
+            r_now = next(x for x in idx_after['photos'] if x['id'] == rec['id'])
+            self.assertFalse(r_now['taken_at_cleared'])
+            # Explicit clear of a non-empty date DOES set taken_at_cleared
+            ph.update_photos([rec['id']], {'taken_at': '2025-07-07'}, home_state=hs)
+            ph.update_photos([rec['id']], {'taken_at': ''}, home_state=hs)
+            idx_after2 = ph._read_index_unlocked(root)
+            r_now2 = next(x for x in idx_after2['photos'] if x['id'] == rec['id'])
+            self.assertTrue(r_now2['taken_at_cleared'])
+
+            # 5. localize_photos require_existing_id refuses to resurrect a concurrently deleted photo
+            with self.assertRaises(ph.PhotoError) as ctx_res:
+                ph.ingest_photo_bytes(p_raw, filename='gone.jpg', require_existing_id='deadbeefcafe', home_state=hs)
+            self.assertEqual(ctx_res.exception.status, 404)
+
+        # 6. Background NAS circuit breaker trips on 401/502 and resets cleanly
+        ph._reset_bg_nas_backoff()
+        self.assertFalse(ph._bg_nas_backoff_active())
+        self.assertGreaterEqual(ph._trip_bg_nas_backoff(ph.PhotoError('auth', 401)), 60.0)
+        self.assertTrue(ph._bg_nas_backoff_active())
+        ph._reset_bg_nas_backoff()
+        self.assertFalse(ph._bg_nas_backoff_active())
+
+        # 7. Round-2 frontend/screensaver/admin reliability markers
+        home_html = HOME_HTML.read_text(encoding='utf-8')
+        for mk in (
+            'pfAbortInflight',
+            'pfFetching',
+            'pfNeedRelayout',
+            'pfShownItems',
+            'pfMutating',
+            'pfFlushFitSave',
+            'pfResetStagePtr',
+            'pf-empty-on',
+            'd.photoCmd',
+        ):
+            self.assertIn(mk, home_html)
+        ov_js = OVERLAY_JS.read_text(encoding='utf-8')
+        for mk in (
+            'svpFetching',
+            'svpAbortInflight',
+            'svpCheckRevRefresh',
+            'svpNeedRelayout',
+            '--svp-kb-d',
+            'photoCmd:',
+        ):
+            self.assertIn(mk, ov_js)
+        adm_html = ADMIN_HTML.read_text(encoding='utf-8')
+        for mk in ('_pfThumbInflight', '_pfEditOrigDate', 'clear_taken_at'):
+            self.assertIn(mk, adm_html)
+
 
 if __name__ == '__main__':
     unittest.main()

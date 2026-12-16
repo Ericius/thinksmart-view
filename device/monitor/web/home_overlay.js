@@ -291,7 +291,7 @@
   .ts-svp-slot{position:relative;min-width:0;min-height:0;border-radius:16px;overflow:hidden;background:rgba(12,15,22,.6);box-shadow:0 12px 28px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.09)}
   .ts-svp-slot img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
   @keyframes tsSvpKb{0%{transform:scale(1)}100%{transform:scale(1.05)}}
-  #tsSaverLayer.on .ts-sv-photo.kb .ts-svp-layer.active img{animation:tsSvpKb 18s ease-out forwards}
+  #tsSaverLayer.on .ts-sv-photo.kb .ts-svp-layer.active img,#tsSaverLayer.on .ts-sv-photo.kb .ts-svp-layer.leaving img{animation:tsSvpKb var(--svp-kb-d,18s) ease-out forwards}
   #tsSaverLayer:not(.on) .ts-sv-photo img,#tsSaverLayer.blank-dim .ts-sv-photo img{animation:none!important}
   .ts-svp-scrim{position:absolute;left:0;right:0;bottom:0;height:210px;z-index:4;pointer-events:none;background:linear-gradient(180deg,rgba(0,0,0,0) 0%,rgba(0,0,0,.58) 100%)}
   .ts-svp-hud{position:absolute;left:32px;right:32px;bottom:26px;z-index:5;display:flex;align-items:flex-end;justify-content:space-between;gap:18px;pointer-events:none;transform:translate3d(var(--sv-dx,0px),var(--sv-dy,0px),0);transition:transform .65s ease}
@@ -621,11 +621,12 @@
     };
     async function pollInbox() {
       if (document.hidden || isBlankPhase()) { clearTimeout(inboxTimer); inboxTimer = 0; inboxNextDue = 0; return; }
-      if (!pluginOn('messages')) {
-        if (unreadCache.length || unreadTotal || shownMsg !== null) {
-          unreadCache = []; unreadTotal = 0; shownMsg = null;
-          card?.classList.remove('show');
-        }
+      const msgOn = pluginOn('messages');
+      if (!msgOn && (unreadCache.length || unreadTotal || shownMsg !== null)) {
+        unreadCache = []; unreadTotal = 0; shownMsg = null;
+        card?.classList.remove('show');
+      }
+      if (!msgOn && !pluginOn('photos') && !pluginOn('countdown')) {
         armInboxTimer(10000);
         return;
       }
@@ -673,20 +674,25 @@
         } else if (phSeq > lastPhotoCmdSeq) {
           lastPhotoCmdSeq = phSeq;
           const phAct = String(j?.photo_cmd_action || '');
-          if (isXZ && pluginOn('photos') && j?.photo_cmd_fresh && !document.body.classList.contains('ringing') && (phAct === 'open' || phAct === 'next' || phAct === 'prev')) {
-            if (typeof window.__tsWakeSaver === 'function') window.__tsWakeSaver();
-            closeBrightness(false);
-            forceCloseSheets();
-            if (typeof vcDismissCard === 'function') vcDismissCard();
-            if (subOpen) closeSub(true);
-            else showHome();
-            if (phAct === 'open') {
-              const sendOpenPh = () => { try { homeFrameRef?.contentWindow?.postMessage({ ts: 'home', openPhotos: true }, HOME); } catch (e) {} };
-              sendOpenPh();
-              if (!homeOk) setTimeout(sendOpenPh, 140);
+          if (isXZ && pluginOn('photos') && j?.photo_cmd_fresh && !document.body.classList.contains('ringing')) {
+            if (phAct === 'open' || phAct === 'next' || phAct === 'prev') {
+              if (typeof window.__tsWakeSaver === 'function') window.__tsWakeSaver();
+              closeBrightness(false);
+              forceCloseSheets();
+              if (typeof vcDismissCard === 'function') vcDismissCard();
+              if (subOpen) closeSub(true);
+              else showHome();
+              if (phAct === 'open') {
+                const sendOpenPh = () => { try { homeFrameRef?.contentWindow?.postMessage({ ts: 'home', openPhotos: true }, HOME); } catch (e) {} };
+                sendOpenPh();
+                if (!homeOk) setTimeout(sendOpenPh, 140);
+              }
+            } else if (phAct === 'close' || phAct === 'pause' || phAct === 'resume') {
+              try { homeFrameRef?.contentWindow?.postMessage({ ts: 'home', photoCmd: phAct }, HOME); } catch (e) {}
             }
           }
         }
+        if (!msgOn) return;
         const nextTotal = Number(j?.count) || 0;
         if (nextTotal === 0 && unreadTotal === 0 && unreadCache.length === 0 && shownMsg === null) return;
         unreadCache = Array.isArray(j?.unread) ? j.unread.slice() : [];
@@ -2807,25 +2813,30 @@
   const svpCl = $('tsSvpCl'), svpTime = $('tsSvpTime'), svpDate = $('tsSvpDate'), svpWx = $('tsSvpWx');
   const svpNt = $('tsSvpNt'), svpCap = $('tsSvpCap'), svpSub = $('tsSvpSub');
   let svpPhotos = [], svpAlbums = [], svpSlides = [], svpIdx = 0, svpSlot = 0, svpTimer = 0, svpClearT = 0, svpMetaT = 0, svpGen = 0, svpStep = 0, svpActive = false, svpRetryAfter = 0;
-  let svpLoading = false, svpLoadStartedAt = 0, svpLastAdvanceAt = 0;
+  let svpLoading = false, svpFetching = false, svpLoadStartedAt = 0, svpLastAdvanceAt = 0, svpLoadedAt = 0, svpRev = 0, svpNeedRelayout = false;
   let svpCfg = { interval: 15, order: 'shuffle', fit_mode: 'collage', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
   const svpInflightImgs = new Set();
+  const svpAbortInflight = () => {
+    for (const abort of Array.from(svpInflightImgs)) {
+      try { abort(); } catch (_) {}
+    }
+    svpInflightImgs.clear();
+  };
   const svpUrl = p => {
     const id = (p && typeof p === 'object') ? p.id : p;
     const base = `${HOME}/api/home/photos/file/${encodeURIComponent(id)}`;
     return (p && typeof p === 'object' && !p.remote && p.size_bytes) ? `${base}?v=${encodeURIComponent(p.size_bytes)}` : base;
   };
-  const svpPreload = (url, timeoutMs = 18000) => new Promise(res => {
+  const svpPreload = (url, timeoutMs = 18000, track = true) => new Promise(res => {
     const im = new Image();
     let done = false;
-    svpInflightImgs.add(im);
     const fin = ok => {
       if (done) return;
       done = true;
       clearTimeout(tid);
       im.onload = null;
       im.onerror = null;
-      svpInflightImgs.delete(im);
+      if (track) svpInflightImgs.delete(abortFn);
       if (!ok) {
         try { im.src = ''; } catch (_) {}
         res({ ok: false, w: 0, h: 0 });
@@ -2833,6 +2844,8 @@
         res({ ok: true, w: im.naturalWidth || 0, h: im.naturalHeight || 0 });
       }
     };
+    const abortFn = () => fin(false);
+    if (track) svpInflightImgs.add(abortFn);
     const tid = setTimeout(() => fin(false), timeoutMs);
     im.onload = () => fin(true);
     im.onerror = () => fin(false);
@@ -2904,7 +2917,7 @@
     }
     svpSlides = svpSlides.slice(0, svpIdx + 1).concat(svpPairList(remPhotos));
   }
-  async function svpPrefetch(startIdx, waitFirst = false, followUp = true) {
+  async function svpPrefetch(startIdx, waitFirst = false, followUpsLeft = 2) {
     const ids = svpCollectRemoteIds(startIdx, 24);
     if (!ids.length) return;
     const ctl = new AbortController();
@@ -2931,10 +2944,11 @@
         }
         if (oriChanged) svpRebuildFutureSlides();
       }
-      if (followUp && svpActive && saverShown && svPhase === 'saver' && d && Number(d.unknown_count) > 0 && !svpMetaT) {
+      const remFollow = typeof followUpsLeft === 'number' ? followUpsLeft : (followUpsLeft ? 2 : 0);
+      if (remFollow > 0 && svpActive && saverShown && svPhase === 'saver' && d && Number(d.unknown_count) > 0 && !svpMetaT) {
         svpMetaT = setTimeout(() => {
           svpMetaT = 0;
-          if (svpActive && saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim')) svpPrefetch(svpIdx + 1, false, false);
+          if (svpActive && saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim')) svpPrefetch(svpIdx + 1, false, remFollow - 1);
         }, 2600);
       }
     } catch (_) {
@@ -2957,12 +2971,21 @@
     clearTimeout(svpClearT); svpClearT = 0;
     clearTimeout(svpMetaT); svpMetaT = 0;
     svpLoading = false;
+    svpFetching = false;
     svpGen++;
     svpActive = false;
     svpRetryAfter = 0;
+    svpAbortInflight();
     if (clearDom) {
+      svpSlides = [];
+      svpLastAdvanceAt = 0;
+      svpNeedRelayout = false;
       svpClearLayer(svpA);
       svpClearLayer(svpB);
+    } else {
+      for (const lay of [svpA, svpB]) {
+        if (lay && lay.classList.contains('leaving')) svpClearLayer(lay);
+      }
     }
   }
   function svpUpdateHud(d) {
@@ -2986,15 +3009,15 @@
       svpSlides = svpBuildSlides();
       index = 0;
     }
-    svEl.classList.add('has-photos');
     if (svPhotoBox) svPhotoBox.classList.toggle('kb', !!svpCfg.ken_burns);
     svpIdx = ((index % svpSlides.length) + svpSlides.length) % svpSlides.length;
     const sl = svpSlides[svpIdx], gen = ++svpGen;
+    svpAbortInflight();
     svpLoading = true;
     svpLoadStartedAt = Date.now();
     try {
       const urls = sl.items.map(p => svpUrl(p));
-      const resList = await Promise.all(urls.map(u => svpPreload(u, 18000)));
+      const resList = await Promise.all(urls.map(u => svpPreload(u, 18000, true)));
       if (gen !== svpGen || !saverShown || svStyleNow() !== 'photo' || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) return;
       let learnedOri = false;
       resList.forEach((lr, i) => {
@@ -3017,6 +3040,7 @@
         }
         return;
       }
+      svEl.classList.add('has-photos');
       const ns = svpSlot ? 0 : 1, inEl = ns ? svpB : svpA, outEl = ns ? svpA : svpB;
       const bgc = okPairs[0].p.bg_color || '#10131c';
       const port = root.classList.contains('ts-portrait');
@@ -3038,18 +3062,20 @@
         inEl.innerHTML = `<div class="ts-svp-bg" style="${svpBgCss(bgc)}"></div>`
           + `<div class="ts-svp-single"><img src="${nEsc(okPairs[0].u)}" alt=""></div>`;
       }
+      const kbDur = Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) + 3;
       inEl.className = 'ts-svp-layer';
+      inEl.style.setProperty('--svp-kb-d', `${kbDur}s`);
       void inEl.offsetWidth;
       inEl.classList.add('active');
       outEl.className = 'ts-svp-layer leaving';
       clearTimeout(svpClearT);
-      svpClearT = setTimeout(() => { svpClearT = 0; if (gen === svpGen && outEl) svpClearLayer(outEl); }, 950);
+      svpClearT = setTimeout(() => { svpClearT = 0; if (outEl && !outEl.classList.contains('active')) svpClearLayer(outEl); }, 950);
       svpSlot = ns;
       svpLastAdvanceAt = Date.now();
       if (svpCap && svpSub) {
         if (svpCfg.show_caption) {
           const shownItems = okPairs.map(x => x.p);
-          const caps = shownItems.map(p => (p.caption || '').trim()).filter(Boolean);
+          const caps = Array.from(new Set(shownItems.map(p => (p.caption || '').trim()).filter(Boolean)));
           const dates = shownItems.map(p => (p.taken_at || '').trim()).filter(Boolean);
           const alb = svpAlbums.find(a => a.id === shownItems[0].album);
           const parts = [];
@@ -3067,8 +3093,8 @@
       }
       svpStep++;
       if (svpSlides.length > 1) {
-        if (svpStep === 1 || svpStep % 2 === 0) svpPrefetch(svpIdx + 1, false, true);
-        svpSlides[(svpIdx + 1) % svpSlides.length].items.forEach(p => { if (!p.remote) svpPreload(svpUrl(p), 12000); });
+        if (svpStep === 1 || svpStep % 2 === 0) svpPrefetch(svpIdx + 1, false, 2);
+        svpSlides[(svpIdx + 1) % svpSlides.length].items.forEach(p => { if (!p.remote) svpPreload(svpUrl(p), 12000, false); });
       }
       if (svpSlides.length > 1 && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
         svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000);
@@ -3084,15 +3110,21 @@
       return;
     }
     if (!forceReload && svpActive && svpSlides.length) {
-      svEl.classList.add('has-photos');
       svpUpdateHud(new Date());
-      if (!svpTimer && svpSlides.length > 1 && svPhase === 'saver' && !svEl.classList.contains('blank-dim')) {
+      if (svpNeedRelayout) {
+        svpNeedRelayout = false;
+        svpSlides = svpBuildSlides();
+        svpShow(0);
+        return;
+      }
+      if (!svpTimer && !svpLoading && !svpFetching && svpSlides.length > 1 && svPhase === 'saver' && !svEl.classList.contains('blank-dim')) {
         svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000);
       }
       return;
     }
     if (forceReload) svpRetryAfter = 0;
     svpActive = true;
+    svpFetching = true;
     const gen = ++svpGen;
     const ctl = new AbortController();
     const to = setTimeout(() => ctl.abort(), 12000);
@@ -3105,17 +3137,20 @@
       const d = await r.json();
       if (gen !== svpGen) return;
       if (!d || !d.ok) { svpActive = false; svpRetryAfter = Date.now() + 15000; return; }
+      svpRev = Number(d.rev) || svpRev;
+      svpLoadedAt = Date.now();
+      svpNeedRelayout = false;
       svpPhotos = Array.isArray(d.photos) ? d.photos : [];
       svpAlbums = Array.isArray(d.albums) ? d.albums : [];
       if (d.settings && typeof d.settings === 'object') svpCfg = Object.assign(svpCfg, d.settings);
       svpSlides = svpBuildSlides();
       svpStep = 0;
       if (!saverShown || svStyleNow() !== 'photo' || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) { svpActive = false; return; }
-      if (svpPhotos.some(p => p.remote)) svpPrefetch(0, false, true);
+      if (svpPhotos.some(p => p.remote)) svpPrefetch(0, false, 2);
       svpUpdateHud(new Date());
       if (svpSlides.length) {
         svpRetryAfter = 0;
-        svEl.classList.add('has-photos');
+        svpFetching = false;
         svpShow(0);
       } else {
         svpActive = false;
@@ -3124,6 +3159,40 @@
       }
     } catch (_) {
       if (gen === svpGen) { svpActive = false; svpRetryAfter = Date.now() + 15000; }
+    } finally {
+      clearTimeout(to);
+      if (gen === svpGen) svpFetching = false;
+    }
+  }
+  async function svpCheckRevRefresh() {
+    if (!svpActive || svpFetching || !saverShown || svStyleNow() !== 'photo' || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) return;
+    svpLoadedAt = Date.now();
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const r = await fetch(`${HOME}/api/home/photos`, { cache: 'no-store', signal: ctl.signal });
+      if (!r || !r.ok || typeof r.json !== 'function') return;
+      const d = await r.json();
+      if (!d || !d.ok || !svpActive || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) return;
+      const newRev = Number(d.rev) || 0;
+      if (newRev && newRev !== svpRev) {
+        svpRev = newRev;
+        const curPid = svpSlides[svpIdx]?.items?.[0]?.id || '';
+        svpPhotos = Array.isArray(d.photos) ? d.photos : [];
+        svpAlbums = Array.isArray(d.albums) ? d.albums : [];
+        if (d.settings && typeof d.settings === 'object') svpCfg = Object.assign(svpCfg, d.settings);
+        svpSlides = svpBuildSlides();
+        if (!svpSlides.length) {
+          svpStop(true);
+          svEl.classList.remove('has-photos');
+          svpRetryAfter = Date.now() + 30000;
+          return;
+        }
+        const kept = curPid ? svpSlides.findIndex(sl => sl.items && sl.items.some(x => x.id === curPid)) : -1;
+        svpIdx = kept >= 0 ? kept : 0;
+        if (svpPhotos.some(p => p.remote)) svpPrefetch(svpIdx, false, 2);
+      }
+    } catch (_) {
     } finally {
       clearTimeout(to);
     }
@@ -3222,18 +3291,20 @@
     if (sty === 'photo') {
       svpUpdateHud(d);
       if (saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim')) {
-        if (snap || (!svpActive && Date.now() >= svpRetryAfter)) {
+        if (snap || (!svpActive && !svpFetching && Date.now() >= svpRetryAfter)) {
           svpStart(snap);
-        } else if (svpActive && svpSlides.length > 1 && !document.hidden) {
+        } else if (svpActive && !svpFetching && svpSlides.length > 1 && !document.hidden) {
           const ivMs = Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000;
           const nowMs = Date.now();
           if (svpLoading && svpLoadStartedAt && (nowMs - svpLoadStartedAt) > 25000) {
             svpLoading = false;
+            svpAbortInflight();
             svpShow(svpIdx + 1);
           } else if (!svpTimer && !svpLoading) {
             if (svpLastAdvanceAt && (nowMs - svpLastAdvanceAt) >= ivMs) svpShow(svpIdx + 1);
             else svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, ivMs);
           }
+          if (svpLoadedAt && (nowMs - svpLoadedAt) >= 300000) svpCheckRevRefresh();
         }
       }
     }
@@ -3373,9 +3444,16 @@
   window.__tsSaverTurn = () => {
     if (!saverShown) return;
     if (svStyleNow() === 'photo' && svpPhotos.length) {
-      svpSlides = svpBuildSlides();
-      svpShow(0);
-      svRenderClock(false);
+      if (svPhase === 'saver' && !svEl.classList.contains('blank-dim')) {
+        svpNeedRelayout = false;
+        svpActive = true;
+        svpSlides = svpBuildSlides();
+        svpShow(0);
+        svRenderClock(false);
+      } else {
+        svpNeedRelayout = true;
+        svRenderClock(false);
+      }
     } else {
       svRenderClock(true);
     }

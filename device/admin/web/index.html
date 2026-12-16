@@ -11995,15 +11995,21 @@ $('btnMuseInboxClear')?.addEventListener('click', async e => {
 });
 
 /* ---------------- 电子相框 ---------------- */
-let _pfData = null, _pfFilterAlb = '', _pfSelIds = new Set(), _pfEditId = '', _pfNasPollT = 0, _pfNasPollFails = 0, _pfUpBusy = false;
+let _pfData = null, _pfFilterAlb = '', _pfSelIds = new Set(), _pfEditId = '', _pfEditOrigDate = '', _pfNasPollT = 0, _pfNasPollFails = 0, _pfUpBusy = false;
 let _pfDisplayDirty = false, _pfNasDirty = false;
 const _PF_PAGE_SIZE = 24;
 let _pfShownCount = _PF_PAGE_SIZE, _pfThumbTok = 0, _pfThumbQueue = [], _pfThumbActive = 0, _pfThumbObs = null;
+const _pfThumbInflight = new Set();
 function stopPfNasPoll() { if (_pfNasPollT) { clearTimeout(_pfNasPollT); _pfNasPollT = 0; } }
 function pfCancelThumbQueue() {
   _pfThumbTok++;
   _pfThumbQueue = [];
   _pfThumbActive = 0;
+  for (const rec of _pfThumbInflight) {
+    clearTimeout(rec.tid);
+    try { rec.img.onload = null; rec.img.onerror = null; rec.img.removeAttribute('src'); } catch (_) {}
+  }
+  _pfThumbInflight.clear();
   if (_pfThumbObs) { try { _pfThumbObs.disconnect(); } catch (_) {} _pfThumbObs = null; }
 }
 function pfPumpThumbQueue(tok) {
@@ -12014,7 +12020,13 @@ function pfPumpThumbQueue(tok) {
     if (!src) continue;
     img.dataset.pfLoaded = '1';
     _pfThumbActive++;
+    const rec = { img, tid: 0 };
+    let settled = false;
     const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(rec.tid);
+      _pfThumbInflight.delete(rec);
       img.onload = null;
       img.onerror = null;
       if (tok === _pfThumbTok) {
@@ -12022,6 +12034,11 @@ function pfPumpThumbQueue(tok) {
         pfPumpThumbQueue(tok);
       }
     };
+    rec.tid = setTimeout(() => {
+      try { img.onload = null; img.onerror = null; img.removeAttribute('src'); } catch (_) {}
+      done();
+    }, 15000);
+    _pfThumbInflight.add(rec);
     img.onload = done;
     img.onerror = done;
     img.src = src;
@@ -12235,7 +12252,7 @@ function pfRenderAll(silent = false) {
   pfRenderAlbumBar();
   pfRenderGrid(0);
 
-  if (!(silent && _pfDisplayDirty)) {
+  if (!_pfDisplayDirty) {
     const cfgAlb = $('pfCfgAlbum');
     if (cfgAlb) {
       cfgAlb.innerHTML = `<option value="">全部可见照片</option><option value="__fav__">仅播放精选收藏</option>${albOpts}`;
@@ -12250,7 +12267,7 @@ function pfRenderAll(silent = false) {
     if ($('pfCfgKb')) $('pfCfgKb').checked = cfg.ken_burns !== false;
   }
 
-  if (silent && _pfNasDirty) {
+  if (_pfNasDirty) {
     pfRenderNasSyncStatus(d.sync_status, d.nas || {});
   } else {
     pfRenderNasForm();
@@ -12397,11 +12414,12 @@ function pfOpenEdit(pid) {
   const p = (_pfData?.photos || []).find(x => x.id === pid);
   if (!p) return;
   _pfEditId = pid;
+  _pfEditOrigDate = p.taken_at || '';
   const pVer = (!p.remote && p.size_bytes) ? `?v=${encodeURIComponent(p.size_bytes)}` : '';
   if ($('pfEditImg')) $('pfEditImg').src = `api/photos/file/${encodeURIComponent(pid)}${pVer}`;
   if ($('pfEditCap')) $('pfEditCap').value = p.caption || '';
   if ($('pfEditAlb')) $('pfEditAlb').value = p.album || 'default';
-  if ($('pfEditDate')) $('pfEditDate').value = p.taken_at || '';
+  if ($('pfEditDate')) $('pfEditDate').value = _pfEditOrigDate;
   if ($('pfEditFav')) $('pfEditFav').checked = !!p.favorite;
   if ($('pfEditHid')) $('pfEditHid').checked = !!p.hidden;
   if ($('btnPfEditLocalize')) $('btnPfEditLocalize').hidden = !p.remote;
@@ -12548,9 +12566,13 @@ $('btnPfBatchLocalize')?.addEventListener('click', async e => {
     toast(`正在将 ${ids.length} 张照片移入本地并自动校正方向压缩…`);
   }
   try {
-    const j = await api('api/photos/localize', { method: 'POST', json: { ids }, timeout: 120000 });
-    _pfSelIds.clear(); _pfData = j; pfRenderAll();
-    toast(`已移入本地 ${j.localized || 0} 张（已自动校正方向并转为屏幕尺寸 WebP）`);
+    const batchIds = ids.slice(0, 60);
+    const j = await api('api/photos/localize', { method: 'POST', json: { ids: batchIds }, timeout: 120000 });
+    batchIds.forEach(id => _pfSelIds.delete(id));
+    _pfData = j; pfRenderAll(true);
+    const failTxt = j.failed ? `，${j.failed} 张失败` : '';
+    const remTxt = ids.length > 60 ? `（剩余 ${ids.length - 60} 张保留勾选）` : '';
+    toast(`已移入本地 ${j.localized || 0} 张${failTxt}${remTxt}`);
   } catch (err) {
     toast('移入本地失败：' + err.message);
     loadPhotos(true);
@@ -12582,16 +12604,21 @@ $('btnPfEditSave')?.addEventListener('click', async e => {
   if (!pid) return;
   const b = e.currentTarget; b.disabled = true;
   try {
+    const payload = {
+      ids: [pid],
+      caption: $('pfEditCap')?.value || '',
+      album: $('pfEditAlb')?.value || 'default',
+      favorite: !!$('pfEditFav')?.checked,
+      hidden: !!$('pfEditHid')?.checked,
+    };
+    const newDate = ($('pfEditDate')?.value || '').trim();
+    if (newDate !== _pfEditOrigDate) {
+      payload.taken_at = newDate;
+      if (!newDate && _pfEditOrigDate) payload.clear_taken_at = true;
+    }
     const j = await api('api/photos/update', {
       method: 'POST',
-      json: {
-        ids: [pid],
-        caption: $('pfEditCap')?.value || '',
-        album: $('pfEditAlb')?.value || 'default',
-        taken_at: $('pfEditDate')?.value || '',
-        favorite: !!$('pfEditFav')?.checked,
-        hidden: !!$('pfEditHid')?.checked,
-      },
+      json: payload,
     });
     _pfData = j;
     if ($('pfEditModal')) $('pfEditModal').hidden = true;

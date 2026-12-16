@@ -10051,7 +10051,7 @@ def make_app(inbox=None, countdowns=None):
         async def _nas_loop():
             await asyncio.sleep(10.0)
             did_boot_opt = False
-            last_nas_check = 0.0
+            last_nas_check = -600.0
             while True:
                 if _plg_on('photos'):
                     if not did_boot_opt:
