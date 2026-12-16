@@ -602,11 +602,19 @@ def _default_ubuntu_groups() -> tuple[set[str], set[str]]:
 
 
 def _venv_python_ok(vpy: Path, *, require_system_site: bool = False) -> tuple[bool, str]:
-    if not (vpy.is_file() and os.access(vpy, os.X_OK)):
+    try:
+        exists_exec = vpy.is_file() and os.access(vpy, os.X_OK)
+    except OSError:
+        exists_exec = False
+    if not exists_exec:
         return False, '虚拟环境不存在'
     if require_system_site:
         cfg_p = vpy.parent.parent / 'pyvenv.cfg'
-        if cfg_p.is_file():
+        try:
+            cfg_is_file = cfg_p.is_file()
+        except OSError:
+            cfg_is_file = False
+        if cfg_is_file:
             with contextlib.suppress(OSError):
                 txt = cfg_p.read_text(encoding='utf-8', errors='replace')
                 if re.search(r'^include-system-site-packages\s*=\s*false\b', txt, re.M):
@@ -663,6 +671,24 @@ def collect_deps_check(
         for pkg, label in REQUIRED_APT_SPECS
     ]
 
+    def _safe_is_file(p: Path) -> bool:
+        try:
+            return p.is_file()
+        except OSError:
+            return False
+
+    def _safe_is_dir(p: Path) -> bool:
+        try:
+            return p.is_dir()
+        except OSError:
+            return False
+
+    def _safe_exec_file(p: Path) -> bool:
+        try:
+            return p.is_file() and os.access(p, os.X_OK)
+        except OSError:
+            return False
+
     rt_items: list[dict[str, object]] = []
     addons_vpy = _resolve_path('/opt/thinksmart-addons/venv/bin/python', root_prefix)
     addons_ok, addons_note = _venv_python_ok(addons_vpy, require_system_site=True)
@@ -677,13 +703,14 @@ def collect_deps_check(
 
     cli_vpy_cur = _resolve_path('/opt/thinksmart/client/current/.venv/bin/python', root_prefix)
     cli_vpy_self = _resolve_path('/opt/thinksmart/client/1.0.0-self/.venv/bin/python', root_prefix)
-    cli_ok = (cli_vpy_cur.is_file() and os.access(cli_vpy_cur, os.X_OK)) or (
-        cli_vpy_self.is_file() and os.access(cli_vpy_self, os.X_OK)
-    )
+    cli_ok = _safe_exec_file(cli_vpy_cur) or _safe_exec_file(cli_vpy_self)
     envs_root = _resolve_path('/opt/thinksmart/envs', root_prefix)
-    has_env_pool = envs_root.is_dir() and any(
-        (d / 'bin' / 'python').is_file() for d in envs_root.iterdir() if d.is_dir()
-    )
+    has_env_pool = False
+    if _safe_is_dir(envs_root):
+        try:
+            has_env_pool = any(_safe_is_file(d / 'bin' / 'python') for d in envs_root.iterdir() if _safe_is_dir(d))
+        except OSError:
+            has_env_pool = False
     rt_items.append({
         'id': 'venv:client',
         'name': '语音客户端 .venv',
@@ -695,19 +722,19 @@ def collect_deps_check(
 
     hub_vpy = _resolve_path('/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/.venv/bin/python', root_prefix)
     hub_req = _resolve_path('/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/requirements.txt', root_prefix)
-    hub_ok = hub_vpy.is_file() and os.access(hub_vpy, os.X_OK)
+    hub_ok = _safe_exec_file(hub_vpy)
     rt_items.append({
         'id': 'venv:hub',
         'name': '小智网关 .venv',
         'desc': 'xiaozhi-hub 本地识别/对话/记忆引擎运行环境',
         'ok': hub_ok,
-        'repairable': hub_req.is_file(),
+        'repairable': _safe_is_file(hub_req),
         'optional': False,
     })
 
     existing_grps, member_grps = ubuntu_groups_fn()
     missing_grps = sorted(existing_grps - member_grps)
-    i2c_conf_ok = _resolve_path('/etc/modules-load.d/thinksmart-i2c.conf', root_prefix).is_file()
+    i2c_conf_ok = _safe_is_file(_resolve_path('/etc/modules-load.d/thinksmart-i2c.conf', root_prefix))
     grp_ok = (not missing_grps) and i2c_conf_ok
     rt_items.append({
         'id': 'hw:groups_i2c',
@@ -727,7 +754,7 @@ def collect_deps_check(
                 'id': f'prebuilt:{fname}',
                 'name': fname,
                 'desc': f'{desc} ({dst})',
-                'ok': fp.is_file(),
+                'ok': _safe_is_file(fp),
                 'repairable': True,
                 'optional': False,
             })

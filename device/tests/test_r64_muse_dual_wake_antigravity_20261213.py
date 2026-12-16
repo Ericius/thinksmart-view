@@ -1634,7 +1634,7 @@ class MuseDualWakeTests(unittest.TestCase):
                     return False
 
             async def _run():
-                with mock.patch.dict(os.environ, {'THINKSMART_MUSE_WATCH_SEC': '10'}), \
+                with mock.patch.dict(os.environ, {'THINKSMART_MUSE_WATCH_SEC': '10', 'THINKSMART_PLUGINS_FILE': str(plg_p)}), \
                      mock.patch.object(muse_bridge, 'announce_sync', side_effect=lambda text, tag='': spoken.append((text, tag)) or True):
                     fail_inbox = td_p / 'fail_inbox.json'
                     with mock.patch.dict(os.environ, {'THINKSMART_MUSE_INBOX': str(fail_inbox), 'THINKSMART_MUSE_SOCK': str(sock_p)}):

@@ -528,7 +528,9 @@ class OtaSocketAndAdminRoutesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             st_d = Path(td) / 'ota-state'
             st_d.mkdir()
-            with mock.patch.dict(os.environ, {'THINKSMART_OTA_STATE_DIR': str(st_d)}, clear=False):
+            root_d = Path(td) / 'root'
+            root_d.mkdir()
+            with mock.patch.dict(os.environ, {'THINKSMART_OTA_STATE_DIR': str(st_d), 'THINKSMART_OTA_ROOT': str(root_d)}, clear=False):
                 # OTA busy blocks starting aux jobs
                 with mock.patch.object(ctl.ota, 'load_ota_state', return_value={'busy': True, 'updated_at': int(time.time())}), \
                         mock.patch.object(ctl, '_is_job_unit_active', return_value=True), \

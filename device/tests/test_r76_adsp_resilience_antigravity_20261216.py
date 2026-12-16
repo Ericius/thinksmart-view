@@ -81,8 +81,8 @@ class AdspResilienceTests(unittest.TestCase):
 
         try:
             from thinksmart_client import web as cli_web
-        except ImportError:
-            self.skipTest('aiohttp not installed in local interpreter')
+        except (ImportError, OSError):
+            self.skipTest('client runtime deps or native libopus unavailable in this interpreter')
 
         with tempfile.TemporaryDirectory() as td:
             v2 = Path(td) / 'v2'
@@ -107,8 +107,8 @@ class AdspResilienceTests(unittest.TestCase):
     def test_03_audio_stall_circuit_breaker_degrades_and_auto_recovers(self):
         try:
             from thinksmart_client import app as cli_app
-        except ImportError:
-            self.skipTest('client runtime deps not installed in local interpreter')
+        except (ImportError, OSError):
+            self.skipTest('client runtime deps or native libopus not installed in local interpreter')
 
         class _FakeStream:
             def __init__(self, active=True):
@@ -451,7 +451,7 @@ proxy-groups:
 
         try:
             from thinksmart_client import app as cli_app, net_ctl, plugins as cli_plugins
-        except ImportError:
+        except (ImportError, OSError):
             return
 
         async def _run():

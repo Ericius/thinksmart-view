@@ -43,7 +43,7 @@ class Round4ClientAdspAndScreenTests(unittest.TestCase):
     def test_01_audio_partial_start_cleanup_and_single_worker_restart(self):
         try:
             from thinksmart_client import audio as cli_audio
-        except ImportError:
+        except (ImportError, OSError):
             self.skipTest('client runtime deps unavailable in this interpreter')
 
         closed_in: list[str] = []
@@ -139,7 +139,7 @@ class Round4ClientAdspAndScreenTests(unittest.TestCase):
 
         try:
             from thinksmart_client import app as cli_app
-        except ImportError:
+        except (ImportError, OSError):
             return
         cli = object.__new__(cli_app.Client)
         cli._audio_degraded = True
