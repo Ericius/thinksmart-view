@@ -26,6 +26,11 @@ DEFAULT_OTA_BACKUPS_DIR = '/var/backups'
 OTA_SOCK_ENV = 'THINKSMART_OTA_SOCK'
 DEFAULT_OTA_SOCK = '/run/thinksmart-ota-ctl.sock'
 OTA_CTL_SCRIPT = '/usr/local/sbin/thinksmart-ota-ctl'
+HARDWARE_CONF_ENV = 'THINKSMART_HARDWARE_CONF'
+HARDWARE_MODEL_ENV = 'THINKSMART_HARDWARE_MODEL'
+DEFAULT_HARDWARE_CONF = '/etc/thinksmart-hardware.json'
+DEFAULT_HARDWARE_MODEL = 'cd-18781y'
+_HARDWARE_MODEL_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,47}$')
 
 DEFAULT_CONFIG: dict[str, object] = {
     'repo': 'fubin0478/thinksmart-view',
@@ -50,6 +55,7 @@ _BACKUP_NAME_RE = re.compile(r'^thinksmart-ota-\d{8}-\d{6}(?:-\d+)?$')
 
 _PROTECTED_EXACT_PATHS = frozenset({
     '/etc/thinksmart-ota.json',
+    '/etc/thinksmart-hardware.json',
     '/etc/thinksmart-plugins.json',
     '/etc/thinksmart-admin-proxy.secret',
     '/usr/local/share/thinksmart-monitor/servers.json',
@@ -379,6 +385,7 @@ def build_local_status(
         'installed': inst,
         'check': check,
         'backups': bks,
+        'hardware_model': detect_hardware_model(),
         'sock_ready': bool(ota_sock_path() and os.path.exists(ota_sock_path())),
     }
 
@@ -390,19 +397,75 @@ def resolve_disk_path(remote_path: str, root_prefix: str = '') -> Path:
     return Path(root_prefix).resolve() / rp.lstrip('/')
 
 
-def collect_device_manifest(dev_dir: Path, root_prefix: str = '') -> list[dict[str, object]]:
-    """Collect the canonical 13-module ThinkSmart View manifest matching tools/sync_device.py."""
+def _normalize_hardware_model(raw: object) -> str:
+    val = str(raw or '').strip().lower()
+    return val if _HARDWARE_MODEL_RE.fullmatch(val) else ''
+
+
+def detect_hardware_model(root_prefix: str = '', *, explicit_model: str = '') -> str:
+    """Detect the active device hardware profile ('cd-18781y' 8\" View vs 'sd-x501f' 10.1\" M10)."""
+    cand = _normalize_hardware_model(explicit_model)
+    if cand:
+        return cand
+    if not root_prefix:
+        env_model = _normalize_hardware_model(os.environ.get(HARDWARE_MODEL_ENV, ''))
+        if env_model:
+            return env_model
+        conf_p = Path(os.environ.get(HARDWARE_CONF_ENV, DEFAULT_HARDWARE_CONF))
+    else:
+        conf_p = resolve_disk_path(DEFAULT_HARDWARE_CONF, root_prefix)
+    try:
+        if conf_p.is_file() and not conf_p.is_symlink():
+            raw = json.loads(conf_p.read_text(encoding='utf-8'))
+            if isinstance(raw, dict):
+                fm = _normalize_hardware_model(raw.get('model'))
+                if fm:
+                    return fm
+    except (OSError, ValueError):
+        pass
+
+    # Fallback probe for existing flashed 10.1" M10 units without /etc/thinksmart-hardware.json yet
+    sdx_markers = (
+        '/usr/local/sbin/tas5805m-apply-profile',
+        '/etc/udev/rules.d/99-sdx501f-goodix-touch.rules',
+        '/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin',
+    )
+    for mp in sdx_markers:
+        try:
+            if resolve_disk_path(mp, root_prefix).is_file():
+                return 'sd-x501f'
+        except OSError:
+            pass
+    if not root_prefix:
+        try:
+            mods_txt = Path('/proc/modules').read_text(encoding='utf-8', errors='ignore')
+            if 'snd_soc_tas5805m_sdx501f ' in mods_txt or 'panel_lenovo_blueberry_jd9365 ' in mods_txt:
+                return 'sd-x501f'
+        except OSError:
+            pass
+    return DEFAULT_HARDWARE_MODEL
+
+
+def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_model: str = '') -> list[dict[str, object]]:
+    """Collect the canonical 13-module ThinkSmart manifest plus device/hardware/<model>/ overlay."""
     items: list[dict[str, object]] = []
+    by_remote: dict[str, int] = {}
     dev_dir = Path(dev_dir)
+    _LIB_FILES_644 = frozenset({
+        'thinksmart_http.py', 'thinksmart_plugins.py', 'thinksmart_themes.py', 'thinksmart_photos.py',
+        'thinksmart_ota.py', 'thinksmart_deps.py', 'thinksmart_tz.py', 'thinksmart_muse_policy.py',
+        'thinksmart_subsonic.py', 'thinksmart_fnmusic.py', 'thinksmart_smb_music.py',
+        'thinksmart_smb_vendor.zip', 'thinksmart_wakeword.py', 'thinksmart_wakeword_pinyin.txt',
+    })
 
     def _is_junk(p: Path) -> bool:
-        return p.name == '.DS_Store' or p.name.startswith('._')
+        return p.name == '.DS_Store' or p.name.startswith('._') or '.sync-conflict-' in p.name
 
     def add_file(mod: str, lp: Path, rp: str, owner: str = 'root', mode: int = 0o644) -> None:
         if _is_junk(lp) or not lp.is_file() or is_protected_user_path(rp):
             return
         data = lp.read_bytes()
-        items.append({
+        entry = {
             'module': mod,
             'local_path': str(lp),
             'remote_path': rp,
@@ -410,7 +473,13 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '') -> list[dict[s
             'owner': owner,
             'mode': mode,
             'sha256': hashlib.sha256(data).hexdigest(),
-        })
+        }
+        prev_idx = by_remote.get(rp)
+        if prev_idx is not None:
+            items[prev_idx] = entry
+        else:
+            by_remote[rp] = len(items)
+            items.append(entry)
 
     def add_tree(mod: str, ldir: Path, rdir: str, owner: str = 'root', skip_rel=(), skip_prefixes=()) -> None:
         if not ldir.is_dir():
@@ -532,6 +601,39 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '') -> list[dict[s
     if (dev_dir / 'tests').is_dir():
         for p in sorted((dev_dir / 'tests').glob('test_*.py')):
             add_file('tests', p, f'/opt/thinksmart-addons/{p.name}', 'root', 0o755)
+
+    hw_model = detect_hardware_model(root_prefix=root_prefix, explicit_model=hardware_model)
+    hw_dir = dev_dir / 'hardware' / hw_model
+    if hw_dir.is_dir():
+        for p in sorted(hw_dir.rglob('*')):
+            if not p.is_file() or _is_junk(p) or p.suffix in ('.pyc', '.pyo'):
+                continue
+            rel = p.relative_to(hw_dir).as_posix()
+            if rel.endswith(('.example', '.example.conf', '.example.yaml', '.example.json')) or rel == 'README.md':
+                continue
+            if rel.startswith('etc/'):
+                mode = 0o440 if rel.startswith('etc/sudoers.d/') else (0o755 if rel.startswith('etc/NetworkManager/dispatcher.d/') else 0o644)
+                add_file('configs', p, f'/{rel}', 'root', mode)
+            elif rel.startswith('systemd-system/'):
+                add_file('configs', p, f"/etc/systemd/system/{rel[len('systemd-system/'):]}", 'root', 0o644)
+            elif rel.startswith('systemd-user/'):
+                add_file('configs', p, f"/home/ubuntu/.config/systemd/user/{rel[len('systemd-user/'):]}", 'ubuntu', 0o644)
+            elif rel.startswith('user-wireplumber/'):
+                add_file('configs', p, f"/home/ubuntu/.config/wireplumber/main.lua.d/{rel[len('user-wireplumber/'):]}", 'ubuntu', 0o644)
+            elif rel.startswith('user-wireplumber-bt/'):
+                add_file('configs', p, f"/home/ubuntu/.config/wireplumber/bluetooth.lua.d/{rel[len('user-wireplumber-bt/'):]}", 'ubuntu', 0o644)
+            elif rel.startswith('user-pipewire/'):
+                add_file('configs', p, f"/home/ubuntu/.config/pipewire/{rel[len('user-pipewire/'):]}", 'ubuntu', 0o644)
+            elif rel.startswith('system/bin/'):
+                sub = rel[len('system/bin/'):]
+                mode = 0o644 if sub in _LIB_FILES_644 else 0o755
+                add_file('system', p, f'/usr/local/bin/{sub}', 'root', mode)
+            elif rel.startswith('system/sbin/'):
+                sub = rel[len('system/sbin/'):]
+                add_file('system', p, f'/usr/local/sbin/{sub}', 'root', 0o755)
+            elif rel.startswith('firmware/'):
+                sub = rel[len('firmware/'):]
+                add_file('configs', p, f'/lib/firmware/{sub}', 'root', 0o644)
 
     return items
 

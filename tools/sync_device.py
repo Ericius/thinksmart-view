@@ -67,9 +67,16 @@ def default_ssh_key() -> str:
     return ""
 
 
-def collect_module_files(selected_modules=None) -> list[dict]:
+def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y") -> list[dict]:
     """Return list of {'module', 'local_path', 'remote_path', 'owner', 'mode'} entries."""
     items = []
+    by_remote: dict[str, int] = {}
+    _lib_files_644 = frozenset({
+        "thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_themes.py", "thinksmart_photos.py",
+        "thinksmart_ota.py", "thinksmart_deps.py", "thinksmart_tz.py", "thinksmart_muse_policy.py",
+        "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py",
+        "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt",
+    })
 
     def _is_junk(p: Path) -> bool:
         """Finder files, and the copies Syncthing keeps when two computers changed the same file."""
@@ -81,14 +88,20 @@ def collect_module_files(selected_modules=None) -> list[dict]:
         if _is_junk(lp):
             return
         if lp.is_file():
-            items.append({
+            entry = {
                 "module": mod,
                 "local_path": lp,
                 "remote_path": rp,
                 "owner": owner,
                 "mode": mode,
                 "sha256": hashlib.sha256(lp.read_bytes()).hexdigest(),
-            })
+            }
+            prev_idx = by_remote.get(rp)
+            if prev_idx is not None:
+                items[prev_idx] = entry
+            else:
+                by_remote[rp] = len(items)
+                items.append(entry)
 
     def add_tree(mod: str, ldir: Path, rdir: str, owner: str = "root", skip_rel=(), skip_prefixes=()):
         if selected_modules and mod not in selected_modules:
@@ -216,7 +229,72 @@ def collect_module_files(selected_modules=None) -> list[dict]:
     for p in sorted((DEV_DIR / "tests").glob("test_*.py")):
         add_file("tests", p, f"/opt/thinksmart-addons/{p.name}", "root", 0o755)
 
+    # 14. hardware model overlay (e.g. device/hardware/sd-x501f/)
+    hw_norm = str(hardware_model or "cd-18781y").strip().lower()
+    if re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", hw_norm):
+        hw_dir = DEV_DIR / "hardware" / hw_norm
+        if hw_dir.is_dir():
+            for p in sorted(hw_dir.rglob("*")):
+                if not p.is_file() or _is_junk(p) or p.suffix in (".pyc", ".pyo"):
+                    continue
+                rel = p.relative_to(hw_dir).as_posix()
+                if rel.endswith((".example", ".example.conf", ".example.yaml", ".example.json")) or rel == "README.md":
+                    continue
+                if rel.startswith("etc/"):
+                    mode = 0o440 if rel.startswith("etc/sudoers.d/") else (0o755 if rel.startswith("etc/NetworkManager/dispatcher.d/") else 0o644)
+                    add_file("configs", p, f"/{rel}", "root", mode)
+                elif rel.startswith("systemd-system/"):
+                    add_file("configs", p, f"/etc/systemd/system/{rel[len('systemd-system/'):]}", "root", 0o644)
+                elif rel.startswith("systemd-user/"):
+                    add_file("configs", p, f"/home/ubuntu/.config/systemd/user/{rel[len('systemd-user/'):]}", "ubuntu", 0o644)
+                elif rel.startswith("user-wireplumber/"):
+                    add_file("configs", p, f"/home/ubuntu/.config/wireplumber/main.lua.d/{rel[len('user-wireplumber/'):]}", "ubuntu", 0o644)
+                elif rel.startswith("user-wireplumber-bt/"):
+                    add_file("configs", p, f"/home/ubuntu/.config/wireplumber/bluetooth.lua.d/{rel[len('user-wireplumber-bt/'):]}", "ubuntu", 0o644)
+                elif rel.startswith("user-pipewire/"):
+                    add_file("configs", p, f"/home/ubuntu/.config/pipewire/{rel[len('user-pipewire/'):]}", "ubuntu", 0o644)
+                elif rel.startswith("system/bin/"):
+                    sub = rel[len("system/bin/"):]
+                    mode = 0o644 if sub in _lib_files_644 else 0o755
+                    add_file("system", p, f"/usr/local/bin/{sub}", "root", mode)
+                elif rel.startswith("system/sbin/"):
+                    sub = rel[len("system/sbin/"):]
+                    add_file("system", p, f"/usr/local/sbin/{sub}", "root", 0o755)
+                elif rel.startswith("firmware/"):
+                    sub = rel[len("firmware/"):]
+                    add_file("configs", p, f"/lib/firmware/{sub}", "root", 0o644)
+
     return items
+
+
+def detect_remote_hardware_model(host: str, key: str, port: int = 0) -> str:
+    probe = (
+        "import json, os, re\n"
+        "def norm(v):\n"
+        "    s = str(v or '').strip().lower()\n"
+        "    return s if re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', s) else ''\n"
+        "m = ''\n"
+        "try:\n"
+        "    if os.path.isfile('/etc/thinksmart-hardware.json') and not os.path.islink('/etc/thinksmart-hardware.json'):\n"
+        "        d = json.load(open('/etc/thinksmart-hardware.json', encoding='utf-8'))\n"
+        "        if isinstance(d, dict): m = norm(d.get('model'))\n"
+        "except Exception: pass\n"
+        "if not m:\n"
+        "    for p in ('/usr/local/sbin/tas5805m-apply-profile', '/etc/udev/rules.d/99-sdx501f-goodix-touch.rules', '/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin'):\n"
+        "        if os.path.isfile(p): m = 'sd-x501f'; break\n"
+        "if not m:\n"
+        "    try:\n"
+        "        txt = open('/proc/modules', encoding='utf-8', errors='ignore').read()\n"
+        "        if 'snd_soc_tas5805m_sdx501f ' in txt or 'panel_lenovo_blueberry_jd9365 ' in txt: m = 'sd-x501f'\n"
+        "    except Exception: pass\n"
+        "print(m or 'cd-18781y')\n"
+    )
+    r = ssh_python(host, key, probe, timeout=20, port=port, sudo=False)
+    if r.returncode == 0:
+        out = r.stdout.strip().splitlines()
+        if out and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", out[-1].strip()):
+            return out[-1].strip()
+    return "cd-18781y"
 
 
 def _needs_sudo(host: str) -> bool:
@@ -1740,6 +1818,7 @@ def main():
     ap.add_argument("--port", type=int, default=DEFAULT_PORT, help="SSH port (default: THINKSMART_SSH_PORT or 22)")
     ap.add_argument("--key", default=default_ssh_key(), help="SSH private key path")
     ap.add_argument("--modules", default="", help="Comma-separated modules (default: all)")
+    ap.add_argument("--hardware", default="auto", help="Hardware overlay profile: auto, cd-18781y (8\"), sd-x501f (10.1\")")
     ap.add_argument("--diff", action="store_true", help="Show file differences between repo and device")
     ap.add_argument("--apply", action="store_true", help="Backup and sync changed files to device")
     ap.add_argument("--verify", action="store_true", help="Run diagnose-wake.sh and hygiene checks")
@@ -1748,9 +1827,27 @@ def main():
     args = ap.parse_args()
 
     mods = {m.strip() for m in args.modules.split(",") if m.strip()} or None
-    items = collect_module_files(mods)
+    hw_arg = str(args.hardware or "auto").strip().lower()
     if args.check:
-        py_paths = [it["local_path"] for it in items if it["local_path"].suffix == ".py"]
+        base_items = collect_module_files(mods, hardware_model=("cd-18781y" if hw_arg == "auto" else hw_arg))
+        py_paths = [it["local_path"] for it in base_items if it["local_path"].suffix == ".py"]
+        hw_root = DEV_DIR / "hardware"
+        if hw_root.is_dir():
+            seen_py = {p.resolve() for p in py_paths}
+            for hp in sorted(hw_root.rglob("*")):
+                if not hp.is_file() or hp.resolve() in seen_py:
+                    continue
+                if hp.suffix == ".py":
+                    py_paths.append(hp)
+                    seen_py.add(hp.resolve())
+                elif not hp.suffix and hp.parent.name in ("bin", "sbin"):
+                    try:
+                        sb = hp.open("rb").readline(128)
+                    except OSError:
+                        sb = b""
+                    if sb.startswith(b"#!") and b"python" in sb:
+                        py_paths.append(hp)
+                        seen_py.add(hp.resolve())
         lint_errs = lint_python_files(py_paths)
         policy_errs = lint_repo_policies(REPO_ROOT)
         all_check_errs = lint_errs + policy_errs
@@ -1762,6 +1859,9 @@ def main():
         print("POLICY_OK: repo policy checks passed.")
         if not args.diff and not args.apply and not args.verify:
             return
+
+    hw_model = detect_remote_hardware_model(args.host, args.key, port=args.port) if hw_arg == "auto" else hw_arg
+    items = collect_module_files(mods, hardware_model=hw_model)
 
     diffs, stale = cmd_diff(args.host, args.key, items, prune_mods=(mods if mods is not None else {"client", "hub", "monitor"}), port=args.port)
 

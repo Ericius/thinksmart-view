@@ -1,0 +1,2 @@
+SUBSYSTEM=="input", KERNEL=="event*", KERNELS=="2-005d", MODE="0660", GROUP="input", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Goodix Capacitive TouchScreen", MODE="0660", GROUP="input", TAG+="uaccess"

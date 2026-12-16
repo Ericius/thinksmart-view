@@ -656,6 +656,12 @@ def _preflight_validate_tree(dev_dir: Path) -> None:
     """Parse all Python sources and shell scripts before touching live filesystem."""
     bash_bin = shutil.which('bash')
     script_dirs = {dev_dir / 'system/bin', dev_dir / 'system/sbin', dev_dir / 'kiosk'}
+    hw_root = dev_dir / 'hardware'
+    if hw_root.is_dir():
+        for hwd in hw_root.iterdir():
+            if hwd.is_dir():
+                script_dirs.add(hwd / 'system/bin')
+                script_dirs.add(hwd / 'system/sbin')
     for p in sorted(dev_dir.rglob('*')):
         if not p.is_file() or p.name == '.DS_Store' or p.name.startswith('._') or {'.venv', '__pycache__'} & set(p.parts):
             continue
@@ -1257,8 +1263,9 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
     _preflight_validate_tree(dev_dir)
     _check_free_space(ota.resolve_disk_path('/usr/local', root_prefix))
 
-    _save_state(busy=True, state='installing', progress=45, append_log='正在比对文件差异与创建增量回滚快照…')
-    manifest = ota.collect_device_manifest(dev_dir, root_prefix=root_prefix)
+    hw_model = ota.detect_hardware_model(root_prefix=root_prefix)
+    _save_state(busy=True, state='installing', progress=45, append_log=f'机型配置：{hw_model}，正在比对文件差异与创建增量回滚快照…')
+    manifest = ota.collect_device_manifest(dev_dir, root_prefix=root_prefix, hardware_model=hw_model)
     changed: list[dict] = []
     for it in manifest:
         if ota.is_protected_user_path(str(it['remote_path'])):

@@ -5178,7 +5178,7 @@ async def handle_study(request):
                 def_p = 443 if po.scheme == "https" else 80
                 if (in_port is not None or not _local_hn(po_hn)) and (po_port or def_p) != (in_port or def_p):
                     raise web.HTTPForbidden()
-            elif po_hn not in ("127.0.0.1", "localhost", "::1") and not ((via_tunnel or allow_wan_dir) and po.scheme == "https" and po_port in (None, 443, 18443) and sfs == "same-origin"):
+            elif po_hn not in ("127.0.0.1", "localhost", "::1") and not ((via_tunnel or allow_wan_dir) and po.scheme == "https" and (po_port in (None, 443) or po_port in _load_vpn_tunnel_ports()) and sfs == "same-origin"):
                 raise web.HTTPForbidden()
     up = _up.urlsplit(STUDY_PARENT)
     headers = {k: v for k, v in request.headers.items() if k.lower() in STUDY_FWD_REQ and k.lower() not in ("host", "origin")}
@@ -5305,7 +5305,7 @@ def _msg_origin_ok(hdr_l, peer=None, allow_wan_dir: bool = False, is_top_nav: bo
         if (allow_wan_dir or in_port is not None or not _local_hn(po_hn)) and (po_port or def_p) != (in_port or def_p):
             return False
         return True
-    return ((peer is None or via_tunnel) and po_hn in ("127.0.0.1", "localhost", "::1")) or (via_tunnel and po.scheme == "https" and po_port in (None, 443, 18443) and sfs == "same-origin")
+    return ((peer is None or via_tunnel) and po_hn in ("127.0.0.1", "localhost", "::1")) or (via_tunnel and po.scheme == "https" and (po_port in (None, 443) or po_port in _load_vpn_tunnel_ports()) and sfs == "same-origin")
 
 
 _MSG_RELAY_CACHE = {"up_etag": "", "etag": "", "body": b""}
@@ -6057,6 +6057,57 @@ def _load_vpn_tunnel_nets() -> tuple:
     return _VPN_NETS_CACHE["nets"]
 
 
+_VPN_PORTS_CACHE = {"key": None, "ports": frozenset({18443})}
+
+
+def _load_vpn_tunnel_ports() -> frozenset[int]:
+    import urllib.parse as _up
+    env_ports = os.environ.get("ADMIN_VPN_TUNNEL_PORTS", "").strip()
+    env_vps = os.environ.get("ADMIN_VPS_URL", "").strip()
+    if env_ports or env_vps:
+        cache_key = ("env", env_ports, env_vps)
+        if _VPN_PORTS_CACHE["key"] == cache_key:
+            return _VPN_PORTS_CACHE["ports"]
+        raw_ports, raw_vps = env_ports, env_vps
+    else:
+        conf_p = _ADMIN_LOCAL_CONF_PATH
+        try:
+            st = conf_p.stat()
+            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = None
+        cache_key = ("file", sig)
+        if _VPN_PORTS_CACHE["key"] == cache_key:
+            return _VPN_PORTS_CACHE["ports"]
+        raw_ports, raw_vps = "", ""
+        if sig is not None:
+            with contextlib.suppress(OSError):
+                for line in conf_p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    ls = line.strip()
+                    if ls.startswith("#"):
+                        continue
+                    if "ADMIN_VPN_TUNNEL_PORTS=" in ls and not raw_ports:
+                        raw_ports = ls.split("ADMIN_VPN_TUNNEL_PORTS=", 1)[1].strip().strip('"').strip("'")
+                    elif "ADMIN_VPS_URL=" in ls and not raw_vps:
+                        raw_vps = ls.split("ADMIN_VPS_URL=", 1)[1].strip().strip('"').strip("'")
+    ports = {18443}
+    for tok in raw_ports.split(","):
+        tok = tok.strip()
+        if tok.isdigit():
+            p = int(tok)
+            if 1024 <= p <= 65535:
+                ports.add(p)
+    if raw_vps:
+        with contextlib.suppress(ValueError):
+            pu = _up.urlsplit(raw_vps)
+            if pu.scheme == "https" and pu.port and 1024 <= pu.port <= 65535:
+                ports.add(pu.port)
+    res = frozenset(ports)
+    _VPN_PORTS_CACHE["key"] = cache_key
+    _VPN_PORTS_CACHE["ports"] = res
+    return res
+
+
 def _header_values(headers, name: str) -> list[str]:
     if headers is None:
         return []
@@ -6114,7 +6165,7 @@ def _headers_match_trusted_vpn(headers, peer=None) -> bool:
         port = _up.urlsplit(f"//{eff_host}").port
     except ValueError:
         return False
-    if port != 18443:
+    if port not in _load_vpn_tunnel_ports():
         return False
     x_real_vals = [v.strip() for v in _header_values(headers, "X-Real-IP") if v.strip()]
     if len(x_real_vals) > 1:

@@ -647,6 +647,25 @@ def _vpn_tunnel_nets() -> tuple[str, ...]:
     return _DEFAULT_VPN_TUNNEL_NETS + extra
 
 
+def _vpn_tunnel_ports() -> frozenset[int]:
+    ports = {18443}
+    for tok in os.environ.get('ADMIN_VPN_TUNNEL_PORTS', '').split(','):
+        tok = tok.strip()
+        if tok.isdigit():
+            p = int(tok)
+            if 1024 <= p <= 65535:
+                ports.add(p)
+    vps_u = os.environ.get('ADMIN_VPS_URL', '').strip()
+    if vps_u:
+        try:
+            pu = urllib.parse.urlsplit(vps_u)
+            if pu.scheme == 'https' and pu.port and 1024 <= pu.port <= 65535:
+                ports.add(pu.port)
+        except ValueError:
+            pass
+    return frozenset(ports)
+
+
 _VPN_TUNNEL_NETS = _vpn_tunnel_nets()
 _LAN_URL_CACHE = {'ts': 0.0, 'val': ''}
 
@@ -802,7 +821,7 @@ def is_vpn_tunnel(request) -> bool:
         port = urllib.parse.urlsplit(f'//{host}').port
     except ValueError:
         return False
-    if port != 18443:
+    if port not in _vpn_tunnel_ports():
         return False
     x_real_vals = [v.strip() for v in _hdr_values(h, 'X-Real-IP') if v.strip()]
     if len(x_real_vals) > 1:

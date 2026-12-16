@@ -511,6 +511,78 @@ while IFS= read -r -d '' f; do
   rel="${f#"$SCRIPT_DIR/configs/user-pipewire/"}"
   install -D -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/pipewire/$rel"
 done < <(find "$SCRIPT_DIR/configs/user-pipewire" -type f -print0)
+
+# 4b. 按机型叠加 hardware/<model>/ 专属覆盖层（兼容 8 寸 CD-18781Y 与 10.1 寸 SD-X501F）
+HW_MODEL=""
+if [ -f /etc/thinksmart-hardware.json ] && [ ! -L /etc/thinksmart-hardware.json ]; then
+  HW_MODEL="$(python3 -B -c 'import json,re; d=json.load(open("/etc/thinksmart-hardware.json",encoding="utf-8")); m=str(d.get("model") or "").strip().lower() if isinstance(d,dict) else ""; print(m if re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}",m) else "")' 2>/dev/null || true)"
+fi
+if [ -z "$HW_MODEL" ]; then
+  if [ -f /usr/local/sbin/tas5805m-apply-profile ] || [ -f /etc/udev/rules.d/99-sdx501f-goodix-touch.rules ] || [ -f /lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin ] || grep -Eq '^(snd_soc_tas5805m_sdx501f|panel_lenovo_blueberry_jd9365) ' /proc/modules 2>/dev/null; then
+    HW_MODEL="sd-x501f"
+  else
+    HW_MODEL="cd-18781y"
+  fi
+fi
+HW_DIR="$SCRIPT_DIR/hardware/$HW_MODEL"
+if [ -d "$HW_DIR" ]; then
+  echo "[INFO] 应用机型硬件覆盖层: $HW_MODEL ($HW_DIR)"
+  if [ -d "$HW_DIR/etc" ]; then
+    while IFS= read -r -d '' f; do
+      rel="${f#"$HW_DIR/etc/"}"
+      [[ "$rel" == *.example* ]] && continue
+      mode=0644
+      [[ "$rel" == sudoers.d/* ]] && mode=0440
+      [[ "$rel" == NetworkManager/dispatcher.d/* ]] && mode=0755
+      install -D -m "$mode" "$f" "/etc/$rel"
+    done < <(find "$HW_DIR/etc" -type f -print0)
+  fi
+  if [ -d "$HW_DIR/systemd-system" ]; then
+    while IFS= read -r -d '' f; do
+      rel="${f#"$HW_DIR/systemd-system/"}"
+      [[ "$rel" == *.example* ]] && continue
+      install -D -m 0644 "$f" "/etc/systemd/system/$rel"
+    done < <(find "$HW_DIR/systemd-system" -type f -print0)
+  fi
+  if [ -d "$HW_DIR/systemd-user" ]; then
+    while IFS= read -r -d '' f; do
+      rel="${f#"$HW_DIR/systemd-user/"}"
+      [[ "$rel" == *.example* ]] && continue
+      install -D -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/systemd/user/$rel"
+    done < <(find "$HW_DIR/systemd-user" -type f -print0)
+  fi
+  if [ -d "$HW_DIR/user-wireplumber" ]; then
+    for f in "$HW_DIR"/user-wireplumber/*; do
+      [ -f "$f" ] && install -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/wireplumber/main.lua.d/$(basename "$f")"
+    done
+  fi
+  if [ -d "$HW_DIR/user-wireplumber-bt" ]; then
+    for f in "$HW_DIR"/user-wireplumber-bt/*; do
+      [ -f "$f" ] && install -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/wireplumber/bluetooth.lua.d/$(basename "$f")"
+    done
+  fi
+  if [ -d "$HW_DIR/user-pipewire" ]; then
+    while IFS= read -r -d '' f; do
+      rel="${f#"$HW_DIR/user-pipewire/"}"
+      install -D -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/pipewire/$rel"
+    done < <(find "$HW_DIR/user-pipewire" -type f -print0)
+  fi
+  if [ -d "$HW_DIR/system/bin" ]; then
+    for f in "$HW_DIR"/system/bin/*; do
+      [ -f "$f" ] && install -m 0755 "$f" "/usr/local/bin/$(basename "$f")"
+    done
+  fi
+  if [ -d "$HW_DIR/system/sbin" ]; then
+    for f in "$HW_DIR"/system/sbin/*; do
+      [ -f "$f" ] && install -m 0755 "$f" "/usr/local/sbin/$(basename "$f")"
+    done
+  fi
+  if [ -d "$HW_DIR/firmware" ]; then
+    for f in "$HW_DIR"/firmware/*; do
+      [ -f "$f" ] && install -D -m 0644 "$f" "/lib/firmware/$(basename "$f")"
+    done
+  fi
+fi
 chown -R ubuntu:ubuntu /home/ubuntu/.config/systemd /home/ubuntu/.config/wireplumber /home/ubuntu/.config/pipewire
 
 # 5. 状态目录与初始配置/口令（仅首次初始化）
