@@ -3139,8 +3139,19 @@
     if (!tlOpen()) return;
     const tool = $('toolPage').dataset.tool;
     if (tool === 'tide') {
-      if (!stTool.tdData) loadTideData(false);
-      else if (stTool.tdScrubMin === null) updateTideCursorDom();
+      const todayIso = tdIsoDate(0);
+      if (stTool.tdTodayIso && stTool.tdTodayIso !== todayIso) {
+        stTool.tdTodayIso = todayIso;
+        stTool.tdDate = todayIso;
+        stTool.tdScrubMin = null;
+        stTool.tdData = null;
+        tdClientCache.clear();
+        loadTideData(false);
+      } else if (!stTool.tdData) {
+        loadTideData(false);
+      } else if (stTool.tdScrubMin === null) {
+        updateTideCursorDom(true);
+      }
       return;
     }
     if (tool === 'worldclock') {
@@ -3184,7 +3195,8 @@
   };
 
   /* ---------- 潮汐预报（24h 可拖动准星曲线 · 涨落速率 · 高低潮表 · 月相 · 海边气象） ---------- */
-  let tideCfgLoading = null, tideSearchTimer = 0, tideFetchSeq = 0, tideDragRaf = 0, tideRt = null;
+  let tideCfgLoading = null, tideSearchTimer = 0, tideFetchSeq = 0, tideSearchSeq = 0, tideDragRaf = 0, tideRt = null;
+  const tdClientCache = new Map(); // "sid|date" -> { at, data }
 
   function tdIsoDate(offsetDays = 0) {
     const d = new Date();
@@ -3195,11 +3207,13 @@
   function tdDayList() {
     const wks = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
     const out = [];
-    for (let i = -1; i <= 5; i++) {
+    // QWeather /v7/ocean/tide covers today through +9 days; show today + next 6 days (all 7 live)
+    for (let i = 0; i <= 6; i++) {
       const d = new Date();
       d.setDate(d.getDate() + i);
       const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      out.push({ iso, day: d.getDate(), lbl: i === 0 ? '今天' : (i === -1 ? '昨天' : wks[d.getDay()]), past: i < 0 });
+      const lbl = i === 0 ? '今天' : (i === 1 ? '明天' : (i === 2 ? '后天' : wks[d.getDay()]));
+      out.push({ iso, day: d.getDate(), lbl });
     }
     return out;
   }
@@ -3246,7 +3260,21 @@
   }
 
   async function loadTideData(force = false) {
-    if (!stTool.tdDate) stTool.tdDate = tdIsoDate(0);
+    const todayIso = tdIsoDate(0);
+    stTool.tdTodayIso = todayIso;
+    if (!stTool.tdDate) stTool.tdDate = todayIso;
+    const ckey = `${stTool.tdActive}|${stTool.tdDate}`;
+    if (force) tdClientCache.delete(ckey);
+    else {
+      const hit = tdClientCache.get(ckey);
+      if (hit && (Date.now() - hit.at) < 300000) {
+        stTool.tdData = hit.data;
+        stTool.tdLoading = false;
+        stTool.tdErr = '';
+        if (tlOpen() && $('toolPage').dataset.tool === 'tide' && stTool.tdView === 'chart') renderTidePane();
+        return;
+      }
+    }
     const seq = ++tideFetchSeq;
     stTool.tdLoading = true;
     stTool.tdErr = '';
@@ -3257,6 +3285,10 @@
       if (seq !== tideFetchSeq) return;
       stTool.tdData = j;
       stTool.tdLoading = false;
+      if (j && !j.offline) {
+        if (tdClientCache.size >= 16) tdClientCache.delete(tdClientCache.keys().next().value);
+        tdClientCache.set(ckey, { at: Date.now(), data: j });
+      }
       if (tlOpen() && $('toolPage').dataset.tool === 'tide' && stTool.tdView === 'chart') renderTidePane();
     } catch (e) {
       if (seq !== tideFetchSeq) return;
@@ -3267,15 +3299,20 @@
   }
 
   async function searchTideStations(q) {
+    const sseq = ++tideSearchSeq;
     stTool.tdPickLoading = true;
     try {
       const j = await api(`/api/home/tide/stations?q=${encodeURIComponent(q || '')}`);
+      if (sseq !== tideSearchSeq) return;
       stTool.tdPickList = (j && Array.isArray(j.stations)) ? j.stations : [];
     } catch (e) {
+      if (sseq !== tideSearchSeq) return;
       stTool.tdPickList = [];
     } finally {
-      stTool.tdPickLoading = false;
-      refreshTidePickList();
+      if (sseq === tideSearchSeq) {
+        stTool.tdPickLoading = false;
+        refreshTidePickList();
+      }
     }
   }
 
@@ -3286,9 +3323,28 @@
       .sort((a, b) => a.m - b.m);
     if (pts[pts.length - 1].m < 1440) {
       const last = pts[pts.length - 1], prev = pts[Math.max(0, pts.length - 2)];
-      pts.push({ m: 1440, h: last.h + (last.h - prev.h) * 0.5 });
+      const vals = pts.map(p => p.h);
+      const loB = Math.min(...vals) - 0.15, hiB = Math.max(...vals) + 0.15;
+      const late = ((data && data.table) || []).find(x => { const tm = tdParseHm(x && x.time); return tm !== null && tm >= 23 * 60; });
+      const endH = late && Number.isFinite(Number(late.height))
+        ? Number(late.height)
+        : Math.max(loB, Math.min(hiB, last.h + (last.h - prev.h) * 0.45));
+      pts.push({ m: 1440, h: endH });
     }
     return pts;
+  }
+
+  function tdNextTideText(table, curM) {
+    const list = (Array.isArray(table) ? table : [])
+      .map(x => ({ m: tdParseHm(x && x.time), t: x && x.type, tm: x && x.time }))
+      .filter(x => x.m !== null)
+      .sort((a, b) => a.m - b.m);
+    const nxt = list.find(x => x.m > curM);
+    if (!nxt) return list.length ? '本日高低潮已全部结束' : '';
+    const diff = nxt.m - curM;
+    const hh = Math.floor(diff / 60), mm = diff % 60;
+    const dur = hh > 0 ? (mm > 0 ? `${hh}小时${mm}分` : `${hh}小时`) : `${mm}分钟`;
+    return `距下次${nxt.t === 'H' ? '满潮' : '干潮'} ${nxt.tm} 还有 ${dur}`;
   }
 
   function tdEvalAt(pts, minute) {
@@ -3540,10 +3596,10 @@
       data, g, rw, rh, s, ox, oy, avgH, wins, isOff: !!data.offline,
       vLine, hLine,
       dot: $('tdCrossDot'), topTxt: $('tdTopTxt'), botTxt: $('tdBotTxt'),
-      nowHm: $('tdNowHm'), nowH: $('tdNowH'), nowRate: $('tdNowRate'),
+      nowHm: $('tdNowHm'), nowH: $('tdNowH'), nowRate: $('tdNowRate'), nowNext: $('tdNowNext'),
       actPill: $('tdActPill'), foragePill: $('tdForagePill'), modeTip: $('tdModeTip'),
       resetBtn: $('tdResetNow'),
-      last: { min: -1, hm: '', hTxt: '', rateTxt: '', actTxt: '', actCls: '', fTxt: '', tip: '', reset: null },
+      last: { min: -1, hm: '', hTxt: '', rateTxt: '', nextTxt: '', actTxt: '', actCls: '', fTxt: '', tip: '', reset: null },
     };
     return tideRt;
   }
@@ -3576,8 +3632,16 @@
     const curEv = tdEvalAt(g.pts, curM);
     const cx = g.xOf(curM), cy = g.yOf(curEv.h);
     const bx = Math.max(g.padL + 84, Math.min(g.padL + g.plotW - 84, cx));
-    const topY = Math.max(g.padT + 4, cy - 42);
-    const botY = Math.min(g.padT + g.plotH - 36, cy + 14);
+    let topY = cy - 42, botY = cy + 14;
+    if (cy - 44 < g.padT) {
+      // Near high-tide peak: stack both pills cleanly below dot
+      topY = cy + 14;
+      botY = cy + 46;
+    } else if (cy + 44 > g.padT + g.plotH) {
+      // Near low-tide trough: stack both pills cleanly above dot
+      botY = cy - 42;
+      topY = Math.max(g.padT + 2, cy - 74);
+    }
     const px = ox + cx * s, py = oy + cy * s;
     const pbx = ox + bx * s, pTopY = oy + topY * s, pBotY = oy + botY * s;
 
@@ -3613,6 +3677,11 @@
     if (last.rateTxt !== rateFull) {
       last.rateTxt = rateFull;
       if (rt.nowRate) rt.nowRate.textContent = rateFull;
+    }
+    const nextTxt = tdNextTideText(data.table, curM);
+    if (last.nextTxt !== nextTxt) {
+      last.nextTxt = nextTxt;
+      if (rt.nowNext) rt.nowNext.textContent = nextTxt;
     }
 
     const isF = stTool.tdMode === 'forage';
@@ -3722,7 +3791,17 @@
         if (exists) {
           if (stTool.tdStations.length <= 1) { toast('至少保留 1 个潮汐站点'); return; }
           const r = await postTideConfig({ action: 'remove', id: sid });
-          if (r) { toast('已取消收藏'); refreshTidePickList(); }
+          if (r) {
+            toast('已取消收藏');
+            const stBar = $('tdStBar');
+            if (stBar) {
+              stBar.innerHTML = stTool.tdStations.map(s =>
+                `<button type="button" class="tl-subpill" data-tdst="${esc(s.id)}">${esc(s.name)}</button>`
+              ).join('') + '<button type="button" class="tl-subpill td-on" id="tdAddBtn">+ 站点</button>';
+              if ($('tdAddBtn')) bindFastPress($('tdAddBtn'), () => { stTool.tdView = 'chart'; renderTidePane(); });
+            }
+            refreshTidePickList();
+          }
         } else {
           const stObj = stTool.tdPickList.find(s => s.id === sid);
           if (!stObj) return;
@@ -3816,6 +3895,7 @@
               <span class="td-now-h num" id="tdNowH">${curEv.h.toFixed(2)}米</span>
             </div>
             <div class="td-now-rate num" id="tdNowRate">${esc(meta.dir)} ${rSign}${curEv.rate.toFixed(2)}m/h</div>
+            <div class="td-now-next num" id="tdNowNext">${esc(tdNextTideText(d.table, curM))}</div>
             <div class="td-now-tags">
               <span class="td-act-pill ${isForage ? meta.forageCls : meta.act.cls}" id="tdActPill">${esc(isForage ? meta.forage : meta.act.lbl)}</span>
               <span class="td-act-pill" id="tdForagePill">${esc(isForage ? meta.act.lbl : meta.forage)}</span>
@@ -3904,7 +3984,8 @@
       if (sid === stTool.tdActive && stTool.tdData) { renderTidePane(); return; }
       stTool.tdActive = sid;
       stTool.tdScrubMin = null;
-      stTool.tdData = null;
+      const hit = tdClientCache.get(`${sid}|${stTool.tdDate || tdIsoDate(0)}`);
+      stTool.tdData = (hit && (Date.now() - hit.at) < 300000) ? hit.data : null;
       renderTidePane();
       postTideConfig({ action: 'select', id: sid });
       loadTideData(false);
@@ -3920,7 +4001,8 @@
       if (next === stTool.tdDate) return;
       stTool.tdDate = next;
       stTool.tdScrubMin = null;
-      stTool.tdData = null;
+      const hit = tdClientCache.get(`${stTool.tdActive}|${next}`);
+      stTool.tdData = (hit && (Date.now() - hit.at) < 300000) ? hit.data : null;
       renderTidePane();
       loadTideData(false);
     });

@@ -196,13 +196,22 @@ class TideApiTests(AioHTTPTestCase):
         r304 = await self.client.get('/api/home/tide/config', headers={**h, 'If-None-Match': et})
         self.assertEqual(r304.status, 304)
 
-        # 2. Search built-in stations
+        # 2. Search built-in stations (genuine QWeather TSTA ID P2429 for 三亚)
         rs = await self.client.get('/api/home/tide/stations?q=三亚', headers=h)
         self.assertEqual(rs.status, 200)
         js = await rs.json()
-        self.assertTrue(any(s['id'] == 'P2356' for s in js['stations']))
+        self.assertTrue(any(s['id'] == 'P2429' for s in js['stations']))
 
-        # 3. Add station with bogus lat/lon -> sanitized cleanly (falls back or empty, never NaN)
+        # 3. Legacy wrong builtin ID auto-migration (old P2525 青岛 -> genuine P2717 青岛)
+        rmig = await self.client.post('/api/home/tide/config', headers=h, json={
+            'action': 'add',
+            'station': {'id': 'P2525', 'name': '青岛', 'adm': '山东 · 青岛', 'lat': '36.06', 'lon': '120.31'},
+        })
+        self.assertEqual(rmig.status, 200)
+        jmig = await rmig.json()
+        self.assertEqual(jmig['active'], 'P2717')
+
+        # 4. Add station with bogus lat/lon -> sanitized cleanly (never NaN)
         ra = await self.client.post('/api/home/tide/config', headers=h, json={
             'action': 'add',
             'station': {'id': 'P9999', 'name': '测试港', 'adm': '测试', 'lat': 'not-a-num', 'lon': '999'},
@@ -213,8 +222,8 @@ class TideApiTests(AioHTTPTestCase):
         self.assertEqual(added['lat'], '')
         self.assertEqual(added['lon'], '')
 
-        # 4. Data endpoint falls back cleanly to offline astronomical model when no QWeather key
-        rd = await self.client.get('/api/home/tide/data?station=P2356&date=2026-12-11', headers=h)
+        # 5. Data endpoint falls back cleanly to offline astronomical model when no QWeather key
+        rd = await self.client.get('/api/home/tide/data?station=P2429&date=2026-12-11', headers=h)
         self.assertEqual(rd.status, 200)
         jd = await rd.json()
         self.assertTrue(jd['ok'])
@@ -224,9 +233,9 @@ class TideApiTests(AioHTTPTestCase):
         self.assertTrue(1 <= jd['tide_score'] <= 10)
         self.assertIn(jd['tide_kind'], ('大潮 (活汛)', '中潮', '小潮 (死汛)'))
 
-        # 5. Disable again -> 503
+        # 6. Disable again -> 503
         self._set_tide_plugin(False)
-        roff = await self.client.get('/api/home/tide/data?station=P2356&date=2026-12-11', headers=h)
+        roff = await self.client.get('/api/home/tide/data?station=P2429&date=2026-12-11', headers=h)
         self.assertEqual(roff.status, 503)
 
     async def test_03_jwt_only_qweather_negative_tide_and_table_fallback(self):
@@ -251,7 +260,7 @@ class TideApiTests(AioHTTPTestCase):
         async def _mock_get(_self, _sess, _host, _key, path, params=None):
             calls.append((path, dict(params or {})))
             if path == '/v7/ocean/tide':
-                if (params or {}).get('location') == 'P2525':
+                if (params or {}).get('location') == 'P2717':
                     # Table-only response (no tideHourly) with negative spring low tide
                     return {
                         'code': '200',
@@ -261,6 +270,16 @@ class TideApiTests(AioHTTPTestCase):
                             {'fxTime': f'{today_iso}T09:30+08:00', 'height': '3.42', 'type': 'H'},
                             {'fxTime': f'{today_iso}T15:45+08:00', 'height': '0.12', 'type': 'L'},
                             {'fxTime': f'{today_iso}T22:00+08:00', 'height': '3.10', 'type': 'H'},
+                        ],
+                    }
+                if (params or {}).get('location') == 'P2462':
+                    # Diurnal port (1 high + 1 low per day, e.g. 北海)
+                    return {
+                        'code': '200',
+                        'tideHourly': [{'fxTime': f'{today_iso}T{hr:02d}:00+08:00', 'height': str(round(1.5 + 1.2 * (hr / 24.0), 2))} for hr in range(24)],
+                        'tideTable': [
+                            {'fxTime': f'{today_iso}T09:26+08:00', 'height': '4.20', 'type': 'H'},
+                            {'fxTime': f'{today_iso}T19:24+08:00', 'height': '1.24', 'type': 'L'},
                         ],
                     }
                 return {
@@ -301,12 +320,20 @@ class TideApiTests(AioHTTPTestCase):
             self.assertEqual(jd['weather']['temp'], '9')
 
             # 3. Table-only QWeather response synthesizes 24 hourly points & preserves negative -0.18
-            rt = await self.client.get(f'/api/home/tide/data?station=P2525&date={today_iso}', headers=h)
+            rt = await self.client.get(f'/api/home/tide/data?station=P2717&date={today_iso}', headers=h)
             self.assertEqual(rt.status, 200)
             jt = await rt.json()
             self.assertFalse(jt['offline'])
             self.assertEqual(len(jt['hourly']), 24)
             self.assertLess(min(x['height'] for x in jt['hourly']), 0.0)
+
+            # 4. Diurnal port gets 24:50 interval & future date omits today's live weather
+            tomorrow_iso = (dt.datetime.now(self.home_mod._local_tz()).date() + dt.timedelta(days=1)).isoformat()
+            r_di = await self.client.get(f'/api/home/tide/data?station=P2462&date={tomorrow_iso}', headers=h)
+            self.assertEqual(r_di.status, 200)
+            j_di = await r_di.json()
+            self.assertEqual(j_di['interval'], '24:50')
+            self.assertIsNone(j_di['weather'])
         finally:
             self.home_mod.Weather._get = orig_get
 

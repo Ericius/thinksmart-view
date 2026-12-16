@@ -9244,25 +9244,46 @@ def make_app(inbox=None, countdowns=None):
     _TIDE_OFFLINE_NOCRED_TTL = 600.0
     _TIDE_WX_TTL = 900.0            # 15 min coastal weather cache
     _TIDE_STATION_TTL = 600.0       # 10 min station search cache
+    # 18 live-verified official QWeather TSTA station IDs (verified against /geo/v2/poi/lookup & /v7/ocean/tide)
     _BUILTIN_TIDE_STATIONS = [
         {'id': 'P2951', 'name': '大连', 'adm': '辽宁 · 大连', 'lat': '38.87167', 'lon': '121.67833'},
-        {'id': 'P2525', 'name': '青岛', 'adm': '山东 · 青岛', 'lat': '36.06667', 'lon': '120.31667'},
-        {'id': 'P2313', 'name': '厦门', 'adm': '福建 · 厦门', 'lat': '24.45000', 'lon': '118.06667'},
-        {'id': 'P2356', 'name': '三亚', 'adm': '海南 · 三亚', 'lat': '18.23333', 'lon': '109.50000'},
-        {'id': 'P2381', 'name': '深圳赤湾', 'adm': '广东 · 深圳', 'lat': '22.46667', 'lon': '113.88333'},
-        {'id': 'P2451', 'name': '舟山定海', 'adm': '浙江 · 舟山', 'lat': '30.00000', 'lon': '122.10000'},
-        {'id': 'P2532', 'name': '烟台', 'adm': '山东 · 烟台', 'lat': '37.55000', 'lon': '121.38333'},
-        {'id': 'P2530', 'name': '威海', 'adm': '山东 · 威海', 'lat': '37.50000', 'lon': '122.11667'},
-        {'id': 'P2558', 'name': '秦皇岛', 'adm': '河北 · 秦皇岛', 'lat': '39.91667', 'lon': '119.61667'},
-        {'id': 'P2514', 'name': '连云港', 'adm': '江苏 · 连云港', 'lat': '34.75000', 'lon': '119.45000'},
-        {'id': 'P2347', 'name': '北海', 'adm': '广西 · 北海', 'lat': '21.48333', 'lon': '109.08333'},
-        {'id': 'P2351', 'name': '海口', 'adm': '海南 · 海口', 'lat': '20.01667', 'lon': '110.28333'},
-        {'id': 'P2450', 'name': '宁波北仑', 'adm': '浙江 · 宁波', 'lat': '29.93333', 'lon': '121.85000'},
-        {'id': 'P2517', 'name': '日照', 'adm': '山东 · 日照', 'lat': '35.38333', 'lon': '119.55000'},
-        {'id': 'P2374', 'name': '珠海', 'adm': '广东 · 珠海', 'lat': '22.25000', 'lon': '113.58333'},
-        {'id': 'P2322', 'name': '福州', 'adm': '福建 · 福州', 'lat': '26.06667', 'lon': '119.30000'},
+        {'id': 'P2717', 'name': '青岛', 'adm': '山东 · 青岛', 'lat': '36.08333', 'lon': '120.3'},
+        {'id': 'P2929', 'name': '厦门', 'adm': '福建 · 厦门', 'lat': '24.44833', 'lon': '118.07'},
+        {'id': 'P2429', 'name': '三亚', 'adm': '海南 · 三亚', 'lat': '18.24517', 'lon': '109.4975'},
+        {'id': 'P2236', 'name': '深圳蛇口', 'adm': '广东 · 深圳', 'lat': '22.45', 'lon': '113.88333'},
+        {'id': 'P2411', 'name': '舟山定海', 'adm': '浙江 · 舟山', 'lat': '29.99333', 'lon': '122.03333'},
+        {'id': 'P2743', 'name': '烟台', 'adm': '山东 · 烟台', 'lat': '37.555', 'lon': '121.39167'},
+        {'id': 'P2205', 'name': '威海', 'adm': '山东 · 威海', 'lat': '37.51333', 'lon': '122.13333'},
+        {'id': 'P2454', 'name': '秦皇岛', 'adm': '河北 · 秦皇岛', 'lat': '39.90667', 'lon': '119.60333'},
+        {'id': 'P2862', 'name': '连云港', 'adm': '江苏 · 连云港', 'lat': '34.78333', 'lon': '119.43333'},
+        {'id': 'P2462', 'name': '北海', 'adm': '广西 · 北海', 'lat': '21.46667', 'lon': '109.05'},
+        {'id': 'P2944', 'name': '海口', 'adm': '海南 · 海口', 'lat': '20.025', 'lon': '110.27667'},
+        {'id': 'P2244', 'name': '宁波北仑', 'adm': '浙江 · 宁波', 'lat': '29.93442', 'lon': '121.84833'},
+        {'id': 'P2288', 'name': '日照港', 'adm': '山东 · 日照', 'lat': '35.36667', 'lon': '119.56667'},
+        {'id': 'P2304', 'name': '珠海香洲', 'adm': '广东 · 珠海', 'lat': '22.28333', 'lon': '113.58333'},
+        {'id': 'P2289', 'name': '福州马尾', 'adm': '福建 · 福州', 'lat': '25.96283', 'lon': '119.46638'},
+        {'id': 'P2761', 'name': '上海吴淞', 'adm': '上海 · 上海', 'lat': '31.38333', 'lon': '121.5'},
+        {'id': 'P2643', 'name': '天津塘沽', 'adm': '天津 · 天津', 'lat': '38.98333', 'lon': '117.78333'},
     ]
     _BUILTIN_TIDE_BY_ID = {s['id']: s for s in _BUILTIN_TIDE_STATIONS}
+    # Auto-migrate broken/mismatched builtin station IDs from earlier tide.json files
+    _LEGACY_TIDE_ID_MAP = {
+        ('P2525', '青岛'): 'P2717',
+        ('P2313', '厦门'): 'P2929',
+        ('P2356', '三亚'): 'P2429',
+        ('P2381', '深圳赤湾'): 'P2236',
+        ('P2451', '舟山定海'): 'P2411',
+        ('P2532', '烟台'): 'P2743',
+        ('P2530', '威海'): 'P2205',
+        ('P2558', '秦皇岛'): 'P2454',
+        ('P2514', '连云港'): 'P2862',
+        ('P2347', '北海'): 'P2462',
+        ('P2351', '海口'): 'P2944',
+        ('P2450', '宁波北仑'): 'P2244',
+        ('P2517', '日照'): 'P2288',
+        ('P2374', '珠海'): 'P2304',
+        ('P2322', '福州'): 'P2289',
+    }
     _DEFAULT_TIDE_CFG = {
         'version': 1,
         'active': 'P2951',
@@ -9287,8 +9308,12 @@ def make_app(inbox=None, countdowns=None):
         sid = str(raw.get('id') or '').strip()
         if not sid or not _RE_TIDE_SID.match(sid):
             return None
+        raw_name = str(raw.get('name') or '').strip()[:24]
+        migrated_id = _LEGACY_TIDE_ID_MAP.get((sid, raw_name))
+        if migrated_id and migrated_id in _BUILTIN_TIDE_BY_ID:
+            return dict(_BUILTIN_TIDE_BY_ID[migrated_id])
         fb = _BUILTIN_TIDE_BY_ID.get(sid) or {}
-        name = str(raw.get('name') or fb.get('name') or sid).strip()[:24]
+        name = raw_name or str(fb.get('name') or sid).strip()[:24]
         adm = str(raw.get('adm') or fb.get('adm') or '').strip()[:36]
         lat = _norm_tide_coord(raw.get('lat'), -90.0, 90.0) or _norm_tide_coord(fb.get('lat'), -90.0, 90.0)
         lon = _norm_tide_coord(raw.get('lon'), -180.0, 180.0) or _norm_tide_coord(fb.get('lon'), -180.0, 180.0)
@@ -9299,16 +9324,22 @@ def make_app(inbox=None, countdowns=None):
             return {'version': 1, 'active': _DEFAULT_TIDE_CFG['active'], 'stations': [dict(s) for s in _DEFAULT_TIDE_CFG['stations']]}
         stations = []
         seen = set()
+        remapped_active: dict[str, str] = {}
         for item in (raw.get('stations') if isinstance(raw.get('stations'), list) else []):
+            old_sid = str(item.get('id') or '').strip() if isinstance(item, dict) else ''
             st = _norm_tide_station(item)
-            if st and st['id'] not in seen:
-                seen.add(st['id'])
-                stations.append(st)
-                if len(stations) >= 12:
-                    break
+            if st:
+                if old_sid and old_sid != st['id']:
+                    remapped_active[old_sid] = st['id']
+                if st['id'] not in seen:
+                    seen.add(st['id'])
+                    stations.append(st)
+                    if len(stations) >= 12:
+                        break
         if not stations:
             stations = [dict(s) for s in _DEFAULT_TIDE_CFG['stations']]
         act = str(raw.get('active') or '').strip()
+        act = remapped_active.get(act, act)
         if act not in {s['id'] for s in stations}:
             act = stations[0]['id']
         return {'version': 1, 'active': act, 'stations': stations}
@@ -9445,26 +9476,40 @@ def make_app(inbox=None, countdowns=None):
         m = re.search(r'T(\d{2}:\d{2})', raw)
         return m.group(1) if m else (raw[:5] if re.match(r'^\d{2}:\d{2}', raw) else '')
 
-    def _enrich_tide_metrics(payload: dict) -> dict:
+    def _enrich_tide_metrics(payload: dict, lunar_day: int = 1) -> dict:
         hourly = payload.get('hourly') or []
         table = payload.get('table') or []
         heights = [float(x['height']) for x in hourly] + [float(x['height']) for x in table]
         h_max = max(heights) if heights else 3.0
         h_min = min(heights) if heights else 0.0
         rng = max(0.0, h_max - h_min)
-        score = max(1, min(10, int(round(rng / 0.35))))
+        # Blend lunar spring/neap cycle (lag ~2.5d after syzygy) with actual range so score matches 大潮/中潮/小潮 across all China seas
+        spring_phase = 0.5 * (1.0 + math.cos(2.0 * math.pi * (lunar_day - 2.5) / 14.765))
+        base_score = 2.0 + 7.5 * spring_phase
+        rng_adj = -1.0 if rng < 0.6 else (0.5 if rng >= 2.5 else 0.0)
+        score = max(1, min(10, int(round(base_score + rng_adj))))
         fish_stars = 3 if score >= 7 else (2 if score >= 4 else 1)
-        hi_mins = []
+        hi_mins, lo_mins = [], []
         for x in table:
-            if x.get('type') == 'H' and ':' in str(x.get('time')):
+            if ':' in str(x.get('time')):
                 with contextlib.suppress(Exception):
                     p = str(x['time']).split(':')
-                    hi_mins.append(int(p[0]) * 60 + int(p[1]))
+                    mins = int(p[0]) * 60 + int(p[1])
+                    if x.get('type') == 'H':
+                        hi_mins.append(mins)
+                    else:
+                        lo_mins.append(mins)
+        hi_mins.sort()
+        lo_mins.sort()
         interval = ''
-        if len(hi_mins) >= 2:
+        if len(hi_mins) >= 2 and hi_mins[1] > hi_mins[0]:
             diff = hi_mins[1] - hi_mins[0]
-            if diff > 0:
-                interval = f'{diff // 60:02d}:{diff % 60:02d}'
+            interval = f'{diff // 60:02d}:{diff % 60:02d}'
+        elif len(lo_mins) >= 2 and lo_mins[1] > lo_mins[0]:
+            diff = lo_mins[1] - lo_mins[0]
+            interval = f'{diff // 60:02d}:{diff % 60:02d}'
+        elif table and len(table) <= 2:
+            interval = '24:50'  # Diurnal tide port (e.g. 北海/海口/三亚/秦皇岛)
         payload['range_m'] = round(rng, 2)
         payload['tide_score'] = score
         payload['fish_stars'] = fish_stars
@@ -9580,7 +9625,8 @@ def make_app(inbox=None, countdowns=None):
             raise web.HTTPBadRequest()
         st = next((s for s in cfg['stations'] if s['id'] == sid), None) or _BUILTIN_TIDE_BY_ID.get(sid) or {'id': sid, 'name': sid, 'adm': '', 'lat': '', 'lon': ''}
         date_s = str(request.query.get('date') or '').strip()
-        today = dt.datetime.now(_local_tz()).date()
+        now_dt = dt.datetime.now(_local_tz())
+        today = now_dt.date()
         if date_s and _RE_TIDE_DATE.match(date_s):
             try:
                 day_obj = dt.date.fromisoformat(date_s)
@@ -9600,13 +9646,14 @@ def make_app(inbox=None, countdowns=None):
         cached = None if force else tide_data_cache.get(ckey)
         if cached and (now_m - cached[0]) < cached[1]:
             res_body = dict(cached[2])
-            if not res_body.get('offline') and sid in tide_wx_cache and (now_m - tide_wx_cache[sid][0]) < _TIDE_WX_TTL:
+            if day_obj == today and not res_body.get('offline') and sid in tide_wx_cache and (now_m - tide_wx_cache[sid][0]) < _TIDE_WX_TTL:
                 res_body['weather'] = tide_wx_cache[sid][1]
             return web.json_response({'ok': True, **res_body}, headers={'Cache-Control': 'no-store'})
 
         payload = None
         delta_days = (day_obj - today).days
-        if has_qw and -1 <= delta_days <= 9:
+        # QWeather /v7/ocean/tide serves today through +9 days (past dates always error)
+        if has_qw and 0 <= delta_days <= 9:
             try:
                 loc_ll = f"{st['lon']},{st['lat']}" if (st.get('lon') and st.get('lat')) else ''
 
@@ -9615,9 +9662,10 @@ def make_app(inbox=None, countdowns=None):
                     if loc_ll:
                         tasks.append(weather._get(sess, host, key, '/v7/astronomy/sun', {'location': loc_ll, 'date': date_ymd}))
                         tasks.append(weather._get(sess, host, key, '/v7/astronomy/moon', {'location': loc_ll, 'date': date_ymd}))
-                        wx_hit = None if force else tide_wx_cache.get(sid)
-                        if not wx_hit or (now_m - wx_hit[0]) >= _TIDE_WX_TTL:
-                            tasks.append(weather._get(sess, host, key, '/v7/weather/now', {'location': loc_ll, 'lang': 'zh'}))
+                        if day_obj == today:
+                            wx_hit = None if force else tide_wx_cache.get(sid)
+                            if not wx_hit or (now_m - wx_hit[0]) >= _TIDE_WX_TTL:
+                                tasks.append(weather._get(sess, host, key, '/v7/weather/now', {'location': loc_ll, 'lang': 'zh'}))
                     return await asyncio.gather(*tasks, return_exceptions=True)
 
                 app_sess = request.app.get(SESSION)
@@ -9648,24 +9696,26 @@ def make_app(inbox=None, countdowns=None):
                     jsun = results[1] if len(results) > 1 and isinstance(results[1], dict) else {}
                     jmoon = results[2] if len(results) > 2 and isinstance(results[2], dict) else {}
                     mp_list = jmoon.get('moonPhase') if isinstance(jmoon.get('moonPhase'), list) else []
-                    mp0 = mp_list[0] if mp_list and isinstance(mp_list[0], dict) else {}
+                    mp_idx = min(now_dt.hour if day_obj == today else 12, len(mp_list) - 1) if mp_list else 0
+                    mp0 = mp_list[mp_idx] if mp_list and isinstance(mp_list[mp_idx], dict) else {}
                     wx_now = None
-                    if len(results) > 3 and isinstance(results[3], dict) and isinstance(results[3].get('now'), dict):
-                        n = results[3]['now']
-                        wx_now = {
-                            'temp': str(n.get('temp') or ''),
-                            'text': str(n.get('text') or ''),
-                            'wind_dir': str(n.get('windDir') or ''),
-                            'wind_scale': str(n.get('windScale') or ''),
-                            'wind_speed': str(n.get('windSpeed') or ''),
-                            'pressure': str(n.get('pressure') or ''),
-                            'humidity': str(n.get('humidity') or ''),
-                        }
-                        if len(tide_wx_cache) >= 32:
-                            tide_wx_cache.clear()
-                        tide_wx_cache[sid] = (now_m, wx_now)
-                    elif sid in tide_wx_cache:
-                        wx_now = tide_wx_cache[sid][1]
+                    if day_obj == today:
+                        if len(results) > 3 and isinstance(results[3], dict) and isinstance(results[3].get('now'), dict):
+                            n = results[3]['now']
+                            wx_now = {
+                                'temp': str(n.get('temp') or ''),
+                                'text': str(n.get('text') or ''),
+                                'wind_dir': str(n.get('windDir') or ''),
+                                'wind_scale': str(n.get('windScale') or ''),
+                                'wind_speed': str(n.get('windSpeed') or ''),
+                                'pressure': str(n.get('pressure') or ''),
+                                'humidity': str(n.get('humidity') or ''),
+                            }
+                            if len(tide_wx_cache) >= 32:
+                                tide_wx_cache.clear()
+                            tide_wx_cache[sid] = (now_m, wx_now)
+                        elif sid in tide_wx_cache:
+                            wx_now = tide_wx_cache[sid][1]
                     payload = {
                         'hourly': hourly,
                         'table': table,
@@ -9685,7 +9735,7 @@ def make_app(inbox=None, countdowns=None):
 
         if payload is None:
             payload = _offline_tide_payload(st, day_obj, lu_info)
-        _enrich_tide_metrics(payload)
+        _enrich_tide_metrics(payload, lu_info['lunar_day'])
         res_body = {
             'station': st,
             'date': date_iso,
