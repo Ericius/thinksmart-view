@@ -2972,9 +2972,8 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
 
 <div class="tool-page" id="toolPage" data-tool="calc" tabindex="-1" aria-hidden="true" aria-label="学习工具箱">
   <div class="tl-shell">
-    <header class="tp-head tl-head" id="tlHead">
+    <header class="tp-head tl-head">
       <button class="tp-home" id="tlHome" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg><span id="tlHomeTxt">主页</span></button>
-      <span class="tl-head-title" id="tlHeadTitle">学习工具箱</span>
       <div class="tp-mode tl-tabs" id="tlTabs" role="tablist" aria-label="学习工具切换">
         <button class="tp-md on" data-tl="calc" role="tab" aria-selected="true" type="button">科学计算</button>
         <button class="tp-md" data-tl="dict" role="tab" aria-selected="false" type="button">英语词典</button>
@@ -3336,7 +3335,7 @@ function fitTags(preItems) {
   tg.innerHTML = tagItems.filter(x => x.kind !== 'jq-next' || !up.some(n => x.text.endsWith(n))).map(x => `<span class="tag ${esc(x.kind)}">${esc(x.text)}</span>`).join('');
   while (tg.lastElementChild && tg.scrollWidth > tg.clientWidth + 1) tg.lastElementChild.remove();
 }
-window.addEventListener('resize', () => { fitTags(); syncToolTabsLayout(); });
+window.addEventListener('resize', () => fitTags());
 let calRetryT = 0;
 function loadCalendar() {            // start-up and day change: back to this month, refresh "today"
   clearTimeout(calRetryT); calRetryT = 0;
@@ -3956,31 +3955,22 @@ let lastHomeThemeSig = '';
 const DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide']);
 const pluginOn = pid => (pid in pluginFlags) ? pluginFlags[pid] !== false : !DEFAULT_OFF_PLUGINS.has(pid);
 const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
-function syncToolTabsLayout() {
-  const head = $('tlHead');
-  const tabs = $('tlTabs');
-  if (!head || !tabs) return;
-  const n = enabledToolTabs().length;
-  const portrait = window.innerHeight > window.innerWidth;
-  // 竖屏超过 4 个工具或横屏超过 6 个工具时，顶栏自动开第二行铺满标签栏；若单排仍放不下则标签栏再折成两排
-  let twoRowHead = portrait ? (n >= 5) : (n >= 7);
-  head.classList.toggle('tl-head-2r', twoRowHead);
-  tabs.classList.remove('tl-tabs-2r');
-  if (!twoRowHead && n > 1 && tlOpen()) {
-    const btns = Array.from(tabs.querySelectorAll('.tp-md')).filter(b => b.offsetWidth > 0);
-    if (head.scrollWidth > head.clientWidth + 2 || tabs.scrollWidth > tabs.clientWidth + 2 || btns.some(b => b.scrollWidth > b.clientWidth + 1)) {
-      twoRowHead = true;
-      head.classList.add('tl-head-2r');
-    }
+function scrollToolTabIntoView(btn, smooth = true) {
+  const bar = $('tlTabs');
+  if (!bar || !btn || bar.scrollWidth <= bar.clientWidth + 2) return;
+  const br = bar.getBoundingClientRect();
+  const er = btn.getBoundingClientRect();
+  if (!br.width || !er.width) return;
+  const pad = 16;
+  let target = bar.scrollLeft;
+  if (er.left < br.left + pad) target -= (br.left + pad - er.left);
+  else if (er.right > br.right - pad) target += (er.right - (br.right - pad));
+  else return;
+  target = Math.max(0, Math.min(bar.scrollWidth - bar.clientWidth, Math.round(target)));
+  if (smooth && typeof bar.scrollTo === 'function') {
+    try { bar.scrollTo({ left: target, behavior: 'smooth' }); return; } catch (_) {}
   }
-  if (twoRowHead) {
-    let wrapTabs = portrait ? (n >= 7) : (n >= 9);
-    if (!wrapTabs && tlOpen()) {
-      const btns = Array.from(tabs.querySelectorAll('.tp-md')).filter(b => b.offsetWidth > 0);
-      if (tabs.scrollWidth > tabs.clientWidth + 2 || btns.some(b => b.scrollWidth > b.clientWidth + 1)) wrapTabs = true;
-    }
-    tabs.classList.toggle('tl-tabs-2r', wrapTabs);
-  }
+  bar.scrollLeft = target;
 }
 const focusEnabled = () => pluginOn('focus');
 const sleepEnabled = () => pluginOn('sleep');
@@ -4119,7 +4109,6 @@ function applyPluginUi(p) {
   if (st) { renderSide(); syncAlarmMsgBadge(); }
   renderUpNext();
   fitTags();
-  syncToolTabsLayout();
 }
 async function loadApps() {
   try { const j = await api('/apps.json'); apps = Array.isArray(j && j.apps) ? j.apps : []; } catch (e) { apps = []; }
@@ -4154,11 +4143,14 @@ function setToolTab(tab, fromTab = false) {
   p.dataset.tool = t;
   try { localStorage.setItem('ts.toolTab', t); } catch (e) {}   // 2026-12-03 Claude：底栏「工具箱」回到上次用的工具
   const bar = $('tlTabs');
+  let activeBtn = null;
   if (bar) bar.querySelectorAll('[data-tl]').forEach(b => {
     const on = b.dataset.tl === t;
     toggleCls(b, 'on', on);
     setAttr(b, 'aria-selected', on);
+    if (on) activeBtn = b;
   });
+  if (activeBtn) requestAnimationFrame(() => scrollToolTabIntoView(activeBtn, fromTab));
   if (t === 'calc') {
     if (typeof window.stopStudyTools === 'function') window.stopStudyTools();
     renderCalcUi();
@@ -4180,7 +4172,6 @@ function openToolPage(tab = 'calc') {
   const overRun = tpOpen() && $('tpage').dataset.view === 'run';
   setText($('tlHomeTxt'), overRun ? '回专注' : '主页');
   if (!p.classList.contains('show')) { p.classList.add('show'); p.setAttribute('aria-hidden', 'false'); document.body.classList.add('tl-open'); }
-  syncToolTabsLayout();
   setToolTab(tab);
   if (tValidFocus(p)) p.focus({ preventScroll: true });
 }
@@ -6170,11 +6161,37 @@ if ($('mdCalc')) bindFastPress($('mdCalc'), () => openToolPage('calc'));
 bindFastPress($('mdSleep'), () => { if ($('tpage').dataset.mode === 'sleep' && sleepNow()) { openTimerPage('night'); return; } setTpMode('sleep'); renderTpage(); });
 if ($('trCalcBtn')) bindFastPress($('trCalcBtn'), () => openToolPage('calc'));
 if ($('tlHome')) bindFastPress($('tlHome'), closeToolPage);
-if ($('tlTabs')) $('tlTabs').addEventListener('pointerdown', e => {
-  if (e.button && e.button !== 0) return;
-  const b = e.target.closest('[data-tl]');
-  if (b) { e.preventDefault(); setToolTab(b.dataset.tl, true); }
-});
+if ($('tlTabs')) {
+  const tlBar = $('tlTabs');
+  let tlDrag = null, tlDragSkipUntil = 0;
+  tlBar.addEventListener('pointerdown', e => {
+    if (e.button && e.button !== 0) return;
+    if (e.pointerType === 'mouse' && tlBar.scrollWidth > tlBar.clientWidth + 2) {
+      tlDrag = { id: e.pointerId, x0: e.clientX, sl0: tlBar.scrollLeft, moved: false };
+    }
+  });
+  tlBar.addEventListener('pointermove', e => {
+    if (!tlDrag || e.pointerId !== tlDrag.id) return;
+    const dx = e.clientX - tlDrag.x0;
+    if (!tlDrag.moved && Math.abs(dx) >= 8) {
+      tlDrag.moved = true;
+      try { tlBar.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    if (tlDrag.moved) tlBar.scrollLeft = tlDrag.sl0 - dx;
+  });
+  const endTlDrag = e => {
+    if (!tlDrag || e.pointerId !== tlDrag.id) return;
+    if (tlDrag.moved) tlDragSkipUntil = performance.now() + 260;
+    tlDrag = null;
+  };
+  tlBar.addEventListener('pointerup', endTlDrag);
+  tlBar.addEventListener('pointercancel', endTlDrag);
+  tlBar.addEventListener('click', e => {
+    if (tlDragSkipUntil && performance.now() < tlDragSkipUntil) { e.preventDefault(); return; }
+    const b = e.target.closest('[data-tl]');
+    if (b) setToolTab(b.dataset.tl, true);
+  });
+}
 
 /* ===== 科学计算器核心（2026-12-03 Claude）：主页「科学计算」和 AI 讲题悬浮计算器用同一份，改一处请两处一起改 =====
    算式里负号用 −（U+2212）；E 是科学计数（2E3 = 2000）；∛ 是开立方；lg 是常用对数。

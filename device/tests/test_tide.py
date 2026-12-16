@@ -47,18 +47,15 @@ class TideStaticAndPluginTests(unittest.TestCase):
 
         for needle in (
             'body.no-tide #tlTabs [data-tl="tide"] { display: none; }',
-            'id="tlHead"',
-            'id="tlHeadTitle"',
             'data-tl="tide"',
             'id="tlTidePane"',
             "DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide'])",
             "['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide']",
             "document.body.classList.toggle('no-tide', !pluginOn('tide'));",
-            'function syncToolTabsLayout()',
-            "head.classList.toggle('tl-head-2r', twoRowHead);",
-            "tabs.classList.toggle('tl-tabs-2r', wrapTabs);",
+            'function scrollToolTabIntoView(',
         ):
             self.assertIn(needle, html)
+        self.assertNotIn('tl-head-2r', html)
 
         sizes = [int(x) for x in re.findall(r'font-size:\s*(\d+)px', css)]
         self.assertGreaterEqual(min(sizes), 15)
@@ -66,8 +63,8 @@ class TideStaticAndPluginTests(unittest.TestCase):
         self.assertLessEqual(set(re.findall(r'font-weight:\s*(\d+)', css)), {'400', '700'})
         self.assertNotIn('font:', css)
         for needle in (
-            '.tl-head.tl-head-2r',
-            '.tl-tabs.tl-tabs-2r',
+            'overflow-x: auto; overflow-y: hidden; scrollbar-width: none;',
+            '.tl-tabs .tp-md { flex: none; padding: 0 14px; }',
             '.tl-tabs .tp-md[data-tl="tide"].on',
             '.tool-page[data-tool="tide"] #tlTidePane',
             '.td-split',
@@ -78,6 +75,7 @@ class TideStaticAndPluginTests(unittest.TestCase):
             '.td-pick-grid',
         ):
             self.assertIn(needle, css)
+        self.assertNotIn('tl-head-2r', css)
 
         for needle in (
             'function tdEvalAt(',

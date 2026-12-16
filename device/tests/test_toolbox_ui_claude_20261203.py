@@ -126,7 +126,8 @@ class ToolboxUiTests(unittest.TestCase):
         self.assertIn('.dc-sugs { grid-template-columns: repeat(2, minmax(0, 1fr)); }', port)
         self.assertNotIn('max-width: 196px', css)
         self.assertIn('margin: 0 -2px', self.rule('.dc-sw'))
-        self.assertIn('.tl-tabs .tp-md { flex: 1 1 0; min-width: 0; padding: 0 4px; }', port)
+        self.assertIn('.tl-tabs .tp-md { flex: none; padding: 0 14px; }', port)
+        self.assertIn('overflow-x: auto; overflow-y: hidden; scrollbar-width: none;', css)
         self.assertNotRegex(port, r'\.tl-tabs \.tp-md \{[^}]*font-size')
 
     def test_06_dict_exact_first(self):

@@ -39,15 +39,13 @@ body.paused .tool-page { transition: none !important; }
 .tool-page.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .16s ease, visibility 0s linear 0s; }
 .tl-shell { position: absolute; inset: 0; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
 .tl-head .tp-clock { margin-left: auto; }
-.tl-head-title { display: none; font-size: 20px; font-weight: 700; color: var(--t2); white-space: nowrap; }
-.tl-head.tl-head-2r { height: auto; min-height: 56px; flex-wrap: wrap; row-gap: 10px; }
-.tl-head.tl-head-2r > .tp-home { order: 1; }
-.tl-head.tl-head-2r > .tl-head-title { display: inline-flex; align-items: center; order: 2; }
-.tl-head.tl-head-2r > .tp-clock { order: 3; margin-left: auto; }
-.tl-head.tl-head-2r > .tl-tabs { order: 4; flex: 0 0 100%; width: 100%; max-width: 100%; }
-.tl-head.tl-head-2r > .tl-tabs .tp-md { flex: 1 1 0; min-width: 0; padding: 0 8px; }
-.tl-tabs.tl-tabs-2r { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.tl-tabs .tp-md { overflow: hidden; text-overflow: ellipsis; }
+.tl-head .tl-tabs {
+  flex: 0 1 auto; min-width: 0; max-width: 100%;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch; touch-action: pan-x;
+}
+.tl-head .tl-tabs::-webkit-scrollbar { display: none; }
+.tl-tabs .tp-md { flex: none; }
 .tl-tabs .tp-md[data-tl="calc"].on { background: var(--fo-soft); color: var(--fo-ink); box-shadow: inset 0 0 0 2px var(--fo); }
 .tl-tabs .tp-md[data-tl="dict"].on { background: var(--sv-soft); color: var(--sv-ink); box-shadow: inset 0 0 0 2px var(--sv); }
 .tl-tabs .tp-md[data-tl="sched"].on { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu); }
@@ -966,12 +964,12 @@ html[data-theme="light"] .td-canvas-wrap {
 /* ===== 5. 竖版 800x1280 全量工具自适应 ===== */
 @media (orientation: portrait) {
   .tl-shell { padding: 14px 16px 16px; gap: 12px; }
-  /* 顶部标签平分「主页」和时钟之间的宽度，收窄返回与时钟为 5 标签腾出余裕 */
+  /* 顶部单排工具栏：标签保持完整字宽，超出时在第一排内横向滑动 */
   .tl-head { gap: 8px; }
   .tl-head .tp-home { width: 102px; min-width: 102px; font-size: 20px; }
   .tl-head .tp-clock { font-size: 24px; flex: none; }
   .tl-head .tl-tabs { flex: 1 1 auto; min-width: 0; }
-  .tl-tabs .tp-md { flex: 1 1 0; min-width: 0; padding: 0 4px; }
+  .tl-tabs .tp-md { flex: none; padding: 0 14px; }
   .tool-page[data-tool="calc"] .calc-grid { display: flex; flex-direction: column; }
   /* 子标签铺满宽：词典 4 个分两列，课表 3 个一排，汇率 5 个一排 */
   #dcSubBar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1023,7 +1021,6 @@ html[data-theme="light"] .td-canvas-wrap {
   .uc-pad { height: 336px; flex: none; }
   .vc-grid { grid-template-columns: minmax(0, 1fr); }
   .wc-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .tl-tabs.tl-tabs-2r { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .td-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr); }
   .td-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
