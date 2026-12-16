@@ -262,7 +262,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
                     add_file("system", p, f"/usr/local/sbin/{sub}", "root", 0o755)
                 elif rel.startswith("firmware/"):
                     sub = rel[len("firmware/"):]
-                    add_file("configs", p, f"/lib/firmware/{sub}", "root", 0o644)
+                    add_file("configs", p, f"/usr/lib/firmware/{sub}", "root", 0o644)
 
     return items
 
@@ -280,7 +280,7 @@ def detect_remote_hardware_model(host: str, key: str, port: int = 0) -> str:
         "        if isinstance(d, dict): m = norm(d.get('model'))\n"
         "except Exception: pass\n"
         "if not m:\n"
-        "    for p in ('/usr/local/sbin/tas5805m-apply-profile', '/etc/udev/rules.d/99-sdx501f-goodix-touch.rules', '/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin'):\n"
+        "    for p in ('/usr/local/sbin/tas5805m-apply-profile', '/etc/udev/rules.d/99-sdx501f-goodix-touch.rules', '/usr/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin', '/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin'):\n"
         "        if os.path.isfile(p): m = 'sd-x501f'; break\n"
         "if not m:\n"
         "    try:\n"

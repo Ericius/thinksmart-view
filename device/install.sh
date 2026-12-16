@@ -518,7 +518,7 @@ if [ -f /etc/thinksmart-hardware.json ] && [ ! -L /etc/thinksmart-hardware.json 
   HW_MODEL="$(python3 -B -c 'import json,re; d=json.load(open("/etc/thinksmart-hardware.json",encoding="utf-8")); m=str(d.get("model") or "").strip().lower() if isinstance(d,dict) else ""; print(m if re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}",m) else "")' 2>/dev/null || true)"
 fi
 if [ -z "$HW_MODEL" ]; then
-  if [ -f /usr/local/sbin/tas5805m-apply-profile ] || [ -f /etc/udev/rules.d/99-sdx501f-goodix-touch.rules ] || [ -f /lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin ] || grep -Eq '^(snd_soc_tas5805m_sdx501f|panel_lenovo_blueberry_jd9365) ' /proc/modules 2>/dev/null; then
+  if [ -f /usr/local/sbin/tas5805m-apply-profile ] || [ -f /etc/udev/rules.d/99-sdx501f-goodix-touch.rules ] || [ -f /usr/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin ] || [ -f /lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin ] || grep -Eq '^(snd_soc_tas5805m_sdx501f|panel_lenovo_blueberry_jd9365) ' /proc/modules 2>/dev/null; then
     HW_MODEL="sd-x501f"
   else
     HW_MODEL="cd-18781y"
@@ -578,8 +578,10 @@ if [ -d "$HW_DIR" ]; then
     done
   fi
   if [ -d "$HW_DIR/firmware" ]; then
+    FW_DST="/usr/lib/firmware"
+    [ ! -d "$FW_DST" ] && [ -d /lib/firmware ] && [ ! -L /lib ] && FW_DST="/lib/firmware"
     for f in "$HW_DIR"/firmware/*; do
-      [ -f "$f" ] && install -D -m 0644 "$f" "/lib/firmware/$(basename "$f")"
+      [ -f "$f" ] && install -D -m 0644 "$f" "$FW_DST/$(basename "$f")"
     done
   fi
 fi

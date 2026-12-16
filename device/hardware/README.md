@@ -21,7 +21,7 @@ ThinkSmart View (8" `CD-18781Y`) and Lenovo Smart Display M10 (10.1" `SD-X501F`)
      "amp": "tas5805m"
    }
    ```
-3. Automatic fallback probe for already-flashed `sd-x501f` devices without `/etc/thinksmart-hardware.json` (checks `/usr/local/sbin/tas5805m-apply-profile`, `/etc/udev/rules.d/99-sdx501f-goodix-touch.rules`, `/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin`, or loaded kernel modules `snd_soc_tas5805m_sdx501f` / `panel_lenovo_blueberry_jd9365`).
+3. Automatic fallback probe for already-flashed `sd-x501f` devices without `/etc/thinksmart-hardware.json` (checks `/usr/local/sbin/tas5805m-apply-profile`, `/etc/udev/rules.d/99-sdx501f-goodix-touch.rules`, `/usr/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin`, or loaded kernel modules `snd_soc_tas5805m_sdx501f` / `panel_lenovo_blueberry_jd9365`).
 4. Fallback default: `cd-18781y`.
 
 ## Overlay Directory Mapping
@@ -36,4 +36,4 @@ Files placed under `device/hardware/<model>/` automatically override matching de
 - `user-pipewire/...` → `/home/ubuntu/.config/pipewire/...`
 - `system/bin/...` → `/usr/local/bin/...`
 - `system/sbin/...` → `/usr/local/sbin/...`
-- `firmware/...` → `/lib/firmware/...`
+- `firmware/...` → `/usr/lib/firmware/...` (canonical non-symlink path on usrmerge Linux where `/lib -> usr/lib`)

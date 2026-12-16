@@ -428,6 +428,7 @@ def detect_hardware_model(root_prefix: str = '', *, explicit_model: str = '') ->
     sdx_markers = (
         '/usr/local/sbin/tas5805m-apply-profile',
         '/etc/udev/rules.d/99-sdx501f-goodix-touch.rules',
+        '/usr/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin',
         '/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin',
     )
     for mp in sdx_markers:
@@ -633,7 +634,8 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
                 add_file('system', p, f'/usr/local/sbin/{sub}', 'root', 0o755)
             elif rel.startswith('firmware/'):
                 sub = rel[len('firmware/'):]
-                add_file('configs', p, f'/lib/firmware/{sub}', 'root', 0o644)
+                # Use canonical /usr/lib/firmware/ (not /lib/firmware/) because /lib -> usr/lib is a symlink on usrmerge Linux
+                add_file('configs', p, f'/usr/lib/firmware/{sub}', 'root', 0o644)
 
     return items
 

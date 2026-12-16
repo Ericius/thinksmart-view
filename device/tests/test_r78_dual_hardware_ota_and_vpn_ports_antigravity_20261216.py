@@ -60,7 +60,7 @@ class DualHardwareOtaTests(unittest.TestCase):
 
             # Fallback auto-probe for already-flashed 10-inch units without hardware.json
             hw_json.unlink()
-            fw = root / 'lib' / 'firmware' / 'tas5805m_dsp_lenovo_sdx501f.bin'
+            fw = root / 'usr' / 'lib' / 'firmware' / 'tas5805m_dsp_lenovo_sdx501f.bin'
             fw.parent.mkdir(parents=True, exist_ok=True)
             fw.write_bytes(b'\x00\x00')
             self.assertEqual(ota.detect_hardware_model(root_prefix=str(root)), 'sd-x501f')
@@ -88,7 +88,7 @@ class DualHardwareOtaTests(unittest.TestCase):
             '/usr/local/sbin/tas5805m-apply-profile',
             '/etc/udev/rules.d/99-sdx501f-goodix-touch.rules',
             '/etc/systemd/system/thinksmart-kiosk.service.d/wait-drm.conf',
-            '/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin',
+            '/usr/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin',
         ):
             self.assertNotIn(ten_only, map8)
             self.assertIn(ten_only, map10)
@@ -98,7 +98,7 @@ class DualHardwareOtaTests(unittest.TestCase):
         self.assertIn('dither.method = "wannamaker3"', Path(map10[pw1]['local_path']).read_text(encoding='utf-8'))
         self.assertIn('resample.quality = 10', Path(map10[pw2]['local_path']).read_text(encoding='utf-8'))
         self.assertEqual(map10['/usr/local/sbin/tas5805m-apply-profile']['mode'], 0o755)
-        self.assertEqual(map10['/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin']['mode'], 0o644)
+        self.assertEqual(map10['/usr/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin']['mode'], 0o644)
 
         # Full parity between thinksmart_ota and tools/sync_device.py for both models
         for hw in ('cd-18781y', 'sd-x501f'):
@@ -126,6 +126,10 @@ class DualHardwareOtaTests(unittest.TestCase):
             bk_dir = td_p / 'backups'
             st_dir.mkdir()
             bk_dir.mkdir()
+
+            # Simulate real Ubuntu/postmarketOS usrmerge layout (/lib -> usr/lib)
+            (root / 'usr' / 'lib' / 'firmware').mkdir(parents=True, exist_ok=True)
+            (root / 'lib').symlink_to('usr/lib')
 
             # Pre-seed 10-inch identity file + stale 8-inch PipeWire file
             hw_p = root / 'etc' / 'thinksmart-hardware.json'
@@ -158,8 +162,9 @@ class DualHardwareOtaTests(unittest.TestCase):
             self.assertFalse(res.get('rolled_back'))
             # Hardware identity file untouched
             self.assertEqual(hw_p.read_text(encoding='utf-8'), hw_payload)
-            # 10-inch PipeWire Hi-Fi config and DSP tuning binary installed
+            # 10-inch PipeWire Hi-Fi config and DSP tuning binary installed (via canonical /usr/lib/firmware, also visible via /lib/firmware)
             self.assertIn('resample.quality = 10', stale_pw.read_text(encoding='utf-8'))
+            self.assertTrue((root / 'usr' / 'lib' / 'firmware' / 'tas5805m_dsp_lenovo_sdx501f.bin').is_file())
             self.assertTrue((root / 'lib' / 'firmware' / 'tas5805m_dsp_lenovo_sdx501f.bin').is_file())
             self.assertTrue((root / 'etc' / 'udev' / 'rules.d' / '99-sdx501f-goodix-touch.rules').is_file())
             self.assertTrue((root / 'etc' / 'systemd' / 'system' / 'thinksmart-kiosk.service.d' / 'wait-drm.conf').is_file())
