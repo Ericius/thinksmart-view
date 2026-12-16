@@ -162,7 +162,7 @@ class NasFastSeekAndSearchTests(unittest.TestCase):
 
         def run_case(track: dict, seek_sec: float, *, cue_start: float = 0.0, cue_duration: float = 0.0) -> list[str]:
             captured_cmds.clear()
-            eng = object.__new__(qqm.AudioEngine)
+            eng = object.__new__(qqm.QQMusicEngine)
             eng._lock = qqm.threading.RLock()
             eng._gen = 1
             eng._starting_gen = 1
