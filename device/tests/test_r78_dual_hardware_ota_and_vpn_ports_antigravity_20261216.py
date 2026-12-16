@@ -137,11 +137,11 @@ class DualHardwareOtaTests(unittest.TestCase):
             stale_pw.write_text('stream.properties = { resample.quality = 4 }\n', encoding='utf-8')
 
             env = {
-                'THINKSMART_OTA_ROOT': str(root),
+                'TS_OTA_ROOT': str(root),
                 'THINKSMART_OTA_STATE_DIR': str(st_dir),
                 'THINKSMART_OTA_BACKUPS_DIR': str(bk_dir),
-                'THINKSMART_OTA_NO_SYSTEMD': '1',
-                'THINKSMART_OTA_SKIP_HEALTH': '1',
+                'TS_OTA_NO_SYSTEMD': '1',
+                'TS_OTA_SKIP_HEALTH': '1',
             }
             with mock.patch.dict(os.environ, env, clear=False), \
                     mock.patch.object(ctl, '_preflight_validate_tree', return_value=None), \
@@ -152,7 +152,9 @@ class DualHardwareOtaTests(unittest.TestCase):
                     root_prefix=str(root),
                 )
 
-            self.assertTrue(res.get('ok'), res)
+            self.assertEqual(res.get('state'), 'idle', res)
+            self.assertEqual(res.get('progress'), 100, res)
+            self.assertEqual(res.get('last_error'), '', res)
             self.assertFalse(res.get('rolled_back'))
             # Hardware identity file untouched
             self.assertEqual(hw_p.read_text(encoding='utf-8'), hw_payload)
