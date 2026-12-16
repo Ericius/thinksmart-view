@@ -9236,7 +9236,9 @@ def make_app(inbox=None, countdowns=None):
     # (sid, date_iso, has_qw) -> (cached_mono, ttl_sec, payload_dict)
     tide_data_cache: dict[tuple[str, str, bool], tuple[float, float, dict]] = {}
     tide_wx_cache: dict[str, tuple[float, dict]] = {}
+    tide_wx_fail: dict[str, float] = {}
     tide_station_cache: dict[tuple[str, bool], tuple[float, list[dict]]] = {}
+    tide_inflight: dict[tuple[str, str, bool], asyncio.Task] = {}
     _RE_TIDE_SID = re.compile(r'^[A-Za-z0-9_-]{2,32}$')
     _RE_TIDE_DATE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
     _TIDE_LIVE_TTL = 21600.0        # 6 hours: daily tide tables rarely change, saves QWeather quota
@@ -9393,6 +9395,13 @@ def make_app(inbox=None, countdowns=None):
             tide_kind = '中潮'
         return {'lunar_day': lunar_day, 'lunar_str': lunar_str, 'tide_kind': tide_kind}
 
+    def _tide_astro_moon_fallback(ld: int) -> tuple[str, int, float]:
+        phase_val = round(((ld - 1) % 29.53) / 29.53, 2)
+        illum = int(round((1.0 - math.cos(2.0 * math.pi * phase_val)) * 50.0))
+        phase_names = [(0.03, '新月'), (0.22, '蛾眉月'), (0.28, '上弦月'), (0.47, '盈凸月'), (0.53, '满月'), (0.72, '亏凸月'), (0.78, '下弦月'), (0.97, '残月'), (1.01, '新月')]
+        pname = next((n for thr, n in phase_names if phase_val <= thr), '蛾眉月')
+        return pname, illum, phase_val
+
     def _offline_tide_payload(st: dict, day_obj: dt.date, lu_info: dict) -> dict:
         ld = lu_info['lunar_day']
         phase_shift = ((ld - 1) * 0.805) % 12.42
@@ -9420,10 +9429,7 @@ def make_app(inbox=None, countdowns=None):
                     hh, mm = min(23, hh + 1), 0
                 table.append({'time': f'{hh:02d}:{mm:02d}', 'height': round(max(0.1, base - amp), 2), 'type': 'L'})
         table.sort(key=lambda x: x['time'])
-        phase_val = round(((ld - 1) % 29.53) / 29.53, 2)
-        illum = int(round((1.0 - math.cos(2.0 * math.pi * phase_val)) * 50.0))
-        phase_names = [(0.03, '新月'), (0.22, '蛾眉月'), (0.28, '上弦月'), (0.47, '盈凸月'), (0.53, '满月'), (0.72, '亏凸月'), (0.78, '下弦月'), (0.97, '残月'), (1.01, '新月')]
-        pname = next((n for thr, n in phase_names if phase_val <= thr), '蛾眉月')
+        pname, illum, phase_val = _tide_astro_moon_fallback(ld)
         return {
             'hourly': hourly,
             'table': table,
@@ -9579,6 +9585,7 @@ def make_app(inbox=None, countdowns=None):
             return web.json_response({'ok': True, 'stations': sc_hit[1]}, headers={'Cache-Control': 'no-store'})
         out: list[dict] = []
         seen: set[str] = set()
+        qw_ok = not (q and host)
         if q and host:
             try:
                 sess = request.app.get(SESSION)
@@ -9587,6 +9594,7 @@ def make_app(inbox=None, countdowns=None):
                 else:
                     async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx())) as tmp_sess:
                         j = await weather._get(tmp_sess, host, key, '/geo/v2/poi/lookup', {'location': q, 'type': 'TSTA', 'lang': 'zh'})
+                qw_ok = True
                 for p in (j.get('poi') if isinstance(j, dict) else []) or []:
                     if not isinstance(p, dict):
                         continue
@@ -9603,7 +9611,7 @@ def make_app(inbox=None, countdowns=None):
                         'lon': _norm_tide_coord(p.get('lon'), -180.0, 180.0),
                     })
             except Exception:
-                pass
+                qw_ok = False
         for s in _BUILTIN_TIDE_STATIONS:
             if s['id'] in seen:
                 continue
@@ -9611,10 +9619,45 @@ def make_app(inbox=None, countdowns=None):
                 seen.add(s['id'])
                 out.append(dict(s))
         res_list = out[:24]
-        if len(tide_station_cache) >= 48:
-            tide_station_cache.clear()
-        tide_station_cache[sc_key] = (now_m, res_list)
+        if qw_ok:
+            if len(tide_station_cache) >= 48:
+                tide_station_cache.clear()
+            tide_station_cache[sc_key] = (now_m, res_list)
         return web.json_response({'ok': True, 'stations': res_list}, headers={'Cache-Control': 'no-store'})
+
+    async def _tide_fetch_wx_now(app_sess, host: str, key: str | None, sid: str, loc_ll: str, now_m: float, force: bool = False) -> dict | None:
+        wx_hit = None if force else tide_wx_cache.get(sid)
+        if wx_hit and (now_m - wx_hit[0]) < _TIDE_WX_TTL:
+            return wx_hit[1]
+        if not force and (now_m - tide_wx_fail.get(sid, -1e9)) < 60.0:
+            return tide_wx_cache[sid][1] if sid in tide_wx_cache else None
+        try:
+            if app_sess is not None:
+                res = await weather._get(app_sess, host, key, '/v7/weather/now', {'location': loc_ll, 'lang': 'zh'})
+            else:
+                async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx())) as tmp_sess:
+                    res = await weather._get(tmp_sess, host, key, '/v7/weather/now', {'location': loc_ll, 'lang': 'zh'})
+            if isinstance(res, dict) and isinstance(res.get('now'), dict):
+                n = res['now']
+                wx_now = {
+                    'temp': str(n.get('temp') or ''),
+                    'text': str(n.get('text') or ''),
+                    'wind_dir': str(n.get('windDir') or ''),
+                    'wind_scale': str(n.get('windScale') or ''),
+                    'wind_speed': str(n.get('windSpeed') or ''),
+                    'pressure': str(n.get('pressure') or ''),
+                    'humidity': str(n.get('humidity') or ''),
+                }
+                if len(tide_wx_cache) >= 32:
+                    tide_wx_cache.clear()
+                tide_wx_cache[sid] = (now_m, wx_now)
+                tide_wx_fail.pop(sid, None)
+                return wx_now
+        except Exception:
+            if len(tide_wx_fail) >= 32:
+                tide_wx_fail.clear()
+            tide_wx_fail[sid] = now_m
+        return tide_wx_cache[sid][1] if sid in tide_wx_cache else None
 
     async def tide_data_api(request):
         if not _plg_on('tide'):
@@ -9644,111 +9687,132 @@ def make_app(inbox=None, countdowns=None):
         now_m = time.monotonic()
         force = request.query.get('refresh') == '1'
         cached = None if force else tide_data_cache.get(ckey)
+        loc_ll = f"{st['lon']},{st['lat']}" if (st.get('lon') and st.get('lat')) else ''
         if cached and (now_m - cached[0]) < cached[1]:
             res_body = dict(cached[2])
-            if day_obj == today and not res_body.get('offline') and sid in tide_wx_cache and (now_m - tide_wx_cache[sid][0]) < _TIDE_WX_TTL:
-                res_body['weather'] = tide_wx_cache[sid][1]
+            if day_obj == today and not res_body.get('offline') and has_qw and loc_ll:
+                # Refresh coastal live weather independently every 15 min even while daily tide table stays cached 6h
+                res_body['weather'] = await _tide_fetch_wx_now(request.app.get(SESSION), host, key, sid, loc_ll, now_m, force=False)
+            elif day_obj != today:
+                res_body['weather'] = None
             return web.json_response({'ok': True, **res_body}, headers={'Cache-Control': 'no-store'})
 
-        payload = None
-        delta_days = (day_obj - today).days
-        # QWeather /v7/ocean/tide serves today through +9 days (past dates always error)
-        if has_qw and 0 <= delta_days <= 9:
-            try:
-                loc_ll = f"{st['lon']},{st['lat']}" if (st.get('lon') and st.get('lat')) else ''
+        async def _compute_tide() -> dict:
+            payload = None
+            delta_days = (day_obj - today).days
+            # QWeather /v7/ocean/tide serves today through +9 days (past dates always error)
+            if has_qw and 0 <= delta_days <= 9:
+                try:
+                    async def _pull_qw(sess):
+                        tasks = [weather._get(sess, host, key, '/v7/ocean/tide', {'location': sid, 'date': date_ymd})]
+                        if loc_ll:
+                            tasks.append(weather._get(sess, host, key, '/v7/astronomy/sun', {'location': loc_ll, 'date': date_ymd}))
+                            tasks.append(weather._get(sess, host, key, '/v7/astronomy/moon', {'location': loc_ll, 'date': date_ymd}))
+                            if day_obj == today:
+                                wx_hit = None if force else tide_wx_cache.get(sid)
+                                if not wx_hit or (now_m - wx_hit[0]) >= _TIDE_WX_TTL:
+                                    tasks.append(weather._get(sess, host, key, '/v7/weather/now', {'location': loc_ll, 'lang': 'zh'}))
+                        return await asyncio.gather(*tasks, return_exceptions=True)
 
-                async def _pull_qw(sess):
-                    tasks = [weather._get(sess, host, key, '/v7/ocean/tide', {'location': sid, 'date': date_ymd})]
-                    if loc_ll:
-                        tasks.append(weather._get(sess, host, key, '/v7/astronomy/sun', {'location': loc_ll, 'date': date_ymd}))
-                        tasks.append(weather._get(sess, host, key, '/v7/astronomy/moon', {'location': loc_ll, 'date': date_ymd}))
+                    app_sess = request.app.get(SESSION)
+                    if app_sess is not None:
+                        results = await _pull_qw(app_sess)
+                    else:
+                        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx())) as tmp_sess:
+                            results = await _pull_qw(tmp_sess)
+                    jt = results[0] if isinstance(results[0], dict) else {}
+                    raw_h = jt.get('tideHourly') if isinstance(jt.get('tideHourly'), list) else []
+                    raw_t = jt.get('tideTable') if isinstance(jt.get('tideTable'), list) else []
+                    if raw_h or raw_t:
+                        hourly = []
+                        seen_hrs = set()
+                        for i, h_it in enumerate(raw_h[:24]):
+                            with contextlib.suppress(Exception):
+                                hhmm = _hhmm_from_iso(h_it.get('fxTime')) or f'{i:02d}:00'
+                                hr = int(hhmm.split(':')[0])
+                                hv = float(h_it.get('height'))
+                                if 0 <= hr <= 23 and hr not in seen_hrs and math.isfinite(hv):
+                                    seen_hrs.add(hr)
+                                    hourly.append({'time': hhmm, 'hour': hr, 'height': round(hv, 2)})
+                        hourly.sort(key=lambda x: x['hour'])
+                        table = []
+                        for t_it in raw_t[:6]:
+                            with contextlib.suppress(Exception):
+                                ttype = 'H' if str(t_it.get('type') or '').upper() == 'H' else 'L'
+                                tm = _hhmm_from_iso(t_it.get('fxTime'))
+                                tv = float(t_it.get('height'))
+                                if tm and math.isfinite(tv):
+                                    table.append({'time': tm, 'height': round(tv, 2), 'type': ttype})
+                        table.sort(key=lambda x: x['time'])
+                        if not hourly and table:
+                            hourly = _synth_hourly_from_table(table)
+                        jsun = results[1] if len(results) > 1 and isinstance(results[1], dict) else {}
+                        jmoon = results[2] if len(results) > 2 and isinstance(results[2], dict) else {}
+                        mp_list = jmoon.get('moonPhase') if isinstance(jmoon.get('moonPhase'), list) else []
+                        mp_idx = min(now_dt.hour if day_obj == today else 12, len(mp_list) - 1) if mp_list else 0
+                        mp0 = mp_list[mp_idx] if mp_list and isinstance(mp_list[mp_idx], dict) else {}
+                        fb_pname, fb_illum, fb_pval = _tide_astro_moon_fallback(lu_info['lunar_day'])
+                        wx_now = None
                         if day_obj == today:
-                            wx_hit = None if force else tide_wx_cache.get(sid)
-                            if not wx_hit or (now_m - wx_hit[0]) >= _TIDE_WX_TTL:
-                                tasks.append(weather._get(sess, host, key, '/v7/weather/now', {'location': loc_ll, 'lang': 'zh'}))
-                    return await asyncio.gather(*tasks, return_exceptions=True)
+                            if len(results) > 3 and isinstance(results[3], dict) and isinstance(results[3].get('now'), dict):
+                                n = results[3]['now']
+                                wx_now = {
+                                    'temp': str(n.get('temp') or ''),
+                                    'text': str(n.get('text') or ''),
+                                    'wind_dir': str(n.get('windDir') or ''),
+                                    'wind_scale': str(n.get('windScale') or ''),
+                                    'wind_speed': str(n.get('windSpeed') or ''),
+                                    'pressure': str(n.get('pressure') or ''),
+                                    'humidity': str(n.get('humidity') or ''),
+                                }
+                                if len(tide_wx_cache) >= 32:
+                                    tide_wx_cache.clear()
+                                tide_wx_cache[sid] = (now_m, wx_now)
+                                tide_wx_fail.pop(sid, None)
+                            elif sid in tide_wx_cache:
+                                wx_now = tide_wx_cache[sid][1]
+                        payload = {
+                            'hourly': hourly,
+                            'table': table,
+                            'sunrise': _hhmm_from_iso(jsun.get('sunrise')),
+                            'sunset': _hhmm_from_iso(jsun.get('sunset')),
+                            'moonrise': _hhmm_from_iso(jmoon.get('moonrise')),
+                            'moonset': _hhmm_from_iso(jmoon.get('moonset')),
+                            'moon_phase': str(mp0.get('name') or '') or fb_pname,
+                            'moon_illum': int(float(mp0.get('illumination') or 0)) if str(mp0.get('illumination') or '').replace('.', '', 1).isdigit() else fb_illum,
+                            'moon_value': round(float(mp0.get('value') or 0.0), 3) if str(mp0.get('value') or '').replace('.', '', 1).isdigit() else fb_pval,
+                            'weather': wx_now,
+                            'offline': False,
+                            'source': '和风海洋潮汐',
+                        }
+                except Exception:
+                    payload = None
 
-                app_sess = request.app.get(SESSION)
-                if app_sess is not None:
-                    results = await _pull_qw(app_sess)
-                else:
-                    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx())) as tmp_sess:
-                        results = await _pull_qw(tmp_sess)
-                jt = results[0] if isinstance(results[0], dict) else {}
-                raw_h = jt.get('tideHourly') if isinstance(jt.get('tideHourly'), list) else []
-                raw_t = jt.get('tideTable') if isinstance(jt.get('tideTable'), list) else []
-                if raw_h or raw_t:
-                    hourly = []
-                    for i, h_it in enumerate(raw_h[:24]):
-                        with contextlib.suppress(Exception):
-                            hhmm = _hhmm_from_iso(h_it.get('fxTime')) or f'{i:02d}:00'
-                            hr = int(hhmm.split(':')[0])
-                            hourly.append({'time': hhmm, 'hour': hr, 'height': round(float(h_it.get('height')), 2)})
-                    table = []
-                    for t_it in raw_t[:6]:
-                        with contextlib.suppress(Exception):
-                            ttype = 'H' if str(t_it.get('type') or '').upper() == 'H' else 'L'
-                            tm = _hhmm_from_iso(t_it.get('fxTime'))
-                            if tm:
-                                table.append({'time': tm, 'height': round(float(t_it.get('height')), 2), 'type': ttype})
-                    if not hourly and table:
-                        hourly = _synth_hourly_from_table(table)
-                    jsun = results[1] if len(results) > 1 and isinstance(results[1], dict) else {}
-                    jmoon = results[2] if len(results) > 2 and isinstance(results[2], dict) else {}
-                    mp_list = jmoon.get('moonPhase') if isinstance(jmoon.get('moonPhase'), list) else []
-                    mp_idx = min(now_dt.hour if day_obj == today else 12, len(mp_list) - 1) if mp_list else 0
-                    mp0 = mp_list[mp_idx] if mp_list and isinstance(mp_list[mp_idx], dict) else {}
-                    wx_now = None
-                    if day_obj == today:
-                        if len(results) > 3 and isinstance(results[3], dict) and isinstance(results[3].get('now'), dict):
-                            n = results[3]['now']
-                            wx_now = {
-                                'temp': str(n.get('temp') or ''),
-                                'text': str(n.get('text') or ''),
-                                'wind_dir': str(n.get('windDir') or ''),
-                                'wind_scale': str(n.get('windScale') or ''),
-                                'wind_speed': str(n.get('windSpeed') or ''),
-                                'pressure': str(n.get('pressure') or ''),
-                                'humidity': str(n.get('humidity') or ''),
-                            }
-                            if len(tide_wx_cache) >= 32:
-                                tide_wx_cache.clear()
-                            tide_wx_cache[sid] = (now_m, wx_now)
-                        elif sid in tide_wx_cache:
-                            wx_now = tide_wx_cache[sid][1]
-                    payload = {
-                        'hourly': hourly,
-                        'table': table,
-                        'sunrise': _hhmm_from_iso(jsun.get('sunrise')),
-                        'sunset': _hhmm_from_iso(jsun.get('sunset')),
-                        'moonrise': _hhmm_from_iso(jmoon.get('moonrise')),
-                        'moonset': _hhmm_from_iso(jmoon.get('moonset')),
-                        'moon_phase': str(mp0.get('name') or ''),
-                        'moon_illum': int(float(mp0.get('illumination') or 0)) if str(mp0.get('illumination') or '').replace('.', '', 1).isdigit() else 0,
-                        'moon_value': round(float(mp0.get('value') or 0.0), 3) if str(mp0.get('value') or '').replace('.', '', 1).isdigit() else 0.0,
-                        'weather': wx_now,
-                        'offline': False,
-                        'source': '和风海洋潮汐',
-                    }
-            except Exception:
-                payload = None
+            if payload is None:
+                payload = _offline_tide_payload(st, day_obj, lu_info)
+            _enrich_tide_metrics(payload, lu_info['lunar_day'])
+            body_out = {
+                'station': st,
+                'date': date_iso,
+                'weekday': ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][day_obj.weekday()],
+                'lunar': lu_info['lunar_str'],
+                'lunar_day': lu_info['lunar_day'],
+                'tide_kind': lu_info['tide_kind'],
+                **payload,
+            }
+            ttl = _TIDE_LIVE_TTL if not payload.get('offline') else (_TIDE_OFFLINE_ERR_TTL if has_qw else _TIDE_OFFLINE_NOCRED_TTL)
+            if len(tide_data_cache) >= 48:
+                tide_data_cache.clear()
+            tide_data_cache[ckey] = (time.monotonic(), ttl, body_out)
+            return body_out
 
-        if payload is None:
-            payload = _offline_tide_payload(st, day_obj, lu_info)
-        _enrich_tide_metrics(payload, lu_info['lunar_day'])
-        res_body = {
-            'station': st,
-            'date': date_iso,
-            'weekday': ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][day_obj.weekday()],
-            'lunar': lu_info['lunar_str'],
-            'lunar_day': lu_info['lunar_day'],
-            'tide_kind': lu_info['tide_kind'],
-            **payload,
-        }
-        ttl = _TIDE_LIVE_TTL if not payload.get('offline') else (_TIDE_OFFLINE_ERR_TTL if has_qw else _TIDE_OFFLINE_NOCRED_TTL)
-        if len(tide_data_cache) >= 48:
-            tide_data_cache.clear()
-        tide_data_cache[ckey] = (now_m, ttl, res_body)
+        # Coalesce concurrent requests for the same (station, date) to avoid duplicate QWeather bursts
+        inflight = None if force else tide_inflight.get(ckey)
+        if inflight is None or inflight.done():
+            inflight = asyncio.create_task(_compute_tide())
+            tide_inflight[ckey] = inflight
+            inflight.add_done_callback(lambda _t, k=ckey, task=inflight: tide_inflight.pop(k, None) if tide_inflight.get(k) is task else None)
+        res_body = await asyncio.shield(inflight)
         return web.json_response({'ok': True, **res_body}, headers={'Cache-Control': 'no-store'})
 
     app.router.add_get('/api/home/tide/config', tide_config_api)

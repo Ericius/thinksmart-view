@@ -73,6 +73,7 @@ class TideStaticAndPluginTests(unittest.TestCase):
             '.td-src-tag.offline',
             '.td-moon-svg',
             '.td-pick-grid',
+            'html.tskb-open #tdPickWrap',
         ):
             self.assertIn(needle, css)
         self.assertNotIn('tl-head-2r', css)
@@ -83,6 +84,8 @@ class TideStaticAndPluginTests(unittest.TestCase):
             'function syncTideSvgAspect(',
             'function updateTideCursorDom(',
             'function renderTidePane(',
+            'function startTideTimer(',
+            "localStorage.setItem('ts.tideMode'",
             "apiGetCached('/api/home/tide/config')",
             "api('/api/home/tide/config', payload)",
             '/api/home/tide/stations?q=',
@@ -334,6 +337,21 @@ class TideApiTests(AioHTTPTestCase):
             j_di = await r_di.json()
             self.assertEqual(j_di['interval'], '24:50')
             self.assertIsNone(j_di['weather'])
+
+            # 5. Moon API failure still falls back to astronomical moon phase (never empty)
+            orig_mock = self.home_mod.Weather._get
+
+            async def _mock_moon_fail(_self, _sess, _host, _key, path, params=None):
+                if path == '/v7/astronomy/moon':
+                    raise ConnectionError('moon timeout')
+                return await orig_mock(_self, _sess, _host, _key, path, params)
+
+            self.home_mod.Weather._get = _mock_moon_fail
+            r_mf = await self.client.get(f'/api/home/tide/data?station=P2951&date={today_iso}&refresh=1', headers=h)
+            self.assertEqual(r_mf.status, 200)
+            j_mf = await r_mf.json()
+            self.assertFalse(j_mf['offline'])
+            self.assertTrue(bool(j_mf['moon_phase']))
         finally:
             self.home_mod.Weather._get = orig_get
 

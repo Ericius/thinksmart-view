@@ -97,7 +97,7 @@
     tdActive: 'P2951',
     tdDate: '',            // YYYY-MM-DD
     tdView: 'chart',       // chart | add
-    tdMode: 'fish',        // fish | forage
+    tdMode: (() => { try { return localStorage.getItem('ts.tideMode') === 'forage' ? 'forage' : 'fish'; } catch (_) { return 'fish'; } })(),
     tdData: null,
     tdLoading: false,
     tdErr: '',
@@ -3130,6 +3130,7 @@
     stopDictAudio(true);
     stopFxTimer();
     stopWcTimer();
+    stopTideTimer();
     clearTimeout(tideSearchTimer);
     tideSearchTimer = 0;
     if (tideDragRaf) { cancelAnimationFrame(tideDragRaf); tideDragRaf = 0; }
@@ -3139,6 +3140,7 @@
     if (!tlOpen()) return;
     const tool = $('toolPage').dataset.tool;
     if (tool === 'tide') {
+      startTideTimer();
       const todayIso = tdIsoDate(0);
       if (stTool.tdTodayIso && stTool.tdTodayIso !== todayIso) {
         stTool.tdTodayIso = todayIso;
@@ -3195,8 +3197,32 @@
   };
 
   /* ---------- 潮汐预报（24h 可拖动准星曲线 · 涨落速率 · 高低潮表 · 月相 · 海边气象） ---------- */
-  let tideCfgLoading = null, tideSearchTimer = 0, tideFetchSeq = 0, tideSearchSeq = 0, tideDragRaf = 0, tideRt = null;
+  let tideCfgLoading = null, tideSearchTimer = 0, tideFetchSeq = 0, tideSearchSeq = 0, tideDragRaf = 0, tideTickT = 0, tideRt = null;
   const tdClientCache = new Map(); // "sid|date" -> { at, data }
+
+  function stopTideTimer() {
+    if (tideTickT) { clearInterval(tideTickT); tideTickT = 0; }
+  }
+
+  function startTideTimer() {
+    stopTideTimer();
+    tideTickT = setInterval(() => {
+      if (!tlOpen() || $('toolPage').dataset.tool !== 'tide' || document.hidden) return;
+      const todayIso = tdIsoDate(0);
+      if (stTool.tdTodayIso && stTool.tdTodayIso !== todayIso) {
+        stTool.tdTodayIso = todayIso;
+        stTool.tdDate = todayIso;
+        stTool.tdScrubMin = null;
+        stTool.tdData = null;
+        tdClientCache.clear();
+        loadTideData(false);
+        return;
+      }
+      if (stTool.tdView === 'chart' && stTool.tdData && stTool.tdScrubMin === null) {
+        updateTideCursorDom(false);
+      }
+    }, 30000);
+  }
 
   function tdIsoDate(offsetDays = 0) {
     const d = new Date();
@@ -3756,13 +3782,13 @@
 
     const stPills = stTool.tdStations.map(s =>
       `<button type="button" class="tl-subpill${stTool.tdView === 'chart' && stTool.tdActive === s.id ? ' td-on' : ''}" data-tdst="${esc(s.id)}">${esc(s.name)}</button>`
-    ).join('') + `<button type="button" class="tl-subpill${stTool.tdView === 'add' ? ' td-on' : ''}" id="tdAddBtn">+ 站点</button>`;
+    ).join('');
 
     const daysHtml = tdDayList().map(d =>
       `<button type="button" class="td-day${stTool.tdDate === d.iso ? ' on' : ''}" data-tdday="${d.iso}"><b class="num">${d.day}</b><span>${d.lbl}</span></button>`
     ).join('');
 
-    const topBar = `<div class="tl-subbar td-bar" id="tdTopBar"><div class="td-st-pills" id="tdStBar">${stPills}</div>${stTool.tdView === 'chart' ? `<div class="td-days" id="tdDayBar">${daysHtml}</div>` : ''}</div>`;
+    const topBar = `<div class="tl-subbar td-bar" id="tdTopBar"><div class="td-st-wrap"><div class="td-st-pills" id="tdStBar">${stPills}</div><button type="button" class="tl-subpill${stTool.tdView === 'add' ? ' td-on' : ''}" id="tdAddBtn">+ 站点</button></div>${stTool.tdView === 'chart' ? `<div class="td-days" id="tdDayBar">${daysHtml}</div>` : ''}</div>`;
 
     if (stTool.tdView === 'add') {
       paint(pane, topBar + `
@@ -3782,7 +3808,19 @@
         clearTimeout(tideSearchTimer);
         tideSearchTimer = setTimeout(() => searchTideStations(stTool.tdQuery), 260);
       });
-      if ($('tdBackChart')) bindFastPress($('tdBackChart'), () => { stTool.tdView = 'chart'; renderTidePane(); });
+      const backToChart = () => {
+        stTool.tdView = 'chart';
+        const curSid = stTool.tdData && stTool.tdData.station && stTool.tdData.station.id;
+        if (!stTool.tdData || curSid !== stTool.tdActive) {
+          const hit = tdClientCache.get(`${stTool.tdActive}|${stTool.tdDate || tdIsoDate(0)}`);
+          stTool.tdData = (hit && (Date.now() - hit.at) < 300000) ? hit.data : null;
+          renderTidePane();
+          loadTideData(false);
+        } else {
+          renderTidePane();
+        }
+      };
+      if ($('tdBackChart')) bindFastPress($('tdBackChart'), backToChart);
       if ($('tdPickWrap')) $('tdPickWrap').addEventListener('click', async e => {
         const btn = e.target.closest('[data-tdpick]');
         if (!btn) return;
@@ -3797,8 +3835,10 @@
             if (stBar) {
               stBar.innerHTML = stTool.tdStations.map(s =>
                 `<button type="button" class="tl-subpill" data-tdst="${esc(s.id)}">${esc(s.name)}</button>`
-              ).join('') + '<button type="button" class="tl-subpill td-on" id="tdAddBtn">+ 站点</button>';
-              if ($('tdAddBtn')) bindFastPress($('tdAddBtn'), () => { stTool.tdView = 'chart'; renderTidePane(); });
+              ).join('');
+            }
+            if (stTool.tdData && stTool.tdData.station && stTool.tdData.station.id === sid) {
+              stTool.tdData = null;
             }
             refreshTidePickList();
           }
@@ -3810,7 +3850,8 @@
             toast(`已收藏并切换到 ${stObj.name}`);
             stTool.tdView = 'chart';
             stTool.tdScrubMin = null;
-            stTool.tdData = null;
+            const hit = tdClientCache.get(`${stObj.id}|${stTool.tdDate || tdIsoDate(0)}`);
+            stTool.tdData = (hit && (Date.now() - hit.at) < 300000) ? hit.data : null;
             renderTidePane();
             loadTideData(false);
           }
@@ -3846,7 +3887,7 @@
     const winSummaryHtml = isOff
       ? '<div class="td-offline-warn">⚠ 离线天文估算仅供参考，各地海湾存在数小时相位差，切勿作为赶海安全依据</div>'
       : ((isForage && meta.wins.length)
-        ? `<div class="td-win-box${meta.forageCls === 'warn' ? ' warn' : ''}"><span>推荐赶海窗口</span><span class="num">${esc(meta.wins.map(w => w.label).join(' / '))}</span></div>`
+        ? `<div class="td-win-box"><span>推荐赶海窗口</span><span class="num">${esc(meta.wins.map(w => w.label).join(' / '))}</span></div>`
         : '');
     const coordTxt = tdFormatCoords(stObj);
     const tblHtml = (d.table || []).map(x => {
@@ -3932,6 +3973,7 @@
       const m = el.dataset.tdmode;
       if (m && m !== stTool.tdMode) {
         stTool.tdMode = m;
+        try { localStorage.setItem('ts.tideMode', m); } catch (_) {}
         renderTidePane({ keep: true });
       }
     });
@@ -3978,10 +4020,15 @@
   }
 
   function bindTideTopBar() {
-    fastTap($('tdStBar'), '[data-tdst]', async el => {
+    if ($('tdStBar')) $('tdStBar').addEventListener('click', e => {
+      const el = e.target.closest('[data-tdst]');
+      if (!el) return;
       const sid = el.dataset.tdst;
       stTool.tdView = 'chart';
-      if (sid === stTool.tdActive && stTool.tdData) { renderTidePane(); return; }
+      if (sid === stTool.tdActive && stTool.tdData && stTool.tdData.station && stTool.tdData.station.id === sid) {
+        renderTidePane();
+        return;
+      }
       stTool.tdActive = sid;
       stTool.tdScrubMin = null;
       const hit = tdClientCache.get(`${sid}|${stTool.tdDate || tdIsoDate(0)}`);
@@ -3991,7 +4038,19 @@
       loadTideData(false);
     });
     if ($('tdAddBtn')) bindFastPress($('tdAddBtn'), () => {
-      stTool.tdView = stTool.tdView === 'add' ? 'chart' : 'add';
+      if (stTool.tdView === 'add') {
+        stTool.tdView = 'chart';
+        const curSid = stTool.tdData && stTool.tdData.station && stTool.tdData.station.id;
+        if (!stTool.tdData || curSid !== stTool.tdActive) {
+          const hit = tdClientCache.get(`${stTool.tdActive}|${stTool.tdDate || tdIsoDate(0)}`);
+          stTool.tdData = (hit && (Date.now() - hit.at) < 300000) ? hit.data : null;
+          renderTidePane();
+          loadTideData(false);
+          return;
+        }
+      } else {
+        stTool.tdView = 'add';
+      }
       renderTidePane();
     });
     if ($('tdDayBar')) $('tdDayBar').addEventListener('click', e => {
@@ -4047,10 +4106,19 @@
     bindPressFx();
     if (tab !== 'fx') stopFxTimer();
     if (tab !== 'worldclock') { stopWcTimer(); stTool.wcAt = 0; wcMapImg = null; }
+    if (tab !== 'tide') stopTideTimer();
     if (tab !== 'dict') stopDictAudio();
     if (tab === 'tide') {
+      const firstInit = !stTool.tdLoaded;
+      stTool.tdView = 'chart';
+      if (firstInit) {
+        await Promise.race([ensureTideConfig(), new Promise(r => setTimeout(r, 400))]);
+        if (!tlOpen() || $('toolPage').dataset.tool !== 'tide') return;
+      }
+      startTideTimer();
       renderTidePane();
       await ensureTideConfig();
+      if (!tlOpen() || $('toolPage').dataset.tool !== 'tide') return;
       await loadTideData(false);
       return;
     }
