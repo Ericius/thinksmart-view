@@ -848,12 +848,15 @@ html.tskb-open #wcPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16
 /* ===== 4.6 潮汐预报（24h 交互曲线 · 涨落速率 · 高低潮时刻表 · 月相 · 海边气象） ===== */
 .td-bar { justify-content: space-between; gap: 10px; }
 .td-st-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.td-days { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.td-days {
+  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch; touch-action: pan-x;
+}
 .td-days::-webkit-scrollbar { display: none; }
 .td-day {
   height: 44px; min-width: 66px; padding: 0 10px; border-radius: 12px; background: var(--card); color: var(--t2);
   box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 0; flex: none; touch-action: none;
+  gap: 0; flex: none; touch-action: pan-x;
 }
 .td-day b { font-size: 16px; line-height: 18px; font-weight: 700; color: var(--t1); }
 .td-day span { font-size: 15px; line-height: 16px; font-weight: 400; color: var(--t3); }
@@ -892,11 +895,39 @@ html.tskb-open #wcPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16
   flex: 1; min-height: 240px; border-radius: 18px; overflow: hidden; position: relative;
   background: linear-gradient(180deg, #355a82 0%, #244061 58%, #182b44 100%);
   box-shadow: inset 0 0 0 1px var(--line); touch-action: none; user-select: none; cursor: crosshair;
+  contain: strict;
 }
 html[data-theme="light"] .td-canvas-wrap {
   background: linear-gradient(180deg, #4b739c 0%, #375b82 58%, #284668 100%);
 }
-.td-svg { width: 100%; height: 100%; display: block; }
+.td-svg { width: 100%; height: 100%; display: block; transform: translateZ(0); pointer-events: none; }
+.td-cross-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; contain: layout style; }
+.td-cross-v {
+  position: absolute; top: 0; left: 0; width: 2px; margin-left: -1px;
+  background: rgba(255,255,255,0.75); will-change: transform;
+}
+.td-cross-h {
+  position: absolute; top: 0; left: 0; height: 1px;
+  background: rgba(255,255,255,0.45); will-change: transform;
+}
+.td-cross-dot {
+  position: absolute; top: 0; left: 0; width: 16px; height: 16px; margin: -8px 0 0 -8px;
+  border-radius: 999px; background: #0f172a; border: 3px solid #ffffff; box-sizing: border-box;
+  will-change: transform;
+}
+.td-cross-top {
+  position: absolute; top: 0; left: 0; width: 88px; height: 28px; margin-left: -44px;
+  border-radius: 10px; background: rgba(255,255,255,0.92); color: #0f172a;
+  font-size: 16px; line-height: 28px; font-weight: 700; text-align: center; white-space: nowrap;
+  will-change: transform;
+}
+.td-cross-bot {
+  position: absolute; top: 0; left: 0; width: 164px; height: 28px; margin-left: -82px;
+  border-radius: 10px; background: rgba(15,23,42,0.86); color: #ffffff;
+  border: 1px solid #38bdf8; box-sizing: border-box;
+  font-size: 15px; line-height: 26px; font-weight: 700; text-align: center; white-space: nowrap;
+  will-change: transform;
+}
 .td-sum-row {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   padding: 8px 14px; border-radius: 14px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); flex: none;
@@ -904,7 +935,10 @@ html[data-theme="light"] .td-canvas-wrap {
 .td-sum-txt { font-size: 16px; font-weight: 700; color: var(--t1); }
 .td-sum-acts { display: flex; align-items: center; gap: 8px; }
 
-.td-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.td-side {
+  display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch; touch-action: pan-y;
+}
 .td-side::-webkit-scrollbar { display: none; }
 .td-now-card { padding: 14px 18px; gap: 8px; flex: none; background: var(--card); }
 .td-now-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

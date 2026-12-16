@@ -88,12 +88,15 @@ class TideStaticAndPluginTests(unittest.TestCase):
             '/api/home/tide/stations?q=',
             '/api/home/tide/data?',
             'id="tdSvg"',
+            'id="tdCrossLayer"',
+            'translate3d(',
             'preserveAspectRatio="xMidYMid meet"',
             'id="tdModeSeg"',
             'data-tdmode="forage"',
             '切勿作为赶海安全依据',
         ):
             self.assertIn(needle, js)
+        self.assertNotIn('<g id="tdCross">', js)
         self.assertNotIn('preserveAspectRatio="none"', js)
         self.assertNotIn('AudioContext', js)
 
