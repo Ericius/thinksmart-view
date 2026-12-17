@@ -1155,6 +1155,29 @@ class MuseSdkAutoInstallTests(unittest.TestCase):
                 self.assertIn('--noplugin=sap,network,bap,bass,mcp,vcp,micp,csip,battery', drop_p.read_text(encoding='utf-8'))
                 self.assertFalse(ctl._configure_bluez_for_muse(bt_main, drop_p))
 
+                # Stock Ubuntu 24.04 main.conf has [GATT] with commented #ExchangeMTU = 517
+                bt_main.write_text(
+                    '[General]\nAutoEnable=true\n[GATT]\n# Defaults to 517\n#ExchangeMTU = 517\n#Channels = 1\n[Policy]\n',
+                    encoding='utf-8',
+                )
+                self.assertTrue(ctl._configure_bluez_for_muse(bt_main, drop_p))
+                self.assertEqual(
+                    bt_main.read_text(encoding='utf-8'),
+                    '[General]\nAutoEnable=true\n[GATT]\n# Defaults to 517\nExchangeMTU = 256\n#Channels = 1\n[Policy]\n',
+                )
+                self.assertFalse(ctl._configure_bluez_for_muse(bt_main, drop_p))
+
+                # Active ExchangeMTU > 256 must be lowered to 256
+                bt_main.write_text('[GATT]\nExchangeMTU = 517\n', encoding='utf-8')
+                self.assertTrue(ctl._configure_bluez_for_muse(bt_main, drop_p))
+                self.assertEqual(bt_main.read_text(encoding='utf-8'), '[GATT]\nExchangeMTU = 256\n')
+                self.assertFalse(ctl._configure_bluez_for_muse(bt_main, drop_p))
+
+                # Valid custom ExchangeMTU <= 256 is preserved without rewriting
+                bt_main.write_text('[GATT]\nExchangeMTU = 247\n', encoding='utf-8')
+                self.assertFalse(ctl._configure_bluez_for_muse(bt_main, drop_p))
+                self.assertEqual(bt_main.read_text(encoding='utf-8'), '[GATT]\nExchangeMTU = 247\n')
+
     def test_resolve_install_proxy_precedence(self):
         ctl = _load_mod('thinksmart_muse_ctl_inst2', SYS_SBIN / 'thinksmart-muse-ctl')
         with tempfile.TemporaryDirectory() as td:
