@@ -884,6 +884,78 @@ def _disable_emudhra_ca(ca_conf: Path = Path("/etc/ca-certificates.conf")) -> bo
     return True
 
 
+_BLUEZ_SECTION_RE = re.compile(r"^[ \t]*\[([^\]]+)\][ \t]*$")
+_BLUEZ_MTU_ACTIVE_RE = re.compile(r"^[ \t]*ExchangeMTU[ \t]*=[ \t]*(\d+)[ \t]*(?:#.*)?$")
+_BLUEZ_MTU_COMMENT_RE = re.compile(r"^[ \t]*#[ \t]*ExchangeMTU[ \t]*=.*$")
+
+
+def _split_line_ending(line: str) -> tuple[str, str]:
+    if line.endswith("\r\n"):
+        return line[:-2], "\r\n"
+    if line.endswith("\n") or line.endswith("\r"):
+        return line[:-1], line[-1]
+    return line, ""
+
+
+def _ensure_bluez_gatt_mtu(txt: str, target_mtu: int = 256) -> str:
+    """Ensure [GATT] in /etc/bluetooth/main.conf sets uncommented ExchangeMTU <= target_mtu."""
+    lines = txt.splitlines(keepends=True)
+    gatt_idx = -1
+    for i, ln in enumerate(lines):
+        body, _ = _split_line_ending(ln)
+        m = _BLUEZ_SECTION_RE.match(body)
+        if m and m.group(1).strip() == "GATT":
+            gatt_idx = i
+            break
+
+    if gatt_idx < 0:
+        out = txt
+        if out:
+            if not out.endswith("\n"):
+                out += "\n"
+            out += "\n"
+        return out + f"[GATT]\nExchangeMTU = {target_mtu}\n"
+
+    end_idx = len(lines)
+    for j in range(gatt_idx + 1, len(lines)):
+        body, _ = _split_line_ending(lines[j])
+        if _BLUEZ_SECTION_RE.match(body):
+            end_idx = j
+            break
+
+    active_idxs: list[tuple[int, int]] = []
+    comment_idx = -1
+    for j in range(gatt_idx + 1, end_idx):
+        body, _ = _split_line_ending(lines[j])
+        m_act = _BLUEZ_MTU_ACTIVE_RE.match(body)
+        if m_act:
+            active_idxs.append((j, int(m_act.group(1))))
+        elif comment_idx < 0 and _BLUEZ_MTU_COMMENT_RE.match(body):
+            comment_idx = j
+
+    if len(active_idxs) == 1 and 23 <= active_idxs[0][1] <= target_mtu:
+        return txt
+
+    if active_idxs:
+        first_i = active_idxs[0][0]
+        _, eol = _split_line_ending(lines[first_i])
+        lines[first_i] = f"ExchangeMTU = {target_mtu}{eol}"
+        dup_set = {idx for idx, _ in active_idxs[1:]}
+        lines = [ln for idx, ln in enumerate(lines) if idx not in dup_set]
+        return "".join(lines)
+
+    if comment_idx >= 0:
+        _, eol = _split_line_ending(lines[comment_idx])
+        lines[comment_idx] = f"ExchangeMTU = {target_mtu}{eol}"
+        return "".join(lines)
+
+    hdr_body, hdr_eol = _split_line_ending(lines[gatt_idx])
+    if not hdr_eol:
+        lines[gatt_idx] = hdr_body + "\n"
+    lines.insert(gatt_idx + 1, f"ExchangeMTU = {target_mtu}\n")
+    return "".join(lines)
+
+
 def _configure_bluez_for_muse(
     main_conf: Path = Path("/etc/bluetooth/main.conf"),
     dropin_path: Path = Path("/etc/systemd/system/bluetooth.service.d/no-sap.conf"),
@@ -892,13 +964,7 @@ def _configure_bluez_for_muse(
     changed = False
     if main_conf.is_file() and not main_conf.is_symlink():
         txt = main_conf.read_text(encoding="utf-8", errors="replace")
-        new_txt = txt
-        if "[GATT]" not in txt:
-            if new_txt and not new_txt.endswith("\n"):
-                new_txt += "\n"
-            new_txt += "\n[GATT]\nExchangeMTU = 256\n"
-        elif "ExchangeMTU" not in txt:
-            new_txt = txt.replace("[GATT]", "[GATT]\nExchangeMTU = 256", 1)
+        new_txt = _ensure_bluez_gatt_mtu(txt, 256)
         if new_txt != txt:
             _atomic_write_text(main_conf, new_txt, mode=0o644, dir_mode=0o755)
             changed = True
@@ -1820,6 +1886,15 @@ def cmd_pair_start() -> tuple[int, dict]:
             prev_powered = bool(old_pst.get("prev_bt_powered"))
         else:
             prev_powered = _bt_is_powered()
+        if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ:
+            if _configure_bluez_for_muse():
+                wait_until = time.monotonic() + 3.0
+                while time.monotonic() < wait_until:
+                    r_bt = _run_cmd(["bluetoothctl", "show"], timeout=2.0)
+                    if "Controller " in (r_bt.stdout or ""):
+                        break
+                    time.sleep(0.2)
+                time.sleep(0.6)
         if not _bt_is_powered():
             _bt_set_power(True)
             time.sleep(0.4)
