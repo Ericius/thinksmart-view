@@ -928,12 +928,54 @@ def _installed_repo_ref(state_dir: Path) -> str:
     return 'main'
 
 
+def _purge_apt_lists(lists_dir: Path | None = None) -> int:
+    """Remove cached apt package index files after apt-get finishes (preserves lock & partial dir)."""
+    target = lists_dir if lists_dir is not None else Path('/var/lib/apt/lists')
+    freed = 0
+    try:
+        if not target.is_dir() or target.is_symlink():
+            return 0
+        for entry in target.iterdir():
+            name = entry.name
+            if name == 'lock':
+                continue
+            try:
+                st = entry.lstat()
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                continue
+            if name == 'partial' and stat.S_ISDIR(st.st_mode):
+                try:
+                    for sub in entry.iterdir():
+                        try:
+                            sst = sub.lstat()
+                            if not stat.S_ISLNK(sst.st_mode) and stat.S_ISREG(sst.st_mode):
+                                sub.unlink(missing_ok=True)
+                                freed += sst.st_size
+                        except OSError:
+                            pass
+                except OSError:
+                    pass
+                continue
+            if stat.S_ISREG(st.st_mode):
+                try:
+                    entry.unlink(missing_ok=True)
+                    freed += st.st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return freed
+
+
 def _apt_install_with_proxy(
     missing_apt: list[str],
     proxy_routes: list[str],
     run_cmd_fn=_run_cmd,
     *,
     prefer_proxy: bool = False,
+    apt_lists_dir: Path | None = None,
 ) -> tuple[bool, str]:
     apt_bin = _find_tool('apt-get')
     if not apt_bin:
@@ -949,29 +991,36 @@ def _apt_install_with_proxy(
         if p and p not in ordered_routes:
             ordered_routes.append(p)
     last_err = ''
-    for px in ordered_routes:
-        env = dict(base_env)
-        proxy_opts: list[str] = []
-        if px:
-            proxy_opts = ['-o', f'Acquire::http::Proxy={px}', '-o', f'Acquire::https::Proxy={px}']
-        else:
-            for ek in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'):
-                env.pop(ek, None)
-        rc_u, out_u, err_u = run_cmd_fn([apt_bin, *proxy_opts, 'update', '-qq'], timeout=120.0, env=env)
-        if rc_u != 0:
-            last_err = redact_secrets(err_u or out_u or f'apt-get update exit {rc_u}')[-200:]
+    lists_target = apt_lists_dir if apt_lists_dir is not None else (Path('/var/lib/apt/lists') if run_cmd_fn is _run_cmd else None)
+    apt_touched = False
+    try:
+        for px in ordered_routes:
+            env = dict(base_env)
+            proxy_opts: list[str] = []
             if px:
-                continue
-        rc_i, out_i, err_i = run_cmd_fn(
-            [apt_bin, *proxy_opts, 'install', '-y', '--no-install-recommends', *missing_apt],
-            timeout=300.0,
-            env=env,
-        )
-        if rc_i == 0:
-            run_cmd_fn([apt_bin, 'clean'], timeout=30.0, env=env)
-            return True, 'ok'
-        last_err = redact_secrets(err_i or out_i or f'apt-get install exit {rc_i}')[-200:]
-    return False, f'apt 安装失败: {last_err}'
+                proxy_opts = ['-o', f'Acquire::http::Proxy={px}', '-o', f'Acquire::https::Proxy={px}']
+            else:
+                for ek in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'):
+                    env.pop(ek, None)
+            apt_touched = True
+            rc_u, out_u, err_u = run_cmd_fn([apt_bin, *proxy_opts, 'update', '-qq'], timeout=120.0, env=env)
+            if rc_u != 0:
+                last_err = redact_secrets(err_u or out_u or f'apt-get update exit {rc_u}')[-200:]
+                if px:
+                    continue
+            rc_i, out_i, err_i = run_cmd_fn(
+                [apt_bin, *proxy_opts, 'install', '-y', '--no-install-recommends', *missing_apt],
+                timeout=300.0,
+                env=env,
+            )
+            if rc_i == 0:
+                run_cmd_fn([apt_bin, 'clean'], timeout=30.0, env=env)
+                return True, 'ok'
+            last_err = redact_secrets(err_i or out_i or f'apt-get install exit {rc_i}')[-200:]
+        return False, f'apt 安装失败: {last_err}'
+    finally:
+        if apt_touched and lists_target is not None:
+            _purge_apt_lists(lists_target)
 
 
 def run_deps_repair(

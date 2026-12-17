@@ -8761,6 +8761,8 @@ class Admin:
                 parts_n.append(f'清理旧同步备份 {rm_bks} 份')
             if removed_files > 0:
                 parts_n.append(f'过期临时文件 {removed_files} 个')
+            if int(maint_res.get('removed_apt_cache') or 0) > 0:
+                parts_n.append('清理 apt 安装与索引缓存')
             if maint_res.get('journal_vacuumed'):
                 parts_n.append('压缩系统日志')
             if total_freed > 0:

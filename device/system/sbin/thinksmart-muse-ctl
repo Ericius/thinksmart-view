@@ -1038,26 +1038,47 @@ def _ensure_muse_system_deps(proxy_url: str = "", progress_cb=None) -> tuple[boo
         routes = [""] + ([proxy_url] if proxy_url else [])
         last_err = ""
         apt_ok = False
-        for px in routes:
-            env = dict(base_env)
-            proxy_opts: list[str] = []
-            if px:
-                proxy_opts = ["-o", f"Acquire::http::Proxy={px}", "-o", f"Acquire::https::Proxy={px}"]
-            else:
-                for ek in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
-                    env.pop(ek, None)
-            r_upd = _run_cmd([apt_bin, *proxy_opts, "update", "-qq"], timeout=90.0, env=env)
-            r_ins = _run_cmd(
-                [apt_bin, *proxy_opts, "install", "-y", "--no-install-recommends", *missing],
-                timeout=240.0,
-                env=env,
-            )
-            if r_ins.returncode == 0:
-                _run_cmd([apt_bin, "clean"], timeout=30.0, env=env)
-                apt_ok = True
-                break
-            err_src = r_ins if r_ins.returncode != 0 else r_upd
-            last_err = _redact_secrets((err_src.stderr or err_src.stdout or f"exit {err_src.returncode}").strip())[-180:]
+        try:
+            for px in routes:
+                env = dict(base_env)
+                proxy_opts: list[str] = []
+                if px:
+                    proxy_opts = ["-o", f"Acquire::http::Proxy={px}", "-o", f"Acquire::https::Proxy={px}"]
+                else:
+                    for ek in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+                        env.pop(ek, None)
+                r_upd = _run_cmd([apt_bin, *proxy_opts, "update", "-qq"], timeout=90.0, env=env)
+                r_ins = _run_cmd(
+                    [apt_bin, *proxy_opts, "install", "-y", "--no-install-recommends", *missing],
+                    timeout=240.0,
+                    env=env,
+                )
+                if r_ins.returncode == 0:
+                    _run_cmd([apt_bin, "clean"], timeout=30.0, env=env)
+                    apt_ok = True
+                    break
+                err_src = r_ins if r_ins.returncode != 0 else r_upd
+                last_err = _redact_secrets((err_src.stderr or err_src.stdout or f"exit {err_src.returncode}").strip())[-180:]
+        finally:
+            if os.geteuid() == 0:
+                _lists_dir = Path("/var/lib/apt/lists")
+                with contextlib.suppress(OSError):
+                    if _lists_dir.is_dir() and not _lists_dir.is_symlink():
+                        for _ent in _lists_dir.iterdir():
+                            if _ent.name == "lock":
+                                continue
+                            with contextlib.suppress(OSError):
+                                _st = _ent.lstat()
+                                if stat.S_ISLNK(_st.st_mode):
+                                    continue
+                                if _ent.name == "partial" and stat.S_ISDIR(_st.st_mode):
+                                    for _sub in _ent.iterdir():
+                                        with contextlib.suppress(OSError):
+                                            _sst = _sub.lstat()
+                                            if not stat.S_ISLNK(_sst.st_mode) and stat.S_ISREG(_sst.st_mode):
+                                                _sub.unlink(missing_ok=True)
+                                elif stat.S_ISREG(_st.st_mode):
+                                    _ent.unlink(missing_ok=True)
         if not apt_ok and last_err:
             # Verify whether the needed binaries still became present despite partial warnings
             pass

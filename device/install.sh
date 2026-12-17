@@ -162,6 +162,9 @@ if [ -d "$RUNTIME_DIR" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${MISSING_APT[@]}" || \
       echo "[WARN] apt 依赖安装未完成，请检查网络连接后补装: ${MISSING_APT[*]}" >&2
+    apt-get clean -qq 2>/dev/null || true
+    find /var/lib/apt/lists -mindepth 1 -maxdepth 1 ! -name lock ! -name partial -delete 2>/dev/null || true
+    find /var/lib/apt/lists/partial -mindepth 1 -delete 2>/dev/null || true
   fi
 
   if [ -d "$RUNTIME_DIR/mihomo" ]; then
@@ -242,6 +245,9 @@ else
     DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${MISSING_ONLINE[@]}" || \
       echo "[WARN] 部分 apt 依赖包安装未完成，请检查网络连接后重试: ${MISSING_ONLINE[*]}" >&2
+    apt-get clean -qq 2>/dev/null || true
+    find /var/lib/apt/lists -mindepth 1 -maxdepth 1 ! -name lock ! -name partial -delete 2>/dev/null || true
+    find /var/lib/apt/lists/partial -mindepth 1 -delete 2>/dev/null || true
   fi
 fi
 

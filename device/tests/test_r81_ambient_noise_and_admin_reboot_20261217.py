@@ -28,6 +28,8 @@ QQ_PATH = REPO_ROOT / 'device' / 'qqmusic' / 'thinksmart-qqmusic.py'
 ADMIN_PY_PATH = REPO_ROOT / 'device' / 'admin' / 'thinksmart-admin.py'
 ADMIN_HTML_PATH = REPO_ROOT / 'device' / 'admin' / 'web' / 'index.html'
 MUSE_CTL_PATH = REPO_ROOT / 'device' / 'system' / 'sbin' / 'thinksmart-muse-ctl'
+DEPS_PATH = REPO_ROOT / 'device' / 'system' / 'bin' / 'thinksmart_deps.py'
+STORAGE_MAINT_PATH = REPO_ROOT / 'device' / 'system' / 'sbin' / 'thinksmart-storage-maint'
 OTA_PATH = REPO_ROOT / 'device' / 'system' / 'bin' / 'thinksmart_ota.py'
 GUIDE_8_PATH = REPO_ROOT / 'device' / 'configs' / 'etc' / 'musegadget' / 'device_guide.md'
 GUIDE_10_PATH = REPO_ROOT / 'device' / 'hardware' / 'sd-x501f' / 'etc' / 'musegadget' / 'device_guide.md'
@@ -275,6 +277,107 @@ class MusePerModelStorageQuotaTests(unittest.TestCase):
         g_rp = '/etc/musegadget/device_guide.md'
         self.assertIn('1 GiB', pathlib.Path(m8[g_rp]['local_path']).read_text(encoding='utf-8'))
         self.assertIn('500 MiB', pathlib.Path(m10[g_rp]['local_path']).read_text(encoding='utf-8'))
+
+
+class AptCacheAutoPurgeTests(unittest.TestCase):
+    @staticmethod
+    def _load_script(name: str, path: pathlib.Path):
+        loader = importlib.machinery.SourceFileLoader(name, str(path))
+        spec = importlib.util.spec_from_loader(name, loader)
+        assert spec is not None
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+
+    def test_deps_purge_apt_lists_preserves_lock_and_partial_dir(self):
+        if os.name == 'nt':
+            import stat as _stat
+            tree = ast.parse(DEPS_PATH.read_text(encoding='utf-8'), filename=str(DEPS_PATH))
+            sel = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_purge_apt_lists']
+            ns = {'Path': pathlib.Path, 'stat': _stat}
+            exec(compile(ast.Module(body=sel, type_ignores=[]), str(DEPS_PATH), 'exec'), ns)
+            purge_fn = ns['_purge_apt_lists']
+            deps = None
+        else:
+            deps = self._load_script('ts_deps_r81_apt', DEPS_PATH)
+            purge_fn = deps._purge_apt_lists
+        with tempfile.TemporaryDirectory() as td:
+            ld = pathlib.Path(td) / 'lists'
+            partial = ld / 'partial'
+            partial.mkdir(parents=True)
+            lock_f = ld / 'lock'
+            idx_f = ld / 'ports.ubuntu.com_Packages'
+            part_f = partial / 'partial_pkg.tmp'
+            lock_f.write_bytes(b'')
+            idx_f.write_bytes(b'x' * 4096)
+            part_f.write_bytes(b'y' * 1024)
+
+            freed = purge_fn(ld)
+            self.assertEqual(freed, 5120)
+            self.assertTrue(lock_f.exists())
+            self.assertTrue(partial.is_dir())
+            self.assertFalse(idx_f.exists())
+            self.assertFalse(part_f.exists())
+
+        if deps is None:
+            return
+        # Also verify _apt_install_with_proxy cleans lists in finally even on success
+        with tempfile.TemporaryDirectory() as td:
+            ld = pathlib.Path(td) / 'lists'
+            ld.mkdir()
+            (ld / 'lock').write_bytes(b'')
+            (ld / 'idx_Packages').write_bytes(b'z' * 2048)
+            cmds = []
+
+            def fake_run(argv, timeout=30.0, env=None):
+                cmds.append(list(argv))
+                return (0, '', '')
+
+            with mock.patch.object(deps, '_find_tool', return_value='/usr/bin/apt-get'):
+                ok, _ = deps._apt_install_with_proxy(['libheif1'], [''], run_cmd_fn=fake_run, apt_lists_dir=ld)
+            self.assertTrue(ok)
+            self.assertTrue(any('clean' in c for c in cmds))
+            self.assertFalse((ld / 'idx_Packages').exists())
+            self.assertTrue((ld / 'lock').exists())
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX-only storage-maint test')
+    def test_storage_maint_prunes_apt_lists_and_deb_archives(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            bk = td_p / 'backups'
+            tmp_d = td_p / 'tmp'
+            ld = td_p / 'lists'
+            ad = td_p / 'archives'
+            (ld / 'partial').mkdir(parents=True)
+            (ad / 'partial').mkdir(parents=True)
+            bk.mkdir()
+            tmp_d.mkdir()
+            (ld / 'lock').write_bytes(b'')
+            (ld / 'ubuntu_Packages').write_bytes(b'a' * 8192)
+            (ld / 'partial' / 'p1').write_bytes(b'b' * 1024)
+            (ad / 'lock').write_bytes(b'')
+            (ad / 'foo_arm64.deb').write_bytes(b'c' * 4096)
+            (ad / 'keep.txt').write_bytes(b'keep')
+            env = {
+                'TS_BACKUPS_DIR': str(bk),
+                'TS_SYNC_TMP_DIR': str(tmp_d),
+                'TS_JOURNAL_DIR': str(td_p / 'journal'),
+                'TS_APT_LISTS_DIR': str(ld),
+                'TS_APT_ARCHIVES_DIR': str(ad),
+                'TS_SKIP_JOURNALCTL': '1',
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                sm = self._load_script('ts_storage_maint_r81', STORAGE_MAINT_PATH)
+                res = sm._prune(keep=3)
+            self.assertTrue(res['ok'])
+            self.assertEqual(res['removed_apt_cache'], 3)
+            self.assertEqual(res['freed_apt_cache'], 8192 + 1024 + 4096)
+            self.assertGreaterEqual(res['freed_bytes'], 8192 + 1024 + 4096)
+            self.assertTrue((ld / 'lock').exists())
+            self.assertTrue((ad / 'lock').exists())
+            self.assertTrue((ad / 'keep.txt').exists())
+            self.assertFalse((ld / 'ubuntu_Packages').exists())
+            self.assertFalse((ad / 'foo_arm64.deb').exists())
 
 
 if __name__ == '__main__':
