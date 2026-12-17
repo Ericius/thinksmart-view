@@ -34,8 +34,13 @@ def _load_mod(name: str, path: Path):
 class LocalAggregationAndHybridFusionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        worker_p = STUDY_DIR / 'thinksmart_study_worker.py'
-        local_p = STUDY_DIR / 'thinksmart_study_local.py'
+        sys_bin = REPO_ROOT / 'device' / 'system' / 'bin'
+        worker_p = sys_bin / 'thinksmart_study_worker.py'
+        local_p = sys_bin / 'thinksmart_study_local.py'
+        if not worker_p.is_file():
+            worker_p = STUDY_DIR / 'thinksmart_study_worker.py'
+        if not local_p.is_file():
+            local_p = STUDY_DIR / 'thinksmart_study_local.py'
         if not worker_p.is_file() or not local_p.is_file():
             raise unittest.SkipTest('study local CV modules not found')
         cls.worker = _load_mod('thinksmart_study_worker_r80', worker_p)
@@ -830,6 +835,82 @@ class StudyLocalBundleInstallerTests(unittest.TestCase):
                 tf.addfile(ti, io.BytesIO(b'evil'))
             with self.assertRaises(RuntimeError):
                 self.deps._safe_extract_study_local_tar(evil_tar, td_p / 'out_evil')
+
+    def test_17_ota_incoming_manifest_and_legacy_system_bin_study_worker_delivery(self):
+        # 1) Both study_local and study_worker live in device/system/bin so legacy v1.2.0-v1.2.3 OTAs
+        #    (which dynamically glob system/bin/*) deliver them in a single upgrade hop.
+        sys_bin = REPO_ROOT / 'device' / 'system' / 'bin'
+        if sys_bin.is_dir():
+            self.assertTrue((sys_bin / 'thinksmart_study_local.py').is_file())
+            self.assertTrue((sys_bin / 'thinksmart_study_worker.py').is_file())
+            ota_mod = _load_mod('r80_ota_mod_check', sys_bin / 'thinksmart_ota.py')
+            m_map = {it['remote_path']: it for it in ota_mod.collect_device_manifest(REPO_ROOT / 'device')}
+            self.assertIn('/usr/local/bin/thinksmart_study_local.py', m_map)
+            self.assertIn('/usr/local/bin/thinksmart_study_worker.py', m_map)
+            self.assertEqual(m_map['/usr/local/bin/thinksmart_study_local.py']['mode'], 0o644)
+            self.assertEqual(m_map['/usr/local/bin/thinksmart_study_worker.py']['mode'], 0o755)
+
+        if os.name == 'nt':
+            return
+
+        # 2) thinksmart-ota-ctl _collect_release_manifest prefers incoming release's manifest
+        #    and enforces protected-user-path and dev_dir containment invariants.
+        ota_ctl_p = REPO_ROOT / 'device' / 'system' / 'sbin' / 'thinksmart-ota-ctl'
+        if not ota_ctl_p.is_file():
+            ota_ctl_p = Path('/usr/local/sbin/thinksmart-ota-ctl')
+        if not ota_ctl_p.is_file():
+            self.skipTest('thinksmart-ota-ctl not found')
+        import importlib.machinery
+        loader = importlib.machinery.SourceFileLoader('r80_ota_ctl_mod', str(ota_ctl_p))
+        spec = importlib.util.spec_from_loader('r80_ota_ctl_mod', loader)
+        assert spec and spec.loader
+        ctl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ctl)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            dev_d = td_p / 'dev'
+            (dev_d / 'system' / 'bin').mkdir(parents=True)
+            (dev_d / 'brandnew').mkdir(parents=True)
+            new_f = dev_d / 'brandnew' / 'future_helper.py'
+            new_f.write_text('print("future")\n', encoding='utf-8')
+            (dev_d / 'system' / 'bin' / 'thinksmart_ota.py').write_text(
+                'from pathlib import Path\n'
+                'def collect_device_manifest(dev_dir, root_prefix="", hardware_model=""):\n'
+                '    p = Path(dev_dir) / "brandnew" / "future_helper.py"\n'
+                '    return [{"module": "study", "local_path": str(p), "remote_path": "/usr/local/bin/future_helper.py", '
+                '"disk_path": str(Path(root_prefix) / "usr/local/bin/future_helper.py"), "owner": "root", "mode": 0o755, "sha256": ""}]\n',
+                encoding='utf-8',
+            )
+            sb = td_p / 'sb'
+            res_m = ctl._collect_release_manifest(dev_d, root_prefix=str(sb), hardware_model='cd-18781y')
+            self.assertEqual([x['remote_path'] for x in res_m], ['/usr/local/bin/future_helper.py'])
+            self.assertEqual(len(res_m[0]['sha256']), 64)
+            self.assertTrue(res_m[0]['disk_path'].startswith(str(sb)))
+
+            # Incoming manifest attempting to overwrite a protected user path must be hard-rejected
+            (dev_d / 'system' / 'bin' / 'thinksmart_ota.py').write_text(
+                'from pathlib import Path\n'
+                'def collect_device_manifest(dev_dir, root_prefix="", hardware_model=""):\n'
+                '    p = Path(dev_dir) / "brandnew" / "future_helper.py"\n'
+                '    return [{"module": "configs", "local_path": str(p), "remote_path": "/etc/thinksmart-plugins.json", '
+                '"disk_path": "/etc/thinksmart-plugins.json", "owner": "root", "mode": 0o644, "sha256": ""}]\n',
+                encoding='utf-8',
+            )
+            with self.assertRaises(RuntimeError):
+                ctl._collect_release_manifest(dev_d, root_prefix=str(sb), hardware_model='cd-18781y')
+
+            # Incoming manifest attempting to read outside dev_dir must be hard-rejected
+            outside = td_p / 'secret.txt'
+            outside.write_text('secret', encoding='utf-8')
+            (dev_d / 'system' / 'bin' / 'thinksmart_ota.py').write_text(
+                f'def collect_device_manifest(dev_dir, root_prefix="", hardware_model=""):\n'
+                f'    return [{{"module": "system", "local_path": {str(outside)!r}, "remote_path": "/usr/local/bin/leak.txt", '
+                f'"disk_path": "/usr/local/bin/leak.txt", "owner": "root", "mode": 0o644, "sha256": ""}}]\n',
+                encoding='utf-8',
+            )
+            with self.assertRaises(RuntimeError):
+                ctl._collect_release_manifest(dev_d, root_prefix=str(sb), hardware_model='cd-18781y')
 
 
 if __name__ == '__main__':

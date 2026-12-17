@@ -1260,6 +1260,70 @@ def _recover_pending(root_prefix: str, *, restart: bool = True) -> bool:
     return True
 
 
+def _collect_release_manifest(dev_dir: Path, *, root_prefix: str = '', hardware_model: str = '') -> list[dict]:
+    """Prefer the incoming release's collect_device_manifest so newly added files land in one OTA hop,
+    while enforcing the installed OTA's protected-path and path-containment invariants."""
+    dev_root = Path(dev_dir).resolve()
+    cand_ota = dev_root / 'system' / 'bin' / 'thinksmart_ota.py'
+    raw_manifest = None
+    if cand_ota.is_file() and not cand_ota.is_symlink():
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location('_ts_incoming_ota', str(cand_ota))
+            if spec and spec.loader:
+                inc_mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(inc_mod)
+                fn = getattr(inc_mod, 'collect_device_manifest', None)
+                if callable(fn):
+                    try:
+                        raw_manifest = fn(dev_root, root_prefix=root_prefix, hardware_model=hardware_model)
+                    except TypeError:
+                        raw_manifest = fn(dev_root, root_prefix=root_prefix)
+        except Exception as exc:
+            _save_state(append_log=f'新版本清单加载异常，回退本机清单：{str(exc)[:120]}')
+            raw_manifest = None
+    if not isinstance(raw_manifest, list) or not raw_manifest:
+        return ota.collect_device_manifest(dev_root, root_prefix=root_prefix, hardware_model=hardware_model)
+    validated: list[dict] = []
+    seen_rp: set[str] = set()
+    for it in raw_manifest:
+        if not isinstance(it, dict):
+            raise RuntimeError('新版本文件清单项格式无效')
+        rp = str(it.get('remote_path') or '')
+        if not rp.startswith('/') or '..' in PurePosixPath(rp).parts or str(PurePosixPath(rp)) != rp:
+            raise RuntimeError(f'新版本文件清单包含非法目标路径: {rp}')
+        if ota.is_protected_user_path(rp):
+            raise RuntimeError(f'安全保护阻止覆盖用户配置路径: {rp}')
+        lp_raw = str(it.get('local_path') or '')
+        lp_raw_p = Path(lp_raw)
+        if lp_raw_p.is_symlink():
+            raise RuntimeError(f'新版本文件清单包含符号链接源路径: {lp_raw}')
+        lp = lp_raw_p.resolve()
+        if not lp.is_file() or not lp.is_relative_to(dev_root):
+            raise RuntimeError(f'新版本文件清单源路径越界或不存在: {lp_raw}')
+        owner = str(it.get('owner') or 'root')
+        if owner not in ('root', 'ubuntu'):
+            raise RuntimeError(f'新版本文件清单包含非法属主: {owner}')
+        mode = int(it.get('mode', 0o644)) & 0o777
+        mod = str(it.get('module') or 'system')
+        sha = str(it.get('sha256') or '')
+        if not re.fullmatch(r'[0-9a-f]{64}', sha):
+            sha = hashlib.sha256(lp.read_bytes()).hexdigest()
+        if rp in seen_rp:
+            continue
+        seen_rp.add(rp)
+        validated.append({
+            'module': mod,
+            'local_path': str(lp),
+            'remote_path': rp,
+            'disk_path': str(ota.resolve_disk_path(rp, root_prefix)),
+            'owner': owner,
+            'mode': mode,
+            'sha256': sha,
+        })
+    return validated
+
+
 def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', *, automatic: bool = False) -> dict:
     """Validate, incrementally backup, apply files from dev_dir, restart safely, and auto-rollback on health failure."""
     _preflight_validate_tree(dev_dir)
@@ -1267,7 +1331,7 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
 
     hw_model = ota.detect_hardware_model(root_prefix=root_prefix)
     _save_state(busy=True, state='installing', progress=45, append_log=f'机型配置：{hw_model}，正在比对文件差异与创建增量回滚快照…')
-    manifest = ota.collect_device_manifest(dev_dir, root_prefix=root_prefix, hardware_model=hw_model)
+    manifest = _collect_release_manifest(dev_dir, root_prefix=root_prefix, hardware_model=hw_model)
     changed: list[dict] = []
     for it in manifest:
         if ota.is_protected_user_path(str(it['remote_path'])):

@@ -3531,8 +3531,10 @@ def _verify_study_local_worker(base_dir: Path, *, root_prefix: str = '') -> tupl
         return True, 'sandbox', {}
     worker_p = Path('/usr/local/bin/thinksmart_study_worker.py')
     py_bin = Path('/opt/thinksmart-addons/venv/bin/python')
-    if not worker_p.is_file() or not py_bin.is_file():
-        return False, '缺少 thinksmart_study_worker.py 或系统虚拟环境', {}
+    if not worker_p.is_file():
+        return False, '缺少 /usr/local/bin/thinksmart_study_worker.py（请先执行系统在线更新补齐运行文件）', {}
+    if not py_bin.is_file():
+        return False, '缺少系统虚拟环境 /opt/thinksmart-addons/venv/bin/python', {}
     env = {
         'PATH': os.environ.get('PATH', '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'),
         'HOME': '/home/ubuntu',

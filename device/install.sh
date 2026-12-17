@@ -384,8 +384,6 @@ for svc in home qqmusic monitor study tutor admin; do
   install -m 0755 "$SCRIPT_DIR/$svc/thinksmart-$svc.py" "/usr/local/bin/thinksmart-$svc.py"
   cp -a "$SCRIPT_DIR/$svc/web/." "/usr/local/share/thinksmart-$svc/"
 done
-install -m 0644 "$SCRIPT_DIR/study/thinksmart_study_local.py" /usr/local/bin/thinksmart_study_local.py
-install -m 0755 "$SCRIPT_DIR/study/thinksmart_study_worker.py" /usr/local/bin/thinksmart_study_worker.py
 [ ! -f /usr/local/share/thinksmart-monitor/servers.json ] && printf '[]\n' > /usr/local/share/thinksmart-monitor/servers.json && chmod 0644 /usr/local/share/thinksmart-monitor/servers.json
 rm -f /usr/local/share/thinksmart-monitor/*.example.json /usr/local/share/thinksmart-monitor/display.html
 install -m 0755 "$SCRIPT_DIR/intercom/thinksmart-intercom.py" /usr/local/bin/thinksmart-intercom.py
@@ -408,7 +406,7 @@ for f in "$SCRIPT_DIR"/system/bin/*; do
   [ -f "$f" ] || continue
   bn="$(basename "$f")"
   case "$bn" in
-    thinksmart_http.py|thinksmart_plugins.py|thinksmart_themes.py|thinksmart_photos.py|thinksmart_ota.py|thinksmart_deps.py|thinksmart_tz.py|thinksmart_muse_policy.py|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt)
+    thinksmart_http.py|thinksmart_plugins.py|thinksmart_themes.py|thinksmart_photos.py|thinksmart_ota.py|thinksmart_deps.py|thinksmart_tz.py|thinksmart_muse_policy.py|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt|thinksmart_study_local.py)
       install -m 0644 "$f" "/usr/local/bin/$bn"
       ;;
     *)

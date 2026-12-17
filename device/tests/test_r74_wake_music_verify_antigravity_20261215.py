@@ -112,9 +112,185 @@ class WakeVerifierFricativeConfusionTests(unittest.TestCase):
     def test_muse_accepts_full_f_greeting_but_rejects_truncated_fa_meiyou(self):
         ok_full, why_full = self._verify('你好缪斯', 'nǐ fàng miù sī', strict_level=2)
         self.assertTrue(ok_full, f'nǐ fàng miù sī should pass ({why_full})')
-        for bad in ('nǐ fā méi yǒu', 'nǐ fàng méi yǒu', 'fā méi yǒu', 'nǐ fā miù'):
+        for bad in ('nǐ fā méi yǒu', 'nǐ fàng méi yǒu', 'fā méi yǒu', 'nǐ fā miù', 'nǐ hǎo nǐ yǒu shì', 'nǐ hǎo nǐ yǒu shí jiān', 'nǐ hǎo nǐ yǒu sì', 'nǐ hǎo nǐ yǒu'):
             ok, why = self._verify('你好缪斯', bad, strict_level=2)
             self.assertFalse(ok, f'{bad!r} should reject, got {why}')
+        # Real M8 human nasal shift: nǐ hǎo nǐ yǒu sǐ (10:28:16) passes, while nǐ yǒu without sī/sǐ stays rejected
+        ok_sn, why_sn = self._verify('你好缪斯', 'nǐ hǎo nǐ yǒu sǐ', strict_level=2)
+        self.assertTrue(ok_sn, f'nǐ hǎo nǐ yǒu sǐ should pass, got {why_sn}')
+        self.assertEqual(why_sn, 'mu_split_n_ok')
+
+    def test_bilingual_en_phone_muse_verification_and_keyword_lines(self):
+        from thinksmart_client import assistant, config as client_config
+
+        # Native zh-en CMU phoneme decodings of "你好 Muse" (isolated, with trailing command, bridged, or lost coda)
+        for toks, want_why in (
+            (['n', 'ǐ', 'h', 'ǎo', 'M', 'Y', 'UW1', 'Z'], 'mu_en_phone_ok'),
+            (['n', 'ǐ', 'h', 'ǎo', 'M', 'Y', 'UW1', 'S'], 'mu_en_phone_ok'),
+            (['n', 'ǐ', 'h', 'ǎo', 'M', 'UW1', 'Z'], 'mu_en_phone_ok'),
+            (['n', 'ǐ', 'h', 'ǎo', 'M', 'Y', 'UW1', 'Z', 'j', 'īn', 't', 'iān'], 'mu_en_phone_ok'),
+            (['n', 'ǐ', 'h', 'ǎo', 'm', 'Y', 'UW1', 'Z'], 'mu_en_phone_ok'),
+            (['n', 'ǐ', 'h', 'ǎo', 'w', 'o', 'M', 'Y', 'UW1', 'Z'], 'mu_en_phone_ok'),
+            (['n', 'ǐ', 'h', 'ǎo', 'M', 'Y', 'UW1'], 'mu_en_phone_end_ok'),
+        ):
+            for lvl in (1, 2):
+                ok, why = self.K.Kws.verify_local_tokens('你好缪斯', toks, strict_level=lvl)
+                self.assertTrue(ok, f'strict={lvl} {toks!r} should pass, got {why}')
+                self.assertEqual(why, want_why)
+
+        # English movie speech, "Hello music", "你好 music", "你好 museum", "你好 musing", "你好 move" must reject
+        for toks in (
+            ['HH', 'AH0', 'L', 'OW1', 'M', 'Y', 'UW1', 'Z', 'IH0', 'K'],
+            ['HH', 'AH0', 'L', 'OW1', 'M', 'Y', 'UW1', 'Z'],
+            ['n', 'ǐ', 'h', 'ǎo', 'M', 'Y', 'UW1', 'Z', 'IH0', 'K'],
+            ['n', 'ǐ', 'h', 'ǎo', 'M', 'Y', 'UW1', 'Z', 'AH0', 'K'],
+            ['n', 'ǐ', 'h', 'ǎo', 'M', 'Y', 'UW1', 'Z', 'IH0', 'NG'],
+            ['n', 'ǐ', 'h', 'ǎo', 'M', 'Y', 'UW1', 'Z', 'IY0', 'AH0', 'M'],
+            ['n', 'ǐ', 'h', 'ǎo', 'M', 'UW1', 'V'],
+            ['n', 'ǐ', 'h', 'ǎo', 'M', 'UW1'],
+            ['n', 'ǐ', 'f', 'ā', 'M', 'Y', 'UW1'],
+            ['DH', 'EH1', 'R', 'IH0', 'Z', 'AH0', 'G', 'L', 'AE1', 'S', 'AA1', 'N'],
+        ):
+            for lvl in (1, 2):
+                ok, why = self.K.Kws.verify_local_tokens('你好缪斯', toks, strict_level=lvl)
+                self.assertFalse(ok, f'strict={lvl} {toks!r} should reject, got {why}')
+
+        # Bilingual keyword lines replace Mandarin approximations with M Y UW1 Z / M Y UW1 S
+        cfg = {
+            **client_config.DEFAULTS,
+            'wake_words': [assistant.PRESETS[0][0]],
+            'muse_wake_enabled': True,
+            'kws_score': 2.0,
+            'kws_threshold': 0.4,
+            'wake_local_verify': 'muse',
+        }
+        en_lines = assistant.kws_keyword_lines(cfg, muse_allowed=True, en_phones=True)
+        self.assertEqual(
+            en_lines,
+            [
+                'n ǐ h ǎo x iǎo zh ì :2 #0.36 @你好小智',
+                'n ǐ h ǎo m iù s ī :2.6 #0.25 @你好缪斯',
+                'n ǐ h ǎo m iū s ī :2.4 #0.27 @你好缪斯',
+                'n ǐ h ǎo M Y UW1 Z :2.6 #0.25 @你好缪斯',
+                'n ǐ h ǎo M Y UW1 S :2.4 #0.27 @你好缪斯',
+            ],
+        )
+        en_tight = assistant.kws_keyword_lines({**cfg, 'wake_local_verify': False}, muse_allowed=True, en_phones=True)
+        self.assertEqual(
+            en_tight,
+            [
+                'n ǐ h ǎo x iǎo zh ì :2 #0.36 @你好小智',
+                'n ǐ h ǎo m iù s ī :2.5 #0.28 @你好缪斯',
+                'n ǐ h ǎo m iū s ī :2.3 #0.3 @你好缪斯',
+                'n ǐ h ǎo M Y UW1 Z :2.5 #0.28 @你好缪斯',
+            ],
+        )
+        self.assertNotEqual(
+            assistant.kws_spec_key(cfg, muse_allowed=True, en_phones=False),
+            assistant.kws_spec_key(cfg, muse_allowed=True, en_phones=True),
+        )
+
+        # model_supports_en_phones detects bilingual vs Chinese-only vocabularies
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            d_zh = Path(td) / 'kws-zh'
+            d_zh.mkdir()
+            (d_zh / 'tokens.txt').write_text('<blk> 0\nn 1\nǐ 2\nh 3\nǎo 4\n', encoding='utf-8')
+            d_en = Path(td) / 'kws-zh-en'
+            d_en.mkdir()
+            (d_en / 'tokens.txt').write_text('<blk> 0\nn 1\nM 2\nY 3\nUW1 4\nZ 5\n', encoding='utf-8')
+            self.assertFalse(self.K.model_supports_en_phones(str(d_zh)))
+            self.assertTrue(self.K.model_supports_en_phones(str(d_en)))
+            self.assertFalse(self.K.model_supports_en_phones(str(Path(td) / 'missing')))
+
+            # Sibling kws-zh-en discovery for English-speech veto when primary is kws-zh
+            for fn in ('encoder.onnx', 'decoder.onnx', 'joiner.onnx'):
+                (d_en / fn).write_bytes(b'x')
+            self.assertEqual(self.K._find_en_veto_dir(str(d_zh)), str(d_en))
+            self.assertEqual(self.K._find_en_veto_dir(str(d_en)), '')
+
+        # English-speech veto blocks English movies/dialogue while allowing Mandarin & bilingual "你好 Muse"
+        self.assertTrue(self.K.Kws._is_non_muse_en_speech(
+            '你好缪斯',
+            ['DH', 'EH1', 'R', 'IH1', 'Z', 'AH0', 'G', 'L', 'AE1', 'S', 'AA1', 'N'],
+            strict_level=2,
+        ))
+        self.assertTrue(self.K.Kws._is_non_muse_en_speech(
+            '你好缪斯',
+            ['HH', 'AH0', 'L', 'OW1', 'M', 'Y', 'UW1', 'Z', 'IH0', 'K', 'P', 'L', 'EY1'],
+            strict_level=2,
+        ))
+        self.assertFalse(self.K.Kws._is_non_muse_en_speech(
+            '你好缪斯',
+            ['n', 'ǐ', 'h', 'ǎo', 'm', 'éi', 'y', 'ǒu', 's', 'ī'],
+            strict_level=2,
+        ))
+        self.assertFalse(self.K.Kws._is_non_muse_en_speech(
+            '你好缪斯',
+            ['n', 'ǐ', 'h', 'ǎo', 'M', 'Y', 'UW1', 'Z', 'P', 'L', 'EY1', 'S', 'AH1', 'M', 'JH', 'AE1', 'Z'],
+            strict_level=2,
+        ))
+        self.assertFalse(self.K.Kws._is_non_muse_en_speech(
+            '你好小智',
+            ['DH', 'EH1', 'R', 'IH1', 'Z', 'AH0', 'G', 'L', 'AE1', 'S'],
+            strict_level=2,
+        ))
+        # Real M8 log (10:41:49): short 7-phoneme "HH IY1 HH AW1 M IH1 S" from human "你好 Muse" must NOT veto
+        self.assertFalse(self.K.Kws._is_non_muse_en_speech(
+            '你好缪斯',
+            ['HH', 'IY1', 'HH', 'AW1', 'M', 'IH1', 'S'],
+            strict_level=2,
+        ))
+
+        # Parallel en_veto execution in verify_local_hit vetoes English speech and tolerates en_veto errors
+        import threading
+        try:
+            import numpy as _np
+        except Exception:
+            _np = None
+        if _np is not None:
+            class _FakeStream:
+                def accept_waveform(self, *_a): pass
+                def input_finished(self): pass
+
+            class _FakeRec:
+                def __init__(self, out_tokens, fail=False):
+                    self.out_tokens = out_tokens
+                    self.fail = fail
+                def create_stream(self): return _FakeStream()
+                def is_ready(self, _st): return False
+                def decode_stream(self, _st): pass
+                def get_result_all(self, _st):
+                    if self.fail:
+                        raise RuntimeError('en boom')
+                    return types.SimpleNamespace(tokens=self.out_tokens)
+
+            from thinksmart_client.kws import Kws as RealKws, _LOCAL_RECOGNIZERS
+            fk = object.__new__(RealKws)
+            fk._model_dir = '/fake/r74-zh'
+            fk._en_veto_dir = '/fake/r74-en'
+            fk._local_verify = True
+            pcm = _np.ones(3200, dtype=_np.float32) * 0.1
+            _LOCAL_RECOGNIZERS['/fake/r74-zh'] = (threading.Lock(), _FakeRec(['n', 'ǐ']))  # short_unclear
+            _LOCAL_RECOGNIZERS['/fake/r74-en'] = (threading.Lock(), _FakeRec(['DH', 'EH1', 'R', 'IH1', 'Z', 'AH0', 'G', 'L', 'AE1', 'S']))
+            try:
+                ok_v, why_v = fk.verify_local_hit(pcm, '你好缪斯', strict_level=2)
+                self.assertFalse(ok_v)
+                self.assertEqual(why_v, 'mu_en_speech_veto')
+                self.assertTrue(fk.last_local_heard.startswith('EN: '))
+                # short_unclear from primary is also vetoed when zh-en hears 3+ non-Muse syllables
+                _LOCAL_RECOGNIZERS['/fake/r74-en'] = (threading.Lock(), _FakeRec(['n', 'ǐ', 'z', 'i', 'y', 'ě', 'm', 'íng']))
+                ok_su, why_su = fk.verify_local_hit(pcm, '你好缪斯', strict_level=2)
+                self.assertFalse(ok_su)
+                self.assertEqual(why_su, 'mu_short_unclear_veto')
+                # Primary accept preserved if en_veto raises
+                _LOCAL_RECOGNIZERS['/fake/r74-en'] = (threading.Lock(), _FakeRec([], fail=True))
+                ok_e, why_e = fk.verify_local_hit(pcm, '你好缪斯', strict_level=2)
+                self.assertTrue(ok_e)
+                self.assertEqual(why_e, 'short_unclear')
+            finally:
+                _LOCAL_RECOGNIZERS.pop('/fake/r74-zh', None)
+                _LOCAL_RECOGNIZERS.pop('/fake/r74-en', None)
 
 
 class SilentVerifyDuckingTests(unittest.TestCase):
@@ -218,21 +394,25 @@ class SilentVerifyDuckingTests(unittest.TestCase):
             ],
         )
         self.assertEqual(assistant.kws_effective_paths(tight_cfg, muse_allowed=True), 10)
-        # Default (wake_local_verify=True) keeps full 6-variant Muse set untouched
+        # Default (wake_local_verify=True) uses 6 human-matched Muse variants (1 Xiaozhi + 6 Muse = 7 lines)
         self.assertEqual(len(assistant.kws_keyword_lines({**tight_cfg, 'wake_local_verify': True}, muse_allowed=True)), 7)
 
-        # Muse-only local verify mode ('muse'): 你好小智 skips local verify, 你好缪斯 uses fast-recall 8-variant set
+        # Muse-only local verify mode ('muse'): 你好小智 skips local verify, 你好缪斯 uses 6 human-matched variants with 0.50x slider tracking
         muse_only_cfg = {**tight_cfg, 'wake_local_verify': 'muse'}
         self.assertEqual(assistant.local_verify_labels(muse_only_cfg), frozenset({'你好缪斯'}))
         self.assertEqual(assistant.normalize({'wake_local_verify': False}, {'wake_local_verify': 'muse'}), {'wake_local_verify': 'muse'})
         self.assertEqual(assistant.view(muse_only_cfg)['wake_local_verify'], 'muse')
         muse_only_lines = assistant.kws_keyword_lines(muse_only_cfg, muse_allowed=True)
         self.assertEqual(muse_only_lines[0], 'n ǐ h ǎo x iǎo zh ì :2 #0.36 @你好小智')
-        self.assertEqual(len(muse_only_lines), 9)
-        self.assertIn('n ǐ h ǎo m iù s ī :2.9 #0.18 @你好缪斯', muse_only_lines)
-        self.assertIn('n ǐ h ǎo m iào s ī :2.5 #0.2 @你好缪斯', muse_only_lines)
-        self.assertIn('n ǐ h ǎo m ò s ī :2.4 #0.22 @你好缪斯', muse_only_lines)
-        self.assertIn('n ǐ h ǎo m ù s ī :2.4 #0.22 @你好缪斯', muse_only_lines)
+        self.assertEqual(len(muse_only_lines), 7)
+        self.assertIn('n ǐ h ǎo m iù s ī :2.6 #0.25 @你好缪斯', muse_only_lines)
+        self.assertIn('n ǐ h ǎo m iū s ī :2.4 #0.27 @你好缪斯', muse_only_lines)
+        self.assertIn('n ǐ h ǎo m iù z ī :2.4 #0.27 @你好缪斯', muse_only_lines)
+        self.assertIn('n ǐ h ǎo m iù s ǐ :2.4 #0.27 @你好缪斯', muse_only_lines)
+        self.assertIn('n ǐ h ǎo m éi y ǒu s ī :2.5 #0.27 @你好缪斯', muse_only_lines)
+        self.assertIn('n ǐ h ǎo m ì s ī :2.3 #0.28 @你好缪斯', muse_only_lines)
+        for noisy in ('m ò s ī', 'm ù s ī', 'm iào s ī'):
+            self.assertFalse(any(noisy in ln for ln in muse_only_lines), f'noisy variant {noisy!r} should be dropped')
         self.assertEqual(assistant.kws_effective_paths(muse_only_cfg, muse_allowed=True), 12)
 
         K = _load_kws_rules()

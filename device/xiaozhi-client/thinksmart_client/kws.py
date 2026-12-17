@@ -18,6 +18,21 @@ _MODEL_TOKENS: dict[str, frozenset[str]] = {}
 _LOCAL_RECOGNIZERS: dict[str, tuple[threading.Lock, object]] = {}
 _LOCAL_REC_LOCK = threading.Lock()
 _LOCAL_REC_WARMING: set[str] = set()
+_EN_VETO_POOL = None
+_EN_VETO_POOL_LOCK = threading.Lock()
+
+
+def _get_en_veto_pool():
+    global _EN_VETO_POOL
+    if _EN_VETO_POOL is not None:
+        return _EN_VETO_POOL
+    with _EN_VETO_POOL_LOCK:
+        if _EN_VETO_POOL is None:
+            import concurrent.futures
+            _EN_VETO_POOL = concurrent.futures.ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix='kws-en-veto',
+            )
+    return _EN_VETO_POOL
 _HPF_ALPHA = 0.985
 _HPF_BLK = 64
 if hasattr(np, 'arange') and hasattr(np, 'zeros'):
@@ -45,6 +60,12 @@ _MU_YISI_BAD_FOLLOW = frozenset({
     ('y', 'a'), ('l', 'a'), ('sh', 'uo'), ('zh', 'e'), ('n', 'a'),
     ('w', 'en'), ('y', 'ao'), ('q', 'u'), ('l', 'ai'),
 })
+_MU_EN_GLIDES = frozenset({'Y', 'IY0', 'IY1', 'IY2'})
+_MU_EN_VOWELS = frozenset({'UW0', 'UW1', 'UW2', 'UH0', 'UH1', 'UH2'})
+_MU_EN_CODAS = frozenset({'Z', 'S', 'ZH', 'SH'})
+_MU_EN_BAD_FOLLOW_V = frozenset({'IH0', 'IH1', 'IH2', 'AH0', 'AH1', 'AH2'})
+_MU_EN_BAD_FOLLOW_C = frozenset({'K', 'G', 'NG'})
+_MU_EN_MUSEUM_V = frozenset({'IY0', 'IY1', 'IY2'})
 _LOCAL_VERIFIED_LABELS = frozenset({'你好小智', '你好缪斯'})
 
 
@@ -66,6 +87,24 @@ def _load_model_tokens(model_dir: str) -> frozenset[str] | None:
     res = frozenset(toks)
     _MODEL_TOKENS[model_dir] = res
     return res
+
+
+def model_supports_en_phones(model_dir: str) -> bool:
+    """Return True when the KWS model vocabulary includes English CMU phones (zh-en transducer)."""
+    toks = _load_model_tokens(str(model_dir))
+    return bool(toks and 'M' in toks and 'UW1' in toks and 'Z' in toks)
+
+
+def _find_en_veto_dir(model_dir: str) -> str:
+    """Locate sibling bilingual zh-en model used only to veto English-speech false wakes on zh-only primary."""
+    if not model_dir or model_supports_en_phones(model_dir):
+        return ''
+    cand = pathlib.Path(model_dir).parent / 'kws-zh-en'
+    if all((cand / fn).is_file() for fn in ('encoder.onnx', 'decoder.onnx', 'joiner.onnx', 'tokens.txt')):
+        s = str(cand)
+        if model_supports_en_phones(s):
+            return s
+    return ''
 
 REFRACTORY = 2.0  # seconds after a hit during which the same speech can't wake again
 # Feed the model 40 ms at a time with one thread (onnxruntime's worker threads spin while waiting:
@@ -170,20 +209,27 @@ def _get_local_recognizer(model_dir: str):
             return None
 
 
-def _warmup_local_recognizer(model_dir: str):
-    if model_dir in _LOCAL_RECOGNIZERS or not hasattr(sherpa_onnx, 'OnlineRecognizer'):
+def _warmup_local_recognizer(model_dir: str, extra_dir: str = ''):
+    dirs = [d for d in (model_dir, extra_dir) if d and d not in _LOCAL_RECOGNIZERS]
+    if not dirs or not hasattr(sherpa_onnx, 'OnlineRecognizer'):
         return
+    to_warm = []
     with _LOCAL_REC_LOCK:
-        if model_dir in _LOCAL_RECOGNIZERS or model_dir in _LOCAL_REC_WARMING:
-            return
-        _LOCAL_REC_WARMING.add(model_dir)
+        for d in dirs:
+            if d not in _LOCAL_RECOGNIZERS and d not in _LOCAL_REC_WARMING:
+                _LOCAL_REC_WARMING.add(d)
+                to_warm.append(d)
+    if not to_warm:
+        return
 
     def _run():
         try:
-            _get_local_recognizer(model_dir)
+            for d in to_warm:
+                _get_local_recognizer(d)
         finally:
             with _LOCAL_REC_LOCK:
-                _LOCAL_REC_WARMING.discard(model_dir)
+                for d in to_warm:
+                    _LOCAL_REC_WARMING.discard(d)
 
     threading.Thread(target=_run, name='kws-local-ver-init', daemon=True).start()
 
@@ -208,7 +254,12 @@ def _tokens_to_syllables(tokens) -> list[tuple[str, str, str, int]]:
         t = unicodedata.normalize('NFC', str(raw_t or '').strip())
         if not t or t.startswith('<'):
             continue
-        if t in _INITIALS:
+        if t[0].isupper():
+            if cur_init:
+                syls.append((cur_init, '', '', 0))
+                cur_init = ''
+            syls.append(('', t, t, 0))
+        elif t in _INITIALS:
             if cur_init:
                 syls.append((cur_init, '', '', 0))
             cur_init = t
@@ -304,8 +355,9 @@ class Kws:
         self._has_local_label = any(
             line.split('@', 1)[1].strip() in _LOCAL_VERIFIED_LABELS for line in clean_keywords if '@' in line
         )
+        self._en_veto_dir = _find_en_veto_dir(self._model_dir)
         if self._local_verify and self._has_local_label:
-            _warmup_local_recognizer(self._model_dir)
+            _warmup_local_recognizer(self._model_dir, self._en_veto_dir)
 
     @staticmethod
     def _is_continuous_hit(timestamps, timeline) -> bool:
@@ -386,6 +438,8 @@ class Kws:
                             return 2, 'strong'           # méi yǒu / mí yóu (not mì wù: 谬误)
                         if a[2] in _MU_SPLIT_HEAD_EXT:
                             return 2, 'split_ext'        # men yòu / me yòu / mu yòu
+                    if a[0] == 'n' and a[2] in ('i', 'ei') and b[0] in ('y', '') and b[2] in ('ou', 'iu'):
+                        return 2, 'split_n'              # nǐ yǒu / nèi yǒu (m<->n nasal shift, only before sī/sǐ/zī)
                 if a[0] == 'm' and a[2] in _MU_FINALS:
                     return 1, 'strong'                   # miù / mòu / mù / mò / miào
                 if a[0] == 'm' and a[2] == 'ing' and a[3] == 4 and k + 1 == n:
@@ -398,18 +452,57 @@ class Kws:
                     return 1, 'y_swallow'                # yì / yù: soft /m/ swallowed in English "Muse"
                 return 0, ''
 
+            def mu_en_phone(k, is_bridged):
+                """Match native English CMU phones for 'Muse': M [Y|IY*] (UW*|UH*) (Z|S|ZH|SH|sī/zī)."""
+                a = syls[k]
+                if not ((a[0] == '' and a[1] == 'M') or (a[0] == 'm' and a[1] == '')):
+                    return ''
+                p = k + 1
+                had_glide = False
+                if p < n and syls[p][0] == '' and syls[p][1] in _MU_EN_GLIDES:
+                    had_glide = True
+                    p += 1
+                if p >= n or syls[p][0] != '' or syls[p][1] not in _MU_EN_VOWELS:
+                    return ''
+                p += 1
+                if p == n:
+                    if had_glide and not is_bridged and syls[k - 1][0] != 'f':
+                        return 'mu_en_phone_end_ok'
+                    return ''
+                coda = syls[p]
+                en_coda = coda[0] == '' and coda[1] in _MU_EN_CODAS
+                zh_coda = coda[2] == 'i' and ((coda[0] == 's' and coda[3] != 4) or (coda[0] == 'z' and coda[3] in (1, 0)))
+                if not (en_coda or zh_coda):
+                    return ''
+                q = p + 1
+                if q < n and syls[q][0] == '':
+                    # Reject "music(al)" (M Y UW1 Z IH0 K), "musing" (M Y UW1 Z IH0 NG), "museum" (M Y UW1 Z IY0 ...)
+                    if syls[q][1] in _MU_EN_MUSEUM_V:
+                        return ''
+                    if (
+                        syls[q][1] in _MU_EN_BAD_FOLLOW_V
+                        and q + 1 < n
+                        and syls[q + 1][0] == ''
+                        and syls[q + 1][1] in _MU_EN_BAD_FOLLOW_C
+                    ):
+                        return ''
+                return 'mu_en_phone_ok'
+
             for k in range(1, n):
                 bridged = False
                 if not _greet_ok(syls, k, strict_level):
                     if (
                         k >= 3
-                        and syls[k][0] == 'm'
+                        and (syls[k][0] == 'm' or (syls[k][0] == '' and syls[k][1] == 'M'))
                         and (syls[k - 1][0], syls[k - 1][2]) in _MU_LABIAL_BRIDGE
                         and _greet_ok(syls, k - 1, strict_level)
                     ):
                         bridged = True
                     else:
                         continue
+                en_why = mu_en_phone(k, bridged)
+                if en_why:
+                    return True, en_why
                 m_len, mode = mu_unit(k)
                 if not m_len:
                     continue
@@ -427,6 +520,10 @@ class Kws:
                 if mode == 'near_m':
                     if si[2] == 'i' and ((si[0] == 's' and si[3] != 4) or (si[0] == 'z' and si[3] == 1)):
                         return True, 'mu_near_ok'
+                    continue
+                if mode == 'split_n':
+                    if si[2] == 'i' and ((si[0] == 's' and si[3] in (1, 3)) or (si[0] == 'z' and si[3] == 1)):
+                        return True, 'mu_split_n_ok'
                     continue
                 if mode == 'y_swallow':
                     strict_greet = (
@@ -452,10 +549,27 @@ class Kws:
 
         return True, 'other'
 
+    @staticmethod
+    def _is_non_muse_en_speech(label: str, tokens, strict_level: int = 1) -> bool:
+        """Return True if zh-en unbiased decoding hears mostly English speech without a valid Muse wake."""
+        if label != '你好缪斯':
+            return False
+        clean = [unicodedata.normalize('NFC', str(t or '').strip()) for t in (tokens or ())]
+        clean = [t for t in clean if t and not t.startswith('<')]
+        if not clean:
+            return False
+        n_en = sum(1 for t in clean if t[0].isupper())
+        # Real English movie/TV sentences in a 1.4-2.6s window yield 14-60+ CMU phonemes;
+        # short 6-8 phoneme slips like "HH IY1 HH AW1 M IH1 S" (human "你好 Muse") must not be vetoed.
+        if n_en < 10 or (n_en / len(clean)) < 0.60:
+            return False
+        ok, _ = Kws.verify_local_tokens(label, clean, strict_level=strict_level)
+        return not ok
+
     def set_local_verify(self, on: bool):
         self._local_verify = bool(on)
         if self._local_verify and getattr(self, '_has_local_label', True) and getattr(self, '_model_dir', ''):
-            _warmup_local_recognizer(self._model_dir)
+            _warmup_local_recognizer(self._model_dir, getattr(self, '_en_veto_dir', ''))
 
     def has_local_verifier(self) -> bool:
         if not getattr(self, '_local_verify', True):
@@ -479,34 +593,73 @@ class Kws:
             arr = _hpf_stateless(audio)
             n = len(arr)
             rate = 16000
+            pad_zh = 4800
+            pad_en = 3200
             if hit_meta and len(hit_meta[0]) >= 2 and hit_meta[1] >= hit_meta[0][-1]:
                 ts, stream_t = hit_meta
                 end_ago = max(0.0, float(stream_t) - float(ts[-1]))
                 kw_dur = max(0.35, float(ts[-1]) - float(ts[0]))
-                start_ago = min(n / rate, end_ago + kw_dur + 0.50)
-                s_idx = max(0, n - int(min(2.6, start_ago) * rate))
-                seg = arr[s_idx:]
+                # Trim excess pre-wake chatter/silence and excess post-word dead tail while keeping
+                # ~0.24s lead-in and up to ~0.36s post-word audio (+ adaptive flush pad to ~0.46s).
+                start_ago = min(n / rate, end_ago + kw_dur + 0.24)
+                s_idx = max(0, n - int(min(2.0, start_ago) * rate))
+                trim_tail = max(0.0, end_ago - 0.36)
+                e_idx = max(s_idx + 1600, n - int(trim_tail * rate))
+                seg = arr[s_idx:e_idx]
+                kept_tail = min(end_ago, 0.36)
+                pad_zh = max(1600, min(4800, int((0.46 - kept_tail) * rate)))
+                pad_en = max(1200, min(3200, int((0.40 - kept_tail) * rate)))
             else:
-                seg = arr[-int(2.6 * rate):]
+                seg = arr[-int(2.2 * rate):]
             if len(seg) < 1600:
                 return True, 'short_audio'
             peak = float(np.max(np.abs(seg)))
             rms = float(np.sqrt(float(np.dot(seg, seg)) / len(seg) + 1e-12))
             gain = min(0.14 / max(rms, 1e-5), 10.0, 0.95 / max(peak, 1e-5)) if peak > 1e-5 else 1.0
             norm_seg = np.clip(seg * gain, -0.98, 0.98).astype(np.float32)
-            lock, rec = entry
-            with lock:
-                stream = rec.create_stream()
-                stream.accept_waveform(rate, norm_seg)
-                stream.accept_waveform(rate, np.zeros(4800, dtype=np.float32))
-                stream.input_finished()
-                while rec.is_ready(stream):
-                    rec.decode_stream(stream)
-                res = rec.get_result_all(stream)
-                tokens = list(getattr(res, 'tokens', ()) or ())
+
+            def _decode_rec(rec_entry, pad_n: int) -> list:
+                rlock, r = rec_entry
+                with rlock:
+                    st = r.create_stream()
+                    st.accept_waveform(rate, norm_seg)
+                    st.accept_waveform(rate, np.zeros(pad_n, dtype=np.float32))
+                    st.input_finished()
+                    while r.is_ready(st):
+                        r.decode_stream(st)
+                    r_res = r.get_result_all(st)
+                    return list(getattr(r_res, 'tokens', ()) or ())
+
+            en_vd = getattr(self, '_en_veto_dir', '') if label == '你好缪斯' else ''
+            # Run zh-en English-speech veto concurrently on a second CPU core when already warmed up
+            # (cuts Muse local verify wall-time in half on quad-core APQ8053 with zero idle CPU cost).
+            en_entry = _LOCAL_RECOGNIZERS.get(en_vd) if en_vd else None
+            en_fut = _get_en_veto_pool().submit(_decode_rec, en_entry, pad_en) if en_entry is not None else None
+            tokens = _decode_rec(entry, pad_zh)
             # what the unbiased pass heard, as pinyin (logged on a reject so real voices can tune the rules)
             self.last_local_heard = ' '.join(i + f for i, f, _b, _t in _tokens_to_syllables(tokens))[:80]
-            return self.verify_local_tokens(label, tokens, strict_level=strict_level)
+            ok, why = self.verify_local_tokens(label, tokens, strict_level=strict_level)
+            if ok and label == '你好缪斯':
+                en_tokens = None
+                try:
+                    if en_fut is not None:
+                        en_tokens = en_fut.result()
+                    elif en_vd:
+                        en_entry = _get_local_recognizer(en_vd)
+                        if en_entry is not None:
+                            en_tokens = _decode_rec(en_entry, pad_en)
+                except Exception as en_exc:
+                    log.debug('en-veto local check error, keeping primary accept: %s', en_exc)
+                if en_tokens is not None:
+                    if self._is_non_muse_en_speech(label, en_tokens, strict_level=strict_level):
+                        self.last_local_heard = ('EN: ' + ' '.join(str(t) for t in en_tokens))[:80]
+                        return False, 'mu_en_speech_veto'
+                    if why == 'short_unclear' and len(_tokens_to_syllables(en_tokens)) >= 3:
+                        en_ok, _ = self.verify_local_tokens(label, en_tokens, strict_level=strict_level)
+                        if not en_ok:
+                            self.last_local_heard = ('ZH-EN: ' + ' '.join(i + f for i, f, _b, _t in _tokens_to_syllables(en_tokens)))[:80]
+                            return False, 'mu_short_unclear_veto'
+            return ok, why
         except Exception as exc:
             log.debug('local wake check error, accepting %r: %s', label, exc)
             return True, 'local_error'

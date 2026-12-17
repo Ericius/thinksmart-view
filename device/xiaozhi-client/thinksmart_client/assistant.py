@@ -111,11 +111,11 @@ def _muse_reserved_labels(cfg, changes=None):
     return {MUSE_DEFAULT_LABEL, label_of(mw) or MUSE_DEFAULT_LABEL}
 
 
-def kws_effective_paths(cfg, *, muse_allowed=True):
+def kws_effective_paths(cfg, *, muse_allowed=True, en_phones=False):
     """Beam width for sherpa-onnx Kws (widens automatically under dual-wake shared prefixes)."""
     p_in = 8 if cfg.get('kws_paths') is None else cfg.get('kws_paths')
     base_p = _num({'kws_paths': p_in}, 'kws_paths')
-    n_lines = len(kws_keyword_lines(cfg, muse_allowed=muse_allowed))
+    n_lines = len(kws_keyword_lines(cfg, muse_allowed=muse_allowed, en_phones=en_phones))
     if n_lines >= 6:
         return min(16, max(base_p, 12))
     if n_lines >= 4:
@@ -123,13 +123,13 @@ def kws_effective_paths(cfg, *, muse_allowed=True):
     return base_p
 
 
-def kws_spec_key(cfg, *, muse_allowed=True):
+def kws_spec_key(cfg, *, muse_allowed=True, en_phones=False):
     """Comparable hashable tuple representing effective KWS + Verifier configuration."""
     return (
-        tuple(kws_keyword_lines(cfg, muse_allowed=muse_allowed)),
+        tuple(kws_keyword_lines(cfg, muse_allowed=muse_allowed, en_phones=en_phones)),
         _num(cfg, 'kws_score'),
         _num(cfg, 'kws_threshold'),
-        kws_effective_paths(cfg, muse_allowed=muse_allowed),
+        kws_effective_paths(cfg, muse_allowed=muse_allowed, en_phones=en_phones),
         _num(cfg, 'kws_gain_db'),
         bool(cfg.get('wake_verify')),
         tuple(effective_wake_words(cfg, muse_allowed=muse_allowed)),
@@ -137,7 +137,7 @@ def kws_spec_key(cfg, *, muse_allowed=True):
     )
 
 
-def kws_keyword_lines(cfg, *, muse_allowed=True):
+def kws_keyword_lines(cfg, *, muse_allowed=True, en_phones=False):
     """Keyword lines fed to sherpa-onnx Kws with empirical per-phrase acoustic tuning."""
     sc_in = 2.0 if cfg.get('kws_score') is None else cfg.get('kws_score')
     th_in = 0.25 if cfg.get('kws_threshold') is None else cfg.get('kws_threshold')
@@ -167,45 +167,52 @@ def kws_keyword_lines(cfg, *, muse_allowed=True):
     if use_muse:
         if mw == MUSE_DEFAULT_WAKE_WORD:
             lv_mode = normalize_local_verify_mode(cfg.get('wake_local_verify', True))
-            if lv_mode is True:
-                # 2026-12-14 r65: + 缪斯 heard as miù zī (English "Muse") and split as méi yǒu sī; lower
-                # thresholds. On the test clips (natural voices) "你好 Muse" went from 3/12 to 11/12 hits;
-                # the local check (kws.verify_local_tokens) keeps 秘书 / 美素 / 没有事 out.
-                m_delta = max(0.0, base_th - 0.16) * 0.3
-                for toks, d_sc, th0 in (('m iù s ī', 0.8, 0.13), ('m iū s ī', 0.6, 0.15), ('m iù s ǐ', 0.4, 0.15),
-                                        ('m iào s ī', 0.2, 0.17), ('m iù z ī', 0.6, 0.15), ('m éi y ǒu s ī', 0.4, 0.17)):
-                    sc = min(3.6, round(base_sc + d_sc, 2))
+            if lv_mode in (True, 'muse'):
+                # Match real human pronunciations of「你好缪斯 / 你好 Muse」while keeping high-FP TV
+                # variants (mò sī / mù sī / miào sī) out. Real M8 logs showed ~65% of human calls
+                # decode as méi yǒu sī/sǐ and ~12% as mì sī, so keeping those guarded by the dual-model
+                # local verifier preserves one-try human recall without letting TV/movies slip through.
+                m_delta = max(0.0, base_th - 0.16) * 0.50
+                variants = (
+                    (
+                        ('m iù s ī', 0.6, 0.13),
+                        ('m iū s ī', 0.4, 0.15),
+                        ('M Y UW1 Z', 0.6, 0.13),
+                        ('M Y UW1 S', 0.4, 0.15),
+                    )
+                    if en_phones
+                    else (
+                        ('m iù s ī', 0.6, 0.13),
+                        ('m iū s ī', 0.4, 0.15),
+                        ('m iù z ī', 0.4, 0.15),
+                        ('m iù s ǐ', 0.4, 0.15),
+                        ('m éi y ǒu s ī', 0.5, 0.15),
+                        ('m ì s ī', 0.3, 0.16),
+                    )
+                )
+                for toks, d_sc, th0 in variants:
+                    sc = min(3.2, round(base_sc + d_sc, 2))
                     th = min(0.40, max(th0, round(th0 + m_delta, 2)))
-                    line = f'n ǐ h ǎo {toks} :{sc:g} #{th:g} @{MUSE_DEFAULT_LABEL}'
-                    if line not in words:
-                        words.append(line)
-            elif lv_mode == 'muse':
-                # Muse-only local verify mode: maximize fast-speech recall (+ miào / mò / mù + slightly
-                # stronger boost/headroom) while silent local verification filters background hits.
-                m_delta = max(0.0, base_th - 0.16) * 0.25
-                for toks, d_sc, th0 in (
-                    ('m iù s ī', 0.9, 0.12),
-                    ('m iū s ī', 0.7, 0.14),
-                    ('m iào s ī', 0.5, 0.14),
-                    ('m iù z ī', 0.7, 0.14),
-                    ('m iù s ǐ', 0.4, 0.15),
-                    ('m éi y ǒu s ī', 0.5, 0.15),
-                    ('m ò s ī', 0.4, 0.16),
-                    ('m ù s ī', 0.4, 0.16),
-                ):
-                    sc = min(3.6, round(base_sc + d_sc, 2))
-                    th = min(0.38, max(th0, round(th0 + m_delta, 2)))
                     line = f'n ǐ h ǎo {toks} :{sc:g} #{th:g} @{MUSE_DEFAULT_LABEL}'
                     if line not in words:
                         words.append(line)
             else:
                 # Without local second-pass verification, drop false-wake variants (méi yǒu sī / miào sī / sǐ / mù sī)
                 # while keeping flat-tone m iū s ī for fast speech and tracking the sensitivity slider 1:1.
-                for toks, d_sc, d_th, th_lo, th_hi, sc_hi in (
-                    ('m iù s ī', 0.5, -0.12, 0.22, 0.44, 3.0),
-                    ('m iū s ī', 0.3, -0.10, 0.24, 0.46, 2.8),
-                    ('m iù z ī', 0.3, -0.10, 0.24, 0.46, 2.8),
-                ):
+                tight_variants = (
+                    (
+                        ('m iù s ī', 0.5, -0.12, 0.22, 0.44, 3.0),
+                        ('m iū s ī', 0.3, -0.10, 0.24, 0.46, 2.8),
+                        ('M Y UW1 Z', 0.5, -0.12, 0.22, 0.44, 3.0),
+                    )
+                    if en_phones
+                    else (
+                        ('m iù s ī', 0.5, -0.12, 0.22, 0.44, 3.0),
+                        ('m iū s ī', 0.3, -0.10, 0.24, 0.46, 2.8),
+                        ('m iù z ī', 0.3, -0.10, 0.24, 0.46, 2.8),
+                    )
+                )
+                for toks, d_sc, d_th, th_lo, th_hi, sc_hi in tight_variants:
                     sc = min(sc_hi, max(1.2, round(base_sc + d_sc, 2)))
                     th = min(th_hi, max(th_lo, round(base_th + d_th, 2)))
                     line = f'n ǐ h ǎo {toks} :{sc:g} #{th:g} @{MUSE_DEFAULT_LABEL}'

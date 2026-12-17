@@ -458,6 +458,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
         'thinksmart_ota.py', 'thinksmart_deps.py', 'thinksmart_tz.py', 'thinksmart_muse_policy.py',
         'thinksmart_subsonic.py', 'thinksmart_fnmusic.py', 'thinksmart_smb_music.py',
         'thinksmart_smb_vendor.zip', 'thinksmart_wakeword.py', 'thinksmart_wakeword_pinyin.txt',
+        'thinksmart_study_local.py',
     })
 
     def _is_junk(p: Path) -> bool:
@@ -547,8 +548,6 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
     add_tree('intercom', dev_dir / 'intercom/web', '/usr/local/share/thinksmart-intercom', 'root')
 
     add_file('study', dev_dir / 'study/thinksmart-study.py', '/usr/local/bin/thinksmart-study.py', 'root', 0o755)
-    add_file('study', dev_dir / 'study/thinksmart_study_local.py', '/usr/local/bin/thinksmart_study_local.py', 'root', 0o644)
-    add_file('study', dev_dir / 'study/thinksmart_study_worker.py', '/usr/local/bin/thinksmart_study_worker.py', 'root', 0o755)
     add_tree('study', dev_dir / 'study/web', '/usr/local/share/thinksmart-study', 'root')
 
     add_file('tutor', dev_dir / 'tutor/thinksmart-tutor.py', '/usr/local/bin/thinksmart-tutor.py', 'root', 0o755)
@@ -571,7 +570,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
 
     if (dev_dir / 'system/bin').is_dir():
         for p in sorted((dev_dir / 'system/bin').glob('*')):
-            mode = 0o644 if p.name in ('thinksmart_http.py', 'thinksmart_plugins.py', 'thinksmart_themes.py', 'thinksmart_photos.py', 'thinksmart_ota.py', 'thinksmart_deps.py', 'thinksmart_tz.py', 'thinksmart_muse_policy.py', 'thinksmart_subsonic.py', 'thinksmart_fnmusic.py', 'thinksmart_smb_music.py', 'thinksmart_smb_vendor.zip', 'thinksmart_wakeword.py', 'thinksmart_wakeword_pinyin.txt') else 0o755
+            mode = 0o644 if p.name in _LIB_FILES_644 else 0o755
             add_file('system', p, f'/usr/local/bin/{p.name}', 'root', mode)
     if (dev_dir / 'system/sbin').is_dir():
         for p in sorted((dev_dir / 'system/sbin').glob('*')):

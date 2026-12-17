@@ -170,8 +170,6 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
 
     # 7. study
     add_file("study", DEV_DIR / "study/thinksmart-study.py", "/usr/local/bin/thinksmart-study.py", "root", 0o755)
-    add_file("study", DEV_DIR / "study/thinksmart_study_local.py", "/usr/local/bin/thinksmart_study_local.py", "root", 0o644)
-    add_file("study", DEV_DIR / "study/thinksmart_study_worker.py", "/usr/local/bin/thinksmart_study_worker.py", "root", 0o755)
     add_tree("study", DEV_DIR / "study/web", "/usr/local/share/thinksmart-study", "root")
 
     # 8. tutor
@@ -197,7 +195,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
 
     # 11. system
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
-        mode = 0o644 if p.name in ("thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_themes.py", "thinksmart_photos.py", "thinksmart_ota.py", "thinksmart_deps.py", "thinksmart_tz.py", "thinksmart_muse_policy.py", "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py", "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt") else 0o755
+        mode = 0o644 if p.name in ("thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_themes.py", "thinksmart_photos.py", "thinksmart_ota.py", "thinksmart_deps.py", "thinksmart_tz.py", "thinksmart_muse_policy.py", "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py", "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt", "thinksmart_study_local.py") else 0o755
         add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)

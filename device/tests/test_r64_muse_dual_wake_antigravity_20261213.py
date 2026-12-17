@@ -141,17 +141,17 @@ class MuseDualWakeTests(unittest.TestCase):
             [wk.PRESETS[0][0], wk.PRESETS[1][0], assistant.MUSE_DEFAULT_WAKE_WORD],
         )
         kw_lines = assistant.kws_keyword_lines(enabled_cfg)
-        # r65 (Claude 12-14): 小智 follows the slider minus 0.04; Muse has 6 variants (+ miù zī, méi yǒu sī)
+        # 6 human-matched Muse variants (with méi yǒu sī, miù sǐ, mì sī; high-FP mò/mù/miào sī dropped)
         self.assertEqual(kw_lines[:2], ['n ǐ h ǎo x iǎo zh ì :2 #0.21 @你好小智', wk.PRESETS[1][0]])
         self.assertEqual(
             kw_lines[2:],
             [
-                'n ǐ h ǎo m iù s ī :2.8 #0.16 @你好缪斯',
-                'n ǐ h ǎo m iū s ī :2.6 #0.18 @你好缪斯',
-                'n ǐ h ǎo m iù s ǐ :2.4 #0.18 @你好缪斯',
-                'n ǐ h ǎo m iào s ī :2.2 #0.2 @你好缪斯',
-                'n ǐ h ǎo m iù z ī :2.6 #0.18 @你好缪斯',
-                'n ǐ h ǎo m éi y ǒu s ī :2.4 #0.2 @你好缪斯',
+                'n ǐ h ǎo m iù s ī :2.6 #0.17 @你好缪斯',
+                'n ǐ h ǎo m iū s ī :2.4 #0.2 @你好缪斯',
+                'n ǐ h ǎo m iù z ī :2.4 #0.2 @你好缪斯',
+                'n ǐ h ǎo m iù s ǐ :2.4 #0.2 @你好缪斯',
+                'n ǐ h ǎo m éi y ǒu s ī :2.5 #0.2 @你好缪斯',
+                'n ǐ h ǎo m ì s ī :2.3 #0.21 @你好缪斯',
             ],
         )
         self.assertEqual(assistant.kws_effective_paths(enabled_cfg), 12)
@@ -161,12 +161,12 @@ class MuseDualWakeTests(unittest.TestCase):
         self.assertEqual(
             assistant.kws_keyword_lines(scaled_cfg)[2:],
             [
-                'n ǐ h ǎo m iù s ī :3.3 #0.15 @你好缪斯',
-                'n ǐ h ǎo m iū s ī :3.1 #0.17 @你好缪斯',
-                'n ǐ h ǎo m iù s ǐ :2.9 #0.17 @你好缪斯',
-                'n ǐ h ǎo m iào s ī :2.7 #0.19 @你好缪斯',
-                'n ǐ h ǎo m iù z ī :3.1 #0.17 @你好缪斯',
-                'n ǐ h ǎo m éi y ǒu s ī :2.9 #0.19 @你好缪斯',
+                'n ǐ h ǎo m iù s ī :3.1 #0.16 @你好缪斯',
+                'n ǐ h ǎo m iū s ī :2.9 #0.18 @你好缪斯',
+                'n ǐ h ǎo m iù z ī :2.9 #0.18 @你好缪斯',
+                'n ǐ h ǎo m iù s ǐ :2.9 #0.18 @你好缪斯',
+                'n ǐ h ǎo m éi y ǒu s ī :3 #0.18 @你好缪斯',
+                'n ǐ h ǎo m ì s ī :2.8 #0.19 @你好缪斯',
             ],
         )
         high_th_cfg = {**enabled_cfg, 'kws_score': 2.0, 'kws_threshold': 0.4}
@@ -174,12 +174,12 @@ class MuseDualWakeTests(unittest.TestCase):
         self.assertEqual(
             assistant.kws_keyword_lines(high_th_cfg)[2:],
             [
-                'n ǐ h ǎo m iù s ī :2.8 #0.2 @你好缪斯',
-                'n ǐ h ǎo m iū s ī :2.6 #0.22 @你好缪斯',
-                'n ǐ h ǎo m iù s ǐ :2.4 #0.22 @你好缪斯',
-                'n ǐ h ǎo m iào s ī :2.2 #0.24 @你好缪斯',
-                'n ǐ h ǎo m iù z ī :2.6 #0.22 @你好缪斯',
-                'n ǐ h ǎo m éi y ǒu s ī :2.4 #0.24 @你好缪斯',
+                'n ǐ h ǎo m iù s ī :2.6 #0.25 @你好缪斯',
+                'n ǐ h ǎo m iū s ī :2.4 #0.27 @你好缪斯',
+                'n ǐ h ǎo m iù z ī :2.4 #0.27 @你好缪斯',
+                'n ǐ h ǎo m iù s ǐ :2.4 #0.27 @你好缪斯',
+                'n ǐ h ǎo m éi y ǒu s ī :2.5 #0.27 @你好缪斯',
+                'n ǐ h ǎo m ì s ī :2.3 #0.28 @你好缪斯',
             ],
         )
 

@@ -52,12 +52,23 @@ from . import alarms, assistant, bridge, bt, config, mcp, muse_api, muse_proacti
 from .audio import OUT_RATE, Audio, load_wav
 from .device import Keys, PHASE_SOCKET, SCREENSAVER_STYLES, Screen, normalize_screen_off, normalize_screensaver
 from .hub import Hub
-from .kws import Kws
+from .kws import Kws, model_supports_en_phones
 from .opus import Decoder, Encoder
 
 log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _resolve_kws_dir() -> str:
+    """Prefer Mandarin-specialized kws-zh as primary spotter (best Chinese/far-field recall), falling back to kws-zh-en."""
+    zh = ROOT / 'models' / 'kws-zh'
+    if all((zh / fn).is_file() for fn in ('encoder.onnx', 'decoder.onnx', 'joiner.onnx', 'tokens.txt')):
+        return str(zh)
+    zh_en = ROOT / 'models' / 'kws-zh-en'
+    if all((zh_en / fn).is_file() for fn in ('encoder.onnx', 'decoder.onnx', 'joiner.onnx', 'tokens.txt')):
+        return str(zh_en)
+    return str(zh)
 CALL_FLAG = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'intercom-call-active'
 AUDIO_STALL_STATE_PATH = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksmart-audio-stall.json'
 AUDIO_STALL_WINDOW_S = 300.0
@@ -287,11 +298,12 @@ class Client:
         self._muse_proactive_task = None
         muse_ok = self._muse_plugin_enabled()
         self._muse_plugin_on = muse_ok
-        kws_dir = str(ROOT / 'models' / 'kws-zh')
+        kws_dir = _resolve_kws_dir()
+        en_phones = model_supports_en_phones(kws_dir)
         eff_words = assistant.effective_wake_words(cfg, muse_allowed=muse_ok)
         keep_rec = self._need_keep_recent(cfg, eff_words, kws_dir)
-        kws_lines = assistant.kws_keyword_lines(cfg, muse_allowed=muse_ok)
-        kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=muse_ok)
+        kws_lines = assistant.kws_keyword_lines(cfg, muse_allowed=muse_ok, en_phones=en_phones)
+        kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=muse_ok, en_phones=en_phones)
         try:
             self.kws = Kws(kws_dir, kws_lines,
                            cfg['kws_score'], cfg['kws_threshold'], kws_paths, cfg['kws_gain_db'],
@@ -316,13 +328,18 @@ class Client:
                 cfg['muse_wake_word'] = assistant.MUSE_DEFAULT_WAKE_WORD
             eff_words = assistant.effective_wake_words(cfg, muse_allowed=muse_ok)
             keep_rec = self._need_keep_recent(cfg, eff_words, kws_dir)
-            kws_lines = assistant.kws_keyword_lines(cfg, muse_allowed=muse_ok)
-            kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=muse_ok)
+            kws_lines = assistant.kws_keyword_lines(cfg, muse_allowed=muse_ok, en_phones=en_phones)
+            kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=muse_ok, en_phones=en_phones)
             self.kws = Kws(kws_dir, kws_lines,
                            cfg['kws_score'], cfg['kws_threshold'], kws_paths, cfg['kws_gain_db'],
                            keep_recent=keep_rec, local_verify=bool(assistant.local_verify_labels(cfg)))
+        log.info(
+            'kws model=%s en_phones=%s en_veto=%s lines=%d',
+            Path(kws_dir).name, en_phones, bool(getattr(self.kws, '_en_veto_dir', '')), len(kws_lines),
+        )
         self.verifier = wake_verify.make(cfg['wake_verify'], eff_words, cfg['hub_http'])
-        self._kws_spec = assistant.kws_spec_key(cfg, muse_allowed=muse_ok)
+        self._kws_spec = assistant.kws_spec_key(cfg, muse_allowed=muse_ok, en_phones=en_phones)
+        self._kws_en_phones = en_phones
         self._rebuild_task = None
         self.backlog = None           # mic blocks since a wake word hit, uploaded once listening starts
         self.audio = Audio(self._on_block)
@@ -1070,7 +1087,7 @@ class Client:
                     self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
                     try:
                         if has_local_v:
-                            await asyncio.sleep(0.14)
+                            await asyncio.sleep(0.05)
                             if wt_seq != getattr(self, '_wake_test_seq', 0) or cfg_seq != getattr(self, '_wake_cfg_seq', 0):
                                 return
                             verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
@@ -1123,7 +1140,7 @@ class Client:
                     verify_meta = hit_meta
                     ok_loc = True
                     if has_local_v:
-                        await asyncio.sleep(0.14)
+                        await asyncio.sleep(0.05)
                         verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
                         ok_loc, why_loc = await asyncio.to_thread(
                             kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
@@ -1132,6 +1149,9 @@ class Client:
                             log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
                                      getattr(kws_obj, 'last_local_heard', '') or '-')
                             chk_res = {'ok': False, 'text': None, 'why': why_loc}
+                        else:
+                            log.info('local wake check %s -> accepted (%s, heard %s)', label, why_loc,
+                                     getattr(kws_obj, 'last_local_heard', '') or '-')
                     if ok_loc and self.verifier:
                         chk_res = await self._check_wake(label, verify_audio)
                         ok = bool(chk_res['ok'])
@@ -1187,7 +1207,7 @@ class Client:
                     verify_meta = hit_meta
                     ok_loc = True
                     if has_local_v:
-                        await asyncio.sleep(0.14)
+                        await asyncio.sleep(0.05)
                         verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
                         ok_loc, why_loc = await asyncio.to_thread(
                             kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
@@ -1196,6 +1216,9 @@ class Client:
                             log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
                                      getattr(kws_obj, 'last_local_heard', '') or '-')
                             chk_res = {'ok': False, 'text': None, 'why': why_loc}
+                        else:
+                            log.info('local wake check %s -> accepted (%s, heard %s)', label, why_loc,
+                                     getattr(kws_obj, 'last_local_heard', '') or '-')
                     if ok_loc and self.verifier:
                         chk_res = await self._check_wake(label, verify_audio)
                         ok = bool(chk_res['ok'])
@@ -2346,11 +2369,12 @@ class Client:
             cfg = {**self.cfg, **patch}
             muse_ok = self._muse_plugin_enabled()
             eff_words = assistant.effective_wake_words(cfg, muse_allowed=muse_ok)
-            kws_dir = str(ROOT / 'models' / 'kws-zh')
+            kws_dir = _resolve_kws_dir()
+            en_phones = model_supports_en_phones(kws_dir)
             keep_rec = self._need_keep_recent(cfg, eff_words, kws_dir)
-            kws_lines = assistant.kws_keyword_lines(cfg, muse_allowed=muse_ok)
-            kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=muse_ok)
-            new_spec = assistant.kws_spec_key(cfg, muse_allowed=muse_ok)
+            kws_lines = assistant.kws_keyword_lines(cfg, muse_allowed=muse_ok, en_phones=en_phones)
+            kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=muse_ok, en_phones=en_phones)
+            new_spec = assistant.kws_spec_key(cfg, muse_allowed=muse_ok, en_phones=en_phones)
             cur_spec = getattr(self, '_kws_spec', None)
             need_kws = (
                 new_spec[:4] != cur_spec[:4]
@@ -2380,6 +2404,11 @@ class Client:
                 self.verifier = verifier
             if kws is not None:
                 self.kws = kws
+                self._kws_en_phones = en_phones
+                log.info(
+                    'kws model=%s en_phones=%s en_veto=%s lines=%d',
+                    Path(kws_dir).name, en_phones, bool(getattr(self.kws, '_en_veto_dir', '')), len(kws_lines),
+                )
             elif 'wake_local_verify' in patch and getattr(self, 'kws', None) is not None and hasattr(self.kws, 'set_local_verify'):
                 self.kws.set_local_verify(bool(assistant.local_verify_labels(cfg)))
             self._kws_spec = new_spec
@@ -4028,7 +4057,11 @@ class Client:
                 pass
         spec_mismatch = (
             getattr(self, '_kws_spec', None) is not None
-            and assistant.kws_spec_key(self.cfg, muse_allowed=new_muse) != self._kws_spec
+            and assistant.kws_spec_key(
+                self.cfg,
+                muse_allowed=new_muse,
+                en_phones=bool(getattr(self, '_kws_en_phones', False)),
+            ) != self._kws_spec
         )
         need_rebuild = (prev_muse is not None and new_muse != prev_muse and bool(self.cfg.get('muse_wake_enabled'))) or spec_mismatch
         if need_rebuild:
@@ -4087,11 +4120,12 @@ class Client:
             async with self.assistant_lock:
                 cfg = dict(self.cfg)
                 eff_ok = self._muse_plugin_enabled()
-                spec = assistant.kws_spec_key(cfg, muse_allowed=eff_ok)
+                kws_dir = _resolve_kws_dir()
+                en_phones = model_supports_en_phones(kws_dir)
+                spec = assistant.kws_spec_key(cfg, muse_allowed=eff_ok, en_phones=en_phones)
                 if spec == getattr(self, '_kws_spec', None):
                     self._muse_plugin_on = eff_ok
                     return
-                kws_dir = str(ROOT / 'models' / 'kws-zh')
                 mw_raw = str(cfg.get('muse_wake_word') or assistant.MUSE_DEFAULT_WAKE_WORD).strip()
                 if eff_ok and cfg.get('muse_wake_enabled'):
                     try:
@@ -4100,11 +4134,11 @@ class Client:
                         log.warning('invalid configured muse_wake_word %r; falling back to default', mw_raw)
                         cfg['muse_wake_word'] = assistant.MUSE_DEFAULT_WAKE_WORD
                         self.cfg['muse_wake_word'] = assistant.MUSE_DEFAULT_WAKE_WORD
-                        spec = assistant.kws_spec_key(cfg, muse_allowed=eff_ok)
+                        spec = assistant.kws_spec_key(cfg, muse_allowed=eff_ok, en_phones=en_phones)
                 eff_words = assistant.effective_wake_words(cfg, muse_allowed=eff_ok)
                 keep_rec = self._need_keep_recent(cfg, eff_words, kws_dir)
-                kws_lines = assistant.kws_keyword_lines(cfg, muse_allowed=eff_ok)
-                kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=eff_ok)
+                kws_lines = assistant.kws_keyword_lines(cfg, muse_allowed=eff_ok, en_phones=en_phones)
+                kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=eff_ok, en_phones=en_phones)
                 kws = await asyncio.get_running_loop().run_in_executor(None, lambda: Kws(
                     kws_dir, kws_lines, cfg['kws_score'], cfg['kws_threshold'],
                     kws_paths, cfg['kws_gain_db'], keep_recent=keep_rec,
@@ -4115,11 +4149,15 @@ class Client:
                 self.kws = kws
                 self._muse_plugin_on = eff_ok
                 self._kws_spec = spec
+                self._kws_en_phones = en_phones
                 self._wake_cfg_seq = getattr(self, '_wake_cfg_seq', 0) + 1
                 old_chk = getattr(old_v, 'checker', None)
                 if callable(getattr(old_chk, 'close', None)) and getattr(self, '_verifying_wake', 0) == 0:
                     old_chk.close()
-                log.info('rebuilt kws for muse plugin=%s', eff_ok)
+                log.info(
+                    'rebuilt kws for muse plugin=%s model=%s en_phones=%s en_veto=%s lines=%d',
+                    eff_ok, Path(kws_dir).name, en_phones, bool(getattr(self.kws, '_en_veto_dir', '')), len(kws_lines),
+                )
         except asyncio.CancelledError:
             raise
         except Exception:
