@@ -5918,8 +5918,9 @@ class Admin:
             {'id': 'stream', 'name': '山涧溪流'},
             {'id': 'fireplace', 'name': '壁炉柴火'},
             {'id': 'singing_bowl', 'name': '禅意颂钵'},
-            {'id': 'pink_noise', 'name': '粉红噪音'},
             {'id': 'white_noise', 'name': '柔和白噪音'},
+            {'id': 'pink_noise', 'name': '粉红噪音'},
+            {'id': 'brown_noise', 'name': '低沉褐噪音'},
         ]
         _def_nas_names = {'subsonic': 'NAS音乐', 'fnmusic': '飞牛音乐', 'smb': 'SMB共享'}
 
@@ -6432,7 +6433,10 @@ class Admin:
 
     async def _probe_client_idle(self) -> bool:
         with contextlib.suppress(Exception):
-            async with self.sess.get(CLIENT_API + '/events?once=1&brief=1', timeout=aiohttp.ClientTimeout(total=1.0, sock_read=0.6)) as r:
+            async with self.sess.get(
+                CLIENT_API + '/events?once=1&brief=1',
+                timeout=aiohttp.ClientTimeout(total=2.5, sock_connect=1.5, sock_read=2.0),
+            ) as r:
                 if r.status == 200:
                     while True:
                         line = await r.content.readline()

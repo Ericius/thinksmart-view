@@ -35,6 +35,10 @@ try:
     import thinksmart_plugins as _plugins
 except Exception:
     _plugins = None
+try:
+    import thinksmart_ota as _ota
+except Exception:
+    _ota = None
 
 DEFAULT_VENV_DIR = "/opt/musegadget/venv"
 DEFAULT_STATE_DIR = "/var/lib/musegadget"
@@ -47,8 +51,9 @@ MUSE_STORAGE_IMG = "/var/lib/musegadget-storage/storage.img"
 LEGACY_MUSE_STORAGE_IMG = "/var/lib/musegadget/storage.img"
 MUSE_STORAGE_MOUNT = "/var/lib/musegadget-space"
 MUSE_SHARED_DIR = "/var/lib/thinksmart-muse"
-MUSE_STORAGE_BYTES = 1024 * 1024 * 1024  # 1 GiB shared quota across home/tmp/shared
-MUSE_STORAGE_RESERVED_PCT = 2            # reserved blocks for ubuntu/root (hook.sock, inbox.json)
+MUSE_STORAGE_BYTES = 1024 * 1024 * 1024             # 1 GiB default (8" ThinkSmart View CD-18781Y)
+MUSE_STORAGE_BYTES_SDX501F = 500 * 1024 * 1024      # 500 MiB on 10.1" Smart Display M10 (SD-X501F, smaller rootfs)
+MUSE_STORAGE_RESERVED_PCT = 2                       # reserved blocks for ubuntu/root (hook.sock, inbox.json)
 
 _SDK_TOKEN_RE = re.compile(r"^mgst_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
 _SDK_TOKEN_EXTRACT_RE = re.compile(r"(?:^|[\s='\"`])(mgst_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])(?:$|[\s'\"`])")
@@ -183,15 +188,26 @@ def _shared_dir_path() -> Path:
     return Path(_env_or("THINKSMART_MUSE_SHARED_DIR", MUSE_SHARED_DIR))
 
 
+def _default_storage_bytes() -> int:
+    if _ota is not None:
+        try:
+            if _ota.detect_hardware_model() == "sd-x501f":
+                return MUSE_STORAGE_BYTES_SDX501F
+        except Exception:
+            pass
+    return MUSE_STORAGE_BYTES
+
+
 def _storage_bytes() -> int:
-    raw = _env_or("THINKSMART_MUSE_STORAGE_BYTES", str(MUSE_STORAGE_BYTES))
+    default_b = _default_storage_bytes()
+    raw = _env_or("THINKSMART_MUSE_STORAGE_BYTES", str(default_b))
     try:
         val = int(raw)
         if 16 * 1024 * 1024 <= val <= 16 * 1024 * 1024 * 1024:
             return val
     except ValueError:
         pass
-    return MUSE_STORAGE_BYTES
+    return default_b
 
 
 def _pair_state_path() -> Path:
@@ -2609,8 +2625,32 @@ def _maybe_migrate_legacy_storage() -> None:
             _migrate_legacy_storage_img(_storage_img_path())
 
 
+def _shrink_quota_image(img_path: Path, quota_bytes: int) -> tuple[bool, str]:
+    """Safely shrink an unmounted ext4 quota image down to quota_bytes without losing data."""
+    fsck = _find_sbin_tool("e2fsck")
+    resize = _find_sbin_tool("resize2fs")
+    if not fsck or not resize:
+        return False, "e2fsck/resize2fs missing"
+    blocks = max(4096, int(quota_bytes) // 4096)
+    target_bytes = blocks * 4096
+    r_chk = _run_cmd([fsck, "-f", "-p", str(img_path)], timeout=30.0)
+    # e2fsck exit codes: 0 = clean, 1 = errors corrected; >= 4 = unrecovered
+    if r_chk.returncode not in (0, 1):
+        err = (r_chk.stderr or r_chk.stdout or f"e2fsck exit {r_chk.returncode}").strip()[:200]
+        return False, err
+    r_rs = _run_cmd([resize, str(img_path), str(blocks)], timeout=45.0)
+    if r_rs.returncode != 0:
+        err = (r_rs.stderr or r_rs.stdout or f"resize2fs exit {r_rs.returncode}").strip()[:200]
+        return False, err
+    try:
+        os.truncate(img_path, target_bytes)
+    except OSError as exc:
+        return False, f"truncate: {exc}"
+    return True, "shrunk"
+
+
 def _ensure_storage_quota(pw, *, clean_tmp: bool = False) -> tuple[bool, str]:
-    """Ensure the 1 GiB shared sparse ext4 quota is created, mounted, and bound to home & shared dirs."""
+    """Ensure the shared sparse ext4 quota (1 GiB on 8\", 500 MiB on 10\" M10) is created, mounted, and bound."""
     home = Path(str(pw.pw_dir or ""))
     img_path = _storage_img_path()
     mount_root = _storage_mount_path()
@@ -2636,8 +2676,14 @@ def _ensure_storage_quota(pw, *, clean_tmp: bool = False) -> tuple[bool, str]:
             ok_mk, why_mk = _create_quota_image(img_path, quota_bytes, u_uid, u_gid)
             if not ok_mk:
                 return False, f"quota image create: {why_mk}"
-        elif not stat.S_ISREG(os.lstat(img_path).st_mode):
-            return False, f"invalid storage image: {img_path}"
+        else:
+            st_img = os.lstat(img_path)
+            if not stat.S_ISREG(st_img.st_mode):
+                return False, f"invalid storage image: {img_path}"
+            if (not _is_mountpoint(mount_root)) and st_img.st_size > quota_bytes + 4 * 1024 * 1024:
+                ok_sh, why_sh = _shrink_quota_image(img_path, quota_bytes)
+                if not ok_sh:
+                    print(f"thinksmart-muse-ctl: keeping existing larger storage image ({why_sh})", file=sys.stderr)
 
         mount_root.mkdir(mode=0o755, parents=True, exist_ok=True)
         os.chmod(mount_root, 0o755)

@@ -3038,35 +3038,60 @@ def _ambient_file_for(preset: str):
     return None
 
 
-def _fallback_ambient_pcm(preset: str) -> bytes:
-    """Offline fallback 4.0s 48kHz stereo float32 loop when cached .m4a is absent (e.g. unit tests)."""
-    n = OUT_RATE * 4
+_SYNTH_NOISE_PRESETS = frozenset(('white_noise', 'pink_noise', 'brown_noise'))
+
+
+def _fallback_ambient_pcm(preset: str, seconds: int = 4) -> bytes:
+    """Offline fallback 48kHz stereo float32 periodic loop when cached .flac/.m4a is absent."""
+    secs = max(1, min(16, int(seconds or 4)))
+    n = OUT_RATE * secs
     np = _get_np()
     if np is None:
+        freq_hz = {'white_noise': 330.0, 'pink_noise': 220.0, 'brown_noise': 110.0}.get(preset, 220.0)
         buf = _array('f', [0.0] * (n * 2))
         for i in range(0, min(n, 4800)):
-            v = 0.04 * math.sin(2.0 * math.pi * 220.0 * i / OUT_RATE)
+            v = 0.04 * math.sin(2.0 * math.pi * freq_hz * i / OUT_RATE)
             buf[2 * i] = v
             buf[2 * i + 1] = v
         return buf.tobytes()
     rng = np.random.default_rng({
         'rain': 101, 'waves': 303, 'forest': 404, 'stream': 455, 'night': 505, 'sleep_piano': 606,
         'fireplace': 717, 'library': 828, 'singing_bowl': 939,
+        'white_noise': 1111, 'pink_noise': 2222, 'brown_noise': 3333,
     }.get(preset, 707))
     freqs = np.fft.rfftfreq(n, d=1.0 / OUT_RATE)
     f_safe = np.maximum(freqs, 0.25)
-    env = (f_safe ** (-0.65)).astype(np.float32) / (1.0 + (120.0 / f_safe) ** 3) / (1.0 + (f_safe / 3600.0) ** 3)
+    if preset == 'white_noise':
+        # Flat power spectrum (0 dB/oct), gentle sub-bass & extreme-high softening for speaker comfort
+        env = (1.0 / (1.0 + (45.0 / f_safe) ** 2) / (1.0 + (f_safe / 13500.0) ** 2)).astype(np.float32)
+        rms_target = 0.052
+    elif preset == 'pink_noise':
+        # Pink noise: -3 dB/oct power (amplitude ~ f^-0.5)
+        env = ((f_safe ** (-0.50)) / (1.0 + (28.0 / f_safe) ** 2) / (1.0 + (f_safe / 15000.0) ** 2)).astype(np.float32)
+        rms_target = 0.066
+    elif preset == 'brown_noise':
+        # Brown/red noise: -6 dB/oct power (amplitude ~ f^-1.0), infrasonic guard at 24 Hz
+        env = ((f_safe ** (-1.00)) / (1.0 + (24.0 / f_safe) ** 2)).astype(np.float32)
+        rms_target = 0.115
+    else:
+        env = (f_safe ** (-0.65)).astype(np.float32) / (1.0 + (120.0 / f_safe) ** 3) / (1.0 + (f_safe / 3600.0) ** 3)
+        rms_target = 0.08
     env[0] = 0.0
     ph_l = rng.uniform(0.0, 2.0 * math.pi, size=freqs.shape[0])
     ph_r = rng.uniform(0.0, 2.0 * math.pi, size=freqs.shape[0])
     ch_l = np.fft.irfft(env * (np.cos(ph_l) + 1j * np.sin(ph_l)), n=n).astype(np.float32)
     ch_r = np.fft.irfft(env * (np.cos(ph_r) + 1j * np.sin(ph_r)), n=n).astype(np.float32)
-    ch_l = (ch_l / max(1e-6, float(np.std(ch_l)))) * 0.08
-    ch_r = (ch_r / max(1e-6, float(np.std(ch_r)))) * 0.08
+    ch_l = (ch_l / max(1e-6, float(np.std(ch_l)))) * rms_target
+    ch_r = (ch_r / max(1e-6, float(np.std(ch_r)))) * rms_target
     stereo = np.empty((n, 2), dtype=np.float32)
     stereo[:, 0] = np.clip(ch_l, -0.7, 0.7)
     stereo[:, 1] = np.clip(ch_r, -0.7, 0.7)
     return stereo.tobytes()
+
+
+def _synth_ambient_pcm_for_play(preset: str) -> bytes:
+    """Use an 8s seamless periodic buffer for generated colored noises so loops have zero audible cadence."""
+    return _fallback_ambient_pcm(preset, seconds=(8 if preset in _SYNTH_NOISE_PRESETS else 4))
 
 
 _USER_PLS_CACHE = {'key': None, 'ts': 0.0, 'ttl': 180.0, 'val': None}
@@ -5929,12 +5954,12 @@ class QQMusicEngine:
         pcm_bytes = None
         if m4a_path is None:
             cached = getattr(self, '_ambient_buf', None)
-            pcm_bytes = cached[1] if (isinstance(cached, tuple) and cached[0] == p) else _fallback_ambient_pcm(p)
+            pcm_bytes = cached[1] if (isinstance(cached, tuple) and cached[0] == p) else _synth_ambient_pcm_for_play(p)
         lay_m4a = _ambient_file_for(lay) if lay else None
         lay_pcm = None
         if lay and lay_m4a is None:
             lcached = getattr(self, '_ambient_layer_buf', None)
-            lay_pcm = lcached[1] if (isinstance(lcached, tuple) and lcached[0] == lay) else _fallback_ambient_pcm(lay)
+            lay_pcm = lcached[1] if (isinstance(lcached, tuple) and lcached[0] == lay) else _synth_ambient_pcm_for_play(lay)
         paused_song = False
         with self._lock:
             self._clear_duck_except_home_locked()
@@ -6027,7 +6052,7 @@ class QQMusicEngine:
                                 proc.stdout.close()
                     proc = None
                     if pcm_bytes is None:
-                        pcm_bytes = _fallback_ambient_pcm(preset)
+                        pcm_bytes = _synth_ambient_pcm_for_play(preset)
 
             if layer and lay_m4a is not None:
                 try:
@@ -6059,7 +6084,7 @@ class QQMusicEngine:
                                 proc2.stdout.close()
                     proc2 = None
                     if lay_pcm is None:
-                        lay_pcm = _fallback_ambient_pcm(layer)
+                        lay_pcm = _synth_ambient_pcm_for_play(layer)
 
             total = ((len(pcm_bytes) // block) * block) if pcm_bytes else 0
             lay_total = ((len(lay_pcm) // block) * block) if lay_pcm else 0
@@ -6121,7 +6146,7 @@ class QQMusicEngine:
                                 self._proc = None
                         proc = None
                         if pcm_bytes is None:
-                            pcm_bytes = _fallback_ambient_pcm(preset)
+                            pcm_bytes = _synth_ambient_pcm_for_play(preset)
                             total = (len(pcm_bytes) // block) * block
                         if total <= 0:
                             break
@@ -6165,7 +6190,7 @@ class QQMusicEngine:
                                     self._proc2 = None
                             proc2 = None
                             if lay_pcm is None:
-                                lay_pcm = _fallback_ambient_pcm(layer)
+                                lay_pcm = _synth_ambient_pcm_for_play(layer)
                                 lay_total = (len(lay_pcm) // block) * block
                             next_t = time.monotonic()
                     if proc2 is None and lay_total > 0:

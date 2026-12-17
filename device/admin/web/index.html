@@ -8584,28 +8584,36 @@ $('btnReloadHubSvc').addEventListener('click', async e => {
   } catch (err) { toast(err.message); }
   finally { b.disabled = false; b.innerHTML = orig; }
 });
-$('btnRestartClientSvc').addEventListener('click', e => armTap(e.currentTarget, '再点一次，平滑重启语音客户端', async () => {
-  const b = e.currentTarget; b.disabled = true;
-  try {
-    const j = await api('api/settings/device', { method: 'POST', json: { action: 'restart_client' }, timeout: 15000 });
-    cfgState = j; renderSettings(j, new Set(cfgDirty));
-    toast(j.note || '已触发语音客户端平滑重启');
-  } catch (err) { toast(err.message); }
-  finally { b.disabled = false; }
-}));
-$('btnRestartHubSvc').addEventListener('click', e => armTap(e.currentTarget, '再点一次，平滑重启语音网关', async () => {
-  const b = e.currentTarget; b.disabled = true;
-  try {
-    const j = await api('api/settings/device', { method: 'POST', json: { action: 'restart_hub' }, timeout: 15000 });
-    cfgState = j; renderSettings(j, new Set(cfgDirty));
-    toast(j.note || '已触发语音网关平滑重启');
-  } catch (err) { toast(err.message); }
-  finally { b.disabled = false; }
-}));
+$('btnRestartClientSvc').addEventListener('click', e => {
+  const b = e.currentTarget;
+  armTap(b, '再点一次，平滑重启语音客户端', async () => {
+    b.disabled = true;
+    try {
+      const j = await api('api/settings/device', { method: 'POST', json: { action: 'restart_client' }, timeout: 15000 });
+      cfgState = j; renderSettings(j, new Set(cfgDirty));
+      toast(j.note || '已触发语音客户端平滑重启');
+    } catch (err) { toast(err.message); }
+    finally { b.disabled = false; }
+  });
+});
+$('btnRestartHubSvc').addEventListener('click', e => {
+  const b = e.currentTarget;
+  armTap(b, '再点一次，平滑重启语音网关', async () => {
+    b.disabled = true;
+    try {
+      const j = await api('api/settings/device', { method: 'POST', json: { action: 'restart_hub' }, timeout: 15000 });
+      cfgState = j; renderSettings(j, new Set(cfgDirty));
+      toast(j.note || '已触发语音网关平滑重启');
+    } catch (err) { toast(err.message); }
+    finally { b.disabled = false; }
+  });
+});
 $('btnRebootDevice').addEventListener('click', async e => {
+  const b = e.currentTarget;
+  if (!b || b.disabled) return;
   const ok = await confirmSheet('整机安全重启', '重启约需 30 秒，期间屏幕与语音暂不可用。确认现在重启家里这台设备吗？', '确认重启');
   if (!ok) return;
-  const b = e.currentTarget; b.disabled = true;
+  b.disabled = true;
   try {
     const j = await api('api/settings/device', { method: 'POST', json: { action: 'reboot_device' }, timeout: 10000 });
     toast(j.note || '已下发整机安全重启指令，请稍候 30 秒再刷新');
@@ -8690,26 +8698,32 @@ async function submitFailoverSettings(btn, probe) {
 $('btnSaveFailover').addEventListener('click', e => submitFailoverSettings(e.currentTarget, true));
 $('btnSaveFailoverNoProbe').addEventListener('click', e => submitFailoverSettings(e.currentTarget, false));
 
-$('btnClearFoDoubao').addEventListener('click', e => armTap(e.currentTarget, '确认清除豆包备用密钥', async () => {
-  const b = e.currentTarget; b.disabled = true;
-  try {
-    const j = await api('api/settings/failover', { method: 'POST', json: { mode: 'save', probe: false, doubao: { clear: true } } });
-    cfgState = j; setCfgDirty('failover', false); renderSettings(j, new Set(cfgDirty));
-    setTestMsg('resFoDoubao', '', '');
-    toast(j.note || '已清除豆包备用语音密钥');
-  } catch (err) { toast(err.message); }
-  finally { b.disabled = false; }
-}));
-$('btnClearFoDeepseek').addEventListener('click', e => armTap(e.currentTarget, '确认清除备用大模型', async () => {
-  const b = e.currentTarget; b.disabled = true;
-  try {
-    const j = await api('api/settings/failover', { method: 'POST', json: { mode: 'save', probe: false, deepseek: { clear: true } } });
-    cfgState = j; setCfgDirty('failover', false); renderSettings(j, new Set(cfgDirty));
-    setTestMsg('resFoDeepseek', '', '');
-    toast(j.note || '已清除备用大模型密钥');
-  } catch (err) { toast(err.message); }
-  finally { b.disabled = false; }
-}));
+$('btnClearFoDoubao').addEventListener('click', e => {
+  const b = e.currentTarget;
+  armTap(b, '确认清除豆包备用密钥', async () => {
+    b.disabled = true;
+    try {
+      const j = await api('api/settings/failover', { method: 'POST', json: { mode: 'save', probe: false, doubao: { clear: true } } });
+      cfgState = j; setCfgDirty('failover', false); renderSettings(j, new Set(cfgDirty));
+      setTestMsg('resFoDoubao', '', '');
+      toast(j.note || '已清除豆包备用语音密钥');
+    } catch (err) { toast(err.message); }
+    finally { b.disabled = false; }
+  });
+});
+$('btnClearFoDeepseek').addEventListener('click', e => {
+  const b = e.currentTarget;
+  armTap(b, '确认清除备用大模型', async () => {
+    b.disabled = true;
+    try {
+      const j = await api('api/settings/failover', { method: 'POST', json: { mode: 'save', probe: false, deepseek: { clear: true } } });
+      cfgState = j; setCfgDirty('failover', false); renderSettings(j, new Set(cfgDirty));
+      setTestMsg('resFoDeepseek', '', '');
+      toast(j.note || '已清除备用大模型密钥');
+    } catch (err) { toast(err.message); }
+    finally { b.disabled = false; }
+  });
+});
 
 $('btnGenQwPubKey').addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
@@ -8780,19 +8794,22 @@ $('btnSaveQwJwt').addEventListener('click', async e => {
     b.innerHTML = orig;
   }
 });
-$('btnClearQwJwt').addEventListener('click', e => armTap(e.currentTarget, '确认停用 JWT', async () => {
-  const b = e.currentTarget; b.disabled = true;
-  try {
-    const j = await api('api/settings/failover', { method: 'POST', json: { mode: 'save', probe: false, qweather_jwt: { clear: true } } });
-    qwJwtDirty = false;
-    cfgState = j;
-    $('qwJwtSub').value = ''; $('qwJwtKid').value = ''; $('qwJwtIss').value = '';
-    setTestMsg('resQwJwt', '', '');
-    renderSettings(j, new Set(cfgDirty));
-    toast(j.note || '已清除和风 JWT，恢复使用 API Key');
-  } catch (err) { toast(err.message); }
-  finally { b.disabled = false; }
-}));
+$('btnClearQwJwt').addEventListener('click', e => {
+  const b = e.currentTarget;
+  armTap(b, '确认停用 JWT', async () => {
+    b.disabled = true;
+    try {
+      const j = await api('api/settings/failover', { method: 'POST', json: { mode: 'save', probe: false, qweather_jwt: { clear: true } } });
+      qwJwtDirty = false;
+      cfgState = j;
+      $('qwJwtSub').value = ''; $('qwJwtKid').value = ''; $('qwJwtIss').value = '';
+      setTestMsg('resQwJwt', '', '');
+      renderSettings(j, new Set(cfgDirty));
+      toast(j.note || '已清除和风 JWT，恢复使用 API Key');
+    } catch (err) { toast(err.message); }
+    finally { b.disabled = false; }
+  });
+});
 
 $('btnStorageCleanup').addEventListener('click', async e => {
   const b = e.currentTarget, orig = b.textContent;
@@ -12012,12 +12029,18 @@ function renderMuse(j, silent) {
       instPill.innerHTML = '<i></i>尚未安装';
     }
   }
+  const stQuotaB = Number((j.storage && j.storage.quota_bytes) || 0);
+  const museQuotaLbl = stQuotaB > 0
+    ? (stQuotaB >= 1073741824 ? `${Math.round((stQuotaB / 1073741824) * 10) / 10} GB` : `${Math.round(stQuotaB / 1048576)} MB`)
+    : '1 GB';
+  if ($('icProbeMuseSub')) $('icProbeMuseSub').textContent = `检查 SDK 环境 / 蓝牙 / ${museQuotaLbl} 沙盒`;
+  if ($('museInstallDesc')) $('museInstallDesc').innerHTML = `将 Meta 官方 Muse Gadget SDK 安装至设备（<code>/opt/musegadget/venv</code>），并自动完成隔离账号、TLS 根证书兼容、蓝牙 GATT 优化与 ${esc(museQuotaLbl)} 存储沙盒初始化。`;
   if ($('museUpdHint')) {
     const mh = $('museUpdHint');
     if (museUpd && !instAct && !plgOff) {
       if (museUpd.ok && museHasUpd) {
         mh.hidden = false;
-        mh.textContent = `当前提交 ${String(j.sdk_commit || museUpd.installed_commit || '').slice(0, 7) || '旧版'} → 官方最新 ${String(museUpd.latest_commit || '').slice(0, 7)}（点击下方按钮可一键原地升级，保留 Token、蓝牙配对与 1 GB 沙盒）。`;
+        mh.textContent = `当前提交 ${String(j.sdk_commit || museUpd.installed_commit || '').slice(0, 7) || '旧版'} → 官方最新 ${String(museUpd.latest_commit || '').slice(0, 7)}（点击下方按钮可一键原地升级，保留 Token、蓝牙配对与 ${museQuotaLbl} 沙盒）。`;
       } else if (museUpd.ok && j.installed) {
         mh.hidden = false;
         mh.textContent = j.sdk_commit
@@ -12038,7 +12061,7 @@ function renderMuse(j, silent) {
     const st = j.storage || {};
     const mComps = [
       ['Muse SDK 环境', !!j.installed],
-      ['1 GB 存储沙盒', !!(st.mounted || st.image_exists)],
+      [`${museQuotaLbl} 存储沙盒`, !!(st.mounted || st.image_exists)],
       ['SDK Token', !!(j.token_set && j.token_valid)],
       ['手机蓝牙配对', !!j.paired],
     ];
@@ -12556,7 +12579,9 @@ async function startMuseSdkInstall(force) {
 $('btnMuseInstallSdk')?.addEventListener('click', () => startMuseSdkInstall(false));
 $('btnMuseReinstallSdk')?.addEventListener('click', () => {
   const lat = _icUpdates?.muse?.update_available ? `（最新提交 ${String(_icUpdates.muse.latest_commit || '').slice(0, 7)}）` : '';
-  if (!confirm(`确认拉取 Meta 官方最新 Muse SDK${lat} 原地升级或修复重装吗？现有 SDK Token、蓝牙配对与 1 GB 沙盒数据会完整保留。`)) return;
+  const qb = Number((_museData && _museData.storage && _museData.storage.quota_bytes) || 0);
+  const qLbl = qb > 0 ? (qb >= 1073741824 ? `${Math.round((qb / 1073741824) * 10) / 10} GB` : `${Math.round(qb / 1048576)} MB`) : '1 GB';
+  if (!confirm(`确认拉取 Meta 官方最新 Muse SDK${lat} 原地升级或修复重装吗？现有 SDK Token、蓝牙配对与 ${qLbl} 沙盒数据会完整保留。`)) return;
   startMuseSdkInstall(true);
 });
 $('btnMuseUninstallSdk')?.addEventListener('click', async () => {

@@ -46,4 +46,5 @@ jobs:
             device.tests.test_r78_dual_hardware_ota_and_vpn_ports_antigravity_20261216 \
             device.tests.test_r79_nas_fastseek_and_search_antigravity_20261216 \
             device.tests.test_r80_study_dual_mode_local_cv_antigravity_20261216 \
+            device.tests.test_r81_ambient_noise_and_admin_reboot_20261217 \
             device.tests.test_tide
