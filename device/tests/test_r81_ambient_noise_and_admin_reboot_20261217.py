@@ -226,8 +226,10 @@ class MusePerModelStorageQuotaTests(unittest.TestCase):
         # Verify _shrink_quota_image truncates on success and preserves size on resize2fs failure
         with tempfile.TemporaryDirectory() as td:
             img = pathlib.Path(td) / 'storage.img'
-            img.write_bytes(b'\x00' * (2 * 1024 * 1024))
-            target = 1024 * 1024
+            orig_sz = 32 * 1024 * 1024
+            target = 16 * 1024 * 1024
+            with img.open('wb') as f:
+                f.truncate(orig_sz)
             cmds = []
 
             def ok_run(argv, timeout=30.0):
@@ -244,7 +246,8 @@ class MusePerModelStorageQuotaTests(unittest.TestCase):
             self.assertIn('resize2fs', cmds[1][0])
 
             # When resize2fs fails (e.g. data > target), image must NOT be truncated
-            img.write_bytes(b'\x00' * (2 * 1024 * 1024))
+            with img.open('wb') as f:
+                f.truncate(orig_sz)
 
             def fail_resize(argv, timeout=30.0):
                 rc = 1 if 'resize2fs' in argv[0] else 0
@@ -254,7 +257,7 @@ class MusePerModelStorageQuotaTests(unittest.TestCase):
                     mock.patch.object(ctl, '_run_cmd', side_effect=fail_resize):
                 ok2, _ = ctl._shrink_quota_image(img, target)
             self.assertFalse(ok2)
-            self.assertEqual(img.stat().st_size, 2 * 1024 * 1024)
+            self.assertEqual(img.stat().st_size, orig_sz)
 
     def test_device_guide_overlay_500mb_on_10in_and_1gb_on_8in(self):
         ota = self._load_script('ts_ota_r81', OTA_PATH)
