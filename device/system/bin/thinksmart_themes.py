@@ -64,6 +64,21 @@ HOME_THEMES_CATALOG: tuple[dict[str, Any], ...] = (
         ),
         'dock_slots': _SHARED_DOCK_SLOTS,
     },
+    {
+        # 2026-12-17 Claude r85: 第三套主题。只换桌面页（home/web/buddy.js），点一下浮出的就是经典桌面，所以底栏同一套
+        'id': 'buddy',
+        'name': '小伙伴',
+        'en_name': 'Buddy',
+        'version': '1.0',
+        'badge': '新主题',
+        'summary': '黑底中间住着会动的小球「球球」（和 ESP32 小智屏幕上那个一样）：平时东张西望、眨眨眼；叫小智时睁大眼睛听，想问题时头顶转一圈光环，回答时嘴巴跟着声音一张一合，说到好笑的会笑、被夸会冒爱心；放歌跟着摇，夜里 0:00–6:30 犯困。戳它会眨眼，连戳会害羞。左上角一直有时间和天气，点空白处浮出经典桌面，8 秒没碰又回到球球。',
+        'tags': ('会动的球球', '跟着说话变表情', '戳一戳', '点一下展开', '横竖屏自适应'),
+        'preview_style': 'buddy',
+        'capabilities': {
+            'dock_order': True,
+        },
+        'dock_slots': _SHARED_DOCK_SLOTS,
+    },
 )
 
 _THEME_MAP: dict[str, dict[str, Any]] = {t['id']: t for t in HOME_THEMES_CATALOG}

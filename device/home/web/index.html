@@ -3130,7 +3130,8 @@ function syncSaverHold() {
   const photoHeld = visible && !document.hidden && photo;
   // 2026-12-17 Claude r84: 画报主题停在桌面上（不在夜里 0:00–6:30）时不盖屏保画面（画报自己就是），
   // 但和相框不同：只是「软暂停」，屏保时间到了照常调暗、到熄屏时间照常熄屏，不让屏幕整天亮着
-  const gallery = visible && !document.hidden && !photo && (typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver());
+  // 2026-12-17 Claude r85: 小伙伴主题停在桌面上也一样（球球自己就是），用同一个软暂停
+  const gallery = visible && !document.hidden && !photo && ((typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver()) || (typeof tsBuddyHoldsSaver === 'function' && tsBuddyHoldsSaver()));
   const sig = `${focus ? 1 : 0}|${night ? 1 : 0}|${muse ? 1 : 0}|${photoHeld ? 1 : 0}|${museOpen ? 1 : 0}|${gallery ? 1 : 0}`;
   if (sig === lastSaverHoldSig) return;
   lastSaverHoldSig = sig;
@@ -4394,6 +4395,7 @@ function render() {
   syncSecTimer();
   syncLrcTimer();
   if (typeof tsGalleryOnState === 'function') tsGalleryOnState();   // 2026-12-17 Claude r84: 画报主题跟着新状态刷新
+  if (typeof tsBuddyOnState === 'function') tsBuddyOnState();   // 2026-12-17 Claude r85: 小伙伴主题跟着新状态刷新
 }
 
 /* ---------- music + live lyrics + ambient soundscapes ---------- */
@@ -12052,5 +12054,6 @@ function handlePhotoStateSync(p) {
 })();
 </script>
 <script src="/gallery.js"></script>
+<script src="/buddy.js"></script>
 </body>
 </html>

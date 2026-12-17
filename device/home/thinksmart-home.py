@@ -7036,6 +7036,7 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/study_tools.css', static_file('study_tools.css', 'text/css'))
     app.router.add_get('/study_tools.js', static_file('study_tools.js', 'application/javascript'))
     app.router.add_get('/gallery.js', static_file('gallery.js', 'application/javascript'))   # 2026-12-17 Claude r84: 画报主题
+    app.router.add_get('/buddy.js', static_file('buddy.js', 'application/javascript'))   # 2026-12-17 Claude r85: 小伙伴主题
     app.router.add_get('/qrcode.js', get_qrcode_js)
     app.router.add_get('/muse-avatar.jpg', static_file('muse-avatar.jpg', 'image/jpeg'))
     app.router.add_get('/study_data.json', static_file('study_data.json', 'application/json'))

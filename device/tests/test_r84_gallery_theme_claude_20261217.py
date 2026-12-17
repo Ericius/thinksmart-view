@@ -156,7 +156,9 @@ class GalleryHomePageTests(unittest.TestCase):
     def test_06_loaded_once_after_the_page_scripts(self):
         tag = '<script src="/gallery.js"></script>'
         self.assertEqual(self.html.count(tag), 1)
-        self.assertTrue(self.html.rstrip().endswith(tag + '\n</body>\n</html>'), '画报要在主页所有脚本之后加载')
+        # 2026-12-17 Claude r85：小伙伴主题（buddy.js）紧跟在画报后面加载，也是主页的最后
+        self.assertRegex(self.html.rstrip(), re.escape(tag) + r'\n(?:<script src="/buddy\.js"></script>\n)?</body>\n</html>$',
+                         '画报要在主页所有脚本之后加载')
         self.assertEqual(self.html.count('<script src="/study_tools.js"></script>'), 1)
         self.assertIn("if (typeof tsGalleryOnState === 'function') tsGalleryOnState();", self.html)
         self.assertIn("(typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver())", self.html)
@@ -232,7 +234,10 @@ class GalleryHomePageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             probe = Path(td) / 'probe.js'
             probe.write_text("try { new Function(read(arguments[0])); print('OK'); } catch (e) { print('ERR ' + e); }", encoding='utf-8')
-            r = subprocess.run([jsc, str(probe), '--', str(GALLERY_JS)], capture_output=True, text=True, timeout=60)
+            # 2026-12-17 Claude r85：Mac 的 jsc 打不开带中文的路径（仓库在「共享文件夹/联想view」下），先拷一份到临时目录
+            src = Path(td) / 'gallery.js'
+            shutil.copyfile(GALLERY_JS, src)
+            r = subprocess.run([jsc, str(probe), '--', str(src)], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.stdout.strip(), 'OK', r.stdout + r.stderr)
 
 
@@ -283,8 +288,14 @@ class GalleryAdminStoreTests(unittest.TestCase):
         self.html = (ADMIN_WEB / 'index.html').read_text(encoding='utf-8')
 
     def test_11_store_renderer_and_texts(self):
-        self.assertIn("_TS_PREVIEW_RENDERERS = {\n  classic: _tsPaintClassic,\n  gallery: _tsPaintGallery,\n};", self.html)
-        self.assertIn('const _TS_SHOT_BANDS = { gallery: 3 };', self.html)
+        # 2026-12-17 Claude r85：后面又加了「小伙伴」，这里只看经典桌面排第一、画报自己那一项
+        mr = re.search(r'const _TS_PREVIEW_RENDERERS = \{\n(.*?)\};', self.html, re.S)
+        self.assertIsNotNone(mr)
+        self.assertTrue(mr.group(1).startswith('  classic: _tsPaintClassic,\n'), mr.group(1)[:80])
+        self.assertIn('  gallery: _tsPaintGallery,\n', mr.group(1))
+        mb = re.search(r'const _TS_SHOT_BANDS = \{([^}]*)\};', self.html)
+        self.assertIsNotNone(mb)
+        self.assertRegex(mb.group(1), r'(?:^|[\s,])gallery: 3\b')
         self.assertRegex(self.html, r"\n  gallery: \['平时照片铺满屏幕")
         for marker in ('id="tsDetailViewSeg"', 'data-ts-gview="idle"', 'data-ts-gview="tap"', 'id="themeBackdropCard"',
                        'id="themeBackdropList"', 'data-ts-backdrop=', 'id="themeShotNote"', "saveThemePatch({ theme_id: item.id, backdrop:"):

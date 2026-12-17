@@ -825,7 +825,8 @@
   let homeOk = false, readyTimer = 0;
   let subOpen = false, subUrl = '', subShowTimer = 0, activeSub = null;
   let saverShown = false, triggerOrientPoll = () => {};
-  const isBlankPhase = () => typeof window.__tsIsBlankPhase === 'function' && window.__tsIsBlankPhase();
+  // 2026-12-17 Claude r85：写成函数声明（会提前），开机那次查留言在这一行之前就要用到它
+  function isBlankPhase() { return typeof window.__tsIsBlankPhase === 'function' && window.__tsIsBlankPhase(); }
   const subEntries = new Map(), subPauseTimers = new Map(), subEvictTimers = new Map();
   const BUSY = new Set(['listening', 'thinking', 'speaking']);
   const AUDIO_BUSY = new Set(['connecting', 'listening', 'thinking', 'speaking']);
@@ -918,6 +919,34 @@
       const b = voiceWaves[on + i];
       if (b) b.style.transform = `scaleY(${(0.2 + v * (0.42 + 0.38 * Math.abs(Math.sin(t + i * 1.1)))).toFixed(2)})`;
     }
+  });
+  /* 2026-12-17 Claude r85：小伙伴主题（球球）跟着语音动。主页开着小伙伴、看得见时发 {buddyFeed:true} 来，这边才把语音状态
+     （st：idle / connecting / listening / thinking / speaking；ring 响铃；muse 是缪斯在说；silent 叫醒词还在核对、胶囊不出来）、
+     说话音量（在听 / 在说时最多每 66 毫秒一次）和小智这次回答到现在的文字转给主页（{ts:'home', voice:{…}}）；别的主题什么都不转。 */
+  let buddyFeed = false, buddySig = '', buddyLvlAt = 0;
+  const buddyPost = voice => { try { homeFrameRef?.contentWindow?.postMessage({ ts: 'home', voice }, HOME); } catch (e) {} };
+  function buddyVoiceSync(force) {
+    if (!buddyFeed) return;
+    const st = document.body.dataset.state || 'idle';
+    const v = { st, ring: document.body.classList.contains('ringing'), muse: isMuseRoute() || isMuseCall(), silent: st === 'connecting' && isWakeSilent() };
+    const sig = `${v.st}|${v.ring ? 1 : 0}|${v.muse ? 1 : 0}|${v.silent ? 1 : 0}`;
+    if (sig === buddySig && !force) return;
+    buddySig = sig;
+    buddyPost(v);
+  }
+  window.__tsBuddyFeed = on => { buddyFeed = !!on; buddySig = ''; if (buddyFeed) buddyVoiceSync(true); };
+  new MutationObserver(() => buddyVoiceSync(false)).observe(document.body, { attributes: true, attributeFilter: ['data-state', 'class'] });
+  addEventListener('ts-voice-level', e => {
+    if (!buddyFeed) return;
+    const now = performance.now();
+    if (now - buddyLvlAt < 66) return;
+    buddyLvlAt = now;
+    buddyPost({ lvl: Math.round(Math.max(0, Math.min(1, Number(e.detail?.v) || 0)) * 100) / 100 });
+  });
+  addEventListener('ts-voice-msg', e => {
+    const m = e.detail;
+    if (!buddyFeed || !m || m.role !== 'bot' || typeof m.text !== 'string') return;
+    buddyPost({ say: m.text.slice(0, 400) });
   });
   function stopVoice() {
     if (isMuseCall()) {
@@ -1753,6 +1782,8 @@
       openUnifiedSettings(true);
     } else if (d.ts === 'home' && d.saverMeta && typeof window.__tsSaverMeta === 'function') {
       window.__tsSaverMeta(d.saverMeta);
+    } else if (typeof d.buddyFeed === 'boolean' && typeof window.__tsBuddyFeed === 'function') {
+      window.__tsBuddyFeed(d.buddyFeed);   // 2026-12-17 Claude r85: 小伙伴主题要不要语音（见 buddyVoiceSync）
     } else if (d.ts === 'home' && d.saverHold && typeof window.__tsSaverHold === 'function') {
       window.__tsSaverHold(d.saverHold);
     } else if (d.cmd === 'sun') {

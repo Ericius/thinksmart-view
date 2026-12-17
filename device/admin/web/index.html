@@ -10052,7 +10052,9 @@ function renderPlugins(data) {
    这里按你排的顺序把底栏图标一格一格从那条里取出来摆回屏幕上，所以预览和装上以后的大屏一样。
    换了底栏的格子或样式，要用 rk36 重新拍图并改 _TS_SHOT_VER。
    Claude 12-17 r84 加「画报」：它的效果图一张里从上往下是三块整屏（平时·相框照片、点一下以后、平时·天气画报），
-   再往下才是底栏那一条；「平时」显示哪一块跟着它现在选的背景走，底栏只在「点一下」里出现。拍图用 kit84。 */
+   再往下才是底栏那一条；「平时」显示哪一块跟着它现在选的背景走，底栏只在「点一下」里出现。拍图用 kit84。
+   Claude 12-17 r85 加「小伙伴」：效果图一张里两块整屏（平时·球球、点一下以后的经典桌面），再往下是底栏那一条；
+   球球是黑底，深浅色两张只有「点一下」那块不一样。拍图用 kit85。 */
 let _themeStoreData = null;
 let _themeSelectedId = '';
 let _themeDraftOrder = [];
@@ -10060,7 +10062,7 @@ let _themeBusy = false;
 let _themePrevOrient = 'land';
 let _themePrevTone = '';
 let _themeHighlightId = '';
-let _themeGalView = 'idle';     // 画报的大预览：idle 平时 / tap 点一下以后（排底栏时自动切到点一下）
+let _themeGalView = 'idle';     // 画报 / 小伙伴的大预览：idle 平时 / tap 点一下以后（排底栏时自动切到点一下）
 
 // 截图里没有的新功能，用后台自己的图标画一格（列表的图标没加载出来时也先显示它）
 const _TS_DOCK_ICONS = {
@@ -10077,7 +10079,7 @@ const _TS_DOCK_ICONS = {
 };
 const _TS_SHOT_VER = '1217';
 // 一张效果图里有几块整屏（没写的是 1 块）；底栏那一条在这几块下面
-const _TS_SHOT_BANDS = { gallery: 3 };
+const _TS_SHOT_BANDS = { gallery: 3, buddy: 2 };
 // 截图里底栏的顺序（主题默认顺序），测试会核对它和主题目录一致
 const _TS_SHOT_ORDER = ['xiaozhi', 'muse', 'music', 'photos', 'focus', 'tools', 'messages', 'server', 'tutor', 'settings'];
 // 位置都是大屏上的 CSS 像素。tiers：[至少几格, 间距, 圆角, 图标边长]，和大屏 .dock-10 / .dock-9 / .dock-row 一样
@@ -10088,6 +10090,7 @@ const _TS_SHOT_GEO = {
 const _TS_THEME_FEATURES = {
   classic: ['大字时钟、农历和三天天气', '万年历：节假日和调休一眼看清', '音乐卡：封面、歌词和进度', '家庭留言和吃药提醒', '底栏功能入口，顺序可以自己排', '横屏竖屏自动切换，深色浅色都有'],
   gallery: ['平时照片铺满屏幕，大字时间和天气远处也看得清', '点一下浮出日历、音乐、留言和底栏，8 秒后自己收起', '没有照片时换成天气画报，跟着天气和早中晚变', '夜里 0:00–6:30 只留一个暗暖色的钟', '新留言、下一个闹钟和倒数日放在右上角', '底栏顺序可以自己排，横竖屏、深浅色都有'],
+  buddy: ['黑底中间住着会动的小球「球球」，平时东张西望、眨眨眼', '叫小智时睁大眼睛听，想问题头顶转光环，回答时嘴巴跟着声音动', '听回答的内容换表情：好笑会笑、被夸冒爱心、猜谜眨眼', '戳一下眨眼，连戳会害羞，戳多了还会生气', '左上角一直有时间和天气，放歌跟着摇，夜里犯困', '点空白处浮出经典桌面，8 秒没碰回到球球'],
 };
 const _TS_GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></g></svg>';
 const _tsShotState = {};
@@ -10176,6 +10179,11 @@ function _tsPaintGallery(scr, item, o, t, slots, hlId) {
   const tap = (scr.dataset.tsView || _themeGalView) === 'tap';
   _tsPaintShot(scr, item, o, t, slots, hlId, tap ? 1 : (item.backdrop === 'weather' ? 2 : 0), 3, tap);
 }
+// 小伙伴：平时是球球（黑底，深浅色一样）没有底栏；点一下以后是经典桌面，带底栏。屏幕上写了 data-ts-view 的按它画
+function _tsPaintBuddy(scr, item, o, t, slots, hlId) {
+  const tap = (scr.dataset.tsView || _themeGalView) === 'tap';
+  _tsPaintShot(scr, item, o, t, slots, hlId, tap ? 1 : 0, 2, tap);
+}
 function _tsGalTap() {
   if (_themeGalView === 'tap') return;
   _themeGalView = 'tap';
@@ -10190,6 +10198,7 @@ function _tsPaintNone(scr, item, o, t) {
 const _TS_PREVIEW_RENDERERS = {
   classic: _tsPaintClassic,
   gallery: _tsPaintGallery,
+  buddy: _tsPaintBuddy,
 };
 function _tsPaint(scr, item, o, t, slots, hlId) {
   if (!scr || !item) return;
@@ -10378,7 +10387,9 @@ function renderThemeDetail() {
   const multi = (_TS_SHOT_BANDS[_tsStyle(item)] || 1) > 1;
   if ($('tsDetailViewSeg')) $('tsDetailViewSeg').hidden = !multi;
   if ($('themeShotNote')) {
-    $('themeShotNote').textContent = multi
+    $('themeShotNote').textContent = _tsStyle(item) === 'buddy'
+      ? '在设备上真实拍的，内容是示例；球球的表情跟着语音、音乐和早晚变，戳它还会有反应。底栏点一下屏幕才出来，跟着右边排的顺序实时变。'
+      : multi
       ? '在设备上真实拍的，照片和内容都是示例；装上后显示你家相框里的照片和你家的天气、日历、音乐、留言。底栏点一下屏幕才出来，跟着右边排的顺序实时变。'
       : '在设备上真实拍的，内容是示例；装上后显示你家的天气、日历、音乐和留言。底栏图标跟着右边排的顺序实时变。';
   }
