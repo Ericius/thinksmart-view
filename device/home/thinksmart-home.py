@@ -361,6 +361,14 @@ def _default_home_theme_payload() -> dict:
     return {'active': 'classic', 'dock_order': []}
 
 
+def _home_theme_copy(ht: dict) -> dict:
+    """2026-12-17 Claude r84: a fresh copy of the screen's theme payload (画报 also carries its backdrop choice)."""
+    out = {'active': ht['active'], 'dock_order': list(ht['dock_order'])}
+    if isinstance(ht.get('backdrop'), str):
+        out['backdrop'] = ht['backdrop']
+    return out
+
+
 def load_config():
     now_m = time.monotonic()
     if CONFIG_PATH == _PROD_CONFIG_PATH and _HOME_CFG_MEMO['val'] is not None and (now_m - _HOME_CFG_MEMO['checked_mono']) < 1.5:
@@ -370,7 +378,7 @@ def load_config():
             'city': v['city'],
             'extra_cities': list(v['extra_cities']),
             'city_ids': dict(v['city_ids']),
-            'home_theme': {'active': ht['active'], 'dock_order': list(ht['dock_order'])},
+            'home_theme': _home_theme_copy(ht),
         }
     p_str = str(CONFIG_PATH)
     try:
@@ -386,7 +394,7 @@ def load_config():
             'city': v['city'],
             'extra_cities': list(v['extra_cities']),
             'city_ids': dict(v['city_ids']),
-            'home_theme': {'active': ht['active'], 'dock_order': list(ht['dock_order'])},
+            'home_theme': _home_theme_copy(ht),
         }
     cfg = {
         'city': DEFAULT_CITY,
@@ -417,7 +425,7 @@ def load_config():
         'city': cfg['city'],
         'extra_cities': list(cfg['extra_cities']),
         'city_ids': dict(cfg['city_ids']),
-        'home_theme': {'active': ht_c['active'], 'dock_order': list(ht_c['dock_order'])},
+        'home_theme': _home_theme_copy(ht_c),
     }
     return cfg
 
@@ -433,7 +441,7 @@ def get_config_home_theme() -> dict:
     now_m = time.monotonic()
     if CONFIG_PATH == _PROD_CONFIG_PATH and _HOME_CFG_MEMO['val'] is not None and (now_m - _HOME_CFG_MEMO['checked_mono']) < 1.5:
         ht = _HOME_CFG_MEMO['val'].get('home_theme') or _default_home_theme_payload()
-        return {'active': ht['active'], 'dock_order': list(ht['dock_order'])}
+        return _home_theme_copy(ht)
     return load_config()['home_theme']
 
 
@@ -4974,7 +4982,7 @@ def make_app(inbox=None, countdowns=None):
             al_sig = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_items)
         w_city = get_config_city()
         h_theme = get_config_home_theme()
-        theme_sig = (str(h_theme.get('active') or 'classic'), tuple(h_theme.get('dock_order') or ()))
+        theme_sig = (str(h_theme.get('active') or 'classic'), tuple(h_theme.get('dock_order') or ()), str(h_theme.get('backdrop') or ''))
         ph_on = _plg_on('photos')
         ph_sum = await _photos_summary_fast_async() if ph_on else {'count': 0, 'rev': 0, 'fit_mode': 'collage', 'interval': 15, 'active_album': ''}
         ph_cmd_fresh = bool(ph_on and photo_cmd_box['seq'] > 0 and (time.monotonic() - photo_cmd_box['at']) < 12.0)
@@ -7027,6 +7035,7 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/apps.json', static_file('apps.json', 'application/json'))
     app.router.add_get('/study_tools.css', static_file('study_tools.css', 'text/css'))
     app.router.add_get('/study_tools.js', static_file('study_tools.js', 'application/javascript'))
+    app.router.add_get('/gallery.js', static_file('gallery.js', 'application/javascript'))   # 2026-12-17 Claude r84: 画报主题
     app.router.add_get('/qrcode.js', get_qrcode_js)
     app.router.add_get('/muse-avatar.jpg', static_file('muse-avatar.jpg', 'image/jpeg'))
     app.router.add_get('/study_data.json', static_file('study_data.json', 'application/json'))

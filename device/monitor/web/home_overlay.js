@@ -2798,7 +2798,7 @@
   const svPad = n => String(n).padStart(2, '0');
   let svPhase = 'awake', svPrevPhase = 'awake', svNight = false, svIsPreview = false, svStyleOverride = '', svTickT = 0, svPillT = 0, svSwallowUntil = 0, svLocalWakeUntil = 0;
   window.__tsIsBlankPhase = () => svPhase === 'blank';
-  let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false, muse: false, photo: false };
+  let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false, muse: false, photo: false, gallery: false };
   let svLastShiftKey = '', svCounting = false, svAskedAt = 0, svPtr = null, svGuardT = 0, svShield = false;
   let svHoldWanted = false, svHoldConfirmed = false, svHoldPending = false, svHoldRetry = 0;
 
@@ -3375,8 +3375,10 @@
     const homeVisNow = homeOk && !subOpen && !(typeof sheetOpen === 'function' && sheetOpen());
     const homeNight = homeVisNow && !!svHold.night;
     const homeHold = homeVisNow && (!!svHold.focus || !!svHold.muse || !!svHold.photo);
+    // 2026-12-17 Claude r84: 画报主题停在桌面上时只是不盖屏保画面（软暂停）；不进 svHoldWanted，屏幕照常调暗、熄屏
+    const homeSoftHold = homeVisNow && !!svHold.gallery;
     const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || homeNight;
-    const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || homeHold || !!(subOpen && activeSub && activeSub.saverHold));
+    const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || homeHold || homeSoftHold || !!(subOpen && activeSub && activeSub.saverHold));
     svHoldWanted = homeHold || !!(subOpen && activeSub && activeSub.saverHold);
     svSyncHold();
     let want = false, blankDim = false;
@@ -3466,7 +3468,7 @@
   };
   window.__tsSaverHold = h => {
     if (!h || typeof h !== 'object') return;
-    svHold = { focus: !!h.focus, night: !!h.night, muse: !!h.muse, photo: !!h.photo };
+    svHold = { focus: !!h.focus, night: !!h.night, muse: !!h.muse, photo: !!h.photo, gallery: !!h.gallery };
     if (typeof window.__tsSetMusePageOpen === 'function') window.__tsSetMusePageOpen(!!h.museOpen);
     syncScreensaver();
   };

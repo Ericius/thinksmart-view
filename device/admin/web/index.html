@@ -442,6 +442,22 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .ts-var .ts-dev.land { width: min(100%, 96px); }
 .ts-var .ts-dev.port { width: 41px; }
 .ts-shot-note { margin: 12px 2px 0; font-size: 13px; line-height: 1.6; color: var(--dim); }
+/* 画报的「平时的背景」（Claude 12-17 r84） */
+.ts-bd-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.ts-bd {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px 12px 12px; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 16px; background: var(--surface-2); color: var(--text); font: inherit;
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+.ts-bd.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--acc-soft); }
+.ts-bd:disabled { opacity: .6; cursor: default; }
+.ts-bd-ic { width: 40px; height: 40px; flex: none; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--surface); color: var(--accent); }
+.ts-bd-ic svg.i { width: 22px; height: 22px; }
+.ts-bd-t { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.ts-bd-t b { font-size: 15px; line-height: 21px; }
+.ts-bd-t small { font-size: 13px; line-height: 19px; color: var(--muted); }
+.ts-bd-dot { width: 20px; height: 20px; flex: none; border-radius: 50%; border: 2px solid var(--line); box-sizing: border-box; }
+.ts-bd.on .ts-bd-dot { border: 6px solid var(--accent); }
 
 /* 底栏顺序 */
 .ts-dock-live { display: none; }
@@ -1305,6 +1321,10 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                 <div class="card-hd">
                   <h2>装上以后的样子</h2>
                   <div class="ts-preview-ctls">
+                    <div class="ts-seg" id="tsDetailViewSeg" role="group" aria-label="看哪种状态" hidden>
+                      <button type="button" class="on" data-ts-gview="idle">平时</button>
+                      <button type="button" data-ts-gview="tap">点一下</button>
+                    </div>
                     <div class="ts-seg" id="tsDetailOrientSeg" role="group" aria-label="屏幕方向">
                       <button type="button" class="on" data-ts-orient="land">横屏</button>
                       <button type="button" data-ts-orient="port">竖屏</button>
@@ -1319,11 +1339,17 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   <div class="ts-dev land" id="themeDetailDev"><div class="ts-scr" id="themeDockPreview" role="img" aria-label="装机效果预览"></div></div>
                 </div>
                 <div class="ts-vars" id="themeVariantRow" role="group" aria-label="四种样子"></div>
-                <p class="ts-shot-note">在设备上真实拍的，内容是示例；装上后显示你家的天气、日历、音乐和留言。底栏图标跟着右边排的顺序实时变。</p>
+                <p class="ts-shot-note" id="themeShotNote">在设备上真实拍的，内容是示例；装上后显示你家的天气、日历、音乐和留言。底栏图标跟着右边排的顺序实时变。</p>
               </div>
             </div>
 
             <div class="ts-studio-right">
+              <div class="card" id="themeBackdropCard" hidden>
+                <div class="card-hd"><h2>平时的背景</h2></div>
+                <p class="muted small" style="margin:6px 0 0">照片用的是电子相框里的（在大屏「相框」或后台「相框」里加照片、选相册）。</p>
+                <div class="ts-bd-list" id="themeBackdropList" role="radiogroup" aria-label="平时的背景"></div>
+              </div>
+
               <div class="card" id="themeDockCard">
                 <div class="card-hd">
                   <h2>底栏图标顺序</h2>
@@ -10024,7 +10050,9 @@ function renderPlugins(data) {
    Claude 12-16 重做：效果图是在设备上真实拍下来的桌面（演示数据，横竖屏 × 深浅色四张，
    admin/web/theme-<主题>-<land|port>-<dark|light>.webp）。每张图的下面多拼了一条默认顺序的底栏，
    这里按你排的顺序把底栏图标一格一格从那条里取出来摆回屏幕上，所以预览和装上以后的大屏一样。
-   换了底栏的格子或样式，要用 rk36 重新拍图并改 _TS_SHOT_VER。 */
+   换了底栏的格子或样式，要用 rk36 重新拍图并改 _TS_SHOT_VER。
+   Claude 12-17 r84 加「画报」：它的效果图一张里从上往下是三块整屏（平时·相框照片、点一下以后、平时·天气画报），
+   再往下才是底栏那一条；「平时」显示哪一块跟着它现在选的背景走，底栏只在「点一下」里出现。拍图用 kit84。 */
 let _themeStoreData = null;
 let _themeSelectedId = '';
 let _themeDraftOrder = [];
@@ -10032,6 +10060,7 @@ let _themeBusy = false;
 let _themePrevOrient = 'land';
 let _themePrevTone = '';
 let _themeHighlightId = '';
+let _themeGalView = 'idle';     // 画报的大预览：idle 平时 / tap 点一下以后（排底栏时自动切到点一下）
 
 // 截图里没有的新功能，用后台自己的图标画一格（列表的图标没加载出来时也先显示它）
 const _TS_DOCK_ICONS = {
@@ -10046,7 +10075,9 @@ const _TS_DOCK_ICONS = {
   tutor: 'photo',
   settings: 'gear',
 };
-const _TS_SHOT_VER = '1216';
+const _TS_SHOT_VER = '1217';
+// 一张效果图里有几块整屏（没写的是 1 块）；底栏那一条在这几块下面
+const _TS_SHOT_BANDS = { gallery: 3 };
 // 截图里底栏的顺序（主题默认顺序），测试会核对它和主题目录一致
 const _TS_SHOT_ORDER = ['xiaozhi', 'muse', 'music', 'photos', 'focus', 'tools', 'messages', 'server', 'tutor', 'settings'];
 // 位置都是大屏上的 CSS 像素。tiers：[至少几格, 间距, 圆角, 图标边长]，和大屏 .dock-10 / .dock-9 / .dock-row 一样
@@ -10056,6 +10087,7 @@ const _TS_SHOT_GEO = {
 };
 const _TS_THEME_FEATURES = {
   classic: ['大字时钟、农历和三天天气', '万年历：节假日和调休一眼看清', '音乐卡：封面、歌词和进度', '家庭留言和吃药提醒', '底栏功能入口，顺序可以自己排', '横屏竖屏自动切换，深色浅色都有'],
+  gallery: ['平时照片铺满屏幕，大字时间和天气远处也看得清', '点一下浮出日历、音乐、留言和底栏，8 秒后自己收起', '没有照片时换成天气画报，跟着天气和早中晚变', '夜里 0:00–6:30 只留一个暗暖色的钟', '新留言、下一个闹钟和倒数日放在右上角', '底栏顺序可以自己排，横竖屏、深浅色都有'],
 };
 const _TS_GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></g></svg>';
 const _tsShotState = {};
@@ -10091,6 +10123,7 @@ function _tsPreload(item) {
 function _tsSyncPreviewSegs() {
   document.querySelectorAll('[data-ts-orient]').forEach(b => b.classList.toggle('on', b.dataset.tsOrient === _themePrevOrient));
   document.querySelectorAll('[data-ts-tone]').forEach(b => b.classList.toggle('on', b.dataset.tsTone === _themePrevTone));
+  document.querySelectorAll('[data-ts-gview]').forEach(b => b.classList.toggle('on', b.dataset.tsGview === _themeGalView));
 }
 // 主题的底栏：按 order（缺了用已保存的顺序）排好，草稿里漏掉的格子补在后面
 function _tsSlots(item, order) {
@@ -10101,10 +10134,11 @@ function _tsSlots(item, order) {
   all.forEach(s => { if (!out.includes(s)) out.push(s); });
   return out;
 }
-// 把一块屏幕（.ts-scr）画成真机截图，底栏按 slots 的顺序摆；顺序变了只挪位置（有滑动动画）
-function _tsPaintClassic(scr, item, o, t, slots, hlId) {
+// 把一块屏幕（.ts-scr）画成真机截图里的第 band 块整屏（一共 bands 块）；withDock 时底栏按 slots 的顺序摆，
+// 顺序变了只挪位置（有滑动动画）
+function _tsPaintShot(scr, item, o, t, slots, hlId, band, bands, withDock) {
   const G = _TS_SHOT_GEO[o], url = _tsShotUrl(item, o, t);
-  const [dx, dy, dw, dh] = G.dock, SH = G.h + dh, n = slots.length;
+  const [dx, dy, dw, dh] = G.dock, SH = bands * G.h + dh, n = slots.length;
   const tier = G.tiers.find(x => n >= x[0]) || G.tiers[G.tiers.length - 1];
   const gap = tier[1], rad = tier[2], t10 = G.tiers[0];
   const w10 = (dw - 9 * t10[1]) / 10, r = tier[3] / t10[3];
@@ -10114,18 +10148,19 @@ function _tsPaintClassic(scr, item, o, t, slots, hlId) {
   scr.className = `ts-scr ${o} ${t}`;
   scr.style.backgroundImage = err ? 'none' : `url('${url}')`;
   scr.style.backgroundSize = `100% ${_tsPc(SH / G.h)}`;
-  const key = [_tsStyle(item), o, t, err ? 'err' : 'ok', slots.map(s => s.id).sort().join(',')].join('|');
+  scr.style.backgroundPosition = `0 ${_tsPc(band * G.h / (SH - G.h))}`;
+  const key = [_tsStyle(item), o, t, err ? 'err' : 'ok', band, withDock ? 'd' : '', slots.map(s => s.id).sort().join(',')].join('|');
   if (scr.dataset.key !== key) {
     scr.dataset.key = key;
-    scr.innerHTML = err ? '<b class="ts-scr-msg">效果图没加载出来，刷新一下再看</b>' : slots.map(s => {
+    scr.innerHTML = err ? '<b class="ts-scr-msg">效果图没加载出来，刷新一下再看</b>' : !withDock ? '' : slots.map(s => {
       const k = _TS_SHOT_ORDER.indexOf(s.id);
       const face = k >= 0
-        ? `<i class="ts-vs-face" style="left:${_tsPc((tw - cw) / 2 / tw)};top:${_tsPc((dh - ch) / 2 / dh)};width:${_tsPc(cw / tw)};height:${_tsPc(ch / dh)};background-image:url('${url}');background-size:${_tsPc(G.w / sw)} ${_tsPc(SH / sh)};background-position:${_tsPc((dx + k * (w10 + t10[1]) + 3) / (G.w - sw))} ${_tsPc((G.h + G.inset) / (SH - sh))}"></i>`
+        ? `<i class="ts-vs-face" style="left:${_tsPc((tw - cw) / 2 / tw)};top:${_tsPc((dh - ch) / 2 / dh)};width:${_tsPc(cw / tw)};height:${_tsPc(ch / dh)};background-image:url('${url}');background-size:${_tsPc(G.w / sw)} ${_tsPc(SH / sh)};background-position:${_tsPc((dx + k * (w10 + t10[1]) + 3) / (G.w - sw))} ${_tsPc((bands * G.h + G.inset) / (SH - sh))}"></i>`
         : `<i class="ts-vs-gen"><b style="background:${esc(s.color || '#7c8cff')}">${ico(_TS_DOCK_ICONS[s.id] || 'grid')}</b><em>${esc(s.title)}</em></i>`;
       return `<span class="ts-vs-tile" data-vs-id="${esc(s.id)}" style="top:${_tsPc(dy / G.h)};width:${_tsPc(tw / G.w)};height:${_tsPc(dh / G.h)};border-radius:${_tsPc(rad / tw)} / ${_tsPc(rad / dh)}">${face}</span>`;
     }).join('');
   }
-  if (err) return;
+  if (err || !withDock) return;
   const byId = {};
   scr.querySelectorAll('.ts-vs-tile').forEach(el => { byId[el.dataset.vsId] = el; });
   slots.forEach((s, j) => {
@@ -10135,6 +10170,17 @@ function _tsPaintClassic(scr, item, o, t, slots, hlId) {
     el.classList.toggle('hl', !!hlId && s.id === hlId);
   });
 }
+function _tsPaintClassic(scr, item, o, t, slots, hlId) { _tsPaintShot(scr, item, o, t, slots, hlId, 0, 1, true); }
+// 画报：平时（照片或天气画报，跟着已保存的背景）没有底栏；点一下以后才有。屏幕上写了 data-ts-view 的按它画
+function _tsPaintGallery(scr, item, o, t, slots, hlId) {
+  const tap = (scr.dataset.tsView || _themeGalView) === 'tap';
+  _tsPaintShot(scr, item, o, t, slots, hlId, tap ? 1 : (item.backdrop === 'weather' ? 2 : 0), 3, tap);
+}
+function _tsGalTap() {
+  if (_themeGalView === 'tap') return;
+  _themeGalView = 'tap';
+  _tsSyncPreviewSegs();
+}
 function _tsPaintNone(scr, item, o, t) {
   scr.className = `ts-scr ${o} ${t}`;
   scr.style.backgroundImage = 'none';
@@ -10143,6 +10189,7 @@ function _tsPaintNone(scr, item, o, t) {
 }
 const _TS_PREVIEW_RENDERERS = {
   classic: _tsPaintClassic,
+  gallery: _tsPaintGallery,
 };
 function _tsPaint(scr, item, o, t, slots, hlId) {
   if (!scr || !item) return;
@@ -10164,6 +10211,10 @@ function _themeHasUnsaved() {
   if (!_themeSelectedId) return false;
   return _themeDraftDirty(_findThemeItem(_themeSelectedId));
 }
+function _tsBackdropTitle(t) {
+  const b = (Array.isArray(t && t.backdrops) ? t.backdrops : []).find(x => x && x.id === t.backdrop);
+  return b ? String(b.title || '') : '';
+}
 function renderThemeStoreList() {
   const d = _themeStoreData;
   const grid = $('themeCardGrid');
@@ -10179,7 +10230,7 @@ function renderThemeStoreList() {
     const nVis = (t.dock_slots || []).filter(s => s.visible).length;
     return `<article class="ts-card${t.active ? ' active' : ''}" data-theme-card="${esc(t.id)}">
       <div class="ts-stage" data-theme-open="${esc(t.id)}" role="button" tabindex="0" aria-label="看「${esc(t.name)}」的效果">
-        ${_tsFrameHtml(t, 'land', '')}${_tsFrameHtml(t, 'port', 'sm')}
+        ${_tsFrameHtml(t, 'land', '', ' data-ts-view="idle"')}${_tsFrameHtml(t, 'port', 'sm', ' data-ts-view="idle"')}
       </div>
       <div class="ts-card-body">
         <div class="ts-hd">
@@ -10191,7 +10242,7 @@ function renderThemeStoreList() {
           <button class="btn solid sm" type="button" data-theme-open="${esc(t.id)}">${canDock ? '看效果、排底栏' : '看效果'}</button>
           ${t.active ? '' : `<button class="btn sm tint" type="button" data-theme-use="${esc(t.id)}">换上这个主题</button>`}
         </div>
-        ${canDock ? `<p class="muted small" style="margin:0">大屏底栏现在有 ${nVis} 个图标，${t.is_default_order ? '默认顺序' : '顺序是你排过的'}。</p>` : ''}
+        ${canDock ? `<p class="muted small" style="margin:0">${_tsBackdropTitle(t) ? `背景用「${esc(_tsBackdropTitle(t))}」；底栏 ${nVis} 个图标，点一下屏幕才出来` : `大屏底栏现在有 ${nVis} 个图标`}，${t.is_default_order ? '默认顺序' : '顺序是你排过的'}。</p>` : ''}
       </div>
     </article>`;
   }).join('') || '<p class="muted">还没有可以用的主题。</p>';
@@ -10227,6 +10278,7 @@ function _tsAfterDraftChange() {
   if ($('themeDetailDev')) $('themeDetailDev').className = `ts-dev ${o}`;
   _tsPaint($('themeDockPreview'), item, o, tone, vis, _themeHighlightId);
   if ($('themeDockLive')) $('themeDockLive').className = `ts-strip ${o}`;
+  if ($('themeDockLiveScr')) $('themeDockLiveScr').dataset.tsView = 'tap';
   _tsPaint($('themeDockLiveScr'), item, o, tone, vis, _themeHighlightId);
   _tsRenderVariants(item, slots);
   const list = $('themeDockList');
@@ -10259,13 +10311,13 @@ function _tsAfterDraftChange() {
 function _tsRenderDockList(item, slots) {
   const list = $('themeDockList');
   if (!list) return;
-  const G = _TS_SHOT_GEO.land, url = _tsShotUrl(item, 'land', _tsTone());
+  const G = _TS_SHOT_GEO.land, url = _tsShotUrl(item, 'land', _tsTone()), bands = _TS_SHOT_BANDS[_tsStyle(item)] || 1;
   const t10 = G.tiers[0], w10 = (G.dock[2] - 9 * t10[1]) / 10, S = 40 / G.ai[2];
   const shot = _TS_PREVIEW_RENDERERS[_tsStyle(item)] && _tsShotState[url] !== 'err';
   list.innerHTML = slots.map(s => {
     const k = _TS_SHOT_ORDER.indexOf(s.id);
     const crop = shot && k >= 0
-      ? `<i style="background-image:url('${url}');background-size:${(G.w * S).toFixed(2)}px ${((G.h + G.dock[3]) * S).toFixed(2)}px;background-position:${(-(G.dock[0] + k * (w10 + t10[1]) + G.ai[0]) * S).toFixed(2)}px ${(-(G.h + G.ai[1]) * S).toFixed(2)}px"></i>`
+      ? `<i style="background-image:url('${url}');background-size:${(G.w * S).toFixed(2)}px ${((bands * G.h + G.dock[3]) * S).toFixed(2)}px;background-position:${(-(G.dock[0] + k * (w10 + t10[1]) + G.ai[0]) * S).toFixed(2)}px ${(-(bands * G.h + G.ai[1]) * S).toFixed(2)}px"></i>`
       : '';
     const bg = s.color || '#7c8cff';
     return `<div class="ts-dock-row${s.visible ? '' : ' dim'}" data-dock-id="${esc(s.id)}">
@@ -10323,13 +10375,39 @@ function renderThemeDetail() {
   if ($('themeDockCard')) $('themeDockCard').hidden = !canDock;
   if ($('themeNoCustomNote')) $('themeNoCustomNote').hidden = canDock;
   if (canDock) _tsRenderDockList(item, _tsSlots(item, _themeDraftOrder));
+  const multi = (_TS_SHOT_BANDS[_tsStyle(item)] || 1) > 1;
+  if ($('tsDetailViewSeg')) $('tsDetailViewSeg').hidden = !multi;
+  if ($('themeShotNote')) {
+    $('themeShotNote').textContent = multi
+      ? '在设备上真实拍的，照片和内容都是示例；装上后显示你家相框里的照片和你家的天气、日历、音乐、留言。底栏点一下屏幕才出来，跟着右边排的顺序实时变。'
+      : '在设备上真实拍的，内容是示例；装上后显示你家的天气、日历、音乐和留言。底栏图标跟着右边排的顺序实时变。';
+  }
+  _tsRenderBackdrops(item);
   _tsAfterDraftChange();
+}
+// 画报这类主题的「背景」：点一下就保存（正在用的话大屏马上跟着变）
+function _tsRenderBackdrops(item) {
+  const card = $('themeBackdropCard'), list = $('themeBackdropList');
+  if (!card || !list) return;
+  const opts = (item.capabilities && item.capabilities.backdrop && Array.isArray(item.backdrops)) ? item.backdrops : [];
+  card.hidden = !opts.length;
+  if (!opts.length) { list.innerHTML = ''; return; }
+  const BD_ICON = { photos: 'frame', weather: 'sun' };
+  list.innerHTML = opts.map(b => {
+    const on = b.id === item.backdrop;
+    return `<button type="button" class="ts-bd${on ? ' on' : ''}" role="radio" aria-checked="${on}" data-ts-backdrop="${esc(b.id)}"${_themeBusy ? ' disabled' : ''}>
+      <span class="ts-bd-ic">${ico(BD_ICON[b.id] || 'grid')}</span>
+      <span class="ts-bd-t"><b>${esc(b.title)}</b><small>${esc(b.desc || '')}</small></span>
+      <span class="ts-bd-dot" aria-hidden="true"></span>
+    </button>`;
+  }).join('');
 }
 function openThemeDetail(tid) {
   const item = _findThemeItem(tid);
   if (!item) return;
   _themeSelectedId = item.id;
   _themeHighlightId = '';
+  _themeGalView = 'idle';
   _themeDraftOrder = Array.isArray(item.dock_order) ? [...item.dock_order] : [];
   _tsPreload(item);
   renderThemeDetail();
@@ -10404,7 +10482,19 @@ document.querySelector('[data-view="themes"]')?.addEventListener('click', e => {
   const oBtn = e.target.closest('[data-ts-orient]');
   const tBtn = e.target.closest('[data-ts-tone]');
   const vBtn = e.target.closest('[data-ts-var]');
-  if (!oBtn && !tBtn && !vBtn) return;
+  const gBtn = e.target.closest('[data-ts-gview]');
+  const bdBtn = e.target.closest('[data-ts-backdrop]');
+  if (bdBtn) {
+    const item = _findThemeItem(_themeSelectedId);
+    if (item && !_themeBusy && bdBtn.dataset.tsBackdrop !== item.backdrop) {
+      _themeGalView = 'idle';
+      _tsSyncPreviewSegs();
+      saveThemePatch({ theme_id: item.id, backdrop: bdBtn.dataset.tsBackdrop });
+    }
+    return;
+  }
+  if (gBtn) _themeGalView = gBtn.dataset.tsGview === 'tap' ? 'tap' : 'idle';
+  if (!oBtn && !tBtn && !vBtn && !gBtn) return;
   if (oBtn) _themePrevOrient = oBtn.dataset.tsOrient === 'port' ? 'port' : 'land';
   if (tBtn) _themePrevTone = tBtn.dataset.tsTone === 'light' ? 'light' : 'dark';
   if (vBtn) {
@@ -10482,6 +10572,7 @@ $('themeDockList')?.addEventListener('pointerdown', e => {
   grip.addEventListener('lostpointercapture', _tsDragEnd, { once: true });
   row.classList.add('dragging');
   _themeHighlightId = row.dataset.dockId;
+  _tsGalTap();
   _tsAfterDraftChange();
   window.addEventListener('pointermove', _tsDragMove, { passive: false });
   window.addEventListener('pointerup', _tsDragEnd);
@@ -10491,10 +10582,11 @@ $('themeDockList')?.addEventListener('click', e => {
   const btn = e.target.closest('[data-dock-move]');
   if (!btn) {
     const row = e.target.closest('.ts-dock-row');
-    if (row && !e.target.closest('.ts-dock-grip')) { _themeHighlightId = row.dataset.dockId; _tsAfterDraftChange(); }
+    if (row && !e.target.closest('.ts-dock-grip')) { _themeHighlightId = row.dataset.dockId; _tsGalTap(); _tsAfterDraftChange(); }
     return;
   }
   if (_themeBusy) return;
+  _tsGalTap();
   const idx = Number(btn.dataset.dockIdx);
   const delta = Number(btn.dataset.dockMove);
   const target = idx + delta;
@@ -10519,6 +10611,7 @@ $('btnThemeDockReset')?.addEventListener('click', () => {
   if (!item || !Array.isArray(item.default_dock_order)) return;
   _themeDraftOrder = [...item.default_dock_order];
   _themeHighlightId = '';
+  _tsGalTap();
   renderThemeDetail();
   toast(_themeDraftDirty(item) ? '已排回默认顺序，点「保存到大屏」才生效' : '已经是默认顺序了');
 });

@@ -15,6 +15,21 @@ from typing import Any
 DEFAULT_THEME_ID = 'classic'
 DEFAULT_OFF_PLUGINS = frozenset({'muse'})
 
+# 2026-12-17 Claude r84: the dock buttons are the same in every theme (画报 shows the dock after a tap), so the
+# themes share one tuple; each theme still keeps its own saved order.
+_SHARED_DOCK_SLOTS: tuple[dict[str, Any], ...] = (
+    {'id': 'xiaozhi', 'title': '小智', 'color': '#7c8cff', 'desc': '语音助手对话入口', 'plugin_dep': None},
+    {'id': 'muse', 'title': 'Muse', 'color': '#1677ff', 'desc': 'Muse 云电脑与实时语音通话', 'plugin_dep': 'muse'},
+    {'id': 'music', 'title': '音乐', 'color': '#3ddc97', 'desc': '本地曲库 / QQ 音乐 / NAS 音乐', 'plugin_dep': None},
+    {'id': 'photos', 'title': '相框', 'color': '#f472b6', 'desc': '电子相框画廊与 NAS 照片同步', 'plugin_dep': 'photos'},
+    {'id': 'focus', 'title': '专注睡眠', 'color': '#ff8a5c', 'desc': '番茄专注计时与白噪音助眠', 'plugin_dep': ('focus', 'sleep')},
+    {'id': 'tools', 'title': '工具箱', 'color': '#22c3d6', 'desc': '计算器 / 词典 / 课程表 / 汇率 / 世界时钟', 'plugin_dep': ('calc', 'dict', 'schedule', 'fx', 'worldclock')},
+    {'id': 'messages', 'title': '闹钟留言', 'color': '#f5c04a', 'desc': '闹钟 / 家庭留言 / 吃药提醒', 'plugin_dep': None},
+    {'id': 'server', 'title': '服务器', 'color': '#5ab8ff', 'desc': '哪吒探针服务器监控', 'plugin_dep': 'monitor'},
+    {'id': 'tutor', 'title': 'AI讲题', 'color': '#a78bfa', 'desc': '拍照识题分步讲解', 'plugin_dep': 'tutor'},
+    {'id': 'settings', 'title': '设置', 'color': '#a3aec2', 'desc': '亮度、主题、网络与音量', 'plugin_dep': None},
+)
+
 HOME_THEMES_CATALOG: tuple[dict[str, Any], ...] = (
     {
         'id': 'classic',
@@ -28,18 +43,26 @@ HOME_THEMES_CATALOG: tuple[dict[str, Any], ...] = (
         'capabilities': {
             'dock_order': True,
         },
-        'dock_slots': (
-            {'id': 'xiaozhi', 'title': '小智', 'color': '#7c8cff', 'desc': '语音助手对话入口', 'plugin_dep': None},
-            {'id': 'muse', 'title': 'Muse', 'color': '#1677ff', 'desc': 'Muse 云电脑与实时语音通话', 'plugin_dep': 'muse'},
-            {'id': 'music', 'title': '音乐', 'color': '#3ddc97', 'desc': '本地曲库 / QQ 音乐 / NAS 音乐', 'plugin_dep': None},
-            {'id': 'photos', 'title': '相框', 'color': '#f472b6', 'desc': '电子相框画廊与 NAS 照片同步', 'plugin_dep': 'photos'},
-            {'id': 'focus', 'title': '专注睡眠', 'color': '#ff8a5c', 'desc': '番茄专注计时与白噪音助眠', 'plugin_dep': ('focus', 'sleep')},
-            {'id': 'tools', 'title': '工具箱', 'color': '#22c3d6', 'desc': '计算器 / 词典 / 课程表 / 汇率 / 世界时钟', 'plugin_dep': ('calc', 'dict', 'schedule', 'fx', 'worldclock')},
-            {'id': 'messages', 'title': '闹钟留言', 'color': '#f5c04a', 'desc': '闹钟 / 家庭留言 / 吃药提醒', 'plugin_dep': None},
-            {'id': 'server', 'title': '服务器', 'color': '#5ab8ff', 'desc': '哪吒探针服务器监控', 'plugin_dep': 'monitor'},
-            {'id': 'tutor', 'title': 'AI讲题', 'color': '#a78bfa', 'desc': '拍照识题分步讲解', 'plugin_dep': 'tutor'},
-            {'id': 'settings', 'title': '设置', 'color': '#a3aec2', 'desc': '亮度、主题、网络与音量', 'plugin_dep': None},
+        'dock_slots': _SHARED_DOCK_SLOTS,
+    },
+    {
+        'id': 'gallery',
+        'name': '画报',
+        'en_name': 'Gallery',
+        'version': '1.0',
+        'badge': '新主题',
+        'summary': '平时照片铺满屏幕，只留远处也看得清的大字时间、天气和「接下来」；点一下浮出日历、音乐、留言和底栏，8 秒没碰又收起。没有照片时换成跟着天气和早晚变化的「天气画报」，夜里 0:00–6:30 只剩一个暗暖色时钟。',
+        'tags': ('照片铺满', '点一下展开', '天气画报', '夜里暗钟', '横竖屏自适应'),
+        'preview_style': 'gallery',
+        'capabilities': {
+            'dock_order': True,
+            'backdrop': True,
+        },
+        'backdrops': (
+            {'id': 'photos', 'title': '相框照片', 'desc': '轮流显示电子相框里的照片；没开相框或还没有照片时自动换成天气画报'},
+            {'id': 'weather', 'title': '只用天气画报', 'desc': '不显示家里的照片，背景跟着天气和早中晚变化'},
         ),
+        'dock_slots': _SHARED_DOCK_SLOTS,
     },
 )
 
@@ -59,6 +82,23 @@ def get_theme_def(theme_id: object) -> dict[str, Any] | None:
 def default_dock_order(theme_id: str = DEFAULT_THEME_ID) -> list[str]:
     tdef = get_theme_def(theme_id) or _THEME_MAP[DEFAULT_THEME_ID]
     return [str(slot['id']) for slot in (tdef.get('dock_slots') or ())]
+
+
+def theme_backdrops(theme_id: object) -> tuple[str, ...]:
+    """Backdrop ids a theme offers (画报: photos / weather), empty for themes without the capability."""
+    tdef = get_theme_def(theme_id)
+    if not tdef or not (tdef.get('capabilities') or {}).get('backdrop'):
+        return ()
+    return tuple(str(b['id']) for b in (tdef.get('backdrops') or ()))
+
+
+def normalize_backdrop(theme_id: object, raw: object) -> str | None:
+    """The saved backdrop when it is one the theme offers, else the theme's first (default) one; None if no backdrop."""
+    ids = theme_backdrops(theme_id)
+    if not ids:
+        return None
+    cand = raw.strip() if isinstance(raw, str) else ''
+    return cand if cand in ids else ids[0]
 
 
 def normalize_dock_order(theme_id: str, raw_order: object) -> list[str]:
@@ -127,6 +167,9 @@ def extract_theme_store_state(raw_home_cfg: object) -> dict[str, Any]:
             cand_order = legacy_dock
         merged_t = dict(t_raw)
         merged_t['dock_order'] = normalize_dock_order(tid, cand_order)
+        bd = normalize_backdrop(tid, t_raw.get('backdrop'))
+        if bd is not None:
+            merged_t['backdrop'] = bd
         themes_out[tid] = merged_t
     return {
         'active_theme': active_id,
@@ -139,10 +182,14 @@ def active_home_theme_payload(raw_home_cfg: object) -> dict[str, Any]:
     st = extract_theme_store_state(raw_home_cfg)
     active_id = st['active_theme']
     t_cfg = st['themes'].get(active_id) or {'dock_order': default_dock_order(active_id)}
-    return {
+    out = {
         'active': active_id,
         'dock_order': list(t_cfg['dock_order']),
     }
+    bd = normalize_backdrop(active_id, t_cfg.get('backdrop'))
+    if bd is not None:
+        out['backdrop'] = bd
+    return out
 
 
 def build_admin_themes_response(
@@ -168,6 +215,7 @@ def build_admin_themes_response(
                 'desc': str(s.get('desc') or ''),
                 'visible': slot_visible_for_plugins(s, plugin_flags),
             })
+        tdef_bd = tuple(tdef.get('backdrops') or ()) if theme_backdrops(tid) else ()
         items.append({
             'id': tid,
             'name': str(tdef['name']),
@@ -183,6 +231,10 @@ def build_admin_themes_response(
             'default_dock_order': list(defaults),
             'is_default_order': cur_order == defaults,
             'dock_slots': ordered_slots,
+            **({
+                'backdrop': normalize_backdrop(tid, st['themes'][tid].get('backdrop')),
+                'backdrops': [{'id': str(b['id']), 'title': str(b['title']), 'desc': str(b.get('desc') or '')} for b in tdef_bd],
+            } if tdef_bd else {}),
         })
     return {
         'ok': True,
@@ -203,7 +255,7 @@ def apply_theme_update(
     if not isinstance(patch, dict) or not patch:
         return None, '缺少有效的主题设置内容', ''
 
-    allowed_keys = {'active_theme', 'theme_id', 'dock_order', 'reset_dock_order'}
+    allowed_keys = {'active_theme', 'theme_id', 'dock_order', 'reset_dock_order', 'backdrop'}
     unknown = set(patch.keys()) - allowed_keys
     if unknown:
         return None, f'不支持的主题设置字段：{", ".join(sorted(unknown))}', ''
@@ -249,7 +301,20 @@ def apply_theme_update(
         if bad_ids:
             return None, f'包含该主题不支持的功能按钮：{", ".join(bad_ids[:5])}', ''
         themes_map[target_tid]['dock_order'] = normalize_dock_order(target_tid, raw_ord)
-        msgs.append(f'已保存「{tdef["name"]}」功能按钮顺序，大屏即将自动刷新')
+        # 2026-12-17 Claude r84: 有两套主题以后，改的不一定是大屏正在用的那套
+        msgs.append(f'已保存「{tdef["name"]}」功能按钮顺序，' + ('大屏即将自动刷新' if target_tid == active_id else '换上这个主题后生效'))
+
+    if 'backdrop' in patch:
+        tdef = _THEME_MAP[target_tid]
+        ids = theme_backdrops(target_tid)
+        if not ids:
+            return None, f'主题「{tdef["name"]}」没有可换的背景', ''
+        cand_bd = patch['backdrop']
+        if not isinstance(cand_bd, str) or cand_bd.strip() not in ids:
+            return None, '背景选项无效', ''
+        themes_map[target_tid]['backdrop'] = cand_bd.strip()
+        bd_title = next((str(b['title']) for b in (tdef.get('backdrops') or ()) if b['id'] == cand_bd.strip()), cand_bd.strip())
+        msgs.append(f'「{tdef["name"]}」的背景改成「{bd_title}」，' + ('大屏马上跟着变' if target_tid == active_id else '换上这个主题后生效'))
 
     if not msgs:
         return None, '没有检测到可保存的主题变更', ''
