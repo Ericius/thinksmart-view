@@ -10596,7 +10596,9 @@ function renderPlugins(data) {
    Claude 12-17 r84 加「画报」：它的效果图一张里从上往下是三块整屏（平时·相框照片、点一下以后、平时·天气画报），
    再往下才是底栏那一条；「平时」显示哪一块跟着它现在选的背景走，底栏只在「点一下」里出现。拍图用 kit84。
    Claude 12-17 r85 加「小伙伴」：效果图一张里两块整屏（平时·球球、点一下以后的经典桌面），再往下是底栏那一条；
-   球球是黑底，深浅色两张只有「点一下」那块不一样。拍图用 kit85。 */
+   球球是黑底，深浅色两张只有「点一下」那块不一样。拍图用 kit85。
+   Claude 12-18 r89：画报的天气画报换成真照片，四张效果图只重拍了第三块（平时·天气画报：深色 19:42 晴夜、浅色 10:08 少云），
+   前两块和底栏用 r84 拍的原图重新拼（kit84 的 gw89 计划 + mksheet84），所以 _TS_SHOT_VER 改成 1218。 */
 let _themeStoreData = null;
 let _themeSelectedId = '';
 let _themeDraftOrder = [];
@@ -10620,7 +10622,7 @@ const _TS_DOCK_ICONS = {
   tutor: 'photo',
   settings: 'gear',
 };
-const _TS_SHOT_VER = '1217';
+const _TS_SHOT_VER = '1218';
 // 一张效果图里有几块整屏（没写的是 1 块）；底栏那一条在这几块下面
 const _TS_SHOT_BANDS = { gallery: 3, buddy: 2 };
 // 截图里底栏的顺序（主题默认顺序），测试会核对它和主题目录一致
