@@ -56,3 +56,18 @@ Overlay files for the 10.1" path:
 Healthy amp while a stream is open: `0x37=0x09` (48 kHz), `0x38=0x20` (32×fs), `0x39=0x08`, `0x68=0x03` (PLAY), `0x70`–`0x72` all `0x00`. The driver logs a `TAS5805M PLAY: fs=… pstate=… flt=…` line at stream start in `dmesg`.
 
 Failure seen at the boot of 2026-12-18: the driver switched the amp to PLAY before the I2S clock was stable. It logged `fs=0x00 … pstate=0x01 flt=01/00/00` (sleep, channel fault latched) and the speakers stayed silent, although PipeWire and the PCM were running. Applying the profile again with the stream running brought back the healthy values above. Race in the image: `pmos-audio-route.service` (8" route) and `alsa-restore.service` (saved 10" route) both run at boot, and whichever runs last wins.
+
+### Microphones and the mic mute switch (both models)
+
+The microphones are the same on both screens: two DMICs on the on-board codec (DMIC1 → DEC1, DMIC2 → DEC2). `thinksmart-mic` reads them from `hw:cd18781y,1`. The 10.1" needs no microphone route of its own.
+
+Both screens also have the same mic mute slide switch: gpio-keys `Mic Mute` (switch code 4) on TLMM gpio86, active low.
+
+- Mics on: the line is low (`gpio86 : in low` in `/sys/kernel/debug/gpio`), and the switch reads 1.
+- Switch at mute: the line is high and the mics are cut in hardware. On the 10.1" the capture was flat, about −87 dBFS with both channels identical.
+- The client logs `keys: … mic off|on` when it starts and `mic switch: off|on` when the switch moves.
+- While the switch is off, the client ignores the wake word. The screen reacts only when someone taps the voice button.
+
+Seen on 2026-12-19: the 10.1" never woke because its switch had been left at mute. Once the switch was on, the room floor was about −52 dBFS, close to the 8"'s −60 dBFS.
+
+To check without playing or keeping any audio: `journalctl -u thinksmart-client -g 'mic switch|input devices'` and `grep gpio86 /sys/kernel/debug/gpio`.
