@@ -730,6 +730,10 @@ systemctl enable \
   thinksmart-muse-storage.service thinksmart-client.service thinksmart-admin.socket thinksmart-tutor.socket \
   thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-ota-ctl.socket thinksmart-muse-ctl.socket \
   thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer 2>/dev/null || true
+# 10.1 寸 SD-X501F 专属（硬件覆盖层）：喇叭路由 QUAT_MI2S + TAS5805M 功放守护；8 寸没有这个文件，自动跳过
+if [ -f /etc/systemd/system/tas5805m-guard.timer ]; then
+  systemctl enable --now tas5805m-guard.timer 2>/dev/null || true
+fi
 systemctl disable thinksmart-admin.service thinksmart-tutor.service 2>/dev/null || true
 systemctl start thinksmart-muse-storage.service thinksmart-admin.socket thinksmart-tutor.socket thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-ota-ctl.socket thinksmart-muse-ctl.socket thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer 2>/dev/null || true
 

@@ -1,0 +1,9 @@
+[Unit]
+Description=SD-X501F speaker guard (QUAT_MI2S route, TAS5805M fault recovery)
+After=sound.target alsa-restore.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tas5805m-guard fix
+Nice=5
+TimeoutStartSec=60

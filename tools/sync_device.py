@@ -1636,6 +1636,9 @@ if MANIFEST or STALE:
                 run(['systemctl', 'enable', '--now', 'thinksmart-oom-protect.service'], check=False)
             if os.path.isfile('/etc/systemd/system/thinksmart-oom-protect.timer'):
                 run(['systemctl', 'enable', '--now', 'thinksmart-oom-protect.timer'], check=False)
+            # 10.1" SD-X501F only (hardware overlay): speaker route + TAS5805M amp guard
+            if os.path.isfile('/etc/systemd/system/tas5805m-guard.timer'):
+                run(['systemctl', 'enable', '--now', 'tas5805m-guard.timer'], check=False)
         if any(m['remote_path'].startswith(('/home/ubuntu/.config/systemd/user/', '/etc/systemd/user/')) for m in MANIFEST):
             run_u(['systemctl', '--user', 'daemon-reload'], check=False)
     if need_udev_reload:

@@ -1,0 +1,11 @@
+# Pulled in by pmos-audio-route.service (Wants=) and enabled by install.sh / sync_device.py.
+[Unit]
+Description=Check the SD-X501F speaker route and TAS5805M amp
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=2min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

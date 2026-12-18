@@ -37,3 +37,22 @@ Files placed under `device/hardware/<model>/` automatically override matching de
 - `system/bin/...` → `/usr/local/bin/...`
 - `system/sbin/...` → `/usr/local/sbin/...`
 - `firmware/...` → `/usr/lib/firmware/...` (canonical non-symlink path on usrmerge Linux where `/lib -> usr/lib`)
+
+## 10.1-inch audio path (SD-X501F)
+
+The 10.1" system image was cloned from the 8" one, so it shares the ALSA card name (`cd-18781y`), the device tree name and, until 2026-12-18, the 8" `pmos-audio-route.service`. The speakers sit on a different path:
+
+| | 8" CD-18781Y | 10.1" SD-X501F |
+| :--- | :--- | :--- |
+| Mixer route | `PRI_MI2S_RX Audio Mixer MultiMedia1` on, plus on-board codec switches (`pmos-audio-route.service` from the image) | `QUAT_MI2S_RX Audio Mixer MultiMedia1` on, `PRI_MI2S_RX ...` off |
+| Amplifier | TAS5782M (`tas5782m-preinit.service`) | TAS5805M on `/dev/i2c-1` address `0x2c` (DT `tas5805m@2c`, codec of `quaternary-mi2s-dai-link`), driver `snd_soc_tas5805m_sdx501f`, DSP profile `tas5805m_dsp_lenovo_sdx501f.bin` |
+
+Overlay files for the 10.1" path:
+
+- `systemd-system/pmos-audio-route.service`: replaces the 8" unit of the same name (already enabled on the image). It runs `tas5805m-guard route` after `alsa-restore.service` and pulls in the guard timer.
+- `systemd-system/tas5805m-guard.timer` + `.service`: `tas5805m-guard fix` 45 s after boot, then every 2 minutes. `install.sh` and `sync_device.py` also enable the timer when the file exists, which is only on the 10".
+- `system/sbin/tas5805m-guard`: if the route is wrong, it sets it back. If the speaker PCM is `RUNNING`, PLAY is requested (`0x03`), and the amp is faulted or not in PLAY on two reads 3 s apart, it applies the DSP profile again with `tas5805m-apply-profile`, at most 3 times in 30 minutes. It prints nothing while healthy. Use `tas5805m-guard status` for a read-only JSON view.
+
+Healthy amp while a stream is open: `0x37=0x09` (48 kHz), `0x38=0x20` (32×fs), `0x39=0x08`, `0x68=0x03` (PLAY), `0x70`–`0x72` all `0x00`. The driver logs a `TAS5805M PLAY: fs=… pstate=… flt=…` line at stream start in `dmesg`.
+
+Failure seen at the boot of 2026-12-18: the driver switched the amp to PLAY before the I2S clock was stable. It logged `fs=0x00 … pstate=0x01 flt=01/00/00` (sleep, channel fault latched) and the speakers stayed silent, although PipeWire and the PCM were running. Applying the profile again with the stream running brought back the healthy values above. Race in the image: `pmos-audio-route.service` (8" route) and `alsa-restore.service` (saved 10" route) both run at boot, and whichever runs last wins.

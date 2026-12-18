@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Keep the 10.1" SD-X501F speaker path working.
+
+Speaker path on SD-X501F: MultiMedia1 -> QUAT_MI2S_RX -> TAS5805M (i2c-1, 0x2c).
+The system image was cloned from the 8" CD-18781Y, whose route is PRI_MI2S plus
+the on-board codec; that route gives no sound on the 10". The TAS5805M can also
+latch a channel fault when it is switched to PLAY before the I2S clock is stable
+(boot of 2026-12-18: 0x68=0x01 sleep, 0x70=0x01, silent until the profile was
+applied again with the stream running).
+
+  tas5805m-guard status   print route and amp state as JSON, change nothing
+  tas5805m-guard route    set the 10" route (QUAT_MI2S on, PRI_MI2S off)
+  tas5805m-guard fix      route check; if the speaker PCM is running but the amp
+                          is faulted or not in PLAY, apply the amp profile again
+                          (at most 3 times in 30 minutes)
+
+`fix` prints nothing and exits 0 while everything is healthy, so the timer does
+not fill the journal.
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import time
+
+CARD = "0"
+ROUTE_ON = ("QUAT_MI2S_RX Audio Mixer MultiMedia1",)
+ROUTE_OFF = ("PRI_MI2S_RX Audio Mixer MultiMedia1",)
+PCM_STATUS = "/proc/asound/card0/pcm0p/sub0/status"
+I2C_DEV = "/dev/i2c-1"
+I2C_ADDR = 0x2C
+I2C_SLAVE_FORCE = 0x0706
+APPLY = "/usr/local/sbin/tas5805m-apply-profile"
+FIRMWARE = "/usr/lib/firmware/tas5805m_dsp_lenovo_sdx501f.bin"
+STATE_FILE = "/run/tas5805m-guard.json"
+MAX_APPLIES = 3
+WINDOW_S = 1800
+SETTLE_S = 3.0
+ROUTE_WAIT_S = 10.0
+
+REG_CTRL_STATE = 0x03  # requested state, bits 1:0 (3 = PLAY)
+REG_FS_MON = 0x37  # detected sample rate (0x09 = 48 kHz, 0x00 = none)
+REG_POWER_STATE = 0x68  # actual state, bits 1:0 (0 deep sleep, 1 sleep, 2 Hi-Z, 3 PLAY)
+REG_FAULTS = (0x70, 0x71, 0x72)  # channel fault, global fault 1, global fault 2
+
+
+def log(msg: str) -> None:
+    print(f"tas5805m-guard: {msg}", flush=True)
+
+
+def amixer_get(name: str) -> bool | None:
+    """Switch state of a mixer control; None when the card or control is not there."""
+    try:
+        out = subprocess.run(
+            ["amixer", "-c", CARD, "cget", f"name={name}"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    for line in out.stdout.splitlines():
+        line = line.strip()
+        if line.startswith(": values="):
+            vals = [v.strip() for v in line.split("=", 1)[1].split(",")]
+            return any(v in ("on", "1") for v in vals)
+    return None
+
+
+def amixer_set(name: str, on: bool) -> bool:
+    try:
+        out = subprocess.run(
+            ["amixer", "-c", CARD, "-q", "cset", f"name={name}", "on" if on else "off"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0
+
+
+def route_state() -> dict[str, bool | None]:
+    return {name: amixer_get(name) for name in ROUTE_ON + ROUTE_OFF}
+
+
+def ensure_route() -> list[str]:
+    """Set the 10" route; returns what changed. Controls that do not exist yet are skipped."""
+    changed: list[str] = []
+    wanted = [(n, True) for n in ROUTE_ON] + [(n, False) for n in ROUTE_OFF]
+    for name, want in wanted:
+        cur = amixer_get(name)
+        if cur is None or cur == want:
+            continue
+        if amixer_set(name, want):
+            changed.append(f"{name}={'on' if want else 'off'}")
+    return changed
+
+
+def pcm_running() -> bool:
+    try:
+        with open(PCM_STATUS, encoding="ascii", errors="replace") as fh:
+            return any(line.strip() == "state: RUNNING" for line in fh)
+    except OSError:
+        return False
+
+
+def read_amp() -> dict | None:
+    """Read the amp state. None when the bus cannot be read; {"busy": True} when the
+    driver has another page/book selected (then nothing is judged or changed)."""
+    try:
+        fd = os.open(I2C_DEV, os.O_RDWR)
+    except OSError:
+        return None
+    try:
+        fcntl.ioctl(fd, I2C_SLAVE_FORCE, I2C_ADDR)
+
+        def rd(reg: int) -> int:
+            os.write(fd, bytes([reg]))
+            return os.read(fd, 1)[0]
+
+        if rd(0x00) != 0 or rd(0x7F) != 0:
+            return {"busy": True}
+        amp = {
+            "ctrl": rd(REG_CTRL_STATE),
+            "fs": rd(REG_FS_MON),
+            "power": rd(REG_POWER_STATE),
+            "faults": [rd(r) for r in REG_FAULTS],
+        }
+        if rd(0x00) != 0 or rd(0x7F) != 0:
+            return {"busy": True}
+        return amp
+    except (OSError, IndexError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def amp_healthy(amp: dict) -> bool:
+    if any(amp["faults"]):
+        return False
+    # Judge the power state only while PLAY is requested: the driver keeps the amp
+    # in sleep or Hi-Z on purpose when nothing plays.
+    if (amp["ctrl"] & 0x03) == 0x03 and (amp["power"] & 0x03) != 0x03:
+        return False
+    return True
+
+
+def amp_usable(amp: dict | None) -> bool:
+    return bool(amp) and not amp.get("busy")
+
+
+def fmt_amp(amp: dict | None) -> str:
+    if not amp:
+        return "unreadable"
+    if amp.get("busy"):
+        return "busy"
+    faults = "/".join(f"{x:02x}" for x in amp["faults"])
+    return f"ctrl=0x{amp['ctrl']:02x} fs=0x{amp['fs']:02x} power=0x{amp['power']:02x} faults={faults}"
+
+
+def load_state(now: float) -> dict:
+    """Recent re-applies (CLOCK_MONOTONIC seconds; /run is cleared at boot like the clock)."""
+    try:
+        with open(STATE_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        applies = [float(t) for t in data.get("applies", [])]
+        skip_logged = float(data.get("skip_logged", -1e18))
+    except (OSError, ValueError, TypeError, AttributeError):
+        applies, skip_logged = [], -1e18
+    return {
+        "applies": [t for t in applies if 0 <= now - t < WINDOW_S],
+        "skip_logged": skip_logged,
+    }
+
+
+def save_state(state: dict) -> None:
+    tmp = STATE_FILE + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+        os.replace(tmp, STATE_FILE)
+    except OSError:
+        pass
+
+
+def apply_profile() -> tuple[bool, str]:
+    try:
+        out = subprocess.run([APPLY, FIRMWARE], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)[:200]
+    lines = (out.stdout or out.stderr or "").strip().splitlines()
+    return out.returncode == 0, (lines[-1] if lines else "")[:300]
+
+
+def cmd_fix() -> int:
+    changed = ensure_route()
+    if changed:
+        log("route fixed: " + ", ".join(changed))
+    if not pcm_running():
+        return 0  # no clock on the bus: sleep is the normal amp state
+    amp = read_amp()
+    if not amp_usable(amp) or amp_healthy(amp):
+        return 0
+    time.sleep(SETTLE_S)  # a stream that has just started may still be locking its clock
+    if not pcm_running():
+        return 0
+    amp = read_amp()
+    if not amp_usable(amp) or amp_healthy(amp):
+        return 0
+    now = time.monotonic()
+    state = load_state(now)
+    if len(state["applies"]) >= MAX_APPLIES:
+        if now - state["skip_logged"] >= WINDOW_S:
+            log(f"amp stuck ({fmt_amp(amp)}); not applying the profile again: "
+                f"{MAX_APPLIES} tries in the last {WINDOW_S // 60} min")
+            state["skip_logged"] = now
+            save_state(state)
+        return 1
+    ok, out = apply_profile()
+    state["applies"].append(now)
+    save_state(state)
+    time.sleep(1.0)
+    after = read_amp()
+    good = ok and amp_usable(after) and amp_healthy(after)
+    msg = f"amp profile applied again, {'recovered' if good else 'still stuck'}: before {fmt_amp(amp)}; after {fmt_amp(after)}"
+    if not ok:
+        msg += f"; apply failed: {out}"
+    log(msg)
+    return 0 if good else 1
+
+
+def cmd_route() -> int:
+    deadline = time.monotonic() + ROUTE_WAIT_S
+    while amixer_get(ROUTE_ON[0]) is None and time.monotonic() < deadline:
+        time.sleep(1.0)
+    changed = ensure_route()
+    if changed:
+        log("route set: " + ", ".join(changed))
+    return 0
+
+
+def cmd_status() -> int:
+    amp = read_amp()
+    print(json.dumps({
+        "route": route_state(),
+        "pcm_running": pcm_running(),
+        "amp": amp,
+        "amp_ok": amp_usable(amp) and amp_healthy(amp),
+        "recent_applies": len(load_state(time.monotonic())["applies"]),
+    }, ensure_ascii=False))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd == "fix":
+        return cmd_fix()
+    if cmd == "route":
+        return cmd_route()
+    if cmd == "status":
+        return cmd_status()
+    sys.stderr.write(__doc__ or "")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

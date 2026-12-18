@@ -1,0 +1,16 @@
+# SD-X501F (10.1") replaces the CD-18781Y route that came with the cloned image.
+# 10" speaker path: MultiMedia1 -> QUAT_MI2S_RX -> TAS5805M (i2c-1 0x2c).
+# The 8" route (PRI_MI2S + on-board codec) gives no sound here.
+# See device/hardware/README.md ("10.1-inch audio path").
+[Unit]
+Description=SD-X501F speaker route (QUAT_MI2S -> TAS5805M) and amp guard
+After=sound.target alsa-restore.service
+Wants=tas5805m-guard.timer
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tas5805m-guard route
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
