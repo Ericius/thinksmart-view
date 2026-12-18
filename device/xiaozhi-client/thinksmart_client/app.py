@@ -48,7 +48,7 @@ from pathlib import Path
 import aiohttp
 import numpy as np
 
-from . import alarms, assistant, bridge, bt, config, mcp, muse_api, muse_proactive, muse_voice, wake_verify
+from . import alarms, assistant, bridge, bt, config, mcp, muse_api, muse_proactive, muse_voice, wake_asr, wake_verify
 from .audio import OUT_RATE, Audio, load_wav
 from .device import Keys, PHASE_SOCKET, SCREENSAVER_STYLES, Screen, normalize_screen_off, normalize_screensaver
 from .hub import Hub
@@ -338,6 +338,10 @@ class Client:
             Path(kws_dir).name, en_phones, bool(getattr(self.kws, '_en_veto_dir', '')), len(kws_lines),
         )
         self.verifier = wake_verify.make(cfg['wake_verify'], eff_words, cfg['hub_http'])
+        # r87: the second look at 你好缪斯 is done by a small offline recogniser on this device (wake_asr)
+        asr_dir = wake_asr.model_dir(ROOT)
+        self.asr_verify = wake_asr.AsrVerifier(asr_dir) if asr_dir is not None else None
+        self._maybe_start_asr(cfg, eff_words)
         self._kws_spec = assistant.kws_spec_key(cfg, muse_allowed=muse_ok, en_phones=en_phones)
         self._kws_en_phones = en_phones
         self._rebuild_task = None
@@ -1031,6 +1035,35 @@ class Client:
             adj_meta = hit_meta
         return out_audio, adj_meta
 
+    def _maybe_start_asr(self, cfg=None, eff_words=None):
+        """r87: load the local recogniser (in the background) once a locally checked wake word is on."""
+        av = getattr(self, 'asr_verify', None)
+        if av is None:
+            return
+        cfg = cfg if cfg is not None else (getattr(self, 'cfg', None) or {})
+        if eff_words is None:
+            eff_words = assistant.effective_wake_words(cfg, muse_allowed=bool(getattr(self, '_muse_plugin_on', True)))
+        lv = assistant.local_verify_labels(cfg)
+        if lv and any(assistant.label_of(w) in lv for w in (eff_words or ())):
+            av.start()
+
+    def _asr_ready(self, label) -> bool:
+        av = getattr(self, 'asr_verify', None)
+        return bool(av is not None and av.ready() and av.supports(label))
+
+    def _local_wake_check(self, kws_obj, audio, label, meta):
+        """r87: second look on this device. The local recogniser (wake_asr) once it is loaded; before
+        that, or if it fails, the wake word model's own check (kws.Kws.verify_local_hit)."""
+        if self._asr_ready(label):
+            av = self.asr_verify
+            try:
+                ok, why, text = av.check(label, audio, meta)
+                kws_obj.last_local_heard = f'"{wake_asr.short(text)}" {av.last_ms} ms'
+                return ok, why
+            except Exception as exc:
+                log.warning('wake asr check failed, using the wake word model: %s', exc)
+        return kws_obj.verify_local_hit(audio, label, meta, self._local_strict_level())
+
     def _local_strict_level(self) -> int:
         try:
             thr = float((getattr(self, 'cfg', None) or {}).get('kws_threshold', 0.25))
@@ -1058,8 +1091,10 @@ class Client:
             audio is not None
             and label in lv_labels
             and kws_obj is not None
-            and hasattr(kws_obj, 'has_local_verifier')
-            and kws_obj.has_local_verifier()
+            and (
+                (hasattr(kws_obj, 'has_local_verifier') and kws_obj.has_local_verifier())
+                or self._asr_ready(label)
+            )
         )
         try:
             if capture is not None:
@@ -1092,7 +1127,7 @@ class Client:
                                 return
                             verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
                             v_ok, local_why = await asyncio.to_thread(
-                                kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
+                                self._local_wake_check, kws_obj, verify_audio, label, verify_meta
                             )
                         if v_ok and self.verifier:
                             res_chk = await self._check_wake(label, verify_audio)
@@ -1143,7 +1178,7 @@ class Client:
                         await asyncio.sleep(0.05)
                         verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
                         ok_loc, why_loc = await asyncio.to_thread(
-                            kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
+                            self._local_wake_check, kws_obj, verify_audio, label, verify_meta
                         )
                         if not ok_loc:
                             log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
@@ -1210,7 +1245,7 @@ class Client:
                         await asyncio.sleep(0.05)
                         verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
                         ok_loc, why_loc = await asyncio.to_thread(
-                            kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
+                            self._local_wake_check, kws_obj, verify_audio, label, verify_meta
                         )
                         if not ok_loc:
                             log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
@@ -2412,6 +2447,7 @@ class Client:
             elif 'wake_local_verify' in patch and getattr(self, 'kws', None) is not None and hasattr(self.kws, 'set_local_verify'):
                 self.kws.set_local_verify(bool(assistant.local_verify_labels(cfg)))
             self._kws_spec = new_spec
+            self._maybe_start_asr(cfg, eff_words)
             if kws is not None or need_verifier or 'wake_verify' in patch or 'wake_local_verify' in patch or 'kws_gain_db' in patch:
                 # The microphone thread applies mutable spotter options together with its next reset.
                 self._wake_cfg_seq = getattr(self, '_wake_cfg_seq', 0) + 1
@@ -4150,6 +4186,7 @@ class Client:
                 self._muse_plugin_on = eff_ok
                 self._kws_spec = spec
                 self._kws_en_phones = en_phones
+                self._maybe_start_asr(cfg, eff_words)
                 self._wake_cfg_seq = getattr(self, '_wake_cfg_seq', 0) + 1
                 old_chk = getattr(old_v, 'checker', None)
                 if callable(getattr(old_chk, 'close', None)) and getattr(self, '_verifying_wake', 0) == 0:

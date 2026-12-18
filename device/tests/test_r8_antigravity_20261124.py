@@ -1117,8 +1117,8 @@ class TestR8IntercomKioskDaemons(unittest.TestCase):
         self.assertIn('LogLevelMax=notice', rt)
         tc = pathlib.Path('/etc/systemd/system/thinksmart-client.service.d/slim.conf').read_text(encoding='utf-8')
         self.assertIn('PYTHONDONTWRITEBYTECODE=1', tc)
-        self.assertIn('MemoryHigh=220M', tc)
-        self.assertIn('MemoryMax=320M', tc)
+        self.assertIn('MemoryHigh=400M', tc)   # r87 (Claude 12-18): room for the local wake check model
+        self.assertIn('MemoryMax=512M', tc)
         xh_p = pathlib.Path('/home/ubuntu/.config/systemd/user/xiaozhi-hub.service.d/slim.conf')
         xh = xh_p.read_text(encoding='utf-8')
         self.assertEqual(xh_p.stat().st_uid, 1000)
