@@ -45,9 +45,19 @@ try:
     import numpy as np
 except ImportError:   # the Mac checkout has no numpy: the pure text rules still run
     np = None
-    sys.modules.setdefault('numpy', types.ModuleType('numpy'))
 
-from thinksmart_client import wake_asr  # noqa: E402
+
+def _load_wake_asr():
+    if np is not None:
+        from thinksmart_client import wake_asr as mod
+        return mod
+    # no numpy here: import with a throwaway stub that does not stay in sys.modules (repo lint rule)
+    import importlib
+    with mock.patch.dict(sys.modules, {'numpy': types.ModuleType('numpy')}):
+        return importlib.import_module('thinksmart_client.wake_asr')
+
+
+wake_asr = _load_wake_asr()
 
 
 WAKE = [
