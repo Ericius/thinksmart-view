@@ -37,6 +37,8 @@ HOME_PY = (DEV_DIR / 'home' / 'thinksmart-home.py') if IS_REPO else Path('/usr/l
 HOME_WEB = (DEV_DIR / 'home' / 'web') if IS_REPO else Path('/usr/local/share/thinksmart-home')
 ADMIN_PY = (DEV_DIR / 'admin' / 'thinksmart-admin.py') if IS_REPO else Path('/usr/local/bin/thinksmart-admin.py')
 ADMIN_HTML = (DEV_DIR / 'admin' / 'web' / 'index.html') if IS_REPO else Path('/usr/local/share/thinksmart-admin/index.html')
+if str(SYS_BIN) not in sys.path:
+    sys.path.insert(0, str(SYS_BIN))   # thinksmart-admin.py imports thinksmart_http / thinksmart_themes from here, as installed
 
 
 def _load(name: str, path: Path):
