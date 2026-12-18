@@ -14,6 +14,11 @@ about 140 MB of memory, loaded once in the background. The text is then matched 
 穆 (mu) followed by 斯-like s/z/c/sh + i, right after a greeting (你好, 您好, 哈喽, 嗨, hello), or the
 English word Muse. 秘书, 密室, 迷失, 木偶, 母子, 牛市 and ordinary sentences are turned away.
 
+r88 (2026-12-18): from a metre or more the user's own voice came out as 你好 miss / mise / mills, 你好名死 /
+命斯 or 你好没有事 / 没有四, and 26 of 38 real calls were turned away. Those forms now count too, but only
+right after a whole 你好 / 您好 / 哈喽 / hello (not 好 / 还 alone); 没有X only when nothing follows it,
+and miss after an English hello only when it ends there (English lessons: "Hello, Miss Wang").
+
 User rule (2026-12-18): 唤醒不要离开设备. Nothing here talks to the network; the audio and the
 text stay in this process. Only a few characters of the text go to the journal, for tuning.
 
@@ -59,6 +64,15 @@ _MUSE_EN = frozenset({'muse', 'muses', 'mews', 'muze', 'moose', 'user', 'users'}
 _MUSE_EN_RE = re.compile(r'^(?:m[uo]o?|mew|miu|n[eu])w?[szc]')
 _EN_NOT_MUSE = frozenset({'music', 'musics', 'musical', 'museum', 'moss', 'most', 'mostly', 'necessary', 'neck'})
 _TOKEN_RE = re.compile(r'[a-zA-Z]+|[一-鿿]')
+# r88 (12-18): the user's own 你好缪斯 from 1-3 m away came out as 你好 miss / mise / milse / mills /
+# milws / mil 斯, 你好名死 / 命斯 and 你好没有事 / 没有四 / 没有死 (26 of 38 calls turned away,
+# journal 08:19-08:41). These looser forms count only right after a whole 你好 / 您好 / 哈喽 / hello.
+_GREET_PAIRS = frozenset({('ni', 'hao'), ('nin', 'hao'), ('ha', 'lou'), ('ha', 'luo')})
+_FILLER_CHARS = frozenset('啊呀哇啦')
+_MI_EN_RE = re.compile(r'^mi[lwu]{0,2}[aeiou]?[sz]{1,2}e?$')     # miss / mise / milse / mills / milws
+_M_EN_HEAD_RE = re.compile(r'^m[iu][lwu]{0,2}$')                 # mil / miu / mu ... with 斯 after it
+_NAME1_MI = frozenset({'mi', 'ming', 'min'})                      # 名死 / 命斯 / 米斯, never 名字 / 密室 / 迷失
+_MEIYOU_END = frozenset({'si', 'shi'})                            # 没有事 / 没有四, nothing after it
 
 
 def model_dir(root) -> pathlib.Path | None:
@@ -129,6 +143,18 @@ def judge_muse(text):
                 return True
         return False
 
+    def greeted_whole(i):
+        # r88: the whole greeting right before the name (one 啊 / 呀 allowed): 'zh' for 你好 / 您好 / 哈喽,
+        # 'en' for hello / hi / hey, None otherwise
+        j = i - 1
+        if j >= 0 and toks[j][0] in _FILLER_CHARS:
+            j -= 1
+        if j >= 0 and toks[j][0].isascii():
+            return 'en' if sy[j] in _GREET_EN else None
+        if j >= 1 and not toks[j - 1][0].isascii() and (sy[j - 1], sy[j]) in _GREET_PAIRS:
+            return 'zh'
+        return None
+
     for i, (t, p) in enumerate(toks):
         if t.isascii() and _muse_like(p):
             if greeted(i):
@@ -142,6 +168,22 @@ def judge_muse(text):
                 and (i + 2 >= len(sy) or sy[i + 2] not in _SI_WORDS)
                 and not (p == 'you' and i > 0 and sy[i - 1] == 'mei')):      # 没有四个 / 没有思路
             return True, 'asr_name_mu' if p == 'mu' else 'asr_name_far'
+    # r88: only when none of the forms above matched, the far-voice forms (whole greeting required)
+    n = len(sy)
+    for i, (t, p) in enumerate(toks):
+        g = greeted_whole(i) if p else None
+        if not g:
+            continue
+        nxt = sy[i + 1] if i + 1 < n else None
+        if t.isascii():
+            # after an English hello it has to end there: English lessons say "Hello, Miss Wang"
+            ends = g == 'zh' or i + 1 == n or (nxt == 'si' and i + 2 == n)
+            if ends and p not in _EN_NOT_MUSE and (_MI_EN_RE.match(p) or (_M_EN_HEAD_RE.match(p) and nxt == 'si')):
+                return True, 'asr_far_en'
+        elif p in _NAME1_MI and nxt == 'si' and (i + 2 >= n or sy[i + 2] not in _SI_WORDS):
+            return True, 'asr_far_mi'
+        elif g == 'zh' and p == 'mei' and i + 3 == n and nxt == 'you' and sy[i + 2] in _MEIYOU_END:
+            return True, 'asr_far_meiyou'      # 没有事的 / 没有四个 / 没有时间 still turned away
     if any(p in _GREET_SYL for p in sy[:3]) and len(sy) <= 4:
         return False, 'asr_greeting_other'
     return False, 'asr_other'
