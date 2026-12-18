@@ -362,10 +362,13 @@ def _default_home_theme_payload() -> dict:
 
 
 def _home_theme_copy(ht: dict) -> dict:
-    """2026-12-17 Claude r84: a fresh copy of the screen's theme payload (画报 also carries its backdrop choice)."""
+    """2026-12-17 Claude r84: a fresh copy of the screen's theme payload (画报 also carries its backdrop choice).
+    r86: and the dock buttons switched off in the theme store (`dock_hidden`, only there when not empty)."""
     out = {'active': ht['active'], 'dock_order': list(ht['dock_order'])}
     if isinstance(ht.get('backdrop'), str):
         out['backdrop'] = ht['backdrop']
+    if isinstance(ht.get('dock_hidden'), list) and ht['dock_hidden']:
+        out['dock_hidden'] = list(ht['dock_hidden'])
     return out
 
 
@@ -4982,7 +4985,7 @@ def make_app(inbox=None, countdowns=None):
             al_sig = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_items)
         w_city = get_config_city()
         h_theme = get_config_home_theme()
-        theme_sig = (str(h_theme.get('active') or 'classic'), tuple(h_theme.get('dock_order') or ()), str(h_theme.get('backdrop') or ''))
+        theme_sig = (str(h_theme.get('active') or 'classic'), tuple(h_theme.get('dock_order') or ()), str(h_theme.get('backdrop') or ''), tuple(h_theme.get('dock_hidden') or ()))   # r86: + 隐藏的底栏按钮
         ph_on = _plg_on('photos')
         ph_sum = await _photos_summary_fast_async() if ph_on else {'count': 0, 'rev': 0, 'fit_mode': 'collage', 'interval': 15, 'active_album': ''}
         ph_cmd_fresh = bool(ph_on and photo_cmd_box['seq'] > 0 and (time.monotonic() - photo_cmd_box['at']) < 12.0)

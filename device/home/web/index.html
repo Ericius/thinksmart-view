@@ -3956,7 +3956,7 @@ const QUICK_IDS = ['study', 'brightness'];
 const QUICK_SUB = { study: '已关闭', brightness: '亮度、主题', settings: '亮度、主题、网络、音量', sleep: '一键入睡' };   // 只在磁贴放进「快捷开关」组时才显示
 let pluginFlags = {};
 let lastPluginSig = '';
-let homeThemeState = { active: 'classic', dock_order: [] };
+let homeThemeState = { active: 'classic', dock_order: [], dock_hidden: [] };
 let lastHomeThemeSig = '';
 const DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide']);
 const pluginOn = pid => (pid in pluginFlags) ? pluginFlags[pid] !== false : !DEFAULT_OFF_PLUGINS.has(pid);
@@ -4001,6 +4001,8 @@ function renderDock() {
   if (!apps.length) apps = [{ id: 'xiaozhi', title: '小智', icon: 'xiaozhi', color: '#7c8cff', action: { type: 'xiaozhi' } }];
   const isQuick = a => (a.group ? a.group === 'quick' : QUICK_IDS.includes(a.id));
   const main = [], quick = [];
+  const userHidden = new Set(Array.isArray(homeThemeState.dock_hidden) ? homeThemeState.dock_hidden : []);
+  let keep = null;
   apps.forEach((a, i) => {
     if (a.id === 'server' && !pluginOn('monitor')) return;
     if (a.id === 'tutor' && !pluginOn('tutor')) return;
@@ -4009,8 +4011,12 @@ function renderDock() {
     if (a.id === 'tools' && !enabledToolTabs().length) return;
     if (a.id === 'focus' && !focusEnabled() && !sleepEnabled()) return;
     if (a.id === 'messages' && !enabledMsgTabs().length) return;
-    if (!a.hidden) (isQuick(a) ? quick : main).push([a, i]);
+    if (a.hidden) return;
+    if (userHidden.has(a.id)) { if (a.id === 'settings') keep = [a, i]; return; }
+    (isQuick(a) ? quick : main).push([a, i]);
   });
+  // 2026-12-17 Claude r86：主题商店里关掉的按钮不显示、不占位置；万一剩下的全被插件关掉了，留下「设置」，大屏上还进得去
+  if (!main.length && !quick.length && keep) main.push(keep);
   const ord = Array.isArray(homeThemeState.dock_order) ? homeThemeState.dock_order : [];
   if (ord.length && main.length > 1) {
     const rank = new Map();
@@ -4051,10 +4057,11 @@ function applyHomeTheme(t) {
   if (!t || typeof t !== 'object') return;
   const active = (typeof t.active === 'string' && t.active.trim()) ? t.active.trim() : 'classic';
   const dockOrder = Array.isArray(t.dock_order) ? t.dock_order.filter(x => typeof x === 'string' && x) : [];
-  const sig = active + '|' + dockOrder.join(',');
+  const dockHidden = Array.isArray(t.dock_hidden) ? t.dock_hidden.filter(x => typeof x === 'string' && x) : [];   // r86：主题商店里关掉的底栏按钮
+  const sig = active + '|' + dockOrder.join(',') + '|' + dockHidden.join(',');
   if (sig === lastHomeThemeSig) return;
   lastHomeThemeSig = sig;
-  homeThemeState = { active, dock_order: dockOrder };
+  homeThemeState = { active, dock_order: dockOrder, dock_hidden: dockHidden };
   document.documentElement.dataset.homeTheme = active;
   renderDock();
   if (typeof syncAlarmMsgBadge === 'function') syncAlarmMsgBadge();

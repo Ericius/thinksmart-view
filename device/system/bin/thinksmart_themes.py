@@ -7,6 +7,10 @@ new files or services.
 
 To add a new theme in the future, append its descriptor (with its own `dock_slots` and `capabilities`)
 to `HOME_THEMES_CATALOG` and implement its layout on the homepage.
+
+2026-12-17 Claude r86: every theme with `dock_order` also keeps `dock_hidden` — the dock buttons the user switched
+off in the theme store (saved per theme like the order, only written when not empty). They vanish from the
+screen's dock and take no room; at least one button always stays.
 """
 from __future__ import annotations
 
@@ -142,6 +146,17 @@ def normalize_dock_order(theme_id: str, raw_order: object) -> list[str]:
     return out
 
 
+def normalize_dock_hidden(theme_id: str, raw_hidden: object) -> list[str]:
+    """2026-12-17 Claude r86: the dock buttons switched off for `theme_id` — valid ids only, no duplicates, in the
+    theme's default order. A list that would hide every button (broken config) counts as hiding nothing."""
+    if not isinstance(raw_hidden, (list, tuple)):
+        return []
+    want = {x.strip() for x in raw_hidden if isinstance(x, str) and x.strip()}
+    defaults = default_dock_order(theme_id)
+    out = [sid for sid in defaults if sid in want]
+    return out if len(out) < len(defaults) else []
+
+
 def _plugin_on(plugin_flags: dict[str, Any] | None, pid: str) -> bool:
     flags = plugin_flags if isinstance(plugin_flags, dict) else {}
     if pid in flags:
@@ -182,6 +197,11 @@ def extract_theme_store_state(raw_home_cfg: object) -> dict[str, Any]:
             cand_order = legacy_dock
         merged_t = dict(t_raw)
         merged_t['dock_order'] = normalize_dock_order(tid, cand_order)
+        hid = normalize_dock_hidden(tid, t_raw.get('dock_hidden'))
+        if hid:
+            merged_t['dock_hidden'] = hid
+        else:
+            merged_t.pop('dock_hidden', None)
         bd = normalize_backdrop(tid, t_raw.get('backdrop'))
         if bd is not None:
             merged_t['backdrop'] = bd
@@ -201,6 +221,9 @@ def active_home_theme_payload(raw_home_cfg: object) -> dict[str, Any]:
         'active': active_id,
         'dock_order': list(t_cfg['dock_order']),
     }
+    hid = list(t_cfg.get('dock_hidden') or ())
+    if hid:
+        out['dock_hidden'] = hid
     bd = normalize_backdrop(active_id, t_cfg.get('backdrop'))
     if bd is not None:
         out['backdrop'] = bd
@@ -219,6 +242,7 @@ def build_admin_themes_response(
         tid = tdef['id']
         defaults = default_dock_order(tid)
         cur_order = st['themes'][tid]['dock_order']
+        cur_hidden = list(st['themes'][tid].get('dock_hidden') or ())
         slots_by_id = {str(s['id']): s for s in (tdef.get('dock_slots') or ())}
         ordered_slots = []
         for sid in cur_order:
@@ -229,6 +253,7 @@ def build_admin_themes_response(
                 'color': str(s['color']),
                 'desc': str(s.get('desc') or ''),
                 'visible': slot_visible_for_plugins(s, plugin_flags),
+                'hidden': sid in cur_hidden,
             })
         tdef_bd = tuple(tdef.get('backdrops') or ()) if theme_backdrops(tid) else ()
         items.append({
@@ -245,6 +270,7 @@ def build_admin_themes_response(
             'dock_order': list(cur_order),
             'default_dock_order': list(defaults),
             'is_default_order': cur_order == defaults,
+            'dock_hidden': cur_hidden,
             'dock_slots': ordered_slots,
             **({
                 'backdrop': normalize_backdrop(tid, st['themes'][tid].get('backdrop')),
@@ -270,7 +296,7 @@ def apply_theme_update(
     if not isinstance(patch, dict) or not patch:
         return None, '缺少有效的主题设置内容', ''
 
-    allowed_keys = {'active_theme', 'theme_id', 'dock_order', 'reset_dock_order', 'backdrop'}
+    allowed_keys = {'active_theme', 'theme_id', 'dock_order', 'reset_dock_order', 'backdrop', 'dock_hidden'}
     unknown = set(patch.keys()) - allowed_keys
     if unknown:
         return None, f'不支持的主题设置字段：{", ".join(sorted(unknown))}', ''
@@ -299,11 +325,15 @@ def apply_theme_update(
     if patch.get('reset_dock_order') is True:
         if 'dock_order' in patch:
             return None, '不能同时指定 dock_order 与 reset_dock_order', ''
+        if 'dock_hidden' in patch:
+            return None, '不能同时指定 dock_hidden 与 reset_dock_order', ''
         tdef = _THEME_MAP[target_tid]
         if not (tdef.get('capabilities') or {}).get('dock_order'):
             return None, f'主题「{tdef["name"]}」不支持底栏按钮排序', ''
         themes_map[target_tid]['dock_order'] = default_dock_order(target_tid)
-        msgs.append(f'已恢复「{tdef["name"]}」默认按钮顺序')
+        # 2026-12-17 Claude r86: 恢复默认 = 默认顺序 + 按钮全部显示
+        had_hidden = bool(themes_map[target_tid].pop('dock_hidden', None))
+        msgs.append(f'已恢复「{tdef["name"]}」默认按钮顺序' + ('，隐藏的按钮也都放回来了' if had_hidden else ''))
     elif 'dock_order' in patch:
         tdef = _THEME_MAP[target_tid]
         if not (tdef.get('capabilities') or {}).get('dock_order'):
@@ -317,7 +347,31 @@ def apply_theme_update(
             return None, f'包含该主题不支持的功能按钮：{", ".join(bad_ids[:5])}', ''
         themes_map[target_tid]['dock_order'] = normalize_dock_order(target_tid, raw_ord)
         # 2026-12-17 Claude r84: 有两套主题以后，改的不一定是大屏正在用的那套
-        msgs.append(f'已保存「{tdef["name"]}」功能按钮顺序，' + ('大屏即将自动刷新' if target_tid == active_id else '换上这个主题后生效'))
+        if 'dock_hidden' not in patch:
+            msgs.append(f'已保存「{tdef["name"]}」功能按钮顺序，' + ('大屏即将自动刷新' if target_tid == active_id else '换上这个主题后生效'))
+
+    if 'dock_hidden' in patch:
+        # 2026-12-17 Claude r86: 主题商店里每个底栏按钮的显示开关（关掉的按钮在大屏上不显示、不占位置）
+        tdef = _THEME_MAP[target_tid]
+        if not (tdef.get('capabilities') or {}).get('dock_order'):
+            return None, f'主题「{tdef["name"]}」不支持调整底栏按钮', ''
+        raw_hid = patch['dock_hidden']
+        if not isinstance(raw_hid, list) or any(not isinstance(x, str) or not x.strip() for x in raw_hid):
+            return None, '要隐藏的按钮格式无效', ''
+        valid_ids = default_dock_order(target_tid)
+        bad_ids = [x.strip() for x in raw_hid if x.strip() not in valid_ids]
+        if bad_ids:
+            return None, f'包含该主题不支持的功能按钮：{", ".join(bad_ids[:5])}', ''
+        want = {x.strip() for x in raw_hid}
+        hid = [sid for sid in valid_ids if sid in want]
+        if len(hid) >= len(valid_ids):
+            return None, '底栏至少要留一个按钮', ''
+        if hid:
+            themes_map[target_tid]['dock_hidden'] = hid
+        else:
+            themes_map[target_tid].pop('dock_hidden', None)
+        msgs.append(f'已保存「{tdef["name"]}」的底栏' + (f'（{len(hid)} 个按钮不显示）' if hid else '（按钮全部显示）') + '，'
+                    + ('大屏即将自动刷新' if target_tid == active_id else '换上这个主题后生效'))
 
     if 'backdrop' in patch:
         tdef = _THEME_MAP[target_tid]

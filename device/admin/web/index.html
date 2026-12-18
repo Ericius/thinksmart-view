@@ -481,6 +481,12 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 }
 .ts-dock-row.hl { border-color: var(--accent); }
 .ts-dock-row.dim { opacity: .6; }
+/* 2026-12-17 Claude r86：每个底栏按钮的显示开关。关掉的那一行图标和名字变淡、不排号，开关本身不变淡 */
+.ts-dock-row.off .ts-dock-ic, .ts-dock-row.off .ts-dock-info { opacity: .45; }
+.ts-dock-row.off .ts-dock-ic { filter: grayscale(1); }
+.ts-dock-hid { display: none; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 99px; background: var(--surface); color: var(--muted); border: 1px solid var(--line); }
+.ts-dock-row.off:not(.dim) .ts-dock-hid { display: inline-block; }
+.ts-dock-sw { margin-left: 2px; }
 .ts-dock-row.dragging { position: relative; z-index: 2; background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 12px 26px -8px rgba(0,0,0,.45); }
 .ts-dock-grip {
   width: 34px; height: 46px; flex: none; padding: 0; border: none; border-radius: 10px; background: none;
@@ -514,6 +520,13 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
   .ts-dock-sub { display: none; }
   .ts-dock-row { gap: 8px; }
   .ts-dock-num { width: 16px; }
+}
+@media (max-width: 420px) {
+  .ts-dock-row { gap: 6px; padding-right: 6px; }
+  .ts-dock-num { display: none; }
+  .ts-dock-btns { gap: 4px; }
+  .ts-mv { width: 36px; }
+  .ts-dock-sw { margin-left: 0; }
 }
 
 /* ---------- toast & sheet ---------- */
@@ -1352,15 +1365,15 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
 
               <div class="card" id="themeDockCard">
                 <div class="card-hd">
-                  <h2>底栏图标顺序</h2>
+                  <h2>底栏图标：顺序和显示</h2>
                   <span class="pill warn" id="themeDockDirtyPill" hidden><i></i>还没保存</span>
                 </div>
-                <p class="muted small" style="margin:6px 0 0">从左到右排。按住左边的把手上下拖，或者点右边的箭头；没开启的功能在大屏上不显示，也不占位置。</p>
+                <p class="muted small" style="margin:6px 0 0">从左到右排：按住左边的把手上下拖，或者点箭头。不想要的按钮把最右边的开关关掉，大屏上就不显示，也不占位置；没开启的功能本来就不显示。</p>
                 <div class="ts-dock-live" aria-hidden="true"><div class="ts-strip land" id="themeDockLive"><div class="ts-scr" id="themeDockLiveScr"></div></div></div>
                 <div class="ts-dock-list" id="themeDockList"></div>
                 <div class="act-bar ts-dock-acts">
                   <button class="btn solid sm" type="button" id="btnThemeDockSave"><svg class="i s"><use href="#i-check"/></svg>保存到大屏</button>
-                  <button class="btn sm" type="button" id="btnThemeDockReset"><svg class="i s"><use href="#i-undo"/></svg>排回默认顺序</button>
+                  <button class="btn sm" type="button" id="btnThemeDockReset"><svg class="i s"><use href="#i-undo"/></svg>恢复默认</button>
                   <span class="muted small">保存后大屏 2～4 秒内换好，不用重启。</span>
                 </div>
               </div>
@@ -10058,6 +10071,7 @@ function renderPlugins(data) {
 let _themeStoreData = null;
 let _themeSelectedId = '';
 let _themeDraftOrder = [];
+let _themeDraftHidden = [];     // r86：草稿里关掉的底栏按钮（按主题默认顺序排，和保存的比较是否改过）
 let _themeBusy = false;
 let _themePrevOrient = 'land';
 let _themePrevTone = '';
@@ -10084,8 +10098,8 @@ const _TS_SHOT_BANDS = { gallery: 3, buddy: 2 };
 const _TS_SHOT_ORDER = ['xiaozhi', 'muse', 'music', 'photos', 'focus', 'tools', 'messages', 'server', 'tutor', 'settings'];
 // 位置都是大屏上的 CSS 像素。tiers：[至少几格, 间距, 圆角, 图标边长]，和大屏 .dock-10 / .dock-9 / .dock-row 一样
 const _TS_SHOT_GEO = {
-  land: { w: 1280, h: 800, dock: [18, 676, 1244, 112], inset: 16, ai: [35.5, 18, 48], tiers: [[10, 6, 20, 48], [9, 8, 22, 52], [1, 10, 24, 56]] },
-  port: { w: 800, h: 1280, dock: [16, 1156, 768, 112], inset: 18, ai: [15.6, 24, 42], tiers: [[10, 4, 16, 42], [9, 6, 20, 46], [1, 8, 24, 58]] },
+  land: { w: 1280, h: 800, dock: [18, 676, 1244, 112], inset: 16, ai: [35.5, 18, 48], tiers: [[10, 6, 20, 48], [9, 8, 22, 52], [8, 9, 22, 52], [1, 10, 24, 56]] },
+  port: { w: 800, h: 1280, dock: [16, 1156, 768, 112], inset: 18, ai: [15.6, 24, 42], tiers: [[10, 4, 16, 42], [9, 6, 20, 46], [8, 6, 22, 50], [1, 8, 24, 58]] },
 };
 const _TS_THEME_FEATURES = {
   classic: ['大字时钟、农历和三天天气', '万年历：节假日和调休一眼看清', '音乐卡：封面、歌词和进度', '家庭留言和吃药提醒', '底栏功能入口，顺序可以自己排', '横屏竖屏自动切换，深色浅色都有'],
@@ -10137,6 +10151,9 @@ function _tsSlots(item, order) {
   all.forEach(s => { if (!out.includes(s)) out.push(s); });
   return out;
 }
+// r86：大屏底栏上真的会出现的格子 = 插件开着、并且没在这里关掉（draft 用草稿，否则用已保存的）
+function _tsHidSet(item, draft) { return new Set(draft ? _themeDraftHidden : (Array.isArray(item && item.dock_hidden) ? item.dock_hidden : [])); }
+function _tsShown(slots, hid) { return slots.filter(s => s.visible && !hid.has(s.id)); }
 // 把一块屏幕（.ts-scr）画成真机截图里的第 band 块整屏（一共 bands 块）；withDock 时底栏按 slots 的顺序摆，
 // 顺序变了只挪位置（有滑动动画）
 function _tsPaintShot(scr, item, o, t, slots, hlId, band, bands, withDock) {
@@ -10214,7 +10231,7 @@ function _findThemeItem(tid) {
 }
 function _themeDraftDirty(item) {
   if (!item || !Array.isArray(item.dock_order)) return false;
-  return _themeDraftOrder.join(',') !== item.dock_order.join(',');
+  return _themeDraftOrder.join(',') !== item.dock_order.join(',') || _themeDraftHidden.join(',') !== (item.dock_hidden || []).join(',');
 }
 function _themeHasUnsaved() {
   if (!_themeSelectedId) return false;
@@ -10236,7 +10253,7 @@ function renderThemeStoreList() {
   grid.innerHTML = list.map(t => {
     const feats = _TS_THEME_FEATURES[_tsStyle(t)] || [];
     const canDock = !!(t.capabilities && t.capabilities.dock_order);
-    const nVis = (t.dock_slots || []).filter(s => s.visible).length;
+    const nVis = _tsShown(t.dock_slots || [], _tsHidSet(t, false)).length, nOff = (t.dock_hidden || []).length;
     return `<article class="ts-card${t.active ? ' active' : ''}" data-theme-card="${esc(t.id)}">
       <div class="ts-stage" data-theme-open="${esc(t.id)}" role="button" tabindex="0" aria-label="看「${esc(t.name)}」的效果">
         ${_tsFrameHtml(t, 'land', '', ' data-ts-view="idle"')}${_tsFrameHtml(t, 'port', 'sm', ' data-ts-view="idle"')}
@@ -10251,13 +10268,13 @@ function renderThemeStoreList() {
           <button class="btn solid sm" type="button" data-theme-open="${esc(t.id)}">${canDock ? '看效果、排底栏' : '看效果'}</button>
           ${t.active ? '' : `<button class="btn sm tint" type="button" data-theme-use="${esc(t.id)}">换上这个主题</button>`}
         </div>
-        ${canDock ? `<p class="muted small" style="margin:0">${_tsBackdropTitle(t) ? `背景用「${esc(_tsBackdropTitle(t))}」；底栏 ${nVis} 个图标，点一下屏幕才出来` : `大屏底栏现在有 ${nVis} 个图标`}，${t.is_default_order ? '默认顺序' : '顺序是你排过的'}。</p>` : ''}
+        ${canDock ? `<p class="muted small" style="margin:0">${_tsBackdropTitle(t) ? `背景用「${esc(_tsBackdropTitle(t))}」；底栏 ${nVis} 个图标，点一下屏幕才出来` : `大屏底栏现在有 ${nVis} 个图标`}，${t.is_default_order ? '默认顺序' : '顺序是你排过的'}${nOff ? `，关掉了 ${nOff} 个` : ''}。</p>` : ''}
       </div>
     </article>`;
   }).join('') || '<p class="muted">还没有可以用的主题。</p>';
   grid.querySelectorAll('.ts-scr[data-ts-item]').forEach(scr => {
     const it = _findThemeItem(scr.dataset.tsItem);
-    if (it) _tsPaint(scr, it, scr.dataset.tsO, tone, _tsSlots(it).filter(s => s.visible), '');
+    if (it) _tsPaint(scr, it, scr.dataset.tsO, tone, _tsShown(_tsSlots(it), _tsHidSet(it, false)), '');
   });
 }
 // 四种样子的小图（跟着草稿顺序一起变）
@@ -10270,7 +10287,7 @@ function _tsRenderVariants(item, slots) {
     row.innerHTML = vars.map(([o, t, lbl]) => `<button type="button" class="ts-var" data-ts-var="${o}-${t}" aria-label="${lbl}">
       <span class="ts-var-pic">${_tsFrameHtml(item, o, 'xs')}</span><span>${lbl}</span></button>`).join('');
   }
-  const vis = slots.filter(s => s.visible);
+  const vis = _tsShown(slots, _tsHidSet(item, true));
   row.querySelectorAll('[data-ts-var]').forEach(b => {
     const [o, t] = b.dataset.tsVar.split('-');
     b.classList.toggle('on', o === _themePrevOrient && t === _themePrevTone);
@@ -10283,7 +10300,7 @@ function _tsAfterDraftChange() {
   const item = _findThemeItem(_themeSelectedId);
   if (!item) return;
   const tone = _tsTone(), o = _themePrevOrient;
-  const slots = _tsSlots(item, _themeDraftOrder), vis = slots.filter(s => s.visible);
+  const slots = _tsSlots(item, _themeDraftOrder), hid = _tsHidSet(item, true), vis = _tsShown(slots, hid);
   if ($('themeDetailDev')) $('themeDetailDev').className = `ts-dev ${o}`;
   _tsPaint($('themeDockPreview'), item, o, tone, vis, _themeHighlightId);
   if ($('themeDockLive')) $('themeDockLive').className = `ts-strip ${o}`;
@@ -10299,7 +10316,15 @@ function _tsAfterDraftChange() {
       r.dataset.dockPos = String(idx);
       r.classList.toggle('hl', !!_themeHighlightId && r.dataset.dockId === _themeHighlightId);
       const num = r.querySelector('.ts-dock-num');
-      if (num) num.textContent = s && s.visible ? String(++pos) : '';
+      const on = !hid.has(r.dataset.dockId);
+      if (num) num.textContent = s && s.visible && on ? String(++pos) : '';
+      r.classList.toggle('off', !on);
+      const sw = r.querySelector('[data-dock-hide]');
+      if (sw) {
+        sw.classList.toggle('on', on);
+        sw.setAttribute('aria-checked', String(on));
+        sw.disabled = _themeBusy;
+      }
       r.querySelectorAll('[data-dock-move]').forEach(b => {
         b.dataset.dockIdx = String(idx);
         b.disabled = _themeBusy || (b.dataset.dockMove === '-1' ? idx === 0 : idx === rows.length - 1);
@@ -10313,7 +10338,7 @@ function _tsAfterDraftChange() {
     $('btnThemeDockSave').innerHTML = '<svg class="i s"><use href="#i-check"/></svg>' + (_themeBusy ? '保存中…' : '保存到大屏');
   }
   if ($('btnThemeDockReset')) {
-    const isDef = Array.isArray(item.default_dock_order) && _themeDraftOrder.join(',') === item.default_dock_order.join(',');
+    const isDef = Array.isArray(item.default_dock_order) && _themeDraftOrder.join(',') === item.default_dock_order.join(',') && !_themeDraftHidden.length;
     $('btnThemeDockReset').disabled = _themeBusy || isDef;
   }
 }
@@ -10323,24 +10348,27 @@ function _tsRenderDockList(item, slots) {
   const G = _TS_SHOT_GEO.land, url = _tsShotUrl(item, 'land', _tsTone()), bands = _TS_SHOT_BANDS[_tsStyle(item)] || 1;
   const t10 = G.tiers[0], w10 = (G.dock[2] - 9 * t10[1]) / 10, S = 40 / G.ai[2];
   const shot = _TS_PREVIEW_RENDERERS[_tsStyle(item)] && _tsShotState[url] !== 'err';
+  const hid = _tsHidSet(item, true);
   list.innerHTML = slots.map(s => {
     const k = _TS_SHOT_ORDER.indexOf(s.id);
     const crop = shot && k >= 0
       ? `<i style="background-image:url('${url}');background-size:${(G.w * S).toFixed(2)}px ${((bands * G.h + G.dock[3]) * S).toFixed(2)}px;background-position:${(-(G.dock[0] + k * (w10 + t10[1]) + G.ai[0]) * S).toFixed(2)}px ${(-(bands * G.h + G.ai[1]) * S).toFixed(2)}px"></i>`
       : '';
     const bg = s.color || '#7c8cff';
-    return `<div class="ts-dock-row${s.visible ? '' : ' dim'}" data-dock-id="${esc(s.id)}">
+    const on = !hid.has(s.id);
+    return `<div class="ts-dock-row${s.visible ? '' : ' dim'}${on ? '' : ' off'}" data-dock-id="${esc(s.id)}">
       <button type="button" class="ts-dock-grip" aria-label="拖动「${esc(s.title)}」" title="按住上下拖">${_TS_GRIP}</button>
       <span class="ts-dock-num"></span>
       <span class="ts-dock-ic" style="background:${esc(bg)};color:${_tsIconFg(bg)}">${ico(_TS_DOCK_ICONS[s.id] || 'grid')}${crop}</span>
       <div class="ts-dock-info">
-        <div class="ts-dock-name">${esc(s.title)}${s.visible ? '' : '<span class="ts-dock-off">没开启，不显示</span>'}</div>
+        <div class="ts-dock-name">${esc(s.title)}${s.visible ? '' : '<span class="ts-dock-off">没开启，不显示</span>'}<span class="ts-dock-hid">已关掉</span></div>
         <div class="ts-dock-sub">${esc(s.desc || '')}</div>
       </div>
       <div class="ts-dock-btns">
         <button class="ts-mv up" type="button" data-dock-move="-1" aria-label="「${esc(s.title)}」往前挪">${ico('chev')}</button>
         <button class="ts-mv dn" type="button" data-dock-move="1" aria-label="「${esc(s.title)}」往后挪">${ico('chev')}</button>
       </div>
+      <button type="button" class="plg-sw ts-dock-sw${on ? ' on' : ''}" role="switch" aria-checked="${on}" aria-label="在大屏底栏显示「${esc(s.title)}」" data-dock-hide="${esc(s.id)}"${_themeBusy ? ' disabled' : ''}></button>
     </div>`;
   }).join('');
 }
@@ -10420,18 +10448,20 @@ function openThemeDetail(tid) {
   _themeHighlightId = '';
   _themeGalView = 'idle';
   _themeDraftOrder = Array.isArray(item.dock_order) ? [...item.dock_order] : [];
+  _themeDraftHidden = Array.isArray(item.dock_hidden) ? [...item.dock_hidden] : [];
   _tsPreload(item);
   renderThemeDetail();
   try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch (_) {}
 }
 function closeThemeDetail(force) {
   if (!force && _themeHasUnsaved()) {
-    if (!confirm('底栏图标的顺序改了还没保存，确定不要了、回到主题商店吗？')) return;
+    if (!confirm('底栏图标改了还没保存，确定不要了、回到主题商店吗？')) return;
   }
   if (typeof _tsCancelDrag === 'function') _tsCancelDrag();
   _themeSelectedId = '';
   _themeHighlightId = '';
   _themeDraftOrder = [];
+  _themeDraftHidden = [];
   if ($('themeDetailView')) $('themeDetailView').hidden = true;
   if ($('themeStoreListView')) $('themeStoreListView').hidden = false;
   renderThemeStoreList();
@@ -10453,6 +10483,7 @@ async function loadThemes(silent) {
       if (curItem) {
         if (!_themeDraftOrder.length || !_themeDraftDirty(curItem)) {
           _themeDraftOrder = [...(curItem.dock_order || [])];
+          _themeDraftHidden = [...(curItem.dock_hidden || [])];
         }
         renderThemeDetail();
       } else {
@@ -10477,7 +10508,7 @@ async function saveThemePatch(patch) {
     _themeStoreData = j;
     if (_themeSelectedId) {
       const curItem = _findThemeItem(_themeSelectedId);
-      if (curItem) _themeDraftOrder = [...(curItem.dock_order || [])];
+      if (curItem) { _themeDraftOrder = [...(curItem.dock_order || [])]; _themeDraftHidden = [...(curItem.dock_hidden || [])]; }
       renderThemeDetail();
     } else {
       renderThemeStoreList();
@@ -10590,6 +10621,25 @@ $('themeDockList')?.addEventListener('pointerdown', e => {
   window.addEventListener('pointercancel', _tsDragEnd);
 });
 $('themeDockList')?.addEventListener('click', e => {
+  const sw = e.target.closest('[data-dock-hide]');
+  if (sw) {
+    // r86：显示开关只改草稿（和排顺序一样，点「保存到大屏」才生效）；底栏至少要留一个大屏上看得到的按钮
+    const item = _findThemeItem(_themeSelectedId);
+    if (!item || _themeBusy) return;
+    const id = sw.dataset.dockHide, hid = new Set(_themeDraftHidden);
+    if (hid.has(id)) hid.delete(id);
+    else {
+      const slots = _tsSlots(item, _themeDraftOrder);
+      if (!slots.some(s => s.id !== id && !hid.has(s.id) && s.visible)) { toast('底栏至少要留一个按钮'); return; }
+      hid.add(id);
+    }
+    const ord = Array.isArray(item.default_dock_order) && item.default_dock_order.length ? item.default_dock_order : _themeDraftOrder;
+    _themeDraftHidden = ord.filter(x => hid.has(x));
+    _themeHighlightId = hid.has(id) ? '' : id;
+    _tsGalTap();
+    _tsAfterDraftChange();
+    return;
+  }
   const btn = e.target.closest('[data-dock-move]');
   if (!btn) {
     const row = e.target.closest('.ts-dock-row');
@@ -10615,16 +10665,17 @@ $('themeDockList')?.addEventListener('click', e => {
 });
 $('btnThemeDockSave')?.addEventListener('click', () => {
   if (!_themeSelectedId || !_themeDraftOrder.length) return;
-  saveThemePatch({ theme_id: _themeSelectedId, dock_order: _themeDraftOrder });
+  saveThemePatch({ theme_id: _themeSelectedId, dock_order: _themeDraftOrder, dock_hidden: _themeDraftHidden });
 });
 $('btnThemeDockReset')?.addEventListener('click', () => {
   const item = _findThemeItem(_themeSelectedId);
   if (!item || !Array.isArray(item.default_dock_order)) return;
   _themeDraftOrder = [...item.default_dock_order];
+  _themeDraftHidden = [];
   _themeHighlightId = '';
   _tsGalTap();
   renderThemeDetail();
-  toast(_themeDraftDirty(item) ? '已排回默认顺序，点「保存到大屏」才生效' : '已经是默认顺序了');
+  toast(_themeDraftDirty(item) ? '已恢复默认：默认顺序、按钮全部显示，点「保存到大屏」才生效' : '已经是默认的了');
 });
 
 async function loadPlugins() {
