@@ -267,7 +267,8 @@ class GuardUnitTests(unittest.TestCase):
         self.assertEqual((g.I2C_DEV, g.I2C_ADDR), ('/dev/i2c-1', 0x2C))
         self.assertTrue(g.FIRMWARE.endswith('/tas5805m_dsp_lenovo_sdx501f.bin'))
         self.assertTrue(g.APPLY.endswith('/tas5805m-apply-profile'))
-        self.assertTrue(os.access(GUARD, os.X_OK))
+        if not IS_REPO:  # git keeps 100644 (core.fileMode=false); the deploy sets 0755
+            self.assertTrue(os.access(GUARD, os.X_OK))
 
 
 @unittest.skipUnless(IS_REPO and SYNC_PY is not None and SYNC_PY.is_file(), 'repo-only deploy checks')
