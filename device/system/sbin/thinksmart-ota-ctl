@@ -884,6 +884,7 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_plugins.py': {'home', 'client', 'intercom', 'admin', 'tutor', 'hub'},
     '/usr/local/bin/thinksmart_themes.py': {'home', 'admin'},
     '/usr/local/bin/thinksmart_muse_policy.py': {'client', 'admin'},
+    '/usr/local/bin/thinksmart_muse_ops.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor'},
     '/usr/local/bin/thinksmart_study_local.py': {'study'},
     '/usr/local/bin/thinksmart_study_worker.py': {'study'},
@@ -930,10 +931,11 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
             '/usr/local/sbin/thinksmart-muse-ctl',
             '/usr/local/sbin/thinksmart-muse-run',
             '/usr/local/bin/thinksmart-muse-hook',
+            '/usr/local/bin/thinksmart_muse_ops.py',
             '/etc/systemd/system/musegadget.service',
             '/etc/systemd/system/thinksmart-muse-storage.service',
             '/etc/musegadget/device_guide.md',
-        )
+        ) or p.startswith('/etc/musegadget/commands.d/')
         for p in touched_paths
     ):
         ids = _ubuntu_ids()
@@ -1419,6 +1421,22 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
         for it in changed:
             _atomic_copy_in(Path(it['local_path']), Path(it['disk_path']), int(it['mode']), str(it['owner']))
         _clean_pycache(root_prefix)
+        if not root_prefix and Path(deps.WAKE_ASR_VERIFY_CODE_FILE).is_file():
+            wa_dir = Path(deps.WAKE_ASR_VERIFY_DIR)
+            if not ((wa_dir / 'model.int8.onnx').is_file() and (wa_dir / 'tokens.txt').is_file()):
+                _save_state(busy=True, state='installing', progress=76, append_log='正在自动下载并校验离线唤醒复核模型 (Paraformer-zh-small, ~74 MB)…')
+                try:
+                    ok_wa, inst_wa, msg_wa = deps.ensure_wake_asr_verify_model(
+                        proxy_routes=deps.resolve_proxy_routes(''),
+                        restart_client=False,
+                    )
+                    if inst_wa:
+                        touched_mods.add('client')
+                        _save_state(busy=True, state='installing', progress=82, append_log='离线唤醒复核模型已就绪（将随客户端重启生效）')
+                    elif not ok_wa:
+                        _save_state(busy=True, state='installing', progress=82, append_log=f'离线唤醒复核模型暂未自动下载（{msg_wa}），可稍后在「环境体检 → 一键补齐」补装')
+                except Exception as wa_exc:
+                    _save_state(busy=True, state='installing', progress=82, append_log=f'离线唤醒复核模型暂未自动下载（{str(wa_exc)[:100]}），可稍后在「环境体检 → 一键补齐」补装')
         _save_state(busy=True, state='restarting', progress=84, append_log=f'正在重启受影响的服务：{", ".join(sorted(touched_mods))}')
         restarted_mods = _restart_modules(touched_mods, touched_paths, root_prefix)
         _save_state(busy=True, state='verifying', progress=92, append_log='正在运行整机唤醒与服务健康自检…')
@@ -1695,10 +1713,6 @@ def _device_is_idle_for_auto() -> tuple[bool, str]:
             call = _read_local(18091, '/api/intercom/status', {'X-Intercom-Msg': '1'})
             if any(call.get(key) for key in ('in_call', 'viewers', 'listeners', 'mirroring')):
                 return False, '对讲或投屏正在运行'
-        if flags.get('muse', False):
-            rc_pair, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-muse-pair.service'], timeout=3)
-            if rc_pair == 0:
-                return False, 'Muse 蓝牙配对进行中'
     except Exception:
         return False, f'无法确认{step}服务处于空闲状态'
     return True, 'idle'

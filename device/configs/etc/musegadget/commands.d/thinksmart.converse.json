@@ -1,0 +1,31 @@
+{
+  "description": "Proactively start a hands-free two-way voice conversation with family members on the ThinkSmart View: wakes the screen, opens the Muse page, speaks an opening prompt, and automatically enters live full-duplex Muse voice listening so family can answer directly without saying a wake word.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "converse"],
+  "optional": {
+    "opening": {
+      "type": "string",
+      "description": "Opening prompt spoken aloud to start the conversation (up to 200 chars)."
+    },
+    "who": {
+      "type": "string",
+      "description": "Optional sender label (e.g. 爸爸, 付总) prefixed when speaking."
+    },
+    "volume": {
+      "type": "integer",
+      "description": "Optional temporary speaking volume (40-100) for the opening prompt."
+    },
+    "auto_listen": {
+      "type": "boolean",
+      "description": "Automatically start live full-duplex Muse voice call right after speaking (default true)."
+    },
+    "chime": {
+      "type": "boolean",
+      "description": "Play attention chime before speaking (default true)."
+    },
+    "urgent": {
+      "type": "boolean",
+      "description": "Bypass night DND if permitted (default false)."
+    }
+  },
+  "timeout_ms": 15000
+}

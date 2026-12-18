@@ -73,9 +73,10 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
     by_remote: dict[str, int] = {}
     _lib_files_644 = frozenset({
         "thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_themes.py", "thinksmart_photos.py",
-        "thinksmart_ota.py", "thinksmart_deps.py", "thinksmart_tz.py", "thinksmart_muse_policy.py",
+        "thinksmart_ota.py", "thinksmart_deps.py", "thinksmart_tz.py", "thinksmart_muse_policy.py", "thinksmart_muse_ops.py",
         "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py",
         "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt",
+        "thinksmart_study_local.py",
     })
 
     def _is_junk(p: Path) -> bool:
@@ -195,7 +196,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
 
     # 11. system
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
-        mode = 0o644 if p.name in ("thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_themes.py", "thinksmart_photos.py", "thinksmart_ota.py", "thinksmart_deps.py", "thinksmart_tz.py", "thinksmart_muse_policy.py", "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py", "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt", "thinksmart_study_local.py") else 0o755
+        mode = 0o644 if p.name in _lib_files_644 else 0o755
         add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)
@@ -1221,7 +1222,7 @@ def cmd_apply(host: str, key: str, diffs: list[dict], stale: list[dict], do_veri
         manifest = []
 
     remote_apply = f"""
-import base64, hashlib, io, json, os, pwd, shutil, subprocess, sys, tarfile, tempfile, time, urllib.request
+import base64, contextlib, hashlib, io, json, os, pwd, shutil, subprocess, sys, tarfile, tempfile, time, urllib.request
 
 MANIFEST = {repr(manifest)}
 STALE = {repr(stale)}
@@ -1364,6 +1365,7 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_tz.py': {{'home', 'client', 'hub', 'study', 'monitor', 'admin', 'qqmusic', 'intercom'}},
     '/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor', 'hub'}},
     '/usr/local/bin/thinksmart_muse_policy.py': {{'client', 'admin'}},
+    '/usr/local/bin/thinksmart_muse_ops.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor'}},
     '/usr/local/bin/thinksmart_study_local.py': {{'study'}},
     '/usr/local/bin/thinksmart_study_worker.py': {{'study'}},
@@ -1394,8 +1396,9 @@ for m in MANIFEST:
     ):
         if rp_u == f'/etc/systemd/system/{{u_name}}' or rp_u.startswith(f'/etc/systemd/system/{{u_name}}.d/'):
             extra_unit_mods.add(u_mod)
+pre_want_mods = set(touched_mods) | extra_unit_mods
 if (
-    any(m in touched_mods for m in ('client', 'hub', 'kiosk'))
+    any(m in pre_want_mods for m in ('client', 'hub', 'kiosk'))
     or need_kiosk_reload
     or need_client_unit_restart
     or need_hub_unit_restart
@@ -1648,10 +1651,11 @@ if MANIFEST or STALE:
         'study': ('sys', 'thinksmart-study.service'),
         'tutor': ('sys_if_active', 'thinksmart-tutor.service'),
         'admin': ('sys_if_active', 'thinksmart-admin.service'),
+        'intercom': ('sys', 'thinksmart-intercom.service'),
         'hub': ('user', 'xiaozhi-hub.service'),
         'client': ('sys', 'thinksmart-client.service'),
     }}
-    MOD_ORDER = ('home', 'qqmusic', 'monitor', 'study', 'tutor', 'admin', 'hub', 'client')
+    MOD_ORDER = ('home', 'qqmusic', 'monitor', 'study', 'tutor', 'admin', 'intercom', 'hub', 'client')
     MOD_PORTS = {{
         'home': 8095, 'qqmusic': 8091, 'monitor': 8092, 'study': 8093,
         'tutor': 8096, 'admin': 8097, 'hub': 16688, 'client': 8090, 'intercom': 18091,
@@ -1675,6 +1679,8 @@ if MANIFEST or STALE:
         want_set.add('hub')
     if need_client_unit_restart:
         want_set.add('client')
+    if need_intercom_restart:
+        want_set.add('intercom')
     restart_mods = [m for m in MOD_ORDER if m in want_set] + sorted(want_set - set(MOD_ORDER))
     intercom_active = os.path.exists(f'/run/user/{{UID_U}}/intercom-call-active')
     if intercom_active:
@@ -1693,7 +1699,7 @@ if MANIFEST or STALE:
             restarted = True
         elif kind == 'sys':
             uf_state = run(['systemctl', 'is-enabled', unit], check=False).stdout.strip()
-            if unit in ('thinksmart-qqmusic.service', 'thinksmart-monitor.service', 'thinksmart-study.service') and uf_state in ('disabled', 'masked'):
+            if unit in ('thinksmart-qqmusic.service', 'thinksmart-monitor.service', 'thinksmart-study.service', 'thinksmart-intercom.service') and uf_state in ('disabled', 'masked'):
                 continue
             run(['systemctl', 'restart', unit])
             restarted = True
@@ -1703,9 +1709,6 @@ if MANIFEST or STALE:
                 restarted = True
         if restarted and mod in MOD_PORTS:
             _wait_port(MOD_PORTS[mod])
-    if need_intercom_restart and not intercom_active:
-        run(['systemctl', 'restart', 'thinksmart-intercom.service'])
-        _wait_port(MOD_PORTS['intercom'])
 
     if need_kiosk_reload and not intercom_active and not os.path.exists(f'/run/user/{{UID_U}}/uxplay-mirroring-active'):
         if run(['systemctl', 'is-active', 'thinksmart-kiosk.service'], check=False).stdout.strip() == 'active':
@@ -1787,7 +1790,7 @@ else:
     print('NO_CHANGES_TO_APPLY')
 
 if DO_VERIFY:
-    if 'hub' in touched_mods or 'client' in touched_mods:
+    if 'hub' in pre_want_mods or 'client' in pre_want_mods or need_hub_unit_restart or need_client_unit_restart:
         for _ in range(30):
             try:
                 with urllib.request.urlopen('http://127.0.0.1:8090/api/health', timeout=2) as r:
@@ -1830,26 +1833,29 @@ def main():
 
     mods = {m.strip() for m in args.modules.split(",") if m.strip()} or None
     hw_arg = str(args.hardware or "auto").strip().lower()
+    def _is_python_script(p: Path) -> bool:
+        if p.suffix == ".py":
+            return True
+        if not p.suffix and p.parent.name in ("bin", "sbin"):
+            try:
+                sb = p.open("rb").readline(128)
+            except OSError:
+                return False
+            return sb.startswith(b"#!") and b"python" in sb
+        return False
+
     if args.check:
         base_items = collect_module_files(mods, hardware_model=("cd-18781y" if hw_arg == "auto" else hw_arg))
-        py_paths = [it["local_path"] for it in base_items if it["local_path"].suffix == ".py"]
+        py_paths = [it["local_path"] for it in base_items if _is_python_script(it["local_path"])]
         hw_root = DEV_DIR / "hardware"
         if hw_root.is_dir():
             seen_py = {p.resolve() for p in py_paths}
             for hp in sorted(hw_root.rglob("*")):
                 if not hp.is_file() or hp.resolve() in seen_py:
                     continue
-                if hp.suffix == ".py":
+                if _is_python_script(hp):
                     py_paths.append(hp)
                     seen_py.add(hp.resolve())
-                elif not hp.suffix and hp.parent.name in ("bin", "sbin"):
-                    try:
-                        sb = hp.open("rb").readline(128)
-                    except OSError:
-                        sb = b""
-                    if sb.startswith(b"#!") and b"python" in sb:
-                        py_paths.append(hp)
-                        seen_py.add(hp.resolve())
         lint_errs = lint_python_files(py_paths)
         policy_errs = lint_repo_policies(REPO_ROOT)
         all_check_errs = lint_errs + policy_errs
@@ -1878,7 +1884,7 @@ def main():
 
     if args.apply and not args.no_lint:
         if diffs:
-            py_diffs = [d["local_path"] for d in diffs if d["local_path"].suffix == ".py"]
+            py_diffs = [d["local_path"] for d in diffs if _is_python_script(d["local_path"])]
             lint_errs = lint_python_files(py_diffs)
         else:
             lint_errs = []

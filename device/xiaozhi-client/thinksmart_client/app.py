@@ -704,6 +704,7 @@ class Client:
             else:
                 if wake_screen:
                     self.screen.hold()
+                    self._invalidate_display_cache()
                     self._screen_held = True
                     if self.screen_phase != 'awake':
                         self.screen_phase = 'awake'
@@ -718,6 +719,7 @@ class Client:
                     tw.set()
         elif wake_screen and state != 'idle' and not getattr(self, '_screen_held', True):
             self.screen.hold()
+            self._invalidate_display_cache()
             self._screen_held = True
             if self.screen_phase != 'awake':
                 self.screen_phase = 'awake'
@@ -2517,7 +2519,9 @@ class Client:
                 await asyncio.to_thread(self.display.save, {'auto': False})
                 self.display.clear_preview()
                 if callable(getattr(self.display, 'snapshot', None)) and hasattr(self, 'events'):
-                    self.events.publish('display', self.display.snapshot())
+                    snap = dict(self.display.snapshot())
+                    snap.update(level=clamped, auto=False)
+                    self.events.publish('display', snap)
             except Exception:
                 pass
         log.info('brightness: %s', self.screen.level)
@@ -2628,7 +2632,8 @@ class Client:
         if isinstance(memo, list) and len(memo) >= 1:
             memo[0] = 0.0
 
-    def navigate_screen(self, page='home', section=None, city=None, query=None):
+    @staticmethod
+    def resolve_nav_target(page='home', section=None):
         raw = str(page or 'home').strip().lower()
         sec = str(section or '').strip().lower()
         page_aliases = {
@@ -2689,7 +2694,6 @@ class Client:
                         break
             if not target:
                 raise ValueError(f'不支持的页面名称: {page}')
-        valid_secs = {'display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'plugins', 'sys'}
         sec_aliases = {
             '显示': 'display', '亮度': 'display',
             '声音': 'sound', '音量': 'sound', '蓝牙': 'sound', 'airplay': 'sound', '投屏': 'sound',
@@ -2705,6 +2709,11 @@ class Client:
         if target == 'settings' and (sec in ('sleep', '睡眠', '助眠') or (not sec and ('睡眠' in raw or '助眠' in raw))):
             target = 'sleep'
             sec = ''
+        return target, sec, raw
+
+    def navigate_screen(self, page='home', section=None, city=None, query=None):
+        target, sec, raw = self.resolve_nav_target(page=page, section=section)
+        valid_secs = {'display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'plugins', 'sys'}
         if target == 'settings' and not sec:
             for kw, s_id in (
                 ('显示', 'display'), ('亮度', 'display'),
@@ -2821,7 +2830,7 @@ class Client:
             idle_seconds=self._screen_off_seconds(),
             style=eff_style,
         )
-        if not self.screensaver['enabled'] and self.screen_phase == 'saver':
+        if not self.screensaver['enabled'] and self.screen_phase == 'saver' and not getattr(self, '_screen_preview', False):
             self.screen_phase = 'awake'
             self.screen_night = False
             self._preview_style = None
@@ -3918,7 +3927,7 @@ class Client:
                             return False
                         if tag_s and self._internal_say_tags.get(tag_s, 0) > start_gen:
                             self.audio.player.trim(0)
-                            break
+                            return False
                         if self.audio.player.buffered() <= 0.05:
                             break
                         await asyncio.sleep(0.08)
@@ -4079,7 +4088,12 @@ class Client:
                 except RuntimeError:
                     pass
             self._active_route = 'default'
-            for mtag in ('muse_replay', 'muse_reply', 'muse_done', 'muse-done', 'muse-notify', 'muse-card', 'muse-broadcast'):
+            try:
+                from . import muse_api as _ma_tags
+                _muse_tags = _ma_tags.MUSE_TTS_TAGS
+            except Exception:
+                _muse_tags = ('muse_replay', 'muse_reply', 'muse_done', 'muse-done', 'muse-notify', 'muse-card', 'muse-broadcast', 'muse-converse', 'muse-videocall')
+            for mtag in _muse_tags:
                 self.cancel_internal_say(mtag)
             if getattr(self, '_internal_say_playing', False):
                 self.audio.player.trim(0)
@@ -4114,7 +4128,8 @@ class Client:
         # Fall back photo screensaver to flip when photos plugin is turned off (or restore when turned back on)
         if hasattr(self, 'screensaver') and hasattr(self, 'screen'):
             want_sty = 'flip' if (self.screensaver.get('style') == 'photo' and not eff.get('photos', True)) else self.screensaver.get('style', 'flip')
-            if getattr(self.screen, 'saver_style', None) != want_sty:
+            stale_photo_preview = (not eff.get('photos', True)) and getattr(self.screen, 'saver_preview_style', '') == 'photo'
+            if getattr(self.screen, 'saver_style', None) != want_sty or stale_photo_preview:
                 self.screen.set_screensaver(
                     self._saver_after_seconds(),
                     bool(self.screensaver.get('enabled') and self.screensaver.get('night_skip')),

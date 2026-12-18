@@ -1,0 +1,10 @@
+{
+  "description": "Read live server health, CPU, RAM, disk, network speed, monthly traffic, and carrier latency from the local Nezha monitor panel (read-only).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "monitor_nodes"],
+  "optional": {
+    "action": {"type": "string", "description": "One of: summary (default), detail, offline."},
+    "node": {"type": "string", "description": "Optional server ID or name substring to filter."},
+    "include_latency": {"type": "boolean", "description": "When true, include carrier probe latency metrics."}
+  },
+  "timeout_ms": 12000
+}

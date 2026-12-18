@@ -60,10 +60,25 @@ _HOOK_ROUTES = {
     "/api/muse/hook/home/checkin": "/home/checkin",
     "/api/muse/hook/home/brief": "/home/brief",
     "/api/muse/hook/broadcast": "/broadcast",
+    "/api/muse/hook/ops/ssh": "/ops/ssh",
+    "/api/muse/hook/ops/lan": "/ops/lan",
+    "/api/muse/hook/photo/control": "/photo/control",
+    "/api/muse/hook/env/weather": "/env/weather",
+    "/api/muse/hook/sys/diag": "/sys/diag",
+    "/api/muse/hook/camera/snap": "/camera/snap",
+    "/api/muse/hook/camera/call": "/camera/call",
+    "/api/muse/hook/mic/listen": "/mic/listen",
+    "/api/muse/hook/converse": "/converse",
+    "/api/muse/hook/tutor/history": "/tutor/history",
+    "/api/muse/hook/monitor/nodes": "/monitor/nodes",
+    "/api/muse/hook/xiaozhi/memory": "/xiaozhi/memory",
+    "/api/muse/hook/proxy/clash": "/proxy/clash",
+    "/api/muse/hook/music/library": "/music/library",
+    "/api/muse/hook/device/sensors": "/device/sensors",
 }
 MAX_INBOX_ITEMS = 50
 MAX_STDIN_BYTES = 65536
-MAX_HTTP_RESP_BYTES = 65536
+MAX_HTTP_RESP_BYTES = 4 * 1024 * 1024
 MAX_SPEAK_CHARS = 195
 _TIME_HHMMSS_RE = re.compile(r"^(\d{1,2}:\d{2}):\d{2}$")
 _CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
@@ -320,11 +335,16 @@ def _post_hook_endpoint(loopback_path: str, payload: dict, timeout: float = 10.0
     st, data = _post_local_json(loopback_path, payload, timeout=timeout)
     if 200 <= st < 300 and data.get("ok"):
         return 0, data
-    out = {"ok": False, "error": str(data.get("error") or f"HTTP {st}")}
+    out = {"ok": False, "error": str(data.get("error") or data.get("message") or data.get("text") or f"HTTP {st}")}
     # Claude r70: keep what Muse needs to recover - the candidates to pick an id from (matches/items/
     # pending), the confirmation request, and partial progress - not only the error text.
-    for k in ("disabled", "forbidden", "permission", "need_confirm", "matches", "items", "pending",
-              "family", "kid", "kid_name", "filled", "done", "busy", "inactive", "deleted", "cancelled"):
+    for k in (
+        "disabled", "forbidden", "permission", "need_confirm", "matches", "items", "pending",
+        "family", "kid", "kid_name", "filled", "done", "busy", "inactive", "deleted", "cancelled",
+        "available_hosts", "allowed_containers", "allowed_scripts", "available_rules",
+        "allowed_services", "available_groups", "shutter_closed", "hw_mic_muted", "mic_on",
+        "day_schedule", "returncode", "stdout", "stderr", "output", "status", "json", "text", "retryable",
+    ):
         if k in data:
             out[k] = data[k]
     return 1, out
@@ -389,6 +409,10 @@ def _cmd_card(params: dict) -> tuple[int, dict]:
             if not isinstance(params[bk], bool):
                 return 1, {"ok": False, "error": f"{bk} must be a boolean"}
             payload[bk] = params[bk]
+    if params.get("actions") is not None:
+        if not isinstance(params["actions"], list):
+            return 1, {"ok": False, "error": "actions must be an array of button objects"}
+        payload["actions"] = params["actions"][:3]
     return _post_hook_endpoint("/api/muse/hook/card", payload, timeout=8.0)
 
 
@@ -811,7 +835,7 @@ def _cmd_broadcast(params: dict) -> tuple[int, dict]:
             if ierr:
                 return 1, {"ok": False, "error": ierr}
             payload[ik] = iv
-    for bk in ("chime", "urgent"):
+    for bk in ("chime", "urgent", "listen"):
         if params.get(bk) is not None:
             if not isinstance(params[bk], bool):
                 return 1, {"ok": False, "error": f"{bk} must be a boolean"}
@@ -821,6 +845,298 @@ def _cmd_broadcast(params: dict) -> tuple[int, dict]:
             return 1, {"ok": False, "error": "who must be a string"}
         payload["who"] = params["who"].strip()[:16]
     return _post_hook_endpoint("/api/muse/hook/broadcast", payload, timeout=12.0)
+
+
+def _cmd_ops_ssh(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("action", 24), ("host", 48), ("target", 48), ("container", 64), ("script", 48), ("command", 300)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    for ik, lo, hi in (("tail", 5, 200), ("timeout", 4, 30)):
+        if params.get(ik) is not None and params.get(ik) != "":
+            iv, ierr = _strict_hook_int(params[ik], lo, hi, ik)
+            if ierr:
+                return 1, {"ok": False, "error": ierr}
+            payload[ik] = iv
+    return _post_hook_endpoint("/api/muse/hook/ops/ssh", payload, timeout=34.0)
+
+
+def _cmd_ops_lan(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("action", 24), ("target", 48), ("rule", 48), ("method", 12), ("path", 300)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    if params.get("query") is not None:
+        if not isinstance(params["query"], dict):
+            return 1, {"ok": False, "error": "query must be an object"}
+        payload["query"] = params["query"]
+    if params.get("headers") is not None:
+        if not isinstance(params["headers"], dict):
+            return 1, {"ok": False, "error": "headers must be an object"}
+        payload["headers"] = params["headers"]
+    if "body" in params and params["body"] is not None:
+        payload["body"] = params["body"]
+    if params.get("timeout") is not None and params.get("timeout") != "":
+        iv, ierr = _strict_hook_int(params["timeout"], 2, 15, "timeout")
+        if ierr:
+            return 1, {"ok": False, "error": ierr}
+        payload["timeout"] = iv
+    return _post_hook_endpoint("/api/muse/hook/ops/lan", payload, timeout=18.0)
+
+
+def _cmd_photo_control(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("action", 24), ("album", 48), ("fit_mode", 16), ("order", 16), ("active_album", 48)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    if params.get("interval") is not None and params.get("interval") != "":
+        iv, ierr = _strict_hook_int(params["interval"], 5, 300, "interval")
+        if ierr:
+            return 1, {"ok": False, "error": ierr}
+        payload["interval"] = iv
+    for bk in ("show_clock", "show_weather", "show_caption", "ken_burns"):
+        if params.get(bk) is not None:
+            if not isinstance(params[bk], bool):
+                return 1, {"ok": False, "error": f"{bk} must be a boolean"}
+            payload[bk] = params[bk]
+    t_out = 30.0 if str(payload.get("action") or "").strip().lower() in ("sync_nas", "sync") else 8.0
+    return _post_hook_endpoint("/api/muse/hook/photo/control", payload, timeout=t_out)
+
+
+def _cmd_env_weather(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("action", 16), ("city", 32), ("station", 32)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    if params.get("days") is not None and params.get("days") != "":
+        iv, ierr = _strict_hook_int(params["days"], 1, 7, "days")
+        if ierr:
+            return 1, {"ok": False, "error": ierr}
+        payload["days"] = iv
+    return _post_hook_endpoint("/api/muse/hook/env/weather", payload, timeout=12.0)
+
+
+def _cmd_sys_diag(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("action", 24), ("target", 32), ("service", 48)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    return _post_hook_endpoint("/api/muse/hook/sys/diag", payload, timeout=24.0)
+
+
+def _cmd_camera_snap(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    if params.get("action") is not None and params.get("action") != "":
+        if not isinstance(params["action"], str):
+            return 1, {"ok": False, "error": "action must be a string"}
+        payload["action"] = params["action"].strip().lower()[:24]
+    for bk in ("include_base64", "show_toast", "with_audio"):
+        if params.get(bk) is not None:
+            if not isinstance(params[bk], bool):
+                return 1, {"ok": False, "error": f"{bk} must be a boolean"}
+            payload[bk] = params[bk]
+    act = str(payload.get("action") or "snap")
+    is_clip = act in ("record_clip", "clip", "video")
+    max_side_hi = 960 if is_clip else (1280 if act == "burst" else 1600)
+    for ik, lo, hi in (("max_side", 320, max_side_hi), ("quality", 55, 95), ("count", 2, 6), ("fps", 4, 12)):
+        if params.get(ik) is not None and params.get(ik) != "":
+            iv, ierr = _strict_hook_int(params[ik], lo, hi, ik)
+            if ierr:
+                return 1, {"ok": False, "error": ierr}
+            payload[ik] = iv
+    for fk, lo_f, hi_f in (("interval_s", 0.35, 2.0), ("duration_s", 2.0, 15.0)):
+        if params.get(fk) is not None and params.get(fk) != "":
+            if isinstance(params[fk], bool):
+                return 1, {"ok": False, "error": f"{fk} must be a number"}
+            try:
+                fv = float(params[fk])
+            except (TypeError, ValueError):
+                return 1, {"ok": False, "error": f"{fk} must be a number"}
+            if not (lo_f <= fv <= hi_f):
+                return 1, {"ok": False, "error": f"{fk} must be between {lo_f} and {hi_f}"}
+            payload[fk] = fv
+    tmo = 52.0 if is_clip else (24.0 if act == "burst" else 16.0)
+    return _post_hook_endpoint("/api/muse/hook/camera/snap", payload, timeout=tmo)
+
+
+def _cmd_camera_call(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("action", 24), ("caller", 16), ("who", 16), ("message", 140)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = _clean_for_display(val)[:cap] if sk == "message" else val.strip()[:cap]
+    if params.get("volume") is not None and params.get("volume") != "":
+        iv, ierr = _strict_hook_int(params["volume"], 45, 100, "volume")
+        if ierr:
+            return 1, {"ok": False, "error": ierr}
+        payload["volume"] = iv
+    if params.get("urgent") is not None:
+        if not isinstance(params["urgent"], bool):
+            return 1, {"ok": False, "error": "urgent must be a boolean"}
+        payload["urgent"] = params["urgent"]
+    return _post_hook_endpoint("/api/muse/hook/camera/call", payload, timeout=12.0)
+
+
+def _cmd_mic_listen(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    if params.get("action") is not None and params.get("action") != "":
+        if not isinstance(params["action"], str):
+            return 1, {"ok": False, "error": "action must be a string"}
+        payload["action"] = params["action"].strip().lower()[:24]
+    act_m = str(payload.get("action") or "record")
+    max_dur = 5.0 if act_m == "level" else 20.0
+    if params.get("duration_s") is not None and params.get("duration_s") != "":
+        if isinstance(params["duration_s"], bool):
+            return 1, {"ok": False, "error": "duration_s must be a number"}
+        try:
+            fv = float(params["duration_s"])
+        except (TypeError, ValueError):
+            return 1, {"ok": False, "error": "duration_s must be a number"}
+        if not (1.0 <= fv <= max_dur):
+            return 1, {"ok": False, "error": f"duration_s must be between 1 and {int(max_dur)}"}
+        payload["duration_s"] = fv
+    for bk in ("include_base64", "show_toast"):
+        if params.get(bk) is not None:
+            if not isinstance(params[bk], bool):
+                return 1, {"ok": False, "error": f"{bk} must be a boolean"}
+            payload[bk] = params[bk]
+    tmo = max(12.0, float(payload.get("duration_s") or 5.0) + 10.0)
+    return _post_hook_endpoint("/api/muse/hook/mic/listen", payload, timeout=tmo)
+
+
+def _cmd_converse(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("opening", 220), ("text", 220), ("who", 16)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = _clean_for_display(val)[:cap] if sk in ("opening", "text") else val.strip()[:cap]
+    if params.get("volume") is not None and params.get("volume") != "":
+        iv, ierr = _strict_hook_int(params["volume"], 40, 100, "volume")
+        if ierr:
+            return 1, {"ok": False, "error": ierr}
+        payload["volume"] = iv
+    for bk in ("auto_listen", "chime", "urgent"):
+        if params.get(bk) is not None:
+            if not isinstance(params[bk], bool):
+                return 1, {"ok": False, "error": f"{bk} must be a boolean"}
+            payload[bk] = params[bk]
+    return _post_hook_endpoint("/api/muse/hook/converse", payload, timeout=12.0)
+
+
+def _cmd_tutor_history(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("action", 24), ("subject", 32), ("query", 80), ("id", 64)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    if params.get("limit") is not None and params.get("limit") != "":
+        iv, ierr = _strict_hook_int(params["limit"], 1, 30, "limit")
+        if ierr:
+            return 1, {"ok": False, "error": ierr}
+        payload["limit"] = iv
+    if params.get("only_ungraduated") is not None:
+        if not isinstance(params["only_ungraduated"], bool):
+            return 1, {"ok": False, "error": "only_ungraduated must be a boolean"}
+        payload["only_ungraduated"] = params["only_ungraduated"]
+    return _post_hook_endpoint("/api/muse/hook/tutor/history", payload, timeout=8.0)
+
+
+def _cmd_monitor_nodes(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("action", 24), ("node", 64), ("name", 64)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    if params.get("include_latency") is not None:
+        if not isinstance(params["include_latency"], bool):
+            return 1, {"ok": False, "error": "include_latency must be a boolean"}
+        payload["include_latency"] = params["include_latency"]
+    return _post_hook_endpoint("/api/muse/hook/monitor/nodes", payload, timeout=10.0)
+
+
+def _cmd_xiaozhi_memory(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("action", 24), ("device", 64), ("model", 64), ("query", 120), ("note", 500), ("summary", 4000), ("text", 4000)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    if params.get("limit") is not None and params.get("limit") != "":
+        iv, ierr = _strict_hook_int(params["limit"], 1, 60, "limit")
+        if ierr:
+            return 1, {"ok": False, "error": ierr}
+        payload["limit"] = iv
+    if params.get("clear") is not None:
+        if not isinstance(params["clear"], bool):
+            return 1, {"ok": False, "error": "clear must be a boolean"}
+        payload["clear"] = params["clear"]
+    return _post_hook_endpoint("/api/muse/hook/xiaozhi/memory", payload, timeout=10.0)
+
+
+def _cmd_proxy_clash(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("action", 24), ("group", 120), ("node", 160), ("keyword", 64), ("mode", 16)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    if params.get("timeout_ms") is not None and params.get("timeout_ms") != "":
+        iv, ierr = _strict_hook_int(params["timeout_ms"], 1000, 6000, "timeout_ms")
+        if ierr:
+            return 1, {"ok": False, "error": ierr}
+        payload["timeout_ms"] = iv
+    tmo = 25.0 if str(payload.get("action") or "").lower() == "delay" else 12.0
+    return _post_hook_endpoint("/api/muse/hook/proxy/clash", payload, timeout=tmo)
+
+
+def _cmd_music_library(params: dict) -> tuple[int, dict]:
+    payload: dict[str, object] = {}
+    for sk, cap in (("action", 24), ("query", 120), ("source", 24), ("id", 128), ("name", 80)):
+        val = params.get(sk)
+        if val is not None and val != "":
+            if not isinstance(val, str):
+                return 1, {"ok": False, "error": f"{sk} must be a string"}
+            payload[sk] = val.strip()[:cap]
+    for ik, lo, hi in (("limit", 1, 20), ("index", 0, 29)):
+        if params.get(ik) is not None and params.get(ik) != "":
+            iv, ierr = _strict_hook_int(params[ik], lo, hi, ik)
+            if ierr:
+                return 1, {"ok": False, "error": ierr}
+            payload[ik] = iv
+    if params.get("open_ui") is not None:
+        if not isinstance(params["open_ui"], bool):
+            return 1, {"ok": False, "error": "open_ui must be a boolean"}
+        payload["open_ui"] = params["open_ui"]
+    return _post_hook_endpoint("/api/muse/hook/music/library", payload, timeout=14.0)
+
+
+def _cmd_device_sensors(params: dict) -> tuple[int, dict]:
+    return _post_hook_endpoint("/api/muse/hook/device/sensors", {}, timeout=8.0)
 
 
 _SUBCMDS = {
@@ -839,6 +1155,21 @@ _SUBCMDS = {
     "home_schedule": _cmd_home_schedule,
     "home_checkin": _cmd_home_checkin,
     "home_brief": _cmd_home_brief,
+    "ops_ssh": _cmd_ops_ssh,
+    "ops_lan": _cmd_ops_lan,
+    "photo_control": _cmd_photo_control,
+    "env_weather": _cmd_env_weather,
+    "sys_diag": _cmd_sys_diag,
+    "camera_snap": _cmd_camera_snap,
+    "camera_call": _cmd_camera_call,
+    "mic_listen": _cmd_mic_listen,
+    "converse": _cmd_converse,
+    "tutor_history": _cmd_tutor_history,
+    "monitor_nodes": _cmd_monitor_nodes,
+    "xiaozhi_memory": _cmd_xiaozhi_memory,
+    "proxy_clash": _cmd_proxy_clash,
+    "music_library": _cmd_music_library,
+    "device_sensors": _cmd_device_sensors,
 }
 
 

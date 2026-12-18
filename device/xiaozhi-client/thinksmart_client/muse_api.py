@@ -60,6 +60,17 @@ MAX_SPEAK_CHARS = 195
 MAX_STREAM_CHARS = 32768
 WATCH_TIMEOUT_S = 600.0
 PROBE_TTL_S = 2.5
+MUSE_TTS_TAGS: tuple[str, ...] = (
+    'muse_replay',
+    'muse_reply',
+    'muse_done',
+    'muse-done',
+    'muse-notify',
+    'muse-card',
+    'muse-broadcast',
+    'muse-converse',
+    'muse-videocall',
+)
 
 _CODE_BLOCK_RE = re.compile(r'```[\s\S]*?```')
 _UNCLOSED_CODE_RE = re.compile(r'```[\s\S]*$')
@@ -448,6 +459,69 @@ def upsert_inbox_reply(entry: dict, path: Path | None = None) -> dict | None:
     return res[0] if res else None
 
 
+def find_inbox_card(card_id: str, path: Path | None = None) -> dict | None:
+    cid = str(card_id or '').strip()
+    if not cid:
+        return None
+    for it in reversed(read_inbox(path)):
+        if str(it.get('id') or '') == cid and isinstance(it.get('card'), dict):
+            return it
+    return None
+
+
+def mark_inbox_card_action(
+    card_id: str,
+    action_id: str,
+    label: str,
+    ok: bool,
+    message: str = '',
+    path: Path | None = None,
+) -> dict | None:
+    """Atomically record which interactive button the user clicked on a Muse intel card."""
+    cid = str(card_id or '').strip()
+    if not cid:
+        return None
+    p = path or inbox_path()
+    with _INBOX_LOCK:
+        try:
+            if not p.parent.is_dir() or os.path.islink(p.parent) or os.path.islink(p):
+                return None
+            lfd = _open_inbox_lock(p.parent)
+            if lfd is None:
+                return None
+            try:
+                fcntl.flock(lfd, fcntl.LOCK_EX)
+                items = _read_inbox_unlocked(p, strict_os=True)
+                updated_item = None
+                for idx in range(len(items) - 1, -1, -1):
+                    it = items[idx]
+                    if str(it.get('id') or '') == cid and isinstance(it.get('card'), dict):
+                        card = dict(it['card'])
+                        card['action_taken'] = {
+                            'id': str(action_id)[:32],
+                            'label': str(label)[:24],
+                            'ok': bool(ok),
+                            'at': int(time.time()),
+                            'message': str(message or '')[:160],
+                        }
+                        it2 = dict(it)
+                        it2['card'] = card
+                        items[idx] = it2
+                        updated_item = it2
+                        break
+                if updated_item is not None:
+                    _write_inbox_items(items, p)
+                return updated_item
+            finally:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lfd, fcntl.LOCK_UN)
+                with contextlib.suppress(OSError):
+                    os.close(lfd)
+        except OSError as exc:
+            log.warning('unable to update muse card action %s: %s', cid, exc)
+            return None
+
+
 def sock_path() -> str:
     return (os.environ.get('THINKSMART_MUSE_SOCK') or DEFAULT_SOCK_PATH).strip() or DEFAULT_SOCK_PATH
 
@@ -833,6 +907,22 @@ def _track_speak_task(coro) -> asyncio.Task:
     task = asyncio.create_task(coro)
     _SPEAK_TASKS.append(task)
     task.add_done_callback(lambda t: _on_task_done(_SPEAK_TASKS, t))
+    return task
+
+
+def track_bg_task(coro) -> asyncio.Task:
+    """Create and register a fire-and-forget Muse background task so cancel_all_tasks cancels it."""
+    task = asyncio.create_task(coro)
+    _BG_SEND_TASKS.add(task)
+
+    def _on_bg_done(t: asyncio.Task) -> None:
+        _BG_SEND_TASKS.discard(t)
+        if not t.cancelled():
+            exc = t.exception()
+            if exc is not None:
+                log.debug('muse background task failed: %s', exc)
+
+    task.add_done_callback(_on_bg_done)
     return task
 
 
@@ -1369,7 +1459,7 @@ async def replay_message(client, *, text: str = '', item_id: str = '') -> tuple[
     my_gen = _REPLAY_GEN
     cancel_fn = getattr(client, 'cancel_internal_say', None)
     if callable(cancel_fn):
-        for mtag in ('muse_replay', 'muse_reply', 'muse_done', 'muse-done', 'muse-notify', 'muse-card'):
+        for mtag in MUSE_TTS_TAGS:
             with contextlib.suppress(Exception):
                 cancel_fn(mtag)
 

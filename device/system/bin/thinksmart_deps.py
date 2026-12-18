@@ -59,6 +59,21 @@ STUDY_LOCAL_MAX_UNPACK_BYTES = 450 * 1024 * 1024
 STUDY_LOCAL_MAX_FILES = 15000
 STUDY_LOCAL_JOB_UNIT = 'thinksmart-study-local-job.service'
 STUDY_LOCAL_STATE_FILE = 'study-local-install-state.json'
+WAKE_ASR_VERIFY_DIR = '/opt/thinksmart/client/1.0.0-self/models/asr-verify'
+WAKE_ASR_VERIFY_CODE_FILE = '/opt/thinksmart/client/1.0.0-self/thinksmart_client/wake_asr.py'
+WAKE_ASR_VERIFY_URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-paraformer-zh-small-2024-03-09.tar.bz2'
+WAKE_ASR_VERIFY_MODEL_SHA256 = '3ef6c19369b912f7caf3cef8e545c5ccd1a33d9d7ec792a46668dc41c4b229ec'
+WAKE_ASR_VERIFY_TOKENS_SHA256 = '4b2d964e18b9cf139b473003b6698fb2ed9a2a5ec55b93daa677b28f578897aa'
+WAKE_ASR_VERIFY_MAX_TAR_BYTES = 110 * 1024 * 1024
+WAKE_ASR_VERIFY_MIN_FREE_BYTES = 220 * 1024 * 1024
+WAKE_ASR_VERIFY_README = (
+    '# asr-verify (r87/r88)\n\n'
+    'Second look at 你好缪斯 / 你好小智 on this device (thinksmart_client/wake_asr.py). Audio never leaves the device.\n\n'
+    'Model: sherpa-onnx-paraformer-zh-small-2024-03-09 (model.int8.onnx, tokens.txt).\n'
+    f'Download: {WAKE_ASR_VERIFY_URL}\n'
+    f'sha256 model.int8.onnx {WAKE_ASR_VERIFY_MODEL_SHA256}\n'
+    f'sha256 tokens.txt      {WAKE_ASR_VERIFY_TOKENS_SHA256}\n'
+)
 METACUBEXD_TAR_URL = 'https://github.com/MetaCubeX/metacubexd/releases/latest/download/compressed-dist.tgz'
 COUNTRY_MMDB_URL = 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/country.mmdb'
 GEOSITE_DAT_URL = 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat'
@@ -812,6 +827,21 @@ def collect_deps_check(
         'repairable': False,
         'optional': True,
     })
+    wake_asr_dir = _resolve_path(WAKE_ASR_VERIFY_DIR, root_prefix)
+    wake_asr_code_ok = _resolve_path(WAKE_ASR_VERIFY_CODE_FILE, root_prefix).is_file()
+    wake_asr_ok = (wake_asr_dir / 'model.int8.onnx').is_file() and (wake_asr_dir / 'tokens.txt').is_file()
+    opt_items.append({
+        'id': 'model:wake-asr-verify',
+        'name': '离线唤醒复核模型 (Paraformer-zh-small)',
+        'desc': (
+            '本地高精度二次校验已就绪（79 MB，大幅降低误唤醒并增强远场识别）'
+            if wake_asr_ok
+            else '未安装（约 74 MB，点上方「一键补齐」可从官方 GitHub Release 自动下载并校验）'
+        ),
+        'ok': wake_asr_ok,
+        'repairable': bool(wake_asr_code_ok and not wake_asr_ok),
+        'optional': True,
+    })
     vad_ok = _resolve_path(
         '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/models/snakers4_silero-vad/src/silero_vad/data/silero_vad.onnx',
         root_prefix,
@@ -915,6 +945,137 @@ def _parse_sha256sums(text: str) -> dict[str, str]:
         elif len(parts) == 1 and _SHA256_RE.fullmatch(parts[0]) and '' not in out:
             out[''] = parts[0].lower()
     return out
+
+
+def ensure_wake_asr_verify_model(
+    *,
+    proxy_routes: list[str] | None = None,
+    root_prefix: str = '',
+    download_fn=download_trusted_https,
+    run_cmd_fn=_run_cmd,
+    euid: int | None = None,
+    restart_client: bool = True,
+    progress_cb=None,
+    min_free_bytes: int = WAKE_ASR_VERIFY_MIN_FREE_BYTES,
+    expected_model_sha256: str = WAKE_ASR_VERIFY_MODEL_SHA256,
+    expected_tokens_sha256: str = WAKE_ASR_VERIFY_TOKENS_SHA256,
+) -> tuple[bool, bool, str]:
+    """Download, SHA256-verify, and atomically install Paraformer-zh-small int8 to models/asr-verify.
+
+    Returns (ok, installed_now, message). Always removes downloaded temp archive immediately.
+    """
+    dst_dir = _resolve_path(WAKE_ASR_VERIFY_DIR, root_prefix)
+    cur_euid = os.geteuid() if euid is None else int(euid)
+    if (dst_dir / 'model.int8.onnx').is_file() and (dst_dir / 'tokens.txt').is_file():
+        return True, False, '离线唤醒复核模型已就绪'
+    if os.path.islink(dst_dir):
+        return False, False, f'拒绝写入符号链接目录: {dst_dir}'
+
+    probe_p = dst_dir
+    while not probe_p.exists() and probe_p != probe_p.parent:
+        probe_p = probe_p.parent
+    try:
+        free_b = shutil.disk_usage(str(probe_p)).free
+    except OSError:
+        free_b = None
+    if free_b is not None and free_b < int(min_free_bytes):
+        need_mb = int(min_free_bytes) // (1024 * 1024)
+        free_mb = free_b // (1024 * 1024)
+        return False, False, f'可用磁盘空间不足 {need_mb} MB（当前约 {free_mb} MB），已跳过离线唤醒复核模型下载'
+
+    routes = list(proxy_routes) if proxy_routes is not None else resolve_proxy_routes('')
+    models_parent = dst_dir.parent
+    models_parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.ts-wake-asr-', dir=str(models_parent)) as td:
+        td_p = Path(td)
+        dl_tar = td_p / 'paraformer.tar.bz2'
+        dl_kw: dict[str, object] = {
+            'max_bytes': WAKE_ASR_VERIFY_MAX_TAR_BYTES,
+            'dest_file': dl_tar,
+            'proxy_routes': routes,
+            'timeout': 30,
+            'total_timeout': 360,
+        }
+        if download_fn is download_trusted_https and progress_cb is not None:
+            dl_kw['progress_cb'] = progress_cb
+        try:
+            res_bytes = download_fn(WAKE_ASR_VERIFY_URL, **dl_kw)
+            if not dl_tar.is_file() and isinstance(res_bytes, (bytes, bytearray)) and res_bytes:
+                dl_tar.write_bytes(res_bytes)
+        except Exception as exc:
+            return False, False, f'下载离线唤醒复核模型失败: {redact_secrets(exc)[:140]}'
+        if not dl_tar.is_file() or dl_tar.stat().st_size < 16:
+            return False, False, '下载离线唤醒复核模型结果为空'
+
+        want_files: dict[str, tuple[int, str]] = {
+            'model.int8.onnx': (95 * 1024 * 1024, expected_model_sha256.lower()),
+            'tokens.txt': (2 * 1024 * 1024, expected_tokens_sha256.lower()),
+        }
+        extracted: dict[str, Path] = {}
+        try:
+            with tarfile.open(dl_tar, mode='r:*') as tf:
+                for member in tf.getmembers():
+                    if not member.isfile() or member.issym() or member.islnk():
+                        continue
+                    bn = posixpath.basename(member.name.replace('\\', '/'))
+                    if bn not in want_files or bn in extracted:
+                        continue
+                    cap_b, want_sha = want_files[bn]
+                    if member.size <= 0 or member.size > cap_b:
+                        return False, False, f'{bn} 体积异常（{member.size} 字节），已中止安装'
+                    src_f = tf.extractfile(member)
+                    if src_f is None:
+                        continue
+                    out_p = td_p / bn
+                    h_sha = hashlib.sha256()
+                    total_w = 0
+                    with src_f, open(out_p, 'wb') as wf:
+                        while True:
+                            chunk = src_f.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            total_w += len(chunk)
+                            if total_w > cap_b:
+                                return False, False, f'{bn} 解压体积超出上限，已中止安装'
+                            h_sha.update(chunk)
+                            wf.write(chunk)
+                    got_sha = h_sha.hexdigest().lower()
+                    if want_sha and got_sha != want_sha:
+                        return False, False, f'{bn} SHA256 校验不匹配（got {got_sha[:12]}），已拒绝写入'
+                    extracted[bn] = out_p
+                    if len(extracted) == len(want_files):
+                        break
+        except (tarfile.TarError, OSError, EOFError) as exc:
+            return False, False, f'解压离线唤醒复核模型失败: {redact_secrets(exc)[:140]}'
+        finally:
+            with contextlib.suppress(OSError):
+                dl_tar.unlink()
+
+        if len(extracted) != len(want_files):
+            missing_f = ', '.join(sorted(set(want_files) - set(extracted)))
+            return False, False, f'压缩包缺少模型文件: {missing_f}'
+
+        dst_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+        for bn, src_p in extracted.items():
+            final_p = dst_dir / bn
+            if os.path.islink(final_p):
+                return False, False, f'拒绝覆盖符号链接: {final_p}'
+            os.chmod(src_p, 0o644)
+            if os.name == 'posix' and cur_euid == 0:
+                with contextlib.suppress(OSError):
+                    os.lchown(src_p, 0, 0)
+            os.replace(src_p, final_p)
+        _atomic_write_text(dst_dir / 'README.md', WAKE_ASR_VERIFY_README, mode=0o644)
+        if os.name == 'posix' and cur_euid == 0:
+            with contextlib.suppress(OSError):
+                os.lchown(dst_dir / 'README.md', 0, 0)
+                os.chown(dst_dir, 0, 0)
+
+    if restart_client and not root_prefix and cur_euid == 0 and not os.path.exists('/run/user/1000/intercom-call-active'):
+        sc_bin = _find_tool('systemctl')
+        if sc_bin:
+            run_cmd_fn([sc_bin, 'try-restart', 'thinksmart-client.service'], timeout=25.0)
+    return True, True, '已安装并校验离线唤醒复核模型 (Paraformer-zh-small)'
 
 
 def _installed_repo_ref(state_dir: Path) -> str:
@@ -1248,6 +1409,39 @@ def run_deps_repair(
                     ldcfg = _find_tool('ldconfig')
                     if ldcfg:
                         run_cmd_fn([ldcfg], timeout=10.0)
+
+        wake_asr_dir = _resolve_path(WAKE_ASR_VERIFY_DIR, root_prefix)
+        wake_asr_code_ok = _resolve_path(WAKE_ASR_VERIFY_CODE_FILE, root_prefix).is_file()
+        wake_asr_ok = (wake_asr_dir / 'model.int8.onnx').is_file() and (wake_asr_dir / 'tokens.txt').is_file()
+        if wake_asr_code_ok and not wake_asr_ok and (cur_euid == 0 or root_prefix):
+            _step('wake_asr', 84, '正在下载并校验离线唤醒复核模型 (Paraformer-zh-small, ~74 MB)…')
+            last_wa_pct = [84, 0.0]
+
+            def _on_wa_prog(done_b: int, tot_b: int) -> None:
+                denom = tot_b if tot_b > 0 else 77920048
+                frac = min(1.0, done_b / denom) if denom > 0 else 0.3
+                pct = min(90, 84 + int(round(frac * 6)))
+                now_t = time.monotonic()
+                if pct == last_wa_pct[0] and (now_t - last_wa_pct[1]) < 4.0:
+                    return
+                last_wa_pct[0] = pct
+                last_wa_pct[1] = now_t
+                done_mb = done_b / (1024 * 1024)
+                _step('wake_asr', pct, f'正在下载离线唤醒复核模型（{done_mb:.1f} MB / 74.3 MB）…')
+
+            ok_wa, inst_wa, msg_wa = ensure_wake_asr_verify_model(
+                proxy_routes=routes,
+                root_prefix=root_prefix,
+                download_fn=download_fn,
+                run_cmd_fn=run_cmd_fn,
+                euid=cur_euid,
+                restart_client=True,
+                progress_cb=_on_wa_prog,
+            )
+            if inst_wa:
+                repaired.append('wake-asr-verify')
+            elif not ok_wa and '可用磁盘空间不足' not in msg_wa:
+                _add_err('wake_asr', msg_wa)
 
         _step('sockets', 92, '正在检查系统控制套接字状态…')
         sc_bin = _find_tool('systemctl')

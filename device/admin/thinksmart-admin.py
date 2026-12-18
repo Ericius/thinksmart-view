@@ -103,6 +103,10 @@ try:
     import thinksmart_muse_policy as _ts_muse_policy
 except Exception:
     _ts_muse_policy = None
+try:
+    import thinksmart_muse_ops as _ts_muse_ops
+except Exception:
+    _ts_muse_ops = None
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s admin: %(message)s')
 log = logging.getLogger('admin')
@@ -5683,6 +5687,7 @@ class Admin:
                     'city': home_city,
                     'extra_cities': extra_cities,
                     'configured': bool(qw_host and (qw_set or _has_valid_qweather_jwt())),
+                    'free_fallback': True,
                 },
                 'web_search': {
                     'enabled': 'web_search' in eff_funcs,
@@ -5877,7 +5882,8 @@ class Admin:
                 'llm_ok': llm_ok,
                 'tts_label': tts_map.get(sel_tts, sel_tts),
                 'asr_label': asr_map.get(sel_asr, sel_asr),
-                'weather_ok': apis_out['qweather']['configured'],
+                'weather_ok': bool(apis_out['qweather']['configured'] or apis_out['qweather'].get('free_fallback')),
+                'qweather_configured': apis_out['qweather']['configured'],
                 'weather_city': home_city,
                 'search_count': sum(1 for x in (ws_k_set, mt_set, am_set) if x),
                 'failover_ok': bool(failover_out['doubao']['configured'] or failover_out['deepseek']['configured']),
@@ -7782,10 +7788,17 @@ class Admin:
                     old_ids = hcfg.get('city_ids') if isinstance(hcfg.get('city_ids'), dict) else {}
                     kept_names = {city, *hcfg['extra_cities']}
                     prev_names = {prev_city, *prev_extras}
+                    # Prune cross-provider city_ids whenever QWeather is enabled or cleared
+                    _, next_merged = load_hub_configs()
+                    next_gw = (next_merged.get('plugins') or {}).get('get_weather') or {}
+                    next_qw_h = normalize_qweather_host(clean_text_val(next_gw.get('api_host')))
+                    next_qw_k = '' if is_placeholder_secret(next_gw.get('api_key')) else str(next_gw.get('api_key') or '').strip()
+                    next_qw_ok = bool(next_qw_h and (next_qw_k or _has_valid_qweather_jwt()))
                     if old_ids:
                         cleaned_ids = {
                             k: v for k, v in old_ids.items()
                             if k in kept_names and k in prev_names
+                            and (not str(v).startswith('OM') if next_qw_ok else str(v).startswith('OM'))
                         }
                         if cleaned_ids:
                             hcfg['city_ids'] = cleaned_ids
@@ -7805,10 +7818,11 @@ class Admin:
 
         await asyncio.get_running_loop().run_in_executor(None, _write)
         with contextlib.suppress(Exception):
-            async with self.sess.get(
-                HOME_API + '/api/home/weather/detail?force=1',
+            async with self.sess.post(
+                HOME_API + '/api/home/weather/invalidate',
+                json={},
                 headers={'Host': urllib.parse.urlsplit(HOME_API).netloc or '127.0.0.1:8095'},
-                timeout=aiohttp.ClientTimeout(total=4),
+                timeout=aiohttp.ClientTimeout(total=3),
             ) as resp:
                 await resp.read()
         note = await self._notify_hub_reload(['Intent'])
@@ -8169,6 +8183,15 @@ class Admin:
                 **(await self._full_settings()),
             )
 
+        if isinstance(d.get('qweather_jwt'), dict):
+            with contextlib.suppress(Exception):
+                async with self.sess.post(
+                    HOME_API + '/api/home/weather/invalidate',
+                    json={},
+                    headers={'Host': urllib.parse.urlsplit(HOME_API).netloc or '127.0.0.1:8095'},
+                    timeout=aiohttp.ClientTimeout(total=3),
+                ) as resp:
+                    await resp.read()
         snap = await self._full_settings()
         ok_flag = bool(rj.get('ok'))
         note_s = str(rj.get('note') or ('配置已更新' if ok_flag else '部分线路实测未通过，请查看详情'))[:140]
@@ -9338,7 +9361,8 @@ class Admin:
         if kind == 'qweather':
             gw = (merged.get('plugins') or {}).get('get_weather') or {}
             saved_h = normalize_qweather_host(clean_text_val(gw.get('api_host')))
-            host = normalize_qweather_host(d.get('api_host') or saved_h)
+            raw_h = d['api_host'] if 'api_host' in d else saved_h
+            host = normalize_qweather_host(raw_h)
             if not host:
                 raise ApiError('请填写和风天气 API Host')
             typed_key = str(d.get('api_key') or '').strip()
@@ -9429,6 +9453,7 @@ class Admin:
             loc_hit = None
             last_om_err = None
             for cand_p in prx_list:
+                got_200 = False
                 for qc in q_cands:
                     try:
                         async with self.sess.get(
@@ -9441,6 +9466,8 @@ class Admin:
                             if rg.status != 200:
                                 last_om_err = ApiError(f'地理编码返回 HTTP {rg.status}', 502)
                                 continue
+                            got_200 = True
+                            last_om_err = None
                             gj = json.loads((await read_resp_bounded(rg, 131072)).decode('utf-8', errors='replace'))
                             res_l = gj.get('results') if isinstance(gj, dict) and isinstance(gj.get('results'), list) else []
                             if res_l and isinstance(res_l[0], dict):
@@ -9448,7 +9475,7 @@ class Admin:
                                 break
                     except Exception as ex_g:
                         last_om_err = ex_g
-                if loc_hit:
+                if loc_hit or got_200:
                     break
             if not loc_hit:
                 if isinstance(last_om_err, ApiError):
@@ -9482,7 +9509,8 @@ class Admin:
                     w_desc = _WMO_WEATHER_ZH.get(_int_or(cur_w.get('weather_code'), -1, -1, 99), '实时天气')
                     temp_v = cur_w.get('temperature_2m', '')
                     hum_v = cur_w.get('relative_humidity_2m', '')
-                    return jok(ms=ms, message=f"语音免 Key 天气可用 · {loc_nm}：{w_desc} {temp_v}°C · 湿度 {hum_v}%（{ms} ms）")
+                    prx_tag = ' · 经本机代理' if used_prx else ''
+                    return jok(ms=ms, message=f"免 Key 天气可用（大屏与语音通用{prx_tag}）· {loc_nm}：{w_desc} {temp_v}°C · 湿度 {hum_v}%（{ms} ms）")
             except ApiError:
                 raise
             except Exception as e:
@@ -10123,17 +10151,18 @@ class Admin:
 BACKUP_FORMAT = 'thinksmart-backup-v1'
 MAX_BACKUP_IMPORT_BYTES = 32 * 1024 * 1024
 MAX_BACKUP_UNPACK_BYTES = 64 * 1024 * 1024
-MAX_BACKUP_MEMBERS = 64
+MAX_BACKUP_MEMBERS = 96
 MAX_BACKUP_DB_BYTES = 16 * 1024 * 1024
 _SANITIZE_KEYS = frozenset({
     'api_key', 'access_token', 'refresh_token', 'secret_key', 'personal_access_token', 'token',
-    'password_hash', 'auth_key', 'authorization', 'qweather_key', 'jwt', 'secret',
+    'password_hash', 'auth_key', 'authorization', 'auth_header_value', 'qweather_key', 'jwt', 'secret',
     'metaso_key', 'amap_key', 'app_id', 'appid', 'api_secret',
     'cookie', 'cookies', 'cookies_str', 'uin', 'user_profile', 'userid', 'nickname', 'avatarurl',
     'musickey', 'pskey', 'p_skey', 'qm_keyst',
     'psrf_qqrefresh_token', 'psrf_qqopenid', 'x-api-key',
     'mobile_entry_url', 'vps_url', 'wan_url', 'nezha_host',
 })
+_BACKUP_MUSE_HOST_KEY_ARC_RE = re.compile(r'^client/muse_ops_keys/host_([a-zA-Z0-9][a-zA-Z0-9._-]{0,31})\.key$')
 _BACKUP_URL_CREDS_RE = re.compile(r'((?:https?|wss?)://)[^/\s@]+@([^\s/\'"<>)\]]+)', re.I)
 
 
@@ -10282,6 +10311,14 @@ def _backup_specs() -> list[dict]:
          'src': CLIENT_ALARMS_PATH, 'target': CLIENT_ALARMS_PATH, 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
         {'arc': 'client/muse_policy.json', 'module': 'client', 'label': 'Muse 权限与主动汇报策略',
          'src': CLIENT_CFG.parent / 'muse_policy.json', 'target': CLIENT_CFG.parent / 'muse_policy.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
+        {'arc': 'client/muse_ops.json', 'module': 'client', 'label': 'Muse 运维 SSH 与局域网白名单',
+         'src': CLIENT_CFG.parent / 'muse_ops.json', 'target': CLIENT_CFG.parent / 'muse_ops.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
+        {'arc': 'client/muse_ops.json', 'module': 'client', 'label': 'Muse 运维 SSH 与局域网白名单',
+         'src': CLIENT_CFG.parent / 'muse_ops.json', 'target': CLIENT_CFG.parent / 'muse_ops.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
+        {'arc': 'client/muse_ops_keys/default_ed25519', 'module': 'client', 'label': 'Muse 本机专属 SSH 私钥',
+         'src': CLIENT_CFG.parent / 'muse_ops_keys' / 'default_ed25519', 'target': CLIENT_CFG.parent / 'muse_ops_keys' / 'default_ed25519', 'mode': 0o600, 'kind': 'raw', 'scopes': ('full',)},
+        {'arc': 'client/muse_ops_keys/default_ed25519.pub', 'module': 'client', 'label': 'Muse 本机专属 SSH 公钥',
+         'src': CLIENT_CFG.parent / 'muse_ops_keys' / 'default_ed25519.pub', 'target': CLIENT_CFG.parent / 'muse_ops_keys' / 'default_ed25519.pub', 'mode': 0o644, 'kind': 'raw', 'scopes': ('full',)},
         {'arc': 'home/config.json', 'module': 'home', 'label': '主页与城市设置',
          'src': HOME_STATE / 'config.json', 'target': HOME_STATE / 'config.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
         {'arc': 'home/config.json', 'module': 'home', 'label': '主页与城市设置',
@@ -10351,6 +10388,16 @@ def _backup_specs() -> list[dict]:
         {'arc': 'monitor/traffic_ledger.json', 'module': 'monitor', 'label': '月流量统计账本',
          'src': MONITOR_STATE / 'traffic_ledger.json', 'target': MONITOR_STATE / 'traffic_ledger.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
     ]
+    ops_kdir = CLIENT_CFG.parent / 'muse_ops_keys'
+    if ops_kdir.is_dir() and not ops_kdir.is_symlink():
+        with contextlib.suppress(OSError):
+            for kp in sorted(ops_kdir.glob('host_*.key'))[:16]:
+                arc_k = f'client/muse_ops_keys/{kp.name}'
+                if _BACKUP_MUSE_HOST_KEY_ARC_RE.fullmatch(arc_k) and _safe_is_regular(kp):
+                    specs.append({
+                        'arc': arc_k, 'module': 'client', 'label': f'Muse SSH 主机独立私钥 ({kp.stem})',
+                        'src': kp, 'target': kp, 'mode': 0o600, 'kind': 'raw', 'scopes': ('full',),
+                    })
     return specs
 
 
@@ -10527,6 +10574,14 @@ def _atomic_write_target(target: Path, data: bytes, mode: int) -> None:
         if anc.is_symlink():
             raise ApiError(f'拒绝写入符号链接目录：{anc.name}', 409)
     target.parent.mkdir(mode=0o700 if mode == 0o600 else 0o755, parents=True, exist_ok=True)
+    ubuntu_ids: tuple[int, int] | None = None
+    if hasattr(os, 'geteuid') and os.geteuid() == 0 and str(target).startswith('/home/ubuntu/'):
+        with contextlib.suppress(ImportError, KeyError, OSError):
+            import pwd
+            _pw = pwd.getpwnam('ubuntu')
+            ubuntu_ids = (_pw.pw_uid, _pw.pw_gid)
+            if str(target.parent).startswith('/home/ubuntu/') and not target.parent.is_symlink():
+                os.chown(target.parent, ubuntu_ids[0], ubuntu_ids[1], follow_symlinks=False)
     tmp = target.with_name(f'.{target.name}.{secrets.token_hex(4)}.restore.tmp')
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), mode)
     try:
@@ -10535,9 +10590,15 @@ def _atomic_write_target(target: Path, data: bytes, mode: int) -> None:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
+        if ubuntu_ids is not None:
+            with contextlib.suppress(OSError):
+                os.chown(tmp, ubuntu_ids[0], ubuntu_ids[1], follow_symlinks=False)
         if target.is_symlink():
             raise ApiError(f'拒绝覆盖符号链接目标：{target.name}', 409)
         os.replace(tmp, target)
+        if ubuntu_ids is not None:
+            with contextlib.suppress(OSError):
+                os.chown(target, ubuntu_ids[0], ubuntu_ids[1], follow_symlinks=False)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -10620,11 +10681,17 @@ def inspect_backup_archive(raw_bytes: bytes) -> tuple[dict, dict[str, bytes]]:
 
     allow = {sp['arc']: sp for sp in _backup_specs() if mode in sp['scopes']}
     listed_arcs = set()
+    host_key_cnt = 0
     for ent in files:
         if not isinstance(ent, dict):
             raise ApiError('备份清单条目格式错误', 400)
         arc = str(ent.get('arc') or '')
-        if arc not in allow:
+        is_host_key = bool(mode == 'full' and _BACKUP_MUSE_HOST_KEY_ARC_RE.fullmatch(arc))
+        if is_host_key:
+            host_key_cnt += 1
+            if host_key_cnt > 16:
+                raise ApiError('备份包含的独立 SSH 私钥数量超过上限（16 个）', 400)
+        if arc not in allow and not is_host_key:
             raise ApiError(f'备份包含未授权的目标路径：{arc[:80]}', 400)
         if arc in listed_arcs:
             raise ApiError(f'备份清单条目重复：{arc}', 400)
@@ -10681,7 +10748,17 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
     prepared: list[tuple[dict, bytes]] = []
     for ent in manifest['files']:
         arc = ent['arc']
-        sp = allow[arc]
+        sp = allow.get(arc)
+        if sp is None and mode == 'full':
+            m_hk = _BACKUP_MUSE_HOST_KEY_ARC_RE.fullmatch(arc)
+            if m_hk:
+                dst_hk = CLIENT_CFG.parent / 'muse_ops_keys' / f'host_{m_hk.group(1)}.key'
+                sp = {
+                    'arc': arc, 'module': 'client', 'label': f'Muse SSH 主机独立私钥 (host_{m_hk.group(1)})',
+                    'src': dst_hk, 'target': dst_hk, 'mode': 0o600, 'kind': 'raw', 'scopes': ('full',),
+                }
+        if sp is None:
+            raise ApiError(f'备份包含未授权的目标路径：{arc[:80]}', 400)
         data = extracted[arc]
         kind = sp['kind']
         target: Path = sp['target']
@@ -10690,10 +10767,15 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                 parsed = json.loads(data.decode('utf-8'))
             except (UnicodeDecodeError, ValueError):
                 raise ApiError(f'JSON 内容损坏：{arc}', 400)
+            if arc in ('client/muse_policy.json', 'client/muse_ops.json') and not isinstance(parsed, dict):
+                raise ApiError(f'JSON 顶层格式无效（需为对象）：{arc}', 400)
+            if arc == 'client/muse_ops.json' and parsed.get('lan_rules') is not None and not isinstance(parsed.get('lan_rules'), list):
+                raise ApiError('client/muse_ops.json 的 lan_rules 格式无效（需为列表）', 400)
             json_dirty = False
             if preserve_secrets and kind == 'json_sanitized' and _safe_is_regular(target):
                 old_obj = read_json(target, None)
                 if isinstance(parsed, dict) and isinstance(old_obj, dict):
+                    raw_parsed_copy = json.loads(data.decode('utf-8')) if arc == 'client/muse_ops.json' else None
                     parsed = _merge_keep_secrets(parsed, old_obj)
                     if arc == 'qqmusic/config.json':
                         for _sk in ('subsonic', 'fnmusic', 'smb'):
@@ -10706,6 +10788,35 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                                     p_sub['subsonic_password'] = ''
                                     if p_key[0] != 'smb':
                                         p_sub['enabled'] = False
+                    elif arc == 'client/muse_ops.json':
+                        old_rules = {
+                            str(r.get('id') or ''): r
+                            for r in (old_obj.get('lan_rules') or [])
+                            if isinstance(r, dict) and r.get('id')
+                        }
+                        raw_lan = (raw_parsed_copy or {}).get('lan_rules')
+                        raw_lan = raw_lan if isinstance(raw_lan, list) else []
+                        parsed_lan = parsed.get('lan_rules')
+                        if isinstance(parsed_lan, list):
+                            for idx, p_rule in enumerate(parsed_lan):
+                                if not isinstance(p_rule, dict):
+                                    continue
+                                r_rule = raw_lan[idx] if (idx < len(raw_lan) and isinstance(raw_lan[idx], dict)) else {}
+                                raw_aval = str(r_rule.get('auth_header_value') or '').strip()
+                                has_explicit_raw_aval = bool(raw_aval) and not is_placeholder_secret(raw_aval)
+                                rid_k = str(p_rule.get('id') or '')
+                                o_rule = old_rules.get(rid_k) if rid_k else None
+                                if o_rule is None:
+                                    if not has_explicit_raw_aval:
+                                        p_rule['auth_header_value'] = ''
+                                    continue
+                                p_url = str(p_rule.get('base_url') or '').strip().rstrip('/').lower()
+                                o_url = str(o_rule.get('base_url') or '').strip().rstrip('/').lower()
+                                r_aname = str(r_rule.get('auth_header_name') or '').strip().lower()
+                                o_aname = str(o_rule.get('auth_header_name') or '').strip().lower()
+                                if not p_url or p_url != o_url or not r_aname or r_aname != o_aname:
+                                    if not has_explicit_raw_aval:
+                                        p_rule['auth_header_value'] = ''
                     json_dirty = True
             if arc == 'admin/wan_access.json' and isinstance(parsed, dict) and parsed.get('enabled'):
                 if not eff_auth_active:
@@ -10800,6 +10911,12 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
             if arc == 'home/qweather_ed25519_private.pem':
                 if len(data) > 4096 or b'PRIVATE KEY-----' not in data:
                     raise ApiError(f'无效的 Ed25519 私钥文件：{arc}', 400)
+            elif arc == 'client/muse_ops_keys/default_ed25519' or _BACKUP_MUSE_HOST_KEY_ARC_RE.fullmatch(arc):
+                if len(data) > 16384 or b'PRIVATE KEY-----' not in data:
+                    raise ApiError(f'无效的 SSH 私钥文件：{arc}', 400)
+            elif arc == 'client/muse_ops_keys/default_ed25519.pub':
+                if len(data) > 4096 or not data.strip().startswith((b'ssh-', b'ecdsa-')):
+                    raise ApiError(f'无效的 SSH 公钥文件：{arc}', 400)
         prepared.append((sp, data))
 
     ctx = lock if lock is not None else contextlib.nullcontext()
@@ -10899,6 +11016,9 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                                 with contextlib.suppress(OSError):
                                     wp.unlink(missing_ok=True)
                     _atomic_write_target(target, data, sp['mode'])
+                if sp['arc'].startswith('client/muse_ops_keys/'):
+                    with contextlib.suppress(OSError):
+                        os.chmod(target.parent, 0o700)
                 if sp['arc'] == 'home/qweather_ed25519_private.pem':
                     pub_p = target.parent / 'ed25519-public.pem'
                     if not pub_p.is_symlink():
@@ -11514,6 +11634,11 @@ async def _admin_muse_snapshot(self, ctl_snap: dict | None = None) -> dict:
             if (_ts_muse_policy is not None and policy_info)
             else {}
         )
+    ops_info = (
+        await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+        if (plg_on and _ts_muse_ops is not None)
+        else {'ssh_hosts': [], 'lan_rules': [], 'default_ssh_key': {'exists': False, 'public_key': ''}, 'audit': [], 'safe_restart_services': []}
+    )
     return {
         **snap,
         **wake_info,
@@ -11522,6 +11647,7 @@ async def _admin_muse_snapshot(self, ctl_snap: dict | None = None) -> dict:
         'dnd_state': dnd_state,
         'active_scene': active_scene,
         'voice_call': voice_call,
+        'ops': ops_info,
     }
 
 
@@ -11623,6 +11749,14 @@ async def _admin_muse_config(self, request):
 
     notes = []
     ctl_res = None
+    if has_pol:
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, _ts_muse_policy.save_policy, pol_patch)
+        except ValueError as exc:
+            raise ApiError(str(exc), 400)
+        except OSError as exc:
+            raise ApiError(_redact_err(f'保存 Muse 策略失败: {exc}'), 500)
+        notes.append('Muse 权限、夜间勿扰与主动汇报设置已保存（实时生效）')
     if has_wake:
         val = d.get('muse_wake_enabled')
         pushed = False
@@ -11655,14 +11789,6 @@ async def _admin_muse_config(self, request):
         res_p = await self._run_muse_ctl('set-proxy', {'proxy_url': str(d.get('proxy_url') or '').strip()}, timeout=25.0)
         ctl_res = res_p
         notes.append(str(res_p.get('note') or 'Muse 代理配置已更新'))
-    if has_pol:
-        try:
-            await asyncio.get_running_loop().run_in_executor(None, _ts_muse_policy.save_policy, pol_patch)
-        except ValueError as exc:
-            raise ApiError(str(exc), 400)
-        except OSError as exc:
-            raise ApiError(_redact_err(f'保存 Muse 策略失败: {exc}'), 500)
-        notes.append('Muse 权限、夜间勿扰与主动汇报设置已保存（实时生效）')
     snap = await self._muse_snapshot(ctl_res)
     snap['note'] = '；'.join(notes)
     return jok(**snap)
@@ -11743,7 +11869,9 @@ async def _admin_muse_proactive_test(self, request):
         ) as resp:
             j = await resp.json(content_type=None)
             if resp.status == 200 and isinstance(j, dict) and j.get('ok'):
-                return jok(**j, note='测试汇报已发送至手机 Muse')
+                out_j = dict(j)
+                out_j['note'] = '测试汇报已发送至手机 Muse'
+                return jok(**out_j)
             err_m = _redact_err((j or {}).get('error') if isinstance(j, dict) else '发送测试汇报失败')
             raise ApiError(err_m or '发送测试汇报失败', resp.status if 400 <= resp.status < 500 else 502)
     except ApiError:
@@ -11755,6 +11883,7 @@ async def _admin_muse_proactive_test(self, request):
 
 
 async def _admin_muse_scene(self, request):
+    _require_muse_plugin()
     d = await json_body(request, 4096)
     sc = str(d.get('scene') or '').strip()
     if not sc:
@@ -11769,7 +11898,9 @@ async def _admin_muse_scene(self, request):
             j = await resp.json(content_type=None)
             if resp.status == 200 and isinstance(j, dict) and j.get('ok'):
                 snap = await self._muse_snapshot()
-                return jok(**j, active_scene=snap.get('active_scene'))
+                out_j = dict(j)
+                out_j['active_scene'] = snap.get('active_scene')
+                return jok(**out_j)
             err_m = _redact_err((j or {}).get('error') if isinstance(j, dict) else '切换场景模式失败')
             raise ApiError(err_m or '切换场景模式失败', resp.status if 400 <= resp.status < 500 else 502)
     except ApiError:
@@ -11778,6 +11909,237 @@ async def _admin_muse_scene(self, request):
         raise ApiError('切换场景模式超时', 504)
     except Exception as exc:
         raise ApiError(_redact_err(f'语音主服务不可用: {exc}'), 502)
+
+
+async def _admin_muse_ops_get(self, _request):
+    if _ts_muse_ops is None:
+        raise ApiError('Muse 运维白名单模块未就绪', 503)
+    if not _muse_plugin_enabled():
+        return jok(
+            plugin_enabled=False,
+            ssh_hosts=[],
+            lan_rules=[],
+            default_ssh_key={'exists': False, 'public_key': ''},
+            safe_restart_services=[],
+            audit=[],
+        )
+    snap = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+    return jok(**snap)
+
+
+async def _admin_muse_ops_keygen(self, request):
+    _require_muse_plugin()
+    if _ts_muse_ops is None:
+        raise ApiError('Muse 运维白名单模块未就绪', 503)
+    d = await json_body(request, 1024)
+    rotate = bool(d.get('rotate') is True)
+    try:
+        info = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: _ts_muse_ops.ensure_default_ssh_key(create=True, rotate=rotate)
+        )
+    except Exception as exc:
+        raise ApiError(_redact_err(f'生成 SSH 公钥失败: {exc}'), 500)
+    snap = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+    snap['default_ssh_key'] = info
+    snap['note'] = (
+        '已轮换生成全新设备专属 SSH 公钥，请同步更新各服务器 ~/.ssh/authorized_keys'
+        if rotate
+        else '设备专属 SSH 公钥已就绪，复制到目标服务器 ~/.ssh/authorized_keys 即可'
+    )
+    return jok(**snap)
+
+
+async def _admin_muse_ops_ssh_save(self, request):
+    _require_muse_plugin()
+    if _ts_muse_ops is None:
+        raise ApiError('Muse 运维白名单模块未就绪', 503)
+    d = await json_body(request, 32768)
+    priv_key = d.get('private_key') if isinstance(d.get('private_key'), str) else None
+    clear_key = bool(d.get('clear_key') is True)
+    try:
+        saved = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: _ts_muse_ops.upsert_ssh_host(d, private_key=priv_key, clear_key=clear_key)
+        )
+    except ValueError as exc:
+        raise ApiError(str(exc), 400)
+    except OSError as exc:
+        raise ApiError(_redact_err(f'保存 SSH 主机失败: {exc}'), 500)
+    snap = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+    return jok(**snap, saved=saved, note=f'已保存 SSH 主机「{saved["name"]}」')
+
+
+async def _admin_muse_ops_ssh_delete(self, request):
+    _require_muse_plugin()
+    if _ts_muse_ops is None:
+        raise ApiError('Muse 运维白名单模块未就绪', 503)
+    d = await json_body(request, 4096)
+    hid = str(d.get('id') or '').strip()
+    if not hid:
+        raise ApiError('缺少主机 id', 400)
+    try:
+        removed = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.delete_ssh_host, hid)
+    except OSError as exc:
+        raise ApiError(_redact_err(f'删除 SSH 主机失败: {exc}'), 500)
+    if not removed:
+        raise ApiError('未找到该 SSH 主机', 404)
+    snap = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+    return jok(**snap, note='已删除 SSH 主机及其独立私钥')
+
+
+async def _admin_muse_ops_ssh_toggle(self, request):
+    _require_muse_plugin()
+    if _ts_muse_ops is None:
+        raise ApiError('Muse 运维白名单模块未就绪', 503)
+    d = await json_body(request, 2048)
+    hid = str(d.get('id') or '').strip()
+    if not hid or not isinstance(d.get('enabled'), bool):
+        raise ApiError('参数无效（需提供主机 id 与布尔值 enabled）', 400)
+    try:
+        updated = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: _ts_muse_ops.set_ssh_host_enabled(hid, bool(d['enabled']))
+        )
+    except OSError as exc:
+        raise ApiError(_redact_err(f'切换 SSH 主机状态失败: {exc}'), 500)
+    if updated is None:
+        raise ApiError('未找到该 SSH 主机', 404)
+    snap = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+    state_lbl = '已启用' if updated.get('enabled') else '已暂停'
+    return jok(**snap, note=f'SSH 主机「{updated["name"]}」{state_lbl}')
+
+
+async def _admin_muse_ops_ssh_test(self, request):
+    _require_muse_plugin()
+    if _ts_muse_ops is None:
+        raise ApiError('Muse 运维白名单模块未就绪', 503)
+    d = await json_body(request, 4096)
+    hid = str(d.get('id') or d.get('host') or '').strip()
+    if not hid:
+        raise ApiError('缺少主机 id', 400)
+    sem = getattr(self, '_muse_ops_test_sem', None)
+    if sem is None:
+        sem = asyncio.Semaphore(2)
+        self._muse_ops_test_sem = sem
+    async with sem:
+        st_c, res = await _ts_muse_ops.run_ssh_action({'action': 'inspect', 'host': hid, 'timeout': 12}, allow_read=True, allow_exec=False, ignore_disabled=True)
+    snap = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+    if st_c != 200 or not res.get('ok'):
+        err_s = _redact_err(str(res.get('error') or 'SSH 连通测试失败'))[:240]
+        return web.json_response({'ok': False, 'error': err_s, 'ops': snap}, status=200, headers=NO_STORE)
+    out_r = dict(res)
+    out_r['ops'] = snap
+    return jok(**out_r)
+
+
+async def _admin_muse_ops_lan_save(self, request):
+    _require_muse_plugin()
+    if _ts_muse_ops is None:
+        raise ApiError('Muse 运维白名单模块未就绪', 503)
+    d = await json_body(request, 16384)
+    try:
+        saved = await asyncio.get_running_loop().run_in_executor(None, lambda: _ts_muse_ops.upsert_lan_rule(d))
+    except ValueError as exc:
+        raise ApiError(str(exc), 400)
+    except OSError as exc:
+        raise ApiError(_redact_err(f'保存局域网规则失败: {exc}'), 500)
+    snap = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+    return jok(**snap, note=f'已保存局域网规则「{saved["name"]}」')
+
+
+async def _admin_muse_ops_lan_delete(self, request):
+    _require_muse_plugin()
+    if _ts_muse_ops is None:
+        raise ApiError('Muse 运维白名单模块未就绪', 503)
+    d = await json_body(request, 4096)
+    rid = str(d.get('id') or '').strip()
+    if not rid:
+        raise ApiError('缺少规则 id', 400)
+    try:
+        removed = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.delete_lan_rule, rid)
+    except OSError as exc:
+        raise ApiError(_redact_err(f'删除局域网规则失败: {exc}'), 500)
+    if not removed:
+        raise ApiError('未找到该局域网规则', 404)
+    snap = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+    return jok(**snap, note='已删除局域网白名单规则')
+
+
+async def _admin_muse_ops_lan_toggle(self, request):
+    _require_muse_plugin()
+    if _ts_muse_ops is None:
+        raise ApiError('Muse 运维白名单模块未就绪', 503)
+    d = await json_body(request, 2048)
+    rid = str(d.get('id') or '').strip()
+    if not rid or not isinstance(d.get('enabled'), bool):
+        raise ApiError('参数无效（需提供规则 id 与布尔值 enabled）', 400)
+    try:
+        updated = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: _ts_muse_ops.set_lan_rule_enabled(rid, bool(d['enabled']))
+        )
+    except OSError as exc:
+        raise ApiError(_redact_err(f'切换局域网规则状态失败: {exc}'), 500)
+    if updated is None:
+        raise ApiError('未找到该局域网规则', 404)
+    snap = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+    state_lbl = '已启用' if updated.get('enabled') else '已暂停'
+    return jok(**snap, note=f'局域网规则「{updated["name"]}」{state_lbl}')
+
+
+async def _admin_muse_ops_lan_test(self, request):
+    _require_muse_plugin()
+    if _ts_muse_ops is None:
+        raise ApiError('Muse 运维白名单模块未就绪', 503)
+    d = await json_body(request, 4096)
+    rid = str(d.get('id') or d.get('target') or '').strip()
+    if not rid:
+        raise ApiError('缺少规则 id', 400)
+    test_path = str(d.get('path') or '').strip()
+    ops = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.load_ops)
+    rule = next((r for r in (ops.get('lan_rules') or []) if r.get('id') == rid), None)
+    if rule is None:
+        raise ApiError('未找到该局域网规则', 404)
+    if not test_path:
+        test_path = (rule.get('allowed_paths') or ['/'])[0]
+    allowed_m = [str(m).upper() for m in (rule.get('allowed_methods') or ['GET'])]
+    req_m = str(d.get('method') or '').strip().upper()
+    confirm_mut = d.get('confirm_mutating') is True
+    use_tcp_probe = False
+    if req_m:
+        if req_m not in allowed_m:
+            raise ApiError(f'该规则未授权方法 {req_m}', 403)
+        if req_m != 'GET' and not confirm_mut:
+            raise ApiError(f'为避免触发真实写入副作用，请勿在连通测试中直接发送 {req_m} 请求', 400)
+        test_method = req_m
+    elif 'GET' in allowed_m:
+        test_method = 'GET'
+    else:
+        test_method = 'TCP'
+        use_tcp_probe = True
+    sem = getattr(self, '_muse_ops_test_sem', None)
+    if sem is None:
+        sem = asyncio.Semaphore(2)
+        self._muse_ops_test_sem = sem
+    async with sem:
+        if use_tcp_probe:
+            st_c, res = await _ts_muse_ops.probe_lan_tcp(rid, timeout=6.0)
+        else:
+            st_c, res = await _ts_muse_ops.run_lan_request(
+                {'action': 'request', 'target': rid, 'method': test_method, 'path': test_path, 'timeout': 8},
+                allow_lan=True,
+                ignore_disabled=True,
+            )
+    if isinstance(res, dict) and res.get('error'):
+        res = {**res, 'error': _redact_err(str(res['error']))[:240]}
+    snap = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+    return jok(test_ok=(st_c == 200), method=test_method, path=test_path, result=res, ops=snap)
+
+
+async def _admin_muse_ops_audit_clear(self, _request):
+    _require_muse_plugin()
+    if _ts_muse_ops is None:
+        raise ApiError('Muse 运维白名单模块未就绪', 503)
+    await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.clear_audit_log)
+    snap = await asyncio.get_running_loop().run_in_executor(None, _ts_muse_ops.public_ops_snapshot)
+    return jok(**snap, note='运维与拍照审计日志已清空')
 
 
 Admin._run_muse_ctl = _admin_run_muse_ctl
@@ -11793,6 +12155,17 @@ Admin.muse_inbox_clear = _admin_muse_inbox_clear
 Admin.muse_test = _admin_muse_test
 Admin.muse_proactive_test = _admin_muse_proactive_test
 Admin.muse_scene = _admin_muse_scene
+Admin.muse_ops_get = _admin_muse_ops_get
+Admin.muse_ops_keygen = _admin_muse_ops_keygen
+Admin.muse_ops_ssh_save = _admin_muse_ops_ssh_save
+Admin.muse_ops_ssh_delete = _admin_muse_ops_ssh_delete
+Admin.muse_ops_ssh_toggle = _admin_muse_ops_ssh_toggle
+Admin.muse_ops_ssh_test = _admin_muse_ops_ssh_test
+Admin.muse_ops_lan_save = _admin_muse_ops_lan_save
+Admin.muse_ops_lan_delete = _admin_muse_ops_lan_delete
+Admin.muse_ops_lan_toggle = _admin_muse_ops_lan_toggle
+Admin.muse_ops_lan_test = _admin_muse_ops_lan_test
+Admin.muse_ops_audit_clear = _admin_muse_ops_audit_clear
 
 
 async def bridge_ws(a, b):
@@ -11970,6 +12343,17 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/muse/test', admin.muse_test)
     r.add_post('/admin/api/muse/proactive/test', admin.muse_proactive_test)
     r.add_post('/admin/api/muse/scene', admin.muse_scene)
+    r.add_get('/admin/api/muse/ops', admin.muse_ops_get)
+    r.add_post('/admin/api/muse/ops/keygen', admin.muse_ops_keygen)
+    r.add_post('/admin/api/muse/ops/ssh/save', admin.muse_ops_ssh_save)
+    r.add_post('/admin/api/muse/ops/ssh/delete', admin.muse_ops_ssh_delete)
+    r.add_post('/admin/api/muse/ops/ssh/toggle', admin.muse_ops_ssh_toggle)
+    r.add_post('/admin/api/muse/ops/ssh/test', admin.muse_ops_ssh_test)
+    r.add_post('/admin/api/muse/ops/lan/save', admin.muse_ops_lan_save)
+    r.add_post('/admin/api/muse/ops/lan/delete', admin.muse_ops_lan_delete)
+    r.add_post('/admin/api/muse/ops/lan/toggle', admin.muse_ops_lan_toggle)
+    r.add_post('/admin/api/muse/ops/lan/test', admin.muse_ops_lan_test)
+    r.add_post('/admin/api/muse/ops/audit/clear', admin.muse_ops_audit_clear)
     r.add_post('/admin/api/settings/apis', admin.save_settings_apis)
     r.add_post('/admin/api/settings/study', admin.save_settings_study)
     r.add_post('/admin/api/settings/extra', admin.save_settings_extra)

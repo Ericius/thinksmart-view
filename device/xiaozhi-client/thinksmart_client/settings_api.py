@@ -498,7 +498,7 @@ def register(app, client, origin_ok):
         q = (request.query.get('q') or '').strip()[:40]
         if not q:
             return web.json_response({'ok': True, 'items': []}, headers={'Cache-Control': 'no-store'})
-        st, data = await ask(HOME + '/api/home/cities/search?' + urlencode({'q': q}), timeout=7.0)
+        st, data = await ask(HOME + '/api/home/cities/search?' + urlencode({'q': q}), timeout=14.0)
         if st == 200 and isinstance(data, dict) and data.get('ok'):
             return web.json_response({
                 'ok': True,

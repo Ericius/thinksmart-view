@@ -1360,6 +1360,8 @@ def cmd_test_proxy(payload: dict) -> dict:
 
 def cmd_apply_active(_payload: dict) -> dict:
     try:
+        uuid = ''
+        hub_changed = False
         with _net_lock():
             for _ in range(3):
                 try:

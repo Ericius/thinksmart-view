@@ -7,6 +7,7 @@
 from __future__ import annotations
 import asyncio
 import json
+import math
 import os
 import time
 import urllib.parse
@@ -402,14 +403,27 @@ def _format_home_weather_report(data: dict) -> str:
     except (TypeError, ValueError, OSError):
         now_dt = datetime.now(city_tz)
 
+    def _val_or_q(v) -> str:
+        if v is None:
+            return "?"
+        s = str(v).strip()
+        return s if s else "?"
+
     lines = [f"地点：{city}（主页同源实况）"]
     cond = str(now_w.get("text") or "未知").strip()
-    temp = now_w.get("temp", "?")
+    temp = _val_or_q(now_w.get("temp"))
     feels = now_w.get("feels") if now_w.get("feels") not in (None, "") else now_w.get("feels_like")
     hum = now_w.get("humidity")
     w_dir = str(now_w.get("wind_dir") or "").strip()
     w_sc = str(now_w.get("wind_scale") or "").strip()
-    wind_s = f"{w_dir} {w_sc} 级".strip() if (w_dir and w_sc) else w_dir
+    if w_sc == "0" or w_dir == "无风":
+        wind_s = "无风"
+    elif w_dir and w_sc:
+        wind_s = f"{w_dir} {w_sc} 级"
+    elif w_sc:
+        wind_s = f"{w_sc} 级风"
+    else:
+        wind_s = w_dir
 
     cur_parts = [f"现在（{now_dt:%H:%M}）：{cond}，{temp}°C"]
     if feels not in (None, ""):
@@ -435,13 +449,24 @@ def _format_home_weather_report(data: dict) -> str:
         lines.append(f"日出 {daily[0]['sunrise']}，日落 {daily[0]['sunset']}")
 
     if hourly:
+        now_ts = time.time()
+        fresh_h = []
+        for h in hourly:
+            if not isinstance(h, dict):
+                continue
+            hts = h.get("ts")
+            if isinstance(hts, (int, float)) and not isinstance(hts, bool) and math.isfinite(hts):
+                if hts <= now_ts - 3600:
+                    continue
+            fresh_h.append(h)
         wet = []
-        for h in hourly[:12]:
+        for h in (fresh_h or hourly)[:12]:
             if not isinstance(h, dict):
                 continue
             try:
-                pop = int(float(h.get("pop") or 0))
-            except (TypeError, ValueError):
+                pf = float(h.get("pop") or 0)
+                pop = int(pf) if math.isfinite(pf) else 0
+            except (TypeError, ValueError, OverflowError):
                 pop = 0
             htxt = str(h.get("text") or "")
             if pop >= 45 or any(k in htxt for k in ("雨", "雪", "雹")):
@@ -466,42 +491,42 @@ def _format_home_weather_report(data: dict) -> str:
         d_txt = str(d.get("text") or "未知")
         n_txt = str(d.get("text_night") or "")
         wx = f"{d_txt}转{n_txt}" if (n_txt and n_txt != d_txt) else d_txt
-        lines.append(f"{lbl}：{wx}，{d.get('min', '?')}～{d.get('max', '?')}°C")
+        lines.append(f"{lbl}：{wx}，{_val_or_q(d.get('min'))}～{_val_or_q(d.get('max'))}°C")
     return "\n".join(lines)
 
 
 def _query_home_weather_sync(target_city: str, base_url: str) -> str | None:
     clean = str(target_city or "").strip()
     if not clean:
-        det0 = _fetch_home_json_sync(base_url, "/api/home/weather/detail", timeout_s=1.8)
+        det0 = _fetch_home_json_sync(base_url, "/api/home/weather/detail", timeout_s=2.8)
         if isinstance(det0, dict) and det0.get("ok") and (det0.get("daily") or det0.get("days") or det0.get("now")):
             return _format_home_weather_report(det0)
-    base_w = _fetch_home_json_sync(base_url, "/api/home/weather", timeout_s=1.4)
+    base_w = _fetch_home_json_sync(base_url, "/api/home/weather", timeout_s=2.2)
     if not (isinstance(base_w, dict) and base_w.get("ok")):
         return None
     home_city = str(base_w.get("city") or "").strip()
     allowed = [str(c).strip() for c in (base_w.get("cities") or []) if str(c).strip()]
-    if home_city and home_city not in allowed:
-        allowed.insert(0, home_city)
 
     def _norm(c: str) -> str:
         return c[:-1] if len(c) > 2 and c.endswith(("市", "区", "县")) else c
 
     matched = ""
     if not clean:
-        matched = home_city or (allowed[0] if allowed else "")
+        matched = (allowed[0] if allowed else "") or home_city
     else:
         cn = _norm(clean)
         for cand in allowed:
             if clean == cand or cn == _norm(cand):
                 matched = cand
                 break
+        if not matched and home_city and (clean == home_city or cn == _norm(home_city)):
+            matched = allowed[0] if allowed else home_city
         if not matched:
             clean = cn or clean
             det_direct = _fetch_home_json_sync(
                 base_url,
                 "/api/home/weather/detail?" + urllib.parse.urlencode({"city": clean}),
-                timeout_s=2.2,
+                timeout_s=3.2,
             )
             if isinstance(det_direct, dict) and det_direct.get("ok"):
                 return _format_home_weather_report(det_direct)
@@ -511,7 +536,7 @@ def _query_home_weather_sync(target_city: str, base_url: str) -> str | None:
         det = _fetch_home_json_sync(
             base_url,
             "/api/home/weather/detail?" + urllib.parse.urlencode({"city": matched}),
-            timeout_s=1.8,
+            timeout_s=2.6,
         )
         if isinstance(det, dict) and det.get("ok"):
             return _format_home_weather_report(det)

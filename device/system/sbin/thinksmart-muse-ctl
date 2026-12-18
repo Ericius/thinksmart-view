@@ -99,7 +99,21 @@ ALLOWED_SOCK_CMDS = (
     "voice-start",
     "voice-stop",
     "doctor",
+    "clash-api",
+    "hw-switches",
+    "restart-service",
 )
+_SAFE_SYSTEM_RESTART_UNITS: dict[str, str] = {
+    "thinksmart-home": "thinksmart-home.service",
+    "thinksmart-qqmusic": "thinksmart-qqmusic.service",
+    "thinksmart-study": "thinksmart-study.service",
+    "thinksmart-intercom": "thinksmart-intercom.service",
+}
+_RESTART_SERVICE_PLUGIN: dict[str, str] = {
+    "thinksmart-qqmusic": "qqmusic",
+    "thinksmart-study": "study",
+    "thinksmart-intercom": "intercom",
+}
 _PAIR_TIMEOUT_S = 600
 _RESTART_COOLDOWN_S = 12.0
 
@@ -110,6 +124,10 @@ def _allow_env_overrides() -> bool:
     if os.geteuid() == 0 and os.environ.get("INVOCATION_ID"):
         return False
     return True
+
+
+def _in_test_sandbox() -> bool:
+    return _allow_env_overrides() and "THINKSMART_MUSE_STATE_DIR" in os.environ
 
 
 def _env_or(key: str, default: str) -> str:
@@ -175,7 +193,7 @@ def _storage_img_path() -> Path:
     explicit = _env_or("THINKSMART_MUSE_STORAGE_IMG", "")
     if explicit:
         return Path(explicit)
-    if "THINKSMART_MUSE_STATE_DIR" in os.environ:
+    if _in_test_sandbox():
         return _state_dir() / "storage.img"
     return Path(MUSE_STORAGE_IMG)
 
@@ -524,7 +542,7 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _pair_unit_is_active() -> bool:
-    if os.geteuid() != 0 or "THINKSMART_MUSE_STATE_DIR" in os.environ or not shutil.which("systemctl"):
+    if os.geteuid() != 0 or _in_test_sandbox() or not shutil.which("systemctl"):
         return False
     r = _run_cmd(["systemctl", "is-active", PAIR_UNIT_NAME], timeout=3.0)
     st = (r.stdout or "").strip().splitlines()
@@ -532,7 +550,7 @@ def _pair_unit_is_active() -> bool:
 
 
 def _install_unit_is_active() -> bool:
-    if os.geteuid() != 0 or "THINKSMART_MUSE_STATE_DIR" in os.environ or not shutil.which("systemctl"):
+    if os.geteuid() != 0 or _in_test_sandbox() or not shutil.which("systemctl"):
         return False
     r = _run_cmd(["systemctl", "is-active", INSTALL_UNIT_NAME], timeout=3.0)
     st = (r.stdout or "").strip().splitlines()
@@ -884,9 +902,9 @@ def _disable_emudhra_ca(ca_conf: Path = Path("/etc/ca-certificates.conf")) -> bo
     return True
 
 
-_BLUEZ_SECTION_RE = re.compile(r"^[ \t]*\[([^\]]+)\][ \t]*$")
-_BLUEZ_MTU_ACTIVE_RE = re.compile(r"^[ \t]*ExchangeMTU[ \t]*=[ \t]*(\d+)[ \t]*(?:#.*)?$")
-_BLUEZ_MTU_COMMENT_RE = re.compile(r"^[ \t]*#[ \t]*ExchangeMTU[ \t]*=.*$")
+_BLUEZ_SECTION_RE = re.compile(r"^[ \t]*\[([^\]]+)\][ \t]*(?:#.*)?$")
+_BLUEZ_MTU_ACTIVE_RE = re.compile(r"^[ \t]*ExchangeMTU[ \t]*=[ \t]*(.*?)[ \t]*(?:#.*)?$", re.IGNORECASE)
+_BLUEZ_MTU_COMMENT_RE = re.compile(r"^[ \t]*#[ \t]*ExchangeMTU[ \t]*=.*$", re.IGNORECASE)
 
 
 def _split_line_ending(line: str) -> tuple[str, str]:
@@ -898,17 +916,26 @@ def _split_line_ending(line: str) -> tuple[str, str]:
 
 
 def _ensure_bluez_gatt_mtu(txt: str, target_mtu: int = 256) -> str:
-    """Ensure [GATT] in /etc/bluetooth/main.conf sets uncommented ExchangeMTU <= target_mtu."""
+    """Ensure every [GATT] section in /etc/bluetooth/main.conf sets uncommented ExchangeMTU <= target_mtu."""
     lines = txt.splitlines(keepends=True)
-    gatt_idx = -1
-    for i, ln in enumerate(lines):
-        body, _ = _split_line_ending(ln)
+    gatt_ranges: list[tuple[int, int]] = []
+    i = 0
+    while i < len(lines):
+        body, _ = _split_line_ending(lines[i])
         m = _BLUEZ_SECTION_RE.match(body)
         if m and m.group(1).strip() == "GATT":
-            gatt_idx = i
-            break
+            end_i = len(lines)
+            for j in range(i + 1, len(lines)):
+                b2, _ = _split_line_ending(lines[j])
+                if _BLUEZ_SECTION_RE.match(b2):
+                    end_i = j
+                    break
+            gatt_ranges.append((i, end_i))
+            i = end_i
+            continue
+        i += 1
 
-    if gatt_idx < 0:
+    if not gatt_ranges:
         out = txt
         if out:
             if not out.endswith("\n"):
@@ -916,31 +943,29 @@ def _ensure_bluez_gatt_mtu(txt: str, target_mtu: int = 256) -> str:
             out += "\n"
         return out + f"[GATT]\nExchangeMTU = {target_mtu}\n"
 
-    end_idx = len(lines)
-    for j in range(gatt_idx + 1, len(lines)):
-        body, _ = _split_line_ending(lines[j])
-        if _BLUEZ_SECTION_RE.match(body):
-            end_idx = j
-            break
-
-    active_idxs: list[tuple[int, int]] = []
+    active_idxs: list[tuple[int, int | None]] = []
     comment_idx = -1
-    for j in range(gatt_idx + 1, end_idx):
-        body, _ = _split_line_ending(lines[j])
-        m_act = _BLUEZ_MTU_ACTIVE_RE.match(body)
-        if m_act:
-            active_idxs.append((j, int(m_act.group(1))))
-        elif comment_idx < 0 and _BLUEZ_MTU_COMMENT_RE.match(body):
-            comment_idx = j
+    for sec_start, sec_end in gatt_ranges:
+        for j in range(sec_start + 1, sec_end):
+            body, _ = _split_line_ending(lines[j])
+            m_act = _BLUEZ_MTU_ACTIVE_RE.match(body)
+            if m_act:
+                raw_val = m_act.group(1).strip()
+                val_int = int(raw_val) if raw_val.isdigit() else None
+                active_idxs.append((j, val_int))
+            elif comment_idx < 0 and _BLUEZ_MTU_COMMENT_RE.match(body):
+                comment_idx = j
 
-    if len(active_idxs) == 1 and 23 <= active_idxs[0][1] <= target_mtu:
+    if len(active_idxs) == 1 and active_idxs[0][1] is not None and 23 <= active_idxs[0][1] <= target_mtu:
         return txt
 
     if active_idxs:
-        first_i = active_idxs[0][0]
-        _, eol = _split_line_ending(lines[first_i])
-        lines[first_i] = f"ExchangeMTU = {target_mtu}{eol}"
-        dup_set = {idx for idx, _ in active_idxs[1:]}
+        # Keep the last active occurrence (GLib GKeyFile last-wins semantics) normalized, drop earlier duplicates.
+        keep_i, keep_val = active_idxs[-1]
+        final_val = keep_val if (keep_val is not None and 23 <= keep_val <= target_mtu) else target_mtu
+        _, eol = _split_line_ending(lines[keep_i])
+        lines[keep_i] = f"ExchangeMTU = {final_val}{eol}"
+        dup_set = {idx for idx, _ in active_idxs[:-1]}
         lines = [ln for idx, ln in enumerate(lines) if idx not in dup_set]
         return "".join(lines)
 
@@ -949,10 +974,11 @@ def _ensure_bluez_gatt_mtu(txt: str, target_mtu: int = 256) -> str:
         lines[comment_idx] = f"ExchangeMTU = {target_mtu}{eol}"
         return "".join(lines)
 
-    hdr_body, hdr_eol = _split_line_ending(lines[gatt_idx])
+    last_gatt_idx = gatt_ranges[-1][0]
+    hdr_body, hdr_eol = _split_line_ending(lines[last_gatt_idx])
     if not hdr_eol:
-        lines[gatt_idx] = hdr_body + "\n"
-    lines.insert(gatt_idx + 1, f"ExchangeMTU = {target_mtu}\n")
+        lines[last_gatt_idx] = hdr_body + "\n"
+    lines.insert(last_gatt_idx + 1, f"ExchangeMTU = {target_mtu}\n")
     return "".join(lines)
 
 
@@ -969,10 +995,13 @@ def _configure_bluez_for_muse(
             _atomic_write_text(main_conf, new_txt, mode=0o644, dir_mode=0o755)
             changed = True
 
+    bt_bin = "/usr/libexec/bluetooth/bluetoothd"
+    if not os.path.isfile(bt_bin) and os.path.isfile("/usr/lib/bluetooth/bluetoothd"):
+        bt_bin = "/usr/lib/bluetooth/bluetoothd"
     want_dropin = (
         "[Service]\n"
         "ExecStart=\n"
-        "ExecStart=/usr/libexec/bluetooth/bluetoothd --noplugin=sap,network,bap,bass,mcp,vcp,micp,csip,battery\n"
+        f"ExecStart={bt_bin} --noplugin=sap,network,bap,bass,mcp,vcp,micp,csip,battery\n"
     )
     sys_dir = dropin_path.parent.parent
     if sys_dir.is_dir() and not dropin_path.is_symlink():
@@ -981,7 +1010,7 @@ def _configure_bluez_for_muse(
             _atomic_write_text(dropin_path, want_dropin, mode=0o644, dir_mode=0o755)
             changed = True
 
-    if changed and os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemctl"):
+    if changed and os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemctl"):
         _run_cmd(["systemctl", "daemon-reload"], timeout=15.0)
         _run_cmd(["systemctl", "try-restart", "bluetooth.service"], timeout=20.0)
     return changed
@@ -1024,6 +1053,7 @@ def _ensure_muse_account_and_dirs() -> tuple[bool, str, object | None]:
         (_commands_dir(), 0o755, (0, 0)),
         (_proxy_conf_path().parent, 0o755, (0, 0)),
         (_shared_dir_path(), 0o3775, (u_uid, pw.pw_gid)),
+        (_shared_dir_path() / "snaps", 0o750, (u_uid, pw.pw_gid)),
     ):
         if dpath.is_symlink():
             return False, f"拒绝符号链接目录: {dpath}", None
@@ -1077,7 +1107,7 @@ def _dpkg_installed(pkg: str) -> bool:
 
 def _ensure_muse_system_deps(proxy_url: str = "", progress_cb=None) -> tuple[bool, str]:
     """Auto-install missing nftables and Python packaging deps needed by Muse."""
-    if os.geteuid() != 0 or "THINKSMART_MUSE_STATE_DIR" in os.environ:
+    if os.geteuid() != 0 or _in_test_sandbox():
         return True, "skipped"
 
     missing: list[str] = []
@@ -1355,7 +1385,7 @@ def _is_install_worker_pid(pid: int) -> bool:
 
 
 def _other_sys_job_active() -> str:
-    if os.geteuid() != 0 or "THINKSMART_MUSE_STATE_DIR" in os.environ or not shutil.which("systemctl"):
+    if os.geteuid() != 0 or _in_test_sandbox() or not shutil.which("systemctl"):
         return ""
     for unit in (
         "thinksmart-deps-job.service",
@@ -1372,7 +1402,7 @@ def _other_sys_job_active() -> str:
 
 
 def _voice_unit_is_active() -> bool:
-    if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemctl"):
+    if os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemctl"):
         r = _run_cmd(["systemctl", "is-active", VOICE_UNIT_NAME], timeout=3.0)
         st = (r.stdout or "").strip().splitlines()
         if (st[-1].strip() if st else "") in ("active", "activating"):
@@ -1443,7 +1473,7 @@ def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
         if force:
             worker_argv.append("--force")
 
-        if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemd-run"):
+        if os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemd-run"):
             _run_cmd(["systemctl", "stop", INSTALL_UNIT_NAME], timeout=5.0)
             _run_cmd(["systemctl", "reset-failed", INSTALL_UNIT_NAME], timeout=3.0)
             unit_base = INSTALL_UNIT_NAME[:-len(".service")] if INSTALL_UNIT_NAME.endswith(".service") else INSTALL_UNIT_NAME
@@ -1521,7 +1551,7 @@ def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
 
         _step("storage", 94, "正在初始化 1 GiB 共享配额与守护套接字…")
         need_admin_bounce = False
-        if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ:
+        if os.geteuid() == 0 and not _in_test_sandbox():
             was_shared_mnt = _is_mountpoint(_shared_dir_path())
             ok_q, why_q = _ensure_storage_quota(pw, clean_tmp=False)
             if not ok_q:
@@ -1552,7 +1582,7 @@ def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
             message="Muse SDK 安装完成！现在可以填写 SDK Token 并开启蓝牙配对。",
             error="",
         )
-        if need_admin_bounce and os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ:
+        if need_admin_bounce and os.geteuid() == 0 and not _in_test_sandbox():
             sd_run = _find_sbin_tool("systemd-run") or shutil.which("systemd-run")
             sc = _find_sbin_tool("systemctl") or shutil.which("systemctl")
             if sd_run and sc and _run_cmd([sc, "is-active", "--quiet", "thinksmart-admin.service"], timeout=4.0).returncode == 0:
@@ -1830,7 +1860,7 @@ def _is_pair_worker_pid(pid: int) -> bool:
 
 def _stop_pair_worker(*, restore_bt: bool = True, clear_state_msg: str | None = None) -> dict:
     pst = _read_pair_state()
-    if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemctl"):
+    if os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemctl"):
         _run_cmd(["systemctl", "stop", PAIR_UNIT_NAME], timeout=5.0)
         _run_cmd(["systemctl", "reset-failed", PAIR_UNIT_NAME], timeout=3.0)
     pid_p = _pair_pid_path()
@@ -1886,14 +1916,15 @@ def cmd_pair_start() -> tuple[int, dict]:
             prev_powered = bool(old_pst.get("prev_bt_powered"))
         else:
             prev_powered = _bt_is_powered()
-        if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ:
+        if os.geteuid() == 0 and not _in_test_sandbox():
             if _configure_bluez_for_muse():
-                wait_until = time.monotonic() + 3.0
-                while time.monotonic() < wait_until:
-                    r_bt = _run_cmd(["bluetoothctl", "show"], timeout=2.0)
-                    if "Controller " in (r_bt.stdout or ""):
-                        break
-                    time.sleep(0.2)
+                if shutil.which("bluetoothctl"):
+                    wait_until = time.monotonic() + 3.0
+                    while time.monotonic() < wait_until:
+                        r_bt = _run_cmd(["bluetoothctl", "show"], timeout=2.0)
+                        if "Controller " in (r_bt.stdout or ""):
+                            break
+                        time.sleep(0.2)
                 time.sleep(0.6)
         if not _bt_is_powered():
             _bt_set_power(True)
@@ -1920,7 +1951,7 @@ def cmd_pair_start() -> tuple[int, dict]:
             "--prev-powered",
             "yes" if prev_powered else "no",
         ]
-        if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemd-run"):
+        if os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemd-run"):
             unit_base = PAIR_UNIT_NAME[:-len(".service")] if PAIR_UNIT_NAME.endswith(".service") else PAIR_UNIT_NAME
             cmd = [
                 "systemd-run",
@@ -2165,7 +2196,7 @@ def _is_voice_worker_pid(pid: int) -> bool:
 
 
 def _stop_voice_worker() -> None:
-    if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemctl"):
+    if os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemctl"):
         _run_cmd(["systemctl", "stop", VOICE_UNIT_NAME], timeout=8.0)
         _run_cmd(["systemctl", "reset-failed", VOICE_UNIT_NAME], timeout=3.0)
     pid_p = _voice_pid_path()
@@ -2201,7 +2232,7 @@ def _validate_voice_sock(raw_sock: object) -> tuple[Path | None, str | None]:
     if not _allow_env_overrides():
         if s != DEFAULT_VOICE_SOCK:
             return None, "语音通话 socket 路径不被允许"
-    elif "THINKSMART_MUSE_STATE_DIR" not in os.environ and s != default_sock:
+    elif not _in_test_sandbox() and s != default_sock:
         return None, "语音通话 socket 路径不被允许"
     p = Path(s)
     if not p.is_absolute() or ".." in p.parts:
@@ -2223,7 +2254,7 @@ def _validate_voice_sock(raw_sock: object) -> tuple[Path | None, str | None]:
     if not stat.S_ISDIR(pst.st_mode):
         return None, "语音通话 socket 父目录无效"
     u_uid, _ = _ubuntu_ids()
-    strict_prod = os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ
+    strict_prod = os.geteuid() == 0 and not _in_test_sandbox()
     allowed_uids = {u_uid} if strict_prod else {u_uid, os.geteuid()}
     if pst.st_uid not in allowed_uids or (stat.S_IMODE(pst.st_mode) & 0o077) != 0:
         return None, "语音通话 socket 目录归属或权限不安全"
@@ -2272,7 +2303,7 @@ def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
             "--auth-file",
             str(auth_p),
         ]
-        if os.geteuid() == 0 and "THINKSMART_MUSE_STATE_DIR" not in os.environ and shutil.which("systemd-run"):
+        if os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemd-run"):
             unit_base = VOICE_UNIT_NAME[:-len(".service")] if VOICE_UNIT_NAME.endswith(".service") else VOICE_UNIT_NAME
             cmd = [
                 "systemd-run",
@@ -2516,6 +2547,8 @@ def _copy_dir_files_if_missing(src: Path, dst: Path) -> None:
     """Copy existing regular files/dirs from src to dst once without touching sockets or symlinks."""
     if not src.is_dir() or src.is_symlink():
         return
+    if dst.is_symlink() or not dst.is_dir():
+        return
     try:
         entries = list(src.iterdir())
     except OSError:
@@ -2529,13 +2562,16 @@ def _copy_dir_files_if_missing(src: Path, dst: Path) -> None:
             continue
         dst_item = dst / item.name
         if stat.S_ISDIR(st.st_mode):
-            if not dst_item.exists() and not dst_item.is_symlink():
+            if dst_item.is_symlink():
+                continue
+            if not dst_item.exists():
                 dst_item.mkdir(mode=stat.S_IMODE(st.st_mode), exist_ok=True)
                 with contextlib.suppress(OSError):
                     os.chown(dst_item, st.st_uid, st.st_gid, follow_symlinks=False)
                 with contextlib.suppress(OSError):
                     os.chmod(dst_item, stat.S_IMODE(st.st_mode))
-            _copy_dir_files_if_missing(item, dst_item)
+            if not dst_item.is_symlink() and dst_item.is_dir():
+                _copy_dir_files_if_missing(item, dst_item)
         elif stat.S_ISREG(st.st_mode):
             if dst_item.exists() or dst_item.is_symlink():
                 continue
@@ -2714,7 +2750,7 @@ def _migrate_legacy_storage_img(img_path: Path) -> tuple[bool, str]:
 
 
 def _maybe_migrate_legacy_storage() -> None:
-    if os.geteuid() != 0 or "THINKSMART_MUSE_STATE_DIR" in os.environ:
+    if os.geteuid() != 0 or _in_test_sandbox():
         return
     with contextlib.suppress(TimeoutError, OSError):
         with _storage_lock():
@@ -2814,6 +2850,35 @@ def _ensure_storage_quota(pw, *, clean_tmp: bool = False) -> tuple[bool, str]:
         q_shared.mkdir(mode=0o3775, exist_ok=True)
         os.chown(q_shared, u_uid, pw.pw_gid, follow_symlinks=False)
         os.chmod(q_shared, 0o3775)
+        def _ensure_snaps_subdir(target_dir: Path) -> None:
+            try:
+                st_cur = os.lstat(target_dir)
+                if stat.S_ISLNK(st_cur.st_mode) or not stat.S_ISDIR(st_cur.st_mode):
+                    target_dir.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return
+            try:
+                target_dir.mkdir(mode=0o750, exist_ok=True)
+            except OSError:
+                return
+            dfd = -1
+            try:
+                dfd = os.open(
+                    target_dir,
+                    os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+                )
+                os.fchown(dfd, u_uid, pw.pw_gid)
+                os.fchmod(dfd, 0o750)
+            except OSError:
+                pass
+            finally:
+                if dfd >= 0:
+                    with contextlib.suppress(OSError):
+                        os.close(dfd)
+
+        _ensure_snaps_subdir(q_shared / "snaps")
 
         if not home.exists():
             home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -2839,11 +2904,12 @@ def _ensure_storage_quota(pw, *, clean_tmp: bool = False) -> tuple[bool, str]:
             ok_bs, why_bs = _mount_bind_nosuid(q_shared, shared_dir)
             if not ok_bs:
                 return False, f"bind shared: {why_bs}"
-        # Also ensure .inbox.lock exists with ubuntu:musegadget 0660 on already-mounted shared_dir
+        # Also ensure .inbox.lock exists with ubuntu:musegadget 0660 and snaps is ubuntu-only writable (0750)
         _safe_chown_chmod_reg(shared_dir / ".inbox.lock", u_uid, pw.pw_gid, 0o660, create=True)
         with contextlib.suppress(OSError):
             os.chown(shared_dir, u_uid, pw.pw_gid, follow_symlinks=False)
             os.chmod(shared_dir, 0o3775)
+        _ensure_snaps_subdir(shared_dir / "snaps")
 
     return True, "quota_mounted"
 
@@ -2929,7 +2995,7 @@ def _ensure_run_as_home(pw) -> tuple[bool, str]:
             return False, "home is not a directory"
         if st.st_uid != pw.pw_uid:
             return False, "home owned by another account"
-    if os.geteuid() == 0 and ("THINKSMART_MUSE_STATE_DIR" not in os.environ or "THINKSMART_MUSE_STORAGE_IMG" in os.environ):
+    if os.geteuid() == 0 and (not _in_test_sandbox() or (_allow_env_overrides() and "THINKSMART_MUSE_STORAGE_IMG" in os.environ)):
         return _ensure_storage_quota(pw, clean_tmp=True)
     return True, "ok"
 
@@ -3021,6 +3087,351 @@ def cmd_fix_sock() -> int:
     return 1
 
 
+def _read_mihomo_secret() -> str:
+    cfg_p = Path(_env_or("THINKSMART_MIHOMO_CFG", "/etc/mihomo/config.yaml"))
+    try:
+        if cfg_p.is_symlink() or not cfg_p.is_file():
+            return ""
+        with open(cfg_p, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r"^secret:[ \t]*(.*?)[ \t]*$", line.rstrip("\r\n"))
+                if not m:
+                    continue
+                v = m.group(1).strip()
+                if not v or v.lower() in ("null", "~"):
+                    return ""
+                if v[:1] == '"':
+                    out_ch: list[str] = []
+                    esc_next = False
+                    for ch in v[1:]:
+                        if esc_next:
+                            out_ch.append(ch)
+                            esc_next = False
+                        elif ch == "\\":
+                            esc_next = True
+                        elif ch == '"':
+                            break
+                        else:
+                            out_ch.append(ch)
+                    v = "".join(out_ch)
+                elif v[:1] == "'":
+                    out_ch: list[str] = []
+                    idx = 1
+                    n_len = len(v)
+                    while idx < n_len:
+                        if v[idx] == "'":
+                            if idx + 1 < n_len and v[idx + 1] == "'":
+                                out_ch.append("'")
+                                idx += 2
+                                continue
+                            break
+                        out_ch.append(v[idx])
+                        idx += 1
+                    v = "".join(out_ch)
+                else:
+                    v = re.split(r"\s+#", v, maxsplit=1)[0].strip()
+                    if v.lower() in ("null", "~"):
+                        return ""
+                if any(ord(c) < 32 or ord(c) == 127 for c in v):
+                    return ""
+                return v
+    except OSError:
+        return ""
+    return ""
+
+
+def _mihomo_http(method: str, path: str, *, payload: dict | None = None, timeout_s: float = 5.0) -> tuple[int, dict | None, str]:
+    import urllib.error
+    import urllib.request
+
+    class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    base = _env_or("THINKSMART_MIHOMO_API", "http://127.0.0.1:9090").rstrip("/")
+    url = base + path
+    hdrs = {"Accept": "application/json"}
+    sec = _read_mihomo_secret()
+    if sec:
+        hdrs["Authorization"] = f"Bearer {sec}"
+    data = None
+    if payload is not None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        hdrs["Content-Type"] = "application/json"
+
+    def _clean_err(msg: str) -> str:
+        s = _redact_secrets(msg)
+        if sec:
+            s = s.replace(sec, "***")
+        return s[:200]
+
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method.upper())
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
+    try:
+        with opener.open(req, timeout=max(1.5, min(15.0, float(timeout_s)))) as r:
+            raw = r.read(4 * 1024 * 1024)
+            st = int(getattr(r, "status", 200) or 200)
+            if not raw.strip():
+                return st, {}, ""
+            try:
+                j = json.loads(raw.decode("utf-8", errors="replace"))
+                return st, (j if isinstance(j, dict) else {"data": j}), ""
+            except ValueError:
+                return st, None, _clean_err(raw.decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as he:
+        err_body = ""
+        with contextlib.suppress(Exception):
+            err_body = he.read(512).decode("utf-8", errors="replace").strip()
+        return int(he.code or 502), None, _clean_err(err_body or f"HTTP {he.code}")
+    except Exception as exc:
+        return 0, None, _clean_err(f"{type(exc).__name__}: {exc}")
+
+
+def _clean_clash_seg(val: object, *, allow_slash: bool = True, strip: bool = True) -> str:
+    raw = str(val or "")
+    s = raw.strip() if strip else raw
+    if not s or not s.strip() or len(s) > 160 or any(ord(c) < 32 or ord(c) == 127 for c in s):
+        return ""
+    if "\\" in s or (not allow_slash and "/" in s):
+        return ""
+    if s.strip() in (".", "..") or "/../" in f"/{s}/" or "/./" in f"/{s}/":
+        return ""
+    return s
+
+
+def cmd_clash_api(body: dict | None = None) -> tuple[int, dict]:
+    """Privileged Clash/Mihomo controller proxy (never leaks secret)."""
+    from urllib.parse import quote, urlencode
+
+    b = body if isinstance(body, dict) else {}
+    act = str(b.get("action") or "status").strip().lower()
+    if act in ("status", "groups"):
+        st_c, cfg_j, err_c = _mihomo_http("GET", "/configs", timeout_s=4.0)
+        if st_c == 0:
+            return 1, {"ok": False, "error": f"Clash / Mihomo 控制器未响应（请确认代理服务已启动）: {err_c}"}
+        if st_c >= 400 or not isinstance(cfg_j, dict):
+            return 1, {"ok": False, "error": f"读取 Clash 配置失败（HTTP {st_c}）"}
+        st_p, prx_j, err_p = _mihomo_http("GET", "/proxies", timeout_s=5.0)
+        if st_p != 200 or not isinstance(prx_j, dict):
+            return 1, {"ok": False, "error": f"读取 Clash 代理列表失败: {err_p or f'HTTP {st_p}'}"}
+        _, ver_j, _ = _mihomo_http("GET", "/version", timeout_s=3.0)
+        proxies = prx_j.get("proxies") or {}
+        grp_filter = str(b.get("group") or "").strip().lower()
+        kw = str(b.get("keyword") or "").strip().lower()
+        groups_out = []
+        for gname, gval in proxies.items():
+            if not isinstance(gval, dict):
+                continue
+            gtype = str(gval.get("type") or "")
+            if gtype not in ("Selector", "URLTest", "Fallback", "LoadBalance"):
+                continue
+            if grp_filter and grp_filter not in gname.lower():
+                continue
+            all_nodes = [str(x) for x in (gval.get("all") or []) if isinstance(x, str)]
+            if kw:
+                all_nodes = [n for n in all_nodes if kw in n.lower()]
+            now_node = str(gval.get("now") or "")
+            now_delay = None
+            now_obj = proxies.get(now_node)
+            if isinstance(now_obj, dict):
+                hist = now_obj.get("history") or []
+                if isinstance(hist, list) and hist and isinstance(hist[-1], dict):
+                    now_delay = hist[-1].get("delay")
+            item = {
+                "name": gname,
+                "type": gtype,
+                "now": now_node,
+                "now_delay_ms": now_delay,
+                "node_count": len(gval.get("all") or []),
+            }
+            if act == "groups" or grp_filter or kw:
+                item["nodes"] = all_nodes[:50]
+            groups_out.append(item)
+        groups_out.sort(key=lambda x: (0 if x["type"] == "Selector" else 1, x["name"]))
+        return 0, {
+            "ok": True,
+            "action": act,
+            "version": (ver_j or {}).get("version") if isinstance(ver_j, dict) else "",
+            "mode": str(cfg_j.get("mode") or ""),
+            "mixed_port": cfg_j.get("mixed-port") or cfg_j.get("port"),
+            "groups": groups_out[:30],
+        }
+
+    if act == "delay":
+        test_url = "https://www.gstatic.com/generate_204"
+        raw_tmo = b.get("timeout_ms")
+        try:
+            fv = float(raw_tmo) if (raw_tmo is not None and not isinstance(raw_tmo, bool)) else 3500.0
+            tmo_ms = max(1000, min(6000, int(fv))) if math.isfinite(fv) else 3500
+        except (TypeError, ValueError, OverflowError):
+            tmo_ms = 3500
+        qs = urlencode({"url": test_url, "timeout": tmo_ms})
+        node = _clean_clash_seg(b.get("node"), strip=False)
+        if node:
+            st_d, dj, err_d = _mihomo_http("GET", f"/proxies/{quote(node, safe='')}/delay?{qs}", timeout_s=(tmo_ms / 1000.0) + 2.5)
+            if st_d == 404 and node != node.strip():
+                node_s = node.strip()
+                st_d, dj, err_d = _mihomo_http("GET", f"/proxies/{quote(node_s, safe='')}/delay?{qs}", timeout_s=(tmo_ms / 1000.0) + 2.5)
+                if st_d == 200:
+                    node = node_s
+            if st_d == 200 and isinstance(dj, dict) and "delay" in dj:
+                return 0, {"ok": True, "action": "delay", "node": node, "delay_ms": dj.get("delay")}
+            return 1, {"ok": False, "action": "delay", "node": node, "error": err_d or f"测速超时或不可达（HTTP {st_d}）"}
+        grp = _clean_clash_seg(b.get("group"), strip=False)
+        if not grp:
+            return 1, {"ok": False, "bad_request": True, "error": "测速需提供 node（单节点）或 group（代理组）"}
+        st_p, prx_j, err_p = _mihomo_http("GET", "/proxies", timeout_s=5.0)
+        if st_p != 200 or not isinstance(prx_j, dict):
+            return 1, {"ok": False, "error": f"读取代理列表失败: {err_p}"}
+        proxies = prx_j.get("proxies") or {}
+        gobj = proxies.get(grp)
+        if not isinstance(gobj, dict) and grp != grp.strip():
+            grp_s = grp.strip()
+            if isinstance(proxies.get(grp_s), dict):
+                grp = grp_s
+                gobj = proxies.get(grp)
+        if not isinstance(gobj, dict):
+            avail = [k for k, v in proxies.items() if isinstance(v, dict) and v.get("type") in ("Selector", "URLTest", "Fallback")]
+            return 1, {"ok": False, "error": f"未找到代理组「{grp}」", "available_groups": avail[:20]}
+        kw = str(b.get("keyword") or "").strip().lower()
+        cands = [str(x) for x in (gobj.get("all") or []) if isinstance(x, str) and x not in ("DIRECT", "REJECT")]
+        if kw:
+            cands = [n for n in cands if kw in n.lower()]
+        cands = cands[:12]
+        if not cands:
+            return 1, {"ok": False, "error": f"代理组「{grp}」中没有匹配「{kw}」的候选节点"}
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _probe(n: str) -> dict:
+            n_clean = _clean_clash_seg(n, strip=False)
+            if not n_clean:
+                return {"node": n, "ok": False, "delay_ms": None}
+            st_i, d_i, _ = _mihomo_http("GET", f"/proxies/{quote(n_clean, safe='')}/delay?{qs}", timeout_s=(tmo_ms / 1000.0) + 2.0)
+            dv = d_i.get("delay") if isinstance(d_i, dict) else None
+            if st_i == 200 and isinstance(dv, (int, float)) and not isinstance(dv, bool) and math.isfinite(float(dv)):
+                return {"node": n, "ok": True, "delay_ms": int(dv)}
+            return {"node": n, "ok": False, "delay_ms": None}
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(_probe, cands))
+        results.sort(key=lambda x: (0 if x["ok"] else 1, x["delay_ms"] if x["delay_ms"] is not None else 999999))
+        best = next((r for r in results if r["ok"]), None)
+        return 0, {
+            "ok": True,
+            "action": "delay",
+            "group": grp,
+            "keyword": kw,
+            "tested": len(results),
+            "fastest": best,
+            "results": results,
+        }
+
+    if act == "select":
+        grp = _clean_clash_seg(b.get("group"), strip=False)
+        node = _clean_clash_seg(b.get("node"), strip=False)
+        if not grp or not node:
+            return 1, {"ok": False, "bad_request": True, "error": "切换节点需要提供 group（代理组）与 node（目标节点）"}
+        st_s, _, err_s = _mihomo_http("PUT", f"/proxies/{quote(grp, safe='')}", payload={"name": node}, timeout_s=5.0)
+        if st_s in (400, 404) and (grp != grp.strip() or node != node.strip()):
+            grp_s, node_s = grp.strip(), node.strip()
+            st_s, _, err_s = _mihomo_http("PUT", f"/proxies/{quote(grp_s, safe='')}", payload={"name": node_s}, timeout_s=5.0)
+            if st_s in (200, 204):
+                grp, node = grp_s, node_s
+        if st_s in (200, 204):
+            return 0, {"ok": True, "action": "select", "group": grp, "node": node, "message": f"已将代理组「{grp}」切换至「{node}」"}
+        return 1, {"ok": False, "error": f"切换节点失败（HTTP {st_s}）: {err_s}"}
+
+    if act == "mode":
+        mode_raw = str(b.get("mode") or "").strip().lower()
+        mode_map = {"rule": "Rule", "global": "Global", "direct": "Direct"}
+        if mode_raw not in mode_map:
+            return 1, {"ok": False, "bad_request": True, "error": "mode 必须为 rule / global / direct"}
+        st_m, _, err_m = _mihomo_http("PATCH", "/configs", payload={"mode": mode_map[mode_raw]}, timeout_s=5.0)
+        if st_m in (200, 204):
+            return 0, {"ok": True, "action": "mode", "mode": mode_map[mode_raw], "message": f"代理模式已切换为 {mode_map[mode_raw]}"}
+        return 1, {"ok": False, "error": f"切换代理模式失败（HTTP {st_m}）: {err_m}"}
+
+    if act == "flush_dns":
+        st_1, _, err_1 = _mihomo_http("POST", "/cache/dns/flush", payload={}, timeout_s=4.0)
+        st_2, _, _ = _mihomo_http("POST", "/cache/fakeip/flush", payload={}, timeout_s=4.0)
+        if st_1 in (200, 204) or st_2 in (200, 204):
+            return 0, {"ok": True, "action": "flush_dns", "message": "已刷新 Clash DNS 与 FakeIP 缓存"}
+        return 1, {"ok": False, "error": f"刷新 DNS 缓存失败: {err_1}"}
+
+    return 1, {"ok": False, "bad_request": True, "error": f"不支持的 Clash 操作: {act}"}
+
+
+def cmd_hw_switches() -> tuple[int, dict]:
+    """Read physical privacy shutter (gpio87) and mic mute switch (gpio86) without waking camera."""
+    shutter_closed = None
+    hw_mic_muted = None
+    try:
+        with open("/sys/kernel/debug/gpio", "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if "gpio87 " in line:
+                    shutter_closed = bool(re.search(r"\blow\b", line))
+                elif "gpio86 " in line:
+                    hw_mic_muted = bool(re.search(r"\bhigh\b", line))
+                if shutter_closed is not None and hw_mic_muted is not None:
+                    break
+    except OSError:
+        pass
+    return 0, {"ok": True, "shutter_closed": shutter_closed, "hw_mic_muted": hw_mic_muted}
+
+
+def cmd_restart_service(body: dict | None = None) -> tuple[int, dict]:
+    """Allowlisted system-unit restart for Muse self-remediation (strictly excludes audio & tunnel units)."""
+    b = body if isinstance(body, dict) else {}
+    sv = str(b.get("service") or "").strip().lower().removesuffix(".service")
+    unit = _SAFE_SYSTEM_RESTART_UNITS.get(sv)
+    if not unit:
+        return 1, {
+            "ok": False,
+            "bad_request": True,
+            "error": f"安全策略禁止重启服务「{sv}」（仅允许：{', '.join(_SAFE_SYSTEM_RESTART_UNITS)}）",
+            "allowed_services": list(_SAFE_SYSTEM_RESTART_UNITS),
+        }
+    req_plg = _RESTART_SERVICE_PLUGIN.get(sv)
+    if req_plg:
+        if _plugins is None:
+            return 1, {"ok": False, "disabled": True, "service": sv, "error": f"插件状态模块不可用，禁止重启 {sv}"}
+        try:
+            if not _plugins.is_plugin_enabled(req_plg):
+                return 1, {"ok": False, "disabled": True, "service": sv, "error": f"对应插件（{req_plg}）未开启，禁止重启 {sv}"}
+        except Exception:
+            return 1, {"ok": False, "disabled": True, "service": sv, "error": f"无法确认插件（{req_plg}）状态，禁止重启 {sv}"}
+    if sv == "thinksmart-intercom" and os.path.exists("/run/user/1000/intercom-call-active"):
+        return 1, {"ok": False, "busy": True, "service": sv, "error": "当前正在可视对讲通话中，暂不允许重启对讲服务"}
+
+    def _do_restart() -> tuple[int, dict]:
+        cd_file = _ctl_run_dir() / f"restart_{sv}.ts"
+        now_t = time.time()
+        try:
+            if cd_file.is_file() and not cd_file.is_symlink():
+                last_t = float(cd_file.read_text(encoding="utf-8").strip() or "0")
+                rem = _RESTART_COOLDOWN_S - (now_t - last_t)
+                if 0 < rem <= _RESTART_COOLDOWN_S:
+                    return 1, {"ok": False, "busy": True, "service": sv, "error": f"服务 {sv} 刚刚重启过，请 {int(math.ceil(rem))} 秒后再试"}
+        except (OSError, ValueError):
+            pass
+        _run_cmd(["systemctl", "reset-failed", unit], timeout=5.0)
+        r = _run_cmd(["systemctl", "restart", unit], timeout=15.0)
+        if r.returncode != 0:
+            err = (r.stderr or r.stdout or f"exit {r.returncode}").strip()
+            return 1, {"ok": False, "service": sv, "error": _redact_secrets(err or f"重启 {sv} 失败")[:200]}
+        with contextlib.suppress(OSError):
+            _atomic_write_text(cd_file, f"{now_t:.2f}\n", mode=0o644, dir_mode=0o755)
+        return 0, {"ok": True, "service": sv, "message": f"已安全重启服务 {sv}"}
+
+    try:
+        with _ctl_lock():
+            return _do_restart()
+    except OSError:
+        if os.geteuid() != 0:
+            return _do_restart()
+        return 1, {"ok": False, "busy": True, "service": sv, "error": "控制通道正忙，请稍后再试"}
+
+
 def handle_sock_request(req: dict) -> dict:
     """Dispatch a single whitelisted control command received over the root socket."""
     if not isinstance(req, dict):
@@ -3074,6 +3485,26 @@ def handle_sock_request(req: dict) -> dict:
         return out
     if sub == "doctor":
         _rc, out = cmd_doctor()
+        return out
+    if sub == "clash-api":
+        if not _muse_plugin_enabled():
+            return {"ok": False, "disabled": True, "error": "Muse 插件未开启"}
+        if _plugins is None:
+            return {"ok": False, "disabled": True, "error": "插件状态模块不可用，已拒绝访问代理控制"}
+        try:
+            if not _plugins.is_plugin_enabled("mihomo"):
+                return {"ok": False, "disabled": True, "error": "Clash / Mihomo 插件未开启"}
+        except Exception:
+            return {"ok": False, "disabled": True, "error": "无法确认 Clash / Mihomo 插件状态"}
+        _rc, out = cmd_clash_api(body)
+        return out
+    if sub == "hw-switches":
+        _rc, out = cmd_hw_switches()
+        return out
+    if sub == "restart-service":
+        if not _muse_plugin_enabled():
+            return {"ok": False, "disabled": True, "error": "Muse 插件未开启"}
+        _rc, out = cmd_restart_service(body)
         return out
     return {"ok": False, "bad_request": True, "error": f"不支持的 Muse 操作: {sub}"}
 

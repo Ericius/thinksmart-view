@@ -1,10 +1,10 @@
 {
-  "description": "Switch the ThinkSmart View between 3 quick device scene modes or query status: normal (正常模式: wake screen + restore auto-brightness + stop sleep sound + restore saved volume), goodnight (晚安模式: screen off/screensaver + soft volume <=35% + optional timed sleep sound + pause foreground music if none + silence non-urgent alerts while keeping alarms), quiet (静音模式: stay awake + pause playback + volume 0% + silence non-urgent alerts with auto-restore while keeping alarms), or status.",
+  "description": "Switch the ThinkSmart View between 4 quick device scene modes or query status: normal (正常模式: wake screen + restore auto-brightness + stop sleep sound + restore saved volume), goodnight (晚安模式: screen off/screensaver + soft volume <=35% + optional timed sleep sound + pause foreground music if none + silence non-urgent alerts while keeping alarms), quiet (静音模式: stay awake + pause playback + volume 0% + silence non-urgent alerts with auto-restore while keeping alarms), morning (早安模式: wake screen + restore auto-brightness + optional spoken morning weather/schedule brief), or status.",
   "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_scene"],
   "optional": {
     "scene": {
       "type": "string",
-      "description": "Scene mode: normal (正常模式), goodnight (晚安模式), quiet (静音模式), or status (default)."
+      "description": "Scene mode: normal (正常模式), goodnight (晚安模式), quiet (静音模式), morning (早安模式), or status (default)."
     },
     "minutes": {
       "type": "integer",
@@ -16,11 +16,15 @@
     },
     "screensaver": {
       "type": "string",
-      "description": "Screen behavior for goodnight: off/blank (default), black, flip, or classic."
+      "description": "Screen behavior for goodnight: off/blank (default), black, flip, classic, or photo."
     },
     "volume": {
       "type": "integer",
-      "description": "Optional target volume 0-100 override for normal or goodnight."
+      "description": "Optional target volume 0-100 override for normal, goodnight, or morning."
+    },
+    "speak": {
+      "type": "boolean",
+      "description": "For morning scene: speak a concise morning weather & schedule brief aloud (default true)."
     }
   },
   "timeout_ms": 20000

@@ -71,7 +71,7 @@
   .app{contain:layout style paint;transition:visibility 0s linear 0s}
   html.ts-homeload .app{visibility:hidden!important;pointer-events:none!important;transition:none!important}
   html.ts-xz-covered .app{visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
-  html.ts-xz-covered body>*:not(#tsHomeLayer):not(#tsSubLayer):not(#tsSaverLayer):not(#tsMsgCard):not(#tsVoicePill):not(#tsNotice):not(#sheet):not(#settings):not(#wifi):not(#toast):not(#hud):not(#powerOff):not(#ring):not(#tsRotCover):not(#tsVoiceCard):not(#tsOrHint):not(.tskb-dock):not(style):not(script){visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
+  html.ts-xz-covered body>*:not(#tsHomeLayer):not(#tsSubLayer):not(#tsSaverLayer):not(#tsMsgCard):not(#tsMuseActCard):not(#tsVoicePill):not(#tsNotice):not(#sheet):not(#settings):not(#wifi):not(#toast):not(#hud):not(#powerOff):not(#ring):not(#tsRotCover):not(#tsVoiceCard):not(#tsOrHint):not(.tskb-dock):not(style):not(script){visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
   #settings,#wifi,#sheet{z-index:9200}
   #wifi{z-index:9205}
   #sheet{z-index:9210}
@@ -128,6 +128,24 @@
   html.ts-portrait.ts-rot270 #tsMsgCard{left:0;transform:rotate(-90deg) translate(-50%,22px)}
   html.ts-portrait.ts-rot270 #tsMsgCard.show{animation-name:tsMsgDropQ}
   html.ts-portrait #tsMsgCard .tm-t{max-height:200px}
+  #tsMuseActCard{position:fixed;left:50%;top:22px;transform:translateX(-50%);z-index:9495;width:min(820px,calc(100vw - 44px));padding:20px 24px;border-radius:26px;background:#101b2c;border:2px solid #4fa89b;box-shadow:0 16px 36px rgba(0,0,0,.55);color:#f3f6fb;display:none;flex-direction:column;gap:12px;font-family:"Noto Sans CJK SC","PingFang SC",sans-serif}
+  #tsMuseActCard.show{display:flex}
+  #tsMuseActCard[data-tone="warn"]{border-color:#e0a448}
+  #tsMuseActCard[data-tone="alert"]{border-color:#e05a4f}
+  #tsMuseActCard .tma-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:18px;font-weight:700;color:#7dd8c9}
+  #tsMuseActCard .tma-ttl{font-size:25px;font-weight:700;line-height:1.3}
+  #tsMuseActCard .tma-body{font-size:20px;line-height:1.45;color:#d6deea;white-space:pre-line;max-height:140px;overflow:hidden}
+  #tsMuseActCard .tma-acts{display:flex;flex-wrap:wrap;gap:12px;margin-top:4px}
+  #tsMuseActCard .tma-btn{height:56px;min-width:120px;padding:0 22px;border:0;border-radius:16px;font:700 20px "Noto Sans CJK SC","PingFang SC",sans-serif;cursor:pointer;touch-action:manipulation;background:#20314a;color:#eef3fa}
+  #tsMuseActCard .tma-btn.primary{background:#2d9d8f;color:#fff}
+  #tsMuseActCard .tma-btn.danger{background:#d44b3e;color:#fff}
+  #tsMuseActCard .tma-btn:disabled{opacity:.55}
+  html.ts-light #tsMuseActCard{background:#f7f4ee;color:#18191b;box-shadow:0 12px 28px rgba(24,20,14,.2)}
+  html.ts-light #tsMuseActCard .tma-body{color:#3c4048}
+  html.ts-light #tsMuseActCard .tma-btn{background:#e5dfd4;color:#18191b}
+  html.ts-portrait #tsMuseActCard{top:50%;left:100%;width:740px;max-width:none;transform-origin:0 0;transform:rotate(90deg) translate(-50%,22px)}
+  html.ts-portrait.ts-rot270 #tsMuseActCard{left:0;transform:rotate(-90deg) translate(-50%,22px)}
+  html.ts-saver-on #tsMuseActCard{opacity:0!important;visibility:hidden!important;pointer-events:none!important}
   /* 第二轮：转的时候先用底色盖住，新的排版画好再淡出，看不到半截的页面 */
   #tsRotCover{position:fixed;inset:0;z-index:9990;background:#0a111e;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .13s ease,visibility 0s linear .13s}
   #tsRotCover.on{opacity:1;visibility:visible;transition:none}
@@ -271,6 +289,7 @@
   #tsSaverLayer[data-style="photo"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
   #tsSaverLayer[data-style="black"] .ts-sv-stage{display:none!important}
   #tsSaverLayer[data-style="photo"].has-photos .ts-sv-stage{display:none!important}
+  #tsSaverLayer:not(.on)[data-style="photo"] .ts-sv-stage{display:none!important}
   #tsSaverLayer[data-style="photo"]:not(.has-photos) .ts-sv-flip{display:flex;justify-content:space-between}
   html.ts-portrait #tsSaverLayer[data-style="photo"]:not(.has-photos){--sv-w:664px;--sv-dw:236px;--sv-dh:370px;--sv-dg:26px;--sv-cw:664px;--sv-ch:486px}
   html.ts-portrait #tsSaverLayer[data-style="photo"]:not(.has-photos) .ts-sv-flip{flex-direction:column;gap:26px}
@@ -280,6 +299,7 @@
   #tsSaverLayer.blank-dim .ts-sv-photo{opacity:.42}
   #tsSaverLayer.blank-dim.night-dim .ts-sv-photo{opacity:.28}
   .ts-svp-layer{position:absolute;inset:0;opacity:0;transition:opacity .85s ease;overflow:hidden;display:flex;align-items:center;justify-content:center}
+  #tsSaverLayer.blank-dim .ts-svp-layer{transition:none}
   .ts-svp-layer.active{opacity:1;z-index:2}
   .ts-svp-layer.leaving{opacity:0;z-index:1}
   .ts-svp-bg{position:absolute;inset:0}
@@ -356,7 +376,7 @@
   #tsSaverLayer.night .ts-sv-half{filter:brightness(.62)}
   /* 下面一行：左边日期农历，右边天气和要留意的事 */
   .ts-sv-foot{display:flex;justify-content:space-between;align-items:flex-start;margin-top:50px}
-  #tsSaverLayer[data-style="flip"] .ts-sv-foot{margin-top:42px;padding:0 8px}
+  #tsSaverLayer[data-style="flip"] .ts-sv-foot,#tsSaverLayer[data-style="photo"]:not(.has-photos) .ts-sv-foot{margin-top:42px;padding:0 8px}
   .ts-sv-fl,.ts-sv-fr{display:flex;flex-direction:column;gap:8px}
   .ts-sv-fl{flex:none;width:0}            /* 左列不占宽：上下两行各排各的，右列总是和数字的右边对齐 */
   .ts-sv-fr{flex:1;min-width:0;align-items:flex-end}
@@ -506,7 +526,7 @@
   }
 
   /* ---------------- message card (unread phone messages, until 「收到」) ---------------- */
-  let card = null, dismissInboxById = () => {}, triggerInboxPoll = () => {}, isHomeActiveView = () => false, isSaverOn = () => false, syncInboxSchedule = () => {}, stopOverlayClip = () => {}, inboxUnread = () => ({ n: 0, due: false });
+  let card = null, dismissInboxById = () => {}, triggerInboxPoll = () => {}, isHomeActiveView = () => false, isSaverOn = () => false, syncInboxSchedule = () => {}, stopOverlayClip = () => {}, inboxUnread = () => ({ n: 0, due: false }), musePageOpen = false, hideMuseActCard = () => {};
   if (!framed) {
     card = document.createElement('div'); card.id = 'tsMsgCard'; card.setAttribute('role', 'alert');
     card.innerHTML = `<div class="tm-b"><div class="tm-h"><span class="tm-tag">${msgIco}新留言</span><span id="tsMsgMeta"></span></div><div class="tm-t" id="tsMsgText"></div></div><button id="tsMsgAck">收到</button><button id="tsMsgDismiss" style="display:none">收到</button>`;
@@ -590,6 +610,78 @@
       shownMsg = m.id; if (!card.classList.contains('show')) card.classList.add('show');
     }
     let inboxFetching = false, inboxPending = false, inboxAckEpoch = 0, retryMsgId = null, overlayClipUntil = 0, lastCdOpenSeq = null, lastCdCloseSeq = null, lastPhotoCmdSeq = null;
+    const museActEl = document.createElement('div');
+    museActEl.id = 'tsMuseActCard';
+    museActEl.setAttribute('role', 'dialog');
+    museActEl.setAttribute('aria-label', 'Muse 操作确认');
+    document.body.appendChild(museActEl);
+    let museActShownId = '', museActBusy = false;
+    const museActDismissed = new Set();
+    hideMuseActCard = () => {
+      if (museActShownId) { museActShownId = ''; museActEl.classList.remove('show'); }
+    };
+    const escHtml = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    function handleMusePendingCard(mc) {
+      const musePg = document.getElementById('musePage');
+      const museOpen = musePageOpen || !!(musePg && musePg.classList.contains('show'));
+      if (!mc || typeof mc !== 'object' || !mc.id || !mc.card || !Array.isArray(mc.card.actions) || !mc.card.actions.length || document.body.classList.contains('ringing') || museOpen) {
+        if (museActShownId) { museActShownId = ''; museActEl.classList.remove('show'); }
+        return;
+      }
+      if (museActDismissed.has(mc.id) || museActBusy) return;
+      if (museActShownId === mc.id && museActEl.classList.contains('show')) return;
+      museActShownId = mc.id;
+      const c = mc.card;
+      museActEl.dataset.tone = c.tone || 'info';
+      const kpi = c.metric ? ` · ${c.metric}${c.delta ? ' (' + c.delta + ')' : ''}` : '';
+      museActEl.innerHTML = `<div class="tma-hd"><span>Muse 确认卡片${c.badge ? ' · ' + escHtml(c.badge) : ''}</span><button class="tma-btn" style="height:36px;min-width:64px;padding:0 12px;font-size:15px" type="button" data-tma-close="1">稍后</button></div>`
+        + `<div class="tma-ttl">${escHtml(c.title || 'Muse 提醒')}${escHtml(kpi)}</div>`
+        + `<div class="tma-body">${escHtml(c.body || '')}</div>`
+        + `<div class="tma-acts">` + c.actions.map(a => `<button class="tma-btn${a.style === 'primary' ? ' primary' : (a.style === 'danger' ? ' danger' : '')}" type="button" data-tma-act="${escHtml(a.id || '')}">${escHtml(a.label || a.id || '确认')}</button>`).join('') + `</div>`;
+      museActEl.classList.add('show');
+    }
+    museActEl.onclick = async e => {
+      if (e.target.closest('[data-tma-close]')) {
+        if (museActShownId) museActDismissed.add(museActShownId);
+        museActShownId = '';
+        museActEl.classList.remove('show');
+        return;
+      }
+      const btn = e.target.closest('[data-tma-act]');
+      if (!btn || museActBusy || !museActShownId) return;
+      const cid = museActShownId, aid = btn.dataset.tmaAct || '';
+      museActBusy = true;
+      museActEl.querySelectorAll('button').forEach(b => { b.disabled = true; });
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const to = ctrl ? setTimeout(() => ctrl.abort(), 30000) : 0;
+      try {
+        const r = await fetch(HOME + '/api/home/muse/card/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ card_id: cid, action_id: aid }),
+          signal: ctrl ? ctrl.signal : undefined,
+        });
+        const j = await r.json().catch(() => ({}));
+        if (typeof window.toast === 'function') window.toast((j && (j.message || j.error)) || (r.ok ? '已执行' : '执行失败'));
+        const shouldDismiss = r.ok || !!(j && (j.already_handled || j.card_missing)) || (r.status === 409 && j && j.retryable === false);
+        if (shouldDismiss) {
+          museActDismissed.add(cid);
+          museActShownId = '';
+          museActEl.classList.remove('show');
+          inboxEtag = '';
+        } else if (j && j.retryable === false) {
+          museActEl.querySelectorAll('button').forEach(b => { b.disabled = (b === btn); });
+        } else {
+          museActEl.querySelectorAll('button').forEach(b => { b.disabled = false; });
+        }
+      } catch (err) {
+        museActEl.querySelectorAll('button').forEach(b => { b.disabled = false; });
+        if (typeof window.toast === 'function') window.toast('执行失败，请重试');
+      } finally {
+        if (to) clearTimeout(to);
+        museActBusy = false;
+      }
+    };
     stopOverlayClip = () => {
       if (Date.now() < overlayClipUntil) {
         overlayClipUntil = 0;
@@ -626,7 +718,7 @@
         unreadCache = []; unreadTotal = 0; shownMsg = null;
         card?.classList.remove('show');
       }
-      if (!msgOn && !pluginOn('photos') && !pluginOn('countdown')) {
+      if (!msgOn && !pluginOn('photos') && !pluginOn('countdown') && !pluginOn('muse')) {
         armInboxTimer(10000);
         return;
       }
@@ -692,6 +784,7 @@
             }
           }
         }
+        if (typeof handleMusePendingCard === 'function') handleMusePendingCard(j?.muse_pending_card);
         if (!msgOn) return;
         const nextTotal = Number(j?.count) || 0;
         if (nextTotal === 0 && unreadTotal === 0 && unreadCache.length === 0 && shownMsg === null) return;
@@ -856,9 +949,10 @@
     + `<span class="vp-acts"><button type="button" class="vp-btn vp-exp" id="tsVpExpand" aria-label="看对话">${VP_EXPAND}</button><button type="button" class="vp-btn vp-stop" id="tsVpStop" aria-label="停下">${VP_STOP}</button></span>`;
   document.body.appendChild(voicePill);
   const voicePillTxt = $('tsVoicePillTxt');
-  let vcShown = false, musePageOpen = false, tutorAudioPausedForVoice = false, vcTool = () => '', vcSync = () => {};   // 卡片那段在后面，先留好钩子
+  let vcShown = false, tutorAudioPausedForVoice = false, vcTool = () => '', vcSync = () => {};   // 卡片那段在后面，先留好钩子
   window.__tsSetMusePageOpen = on => {
     const next = !!on;
+    if (next) hideMuseActCard();
     if (next !== musePageOpen) {
       musePageOpen = next;
       syncVoicePill();
@@ -2827,7 +2921,7 @@
   const svF1 = $('tsSvF1'), svF2 = $('tsSvF2'), svF3 = $('tsSvF3'), svF4 = $('tsSvF4'), svPill = $('tsSvPill');
   const SV_WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
   const svPad = n => String(n).padStart(2, '0');
-  let svPhase = 'awake', svPrevPhase = 'awake', svNight = false, svIsPreview = false, svStyleOverride = '', svTickT = 0, svPillT = 0, svSwallowUntil = 0, svLocalWakeUntil = 0;
+  let svPhase = 'awake', svPrevPhase = 'awake', svNight = false, svIsPreview = false, svStyleOverride = '', svTickT = 0, svPillT = 0, svSwallowUntil = 0, svLocalWakeUntil = 0, svSwipeSeq = 0, svSwipePendingUntil = 0;
   window.__tsIsBlankPhase = () => svPhase === 'blank';
   let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false, muse: false, photo: false, gallery: false };
   let svLastShiftKey = '', svCounting = false, svAskedAt = 0, svPtr = null, svGuardT = 0, svShield = false;
@@ -2843,7 +2937,7 @@
   const svPhotoBox = $('tsSvPhoto'), svpA = $('tsSvpA'), svpB = $('tsSvpB'), svpHud = $('tsSvpHud');
   const svpCl = $('tsSvpCl'), svpTime = $('tsSvpTime'), svpDate = $('tsSvpDate'), svpWx = $('tsSvpWx');
   const svpNt = $('tsSvpNt'), svpCap = $('tsSvpCap'), svpSub = $('tsSvpSub');
-  let svpPhotos = [], svpAlbums = [], svpSlides = [], svpIdx = 0, svpSlot = 0, svpTimer = 0, svpClearT = 0, svpMetaT = 0, svpGen = 0, svpStep = 0, svpActive = false, svpRetryAfter = 0;
+  let svpPhotos = [], svpAlbums = [], svpSlides = [], svpIdx = 0, svpSlot = 0, svpTimer = 0, svpClearT = 0, svpExitClearT = 0, svpMetaT = 0, svpGen = 0, svpFetchGen = 0, svpStep = 0, svpActive = false, svpRetryAfter = 0;
   let svpLoading = false, svpFetching = false, svpLoadStartedAt = 0, svpLastAdvanceAt = 0, svpLoadedAt = 0, svpRev = 0, svpNeedRelayout = false;
   let svpCfg = { interval: 15, order: 'shuffle', fit_mode: 'collage', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
   const svpInflightImgs = new Set();
@@ -3000,10 +3094,12 @@
   function svpStop(clearDom = false) {
     clearTimeout(svpTimer); svpTimer = 0;
     clearTimeout(svpClearT); svpClearT = 0;
+    clearTimeout(svpExitClearT); svpExitClearT = 0;
     clearTimeout(svpMetaT); svpMetaT = 0;
     svpLoading = false;
     svpFetching = false;
     svpGen++;
+    svpFetchGen++;
     svpActive = false;
     svpRetryAfter = 0;
     svpAbortInflight();
@@ -3156,17 +3252,20 @@
     if (forceReload) svpRetryAfter = 0;
     svpActive = true;
     svpFetching = true;
+    svpLoading = false;
+    svpAbortInflight();
+    const fetchGen = ++svpFetchGen;
     const gen = ++svpGen;
     const ctl = new AbortController();
     const to = setTimeout(() => ctl.abort(), 12000);
     try {
       const r = await fetch(`${HOME}/api/home/photos`, { cache: 'no-store', signal: ctl.signal });
       if (!r || !r.ok || typeof r.json !== 'function') {
-        if (gen === svpGen) { svpActive = false; svpRetryAfter = Date.now() + 15000; }
+        if (fetchGen === svpFetchGen) { svpActive = false; svpRetryAfter = Date.now() + 15000; }
         return;
       }
       const d = await r.json();
-      if (gen !== svpGen) return;
+      if (fetchGen !== svpFetchGen || gen !== svpGen) return;
       if (!d || !d.ok) { svpActive = false; svpRetryAfter = Date.now() + 15000; return; }
       svpRev = Number(d.rev) || svpRev;
       svpLoadedAt = Date.now();
@@ -3189,10 +3288,10 @@
         svEl.classList.remove('has-photos');
       }
     } catch (_) {
-      if (gen === svpGen) { svpActive = false; svpRetryAfter = Date.now() + 15000; }
+      if (fetchGen === svpFetchGen) { svpActive = false; svpRetryAfter = Date.now() + 15000; }
     } finally {
       clearTimeout(to);
-      if (gen === svpGen) svpFetching = false;
+      if (fetchGen === svpFetchGen) svpFetching = false;
     }
   }
   async function svpCheckRevRefresh() {
@@ -3222,6 +3321,9 @@
         const kept = curPid ? svpSlides.findIndex(sl => sl.items && sl.items.some(x => x.id === curPid)) : -1;
         svpIdx = kept >= 0 ? kept : 0;
         if (svpPhotos.some(p => p.remote)) svpPrefetch(svpIdx, false, 2);
+        if (svpSlides.length > 1 && !svpTimer && !svpLoading && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
+          svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000);
+        }
       }
     } catch (_) {
     } finally {
@@ -3324,16 +3426,18 @@
       if (saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim')) {
         if (snap || (!svpActive && !svpFetching && Date.now() >= svpRetryAfter)) {
           svpStart(snap);
-        } else if (svpActive && !svpFetching && svpSlides.length > 1 && !document.hidden) {
-          const ivMs = Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000;
+        } else if (svpActive && !svpFetching && !document.hidden) {
           const nowMs = Date.now();
-          if (svpLoading && svpLoadStartedAt && (nowMs - svpLoadStartedAt) > 25000) {
-            svpLoading = false;
-            svpAbortInflight();
-            svpShow(svpIdx + 1);
-          } else if (!svpTimer && !svpLoading) {
-            if (svpLastAdvanceAt && (nowMs - svpLastAdvanceAt) >= ivMs) svpShow(svpIdx + 1);
-            else svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, ivMs);
+          if (svpSlides.length > 1) {
+            const ivMs = Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000;
+            if (svpLoading && svpLoadStartedAt && (nowMs - svpLoadStartedAt) > 25000) {
+              svpLoading = false;
+              svpAbortInflight();
+              svpShow(svpIdx + 1);
+            } else if (!svpTimer && !svpLoading) {
+              if (svpLastAdvanceAt && (nowMs - svpLastAdvanceAt) >= ivMs) svpShow(svpIdx + 1);
+              else svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, ivMs);
+            }
           }
           if (svpLoadedAt && (nowMs - svpLoadedAt) >= 300000) svpCheckRevRefresh();
         }
@@ -3424,6 +3528,7 @@
     root.classList.toggle('ts-saver-on', want);
     if (want) {
       svGuardOff();
+      clearTimeout(svpExitClearT); svpExitClearT = 0;
       svEl.classList.toggle('blank-dim', blankDim);
       svEl.classList.toggle('night-dim', blankDim && svNight);
       svEl.classList.toggle('night', svNight);
@@ -3436,9 +3541,22 @@
     } else {
       svIsPreview = false;
       svStyleOverride = '';
-      svEl.classList.remove('on', 'blank-dim', 'night-dim', 'has-photos');
+      const fadePhotos = wasShown && svEl.classList.contains('has-photos');
+      svEl.classList.remove('on', 'blank-dim', 'night-dim');
       svSettleCards();
-      svpStop(true);
+      if (fadePhotos) {
+        svpStop(false);
+        svpExitClearT = setTimeout(() => {
+          svpExitClearT = 0;
+          if (!saverShown) {
+            svEl.classList.remove('has-photos');
+            svpStop(true);
+          }
+        }, 240);
+      } else {
+        svEl.classList.remove('has-photos');
+        svpStop(true);
+      }
       clearTimeout(svTickT); svTickT = 0;
       clearTimeout(svPillT); svPillT = 0;
       if (svPill) svPill.classList.remove('show');
@@ -3461,6 +3579,7 @@
   function wakeScreensaverUi() {
     if (svPhase === 'awake' && !saverShown && !svStyleOverride && !svIsPreview) return;
     svLocalWakeUntil = Date.now() + 1200;
+    svSwipePendingUntil = 0;
     if (window.__tsUi && window.__tsUi.status) {
       window.__tsUi.status.screen_phase = 'awake';
       window.__tsUi.status.screen_night = false;
@@ -3476,12 +3595,14 @@
   window.__tsWakeSaver = wakeScreensaverUi;
   window.__tsSaverTurn = () => {
     if (!saverShown) return;
-    if (svStyleNow() === 'photo' && svpPhotos.length) {
+    if (svStyleNow() === 'photo' && svpPhotos.length && !svpFetching) {
       if (svPhase === 'saver' && !svEl.classList.contains('blank-dim')) {
+        const curPid = svpSlides[svpIdx]?.items?.[0]?.id || '';
         svpNeedRelayout = false;
         svpActive = true;
         svpSlides = svpBuildSlides();
-        svpShow(0);
+        const kept = curPid ? svpSlides.findIndex(sl => sl.items && sl.items.some(x => x.id === curPid)) : -1;
+        svpShow(kept >= 0 ? kept : 0);
         svRenderClock(false);
       } else {
         svpNeedRelayout = true;
@@ -3520,6 +3641,8 @@
     if (ph === 'awake' || ph === 'saver' || ph === 'blank') {
       const serverHold = window.__tsUi?.status?.screen_hold;
       if (d.reason === 'snapshot' && !svHoldPending && typeof serverHold === 'boolean') svHoldConfirmed = serverHold;
+      if ((d.reason === 'style' || d.reason === 'clock_tick') && svPhase === 'awake' && Date.now() < svLocalWakeUntil) return;
+      if (d.reason === 'style' && svSwipePendingUntil && Date.now() < svSwipePendingUntil && svStyleOverride && d.style !== svStyleOverride) return;
       const byTouch = ph === 'awake' && (saverShown || svShield) && (d.reason === 'Input detected' || d.reason === 'Touch detected');
       if (byTouch) svSwallowUntil = Math.max(svSwallowUntil, Date.now() + 450);
       if (ph === 'saver' || ph === 'blank') svLocalWakeUntil = 0;
@@ -3605,6 +3728,8 @@
         const curIdx = Math.max(0, avail.indexOf(svStyleNow()));
         const nextStyle = avail[(curIdx + step + avail.length) % avail.length];
         svStyleOverride = nextStyle;
+        const mySwipe = ++svSwipeSeq;
+        svSwipePendingUntil = Date.now() + 1800;
         svRenderClock(true);
         svScheduleTick();
         svShowPill(SV_LABELS[nextStyle]);
@@ -3612,12 +3737,17 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ style: nextStyle }),
-        }).catch(() => {});
+        }).then(() => {}, () => {}).then(() => {
+          if (mySwipe === svSwipeSeq && svSwipePendingUntil) svSwipePendingUntil = Date.now() + 250;
+        });
         return;
       }
       wakeScreensaverUi();
     }
-    if (!saverShown) svGuardOn(350);
+    if (!saverShown) {
+      if (svShield) { svGuardOff(); svEl.classList.add('guard'); }
+      else svGuardOn(350);
+    }
   };
   svEl.addEventListener('pointerup', e => svEndPtr(e, false));
   svEl.addEventListener('pointercancel', e => svEndPtr(e, true));

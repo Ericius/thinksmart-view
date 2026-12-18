@@ -500,7 +500,7 @@ class MuseVoiceManager:
                     await c._stop_broadcast()
             cancel_say = getattr(c, 'cancel_internal_say', None)
             if callable(cancel_say):
-                for tag in ('muse_replay', 'muse_reply', 'muse_done', 'muse-done', 'muse-notify', 'muse-card', 'muse-broadcast'):
+                for tag in muse_api.MUSE_TTS_TAGS:
                     with contextlib.suppress(Exception):
                         cancel_say(tag)
             audio = getattr(c, 'audio', None)

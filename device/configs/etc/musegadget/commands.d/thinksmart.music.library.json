@@ -1,0 +1,15 @@
+{
+  "description": "Search and play music across QQ Music, local device songs, USB drive, private NAS Subsonic/FNMusic/SMB libraries, playlists, and radio stations.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "music_library"],
+  "optional": {
+    "action": {"type": "string", "description": "One of: search (default), play, playlists, play_playlist, radio."},
+    "query": {"type": "string", "description": "Song title, artist, album, or radio name to search or play."},
+    "source": {"type": "string", "description": "Library source: all, auto, qq, local, subsonic, fnmusic, or smb."},
+    "id": {"type": "string", "description": "Playlist ID or radio station ID."},
+    "name": {"type": "string", "description": "Playlist name or radio station name."},
+    "limit": {"type": "integer", "description": "Max search results (1-20, default 10)."},
+    "index": {"type": "integer", "description": "0-based search result index to play when source is local/subsonic/fnmusic/smb."},
+    "open_ui": {"type": "boolean", "description": "Whether to open the music UI on screen while playing."}
+  },
+  "timeout_ms": 16000
+}

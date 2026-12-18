@@ -1,0 +1,13 @@
+{
+  "description": "Inspect and control the local Clash/Mihomo proxy (status, proxy groups, live node latency test, switch group node, switch Rule/Global/Direct mode, flush DNS).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "proxy_clash"],
+  "optional": {
+    "action": {"type": "string", "description": "One of: status (default), groups, delay, select, mode, flush_dns."},
+    "group": {"type": "string", "description": "Proxy group name for groups/delay/select."},
+    "node": {"type": "string", "description": "Target proxy node name for delay or select."},
+    "keyword": {"type": "string", "description": "Optional keyword filter (e.g. 日本, 新加坡, 美国) when listing or testing delay."},
+    "mode": {"type": "string", "description": "Target proxy mode when action=mode: rule, global, or direct."},
+    "timeout_ms": {"type": "integer", "description": "Per-node latency test timeout in ms (1000-6000, default 3500)."}
+  },
+  "timeout_ms": 28000
+}

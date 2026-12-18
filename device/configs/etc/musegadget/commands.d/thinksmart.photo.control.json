@@ -1,0 +1,43 @@
+{
+  "description": "Control the ThinkSmart View digital photo frame: query albums and settings, open/close/next/prev/pause/resume playback, switch album, update display settings (collage/cover/blur/interval), or trigger an immediate NAS WebDAV/SMB photo sync.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "photo_control"],
+  "optional": {
+    "action": {
+      "type": "string",
+      "description": "Operation: status (default), open, close, next, prev, pause, resume, album, settings, or sync_nas."
+    },
+    "album": {
+      "type": "string",
+      "description": "Album name or ID for action=album or open (supports 全部 / 收藏 / album name)."
+    },
+    "fit_mode": {
+      "type": "string",
+      "description": "Display fit mode for action=settings: collage, cover, or blur."
+    },
+    "order": {
+      "type": "string",
+      "description": "Playback order for action=settings: shuffle, newest, or oldest."
+    },
+    "interval": {
+      "type": "integer",
+      "description": "Slide interval in seconds (5-300) for action=settings."
+    },
+    "show_clock": {
+      "type": "boolean",
+      "description": "Show clock overlay on photo frame."
+    },
+    "show_weather": {
+      "type": "boolean",
+      "description": "Show weather overlay on photo frame."
+    },
+    "show_caption": {
+      "type": "boolean",
+      "description": "Show photo caption/date overlay."
+    },
+    "ken_burns": {
+      "type": "boolean",
+      "description": "Enable subtle Ken Burns slow zoom effect."
+    }
+  },
+  "timeout_ms": 32000
+}

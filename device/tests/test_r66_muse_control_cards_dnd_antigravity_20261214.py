@@ -73,7 +73,7 @@ class PolicyAndNightDndTests(unittest.TestCase):
         self.pol.invalidate_cache()
 
     def test_01_defaults_save_atomic_0600_and_validation(self):
-        self.assertEqual(len(self.pol.PERMISSION_SPECS), 7)
+        self.assertEqual(len(self.pol.PERMISSION_SPECS), 22)
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / 'sub' / 'muse_policy.json'
             snap = self.pol.public_snapshot(p)
@@ -195,19 +195,34 @@ class CommandsDescriptorContractTests(unittest.TestCase):
         expected = {
             'thinksmart.alarm.json',
             'thinksmart.broadcast.json',
+            'thinksmart.camera.call.json',
+            'thinksmart.camera.snap.json',
             'thinksmart.card.json',
+            'thinksmart.converse.json',
             'thinksmart.device.display.json',
             'thinksmart.device.music.json',
             'thinksmart.device.navigate.json',
             'thinksmart.device.scene.json',
+            'thinksmart.device.sensors.json',
             'thinksmart.device.status.json',
+            'thinksmart.env.weather.json',
             'thinksmart.home.brief.json',
             'thinksmart.home.checkin.json',
             'thinksmart.home.countdown.json',
             'thinksmart.home.message.json',
             'thinksmart.home.schedule.json',
+            'thinksmart.mic.listen.json',
+            'thinksmart.monitor.nodes.json',
+            'thinksmart.music.library.json',
             'thinksmart.notify.json',
+            'thinksmart.ops.lan.json',
+            'thinksmart.ops.ssh.json',
+            'thinksmart.photo.control.json',
+            'thinksmart.proxy.clash.json',
+            'thinksmart.sys.diag.json',
             'thinksmart.time.json',
+            'thinksmart.tutor.history.json',
+            'thinksmart.xiaozhi.memory.json',
         }
         self.assertEqual({f.name for f in files}, expected)
         for p in files:
@@ -819,7 +834,7 @@ class HookAppAndAdminEndToEndTests(unittest.TestCase):
                             self.assertEqual(st.status, 200)
                             sj = await st.json()
                             self.assertIn('policy', sj)
-                            self.assertEqual(len(sj['policy']['permission_specs']), 7)
+                            self.assertEqual(len(sj['policy']['permission_specs']), 22)
 
                             bad_cfg = await cli.post('/admin/api/muse/config', json={'night_dnd': {'start_hour': 99}}, headers=hdr)
                             self.assertEqual(bad_cfg.status, 400)

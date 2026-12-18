@@ -1,0 +1,11 @@
+{
+  "description": "Full microphone access (non-colliding with wake word): record ambient 16kHz WAV audio clip (record), check live room sound/speech level (level), inspect hardware mute/call status (status), or start/stop Muse voice channel (start_voice/stop_voice).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "mic_listen"],
+  "optional": {
+    "action": {"type": "string", "description": "One of: record (default), level, status, start_voice, stop_voice."},
+    "duration_s": {"type": "number", "description": "Capture duration in seconds (1-20 for record default 5, 1-5 for level default 1.5)."},
+    "include_base64": {"type": "boolean", "description": "When true on short record clips (<=320KB), include inline base64 WAV data."},
+    "show_toast": {"type": "boolean", "description": "Show brief on-screen indicator while recording (default true)."}
+  },
+  "timeout_ms": 32000
+}

@@ -1,0 +1,35 @@
+{
+  "description": "Manage registered VPS and NAS hosts over allowlisted SSH without exposing private keys to the sandbox. Supports list_hosts, inspect (CPU/RAM/disk/temp/Docker summary), docker_logs, docker_restart (allowlisted containers), run_script (preset scripts), and exec (strict read-only allowlist or opt-in host free-exec with catastrophic guardrails).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "ops_ssh"],
+  "optional": {
+    "action": {
+      "type": "string",
+      "description": "Operation: list_hosts (default), inspect, docker_logs, docker_restart, run_script, or exec."
+    },
+    "host": {
+      "type": "string",
+      "description": "Registered host ID or display name (call action=list_hosts first to discover)."
+    },
+    "container": {
+      "type": "string",
+      "description": "Docker container name for docker_logs or docker_restart."
+    },
+    "script": {
+      "type": "string",
+      "description": "Preset script name or label for run_script."
+    },
+    "command": {
+      "type": "string",
+      "description": "Remote shell command for action=exec (strict read-only allowlist unless host enables allow_free_exec)."
+    },
+    "tail": {
+      "type": "integer",
+      "description": "Number of log lines (5-200, default 40) for docker_logs."
+    },
+    "timeout": {
+      "type": "integer",
+      "description": "Command timeout in seconds (4-30, default 15)."
+    }
+  },
+  "timeout_ms": 35000
+}

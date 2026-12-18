@@ -43,6 +43,10 @@
     "urgent": {
       "type": "boolean",
       "description": "True for time-critical alerts that may bypass night DND if permitted."
+    },
+    "actions": {
+      "type": "array",
+      "description": "Optional array of 1-3 touchscreen confirmation buttons: [{id, label, style: primary|secondary|danger, reply, dismiss_only, ops: {kind: ssh_restart|ssh_script|photo_sync|sys_remediate, ...}}]."
     }
   },
   "timeout_ms": 10000

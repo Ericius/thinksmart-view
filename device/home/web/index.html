@@ -722,7 +722,8 @@ body.enter .dock > * { animation-delay: .06s; }
 .wpage:focus, .wpage:focus-visible { outline: none; }
 .wpage.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .16s ease, visibility 0s linear 0s; }
 .wp-head { height: 56px; flex: none; display: flex; align-items: center; gap: 12px; }
-.wp-cities { height: 52px; padding: 4px; border-radius: 18px; background: var(--card); display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.wp-cities { height: 52px; padding: 4px; border-radius: 18px; background: var(--card); display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 600px; overflow-x: auto; scrollbar-width: none; }
+.wp-cities::-webkit-scrollbar { display: none; }
 .wp-ctab { height: 44px; padding: 0 14px; border-radius: 14px; background: transparent; color: var(--t2); font-size: 18px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .wp-ctab em { font-style: normal; font-size: 16px; font-weight: 700; color: var(--t3); }
 .wp-ctab.on { background: var(--ctl); color: var(--t1); box-shadow: inset 0 0 0 2px var(--sv); }
@@ -2461,6 +2462,13 @@ body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:
 .ms-act-btn { height: 46px; padding: 0 16px; border-radius: 14px; background: var(--ctl); color: var(--t1); font-size: 17px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; }
 .ms-act-btn svg { width: 20px; height: 20px; }
 .ms-act-btn.qr { background: var(--info-soft); color: var(--info); }
+.ms-card-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.ms-cact-btn { height: 48px; padding: 0 20px; border-radius: 14px; font-size: 18px; font-weight: 700; cursor: pointer; touch-action: manipulation; border: 0; background: var(--ctl); color: var(--t1); }
+.ms-cact-btn.primary { background: var(--accent, #2f7d6e); color: #fff; }
+.ms-cact-btn.danger { background: #c9473a; color: #fff; }
+.ms-cact-btn:disabled { opacity: .55; }
+.ms-card-done { margin-top: 8px; padding: 8px 14px; border-radius: 12px; background: var(--ctl); color: var(--t2); font-size: 16px; line-height: 22px; display: inline-flex; align-items: center; gap: 6px; }
+.ms-card-done.err { color: #e26d5c; }
 .ms-replay { position: relative; height: 36px; padding: 0 12px 0 10px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 15px; line-height: 20px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .ms-replay::before { content: ""; position: absolute; left: -6px; right: -6px; top: -8px; bottom: -8px; }
 .ms-replay svg.i { width: 18px; height: 18px; }
@@ -3502,7 +3510,7 @@ const WEEK_S = ['周日', '周一', '周二', '周三', '周四', '周五', '周
 const WP_EXTRA_CITIES = ['上海', '广州', '深圳'];
 let weatherBusy = false, weatherLoaded = false, weatherDomSig = '', lastWeatherBase = null;
 let wpCities = ['北京', ...WP_EXTRA_CITIES], wpCurCity = '北京', weatherDetailBusy = false, wpDayIdx = 0;
-let lastWeatherCity = '';
+let lastWeatherCity = '', lastWeatherSig = '';
 const weatherCityMap = new Map(), weatherCityInflight = new Map();
 const homeCityName = () => (Array.isArray(lastWeatherBase && lastWeatherBase.cities) && lastWeatherBase.cities[0]) || wpCities[0] || (lastWeatherBase && lastWeatherBase.city) || '北京';
 function syncWpCities(list) {
@@ -3592,7 +3600,10 @@ async function loadWeather(force = false) {
     const metas = [];
     if (n.feels != null && n.feels !== '') metas.push(['体感', `${n.feels}°`]);
     if (n.humidity != null && n.humidity !== '') metas.push(['湿度', `${n.humidity}%`]);
-    if (n.wind_dir) metas.push([String(n.wind_dir), n.wind_scale != null && n.wind_scale !== '' ? `${n.wind_scale} 级` : '']);
+    const wsRaw = n.wind_scale != null && n.wind_scale !== '' ? String(n.wind_scale) : '';
+    if (wsRaw === '0' || n.wind_dir === '无风') metas.push(['风力', '无风']);
+    else if (n.wind_dir) metas.push([String(n.wind_dir), wsRaw ? `${wsRaw} 级` : '']);
+    else if (wsRaw) metas.push(['风力', `${wsRaw} 级`]);
     let air = '';
     if (w.air && w.air.aqi) { const cat = String(w.air.category || ''); air = `<span class="w-air aq${AQ_LEVEL[cat] || 5}">${cat.length > 1 ? '' : '空气'}${esc(cat)} ${esc(w.air.aqi)}</span>`; }
     $('wAir').innerHTML = air;
@@ -3771,7 +3782,7 @@ function renderWeatherPage() {
   const n = d.now || {};
   const daily = Array.isArray(d.daily) ? d.daily : [];
   const d0 = daily[0] || {};
-  setText($('wpReg'), '');
+  setText($('wpReg'), d.source === 'open_meteo_fallback' ? '免 Key 兜底 · Open-Meteo' : (d.source === 'open_meteo' ? '免 Key 天气 · Open-Meteo' : ''));
 
   const alLifted = a => /解除/.test((a && a.title) || '');   // 2026-11-18 Claude: 「解除」 notices are not warnings
   const alertsRaw = Array.isArray(d.alerts) ? d.alerts : [];
@@ -3816,8 +3827,10 @@ function renderWeatherPage() {
   setText($('wpHiLo'), hiLo.join(' · ') || '实时天气');
 
   const idxs = Array.isArray(d.indices) ? d.indices : [];
-  const windLbl = n.wind_dir || '风向风力';
-  const windVal = n.wind_scale ? `${n.wind_scale} 级` : '--';
+  const wsStr = n.wind_scale != null && n.wind_scale !== '' ? String(n.wind_scale) : '';
+  const isCalmW = wsStr === '0' || n.wind_dir === '无风';
+  const windLbl = isCalmW ? '风向风力' : (n.wind_dir || '风向风力');
+  const windVal = isCalmW ? '无风' : (wsStr ? `${wsStr} 级` : '--');
   const precipVal = n.precip != null && n.precip !== '' ? `${n.precip} mm` : (d0.precip ? `${d0.precip} mm` : '0.0 mm');
   const dewCloud = `${n.dew != null && n.dew !== '' ? n.dew + '°' : '--'}/${n.cloud != null && n.cloud !== '' ? n.cloud + '%' : '--'}`;
   const stats = [
@@ -3833,9 +3846,10 @@ function renderWeatherPage() {
   // 2026-12-06 Claude r26：冬天露点两位负数、云量 100% 时（-11°/100%）横屏格子放不下，超过 8 个字的数值缩到 16px。
   $('wpStats').innerHTML = stats.map(([k, v]) => `<div class="wp-st"><span>${esc(k)}</span><b${String(v).length > 8 ? ' class="wp-fit"' : ''}>${esc(v)}</b></div>`).join('');
 
+  const detLoaded = Array.isArray(d.hourly);
   $('wpAirPill').innerHTML = airBadge;
   setText($('wpAirPri'), air && air.primary ? `${orientPortraitMql.matches ? '首要' : '首要污染物'} ${air.primary}` : (air && air.aqi ? '国标实时监测' : ''));
-  setText($('wpAirAdv'), airAdviceText(air) || (air && air.aqi ? `当前空气质量${air.category || ''}（AQI ${air.aqi}），适宜日常起居与出行。` : '正在获取空气质量与污染物分项…'));
+  setText($('wpAirAdv'), airAdviceText(air) || (air && air.aqi ? `当前空气质量${air.category || ''}（AQI ${air.aqi}），适宜日常起居与出行。` : (detLoaded ? '空气质量数据暂不可用，稍后自动重试' : '正在获取空气质量与污染物分项…')));
   const defPols = [['PM2.5', '--', 'μg/m³'], ['PM10', '--', 'μg/m³'], ['NO₂', '--', 'μg/m³'], ['O₃', '--', 'μg/m³'], ['SO₂', '--', 'μg/m³'], ['CO', '--', 'mg/m³']];
   const pols = air && Array.isArray(air.pollutants) && air.pollutants.length
     ? air.pollutants.slice(0, 6).map(p => [p.name, p.value || '--', p.unit || 'μg/m³'])
@@ -3843,9 +3857,16 @@ function renderWeatherPage() {
   $('wpPols').innerHTML = pols.map(([nm, val, u]) => `<div class="wp-pol"><span>${esc(nm)}</span><b>${esc(val)}</b><small>${esc(u)}</small></div>`).join('');
 
   const rise = d0.sunrise || '--:--', set = d0.sunset || '--:--';
+  let daylightTxt = '天文实况';
+  if (!d0.moon_phase && /^\d{2}:\d{2}$/.test(rise) && /^\d{2}:\d{2}$/.test(set)) {
+    const rMin = parseInt(rise.slice(0, 2), 10) * 60 + parseInt(rise.slice(3, 5), 10);
+    const sMin = parseInt(set.slice(0, 2), 10) * 60 + parseInt(set.slice(3, 5), 10);
+    const diff = sMin - rMin;
+    if (diff > 60 && diff < 1440) daylightTxt = `日照 ${Math.floor(diff / 60)} 小时 ${diff % 60} 分`;
+  }
   const moonTxt = d0.moon_phase
     ? `${esc(d0.moon_phase)}${d0.moonrise || d0.moonset ? ` · ${esc(d0.moonrise || '--:--')}升 / ${esc(d0.moonset || '--:--')}落` : ''}`
-    : '天文实况';
+    : daylightTxt;
   $('wpAstro').innerHTML = `<span>日出 <b>${esc(rise)}</b> · 日落 <b>${esc(set)}</b></span><span><b>${moonTxt}</b></span>`;
 
   if (idxs.length) {
@@ -3896,8 +3917,9 @@ function renderWpHourly(hourly, loaded) {
   const colsHtml = hourly.map((h, i) => {
     const pop = parseInt(h.pop, 10) || 0;
     const sub = pop >= 10 ? `<span class="wp-hpop wet">降水 ${pop}%</span>` : `<span class="wp-hpop">${esc(h.text || '')}</span>`;
+    const hws = h.wind_scale != null && h.wind_scale !== '' ? String(h.wind_scale) : '';
     const wdShort = h.wind_dir ? (h.wind_dir.length > 2 ? h.wind_dir.replace(/风$/, '') : h.wind_dir) : '';  // 3 字方位去掉「风」
-    const wnd = wdShort ? `${esc(wdShort)}${h.wind_scale ? '<br>' + esc(h.wind_scale) + '级' : ''}` : '';   // 2026-11-29：方向、风力分两行
+    const wnd = (hws === '0' || h.wind_dir === '无风') ? '无风' : (wdShort ? `${esc(wdShort)}${hws ? '<br>' + esc(hws) + '级' : ''}` : (hws ? `${esc(hws)}级` : ''));   // 2026-11-29：方向、风力分两行
     return `<div class="wp-hcol"><div class="wp-htop"><span class="wp-hhm num">${esc(i === 0 ? '接下来' : h.time)}</span>${wIcon(h.icon)}${sub}</div><span class="wp-hwind">${wnd}</span></div>`;
   }).join('');
   tr.style.width = `${W}px`;
@@ -3918,7 +3940,8 @@ function renderWpDays(daily, nowTemp) {
     const left = Number.isNaN(hi) ? 0 : Math.max(0, Math.min(92, ((gMax - hi) / span) * 100));
     const right = Number.isNaN(lo) ? 100 : Math.max(left + 6, Math.min(100, ((gMax - lo) / span) * 100));
     const cond = d.text_night && d.text_night !== d.text ? `${d.text}转${d.text_night}` : (d.text || '--');
-    const wind = d.wind_dir ? `${d.wind_dir}${d.wind_scale ? ' ' + d.wind_scale + '级' : ''}` : '微风';
+    const dws = d.wind_scale != null && d.wind_scale !== '' ? String(d.wind_scale) : '';
+    const wind = (dws === '0' || d.wind_dir === '无风') ? '无风' : (d.wind_dir ? `${d.wind_dir}${dws ? ' ' + dws + '级' : ''}` : (dws ? `${dws}级` : '微风'));
     let dot = '';
     if (i === 0 && !Number.isNaN(curT)) {
       const dp = Math.max(0, Math.min(100, ((gMax - curT) / span) * 100));
@@ -4375,14 +4398,21 @@ function render() {
     }
   }
   const curWCity = typeof st.weather_city === 'string' ? st.weather_city.trim() : '';
-  if (curWCity && curWCity !== lastWeatherCity) {
+  const curWSig = typeof st.weather_sig === 'string' ? st.weather_sig : curWCity;
+  if (curWSig && curWSig !== lastWeatherSig) {
+    const prevWSig = lastWeatherSig;
     const prevWCity = lastWeatherCity;
-    lastWeatherCity = curWCity;
-    if (prevWCity) {
-      if (wpCurCity === prevWCity) wpCurCity = curWCity;
+    lastWeatherSig = curWSig;
+    if (curWCity) lastWeatherCity = curWCity;
+    if (prevWSig) {
+      if (curWCity && wpCurCity === prevWCity) wpCurCity = curWCity;
       etagCache.delete('/api/home/weather');
+      for (const k of Array.from(etagCache.keys())) {
+        if (k.startsWith('/api/home/weather/detail')) etagCache.delete(k);
+      }
       weatherCityMap.clear();
       refreshWeather(true);
+      if (wpOpen()) loadWeatherDetail(true, wpCurCity);
     }
   }
   if (typeof st.tutor_wake === 'string' && st.tutor_wake && st.tutor_wake !== lastHomeTutorWake) {
@@ -8836,7 +8866,7 @@ window.addEventListener('message', e => {
   if (!framed || e.source !== window.parent) return;
   const d = e.data;
   if (!d || d.ts !== 'home') return;
-  if (typeof d.visible === 'boolean') { parentVisible = d.visible; syncNightDim(); setVisible(parentVisible, !!d.saver); }
+  if (typeof d.visible === 'boolean') { parentVisible = d.visible; syncNightDim(); setVisible(parentVisible, !!d.saver); if (!parentVisible && d.saver && !visible) syncSaverMeta({ timerAt: saverTimerAt() }); }
   if (d.saverTick) saverTick();
   if (d.clockTick) tickClock();
   if (d.theme === 'light' || d.theme === 'dark') applyTheme(d.theme);
@@ -9897,6 +9927,7 @@ async function museApi(path, body = null, timeoutMs = 26000) {
       const e = new Error((j && j.error) || 'Muse 暂时无响应');
       e.status = r.status;
       e.disabled = !!(j && j.disabled);
+      e.feature_disabled = String((j && j.feature_disabled) || '');
       throw e;
     }
     return j;
@@ -9914,7 +9945,7 @@ async function museApi(path, body = null, timeoutMs = 26000) {
 
 function handleMuseDisabledErr(err) {
   if (!err) return false;
-  if (err.disabled || (err.status === 409 && /插件未开启/.test(err.message || ''))) {
+  if ((err.disabled && !err.feature_disabled) || (err.status === 409 && !err.feature_disabled && /Muse.*插件未开启/i.test(err.message || ''))) {
     pluginFlags.muse = false;
     museData = null;
     if (typeof renderDock === 'function') renderDock();
@@ -10382,7 +10413,18 @@ function renderMuseStatus(forceScroll = false) {
         const kpiHtml = (card.metric || card.delta)
           ? `<div class="ms-card-kpi">${card.metric ? `<span class="ms-card-metric">${esc(card.metric)}</span>` : ''}${card.delta ? `<span class="ms-card-delta">${esc(card.delta)}</span>` : ''}</div>`
           : '';
-        contentHtml = `<div class="ms-card-wrap"><div class="ms-card-main"><div class="ms-card-ttl">${esc(card.title || 'Muse 情报卡片')}</div>${kpiHtml}<div class="ms-txt">${fmtMuseText(bodyTxt)}</div></div>${qrThumbHtml}</div>`;
+        let cActsHtml = '';
+        if (card.action_taken && typeof card.action_taken === 'object') {
+          const at = card.action_taken;
+          const okCls = at.ok === false ? ' err' : '';
+          cActsHtml = `<div class="ms-card-done${okCls}">${at.ok === false ? '✕' : '✓'} ${esc(at.label || '已处理')}${at.message ? ' · ' + esc(at.message) : ''}</div>`;
+        } else if (Array.isArray(card.actions) && card.actions.length && it.id) {
+          cActsHtml = `<div class="ms-card-acts">` + card.actions.map(a => {
+            const stCls = a.style === 'primary' ? ' primary' : (a.style === 'danger' ? ' danger' : '');
+            return `<button class="ms-cact-btn${stCls}" type="button" data-muse-card-act="${esc(a.id || '')}" data-muse-card-id="${esc(it.id)}">${esc(a.label || a.id || '确认')}</button>`;
+          }).join('') + `</div>`;
+        }
+        contentHtml = `<div class="ms-card-wrap"><div class="ms-card-main"><div class="ms-card-ttl">${esc(card.title || 'Muse 情报卡片')}</div>${kpiHtml}<div class="ms-txt">${fmtMuseText(bodyTxt)}</div>${cActsHtml}</div>${qrThumbHtml}</div>`;
       } else if (qrThumbHtml) {
         contentHtml = `<div class="ms-card-wrap"><div class="ms-card-main"><div class="ms-txt">${fmtMuseText(rawTxt)}</div></div>${qrThumbHtml}</div>`;
       } else {
@@ -10788,6 +10830,24 @@ $('museList').onclick = async e => {
   if (retryBtn) { loadMuseStatus(true, true); return; }
   const qrBtn = e.target.closest('[data-muse-qr]');
   if (qrBtn) { openMuseQr(qrBtn.dataset.museQr); return; }
+  const cactBtn = e.target.closest('[data-muse-card-act]');
+  if (cactBtn && !cactBtn.disabled) {
+    const cid = cactBtn.dataset.museCardId || '';
+    const aid = cactBtn.dataset.museCardAct || '';
+    const wrap = cactBtn.closest('.ms-card-acts');
+    const btns = wrap ? Array.from(wrap.querySelectorAll('button')) : [cactBtn];
+    btns.forEach(b => { b.disabled = true; });
+    try {
+      const r = await museApi('/api/home/muse/card/action', { card_id: cid, action_id: aid }, 30000);
+      toast((r && r.message) || '已执行');
+      await loadMuseStatus(true, false);
+    } catch (err) {
+      btns.forEach(b => { b.disabled = false; });
+      if (!handleMuseDisabledErr(err)) toast(err.message || '执行失败');
+      loadMuseStatus(true, false);
+    }
+    return;
+  }
   const repBtn = e.target.closest('[data-muse-replay]');
   if (repBtn && !repBtn.disabled) {
     const id = repBtn.dataset.museReplay || '';

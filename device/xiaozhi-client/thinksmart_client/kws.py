@@ -394,6 +394,8 @@ class Kws:
         """Verify unbiased pinyin token sequence against structural/tonal wake-word constraints."""
         syls = _tokens_to_syllables(tokens)
         if len(syls) <= 2:
+            if label == '你好缪斯':
+                return False, 'mu_short_reject'
             return True, 'short_unclear'
 
         if label == '你好小智':
@@ -466,7 +468,7 @@ class Kws:
                     return ''
                 p += 1
                 if p == n:
-                    if had_glide and not is_bridged and syls[k - 1][0] != 'f':
+                    if k >= 2 and had_glide and not is_bridged and syls[k - 1][0] != 'f':
                         return 'mu_en_phone_end_ok'
                     return ''
                 coda = syls[p]
@@ -511,9 +513,10 @@ class Kws:
                     continue                                 # 牡丹
                 j = k + m_len
                 if j == n:
-                    # English "Muse": the final /z/ is often lost -> 你好 méi yǒu / miù / mìng at the very end
-                    # Keep conversational "你发没有" / "你放没有" (f-initial greeting without 斯) out.
-                    if not bridged and mode == 'strong' and syls[k - 1][0] != 'f' and (m_len == 2 or a[2] in ('iu', 'iou', 'ing')):
+                    # English "Muse": the final /z/ is often lost -> 你好 méi yǒu / miù / mìng at the very end.
+                    # Require full 2-syllable greeting (k >= 2) so everyday 3-syllable phrases without 斯
+                    # like "还没有 / 都没有 / 可没有" stay out, and keep "你发没有 / 你放没有" out.
+                    if k >= 2 and not bridged and mode == 'strong' and syls[k - 1][0] != 'f' and (m_len == 2 or a[2] in ('iu', 'iou', 'ing')):
                         return True, 'mu_en_ok'
                     continue
                 si = syls[j]
@@ -594,27 +597,37 @@ class Kws:
             n = len(arr)
             rate = 16000
             pad_zh = 4800
-            pad_en = 3200
-            if hit_meta and len(hit_meta[0]) >= 2 and hit_meta[1] >= hit_meta[0][-1]:
+            pad_en = 4800
+            if (
+                hit_meta
+                and len(hit_meta[0]) >= 2
+                and hit_meta[1] >= hit_meta[0][-1]
+                and (float(hit_meta[1]) - float(hit_meta[0][-1])) < max(0.0, (n / rate) - 0.20)
+            ):
                 ts, stream_t = hit_meta
                 end_ago = max(0.0, float(stream_t) - float(ts[-1]))
                 kw_dur = max(0.35, float(ts[-1]) - float(ts[0]))
-                # Trim excess pre-wake chatter/silence and excess post-word dead tail while keeping
-                # ~0.24s lead-in and up to ~0.36s post-word audio (+ adaptive flush pad to ~0.46s).
-                start_ago = min(n / rate, end_ago + kw_dur + 0.24)
-                s_idx = max(0, n - int(min(2.0, start_ago) * rate))
-                trim_tail = max(0.0, end_ago - 0.36)
-                e_idx = max(s_idx + 1600, n - int(trim_tail * rate))
+                # Keep ~0.38s lead-in and up to ~0.40s post-word audio (capped to 2.1s window)
+                # and always keep >=0.30s zero-padding (4800 samples, up to 6400 when post-word
+                # tail is short) so zipformer2 (decode_chunk_len=32, T=45) always flushes its
+                # final chunk instead of starving into empty tokens.
+                trim_tail = max(0.0, end_ago - 0.40)
+                e_idx = max(1600, n - int(trim_tail * rate))
+                kept_tail = min(end_ago, 0.40)
+                win_dur = min(2.1, kw_dur + kept_tail + 0.38)
+                s_idx = max(0, e_idx - int(win_dur * rate))
                 seg = arr[s_idx:e_idx]
-                kept_tail = min(end_ago, 0.36)
-                pad_zh = max(1600, min(4800, int((0.46 - kept_tail) * rate)))
-                pad_en = max(1200, min(3200, int((0.40 - kept_tail) * rate)))
+                flush_pad = max(4800, min(6400, int((0.66 - kept_tail) * rate)))
+                pad_zh = flush_pad
+                pad_en = flush_pad
             else:
                 seg = arr[-int(2.2 * rate):]
             if len(seg) < 1600:
-                return True, 'short_audio'
+                return (False, 'mu_short_audio') if label == '你好缪斯' else (True, 'short_audio')
             peak = float(np.max(np.abs(seg)))
             rms = float(np.sqrt(float(np.dot(seg, seg)) / len(seg) + 1e-12))
+            if label == '你好缪斯' and rms < 0.001:
+                return False, 'mu_quiet_reject'
             gain = min(0.14 / max(rms, 1e-5), 10.0, 0.95 / max(peak, 1e-5)) if peak > 1e-5 else 1.0
             norm_seg = np.clip(seg * gain, -0.98, 0.98).astype(np.float32)
 
@@ -631,7 +644,7 @@ class Kws:
                     return list(getattr(r_res, 'tokens', ()) or ())
 
             en_vd = getattr(self, '_en_veto_dir', '') if label == '你好缪斯' else ''
-            # Run zh-en English-speech veto concurrently on a second CPU core when already warmed up
+            # Run zh-en bilingual check concurrently on a second CPU core when already warmed up
             # (cuts Muse local verify wall-time in half on quad-core APQ8053 with zero idle CPU cost).
             en_entry = _LOCAL_RECOGNIZERS.get(en_vd) if en_vd else None
             en_fut = _get_en_veto_pool().submit(_decode_rec, en_entry, pad_en) if en_entry is not None else None
@@ -639,7 +652,7 @@ class Kws:
             # what the unbiased pass heard, as pinyin (logged on a reject so real voices can tune the rules)
             self.last_local_heard = ' '.join(i + f for i, f, _b, _t in _tokens_to_syllables(tokens))[:80]
             ok, why = self.verify_local_tokens(label, tokens, strict_level=strict_level)
-            if ok and label == '你好缪斯':
+            if label == '你好缪斯' and (ok or why == 'mu_short_reject'):
                 en_tokens = None
                 try:
                     if en_fut is not None:
@@ -649,16 +662,20 @@ class Kws:
                         if en_entry is not None:
                             en_tokens = _decode_rec(en_entry, pad_en)
                 except Exception as en_exc:
-                    log.debug('en-veto local check error, keeping primary accept: %s', en_exc)
+                    log.debug('en-veto local check error: %s', en_exc)
                 if en_tokens is not None:
                     if self._is_non_muse_en_speech(label, en_tokens, strict_level=strict_level):
                         self.last_local_heard = ('EN: ' + ' '.join(str(t) for t in en_tokens))[:80]
                         return False, 'mu_en_speech_veto'
-                    if why == 'short_unclear' and len(_tokens_to_syllables(en_tokens)) >= 3:
-                        en_ok, _ = self.verify_local_tokens(label, en_tokens, strict_level=strict_level)
-                        if not en_ok:
-                            self.last_local_heard = ('ZH-EN: ' + ' '.join(i + f for i, f, _b, _t in _tokens_to_syllables(en_tokens)))[:80]
-                            return False, 'mu_short_unclear_veto'
+                    if why == 'mu_short_reject':
+                        en_ok, en_why = self.verify_local_tokens(label, en_tokens, strict_level=strict_level)
+                        en_heard = ' '.join(i + f for i, f, _b, _t in _tokens_to_syllables(en_tokens))
+                        if en_ok:
+                            self.last_local_heard = ('ZH-EN: ' + en_heard)[:80]
+                            return True, f'en_rescue_{en_why}'
+                        if en_heard and not self.last_local_heard:
+                            self.last_local_heard = ('ZH-EN: ' + en_heard)[:80]
+                        return False, 'mu_short_reject'
             return ok, why
         except Exception as exc:
             log.debug('local wake check error, accepting %r: %s', label, exc)

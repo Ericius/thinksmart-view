@@ -1644,22 +1644,37 @@ def _call_music_play_unified(args_: dict) -> str:
     if any(k in q_clean for k in ('收藏这首', '喜欢这首', '加入我喜欢', '加到我喜欢', '把这首歌收藏', '收藏当前')):
         return _call_music_fav_or_status('fav')
     timer = _extract_inline_sleep_timer(args_)
+    sleep_on = True if _plugins is None else bool(_plugins.is_plugin_enabled('sleep'))
+    sleep_off_json = json.dumps({'ok': False, 'disabled': True, 'plugin_disabled': 'sleep', 'error': '助眠睡眠插件未开启'}, ensure_ascii=False)
     if q_clean in _SLEEP_STOP_WORDS:
+        if not sleep_on:
+            return sleep_off_json
         return _call_qqmusic_api('/api/music/sleep_session', {'action': 'stop'})
     for sp in ('关闭', '关掉', '停止', '取消', '停掉', '别放'):
         if q_clean.startswith(sp):
             tail = q_clean[len(sp):].strip()
             if tail in ('睡眠', '睡眠模式', '助眠', '助眠模式') or tail in _SLEEP_SOUND_WORDS or tail in _SLEEP_COMBO_WORDS:
+                if not sleep_on:
+                    return sleep_off_json
                 return _call_qqmusic_api('/api/music/sleep_session', {'action': 'stop'})
     if q_clean in _SLEEP_EXTEND_WORDS:
+        if not sleep_on:
+            return sleep_off_json
         return _call_qqmusic_api('/api/music/sleep_session', {'action': 'extend', 'minutes': timer.get('minutes', 30)})
     if q_clean in _SLEEP_START_WORDS or q_clean in _SLEEP_SOUND_WORDS or q_clean in _SLEEP_COMBO_WORDS:
+        if not sleep_on:
+            return sleep_off_json
         sound = 'last' if q_clean in _SLEEP_START_WORDS else q_arg
         body = {'action': 'start', 'sound': sound, **timer}
         if isinstance(args_.get('volume'), int) and not isinstance(args_.get('volume'), bool) and 0 <= args_['volume'] <= 100:
             body['volume'] = args_['volume']
         return _call_qqmusic_api('/api/music/sleep_session', body)
+    play_req: dict[str, object] = {'query': q_arg}
+    if 'allow_open_ui' in args_:
+        play_req['allow_open_ui'] = bool(args_['allow_open_ui'])
     if timer:
+        if not sleep_on:
+            return sleep_off_json
         try:
             body = {'action': 'start', 'sound': q_arg, **timer}
             if isinstance(args_.get('volume'), int) and not isinstance(args_.get('volume'), bool) and 0 <= args_['volume'] <= 100:
@@ -1670,7 +1685,7 @@ def _call_music_play_unified(args_: dict) -> str:
                 return s_raw
         except Exception:
             pass
-        p_raw = _call_qqmusic_api('/api/music/play', {'query': q_arg})
+        p_raw = _call_qqmusic_api('/api/music/play', play_req)
         try:
             p_obj = json.loads(p_raw)
         except Exception:
@@ -1685,7 +1700,7 @@ def _call_music_play_unified(args_: dict) -> str:
             except Exception:
                 pass
         return p_raw
-    return _call_qqmusic_api('/api/music/play', {'query': q_arg})
+    return _call_qqmusic_api('/api/music/play', play_req)
 
 
 def _call_music_sleep_unified(args_: dict) -> str:

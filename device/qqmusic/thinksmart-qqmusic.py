@@ -60,6 +60,16 @@ for _ts_bin in ('/usr/local/bin', str(Path(__file__).resolve().parent.parent / '
 from aiohttp import web
 from thinksmart_http import accepts_gzip, etag_matches
 import thinksmart_subsonic as subsonic
+try:
+    import thinksmart_plugins as _ts_plugins
+except Exception:
+    _ts_plugins = None
+
+
+def _plg_on(pid: str) -> bool:
+    if _ts_plugins is None:
+        return pid != 'muse'
+    return bool(_ts_plugins.is_plugin_enabled(pid))
 
 _NAS_STREAMS = {}
 _NAS_TICKET_META = {}
@@ -7753,7 +7763,7 @@ class QQMusicEngine:
             'count': len(tracks),
         }
 
-    def play_query(self, query: str, source: str = 'auto'):
+    def play_query(self, query: str, source: str = 'auto', *, allow_open_ui: bool = True):
         if isinstance(query, (int, float)) and not isinstance(query, bool):
             query = str(query)
         raw_q = (query if isinstance(query, str) else '').strip()
@@ -7762,6 +7772,8 @@ class QQMusicEngine:
             'stop_sleep', '关闭睡眠', '关闭睡眠模式', '退出睡眠', '退出睡眠模式', '结束睡眠', '结束睡眠模式',
             '取消睡眠', '取消睡眠模式', '关闭助眠', '停止助眠', '关掉助眠', '不睡了', '起床了', '我醒了',
         ):
+            if not _plg_on('sleep'):
+                return {'ok': False, 'disabled': True, 'plugin_disabled': 'sleep', 'error': '助眠睡眠插件未开启'}
             res = self.sleep_session_stop()
             return dict(res, mode_only=True, title='睡眠模式', source='睡眠模式', message=res.get('message') or '好的，已停止')
         if raw_clean in (
@@ -7774,6 +7786,8 @@ class QQMusicEngine:
             res = self.control('pause')
             return dict(res, mode_only=True, message=res.get('message') or '已暂停播放') if isinstance(res, dict) else res
         if raw_clean in ('打开电台界面', '打开收音机界面', '电台界面', '收音机界面', '看看电台', '电台列表'):
+            if not allow_open_ui:
+                return {'ok': False, 'open_ui_denied': True, 'error': '未开启屏幕显示权限，无法打开电台界面'}
             res = self.control('open_radio')
             return dict(res, mode_only=True, title='电台', source='网络电台', message=res.get('message') or '已打开电台界面')
         sleep_only_tails = {
@@ -7783,6 +7797,8 @@ class QQMusicEngine:
             if raw_clean.startswith(sp):
                 tail = raw_clean[len(sp):].strip()
                 if tail in sleep_only_tails:
+                    if not _plg_on('sleep'):
+                        return {'ok': False, 'disabled': True, 'plugin_disabled': 'sleep', 'error': '助眠睡眠插件未开启'}
                     res = self.sleep_session_stop()
                     return dict(res, mode_only=True, title='睡眠模式', source='睡眠模式', message=res.get('message') or '好的，已停止')
                 if tail in ('音乐', '歌', '歌曲', '播放', '电台', '收音机', '广播', '网络电台', '网络收音机', '故事', '相声', '评书', '听书'):
@@ -7799,6 +7815,8 @@ class QQMusicEngine:
                     '轻琴', '雨夜轻琴', '助眠钢琴', '壁炉', '柴火', '柴火声', '壁炉柴火', '篝火',
                     '书房', '翻书声', '书房自习', '颂钵', '颂钵声', '禅意颂钵', '深度自习', '围炉夜读', '深度入眠',
                 ):
+                    if not _plg_on('sleep'):
+                        return {'ok': False, 'disabled': True, 'plugin_disabled': 'sleep', 'error': '助眠睡眠插件未开启'}
                     if getattr(self, 'sleep_session', None) is not None:
                         res = self.sleep_session_stop()
                         return dict(res, mode_only=True, title='睡眠模式', source='睡眠模式', message=res.get('message') or '好的，已停止')
@@ -7886,8 +7904,12 @@ class QQMusicEngine:
 
         if not explicit_song:
             if amb_q in amb_exact_map:
+                if not _plg_on('sleep'):
+                    return {'ok': False, 'disabled': True, 'plugin_disabled': 'sleep', 'error': '助眠睡眠插件未开启'}
                 return _wrap_amb_res(self.set_ambient(amb_exact_map[amb_q]))
             if had_amb_suf and amb_q in amb_suf_only:
+                if not _plg_on('sleep'):
+                    return {'ok': False, 'disabled': True, 'plugin_disabled': 'sleep', 'error': '助眠睡眠插件未开启'}
                 return _wrap_amb_res(self.set_ambient(amb_suf_only[amb_q]))
         src_norm = str(source or 'auto').strip().lower()
         cfg_now = load_config()
@@ -10615,9 +10637,14 @@ def make_app(ctrl_pool=None) -> web.Application:
 
     async def play(req):
         body = await _json_body(req)
+        allow_open_ui = bool(body.get('allow_open_ui', True))
         res = await asyncio.get_running_loop().run_in_executor(
-            None, engine.play_query, body.get('query', ''), body.get('source', 'auto')
+            None, lambda: engine.play_query(body.get('query', ''), body.get('source', 'auto'), allow_open_ui=allow_open_ui)
         )
+        if isinstance(res, dict) and res.get('disabled'):
+            return web.json_response(res, status=409)
+        if bool(body.get('open_ui')) and allow_open_ui and isinstance(res, dict) and res.get('ok'):
+            await asyncio.get_running_loop().run_in_executor(ctrl_pool, engine.control, 'open_ui')
         return web.json_response(res)
 
     _SAFE_COVER_RE = re.compile(r'^https?://(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)/', re.I)

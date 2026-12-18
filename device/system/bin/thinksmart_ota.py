@@ -456,6 +456,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
     _LIB_FILES_644 = frozenset({
         'thinksmart_http.py', 'thinksmart_plugins.py', 'thinksmart_themes.py', 'thinksmart_photos.py',
         'thinksmart_ota.py', 'thinksmart_deps.py', 'thinksmart_tz.py', 'thinksmart_muse_policy.py',
+        'thinksmart_muse_ops.py',
         'thinksmart_subsonic.py', 'thinksmart_fnmusic.py', 'thinksmart_smb_music.py',
         'thinksmart_smb_vendor.zip', 'thinksmart_wakeword.py', 'thinksmart_wakeword_pinyin.txt',
         'thinksmart_study_local.py',

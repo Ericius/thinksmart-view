@@ -11,9 +11,11 @@ import contextlib
 from datetime import datetime
 import fcntl
 import json
+import logging
 import math
 import os
 from pathlib import Path
+import pwd
 import re
 import stat
 import sys
@@ -21,6 +23,8 @@ import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
+
+log = logging.getLogger(__name__)
 
 for _sys_dir in ('/usr/local/bin', str(Path(__file__).resolve().parent)):
     if os.path.isdir(_sys_dir) and _sys_dir not in sys.path:
@@ -77,6 +81,96 @@ PERMISSION_SPECS: tuple[dict[str, object], ...] = (
         'desc': '允许 Muse 管理家庭留言板、双孩课表（调课/录课表）、吃药打卡与家庭倒数日',
         'default': True,
     },
+    {
+        'id': 'ops_ssh_read',
+        'label': '服务器/NAS SSH 只读巡检',
+        'desc': '允许 Muse 巡检后台已登记 VPS/NAS 的负载、磁盘、温度、Docker 与日志（不暴露私钥）',
+        'default': True,
+    },
+    {
+        'id': 'ops_ssh_exec',
+        'label': '服务器/NAS SSH 白名单动作',
+        'desc': '允许 Muse 在开启写权限的登记主机上重启白名单容器或执行预设运维脚本',
+        'default': True,
+    },
+    {
+        'id': 'lan_webhook',
+        'label': '局域网 HTTP / Webhook 代理',
+        'desc': '允许 Muse 访问后台登记的局域网服务（Home Assistant、下载器、影音或双机联动）',
+        'default': True,
+    },
+    {
+        'id': 'photo_control',
+        'label': '电子相框控制与 NAS 同步',
+        'desc': '允许 Muse 查询相框相册、切换展示模式与相册，并触发 NAS/WebDAV/SMB 照片同步',
+        'default': True,
+    },
+    {
+        'id': 'env_read',
+        'label': '潮汐与深度天气/AQI 读取',
+        'desc': '允许 Muse 只读查询逐小时/多日天气、空气质量 AQI 与完整潮汐高低潮窗口',
+        'default': True,
+    },
+    {
+        'id': 'sys_diag',
+        'label': '本机体检与安全自愈',
+        'desc': '允许 Muse 读取本机磁盘、内存、温度、服务/代理/隧道健康，并执行白名单缓存清理与插件重启',
+        'default': True,
+    },
+    {
+        'id': 'camera_vision',
+        'label': '摄像头全权限（拍照 / 连拍 / 录短视频）',
+        'desc': '允许 Muse 在镜头盖打开时单帧拍照、多帧连拍、录制 3~15 秒短视频及查看摄像头状态',
+        'default': True,
+    },
+    {
+        'id': 'video_call',
+        'label': '远程视频聊天与通话控制',
+        'desc': '允许 Muse 唤醒桌面并呼唤家人准备视频聊天、推送一键接通链接，以及查状态或远程挂断',
+        'default': True,
+    },
+    {
+        'id': 'mic_listen',
+        'label': '麦克风全权限（环境收音 / 声响监测 / 语音通道）',
+        'desc': '允许 Muse 通过麦克风按需录制环境语音片段、检测室内声响与人声活动、录制带声短视频及启停语音通道',
+        'default': True,
+    },
+    {
+        'id': 'tutor_read',
+        'label': '拍照讲题记录与错题整理',
+        'desc': '允许 Muse 只读查看孩子近期拍照讲题历史、步骤记录与错题本薄弱项',
+        'default': True,
+    },
+    {
+        'id': 'monitor_read',
+        'label': '哪吒监控全量节点读取',
+        'desc': '允许 Muse 只读查询哪吒面板全部服务器的实时 CPU、内存、延迟与月流量进度',
+        'default': True,
+    },
+    {
+        'id': 'memory_access',
+        'label': '小智对话记录与长期记忆互通',
+        'desc': '允许 Muse 查看小智近期聊天摘要并同步补充家庭长期备忘记忆',
+        'default': True,
+    },
+    {
+        'id': 'proxy_control',
+        'label': 'Clash / Mihomo 代理与测速',
+        'desc': '允许 Muse 查看代理状态、测速节点延迟、切换代理分组节点与模式（不暴露代理密钥）',
+        'default': True,
+    },
+    {
+        'id': 'music_library',
+        'label': '全曲库搜索与精准点播',
+        'desc': '允许 Muse 搜索并点播 QQ 音乐、本机歌曲、U 盘、私有 NAS 曲库（Subsonic）与电台',
+        'default': True,
+    },
+    {
+        'id': 'sensors_read',
+        'label': '环境光 Lux 与屏幕姿态传感',
+        'desc': '允许 Muse 只读读取桌面环境光照度、重力横竖屏姿态、温度与镜头盖开关状态',
+        'default': True,
+    },
 )
 
 PERMISSION_IDS: tuple[str, ...] = tuple(str(s['id']) for s in PERMISSION_SPECS)
@@ -111,7 +205,10 @@ _PROACTIVE_FLOAT_BOUNDS = {
 }
 
 VALID_CARD_TONES = frozenset({'info', 'good', 'warn', 'alert'})
+VALID_ACTION_STYLES = frozenset({'primary', 'secondary', 'danger'})
+_ACTION_ID_RE = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$')
 _CONTROL_WS_RE = re.compile(r'[\x00-\x1f\x7f\s]')
+_CONTROL_ONLY_RE = re.compile(r'[\x00-\x1f\x7f]')
 
 _LOCK = threading.Lock()
 _CACHE: dict[str, object] = {'path': '', 'sig': None, 'policy': None}
@@ -120,7 +217,30 @@ _CACHE: dict[str, object] = {'path': '', 'sig': None, 'policy': None}
 def _allow_env_override() -> bool:
     if os.environ.get('SUDO_UID') or os.environ.get('SUDO_USER'):
         return False
+    if os.geteuid() == 0 and os.environ.get('INVOCATION_ID'):
+        return False
     return True
+
+
+def _chown_ubuntu_if_root(p: Path) -> None:
+    if os.geteuid() != 0:
+        return
+    try:
+        if not str(p).startswith('/home/ubuntu/'):
+            return
+        pw = pwd.getpwnam('ubuntu')
+        os.chown(p, pw.pw_uid, pw.pw_gid, follow_symlinks=False)
+    except Exception:
+        pass
+
+
+def _fail_closed_policy() -> dict[str, object]:
+    return {
+        'version': 1,
+        'permissions': {k: False for k in PERMISSION_IDS},
+        'night_dnd': dict(DEFAULT_NIGHT_DND),
+        'proactive_reports': {**DEFAULT_PROACTIVE_REPORTS, 'enabled': False},
+    }
 
 
 def policy_path(path: str | Path | None = None) -> Path:
@@ -249,26 +369,30 @@ def normalize_policy(raw: object) -> dict[str, object]:
     return {'version': 1, 'permissions': perms, 'night_dnd': dnd, 'proactive_reports': pro}
 
 
-def _stat_sig(p: Path) -> tuple[int, int, int] | None:
+def _stat_sig(p: Path) -> tuple[int, int, int] | str:
     try:
         st = os.lstat(p)
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-            return None
+            return 'INVALID'
         return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except FileNotFoundError:
+        return 'MISSING'
     except OSError:
-        return None
+        return 'INVALID'
 
 
-def _read_policy_unlocked(p: Path) -> tuple[dict[str, object], tuple[int, int, int] | None]:
+def _read_policy_unlocked(p: Path) -> tuple[dict[str, object], tuple[int, int, int] | str | None, str]:
     try:
         if os.path.islink(p.parent) or os.path.islink(p):
-            return _default_policy(), None
+            log.warning('muse_policy: refusing symlink policy path %s (fail-closed)', p)
+            return _fail_closed_policy(), None, 'unreadable'
         flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
         fd = os.open(p, flags)
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_size > 65536:
-                return _default_policy(), None
+                log.warning('muse_policy: invalid policy file %s (fail-closed)', p)
+                return _fail_closed_policy(), None, 'unreadable'
             actual_sig = (st.st_ino, st.st_mtime_ns, st.st_size)
             with os.fdopen(fd, 'r', encoding='utf-8') as rf:
                 fd = -1
@@ -277,9 +401,18 @@ def _read_policy_unlocked(p: Path) -> tuple[dict[str, object], tuple[int, int, i
             if fd >= 0:
                 with contextlib.suppress(OSError):
                     os.close(fd)
-        return normalize_policy(raw), actual_sig
-    except (OSError, ValueError):
-        return _default_policy(), None
+        if not isinstance(raw, dict):
+            log.warning('muse_policy: non-dict policy %s (fail-closed)', p)
+            return _fail_closed_policy(), None, 'corrupt'
+        return normalize_policy(raw), actual_sig, 'ok'
+    except FileNotFoundError:
+        return _default_policy(), 'MISSING', 'missing'
+    except ValueError as exc:
+        log.warning('muse_policy: corrupt policy JSON %s (%s), failing closed', p, exc)
+        return _fail_closed_policy(), None, 'corrupt'
+    except OSError as exc:
+        log.warning('muse_policy: unreadable policy %s (%s), failing closed', p, exc)
+        return _fail_closed_policy(), None, 'unreadable'
 
 
 def load_policy(path: str | Path | None = None) -> dict[str, object]:
@@ -287,12 +420,12 @@ def load_policy(path: str | Path | None = None) -> dict[str, object]:
     p_str = str(p)
     with _LOCK:
         sig = _stat_sig(p)
-        if _CACHE['path'] == p_str and _CACHE['sig'] == sig and isinstance(_CACHE['policy'], dict):
+        if sig != 'INVALID' and _CACHE['path'] == p_str and _CACHE['sig'] is not None and _CACHE['sig'] == sig and isinstance(_CACHE['policy'], dict):
             return normalize_policy(_CACHE['policy'])
-        data, actual_sig = _read_policy_unlocked(p)
+        data, actual_sig, _state = _read_policy_unlocked(p)
         _CACHE['path'] = p_str
         _CACHE['sig'] = actual_sig
-        _CACHE['policy'] = data
+        _CACHE['policy'] = data if actual_sig is not None else None
         return normalize_policy(data)
 
 
@@ -350,13 +483,14 @@ def _validate_patch(patch: dict) -> tuple[dict[str, bool], dict[str, object], di
     return perm_patch, dnd_patch, pro_patch
 
 
-def save_policy(patch: dict, path: str | Path | None = None) -> dict[str, object]:
+def save_policy(patch: dict, path: str | Path | None = None, *, recover: bool = False) -> dict[str, object]:
     perm_patch, dnd_patch, pro_patch = _validate_patch(patch)
     p = policy_path(path)
     parent = p.parent
     if os.path.islink(parent) or os.path.islink(p):
         raise OSError(f'拒绝写入符号链接路径: {p}')
     parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    _chown_ubuntu_if_root(parent)
     if os.path.islink(parent) or os.path.islink(p):
         raise OSError(f'拒绝写入符号链接路径: {p}')
     lock_p = parent / '.muse_policy.lock'
@@ -367,8 +501,18 @@ def save_policy(patch: dict, path: str | Path | None = None) -> dict[str, object
     with _LOCK:
         lfd = os.open(lock_p, os.O_CREAT | os.O_RDWR | o_nofollow, 0o600)
         try:
+            if not stat.S_ISREG(os.fstat(lfd).st_mode):
+                raise OSError(f'锁文件类型异常: {lock_p}')
+            _chown_ubuntu_if_root(lock_p)
             fcntl.flock(lfd, fcntl.LOCK_EX)
-            cur, _cur_sig = _read_policy_unlocked(p)
+            cur, _cur_sig, cur_state = _read_policy_unlocked(p)
+            if cur_state == 'unreadable':
+                raise OSError(f'现有 Muse 策略文件不可读或类型异常，拒绝覆盖: {p}')
+            if cur_state == 'corrupt':
+                full_perm_save = set(perm_patch.keys()) == set(DEFAULT_PERMISSIONS.keys())
+                if not recover and not full_perm_save:
+                    raise ValueError('现有 Muse 策略文件已损坏，请先在「权限与勿扰」完整保存或重置权限')
+                cur = _default_policy()
             perms = dict(cur['permissions'])  # type: ignore[arg-type]
             perms.update(perm_patch)
             dnd = dict(cur['night_dnd'])  # type: ignore[arg-type]
@@ -384,7 +528,9 @@ def save_policy(patch: dict, path: str | Path | None = None) -> dict[str, object
                     tf.flush()
                     os.fsync(tf.fileno())
                 os.chmod(tmp_name, 0o600)
+                _chown_ubuntu_if_root(Path(tmp_name))
                 os.replace(tmp_name, p)
+                _chown_ubuntu_if_root(p)
             except Exception:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp_name)
@@ -468,9 +614,14 @@ def goodnight_scene_expired(
     path: str | Path | None = None,
 ) -> bool:
     """Single authoritative expiry check for overnight goodnight scene across DND, snapshot, and restart."""
+    if isinstance(since, bool):
+        return False
     try:
-        since_i = int(since or 0)
-    except (TypeError, ValueError):
+        fv = float(since or 0)
+        if not math.isfinite(fv):
+            return False
+        since_i = int(fv)
+    except (TypeError, ValueError, OverflowError):
         return False
     if since_i <= 0:
         return False
@@ -634,6 +785,9 @@ def sanitize_http_url(raw: object) -> str:
         return ''
     try:
         parsed = urlsplit(s)
+        _port = parsed.port
+        if _port is not None and not (1 <= _port <= 65535):
+            return ''
     except ValueError:
         return ''
     scheme = (parsed.scheme or '').lower()
@@ -642,6 +796,48 @@ def sanitize_http_url(raw: object) -> str:
     if parsed.username is not None or parsed.password is not None:
         return ''
     return parsed.geturl()
+
+
+def sanitize_card_actions(raw: object) -> list[dict[str, object]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, object]] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        lbl = re.sub(r'\s+', ' ', str(item.get('label') or '')).strip()[:20]
+        if not lbl:
+            continue
+        aid = str(item.get('id') or f'act_{idx + 1}').strip()
+        if not _ACTION_ID_RE.match(aid) or aid in seen:
+            aid = f'act_{idx + 1}'
+            while aid in seen:
+                aid += 'x'
+        seen.add(aid)
+        st_raw = str(item.get('style') or ('primary' if idx == 0 else 'secondary')).strip().lower()
+        style = st_raw if st_raw in VALID_ACTION_STYLES else 'secondary'
+        act_obj: dict[str, object] = {'id': aid, 'label': lbl, 'style': style}
+        reply = re.sub(r'\s+', ' ', str(item.get('reply') or '')).strip()[:240]
+        if reply:
+            act_obj['reply'] = reply
+        if item.get('dismiss_only') is True:
+            act_obj['dismiss_only'] = True
+        raw_ops = item.get('ops')
+        if isinstance(raw_ops, dict):
+            kind = str(raw_ops.get('kind') or '').strip().lower()
+            if kind in ('ssh_restart', 'ssh_script', 'photo_sync', 'sys_remediate'):
+                clean_ops: dict[str, str] = {'kind': kind}
+                for ok_k in ('host', 'container', 'script', 'target', 'service'):
+                    v = str(raw_ops.get(ok_k) or '').strip()[:64]
+                    pat = _CONTROL_ONLY_RE if ok_k in ('host', 'script') else _CONTROL_WS_RE
+                    if v and not pat.search(v):
+                        clean_ops[ok_k] = v
+                act_obj['ops'] = clean_ops
+        out.append(act_obj)
+        if len(out) >= 3:
+            break
+    return out
 
 
 def sanitize_card(raw: object) -> dict[str, object] | None:
@@ -661,6 +857,7 @@ def sanitize_card(raw: object) -> dict[str, object] | None:
     url_label = re.sub(r'\s+', ' ', str(raw.get('url_label') or '')).strip()[:32] if url else ''
     urgent = bool(raw.get('urgent') is True)
     dnd_silent = bool(raw.get('dnd_silent') is True)
+    actions = sanitize_card_actions(raw.get('actions'))
 
     out: dict[str, object] = {
         'title': title or 'Muse 情报卡片',
@@ -681,4 +878,27 @@ def sanitize_card(raw: object) -> dict[str, object] | None:
         out['urgent'] = True
     if dnd_silent:
         out['dnd_silent'] = True
+    if actions:
+        out['actions'] = actions
+    if isinstance(raw.get('action_taken'), dict):
+        at_id = str(raw['action_taken'].get('id') or '').strip()[:32]
+        at_lbl = str(raw['action_taken'].get('label') or '').strip()[:24]
+        at_msg = str(raw['action_taken'].get('message') or '').strip()[:160]
+        if at_id or at_lbl:
+            raw_at = raw['action_taken'].get('at')
+            try:
+                if raw_at is not None and not isinstance(raw_at, bool):
+                    fv_at = float(raw_at)
+                    at_ts = int(fv_at) if math.isfinite(fv_at) else 0
+                else:
+                    at_ts = 0
+            except (TypeError, ValueError, OverflowError):
+                at_ts = 0
+            out['action_taken'] = {
+                'id': at_id,
+                'label': at_lbl,
+                'ok': bool(raw['action_taken'].get('ok', True)),
+                'at': at_ts,
+                'message': at_msg,
+            }
     return out

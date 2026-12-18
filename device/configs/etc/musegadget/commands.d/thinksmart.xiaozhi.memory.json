@@ -1,0 +1,15 @@
+{
+  "description": "Read Xiaozhi voice assistant's recent chat history and long-term family memory, or sync/append a new household memo into Xiaozhi's memory.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "xiaozhi_memory"],
+  "optional": {
+    "action": {"type": "string", "description": "One of: summary (default), history, get_memory, append_memory, set_memory."},
+    "limit": {"type": "integer", "description": "Number of recent chat messages to return (1-60, default 15)."},
+    "query": {"type": "string", "description": "Optional keyword filter when reading history."},
+    "model": {"type": "string", "description": "Optional model filter when reading history."},
+    "device": {"type": "string", "description": "Optional device ID (auto-selected when omitted)."},
+    "note": {"type": "string", "description": "Concise household fact to append when action=append_memory (max 500 chars)."},
+    "summary": {"type": "string", "description": "Full curated memory text when action=set_memory (max 4000 chars)."},
+    "clear": {"type": "boolean", "description": "Set true with action=set_memory and empty summary to explicitly clear long-term memory."}
+  },
+  "timeout_ms": 12000
+}

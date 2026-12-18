@@ -27,7 +27,11 @@
     "who": {
       "type": "string",
       "description": "Optional caller/sender prefix label (e.g. 爸爸, 妈妈)."
+    },
+    "listen": {
+      "type": "boolean",
+      "description": "If true, automatically open the Muse page and start live full-duplex voice listening right after the broadcast finishes so family can reply hands-free (default false)."
     }
   },
-  "timeout_ms": 12000
+  "timeout_ms": 15000
 }

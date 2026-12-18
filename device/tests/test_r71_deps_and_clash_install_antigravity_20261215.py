@@ -386,6 +386,102 @@ class SystemDepsCheckAndRepairTests(unittest.TestCase):
             st_fail = deps.read_task_state(st_p / 'deps-repair-state.json')
             self.assertIn('SHA256', st_fail['error'])
 
+    def test_wake_asr_verify_model_download_sha256_and_cleanup(self):
+        import io
+        import tarfile
+
+        deps = _load_mod('thinksmart_deps_wa_r71', SYS_BIN / 'thinksmart_deps.py')
+        fake_model = b'ONNX-PARAFORMER-INT8-FAKE-BYTES' * 16
+        fake_tokens = b'<blank> 0\n<unk> 1\n'
+        sha_m = hashlib.sha256(fake_model).hexdigest()
+        sha_t = hashlib.sha256(fake_tokens).hexdigest()
+
+        def _make_bz2(model_b: bytes, tokens_b: bytes) -> bytes:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode='w:bz2') as tf:
+                for name, data in (
+                    ('sherpa-onnx-paraformer-zh-small-2024-03-09/model.int8.onnx', model_b),
+                    ('sherpa-onnx-paraformer-zh-small-2024-03-09/tokens.txt', tokens_b),
+                ):
+                    ti = tarfile.TarInfo(name=name)
+                    ti.size = len(data)
+                    tf.addfile(ti, io.BytesIO(data))
+            return buf.getvalue()
+
+        good_tar = _make_bz2(fake_model, fake_tokens)
+        bad_tar = _make_bz2(b'TAMPERED-MODEL', fake_tokens)
+
+        with tempfile.TemporaryDirectory() as td:
+            root_p = Path(td) / 'root'
+            code_p = root_p / 'opt' / 'thinksmart' / 'client' / '1.0.0-self' / 'thinksmart_client' / 'wake_asr.py'
+            code_p.parent.mkdir(parents=True)
+            code_p.write_text('# stub\n', encoding='utf-8')
+            dst_dir = root_p / 'opt' / 'thinksmart' / 'client' / '1.0.0-self' / 'models' / 'asr-verify'
+
+            # 1. Tampered SHA256 must be rejected cleanly with nothing written
+            ok_bad, inst_bad, msg_bad = deps.ensure_wake_asr_verify_model(
+                proxy_routes=[''],
+                root_prefix=str(root_p),
+                download_fn=lambda _u, **_kw: bad_tar,
+                euid=0,
+                restart_client=False,
+                min_free_bytes=1024,
+                expected_model_sha256=sha_m,
+                expected_tokens_sha256=sha_t,
+            )
+            self.assertFalse(ok_bad)
+            self.assertFalse(inst_bad)
+            self.assertIn('SHA256', msg_bad)
+            self.assertFalse((dst_dir / 'model.int8.onnx').exists())
+
+            # 2. Valid SHA256 installs model, tokens, README and leaves zero temp archives
+            ok_good, inst_good, _msg_good = deps.ensure_wake_asr_verify_model(
+                proxy_routes=[''],
+                root_prefix=str(root_p),
+                download_fn=lambda _u, **_kw: good_tar,
+                euid=0,
+                restart_client=False,
+                min_free_bytes=1024,
+                expected_model_sha256=sha_m,
+                expected_tokens_sha256=sha_t,
+            )
+            self.assertTrue(ok_good)
+            self.assertTrue(inst_good)
+            self.assertEqual((dst_dir / 'model.int8.onnx').read_bytes(), fake_model)
+            self.assertEqual((dst_dir / 'tokens.txt').read_bytes(), fake_tokens)
+            self.assertTrue((dst_dir / 'README.md').is_file())
+            self.assertEqual(list(dst_dir.parent.glob('.ts-wake-asr-*')), [])
+
+            # 3. Second call is idempotent (already present)
+            ok_again, inst_again, _ = deps.ensure_wake_asr_verify_model(
+                proxy_routes=[''],
+                root_prefix=str(root_p),
+                download_fn=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError('should not download again')),
+                euid=0,
+                restart_client=False,
+                min_free_bytes=1024,
+                expected_model_sha256=sha_m,
+                expected_tokens_sha256=sha_t,
+            )
+            self.assertTrue(ok_again)
+            self.assertFalse(inst_again)
+
+            # 4. Low disk space skips gracefully
+            (dst_dir / 'model.int8.onnx').unlink()
+            ok_low, inst_low, msg_low = deps.ensure_wake_asr_verify_model(
+                proxy_routes=[''],
+                root_prefix=str(root_p),
+                download_fn=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError('should not download on low disk')),
+                euid=0,
+                restart_client=False,
+                min_free_bytes=10**18,
+                expected_model_sha256=sha_m,
+                expected_tokens_sha256=sha_t,
+            )
+            self.assertFalse(ok_low)
+            self.assertFalse(inst_low)
+            self.assertIn('可用磁盘空间不足', msg_low)
+
 
 class ClashInstallAndTarSafetyTests(unittest.TestCase):
     def test_clash_install_deb_gz_inode_preservation_and_config_protection(self):

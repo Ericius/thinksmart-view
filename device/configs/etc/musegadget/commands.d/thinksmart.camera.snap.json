@@ -1,0 +1,17 @@
+{
+  "description": "Full on-demand camera access when the physical privacy shutter is open: single upright photo (snap), multi-frame burst (burst), 2-15s H.264 MP4 clip with optional mic audio (record_clip), or zero-wake camera status (status).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "camera_snap"],
+  "optional": {
+    "action": {"type": "string", "description": "One of: snap (default), burst, record_clip, status."},
+    "include_base64": {"type": "boolean", "description": "When true on snap/burst, include inline base64 JPEG data in JSON response."},
+    "max_side": {"type": "integer", "description": "Max width/height in pixels (320-1600 for snap, 320-1280 for burst, 320-960 for clip)."},
+    "quality": {"type": "integer", "description": "JPEG quality for snap/burst (55-95, default 84/80)."},
+    "count": {"type": "integer", "description": "Number of frames for burst (2-6, default 3)."},
+    "interval_s": {"type": "number", "description": "Seconds between burst frames (0.35-2.0, default 0.8)."},
+    "duration_s": {"type": "number", "description": "Video clip duration in seconds for record_clip (2-15, default 5)."},
+    "fps": {"type": "integer", "description": "Video clip frame rate for record_clip (4-12, default 6)."},
+    "with_audio": {"type": "boolean", "description": "When true on record_clip, mux synchronized 16kHz microphone AAC audio (requires mic_listen permission)."},
+    "show_toast": {"type": "boolean", "description": "Show brief on-screen indicator while capturing (default true)."}
+  },
+  "timeout_ms": 55000
+}

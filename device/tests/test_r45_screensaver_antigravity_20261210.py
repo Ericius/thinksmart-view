@@ -180,9 +180,9 @@ class TestBlankerScreensaver(unittest.TestCase):
                 steps = [
                     (day_wall + 1, base_mono + 1, snap(write_hint)),          # snap before write_hint -> 3200
                     (day_wall + 121, base_mono + 121, snap(idle)),            # snap after write_hint -> 3556
-                    (day_wall + 150, base_mono + 150, snap(touch_non_dev)),   # snap after enter_saver -> ~3082
+                    (day_wall + 150, base_mono + 150, snap(touch_non_dev)),   # snap after enter_saver(flip) -> MANUAL_MIN (1400, 0%)
                     (day_wall + 271, base_mono + 271, snap(idle)),            # snap after touch -> 3556
-                    (day_wall + 572, base_mono + 572, snap(idle)),            # snap after enter_saver -> ~3082
+                    (day_wall + 572, base_mono + 572, snap(idle)),            # snap after enter_saver(flip) -> MANUAL_MIN (1400, 0%)
                     (day_wall + 573, base_mono + 573, snap(idle)),            # snap after enter_blank -> 10
                 ]
                 calls = _drive(m, bl, day_wall, base_mono, steps)
@@ -192,13 +192,14 @@ class TestBlankerScreensaver(unittest.TestCase):
 
             phases = [x['phase'] for x in msgs]
             self.assertEqual(phases, ['saver', 'awake', 'saver', 'blank'])
-            # Stage 1 dims below manual 80% (3556) yet well above MANUAL_MIN (1400)
+            # Stage 1 fixes default flip clock saver at 0% (MANUAL_MIN=1400), well below manual 80% (3556)
             self.assertEqual(bl_hist[1], 3556)
-            self.assertLess(m.MANUAL_MIN, bl_hist[2])
+            self.assertEqual(bl_hist[2], m.MANUAL_MIN)
             self.assertLess(bl_hist[2], bl_hist[1])
+            self.assertEqual(bl_hist[4], m.MANUAL_MIN)
             # Touch restored full brightness cleanly
             self.assertEqual(bl_hist[3], bl_hist[1])
-            # Stage 2 sets BLANK_BRIGHTNESS=10 and pauses only after BLANK_PAINT_GRACE_SEC
+            # Stage 2 (auto screen-off) dims further from 0% (1400) down to BLANK_BRIGHTNESS=10 and pauses only after grace
             self.assertEqual(bl_hist[5], m.BLANK_BRIGHTNESS)
             self.assertEqual(calls[0], (False, False))   # startup awake
             self.assertIn((True, True), calls)           # delayed pause after paint grace
@@ -528,6 +529,7 @@ class TestBlankerScreensaver(unittest.TestCase):
                     _m.HINT_PATH.write_text(json.dumps({
                         'hold': False, 'dim': False, 'seq': 1, 'brightness': 80,
                         'idle': 420, 'saver_after': 120, 'saver_night_skip': True,
+                        'saver_style': 'photo',
                     }), encoding='utf-8')
                     return False
 
@@ -536,7 +538,7 @@ class TestBlankerScreensaver(unittest.TestCase):
                     _m.HINT_PATH.write_text(json.dumps({
                         'hold': False, 'dim': False, 'seq': 1, 'brightness': 80,
                         'idle': 420, 'saver_after': 120, 'saver_night_skip': True,
-                        'saver_preview_seq': 10,
+                        'saver_style': 'photo', 'saver_preview_seq': 10,
                     }), encoding='utf-8')
                     return False
 
@@ -549,7 +551,7 @@ class TestBlankerScreensaver(unittest.TestCase):
                     _m.HINT_PATH.write_text(json.dumps({
                         'hold': False, 'dim': False, 'seq': 2, 'brightness': 80,
                         'idle': 420, 'saver_after': 120, 'saver_night_skip': True,
-                        'saver_preview_seq': 10,
+                        'saver_style': 'photo', 'saver_preview_seq': 10,
                     }), encoding='utf-8')
                     return False
 
@@ -570,8 +572,8 @@ class TestBlankerScreensaver(unittest.TestCase):
                 rx.close()
 
             self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('saver', 'preview'), ('awake', 'Voice client')])
-            # Smoothed ALS prevents raw 0.15 lux hand shadow (~1630) from plunging preview/wake brightness
-            self.assertGreater(preview_bl[0], 2700)
+            # Smoothed ALS prevents raw 0.15 lux hand shadow (~1630) from plunging photo preview/wake brightness
+            self.assertEqual(preview_bl[0], bright_expected)
             self.assertEqual(preview_bl[1], bright_expected)
 
     def test_08_dark_since_clears_when_lights_return_on_wake_and_monotonic_seq(self):
@@ -835,10 +837,10 @@ class TestBlankerScreensaver(unittest.TestCase):
 
                 steps = [
                     (day_wall + 1, base_mono + 1, snap(hint_with('flip'))),
-                    (day_wall + 62, base_mono + 62, snap(idle)),                    # -> saver('flip')
+                    (day_wall + 62, base_mono + 62, snap(idle)),                    # -> saver('flip') at MANUAL_MIN
                     (day_wall + 65, base_mono + 65, snap(hint_with('black', 1))),   # swipe to black -> MANUAL_MIN, timer=2s
-                    (day_wall + 66, base_mono + 66, snap(hint_with('classic', 2))), # [3] saw black MANUAL_MIN; swipe away within 2s cancels blank
-                    (day_wall + 70, base_mono + 70, snap(idle)),                    # [4] classic restored (> MANUAL_MIN), still in saver!
+                    (day_wall + 66, base_mono + 66, snap(hint_with('photo', 2))),   # [3] saw black MANUAL_MIN; swipe away within 2s cancels blank
+                    (day_wall + 70, base_mono + 70, snap(idle)),                    # [4] photo follows system (> MANUAL_MIN), still in saver!
                     (day_wall + 71, base_mono + 71, snap(hint_with('black', 3))),   # swipe back to black
                     (day_wall + 73.5, base_mono + 73.5, snap(idle)),                # >= 2.0s on black -> enter_blank('black_saver', physical=True)
                     (day_wall + 74, base_mono + 74, snap(idle)),                    # [7] confirmed PHYSICAL_BLANK_BRIGHTNESS (0)
@@ -915,6 +917,291 @@ class TestBlankerScreensaver(unittest.TestCase):
 
             self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('blank', 'voice')])
             self.assertEqual(bl[0], m.BLANK_BRIGHTNESS)
+
+    def test_11_per_style_saver_brightness_rules(self):
+        # 1) classic & flip are locked at 0% (MANUAL_MIN=1400) under both bright ALS auto and manual 80%,
+        #    never overwrite user_brightness with 1400, and auto screen-off (idle > 0) dims further to 10.
+        for clock_style in ('classic', 'flip'):
+            with tempfile.TemporaryDirectory(dir='/tmp') as td:
+                td_p = pathlib.Path(td)
+                m, bl = _isolated_blanker(td_p, init_bl=3556)
+                m.MODE_PATH.write_text(json.dumps({'auto': True, 'anchor': 80}), encoding='utf-8')
+                rx = self._open_dgram(m.PHASE_SOCKET)
+                try:
+                    day_wall = self._day_epoch(14, 0)
+                    base_mono = 16000.0
+                    idle = lambda _m, _bl: False
+
+                    def write_auto(_m, _bl):
+                        _m.HINT_PATH.write_text(json.dumps({
+                            'hold': False, 'dim': False, 'seq': 1, 'brightness': 80,
+                            'idle': 180, 'saver_after': 60, 'saver_night_skip': False,
+                            'saver_style': clock_style,
+                        }), encoding='utf-8')
+                        return False
+
+                    bl_hist = []
+
+                    def snap(fn):
+                        def wrapped(_m, _bl):
+                            r = fn(_m, _bl)
+                            bl_hist.append(_bl[0])
+                            return r
+                        return wrapped
+
+                    steps = [
+                        (day_wall + 1, base_mono + 1, snap(write_auto)),
+                        (day_wall + 62, base_mono + 62, snap(idle)),    # -> enters saver(clock_style) -> 1400
+                        (day_wall + 70, base_mono + 70, snap(idle)),    # ALS tick at 15.0 lux must stay 1400!
+                        (day_wall + 80, base_mono + 80, snap(idle)),    # another ALS tick -> still 1400!
+                        (day_wall + 185, base_mono + 185, snap(idle)),  # Stage 2 auto screen-off -> 10
+                        (day_wall + 186, base_mono + 186, snap(idle)),  # snap after blank -> 10
+                    ]
+                    _drive(m, bl, day_wall, base_mono, steps, als_readings=lambda: 15.0)
+                    msgs = self._recv_all(rx)
+                    ub_val = int(m.USER_BRIGHTNESS_PATH.read_text(encoding='utf-8').strip())
+                finally:
+                    rx.close()
+
+                self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('saver', 'idle'), ('blank', 'idle')], clock_style)
+                self.assertEqual(bl_hist[2], m.MANUAL_MIN, clock_style)
+                self.assertEqual(bl_hist[3], m.MANUAL_MIN, clock_style)
+                self.assertEqual(bl_hist[4], m.MANUAL_MIN, clock_style)
+                self.assertEqual(bl_hist[5], m.BLANK_BRIGHTNESS, clock_style)
+                self.assertGreater(ub_val, m.MANUAL_MIN, f'{clock_style} must not overwrite user_brightness with 0%')
+
+        # 2) photo follows system brightness 100% (manual level, live manual updates, and live ALS tracking)
+        #    and swiping flip (1400) -> photo (system) -> classic (1400) switches brightness immediately.
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            td_p = pathlib.Path(td)
+            m, bl = _isolated_blanker(td_p, init_bl=3200)
+            rx = self._open_dgram(m.PHASE_SOCKET)
+            try:
+                day_wall = self._day_epoch(14, 0)
+                base_mono = 17000.0
+                idle = lambda _m, _bl: False
+
+                def hint_manual(style, pct, keep_seq=None):
+                    d = {
+                        'hold': False, 'dim': False, 'seq': 1, 'brightness': pct,
+                        'idle': 0, 'saver_after': 60, 'saver_night_skip': False,
+                        'saver_style': style,
+                    }
+                    if keep_seq is not None:
+                        d['saver_keep_seq'] = keep_seq
+                    return lambda _m, _bl: (_m.HINT_PATH.write_text(json.dumps(d), encoding='utf-8'), False)[1]
+
+                bl_hist = []
+
+                def snap(fn):
+                    def wrapped(_m, _bl):
+                        r = fn(_m, _bl)
+                        bl_hist.append(_bl[0])
+                        return r
+                    return wrapped
+
+                steps = [
+                    (day_wall + 1, base_mono + 1, snap(hint_manual('photo', 80))),
+                    (day_wall + 62, base_mono + 62, snap(idle)),                    # -> saver('photo') at 80% (3556)
+                    (day_wall + 65, base_mono + 65, snap(hint_manual('photo', 50))),  # [2] saw 3556; change manual -> 50% (2748)
+                    (day_wall + 66, base_mono + 66, snap(hint_manual('classic', 50, 1))),  # [3] saw 2748; swipe -> classic (1400)
+                    (day_wall + 67, base_mono + 67, snap(hint_manual('flip', 50, 2))),     # [4] saw 1400; swipe -> flip (1400)
+                    (day_wall + 68, base_mono + 68, snap(hint_manual('photo', 50, 3))),    # [5] saw 1400; swipe -> photo (2748)
+                    (day_wall + 69, base_mono + 69, snap(idle)),                    # [6] saw 2748
+                ]
+                _drive(m, bl, day_wall, base_mono, steps)
+                msgs = self._recv_all(rx)
+            finally:
+                rx.close()
+
+            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('saver', 'idle')])
+            self.assertEqual(bl_hist[2], m.manual_brightness(80))
+            self.assertEqual(bl_hist[3], m.manual_brightness(50))
+            self.assertEqual(bl_hist[4], m.MANUAL_MIN)
+            self.assertEqual(bl_hist[5], m.MANUAL_MIN)
+            self.assertEqual(bl_hist[6], m.manual_brightness(50))
+
+        # 3) photo in ALS auto mode dynamically tracks room light upward and downward (no 0.78x reduction)
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            td_p = pathlib.Path(td)
+            m, bl = _isolated_blanker(td_p, init_bl=3000)
+            m.MODE_PATH.write_text(json.dumps({'auto': True, 'anchor': 80}), encoding='utf-8')
+            rx = self._open_dgram(m.PHASE_SOCKET)
+            try:
+                day_wall = self._day_epoch(14, 0)
+                base_mono = 18000.0
+                cur_lux = [15.0]
+                idle = lambda _m, _bl: False
+
+                def write_photo_auto(_m, _bl):
+                    _m.HINT_PATH.write_text(json.dumps({
+                        'hold': False, 'dim': False, 'seq': 1, 'brightness': 80,
+                        'idle': 0, 'saver_after': 60, 'saver_night_skip': False,
+                        'saver_style': 'photo',
+                    }), encoding='utf-8')
+                    return False
+
+                def dim_room(_m, _bl):
+                    cur_lux[0] = 0.35
+                    return False
+
+                steps = [
+                    (day_wall + 1, base_mono + 1, write_photo_auto),
+                    (day_wall + 62, base_mono + 62, idle),     # enters photo saver at 15.0 lux -> MAX_BRIGHTNESS (4095)
+                ]
+                # Several ALS ticks at 15.0 lux to converge to 4095
+                for k in range(1, 8):
+                    steps.append((day_wall + 62 + 4 * k, base_mono + 62 + 4 * k, idle))
+                bright_snap = []
+                steps.append((day_wall + 95, base_mono + 95, lambda _m, _bl: (bright_snap.append(_bl[0]), dim_room(_m, _bl))[1]))
+                # Several ALS ticks at 0.35 lux to dim down smoothly
+                for k in range(1, 20):
+                    steps.append((day_wall + 95 + 4 * k, base_mono + 95 + 4 * k, idle))
+                _drive(m, bl, day_wall, base_mono, steps, als_readings=lambda: cur_lux[0])
+                ub_after = int(m.USER_BRIGHTNESS_PATH.read_text(encoding='utf-8').strip())
+            finally:
+                rx.close()
+
+            self.assertEqual(bright_snap[0], m.MAX_BRIGHTNESS)
+            self.assertLess(bl[0], 2300)
+            self.assertGreaterEqual(bl[0], m.lux_to_brightness(0.35) - 65)
+            self.assertLess(ub_after, 2300)
+
+    def test_12_audit_display_snapshot_preview_from_blank_and_black_grace(self):
+        # 1) DisplayControl.snapshot() reports real system brightness (NOT 0%) while classic/flip holds MANUAL_MIN=1400
+        disp_mod = _load_mod('ts_r45_disp_audit', _resolve('/usr/local/bin/thinksmart_display.py', 'device/kiosk/thinksmart_display.py'))
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            td_p = pathlib.Path(td)
+            hint_p = td_p / 'thinksmart-screen.json'
+            mode_p = td_p / 'display.json'
+            als_p = td_p / 'als.json'
+            bl_p = td_p / 'brightness'
+            ub_p = td_p / 'user_brightness'
+            ph_p = td_p / 'thinksmart-screen-phase.json'
+            als_p.write_text(json.dumps({'lux': 8.0, 'at': sys.modules['time'].time()}), encoding='utf-8')
+            bl_p.write_text('1400\n', encoding='utf-8')
+            ub_p.write_text('3698\n', encoding='utf-8')  # ~85%
+            ph_p.write_text(json.dumps({'phase': 'saver', 'style': 'flip', 'fixed_min': True}), encoding='utf-8')
+            hint_p.write_text(json.dumps({'brightness': 60, 'dim': False, 'idle': 0}), encoding='utf-8')
+            mode_p.write_text(json.dumps({'auto': True, 'anchor': 60}), encoding='utf-8')
+            ctl = disp_mod.DisplayControl(mode=mode_p, hint=hint_p, als=als_p, backlight=bl_p)
+            snap_auto = ctl.snapshot()
+            self.assertTrue(snap_auto['auto'])
+            self.assertEqual(snap_auto['level'], 85)
+            # Manual mode returns manual fallback (60), not 0
+            mode_p.write_text(json.dumps({'auto': False}), encoding='utf-8')
+            snap_man = ctl.snapshot()
+            self.assertFalse(snap_man['auto'])
+            self.assertEqual(snap_man['level'], 60)
+            # Self-heals if sysfs is raised externally despite stale phase file
+            bl_p.write_text('3556\n', encoding='utf-8')
+            self.assertEqual(ctl.snapshot()['level'], 80)
+            # photo style (fixed_min=False) reads real sysfs even at 1400 (0%)
+            ph_p.write_text(json.dumps({'phase': 'saver', 'style': 'photo', 'fixed_min': False}), encoding='utf-8')
+            bl_p.write_text('1400\n', encoding='utf-8')
+            self.assertEqual(ctl.snapshot()['level'], 0)
+
+        # 2) sv_preview_req while blanked=True: black drops 10 -> 0 directly (no wake flash); classic unblanks into saver(1400)
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            td_p = pathlib.Path(td)
+            m, bl = _isolated_blanker(td_p, init_bl=10)
+            m.HINT_PATH.write_text(json.dumps({
+                'hold': False, 'dim': False, 'seq': 1, 'brightness': 80,
+                'idle': 300, 'saver_after': 60, 'saver_night_skip': False,
+                'saver_style': 'flip',
+            }), encoding='utf-8')
+            rx = self._open_dgram(m.PHASE_SOCKET)
+            try:
+                day_wall = self._day_epoch(14, 0)
+                base_mono = 19000.0
+                idle = lambda _m, _bl: False
+
+                def preview_black(_m, _bl):
+                    _m.HINT_PATH.write_text(json.dumps({
+                        'hold': False, 'dim': False, 'seq': 1, 'brightness': 80,
+                        'idle': 300, 'saver_after': 60, 'saver_night_skip': False,
+                        'saver_style': 'flip', 'saver_preview_style': 'black', 'saver_preview_seq': 5,
+                    }), encoding='utf-8')
+                    return False
+
+                def preview_classic(_m, _bl):
+                    _m.HINT_PATH.write_text(json.dumps({
+                        'hold': False, 'dim': False, 'seq': 1, 'brightness': 80,
+                        'idle': 300, 'saver_after': 60, 'saver_night_skip': False,
+                        'saver_style': 'flip', 'saver_preview_style': 'classic', 'saver_preview_seq': 6,
+                    }), encoding='utf-8')
+                    return False
+
+                bl_hist = []
+
+                def snap(fn):
+                    def wrapped(_m, _bl):
+                        r = fn(_m, _bl)
+                        bl_hist.append(_bl[0])
+                        return r
+                    return wrapped
+
+                steps = [
+                    (day_wall + 1, base_mono + 1, snap(preview_black)),     # starts blanked at 10 -> drops to 0!
+                    (day_wall + 2, base_mono + 2, snap(preview_classic)),   # [1] saw 0 -> unblanks & enters saver('classic', 1400)
+                    (day_wall + 3, base_mono + 3, snap(idle)),              # [2] saw 1400
+                ]
+                _drive(m, bl, day_wall, base_mono, steps)
+                msgs = self._recv_all(rx)
+                ph_state = json.loads((td_p / 'thinksmart-screen-phase.json').read_text(encoding='utf-8'))
+            finally:
+                rx.close()
+
+            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('blank', 'preview'), ('saver', 'preview')])
+            self.assertEqual(bl_hist[1], m.PHYSICAL_BLANK_BRIGHTNESS)
+            self.assertEqual(bl_hist[2], m.MANUAL_MIN)
+            self.assertEqual(ph_state, {'phase': 'saver', 'style': 'classic', 'fixed_min': True})
+
+        # 3) sv_keep_req extends black_blank_at, and ui_hold during preview does NOT block black_blank_at
+        with tempfile.TemporaryDirectory(dir='/tmp') as td:
+            td_p = pathlib.Path(td)
+            m, bl = _isolated_blanker(td_p, init_bl=3200)
+            rx = self._open_dgram(m.PHASE_SOCKET)
+            try:
+                day_wall = self._day_epoch(14, 0)
+                base_mono = 20000.0
+                idle = lambda _m, _bl: False
+
+                def hint_state(**kw):
+                    d = {
+                        'hold': False, 'ui_hold': True, 'dim': False, 'seq': 1, 'brightness': 80,
+                        'idle': 300, 'saver_after': 60, 'saver_night_skip': True,
+                        'saver_style': 'flip',
+                    }
+                    d.update(kw)
+                    return lambda _m, _bl: (_m.HINT_PATH.write_text(json.dumps(d), encoding='utf-8'), False)[1]
+
+                bl_hist = []
+
+                def snap(fn):
+                    def wrapped(_m, _bl):
+                        r = fn(_m, _bl)
+                        bl_hist.append(_bl[0])
+                        return r
+                    return wrapped
+
+                steps = [
+                    (day_wall + 1, base_mono + 1, snap(hint_state(saver_preview_style='flip', saver_preview_seq=10))),
+                    (day_wall + 2, base_mono + 2, snap(hint_state(saver_style='black', saver_preview_style='', saver_preview_seq=10, saver_keep_seq=1))),
+                    (day_wall + 3.6, base_mono + 3.6, snap(hint_state(saver_style='black', saver_preview_style='', saver_preview_seq=10, saver_keep_seq=2))),
+                    (day_wall + 4.3, base_mono + 4.3, snap(idle)),   # past original +4.0, extended to +5.6 -> STILL 1400!
+                    (day_wall + 5.8, base_mono + 5.8, snap(idle)),   # past extended +5.6 -> blanks to 0 with reason='preview' despite ui_hold=True!
+                    (day_wall + 6.0, base_mono + 6.0, snap(idle)),   # [5] saw 0
+                ]
+                _drive(m, bl, day_wall, base_mono, steps)
+                msgs = self._recv_all(rx)
+            finally:
+                rx.close()
+
+            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('saver', 'preview'), ('blank', 'preview')])
+            self.assertEqual(bl_hist[3], m.MANUAL_MIN)
+            self.assertEqual(bl_hist[4], m.MANUAL_MIN)
+            self.assertEqual(bl_hist[5], m.PHYSICAL_BLANK_BRIGHTNESS)
 
 
 class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
@@ -1122,6 +1409,17 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                         'phase': 'saver', 'night': True, 'style': 'classic', 'reason': 'style', 'preview': True,
                     }))
 
+                    # Swiping style during preview while screensaver.enabled=False must NOT kill preview
+                    await cli.post('/api/screensaver', json={'enabled': False})
+                    self.assertEqual(fc.screen_phase, 'saver')
+                    r_dis_sw = await cli.post('/api/screensaver', json={'style': 'black'})
+                    self.assertEqual(r_dis_sw.status, 200)
+                    self.assertEqual(fc.screen_phase, 'saver')
+                    self.assertEqual(fc.events.published[-1], ('screen', {
+                        'phase': 'saver', 'night': True, 'style': 'black', 'reason': 'style', 'preview': True,
+                    }))
+                    await cli.post('/api/screensaver', json={'enabled': True, 'style': 'classic'})
+
                     r_hold = await cli.post('/api/screensaver/hold', json={'hold': True})
                     self.assertEqual(r_hold.status, 200)
                     self.assertEqual(await r_hold.json(), {'ok': True, 'hold': True})
@@ -1194,6 +1492,8 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
         self.assertIn('[data-style="classic"]', txt)
         self.assertIn('[data-style="flip"]', txt)
         self.assertIn('#tsSaverLayer[data-style="black"] .ts-sv-stage{display:none!important}', txt)
+        self.assertIn('#tsSaverLayer:not(.on)[data-style="photo"] .ts-sv-stage{display:none!important}', txt)
+        self.assertIn('#tsSaverLayer.blank-dim .ts-svp-layer{transition:none}', txt)
         self.assertIn('tsSvFlipTop', txt)
         self.assertIn('tsSvFlipBot', txt)
         self.assertIn('.ts-sv-pin-l', txt)
@@ -1228,6 +1528,8 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
         self.assertIn('html.ts-portrait #svStyleRow', v2_css)
         self.assertIn("'/api/screensaver'", v2_js)
         self.assertIn("'/api/screensaver/preview'", v2_js)
+        self.assertIn('isSaverOrBlank()', v2_js)
+        self.assertIn('svSaveQueue', v2_js)
         m_prev = re.search(r"\$\('svPreviewBtn'\)\.addEventListener\('click'.*?\n\}\);", v2_js, re.S)
         self.assertIsNotNone(m_prev)
         prev_block = m_prev.group(0)
@@ -1275,6 +1577,22 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
           const e = rSwipe(330, 200);
           out.ring = { steps: [a, b, c, d, e], posts: s.posts.filter(p => p[0] === '/api/screensaver').map(p => p[1].style) };
         }
+        { // Audit races: stale style SSE echo after rapid swipe or tap-to-wake must not revert or resurrect saver
+          const s = make({ cfg: { style: 'classic' } }); s.phase('saver');
+          s.down(200, 300); s.move(330, 302); s.up(330, 302);  // -> flip
+          s.down(200, 300); s.move(330, 302); s.up(330, 302);  // -> photo
+          s.phase('saver', 'style', { style: 'flip' });        // stale echo from swipe 1 ignored!
+          const afterStaleSwipe = s.look().style;
+          // Simulate photo active then tap-to-wake: has-photos persists during fade, clears after 240ms; stale style SSE ignored!
+          s.layer.classList.add('has-photos');
+          s.down(300, 300); s.up(300, 300);
+          const duringFadeHasPhotos = s.layer.classList.contains('has-photos');
+          s.phase('saver', 'style', { style: 'photo' });       // delayed echo after tap-to-wake ignored!
+          const afterStaleWakeEcho = s.look().on;
+          s.run(260);
+          const afterFadeHasPhotos = s.layer.classList.contains('has-photos');
+          out.races = { afterStaleSwipe, duringFadeHasPhotos, afterStaleWakeEcho, afterFadeHasPhotos };
+        }
         var __out = JSON.stringify(out);
         """
         src = r46.HARNESS.replace('/*HELPERS*/', r46.notice_helpers(ov_txt)).replace('/*BLOCK*/', r46.saver_block(ov_txt)) + js_scenes
@@ -1294,6 +1612,12 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
             ['black', '纯黑'],
         ])
         self.assertEqual(res['ring']['posts'], ['flip', 'photo', 'black', 'classic', 'black'])
+        self.assertEqual(res['races'], {
+            'afterStaleSwipe': 'photo',
+            'duringFadeHasPhotos': True,
+            'afterStaleWakeEcho': False,
+            'afterFadeHasPhotos': False,
+        })
 
 
 if __name__ == '__main__':

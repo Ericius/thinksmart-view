@@ -1,0 +1,13 @@
+{
+  "description": "Read the child's recent photo-tutor solved questions, step explanations, and mistake book entries (read-only).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "tutor_history"],
+  "optional": {
+    "action": {"type": "string", "description": "One of: summary (default), history, mistakes, detail."},
+    "subject": {"type": "string", "description": "Optional subject filter such as 数学, 英语, 语文."},
+    "query": {"type": "string", "description": "Optional keyword filter across question titles and weak focus."},
+    "id": {"type": "string", "description": "Record ID when action=detail."},
+    "limit": {"type": "integer", "description": "Maximum number of items to return (1-30, default 10)."},
+    "only_ungraduated": {"type": "boolean", "description": "When action=mistakes, only return unmastered mistakes."}
+  },
+  "timeout_ms": 10000
+}

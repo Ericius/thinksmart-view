@@ -36,7 +36,7 @@
     },
     "screensaver": {
       "type": "string",
-      "description": "Screensaver action/style: flip, classic, black, or wake."
+      "description": "Screensaver action/style: flip, classic, black, photo, off, or wake."
     }
   },
   "timeout_ms": 10000

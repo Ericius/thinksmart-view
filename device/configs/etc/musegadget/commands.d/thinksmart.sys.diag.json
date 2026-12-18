@@ -1,0 +1,19 @@
+{
+  "description": "Inspect ThinkSmart View local health (disk free space, RAM, CPU temperature, load, core service status, Clash proxy, reverse tunnel) and run safe whitelisted remediation (clean_cache or restart_service for non-audio/non-tunnel plugins).",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "sys_diag"],
+  "optional": {
+    "action": {
+      "type": "string",
+      "description": "Operation: status (default read-only check) or remediate."
+    },
+    "target": {
+      "type": "string",
+      "description": "For action=remediate: clean_cache or restart_service."
+    },
+    "service": {
+      "type": "string",
+      "description": "Allowlisted plugin service name for restart_service (thinksmart-home, thinksmart-qqmusic, thinksmart-study, thinksmart-intercom, xiaozhi-hub, idle-blanker)."
+    }
+  },
+  "timeout_ms": 28000
+}

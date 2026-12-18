@@ -112,9 +112,26 @@ class WakeVerifierFricativeConfusionTests(unittest.TestCase):
     def test_muse_accepts_full_f_greeting_but_rejects_truncated_fa_meiyou(self):
         ok_full, why_full = self._verify('你好缪斯', 'nǐ fàng miù sī', strict_level=2)
         self.assertTrue(ok_full, f'nǐ fàng miù sī should pass ({why_full})')
-        for bad in ('nǐ fā méi yǒu', 'nǐ fàng méi yǒu', 'fā méi yǒu', 'nǐ fā miù', 'nǐ hǎo nǐ yǒu shì', 'nǐ hǎo nǐ yǒu shí jiān', 'nǐ hǎo nǐ yǒu sì', 'nǐ hǎo nǐ yǒu'):
+        for bad in (
+            'nǐ fā méi yǒu', 'nǐ fàng méi yǒu', 'fā méi yǒu', 'nǐ fā miù',
+            'nǐ hǎo nǐ yǒu shì', 'nǐ hǎo nǐ yǒu shí jiān', 'nǐ hǎo nǐ yǒu sì', 'nǐ hǎo nǐ yǒu',
+            # Everyday 3-syllable phrases without 斯 must not pass mu_en_ok when nǐ is also missing
+            'hái méi yǒu', 'dōu méi yǒu', 'kě méi yǒu', 'hǎo méi yǒu',
+        ):
             ok, why = self._verify('你好缪斯', bad, strict_level=2)
             self.assertFalse(ok, f'{bad!r} should reject, got {why}')
+        # Missing nǐ + missing coda on English phones also rejected
+        ok_en_short, _ = self.K.Kws.verify_local_tokens('你好缪斯', ['h', 'ǎo', 'M', 'Y', 'UW1'], strict_level=2)
+        self.assertFalse(ok_en_short)
+        # Empty / <=2-syllable decodings fail closed for 你好缪斯 (stops lunch/echo heard - false wakes)
+        for short_toks in ([], ['n', 'ǐ'], ['m', 'ìng', 'a']):
+            ok_s, why_s = self.K.Kws.verify_local_tokens('你好缪斯', short_toks, strict_level=2)
+            self.assertFalse(ok_s, f'{short_toks!r} should reject, got {why_s}')
+            self.assertEqual(why_s, 'mu_short_reject')
+        # XiaoZhi retains its short_unclear behavior
+        ok_xz_s, why_xz_s = self.K.Kws.verify_local_tokens('你好小智', ['n', 'ǐ'], strict_level=2)
+        self.assertTrue(ok_xz_s)
+        self.assertEqual(why_xz_s, 'short_unclear')
         # Real M8 human nasal shift: nǐ hǎo nǐ yǒu sǐ (10:28:16) passes, while nǐ yǒu without sī/sǐ stays rejected
         ok_sn, why_sn = self._verify('你好缪斯', 'nǐ hǎo nǐ yǒu sǐ', strict_level=2)
         self.assertTrue(ok_sn, f'nǐ hǎo nǐ yǒu sǐ should pass, got {why_sn}')
@@ -249,9 +266,16 @@ class WakeVerifierFricativeConfusionTests(unittest.TestCase):
         except Exception:
             _np = None
         if _np is not None:
+            seen_pads = []
+
             class _FakeStream:
-                def accept_waveform(self, *_a): pass
-                def input_finished(self): pass
+                def __init__(self):
+                    self.lens = []
+                def accept_waveform(self, _rate, samples):
+                    self.lens.append(len(samples))
+                def input_finished(self):
+                    if len(self.lens) >= 2:
+                        seen_pads.append(self.lens[-1])
 
             class _FakeRec:
                 def __init__(self, out_tokens, fail=False):
@@ -270,24 +294,57 @@ class WakeVerifierFricativeConfusionTests(unittest.TestCase):
             fk._model_dir = '/fake/r74-zh'
             fk._en_veto_dir = '/fake/r74-en'
             fk._local_verify = True
-            pcm = _np.ones(3200, dtype=_np.float32) * 0.1
-            _LOCAL_RECOGNIZERS['/fake/r74-zh'] = (threading.Lock(), _FakeRec(['n', 'ǐ']))  # short_unclear
+            pcm = (0.1 * _np.sin(2.0 * _np.pi * 440.0 * _np.arange(32000, dtype=_np.float32) / 16000.0)).astype(_np.float32)
+            # Simulate typical post-word end_ago=0.55s hit_meta so pad flooring is verified (>=4800)
+            meta = ([1.0, 1.2, 1.4, 1.65], 2.20)
+            _LOCAL_RECOGNIZERS['/fake/r74-zh'] = (threading.Lock(), _FakeRec([]))  # empty primary (heard -)
             _LOCAL_RECOGNIZERS['/fake/r74-en'] = (threading.Lock(), _FakeRec(['DH', 'EH1', 'R', 'IH1', 'Z', 'AH0', 'G', 'L', 'AE1', 'S']))
             try:
-                ok_v, why_v = fk.verify_local_hit(pcm, '你好缪斯', strict_level=2)
+                ok_v, why_v = fk.verify_local_hit(pcm, '你好缪斯', hit_meta=meta, strict_level=2)
                 self.assertFalse(ok_v)
                 self.assertEqual(why_v, 'mu_en_speech_veto')
                 self.assertTrue(fk.last_local_heard.startswith('EN: '))
-                # short_unclear from primary is also vetoed when zh-en hears 3+ non-Muse syllables
+                self.assertTrue(seen_pads and min(seen_pads) >= 4800, f'zipformer flush pad must be >=4800, got {seen_pads}')
+
+                # Empty/short primary MUST fail closed when zh-en hears unrelated speech, empty, or errors
                 _LOCAL_RECOGNIZERS['/fake/r74-en'] = (threading.Lock(), _FakeRec(['n', 'ǐ', 'z', 'i', 'y', 'ě', 'm', 'íng']))
-                ok_su, why_su = fk.verify_local_hit(pcm, '你好缪斯', strict_level=2)
+                ok_su, why_su = fk.verify_local_hit(pcm, '你好缪斯', hit_meta=meta, strict_level=2)
                 self.assertFalse(ok_su)
-                self.assertEqual(why_su, 'mu_short_unclear_veto')
-                # Primary accept preserved if en_veto raises
+                self.assertEqual(why_su, 'mu_short_reject')
+                self.assertTrue(fk.last_local_heard.startswith('ZH-EN: '))
+
+                _LOCAL_RECOGNIZERS['/fake/r74-en'] = (threading.Lock(), _FakeRec([]))
+                ok_empty, why_empty = fk.verify_local_hit(pcm, '你好缪斯', hit_meta=meta, strict_level=2)
+                self.assertFalse(ok_empty)
+                self.assertEqual(why_empty, 'mu_short_reject')
+
                 _LOCAL_RECOGNIZERS['/fake/r74-en'] = (threading.Lock(), _FakeRec([], fail=True))
-                ok_e, why_e = fk.verify_local_hit(pcm, '你好缪斯', strict_level=2)
+                ok_sf, why_sf = fk.verify_local_hit(pcm, '你好缪斯', hit_meta=meta, strict_level=2)
+                self.assertFalse(ok_sf)
+                self.assertEqual(why_sf, 'mu_short_reject')
+
+                # Empty/short primary CAN be rescued only when zh-en positively hears 你好 Muse
+                _LOCAL_RECOGNIZERS['/fake/r74-en'] = (threading.Lock(), _FakeRec(['n', 'ǐ', 'h', 'ǎo', 'M', 'Y', 'UW1', 'Z']))
+                ok_res, why_res = fk.verify_local_hit(pcm, '你好缪斯', hit_meta=meta, strict_level=2)
+                self.assertTrue(ok_res)
+                self.assertEqual(why_res, 'en_rescue_mu_en_phone_ok')
+
+                # Genuine primary accept is vetoed by English movie speech, and preserved if en_veto raises
+                _LOCAL_RECOGNIZERS['/fake/r74-zh'] = (threading.Lock(), _FakeRec(['n', 'ǐ', 'h', 'ǎo', 'm', 'éi', 'y', 'ǒu', 's', 'ī']))
+                _LOCAL_RECOGNIZERS['/fake/r74-en'] = (threading.Lock(), _FakeRec(['DH', 'EH1', 'R', 'IH1', 'Z', 'AH0', 'G', 'L', 'AE1', 'S']))
+                ok_mv, why_mv = fk.verify_local_hit(pcm, '你好缪斯', hit_meta=meta, strict_level=2)
+                self.assertFalse(ok_mv)
+                self.assertEqual(why_mv, 'mu_en_speech_veto')
+
+                _LOCAL_RECOGNIZERS['/fake/r74-en'] = (threading.Lock(), _FakeRec([], fail=True))
+                ok_e, why_e = fk.verify_local_hit(pcm, '你好缪斯', hit_meta=meta, strict_level=2)
                 self.assertTrue(ok_e)
-                self.assertEqual(why_e, 'short_unclear')
+                self.assertEqual(why_e, 'mu_split_ok')
+
+                # Pure silence window on 你好缪斯 rejects immediately
+                ok_q, why_q = fk.verify_local_hit(_np.zeros(8000, dtype=_np.float32), '你好缪斯', strict_level=2)
+                self.assertFalse(ok_q)
+                self.assertEqual(why_q, 'mu_quiet_reject')
             finally:
                 _LOCAL_RECOGNIZERS.pop('/fake/r74-zh', None)
                 _LOCAL_RECOGNIZERS.pop('/fake/r74-en', None)

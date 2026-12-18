@@ -72,9 +72,10 @@ if [ "$MODE" = "check" ]; then
     PY_BIN="python"
   fi
   if [ -n "$PY_BIN" ]; then
-    PYTHONDONTWRITEBYTECODE=1 "$PY_BIN" -B - "$SCRIPT_DIR" <<'PY'
+    PYTHONDONTWRITEBYTECODE=1 "$PY_BIN" -B - "$SCRIPT_DIR" "${#REQUIRED_DIRS[@]}" <<'PY'
 import ast, pathlib, tarfile, sys
 root = pathlib.Path(sys.argv[1])
+req_dir_count = int(sys.argv[2])
 py_files = [
     p for p in sorted(root.rglob("*.py"))
     if ".venv" not in p.parts and "__pycache__" not in p.parts
@@ -94,6 +95,7 @@ py_files = [
     root / "system/sbin/thinksmart-muse-run",
     root / "system/sbin/thinksmart-muse-voice",
     root / "system/bin/thinksmart-muse-hook",
+    root / "system/bin/thinksmart-mic",
 ]
 checked = 0
 for p in py_files:
@@ -110,7 +112,7 @@ if rt.is_dir():
                 assert len(tf.getmembers()) > 0, ap
             rt_count += 1
 dir_count = len([d for d in (root / "vendor").iterdir() if d.is_dir()]) if (root / "vendor").is_dir() else 0
-print(f"CHECK_OK: directories=19 py_ast_ok={checked} vendor_pkgs={dir_count} runtime_archives={rt_count}")
+print(f"CHECK_OK: directories={req_dir_count} py_ast_ok={checked} vendor_pkgs={dir_count} runtime_archives={rt_count}")
 PY
   fi
   for sh in "$SCRIPT_DIR"/install.sh "$SCRIPT_DIR"/kiosk/diagnose-wake.sh "$SCRIPT_DIR"/intercom/thinksmart-intercom-tunnel*.sh "$SCRIPT_DIR"/system/bin/*.sh "$SCRIPT_DIR"/system/sbin/*.sh; do
@@ -201,6 +203,11 @@ if [ -d "$RUNTIME_DIR" ]; then
   if [ -f "$RUNTIME_DIR/kws-zh.tar.gz" ] && [ ! -f /opt/thinksmart/client/1.0.0-self/models/kws-zh/encoder.onnx ]; then
     install -d -m 0755 /opt/thinksmart/client/1.0.0-self/models/kws-zh
     tar --no-same-owner -xzf "$RUNTIME_DIR/kws-zh.tar.gz" -C /opt/thinksmart/client/1.0.0-self/models/kws-zh
+  fi
+
+  if [ -f "$RUNTIME_DIR/asr-verify.tar.gz" ] && [ ! -f /opt/thinksmart/client/1.0.0-self/models/asr-verify/model.int8.onnx ]; then
+    install -d -m 0755 /opt/thinksmart/client/1.0.0-self/models/asr-verify
+    tar --no-same-owner -xzf "$RUNTIME_DIR/asr-verify.tar.gz" -C /opt/thinksmart/client/1.0.0-self/models/asr-verify
   fi
 
   if [ -f "$RUNTIME_DIR/xiaozhi-hub-venv.tar.gz" ] && [ ! -x /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/.venv/bin/python ]; then
@@ -321,6 +328,15 @@ if [ ! -f /opt/thinksmart/client/1.0.0-self/models/kws-zh/encoder.onnx ]; then
     fi
   done
 fi
+if [ ! -f /opt/thinksmart/client/1.0.0-self/models/asr-verify/model.int8.onnx ]; then
+  for old_asr in /opt/thinksmart/client/*/models/asr-verify; do
+    if [ -f "$old_asr/model.int8.onnx" ] && [ -f "$old_asr/tokens.txt" ]; then
+      install -d -m 0755 /opt/thinksmart/client/1.0.0-self/models
+      cp -a "$old_asr" /opt/thinksmart/client/1.0.0-self/models/
+      break
+    fi
+  done
+fi
 if [ ! -e /opt/thinksmart/client/1.0.0-self/.venv ] && [ -d /opt/thinksmart/envs ]; then
   for env_d in /opt/thinksmart/envs/*; do
     if [ -x "$env_d/bin/python" ]; then
@@ -412,7 +428,7 @@ for f in "$SCRIPT_DIR"/system/bin/*; do
   [ -f "$f" ] || continue
   bn="$(basename "$f")"
   case "$bn" in
-    thinksmart_http.py|thinksmart_plugins.py|thinksmart_themes.py|thinksmart_photos.py|thinksmart_ota.py|thinksmart_deps.py|thinksmart_tz.py|thinksmart_muse_policy.py|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt|thinksmart_study_local.py)
+    thinksmart_http.py|thinksmart_plugins.py|thinksmart_themes.py|thinksmart_photos.py|thinksmart_ota.py|thinksmart_deps.py|thinksmart_tz.py|thinksmart_muse_policy.py|thinksmart_muse_ops.py|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt|thinksmart_study_local.py)
       install -m 0644 "$f" "/usr/local/bin/$bn"
       ;;
     *)
@@ -575,7 +591,16 @@ if [ -d "$HW_DIR" ]; then
   fi
   if [ -d "$HW_DIR/system/bin" ]; then
     for f in "$HW_DIR"/system/bin/*; do
-      [ -f "$f" ] && install -m 0755 "$f" "/usr/local/bin/$(basename "$f")"
+      [ -f "$f" ] || continue
+      bn="$(basename "$f")"
+      case "$bn" in
+        thinksmart_http.py|thinksmart_plugins.py|thinksmart_themes.py|thinksmart_photos.py|thinksmart_ota.py|thinksmart_deps.py|thinksmart_tz.py|thinksmart_muse_policy.py|thinksmart_muse_ops.py|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt|thinksmart_study_local.py)
+          install -m 0644 "$f" "/usr/local/bin/$bn"
+          ;;
+        *)
+          install -m 0755 "$f" "/usr/local/bin/$bn"
+          ;;
+      esac
     done
   fi
   if [ -d "$HW_DIR/system/sbin" ]; then
@@ -708,6 +733,11 @@ systemctl enable \
 systemctl disable thinksmart-admin.service thinksmart-tutor.service 2>/dev/null || true
 systemctl start thinksmart-muse-storage.service thinksmart-admin.socket thinksmart-tutor.socket thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-ota-ctl.socket thinksmart-muse-ctl.socket thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer 2>/dev/null || true
 
+# 离线唤醒复核模型（Paraformer-zh-small, ~74 MB）在线安装兜底（磁盘不足或无外网时自动跳过，可在后台环境体检一键补齐）
+if [ ! -f /opt/thinksmart/client/1.0.0-self/models/asr-verify/model.int8.onnx ] && [ -f /usr/local/bin/thinksmart_deps.py ]; then
+  python3 -B -c "import sys; sys.path.insert(0, '/usr/local/bin'); import thinksmart_deps as d; ok, inst, msg = d.ensure_wake_asr_verify_model(restart_client=False); print('[WAKE-ASR]', msg)" 2>/dev/null || true
+fi
+
 # 若为热更新且无活跃对讲通话，自动平滑热重启安全业务守护（严禁重启 mic / pipewire / wireplumber / intercom-tunnel）
 if [ ! -e /run/user/1000/intercom-call-active ]; then
   systemctl try-restart \
@@ -715,6 +745,9 @@ if [ ! -e /run/user/1000/intercom-call-active ]; then
     thinksmart-study.service thinksmart-tutor.service thinksmart-admin.service \
     thinksmart-intercom.service screen-wake.service thinksmart-gpu-watchdog.service \
     thinksmart-usb-watchdog.service 2>/dev/null || true
+  if ! systemctl is-active --quiet thinksmart-muse-pair.service; then
+    systemctl try-restart musegadget.service 2>/dev/null || true
+  fi
   if systemctl is-active --quiet thinksmart-client.service; then
     systemctl try-restart thinksmart-client.service 2>/dev/null || true
     if [ ! -e /run/user/1000/uxplay-mirroring-active ]; then

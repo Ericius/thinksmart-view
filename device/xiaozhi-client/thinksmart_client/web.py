@@ -76,11 +76,12 @@ def _make_client_display(client: Client):
     class _ClientDisplayControl(_ts_display.DisplayControl):
         async def manual(self, level):
             await client.set_brightness(level)
-            try:
-                self.save({'auto': False})
-            except OSError:
-                pass
-            self.clear_preview()
+            if getattr(client, 'display', None) is not self:
+                try:
+                    await asyncio.to_thread(self.save, {'auto': False})
+                except OSError:
+                    pass
+                self.clear_preview()
 
     return _ClientDisplayControl(core_url=f"http://127.0.0.1:{client.cfg.get('port', 8090)}")
 
@@ -171,7 +172,7 @@ _muse_policy = muse_api._muse_policy()
 
 
 def make_muse_hook_app(client) -> web.Application:
-    hook = web.Application(client_max_size=16 * 1024)
+    hook = web.Application(client_max_size=64 * 1024)
     muse_hook_handlers.register_hook_routes(
         hook,
         client,
@@ -1419,6 +1420,20 @@ def make_app(client: Client, display_ctl=None):
         status, data = await muse_api.reconnect(client)
         return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
 
+    async def muse_card_action(request):
+        if _plugins is not None and not _plugins.is_plugin_enabled('muse'):
+            return web.json_response({'ok': False, 'disabled': True, 'error': 'Muse 插件未开启'}, status=409, headers={'Cache-Control': 'no-store'})
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        status, data = await muse_hook_handlers.execute_card_action(
+            client,
+            str(body.get('card_id') or ''),
+            str(body.get('action_id') or ''),
+            get_policy=lambda: _muse_policy if _muse_policy is not None else muse_api._muse_policy(),
+        )
+        return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
     app.router.add_get('/api/muse/status', muse_status)
     app.router.add_post('/api/muse/send', muse_send)
     app.router.add_post('/api/muse/replay', muse_replay)
@@ -1431,6 +1446,7 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_post('/api/muse/quick-relay', muse_quick_relay)
     app.router.add_post('/api/muse/scene', muse_scene)
     app.router.add_post('/api/muse/reconnect', muse_reconnect)
+    app.router.add_post('/api/muse/card/action', muse_card_action)
     app.router.add_get('/api/muse/call/status', muse_call_status)
     app.router.add_get('/api/ota', ota_get)
     app.router.add_post('/api/ota', ota_post)

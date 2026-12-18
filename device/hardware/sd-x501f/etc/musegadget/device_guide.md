@@ -11,9 +11,14 @@ Embedded ARM64 Linux appliance (`2 GB` RAM, `3.1 GiB` rootfs eMMC) paired with M
 ## Functional Guidelines (Prefer Lightweight Usage)
 
 - **Prefer built-in `thinksmart.*` commands** (UNIX socket gated by user permissions in Admin Console):
-  - `thinksmart.device.status` / `display` / `navigate` / `music` / `scene` (`normal`, `goodnight`, `quiet`)
-  - `thinksmart.notify` / `broadcast` / `card` / `alarm` / `time`
+  - `thinksmart.device.status` / `display` / `navigate` / `music` / `scene` (`normal`, `goodnight`, `quiet`, `morning`)
+  - `thinksmart.notify` / `broadcast` (supports `listen=true`) / `converse` (proactive hands-free two-way voice conversation with family) / `card` (supports `actions` touchscreen confirmation buttons!) / `alarm` / `time`
   - `thinksmart.home.brief` / `message` / `countdown` / `checkin` / `schedule`
+  - `thinksmart.ops.ssh` (inspect/manage registered VPS & NAS hosts without needing local keys) / `thinksmart.ops.lan` (call allowlisted LAN HTTP/Webhook services like Home Assistant, qBittorrent, Jellyfin, or sibling ThinkSmart devices)
+  - `thinksmart.photo.control` (photo frame albums, layout, NAS photo sync) / `thinksmart.env.weather` (detailed hourly/7-day weather, AQI, and full coastal tide tables)
+  - `thinksmart.sys.diag` (local disk/RAM/temp/services/tunnel/Clash health & safe remediation) / `thinksmart.camera.snap` (full camera: `snap`, `burst`, `record_clip` MP4 with optional `with_audio=true`, `status`) / `thinksmart.camera.call` (initiate/ring/hangup two-way HTTPS video chat with home and return clickable `call_url`) / `thinksmart.mic.listen` (mic `record` WAV, room `level`, `status`, `start_voice`/`stop_voice`)
+  - `thinksmart.tutor.history` (read photo-tutor history & mistake book) / `thinksmart.monitor.nodes` (read Nezha server CPU/RAM/traffic/latency) / `thinksmart.xiaozhi.memory` (read Xiaozhi chat history & sync long-term family memory)
+  - `thinksmart.proxy.clash` (Clash/Mihomo status, groups, live node latency test, switch node/mode, flush DNS) / `thinksmart.music.library` (search & play QQ/local/USB/NAS Subsonic/FNMusic/SMB tracks, playlists & radio) / `thinksmart.device.sensors` (ambient Lux, gravity orientation, privacy shutter & temp)
 - **Lightweight shell & file ops (`system.run`, `file.read`, `file.write`)**: Permitted for quick inspection, lightweight scripts, small scratch artifacts under `/home/musegadget` or `/tmp`, and valid UTF-8 state within the `500 MiB` quota. Do NOT run `apt-get`, install large toolchains, download large binaries, or spawn persistent daemons.
 - **Respect Night DND (`23:00–07:00` or screen-off)** unless genuinely `urgent`, and keep spoken `notify`/`broadcast` text concise (`<= 195` chars).
 - **Concurrency**: Up to `4` commands run concurrently; long jobs terminate if the service restarts.

@@ -148,6 +148,8 @@ class Screen:
         before = self.saver_preview_style, self.saver_preview_seq
         if style is not None:
             self.saver_preview_style = style if (isinstance(style, str) and style in SCREENSAVER_STYLES) else ''
+        else:
+            self.saver_preview_style = ''
         if self._write(activity=False, saver_preview=True):
             return True
         self.saver_preview_style, self.saver_preview_seq = before

@@ -594,7 +594,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                         for off in range(0, len(payload), step):
                             buf.extend(pack_frame(kind, payload[off:off + step]))
                     else:
-                        LOG.warning("dropping oversized non-audio frame kind=%s bytes=%d", kind, len(payload))
+                        log.warning("dropping oversized non-audio frame kind=%s bytes=%d", kind, len(payload))
                 writer.write(buf)
                 await writer.drain()
         except (BrokenPipeError, ConnectionResetError, OSError, asyncio.CancelledError):
@@ -821,8 +821,9 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 )
                 if hang_res_task not in res_done and not hang_res_task.done():
                     hang_res_task.cancel()
-                if hangup_ev.is_set() and resolve_task not in res_done:
-                    resolve_task.cancel()
+                if hangup_ev.is_set():
+                    if not resolve_task.done():
+                        resolve_task.cancel()
                     with contextlib.suppress(BaseException):
                         await resolve_task
                     _emit_state("ended", reason=hangup_reason[0])
@@ -988,14 +989,22 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 conn_task.cancel()
                 with contextlib.suppress(BaseException):
                     await conn_task
-        for bt in list(barge_tasks):
-            if not bt.done():
-                bt.cancel()
+        pending_barge = [bt for bt in list(barge_tasks) if not bt.done()]
+        for bt in pending_barge:
+            bt.cancel()
+        if pending_barge:
+            with contextlib.suppress(BaseException):
+                await asyncio.wait_for(asyncio.gather(*pending_barge, return_exceptions=True), timeout=1.0)
         if not terminal_sent:
             _emit_state("ended", reason=hangup_reason[0])
         tx.close()
-        with contextlib.suppress(BaseException):
+        try:
             await asyncio.wait_for(writer_task, timeout=1.5)
+        except BaseException:
+            if not writer_task.done():
+                writer_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await writer_task
         if not reader_task.done():
             reader_task.cancel()
             with contextlib.suppress(BaseException):

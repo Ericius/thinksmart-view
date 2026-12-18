@@ -574,8 +574,8 @@
         st.reason = j.reason || '';
         if (st.items.length) {
           st.err = '';
-        } else if (st.source === 'builtin' || j.qweather_configured === false) {
-          st.err = `当前未配置或暂无法连接和风天气，仅可在内置 50 个中国城市中搜索，未找到「${q}」。请在网页管理后台 → 天气与搜索 API 配置和风天气，即可搜索多伦多等海外城市。`;
+        } else if (st.source === 'builtin') {
+          st.err = `在线城市搜索暂不可用，仅在内置常用中国城市中未找到「${q}」，请检查网络或稍后重试。`;
         } else {
           st.err = `没找到与「${q}」匹配的城市，可试试英文名或拼音（如 Toronto / beijing）`;
         }
@@ -628,16 +628,27 @@
     }
     const act = slot === 'main' ? 'pick-main-city' : 'add-extra-city';
     const noteHtml = st.source === 'builtin'
-      ? '<div class="city-empty" style="grid-column:1 / -1">当前仅在内置中国城市列表中搜索；在网页管理后台 → 天气与搜索 API 配置和风天气后，即可搜索多伦多等全球城市。</div>'
+      ? (st.reason === 'error'
+        ? '<div class="city-empty" style="grid-column:1 / -1">在线城市搜索暂不可用，当前显示内置常用中国城市匹配结果，请检查网络后重试。</div>'
+        : '<div class="city-empty" style="grid-column:1 / -1">已匹配内置常用中国城市；搜索海外城市请输入完整中英文名称（如 Toronto / 东京）。</div>')
       : '';
+    const sameNameCnt = {};
+    for (const it of st.items) {
+      const nm = String(it.name || '');
+      if (nm) sameNameCnt[nm] = (sameNameCnt[nm] || 0) + 1;
+    }
     const html = noteHtml + st.items.map(it => {
       const name = String(it.name || '');
       const cid = String(it.id || '');
-      const idMatch = !cid || !ids[name] || ids[name] === cid;
-      const on = slot === 'main' ? (name === city && idMatch) : ((ex.includes(name) || name === city) && idMatch);
+      const savedId = String(ids[name] || '');
+      const crossProv = Boolean(cid && savedId && (
+        cid.startsWith('OMCN') || savedId.startsWith('OMCN') || (cid.startsWith('OM') !== savedId.startsWith('OM'))
+      ));
+      const idMatch = !cid || !savedId || savedId === cid || (crossProv && (sameNameCnt[name] || 0) <= 1);
+      const on = slot === 'main' ? (name === city && idMatch) : (ex.includes(name) || name === city);
       const sub = slot === 'main'
         ? (on ? '当前主城市' : (it.sub || '点击设为主页天气'))
-        : (name === city && idMatch ? '已是主页城市' : on ? '已在常看列表' : (it.sub ? '＋ ' + it.sub : '＋ 点击添加'));
+        : (name === city ? '已是主页城市' : on ? '已在常看列表' : (it.sub ? '＋ ' + it.sub : '＋ 点击添加'));
       return `<button type="button" class="city-hit${on ? ' on' : ''}" data-c="${act}" data-v="${esc(name)}" data-id="${esc(cid)}"><b>${esc(name)}</b><small>${esc(sub)}</small></button>`;
     }).join('');
     put(resId, html);
@@ -688,7 +699,7 @@
       const noQw = h0.qweather_configured === false;
       hintEl.hidden = !noQw;
       hintEl.textContent = noQw
-        ? '当前未配置和风天气 API，仅支持搜索内置 50 个中国城市；如需搜索多伦多等海外城市并获取实况与预报，请先在网页管理后台 → 天气与搜索 API 中填写和风天气。'
+        ? '当前未配置和风天气，大屏与语音自动使用免 Key 天气（Open-Meteo），支持全球城市搜索与 7 天/24 小时预报；如需国内灾害预警与更高精度站点实况，可在网页管理后台配置和风天气。'
         : '';
     }
     paintWeatherResults('main');
@@ -1504,7 +1515,10 @@
         for (const p of [].concat(PART[cur] || [])) load(p).then(() => { if (p === 'music') nasCheckLive(); });
         if (cur === 'sys') { loadOta(false); loadTimezones(false, true); }
       }
-      sysTimer = setInterval(() => { if (cur === 'sys' && !document.hidden) load('system', true); }, 10000);
+      sysTimer = setInterval(() => {
+        const sp = window.__tsUi?.status?.screen_phase;
+        if (cur === 'sys' && !document.hidden && sp !== 'saver' && sp !== 'blank') load('system', true);
+      }, 10000);
       paint();
     } else {
       stopWakeTest(true);

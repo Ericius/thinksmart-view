@@ -1,0 +1,6 @@
+{
+  "description": "Read the desk ambient light sensor (Lux), screen brightness/phase, BMA253 gravity orientation (landscape/portrait/flat), physical privacy shutter, mic mute switch, and CPU temperature.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_sensors"],
+  "optional": {},
+  "timeout_ms": 10000
+}

@@ -1698,12 +1698,17 @@ function applyOrientMsg(msg) {
 }
 
 async function ensureAudioCtx() {
-  if (!audioCtx) {
+  if (!audioCtx || audioCtx.state === 'closed') {
     const AC = window.AudioContext || window.webkitAudioContext;
     audioCtx = new AC();
   }
   if (audioCtx.state !== 'running') {
-    try { await audioCtx.resume(); } catch (e) {}
+    try {
+      await Promise.race([
+        audioCtx.resume(),
+        new Promise(r => setTimeout(r, 350)),
+      ]);
+    } catch (e) {}
   }
   try {
     const b = audioCtx.createBuffer(1, 1, 22050);
@@ -1765,6 +1770,7 @@ function connectWS() {
   ws = myWs;
   myWs.binaryType = 'arraybuffer';
 
+  statusReceived = false;
   myWs.onopen = () => {
     if (ws !== myWs) return;
     connected = true;
@@ -1777,6 +1783,7 @@ function connectWS() {
   myWs.onclose = () => {
     if (ws !== myWs) return;
     connected = false;
+    statusReceived = false;
     otherInCall = false;
     hiddenJpeg = null; hiddenJpegTs = 0; pendingJpeg = null;
     if (inCall) stopCallLocal();
@@ -1807,7 +1814,10 @@ function connectWS() {
           }
         }
         otherInCall = !!(msg.in_call && !msg.is_call_owner && !inCall);
+        const firstStatus = !statusReceived;
+        statusReceived = true;
         if (shutterClosed !== prevSc || hwMicMuted !== prevMm || otherInCall !== prevOc) renderUi();
+        if (firstStatus && _pendingAutoCall) _tryAutoCall();
       } else if (msg.type === 'orient') {
         applyOrientMsg(msg);
       } else if (msg.type === 'call_busy') {
@@ -1903,19 +1913,62 @@ function bindVideoTrackEnd(vt, seq) {
   };
 }
 
-async function toggleCall() {
+let statusReceived = false;
+let _pendingAutoCall = new URLSearchParams(location.search).get('autocall') === '1';
+function _tryAutoCall() {
+  if (!_pendingAutoCall || !connected || !statusReceived || document.hidden || _embedHidden()) return;
+  if (inCall || callStarting) {
+    _pendingAutoCall = false;
+    return;
+  }
+  if (otherInCall) {
+    _pendingAutoCall = false;
+    toast('设备正在和另一台手机通话，请稍后再试');
+    return;
+  }
+  _pendingAutoCall = false;
+  if (shutterClosed) {
+    toast('家里设备镜头盖已合上，请提醒家人先拨开顶部镜头盖');
+    return;
+  }
+  toast('正在为您自动接通与家里的视频通话…');
+  toggleCall({ fromAutoCall: true }).catch(() => {
+    toast('已连上家里画面，点下方绿色「视频通话」立即接通');
+  });
+}
+window.tsRequestAutoCall = () => {
+  if (inCall || callStarting) {
+    _pendingAutoCall = false;
+    return;
+  }
+  _pendingAutoCall = true;
+  if (connected && statusReceived) setTimeout(_tryAutoCall, 120);
+};
+
+async function toggleCall(opts) {
+  const fromAutoCall = !!(opts && opts.fromAutoCall);
   if (inCall) {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stop_call' }));
     stopCallLocal();
     return;
   }
   if (callStarting || otherInCall) return;
+  if (!connected || !ws || ws.readyState !== 1) {
+    toast('尚未连接家里设备，请稍后再试');
+    return;
+  }
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    toast('双向视频通话需在 HTTPS 安全连接下使用（请用外网或隧道链接打开）');
+    return;
+  }
   if (vRecStream || vRecStarting) stopPhoneVoiceRec(false);
   stopPhoneVoicePlay(true);
   callStarting = true;
   renderUi();
   try {
-    await ensureAudioCtx();
+    if (!fromAutoCall) {
+      await ensureAudioCtx();
+    }
     try {
       localStream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
@@ -1931,13 +1984,25 @@ async function toggleCall() {
         phoneCamEnabled = false;
         toast('没拿到摄像头权限，先用语音通话');
       } catch (err2) {
-        toast('需要允许麦克风权限才能通话');
+        if (fromAutoCall) {
+          toast('已连上家里画面，请点下方绿色「视频通话」手动一键接通');
+        } else {
+          toast('需要允许麦克风权限才能通话');
+        }
         return;
       }
     }
 
+    await ensureAudioCtx();
     if (audioCtx && audioCtx.state !== 'running') {
-      try { await audioCtx.resume(); } catch (e) {}
+      const _unlockAudio = () => {
+        if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+        window.removeEventListener('pointerdown', _unlockAudio, true);
+        window.removeEventListener('click', _unlockAudio, true);
+      };
+      window.addEventListener('pointerdown', _unlockAudio, true);
+      window.addEventListener('click', _unlockAudio, true);
+      toast('已接通，轻点屏幕开启声音');
     }
 
     if (!connected || otherInCall || document.hidden || _embedHidden() || !ws || ws.readyState !== 1) {
@@ -2225,6 +2290,7 @@ document.addEventListener('visibilitychange', () => {
       if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) audioCtx.resume().catch(() => {});
     }
     if ((!ws || ws.readyState > 1) && (!_embedHidden() || inCall || listenOnly) && !/^(msg|cd)$/.test(document.documentElement.dataset.embed || '')) connectWS();
+    if (_pendingAutoCall && connected && statusReceived) _tryAutoCall();
     if (Array.isArray(msgListCache) && msgListCache.some(m => m.source === 'screen' && m.kind !== 'voice' && !m.read_at)) {
       renderMsgs(msgListCache, true);
     }
@@ -2260,6 +2326,7 @@ window.addEventListener('pageshow', (ev) => {
       if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) audioCtx.resume().catch(() => {});
     }
     if ((!ws || ws.readyState > 1) && (!_embedHidden() || inCall || listenOnly) && !/^(msg|cd)$/.test(document.documentElement.dataset.embed || '')) connectWS();
+    if (_pendingAutoCall && connected && statusReceived) _tryAutoCall();
     if (_msgVisibleInEmbed()) { loadMsgs(); syncMsgPollTimer(); loadAlarms(); syncAlarmPollTimer(); }
   }
 });
@@ -3338,6 +3405,7 @@ window.tsEmbedSetActive = (active) => {
   embedActive = !!active;
   syncClockTimer();
   if (!embedActive) {
+    _pendingAutoCall = false;
     if (typeof stopPhoneVoiceRec === 'function' && (vRecStream || vRecStarting)) stopPhoneVoiceRec(false);
     if (typeof stopPhoneVoicePlay === 'function') stopPhoneVoicePlay(false);
     if (wsReconnectTimer && !inCall && !listenOnly) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
@@ -3358,6 +3426,7 @@ window.tsEmbedSetActive = (active) => {
     }
     if (_msgVisibleInEmbed()) { loadMsgs(); syncMsgPollTimer(); loadAlarms(); syncAlarmPollTimer(); }
     if (_cdVisibleInEmbed()) { loadCds(); syncCdPollTimer(); }
+    if (_pendingAutoCall && connected && statusReceived) setTimeout(_tryAutoCall, 100);
   }
 };
 window.addEventListener('message', e => {
@@ -3573,12 +3642,12 @@ class IntercomServer:
             with open("/sys/kernel/debug/gpio", "r") as f:
                 for line in f:
                     if "gpio87 " in line:
-                        shutter_closed = (" low " in line)
+                        shutter_closed = bool(re.search(r"\blow\b", line))
                         found |= 1
                         if found == 3:
                             break
                     elif "gpio86 " in line:
-                        hw_mic_muted = (" high " in line)
+                        hw_mic_muted = bool(re.search(r"\bhigh\b", line))
                         found |= 2
                         if found == 3:
                             break
@@ -3796,6 +3865,22 @@ class IntercomServer:
         with contextlib.suppress(Exception):
             await asyncio.wait_for(ws.send_json(payload), timeout=timeout)
 
+    def _close_ws_bg(self, ws) -> None:
+        if ws is None or getattr(ws, "closed", True):
+            return
+        tasks = getattr(self, "_bg_tasks", None)
+        if tasks is None:
+            tasks = set()
+            self._bg_tasks = tasks
+
+        async def _do_close():
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(ws.close(), timeout=1.0)
+
+        t = asyncio.create_task(_do_close())
+        tasks.add(t)
+        t.add_done_callback(tasks.discard)
+
     async def broadcast_status(self):
         if not self.clients:
             return
@@ -3871,8 +3956,10 @@ class IntercomServer:
         return bool(self.in_call or any(c not in getattr(self, "video_paused", ()) for c in self.clients))
 
     async def stop_camera_if_idle(self, fast: bool = False, shutter_closed: bool | None = None):
+        async with self.call_lock:
+            if len(self.clients) == 0 and self.in_call:
+                await self._stop_call(fast=fast)
         if len(self.clients) == 0:
-            await self.stop_call(fast=fast)
             await self.stop_mic_if_idle()
         async with self.camera_lock:
             return await self._stop_camera_if_idle(fast=fast, shutter_closed=shutter_closed)
@@ -3938,11 +4025,14 @@ class IntercomServer:
                 dead_owner = None
                 for ws in dead:
                     self.clients.discard(ws)
+                    self.all_ws.discard(ws)
                     self.listeners.discard(ws)
                     self.frame_div.pop(ws, None)
                     self.video_paused.discard(ws)
                     if ws is self.call_owner:
                         dead_owner = ws
+                    if not ws.closed:
+                        self._close_ws_bg(ws)
                 if dead_owner is not None and self.call_owner is dead_owner:
                     await self.stop_call(expected_owner=dead_owner)
                 if dead:
@@ -4171,11 +4261,14 @@ class IntercomServer:
                 dead_owner = None
                 for ws in dead:
                     self.clients.discard(ws)
+                    self.all_ws.discard(ws)
                     self.listeners.discard(ws)
                     self.frame_div.pop(ws, None)
                     self.video_paused.discard(ws)
                     if ws is self.call_owner:
                         dead_owner = ws
+                    if not ws.closed:
+                        self._close_ws_bg(ws)
                 if dead_owner is not None and self.call_owner is dead_owner:
                     await self.stop_call(expected_owner=dead_owner)
                 if dead:
@@ -4599,6 +4692,18 @@ class IntercomServer:
             if proc is self.ui_proc and self.in_call:
                 await self.stop_call(expected_ui_proc=proc)
 
+    async def hangup_active_call(self) -> bool:
+        async with self.call_lock:
+            if not self.in_call:
+                return False
+            owner_ws = self.call_owner
+            if owner_ws is not None and not owner_ws.closed:
+                with contextlib.suppress(Exception):
+                    await self._send_json_fast(owner_ws, {"type": "call_ended_by_device"}, timeout=1.0, max_buf=None)
+            await self._stop_call()
+        await self.stop_camera_if_idle()
+        return True
+
     async def stop_call(self, expected_owner=_ANY_CALL, expected_ui_proc=_ANY_CALL, fast: bool = False):
         async with self.call_lock:
             if expected_owner is not _ANY_CALL and self.call_owner is not expected_owner:
@@ -4937,6 +5042,8 @@ class IntercomServer:
                     if not isinstance(data, dict):
                         continue
                     mtype = data.get("type")
+                    if ws not in self.clients:
+                        break
                     if mtype == "listen":
                         if data.get("enable"):
                             self.listeners.add(ws)
@@ -6241,7 +6348,7 @@ def _is_direct_loopback_internal(request) -> bool:
     if not _via_local_tunnel(peer):
         return False
     h = request.headers
-    if any(k in h for k in ("X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto", "X-Forwarded-Host", "X-TS-WAN")):
+    if any(k in h for k in ("X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto", "X-Forwarded-Host", "X-TS-WAN", "Forwarded", "CF-Connecting-IP", "Via")):
         return False
     raw_host = (h.get("Host") or "").strip()
     if raw_host:
@@ -6594,7 +6701,8 @@ async def handle_intercom_status(request):
         raise web.HTTPServiceUnavailable()
     shutter_closed, hw_mic_muted = srv.read_gpio_switches()
     mir = MIRROR_FLAG_PATH.exists()
-    skey = (bool(srv.in_call), len(srv.clients), len(srv.listeners), bool(shutter_closed), bool(hw_mic_muted), mir)
+    active_viewers = sum(1 for c in srv.clients if c not in getattr(srv, "video_paused", ()))
+    skey = (bool(srv.in_call), active_viewers, len(srv.listeners), bool(shutter_closed), bool(hw_mic_muted), mir)
     if _IC_STATUS_MEMO["key"] == skey and _IC_STATUS_MEMO["etag"]:
         raw_b, etag = _IC_STATUS_MEMO["body"], _IC_STATUS_MEMO["etag"]
     else:
@@ -6607,9 +6715,23 @@ async def handle_intercom_status(request):
         _IC_STATUS_MEMO["body"] = raw_b
         _IC_STATUS_MEMO["etag"] = etag
     hdrs = {"Cache-Control": "no-store", "ETag": etag}
-    if hdr_l.get("if-none-match") == etag:
+    if etag_matches(hdr_l.get("if-none-match"), etag):
         return web.Response(status=304, headers=hdrs)
     return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
+
+
+async def handle_intercom_hangup(request):
+    """Loopback-only internal hangup hook for Muse / local client."""
+    if not _is_direct_loopback_internal(request):
+        raise web.HTTPForbidden()
+    hdr_l = {k.lower(): v for k, v in request.headers.items()}
+    if hdr_l.get("x-intercom-msg") != "1":
+        raise web.HTTPForbidden()
+    srv = _app_item(request, INTERCOM_SRV_KEY, "intercom_srv")
+    if srv is None:
+        raise web.HTTPServiceUnavailable()
+    was_in_call = await srv.hangup_active_call()
+    return web.json_response({"ok": True, "was_in_call": was_in_call}, headers={"Cache-Control": "no-store"})
 
 
 async def main():
@@ -6696,7 +6818,7 @@ async def main():
                         text="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'><title>外网访问未开启</title><style>:root{--bg:#0a101c;--card:#121a2b;--line:#232e45;--t1:#f2f5fb;--t2:#b4bfd4}@media(prefers-color-scheme:light){:root{--bg:#e3dbce;--card:#f6f2ea;--line:#d6cdbf;--t1:#18191b;--t2:#46484d}}body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--t1);display:grid;place-items:center;min-height:92dvh;margin:0;padding:max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));text-align:center}div{max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px}h3{margin:0 0 10px;font-size:18px;font-weight:700}p{margin:0;color:var(--t2);font-size:15px;line-height:1.6}</style><body><div><h3>外网访问未开启</h3><p>当前管理后台默认仅限局域网访问。如需通过公网域名、IPv6 或反向代理远程访问，请先在局域网登录管理后台，开启「外网访问」开关。</p></div></body>",
                     )
                 raise web.HTTPForbidden()
-        is_privileged = _is_direct_loopback_internal(request) or is_trusted_vpn
+        is_privileged = (not is_wan_req) and (_is_direct_loopback_internal(request) or is_trusted_vpn)
         request["ts_is_privileged"] = is_privileged
         if not is_privileged and request.method in ("GET", "HEAD") and not is_ws_upg:
             redir = None
@@ -6791,6 +6913,7 @@ async def main():
     app.router.add_post("/api/alarms", handle_alarms_post)
     app.router.add_post("/api/tutor/upload", handle_tutor_upload)
     app.router.add_get("/api/intercom/status", handle_intercom_status)
+    app.router.add_post("/api/intercom/hangup", handle_intercom_hangup)
     app.router.add_get("/admin", handle_admin_redirect)
     app.router.add_route("*", "/admin/{tail:.*}", handle_admin)
     app[ADMIN_SESSION_KEY] = aiohttp.ClientSession(

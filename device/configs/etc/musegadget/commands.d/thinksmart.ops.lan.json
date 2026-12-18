@@ -1,0 +1,39 @@
+{
+  "description": "Send allowlisted HTTP/Webhook requests to local LAN services registered in Admin Console (e.g. Home Assistant, qBittorrent, Jellyfin, Alist, or a sibling ThinkSmart device). Auth headers are injected privately outside the sandbox.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "ops_lan"],
+  "optional": {
+    "action": {
+      "type": "string",
+      "description": "Operation: list (discover registered LAN targets) or request (default)."
+    },
+    "target": {
+      "type": "string",
+      "description": "Registered LAN rule ID or display name."
+    },
+    "method": {
+      "type": "string",
+      "description": "HTTP method allowed by the rule: GET (default), POST, PUT, PATCH, or DELETE."
+    },
+    "path": {
+      "type": "string",
+      "description": "Request path starting with an allowed prefix (e.g. /api/states)."
+    },
+    "query": {
+      "type": "object",
+      "description": "Optional query parameters object."
+    },
+    "headers": {
+      "type": "object",
+      "description": "Optional extra non-auth HTTP headers."
+    },
+    "body": {
+      "type": "object",
+      "description": "Optional JSON request body for POST/PUT/PATCH."
+    },
+    "timeout": {
+      "type": "integer",
+      "description": "Request timeout in seconds (2-15, default 8)."
+    }
+  },
+  "timeout_ms": 20000
+}
