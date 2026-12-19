@@ -258,6 +258,37 @@ class QQMusicBackendAuditTests(unittest.TestCase):
                 if dt is not None:
                     dt.cancel()
 
+    def test_stopped_queue_survives_service_restart_silently(self):
+        with tempfile.TemporaryDirectory() as td:
+            qqm = _load_qqm(pathlib.Path(td), 'ts_qq_r55_stopped')
+            eng = qqm.engine
+            with eng._lock:
+                eng.queue = [{'mid': 'one', 'title': 'One', 'url': 'https://media.example/one'},
+                             {'mid': 'two', 'title': 'Two', 'duration': 120}]
+                eng.index = 1
+                eng.playing = eng.paused = False
+                eng.elapsed_base = 31
+                eng.lyrics = [{'line': 'previous song'}]
+            eng._save_session_locked(keep_stopped_queue=True)
+            saved = json.loads(qqm.SESSION_PATH.read_text())
+            self.assertFalse(saved['playing'])
+            self.assertTrue(saved['queue_only'])
+            self.assertIsNone(saved['queue'][0]['url'])
+            self.assertEqual((saved['lyrics'], saved['elapsed_base']), ([], 0))
+            with mock.patch.object(eng, '_start_current_track') as start:
+                eng.queue = []
+                eng.index = 0
+                eng._load_session()
+                self.assertEqual([t['mid'] for t in eng.queue], ['one', 'two'])
+                self.assertEqual((eng.index, eng.playing, eng.paused, eng.elapsed_base), (1, False, False, 0))
+                self.assertIsNone(eng.status(omit_heavy=True)['track'])
+                start.assert_not_called()
+            # Normal stop and old snapshots still clear the saved session.
+            eng._save_session_locked()
+            self.assertEqual(json.loads(qqm.SESSION_PATH.read_text())['queue'], [])
+            eng._load_session(reload_external=True)
+            self.assertFalse(eng.queue)
+
     def test_nas_stream_total_size_queue_backpressure_and_cover_abort(self):
         from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 

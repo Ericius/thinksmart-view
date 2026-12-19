@@ -3444,20 +3444,22 @@ def login_health(now: float = None) -> dict:
     key_sig = _login_key_sig(cfg) if logged else ''
     with _LOGIN_HEALTH_LOCK:
         probe, checked, key = _LOGIN_HEALTH['probe'], _LOGIN_HEALTH['checked'], _LOGIN_HEALTH['key']
+        if not logged or (key and key != key_sig):
+            # A previous account's probe time is no more valid than its verdict.
+            probe, checked = 'unknown', 0.0
         dl = _login_deadline(cfg) if logged else None
+        today = _dt.date.fromtimestamp(now) if dl else None
+        expires = _dt.date.fromtimestamp(dl) if dl else None
         memo_k = (
             logged,
             str(cfg.get('uin') or ''),
             key_sig,
             probe,
             int(checked) or 0,
-            dl,
-            int(now // 3600),
+            dl, today, expires,
         )
         if not explicit_now and _LOGIN_HEALTH_MEMO['key'] == memo_k and _LOGIN_HEALTH_MEMO['val'] is not None:
             return dict(_LOGIN_HEALTH_MEMO['val'])
-    if key and key != key_sig:
-        probe = 'unknown'   # 换了 musickey（续期或重新扫码）：上次的结论作废
     out = {'logged_in': logged, 'state': 'none', 'deadline': None, 'deadline_text': '', 'days_left': None,
            'probe': probe, 'checked': int(checked) or None}
     if not logged:
@@ -3468,10 +3470,9 @@ def login_health(now: float = None) -> dict:
         return out
     out['state'] = 'expired' if probe == 'expired' else 'ok'
     if dl:
-        d_dl = _dt.date.fromtimestamp(dl)
-        days = (d_dl - _dt.date.fromtimestamp(now)).days
+        days = (expires - today).days
         if days >= 0 or probe != 'ok':   # 日子过了但实测还能用：已续期，旧日期不再显示
-            out.update(deadline=int(dl), deadline_text=f'{d_dl.month}月{d_dl.day}日', days_left=days)
+            out.update(deadline=int(dl), deadline_text=f'{expires.month}月{expires.day}日', days_left=days)
             if out['state'] == 'ok' and days <= LOGIN_SOON_DAYS:
                 out['state'] = 'soon' if days >= 0 else 'expired'
     if not explicit_now:
@@ -5211,7 +5212,8 @@ class QQMusicEngine:
             if not isinstance(data, dict):
                 return
             q = data.get('queue')
-            if data.get('playing') and isinstance(q, list) and q:
+            queue_only = data.get('queue_only') is True and data.get('playing') is False
+            if (data.get('playing') or queue_only) and isinstance(q, list) and q:
                 cleaned_q = []
                 for x in q[:200]:
                     if not isinstance(x, dict):
@@ -5249,8 +5251,11 @@ class QQMusicEngine:
                     self.elapsed_base = eb_val if math.isfinite(eb_val) and eb_val >= 0.0 else 0.0
                     lyr = data.get('lyrics')
                     self.lyrics = [x for x in lyr[:300] if isinstance(x, dict)] if isinstance(lyr, list) else []
-                    self.playing = True
-                    self.paused = True
+                    if queue_only:
+                        self.elapsed_base = 0.0
+                        self.lyrics = []
+                    self.playing = not queue_only
+                    self.paused = not queue_only
                     self.queue_seq = getattr(self, 'queue_seq', 0) + 1
                     self.lyrics_seq = getattr(self, 'lyrics_seq', 0) + 1
                     self._cached_q_seq = 0
@@ -5318,7 +5323,7 @@ class QQMusicEngine:
         with _SESSION_LOCK:
             self._save_session_locked()
 
-    def _save_session_locked(self):
+    def _save_session_locked(self, *, keep_stopped_queue: bool = False):
         global _LAST_SESSION_WRITE_SIG
         try:
             flush_rp = False
@@ -5328,9 +5333,12 @@ class QQMusicEngine:
                 if self._snapshot_radio_progress_locked() or self._radio_prog_dirty:
                     flush_rp = True
                 playing = bool(self.playing and self.queue)
+                # A service update should preserve the visible queue without reviving a stopped track.
+                queue_only = keep_stopped_queue and not playing and bool(self.queue)
                 data = {
                     'playing': playing,
-                    'index': self.index if playing else 0,
+                    **({'queue_only': True} if queue_only else {}),
+                    'index': self.index if playing or queue_only else 0,
                     'elapsed_base': round(self.elapsed_base, 1) if playing else 0.0,
                     'lyrics': list(self.lyrics[:300]) if playing else [],
                     'queue': [
@@ -5358,7 +5366,7 @@ class QQMusicEngine:
                             'desc': x.get('desc', ''),
                             **({'_ep_idx': x['_ep_idx']} if isinstance(x.get('_ep_idx'), int) and not isinstance(x.get('_ep_idx'), bool) and x['_ep_idx'] >= 0 else {}),
                         }
-                        for x in (self.queue[:200] if playing else [])
+                        for x in (self.queue[:200] if playing or queue_only else [])
                     ],
                 }
             SESSION_PATH.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -10597,7 +10605,8 @@ def make_app(ctrl_pool=None) -> web.Application:
                 repr(payload.get('sleep_preview')), payload.get('sleep_wake'), payload.get('fav_seq'),
                 payload.get('quality_level'), payload.get('radio_audio_mode'), payload.get('max_cache_mb'),
                 repr(payload.get('user_profile')), repr(payload.get('nas_sources')), payload.get('subsonic_seq'),
-                lh_o.get('state'), lh_o.get('days_left'), lh_o.get('probe'),
+                # A new probe or a renewed deadline must invalidate idle responses too.
+                dict(lh_o),
                 payload.get('usb_sig'), payload.get('local_sig'),
             )
             hit_p = paused_full_memo.get(m_slot)
@@ -11773,7 +11782,7 @@ async def main():
         if st_wake_restore is not None:
             _write_sleep_state(st_wake_restore)
         with _SESSION_LOCK:
-            engine._save_session_locked()
+            engine._save_session_locked(keep_stopped_queue=True)
             with engine._lock:
                 engine._shutting_down = True
                 engine.playing = False

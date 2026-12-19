@@ -6,7 +6,6 @@
 全部在临时目录里跑：不碰 /var/lib/thinksmart-tutor、/var/lib/thinksmart-study 和 QQ 音乐的真实配置，不出声、不开摄像头。
 """
 import ast
-import contextlib
 import asyncio
 import json
 import os
@@ -449,7 +448,8 @@ class TestQqLoginReminder(unittest.TestCase):
         self.assertEqual(qq.login_health(self._at(2027, 1, 12))['state'], 'expired')
         qq._login_probe_record('expired')
         self._login(self._at(2027, 3, 1), key='mk-2')                    # re-scan: old verdict dropped
-        self.assertEqual(qq.login_health(self._at(2027, 1, 12))['state'], 'ok')
+        h = qq.login_health(self._at(2027, 1, 12))
+        self.assertEqual((h['state'], h['probe'], h['checked']), ('ok', 'unknown', None))
         _write_private(str(self.cfg_path), json.dumps({'uin': '', 'qm_keyst': ''}))
         self.assertEqual(qq.login_health()['state'], 'none')
 
@@ -505,19 +505,35 @@ class TestQqLoginReminder(unittest.TestCase):
         finally:
             srv.close()
 
+    def test_paused_status_revalidates_login_health(self):
+        qq = self.qq
+        health = dict(state='soon', probe='ok', checked=100, days_left=2,
+                      deadline=1900000000, deadline_text='3月17日', logged_in=True)
+        qq.engine.status = mock.Mock(side_effect=lambda **kw: {'playing': False})
+
+        async def go():
+            # Resolve the real route without starting playback, a listener or the login watcher.
+            app = qq.make_app()
+            status, = [r.handler for r in app.router.routes() if r.method == 'GET'
+                       and r.resource.canonical == '/api/music/status']
+            req = types.SimpleNamespace(query={'omit_heavy': '1'}, headers={})
+            try:
+                for update in ({}, {'checked': 200}, {'deadline': 1900000100}):
+                    health.update(update)
+                    resp = await status(req)
+                    self.assertEqual(resp.status, 200, update)
+                    self.assertEqual(json.loads(resp.body)['login_health'], health)
+                    req.headers['If-None-Match'] = resp.headers['ETag']
+                    self.assertEqual((await status(req)).status, 304)
+            finally:
+                app.freeze()
+                await app.cleanup()
+
+        with mock.patch.object(qq, 'login_health', side_effect=health.copy):
+            _run(go())
+
     def test_page_and_routes(self):
         src = QQ.read_text('utf-8')
-        # Exercise the worker that builds the full status without starting the player.
-        worker, = [fn for fn in ast.walk(ast.parse(src))
-                   if isinstance(fn, ast.FunctionDef) and fn.name == '_status_and_health']
-        health = {'state': 'soon', 'days_left': 2}
-        engine = mock.Mock()
-        engine.status.return_value = {'playing': False}
-        ns = dict(engine=engine, qseq=None, lseq=None, omit_heavy=True,
-                  login_health=lambda: health, contextlib=contextlib)
-        exec(compile(ast.Module(body=[worker], type_ignores=[]), str(QQ), 'exec'), ns)
-        self.assertEqual(ns['_status_and_health'](), {'playing': False, 'login_health': health})
-        self.assertIn('payload = await loop.run_in_executor(ctrl_pool, _status_and_health)', src)
         self.assertIn("app.router.add_get('/api/music/login_health', login_health_ep)", src)
         self.assertIn('bg_tasks.append(asyncio.create_task(login_watcher()))', src)
         html = QQ_HTML.read_text('utf-8')
