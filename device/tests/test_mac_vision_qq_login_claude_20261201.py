@@ -6,6 +6,7 @@
 全部在临时目录里跑：不碰 /var/lib/thinksmart-tutor、/var/lib/thinksmart-study 和 QQ 音乐的真实配置，不出声、不开摄像头。
 """
 import ast
+import contextlib
 import asyncio
 import json
 import os
@@ -314,7 +315,7 @@ class TestStudyNeedsMac(unittest.TestCase):
     def _companion(self, vision_url):
         st = self.st
         cfg = st.load_config()
-        cfg.update(vision_url=vision_url, enabled=False, enabled_at=0)
+        cfg.update(engine='mac', vision_url=vision_url, enabled=False, enabled_at=0)
         st.save_config(cfg)
         c = st.Companion()
         said = []
@@ -506,7 +507,17 @@ class TestQqLoginReminder(unittest.TestCase):
 
     def test_page_and_routes(self):
         src = QQ.read_text('utf-8')
-        self.assertIn("payload['login_health'] = login_health()", src)
+        # Exercise the worker that builds the full status without starting the player.
+        worker, = [fn for fn in ast.walk(ast.parse(src))
+                   if isinstance(fn, ast.FunctionDef) and fn.name == '_status_and_health']
+        health = {'state': 'soon', 'days_left': 2}
+        engine = mock.Mock()
+        engine.status.return_value = {'playing': False}
+        ns = dict(engine=engine, qseq=None, lseq=None, omit_heavy=True,
+                  login_health=lambda: health, contextlib=contextlib)
+        exec(compile(ast.Module(body=[worker], type_ignores=[]), str(QQ), 'exec'), ns)
+        self.assertEqual(ns['_status_and_health'](), {'playing': False, 'login_health': health})
+        self.assertIn('payload = await loop.run_in_executor(ctrl_pool, _status_and_health)', src)
         self.assertIn("app.router.add_get('/api/music/login_health', login_health_ep)", src)
         self.assertIn('bg_tasks.append(asyncio.create_task(login_watcher()))', src)
         html = QQ_HTML.read_text('utf-8')
