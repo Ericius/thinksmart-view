@@ -2283,7 +2283,12 @@
   }
 
   const wcSkyCache = new Map();
-  const wcDayNum = d => Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+  // 卡片、日界和时间轴都用设备时区。手机浏览器可能在另一个时区。
+  const wcLocalParts = d => wcParts(d, wcLocalTz()) || {
+    dayNum: Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000),
+    h: d.getHours(), mi: d.getMinutes(), offsetMin: -d.getTimezoneOffset(),
+  };
+  const wcDayNum = d => wcLocalParts(d).dayNum;
   // 当地这一天：太阳最高的钟点 noon、白天的一半 half、连天蒙蒙亮的一半 twi（都是分钟）。没有坐标的时区按 6 点到 18 点算
   function wcSkyAt(tz, dayNum, offMin) {
     const key = `${tz}|${dayNum}|${offMin}`;
@@ -2394,9 +2399,15 @@
   }
   // 上一个 / 下一个整点（按本地钟面）
   function wcStepHour(dir) {
-    const cur = stTool.wcAt || Date.now(), off = -new Date(cur).getTimezoneOffset() * 60000, H = 3600000;
-    const t = (dir > 0 ? Math.floor((cur + off) / H) + 1 : Math.ceil((cur + off) / H) - 1) * H - off;
-    if (Math.abs(t - wcBase()) <= WC_HALF_DAY) wcSetAt(t);
+    const cur = stTool.wcAt || Date.now(), base = wcBase(), step = dir > 0 ? 1 : -1;
+    // 从实际时间向前或向后找整点，兼顾 30/45 分时差和夏令时切换。
+    let i = step > 0 ? Math.floor(cur / WC_QUARTER) : Math.ceil(cur / WC_QUARTER);
+    for (let n = 0; n < 8; n++) {
+      i += step;
+      const t = i * WC_QUARTER;
+      if (Math.abs(t - base) > WC_HALF_DAY) return;
+      if (wcLocalParts(new Date(t)).mi === 0) { wcSetAt(t); return; }
+    }
   }
 
   // ---- 各城市天气：接天气插件，本地那张和主页是同一份。页面开着才要，10 分钟问一次本机（服务端自己有缓存） ----
@@ -2445,7 +2456,7 @@
   function wcScrubText() {
     if (!stTool.wcAt) return ['现在', '拖动滑块，换算别的时间'];
     const at = new Date(stTool.wcAt), mins = Math.round((stTool.wcAt - Math.floor(Date.now() / 60000) * 60000) / 60000);
-    const x = wcCompute(at, wcLocalTz(), stTool.wcHour12, wcDayNum(new Date()), -at.getTimezoneOffset(), false);
+    const x = wcCompute(at, wcLocalTz(), stTool.wcHour12, wcDayNum(new Date()), wcLocalParts(at).offsetMin, false);
     const when = x ? `本地${x.rel} ${x.ampm ? `${x.ampm} ` : ''}${x.hm}` : '换算中';
     return [when, mins ? `比现在${mins > 0 ? '晚' : '早'} ${wcFmtHours(mins)}` : '就是现在'];
   }
@@ -2511,12 +2522,9 @@
   }
 
   function wcLocalRef(nowReal, refTarget) {
-    const ltz = wcLocalTz();
-    const nowP = wcParts(nowReal, ltz);
-    const refP = wcParts(refTarget || nowReal, ltz);
-    const localDayNum = nowP ? nowP.dayNum : Math.floor(Date.UTC(nowReal.getFullYear(), nowReal.getMonth(), nowReal.getDate()) / 86400000);
-    const localOffMin = refP ? refP.offsetMin : -(refTarget || nowReal).getTimezoneOffset();
-    return { localDayNum, localOffMin };
+    const nowP = wcLocalParts(nowReal);
+    const refP = refTarget && refTarget !== nowReal ? wcLocalParts(refTarget) : nowP;
+    return { localDayNum: nowP.dayNum, localOffMin: refP.offsetMin };
   }
 
   // ---- 昼夜地图：陆地点阵 144×55，每格 2.5°，左上角是西经 30°、北纬 80°（自己照经纬度描的轮廓） ----
@@ -2731,14 +2739,17 @@
     $('tlWcPane').classList.toggle('wc-away', on);
     const v = String(on ? Math.round((stTool.wcAt - base) / WC_QUARTER) * 15 : 0);
     if (sld.value !== v) sld.value = v;
-    const key = `${base}|${stTool.wcHour12}`;
+    const key = `${base}|${stTool.wcHour12}|${wcLocalTz()}`;
     if (ruler.dataset.k === key) return;
     ruler.dataset.k = key;
-    const off = -new Date(base).getTimezoneOffset() * 60000, t0 = base - WC_HALF_DAY, today = wcDayNum(new Date());
+    const t0 = base - WC_HALF_DAY, today = wcDayNum(new Date());
     let html = '<i class="now" style="left:50%"></i>';
-    for (let t = Math.ceil((t0 + off) / 3600000) * 3600000; t <= t0 + off + 86400000; t += 3600000) {
-      const h = Math.round(t / 3600000) % 24, pos = (t - t0 - off) / 864000, big = h % 3 === 0;
-      const day = Math.floor(t / 86400000) - today;
+    for (let t = t0; t <= t0 + 86400000;) {
+      const { h, mi, dayNum } = wcLocalParts(new Date(t));
+      const pos = (t - t0) / 864000, big = h % 3 === 0;
+      t += (60 - mi) * 60000;
+      if (mi !== 0) continue;
+      const day = dayNum - today;
       const txt = !h ? (day > 0 ? '明天' : '今天') : (stTool.wcHour12 ? (h === 12 ? '中午' : `${h < 12 ? '上午' : '下午'}${h % 12}点`) : `${h}:00`);
       html += `<i class="${big ? 'big' : ''}" style="left:${pos.toFixed(2)}%"></i>`;
       if (big && pos > 2.5 && pos < 97.5) html += `<b class="${h ? '' : 'day'}" style="left:${pos.toFixed(2)}%">${txt}</b>`;

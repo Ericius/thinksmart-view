@@ -142,6 +142,28 @@ check(!wcSky('Asia/Shanghai', today, 480).home, '差得离谱的日出日落不�
 sunTimes = null;
 """, 4)
 
+    def test_device_zone_is_used_for_scrubbing_and_dst_transitions(self):
+        self.js(r"""
+stTool.wcServerLocalTz = 'Asia/Kathmandu';
+NOW = at('2026-12-10T18:11:20Z');  // 设备 23:56，浏览器已是次日
+const show = () => new RealDate(stTool.wcAt).toISOString().slice(11, 16);
+wcStepHour(1);
+check(show() === '18:15', '下一整点按设备时区 ' + show());
+check(wcScrubText()[0] === '本地明天 00:00', wcScrubText()[0]);
+stTool.wcAt = 0;
+wcStepHour(-1);
+check(show() === '17:15', '上一整点按设备时区 ' + show());
+stTool.wcServerLocalTz = 'America/New_York';
+NOW = at('2026-03-08T06:40:00Z');
+stTool.wcAt = 0;
+wcStepHour(1);
+check(wcScrubText()[0] === '本地今天 03:00', '春季跳过不存在的 02:00');
+NOW = at('2026-11-01T05:40:00Z');
+stTool.wcAt = 0;
+wcStepHour(1);
+check(show() === '06:00' && wcScrubText()[0] === '本地今天 01:00', '秋季出现第二个 01:00');
+""", 5)
+
     def test_03_slider(self):
         self.js(r"""
 NOW = at('2026-12-10T04:07:20Z');
@@ -299,7 +321,15 @@ class Server(AioHTTPTestCase or unittest.TestCase):
         sys.modules[spec.name] = m
         spec.loader.exec_module(m)
         m.STATE, m.MSG_PATH, m.CONFIG_PATH = tmp, tmp / 'messages.json', tmp / 'home.json'
+        # The home-weather fixture belongs to Shanghai regardless of the host clock.
+        from zoneinfo import ZoneInfo
+        m.LOCAL_TZ = ZoneInfo('Asia/Shanghai')
         m.weather_credentials = lambda *_a: ('weather.invalid', 'k')
+
+        async def offline_fallback(*args, **kwargs):
+            raise ConnectionError('weather fallback offline in fixture')
+
+        m.Weather._om_get_json = offline_fallback
         self.calls, self.bad, self.home_calls = [], set(), 0
         case = self
 
