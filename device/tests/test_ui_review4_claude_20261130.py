@@ -21,7 +21,9 @@ class AdminTests(unittest.TestCase):
     def test_narrow_title_and_single_button_group(self):
         a = ADMIN_HTML.read_text('utf-8')
         i = a.index('2026-11-30 Claude 第四轮')
-        css = a[i:a.index('</style>', i)]
+        # Only the responsive header rules belong to this change. Later
+        # settings panels in the same stylesheet set their own font sizes.
+        css = a[i:a.index('</style>', i)].split('/*', 1)[0]
         self.assertIn('@media (max-width: 480px) { #viewSub { display: none; } }', css)
         self.assertIn('@media (min-width: 980px) { .side-foot { display: none; } }', css)
         self.assertIn('<span id="viewSub">', a)                       # still there for wide screens

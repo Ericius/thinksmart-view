@@ -17,6 +17,8 @@ log = logging.getLogger(__name__)
 _MODEL_TOKENS: dict[str, frozenset[str]] = {}
 _LOCAL_RECOGNIZERS: dict[str, tuple[threading.Lock, object]] = {}
 _LOCAL_REC_LOCK = threading.Lock()
+# Updating settings must not wait for native model construction under _LOCAL_REC_LOCK.
+_LOCAL_WARM_LOCK = threading.Lock()
 _LOCAL_REC_WARMING: set[str] = set()
 _EN_VETO_POOL = None
 _EN_VETO_POOL_LOCK = threading.Lock()
@@ -214,7 +216,7 @@ def _warmup_local_recognizer(model_dir: str, extra_dir: str = ''):
     if not dirs or not hasattr(sherpa_onnx, 'OnlineRecognizer'):
         return
     to_warm = []
-    with _LOCAL_REC_LOCK:
+    with _LOCAL_WARM_LOCK:
         for d in dirs:
             if d not in _LOCAL_RECOGNIZERS and d not in _LOCAL_REC_WARMING:
                 _LOCAL_REC_WARMING.add(d)
@@ -222,16 +224,24 @@ def _warmup_local_recognizer(model_dir: str, extra_dir: str = ''):
     if not to_warm:
         return
 
+    def _clear_warming():
+        with _LOCAL_WARM_LOCK:
+            _LOCAL_REC_WARMING.difference_update(to_warm)
+
     def _run():
         try:
             for d in to_warm:
                 _get_local_recognizer(d)
         finally:
-            with _LOCAL_REC_LOCK:
-                for d in to_warm:
-                    _LOCAL_REC_WARMING.discard(d)
+            _clear_warming()
 
-    threading.Thread(target=_run, name='kws-local-ver-init', daemon=True).start()
+    # The finite ONNX load must finish before Python unloads native libraries.
+    # Keep startup asynchronous, but let normal interpreter shutdown wait for it.
+    try:
+        threading.Thread(target=_run, name='kws-local-ver-init', daemon=False).start()
+    except (RuntimeError, OSError) as exc:
+        _clear_warming()
+        log.warning('Wake verifier warmup unavailable, will load on demand: %s', exc)
 
 
 def _tokens_to_syllables(tokens) -> list[tuple[str, str, str, int]]:

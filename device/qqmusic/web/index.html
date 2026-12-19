@@ -2064,6 +2064,8 @@ let searchSource = 'all';
 let myPlaylistSongs = [];
 let selectedPlId = '';
 let forceShowLogin = false;
+let accountStatusReady = false;
+let dismissedExpiredAccount = '';
 let qrTimer = null;
 let currentQrsig = '';
 let currentQrMode = 'qq';
@@ -2472,6 +2474,8 @@ function switchTab(tab) {
     if (wasSearch) requestAnimationFrame(() => centerActiveLyric(true));
   }
   if (tab !== 'account') {
+    dismissedExpiredAccount = '';
+    if (state.login_health) updateLoginWarn(state.login_health);
     if (state.user_profile && state.user_profile.userId && forceShowLogin) forceShowLogin = false;
     if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
     if (currentQrsig || qrCreating) {
@@ -2798,6 +2802,7 @@ async function pollStatus(force = false, allowHidden = false) {
       st.lyrics = cachedLyrics;
     }
     state = st;
+    accountStatusReady = true;
     if (st.fav_seq != null && st.fav_seq !== window.__lastFavSeq) {
       const hadPrevFavSeq = window.__lastFavSeq !== undefined;
       window.__lastFavSeq = st.fav_seq;
@@ -3104,6 +3109,14 @@ function updateAccountUi(profile) {
   const accViewTitle = document.getElementById('accViewTitle');
   const accStatePill = document.getElementById('accStatePill');
 
+  // A direct account shortcut can arrive before the first status response.
+  if (!accountStatusReady) {
+    accViewTitle.textContent = '账号信息';
+    accStatePill.textContent = '正在读取…';
+    accInfoBox.style.display = loginBox.style.display = 'none';
+    return;
+  }
+
   if (accSig !== lastAccSig) {
     lastAccSig = accSig;
     favMid = '';
@@ -3142,20 +3155,24 @@ function updateAccountUi(profile) {
     if (btnMineGoLogin.style.display !== wantBtnDisp) btnMineGoLogin.style.display = wantBtnDisp;
   }
 
-  // Account tab: show Account Info if logged in (unless switching account); otherwise show QR login
-  const showLogin = !logged || forceShowLogin;
-  const uiMode = `${logged ? 'in' : 'out'}:${showLogin ? 'qr' : 'info'}:${currentTab === 'account' ? 'vis' : 'hid'}`;
+  // A saved profile can outlive its authorization. Keep the account view accessible after Back.
+  const expired = logged && state.login_health?.state === 'expired';
+  if (!expired) dismissedExpiredAccount = '';
+  const renew = expired && dismissedExpiredAccount !== accSig;
+  const showLogin = !logged || forceShowLogin || renew;
+  const uiMode = `${expired ? 'expired' : logged ? 'in' : 'out'}:${showLogin ? 'qr' : 'info'}:${currentTab === 'account' ? 'vis' : 'hid'}`;
   if (uiMode !== lastUiBoxMode) {
     lastUiBoxMode = uiMode;
     accInfoBox.style.display = showLogin ? 'none' : 'flex';
     loginBox.style.display = showLogin ? 'grid' : 'none';
-    accViewTitle.textContent = showLogin ? (logged ? '切换 QQ 音乐账号' : '扫码登录账号') : '账号信息';
-    accStatePill.textContent = logged ? (profile.isVip === false ? '公开歌单绑定' : '已授权登录') : '未登录';
-    accStatePill.classList.toggle('out', !logged);
+    accViewTitle.textContent = showLogin ? (expired ? '重新扫码登录' : logged ? '切换 QQ 音乐账号' : '扫码登录账号') : '账号信息';
+    accStatePill.textContent = expired ? '登录已过期' : logged ? (profile.isVip === false ? '公开歌单绑定' : '已授权登录') : '未登录';
+    accStatePill.classList.toggle('out', !logged || expired);
     cancelBtn.style.display = (showLogin && logged) ? 'inline-flex' : 'none';
   }
 
-  if (showLogin && currentTab === 'account') {
+  if (showLogin && currentTab === 'account' && isPageActive()) {
+    if (expired) document.getElementById('loginWarn')?.classList.remove('show');
     if (!currentQrsig && !qrTimer && !qrCreating && monoNow() >= qrRetryAfter) {
       startQr();
     }
@@ -3175,7 +3192,7 @@ let loginWarnHidden = '';
 function updateLoginWarn(lh) {
   let el = document.getElementById('loginWarn');
   const stt = lh && typeof lh === 'object' ? lh.state : '';
-  const show = stt === 'soon' || stt === 'expired';
+  const show = stt === 'soon' || (stt === 'expired' && currentTab !== 'account');
   const n = lh && Number.isInteger(lh.days_left) ? lh.days_left : null;
   const sig = show ? `${stt}:${n}` : '';
   if (!show || loginWarnHidden === sig) { if (el) el.classList.remove('show'); return; }
@@ -3213,6 +3230,7 @@ function showLoginPanel() {
 }
 
 function cancelSwitchAccount() {
+  if (state.login_health?.state === 'expired') dismissedExpiredAccount = accSigOf(state.user_profile);
   forceShowLogin = false;
   qrReqSeq++;
   currentQrsig = '';

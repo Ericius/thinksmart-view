@@ -83,6 +83,56 @@ def _load_mod(name: str, path: Path):
 
 
 class WakeDeepAuditTests(unittest.TestCase):
+    @unittest.skipIf(np is None or sherpa_onnx is None, 'sherpa_onnx + numpy required')
+    def test_warmup_finishes_before_native_library_shutdown(self):
+        # A real Kws from another test can still be loading its second model.
+        # Keep mocks and worker bookkeeping private to this test.
+        kws = _load_mod('warmup_fixture', CLIENT_ROOT / 'thinksmart_client/kws.py')
+
+        model = '/fixture/awake'
+        entered, release = threading.Event(), threading.Event()
+        workers = []
+
+        def load(_path):
+            workers.append(threading.current_thread())
+            with kws._LOCAL_REC_LOCK:
+                entered.set()
+                release.wait(5)
+
+        with mock.patch.object(kws, '_get_local_recognizer', side_effect=load) as init:
+            try:
+                kws._warmup_local_recognizer(model)
+                self.assertTrue(entered.wait(3))
+                self.assertFalse(workers[0].daemon)
+                self.assertIsNot(workers[0], threading.current_thread())
+                # A settings refresh on the event loop must not queue behind
+                # a long ONNX load that is already running for this model.
+                repeat = threading.Thread(target=kws._warmup_local_recognizer, args=(model,))
+                repeat.start()
+                repeat.join(2)
+                self.assertFalse(repeat.is_alive())
+                init.assert_called_once_with(model)
+            finally:
+                release.set()
+                for worker in workers:
+                    if worker is not threading.current_thread():
+                        worker.join(3)
+            self.assertFalse(workers[0].is_alive())
+            self.assertNotIn(model, kws._LOCAL_REC_WARMING)
+
+    @unittest.skipIf(np is None or sherpa_onnx is None, 'sherpa_onnx + numpy required')
+    def test_warmup_start_failure_allows_retry(self):
+        kws = _load_mod('retry_fixture', CLIENT_ROOT / 'thinksmart_client/kws.py')
+
+        with mock.patch.object(kws, 'threading') as local_threads:
+            thread = local_threads.Thread
+            thread.return_value.start.side_effect = RuntimeError('worker unavailable')
+            with self.assertLogs(kws.log, 'WARNING'):
+                for _ in range(2):
+                    kws._warmup_local_recognizer('/fixture/zh', '/fixture/en')
+            self.assertEqual(thread.return_value.start.call_count, 2)
+            self.assertFalse({'/fixture/zh', '/fixture/en'} & kws._LOCAL_REC_WARMING)
+
     def test_microphone_drops_incomplete_phrase_at_trial_timeout_and_settings_change(self):
         if np is None:
             self.skipTest('numpy required')

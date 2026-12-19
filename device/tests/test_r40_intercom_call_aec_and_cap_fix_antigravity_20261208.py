@@ -8,6 +8,7 @@ import math
 import os
 import pathlib
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -252,16 +253,18 @@ class IntercomCapAndAecTests(unittest.TestCase):
         self.assertFalse(srv.in_call)
 
     def test_intercom_html_js_syntax(self):
-        jsc = '/usr/bin/jsc'
-        if not os.path.isfile(jsc):
-            self.skipTest('jsc not installed')
+        node = shutil.which('node')
+        jsc = shutil.which('jsc') or '/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc'
+        if not node and not os.path.isfile(jsc):
+            self.skipTest('needs Node or JavaScriptCore for syntax check')
         scripts = re.findall(r'<script>(.*?)</script>', self.ic.HTML_PAGE, flags=re.S)
         self.assertGreaterEqual(len(scripts), 2)
         combined = '\n'.join(scripts)
         with tempfile.NamedTemporaryFile('w', suffix='.js', encoding='utf-8', delete=True) as tf:
             tf.write(combined)
             tf.flush()
-            r = subprocess.run([jsc, '-c', tf.name], capture_output=True, text=True, timeout=10, check=False)
+            cmd = [node, '--check', tf.name] if node else [jsc, '-c', tf.name]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
 

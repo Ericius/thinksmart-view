@@ -538,6 +538,17 @@ class TestQqLoginReminder(unittest.TestCase):
         self.assertIn('bg_tasks.append(asyncio.create_task(login_watcher()))', src)
         html = QQ_HTML.read_text('utf-8')
         self.assertIn('try { updateLoginWarn(st.login_health); } catch (e) {}', html)
+        # The device can retain a profile after authorization expires. A cold
+        # shortcut must not request a code before the first status response.
+        view = html[html.index('function updateAccountUi('):html.index('function updateLoginWarn(')]
+        self.assertLess(view.index('if (!accountStatusReady)'), view.index('startQr()'))
+        self.assertIn("state.login_health?.state === 'expired'", view)
+        self.assertIn('expired && dismissedExpiredAccount !== accSig', view)
+        self.assertIn('!logged || forceShowLogin || renew', view)
+        self.assertIn("expired ? '登录已过期'", view)
+        self.assertIn("currentTab === 'account' && isPageActive()", view)
+        cancel = html[html.index('function cancelSwitchAccount('):html.index('async function syncAccountPlaylists(')]
+        self.assertIn('dismissedExpiredAccount = accSigOf(state.user_profile)', cancel)
         i = html.index('2026-12-01 Claude：QQ 登录快到期')
         block = html[i:html.index('</style>', i)]
         import re

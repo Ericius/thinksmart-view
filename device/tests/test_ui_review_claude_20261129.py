@@ -32,7 +32,11 @@ class HomeTests(unittest.TestCase):
         cls.css = _layer(cls.h, '2026-11-29 Claude：字体、按钮和用法复查')
 
     def test_weather(self):
-        self.assertIn("'<br>' + esc(h.wind_scale) + '级'", self.h)
+        hourly = self.h[self.h.index('function renderWpHourly('):self.h.index('tr.innerHTML = svgHtml + colsHtml;')]
+        self.assertIn('String(h.wind_scale)', hourly)
+        self.assertIn("hws === '0' || h.wind_dir === '无风'", hourly)
+        self.assertIn("'<br>' + esc(hws) + '级'", hourly)
+        self.assertIn('class="wp-hwind">${wnd}</span>', hourly)
         self.assertIn('.wp-hwind { white-space: normal; text-align: center; font-size: 15px; line-height: 17px;', self.css)
         self.assertIn(".wp-htrack { height: 168px; }", self.css)                     # room for two lines in portrait
         self.assertIn("n.dew + '°' : '--'}/${", self.h)
