@@ -62,7 +62,7 @@ flowchart LR
   - 运行位置 `/usr/local/bin/thinksmart-study.py`，端口 `:8094`
 - [`device/kiosk/`](../device/kiosk/)、[`device/system/`](../device/system/)：全屏界面、屏幕键盘、熄屏、调光、投屏、网络、插件、更新和备份工具
   - 运行位置 `/usr/local/bin/` 和 `/usr/local/sbin/`
-- [`device/prebuilt/arm64/`](../device/prebuilt/arm64/)、[`device/configs/`](../device/configs/)：摄像头驱动、投屏旋转库、蓝牙 AAC 插件，以及系统服务和音频配置
+- [`device/prebuilt/arm64/`](../device/prebuilt/arm64/)、[`device/configs/`](../device/configs/)：摄像头驱动、投屏旋转库、蓝牙 AAC 插件、Weston 帧时间防护库，以及系统服务和音频配置
 - [`device/tests/`](../device/tests/)：测试
 - [`tools/`](../tools/)：在电脑上用的同步和打包工具
 - [`mac-companion/`](../mac-companion/)：可选的 Mac 伴侣，提供本地语音克隆和本地看图

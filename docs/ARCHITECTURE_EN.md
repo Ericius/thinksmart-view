@@ -62,7 +62,7 @@ flowchart LR
   - Runs from `/usr/local/bin/thinksmart-study.py`, port `:8094`
 - [`device/kiosk/`](../device/kiosk/), [`device/system/`](../device/system/): full-screen interface, on-screen keyboard, screen-off, dimming, AirPlay, network, plugins, updates and backup tools
   - Run from `/usr/local/bin/` and `/usr/local/sbin/`
-- [`device/prebuilt/arm64/`](../device/prebuilt/arm64/), [`device/configs/`](../device/configs/): camera driver, AirPlay rotation library, Bluetooth AAC plugin, system services and audio settings
+- [`device/prebuilt/arm64/`](../device/prebuilt/arm64/), [`device/configs/`](../device/configs/): camera driver, AirPlay rotation library, Bluetooth AAC plugin, Weston frame-time guard, system services and audio settings
 - [`device/tests/`](../device/tests/): tests
 - [`tools/`](../tools/): sync and packaging tools for your computer
 - [`mac-companion/`](../mac-companion/): optional Mac companion for local voice cloning and local image understanding
