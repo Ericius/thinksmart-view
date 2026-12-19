@@ -235,7 +235,9 @@ class TestRound2RealUsageFixes(unittest.TestCase):
         self.assertIn("post({ cmd: 'inboxStopHold' });", hom_html)
 
         ov_src = ov_p.read_text(encoding="utf-8")
-        self.assertIn("if (ringing || BUSY.has(st))", ov_src)
+        self.assertIn("const audioBusy = AUDIO_BUSY.has(st) && !(st === 'connecting' && isWakeSilent());", ov_src)
+        self.assertIn("if (ringing || audioBusy)", ov_src)
+        self.assertIn("cmd: 'pauseAudio'", ov_src)
         self.assertIn("d.cmd === 'inboxStopHold'", ov_src)
         self.assertIn("playingVoiceItem", ov_src)
         self.assertIn("↻ 重听", ov_src)

@@ -289,6 +289,55 @@ class QQMusicBackendAuditTests(unittest.TestCase):
             eng._load_session(reload_external=True)
             self.assertFalse(eng.queue)
 
+    def test_restored_queue_is_not_lost_to_delayed_save(self):
+        with tempfile.TemporaryDirectory() as td:
+            qqm = _load_qqm(pathlib.Path(td), 'ts_qq_r55_delay')
+            eng = qqm.engine
+            eng.queue = [{'mid': 'old'}]
+            eng.index, eng.playing, eng.paused = 0, True, False
+            eng.save_session()
+            restored = json.dumps({'queue': [{'mid': 'new'}], 'index': 0,
+                                   'elapsed_base': 42, 'playing': True})
+            replacement = pathlib.Path(td) / 'restored.json'
+            replacement.write_text(restored)
+            replacement.chmod(0o600)
+            replacement.replace(qqm.SESSION_PATH)
+            with eng._lock:
+                eng._sess_sig_checked_mono = 0
+                self.assertFalse(eng._reload_session_if_changed_locked())
+                self.assertEqual(eng.queue[0]['mid'], 'old')
+            eng._flush_deferred_save()
+            self.assertEqual(qqm.SESSION_PATH.read_text(), restored)
+            with eng._lock:
+                eng.paused = True
+                eng._sess_sig_checked_mono = 0
+                self.assertTrue(eng._reload_session_if_changed_locked())
+                self.assertEqual((eng.queue[0]['mid'], eng.elapsed_base), ('new', 42))
+            eng.elapsed_base = 43
+            eng.save_session()
+            self.assertEqual(json.loads(qqm.SESSION_PATH.read_text())['elapsed_base'], 43)
+
+    def test_restore_queue_keeps_progress_with_original_song_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            qqm = _load_qqm(pathlib.Path(td), 'ts_qq_r55_filtered')
+            eng = qqm.engine
+            gone = {'is_live': True, 'radio_id': 'removed_station'}
+            a, b = {'mid': 'a'}, {'mid': 'b'}
+            for songs, selected, expected, progress in (
+                ([gone, a, b], 1, 'a', 38), ([a, gone, b], 1, 'b', 0),
+                ([a, gone], 1, 'a', 0), ([a, b], 15, 'b', 0),
+            ):
+                with self.subTest(selected=selected, queue=songs):
+                    entry = {'queue': songs, 'playing': True, 'index': selected,
+                             'elapsed_base': 38, 'lyrics': [{'line': 'old'}]}
+                    qqm.SESSION_PATH.write_text(json.dumps(entry))
+                    qqm.SESSION_PATH.chmod(0o600)
+                    eng._load_session(reload_external=True)
+                    self.assertEqual(eng.queue[eng.index]['mid'], expected)
+                    self.assertEqual(eng.elapsed_base, progress)
+                    self.assertEqual(eng.lyrics, entry['lyrics'] if progress else [])
+                    self.assertTrue(eng.paused)
+
     def test_nas_stream_total_size_queue_backpressure_and_cover_abort(self):
         from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 

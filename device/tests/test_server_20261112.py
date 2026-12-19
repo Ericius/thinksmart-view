@@ -23,6 +23,10 @@ def _load_monitor_module():
     if '/usr/local/bin' not in sys.path:
         sys.path.insert(0, '/usr/local/bin')
     path = '/usr/local/bin/thinksmart-monitor.py'
+    if not Path(path).is_file():
+        device = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(device / 'kiosk'))
+        path = str(device / 'monitor/thinksmart-monitor.py')
     loader = importlib.machinery.SourceFileLoader('ts_monitor_20261112', path)
     spec = importlib.util.spec_from_loader(loader.name, loader)
     mod = importlib.util.module_from_spec(spec)
@@ -220,6 +224,47 @@ TRAFFIC_CFG = {
 
 
 class ServerMonitorUpgradeTests(unittest.TestCase):
+    def test_ledger_missing_direction_and_late_frame_do_not_rebill(self):
+        now = dt.datetime(2026, 12, 19, 12, tzinfo=MOD._local_tz()).timestamp()
+        mon = object.__new__(MOD.Monitor)
+        mon.traffic_config = {'local_rules': {'6': {'server_id': 6, 'reset_day': 16}}}
+        mon._traffic_ledger = {}
+        mon._ledger_saved_mono = time.monotonic()
+        mon._save_traffic_ledger = lambda: None
+
+        def sample(offset, uptime, rx, tx, lag=0):
+            state = {'mem_used': 1024, 'uptime': uptime, 'net_out_transfer': tx}
+            if rx is not None:
+                state['net_in_transfer'] = rx
+            stamp = dt.datetime.fromtimestamp(now + offset - lag, dt.timezone.utc).isoformat()
+            mon.servers = MOD.normalize({'now': (now + offset) * 1000, 'servers': [
+                {'id': 6, 'last_active': stamp, 'state': state}]})
+            mon._update_traffic_ledger(now + offset)
+            rec = mon._traffic_ledger['6']
+            return rec['acc_in'], rec['acc_out']
+
+        self.assertEqual(sample(0, 6000, 1_000_000, 500_000), (1_000_000, 500_000))
+        sample(1, 6001, None, 500_010)
+        self.assertEqual(sample(2, 6002, 1_000_100, 500_030), (1_000_100, 500_030))
+        sample(3, 5995, 300_000, 200_000, lag=8)
+        self.assertEqual(sample(4, 6004, 1_000_200, 500_050), (1_000_200, 500_050))
+        # After an actual reboot *both* directions restart, even if one
+        # direction has already transferred more than its previous counter.
+        self.assertEqual(sample(64, 20, 1_500_000, 70_000), (2_500_200, 570_050))
+        self.assertEqual(sample(65, 21, 1_500_100, 70_020), (2_500_300, 570_070))
+
+    def test_ledger_bad_record_does_not_discard_other_servers(self):
+        with tempfile.TemporaryDirectory() as d:
+            mon = object.__new__(MOD.Monitor)
+            mon._ledger_path = Path(d) / 'ledger.json'
+            mon._traffic_ledger = {}
+            sample = {'from': '2026-12-16', 'to': '2027-01-16', 'acc_in': 11}
+            mon._ledger_path.write_text(json.dumps({'servers': {
+                '6': {**sample, 'acc_in': 'invalid'}, '7': sample}}))
+            mon._load_traffic_ledger()
+            self.assertNotIn('6', mon._traffic_ledger)
+            self.assertEqual(mon._traffic_ledger['7']['acc_in'], 11)
+
     def test_cpu_spec_parser(self):
         self.assertEqual(MOD._parse_cpu_spec(['AMD EPYC-Milan Processor 4 Virtual Core']), ('AMD EPYC-Milan', 4))
         self.assertEqual(
@@ -952,6 +997,54 @@ def _json_handler(payload):
 
 
 class HttpEndpointsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_quota_refresh_keeps_live_screen_responsive(self):
+        mon = object.__new__(MOD.Monitor)
+        mon.connected = True
+        mon.touch = lambda **kw: None
+        mon._has_configured_nezha = lambda: True
+        mon._reload_traffic_config = lambda **kw: False
+        mon._traffic_cfg_dirty = False
+        mon._traffic_to_str = None
+        mon._traffic_task = None
+        mon.traffic_checked = time.monotonic() - 31
+        future = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=2)
+        mon.traffic = {'available': True, 'to': future.isoformat(), 'used_bytes': 1}
+        mon.snapshot = lambda: mon.traffic['used_bytes']
+        release, started = asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def warm():
+            pass
+
+        async def refresh():
+            calls.append(1)
+            started.set()
+            await release.wait()
+            mon.traffic['used_bytes'] += 1
+            mon.traffic_checked = time.monotonic()
+
+        mon._warm_local_links_async = warm
+        mon.refresh_traffic = refresh
+        screen = asyncio.create_task(mon._wake_and_snapshot())
+        await asyncio.wait_for(started.wait(), 2)
+        second = asyncio.create_task(mon._wake_and_snapshot())
+        voice = asyncio.create_task(mon._wake_and_snapshot(wait_s=5))
+        for _ in range(12):
+            await asyncio.sleep(0)
+        ready = (screen.done(), second.done(), voice.done())
+        release.set()
+        replies = await asyncio.gather(screen, second, voice)
+        self.assertEqual(ready, (True, True, False))
+        self.assertEqual(replies, [1, 1, 2])
+        self.assertEqual(await mon._wake_and_snapshot(), 2)
+        self.assertEqual(len(calls), 1)
+        for reason in ('expired', 'changed', 'old'):
+            mon.traffic['to'] = (future - dt.timedelta(days=1) if reason == 'expired' else future).isoformat()
+            mon._traffic_cfg_dirty = reason == 'changed'
+            mon.traffic_checked = time.monotonic() - (300 if reason == 'old' else 1)
+            expected = mon.traffic['used_bytes'] + 1
+            self.assertEqual(await mon._wake_and_snapshot(), expected, reason)
+
     async def test_server_latency_badge_cors_and_voice_endpoints(self):
         upstream_app = web.Application()
         upstream_app.router.add_get('/service', _json_handler(SAMPLE_SVC))

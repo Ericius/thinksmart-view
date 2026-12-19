@@ -292,6 +292,7 @@ class TestPass5PerformanceAndUx(unittest.TestCase):
         self.assertIn("def _trim_tutor_heap_throttled(", tut_src)
 
         tut_mod = _load_module("ts_tut_r25", tut_p)
+        tut_mod.SHARE_DIR = _resolve('/usr/local/share/thinksmart-tutor/index.html', 'tutor/web/index.html').parent
         eng = tut_mod.TutorEngine()
         sess = eng._new_session_record("Test", "1+1=?", "fast", "screen")
         sid = sess["id"]

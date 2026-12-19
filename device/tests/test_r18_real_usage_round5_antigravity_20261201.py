@@ -253,7 +253,9 @@ class TestRound5RealUsageFixes(unittest.TestCase):
             stopped_rings.append(True)
             wcli.ring = None
 
-        async def _fake_end():
+        async def _fake_end(reason):
+            self.assertEqual(reason, 'power_off')
+            self.assertIsNone(wcli.ring)
             wcli.hub.connected = False
 
         async def _fake_halt(*_a):
@@ -264,6 +266,7 @@ class TestRound5RealUsageFixes(unittest.TestCase):
         wcli._halt = _fake_halt
         asyncio.run(wcli.power_off())
         self.assertEqual(stopped_rings, [True])
+        self.assertFalse(wcli.hub.connected)
 
     def test_02_volume_key_repeat_coalescing_bt_ducking_and_wake_verify(self):
         _ensure_client_importable()

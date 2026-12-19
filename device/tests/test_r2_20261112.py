@@ -258,6 +258,7 @@ class HttpR2Tests(unittest.TestCase):
 def engine(volume=40):
     e = object.__new__(Q.QQMusicEngine)
     e._lock = threading.Lock()
+    e._gen, e._proc, e._pacat = 0, None, None
     e.queue, e.index, e.playing, e.paused = [], 0, False, False
     e.alarm_ringing, e.ducked = False, False
     e.sleep_mode, e.sleep_deadline, e.sleep_total, e.sleep_tracks_left = None, 0.0, 0, 0
@@ -335,7 +336,8 @@ class MusicR2Tests(unittest.TestCase):
         e._wake['end'] = time.monotonic() - 1                   # its end: the sound off, the volume from before
         e.sleep_wake_tick()
         self.assertIsNone(e._wake)
-        self.assertEqual(e.calls[-2:], [('ambient', 'off', None), ('volume', 45)])
+        self.assertEqual((e.ambient_preset, e._gen), (None, 1))
+        self.assertEqual(e.calls[-1], ('volume', 45))
         e.calls.clear()
         started(e, t0 + 60)                                      # once a morning
         self.assertEqual(e.calls, [])
@@ -349,7 +351,7 @@ class MusicR2Tests(unittest.TestCase):
         e.sleep_wake_tick()
         e._wake['end'] = time.monotonic() - 1
         e.sleep_wake_tick()
-        self.assertEqual((e.calls[-1], e.volume), (('ambient', 'off', None), 60))
+        self.assertEqual((e.ambient_preset, e._gen, e.volume), (None, 1, 60))
 
     def test_a_touch_or_the_switch_stops_it(self):
         e = engine(volume=45)
@@ -364,7 +366,8 @@ class MusicR2Tests(unittest.TestCase):
         e._wake['end'] = time.monotonic() - 0.1
         e.sleep_wake_tick()
         self.assertIsNone(e._wake)
-        self.assertEqual(e.calls[-2:], [('ambient', 'off', None), ('volume', 45)])
+        self.assertEqual((e.ambient_preset, e._gen), (None, 1))
+        self.assertEqual(e.calls[-1], ('volume', 45))
         s2 = engine(volume=45)
         s2._sleep_state = {'last_started': int(at(2026, 11, 12, 21, 30))}
         started(s2, at(2026, 11, 13, 6, 30) + 5)

@@ -10434,7 +10434,7 @@ def _backup_specs() -> list[dict]:
          'src': QW_CFG_DIR / 'jwt.json', 'target': QW_CFG_DIR / 'jwt.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'home/qweather_ed25519_private.pem', 'module': 'home', 'label': '和风天气 Ed25519 私钥',
          'src': QW_CFG_DIR / 'ed25519-private.pem', 'target': QW_CFG_DIR / 'ed25519-private.pem', 'mode': 0o600, 'kind': 'raw', 'scopes': ('full',)},
-        {'arc': 'qqmusic/session.json', 'module': 'qqmusic', 'label': 'QQ 音乐登录态',
+        {'arc': 'qqmusic/session.json', 'module': 'qqmusic', 'label': 'QQ 音乐播放队列与进度',
          'src': QQ_CFG_DIR / 'session.json', 'target': QQ_CFG_DIR / 'session.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'study/secret', 'module': 'study', 'label': '学习伴学密封密钥',
          'src': STUDY_STATE / 'secret', 'target': STUDY_STATE / 'secret', 'mode': 0o600, 'kind': 'raw', 'scopes': ('full',)},

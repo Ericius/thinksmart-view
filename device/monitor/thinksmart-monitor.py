@@ -84,6 +84,7 @@ _DEFAULT_SERVER_SERVICE_UPSTREAM = SERVER_SERVICE_UPSTREAM
 # status page is actually polling /api/state; it closes after this many seconds without a viewer.
 VIEW_IDLE = float(os.environ.get('MONITOR_VIEW_IDLE', '90'))
 FIRST_DATA_WAIT = 3.0  # a page opened while idle waits this long for fresh data instead of flashing "disconnected"
+TRAFFIC_REFRESH_INTERVAL = 30.0
 VOICE_DATA_WAIT = 6.0  # cold voice queries wait slightly longer so first ask gets live numbers
 VOICE_VIEW_LEASE = 15.0  # short WS lease when woken solely by voice query
 IDLE_PROBE_INITIAL = 45.0
@@ -1651,11 +1652,10 @@ class Monitor:
             if isinstance(raw, dict):
                 entries = raw.get('servers') if isinstance(raw.get('servers'), dict) else raw
                 for k, v in entries.items():
+                    if not isinstance(v, dict) or not isinstance(v.get('from'), str) or not isinstance(v.get('to'), str):
+                        continue
                     try:
                         sid = int(k)
-                    except (TypeError, ValueError):
-                        continue
-                    if isinstance(v, dict) and isinstance(v.get('from'), str) and isinstance(v.get('to'), str):
                         self._traffic_ledger[str(sid)] = {
                             'from': v['from'][:40],
                             'to': v['to'][:40],
@@ -1664,8 +1664,13 @@ class Monitor:
                             'last_in': max(0, int(v.get('last_in') or 0)),
                             'last_out': max(0, int(v.get('last_out') or 0)),
                             'complete': bool(v.get('complete')),
-                            'updated_at': float(v.get('updated_at') or 0.0),
+                            'updated_at': number(v.get('updated_at')),
+                            'last_active': number(v.get('last_active')),
+                            'last_uptime': number(v.get('last_uptime')),
                         }
+                    except (TypeError, ValueError, OverflowError):
+                        # One damaged entry must not reset other servers' usage.
+                        continue
 
     def _reload_traffic_ledger_if_changed(self):
         ledger_path = getattr(self, '_ledger_path', None)
@@ -2235,7 +2240,7 @@ class Monitor:
             cur_in = int(round(max(0.0, number(srv.get('net_in_transfer')))))
             cur_out = int(round(max(0.0, number(srv.get('net_out_transfer')))))
             uptime_s = max(0.0, number(srv.get('uptime')))
-            if cur_in == 0 and cur_out == 0 and uptime_s == 0 and number(srv.get('mem_used')) == 0:
+            if cur_in == 0 and cur_out == 0 and uptime_s == 0:
                 continue
             start_dt, end_dt = compute_billing_cycle(rday, now_dt)
             start_iso, end_iso = start_dt.isoformat(), end_dt.isoformat()
@@ -2250,6 +2255,26 @@ class Monitor:
 
             sid_key = str(sid)
             rec = self._traffic_ledger.get(sid_key)
+            reported = number(srv.get('last_active'))
+            if rec is not None:
+                last_report = number(rec.get('last_active'))
+                if reported and reported < last_report:
+                    continue
+                prev_in = int(rec.get('last_in') or 0)
+                prev_out = int(rec.get('last_out') or 0)
+                prev_at = number(rec.get('updated_at'))
+                prev_uptime = number(rec.get('last_uptime'))
+                gap = reported - last_report if reported and last_report else (now_wall - prev_at if prev_at else 0)
+                # A new boot resets both counters. One direction may already
+                # exceed its old reading by the time the next sample arrives.
+                rebooted = 0 < uptime_s <= gap + 180 and (
+                    uptime_s + 2 < gap or uptime_s + 2 < prev_uptime
+                    or (not prev_uptime and cur_in < prev_in and cur_out < prev_out)
+                )
+                # A partial state is normalized to zero. Keep the last good
+                # pair for the next delta, including across a billing boundary.
+                if not rebooted and ((not cur_in and prev_in) or (not cur_out and prev_out)):
+                    continue
             booted_in_cycle = uptime_s > 0 and (now_wall - uptime_s) >= start_ts
             if rec is None:
                 acc_in = cur_in if booted_in_cycle else 0
@@ -2266,9 +2291,6 @@ class Monitor:
                 self._ledger_dirty = True
                 save_now = True
             elif not _same_iso_instant(rec.get('from'), start_iso):
-                prev_in = int(rec.get('last_in') or 0)
-                prev_out = int(rec.get('last_out') or 0)
-                prev_at = float(rec.get('updated_at') or 0.0)
                 near_boundary = prev_at > 0 and 0 <= (start_ts - prev_at) <= 7200 and 0 <= (now_wall - start_ts) <= 7200
                 if booted_in_cycle:
                     acc_in, acc_out = cur_in, cur_out
@@ -2295,35 +2317,30 @@ class Monitor:
                 self._ledger_dirty = True
                 save_now = True
             else:
-                prev_in = int(rec.get('last_in') or 0)
-                prev_out = int(rec.get('last_out') or 0)
-                prev_at = float(rec.get('updated_at') or 0.0)
-                actually_rebooted = (uptime_s <= 300) or (prev_at > 0 and now_wall > prev_at and uptime_s <= (now_wall - prev_at) + 180)
-                rebooted = False
-                if cur_in >= prev_in:
-                    d_in, new_last_in = cur_in - prev_in, cur_in
-                elif not actually_rebooted:
-                    d_in, new_last_in = 0, (prev_in if (prev_in - cur_in) < 65536 else cur_in)
+                if rebooted:
+                    d_in, d_out = cur_in, cur_out
                 else:
-                    d_in, new_last_in = cur_in, cur_in
-                    rebooted = True
-                if cur_out >= prev_out:
-                    d_out, new_last_out = cur_out - prev_out, cur_out
-                elif not actually_rebooted:
-                    d_out, new_last_out = 0, (prev_out if (prev_out - cur_out) < 65536 else cur_out)
-                else:
-                    d_out, new_last_out = cur_out, cur_out
-                    rebooted = True
+                    # Ignore small counter jitter, but rebase after interface changes.
+                    if 0 < prev_in - cur_in < 65536:
+                        cur_in = prev_in
+                    if 0 < prev_out - cur_out < 65536:
+                        cur_out = prev_out
+                    d_in, d_out = max(0, cur_in - prev_in), max(0, cur_out - prev_out)
                 rec['acc_in'] = int(rec.get('acc_in') or 0) + d_in
                 rec['acc_out'] = int(rec.get('acc_out') or 0) + d_out
-                rec['last_in'] = new_last_in
-                rec['last_out'] = new_last_out
+                rec['last_in'] = cur_in
+                rec['last_out'] = cur_out
                 rec['updated_at'] = round(now_wall, 1)
                 if rebooted:
                     self._ledger_dirty = True
                     save_now = True
-                elif d_in > 0 or d_out > 0:
+                elif cur_in != prev_in or cur_out != prev_out:
                     self._ledger_dirty = True
+            saved = self._traffic_ledger[sid_key]
+            if reported:
+                saved['last_active'] = reported
+            if uptime_s:
+                saved['last_uptime'] = uptime_s
 
         now_m = time.monotonic()
         flush_interval = 60.0 if self.viewed_recently() else 3600.0
@@ -2597,6 +2614,9 @@ class Monitor:
             ):
                 return
             if cfg_changed:
+                self.traffic = None
+                self.traffic_checked = None
+                self.extra_traffic = {}
                 self._last_valid_traffic = None
                 self._last_valid_traffic_mono = 0.0
                 self._last_valid_extra_traffic = {}
@@ -2604,7 +2624,7 @@ class Monitor:
             expired = (self.traffic and self.traffic.get('available') and
                        self._traffic_to_epoch(self.traffic['to']) <= time.time())
             fail_ttls = (3.5, 3.5, 7.0, 15.0, 30.0)
-            ttl = 30.0 if (self.traffic and self.traffic.get('available')) else fail_ttls[min(self._traffic_failures, len(fail_ttls) - 1)]
+            ttl = TRAFFIC_REFRESH_INTERVAL if (self.traffic and self.traffic.get('available')) else fail_ttls[min(self._traffic_failures, len(fail_ttls) - 1)]
             if not cfg_changed and not expired and self.traffic_checked is not None and time.monotonic() - self.traffic_checked < ttl:
                 return
             quota_sid = self.traffic_config.get('server_id', 3)
@@ -2659,11 +2679,23 @@ class Monitor:
                 self.traffic_checked = time.monotonic()
                 self._traffic_seq += 1
 
-    async def _ensure_traffic_wait(self, timeout_s: float):
+    async def _ensure_traffic_wait(self, timeout_s: float, *, live_screen: bool = False):
+        # A slow monthly quota request should not stall live speed and CPU
+        # readings. Cold starts, voice queries and rollover still wait.
+        background = False
+        if live_screen and self.traffic and self.traffic.get('available') and self.traffic_checked is not None:
+            self._reload_traffic_config()
+            age = time.monotonic() - self.traffic_checked
+            if not self._traffic_cfg_dirty and self._traffic_to_epoch(self.traffic['to']) > time.time():
+                if age < TRAFFIC_REFRESH_INTERVAL:
+                    return
+                background = age < 2 * TRAFFIC_REFRESH_INTERVAL
         if self._traffic_task is None or self._traffic_task.done():
             t = asyncio.create_task(self.refresh_traffic())
             t.add_done_callback(lambda fut: not fut.cancelled() and fut.exception())
             self._traffic_task = t
+        if background:
+            return
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(asyncio.shield(self._traffic_task), timeout=timeout_s)
 
@@ -3167,7 +3199,8 @@ class Monitor:
                     await asyncio.wait_for(self.fresh.wait(), eff_wait)
             await asyncio.gather(_wait_fresh(), self._ensure_traffic_wait(t_wait), self._warm_local_links_async())
         else:
-            await asyncio.gather(self._ensure_traffic_wait(t_wait), self._warm_local_links_async())
+            await asyncio.gather(self._ensure_traffic_wait(t_wait, live_screen=wait_s is None),
+                                 self._warm_local_links_async())
         return self.snapshot()
 
     def app(self):

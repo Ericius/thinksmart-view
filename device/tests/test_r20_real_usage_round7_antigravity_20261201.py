@@ -394,7 +394,7 @@ class Round7RealUsageTests(unittest.TestCase):
 
         parent_p = _resolve_file("/usr/local/share/thinksmart-study/parent.html", "study/web/parent.html")
         parent_html = parent_p.read_text(encoding="utf-8")
-        self.assertIn("state = fresh; today = state.today;\n    syncPollTimer();", parent_html)
+        self.assertIn("state = fresh; today = state.today; useTz(state.tz);\n    syncPollTimer();", parent_html)
         self.assertIn("if (cw > 0 && wasZero) { refresh(false); syncPollTimer(); }", parent_html)
 
     def test_05_mac_companion_tts_inflight_background_and_stream_httperror(self):

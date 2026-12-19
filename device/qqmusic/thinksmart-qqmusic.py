@@ -5186,7 +5186,7 @@ class QQMusicEngine:
             self._session_disk_sig = cur_sig
             return False
         if getattr(self, 'playing', False) and not getattr(self, 'paused', False):
-            self._session_disk_sig = cur_sig
+            # Leave the restored queue pending until playback can yield.
             return False
         if getattr(self, 'playing', False) and getattr(self, 'paused', False) and not getattr(self, 'ambient_preset', None):
             self._stop_proc_locked()
@@ -5215,7 +5215,16 @@ class QQMusicEngine:
             queue_only = data.get('queue_only') is True and data.get('playing') is False
             if (data.get('playing') or queue_only) and isinstance(q, list) and q:
                 cleaned_q = []
-                for x in q[:200]:
+                raw_idx = data.get('index', 0)
+                try:
+                    selected = -1 if isinstance(raw_idx, bool) else int(raw_idx)
+                except (TypeError, ValueError, OverflowError):
+                    selected = -1
+                # A retired station can disappear from an earlier slot. Map
+                # the saved selection while filtering, before applying progress.
+                kept_before = 0
+                selected_kept = False
+                for original_idx, x in enumerate(q[:200]):
                     if not isinstance(x, dict):
                         continue
                     d = dict(x)
@@ -5232,15 +5241,14 @@ class QQMusicEngine:
                         d['cover'] = st_r['cover']
                     if not d.get('thumb') and d.get('cover'):
                         d['thumb'] = d['cover']
+                    if original_idx < selected:
+                        kept_before += 1
+                    elif original_idx == selected:
+                        selected_kept = True
                     cleaned_q.append(d)
                 self.queue = cleaned_q
                 if self.queue:
-                    raw_idx = data.get('index')
-                    try:
-                        idx_val = 0 if isinstance(raw_idx, bool) or raw_idx is None else int(raw_idx)
-                    except (TypeError, ValueError, OverflowError):
-                        idx_val = 0
-                    self.index = max(0, min(idx_val, len(self.queue) - 1))
+                    self.index = min(kept_before, len(self.queue) - 1)
                     if self.queue[self.index].get('radio_id') and self.play_mode in ('shuffle', 'single'):
                         self.play_mode = 'loop'
                     raw_eb = data.get('elapsed_base')
@@ -5251,7 +5259,7 @@ class QQMusicEngine:
                     self.elapsed_base = eb_val if math.isfinite(eb_val) and eb_val >= 0.0 else 0.0
                     lyr = data.get('lyrics')
                     self.lyrics = [x for x in lyr[:300] if isinstance(x, dict)] if isinstance(lyr, list) else []
-                    if queue_only:
+                    if queue_only or not selected_kept:
                         self.elapsed_base = 0.0
                         self.lyrics = []
                     self.playing = not queue_only
@@ -5330,6 +5338,12 @@ class QQMusicEngine:
             with self._lock:
                 if getattr(self, '_shutting_down', False):
                     return
+                # An admin restore may land before the next status poll, or
+                # during a deferred save. Never replace a queue we haven't read.
+                expected = getattr(self, '_session_disk_sig', None)
+                if expected is not None and _file_disk_sig(SESSION_PATH) != expected:
+                    self._sess_sig_checked_mono = 0.0
+                    return
                 if self._snapshot_radio_progress_locked() or self._radio_prog_dirty:
                     flush_rp = True
                 playing = bool(self.playing and self.queue)
@@ -5390,11 +5404,13 @@ class QQMusicEngine:
                 st1 = os.lstat(tmp)
                 if not stat.S_ISREG(st1.st_mode) or (st1.st_dev, st1.st_ino) != (st0.st_dev, st0.st_ino) or SESSION_PATH.is_symlink():
                     raise OSError('Session temp file changed unexpectedly')
-                _LAST_SESSION_WRITE_SIG = _file_disk_sig(tmp)
+                if expected is not None and _file_disk_sig(SESSION_PATH) != expected:
+                    with self._lock:
+                        self._sess_sig_checked_mono = 0.0
+                    return
+                new_sig = (st1.st_ino, st1.st_mtime_ns, st1.st_size)
                 os.replace(tmp, SESSION_PATH)
-                new_sig = _file_disk_sig(SESSION_PATH)
-                if new_sig:
-                    _LAST_SESSION_WRITE_SIG = new_sig
+                _LAST_SESSION_WRITE_SIG = new_sig
                 with self._lock:
                     if hasattr(self, '_session_disk_sig'):
                         self._session_disk_sig = new_sig

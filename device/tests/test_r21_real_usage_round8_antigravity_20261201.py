@@ -277,7 +277,9 @@ class Round8RealUsageRegressionTest(unittest.TestCase):
             "/opt/thinksmart/client/1.0.0-self/thinksmart_client/app.py",
             "xiaozhi-client/thinksmart_client/app.py",
         ).read_text(encoding="utf-8")
-        self.assertIn("self.events.publish('display', self.display.snapshot())", app_py)
+        self.assertIn("snap = dict(self.display.snapshot())", app_py)
+        self.assertIn("snap.update(level=clamped, auto=False)", app_py)
+        self.assertIn("self.events.publish('display', snap)", app_py)
 
     def test_02_hub_restart_idle_ws_play_music_480_and_dsml_scope(self):
         from core.utils.tool_markup import ToolMarkupFilter
@@ -507,7 +509,7 @@ class Round8RealUsageRegressionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td_p = pathlib.Path(td)
             qq_path = _resolve_file("/usr/local/bin/thinksmart-qqmusic.py", "qqmusic/thinksmart-qqmusic.py")
-            with mock.patch.dict(os.environ, {"QQMUSIC_CONFIG_DIR": str(td_p)}):
+            with mock.patch.dict(os.environ, {"QQMUSIC_CFG_DIR": str(td_p)}):
                 qq = _load_mod("ts_qq_r21", qq_path)
                 qq.CONFIG_PATH = td_p / "config.json"
                 qq.SLEEP_STATE_PATH = td_p / "sleep.json"
@@ -566,7 +568,8 @@ class Round8RealUsageRegressionTest(unittest.TestCase):
                 self.assertEqual(saved_slp["sleep_volume"], 22)
 
                 # Shutdown _save_session_locked must NOT overwrite restored session.json with stale OldSong
-                eng._save_session_locked()
+                with qq._SESSION_LOCK:
+                    eng._save_session_locked(keep_stopped_queue=True)
                 saved_sess = json.loads(qq.SESSION_PATH.read_text(encoding="utf-8"))
                 self.assertEqual(saved_sess["queue"][0]["mid"], "new002")
                 st_pub = eng.status(lite=False)

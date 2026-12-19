@@ -226,6 +226,7 @@ class TestQqMusicR83(unittest.TestCase):
             open = staticmethod(fake_bili_open)
 
         with mock.patch.object(self.qq.urllib.request, 'build_opener', return_value=_Opener()), \
+             mock.patch.object(self.qq, '_has_only_global_ips', return_value=True), \
              mock.patch.object(self.qq, '_is_safe_stream_url', return_value=True):
             fb = self.qq.resolve_hires_fallback("晴天's", title_hint="晴天's", artist_hint='周杰伦')
         self.assertIsNotNone(fb)
@@ -233,7 +234,7 @@ class TestQqMusicR83(unittest.TestCase):
 
     def test_qq_html_r83_guards(self):
         html = _p('/usr/local/share/thinksmart-qqmusic/index.html').read_text('utf-8')
-        self.assertIn('const seekHold = seekDragging || seekPumping || pendingSeekSec !== null || monoNow() < seekOptimisticUntil;', html)
+        self.assertIn('const seekHold = seekDragging || seekPumping || seekInFlight || pendingSeekSec !== null || monoNow() < seekOptimisticUntil;', html)
         self.assertIn('window.tsStopPortraitScroll()', html)
         self.assertIn('const qrStartedAt = monoNow();', html)
         self.assertIn('TAB_TITLES[st.open_ui_tab]', html)
