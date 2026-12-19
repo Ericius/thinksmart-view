@@ -283,6 +283,16 @@ The USB-C port on the device supplies little power, not enough for a camera with
 
 </details>
 
+<details>
+<summary><b>My iPhone can't find the device, or mirroring stays black. What now?</b></summary>
+
+The AirPlay switch is under Settings → Sound on the screen, and on the Device page of the admin site. Since 1.2.1 it is no longer in the plugin center.
+
+- The device is not in the list: turn the switch on, and put the phone and the device on the same Wi-Fi (not a guest network).
+- Mirroring stays black: since iOS 27, some iPhones want a receiver that supports H.265. The device notices this and switches by itself; tap Screen Mirroring on the phone once more.
+
+</details>
+
 ## Privacy and security
 
 - **No passwords or keys in this repository**: they are created and stored only on your device

@@ -475,7 +475,7 @@ proxy-groups:
                 m_plg.assert_not_called()
                 self.assertEqual(dummy._airplay_pref, False)
                 self.assertEqual(dummy.cfg.get('airplay'), False)
-                self.assertEqual(saved, [{'airplay': False}])
+                self.assertEqual(saved, [{'airplay': False, 'airplay_pref_v': 2}])  # r93: new-switch choices carry the marker
 
             # _init_airplay reconciles solely against _airplay_pref (sound config), not plugins
             dummy._airplay_pref = True

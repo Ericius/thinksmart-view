@@ -6181,6 +6181,7 @@ class Admin:
                                             snap['device']['airplay_detail'] = {
                                                 'available': bool(ap_o.get('available', True)),
                                                 'enabled': ap_en_live,
+                                                'running': bool(ap_o.get('running', ap_en_live)),
                                                 'mirroring': bool(ap_o.get('mirroring')),
                                                 'streaming': bool(ap_o.get('streaming')),
                                                 'name': str(ap_o.get('name') or 'ThinkSmart')[:40],
@@ -9059,9 +9060,13 @@ class Admin:
                 ) as resp:
                     await resp.read()
 
-        ap_persist = has_ap
+        # 2026-12-19 Claude：以前只要配置里还没有 airplay（或和勾选不同）就照勾选去开关 AirPlay，
+        # 而勾选框跟的是「此刻是否在运行」，改铃声、息屏时顺手一保存就可能把 AirPlay 关掉并写进配置。
+        # 现在只有用户真的改了这个勾选（页面带 force_airplay）才去切换和保存。
+        ap_changed = has_ap and bool(d.get('force_airplay'))
+        ap_persist = ap_changed
         ap_warn = ''
-        if has_ap and (prev_ap is None or ap_en != prev_ap or d.get('force_airplay')):
+        if ap_changed:
             try:
                 async with self.sess.post(
                     CLIENT_API + '/api/airplay',
@@ -9093,6 +9098,7 @@ class Admin:
                 }
                 if ap_persist:
                     patch['airplay'] = ap_en
+                    patch['airplay_pref_v'] = 2
                 if not auto_b:
                     patch['brightness'] = b_lvl
                 write_client_cfg_patch(patch)
@@ -11208,7 +11214,8 @@ async def _backup_import_ep(self, request):
                         cli_sync.append(('/api/screen-off', {'enabled': bool(so_d.get('enabled', True)), 'minutes': so_m}, 2.0))
                 if isinstance(cc.get('bluetooth'), bool):
                     cli_sync.append(('/api/bluetooth', {'enabled': cc['bluetooth']}, 4.0))
-                if isinstance(cc.get('airplay'), bool):
+                if isinstance(cc.get('airplay'), bool) and cc.get('airplay_pref_v') == 2:
+                    # 只同步新开关写下的选择；旧备份里不带标记的 airplay 交给客户端启动时按规则迁移
                     cli_sync.append(('/api/airplay', {'enabled': cc['airplay']}, 18.0))
                 if (
                     not restored_auto_bright

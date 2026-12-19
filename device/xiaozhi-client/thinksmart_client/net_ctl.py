@@ -582,7 +582,7 @@ def airplay_status_sync(force: bool = False) -> dict:
             props = dict(ln.split('=', 1) for ln in (r_show.stdout or '').splitlines() if '=' in ln)
             if r_show.returncode == 0 and 'ActiveState' in props and 'UnitFileState' in props:
                 active = props['ActiveState'] == 'active'
-                unit_enabled = active or (props['UnitFileState'] not in ('disabled', 'masked', 'not-found', ''))
+                unit_enabled = active or (props['UnitFileState'] not in ('disabled', 'masked', 'masked-runtime', 'not-found', ''))
                 query_ok = True
             else:
                 r_act = subprocess.run(
@@ -595,7 +595,7 @@ def airplay_status_sync(force: bool = False) -> dict:
                     capture_output=True, text=True, timeout=3, env=env,
                 )
                 en_txt = (r_en.stdout or '').strip()
-                unit_enabled = active or (bool(en_txt) and en_txt not in ('disabled', 'masked', 'not-found'))
+                unit_enabled = active or (bool(en_txt) and en_txt not in ('disabled', 'masked', 'masked-runtime', 'not-found'))
                 query_ok = True
         except (OSError, subprocess.SubprocessError):
             query_ok = False
@@ -607,10 +607,13 @@ def airplay_status_sync(force: bool = False) -> dict:
                 _AIRPLAY_MEMO['unit_enabled'] = unit_enabled
     mirroring = os.path.exists(os.path.join(rt, 'uxplay-mirroring-active'))
     streaming = os.path.exists(os.path.join(rt, 'uxplay-audio-active'))
+    # 2026-12-19 Claude：enabled 以前等于「此刻在运行」，服务重启那 3 秒、或被人 stop 了，设置页和后台都显示「已关闭」，
+    # 后台表单顺手一保存就把关闭写进配置。现在 enabled 是开关本身（开机自启或正在运行），running 才是运行状态。
     return {
         'ok': bool(query_ok or not available),
         'available': available,
-        'enabled': active,
+        'enabled': unit_enabled,
+        'running': active,
         'unit_enabled': unit_enabled,
         'mirroring': active and mirroring,
         'streaming': active and streaming,

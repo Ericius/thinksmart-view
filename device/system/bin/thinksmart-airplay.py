@@ -456,7 +456,7 @@ def apply_system_tuning() -> None:
         log(f"system tuning warning: {exc}")
 
 
-def set_hardware_turbo(active: bool, uxplay_pid: int = 0) -> None:
+def set_hardware_turbo(active: bool, uxplay_pid: int = 0, timeout: float = 3) -> None:
     mode = "on" if active else "off"
     args = ["/usr/bin/sudo", "-n", AIRPLAY_TUNE_BIN, "turbo", mode]
     if active and uxplay_pid > 0:
@@ -467,7 +467,7 @@ def set_hardware_turbo(active: bool, uxplay_pid: int = 0) -> None:
             check=False,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=3,
+            timeout=timeout,
         )
         if r.returncode == 0:
             gov = "performance" if active else "schedutil"
@@ -477,6 +477,53 @@ def set_hardware_turbo(active: bool, uxplay_pid: int = 0) -> None:
             log(f"hardware turbo helper ({mode}) returned {r.returncode}")
     except Exception as exc:
         log(f"failed to set hardware turbo ({active}): {exc}")
+
+
+# 2026-12-19 Claude：turbo 助手要逐个扫 /proc，8 寸上关一次要 3 秒多。以前在读 uxplay 输出的线程里同步跑、
+# 3 秒超时只杀掉 sudo，剩下的脚本在后台接着改优先级，开关前后两次还会交错，投屏结束后小智可能一直被压在 CPU7。
+# 现在交给一个后台线程按顺序跑完，只执行最后一次请求，读输出的线程不再卡住。
+_turbo_cv = threading.Condition()
+_turbo_want: tuple[bool, int] | None = None
+_turbo_busy = False
+_turbo_thread: threading.Thread | None = None
+TURBO_HELPER_TIMEOUT = 30.0
+
+
+def _turbo_worker() -> None:
+    global _turbo_want, _turbo_busy
+    while True:
+        with _turbo_cv:
+            while _turbo_want is None:
+                _turbo_cv.wait()
+            want, _turbo_want = _turbo_want, None
+            _turbo_busy = True
+        try:
+            set_hardware_turbo(want[0], want[1], timeout=TURBO_HELPER_TIMEOUT)
+        finally:
+            with _turbo_cv:
+                _turbo_busy = False
+                _turbo_cv.notify_all()
+
+
+def request_hardware_turbo(active: bool, uxplay_pid: int = 0) -> None:
+    global _turbo_want, _turbo_thread
+    with _turbo_cv:
+        _turbo_want = (bool(active), int(uxplay_pid or 0))
+        if _turbo_thread is None or not _turbo_thread.is_alive():
+            _turbo_thread = threading.Thread(target=_turbo_worker, daemon=True, name="hw-turbo")
+            _turbo_thread.start()
+        _turbo_cv.notify_all()
+
+
+def flush_hardware_turbo(timeout: float = 8.0) -> bool:
+    deadline = time.monotonic() + max(0.0, timeout)
+    with _turbo_cv:
+        while _turbo_want is not None or _turbo_busy:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            _turbo_cv.wait(left)
+    return True
 
 
 def boost_process_priority(pid: int) -> None:
@@ -650,10 +697,115 @@ def get_airplay_name() -> str:
     return "ThinkSmart"
 
 
-def build_cmd() -> list[str]:
+# 2026-12-19 Claude：iOS 27 起有的 iPhone 要接收端在 AirPlay features 里声明 bit 42（SupportsScreenMultiCodec，
+# 即 uxplay 的 -h265）才发画面；不声明时 uxplay 打出 "received type 0x01 packet with no payload … bit 42 …"，
+# 屏幕一直不出图（上游 FDH2/UxPlay#535）。看到这句就记下来、改用 -h265 重启，手机上再点一次屏幕镜像即可。
+# config.json 的 airplay_h265（true/false）可手动强制；没设时按自动记录。
+AIRPLAY_STATE_PATH = Path(os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")) / "thinksmart-airplay.json"
+H265_HINTS = ("SupportsScreenMultiCodec", "received type 0x01 packet with no payload")
+
+
+def _read_client_cfg() -> dict:
+    try:
+        if os.path.isfile(CLIENT_CFG_PATH) and not os.path.islink(CLIENT_CFG_PATH):
+            with open(CLIENT_CFG_PATH, "r", encoding="utf-8") as fh:
+                cfg = json.load(fh)
+            if isinstance(cfg, dict):
+                return cfg
+    except Exception:
+        pass
+    return {}
+
+
+def h265_mode() -> bool:
+    forced = _read_client_cfg().get("airplay_h265")
+    if isinstance(forced, bool):
+        return forced
+    try:
+        with open(AIRPLAY_STATE_PATH, "r", encoding="utf-8") as fh:
+            st = json.load(fh)
+        return isinstance(st, dict) and st.get("h265") is True
+    except Exception:
+        return False
+
+
+def remember_h265() -> bool:
+    try:
+        AIRPLAY_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = AIRPLAY_STATE_PATH.with_name(AIRPLAY_STATE_PATH.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"h265": True, "since": int(time.time())}, fh)
+        os.replace(tmp, AIRPLAY_STATE_PATH)
+        return True
+    except Exception as exc:
+        log(f"could not save the H.265 switch: {exc}")
+        return False
+
+
+def needs_h265(line: str) -> bool:
+    return any(h in line for h in H265_HINTS)
+
+
+# 2026-12-19 Claude：/usr/local/bin/uxplay（1.74）缺失时会退回 apt 装的 /usr/bin/uxplay 1.68，
+# 它不认识 -srgb / -nofreeze，一启动就报未知参数退出，AirPlay 永远起不来。按 -h 列出的参数去掉不认识的。
+OPTIONAL_UXPLAY_FLAGS = {"-srgb": 1, "-nofreeze": 0, "-h265": 0, "-reset": 1, "-nohold": 0, "-taper": 0}
+_uxplay_opts_cache: dict[str, frozenset[str]] = {}
+
+
+def parse_uxplay_help(text: str) -> frozenset[str]:
+    out = set()
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith("-") and len(s) > 1 and s[1].isalnum():
+            out.add(s.split()[0].split("[")[0])
+    return frozenset(out)
+
+
+def uxplay_supported_options(binary: str) -> frozenset[str] | None:
+    try:
+        st = os.stat(binary)
+    except OSError:
+        return None
+    key = f"{binary}:{st.st_ino}:{st.st_mtime_ns}:{st.st_size}"
+    hit = _uxplay_opts_cache.get(key)
+    if hit is not None:
+        return hit
+    env = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}
+    try:
+        r = subprocess.run([binary, "-h"], capture_output=True, text=True, errors="replace", timeout=5, env=env)
+    except Exception:
+        return None
+    opts = parse_uxplay_help((r.stdout or "") + "\n" + (r.stderr or ""))
+    if len(opts) < 15 or "-n" not in opts:
+        return None
+    _uxplay_opts_cache.clear()
+    _uxplay_opts_cache[key] = opts
+    return opts
+
+
+def drop_unsupported_options(cmd: list[str], supported: frozenset[str] | None) -> list[str]:
+    if not supported:
+        return cmd
+    out: list[str] = []
+    i = 0
+    while i < len(cmd):
+        arg = cmd[i]
+        n_vals = OPTIONAL_UXPLAY_FLAGS.get(arg)
+        if n_vals is not None and arg not in supported:
+            i += 1 + n_vals
+            continue
+        out.append(arg)
+        i += 1
+    return out
+
+
+def build_cmd(h265: bool = False) -> list[str]:
     mac = get_deterministic_mac()
     name = get_airplay_name()
-    return [
+    # H.265 只能软解：单 slice 的流按 slice 分线程等于单线程，竖屏 592x1280 实测约 18 帧/秒；
+    # 按帧分 4 线程约 50 帧/秒，代价是多 2～3 帧延迟。只在 H.265 模式这样配，平时 H.264 保持原来的低延迟。
+    threads = "thread-type=frame max-threads=4" if h265 else "thread-type=slice max-threads=4"
+    cmd = [
         "/usr/bin/stdbuf", "-oL", "-eL",
         UXPLAY_BIN,
         "-n", name,
@@ -664,7 +816,7 @@ def build_cmd() -> list[str]:
         "-fps", "30",
         "-vsync", "40",
         "-vp", "h264parse config-interval=-1",
-        "-vd", "avdec_h264 thread-type=slice max-threads=4 output-corrupt=false discard-corrupted-frames=true qos=false",
+        "-vd", f"avdec_h264 {threads} output-corrupt=false discard-corrupted-frames=true qos=false",
         "-vc", (
             "queue max-size-buffers=6 max-size-bytes=0 max-size-time=0 ! "
             "videoflip name=autoflip ! "
@@ -679,6 +831,9 @@ def build_cmd() -> list[str]:
         "-nofreeze",
         "-reset", "9",
     ]
+    if h265:
+        cmd.append("-h265")
+    return drop_unsupported_options(cmd, uxplay_supported_options(UXPLAY_BIN))
 
 
 def _acquire_stdout_owner(proc: subprocess.Popen) -> None:
@@ -723,7 +878,7 @@ def main() -> int:
     MIRROR_FLAG_PATH.unlink(missing_ok=True)
     set_audio_active(False)
     set_webkit_paused(False)
-    set_hardware_turbo(False)
+    request_hardware_turbo(False)
 
     env = os.environ.copy()
     env["XDG_RUNTIME_DIR"] = str(RUNTIME_DIR)
@@ -747,14 +902,14 @@ def main() -> int:
         if turbo_active:
             if uxplay_pid > 0 and uxplay_pid != turbo_pid:
                 turbo_pid = uxplay_pid
-                set_hardware_turbo(True, uxplay_pid)
+                request_hardware_turbo(True, uxplay_pid)
             return
         turbo_active = True
         turbo_pid = uxplay_pid
         pause_conflicting_media(force=True)
         set_screen_hold(True)
         set_webkit_paused(True)
-        set_hardware_turbo(True, uxplay_pid)
+        request_hardware_turbo(True, uxplay_pid)
 
     def exit_mirror_turbo() -> None:
         nonlocal turbo_active, turbo_pid
@@ -766,7 +921,7 @@ def main() -> int:
         turbo_pid = 0
         set_screen_hold(False)
         set_webkit_paused(False)
-        set_hardware_turbo(False)
+        request_hardware_turbo(False)
 
     def handle_sig(signum, _frame):
         nonlocal shutting_down
@@ -787,9 +942,10 @@ def main() -> int:
     apply_system_tuning()
     tuned_ino = wayland_inode()
 
-    cmd = build_cmd()
+    cmd = build_cmd(h265_mode())
     log(f"deterministic AirPlay MAC: {cmd[cmd.index('-m') + 1]}")
     expected_restart = False
+    h265_runtime = False
 
     def mark_expected_restart() -> None:
         nonlocal expected_restart
@@ -812,7 +968,13 @@ def main() -> int:
             started_at = time.monotonic()
             expected_restart = False
             _yield_flag_path().unlink(missing_ok=True)
-            log(f"launching {UXPLAY_BIN} (Adreno 506 GPU viewport + ARM64 NEON + VSync 30fps)")
+            cfg_h265 = _read_client_cfg().get("airplay_h265")
+            h265_forced = isinstance(cfg_h265, bool)
+            cmd = build_cmd(cfg_h265 if h265_forced else (h265_runtime or h265_mode()))
+            h265_on = "-h265" in cmd
+            supported = uxplay_supported_options(UXPLAY_BIN)
+            can_h265 = not h265_forced and (supported is None or "-h265" in supported)
+            log(f"launching {UXPLAY_BIN} (Adreno 506 GPU viewport + ARM64 NEON + VSync 30fps{', H.265 on' if h265_on else ''})")
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -839,6 +1001,21 @@ def main() -> int:
                     line = raw_line.rstrip()
                     if _should_log_uxplay_line(line, last_meta):
                         print(line, flush=True)
+
+                    if not h265_on and can_h265 and needs_h265(line):
+                        expected_restart = True
+                        h265_runtime = True
+                        saved = remember_h265()
+                        log("client wants H.265 video (AirPlay features bit 42) -> restarting uxplay with -h265"
+                            + ("; saved for next time" if saved else "; could not save, this run only"))
+                        if audio_active:
+                            audio_active = False
+                            set_audio_active(False)
+                        if mirror_active:
+                            mirror_active = False
+                            exit_mirror_turbo()
+                        stop_proc(proc)
+                        break
 
                     if INTERCOM_FLAG_PATH.exists() and (mirror_active or audio_active):
                         expected_restart = True
@@ -952,6 +1129,7 @@ def main() -> int:
         set_audio_active(False)
         exit_mirror_turbo()
         set_webkit_paused(False)
+        flush_hardware_turbo(8.0)
 
     return 0
 

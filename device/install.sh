@@ -663,7 +663,8 @@ if [ -n "$RESTORE_ARCHIVE" ]; then
     /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data
 fi
 if [ -f /home/ubuntu/.config/thinksmart-client/config.json ] && [ -f /home/ubuntu/.config/systemd/user/thinksmart-airplay.service ]; then
-  AP_PREF="$(python3 -B -c 'import json; d=json.load(open("/home/ubuntu/.config/thinksmart-client/config.json")); v=d.get("airplay") if isinstance(d,dict) else None; print("true" if v is True else ("false" if v is False else ""))' 2>/dev/null || true)"
+  # 2026-12-19 Claude：只有新开关写下的关闭（带 airplay_pref_v=2）才在装机时关掉 AirPlay；旧版本留下的 false 不作数，交给客户端启动时迁移
+  AP_PREF="$(python3 -B -c 'import json; d=json.load(open("/home/ubuntu/.config/thinksmart-client/config.json")); d=d if isinstance(d,dict) else {}; v=d.get("airplay"); print("true" if v is True else ("false" if (v is False and d.get("airplay_pref_v")==2) else ""))' 2>/dev/null || true)"
   if [ "$AP_PREF" = "false" ]; then
     rm -f /home/ubuntu/.config/systemd/user/default.target.wants/thinksmart-airplay.service
   elif [ "$AP_PREF" = "true" ]; then

@@ -7819,6 +7819,8 @@ function renderSettings(j, keep) {
       ? '未检测到投屏组件（uxplay）'
       : (!apOn
         ? '已关闭 · 开启后苹果设备可无线投屏画面或隔空播放音频'
+        : apd.running === false
+        ? '已开启 · 投屏服务正在启动…'
         : (apd.mirroring
           ? `正在投屏画面 · 设备名「${devNm}」`
           : (apd.streaming
