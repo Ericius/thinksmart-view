@@ -44,8 +44,9 @@ class ToolboxTests(unittest.TestCase):
                   '.uc-k svg { width: 32px; height: 32px;',
                   '.tl-pane sub, .tl-pane sup { font-size: 15px; line-height: 0; }',
                   '.iv-row.hd { position: sticky; top: 0;',
-                  '#dock.dock-row.dock-8 .app[data-app="music"] { display: none; }'):
+                  '#dock.dock-row.dock-8 .app .an { font-size: 17px;'):
             self.assertIn(s, css)
+        self.assertNotIn('#dock.dock-row.dock-8 .app[data-app="music"] { display: none; }', css)
 
     def test_02_js_pins(self):
         js = self.js
@@ -120,7 +121,7 @@ class ToolboxTests(unittest.TestCase):
         if not HOME_PY.is_file():
             return
         py = HOME_PY.read_text('utf-8')
-        self.assertNotIn('_read_json', py)
+        self.assertNotRegex(py, r'\b_read_json\s*\(')
         for s in ('iter_chunked(32768)', '_is_valid_mp3', '_mp3_to_wav48', "'audio/wav'", '_audio_range_response', 'fanyi.baidu.com/gettts',
                   '_clean_dict_text', 'asyncio.gather', 'tts_sem', 'tts_inflight', 'fx_lock', '_fx_sane', 'r_d.status != 200',
                   "app.router.add_get('/api/home/dict/ipa/{id}', get_dict_ipa)",

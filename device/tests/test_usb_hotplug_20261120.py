@@ -117,7 +117,7 @@ class TestQqMusicUsbHotplug(AioHTTPTestCase):
         self.html_f = root / 'index.html'
         self.html_f.write_text('<!doctype html><title>qq</title>', 'utf-8')
         eng = mock.MagicMock()
-        eng.status.side_effect = lambda lite=False, qseq=None, lseq=None: {
+        eng.status.side_effect = lambda lite=False, qseq=None, lseq=None, omit_heavy=False: {
             'ok': True, 'playing': False, 'lite': lite
         }
         self._p1 = mock.patch.object(qq_mod, 'UI_HTML_PATH', self.html_f)

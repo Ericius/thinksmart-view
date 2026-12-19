@@ -163,17 +163,18 @@ class CapsuleTests(unittest.TestCase):
 
 
 class HomeDockTests(unittest.TestCase):
-    def test_dock_is_one_row_of_seven(self):
+    def test_dock_is_one_row_with_photo_frame(self):
         d = json.loads(APPS.read_text('utf-8'))
-        self.assertEqual(len(d['apps']), 11)
+        self.assertEqual(len(d['apps']), 12)
         by = {a['id']: a for a in d['apps']}
         self.assertTrue(by['brightness'].get('hidden'))
         self.assertFalse(by['settings'].get('hidden', False))
         shown = [a['id'] for a in sorted(d['apps'], key=lambda a: a.get('order', 0)) if not a.get('hidden')]
         self.assertGreater(shown.index('settings'), shown.index('tutor'))
         h = HOME_HTML.read_text('utf-8')
-        self.assertEqual(shown, ['xiaozhi', 'muse', 'music', 'focus', 'tools', 'messages', 'server', 'tutor', 'settings'])
-        self.assertIn("main.length >= 6 && main.length <= 9", h)
+        self.assertEqual(shown, ['xiaozhi', 'muse', 'music', 'photos', 'focus', 'tools', 'messages', 'server', 'tutor', 'settings'])
+        self.assertIn("const oneRow = !quick.length && main.length >= 1;", h)
+        self.assertIn("const dock10 = !quick.length && main.length >= 10;", h)
         self.assertIn('#dock.dock-row { grid-template-columns: none; grid-auto-flow: column;', h)
         self.assertIn('<body class="dock-one">', h)
 

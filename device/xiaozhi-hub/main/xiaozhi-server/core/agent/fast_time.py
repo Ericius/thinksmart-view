@@ -134,7 +134,10 @@ _WEATHER_TEMP_CORE = re.compile(
     r"^(?:(?:(?:外面|室外|今天|今日)(?:现在|当前|目前)?|(?:现在|当前|目前))(?:的)?(?:气温|温度)(?:是)?(?:多少|几度|多少度)|"
     r"(?:(?:外面|室外|今天|今日)(?:现在|当前|目前)?|(?:现在|当前|目前))(?:是)?(?:几度|多少度))$"
 )
-_WEATHER_EXTREME_CORE = re.compile(r"^(?:今天|今日)?(?:的)?(最高|最低)(?:气温|温度)?(?:是)?(?:几度|多少度|多少)$")
+# A bare “最高多少” can refer to the previous topic. Require a temperature cue.
+_WEATHER_EXTREME_CORE = re.compile(
+    r"^(?:(?:今天|今日)(?:的)?)?(最高|最低)(?:(?:气温|温度)(?:是)?(?:几度|多少度|多少)|(?:是)?(?:几度|多少度))$"
+)
 _WEATHER_HUMIDITY_CORE = re.compile(
     r"^(?:(?:外面|室外|今天|今日)(?:现在|当前|目前)?|(?:现在|当前|目前))?(?:的)?(?:空气)?湿度(?:是)?(?:多少|百分之几)$"
 )
@@ -142,7 +145,7 @@ _WEATHER_AQI_CORE = re.compile(
     r"^(?:现在|当前|今天|今日)?(?:的)?(?:空气质量|空气指数|aqi|aqi指数)(?:怎么样|如何|是多少|多少|好不好|好)$"
 )
 _WEATHER_SUN_CORE = re.compile(
-    r"^(?:(?:今天|今日)(?:太阳)?(?:几点|什么时候)(?:日出|日落|天黑|落山|出来|下山)|"
+    r"^(?:(?:今天|今日)(?:几点|什么时候)(?:日出|日落|天黑)|"
     r"(?:现在|今天|今日)?(?:太阳)(?:几点|什么时候)(?:日出|日落|天黑|落山|出来|下山)|"
     r"(?:今天|今日)?(?:的)?(?:日出|日落|日出日落)(?:时间)?(?:是)?(?:几点|什么时候|是多少)?)$"
 )
@@ -572,7 +575,9 @@ async def _resolve_weather_reply(kind: str, cur_now: datetime) -> str | None:
     if kind == "weather_aqi":
         air = data.get("air") if isinstance(data.get("air"), dict) else {}
         cat = str(air.get("category") or "").strip()
-        aqi = str(air.get("aqi") or "").strip()
+        aqi = str(air.get("aqi", "")).strip()
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", aqi):
+            aqi = ""
         if cat and aqi:
             return f"{city}当前空气质量{cat}，空气质量指数{aqi}"
         if cat:

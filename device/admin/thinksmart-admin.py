@@ -8065,15 +8065,22 @@ class Admin:
                             (STUDY_STATE / 'secret').unlink()
 
         await asyncio.get_running_loop().run_in_executor(None, _write)
-        with contextlib.suppress(Exception):
+        applied = False
+        try:
             async with self.sess.post(
                 STUDY_API + '/api/study/config',
                 json=study_num_patch,
                 timeout=aiohttp.ClientTimeout(total=3),
             ) as resp:
-                await resp.read()
-        log.info('settings/study updated')
-        return jok(note='学习陪伴配置已保存并立即生效', **(await self._full_settings()))
+                if resp.status == 200:
+                    result = await resp.json()
+                    applied = isinstance(result, dict) and result.get('ok') is True
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+            pass
+        log.info('settings/study updated, live confirmation=%s', applied)
+        note = ('学习陪伴配置已保存并立即生效' if applied else
+                '学习陪伴配置已保存，暂未收到服务确认，请稍后检查是否生效')
+        return jok(note=note, **(await self._full_settings()))
 
     def _resolve_failover_script(self) -> Path:
         if FAILOVER_SET_SCRIPT.is_file():

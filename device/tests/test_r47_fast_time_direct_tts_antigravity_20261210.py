@@ -265,6 +265,11 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             ("外面现在多少度", "weather_temp"),
             ("今天最高气温几度", "weather_high"),
             ("今天最低多少度", "weather_low"),
+            ("最高气温是多少", "weather_high"),
+            ("最低温度多少", "weather_low"),
+            ("最高多少度", "weather_high"),
+            ("今天太阳几点出来", "weather_sunrise"),
+            ("今天几点日落", "weather_sunset"),
             ("当前空气湿度是多少", "weather_humidity"),
             ("外面现在湿度多少", "weather_humidity"),
             ("今天空气质量怎么样", "weather_aqi"),
@@ -353,6 +358,12 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             "亮度调高",
             "打开自动亮度",
             "关闭自动亮度",
+            # A follow-up could be about price, capacity or someone's schedule.
+            "最高多少",
+            "最低是多少",
+            "今天最高多少",
+            "今天几点出来",
+            "今天几点下山",
             "自动亮度",
             "亮度",
             "设一个7点的闹钟",
@@ -680,6 +691,11 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             self.assertEqual(asyncio.run(ft.resolve_reply("wifi_info", now=FIXED_UTC8)), "当前连接的Wi-Fi是HomeWiFi-5G，信号强度百分之88")
 
             weather = mock_map["http://127.0.0.1:8095/api/home/weather"]
+            weather["air"] = {"aqi": 0, "category": "优"}
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_aqi", now=FIXED_UTC8)), "呼和浩特当前空气质量优，空气质量指数0")
+            for invalid in (None, False, "null", "NaN", " -1 "):
+                weather["air"] = {"aqi": invalid}
+                self.assertIsNone(asyncio.run(ft.resolve_reply("weather_aqi", now=FIXED_UTC8)))
             weather["now"]["temp"] = "inf"
             self.assertIsNone(asyncio.run(ft.resolve_reply("weather_temp", now=FIXED_UTC8)))
             self.assertEqual(asyncio.run(ft.resolve_reply("weather_high", now=FIXED_UTC8)), "呼和浩特今天最高气温零下6度")

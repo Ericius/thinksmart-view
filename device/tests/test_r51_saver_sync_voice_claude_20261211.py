@@ -269,6 +269,7 @@ class AlarmsByDay(unittest.TestCase):
         """三个日期各取一次：{网址: JSON}，状态码另外给。"""
         async def run():
             client = mock.MagicMock()
+            client.muse_voice = None  # no active call to shut down in this fixture
             client.cfg = {'port': 8090}
             client.alarms, client.clock_ok = store, clock_ok
             app = self.web.make_app(client, display_ctl=types.SimpleNamespace(snapshot=lambda: {}, close=lambda: asyncio.sleep(0)))

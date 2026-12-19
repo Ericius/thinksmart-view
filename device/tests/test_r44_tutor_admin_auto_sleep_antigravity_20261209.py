@@ -89,7 +89,7 @@ class TestTutorAdminAutoSleep(unittest.TestCase):
         self.assertIn("def _tutor_busy(eng: TutorEngine) -> bool:", tut_src)
         self.assertIn("eng.recorder.is_recording", tut_src)
         self.assertIn("eng.camera._stream_proc is not None", tut_src)
-        self.assertIn("_save_tutor_active_pref(eng)", tut_src)
+        self.assertIn("await asyncio.to_thread(_save_tutor_active_pref, eng)", tut_src)
         self.assertIn("LISTEN_FDS", tut_src)
 
         self.assertIn("os.environ.get('ADMIN_IDLE_EXIT_SEC', '300')", adm_src)
@@ -121,7 +121,7 @@ class TestTutorAdminAutoSleep(unittest.TestCase):
                 "_TUTOR_ENGINE_KEY": "engine",
                 "web": SimpleNamespace(AppRunner=Mock(return_value=runner), SockSite=Mock(return_value=site)),
                 "asyncio": SimpleNamespace(Event=asyncio.Event, get_running_loop=lambda: loop,
-                                           create_task=asyncio.create_task, sleep=advance,
+                                           create_task=asyncio.create_task, sleep=advance, to_thread=asyncio.to_thread,
                                            CancelledError=asyncio.CancelledError),
                 "time": SimpleNamespace(monotonic=lambda: now), "signal": signal, "contextlib": contextlib,
                 "os": SimpleNamespace(environ={"TUTOR_IDLE_EXIT_SEC": "1200"}),

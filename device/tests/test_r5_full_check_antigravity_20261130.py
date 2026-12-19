@@ -344,7 +344,9 @@ class Round5FullCheckTests(unittest.TestCase):
 
             # 7. Screen-wake drains touch_fd while awake, BMA253 clears SYSTEMD_WANTS, VCNL4200 guards symlink, blanker checks restart marker
             wake_src = PATHS["wake"].read_text(encoding="utf-8")
-            self.assertIn("if got_touch and not entered_off:", wake_src)
+            self.assertIn("if not entered_off:\n                                    pressed, touch_carry = _extract_touch_down", wake_src)
+            self.assertIn("if entered_off:\n                            touch_carry = b''\n                        elif got_touch:", wake_src)
+            self.assertIn("if off and got_touch and (time.monotonic() - off_since) >= OFF_TOUCH_GRACE_SECONDS", wake_src)
             self.assertIn("got_on_touch = True", wake_src)
             bma_rules = PATHS["udev_bma"].read_text(encoding="utf-8")
             self.assertIn('ENV{SYSTEMD_WANTS}=""', bma_rules)

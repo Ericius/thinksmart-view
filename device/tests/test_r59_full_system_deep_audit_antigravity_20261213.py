@@ -236,7 +236,7 @@ print('R59_CLIENT_WEB_OK')
                 (home_dir / 'config.json').write_text(json.dumps({
                     'city': '北京',
                     'extra_cities': ['伦敦'],
-                    'city_ids': {'伦敦': 'CA102', '北京': '101010100'},
+                    'city_ids': {'伦敦': 'OM6167865', '北京': 'OM1816670'},
                     'city_timezones': {'伦敦': 'America/Toronto', '北京': 'Asia/Shanghai'},
                 }), encoding='utf-8')
 
@@ -280,11 +280,12 @@ print('R59_CLIENT_WEB_OK')
                      mock.patch.object(a, 'sess') as mock_sess:
                     mock_get_cm = mock.AsyncMock()
                     mock_get_cm.__aenter__.return_value.read = mock.AsyncMock(return_value=b'')
-                    mock_sess.get.return_value = mock_get_cm
+                    mock_sess.post.return_value = mock_get_cm
                     await a.save_settings_apis(None)
+                    self.assertTrue(mock_sess.post.call_args.args[0].endswith('/api/home/weather/invalidate'))
                     saved_hc = json.loads((home_dir / 'config.json').read_text('utf-8'))
                     self.assertEqual(saved_hc['city'], '伦敦')
-                    self.assertEqual(saved_hc.get('city_ids', {}).get('伦敦'), 'CA102')
+                    self.assertEqual(saved_hc.get('city_ids', {}).get('伦敦'), 'OM6167865')
                     self.assertEqual(saved_hc.get('city_timezones', {}).get('伦敦'), 'America/Toronto')
 
         asyncio.run(_run_admin_checks())

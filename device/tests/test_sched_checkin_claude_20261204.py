@@ -286,7 +286,7 @@ class SchedCheckinPageTests(unittest.TestCase):
         om = between(h, 'async function openMessages(initTab) {', '    const switchMpTab = tab => {')
         # 2026-12-08 Claude：中间可以多一行 startTab（没有的分页退回第一个），断言跟着改
         self.assertRegex(om, r"\? initTab : 'alarms';\n(?:  const startTab = [^\n]*\n)?  ckOrder = null;", '每次打开重新排')
-        paint = between(om, '    const paintCheckinModal = d => {', '    const loadCheckinsFresh = async () => {')
+        paint = between(om, '    const paintCheckinModal = d => {', '    const loadCheckinsFresh = async (force = false) => {')
         for s in ('if (!ckOrder && Array.isArray(d.items)) ckOrder = ckRankSort(d).map(x => x.id);', 'ckLearnTitles(d.items);'):
             self.assertIn(s, paint)
         self.assertLess(paint.index('ckOrder = ckRankSort'), paint.index("$('mpChkList').innerHTML = renderCheckinListHtml(d)"))

@@ -112,7 +112,7 @@ class WakeDeepAuditTests(unittest.TestCase):
             keys=types.SimpleNamespace(mic_on=True),
             audio=types.SimpleNamespace(want_mic_level=False),
             cfg={'wake_verify': '', 'kws_gain_db': 8},
-            _intercom_active=lambda: False,
+            _intercom_active=lambda: False, _muse_call_active=lambda: False,
             state='idle', uploading=False, vad_ended=False, backlog=None,
             _wake_test_until=101.0, _wake_test_seq=1, _wake_cfg_seq=0,
             kws=spotter, _kws_obj=None, verifier=None,
@@ -219,13 +219,17 @@ class WakeDeepAuditTests(unittest.TestCase):
             mock.patch.object(ctl, '_device_is_idle_for_auto', return_value=(True, 'idle')),
             mock.patch.object(ctl, '_run_apply_job', return_value=0) as job,
         ):
-            units = {'thinksmart-ota-job.service': 'inactive', 'thinksmart-ota-auto.service': 'activating'}
+            jobs = ('thinksmart-ota-job.service', ctl._DEPS_JOB_UNIT, ctl._CLASH_JOB_UNIT,
+                    ctl._STUDY_LOCAL_JOB_UNIT, ctl._MUSE_JOB_UNIT)
+            units = dict.fromkeys(jobs, 'inactive')
+            units['thinksmart-ota-auto.service'] = 'activating'
             with mock.patch.object(ctl, '_run_cmd', side_effect=lambda args, **kw: (0, units[args[-1]], '')):
                 self.assertTrue(ctl.handle_request({'action': 'auto-tick'})['ok'])
                 job.assert_called_once_with(automatic=True)
-                units['thinksmart-ota-job.service'] = 'activating'
-                self.assertEqual(ctl.handle_request({'action': 'auto-tick'})['reason'], 'ota_busy')
-                self.assertEqual(job.call_count, 1)
+                for unit in jobs:
+                    with self.subTest(unit=unit), mock.patch.dict(units, {unit: 'activating'}):
+                        self.assertEqual(ctl.handle_request({'action': 'auto-tick'})['reason'], 'ota_busy')
+                        self.assertEqual(job.call_count, 1)
 
     def test_ota_auto_update_defers_while_wake_test_is_active(self):
         ctl = _load_mod('ts_ota_wake_active', SYS_SBIN / 'thinksmart-ota-ctl')

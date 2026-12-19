@@ -1611,7 +1611,13 @@ class Weather:
         self.last_force = 0.0
         self.cred_sig = None
         self.cfg_sig = None
+        self._invalidate_seq = 0
         self.lock = asyncio.Lock()
+
+    def _request_key(self, city):
+        # Distinguish places that share a display name and requests preceding an
+        # explicit invalidation. An edit to another city need not discard this one.
+        return self._invalidate_seq, dict(self.cfg_sig[1]).get(city) if self.cfg_sig else None
 
     def _cache_put_loc(self, key: str, entry: dict):
         if key not in self.locs and len(self.locs) >= 24:
@@ -1675,10 +1681,12 @@ class Weather:
                         if self.loc and self.loc.get('query') == cname:
                             self.loc = None
                             self.fetched = None
-                        sl = self.detail_map.get(cname)
-                        if sl is not None:
-                            sl['fetched'] = None
-                            sl['failed'] = None
+                        # Neither stale data nor carried hourly rows can cross location IDs.
+                        self.detail_map.pop(cname, None)
+                        if cities_now and cities_now[0] == cname:
+                            self.data = self.detail = None
+                            self.fetched = self.failed = self.failed_city = None
+                            self.detail_fetched = self.detail_failed = None
         self.cfg_sig = cfg_cur
 
     async def _get(self, session, host, key, path, params=None):
@@ -2108,9 +2116,13 @@ class Weather:
             else:
                 self.last_force = now
             sig_before = self.cred_sig
+            key = self._request_key(city)
             try:
                 fetched_data = await self._fetch(session, city=city)
                 self._sync_creds()
+                if self._request_key(city) != key or get_config_city() != city:
+                    self.loc = None
+                    return _WEATHER_UNAVAILABLE, 0
                 self.data = fetched_data
                 self.fetched = time.monotonic() if self.cred_sig == sig_before else None
                 self.ttl = WEATHER_FALLBACK_TTL if (self.data or {}).get('source') == 'open_meteo_fallback' else WEATHER_TTL
@@ -2122,6 +2134,9 @@ class Weather:
                 if isinstance(home_slot, dict) and home_slot.get('data') and ((home_slot['data'].get('updated') or 0) < base_u):
                     home_slot['fetched'] = None
             except Exception as exc:
+                self._sync_creds()
+                if self._request_key(city) != key or get_config_city() != city:
+                    return _WEATHER_UNAVAILABLE, 0
                 self.failed = time.monotonic()
                 self.failed_city = city
                 LOG.warning('weather refresh failed: %s', type(exc).__name__)
@@ -2182,9 +2197,12 @@ class Weather:
                 if is_home:
                     self.last_force = now
             sig_before = self.cred_sig
+            key = self._request_key(target)
             try:
                 base, det = await self._fetch_detail(session, city=target)
                 self._sync_creds()
+                if self._request_key(target) != key or self.detail_map.get(target) is not slot:
+                    return _WEATHER_UNAVAILABLE, 0
                 h24_missing = not det.get('hourly')
                 if h24_missing:
                     # 2026-12-03 Claude：逐小时预报这次没取到：先沿用上次的，5 分钟后再取（原来空着缓存 15 分钟）
@@ -2211,6 +2229,9 @@ class Weather:
                     self.detail_fetched = t_mono if self.cred_sig == sig_before else None
                     self.detail_failed = None
             except Exception as exc:
+                self._sync_creds()
+                if self._request_key(target) != key or self.detail_map.get(target) is not slot:
+                    return _WEATHER_UNAVAILABLE, 0
                 slot['failed'] = time.monotonic()
                 if is_home and load_config()['city'] == target:
                     self.detail_failed = slot['failed']
@@ -2568,7 +2589,7 @@ class Weather:
             with contextlib.suppress(Exception):
                 aq = await self._get(session, host, key, '/v7/air/now', {'location': loc['id']})
                 a = aq.get('now') or {}
-                if a.get('aqi'):
+                if a.get('aqi') not in (None, ''):
                     air = {'aqi': s(a.get('aqi'), 5), 'category': s(a.get('category'), 8)}
         self.loc = loc
         return {'ok': True, 'source': 'qweather', 'city': loc['name'], 'tz': loc.get('tz', ''), 'cities': weather_cities(), 'updated': int(time.time()),
@@ -2723,7 +2744,7 @@ class Weather:
             with contextlib.suppress(Exception):
                 aq2 = await self._get(session, host, key, '/v7/air/now', {'location': loc['id']})
                 a = aq2.get('now') or {}
-                if a.get('aqi'):
+                if a.get('aqi') not in (None, ''):
                     air_short = {'aqi': s(a.get('aqi'), 5), 'category': s(a.get('category'), 8)}
                     pols = []
                     for k_code, lbl, unit in (('pm2p5', 'PM2.5', 'μg/m³'), ('pm10', 'PM10', 'μg/m³'),
@@ -6282,7 +6303,9 @@ def make_app(inbox=None, countdowns=None):
         weather.detail_failed = None
         weather.last_force = 0.0
         weather.cred_sig = None
-        weather.cfg_sig = None
+        # Keep the previous city IDs for _sync_creds to detect same-name moves.
+        weather._invalidate_seq += 1
+        weather._sync_creds()
         for slot in weather.detail_map.values():
             slot['fetched'] = None
             slot['failed'] = None
@@ -10340,10 +10363,13 @@ def make_app(inbox=None, countdowns=None):
                 title = str(body.get('title') or it['title']).strip()[:20]
                 if not title:
                     return web.json_response({'ok': False, 'error': '请填写药品名称'}, status=400)
+                renamed = title != it['title']
                 it['title'] = title
                 if 'who' in body:
                     it['who'] = str(body.get('who') or '大宝').strip()[:8] or '大宝'
-                cat_in = body.get('cat') if body.get('cat') not in (None, '') else it.get('cat', '')
+                # Renames without a category infer it from the new title. A time-only
+                # edit must preserve the previously chosen category.
+                cat_in = body.get('cat') or ('' if renamed else it.get('cat', ''))
                 it['cat'] = _infer_med_cat(title, str(cat_in or ''))
                 if 'times' in body or 'slots' in body:
                     new_times = _norm_med_times(body.get('times'), body.get('slots'))

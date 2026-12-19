@@ -12,6 +12,10 @@ from aiohttp.test_utils import TestClient, TestServer
 
 HOME_PY = pathlib.Path('/usr/local/bin/thinksmart-home.py')
 HOME_HTML = pathlib.Path('/usr/local/share/thinksmart-home/index.html')
+if pathlib.Path(__file__).resolve().parent.name == 'tests':
+    _home = pathlib.Path(__file__).resolve().parents[1] / 'home'
+    HOME_PY = _home / 'thinksmart-home.py'
+    HOME_HTML = _home / 'web' / 'index.html'
 
 spec = importlib.util.spec_from_file_location('ts_home', HOME_PY)
 ts_home = importlib.util.module_from_spec(spec)
@@ -69,6 +73,7 @@ class WeatherDetailTests(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(ts_home, 'weather_credentials', return_value=('api.qweather.com', 'testkey123456')), \
              mock.patch.object(ts_home, 'load_config', return_value={'city': '北京'}), \
+             mock.patch.object(ts_home, 'get_config_city', return_value='北京'), \
              mock.patch.object(w, '_get', side_effect=fake_get):
             det_bj, dseq = await w.get_detail_with_seq(None)
             self.assertTrue(det_bj['ok'])
@@ -80,13 +85,13 @@ class WeatherDetailTests(unittest.IsolatedAsyncioTestCase):
             # Fetch 广州 and 深圳; verify Home base cache remains 北京!
             det_gz, gz_seq = await w.get_detail_with_seq(None, city='广州')
             self.assertTrue(det_gz['ok'])
-            self.assertEqual(gz_seq, 1)
+            self.assertEqual(gz_seq, dseq + 1)
             self.assertEqual(det_gz['city'], '广州')
             self.assertEqual(det_gz['adm1'], '广东省')
             self.assertEqual(det_gz['now']['temp'], '21')
 
             det_sz, sz_seq = await w.get_detail_with_seq(None, city='深圳')
-            self.assertEqual(sz_seq, 1)
+            self.assertEqual(sz_seq, gz_seq + 1)
             self.assertEqual(det_sz['city'], '深圳')
             self.assertEqual(det_sz['adm2'], '深圳')
             self.assertEqual(det_sz['now']['temp'], '23')
@@ -99,11 +104,66 @@ class WeatherDetailTests(unittest.IsolatedAsyncioTestCase):
 
             # Force refresh respects per-city 20s cooldown independently
             _, gz_seq2 = await w.get_detail_with_seq(None, force=True, city='广州')
-            self.assertEqual(gz_seq2, 2)
+            self.assertEqual(gz_seq2, sz_seq + 1)
             n_after_force = len(calls)
             _, gz_seq3 = await w.get_detail_with_seq(None, force=True, city='广州')
-            self.assertEqual(gz_seq3, 2)
+            self.assertEqual(gz_seq3, gz_seq2)
             self.assertEqual(len(calls), n_after_force)
+
+    async def test_same_named_city_switch_discards_old_data_even_on_failure(self):
+        cfg = {'city': '伦敦', 'city_ids': {'伦敦': 'GB1'}}
+        w = ts_home.Weather()
+        original = {'ok': True, 'city': '伦敦', 'hourly': [{'temp': '15'}]}
+        async def fetch(_session, city=None):
+            w.locs[city] = {'query': city, 'id': 'GB1'}
+            return original, original.copy()
+        with mock.patch.object(ts_home, 'load_config', return_value=cfg), \
+                mock.patch.object(ts_home, 'get_config_city', return_value=cfg['city']), \
+                mock.patch.object(w, '_fetch_detail', fetch):
+            self.assertTrue((await w.get_detail_with_seq(None))[0]['ok'])
+            cfg['city_ids'] = {'伦敦': 'CA1'}
+            with mock.patch.object(w, '_fetch_detail', side_effect=ConnectionError):
+                data, _ = await w.get_detail_with_seq(None)
+                self.assertFalse(data.get('ok'))
+                self.assertIsNone(w.loc)
+
+    async def test_changing_city_during_detail_request_does_not_restore_old_city(self):
+        cfg = {'city': '伦敦', 'city_ids': {'伦敦': 'GB1'}}
+        w = ts_home.Weather()
+        async def fetch(_session, city=None):
+            cfg['city_ids'] = {'伦敦': 'CA1'}
+            w.locs[city] = {'query': city, 'id': 'GB1'}
+            return {'ok': True}, {'ok': True, 'hourly': [{'temp': '15'}]}
+        with mock.patch.object(ts_home, 'load_config', return_value=cfg), \
+                mock.patch.object(ts_home, 'get_config_city', return_value=cfg['city']), \
+                mock.patch.object(w, '_fetch_detail', fetch):
+            data, _ = await w.get_detail_with_seq(None)
+            self.assertFalse(data.get('ok'))
+            self.assertIsNone(w.data)
+            self.assertIsNone(w.loc)
+            self.assertIsNone(w._slot('伦敦')['failed'])
+
+    async def test_late_current_weather_and_old_error_do_not_poison_replacement(self):
+        for failing in (True, False):
+            cfg = {'city': '伦敦', 'city_ids': {'伦敦': 'GB1'}}
+            w = ts_home.Weather()
+
+            async def fetch(_session, city=None):
+                cfg['city_ids'] = {'伦敦': 'CA1'}
+                if failing:
+                    raise ConnectionError
+                w.loc = {'query': city, 'id': 'GB1'}
+                return {'ok': True}
+
+            with self.subTest(failing=failing), mock.patch.object(ts_home, 'load_config', return_value=cfg), \
+                    mock.patch.object(ts_home, 'get_config_city', return_value=cfg['city']), \
+                    mock.patch.object(w, '_fetch', fetch):
+                data, seq = await w.get_with_seq(None)
+                self.assertFalse(data.get('ok'))
+                self.assertEqual(seq, 0)
+                self.assertIsNone(w.failed)
+                self.assertIsNone(w.data)
+                self.assertIsNone(w.loc)
 
     async def test_02_http_guard_allowlist_and_etag(self):
         with tempfile.TemporaryDirectory() as td:
@@ -111,6 +171,13 @@ class WeatherDetailTests(unittest.IsolatedAsyncioTestCase):
             app = ts_home.make_app(inbox=inbox)
             live_cities = ts_home.weather_cities()
             target_city = live_cities[-1]
+            # The HTTP contract must be testable when the panel is offline.
+            async def fetch_detail(_self, _session, city=None):
+                payload = {'ok': True, 'city': city, 'hourly': [{'temp': '10'}]}
+                return payload, payload.copy()
+            patcher = mock.patch.object(ts_home.Weather, '_fetch_detail', fetch_detail)
+            patcher.start()
+            self.addCleanup(patcher.stop)
             async with TestClient(TestServer(app)) as cli:
                 r_bad = await cli.get('/api/home/weather/detail', headers={'Host': 'evil.example.com'})
                 self.assertEqual(r_bad.status, 403)
@@ -131,7 +198,7 @@ class WeatherDetailTests(unittest.IsolatedAsyncioTestCase):
                 r2 = await cli.get(f'/api/home/weather/detail?city={quote(target_city)}', headers={'Host': '127.0.0.1:8095', 'If-None-Match': etag})
                 self.assertEqual(r2.status, 304)
 
-    async def test_03_live_daemon_and_html_invariants(self):
+    async def test_03_html_invariants(self):
         html = HOME_HTML.read_text(encoding='utf-8')
         for token in ('id="wpage"', 'id="wpHome"', 'id="wpCities"', 'id="wpRef"', 'id="wpStats"', 'id="wpPols"',
                       'id="wpIdxs"', 'id="wpHourly"', 'id="wpDays7"', 'WP_EXTRA_CITIES', 'selectWpCity(',
@@ -144,8 +211,16 @@ class WeatherDetailTests(unittest.IsolatedAsyncioTestCase):
         idx_min = html.index('<span class="wp-dmin num">', idx_max)
         self.assertLess(idx_max, idx_min)
 
+    async def test_live_daemon_forecast_and_conditional_get(self):
         live_cities = ts_home.weather_cities()
-        async with aiohttp.ClientSession() as sess:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as sess:
+            try:
+                async with sess.get('http://127.0.0.1:8095/api/home/state') as health:
+                    self.assertEqual(health.status, 200)
+            except aiohttp.ClientConnectorError as exc:
+                if not isinstance(exc.os_error, ConnectionRefusedError):
+                    raise
+                self.skipTest('Live home service not available in isolated run')
             for city in live_cities:
                 u = f'http://127.0.0.1:8095/api/home/weather/detail?city={quote(city)}'
                 async with sess.get(u, headers={'Host': '127.0.0.1:8095'}) as r:

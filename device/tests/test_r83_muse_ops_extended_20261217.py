@@ -401,7 +401,10 @@ class TestMuseOpsAndPolicy(unittest.TestCase):
             import subprocess
             ctl_run = td_p / 'ctl_run'
             ctl_run.mkdir()
-            with mock.patch.object(ctl, '_ctl_run_dir', return_value=ctl_run), \
+            # The old .2f timestamp rounded .006 up. The second request then
+            # appeared to predate the first, despite the clock not changing.
+            with mock.patch.object(ctl.time, 'time', return_value=1800000000.006), \
+                 mock.patch.object(ctl, '_ctl_run_dir', return_value=ctl_run), \
                  mock.patch.object(ctl, '_plugins', types.SimpleNamespace(is_plugin_enabled=lambda _p: True)), \
                  mock.patch.object(ctl, '_run_cmd', return_value=subprocess.CompletedProcess(['systemctl'], 0, '', '')):
                 rc_rst, out_rst = ctl.cmd_restart_service({'service': 'thinksmart-home'})
@@ -411,6 +414,8 @@ class TestMuseOpsAndPolicy(unittest.TestCase):
                 rc_cd, out_cd = ctl.cmd_restart_service({'service': 'thinksmart-home'})
                 self.assertNotEqual(rc_cd, 0)
                 self.assertTrue(out_cd.get('busy'))
+                with mock.patch.object(ctl.time, 'time', return_value=1800000012.006):
+                    self.assertEqual(ctl.cmd_restart_service({'service': 'thinksmart-home'})[0], 0)
             with mock.patch.object(ctl, '_ctl_run_dir', return_value=ctl_run), \
                  mock.patch.object(ctl, '_plugins', types.SimpleNamespace(is_plugin_enabled=lambda _p: True)), \
                  mock.patch.object(ctl, '_run_cmd', return_value=subprocess.CompletedProcess(['systemctl'], 1, '', 'boom')):

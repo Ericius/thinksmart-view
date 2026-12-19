@@ -654,8 +654,8 @@ class BridgeAndFrontendAuditTests(unittest.TestCase):
         bridge.notify_speaker_release(fc)
         self.assertTrue(bridge._pcm_q.empty())
 
-        # 3) _call_music_fav_or_status permits sub:/fn: and rejects smb:
-        for mid, should_ok in (('sub:s1', True), ('fn:g-1', True), ('smb:smb_1', False)):
+        # 3) Only Subsonic and fnOS implement favorites. SMB is playback-only.
+        for mid, should_ok in (('sub:s1', True), ('fn:g-1', True), ('smb:smb_1', False), ('unknown:no', False)):
             st_json = json.dumps({'ok': True, 'track': {'mid': mid, 'title': 'T', 'artist': 'A'}}).encode()
             with mock.patch.object(bridge, '_open_local_bytes', return_value=st_json), \
                  mock.patch.object(bridge, '_call_qqmusic_api', return_value='{"ok": true, "liked": true}') as api_m:
@@ -663,6 +663,18 @@ class BridgeAndFrontendAuditTests(unittest.TestCase):
                 self.assertEqual(res['ok'], should_ok)
                 self.assertEqual(api_m.called, should_ok)
 
+        st_json = json.dumps({'ok': True, 'track': {'mid': 'sub:s1', 'title': 'T'}}).encode()
+        for raw in ('', 'not json', '[]', '{}', '{"ok":"false"}', '{"ok":true,"liked":false}'):
+            with self.subTest(raw=raw), mock.patch.object(bridge, '_open_local_bytes', return_value=st_json), \
+                    mock.patch.object(bridge, '_call_qqmusic_api', return_value=raw):
+                res = json.loads(bridge._call_music_fav_or_status('fav'))
+                self.assertFalse(res['ok'])
+                self.assertTrue(res['error'])
+        with mock.patch.object(bridge, '_open_local_bytes', return_value=st_json), \
+                mock.patch.object(bridge, '_call_qqmusic_api', return_value='{"ok":true,"liked":false}'):
+            res = json.loads(bridge._call_music_fav_or_status('unfav'))
+            self.assertTrue(res['ok'])
+            self.assertFalse(res['liked'])
         # 4) Backoff, 262144 peek, aligned FLUSH_MAGIC check preserved in bridge source
         b_src = BRIDGE_PY.read_text('utf-8')
         self.assertIn('s.recv(262144, socket.MSG_PEEK | socket.MSG_DONTWAIT)', b_src)

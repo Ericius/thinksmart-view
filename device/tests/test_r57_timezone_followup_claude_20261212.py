@@ -284,7 +284,9 @@ reg.ToolType = reg.ActionResponse = reg.Action = _Any()
 sys.modules['config.logger'] = cl
 sys.modules['plugins_func.register'] = reg
 spec = importlib.util.spec_from_file_location('r57_gw', os.path.join(hub, 'plugins_func', 'functions', 'get_weather.py'))
-gw = importlib.util.module_from_spec(spec); spec.loader.exec_module(gw)
+gw = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = gw  # dataclasses resolve annotations via the module registry
+spec.loader.exec_module(gw)
 import datetime as dt
 from zoneinfo import ZoneInfo
 upd = dt.datetime(2026, 12, 11, 19, 58, tzinfo=ZoneInfo('America/Toronto')).timestamp()

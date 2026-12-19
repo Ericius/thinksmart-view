@@ -794,7 +794,8 @@ class ReconnectControlsTests(unittest.TestCase):
                     mock.patch.object(ctl, '_stop_pair_worker'), \
                     mock.patch.object(ctl, '_run_cmd', side_effect=fake_run), \
                     mock.patch.object(ctl, 'cmd_status', return_value={'ok': True, 'paired': True, 'connected': False, 'service_active': True}), \
-                    mock.patch.object(ctl.shutil, 'which', return_value='/bin/systemctl'):
+                    mock.patch.object(ctl.shutil, 'which', return_value='/bin/systemctl'), \
+                    mock.patch.object(ctl.time, 'time', return_value=1800000000.0007):
                 rc1, out1 = ctl.cmd_service_restart()
                 self.assertEqual(rc1, 0)
                 self.assertIn('重新连接', out1['note'])
@@ -1062,7 +1063,8 @@ class MuseStorageQuotaAndGuideTests(unittest.TestCase):
                 self.assertIn(str(shared), mounted)
                 self.assertTrue(any('tune2fs' in c[0] for c in cmds))
                 st_out = ctl._read_storage_status()
-                self.assertEqual(st_out['quota_bytes'], 1024**3)
+                is_m10 = ctl._ota is not None and ctl._ota.detect_hardware_model() == 'sd-x501f'
+                self.assertEqual(st_out['quota_bytes'], 500 * 1024**2 if is_m10 else 1024**3)
                 self.assertTrue(st_out['image_exists'])
 
             # Fail closed on prepare when root & quota mount fails
@@ -1089,7 +1091,7 @@ class MuseStorageQuotaAndGuideTests(unittest.TestCase):
             with mock.patch.object(ctl, '_is_mountpoint', return_value=False), \
                     mock.patch.object(ctl.Path, 'is_file', side_effect=PermissionError('denied')):
                 nonroot_st = ctl._read_storage_status()
-                self.assertEqual(nonroot_st['quota_bytes'], 1024**3)
+                self.assertEqual(nonroot_st['quota_bytes'], st_out['quota_bytes'])
                 self.assertFalse(nonroot_st['image_exists'])
 
     def test_sync_ota_and_install_storage_parity(self):

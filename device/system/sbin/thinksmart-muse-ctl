@@ -2417,7 +2417,7 @@ def cmd_service_restart() -> tuple[int, dict]:
             err_msg = _redact_secrets((r.stderr or r.stdout or "restart failed").strip())[:240]
             return 1, {"ok": False, "error": err_msg}
         with contextlib.suppress(OSError):
-            _atomic_write_text(ts_path, f"{time.time():.3f}", mode=0o644)
+            _atomic_write_text(ts_path, str(time.time()), mode=0o644)
         st = cmd_status()
         st["note"] = "已发起重新连接，正在连接 Muse 云端…"
         return 0, st
@@ -3405,11 +3405,10 @@ def cmd_restart_service(body: dict | None = None) -> tuple[int, dict]:
 
     def _do_restart() -> tuple[int, dict]:
         cd_file = _ctl_run_dir() / f"restart_{sv}.ts"
-        now_t = time.time()
         try:
             if cd_file.is_file() and not cd_file.is_symlink():
                 last_t = float(cd_file.read_text(encoding="utf-8").strip() or "0")
-                rem = _RESTART_COOLDOWN_S - (now_t - last_t)
+                rem = _RESTART_COOLDOWN_S - (time.time() - last_t)
                 if 0 < rem <= _RESTART_COOLDOWN_S:
                     return 1, {"ok": False, "busy": True, "service": sv, "error": f"服务 {sv} 刚刚重启过，请 {int(math.ceil(rem))} 秒后再试"}
         except (OSError, ValueError):
@@ -3420,7 +3419,9 @@ def cmd_restart_service(body: dict | None = None) -> tuple[int, dict]:
             err = (r.stderr or r.stdout or f"exit {r.returncode}").strip()
             return 1, {"ok": False, "service": sv, "error": _redact_secrets(err or f"重启 {sv} 失败")[:200]}
         with contextlib.suppress(OSError):
-            _atomic_write_text(cd_file, f"{now_t:.2f}\n", mode=0o644, dir_mode=0o755)
+            # Start the full cooldown on completion. Rounding up can make an
+            # immediately repeated request look like a backwards clock change.
+            _atomic_write_text(cd_file, f"{time.time()}\n", mode=0o644, dir_mode=0o755)
         return 0, {"ok": True, "service": sv, "message": f"已安全重启服务 {sv}"}
 
     try:

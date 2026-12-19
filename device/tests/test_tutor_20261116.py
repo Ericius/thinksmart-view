@@ -1004,6 +1004,11 @@ class TestTutorHttpStreamingAndSecuritySilent(AioHTTPTestCase):
             self.assertEqual(r_red.status, 308)
             self.assertEqual(r_red.headers.get('Location'), '/tutor/')
 
+            # Exercise the plugin gate independently of the owner's enabled apps.
+            ic_mod._plugin_enabled = lambda name: name != 'tutor'
+            async with ic_cli.get('/tutor/', headers=H_IC) as disabled:
+                self.assertEqual(disabled.status, 503)
+            ic_mod._plugin_enabled = lambda name: name == 'tutor'
             r_mpage = await ic_cli.get('/tutor/', headers=H_IC)
             self.assertEqual(r_mpage.status, 200)
             self.assertIn('AI 手机拍题讲题', await r_mpage.text())

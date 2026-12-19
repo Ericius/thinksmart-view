@@ -629,7 +629,7 @@ class HookAppAndAdminEndToEndTests(unittest.TestCase):
                             self.assertEqual(mp_r.status, 200)
                             self.assertEqual(
                                 dispatch_mock.call_args.args,
-                                ('self.music.play', {'query': '雨声', 'sleep_minutes': 30, 'sleep_until': '23:30'}),
+                                ('self.music.play', {'query': '雨声', 'allow_open_ui': True, 'sleep_minutes': 30, 'sleep_until': '23:30'}),
                             )
                             self.assertEqual((await cli.post('/device/music', json={'action': 'play', 'query': '雨声', 'minutes': True})).status, 400)
                             self.assertEqual((await cli.post('/device/music', json={'action': 'ambient', 'preset': 'rain', 'layer_gain': 2.0})).status, 400)

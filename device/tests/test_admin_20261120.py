@@ -1208,14 +1208,24 @@ class SettingsConsoleTests(Base):
         j_after_mem = await (await self.client.get('/admin/api/settings')).json()
         self.assertIn('初二', j_after_mem['llm']['long_memory']['summary'])
 
-        # 模拟真实 thinksmart-study.py (:8093/api/study/config 仅允许 6 个数值键，多传任何字符串键都会 400!)
+        # Mirror :8093/api/study/config, including hybrid/cloud settings.
         study_posts = []
+        study_reject = False
         study_app = web.Application()
         study_allowed = {'interval': (30, 600), 'cooldown': (60, 3600), 'min_gap': (30, 1800),
                          'auto_off_hours': (0, 12), 'burst_frames': (1, 4), 'burst_gap': (1, 8)}
+        study_allowed['hybrid_vlm_every'] = (0, 20)
         async def study_cfg_ep(req):
             b = await req.json()
+            if study_reject:
+                return web.json_response({'ok': False}, status=503)
             for k, v in b.items():
+                if k == 'local_emotion' and type(v) is bool:
+                    continue
+                if k == 'engine' and v in ('mac', 'local', 'hybrid', 'cloud_hybrid'):
+                    continue
+                if k == 'cloud_llm_entry' and isinstance(v, str) and len(v) <= 64 and all(ord(c) >= 32 for c in v):
+                    continue
                 if k not in study_allowed or (type(v) not in (int, float) if k == 'burst_gap' else type(v) is not int):
                     return web.json_response({'error': f'bad key {k}'}, status=400)
                 lo, hi = study_allowed[k]
@@ -1229,13 +1239,13 @@ class SettingsConsoleTests(Base):
         stale_pcm = A.STUDY_STATE / 'voice' / 'stale_voice.pcm'
         stale_pcm.write_bytes(b'\x00' * 320)
 
-        # 模拟真实 thinksmart-home.py (:8095/api/home/weather/detail?force=1)
+        # 模拟真实 thinksmart-home.py (:8095/api/home/weather/invalidate)
         home_hits = []
         home_app = web.Application()
         async def home_weather_ep(req):
             home_hits.append(req.rel_url.path_qs)
             return web.json_response({'ok': True})
-        home_app.router.add_get('/api/home/weather/detail', home_weather_ep)
+        home_app.router.add_post('/api/home/weather/invalidate', home_weather_ep)
         A.HOME_API = await self.fake(home_app)
 
         # 1) Voice: MacASR 自动补齐 + OpenAITTS 自建免 Key + 同步学习陪伴(清旧缓存且推纯数值) + 纠错词典 + 热词 + VAD双阈值 + 唤醒二次校验
@@ -1316,7 +1326,7 @@ class SettingsConsoleTests(Base):
         self.assertFalse(stale_pcm.exists())   # TTS 变更时自动清理旧语音缓存
         self.assertEqual(len(study_posts), 1)  # :8093 收到合法的 6 个数值键并返回 200
 
-        # 2) APIs: 和风天气域名清洗 + 触发 /api/home/weather/detail?force=1 + 技能插件勾选 + tool_call_timeout
+        # 2) APIs: 和风天气域名清洗 + 触发 /api/home/weather/invalidate + 技能插件勾选 + tool_call_timeout
         ra = await self.client.post('/admin/api/settings/apis', json={
             'plugins_enabled': ['get_weather', 'play_music', 'change_role'],
             'tool_call_timeout': 45,
@@ -1355,7 +1365,7 @@ class SettingsConsoleTests(Base):
         self.assertEqual(ja['apis']['news']['batch_size'], 4)
         self.assertEqual(ja['apis']['news']['focus_keywords'], '半导体, 英伟达, 黄金')
         self.assertEqual(ja['summary']['search_count'], 3)
-        self.assertIn('/api/home/weather/detail?force=1', home_hits)
+        self.assertIn('/api/home/weather/invalidate', home_hits)
         for raw_sec in ('qw_secret_key_123456', 'ws-secret-0001', 'mk-secret-0002', 'amap-secret-0003'):
             self.assertNotIn(raw_sec, json.dumps(ja))
 
@@ -1398,8 +1408,21 @@ class SettingsConsoleTests(Base):
         self.assertTrue(js['study']['secret_set'])
         self.assertEqual((js['study']['min_gap'], js['study']['burst_frames'], js['study']['burst_gap']), (30, 4, 8))
         self.assertEqual(len(study_posts), 2)
+        self.assertTrue(study_posts[-1]['local_emotion'])
+        self.assertEqual(study_posts[-1]['hybrid_vlm_every'], 4)
+        self.assertEqual(study_posts[-1]['cloud_llm_entry'], '')
+        self.assertIn('立即生效', js['note'])
         self.assertEqual((study_posts[-1]['min_gap'], study_posts[-1]['burst_frames'], study_posts[-1]['burst_gap']), (30, 4, 8))
         self.assertEqual(oct((A.STUDY_STATE / 'secret').stat().st_mode & 0o777), '0o600')
+        study_reject = True
+        rejected = await self.client.post('/admin/api/settings/study', json={
+            'interval': 90, 'engine': 'hybrid', 'local_emotion': False,
+        }, headers=self.hdr())
+        self.assertEqual(rejected.status, 200)
+        deferred = await rejected.json()
+        self.assertNotIn('立即生效', deferred['note'])
+        self.assertIn('已保存', deferred['note'])
+        self.assertFalse(json.loads((A.STUDY_STATE / 'config.json').read_text('utf-8'))['local_emotion'])
 
         # 4) Extra + Device: 模拟真实客户端嵌套 SSE 结构 + socks5 代理自动转 http + 系统健康与在线升级 + 蓝牙配对控制
         re_ex = await self.client.post('/admin/api/settings/extra', json={

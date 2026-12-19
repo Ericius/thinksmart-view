@@ -154,6 +154,13 @@ class IpaSchedCheckinTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(d3u['items'][0]['times'], ['07:10'])
         self.assertIn('15天1次', d3u['items'][0]['day_badge'])
 
+        for changes, expected in (({'title': '眼药水'}, 'eye'), ({'title': '维生素', 'cat': 'med'}, 'med'),
+                                  ({'times': ['07:10']}, 'med'), ({'title': '维生素D滴剂'}, 'vit')):
+            response = await self.client.post('/api/home/checkins', json={
+                'action': 'update', 'id': cid, **changes,
+            }, headers=self.hdr)
+            self.assertEqual((await response.json())['items'][0]['cat'], expected)
+
         # Also verify 5-day and 30-day custom interval items + daily mode
         r_30 = await self.client.post('/api/home/checkins', json={
             'action': 'create', 'title': '长效营养剂', 'who': '大宝',
