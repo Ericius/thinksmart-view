@@ -1,4 +1,4 @@
-"""Shared Digital Photo Frame storage, WebP transcoding, album CRUD, and NAS (WebDAV/SMB) sync engine.
+"""Shared Digital Photo Frame storage, WebP transcoding, album CRUD, NAS (WebDAV/SMB) and Immich sync.
 
 Imported by both thinksmart-home (:8095) and thinksmart-admin (:8097) — zero extra daemon or RAM.
 All data lives under `/var/lib/thinksmart-home/photos/` (owned by ubuntu:ubuntu, mode 0700).
@@ -11,6 +11,7 @@ import contextlib
 import ctypes
 import ctypes.util
 import fcntl
+import functools
 import hashlib
 import http.client
 import io
@@ -32,6 +33,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 from pathlib import Path
@@ -122,10 +124,22 @@ DEFAULT_ALBUMS: list[dict[str, Any]] = [
 IMMICH_ALBUM = 'immich'
 IMMICH_UUID = re.compile(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}')
 IMMICH_PAGE_SIZE = 100
+IMMICH_FIRST_BATCH = 10                        # put something on the screen soon, then
+IMMICH_BATCH = 30                              # save about once a minute: all an interruption can cost
+IMMICH_MAX_FAILS = 3                           # failed downloads in a row before a run gives up
+IMMICH_MAX_REMOVED = 5000
+IMMICH_LIST_BYTES = 16 * 1024 * 1024           # Immich 2.x sends a whole album at once, about 2 KB a photo
+IMMICH_MIN_FREE_BYTES = 300 * 1024 * 1024
 DEFAULT_IMMICH = {
-    'server': '', 'api_key': '', 'album_id': '', 'auto_sync': True,
-    'last_sync_at': 0, 'last_error': '', 'message': '',
+    'server': '', 'api_key': '', 'album_id': '', 'album_name': '', 'auto_sync': True,
+    'last_sync_at': 0, 'last_error': '', 'message': '', 'total': 0, 'done': 0, 'removed': [],
 }
+_IMMICH_FIELDS = frozenset((
+    'id', 'type', 'originalFileName', 'localDateTime', 'fileCreatedAt',
+    'albumName', 'assetCount', 'updatedAt', 'assets', 'items', 'nextPage',
+))
+_IMMICH_ACTIVE_LOCK = threading.Lock()
+_IMMICH_ACTIVE = 0                             # syncs running or about to start in this process
 
 _SYNC_LOCK = threading.Lock()
 _SYNC_STATE: dict[str, Any] = {
@@ -728,14 +742,15 @@ def _redact_nas(nas: dict[str, Any]) -> dict[str, Any]:
 def _normalize_immich(raw: object) -> dict[str, Any]:
     src = raw if isinstance(raw, dict) else {}
     settings = dict(DEFAULT_IMMICH)
-    for field, length in (('server', 240), ('api_key', 256), ('album_id', 36),
+    for field, length in (('server', 240), ('api_key', 256), ('album_id', 36), ('album_name', 100),
                           ('last_error', 200), ('message', 200)):
         settings[field] = str(src.get(field) or '').strip()[:length]
     settings['auto_sync'] = bool(src.get('auto_sync', True))
-    try:
-        settings['last_sync_at'] = max(0, int(src.get('last_sync_at') or 0))
-    except (ValueError, TypeError):
-        pass
+    for field in ('last_sync_at', 'total', 'done'):
+        with contextlib.suppress(ValueError, TypeError):
+            settings[field] = max(0, int(src.get(field) or 0))
+    removed = src.get('removed')
+    settings['removed'] = [str(k) for k in removed][-IMMICH_MAX_REMOVED:] if isinstance(removed, list) else []
     return settings
 
 
@@ -838,16 +853,26 @@ def _immich_settings(root: Path) -> dict[str, Any]:
             raise OSError('symlink refused')
         return _normalize_immich(json.loads(path.read_text(encoding='utf-8')))
     except (OSError, ValueError):
-        return dict(DEFAULT_IMMICH)
+        return _normalize_immich({})
 
 
 def _write_immich_settings(root: Path, cfg: dict[str, Any]) -> None:
     _atomic_write_bytes(root / 'immich.json', json.dumps(cfg, ensure_ascii=False).encode('utf-8'))
 
 
+def _immich_source(cfg: dict[str, Any]) -> tuple[str, str, str]:
+    return cfg['server'], cfg['album_id'], cfg['api_key']
+
+
+def _immich_key(cfg: dict[str, Any], asset_id: str) -> str:
+    return hashlib.sha256(f"{cfg['server']}/{cfg['album_id']}/{asset_id}".encode()).hexdigest()
+
+
 def _immich_server(value: str) -> str:
     if len(value) > 240:
         raise PhotoError('Immich 服务器地址过长')
+    if value and '://' not in value:
+        value = 'http://' + value
     try:
         parts = urllib.parse.urlsplit(value)
         port = parts.port
@@ -880,8 +905,10 @@ def _immich_config(patch: dict[str, Any], saved: dict[str, Any]) -> dict[str, An
         cfg['auto_sync'] = bool(patch['auto_sync'])
     if not cfg['server'] or not cfg['api_key']:
         raise PhotoError('请填写 Immich 服务器地址和 API Key')
-    if (cfg['server'], cfg['album_id'], cfg['api_key']) != (saved['server'], saved['album_id'], saved['api_key']):
+    if _immich_source(cfg) != _immich_source(saved):
         cfg.update(last_sync_at=0, last_error='', message='')
+    if (cfg['server'], cfg['album_id']) != (saved['server'], saved['album_id']):
+        cfg.update(album_name='', total=0, done=0, removed=[])
     return cfg
 
 
@@ -891,133 +918,277 @@ class _ImmichNoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _immich_request(cfg: dict[str, Any], path: str, payload=None, *, image: bool = False):
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _ImmichNoRedirect())
+class _ImmichStopped(Exception):
+    """The album was changed or removed, or the photo frame was switched off, while a sync was running."""
+
+
+@functools.cache
+def _immich_opener() -> urllib.request.OpenerDirector:
+    # Loads the CA certificates, which takes a quarter of a second on the device: once, not for every photo.
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _ImmichNoRedirect())
+
+
+def _immich_request(cfg: dict[str, Any], path: str, payload=None, *, image: bool = False, timeout: float = 10.0):
     headers = {'x-api-key': cfg['api_key'], 'Accept': 'image/*' if image else 'application/json'}
     if payload is not None:
         headers['Content-Type'] = 'application/json'
     data = json.dumps(payload).encode('utf-8') if payload is not None else None
     req = urllib.request.Request(_immich_server(cfg['server']) + '/api' + path, data=data, headers=headers)
-    limit = 8 * 1024 * 1024 if image else 4 * 1024 * 1024
+    limit = 8 * 1024 * 1024 if image else IMMICH_LIST_BYTES
     try:
-        with opener.open(req, timeout=10) as response:
+        with _immich_opener().open(req, timeout=timeout) as response:
             raw = response.read(limit + 1)
     except urllib.error.HTTPError as exc:
         exc.close()
-        if exc.code in (401, 403):
-            raise PhotoError('Immich 拒绝访问，请核对 API Key 权限和相册共享', 403) from None
-        if exc.code == 404:
-            raise PhotoError('Immich 找不到相册或照片预览', 404) from None
+        if exc.code == 401:
+            raise PhotoError('Immich 不认这个 API Key，请检查有没有填错，或在 Immich 里重新建一个', 403) from None
+        if exc.code == 403:
+            raise PhotoError('这个 API Key 权限不够，请在 Immich 里勾选 album.read、asset.read 和 asset.view', 403) from None
+        if exc.code in (400, 404):
+            # Immich answers 400 for things that are gone and for things this key may not see.
+            raise PhotoError('Immich 找不到这个相册或照片，也可能是这个 Key 看不到它', 404) from None
+        if 300 <= exc.code < 400:
+            raise PhotoError('Immich 把请求转到了别的地址，请直接填最终的地址，例如把 http 换成 https', 502) from None
+        if exc.code >= 500:
+            raise PhotoError(f'Immich 服务器暂时出错（HTTP {exc.code}），请稍后再试', 502) from None
         raise PhotoError(f'Immich 返回 HTTP {exc.code}，请核对服务器地址和版本', 502) from None
     except (OSError, http.client.HTTPException, ValueError):
         raise PhotoError('无法连接 Immich，请核对服务器地址和网络', 502) from None
     if len(raw) > limit:
-        raise PhotoError('Immich 返回的数据超过相框读取上限', 413)
+        raise PhotoError('Immich 的预览图太大' if image else '这个 Immich 相册太大，请换一个照片少一些的', 413)
     if image:
         return raw
     try:
-        return json.loads(raw)
-    except ValueError:
-        raise PhotoError('Immich 返回了无效的接口数据', 502) from None
+        # Drop EXIF, faces and so on while parsing, so that a big album does not fill this service's memory.
+        return json.loads(raw, object_hook=lambda d: {k: v for k, v in d.items() if k in _IMMICH_FIELDS})
+    except (ValueError, RecursionError):
+        raise PhotoError('这个地址没有返回 Immich 的数据。服务器地址只填到端口，例如 http://immich.local:2283', 502) from None
 
 
 def list_immich_albums(patch: dict[str, Any], home_state: Path | None = None) -> list[dict[str, str]]:
     saved = _immich_settings(photos_root(home_state))
     cfg = _immich_config(patch, saved)
-    albums = _immich_request(cfg, '/albums')
-    if not isinstance(albums, list):
+    found = _immich_request(cfg, '/albums')
+    if not isinstance(found, list):
         raise PhotoError('Immich 返回了无效的相册列表', 502)
-    return [
-        {'id': a['id'], 'name': str(a.get('albumName') or '未命名相册')[:100]}
-        for a in albums if isinstance(a, dict) and IMMICH_UUID.fullmatch(str(a.get('id') or ''))
-    ]
+    with contextlib.suppress(PhotoError):
+        # Before 3.0 the plain list leaves out albums that other people share with this account.
+        shared = _immich_request(cfg, '/albums?shared=true')
+        found += shared if isinstance(shared, list) else []
+    albums = {
+        a['id']: {'id': a['id'], 'name': str(a.get('albumName') or '未命名相册')[:100]}
+        for a in found if isinstance(a, dict) and IMMICH_UUID.fullmatch(str(a.get('id') or ''))
+    }
+    return list(albums.values())
 
 
 @contextlib.contextmanager
-def _immich_lock(root: Path):
+def _immich_lock(root: Path, wait: float = 0.0):
+    """Held for a whole sync, so that only one runs at a time across both services."""
     _ensure_dirs(root)
     fd = os.open(root / '.immich.lock', os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    deadline = time.monotonic() + wait
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise PhotoError('Immich 正在同步，请稍后再试', 409) from None
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise PhotoError('Immich 正在同步，请稍后再试', 409) from None
+                time.sleep(0.2)
         yield
     finally:
         os.close(fd)
 
 
+def _immich_busy(root: Path) -> bool:
+    try:
+        fd = os.open(root / '.immich.lock', os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+
+
+def immich_active() -> bool:
+    """Whether this process is syncing: thinksmart-admin must not park itself meanwhile."""
+    return _IMMICH_ACTIVE > 0
+
+
 def immich_status(home_state: Path | None = None) -> dict[str, Any]:
     root = photos_root(home_state)
-    busy = False
-    if (root / '.immich.lock').is_file():
-        try:
-            with _immich_lock(root):
-                pass
-        except PhotoError:
-            busy = True
-    data = _read_index_unlocked(root)
     cfg = _immich_settings(root)
     cfg['has_key'] = bool(cfg.pop('api_key'))
-    cfg['running'] = busy
-    cfg['count'] = sum(p['source'] == IMMICH_ALBUM for p in data['photos'])
+    cfg['removed'] = len(cfg['removed'])
+    cfg['running'] = bool(cfg['album_id']) and (immich_active() or _immich_busy(root))
+    cfg['count'] = sum(p['source'] == IMMICH_ALBUM for p in _read_index_unlocked(root)['photos'])
     return cfg
 
 
 def save_immich_config(patch: dict[str, Any], home_state: Path | None = None) -> dict[str, Any]:
     root = photos_root(home_state)
-    with _immich_lock(root):
-        saved = _immich_settings(root)
-        cfg = _immich_config(patch, saved)
-        if not IMMICH_UUID.fullmatch(cfg['album_id']):
-            raise PhotoError('请选择一个 Immich 相册')
-        if cfg != saved:
+    saved = _immich_settings(root)
+    cfg = _immich_config(patch, saved)
+    if not IMMICH_UUID.fullmatch(cfg['album_id']):
+        raise PhotoError('请选择一个 Immich 相册')
+    if cfg != saved:
+        # A sync that is still running for other settings notices this and stops by itself.
+        with _index_lock(root):
             _write_immich_settings(root, cfg)
     return immich_status(home_state)
 
 
-def _immich_assets(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    album_path = '/albums/' + cfg['album_id']
-    before = _immich_request(cfg, album_path)
-    photos: dict[str, dict[str, Any]] = {}
-    for page in range(1, MAX_PHOTOS // IMMICH_PAGE_SIZE + 2):
-        result = _immich_request(cfg, '/search/metadata', {
-            'albumIds': [cfg['album_id']], 'type': 'IMAGE', 'withExif': False,
-            'page': page, 'size': IMMICH_PAGE_SIZE,
-        })
-        assets = result.get('assets') if isinstance(result, dict) else None
-        items = assets.get('items') if isinstance(assets, dict) else None
-        if not isinstance(items, list) or 'nextPage' not in assets:
-            raise PhotoError('Immich 返回了不完整的照片列表', 502)
-        for photo in items:
-            aid = photo.get('id') if isinstance(photo, dict) else None
-            if not isinstance(aid, str) or not IMMICH_UUID.fullmatch(aid) or photo.get('type') != 'IMAGE' or aid in photos:
-                raise PhotoError('Immich 照片列表有异常，请重新同步', 502)
-            photos[aid] = photo
-        if len(photos) > MAX_PHOTOS:
-            raise PhotoError(f'此相册超过相框可管理的 {MAX_PHOTOS} 张照片', 507)
-        next_page = assets['nextPage']
-        if next_page is None:
-            break
-        if str(next_page) != str(page + 1) or not items:
-            raise PhotoError('Immich 返回了不完整的分页数据', 502)
-    else:
-        raise PhotoError(f'此相册超过相框可管理的 {MAX_PHOTOS} 张照片', 507)
-    after = _immich_request(cfg, album_path)
-    if (not isinstance(before, dict) or not isinstance(after, dict) or after.get('id') != cfg['album_id']
-            or any(before.get(k) != after.get(k) for k in ('id', 'assetCount', 'updatedAt', 'lastModifiedAssetTimestamp'))):
-        raise PhotoError('Immich 相册刚有变动，请重新同步', 409)
-    return photos
-
-
-def _commit_immich(root: Path, stage: Path, wanted: set[str], additions: list[dict]) -> int:
+def remove_immich(home_state: Path | None = None) -> dict[str, Any]:
+    """Stop following: forget the server and the key, and take the synced photos off the frame."""
+    root = photos_root(home_state)
     with _index_lock(root):
+        data = _read_index_unlocked(root)
+        gone = {p['id'] for p in data['photos'] if p['source'] == IMMICH_ALBUM}
+        if gone or any(a['id'] == IMMICH_ALBUM for a in data['albums']):
+            data['photos'] = [p for p in data['photos'] if p['id'] not in gone]
+            data['albums'] = [a for a in data['albums'] if a['id'] != IMMICH_ALBUM]
+            if data['settings']['active_album'] == IMMICH_ALBUM:
+                data['settings']['active_album'] = ''
+            _write_index_unlocked(root, data)
+        with contextlib.suppress(FileNotFoundError):
+            (root / 'immich.json').unlink()
+    _unlink_photo_files(root, gone)
+    return immich_status(home_state)
+
+
+def restore_immich_removed(home_state: Path | None = None) -> None:
+    """Let the next sync bring back the photos that were deleted on the frame."""
+    root = photos_root(home_state)
+    with _index_lock(root):
+        cfg = _immich_settings(root)
+        if cfg['removed']:
+            cfg.update(removed=[], last_sync_at=0)
+            _write_immich_settings(root, cfg)
+
+
+def _immich_remember_removed(root: Path, keys: set[str]) -> None:
+    """Photos deleted on the frame stay away, the next sync must not bring them back. Index lock held."""
+    if keys:
+        cfg = _immich_settings(root)
+        cfg['removed'] = (cfg['removed'] + sorted(keys - set(cfg['removed'])))[-IMMICH_MAX_REMOVED:]
+        _write_immich_settings(root, cfg)
+
+
+def _immich_note(root: Path, cfg: dict[str, Any], **fields: Any) -> None:
+    """Store a result, unless the user has changed or removed the album since this sync started."""
+    with _index_lock(root):
+        now = _immich_settings(root)
+        if _immich_source(now) != _immich_source(cfg):
+            raise _ImmichStopped
+        if any(now[k] != v for k, v in fields.items()):
+            now.update(fields)
+            _write_immich_settings(root, now)
+
+
+def _immich_album(cfg: dict[str, Any]) -> dict[str, Any]:
+    album = _immich_request(cfg, '/albums/' + cfg['album_id'], timeout=40.0)
+    if not isinstance(album, dict) or album.get('id') != cfg['album_id']:
+        raise PhotoError('Immich 返回了无效的相册数据', 502)
+    if not isinstance(album.get('assetCount'), int):
+        album['assetCount'] = 0
+    return album
+
+
+def _immich_search(cfg: dict[str, Any], page: int) -> tuple[list[Any], bool]:
+    result = _immich_request(cfg, '/search/metadata', {
+        'albumIds': [cfg['album_id']], 'type': 'IMAGE', 'withExif': False, 'order': 'desc',
+        'page': page, 'size': IMMICH_PAGE_SIZE,
+    })
+    assets = result.get('assets') if isinstance(result, dict) else None
+    items = assets.get('items') if isinstance(assets, dict) else None
+    if not isinstance(items, list) or 'nextPage' not in assets:
+        raise PhotoError('Immich 返回了不完整的照片列表', 502)
+    return items, bool(items) and assets['nextPage'] is not None
+
+
+def _immich_checks_album(cfg: dict[str, Any]) -> bool:
+    """Whether a search really stays inside the album, tried with an album that cannot exist.
+
+    Immich skips fields it does not know, and it plans to drop this one. Such a server would send the whole library.
+    """
+    try:
+        return not _immich_search({**cfg, 'album_id': str(uuid.uuid4())}, 1)[0]
+    except PhotoError as exc:
+        if exc.status == 404:
+            return True
+        raise
+
+
+def _immich_assets(cfg: dict[str, Any], room: int = MAX_PHOTOS) -> tuple[dict[str, dict[str, Any]], dict[str, Any], bool]:
+    """The newest photos of the album by asset id, the album, and whether older photos did not fit.
+
+    Nothing from outside the album may ever get in: the frame hangs in the living room.
+    """
+    removed = set(cfg['removed'])
+    photos: dict[str, dict[str, Any]] = {}
+
+    def take(items: list[Any]) -> bool:
+        for photo in items:
+            if not isinstance(photo, dict) or photo.get('type') != 'IMAGE':
+                continue
+            aid = str(photo.get('id') or '')
+            if not IMMICH_UUID.fullmatch(aid):
+                raise PhotoError('Immich 照片列表有异常，请重新同步', 502)
+            if aid in photos or _immich_key(cfg, aid) in removed:
+                continue
+            if len(photos) >= room:
+                return False
+            photos[aid] = photo
+        return True
+
+    for _ in range(3):
+        photos.clear()
+        album = _immich_album(cfg)
+        listed, count = album.get('assets'), album['assetCount']
+        if isinstance(listed, list) and (listed or not count):
+            # Immich before 3.0 puts every photo into the album answer. Its search would miss photos that other
+            # people own, and before 1.135 it ignores the album and returns the whole library.
+            listed = [a for a in listed if isinstance(a, dict)]
+            fits = take(sorted(listed, key=lambda a: str(a.get('fileCreatedAt') or ''), reverse=True))
+            return photos, album, not fits
+        if not _immich_checks_album(cfg):
+            raise PhotoError('这个版本的 Immich 不支持按相册取照片，已停止同步', 502)
+        fits = True
+        for page in range(1, count // IMMICH_PAGE_SIZE + 2):
+            items, more = _immich_search(cfg, page)
+            fits = take(items)
+            if not (more and fits):
+                break
+        after = _immich_album(cfg)
+        if (after['assetCount'], after.get('updatedAt')) == (count, album.get('updatedAt')):
+            return photos, album, not fits
+    raise PhotoError('Immich 相册正在变动，请稍后再同步', 409)
+
+
+def _unlink_photo_files(root: Path, ids: set[str]) -> None:
+    for pid in ids:
+        for part in ('display', 'thumb'):
+            with contextlib.suppress(OSError):
+                (root / part / f'{pid}.webp').unlink()
+
+
+def _commit_immich(root: Path, cfg: dict[str, Any], stage: Path, wanted: set[str], additions: list[dict]) -> int:
+    """Add one batch and take out what left the album, in a single index write."""
+    with _index_lock(root):
+        if _immich_source(_immich_settings(root)) != _immich_source(cfg):
+            raise _ImmichStopped
         data = _read_index_unlocked(root)
         kept = [p for p in data['photos'] if p['source'] != IMMICH_ALBUM or p['source_key'] in wanted]
         dropped = {p['id'] for p in data['photos']} - {p['id'] for p in kept}
         local = [p for p in kept if not p.get('remote_ref')]
         if len(local) + len(additions) > MAX_PHOTOS or sum(p['size_bytes'] for p in local + additions) > MAX_TOTAL_BYTES:
-            raise PhotoError('相框存储已满，Immich 上次同步的照片仍可播放', 507)
+            raise PhotoError('相框存储已满，先删掉一些照片才能继续放', 507)
         album_exists = any(a['id'] == IMMICH_ALBUM for a in data['albums'])
         if album_exists and not (additions or dropped):
             return 0
@@ -1044,79 +1215,147 @@ def _commit_immich(root: Path, stage: Path, wanted: set[str], additions: list[di
                 with contextlib.suppress(OSError):
                     path.unlink()
             raise
-    for pid in dropped:
-        for part in ('display', 'thumb'):
-            with contextlib.suppress(OSError):
-                (root / part / f'{pid}.webp').unlink()
+    _unlink_photo_files(root, dropped)
     return len(dropped)
 
 
-def sync_immich(home_state: Path | None = None, *, automatic: bool = False) -> bool:
-    root = photos_root(home_state)
-    cfg = _immich_settings(root)
-    if not cfg['album_id'] or (automatic and not cfg['auto_sync']):
-        return False
-    with _immich_lock(root):
-        cfg = _immich_settings(root)
-        if automatic:
-            interval = 300 if cfg['last_error'] else 3600
-            if not cfg['auto_sync'] or time.time() - cfg['last_sync_at'] < interval:
-                return False
+def _immich_is_due(cfg: dict[str, Any]) -> bool:
+    since = time.time() - cfg['last_sync_at']
+    return bool(cfg['album_id'] and cfg['auto_sync']) and not 0 <= since < (300 if cfg['last_error'] else 3600)
+
+
+def immich_due(home_state: Path | None = None) -> bool:
+    return _immich_is_due(_immich_settings(photos_root(home_state)))
+
+
+def _sync_immich_locked(root: Path, cfg: dict[str, Any], keep_going: Callable[[], bool] | None) -> str:
+    """Returns the line to show. What is already on the frame stays there whatever happens here."""
+    # Recover staging space if the device shut down in the middle of the previous sync.
+    for stale in root.glob('.immich-preview-*'):
+        if stale.is_dir() and not stale.is_symlink():
+            shutil.rmtree(stale)
+    data = _read_index_unlocked(root)
+    room = MAX_PHOTOS - sum(not p.get('remote_ref') and p['source'] != IMMICH_ALBUM for p in data['photos'])
+    if room <= 0:
+        raise PhotoError(f'本机照片已经有 {MAX_PHOTOS} 张，放不下 Immich 的照片，请先删掉一些', 507)
+    assets, album, older_left = _immich_assets(cfg, room)
+    photos = {_immich_key(cfg, aid): asset for aid, asset in assets.items()}
+    cached = photos.keys() & {p['source_key'] for p in data['photos'] if p['source'] == IMMICH_ALBUM}
+    _immich_note(root, cfg, album_name=str(album.get('albumName') or '')[:100], total=len(photos), done=len(cached))
+
+    added = pruned = skipped = failed = fails_in_row = 0
+    batch: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix='.immich-preview-', dir=root) as tmp:
+        stage = Path(tmp)
+
+        def save_batch() -> None:
+            nonlocal added, pruned, batch
+            ready, batch = batch, []
+            pruned += _commit_immich(root, cfg, stage, set(photos), ready)
+            added += len(ready)
+            _immich_note(root, cfg, done=len(cached) + added)
+
         try:
-            # Recover staging space if the device shut down in the middle of the previous sync.
-            for stale in root.glob('.immich-preview-*'):
-                if stale.is_dir() and not stale.is_symlink():
-                    shutil.rmtree(stale)
-            assets = _immich_assets(cfg)
-            base = cfg['server'] + '/' + cfg['album_id']
-            photos = {
-                hashlib.sha256(f'{base}/{aid}'.encode()).hexdigest(): asset for aid, asset in assets.items()
-            }
-            data = _read_index_unlocked(root)
-            cached = {p['source_key'] for p in data['photos'] if p['source'] == IMMICH_ALBUM}
-            additions = []
-            skipped = 0
-            prepared_bytes = 0
-            with tempfile.TemporaryDirectory(prefix='.immich-preview-', dir=root) as tmp:
-                stage = Path(tmp)
-                for key, asset in photos.items():
-                    if key in cached:
-                        continue
-                    try:
-                        preview = _immich_request(cfg, f"/assets/{asset['id']}/thumbnail?size=preview", image=True)
-                        display, thumb, w, h, orientation, bg, taken = _transcode_photo_bytes(preview)
-                    except PhotoError as exc:
-                        if exc.status not in (400, 404, 413, 415, 422):
-                            raise
+            for key, asset in photos.items():
+                if key in cached:
+                    continue
+                if (keep_going is not None and not keep_going()) or _immich_source(_immich_settings(root)) != _immich_source(cfg):
+                    raise _ImmichStopped
+                if shutil.disk_usage(root).free < IMMICH_MIN_FREE_BYTES:
+                    raise PhotoError('设备剩余空间不多了，先停在这里', 507)
+                _wait_if_fg_active()
+                try:
+                    preview = _immich_request(cfg, f"/assets/{asset['id']}/thumbnail?size=preview", image=True)
+                    display, thumb, w, h, orientation, bg, taken = _transcode_photo_bytes(preview)
+                except PhotoError as exc:
+                    if exc.status in (400, 404, 413, 415, 422):
                         skipped += 1
                         continue
-                    prepared_bytes += len(display) + len(thumb)
-                    if prepared_bytes > MAX_TOTAL_BYTES:
-                        raise PhotoError('Immich 预览超过相框的存储上限', 507)
-                    (stage / f'{key}.display').write_bytes(display)
-                    (stage / f'{key}.thumb').write_bytes(thumb)
-                    name = re.sub(r'[\r\n\x00/\\]+', '_', str(asset.get('originalFileName') or '照片'))[:80]
-                    date = str(asset.get('localDateTime') or asset.get('fileCreatedAt') or '')[:10]
-                    additions.append({
-                        'album': IMMICH_ALBUM, 'name': name, 'taken_at': taken or _extract_date_from_name(date),
-                        'uploaded_at': int(time.time()), 'source': IMMICH_ALBUM, 'source_key': key,
-                        'w': w, 'h': h, 'orientation': orientation, 'bg_color': bg,
-                        'size_bytes': len(display) + len(thumb), 'opt_v': 1,
-                    })
-                if skipped and not additions and not (photos.keys() & cached):
-                    raise PhotoError('Immich 暂无可读取的照片预览', 502)
-                pruned = _commit_immich(root, stage, set(photos), additions)
-            message = f'同步完成：新增 {len(additions)} 张，移出 {pruned} 张'
-            if skipped:
-                message += f'，{skipped} 张预览暂不可用'
-            cfg.update(last_sync_at=int(time.time()), last_error='', message=message)
-            _write_immich_settings(root, cfg)
-            return True
+                    failed += 1
+                    fails_in_row += 1
+                    if exc.status in (403, 500) or fails_in_row >= IMMICH_MAX_FAILS:
+                        raise
+                    continue
+                fails_in_row = 0
+                _atomic_write_bytes(stage / f'{key}.display', display)
+                _atomic_write_bytes(stage / f'{key}.thumb', thumb)
+                name = re.sub(r'[\r\n\x00/\\]+', '_', str(asset.get('originalFileName') or '照片'))[:80]
+                date = str(asset.get('localDateTime') or asset.get('fileCreatedAt') or '')[:10]
+                batch.append({
+                    'album': IMMICH_ALBUM, 'name': name, 'taken_at': taken or _extract_date_from_name(date),
+                    'uploaded_at': int(time.time()), 'source': IMMICH_ALBUM, 'source_key': key,
+                    'w': w, 'h': h, 'orientation': orientation, 'bg_color': bg,
+                    'size_bytes': len(display) + len(thumb), 'opt_v': 1,
+                })
+                if len(batch) >= (IMMICH_BATCH if added else IMMICH_FIRST_BATCH):
+                    save_batch()
         except (PhotoError, OSError) as exc:
-            message = exc.message if isinstance(exc, PhotoError) else '相框无法保存 Immich 缓存，请检查可用空间'
-            cfg.update(last_sync_at=int(time.time()), last_error=message, message='')
-            _write_immich_settings(root, cfg)
-            return False
+            if batch:
+                save_batch()
+            if added:
+                text = exc.message if isinstance(exc, PhotoError) else '相框无法保存照片，请检查设备剩余空间'
+                raise PhotoError(f'{text}。已放进 {len(cached) + added} 张，共 {len(photos)} 张，下次接着同步', 502) from None
+            raise
+        if skipped and not (batch or added or cached):
+            raise PhotoError('Immich 里的预览图还没准备好，请稍后再同步', 502)
+        save_batch()
+    if failed:
+        raise PhotoError(f'有 {failed} 张没下载成功，下次接着同步。已放进 {len(cached) + added} 张，共 {len(photos)} 张', 502)
+    if not photos:
+        return '相册里没有可以放的照片，视频不会放到屏上'
+    changes = [text for text, n in ((f'新增 {added} 张', added), (f'移出 {pruned} 张', pruned)) if n]
+    line = ('同步完成：' + '，'.join(changes) if changes else '已是最新') + f'，共 {len(cached) + added} 张'
+    if skipped:
+        line += f'，{skipped} 张还没有预览图'
+    if older_left:
+        line += f'。相册里更早的照片没放，屏上最多放 {MAX_PHOTOS} 张'
+    return line
+
+
+def sync_immich(
+    home_state: Path | None = None,
+    *,
+    automatic: bool = False,
+    wait: float = 1.0,
+    keep_going: Callable[[], bool] | None = None,
+) -> bool:
+    """Bring the frame in line with the album. True when it is; otherwise last_error says why.
+
+    Photos are saved in batches, so an interrupted run only has to fetch the rest next time.
+    """
+    global _IMMICH_ACTIVE
+    root = photos_root(home_state)
+    cfg = _immich_settings(root)
+    if not cfg['album_id'] or (automatic and not _immich_is_due(cfg)):
+        return False
+    with _IMMICH_ACTIVE_LOCK:
+        _IMMICH_ACTIVE += 1
+    try:
+        with _immich_lock(root, wait):
+            cfg = _immich_settings(root)
+            if not cfg['album_id'] or (automatic and not _immich_is_due(cfg)):
+                return False
+            try:
+                line = _sync_immich_locked(root, cfg, keep_going)
+                _immich_note(root, cfg, last_sync_at=int(time.time()), last_error='', message=line)
+                return True
+            except _ImmichStopped:
+                return False
+            except Exception as exc:
+                if isinstance(exc, PhotoError):
+                    text = exc.message
+                elif isinstance(exc, OSError):
+                    text = '相框无法保存照片，请检查设备剩余空间'
+                else:
+                    LOG.exception('Immich sync failed')
+                    text = 'Immich 同步出错，请稍后再试'
+                # With a full disk even this note may fail. The caller's loop has to survive that too.
+                with contextlib.suppress(_ImmichStopped, OSError):
+                    _immich_note(root, cfg, last_sync_at=int(time.time()), last_error=text, message='')
+                return False
+    finally:
+        with _IMMICH_ACTIVE_LOCK:
+            _IMMICH_ACTIVE -= 1
 
 
 def _read_index_unlocked(root: Path) -> dict[str, Any]:
@@ -2733,6 +2972,9 @@ def delete_photos(ids: list[str], home_state: Path | None = None) -> dict[str, A
             else:
                 kept.append(p)
         if removed_ids:
+            _immich_remember_removed(root, {
+                p['source_key'] for p in data['photos'] if p['id'] in target_ids and p['source'] == IMMICH_ALBUM
+            })
             data['photos'] = kept
             _write_index_unlocked(root, data)
     if removed_ids:
@@ -2786,7 +3028,7 @@ def mutate_album(action: str, *, album_id: str = '', name: str = '', home_state:
             if aid == 'default':
                 raise PhotoError('默认「家庭相册」不能删除')
             if aid == IMMICH_ALBUM:
-                raise PhotoError('Immich 相册由远程同步管理，请在 Immich 中移出照片')
+                raise PhotoError('要去掉 Immich 相册，请到「Immich 相册」页点「停止跟随」')
             before = len(data['albums'])
             data['albums'] = [a for a in data['albums'] if a['id'] != aid]
             if len(data['albums']) == before:

@@ -131,9 +131,13 @@ Songs on the device or a USB drive need no setup: file names like "artist - titl
 
 1. Create an Immich API key for the photo frame with `album.read`, `asset.read`, and `asset.view`. You can share the album with a dedicated account as a viewer and create the key from that account.
 2. In the web admin, open **电子相框 → Immich 相册** (Photo Frame → Immich album). Enter the server address and key, click **读取相册** (Load albums), select one album, and click **保存并同步** (Save and sync).
-3. After syncing, click **设为播放相册** (Set as playback album). To show it while the device is idle, select **设置 → 显示 → 屏保样式 → 电子相框** (Settings → Display → Screensaver style → Photo frame) on the display.
+3. Photos arrive in batches. Once the first batch is there, click **设为播放相册** (Set as playback album). To show it while the device is idle, select **设置 → 显示 → 屏保样式 → 电子相框** (Settings → Display → Screensaver style → Photo frame) on the display.
 
-When hourly sync is enabled, additions and removals are picked up on the next sync. Cached previews remain available during a network outage.
+When hourly sync is enabled, additions and removals are picked up on the next sync. The photos are stored on the device, so they keep playing during a network outage.
+
+- The device holds up to 1000 photos, counting the ones you uploaded. From a larger album it takes the newest ones. Videos are left out. The first sync takes about two seconds per photo; if it is interrupted, the next one continues from there.
+- Photos you delete in the web admin stay away on later syncs. Click **放回来** (Put back) to get them back.
+- To stop, click **停止跟随** (Stop following). This deletes the address, the key and these photos from the device. The originals in Immich are not touched.
 
 ## AI tutor and document camera
 

@@ -1167,6 +1167,8 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
 .pf-cinfo { padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
 .pf-cname { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pf-csub { font-size: 12px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.pf-csub span { white-space: nowrap; }
+.pf-csub span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .pf-cacts { display: flex; gap: 6px; margin-top: 2px; }
 .pf-cacts .btn { flex: 1 1 0; padding: 5px 8px; font-size: 12px; min-height: 30px; }
 .pf-fit-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
@@ -2322,28 +2324,40 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
           </div>
         </div>
 
+        <!-- Tab 4: Immich 相册 -->
         <div id="pfPane-immich" hidden>
           <div class="card">
-            <div class="card-hd"><h2>跟随 Immich 相册</h2></div>
-            <p class="muted small">选定一个相册后，屏会缓存用于轮播的照片预览。Immich 上的增删会在下次同步时反映到屏上。</p>
-            <div class="pf-form-grid">
+            <div class="card-hd">
+              <h2>跟随 Immich 相册</h2>
+              <span class="pill" id="pfImmichPill"><i></i>未设置</span>
+            </div>
+            <p class="muted small" style="margin:6px 0 0">选一个相册，屏上就跟着它走：相册里加了照片，屏上会加上；移出相册的，屏上也会拿掉。照片会先存到屏上，断网也能放。最多放最新的 1000 张，不放视频。</p>
+            <div class="pf-form-grid" style="margin-top:14px">
               <label class="field">Immich 服务器地址
                 <input class="inp" id="pfImmichServer" type="url" placeholder="http://immich.local:2283" autocomplete="off">
               </label>
-              <label class="field">只读 API Key
+              <label class="field">API Key（勾选 album.read、asset.read、asset.view）
                 <input class="inp" id="pfImmichKey" type="password" autocomplete="new-password">
               </label>
               <label class="field">要跟随的相册
                 <select class="inp" id="pfImmichAlbum"><option value="">请先读取相册</option></select>
               </label>
             </div>
-            <label class="chk"><input type="checkbox" id="pfImmichAuto" checked> 每小时同步一次</label>
+            <label class="chk" style="margin-top:12px"><input type="checkbox" id="pfImmichAuto" checked> 每小时自动同步一次</label>
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
               <button class="btn sm" type="button" id="btnPfImmichAlbums">读取相册</button>
               <button class="btn solid sm" type="button" id="btnPfImmichSync">保存并同步</button>
               <button class="btn sm" type="button" id="btnPfImmichPlay" disabled>设为播放相册</button>
+              <button class="btn sm" type="button" id="btnPfImmichRemove" style="color:var(--bad-ink)" hidden>停止跟随</button>
             </div>
-            <p class="muted small" id="pfImmichStatus" role="status"></p>
+            <div id="pfImmichBox" hidden style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--edge)">
+              <div style="display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:700"><span id="pfImmichMsg" role="status"></span><span id="pfImmichCnt" style="white-space:nowrap"></span></div>
+              <div class="ic-bar" id="pfImmichBar" style="margin-top:6px"><i style="width:0%"></i></div>
+            </div>
+            <div id="pfImmichRemoved" class="muted small" hidden style="margin-top:12px">
+              <span id="pfImmichRemovedTxt"></span>
+              <button class="btn sm" type="button" id="btnPfImmichRestore" style="margin-left:8px">放回来</button>
+            </div>
           </div>
         </div>
 
@@ -4630,7 +4644,7 @@ function enterView(id) {
   }
   if (id === 'songs') { loadSongs(); loadNowPlaying(); }
   if (id === 'themes') { loadThemes(false); }
-  if (id === 'photos') { loadPhotos(false); }
+  if (id === 'photos') { loadPhotos(false); pfImmichLoad(true); }
   if (id === 'cfg') { loadSettings(); if (cfgUi.tab === 'clash') clashEnter(); if (cfgUi.tab === 'plugins') loadPlugins(); }
   syncTimers();
 }
@@ -4644,7 +4658,7 @@ function leaveView(id) {
     if ($('mLanAuthVal')) { $('mLanAuthVal').value = ''; $('mLanAuthVal').type = 'password'; }
   }
   if (id === 'themes' && typeof _tsCancelDrag === 'function') _tsCancelDrag();
-  if (id === 'photos') { stopPfNasPoll(); pfCancelThumbQueue(); if ($('pfEditModal')) $('pfEditModal').hidden = true; }
+  if (id === 'photos') { stopPfNasPoll(); stopPfImmichPoll(); pfCancelThumbQueue(); if ($('pfEditModal')) $('pfEditModal').hidden = true; }
   if (id === 'cfg') {
     clashLeave();
     stopOtaPoll();
@@ -10260,6 +10274,7 @@ document.addEventListener('visibilitychange', () => {
     stopStudyLocalPoll();
     stopIcElapsedTimer();
     stopPfNasPoll();
+    stopPfImmichPoll();
     if (loggedIn && cur === 'cfg' && cfgUi.tab === 'clash' && !$('clashFull').hidden) {
       clashHideT = setTimeout(() => {
         clashHideT = 0;
@@ -10273,7 +10288,7 @@ document.addEventListener('visibilitychange', () => {
   if (loggedIn) {
     if (cur === 'muse') { loadMuse(true); }
     else if (cur === 'songs') { loadSongs(); loadNowPlaying(); }
-    else if (cur === 'photos') { if (_pfData?.sync_status?.running) pfPollNasSync(); else loadPhotos(true); }
+    else if (cur === 'photos') { if (_pfData?.sync_status?.running) pfPollNasSync(); else loadPhotos(true); pfImmichLoad(true); }
     else if (cur === 'themes') { if (!_themeHasUnsaved()) loadThemes(true); }
     else if (cur === 'cfg') {
       if (cfgUi.tab === 'clash') { if ($('clashFull').hidden) loadClashSetup(true); }
@@ -10287,7 +10302,7 @@ $('refreshBtn').addEventListener('click', () => {
   if (cur === 'muse') refreshMuseWithGuard();
   else if (cur === 'songs') { loadSongs(); loadNowPlaying(); }
   else if (cur === 'themes') loadThemes(false);
-  else if (cur === 'photos') loadPhotos(false);
+  else if (cur === 'photos') { loadPhotos(false); pfImmichLoad(true); }
   else if (cur === 'cfg') refreshCfgOrClash();
   else if (frames[cur]) { try { frames[cur].el.contentWindow.location.reload(); } catch (e) { dropFrame(cur); openFrame(cur); } }
 });
@@ -10321,6 +10336,7 @@ function teardownBg() {
   stopStudyLocalPoll();
   stopIcElapsedTimer();
   stopPfNasPoll();
+  stopPfImmichPoll();
   pfCancelThumbQueue();
   clearTimeout(_pfUpHideT); _pfUpHideT = 0;
   if (typeof _tsCancelDrag === 'function') _tsCancelDrag();
@@ -14240,6 +14256,8 @@ const _PF_PAGE_SIZE = 24;
 let _pfShownCount = _PF_PAGE_SIZE, _pfThumbTok = 0, _pfThumbQueue = [], _pfThumbActive = 0, _pfThumbObs = null;
 const _pfThumbInflight = new Set();
 function stopPfNasPoll() { if (_pfNasPollT) { clearTimeout(_pfNasPollT); _pfNasPollT = 0; } }
+let _pfImmichPollT = 0, _pfImmichFails = 0, _pfImmichRunning = false, _pfImmichDirty = false;
+function stopPfImmichPoll() { clearTimeout(_pfImmichPollT); _pfImmichPollT = 0; }
 function pfCancelThumbQueue() {
   _pfThumbTok++;
   _pfThumbQueue = [];
@@ -14406,7 +14424,7 @@ function pfRenderAlbumBar() {
   ];
   if (_pfFilterAlb && _pfFilterAlb !== '__fav__' && _pfFilterAlb !== 'default') {
     chips.push(`<button type="button" class="btn sm" id="btnPfRenameAlbum">重命名相册</button>`);
-    chips.push(`<button type="button" class="btn sm" id="btnPfDelAlbum" style="color:var(--bad-ink)">删除此相册</button>`);
+    if (_pfFilterAlb !== 'immich') chips.push(`<button type="button" class="btn sm" id="btnPfDelAlbum" style="color:var(--bad-ink)">删除此相册</button>`);
   }
   bar.innerHTML = chips.join('');
 }
@@ -14696,6 +14714,9 @@ async function pfUploadFiles(fileList) {
   else if (failN > 0) toast(`照片上传失败（共 ${failN} 张）：${lastErr}`, null, null, 6500);
   loadPhotos(true);
 }
+function pfFromNas(p) {
+  return p.source !== 'immich' && !!(p.remote || (p.source && p.source !== 'upload'));
+}
 function pfOpenEdit(pid) {
   const p = (_pfData?.photos || []).find(x => x.id === pid);
   if (!p) return;
@@ -14726,8 +14747,8 @@ $('pfSubTabs')?.addEventListener('click', e => {
     const p = $('pfPane-' + k);
     if (p) p.hidden = k !== tab;
   }
-  clearTimeout(pfImmichPoll);
   if (tab === 'immich') pfImmichLoad(true);
+  else if (_pfImmichRunning) loadPhotos(true);
 });
 $('btnPfUploadTop')?.addEventListener('click', () => $('pfFileInput')?.click());
 $('btnPfPickFiles')?.addEventListener('click', () => $('pfFileInput')?.click());
@@ -14892,12 +14913,13 @@ $('btnPfBatchLocalize')?.addEventListener('click', async e => {
 $('btnPfBatchDel')?.addEventListener('click', async e => {
   const ids = Array.from(_pfSelIds);
   if (!ids.length) return;
-  const hasNas = ids.some(id => {
-    const p = (_pfData?.photos || []).find(x => x.id === id);
-    return p && (p.remote || (p.source && p.source !== 'upload'));
-  });
-  const msg = hasNas
-    ? `确定删除选中的 ${ids.length} 张照片吗？\n\n提示：其中包含 NAS 来源照片，删除仅移除本机索引，下次 NAS 同步时会再次收录；若只想不在相框展示，建议点击「编辑 → 暂在相框中隐藏」。`
+  const picked = (_pfData?.photos || []).filter(p => _pfSelIds.has(p.id));
+  const notes = [
+    picked.some(pfFromNas) ? '其中包含 NAS 来源照片，删除仅移除本机索引，下次 NAS 同步时会再次收录；若只想不在相框展示，建议点击「编辑 → 暂在相框中隐藏」。' : '',
+    picked.some(p => p.source === 'immich') ? '其中包含 Immich 相册的照片，删除只是从屏上拿掉，以后同步也不会再放回来；Immich 里的原照片不受影响。' : '',
+  ].filter(Boolean);
+  const msg = notes.length
+    ? `确定删除选中的 ${ids.length} 张照片吗？\n\n提示：${notes.join('\n\n')}`
     : `确定永久删除选中的 ${ids.length} 张照片吗？`;
   if (!confirm(msg)) return;
   const b = e.currentTarget; b.disabled = true;
@@ -14959,10 +14981,11 @@ $('btnPfEditDel')?.addEventListener('click', async e => {
   const pid = _pfEditId;
   if (!pid) return;
   const curP = (_pfData?.photos || []).find(x => x.id === pid);
-  const isNas = !!(curP && (curP.remote || (curP.source && curP.source !== 'upload')));
-  const msg = isNas
-    ? '这是一张 NAS 来源照片：删除仅移除本机索引，下次 NAS 同步会再次收录。\n\n若不想在大屏看到，建议勾选「暂在相框中隐藏」。仍要删除吗？'
-    : '确定删除这张照片吗？';
+  const msg = curP?.source === 'immich'
+    ? '这张照片来自 Immich 相册：删除只是从屏上拿掉，以后同步也不会再放回来；Immich 里的原照片不受影响。\n\n确定删除吗？'
+    : curP && pfFromNas(curP)
+      ? '这是一张 NAS 来源照片：删除仅移除本机索引，下次 NAS 同步会再次收录。\n\n若不想在大屏看到，建议勾选「暂在相框中隐藏」。仍要删除吗？'
+      : '确定删除这张照片吗？';
   if (!confirm(msg)) return;
   const b = e.currentTarget; b.disabled = true;
   try {
@@ -15087,44 +15110,93 @@ $('btnPfNasSync')?.addEventListener('click', async e => {
   finally { b.disabled = false; }
 });
 
-let pfImmichPoll = 0;
+/* Immich 相册 */
 const pfImmichPath = 'api/photos/immich';
-function pfImmichSetAlbums(albums, selected) {
-  const picker = $('pfImmichAlbum');
-  picker.replaceChildren(new Option('请选择相册', ''));
-  for (const a of albums) picker.add(new Option(a.name, a.id));
-  picker.value = selected || (albums.length === 1 ? albums[0].id : '');
-}
-function pfImmichShow(cfg) {
-  $('pfImmichStatus').textContent = cfg.running ? '正在同步照片…' :
-    (cfg.last_error || cfg.message || '还没有同步过照片');
-  $('btnPfImmichPlay').disabled = !cfg.count || cfg.running;
-  $('btnPfImmichSync').disabled = cfg.running;
-}
-async function pfImmichLoad(fill) {
-  try {
-    const { immich } = await api(pfImmichPath, { noEtag: true });
-    if (cur !== 'photos' || $('pfPane-immich').hidden) return;
-    if (fill) {
-      $('pfImmichServer').value = immich.server;
-      $('pfImmichKey').value = '';
-      $('pfImmichKey').placeholder = immich.has_key ? '已保存，留空沿用' : '需要相册读取、照片读取与查看权限';
-      $('pfImmichAuto').checked = immich.auto_sync;
-      pfImmichSetAlbums(immich.album_id ? [{id: immich.album_id, name: '已选相册'}] : [], immich.album_id);
-    }
-    pfImmichShow(immich);
-    if (immich.running) pfImmichPoll = setTimeout(() => pfImmichLoad(false), 1800);
-    else if (!fill) loadPhotos(true);
-  } catch (err) {
-    $('pfImmichStatus').textContent = err.message;
-  }
-}
 function pfImmichRequest(action, fields = {}) {
-  return api(pfImmichPath, { method: 'POST', json: { action, ...fields }, timeout: 15000 });
+  return api(pfImmichPath, { method: 'POST', json: { action, ...fields }, timeout: 30000 });
 }
 function pfImmichCredentials() {
   return { server: $('pfImmichServer').value.trim(), api_key: $('pfImmichKey').value.trim() };
 }
+function pfImmichSetAlbums(albums, selected) {
+  const picker = $('pfImmichAlbum');
+  picker.replaceChildren(new Option(albums.length ? '请选择相册' : '请先读取相册', ''));
+  for (const a of albums) picker.add(new Option(a.name, a.id));
+  picker.value = selected || (albums.length === 1 ? albums[0].id : '');
+}
+function pfImmichSay(text, kind = '', count = '', pct = null) {
+  $('pfImmichBox').hidden = !text;
+  $('pfImmichMsg').textContent = text;
+  $('pfImmichMsg').style.color = kind === 'bad' ? 'var(--bad-ink)' : '';
+  $('pfImmichCnt').textContent = count;
+  $('pfImmichBar').hidden = pct === null;
+  $('pfImmichBar').className = 'ic-bar ' + kind;
+  $('pfImmichBar').firstElementChild.style.width = (pct || 0) + '%';
+}
+function pfImmichFill(im) {
+  $('pfImmichServer').value = im.server;
+  $('pfImmichKey').value = '';
+  $('pfImmichKey').placeholder = im.has_key ? '已保存，留空沿用' : '';
+  $('pfImmichAuto').checked = im.auto_sync;
+  pfImmichSetAlbums(im.album_id ? [{ id: im.album_id, name: im.album_name || '已选相册' }] : [], im.album_id);
+}
+function pfImmichShow(im) {
+  _pfImmichRunning = im.running;
+  const [cls, label] = !im.album_id ? ['', '未设置']
+    : im.running ? ['warn', '正在同步…']
+    : im.last_error ? ['bad', '上次没同步完']
+    : im.last_sync_at ? ['ok', `已同步 · ${ago(im.last_sync_at)}`] : ['', '还没同步'];
+  $('pfImmichPill').className = 'pill ' + cls;
+  $('pfImmichPill').innerHTML = `<i></i>${label}`;
+  const count = im.total ? `${im.done} / ${im.total} 张` : '', pct = im.total ? Math.round(im.done * 100 / im.total) : 35;
+  if (im.running && im.done < im.total) pfImmichSay('正在把照片存到屏上，可以先关掉这个页面', 'busy', count, Math.max(3, pct));
+  else if (im.running) pfImmichSay('正在读取相册…', 'busy', '', 35);
+  else if (im.last_error) pfImmichSay(im.last_error, 'bad', count, im.total ? pct : null);
+  else pfImmichSay(im.message);
+  const playing = _pfData?.settings?.active_album === 'immich' && im.count > 0;
+  $('btnPfImmichPlay').disabled = playing || !im.count;
+  $('btnPfImmichPlay').textContent = playing ? '已是播放相册' : '设为播放相册';
+  $('btnPfImmichSync').disabled = im.running && !_pfImmichDirty;
+  $('btnPfImmichRemove').hidden = !im.server;
+  $('btnPfImmichRemove').dataset.count = im.count;
+  $('pfImmichRemoved').hidden = !im.removed;
+  $('pfImmichRemovedTxt').textContent = `你删掉的 ${im.removed} 张照片，同步时会跳过。`;
+}
+async function pfImmichLoad(fill) {
+  stopPfImmichPoll();
+  if (cur !== 'photos' || $('pfPane-immich').hidden) return;
+  const gen = _authGen, wasRunning = _pfImmichRunning;
+  try {
+    const { immich } = await api(pfImmichPath, { noEtag: true });
+    if (gen !== _authGen || !loggedIn) return;
+    _pfImmichFails = 0;
+    if (fill && !_pfImmichDirty) pfImmichFill(immich);
+    pfImmichShow(immich);
+    if (wasRunning && !immich.running) loadPhotos(true);
+  } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+    if (_pfImmichRunning && _pfImmichFails < 5) _pfImmichFails += 1;
+    else { _pfImmichRunning = false; pfImmichSay(err.message, 'bad'); }
+  }
+  pfImmichAgain(2000);
+}
+function pfImmichAgain(ms) {
+  if (_pfImmichRunning && !_pfImmichPollT && !document.hidden) _pfImmichPollT = setTimeout(() => pfImmichLoad(false), ms);
+}
+async function pfImmichRun(btn, job, fill) {
+  btn.disabled = true;
+  stopPfImmichPoll();
+  try {
+    await job();
+    btn.disabled = false;
+    pfImmichLoad(fill);
+  } catch (err) {
+    btn.disabled = false;
+    pfImmichSay(err.message, 'bad');
+    pfImmichAgain(5000);
+  }
+}
+$('pfPane-immich').addEventListener('input', () => { _pfImmichDirty = true; $('btnPfImmichSync').disabled = false; });
 $('btnPfImmichAlbums').addEventListener('click', async e => {
   const b = e.currentTarget;
   b.disabled = true;
@@ -15132,34 +15204,45 @@ $('btnPfImmichAlbums').addEventListener('click', async e => {
     const { albums } = await pfImmichRequest('albums', pfImmichCredentials());
     const current = $('pfImmichAlbum').value;
     pfImmichSetAlbums(albums, albums.some(a => a.id === current) ? current : '');
-    $('pfImmichStatus').textContent = albums.length ? '请选择要跟随的相册' : '此账号没有可访问的相册';
-  } catch (err) { $('pfImmichStatus').textContent = err.message; }
+    _pfImmichDirty = true;
+    $('btnPfImmichSync').disabled = false;
+    pfImmichSay(albums.length ? `读到 ${albums.length} 个相册，选好后点「保存并同步」` : '这个账号没有可以看的相册');
+  } catch (err) { pfImmichSay(err.message, 'bad'); }
   finally { b.disabled = false; }
 });
-$('btnPfImmichSync').addEventListener('click', async e => {
+$('btnPfImmichSync').addEventListener('click', e => pfImmichRun(e.currentTarget, async () => {
+  await pfImmichRequest('save', {
+    ...pfImmichCredentials(), album_id: $('pfImmichAlbum').value, auto_sync: $('pfImmichAuto').checked,
+  });
+  _pfImmichDirty = false;
+  $('pfImmichKey').value = '';
+  $('pfImmichKey').placeholder = '已保存，留空沿用';
+  await pfImmichRequest('sync');
+}, false));
+$('btnPfImmichRestore').addEventListener('click', e => pfImmichRun(e.currentTarget, () => pfImmichRequest('restore'), false));
+$('btnPfImmichRemove').addEventListener('click', e => {
+  const n = Number(e.currentTarget.dataset.count) || 0;
+  if (!confirm(`停止跟随后，会删掉保存的地址和 Key${n ? `，并从屏上拿掉这个相册的 ${n} 张照片` : ''}。Immich 里的原照片不受影响。\n\n确定停止吗？`)) return;
+  pfImmichRun(e.currentTarget, async () => {
+    await pfImmichRequest('remove');
+    _pfImmichDirty = false;
+    _pfImmichRunning = false;
+    await loadPhotos(true);
+    toast('已停止跟随 Immich 相册');
+  }, true);
+});
+$('btnPfImmichPlay').addEventListener('click', async e => {
   const b = e.currentTarget;
   b.disabled = true;
-  clearTimeout(pfImmichPoll);
   try {
-    await pfImmichRequest('save', {
-      ...pfImmichCredentials(), album_id: $('pfImmichAlbum').value, auto_sync: $('pfImmichAuto').checked,
-    });
-    $('pfImmichKey').value = '';
-    $('pfImmichKey').placeholder = '已保存，留空沿用';
-    await pfImmichRequest('sync');
-    $('pfImmichStatus').textContent = '正在同步照片…';
-    pfImmichPoll = setTimeout(() => pfImmichLoad(false), 1000);
-  } catch (err) {
-    $('pfImmichStatus').textContent = err.message;
-    b.disabled = false;
-  }
-});
-$('btnPfImmichPlay').addEventListener('click', async () => {
-  try {
-    await api('api/photos/settings', { method: 'POST', json: { active_album: 'immich' } });
-    await loadPhotos(true);
-    toast('播放相册已设为 Immich 相册');
+    _pfData = await api('api/photos/settings', { method: 'POST', json: { active_album: 'immich' } });
+    pfRenderAll(true);
+    const pick = $('pfCfgAlbum');     // 播放设置里有没保存的改动时，上面不会刷新这一项
+    if (!pick.querySelector('[value="immich"]')) pick.add(new Option('Immich 相册', 'immich'));
+    pick.value = 'immich';
+    toast('屏上的相框现在只放 Immich 相册');
   } catch (err) { toast(err.message); }
+  pfImmichLoad(false);
 });
 
 buildNav();

@@ -11369,10 +11369,6 @@ def make_app(inbox=None, countdowns=None):
                                 if (time.time() - last_at) >= interval_s:
                                     await _photo_bg_io(lambda: _ts_photos.sync_nas_blocking(STATE))
                                     _forget_state()
-                    # Immich checks its own schedule. No request is sent before an album is configured.
-                    with contextlib.suppress(_ts_photos.PhotoError):
-                        if await _photo_bg_io(lambda: _ts_photos.sync_immich(STATE, automatic=True)):
-                            _forget_state()
                 await asyncio.sleep(30.0)
         nas_auto_task['t'] = asyncio.create_task(_nas_loop())
 
@@ -11385,6 +11381,42 @@ def make_app(inbox=None, countdowns=None):
 
     app.on_startup.append(_boot_nas_photo_sync)
     app.on_cleanup.append(_stop_nas_photo_sync)
+
+    immich_auto_task = {'t': None}
+
+    async def _boot_immich_sync(_app_inst):
+        if _ts_photos is None or STATE != Path('/var/lib/thinksmart-home'):
+            return
+
+        def _run(loop, finished):
+            with contextlib.suppress(Exception):
+                _ts_photos.sync_immich(STATE, automatic=True, keep_going=lambda: _plg_on('photos'))
+            with contextlib.suppress(RuntimeError):     # the loop is closed when the service is stopping
+                loop.call_soon_threadsafe(finished.set)
+
+        async def _immich_loop():
+            # Apart from the NAS loop: the first sync of a big album takes half an hour. The thread is a daemon so
+            # that it cannot hold up a restart; what it has saved by then stays, the next run fetches the rest.
+            await asyncio.sleep(20.0)
+            while True:
+                with contextlib.suppress(Exception):
+                    if _plg_on('photos') and await _io(lambda: _ts_photos.immich_due(STATE)):
+                        finished = asyncio.Event()
+                        threading.Thread(target=_run, args=(asyncio.get_running_loop(), finished), name='home-immich', daemon=True).start()
+                        await finished.wait()
+                        _forget_state()
+                await asyncio.sleep(30.0)
+        immich_auto_task['t'] = asyncio.create_task(_immich_loop())
+
+    async def _stop_immich_sync(_app_inst):
+        t = immich_auto_task.get('t')
+        if t is not None:
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
+
+    app.on_startup.append(_boot_immich_sync)
+    app.on_cleanup.append(_stop_immich_sync)
 
     async def post_photo_sync(request):
         internal(request)

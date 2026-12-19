@@ -4140,19 +4140,22 @@ class Admin:
             if action == 'save':
                 saved = await asyncio.to_thread(_ts_photos.save_immich_config, body, HOME_STATE)
                 return jok(immich=saved)
-            if action == 'sync':
+            if action == 'remove':
+                return jok(immich=await asyncio.to_thread(_ts_photos.remove_immich, HOME_STATE))
+            if action in ('sync', 'restore'):
+                if action == 'restore':
+                    await asyncio.to_thread(_ts_photos.restore_immich_removed, HOME_STATE)
                 status = await asyncio.to_thread(_ts_photos.immich_status, HOME_STATE)
                 if not status['album_id'] or not status['has_key']:
                     raise ApiError('请先保存要跟随的 Immich 相册', 400)
-                if not status['running']:
-                    def sync():
-                        try:
-                            _ts_photos.sync_immich(HOME_STATE)
-                        except _ts_photos.PhotoError:
-                            # A scheduled sync may have acquired the lock first.
-                            pass
 
-                    threading.Thread(target=sync, name='adm-immich-sync', daemon=True).start()
+                def sync():
+                    # A sync for the previous settings needs a moment to notice the change and let go of the lock.
+                    # If the home service is already syncing these settings, there is nothing left to do here.
+                    with contextlib.suppress(_ts_photos.PhotoError):
+                        _ts_photos.sync_immich(HOME_STATE, wait=30.0, keep_going=_photos_plugin_enabled)
+
+                threading.Thread(target=sync, name='adm-immich-sync', daemon=True).start()
                 return jok(message='正在同步 Immich 相册')
             raise ApiError('不支持的 Immich 操作', 400)
         except _ts_photos.PhotoError as exc:
@@ -12601,7 +12604,7 @@ def _admin_busy(admin: Admin) -> bool:
         or bool(admin.job and admin.job.state == 'running')
         or bool(_ADM_INBOX_BG_ACTIVE)
         or _ADM_LOCALIZE_ACTIVE > 0
-        or bool(_ts_photos is not None and _ts_photos.get_sync_status(HOME_STATE).get('running'))
+        or bool(_ts_photos is not None and (_ts_photos.immich_active() or _ts_photos.get_sync_status(HOME_STATE).get('running')))
     )
 
 
