@@ -201,7 +201,7 @@ class OnDeviceTest(unittest.TestCase):
             self.skipTest('the kiosk is not running')
         with_lib = set()
         for d in Path('/proc').iterdir():
-            if d.name.isdigit():
+            if d.name.isdigit() and d.name != str(os.getpid()):  # the tests above loaded it here too
                 try:
                     if 'libweston_frametime.so' in (d / 'maps').read_text(errors='replace'):
                         with_lib.add((d.name, (d / 'comm').read_text().strip()))
