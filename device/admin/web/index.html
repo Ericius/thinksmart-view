@@ -8043,10 +8043,16 @@ function renderSettings(j, keep) {
   } else {
     $('qqSleepStatusNote').textContent = '当前未开启助眠会话';
   }
-  $('btnQqLogout').hidden = !(qq.online && qq.logged_in);
+  $('btnQqLogout').hidden = !(qq.online && (qq.logged_in || qq.login_expired || qq.public_only));
   if (!qq.online) {
     qp.className = 'pill warn'; qp.innerHTML = '<i></i>服务未响应';
     qn.textContent = '大屏 QQ 音乐服务暂时未响应，稍后点右上角刷新重试。';
+  } else if (qq.login_expired) {
+    qp.className = 'pill warn'; qp.innerHTML = '<i></i>登录已过期';
+    qn.textContent = '请选择下方的 QQ 或微信扫码登录，重新授权这台设备。';
+  } else if (qq.public_only) {
+    qp.className = 'pill'; qp.innerHTML = '<i></i>已绑定公开歌单';
+    qn.textContent = '当前可读取公开歌单。要使用会员曲库，请用手机 QQ 或微信扫码登录。';
   } else if (qq.logged_in) {
     qp.className = 'pill ok'; qp.innerHTML = `<i></i>已登录${qq.vip ? ' · 绿钻 VIP' : ''}`;
     qn.textContent = `当前登录账号：${qq.nickname || 'QQ 音乐用户'}${qq.quality ? ' · 当前音质：' + qq.quality : ''}。下方可直接切换串流音质、电台人声增强与晨间叫醒，也可点「扫码登录/续期」直接远程换号或续期 Cookie。`;

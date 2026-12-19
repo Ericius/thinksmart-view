@@ -118,8 +118,10 @@ class Round2PluginAndClientTests(unittest.TestCase):
                 self.buf = 0.0
                 self.pushed = 0
                 self.trims = []
+                self.started = asyncio.Event()
 
             def push(self, arr):
+                self.started.set()
                 self.pushed += len(arr)
                 self.buf = 0.25
 
@@ -135,6 +137,12 @@ class Round2PluginAndClientTests(unittest.TestCase):
         class _DummyClient:
             say_internal = Client.say_internal
             cancel_internal_say = Client.cancel_internal_say
+            _say_internal_blocked = Client._say_internal_blocked
+            state = 'idle'
+
+            def _muse_call_active(self):
+                return False
+
             sync_plugins_now = Client.sync_plugins_now
 
             def __init__(self):
@@ -175,19 +183,50 @@ class Round2PluginAndClientTests(unittest.TestCase):
             c2 = _DummyClient()
             c2.audio.player.buffered = lambda: 1.5
             task = asyncio.create_task(c2.say_internal('长时间提醒', tag='timer_alarm', from_duck=True))
-            await asyncio.sleep(0.05)
+            await asyncio.wait_for(c2.audio.player.started.wait(), 3)
             c2.cancel_internal_say('timer_alarm')
-            await task
+            self.assertFalse(await task)
             self.assertEqual(c2.audio.player.trims, [0])
 
             # 3. Voice turn preemption: exits wait WITHOUT calling trim(0)
             c3 = _DummyClient()
             c3.audio.player.buffered = lambda: 1.5
             task3 = asyncio.create_task(c3.say_internal('播报', tag='timer_alarm', from_duck=True))
-            await asyncio.sleep(0.05)
+            await asyncio.wait_for(c3.audio.player.started.wait(), 3)
             c3._voice_turn = True
-            await task3
+            self.assertFalse(await task3)
             self.assertEqual(c3.audio.player.trims, [])
+
+            # Wake and reply can take the buffer before the old task's next poll.
+            for takeover in ('wake', 'reply', 'alarm'):
+                c4 = _DummyClient()
+                p = c4.audio.player
+                pending = asyncio.create_task(c4.say_internal('测试播报', tag='timer_alarm'))
+                await asyncio.wait_for(p.started.wait(), 3)
+                if takeover == 'wake':
+                    c4.cfg = {}
+                    c4.events = types.SimpleNamespace(publish=lambda *args: None)
+                    c4.play = lambda name: p.push(np.zeros((32, 2)))
+                    Client.chime(c4, 'voice')
+                    c4.state = 'listening'
+                elif takeover == 'reply':
+                    c4.mute_audio = False
+                    c4.reply_samples = c4.reply_packets = 0
+                    c4.decoder = types.SimpleNamespace(decode=lambda _: np.zeros(32, dtype=np.float32))
+                    Client._on_audio(c4, b'fixture')
+                else:
+                    from thinksmart_client.app import _interrupt_internal_clip
+                    _interrupt_internal_clip(c4)
+                    c4.ring = {'items': [1]}
+                    p.push(np.zeros((32, 2)))
+                    pending.cancel()
+                if takeover == 'alarm':
+                    with self.assertRaises(asyncio.CancelledError):
+                        await pending
+                else:
+                    self.assertFalse(await pending)
+                self.assertEqual(p.trims, [0], takeover)
+                self.assertEqual(p.buf, 0.25, takeover)
 
         asyncio.run(_run())
 
@@ -206,8 +245,11 @@ class Round2PluginAndClientTests(unittest.TestCase):
             class _Dummy:
                 sync_plugins_now = Client.sync_plugins_now
                 _sync_external_plugins = Client._sync_external_plugins
+                cancel_internal_say = Client.cancel_internal_say
 
                 def __init__(self):
+                    self._internal_say_gen = 0
+                    self._internal_say_tags = {}
                     self._plugins_watch_sig = None
                     self._plugins_watch_at = 0.0
                     self.airplay_state = None
@@ -215,9 +257,13 @@ class Round2PluginAndClientTests(unittest.TestCase):
                     self.events = types.SimpleNamespace(publish=lambda name, data: published.append((name, data)))
 
             d = _Dummy()
+            d._internal_say_playing = True
+            d._internal_say_tag = 'timer_alarm'
+            d.audio = types.SimpleNamespace(player=mock.Mock())
             with mock.patch.dict(os.environ, {'THINKSMART_PLUGINS_FILE': str(pfile)}):
                 asyncio.run(self._run_sync_check(d, stop_ev, published))
             self.assertEqual(len(published), 1)
+            d.audio.player.trim.assert_not_called()
 
     @staticmethod
     async def _run_sync_check(d, stop_ev, published):
@@ -229,6 +275,45 @@ class Round2PluginAndClientTests(unittest.TestCase):
         # Subsequent _sync_external_plugins with unchanged mtime must NOT publish a duplicate event
         await d._sync_external_plugins(100.0)
         assert len(published) == 1
+
+    @unittest.skipIf(aiohttp is None, 'aiohttp required')
+    def test_music_settings_expiry_and_relogin_with_cached_profile(self):
+        try:
+            from thinksmart_client import settings_api
+        except (ImportError, OSError):
+            self.skipTest('settings_api dependencies unavailable locally')
+
+        async def run():
+            account = {'user_profile': {'userId': 'fixture', 'nickname': 'test', 'isVip': True},
+                       'subsonic': {}, 'nas_sources': {}}
+            async def music_status(_request):
+                return web.json_response(account)
+            async def sleep_session(_request):
+                return web.json_response({})
+            music = web.Application()
+            music.router.add_get('/api/music/status', music_status)
+            music.router.add_get('/api/music/sleep_session', sleep_session)
+            async with TestServer(music) as srv:
+                with mock.patch.object(settings_api, "MUSIC", str(srv.make_url("/")).rstrip("/")):
+                    app = web.Application()
+                    settings_api.register(app, types.SimpleNamespace(cfg={}), lambda _r: True)
+                    async with TestClient(TestServer(app)) as cli:
+                        headers = {}
+                        for state, expected in (('expired', False), ('ok', True), ('expired', False),
+                                                ('soon', True), ('none', False)):
+                            account['login_health'] = {'state': state}
+                            if state == 'none':
+                                account['user_profile']['isVip'] = False
+                            async with cli.get('/api/settings?part=music', headers=headers) as resp:
+                                self.assertEqual(resp.status, 200, state)
+                                data = (await resp.json())['music']
+                                self.assertIs(data['logged_in'], expected, state)
+                                self.assertIs(data['vip'], expected, state)
+                                self.assertIs(data['login_expired'], state == 'expired')
+                                self.assertIs(data['public_only'], state == 'none')
+                                headers = {'If-None-Match': resp.headers['ETag']}
+
+        asyncio.run(run())
 
     @unittest.skipIf(aiohttp is None, 'aiohttp required')
     def test_settings_api_read_study_disabled_short_circuits(self):

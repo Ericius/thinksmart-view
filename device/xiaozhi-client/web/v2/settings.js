@@ -1009,8 +1009,11 @@
     if (m === undefined) return;
     let h = '';
     if (m) {
-      h += grpBtn('播放与音质', m.logged_in ? (m.vip ? 'QQ 音乐已登录 · 会员' : 'QQ 音乐已登录') : '还没登录 QQ 音乐',
-        `<button type="button" class="plg-grp-btn" data-c="open-music"${m.logged_in ? '>打开音乐' : ' data-v="openAccount">扫码登录'}</button>`);
+      const musicLabel = m.login_expired ? 'QQ 音乐登录已过期' : m.public_only ? '已绑定公开歌单'
+        : m.logged_in ? (m.vip ? 'QQ 音乐已登录 · 会员' : 'QQ 音乐已登录') : '还没登录 QQ 音乐';
+      const musicButton = m.login_expired ? '重新扫码' : m.logged_in || m.public_only ? '打开音乐' : '扫码登录';
+      h += grpBtn('播放与音质', musicLabel,
+        `<button type="button" class="plg-grp-btn" data-c="open-music"${m.logged_in || m.public_only ? '' : ' data-v="openAccount"'}>${musicButton}</button>`);
       h += box(row('在线音质', '', seg('music', 'quality_level', m.quality_level, [['lossless', '无损'], ['hq', '高品质'], ['standard', '标准']]))
         + row('播放顺序', '', seg('music', 'play_mode', m.play_mode, [['loop', '列表循环'], ['single', '单曲'], ['shuffle', '随机']]))
         + row('电台和听书', '', seg('music', 'radio_audio_mode', m.radio_audio_mode, [['hifi', '高保真'], ['voice', '听人声'], ['raw', '原声']]))

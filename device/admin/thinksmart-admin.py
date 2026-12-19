@@ -6030,6 +6030,10 @@ class Admin:
                     if isinstance(qj, dict):
                         if True:
                             up = qj.get('user_profile') if isinstance(qj.get('user_profile'), dict) else {}
+                            health = qj.get('login_health')
+                            state = health.get('state') if isinstance(health, dict) else None
+                            profile_present = bool(up.get('userId') or up.get('nickname'))
+                            logged = profile_present and state not in ('expired', 'none')
                             try:
                                 q_mb = max(10, min(500, int(qj.get('max_cache_mb') or 200)))
                             except (TypeError, ValueError):
@@ -6042,9 +6046,11 @@ class Admin:
                                 pm_val = disk_pmode
                             qq_info.update({
                                 'online': True,
-                                'logged_in': bool(up.get('userId') or up.get('nickname')),
+                                'logged_in': logged,
+                                'login_expired': state == 'expired',
+                                'public_only': profile_present and state == 'none',
                                 'nickname': str(up.get('nickname') or '')[:32],
-                                'vip': bool(up.get('isVip')),
+                                'vip': logged and bool(up.get('isVip')),
                                 'quality': str(qj.get('quality_level') or 'lossless'),
                                 'max_cache_mb': q_mb,
                                 'radio_audio_mode': rm_val,

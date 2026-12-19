@@ -458,10 +458,17 @@ def _is_skipped_release(commit: object, version: object = '') -> bool:
     return False
 
 
-def _consume_backups(backups: list[Path], reason: str) -> None:
+def _consume_backups(backups: list[Path], reason: str, *, rolled_from=None) -> None:
     history = _skip_history(ota.load_ota_state())
-    for backup in reversed(backups):
-        target = _backup_metadata(backup).get('target')
+    targets = []
+    for i, backup in enumerate(reversed(backups)):
+        meta = _backup_metadata(backup)
+        # A newer snapshot may have been taken after a version-only update.
+        if i:
+            targets.append(meta.get('installed_prev'))
+        targets.append(meta.get('target'))
+    targets.append(rolled_from)
+    for target in targets:
         if not isinstance(target, dict):
             continue
         commit = str(target.get('commit') or '').strip().lower()[:40]
@@ -1241,7 +1248,7 @@ def _recover_pending(root_prefix: str, *, restart: bool = True) -> bool:
         if any(backup.is_symlink() or not backup.is_dir() for backup in backups):
             raise _InvalidRecoveryData('未完成的更新快照不可用')
         _restore_backup(backups[0], root_prefix, restart=restart, older=backups[1:])
-        _consume_backups(backups, 'interrupted')
+        _consume_backups(backups, 'interrupted', rolled_from=data.get('rolled_from'))
     except _InvalidRecoveryData as exc:
         err_s = str(exc)[:220]
         os.replace(path, path.with_name('pending.corrupt.json'))
@@ -1361,6 +1368,17 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
             'subject': target_meta.get('subject') or '',
             'installed_at': int(time.time()),
         }
+        previous = ota.load_installed_version()
+        chain = ota.rollback_chain(previous, ota.list_ota_backups())
+        if chain and not previous.get('worktree_dirty'):
+            # Keep only the original file revision and the exact release it
+            # applies to. Repeated identical releases must not grow this record.
+            version, commit, dirty = chain[0]['_target']
+            if not dirty and chain[0]['_target'] != ota._revision(inst_now):
+                inst_now['rollback_anchor'] = {
+                    'for': {key: inst_now[key] for key in ('version', 'commit')},
+                    'files': {'version': version, 'commit': commit},
+                }
         ota.atomic_write_json(ota.ota_state_dir() / 'installed.json', inst_now, mode=0o644)
         return _save_state(
             busy=False, state='idle', progress=100, rolled_back=False, last_error='', check=None, skip=None, skipped_releases=[],
@@ -1609,10 +1627,12 @@ def _run_rollback_job(backup_name: str = '') -> int:
         backups = _select_rollback_backups(backup_name)
         chosen_name = backups[-1].name
         _save_state(busy=True, state='rolling_back', progress=50, last_error='', message=f'正在回滚至 {chosen_name}…', append_log=f'开始回滚: {chosen_name}')
-        ota.atomic_write_json(_pending_path(), {'backup': backups[0].name,
+        installed = ota.load_installed_version()
+        rolled_from = {key: installed.get(key) for key in ('version', 'commit')}
+        ota.atomic_write_json(_pending_path(), {'backup': backups[0].name, 'rolled_from': rolled_from,
                                                 'backups': [backup.name for backup in backups]}, mode=0o600)
         meta, _, _ = _restore_backup(backups[0], _root_prefix(), older=backups[1:])
-        _consume_backups(backups, 'manual')
+        _consume_backups(backups, 'manual', rolled_from=rolled_from)
         prev = meta.get('installed_prev') or {}
         ver_lbl = prev.get('version') or prev.get('short') or chosen_name
         _save_state(

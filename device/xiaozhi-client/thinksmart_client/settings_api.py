@@ -221,6 +221,10 @@ def register(app, client, origin_ok):
         if s1 != 200 or not m:
             return {'music': None}
         prof = m.get('user_profile') if isinstance(m.get('user_profile'), dict) else {}
+        health = m.get('login_health')
+        state = health.get('state') if isinstance(health, dict) else None
+        profile_present = bool(prof.get('userId') or prof.get('nickname'))
+        logged = profile_present and state not in ('expired', 'none')
         sub = m.get('subsonic') if isinstance(m.get('subsonic'), dict) else None
         nas_sources = m.get('nas_sources') if isinstance(m.get('nas_sources'), dict) else None
         if sub is None or nas_sources is None:
@@ -247,7 +251,8 @@ def register(app, client, origin_ok):
             }
         out = {'quality_level': m.get('quality_level') or 'lossless', 'max_cache_mb': m.get('max_cache_mb') or 200,
                'radio_audio_mode': m.get('radio_audio_mode') or 'hifi', 'play_mode': m.get('play_mode') or 'loop',
-               'logged_in': bool(prof.get('userId') or prof.get('nickname')), 'vip': bool(prof.get('isVip')),
+               'logged_in': logged, 'vip': logged and bool(prof.get('isVip')),
+               'login_expired': state == 'expired', 'public_only': profile_present and state == 'none',
                'subsonic': sub or def_sources['subsonic'],
                'nas_sources': nas_sources}
         if s2 == 200 and sl:

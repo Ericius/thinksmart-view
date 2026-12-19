@@ -290,6 +290,17 @@ def _revision(meta: object) -> tuple[str, str, bool] | None:
     return version, str(meta.get('commit') or '').lower(), bool(meta.get('worktree_dirty'))
 
 
+def _snapshot_revision(installed: dict) -> tuple[str, str, bool] | None:
+    """A metadata-only release inherits the previous file set, not another backup slot."""
+    current = _revision(installed)
+    link = installed.get('rollback_anchor') if isinstance(installed, dict) else None
+    if current and not current[2] and isinstance(link, dict) and _revision(link.get('for')) == current:
+        origin = _revision(link.get('files'))
+        if origin and not origin[2]:
+            return origin
+    return current
+
+
 def list_ota_backups(backups_dir: str | Path | None = None) -> list[dict[str, object]]:
     root = ota_backups_dir(backups_dir)
     out: list[dict[str, object]] = []
@@ -318,7 +329,7 @@ def list_ota_backups(backups_dir: str | Path | None = None) -> list[dict[str, ob
                 'version': inst.get('version') or inst.get('short') or '未知版本',
                 'short': inst.get('short') or '',
                 'file_count': len(meta.get('items') or []),
-                '_before': _revision(inst),
+                '_before': _snapshot_revision(inst),
                 '_target': _revision(meta.get('target')),
             })
             if len(out) >= 5:
@@ -330,7 +341,7 @@ def list_ota_backups(backups_dir: str | Path | None = None) -> list[dict[str, ob
 
 def rollback_chain(installed: dict, backups: list[dict]) -> list[dict]:
     """Find successive incremental snapshots reachable from the installed revision."""
-    current = _revision(installed)
+    current = _snapshot_revision(installed)
     chain = []
     remaining = list(backups)
     while current is not None:

@@ -97,7 +97,7 @@ class PluginDeepAuditTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {'THINKSMART_PLUGINS_FILE': str(cfg), 'TS_PLUGIN_CTL_NO_SYSTEMCTL': '1'}):
                 st = ctl.collect_status()
                 self.assertTrue(st['ok'])
-                self.assertEqual(len(st['plugins']), 17)
+                self.assertCountEqual([item['id'] for item in st['plugins']], ctl.tp.PLUGIN_BY_ID)
 
         seen_scopes = []
         with tempfile.TemporaryDirectory() as td:
@@ -353,7 +353,11 @@ class NasDeepAuditTests(unittest.TestCase):
         self.assertIn('(state.subsonic && state.subsonic.active) || (mySubsonicInfo && mySubsonicInfo.active)', html)
 
         qq_src = QQMUSIC_PY.read_text(encoding='utf-8')
-        self.assertIn('asyncio.Semaphore(6)', qq_src)
+        # The limiter and the NAS audio worker pool must have the same capacity.
+        workers = re.search(r"nas_stream_io = .*ThreadPoolExecutor\(max_workers=(\d+)", qq_src)
+        self.assertIsNotNone(workers)
+        self.assertIn(f'nas_stream_limit = asyncio.Semaphore({workers[1]})', qq_src)
+        self.assertIn('async with nas_stream_limit:', qq_src)
         self.assertIn('if ticket_id not in _NAS_STREAMS:', qq_src)
         self.assertIn('subsonic_cfg_lock = asyncio.Lock()', qq_src)
         self.assertIn('def _bump_fav_seq():', qq_src)

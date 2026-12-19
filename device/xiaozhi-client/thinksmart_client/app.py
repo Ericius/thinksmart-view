@@ -263,6 +263,39 @@ async def remember_airplay_pref(cli, en_now: bool) -> None:
         cli.cfg['airplay_pref_v'] = AIRPLAY_PREF_V
     await asyncio.to_thread(lambda: config.save(airplay=en_now, airplay_pref_v=AIRPLAY_PREF_V))
 
+def _interrupt_internal_clip(client):
+    """Release the shared player once, before another source queues its audio."""
+    if getattr(client, '_internal_say_playing', False):
+        client._internal_say_playing = False
+        client._internal_say_tag = ''
+        client.audio.player.trim(0)
+
+
+async def _drain_internal_clip(client, deadline, tag, tags, generation):
+    # The internal speech lock serialises reminders and broadcasts, but a wake,
+    # alarm or reply can take the player during any await below.
+    try:
+        while client._internal_say_playing:
+            if getattr(client, 'ring', None):
+                return False
+            blocked = client._say_internal_blocked()
+            if blocked or (tag and tags.get(tag, 0) > generation):
+                if not blocked or not client.in_turn():
+                    _interrupt_internal_clip(client)
+                return False
+            if client.audio.player.buffered() <= 0.05:
+                return True
+            if time.monotonic() >= deadline:
+                _interrupt_internal_clip(client)
+                return False
+            await asyncio.sleep(0.08)
+        return False
+    except asyncio.CancelledError:
+        if client._internal_say_playing and not getattr(client, 'ring', None):
+            _interrupt_internal_clip(client)
+        raise
+
+
 class Client:
     _NATIVE_SPEAKER_HOLD = True
     screen_off = {'enabled': False, 'minutes': 5}
@@ -320,6 +353,7 @@ class Client:
         self._silent_verifying = False
         self._screen_held = False
         self._internal_say_playing = False
+        self._internal_say_tag = ''
         self._quiet_until = 0.0
         self._active_scene = {'name': 'normal', 'since': 0, 'prev_volume': None}
         self._scene_restore_task = None
@@ -1422,6 +1456,7 @@ class Client:
         return safe_fallback, kws_label
 
     def chime(self, source, route='default', label=None, defer_muse_toast=False):
+        _interrupt_internal_clip(self)
         kind = self.cfg.get('wake_sound', 'zai')
         if kind != 'off':
             self.play('wake_plain' if kind == 'chime' else 'wake')
@@ -1470,8 +1505,7 @@ class Client:
             return
         if self.in_turn():
             await self.abort('wake_word_detected', keep_backlog=(source == 'voice'))
-        if getattr(self, '_internal_say_playing', False):
-            self.audio.player.trim(0)
+        _interrupt_internal_clip(self)
         eff_route = 'muse' if (route == 'muse' and self._muse_plugin_enabled()) else 'default'
         self._active_route = eff_route
         self._reply_gen += 1
@@ -1770,8 +1804,7 @@ class Client:
             self._wake_test_until = 0.0
             self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
         self.backlog = None
-        if getattr(self, '_internal_say_playing', False):
-            self.audio.player.trim(0)
+        _interrupt_internal_clip(self)
         self.ptt_held = True
         self._ptt_active_press_id = pid
         if self.in_turn():
@@ -2021,6 +2054,7 @@ class Client:
             if state == 'start':
                 # The hub says "start" as soon as it has the question; the model is still
                 # thinking until the first sentence arrives
+                _interrupt_internal_clip(self)
                 self._reply_gen += 1
                 self.mute_audio = False
                 self.decoder = None
@@ -2239,6 +2273,7 @@ class Client:
             stereo = np.empty((len(mono), 2), dtype=mono.dtype)
             stereo[:, 0] = mono
             stereo[:, 1] = mono
+            _interrupt_internal_clip(self)
             self.audio.player.push(stereo)
         except Exception:
             log.exception('cannot decode reply audio')
@@ -3315,6 +3350,7 @@ class Client:
         sound[n - fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
         try:
             await self._hold_speaker(self.alarm_volume)
+            _interrupt_internal_clip(self)
             self.audio.player.push(sound)
             await asyncio.sleep(n / OUT_RATE + 0.1)
         finally:
@@ -3699,6 +3735,7 @@ class Client:
             log.info('joined the ring: %s', [(i['id'], i['kind'], i['label']) for i in items])
             self.publish_alarms()
         elif items:
+            _interrupt_internal_clip(self)
             self.ring = {'items': items, 'notes': notes, 'started': now, 'volume': self.alarm_volume,
                          'stop': asyncio.Event(), 'joined': [], 'fired': {}, 'closing': False}
             self.ring['task'] = asyncio.create_task(self._ringing(self.ring))
@@ -3944,6 +3981,7 @@ class Client:
                     return False
                 clip_sec = len(stereo) / float(OUT_RATE)
                 self._internal_say_playing = True
+                self._internal_say_tag = tag_s
                 try:
                     self.audio.player.push(stereo)
                     bg = getattr(self.audio, 'background', None)
@@ -3953,25 +3991,10 @@ class Client:
                     if tw is not None:
                         tw.set()
                     deadline = time.monotonic() + max(0.3, clip_sec) + 1.5
-                    while time.monotonic() < deadline:
-                        if self._say_internal_blocked():
-                            self.audio.player.trim(0)
-                            return False
-                        if tag_s and self._internal_say_tags.get(tag_s, 0) > start_gen:
-                            self.audio.player.trim(0)
-                            return False
-                        if self.audio.player.buffered() <= 0.05:
-                            break
-                        await asyncio.sleep(0.08)
-                    if self.audio.player.buffered() > 0.05:
-                        self.audio.player.trim(0)
-                        return False
-                except asyncio.CancelledError:
-                    self.audio.player.trim(0)
-                    raise
+                    return await _drain_internal_clip(self, deadline, tag_s, self._internal_say_tags, start_gen)
                 finally:
                     self._internal_say_playing = False
-                return True
+                    self._internal_say_tag = ''
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -4042,6 +4065,7 @@ class Client:
                         return False
                     clip_sec = len(stereo) / float(OUT_RATE)
                     self._internal_say_playing = True
+                    self._internal_say_tag = tag_s
                     self.audio.player.push(stereo)
                     bg = getattr(self.audio, 'background', None)
                     if bg is not None and hasattr(self, 'background_target'):
@@ -4050,27 +4074,11 @@ class Client:
                     if tw is not None:
                         tw.set()
                     deadline = time.monotonic() + max(0.3, clip_sec) + 2.0
-                    while time.monotonic() < deadline:
-                        if getattr(self, 'ring', None):
-                            return False
-                        if self._say_internal_blocked() or (tag_s and say_tags.get(tag_s, 0) > start_gen):
-                            self.audio.player.trim(0)
-                            return False
-                        if self.audio.player.buffered() <= 0.05:
-                            break
-                        await asyncio.sleep(0.08)
-                    if self.audio.player.buffered() > 0.05:
-                        if not getattr(self, 'ring', None):
-                            self.audio.player.trim(0)
-                        return False
-                except asyncio.CancelledError:
-                    if not getattr(self, 'ring', None):
-                        self.audio.player.trim(0)
-                    raise
+                    return await _drain_internal_clip(self, deadline, tag_s, say_tags, start_gen)
                 finally:
                     self._internal_say_playing = False
+                    self._internal_say_tag = ''
                     await asyncio.shield(asyncio.create_task(self._release_speaker(owner='broadcast')))
-                return True
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -4127,8 +4135,8 @@ class Client:
                 _muse_tags = ('muse_replay', 'muse_reply', 'muse_done', 'muse-done', 'muse-notify', 'muse-card', 'muse-broadcast', 'muse-converse', 'muse-videocall')
             for mtag in _muse_tags:
                 self.cancel_internal_say(mtag)
-            if getattr(self, '_internal_say_playing', False):
-                self.audio.player.trim(0)
+            if getattr(self, '_internal_say_tag', '') in _muse_tags:
+                _interrupt_internal_clip(self)
             try:
                 from . import muse_api
                 if hasattr(muse_api, 'cancel_all_tasks'):

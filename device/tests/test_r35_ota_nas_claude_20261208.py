@@ -135,6 +135,48 @@ class TestR35OtaRestarts(unittest.TestCase):
 
 
 class TestR35OtaRollbackSkip(unittest.TestCase):
+    def test_metadata_only_releases_keep_the_last_real_snapshot(self):
+        ctl = _load_ctl()
+        for interrupted in (False, True):
+            with self.subTest(interrupted=interrupted), tempfile.TemporaryDirectory() as td:
+                sb = _Sandbox(td)
+                with mock.patch.dict(os.environ, sb.env):
+                    for i in (2, 3, 4):
+                        release = sb.release(str(i), '# v2 home\n')
+                        ctl.apply_from_dev_dir(release, {'version': f'v1.0.{i}', 'commit': str(i)*40}, str(sb.sb))
+                        self.assertEqual(ota.load_installed_version()['version'], f'v1.0.{i}')
+                        self.assertEqual(len(ota.build_local_status()['backups']), 1)
+                        self.assertEqual(len(ota.list_ota_backups()), 1)
+                    inst = ota.load_installed_version()
+                    backups = ota.list_ota_backups()
+                    self.assertFalse(ota.rollback_chain({**inst, 'worktree_dirty': True}, backups))
+                    self.assertFalse(ota.rollback_chain({**inst, 'commit': SHA}, backups))
+                    if interrupted:
+                        with mock.patch.object(ctl, '_restore_backup', side_effect=InterruptedError):
+                            self.assertEqual(ctl._run_rollback_job(), 1)
+                        self.assertTrue(ctl._recover_pending(str(sb.sb), restart=False))
+                    else:
+                        self.assertEqual(ctl._run_rollback_job(), 0)
+                    self.assertEqual(sb.home_live.read_text(), '# v1 home\n')
+                    self.assertTrue(ctl._is_skipped_release('4'*40))
+                    self.assertFalse(ctl._pending_path().exists())
+
+    def test_older_snapshot_remains_reachable_across_a_noop_release(self):
+        ctl = _load_ctl()
+        with tempfile.TemporaryDirectory() as td:
+            sb = _Sandbox(td)
+            with mock.patch.dict(os.environ, sb.env):
+                for i, content in ((2, 'two'), (3, 'two'), (4, 'four')):
+                    ctl.apply_from_dev_dir(sb.release(str(i), '# ' + content + '\n'),
+                                           {'version': f'v1.0.{i}', 'commit': str(i)*40}, str(sb.sb))
+                snapshots = ota.build_local_status()['backups']
+                self.assertEqual([x['version'] for x in snapshots], ['v1.0.3', '1.0.0'])
+                self.assertEqual(ctl._run_rollback_job(snapshots[-1]['name']), 0)
+                self.assertEqual(sb.home_live.read_text(), '# v1 home\n')
+                self.assertEqual(ota.list_ota_backups(), [])
+                for i in (2, 3, 4):
+                    self.assertTrue(ctl._is_skipped_release(str(i)*40))
+
     def test_backup_cleanup_failure_leaves_successful_install_committed(self):
         ctl = _load_ctl()
         with tempfile.TemporaryDirectory() as td:
