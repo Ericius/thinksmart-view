@@ -19,6 +19,10 @@ jobs:
           node-version: '24'
       - name: Install pure-Python test dependencies
         run: python -B -m pip install --no-cache-dir aiohttp cryptography numpy pillow pyyaml
+      # 新版 ubuntu-latest 镜像带了一个不让进的 /home/ubuntu。屏幕的家目录也在这个位置，代码查路径时会直接报错。
+      # 放开读取后，就和没有这个目录时一样。
+      - name: Make the image's private /home/ubuntu readable
+        run: if sudo test -d /home/ubuntu; then sudo chmod -R a+rX /home/ubuntu; fi
       - name: Run static AST & repo policy checks
         run: python -B tools/sync_device.py --check
       - name: Run cross-platform unit test suites

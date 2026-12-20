@@ -15,8 +15,8 @@ REPO_DEVICE = pathlib.Path(__file__).resolve().parent.parent
 
 
 def _asset(live: str, repo_rel: str) -> pathlib.Path:
-    p = pathlib.Path(live)
-    return p if p.exists() else (REPO_DEVICE / repo_rel)
+    # GitHub 的测试机有一个不让进的 /home/ubuntu：Path.exists() 会直接报错，os.path.exists() 只回 False。
+    return pathlib.Path(live) if os.path.exists(live) else (REPO_DEVICE / repo_rel)
 
 
 HOME_HTML = pathlib.Path(os.environ.get('HOME_HTML', str(_asset('/usr/local/share/thinksmart-home/index.html', 'home/web/index.html'))))
