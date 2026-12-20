@@ -1,0 +1,22 @@
+{
+  "description": "Manage user files on this display. Call status first and keep location and revision for the whole task. Default is local or this device's authorized NAS. On an error check the result before retrying. Never silently change location.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "storage"],
+  "required": {
+    "action": {"type": "string", "description": "status, list, search, stat, mkdir, read, write, append, copy, rename, move or delete. For large writes use a unique .part file, append chunks at exact offsets then move with expected_size."}
+  },
+  "optional": {
+    "location": {"type": "string", "description": "local or nas. Omit for device default on status."},
+    "revision": {"type": "string", "description": "Value returned by status. Required for NAS file operations. Stop if it changes."},
+    "path": {"type": "string", "description": "Relative file or folder, separated by /. Omit to list or search the workspace root."},
+    "destination": {"type": "string", "description": "New relative path within the same workspace for copy, move or rename."},
+    "query": {"type": "string", "description": "Name substring for recursive search."},
+    "content": {"type": "string", "description": "Write or append this text or base64, up to 24576 decoded bytes. Use smaller chunks if JSON escaping expands input."},
+    "encoding": {"type": "string", "description": "utf8 (default) or base64 for binary files."},
+    "offset": {"type": "integer", "description": "Byte offset for read, expected prior byte count for append, or list/search index. Resume at next_offset."},
+    "limit": {"type": "integer", "description": "Page size (max 80 entries), or read size (max 24576 bytes)."},
+    "overwrite": {"type": "boolean", "description": "Replace an existing file on write, copy or move. Default false."},
+    "expected_size": {"type": "integer", "description": "Require source size in bytes before committing a move or copy."},
+    "recursive": {"type": "boolean", "description": "Include children for directory copy/delete. Default false."}
+  },
+  "timeout_ms": 32000
+}

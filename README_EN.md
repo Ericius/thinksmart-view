@@ -87,15 +87,24 @@ Switch from the screen, the web admin or the Muse app on your phone.
   </picture>
 </p>
 
-- **You decide what it can do**: 7 separate permissions, and one tap on 仅只读 (read only) lets it look without touching
-- **Quiet at night**: by default from 23:00 to 07:00, and whenever the screen is off, ordinary messages go to the inbox without a sound; alarms and urgent messages still ring
+- **You decide what it can do**: independent permissions, and one tap on 仅只读 (read only) lets it look without touching
+- **Quiet hours** run from 23:00 to 07:00 by default. Phone cards appear silently on a lit display. A dark display saves the card and stays asleep. Alarms and urgent messages still ring.
 - **Asks before deleting**: it must check with you before removing a batch of alarms, messages and the like
-- **No access to your other devices**: Muse cannot reach your home network, and it gets only 1 GB of space and 384 MB of memory; its key stays on the device
+- **Storage** defaults to the display. To expand it, [authorize one local NAS folder](docs/USER_GUIDE_EN.md#muse-storage) under Muse → 存储空间. Each display has independent settings. Muse can read, overwrite and delete files in the authorized folder.
+
+### Turn a notice into a checklist
+
+In the Muse app, choose a paired display, attach a photo or PDF and ask Muse to send it to the smart inbox and extract the meeting time and things to bring. On the display, open **Muse → 家庭助手 → 收件箱**, review the details and tap **加入任务**. This works without a NAS.
+
+- [Send pictures, files and choice buttons](docs/USER_GUIDE_EN.md#send-cards-from-the-muse-app) or use the [smart inbox](docs/USER_GUIDE_EN.md#smart-file-inbox) to archive a notice and extract its text.
+- The [family assistant](docs/USER_GUIDE_EN.md#muse-family-assistant) lets you pin tasks, search a private library and opt into briefings at 08:00 and 21:00.
+- Select the optional [Muse desktop](docs/USER_GUIDE_EN.md#muse-desktop-screensaver) to show progress and household notes. Your current screensaver stays selected until you change it.
+- [Check the SDK and connection history](docs/USER_GUIDE_EN.md#muse-upgrades-and-reconnection) from the admin page. Upgrades preserve pairing and storage settings.
 
 ### Turn it on in four steps
 
 1. In the web admin, switch on 「Muse 云电脑助手」 under **设置 → 功能插件** (Settings → Plugins)
-2. Open **设置 → 设备与系统 → 维护与更新** (Settings → Device & System → Maintenance & Updates) and tap **「一键安装 Muse SDK」** in the unified Environment Check & Component Install Center (fill in the shared HTTP proxy if needed; the device installs the SDK runtime, isolated account, and 1 GB quota with live step progress)
+2. Open **设置 → 设备与系统 → 维护与更新** (Settings → Device & System → Maintenance & Updates) and tap **「一键安装 Muse SDK」** in the unified Environment Check & Component Install Center (fill in the shared HTTP proxy if needed; the device installs the SDK runtime, isolated account, and local storage quota with live step progress)
 3. Create an SDK token on the [Muse website](https://gadgets.muse.ai/settings/sdk-tokens), paste and save it, then tap 开启蓝牙配对 (start Bluetooth pairing)
 4. In the Muse app on your phone, turn on **Allow community devices** under **Settings → Devices → Developer mode**, then use **Add Device** to add 「MuseGadget」
 

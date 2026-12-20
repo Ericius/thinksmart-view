@@ -46,12 +46,12 @@ class TestMuseOpsAndPolicy(unittest.TestCase):
         cls.pol = _load_mod('ts_r83_pol', _resolve('/usr/local/bin/thinksmart_muse_policy.py', 'device/system/bin/thinksmart_muse_policy.py'))
         cls.ops = _load_mod('ts_r83_ops', _resolve('/usr/local/bin/thinksmart_muse_ops.py', 'device/system/bin/thinksmart_muse_ops.py'))
 
-    def test_01_policy_22_permissions_and_card_actions(self):
-        self.assertEqual(len(self.pol.PERMISSION_SPECS), 22)
+    def test_01_policy_24_permissions_and_card_actions(self):
+        self.assertEqual(len(self.pol.PERMISSION_SPECS), 24)
         for pid in (
             'ops_ssh_read', 'ops_ssh_exec', 'lan_webhook', 'photo_control', 'env_read', 'sys_diag',
             'camera_vision', 'video_call', 'mic_listen',
-            'tutor_read', 'monitor_read', 'memory_access', 'proxy_control', 'music_library', 'sensors_read',
+            'tutor_read', 'monitor_read', 'memory_access', 'proxy_control', 'music_library', 'sensors_read', 'storage_read', 'storage_write',
         ):
             self.assertIn(pid, self.pol.PERMISSION_IDS)
             self.assertTrue(self.pol.DEFAULT_PERMISSIONS[pid])
@@ -462,7 +462,7 @@ class TestMuseOpsAndPolicy(unittest.TestCase):
             # Creating corrupt file after missing-cache must immediately fail CLOSED (no None==None cache hit!)
             bad_pol.write_text('{corrupt again', encoding='utf-8')
             self.assertFalse(self.pol.is_allowed('ops_ssh_exec', path=bad_pol))
-            # Full 22-permission save recovers cleanly from corrupt file
+            # Full 24-permission save recovers cleanly from corrupt file
             self.pol.save_policy({'permissions': {k: True for k in self.pol.PERMISSION_IDS}}, path=bad_pol)
             self.assertTrue(self.pol.is_allowed('ops_ssh_exec', path=bad_pol))
 

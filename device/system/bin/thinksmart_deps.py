@@ -49,7 +49,7 @@ TRUSTED_DOWNLOAD_HOSTS = frozenset({
 })
 
 MIHOMO_RELEASES_API = 'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest'
-MUSE_SDK_COMMIT_API = 'https://api.github.com/repos/facebookincubator/muse-gadget-sdk/commits/main'
+MUSE_SDK_COMMIT_API = 'https://api.github.com/repos/meta/muse-gadget-sdk/commits/main'
 STUDY_LOCAL_RELEASES_API = 'https://api.github.com/repos/fubin0478/thinksmart-view/releases?per_page=50'
 STUDY_LOCAL_DIR = '/opt/thinksmart-study-local'
 STUDY_LOCAL_ASSET_RE = re.compile(r'^thinksmart-study-local-arm64-(v[0-9A-Za-z._-]+)\.tar\.gz$')
@@ -2185,11 +2185,24 @@ def _is_version_newer(latest: str, current: str) -> bool:
     return lat.lstrip('vV') != cur.lstrip('vV')
 
 
-def read_muse_sdk_meta(root_prefix: str = '') -> tuple[str, str]:
+def latest_muse_sdk_commit(proxy_url: str = '') -> str:
+    """Resolve main once so Git and archive retries install exactly the same tree."""
+    raw = download_trusted_https(
+        MUSE_SDK_COMMIT_API, max_bytes=1024 * 1024, proxy_routes=resolve_proxy_routes(proxy_url),
+        headers={'Accept': 'application/vnd.github+json'}, timeout=8, total_timeout=22,
+    )
+    sha = str(json.loads(raw).get('sha') or '').lower()
+    if not re.fullmatch(r'[0-9a-f]{40}', sha):
+        raise ValueError('无法确认 Meta 官方 Muse SDK 提交版本')
+    return sha
+
+
+def read_muse_sdk_meta(root_prefix: str = '', *, venv: Path | None = None) -> tuple[str, str]:
     """Read installed Muse SDK version and git commit SHA from /opt/musegadget/venv dist-info."""
     ver = ''
     commit = ''
-    lib_dir = _resolve_path('/opt/musegadget/venv/lib', root_prefix)
+    venv = venv or _resolve_path('/opt/musegadget/venv', root_prefix)
+    lib_dir = venv / 'lib'
     if not lib_dir.is_dir():
         return ver, commit
     try:
@@ -2213,6 +2226,17 @@ def read_muse_sdk_meta(root_prefix: str = '') -> tuple[str, str]:
                 break
     except OSError:
         pass
+    # A GitHub archive or a prebuilt wheel has no VCS entry in direct_url.json.
+    receipt = venv / '.thinksmart-sdk.json'
+    if ver and not commit:
+        try:
+            if receipt.is_file() and not receipt.is_symlink():
+                data = json.loads(receipt.read_text(encoding='utf-8'))
+                sha = data.get('commit') if isinstance(data, dict) else None
+                if isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{40}', sha):
+                    commit = sha
+        except (ValueError, OSError):
+            pass
     return ver, commit
 
 

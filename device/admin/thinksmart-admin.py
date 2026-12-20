@@ -107,6 +107,10 @@ try:
     import thinksmart_muse_ops as _ts_muse_ops
 except Exception:
     _ts_muse_ops = None
+try:
+    import thinksmart_muse_storage as _ts_muse_storage
+except ImportError:
+    _ts_muse_storage = None
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s admin: %(message)s')
 log = logging.getLogger('admin')
@@ -11773,6 +11777,12 @@ async def _admin_muse_install(self, request):
 async def _admin_muse_uninstall(self, _request):
     # Allow uninstalling Muse SDK even when Muse plugin toggle is off so users can always reclaim disk space.
     res = await self._run_muse_ctl('uninstall', timeout=60.0)
+    if _ts_muse_storage is not None and _ts_muse_storage.CONFIG.exists():
+        try:
+            snap = await asyncio.to_thread(_ts_muse_storage.manage, {'action': 'status'})
+            await asyncio.to_thread(_ts_muse_storage.manage, {'action': 'revoke', 'revision': snap['revision']})
+        except (_ts_muse_storage.StorageError, OSError):
+            raise ApiError('Muse 已卸载，请在存储空间中手动解除 NAS 授权', 409) from None
     _STORAGE_CACHE['at'] = 0.0
     _STORAGE_CACHE['data'] = None
     note = str(res.get('note') or '已卸载 Meta Muse SDK 并释放空间')
@@ -11808,6 +11818,9 @@ async def _admin_muse_config(self, request):
     if has_pol:
         try:
             await asyncio.get_running_loop().run_in_executor(None, _ts_muse_policy.save_policy, pol_patch)
+            if (pol_patch.get('permissions') or {}).get('storage_read') is False:
+                from thinksmart_muse_family import Store
+                await asyncio.to_thread(Store().revoke)
         except ValueError as exc:
             raise ApiError(str(exc), 400)
         except OSError as exc:
@@ -11965,6 +11978,67 @@ async def _admin_muse_scene(self, request):
         raise ApiError('切换场景模式超时', 504)
     except Exception as exc:
         raise ApiError(_redact_err(f'语音主服务不可用: {exc}'), 502)
+
+
+async def _admin_muse_family(self, request):
+    from thinksmart_muse_family import Store, FamilyError
+    from thinksmart_muse_library import resolve, reconcile, check_binding
+    _require_muse_plugin()
+    data = {'action':'status'} if request.method == 'GET' else await json_body(request,8192)
+    def apply():
+        store = Store()
+        action = data.get('action')
+        cfg = reconcile(store)
+        nas_revision = _ts_muse_storage._load().get('revision', '')
+        if action == 'save':
+            patch = data.get('settings')
+            if not isinstance(patch,dict):
+                raise FamilyError('请检查设置')
+            location = resolve(patch.get('library_mode', cfg['library_mode']), nas_revision)
+            if patch.get('library', cfg['library']) and any(k in patch for k in ('library','folder','library_mode','cloud')):
+                if not location[1]:
+                    raise FamilyError('请先在存储空间授权 NAS 文件夹')
+                if (data.get('source'), data.get('revision')) != location:
+                    raise FamilyError('知识库位置已变化，请重新读取并确认')
+                if not (_ts_muse_policy and _ts_muse_policy.is_allowed('storage_read')):
+                    raise FamilyError('请先开启浏览工作区权限')
+            cfg = store.configure(patch,location)
+            if cfg['library']:
+                store.request_scan()
+        elif action == 'refresh':
+            check_binding(store,cfg)
+            store.request_scan()
+        elif action != 'status':
+            raise FamilyError('未知设置操作')
+        location = resolve(cfg['library_mode'], nas_revision)
+        return dict(settings={k:v for k,v in cfg.items() if k not in ('source','revision')},
+                    source=location[0],revision=location[1],nas_revision=nas_revision,index=store.library_info())
+    try:
+        return jok(**await asyncio.to_thread(apply))
+    except (FamilyError,_ts_muse_storage.StorageError) as exc:
+        raise ApiError(str(exc),400) from None
+    except (OSError,ValueError):
+        raise ApiError('无法读取家庭助手设置',503) from None
+
+
+async def _admin_muse_storage(self, request):
+    if _ts_muse_storage is None:
+        raise ApiError('Muse 存储模块未就绪', 503)
+    data = {'action': 'status'} if request.method == 'GET' else await json_body(request, 8192)
+    if data.get('action') not in ('status', 'revoke'):
+        _require_muse_plugin()
+    try:
+        result = await asyncio.to_thread(_ts_muse_storage.manage, data)
+        if data.get('action') in ('grant','revoke','default'):
+            from thinksmart_muse_family import Store
+            from thinksmart_muse_library import reconcile
+            previous = data.get('revision') if data['action'] == 'default' else None
+            await asyncio.to_thread(reconcile, Store(), previous_default_revision=previous)
+        return jok(**result)
+    except _ts_muse_storage.StorageError as exc:
+        raise ApiError(str(exc), 400) from None
+    except (OSError, ValueError):
+        raise ApiError('无法读写本机存储设置', 503) from None
 
 
 async def _admin_muse_ops_get(self, _request):
@@ -12207,6 +12281,8 @@ Admin.muse_install = _admin_muse_install
 Admin.muse_uninstall = _admin_muse_uninstall
 Admin.muse_pair = _admin_muse_pair
 Admin.muse_config = _admin_muse_config
+Admin.muse_family = _admin_muse_family
+Admin.muse_storage = _admin_muse_storage
 Admin.muse_inbox_clear = _admin_muse_inbox_clear
 Admin.muse_test = _admin_muse_test
 Admin.muse_proactive_test = _admin_muse_proactive_test
@@ -12397,6 +12473,10 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/muse/uninstall', admin.muse_uninstall)
     r.add_post('/admin/api/muse/pair', admin.muse_pair)
     r.add_post('/admin/api/muse/config', admin.muse_config)
+    r.add_get('/admin/api/muse/family', admin.muse_family)
+    r.add_post('/admin/api/muse/family', admin.muse_family)
+    r.add_get('/admin/api/muse/storage', admin.muse_storage)
+    r.add_post('/admin/api/muse/storage', admin.muse_storage)
     r.add_post('/admin/api/muse/inbox/clear', admin.muse_inbox_clear)
     r.add_post('/admin/api/muse/test', admin.muse_test)
     r.add_post('/admin/api/muse/proactive/test', admin.muse_proactive_test)

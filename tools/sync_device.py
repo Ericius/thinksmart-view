@@ -73,8 +73,9 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
     by_remote: dict[str, int] = {}
     _lib_files_644 = frozenset({
         "thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_themes.py", "thinksmart_photos.py",
-        "thinksmart_ota.py", "thinksmart_deps.py", "thinksmart_tz.py", "thinksmart_muse_policy.py", "thinksmart_muse_ops.py",
+        "thinksmart_ota.py", "thinksmart_deps.py", "thinksmart_tz.py", "thinksmart_muse_policy.py", "thinksmart_muse_ops.py", "thinksmart_muse_storage.py",
         "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py",
+        "thinksmart_muse_family.py", "thinksmart_muse_library.py", "thinksmart_muse_inbox.py", "thinksmart_pdf_vendor.zip",
         "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt",
         "thinksmart_study_local.py",
     })
@@ -1368,6 +1369,11 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor', 'hub'}},
     '/usr/local/bin/thinksmart_muse_policy.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_muse_ops.py': {{'client', 'admin'}},
+    '/usr/local/bin/thinksmart_muse_storage.py': {{'client', 'admin'}},
+    '/usr/local/bin/thinksmart_muse_inbox.py': {{'client'}},
+    '/usr/local/bin/thinksmart_muse_family.py': {{'client', 'admin'}},
+    '/usr/local/bin/thinksmart_muse_library.py': {{'client', 'admin'}},
+    '/usr/local/bin/thinksmart_pdf_vendor.zip': {{'client'}},
     '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor'}},
     '/usr/local/bin/thinksmart_study_local.py': {{'study'}},
     '/usr/local/bin/thinksmart_study_worker.py': {{'study'}},

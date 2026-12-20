@@ -2462,6 +2462,13 @@ body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:
 .ms-act-btn { height: 46px; padding: 0 16px; border-radius: 14px; background: var(--ctl); color: var(--t1); font-size: 17px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; }
 .ms-act-btn svg { width: 20px; height: 20px; }
 .ms-act-btn.qr { background: var(--info-soft); color: var(--info); }
+.ms-attachment { padding: 10px 14px; border-radius: 16px; background: var(--ctl); font-size: 17px; line-height: 26px; overflow-wrap: anywhere; }
+.ms-attachment small { display: block; color: var(--t2); font-size: 15px; }
+.ms-attachment .ms-excerpt { white-space: pre-wrap; margin-top: 8px; }
+.ms-attachment button { display: block; border: 0; background: transparent; padding: 0; margin: 0 0 8px; cursor: zoom-in; }
+.ms-attachment img { display: block; max-width: 100%; max-height: 196px; object-fit: contain; border-radius: 12px; }
+.ms-attachment .big img { max-height: 560px; }
+.ms-attachment .big { cursor: zoom-out; }
 .ms-card-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
 .ms-cact-btn { height: 48px; padding: 0 20px; border-radius: 14px; font-size: 18px; font-weight: 700; cursor: pointer; touch-action: manipulation; border: 0; background: var(--ctl); color: var(--t1); }
 .ms-cact-btn.primary { background: var(--accent, #2f7d6e); color: #fff; }
@@ -2719,6 +2726,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
     <h3 class="ms-ttl"><i class="ms-mark" aria-hidden="true"></i>Muse 云电脑</h3>
     <span class="ms-conn" id="museConnPill"><i></i><span>正在检测连接…</span></span>
     <div class="ms-head-r">
+      <button class="ms-ref" id="mfLaunch" type="button" hidden>家庭助手</button>
       <button class="ms-call" id="museCallBtn" type="button" aria-label="语音通话" aria-pressed="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg><span class="ms-call-tm num" id="museCallTm" hidden></span></button>
       <button class="ms-ref" id="museRefBtn" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0 2 5.3M20 4v7h-7"/></svg><span id="museRefTxt">刷新</span></button>
       <div class="tp-clock num" id="museClock">--:--</div>
@@ -8907,7 +8915,10 @@ window.addEventListener('message', e => {
   if (d.openCalculator) { openToolPage('calc'); }
   if (d.openTools) { const t = (typeof d.openTools === 'string' && d.openTools && d.openTools !== 'last') ? d.openTools : lastToolTab(); openToolPage(t); if (d.query && typeof window.lookupStudyWord === 'function') window.lookupStudyWord(String(d.query)); }
   if (d.openSleep) { if (tlOpen()) closeToolPage(); openTimerPage(sleepNow() ? 'night' : 'setup', 'sleep'); }
-  if (d.openMuse) { openMusePage(); }
+  if (d.openMuse) {
+    openMusePage();
+    if (typeof d.museReceipt==='string') window.openMuseReceipt?.(d.museReceipt);
+  }
   if (d.openPhotos) { if (pluginOn('photos')) openPhotoFrame(); }
   if (d.photoCmd && typeof d.photoCmd === 'string' && pluginOn('photos')) {
     const act = d.photoCmd;
@@ -10222,6 +10233,16 @@ function renderMuseStage(d) {
   }
 }
 
+function museCardFile(f) {
+  if (!f || typeof f.path !== 'string') return '';
+  const bytes = Math.max(0, Number(f.size) || 0);
+  const size = bytes < 1024 ? bytes + ' B' : bytes < 1048576 ? Math.ceil(bytes / 1024) + ' KB' : (bytes / 1048576).toFixed(1) + ' MB';
+  const img = /^[a-f0-9]{32}$/.test(f.preview || '')
+    ? `<button type="button" data-ms-picture aria-label="切换图片大小"><img alt="${esc(f.path)}" loading="lazy" src="/api/home/muse/preview/${f.preview}"></button>` : '';
+  const excerpt = f.excerpt ? `<div class="ms-excerpt">${esc(f.excerpt)}</div>` : '';
+  return `<div class="ms-attachment">${img}<b>${esc(f.path)}</b><small>${size} · ${f.location === 'nas' ? 'NAS' : '本机'}工作区</small>${excerpt}</div>`;
+}
+
 function renderMuseStatus(forceScroll = false) {
   const pill = $('museConnPill'), live = $('museLiveBar'), liveTxt = $('museLiveTxt'), list = $('museList'), newPill = $('museNewPill');
   if (!pill || !live || !liveTxt || !list) return;
@@ -10424,7 +10445,7 @@ function renderMuseStatus(forceScroll = false) {
             return `<button class="ms-cact-btn${stCls}" type="button" data-muse-card-act="${esc(a.id || '')}" data-muse-card-id="${esc(it.id)}">${esc(a.label || a.id || '确认')}</button>`;
           }).join('') + `</div>`;
         }
-        contentHtml = `<div class="ms-card-wrap"><div class="ms-card-main"><div class="ms-card-ttl">${esc(card.title || 'Muse 情报卡片')}</div>${kpiHtml}<div class="ms-txt">${fmtMuseText(bodyTxt)}</div>${cActsHtml}</div>${qrThumbHtml}</div>`;
+        contentHtml = `<div class="ms-card-wrap"><div class="ms-card-main"><div class="ms-card-ttl">${esc(card.title || 'Muse 情报卡片')}</div>${kpiHtml}<div class="ms-txt">${fmtMuseText(bodyTxt)}</div>${museCardFile(card.attachment)}${cActsHtml}</div>${qrThumbHtml}</div>`;
       } else if (qrThumbHtml) {
         contentHtml = `<div class="ms-card-wrap"><div class="ms-card-main"><div class="ms-txt">${fmtMuseText(rawTxt)}</div></div>${qrThumbHtml}</div>`;
       } else {
@@ -10601,6 +10622,7 @@ function clearMuseReconnTimers() {
 }
 
 function closeMusePage() {
+  if (window.closeMuseFamily) window.closeMuseFamily();
   hideMuseKeyboard();
   clearMuseReconnTimers();
   clearTimeout(musePttFollowT); musePttFollowT = 0;
@@ -10816,6 +10838,8 @@ if ($('museRelayBar')) {
   };
 }
 $('museList').onclick = async e => {
+  const picture = e.target.closest('[data-ms-picture]');
+  if (picture) { picture.classList.toggle('big'); return; }
   const sugBtn = e.target.closest('[data-muse-sug]');
   if (sugBtn) {
     const inp = $('museTextInp');
@@ -10834,6 +10858,7 @@ $('museList').onclick = async e => {
   if (cactBtn && !cactBtn.disabled) {
     const cid = cactBtn.dataset.museCardId || '';
     const aid = cactBtn.dataset.museCardAct || '';
+    if (window.openMuseReceipt?.(aid)) return;
     const wrap = cactBtn.closest('.ms-card-acts');
     const btns = wrap ? Array.from(wrap.querySelectorAll('button')) : [cactBtn];
     btns.forEach(b => { b.disabled = true; });
@@ -11000,6 +11025,7 @@ post({ ready: true });
 </script>
 <script src="/qrcode.js" defer></script>
 <script src="/study_tools.js"></script>
+<script src="/muse-family.js"></script>
 <script>
 /* ===== 2026-11-20 Claude 竖版：机器竖起来时，外层（8090）把整个页面框转 90° 成 800×1280 竖屏。
    页面里的坐标、点按都正常，只有浏览器自带的手指滑动还按横屏方向走，所以竖屏时由这里自己滑（带惯性）。

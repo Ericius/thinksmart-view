@@ -284,6 +284,11 @@ html.ts-portrait .opts.four { grid-template-columns: repeat(3, 1fr); }
 .bt[hidden] { display: none; }
 .sv-style-ctl { flex: none; display: flex; align-items: center; gap: 10px; }
 .sv-prev-btn { min-width: 78px; height: 56px; padding: 0 18px; border-radius: 18px; }
+#svStyleRow {flex-wrap:wrap;row-gap:10px}
+#svStyleRow .sv-style-ctl {width:100%}
+#svStyleSeg {flex:1;min-width:0}
+#svStyleSeg button {padding:0 3px;min-width:0}
+#svStyleSeg button[hidden] {display:none}
 html.ts-portrait #svStyleRow { flex-wrap: wrap; row-gap: 10px; }
 html.ts-portrait .sv-style-ctl { width: 100%; }
 html.ts-portrait .sv-style-ctl .seg { flex: 1; min-width: 0; }

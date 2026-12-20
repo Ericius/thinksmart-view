@@ -1,6 +1,11 @@
 {
-  "description": "Push a structured intel card (with highlighted metric/delta and auto-generated QR code on URLs) to the ThinkSmart View Muse screen and optionally speak a concise summary (muted silently during night DND unless urgent).",
-  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "card"],
+  "description": "For incoming documents, school notices, screenshots to organize or requests to archive use inbox=true. For display-only, photos or polls omit inbox. Show a message, photo, file or poll on THIS screen. For a phone attachment prefer ONE call with an authorized temporary HTTPS direct link in attachment_url. Use the original, not a thumbnail. No shell download or chunking needed. Never publish private content without permission. Check logged and attachment size/location before reporting. Only claim popup queued if popup_queued.",
+  "exec": [
+    "/usr/bin/python3",
+    "-B",
+    "/usr/local/bin/thinksmart-muse-hook",
+    "card"
+  ],
   "required": {
     "title": {
       "type": "string",
@@ -30,7 +35,7 @@
     },
     "url": {
       "type": "string",
-      "description": "Optional http:// or https:// URL rendered as a scannable QR code on the smart display."
+      "description": "Public QR code on the screen only. Do not use with attachment_url."
     },
     "url_label": {
       "type": "string",
@@ -38,7 +43,7 @@
     },
     "speak": {
       "type": "boolean",
-      "description": "Whether to speak a brief voice summary (default true outside night DND)."
+      "description": "Speak a brief summary. Defaults to false for popups and attachments, true otherwise. Respects quiet hours."
     },
     "urgent": {
       "type": "boolean",
@@ -46,8 +51,40 @@
     },
     "actions": {
       "type": "array",
-      "description": "Optional array of 1-3 touchscreen confirmation buttons: [{id, label, style: primary|secondary|danger, reply, dismiss_only, ops: {kind: ssh_restart|ssh_script|photo_sync|sys_remediate, ...}}]."
+      "description": "One to three choices [{id, label, style: primary|secondary|danger, reply}]. Send back the choice unless dismiss_only=true. Only legacy device cards without popup or attachment can include ops."
+    },
+    "popup": {
+      "type": "boolean",
+      "description": "Show as a capsule and expandable card even without choices. Defaults to silent speech for popup or attachment. Body supports Markdown."
+    },
+    "attachment": {
+      "type": "string",
+      "description": "Relative workspace file path. With attachment_url this is a NEW filename. Omit for auto-named JPEG/PNG/WebP/GIF. Required for other files. Without attachment_url use an existing file."
+    },
+    "location": {
+      "type": "string",
+      "description": "Use the same local or nas as the saved file. For local transfers file.write can write under /home/musegadget/workspace/."
+    },
+    "revision": {
+      "type": "string",
+      "description": "Revision from storage status for an explicit NAS destination or an existing NAS file. Omit with location for direct downloads to this device's default."
+    },
+    "attachment_url": {
+      "type": "string",
+      "description": "Temporary public HTTPS direct download of the original, up to 16 MiB, images up to 24 MP. Saves in the default workspace and shows a silent card. Omit location and revision for this single operation. Never repeat the link in url, text or actions. Do not use a login or sharing page."
+    },
+    "attachment_bytes": {
+      "type": "integer",
+      "description": "Exact original file size in bytes for attachment_url. Include when known. Never round KB."
+    },
+    "attachment_sha256": {
+      "type": "string",
+      "description": "Original file's 64-digit SHA-256 hex digest, when available. Mismatches block saving."
+    },
+    "inbox": {
+      "type": "boolean",
+      "description": "Set true for smart inbox: archive a notice, image or PDF, OCR locally and show editable task/reminder choices. Send original via attachment_url, a file already in the selected library workspace, or the notice in body. No custom actions, speech, QR or urgent. Max 8 MiB. Never claim a task before screen confirmation."
     }
   },
-  "timeout_ms": 10000
+  "timeout_ms": 75000
 }
