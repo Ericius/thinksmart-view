@@ -69,6 +69,7 @@ except ImportError:
 
 import aiohttp
 from aiohttp import web, WSMsgType
+from thinksmart_chat import prepare_chat
 from thinksmart_http import accepts_gzip, etag_matches
 from yarl import URL
 
@@ -9299,7 +9300,7 @@ class Admin:
             try:
                 async with self.sess.post(
                     chat_url,
-                    json=req_body,
+                    json=prepare_chat(req_body),
                     headers=hdrs,
                     proxy=_clash_proxy_for_url(chat_url, is_local=bool((_v_chat or {}).get('local'))),
                     timeout=aiohttp.ClientTimeout(total=22, sock_connect=6),
@@ -9395,7 +9396,7 @@ class Admin:
                 _v_cu = await _verify_outbound_url(cu, '讲题网关地址')
                 try:
                     async with self.sess.post(
-                        cu, json=rb, headers={'Authorization': f'Bearer {k_t}', 'Content-Type': 'application/json'},
+                        cu, json=prepare_chat(rb), headers={'Authorization': f'Bearer {k_t}', 'Content-Type': 'application/json'},
                         proxy=_clash_proxy_for_url(cu, is_local=bool((_v_cu or {}).get('local'))), timeout=aiohttp.ClientTimeout(total=20, sock_connect=5), allow_redirects=False,
                     ) as rr:
                         raw_t = await read_resp_bounded(rr, 65536)

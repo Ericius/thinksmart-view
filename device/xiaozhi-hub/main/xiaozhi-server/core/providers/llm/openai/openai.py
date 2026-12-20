@@ -1,5 +1,7 @@
 import socket
+import sys
 import threading
+from pathlib import Path
 
 import httpx
 import openai
@@ -8,6 +10,13 @@ from config.logger import setup_logging
 from core.utils.util import check_model_key
 from core.providers.llm.base import LLMProviderBase
 from urllib.parse import urlparse
+
+# The Hub runs from a separate checkout on the device.
+_lib_dir = next((p / "system/bin" for p in Path(__file__).resolve().parents if p.name == "device"),
+                Path("/usr/local/bin"))
+if str(_lib_dir) not in sys.path:
+    sys.path.append(str(_lib_dir))
+from thinksmart_chat import model_id, prepare_chat, uses_completion_limit
 
 TAG = __name__
 logger = setup_logging()
@@ -174,11 +183,10 @@ class LLMProvider(LLMProviderBase):
                 break
         has_user_extra = isinstance(getattr(self, "extra_body", None), dict) and bool(self.extra_body)
         if not matched_domain and not has_user_extra:
-            m_raw = str(getattr(self, "model_name", "") or "").strip().lower()
-            m_leaf = m_raw.rsplit("/", 1)[-1]
+            m_leaf = model_id(getattr(self, "model_name", ""))
             if "deepseek" in m_leaf and "reasoner" not in m_leaf and "-r1" not in m_leaf:
                 request_params.setdefault("extra_body", {}).update({"thinking": {"type": "disabled"}})
-            elif m_leaf.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4")):
+            elif uses_completion_limit(m_leaf):
                 request_params.setdefault("extra_body", {}).update({"reasoning_effort": "low"})
             elif m_leaf.startswith("qwen3") and "thinking" not in m_leaf and "qwq" not in m_leaf:
                 request_params.setdefault("extra_body", {}).update({"chat_template_kwargs": {"enable_thinking": False}})
@@ -188,31 +196,23 @@ class LLMProvider(LLMProviderBase):
         if has_user_extra:
             request_params.setdefault("extra_body", {}).update(self.extra_body)
 
-    def response(self, session_id, dialogue, **kwargs):
-        dialogue = self.normalize_dialogue(dialogue)
-
+    def _start_stream(self, dialogue, kwargs, functions=None):
         request_params = {
             "model": self.model_name,
-            "messages": dialogue,
+            "messages": self.normalize_dialogue(dialogue),
             "stream": True,
         }
-
-        # 添加可选参数,只有当参数不为None时才添加
-        optional_params = {
-            "max_tokens": kwargs.get("max_tokens", self.max_tokens),
-            "temperature": kwargs.get("temperature", self.temperature),
-            "top_p": kwargs.get("top_p", self.top_p),
-            "frequency_penalty": kwargs.get("frequency_penalty", self.frequency_penalty),
-        }
-
-        for key, value in optional_params.items():
+        if functions:
+            request_params["tools"] = functions
+        for key in ("max_tokens", "temperature", "top_p", "frequency_penalty"):
+            value = kwargs.get(key, getattr(self, key, None))
             if value is not None:
                 request_params[key] = value
-
-        # 禁用思考模式
         self._apply_thinking_disabled(request_params)
+        return self.client.chat.completions.create(**prepare_chat(request_params))
 
-        responses = self.client.chat.completions.create(**request_params)
+    def response(self, session_id, dialogue, **kwargs):
+        responses = self._start_stream(dialogue, kwargs)
 
         def _holdback_tag_prefix(txt: str, tag: str):
             max_k = min(len(txt), len(tag) - 1)
@@ -275,31 +275,7 @@ class LLMProvider(LLMProviderBase):
                     pass
 
     def response_with_functions(self, session_id, dialogue, functions=None, **kwargs):
-        dialogue = self.normalize_dialogue(dialogue)
-
-        request_params = {
-            "model": self.model_name,
-            "messages": dialogue,
-            "stream": True,
-        }
-        if functions:
-            request_params["tools"] = functions
-
-        optional_params = {
-            "max_tokens": kwargs.get("max_tokens", self.max_tokens),
-            "temperature": kwargs.get("temperature", self.temperature),
-            "top_p": kwargs.get("top_p", self.top_p),
-            "frequency_penalty": kwargs.get("frequency_penalty", self.frequency_penalty),
-        }
-
-        for key, value in optional_params.items():
-            if value is not None:
-                request_params[key] = value
-
-        # 禁用思考模式
-        self._apply_thinking_disabled(request_params)
-
-        stream = self.client.chat.completions.create(**request_params)
+        stream = self._start_stream(dialogue, kwargs, functions)
 
         def _holdback_tag_prefix(txt: str, tag: str):
             max_k = min(len(txt), len(tag) - 1)

@@ -62,6 +62,7 @@ if os.path.isdir('/usr/lib/python3/dist-packages') and '/usr/lib/python3/dist-pa
 
 import aiohttp
 from aiohttp import web
+from thinksmart_chat import prepare_chat
 from thinksmart_http import accepts_gzip, etag_matches
 
 try:
@@ -1457,7 +1458,7 @@ class Companion:
             'temperature': 0,
             'messages': [{'role': 'user', 'content': content}],
         }
-        j = await self._post_cloud_chat(llm, payload, timeout_s=35.0)
+        j = await self._post_cloud_chat(llm, prepare_chat(payload), timeout_s=35.0)
         if isinstance(j, dict) and j.get('error'):
             err_obj = j.get('error')
             msg = err_obj.get('message') if isinstance(err_obj, dict) else str(err_obj)
@@ -1509,7 +1510,7 @@ class Companion:
             }],
         }
         t0 = time.monotonic()
-        j = await self._post_cloud_chat(llm, payload, timeout_s=26.0)
+        j = await self._post_cloud_chat(llm, prepare_chat(payload), timeout_s=26.0)
         if isinstance(j, dict) and j.get('error'):
             err_obj = j.get('error')
             msg = err_obj.get('message') if isinstance(err_obj, dict) else str(err_obj)

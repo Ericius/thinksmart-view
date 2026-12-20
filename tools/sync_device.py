@@ -77,15 +77,15 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
         "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py",
         "thinksmart_muse_family.py", "thinksmart_muse_library.py", "thinksmart_muse_inbox.py", "thinksmart_pdf_vendor.zip",
         "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt",
-        "thinksmart_study_local.py",
+        "thinksmart_study_local.py", "thinksmart_chat.py",
     })
 
     def _is_junk(p: Path) -> bool:
         """Finder files, and the copies Syncthing keeps when two computers changed the same file."""
         return p.name == ".DS_Store" or p.name.startswith("._") or ".sync-conflict-" in p.name
 
-    def add_file(mod: str, lp: Path, rp: str, owner: str = "root", mode: int = 0o644):
-        if selected_modules and mod not in selected_modules:
+    def add_file(mod: str, lp: Path, rp: str, owner: str = "root", mode: int = 0o644, *, required_by=()):
+        if selected_modules and mod not in selected_modules and not any(m in selected_modules for m in required_by):
             return
         if _is_junk(lp):
             return
@@ -202,7 +202,9 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
     # 11. system
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
         mode = 0o644 if p.name in _lib_files_644 else 0o755
-        add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode)
+        # A partial update must also work on devices predating the shared chat helper.
+        consumers = ("admin", "hub", "study", "tutor") if p.name == "thinksmart_chat.py" else ()
+        add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode, required_by=consumers)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)
     for vpkg in ("lunar_python", "smbprotocol", "smbclient", "spnego"):
@@ -1378,6 +1380,7 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_pdf_vendor.zip': {{'client'}},
     '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor'}},
     '/usr/local/bin/thinksmart_study_local.py': {{'study'}},
+    '/usr/local/bin/thinksmart_chat.py': {{'admin', 'hub', 'study', 'tutor'}},
     '/usr/local/bin/thinksmart_study_worker.py': {{'study'}},
     '/usr/local/bin/thinksmart_wakeword.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_wakeword_pinyin.txt': {{'client', 'admin'}},
