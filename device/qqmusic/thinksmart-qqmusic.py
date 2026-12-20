@@ -4862,6 +4862,82 @@ def match_radio_voice_query(raw_q: str, clean_q: str):
     return None
 
 
+class _OutputSpectrum:
+    """A short, lossy tap after fade/mixing. The output thread never waits for UI or FFT."""
+    def __init__(self):
+        from collections import deque
+        self.listeners = 0
+        self.frames = deque(maxlen=3)
+        self.last = None
+        self.window = None
+        self.reset()
+
+    def reset(self):
+        self.last = None
+        self.levels = (0, 0, 0, 0)
+        self.avg = 0.0
+        self.previous = 0.0
+        self.last_hit = -1.0
+        self.peak = 0.05
+
+    def publish(self, generation, pcm):
+        if self.listeners:
+            # Audio workers reuse their memoryviews. Never retain a view of the next block.
+            self.frames.append((generation, time.monotonic(), bytes(pcm)))
+
+    def read(self, np, generation, now):
+        frames = tuple(self.frames)  # snapshot before calling numpy (releases the GIL)
+        # The freshness check and the FFT window must use the same boundary.
+        cutoff = now - .12
+        if not frames or frames[-1][0] != generation or frames[-1][1] <= cutoff:
+            self.reset()
+            return self.levels
+        if self.last is frames[-1]:
+            return self.levels
+        if self.last and (self.last[0] != generation or now - self.last[1] > .2):
+            self.reset()
+        data = b''.join(b for g, ts, b in frames if g == generation and ts > cutoff)
+        if not data or len(data) % 8:  # complete f32 stereo samples only
+            self.reset()
+            return self.levels
+        self.last = frames[-1]
+        samples = np.frombuffer(data, dtype='<f4').reshape(-1, 2)
+        n = len(samples)
+        if self.window is None or len(self.window) != n:
+            self.window = np.hanning(n).astype('f')[:, None]
+        # Sum stereo *power*, not samples. A side-panned or antiphase kick still registers.
+        spectrum = np.fft.rfft(samples * self.window, axis=0)
+        power = (spectrum.real**2 + spectrum.imag**2).sum(axis=1)
+        lo, hi, end = (round(n * f / OUT_RATE) for f in (200, 2400, 16000))
+        bands = tuple(math.sqrt(float(part.sum())) / n for part in
+                      (power[1:lo], power[lo:hi], power[hi:end]))
+        if not all(math.isfinite(x) for x in bands) or max(bands) < .00015:
+            # Keep the last onset time through short gaps, and cache silent frames too.
+            self.levels = (0, 0, 0, 0)
+            self.previous = 0.
+            self.avg *= .8
+            self.peak = max(.012, self.peak * .985)
+            return self.levels
+        bass, mid, high = bands
+        weighted = (bass, mid * 1.15, high * 2.2)
+        self.peak = max(.012, self.peak * .985, *weighted)
+        # Positive spectral attack over a rolling floor. A sustained tone is not a beat.
+        kick = bass + .38 * mid + .24 * high
+        rise = kick - max(self.previous, self.avg * 1.12)
+        attack = 0.
+        # Time onsets on the audio clock, independent of the listener's polling jitter.
+        if self.last[1] - self.last_hit >= .145 and rise > max(.001, self.avg * .2):
+            attack = min(1., 2.6 * rise / self.peak)
+            self.last_hit = self.last[1]
+        self.previous = kick
+        self.avg += .095 * (kick - self.avg)
+        self.levels = (*[round(math.sqrt(x / self.peak), 3) for x in weighted], round(attack, 3))
+        return self.levels
+
+
+_output_spectrum = _OutputSpectrum()
+
+
 class QQMusicEngine:
     """Standalone 48kHz Stereo Player with Progress Tracking, Lyrics, and Voice Ducking."""
     ambient_preset = None
@@ -6308,6 +6384,9 @@ class QQMusicEngine:
                         if self._pacat is not None and gen == self._gen:
                             self._pacat = None
 
+                if _output_spectrum.listeners and gen == self._gen and (sent_to_aec or pacat is not None):
+                    _output_spectrum.publish(gen, mv)
+
                 if proc is None:
                     next_t += 0.02
                     rem = next_t - time.monotonic()
@@ -7336,6 +7415,10 @@ class QQMusicEngine:
                     'file': t.get('url', '') if t.get('is_local') else '',
                     'title': t.get('title', ''),
                     'artist': t.get('artist', ''),
+                    'album': t.get('album', ''),
+                    'source': t.get('source', ''),
+                    'quality': t.get('quality', ''),
+                    'is_local': bool(t.get('is_local')),
                     'cover': t.get('thumb') or t.get('cover', ''),
                     'is_live': bool(t.get('is_live')),
                     'is_subsonic': bool(t.get('is_subsonic')),
@@ -9556,6 +9639,9 @@ class QQMusicEngine:
                         if self._pacat is not None and gen == self._gen:
                             self._pacat = None
 
+                if _output_spectrum.listeners and gen == self._gen and (sent_to_aec or pacat is not None):
+                    _output_spectrum.publish(gen, pcm_mv)
+
                 with self._lock:
                     if gen == self._gen and not self.paused and not self.ducked and not getattr(self, 'alarm_ringing', False) and time.monotonic() >= getattr(self, 'study_duck_until', 0.0):
                         if not self.play_started_mono:
@@ -10567,6 +10653,50 @@ def make_app(ctrl_pool=None) -> web.Application:
 
     paused_full_memo = {}
 
+    def prepare_spectrum():
+        np = _get_np()
+        if np is not None:
+            # Some numpy builds import the FFT backend lazily. Keep that off the HTTP loop.
+            np.fft.rfft(np.zeros(960, dtype='f'))
+        return np
+
+    async def spectrum(req):
+        # Same loopback origin restrictions as status. No audio samples cross this boundary.
+        meter = _output_spectrum
+        if req.method != 'GET' or meter.listeners >= 4:
+            raise web.HTTPServiceUnavailable()
+        np = await asyncio.get_running_loop().run_in_executor(None, prepare_spectrum)
+        if np is None or meter.listeners >= 4:
+            raise web.HTTPServiceUnavailable()
+        resp = web.StreamResponse(headers={'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store'})
+        _apply_cors(resp, _allowed_origin(req))
+        meter.listeners += 1
+        try:
+            await resp.prepare(req)
+            await resp.write(b'retry: 2400\n\n')
+            sent = -1.
+            keepalive = 0.
+            while req.transport is not None and not req.transport.is_closing():
+                now = time.monotonic()
+                values = meter.read(np, engine._gen, now)
+                # A stalled decoder must not repeat the previous attack. Emit silence
+                # once, then keep the connection alive without waking the renderer.
+                stamp = meter.last[1] if any(values) else None
+                if stamp != sent or now >= keepalive:
+                    data = b'data:' + _COMPACT_DUMPS(values).encode() + b'\n\n' if stamp != sent else b':\n\n'
+                    await asyncio.wait_for(resp.write(data), 1.)
+                    sent = stamp
+                    keepalive = now + 5.
+                await asyncio.sleep(.04)
+        except (ConnectionError, asyncio.TimeoutError):
+            pass
+        finally:
+            meter.listeners -= 1
+            if not meter.listeners:
+                meter.frames.clear()
+                meter.reset()
+        return resp
+
     async def status(req):
         lite = req.query.get('lite') == '1'
         omit_heavy = req.query.get('omit_heavy') == '1'
@@ -11458,6 +11588,7 @@ def make_app(ctrl_pool=None) -> web.Application:
     app.router.add_get('/', index)
     app.router.add_get('/music', index)
     app.router.add_get('/api/music/status', status)
+    app.router.add_get('/api/music/spectrum', spectrum, allow_head=False)
     app.router.add_get('/api/music/login_health', login_health_ep)
     app.router.add_post('/api/music/play', play)
     app.router.add_post('/api/music/play_tracks', play_tracks)

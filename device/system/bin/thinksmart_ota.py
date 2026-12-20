@@ -577,12 +577,14 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
         ('kiosk-mode', 0o755),
         ('idle-blanker.py', 0o755),
         ('thinksmart_display.py', 0o644),
+        ('thinksmart_spectrum.py', 0o644),
         ('diagnose-wake.sh', 0o755),
     ):
         add_file('kiosk', dev_dir / 'kiosk' / fn, f'/usr/local/bin/{fn}', 'root', mode)
     add_tree('kiosk', dev_dir / 'kiosk/web', '/usr/local/share/thinksmart-kiosk', 'root')
     # preloaded into Weston by thinksmart-kiosk-session
     add_file('kiosk', dev_dir / 'prebuilt/arm64/libweston_frametime.so', '/usr/local/lib/libweston_frametime.so', 'root', 0o755)
+    add_file('kiosk', dev_dir / 'prebuilt/arm64/libthinksmart_spectrum.so', '/usr/local/lib/libthinksmart_spectrum.so', 'root', 0o755)
 
     if (dev_dir / 'system/bin').is_dir():
         for p in sorted((dev_dir / 'system/bin').glob('*')):

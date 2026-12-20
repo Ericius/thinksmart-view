@@ -1209,6 +1209,51 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
   .pf-fit-grid, .pf-form-grid { grid-template-columns: 1fr; }
 }
 </style>
+<style>
+/* 光谱 · 页面底色、前景层级与选中状态 */
+html[data-spectrum] {
+  --sp-back: radial-gradient(ellipse at 96% 0%,#30183e,transparent 61%),radial-gradient(ellipse at 12% 98%,#11294d,transparent 66%),#080a1a;
+  --sp-strip: linear-gradient(105deg,#48dfff,#5885ff 33%,#b084fa 66%,#fc8da7);
+  --sp-glass:#a7bbff10; --sp-tint:#1d3053; --sp-ink:#9de4ff;
+  --bg:#0a0d20; --card:#161a33; --ctl:#202743; --ctl2:#2a3356; --line:#bdc6ff28; --inset:#10142b;
+  --text:#f6f6ff; --muted:#b8c0dc; --dim:#9ea8c6; --accent:#86deff; --on-fill:#0a1020;
+}
+html[data-spectrum][data-theme=light] {
+  --sp-back:radial-gradient(ellipse at 6% 97%,#d3edff,transparent 60%),linear-gradient(115deg,#f4f9ff,#edeaff 59%,#fcedf8);
+  --sp-glass:#ffffff90; --sp-tint:#dce6ff; --sp-ink:#294aae;
+  --bg:#eef2ff; --card:#f9faff; --ctl:#e2e6fa; --ctl2:#d8ddf4; --line:#30467d26; --inset:#eceffd;
+  --text:#131a38; --muted:#35415f; --dim:#526084; --accent:#354fae; --on-fill:#fff;
+}
+html[data-spectrum] body { background:var(--sp-back); color:var(--text) }
+html[data-spectrum]:root {--surface:var(--card);--surface-2:var(--ctl);--edge:var(--line);--acc-soft:var(--sp-tint);--acc-ink:var(--sp-ink);--toast-bg:var(--ctl);--toast-fg:var(--text)}
+html[data-spectrum] body :is(.card,.section-card,.login-card,.ts-card,.panel,.modal,.sheet,.menu,.nav-group,.dialog,.popup,.input-card){border-radius:24px;border-color:var(--line)}
+html[data-spectrum] body :is(.btn,.ibtn,.seg,.chip,.tabs button,.side-link,.search-input){border-radius:28px}
+html[data-spectrum] body .btn.solid{background:var(--text);color:var(--bg)}
+html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.chip.active){background:var(--sp-tint);color:var(--sp-ink);border-color:var(--line);box-shadow:none}
+.ts-sp-grid{display:grid;position:absolute;overflow:hidden;color:#f7f8ff;container-type:inline-size}
+.ts-scr.light .ts-sp-grid{color:#121831}
+.ts-sp-grid span{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:1cqw;font-size:2cqw;line-height:1.25;font-weight:400}
+.ts-scr.port .ts-sp-grid span{font-size:3.4cqw}
+.ts-sp-grid span.hl{border-radius:2cqw;background:#828eff35;box-shadow:inset 0 0 0 1px #8fafff}
+.ts-sp-grid i{background:#8d9be226;border-radius:32%;display:grid;place-items:center;width:3.6em;height:3.6em}
+.ts-sp-grid i svg{width:1.7em;height:1.7em}
+.ts-scr.light .ts-sp-grid i svg{color:#364ea5}
+/* 光谱把入口排成多行，手机排序时显示完整的名称网格。 */
+.ts-strip.sp-apps{aspect-ratio:auto;height:96px}
+.ts-strip.sp-apps.port{height:124px}
+.ts-strip.sp-apps .ts-scr{top:0;bottom:0;height:100%;background:#171b32!important}
+.ts-strip.sp-apps .ts-scr.light{background:#edf1ff!important}
+.ts-strip.sp-apps .ts-sp-grid{inset:4px!important;gap:2px}
+.ts-strip.sp-apps .ts-sp-grid span{font-size:clamp(10px,3.6cqw,14px)}
+.ts-strip.sp-apps .ts-sp-grid i{display:none}
+
+@media(prefers-color-scheme:light){html[data-spectrum]:not([data-theme=dark]){
+  --sp-back:radial-gradient(ellipse at 6% 97%,#d3edff,transparent 60%),linear-gradient(115deg,#f4f9ff,#edeaff 59%,#fcedf8);
+  --sp-glass:#ffffff90; --sp-tint:#dce6ff; --sp-ink:#294aae;
+  --bg:#eef2ff; --card:#f9faff; --ctl:#e2e6fa; --ctl2:#d8ddf4; --line:#30467d26; --inset:#eceffd;
+  --text:#131a38; --muted:#35415f; --dim:#526084; --accent:#354fae; --on-fill:#fff;
+}}
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -2164,7 +2209,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                 <h2>大屏主题商店</h2>
                 <span class="pill ok" id="themeStoreCurPill"><i></i>加载中…</span>
               </div>
-              <p class="muted small ts-store-lead">效果图是在设备上真实拍下来的（内容是示例）。点开主题能看横屏、竖屏和深色、浅色四种样子，也能调整底栏图标的顺序。</p>
+              <p class="muted small ts-store-lead">点开主题查看横屏、竖屏和深浅色预览，也能调整应用入口的顺序和显示。画面使用示例数据。</p>
             </div>
             <div class="ts-preview-ctls">
               <div class="ts-seg" id="tsGlobalToneSeg" role="group" aria-label="效果图配色">
@@ -2193,6 +2238,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   <div class="ts-preview-ctls">
                     <div class="ts-seg" id="tsDetailViewSeg" role="group" aria-label="看哪种状态" hidden>
                       <button type="button" class="on" data-ts-gview="idle">平时</button>
+                      <button type="button" id="tsSpectrumClock" data-ts-gview="clock" hidden>桌钟</button>
                       <button type="button" data-ts-gview="tap">点一下</button>
                     </div>
                     <div class="ts-seg" id="tsDetailOrientSeg" role="group" aria-label="屏幕方向">
@@ -2225,7 +2271,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   <h2>底栏图标：顺序和显示</h2>
                   <span class="pill warn" id="themeDockDirtyPill" hidden><i></i>还没保存</span>
                 </div>
-                <p class="muted small" style="margin:6px 0 0">从左到右排：按住左边的把手上下拖，或者点箭头。不想要的按钮把最右边的开关关掉，大屏上就不显示，也不占位置；没开启的功能本来就不显示。</p>
+                <p class="muted small" style="margin:6px 0 0">按住把手拖动或点箭头调整顺序。用右侧开关隐藏入口，未开启的功能会自动隐藏。</p>
                 <div class="ts-dock-live" aria-hidden="true"><div class="ts-strip land" id="themeDockLive"><div class="ts-scr" id="themeDockLiveScr"></div></div></div>
                 <div class="ts-dock-list" id="themeDockList"></div>
                 <div class="act-bar ts-dock-acts">
@@ -10582,6 +10628,8 @@ function teardownBg() {
   _otaData = null;
   _pfData = null;
   _themeStoreData = null;
+  _themeRequest++; _themeBusy = false;
+  _themeSelectedId = ''; _themeDraftOrder = []; _themeDraftHidden = [];
   _clashSubData = null;
   _clashSubAutoOpened = false;
   _depsReqBusy = false;
@@ -10734,6 +10782,7 @@ async function bootSession() {
   $('connRetry').disabled = true;
   try {
     const s = await api('api/session');
+    document.documentElement.toggleAttribute('data-spectrum', !!s.spectrum);
     passwordOn = !!s.password_on;
     if (s.username) curUsername = s.username;
     wanEnabled = !!s.wan_enabled;
@@ -10882,10 +10931,11 @@ let _themeSelectedId = '';
 let _themeDraftOrder = [];
 let _themeDraftHidden = [];     // r86：草稿里关掉的底栏按钮（按主题默认顺序排，和保存的比较是否改过）
 let _themeBusy = false;
+let _themeRequest = 0;
 let _themePrevOrient = 'land';
 let _themePrevTone = '';
 let _themeHighlightId = '';
-let _themeGalView = 'idle';     // 画报 / 小伙伴的大预览：idle 平时 / tap 点一下以后（排底栏时自动切到点一下）
+let _themeGalView = 'idle';     // idle 平时或播放桌面 / clock 桌钟 / tap 展开应用
 
 // 截图里没有的新功能，用后台自己的图标画一格（列表的图标没加载出来时也先显示它）
 const _TS_DOCK_ICONS = {
@@ -10902,7 +10952,7 @@ const _TS_DOCK_ICONS = {
 };
 const _TS_SHOT_VER = '1218';
 // 一张效果图里有几块整屏（没写的是 1 块）；底栏那一条在这几块下面
-const _TS_SHOT_BANDS = { gallery: 3, buddy: 2 };
+const _TS_SHOT_BANDS = { gallery: 3, buddy: 2, spectrum: 3 };
 // 截图里底栏的顺序（主题默认顺序），测试会核对它和主题目录一致
 const _TS_SHOT_ORDER = ['xiaozhi', 'muse', 'music', 'photos', 'focus', 'tools', 'messages', 'server', 'tutor', 'settings'];
 // 位置都是大屏上的 CSS 像素。tiers：[至少几格, 间距, 圆角, 图标边长]，和大屏 .dock-10 / .dock-9 / .dock-row 一样
@@ -10913,6 +10963,7 @@ const _TS_SHOT_GEO = {
 const _TS_THEME_FEATURES = {
   classic: ['大字时钟、农历和三天天气', '万年历：节假日和调休一眼看清', '音乐卡：封面、歌词和进度', '家庭留言和吃药提醒', '底栏功能入口，顺序可以自己排', '横屏竖屏自动切换，深色浅色都有'],
   gallery: ['平时照片铺满屏幕，大字时间和天气远处也看得清', '点一下浮出日历、音乐、留言和底栏，8 秒后自己收起', '没有照片时换成天气画报，跟着天气和早中晚变', '夜里 0:00–6:30 只留一个暗暖色的钟', '新留言、下一个闹钟和倒数日放在右上角', '底栏顺序可以自己排，横竖屏、深浅色都有'],
+  spectrum: ['低音撑开光环，中高音点亮光丝，暂停后光环静止', '点光环进入沉浸模式，左右滑动切歌，上下滑动调音量', '点歌名看完整歌词，点某一句跳到对应位置', '点时间切到桌钟，点日期打开日历', '六种光色可选，可随曲换色或减少动态效果', '点右上角打开全部应用，常用页按这里的顺序排列'],
   buddy: ['黑底中间住着会动的小球「球球」，平时东张西望、眨眨眼', '叫小智时睁大眼睛听，想问题头顶转光环，回答时嘴巴跟着声音动', '听回答的内容换表情：好笑会笑、被夸冒爱心、猜谜眨眼', '戳一下眨眼，连戳会害羞，戳多了还会生气', '左上角一直有时间和天气，放歌跟着摇，夜里犯困', '点空白处浮出经典桌面，8 秒没碰回到球球'],
 };
 const _TS_GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></g></svg>';
@@ -10930,21 +10981,18 @@ function _tsTone() {
 }
 function _tsStyle(item) { return String((item && (item.preview_style || item.id)) || '').replace(/[^a-z0-9_]/g, ''); }
 function _tsShotUrl(item, o, t) { return `theme-${_tsStyle(item)}-${o}-${t}.webp?v=${_TS_SHOT_VER}`; }
-function _tsPreload(item) {
-  if (!_TS_PREVIEW_RENDERERS[_tsStyle(item)]) return;
-  ['land', 'port'].forEach(o => ['dark', 'light'].forEach(t => {
-    const u = _tsShotUrl(item, o, t);
-    if (_tsShotState[u]) return;
-    _tsShotState[u] = 'loading';
-    const im = new Image();
-    im.onload = () => { _tsShotState[u] = 'ok'; };
-    im.onerror = () => {
-      _tsShotState[u] = 'err';
-      if (!loggedIn || cur !== 'themes' || _tsDrag) return;
-      if (_themeSelectedId) renderThemeDetail(); else renderThemeStoreList();
-    };
-    im.src = u;
-  }));
+// 按实际展示的方向和配色加载。列表只需要当前配色，进入详情后才显示四种组合。
+function _tsPreload(u) {
+  if (_tsShotState[u]) return;
+  _tsShotState[u] = 'loading';
+  const im = new Image();
+  im.onload = () => { _tsShotState[u] = 'ok'; };
+  im.onerror = () => {
+    _tsShotState[u] = 'err';
+    if (!loggedIn || cur !== 'themes' || _tsDrag) return;
+    if (_themeSelectedId) renderThemeDetail(); else renderThemeStoreList();
+  };
+  im.src = u;
 }
 function _tsSyncPreviewSegs() {
   document.querySelectorAll('[data-ts-orient]').forEach(b => b.classList.toggle('on', b.dataset.tsOrient === _themePrevOrient));
@@ -10962,7 +11010,11 @@ function _tsSlots(item, order) {
 }
 // r86：大屏底栏上真的会出现的格子 = 插件开着、并且没在这里关掉（draft 用草稿，否则用已保存的）
 function _tsHidSet(item, draft) { return new Set(draft ? _themeDraftHidden : (Array.isArray(item && item.dock_hidden) ? item.dock_hidden : [])); }
-function _tsShown(slots, hid) { return slots.filter(s => s.visible && !hid.has(s.id)); }
+function _tsShown(slots, hid) {
+  const shown = slots.filter(s => s.visible && !hid.has(s.id));
+  // 与主页一致：仅有的可见功能被插件关掉时，临时保留设置入口。
+  return shown.length ? shown : slots.filter(s => s.id === 'settings' && s.visible);
+}
 // 把一块屏幕（.ts-scr）画成真机截图里的第 band 块整屏（一共 bands 块）；withDock 时底栏按 slots 的顺序摆，
 // 顺序变了只挪位置（有滑动动画）
 function _tsPaintShot(scr, item, o, t, slots, hlId, band, bands, withDock) {
@@ -10973,6 +11025,7 @@ function _tsPaintShot(scr, item, o, t, slots, hlId, band, bands, withDock) {
   const w10 = (dw - 9 * t10[1]) / 10, r = tier[3] / t10[3];
   const sw = w10 - 6, sh = dh - 2 * G.inset, cw = sw * r, ch = sh * r;
   const tw = n ? (dw - (n - 1) * gap) / n : dw;
+  _tsPreload(url);
   const err = _tsShotState[url] === 'err';
   scr.className = `ts-scr ${o} ${t}`;
   scr.style.backgroundImage = err ? 'none' : `url('${url}')`;
@@ -11010,6 +11063,37 @@ function _tsPaintBuddy(scr, item, o, t, slots, hlId) {
   const tap = (scr.dataset.tsView || _themeGalView) === 'tap';
   _tsPaintShot(scr, item, o, t, slots, hlId, tap ? 1 : 0, 2, tap);
 }
+function _tsPaintSpectrum(scr, item, o, t, slots, hlId) {
+  const view = scr.dataset.tsView || _themeGalView;
+  const band = view === 'tap' ? 2 : view === 'clock' ? 1 : 0;
+  const url = _tsShotUrl(item, o, t);
+  _tsPreload(url);
+  scr.className = 'ts-scr ' + o + ' ' + t;
+  const missing = _tsShotState[url] === 'err';
+  scr.style.backgroundImage = missing ? 'none' : `url('${url}')`;
+  scr.style.backgroundSize = '100% 300%';
+  scr.style.backgroundPosition = '0 ' + (band * 50) + '%';
+  scr.dataset.key = 'spectrum-' + band;
+  scr.innerHTML = missing ? '<b class="ts-scr-msg">预览图暂不可用</b>' : '';
+  if (missing || band !== 2) return;
+  const cols = o === 'port' ? 3 : 4, rows = o === 'port' ? 4 : 3;
+  const extras = [{id:'weather',title:'天气'}, {id:'calendar',title:'日历'}]
+    .filter(s => !Array.isArray(item.app_extras) || item.app_extras.includes(s.id));
+  const tiles = document.createElement('div');
+  tiles.className = 'ts-sp-grid';
+  tiles.style.cssText = `inset:${o==='port'?'16.8% 6% 5.5%':'23.7% 4.55% 3.7%'};grid-template:repeat(${rows},1fr)/repeat(${cols},1fr)`;
+  for (const s of [...slots,...extras]) {
+    const tile = document.createElement('span');
+    tile.dataset.vsId = s.id;
+    if (s.id === hlId) tile.className = 'hl';
+    const face = document.createElement('i');
+    face.style.color = s.color || '#86baff';
+    face.innerHTML = ico(_TS_DOCK_ICONS[s.id] || (s.id === 'weather' ? 'sun' : 'grid'));
+    tile.append(face,document.createTextNode(s.title));
+    tiles.appendChild(tile);
+  }
+  scr.appendChild(tiles);
+}
 function _tsGalTap() {
   if (_themeGalView === 'tap') return;
   _themeGalView = 'tap';
@@ -11025,6 +11109,7 @@ const _TS_PREVIEW_RENDERERS = {
   classic: _tsPaintClassic,
   gallery: _tsPaintGallery,
   buddy: _tsPaintBuddy,
+  spectrum: _tsPaintSpectrum,
 };
 function _tsPaint(scr, item, o, t, slots, hlId) {
   if (!scr || !item) return;
@@ -11061,6 +11146,7 @@ function renderThemeStoreList() {
   if ($('themeStoreCurPill')) $('themeStoreCurPill').innerHTML = activeItem ? `<i></i>正在用：${esc(activeItem.name)}` : '<i></i>就绪';
   grid.innerHTML = list.map(t => {
     const feats = _TS_THEME_FEATURES[_tsStyle(t)] || [];
+    const sp = _tsStyle(t) === 'spectrum';
     const canDock = !!(t.capabilities && t.capabilities.dock_order);
     const nVis = _tsShown(t.dock_slots || [], _tsHidSet(t, false)).length, nOff = (t.dock_hidden || []).length;
     return `<article class="ts-card${t.active ? ' active' : ''}" data-theme-card="${esc(t.id)}">
@@ -11074,10 +11160,10 @@ function renderThemeStoreList() {
         </div>
         ${feats.length ? `<ul class="ts-feats">${feats.slice(0, 4).map(f => `<li>${ico('check')}<span>${esc(f)}</span></li>`).join('')}</ul>` : `<p class="ts-desc">${esc(t.summary || '')}</p>`}
         <div class="ts-acts">
-          <button class="btn solid sm" type="button" data-theme-open="${esc(t.id)}">${canDock ? '看效果、排底栏' : '看效果'}</button>
+          <button class="btn solid sm" type="button" data-theme-open="${esc(t.id)}">${sp ? '看效果、排应用' : canDock ? '看效果、排底栏' : '看效果'}</button>
           ${t.active ? '' : `<button class="btn sm tint" type="button" data-theme-use="${esc(t.id)}">换上这个主题</button>`}
         </div>
-        ${canDock ? `<p class="muted small" style="margin:0">${_tsBackdropTitle(t) ? `背景用「${esc(_tsBackdropTitle(t))}」；底栏 ${nVis} 个图标，点一下屏幕才出来` : `大屏底栏现在有 ${nVis} 个图标`}，${t.is_default_order ? '默认顺序' : '顺序是你排过的'}${nOff ? `，关掉了 ${nOff} 个` : ''}。</p>` : ''}
+        ${canDock ? `<p class="muted small" style="margin:0">${sp ? `「常用」有 ${nVis + (t.app_extras?.length ?? 2)} 个入口` : _tsBackdropTitle(t) ? `背景用「${esc(_tsBackdropTitle(t))}」；底栏 ${nVis} 个图标，点一下屏幕才出来` : `大屏底栏现在有 ${nVis} 个图标`}，${t.is_default_order ? '默认顺序' : '顺序是你排过的'}${nOff ? `，关掉了 ${nOff} 个` : ''}。</p>` : ''}
       </div>
     </article>`;
   }).join('') || '<p class="muted">还没有可以用的主题。</p>';
@@ -11112,7 +11198,7 @@ function _tsAfterDraftChange() {
   const slots = _tsSlots(item, _themeDraftOrder), hid = _tsHidSet(item, true), vis = _tsShown(slots, hid);
   if ($('themeDetailDev')) $('themeDetailDev').className = `ts-dev ${o}`;
   _tsPaint($('themeDockPreview'), item, o, tone, vis, _themeHighlightId);
-  if ($('themeDockLive')) $('themeDockLive').className = `ts-strip ${o}`;
+  if ($('themeDockLive')) $('themeDockLive').className = `ts-strip ${o}${_tsStyle(item) === 'spectrum' ? ' sp-apps' : ''}`;
   if ($('themeDockLiveScr')) $('themeDockLiveScr').dataset.tsView = 'tap';
   _tsPaint($('themeDockLiveScr'), item, o, tone, vis, _themeHighlightId);
   _tsRenderVariants(item, slots);
@@ -11177,7 +11263,7 @@ function _tsRenderDockList(item, slots) {
         <button class="ts-mv up" type="button" data-dock-move="-1" aria-label="「${esc(s.title)}」往前挪">${ico('chev')}</button>
         <button class="ts-mv dn" type="button" data-dock-move="1" aria-label="「${esc(s.title)}」往后挪">${ico('chev')}</button>
       </div>
-      <button type="button" class="plg-sw ts-dock-sw${on ? ' on' : ''}" role="switch" aria-checked="${on}" aria-label="在大屏底栏显示「${esc(s.title)}」" data-dock-hide="${esc(s.id)}"${_themeBusy ? ' disabled' : ''}></button>
+      <button type="button" class="plg-sw ts-dock-sw${on ? ' on' : ''}" role="switch" aria-checked="${on}" aria-label="在${_tsStyle(item) === 'spectrum' ? '常用应用' : '大屏底栏'}显示「${esc(s.title)}」" data-dock-hide="${esc(s.id)}"${_themeBusy ? ' disabled' : ''}></button>
     </div>`;
   }).join('');
 }
@@ -11223,9 +11309,16 @@ function renderThemeDetail() {
   if (canDock) _tsRenderDockList(item, _tsSlots(item, _themeDraftOrder));
   const multi = (_TS_SHOT_BANDS[_tsStyle(item)] || 1) > 1;
   if ($('tsDetailViewSeg')) $('tsDetailViewSeg').hidden = !multi;
+  const sp = _tsStyle(item) === 'spectrum';
+  $('themeDockCard').querySelector('h2').textContent = sp ? '常用应用的顺序和显示' : '底栏图标：顺序和显示';
+  $('tsSpectrumClock').hidden = !sp;
+  document.querySelector('[data-ts-gview="idle"]').textContent = sp ? '播放桌面' : '平时';
+  document.querySelector('[data-ts-gview="tap"]').textContent = sp ? '全部应用' : '点一下';
   if ($('themeShotNote')) {
     $('themeShotNote').textContent = _tsStyle(item) === 'buddy'
       ? '在设备上真实拍的，内容是示例；球球的表情跟着语音、音乐和早晚变，戳它还会有反应。底栏点一下屏幕才出来，跟着右边排的顺序实时变。'
+      : sp
+      ? '预览为示例音乐。设备上光环跟随实际播放的声音变化。下方排序与显示开关控制「全部应用」中的常用入口。'
       : multi
       ? '在设备上真实拍的，照片和内容都是示例；装上后显示你家相框里的照片和你家的天气、日历、音乐、留言。底栏点一下屏幕才出来，跟着右边排的顺序实时变。'
       : '在设备上真实拍的，内容是示例；装上后显示你家的天气、日历、音乐和留言。底栏图标跟着右边排的顺序实时变。';
@@ -11258,13 +11351,12 @@ function openThemeDetail(tid) {
   _themeGalView = 'idle';
   _themeDraftOrder = Array.isArray(item.dock_order) ? [...item.dock_order] : [];
   _themeDraftHidden = Array.isArray(item.dock_hidden) ? [...item.dock_hidden] : [];
-  _tsPreload(item);
   renderThemeDetail();
   try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch (_) {}
 }
 function closeThemeDetail(force) {
   if (!force && _themeHasUnsaved()) {
-    if (!confirm('底栏图标改了还没保存，确定不要了、回到主题商店吗？')) return;
+    if (!confirm('应用入口的修改还没保存，确定放弃修改并返回主题商店吗？')) return;
   }
   if (typeof _tsCancelDrag === 'function') _tsCancelDrag();
   _themeSelectedId = '';
@@ -11276,7 +11368,8 @@ function closeThemeDetail(force) {
   renderThemeStoreList();
 }
 async function loadThemes(silent) {
-  const gen = _authGen;
+  if (_themeBusy || _tsDrag) return;
+  const gen = _authGen, request = ++_themeRequest;
   if (!silent) {
     for (const k of Object.keys(_tsShotState)) {
       if (_tsShotState[k] === 'err') delete _tsShotState[k];
@@ -11284,13 +11377,15 @@ async function loadThemes(silent) {
   }
   try {
     const j = await api('api/themes', { noEtag: true, timeout: 10000 });
-    if (gen !== _authGen || !loggedIn) return;
+    if (gen !== _authGen || !loggedIn || request !== _themeRequest || _tsDrag) return;
+    // 先对照上一次保存值判断是否有本地编辑，避免把另一台手机的改动误判成草稿。
+    const keepDraft = _themeHasUnsaved();
     _themeStoreData = j;
-    (Array.isArray(j.themes) ? j.themes : []).forEach(_tsPreload);
+    document.documentElement.toggleAttribute('data-spectrum', j.active_theme === 'spectrum');
     if (_themeSelectedId) {
       const curItem = _findThemeItem(_themeSelectedId);
       if (curItem) {
-        if (!_themeDraftOrder.length || !_themeDraftDirty(curItem)) {
+        if (!keepDraft) {
           _themeDraftOrder = [...(curItem.dock_order || [])];
           _themeDraftHidden = [...(curItem.dock_hidden || [])];
         }
@@ -11302,28 +11397,35 @@ async function loadThemes(silent) {
       renderThemeStoreList();
     }
   } catch (e) {
-    if (gen !== _authGen || !loggedIn || e?.status === 401) return;
+    if (gen !== _authGen || !loggedIn || request !== _themeRequest || e?.status === 401) return;
     if (!silent) toast('读取主题商店失败：' + e.message);
   }
 }
 async function saveThemePatch(patch) {
-  if (_themeBusy) return;
+  if (_themeBusy || _tsDrag) return;
+  const gen = _authGen, request = ++_themeRequest;
   _themeBusy = true;
   if (_themeSelectedId) renderThemeDetail();
   try {
     const j = await api('api/themes', { method: 'POST', json: patch, timeout: 12000 });
+    if (gen !== _authGen || request !== _themeRequest || !loggedIn) return;
     _themeBusy = false;
-    _themeHighlightId = '';
+    // 立即换背景、切换主题都不等于保存底栏。只有明确提交该主题的底栏才清空编辑。
+    const savedDock = patch.theme_id === _themeSelectedId && ('dock_order' in patch || 'dock_hidden' in patch || patch.reset_dock_order);
+    const keepDraft = !savedDock && _themeHasUnsaved();
+    if (!keepDraft) _themeHighlightId = '';
     _themeStoreData = j;
+    document.documentElement.toggleAttribute('data-spectrum', j.active_theme === 'spectrum');
     if (_themeSelectedId) {
       const curItem = _findThemeItem(_themeSelectedId);
-      if (curItem) { _themeDraftOrder = [...(curItem.dock_order || [])]; _themeDraftHidden = [...(curItem.dock_hidden || [])]; }
+      if (curItem && !keepDraft) { _themeDraftOrder = [...(curItem.dock_order || [])]; _themeDraftHidden = [...(curItem.dock_hidden || [])]; }
       renderThemeDetail();
     } else {
       renderThemeStoreList();
     }
     toast(j.message || '已保存，大屏 2～4 秒内换好');
   } catch (e) {
+    if (gen !== _authGen || request !== _themeRequest || !loggedIn) return;
     _themeBusy = false;
     if (_themeSelectedId) renderThemeDetail();
     toast('保存失败：' + e.message);
@@ -11344,7 +11446,7 @@ document.querySelector('[data-view="themes"]')?.addEventListener('click', e => {
     }
     return;
   }
-  if (gBtn) _themeGalView = gBtn.dataset.tsGview === 'tap' ? 'tap' : 'idle';
+  if (gBtn) _themeGalView = gBtn.dataset.tsGview;
   if (!oBtn && !tBtn && !vBtn && !gBtn) return;
   if (oBtn) _themePrevOrient = oBtn.dataset.tsOrient === 'port' ? 'port' : 'land';
   if (tBtn) _themePrevTone = tBtn.dataset.tsTone === 'light' ? 'light' : 'dark';
@@ -11439,7 +11541,11 @@ $('themeDockList')?.addEventListener('click', e => {
     if (hid.has(id)) hid.delete(id);
     else {
       const slots = _tsSlots(item, _themeDraftOrder);
-      if (!slots.some(s => s.id !== id && !hid.has(s.id) && s.visible)) { toast('底栏至少要留一个按钮'); return; }
+      if (!slots.some(s => s.id !== id && !hid.has(s.id) && s.visible)) {
+        if (_tsStyle(item) === 'spectrum') toast('请至少保留一个常用入口');
+        else toast('底栏至少要留一个按钮');
+        return;
+      }
       hid.add(id);
     }
     const ord = Array.isArray(item.default_dock_order) && item.default_dock_order.length ? item.default_dock_order : _themeDraftOrder;

@@ -17202,6 +17202,11 @@ def make_app(engine: TutorEngine = None) -> web.Application:
             raise web.HTTPForbidden()
         eng.phone_studio.mark_mobile_seen(request.headers.get('X-Tutor-Entry-Base') or '')
         mob_key = None
+        try:
+            from thinksmart_themes import spectrum_active
+            spectrum = spectrum_active()
+        except ImportError:
+            spectrum = False
         if isinstance(eng, TutorEngine):
             eng._ensure_mistakes_loaded()
             cw_m_pre = getattr(eng, 'cowrite', None)
@@ -17226,7 +17231,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
                 pass_m += int(m.get('retest_pass_count') or 0)
                 stage_m += int(m.get('stage') or 0)
             mob_key = (
-                eng.active_session_id or '',
+                spectrum, eng.active_session_id or '',
                 (act_r or {}).get('seq', 0), (act_r or {}).get('status', ''), _progress_sig((act_r or {}).get('progress')),
                 (eng.phone_studio.seq, eng.phone_studio.entry_url(), eng.phone_studio.is_mobile_online()),
                 (cw_m_pre.seq, cw_m_pre.enabled, cw_m_pre.phase, now_mob // 60 if cw_m_pre.enabled else 0) if isinstance(cw_m_pre, CoWriteMonitor) else 0,
@@ -17283,6 +17288,7 @@ def make_app(engine: TutorEngine = None) -> web.Application:
         raw_b = json.dumps({
             'ok': True,
             'mistake_summary': eng.public_mistake_summary(),
+            'spectrum': spectrum,
             'mistakes': mob_mbs,
             'cowrite': cw_mob,
             'dictation': eng.dictation.mobile_brief() if isinstance(getattr(eng, 'dictation', None), DictationManager) else {'phase': 'idle', 'total_count': 0},

@@ -4548,7 +4548,10 @@ def _music_public(st):
             'open_ui_fresh': bool(st.get('open_ui_fresh')),
             'open_ui_tab': str(st.get('open_ui_tab') or '')[:16],
             'track': ({
-                **{k: str(t.get(k) or '')[:300] for k in ('title', 'artist', 'mid', 'radio_id', 'desc')},
+                **{k: str(t.get(k) or '')[:300] for k in ('title', 'artist', 'mid', 'radio_id', 'desc',
+                                                        'source', 'nas_source', 'album', 'quality')},
+                'is_local': bool(t.get('file') or t.get('is_local')),
+                'is_subsonic': bool(t.get('is_subsonic')),
                 'cover': str(t.get('cover') or '')[:1600],
                 'is_live': bool(t.get('is_live')),
                 'missing': t.get('missing') is True,
@@ -5558,7 +5561,7 @@ def make_app(inbox=None, countdowns=None):
         return web.Response(body=data, content_type='image/webp', headers=headers)
 
     csp = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; media-src 'self'; "
-           "img-src 'self' data: http://127.0.0.1:8091 http://localhost:8091 https://*.gtimg.cn http://*.gtimg.cn https://gtimg.cn https://*.qq.com http://*.qq.com https://qq.com https://*.qlogo.cn http://*.qlogo.cn https://*.qpic.cn http://*.qpic.cn; connect-src 'self'; "
+           "img-src 'self' data: http://127.0.0.1:8091 http://localhost:8091 https://*.gtimg.cn http://*.gtimg.cn https://gtimg.cn https://*.qq.com http://*.qq.com https://qq.com https://*.qlogo.cn http://*.qlogo.cn https://*.qpic.cn http://*.qpic.cn; connect-src 'self' http://127.0.0.1:8091 http://localhost:8091; "
            "frame-ancestors 'self' http://127.0.0.1:8090 http://localhost:8090")
 
     state_etag_memo = {'sem_key': None, 'etag': ''}
@@ -8305,6 +8308,8 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/muse-family.js', static_file('muse-family.js','application/javascript'))
     app.router.add_post('/api/home/muse/family', muse_family_api)
     app.router.add_get('/gallery.js', static_file('gallery.js', 'application/javascript'))   # 2026-12-17 Claude r84: 画报主题
+    app.router.add_get('/spectrum.js', static_file('spectrum.js', 'application/javascript'))
+    app.router.add_get('/spectrum.css', static_file('spectrum.css', 'text/css'))
     app.router.add_get('/buddy.js', static_file('buddy.js', 'application/javascript'))   # 2026-12-17 Claude r85: 小伙伴主题
     app.router.add_get('/wx/{name}.webp', get_wx_photo)   # 2026-12-18 Claude r89: 画报主题的天气照片
     app.router.add_get('/qrcode.js', get_qrcode_js)

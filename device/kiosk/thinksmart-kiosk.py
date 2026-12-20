@@ -998,6 +998,29 @@ def _stamp_webkit_oom_scores(parent=None, proc='/proc'):
     return stamped
 
 
+_oom_scan = None
+
+
+def _schedule_webkit_oom_scores():
+    # Both callers run on GTK's main loop. A walk of /proc on a View can
+    # block two display frames. Only the file access runs on this worker.
+    global _oom_scan
+    if _oom_scan is not None and _oom_scan.is_alive():
+        return
+
+    def scan():
+        try:
+            _stamp_webkit_oom_scores()
+        except Exception as exc:
+            print(f'<4>thinksmart-kiosk: WebKit OOM scan: {type(exc).__name__}', flush=True)
+
+    _oom_scan = threading.Thread(target=scan, name='webkit-oom', daemon=True)
+    try:
+        _oom_scan.start()
+    except RuntimeError as exc:
+        print(f'<4>thinksmart-kiosk: WebKit OOM worker: {exc}', flush=True)
+
+
 def night_recycle_verdict(obs):
     """True only during 03:30-05:00 while blanked/paused, untouched >=30m, unbusy, cooled down, and RSS >= limit."""
     hm = obs.get('hm')
@@ -1322,9 +1345,15 @@ def main():
     # 8090 base page (「主页正在打开…」). Host-only patterns match every port; both scripts check the port themselves
     # (kiosk_overlay: 8090; home_overlay: 8090/8091/8092). The same limit means kb_block_list below blocks nothing.
     local_pages = ['http://127.0.0.1/*', 'http://localhost/*']
+    try:
+        from thinksmart_spectrum import Spectrum
+    except ImportError:
+        Spectrum = None
+    spectrum_layer = None
     addon_scripts = (
         ('/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js', local_pages),
         ('/usr/local/share/thinksmart-monitor/home_overlay.js', local_pages),
+        ('/usr/local/share/thinksmart-kiosk/spectrum_layer.js', local_pages),
     )
     kb_allow_list = ['file:///*', 'http://127.0.0.1/*', 'http://localhost/*']
     ipc_guard_js = (
@@ -1395,6 +1424,8 @@ def main():
                 shell_body += '\n' + f.read()
         except OSError:
             shell_body = shell_body.replace('keyboard: true', 'keyboard: false')
+        if Spectrum:
+            shell_body += '\nwindow.thinksmartShell.spectrum = true;'
         kb_block_list = ['http://127.0.0.1:8092/*', 'http://localhost:8092/*']
         shell = (
             "(function(){if((location.protocol==='file:'||location.hostname==='127.0.0.1'"
@@ -1474,6 +1505,10 @@ def main():
             return
         if not hmac.compare_digest(str(msg.get('_token') or ''), ipc_token):
             return
+        if msg.get('cmd') == 'spectrum':
+            if spectrum_layer and commands is WIFI_COMMANDS:
+                spectrum_layer.receive(msg)
+            return
         if msg.get('cmd') == 'busy' and commands is WELCOME_COMMANDS:
             state['busy'] = bool(msg.get('value'))
             run_js('thinksmartReply', {'id': msg.get('id'), 'ok': True})
@@ -1543,6 +1578,11 @@ def main():
         state['retry_src'] = GLib.timeout_add_seconds(want, check_target)
 
     def show_welcome(st=None):
+        try:
+            from thinksmart_themes import spectrum_active
+            spectrum = int(spectrum_active())
+        except ImportError:
+            spectrum = 0
         state['reload_seq'] += 1
         state['waiting'] = False
         stop_wait_timer()
@@ -1552,6 +1592,7 @@ def main():
         ensure_retry_timer()
         if st is None:
             fast_st = {
+                'spectrum': spectrum,
                 'ip': '', 'usb': '', 'host': _HOSTNAME, 'ssid': '',
                 'orient': read_orient(), 'target': url,
                 'tries': state['tries'], 'help': conf.get('HELP_URL', ''),
@@ -1572,7 +1613,7 @@ def main():
             threading.Thread(target=_fill_welcome, daemon=True).start()
         else:
             sync_user_scripts()
-            view.load_uri('file://' + WELCOME + '?' + urllib.parse.urlencode(st))
+            view.load_uri('file://' + WELCOME + '?' + urllib.parse.urlencode(dict(st, spectrum=spectrum)))
 
     def _wait_tick():
         if not state['waiting'] or state['welcome']:
@@ -1732,6 +1773,8 @@ def main():
         return reload()
 
     def on_terminated(*_args):
+        if spectrum_layer:
+            spectrum_layer.stop(False)
         if not state.get('term_src'):
             state['term_src'] = GLib.timeout_add_seconds(2, _on_term_fire)
 
@@ -1740,9 +1783,11 @@ def main():
 
     def on_load_changed(_view, load_event):
         if load_event == WebKit2.LoadEvent.STARTED:
+            if spectrum_layer:
+                spectrum_layer.stop(False)
             sync_user_scripts()
         elif load_event == WebKit2.LoadEvent.FINISHED:
-            _stamp_webkit_oom_scores()
+            _schedule_webkit_oom_scores()
         selfcheck.load_changed(load_event)
 
     view.connect('load-changed', on_load_changed)
@@ -1769,6 +1814,9 @@ def main():
 
     window = Gtk.Window(title='ThinkSmart Kiosk')
     window.add(view)
+    if Spectrum:
+        spectrum_layer = Spectrum(window, GLib, run_js)
+        window.connect('unmap', lambda *_: spectrum_layer.stop(False))
     window.connect('destroy', Gtk.main_quit)
     window.fullscreen()
     window.show_all()
@@ -1793,12 +1841,23 @@ def main():
         try:
             runtime_dir = os.environ.get('XDG_RUNTIME_DIR') or '/run/user/%d' % os.getuid()
             lt = time.localtime()
+            hm = (lt.tm_hour, lt.tm_min)
+            # The same conditions are checked by night_recycle_verdict. Avoid
+            # two process walks while the screen is in use.
+            if not NIGHT_RECYCLE_WINDOW[0] <= hm < NIGHT_RECYCLE_WINDOW[1]:
+                return True
+            brightness = _read_backlight_int()
+            if brightness is None or brightness > 10:
+                return True
+            paused = web_process_paused()
+            if not paused:
+                return True
             now_m = time.monotonic()
             web_pid, rss_kb = webkit_web_process_rss_kb()
             obs = {
-                'hm': (lt.tm_hour, lt.tm_min),
-                'paused': web_process_paused(),
-                'brightness': _read_backlight_int(),
+                'hm': hm,
+                'paused': paused,
+                'brightness': brightness,
                 'welcome': bool(state.get('welcome')),
                 'busy_flags': _night_recycle_busy(runtime_dir),
                 'touch_idle': now_m - float(getattr(selfcheck, 'touch_at', now_m)),
@@ -1849,7 +1908,7 @@ def main():
 
     def hung_watchdog_tick():
         try:
-            _stamp_webkit_oom_scores()
+            _schedule_webkit_oom_scores()
             _apply_webkit_wifi_proxy(context)
             now_m = time.monotonic()
             if selfcheck.status == 'bad' and selfcheck.reason == 'page-unresponsive' and not web_process_paused():

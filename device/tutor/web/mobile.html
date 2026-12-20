@@ -488,6 +488,27 @@ html[data-theme="light"] .mob-dc-ok-hd { color: #07524e; }
 .pm-btn:active, .print-dl-btn:active, .cand-pill:active, .chk-pill:active { transform: scale(.96); }
 
 </style>
+<style>
+/* 光谱 · 页面底色、前景层级与选中状态 */
+html[data-spectrum] {
+  --sp-back: radial-gradient(ellipse at 96% 0%,#30183e,transparent 61%),radial-gradient(ellipse at 12% 98%,#11294d,transparent 66%),#080a1a;
+  --sp-strip: linear-gradient(105deg,#48dfff,#5885ff 33%,#b084fa 66%,#fc8da7);
+  --sp-glass:#a7bbff10; --sp-tint:#1d3053; --sp-ink:#9de4ff;
+  --bg:#0a0d20; --card:#161a33; --ctl:#202743; --ctl2:#2a3356; --line:#bdc6ff28; --inset:#10142b;
+  --text:#f6f6ff; --muted:#b8c0dc; --dim:#9ea8c6; --accent:#86deff; --on-fill:#0a1020;
+}
+html[data-spectrum]:not([data-theme=dark]) {
+  --sp-back:radial-gradient(ellipse at 6% 97%,#d3edff,transparent 60%),linear-gradient(115deg,#f4f9ff,#edeaff 59%,#fcedf8);
+  --sp-glass:#ffffff90; --sp-tint:#dce6ff; --sp-ink:#294aae;
+  --bg:#eef2ff; --card:#f9faff; --ctl:#e2e6fa; --ctl2:#d8ddf4; --line:#30467d26; --inset:#eceffd;
+  --text:#131a38; --muted:#35415f; --dim:#526084; --accent:#354fae; --on-fill:#fff;
+}
+html[data-spectrum] body { background:var(--sp-back); color:var(--text) }
+html[data-spectrum]:root {--panel:var(--card);--panel-2:var(--ctl);--accent-ink:var(--on-fill)}
+html[data-spectrum] :is(.card,.panel,.sheet,.modal,.ph-page-tab,.item,.note-inp){border-radius:22px;border-color:var(--line)}
+html[data-spectrum] :is(.btn,.seg,.tab,.chip,.pill){border-radius:28px}
+html[data-spectrum] :is(.tab.on,.chip.on,.pill.on,.seg.on){background:var(--sp-tint);color:var(--sp-ink)}
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -1882,6 +1903,7 @@ html[data-theme="light"] .mob-dc-ok-hd { color: #07524e; }
       if (!r.ok || !j || !j.ok) throw new Error('bad');
       $('connDot').classList.add('ok');
       $('connTxt').textContent = '已连上家里的大屏';
+      document.documentElement.toggleAttribute('data-spectrum', !!j.spectrum);
       serverHasStaged = !!j.has_staged_page;
       activeServerPageId = String(j.active_page_id || '');
       serverPages = Array.isArray(j.pages) ? j.pages : [];

@@ -2591,6 +2591,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
   .ms-ptt { width: auto; min-width: 138px; height: 56px; padding: 0 14px; font-size: 18px; }
 }
 </style>
+<link rel="stylesheet" href="/spectrum.css">
 </head>
 <body class="dock-one">
 <svg width="0" height="0" style="position:absolute;overflow:hidden;pointer-events:none" aria-hidden="true">
@@ -2656,7 +2657,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
       <div class="m-body" id="mBody">
         <div class="m-title-row"><div class="m-title" id="mTitle">还没有在听歌</div><span class="m-artist-in" id="mArtist"></span></div>
         <div class="m-lyrics" id="mLyrics"><div class="m-lyric hint" id="mLyric">点这里打开音乐选歌</div><div class="m-lyric2" id="mLyric2">也可以对小智说「放首歌」</div></div>
-        <div class="m-prog" id="mProg" style="display:none"><span class="num" id="mCur">0:00</span><div class="m-bar" id="mBar" role="slider" aria-label="歌曲播放进度"><span class="m-seek-tip num" id="mSeekTip" aria-hidden="true">0:00</span><div class="m-rail"><div class="m-fill" id="mFill"></div></div><i class="m-thumb" id="mThumb" aria-hidden="true"></i></div><span class="num" id="mDur">0:00</span></div>
+        <div class="m-prog" id="mProg" style="display:none"><span class="num" id="mCur">0:00</span><div class="m-bar" id="mBar" role="slider" tabindex="0" aria-valuemin="0" aria-label="歌曲播放进度"><span class="m-seek-tip num" id="mSeekTip" aria-hidden="true">0:00</span><div class="m-rail"><div class="m-fill" id="mFill"></div></div><i class="m-thumb" id="mThumb" aria-hidden="true"></i></div><span class="num" id="mDur">0:00</span></div>
       </div>
       <div class="m-side">
         <div class="m-ctrls">
@@ -3147,7 +3148,7 @@ function syncSaverHold() {
   // 2026-12-17 Claude r84: 画报主题停在桌面上（不在夜里 0:00–6:30）时不盖屏保画面（画报自己就是），
   // 但和相框不同：只是「软暂停」，屏保时间到了照常调暗、到熄屏时间照常熄屏，不让屏幕整天亮着
   // 2026-12-17 Claude r85: 小伙伴主题停在桌面上也一样（球球自己就是），用同一个软暂停
-  const gallery = visible && !document.hidden && !photo && ((typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver()) || (typeof tsBuddyHoldsSaver === 'function' && tsBuddyHoldsSaver()));
+  const gallery = visible && !document.hidden && !photo && ((typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver()) || (typeof tsBuddyHoldsSaver === 'function' && tsBuddyHoldsSaver()) || (typeof tsSpectrumHoldsSaver === 'function' && tsSpectrumHoldsSaver()));
   const sig = `${focus ? 1 : 0}|${night ? 1 : 0}|${muse ? 1 : 0}|${photoHeld ? 1 : 0}|${museOpen ? 1 : 0}|${gallery ? 1 : 0}`;
   if (sig === lastSaverHoldSig) return;
   lastSaverHoldSig = sig;
@@ -3192,6 +3193,12 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
 /* ---------- clock ---------- */
 const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 let clockT = 0, lastClockMin = -1, lastDay = '', lastHH = '', lastMM = '', hhEl = null, mmEl = null;
+// 主题共用主页时钟。切换可见性、校时和跨日都走同一路径。
+function refreshHomeThemes() {
+  if (typeof tsGalleryOnState === 'function') tsGalleryOnState();
+  if (typeof tsBuddyOnState === 'function') tsBuddyOnState();
+  if (typeof tsSpectrumOnState === 'function') tsSpectrumOnState();
+}
 function tickClock() {
   const d = new Date(), hh = pad(d.getHours()), mm = pad(d.getMinutes()), t = $('time');
   try {
@@ -3210,6 +3217,8 @@ function tickClock() {
     if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night') renderNight();
     if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'setup' && $('tpage').dataset.mode === 'sleep') setText($('spEnd'), spSummary());
     renderSunBand();
+    if (st) renderUpNext();
+    refreshHomeThemes();
     const day = d.toDateString();
     if (day !== lastDay) {
       lastDay = day;
@@ -3373,6 +3382,7 @@ function loadCalendar() {            // start-up and day change: back to this mo
     tagItems = (t.tags || []).slice(0, 2);
     upComing = Array.isArray(t.coming) ? t.coming : [];
     renderUpNext();
+    refreshHomeThemes();
     (document.fonts ? document.fonts.ready : Promise.resolve()).then(fitTags);
   }).catch(() => {
     if (!calRetryT) calRetryT = setTimeout(() => { calRetryT = 0; loadCalendar(); }, 3000);
@@ -3582,6 +3592,7 @@ async function loadWeather(force = false) {
       etagCache.delete('/api/home/weather/detail?city=' + encodeURIComponent(hc));
     }
     setSunTimes(w);
+    refreshHomeThemes();
     if (!loadWeather._warmed && hc && !weatherCityMap.has(hc)) {
       loadWeather._warmed = true;
       setTimeout(() => { if (!weatherCityMap.has(hc)) fetchCityDetail(hc, false).catch(() => {}); }, 1200);
@@ -4035,6 +4046,7 @@ function renderDock() {
   const userHidden = new Set(Array.isArray(homeThemeState.dock_hidden) ? homeThemeState.dock_hidden : []);
   let keep = null;
   apps.forEach((a, i) => {
+    if (homeThemeState.active === 'spectrum' && a.id === 'music' && !pluginOn('qqmusic')) return;
     if (a.id === 'server' && !pluginOn('monitor')) return;
     if (a.id === 'tutor' && !pluginOn('tutor')) return;
     if (a.id === 'muse' && !pluginOn('muse')) return;
@@ -4094,6 +4106,7 @@ function applyHomeTheme(t) {
   lastHomeThemeSig = sig;
   homeThemeState = { active, dock_order: dockOrder, dock_hidden: dockHidden };
   document.documentElement.dataset.homeTheme = active;
+  post({ cmd:'homeTheme', spectrum:active === 'spectrum' });
   renderDock();
   if (typeof syncAlarmMsgBadge === 'function') syncAlarmMsgBadge();
   if (st && typeof applyStudyUi === 'function') applyStudyUi(!!(st.study && st.study.enabled));
@@ -4439,8 +4452,7 @@ function render() {
   if (tpOpen()) renderTpage();
   syncSecTimer();
   syncLrcTimer();
-  if (typeof tsGalleryOnState === 'function') tsGalleryOnState();   // 2026-12-17 Claude r84: 画报主题跟着新状态刷新
-  if (typeof tsBuddyOnState === 'function') tsBuddyOnState();   // 2026-12-17 Claude r85: 小伙伴主题跟着新状态刷新
+  refreshHomeThemes();
 }
 
 /* ---------- music + live lyrics + ambient soundscapes ---------- */
@@ -4480,8 +4492,13 @@ function applyTheme(t) {
   try { localStorage.setItem('ts.theme', t); } catch (e) {}
   if ((isLight() ? 'light' : 'dark') === t) return;
   if (t === 'light') document.documentElement.setAttribute('data-theme', 'light'); else document.documentElement.removeAttribute('data-theme');
-  lastCover = null;
-  if (st) renderMusic(st.music);
+  // 只换占位图。切换深浅色不应拿上次轮询的 elapsed 重置进度。
+  if (st) {
+    const m = st.music;
+    if (m?.ambient) $('mCover').src = lastCover = ambCover();
+    else if (!lastCover) $('mCover').src = cover0();
+    refreshHomeThemes();
+  }
   renderSunBand();
   if (typeof window.syncWorldClockTheme === 'function') window.syncWorldClockTheme();
 }
@@ -4520,7 +4537,7 @@ function renderSunBand() {
   setAttr(done, 'd', `M370 59Q${(370 + 143 * t).toFixed(1)} ${(59 - 110 * t).toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)}`);
   for (const c of [sun, halo]) { setAttr(c, 'cx', x.toFixed(1)); setAttr(c, 'cy', y.toFixed(1)); }
 }
-let lastCover = null, lastPlaying = null, mBase = null, slBase = null, lastTitle = null, lastModeKey = '';
+let lastCover = null, lastPlaying = null, mBase = null, slBase = null, lastTrackKey = null, lastModeKey = '';
 let homeLyrics = [], lastLrcFetchKey = '', lrcFetchSeq = 0, lrcTimer = 0, lastLrcText = '';
 function safeCover(u) {
   if (typeof u !== 'string') return '';
@@ -4535,7 +4552,11 @@ function syncBarWidth() {
   if (w > 0) mBarW = w;
   return mBarW;
 }
-window.addEventListener('resize', () => { mBarW = 0; if (mBase && !mSeekDrag) drawProg(); });
+window.addEventListener('resize', () => {
+  if (mSeekDrag) cancelHomeScrub();
+  mBarW = 0;
+  if (mBase && classicMusicVisible()) drawProg();
+});
 function liveMusicSec() {
   if (!mBase) return 0;
   let e = mBase.e + (mBase.playing ? elapsedSince(mBase.at) : 0);
@@ -4622,8 +4643,30 @@ function paintHomeLyric(overrideSec = null) {
     if (had) replay(box, 'swap');
   }
 }
+function classicMusicVisible() {
+  if (!visible || document.hidden) return false;
+  const cl = document.documentElement.classList;
+  return (homeThemeState.active === 'classic' || cl.contains('gal-ui') || cl.contains('bd-ui'))
+    && !$('modal').classList.contains('show') && !tpOpen() && !wpOpen() && !cpOpen() && !tlOpen() && !mpMuseOpen()
+    && !(typeof pfOpen === 'function' && pfOpen());
+}
+// 收起经典桌面时暂停隐藏的歌词和进度刷新，展开后立即追到当前播放位置。
+let classicMusicShown = false;
+function syncMusicVisibility() {
+  const show = classicMusicVisible();
+  if (show === classicMusicShown) return;
+  classicMusicShown = show;
+  if (!show && mSeekDrag) cancelHomeScrub();
+  if (show && st) {
+    ensureHomeLyrics(st.music);
+    paintHomeLyric();
+    drawProg();
+  }
+  syncLrcTimer();
+  syncSecTimer();
+}
 function syncLrcTimer() {
-  const want = visible && mBase && mBase.playing && homeLyrics.length > 0 && !(st && st.music && (st.music.ambient || (st.music.track && st.music.track.is_live)));
+  const want = classicMusicVisible() && mBase && mBase.playing && homeLyrics.length > 0 && !(st && st.music && (st.music.ambient || (st.music.track && st.music.track.is_live)));
   if (want) { if (!lrcTimer) lrcTimer = setInterval(() => { if (!mSeekDrag) paintHomeLyric(); }, 350); }
   else if (lrcTimer) { clearInterval(lrcTimer); lrcTimer = 0; }
 }
@@ -4644,12 +4687,17 @@ function isCreditLyric(txt, sec, title) {
 }
 async function ensureHomeLyrics(m) {
   const t = m && m.track;
-  if (!t) {
-    if (lastLrcFetchKey !== '') { lastLrcFetchKey = ''; homeLyrics = []; paintHomeLyric(); syncLrcTimer(); }
-    return;
-  }
-  const key = `${m.lyrics_seq || 0}:${t.mid || ''}:${t.title || ''}`;
+  const key = t && !t.missing && !m.ambient ? JSON.stringify([homeTrackKey(m), m.lyrics_seq || 0]) : '';
   if (key === lastLrcFetchKey) return;
+  // 切歌或清空队列后，上一首正在返回的歌词不再有效。
+  if (lastLrcFetchKey) {
+    lrcFetchSeq++;
+    lastLrcFetchKey = '';
+    homeLyrics = [];
+    lastLrcText = '';
+    syncLrcTimer();
+  }
+  if (!key || !(classicMusicVisible() || (typeof tsSpectrumNeedsLyrics === 'function' && tsSpectrumNeedsLyrics()))) return;
   lastLrcFetchKey = key;
   const mySeq = ++lrcFetchSeq;
   try {
@@ -4662,14 +4710,19 @@ async function ensureHomeLyrics(m) {
     const rawLrc = Array.isArray(res.data && res.data.lyrics) ? res.data.lyrics : [];
     const flt = rawLrc.filter(row => Array.isArray(row) && !isCreditLyric(row[1], Number(row[0]) || 0, t.title || ''));
     homeLyrics = flt.length ? flt : rawLrc;
+    if (typeof tsSpectrumProgress === 'function') tsSpectrumProgress();
     paintHomeLyric();
     syncLrcTimer();
   } catch (e) {
-    if (lastLrcFetchKey === key) lastLrcFetchKey = '';
+    if (mySeq === lrcFetchSeq && lastLrcFetchKey === key) lastLrcFetchKey = '';
   }
 }
 function paintMusicBar(e, d) {
   setText($('mCur'), fmtMS(e)); setText($('mDur'), fmtMS(d));
+  const slider = $('mBar');
+  setAttr(slider, 'aria-valuemax', Math.max(0, Math.floor(d)));
+  setAttr(slider, 'aria-valuenow', Math.floor(e));
+  setAttr(slider, 'aria-valuetext', fmtMS(e) + ' / ' + fmtMS(d));
   const ratio = d > 0 ? Math.min(1, Math.max(0, e / d)) : 0;
   const w = mBarW || syncBarWidth();
   const x = ratio * w;
@@ -4688,6 +4741,11 @@ function paintMusicBar(e, d) {
     if (homeLyrics.length) paintHomeLyric(mSeekOffCancel ? liveMusicSec() : e);
   }
 }
+function homeTrackKey(m) {
+  if (m?.ambient) return JSON.stringify(['ambient', m.ambient.preset, m.ambient.layer]);
+  const t = m?.track;
+  return t ? JSON.stringify([t.mid, t.radio_id, t.title, t.artist]) : '';
+}
 function renderMusic(m) {
   const t = m && m.track;
   const amb = m && m.ambient;
@@ -4697,20 +4755,28 @@ function renderMusic(m) {
   const pMeta = amb ? ambMeta(amb.preset) : null;
   const lMeta = (amb && amb.layer) ? ambMeta(amb.layer) : null;
   const title = amb ? `${(pMeta && pMeta.name) || amb.primary_name || amb.name || '自然声景'}${lMeta ? ' + ' + lMeta.short : ''}` : (t ? (t.title || '未知歌曲') : '还没有在听歌');
-  const trackChanged = title !== lastTitle;
+  const key = homeTrackKey(m);
+  const trackChanged = key !== lastTrackKey;
   setText($('mTitle'), title);
   const artistInline = amb ? '声景' : (t && t.missing ? 'U盘已拔出' : (t && t.artist ? t.artist : ''));   // 2026-11-24 Claude
   setText($('mArtist'), artistInline);
-  if (trackChanged) { if (lastTitle !== null) { replay($('mTitle'), 'swap'); if (artistInline) replay($('mArtist'), 'swap'); } lastTitle = title; mSeekHoldUntil = 0; }
+  if (trackChanged) {
+    if (lastTrackKey !== null) { replay($('mTitle'), 'swap'); if (artistInline) replay($('mArtist'), 'swap'); }
+    lastTrackKey = key;
+    // 同名曲目也要放弃上一首尚未提交的拖动和本地预览进度。
+    if (mSeekDrag) cancelHomeScrub();
+    mSeekQueued = null;
+    mSeekHoldUntil = 0;
+  }
   toggleCls($('mPrev'), 'off', !t && !amb); toggleCls($('mNext'), 'off', !t && !amb);
   const showProg = !!(t && !amb && !t.is_live && !t.missing);
   const wasHidden = $('mProg').style.display === 'none';
   setDisp($('mProg'), showProg ? 'flex' : 'none');
-  if (showProg && (wasHidden || !mBarW)) syncBarWidth();
+  if (showProg && (wasHidden || !mBarW) && classicMusicVisible()) syncBarWidth();
   const playing = !!(amb || (m && m.playing));
   if (!showProg) {
     if (mSeekDrag) cancelHomeScrub();
-    if (!t) mBase = null;
+    mBase = null;  // 直播、声景和不可用曲目不能沿用上一首的播放进度
   } else if ((mSeekDrag || monoNow() < mSeekHoldUntil) && mBase && !trackChanged) {
     mBase.d = +m.duration || mBase.d || 0;
     mBase.playing = !!(m && m.playing);
@@ -4720,7 +4786,7 @@ function renderMusic(m) {
     drawProg();
   }
   ensureHomeLyrics(m);
-  paintHomeLyric();
+  if (classicMusicVisible()) paintHomeLyric();
   if (playing !== lastPlaying) { lastPlaying = playing; $('mPlayIco').innerHTML = playing ? PAUSE : PLAY; setAttr($('mPlay'), 'aria-label', playing ? '暂停' : '播放'); }
   const pm = (m && m.play_mode) || 'loop';
   const mm = MODE_META[pm] || MODE_META.loop;
@@ -4735,7 +4801,7 @@ function renderMusic(m) {
   syncSecTimer();
 }
 function drawProg() {
-  if (!mBase || mSeekDrag) return;
+  if (!mBase || mSeekDrag || !classicMusicVisible()) return;
   paintMusicBar(liveMusicSec(), mBase.d);
 }
 let secTimer = 0;
@@ -4770,7 +4836,8 @@ function tickSec() {
   }
 }
 function syncSecTimer() {
-  const want = visible && ((mBase && mBase.playing) || !!slBase || !!sleepNow() || !!(st && st.study && st.study.focus && st.study.focus.phase) || !!(st && st.timer && st.timer.phase));
+  const songClock = mBase && mBase.playing && classicMusicVisible();
+  const want = visible && (songClock || !!slBase || !!sleepNow() || !!(st && st.study && st.study.focus && st.study.focus.phase) || !!(st && st.timer && st.timer.phase));
   if (want) { if (!secTimer) secTimer = setInterval(tickSec, 1000); }
   else if (secTimer) { clearInterval(secTimer); secTimer = 0; }
 }
@@ -4786,8 +4853,50 @@ $('mProg').addEventListener('click', e => e.stopPropagation());
 $('mProg').addEventListener('pointerdown', e => {
   if (e.target !== $('mBar') && !$('mBar').contains(e.target)) { e.stopPropagation(); mSeekGuardUntil = monoNow() + 450; }
 });
+function commitHomeSeek(sec) {
+  // 经典桌面和光谱共用同一个播放基准和串行提交队列。
+  if (!mBase || !(mBase.d > 0) || !Number.isFinite(sec)) return;
+  sec = Math.max(0, Math.min(sec, mBase.d - 1));
+  mBase.e = sec;
+  mBase.at = monoNow();
+  mSeekHoldUntil = monoNow() + 1000;
+  if (classicMusicVisible()) { paintMusicBar(sec, mBase.d); paintHomeLyric(sec); }
+  mSeekQueued = sec;
+  if (mSeekBusy) return;
+  mSeekBusy = true;
+  (async () => {
+    try {
+      while (mSeekQueued !== null) {
+        const s = mSeekQueued; mSeekQueued = null;
+        invalidateStateEtag();
+        await api('/api/home/music', { action: 'seek', sec: s });
+      }
+      setTimeout(poll, 120);
+    } catch (e) {
+      mSeekHoldUntil = 0;
+      toast('进度调整失败，请稍后重试');
+      setTimeout(poll, 80);
+    } finally { mSeekBusy = false; }
+  })();
+}
 (() => {
   const bar = $('mBar');
+  let pointer = null;
+  // 时长从 9:59 变为 10:00 或切成长节目时，左右时间文字会挤窄进度条。
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(entries => {
+      const w = entries[0].contentRect.width;
+      if (w > 0 && w !== mBarW) { mBarW = w; drawProg(); }
+    }).observe(bar);
+  }
+  bar.addEventListener('keydown', e => {
+    if (mSeekDrag || !mBase || !classicMusicVisible() || !(mBase.d > 0)) return;
+    const cur = liveMusicSec();
+    const target = { ArrowLeft:cur - 5, ArrowDown:cur - 5, ArrowRight:cur + 5, ArrowUp:cur + 5, Home:0, End:mBase.d - 1 }[e.key];
+    if (!Number.isFinite(target)) return;
+    e.preventDefault();
+    commitHomeSeek(target);
+  });
   let mDownX = 0, mDownRelX = 0, mGrabDx = 0, mGrabNearThumb = false, mMovedPastDeadzone = false, mStartSec = 0;
   const scheduleScrubPaint = immediate => {
     if (immediate) {
@@ -4836,41 +4945,19 @@ $('mProg').addEventListener('pointerdown', e => {
     mSeekSec = Math.min(Math.max(0, mBase.d - 1), +(ratio * mBase.d).toFixed(1));
     scheduleScrubPaint(immediate);
   };
-  const commitSeek = sec => {
-    mSeekQueued = sec;
-    if (mSeekBusy) return;
-    mSeekBusy = true;
-    (async () => {
-      try {
-        while (mSeekQueued !== null) {
-          const s = mSeekQueued; mSeekQueued = null;
-          invalidateStateEtag();
-          await api('/api/home/music', { action: 'seek', sec: s });
-        }
-        setTimeout(poll, 120);
-      } catch (e) {
-        mSeekHoldUntil = 0;
-        toast('进度调整失败，请稍后重试');
-        setTimeout(poll, 80);
-      } finally { mSeekBusy = false; }
-    })();
-  };
   const endScrub = commit => {
     if (!mSeekDrag) return;
     const shouldCommit = commit && !mSeekOffCancel;
     const noopThumbTap = mGrabNearThumb && !mMovedPastDeadzone && Math.abs(mSeekSec - mStartSec) < 0.3;
     mSeekDrag = false;
+    if (pointer !== null && bar.hasPointerCapture(pointer)) bar.releasePointerCapture(pointer);
+    pointer = null;
     mSeekOffCancel = false;
     if (mSeekRaf) { cancelAnimationFrame(mSeekRaf); mSeekRaf = 0; }
     bar.classList.remove('dragging', 'cancel');
     mSeekGuardUntil = monoNow() + 450;
     if (shouldCommit && !noopThumbTap && mBase && mBase.d > 0) {
-      mBase.e = mSeekSec;
-      mBase.at = monoNow();
-      mSeekHoldUntil = monoNow() + 1000;
-      paintMusicBar(mSeekSec, mBase.d);
-      paintHomeLyric(mSeekSec);
-      commitSeek(mSeekSec);
+      commitHomeSeek(mSeekSec);
     } else {
       drawProg();
       paintHomeLyric();
@@ -4878,11 +4965,12 @@ $('mProg').addEventListener('pointerdown', e => {
   };
   cancelHomeScrub = () => endScrub(false);
   bar.addEventListener('pointerdown', e => {
-    if (!mBase || !(mBase.d > 0) || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (mSeekDrag || !e.isPrimary || e.button !== 0 || !mBase || !(mBase.d > 0)) return;
     const r = bar.getBoundingClientRect();
     if (!r || r.width <= 0) return;
     e.preventDefault();
     e.stopPropagation();
+    pointer = e.pointerId;
     mSeekRect = r;
     mBarW = r.width;
     mStartSec = liveMusicSec();
@@ -4901,12 +4989,11 @@ $('mProg').addEventListener('pointerdown', e => {
     try { bar.setPointerCapture(e.pointerId); } catch (err) {}
     updateScrub(e.clientX, e.clientY, true);
   });
-  bar.addEventListener('pointermove', e => { if (mSeekDrag) updateScrub(e.clientX, e.clientY); });
-  bar.addEventListener('pointerup', () => endScrub(true));
-  bar.addEventListener('pointercancel', () => endScrub(false));
-  bar.addEventListener('lostpointercapture', () => { if (mSeekDrag) endScrub(false); });
-  window.addEventListener('pointerup', () => { if (mSeekDrag) endScrub(true); });
-  window.addEventListener('pointercancel', () => { if (mSeekDrag) endScrub(false); });
+  bar.addEventListener('pointermove', e => { if (e.pointerId === pointer) updateScrub(e.clientX, e.clientY); });
+  const finish = e => { if (e.pointerId === pointer) endScrub(e.type === 'pointerup'); };
+  bar.addEventListener('lostpointercapture', finish);
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
 })();
 function setMusicPlayingUi(next) {
   if (!mBase) return;
@@ -4918,6 +5005,7 @@ function setMusicPlayingUi(next) {
   setAttr($('mPlay'), 'aria-label', next ? '暂停' : '播放');
   syncSecTimer();
   syncLrcTimer();
+  refreshHomeThemes();
 }
 async function musicAct(action) {
   invalidateStateEtag();
@@ -6213,7 +6301,8 @@ bindFastPress($('mdFocus'), () => { setTpMode('focus'); renderTpage(); });
 if ($('mdCalc')) bindFastPress($('mdCalc'), () => openToolPage('calc'));
 bindFastPress($('mdSleep'), () => { if ($('tpage').dataset.mode === 'sleep' && sleepNow()) { openTimerPage('night'); return; } setTpMode('sleep'); renderTpage(); });
 if ($('trCalcBtn')) bindFastPress($('trCalcBtn'), () => openToolPage('calc'));
-if ($('tlHome')) bindFastPress($('tlHome'), closeToolPage);
+// 在完整点击结束时关工具箱，避免松手时点到下层的世界时钟或音乐按钮。
+if ($('tlHome')) $('tlHome').addEventListener('click', closeToolPage);
 if ($('tlTabs')) {
   const tlBar = $('tlTabs');
   let tlDrag = null, tlDragSkipUntil = 0;
@@ -8894,6 +8983,7 @@ window.addEventListener('message', e => {
   if (typeof d.inboxAckFail === 'string' && scrPlayId === d.inboxAckFail) clearScrPlayUi();
   if (d.stopClip) { stopActiveScrClip(); if (abortScrRec) abortScrRec(); if (typeof window.stopStudyAudio === 'function') window.stopStudyAudio(); }
   if (d.goHome) {
+    if (typeof tsSpectrumGoHome === 'function') tsSpectrumGoHome();
     if ($('modal').classList.contains('show')) closeModal();
     if (tlOpen()) closeToolPage();
     if (wpOpen()) closeWeatherPage();
@@ -11013,6 +11103,10 @@ $('museList').onclick = async e => {
   });
 }
 
+const musicVisibilityObserver = new MutationObserver(syncMusicVisibility);
+for (const page of [document.documentElement, document.body, $('modal'), $('cpage'), $('wpage'), $('tpage'), $('toolPage'), $('musePage'), $('photoFramePage')]) {
+  if (page) musicVisibilityObserver.observe(page, { attributes:true, attributeFilter:['class', 'data-home-theme'] });
+}
 playEnter('enter');
 document.body.classList.toggle('paused', !visible);
 armAmbient();
@@ -11184,7 +11278,7 @@ post({ ready: true });
     if (!rotated() || (e.button != null && e.button > 0)) return;
     const rawR = e.target, rEl = rawR && rawR.nodeType === 3 ? rawR.parentElement : rawR;
     const r = rEl && rEl.closest && rEl.closest('input[type="range"]');
-    if (!r || r.disabled) return;
+    if (!r || r.disabled || r.hasAttribute('data-own-scrub')) return;
     rng = { el: r, id: e.pointerId, moved: false, rect: r.getBoundingClientRect(), lastX: e.clientX };
     try { r.setPointerCapture(e.pointerId); } catch (_) {}
     setRange(r, e.clientX);
@@ -11320,7 +11414,7 @@ function pfBuildSlides(list, fitMode, orderMode) {
   if (fitMode !== 'collage') return src.map(p => ({ mode: fitMode, items: [p] }));
   return pfPairUp(src);
 }
-function pfPreload(url, timeoutMs = 18000, track = true) {
+function pfPreload(url, timeoutMs = 18000, track = true, signal = null) {
   return new Promise(resolve => {
     const img = new Image();
     let done = false;
@@ -11331,6 +11425,7 @@ function pfPreload(url, timeoutMs = 18000, track = true) {
       img.onload = null;
       img.onerror = null;
       if (track) pfInflightImgs.delete(abortFn);
+      if (signal) signal.removeEventListener('abort', abortFn);
       if (!ok) {
         try { img.src = ''; } catch (_) {}
         resolve({ ok: false, w: 0, h: 0, img: null, timedOut });
@@ -11341,6 +11436,10 @@ function pfPreload(url, timeoutMs = 18000, track = true) {
     const abortFn = () => finish(false, false);
     if (track) pfInflightImgs.add(abortFn);
     const tid = setTimeout(() => finish(false, true), timeoutMs);
+    if (signal) {
+      if (signal.aborted) { abortFn(); return; }
+      signal.addEventListener('abort', abortFn, { once:true });
+    }
     img.onload = () => finish(true, false);
     img.onerror = () => finish(false, false);
     img.src = url;
@@ -12146,6 +12245,7 @@ function handlePhotoStateSync(p) {
   });
 })();
 </script>
+<script src="/spectrum.js"></script>
 <script src="/gallery.js"></script>
 <script src="/buddy.js"></script>
 </body>

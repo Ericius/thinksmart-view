@@ -3789,6 +3789,11 @@ def app_for(c):
     async def parent_get_state(request):
         parent_last_mono[0] = time.monotonic()
         st = parent_state(load_config())
+        try:
+            from thinksmart_themes import spectrum_active
+            st['spectrum'] = spectrum_active()
+        except ImportError:
+            pass
         sem = {k: v for k, v in st.items() if k != 'now'}
         if parent_state_memo[0] == sem and parent_state_memo[2]:
             sem_b, etag = parent_state_memo[1], parent_state_memo[2]
