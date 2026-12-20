@@ -37,13 +37,14 @@
   const has = name => { try { return typeof window[name] === 'function'; } catch (_) { return false; } };
 
   let active = false, built = false, uiOn = false, night = false;
-  let hideT = 0, minuteT = 0, chipT = 0, chipIdx = 0, holdSig = '', orientKey = '', uiAt = 0;
+  let hideT = 0, chipT = 0, chipIdx = 0, holdSig = '', orientKey = '', uiAt = 0;
   let backdrop = 'photos', sceneKey = '', sceneOverride = null;
   let wxSlot = '', posterMeta = null;     // 天气照片：现在铺的是哪一张（名字:盖色），它的署名
   const wxFail = {};                      // 打不开的照片 → 时间，10 分钟内先用代码画的
   const sig = {};
   // 照片
   let photos = [], pSet = {}, slides = [], sIdx = 0, sTimer = 0, showGen = 0, loadGen = 0, pLoading = false, showing = false;
+  let photoSource = null, listCtl = null, slideCtl = null;
   let pLoadedSig = null, pRetryT = 0, pFail = 0, layerNo = 0, clearT = 0, kbFlip = false, photoShown = false;
 
   /* ---------- 样式 ---------- */
@@ -102,6 +103,9 @@ html[data-theme="light"] .gal-info { color: #1c1812; }
 .gal-time { height: 164px; font-size: 184px; line-height: 164px; font-weight: 700; letter-spacing: -6px; margin-left: -8px; white-space: nowrap; text-shadow: 0 2px 18px rgba(0,0,0,.3); }
 .gal-wx { display: flex; align-items: center; gap: 14px; padding-top: 8px; }
 .gal-wx:empty { display: none; }
+@media (orientation: landscape) {
+  .gal-wx.wide { align-self: flex-start; padding-top: 6px; }
+}
 .gal-wx .gw-i svg { display: block; width: 76px; height: 76px; }
 .gal-wx b { display: block; font-size: 64px; line-height: 70px; font-weight: 700; letter-spacing: -1px; text-shadow: 0 1px 12px rgba(0,0,0,.3); }
 .gal-wx small { display: flex; align-items: center; gap: 10px; font-size: 24px; line-height: 32px; white-space: nowrap; text-shadow: 0 1px 8px rgba(0,0,0,.35); }
@@ -155,9 +159,9 @@ html[data-theme="light"] .gal-music .gm-btn { background: #1c1812; color: #faf8f
 html.gal-night .gal-nl { display: flex; }
 html.gal-ui .gal-nt { visibility: hidden; }
 html.gal-night .gal-bg, html.gal-night .gal-shade { visibility: hidden; }
-.gal-nt { display: flex; flex-direction: column; align-items: center; gap: 16px; will-change: transform; }
+.gal-nt { max-width: calc(100% - 80px); min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 16px; will-change: transform; }
 .gal-nt b { font-size: 220px; line-height: 200px; font-weight: 400; letter-spacing: -4px; color: #9a6a28; white-space: nowrap; }
-.gal-nt span { font-size: 26px; line-height: 34px; color: #7a5420; white-space: nowrap; }
+.gal-nt span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 26px; line-height: 34px; color: #7a5420; white-space: nowrap; }
 .gal-head { position: absolute; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; padding: 0 0 26px 34px; box-sizing: border-box; color: #ffffff; opacity: 0; transition: opacity .2s ease; will-change: opacity; }
 html.gal-ui .gal-head { opacity: 1; }
 .gal-h-time { font-size: 136px; line-height: 128px; font-weight: 700; letter-spacing: -4px; margin-left: -4px; white-space: nowrap; text-shadow: 0 2px 14px rgba(0,0,0,.28); }
@@ -179,7 +183,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
   .gal-row { flex-direction: column; align-items: flex-start; gap: 4px; }
   .gal-time { height: 172px; font-size: 192px; line-height: 172px; }
   .gal-wx { padding-top: 0; }
-  .gal-music { bottom: 372px; max-width: 420px; }
+  .gal-music { bottom: 400px; max-width: 420px; }
   .gal-chips { top: 24px; right: 24px; }
   .gal-chip { max-width: 400px; }                                  /* 24 + 340 + 12 + 400 + 24 = 800：左上角的说明和右上角的提示不会叠在一起 */
   .gal-cap { left: 24px; top: 24px; max-width: 340px; }
@@ -434,6 +438,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
       });
     }
     document.addEventListener('pointerdown', () => { if (active && uiOn) armHide(); }, { capture: true, passive: true });
+    byId('mBar')?.addEventListener('pointerup', () => { if (active && uiOn) armHide(); });
     // 点一下刚展开的 450 毫秒里，同一下触摸（WebKitGTK 有时补一个鼠标按下）不能顺手点中刚冒出来的按钮
     document.addEventListener('click', e => {
       if (!active || !uiOn || performance.now() - uiAt > 450) return;
@@ -465,18 +470,12 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
       de.classList.toggle('gal-night', night);
       sceneKey = '';
       onState();
-      minuteTick();
     } else {
-      clearTimeout(minuteT); minuteT = 0;
       clearTimeout(hideT); hideT = 0;
       clearInterval(chipT); chipT = 0;
-      clearTimeout(sTimer); sTimer = 0;
-      clearTimeout(pRetryT); pRetryT = 0;
-      showGen++; loadGen++; showing = false;
+      resetPhotos(null);
       uiOn = false;
       de.classList.remove('gal-on', 'gal-ui', 'gal-night', 'gal-photo', 'gal-cov');
-      clearPhotoLayers();
-      photos = []; slides = []; pLoadedSig = null; pLoading = false;
       if (built) { clearPoster(); byId('galFx').innerHTML = ''; }
       sceneKey = '';
     }
@@ -495,7 +494,12 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
   }
   function armHide() {
     clearTimeout(hideT);
-    hideT = setTimeout(() => { hideT = 0; if (uiOn && !covered()) showUi(false); }, UI_MS);
+    hideT = setTimeout(() => {
+      hideT = 0;
+      if (!uiOn || covered()) return;
+      if (byId('mBar')?.classList.contains('dragging')) armHide();
+      else showUi(false);
+    }, UI_MS);
   }
   function placeHead() {
     const hc = byId('clockCard'), h = byId('galHead');
@@ -513,11 +517,20 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     if (n !== night) {
       night = n;
       de.classList.toggle('gal-night', night);
-      if (night) { clearTimeout(sTimer); sTimer = 0; showGen++; showing = false; clearPhotoLayers(); }   // 夜里不放照片，也别占着内存
-      paintNight();
+      if (night) {
+        clearPoster();
+        byId('galFx').innerHTML = '';
+        sceneKey = '';
+        paintNight();
+      }
     }
     de.classList.toggle('gal-cov', fullCovered());
-    if (running()) resumeBackdrop(); else { clearTimeout(sTimer); sTimer = 0; }
+    const source = !night && wantPhotos() ? photoSig() : null;
+    if (source !== photoSource) resetPhotos(source);
+    if (running()) {
+      refreshScene(false);
+      if (source !== null) resumeBackdrop();
+    } else pausePhotos();
     if (uiOn) { if (covered()) { clearTimeout(hideT); hideT = 0; } else if (!hideT) armHide(); }
     syncChipTimer();
     holdSync();
@@ -529,28 +542,15 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     if (has('syncSaverHold')) { try { syncSaverHold(); } catch (_) {} }
   }
 
-  function minuteTick() {
-    clearTimeout(minuteT);
-    if (!active) return;
-    const d = new Date();
-    paintClock(d);
-    paintWx();
-    refreshScene(false);
-    paintChips();
-    sync();
-    minuteT = setTimeout(minuteTick, 60000 - d.getSeconds() * 1000 - d.getMilliseconds() + 40);
-  }
-
   function onState() {
     if (!active) return;
     const s = curState();
     const bd = s && s.home_theme && s.home_theme.backdrop === 'weather' ? 'weather' : 'photos';
-    if (bd !== backdrop) { backdrop = bd; if (!wantPhotos()) clearPhotoLayers(); }
+    backdrop = bd;
     paintClock(new Date());
     paintWx();
     paintChips();
     paintMusic();
-    refreshScene(false);
     sync();
   }
 
@@ -561,7 +561,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     if (o === orientKey) return;
     orientKey = o;
     refreshScene(true);
-    if (slides.length && photoShown && running()) showSlide(sIdx);   // 同一张照片按新的横竖重新铺一遍
+    if (slides.length && photoShown && !showing && running()) showSlide(sIdx);   // 同一张照片按新的横竖重新铺一遍
   }
 
   /* ---------- 时间、天气、接下来、留言、音乐 ---------- */
@@ -581,7 +581,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     if (night) paintNight();
   }
   function paintWx() {
-    const w = weatherNow(), n = w && w.now;
+    const w = plug('weather') && weatherNow(), n = w && w.now;
     let key = '';
     if (n) key = `${n.icon}|${n.temp}|${n.text}|${w.air ? `${w.air.aqi}|${w.air.category}` : ''}`;
     if (key === sig.wx) return;
@@ -597,6 +597,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
       air = `<i class="gal-air aq${lvl}">${escH(cat.length > 1 ? cat : '空气' + cat)} ${escH(w.air.aqi)}</i>`;
     }
     const temp = n.temp == null || n.temp === '' ? '--' : n.temp;
+    byId('galWx').classList.toggle('wide', String(n.text || '').length >= 5 || String(w.air?.category || '').length > 2);
     byId('galWx').innerHTML = `<span class="gw-i">${icon}</span><span class="gw-t"><b class="num">${escH(temp)}°</b><small>${escH(n.text || '')}${air}</small></span>`;
     byId('galHWx').innerHTML = `${icon}<b class="num">${escH(temp)}°</b><span>${escH(n.text || '')}</span>`;
   }
@@ -624,12 +625,14 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
       parts.push(`<button class="gal-chip msg" type="button" data-go="messages"><svg class="i" viewBox="0 0 24 24">${ICON_MSG}</svg><span>${escH(who)}：${escH(txt)}</span></button>`);
     }
     const html = parts.join('');
-    if (html === sig.chips) return;
-    sig.chips = html;
+    // 状态轮询不应重建同一颗按钮，保住触摸和焦点。
+    const content = html.replace(' up swap"', ' up"');
+    if (content === sig.chips) return;
+    sig.chips = content;
     box.innerHTML = html;
   }
   function syncChipTimer() {
-    const want = active && !uiOn && !night && pageVisible() && upList().length > 1;
+    const want = running() && !uiOn && !night && upList().length > 1;
     if (want && !chipT) chipT = setInterval(() => { chipIdx++; paintChips(true); }, 10000);
     else if (!want && chipT) { clearInterval(chipT); chipT = 0; }
   }
@@ -637,8 +640,12 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     const el = byId('galMusic');
     if (!el) return;
     const s = curState(), m = s && s.music, t = m && m.track, amb = m && m.ambient;
-    const playing = !!(amb || (m && m.playing && t && !t.missing));
-    if (!playing) { el.hidden = true; sig.music = ''; return; }
+    const playing = plug('qqmusic') && !!(amb || (m && m.playing && t && !t.missing));
+    if (!playing) {
+      if (!el.hidden) { el.hidden = true; el.querySelector('img').removeAttribute('src'); }
+      sig.music = '';
+      return;
+    }
     let title = '', artist = '', cover = '';
     try {
       if (amb) {
@@ -657,6 +664,8 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     if (key === sig.music) return;
     sig.music = key;
     const img = byId('galMuCover');
+    // 离线封面用主页同款占位图，避免旧图和破图图标。
+    img.onerror = () => { img.onerror = null; if (active && !el.hidden) img.src = cover0(); };
     if (cover) { img.src = cover; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
     setTxt(byId('galMuTitle'), title);
     setTxt(byId('galMuArtist'), artist);
@@ -755,6 +764,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     if (pk.tint) { const t = document.createElement('i'); t.className = `gal-wt ${pk.tint === 'night' ? 'gal-wtn' : 'gal-wtd'}`; el.appendChild(t); }
     const show = () => {
       if (wxSlot !== slot || !el.isConnected) return;
+      delete wxFail[pk.name];
       void el.offsetWidth;
       el.classList.add('on');
       posterMeta = meta;
@@ -767,8 +777,8 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     };
     img.onload = () => { if (typeof img.decode === 'function') img.decode().then(show, show); else show(); };   // 先解码好再淡入，不卡那一下
     img.onerror = () => {
+      if (!el.isConnected || wxSlot !== slot) { el.remove(); return; }
       wxFail[pk.name] = Date.now();
-      if (wxSlot !== slot) { el.remove(); return; }
       clearPoster();
       box.innerHTML = sceneSvg(kind, per, innerWidth, innerHeight);
     };
@@ -795,11 +805,14 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     return mins < rise + 80 ? 'dawn' : (mins > set - 80 ? 'dusk' : 'day');
   }
   function refreshScene(force) {
-    if (!active || !built) return;
+    if (!built || !running()) return;
     const W = Math.max(1, Math.round(innerWidth)), H = Math.max(1, Math.round(innerHeight));
     const kind = sceneKind(), per = scenePeriod();
     const key = `${kind}|${per}|${W}x${H}|${new Date().toDateString()}`;
-    if (!force && key === sceneKey) return;
+    if (!force && key === sceneKey) {
+      const failed = wxFail[posterPick(kind, per).name];
+      if (!failed || Date.now() - failed < 600000) return;
+    }
     sceneKey = key;
     paintPoster(kind, per, W, H);
     const fx = (WEATHER[kind] || {}).fx;
@@ -829,10 +842,22 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     const s = curState(), p = (s && s.photos) || {};
     return [p.rev, p.count, p.fit_mode, p.interval, p.active_album].map(v => (v == null ? '' : String(v))).join('|');
   }
+  // 关闭照片、换相册或删除照片时，旧列表、图片和轮播回调都不能再把旧照片画回来。
+  function pausePhotos() {
+    clearTimeout(sTimer); sTimer = 0;
+    if (listCtl) { loadGen++; listCtl.abort(); listCtl = null; pLoading = false; }
+    if (slideCtl) { showGen++; slideCtl.abort(); slideCtl = null; showing = false; }
+  }
+  function resetPhotos(source) {
+    pausePhotos();
+    clearTimeout(pRetryT); pRetryT = 0;
+    photoSource = source;
+    photos = []; slides = []; pSet = {}; sIdx = 0; pFail = 0; pLoadedSig = null;
+    if (photoShown) clearPhotoLayers();
+  }
   function resumeBackdrop() {
-    if (!wantPhotos()) { if (photoShown) clearPhotoLayers(); return; }
-    if (pLoading || showing) return;
-    const sig = photoSig();
+    if (pLoading || showing || pRetryT || photoSource === null) return;
+    const sig = photoSource;
     if (sig !== pLoadedSig) { loadPhotos(sig); return; }
     if (!slides.length || sTimer) return;
     if (!photoShown) showSlide(sIdx); else schedule();
@@ -840,9 +865,11 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
   async function loadPhotos(sig) {
     pLoading = true;
     const gen = ++loadGen;
+    const ctl = listCtl = new AbortController();
+    const deadline = setTimeout(() => ctl.abort(), 15000);
     let ok = false;
     try {
-      const r = await fetch('/api/home/photos', { cache: 'no-store' });
+      const r = await fetch('/api/home/photos', { cache: 'no-store', signal: ctl.signal });
       const d = r.ok ? await r.json() : null;
       if (gen !== loadGen || !active) return;
       if (d && d.ok) {
@@ -856,7 +883,8 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
       }
     } catch (_) {
     } finally {
-      if (gen === loadGen) pLoading = false;
+      clearTimeout(deadline);
+      if (gen === loadGen) { pLoading = false; listCtl = null; }
     }
     if (gen !== loadGen || !active) return;
     if (!ok) {
@@ -875,7 +903,8 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
   }
   async function showSlide(i) {
     clearTimeout(sTimer); sTimer = 0;
-    if (!slides.length) return;
+    if (!slides.length || !running() || !wantPhotos() || photoSource !== photoSig()) return;
+    const ctl = slideCtl = new AbortController();
     const gen = ++showGen, n = slides.length;
     showing = true;                             // 正在等图片：状态刷新别从头再来一遍
     try {
@@ -883,9 +912,9 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
         const idx = (((i + tries) % n) + n) % n, sl = slides[idx];
         let res = [];
         try {
-          res = await Promise.all(sl.items.map(p => (typeof pfPreload === 'function' && typeof pfPhotoUrl === 'function') ? pfPreload(pfPhotoUrl(p), 18000, false) : Promise.resolve({ ok: false })));
+          res = await Promise.all(sl.items.map(p => (typeof pfPreload === 'function' && typeof pfPhotoUrl === 'function') ? pfPreload(pfPhotoUrl(p), 18000, false, ctl.signal) : Promise.resolve({ ok: false })));
         } catch (_) { res = [{ ok: false }]; }
-        if (gen !== showGen || !active) return;
+        if (gen !== showGen || !running() || !wantPhotos() || photoSource !== photoSig()) return;
         if (res.length && res.every(x => x && x.ok && x.img)) {
           sIdx = idx;
           pFail = 0;
@@ -899,7 +928,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
       showing = false;
       sTimer = setTimeout(() => { sTimer = 0; if (running()) showSlide(sIdx + 1); }, 60000);
     } finally {
-      if (gen === showGen) showing = false;
+      if (gen === showGen) { showing = false; slideCtl = null; }
     }
   }
   function schedule() {
