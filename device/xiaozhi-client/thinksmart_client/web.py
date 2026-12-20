@@ -173,13 +173,16 @@ _muse_policy = muse_api._muse_policy()
 
 def make_muse_hook_app(client) -> web.Application:
     hook = web.Application(client_max_size=64 * 1024)
-    muse_hook_handlers.register_hook_routes(
+    runtime = muse_hook_handlers.register_hook_routes(
         hook,
         client,
         get_plugins=lambda: _plugins,
         get_policy=lambda: _muse_policy if _muse_policy is not None else muse_api._muse_policy(),
         create_alarm_fn=_create_alarm_from_body,
     )
+    client._muse_family = runtime
+    hook.on_startup.append(runtime.start)
+    hook.on_shutdown.append(runtime.stop)
     return hook
 
 
@@ -1434,6 +1437,16 @@ def make_app(client: Client, display_ctl=None):
         )
         return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
 
+    async def family_api(request):
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        runtime = getattr(client, '_muse_family', None)
+        if runtime is None:
+            return web.json_response({'ok': False,'error':'家庭助手尚未就绪'},status=503)
+        return await runtime.handle(body, screen=True)
+
+    app.router.add_post('/api/muse/family', family_api)
     app.router.add_get('/api/muse/status', muse_status)
     app.router.add_post('/api/muse/send', muse_send)
     app.router.add_post('/api/muse/replay', muse_replay)

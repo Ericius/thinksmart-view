@@ -40,9 +40,21 @@ DEFAULT_POLICY_PATH = '/home/ubuntu/.config/thinksmart-client/muse_policy.json'
 
 PERMISSION_SPECS: tuple[dict[str, object], ...] = (
     {
+        'id': 'storage_read',
+        'label': '浏览工作区',
+        'desc': '允许通过存储命令查看容量、查找与读取本机工作区及已授权的 NAS 目录',
+        'default': True,
+    },
+    {
+        'id': 'storage_write',
+        'label': '管理工作区文件',
+        'desc': '允许通过存储命令新建、覆盖、移动和删除工作区内的文件及子目录',
+        'default': True,
+    },
+    {
         'id': 'notify_card',
         'label': '语音播报、大喇叭与情报卡片',
-        'desc': '允许 Muse 主动语音播报、临时大喇叭传话，以及在大屏推送带高亮指标和二维码的情报卡片',
+        'desc': '允许 Muse 主动语音播报、大喇叭传话，以及推送带图片、工作区附件、选择按钮或二维码的卡片',
         'default': True,
     },
     {
@@ -840,6 +852,25 @@ def sanitize_card_actions(raw: object) -> list[dict[str, object]]:
     return out
 
 
+def _card_attachment(raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    path, location, size = raw.get('path'), raw.get('location'), raw.get('size')
+    if location not in ('local', 'nas') or type(size) is not int or not 0 <= size < 2**63:
+        return None
+    if (not isinstance(path, str) or not path or len(path) > 1024 or
+            re.search(r'[\x00-\x1f\x7f\\:*?"<>|\ud800-\udfff]', path) or
+            any(part in ('', '.', '..') for part in path.split('/'))):
+        return None
+    result = {'path': path, 'location': location, 'size': size}
+    key = raw.get('preview')
+    if isinstance(key, str) and re.fullmatch('[a-f0-9]{32}', key):
+        result['preview'] = key
+    elif isinstance(raw.get('excerpt'), str) and raw['excerpt']:
+        result['excerpt'] = raw['excerpt'][:600]
+    return result
+
+
 def sanitize_card(raw: object) -> dict[str, object] | None:
     if not isinstance(raw, dict):
         return None
@@ -878,8 +909,18 @@ def sanitize_card(raw: object) -> dict[str, object] | None:
         out['urgent'] = True
     if dnd_silent:
         out['dnd_silent'] = True
+        if raw.get('silent_popup') is True:
+            out['silent_popup'] = True
     if actions:
         out['actions'] = actions
+    attachment = _card_attachment(raw.get('attachment'))
+    if attachment:
+        out['attachment'] = attachment
+    if raw.get('popup') is True or attachment:
+        out['popup'] = True
+        # A phone poll is a reply, never a shortcut for device maintenance.
+        for action in actions:
+            action.pop('ops', None)
     if isinstance(raw.get('action_taken'), dict):
         at_id = str(raw['action_taken'].get('id') or '').strip()[:32]
         at_lbl = str(raw['action_taken'].get('label') or '').strip()[:24]

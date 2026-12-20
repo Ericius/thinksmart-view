@@ -65,14 +65,14 @@ _REDACT_JSON_TOK_RE = re.compile(r'("(?:access_token|refresh_token|sdk_token)"\s
 PAIR_UNIT_NAME = "thinksmart-muse-pair.service"
 VOICE_UNIT_NAME = "thinksmart-muse-voice.service"
 INSTALL_UNIT_NAME = "thinksmart-muse-install.service"
-DEFAULT_SDK_SPEC = "git+https://github.com/facebookincubator/muse-gadget-sdk.git#subdirectory=linux"
-DEFAULT_SDK_ARCHIVE_SPEC = "https://github.com/facebookincubator/muse-gadget-sdk/archive/refs/heads/main.tar.gz#subdirectory=linux"
+DEFAULT_SDK_SPEC = "git+https://github.com/meta/muse-gadget-sdk.git#subdirectory=linux"
+DEFAULT_SDK_ARCHIVE_SPEC = "https://github.com/meta/muse-gadget-sdk/archive/refs/heads/main.tar.gz#subdirectory=linux"
 _EMUDHRA_CAS = (
     "mozilla/emSign_ECC_Root_CA_-_G3.crt",
     "mozilla/emSign_Root_CA_-_C1.crt",
     "mozilla/emSign_ECC_Root_CA_-_C3.crt",
 )
-_INSTALL_TIMEOUT_S = 420
+_INSTALL_TIMEOUT_S = 720
 DEFAULT_VOICE_WORKER = "/usr/local/sbin/thinksmart-muse-voice"
 DEFAULT_VOICE_SOCK = "/run/user/1000/thinksmart-muse-voice.sock"
 _VOICE_TOKEN_RE = re.compile(r"^[0-9a-f]{32,64}$")
@@ -101,6 +101,8 @@ ALLOWED_SOCK_CMDS = (
     "doctor",
     "clash-api",
     "hw-switches",
+    "library-scan",
+    "inbox-file",
     "restart-service",
 )
 _SAFE_SYSTEM_RESTART_UNITS: dict[str, str] = {
@@ -699,34 +701,9 @@ def _bt_set_power(on: bool) -> bool:
 
 
 def _read_installed_sdk_meta() -> tuple[str, str]:
-    """Read installed musegadget version and git short commit from dist-info (fast, offline)."""
-    ver = ""
-    commit = ""
-    lib_dir = _venv_dir() / "lib"
-    if not lib_dir.is_dir():
-        return ver, commit
-    try:
-        for meta_p in sorted(lib_dir.glob("python*/site-packages/musegadget-*.dist-info/METADATA")):
-            if not meta_p.is_file() or meta_p.is_symlink():
-                continue
-            for ln in meta_p.read_text(encoding="utf-8", errors="ignore").splitlines()[:40]:
-                if ln.startswith("Version:"):
-                    ver = ln.split(":", 1)[1].strip()[:32]
-                    break
-            du_p = meta_p.parent / "direct_url.json"
-            if du_p.is_file() and not du_p.is_symlink():
-                try:
-                    du = json.loads(du_p.read_text(encoding="utf-8", errors="ignore"))
-                    cid = str(((du.get("vcs_info") or {}).get("commit_id") or "")).strip()
-                    if re.fullmatch(r"[0-9a-fA-F]{7,40}", cid):
-                        commit = cid.lower()
-                except Exception:
-                    pass
-            if ver or commit:
-                break
-    except OSError:
-        pass
-    return ver, commit
+    from thinksmart_deps import read_muse_sdk_meta
+
+    return read_muse_sdk_meta(venv=_venv_dir())
 
 
 def _file_actual_bytes(st) -> int:
@@ -785,6 +762,45 @@ def _muse_reclaimable_bytes() -> int:
     return total
 
 
+def _connection_status(paired: bool, active: bool, connected: bool) -> dict:
+    # A positive control socket response always takes precedence over a past wake error.
+    allowed = {"online", "unreachable", "disconnected", "refreshing", "wake_refused",
+               "wake_missing", "wake_limited", "wake_sent", "wake_failed"}
+    events = []
+    last_online = retry_at = 0
+    wake = ""
+    path = _run_dir() / "connection.json"
+    try:
+        if active and paired and path.is_file() and not path.is_symlink() and path.stat().st_size <= 8192:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("events"), list):
+                for e in data["events"][-12:]:
+                    if (isinstance(e, dict) and isinstance(e.get("kind"), str) and e["kind"] in allowed
+                            and all(type(e.get(k)) is int for k in ("at", "status", "count"))):
+                        events.append({k: e[k] for k in ("kind", "at", "status", "count")})
+                if type(data.get("last_online")) is int:
+                    last_online = data["last_online"]
+                if type(data.get("retry_at")) is int:
+                    retry_at = data["retry_at"]
+                if isinstance(data.get("wake"), str) and data["wake"] in allowed and data["wake"].startswith("wake_"):
+                    wake = data["wake"]
+    except (OSError, ValueError):
+        pass
+    state = "connecting"
+    if not paired:
+        state = "unpaired"
+    elif not active:
+        state = "inactive"
+    elif connected:
+        state = "online"
+    elif wake:
+        state = wake
+    elif events and events[-1]["kind"] != "online":
+        state = events[-1]["kind"]
+    return {"state": state, "last_online": last_online, "events": events,
+            "retry_in": max(0, retry_at - int(time.time())) if not connected else 0}
+
+
 def cmd_status() -> dict:
     vpy = _venv_python()
     installed = os.path.isfile(vpy) and os.access(vpy, os.X_OK)
@@ -818,6 +834,7 @@ def cmd_status() -> dict:
         "connected": connected,
         "muse_name": muse_name,
         "socket_error": sock_err,
+        "connection": _connection_status(paired, svc_active, connected),
         "pairing": pair_st,
         "installing": inst_st,
         "commands_count": _commands_count(),
@@ -1186,7 +1203,105 @@ def _ensure_muse_system_deps(proxy_url: str = "", progress_cb=None) -> tuple[boo
     return True, "ok"
 
 
-def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None) -> tuple[bool, str]:
+def _sdk_local_ready() -> bool:
+    """Require two valid control replies. Cloud availability is a separate signal."""
+    good = 0
+    for _ in range(10):
+        active, state = _service_state()
+        if active:
+            ready, online, _, error = _probe_socket()
+            if ready and (online or error == "not connected to the Muse"):
+                good += 1
+                if good == 2:
+                    return True
+            else:
+                good = 0
+        elif state in ("inactive", "failed"):
+            return False
+        else:
+            good = 0
+        time.sleep(1)
+    return False
+
+
+def _activate_sdk(venv_dir: Path, staging: Path, revision: str, progress_cb=None) -> tuple[bool, str]:
+    """Promote a verified sibling venv. Never copy pairing data or storage into the venv."""
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        return False, "官方 SDK 提交编号无效"
+    old = venv_dir.with_name(".venv.old")
+    if staging.parent != venv_dir.parent or staging in (venv_dir, old) or venv_dir.parent.is_symlink():
+        return False, "SDK 候选目录无效"
+    if any(p.is_symlink() for p in (old, staging, venv_dir)) or old.exists():
+        return False, "检测到上次升级遗留的备份或异常路径，已保留原环境"
+    from thinksmart_deps import read_muse_sdk_meta
+
+    version, installed = read_muse_sdk_meta(venv=staging)
+    if not version or (installed and installed != revision):
+        return False, "候选 SDK 版本与官方提交不符"
+    check = _run_cmd([str(staging / "bin/python"), "-IB", "-c", """
+from pathlib import Path
+import sys, dbus, gi, cryptography, websockets, musegadget
+from musegadget import commands, device_guide, tls
+from musegadget.executor import Account, Executor
+from musegadget.service import Service, run_service
+from musegadget.voice_call import (TRANSPORT_READY_TIMEOUT_S, AudioChunk, PlaybackFlushed, ResponseDone,
+    ResponseStarted, TranscriptDelta, TranscriptDone, VoiceCall, Working)
+if not Path(musegadget.__file__).resolve().is_relative_to(Path(sys.argv[1]).resolve()):
+    raise RuntimeError('SDK outside candidate environment')
+tls.client_context()
+path = Path('/etc/musegadget/device_guide.md')
+guide = device_guide.check(path.read_text()) if path.is_file() and not path.is_symlink() else None
+cmds = commands.load(Path(sys.argv[2]))
+specs = Executor(Account.lookup(sys.argv[3]), cmds).specs(guide=guide)
+if any(c.name not in specs for c in cmds):
+    raise RuntimeError('incomplete device commands')
+""", str(staging), str(_commands_dir()), RUN_AS_USER], timeout=30)
+    if check.returncode:
+        return False, "新版 SDK、语音接口或设备指令自检失败，已保留原环境"
+    _atomic_write_text(staging / ".thinksmart-sdk.json", json.dumps({"commit": revision}))
+    if progress_cb:
+        progress_cb("switch", 90, "正在切换 SDK 并检查本机服务…")
+
+    def service(action: str) -> bool:
+        return _run_cmd(["systemctl", action, _service_name()], timeout=35).returncode == 0
+
+    with _ctl_lock():
+        if _read_pair_state().get("active") or _voice_unit_is_active():
+            return False, "配对或通话进行中，未切换 SDK"
+        active, state = _service_state()
+        if state not in ("active", "inactive", "failed") or not venv_dir.is_dir():
+            return False, "服务正在切换或原环境不可用，未升级"
+        paired = _read_pairing_summary()[0]
+        if active and not service("stop"):
+            service("start")
+            return False, "无法停止旧服务，未切换 SDK"
+        moved = switched = False
+        try:
+            os.replace(venv_dir, old)
+            moved = True
+            os.replace(staging, venv_dir)
+            switched = True
+            if active and not (service("start") and _sdk_local_ready()):
+                raise RuntimeError("新版本机服务启动检查失败")
+            if paired and not _read_pairing_summary()[0]:
+                raise RuntimeError("升级后无法确认配对状态")
+        except Exception as exc:
+            if switched and active:
+                service("stop")
+            try:
+                if switched:
+                    os.replace(venv_dir, staging)
+                if moved:
+                    os.replace(old, venv_dir)
+            except OSError:
+                return False, "自动回滚未完成，已保留 .venv.old，请检查 SDK 目录"
+            restored = not active or (service("start") and _sdk_local_ready())
+            return False, f"{exc}，已回滚到原 SDK" + ("" if restored else "，请检查原服务")
+        shutil.rmtree(old, ignore_errors=True)
+    return True, f"已升级至官方 {revision[:8]}，保留原配对和存储配置"
+
+
+def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, revision: str = "") -> tuple[bool, str]:
     """Create and populate /opt/musegadget/venv atomically with proxy/archive fallbacks."""
     if venv_dir.is_symlink() or venv_dir.parent.is_symlink():
         return False, f"拒绝符号链接路径: {venv_dir}"
@@ -1195,7 +1310,9 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None) -> tu
     staging = venv_dir.parent / ".venv.installing"
     old_bak = venv_dir.parent / ".venv.old"
     cache_dir = venv_dir.parent / ".cache.installing"
-    for tmp_p in (staging, old_bak, cache_dir):
+    if old_bak.exists() or old_bak.is_symlink():
+        return False, "检测到历史升级备份 .venv.old，已保留原环境"
+    for tmp_p in (staging, cache_dir):
         if tmp_p.is_symlink():
             return False, f"拒绝符号链接临时目录: {tmp_p}"
         if tmp_p.exists():
@@ -1238,7 +1355,13 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None) -> tu
 
         raw_spec = _sdk_spec()
         specs = [raw_spec]
-        if raw_spec == DEFAULT_SDK_SPEC:
+        if revision:
+            if not re.fullmatch(r"[0-9a-f]{40}", revision):
+                return False, "官方 SDK 提交编号无效"
+            specs = [DEFAULT_SDK_ARCHIVE_SPEC.replace("refs/heads/main", revision)]
+            if shutil.which("git"):
+                specs.insert(0, DEFAULT_SDK_SPEC.replace(".git#", f".git@{revision}#"))
+        elif raw_spec == DEFAULT_SDK_SPEC:
             if not shutil.which("git"):
                 specs = [DEFAULT_SDK_ARCHIVE_SPEC]
             else:
@@ -1351,6 +1474,9 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None) -> tu
                             mode=stat.S_IMODE(st.st_mode),
                         )
 
+        if revision:
+            return _activate_sdk(venv_dir, staging, revision, progress_cb)
+
         moved_old = False
         try:
             if venv_dir.exists():
@@ -1362,9 +1488,8 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None) -> tu
                 with contextlib.suppress(OSError):
                     os.replace(old_bak, venv_dir)
             return False, f"切换新环境失败: {exc}"
-        finally:
-            if old_bak.exists():
-                shutil.rmtree(old_bak, ignore_errors=True)
+        if moved_old:
+            shutil.rmtree(old_bak, ignore_errors=True)
         return True, "installed"
     finally:
         if staging.exists() and not staging.is_symlink():
@@ -1513,7 +1638,6 @@ def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
 
 
 def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
-    del force
     _ctl_run_dir().mkdir(mode=0o755, parents=True, exist_ok=True)
     with contextlib.suppress(OSError):
         _atomic_write_text(_install_pid_path(), str(os.getpid()), mode=0o644)
@@ -1523,6 +1647,19 @@ def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
 
     rc = 1
     try:
+        if force and _venv_python().is_file():
+            from thinksmart_deps import latest_muse_sdk_commit
+
+            _step("version", 10, "正在核对 Meta 官方最新提交…")
+            proxy = _resolve_install_proxy(proxy_url)
+            revision = latest_muse_sdk_commit(proxy)
+            ok, msg = _install_venv_atomic(_venv_dir(), proxy, progress_cb=_step, revision=revision)
+            if not ok:
+                raise RuntimeError(msg)
+            _write_install_state(active=False, state="done", step="done", progress=100,
+                                 finished_at=int(time.time()), message=msg, error="")
+            return 0
+
         _step("ca", 10, "正在检查系统 TLS 根证书兼容配置…")
         _disable_emudhra_ca()
 
@@ -2417,7 +2554,7 @@ def cmd_service_restart() -> tuple[int, dict]:
             err_msg = _redact_secrets((r.stderr or r.stdout or "restart failed").strip())[:240]
             return 1, {"ok": False, "error": err_msg}
         with contextlib.suppress(OSError):
-            _atomic_write_text(ts_path, f"{time.time():.3f}", mode=0o644)
+            _atomic_write_text(ts_path, str(time.time()), mode=0o644)
         st = cmd_status()
         st["note"] = "已发起重新连接，正在连接 Muse 云端…"
         return 0, st
@@ -3405,11 +3542,10 @@ def cmd_restart_service(body: dict | None = None) -> tuple[int, dict]:
 
     def _do_restart() -> tuple[int, dict]:
         cd_file = _ctl_run_dir() / f"restart_{sv}.ts"
-        now_t = time.time()
         try:
             if cd_file.is_file() and not cd_file.is_symlink():
                 last_t = float(cd_file.read_text(encoding="utf-8").strip() or "0")
-                rem = _RESTART_COOLDOWN_S - (now_t - last_t)
+                rem = _RESTART_COOLDOWN_S - (time.time() - last_t)
                 if 0 < rem <= _RESTART_COOLDOWN_S:
                     return 1, {"ok": False, "busy": True, "service": sv, "error": f"服务 {sv} 刚刚重启过，请 {int(math.ceil(rem))} 秒后再试"}
         except (OSError, ValueError):
@@ -3420,7 +3556,9 @@ def cmd_restart_service(body: dict | None = None) -> tuple[int, dict]:
             err = (r.stderr or r.stdout or f"exit {r.returncode}").strip()
             return 1, {"ok": False, "service": sv, "error": _redact_secrets(err or f"重启 {sv} 失败")[:200]}
         with contextlib.suppress(OSError):
-            _atomic_write_text(cd_file, f"{now_t:.2f}\n", mode=0o644, dir_mode=0o755)
+            # Start the full cooldown on completion. Rounding up can make an
+            # immediately repeated request look like a backwards clock change.
+            _atomic_write_text(cd_file, f"{time.time()}\n", mode=0o644, dir_mode=0o755)
         return 0, {"ok": True, "service": sv, "message": f"已安全重启服务 {sv}"}
 
     try:
@@ -3498,6 +3636,30 @@ def handle_sock_request(req: dict) -> dict:
             return {"ok": False, "disabled": True, "error": "无法确认 Clash / Mihomo 插件状态"}
         _rc, out = cmd_clash_api(body)
         return out
+    if sub in ("library-scan", "inbox-file"):
+        inbox = sub == "inbox-file"
+        # Socket is restricted to the local administrator service account. Read as
+        # the workspace owner, never grant the caller access to the SDK home.
+        known = body.get("known", [])
+        if inbox:
+            if set(body) - {"title","body","folder","revision","attachment","attachment_url","attachment_bytes","attachment_sha256","now"}:
+                return {"ok":False, "bad_request":True}
+        elif (set(body) - {"revision", "known", "folder"} or not isinstance(body.get("folder"), str)
+                or not isinstance(known, list) or len(known) > 100
+                or any(not isinstance(tag, str) or len(tag) != 32 for tag in known)):
+            return {"ok":False, "bad_request":True}
+        try:
+            pw = pwd.getpwnam(RUN_AS_USER)
+            if pw.pw_uid == 0 or pw.pw_gid == 0:
+                return {"ok":False}
+            proc = subprocess.run(
+                ["/usr/bin/python3","-I","-B","/usr/local/bin/thinksmart_muse_inbox.py" if inbox else "/usr/local/bin/thinksmart_muse_library.py","local"],
+                input=json.dumps(body).encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                cwd="/", user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], timeout=56 if inbox else 38, check=True,
+                env={"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","HOME":pw.pw_dir})
+            return json.loads(proc.stdout)
+        except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+            return {"ok":False, "error":"无法读取本机资料目录"}
     if sub == "hw-switches":
         _rc, out = cmd_hw_switches()
         return out
@@ -3521,10 +3683,10 @@ def _serve_sock() -> int:
                 with contextlib.suppress(OSError):
                     os.close(dup_fd)
     try:
-        raw = sys.stdin.buffer.readline(8193)
+        raw = sys.stdin.buffer.readline(24001)
     except OSError:
         raw = b""
-    if len(raw) > 8192:
+    if len(raw) > 24000:
         resp = {"ok": False, "bad_request": True, "error": "请求体积过大"}
     else:
         try:
@@ -3533,7 +3695,10 @@ def _serve_sock() -> int:
             resp = {"ok": False, "bad_request": True, "error": "非法 JSON 请求"}
         else:
             try:
-                resp = handle_sock_request(req)
+                if len(raw)>8192 and (not isinstance(req,dict) or req.get("cmd")!="inbox-file"):
+                    resp = {"ok":False, "bad_request":True, "error":"请求体积过大"}
+                else:
+                    resp = handle_sock_request(req)
             except TimeoutError as exc:
                 resp = {"ok": False, "busy": True, "error": str(exc)}
             except Exception as exc:

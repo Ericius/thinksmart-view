@@ -2801,6 +2801,9 @@ class Client:
 
     @staticmethod
     def _effective_saver_style(style: str) -> str:
+        if style == 'muse':
+            from . import plugins
+            return style if plugins.is_plugin_enabled('muse') else 'flip'
         if style == 'photo':
             try:
                 from . import plugins
@@ -2812,6 +2815,8 @@ class Client:
 
     async def set_screensaver(self, **changes):
         """Page: enabled, minutes, style, night_skip; raises ValueError."""
+        if changes.get('style') == 'muse' and Client._effective_saver_style('muse') != 'muse':
+            raise ValueError('请先启用 Muse 插件')
         if changes.get('style') == 'photo':
             try:
                 from . import plugins
@@ -2866,6 +2871,8 @@ class Client:
         if style is not None:
             if not isinstance(style, str) or style not in SCREENSAVER_STYLES:
                 raise ValueError(f'style must be one of {SCREENSAVER_STYLES}, got {style!r}')
+            if style == 'muse' and Client._effective_saver_style(style) != style:
+                raise ValueError('请先启用 Muse 插件')
             if style == 'photo':
                 try:
                     from . import plugins
@@ -4127,16 +4134,21 @@ class Client:
             self._muse_plugin_on = new_muse
         # Fall back photo screensaver to flip when photos plugin is turned off (or restore when turned back on)
         if hasattr(self, 'screensaver') and hasattr(self, 'screen'):
-            want_sty = 'flip' if (self.screensaver.get('style') == 'photo' and not eff.get('photos', True)) else self.screensaver.get('style', 'flip')
+            configured = self.screensaver.get('style', 'flip')
+            muse_off = not eff.get('muse', True)
+            want_sty = 'flip' if (configured == 'photo' and not eff.get('photos', True)) or (configured == 'muse' and muse_off) else configured
+            stale_muse = muse_off and getattr(self.screen, 'saver_preview_style', '') == 'muse'
             stale_photo_preview = (not eff.get('photos', True)) and getattr(self.screen, 'saver_preview_style', '') == 'photo'
-            if getattr(self.screen, 'saver_style', None) != want_sty or stale_photo_preview:
+            if getattr(self.screen, 'saver_style', None) != want_sty or stale_photo_preview or stale_muse:
                 self.screen.set_screensaver(
                     self._saver_after_seconds(),
                     bool(self.screensaver.get('enabled') and self.screensaver.get('night_skip')),
                     idle_seconds=self._screen_off_seconds(),
                     style=want_sty,
                 )
-            if not eff.get('photos', True) and getattr(self, 'screen_phase', 'awake') == 'saver' and (getattr(self, '_preview_style', None) or self.screensaver.get('style')) == 'photo':
+            current_style = getattr(self, '_preview_style', None) or configured
+            hidden = (current_style == 'muse' and muse_off) or (current_style == 'photo' and not eff.get('photos', True))
+            if hidden and getattr(self, 'screen_phase', 'awake') == 'saver':
                 self._preview_style = None
                 self.set_state(self.state)
                 self.events.publish('screen', {'phase': 'saver', 'night': bool(getattr(self, 'screen_night', False)), 'style': 'flip', 'reason': 'style'})

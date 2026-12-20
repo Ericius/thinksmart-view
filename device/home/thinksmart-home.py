@@ -7021,6 +7021,14 @@ def make_app(inbox=None, countdowns=None):
             return _muse_disabled_resp()
         return await _muse_fwd_post(request, '/api/muse/reconnect', {}, 28.0)
 
+    async def muse_family_api(request):
+        if not _plg_on('muse'):
+            return _muse_disabled_resp()
+        body, err = await _read_json_body_resp(request)
+        if err is not None:
+            return err
+        return await _muse_fwd_post(request, '/api/muse/family', body, 55.0)
+
     async def muse_card_action_api(request):
         if not _plg_on('muse'):
             return _muse_disabled_resp()
@@ -7031,16 +7039,16 @@ def make_app(inbox=None, countdowns=None):
 
     _muse_card_memo = {'sig': None, 'items': []}
 
-    def _latest_pending_muse_card():
+    def _muse_card_items():
         if not _plg_on('muse'):
-            return None
+            return []
         try:
             inb_env = (os.environ.get('THINKSMART_MUSE_INBOX') or '').strip()
             p = Path(inb_env) if inb_env else Path('/var/lib/thinksmart-muse/inbox.json')
-            if p.is_symlink() or not p.is_file():
+            if p.parent.is_symlink() or p.is_symlink() or not p.is_file():
                 _muse_card_memo['sig'] = None
                 _muse_card_memo['items'] = []
-                return None
+                return []
             st = p.lstat()
             sig = (st.st_ino, st.st_mtime_ns, st.st_size)
             if _muse_card_memo['sig'] != sig:
@@ -7048,22 +7056,65 @@ def make_app(inbox=None, countdowns=None):
                 items = raw.get('items') if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
                 _muse_card_memo['sig'] = sig
                 _muse_card_memo['items'] = items if isinstance(items, list) else []
-            now_s = int(time.time())
-            for it in reversed(_muse_card_memo['items']):
-                if not isinstance(it, dict) or it.get('role') == 'user':
-                    continue
-                card = it.get('card')
-                if not isinstance(card, dict) or not card.get('actions') or card.get('action_taken'):
-                    continue
-                if card.get('dnd_silent'):
-                    continue
-                at = int(it.get('at') or 0)
-                if at and (now_s - at) > 600:
-                    continue
-                return {'id': str(it.get('id') or ''), 'at': at, 'card': card}
-        except Exception:
-            pass
-        return None
+            return _muse_card_memo['items']
+        except (ValueError, OSError):
+            return []
+
+    def _pending_muse_cards():
+        result = []
+        now_s = int(time.time())
+        for it in reversed(_muse_card_items()):
+            if not isinstance(it, dict) or it.get('role') != 'muse':
+                continue
+            card = it.get('card')
+            if not isinstance(card, dict) or card.get('action_taken'):
+                continue
+            # Only a card explicitly approved while the display was lit can
+            # appear during DND. Old silent cards stay in the inbox.
+            if (it.get('silent') or card.get('dnd_silent')) and card.get('silent_popup') is not True:
+                continue
+            if not card.get('actions') and not card.get('popup'):
+                continue
+            at = it.get('at')
+            if type(at) is not int or not 0 <= now_s - at <= 600 or not it.get('id'):
+                continue
+            result.append({'id': str(it['id']), 'at': at, 'card': card})
+            if len(result) == 8:
+                break
+        return result
+
+    def _read_muse_preview(key):
+        # Only a current inbox card can reference a private JPEG. No workspace path is served.
+        for item in _muse_card_items():
+            if not isinstance(item, dict) or item.get('role') != 'muse':
+                continue
+            card = item.get('card')
+            attachment = card.get('attachment') if isinstance(card, dict) else None
+            if isinstance(attachment, dict) and attachment.get('preview') == key:
+                break
+        else:
+            raise FileNotFoundError
+        folder = Path((os.environ.get('THINKSMART_MUSE_INBOX') or '').strip()
+                      or '/var/lib/thinksmart-muse/inbox.json').parent / 'card-previews'
+        if folder.is_symlink() or folder.stat().st_uid != os.geteuid():
+            raise FileNotFoundError
+        fd = os.open(folder / (key + '.jpg'), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as f:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1 or st.st_size > 30720:
+                raise FileNotFoundError
+            return f.read(30720)
+
+    async def get_muse_preview(request):
+        key = request.match_info['key']
+        if not _plg_on('muse') or not re.fullmatch('[a-f0-9]{32}', key):
+            raise web.HTTPNotFound()
+        try:
+            jpeg = _read_muse_preview(key)
+        except OSError:
+            raise web.HTTPNotFound() from None
+        return web.Response(body=jpeg, content_type='image/jpeg',
+                            headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
     async def get_inbox(request):
         inbox.sync_disk()
@@ -7076,10 +7127,11 @@ def make_app(inbox=None, countdowns=None):
         ph_act = str(photo_cmd_box['action']) if ph_on else ''
         ph_fresh = bool(ph_on and ph_seq > 0 and (time.monotonic() - photo_cmd_box['at']) < 15.0)
         tw = await _tutor_wake_token_async()
-        mc = _latest_pending_muse_card()
-        mc_sig = (mc['id'], mc['at']) if isinstance(mc, dict) else None
+        cards = _pending_muse_cards()
+        mc = cards[0] if cards else None
+        mc_sig = tuple((c['id'], c['at']) for c in cards)
         return _memo_resp(request, inbox_memo, (inbox.version, cd_seq, cd_fresh, cd_cseq, cd_cfresh, ph_seq, ph_act, ph_fresh, tw, mc_sig),
-                          lambda: (lambda u: {'count': len(u), 'unread': u[:5], 'cd_open_seq': cd_seq, 'cd_open_fresh': cd_fresh, 'cd_close_seq': cd_cseq, 'cd_close_fresh': cd_cfresh, 'photo_cmd_seq': ph_seq, 'photo_cmd_action': ph_act, 'photo_cmd_fresh': ph_fresh, 'tutor_wake': tw, 'muse_pending_card': mc})(inbox.unread()), 4)
+                          lambda: (lambda u: {'count': len(u), 'unread': u[:5], 'cd_open_seq': cd_seq, 'cd_open_fresh': cd_fresh, 'cd_close_seq': cd_cseq, 'cd_close_fresh': cd_cfresh, 'photo_cmd_seq': ph_seq, 'photo_cmd_action': ph_act, 'photo_cmd_fresh': ph_fresh, 'tutor_wake': tw, 'muse_pending_card': mc, 'muse_pending_cards': cards})(inbox.unread()), 4)
 
     async def post_ack(request):
         body = await body_of(request)
@@ -8202,6 +8254,8 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/apps.json', static_file('apps.json', 'application/json'))
     app.router.add_get('/study_tools.css', static_file('study_tools.css', 'text/css'))
     app.router.add_get('/study_tools.js', static_file('study_tools.js', 'application/javascript'))
+    app.router.add_get('/muse-family.js', static_file('muse-family.js','application/javascript'))
+    app.router.add_post('/api/home/muse/family', muse_family_api)
     app.router.add_get('/gallery.js', static_file('gallery.js', 'application/javascript'))   # 2026-12-17 Claude r84: 画报主题
     app.router.add_get('/buddy.js', static_file('buddy.js', 'application/javascript'))   # 2026-12-17 Claude r85: 小伙伴主题
     app.router.add_get('/qrcode.js', get_qrcode_js)
@@ -8239,6 +8293,7 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_post('/api/home/muse/scene', muse_scene_api)
     app.router.add_post('/api/home/muse/reconnect', muse_reconnect_api)
     app.router.add_post('/api/home/muse/card/action', muse_card_action_api)
+    app.router.add_get('/api/home/muse/preview/{key}', get_muse_preview)
     app.router.add_get('/api/home/inbox', get_inbox)
     app.router.add_post('/api/home/inbox/ack', post_ack)
     app.router.add_get('/api/home/messages', get_messages)
@@ -11397,7 +11452,7 @@ def make_app(inbox=None, countdowns=None):
         '/api/home/config', '/api/home/cities/search', '/api/home/state', '/api/home/weather', '/api/home/weather/detail', '/api/home/alarms',
         '/api/home/countdowns', '/api/home/countdowns/convert', '/api/home/dict', '/api/home/fx', '/api/home/vocab', '/api/home/schedules', '/api/home/worldclock', '/api/home/tide/config', '/api/home/tide/stations', '/api/home/tide/data', '/api/home/checkins',
         '/api/home/photos', '/api/home/photos/prefetch', '/api/home/photos/favorite', '/api/home/photos/hide', '/api/home/photos/settings',
-        '/api/home/muse/card/action',
+        '/api/home/muse/card/action', '/api/home/muse/family',
     ):
         app.router.add_route('OPTIONS', path, preflight)
     return app

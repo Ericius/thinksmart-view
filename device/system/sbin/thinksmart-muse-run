@@ -4,15 +4,86 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 from pathlib import Path
 import sys
+import tempfile
 
 DEFAULT_GUIDE_PATH = Path("/etc/musegadget/device_guide.md")
 EXIT_TRUST_STORE = 78
 
 log = logging.getLogger("musegadget")
+
+
+class ConnectionEvents(logging.Handler):
+    """Observe SDK retries passively. No log text, URLs, names or credentials are retained."""
+
+    def __init__(self, path: Path = Path("/run/musegadget/connection.json")):
+        super().__init__(logging.INFO)
+        self.path = path
+        self.snapshot = {"events": [], "last_online": 0, "retry_at": 0, "wake": ""}
+        self.publish()
+
+    def publish(self):
+        # This directory belongs to the systemd service. Diagnostics are best effort.
+        try:
+            with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False) as f:
+                json.dump(self.snapshot, f)
+            os.replace(f.name, self.path)
+        except OSError:
+            if "f" in locals():
+                try:
+                    os.unlink(f.name)
+                except OSError:
+                    pass
+
+    def emit(self, record):
+        if record.name not in ("musegadget.service", "musegadget.link_client", "musegadget.muse_api"):
+            return
+        # Match the SDK format strings before logging expands arguments.
+        msg = str(record.msg)
+        first = record.args[0] if isinstance(record.args, tuple) and record.args else None
+        status = first if type(first) is int and 100 <= first <= 599 else 0
+        ts = int(record.created)
+        snap = self.snapshot
+        if msg.startswith("reconnecting in ") and type(first) in (int, float):
+            snap["retry_at"] = ts + round(first)
+            self.publish()
+            return
+        if msg == "registered with the Muse":
+            kind = "online"
+            snap.update(last_online=ts, retry_at=0, wake="")
+        elif msg.startswith("could not reach the VM: HTTP") and status in (502, 503, 504):
+            kind = "unreachable"
+        elif msg.startswith("the Muse API didn't let this device wake"):
+            kind = "wake_refused"
+        elif msg.startswith("the Muse API has no wake"):
+            kind, status = "wake_missing", 404
+        elif msg.startswith("the Muse API limited VM wakes"):
+            kind = "wake_limited"
+        elif msg.startswith("asked the Muse API to wake"):
+            kind = "wake_sent"
+        elif msg.startswith("VM wake failed:"):
+            kind = "wake_failed"
+        elif msg.startswith("device token rejected by the API"):
+            kind = "refreshing"
+        elif msg.startswith(("session ended:", "session failed:")):
+            if str(getattr(first, "value", first)) in ("unreachable", "stopped"):
+                return
+            kind = "disconnected"
+        else:
+            return
+        if kind.startswith("wake_"):
+            snap["wake"] = kind
+        events = snap["events"]
+        count = 1
+        if events and (events[-1]["kind"], events[-1]["status"]) == (kind, status):
+            count += events.pop()["count"]
+        events.append(dict(kind=kind, status=status, at=ts, count=count))
+        del events[:-12]
+        self.publish()
 
 
 def load_device_guide(path: Path = DEFAULT_GUIDE_PATH) -> str:
@@ -86,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
             len(guide_text.encode("utf-8")),
         )
         drop_ins = commands.load(config.commands_dir())
+        log.addHandler(ConnectionEvents())
         run_service(
             identity.load_or_create(),
             Executor(account, drop_ins),

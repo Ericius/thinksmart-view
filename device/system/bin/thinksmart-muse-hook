@@ -59,6 +59,7 @@ _HOOK_ROUTES = {
     "/api/muse/hook/home/schedule": "/home/schedule",
     "/api/muse/hook/home/checkin": "/home/checkin",
     "/api/muse/hook/home/brief": "/home/brief",
+    "/api/muse/hook/family": "/family",
     "/api/muse/hook/broadcast": "/broadcast",
     "/api/muse/hook/ops/ssh": "/ops/ssh",
     "/api/muse/hook/ops/lan": "/ops/lan",
@@ -75,6 +76,7 @@ _HOOK_ROUTES = {
     "/api/muse/hook/proxy/clash": "/proxy/clash",
     "/api/muse/hook/music/library": "/music/library",
     "/api/muse/hook/device/sensors": "/device/sensors",
+    "/api/muse/hook/storage": "/storage",
 }
 MAX_INBOX_ITEMS = 50
 MAX_STDIN_BYTES = 65536
@@ -397,6 +399,14 @@ def _cmd_card(params: dict) -> tuple[int, dict]:
         return 1, {"ok": False, "error": "title is required"}
     if not isinstance(body, str) or not body.strip():
         return 1, {"ok": False, "error": "body is required"}
+    if "inbox" in params and type(params["inbox"]) is not bool:
+        return 1, {"ok":False,"error":"inbox must be boolean"}
+    if params.get("inbox"):
+        if params.get("actions") or params.get("url") or params.get("urgent") or params.get("speak"):
+            return 1, {"ok":False,"error":"收件箱使用本机确认按钮和静默展示"}
+        req={k:params[k] for k in ("attachment","attachment_url","attachment_bytes","attachment_sha256","location","revision") if k in params}
+        req.update(action="receive",title=_clean_for_display(title)[:60],body=body[:1200])
+        return _post_hook_endpoint("/api/muse/hook/family",req,timeout=68.0)
     payload: dict[str, object] = {"title": _clean_for_display(title)[:80], "body": _clean_for_display(body)[:1200]}
     for sk, cap in (("metric", 48), ("delta", 48), ("badge", 24), ("tone", 16), ("url", 900), ("url_label", 32)):
         val = params.get(sk)
@@ -413,7 +423,47 @@ def _cmd_card(params: dict) -> tuple[int, dict]:
         if not isinstance(params["actions"], list):
             return 1, {"ok": False, "error": "actions must be an array of button objects"}
         payload["actions"] = params["actions"][:3]
-    return _post_hook_endpoint("/api/muse/hook/card", payload, timeout=8.0)
+    if "popup" in params and not isinstance(params["popup"], bool):
+        return 1, {"ok": False, "error": "popup must be a boolean"}
+    fetch = "attachment_url" in params
+    if not fetch and any(k in params for k in ("attachment_bytes", "attachment_sha256")):
+        return 1, {"ok": False, "error": "attachment_url is required for file verification"}
+    if params.get("popup") or "attachment" in params or fetch:
+        payload["popup"] = True
+        payload.setdefault("speak", False)
+    if "attachment" in params or fetch:
+        request = {"action": "card_fetch" if fetch else "card_preview"}
+        if "attachment" in params:
+            path = params["attachment"]
+            if not isinstance(path, str) or not path.strip():
+                return 1, {"ok": False, "error": "attachment must be a workspace file path"}
+            request["path"] = path
+        if fetch:
+            # Never use the public QR field for a short-lived download URL.
+            link = params["attachment_url"]
+            if (not isinstance(link, str) or not link or "url" in payload
+                    or link in json.dumps(payload, ensure_ascii=False)):
+                return 1, {"ok": False, "error": "下载链接仅可放在 attachment_url"}
+            request["attachment_url"] = link
+            for param, key in (("attachment_bytes", "expected_size"), ("attachment_sha256", "sha256")):
+                if param in params:
+                    request[key] = params[param]
+        for key in ("location", "revision"):
+            if key in params:
+                request[key] = params[key]
+        rc, preview = _cmd_storage(request)
+        if rc:
+            return rc, preview
+        if (not preview.get("path") or ("path" in request and preview["path"] != request["path"])
+                or type(preview.get("size")) is not int):
+            return 1, {"ok": False, "error": "未能核实工作区文件"}
+        payload["attachment"] = {k: preview[k] for k in ("path", "location", "size", "excerpt") if k in preview}
+        if preview.get("jpeg"):
+            payload["preview_jpeg"] = preview["jpeg"]
+    rc, result = _post_hook_endpoint("/api/muse/hook/card", payload, timeout=8.0)
+    if fetch and rc:
+        result.update(saved=True, attachment=payload["attachment"])
+    return rc, result
 
 
 def _cmd_device_status(_params: dict) -> tuple[int, dict]:
@@ -1139,7 +1189,38 @@ def _cmd_device_sensors(params: dict) -> tuple[int, dict]:
     return _post_hook_endpoint("/api/muse/hook/device/sensors", {}, timeout=8.0)
 
 
+def _cmd_family(params: dict) -> tuple[int, dict]:
+    rc, out = _post_hook_endpoint("/api/muse/hook/family", params, timeout=53.0)
+    if rc:
+        # SDK exposes stderr on nonzero exit. Never include query or user data.
+        err = str(out.get("error",""))
+        for token, hint in (("修改","Refresh the task version before retrying."),
+                            ("授权","Check library permissions and selected folder."),
+                            ("request_id","Use a stable unique request_id per change."),
+                            ("权限","Check family permissions on this display.")):
+            if token in err:
+                print(hint,file=sys.stderr)
+                break
+        else:
+            print("Family action failed. Verify task id, version, inputs and storage status.",file=sys.stderr)
+    return rc, out
+
+
+def _cmd_storage(params: dict) -> tuple[int, dict]:
+    timeout = 42.0 if params.get("action") == "card_fetch" else 28.0
+    rc, result = _post_hook_endpoint("/api/muse/hook/storage", params, timeout=timeout)
+    if rc or result.get("location") != "local":
+        return rc, result
+    import thinksmart_muse_storage as storage
+    try:
+        return 0, storage.local(params, result)
+    except storage.StorageError as e:
+        return 1, {"ok": False, "error": str(e)}
+
+
 _SUBCMDS = {
+    "storage": _cmd_storage,
+    "family": _cmd_family,
     "notify": _cmd_notify,
     "broadcast": _cmd_broadcast,
     "alarm": _cmd_alarm,
@@ -1173,6 +1254,28 @@ _SUBCMDS = {
 }
 
 
+def _transfer_error(result: dict) -> str:
+    # The SDK conveys stderr on failure. Keep query strings and private paths out.
+    if result.get("saved"):
+        return "File saved but card failed. Locate it in storage and retry the card by path only."
+    if result.get("permission") or result.get("disabled"):
+        return "Check the display's Muse card and workspace permissions."
+    error = str(result.get("error", ""))
+    for key, hint in (
+        ("已存在", "File exists. Check size or use a new filename."),
+        ("过大", "Check file size and pixel limits."),
+        ("长度", "Check the original byte count. Do not substitute a compressed copy."),
+        ("校验", "Check the SHA-256 digest of the original."),
+        ("下载", "Check the temporary direct HTTPS link, access and expiry."),
+        ("图片", "Check image format and completeness."),
+        ("revision", "Run storage status and verify the destination."),
+        ("进行中", "Storage busy. Wait and check before retrying."),
+    ):
+        if key in error:
+            return hint
+    return "Check the workspace and card status. Do not silently change destination or retry."
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) != 1 or args[0] not in _SUBCMDS:
@@ -1190,6 +1293,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"ok": False, "error": f"invalid stdin JSON: {exc}"}, ensure_ascii=False), flush=True)
             return 1
         rc, out = _SUBCMDS[subcmd](params)
+        if rc and subcmd == "card" and "attachment_url" in params:
+            print(_transfer_error(out), file=sys.stderr)
         print(json.dumps(out, ensure_ascii=False), flush=True)
         return rc
     except Exception as exc:

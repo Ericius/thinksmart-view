@@ -919,9 +919,9 @@ class TestBlankerScreensaver(unittest.TestCase):
             self.assertEqual(bl[0], m.BLANK_BRIGHTNESS)
 
     def test_11_per_style_saver_brightness_rules(self):
-        # 1) classic & flip are locked at 0% (MANUAL_MIN=1400) under both bright ALS auto and manual 80%,
+        # 1) classic, flip & Muse are locked at 0% (MANUAL_MIN=1400) under both bright ALS auto and manual 80%,
         #    never overwrite user_brightness with 1400, and auto screen-off (idle > 0) dims further to 10.
-        for clock_style in ('classic', 'flip'):
+        for clock_style in ('classic', 'flip', 'muse'):
             with tempfile.TemporaryDirectory(dir='/tmp') as td:
                 td_p = pathlib.Path(td)
                 m, bl = _isolated_blanker(td_p, init_bl=3556)
@@ -1210,7 +1210,7 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
         cfg_mod = _load_mod('ts_r45_cfg', _resolve('/opt/thinksmart/client/current/thinksmart_client/config.py', 'device/xiaozhi-client/thinksmart_client/config.py'))
 
         self.assertEqual(cfg_mod.DEFAULTS['screensaver'], {'enabled': True, 'minutes': 2, 'style': 'flip', 'night_skip': True})
-        self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'photo', 'black'))
+        self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'photo', 'muse', 'black'))
         s = dev_mod.normalize_screensaver(None, {'style': 'classic', 'minutes': 5, 'night_skip': False})
         self.assertEqual(s, {'enabled': True, 'minutes': 5, 'style': 'classic', 'night_skip': False})
         s_ph = dev_mod.normalize_screensaver(None, {'style': 'photo'})

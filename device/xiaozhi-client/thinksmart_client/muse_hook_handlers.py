@@ -9,6 +9,7 @@ All endpoints run inside `thinksmart-client` (`ubuntu`) and enforce:
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 from datetime import datetime, timedelta
 import inspect
@@ -18,6 +19,7 @@ import math
 import os
 from pathlib import Path
 import re
+import secrets
 import sys
 import tempfile
 import time
@@ -1043,6 +1045,45 @@ async def run_device_scene(
         return web.json_response({'ok': True, 'scene': 'normal', 'notes': notes, 'message': '已切换为正常模式：' + '、'.join(notes)})
 
 
+def _card_screen_on(client, dnd: dict) -> bool:
+    """Check at receipt. A lit clock can be in night mode without being blank."""
+    phase = getattr(client, 'screen_phase', 'awake')
+    if phase not in ('awake', 'saver'):
+        return False
+    snapshot = getattr(getattr(client, 'display', None), 'snapshot', None)
+    if callable(snapshot):
+        try:
+            return snapshot().get('screen_on') is True
+        except Exception:
+            return False
+    return not dnd.get('screen_sleeping') and not getattr(client, 'screen_night', False)
+
+
+def _save_card_preview(encoded: str) -> str:
+    """Bound the private thumbnail cache independently of the user's workspace originals."""
+    if not isinstance(encoded, str) or len(encoded) > 40960:
+        raise ValueError('invalid image size')
+    jpeg = base64.b64decode(encoded, validate=True)
+    if not jpeg.startswith(b'\xff\xd8\xff') or not jpeg.endswith(b'\xff\xd9'):
+        raise ValueError('invalid image')
+    folder = muse_api.inbox_path().parent / 'card-previews'
+    if folder.parent.is_symlink():
+        raise OSError('invalid parent')
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if folder.is_symlink() or not folder.is_dir() or folder.stat().st_uid != os.geteuid():
+        raise OSError('invalid folder')
+    key = secrets.token_hex(16)
+    target = folder / (key + '.jpg')
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(jpeg)
+    with contextlib.suppress(OSError):
+        files = [p for p in folder.iterdir() if re.fullmatch(r'[a-f0-9]{32}\.jpg', p.name)]
+        for old in sorted(files, key=lambda p: p.lstat().st_mtime_ns, reverse=True)[muse_api.MAX_INBOX_ITEMS:]:
+            old.unlink(missing_ok=True)
+    return key
+
+
 def register_hook_routes(
     hook: web.Application,
     client,
@@ -1050,8 +1091,8 @@ def register_hook_routes(
     get_plugins: Callable[[], object],
     get_policy: Callable[[], object],
     create_alarm_fn,
-) -> None:
-    """Attach all Unix-socket Muse reverse-control endpoints onto `hook`."""
+):
+    """Attach Unix-socket commands and return the per-device family scheduler."""
     say_tasks: set[asyncio.Task] = set()
     _sess_box: dict[str, aiohttp.ClientSession | None] = {'sess': None}
 
@@ -1469,13 +1510,17 @@ def register_hook_routes(
         body, err = await _req_json_dict(request, required=True)
         if err is not None:
             return err
+        return await present_card(body)
+
+    async def present_card(body):
         raw_title = body.get('title')
         raw_body = body.get('body')
         if not isinstance(raw_title, str) or not raw_title.strip():
             return web.json_response({'ok': False, 'error': '缺少卡片标题 title'}, status=400)
         if not isinstance(raw_body, str) or not raw_body.strip():
             return web.json_response({'ok': False, 'error': '缺少卡片正文 body'}, status=400)
-        speak, s_err = _opt_bool_strict(body, 'speak', True)
+        popup = body.get('popup') is True or 'attachment' in body
+        speak, s_err = _opt_bool_strict(body, 'speak', not popup)
         if s_err:
             return web.json_response({'ok': False, 'error': s_err}, status=400)
         urgent, u_err = _opt_bool_strict(body, 'urgent', False)
@@ -1486,10 +1531,33 @@ def register_hook_routes(
         card = pol.sanitize_card(body) if (pol is not None and callable(getattr(pol, 'sanitize_card', None))) else None
         if card is None:
             return web.json_response({'ok': False, 'error': '情报卡片内容无效'}, status=400)
-        dnd = _eval_dnd(urgent=urgent)
-        is_silent = bool(dnd.get('silent'))
+        # Receipt and preview IDs are assigned locally, never supplied by the sender.
+        card.pop('action_taken', None)
+        if 'attachment' in body:
+            err_resp = _require_perm('storage_read')
+            if err_resp is not None:
+                return err_resp
+            attachment = card.get('attachment')
+            if not attachment:
+                return web.json_response({'ok': False, 'error': '附件信息无效'}, status=400)
+            attachment.pop('preview', None)
+            if 'preview_jpeg' in body:
+                try:
+                    attachment['preview'] = await asyncio.to_thread(_save_card_preview, body['preview_jpeg'])
+                except (ValueError, OSError):
+                    return web.json_response({'ok': False, 'error': '图片预览保存失败'}, status=400)
+        # Decide sound, visibility and wake separately. Never let a sender opt in
+        # an old or screen-off card to a later popup, including via urgent=True.
+        card.pop('silent_popup', None)
+        interactive = popup or bool(card.get('actions'))
+        dnd = _eval_dnd(urgent=urgent and not interactive)
+        screen_off = interactive and not _card_screen_on(client, dnd)
+        is_silent = bool(dnd.get('silent')) or screen_off
         card['urgent'] = urgent
         card['dnd_silent'] = is_silent
+        if (interactive and is_silent and not screen_off and dnd.get('in_window')
+                and not dnd.get('quiet_scene') and not dnd.get('goodnight_scene')):
+            card['silent_popup'] = True
 
         line_parts = [str(card.get('title') or '').strip()]
         metric = str(card.get('metric') or '').strip()
@@ -1505,7 +1573,13 @@ def register_hook_routes(
         display_text = '\n'.join(p for p in line_parts if p)
 
         saved = await _log_inbox(display_text, 'card', silent=is_silent, urgent=urgent, card=card)
-        if not is_silent or dnd.get('urgent_override'):
+        if popup and not saved:
+            return web.json_response({'ok': False, 'error': '卡片未保存，请检查本机空间'}, status=503)
+        show_popup = bool(saved and interactive and (not is_silent or card.get('silent_popup')))
+        if show_popup:
+            with contextlib.suppress(Exception):
+                client.events.publish('muse_card', {'id': saved.get('id', '')})
+        if not is_silent:
             scr = getattr(client, 'screen', None)
             if scr is not None and callable(getattr(scr, 'poke', None)):
                 with contextlib.suppress(Exception):
@@ -1529,7 +1603,8 @@ def register_hook_routes(
             'id': (saved or {}).get('id', ''),
             'spoken': spoken,
             'silent': is_silent,
-            'reason': dnd.get('reason', 'daytime'),
+            'popup_queued': show_popup,
+            'reason': 'screen_off' if screen_off else dnd.get('reason', 'daytime'),
             'card': card,
         }
         if url_dropped:
@@ -1693,8 +1768,10 @@ def register_hook_routes(
                 if not isinstance(body['screensaver'], str) or not body['screensaver'].strip():
                     raise ValueError('screensaver 必须是非空字符串')
                 saver = body['screensaver'].strip().lower()
-                if saver not in ('flip', 'classic', 'photo', 'black', 'wake', 'off'):
-                    raise ValueError('screensaver 必须是 flip / classic / photo / black / wake')
+                if saver == 'muse' and str(getattr(client, 'screen_phase', '')).lower() == 'blank':
+                    raise ValueError('息屏期间不预览 Muse 桌面')
+                if saver not in ('flip', 'classic', 'photo', 'muse', 'black', 'wake', 'off'):
+                    raise ValueError('screensaver 必须是 flip / classic / photo / muse / black / wake')
 
             if power is None and saver is None and theme is None and bri_level is None and bri_chg is None and auto_bri is None and vol_target is None and al_vol_target is None:
                 raise ValueError('请至少提供一项有效控制参数')
@@ -2305,6 +2382,9 @@ def register_hook_routes(
         if err is not None:
             return err
 
+        return await collect_family_brief(body)
+
+    async def collect_family_brief(body):
         raw_secs = body.get('sections') if body else None
         if raw_secs is None:
             want = set(_BRIEF_ALL_SECTIONS)
@@ -4226,6 +4306,61 @@ def register_hook_routes(
         )
         return web.json_response({'ok': True, 'data': data})
 
+    async def hook_storage(request):
+        err_resp = _require_perm('storage_read')
+        if err_resp is not None:
+            return err_resp
+        if not callable(getattr(get_policy(), 'is_allowed', None)):
+            return web.json_response({'ok': False, 'error': '存储权限未就绪'}, status=503)
+        data, err_resp = await _req_json_dict(request, required=False)
+        if err_resp is not None:
+            return err_resp
+        import thinksmart_muse_storage as storage
+        action = data.get('action', 'status')
+        if isinstance(action, str) and action in storage.WRITE:
+            err_resp = _require_perm('storage_write')
+            if err_resp is not None:
+                return err_resp
+        if action == 'card_fetch':
+            err_resp = _require_perm('notify_card')
+            if err_resp is not None:
+                return err_resp
+        try:
+            out = await asyncio.to_thread(storage.dispatch, data)
+            return web.json_response({'ok': True, **out})
+        except storage.StorageError as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        except (OSError, ValueError):
+            return web.json_response({'ok': False, 'error': '无法读取存储配置'}, status=503)
+
+    from .muse_family import FamilyRuntime
+
+    async def family_monitor():
+        if not _plg_on('monitor') or not _perm_allowed('monitor_read'):
+            return ''
+        status, snapshot = await _local_http(_monitor_base(), '/api/state', timeout_s=3)
+        if status != 200:
+            return '服务器监控暂不可用'
+        code, result = _muse_ops().format_monitor_nodes(snapshot, action='offline')
+        if code != 200:
+            return ''
+        if not result.get('connected'):
+            return '服务器监控暂时离线'
+        count = result.get('matched_count',0)
+        return f'服务器 · {count} 台离线或负载偏高' if count else ''
+
+    runtime = FamilyRuntime(client, lambda: _plg_on('muse'),
+                            lambda k: callable(getattr(get_policy(),'is_allowed',None)) and _perm_allowed(k),
+                            collect_family_brief, present_card, family_monitor)
+
+    async def hook_family(request):
+        data, err = await _req_json_dict(request)
+        if err is not None:
+            return err
+        return await runtime.handle(data)
+
+    hook.router.add_post('/family', hook_family)
+    hook.router.add_post('/storage', hook_storage)
     hook.router.add_post('/say', hook_say)
     hook.router.add_post('/alarm', hook_alarm)
     hook.router.add_post('/card', hook_card)
@@ -4255,6 +4390,7 @@ def register_hook_routes(
     hook.router.add_post('/proxy/clash', hook_proxy_clash)
     hook.router.add_post('/music/library', hook_music_library)
     hook.router.add_post('/device/sensors', hook_device_sensors)
+    return runtime
 
 
 async def execute_card_action(
@@ -4282,6 +4418,8 @@ async def execute_card_action(
         if act is None:
             return 404, {'ok': False, 'card_missing': True, 'error': '未找到对应的卡片按钮'}
 
+        if re.fullmatch(r'mi_(?:task|remind|save)_[0-9a-f]{16}',aid):
+            return 409, {'ok': False, 'error': '请打开家庭助手的收件箱核对后操作'}
         label = str(act.get('label') or aid)
         ok_exec = True
         fail_status = 502

@@ -73,7 +73,7 @@ class PolicyAndNightDndTests(unittest.TestCase):
         self.pol.invalidate_cache()
 
     def test_01_defaults_save_atomic_0600_and_validation(self):
-        self.assertEqual(len(self.pol.PERMISSION_SPECS), 22)
+        self.assertEqual(len(self.pol.PERMISSION_SPECS), 24)
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / 'sub' / 'muse_policy.json'
             snap = self.pol.public_snapshot(p)
@@ -219,6 +219,8 @@ class CommandsDescriptorContractTests(unittest.TestCase):
             'thinksmart.ops.ssh.json',
             'thinksmart.photo.control.json',
             'thinksmart.proxy.clash.json',
+            'thinksmart.family.json',
+            'thinksmart.storage.json',
             'thinksmart.sys.diag.json',
             'thinksmart.time.json',
             'thinksmart.tutor.history.json',
@@ -629,7 +631,7 @@ class HookAppAndAdminEndToEndTests(unittest.TestCase):
                             self.assertEqual(mp_r.status, 200)
                             self.assertEqual(
                                 dispatch_mock.call_args.args,
-                                ('self.music.play', {'query': '雨声', 'sleep_minutes': 30, 'sleep_until': '23:30'}),
+                                ('self.music.play', {'query': '雨声', 'allow_open_ui': True, 'sleep_minutes': 30, 'sleep_until': '23:30'}),
                             )
                             self.assertEqual((await cli.post('/device/music', json={'action': 'play', 'query': '雨声', 'minutes': True})).status, 400)
                             self.assertEqual((await cli.post('/device/music', json={'action': 'ambient', 'preset': 'rain', 'layer_gain': 2.0})).status, 400)
@@ -834,7 +836,7 @@ class HookAppAndAdminEndToEndTests(unittest.TestCase):
                             self.assertEqual(st.status, 200)
                             sj = await st.json()
                             self.assertIn('policy', sj)
-                            self.assertEqual(len(sj['policy']['permission_specs']), 22)
+                            self.assertEqual(len(sj['policy']['permission_specs']), 24)
 
                             bad_cfg = await cli.post('/admin/api/muse/config', json={'night_dnd': {'start_hour': 99}}, headers=hdr)
                             self.assertEqual(bad_cfg.status, 400)

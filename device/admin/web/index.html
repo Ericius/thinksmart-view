@@ -730,6 +730,22 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .muse-fold > summary::after { content: '展开 ▾'; font-size: 12px; color: var(--muted); font-weight: 400; margin-left: auto; }
 .muse-fold[open] > summary::after { content: '收起 ▴'; }
 .muse-fold-body { margin-top: 10px; }
+#museSec-family .mf-times, #museSec-family .mf-options {display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:12px 0}
+#museSec-family .mf-times label, #museSec-family .mf-options label {display:flex;align-items:center;min-height:42px;gap:8px;padding:8px 12px;border-radius:12px;background:var(--surface-2)}
+#museSec-family input[type=checkbox] {accent-color:var(--accent);width:18px;height:18px;margin:0}
+#museSec-family .mf-times label {white-space:nowrap}
+#museSec-family input[type=time] {width:126px;min-width:96px;max-width:150px}
+#museSec-family #mfaMode {min-height:46px;border-radius:14px;padding:8px 12px;font-size:16px}
+#museSec-family .note {line-height:1.65}
+#museSec-storage .ms-path { overflow-wrap:anywhere; font-size:14px; line-height:1.6; }
+#museSec-storage .ms-meter { height:7px; border-radius:8px; background:var(--surface-2); overflow:hidden; }
+#museSec-storage .ms-meter i { display:block; height:100%; background:var(--accent); border-radius:8px; }
+#msForm { border:0; padding:0; min-width:0; margin:16px 0 0; }
+#msForm legend { font-weight:700; font-size:15px; padding:0; }
+#msForm p { line-height:1.6; }
+#msForm .cfg-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+#msConfirm { background:var(--warn-soft); color:var(--warn-ink); }
+@media (max-width:620px) { #msForm .cfg-grid { grid-template-columns:1fr; } }
 #museSubTabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 #museSubTabs::-webkit-scrollbar { display: none; }
 #museSubTabs .extra-sub { flex: 1 0 auto; white-space: nowrap; }
@@ -784,6 +800,10 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .muse-scene-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
 .muse-scene-tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--surface); color: var(--muted); border: 1px solid var(--edge); }
 .muse-scene-card.on .muse-scene-tag { background: rgba(255, 255, 255, .14); border-color: transparent; color: var(--acc-ink); }
+#museDiagnostics { margin-bottom: 12px; }
+#museDiagnostics summary { cursor: pointer; padding: 8px 0; }
+#museDiagHistory > div { display: flex; gap: 12px; justify-content: space-between; padding: 5px 0; }
+#museDiagHistory time { white-space: nowrap; }
 .muse-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
 @media (max-width: 640px) { .muse-steps { grid-template-columns: minmax(0, 1fr); } }
 .muse-step { padding: 12px 14px; border-radius: 14px; border: 1px solid var(--edge); background: var(--surface); display: flex; flex-direction: column; gap: 3px; }
@@ -1317,6 +1337,8 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
             <button type="button" class="extra-sub on" data-msub="overview" role="tab" aria-selected="true">总览与场景</button>
             <button type="button" class="extra-sub" data-msub="inbox" role="tab" aria-selected="false">消息与记录<b id="museInboxBadge"></b></button>
             <button type="button" class="extra-sub" data-msub="policy" role="tab" aria-selected="false">权限与勿扰</button>
+            <button type="button" class="extra-sub" data-msub="family" role="tab" aria-selected="false">家庭助手</button>
+            <button type="button" class="extra-sub" data-msub="storage" role="tab" aria-selected="false">存储空间</button>
             <button type="button" class="extra-sub" data-msub="ops" role="tab" aria-selected="false">密钥与白名单<b id="museOpsBadge"></b></button>
             <button type="button" class="extra-sub" data-msub="connect" role="tab" aria-selected="false">连接与配对</button>
           </div>
@@ -1349,7 +1371,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               </button>
               <button type="button" class="muse-kpi" id="museKpiPolicyTile" data-muse-jump="policy">
                 <span class="muse-kpi-k">权限与勿扰<i></i></span>
-                <strong class="muse-kpi-v" id="museKpiPolicy">22/22 已授权</strong>
+                <strong class="muse-kpi-v" id="museKpiPolicy">24/24 已授权</strong>
                 <span class="muse-kpi-s" id="museKpiPolicySub">日间正常播报</span>
               </button>
             </div>
@@ -1421,12 +1443,12 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
             </div>
           </div>
 
-          <!-- 2.5.3 权限、勿扰与主动汇报（按场景分组管理全部 22 项权限） -->
+          <!-- 2.5.3 权限、勿扰与主动汇报（按场景分组管理全部 24 项权限） -->
           <div class="muse-sec" id="museSec-policy" hidden>
             <div class="card">
               <div class="card-hd">
                 <div>
-                  <h2>反向控制权限（云端 → 设备 · 22 项）</h2>
+                  <h2>反向控制权限（云端 → 设备 · 24 项）</h2>
                   <p class="muted small" style="margin:4px 0 0">按常用场景分组；勾完点底栏「保存策略设置」实时生效</p>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto">
@@ -1454,7 +1476,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                 <div class="muse-perm-grp">
                   <div class="muse-perm-grp-hd">
                     <h3>二、家庭生活与学习</h3>
-                    <span class="muse-perm-grp-cnt">闹钟、留言课表、相框天气与讲题（6 项）</span>
+                    <span class="muse-perm-grp-cnt">闹钟、家庭日常、相框、天气、讲题与文件（8 项）</span>
                   </div>
                   <div class="muse-perm-grid">
                     <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_alarms" checked><div><strong>闹钟与定时提醒</strong><span>查看、创建、删除或停止闹钟提醒</span></div></label>
@@ -1462,6 +1484,8 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                     <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_home_write" checked><div><strong>管理家庭日常</strong><span>管理留言、课表调课、打卡与倒数日</span></div></label>
                     <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_photo_control" checked><div><strong>电子相框控制</strong><span>切相册、调展示模式并触发 NAS 照片同步</span></div></label>
                     <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_env_read" checked><div><strong>潮汐与深度天气</strong><span>只读查逐小时/多日天气、AQI 与高低潮窗口</span></div></label>
+                    <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_storage_read" checked><div><strong>浏览工作区</strong><span>查看容量、查找和读取本机及已授权 NAS 的文件</span></div></label>
+                    <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_storage_write" checked><div><strong>管理工作区文件</strong><span>新建、覆盖、移动和删除文件与子目录，需开启浏览权限</span></div></label>
                     <label class="chk-card muse-perm-card"><input type="checkbox" id="musePerm_tutor_read" checked><div><strong>拍照讲题与错题本</strong><span>只读查孩子讲题历史、步骤与错题薄弱项</span></div></label>
                   </div>
                 </div>
@@ -1574,6 +1598,101 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                 <button class="btn sm" type="button" id="btnMuseResetPolicy" hidden>放弃修改</button>
                 <button class="btn solid sm" type="button" id="btnMuseSavePolicy"><svg class="i s"><use href="#i-check"/></svg>保存策略设置</button>
               </div>
+            </div>
+          </div>
+
+          <div class="muse-sec" id="museSec-family" hidden>
+            <div class="card">
+              <div class="card-hd"><h2>家庭简报</h2><span class="pill">本屏当地时间</span></div>
+              <div class="mf-times">
+                <label><input type="checkbox" id="mfaMorningOn"> 晨报 <input class="inp" type="time" id="mfaMorning" value="08:00"></label>
+                <label><input type="checkbox" id="mfaEveningOn"> 晚报 <input class="inp" type="time" id="mfaEvening" value="21:00"></label>
+              </div>
+              <div class="mf-options" id="mfaSections"></div>
+              <label class="field" id="mfaFeedRow" hidden>自选资讯 · 公开的 HTTPS RSS 或 Atom 直链
+                <input id="mfaFeed" class="inp" type="url" maxlength="800" autocomplete="off" placeholder="https://example.org/feed.xml"></label>
+              <div class="mf-options">
+                <label><input type="checkbox" id="mfaSpeak"> 非勿扰时朗读简报</label>
+                <label><input type="checkbox" id="mfaPhone"> 简报推送到手机 Muse</label>
+                <label><input type="checkbox" id="mfaReport"> 任务进度回传手机</label>
+              </div>
+              <p class="note">默认静默。夜间勿扰且亮屏时只弹窗，息屏只收件。手机推送会将所选内容发送至 Muse。任务进度保存在本机，联网后只补发最新状态。</p>
+            </div>
+            <div class="card">
+              <div class="card-hd"><h2>私人知识库</h2><span id="mfaSource" class="pill">读取中</span></div>
+              <div class="mf-options"><label><input type="checkbox" id="mfaLibrary"> 在本屏建立索引</label></div>
+              <label class="field" for="mfaMode">知识库位置
+                <select class="inp" id="mfaMode">
+                  <option value="auto">自动 · 优先 NAS</option>
+                  <option value="local">仅本机</option>
+                  <option value="nas">仅 NAS</option>
+                </select>
+              </label>
+              <p class="note" id="mfaHint"></p>
+              <label class="field">所选位置内的已有子目录
+                <input class="inp" id="mfaFolder" value="知识库" maxlength="160" autocomplete="off" placeholder="知识库/学校通知"></label>
+              <div class="mf-options"><label><input type="checkbox" id="mfaCloud"> 允许手机 Muse 检索并获取资料摘录</label></div>
+              <p class="note">选择目录后，屏幕前的家人可搜索其中的文字版 PDF、TXT、MD、CSV 和 LOG。每 15 分钟检查变化，最多 100 份、每份 8 MiB，索引正文合计约 2 MB。关闭索引会清除本机摘录并保留原件。此设置不改变已有工作区文件权限。</p>
+              <p id="mfaStatus" class="muted small" role="status"></p>
+              <p id="mfaSkipped" class="muted small" style="word-break:break-word"></p>
+              <div class="mf-options">
+                <button type="button" class="btn solid" id="mfaSave" disabled>保存家庭助手设置</button>
+                <button type="button" class="btn" id="mfaRefresh" disabled>更新索引</button>
+                <button type="button" class="btn" id="mfaReload">重新读取</button>
+              </div>
+              <div class="test-msg" id="mfaResult" role="status"></div>
+            </div>
+          </div>
+          <div class="muse-sec" id="museSec-storage" hidden>
+            <div class="card">
+              <div class="card-hd">
+                <h2>本机工作区</h2>
+                <span class="pill" id="msLocalBadge">本机</span>
+              </div>
+              <p id="msLocalUsage" class="muted small">正在读取设备容量…</p>
+              <div class="ms-meter" id="msLocalMeter" hidden><i></i></div>
+              <div class="note" id="msScope">每台设备独立设置。变更默认位置只影响之后的保存，已有文件不会迁移。</div>
+            </div>
+            <div class="card">
+              <div class="card-hd">
+                <h2>NAS 文件夹</h2>
+                <span class="pill" id="msNasBadge">可选</span>
+              </div>
+              <p id="msTarget" class="ms-path">正在读取本机设置…</p>
+              <div id="msBound" hidden>
+                <p id="msNasUsage" class="muted small"></p>
+                <div class="act-bar">
+                  <button class="btn sm tint" type="button" id="msRefresh">检查连接与容量</button>
+                  <button class="btn sm" type="button" id="msDefault">改回本机保存</button>
+                  <button class="btn sm bad" type="button" id="msRevoke">解除授权</button>
+                </div>
+              </div>
+              <div class="act-bar">
+                <button class="btn sm solid" type="button" id="msEdit" disabled>添加 NAS 文件夹</button>
+              </div>
+              <fieldset id="msForm" hidden>
+                <legend>连接这台设备所在局域网的 SMB 共享</legend>
+                <p class="muted small">建议用仅能访问此文件夹的专用账号，开启 NAS 快照或回收站。请通过可信网络的 HTTPS 管理页面填写。</p>
+                <div class="cfg-grid">
+                  <label class="field">NAS 地址<input class="inp" id="msHost" autocomplete="off" spellcheck="false" placeholder="局域网 IP 或主机名"></label>
+                  <label class="field">SMB 端口<input class="inp" id="msPort" type="number" min="1" max="65535" value="445"></label>
+                  <label class="field">共享名<input class="inp" id="msShare" placeholder="例如 muse" autocomplete="off" spellcheck="false"></label>
+                  <label class="field">共享内的文件夹<input class="inp" id="msFolder" placeholder="例如 资料/助手，留空授权整个共享" autocomplete="off" spellcheck="false"></label>
+                  <label class="field">专用账号<input class="inp" id="msUsername" autocomplete="off" spellcheck="false"></label>
+                  <label class="field">密码<input class="inp" id="msPassword" type="password" autocomplete="new-password"></label>
+                </div>
+                <p class="muted small">测试会新建随机子目录，检查读写、覆盖、改名、移动和删除，再清理测试内容。原设置在授权前保持不变。</p>
+                <div class="act-bar">
+                  <button class="btn sm solid" type="button" id="msTest">测试权限</button>
+                  <button class="btn sm" type="button" id="msCancel">取消</button>
+                </div>
+                <div class="note" id="msConfirm" hidden>
+                  <strong id="msConfirmPath" class="ms-path"></strong>
+                  <p>Muse 可以读取、覆盖或删除这个文件夹内已有和今后新增的所有内容。处理文件时，所需内容可能发送给 Muse 云端。</p>
+                  <button class="btn sm solid" type="button" id="msGrant">授权并设为默认</button>
+                </div>
+              </fieldset>
+              <div id="msResult" class="test-msg" role="status" aria-live="polite"></div>
             </div>
           </div>
 
@@ -1756,7 +1875,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                 </div>
               </div>
               <details class="muse-fold" id="museOpsSwDetails">
-                <summary>展开 16 项扩展能力独立开关（SSH / 局域网 / 摄像头 / 麦克风 / 代理 / 曲库等）</summary>
+                <summary>展开 18 项扩展能力独立开关（SSH / 局域网 / 摄像头 / 麦克风 / 代理 / 曲库等）</summary>
                 <div class="muse-fold-body">
                   <div class="muse-ops-sw-grid" id="museOpsSwGrid" style="margin-top:0">
                     <div class="muse-ops-sw-item" data-mops-card="ops_ssh_read">
@@ -1819,6 +1938,14 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                       <div class="muse-ops-sw-info"><strong>全曲库搜索与精准点播</strong><span>搜索并点播 QQ 音乐、本机歌曲、U 盘、NAS 私有曲库（Subsonic）与电台</span></div>
                       <button type="button" class="plg-sw" data-mops-sw="music_library" role="switch" aria-checked="false" aria-label="全曲库搜索与精准点播开关" disabled></button>
                     </div>
+                    <div class="muse-ops-sw-item" data-mops-card="storage_read">
+                      <div class="muse-ops-sw-info"><strong>浏览工作区</strong><span>查找和读取工作区文件</span></div>
+                      <button type="button" class="plg-sw" data-mops-sw="storage_read" role="switch" aria-checked="false" aria-label="浏览工作区开关" disabled></button>
+                    </div>
+                    <div class="muse-ops-sw-item" data-mops-card="storage_write">
+                      <div class="muse-ops-sw-info"><strong>管理工作区文件</strong><span>新建、覆盖、移动和删除工作区文件</span></div>
+                      <button type="button" class="plg-sw" data-mops-sw="storage_write" role="switch" aria-checked="false" aria-label="管理工作区文件开关" disabled></button>
+                    </div>
                     <div class="muse-ops-sw-item" data-mops-card="sensors_read">
                       <div class="muse-ops-sw-info"><strong>环境光 Lux 与屏幕姿态传感</strong><span>只读获取桌面光照度、横竖屏重力方向、机身温度与镜头盖开关态</span></div>
                       <button type="button" class="plg-sw" data-mops-sw="sensors_read" role="switch" aria-checked="false" aria-label="环境光与屏幕姿态传感开关" disabled></button>
@@ -1860,6 +1987,23 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <div class="ota-bar ic-anim" id="museTabMiniBarWrap" hidden><i id="museTabMiniBar" style="width:0%"></i></div>
               <div class="act-bar">
                 <button class="btn solid sm" type="button" id="btnMuseGoInstallCenter">前往「维护与更新」安装 Muse SDK →</button>
+              </div>
+            </div>
+
+            <div class="card" id="museDiagnostics" hidden>
+              <div class="card-hd">
+                <h2>连接诊断</h2>
+                <span class="pill" id="museDiagState" role="status"></span>
+              </div>
+              <p id="museDiagHint" class="small"></p>
+              <div class="muted small" id="museDiagMeta"></div>
+              <details class="small" id="museDiagEvents" hidden>
+                <summary>最近的连接记录</summary>
+                <div id="museDiagHistory"></div>
+              </details>
+              <div class="act-bar">
+                <button class="btn sm" type="button" id="btnMuseDiagRefresh">刷新状态</button>
+                <button class="btn sm" type="button" id="btnMuseDiagSdk">检查 SDK 版本</button>
               </div>
             </div>
 
@@ -4600,6 +4744,8 @@ function enterView(id) {
     setTestMsg('resMuseProTest', '', '');
     setTestMsg('resMuseOpsSw', '', '');
     _museConnPollTries = 0;
+    if (cfgUi.museSub === 'family') mfaRequest();
+    if (cfgUi.museSub === 'storage') msRequest('status');
     loadMuse(!!_museData);
   }
   if (id === 'songs') { loadSongs(); loadNowPlaying(); }
@@ -4611,6 +4757,7 @@ function enterView(id) {
 function leaveView(id) {
   if (VIEWS.find(v => v.id === id).src) leaveFrame(id);
   if (id === 'muse') {
+    msClear();
     stopMusePoll();
     clearMuseReconnTimers();
     if ($('museSdkToken')) { $('museSdkToken').value = ''; $('museSdkToken').type = 'password'; }
@@ -6132,7 +6279,8 @@ const LLM_SUBS = ['model', 'memory', 'tutor', 'history'];
 const VOICE_SUBS = ['tts', 'asr', 'wake', 'failover'];
 const APIS_SUBS = ['weather', 'search', 'news', 'skills'];
 const EXTRA_SUBS = ['device', 'music', 'system', 'security'];
-const MUSE_SUBS = ['overview', 'inbox', 'policy', 'ops', 'connect'];
+let msState = null, msTested = null, msPending = false;
+const MUSE_SUBS = ['overview', 'inbox', 'policy', 'family', 'storage', 'ops', 'connect'];
 let cfgState = null;
 const cfgUi = {
   tab: 'llm',
@@ -6378,6 +6526,81 @@ $('extraSubTabs')?.addEventListener('click', e => {
   if (b && b.dataset.esub !== cfgUi.extraSub) switchExtraSub(b.dataset.esub);
 });
 
+let mfaData = null, mfaBusy = false;
+const mfaSectionNames = {tasks:'动态任务', weather:'天气与出门建议', alarms:'闹钟', schedules:'课表', checkins:'打卡', countdowns:'倒数日', messages:'未读留言数', health:'服务器异常', news:'自选资讯'};
+const mfaFields = {morning:'Morning', evening:'Evening', morning_on:'MorningOn', evening_on:'EveningOn',
+  speak:'Speak', phone:'Phone', report:'Report', library:'Library', library_mode:'Mode', cloud:'Cloud', folder:'Folder', news_url:'Feed'};
+$('mfaSections').innerHTML = Object.entries(mfaSectionNames).map(([key,label]) =>
+  '<label><input type="checkbox" value="'+key+'"> '+label+'</label>').join('');
+const mfaChecks = Array.from($('mfaSections').querySelectorAll('input'));
+function mfaLocation(){
+  const mode=$('mfaMode').value;
+  return mode==='nas' || (mode==='auto' && mfaData?.nas_revision)?'nas':'local';
+}
+function mfaSync(){
+  $('mfaFeedRow').hidden = !mfaChecks.some(c=>c.value==='news' && c.checked);
+  const enabled=$('mfaLibrary').checked, nas=!!mfaData?.nas_revision, mode=$('mfaMode');
+  const target=mfaLocation(), current=mfaData?.settings;
+  const option=mode.querySelector('[value=nas]');
+  option.disabled=!nas;
+  option.textContent=nas?'仅 NAS':'仅 NAS（请先授权）';
+  mode.disabled=!mfaData || mfaBusy;
+  const unavailable=target==='nas' && !nas;
+  const changed=!!current && (target!==mfaData.source || $('mfaFolder').value.trim()!==current.folder);
+  $('mfaSource').textContent=unavailable?'未授权 NAS':(changed?'将用':'')+(target==='nas'?'本屏 NAS':'本机工作区');
+  $('mfaHint').textContent=(mode.value==='auto'?'有 NAS 授权时优先用 NAS，没有授权时用本机。':'')+
+    (target==='nas'?'NAS 临时离线时保留原位置。':'')+'只切换资料来源，不移动文件，也不改变其他文件的默认位置。'+
+    (changed && current.library?'切换后重新建索引，手机检索摘录需重新开启。':'');
+  $('mfaFolder').disabled = !enabled;
+  $('mfaCloud').disabled = !enabled || (changed && !!current?.library);
+  if ($('mfaCloud').disabled) $('mfaCloud').checked=false;
+  $('mfaSave').disabled = !mfaData || mfaBusy || (enabled && unavailable);
+  $('mfaRefresh').disabled = !current?.library || !enabled || mfaBusy || changed;
+  $('mfaStatus').hidden=$('mfaSkipped').hidden=changed;
+}
+async function mfaRequest(action='status') {
+  if (mfaBusy) return;
+  const auth = _authGen, body = {action};
+  if (action==='save') {
+    if (!mfaData) return;
+    const settings = {sections:mfaChecks.filter(c=>c.checked).map(c=>c.value)};
+    for (const [k,id] of Object.entries(mfaFields)) {
+      const el = $('mfa'+id);
+      settings[k] = el.type==='checkbox'? el.checked : el.value.trim();
+    }
+    if (!settings.sections.length) return setTestMsg('mfaResult','请至少选择一个栏目','bad');
+    body.settings=settings;
+    body.source=mfaLocation(); body.revision=body.source==='nas'?mfaData.nas_revision:'local';
+  }
+  mfaBusy=true; mfaSync();
+  setTestMsg('mfaResult','正在读取…','');
+  try {
+    const r = await api('api/muse/family',action==='status'?{noEtag:true}:{method:'POST',json:body,timeout:12000});
+    if (auth!==_authGen || cur!=='muse') return;
+    mfaData=r;
+    if(action!=='refresh') {
+      for (const [k,id] of Object.entries(mfaFields)) {
+        const el=$('mfa'+id);
+        if(el.type==='checkbox') el.checked=!!r.settings[k];
+        else el.value=r.settings[k]||'';
+      }
+      mfaChecks.forEach(c=>c.checked=r.settings.sections.includes(c.value));
+    }
+    const scan=r.index||{};
+    $('mfaStatus').textContent=!r.settings.library?'索引未启用':scan.queued?'已排队，约一分钟后重新读取可查看结果':scan.error||
+      ('已索引 '+(scan.count||0)+' 份 · 跳过或部分读取 '+(scan.ignored||0)+' 份'+(scan.partial?' · 已达上限':'')+(scan.at?' · '+new Date(scan.at*1000).toLocaleString():''));
+    $('mfaSkipped').textContent=(scan.skipped||[]).map(a=>a.join(' · ')).join('，');
+    setTestMsg('mfaResult',action==='save'?'已保存':action==='refresh'?'已安排更新':'','ok');
+  } catch(e) { if (auth===_authGen) setTestMsg('mfaResult',e.message||'操作失败','bad'); }
+  finally { mfaBusy=false; mfaSync(); }
+}
+$('museSec-family').addEventListener('change',mfaSync);
+$('mfaFolder').addEventListener('input',mfaSync);
+$('mfaSave').onclick=()=>mfaRequest('save');
+$('mfaReload').onclick=()=>mfaRequest();
+$('mfaRefresh').onclick=()=>mfaRequest('refresh');
+
+
 function switchMuseSub(sub) {
   if (!MUSE_SUBS.includes(sub)) sub = 'overview';
   cfgUi.museSub = sub;
@@ -6394,6 +6617,9 @@ function switchMuseSub(sub) {
     const sec = $('museSec-' + k);
     if (sec) sec.hidden = k !== sub;
   }
+  if (sub === 'family' && cur === 'muse') mfaRequest();
+  if (sub !== 'storage') msClear();
+  else if (cur === 'muse') msRequest('status');
   if (sub !== 'connect' && $('museSdkToken')) {
     $('museSdkToken').value = '';
     $('museSdkToken').type = 'password';
@@ -6402,7 +6628,7 @@ function switchMuseSub(sub) {
     if ($('mSshPrivKey')) $('mSshPrivKey').value = '';
     if ($('mLanAuthVal')) { $('mLanAuthVal').value = ''; $('mLanAuthVal').type = 'password'; }
   }
-  if (cur === 'muse' && (sub === 'inbox' || sub === 'ops') && typeof loadMuse === 'function') {
+  if (cur === 'muse' && (sub === 'inbox' || sub === 'ops' || sub === 'connect') && typeof loadMuse === 'function') {
     loadMuse(true);
   }
 }
@@ -6535,7 +6761,7 @@ function setCfgDirty(g, on) {
   const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnApplyTz', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnStudyClearCal', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg', 'btnMuseSavePolicy', 'btnMuseProactiveTest', 'btnMusePermAll', 'btnMusePermReadonly', 'btnMuseGoConnect', 'btnMuseGoOps', 'btnMusePolicyGoOps', 'btnMuseOpsSwAll', 'btnMuseOpsSwRo']);
   const onEdit = e => {
     const t = e.target;
-    if (t && t.matches && t.matches('input, select, textarea') && !notSetting.has(t.id) && !(t.closest && t.closest('#museSec-ops'))) {
+    if (t && t.matches && t.matches('input, select, textarea') && !notSetting.has(t.id) && !(t.closest && t.closest('#museSec-ops, #museSec-storage, #museSec-family'))) {
       const g = cfgGroupOf(t);
       markSubDirty(t, g);
       setCfgDirty(g, true);
@@ -10266,6 +10492,8 @@ $('refreshBtn').addEventListener('click', () => {
 
 /* ---------------- 登录 ---------------- */
 function teardownBg() {
+  msClear();
+  msState = null;
   loggedIn = false;
   cur = '';
   _authGen++;
@@ -12147,7 +12375,7 @@ async function checkComponentsUpdates() {
     if (_studyLocalData) renderStudyLocal(_studyLocalData, true);
     renderInstallCenterOverview();
     const n = Number(j.updates_count || 0);
-    const partialFail = [j.clash, j.muse, j.study_local].some(x => !x || !x.ok || !!x.error);
+    const partialFail = [j.clash, j.muse, j.study_local].some(x => !x || !x.ok || !!x.error) || (j.muse?.installed && !j.muse.installed_commit);
     if (n > 0) toast(`检查完成：发现 ${n} 个组件有官方新版本，可点击下方按钮一键升级！`);
     else if (j.ok && !partialFail) toast('检查完成：Clash、Muse SDK 与本机学习视觉引擎均已是最新');
     else if (j.ok) toast('部分组件版本检查已完成，个别组件暂未获取到远端信息（请查看下方卡片提示）');
@@ -12546,6 +12774,57 @@ function refreshMuseWithGuard() {
   loadMuse(false);
 }
 
+const museLinkLabels = {
+  online: '云端在线', inactive: '服务未运行', unpaired: '尚未配对', connecting: '正在连接',
+  disconnected: '连接中断', refreshing: '正在刷新授权', unreachable: '云端暂不可达',
+  wake_refused: '云端拒绝唤醒', wake_missing: '唤醒不可用', wake_limited: '唤醒受限',
+  wake_sent: '已请求唤醒', wake_failed: '唤醒请求失败',
+};
+
+function renderMuseDiagnostics(j, version, hasUpdate) {
+  const card = $('museDiagnostics');
+  card.hidden = !j.installed || j.plugin_enabled === false || !!j.installing?.active;
+  if (card.hidden) return;
+  const conn = j.connection || {};
+  const state = j.connected ? 'online' : !j.paired ? 'unpaired' : !j.service_active ? 'inactive' : conn.state || 'connecting';
+  const hint = {
+    online: '断线后 SDK 会自动重连。',
+    unpaired: '完成下方手机蓝牙配对后，设备会自动连接。',
+    inactive: '请检查服务状态，确认没有正在进行的配对或升级。',
+    unreachable: '云端可能在休眠，也可能是中继暂时不可用。SDK 会尝试唤醒并重连。',
+    wake_refused: '云端拒绝了设备的唤醒请求。配对仍在，SDK 会继续重连。可打开手机 Muse App 唤醒云端。',
+    wake_missing: '云端暂未提供唤醒服务。可打开手机 Muse App 唤醒，设备会继续重连。',
+    wake_limited: '云端限制了唤醒频率。SDK 会等待后再试，连接重试仍在继续。',
+    wake_sent: '唤醒请求已发出，正在等待云端重新连接。',
+    wake_failed: '唤醒请求未成功。SDK 会继续重试，请检查网络或代理。',
+    refreshing: 'SDK 正在尝试刷新设备授权。',
+  }[state] || 'SDK 正在自动重连。若长时间未恢复，请检查网络和代理。';
+  const pill = $('museDiagState');
+  pill.className = 'pill ' + (j.connected ? 'ok' : state === 'connecting' ? 'acc' : 'warn');
+  pill.textContent = museLinkLabels[state] || '正在连接';
+  $('museDiagHint').textContent = hint + (conn.retry_in > 0 && !j.connected ? ` 预计 ${conn.retry_in} 秒后重连。` : '');
+  const meta = [`SDK ${version || '提交未知'}`];
+  if (conn.last_online) meta.push('上次连通 ' + ago(conn.last_online));
+  $('museDiagMeta').textContent = meta.join('　·　');
+  const history = $('museDiagHistory');
+  history.replaceChildren();
+  for (const ev of (conn.events || []).slice(-8).reverse()) {
+    const row = document.createElement('div'), t = document.createElement('time');
+    t.textContent = ago(ev.at);
+    t.className = 'muted';
+    row.textContent = (museLinkLabels[ev.kind] || '状态变更') + (ev.status ? ' · HTTP ' + ev.status : '') + (ev.count > 1 ? ' × ' + ev.count : '');
+    row.append(t);
+    history.append(row);
+  }
+  $('museDiagEvents').hidden = !history.childElementCount;
+  $('btnMuseDiagSdk').textContent = hasUpdate ? '查看 SDK 升级' : '检查 SDK 版本';
+}
+$('btnMuseDiagRefresh').onclick = () => loadMuse(true);
+$('btnMuseDiagSdk').onclick = () => {
+  openInstallCenter('museSdkInstallCard');
+  if (!_icUpdates?.muse?.update_available) checkComponentsUpdates();
+};
+
 function renderMuse(j, silent) {
   const prevInstAct = !!(_museData?.installing?.active);
   _museData = j;
@@ -12574,7 +12853,7 @@ function renderMuse(j, silent) {
     pillTxt = '已连上 Muse 云电脑' + (j.muse_name ? ' · ' + j.muse_name : '');
   } else if (j.paired && j.service_active) {
     pillCls = 'pill acc';
-    pillTxt = '已配对 · 正在连接云端…';
+    pillTxt = '已配对 · ' + (museLinkLabels[j.connection?.state] || '正在连接云端…');
   } else if (j.paired) {
     pillCls = 'pill warn';
     pillTxt = '已配对 · 后台服务未运行';
@@ -12587,7 +12866,7 @@ function renderMuse(j, silent) {
   pill.className = pillCls;
   pill.innerHTML = '<i></i>' + esc(pillTxt);
 
-  const _MUSE_PERM_KEYS = ['notify_card', 'alarms', 'device_status', 'device_display', 'device_music', 'home_read', 'home_write', 'ops_ssh_read', 'ops_ssh_exec', 'lan_webhook', 'photo_control', 'env_read', 'sys_diag', 'camera_vision', 'video_call', 'mic_listen', 'tutor_read', 'monitor_read', 'memory_access', 'proxy_control', 'music_library', 'sensors_read'];
+  const _MUSE_PERM_KEYS = ['notify_card', 'alarms', 'device_status', 'device_display', 'device_music', 'home_read', 'home_write', 'ops_ssh_read', 'ops_ssh_exec', 'lan_webhook', 'photo_control', 'env_read', 'sys_diag', 'camera_vision', 'video_call', 'mic_listen', 'tutor_read', 'monitor_read', 'memory_access', 'proxy_control', 'music_library', 'sensors_read', 'storage_read', 'storage_write'];
   for (const hSelId of ['museDndStart', 'museDndEnd']) {
     const sel = $(hSelId);
     if (sel && !sel.options.length) {
@@ -12730,10 +13009,12 @@ function renderMuse(j, silent) {
     else museMod.classList.add('warn');
   }
   const museUpd = _icUpdates?.muse || null;
-  const museHasUpd = !!(museUpd && museUpd.ok && museUpd.update_available && j.installed && !plgOff && !instAct);
+  const museHasUpd = !!(museUpd?.ok && j.installed && !plgOff && !instAct && j.sdk_commit &&
+      museUpd.latest_commit && !museUpd.latest_commit.startsWith(j.sdk_commit));
   const museVerTag = j.sdk_version
     ? `v${j.sdk_version}${j.sdk_commit ? ' · ' + String(j.sdk_commit).slice(0, 7) : ''}`
     : '';
+  renderMuseDiagnostics(j, museVerTag, museHasUpd);
   const instPill = $('museInstallPill');
   if (instPill) {
     if (plgOff) {
@@ -12756,18 +13037,21 @@ function renderMuse(j, silent) {
       instPill.innerHTML = '<i></i>尚未安装';
     }
   }
+  if (cfgUi.museSub === 'storage') msUsage();
   const stQuotaB = Number((j.storage && j.storage.quota_bytes) || 0);
   const museQuotaLbl = stQuotaB > 0
     ? (stQuotaB >= 1073741824 ? `${Math.round((stQuotaB / 1073741824) * 10) / 10} GB` : `${Math.round(stQuotaB / 1048576)} MB`)
     : '1 GB';
   if ($('icProbeMuseSub')) $('icProbeMuseSub').textContent = `检查 SDK 环境 / 蓝牙 / ${museQuotaLbl} 沙盒`;
-  if ($('museInstallDesc')) $('museInstallDesc').innerHTML = `将 Meta 官方 Muse Gadget SDK 安装至设备（<code>/opt/musegadget/venv</code>），并自动完成隔离账号、TLS 根证书兼容、蓝牙 GATT 优化与 ${esc(museQuotaLbl)} 存储沙盒初始化。`;
+  if ($('museInstallDesc')) $('museInstallDesc').innerHTML = j.installed
+    ? '升级会保留配对、Token、本机文件与 NAS 设置。原服务正在运行时会短暂断开，新版本机服务启动检查失败会自动回滚。'
+    : `将 Meta 官方 Muse Gadget SDK 安装至设备（<code>/opt/musegadget/venv</code>），并自动完成隔离账号、TLS 根证书兼容、蓝牙 GATT 优化与 ${esc(museQuotaLbl)} 存储沙盒初始化。`;
   if ($('museUpdHint')) {
     const mh = $('museUpdHint');
     if (museUpd && !instAct && !plgOff) {
       if (museUpd.ok && museHasUpd) {
         mh.hidden = false;
-        mh.textContent = `当前提交 ${String(j.sdk_commit || museUpd.installed_commit || '').slice(0, 7) || '旧版'} → 官方最新 ${String(museUpd.latest_commit || '').slice(0, 7)}（点击下方按钮可一键原地升级，保留 Token、蓝牙配对与 ${museQuotaLbl} 沙盒）。`;
+        mh.textContent = `当前提交 ${String(j.sdk_commit || museUpd.installed_commit || '').slice(0, 7) || '旧版'} → 官方最新 ${String(museUpd.latest_commit || '').slice(0, 7)}（点击下方按钮可一键原地升级，保留 Token、蓝牙配对、NAS 设置与 ${museQuotaLbl} 沙盒）。`;
       } else if (museUpd.ok && j.installed) {
         mh.hidden = false;
         mh.textContent = j.sdk_commit
@@ -12865,7 +13149,7 @@ function renderMuse(j, silent) {
       toast('Muse SDK 安装 / 升级未完成：' + (inst.error || '请查看提示'));
     } else if (j.installed) {
       if (_icUpdates) _icUpdates.muse = null;
-      toast('Meta Muse SDK 升级 / 安装完成！可前往「Muse 云电脑」填写 Token 并配对。');
+      toast(j.paired ? 'Muse SDK 升级完成，已保留配对和存储设置。' : 'Muse SDK 安装完成，可前往「Muse 云电脑」完成配对。');
       if (isOnInstallCenter()) loadDeps(true, true);
     }
   }
@@ -12892,6 +13176,9 @@ function renderMuse(j, silent) {
     } else if (!plgOff && j.paired && j.service_active && !j.connected && cur === 'muse' && _museConnPollTries < 6) {
       _museConnPollTries += 1;
       scheduleMusePoll(2500);
+    } else if (!plgOff && cur === 'muse' && cfgUi.museSub === 'connect' && j.paired && j.service_active) {
+      if (j.connected) _museConnPollTries = 0;
+      scheduleMusePoll(j.connected ? 30000 : 15000);
     } else {
       if (j.connected) _museConnPollTries = 0;
       stopMusePoll();
@@ -12951,7 +13238,9 @@ function renderMuse(j, silent) {
   } else if (j.connected) {
     setKpi('museKpiConnTile', 'museKpiConn', 'museKpiConnSub', 'ok', j.muse_name ? `在线 · ${j.muse_name}` : '云端已连通', `${Number(j.commands_count || 0)} 项联动工具就绪`);
   } else if (j.paired && j.service_active) {
-    setKpi('museKpiConnTile', 'museKpiConn', 'museKpiConnSub', 'acc', '正在连云端', j.proxy_url ? '已走 HTTP 代理' : '当前直连上游');
+    const link = j.connection?.state;
+    setKpi('museKpiConnTile', 'museKpiConn', 'museKpiConnSub', link?.startsWith('wake_') ? 'warn' : 'acc',
+      museLinkLabels[link] || '正在连云端', '自动重连中 · 查看连接诊断');
   } else if (j.paired) {
     setKpi('museKpiConnTile', 'museKpiConn', 'museKpiConnSub', 'warn', '服务未运行', '点击前往重启连接');
   } else {
@@ -13031,6 +13320,120 @@ function renderMuseInbox() {
     return `<div class="muse-msg"><div class="muse-msg-hd"><b>${esc(who)}</b>${stTxt ? `<span>· ${esc(stTxt)}</span>` : ''}${flags}<span style="margin-left:auto">${esc(tm)}</span></div>${bodyHtml}</div>`;
   }).join('');
 }
+
+// NAS settings stay on the selected display. Only user actions probe the NAS.
+function msClear() {
+  $('msPassword').value = '';
+  $('msForm').hidden = true;
+  $('msConfirm').hidden = true;
+  $('msEdit').hidden = false;
+  msTested = null;
+}
+function msPath(t) {
+  return 'smb://' + t.host + (t.port === 445 ? '' : ':' + t.port) + '/' + t.share + '/' + t.folder;
+}
+function msUsage() {
+  const st = _museData?.storage || {};
+  const total = st.total_bytes || st.quota_bytes;
+  const meter = $('msLocalMeter');
+  meter.hidden = !st.mounted || !total;
+  $('msLocalUsage').textContent = total
+    ? '配额 ' + fmtSize(st.quota_bytes || total) + (st.mounted ? ' · 已用 ' + fmtSize(st.used_bytes) + ' · 可用 ' + fmtSize(st.avail_bytes) : ' · 工作区未挂载')
+    : '本机容量暂时未知';
+  if (!meter.hidden) meter.firstElementChild.style.width = Math.min(100, 100 * st.used_bytes / total) + '%';
+}
+function msRender(j) {
+  msState = j;
+  msUsage();
+  const local = j.default === 'local';
+  $('msScope').textContent = '当前设备 ' + j.device + '。每台设备独立设置。更改默认位置只影响之后的保存，已有文件不会迁移。';
+  $('msLocalBadge').className = local ? 'pill ok' : 'pill';
+  $('msLocalBadge').textContent = local ? '默认位置' : '本机';
+  $('msNasBadge').className = !local ? 'pill ok' : 'pill';
+  $('msNasBadge').textContent = !local ? '默认位置' : j.configured ? '已授权' : '可选';
+  $('msTarget').textContent = j.error_message || (j.nas ? msPath(j.nas) : '文件保存在本机。需要更多空间时，可以授权本地 NAS 上的一个文件夹。');
+  $('msBound').hidden = !j.configured;
+  $('msDefault').hidden = $('msRefresh').hidden = !j.nas;
+  $('msDefault').textContent = local ? '设为默认位置' : '改回本机保存';
+  $('msEdit').textContent = j.configured ? '更换 NAS 文件夹' : '添加 NAS 文件夹';
+  $('msNasUsage').textContent = j.capacity
+    ? (j.capacity.avail_bytes == null ? '已连接 · 容量未知' : '已连接 · 可用 ' + fmtSize(j.capacity.avail_bytes) + ' · 共享卷总计 ' + fmtSize(j.capacity.total_bytes))
+    : '连接中断时不会自动改存本机。';
+}
+function msDraft() {
+  return { host: $('msHost').value.trim(), port: Number($('msPort').value),
+    share: $('msShare').value.trim(), folder: $('msFolder').value.trim(),
+    username: $('msUsername').value.trim(), password: $('msPassword').value };
+}
+async function msRequest(action, extra = {}) {
+  if (msPending) return;
+  msPending = true;
+  const auth = _authGen;
+  const buttons = $('museSec-storage').querySelectorAll('button');
+  buttons.forEach(el => el.disabled = true);
+  $('msForm').disabled = true;
+  const post = action !== 'status';
+  setTestMsg('msResult', post ? '正在处理，请稍候…' : '', '');
+  try {
+    const j = await api('api/muse/storage', post
+      ? { method: 'POST', json: { action, revision: msState?.revision, ...extra }, timeout: 30000 }
+      : { noEtag: true });
+    if (auth !== _authGen || cur !== 'muse' || cfgUi.museSub !== 'storage') return;
+    if (action === 'test') {
+      if ($('msForm').hidden) return;
+      msTested = j.tested;
+      $('msConfirmPath').textContent = '权限测试通过 · ' + j.device + ' → ' + msPath(msTested);
+      $('msConfirm').hidden = false;
+      setTestMsg('msResult', '', '');
+      $('msConfirm').scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    msClear();
+    msRender(j);
+    const tips = { grant: '本机已授权 NAS，并设为默认保存位置。', revoke: '已清除本机授权。NAS 原文件已保留。', default: '已更新本机默认位置。', refresh: '连接正常。' };
+    setTestMsg('msResult', tips[action] || '', 'ok');
+  } catch (err) {
+    if (auth !== _authGen) return;
+    if (action === 'grant' || action === 'test') {
+      $('msConfirm').hidden = true;
+      msTested = null;
+    }
+    if (action === 'refresh') $('msNasUsage').textContent = '连接失败 · 未切换默认位置';
+    setTestMsg('msResult', err.message || '无法读取存储设置，请刷新重试', 'bad');
+  } finally {
+    msPending = false;
+    buttons.forEach(el => el.disabled = false);
+    $('msForm').disabled = false;
+    $('msEdit').disabled = !msState;
+  }
+}
+$('msEdit').onclick = () => {
+  const t = msState?.nas || {};
+  $('msHost').value = t.host || '';
+  $('msPort').value = t.port || 445;
+  $('msShare').value = t.share || '';
+  $('msFolder').value = t.folder || '';
+  $('msUsername').value = $('msPassword').value = '';
+  $('msForm').hidden = false;
+  $('msEdit').hidden = true;
+  setTestMsg('msResult', '', '');
+  $('msHost').focus();
+};
+$('msForm').addEventListener('input', () => {
+  msTested = null;
+  $('msConfirm').hidden = true;
+  setTestMsg('msResult', '', '');
+});
+$('msCancel').onclick = () => { msClear(); setTestMsg('msResult', '', ''); };
+$('msTest').onclick = () => msRequest('test', { target: msDraft() });
+$('msGrant').onclick = () => {
+  if (msTested) msRequest('grant', { target: msDraft(), tested: msTested, confirmed: true });
+};
+$('msDefault').onclick = () => msRequest('default', { default: msState.default === 'local' ? 'nas' : 'local' });
+$('msRefresh').onclick = () => msRequest('refresh');
+$('msRevoke').onclick = async () => {
+  if (await confirmSheet('解除本机的 NAS 授权？', '本机将清除保存的账号和密码，之后默认保存到本机。NAS 上的文件会保留。', '解除授权')) msRequest('revoke');
+};
 
 async function loadMuse(silent, fromCenter) {
   const gen = _authGen, seq = ++_museSeq;
@@ -13164,7 +13567,7 @@ $('btnMuseSaveProxy')?.addEventListener('click', async e => {
     toast('保存代理失败：' + err.message);
   } finally { b.disabled = (_museData?.plugin_enabled === false); }
 });
-const _MUSE_ALL_PERMS = ['notify_card', 'alarms', 'device_status', 'device_display', 'device_music', 'home_read', 'home_write', 'ops_ssh_read', 'ops_ssh_exec', 'lan_webhook', 'photo_control', 'env_read', 'sys_diag', 'camera_vision', 'video_call', 'mic_listen', 'tutor_read', 'monitor_read', 'memory_access', 'proxy_control', 'music_library', 'sensors_read'];
+const _MUSE_ALL_PERMS = ['notify_card', 'alarms', 'device_status', 'device_display', 'device_music', 'home_read', 'home_write', 'ops_ssh_read', 'ops_ssh_exec', 'lan_webhook', 'photo_control', 'env_read', 'sys_diag', 'camera_vision', 'video_call', 'mic_listen', 'tutor_read', 'monitor_read', 'memory_access', 'proxy_control', 'music_library', 'sensors_read', 'storage_read', 'storage_write'];
 for (const pid of [..._MUSE_ALL_PERMS.map(k => 'musePerm_' + k), 'museDndEn', 'museDndStart', 'museDndEnd', 'museDndScreenOff', 'museDndUrgent', 'museProEn', 'museProAlarm', 'museProCheckin', 'museProOverdueMin', 'museProMonitor', 'museProLight', 'museProLightHour', 'museProLightLux']) {
   const el = $(pid);
   if (el) {
@@ -13217,7 +13620,7 @@ $('btnMusePermAll')?.addEventListener('click', () => {
   syncMuseDirty();
 });
 $('btnMusePermReadonly')?.addEventListener('click', () => {
-  const ro = new Set(['device_status', 'home_read', 'ops_ssh_read', 'env_read', 'tutor_read', 'monitor_read', 'sensors_read']);
+  const ro = new Set(['device_status', 'home_read', 'ops_ssh_read', 'env_read', 'tutor_read', 'monitor_read', 'sensors_read', 'storage_read']);
   for (const k of _MUSE_ALL_PERMS) {
     if ($('musePerm_' + k)) $('musePerm_' + k).checked = ro.has(k);
   }
@@ -13301,7 +13704,7 @@ document.querySelector('[data-view="muse"]')?.addEventListener('click', e => {
   }
 });
 
-const _MUSE_OPS_SW_KEYS = ['ops_ssh_read', 'ops_ssh_exec', 'lan_webhook', 'camera_vision', 'video_call', 'mic_listen', 'photo_control', 'env_read', 'sys_diag', 'notify_card', 'tutor_read', 'monitor_read', 'memory_access', 'proxy_control', 'music_library', 'sensors_read'];
+const _MUSE_OPS_SW_KEYS = ['ops_ssh_read', 'ops_ssh_exec', 'lan_webhook', 'camera_vision', 'video_call', 'mic_listen', 'photo_control', 'env_read', 'sys_diag', 'notify_card', 'tutor_read', 'monitor_read', 'memory_access', 'proxy_control', 'music_library', 'sensors_read', 'storage_read', 'storage_write'];
 function renderMuseOpsSwitches(perms, plgOff) {
   const p = perms || (_museData && _museData.policy && _museData.policy.permissions) || {};
   let onCnt = 0;
@@ -13372,7 +13775,7 @@ $('btnMuseOpsSwAll')?.addEventListener('click', () => {
   _saveMuseQuickPerms(patch, `已开启全部 ${_MUSE_OPS_SW_KEYS.length} 项扩展能力`);
 });
 $('btnMuseOpsSwRo')?.addEventListener('click', () => {
-  const ro = new Set(['ops_ssh_read', 'env_read', 'tutor_read', 'monitor_read', 'sensors_read']);
+  const ro = new Set(['ops_ssh_read', 'env_read', 'tutor_read', 'monitor_read', 'sensors_read', 'storage_read']);
   const patch = {};
   for (const k of _MUSE_OPS_SW_KEYS) patch[k] = ro.has(k);
   _saveMuseQuickPerms(patch, '已切为仅保留只读类扩展能力');
@@ -14068,7 +14471,7 @@ $('btnMuseReinstallSdk')?.addEventListener('click', () => {
   const lat = _icUpdates?.muse?.update_available ? `（最新提交 ${String(_icUpdates.muse.latest_commit || '').slice(0, 7)}）` : '';
   const qb = Number((_museData && _museData.storage && _museData.storage.quota_bytes) || 0);
   const qLbl = qb > 0 ? (qb >= 1073741824 ? `${Math.round((qb / 1073741824) * 10) / 10} GB` : `${Math.round(qb / 1048576)} MB`) : '1 GB';
-  if (!confirm(`确认拉取 Meta 官方最新 Muse SDK${lat} 原地升级或修复重装吗？现有 SDK Token、蓝牙配对与 ${qLbl} 沙盒数据会完整保留。`)) return;
+  if (!confirm(`确认拉取 Meta 官方最新 Muse SDK${lat} 原地升级或修复重装吗？会保留 SDK Token、蓝牙配对、NAS 设置与 ${qLbl} 沙盒数据。运行中的 Muse 会短暂断开，新版本机启动检查失败会自动回滚。`)) return;
   startMuseSdkInstall(true);
 });
 $('btnMuseUninstallSdk')?.addEventListener('click', async () => {
@@ -14390,7 +14793,7 @@ function pfRenderHeaderPills() {
     const remTxt = (st.remote_count || 0) > 0 ? ` · 直连 ${st.remote_count} 张 (0占用)` : '';
     $('pfAdmQuotaPill').innerHTML = `<i></i>本地 ${pfFmtBytes(st.used_bytes)} / ${pfFmtBytes(st.quota_bytes || 524288000)}${remTxt}`;
   }
-  const svNames = { classic: '大时钟', flip: '翻页时钟', photo: '电子相框', black: '纯黑' };
+  const svNames = { classic: '大时钟', flip: '翻页时钟', photo: '电子相框', muse: 'Muse 桌面', black: '纯黑' };
   const svOn = sv.enabled !== false && sv.style === 'photo';
   if ($('pfAdmSaverPill')) {
     $('pfAdmSaverPill').className = 'pill ' + (svOn ? 'ok' : '');

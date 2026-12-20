@@ -568,8 +568,9 @@ let _lastSvSig = '';
 function renderScreensaver() {
   const s = svSetting();
   const photosOn = !(window.__tsPlugins && window.__tsPlugins.photos === false);
-  const effStyle = (!photosOn && s.style === 'photo') ? 'flip' : s.style;
-  const sig = `${s.enabled?1:0}|${s.minutes}|${effStyle}|${s.night_skip?1:0}|${photosOn?1:0}`;
+  const museOn = window.__tsPlugins?.muse !== false;
+  const effStyle = (!photosOn && s.style === 'photo') || (!museOn && s.style === 'muse') ? 'flip' : s.style;
+  const sig = `${s.enabled?1:0}|${s.minutes}|${effStyle}|${s.night_skip?1:0}|${photosOn?1:0}|${museOn?1:0}`;
   if (sig === _lastSvSig) return;
   _lastSvSig = sig;
   $('svSwitch').setAttribute('aria-checked', String(!!s.enabled));
@@ -583,7 +584,7 @@ function renderScreensaver() {
   $('svNightSwitch').setAttribute('aria-checked', String(!!s.night_skip));
   $('svNightSwitch').disabled = !s.enabled;
   $('svNote').textContent = s.enabled
-    ? (effStyle === 'black' ? `${s.minutes} 分钟无操作进入纯黑屏保并同步熄屏` : `${s.minutes} 分钟无操作进入${effStyle === 'classic' ? '大时钟' : (effStyle === 'photo' ? '电子相框' : '翻页时钟')}`)
+    ? (effStyle === 'muse' ? `${s.minutes} 分钟后显示任务和留言，息屏时隐藏` : effStyle === 'black' ? `${s.minutes} 分钟无操作进入纯黑屏保并同步熄屏` : `${s.minutes} 分钟无操作进入${effStyle === 'classic' ? '大时钟' : (effStyle === 'photo' ? '电子相框' : '翻页时钟')}`)
     : '已关闭，无操作将按下方设置直接熄屏';
 }
 let svSaveQueue = null, svSaveProm = null;
@@ -2327,6 +2328,9 @@ function restoreBotTools(msgs) {
   }
 }
 const handlers = {
+  muse_card() {
+    window.dispatchEvent(new CustomEvent('ts-muse-card'));
+  },
   snapshot(s) {
     if (ui.build && s.build && s.build !== ui.build) return location.reload();   // client restarted (deployed)
     ui.build = s.build;
@@ -2544,6 +2548,8 @@ function applySettingsPluginVisibility(flags) {
   }
   const svPhotoBtn = $('svStyleSeg')?.querySelector('button[data-sv-style="photo"]');
   if (svPhotoBtn) svPhotoBtn.hidden = f.photos === false;
+  const svMuseBtn = $('svStyleSeg')?.querySelector('button[data-sv-style="muse"]');
+  if (svMuseBtn) svMuseBtn.hidden = f.muse === false;
   _lastSvSig = '';
   if (typeof renderScreensaver === 'function') renderScreensaver();
   if ($('settings')?.classList.contains('on')) {

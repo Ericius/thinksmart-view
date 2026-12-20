@@ -20,3 +20,17 @@ device/xiaozhi-hub/main/xiaozhi-server/tmp/
 device/xiaozhi-hub/main/xiaozhi-server/models/
 device/xiaozhi-hub/main/xiaozhi-server/music/
 /dist/
+
+# Local Muse state and credentials, including copies from device diagnostics
+muse_storage.json
+muse_storage.json.*
+muse_policy.json
+pairing.json
+pairing.json.*
+identity.json
+pair-state.json
+sdk_token
+sdk_token.*
+voice-auth.json
+family.sqlite
+family.sqlite-*
