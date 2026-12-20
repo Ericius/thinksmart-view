@@ -439,6 +439,26 @@ def set_webkit_paused(paused: bool) -> None:
         )
 
 
+def ensure_discovery() -> None:
+    """Check the system daemon only while starting this user-enabled receiver."""
+    try:
+        result = subprocess.run(
+            ["/usr/bin/sudo", "-n", AIRPLAY_TUNE_BIN, "discovery"],
+            capture_output=True, text=True, timeout=25, check=False,
+        )
+        if result.returncode:
+            log(f"Avahi check failed ({result.returncode}): {result.stderr.strip()[:200]}")
+        elif result.stdout.strip():
+            log(result.stdout.strip()[:200])
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"Avahi check unavailable: {exc}")
+
+
+def discovery_failed(line: str) -> bool:
+    # UxPlay 1.74 exits with status 0 even on DNSServiceRegister failure.
+    return ("dnssd_register_" in line and "failed" in line) or "No DNS-SD Server found" in line
+
+
 def apply_system_tuning() -> None:
     try:
         r = subprocess.run(
@@ -946,6 +966,8 @@ def main() -> int:
     log(f"deterministic AirPlay MAC: {cmd[cmd.index('-m') + 1]}")
     expected_restart = False
     h265_runtime = False
+    check_discovery = True
+    next_discovery_check = 0.0
 
     def mark_expected_restart() -> None:
         nonlocal expected_restart
@@ -961,6 +983,12 @@ def main() -> int:
                 break
             if INTERCOM_FLAG_PATH.exists():
                 continue
+            if check_discovery and time.monotonic() >= next_discovery_check:
+                ensure_discovery()
+                check_discovery = False
+                next_discovery_check = time.monotonic() + 60
+                if shutting_down or INTERCOM_FLAG_PATH.exists():
+                    continue
             launch_ino = wayland_inode()
             if launch_ino and launch_ino != tuned_ino:
                 apply_system_tuning()
@@ -1001,6 +1029,8 @@ def main() -> int:
                     line = raw_line.rstrip()
                     if _should_log_uxplay_line(line, last_meta):
                         print(line, flush=True)
+                    if discovery_failed(line):
+                        check_discovery = True
 
                     if not h265_on and can_h265 and needs_h265(line):
                         expected_restart = True

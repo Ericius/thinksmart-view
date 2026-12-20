@@ -154,8 +154,8 @@ install -d -m 0755 \
 RUNTIME_DIR="$SCRIPT_DIR/runtime"
 if [ -d "$RUNTIME_DIR" ]; then
   MISSING_APT=()
-  for pkg in python3-venv nftables python3-dbus python3-gi python3-cryptography uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode libheif1 libheif-plugin-libde265; do
-    if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+  for pkg in python3-venv nftables python3-dbus python3-gi python3-cryptography avahi-daemon uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode libheif1 libheif-plugin-libde265; do
+    if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)" != installed ]; then
       MISSING_APT+=("$pkg")
     fi
   done
@@ -243,7 +243,7 @@ else
   )
   MISSING_ONLINE=()
   for pkg in "${ONLINE_APT[@]}"; do
-    if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+    if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)" != installed ]; then
       MISSING_ONLINE+=("$pkg")
     fi
   done
