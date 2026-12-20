@@ -176,7 +176,7 @@ class SmbPoolIsolationAndRecoveryTests(unittest.TestCase):
                 assert kw.get('buffering') == 262144
                 return io.BytesIO(b'fLaC' + b'\x00' * 1020)
 
-        cfg = {'enabled': True, 'protocol': 'smb', 'name': 'NAS', 'url': 'smb://192.168.50.190/music', 'username': 'u', 'subsonic_password': 'p'}
+        cfg = {'enabled': True, 'protocol': 'smb', 'name': 'NAS', 'url': 'smb://192.168.1.20/music', 'username': 'u', 'subsonic_password': 'p'}
         with mock.patch.object(smbm, '_import_smbclient', return_value=FakeSmb), \
              mock.patch.object(ss, '_is_allowed_subsonic_host', return_value=True), \
              mock.patch.object(ss, '_is_forbidden_ip', return_value=False):
@@ -285,7 +285,7 @@ class SmbPoolIsolationAndRecoveryTests(unittest.TestCase):
                     opened_conns.append(cache['id'])
                 return DropOnceFile(cache)
 
-        cfg = {'enabled': True, 'protocol': 'smb', 'name': 'NAS', 'url': 'smb://192.168.50.190/music'}
+        cfg = {'enabled': True, 'protocol': 'smb', 'name': 'NAS', 'url': 'smb://192.168.1.20/music'}
         with mock.patch.object(smbm, '_import_smbclient', return_value=FakeSmb), \
              mock.patch.object(ss, '_is_allowed_subsonic_host', return_value=True), \
              mock.patch.object(ss, '_is_forbidden_ip', return_value=False):

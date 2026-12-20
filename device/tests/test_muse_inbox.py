@@ -1,11 +1,13 @@
 """File receipt tests use private, temporary workspaces and a fixed clock."""
 
 from __future__ import annotations
+import sys
 import tempfile
 import unittest
 from unittest import mock
 from pathlib import Path
 from datetime import timedelta
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_muse_family as fixture
 import thinksmart_muse_inbox as inbox
 import thinksmart_muse_family as f

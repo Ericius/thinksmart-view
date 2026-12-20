@@ -649,7 +649,7 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             "http://127.0.0.1:8093/api/study": {"focus": {"phase": "focus", "remaining": 900}},
             "http://127.0.0.1:8095/api/home/weather": {
                 "ok": True,
-                "city": "呼和浩特",
+                "city": "苏州",
                 "updated": now_epoch - 60,
                 "now": {"temp": "-8", "feels": "-12", "humidity": "49"},
                 "daily": [{"date": "2026-12-10", "min": "-15", "max": "-6", "sunrise": "07:46", "sunset": "17:05"}],
@@ -669,11 +669,11 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             self.assertEqual(asyncio.run(ft.resolve_reply("light_lux", now=FIXED_UTC8)), "当前环境光照度约8.4勒克斯")
             self.assertEqual(
                 asyncio.run(ft.resolve_reply("weather_temp", now=FIXED_UTC8)),
-                "呼和浩特现在零下8度，体感零下12度，今天零下15度到零下6度",
+                "苏州现在零下8度，体感零下12度，今天零下15度到零下6度",
             )
-            self.assertEqual(asyncio.run(ft.resolve_reply("weather_humidity", now=FIXED_UTC8)), "呼和浩特当前空气湿度百分之49")
-            self.assertEqual(asyncio.run(ft.resolve_reply("weather_aqi", now=FIXED_UTC8)), "呼和浩特当前空气质量优，空气质量指数33")
-            self.assertEqual(asyncio.run(ft.resolve_reply("weather_sun", now=FIXED_UTC8)), "呼和浩特今天7点46分日出，17点零5分日落")
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_humidity", now=FIXED_UTC8)), "苏州当前空气湿度百分之49")
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_aqi", now=FIXED_UTC8)), "苏州当前空气质量优，空气质量指数33")
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_sun", now=FIXED_UTC8)), "苏州今天7点46分日出，17点零5分日落")
             self.assertEqual(
                 asyncio.run(ft.resolve_reply("timer_left", now=FIXED_UTC8)),
                 "倒计时还剩3分5秒",
@@ -692,19 +692,19 @@ class TestFastTimeDirectResponder(unittest.TestCase):
 
             weather = mock_map["http://127.0.0.1:8095/api/home/weather"]
             weather["air"] = {"aqi": 0, "category": "优"}
-            self.assertEqual(asyncio.run(ft.resolve_reply("weather_aqi", now=FIXED_UTC8)), "呼和浩特当前空气质量优，空气质量指数0")
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_aqi", now=FIXED_UTC8)), "苏州当前空气质量优，空气质量指数0")
             for invalid in (None, False, "null", "NaN", " -1 "):
                 weather["air"] = {"aqi": invalid}
                 self.assertIsNone(asyncio.run(ft.resolve_reply("weather_aqi", now=FIXED_UTC8)))
             weather["now"]["temp"] = "inf"
             self.assertIsNone(asyncio.run(ft.resolve_reply("weather_temp", now=FIXED_UTC8)))
-            self.assertEqual(asyncio.run(ft.resolve_reply("weather_high", now=FIXED_UTC8)), "呼和浩特今天最高气温零下6度")
-            self.assertEqual(asyncio.run(ft.resolve_reply("weather_low", now=FIXED_UTC8)), "呼和浩特今天最低气温零下15度")
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_high", now=FIXED_UTC8)), "苏州今天最高气温零下6度")
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_low", now=FIXED_UTC8)), "苏州今天最低气温零下15度")
             weather["daily"][0]["sunrise"] = "25:70"
             self.assertIsNone(asyncio.run(ft.resolve_reply("weather_sunrise", now=FIXED_UTC8)))
-            self.assertEqual(asyncio.run(ft.resolve_reply("weather_sunset", now=FIXED_UTC8)), "呼和浩特今天17点零5分日落")
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_sunset", now=FIXED_UTC8)), "苏州今天17点零5分日落")
             weather["now"]["humidity"] = 0
-            self.assertEqual(asyncio.run(ft.resolve_reply("weather_humidity", now=FIXED_UTC8)), "呼和浩特当前空气湿度百分之0")
+            self.assertEqual(asyncio.run(ft.resolve_reply("weather_humidity", now=FIXED_UTC8)), "苏州当前空气湿度百分之0")
 
             # One unavailable source must not yield an authoritative empty result.
             mock_map["http://127.0.0.1:8095/api/home/timer"] = None

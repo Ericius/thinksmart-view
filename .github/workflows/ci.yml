@@ -48,4 +48,20 @@ jobs:
             device.tests.test_r79_nas_fastseek_and_search_antigravity_20261216 \
             device.tests.test_r80_study_dual_mode_local_cv_antigravity_20261216 \
             device.tests.test_r81_ambient_noise_and_admin_reboot_20261217 \
+            device.tests.test_r82_free_weather_fallback_20261217 \
+            device.tests.test_r83_muse_ops_extended_20261217 \
+            device.tests.test_r84_gallery_theme_claude_20261217 \
+            device.tests.test_r85_buddy_theme_claude_20261217 \
+            device.tests.test_r89_gallery_wx_photos_claude_20261218 \
+            device.tests.test_r91_sdx501f_speaker_guard_claude_20261218 \
+            device.tests.test_r93_airplay_switch_claude_20261219 \
+            device.tests.test_r94_weston_frametime_claude_20261219 \
+            device.tests.test_muse_family \
+            device.tests.test_muse_inbox \
+            device.tests.test_muse_phone_cards \
+            device.tests.test_muse_sdk_upgrade \
+            device.tests.test_muse_storage \
+            device.tests.test_spectrum_layer \
+            device.tests.test_spectrum_theme \
+            device.tests.test_worldclock \
             device.tests.test_tide
