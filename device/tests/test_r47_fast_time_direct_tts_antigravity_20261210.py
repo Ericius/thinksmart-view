@@ -819,5 +819,78 @@ class TestFastTimeDirectResponder(unittest.TestCase):
         conn.clearSpeakStatus.assert_not_called()
 
 
+    def test_12_spoken_status_queries(self):
+        cases = {
+            "time": ["这会儿几点啦", "能告诉我现在几点钟了不"],
+            "weekday": ["今儿个是礼拜几来着"],
+            "date": ["今天是公历几月几号"],
+            "lunar": ["小智，今天农历几月初几呀？"],
+            "volume": ["现在音量开的是多少", "声音开到多少了"],
+            "alarm_volume": ["闹铃的音量开了多少", "闹钟响铃的音量是多少呢"],
+            "brightness": ["屏幕亮度开到多少了", "自动亮度现在开着没"],
+            "light_lux": ["当前环境光读数是多少"],
+            "device_temp": ["处理器现在多少度了", "这台机器现在热不热"],
+            "weather_temp": ["外头现在多少度啦"],
+            "weather_high": ["今天气温最高能到多少度"],
+            "weather_low": ["今天最冷能到几度"],
+            "weather_humidity": ["外头空气湿度有多高"],
+            "weather_aqi": ["今天空气质量咋样"],
+            "weather_sunrise": ["今儿个太阳几点升起"],
+            "weather_sunset": ["今晚太阳啥时候落山"],
+            "timer_left": ["倒计时离结束还有几分钟"],
+            "timer_elapsed": ["计时器过了多久了"],
+            "countdown_elapsed": ["倒计时已经走了多少时间"],
+            "stopwatch_elapsed": ["秒表已经跑了多长时间了"],
+            "focus_left": ["专注计时得多久才结束"],
+            "next_alarm": ["闹铃下次几点响啊"],
+            "alarm_today": ["我今天还有几个闹钟"],
+            "alarm_tomorrow": ["明天设了几个闹铃"],
+            "unread_messages": ["我有没有没读的消息"],
+            "now_playing": ["我现在听的这首歌叫啥", "这首歌是谁演唱的"],
+            "network_ip": ["你自己的 IP 地址是什么"],
+            "wifi_info": ["Wi-Fi 现在信号怎么样"],
+            "device_mem": ["系统现在剩多少运行内存"],
+            "device_disk": ["设备磁盘总容量是多大"],
+            "device_uptime": ["开机到现在有多久了"],
+        }
+        for expected, phrases in cases.items():
+            for text in phrases:
+                with self.subTest(text=text):
+                    self.assertEqual(self.fast_time.classify(text, now=FIXED_UTC8), expected)
+        self.assertEqual(self.fast_time.classify("这会儿北京时间几点", now=FIXED_UTC0), "time_beijing")
+
+    def test_13_similar_questions_must_stay_in_chat(self):
+        for text in (
+            "计时器一共定了多长时间", "这次专注了多久", "专注还有多久开始",
+            "有没有人听过我的留言", "谁给我留过言", "先念一下未读留言",
+            "昨晚太阳几点下山的", "今天几点下山", "明天太阳几点升起",
+            "今天苏州的空气质量怎么样", "现在巴黎的时间是几点", "今天是星期三吗",
+            "今天最高温和最低温分别多少", "今儿湿度多少适合晾衣服",
+            "闹铃下次几点响帮我取消", "把明天的闹钟设到七点", "我今天闹钟响过几次",
+            "现在是几点用英语怎么说", "存储空间还剩多少才需要清理", "机器开机要多久",
+            "自动调光打开了吗没有就打开", "音量开到百分之三十", "别告诉我屏幕亮度开到多少了",
+            "手机音量开了多少", "这个 WiFi 有多少人在用", "这首歌的原唱是谁",
+            "下一首歌是谁唱的", "倒计时再加几分钟", "那这个呢", "来着", "几点来着",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(self.fast_time.classify(text, now=FIXED_UTC8))
+
+    def test_14_spoken_query_uses_original_turn_and_falls_back_with_original_text(self):
+        ft = self.fast_time
+        conn = _make_fake_conn()
+        sentence = "小智，闹铃下次几点响啊？"
+        payload = json.dumps({"speaker": "测试", "content": sentence}, ensure_ascii=False)
+        with (
+            mock.patch.object(ft, "resolve_reply", side_effect=[None, "下一个闹钟是明天七点"]) as resolve,
+            mock.patch.object(ft, "_speak", return_value=True) as speak,
+        ):
+            self.assertEqual(asyncio.run(ft.handle(conn, payload)), payload)
+            speak.assert_not_awaited()
+            self.assertIsNone(asyncio.run(ft.handle(conn, payload)))
+            self.assertEqual([c.args[0] for c in resolve.await_args_list], ["next_alarm", "next_alarm"])
+            speak.assert_awaited_once_with(conn, sentence, "下一个闹钟是明天七点", conn.turn_gen)
+            self.assertEqual(conn.dialogue.messages, [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
