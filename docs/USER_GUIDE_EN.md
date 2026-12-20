@@ -8,6 +8,7 @@ Most features work right after the installation. This page covers the accounts y
 - [First visit to the web admin](#first-visit-to-the-web-admin)
 - [Choosing an LLM](#choosing-an-llm)
 - [Settings on the screen](#settings-on-the-screen)
+- [Switch the desktop theme](#switch-the-desktop-theme)
 - [Your own wake word](#your-own-wake-word)
 - [Muse upgrades and reconnection](#muse-upgrades-and-reconnection)
 - [Connecting your music library](#connecting-your-music-library)
@@ -109,7 +110,18 @@ Tap **设置** (Settings) at the bottom right of the home screen, or say "打开
   </picture>
 </p>
 
-The screensaver has three styles: 大时钟 (large clock), 翻页时钟 (flip clock) and 纯黑 (pure black). Pure black switches the backlight off completely. Turning off **屏保总开关** (screensaver on/off) stops the screensaver and keeps the style you chose.
+The screensaver has five styles: 大时钟 (large clock), 翻页时钟 (flip clock), 电子相框 (photo frame), [Muse 桌面](#muse-desktop-screensaver) (Muse desktop) and 纯黑 (pure black). Pure black switches the backlight off completely. Turning off **屏保总开关** (screensaver on/off) stops the screensaver and keeps the style you chose.
+
+## Switch the desktop theme
+
+Open **主题商店** (Theme store) in the web admin and tap a theme to see it in landscape, portrait, dark and light. Tap **换上这个主题** (Use this theme) and the screen changes within a few seconds, without a restart.
+
+- **经典桌面** (Classic): time, weather, calendar, music and the dock on one page
+- **画报** (Gallery): photos fill the screen, and one tap brings up the calendar, music and dock. The photos come from the digital photo frame; without any, you see landscapes that follow the weather
+- **小伙伴** (Buddy): a little ball that lives on a black screen. Its eyes open wide when you call XiaoZhi, and its mouth moves as it answers
+- **光谱** (Spectrum): a ring of light moves with the song that is playing. Tap the ring to listen full screen, or swipe on it: left and right to change songs, up and down for the volume. Tap the song title for lyrics, the time for a desk clock, or the top right corner for all apps
+
+Each theme keeps its own order of dock buttons, and you can turn off the ones you don't use.
 
 ## Your own wake word
 

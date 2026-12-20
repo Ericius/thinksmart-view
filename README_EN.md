@@ -146,6 +146,8 @@ Time, weather, calendar, the current song and family messages, all on one page. 
   </picture>
 </p>
 
+- Switch between four desktop themes at any time: Classic, Gallery with full-screen photos, Buddy, a little character that reacts as you talk, and Spectrum, a ring of light that moves with the music. [How to switch](docs/USER_GUIDE_EN.md#switch-the-desktop-theme)
+
 ### Music
 
 Lossless music from your NAS, QQ Music and radio in one player.
@@ -312,7 +314,7 @@ The AirPlay switch is under Settings → Sound on the screen, and on the Device 
 ## Credits and license
 
 - **Upstream projects**: [`justhalfbit/thinksmart-ubuntu-image`](https://github.com/justhalfbit/thinksmart-ubuntu-image), [`rickx/ubuntu-thinksmart`](https://github.com/rickx/ubuntu-thinksmart), [`xiaozhi-esp32-server`](https://github.com/xinnan-tech/xiaozhi-esp32-server), [`Sherpa-ONNX`](https://github.com/k2-fsa/sherpa-onnx), [`UxPlay`](https://github.com/FDH2/UxPlay)
-- **Contributors**: [swizardlv](https://github.com/swizardlv) wrote the first versions of the world clock, fnOS Music and SMB support; [linysky](https://github.com/linysky) found and fixed problems in the plugin center and online updates; [khao1110](https://github.com/khao1110) sent many useful suggestions
+- **Contributors**: [swizardlv](https://github.com/swizardlv) wrote the first versions of the world clock, fnOS Music and SMB support; [linysky](https://github.com/linysky) found and fixed problems in the plugin center and online updates; [khao1110](https://github.com/khao1110) sent many useful suggestions and tracked down why the screen sometimes went black for a moment; [fly2fire](https://github.com/fly2fire) wrote the first version of Immich album support
 - **License**: [GPL-3.0](LICENSE). Drivers and low-level components in [`device/prebuilt/arm64/`](device/prebuilt/arm64/) keep their upstream licenses, see the [notes](device/prebuilt/arm64/README.md)
 
 If you find this useful, a star is welcome. For problems, please open an [issue](https://github.com/fubin0478/thinksmart-view/issues).

@@ -146,6 +146,8 @@ Muse 还能操作这块屏：在家里喊它，或者出门在外用手机 Muse 
   </picture>
 </p>
 
+- 四套桌面主题可以随时换：经典桌面、照片铺满屏的画报、会跟着说话变表情的小伙伴、光环跟着音乐起伏的光谱。[怎么换](docs/USER_GUIDE.md#换桌面主题)
+
 ### 音乐
 
 NAS 里的无损音乐、QQ 音乐和电台，都在一个播放器里。
@@ -312,7 +314,7 @@ AirPlay 的开关在屏幕上的「设置 → 声音」，后台在「设备」�
 ## 致谢与许可
 
 - **上游项目**：[`justhalfbit/thinksmart-ubuntu-image`](https://github.com/justhalfbit/thinksmart-ubuntu-image)、[`rickx/ubuntu-thinksmart`](https://github.com/rickx/ubuntu-thinksmart)、[`xiaozhi-esp32-server`](https://github.com/xinnan-tech/xiaozhi-esp32-server)、[`Sherpa-ONNX`](https://github.com/k2-fsa/sherpa-onnx)、[`UxPlay`](https://github.com/FDH2/UxPlay)
-- **贡献者**：[swizardlv](https://github.com/swizardlv) 带来了世界时钟、飞牛音乐和 SMB 共享的最初版本，[linysky](https://github.com/linysky) 找到并修复了插件中心和在线更新的问题，[khao1110](https://github.com/khao1110) 提了很多有用的建议
+- **贡献者**：[swizardlv](https://github.com/swizardlv) 带来了世界时钟、飞牛音乐和 SMB 共享的最初版本，[linysky](https://github.com/linysky) 找到并修复了插件中心和在线更新的问题，[khao1110](https://github.com/khao1110) 提了很多有用的建议，还查清了大屏突然黑一下的原因，[fly2fire](https://github.com/fly2fire) 带来了 Immich 相册的最初版本
 - **开源协议**：[GPL-3.0](LICENSE)。[`device/prebuilt/arm64/`](device/prebuilt/arm64/) 里的驱动和底层组件按各自上游的许可分发，见[说明](device/prebuilt/arm64/README.md)
 
 觉得有用的话，欢迎点个 Star；遇到问题请到 [Issues](https://github.com/fubin0478/thinksmart-view/issues) 告诉我们。
