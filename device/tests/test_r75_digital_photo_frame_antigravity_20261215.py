@@ -93,6 +93,14 @@ class PhotoEngineTests(unittest.TestCase):
     def setUp(self):
         self.ph = _load_mod('thinksmart_photos_r75', SYS_BIN / 'thinksmart_photos.py')
 
+    def test_damaged_port_in_saved_photo_reference_does_not_abort_sync(self):
+        for bad in ('https://photos.example:abc/a.jpg', 'http://photos.example:65537/a.jpg',
+                    'https://photos.example:0/a.jpg'):
+            with self.subTest(url=bad):
+                self.assertIsNone(self.ph._remote_ref_key('webdav', bad))
+        self.assertEqual(self.ph._remote_ref_key('webdav', 'https://PHOTOS.example:443/a.jpg'),
+                         self.ph._remote_ref_key('webdav', 'https://photos.example/a.jpg'))
+
     def test_01_ingest_albums_edit_delete_and_exif(self):
         with tempfile.TemporaryDirectory() as td:
             st_dir = Path(td)
@@ -182,20 +190,20 @@ class PhotoEngineTests(unittest.TestCase):
 
             # SMB2/3 target parsing (including /volume1/<share> & UNC path handling)
             self.assertEqual(
-                self.ph._parse_smb_target({'host': '192.168.50.190', 'share': 'photo', 'path': '/'}),
-                ('192.168.50.190', 445, 'photo', []),
+                self.ph._parse_smb_target({'host': '192.168.1.20', 'share': 'photo', 'path': '/'}),
+                ('192.168.1.20', 445, 'photo', []),
             )
             self.assertEqual(
-                self.ph._parse_smb_target({'host': '192.168.50.190', 'share': '/volume1/photo', 'path': '/'}),
-                ('192.168.50.190', 445, 'photo', []),
+                self.ph._parse_smb_target({'host': '192.168.1.20', 'share': '/volume1/photo', 'path': '/'}),
+                ('192.168.1.20', 445, 'photo', []),
             )
             self.assertEqual(
-                self.ph._parse_smb_target({'host': '192.168.50.190', 'share': 'photo', 'path': '/volume1/photo/2026'}),
-                ('192.168.50.190', 445, 'photo', ['2026']),
+                self.ph._parse_smb_target({'host': '192.168.1.20', 'share': 'photo', 'path': '/volume1/photo/2026'}),
+                ('192.168.1.20', 445, 'photo', ['2026']),
             )
             self.assertEqual(
-                self.ph._parse_smb_target({'host': r'\\192.168.50.190\photo\trip', 'share': '', 'path': '/'}),
-                ('192.168.50.190', 445, 'photo', ['trip']),
+                self.ph._parse_smb_target({'host': r'\\192.168.1.20\photo\trip', 'share': '', 'path': '/'}),
+                ('192.168.1.20', 445, 'photo', ['trip']),
             )
 
             # Password redaction & preservation
@@ -800,17 +808,17 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
                 return self._st
 
         smb_tree = {
-            r'\\192.168.50.190\photo': [_FakeEnt('2024', True), _FakeEnt('2026', True), _FakeEnt('trip', True)],
-            r'\\192.168.50.190\photo\2024': [_FakeEnt('01', True)],
-            r'\\192.168.50.190\photo\2024\01': [_FakeEnt('01', True)],
-            r'\\192.168.50.190\photo\2024\01\01': [_FakeEnt('old_smb.jpg', False)],
-            r'\\192.168.50.190\photo\2026': [_FakeEnt('12', True)],
-            r'\\192.168.50.190\photo\2026\12': [_FakeEnt('16', True)],
-            r'\\192.168.50.190\photo\2026\12\16': [_FakeEnt('new_smb.heic', False)],
-            r'\\192.168.50.190\photo\trip': [_FakeEnt('2026', True)],
-            r'\\192.168.50.190\photo\trip\2026': [_FakeEnt('08', True)],
-            r'\\192.168.50.190\photo\trip\2026\08': [_FakeEnt('15', True)],
-            r'\\192.168.50.190\photo\trip\2026\08\15': [_FakeEnt('depth4_smb.jpg', False), _FakeEnt('deep5', True)],
+            r'\\192.168.1.20\photo': [_FakeEnt('2024', True), _FakeEnt('2026', True), _FakeEnt('trip', True)],
+            r'\\192.168.1.20\photo\2024': [_FakeEnt('01', True)],
+            r'\\192.168.1.20\photo\2024\01': [_FakeEnt('01', True)],
+            r'\\192.168.1.20\photo\2024\01\01': [_FakeEnt('old_smb.jpg', False)],
+            r'\\192.168.1.20\photo\2026': [_FakeEnt('12', True)],
+            r'\\192.168.1.20\photo\2026\12': [_FakeEnt('16', True)],
+            r'\\192.168.1.20\photo\2026\12\16': [_FakeEnt('new_smb.heic', False)],
+            r'\\192.168.1.20\photo\trip': [_FakeEnt('2026', True)],
+            r'\\192.168.1.20\photo\trip\2026': [_FakeEnt('08', True)],
+            r'\\192.168.1.20\photo\trip\2026\08': [_FakeEnt('15', True)],
+            r'\\192.168.1.20\photo\trip\2026\08\15': [_FakeEnt('depth4_smb.jpg', False), _FakeEnt('deep5', True)],
         }
 
         class _FakeSmb:
@@ -819,7 +827,7 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
                 return list(smb_tree.get(unc, []))
 
         with mock.patch.object(ph, 'is_heif_supported', return_value=True):
-            smb_res, top_d = ph._smb_scan_dir(_FakeSmb, r'\\192.168.50.190\photo', '', {}, max_items=100)
+            smb_res, top_d = ph._smb_scan_dir(_FakeSmb, r'\\192.168.1.20\photo', '', {}, max_items=100)
             self.assertEqual(top_d, 3)
             smb_names = [nm for _, _, nm, _ in smb_res]
             self.assertIn('depth4_smb.jpg', smb_names)
@@ -829,7 +837,7 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
             self.assertEqual(ph._SCAN_STATS.value['depth_skipped_dirs'], 1)
 
             # Tight max_dirs cap records dir_cap_hit cleanly
-            ph._smb_scan_dir(_FakeSmb, r'\\192.168.50.190\photo', '', {}, max_items=100, max_dirs=3)
+            ph._smb_scan_dir(_FakeSmb, r'\\192.168.1.20\photo', '', {}, max_items=100, max_dirs=3)
             self.assertTrue(ph._SCAN_STATS.value['dir_cap_hit'])
             self.assertTrue(ph._SCAN_STATS.value['truncated'])
 
@@ -917,12 +925,12 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
                 raise AssertionError('stat() must NOT be called when smb_info is present!')
 
         smb_fast_tree = {
-            r'\\192.168.50.190\photo': [
+            r'\\192.168.1.20\photo': [
                 _FastSmbEnt('9月', True),
                 _FastSmbEnt('12月 ', True),
             ],
-            r'\\192.168.50.190\photo\9月': [_FastSmbEnt('IMG_9.jpg', False)],
-            r'\\192.168.50.190\photo\12月 ': [_FastSmbEnt('IMG_2.jpg', False), _FastSmbEnt('IMG_10.jpg', False)],
+            r'\\192.168.1.20\photo\9月': [_FastSmbEnt('IMG_9.jpg', False)],
+            r'\\192.168.1.20\photo\12月 ': [_FastSmbEnt('IMG_2.jpg', False), _FastSmbEnt('IMG_10.jpg', False)],
         }
 
         class _FastSmbMod:
@@ -931,7 +939,7 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
                 return list(smb_fast_tree.get(unc, []))
 
         with mock.patch.object(ph, 'is_heif_supported', return_value=True):
-            res_fast, _ = ph._smb_scan_dir(_FastSmbMod, r'\\192.168.50.190\photo', '', {}, port=4445, max_items=20)
+            res_fast, _ = ph._smb_scan_dir(_FastSmbMod, r'\\192.168.1.20\photo', '', {}, port=4445, max_items=20)
             self.assertEqual(stat_calls, [])
             names_fast = [nm for _, _, nm, _ in res_fast]
             self.assertEqual(names_fast, ['IMG_10.jpg', 'IMG_2.jpg', 'IMG_9.jpg'])
@@ -1226,7 +1234,7 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
 
         huge = ph.MAX_RAW_UPLOAD_BYTES + 1024
         smb_oversize_tree = {
-            r'\\192.168.50.190\photo': [
+            r'\\192.168.1.20\photo': [
                 _SmbEnt('huge1.jpg', False, huge),
                 _SmbEnt('huge2.jpg', False, huge),
                 _SmbEnt('ok1.jpg', False, 4096),
@@ -1240,7 +1248,7 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
                 return list(smb_oversize_tree.get(unc, []))
 
         with mock.patch.object(ph, 'is_heif_supported', return_value=True):
-            ov_res, _ = ph._smb_scan_dir(_SmbModOv, r'\\192.168.50.190\photo', '', {}, max_items=2)
+            ov_res, _ = ph._smb_scan_dir(_SmbModOv, r'\\192.168.1.20\photo', '', {}, max_items=2)
             self.assertEqual(len(ov_res), 2)
             self.assertEqual(ph._SCAN_STATS.value['oversized_skipped'], 2)
             self.assertFalse(ph._SCAN_STATS.value['item_cap_hit'])
@@ -1248,12 +1256,12 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
         class _SmbModErr5:
             @staticmethod
             def scandir(unc, port=445, connection_cache=None):
-                if unc == r'\\192.168.50.190\photo':
+                if unc == r'\\192.168.1.20\photo':
                     return [_SmbEnt(f'bad_{i}', True) for i in range(6)]
                 raise OSError('perm denied')
 
         with mock.patch.object(ph, 'is_heif_supported', return_value=True):
-            ph._smb_scan_dir(_SmbModErr5, r'\\192.168.50.190\photo', '', {}, max_items=20)
+            ph._smb_scan_dir(_SmbModErr5, r'\\192.168.1.20\photo', '', {}, max_items=20)
             self.assertTrue(ph._SCAN_STATS.value['error_abort'])
             hints_e = ph._format_scan_hints(ph._SCAN_STATS.value, max_items=20, found_count=0)
             self.assertTrue(any('提前停止' in h for h in hints_e))
@@ -1268,6 +1276,143 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
             adm_html2 = ADMIN_HTML.read_text(encoding='utf-8')
             self.assertIn('stillRemote', adm_html2)
             self.assertIn('j.quota_full', adm_html2)
+
+    def test_11_nas_target_scope_prune_on_truncated_scan(self):
+        ph = _load_mod('thinksmart_photos_r75_r11', SYS_BIN / 'thinksmart_photos.py')
+
+        class _Ent:
+            def __init__(self, name: str, is_dir: bool, size: int = 2048):
+                self.name = name
+                self.smb_info = type('Inf', (), {
+                    'file_attributes': 0x0010 if is_dir else 0x0020,
+                    'end_of_file': size,
+                })()
+
+        phone_imgs = [f'IMG_{i:02d}.jpg' for i in range(1, 12)]
+        smb_tree = {
+            r'\\192.168.1.20\photo': [
+                _Ent('证件', True),
+                _Ent('phone 相册', True),
+                _Ent('phone 相册2', True),
+            ],
+            r'\\192.168.1.20\photo\证件': [_Ent('id.jpg', False)],
+            r'\\192.168.1.20\photo\phone 相册': [_Ent(nm, False) for nm in phone_imgs],
+            r'\\192.168.1.20\photo\phone 相册2': [_Ent('sibling.jpg', False)],
+        }
+
+        class _SmbFake:
+            @staticmethod
+            def open_file(*_a, **_kw):
+                raise AssertionError('stream scan should not open files')
+
+            @staticmethod
+            def scandir(unc, port=445, connection_cache=None):
+                return list(smb_tree.get(unc, []))
+
+            @staticmethod
+            def reset_connection_cache(**_kw):
+                pass
+
+        # 1. SMB: sync '/' first (gets 证件 + phone 相册2 + first batch of phone 相册),
+        # then switch to '/volume1/photo/phone 相册' with max_sync=10 (scan_truncated=True).
+        with tempfile.TemporaryDirectory() as td:
+            hs = Path(td)
+            ph.save_nas_config(
+                {'enabled': True, 'protocol': 'smb', 'mode': 'stream', 'host': '192.168.1.20', 'share': 'photo', 'path': '/', 'max_sync': 20},
+                home_state=hs,
+            )
+            with mock.patch.object(ph, '_import_smbclient', return_value=_SmbFake), \
+                    mock.patch.object(ph, '_smb_connect', lambda *a, **kw: None), \
+                    mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None):
+                s1 = ph.sync_nas_blocking(hs, prefetch_after=False)
+                self.assertEqual(s1['added'], 13)
+                lib1 = ph.list_library(hs)['photos']
+                id_card = next(p for p in lib1 if p['name'] == 'id.jpg')
+                phone_11 = next(p for p in lib1 if p['name'] == 'IMG_11.jpg')
+                root = ph.photos_root(hs)
+                ph._persist_meta_entry(root, id_card['id'], {'w': 800, 'h': 600, 'orientation': 'landscape', 'bg_color': '#111111', 'taken_at': ''})
+
+                # Switch path to subfolder + cap max_sync=10 -> triggers item_cap_hit/scan_truncated
+                ph.save_nas_config({'path': '/volume1/photo/phone 相册', 'max_sync': 10}, home_state=hs)
+                s2 = ph.sync_nas_blocking(hs, prefetch_after=False)
+                self.assertEqual(s2['pruned'], 2)
+                self.assertTrue(s2['scan_stats']['item_cap_hit'])
+                lib2_names = {p['name'] for p in ph.list_library(hs)['photos']}
+                self.assertNotIn('id.jpg', lib2_names)
+                self.assertNotIn('sibling.jpg', lib2_names)
+                # In-scope item #11 from the active folder MUST survive truncation!
+                self.assertIn(phone_11['name'], lib2_names)
+                self.assertEqual(len(lib2_names), 11)
+                meta_disk = json.loads((root / 'meta_cache.json').read_text(encoding='utf-8'))
+                self.assertNotIn(id_card['id'], meta_disk)
+
+                # Same-folder truncated re-sync prunes 0
+                s3 = ph.sync_nas_blocking(hs, prefetch_after=False)
+                self.assertEqual(s3['pruned'], 0)
+                self.assertEqual(len(ph.list_library(hs)['photos']), 11)
+
+                # Legacy '//' source_key in index.json is deduplicated/upgraded in-place via remote_ref
+                with ph._index_lock(root):
+                    d_mut = ph._read_index_unlocked(root)
+                    d_mut['photos'][0]['source_key'] = 'smb:legacy_double_slash_key'
+                    ph._write_index_unlocked(root, d_mut)
+                s4 = ph.sync_nas_blocking(hs, prefetch_after=False)
+                self.assertEqual(s4['added'], 0)
+                self.assertEqual(s4['pruned'], 0)
+                self.assertEqual(len(ph.list_library(hs)['photos']), 11)
+
+        # 2. error_abort=True protects existing entries even outside scope
+        with tempfile.TemporaryDirectory() as td:
+            hs = Path(td)
+            ph.save_nas_config(
+                {'enabled': True, 'protocol': 'smb', 'mode': 'stream', 'host': '192.168.1.20', 'share': 'photo', 'path': '/证件'},
+                home_state=hs,
+            )
+            with mock.patch.object(ph, '_import_smbclient', return_value=_SmbFake), \
+                    mock.patch.object(ph, '_smb_connect', lambda *a, **kw: None), \
+                    mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None):
+                ph.sync_nas_blocking(hs, prefetch_after=False)
+                ph.save_nas_config({'path': '/phone 相册'}, home_state=hs)
+                with mock.patch.object(ph, '_smb_scan_dir', side_effect=lambda *a, **kw: (ph._SCAN_STATS.value.update({'error_abort': True}), ([], True))[1]):
+                    s_err = ph.sync_nas_blocking(hs, prefetch_after=False)
+                    self.assertEqual(s_err['pruned'], 0)
+
+        # 3. WebDAV: switching from /photos to /photos/b prunes /photos/a & /photos/b2 even when truncated
+        dav_tree = {
+            'http://192.168.50.10:5005/photos/': [
+                ('http://192.168.50.10:5005/photos/a/', True, 'a', 0),
+                ('http://192.168.50.10:5005/photos/b/', True, 'b', 0),
+                ('http://192.168.50.10:5005/photos/b2/', True, 'b2', 0),
+            ],
+            'http://192.168.50.10:5005/photos/a/': [
+                ('http://192.168.50.10:5005/photos/a/old.jpg', False, 'old.jpg', 2048),
+            ],
+            'http://192.168.50.10:5005/photos/b2/': [
+                ('http://192.168.50.10:5005/photos/b2/trap.jpg', False, 'trap.jpg', 2048),
+            ],
+            'http://192.168.50.10:5005/photos/b/': [
+                (f'http://192.168.50.10:5005/photos/b/img_{i:02d}.jpg', False, f'img_{i:02d}.jpg', 2048)
+                for i in range(1, 12)
+            ],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            hs = Path(td)
+            ph.save_nas_config(
+                {'enabled': True, 'protocol': 'webdav', 'mode': 'stream', 'host': 'http://192.168.50.10:5005', 'path': '/photos', 'max_sync': 20},
+                home_state=hs,
+            )
+            with mock.patch.object(ph, '_webdav_propfind', side_effect=lambda u, _n, timeout=12.0: list(dav_tree.get(u, []))), \
+                    mock.patch.object(ph, '_assert_safe_nas_host', lambda _h: None):
+                d1 = ph.sync_nas_blocking(hs, prefetch_after=False)
+                self.assertEqual(d1['added'], 13)
+                ph.save_nas_config({'path': '/photos/b', 'max_sync': 10}, home_state=hs)
+                d2 = ph.sync_nas_blocking(hs, prefetch_after=False)
+                self.assertEqual(d2['pruned'], 2)
+                names = {p['name'] for p in ph.list_library(hs)['photos']}
+                self.assertNotIn('old.jpg', names)
+                self.assertNotIn('trap.jpg', names)
+                self.assertIn('img_11.jpg', names)
+                self.assertEqual(len(names), 11)
 
 
 if __name__ == '__main__':
