@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/images/cover.webp" alt="A ThinkSmart View showing a world clock on a wooden desk, next to headphones and a pen" width="100%">
+  <img src="docs/images/cover-v2.webp" alt="ThinkSmart View 2.0 poster: the Lenovo display on a wooden desk next to a Xiaomi Bluetooth remote and headphones, captioned 「新增小米蓝牙语音遥控器支持」 (now works with Xiaomi Bluetooth voice remotes)" width="100%">
 </p>
 
 <h1 align="center">ThinkSmart View</h1>
 
 <p align="center">
   <b>Turn a spare Lenovo ThinkSmart View into an AI voice display for your home</b><br>
-  Meta Muse integration · Voice assistant · Weather &amp; calendar · Lossless music · AI tutor
+  Wireless mic · Meta Muse integration · Theme store · Voice assistant · Lossless music · AI tutor
 </p>
 
 <p align="center">
@@ -18,14 +18,43 @@
 
 <p align="center">
   <a href="README.md">简体中文</a> · <b>English</b><br>
-  <a href="#muse-integration">Muse integration</a>&nbsp;· <a href="#more-features">More features</a>&nbsp;· <a href="#installation">Installation</a>&nbsp;· <a href="docs/USER_GUIDE_EN.md">Setup guide</a>&nbsp;· <a href="https://github.com/fubin0478/thinksmart-view/releases">Releases</a>&nbsp;· <a href="#faq">FAQ</a>
+  <a href="#wireless-mic">Wireless mic</a>&nbsp;· <a href="#muse-integration">Muse integration</a>&nbsp;· <a href="#theme-store">Theme store</a>&nbsp;· <a href="#more-features">More features</a>&nbsp;· <a href="#installation">Installation</a>&nbsp;· <a href="docs/USER_GUIDE_EN.md">Setup guide</a>&nbsp;· <a href="https://github.com/fubin0478/thinksmart-view/releases">Releases</a>&nbsp;· <a href="#faq">FAQ</a>
 </p>
 
 The ThinkSmart View was built as an office meeting display. With this system it becomes a standalone home screen you can talk to or tap, in landscape or portrait.
 
-**New in v2.0.0** — [Use a Xiaomi Bluetooth Remote 2 or 2 Pro](docs/USER_GUIDE_EN.md#wireless-mic-and-xiaomi-remote) to talk to XiaoZhi, edit Muse drafts or control music. The wireless mic is off by default.
+**Three new things in v2.0:**
+
+- **[Wireless mic](#wireless-mic)**: pick up a Xiaomi Bluetooth remote, hold the voice key and talk, and let go to send. No wake word, and you can stay on the sofa.
+- **[Muse voice drafts](#talk-to-muse-with-the-remote)**: what you say to Muse through the remote becomes a draft first. Move the cursor and delete on the remote; nothing is sent until you press OK.
+- **[Theme store](#theme-store)**: four desktop themes. Look at each one in landscape, portrait, dark and light, then switch with one click.
+
+Also, landscape AirPlay mirroring is no longer stretched, and at night the sleep controls appear as soon as you wake the screen.
 
 <sub>The top picture is a design mock-up. Everything below shows the real interface, with made-up conversations, names, songs and servers. The interface and the voice assistants are in Chinese.</sub>
+
+## Wireless mic
+
+Pick up a Xiaomi Bluetooth remote, hold the voice key and talk, and let go to send. No wake word, and no need to walk over to the screen.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/remote-mic-dark.webp">
+    <img src="docs/images/remote-mic-light.webp" alt="The wireless mic page in the web admin: the remote is connected at 88% battery, and clicking a key on the picture changes what it does, on a computer and a phone" width="100%">
+  </picture>
+</p>
+
+- **Hold to talk**: the voice key goes to Xiaozhi by default. Give it to Muse instead, or set another key to 「下一句用 Muse」 (next sentence to Muse)
+- **One remote for the whole screen**: TV opens music, Up and Down change tracks, Left and Right skip 10 seconds, OK plays or pauses, the volume keys set the volume, Home goes home, Menu opens Muse and Power turns the screen on or off
+- **Change any key**: all 13 keys can do something else. Click a key on the picture in the web admin to change it, and use 「测试按键」 (test keys) to check each one
+
+### Connect in three steps
+
+1. Open 「无线麦」 (wireless mic) in the web admin and turn on the switch at the top right
+2. Hold the remote near the screen, press and hold Home and Menu together, then click 「搜索遥控器」 (search for remotes)
+3. Click your remote in the results and confirm. When it shows 「已连接」 (connected), you are done
+
+<sub>The Xiaomi Bluetooth Remote 2 Pro (RC003) has been tested on the Lenovo display. The standard Remote 2 (RC001) is recognized but has not been tested with a real unit yet. Pairing may disconnect the remote from your TV or computer. The wireless mic is off by default and does not save recordings. It does not record while the hardware mic switch is off or during a call. [More details](docs/USER_GUIDE_EN.md#wireless-mic-and-xiaomi-remote)</sub>
 
 ## Muse integration
 
@@ -49,6 +78,14 @@ Muse can also operate the screen: call it at home, or send a line from the Muse 
 - While it works in the background, the screen shows 后台执行中 (working), with buttons to confirm, continue, cancel or check progress at any time
 - When it is done, it reads the result aloud; for details, it sends a card to the screen with the key number in large type and links turned into QR codes you can scan with your phone
 - For a longer conversation, tap the phone button in the top right to talk directly; the music turns down and comes back after you hang up
+
+### Talk to Muse with the remote
+
+With the [wireless mic](#wireless-mic), you can hand things to Muse from the sofa:
+
+- In the web admin, set the remote's voice key to 「按住说话 · Muse」 (hold to talk · Muse)
+- Press Menu to open the Muse page, then hold the voice key and talk. What you say becomes a draft first
+- Left and Right move the cursor, Back deletes one character and OK sends it
 
 ### Out of the house, home still listens
 
@@ -94,12 +131,14 @@ Switch from the screen, the web admin or the Muse app on your phone.
 
 ### Turn a notice into a checklist
 
-In the Muse app, choose a paired display, attach a photo or PDF and ask Muse to send it to the smart inbox and extract the meeting time and things to bring. On the display, open **Muse → 家庭助手 → 收件箱**, review the details and tap **加入任务**. This works without a NAS.
+In the Muse app on your phone, choose this display, attach a photo or PDF of the notice and tell Muse to send it to the smart inbox, pull out the meeting time and the things to bring, and wait for you to check. At home, open **Muse → 家庭助手 → 收件箱** (Muse → family assistant → inbox) on the screen, check the details and tap 「加入任务」 (add as task). No NAS needed.
 
-- [Send pictures, files and choice buttons](docs/USER_GUIDE_EN.md#send-cards-from-the-muse-app) or use the [smart inbox](docs/USER_GUIDE_EN.md#smart-file-inbox) to archive a notice and extract its text.
-- The [family assistant](docs/USER_GUIDE_EN.md#muse-family-assistant) lets you pin tasks, search a private library and opt into briefings at 08:00 and 21:00.
-- Select the optional [Muse desktop](docs/USER_GUIDE_EN.md#muse-desktop-screensaver) to show progress and household notes. Your current screensaver stays selected until you change it.
-- [Check the SDK and connection history](docs/USER_GUIDE_EN.md#muse-upgrades-and-reconnection) from the admin page. Upgrades preserve pairing and storage settings.
+- **Cards for the family to choose from**: pictures, files and buttons can all be [sent to the screen](docs/USER_GUIDE_EN.md#send-cards-from-the-muse-app); one tap sends the answer back to your phone
+- **Notices filed for you**: the [smart inbox](docs/USER_GUIDE_EN.md#smart-file-inbox) keeps the original and pulls out the time, place and things to bring
+- **Tasks and briefings**: the [family assistant](docs/USER_GUIDE_EN.md#muse-family-assistant) pins tasks, searches your private files and can send briefings at 08:00 and 21:00
+- **Tasks on the screensaver**: choose [Muse desktop](docs/USER_GUIDE_EN.md#muse-desktop-screensaver) as the screensaver style to see task progress and family notes; otherwise your current screensaver stays
+
+Upgrades keep Muse's pairing and storage settings. If it won't connect, check the disconnect history under [connection and pairing](docs/USER_GUIDE_EN.md#muse-upgrades-and-reconnection).
 
 ### Turn it on in four steps
 
@@ -111,6 +150,24 @@ In the Muse app, choose a paired display, attach a photo or PDF and ask Muse to 
 When the admin shows 已连上 Muse 云电脑 (connected), you are done. To use "你好缪斯", switch it on under 总览与场景 (Overview and scenes); it does not take a custom wake word slot.
 
 <sub>Muse is a Meta service and needs your own Muse account. This project connects through Muse's official Gadget SDK and is not affiliated with Meta.</sub>
+
+## Theme store
+
+Four desktop themes. Switch with one click in the 「主题商店」 (theme store) of the web admin; it takes a few seconds and needs no restart.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/theme-store-dark.webp">
+    <img src="docs/images/theme-store-light.webp" alt="The theme store in the web admin: Classic, Gallery and Buddy in landscape and portrait on a computer, and the Spectrum page with its 换上这个主题 (use this theme) button on a phone" width="100%">
+  </picture>
+</p>
+
+- **Classic**: time, weather, calendar, music and the dock on one page
+- **Gallery**: photos fill the screen, and a tap brings up the calendar, music and dock. With no photos, it shows scenery that follows the weather
+- **Buddy**: a little animated ball called 「球球」 (Qiuqiu) opens its eyes wide to listen when you call Xiaozhi and moves its mouth as it answers
+- **Spectrum**: a ring of light that moves with the song. Tap the ring for full-screen listening, swipe left or right to change songs, and up or down for volume
+
+Before you switch, you can look at landscape, portrait, dark and light versions. Each theme lets you reorder the dock icons and turn off the ones you don't use. [More details](docs/USER_GUIDE_EN.md#switch-the-desktop-theme)
 
 ## More features
 
@@ -146,7 +203,7 @@ Time, weather, calendar, the current song and family messages, all on one page. 
   </picture>
 </p>
 
-- Switch between four desktop themes at any time: Classic, Gallery with full-screen photos, Buddy, a little character that reacts as you talk, and Spectrum, a ring of light that moves with the music. [How to switch](docs/USER_GUIDE_EN.md#switch-the-desktop-theme)
+- Want a different look? The [theme store](#theme-store) also has Gallery, Buddy and Spectrum
 
 ### Music
 
@@ -215,7 +272,8 @@ After the restart, open `http://<device-ip>:18091/admin/` on a phone or computer
 2. Add one API key under **设置 → 大模型** (Settings → LLM)
 3. Say "你好小智" to the screen
 4. To use Muse, follow the [four steps](#turn-it-on-in-four-steps) above
-5. All runtime dependencies and optional components are managed in one place under **设置 → 设备与系统 → 维护与更新** (Environment Check & Component Install Center): run a full environment check and use the three dedicated one-click installers for system dependencies, Clash / Mihomo, and Muse SDK with live step-by-step progress
+5. To talk through a Xiaomi remote, follow the [three steps](#connect-in-three-steps) above
+6. All runtime dependencies and optional components are managed in one place under **设置 → 设备与系统 → 维护与更新** (Environment Check & Component Install Center): run a full environment check and use the three dedicated one-click installers for system dependencies, Clash / Mihomo, and Muse SDK with live step-by-step progress
 
 <p align="center">
   <picture>
@@ -249,6 +307,13 @@ Yes. Muse is an optional plugin and is off by default; while it is off it uses n
 <summary><b>Will "你好小智" and "你好缪斯" get mixed up?</b></summary>
 
 No. The two wake words are handled separately: "你好小智" goes to the LLM you chose and answers right away; "你好缪斯" goes straight to Muse. "你好缪斯" comes on top and does not take one of the 2 active wake word slots.
+
+</details>
+
+<details>
+<summary><b>Does it work without a Xiaomi remote?</b></summary>
+
+Yes. The wireless mic is optional and off by default. Without it, touch and wake words work as usual.
 
 </details>
 
@@ -309,6 +374,7 @@ The AirPlay switch is under Settings → Sound on the screen, and on the Device 
 - **No passwords or keys in this repository**: they are created and stored only on your device
 - **Sign-in is required and remote access is off by default**: calls, the tutor and the admin page share one admin account; access from outside your home is refused until you turn it on, and changing the password signs everyone out
 - **What leaves the device**: by default, speech is recognized on the device; the text of a conversation goes to the LLM you chose, and replies are spoken by Microsoft EdgeTTS
+- **The wireless mic only listens while you hold the voice key**: recordings are not saved, and speech goes to the speech service you set up
 - **What Muse can reach**: what you say to Muse and the tasks you give it go to Muse's cloud; it can operate the screen only through the permissions you switch on, and cannot reach other devices on your home network
 
 ## Credits and license
