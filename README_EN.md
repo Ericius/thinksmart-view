@@ -21,17 +21,7 @@
   <a href="#wireless-mic">Wireless mic</a>&nbsp;· <a href="#muse-integration">Muse integration</a>&nbsp;· <a href="#theme-store">Theme store</a>&nbsp;· <a href="#more-features">More features</a>&nbsp;· <a href="#installation">Installation</a>&nbsp;· <a href="docs/USER_GUIDE_EN.md">Setup guide</a>&nbsp;· <a href="https://github.com/fubin0478/thinksmart-view/releases">Releases</a>&nbsp;· <a href="#faq">FAQ</a>
 </p>
 
-The ThinkSmart View was built as an office meeting display. With this system it becomes a standalone home screen you can talk to or tap, in landscape or portrait.
-
-**Three new things in v2.0:**
-
-- **[Wireless mic](#wireless-mic)**: pick up a Xiaomi Bluetooth remote, hold the voice key and talk, and let go to send. No wake word, and you can stay on the sofa.
-- **[Muse voice drafts](#talk-to-muse-with-the-remote)**: what you say to Muse through the remote becomes a draft first. Move the cursor and delete on the remote; nothing is sent until you press OK.
-- **[Theme store](#theme-store)**: four desktop themes. Look at each one in landscape, portrait, dark and light, then switch with one click.
-
-Also, landscape AirPlay mirroring is no longer stretched, and at night the sleep controls appear as soon as you wake the screen.
-
-<sub>The top picture is a design mock-up. Everything below shows the real interface, with made-up conversations, names, songs and servers. The interface and the voice assistants are in Chinese.</sub>
+The ThinkSmart View was built as an office meeting display. With this system it becomes a standalone home screen you can talk to or tap, in landscape or portrait. The interface and the voice assistants are in Chinese.
 
 ## Wireless mic
 
@@ -40,7 +30,7 @@ Pick up a Xiaomi Bluetooth remote, hold the voice key and talk, and let go to se
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/remote-mic-dark.webp">
-    <img src="docs/images/remote-mic-light.webp" alt="The wireless mic page in the web admin: the remote is connected at 88% battery, and clicking a key on the picture changes what it does, on a computer and a phone" width="100%">
+    <img src="docs/images/remote-mic-light.webp" alt="The wireless mic page in the web admin: the remote is connected at 88% battery, with a model picker and separate single, double and long presses; clicking a key on the picture changes what it does, on a computer and a phone" width="100%">
   </picture>
 </p>
 
@@ -125,9 +115,9 @@ Switch from the screen, the web admin or the Muse app on your phone.
 </p>
 
 - **You decide what it can do**: independent permissions, and one tap on 仅只读 (read only) lets it look without touching
-- **Quiet hours** run from 23:00 to 07:00 by default. Phone cards appear silently on a lit display. A dark display saves the card and stays asleep. Alarms and urgent messages still ring.
+- **Quiet hours**: 23:00 to 07:00 by default. Cards from the phone appear silently on a lit display; a dark display just saves them and stays asleep. Alarms and urgent messages still ring
 - **Asks before deleting**: it must check with you before removing a batch of alarms, messages and the like
-- **Storage** defaults to the display. To expand it, [authorize one local NAS folder](docs/USER_GUIDE_EN.md#muse-storage) under Muse → 存储空间. Each display has independent settings. Muse can read, overwrite and delete files in the authorized folder.
+- **Storage**: on the display by default. For more space, [authorize one NAS folder](docs/USER_GUIDE_EN.md#muse-storage) under Muse → 存储空间 (Storage). Each display is set up on its own, and Muse can read, overwrite and delete files in that folder
 
 ### Turn a notice into a checklist
 
@@ -143,7 +133,7 @@ Upgrades keep Muse's pairing and storage settings. If it won't connect, check th
 ### Turn it on in four steps
 
 1. In the web admin, switch on 「Muse 云电脑助手」 under **设置 → 功能插件** (Settings → Plugins)
-2. Open **设置 → 设备与系统 → 维护与更新** (Settings → Device & System → Maintenance & Updates) and tap **「一键安装 Muse SDK」** in the unified Environment Check & Component Install Center (fill in the shared HTTP proxy if needed; the device installs the SDK runtime, isolated account, and local storage quota with live step progress)
+2. Open **设置 → 设备与系统 → 维护与更新** (Settings → Device & System → Maintenance & Updates), tap **一键安装 Muse SDK** (install Muse SDK) and wait for the progress bar to finish. If you need a proxy, fill in **统一安装代理** (install proxy) at the top of that page first
 3. Create an SDK token on the [Muse website](https://gadgets.muse.ai/settings/sdk-tokens), paste and save it, then tap 开启蓝牙配对 (start Bluetooth pairing)
 4. In the Muse app on your phone, turn on **Allow community devices** under **Settings → Devices → Developer mode**, then use **Add Device** to add 「MuseGadget」
 
@@ -239,6 +229,7 @@ Take a photo of a problem. Like a teacher, it draws, asks step by step and helps
 - **Messages and reminders**: family members leave messages on the screen from their phones; medication reminders, alarms and countdowns
 - **Focus and sleep**: a focus timer with 12 ambient sounds; sleep sounds that fade out, and a screen that slowly brightens to wake you
 - **World clock and screensaver**: time and weather around the world on one screen; large clock, flip clock and pure black screensavers
+- **Photo frame**: upload photos in the web admin or follow an Immich album; pick it as the screensaver to show them while the screen is idle
 - **Server dashboard**: enter your Nezha v1 address and every server's load and traffic appear automatically
 - **Video calls**: open a web page on your phone to call the screen at home
 - **Plugin center**: switch off any feature you don't use to free up memory
@@ -273,7 +264,7 @@ After the restart, open `http://<device-ip>:18091/admin/` on a phone or computer
 3. Say "你好小智" to the screen
 4. To use Muse, follow the [four steps](#turn-it-on-in-four-steps) above
 5. To talk through a Xiaomi remote, follow the [three steps](#connect-in-three-steps) above
-6. All runtime dependencies and optional components are managed in one place under **设置 → 设备与系统 → 维护与更新** (Environment Check & Component Install Center): run a full environment check and use the three dedicated one-click installers for system dependencies, Clash / Mihomo, and Muse SDK with live step-by-step progress
+6. If a component is missing, open **设置 → 设备与系统 → 维护与更新** (Maintenance & Updates), run **一键全量体检** (full check) and use the matching install button, such as **一键补齐缺失依赖** (install missing dependencies) or **一键安装最新版 Clash / Mihomo** (install Clash / Mihomo)
 
 <p align="center">
   <picture>
@@ -290,7 +281,7 @@ The device IP is shown under **设置 → 系统** (Settings → System). For wh
 ## Documentation
 
 - [Full installation guide](docs/INSTALL_EN.md): back up the factory firmware, flash Ubuntu, install offline, move to a new unit
-- [Setup guide](docs/USER_GUIDE_EN.md): which accounts you need, choosing an LLM, music libraries and wake words
+- [Setup guide](docs/USER_GUIDE_EN.md): which accounts you need, and how to set up the LLM, wake words, music libraries, the wireless mic and Muse
 - [Architecture and development](docs/ARCHITECTURE_EN.md): system diagram, repository layout, technical details and common commands
 - [Releases](https://github.com/fubin0478/thinksmart-view/releases): what changed in each version
 
@@ -360,12 +351,13 @@ The USB-C port on the device supplies little power, not enough for a camera with
 </details>
 
 <details>
-<summary><b>My iPhone can't find the device, or mirroring stays black. What now?</b></summary>
+<summary><b>My iPhone can't find the device, or mirroring is black or stretched. What now?</b></summary>
 
 The AirPlay switch is under Settings → Sound on the screen, and on the Device page of the admin site. Since 1.2.1 it is no longer in the plugin center.
 
 - The device is not in the list: turn the switch on, and put the phone and the device on the same Wi-Fi (not a guest network).
 - Mirroring stays black: since iOS 27, some iPhones want a receiver that supports H.265. The device notices this and switches by itself; tap Screen Mirroring on the phone once more.
+- Landscape mirroring looks stretched: this is fixed in v2.0, so update to the latest version.
 
 </details>
 
@@ -374,7 +366,7 @@ The AirPlay switch is under Settings → Sound on the screen, and on the Device 
 - **No passwords or keys in this repository**: they are created and stored only on your device
 - **Sign-in is required and remote access is off by default**: calls, the tutor and the admin page share one admin account; access from outside your home is refused until you turn it on, and changing the password signs everyone out
 - **What leaves the device**: by default, speech is recognized on the device; the text of a conversation goes to the LLM you chose, and replies are spoken by Microsoft EdgeTTS
-- **The wireless mic only listens while you hold the voice key**: recordings are not saved, and speech goes to the speech service you set up
+- **The wireless mic only listens after you press the voice key**: recordings are not saved, and speech goes to the speech service you set up
 - **What Muse can reach**: what you say to Muse and the tasks you give it go to Muse's cloud; it can operate the screen only through the permissions you switch on, and cannot reach other devices on your home network
 
 ## Credits and license
@@ -384,3 +376,5 @@ The AirPlay switch is under Settings → Sound on the screen, and on the Device 
 - **License**: [GPL-3.0](LICENSE). Drivers and low-level components in [`device/prebuilt/arm64/`](device/prebuilt/arm64/) keep their upstream licenses, see the [notes](device/prebuilt/arm64/README.md)
 
 If you find this useful, a star is welcome. For problems, please open an [issue](https://github.com/fubin0478/thinksmart-view/issues).
+
+<sub>Screenshots show the real interface with made-up conversations, names, songs and servers.</sub>

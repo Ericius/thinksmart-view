@@ -9,10 +9,12 @@
 ```mermaid
 flowchart LR
     phone["手机 / 电脑<br/>浏览器"]
+    remote["蓝牙遥控器<br/>（可选）"]
 
     subgraph device["ThinkSmart View"]
         kiosk["全屏界面<br/>Weston + WebKit"]
         client["语音客户端<br/>:8090"]
+        muse["Muse 连接<br/>musegadget"]
         hub["对话中枢<br/>:16688 / :16689"]
         home["主页和工具箱<br/>:8095"]
         music["音乐<br/>:8091"]
@@ -23,7 +25,7 @@ flowchart LR
         gate["登录和可视对讲<br/>:18091"]
     end
 
-    cloud["大模型<br/>EdgeTTS 朗读<br/>和风天气"]
+    cloud["大模型<br/>Muse 云电脑<br/>EdgeTTS 朗读<br/>和风天气"]
     mac["Mac 伴侣<br/>语音克隆、看图<br/>（可选）"]
 
     kiosk --> client
@@ -32,6 +34,8 @@ flowchart LR
     kiosk --> monitor
     kiosk --> tutor
     client <--> hub
+    muse --> client
+    remote -.-> client
     phone --> gate
     gate --> admin
     gate --> tutor
@@ -42,7 +46,7 @@ flowchart LR
 
 ## 代码目录
 
-- [`device/xiaozhi-client/`](../device/xiaozhi-client/)：语音客户端。负责唤醒、录音、回声消除、设置页和屏保
+- [`device/xiaozhi-client/`](../device/xiaozhi-client/)：语音客户端。负责唤醒、录音、回声消除、无线麦、设置页和屏保
   - 运行位置 `/opt/thinksmart/client/1.0.0-self`，端口 `:8090`
 - [`device/xiaozhi-hub/`](../device/xiaozhi-hub/)：对话中枢。负责语音识别、大模型、朗读和各种工具
   - 运行位置 `/home/ubuntu/xiaozhi-hub-server`，端口 `:16688` 和 `:16689`
@@ -62,6 +66,9 @@ flowchart LR
   - 运行位置 `/usr/local/bin/thinksmart-study.py`，端口 `:8094`
 - [`device/kiosk/`](../device/kiosk/)、[`device/system/`](../device/system/)：全屏界面、屏幕键盘、熄屏、调光、投屏、网络、插件、更新和备份工具
   - 运行位置 `/usr/local/bin/` 和 `/usr/local/sbin/`
+- [`device/configs/etc/musegadget/`](../device/configs/etc/musegadget/)：Muse 能调用的命令（`commands.d/`）和给 Muse 看的设备说明
+  - 装到 `/etc/musegadget/`；Muse SDK 装在 `/opt/musegadget/venv`，由 `musegadget.service` 运行
+- [`device/hardware/`](../device/hardware/)：按机型覆盖的硬件配置（音频、触摸、显示），见[说明](../device/hardware/README.md)
 - [`device/prebuilt/arm64/`](../device/prebuilt/arm64/)、[`device/configs/`](../device/configs/)：摄像头驱动、投屏旋转库、蓝牙 AAC 插件、Weston 帧时间防护库，以及系统服务和音频配置
 - [`device/tests/`](../device/tests/)：测试
 - [`tools/`](../tools/)：在电脑上用的同步和打包工具
@@ -74,9 +81,22 @@ flowchart LR
 - 唤醒用 Sherpa-ONNX 的 `kws-zh` 模型，识别也在本机完成。内置 6,764 个常用简体汉字的带调拼音，自定义唤醒词不用训练，添加后立刻生效
 - 添加唤醒词时会拦下单字、同音连读和日常口语，避免误唤醒；「试喊检测」持续 18 秒，和正常对话完全隔离
 - 回声消除用原生 WebRTC AEC；声音以 64 kbps Opus 传输，朗读边合成边播放
-- 控制屏幕、音乐、闹钟等靠 11 个 `self.*` 工具
+- 控制屏幕、音乐、闹钟、相框等靠一组 `self.*` 工具，比如 `self.screen.*`、`self.music.*`、`self.alarm.*`
 - 时间、农历、天气、闹钟、音量、设备状态这类短句由本机直接回答，不经过大模型，也不写进对话记录；说得复杂或者问别的城市，才会交给大模型
 - 听歌时被唤醒，音量会先柔和地降下来
+
+### 无线麦
+
+- 遥控器用蓝牙低功耗连到设备，按键走 HID；语音是 16 kHz 的 IMA ADPCM，在设备上解码后交给原来的语音识别
+- 只有打开插件才会加载；声音只在进程之间的管道里传，不写文件，也不开网络端口
+- 小米 RC001 / RC003 和 Chromecast 语音遥控器各存一套按键配置；ATVV 语音格式参考了 [HD838A/remote-mic-app](https://github.com/HD838A/remote-mic-app)
+
+### Muse 联动
+
+- 设备上运行 Meta 官方的 Muse Gadget SDK（`musegadget.service`，用独立账号 `musegadget` 运行）。手机 Muse App 通过蓝牙配对后，消息经 Muse 云端收发
+- Muse 能调用的命令在 `/etc/musegadget/commands.d/`，每条都交给 `thinksmart-muse-hook`，再转给本机的语音客户端执行；网页后台的权限开关决定哪些命令能用
+- 工作区默认在本机 `/home/musegadget/workspace`，有单独的存储配额；也可以授权一个 NAS 文件夹
+- SDK Token 和配对资料存在 `/var/lib/musegadget`，在线更新不会动它们
 
 ### 屏幕和屏保
 

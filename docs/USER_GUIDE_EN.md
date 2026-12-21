@@ -4,24 +4,10 @@
 
 Most features work right after the installation. This page covers the accounts you still need, where each setting is, and how to choose an LLM. The interface is in Chinese, so menu names are given in Chinese with a translation.
 
-- [What you need](#what-you-need)
-- [First visit to the web admin](#first-visit-to-the-web-admin)
-- [Choosing an LLM](#choosing-an-llm)
-- [Settings on the screen](#settings-on-the-screen)
-- [Switch the desktop theme](#switch-the-desktop-theme)
-- [Your own wake word](#your-own-wake-word)
-- [Wireless mic and Xiaomi remote](#wireless-mic-and-xiaomi-remote)
-- [Muse upgrades and reconnection](#muse-upgrades-and-reconnection)
-- [Connecting your music library](#connecting-your-music-library)
-- [Muse storage](#muse-storage)
-- [Muse family assistant](#muse-family-assistant)
-- [Muse desktop screensaver](#muse-desktop-screensaver)
-- [Smart file inbox](#smart-file-inbox)
-- [Send cards from the Muse app](#send-cards-from-the-muse-app)
-- [Using an Immich album as a screensaver](#using-an-immich-album-as-a-screensaver)
-- [AI tutor and document camera](#ai-tutor-and-document-camera)
-- [Updates, backups and a new device](#updates-backups-and-a-new-device)
-- [Optional: Mac companion](#optional-mac-companion)
+- **Getting started**: [What you need](#what-you-need) · [First visit to the web admin](#first-visit-to-the-web-admin) · [Choosing an LLM](#choosing-an-llm) · [Settings on the screen](#settings-on-the-screen)
+- **Everyday features**: [Switch the desktop theme](#switch-the-desktop-theme) · [Your own wake word](#your-own-wake-word) · [Wireless mic and Xiaomi remote](#wireless-mic-and-xiaomi-remote) · [Connecting your music library](#connecting-your-music-library) · [Using an Immich album as a screensaver](#using-an-immich-album-as-a-screensaver) · [AI tutor and document camera](#ai-tutor-and-document-camera)
+- **Muse integration**: [Family assistant](#muse-family-assistant) · [Smart file inbox](#smart-file-inbox) · [Send cards from the Muse app](#send-cards-from-the-muse-app) · [Desktop screensaver](#muse-desktop-screensaver) · [Storage](#muse-storage) · [Upgrades and reconnection](#muse-upgrades-and-reconnection)
+- **Maintenance**: [Updates, backups and a new device](#updates-backups-and-a-new-device) · [Optional: Mac companion](#optional-mac-companion)
 
 ## What you need
 
@@ -36,6 +22,8 @@ Most features work right after the installation. This page covers the accounts y
 
 **If you want these features**
 
+- **Muse integration**: your own Muse account, a phone with the Muse app, and an SDK token from the Muse website
+- **Wireless mic**: a Xiaomi Bluetooth Remote 2 Pro; the standard Remote 2 and the Chromecast Voice Remote have experimental support
 - **Your own music library**: address and account for OpenSubsonic / Navidrome, fnOS Music or an SMB shared folder
 - **QQ Music**: scan the QR code on the music page with QQ or WeChat; a VIP account plays lossless music
 - **Server dashboard**: the address of your Nezha v1 dashboard
@@ -101,7 +89,7 @@ Tap **设置** (Settings) at the bottom right of the home screen, or say "打开
 - **天气** (Weather): search cities in Pinyin or Chinese, with up to 8 favorites
 - **音乐** (Music): quality, play order and your own libraries
 - **学习** (Study): dictation and the tutor
-- **插件** (Plugins): 16 switches, with the memory used by each service
+- **插件** (Plugins): one switch per feature, with the memory used by each service
 - **系统** (System): updates, device status, restart and shutdown
 
 <p align="center">
@@ -111,7 +99,14 @@ Tap **设置** (Settings) at the bottom right of the home screen, or say "打开
   </picture>
 </p>
 
-The screensaver has five styles: 大时钟 (large clock), 翻页时钟 (flip clock), 电子相框 (photo frame), [Muse 桌面](#muse-desktop-screensaver) (Muse desktop) and 纯黑 (pure black). Pure black switches the backlight off completely. Turning off **屏保总开关** (screensaver on/off) stops the screensaver and keeps the style you chose.
+The screensaver has five styles:
+
+- **大时钟** (large clock) and **翻页时钟** (flip clock): brightness fixed at 0%
+- **电子相框** (photo frame): follows the system brightness
+- **[Muse 桌面](#muse-desktop-screensaver)** (Muse desktop): tasks and a family note
+- **纯黑** (pure black): switches the backlight off completely
+
+For a darker screensaver, turn on **自动熄屏** (automatic screen-off) to dim it further at the set time. Turning off **屏保总开关** (screensaver on/off) stops the screensaver and keeps the style you chose.
 
 ## Switch the desktop theme
 
@@ -149,18 +144,6 @@ Chromecast defaults to hold-to-talk. YouTube opens Music, Netflix opens Muse and
 
 Recording is blocked during calls and when the hardware microphone is off. The plugin uses your configured speech service and does not save recordings. If disconnected, wake the remote with an arrow key and choose **重新连接**. Redact Bluetooth addresses, pairing data and settings from issue reports.
 
-## Muse upgrades and reconnection
-
-For first-time pairing, follow the [four setup steps](../README_EN.md#turn-it-on-in-four-steps). Existing users should update the display software first and check for 家庭助手 and 存储空间 in the admin page. Updating the SDK alone updates only the connection component. Pair and configure each display independently.
-
-**When reporting an issue**, share the model, version and a redacted error. Keep pairing files, SDK tokens, NAS settings, private download links and QR codes out of reports.
-
-On each display, open **Muse → 连接与配对 → 检查 SDK 版本**. The maintenance page checks [Meta’s official repository](https://github.com/meta/muse-gadget-sdk). Compare commit IDs, since different builds can share a version number. An older archive with an unknown commit can still be upgraded.
-
-End any Muse call first. The display builds and checks a separate environment, then briefly stops a running Muse service. If the new local service fails its startup check, the display attempts to restore the previous SDK. Pairing, SDK token, proxy settings, workspace files and NAS access stay in place. An inactive service stays inactive. A temporary cloud outage lets the new SDK keep retrying.
-
-**连接诊断** shows the most recent successful connection and recent events since the service started. The SDK reconnects automatically. HTTP 502, 503 or 504 can indicate a sleeping or unreachable cloud instance. The SDK attempts a wake subject to Meta’s retry limits. If **云端拒绝唤醒** appears, opening the Muse phone app may wake the instance. A refused wake alone does not require pairing again. The event history excludes tokens, chat content and NAS credentials.
-
 ## Connecting your music library
 
 Enter it on the screen under **设置 → 音乐** (Settings → Music) or in the web admin. All three can be on at the same time:
@@ -172,77 +155,6 @@ Enter it on the screen under **设置 → 音乐** (Settings → Music) or in th
 You can rename each library. fnOS Music support is new; if it does not connect, please open an [issue](https://github.com/fubin0478/thinksmart-view/issues).
 
 Songs on the device or a USB drive need no setup: file names like "artist - title" are recognized, and covers and `.lrc` lyrics in the same folder are shown as well.
-
-## Muse storage
-
-No NAS setup is required. Muse saves workspace files under `/home/musegadget/workspace` by default. This shares the SDK's existing local quota, normally 1 GiB on the 8-inch model and 500 MiB on the 10.1-inch model. The web admin shows actual usage.
-
-Each display connects to its own local network. Two locations can have the same private addresses and filenames. Files stay where you saved them, even when you change the default. The display does not sync data across sites or reuse photo or music credentials.
-
-1. Create an SMB 2/3 share and a dedicated account with full access only to the intended folder. Disable links outside it and enable snapshots or a recycle bin. Open the chosen display's web admin over HTTPS on a trusted network.
-2. Open **Muse → 存储空间 → 添加 NAS 文件夹**. Enter the LAN IPv4 address or hostname, port (usually 445), share, optional subfolder, username and password. For `smb://nas.local/home/assistant`, enter `home` as the share and `assistant` as the folder. A blank folder grants the whole share. Use the SMB share name in place of a volume path.
-3. Click **测试权限**. A temporary directory is created for listing, writing, replacing, reading, moving, renaming and deleting test files, then removed. Check the display name and full path before clicking **授权并设为默认**. A failed test leaves the old settings intact.
-4. Ask Muse to save a weekly plan to the workspace and tell you where it went. If the NAS goes offline, retry or explicitly choose the display. **改回本机保存** retains access to the NAS. **解除授权** removes the credentials from this display and keeps the NAS files. Authorize each new device separately.
-
-The grant covers all current and future files and subfolders, including overwrites and recursive deletes without per-file prompts. File contents required for a task may go to Muse in the cloud. The permissions tab has separate switches for browsing and managing workspace files. The display keeps credentials out of configuration exports. Workspace operations cannot rename or remove the root, access parent folders or use DFS referrals.
-
-**For developers** Use `thinksmart.storage` with `status / list / search / stat / read / write / append / mkdir / copy / move / rename / delete`. Call `status` first, carry its `location` and `revision` throughout the task and recheck the target if the revision changes. Use relative paths, byte offsets and base64 for binary files. Reads and writes are limited to 24 KiB per call. Append chunks to a unique `.part` file, then commit with `move` and `expected_size`. Replacements require `overwrite=true`. Directory copies and recursive deletes require `recursive=true` and handle up to 2048 entries per call. Check the target and temporary file after an interruption. Existing SDK paths, system storage and cloud quotas are unchanged.
-
-## Muse family assistant
-
-Open **Muse → 家庭助手** on the display. Each screen keeps its own tasks, schedule and search index. No NAS is required. The library, scheduled editions, read-aloud and outbound updates are off on a fresh installation.
-
-- **任务卡**. Create a checklist on the display or tell the paired Muse app “Make a checklist on the kitchen display for tomorrow's trip with water, a raincoat and a bus pass.” Tap to check or undo an item. Edit the owner or deadline, append items or set a 15-minute reminder. The home calendar shows one pinned checklist at a time. Completed and cancelled lists can be restored. Changes stay on this display. Optional progress reports send the latest state per task.
-- **知识库**. In **Muse → 家庭助手 → 私人知识库**, choose Auto (自动), Local only (仅本机) or NAS only (仅 NAS). Auto prefers a NAS authorized on this display and uses local storage if there is no grant. Create a subfolder such as `知识库` at that location, enter its relative path, enable indexing and save. This choice is independent of the default file destination. A temporary NAS outage keeps the selection in place. Switching sources clears the old index and phone excerpt permission without moving files. Search by filename or keyword, check the excerpt and source line or page, then edit and confirm the draft to create or extend a checklist. Indexing checks for changes every 15 minutes and on demand. Only UTF-8 TXT, Markdown, CSV, LOG and text-layer PDF files are supported. The limits are 100 files, 8 MiB per file, 40 PDF pages, 60,000 characters per file and around 2 MB of stored text. Scanned pages need OCR elsewhere. Auto uses the same relative folder in the new location when a grant is added or revoked. NAS only stops indexing upon revocation. Turning indexing off removes the local excerpts and leaves the originals intact.
-- **早晚报**. Enable the morning and evening editions separately in the same admin tab. Suggested display-local times are **08:00** and **21:00**. Choose sections including tasks, weather, school timetable and alarms. The evening edition summarizes today and looks ahead to tomorrow. Previewing does not send anything. History keeps the last 14 editions. During night quiet hours a lit screen shows a silent card. A sleeping display only saves it. Missed editions expire after ten minutes. The device can prepare a local edition while Muse is offline.
-
-Anyone at the screen can see indexed excerpts and tasks. Only select documents suitable for the shared display. The phone's search access, spoken briefings, phone delivery and task updates have separate switches. Search consent controls excerpts returned by `thinksmart.family`. Existing `thinksmart.storage` file permissions still apply. Optional news reads one public HTTPS feed.
-
-For integrations, call `thinksmart.family` with `action=list`, then pass the task `id` to `list` for the latest version and item IDs. Supply the current `version` for edits and reuse the same unique `request_id` when retrying the same change. Ask for confirmation before using an excerpt to create or extend a task.
-
-### Reminders and retries
-
-A manual pin takes priority. Editing a title or assignee preserves snooze. When more than five lists are due, further lists appear in the next batches of up to five. If saving a briefing card fails, the display retries within ten minutes of the scheduled time. If a task save times out, retry in the same form without changing the fields.
-
-## Muse desktop screensaver
-
-Enable the Muse plugin and screensaver, then choose **设置 → 显示 → 屏保 → 屏保样式 → Muse 桌面** and tap **预览**. This optional style works on both screen sizes without a NAS. Choose a different style here to switch back.
-
-The clock and lake scene follow local time. The display shows available weather, the pinned or earliest task with up to three unfinished items, upcoming tasks, and one household note. Tap to exit, then edit lists in **Muse → 家庭助手**. Without tasks or a note, the clock takes center stage.
-
-Ask Muse on the phone to pin a checklist or “Leave a note on the Muse desktop for six hours saying dinner is at six.” A new note replaces the previous one. To clear it, ask Muse to remove the desktop note. Use `thinksmart.family` with action `desk_note`, field `note` (up to 48 characters, empty to clear) and optional `hours` (1–168, default 24). Use `create` or `update` with `pinned=true` to pin a list.
-
-Only share content suitable for everyone near the screen. The display refreshes local data about once per minute while visible. Home read is required. Inbox counts require storage read and exclude file content. Posting a note also requires home write and card permissions. Notes do not wake the display. Screen-off hides the panel and night skip still applies. Disabling Muse falls back to the flip clock.
-
-## Smart file inbox
-
-In the Muse phone app, select the target screen and send a screenshot, PDF or text with a request such as “Send this notice to the smart inbox. Extract the time, place and things to bring. Let me confirm on the screen.” Regular photo display and polls still work as before.
-
-Open **Muse → 家庭助手 → 收件箱** for the latest 30 receipts. A confirmed receipt keeps your edited title, time and items alongside the original excerpt. Confirming the same receipt again does not create another task. The screen saves the original on arrival. Check the proposed details, then choose **加入任务** to edit and confirm a pinned checklist, **设置提醒** for a task reminder card at a future local time, or **仅保存** to keep just the archive. A reminder uses the family assistant. It does not set a system alarm. Intake is silent and you can return later when the screen is awake.
-
-In Auto mode the inbox uses this screen’s authorized NAS, or local storage if no NAS is configured. Files go under `收件箱/<category>/` inside the library folder when indexing is on, or at the selected workspace root when indexing is off. Successful image and scan recognition adds searchable text copies. Reconnect a temporarily unavailable NAS before retrying. Changing locations leaves old files in place. The 30-receipt limit does not delete archived files. Review local disk use periodically.
-
-Files up to 8 MiB can be JPEG, PNG, WebP, GIF, PDF, or UTF-8 TXT, MD, CSV or LOG. Intake reads up to eight PDF text pages or tries OCR on the first two pages when no text is found. Check recognition against the original and fill in missing details. Send only material suitable for people near the screen.
-
-Enable Muse home read, workspace read and write, and card permissions. Creating a task also requires home write. For integration use `thinksmart.card` with `inbox=true`, title and body, plus an authorized temporary HTTPS direct link or an existing file in the selected workspace. Text alone also works. Keep private files private. Recognition runs on the display. On Ubuntu 24.04 ARM64, run `sudo python3 -B tools/install_muse_ocr.py` from the project root on the display to download optional OCR components. Archiving and plain text intake work without OCR.
-
-## Send cards from the Muse app
-
-In the paired **Muse app** on your phone, name the target display. Try these requests.
-
-- “On my 10-inch display, ask what we should have for dinner. Offer dumplings, noodles or rice as buttons. Tell me which one the family chooses. Keep the screen silent.”
-- Attach a photo and say “Save this photo in the display workspace. Show it in a popup with two buttons, Sunday picnic and Another day.”
-- Attach a PDF and say “Save this PDF to the default workspace on the display. Show its name, size and location with a Received button.”
-
-A capsule expands into a card after about a second. Tap the image to enlarge it, the arrow to collapse the card, or the title to reopen it. Use **下一个** to switch cards. A tap on a choice sends a single reply through Muse. Closing the popup leaves the choice open. The card folds after about 45 seconds and leaves the overlay after ten minutes. Recent cards stay in **Muse** on the display. Popups default to no speech. During scheduled quiet hours a lit screen, including a visible clock screensaver, shows phone cards silently. If the screen is off, the card goes to the inbox without waking the display or popping up later. Manual Quiet and Goodnight scenes keep cards in the inbox.
-
-**Send the original with a temporary link** If Muse supports expiring HTTPS download links, try “You may create a temporary direct link for this photo. Have the 10-inch screen download the original, verify its byte count, save it to the default workspace and show it silently. Report the saved size and location.” Anyone with the link may be able to download the file until it expires. Use a short lifetime, revoke it after transfer when possible and only use this option for content you are willing to share this way. The NAS can stay on the private network.
-
-One file up to 16 MiB per direct download. The screen needs a public HTTPS file link without a login, interstitial page or private address. It validates the download before saving and never overwrites an existing file. A NAS failure does not switch the destination. Chunked uploads and existing workspace files remain supported.
-
-Muse needs access to the original attachment bytes. If it only has a description or filename, ask it to send a text summary or show an existing workspace file. Each card can reference one file. Originals stay in the target workspace, which defaults to local storage without NAS. The display caches small previews for JPEG, PNG, WebP and GIF (first frame only) up to 16 MiB and 24 MP. UTF-8 TXT, MD, CSV and LOG files show a short excerpt. Other files, including PDFs, show the saved file details. Closing a card keeps the original file.
-
-**For developers** Use `thinksmart.card` with `title`, `body` and `popup=true`. Optional `actions` accept one to three choices with `id`, `label` and `reply`. Popup choices only reply or dismiss. For a direct download, put the link only in `attachment_url`. Keep it out of the QR field `url` and all card text. Pass `attachment_bytes` and `attachment_sha256` when known. Set `attachment` to a new filename or omit it for auto-named photos. Omit both `location` and `revision` to use this screen’s default. For a file already saved with `thinksmart.storage`, supply only its relative `attachment` path with the original `location` and `revision`. Check `logged` for receipt and `popup_queued` for popup status. The permissions are `notify_card` to show a card, `storage_read` for attachments and `storage_write` to save files.
 
 ## Using an Immich album as a screensaver
 
@@ -262,6 +174,160 @@ When hourly sync is enabled, additions and removals are picked up on the next sy
 - **With a document camera**: point it at the exercise book. It stays quiet while the child writes, checks the page a few seconds after the pen stops and marks the step that went wrong. It can also photograph word lists for dictation
 - **Placement**: standing upright is best for tutoring; the layout turns to portrait by itself
 - **Power**: always connect document cameras and USB drives to a USB hub with its own 5V or PD power supply, not directly to the device
+
+## Muse family assistant
+
+Not connected yet? Pair first with the [four setup steps](../README_EN.md#turn-it-on-in-four-steps).
+
+Open **Muse → 家庭助手** (family assistant) on the display. Each screen keeps its own tasks, schedule and search index, and the three parts below work without a NAS. The library, scheduled editions, read-aloud and outbound updates are off on a fresh installation.
+
+### Task cards
+
+Create a checklist on the display, or tell the paired Muse app “Make a checklist on the kitchen display for tomorrow's trip with water, a raincoat and a bus pass.”
+
+- Tap an item to check or undo it. You can also append items, edit the owner or deadline, or set a 15-minute reminder
+- The home calendar shows one pinned checklist at a time. Completed and cancelled lists can be restored
+- Changes stay on this display. Optional progress reports send the latest state per task
+
+### Private library
+
+In **Muse → 家庭助手 → 私人知识库** (private library), choose where it lives:
+
+- **自动** (Auto, the default): prefers a NAS authorized on this display and uses local storage if there is no grant
+- **仅本机** (Local only) or **仅 NAS** (NAS only): NAS only needs an authorized NAS
+
+Create a subfolder such as `知识库` at that location, enter its relative path, enable indexing and save. This choice is independent of the default file destination.
+
+Search by filename or keyword, check the excerpt and its source line or page, then edit and confirm the draft to create or extend a checklist. Indexing checks for changes every 15 minutes and on demand.
+
+- **Supported files**: UTF-8 TXT, Markdown, CSV, LOG and text-layer PDF files. Scanned pages need OCR elsewhere
+- **Limits**: 100 files, 8 MiB per file, 40 PDF pages, 60,000 characters per file and around 2 MB of stored text
+- **Changing the source**: switching clears the old index and phone excerpt permission without moving files. Auto uses the same relative folder in the new location when a grant is added or revoked. NAS only stops indexing upon revocation
+- **NAS offline**: a temporary outage keeps the selection in place
+- **Turning indexing off**: removes the local excerpts and leaves the originals intact
+
+### Morning and evening briefings
+
+Enable the morning and evening editions separately in the same admin tab. Suggested display-local times are **08:00** and **21:00**.
+
+- Choose sections including tasks, weather, school timetable and alarms. The evening edition summarizes today and looks ahead to tomorrow
+- Previewing does not send anything. History keeps the last 14 editions
+- During night quiet hours a lit screen shows a silent card, and a sleeping display only saves it. Missed editions expire after ten minutes
+- The device can prepare a local edition while Muse is offline
+
+### Privacy and permissions
+
+Anyone at the screen can see indexed excerpts and tasks. Only select documents suitable for the shared display. The phone's search access, spoken briefings, phone delivery and task updates have separate switches. Search consent controls excerpts returned by `thinksmart.family`. Existing `thinksmart.storage` file permissions still apply. Optional news reads one public HTTPS feed.
+### Reminders and retries
+
+A manual pin takes priority. Editing a title or assignee preserves snooze. When more than five lists are due, further lists appear in the next batches of up to five. If saving a briefing card fails, the display retries within ten minutes of the scheduled time. If a task save times out, retry in the same form without changing the fields.
+
+<details>
+<summary>For developers</summary>
+
+Call `thinksmart.family` with `action=list`, then pass the task `id` to `list` for the latest version and item IDs. Supply the current `version` for edits and reuse the same unique `request_id` when retrying the same change. Ask for confirmation before using an excerpt to create or extend a task.
+
+</details>
+
+## Smart file inbox
+
+In the Muse phone app, select the target screen and send a screenshot, PDF or text with a request such as “Send this notice to the smart inbox. Extract the time, place and things to bring. Let me confirm on the screen.” Regular photo display and polls still work as before.
+
+Open **Muse → 家庭助手 → 收件箱** for the latest 30 receipts. The screen saves the original on arrival and suggests the details. Check them, then choose:
+
+- **加入任务** (Add task): edit and confirm a pinned checklist
+- **设置提醒** (Set reminder): a task reminder card at a future local time. A reminder uses the family assistant. It does not set a system alarm
+- **仅保存** (Save only): keep just the archive. Intake is silent and you can return later when the screen is awake
+
+A confirmed receipt keeps your edited title, time and items alongside the original excerpt. Confirming the same receipt again does not create another task.
+
+In Auto mode the inbox uses this screen’s authorized NAS, or local storage if no NAS is configured. Files go under `收件箱/<category>/` inside the library folder when indexing is on, or at the selected workspace root when indexing is off. Successful image and scan recognition adds searchable text copies. Reconnect a temporarily unavailable NAS before retrying. Changing locations leaves old files in place. The 30-receipt limit does not delete archived files. Review local disk use periodically.
+
+Files up to 8 MiB can be JPEG, PNG, WebP, GIF, PDF, or UTF-8 TXT, MD, CSV or LOG. Intake reads up to eight PDF text pages or tries OCR on the first two pages when no text is found. Check recognition against the original and fill in missing details. Send only material suitable for people near the screen.
+
+Enable Muse home read, workspace read and write, and card permissions. Creating a task also requires home write.
+
+Recognition runs on the display. On Ubuntu 24.04 ARM64, run `sudo python3 -B tools/install_muse_ocr.py` from the project root on the display to download optional OCR components. Archiving and plain text intake work without OCR.
+
+<details>
+<summary>For developers</summary>
+
+Use `thinksmart.card` with `inbox=true`, title and body, plus an authorized temporary HTTPS direct link or an existing file in the selected workspace. Text alone also works. Keep private files private.
+
+</details>
+
+## Send cards from the Muse app
+
+In the paired **Muse app** on your phone, name the target display. Try these requests.
+
+- “On my 10-inch display, ask what we should have for dinner. Offer dumplings, noodles or rice as buttons. Tell me which one the family chooses. Keep the screen silent.”
+- Attach a photo and say “Save this photo in the display workspace. Show it in a popup with two buttons, Sunday picnic and Another day.”
+- Attach a PDF and say “Save this PDF to the default workspace on the display. Show its name, size and location with a Received button.”
+
+- **On the screen**: a capsule expands into a card after about a second. Tap the image to enlarge it, the arrow to collapse the card, or the title to reopen it. Use **下一个** (Next) to switch cards
+- **Replies**: a tap on a choice sends a single reply through Muse. Closing the popup leaves the choice open
+- **How long it stays**: the card folds after about 45 seconds and leaves the overlay after ten minutes. Recent cards stay in **Muse** on the display
+- **Quiet times**: popups default to no speech. During scheduled quiet hours a lit screen, including a visible clock screensaver, shows phone cards silently. If the screen is off, the card goes to the inbox without waking the display or popping up later. Manual Quiet and Goodnight scenes keep cards in the inbox
+
+**Send the original with a temporary link**: if Muse supports expiring HTTPS download links, try “You may create a temporary direct link for this photo. Have the 10-inch screen download the original, verify its byte count, save it to the default workspace and show it silently. Report the saved size and location.” Anyone with the link may be able to download the file until it expires. Use a short lifetime, revoke it after transfer when possible and only use this option for content you are willing to share this way. The NAS can stay on the private network.
+
+One file up to 16 MiB per direct download. The screen needs a public HTTPS file link without a login, interstitial page or private address. It validates the download before saving and never overwrites an existing file. A NAS failure does not switch the destination. Chunked uploads and existing workspace files remain supported.
+
+**Attachments**: Muse needs access to the original attachment bytes. If it only has a description or filename, ask it to send a text summary or show an existing workspace file. Each card can reference one file. Originals stay in the target workspace, which defaults to local storage without NAS. The display caches small previews for JPEG, PNG, WebP and GIF (first frame only) up to 16 MiB and 24 MP. UTF-8 TXT, MD, CSV and LOG files show a short excerpt. Other files, including PDFs, show the saved file details. Closing a card keeps the original file.
+
+<details>
+<summary>For developers</summary>
+
+Use `thinksmart.card` with `title`, `body` and `popup=true`. Optional `actions` accept one to three choices with `id`, `label` and `reply`. Popup choices only reply or dismiss. For a direct download, put the link only in `attachment_url`. Keep it out of the QR field `url` and all card text. Pass `attachment_bytes` and `attachment_sha256` when known. Set `attachment` to a new filename or omit it for auto-named photos. Omit both `location` and `revision` to use this screen’s default. For a file already saved with `thinksmart.storage`, supply only its relative `attachment` path with the original `location` and `revision`. Check `logged` for receipt and `popup_queued` for popup status. The permissions are `notify_card` to show a card, `storage_read` for attachments and `storage_write` to save files.
+
+</details>
+
+## Muse desktop screensaver
+
+Enable the Muse plugin and screensaver, then choose **设置 → 显示 → 屏保 → 屏保样式 → Muse 桌面** and tap **预览** (Preview). This optional style works on both screen sizes without a NAS. Choose a different style here to switch back.
+
+- **Time and tasks**: the clock and lake scene follow local time. The display shows available weather, the pinned or earliest task with up to three unfinished items, upcoming tasks, and one household note. Tap to exit, then edit lists in **Muse → 家庭助手**. Without tasks or a note, the clock takes center stage
+- **Let Muse manage it**: ask Muse on the phone to pin a checklist or “Leave a note on the Muse desktop for six hours saying dinner is at six.” A new note replaces the previous one. It holds up to 48 characters and stays for 24 hours unless you ask for 1 to 168 hours. To clear it, ask Muse to remove the desktop note
+- **Privacy and permissions**: only share content suitable for everyone near the screen. The display refreshes local data about once per minute while visible. Home read is required. Inbox counts require storage read and exclude file content. Posting a note also requires home write and card permissions. Notes do not wake the display. Screen-off hides the panel and night skip still applies. Disabling Muse falls back to the flip clock
+
+<details>
+<summary>For developers</summary>
+
+Use `thinksmart.family` with action `desk_note`, field `note` (up to 48 characters, empty to clear) and optional `hours` (1–168, default 24). Use `create` or `update` with `pinned=true` to pin a list.
+
+</details>
+
+## Muse storage
+
+No NAS setup is required. Muse saves workspace files under `/home/musegadget/workspace` by default. This shares the SDK's existing local quota, normally 1 GiB on the 8-inch model and 500 MiB on the 10.1-inch model. The web admin shows actual usage.
+
+Each display connects to its own local network. Two locations can have the same private addresses and filenames. Files stay where you saved them, even when you change the default. The display does not sync data across sites or reuse photo or music credentials.
+
+1. Create an SMB 2/3 share and a dedicated account with full access only to the intended folder. Disable links outside it and enable snapshots or a recycle bin. Open the chosen display's web admin over HTTPS on a trusted network.
+2. Open **Muse → 存储空间 → 添加 NAS 文件夹**. Enter the LAN IPv4 address or hostname, port (usually 445), share, optional subfolder, username and password. For `smb://nas.local/home/assistant`, enter `home` as the share and `assistant` as the folder. A blank folder grants the whole share. Use the SMB share name in place of a volume path.
+3. Click **测试权限**. A temporary directory is created for listing, writing, replacing, reading, moving, renaming and deleting test files, then removed. Check the display name and full path before clicking **授权并设为默认**. A failed test leaves the old settings intact.
+4. Ask Muse to save a weekly plan to the workspace and tell you where it went. If the NAS goes offline, retry or explicitly choose the display. **改回本机保存** retains access to the NAS. **解除授权** removes the credentials from this display and keeps the NAS files. Authorize each new device separately.
+
+The grant covers all current and future files and subfolders, including overwrites and recursive deletes without per-file prompts. File contents required for a task may go to Muse in the cloud. The permissions tab has separate switches for browsing and managing workspace files. The display keeps credentials out of configuration exports. Workspace operations cannot rename or remove the root, access parent folders or use DFS referrals.
+
+<details>
+<summary>For developers</summary>
+
+Use `thinksmart.storage` with `status / list / search / stat / read / write / append / mkdir / copy / move / rename / delete`. Call `status` first, carry its `location` and `revision` throughout the task and recheck the target if the revision changes. Use relative paths, byte offsets and base64 for binary files. Reads and writes are limited to 24 KiB per call. Append chunks to a unique `.part` file, then commit with `move` and `expected_size`. Replacements require `overwrite=true`. Directory copies and recursive deletes require `recursive=true` and handle up to 2048 entries per call. Check the target and temporary file after an interruption. Existing SDK paths, system storage and cloud quotas are unchanged.
+
+</details>
+
+## Muse upgrades and reconnection
+
+For first-time pairing, follow the [four setup steps](../README_EN.md#turn-it-on-in-four-steps). Existing users should update the display software first and check for 家庭助手 and 存储空间 in the admin page. Updating the SDK alone updates only the connection component. Pair and configure each display independently.
+
+**When reporting an issue**, share the model, version and a redacted error. Keep pairing files, SDK tokens, NAS settings, private download links and QR codes out of reports.
+
+On each display, open **Muse → 连接与配对 → 检查 SDK 版本**. The maintenance page checks [Meta’s official repository](https://github.com/meta/muse-gadget-sdk). Compare commit IDs, since different builds can share a version number. An older archive with an unknown commit can still be upgraded.
+
+End any Muse call first. The display builds and checks a separate environment, then briefly stops a running Muse service. If the new local service fails its startup check, the display attempts to restore the previous SDK. Pairing, SDK token, proxy settings, workspace files and NAS access stay in place. An inactive service stays inactive. A temporary cloud outage lets the new SDK keep retrying.
+
+**连接诊断** (connection diagnostics) shows the most recent successful connection and recent events since the service started. The SDK reconnects automatically. HTTP 502, 503 or 504 can indicate a sleeping or unreachable cloud instance. The SDK attempts a wake subject to Meta’s retry limits. If **云端拒绝唤醒** appears, opening the Muse phone app may wake the instance. A refused wake alone does not require pairing again. The event history excludes tokens, chat content and NAS credentials.
 
 ## Updates, backups and a new device
 

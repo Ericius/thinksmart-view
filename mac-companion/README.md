@@ -1,6 +1,17 @@
-# ThinkSmart View — Apple Silicon Mac 本地算力伴侣 (`mac-companion`)
+# Mac 伴侣（可选）
 
-本目录包含运行在 Apple Silicon Mac（M 系列芯片）上的本地语音与多模态视觉推理伴侣服务，全部为**纯源码与脱敏模板**（不含 `.venv`、GGUF/MLX 模型权重、个人克隆录音或任何密钥）。
+[返回首页](../README.md) · [配置指南](../docs/USER_GUIDE.md#可选mac-伴侣)
+
+家里有一台 Apple 芯片（M 系列）的 Mac，就能在这台 Mac 上做语音识别、克隆声音朗读、翻译和看图，不用云端模型。它是可选的：没有 Mac，联想屏的功能照样完整。
+
+这个目录只有**源码和去掉个人信息的模板**，不含虚拟环境（`.venv`）、GGUF/MLX 模型文件、个人克隆录音和任何密钥。
+
+## 快速开始
+
+```bash
+bash mac-companion/install-mac.sh                 # 安装：建虚拟环境，生成网关 Token 和伴学密钥
+bash mac-companion/voice-server/manage.sh status  # 查看各项服务是否正常
+```
 
 ## 组件与默认端口
 
