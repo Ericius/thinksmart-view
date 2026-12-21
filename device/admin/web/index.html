@@ -1234,6 +1234,24 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
   border:0; padding:0; border-radius:50%; background:transparent; cursor:pointer; touch-action:manipulation; }
 .rm-body button:hover,.rm-body button:focus-visible,.rm-body button.active { background:#39aaff55; box-shadow:inset 0 0 0 3px #59caff, 0 0 0 1px #103b68, 0 0 12px #209afa88; }
 .rm-body button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.rm-options { margin-top:16px; display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.rm-options select { height:38px; font-size:14px; padding:0 9px; color:var(--text); border:1px solid var(--line); background:var(--surface-2); border-radius:10px; max-width:100%; }
+.rm-options label { display:flex; align-items:center; gap:8px; font-size:14px; }
+.rm-tab { padding:3px; display:flex; flex-wrap:wrap; background:var(--surface-2); border-radius:12px; }
+.rm-tab button { background:none; color:var(--muted); font-size:14px; border:0; padding:8px 15px; border-radius:9px; cursor:pointer; }
+.rm-tab button[aria-pressed=true] { background:var(--accent); color:white; }
+.rm-body.rm-google { width:150px; aspect-ratio:1/2.75; border-radius:50% / 18%; margin:0 10px;
+ background:linear-gradient(90deg,#dcdedc,#f7f8f6 10%,#f1f2f0 88%,#d0d3d4); box-shadow:inset 0 2px 3px white,inset 0 -3px 4px #10172232; }
+.rm-google::before { content:""; position:absolute; width:89%; aspect-ratio:1; top:2.1%; left:5.5%; border-radius:50%;
+  background:linear-gradient(#fefefd,#e7e9e9); box-shadow:0 2px 3px #1f27353d,0 0 0 1px #c2c4c6; }
+.rm-google button { color:#283343; font:600 16px system-ui; background:#fafafa; box-shadow:0 2px 3px #1b233333; }
+.rm-google button.rm-nav { background:transparent; box-shadow:none; color:#848a8c; font-size:13px; }
+.rm-google button[data-rkey=voice] { background:#242930; color:white; font-size:13px; }
+.rm-google button.rm-brand { border-radius:18px; font-size:11px; width:39%; aspect-ratio:1.72; }
+.rm-google button[data-rkey=netflix] { color:#b41e26; }
+.rm-google button.rm-side { border-radius:9px; font-size:17px; width:18%; aspect-ratio:.72; }
+.rm-google button.active,.rm-google button:hover { color:#124166; background:#b4e2ff; }
+#rmProfileHint { margin:10px 0 0; }
 .rm-editor { min-width:0; }
 .rm-tools { border-top:1px solid var(--line); padding-top:14px; margin-top:16px; }
 #rmUnsaved { margin-right:auto; font-size:14px; color:var(--warn-ink); }
@@ -1247,6 +1265,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
 @media(max-width:780px) {
   .rm-main { grid-template-columns:minmax(0,1fr); padding-top:12px; }
   .rm-body { width:166px; }
+  .rm-body.rm-google { width:143px; }
   /* Keep every key reachable without scrolling past the empty handle. */
   .rm-visual { padding:14px 0; max-height:435px; overflow:hidden; align-content:start; }
   .rm-tools { gap:6px; }
@@ -1409,7 +1428,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
         <div class="card">
           <div class="rm-head">
             <div>
-              <h2>小米蓝牙遥控器 2 / 2 Pro</h2>
+              <h2 id="rmTitle">蓝牙语音遥控器</h2>
               <div class="rm-badges" id="rmStatus"><i></i><span id="rmState" role="status">正在读取设备状态…</span><span id="rmBattery"></span><progress id="rmLevel" max="100" value="0" aria-label="麦克风音量" hidden></progress></div>
             </div>
             <button type="button" id="rmToggle" role="switch" aria-checked="false" aria-label="无线麦插件" disabled><span>无线麦</span><i></i></button>
@@ -1426,9 +1445,20 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
             <h2>自定义按键</h2>
             <button class="btn sm" type="button" id="rmLearn">测试按键</button>
           </div>
+          <div class="rm-options">
+            <select id="rmModel" aria-label="编辑型号"></select>
+            <div class="rm-tab" role="group" aria-label="按键手势">
+              <button type="button" data-gesture="keys" aria-pressed="true">单击</button>
+              <button type="button" data-gesture="double" aria-pressed="false">双击</button>
+              <button type="button" data-gesture="long" aria-pressed="false">长按</button>
+            </div>
+            <label id="rmModeWrap" hidden>语音键<select id="rmMode"><option value="hold">按住说话</option><option value="toggle">点击开关 · 实验性</option></select></label>
+          </div>
+          <p class="rm-small" id="rmProfileHint"></p>
           <div class="rm-main">
             <div class="rm-visual">
-              <div class="rm-body" role="group" aria-label="点击遥控器按键定位设置">
+              <div class="rm-body rm-google" id="rmGoogle" hidden role="group" aria-label="Chromecast 遥控器按键"></div>
+              <div class="rm-body" id="rmXiaomi" role="group" aria-label="点击遥控器按键定位设置">
                 <img src="remote-mi-2.png" alt="" width="725" height="2170" loading="lazy">
                 <button type="button" data-rkey="power" aria-label="电源" title="电源" style="--x:23.92%;--y:6.20%;--size:27.45%"></button>
                 <button type="button" data-rkey="voice" aria-label="语音" title="语音" style="--x:76.08%;--y:6.20%;--size:27.45%"></button>
@@ -10993,7 +11023,7 @@ function renderPlugins(data) {
     return `<div class="plg-row${notInst ? ' muted' : ''}">
       <div class="plg-info">
         <div class="plg-title"><span>${esc(it.name)}</span>${badgeHtml}</div>
-        <div class="plg-desc">${esc(it.desc)}</div>${warnHtml}
+        <div class="plg-desc">${esc(it.desc)}${it.id === 'remote_mic' ? ' · Chromecast 实验支持' : ''}</div>${warnHtml}
       </div>
       ${it.id === 'remote_mic' ? '<a class="btn sm" href="#remote-mic">设置</a>' : ''}
       ${ctlHtml}
@@ -11720,6 +11750,40 @@ async function loadPlugins() {
 const remoteUI = (() => {
   let data = null, draft = null, dirty = false, busy = false, timer, rev = 0, selected = '', lastSeq = 0;
   const root = $('remoteMic');
+  let model = '', gesture = 'keys', config;
+  const googleLayout = [
+    ['up','▲',50,6.6,21,'nav'],['down','▼',50,30.1,21,'nav'],
+    ['left','◀',18,18.4,21,'nav'],['right','▶',82,18.4,21,'nav'],['ok','OK',50,18.4,43],
+    ['back','←',28,44,28],['voice','语音',72,44,28],['home','⌂',28,57,28],
+    ['mute','静音',72,57,28],['youtube','YouTube',28,70,38,'brand'],['netflix','Netflix',72,70,38,'brand'],
+    ['power','⏻',29,83,25],['source','⇥',71,83,25],
+    ['vol_up','+',101,25,18,'side'],['vol_down','−',101,35,18,'side']
+  ];
+  for (const [key, text, x, y, size, cls] of googleLayout) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.rkey = key;
+    b.className = cls ? 'rm-' + cls : '';
+    b.textContent = text;
+    b.style.cssText = '--x:'+x+'%;--y:'+y+'%;--size:'+size+'%';
+    $('rmGoogle').append(b);
+  }
+  function loadEditor(id) {
+    model = id;
+    config = JSON.parse(JSON.stringify(data.profiles[id]));
+    draft = config.keys;
+    dirty = false;
+    selected = '';
+    $('rmModel').value = id;
+    $('rmMode').value = config.mode;
+    $('rmXiaomi').hidden = id === 'chromecast';
+    $('rmGoogle').hidden = $('rmModeWrap').hidden = id !== 'chromecast';
+    $('rmGoogle').querySelectorAll('button').forEach(b => b.setAttribute('aria-label', name(b.dataset.rkey)));
+  }
+  function changed() {
+    dirty = JSON.stringify(data.profiles[model]) !== JSON.stringify(config);
+    editable();
+  }
   const active = () => cur === 'remote-mic' && loggedIn && !document.hidden;
   function schedule(ms) {
     clearTimeout(timer);
@@ -11733,6 +11797,10 @@ const remoteUI = (() => {
     return data.labels[key] || (key === 'play' ? '播放' : '键 ' + key.slice(4));
   }
   function choose(key, focus) {
+    if (focus && key === 'voice' && gesture !== 'keys') {
+      gesture = 'keys';
+      renderKeys();
+    }
     selected = key;
     root.querySelectorAll('[data-rkey],#rmKeys label').forEach(el => {
       el.classList.toggle('active', (el.dataset.rkey || el.dataset.key) === key);
@@ -11741,14 +11809,15 @@ const remoteUI = (() => {
   }
   function usage() {
     const voice = draft.voice;
-    if (voice !== 'muse' && voice !== 'xiaozhi') return '要使用无线麦，请先把语音键设为「按住说话」。';
+    if (voice !== 'muse' && voice !== 'xiaozhi') return '要使用无线麦，请先给语音键选择一个助手。';
     const other = voice === 'muse' ? 'xiaozhi' : 'muse';
     const labels = {muse:'Muse', xiaozhi:'小智'};
     const shortcuts = Object.keys(draft).filter(key => draft[key] === other);
     let tip = '按住语音键说话，松开发给 ' + labels[voice] + '。';
+    if (config.mode === 'toggle') tip = '短按语音键开始，再按一次发给 ' + labels[voice] + '。松手后请等录音就绪再说，约 19 秒自动结束。若无声请改用按住说话。';
     if (shortcuts.length) {
       tip += '短按' + shortcuts.map(key => '「' + name(key) + '」').join('或') +
-        '后，12 秒内按住语音键，仅这一句交给 ' + labels[other] + '。';
+        '后，12 秒内使用语音键，仅这一句交给 ' + labels[other] + '。';
     } else if (data.muse) {
       tip += '想临时切换助手，可以把其他按键设为「下一句用 ' + labels[other] + '」。';
     }
@@ -11763,18 +11832,28 @@ const remoteUI = (() => {
     return tip;
   }
   function editable() {
-    $('rmSave').disabled = !dirty || busy || !!data.recording;
+    $('rmProfileHint').textContent = (model !== data.model && data.paired ? '仅编辑此型号，不切换已连接的遥控器。' :
+      !data.paired && model !== 'chromecast' ? '若小米未上报具体型号，配对前可先选好型号并保存。' : '') +
+      (model !== 'rc003' ? '此型号为实验性适配，需实物验证。' : '') +
+      (gesture !== 'keys' ? '语音键保留给录音。设置额外手势后，该键的单击会等待判断。' : '');
+    $('rmModel').disabled = busy || !!data.recording || !!data.learning;
+    $('rmMode').disabled = busy || !!data.recording;
+    $('rmReset').textContent = gesture === 'keys' ? '恢复默认' : (gesture === 'long' ? '清空长按' : '清空双击');
+    $('rmSave').disabled = (!dirty && (data.paired || data.model === model)) || busy || !!data.recording;
     $('rmUsage').textContent = (dirty ? '保存后生效。' : '') + usage();
     $('rmUnsaved').textContent = dirty ? '有未保存的修改' : '';
     $('rmReset').disabled = busy;
     $('rmToggle').disabled = busy;
-    $('rmLearn').disabled = busy || !data.enabled || !data.state.ready || data.recording;
+    $('rmLearn').disabled = busy || model !== data.model || !data.enabled || !data.state.ready || data.recording;
     root.querySelectorAll('#rmKeys select,#rmActions button,#rmResults button').forEach(el => el.disabled = busy);
   }
   function renderKeys() {
     const box = $('rmKeys');
     box.replaceChildren();
-    for (const [key, action] of Object.entries(draft)) {
+    root.querySelectorAll('[data-gesture]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.gesture === gesture)));
+    for (const key of Object.keys(draft)) {
+      if (gesture !== 'keys' && key === 'voice') continue;
+      const action = config[gesture][key] || 'none';
       const label = document.createElement('label');
       label.dataset.key = key;
       label.textContent = name(key);
@@ -11782,7 +11861,7 @@ const remoteUI = (() => {
       picker.id = 'rmKey-' + key;
       picker.setAttribute('aria-label', name(key) + '键操作');
       for (const [id, text] of Object.entries(data.actions)) {
-        const labelText = key !== 'voice' && (id === 'muse' || id === 'xiaozhi')
+        const labelText = key === 'voice' && config.mode === 'toggle' ? text.replace('按住说话', '点击开关') : key !== 'voice' && (id === 'muse' || id === 'xiaozhi')
           ? '下一句用 ' + (id === 'muse' ? 'Muse' : '小智') : text;
         const option = new Option(labelText + (id === 'muse' && !data.muse ? '（未启用）' : ''), id);
         option.disabled = id === 'muse' && !data.muse;
@@ -11791,9 +11870,9 @@ const remoteUI = (() => {
       picker.value = action;
       picker.onfocus = () => choose(key, false);
       picker.onchange = () => {
-        draft[key] = picker.value;
-        dirty = JSON.stringify(data.keys) !== JSON.stringify(draft);
-        editable();
+        if (gesture !== 'keys' && picker.value === 'none') delete config[gesture][key];
+        else config[gesture][key] = picker.value;
+        changed();
       };
       label.append(picker);
       box.append(label);
@@ -11821,7 +11900,15 @@ const remoteUI = (() => {
   }
   function render(d) {
     const prev = data;
+    if (!d.profiles) {
+      notice('请等待客户端更新并重新加载页面。');
+      return;
+    }
     data = d;
+    $('rmTitle').textContent = d.paired ? d.models[d.model] : '小米 2 / 2 Pro · Chromecast';
+    if (!prev) {
+      for (const [id, text] of Object.entries(d.models)) $('rmModel').add(new Option(text, id));
+    }
     const s = d.state, on = d.enabled, ready = on && s.ready;
     $('rmToggle').setAttribute('aria-checked', String(on));
     $('rmSetup').hidden = $('rmEditor').hidden = false;
@@ -11842,7 +11929,7 @@ const remoteUI = (() => {
       '语音已连接，等待蓝牙按键设备就绪。若按键无响应，请尝试重新连接。';
     else if (s.pairing) hint = '请让遥控器靠近屏幕，等待语音服务就绪。';
     else if (d.paired) hint = '按一下遥控器上的方向键唤醒它，或尝试重新连接。';
-    else hint = '将遥控器靠近屏幕，同时长按「主页 + 菜单」进入配对模式。搜索持续 45 秒，选择自己的遥控器后才会配对。' +
+    else hint = '小米长按「主页 + 菜单」，Chromecast 长按「主页 + 返回」。搜索持续 45 秒，选择自己的遥控器后才会配对。' +
       (!d.powered ? '搜索会开启系统蓝牙。' : '');
     if (on && !d.recording) {
       if (s.scanning || s.pairing) acts.push(['cancel', s.scanning ? '停止搜索' : '取消配对']);
@@ -11855,11 +11942,12 @@ const remoteUI = (() => {
     buttons($('rmActions'), acts);
     buttons($('rmResults'), on && s.scanning ? (s.candidates || []).map(x => ['pair', '配对 ' + x.name, 'tint', x.id]) : []);
     let build = !draft || prev?.muse !== d.muse;
-    if (!dirty && JSON.stringify(draft) !== JSON.stringify(d.keys)) {
-      draft = {...d.keys};
+    if (!dirty && (!draft || (d.paired && !prev?.paired) || prev.model !== d.model ||
+        JSON.stringify(config) !== JSON.stringify(d.profiles[model]))) {
+      loadEditor(!draft || (d.paired && !prev?.paired) || prev.model !== d.model ? d.model : model);
       build = true;
     }
-    if (d.sequence !== lastSeq && d.key) {
+    if (model === d.model && d.sequence !== lastSeq && d.key) {
       lastSeq = d.sequence;
       selected = d.key;
       if (!(d.key in draft)) {
@@ -11870,9 +11958,9 @@ const remoteUI = (() => {
     }
     if (build) renderKeys();
     $('rmLearn').textContent = d.learning ? '结束测试 · ' + d.learning + ' 秒' : '测试按键';
-    const last = d.key ? '最近按下「' + name(d.key) + '」' : '';
-    $('rmFeedback').textContent = d.learning ? '测试中，按键操作已暂停。' + (last || '请按一下遥控器上的按键。') :
-      d.selected ? '下一句用 ' + (d.selected === 'muse' ? 'Muse' : '小智') + '，请在 ' + d.select_seconds + ' 秒内按住语音键。' :
+    const last = model === d.model && d.key ? '最近按下「' + name(d.key) + '」' : '';
+    $('rmFeedback').textContent = model !== d.model ? '正在编辑「' + d.models[model] + '」，按键按型号独立保存。' : d.learning ? '测试中，按键操作已暂停。' + (last || '请按一下遥控器上的按键。') :
+      d.selected ? '下一句用 ' + (d.selected === 'muse' ? 'Muse' : '小智') + '，请在 ' + d.select_seconds + ' 秒内使用语音键。' :
       last || (ready ? '使用「测试按键」查看每个按键对应的位置。' : '可以先设置按键，连接后自动生效。');
     editable();
   }
@@ -11912,11 +12000,33 @@ const remoteUI = (() => {
     finally { busy = false; editable(); schedule(320); }
   }
   $('rmToggle').onclick = () => send({action:'toggle'});
-  $('rmSave').onclick = () => send({action:'save', keys:draft});
+  $('rmSave').onclick = () => send({action:'save', model, ...config});
+  $('rmModel').onchange = async () => {
+    const id = $('rmModel').value;
+    $('rmModel').value = model;
+    if (dirty && !await confirmSheet('切换编辑型号', '当前未保存的修改将丢失。', '切换型号')) return;
+    loadEditor(id);
+    renderKeys();
+    render(data);
+  };
+  $('rmMode').onchange = () => {
+    config.mode = $('rmMode').value;
+    renderKeys();
+    changed();
+  };
+  root.querySelectorAll('[data-gesture]').forEach(b => b.onclick = () => {
+    gesture = b.dataset.gesture;
+    renderKeys();
+    editable();
+  });
   $('rmLearn').onclick = () => send({action:data.learning ? 'cancel_learn' : 'learn'});
   $('rmReset').onclick = () => {
-    draft = {...data.defaults};
-    dirty = JSON.stringify(data.keys) !== JSON.stringify(draft);
+    if (gesture === 'keys') {
+      draft = {...data.layouts[model]};
+      for (const k of Object.keys(config.keys)) if (!(k in draft)) draft[k] = 'none';
+      config.keys = draft;
+    } else config[gesture] = {};
+    changed();
     renderKeys();
     editable();
   };

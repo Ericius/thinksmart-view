@@ -262,7 +262,7 @@ class Helper:
                             pass
                 if msg.get('enabled'):
                     from remote_ble import RemoteLink
-                    self.remote = RemoteLink(self, emit, msg.get('address', ''))
+                    self.remote = RemoteLink(self, emit, msg.get('address', ''), msg.get('model', ''))
             elif self.remote and epoch == self.remote_epoch:
                 self.remote.command(msg)
         except (dbus.DBusException, OSError, ImportError, TypeError, ValueError, KeyError) as exc:

@@ -1,4 +1,4 @@
-"""Silent Xiaomi remote plugin regression tests. Never use a live microphone, Bluetooth or hub."""
+"""Silent multi-model remote plugin regression tests. Never use a live microphone, Bluetooth or hub."""
 from __future__ import annotations
 
 import ast
@@ -276,6 +276,134 @@ class Transport(unittest.TestCase):
         self.assertEqual([v['key'] for k, v in events if k == 'key'], ['voice', 'up'])
 
 
+class MultiTransport(unittest.TestCase):
+    caps = bytes.fromhex('0b0100020300a00000')
+    start = bytes.fromhex('04030201')
+    release = bytes((0, 2))
+
+    def ready(self, model='chromecast', caps=None, number=None):
+        link, events = make_link()
+        path = link.pairing = '/fake/one'
+        name = 'Chromecast Remote' if model == 'chromecast' else 'MI RC'
+        dev = dict(Paired=True, Connected=True, ServicesResolved=True, Name=name, Address=ADDR)
+        service = path + '/service'
+        objs = {path:{ble.DEVICE:dev}, service:{ble.SERVICE:{'UUID':ble.ATVV}}}
+        for i, uuid in enumerate((ble.CTL, ble.TX, ble.RX, ble.MODEL_NUMBER)):
+            objs[service + '/c' + str(i)] = {ble.CHAR:dict(Service=service, UUID=uuid, Flags=['write'])}
+        link.iface.return_value.ReadValue.return_value = number or b''
+        link.write = Mock()
+        link.connect(objs, time.monotonic())
+        link.write.assert_called_once_with(ble.GOOGLE_QUERY if model == 'chromecast' else ble.QUERY)
+        link.write.reset_mock()
+        link.control(caps or self.caps)
+        return link, events
+
+    def test_name_filter_and_scoped_usages(self):
+        self.assertTrue(ble.supported({'Name':'Chromecast Remote'}))
+        for name in ('Chromecast', 'Google TV', 'Chromecast Remote Keyboard'):
+            self.assertFalse(ble.supported({'Alias':'Chromecast Remote', 'Name':name, 'UUIDs':[ble.ATVV]}))
+        for scan, expected in ((0xc0077,'youtube'), (0xc0078,'netflix'), (0xc0189,'source'), (0xc00e2,'mute')):
+            self.assertEqual(ble.input_key('chromecast', scan, 63), expected)
+            self.assertEqual(ble.input_key('rc003', scan, 63), 'voice')
+        self.assertEqual(ble.input_key('rc001', 0x700f1, 63), 'back')
+
+    def test_xiaomi_model_and_unchanged_open(self):
+        for model in ('rc001','rc003'):
+            link, events = self.ready(model, CAPS, model.upper().encode())
+            self.assertEqual(link.model, model)
+            self.assertIn(('bound', dict(address=ADDR,model=model)),events)
+            link.key('voice',1)
+            link.command(dict(action='open', serial=1, toggle=True))
+            link.write.assert_called_once_with(bytes((12,0)))
+            link.changed(link.chars[ble.RX], ble.CHAR, {'Value':bytes(120)})
+            self.assertEqual(len(base64.b64decode(events[-1][1]['pcm'])),480)
+            link.key('voice',0)
+            self.assertTrue(any(k=='end' and v['submit'] for k,v in events))
+
+    def test_google_rejects_unsupported_caps_before_binding(self):
+        for caps in (CAPS, bytes.fromhex('0b0100010300800000')):
+            link, events = self.ready(caps=caps)
+            self.assertFalse(link.address or link.stream or link.pairing)
+            self.assertFalse(any(k=='bound' for k,v in events))
+
+    def test_google_physical_no_double_open_and_tail(self):
+        for size in (128,160):
+            link, events = self.ready(caps=bytes((11,1,0,2,3,0,size,0,0)))
+            link.key('voice',1)
+            link.control(bytes((8,)))
+            link.control(self.start)
+            link.control(self.start)
+            link.command(dict(action='open',serial=1))
+            link.key('voice',0)
+            self.assertEqual(link.stream.sid, 1)
+            self.assertEqual(sum(k=='key' for k,v in events),1)
+            link.write.assert_not_called()
+            for n in (61, size-61, 21):
+                link.changed(link.chars[ble.RX], ble.CHAR, {'Value':bytes(n)})
+            link.control(self.release)
+            link.changed(link.chars[ble.RX], ble.CHAR, {'Value':bytes(160)})
+            self.assertEqual(sum(len(base64.b64decode(v['pcm'])) for k,v in events if k=='audio'),(size+21)*4)
+            self.assertEqual([v['submit'] for k,v in events if k=='end'],[True])
+
+    def test_google_toggle_short_tap_and_second_press(self):
+        for early in (True,False):
+            link, events = self.ready()
+            link.control(self.start)
+            if early:
+                link.control(self.release)
+            link.command(dict(action='open',serial=1,toggle=True))
+            if not early:
+                link.control(self.release)
+            link.write.assert_called_once_with(bytes((12,0)))
+            link.changed(link.chars[ble.RX], ble.CHAR, {'Value':bytes(160)})
+            self.assertFalse(any(k=='audio' for k,v in events))
+            link.control(bytes((4,0,2,0)))
+            link.changed(link.chars[ble.RX], ble.CHAR, {'Value':bytes(160)})
+            link.control(bytes((8,)))
+            link.control(self.start)
+            link.control(self.release)
+            self.assertEqual([v['submit'] for k,v in events if k=='end'],[True])
+            self.assertEqual(sum(k=='key' for k,v in events),1)
+            self.assertFalse(link.open_key)
+
+    def test_google_unclaimed_tap_late_software_start_and_disconnect(self):
+        link, events = self.ready()
+        link.control(bytes((4,0,2,0)))
+        link.write.assert_called_with(bytes((13,0)))
+        link.control(self.start)
+        link.changed(link.chars[ble.RX], ble.CHAR, {'Value':bytes(160)})
+        link.arm_until = 0
+        link.tick()
+        link.command(dict(action='open',serial=1,toggle=True))
+        link.control(self.release)
+        self.assertFalse(any(k=='audio' for k,v in events))
+        self.assertFalse(link.open_key)
+        self.assertEqual([v['submit'] for k,v in events if k=='end'],[False])
+        link, events = self.ready()
+        link.control(self.start)
+        link.command(dict(action='open',serial=1,toggle=True))
+        link.control(self.release)
+        link.changed(link.path,ble.DEVICE,{'Connected':False})
+        self.assertFalse(link.stream)
+        self.assertEqual(link.google.phase,'idle')
+        self.assertEqual([v['submit'] for k,v in events if k=='end'],[False])
+
+    def test_google_toggle_timeout_and_failure(self):
+        for ok in (True,False):
+            link, events = self.ready()
+            link.control(self.start)
+            link.command(dict(action='open',serial=1,toggle=True))
+            link.control(self.release)
+            if ok:
+                link.control(bytes((4,0,2,0)))
+                link.started -= 20
+                link.tick()
+            else:
+                link.control(bytes((12,)))
+            self.assertFalse(link.open_key)
+            self.assertEqual([v['submit'] for k,v in events if k=='end'],[ok])
+
+
 class Turns(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -316,6 +444,104 @@ class Turns(unittest.IsolatedAsyncioTestCase):
     def audio(self, n, serial=1):
         for _ in range(n):
             self.event('audio', serial, pcm=base64.b64encode(b'\x10\x01' * 240).decode())
+
+    async def test_legacy_and_profiles_survive_forget_rebind(self):
+        before = {**mic.DEFAULTS,'power':'muse','voice':'xiaozhi','key_225':'home'}
+        self.path.write_text(json.dumps(dict(address=ADDR,keys=before)))
+        raw = self.path.read_bytes()
+        self.p = mic.RemoteMic(self.c,self.path,True)
+        self.assertEqual(self.path.read_bytes(),raw)
+        self.assertEqual(self.p.keys,before)
+        for model, keys in [('rc001',{'tv':'prev'}),('chromecast',{'netflix':'home'})]:
+            await self.p.control(dict(action='save', model=model, keys=keys))
+            self.assertEqual(self.p.keys,before)
+            self.assertEqual(self.p.address,ADDR)
+        self.event('bound', address='')
+        self.event('bound', address=ADDR, model='chromecast')
+        self.assertEqual(self.p.keys['netflix'],'home')
+        self.assertNotIn('tv',self.p.keys)
+        self.event('bound', address=ADDR, model='rc001')
+        self.assertEqual(self.p.keys['tv'],'prev')
+        self.event('bound', address=ADDR, model='rc003')
+        p = mic.RemoteMic(self.c,self.path,True)
+        self.assertEqual(p.keys,before)
+        self.assertNotIn(ADDR,json.dumps(p.view()))
+        self.c.bt._send.assert_not_called()
+
+    async def test_profile_isolation_and_validation(self):
+        for params in (dict(model='bad'),dict(mode='toggle'),dict(keys={'source':'music'}),
+                       dict(double={'voice':'none'}),dict(long={'tv':'shell'}),dict(model='chromecast',keys={'menu':'none'})):
+            with self.assertRaises(ValueError):
+                await self.p.control({'action':'save','keys':{},**params})
+        self.assertEqual(self.p.keys,mic.DEFAULTS)
+        self.event('bound',address='')
+        await self.p.control(dict(action='save',model='rc001',keys={'tv':'home'}))
+        self.event('bound',address=ADDR,model='xiaomi')
+        self.assertEqual(self.p.model,'rc001')
+        self.assertEqual(self.p.keys['tv'],'home')
+
+    async def test_optional_gestures_single_double_long_and_disconnect(self):
+        await self.p.control(dict(action='save',keys={'tv':'music'},double={'tv':'home'},long={'tv':'next'}))
+        self.p.perform = AsyncMock()
+        self.event('key',key='tv')
+        self.event('release',key='tv')
+        await asyncio.sleep(.34)
+        self.assertEqual(self.p.perform.await_args.args[0],'music')
+        for i in (2,3):
+            self.event('key',i,key='tv')
+            self.event('release',i,key='tv')
+        await asyncio.sleep(.02)
+        self.assertEqual(self.p.perform.await_args.args[0],'home')
+        self.event('key',4,key='tv')
+        await asyncio.sleep(.65)
+        self.event('release',4,key='tv')
+        self.assertEqual(self.p.perform.await_args.args[0],'next')
+        self.event('key',5,key='tv')
+        self.event('release',5,key='tv')
+        self.event('status',state={'ready':False})
+        await asyncio.sleep(.34)
+        self.assertEqual(self.p.perform.await_count,3)
+
+    async def test_google_link_to_both_assistants_and_denied_recording(self):
+        self.c.hub.ws, self.c.hub.features = object(), {'remote_pcm_v1': True}
+        self.event('bound', address=ADDR, model='chromecast')
+        for mode, route in (('hold','default'),('toggle','muse'),('blocked',None),('learning',None)):
+            self.sent.clear()
+            link, _ = MultiTransport().ready()
+            link.emit = self.event
+            self.c.keys.mic_on = mode != 'blocked'
+            if mode == 'learning':
+                await self.p.control(dict(action='learn'))
+            else:
+                await self.p.control(dict(action='save', model='chromecast',
+                    keys={'voice':'muse' if route == 'muse' else 'xiaozhi'},
+                    mode='toggle' if mode == 'toggle' else 'hold'))
+            async def handle(msg):
+                link.command(msg)
+                return True
+            self.c.bt._send = handle
+            link.control(MultiTransport.start)
+            link.control(bytes((8,)))
+            press = self.p.session
+            if press:
+                press.prepare_input(self.c.hub, {})
+            await asyncio.sleep(.01)
+            if not route:
+                self.assertIsNone(press)
+                self.assertEqual(link.google.phase,'idle')
+                link.write.assert_called_with(bytes((13,1)))
+                self.assertFalse(self.sent)
+                continue
+            if mode == 'toggle':
+                link.control(MultiTransport.release)
+                link.control(bytes((4,0,2,0)))
+            for i in range(8):
+                link.changed(link.chars[ble.RX],ble.CHAR,{'Value':bytes([17])*160})
+            link.control(bytes((8,)) if mode == 'toggle' else MultiTransport.release)
+            await press.task
+            self.assertEqual((self.sent[0],self.sent[-1]),(('start',route),'stop'))
+            self.assertEqual(len(b''.join(self.sent[1:-1])),8*640)
+            self.assertFalse(self.p.capturing)
 
     async def test_save_restart_and_reject_invalid(self):
         await self.p.control({'action': 'save', 'keys': {'tv': 'muse', 'key_320': 'home'}})

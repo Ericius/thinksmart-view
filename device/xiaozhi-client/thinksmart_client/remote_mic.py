@@ -21,7 +21,12 @@ KEY_NAMES = {'voice': '语音', 'power': '电源', 'tv': '电视', 'ok': '确定
 DEFAULTS = {'voice': 'xiaozhi', 'power': 'screen', 'tv': 'music', 'ok': 'confirm',
             'up': 'prev', 'down': 'next', 'left': 'left', 'right': 'right', 'home': 'home',
             'back': 'erase', 'menu': 'muse_home', 'vol_up': 'louder', 'vol_down': 'quieter'}
-ACTIONS = {'xiaozhi': '按住说话 · 小智', 'muse': '按住说话 · Muse',
+MODELS = {'rc003': '小米蓝牙遥控器 2 Pro', 'rc001': '小米蓝牙遥控器 2',
+          'chromecast': 'Google Chromecast'}
+GOOGLE_KEYS = {'youtube': 'YouTube', 'netflix': 'Netflix', 'source': '输入源', 'mute': '静音'}
+GOOGLE_DEFAULTS = {k: v for k, v in DEFAULTS.items() if k not in ('menu', 'tv')}
+GOOGLE_DEFAULTS.update(youtube='music', netflix='muse_home', source='settings', mute='mute')
+ACTIONS = {'mute': '静音 / 恢复音量', 'xiaozhi': '按住说话 · 小智', 'muse': '按住说话 · Muse',
            'muse_home': '打开 Muse 主页', 'erase': 'Muse 删除一个字',
            'confirm': '播放暂停 / Muse 发送', 'left': '快退 10 秒 / 光标左移', 'right': '快进 10 秒 / 光标右移',
            'louder': '增加音量', 'quieter': '降低音量', 'play': '播放 / 暂停',
@@ -34,36 +39,80 @@ CONTEXT_KEYS = {'erase': None, 'confirm': 'play', 'left': 'rewind', 'right': 'fo
 
 
 def valid_key(key):
-    return isinstance(key, str) and (key in KEY_NAMES or key == 'play' or (
+    return isinstance(key, str) and (key in KEY_NAMES or key in GOOGLE_KEYS or key == 'play' or (
         re.fullmatch(r'key_[1-9][0-9]{0,2}', key) and int(key[4:]) <= 767))
 
 
-def mapping(values):
+def defaults(model):
+    return GOOGLE_DEFAULTS if model == 'chromecast' else DEFAULTS
+
+
+def mapping(values, model='rc003', *, extra=False):
     if not isinstance(values, dict) or len(values) > 32:
         raise ValueError('按键配置无效')
+    base = defaults(model)
     for key, action in values.items():
-        if not valid_key(key) or not isinstance(action, str) or action not in ACTIONS:
+        if (not valid_key(key) or not isinstance(action, str) or action not in ACTIONS
+                or (key in (*KEY_NAMES, *GOOGLE_KEYS) and key not in base)
+                or (extra and key == 'voice')):
             raise ValueError('未知的按键或操作')
-    return {**DEFAULTS, **values}
+    result = {} if extra else base.copy()
+    result.update(values)
+    if len(result) > 32:
+        raise ValueError('按键数量超限')
+    return result
 
 
-def load(path):
+def profile(model, values):
+    mode = values.get('mode', 'hold')
+    if mode != 'hold' and not (model == 'chromecast' and mode == 'toggle'):
+        raise ValueError('此遥控器不支持该录音方式')
+    keys = mapping(values.get('keys', {}), model)
+    out = {'mode': mode, 'keys': keys}
+    for gesture in ('double', 'long'):
+        actions = mapping(values.get(gesture, {}), model, extra=True)
+        if not actions.keys() <= keys.keys():
+            raise ValueError('请先添加对应的单击按键')
+        out[gesture] = {k: v for k, v in actions.items() if v != 'none'}
+    return out
+
+
+def load_profiles(path):
+    profiles = {m: profile(m, {}) for m in MODELS}
     try:
-        if path.is_symlink() or path.stat().st_size > 8192:
+        if path.is_symlink() or path.stat().st_size > 16384:
             raise ValueError
         data = json.loads(path.read_bytes())
         addr = data.get('address', '')
-        return addr if ADDRESS.fullmatch(addr) else '', mapping(data.get('keys', {}))
+        model = data.get('model', 'rc003')
+        if model not in MODELS:
+            raise ValueError
+        for m in MODELS:
+            try:
+                raw = data.get('profiles', {}).get(m, {})
+                if m == model:
+                    raw = {**raw, 'keys': data.get('keys', raw.get('keys', {}))}
+                profiles[m] = profile(m, raw)
+            except (ValueError, AttributeError, TypeError):
+                if m == model:
+                    profiles[m] = profile(m, {'keys': data.get('keys', {})})
+        return addr if ADDRESS.fullmatch(addr) else '', model, profiles
     except (ValueError, TypeError, OSError, AttributeError):
-        return '', DEFAULTS.copy()
+        return '', 'rc003', profiles
 
 
-def save(path, address, keys):
+def load(path):
+    addr, model, profiles = load_profiles(path)
+    return addr, profiles[model]['keys']
+
+
+def save(path, address, keys, model='rc003', profiles=None):
     path.parent.mkdir(exist_ok=True, parents=True)
     fd, tmp = tempfile.mkstemp(prefix='.remote-', dir=path.parent)
     try:
         with os.fdopen(fd, 'w') as f:
-            json.dump({'address': address, 'keys': keys}, f)
+            json.dump({'address': address, 'keys': keys, 'model': model,
+                       'profiles': profiles or {}}, f, separators=(',', ':'))
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
@@ -109,7 +158,11 @@ class ReplyTiming:
 class RemoteMic:
     def __init__(self, client, path, enabled=False):
         self.client, self.path, self.enabled = client, path, enabled
-        self.address, self.keys = load(path)
+        self.address, self.model, self.profiles = load_profiles(path)
+        self.keys = self.profiles[self.model]['keys']
+        self.held_keys = {}
+        self.taps = {}
+        self.unmute = None
         self.epoch = 0
         self.status = {}
         self.error = self.last_key = ''
@@ -133,7 +186,9 @@ class RemoteMic:
         return {'ok': True, 'enabled': self.enabled, 'bt_on': bt.enabled, 'powered': bt.state.get('powered', False),
                     'available': bt.state.get('available', False), 'paired': bool(self.address),
                     'muse': self.client._muse_plugin_enabled(), 'mic_on': self.mic_allowed(),
-                    'keys': self.keys, 'defaults': DEFAULTS, 'actions': ACTIONS, 'labels': KEY_NAMES,
+                    'keys': self.keys, 'defaults': defaults(self.model), 'actions': ACTIONS,
+                    'labels': {**KEY_NAMES, **GOOGLE_KEYS}, 'model': self.model, 'models': MODELS,
+                    'profiles': self.profiles, 'layouts': {m: defaults(m) for m in MODELS},
                     'key': self.last_key, 'sequence': self.sequence, 'level': self.level, 'recording': self.capturing,
                     'learning': max(0, math.ceil(self.learning - time.monotonic())),
                     'selected': self.selection if left else '', 'select_seconds': left,
@@ -153,7 +208,7 @@ class RemoteMic:
         # voice button supplies samples. Never substitute the screen microphone.
         c = self.client
         if self.keys.get('voice') not in VOICE:
-            self.error = '请先把语音键设为按住说话'
+            self.error = '请先给语音键选择一个助手'
             c.events.publish('toast', {'kind': 'info', 'text': self.error})
             return
         self.selection = action
@@ -161,7 +216,7 @@ class RemoteMic:
         c.screen.dim(False)
         c.screen.poke()
         c.events.publish('toast', {'kind': 'info', 'text':
-            f'下一句用 {ASSISTANTS[action]}，请在 {SELECT_SECONDS} 秒内按住语音键'})
+            f'下一句用 {ASSISTANTS[action]}，请在 {SELECT_SECONDS} 秒内使用语音键'})
 
     async def send(self, action, **values):
         return await self.client.bt._send(dict(cmd='remote', action=action, epoch=self.epoch, **values))
@@ -169,7 +224,7 @@ class RemoteMic:
     async def configure(self):
         self.epoch += 1
         self.offline()
-        return await self.send('configure', enabled=self.enabled, address=self.address)
+        return await self.send('configure', enabled=self.enabled, address=self.address, model=self.model)
 
     def sync(self, enabled):
         if self.enabled != enabled:
@@ -177,7 +232,50 @@ class RemoteMic:
             self.offline()
             asyncio.create_task(self.configure())
 
+    def reset_gestures(self):
+        for _, timer, _ in self.held_keys.values():
+            if timer:
+                timer.cancel()
+        self.held_keys.clear()
+        for timer in self.taps.values():
+            timer.cancel()
+        self.taps.clear()
+
+    def gesture(self, key, serial, down):
+        cfg = self.profiles[self.model]
+        double, long = cfg['double'].get(key), cfg['long'].get(key)
+        if not double and not long:
+            return False
+        loop = asyncio.get_running_loop()
+        if down:
+            previous = self.held_keys.pop(key, None)
+            if previous and previous[1]:
+                previous[1].cancel()
+            second = self.taps.pop(key, None)
+            if second:
+                second.cancel()
+
+            def fire_long():
+                self.held_keys.pop(key, None)
+                self.dispatch(key, long, serial)
+            self.held_keys[key] = (serial, loop.call_later(.58, fire_long) if long else None, bool(second))
+        elif self.held_keys.get(key, (None,))[0] == serial:
+            _, timer, second = self.held_keys.pop(key)
+            if timer:
+                timer.cancel()
+            if second:
+                self.dispatch(key, double, serial)
+            elif double:
+                def single():
+                    self.taps.pop(key, None)
+                    self.dispatch(key, self.keys.get(key, 'none'), serial)
+                self.taps[key] = loop.call_later(.29, single)
+            else:
+                self.dispatch(key, self.keys.get(key, 'none'), serial)
+        return True
+
     def offline(self):
+        self.reset_gestures()
         for fut, _ in self.pending_ui.values():
             if not fut.done():
                 fut.set_result('blocked')
@@ -194,13 +292,23 @@ class RemoteMic:
         async with self.lock:
             action = body.get('action')
             if action == 'save':
-                keys = mapping(body.get('keys'))
+                model = body.get('model', self.model)
+                if model not in MODELS or 'keys' not in body:
+                    raise ValueError('请刷新遥控器设置后重试')
                 if self.capturing:
-                    raise ValueError('请先松开语音键')
-                save(self.path, self.address, keys)
-                self.keys = keys
-                self.clear_selection()
-                self.repeats.clear()
+                    raise ValueError('请先结束录音')
+                updated = profile(model, {**self.profiles[model], **body})
+                profiles = {**self.profiles, model: updated}
+                # With no bond, the selected Xiaomi layout is also the
+                # fallback when the remote has neither a model name nor DIS.
+                active = self.model if self.address else model
+                save(self.path, self.address, profiles[active]['keys'], active, profiles)
+                self.model, self.profiles = active, profiles
+                self.keys = profiles[active]['keys']
+                if model == active:
+                    self.reset_gestures()
+                    self.clear_selection()
+                    self.repeats.clear()
             elif not self.enabled:
                 raise ValueError('请先开启无线麦插件')
             elif action == 'learn':
@@ -208,6 +316,7 @@ class RemoteMic:
                     raise ValueError('遥控器尚未就绪或正在说话')
                 self.repeats.clear()
                 self.clear_selection()
+                self.reset_gestures()
                 self.learning = time.monotonic() + 15
             elif action == 'cancel_learn':
                 self.learning = 0
@@ -240,6 +349,7 @@ class RemoteMic:
         if event == 'status':
             self.status = msg['state']
             if not self.status.get('ready'):
+                self.reset_gestures()
                 self.clear_selection()
                 self.repeats.clear()
                 self.learning = 0
@@ -250,9 +360,18 @@ class RemoteMic:
             if not address or ADDRESS.fullmatch(address):
                 self.last_key = ''
                 self.repeats.clear()
+                self.reset_gestures()
+                self.clear_selection()
                 self.address = address
+                if address:
+                    model = msg.get('model')
+                    if model in MODELS:
+                        self.model = model
+                    elif self.model == 'chromecast':
+                        self.model = 'rc003'
+                    self.keys = self.profiles[self.model]['keys']
                 try:
-                    save(self.path, address, self.keys)
+                    save(self.path, address, self.keys, self.model, self.profiles)
                 except OSError:
                     self.error = '蓝牙绑定状态未能写入设备'
         elif event == 'error':
@@ -262,6 +381,12 @@ class RemoteMic:
                 self.session.cancel()
         elif not self.address or not self.status.get('ready'):
             return
+        elif event == 'lost':
+            self.reset_gestures()
+            self.repeats.clear()
+        elif event == 'release':
+            if valid_key(msg.get('key')) and time.monotonic() >= self.learning:
+                self.gesture(msg['key'], msg['serial'], False)
         elif event == 'key':
             key = msg['key']
             if not valid_key(key):
@@ -271,41 +396,15 @@ class RemoteMic:
                 self.repeats.pop(key, None)
                 self.last_key, self.sequence = key, self.sequence + 1
                 self.error = ''
-            if time.monotonic() < self.learning:
-                return  # keep suppressing repeats and other keys during the test
-            action = self.keys.get(key, 'none')
-            if not repeat:
-                if (key == 'voice' and action in VOICE and self.selection
-                        and time.monotonic() < self.select_until):
-                    action = self.selection
-                self.clear_selection()
-            if repeat:
-                if key not in self.repeats or self.repeats[key] != msg.get('serial'):
+            if time.monotonic() >= self.learning:
+                if not repeat and self.gesture(key, msg['serial'], True):
                     return
-            elif action in ('louder', 'quieter'):
-                self.repeats[key] = msg['serial']
-            if action in VOICE:
-                if self.capturing or self.client.ptt_held:
-                    return
-                if not self.mic_allowed():
-                    self.error = '麦克风已关闭或正在通话'
-                    return
-                if action == 'muse' and not self.client._muse_plugin_enabled():
-                    self.error = '请先开启 Muse 插件'
-                    self.client.events.publish('toast', {'kind': 'info', 'text': self.error})
-                    return
-                if key != 'voice':
-                    self.select_once(action)
-                    return
-                self.session = Press(self, msg['serial'], action)
-                self.session.task = asyncio.create_task(self.session.run())
-            elif action in CONTEXT_KEYS:
-                # Serialize quick taps so left, erase and confirm stay in order.
-                if not self.capturing or action != 'confirm':
-                    asyncio.create_task(self.context_key(action, self.epoch))
-            elif action != 'none' and action not in self.actions:
-                self.actions.add(action)
-                asyncio.create_task(self.perform(action, repeat, self.epoch))
+                self.dispatch(key, self.keys.get(key, 'none'), msg['serial'], repeat)
+            # Google can start a physical stream without the host asking.
+            # Decline blocked/learning presses immediately, scoped to this link.
+            if (self.model == 'chromecast' and key == 'voice' and not repeat
+                    and (not self.session or self.session.serial != msg['serial'])):
+                asyncio.create_task(self.decline(msg['serial'], self.epoch))
         elif self.session and msg.get('serial') == self.session.serial:
             if event == 'audio':
                 self.session.feed(base64.b64decode(msg['pcm'], validate=True))
@@ -314,6 +413,46 @@ class RemoteMic:
                     self.session.feed(None, released=msg.get('released'))
                 else:
                     self.session.cancel()
+
+    async def decline(self, serial, epoch):
+        if epoch == self.epoch:
+            await self.send('close', serial=serial)
+
+    def dispatch(self, key, action, serial, repeat=False):
+        if not self.enabled or not self.status.get('ready') or self.learning > time.monotonic():
+            return
+        if not repeat:
+            if (key == 'voice' and action in VOICE and self.selection
+                    and time.monotonic() < self.select_until):
+                action = self.selection
+            self.clear_selection()
+        if repeat:
+            if key not in self.repeats or self.repeats[key] != serial:
+                return
+        elif action in ('louder', 'quieter'):
+            self.repeats[key] = serial
+        if action in VOICE:
+            if self.capturing or self.client.ptt_held:
+                return
+            if not self.mic_allowed():
+                self.error = '麦克风已关闭或正在通话'
+                return
+            if action == 'muse' and not self.client._muse_plugin_enabled():
+                self.error = '请先开启 Muse 插件'
+                self.client.events.publish('toast', {'kind': 'info', 'text': self.error})
+                return
+            if key != 'voice':
+                self.select_once(action)
+                return
+            self.session = Press(self, serial, action)
+            self.session.task = asyncio.create_task(self.session.run())
+        elif action in CONTEXT_KEYS:
+            # Serialize quick taps so left, erase and confirm stay in order.
+            if not self.capturing or action != 'confirm':
+                asyncio.create_task(self.context_key(action, self.epoch))
+        elif action != 'none' and action not in self.actions:
+            self.actions.add(action)
+            asyncio.create_task(self.perform(action, repeat, self.epoch))
 
     async def ask_screen(self, key, press=None):
         # A fresh decision per press avoids retaining Muse focus across a page
@@ -371,6 +510,17 @@ class RemoteMic:
                 await c.volume_step(5 if action == 'louder' else -5, repeat)
             elif c._intercom_active() or c._muse_call_active():
                 self.error = '通话期间仅可控制音量'
+            elif action == 'mute':
+                async with c.volume_lock:
+                    volume = await c.device_volume()
+                    if volume is None or c.ring:
+                        return
+                    if volume > 0:
+                        self.unmute = volume
+                    elif not self.unmute:
+                        return
+                    volume = await c._apply_volume(0 if volume else self.unmute)
+                c.events.publish('volume', {'volume': volume, 'source': 'key'})
             elif action == 'end':
                 if self.session:
                     self.session.cancel()
@@ -530,7 +680,8 @@ class Press:
         listening = submitted = False
         encoder = None
         try:
-            if not self.valid() or not await p.send('open', serial=self.serial):
+            toggle = p.model == 'chromecast' and p.profiles[p.model]['mode'] == 'toggle'
+            if not self.valid() or not await p.send('open', serial=self.serial, toggle=toggle):
                 return
             if self.route == 'muse':
                 mode = await p.ask_screen('voice', self)

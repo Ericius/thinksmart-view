@@ -1,4 +1,4 @@
-"""Xiaomi Bluetooth Remote 2 / 2 Pro transport. Imported by the system Python BlueZ helper only while enabled.
+"""Xiaomi RC001 / RC003 and Chromecast Voice Remote transport. Imported by the system Python BlueZ helper only while enabled.
 
 ATVV wire format reference: github.com/HD838A/remote-mic-app (ATVVProtocol).
 Audio travels only on the existing helper pipe. No audio files or network listener.
@@ -21,6 +21,16 @@ BATTERY = BUS + '.Battery1'
 BATTERY_LEVEL = '00002a19-0000-1000-8000-00805f9b34fb'
 ATVV, TX, RX, CTL = (f'ab5e000{i}-5a21-4f05-bc7d-af01f617b664' for i in range(1, 5))
 QUERY = bytes.fromhex('0a0100000303')
+GOOGLE_QUERY = bytes.fromhex('0a0100000203')
+MODEL_NUMBER = '00002a24-0000-1000-8000-00805f9b34fb'
+# Linux MSC_SCAN values are HID usage page + usage. Match before EV_KEY,
+# because Linux can translate multiple usages to the same key code.
+GOOGLE_USAGE = {
+    0xC0041: 'ok', 0xC0042: 'up', 0xC0043: 'down', 0xC0044: 'left', 0xC0045: 'right',
+    0xC0223: 'home', 0xC0224: 'back', 0xC019E: 'power', 0xC0189: 'source',
+    0xC00E9: 'vol_up', 0xC00EA: 'vol_down', 0xC00E2: 'mute',
+    0xC0077: 'youtube', 0xC0078: 'netflix',
+}
 EVENT = struct.Struct('@llHHi')
 # Linux key codes. Some RC003 variants use different consumer/keyboard usages.
 KEYS = {
@@ -43,12 +53,33 @@ REMOTE_NAMES = {
 }
 
 
-def supported(props):
+def identify(props):
     name = re.sub(r'[\s_-]+', '', str(props.get('Name', '')).lower())
-    return name in REMOTE_NAMES or (
-        name.startswith(('mi', 'xiaomi', '小米')) and
-        any(str(u).lower() == ATVV for u in props.get('UUIDs', ()))
-    )
+    if name in ('chromecastremote', 'chromecastvoiceremote'):
+        return 'chromecast'
+    if name in REMOTE_NAMES:
+        if 'rc001' in name or name.endswith('2'):
+            return 'rc001'
+        if 'rc003' in name or name.endswith('2pro'):
+            return 'rc003'
+        return 'xiaomi'
+    if name.startswith(('mi', 'xiaomi', '小米')) and any(
+            str(u).lower() == ATVV for u in props.get('UUIDs', ())):
+        return 'xiaomi'
+    return ''
+
+
+def supported(props):
+    return bool(identify(props))
+
+
+def input_key(model, scan, code):
+    if model == 'chromecast':
+        if scan in GOOGLE_USAGE:
+            return GOOGLE_USAGE[scan]
+        if code == 113:
+            return 'mute'
+    return 'back' if scan == 0x700f1 else KEYS.get(code, 'key_' + str(code))
 
 
 def matching_inputs(address, root=Path('/sys/class/input')):
@@ -102,14 +133,114 @@ class Stream:
         return pcm
 
 
+class GoogleVoice:
+    """Google HTT starts on the remote. Only a permitted toggle can open stream 0."""
+    def __init__(self, link):
+        self.link = link
+        self.reset()
+        self.quiet_until = 0
+
+    def reset(self):
+        self.phase = 'idle'
+        self.toggle = False
+        self.sync = None
+
+    def accept(self, toggle):
+        link = self.link
+        self.toggle = toggle
+        if self.phase == 'released':
+            if toggle:
+                self.continue_recording()
+            else:
+                link.finish(False, send_close=False)
+        elif self.phase != 'physical':
+            link.finish(False)
+        elif self.sync:
+            link.stream.sync(self.sync)
+
+    def continue_recording(self):
+        link = self.link
+        self.phase = 'opening'
+        link.stream.reset()
+        link.last_data = time.monotonic()
+        link.write(bytes((12, 0)))
+
+    def stop(self, submit=False, close=True):
+        self.quiet_until = time.monotonic() + .22
+        self.link.finish(submit, send_close=close)
+
+    def control(self, data):
+        link = self.link
+        now = time.monotonic()
+        op = data[0]
+        if op == 4:
+            if len(data) != 4 or data[2] != 2:
+                link.error = '此 Chromecast 语音格式暂不支持'
+                self.stop()
+                return
+            reason, sid = data[1], data[3]
+            if (reason, sid) == (0, 0):
+                if self.phase == 'software':
+                    return
+                if self.phase != 'opening' or not link.open_key:
+                    link.write(bytes((13, 0)))
+                    return
+                self.phase = 'software'
+                link.last_data = now
+                return
+            if reason != 3 or not 1 <= sid <= 128:
+                self.stop()
+                return
+            if self.phase == 'physical' and link.stream.sid == sid:
+                return
+            if self.phase in ('opening', 'software'):
+                self.stop(self.phase == 'software')
+                link.write(bytes((13, sid)))
+                return
+            if now < self.quiet_until or self.phase != 'idle' or now - link.last_voice < .18:
+                link.write(bytes((13, sid)))
+                return
+            link.error = ''
+            link.stream.reset()
+            link.stream.sid = sid
+            self.phase = 'physical'
+            link.key('voice', 1, synthetic=True)
+        elif op == 8 and self.phase == 'software':
+            self.stop(True)
+        elif op == 10 and self.phase in ('physical', 'software') and len(data) == 7:
+            if link.open_key:
+                link.stream.sync(data)
+            else:
+                self.sync = data
+        elif op == 0 and self.phase != 'idle':
+            if data == bytes((0, 2)) and self.phase == 'physical':
+                if not link.open_key:
+                    # A quick tap can finish before the client's permission reply.
+                    self.phase = 'released'
+                elif self.toggle:
+                    self.continue_recording()
+                else:
+                    self.stop(True, close=False)
+            elif self.phase in ('opening', 'released') and data == bytes((0, 2)):
+                return
+            else:
+                self.stop(self.phase == 'software' and data == bytes((0, 0)), close=False)
+        elif op == 12 and self.phase == 'opening':
+            link.error = '该固件未能开启连续录音，请切换为按住说话'
+            self.stop()
+
+
 class RemoteLink:
     """GLib-thread state machine. Only the selected paired device can generate events."""
-    def __init__(self, helper, emit, address=''):
+    def __init__(self, helper, emit, address='', model=''):
         import dbus
         from gi.repository import GLib
         self.dbus, self.glib = dbus, GLib
         self.h, self.emit = helper, emit
         self.address = address
+        self.model = model if address else ''
+        self.google = GoogleVoice(self)
+        self.candidate_names = {}
         self.path = self.pairing = ''
         self.scan_until = self.pair_until = self.next_attempt = 0
         self.old_timeout = None
@@ -146,10 +277,10 @@ class RemoteLink:
             self.timer = self.glib.timeout_add(500, self.tick)
 
     def report(self):
-        state = {'scanning': bool(self.scan_until), 'pairing': bool(self.pairing),
+        state = {'model': self.model, 'scanning': bool(self.scan_until), 'pairing': bool(self.pairing),
                      'connected': bool(self.path), 'ready': bool(self.stream), 'buttons': bool(self.watches),
                      'battery': self.battery, 'error': self.error,
-                     'candidates': [{'id': key, 'name': '小米遥控器 · ' + addr[-5:].replace(':', '')}
+                     'candidates': [{'id': key, 'name': self.candidate_names.get(key, '小米遥控器') + ' · ' + addr[-5:].replace(':', '')}
                                  for key, (path, addr) in self.candidates.items()]}
         if self.old_status != state:
             self.old_status = state
@@ -163,6 +294,7 @@ class RemoteLink:
             except self.dbus.DBusException:
                 pass
         self.candidates.clear()
+        self.candidate_names.clear()
 
     def command(self, msg):
         action = msg.get('action')
@@ -187,6 +319,7 @@ class RemoteLink:
                 raise ValueError('遥控器已离开，请重新搜索')
             self.stop_scan()
             self.error = ''
+            self.model = identify(dev)
             self.pairing = path
             self.pair_until = time.monotonic() + 35
             if not dev.get('Bonded', dev.get('Paired')):
@@ -206,17 +339,21 @@ class RemoteLink:
                     raise ValueError('无法确认遥控器身份')
                 self.detach()
                 self.iface(self.h.adapter, ADAPTER).RemoveDevice(self.dbus.ObjectPath(path), timeout=4)
-            self.address = self.error = ''
+            self.model = self.address = self.error = ''
             self.known_path = ''
             self.missing_since = None
             self.emit('bound', address='')
         elif action == 'open' and msg.get('serial') == self.pending and self.pending and self.stream:
-            if self.arm_until >= time.monotonic():
-                self.stream.reset()
+            if not self.open_key and self.arm_until >= time.monotonic():
+                if self.model != 'chromecast':
+                    self.stream.reset()
                 self.started = self.last_data = time.monotonic()
                 self.open_key = self.pending_key
                 self.arm_until = 0
-                self.write(b'\x0c\x00' if self.stream.modern else b'\x0c\x00\x02')
+                if self.model == 'chromecast':
+                    self.google.accept(msg.get('toggle') is True)
+                else:
+                    self.write(b'\x0c\x00' if self.stream.modern else b'\x0c\x00\x02')
         elif action == 'close' and msg.get('serial') == self.pending:
             self.finish(False)
         self.report()
@@ -296,8 +433,33 @@ class RemoteLink:
         chars = {str(c['UUID']): str(p) for p, obj in objects.items()
                  if (c := obj.get(CHAR)) and c.get('Service') in services}
         if not all(u in chars for u in (TX, RX, CTL)):
-            self.error = '未找到小米语音服务，请确认遥控器型号'
+            self.error = '未找到遥控器语音服务，请确认遥控器型号'
             return
+        detected = identify(info)
+        if self.address and self.model and detected and (
+                (detected == 'chromecast') != (self.model == 'chromecast')):
+            self.error = '设备类型不一致，请核对配对记录'
+            return
+        if self.pairing and self.model and detected and (
+                (self.model == 'chromecast') != (detected == 'chromecast')):
+            self.cancel_pair()
+            self.error = '设备身份已变化，请重新搜索'
+            return
+        if self.pairing or not self.model:
+            self.model = detected or self.model or 'xiaomi'
+        if self.model == 'xiaomi':
+            # The two Xiaomi versions share a broadcast name. Only read the
+            # selected remote's optional DIS characteristic, never its alias.
+            for p, obj in objects.items():
+                if str(p).startswith(path + '/') and obj.get(CHAR, {}).get('UUID') == MODEL_NUMBER:
+                    try:
+                        raw = self.iface(p, CHAR).ReadValue({}, signature='a{sv}', timeout=2)
+                        number = bytes(raw).decode('ascii').strip(' \x00').lower()
+                        if number in ('rc001', 'rc003', 'rc001-ms', 'rc003-ms'):
+                            self.model = number[:5]
+                    except (self.dbus.DBusException, ValueError, TypeError):
+                        pass
+                    break
         self.retry = 2
         self.path, self.chars = path, chars
         self.candidate_address = str(info['Address'])
@@ -314,7 +476,7 @@ class RemoteLink:
         for uuid in (CTL, RX):
             self.iface(chars[uuid], CHAR).StartNotify(timeout=3)
             self.subscribed.append(chars[uuid])
-        self.write(QUERY)
+        self.write(GOOGLE_QUERY if self.model == 'chromecast' else QUERY)
 
     def read_battery(self):
         path = self.battery_path
@@ -350,10 +512,18 @@ class RemoteLink:
                             continue
                         item = str(path), str(d['Address'])
                         if len(self.candidates) < 8 and item not in self.candidates.values():
-                            self.candidates[secrets.token_hex(6)] = item
+                            key = secrets.token_hex(6)
+                            self.candidates[key] = item
+                            self.candidate_names[key] = {
+                                'chromecast': 'Google Chromecast', 'rc001': '小米 2', 'rc003': '小米 2 Pro'
+                            }.get(identify(d), '小米 2 / 2 Pro')
             elif self.pairing and now >= self.pair_until:
                 self.cancel_pair()
                 self.error = '配对超时，请重新搜索'
+            elif self.model == 'chromecast' and self.google.phase != 'idle' and not self.open_key and now > self.arm_until:
+                self.google.stop()
+            elif self.open_key and self.google.toggle and now - self.started >= 19:
+                self.google.stop(self.google.phase != 'opening' and now - self.last_data <= 2)
             elif self.open_key and (now - self.last_data > 2 or now - self.started > 30):
                 self.error = '遥控器语音超时，已取消'
                 self.finish(False)
@@ -404,6 +574,8 @@ class RemoteLink:
             if path == self.chars.get(CTL):
                 self.control(data)
             elif path == self.chars.get(RX) and self.open_key and self.stream:
+                if self.model == 'chromecast' and self.google.phase not in ('physical', 'software'):
+                    return
                 self.last_data = time.monotonic()
                 pcm = self.stream.feed(data)
                 if pcm:
@@ -412,16 +584,26 @@ class RemoteLink:
     def control(self, data):
         op = data[0]
         if op == 11 and not self.stream:
+            if self.model == 'chromecast' and not (
+                    len(data) == 9 and data[1:3] == bytes((1, 0)) and data[3] & 2 and data[4] == 3):
+                self.error = '此 Chromecast 固件不支持所需的 16 kHz 按住说话模式'
+                if self.pairing:
+                    self.cancel_pair()
+                else:
+                    self.detach()
+                return
             self.stream = Stream(data)
             self.address = self.candidate_address
             if self.pairing:
                 self.end_bond()
                 self.pairing = ''
                 self.h.trust(self.path)
-                self.emit('bound', address=self.address)
+                self.emit('bound', address=self.address, model=self.model)
                 self.h.report()
             self.add_inputs()
             self.report()
+        elif self.model == 'chromecast' and self.stream:
+            self.google.control(data)
         elif op == 8 and self.stream:
             self.key('voice', 1, synthetic=True)
         elif op == 4 and self.open_key:
@@ -443,9 +625,13 @@ class RemoteLink:
     def key(self, key, value, synthetic=False):
         if not self.stream:
             return
+        if self.model == 'chromecast' and key == 'voice' and not synthetic:
+            return  # Only a physical ATVV start owns this key, never a duplicate HID press.
         now = time.monotonic()
         if value == 0:
-            self.held.pop(key, None)
+            held = self.held.pop(key, None)
+            if held and key != 'voice':
+                self.emit('release', key=key, serial=held[1])
             if self.pending and key == self.pending_key:
                 self.finish(True)
             return
@@ -485,7 +671,9 @@ class RemoteLink:
                 self.emit('end', serial=serial, submit=True, released=released)
             else:
                 self.emit('end', serial=serial, submit=False)
-        if opened and send_close and self.stream:
+        google_live = self.google.phase in ('physical', 'opening', 'software')
+        self.google.reset()
+        if (opened or google_live) and send_close and self.stream:
             try:
                 self.write(bytes((13, self.stream.sid)) if self.stream.modern else b'\x0d')
             except self.dbus.DBusException:
@@ -525,6 +713,7 @@ class RemoteLink:
                         if code == 3:  # SYN_DROPPED
                             self.dropped.add(fd)
                             self.held.clear()
+                            self.emit('lost')
                             self.finish(False)
                         elif code == 0:
                             self.dropped.discard(fd)
@@ -535,7 +724,7 @@ class RemoteLink:
                         self.scan_codes[fd] = value
                     if typ == 1 and 0 < code <= 767:
                         scan = self.scan_codes.pop(fd, None)
-                        key = 'back' if scan == 0x700f1 else KEYS.get(code, 'key_' + str(code))
+                        key = input_key(self.model, scan, code)
                         self.key(key, value)
                 return True
         except BlockingIOError:
@@ -547,6 +736,7 @@ class RemoteLink:
         self.dropped.discard(fd)
         self.scan_codes.pop(fd, None)
         self.held.clear()
+        self.emit('lost')
         os.close(fd)
         self.finish(False)
         self.next_attempt = 0
