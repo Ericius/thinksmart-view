@@ -136,12 +136,16 @@ Add it under **设置 → 小智**. It works right away, without a restart.
 
 ## Wireless mic and Xiaomi remote
 
-The optional wireless mic works with the Xiaomi Bluetooth Remote 2 Pro (RC003-MS) and adds support for Remote 2 (RC001-MS) based on [the shared protocol](https://github.com/HD838A/remote-mic-app/blob/main/Bugs/2026-08-08-rc001-voice-remote-compatibility.md). The standard model still needs a physical test on a Lenovo display. No NAS is required.
+The Xiaomi Bluetooth Remote **2 Pro (RC003)** has been tested on the display. The standard **Remote 2 (RC001)** and **Google Chromecast Voice Remote** have experimental support and still need testing with physical remotes. Only compatible 16 kHz voice firmware is supported. The plugin is off by default.
 
-1. Open **无线麦** in the web admin and turn it on. Hold **Home + Menu** near the display and select **搜索遥控器**. The scan lasts 45 seconds. Choose your remote, confirm and wait for the connected status. Pairing may disconnect the remote from a TV or computer.
-2. Click a button in the illustration to find its action. Use **测试按键** to check the physical layout without triggering actions. Select **保存按键** to save. Each display stores one remote independently.
+1. Open **无线麦** in the web admin and enable the plugin. Hold **Home + Menu** on Xiaomi or **Home + Back** on Chromecast. Select **搜索遥控器**, choose your remote within 45 seconds and confirm. Pairing may disconnect it from a TV or computer. Each display pairs with one remote at a time.
+2. Select a model under **自定义按键**, click a button in the diagram and save its action. The three profiles are independent. Editing another model leaves the current binding intact. The two Xiaomi models share a layout. If the device reports only MI RC, select and save the correct Xiaomi model before pairing. That choice survives switching to Chromecast. Existing 2 Pro bindings and mappings carry over.
 3. Hold the voice key to talk to XiaoZhi and release to finish. After enabling and pairing Muse, choose it as the default or assign a regular key to **下一句用 Muse**. Press that shortcut once, then hold the voice key within 12 seconds.
 4. On the Muse page, speech for Muse becomes an editable draft. By default, Left and Right move the cursor, Back deletes one character and OK sends. Elsewhere, Left and Right seek by ten seconds on supported tracks and OK toggles playback.
+
+**测试按键** pauses button actions for 15 seconds. Regular buttons can have double and long presses. Keys without extra gestures respond immediately. Configuring a double press adds a 290 ms wait to single presses on that button. Long presses trigger after about 580 ms. The voice key has dedicated recording controls.
+
+Chromecast defaults to hold-to-talk. YouTube opens Music, Netflix opens Muse and Input opens Settings. On compatible firmware, choose **点击开关** to try toggle recording. Tap and release, wait for **正在录音**, then speak. Tap again to finish. Tapping during startup cancels recording. Recording ends automatically after about 19 seconds. Switch back to hold-to-talk if audio fails or cuts out.
 
 Recording is blocked during calls and when the hardware microphone is off. The plugin uses your configured speech service and does not save recordings. If disconnected, wake the remote with an arrow key and choose **重新连接**. Redact Bluetooth addresses, pairing data and settings from issue reports.
 

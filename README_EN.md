@@ -46,15 +46,15 @@ Pick up a Xiaomi Bluetooth remote, hold the voice key and talk, and let go to se
 
 - **Hold to talk**: the voice key goes to Xiaozhi by default. Give it to Muse instead, or set another key to 「下一句用 Muse」 (next sentence to Muse)
 - **One remote for the whole screen**: TV opens music, Up and Down change tracks, Left and Right skip 10 seconds, OK plays or pauses, the volume keys set the volume, Home goes home, Menu opens Muse and Power turns the screen on or off
-- **Change any key**: all 13 keys can do something else. Click a key on the picture in the web admin to change it, and use 「测试按键」 (test keys) to check each one
+- **Change any key**: each of the three models has its own profile. Assign single, double and long presses to regular buttons, then use 「测试按键」 (test keys) to check the layout
 
 ### Connect in three steps
 
 1. Open 「无线麦」 (wireless mic) in the web admin and turn on the switch at the top right
-2. Hold the remote near the screen, press and hold Home and Menu together, then click 「搜索遥控器」 (search for remotes)
+2. Hold the remote near the screen, hold Home + Menu on Xiaomi or Home + Back on Chromecast, then click 「搜索遥控器」 (search for remotes)
 3. Click your remote in the results and confirm. When it shows 「已连接」 (connected), you are done
 
-<sub>The Xiaomi Bluetooth Remote 2 Pro (RC003) has been tested on the Lenovo display. The standard Remote 2 (RC001) is recognized but has not been tested with a real unit yet. Pairing may disconnect the remote from your TV or computer. The wireless mic is off by default and does not save recordings. It does not record while the hardware mic switch is off or during a call. [More details](docs/USER_GUIDE_EN.md#wireless-mic-and-xiaomi-remote)</sub>
+<sub>The Xiaomi Bluetooth Remote 2 Pro (RC003) has been tested on the Lenovo display. Support for the standard Xiaomi Remote 2 (RC001) and Google Chromecast Voice Remote is experimental. Both still need testing with physical remotes. Pairing may disconnect the remote from your TV or computer. The wireless mic is off by default and does not save recordings. It does not record while the hardware mic switch is off or during a call. [More details](docs/USER_GUIDE_EN.md#wireless-mic-and-xiaomi-remote)</sub>
 
 ## Muse integration
 
