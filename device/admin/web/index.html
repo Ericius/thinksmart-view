@@ -4117,7 +4117,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
               </div>
               <details class="cfg-adv" style="margin-top:12px">
                 <summary><span>更新策略与回滚快照</span><span class="muted small">自动更新 / 镜像 / 回滚</span></summary>
-                <div class="cfg-grid" style="margin-top:0">
+                <div class="cfg-grid sub-cfg-grid" style="margin-top:0">
                   <label class="field">发布仓库
                     <input class="inp" id="otaRepoInp" value="fubin0478/thinksmart-view" readonly>
                   </label>
@@ -10635,6 +10635,7 @@ function teardownBg() {
   _studyLocalData = null;
   _museData = null;
   _otaData = null;
+  _otaEdits.clear();
   _pfData = null;
   _themeStoreData = null;
   _themeRequest++; _themeBusy = false;
@@ -12598,11 +12599,12 @@ document.querySelectorAll('.ic-probe[data-ic-focus]').forEach(btn => {
 
 // ==================== GitHub OTA 在线更新 ====================
 let _otaPollFails = 0;
-let _otaCfgDirty = false;
-for (const id of ['otaAutoSel', 'otaMirrorSel', 'otaProxySel']) {
-  const el = $(id);
-  if (el) el.addEventListener('input', () => { _otaCfgDirty = true; });
-  if (el) el.addEventListener('change', () => { _otaCfgDirty = true; });
+const _otaEdits = new Set();
+const _otaFields = { auto_update: 'otaAutoSel', mirror: 'otaMirrorSel', use_local_proxy: 'otaProxySel' };
+for (const [key, id] of Object.entries(_otaFields)) {
+  const markEdited = () => _otaEdits.add(key);
+  $(id).addEventListener('input', markEdited);
+  $(id).addEventListener('change', markEdited);
 }
 function stopOtaPoll() {
   if (_otaPollTimer) { clearTimeout(_otaPollTimer); _otaPollTimer = null; }
@@ -12659,11 +12661,11 @@ function renderOta(d) {
   const showLogs = !!(logs.length && (busy || d.last_error || d.rolled_back));
   logsEl.hidden = !showLogs;
   if (showLogs) logsEl.textContent = logs.join('\n');
-  if (!_otaCfgDirty) {
-    $('otaRepoInp').value = cfg.repo || 'fubin0478/thinksmart-view';
-    $('otaAutoSel').value = cfg.auto_update ? '1' : '0';
-    $('otaMirrorSel').value = cfg.mirror || '';
-    $('otaProxySel').value = cfg.use_local_proxy === false ? '0' : '1';
+  $('otaRepoInp').value = cfg.repo || 'fubin0478/thinksmart-view';
+  const values = { auto_update: cfg.auto_update ? '1' : '0', mirror: cfg.mirror || '', use_local_proxy: cfg.use_local_proxy === false ? '0' : '1' };
+  for (const [key, id] of Object.entries(_otaFields)) {
+    if (!_otaEdits.has(key)) $(id).value = values[key];
+    $(id).disabled = busy || _otaReqBusy;
   }
   $('btnOtaCheck').disabled = busy || _otaReqBusy;
   $('btnOtaCheck').textContent = (_otaReqBusy && _otaReqAction === 'check') ? '检查中…' : '检查更新';
@@ -12791,7 +12793,7 @@ async function postOta(payload, okMsg) {
     _otaReqBusy = false;
     _otaReqAction = '';
     _otaPollFails = 0;
-    if (payload.action === 'config') _otaCfgDirty = false;
+    if (payload.action === 'config') _otaEdits.clear();
     renderOta(r);
     toast(okMsg || r.message || '操作已完成');
   } catch (e) {
@@ -12824,12 +12826,13 @@ $('btnOtaApply').addEventListener('click', e => {
   postOta({ action: 'apply', expected_commit: commit }, '已启动后台在线更新');
 });
 $('btnOtaSaveCfg').addEventListener('click', () => {
-  const cfg = {
-    channel: 'release',
-    auto_update: $('otaAutoSel').value === '1',
-    mirror: $('otaMirrorSel').value,
-    use_local_proxy: $('otaProxySel').value === '1',
-  };
+  // Another screen can change the timer or proxy while this page is open.
+  if (!_otaEdits.size) return toast('更新设置没有变化');
+  const cfg = {};
+  for (const key of _otaEdits) {
+    const value = $(_otaFields[key]).value;
+    cfg[key] = key === 'mirror' ? value : value === '1';
+  }
   postOta({ action: 'config', config: cfg }, 'OTA 更新设置已保存');
 });
 
