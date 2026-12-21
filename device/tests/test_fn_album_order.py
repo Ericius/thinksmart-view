@@ -51,6 +51,60 @@ class AlbumOrder(unittest.TestCase):
     def start(self, title):
         return music.get_cue_range(self.config, title, "demo")["start"]
 
+    def test_refresh_replaces_old_seek_points_when_track_numbers_change(self):
+        self.api.return_value = [song("a", 1, 1, 61), song("b", 2, 1, 77)]
+        with patch.object(music, "_resolve_image_duration", return_value=138.0):
+            self.assertEqual(self.start("b"), 61)
+            self.api.return_value = [song("a", 2, 1, 61), song("b", 1, 1, 77)]
+            self.assertEqual(self.sequence(), ["b", "a"])
+            self.assertEqual(self.start("b"), 0)
+            self.assertEqual(self.start("a"), 77)
+
+    def test_partially_missing_size_on_same_audio_path(self):
+        second = song("b", 2, None, 77, "second")
+        del second["audioSpec"]["size"]
+        self.api.return_value = [
+            song("a", 1, 2, 61, "second"),
+            song("c", 3, 2, 99, "second"),
+            second,
+        ]
+        self.assertEqual(self.sequence(), ["a", "b", "c"])
+        self.assertEqual(self.start("b"), 61)
+        self.assertEqual(self.start("c"), 138)
+        self.assertNotIn("size", second["audioSpec"])
+
+    def test_mixed_album_keeps_non_cue_slots(self):
+        self.api.return_value = [
+            song("b", 2, 1, 77),
+            dict(song("bonus", 5, 1, 44), isCue=False),
+            song("a", 1, 1, 61),
+        ]
+        self.assertEqual(self.sequence(), ["a", "bonus", "b"])
+        self.assertEqual(self.start("b"), 61)
+
+    def test_old_background_probe_cannot_restore_replaced_ranges(self):
+        self.api.return_value = [song("a", 1, 1, 61), song("b", 2, 1, 77)]
+
+        def refresh(*args, **kwargs):
+            self.api.return_value = [song("a", 2, 1, 61), song("b", 1, 1, 77)]
+            self.sequence()
+            return 138.0
+
+        with patch.object(music, "_resolve_image_duration", side_effect=refresh):
+            music._warm_album_cue(self.config, "demo")
+        self.assertEqual(self.start("a"), 77)
+        self.api.return_value = [dict(row, isCue=False) for row in self.api.return_value]
+        self.sequence()
+        self.assertIsNone(music.get_cue_range(self.config, "a", "demo"))
+
+    def test_unchanged_refresh_reuses_image_offsets(self):
+        self.api.return_value = [song("a", 1, 1, 61), song("b", 2, 1, 77)]
+        with patch.object(music, "_resolve_image_duration", return_value=138.0) as probe:
+            self.assertEqual(self.start("b"), 61)
+            self.sequence()
+            self.assertEqual(self.start("b"), 61)
+            probe.assert_called_once()
+
     def test_partial_disc_numbers_and_cached_offsets(self):
         self.api.return_value = [
             song("a", 1, 1, 61),

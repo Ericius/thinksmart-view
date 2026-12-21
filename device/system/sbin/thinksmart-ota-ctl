@@ -414,7 +414,8 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
         # Preserve a direct attempt even when the configured proxy is stalling.
         attempt_end = deadline
         if dest_file is not None and index + 1 < len(routes):
-            attempt_end = time.monotonic() + min(120, remaining / (len(routes) - index))
+            # Keep the original 180 s proxy allowance even with mirrors off.
+            attempt_end = time.monotonic() + min(180, remaining / (len(routes) - index))
         handlers = [urllib.request.HTTPSHandler(context=ctx), _NoMirrorRedirect() if via else _GitHubRedirect()]
         if proxy_url:
             handlers.insert(0, urllib.request.ProxyHandler({'https': proxy_url, 'http': proxy_url}))

@@ -104,6 +104,25 @@ class MirrorTests(unittest.TestCase):
         self.assertEqual(self.prepare('', [response(archive())]), ['codeload.github.com'])
         self.api.assert_not_called()
 
+    def test_disabled_does_not_shorten_the_existing_proxy_download_window(self):
+        routes = [('http://127.0.0.1:7890', URL), (None, URL)]
+        stream = response(b'')
+        clock = [0]
+
+        def read(_):
+            clock[0] += 15
+            return next(chunks)
+
+        # Ten reads with no stalls. Direct GitHub is unavailable here.
+        data = archive()
+        chunks = iter([data[i:i+1] for i in range(9)] + [data[9:], b''])
+        stream.read1 = read
+        self.http.open.side_effect = [stream, TimeoutError()]
+        with patch.object(ctl, '_build_routes', return_value=routes), \
+                patch.object(ctl, 'time', SimpleNamespace(monotonic=lambda: clock[0])):
+            ctl._prepare_package(URL, REV, {'mirror': ''}, self.stage, None)
+        self.http.open.assert_called_once()
+
     def test_auto_fails_over_without_installing_partial_files(self):
         self.assertEqual(self.prepare('auto', [TimeoutError(), response(archive())]), list(ota.PACKAGE_MIRRORS))
         self.assertEqual(self.api.call_args.args[0],

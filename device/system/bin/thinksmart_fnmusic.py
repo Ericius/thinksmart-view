@@ -332,18 +332,31 @@ def _cue_source(row: dict) -> tuple[str, int]:
 def _album_sequence(data) -> list[dict]:
     """Establish one sequence for the queue, metadata cache and image offsets."""
     rows = _rows(data)
-    if not any(r.get('isCue') for r in rows):
+    cue_rows = [r for r in rows if r.get('isCue')]
+    if not cue_rows:
         return rows
+
+    # Some tracks omit the size. Only inherit it from an unambiguous path.
+    sizes: dict[str, set[int]] = {}
+    for row in cue_rows:
+        path, size = _cue_source(row)
+        if path and size:
+            sizes.setdefault(path, set()).add(size)
 
     # fnOS can omit the disc on individual tracks, even on a later disc.
     # Use a disc only when the other tags on that image agree.
     tags: dict[tuple[str, int], set[int]] = {}
     entries = []
-    for row in rows:
-        image = _cue_source(row)
+    for row in cue_rows:
+        path, size = _cue_source(row)
+        known = sizes.get(path)
+        if not size and known and len(known) == 1:
+            size = next(iter(known))
+            row = {**row, 'audioSpec': {**row['audioSpec'], 'size': size}}
+        image = (path, size)
         disc = _num_int(row.get('discNo')) or _num_int(row.get('diskNo')) or _num_int(row.get('discNumber'))
         number = _num_int(row.get('trackNo')) or _num_int(row.get('trackNumber'))
-        if disc and row.get('isCue') and any(image):
+        if disc and any(image):
             tags.setdefault(image, set()).add(disc)
         entries.append((image, disc, number, row))
 
@@ -360,7 +373,21 @@ def _album_sequence(data) -> list[dict]:
         slots = discs[disc]
         numbered = iter(sorted((pair for pair in slots if pair[0]), key=lambda pair: pair[0]))
         ordered.extend(next(numbered)[1] if number else row for number, row in slots)
-    return ordered
+    # Only CUE entries participate in sorting. Keep ordinary tracks in place.
+    sequence = iter(ordered)
+    return [next(sequence) if row.get('isCue') else row for row in rows]
+
+
+def _remember_cue_rows(key, rows, now):
+    """Caller holds _CUE_LOCK. The list identity also guards in-flight probes."""
+    old = _CUE_META_CACHE.get(key)
+    if old and old[1] == rows:
+        snapshot = old[1]
+    else:
+        _CUE_ALBUM_CACHE.pop(key, None)
+        snapshot = [dict(row) for row in rows]
+    _cap_put(_CUE_META_CACHE, key, (now, snapshot), max_entries=16)
+    return snapshot
 
 
 def _format_track(t: dict, server_name: str = '飞牛音乐') -> dict:
@@ -588,21 +615,22 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
             tracks = _track_list(raw_rows, name)
             for tr in tracks:
                 tr.setdefault('album_id', aid)
-            if any(tr.get('is_cue') for tr in tracks):
-                sig = _cfg_sig(sub)
-                now_c = time.monotonic()
-                with _CUE_LOCK:
-                    _cap_put(_CUE_META_CACHE, (sig, aid), (now_c, [dict(r) for r in raw_rows]), max_entries=16)
-                    hit_a = _CUE_ALBUM_CACHE.get((sig, aid))
-                    need_warm = not (hit_a and hit_a[1] >= _CUE_CACHE_TTL and (now_c - hit_a[0]) < hit_a[1])
-                if need_warm:
-                    with contextlib.suppress(Exception):
-                        threading.Thread(
-                            target=_warm_album_cue,
-                            args=(dict(sub), aid, min(float(timeout or 6.0), 6.0)),
-                            daemon=True,
-                            name='fn-cue-warm',
-                        ).start()
+            key = (_cfg_sig(sub), aid)
+            has_cue = any(tr.get('is_cue') for tr in tracks)
+            now_c = time.monotonic()
+            with _CUE_LOCK:
+                if has_cue or key in _CUE_META_CACHE or key in _CUE_ALBUM_CACHE:
+                    _remember_cue_rows(key, raw_rows, now_c)
+                hit_a = _CUE_ALBUM_CACHE.get(key)
+                need_warm = has_cue and not (hit_a and hit_a[1] >= _CUE_CACHE_TTL and (now_c - hit_a[0]) < hit_a[1])
+            if need_warm:
+                with contextlib.suppress(Exception):
+                    threading.Thread(
+                        target=_warm_album_cue,
+                        args=(dict(sub), aid, min(float(timeout or 6.0), 6.0)),
+                        daemon=True,
+                        name='fn-cue-warm',
+                    ).start()
             return tracks, None
         if pid.startswith('pl:'):
             real_id = pid[len('pl:'):]
@@ -953,7 +981,7 @@ def _album_cue_ranges(sub: dict, album_id: str, timeout: float = 6.0, *,
         if hit and (now - hit[0]) < hit[1]:
             return {k: dict(v) for k, v in hit[2].items() if isinstance(v, dict)}
         mhit = _CUE_META_CACHE.get(ckey)
-        cached_rows = [dict(r) for r in mhit[1]] if (mhit and (now - mhit[0]) < _CUE_META_TTL) else None
+        cached_rows = mhit[1] if (mhit and (now - mhit[0]) < _CUE_META_TTL) else None
 
     if cached_rows is None:
         meta_to = max(1.5, min(float(timeout or 6.0), deadline - time.monotonic()))
@@ -961,7 +989,11 @@ def _album_cue_ranges(sub: dict, album_id: str, timeout: float = 6.0, *,
                     params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=meta_to)
         cached_rows = _album_sequence(data)
         with _CUE_LOCK:
-            _cap_put(_CUE_META_CACHE, ckey, (time.monotonic(), [dict(r) for r in cached_rows]), max_entries=16)
+            current = _CUE_META_CACHE.get(ckey)
+            if current and current is not mhit:
+                cached_rows = current[1]
+            else:
+                cached_rows = _remember_cue_rows(ckey, cached_rows, time.monotonic())
 
     rows = [r for r in cached_rows if r.get('guid') and r.get('accessStatus') in (None, 0) and r.get('isCue')]
     groups: dict[tuple[str, int], list[dict]] = {}
@@ -1033,6 +1065,9 @@ def _album_cue_ranges(sub: dict, album_id: str, timeout: float = 6.0, *,
     if not partial:
         now_done = time.monotonic()
         with _CUE_LOCK:
+            current = _CUE_META_CACHE.get(ckey)
+            if not current or current[1] is not cached_rows:
+                return ranges
             existing_a = _CUE_ALBUM_CACHE.get(ckey)
             keep_full = bool(
                 existing_a
