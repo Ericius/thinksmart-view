@@ -77,7 +77,7 @@ def profile(model, values):
     return out
 
 
-def load_profiles(path):
+def _load_settings(path):
     profiles = {m: profile(m, {}) for m in MODELS}
     try:
         if path.is_symlink() or path.stat().st_size > 16384:
@@ -96,9 +96,16 @@ def load_profiles(path):
             except (ValueError, AttributeError, TypeError):
                 if m == model:
                     profiles[m] = profile(m, {'keys': data.get('keys', {})})
-        return addr if ADDRESS.fullmatch(addr) else '', model, profiles
+        fallback = data.get('xiaomi_model', model)
+        if fallback not in ('rc001', 'rc003'):
+            fallback = 'rc003'
+        return addr if ADDRESS.fullmatch(addr) else '', model, profiles, fallback
     except (ValueError, TypeError, OSError, AttributeError):
-        return '', 'rc003', profiles
+        return '', 'rc003', profiles, 'rc003'
+
+
+def load_profiles(path):
+    return _load_settings(path)[:3]
 
 
 def load(path):
@@ -106,13 +113,13 @@ def load(path):
     return addr, profiles[model]['keys']
 
 
-def save(path, address, keys, model='rc003', profiles=None):
+def save(path, address, keys, model='rc003', profiles=None, xiaomi_model=None):
     path.parent.mkdir(exist_ok=True, parents=True)
     fd, tmp = tempfile.mkstemp(prefix='.remote-', dir=path.parent)
     try:
         with os.fdopen(fd, 'w') as f:
             json.dump({'address': address, 'keys': keys, 'model': model,
-                       'profiles': profiles or {}}, f, separators=(',', ':'))
+                       'profiles': profiles or {}, 'xiaomi_model': xiaomi_model or model}, f, separators=(',', ':'))
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
@@ -158,7 +165,7 @@ class ReplyTiming:
 class RemoteMic:
     def __init__(self, client, path, enabled=False):
         self.client, self.path, self.enabled = client, path, enabled
-        self.address, self.model, self.profiles = load_profiles(path)
+        self.address, self.model, self.profiles, self.xiaomi_model = _load_settings(path)
         self.keys = self.profiles[self.model]['keys']
         self.held_keys = {}
         self.taps = {}
@@ -188,8 +195,11 @@ class RemoteMic:
                     'muse': self.client._muse_plugin_enabled(), 'mic_on': self.mic_allowed(),
                     'keys': self.keys, 'defaults': defaults(self.model), 'actions': ACTIONS,
                     'labels': {**KEY_NAMES, **GOOGLE_KEYS}, 'model': self.model, 'models': MODELS,
-                    'profiles': self.profiles, 'layouts': {m: defaults(m) for m in MODELS},
+                    'profiles': self.profiles, 'xiaomi_model': self.xiaomi_model, 'layouts': {m: defaults(m) for m in MODELS},
                     'key': self.last_key, 'sequence': self.sequence, 'level': self.level, 'recording': self.capturing,
+                    'opening': bool(self.session and self.model == 'chromecast' and
+                                    self.profiles[self.model]['mode'] == 'toggle' and
+                                    not self.session.toggle_ready and not self.session.ended),
                     'learning': max(0, math.ceil(self.learning - time.monotonic())),
                     'selected': self.selection if left else '', 'select_seconds': left,
                     'state': self.status, 'error': self.error or self.status.get('error', '')}
@@ -292,6 +302,10 @@ class RemoteMic:
         async with self.lock:
             action = body.get('action')
             if action == 'save':
+                # Legacy pages have no model field and only know RC003.
+                # Reject an ambiguous save after binding a different device.
+                if 'model' not in body and self.model != 'rc003':
+                    raise ValueError('遥控器型号已变化，请刷新页面')
                 model = body.get('model', self.model)
                 if model not in MODELS or 'keys' not in body:
                     raise ValueError('请刷新遥控器设置后重试')
@@ -302,7 +316,11 @@ class RemoteMic:
                 # With no bond, the selected Xiaomi layout is also the
                 # fallback when the remote has neither a model name nor DIS.
                 active = self.model if self.address else model
-                save(self.path, self.address, profiles[active]['keys'], active, profiles)
+                fallback = self.xiaomi_model
+                if not self.address and model != 'chromecast':
+                    fallback = model
+                save(self.path, self.address, profiles[active]['keys'], active, profiles, fallback)
+                self.xiaomi_model = fallback
                 self.model, self.profiles = active, profiles
                 self.keys = profiles[active]['keys']
                 if model == active:
@@ -365,13 +383,12 @@ class RemoteMic:
                 self.address = address
                 if address:
                     model = msg.get('model')
-                    if model in MODELS:
-                        self.model = model
-                    elif self.model == 'chromecast':
-                        self.model = 'rc003'
+                    self.model = model if model in MODELS else self.xiaomi_model
+                    if self.model != 'chromecast':
+                        self.xiaomi_model = self.model
                     self.keys = self.profiles[self.model]['keys']
                 try:
-                    save(self.path, address, self.keys, self.model, self.profiles)
+                    save(self.path, address, self.keys, self.model, self.profiles, self.xiaomi_model)
                 except OSError:
                     self.error = '蓝牙绑定状态未能写入设备'
         elif event == 'error':
@@ -384,9 +401,14 @@ class RemoteMic:
         elif event == 'lost':
             self.reset_gestures()
             self.repeats.clear()
+            self.clear_selection()
         elif event == 'release':
-            if valid_key(msg.get('key')) and time.monotonic() >= self.learning:
-                self.gesture(msg['key'], msg['serial'], False)
+            key = msg.get('key')
+            if valid_key(key):
+                if self.repeats.get(key) == msg['serial']:
+                    self.repeats.pop(key, None)
+                if time.monotonic() >= self.learning:
+                    self.gesture(key, msg['serial'], False)
         elif event == 'key':
             key = msg['key']
             if not valid_key(key):
@@ -406,7 +428,12 @@ class RemoteMic:
                     and (not self.session or self.session.serial != msg['serial'])):
                 asyncio.create_task(self.decline(msg['serial'], self.epoch))
         elif self.session and msg.get('serial') == self.session.serial:
-            if event == 'audio':
+            if event == 'toggle_ready':
+                if (self.model == 'chromecast' and self.profiles[self.model]['mode'] == 'toggle'
+                        and self.session.valid() and not self.session.ended and not self.session.toggle_ready):
+                    self.session.toggle_ready = True
+                    self.client.events.publish('toast', {'kind': 'info', 'text': '正在录音，再按语音键结束'})
+            elif event == 'audio':
                 self.session.feed(base64.b64decode(msg['pcm'], validate=True))
             elif event == 'end':
                 if msg.get('submit'):
@@ -569,7 +596,7 @@ class Press:
         self.pid = 'remote-' + secrets.token_hex(8)
         self.queue = asyncio.Queue(maxsize=240)
         self.result = asyncio.get_running_loop().create_future()
-        self.cancelled = self.ended = False
+        self.toggle_ready = self.cancelled = self.ended = False
         self.task = None
         self.started = time.monotonic()
         self.ws = None
