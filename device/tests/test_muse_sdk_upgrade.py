@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -109,6 +110,19 @@ class UpgradeTests(unittest.TestCase):
         self.assertTrue(self.switch()[0])
         self.assertEqual(self.calls, [])
 
+    def test_brief_status_leaves_out_the_slow_checks(self):
+        slow = AssertionError('the screen asks every few seconds')
+        with patch.object(ctl, '_run_dir', return_value=self.root), \
+                patch.object(ctl, '_read_installed_sdk_meta', side_effect=slow), \
+                patch.object(ctl, '_read_token_status', side_effect=slow):
+            res = ctl.handle_sock_request({'cmd': 'status', 'body': {'brief': True}})
+            self.assertEqual(set(res), {'ok', 'paired', 'service_active', 'connected', 'muse_name', 'connection'})
+            self.assertEqual((res['paired'], res['connection']['state']), (True, 'connecting'))
+            ctl._service_state.return_value = False, 'inactive'
+            res = ctl.handle_sock_request({'cmd': 'status', 'body': {'brief': True}})
+            self.assertEqual((res['paired'], res['connection']['state']), (True, 'inactive'))
+        self.run.assert_not_called()
+
     def test_resolver_and_receipt_reject_invalid_commit(self):
         for sha in (REV, 'main', '0' * 7, None):
             with patch.object(deps, 'download_trusted_https', return_value=json.dumps({'sha': sha}).encode()), \
@@ -178,6 +192,56 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(self.status(True)['retry_in'], 0)
         self.assertGreater(self.status()['last_online'], 0)
         self.assertEqual(self.status()['state'], 'connecting')
+
+    def test_refusal_is_remembered_the_next_time_the_cloud_sleeps(self):
+        # The SDK reports a refused wake once per process and stays silent about it from then on.
+        self.emit('could not reach the VM: HTTP %d', 502)
+        self.emit("the Muse API didn't let this device wake its Muse (HTTP %d)", 401)
+        self.emit('registered with the Muse')
+        self.assertEqual(self.status()['down_since'], 0)
+        self.emit('session ended: %s after %.0fs', 'closed', 3300)
+        self.assertEqual(self.status()['state'], 'disconnected')
+        since = self.status()['down_since']
+        self.assertGreater(since, 0)
+        self.emit('could not reach the VM: HTTP %d', 502)
+        self.assertEqual((self.status()['state'], self.status()['down_since']), ('wake_refused', since))
+        self.emit('asked the Muse API to wake the VM (HTTP %d)', 202)
+        self.emit('registered with the Muse')
+        self.emit('could not reach the VM: HTTP %d', 502)
+        self.assertEqual(self.status()['state'], 'unreachable')
+        self.emit('asked the Muse API to wake the VM (HTTP %d)', 500)
+        self.assertEqual(self.status()['state'], 'wake_failed')
+
+    def test_dead_network_is_not_a_sleeping_cloud(self):
+        self.emit("the Muse API didn't let this device wake its Muse (HTTP %d)", 403)
+        self.emit('VM fetch failed: %s', 'private-host refused')
+        self.assertEqual(self.status()['state'], 'offline')
+        self.assertNotIn('private-host', self.path.read_text())
+        self.emit('could not reach the VM: HTTP %d', 502)
+        self.assertEqual(self.status()['state'], 'wake_refused')
+
+    def test_pairing_is_shared_with_the_screen_only(self):
+        for gid, mode in ((None, 0o600), (os.getgid(), 0o640)):
+            self.handler = runner.ConnectionEvents(self.path, paired=True, gid=gid)
+            self.assertEqual(self.path.stat().st_mode & 0o777, mode)
+        for msg, paired in (
+                ('not paired; run `musegadget pair` first', False), ('connecting to %s', True),
+                ('pairing removed; stopping', False), ('registered with the Muse', True),
+                ('pairing revoked; waiting', False)):
+            self.emit(msg, 'private-id')
+            self.assertIs(json.loads(self.path.read_text())['paired'], paired, msg)
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o640)
+        self.assertNotIn('private-id', self.path.read_text())
+        self.assertNotIn('paired', self.status())
+
+    def test_saved_pairing_with_a_changed_sdk(self):
+        def sdk(pairing, problem=None):
+            return SimpleNamespace(PAIRING_FILE='pairing.json', load_json=lambda _p: pairing,
+                                   pairing_problem=lambda _p: problem)
+        self.assertIs(runner.saved_pairing(sdk({'node': 1})), True)
+        self.assertIs(runner.saved_pairing(sdk({'node': 1}, 'expired')), False)
+        self.assertIs(runner.saved_pairing(sdk(None)), False)
+        self.assertIsNone(runner.saved_pairing(SimpleNamespace()))
 
     def test_bounded_private_output_and_bad_file_fallback(self):
         for _ in range(20):

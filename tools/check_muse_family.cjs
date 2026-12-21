@@ -34,6 +34,7 @@ async function check(browser,width,height) {
         return reply({pin:pin?{...pin,total:pin.items.length,done:pin.items.filter(x=>x.done).length}:null});
       }
       if(r.action==='list')return reply({tasks,editable:true,library:true,info:{count:1},editions:[],times:{morning:'08:00',evening:'21:00'}});
+      if(r.query==='慢')await new Promise(done=>setTimeout(done,900));
       if(['search','source'].includes(r.action))return reply({hits:[{file:'研学安排.md',page:2,unit:'行',text:'携带学生证、雨具',tag:'a'.repeat(32)}]});
       if(r.action==='brief')return reply({edition:{title:r.slot==='morning'?'早上好 · 晨报':'晚上好 · 晚报',at:'2026-12-24T08:00',lines:['还有 1 项待办 · 周五研学','今天小雨，记得带伞','今天课表 · 语文、数学、科学']}});
       writes.push(r);
@@ -89,6 +90,16 @@ async function check(browser,width,height) {
     await tap('library');
     await page.fill('#mfPane [name=query]','学生证');await submit();await tap('source');
     await page.waitForSelector('[data-do=draft]');await capture('library');
+    // A slow source must not hold the other tabs, and its late answer must not replace them.
+    await page.fill('#mfPane [name=query]','慢');await submit();
+    await tap('digest');
+    await page.waitForSelector('#mfPane [data-do=evening]',{timeout:700});
+    await page.waitForTimeout(1000);
+    assert.equal(await page.locator('#mfPane [data-do=draft]').count(),0);
+    assert.equal(await page.locator('#mfMsg').textContent(),'');
+    await tap('library');
+    await page.fill('#mfPane [name=query]','学生证');await submit();
+    await page.waitForSelector('[data-do=draft]');
     const n=writes.length;
     await tap('draft');await page.waitForSelector('#mfPane [name=target]');
     assert.equal(writes.length,n);

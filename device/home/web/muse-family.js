@@ -70,7 +70,7 @@
     #mfPane .mfmenu .mfselect{width:auto;flex:1 1 200px;margin:0;max-width:100%}
     #mfPane .mfmenu h3{flex-basis:100%;margin:0}
     #musePage .ms-head .ms-ttl{font-size:19px}
-    #musePage .ms-head .ms-conn{max-width:115px}
+    #musePage .ms-head .ms-conn{max-width:160px}
     #musePage .ms-head #museClock{display:none}
   }
   @media(max-width:650px){#mfPane .mfitems{grid-template-columns:1fr}#mfPane .mfbar nav button{font-size:16px;padding:8px}}
@@ -95,6 +95,8 @@
   entry.hidden=false;
   const body=by('mfBody'), msg=by('mfMsg');
   const api=p=>museApi('/api/home/muse/family',p,55000);
+  let saving=0;
+  const save=async p=>{saving++;try{return await api(p);}finally{saving--;}};
 
   const button=(action,label,cls='',id='')=>`<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
   const field=(key,label,value='',cap=60,placeholder='')=>`<label>${esc(label)}<input type="text" name="${key}" data-kb-lang="zh" autocomplete="off" maxlength="${cap}" value="${esc(value)}" placeholder="${esc(placeholder)}"></label>`;
@@ -199,7 +201,7 @@
   }
   async function acceptFile(mode,fields={}){
     const v=version;
-    const result=await api({action:'confirm_file',mode,id:fileId,...fields});
+    const result=await save({action:'confirm_file',mode,id:fileId,...fields});
     if(v!==version)return;
     choice='';
     msg.textContent=fileStatus[result.state]||'已处理';
@@ -300,7 +302,7 @@
     const last=form&&submissions.get(form);
     payload.request_id=last?.signature===signature?last.id:key();
     if(form)submissions.set(form,{signature,id:payload.request_id});
-    const res=await api(payload);
+    const res=await save(payload);
     if(v!==version)return;
     selected=res.task.id;view='';draft=null;tab='tasks';
     await reload();
@@ -341,6 +343,8 @@
     if(!b)return;
     const a=b.dataset.do,id=b.dataset.id;
     if(a==='back'){close();return;}
+    // Another tab need not wait for a slow index or NAS read. A save still finishes first.
+    if(busy&&!saving&&['tasks','library','files','digest'].includes(a)){version++;busy=false;}
     run(async()=>{
       const t=current(),v=version;
       if(a==='file'){fileId=id;choice='';}

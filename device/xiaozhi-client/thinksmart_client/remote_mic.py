@@ -34,6 +34,9 @@ ACTIONS = {'mute': '静音 / 恢复音量', 'xiaozhi': '按住说话 · 小智',
            'settings': '打开设置', 'screen': '亮屏 / 息屏', 'end': '结束对话', 'none': '禁用'}
 VOICE = ('xiaozhi', 'muse')
 SELECT_SECONDS = 12
+MAX_PCM = 16000 * 2 * 30  # the hub and the recogniser take 30 seconds a turn
+FULL_TEXT = '已到单次录音上限，先处理这一段'
+HOLD_TEXT = '请按住语音键说话，说完再松开'
 ASSISTANTS = {'xiaozhi': '小智', 'muse': 'Muse'}
 CONTEXT_KEYS = {'erase': None, 'confirm': 'play', 'left': 'rewind', 'right': 'forward'}
 
@@ -209,6 +212,16 @@ class RemoteMic:
         return (bool(getattr(c.keys, 'mic_on', False)) and
                 not c._intercom_active() and not c._muse_call_active())
 
+    def toast(self, text):
+        self.client.events.publish('toast', {'kind': 'info', 'text': text})
+
+    def tell(self, text):
+        """Say why a key did nothing. The screen may be dark, and only the admin page shows ``error``."""
+        self.error = text
+        self.client.screen.dim(False)
+        self.client.screen.poke()
+        self.toast(text)
+
     def clear_selection(self):
         self.selection = ''
         self.select_until = 0
@@ -218,15 +231,13 @@ class RemoteMic:
         # voice button supplies samples. Never substitute the screen microphone.
         c = self.client
         if self.keys.get('voice') not in VOICE:
-            self.error = '请先给语音键选择一个助手'
-            c.events.publish('toast', {'kind': 'info', 'text': self.error})
+            self.tell('请先给语音键选择一个助手')
             return
         self.selection = action
         self.select_until = time.monotonic() + SELECT_SECONDS
         c.screen.dim(False)
         c.screen.poke()
-        c.events.publish('toast', {'kind': 'info', 'text':
-            f'下一句用 {ASSISTANTS[action]}，请在 {SELECT_SECONDS} 秒内使用语音键'})
+        self.toast(f'下一句用 {ASSISTANTS[action]}，请在 {SELECT_SECONDS} 秒内使用语音键')
 
     async def send(self, action, **values):
         return await self.client.bt._send(dict(cmd='remote', action=action, epoch=self.epoch, **values))
@@ -405,7 +416,7 @@ class RemoteMic:
         elif event == 'release':
             key = msg.get('key')
             if valid_key(key):
-                if self.repeats.get(key) == msg['serial']:
+                if self.repeats.get(key, (None,))[0] == msg['serial']:
                     self.repeats.pop(key, None)
                 if time.monotonic() >= self.learning:
                     self.gesture(key, msg['serial'], False)
@@ -421,7 +432,10 @@ class RemoteMic:
             if time.monotonic() >= self.learning:
                 if not repeat and self.gesture(key, msg['serial'], True):
                     return
-                self.dispatch(key, self.keys.get(key, 'none'), msg['serial'], repeat)
+                # A held key repeats what it started: with volume on the long
+                # press, never the single-press action the hold replaced.
+                action = self.repeats.get(key, (0, 'none'))[1] if repeat else self.keys.get(key, 'none')
+                self.dispatch(key, action, msg['serial'], repeat)
             # Google can start a physical stream without the host asking.
             # Decline blocked/learning presses immediately, scoped to this link.
             if (self.model == 'chromecast' and key == 'voice' and not repeat
@@ -432,14 +446,16 @@ class RemoteMic:
                 if (self.model == 'chromecast' and self.profiles[self.model]['mode'] == 'toggle'
                         and self.session.valid() and not self.session.ended and not self.session.toggle_ready):
                     self.session.toggle_ready = True
-                    self.client.events.publish('toast', {'kind': 'info', 'text': '正在录音，再按语音键结束'})
+                    self.toast('正在录音，再按语音键结束')
             elif event == 'audio':
                 self.session.feed(base64.b64decode(msg['pcm'], validate=True))
             elif event == 'end':
                 if msg.get('submit'):
+                    if msg.get('limit') and not self.session.ended:
+                        self.toast(FULL_TEXT)
                     self.session.feed(None, released=msg.get('released'))
                 else:
-                    self.session.cancel()
+                    self.session.cancel(msg.get('error', ''))
 
     async def decline(self, serial, epoch):
         if epoch == self.epoch:
@@ -454,19 +470,21 @@ class RemoteMic:
                 action = self.selection
             self.clear_selection()
         if repeat:
-            if key not in self.repeats or self.repeats[key] != serial:
+            if self.repeats.get(key) != (serial, action):
                 return
         elif action in ('louder', 'quieter'):
-            self.repeats[key] = serial
+            self.repeats[key] = serial, action
         if action in VOICE:
             if self.capturing or self.client.ptt_held:
+                if self.session and self.session.ended:
+                    self.toast('上一句还在识别，请稍等')
                 return
             if not self.mic_allowed():
-                self.error = '麦克风已关闭或正在通话'
+                self.tell('通话中，遥控器语音暂时不可用' if getattr(self.client.keys, 'mic_on', False)
+                          else '麦克风已关，拨开机身侧面的开关就能说话')
                 return
             if action == 'muse' and not self.client._muse_plugin_enabled():
-                self.error = '请先开启 Muse 插件'
-                self.client.events.publish('toast', {'kind': 'info', 'text': self.error})
+                self.tell('请先开启 Muse 插件')
                 return
             if key != 'voice':
                 self.select_once(action)
@@ -536,7 +554,7 @@ class RemoteMic:
             if action in ('louder', 'quieter'):
                 await c.volume_step(5 if action == 'louder' else -5, repeat)
             elif c._intercom_active() or c._muse_call_active():
-                self.error = '通话期间仅可控制音量'
+                self.tell('通话中，遥控器只能调音量')
             elif action == 'mute':
                 async with c.volume_lock:
                     volume = await c.device_volume()
@@ -563,8 +581,7 @@ class RemoteMic:
                     c._invalidate_display_cache()
             elif action in ('home', 'settings', 'music', 'muse_home'):
                 if action == 'muse_home' and not c._muse_plugin_enabled():
-                    self.error = '请先开启 Muse 插件'
-                    c.events.publish('toast', {'kind': 'info', 'text': self.error})
+                    self.tell('请先开启 Muse 插件')
                     return
                 c.navigate_screen('muse' if action == 'muse_home' else action)
             elif action in ('play', 'next', 'prev', 'rewind', 'forward'):
@@ -578,10 +595,9 @@ class RemoteMic:
                             command = 'pause' if info.get('playing') and not info.get('paused') else 'resume'
                     async with s.post(url + 'control', json={'action': command}) as res:
                         if res.status != 200 or not (await res.json()).get('ok'):
-                            self.error = '当前无法调整播放进度' if action in ('rewind', 'forward') else '音乐操作未完成'
-                            c.events.publish('toast', {'kind': 'info', 'text': self.error})
+                            self.tell('当前无法调整播放进度' if action in ('rewind', 'forward') else '音乐操作未完成')
         except Exception:
-            self.error = '按键操作未完成'
+            self.tell('按键操作未完成')
             log.exception('remote action failed: %s', action)
         finally:
             self.actions.discard(action)
@@ -594,9 +610,10 @@ class Press:
         self.epoch = plugin.epoch
         self.route = 'muse' if action == 'muse' else 'default'
         self.pid = 'remote-' + secrets.token_hex(8)
-        self.queue = asyncio.Queue(maxsize=240)
+        # Frames are 15 ms or longer. Hold the seconds the hub is given to connect.
+        self.queue = asyncio.Queue(maxsize=640)
         self.result = asyncio.get_running_loop().create_future()
-        self.toggle_ready = self.cancelled = self.ended = False
+        self.toggle_ready = self.cancelled = self.ended = self.draft = False
         self.task = None
         self.started = time.monotonic()
         self.ws = None
@@ -615,22 +632,26 @@ class Press:
     def feed(self, pcm, *, released=None):
         if self.ended or self.cancelled:
             return
-        if self.queue.full() or not self.plugin.mic_allowed():
+        if not self.plugin.mic_allowed():
             self.cancel()
             return
+        if self.queue.full():
+            self.cancel('语音连接超时，请重试')
+            return
+        if pcm is not None:
+            if not pcm or len(pcm) % 2 or len(pcm) > 4096:
+                self.cancel()
+                return
+            if self.audio_bytes + len(pcm) > MAX_PCM:
+                # Send the 30 seconds that fit instead of throwing them away.
+                self.plugin.toast(FULL_TEXT)
+                pcm = None
         if pcm is None:
             now = time.monotonic()
             self.released = (released if type(released) in (int, float) and
                              self.started <= released <= now else now)
         else:
-            if not pcm or len(pcm) % 2 or len(pcm) > 4096:
-                self.cancel()
-                return
             self.audio_bytes += len(pcm)
-            if self.audio_bytes > 16000 * 2 * 30:
-                self.plugin.error = '每次最多录入 30 秒，请分段说'
-                self.cancel()
-                return
             self.first_audio = self.first_audio or time.monotonic()
             import audioop
             self.plugin.level = min(100, audioop.max(pcm, 2) // 150)
@@ -643,10 +664,12 @@ class Press:
                      (self.first_audio - self.started) * 1000, self.audio_bytes / 32,
                      (time.monotonic() - self.released) * 1000)
 
-    def cancel(self):
+    def cancel(self, why=''):
         self.cancelled = True
+        if why:
+            self.plugin.error = why
         if not self.result.done():
-            self.result.set_result({'ok': False, 'error': '录入已取消'})
+            self.result.set_result({'ok': False, 'error': why or '录入已取消'})
         if self.queue.empty():
             self.queue.put_nowait(None)
 
@@ -670,6 +693,10 @@ class Press:
             return False
         return True
 
+    def short_text(self):
+        p = self.plugin
+        return HOLD_TEXT if p.profiles[p.model]['mode'] == 'hold' else '说话时间太短，请重试'
+
     async def dictate(self):
         import aiohttp
         p, c = self.plugin, self.plugin.client
@@ -682,7 +709,7 @@ class Press:
                 break
             pcm.extend(chunk)
         if not self.valid() or len(pcm) < 3200:
-            p.error = '说话时间太短，请重试'
+            p.error = self.short_text()
             return
         p.level = 0
         # The hub's ASR-only endpoint never starts a chat turn or a local action.
@@ -713,6 +740,7 @@ class Press:
             if self.route == 'muse':
                 mode = await p.ask_screen('voice', self)
                 if mode == 'draft':
+                    self.draft = True
                     await self.dictate()
                     return
                 if mode != 'direct':
@@ -727,8 +755,9 @@ class Press:
                     # Ignore taps without enough audio. Never fall back to the screen microphone.
                     if len(pending) < 3200:
                         if chunk is None:
-                            if not pending and time.monotonic() - self.started >= .6:
-                                p.error = '未收到遥控器音频，请检查连接或改用语音键'
+                            p.error = ('没有收到遥控器的声音，请重试'
+                                       if not pending and time.monotonic() - self.started >= .6
+                                       else self.short_text())
                             return
                         continue
                     if c.ptt_held or (self.route == 'muse' and not c._muse_plugin_enabled()):
@@ -778,6 +807,8 @@ class Press:
         finally:
             if not self.result.done():
                 self.result.set_result({'ok': False, 'error': p.error or '录入已取消'})
+            if p.error and not submitted and not self.draft and self.epoch == p.epoch:
+                p.tell(p.error)  # the Muse page shows the result of its own draft
             try:
                 if not submitted and c._ptt_active_press_id == self.pid:
                     c._ptt_active_press_id = None

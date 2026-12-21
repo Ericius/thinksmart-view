@@ -64,7 +64,7 @@ def _zh_call_error(raw: object) -> str:
         return msg
     low = msg.lower()
     if 'ready' in low or 'transport' in low or 'noise' in low or 'connect' in low or 'timeout' in low or 'timed out' in low:
-        return 'Muse 云端暂时连不上（可能是 Muse 服务器或网络问题），请稍后再试'
+        return muse_api.CLOUD_AWAY_TEXT
     return 'Muse 语音通话连接异常，请稍后再试'
 
 

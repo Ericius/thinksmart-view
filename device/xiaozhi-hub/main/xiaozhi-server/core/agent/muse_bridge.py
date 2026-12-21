@@ -906,8 +906,11 @@ def _friendly_error(err: str) -> str:
     low = str(err or "").lower()
     if "service_not_running" in low or "no such file" in low or "refused" in low:
         return "Muse 云电脑服务还没启动，请先在管理后台完成绑定后再试。"
-    if "not connected" in low or "not paired" in low:
-        return "Muse 云电脑还没连接上，请检查管理后台里的配对状态和网络代理。"
+    if "not paired" in low:
+        return "Muse 还没有配对，请先在管理后台完成配对。"
+    if "not connected" in low:
+        # The service runs and is paired. Its cloud sleeps when idle, and only the phone app can always wake it.
+        return "Muse 云端现在连不上，可能在休眠。请在手机上打开 Muse App 唤醒它，稍后再试。"
     if "timeout" in low:
         return "连接 Muse 云电脑超时了，请稍后再试。"
     if "another request" in low:

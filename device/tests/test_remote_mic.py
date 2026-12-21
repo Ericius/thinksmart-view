@@ -200,6 +200,31 @@ class Transport(unittest.TestCase):
         self.assertFalse(link.open_key)
         self.assertEqual([e[1]['submit'] for e in events if e[0] == 'end'], [True, False])
 
+    def test_full_recording_is_sent_and_a_broken_one_says_why(self):
+        for case in ('full', 'stalled', 'lost'):
+            with self.subTest(case=case):
+                link, events = make_link()
+                link.stream, link.write = ble.Stream(CAPS), Mock()
+                link.key('voice', 1)
+                link.command({'action': 'open', 'serial': 1})
+                if case == 'lost':
+                    link.detach()
+                else:
+                    link.started -= 29 if case == 'full' else 0
+                    link.last_data -= 0 if case == 'full' else 3
+                    link.tick()
+                self.assertFalse(link.open_key)
+                end = [v for k, v in events if k == 'end']
+                self.assertEqual([(v['submit'], v.get('limit', False), bool(v.get('error'))) for v in end],
+                                 [(case == 'full', case == 'full', case != 'full')])
+                # What went wrong stays with that press.
+                link.stream, link.last_voice = ble.Stream(CAPS), 0
+                link.key('voice', 0)
+                link.key('voice', 1)
+                self.assertFalse(link.error)
+                link.key('voice', 0)
+                self.assertNotIn('error', events[-1][1])
+
     def test_battery_and_early_release(self):
         link, events = make_link()
         link.stream = ble.Stream(CAPS)
@@ -527,7 +552,18 @@ class MultiTransport(unittest.TestCase):
             else:
                 link.control(bytes((12,)))
             self.assertFalse(link.open_key)
-            self.assertEqual([v['submit'] for k,v in events if k=='end'],[ok])
+            self.assertEqual([(v['submit'], v.get('limit', False)) for k,v in events if k=='end'],[(ok, ok)])
+
+    def test_google_held_for_the_whole_limit_is_sent(self):
+        link, events = self.ready()
+        link.control(self.start)
+        link.command(dict(action='open', serial=1))
+        self.assertEqual(link.google.phase, 'physical')
+        link.started -= 29
+        link.tick()
+        self.assertEqual([(v['submit'], v['limit']) for k, v in events if k == 'end'], [(True, True)])
+        link.write.assert_called_with(bytes((13, 1)))
+        self.assertEqual(link.google.phase, 'idle')
 
 
 class Turns(unittest.IsolatedAsyncioTestCase):
@@ -570,6 +606,124 @@ class Turns(unittest.IsolatedAsyncioTestCase):
     def audio(self, n, serial=1):
         for _ in range(n):
             self.event('audio', serial, pcm=base64.b64encode(b'\x10\x01' * 240).decode())
+
+    def notices(self):
+        return [c.args[1]['text'] for c in self.c.events.publish.call_args_list if c.args[0] == 'toast']
+
+    async def test_held_key_repeats_the_action_it_started(self):
+        self.c.navigate_screen = Mock()
+        await self.p.control(dict(action='save', keys={'up': 'home', 'down': 'quieter'},
+                                  long={'up': 'louder', 'down': 'home'}))
+        for serial, key in ((1, 'up'), (2, 'down')):
+            self.event('key', serial, key=key)
+            self.event('key', serial, key=key, repeat=True)
+            await asyncio.sleep(.65)
+            for _ in range(2):
+                self.event('key', serial, key=key, repeat=True)
+                await asyncio.sleep(0)
+            self.event('release', serial, key=key)
+            self.event('key', serial, key=key, repeat=True)
+            await asyncio.sleep(0)
+        self.assertEqual([c.args for c in self.c.volume_step.await_args_list], [(5, False), (5, True), (5, True)])
+        self.c.navigate_screen.assert_called_once_with('home')
+
+    async def test_thirty_seconds_are_sent_with_one_notice(self):
+        self.c.hub.ws, self.c.hub.features = object(), {'remote_pcm_v1': True}
+        for overflow in (True, False):
+            self.sent.clear()
+            self.c.events.publish.reset_mock()
+            self.event('key', key='voice')
+            press = self.p.session
+            press.prepare_input(self.c.hub, {})
+            for _ in range(250 + overflow):
+                press.feed(b'\x10\x01' * 1920)
+            self.event('end', submit=True, limit=True)
+            await press.task
+            self.assertEqual(sum(len(x) for x in self.sent if isinstance(x, bytes)), mic.MAX_PCM)
+            self.assertEqual(self.sent[-1], 'stop')
+            self.assertEqual(self.notices(), [mic.FULL_TEXT])
+
+    async def test_slow_hub_does_not_lose_the_start_of_a_sentence(self):
+        self.c.hub.ws, self.c.hub.features = object(), {'remote_pcm_v1': True}
+        start = self.c.ptt_start
+
+        async def slow(route, press_id):
+            await connected.wait()
+            await start(route, press_id)
+
+        connected, self.c.ptt_start = asyncio.Event(), slow
+        self.event('key', key='voice')
+        press = self.p.session
+        press.prepare_input(self.c.hub, {})
+        for _ in range(460):  # 6.9 seconds of 15 ms frames
+            press.feed(b'\x10\x01' * 240)
+            await asyncio.sleep(0)
+        connected.set()
+        press.feed(None)
+        await press.task
+        self.assertEqual(sum(len(x) for x in self.sent if isinstance(x, bytes)), 460 * 480)
+        self.assertFalse(self.notices())
+
+    async def test_every_press_that_does_nothing_says_why_once(self):
+        async def press(frames=0, **end):
+            self.c.events.publish.reset_mock()
+            self.c.screen.reset_mock()
+            self.event('key', key='voice')
+            task = self.p.session.task if self.p.session else None
+            self.audio(frames)
+            if task:
+                await asyncio.sleep(.03)
+                self.event('end', **end)
+                await task
+            self.assertNotIn('stop', self.sent)
+            self.assertEqual(self.c.screen.poke.called, bool(self.notices()), 'light the screen for a notice')
+            return self.notices()
+
+        self.assertEqual(await press(2, submit=True), [mic.HOLD_TEXT])
+        self.assertEqual(await press(10, submit=False, error='遥控器语音中断，请重试'), ['遥控器语音中断，请重试'])
+        self.assertEqual(await press(10, submit=False), [], 'a cancelled press explains itself elsewhere')
+        self.p.ask_screen.return_value = 'blocked'
+        self.p.keys['voice'] = 'muse'
+        self.assertEqual(await press(10, submit=True), [], 'the page that blocked it explains')
+        self.p.ask_screen.return_value = 'draft'
+        self.assertEqual(await press(2, submit=True), [], 'the draft page shows its own result')
+        self.assertEqual(self.p.error, mic.HOLD_TEXT)
+        self.c._muse_plugin_enabled = lambda: False
+        self.assertEqual(await press(), ['请先开启 Muse 插件'])
+        self.p.keys['voice'] = 'xiaozhi'
+        self.c._muse_call_active = lambda: True
+        self.assertIn('通话中', (await press())[0])
+        self.c.keys.mic_on = False
+        self.assertIn('麦克风已关', (await press())[0])
+        self.assertFalse(self.p.session)
+
+    async def test_second_press_while_recognising_is_answered(self):
+        self.p.ask_screen.return_value = 'draft'
+        self.p.keys['voice'] = 'muse'
+        with patch('aiohttp.ClientSession') as session:
+            s = session.return_value.__aenter__.return_value
+            s.post = MagicMock()
+            response = s.post.return_value.__aenter__.return_value
+            response.status, done = 200, asyncio.Event()
+
+            async def recognise():
+                await done.wait()
+                return {'ok': True, 'text': '第一句'}
+
+            response.json = recognise
+            self.event('key', key='voice')
+            first = self.p.session
+            self.audio(10)
+            self.event('key', 2, key='voice')
+            self.assertFalse(self.notices(), 'still speaking')
+            self.event('end', submit=True)
+            await asyncio.sleep(.02)
+            self.event('key', 3, key='voice')
+            self.assertEqual(self.notices(), ['上一句还在识别，请稍等'])
+            self.assertIs(self.p.session, first)
+            done.set()
+            await first.task
+            self.assertEqual(first.result.result(), {'ok': True, 'text': '第一句'})
 
     async def test_legacy_and_profiles_survive_forget_rebind(self):
         before = {**mic.DEFAULTS,'power':'muse','voice':'xiaozhi','key_225':'home'}

@@ -60,6 +60,14 @@ MAX_SPEAK_CHARS = 195
 MAX_STREAM_CHARS = 32768
 WATCH_TIMEOUT_S = 600.0
 PROBE_TTL_S = 2.5
+CTL_PROBE_TTL_S = 20.0
+CTL_PROBE_TIMEOUT_S = 2.5
+CLOUD_AWAY_TEXT = 'Muse 云端暂时连不上，可能在休眠。打开手机上的 Muse App 可以唤醒，稍后再试'
+# States of the cloud link: thinksmart-muse-run publishes them, thinksmart-muse-ctl adds the first two.
+_LINK_STATES = frozenset({
+    'unpaired', 'inactive', 'offline', 'unreachable', 'disconnected', 'refreshing',
+    'wake_refused', 'wake_missing', 'wake_limited', 'wake_sent', 'wake_failed',
+})
 MUSE_TTS_TAGS: tuple[str, ...] = (
     'muse_replay',
     'muse_reply',
@@ -82,6 +90,7 @@ _HTML_TAG_RE = re.compile(r'</?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?>')
 _SECRET_BEARER_RE = re.compile(r'(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*')
 _SECRET_KV_RE = re.compile(r'(?i)\b(sdk_token|token|secret|password|apikey|api_key)\s*[:=]\s*[^\s,;]+')
 _URL_CREDS_RE = re.compile(r'(https?://)([^/\s@:]+):([^/\s@]+)@', re.IGNORECASE)
+_CJK_RE = re.compile(r'[\u4e00-\u9fff]')
 _SESSION_ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 _TERMINAL_STATUSES = frozenset({'completed', 'failed', 'errored', 'cancelled', 'canceled', 'error'})
 _FAILED_STATUSES = frozenset({'failed', 'errored', 'cancelled', 'canceled', 'error'})
@@ -90,6 +99,7 @@ _INBOX_LOCK = threading.Lock()
 _PROBE_LOCK = threading.Lock()
 _PROBE_FLIGHT_LOCK = threading.Lock()
 _PROBE_CACHE: dict[str, object] = {'at': 0.0, 'sock': '', 'state': '', 'val': None}
+_CTL_CACHE: dict[str, object] = {'at': 0.0, 'sock': '', 'val': None}
 _PROBE_GEN = 0
 _SEND_LOCK: asyncio.Lock | None = None
 _SEND_LOCK_LOOP: asyncio.AbstractEventLoop | None = None
@@ -173,14 +183,17 @@ def _friendly_muse_error(raw: object) -> str:
         return 'Muse SDK Token 无效或已过期，请在管理后台重新保存'
     if 'timeout' in low or 'timed out' in low:
         return 'Muse 云端响应超时，请稍后再试'
-    if 'busy' in low or 'in_progress' in low:
+    if 'busy' in low or 'in_progress' in low or 'another request' in low:
         return 'Muse 上一条指令仍在处理中，请稍候'
+    if 'did not acknowledge' in low:
+        return 'Muse 没有确认收到这条消息，请稍后再试'
     if 'not connected' in low or 'disconnected' in low:
         # Claude r70: the daemon says this while its cloud link is down (Bluetooth is only for pairing)
-        return 'Muse 云端暂时没连上（可能是 Muse 服务器或网络问题），请稍后再试'
+        return CLOUD_AWAY_TEXT
     if any(k in low for k in ('connect', 'refused', 'reset', 'broken pipe', 'network', 'no such file')):
         return 'Muse 服务连接中断，请检查服务与网络配置'
-    return msg[:160]
+    # What is left is technical English from the SDK, unless it was written for the screen already.
+    return msg[:160] if _CJK_RE.search(msg) else 'Muse 暂时没能处理，请稍后再试'
 
 
 def ctl_sock_path() -> str:
@@ -579,6 +592,7 @@ def invalidate_probe_cache() -> None:
     with _PROBE_LOCK:
         _PROBE_GEN += 1
         _PROBE_CACHE.update({'at': 0.0, 'sock': '', 'state': '', 'val': None})
+        _CTL_CACHE.update({'at': 0.0, 'sock': '', 'val': None})
 
 
 def _is_reg_file(p: Path) -> bool:
@@ -593,6 +607,62 @@ def _is_sock_file(p: Path) -> bool:
         return p.is_socket()
     except OSError:
         return False
+
+
+def _read_link_note(sock_p: str) -> dict:
+    """What the running gadget service noted about its cloud link: kinds and times, never names or tokens."""
+    fd = -1
+    try:
+        fd = os.open(str(Path(sock_p).with_name('connection.json')),
+                     os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 8192:
+            return {}
+        data = json.loads(os.read(fd, 8192).decode('utf-8'))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _link_view(raw: object) -> dict:
+    """The fields the screen shows, from the service's note or from the control helper's answer."""
+    data = raw if isinstance(raw, dict) else {}
+    events = data.get('events')
+    last = events[-1] if isinstance(events, list) and events and isinstance(events[-1], dict) else {}
+    state = next((k for k in (data.get('state'), data.get('wake'), last.get('kind'))
+                  if isinstance(k, str) and k in _LINK_STATES), 'connecting')
+
+    def num(key: str) -> int:
+        v = data.get(key)
+        return v if type(v) is int and v > 0 else 0
+
+    return {
+        'state': state, 'last_online': num('last_online'), 'down_since': num('down_since'),
+        'retry_in': num('retry_in') or max(0, num('retry_at') - int(time.time())),
+    }
+
+
+def _ask_ctl(ctl_p: str, force: bool) -> dict:
+    """Pairing and link state from the root helper. Every request starts a process, so one answer serves a while."""
+    with _PROBE_LOCK:
+        known = _CTL_CACHE['val'] if _CTL_CACHE['sock'] == ctl_p else None
+        if isinstance(known, dict) and not force and time.monotonic() - float(_CTL_CACHE['at']) < CTL_PROBE_TTL_S:
+            return known
+        gen = _PROBE_GEN
+    try:
+        rep = _unix_ndjson_request(ctl_p, {'cmd': 'status', 'body': {'brief': True}}, timeout=CTL_PROBE_TIMEOUT_S)
+    except (OSError, ValueError):
+        rep = {}
+    if not isinstance(rep.get('paired'), bool):
+        # Busy or restarting. An older answer is better than calling a paired screen unpaired.
+        return known if isinstance(known, dict) else {}
+    with _PROBE_LOCK:
+        if gen == _PROBE_GEN:
+            _CTL_CACHE.update({'at': time.monotonic(), 'sock': ctl_p, 'val': rep})
+    return rep
 
 
 def probe_muse(force: bool = False) -> dict:
@@ -624,14 +694,16 @@ def probe_muse(force: bool = False) -> dict:
                 return dict(cached)
             start_gen = _PROBE_GEN
 
-        connected = False
+        connected = answered = False
         rep_paired: bool | None = None
         muse_name = ''
+        link: dict = {}
         sock_exists = _is_sock_file(Path(sock_p))
         if sock_exists:
             try:
                 rep = _unix_ndjson_request(sock_p, {'op': 'muse_name'}, timeout=1.2)
                 if isinstance(rep, dict):
+                    answered = True
                     if 'paired' in rep:
                         rep_paired = bool(rep.get('paired'))
                     if rep.get('ok'):
@@ -639,18 +711,24 @@ def probe_muse(force: bool = False) -> dict:
                         muse_name = str(rep.get('muse_name') or '').strip()
             except (OSError, ValueError):
                 connected = False
+        if answered and not connected:
+            # Running without its cloud, which sleeps when idle. The service itself knows whether it is paired.
+            # A stopped service leaves its last note behind, so only a live one is believed.
+            note = _read_link_note(sock_p)
+            if note:
+                link = _link_view(note)
+                if rep_paired is None and isinstance(note.get('paired'), bool):
+                    rep_paired = note['paired']
         if rep_paired is None and not connected:
             ctl_p = ctl_sock_path()
             ctl_override = bool(os.environ.get('THINKSMART_MUSE_CTL_SOCK'))
             if (ctl_override or (sock_p == DEFAULT_SOCK_PATH and state_p == DEFAULT_DEVICE_STATE_PATH)) and _is_sock_file(Path(ctl_p)):
-                try:
-                    cre = _unix_ndjson_request(ctl_p, {'cmd': 'status'}, timeout=1.0)
-                    if isinstance(cre, dict) and 'paired' in cre:
-                        rep_paired = bool(cre.get('paired'))
-                        if not muse_name and cre.get('muse_name'):
-                            muse_name = str(cre.get('muse_name') or '').strip()
-                except (OSError, ValueError):
-                    pass
+                cre = _ask_ctl(ctl_p, force)
+                if isinstance(cre.get('paired'), bool):
+                    rep_paired = cre['paired']
+                    link = link or _link_view(cre.get('connection'))
+                    if not muse_name and cre.get('muse_name'):
+                        muse_name = str(cre.get('muse_name') or '').strip()
         state_path = Path(state_p)
         pairing_path = state_path.parent / 'pairing.json'
         paired = bool(
@@ -659,6 +737,8 @@ def probe_muse(force: bool = False) -> dict:
             or (rep_paired is None and (_is_reg_file(state_path) or _is_reg_file(pairing_path)))
         )
         val = {'connected': connected, 'paired': paired, 'muse_name': muse_name}
+        if not connected:
+            val['connection'] = link or _link_view({})
         with _PROBE_LOCK:
             if start_gen == _PROBE_GEN:
                 _PROBE_CACHE.update({'at': time.monotonic(), 'sock': sock_p, 'state': state_p, 'val': dict(val)})
@@ -855,6 +935,7 @@ async def build_status(client, force_probe: bool = False) -> dict:
         'connected': bool(probe['connected']),
         'paired': bool(probe['paired']),
         'muse_name': str(probe['muse_name'] or ''),
+        'connection': probe.get('connection') or {'state': 'online' if probe['connected'] else 'connecting'},
         'voice_state': str(getattr(client, 'state', 'idle') or 'idle'),
         'active_route': str(getattr(client, '_active_route', 'default') or 'default'),
         'mic_on': bool(getattr(getattr(client, 'keys', None), 'mic_on', True)),

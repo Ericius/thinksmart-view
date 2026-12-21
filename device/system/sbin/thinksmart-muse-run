@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import grp
 import json
 import logging
 import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 
 DEFAULT_GUIDE_PATH = Path("/etc/musegadget/device_guide.md")
 EXIT_TRUST_STORE = 78
@@ -17,13 +19,25 @@ EXIT_TRUST_STORE = 78
 log = logging.getLogger("musegadget")
 
 
+def screen_gid() -> int | None:
+    """Group of the screen client, the same readers as the control socket beside the file."""
+    try:
+        return grp.getgrnam("ubuntu").gr_gid
+    except KeyError:
+        return None
+
+
 class ConnectionEvents(logging.Handler):
     """Observe SDK retries passively. No log text, URLs, names or credentials are retained."""
 
-    def __init__(self, path: Path = Path("/run/musegadget/connection.json")):
+    def __init__(self, path: Path = Path("/run/musegadget/connection.json"), *,
+                 paired: bool | None = None, gid: int | None = None):
         super().__init__(logging.INFO)
-        self.path = path
-        self.snapshot = {"events": [], "last_online": 0, "retry_at": 0, "wake": ""}
+        self.path, self.gid = path, gid
+        # The SDK logs a refused wake once per process, then stays silent about it.
+        self.denied = ""
+        self.snapshot = {"events": [], "last_online": 0, "retry_at": 0, "wake": "",
+                         "paired": paired, "down_since": int(time.time())}
         self.publish()
 
     def publish(self):
@@ -31,6 +45,9 @@ class ConnectionEvents(logging.Handler):
         try:
             with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False) as f:
                 json.dump(self.snapshot, f)
+                if self.gid is not None:
+                    os.fchown(f.fileno(), -1, self.gid)
+                    os.fchmod(f.fileno(), 0o640)
             os.replace(f.name, self.path)
         except OSError:
             if "f" in locals():
@@ -52,11 +69,22 @@ class ConnectionEvents(logging.Handler):
             snap["retry_at"] = ts + round(first)
             self.publish()
             return
+        paired = (False if msg.startswith(("not paired;", "pairing removed;", "pairing revoked;",
+                                           "%s Run `musegadget pair --force`"))
+                  else True if msg.startswith("connecting to ") else None)
+        if paired is not None:
+            if snap["paired"] is not paired:
+                snap["paired"] = paired
+                self.publish()
+            return
         if msg == "registered with the Muse":
             kind = "online"
-            snap.update(last_online=ts, retry_at=0, wake="")
+            snap.update(last_online=ts, retry_at=0, wake="", paired=True, down_since=0)
         elif msg.startswith("could not reach the VM: HTTP") and status in (502, 503, 504):
             kind = "unreachable"
+        elif msg.startswith("VM fetch failed:") and status != 401:
+            # Not even the Muse API answered: the home network or proxy, not a sleeping cloud.
+            kind = "offline"
         elif msg.startswith("the Muse API didn't let this device wake"):
             kind = "wake_refused"
         elif msg.startswith("the Muse API has no wake"):
@@ -64,7 +92,7 @@ class ConnectionEvents(logging.Handler):
         elif msg.startswith("the Muse API limited VM wakes"):
             kind = "wake_limited"
         elif msg.startswith("asked the Muse API to wake"):
-            kind = "wake_sent"
+            kind = "wake_sent" if 200 <= status < 300 else "wake_failed"
         elif msg.startswith("VM wake failed:"):
             kind = "wake_failed"
         elif msg.startswith("device token rejected by the API"):
@@ -75,8 +103,18 @@ class ConnectionEvents(logging.Handler):
             kind = "disconnected"
         else:
             return
+        if kind in ("wake_refused", "wake_missing"):
+            self.denied = kind
+        elif kind == "wake_sent":
+            self.denied = ""
         if kind.startswith("wake_"):
             snap["wake"] = kind
+        elif kind == "offline":
+            snap["wake"] = ""
+        elif kind == "unreachable" and not snap["wake"]:
+            snap["wake"] = self.denied
+        if kind != "online" and not snap["down_since"]:
+            snap["down_since"] = ts
         events = snap["events"]
         count = 1
         if events and (events[-1]["kind"], events[-1]["status"]) == (kind, status):
@@ -84,6 +122,15 @@ class ConnectionEvents(logging.Handler):
         events.append(dict(kind=kind, status=status, at=ts, count=count))
         del events[:-12]
         self.publish()
+
+
+def saved_pairing(config) -> bool | None:
+    """Whether a usable pairing is saved. None with an SDK that keeps it elsewhere: its log will tell."""
+    try:
+        pairing = config.load_json(config.PAIRING_FILE)
+        return bool(pairing) and config.pairing_problem(pairing) is None
+    except Exception:
+        return None
 
 
 def load_device_guide(path: Path = DEFAULT_GUIDE_PATH) -> str:
@@ -359,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
             len(guide_text.encode("utf-8")),
         )
         drop_ins = commands.load(config.commands_dir())
-        log.addHandler(ConnectionEvents())
+        log.addHandler(ConnectionEvents(paired=saved_pairing(config), gid=screen_gid()))
         service_class = voice_service(Service)
         run_service(
             identity.load_or_create(),

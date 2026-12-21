@@ -13383,7 +13383,7 @@ function refreshMuseWithGuard() {
 
 const museLinkLabels = {
   online: '云端在线', inactive: '服务未运行', unpaired: '尚未配对', connecting: '正在连接',
-  disconnected: '连接中断', refreshing: '正在刷新授权', unreachable: '云端暂不可达',
+  disconnected: '连接中断', refreshing: '正在刷新授权', offline: '网络未通', unreachable: '云端暂不可达',
   wake_refused: '云端拒绝唤醒', wake_missing: '唤醒不可用', wake_limited: '唤醒受限',
   wake_sent: '已请求唤醒', wake_failed: '唤醒请求失败',
 };
@@ -13398,7 +13398,8 @@ function renderMuseDiagnostics(j, version, hasUpdate) {
     online: '断线后 SDK 会自动重连。',
     unpaired: '完成下方手机蓝牙配对后，设备会自动连接。',
     inactive: '请检查服务状态，确认没有正在进行的配对或升级。',
-    unreachable: '云端可能在休眠，也可能是中继暂时不可用。SDK 会尝试唤醒并重连。',
+    offline: '设备连不上 Muse 的服务器。请检查家里的网络，以及高级选项里的 Muse 代理。',
+    unreachable: '云端可能在休眠，也可能是中继暂时不可用。SDK 会尝试唤醒并重连，打开手机 Muse App 也能唤醒。',
     wake_refused: '云端拒绝了设备的唤醒请求。配对仍在，SDK 会继续重连。可打开手机 Muse App 唤醒云端。',
     wake_missing: '云端暂未提供唤醒服务。可打开手机 Muse App 唤醒，设备会继续重连。',
     wake_limited: '云端限制了唤醒频率。SDK 会等待后再试，连接重试仍在继续。',
@@ -13411,7 +13412,8 @@ function renderMuseDiagnostics(j, version, hasUpdate) {
   pill.textContent = museLinkLabels[state] || '正在连接';
   $('museDiagHint').textContent = hint + (conn.retry_in > 0 && !j.connected ? ` 预计 ${conn.retry_in} 秒后重连。` : '');
   const meta = [`SDK ${version || '提交未知'}`];
-  if (conn.last_online) meta.push('上次连通 ' + ago(conn.last_online));
+  const since = j.connected ? conn.last_online : j.paired ? conn.down_since : 0;
+  if (since) meta.push((j.connected ? '连接于 ' : '断开于 ') + ago(since));
   $('museDiagMeta').textContent = meta.join('　·　');
   const history = $('museDiagHistory');
   history.replaceChildren();
@@ -13846,7 +13848,7 @@ function renderMuse(j, silent) {
     setKpi('museKpiConnTile', 'museKpiConn', 'museKpiConnSub', 'ok', j.muse_name ? `在线 · ${j.muse_name}` : '云端已连通', `${Number(j.commands_count || 0)} 项联动工具就绪`);
   } else if (j.paired && j.service_active) {
     const link = j.connection?.state;
-    setKpi('museKpiConnTile', 'museKpiConn', 'museKpiConnSub', link?.startsWith('wake_') ? 'warn' : 'acc',
+    setKpi('museKpiConnTile', 'museKpiConn', 'museKpiConnSub', /^(wake_|offline)/.test(link) ? 'warn' : 'acc',
       museLinkLabels[link] || '正在连云端', '自动重连中 · 查看连接诊断');
   } else if (j.paired) {
     setKpi('museKpiConnTile', 'museKpiConn', 'museKpiConnSub', 'warn', '服务未运行', '点击前往重启连接');

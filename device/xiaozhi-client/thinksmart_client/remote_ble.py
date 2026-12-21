@@ -168,9 +168,9 @@ class GoogleVoice:
         link.last_data = time.monotonic()
         link.write(bytes((12, 0)))
 
-    def stop(self, submit=False, close=True):
+    def stop(self, submit=False, close=True, limit=False):
         self.quiet_until = time.monotonic() + .22
-        self.link.finish(submit, send_close=close)
+        self.link.finish(submit, send_close=close, limit=limit)
 
     def control(self, data):
         link = self.link
@@ -563,10 +563,16 @@ class RemoteLink:
             elif self.model == 'chromecast' and self.google.phase != 'idle' and not self.open_key and now > self.arm_until:
                 self.google.stop()
             elif self.open_key and self.google.toggle and now - self.started >= 19:
-                self.google.stop(self.google.phase != 'opening' and now - self.last_data <= 2)
-            elif self.open_key and (now - self.last_data > 2 or now - self.started > 30):
-                self.error = '遥控器语音超时，已取消'
+                self.google.stop(self.google.phase != 'opening' and now - self.last_data <= 2, limit=True)
+            elif self.open_key and now - self.last_data > 2:
+                self.error = '遥控器语音中断，请重试'
                 self.finish(False)
+            elif self.open_key and now - self.started >= 29:
+                # One turn carries 30 seconds. Send them as if the key was let go.
+                if self.google.phase == 'idle':
+                    self.finish(True, limit=True)
+                else:
+                    self.google.stop(True, limit=True)
             elif self.path and not self.stream and now >= self.handshake_until:
                 self.error = '语音握手超时，正在重连'
                 self.detach()
@@ -696,6 +702,7 @@ class RemoteLink:
                 return
             self.last_voice = now
         self.serial += 1
+        self.error = ''  # whatever went wrong belonged to an earlier press
         if not synthetic:
             self.held[key] = now, self.serial
         voice_arming = self.pending and self.pending_key == 'voice' and now < self.arm_until
@@ -705,7 +712,7 @@ class RemoteLink:
             self.arm_until = now + .8
         self.emit('key', key=key, serial=self.serial, repeat=False)
 
-    def finish(self, submit, send_close=True):
+    def finish(self, submit, send_close=True, limit=False):
         released = time.monotonic() if submit and self.open_key else None
         serial, self.pending = self.pending, 0
         opened, self.open_key = self.open_key, ''
@@ -716,9 +723,9 @@ class RemoteLink:
                 self.emit('audio', serial=serial, pcm=base64.b64encode(pcm).decode('ascii'))
             # Release can beat the client's permission check for a very short tap.
             if released is not None:
-                self.emit('end', serial=serial, submit=True, released=released)
+                self.emit('end', serial=serial, submit=True, released=released, **({'limit': True} if limit else {}))
             else:
-                self.emit('end', serial=serial, submit=False)
+                self.emit('end', serial=serial, submit=False, **({'error': self.error} if self.error else {}))
         google_live = self.google.phase in ('physical', 'opening', 'software')
         self.google.reset()
         if (opened or google_live) and send_close and self.stream:
@@ -804,6 +811,8 @@ class RemoteLink:
         return False
 
     def detach(self):
+        if self.open_key and not self.error:
+            self.error = '遥控器连接断开，请重试'
         self.finish(False, send_close=False)
         self.path, self.chars, self.stream, self.battery = '', {}, None, None
         self.battery_path = ''

@@ -135,14 +135,14 @@ The Xiaomi Bluetooth Remote **2 Pro (RC003)** has been tested on the display. Th
 
 1. Open **无线麦** in the web admin and enable the plugin. Hold **Home + Menu** on Xiaomi or **Home + Back** on Chromecast. Select **搜索遥控器**, choose your remote within 45 seconds and confirm. Pairing may disconnect it from a TV or computer. Each display pairs with one remote at a time.
 2. Select a model under **自定义按键**, click a button in the diagram and save its action. The three profiles are independent. Editing another model leaves the current binding intact. The two Xiaomi models share a layout. If the device reports only MI RC, select and save the correct Xiaomi model before pairing. That choice survives switching to Chromecast. Existing 2 Pro bindings and mappings carry over.
-3. Hold the voice key to talk to XiaoZhi and release to finish. After enabling and pairing Muse, choose it as the default or assign a regular key to **下一句用 Muse**. Press that shortcut once, then hold the voice key within 12 seconds.
+3. Hold the voice key to talk to XiaoZhi and release to finish. A turn can last about 30 seconds. At the limit it ends by itself and what you said is still used. After enabling and pairing Muse, choose it as the default or assign a regular key to **下一句用 Muse**. Press that shortcut once, then hold the voice key within 12 seconds.
 4. On the Muse page, speech for Muse becomes an editable draft. By default, Left and Right move the cursor, Back deletes one character and OK sends. Elsewhere, Left and Right seek by ten seconds on supported tracks and OK toggles playback.
 
 **测试按键** pauses button actions for 15 seconds. Regular buttons can have double and long presses. Keys without extra gestures respond immediately. Configuring a double press adds a 290 ms wait to single presses on that button. Long presses trigger after about 580 ms. The voice key has dedicated recording controls.
 
 Chromecast defaults to hold-to-talk. YouTube opens Music, Netflix opens Muse and Input opens Settings. On compatible firmware, choose **点击开关** to try toggle recording. Tap and release, wait for **正在录音**, then speak. Tap again to finish. Tapping during startup cancels recording. Recording ends automatically after about 19 seconds. Switch back to hold-to-talk if audio fails or cuts out.
 
-Recording is blocked during calls and when the hardware microphone is off. The plugin uses your configured speech service and does not save recordings. If disconnected, wake the remote with an arrow key and choose **重新连接**. Redact Bluetooth addresses, pairing data and settings from issue reports.
+Recording is blocked during calls and when the hardware microphone is off. If a press records nothing, the display says why, such as a press that was too short, a microphone that is off or a call in progress. The plugin uses your configured speech service and does not save recordings. If disconnected, wake the remote with an arrow key and choose **重新连接**. Redact Bluetooth addresses, pairing data and settings from issue reports.
 
 ## Connecting your music library
 
@@ -327,7 +327,7 @@ On each display, open **Muse → 连接与配对 → 检查 SDK 版本**. The ma
 
 End any Muse call first. The display builds and checks a separate environment, then briefly stops a running Muse service. If the new local service fails its startup check, the display attempts to restore the previous SDK. Pairing, SDK token, proxy settings, workspace files and NAS access stay in place. An inactive service stays inactive. A temporary cloud outage lets the new SDK keep retrying.
 
-**连接诊断** (connection diagnostics) shows the most recent successful connection and recent events since the service started. The SDK reconnects automatically. HTTP 502, 503 or 504 can indicate a sleeping or unreachable cloud instance. The SDK attempts a wake subject to Meta’s retry limits. If **云端拒绝唤醒** appears, opening the Muse phone app may wake the instance. A refused wake alone does not require pairing again. The event history excludes tokens, chat content and NAS credentials.
+**连接诊断** (connection diagnostics) shows when the current connection or outage began and recent events since the service started. The SDK reconnects automatically. HTTP 502, 503 or 504 can indicate a sleeping or unreachable cloud instance. The SDK attempts a wake subject to Meta’s retry limits. **网络未通** means the display cannot reach Muse’s servers, so check your network and proxy. The Muse page on the display also says whether the cloud is asleep, the network is down or pairing is missing. If **云端拒绝唤醒** appears, opening the Muse phone app may wake the instance. A refused wake alone does not require pairing again. The event history excludes tokens, chat content and NAS credentials.
 
 ## Updates, backups and a new device
 

@@ -2740,7 +2740,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
     <div class="ms-head-r">
       <button class="ms-ref" id="mfLaunch" type="button" hidden>家庭助手</button>
       <button class="ms-call" id="museCallBtn" type="button" aria-label="语音通话" aria-pressed="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg><span class="ms-call-tm num" id="museCallTm" hidden></span></button>
-      <button class="ms-ref" id="museRefBtn" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0 2 5.3M20 4v7h-7"/></svg><span id="museRefTxt">刷新</span></button>
+      <button class="ms-ref" id="museRefBtn" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 5.3M20 4v7h-7"/></svg><span id="museRefTxt">刷新</span></button>
       <div class="tp-clock num" id="museClock">--:--</div>
     </div>
   </header>
@@ -2752,7 +2752,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
         <p id="museStateSub">正在读取 Muse 状态</p>
         <span class="ms-tasks" id="museTasks" hidden></span>
         <span class="ms-dnd-pill" id="museDndPill" hidden>夜间勿扰中</span>
-        <button class="ms-reconn" id="museReconnBtn" type="button" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0 2 5.3M20 4v7h-7"/></svg><span id="museReconnTxt">立即重连</span></button>
+        <button class="ms-reconn" id="museReconnBtn" type="button" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 5.3M20 4v7h-7"/></svg><span id="museReconnTxt">立即重连</span></button>
         <div class="ms-call-acts" id="museCallActs" hidden>
           <button class="ms-call-act" id="museMuteBtn" type="button" aria-pressed="false">静音</button>
           <button class="ms-call-act barge" id="museBargeBtn" type="button" hidden>打断</button>
@@ -2867,7 +2867,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
     <span class="wp-reg" id="wpReg">正在读取实况…</span>
     <button class="wp-alert" id="wpAlertBtn"></button>
     <div class="wp-head-r">
-      <button class="wp-ref" id="wpRef"><svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0 2 5.3M20 4v7h-7"/></svg><span id="wpRefTxt">刷新</span></button>
+      <button class="wp-ref" id="wpRef"><svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 5.3M20 4v7h-7"/></svg><span id="wpRefTxt">刷新</span></button>
       <span class="tp-clock num" id="wpClock">--:--</span>
     </div>
   </header>
@@ -10082,7 +10082,12 @@ function editMuseDraft(key, text = '') {
   const start = inp.selectionStart ?? value.length, end = inp.selectionEnd ?? start;
   if (document.activeElement === inp) hideMuseKeyboard();
   if (key === 'voice') {
-    if (value.length - (end - start) + text.length > inp.maxLength) return toast('草稿最多 400 字，请分段录入');
+    const room = inp.maxLength - value.length + (end - start);
+    if (room < 1) return toast('草稿已经写满 400 字，请先发送或删掉一些');
+    if (text.length > room) {
+      text = text.slice(0, room).replace(/[\uD800-\uDBFF]$/, '');
+      toast('草稿最多 400 字，后面的没有录入');
+    }
     inp.setRangeText(text, start, end, 'end');
   } else {
     // Selection offsets are UTF-16 units. Move by user-visible characters, including emoji.
@@ -10106,10 +10111,13 @@ function editMuseDraft(key, text = '') {
   syncSaverHold();
 }
 function remoteMuseInput(key, port) {
-  const active = () => visible && !document.hidden && mpMuseOpen();
-  const busy = () => museQrOpen || $('mfPane')?.hidden === false || museSendBusy ||
-    musePttActive || isMuseCallActive() || !pluginOn('muse');
+  // The family tab covers the draft. There the keys work as on every other page.
+  const active = () => visible && !document.hidden && mpMuseOpen() && $('mfPane')?.hidden !== false;
+  const busy = () => museQrOpen ? '请先关闭二维码' : museSendBusy ? 'Muse 正在处理上一条，请稍等' :
+    musePttActive ? '正在用屏幕上的按钮说话' : isMuseCallActive() ? '正在 Muse 语音通话中，直接说话即可' :
+    pluginOn('muse') ? '' : 'Muse 云电脑插件已关闭';
   if (!active() || busy() || museDictating) {
+    if (active() && key === 'voice') toast(busy() || '上一句还在识别，请稍等');
     port.postMessage(active() ? 'blocked' : 'direct');
     port.close();
     return;
@@ -10133,7 +10141,7 @@ function remoteMuseInput(key, port) {
     if (!active() || busy()) return;
     if (!result.ok) return toast(result.error || '遥控器操作未完成，请重试');
     if (key === 'confirm') {
-      if (!museData?.connected) return toast('Muse 尚未连接，草稿已保留');
+      if (!museData?.connected) return toast(museLink(museData).tip + '，草稿还在');
       if (!$('museSendBtn').disabled) $('museSendBtn').click();
     } else if (voice && result.text) editMuseDraft(key, result.text);
     else if (['left','right','erase'].includes(key)) editMuseDraft(key);
@@ -10385,6 +10393,18 @@ function closeMuseQr() {
 
 const MUSE_SUGS = ['帮我查一下明天的天气，适合出门吗', '提醒我今晚 8 点收快递', '找 3 条今天的科技新闻讲给我听', '帮我把周末出行要带的东西列个清单'];
 
+/* 云电脑闲着会休眠，连不上不等于没配对：状态区、胶囊、空列表和提示都用这一份说法 */
+function museLink(d) {
+  if (d && !d.paired) return { t: '还没有配对', s: '到网页管理后台完成配对', pill: '尚未配对', bad: true, tip: 'Muse 还没有配对，请到网页管理后台完成配对' };
+  const c = d?.connection || {}, down = c.down_since > 0 ? Date.now() / 1000 - c.down_since : 0;
+  if (c.state === 'inactive') return { t: 'Muse 服务没在运行', s: '可以点下方立即重连', pill: '服务未运行', tip: 'Muse 服务没在运行，请点「立即重连」' };
+  // 刚断开时 SDK 几秒内就会接上，先不下结论
+  if (down > 60 && c.state === 'offline') return { t: '连不上 Muse', s: '请检查家里的网络或代理', pill: '网络不通', tip: '连不上 Muse，请检查家里的网络或代理' };
+  if (down > 60 && /^(unreachable|wake_)/.test(c.state)) return { t: '云端可能在休眠', s: '打开手机 Muse App 试试唤醒', pill: '可能在休眠', tip: 'Muse 云端可能在休眠，打开手机上的 Muse App 试试唤醒' };
+  if (down > 180) return { t: '还没连上云端', s: '可点立即重连，或检查网络', pill: '还没连上', tip: 'Muse 还没连上云端，可以点「立即重连」' };
+  return { t: '正在连接云端…', s: '云端连接中，可点下方立即重连', pill: '正在连接…', tip: 'Muse 正在连接云端，请稍等' };
+}
+
 /* left panel (landscape) / top strip (portrait): one glanceable state for the whole room */
 function renderMuseStage(d) {
   const side = $('museSide');
@@ -10395,8 +10415,9 @@ function renderMuseStage(d) {
   } else if (!d.plugin_enabled) {
     t = 'Muse 已关闭'; s = '在「设置 → 插件」里打开 Muse 云电脑';
   } else if (!d.connected) {
-    t = d.paired ? '正在连接云端…' : '还没有配对';
-    s = d.paired ? (museReconnBusy ? '正在重新连接 Muse 云端…' : '云端连接中，可点下方立即重连') : '到网页管理后台完成配对';
+    const link = museLink(d);
+    t = museReconnBusy ? '正在连接云端…' : link.t;
+    s = museReconnBusy ? '正在重新连接 Muse 云端…' : link.s;
   } else {
     const vc = museCallState(d);
     const vState = String(d.voice_state || 'idle');
@@ -10505,10 +10526,9 @@ function renderMuseStatus(forceScroll = false) {
     pCls = 'ms-conn bad'; pText = 'Muse 插件已关闭';
   } else if (d.connected) {
     pCls = 'ms-conn ok'; pText = '云端在线' + (d.muse_name ? ` · ${d.muse_name}` : '');
-  } else if (d.paired) {
-    pCls = 'ms-conn warn'; pText = '已配对 · 正在连接云端…';
   } else {
-    pCls = 'ms-conn bad'; pText = '未绑定账号或未配对';
+    const link = museLink(d);
+    pCls = link.bad ? 'ms-conn bad' : 'ms-conn warn'; pText = link.pill;
   }
   pill.className = pCls;
   pill.innerHTML = `<i></i><span>${esc(pText)}</span>`;
@@ -10583,7 +10603,7 @@ function renderMuseStatus(forceScroll = false) {
     : '';
   const sig = hasContent
     ? `${histSig}|${liveSig}`
-    : JSON.stringify([!!d.connected, !!d.paired, !!d.plugin_enabled, d.muse_wake_label || '']);
+    : JSON.stringify([!!d.connected, d.connected ? '' : museLink(d).t, !!d.plugin_enabled, d.muse_wake_label || '']);
   if (sig === museLastListSig) {
     if (forceScroll) {
       if (newPill) newPill.hidden = true;
@@ -10606,7 +10626,7 @@ function renderMuseStatus(forceScroll = false) {
     museLastLiveSig = '';
     const hint = d.connected
       ? (d.muse_wake_enabled === false ? '在下方打字，或按住语音按钮说出任务' : `喊「${esc(d.muse_wake_label || '你好缪斯')}」再说任务，或在下方打字、按住语音按钮说话`)
-      : '请先在网页管理后台「设置 → Muse 云电脑」填入 SDK Token 并完成手机 App 蓝牙配对';
+      : d.paired ? museLink(d).tip : '请先在网页管理后台「设置 → Muse 云电脑」填入 SDK Token 并完成手机 App 蓝牙配对';
     const sugs = d.connected
       ? '<div class="ms-sugs-cap">试试这样说（点一下填进输入框）</div><div class="ms-sugs">'
         + MUSE_SUGS.map(x => `<button class="ms-sug" type="button" data-muse-sug="${esc(x)}">${esc(x)}</button>`).join('') + '</div>'
@@ -10882,7 +10902,7 @@ if ($('museCallBtn')) {
     const vc = museCallState();
     if (!vc.active) {
       if (museData && museData.mic_on === false) { toast('麦克风已关，请拨开机身侧面开关'); return; }
-      if (museData && !museData.connected) { toast('Muse 云电脑尚未连接，请先检查配对或网络状态'); return; }
+      if (museData && !museData.connected) { toast(museLink(museData).tip); return; }
     }
     const btn = $('museCallBtn');
     museCallBusy = true;
@@ -11131,7 +11151,7 @@ $('museList').onclick = async e => {
     if (!mpMuseOpen() || !pluginOn('muse') || musePttActive || museSendBusy || museDictating) return;
     if (isMuseCallActive()) { toast('正在 Muse 语音通话中，直接说话即可'); return; }
     if (museData && museData.mic_on === false) { toast('麦克风已关，请拨开机身侧面开关'); return; }
-    if (museData && !museData.connected) { toast('Muse 云电脑尚未连接，请先检查配对或网络状态'); return; }
+    if (museData && !museData.connected) { toast(museLink(museData).tip); return; }
     hideMuseKeyboard();
     e.preventDefault();
     clearTimeout(musePttFollowT); musePttFollowT = 0;
@@ -11225,7 +11245,7 @@ $('museList').onclick = async e => {
       const draft = inp.value, txt = draft.trim();
       if (!txt || museSendBusy || musePttActive || museDictating) return;
       if (!museData?.connected) {
-        toast('Muse 云电脑尚未连接，请先检查配对或网络状态');
+        toast(museLink(museData).tip);
         return;
       }
       const remote = $('museDraftWrap').classList.contains('editing');

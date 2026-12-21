@@ -764,10 +764,10 @@ def _muse_reclaimable_bytes() -> int:
 
 def _connection_status(paired: bool, active: bool, connected: bool) -> dict:
     # A positive control socket response always takes precedence over a past wake error.
-    allowed = {"online", "unreachable", "disconnected", "refreshing", "wake_refused",
+    allowed = {"online", "offline", "unreachable", "disconnected", "refreshing", "wake_refused",
                "wake_missing", "wake_limited", "wake_sent", "wake_failed"}
     events = []
-    last_online = retry_at = 0
+    last_online = retry_at = down_since = 0
     wake = ""
     path = _run_dir() / "connection.json"
     try:
@@ -782,6 +782,8 @@ def _connection_status(paired: bool, active: bool, connected: bool) -> dict:
                     last_online = data["last_online"]
                 if type(data.get("retry_at")) is int:
                     retry_at = data["retry_at"]
+                if type(data.get("down_since")) is int:
+                    down_since = data["down_since"]
                 if isinstance(data.get("wake"), str) and data["wake"] in allowed and data["wake"].startswith("wake_"):
                     wake = data["wake"]
     except (OSError, ValueError):
@@ -798,17 +800,23 @@ def _connection_status(paired: bool, active: bool, connected: bool) -> dict:
     elif events and events[-1]["kind"] != "online":
         state = events[-1]["kind"]
     return {"state": state, "last_online": last_online, "events": events,
+            "down_since": down_since if not connected else 0,
             "retry_in": max(0, retry_at - int(time.time())) if not connected else 0}
 
 
-def cmd_status() -> dict:
+def cmd_status(brief: bool = False) -> dict:
+    paired, ble_name, node_id = _read_pairing_summary()
+    svc_active, svc_state = _service_state()
+    sock_ready, connected, muse_name, sock_err = _probe_socket() if svc_active else (os.path.exists(_sock_path()), False, "", "")
+    if brief:
+        # The screen only asks whether it is paired and why the link is down. The
+        # version, disk and firewall checks below take most of a second there.
+        return {"ok": True, "paired": paired, "service_active": svc_active, "connected": connected,
+                "muse_name": muse_name, "connection": _connection_status(paired, svc_active, connected)}
     vpy = _venv_python()
     installed = os.path.isfile(vpy) and os.access(vpy, os.X_OK)
     sdk_ver, sdk_commit = _read_installed_sdk_meta() if installed else ("", "")
     token_set, token_valid, token_hint = _read_token_status()
-    paired, ble_name, node_id = _read_pairing_summary()
-    svc_active, svc_state = _service_state()
-    sock_ready, connected, muse_name, sock_err = _probe_socket() if svc_active else (os.path.exists(_sock_path()), False, "", "")
     pair_st = _read_pair_state()
     if not ble_name and pair_st.get("ble_name"):
         ble_name = str(pair_st["ble_name"])
@@ -3583,7 +3591,7 @@ def handle_sock_request(req: dict) -> dict:
     if not isinstance(body, dict):
         return {"ok": False, "bad_request": True, "error": "body 必须为对象"}
     if sub == "status":
-        return cmd_status()
+        return cmd_status(brief=body.get("brief") is True)
     if sub == "install-start":
         _rc, out = cmd_install_start(body)
         return out
