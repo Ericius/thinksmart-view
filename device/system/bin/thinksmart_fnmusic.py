@@ -318,6 +318,51 @@ def _num_int(val) -> int:
     return int(round(f)) if math.isfinite(f) and f >= 0 else 0
 
 
+def _cue_source(row: dict) -> tuple[str, int]:
+    spec = row.get('audioSpec')
+    if not isinstance(spec, dict):
+        return '', 0
+    try:
+        size = max(0, int(spec.get('size') or 0))
+    except (TypeError, ValueError, OverflowError):
+        size = 0
+    return str(spec.get('path') or '').strip(), size
+
+
+def _album_sequence(data) -> list[dict]:
+    """Establish one sequence for the queue, metadata cache and image offsets."""
+    rows = _rows(data)
+    if not any(r.get('isCue') for r in rows):
+        return rows
+
+    # fnOS can omit the disc on individual tracks, even on a later disc.
+    # Use a disc only when the other tags on that image agree.
+    tags: dict[tuple[str, int], set[int]] = {}
+    entries = []
+    for row in rows:
+        image = _cue_source(row)
+        disc = _num_int(row.get('discNo')) or _num_int(row.get('diskNo')) or _num_int(row.get('discNumber'))
+        number = _num_int(row.get('trackNo')) or _num_int(row.get('trackNumber'))
+        if disc and row.get('isCue') and any(image):
+            tags.setdefault(image, set()).add(disc)
+        entries.append((image, disc, number, row))
+
+    discs: dict[int, list] = {}
+    for image, disc, number, row in entries:
+        hints = tags.get(image)
+        if not disc and hints and len(hints) == 1:
+            disc = next(iter(hints))
+        discs.setdefault(disc or 1, []).append((number, row))
+
+    ordered = []
+    for disc in sorted(discs):
+        # Keep unnumbered tracks in their slots. Equal numbers retain API order.
+        slots = discs[disc]
+        numbered = iter(sorted((pair for pair in slots if pair[0]), key=lambda pair: pair[0]))
+        ordered.extend(next(numbered)[1] if number else row for number, row in slots)
+    return ordered
+
+
 def _format_track(t: dict, server_name: str = '飞牛音乐') -> dict:
     guid = str(t.get('guid') or '').strip()
     title = str(t.get('title') or '未知歌曲').strip()
@@ -539,11 +584,11 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
             if not ss._SONG_ID_RE.fullmatch(aid):
                 return [], '无效专辑 ID'
             data = _api(sub, 'GET', '/track/album-detail/list', params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=timeout)
-            tracks = _track_list(data, name)
+            raw_rows = _album_sequence(data)
+            tracks = _track_list(raw_rows, name)
             for tr in tracks:
                 tr.setdefault('album_id', aid)
             if any(tr.get('is_cue') for tr in tracks):
-                raw_rows = _rows(data)
                 sig = _cfg_sig(sub)
                 now_c = time.monotonic()
                 with _CUE_LOCK:
@@ -914,37 +959,25 @@ def _album_cue_ranges(sub: dict, album_id: str, timeout: float = 6.0, *,
         meta_to = max(1.5, min(float(timeout or 6.0), deadline - time.monotonic()))
         data = _api(sub, 'GET', '/track/album-detail/list',
                     params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=meta_to)
-        cached_rows = _rows(data)
+        cached_rows = _album_sequence(data)
         with _CUE_LOCK:
             _cap_put(_CUE_META_CACHE, ckey, (time.monotonic(), [dict(r) for r in cached_rows]), max_entries=16)
 
     rows = [r for r in cached_rows if r.get('guid') and r.get('accessStatus') in (None, 0) and r.get('isCue')]
-    groups: dict[tuple[str, int], list[tuple[int, dict]]] = {}
-    for orig_idx, r in enumerate(rows):
-        spec = r.get('audioSpec') if isinstance(r.get('audioSpec'), dict) else {}
-        path = str(spec.get('path') or '').strip()
-        try:
-            size = int(spec.get('size') or 0)
-        except (TypeError, ValueError, OverflowError):
-            size = 0
-        if not path and size <= 0:
-            continue
-        groups.setdefault((path, size), []).append((orig_idx, r))
+    groups: dict[tuple[str, int], list[dict]] = {}
+    for row in rows:
+        image = _cue_source(row)
+        if any(image):
+            groups.setdefault(image, []).append(row)
 
     group_items = list(groups.items())
     if target_sid:
-        group_items.sort(key=lambda item: not any(str(r.get('guid') or '').strip() == target_sid for _, r in item[1]))
+        group_items.sort(key=lambda item: not any(str(r.get('guid') or '').strip() == target_sid for r in item[1]))
 
     ranges: dict[str, dict] = {}
     degraded = False
     partial = False
-    for (path, size), indexed_rows in group_items:
-        indexed_rows.sort(key=lambda pair: (
-            _num_int(pair[1].get('discNo') or pair[1].get('diskNo') or pair[1].get('discNumber')),
-            _num_int(pair[1].get('trackNo') or pair[1].get('trackNumber')),
-            pair[0],
-        ))
-        grows = [pair[1] for pair in indexed_rows]
+    for (path, size), grows in group_items:
         durs: list[float] = []
         for r in grows:
             raw_d = r.get('duration')
