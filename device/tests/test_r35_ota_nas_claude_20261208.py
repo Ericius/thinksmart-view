@@ -6,7 +6,7 @@
 - a changed unit file restarts its service, changed helper daemons restart like tools/sync_device.py does;
 - the self-check after an update fails only on problems that were not there before it;
 - a release that was rolled back is not reinstalled by the 03:30 job (by hand it still installs);
-- sudoers files are checked with visudo; an update job may run 10 minutes.
+- sudoers files are checked with visudo. Updates have time for a slow download and fallback.
 NAS 音乐: a NAS that cannot be reached is an error the 本地曲库 page shows, not an empty list.
 
 Runs from the repo (device/tests) or installed (/opt/thinksmart-addons). No network, no systemd, no sound.
@@ -128,10 +128,17 @@ class TestR35OtaRestarts(unittest.TestCase):
         self.assertEqual(ctl._unit_of_path('/etc/systemd/system/screen-wake.service.d/override.conf'), 'screen-wake.service')
         self.assertEqual(ctl._unit_of_path('/usr/local/bin/thinksmart-home.py'), '')
 
-    def test_job_and_nightly_unit_may_run_ten_minutes(self):
-        src = (SYS_SBIN / 'thinksmart-ota-ctl').read_text(encoding='utf-8')
-        self.assertIn("'--property=TimeoutStartSec=600'", src)
-        self.assertIn('TimeoutStartSec=600', AUTO_UNIT.read_text(encoding='utf-8'))
+    def test_manual_and_nightly_download_allow_fallback_but_rollback_stays_short(self):
+        ctl = _load_ctl()
+        with mock.patch.multiple(ctl, _is_job_unit_active=lambda: False, _is_unit_active=lambda _: False,
+                                 _is_clash_sub_locked=lambda: False, _save_state=mock.Mock()), \
+                mock.patch.object(ctl.ota, 'load_ota_state', return_value={}), \
+                mock.patch.object(ctl.ota, 'build_local_status', return_value={}), \
+                mock.patch.object(ctl, '_run_cmd', return_value=(0, '', '')) as run:
+            for job, limit in [('run-apply', 1800), ('run-rollback', 600)]:
+                self.assertTrue(ctl._launch_job(job, '')['started'])
+                self.assertIn(f'--property=TimeoutStartSec={limit}', run.call_args.args[0])
+        self.assertIn('TimeoutStartSec=1800', AUTO_UNIT.read_text(encoding='utf-8'))
 
 
 class TestR35OtaRollbackSkip(unittest.TestCase):

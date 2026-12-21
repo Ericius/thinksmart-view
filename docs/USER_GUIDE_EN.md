@@ -250,6 +250,7 @@ When hourly sync is enabled, additions and removals are picked up on the next sy
 ## Updates, backups and a new device
 
 - **Updates**: **设置 → 系统 → 检查更新** (Settings → System → Check for updates). With automatic updates on, the device updates itself at 03:30 when nobody is using it
+- **Download mirrors** are off by default. In Settings → System, turn on 国内镜像加速 to try gh-proxy.org and then ghproxy.net. You can also select one mirror in the admin panel under 维护与更新 → 更新策略与回滚快照. Third parties serve only the public archive. The device still needs GitHub for release metadata and checks each file against the GitHub tree. If the tree is unavailable, downloads fail or verification fails, the device falls back to GitHub.
 - **Backups**: export them in the web admin under **设置 → 设备与系统** (Settings → Device and system)
   - **脱敏配置包** (sanitized): no keys or logins, fine for sharing or archiving
   - **完整迁移备份** (full): all settings, keys and chat history, for moving to a new device; keep it private

@@ -341,7 +341,7 @@ class WakeDeepAuditTests(unittest.TestCase):
         ctl = _load_mod('ts_ota_download_complete', SYS_SBIN / 'thinksmart-ota-ctl')
         url = 'https://codeload.github.com/example/test/tar.gz/1'
         opener = mock.Mock()
-        response = io.BytesIO(b'firmware')
+        response = io.BytesIO(b'\x1f\x8bfirmware')  # Reach the length check with a gzip header.
         response.status = 200
         response.headers = {'Content-Length': '16'}
         opener.open.return_value = response

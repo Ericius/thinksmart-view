@@ -32,6 +32,12 @@ DEFAULT_HARDWARE_CONF = '/etc/thinksmart-hardware.json'
 DEFAULT_HARDWARE_MODEL = 'cd-18781y'
 _HARDWARE_MODEL_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,47}$')
 
+# No user-supplied endpoints in the privileged updater. Only release archives
+# can use these routes; API metadata always comes from GitHub.
+PACKAGE_MIRRORS = ('gh-proxy.org', 'ghproxy.net')
+MIRROR_CHOICES = ('', 'auto', *PACKAGE_MIRRORS)
+
+
 DEFAULT_CONFIG: dict[str, object] = {
     'repo': 'fubin0478/thinksmart-view',
     'channel': 'release',
@@ -184,9 +190,9 @@ def validate_ota_config_patch(patch: object) -> tuple[dict[str, object] | None, 
         out['auto_window'] = w
 
     if 'mirror' in patch:
-        if str(patch['mirror'] or '').strip():
-            return None, '更新包需从 GitHub 获取，可使用本机代理'
-        out['mirror'] = ''
+        if patch['mirror'] not in MIRROR_CHOICES:
+            return None, '请选择支持的更新线路'
+        out['mirror'] = patch['mirror']
 
     return out, None
 
@@ -225,6 +231,8 @@ def load_ota_config(path: str | Path | None = None) -> dict[str, object]:
     try:
         raw = json.loads(p.read_text(encoding='utf-8'))
         if isinstance(raw, dict):
+            if raw.get('mirror') in MIRROR_CHOICES:
+                cfg['mirror'] = raw['mirror']
             for key in ('auto_update', 'use_local_proxy'):
                 if isinstance(raw.get(key), bool):
                     cfg[key] = raw[key]

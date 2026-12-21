@@ -10,5 +10,5 @@ ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/sbin/thinksmart-o
 ExecStopPost=/opt/thinksmart-addons/venv/bin/python -B /usr/local/sbin/thinksmart-ota-ctl recover-post auto
 StandardOutput=journal
 StandardError=journal
-TimeoutStartSec=600
+TimeoutStartSec=1800
 Nice=10

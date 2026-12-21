@@ -1290,10 +1290,14 @@
     const rbBtn = (!otaState.busy && (bks.length || otaState.pending_recovery))
       ? `<button type="button" class="bt${rbArmed ? ' armed' : ''}" data-c="ota-rollback" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'rollback' ? '回滚中…' : (rbArmed ? '确认回滚' : (bks.length ? '回滚上版' : '恢复快照'))}</button>` : '';
     const autoOn = !!cfg.auto_update;
+    const mirrorOn = !!cfg.mirror;
+    const mirrorHint = mirrorOn && cfg.mirror !== 'auto' ? esc(cfg.mirror) : '第三方镜像';
     host.innerHTML = `<div class="rw${busy ? ' col' : ''}"><div class="lb"><b>在线更新（稳定版）</b><span>${esc(subTxt)}</span>${showBar}${showNotes}</div>`
       + `<div class="ota-acts"><button type="button" class="bt" data-c="ota-check" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'check' ? '检查中…' : '检查更新'}</button>${applyBtn}${rbBtn}</div></div>`
       + `<div class="rw"><div class="lb"><b>凌晨空闲自动更新</b><span>03:30 后检查，播放、通话或专注时跳过，安装异常自动回滚</span></div>`
-      + `<button type="button" class="switch" role="switch" aria-checked="${autoOn ? 'true' : 'false'}" aria-label="凌晨空闲自动更新" data-c="ota-auto" data-next="${autoOn ? '0' : '1'}" ${busy ? 'disabled' : ''}><i></i></button></div>`;
+      + `<button type="button" class="switch" role="switch" aria-checked="${autoOn ? 'true' : 'false'}" aria-label="凌晨空闲自动更新" data-c="ota-auto" data-next="${autoOn ? '0' : '1'}" ${busy ? 'disabled' : ''}><i></i></button></div>`
+      + `<div class="rw"><div class="lb"><b>国内镜像加速</b><span>${mirrorHint}仅转发更新包，逐文件核对 GitHub 清单，失败自动切回官方源</span></div>`
+      + `<button type="button" class="switch" role="switch" aria-checked="${mirrorOn ? 'true' : 'false'}" aria-label="国内镜像加速" data-c="ota-mirror" data-next="${mirrorOn ? '0' : '1'}" ${busy ? 'disabled' : ''}><i></i></button></div>`;
   }
   async function postOta(body, msgOk) {
     if (otaBusy) return;
@@ -1771,6 +1775,9 @@
       }
       otaRbArmed = 0;
       postOta({ action: 'rollback' }, '已启动后台版本回滚');
+    } else if (c === 'ota-mirror') {
+      const next = b.dataset.next === '1';
+      postOta({ action: 'config', config: { mirror: next ? 'auto' : '' } }, next ? '已开启国内镜像加速' : '已切回 GitHub 官方源');
     } else if (c === 'ota-auto') {
       const next = b.dataset.next === '1';
       postOta({ action: 'config', config: { auto_update: next } }, next ? '已开启凌晨 03:30 空闲自动更新' : '已关闭凌晨自动更新');

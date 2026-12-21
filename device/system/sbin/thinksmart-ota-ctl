@@ -6,6 +6,7 @@ import ast
 import contextlib
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -23,6 +24,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path, PurePosixPath
 
 try:
@@ -308,7 +310,82 @@ class _GitHubRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, str] | None = None, dest_file: Path | None = None, timeout: int = 20, total_timeout: int | None = None, progress_cb=None) -> tuple[bytes, int]:
+class _NoMirrorRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.URLError('镜像发生重定向，切换下载线路')
+
+
+def _mirror_request_url(host: str, source: str) -> str:
+    repo = ota.DEFAULT_CONFIG['repo']
+    base = f'https://codeload.github.com/{repo}/tar.gz/'
+    revision = source.removeprefix(base)
+    if host not in ota.PACKAGE_MIRRORS or not source.startswith(base) or not _SHA_RE.fullmatch(revision):
+        raise RuntimeError('无效的更新包线路或版本')
+    return f'https://{host}/https://github.com/{repo}/archive/{revision}.tar.gz'
+
+
+def _receive_package(opener, request, path, limit, timeout, deadline, progress):
+    """Keep partial data only on this route, and only for a byte-identical response."""
+    offset = 0
+    length = 0
+    etag = ''
+    last_report = time.monotonic()
+    for attempt in range(2):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError('下载线路超时')
+        if attempt:
+            request.add_header('Range', f'bytes={offset}-')
+            request.add_header('If-Range', etag)
+        with opener.open(request, timeout=min(timeout, left)) as resp:
+            size = int(resp.headers.get('Content-Length') or 0)
+            if not 0 <= size <= limit:
+                raise RuntimeError('更新包体积超出限制')
+            tag = resp.headers.get('ETag') or ''
+            if resp.status == 200:
+                # The server can ignore Range or send a new representation.
+                length, offset, etag = size, 0, tag
+            elif attempt and resp.status == 206:
+                expected = f'bytes {offset}-{length - 1}/{length}'
+                if (resp.headers.get('Content-Range') != expected or tag != etag
+                        or (size and size != length - offset)):
+                    raise RuntimeError('续传数据与原更新包不一致')
+            else:
+                raise RuntimeError(f'更新源返回 HTTP {resp.status}')
+            read = getattr(resp, 'read1', resp.read)
+            with path.open('ab' if offset else 'wb') as out:
+                while True:
+                    try:
+                        part = read(65536)
+                    except (OSError, http.client.IncompleteRead):
+                        if not length or offset >= length:
+                            raise
+                        part = b''
+                    now = time.monotonic()
+                    if now > deadline:
+                        raise TimeoutError('下载线路超时')
+                    if not part:
+                        break
+                    if offset < 2 and not b'\x1f\x8b'[offset:].startswith(part[:2 - offset]):
+                        raise RuntimeError('下载内容不是更新包')
+                    offset += len(part)
+                    if offset > (length or limit):
+                        raise RuntimeError('更新包体积超出限制')
+                    out.write(part)
+                    if progress and now - last_report >= 2.5:
+                        last_report = now
+                        progress(offset, length)
+            if offset and (not length or offset == length):
+                if progress:
+                    progress(offset, length)
+                return
+            if not (0 < offset < length and re.fullmatch(r'"[!#-~]+"', etag)
+                    and resp.headers.get('Accept-Ranges', '').lower() == 'bytes'):
+                break
+    raise RuntimeError('更新包下载不完整')
+
+
+def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, str] | None = None, dest_file: Path | None = None, timeout: int = 20, total_timeout: int | None = None, progress_cb=None, via: str = '') -> tuple[bytes, int]:
     """Download from GitHub with TLS verification and bounded body reads."""
     if not _is_github_url(url):
         raise RuntimeError('更新地址不属于 GitHub')
@@ -323,12 +400,22 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
     overall_budget = total_timeout if total_timeout is not None else max(timeout * 2, 16)
     deadline = time.monotonic() + overall_budget
 
-    for proxy_url, target_url in _build_routes(url, cfg):
+    if via:
+        if dest_file is None or headers:
+            raise RuntimeError('镜像仅支持公开的版本更新包')
+        routes = [(None, _mirror_request_url(via, url))]
+    else:
+        routes = _build_routes(url, cfg)
+    for index, (proxy_url, target_url) in enumerate(routes):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             last_exc = TimeoutError('网络请求超过总时限')
             break
-        handlers = [urllib.request.HTTPSHandler(context=ctx), _GitHubRedirect()]
+        # Preserve a direct attempt even when the configured proxy is stalling.
+        attempt_end = deadline
+        if dest_file is not None and index + 1 < len(routes):
+            attempt_end = time.monotonic() + min(120, remaining / (len(routes) - index))
+        handlers = [urllib.request.HTTPSHandler(context=ctx), _NoMirrorRedirect() if via else _GitHubRedirect()]
         if proxy_url:
             handlers.insert(0, urllib.request.ProxyHandler({'https': proxy_url, 'http': proxy_url}))
         else:
@@ -336,6 +423,9 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
         opener = urllib.request.build_opener(*handlers)
         req = urllib.request.Request(target_url, headers=hdrs, method='GET')
         try:
+            if dest_file is not None:
+                _receive_package(opener, req, dest_file, max_bytes, timeout, attempt_end, progress_cb)
+                return b'', 200
             with opener.open(req, timeout=min(timeout, remaining)) as resp:
                 code = getattr(resp, 'status', 200) or 200
                 if code != 200:
@@ -348,30 +438,6 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
                     raise RuntimeError('更新响应体积超出限制')
                 read_chunk = getattr(resp, 'read1', resp.read)
                 total = 0
-                last_cb_t = time.monotonic()
-                if dest_file is not None:
-                    with open(dest_file, 'wb') as out_f:
-                        while True:
-                            chunk = read_chunk(65536)
-                            now_t = time.monotonic()
-                            if now_t > deadline:
-                                raise RuntimeError('下载更新包超时')
-                            if not chunk:
-                                break
-                            total += len(chunk)
-                            if total > max_bytes:
-                                raise RuntimeError(f'下载体积超出限制 ({max_bytes // (1024 * 1024)} MB)')
-                            out_f.write(chunk)
-                            if progress_cb is not None and (now_t - last_cb_t) >= 2.5:
-                                last_cb_t = now_t
-                                with contextlib.suppress(Exception):
-                                    progress_cb(total, content_len)
-                    if not total or (content_len > 0 and total != content_len):
-                        raise RuntimeError('更新包下载不完整')
-                    if progress_cb is not None:
-                        with contextlib.suppress(Exception):
-                            progress_cb(total, content_len)
-                    return b'', code
                 buf = bytearray()
                 while True:
                     chunk = read_chunk(16384)
@@ -429,6 +495,99 @@ def _fetch_github_json(url: str, cfg: dict, *, max_bytes: int = MAX_API_BYTES) -
     if not isinstance(data, dict):
         raise RuntimeError('GitHub API 返回格式异常')
     return data
+
+
+def _release_inventory(commit: str, cfg: dict) -> dict:
+    """Trusted tree from the pinned GitHub commit, never from the transfer service."""
+    if not _SHA_RE.fullmatch(commit):
+        raise RuntimeError('正式版提交编号无效')
+    repo = ota.DEFAULT_CONFIG['repo']
+    tree = _fetch_github_json(f'https://api.github.com/repos/{repo}/git/trees/{commit}?recursive=1', cfg)
+    entries = tree.get('tree')
+    if (tree.get('sha') != commit or tree.get('truncated') is not False
+            or not isinstance(entries, list) or not 0 < len(entries) <= MAX_TAR_MEMBERS):
+        raise RuntimeError('GitHub 版本清单不完整')
+    expected = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise TypeError('GitHub 版本清单格式无效')
+        if entry.get('type') == 'tree':
+            continue
+        name = entry.get('path')
+        digest = entry.get('sha')
+        size = entry.get('size')
+        if (entry.get('type') != 'blob' or entry.get('mode') not in ('100644', '100755')
+                or not isinstance(name, str) or not name or name in expected
+                or not isinstance(size, int) or not 0 <= size <= MAX_UNPACK_BYTES
+                or not isinstance(digest, str) or not _SHA_RE.fullmatch(digest)):
+            raise RuntimeError('GitHub 版本清单含无效文件')
+        expected[name] = (size, digest)
+    if 'device/system/bin/thinksmart_ota.py' not in expected:
+        raise RuntimeError('GitHub 版本清单缺少设备文件')
+    return expected
+
+
+def _verify_mirror_tree(extracted: Path, device: Path, expected: dict) -> None:
+    """Compare inert files before loading any Python or install manifest from the package."""
+    root = device.parent
+    if device.name != 'device' or root.parent != extracted or list(extracted.iterdir()) != [root]:
+        raise RuntimeError('镜像包目录不匹配')
+    remaining = expected.copy()
+    for file in root.rglob('*'):
+        if file.is_dir():
+            continue
+        item = remaining.pop(file.relative_to(root).as_posix(), None)
+        if not item or file.stat().st_size != item[0]:
+            raise RuntimeError('镜像包的文件或大小与 GitHub 不符')
+        # Git object ID for a blob, not a digest of the gzip container.
+        blob = hashlib.sha1(f'blob {item[0]}\0'.encode('ascii'))
+        with file.open('rb') as stream:
+            for block in iter(lambda: stream.read(128 * 1024), b''):
+                blob.update(block)
+        if blob.hexdigest() != item[1]:
+            raise RuntimeError('镜像包的文件内容与 GitHub 不符')
+    if remaining:
+        raise RuntimeError('镜像包缺失文件')
+
+
+def _prepare_package(url: str, commit: str, cfg: dict, stage: Path, progress) -> Path:
+    mode = cfg.get('mirror')
+    mirrors = ota.PACKAGE_MIRRORS if mode == 'auto' else ((mode,) if mode in ota.PACKAGE_MIRRORS else ())
+    if mirrors:
+        _save_state(busy=True, state='downloading', progress=25, message='正在从 GitHub 读取版本文件清单…')
+        try:
+            inventory = _release_inventory(commit, cfg)
+        except (OSError, ValueError, TypeError, RuntimeError, EOFError, zlib.error):
+            _save_state(append_log='未取得完整的 GitHub 文件清单，跳过镜像')
+            mirrors = ()
+
+    archive = stage / 'release.tar.gz'
+    unpack = stage / 'extract'
+    for via in (*mirrors, ''):
+        source = via or 'GitHub'
+        _save_state(busy=True, state='downloading', progress=25,
+                    message=f'正在从 {source} 下载更新包…', append_log=f'下载线路：{source}')
+        try:
+            # Independent budgets: neither a slow mirror nor an invalid tarball
+            # can consume the time reserved for the normal GitHub download.
+            _download_bytes(url, cfg, max_bytes=MAX_TAR_BYTES, dest_file=archive,
+                            timeout=20 if via else 25, total_timeout=120 if via else 900,
+                            progress_cb=(lambda pos, size, route=source: progress(pos, size, route)) if progress else None,
+                            via=via)
+            _save_state(busy=True, state='validating', progress=38, message='正在解压并核对更新文件…')
+            unpack.mkdir()
+            device = _safe_extract_tar(archive, unpack)
+            if via:
+                _verify_mirror_tree(unpack, device, inventory)
+                _save_state(append_log=f'镜像包已与 GitHub 核对，{len(inventory)} 个文件一致')
+            return device
+        except (OSError, ValueError, RuntimeError, EOFError, tarfile.TarError, zlib.error, http.client.HTTPException) as exc:
+            if not via:
+                raise
+            _save_state(append_log=f'{source} 下载或校验未通过（{type(exc).__name__}），切换线路')
+            archive.unlink(missing_ok=True)
+            if unpack.exists():
+                shutil.rmtree(unpack)
 
 
 def _version_key(version: str) -> tuple[int, int, int] | None:
@@ -1589,20 +1748,13 @@ def _run_apply_job(*, automatic: bool = False, expected_commit: str = '') -> int
         _check_free_space(ota.resolve_disk_path('/usr/local', _root_prefix()))
         _check_free_space(ota.ota_backups_dir())
 
-        def _on_dl_progress(dl_bytes: int, total_bytes: int) -> None:
+        def _on_dl_progress(dl_bytes: int, total_bytes: int, route: str) -> None:
             pct = 25 + min(11, int(round(11 * dl_bytes / total_bytes))) if total_bytes > 0 else 28
             mb_txt = f'{dl_bytes / (1024 * 1024):.1f} MB'
-            _save_state(busy=True, state='downloading', progress=pct, message=f'正在下载 {chk["version"]}（{mb_txt}）…')
+            _save_state(busy=True, state='downloading', progress=pct, message=f'正在从 {route} 下载 {chk["version"]}（{mb_txt}）…')
 
-        _save_state(busy=True, state='downloading', progress=25, message=f'正在下载 {chk["version"]}…', append_log=f'下载更新包: {dl_url}')
         with tempfile.TemporaryDirectory(prefix='ts-ota-', dir=str(stage_parent) if stage_parent else None) as td:
-            td_p = Path(td)
-            tar_p = td_p / 'release.tar.gz'
-            _download_bytes(dl_url, cfg, max_bytes=MAX_TAR_BYTES, dest_file=tar_p, timeout=25, total_timeout=180, progress_cb=_on_dl_progress)
-            _save_state(busy=True, state='validating', progress=38, message='正在校验更新包与代码语法…', append_log='正在解压与安全预检…')
-            extract_p = td_p / 'extract'
-            extract_p.mkdir()
-            dev_dir = _safe_extract_tar(tar_p, extract_p)
+            dev_dir = _prepare_package(dl_url, chk['commit'], cfg, Path(td), _on_dl_progress)
             if automatic and not ota.load_ota_config().get('auto_update'):
                 _save_state(busy=False, state='idle', progress=0, message='已关闭夜间自动更新')
                 return 0
@@ -1870,7 +2022,7 @@ def _launch_job(subcmd: str, arg: str) -> dict:
     _run_cmd(['systemctl', 'reset-failed', 'thinksmart-ota-job.service'], timeout=5)
     cmd = [
         'systemd-run', '--quiet', '--unit=thinksmart-ota-job', '--property=Type=oneshot',
-        '--property=TimeoutStartSec=600',
+        '--property=TimeoutStartSec=1800' if subcmd == 'run-apply' else '--property=TimeoutStartSec=600',
         f'--property=ExecStopPost=/opt/thinksmart-addons/venv/bin/python -B {script_p} recover-post job',
         '--no-block', '--', '/opt/thinksmart-addons/venv/bin/python', '-B', script_p, subcmd,
     ]
