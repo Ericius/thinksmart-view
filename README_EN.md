@@ -110,11 +110,11 @@ Switch from the screen, the web admin or the Muse app on your phone.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/muse-admin-dark.webp">
-    <img src="docs/images/muse-admin-light.webp" alt="Muse settings in the web admin: 7 permission switches and night quiet hours on a computer, three scenes and the 你好缪斯 switch on a phone" width="100%">
+    <img src="docs/images/muse-admin-light.webp" alt="The Muse page in the web admin: permission switches in groups on a computer, three scenes and the 你好缪斯 switch on a phone" width="100%">
   </picture>
 </p>
 
-- **You decide what it can do**: independent permissions, and one tap on 仅只读 (read only) lets it look without touching
+- **You decide what it can do**: independent permissions, and one tap on **只许看，不许改** (look, don't change) lets it look without touching
 - **Quiet hours**: 23:00 to 07:00 by default. Cards from the phone appear silently on a lit display; a dark display just saves them and stays asleep. Alarms and urgent messages still ring
 - **Asks before deleting**: it must check with you before removing a batch of alarms, messages and the like
 - **Storage**: on the display by default. For more space, [authorize one NAS folder](docs/USER_GUIDE_EN.md#muse-storage) under Muse 云电脑 → 家庭与文件 (Family and files). Each display is set up on its own, and Muse can read, overwrite and delete files in that folder
@@ -269,7 +269,7 @@ After the restart, open `http://<device-ip>:18091/admin/` on a phone or computer
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/web-admin-dark.webp">
-    <img src="docs/images/web-admin-light.webp" alt="Web admin: the LLM settings page on a computer and a phone" width="100%">
+    <img src="docs/images/web-admin-light.webp" alt="Settings in the web admin: on a computer, a list of settings with the LLM page beside it; on a phone, the full list first" width="100%">
   </picture>
 </p>
 

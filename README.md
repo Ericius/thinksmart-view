@@ -110,7 +110,7 @@ Muse 还能操作这块屏：在家里喊它，或者出门在外用手机 Muse 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/muse-admin-dark.webp">
-    <img src="docs/images/muse-admin-light.webp" alt="网页后台的 Muse 设置：电脑上是 7 个权限开关和夜间勿扰，手机上是三种场景和「你好缪斯」开关" width="100%">
+    <img src="docs/images/muse-admin-light.webp" alt="网页后台的 Muse 云电脑页：电脑上是分好组的权限开关，手机上是三种场景和「你好缪斯」开关" width="100%">
   </picture>
 </p>
 
@@ -269,7 +269,7 @@ sudo reboot                             # 重启后生效
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/web-admin-dark.webp">
-    <img src="docs/images/web-admin-light.webp" alt="网页后台：电脑和手机上的大模型设置页" width="100%">
+    <img src="docs/images/web-admin-light.webp" alt="网页后台的设置：电脑上左边是一列设置、右边是大模型，手机上先看到整张设置列表" width="100%">
   </picture>
 </p>
 

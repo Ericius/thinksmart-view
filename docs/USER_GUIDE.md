@@ -50,7 +50,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/web-admin-dark.webp">
-    <img src="images/web-admin-light.webp" alt="网页后台：电脑和手机上的大模型设置页" width="100%">
+    <img src="images/web-admin-light.webp" alt="网页后台的设置：电脑上左边是一列设置、右边是大模型，手机上先看到整张设置列表" width="100%">
   </picture>
 </p>
 
@@ -220,7 +220,7 @@ Chromecast 默认按住说话，YouTube 打开音乐，Netflix 打开 Muse，输
 屏幕前的人可以看到任务和知识库摘录，请只放适合家人共享的资料。手机检索摘录、简报朗读、手机推送和进度回传分别授权。「手机 Muse 也能搜」只控制 `thinksmart.family` 的搜索功能，原有 `thinksmart.storage` 文件权限仍然生效。自选资讯可以单独填写一个公开的 HTTPS 订阅源。
 ### 提醒和重试
 
-手动置顶的清单优先显示。只改名称或负责人会保留「稍后提醒」。同一时刻到期的清单每批最多提醒 5 张，其余留到下一轮。简报卡片保存失败时，系统会在原定时间起 10 分钟内重试。保存任务后若界面提示超时，留在原表单，保持内容不变重试即可。
+手动置顶的清单优先显示。只改名称或负责人时，已经点过的「15 分钟后提醒」照样有效。同一时刻到期的清单每批最多提醒 5 张，其余留到下一轮。简报卡片保存失败时，系统会在原定时间起 10 分钟内重试。保存任务后若界面提示超时，留在原表单，保持内容不变重试即可。
 
 <details>
 <summary>开发说明</summary>
@@ -276,7 +276,7 @@ Chromecast 默认按住说话，YouTube 打开音乐，Netflix 打开 Muse，输
 <details>
 <summary>开发说明</summary>
 
-使用目标设备的 `thinksmart.card`，传入 `title`、`body` 和 `popup=true`，可附 1 至 3 个带 `id`、`label`、`reply` 的 `actions`。弹窗按钮只做回复或关闭。直链填入 `attachment_url`，不能放进二维码字段 `url` 或正文。可用准确的 `attachment_bytes` 和 `attachment_sha256` 校验原件。图片可以自动命名，其他文件需在 `attachment` 指定新文件名。省略 `location` 和 `revision` 使用本屏默认工作区。原件已用 `thinksmart.storage` 保存时，仅传 `attachment` 相对路径并沿用同一次任务的 `location` 和 `revision`。`logged` 表示已收件，`popup_queued` 表示已进入弹窗队列。卡片遵循「语音播报、大喇叭与情报卡片」权限，附件需要「浏览工作区」，写入还需「管理工作区文件」。
+使用目标设备的 `thinksmart.card`，传入 `title`、`body` 和 `popup=true`，可附 1 至 3 个带 `id`、`label`、`reply` 的 `actions`。弹窗按钮只做回复或关闭。直链填入 `attachment_url`，不能放进二维码字段 `url` 或正文。可用准确的 `attachment_bytes` 和 `attachment_sha256` 校验原件。图片可以自动命名，其他文件需在 `attachment` 指定新文件名。省略 `location` 和 `revision` 使用本屏默认工作区。原件已用 `thinksmart.storage` 保存时，仅传 `attachment` 相对路径并沿用同一次任务的 `location` 和 `revision`。`logged` 表示已收件，`popup_queued` 表示已进入弹窗队列。卡片要允许「主动说话、弹卡片」，附件要允许「看文件」，写入还要允许「改文件」。
 
 </details>
 

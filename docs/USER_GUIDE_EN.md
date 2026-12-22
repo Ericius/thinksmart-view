@@ -50,7 +50,7 @@ Open `http://<device-ip>:18091/admin/` on a phone or computer. The device IP is 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/web-admin-dark.webp">
-    <img src="images/web-admin-light.webp" alt="Web admin: the LLM settings page on a computer and a phone" width="100%">
+    <img src="images/web-admin-light.webp" alt="Settings in the web admin: on a computer, a list of settings with the LLM page beside it; on a phone, the full list first" width="100%">
   </picture>
 </p>
 
