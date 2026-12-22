@@ -220,7 +220,7 @@ ISSUES = {
 # Mac 不在线就不开学习陪伴并说明原因；开着的时候断了，只说一次，Mac 回来后自动继续。
 MAC_OFFLINE_SWITCH = 'Mac 现在不在线，学习陪伴要用 Mac 看图，暂时开不了。'
 MAC_OFFLINE_PAUSE = 'Mac 现在连不上，学习陪伴先暂停看图，Mac 回来后会自动继续。'
-LOCAL_UNAVAILABLE_SWITCH = '本机离线视觉引擎未就绪，请先安装模型或切回 Mac 视觉模式。'
+LOCAL_UNAVAILABLE_SWITCH = '大屏上还没装离线看图，先在后台的系统更新里装上，或者改用家里的 Mac 看图。'
 MAC_PROBE_TIMEOUT = float(os.environ.get('STUDY_MAC_PROBE_TIMEOUT', '3.0'))
 SWITCH_PHRASES = {'on': '学习陪伴已开启，加油哦！', 'off': '学习陪伴已关闭，辛苦啦！',
                   'auto_off': '学习陪伴已经开了很久，先自动关闭啦，休息一下吧。'}

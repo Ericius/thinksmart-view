@@ -7894,7 +7894,7 @@ class QQMusicEngine:
             return dict(res, mode_only=True, message=res.get('message') or '已暂停播放') if isinstance(res, dict) else res
         if raw_clean in ('打开电台界面', '打开收音机界面', '电台界面', '收音机界面', '看看电台', '电台列表'):
             if not allow_open_ui:
-                return {'ok': False, 'open_ui_denied': True, 'error': '未开启屏幕显示权限，无法打开电台界面'}
+                return {'ok': False, 'open_ui_denied': True, 'error': '后台「Muse 云电脑 → 权限」里还没允许「调屏幕和音量」，打不开电台页面'}
             res = self.control('open_radio')
             return dict(res, mode_only=True, title='电台', source='网络电台', message=res.get('message') or '已打开电台界面')
         sleep_only_tails = {

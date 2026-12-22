@@ -38,148 +38,149 @@ except Exception:
 POLICY_FILE_ENV = 'THINKSMART_MUSE_POLICY_FILE'
 DEFAULT_POLICY_PATH = '/home/ubuntu/.config/thinksmart-client/muse_policy.json'
 
+# label 和后台「Muse 云电脑 → 权限」页上的字一样：Muse 被拦下时说的就是它，照着能找到开关
 PERMISSION_SPECS: tuple[dict[str, object], ...] = (
     {
         'id': 'storage_read',
-        'label': '浏览工作区',
+        'label': '看文件',
         'desc': '允许通过存储命令查看容量、查找与读取本机工作区及已授权的 NAS 目录',
         'default': True,
     },
     {
         'id': 'storage_write',
-        'label': '管理工作区文件',
+        'label': '改文件',
         'desc': '允许通过存储命令新建、覆盖、移动和删除工作区内的文件及子目录',
         'default': True,
     },
     {
         'id': 'notify_card',
-        'label': '语音播报、大喇叭与情报卡片',
+        'label': '主动说话、弹卡片',
         'desc': '允许 Muse 主动语音播报、大喇叭传话，以及推送带图片、工作区附件、选择按钮或二维码的卡片',
         'default': True,
     },
     {
         'id': 'alarms',
-        'label': '闹钟与定时提醒',
+        'label': '管闹钟和提醒',
         'desc': '允许 Muse 在本机查看、创建、删除或停止闹钟、倒计时与语音提醒',
         'default': True,
     },
     {
         'id': 'device_status',
-        'label': '查询设备状态',
+        'label': '看大屏状态',
         'desc': '允许 Muse 只读读取音量、亮度、屏幕休眠态、天气与当前播放状态',
         'default': True,
     },
     {
         'id': 'device_display',
-        'label': '控制屏幕与音量',
+        'label': '调屏幕和音量',
         'desc': '允许 Muse 远程调节音量、亮度、亮屏/息屏、深浅主题、屏保、切页与一键切换家庭场景模式',
         'default': True,
     },
     {
         'id': 'device_music',
-        'label': '控制音乐与助眠',
+        'label': '放歌和助眠声',
         'desc': '允许 Muse 播放/暂停/切歌、切换自然环境音与设置睡眠定时',
         'default': True,
     },
     {
         'id': 'home_read',
-        'label': '读取家庭日常摘要',
+        'label': '看课表、打卡、倒数日',
         'desc': '允许 Muse 只读查看孩子课表、吃药打卡进度、天气、闹钟与倒数日',
         'default': True,
     },
     {
         'id': 'home_write',
-        'label': '管理家庭留言、课表、打卡与倒数日',
+        'label': '改课表、打卡、留言',
         'desc': '允许 Muse 管理家庭留言板、双孩课表（调课/录课表）、吃药打卡与家庭倒数日',
         'default': True,
     },
     {
         'id': 'ops_ssh_read',
-        'label': '服务器/NAS SSH 只读巡检',
+        'label': '查看服务器',
         'desc': '允许 Muse 巡检后台已登记 VPS/NAS 的负载、磁盘、温度、Docker 与日志（不暴露私钥）',
         'default': True,
     },
     {
         'id': 'ops_ssh_exec',
-        'label': '服务器/NAS SSH 白名单动作',
+        'label': '在服务器上操作',
         'desc': '允许 Muse 在开启写权限的登记主机上重启白名单容器或执行预设运维脚本',
         'default': True,
     },
     {
         'id': 'lan_webhook',
-        'label': '局域网 HTTP / Webhook 代理',
+        'label': '访问家里别的设备',
         'desc': '允许 Muse 访问后台登记的局域网服务（Home Assistant、下载器、影音或双机联动）',
         'default': True,
     },
     {
         'id': 'photo_control',
-        'label': '电子相框控制与 NAS 同步',
+        'label': '控制电子相框',
         'desc': '允许 Muse 查询相框相册、切换展示模式与相册，并触发 NAS/WebDAV/SMB 照片同步',
         'default': True,
     },
     {
         'id': 'env_read',
-        'label': '潮汐与深度天气/AQI 读取',
+        'label': '查天气和潮汐',
         'desc': '允许 Muse 只读查询逐小时/多日天气、空气质量 AQI 与完整潮汐高低潮窗口',
         'default': True,
     },
     {
         'id': 'sys_diag',
-        'label': '本机体检与安全自愈',
+        'label': '检查和修复大屏',
         'desc': '允许 Muse 读取本机磁盘、内存、温度、服务/代理/隧道健康，并执行白名单缓存清理与插件重启',
         'default': True,
     },
     {
         'id': 'camera_vision',
-        'label': '摄像头全权限（拍照 / 连拍 / 录短视频）',
+        'label': '拍照和录像',
         'desc': '允许 Muse 在镜头盖打开时单帧拍照、多帧连拍、录制 3~15 秒短视频及查看摄像头状态',
         'default': True,
     },
     {
         'id': 'video_call',
-        'label': '远程视频聊天与通话控制',
+        'label': '叫家人视频',
         'desc': '允许 Muse 唤醒桌面并呼唤家人准备视频聊天、推送一键接通链接，以及查状态或远程挂断',
         'default': True,
     },
     {
         'id': 'mic_listen',
-        'label': '麦克风全权限（环境收音 / 声响监测 / 语音通道）',
+        'label': '听家里的声音',
         'desc': '允许 Muse 通过麦克风按需录制环境语音片段、检测室内声响与人声活动、录制带声短视频及启停语音通道',
         'default': True,
     },
     {
         'id': 'tutor_read',
-        'label': '拍照讲题记录与错题整理',
+        'label': '看讲题记录和错题',
         'desc': '允许 Muse 只读查看孩子近期拍照讲题历史、步骤记录与错题本薄弱项',
         'default': True,
     },
     {
         'id': 'monitor_read',
-        'label': '哪吒监控全量节点读取',
+        'label': '看服务器监控',
         'desc': '允许 Muse 只读查询哪吒面板全部服务器的实时 CPU、内存、延迟与月流量进度',
         'default': True,
     },
     {
         'id': 'memory_access',
-        'label': '小智对话记录与长期记忆互通',
+        'label': '看小智的聊天和记忆',
         'desc': '允许 Muse 查看小智近期聊天摘要并同步补充家庭长期备忘记忆',
         'default': True,
     },
     {
         'id': 'proxy_control',
-        'label': 'Clash / Mihomo 代理与测速',
+        'label': '切换网络代理',
         'desc': '允许 Muse 查看代理状态、测速节点延迟、切换代理分组节点与模式（不暴露代理密钥）',
         'default': True,
     },
     {
         'id': 'music_library',
-        'label': '全曲库搜索与精准点播',
+        'label': '搜歌点歌',
         'desc': '允许 Muse 搜索并点播 QQ 音乐、本机歌曲、U 盘、私有 NAS 曲库（Subsonic）与电台',
         'default': True,
     },
     {
         'id': 'sensors_read',
-        'label': '环境光 Lux 与屏幕姿态传感',
+        'label': '看光线和屏幕方向',
         'desc': '允许 Muse 只读读取桌面环境光照度、重力横竖屏姿态、温度与镜头盖开关状态',
         'default': True,
     },
@@ -523,7 +524,7 @@ def save_policy(patch: dict, path: str | Path | None = None, *, recover: bool = 
             if cur_state == 'corrupt':
                 full_perm_save = set(perm_patch.keys()) == set(DEFAULT_PERMISSIONS.keys())
                 if not recover and not full_perm_save:
-                    raise ValueError('现有 Muse 策略文件已损坏，请先在「权限与勿扰」完整保存或重置权限')
+                    raise ValueError('Muse 的权限记录坏了，先到后台「Muse 云电脑 → 权限」里点「全部允许」或「只许看，不许改」，再保存一次')
                 cur = _default_policy()
             perms = dict(cur['permissions'])  # type: ignore[arg-type]
             perms.update(perm_patch)

@@ -181,7 +181,7 @@ def _photos_plugin_enabled() -> bool:
 
 def _require_photos_plugin() -> None:
     if not _photos_plugin_enabled():
-        raise ApiError('电子相框插件未开启，请先在「插件」中启用后再操作', 409)
+        raise ApiError('「电子相框」还关着，先到「设置 → 功能开关」里打开', 409)
 INTERCOM_API = os.environ.get('ADMIN_INTERCOM_API', 'http://127.0.0.1:18091').rstrip('/')
 CLIENT_CFG = _env_path('ADMIN_CLIENT_CFG', '/home/ubuntu/.config/thinksmart-client/config.json')
 CLIENT_ALARMS_PATH = _env_path(
@@ -3682,7 +3682,7 @@ class Admin:
             raw_req['proxy_url'] = data['proxy_url'].strip()
         payload, err = _ts_ota.validate_ota_payload(raw_req)
         if err or payload is None:
-            raise ApiError(err or '无效本机视觉引擎安装请求', 400)
+            raise ApiError(err or '安装离线看图的请求不对', 400)
         _res, resp = await self._ota_aux_call(payload, timeout=25.0)
         return resp
 
@@ -8182,7 +8182,7 @@ class Admin:
             study_num_patch['engine'] = eng_raw
         study_patch = dict(study_num_patch)
         if 'vision_url' in d:
-            study_patch['vision_url'] = check_safe_url(d.get('vision_url', ''), '学习视觉接口地址', allow_empty=True)
+            study_patch['vision_url'] = check_safe_url(d.get('vision_url', ''), 'Mac 看图服务地址', allow_empty=True)
         if 'tts_url' in d:
             study_patch['tts_url'] = check_safe_url(d.get('tts_url', ''), '学习陪伴语音地址', allow_empty=True)
         if 'voice' in d:
@@ -9987,11 +9987,11 @@ class Admin:
         if kind == 'study_vision':
             scfg = read_json(STUDY_STATE / 'config.json', {})
             saved_v = scfg.get('vision_url') if isinstance(scfg, dict) else ''
-            v_url = check_safe_url(d.get('vision_url') or saved_v, '学习视觉接口地址')
+            v_url = check_safe_url(d.get('vision_url') or saved_v, 'Mac 看图服务地址')
             sec_s = str(d.get('secret') or '').strip()
             if not sec_s and not d.get('clear_secret'):
                 if d.get('vision_url') and not _same_origin_url(v_url, saved_v):
-                    raise ApiError('修改学习视觉地址后请重新填写 64 位密钥再测试')
+                    raise ApiError('换了看图服务地址，要重新填一次密钥再测试')
                 sp = STUDY_STATE / 'secret'
                 if sp.is_file() and not sp.is_symlink():
                     sec_s = sp.read_text(encoding='utf-8').strip()
@@ -9999,7 +9999,7 @@ class Admin:
                 raise ApiError('请先填写或生成 64 位端到端加密密钥')
             sec_bytes = bytes.fromhex(sec_s)
             sealed = _seal_study_envelope(sec_bytes, {'prompt': '只回复OK', 'max_tokens': 8, 'images_b64': [_TINY_STUDY_JPG_B64]})
-            await _verify_outbound_url(v_url, '学习视觉接口地址')
+            await _verify_outbound_url(v_url, 'Mac 看图服务地址')
             try:
                 async with self.sess.post(
                     v_url, json=sealed,
@@ -10026,7 +10026,7 @@ class Admin:
                     if r.status in (401, 403):
                         raise ApiError(f'两边的密钥不匹配（HTTP {r.status}），把同一把 64 位密钥填到大屏和电脑上', 502)
                     if r.status == 404:
-                        raise ApiError('学习视觉端点不存在（HTTP 404），请检查地址末尾路径（通常为 /study/v1）', 502)
+                        raise ApiError('这个地址不像看图接口（HTTP 404），末尾一般是 /study/v1', 502)
                     raise ApiError(f'看图接口报错（HTTP {r.status}）：{_redact_err(raw.decode("utf-8", errors="replace"), sec_s)[:100]}', 502)
             except ApiError:
                 raise
@@ -11480,7 +11480,7 @@ def _muse_plugin_enabled() -> bool:
 
 def _require_muse_plugin() -> None:
     if not _muse_plugin_enabled():
-        raise ApiError('Muse 插件未开启，请先在「插件」中启用后再操作', 409)
+        raise ApiError('「Muse 云电脑」还关着，先到「设置 → 功能开关」里打开', 409)
 
 
 _MUSE_WIDGET_RE = re.compile(r'\[\[hatch_widget:[\s\S]*?\]\]')
@@ -12118,7 +12118,7 @@ async def _admin_muse_family(self, request):
                 if (data.get('source'), data.get('revision')) != location:
                     raise FamilyError('知识库位置已变化，请重新读取并确认')
                 if not (_ts_muse_policy and _ts_muse_policy.is_allowed('storage_read')):
-                    raise FamilyError('请先开启浏览工作区权限')
+                    raise FamilyError('先在「权限」里允许「看文件」')
             cfg = store.configure(patch,location)
             if cfg['library']:
                 store.request_scan()

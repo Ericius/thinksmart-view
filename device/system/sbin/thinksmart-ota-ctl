@@ -1722,7 +1722,7 @@ def _run_apply_job(*, automatic: bool = False, expected_commit: str = '') -> int
                 or _is_unit_active(_MUSE_JOB_UNIT)
             )
         ) or _is_clash_sub_locked():
-            message = '正在执行依赖修复、Clash、Muse 或本机学习视觉引擎安装，已暂缓更新'
+            message = '正在执行依赖修复、Clash、Muse 或离线看图的安装，先不更新'
             _save_state(busy=False, state='idle', progress=0, message=message, append_log=message)
             return 0
         if _recover_pending(_root_prefix()):
@@ -2014,7 +2014,7 @@ def _launch_job(subcmd: str, arg: str) -> dict:
     if st_now.get('busy') or _is_job_unit_active():
         return {'ok': False, 'error': '已有正在进行的更新或回滚任务，请稍候'}
     if _is_unit_active(_DEPS_JOB_UNIT) or _is_unit_active(_CLASH_JOB_UNIT) or _is_unit_active(_STUDY_LOCAL_JOB_UNIT) or _is_unit_active(_MUSE_JOB_UNIT):
-        return {'ok': False, 'error': '当前正在执行依赖修复、Clash、Muse 或本机视觉引擎安装，请完成后再试'}
+        return {'ok': False, 'error': '当前正在执行依赖修复、Clash、Muse 或离线看图的安装，等它做完再试'}
     if _is_clash_sub_locked():
         return {'ok': False, 'error': '正在处理 Clash 订阅任务，请稍候重试'}
 
@@ -2212,7 +2212,7 @@ def handle_request(req: object) -> dict:
             return {'ok': False, 'error': '已有正在进行的系统维护任务，请完成后再卸载'}
         try:
             if ota.load_ota_state().get('busy') or (not _no_systemd() and (_is_unit_active(_STUDY_LOCAL_JOB_UNIT) or _is_job_unit_active())):
-                return {'ok': False, 'error': '系统更新或本机视觉引擎安装进行中，请完成后再卸载'}
+                return {'ok': False, 'error': '正在更新系统或安装离线看图，等它做完再卸载'}
             return deps.run_study_local_uninstall(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix())
         finally:
             _release_lock(lock_fd)
@@ -2296,7 +2296,7 @@ def handle_request(req: object) -> dict:
             subcmd='run-study-local-install',
             proxy_url=str(payload.get('proxy_url') or ''),
             force=bool(payload.get('force')),
-            start_msg='正在启动本机学习视觉引擎后台安装任务…',
+            start_msg='开始安装离线看图…',
             status_fn=lambda: deps.collect_study_local_status(state_dir=ota.ota_state_dir(), root_prefix=_root_prefix()),
         )
     if action == 'apply':

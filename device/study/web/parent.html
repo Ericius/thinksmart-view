@@ -553,7 +553,7 @@ function renderState() {
   }
   const visionSkipText = () => {
     const eng = state && state.engine;
-    if (eng === 'local' || (eng === 'hybrid' && state && state.local_ready)) return '本机离线视觉引擎暂不可用';
+    if (eng === 'local' || (eng === 'hybrid' && state && state.local_ready)) return '大屏上的离线看图暂时用不了';
     if (eng === 'cloud_hybrid') return '云端看图服务暂时连不上';
     return 'Mac 看图服务暂时连不上';
   };
@@ -587,8 +587,8 @@ $('toggle').addEventListener('click', async () => {
     useTz(j && j.tz);
     if (j && j.ok === false) {
       const eng = state && state.engine;
-      const defErr = eng === 'local' ? '暂时无法开启，请先在后台安装本机离线视觉引擎'
-        : eng === 'cloud_hybrid' ? '暂时无法开启，请确认云端大模型或本机引擎已就绪'
+      const defErr = eng === 'local' ? '暂时开不了，先在后台的「系统更新」里装好离线看图'
+        : eng === 'cloud_hybrid' ? '暂时开不了，云端大模型连不上，离线看图也没装好'
         : '暂时无法开启，请确认家里 Mac 在线';
       toast(j.error || defErr);
       busy = false; renderState(); syncPollTimer();
@@ -814,7 +814,7 @@ function renderDetail(day) {
     } else if (e.skip) {
       const eng = state && state.engine;
       const vSkip = (eng === 'local' || (eng === 'hybrid' && state && state.local_ready))
-        ? '本机离线视觉引擎暂不可用'
+        ? '大屏上的离线看图暂时用不了'
         : (eng === 'cloud_hybrid' ? '云端看图服务暂时连不上' : 'Mac 看图服务暂时连不上');
       const sk = SKIP[e.skip] || (e.skip.startsWith('vision') ? vSkip : e.skip.startsWith('camera') ? '摄像头暂时不可用' : e.skip);
       body.appendChild(el('div', 'ev', (e.manual ? '手动检查 · ' : '') + '没有检查：' + sk));

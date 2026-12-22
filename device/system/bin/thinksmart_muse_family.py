@@ -263,7 +263,7 @@ class Store:
     def request_scan(self):
         with self.db() as c:
             if not self.config(c)['library']:
-                raise FamilyError('请先在管理后台启用知识库')
+                raise FamilyError('先到后台「Muse 云电脑 → 家庭与文件」里打开「让 Muse 能搜家里的资料」')
             self.put(c, 'refresh', True)
 
     def library_info(self):

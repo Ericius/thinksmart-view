@@ -171,7 +171,7 @@ class LocalStudyEngine:
         st = local_engine_status()
         if not st['ready']:
             miss = ', '.join(st['missing_models']) if st['missing_models'] else 'mediapipe/worker'
-            raise RuntimeError(f'本机离线视觉引擎未就绪（缺少：{miss}）')
+            raise RuntimeError(f'离线看图还没装好（缺少：{miss}）')
         site_dir, models_dir = _local_dirs()
         worker_p = _worker_script()
         env = dict(os.environ)

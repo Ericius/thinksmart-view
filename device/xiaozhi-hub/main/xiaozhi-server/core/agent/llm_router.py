@@ -95,7 +95,7 @@ def model_ready(config: dict, name: str) -> bool:
     return True
 
 
-NOT_READY_REPLY = "还没配置大模型，请在电脑上打开网关后台填好 API Key。"
+NOT_READY_REPLY = "还没设置大模型。请用手机或电脑打开网页后台，在设置的大模型里填好密钥。"
 
 
 def not_ready_reply(conn: "ConnectionHandler") -> Optional[str]:

@@ -198,21 +198,21 @@ class FamilyRuntime:
             if not isinstance(action, str):
                 raise family.FamilyError('任务操作无效')
             if not self.permitted('home_read'):
-                raise PermissionError('未开启 Muse 家庭读取权限')
+                raise PermissionError('后台「Muse 云电脑 → 权限」里还没允许「看课表、打卡、倒数日」')
             if action == 'desktop':
                 if not screen:
                     raise PermissionError('桌面概览仅供本机显示')
                 return await asyncio.to_thread(self.desktop)
             if action == 'desk_note':
                 if not self.permitted('home_write') or not self.permitted('notify_card'):
-                    raise PermissionError('桌面留言需要家庭管理和卡片权限')
+                    raise PermissionError('桌面留言要在后台「Muse 云电脑 → 权限」里允许「改课表、打卡、留言」和「主动说话、弹卡片」')
                 return await asyncio.to_thread(self.desk_note, p)
             if action in ('receive', 'receipts', 'confirm_file'):
                 if not self.permitted('storage_read'):
-                    raise PermissionError('未启用工作区浏览权限')
+                    raise PermissionError('后台「Muse 云电脑 → 权限」里还没允许「看文件」')
                 if action == 'receive' and not screen:
                     if not self.permitted('storage_write') or not self.permitted('notify_card'):
-                        raise PermissionError('收件箱需要文件管理和卡片权限')
+                        raise PermissionError('收文件要在后台「Muse 云电脑 → 权限」里允许「改文件」和「主动说话、弹卡片」')
                     if self.inbox_lock.locked():
                         raise family.FamilyError('正在处理上一个文件，请稍后重试')
                     async with self.inbox_lock:
@@ -249,9 +249,9 @@ class FamilyRuntime:
                         editable=self.permitted('home_write'),
                     )
                 if p.get('mode') != 'save' and not self.permitted('home_write'):
-                    raise PermissionError('未开启家庭管理权限')
+                    raise PermissionError('后台「Muse 云电脑 → 权限」里还没允许「改课表、打卡、留言」')
                 if p.get('mode') == 'remind' and not self.permitted('notify_card'):
-                    raise PermissionError('未开启提醒卡片权限')
+                    raise PermissionError('后台「Muse 云电脑 → 权限」里还没允许「主动说话、弹卡片」')
                 row = await asyncio.to_thread(inbox.confirm, st, p, tz.local_now())
                 mode = row['state']
                 if row.get('cid'):
@@ -283,7 +283,7 @@ class FamilyRuntime:
                 }
             if action in family.MUTATIONS:
                 if not self.permitted('home_write'):
-                    raise PermissionError('未开启 Muse 家庭管理权限')
+                    raise PermissionError('后台「Muse 云电脑 → 权限」里还没允许「改课表、打卡、留言」')
                 task, changed = await asyncio.to_thread(st.change, p)
                 out = dict(task=task, changed=changed)
                 if changed and not screen and action in ('create', 'append', 'update', 'restore'):
@@ -329,12 +329,12 @@ class FamilyRuntime:
                 return dict(edition=data)
             if action in ('search', 'refresh', 'source'):
                 if not self.permitted('storage_read') or not screen and not cfg['cloud']:
-                    raise PermissionError('资料检索未授权。手机检索还需开启允许发送摘录')
+                    raise PermissionError('家里的资料还没授权：后台「Muse 云电脑 → 权限」里允许「看文件」；从手机上搜，还要打开「手机 Muse 也能搜」')
                 if not cfg['library']:
-                    raise family.FamilyError('请先在管理后台设置知识库目录')
+                    raise family.FamilyError('先到后台「Muse 云电脑 → 家庭与文件」里打开「让 Muse 能搜家里的资料」')
                 info = await self.scan(action == 'refresh')
                 if not self.permitted('storage_read'):
-                    raise PermissionError('资料权限已关闭')
+                    raise PermissionError('后台「Muse 云电脑 → 权限」里「看文件」关掉了')
                 info = {k: info[k] for k in ('count', 'at', 'partial', 'ignored') if k in info}
                 if action == 'refresh':
                     return dict(info=info)

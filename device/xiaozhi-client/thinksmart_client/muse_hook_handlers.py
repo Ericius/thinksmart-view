@@ -742,14 +742,14 @@ async def run_device_scene(
 
     if scene == 'status':
         if check_perm and not (_perm_allowed('device_display') or _perm_allowed('device_status')):
-            return web.json_response({'ok': False, 'forbidden': True, 'permission': 'device_display', 'error': '管理后台未开启 Muse 屏幕控制或状态查询权限'}, status=403)
+            return web.json_response({'ok': False, 'forbidden': True, 'permission': 'device_display', 'error': '后台「Muse 云电脑 → 权限」里还没允许「调屏幕和音量」和「看大屏状态」'}, status=403)
         snap = client._scene_snapshot() if callable(getattr(client, '_scene_snapshot', None)) else {'name': 'normal', 'quiet_remaining_s': 0, 'since': 0}
         return web.json_response({'ok': True, 'scene': snap, 'night_dnd': _eval_dnd(urgent=False)})
 
     if check_perm and not _perm_allowed('device_display'):
         lbl_fn = getattr(pol, 'permission_label', None) if pol is not None else None
         lbl = lbl_fn('device_display') if callable(lbl_fn) else 'device_display'
-        return web.json_response({'ok': False, 'forbidden': True, 'permission': 'device_display', 'error': f'管理后台未开启 Muse「{lbl}」权限'}, status=403)
+        return web.json_response({'ok': False, 'forbidden': True, 'permission': 'device_display', 'error': f'后台「Muse 云电脑 → 权限」里还没允许「{lbl}」'}, status=403)
 
     # Validate ALL parameters BEFORE acquiring lock, cancelling active timers, or mutating state
     req_vol = None
@@ -1134,7 +1134,7 @@ def register_hook_routes(
                 lbl_fn = getattr(pol, 'permission_label', None)
                 lbl = lbl_fn(perm_key) if callable(lbl_fn) else perm_key
                 return web.json_response(
-                    {'ok': False, 'forbidden': True, 'permission': perm_key, 'error': f'管理后台未开启 Muse「{lbl}」权限'},
+                    {'ok': False, 'forbidden': True, 'permission': perm_key, 'error': f'后台「Muse 云电脑 → 权限」里还没允许「{lbl}」'},
                     status=403,
                 )
         return None
@@ -2040,7 +2040,7 @@ def register_hook_routes(
             if parsed.get('disabled'):
                 return web.json_response({'ok': False, 'disabled': True, 'error': str(parsed.get('error') or '助眠睡眠插件未开启')}, status=409)
             if parsed.get('open_ui_denied'):
-                return web.json_response({'ok': False, 'forbidden': True, 'permission': 'device_display', 'error': str(parsed.get('error') or '未开启屏幕显示权限')}, status=403)
+                return web.json_response({'ok': False, 'forbidden': True, 'permission': 'device_display', 'error': str(parsed.get('error') or '后台「Muse 云电脑 → 权限」里还没允许「调屏幕和音量」')}, status=403)
             return web.json_response({'ok': False, 'error': str(parsed.get('error') or '音乐控制未成功')}, status=400)
         msg, title, artist = _summarize_music_result(action, parsed, raw_out)
         resp_obj: dict[str, object] = {'ok': True, 'action': action, 'message': msg}
@@ -3107,7 +3107,7 @@ def register_hook_routes(
         if l_err:
             return web.json_response({'ok': False, 'error': l_err}, status=400)
         if listen_after and not _perm_allowed('mic_listen'):
-            return web.json_response({'ok': False, 'forbidden': True, 'permission': 'mic_listen', 'error': '广播后自动开启麦克风聆听需要开启「麦克风全权限」开关'}, status=403)
+            return web.json_response({'ok': False, 'forbidden': True, 'permission': 'mic_listen', 'error': '广播后接着听家里的声音，要先在后台「Muse 云电脑 → 权限」里允许「听家里的声音」'}, status=403)
         who = str(body.get('who') or '').strip()[:16]
         body_clean = muse_api.clean_for_display(raw_text)[:200]
         spoken_src = f'{who}传话：{body_clean}' if who else body_clean
@@ -3589,7 +3589,7 @@ def register_hook_routes(
             if wa_err:
                 return web.json_response({'ok': False, 'error': wa_err}, status=400)
             if with_audio and not _perm_allowed('mic_listen'):
-                return web.json_response({'ok': False, 'forbidden': True, 'permission': 'mic_listen', 'error': '录制带声短视频需要开启「麦克风全权限」开关'}, status=403)
+                return web.json_response({'ok': False, 'forbidden': True, 'permission': 'mic_listen', 'error': '录有声音的视频，要先在后台「Muse 云电脑 → 权限」里允许「听家里的声音」'}, status=403)
             if b.get('duration_s') not in (None, ''):
                 try:
                     dur = max(2.0, min(15.0, float(b['duration_s'])))
@@ -3841,7 +3841,7 @@ def register_hook_routes(
         if a_err:
             return web.json_response({'ok': False, 'error': a_err}, status=400)
         if auto_listen and not _perm_allowed('mic_listen'):
-            return web.json_response({'ok': False, 'forbidden': True, 'permission': 'mic_listen', 'error': '主动发起双向语音对话（auto_listen=true）需要开启「麦克风全权限」开关'}, status=403)
+            return web.json_response({'ok': False, 'forbidden': True, 'permission': 'mic_listen', 'error': '主动打开语音对话（auto_listen=true），要先在后台「Muse 云电脑 → 权限」里允许「听家里的声音」'}, status=403)
         chime, c_err = _opt_bool_strict(b, 'chime', True)
         if c_err:
             return web.json_response({'ok': False, 'error': c_err}, status=400)
@@ -4125,7 +4125,7 @@ def register_hook_routes(
                 return web.json_response({'ok': False, 'disabled': True, 'error': str((pj or {}).get('error') or '助眠睡眠插件未开启')}, status=409)
             if isinstance(pj, dict) and pj.get('open_ui_denied'):
                 if open_ui_denied:
-                    return web.json_response({'ok': False, 'forbidden': True, 'permission': 'device_display', 'open_ui_denied': True, 'error': str(pj.get('error') or '未开启屏幕显示权限，无法打开电台界面')}, status=403)
+                    return web.json_response({'ok': False, 'forbidden': True, 'permission': 'device_display', 'open_ui_denied': True, 'error': str(pj.get('error') or '后台「Muse 云电脑 → 权限」里还没允许「调屏幕和音量」，打不开电台页面')}, status=403)
                 return web.json_response({'ok': False, 'open_ui_denied': True, 'error': '需指定 open_ui=true 才可打开电台界面'}, status=400)
             if st_p != 200 or not isinstance(pj, dict) or not pj.get('ok'):
                 return web.json_response({'ok': False, 'error': str((pj or {}).get('error') or (pj or {}).get('text') or f'未找到可播放的「{q}」')}, status=502)
@@ -4435,7 +4435,7 @@ async def execute_card_action(
             if kind in ('ssh_restart', 'ssh_script'):
                 allow_w = bool(pol.is_allowed('ops_ssh_exec')) if (pol is not None and callable(getattr(pol, 'is_allowed', None))) else False
                 if not allow_w:
-                    ok_exec, fail_status, fail_retryable, exec_msg = False, 403, False, '未开启 SSH 白名单写动作权限（ops_ssh_exec）'
+                    ok_exec, fail_status, fail_retryable, exec_msg = False, 403, False, '后台「Muse 云电脑 → 权限」里还没允许「在服务器上操作」（ops_ssh_exec）'
                     fail_extra = {'forbidden': True, 'permission': 'ops_ssh_exec'}
                 elif ops_mod is None:
                     ok_exec, fail_status, exec_msg = False, 503, 'SSH 运维模块未就绪'
@@ -4456,7 +4456,7 @@ async def execute_card_action(
             elif kind == 'photo_sync':
                 allow_p = bool(pol.is_allowed('photo_control')) if (pol is not None and callable(getattr(pol, 'is_allowed', None))) else False
                 if not allow_p:
-                    ok_exec, fail_status, fail_retryable, exec_msg = False, 403, False, '未开启相框控制权限（photo_control）'
+                    ok_exec, fail_status, fail_retryable, exec_msg = False, 403, False, '后台「Muse 云电脑 → 权限」里还没允许「控制电子相框」（photo_control）'
                     fail_extra = {'forbidden': True, 'permission': 'photo_control'}
                 else:
                     try:
@@ -4482,7 +4482,7 @@ async def execute_card_action(
             elif kind == 'sys_remediate':
                 allow_d = bool(pol.is_allowed('sys_diag')) if (pol is not None and callable(getattr(pol, 'is_allowed', None))) else False
                 if not allow_d:
-                    ok_exec, fail_status, fail_retryable, exec_msg = False, 403, False, '未开启本机体检自愈权限（sys_diag）'
+                    ok_exec, fail_status, fail_retryable, exec_msg = False, 403, False, '后台「Muse 云电脑 → 权限」里还没允许「检查和修复大屏」（sys_diag）'
                     fail_extra = {'forbidden': True, 'permission': 'sys_diag'}
                 elif ops_mod is None:
                     ok_exec, fail_status, exec_msg = False, 503, '本机体检模块未就绪'

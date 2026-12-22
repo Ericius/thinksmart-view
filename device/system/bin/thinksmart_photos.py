@@ -3041,7 +3041,7 @@ def mutate_album(action: str, *, album_id: str = '', name: str = '', home_state:
             if aid == 'default':
                 raise PhotoError('默认「家庭相册」不能删除')
             if aid == IMMICH_ALBUM:
-                raise PhotoError('要去掉 Immich 相册，请到「Immich 相册」页点「停止跟随」')
+                raise PhotoError('要去掉 Immich 相册，请到「Immich」那一页点「不再跟随」')
             before = len(data['albums'])
             data['albums'] = [a for a in data['albums'] if a['id'] != aid]
             if len(data['albums']) == before:
@@ -3759,13 +3759,13 @@ def _format_scan_hints(
         hints.append(f'跳过 {over_skip} 张超过 {MAX_RAW_UPLOAD_BYTES // (1024 * 1024)} MB 的超大原图')
     depth_skip = int(stats.get('depth_skipped_dirs') or 0)
     if depth_skip > 0:
-        hints.append(f'有 {depth_skip} 个超过 {max_depth} 层的更深子目录未扫描，建议将「照片目录路径」指向更具体的相册目录')
+        hints.append(f'有 {depth_skip} 个超过 {max_depth} 层的更深子目录未扫描，把「照片文件夹」指到更里面的一层就能扫到')
     if stats.get('dir_cap_hit'):
         hints.append(f'已达单次最多扫描 {max_dirs} 个目录上限，部分较旧目录未扫描（已优先扫描最新年份/子目录）')
     if stats.get('time_cap_hit'):
-        hints.append(f'目录扫描超过 {int(timeout_sec)} 秒上限，部分目录未扫描，建议缩小「照片目录路径」范围')
+        hints.append(f'目录扫描超过 {int(timeout_sec)} 秒上限，部分目录未扫描，把「照片文件夹」选小一点就能扫完')
     if stats.get('item_cap_hit'):
-        hints.append(f'已达「最多纳管张数」（{max_items} 张）上限，仍有更多照片未收录，可按需调大上限')
+        hints.append(f'已经放满「最多放多少张」（{max_items} 张），还有照片没放进来，想多放就把它调大')
     dir_err = int(stats.get('dir_errors') or 0)
     if stats.get('error_abort'):
         hints.append(f'因连续遇到多次目录读取失败（共 {dir_err} 个），已提前停止后续扫描，请检查 NAS 网络或目录权限')

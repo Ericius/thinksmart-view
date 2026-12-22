@@ -1644,7 +1644,7 @@ async def run_ssh_action(
     ops = load_ops(path)
     if act in ('list_hosts', 'list'):
         if not allow_read and not allow_exec:
-            return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_read', 'error': '未开启 SSH 巡检权限'}
+            return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_read', 'error': '后台「Muse 云电脑 → 权限」里还没允许「查看服务器」（ops_ssh_read）'}
         snap = public_ops_snapshot(path=path, kdir=kdir, include_audit=False)
         return 200, {'ok': True, 'action': 'list_hosts', 'hosts': snap['ssh_hosts'], 'count': len(snap['ssh_hosts'])}  # type: ignore[arg-type]
 
@@ -1662,7 +1662,7 @@ async def run_ssh_action(
 
     if act == 'inspect':
         if not allow_read:
-            return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_read', 'error': '未开启 SSH 只读巡检权限'}
+            return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_read', 'error': '后台「Muse 云电脑 → 权限」里还没允许「查看服务器」（ops_ssh_read）'}
         ok, rc, out_s, err_s = await _exec_ssh_proc(h, _INSPECT_REMOTE_CMD, timeout_s=timeout_s, kdir=kdir)
         parsed = parse_inspect_output(out_s) if ok else {}
         append_audit('ssh', hid, 'inspect', ok, f'rc={rc}', err_s or str(parsed.get('load') or ''), path=audit_file)
@@ -1672,7 +1672,7 @@ async def run_ssh_action(
 
     if act == 'docker_logs':
         if not allow_read:
-            return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_read', 'error': '未开启 SSH 只读巡检权限'}
+            return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_read', 'error': '后台「Muse 云电脑 → 权限」里还没允许「查看服务器」（ops_ssh_read）'}
         cname = str(params.get('container') or '').strip()
         if not cname or not _CONTAINER_RE.match(cname):
             return 400, {'ok': False, 'error': 'container 名称无效'}
@@ -1687,7 +1687,7 @@ async def run_ssh_action(
 
     if act == 'docker_restart':
         if not allow_exec:
-            return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_exec', 'error': '未开启 SSH 白名单动作权限（ops_ssh_exec）'}
+            return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_exec', 'error': '后台「Muse 云电脑 → 权限」里还没允许「在服务器上操作」（ops_ssh_exec）'}
         if not h.get('allow_write'):
             return 403, {'ok': False, 'error': f'主机「{h.get("name")}」当前仅允许只读巡检，未开启写操作'}
         cname = str(params.get('container') or '').strip()
@@ -1707,7 +1707,7 @@ async def run_ssh_action(
 
     if act == 'run_script':
         if not allow_exec:
-            return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_exec', 'error': '未开启 SSH 白名单动作权限（ops_ssh_exec）'}
+            return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_exec', 'error': '后台「Muse 云电脑 → 权限」里还没允许「在服务器上操作」（ops_ssh_exec）'}
         if not h.get('allow_write'):
             return 403, {'ok': False, 'error': f'主机「{h.get("name")}」当前仅允许只读巡检，未开启写操作'}
         sname = str(params.get('script') or '').strip()
@@ -1737,13 +1737,13 @@ async def run_ssh_action(
         exec_cmd = cmd
         if ro_ok:
             if not allow_read:
-                return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_read', 'error': '未开启 SSH 只读巡检权限'}
+                return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_read', 'error': '后台「Muse 云电脑 → 权限」里还没允许「查看服务器」（ops_ssh_read）'}
             if not h.get('allow_custom_ro', True) and not (allow_exec and h.get('allow_write') and h.get('allow_free_exec')):
                 return 403, {'ok': False, 'error': f'主机「{h.get("name")}」未开启自定义只读命令'}
             exec_cmd = shlex.join(shlex.split(cmd))
         else:
             if not allow_exec:
-                return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_exec', 'error': f'非只读命令需要开启 ops_ssh_exec 权限（原因：{ro_why}）'}
+                return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_exec', 'error': f'这条命令会改东西，后台「Muse 云电脑 → 权限」里还没允许「在服务器上操作」（ops_ssh_exec，原因：{ro_why}）'}
             if not (h.get('allow_write') and h.get('allow_free_exec')):
                 return 403, {'ok': False, 'error': f'主机「{h.get("name")}」未开启自由命令模式，仅允许只读命令或白名单容器/脚本（原因：{ro_why}）'}
         ok, rc, out_s, err_s = await _exec_ssh_proc(h, exec_cmd, timeout_s=timeout_s, kdir=kdir)
@@ -1808,7 +1808,7 @@ async def run_lan_request(
     audit_file: str | Path | None = None,
 ) -> tuple[int, dict[str, object]]:
     if not allow_lan:
-        return 403, {'ok': False, 'error': '未开启局域网白名单代理权限（lan_webhook）'}
+        return 403, {'ok': False, 'error': '后台「Muse 云电脑 → 权限」里还没允许「访问家里别的设备」（lan_webhook）'}
     act = str(params.get('action') or 'request').strip().lower()
     ops = load_ops(path)
     if act in ('list', 'list_rules'):

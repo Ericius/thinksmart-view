@@ -246,7 +246,7 @@ def read_files(cfg, known):
 
 def check_binding(store, cfg):
     if not cfg['library']:
-        raise FamilyError('请先在管理后台选择知识库子目录')
+        raise FamilyError('先到后台「Muse 云电脑 → 家庭与文件」里打开「让 Muse 能搜家里的资料」，选好文件夹')
     if binding(cfg['library_mode']) != source_key(cfg)[1:3]:
         reconcile(store)
         raise FamilyError('知识库位置已变化，请刷新后重新检索')

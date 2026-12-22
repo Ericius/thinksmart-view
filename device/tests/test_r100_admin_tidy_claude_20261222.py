@@ -9,6 +9,7 @@
 
 全部用临时目录和假服务。路径可用 ADMIN_PY / ADMIN_HTML 换成暂存副本。
 """
+import importlib.util
 import json
 import os
 import re
@@ -363,6 +364,36 @@ class PageTests(unittest.TestCase):
         self.assertIn("function setSel(id, v, name) {", self.js)
         for i in ('ttsEdgeVoice', 'ttsOaFormat', 'asrSherpaModel', 'asrDbRes'):
             self.assertIn(f"setSel('{i}',", self.js)
+
+
+class PointersTest(unittest.TestCase):
+    """别处的提示说「到后台某某页打开某某开关」，照着要找得到"""
+    def setUp(self):
+        self.html = ADMIN_HTML.read_text(encoding='utf-8')
+        self.perms = {i: t for t, i in re.findall(r'<label class="sw-row"><span>([^<]+)(?:<small>[^<]*</small>)?</span><input class="sw" type="checkbox" id="musePerm_(\w+)"', self.html)}
+
+    def test_muse_refusals_use_the_names_on_the_page(self):
+        f = next(x for x in (DEV / 'system' / 'bin' / 'thinksmart_muse_policy.py', Path('/usr/local/bin/thinksmart_muse_policy.py')) if x.is_file())
+        spec = importlib.util.spec_from_file_location('r100_muse_policy', f); pol = importlib.util.module_from_spec(spec); spec.loader.exec_module(pol)
+        self.assertEqual({k: pol.permission_label(k) for k in pol.PERMISSION_IDS}, self.perms)
+
+    @unittest.skipUnless((DEV / 'admin' / 'thinksmart-admin.py').is_file(), '只在仓库里查')
+    def test_every_pointer_leads_to_a_page_and_a_switch(self):
+        tabs = set(re.findall(r'data-msub="\w+"[^>]*>([^<]+)<', self.html)) | {'接入设置'}
+        gone = ('权限与勿扰', '连接与配对', '消息与记录', '总览与场景', '天气与搜索', '「学习视觉」', '「维护与更新', '「环境体检」', '浏览工作区', '管理工作区文件', '麦克风全权限', '本机学习视觉引擎', '网关后台')
+        seen = 0
+        for f in sorted(DEV.rglob('*')):
+            if f.suffix not in ('.py', '.js', '.html') and f.parent.name not in ('sbin', 'bin') or not f.is_file() or {'tests', 'vendor', 'node_modules'} & set(f.relative_to(DEV).parts): continue
+            try: lines = f.read_text(encoding='utf-8').splitlines()
+            except UnicodeDecodeError: continue
+            for n, line in enumerate(lines, 1):
+                if line.lstrip().startswith(('#', '//', '/*', '*', '<!--')): continue
+                where = f'{f.relative_to(DEV)}:{n}'
+                for t in re.findall(r'「Muse 云电脑 → ([^」]+)」', line): self.assertIn(t, tabs, where); seen += 1
+                for q in re.findall(r'「Muse 云电脑 → 权限」里?(?:还没)?允许((?:「[^」]+」和?)+)', line):
+                    for t in re.findall(r'「([^」]+)」', q): self.assertTrue(t in self.perms.values() or t == '{lbl}', f'{where} {t}')
+                for w in gone: self.assertNotIn(w, line.split('  # ')[0], where)
+        self.assertGreater(seen, 20)
 
 
 if __name__ == '__main__':
