@@ -67,9 +67,9 @@ By default the web admin opens only from your home network, and access from outs
 
 - **平时用** (everyday photo questions): a model that understands images, such as `qwen-vl-max`, `qwen-vl-plus`, `glm-4v-flash` or `gpt-4o`
 - **难题用** (hard problems): for example `deepseek-reasoner` or `qwen3-max`
-- **兜底备份** (takes over when the other two fail): preferably from another provider
+- **前两个不通时用** (takes over when the other two fail): preferably from another provider
 
-For a local or slower model, increase the waiting times under **高级超时设置** (advanced time limits) in the same place.
+All three can stay empty: the tutor then follows the model Xiaozhi uses. For a local or slower model, choose a longer time under **拍题后最多等多久** (longest wait) in the same place.
 
 ## Settings on the screen
 
@@ -140,7 +140,7 @@ The Xiaomi Bluetooth Remote **2 Pro (RC003)** has been tested on the display. Th
 
 **测试按键** pauses button actions for 15 seconds. Regular buttons can have double and long presses. Keys without extra gestures respond immediately. Configuring a double press adds a 290 ms wait to single presses on that button. Long presses trigger after about 580 ms. The voice key has dedicated recording controls.
 
-Chromecast defaults to hold-to-talk. YouTube opens Music, Netflix opens Muse and Input opens Settings. On compatible firmware, choose **点击开关** to try toggle recording. Tap and release, wait for **正在录音**, then speak. Tap again to finish. Tapping during startup cancels recording. Recording ends automatically after about 19 seconds. Switch back to hold-to-talk if audio fails or cuts out.
+Chromecast defaults to hold-to-talk. YouTube opens Music, Netflix opens Muse and Input opens Settings. On compatible firmware, choose **按一下开始（试用）** (press once to start, experimental) to try toggle recording. Tap and release, wait for **正在录音**, then speak. Tap again to finish. Tapping during startup cancels recording. Recording ends automatically after about 19 seconds. Switch back to hold-to-talk if audio fails or cuts out.
 
 Recording is blocked during calls and when the hardware microphone is off. If a press records nothing, the display says why, such as a press that was too short, a microphone that is off or a call in progress. The plugin uses your configured speech service and does not save recordings. If disconnected, wake the remote with an arrow key and choose **重新连接**. Redact Bluetooth addresses, pairing data and settings from issue reports.
 
@@ -327,15 +327,15 @@ On each display, open **设置 → 系统更新** (Settings → Updates) in the 
 
 End any Muse call first. The display builds and checks a separate environment, then briefly stops a running Muse service. If the new local service fails its startup check, the display attempts to restore the previous SDK. Pairing, SDK token, proxy settings, workspace files and NAS access stay in place. An inactive service stays inactive. A temporary cloud outage lets the new SDK keep retrying.
 
-**连接诊断** (connection diagnostics) shows when the current connection or outage began and recent events since the service started. The SDK reconnects automatically. HTTP 502, 503 or 504 can indicate a sleeping or unreachable cloud instance. The SDK attempts a wake subject to Meta’s retry limits. **网络未通** means the display cannot reach Muse’s servers, so check your network and proxy. The Muse page on the display also says whether the cloud is asleep, the network is down or pairing is missing. If **云端拒绝唤醒** appears, opening the Muse phone app may wake the instance. A refused wake alone does not require pairing again. The event history excludes tokens, chat content and NAS credentials.
+**最近的连接记录** (recent connections) shows when the current connection or outage began and recent events since the service started. The SDK reconnects automatically. HTTP 502, 503 or 504 can indicate a sleeping or unreachable cloud instance. The SDK attempts a wake subject to Meta’s retry limits. **网络不通** means the display cannot reach Muse’s servers, so check your network and proxy. The Muse page on the display also says whether the cloud is asleep, the network is down or pairing is missing. If it says **云端可能在休眠** (the cloud may be asleep), open the Muse phone app to wake it. You do not need to pair again. The event history excludes tokens, chat content and NAS credentials.
 
 ## Updates, backups and a new device
 
 - **Updates**: **设置 → 系统 → 检查更新** (Settings → System → Check for updates). With automatic updates on, the device updates itself at 03:30 when nobody is using it
 - **Download mirrors** are off by default. In Settings → System, turn on 国内镜像加速 to try gh-proxy.org and then ghproxy.net. You can also select one mirror in the web admin under **设置 → 系统更新 → 更新设置** (Update settings). Third parties serve only the public archive. The device still needs GitHub for release metadata and checks each file against the GitHub tree. If the tree is unavailable, downloads fail or verification fails, the device falls back to GitHub.
 - **Backups**: export them in the web admin under **设置 → 重启与备份** (Settings → Restart and backup)
-  - **脱敏配置包** (sanitized): no keys or logins, fine for sharing or archiving
-  - **完整迁移备份** (full): all settings, keys and chat history, for moving to a new device; keep it private
+  - **导出不含密钥的** (without keys): no keys or logins, fine for sharing or archiving
+  - **导出完整备份** (full backup): all settings, keys and chat history, for moving to a new device; keep it private
 - **New device**: upload the backup in its web admin to restore everything. To restore during the installation, see the [full installation guide](INSTALL_EN.md#offline-installer-and-moving-to-a-new-device)
 
 ## Optional: Mac companion

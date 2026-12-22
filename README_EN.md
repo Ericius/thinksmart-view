@@ -117,7 +117,7 @@ Switch from the screen, the web admin or the Muse app on your phone.
 - **You decide what it can do**: independent permissions, and one tap on 仅只读 (read only) lets it look without touching
 - **Quiet hours**: 23:00 to 07:00 by default. Cards from the phone appear silently on a lit display; a dark display just saves them and stays asleep. Alarms and urgent messages still ring
 - **Asks before deleting**: it must check with you before removing a batch of alarms, messages and the like
-- **Storage**: on the display by default. For more space, [authorize one NAS folder](docs/USER_GUIDE_EN.md#muse-storage) under Muse → 存储空间 (Storage). Each display is set up on its own, and Muse can read, overwrite and delete files in that folder
+- **Storage**: on the display by default. For more space, [authorize one NAS folder](docs/USER_GUIDE_EN.md#muse-storage) under Muse 云电脑 → 家庭与文件 (Family and files). Each display is set up on its own, and Muse can read, overwrite and delete files in that folder
 
 ### Turn a notice into a checklist
 
@@ -137,7 +137,7 @@ Upgrades keep Muse's pairing and storage settings. If it won't connect, check th
 3. Create an SDK token on the [Muse website](https://gadgets.muse.ai/settings/sdk-tokens), paste and save it, then tap 开启蓝牙配对 (start Bluetooth pairing)
 4. In the Muse app on your phone, turn on **Allow community devices** under **Settings → Devices → Developer mode**, then use **Add Device** to add 「MuseGadget」
 
-When the admin shows 已连上 Muse 云电脑 (connected), you are done. To use "你好缪斯", switch it on under 总览与场景 (Overview and scenes); it does not take a custom wake word slot.
+When 状态 (Status) shows 已连上 (connected), you are done. To use "你好缪斯", switch it on on the same page; it does not take a custom wake word slot.
 
 <sub>Muse is a Meta service and needs your own Muse account. This project connects through Muse's official Gadget SDK and is not affiliated with Meta.</sub>
 

@@ -1663,12 +1663,12 @@ def clash_body_ok(method: str, tail: str, body: bytes) -> bool:
 
 
 # ============================== 接口与模型配置辅助 ==============================
-# 2026-11 最新各厂商主力模型与本机网关实测可用模型预设（支持一键点选，也可点「拉取接口可用模型」实时读取）
+# 各家常用的模型，点一下就填上；接口里到底有哪些，点「拉取可用模型」现查
 LLM_VENDORS = (
     {'id': 'deepseek', 'label': 'DeepSeek', 'entry': 'DeepSeekLLM', 'base_url': 'https://api.deepseek.com',
-     'models': ['deepseek-v4.1-flash-sg', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-chat', 'deepseek-reasoner', 'workbuddy-ai/deepseek-v4.1-flash-sg']},
+     'models': ['deepseek-v4.1-flash-sg', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-chat', 'deepseek-reasoner']},
     {'id': 'openai', 'label': 'OpenAI 或兼容接口', 'entry': 'OpenAILLM', 'base_url': 'https://api.openai.com/v1',
-     'models': ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-luna', 'codex/gpt-6.2-sol', 'codex/gpt-6.1-terra', 'codex/gpt-6.1-sol']},
+     'models': ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-luna']},
     {'id': 'claude', 'label': 'Claude', 'entry': 'ClaudeAPI', 'base_url': 'https://api.anthropic.com/v1/',
      'models': ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-fable-5-2']},
     {'id': 'gemini', 'label': 'Gemini', 'entry': 'GeminiAPI', 'base_url': 'https://generativelanguage.googleapis.com/v1beta/openai/',
@@ -1684,7 +1684,7 @@ LLM_VENDORS = (
     {'id': 'grok', 'label': 'xAI Grok', 'entry': 'GrokLLM', 'base_url': 'https://api.x.ai/v1',
      'models': ['grok-4.20', 'grok-4-fast', 'grok-4', 'grok-3-mini']},
     {'id': 'custom', 'label': '自定义接口', 'entry': 'CustomOpenAILLM', 'base_url': '',
-     'models': ['group/fastest-first'], 'hint': '填任意 OpenAI 格式的接口，比如中转站，或家里电脑上的 Ollama（http://192.168.x.x:11434/v1）'},
+     'models': [], 'hint': '填任意 OpenAI 格式的接口，比如中转站，或家里电脑上的 Ollama（http://192.168.x.x:11434/v1）'},
 )
 VENDOR_BY_ID = {v['id']: v for v in LLM_VENDORS}
 VENDOR_BY_ENTRY = {v['entry']: v for v in LLM_VENDORS}
@@ -1730,8 +1730,7 @@ def _resolve_init_ops(ops: list[dict], merged: dict) -> list[dict]:
 
 TUTOR_MODEL_PRESETS = (
     'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.2-astra',
-    'deepseek-v4.1-flash-sg', 'codex/gpt-6.1-terra', 'codex/gpt-6.2-sol',
-    'codex/gpt-6.1-sol', 'workbuddy-ai/deepseek-v4.1-flash-sg', 'group/fastest-first',
+    'deepseek-v4.1-flash-sg',
 )
 WAKE_PRESETS = (
     {'raw': 'n ǐ h ǎo x iǎo zh ì @你好小智', 'label': '你好小智（默认推荐）'},
@@ -1768,6 +1767,11 @@ SHERPA_LOCAL_MODELS = (
     {'dir': 'models/SenseVoiceSmall', 'type': 'sense_voice', 'label': 'SenseVoiceSmall 多语种（中英日韩粤）'},
 )
 SHERPA_MODEL_BY_DIR = {m['dir']: m for m in SHERPA_LOCAL_MODELS}
+SHERPA_MODEL_FILES = {   # 和小智 sherpa_onnx_local.py 要找的文件一致
+    'transducer': ('encoder*.onnx', 'decoder*.onnx', 'joiner*.onnx', 'tokens.txt'),
+    'sense_voice': ('model.int8.onnx', 'tokens.txt'),
+    'paraformer': ('model.int8.onnx', 'tokens.txt'),
+}
 
 EDGE_VOICES = (
     {'value': 'zh-CN-XiaoxiaoNeural', 'name': '晓晓 · 温暖女声（普通话）'},
@@ -5265,20 +5269,50 @@ class Admin:
 
     @staticmethod
     def _resolve_sherpa_dir(shp_a: dict) -> tuple[str, Path]:
-        cands = []
-        if shp_a.get('model_dir'):
-            cands.append(str(shp_a.get('model_dir')))
-        cands.extend([
-            'models/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03',
-            'models/SenseVoiceSmall',
-            'models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
-        ])
-        for rel in cands:
-            p = Path(rel) if os.path.isabs(rel) else (HUB_DIR / rel)
-            if p.is_dir():
-                return rel, p
-        first = cands[0]
-        return first, (Path(first) if os.path.isabs(first) else (HUB_DIR / first))
+        """小智用的是哪个模型文件夹：写了就是它（没装也照实说，不拿别的顶替）；没写才找装好的"""
+        at = lambda rel: Path(rel) if os.path.isabs(rel) else (HUB_DIR / rel)
+        rel = str(shp_a.get('model_dir') or '').strip()
+        if not rel:
+            cands = ([m['dir'] for m in SHERPA_LOCAL_MODELS]
+                     + ['models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17'])
+            rel = next((c for c in cands if Admin._sherpa_ready(at(c))), cands[0])
+        return rel, at(rel)
+
+    def _sherpa_missing(self, shc: dict) -> bool:
+        """正要换成本机离线识别，可模型没装：换过去小智就听不见了。本来就在用的不拦（可能正在补装）"""
+        merged, _custom = load_hub_configs()
+        sel = merged.get('selected_module') if isinstance(merged.get('selected_module'), dict) else {}
+        if str(sel.get('ASR') or 'SherpaXASR') == 'SherpaXASR':
+            return False
+        shp = (merged.get('ASR') or {}).get('SherpaXASR')
+        shp = shp if isinstance(shp, dict) else {}
+        known = SHERPA_MODEL_BY_DIR.get(str(shc.get('model_dir') or '').strip())
+        if known:
+            shp = {'model_dir': known['dir'], 'model_type': known['type']}
+        return not self._sherpa_ready(self._resolve_sherpa_dir(shp)[1], str(shp.get('model_type') or ''))
+
+    @staticmethod
+    def _sherpa_ready(p: Path, mtype: str = '') -> bool:
+        """模型装好了没有：光有文件夹不算（小智自带一个空壳 SenseVoiceSmall），要用的文件都在才算"""
+        if not mtype:
+            low = p.name.lower()
+            mtype = 'transducer' if 'transducer' in low or 'zipformer' in low else 'sense_voice'
+        try:
+            return p.is_dir() and all(any(p.glob(n)) for n in SHERPA_MODEL_FILES.get(mtype, ('*.onnx',)))
+        except OSError:
+            return False
+
+    @staticmethod
+    def _tutor_follow_models(merged: dict) -> dict:
+        """讲题没单独填模型时用的（和 thinksmart-tutor 的规则一致）：跟着小智现在的模型走"""
+        llms = merged.get('LLM') if isinstance(merged.get('LLM'), dict) else {}
+        sel = merged.get('selected_module') if isinstance(merged.get('selected_module'), dict) else {}
+
+        def name(entry):
+            m = clean_text_val((llms.get(entry) or {}).get('model_name')) if isinstance(llms.get(entry), dict) else ''
+            return '' if 'gemini' in m.lower() else m
+        cur, ds = name(str(sel.get('LLM') or 'DeepSeekLLM')), name('DeepSeekLLM')
+        return {'fast': cur or 'gpt-6.1-terra', 'deep': cur or 'gpt-6.1-sol', 'backup': ds or cur or 'deepseek-v4.1-flash-sg'}
 
     def _read_settings_sync(self) -> dict:
         with self.cfg_lock:
@@ -5351,7 +5385,7 @@ class Admin:
             cn_models = _normalize_call_models(cn_cfg.get('models'))
             call_names_out = {
                 'enabled': bool(cn_cfg.get('enabled', True)),
-                'reply': str(cn_cfg.get('reply') or '我在，请说')[:40],
+                'reply': str(cn_cfg.get('reply') or '我在')[:40],
                 'models': cn_models,
                 'models_text': _format_call_models_text(cn_models),
                 'preset_text': _format_call_models_text(dict(CALL_NAME_PRESETS)),
@@ -5377,10 +5411,8 @@ class Admin:
             if not isinstance(tutor_prefs, dict):
                 tutor_prefs = {}
             tm = tutor_prefs.get('tutor_models') if isinstance(tutor_prefs.get('tutor_models'), dict) else {}
-            ds_ent = llms.get('DeepSeekLLM') if isinstance(llms.get('DeepSeekLLM'), dict) else {}
-            sel_ent = llms.get(sel_llm) if (sel_llm and isinstance(llms.get(sel_llm), dict)) else {}
-            xz_cur_mod = clean_text_val(sel_ent.get('model_name'))
-            ds_mod = clean_text_val(ds_ent.get('model_name')) or xz_cur_mod or 'deepseek-v4.1-flash-sg'
+            tut_follow = self._tutor_follow_models(merged)
+            tut_own = {k: str(tm.get(k) or '').strip() for k in ('fast', 'deep', 'backup')}
             try:
                 t_rot = int(tutor_prefs.get('cam_rotate') or 0)
             except (TypeError, ValueError):
@@ -5441,9 +5473,11 @@ class Admin:
                 'call_names': call_names_out,
                 'prompt': str(merged.get('prompt') or ''),
                 'tutor': {
-                    'fast_model': str(tm.get('fast') or xz_cur_mod or 'gpt-6.1-terra'),
-                    'deep_model': str(tm.get('deep') or xz_cur_mod or 'gpt-6.1-sol'),
-                    'backup_model': str(tm.get('backup') or ds_mod),
+                    'fast_model': tut_own['fast'] or tut_follow['fast'],
+                    'deep_model': tut_own['deep'] or tut_follow['deep'],
+                    'backup_model': tut_own['backup'] or tut_follow['backup'],
+                    'own_models': tut_own,
+                    'follow_models': tut_follow,
                     'mobile_entry_url': str(tutor_prefs.get('mobile_entry_url') or ''),
                     'cam_rotate': t_rot,
                     'cam_zoom': t_zoom,
@@ -5590,7 +5624,7 @@ class Admin:
                 shp_hw_score = 1.5
             shp_mtype = str(shp_a.get('model_type') or ('transducer' if 'transducer' in shp_dir_rel.lower() or 'zipformer' in shp_dir_rel.lower() else 'sense_voice'))
             shp_models_out = [
-                {**m, 'installed': (HUB_DIR / m['dir']).is_dir()}
+                {**m, 'installed': self._sherpa_ready(HUB_DIR / m['dir'], m['type'])}
                 for m in SHERPA_LOCAL_MODELS
             ]
             kws_paths = _int_or(ccfg.get('kws_paths'), 8, 4, 16)
@@ -5643,7 +5677,7 @@ class Admin:
                 },
                 'asr': {
                     'selected': sel_asr,
-                    'sherpa_ready': shp_dir_p.is_dir(),
+                    'sherpa_ready': self._sherpa_ready(shp_dir_p, shp_mtype),
                     'doubao_resources': list(DOUBAO_ASR_RESOURCES),
                     'mac': {
                         'base_url': clean_text_val(mac_a.get('base_url')),
@@ -5953,17 +5987,19 @@ class Admin:
             act_v = next((v for v in vendor_list if v['entry'] == sel_llm), None)
             llm_lbl = f"{act_v['label']} · {act_v['model'] or '未填模型'}" if act_v else sel_llm
             llm_ok = bool(act_v and act_v['configured'])
-            tts_map = {
-                'IndexStreamTTS': '克隆流式 · IndexStream',
-                'EdgeTTS': f"本机内置 · EdgeTTS ({voice_out['tts']['edge']['voice'].replace('zh-CN-', '').replace('Neural', '')})",
-                'HuoshanDoubleStreamTTSV2': '火山豆包双向流式 TTS',
-                'CosyVoiceSiliconflow': '硅基流动 CosyVoice2',
-                'OpenAITTS': 'OpenAI 兼容 TTS',
+            edge_v = voice_out['tts']['edge']['voice']
+            edge_n = next((v['name'].split(' · ')[0] for v in EDGE_VOICES if v['value'] == edge_v), edge_v.replace('Neural', ''))
+            tts_map = {        # 和页面上卡片的名字一样
+                'IndexStreamTTS': '克隆的声音',
+                'EdgeTTS': f'内置声音 · {edge_n}',
+                'HuoshanDoubleStreamTTSV2': '火山引擎',
+                'CosyVoiceSiliconflow': '硅基流动',
+                'OpenAITTS': 'OpenAI 兼容接口',
             }
             asr_map = {
-                'MacASR': f"网关识别 · {voice_out['asr']['mac']['model_name']}",
-                'SherpaXASR': '本机离线 · Sherpa-ONNX',
-                'DoubaoStreamASRV2': '豆包云端流式识别',
+                'MacASR': f"自己的电脑 · {voice_out['asr']['mac']['model_name']}",
+                'SherpaXASR': '本机离线',
+                'DoubaoStreamASRV2': '豆包',
             }
             failover_out = _read_failover_settings_sync(merged)
             apis_out['qweather']['jwt'] = failover_out['qweather_jwt']
@@ -6941,7 +6977,7 @@ class Admin:
         cn_patch = None
         if isinstance(d.get('call_names'), dict):
             cn_in = d['call_names']
-            cn_rep = str(cn_in.get('reply') or '我在，请说').strip()[:40] or '我在，请说'
+            cn_rep = str(cn_in.get('reply') or '').strip()[:40] or '我在'
             cn_models = _parse_call_models_input(cn_in['models']) if 'models' in cn_in else None
             cn_patch = (bool(cn_in.get('enabled', True)), cn_rep, cn_models)
 
@@ -6949,12 +6985,10 @@ class Admin:
         tut_vals = None
         tut_cam_push = None
         if tut is not None:
-            t_fast = str(tut.get('fast_model') or 'gpt-6.1-terra').strip()[:120]
-            t_deep = str(tut.get('deep_model') or 'gpt-6.1-sol').strip()[:120]
-            t_bak = str(tut.get('backup_model') or 'deepseek-v4.1-flash-sg').strip()[:120]
-            for lbl, mv in (('主力快讲模型', t_fast), ('深度推理模型', t_deep), ('兜底备份模型', t_bak)):
-                if not mv or any(ch.isspace() for ch in mv):
-                    raise ApiError(f'{lbl}格式不对')
+            t_models = {k: str(tut.get(f) or '').strip()[:120]
+                        for k, f in (('fast', 'fast_model'), ('deep', 'deep_model'), ('backup', 'backup_model')) if f in tut}
+            if any(ch.isspace() for mv in t_models.values() for ch in mv):
+                raise ApiError('讲题用的模型名称里不能有空格')
             mob_url = str(tut.get('mobile_entry_url') or '').strip()
             if mob_url:
                 check_safe_url(mob_url, '手机拍题二维码入口网址', allow_empty=False)
@@ -6987,7 +7021,7 @@ class Admin:
                 t_img_tot = max(t_img_fc + 10, _int_or(raw_tmo.get('image_http_total_s'), 240, 30, 600))
                 t_chk_idle = _int_or(raw_tmo.get('chunk_idle_s'), 60, 10, 300)
                 t_tmo = (t_img_fc, min(600, t_img_tot), t_chk_idle)
-            tut_vals = (t_fast, t_deep, t_bak, mob_url, c_rot, c_zoom, c_bri, t_tmo)
+            tut_vals = (t_models, mob_url, c_rot, c_zoom, c_bri, t_tmo)
 
         reload_secs = ['LLM']
         cn_reply_changed = False
@@ -7103,12 +7137,21 @@ class Admin:
                             write_private_json(ag_p, ag_d)
 
                 if tut_vals is not None:
-                    t_fast, t_deep, t_bak, mob_url, c_rot, c_zoom, c_bri, t_tmo = tut_vals
+                    t_models, mob_url, c_rot, c_zoom, c_bri, t_tmo = tut_vals
                     with state_file_lock(TUTOR_STATE / 'prefs.json'):
                         prefs = read_json(TUTOR_STATE / 'prefs.json', {})
                         if not isinstance(prefs, dict):
                             prefs = {}
-                        prefs['tutor_models'] = {'fast': t_fast, 'deep': t_deep, 'backup': t_bak}
+                        tm = {k: str(v).strip() for k, v in prefs['tutor_models'].items() if v} if isinstance(prefs.get('tutor_models'), dict) else {}
+                        follow = self._tutor_follow_models(merged)
+                        for k, v in t_models.items():           # 没单独填过、也没动的不写，换小智的模型时讲题才会跟着换
+                            if v != (tm.get(k) or follow[k]):
+                                tm[k] = v
+                        tm = {k: v for k, v in tm.items() if v}
+                        if tm:
+                            prefs['tutor_models'] = tm
+                        else:
+                            prefs.pop('tutor_models', None)
                         if mob_url:
                             prefs['mobile_entry_url'] = mob_url
                         elif 'mobile_entry_url' in tut:
@@ -7212,6 +7255,8 @@ class Admin:
         asr_sel = str(asr_in.get('selected') or 'SherpaXASR').strip()
         if asr_sel not in ('MacASR', 'SherpaXASR', 'DoubaoStreamASRV2'):
             raise ApiError('不支持这个语音识别方案')
+        if asr_sel == 'SherpaXASR' and await asyncio.to_thread(self._sherpa_missing, asr_in.get('sherpa') if isinstance(asr_in.get('sherpa'), dict) else {}):
+            raise ApiError('这台大屏上还没有离线识别模型，先用另外两种识别方式')
         # 后台页面上已经没有火山、硅基的卡片：本来就在用它们的设备存别的设置时，原来的参数一样不动
         tts_kept = {'HuoshanDoubleStreamTTSV2': 'huoshan', 'CosyVoiceSiliconflow': 'siliconflow'}.get(tts_sel, '')
         if tts_kept and isinstance(tts_in.get(tts_kept), dict):
@@ -9448,9 +9493,10 @@ class Admin:
             tm_p = (t_prefs.get('tutor_models') or {}) if isinstance(t_prefs, dict) else {}
             xz_m = clean_text_val(sel_e.get('model_name'))
             ds_def = clean_text_val(ds_e.get('model_name')) or xz_m or 'deepseek-v4.1-flash-sg'
-            m_fast = str(d.get('fast_model') or tm_p.get('fast') or xz_m or 'gpt-6.1-terra').strip()[:120]
-            m_deep = str(d.get('deep_model') or tm_p.get('deep') or xz_m or 'gpt-6.1-sol').strip()[:120]
-            m_bak = str(d.get('backup_model') or tm_p.get('backup') or ds_def).strip()[:120]
+            typed = lambda f, k: d.get(f) if f in d else tm_p.get(k)
+            m_fast = str(typed('fast_model', 'fast') or xz_m or 'gpt-6.1-terra').strip()[:120]
+            m_deep = str(typed('deep_model', 'deep') or xz_m or 'gpt-6.1-sol').strip()[:120]
+            m_bak = str(typed('backup_model', 'backup') or ds_def).strip()[:120]
 
             async def _probe_tier(lbl_t: str, mod_t: str):
                 t_st = time.monotonic()
@@ -9830,6 +9876,7 @@ class Admin:
             sel = str(d.get('selected') or 'SherpaXASR').strip()
             if sel == 'SherpaXASR':
                 req_md = str(d.get('model_dir') or '').strip()
+                shp_a = ((merged.get('ASR') or {}).get('SherpaXASR')) or {}
                 if req_md:
                     if len(req_md) > 200 or '\\' in req_md or '\x00' in req_md or os.path.isabs(req_md) or '..' in Path(req_md).parts:
                         raise ApiError('本机离线模型路径格式不对')
@@ -9840,11 +9887,12 @@ class Admin:
                     except OSError:
                         raise ApiError('本机离线模型路径不可访问')
                 else:
-                    shp_a = ((merged.get('ASR') or {}).get('SherpaXASR')) or {}
-                    _rel, p = self._resolve_sherpa_dir(shp_a)
-                if p.is_dir():
+                    req_md, p = self._resolve_sherpa_dir(shp_a)
+                known = SHERPA_MODEL_BY_DIR.get(req_md)
+                mtype = known['type'] if known else (str(shp_a.get('model_type') or '') if req_md == shp_a.get('model_dir') else '')
+                if self._sherpa_ready(p, mtype):
                     return jok(ms=1, message=f'能用（{p.name}）')
-                raise ApiError(f'未找到本机离线模型目录：{p.name}', 404)
+                raise ApiError(f'这台大屏上还没有这个离线模型：{p.name}', 404)
             if sel == 'MacASR':
                 mac_c = ((merged.get('ASR') or {}).get('MacASR')) or {}
                 saved_u = normalize_mac_asr_url(clean_text_val(mac_c.get('base_url'))) if clean_text_val(mac_c.get('base_url')) else ''

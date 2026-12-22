@@ -100,6 +100,7 @@ svg.i.s { width: 18px; height: 18px; }
   background: var(--bg); color: var(--text); font-size: 16px;
 }
 .inp:focus { outline: none; border-color: var(--accent); }
+.inp::placeholder { color: var(--dim); opacity: .85; }
 .chk { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); min-height: 32px; }
 .chk input { width: 20px; height: 20px; accent-color: var(--accent); }
 .err { min-height: 21px; font-size: 14px; color: var(--bad-ink); }
@@ -2369,7 +2370,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 </div>
                 <div class="cfg-grid">
                   <label class="field">换好后回答
-                    <input class="inp" type="text" id="cnReply" placeholder="我在，请说" maxlength="40">
+                    <input class="inp" type="text" id="cnReply" placeholder="我在" maxlength="40">
                   </label>
                   <div class="field">教它听懂一个叫法（对大屏喊 3 遍）
                     <div class="inp-row">
@@ -3239,7 +3240,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <h2>讲题用的模型</h2>
                   <button class="chip" type="button" id="btnFetchTutorModels"><svg class="i s"><use href="#i-refresh"/></svg>拉取可用模型</button>
                 </div>
-                <p class="lead">接口和密钥用「大模型」里填的「OpenAI 或兼容接口」；没填就用 DeepSeek。</p>
+                <p class="lead">不填就跟着小智的模型走（灰字那个）。自己填的，用「大模型」里「OpenAI 或兼容接口」的地址和密钥。</p>
                 <div class="cfg-grid three">
                   <label class="field">平时用
                     <input class="inp" type="text" id="tutFast" placeholder="gpt-6.1-terra" spellcheck="false">
@@ -6568,14 +6569,15 @@ function renderSettings(j, keep) {
     $('callLearnTarget').value = prevLearnTgt;
   }
   $('cnEnabled').checked = cn.enabled !== false;
-  $('cnReply').value = cn.reply || '我在，请说';
+  $('cnReply').value = cn.reply || '我在';
   $('cnModelsText').value = cn.models_text || '';
 
   $('llmPrompt').value = llm.prompt || '';
   const tut = llm.tutor || {};
-  $('tutFast').value = tut.fast_model || 'gpt-6.1-terra';
-  $('tutDeep').value = tut.deep_model || 'gpt-6.1-sol';
-  $('tutBackup').value = tut.backup_model || 'deepseek-v4.1-flash-sg';
+  for (const [id, k] of [['tutFast', 'fast'], ['tutDeep', 'deep'], ['tutBackup', 'backup']]) {   // 灰字 = 没单独填，跟着小智
+    $(id).value = (tut.own_models || {})[k] || '';
+    $(id).placeholder = (tut.follow_models || {})[k] || '';
+  }
   $('tutMobUrl').value = tut.mobile_entry_url || '';
   $('tutCamRotate').value = String([0, 90, 180, 270].includes(Number(tut.cam_rotate)) ? Number(tut.cam_rotate) : 0);
   $('tutCamZoom').value = String([1, 1.5, 2].includes(Number(tut.cam_zoom)) ? Number(tut.cam_zoom) : 1);
@@ -6898,8 +6900,10 @@ function renderSettings(j, keep) {
   }
   if (!keep.has('study')) {
   const st = stLive;
-  const engUi = (st.engine === 'mac' ? 'hybrid' : (st.engine || 'local'));
-  if ($('stEngine')) $('stEngine').value = ['local', 'hybrid', 'cloud_hybrid'].includes(engUi) ? engUi : 'local';
+  const eng = ['mac', 'local', 'hybrid', 'cloud_hybrid'].includes(st.engine) ? st.engine : 'local', macOpt = $('stEngine').querySelector('[value="mac"]');
+  if (eng !== 'mac' && macOpt) macOpt.remove();
+  if (eng === 'mac' && !macOpt) $('stEngine').insertAdjacentHTML('beforeend', '<option value="mac">只用家里的 Mac</option>');   // 本来就这么用的才列出来
+  $('stEngine').value = eng;
   if ($('stLocalEmotion')) $('stLocalEmotion').checked = st.local_emotion !== false;
   $('stVisionUrl').value = st.vision_url || '';
   setSecretHint('stSecret', st.secret_set, st.secret_hint, '输入 64 位十六进制密钥');
@@ -7138,7 +7142,7 @@ function buildLlmSavePayload(keepDefault) {
     chat_history: { enabled: $('chEnabled').checked, summary: $('chSummary').checked },
     call_names: {
       enabled: $('cnEnabled').checked,
-      reply: $('cnReply').value.trim() || '我在，请说',
+      reply: $('cnReply').value.trim() || '我在',
       models: $('cnModelsText').value,
     },
     prompt: $('llmPrompt').value,
@@ -7666,9 +7670,10 @@ $('btnPullHubTts').addEventListener('click', () => {
 function syncStudyEngineUi(stObj) {
   const eng = ($('stEngine') && $('stEngine').value) || 'local';
   if ($('studyLocalBox')) $('studyLocalBox').hidden = (eng !== 'local');
-  if ($('studyMacBox')) $('studyMacBox').hidden = (eng !== 'hybrid');
+  const byMac = eng === 'hybrid' || eng === 'mac';
+  if ($('studyMacBox')) $('studyMacBox').hidden = !byMac;
   if ($('studyCloudBox')) $('studyCloudBox').hidden = (eng !== 'cloud_hybrid');
-  if ($('btnTestStudy')) $('btnTestStudy').hidden = (eng !== 'hybrid');
+  if ($('btnTestStudy')) $('btnTestStudy').hidden = !byMac;
   if ($('btnTestStudyCloud')) $('btnTestStudyCloud').hidden = (eng !== 'cloud_hybrid');
   if (eng !== 'cloud_hybrid') return;
   const src = (stObj && typeof stObj === 'object' && !('target' in stObj)) ? stObj : (cfgState && cfgState.study);

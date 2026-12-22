@@ -1792,6 +1792,8 @@ class SettingsConsoleTests(Base):
         self.assertIn('3 个', (await r_nz.json())['message'])
 
         # 4) ASR (SherpaXASR local, MacASR real multipart WAV POST, Doubao credentials) + Study Vision HMAC seal verification
+        for n in ('model.int8.onnx', 'tokens.txt'):                 # 光有文件夹不算装好
+            (self.tmp / 'xz-hub/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17' / n).write_bytes(b'x')
         r5 = await self.client.post('/admin/api/settings/test', json={'kind': 'asr', 'selected': 'SherpaXASR'}, headers=self.hdr())
         self.assertEqual(r5.status, 200)
         r6 = await self.client.post('/admin/api/settings/test', json={
@@ -2033,8 +2035,11 @@ class SettingsConsoleTests(Base):
         await self.login()
 
         # Prepare both local Sherpa model dirs + one Ogg ringtone file
-        (self.tmp / 'xz-hub/models/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03').mkdir(parents=True, exist_ok=True)
-        (self.tmp / 'xz-hub/models/SenseVoiceSmall').mkdir(parents=True, exist_ok=True)
+        for d, files in (('sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03', ('encoder.int8.onnx', 'decoder.onnx', 'joiner.int8.onnx', 'tokens.txt')),
+                         ('SenseVoiceSmall', ('model.int8.onnx', 'tokens.txt'))):
+            (self.tmp / 'xz-hub/models' / d).mkdir(parents=True, exist_ok=True)
+            for n in files:
+                (self.tmp / 'xz-hub/models' / d / n).write_bytes(b'x')
         (A.CLIENT_SOUNDS_DIR / 'alarm-coffee.ogg').write_bytes(b'OggS\x00\x02fake-coffee-ogg-stream')
 
         # 1) Fake xiaozhi-hub diag endpoint returning real Learner.status() + GrokBotAdmin.status() schemas
@@ -2550,6 +2555,12 @@ class SettingsConsoleTests(Base):
         }, headers=self.hdr())
         self.assertEqual(r_sh_trav.status, 400)
         (self.tmp / 'xz-hub/models/SenseVoiceSmall').mkdir(parents=True)
+        r_sh_shell = await self.client.post('/admin/api/settings/test', json={
+            'kind': 'asr', 'selected': 'SherpaXASR', 'model_dir': 'models/SenseVoiceSmall',
+        }, headers=self.hdr())
+        self.assertEqual(r_sh_shell.status, 404)          # 光有空文件夹不算装好
+        for n in ('model.int8.onnx', 'tokens.txt'):
+            (self.tmp / 'xz-hub/models/SenseVoiceSmall' / n).write_bytes(b'x')
         r_sh_ok = await self.client.post('/admin/api/settings/test', json={
             'kind': 'asr', 'selected': 'SherpaXASR', 'model_dir': 'models/SenseVoiceSmall',
         }, headers=self.hdr())

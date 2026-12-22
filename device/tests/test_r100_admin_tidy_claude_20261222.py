@@ -159,6 +159,30 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
         self.assertEqual(changes(before, self.hub()), {})
         self.assertEqual(json.loads((A.TUTOR_STATE / 'prefs.json').read_text())['llm_timeouts'], tut['llm_timeouts'])      # 没选过「最多等多久」就不碰
 
+    async def test_tutor_follows_xiaozhi_until_a_model_is_typed(self):
+        """没单独填讲题模型的，讲题跟着小智换；在后台存一次「大模型」不能把它固定住"""
+        prefs = A.TUTOR_STATE / 'prefs.json'
+        prefs.write_text(json.dumps({k: v for k, v in json.loads(prefs.read_text()).items() if k != 'tutor_models'}))
+
+        async def shown():
+            return (await (await self.client.get('/admin/api/settings')).json())['llm']['tutor']
+
+        async def save(model, **tut):
+            await self.save('llm', {'mode': 'api', 'vendor': 'openai', 'keep_default': False, 'base_url': 'https://llm.example.com/v1', 'model': model, 'api_key': '', 'clear_api_key': False,
+                                    'vendor_drafts': {}, 'tutor': {'fast_model': '', 'deep_model': '', 'backup_model': '', **tut}})
+            return json.loads(prefs.read_text()).get('tutor_models')
+        t = await shown()
+        self.assertEqual(t['own_models'], {'fast': '', 'deep': '', 'backup': ''})
+        self.assertEqual((t['fast_model'], t['follow_models']['deep']), ('demo-model', 'demo-model'))
+        self.assertIsNone(await save('demo-model-2'))
+        t = await shown()
+        self.assertEqual((t['fast_model'], t['deep_model']), ('demo-model-2', 'demo-model-2'))
+        self.assertIsNone(await save('demo-model-3', fast_model=t['fast_model'], deep_model=t['deep_model'], backup_model=t['backup_model']))      # 还开着旧页面的也一样
+        self.assertEqual(await save('demo-model-3', deep_model='demo-hard'), {'deep': 'demo-hard'})
+        t = await shown()
+        self.assertEqual((t['fast_model'], t['deep_model'], t['own_models']['deep']), ('demo-model-3', 'demo-hard', 'demo-hard'))
+        self.assertIsNone(await save('demo-model-3'))                       # 清空就又跟着小智
+
     async def test_voice_pages(self):
         before = self.hub()
         await self.save('voice', self.voice_body())
@@ -176,6 +200,31 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
         j = await self.save('voice', self.voice_body('HuoshanDoubleStreamTTSV2'), 400)
         self.assertIn('密钥', j['error'])
         self.assertEqual(self.hub()['selected_module']['TTS'], 'EdgeTTS')
+
+    async def test_offline_recogniser_is_shown_as_it_is(self):
+        """没装离线模型的大屏：页面照实说没装，别的设置存了也不换模型；不让切过去（切了小智就听不见）"""
+        zipf = A.SHERPA_LOCAL_MODELS[0]['dir']
+        self.write_hub({**MINE, 'selected_module': {**MINE['selected_module'], 'ASR': 'MacASR'},
+                        'ASR': {**MINE['ASR'], 'SherpaXASR': {'type': 'sherpa_onnx_local', 'model_dir': zipf, 'model_type': 'transducer', 'num_threads': 2, 'output_dir': 'tmp/'}}})
+        (A.HUB_DIR / 'models/SenseVoiceSmall').mkdir(parents=True, exist_ok=True)       # 小智自带的空壳文件夹
+        asr = (await (await self.client.get('/admin/api/settings')).json())['voice']['asr']
+        self.assertFalse(asr['sherpa_ready'])
+        self.assertEqual(asr['sherpa']['model_dir'], zipf)
+        self.assertEqual([m['installed'] for m in asr['sherpa']['models']], [False, False])
+
+        before, body = self.hub(), self.voice_body()
+        body['asr'].update(selected='MacASR', sherpa={'model_dir': asr['sherpa']['model_dir']})
+        await self.save('voice', body)
+        self.assertEqual(changes(before, self.hub()), {})
+        body['asr']['selected'] = 'SherpaXASR'
+        self.assertIn('没有离线识别模型', (await self.save('voice', body, 400))['error'])
+        self.assertEqual(changes(before, self.hub()), {})
+
+        (A.HUB_DIR / zipf).mkdir(parents=True)
+        for n in ('encoder-epoch-99-avg-1.int8.onnx', 'decoder-epoch-99-avg-1.onnx', 'joiner-epoch-99-avg-1.int8.onnx', 'tokens.txt'):
+            (A.HUB_DIR / zipf / n).write_bytes(b'x')
+        await self.save('voice', body)
+        self.assertEqual(changes(before, self.hub()), {'selected_module.ASR': ('MacASR', 'SherpaXASR')})
 
     async def test_edge_voice_typed_into_the_config_file(self):
         for v, ok in (('en-US-JennyNeural', True), ('zh-CN-XiaoxiaoNeural', True), ('zh-CN-liaoning-XiaobeiNeural', True), ('x"; rm', False), ('Jenny', False), ('en-US-JennyNeural\n', False), ('', False)):
