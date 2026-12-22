@@ -551,9 +551,6 @@ class FrontendMusicAuditR61Tests(unittest.TestCase):
         adm = ADMIN_HTML.read_text(encoding='utf-8')
         self.assertIn('function selectedFiles() { return lib.files.filter(f => lib.sel.has(keyOf(f))); }', adm)
         self.assertIn('const usbRo = lib.tab === \'usb\' && !(songsCache && songsCache.roots && songsCache.roots.usb && songsCache.roots.usb.writable);', adm)
-        self.assertNotIn("'qqSleepVolInp'", adm[adm.index('const notSetting = new Set(['):adm.index('const noDirtyBtns')])
-        self.assertIn("id=\"qqSleepVolInp\"", adm)
-        self.assertIn("Math.max(5, Math.min(60, Math.round(numOr('qqSleepVolInp', 25))))", adm)
         self.assertIn("if (!loggedIn) return;", adm)
         self.assertIn('let npCtlBusy = false;', adm)
 

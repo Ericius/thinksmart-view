@@ -209,9 +209,8 @@ print('HUB_GEMINI_GUARD_OK', live_vendors)
             self.assertIn(fw, ('400', '700'))
 
         adm_html = pathlib.Path('/usr/local/share/thinksmart-admin/index.html').read_text(encoding='utf-8')
-        self.assertIn('id="btnReloadHubSvc"', adm_html)
-        self.assertIn('id="btnRestartClientSvc"', adm_html)
-        self.assertIn('id="btnRestartHubSvc"', adm_html)
+        self.assertIn('id="btnRestartXz"', adm_html)      # 12-22：重启小智只有一个按钮，两边一起重启
+        self.assertIn("action: 'restart_xiaozhi'", adm_html)
         self.assertNotIn('GeminiAPI = gemini', adm_html)
 
 

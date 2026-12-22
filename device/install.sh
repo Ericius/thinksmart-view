@@ -805,5 +805,5 @@ if [ -f /etc/thinksmart-plugins.json ] && [ -x /usr/local/sbin/thinksmart-plugin
 fi
 
 echo "[DONE] ThinkSmart View 安装完成。如首次部署底层音频/摄像头配置，请重启一次设备 (sudo reboot)。"
-echo "[INFO] 如需启用 Meta Muse 联动：请在管理后台「设置 → 功能插件」启用后，在「Muse 云电脑」点击「一键安装 Muse SDK」（或执行 sudo /usr/local/sbin/thinksmart-muse-ctl install-sdk）。"
+echo "[INFO] 如需启用 Meta Muse 联动：请在网页后台「设置 → 功能开关」里打开「Muse 云电脑」，再到「设置 → 系统更新」的「组件」里点「安装」（或执行 sudo /usr/local/sbin/thinksmart-muse-ctl install-sdk）。"
 /usr/local/bin/diagnose-wake.sh || true

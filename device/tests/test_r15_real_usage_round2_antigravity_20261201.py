@@ -210,12 +210,12 @@ class TestRound2RealUsageFixes(unittest.TestCase):
 
         adm_html = adm_html_p.read_text(encoding="utf-8")
         self.assertIn("if (!loggedIn && !$('loginForm').hidden) return;", adm_html)
-        self.assertIn("clrDb ? { clear: true } :", adm_html)
-        self.assertIn("clrDs ? { clear: true } :", adm_html)
+        self.assertIn("doubao: { clear: true }", adm_html)
+        self.assertIn("deepseek: { clear: true }", adm_html)
 
         adm_src = adm_py_p.read_text(encoding="utf-8")
         self.assertIn("if is_auto_d or (not dj.get('dimmed') and int(dj['level']) > 0):", adm_src)
-        self.assertIn("if prev_vol is None or prev_vol != vol or d.get('force_volume'):", adm_src)
+        self.assertIn("if vol is not None and (prev_vol is None or prev_vol != vol or d.get('force_volume')):", adm_src)
         self.assertIn("allow_local_proxy=True", adm_src)
 
         disp_src = disp_p.read_text(encoding="utf-8")

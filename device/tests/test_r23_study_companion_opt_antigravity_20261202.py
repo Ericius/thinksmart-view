@@ -258,7 +258,7 @@ class StudyCompanionOptimizationTests(unittest.TestCase):
         self.assertIn("due = [0.4 + i * gap for i in range(n)]", study_src)
 
         adm_html = _resolve("/usr/local/share/thinksmart-admin/index.html", "admin/web/index.html").read_text(encoding="utf-8")
-        self.assertIn('id="stBurstGap" min="1" max="8" step="0.5"', adm_html)
+        self.assertNotIn('burst_gap', adm_html)   # 12-22 起后台不再列这个数字，也就不会改动它；大屏自己的设置里还能调
 
         set_js = _resolve("/opt/thinksmart/client/current/web/v2/settings.js", "xiaozhi-client/web/v2/settings.js").read_text(encoding="utf-8")
         self.assertIn("step('study', 'burst_gap', s.burst_gap, 1, 8, 0.5,", set_js)

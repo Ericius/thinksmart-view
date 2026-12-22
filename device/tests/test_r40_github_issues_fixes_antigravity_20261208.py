@@ -363,7 +363,9 @@ class Issue8And9AdminAndTutorTests(unittest.TestCase):
 
     def test_admin_frontend_syntax_and_markers(self):
         adm_html = ADMIN_HTML.read_text(encoding='utf-8')
-        for marker in ('tutImgFirstSec', 'tutImgTotalSec', 'tutChunkIdleSec', 'it.installed === false', '未安装'):
+        # 12-22：三个秒数合成一个「最多等多久」；没动过它就不发，以前手填的秒数照旧
+        for marker in ('id="tutWait"', 'image_first_content_s: w.s[0], image_http_total_s: w.s[1], chunk_idle_s: w.s[2]',
+                       'k !== cfgUi.tutWait', '...tutWaitPatch(),', 'it.installed === false', '没装'):
             self.assertIn(marker, adm_html)
         self.assertNotIn('var(--ink)', adm_html)
         for st in re.finditer(r'<style[^>]*>(.*?)</style>', adm_html, re.S):

@@ -228,9 +228,9 @@ class UiAndAdminPolicyContractsTests(unittest.TestCase):
         pro_ids = ('museProEn', 'museProAlarm', 'museProCheckin', 'museProOverdueMin', 'museProMonitor', 'museProLight')
         for eid in pro_ids:
             self.assertIn(f'id="{eid}"', adm_html)
-        ns_line = next(ln for ln in adm_html.splitlines() if 'const notSetting = new Set(' in ln)
+        policy = adm_html[adm_html.index('<section class="view" data-view="muse"'):adm_html.index('<section class="view" data-view="cfg"')]
         for eid in pro_ids:
-            self.assertIn(eid, ns_line)
+            self.assertIn(f'id="{eid}"', policy)
         self.assertIn('proactive_reports', adm_html)
 
 

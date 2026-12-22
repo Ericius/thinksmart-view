@@ -782,10 +782,10 @@ class BridgeAndFrontendAuditTests(unittest.TestCase):
         self.assertIn('opts.readOnly', set_js)
         self.assertIn('toggleOffOnly', set_js)
 
-        self.assertIn("return 'nas_subsonic';", adm_html)
-        self.assertIn("return 'nas_fnmusic';", adm_html)
-        self.assertIn("return 'nas_smb';", adm_html)
-        self.assertIn('setCfgDirty(cfgGroupOf(clr), true)', adm_html)
+        for grp, src in (('nas_subsonic', 'subsonic'), ('nas_fnmusic', 'fnmusic'), ('nas_smb', 'smb')):   # 三种 NAS 各存各的
+            self.assertIn(f'data-save="{grp}"', adm_html)
+            self.assertIn(f"{{ g: '{grp}', path: 'api/qqmusic/subsonic', build: buildNasPayload('{src}'), page: 'music' }}", adm_html)
+        self.assertIn('touchCfg(clr);', adm_html)
         self.assertIn('cfgUi.qqQrSeq', adm_html)
 
         # Full JavaScriptCore syntax verification when running on device

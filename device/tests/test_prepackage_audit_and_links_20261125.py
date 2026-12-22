@@ -273,8 +273,8 @@ asyncio.run(run())
             self.assertIn(tok, cli_html + set_js)
 
         # Admin cross-links & backup card
-        for tok in ('id="btnJumpChatHist"', 'id="btnJumpBackupCard"', 'id="btnOpenTutorTab"', 'id="btnOpenCdTab"', 'id="btnOpenStudyTab"',
-                    'id="btnOpenCallTab"', 'id="btnOpenSongsTab"', 'id="cfgBackupCard"',
+        # 12-22：设置是一列页面，左边的菜单就能到各个功能，不再放「去某某页」的按钮
+        for tok in ('id="cfgPage-memory"', 'id="cfgPage-maintain"', 'id="cfgPage-tutor"', 'id="cfgPage-study"', 'id="cfgBackupCard"',
                     'id="btnExportSanitized"', 'id="btnExportFull"', 'id="btnImportBackup"', 'id="backupFileInp"', 'chkKeepSecrets'):
             self.assertIn(tok, adm_html)
 

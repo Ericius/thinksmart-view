@@ -96,14 +96,14 @@ sudo bash /tmp/ts-installer/install.sh --apply
 sudo reboot
 ```
 
-> **提示**：如从全新原盘首次上线，重启后可登录统一管理后台 `http://<设备IP>:18091/admin/`（首次默认口令 `admin`/`admin`）或通过「从备份包恢复」导入完整迁移备份，再按需补充大模型 API Key、QQ 音乐扫码与 Mihomo 订阅。
+> **提示**：如从全新原盘首次上线，重启后可登录统一管理后台 `http://<设备IP>:18091/admin/`（首次默认口令 `admin`/`admin`）或通过「从备份恢复」导入完整备份，再按需补充大模型 API Key、QQ 音乐扫码与 Mihomo 订阅。
 
 ## 三、统一后台整机一键备份 / 恢复
 
-1. **网页端（推荐）**：打开 `http://<设备IP>:18091/admin/` →「系统与设备」卡片右上点「整机备份 / 恢复」（或滚动至 **「整机配置备份导出与恢复」** `#cfgBackupCard`）：
-   - **导出脱敏配置包**：自动剥离 API Key、Token、Cookie、QQ 登录态与伴学密钥，适合留档或分享。
-   - **导出完整迁移备份**：含 `sqlite3.backup()` 在线热备份的 `chat.db` 对话记录、QQ 登录态、伴学密封密钥及后台口令哈希，适合换机完整迁移。
-   - **从备份包恢复**：自动先备份当前线上配置至 `/var/lib/thinksmart-admin/restore-backups/`，校验清单与 SHA256 后原子写回；导入脱敏包时默认勾选「保留本机现有 API Key 与登录态」。
+1. **网页端（推荐）**：打开 `http://<设备IP>:18091/admin/` →「设置 → 重启与备份」的「备份与恢复」（`#cfg-maintain`）：
+   - **导出不含密钥的**：自动剥离 API Key、Token、Cookie、QQ 登录态与伴学密钥，适合留档或分享。
+   - **导出完整备份**：含 `sqlite3.backup()` 在线热备份的 `chat.db` 对话记录、QQ 登录态、伴学密封密钥及后台口令哈希，适合换机完整迁移。
+   - **从备份恢复**：自动先备份当前线上配置至 `/var/lib/thinksmart-admin/restore-backups/`，校验清单与 SHA256 后原子写回；导入脱敏包时默认勾选「保留本机现有 API Key 与登录态」。
 2. **命令行端**：
    - 查看清单：`/usr/local/sbin/thinksmart-backup info --json`
    - 导出备份：`sudo /usr/local/sbin/thinksmart-backup export --mode full --out /tmp/full-backup.tar.gz`

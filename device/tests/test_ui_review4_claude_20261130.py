@@ -1,7 +1,7 @@
 #!/opt/thinksmart-addons/venv/bin/python
 """Claude 2026-11-30：第四轮全部页面和子页面美观优化。只读页面文件，不碰任何在跑的服务。
 1. 手机管理后台：窄屏（≤480px）不显示标题旁放不下的副标题（原来「大屏和小智都…」被省略号截掉）；
-   电脑上侧栏底部不再重复右上角的「外网 / 深浅色 / 账号」三个按钮。
+   侧栏底部不再重复右上角的「外网 / 深浅色 / 账号」三个按钮（12-22 起整块删掉）。
 2. 手机对讲页：「闹钟音量与铃声」「快捷回复」两个折叠面板用细箭头（收起朝右、展开朝下），不用浏览器默认的黑三角。
 3. AI 讲题：自助听写开始页的内容在卡片里上下居中（原来全挤在上面，下面一大块空卡片）。
 4. 音乐：电台「直播」小标签 13 → 14px。
@@ -25,10 +25,9 @@ class AdminTests(unittest.TestCase):
         # settings panels in the same stylesheet set their own font sizes.
         css = a[i:a.index('</style>', i)].split('/*', 1)[0]
         self.assertIn('@media (max-width: 480px) { #viewSub { display: none; } }', css)
-        self.assertIn('@media (min-width: 980px) { .side-foot { display: none; } }', css)
         self.assertIn('<span id="viewSub">', a)                       # still there for wide screens
         self.assertIn('id="wanBtn"', a)                               # the top-right group stays
-        self.assertIn('<div class="side-foot">', a)
+        self.assertNotIn('side-foot', a)
         self.assertNotIn('font-size', css)
 
 

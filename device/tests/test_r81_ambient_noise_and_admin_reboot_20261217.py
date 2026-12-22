@@ -123,7 +123,7 @@ class AdminRebootBugfixTests(unittest.TestCase):
         self.assertNotIn('e.currentTarget', body[idx_aw:])
 
         # Sibling armTap handlers must not read e.currentTarget inside async callback
-        for btn_id in ('btnRestartClientSvc', 'btnRestartHubSvc', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnClearQwJwt'):
+        for btn_id in ('btnRestartXz', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnClearQwJwt'):
             sm = re.search(
                 r"\$\('" + re.escape(btn_id) + r"'\)\.addEventListener\('click',(?P<blk>.*?)\n\}\);",
                 html,
@@ -131,9 +131,9 @@ class AdminRebootBugfixTests(unittest.TestCase):
             )
             self.assertIsNotNone(sm, f'{btn_id} click listener not found')
             blk = sm.group('blk')
-            async_idx = blk.find('async ()')
-            self.assertGreater(async_idx, 0)
-            self.assertNotIn('e.currentTarget', blk[async_idx:])
+            cb = re.search(r'(?:async )?\(\) =>', blk)      # 第二下点击才跑的那段
+            self.assertIsNotNone(cb, btn_id)
+            self.assertNotIn('e.currentTarget', blk[cb.start():])
 
     def test_reboot_handler_executes_under_dom_current_target_reset(self):
         node = shutil.which('node')

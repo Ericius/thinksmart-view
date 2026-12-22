@@ -286,7 +286,7 @@ print('WEATHER_SYNC_OK')
 
         adm = ADMIN_PY.read_text(encoding="utf-8")
         self.assertIn("CLIENT_API + '/api/settings'", adm)
-        self.assertIn("机身离线唤醒词与灵敏度已实时热生效", adm)
+        self.assertIn("唤醒词要等大屏重启后才生效", adm)   # 只有没热生效时才说这句
 
         gone_paths = [
             pathlib.Path("/usr/local/share/thinksmart-kiosk/test.html"),

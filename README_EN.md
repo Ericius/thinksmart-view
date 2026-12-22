@@ -132,8 +132,8 @@ Upgrades keep Muse's pairing and storage settings. If it won't connect, check th
 
 ### Turn it on in four steps
 
-1. In the web admin, switch on 「Muse 云电脑助手」 under **设置 → 功能插件** (Settings → Plugins)
-2. Open **设置 → 设备与系统 → 维护与更新** (Settings → Device & System → Maintenance & Updates), tap **一键安装 Muse SDK** (install Muse SDK) and wait for the progress bar to finish. If you need a proxy, fill in **统一安装代理** (install proxy) at the top of that page first
+1. In the web admin, switch on 「Muse 云电脑」 under **设置 → 功能开关** (Settings → Features)
+2. Open **设置 → 系统更新** (Settings → Updates), find 「Muse 云电脑」 under **组件** (Components), tap **安装** (Install) and wait for the progress bar to finish. If you need a proxy, fill in **安装时走代理** (install through a proxy) at the bottom of that page first
 3. Create an SDK token on the [Muse website](https://gadgets.muse.ai/settings/sdk-tokens), paste and save it, then tap 开启蓝牙配对 (start Bluetooth pairing)
 4. In the Muse app on your phone, turn on **Allow community devices** under **Settings → Devices → Developer mode**, then use **Add Device** to add 「MuseGadget」
 
@@ -232,7 +232,7 @@ Take a photo of a problem. Like a teacher, it draws, asks step by step and helps
 - **Photo frame**: upload photos in the web admin or follow an Immich album; pick it as the screensaver to show them while the screen is idle
 - **Server dashboard**: enter your Nezha v1 address and every server's load and traffic appear automatically
 - **Video calls**: open a web page on your phone to call the screen at home
-- **Plugin center**: switch off any feature you don't use to free up memory
+- **Feature switches**: switch off any feature you don't use to free up memory
 
 Curious how it works? See [Architecture and development](docs/ARCHITECTURE_EN.md).
 
@@ -264,7 +264,7 @@ After the restart, open `http://<device-ip>:18091/admin/` on a phone or computer
 3. Say "你好小智" to the screen
 4. To use Muse, follow the [four steps](#turn-it-on-in-four-steps) above
 5. To talk through a Xiaomi remote, follow the [three steps](#connect-in-three-steps) above
-6. If a component is missing, open **设置 → 设备与系统 → 维护与更新** (Maintenance & Updates), run **一键全量体检** (full check) and use the matching install button, such as **一键补齐缺失依赖** (install missing dependencies) or **一键安装最新版 Clash / Mihomo** (install Clash / Mihomo)
+6. If a component is missing, open **设置 → 系统更新** (Settings → Updates) and look at **组件** (Components): tap **补齐** (Fix) for missing system packages, or **安装** (Install) for Clash, Muse or the offline camera model
 
 <p align="center">
   <picture>
@@ -353,7 +353,7 @@ The USB-C port on the device supplies little power, not enough for a camera with
 <details>
 <summary><b>My iPhone can't find the device, or mirroring is black or stretched. What now?</b></summary>
 
-The AirPlay switch is under Settings → Sound on the screen, and on the Device page of the admin site. Since 1.2.1 it is no longer in the plugin center.
+The AirPlay switch is under Settings → Sound on the screen, and under **设置 → 屏幕与声音** (Settings → Screen and sound) in the web admin. Since 1.2.1 it is no longer one of the feature switches.
 
 - The device is not in the list: turn the switch on, and put the phone and the device on the same Wi-Fi (not a guest network).
 - Mirroring stays black: since iOS 27, some iPhones want a receiver that supports H.265. The device notices this and switches by itself; tap Screen Mirroring on the phone once more.

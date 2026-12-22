@@ -154,18 +154,16 @@ class TestAdminXiaozhiMerge(unittest.IsolatedAsyncioTestCase):
             self.assertIn(f'data-tts="{real_tts}"', grid_html)
 
         for marker in (
-            '<h2>小智主对话大模型</h2>',
-            '<h2>小智近期对话记录</h2>',
-            '<h2>小智角色人设提示词（Prompt）</h2>',
-            '<h2>语音合成（TTS · 小智说话的声音）</h2>',
+            '<h2>对话用哪个大模型</h2>',
+            '<h2>对话记录</h2>',
+            '<h2>人设</h2>',
+            '<h2>用哪种声音</h2>',
             'id="wkSound"',
             'id="cfgChatHistCard"',
             'id="chatHistTabs"',
             'id="btnClearModelChat"',
-            'id="btnOpenAlarmMsgTab"',
             'id="btnRebootDevice"',
             "{ id: 'msg', t: '闹钟留言', s: '闹钟', i: 'msg', src: '/?embed=msg' }",
-            '支持 10 家云端/兼容网关',
         ):
             self.assertIn(marker, adm_html)
 

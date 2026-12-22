@@ -169,12 +169,20 @@ async function checkAdmin(browser){
       const nas=nasRevision && settings.library_mode!=='local';
       return route.fulfill({json:{ok:true,nas_revision:nasRevision,revision:nas?nasRevision:'local',source:nas?'nas':'local',settings,index:{}}});
     }
+    if(url.pathname==='/admin/api/muse/storage'){
+      const r=route.request().postDataJSON(),target={host:'nas.local',port:445,share:'demo',folder:'muse'};
+      if(r?.action==='test')return route.fulfill({json:{ok:true,tested:target}});
+      if(r?.action==='grant')nasRevision='authorized';
+      if(r?.action==='revoke')nasRevision='';
+      return route.fulfill({json:{ok:true,revision:nasRevision,default:nasRevision?'nas':'local',configured:!!nasRevision,nas:nasRevision?target:null}});
+    }
     return route.abort();
   });
   try{
     await page.goto('http://127.0.0.1:8097/admin/');
     await page.click('[data-msub=family]');
-    await page.waitForSelector('#mfaSave:enabled');
+    await page.waitForSelector('#mfaMode:enabled');
+    assert.ok(await page.isHidden('#mfaSaveBar'),'没改东西，不出保存条');
     assert.equal(await page.inputValue('#mfaMorning'),'08:00');
     assert.equal(await page.inputValue('#mfaEvening'),'21:00');
     assert.ok(await page.isDisabled('#mfaCloud'));
@@ -191,10 +199,21 @@ async function checkAdmin(browser){
     assert.equal(requests[0].source,'local');
     assert.equal(requests[0].settings.library_mode,'auto');
     assert.ok(await page.isDisabled('#mfaMode option[value=nas]'));
-    nasRevision='authorized';
+    assert.ok(await page.isHidden('#mfaSaveBar'),'存好以后保存条收起来');
+    // 改到一半去授权 NAS：上面的卡片马上能选 NAS，没保存的内容还在
+    await page.fill('#mfaMorning','07:30');
+    await page.click('#msEdit');
+    for(const [id,v] of [['msHost','nas.local'],['msShare','demo'],['msFolder','muse'],['msUsername','demo'],['msPassword','demo']])
+      await page.fill('#'+id,v);
+    await page.click('#msTest');
+    await page.click('#msGrant');
+    await page.waitForSelector('#mfaMode option[value=nas]:not([disabled])',{state:'attached'});
+    assert.equal(await page.inputValue('#mfaMorning'),'07:30');
+    assert.equal(await page.textContent('#mfaSource'),'NAS');
     await page.click('#mfaReload');
     await page.waitForSelector('#mfaMode:enabled');
-    assert.equal(await page.textContent('#mfaSource'),'本屏 NAS');
+    assert.equal(await page.inputValue('#mfaMorning'),'08:00','「不改了」回到存着的内容');
+    assert.ok(await page.isHidden('#mfaSaveBar'));
     for (const mode of ['local','nas','auto']){
       await page.selectOption('#mfaMode',mode);
       await page.click('#mfaSave');

@@ -1028,10 +1028,10 @@ class Round10FullStackTests(unittest.TestCase):
         self.assertIn("('api_key' if saved_ak else 'appid')", adm_src)
         self.assertIn("_int_or(sj.get('sleep_volume'), 25, 5, 60)", adm_src)
 
-        # Admin HTML: sleep_volume 5..60 clamp & btnSaveLlm CAS double-click guard + setCfgDirty('memory', false)
-        self.assertIn("Math.max(5, Math.min(60, Math.round(numOr('qqSleepVolInp', 25))))", adm_html)
+        # Admin HTML：12-22 起全部设置共用一条保存条；连点两下只存一次，记忆单独存（存完不再算没保存）
         self.assertIn("setCfgDirty('memory', false);", adm_html)
-        self.assertIn("await runBtnSave(btn, 'api/settings/llm', buildLlmSavePayload(false));", adm_html)
+        self.assertIn("{ g: 'llm', path: 'api/settings/llm', build: () => buildLlmSavePayload(false), page: 'model' }", adm_html)
+        self.assertIn("if (btn.disabled || !cfgDirty.size) return;", adm_html)
 
     def test_08_tutor_snap_protection_and_dictation_gesture_sync(self):
         with tempfile.TemporaryDirectory() as td:

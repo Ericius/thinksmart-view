@@ -147,7 +147,7 @@ sudo systemctl stop thinksmart-ssh-guard.service
 
 Use this when the network is slow, or to move your settings from an old device to a new one.
 
-**Export a backup on the old device**: in the web admin, open **设置 → 设备与系统 → 整机配置备份导出与恢复** (Settings → Device and system → Backup and restore) and choose the sanitized or the full backup. Or run:
+**Export a backup on the old device**: in the web admin, open **设置 → 重启与备份** (Settings → Restart and backup) and tap **导出完整备份** (full backup), or **导出不含密钥的** (settings without keys). Or run:
 
 ```bash
 sudo /usr/local/sbin/thinksmart-backup export --mode full --out /tmp/ts-backup.tar.gz

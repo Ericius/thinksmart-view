@@ -477,7 +477,7 @@ print('R57_HOME_OK')
         adm_html = ADMIN_HTML.read_text('utf-8')
         self.assertIn('_ts_tz.list_major_timezones()', adm_py)
         self.assertIn('_ts_tz.search_timezones(q, limit=30)', adm_py)
-        self.assertIn('下拉默认仅显示主要城市', adm_html)
+        self.assertIn('placeholder="搜城市或国家"', adm_html)
         self.assertIn('未找到「', adm_html)
 
 

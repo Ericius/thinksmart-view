@@ -375,7 +375,7 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
 
         # Static UI markers + zero fractional px in admin CSS
         adm_html = ADMIN_HTML.read_text(encoding='utf-8')
-        for mk in ("id: 'photos'", 'photos: \'photos\'', 'data-view="photos"', 'id="pfGrid"', 'id="pfNasProto"', 'id="pfNasMode"', 'id="btnPfSetSaver"', 'api/photos/upload', 'pfPumpThumbQueue', 'btnPfLoadMore'):
+        for mk in ("id: 'photos'", 'photos: \'photos\'', 'data-view="photos"', 'id="pfGrid"', 'id="pfNasProto"', 'id="pfNasMode"', 'id="pfSaverSel"', 'api/photos/upload', 'pfPumpThumbQueue', 'btnPfLoadMore'):
             self.assertIn(mk, adm_html)
         adm_css = '\n'.join(re.findall(r'<style[^>]*>(.*?)</style>', adm_html, re.S))
         self.assertEqual(re.findall(r'\d+\.\d+px', adm_css), [])

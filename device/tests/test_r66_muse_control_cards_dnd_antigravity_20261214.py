@@ -377,9 +377,10 @@ class UiContractsTests(unittest.TestCase):
             'musePerm_device_display', 'musePerm_device_music', 'musePerm_home_read', 'musePerm_home_write',
         ):
             self.assertIn(marker, adm_html)
-        ns_line = next(ln for ln in adm_html.splitlines() if 'const notSetting = new Set(' in ln)
-        for key in ('musePerm_notify_card', 'musePerm_device_display', 'musePerm_home_write', 'museDndEn', 'museDndUrgent'):
-            self.assertIn(key, ns_line)
+        # Muse 的权限有自己的保存条，不算进「设置」那条
+        policy = adm_html[adm_html.index('<section class="view" data-view="muse"'):adm_html.index('<section class="view" data-view="cfg"')]
+        for key in ('musePerm_notify_card', 'musePerm_device_display', 'musePerm_home_write', 'museDndEn', 'museDndUrgent', 'museSaveBar'):
+            self.assertIn(f'id="{key}"', policy)
         self.assertIn("window.addEventListener('load', () => { if (mpMuseOpen()) renderMuseStatus(false); });", home_html)
 
     def test_ota_parity_includes_policy_and_commands_d_restart(self):

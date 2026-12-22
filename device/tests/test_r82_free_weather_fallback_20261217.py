@@ -239,14 +239,14 @@ class FreeWeatherFallbackTests(unittest.TestCase):
 
         adm_py = ADMIN_PY.read_text(encoding='utf-8')
         self.assertIn("'free_fallback': True", adm_py)
-        self.assertIn('免 Key 天气可用（大屏与语音通用', adm_py)
+        self.assertIn('免 Key 天气可用', adm_py)
         self.assertIn('/api/home/weather/invalidate', adm_py)
 
         adm_html = ADMIN_HTML.read_text(encoding='utf-8')
-        self.assertIn('大屏与语音免 Key 就绪', adm_html)
-        self.assertIn('和风主用 · 免 Key 兜底', adm_html)
+        self.assertIn('正在用免费天气', adm_html)
+        self.assertIn('正在用和风', adm_html)
         rm_blk = adm_html[adm_html.index("$('qwExtraChips').addEventListener('click'"):adm_html.index('function addExtraCity()')]
-        self.assertIn("setCfgDirty('apis', true)", rm_blk)
+        self.assertIn("touchCfg($('qwExtraChips'))", rm_blk)
 
         if GET_WEATHER_PY.is_file():
             gw_src = GET_WEATHER_PY.read_text(encoding='utf-8')

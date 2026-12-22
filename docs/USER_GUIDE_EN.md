@@ -45,7 +45,7 @@ Open `http://<device-ip>:18091/admin/` on a phone or computer. The device IP is 
 
 1. Sign in with **`admin`** / **`admin`** and change the password at the top right
 2. Under **设置 → 大模型** (Settings → LLM), choose a provider, enter your API key and run the test
-3. Under **设置 → 天气与搜索** (Settings → Weather and search), enter your QWeather host and key and choose your city
+3. Under **设置 → 天气** (Settings → Weather), choose your city. Weather works without a QWeather key; adding one brings official alerts
 
 <p align="center">
   <picture>
@@ -63,10 +63,10 @@ By default the web admin opens only from your home network, and access from outs
 
 **Everyday conversations**: choose a fast model such as `qwen-flash`, `glm-4-flash` or `deepseek-chat`. Avoid models that think for a long time, or you will wait after every sentence.
 
-**The AI tutor** can use three different models, set under **设置 → 大模型** (Settings → LLM) in the card **AI 拍题黑板老师**:
+**The AI tutor** can use three different models, set under **设置 → 拍照讲题** (Settings → Photo tutor) in the card **讲题用的模型**:
 
-- **主力快讲** (everyday photo questions): a model that understands images, such as `qwen-vl-max`, `qwen-vl-plus`, `glm-4v-flash` or `gpt-4o`
-- **深度推理** (hard problems): for example `deepseek-reasoner` or `qwen3-max`
+- **平时用** (everyday photo questions): a model that understands images, such as `qwen-vl-max`, `qwen-vl-plus`, `glm-4v-flash` or `gpt-4o`
+- **难题用** (hard problems): for example `deepseek-reasoner` or `qwen3-max`
 - **兜底备份** (takes over when the other two fail): preferably from another provider
 
 For a local or slower model, increase the waiting times under **高级超时设置** (advanced time limits) in the same place.
@@ -134,7 +134,7 @@ Add it under **设置 → 小智**. It works right away, without a restart.
 The Xiaomi Bluetooth Remote **2 Pro (RC003)** has been tested on the display. The standard **Remote 2 (RC001)** and **Google Chromecast Voice Remote** have experimental support and still need testing with physical remotes. Only compatible 16 kHz voice firmware is supported. The plugin is off by default.
 
 1. Open **无线麦** in the web admin and enable the plugin. Hold **Home + Menu** on Xiaomi or **Home + Back** on Chromecast. Select **搜索遥控器**, choose your remote within 45 seconds and confirm. Pairing may disconnect it from a TV or computer. Each display pairs with one remote at a time.
-2. Select a model under **自定义按键**, click a button in the diagram and save its action. The three profiles are independent. Editing another model leaves the current binding intact. The two Xiaomi models share a layout. If the device reports only MI RC, select and save the correct Xiaomi model before pairing. That choice survives switching to Chromecast. Existing 2 Pro bindings and mappings carry over.
+2. Select a model under **按键** (Keys), click a button in the diagram and save its action. The three profiles are independent. Editing another model leaves the current binding intact. The two Xiaomi models share a layout. If the device reports only MI RC, select and save the correct Xiaomi model before pairing. That choice survives switching to Chromecast. Existing 2 Pro bindings and mappings carry over.
 3. Hold the voice key to talk to XiaoZhi and release to finish. A turn can last about 30 seconds. At the limit it ends by itself and what you said is still used. After enabling and pairing Muse, choose it as the default or assign a regular key to **下一句用 Muse**. Press that shortcut once, then hold the voice key within 12 seconds.
 4. On the Muse page, speech for Muse becomes an editable draft. By default, Left and Right move the cursor, Back deletes one character and OK sends. Elsewhere, Left and Right seek by ten seconds on supported tracks and OK toggles playback.
 
@@ -159,8 +159,8 @@ Songs on the device or a USB drive need no setup: file names like "artist - titl
 ## Using an Immich album as a screensaver
 
 1. Create an Immich API key for the photo frame with `album.read`, `asset.read`, and `asset.view`. You can share the album with a dedicated account as a viewer and create the key from that account.
-2. In the web admin, open **电子相框 → Immich 相册** (Photo Frame → Immich album). Enter the server address and key, click **读取相册** (Load albums), select one album, and click **保存并同步** (Save and sync).
-3. Photos arrive in batches. Once the first batch is there, click **设为播放相册** (Set as playback album). To show it while the device is idle, select **设置 → 显示 → 屏保样式 → 电子相框** (Settings → Display → Screensaver style → Photo frame) on the display.
+2. In the web admin, open **电子相框 → Immich** (Photo frame → Immich). Enter the server address and key, click **读取相册** (Load albums), select one album, and click **保存并同步** (Save and sync).
+3. Photos arrive in batches. Once the first batch is there, click **只放这个相册** (Play only this album). To show it while the device is idle, select **设置 → 显示 → 屏保样式 → 电子相框** (Settings → Display → Screensaver style → Photo frame) on the display.
 
 When hourly sync is enabled, additions and removals are picked up on the next sync. The photos are stored on the device, so they keep playing during a network outage.
 
@@ -191,10 +191,10 @@ Create a checklist on the display, or tell the paired Muse app “Make a checkli
 
 ### Private library
 
-In **Muse → 家庭助手 → 私人知识库** (private library), choose where it lives:
+In **Muse 云电脑 → 家庭与文件** (Family and files), choose under **家里的资料** (home library) where it lives:
 
 - **自动** (Auto, the default): prefers a NAS authorized on this display and uses local storage if there is no grant
-- **仅本机** (Local only) or **仅 NAS** (NAS only): NAS only needs an authorized NAS
+- **只用本机** (Local only) or **只用 NAS** (NAS only): NAS only needs an authorized NAS
 
 Create a subfolder such as `知识库` at that location, enter its relative path, enable indexing and save. This choice is independent of the default file destination.
 
@@ -304,11 +304,11 @@ No NAS setup is required. Muse saves workspace files under `/home/musegadget/wor
 Each display connects to its own local network. Two locations can have the same private addresses and filenames. Files stay where you saved them, even when you change the default. The display does not sync data across sites or reuse photo or music credentials.
 
 1. Create an SMB 2/3 share and a dedicated account with full access only to the intended folder. Disable links outside it and enable snapshots or a recycle bin. Open the chosen display's web admin over HTTPS on a trusted network.
-2. Open **Muse → 存储空间 → 添加 NAS 文件夹**. Enter the LAN IPv4 address or hostname, port (usually 445), share, optional subfolder, username and password. For `smb://nas.local/home/assistant`, enter `home` as the share and `assistant` as the folder. A blank folder grants the whole share. Use the SMB share name in place of a volume path.
+2. Open **Muse 云电脑 → 家庭与文件** and tap **添加 NAS 文件夹** (Add a NAS folder). Enter the LAN IPv4 address or hostname, port (usually 445), share, optional subfolder, username and password. For `smb://nas.local/home/assistant`, enter `home` as the share and `assistant` as the folder. A blank folder grants the whole share. Use the SMB share name in place of a volume path.
 3. Click **测试权限**. A temporary directory is created for listing, writing, replacing, reading, moving, renaming and deleting test files, then removed. Check the display name and full path before clicking **授权并设为默认**. A failed test leaves the old settings intact.
-4. Ask Muse to save a weekly plan to the workspace and tell you where it went. If the NAS goes offline, retry or explicitly choose the display. **改回本机保存** retains access to the NAS. **解除授权** removes the credentials from this display and keeps the NAS files. Authorize each new device separately.
+4. Ask Muse to save a weekly plan to the workspace and tell you where it went. If the NAS goes offline, retry or explicitly choose the display. **新文件存本机** (save new files here) retains access to the NAS. **解除授权** removes the credentials from this display and keeps the NAS files. Authorize each new device separately.
 
-The grant covers all current and future files and subfolders, including overwrites and recursive deletes without per-file prompts. File contents required for a task may go to Muse in the cloud. The permissions tab has separate switches for browsing and managing workspace files. The display keeps credentials out of configuration exports. Workspace operations cannot rename or remove the root, access parent folders or use DFS referrals.
+The grant covers all current and future files and subfolders, including overwrites and recursive deletes without per-file prompts. File contents required for a task may go to Muse in the cloud. The **权限** (Permissions) tab has separate switches for reading (看文件) and changing (改文件) workspace files. The display keeps credentials out of configuration exports. Workspace operations cannot rename or remove the root, access parent folders or use DFS referrals.
 
 <details>
 <summary>For developers</summary>
@@ -319,11 +319,11 @@ Use `thinksmart.storage` with `status / list / search / stat / read / write / ap
 
 ## Muse upgrades and reconnection
 
-For first-time pairing, follow the [four setup steps](../README_EN.md#turn-it-on-in-four-steps). Existing users should update the display software first and check for 家庭助手 and 存储空间 in the admin page. Updating the SDK alone updates only the connection component. Pair and configure each display independently.
+For first-time pairing, follow the [four setup steps](../README_EN.md#turn-it-on-in-four-steps). Existing users should update the display software first and check that 「Muse 云电脑」 in the web admin has a 家庭与文件 tab. Updating the SDK alone updates only the connection component. Pair and configure each display independently.
 
 **When reporting an issue**, share the model, version and a redacted error. Keep pairing files, SDK tokens, NAS settings, private download links and QR codes out of reports.
 
-On each display, open **Muse → 连接与配对 → 检查 SDK 版本**. The maintenance page checks [Meta’s official repository](https://github.com/meta/muse-gadget-sdk). Compare commit IDs, since different builds can share a version number. An older archive with an unknown commit can still be upgraded.
+On each display, open **设置 → 系统更新** (Settings → Updates) in the web admin and tap **重新检查** (Check again) under **组件** (Components); if 「Muse 云电脑」 has a new version, tap **更新 / 重装** (Update / reinstall). It checks [Meta’s official repository](https://github.com/meta/muse-gadget-sdk). Compare commit IDs, since different builds can share a version number. An older archive with an unknown commit can still be upgraded.
 
 End any Muse call first. The display builds and checks a separate environment, then briefly stops a running Muse service. If the new local service fails its startup check, the display attempts to restore the previous SDK. Pairing, SDK token, proxy settings, workspace files and NAS access stay in place. An inactive service stays inactive. A temporary cloud outage lets the new SDK keep retrying.
 
@@ -332,8 +332,8 @@ End any Muse call first. The display builds and checks a separate environment, t
 ## Updates, backups and a new device
 
 - **Updates**: **设置 → 系统 → 检查更新** (Settings → System → Check for updates). With automatic updates on, the device updates itself at 03:30 when nobody is using it
-- **Download mirrors** are off by default. In Settings → System, turn on 国内镜像加速 to try gh-proxy.org and then ghproxy.net. You can also select one mirror in the admin panel under 维护与更新 → 更新策略与回滚快照. Third parties serve only the public archive. The device still needs GitHub for release metadata and checks each file against the GitHub tree. If the tree is unavailable, downloads fail or verification fails, the device falls back to GitHub.
-- **Backups**: export them in the web admin under **设置 → 设备与系统** (Settings → Device and system)
+- **Download mirrors** are off by default. In Settings → System, turn on 国内镜像加速 to try gh-proxy.org and then ghproxy.net. You can also select one mirror in the web admin under **设置 → 系统更新 → 更新设置** (Update settings). Third parties serve only the public archive. The device still needs GitHub for release metadata and checks each file against the GitHub tree. If the tree is unavailable, downloads fail or verification fails, the device falls back to GitHub.
+- **Backups**: export them in the web admin under **设置 → 重启与备份** (Settings → Restart and backup)
   - **脱敏配置包** (sanitized): no keys or logins, fine for sharing or archiving
   - **完整迁移备份** (full): all settings, keys and chat history, for moving to a new device; keep it private
 - **New device**: upload the backup in its web admin to restore everything. To restore during the installation, see the [full installation guide](INSTALL_EN.md#offline-installer-and-moving-to-a-new-device)

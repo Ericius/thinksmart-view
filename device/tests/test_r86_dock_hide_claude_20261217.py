@@ -297,7 +297,7 @@ class DockHiddenAdminPageTests(unittest.TestCase):
             "e.target.closest('[data-dock-hide]')",
             "toast('底栏至少要留一个按钮')",
             'saveThemePatch({ theme_id: _themeSelectedId, dock_order: _themeDraftOrder, dock_hidden: _themeDraftHidden });',
-            '<h2>底栏图标：顺序和显示</h2>',
+            '<h2>底栏图标</h2>',
             '恢复默认</button>',
             '.ts-dock-row.off .ts-dock-ic, .ts-dock-row.off .ts-dock-info { opacity: .45; }',
         ):

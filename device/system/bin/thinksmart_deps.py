@@ -876,7 +876,7 @@ def collect_deps_check(
     opt_items.append({
         'id': 'opt:clash',
         'name': 'Clash / Mihomo 科学代理',
-        'desc': '已安装内核与 MetaCubeXD 面板' if (clash_bin_ok and clash_ui_ok) else '尚未安装，可在「维护与更新」一键安装',
+        'desc': '已安装内核与 MetaCubeXD 面板' if (clash_bin_ok and clash_ui_ok) else '还没装，要用就在下面点「安装」',
         'ok': clash_bin_ok and clash_ui_ok,
         'repairable': False,
         'optional': True,
@@ -886,7 +886,7 @@ def collect_deps_check(
     opt_items.append({
         'id': 'opt:muse',
         'name': 'Meta Muse SDK 环境',
-        'desc': '已安装到 /opt/musegadget/venv' if muse_ok else '尚未安装（启用 Muse 插件后可一键安装）',
+        'desc': '已安装到 /opt/musegadget/venv' if muse_ok else '还没装，要用就在下面点「安装」',
         'ok': muse_ok,
         'repairable': False,
         'optional': True,
@@ -2111,7 +2111,7 @@ def run_clash_install(
         msg = (
             'Clash / Mihomo 安装与启动完成！可在面板中导入订阅或切换节点。'
             if plg_on
-            else 'Clash / Mihomo 已安装完成（当前插件开关为关闭状态，请在「功能插件」中开启后使用）。'
+            else 'Clash 装好了。它的开关还关着，到「功能开关」里打开「网络代理」就能用。'
         )
         write_task_state(
             st_path,
@@ -3226,7 +3226,7 @@ def import_clash_subscription(
 
             if not root_prefix:
                 if not _resolve_path('/usr/bin/mihomo', root_prefix).is_file() or _find_mihomo_unit(root_prefix) is None:
-                    return {'ok': False, 'error': 'Clash / Mihomo 尚未安装，请先在「维护与更新」中一键安装后再导入订阅'}
+                    return {'ok': False, 'error': 'Clash 还没装，先到「系统更新」里安装，再导入订阅'}
 
             plg_on = bool(plugin_enabled_fn())
 

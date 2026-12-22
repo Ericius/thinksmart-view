@@ -485,7 +485,7 @@ class TestR32OtaUpdater(unittest.TestCase):
         self.assertNotIn('开发版', admin_txt)
         self.assertNotIn('已停用第三方在线更新', admin_txt)
         self.assertNotIn('自主维护版', admin_txt)
-        self.assertIn('#cfgOtaCard', admin_txt)
+        self.assertIn("{ id: 'update', t: '系统更新'", admin_txt)
 
         v2_set_txt = (V2_DIR / 'settings.js').read_text(encoding='utf-8')
         self.assertNotIn("'ota-ch'", v2_set_txt)

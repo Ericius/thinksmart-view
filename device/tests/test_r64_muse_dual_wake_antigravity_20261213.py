@@ -1210,7 +1210,7 @@ class MuseDualWakeTests(unittest.TestCase):
 
         adm_html = ADMIN_HTML.read_text(encoding='utf-8')
         self.assertIn("muse: 'muse'", adm_html)
-        self.assertIn('wkMuseNote.hidden = !museOn', adm_html)
+        self.assertIn('wkMuseNote.hidden = adminPluginFlags.muse !== true', adm_html)
 
         v2_set = V2_SET_JS.read_text(encoding='utf-8')
         self.assertIn('musePlgOn', v2_set)

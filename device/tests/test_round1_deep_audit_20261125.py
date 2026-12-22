@@ -256,8 +256,8 @@ print("OK")
         self.assertNotIn("response.content", ut)
         self.assertIn("S_ISVTX", ca)
         self.assertIn("state_file_lock", adm)
-        self.assertIn("btnSaveQqQuality", adm_html)
-        self.assertIn("热重载", adm_html)
+        self.assertIn("{ g: 'qqmusic'", adm_html)      # 12-22：一条保存条，按分组存
+        self.assertIn('id="btnRestartXz"', adm_html)
 
 
 class TestServicesAndSystemRound1(unittest.TestCase):

@@ -147,7 +147,7 @@ sudo systemctl stop thinksmart-ssh-guard.service
 
 网络不好，或者要把旧机器的设置搬到新机器时用这个办法。
 
-**在旧机器上导出备份**：打开网页后台，进入「设置 → 设备与系统 → 整机配置备份导出与恢复」，导出「脱敏配置包」或「完整迁移备份」。也可以用命令：
+**在旧机器上导出备份**：打开网页后台，进入「设置 → 重启与备份」，点「导出完整备份」；只想带走设置、不带密钥，就点「导出不含密钥的」。也可以用命令：
 
 ```bash
 sudo /usr/local/sbin/thinksmart-backup export --mode full --out /tmp/ts-backup.tar.gz

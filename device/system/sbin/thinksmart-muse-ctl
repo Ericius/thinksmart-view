@@ -1558,7 +1558,7 @@ def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
         except Exception as exc:
             return 1, {"ok": False, "bad_request": True, "error": f"参数格式无效: {exc}"}
     if not _muse_plugin_enabled():
-        return 1, {"ok": False, "disabled": True, "error": "Muse 插件未开启，请先在功能插件中启用"}
+        return 1, {"ok": False, "disabled": True, "error": "Muse 没打开，先到「功能开关」里打开"}
 
     force = bool(body.get("force"))
     norm_px, px_err = validate_proxy_url(body.get("proxy_url") or "")

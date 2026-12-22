@@ -764,11 +764,11 @@ class PageTests(unittest.TestCase):
         for token in ('selToggle', 'api/songs/import', 'restoreAll', 'webkitGetAsEntry', 'local_dir', 'confirmSheet',
                       "'X-TS-Admin'", '/?embed=call', '/?embed=msg', '/?embed=cd', '/study/?embed=1', '/tutor/?embed=1',
                       'api/songs/upload', 'tsCallBusy', 'tsSetTheme', 'api/clash/', 'clash-ui/', '撤销', "localStorage.getItem('ts-theme')",
-                      'password_on', '访问安全与后台账号', '访问方式与账号安全', 'vpnConfigured', ':18091/admin/', 'isSecureContext',
-                      'api/settings', 'cfgPane-llm', 'cfgPane-voice', 'cfgPane-apis', 'cfgPane-study', 'cfgPane-clash', 'cfgPane-extra',
-                      'ttsSyncStudy', 'btnPreviewTts', 'btnTestWs', 'syncTtsPvBtn', 'saveLlmDraft',
-                      'btnFetchModels', 'chMaxMsgs', 'vadSilenceMs', 'wkThreshold', 'asrHwText',
-                      'intentPluginBox', 'stBurstFrames', 'btnSaveDevice', 'api/settings/device'):
+                      'password_on', '账号和密码', '从哪里打开后台', 'vpnConfigured', ':18091/admin/', 'isSecureContext',
+                      'api/settings', 'cfgPage-model', 'cfgPage-tts', 'cfgPage-weather', 'cfgPage-study', 'cfgPage-clash', 'cfgPage-screen',
+                      'btnPreviewTts', 'btnTestWs', 'syncTtsPvBtn', 'saveLlmDraft',
+                      'btnFetchModels', 'vadSilenceMs', 'wkThreshold', 'asrHwText',
+                      'intentPluginBox', 'cfgSaveBar', 'btnCfgSave', 'api/settings/device'):
             self.assertIn(token, s)
         self.assertNotIn('data-view="home"', s)
         self.assertNotIn('data-view="clash"', s)
@@ -1312,7 +1312,7 @@ class SettingsConsoleTests(Base):
         self.assertEqual(jv['voice']['wakeup']['wake_verify'], 'hub')
         self.assertTrue(jv['voice']['wakeup']['hub_wakeup_synced'])
         self.assertEqual(len(jv['voice']['wakeup']['wake_words']), 2)
-        self.assertIn('重启设备后生效', jv['note'])
+        self.assertIn('重启后才生效', jv['note'])
         self.assertEqual(oct(A.CLIENT_CFG.stat().st_mode & 0o777), '0o644')
         merged_v, _ = A.load_hub_configs()
         self.assertIsInstance(merged_v['asr_corrections']['Claude Code'], list)
@@ -1408,10 +1408,9 @@ class SettingsConsoleTests(Base):
         self.assertTrue(js['study']['secret_set'])
         self.assertEqual((js['study']['min_gap'], js['study']['burst_frames'], js['study']['burst_gap']), (30, 4, 8))
         self.assertEqual(len(study_posts), 2)
-        self.assertTrue(study_posts[-1]['local_emotion'])
-        self.assertEqual(study_posts[-1]['hybrid_vlm_every'], 4)
-        self.assertEqual(study_posts[-1]['cloud_llm_entry'], '')
-        self.assertIn('立即生效', js['note'])
+        for k in ('local_emotion', 'hybrid_vlm_every', 'cloud_llm_entry', 'engine'):
+            self.assertNotIn(k, study_posts[-1])      # 12-22：页面没发的项不补默认值，学习陪伴留着自己现在的设置
+        self.assertIn('马上生效', js['note'])
         self.assertEqual((study_posts[-1]['min_gap'], study_posts[-1]['burst_frames'], study_posts[-1]['burst_gap']), (30, 4, 8))
         self.assertEqual(oct((A.STUDY_STATE / 'secret').stat().st_mode & 0o777), '0o600')
         study_reject = True
@@ -1420,7 +1419,7 @@ class SettingsConsoleTests(Base):
         }, headers=self.hdr())
         self.assertEqual(rejected.status, 200)
         deferred = await rejected.json()
-        self.assertNotIn('立即生效', deferred['note'])
+        self.assertNotIn('马上生效', deferred['note'])
         self.assertIn('已保存', deferred['note'])
         self.assertFalse(json.loads((A.STUDY_STATE / 'config.json').read_text('utf-8'))['local_emotion'])
 
@@ -1767,7 +1766,7 @@ class SettingsConsoleTests(Base):
             'kind': 'tutor_llm', 'fast_model': 'gpt-6.1-terra', 'deep_model': 'gpt-6.1-sol', 'backup_model': 'deepseek-v4.1-flash-sg'
         }, headers=self.hdr())
         self.assertEqual(r_tut.status, 200, await r_tut.text())
-        self.assertIn('三档讲题模型全部就绪', (await r_tut.json())['message'])
+        self.assertIn('三个模型都能用', (await r_tut.json())['message'])
 
         # 2) QWeather test
         r2 = await self.client.post('/admin/api/settings/test', json={
@@ -2311,15 +2310,13 @@ class SettingsConsoleTests(Base):
         # 1) HTML DOM & bug-fix markers check
         html = await (await self.client.get('/admin/')).text()
         for dom_id in (
-            'ttsEdgeVolume', 'asrSherpaHwScore', 'sessStopNotifyEn', 'sessEndPromptAi',
+            'ttsEdgeVolume', 'sessEndPromptAi',
             'studyShutterWarn', 'devShutterWarnNote', 'devDeskTimerBar', 'btnStopDeskTimer',
-            'btnAbortVoice', 'qqSleepBox', 'qqSleepSoundSel', 'qqSleepVolInp',
-            'btnStartQqSleep', 'btnStopQqSleep', 'clashFull', 'fb-clash',
+            'btnAbortVoice', 'clashFull', 'fb-clash',
         ):
             self.assertIn(f'id="{dom_id}"', html, dom_id)
-        self.assertIn('支持 10 家云端/兼容网关', html)
-        self.assertIn('setCfgDirty(cfgGroupOf(clr), true)', html)
-        self.assertIn('box.dataset.pwState', html)
+        self.assertIn('touchCfg(clr);', html)                                        # 点「清除密钥」也算改过，保存条要出来
+        self.assertIn("if (document.activeElement !== $('acctUser'))", html)          # 正在改账号时刷新数据，不冲掉打的字
 
         # 2) Fake intercom, home timer, study focus (break_minutes=0!), and client voice_state='speaking'
         ic_app = web.Application()
@@ -2477,7 +2474,7 @@ class SettingsConsoleTests(Base):
         for marker in (
             'id="btnTestVoiceWeather"',
             'id="qqPlayModeSel"', 'id="sysHwStats"', 'id="hwDiskFree"', 'id="hwMemAvail"',
-            'id="hwCpuTemp"', 'id="hwUptime"', 'id="tutStatsSub"', 'openClashFull',
+            'id="hwCpuTemp"', 'id="hwUptime"', 'openClashFull',
             'function getEffectiveVendorCfg(',
             'clear_metaso_key:', 'clear_amap_key:', 'clear_secret:', 'vendor_drafts:',
             "'btnPullHubTts'",
@@ -2658,8 +2655,7 @@ class SettingsConsoleTests(Base):
 
         # 1) HTML 标记完整性检查
         html = await (await self.client.get('/admin/')).text()
-        for marker in ('id="ttsSendDelayMs"', 'id="asrDbKeyRow"', 'id="sessWsPingEn"',
-                       'id="studyTodayNote"', 'id="btnWakeScreen"'):
+        for marker in ('id="asrDbKeyRow"', 'id="studyTodayNote"', 'id="btnWakeScreen"'):
             self.assertIn(marker, html)
 
         # 2) CLIENT_CFG 已存在时，单独修改 kws_paths 必须触发落盘并返回重启提示；同时验证 tts.send_delay_ms 与 session.websocket_ping
@@ -2693,7 +2689,7 @@ class SettingsConsoleTests(Base):
         }, headers=self.hdr())
         self.assertEqual(r_wk.status, 200, await r_wk.text())
         j_wk = await r_wk.json()
-        self.assertIn('重启设备后生效', j_wk['note'])
+        self.assertIn('重启后才生效', j_wk['note'])
         self.assertEqual(j_wk['voice']['wakeup']['kws_paths'], 14)
         self.assertEqual(json.loads(A.CLIENT_CFG.read_text(encoding='utf-8'))['kws_paths'], 14)
         self.assertEqual(j_wk['voice']['tts']['send_delay_ms'], 20)
@@ -2884,9 +2880,9 @@ class SettingsConsoleTests(Base):
         # 6) ADMIN_HTML structure & live slider wiring invariants
         adm_html = open(ADMIN_HTML, encoding='utf-8').read()
         for tok in (
-            'id="extraSubTabs"', 'id="extraSec-device"', 'id="extraSec-music"',
-            'id="extraSec-system"', 'id="extraSec-security"',
-            'switchExtraSub', "action: 'live_adjust'", 'scheduleDevLive',
+            'id="cfgPage-screen"', 'id="cfgPage-music"', 'id="cfgPage-update"',
+            'id="cfgPage-maintain"', 'id="cfgPage-account"',
+            "action: 'live_adjust'", 'scheduleDevLive',
             "'devBri'", "'devAutoBri'", "'devVol'", "'devAlarmVol'",
         ):
             self.assertIn(tok, adm_html)

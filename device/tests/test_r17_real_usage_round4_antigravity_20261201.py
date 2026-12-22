@@ -169,7 +169,8 @@ class TestRound4RealUsageFixes(unittest.TestCase):
         tu_html = _resolve_file("/usr/local/share/thinksmart-tutor/index.html", "tutor/web/index.html").read_text(encoding="utf-8")
         mb_html = _resolve_file("/usr/local/share/thinksmart-tutor/mobile.html", "tutor/web/mobile.html").read_text(encoding="utf-8")
 
-        self.assertIn("setTestMsg('resFoDoubao', res.doubao.message", adm_html)
+        self.assertIn("for (const [k, id] of [['doubao', 'resFoDoubao'], ['deepseek', 'resFoDeepseek']]) {", adm_html)
+        self.assertIn("setTestMsg(id, res[k].message", adm_html)
         self.assertIn("setTestMsg('resQwJwt', err.message, 'bad')", adm_html)
         self.assertIn("addEventListener('ts-voice-tool'", set_js)
         self.assertIn("function restoreNumType(el)", kb_js)

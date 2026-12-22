@@ -1398,10 +1398,10 @@
     const groups = Array.isArray(plgState.groups) && plgState.groups.length
       ? plgState.groups
       : [
-          { id: 'services', name: '后台独立服务', desc: '关掉可停进程省内存', bulk_toggle: false },
+          { id: 'services', name: '后台服务', desc: '关掉能省内存，数据都留着', bulk_toggle: false },
           { id: 'toolbox', name: '学习工具箱', desc: '', bulk_toggle: true },
           { id: 'focus_sleep', name: '专注与睡眠', desc: '', bulk_toggle: true },
-          { id: 'family', name: '家庭生活与沟通', desc: '', bulk_toggle: true },
+          { id: 'family', name: '家庭生活', desc: '', bulk_toggle: true },
         ];
     const groupSections = groups.map(g => {
       const items = plgState.plugins.filter(x => (x.group || (x.kind === 'service' ? 'services' : 'family')) === g.id);

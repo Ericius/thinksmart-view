@@ -755,15 +755,13 @@ class HomeAdminAndUiContractTests(unittest.TestCase):
             'id="btnMuseReconnect"', 'id="museProLightHour"', 'id="museProLightLux"',
             'id="museDndEqualWarn"', 'id="btnMuseProactiveTest"', 'id="museScenePill"',
             'data-adm-muse-scene="normal"', 'data-adm-muse-scene="goodnight"', 'data-adm-muse-scene="quiet"',
-            'id="museSubTabs"', 'id="museSec-overview"', 'id="museSec-connect"', 'id="museSec-policy"', 'id="museSec-inbox"',
-            'data-msub="overview"', 'data-msub="connect"', 'data-msub="policy"', 'data-msub="inbox"',
+            'id="museSubTabs"', 'id="museSec-overview"', 'id="museSec-policy"', 'id="museSec-inbox"', 'id="museSec-family"', 'id="museSec-ops"',
+            'data-msub="overview"', 'data-msub="policy"', 'data-msub="inbox"', 'data-msub="family"', 'data-msub="ops"',
             'id="museSceneCard"', 'id="museSaveBar"', 'id="museInboxFilters"',
             'id="btnMusePermAll"', 'id="btnMusePermReadonly"', 'function switchMuseSub(',
-            'id="llmSubTabs"', 'id="voiceSubTabs"', 'id="apisSubTabs"',
-            'id="llmSec-model"', 'id="llmSec-memory"', 'id="llmSec-tutor"', 'id="llmSec-history"',
-            'id="voiceSec-tts"', 'id="voiceSec-asr"', 'id="voiceSec-wake"', 'id="voiceSec-failover"',
-            'id="apisSec-weather"', 'id="apisSec-search"', 'id="apisSec-news"', 'id="apisSec-skills"',
-            'function switchLlmSub(', 'function switchVoiceSub(', 'function switchApisSub(',
+            'id="cfgPage-model"', 'id="cfgPage-memory"', 'id="cfgPage-tutor"',
+            'id="cfgPage-tts"', 'id="cfgPage-asr"', 'id="cfgPage-wake"', 'id="cfgPage-backup-line"',
+            'id="cfgPage-weather"', 'id="cfgPage-search"',
         ):
             self.assertIn(m, adm_html)
         self.assertNotIn('data-adm-muse-scene="morning"', adm_html)
@@ -771,9 +769,9 @@ class HomeAdminAndUiContractTests(unittest.TestCase):
         self.assertEqual(re.findall(r'\d+\.\d+px', adm_html), [])
         adm_css = '\n'.join(re.findall(r'<style[^>]*>(.*?)</style>', adm_html, re.S))
         self.assertLessEqual(set(re.findall(r'font-weight:\s*([^;}\s]+)', adm_css)), {'400', '700'})
-        ns_line = next(ln for ln in adm_html.splitlines() if 'const notSetting = new Set(' in ln)
-        self.assertIn('museProLightHour', ns_line)
-        self.assertIn('museProLightLux', ns_line)
+        muse_view = adm_html[adm_html.index('<section class="view" data-view="muse"'):adm_html.index('<section class="view" data-view="cfg"')]
+        self.assertIn('id="museProLightHour"', muse_view)
+        self.assertIn('id="museProLightLux"', muse_view)
 
 
 class ReconnectControlsTests(unittest.TestCase):
@@ -1345,9 +1343,9 @@ class MuseSdkAutoInstallTests(unittest.TestCase):
         if IS_REPO:
             readme = (DEV_DIR.parent / 'README.md').read_text(encoding='utf-8')
             readme_en = (DEV_DIR.parent / 'README_EN.md').read_text(encoding='utf-8')
-            self.assertIn('一键安装 Muse SDK', readme)
+            self.assertIn('「设置 → 系统更新」，在「组件」里找到「Muse 云电脑」，点 **「安装」**', readme)
             self.assertIn('### 四步开启', readme)
-            self.assertIn('一键安装 Muse SDK', readme_en)
+            self.assertIn('find 「Muse 云电脑」 under **组件** (Components), tap **安装** (Install)', readme_en)
 
     @unittest.skipIf(aiohttp is None, 'aiohttp required')
     def test_admin_api_muse_install_route(self):

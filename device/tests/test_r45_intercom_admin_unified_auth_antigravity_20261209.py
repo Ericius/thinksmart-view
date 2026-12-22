@@ -129,7 +129,7 @@ class TestUnifiedAuthUnit(unittest.TestCase):
         self.assertIn("if (window.top === window.self) { location.replace('/admin/#tutor'); }", tutor_html)
 
         adm_html = _resolve("/usr/local/share/thinksmart-admin/index.html", "admin/web/index.html").read_text(encoding="utf-8")
-        for req_tok in ("访问安全与后台账号", "访问方式与账号安全", "vpnConfigured"):
+        for req_tok in ("账号和密码", "从哪里打开后台", "vpnConfigured"):
             self.assertIn(req_tok, adm_html)
         for bad_tok in ("美国优化", "美国小鸡", "日本绿云", "法国", "取消后台密码", "取消登录密码", "panel.example.com"):
             self.assertNotIn(bad_tok, adm_html)

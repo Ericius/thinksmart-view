@@ -161,7 +161,7 @@
   }
   function libraryScreen(){
     if(!data.library) return `<div class="mfbox"><div class="mfhead"><b>启用私人知识库</b></div>
-      <div class="mfsub">在本屏管理后台打开「Muse → 家庭助手」，选择自动、本机或 NAS，并填写资料子目录，并开启浏览工作区权限。不使用 NAS 也可以只查本机资料。</div></div>`;
+      <div class="mfsub">在后台打开「Muse 云电脑 → 家庭与文件」，打开「家里的资料」，选好位置和文件夹，再到「权限」里允许「看文件」。没有 NAS 就只查本机的资料。</div></div>`;
     const meta=data.info||{};
     const source=(data.library_mode==='auto'?'自动 · ':'')+(data.library_source==='nas'?'本屏 NAS':'本机工作区');
     const note=meta.queued?'待更新索引':meta.error||('已索引 '+(info.count??meta.count??0)+' 份'+((info.partial||meta.partial)?' · 已达上限':'')+
@@ -236,7 +236,7 @@
       ${d.lines.map(x=>`<div class="mfline">${esc(x)}</div>`).join('')}
       <div class="mfactions">${button('tasks','查看当前任务','hot')}</div>`:
       '<div class="mfhead"><b>晨报和晚报</b></div><p>选择晨报或晚报，即可提前查看本屏的简报内容。</p>'}
-      <div class="mfsub">可在管理后台的 Muse → 家庭助手设置时间、栏目和推送。</div></div></div>`;
+      <div class="mfsub">时间、内容和推送，在后台的「Muse 云电脑 → 家庭与文件」里设置。</div></div></div>`;
   }
   function display(keep=false){
     if(pane.hidden||!data)return;

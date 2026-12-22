@@ -348,7 +348,7 @@ class TestAdminDeviceForm(unittest.TestCase):
         self.assertIn("isinstance(cc.get('airplay'), bool) and cc.get('airplay_pref_v') == 2", src)
         self.assertIn("'running': bool(ap_o.get('running', ap_en_live))", src)
         html = ADMIN_HTML.read_text(encoding='utf-8')
-        self.assertIn('payload.force_airplay = (apEl.checked !== window._lastDevAirplay);', html)
+        self.assertIn("out.force_airplay = ap.checked !== (((cfgState || {}).device || {}).airplay !== false);", html)
         self.assertIn('apd.running === false', html)
 
 

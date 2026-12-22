@@ -413,7 +413,7 @@ class PluginCenterTests(unittest.TestCase):
         self.assertEqual(re.findall(r'\d+\.\d+px', v2_css), [])
 
         adm_html = _resolve('/usr/local/share/thinksmart-admin/index.html', 'admin/web/index.html').read_text(encoding='utf-8')
-        self.assertIn('id="cfgPane-plugins"', adm_html)
+        self.assertIn('id="cfgPage-features"', adm_html)
         self.assertIn('data-plg-grp', adm_html)
         self.assertIn('applyAdminPluginViews', adm_html)
         self.assertNotIn('plgPresetGrid', adm_html)

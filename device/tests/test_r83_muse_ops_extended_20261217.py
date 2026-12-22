@@ -289,22 +289,18 @@ class TestMuseOpsAndPolicy(unittest.TestCase):
         v_slice = adm_html[v_idx:v_end]
         self.assertLess(v_slice.index("id: 'themes'"), v_slice.index("id: 'muse'"))
         self.assertLess(v_slice.index("id: 'muse'"), v_slice.index("id: 'cfg'"))
-        # Habit-driven sub-tab order: overview -> inbox -> policy -> ops -> connect
+        # Habit-driven sub-tab order: overview -> inbox -> policy -> family -> ops（连接和配对并进第一页）
         st_idx = adm_html.index('id="museSubTabs"')
         st_end = adm_html.index('</div>', st_idx)
         st_slice = adm_html[st_idx:st_end]
-        for a_sub, b_sub in (('overview', 'inbox'), ('inbox', 'policy'), ('policy', 'ops'), ('ops', 'connect')):
+        for a_sub, b_sub in (('overview', 'inbox'), ('inbox', 'policy'), ('policy', 'family'), ('family', 'ops')):
             self.assertLess(st_slice.index(f'data-msub="{a_sub}"'), st_slice.index(f'data-msub="{b_sub}"'))
         self.assertNotIn('var(--bad)', adm_html)
         for marker in (
             'data-view="muse"', 'id="museSec-ops"', 'data-msub="ops"', 'call-auto', 'tsRequestAutoCall',
             'museOpsCard', 'btnMuseOpsKeygen', 'btnMuseOpsCopyCmd', 'btnMuseOpsRotateKey',
             'btnMuseSshKeyFile', 'museSshList', 'museLanList', 'museLanTestBox', 'btnMuseResetPolicy',
-            'museOpsKeyDetails', 'museOpsSwDetails',
-            'data-mops-sw="ops_ssh_read"', 'data-mops-sw="camera_vision"', 'data-mops-sw="video_call"',
-            'data-mops-sw="mic_listen"', 'data-mops-sw="notify_card"',
-            'data-mops-sw="tutor_read"', 'data-mops-sw="monitor_read"', 'data-mops-sw="memory_access"',
-            'data-mops-sw="proxy_control"', 'data-mops-sw="music_library"', 'data-mops-sw="sensors_read"',
+            'museOpsKeyDetails',
             'musePerm_ops_ssh_read', 'musePerm_camera_vision', 'musePerm_video_call', 'musePerm_mic_listen',
             'musePerm_tutor_read', 'musePerm_monitor_read', 'musePerm_memory_access', 'musePerm_proxy_control',
             'musePerm_music_library', 'musePerm_sensors_read',
@@ -312,6 +308,7 @@ class TestMuseOpsAndPolicy(unittest.TestCase):
             'api/muse/ops/lan/toggle', 'api/muse/ops/audit/clear',
         ):
             self.assertIn(marker, adm_html, f'missing marker {marker}')
+        self.assertNotIn('data-mops-sw', adm_html)   # 12-22：权限开关只放在「权限」一页，不再两处都有
         home_html = _resolve('/usr/local/share/thinksmart-home/index.html', 'device/home/web/index.html').read_text(encoding='utf-8')
         self.assertIn('data-muse-card-act', home_html)
         self.assertIn('/api/home/muse/card/action', home_html)

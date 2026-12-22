@@ -189,10 +189,9 @@ print('CLIENT_BT_OK')
             self.assertIn(alias, qq_py)
 
         adm_html = _read('/usr/local/share/thinksmart-admin/index.html')
-        m_jump = re.search(r"\$\('btnJumpBackupCard'\)\.addEventListener\('click',\s*\(\)\s*=>\s*\{([\s\S]*?)\}\);", adm_html)
-        self.assertIsNotNone(m_jump)
-        self.assertIn("switchCfgTab('extra', false);", m_jump.group(1))
-        self.assertNotIn("switchCfgTab('device'", m_jump.group(1))
+        m_page = re.search(r'<div class="cfg-page" id="cfgPage-maintain"[\s\S]*?<div class="cfg-page"', adm_html)
+        self.assertIsNotNone(m_page)
+        self.assertIn('id="cfgBackupCard"', m_page.group(0))      # 12-22：备份就在「重启与备份」这一页
         m_arm = re.search(r'function armTap\(btn, label, fn\)\s*\{([\s\S]*?)\n\}', adm_html)
         self.assertIsNotNone(m_arm)
         self.assertIn('if (btn.dataset.old !== undefined) btn.innerHTML = btn.dataset.old;', m_arm.group(1))

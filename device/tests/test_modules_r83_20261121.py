@@ -361,7 +361,7 @@ class TestTutorAndAdminR83(unittest.TestCase):
         adm_html = _p('/usr/local/share/thinksmart-admin/index.html').read_text('utf-8')
         self.assertIn('}, true);\n})();', adm_html)
         self.assertIn('URL.revokeObjectURL(cfgUi.pvUrl)', adm_html)
-        self.assertIn("cur === 'cfg' && cfgUi.tab === 'llm' && !document.hidden", adm_html)
+        self.assertIn("cur === 'cfg' && cfgUi.page === 'model' && !document.hidden", adm_html)
         tut_html = _p('/usr/local/share/thinksmart-tutor/index.html').read_text('utf-8')
         self.assertIn("const expectBase = session ? ('sid=' + encodeURIComponent(session.id) + '&idx=' + curStepIdx) : '';", tut_html)
         self.assertIn('voiceRecBusy', tut_html)

@@ -666,26 +666,23 @@ class OtaSocketAndAdminRoutesTests(unittest.TestCase):
             'id="icModDeps"',
             'id="btnDepsRepair"',
             'id="btnDepsCheck"',
-            'id="btnComponentsCheck"',
-            'id="depsCheckBar"',
-            'id="depsStepper"',
+            'id="depsRepairBar"',
             'id="clashInstallCard"',
             'id="btnClashInstall"',
             'id="btnClashReinstall"',
             'id="clashUpdHint"',
-            'id="clashStepper"',
+            'id="clashInstallBar"',
             'id="clashInstallProxyInp"',
             'id="museSdkInstallCard"',
             'id="btnMuseInstallSdk"',
             'id="btnMuseReinstallSdk"',
             'id="museUpdHint"',
-            'id="museStepper"',
+            'id="museInstallBar"',
             'id="clashGoInstallCard"',
             'id="btnClashGoInstallCenter"',
             'id="museGoInstallCard"',
             'id="btnMuseGoInstallCenter"',
-            '升级最新版 / 修复重装 Clash',
-            '升级最新版 / 修复重装 Muse SDK',
+            '更新 / 重装</button>',
             'api/deps/status',
             'api/deps/repair',
             'api/clash-setup/status',
@@ -695,9 +692,9 @@ class OtaSocketAndAdminRoutesTests(unittest.TestCase):
         ):
             self.assertIn(marker, adm_html)
 
-        # Verify all 3 installers & their 3 install buttons live inside #extraSec-system (维护与更新)
-        sys_start = adm_html.index('id="extraSec-system"')
-        sys_end = adm_html.index('id="extraSec-security"', sys_start)
+        # Verify all 3 installers & their 3 install buttons live inside 「系统更新」
+        sys_start = adm_html.index('id="cfgPage-update"')
+        sys_end = adm_html.index('id="cfgPage-maintain"', sys_start)
         sys_sec = adm_html[sys_start:sys_end]
         for sys_marker in (
             'id="cfgDepsCard"',
@@ -708,25 +705,22 @@ class OtaSocketAndAdminRoutesTests(unittest.TestCase):
             'id="museSdkInstallCard"',
             'id="btnMuseInstallSdk"',
             'id="clashInstallProxyInp"',
-            'id="depsStepper"',
-            'id="clashStepper"',
-            'id="museStepper"',
         ):
-            self.assertIn(sys_marker, sys_sec, f'Expected {sys_marker} inside #extraSec-system')
+            self.assertIn(sys_marker, sys_sec, f'Expected {sys_marker} inside #cfgPage-update')
 
         # Verify original Clash & Muse tabs use lightweight jump cards instead of duplicate full install cards
-        clash_pane_start = adm_html.index('id="cfgPane-clash"')
+        clash_pane_start = adm_html.index('id="cfgPage-clash"')
         clash_pane = adm_html[clash_pane_start:clash_pane_start + 3000]
         self.assertIn('id="clashGoInstallCard"', clash_pane)
         self.assertNotIn('id="clashInstallCard"', clash_pane)
-        muse_conn_start = adm_html.index('id="museSec-connect"')
-        muse_conn_end = adm_html.index('class="muse-steps"', muse_conn_start)
+        muse_conn_start = adm_html.index('id="museSec-overview"')
+        muse_conn_end = adm_html.index('id="museSec-inbox"', muse_conn_start)
         muse_conn_top = adm_html[muse_conn_start:muse_conn_end]
         self.assertIn('id="museGoInstallCard"', muse_conn_top)
         self.assertNotIn('id="museSdkInstallCard"', muse_conn_top)
 
-        ns_line = next(ln for ln in adm_html.splitlines() if 'const notSetting = new Set(' in ln)
-        self.assertIn("'clashInstallProxyInp'", ns_line)
+        # 装组件时用的代理地址只在这次安装里用，不算设置，填了不该冒出保存条
+        self.assertNotIn('data-save', adm_html[adm_html.index('id="cfgPage-update"'):][:60])
         self.assertNotIn('var(--ink)', adm_html)
         self.assertIsNone(re.search(r'\d+\.\d+px', adm_html))
 
@@ -734,8 +728,7 @@ class OtaSocketAndAdminRoutesTests(unittest.TestCase):
             readme = (REPO_ROOT / 'README.md').read_text(encoding='utf-8')
             readme_en = (REPO_ROOT / 'README_EN.md').read_text(encoding='utf-8')
             self.assertIn('Clash', readme)
-            self.assertIn('一键补齐缺失依赖', readme)
-            self.assertIn('维护与更新', readme)
+            self.assertIn('「设置 → 系统更新」看「组件」：系统依赖缺了点「补齐」', readme)
             self.assertIn('Clash', readme_en)
 
     @unittest.skipIf(aiohttp is None, 'aiohttp required')

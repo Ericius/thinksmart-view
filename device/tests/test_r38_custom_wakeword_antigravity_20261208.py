@@ -502,7 +502,7 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
         self.assertIn('ts-wake-test', app_js)
         self.assertIn('api/wake/preview', adm_html)
         self.assertIn('api/wake/custom', adm_html)
-        self.assertIn('wk-adm-rules', adm_html)
+        self.assertIn('wk-adm-msg', adm_html)
         self.assertIn('return exec()', adm_html)
         self.assertIn('maxlength="24"', adm_html)
         self.assertIn('compositionstart', adm_html)
