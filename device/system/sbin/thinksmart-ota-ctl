@@ -1619,9 +1619,9 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
                         touched_mods.add('client')
                         _save_state(busy=True, state='installing', progress=82, append_log='离线唤醒复核模型已就绪（将随客户端重启生效）')
                     elif not ok_wa:
-                        _save_state(busy=True, state='installing', progress=82, append_log=f'离线唤醒复核模型暂未自动下载（{msg_wa}），可稍后在「环境体检 → 一键补齐」补装')
+                        _save_state(busy=True, state='installing', progress=82, append_log=f'离线唤醒复核模型暂未自动下载（{msg_wa}），可稍后到「设置 → 系统更新」的「系统依赖」里点「补齐」')
                 except Exception as wa_exc:
-                    _save_state(busy=True, state='installing', progress=82, append_log=f'离线唤醒复核模型暂未自动下载（{str(wa_exc)[:100]}），可稍后在「环境体检 → 一键补齐」补装')
+                    _save_state(busy=True, state='installing', progress=82, append_log=f'离线唤醒复核模型暂未自动下载（{str(wa_exc)[:100]}），可稍后到「设置 → 系统更新」的「系统依赖」里点「补齐」')
         _save_state(busy=True, state='restarting', progress=84, append_log=f'正在重启受影响的服务：{", ".join(sorted(touched_mods))}')
         restarted_mods = _restart_modules(touched_mods, touched_paths, root_prefix)
         _save_state(busy=True, state='verifying', progress=92, append_log='正在运行整机唤醒与服务健康自检…')

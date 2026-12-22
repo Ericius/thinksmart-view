@@ -10622,7 +10622,7 @@ function renderMuseStatus(forceScroll = false) {
     museLastLiveSig = '';
     const hint = d.connected
       ? (d.muse_wake_enabled === false ? '在下方打字，或按住语音按钮说出任务' : `喊「${esc(d.muse_wake_label || '你好缪斯')}」再说任务，或在下方打字、按住语音按钮说话`)
-      : d.paired ? museLink(d).tip : '请先在网页管理后台「设置 → Muse 云电脑」填入 SDK Token 并完成手机 App 蓝牙配对';
+      : d.paired ? museLink(d).tip : '请先在网页管理后台「Muse 云电脑 → 接入设置」填入 SDK Token 并完成手机 App 蓝牙配对';
     const sugs = d.connected
       ? '<div class="ms-sugs-cap">试试这样说（点一下填进输入框）</div><div class="ms-sugs">'
         + MUSE_SUGS.map(x => `<button class="ms-sug" type="button" data-muse-sug="${esc(x)}">${esc(x)}</button>`).join('') + '</div>'

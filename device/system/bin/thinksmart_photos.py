@@ -2659,7 +2659,7 @@ def _transcode_photo_bytes(
                 backend = _get_heif_backend(force_reprobe=True)
                 if backend is None:
                     raise PhotoError(
-                        '本机尚未安装 HEIC 解码库（libheif1 / libheif-plugin-libde265），请到「维护与更新 → 环境体检」点击一键修复',
+                        '本机尚未安装 HEIC 解码库（libheif1 / libheif-plugin-libde265），请到后台「设置 → 系统更新」，在「系统依赖」里点「补齐」',
                         415,
                         cache_negative=False,
                     )
@@ -3753,7 +3753,7 @@ def _format_scan_hints(
     hints: list[str] = []
     heic_skip = int(stats.get('heic_skipped') or 0)
     if heic_skip > 0:
-        hints.append(f'跳过 {heic_skip} 张 HEIC/HEIF 照片：本机缺少 HEIC 解码库，请到「维护与更新 → 环境体检」点击一键修复')
+        hints.append(f'跳过 {heic_skip} 张 HEIC/HEIF 照片：本机缺少 HEIC 解码库，请到后台「设置 → 系统更新」，在「系统依赖」里点「补齐」')
     over_skip = int(stats.get('oversized_skipped') or 0)
     if over_skip > 0:
         hints.append(f'跳过 {over_skip} 张超过 {MAX_RAW_UPLOAD_BYTES // (1024 * 1024)} MB 的超大原图')
@@ -4552,7 +4552,7 @@ def test_nas_connection(patch: dict[str, Any] | None = None, home_state: Path | 
         if img_cnt == 0 and dir_cnt > 0:
             msg += f'（同步时将自动递归扫描最多 {NAS_SCAN_MAX_DEPTH} 层子目录）'
         if heic_skip > 0:
-            msg += f'；另检测到 {heic_skip} 张 HEIC 需先在「环境体检」安装解码库'
+            msg += f'；另有 {heic_skip} 张 HEIC 照片还读不了，要先到「设置 → 系统更新」的「系统依赖」里点「补齐」'
         return {
             'ok': True,
             'protocol': 'webdav',
@@ -4570,7 +4570,7 @@ def test_nas_connection(patch: dict[str, Any] | None = None, home_state: Path | 
     if img_cnt == 0 and dir_cnt > 0:
         msg += f'（同步时将自动递归扫描最多 {NAS_SCAN_MAX_DEPTH} 层子目录）'
     if heic_skip > 0:
-        msg += f'；另检测到 {heic_skip} 张 HEIC 需先在「环境体检」安装解码库'
+        msg += f'；另有 {heic_skip} 张 HEIC 照片还读不了，要先到「设置 → 系统更新」的「系统依赖」里点「补齐」'
     return {
         'ok': True,
         'protocol': 'smb',

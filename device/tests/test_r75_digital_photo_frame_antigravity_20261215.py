@@ -702,7 +702,7 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
             with self.assertRaises(ph.PhotoError) as ctx_heif:
                 ph._transcode_photo_bytes(fake_heic)
             self.assertEqual(ctx_heif.exception.status, 415)
-            self.assertIn('环境体检', ctx_heif.exception.message)
+            self.assertIn('「设置 → 系统更新」，在「系统依赖」里点「补齐」', ctx_heif.exception.message)
 
         # 4. Active HEIC backend (mocked for cross-platform tests) probes & transcodes upright without double-rotation
         class _FakeHeifBackend:
