@@ -563,7 +563,7 @@ class PhotoFrameIntegrationContracts(unittest.TestCase):
             'grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)',
             'pfInflightImgs',
             'function pfClearLayer(',
-            'pfScratchA',
+            'tsFrostTmp',
             'pfPhotoOri',
             'pfLastAdvanceAt',
             'pfMetaPollT',
