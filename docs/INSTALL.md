@@ -124,6 +124,25 @@ sudo reboot                             # 重启后生效
 > - 外接**高拍仪**或 **U 盘**，一定要用**自带 5V 或 PD 电源的 USB Hub**
 > - 有多台设备同时在线时，请停用或改掉第二台的公网对讲隧道端口，避免冲突
 
+### 3. SSH 自动恢复（可选）
+
+如需远程维护，可在每台屏上单独开启。默认关闭，适用于使用 Ubuntu 标准 SSH 服务和套接字、在本机 IPv4 的 22 端口监听的设备。已经启用旧版 `view8-ssh-guard.timer` 的设备可继续使用旧版，新任务会跳过，避免重复检查。
+
+开机约 4 分钟后开始，每轮结束约 3 分钟后再次检查。本机连续四次握手无响应或连续四次被拒绝，且进程未变、资源足够、SSH 配置校验通过时，才尝试重启 SSH 监听服务。两次尝试至少间隔 30 分钟，同一次开机的任意 6 小时内最多尝试两次。恢复时新连接可能短暂受影响。检查器不会开启已关闭的 SSH，也不会重启设备或反向隧道。外网中断或隧道单独失效时，本机检查可能仍正常。
+
+```sh
+sudo systemctl enable --now thinksmart-ssh-guard.timer
+systemctl list-timers thinksmart-ssh-guard.timer
+sudo cat /run/thinksmart-ssh-guard/last.json
+```
+
+异常记录保存在 `/var/lib/thinksmart-ssh-guard/events.json`，最多 48 条。停止并取消开机检查可执行
+
+```sh
+sudo systemctl disable --now thinksmart-ssh-guard.timer
+sudo systemctl stop thinksmart-ssh-guard.service
+```
+
 ## 离线安装包和换机恢复
 
 网络不好，或者要把旧机器的设置搬到新机器时用这个办法。

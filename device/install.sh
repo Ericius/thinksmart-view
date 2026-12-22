@@ -90,6 +90,7 @@ py_files = [
     root / "system/sbin/thinksmart-ota-ctl",
     root / "system/sbin/thinksmart-net-ctl",
     root / "system/sbin/thinksmart-oom-protect",
+    root / "system/sbin/thinksmart-ssh-guard",
     root / "system/sbin/thinksmart-update",
     root / "system/sbin/thinksmart-muse-ctl",
     root / "system/sbin/thinksmart-muse-run",

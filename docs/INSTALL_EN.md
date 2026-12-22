@@ -124,6 +124,25 @@ For what weather, music and the tutor need, see the [setup guide](USER_GUIDE_EN.
 > - Always connect **document cameras** and **USB drives** through a **USB hub with its own 5V or PD power supply**
 > - If several devices are online at the same time, disable or change the remote intercom tunnel port on the second one
 
+### 3. Optional SSH listener recovery
+
+Enable this separately on each display that uses the default Ubuntu SSH service and socket on local IPv4 port 22. It is off by default. If the legacy `view8-ssh-guard.timer` is already enabled, keep using it. The new timer skips that device to avoid duplicate checks.
+
+Checks start about four minutes after boot and repeat about three minutes after each run. Four consecutive silent handshakes or four consecutive refusals can trigger a restart of the SSH listener after checks for process identity, available resources and valid SSH configuration. Attempts are at least 30 minutes apart and limited to two per rolling six hours within one boot. New connections may briefly be unavailable during recovery. The guard never enables disabled SSH, restarts the display or restarts a reverse tunnel. A network or tunnel outage can still leave the local check healthy.
+
+```sh
+sudo systemctl enable --now thinksmart-ssh-guard.timer
+systemctl list-timers thinksmart-ssh-guard.timer
+sudo cat /run/thinksmart-ssh-guard/last.json
+```
+
+The guard keeps up to 48 event records in `/var/lib/thinksmart-ssh-guard/events.json`. To stop the checks and disable them at boot, run
+
+```sh
+sudo systemctl disable --now thinksmart-ssh-guard.timer
+sudo systemctl stop thinksmart-ssh-guard.service
+```
+
 ## Offline installer and moving to a new device
 
 Use this when the network is slow, or to move your settings from an old device to a new one.

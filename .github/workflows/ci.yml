@@ -29,6 +29,7 @@ jobs:
         run: |
           python -B -m unittest \
             device.tests.test_r62_agent_policy_and_contracts \
+            device.tests.test_ssh_guard \
             device.tests.test_r38_custom_wakeword_antigravity_20261208 \
             device.tests.test_nas_fnmusic_smb \
             device.tests.test_r53_ota_compare_smb_zip_20261211 \
