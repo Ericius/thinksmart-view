@@ -61,6 +61,7 @@ jobs:
             device.tests.test_r91_sdx501f_speaker_guard_claude_20261218 \
             device.tests.test_r93_airplay_switch_claude_20261219 \
             device.tests.test_r94_weston_frametime_claude_20261219 \
+            device.tests.test_r102_model_list_claude_20261222 \
             device.tests.test_muse_family \
             device.tests.test_muse_inbox \
             device.tests.test_muse_link_state \

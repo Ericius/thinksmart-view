@@ -63,6 +63,8 @@ By default the web admin opens only from your home network, and access from outs
 
 **Everyday conversations**: choose a fast model such as `qwen-flash`, `glm-4-flash` or `deepseek-chat`. Avoid models that think for a long time, or you will wait after every sentence.
 
+Not sure what a model is called? Press **拉取可用模型** (fetch available models) to list what the provider offers right now, and click a name to fill it in. Long lists have a search box. Models that cannot chat, such as speech and image models, stay hidden until you press **显示** (show).
+
 **The AI tutor** can use three different models, set under **设置 → 拍照讲题** (Settings → Photo tutor) in the card **讲题用的模型**:
 
 - **平时用** (everyday photo questions): a model that understands images, such as `qwen-vl-max`, `qwen-vl-plus`, `glm-4v-flash` or `gpt-4o`

@@ -9340,25 +9340,25 @@ class Admin:
                     timeout=aiohttp.ClientTimeout(total=12, sock_connect=5),
                     allow_redirects=False,
                 ) as r:
-                    raw = await read_resp_bounded(r, 524288)
+                    raw = await read_resp_bounded(r, 4 << 20)      # 大的聚合网关有几百个模型，每个还带一段说明
                     ms = round((time.monotonic() - t0) * 1000)
                     if r.status != 200:
                         msg_s = _redact_err(raw.decode('utf-8', errors='replace'), ak)
                         raise ApiError(f'拉取模型列表返回 HTTP {r.status}：{msg_s[:120]}', 502)
                     j = json.loads(raw.decode('utf-8'))
                     items = j.get('data') if isinstance(j.get('data'), list) else (j.get('models') if isinstance(j.get('models'), list) else [])
-                    out_models = []
+                    out_models = {}
                     for it in items:
                         mid = str(it.get('id') or it.get('name') or '').strip() if isinstance(it, dict) else str(it or '').strip()
                         if mid.startswith('models/'):
                             mid = mid[7:]
-                        if mid and len(mid) <= 120 and not any(ch.isspace() for ch in mid) and mid not in out_models:
-                            out_models.append(mid)
-                            if len(out_models) >= 120:
+                        if mid and len(mid) <= 120 and not any(ch.isspace() for ch in mid):
+                            out_models[mid] = 1
+                            if len(out_models) >= 1000:        # 页面能搜，多给一些，别让人搜不到
                                 break
                     if not out_models:
                         raise ApiError('该接口未返回可用模型列表（可直接在上方手动输入模型名称）', 502)
-                    return jok(ms=ms, models=out_models, message=f'找到 {len(out_models)} 个模型，点一个就选上')
+                    return jok(ms=ms, models=list(out_models), message=f'找到 {len(out_models)} 个模型，点一个就选上')
             except ApiError:
                 raise
             except Exception as e:
