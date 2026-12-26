@@ -215,9 +215,10 @@ class Styles(unittest.TestCase):
 
     def test_pages_follow_the_theme_and_remember_it(self):
         home = text(HOME / 'index.html')
-        self.assertIn('<link rel="stylesheet" href="/vista.css">', home)
-        self.assertLess(home.index('<script src="/vista.js"></script>'), home.index('<script src="/gallery.js"></script>'))
-        self.assertIn("post({ cmd:'homeTheme', spectrum:active === 'spectrum', vista:active === 'vista' });", home)
+        self.assertNotIn('<link rel="stylesheet" href="/vista.css">', home)
+        self.assertNotIn('<script src="/vista.js"></script>', home)
+        self.assertIn("name === 'vista' || name === 'spectrum'", home)
+        self.assertIn("post({ cmd:'homeTheme', spectrum:name === 'spectrum', vista:name === 'vista' });", home)
         ov = text(OVERLAY)
         self.assertIn('theme: uiTheme, mode: themeMode, spectrum, vista }', ov)
         self.assertIn("if (!isXZ) style.textContent = style.textContent.split('/* >>> vista */')[0] + style.textContent.split('/* <<< vista */')[1];", ov, '单独打开的音乐页、服务器页有自己的一份')

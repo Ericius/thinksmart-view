@@ -16,8 +16,14 @@
    syncSaverHold() 里问 tsGalleryHoldsSaver()。
    Claude 12-18 r89：天气画报换成真照片（Wikimedia Commons 精选风景照，7 种天气 × 清晨/白天/傍晚/夜晚，web/wx/*.webp）；
    左上角写着地方、作者和许可（CC BY / CC BY-SA 要求署名），详细出处在 web/wx/CREDITS.md。照片打不开才退回代码画的那套。 */
-(() => {
+document.currentScript.mountHomePart = function (part, photoCore) {
   'use strict';
+  part.cleanup(() => {
+    delete window.tsGalleryOnState;
+    delete window.tsGalleryHoldsSaver;
+    delete window.tsGallery;
+  });
+  const { pfBuildSlides, pfPreload, pfPhotoUrl, pfMakeBackdrop, pfMemoryYears, pfFmtTaken, tsFrostFree } = photoCore;
   const THEME_ID = 'gallery';
   const NIGHT_END = 6 * 60 + 30;          // 夜里 0:00–6:30
   const UI_MS = 8000;                     // 点一下以后多久没碰就收起
@@ -407,10 +413,12 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     if (built) return;
     built = true;
     const css = document.createElement('style');
+    part.own(css);
     css.id = 'ts-gallery-css';
     css.textContent = CSS;
     document.head.appendChild(css);
     const g = document.createElement('div');
+    part.own(g);
     g.id = 'tsGal';
     g.setAttribute('aria-label', '画报');
     g.innerHTML = '<div class="gal-bg"><div class="gal-scene" id="galScene"></div><div class="gal-fx" id="galFx"></div>'
@@ -422,6 +430,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
       + '<div class="gal-nl"><div class="gal-nt" id="galNt"><b class="num" id="galNtTime"></b><span id="galNtSub"></span></div></div>';
     document.body.insertBefore(g, document.body.firstChild);
     const top = document.createElement('div');
+    part.own(top);
     top.id = 'tsGalTop';
     top.innerHTML = '<div class="gal-head" id="galHead"><b class="gal-h-time num" id="galHTime"></b><span class="gal-h-date" id="galHDate"></span><button class="gal-h-wx" id="galHWx" type="button" aria-label="天气详情"></button></div>';
     document.body.appendChild(top);
@@ -440,23 +449,23 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     byId('galHWx').addEventListener('click', () => { if (active && uiOn && has('openWeatherPage')) openWeatherPage(); });
     const wrap = document.querySelector('.wrap');
     if (wrap) {
-      wrap.addEventListener('click', e => {
+      part.on(wrap, 'click', e => {
         if (!active || !uiOn) return;
         const t = e.target;
         if (t === wrap || (t.classList && (t.classList.contains('top') || t.classList.contains('mid')))) showUi(false);
       });
     }
-    document.addEventListener('pointerdown', () => { if (active && uiOn) armHide(); }, { capture: true, passive: true });
-    byId('mBar')?.addEventListener('pointerup', () => { if (active && uiOn) armHide(); });
+    part.on(document, 'pointerdown', () => { if (active && uiOn) armHide(); }, { capture: true, passive: true });
+    part.on(byId('mBar'), 'pointerup', () => { if (active && uiOn) armHide(); });
     // 点一下刚展开的 450 毫秒里，同一下触摸（WebKitGTK 有时补一个鼠标按下）不能顺手点中刚冒出来的按钮
-    document.addEventListener('click', e => {
+    part.on(document, 'click', e => {
       if (!active || !uiOn || performance.now() - uiAt > 450) return;
       const t = e.target;
       if (t && t.closest && t.closest('.wrap, #tsGalTop')) { e.preventDefault(); e.stopPropagation(); }
     }, true);
     galMo = new MutationObserver(() => { if (active) sync(); });
-    document.addEventListener('visibilitychange', () => { if (active) sync(); });
-    window.addEventListener('resize', onResize);
+    part.on(document, 'visibilitychange', () => { if (active) sync(); });
+    part.on(window, 'resize', onResize);
   }
   let galMo = null, needRelayout = false;
   function bindGalMo(on) {
@@ -769,9 +778,15 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     cap.classList.toggle('gal-capwx', !!m);
     cap.innerHTML = m ? `<em>${escH(m.place)}</em><span>摄影 ${escH(m.by)} · ${escH(m.lic)}</span>` : '';
   }
+  let posterTimer = 0;
+  function dropPoster(img) {
+    img.onload = img.onerror = null;
+    img.removeAttribute('src');
+  }
   function clearPoster() {
+    clearTimeout(posterTimer); posterTimer = 0;
     const box = byId('galScene');
-    if (box) { box.querySelectorAll('img').forEach(im => im.removeAttribute('src')); box.innerHTML = ''; }
+    if (box) { box.querySelectorAll('img').forEach(dropPoster); box.innerHTML = ''; }
     wxSlot = '';
     posterMeta = null;
     paintPosterCap();
@@ -786,6 +801,14 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     }
     const slot = `${pk.name}:${pk.tint}`;
     if (slot === wxSlot && box.querySelector('.gal-wp')) return;   // 同一张：转屏只靠 CSS 换取景，不用重新载
+    // A new request supersedes unfinished decodes and older fades.
+    clearTimeout(posterTimer);
+    const shown = Array.from(box.querySelectorAll('.gal-wp.on')).pop();
+    for (const old of box.querySelectorAll('.gal-wp')) {
+      if (old === shown) continue;
+      old.querySelectorAll('img').forEach(dropPoster);
+      old.remove();
+    }
     wxSlot = slot;
     const el = document.createElement('div');
     el.className = 'gal-wp';
@@ -812,10 +835,11 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
       el.classList.add('on');
       posterMeta = meta;
       paintPosterCap();
-      setTimeout(() => {           // 淡入完了再拿掉前面那张（只拿比它早的，后来的不动）
+      img.onload = img.onerror = null;
+      posterTimer = setTimeout(() => {           // 淡入完了再拿掉前面那张（只拿比它早的，后来的不动）
         if (!el.isConnected) return;
         let prev = el.previousElementSibling;
-        while (prev) { const p = prev.previousElementSibling; prev.querySelectorAll('img').forEach(im => im.removeAttribute('src')); prev.remove(); prev = p; }
+        while (prev) { const p = prev.previousElementSibling; prev.querySelectorAll('img').forEach(dropPoster); prev.remove(); prev = p; }
       }, 1600);
     };
     img.onload = () => { if (typeof img.decode === 'function') img.decode().then(show, show); else show(); };   // 先解码好再淡入，不卡那一下
@@ -1029,7 +1053,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     if (!el) return;
     try {
       el.querySelectorAll('canvas').forEach(c => { c.width = 0; c.height = 0; });
-      el.querySelectorAll('img').forEach(im => im.removeAttribute('src'));
+      el.querySelectorAll('img').forEach(dropPoster);
     } catch (_) {}
     el.innerHTML = '';
   }
@@ -1118,6 +1142,6 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     scene: (kind, period) => { sceneOverride = kind || period ? { kind: kind || '', period: period || '' } : null; refreshScene(true); },
     state: () => ({ active, uiOn, night, backdrop, photos: photos.length, photoShown, scene: sceneKey, poster: wxSlot }),
   };
-  new MutationObserver(() => setActive(de.dataset.homeTheme === THEME_ID)).observe(de, { attributes: true, attributeFilter: ['data-home-theme'] });
-  setActive(de.dataset.homeTheme === THEME_ID);
-})();
+  try { setActive(de.dataset.homeTheme === THEME_ID); }
+  finally { part.cleanup(() => setActive(false)); }
+};

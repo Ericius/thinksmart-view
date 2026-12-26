@@ -2271,102 +2271,6 @@ html[data-theme="light"] .sc-row .sc-dh.tmr em { background: rgba(0, 0, 0, .2); 
 .dock.dock-10 .app .ai svg { width: 26px; height: 26px; }
 .dock.dock-10 .app .an { font-size: 16px; line-height: 22px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 
-/* Digital Photo Frame Gallery
-   Claude 12-16 重做呈现（参考 ImmichFrame）：比例接近屏幕的照片直接铺满；其余完整显示，空白处用照片自己的柔光虚化填满
-   （小画布缩放出来的，不用 CSS 模糊滤镜，弱 GPU 也不卡）；两张竖图满屏并排；慢速推拉；那年今日；控制栏换成带图标的大按钮。 */
-.pf-page { position: fixed; inset: 0; z-index: 62; background: #07080c; color: #f6f7fb; opacity: 0; visibility: hidden; pointer-events: none; contain: strict; overflow: hidden; transition: opacity .22s ease, visibility 0s linear .22s; user-select: none; -webkit-user-select: none; }
-.pf-page.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .26s ease, visibility 0s linear 0s; }
-.pf-page:focus, .pf-page:focus-visible { outline: none; }
-body.paused .pf-page { transition: none !important; }
-body.paused .pf-page * { animation-play-state: paused !important; }
-.pf-page:not(.show) * { animation: none !important; }
-.pf-page.pf-empty-on .pf-bot { opacity: 0 !important; pointer-events: none !important; }
-.pf-stage { position: absolute; inset: 0; overflow: hidden; background: #07080c; touch-action: none; }
-.pf-layer { position: absolute; inset: 0; opacity: 0; background: #07080c; transition: opacity 1.2s ease; will-change: opacity; overflow: hidden; }      /* 有底色：双拼中间那条缝里不会透出上一张 */
-.pf-layer.active { opacity: 1; z-index: 2; }
-/* 换张时旧照片垫在下面不动，新照片盖上去：两张都变淡的话，中间会暗一下 */
-.pf-layer.leaving { opacity: 1; z-index: 1; transition: none; }
-.pf-bd { position: absolute; inset: 0; overflow: hidden; }
-.pf-bd canvas { display: block; width: 100%; height: 100%; }
-/* 磨砂玻璃：细颗粒 + 四周压暗一点，视线还是落在照片上 */
-.pf-bd::after { content: ""; position: absolute; inset: 0; background: var(--pf-grain, none), radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, .08) 0%, rgba(0, 0, 0, .38) 100%); }
-.pf-single { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.pf-single img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; box-shadow: 0 0 0 1px rgba(255, 255, 255, .1), 0 0 56px rgba(0, 0, 0, .46); }
-.pf-single.cover img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; box-shadow: none; }
-.pf-pair { position: absolute; inset: 0; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; background: #07080c; }
-.pf-pair.vertical { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
-.pf-slot { min-width: 0; min-height: 0; overflow: hidden; position: relative; }
-.pf-slot img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
-/* 慢速推拉：铺满的照片轮流推近 / 拉远，起点在几个位置间轮换，看着像轻轻平移；完整显示与双拼只轻轻呼吸 */
-@keyframes pfKbIn { from { transform: scale(1); } to { transform: scale(1.08); } }
-@keyframes pfKbOut { from { transform: scale(1.08); } to { transform: scale(1); } }
-@keyframes pfKbSoft { from { transform: scale(1); } to { transform: scale(1.035); } }
-.pf-page.show.pf-kb .pf-layer.kb-in img { animation: pfKbIn var(--pf-kb-d, 18s) linear forwards; transform-origin: var(--pf-kb-o, 50% 50%); }
-.pf-page.show.pf-kb .pf-layer.kb-out img { animation: pfKbOut var(--pf-kb-d, 18s) linear forwards; transform-origin: var(--pf-kb-o, 50% 50%); }
-.pf-page.show.pf-kb .pf-layer.kb-soft img { animation: pfKbSoft var(--pf-kb-d, 18s) linear forwards; }
-.pf-paused .pf-layer img { animation-play-state: paused !important; }
-.pf-scrim { position: absolute; left: 0; right: 0; bottom: 0; height: 260px; z-index: 4; pointer-events: none; background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .2) 45%, rgba(0, 0, 0, .58) 100%); }
-.pf-hud { position: absolute; left: 36px; right: 36px; bottom: 30px; z-index: 5; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; pointer-events: none; transform: translate(var(--pf-dx, 0px), var(--pf-dy, 0px)); transition: transform .6s ease, bottom .24s ease; }
-.pf-page.ctl-on .pf-hud { bottom: 116px; }
-.pf-clock-box { display: flex; flex-direction: column; gap: 2px; text-shadow: 0 2px 16px rgba(0, 0, 0, .6); }
-.pf-time { font-size: 84px; line-height: 88px; font-weight: 400; letter-spacing: -2px; font-variant-numeric: tabular-nums; color: #ffffff; }
-.pf-meta { display: flex; align-items: center; gap: 12px; font-size: 21px; line-height: 28px; font-weight: 400; color: rgba(255, 255, 255, .92); white-space: nowrap; }
-.pf-time:empty, .pf-meta span:empty, #pfDate:empty + #pfWx::before { display: none; }
-.pf-meta #pfWx::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 12px 0 0; border-radius: 50%; background: currentColor; opacity: .7; vertical-align: middle; }
-.pf-cap-box { max-width: 560px; min-width: 0; text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-shadow: 0 2px 12px rgba(0, 0, 0, .72); }
-.pf-mem { height: 34px; padding: 0 14px; border-radius: 999px; background: rgba(236, 72, 153, .88); color: #ffffff; font-size: 16px; line-height: 34px; font-weight: 700; white-space: nowrap; text-shadow: none; margin-bottom: 2px; }
-.pf-mem[hidden] { display: none; }
-.pf-cap { font-size: 24px; line-height: 32px; font-weight: 700; color: #ffffff; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.pf-cap:empty { display: none; }
-.pf-sub { font-size: 18px; line-height: 24px; font-weight: 400; color: rgba(255, 255, 255, .88); }
-.pf-sub[hidden] { display: none; }
-.pf-top, .pf-bot { position: absolute; z-index: 8; display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 22px; background: rgba(12, 14, 20, .8); border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; }
-.pf-top { top: 18px; left: 18px; right: 18px; transform: translateY(-10px); }
-.pf-bot { bottom: 18px; left: 50%; max-width: calc(100% - 36px); transform: translate(-50%, 10px); }
-.pf-page.ctl-on .pf-top { opacity: 1; pointer-events: auto; transform: translateY(0); }
-.pf-page.ctl-on .pf-bot { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
-.pf-btn { height: 56px; padding: 0 18px; border-radius: 16px; border: 0; background: rgba(255, 255, 255, .09); color: #f8fafc; font-size: 18px; line-height: 24px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; flex: none; }
-.pf-btn[hidden] { display: none; }
-.pf-btn svg.i { width: 22px; height: 22px; }
-.pf-btn.main { min-width: 132px; background: #f6f7fb; color: #0b0d12; }
-.pf-btn.on { background: rgba(236, 72, 153, .24); color: #ffd1e6; }
-.pf-btn.on svg.i { fill: #f472b6; stroke: #f472b6; }
-.pf-btn:active { transform: scale(.96); }
-.pf-btn.main:active { background: #dfe3ec; }
-.pf-page.pf-paused .pf-ic-pause, .pf-page:not(.pf-paused) .pf-ic-play { display: none; }
-#pfAlbumBtn { max-width: 300px; min-width: 0; flex: 0 1 auto; }
-#pfAlbumBtn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#pfAlbumBtn .pf-chev { width: 18px; height: 18px; opacity: .7; }
-.pf-spacer { flex: 1 1 auto; }
-.pf-count { font-size: 17px; line-height: 22px; color: rgba(255, 255, 255, .78); font-variant-numeric: tabular-nums; padding: 0 8px; white-space: nowrap; flex: none; }
-.pf-bot-sep { flex: none; width: 1px; height: 32px; margin: 0 4px; background: rgba(255, 255, 255, .16); }
-.pf-albums { position: absolute; top: 98px; left: 18px; right: 18px; z-index: 9; display: none; flex-wrap: wrap; gap: 10px; padding: 14px; max-height: 45vh; overflow-y: auto; border-radius: 20px; background: rgba(12, 14, 20, .94); border: 1px solid rgba(255, 255, 255, .14); }
-.pf-albums.show { display: flex; }
-.pf-alb-chip { height: 48px; max-width: 100%; padding: 0 18px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .08); color: #e2e8f0; font-size: 17px; line-height: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pf-alb-chip.on { background: #f472b6; border-color: #f472b6; color: #160912; }
-.pf-pick { top: auto; bottom: 104px; left: 50%; right: auto; width: max-content; max-width: calc(100% - 36px); align-items: center; transform: translateX(-50%); }
-.pf-pick b { padding: 0 6px; font-size: 18px; line-height: 24px; font-weight: 700; color: #ffffff; }
-.pf-empty { position: absolute; inset: 0; z-index: 6; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 36px; text-align: center; background: radial-gradient(circle at 50% 32%, #262a40 0%, #0b0e16 72%); }
-.pf-empty.show { display: flex; }
-.pf-empty-ico { width: 92px; height: 92px; border-radius: 28px; background: rgba(244, 114, 182, .16); border: 1px solid rgba(244, 114, 182, .35); display: flex; align-items: center; justify-content: center; color: #f9a8d4; }
-.pf-empty-ico svg { width: 46px; height: 46px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.pf-empty h3 { margin: 0; font-size: 30px; line-height: 38px; font-weight: 700; color: #ffffff; }
-.pf-empty p { margin: 0; max-width: 600px; font-size: 18px; line-height: 28px; color: rgba(226, 232, 240, .84); }
-.pf-empty-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 4px 0 6px; }
-.pf-empty-steps span { height: 44px; padding: 0 16px 0 8px; border-radius: 999px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .1); color: #e8ebf3; font-size: 16px; line-height: 44px; display: inline-flex; align-items: center; gap: 10px; }
-.pf-empty-steps b { width: 28px; height: 28px; border-radius: 50%; background: #f472b6; color: #160912; font-size: 15px; line-height: 28px; font-weight: 700; text-align: center; flex: none; }
-.pf-pause-badge { position: absolute; top: 24px; right: 28px; z-index: 6; height: 40px; padding: 0 16px 0 12px; border-radius: 999px; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .16); font-size: 16px; line-height: 22px; font-weight: 700; color: #fde68a; display: none; align-items: center; gap: 6px; pointer-events: none; }
-.pf-pause-badge svg.i { width: 18px; height: 18px; }
-.pf-page.pf-paused:not(.ctl-on) .pf-pause-badge { display: inline-flex; }
-@media (orientation: portrait) {
-  .pf-hud { left: 28px; right: 28px; bottom: 30px; flex-direction: column; align-items: flex-start; gap: 14px; }
-  .pf-page.ctl-on .pf-hud { bottom: 116px; }
-  .pf-cap-box { align-items: flex-start; text-align: left; max-width: 100%; }
-  .pf-time { font-size: 76px; line-height: 80px; }
-  #pfAlbumBtn { max-width: 230px; }
-  .pf-btn { padding: 0 14px; }
-  .pf-btn.main { min-width: 116px; }
-}
 
 .mpage { position: fixed; inset: 0; z-index: 59; background: var(--bg); padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 12px; opacity: 0; visibility: hidden; pointer-events: none; contain: strict; transition: opacity .14s ease, visibility 0s linear .14s;
   --muse: #b18cff; --muse2: #5ab8ff; --muse-soft: #221b38; --muse-ink: #dccdff; --muse-line: #4a3c7a; --ms-glow: rgba(177, 140, 255, .17); }
@@ -2661,8 +2565,6 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
   .ms-ptt { width: auto; min-width: 138px; height: 56px; padding: 0 14px; font-size: 18px; }
 }
 </style>
-<link rel="stylesheet" href="/spectrum.css">
-<link rel="stylesheet" href="/vista.css">
 </head>
 <body class="dock-one">
 <svg width="0" height="0" style="position:absolute;overflow:hidden;pointer-events:none" aria-hidden="true">
@@ -2878,49 +2780,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
 <button class="ms-global-call" id="museGlobalCallPill" type="button" hidden><i aria-hidden="true"></i><span id="museGlobalCallTxt">Muse 通话中</span></button>
 
 <div id="marketPage" hidden></div>
-<div class="pf-page pf-kb" id="photoFramePage" tabindex="-1" aria-hidden="true" aria-label="电子相框">
-  <div class="pf-stage" id="pfStage" data-own-drag="1">
-    <div class="pf-layer" id="pfLayerA"></div>
-    <div class="pf-layer" id="pfLayerB"></div>
-  </div>
-  <div class="pf-scrim" aria-hidden="true"></div>
-  <div class="pf-pause-badge" id="pfPauseBadge"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg>已暂停轮播</div>
-  <div class="pf-hud" id="pfHud">
-    <div class="pf-clock-box" id="pfClockBox">
-      <div class="pf-time num" id="pfTime">--:--</div>
-      <div class="pf-meta"><span id="pfDate"></span><span id="pfWx"></span></div>
-    </div>
-    <div class="pf-cap-box" id="pfCapBox">
-      <div class="pf-mem" id="pfMem" hidden></div>
-      <div class="pf-cap" id="pfCap"></div>
-      <div class="pf-sub" id="pfSub" hidden></div>
-    </div>
-  </div>
-  <div class="pf-empty" id="pfEmpty">
-    <div class="pf-empty-ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="M21 15l-5-5-6 6-2.5-2.5L3 18"/></svg></div>
-    <h3 id="pfEmptyH">相框里还没有照片</h3>
-    <p id="pfEmptyP">上传家庭照片或连接 NAS 文件夹后，这里会自动开始轮播：竖图两张并排，横图满屏，还会提醒「那年今日」。</p>
-    <div class="pf-empty-steps" id="pfEmptySteps"><span><b>1</b>手机或电脑打开管理后台</span><span><b>2</b>「电子相框」里上传照片或连 NAS</span><span><b>3</b>回到这里自动播放</span></div>
-    <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap"><button class="pf-btn main" id="pfEmptyAll" type="button" hidden>切回全部照片</button><button class="pf-btn" id="pfEmptyClose" type="button">返回主页</button></div>
-  </div>
-  <div class="pf-top" id="pfTopBar">
-    <button class="pf-btn" id="pfBackBtn" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>主页</button>
-    <button class="pf-btn" id="pfAlbumBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15l-4.8-4.8-5.7 5.7-2.4-2.4L3 18"/></svg><span id="pfAlbumTxt">全部照片</span><svg class="i pf-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-    <span class="pf-spacer"></span>
-    <span class="pf-count num" id="pfCount"></span>
-    <button class="pf-btn" id="pfFitBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="8" height="14" rx="2"/><rect x="13" y="5" width="8" height="14" rx="2"/></svg><span id="pfFitTxt">智能双拼</span></button>
-  </div>
-  <div class="pf-albums" id="pfAlbumDrawer"></div>
-  <div class="pf-albums pf-pick" id="pfPick"></div>
-  <div class="pf-bot" id="pfBotBar">
-    <button class="pf-btn" id="pfPrevBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>上一张</button>
-    <button class="pf-btn main" id="pfPlayBtn" type="button"><svg class="i pf-ic-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg><svg class="i pf-ic-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg><span id="pfPlayTxt">暂停</span></button>
-    <button class="pf-btn" id="pfNextBtn" type="button">下一张<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
-    <i class="pf-bot-sep" aria-hidden="true"></i>
-    <button class="pf-btn" id="pfFavBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-9.2-8.6A5 5 0 0 1 12 6a5 5 0 0 1 9.2 5.4C19 15.6 12 20 12 20z"/></svg><span id="pfFavTxt">收藏</span></button>
-    <button class="pf-btn" id="pfHideBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 6.1A9.6 9.6 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3.1 3.6M6.6 6.6C4.3 8.1 3 12 3 12s4 6 9 6a9 9 0 0 0 4.4-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>隐藏</button>
-  </div>
-</div>
+<div hidden id="photoFramePage" tabindex="-1" aria-hidden="true" aria-label="电子相框"></div>
 
 <div class="wpage" id="wpage" tabindex="-1" aria-hidden="true" aria-label="天气详情">
   <header class="wp-head">
@@ -4604,18 +4464,119 @@ function renderDock() {
   });
   applySrvBadge();
 }
+// A part owns every listener on shared elements, and every node it adds.
+// Removing a script alone cannot stop its timers or detach its callbacks.
+function homePart() {
+  const undo = [];
+  let disposed = false;
+  function cleanup(fn) { undo.push(fn); }
+  function on(target, type, fn, options) {
+    if (!target) return;
+    target.addEventListener(type, fn, options);
+    cleanup(() => target.removeEventListener(type, fn, options));
+  }
+  function own(el) {
+    cleanup(() => {
+      el.querySelectorAll('img').forEach(img => {
+        img.onload = img.onerror = null;
+        img.removeAttribute('src');
+      });
+      el.querySelectorAll('canvas').forEach(c => { c.width = c.height = 0; });
+      el.remove();
+    });
+    return el;
+  }
+  function dispose() {
+    disposed = true;
+    while (undo.length) {
+      try { undo.pop()(); } catch (err) { console.error(err); }
+    }
+  }
+  function asset(path) {
+    return new Promise((resolve, reject) => {
+      const css = path.endsWith('.css');
+      const tag = document.createElement(css ? 'link' : 'script');
+      if (css) { tag.rel = 'stylesheet'; tag.href = path; }
+      else tag.src = path;
+      let waiting = true;
+      const timeout = setTimeout(() => finish(false), 12000);
+      function finish(ok) {
+        if (!waiting) return;
+        waiting = false;
+        clearTimeout(timeout);
+        tag.onload = tag.onerror = null;
+        const factory = tag.mountHomePart;
+        delete tag.mountHomePart;
+        if (!css || !ok) tag.remove();
+        if (ok && (css || typeof factory === 'function')) resolve(factory);
+        else reject(new Error('加载失败 ' + path));
+      }
+      cleanup(() => { finish(false); tag.remove(); });
+      tag.onload = () => finish(true);
+      tag.onerror = () => finish(false);
+      document.head.appendChild(tag);
+    });
+  }
+  async function load(name) {
+    const photos = name === 'gallery' || name === 'photo_frame';
+    const css = name === 'vista' || name === 'spectrum' || name === 'photo_frame';
+    const [mount, core] = await Promise.all([
+      asset('/' + name + '.js'), photos && asset('/photo_core.js'), css && asset('/' + name + '.css')
+    ]);
+    if (disposed) throw new Error('已取消加载');
+    return () => mount(part, core && core(part));
+  }
+  const part = { cleanup, on, own, dispose, load };
+  return part;
+}
+let themePart = null, themePending = null, themeRetryAt = 0, spectrumEpoch = 0;
+function selectHomeTheme(active) {
+  if (themePending) { themePending.dispose(); themePending = null; }
+  const de = document.documentElement;
+  function install(name, part, mount) {
+    homeThemeState.active = name;
+    de.dataset.homeTheme = name;
+    if (themePart) themePart.dispose();
+    themePart = part;
+    if (mount) mount();
+    post({ cmd:'homeTheme', spectrum:name === 'spectrum', vista:name === 'vista' });
+    if (lastCover === '') $('mCover').src = cover0();
+    renderDock();
+    syncMusicVisibility();
+    syncSaverHold();
+  }
+  if (active === de.dataset.homeTheme) return;
+  if (active === 'classic') return install('classic', null);
+  // Keep the last working desktop visible while the local assets arrive.
+  const part = themePending = homePart();
+  part.load(active).then(mount => {
+    if (themePending !== part) return;
+    install(active, part, mount);
+    themePending = null;
+  }).catch(err => {
+    if (themePending !== part) return;
+    themePending = null;
+    part.dispose();
+    console.error(err);
+    themeRetryAt = Date.now() + 15000;
+    install('classic', null);
+  });
+}
 function applyHomeTheme(t) {
   if (!t || typeof t !== 'object') return;
-  const active = (typeof t.active === 'string' && t.active.trim()) ? t.active.trim() : 'classic';
+  const id = typeof t.active === 'string' ? t.active.trim() : '';
+  const active = ['buddy', 'gallery', 'vista', 'spectrum'].includes(id) ? id : 'classic';
   const dockOrder = Array.isArray(t.dock_order) ? t.dock_order.filter(x => typeof x === 'string' && x) : [];
   const dockHidden = Array.isArray(t.dock_hidden) ? t.dock_hidden.filter(x => typeof x === 'string' && x) : [];   // r86：主题商店里关掉的底栏按钮
   const sig = active + '|' + dockOrder.join(',') + '|' + dockHidden.join(',');
-  if (sig === lastHomeThemeSig) return;
+  if (sig === lastHomeThemeSig && !(themeRetryAt && Date.now() >= themeRetryAt)) return;
+  const changed = lastHomeThemeSig.split('|', 1)[0] !== active;
   lastHomeThemeSig = sig;
-  homeThemeState = { active, dock_order: dockOrder, dock_hidden: dockHidden };
-  document.documentElement.dataset.homeTheme = active;
-  post({ cmd:'homeTheme', spectrum:active === 'spectrum', vista:active === 'vista' });
-  if (lastCover === '') $('mCover').src = cover0();
+  homeThemeState = { active: homeThemeState.active, dock_order: dockOrder, dock_hidden: dockHidden };
+  if (changed || themeRetryAt) {
+    themeRetryAt = 0;
+    selectHomeTheme(active);
+  }
   renderDock();
   if (typeof syncAlarmMsgBadge === 'function') syncAlarmMsgBadge();
   if (st && typeof applyStudyUi === 'function') applyStudyUi(!!(st.study && st.study.enabled));
@@ -9829,23 +9790,10 @@ function setVisible(v, bySaver = false) {
       syncMuseCallUi(museData);
       loadMuseStatus(false, false);
     }
-    if (typeof pfOpen === 'function' && pfOpen()) {
-      clearInterval(pfClockT);
-      if (!pfSlides.length) {
-        if (!pfFetching) pfLoadData(false);
-      } else if (pfNeedRelayout || (!$('pfLayerA')?.classList.contains('active') && !$('pfLayerB')?.classList.contains('active'))) {
-        if (pfNeedRelayout && pfSettings.fit_mode === 'collage' && pfPhotos.length) pfArrange();
-        pfNeedRelayout = false;
-        if (!pfFetching) pfShowSlide(pfIdx, 0, 1);
-      } else if (!pfLoading && !pfFetching && !pfTimer) {
-        pfScheduleNext();
-      }
-      pfUpdateHudClock();
-      pfClockT = setInterval(pfUpdateHudClock, 15000);
-    }
+    photoFrame?.resume();
     syncSaverHold();
   }
-  else { if (typeof pfOpen === 'function' && pfOpen()) { clearTimeout(pfTimer); pfTimer = 0; clearInterval(pfClockT); pfClockT = 0; clearTimeout(pfCtlT); pfCtlT = 0; clearTimeout(pfClearT); pfClearT = 0; clearTimeout(pfMetaPollT); pfMetaPollT = 0; clearTimeout(pfLoadRetryT); pfLoadRetryT = 0; pfLoading = false; pfFetching = false; pfRenderGen++; pfLoadGen++; if (typeof pfAbortFetches === 'function') pfAbortFetches(); if (typeof pfClearReady === 'function') pfClearReady(); if (typeof pfAbortInflight === 'function') pfAbortInflight(); if (typeof pfResetStagePtr === 'function') pfResetStagePtr(); for (const lid of ['pfLayerA', 'pfLayerB']) { const lel = $(lid); if (lel && lel.classList.contains('leaving')) pfClearLayer(lel); } } if (typeof hideMuseKeyboard === 'function') hideMuseKeyboard(); if (typeof stopMusePtt === 'function') stopMusePtt(true); clearTimeout(musePttFollowT); musePttFollowT = 0; clearTimeout(musePollT); musePollT = 0; clearInterval(museCallTimerT); museCallTimerT = 0; if (typeof clearMuseReconnTimers === 'function') clearMuseReconnTimers(); clearTimeout(ntDimRetryT); ntDimRetryT = 0; syncNightDim(); ntDisarm(); taDragVol = false; spLayerPick = false; resetCalDrag(); cancelHomeScrub(); stopTpRepeat(true); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); if (!bySaver) syncSaverHold(); }
+  else { photoFrame?.suspend(); if (typeof hideMuseKeyboard === 'function') hideMuseKeyboard(); if (typeof stopMusePtt === 'function') stopMusePtt(true); clearTimeout(musePttFollowT); musePttFollowT = 0; clearTimeout(musePollT); musePollT = 0; clearInterval(museCallTimerT); museCallTimerT = 0; if (typeof clearMuseReconnTimers === 'function') clearMuseReconnTimers(); clearTimeout(ntDimRetryT); ntDimRetryT = 0; syncNightDim(); ntDisarm(); taDragVol = false; spLayerPick = false; resetCalDrag(); cancelHomeScrub(); stopTpRepeat(true); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); if (!bySaver) syncSaverHold(); }
 }
 window.addEventListener('message', e => {
   if (e.origin !== PARENT && e.origin !== 'http://localhost:8090') return;
@@ -12190,6 +12138,70 @@ $('museList').onclick = async e => {
   });
 }
 
+// Keep only the command sequence in the shared shell. A poll never opens
+// the frame on its own, and a replay after eviction must not reopen it.
+let pfCmdSeq = null, photoFrame = null, photoPart = null, photoQueue = [], photoReleaseTimer = 0;
+function pfOpen() { return !!photoQueue.length || $('photoFramePage').classList.contains('show'); }
+function pfUpdateHudClock() { photoFrame?.clock(); }
+function pfShowControls(on) { photoFrame?.controls(on); }
+function releaseFrame() {
+  clearTimeout(photoReleaseTimer);
+  if (photoPart) photoPart.dispose();
+  photoPart = photoFrame = null;
+  photoQueue = [];
+}
+function releaseFrameLater() {
+  clearTimeout(photoReleaseTimer);
+  photoReleaseTimer = setTimeout(() => { if (!pfOpen()) releaseFrame(); }, 10 * 60 * 1000);
+}
+function closePhotoFrame() {
+  if (photoFrame) photoFrame.close();
+  else if (photoPart) releaseFrame();
+}
+function openPhotoFrame() { pfCommand('open'); }
+// 语音、Muse 的相框指令。外壳会抢先转一份过来，主页自己轮询到的是同一条：按序号只做一次。
+// 以前两边各做一遍：刚打开的照片过两秒又换成另一张
+function pfCommand(act, seq = 0, album = null) {
+  if (seq) {
+    if (pfCmdSeq !== null && seq <= pfCmdSeq) return;
+    pfCmdSeq = seq;
+  }
+  if (act === 'close') return closePhotoFrame();
+  if (!pluginOn('photos')) return;
+  if (!['open', 'next', 'prev'].includes(act) && !pfOpen()) return;
+  if (photoFrame) return photoFrame.command(act, album);
+  photoQueue.push([act, album]);
+  if (photoPart) return;
+  const part = photoPart = homePart();
+  part.load('photo_frame').then(mount => {
+    if (part !== photoPart) return;
+    if (!pluginOn('photos')) return releaseFrame();
+    photoFrame = mount();
+    const queue = photoQueue;
+    photoQueue = [];
+    for (const args of queue) photoFrame.command(...args);
+  }).catch(err => {
+    if (part !== photoPart) return;
+    releaseFrame();
+    console.error(err);
+    toast('相框加载失败，请重试');
+  });
+}
+function handlePhotoStateSync(p) {
+  if (!p || typeof p !== 'object') return;
+  if (!pluginOn('photos') || p.enabled === false) {
+    if (pfOpen()) closePhotoFrame();
+    return;
+  }
+  const rev = Number(p.rev) || 0, seq = Number(p.cmd_seq) || 0;
+  if (pfCmdSeq === null) pfCmdSeq = seq;
+  else if (seq > pfCmdSeq) {
+    if (p.cmd_fresh) pfCommand(String(p.cmd_action || ''), seq, p.cmd_album);
+    else pfCmdSeq = seq;
+  }
+  photoFrame?.sync(rev);
+}
+
 const musicVisibilityObserver = new MutationObserver(syncMusicVisibility);
 for (const page of [document.documentElement, document.body, $('modal'), $('cpage'), $('wpage'), $('tpage'), $('toolPage'), $('musePage'), $('photoFramePage'), $('marketPage')]) {
   if (page) musicVisibilityObserver.observe(page, { attributes:true, attributeFilter:['class', 'data-home-theme'] });
@@ -12410,1164 +12422,6 @@ post({ ready: true });
     if (t0 && t && Math.max(Math.abs(t.clientX - t0.x), Math.abs(t.clientY - t0.y)) >= 10) e.preventDefault();
   }, { capture: true, passive: false });
 })();
-/* ---------- Digital Photo Frame Gallery ---------- */
-let pfRev = 0, pfCmdSeq = null, pfPhotos = [], pfAlbums = [], pfSlides = [], pfIdx = 0, pfShownItems = [];
-let pfSettings = { interval: 15, order: 'shuffle', fit_mode: 'collage', active_album: '', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
-let pfPaused = false, pfTimer = 0, pfClockT = 0, pfCtlT = 0, pfActiveSlot = 0, pfRenderGen = 0, pfLoadGen = 0;
-let pfLoading = false, pfFetching = false, pfLoadStartedAt = 0, pfLastAdvanceAt = 0, pfMetaPollT = 0, pfLoadRetryT = 0;
-let pfNeedRelayout = false, pfFailedCurrent = false, pfMutating = 0, pfResetStagePtr = null;
-let pfReady = new Map(), pfSeenRev = 0, pfTotal = 0, pfFavTotal = 0;
-let pfLoadCtl = null, pfPrefetchCtl = null;
-const PF_FIT_LABELS = { collage: '智能双拼', blur: '完整显示', cover: '全屏铺满' };
-const PF_FIT_CYCLE = ['collage', 'blur', 'cover'];
-const pfInflightImgs = new Set();
-function pfAbortFetches() {
-  if (pfLoadCtl) { try { pfLoadCtl.abort(); } catch (_) {} pfLoadCtl = null; }
-  if (pfPrefetchCtl) { try { pfPrefetchCtl.abort(); } catch (_) {} pfPrefetchCtl = null; }
-}
-function pfDropReadyEntry(ent) {
-  if (!ent) return;
-  ent.dropped = true;
-  try { if (ent.ctl) ent.ctl.abort(); } catch (_) {}
-  if (ent.img) { try { ent.img.src = ''; } catch (_) {} ent.img = null; }
-}
-function pfClearReady() {
-  for (const ent of pfReady.values()) pfDropReadyEntry(ent);
-  pfReady.clear();
-}
-function pfCheckPendingRev() {
-  if (pfMutating === 0 && pfOpen() && visible && !document.hidden && pfSeenRev && pfSeenRev !== pfRev && !pfFetching) {
-    pfLoadData(true);
-  }
-}
-async function pfPostJson(url, body, timeoutMs = 10000) {
-  const ctl = new AbortController();
-  const to = setTimeout(() => ctl.abort(), timeoutMs);
-  try {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
-    const d = r.ok ? await r.json().catch(() => null) : null;
-    return { ok: !!(r.ok && d && d.ok !== false), d };
-  } catch (_) {
-    return { ok: false, d: null };
-  } finally {
-    clearTimeout(to);
-  }
-}
-function pfAbortInflight() {
-  for (const abort of Array.from(pfInflightImgs)) {
-    try { abort(); } catch (_) {}
-  }
-  pfInflightImgs.clear();
-}
-function pfOpen() { return !!$('photoFramePage')?.classList.contains('show'); }
-function pfIsPortraitScreen() { return window.innerHeight > window.innerWidth; }
-function pfPhotoUrl(p) {
-  const id = (p && typeof p === 'object') ? p.id : p;
-  const base = `/api/home/photos/file/${encodeURIComponent(id)}`;
-  return (p && typeof p === 'object' && !p.remote && p.size_bytes) ? `${base}?v=${encodeURIComponent(p.size_bytes)}` : base;
-}
-function pfShuffle(arr) {
-  const out = arr.slice();
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
-}
-function pfPhotoOri(p) {
-  if (!p) return 'unknown';
-  const o = String(p.orientation || '').toLowerCase();
-  if (o === 'landscape' || o === 'portrait' || o === 'square') return o;
-  const w = Number(p.w) || 0, h = Number(p.h) || 0;
-  if (w > 0 && h > 0) return w > h * 1.06 ? 'landscape' : (h > w * 1.06 ? 'portrait' : 'square');
-  return 'unknown';
-}
-// 横屏两张竖图/方图并排，竖屏两张横图/方图上下拼；原地向后就近配对（不把第一张竖图推迟到一堆横图后面）
-function pfPairUp(list) {
-  const portScreen = pfIsPortraitScreen();
-  const primaryOri = portScreen ? 'landscape' : 'portrait';
-  const oris = list.map(pfPhotoOri);
-  const used = new Uint8Array(list.length);
-  const out = [];
-  for (let i = 0; i < list.length; i++) {
-    if (used[i]) continue;
-    const o = oris[i];
-    if (o !== primaryOri && o !== 'square') {
-      used[i] = 1;
-      out.push({ mode: 'auto', items: [list[i]] });
-      continue;
-    }
-    let partner = -1, fallback = -1;
-    for (let j = i + 1; j < list.length; j++) {
-      if (used[j]) continue;
-      const oj = oris[j];
-      if (oj === o) { partner = j; break; }
-      if (fallback < 0 && (oj === primaryOri || oj === 'square')) fallback = j;
-    }
-    const pick = partner >= 0 ? partner : fallback;
-    if (pick >= 0) {
-      used[i] = 1;
-      used[pick] = 1;
-      out.push({ mode: 'pair', vertical: portScreen, items: [list[i], list[pick]] });
-    } else {
-      used[i] = 1;
-      out.push({ mode: 'auto', items: [list[i]] });
-    }
-  }
-  return out;
-}
-// 那年今日（ImmichFrame 的 memories）：拍摄日期是往年的今天，返回几年前，否则 0
-function pfMemoryYears(p) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String((p && p.taken_at) || ''));
-  if (!m) return 0;
-  const now = new Date();
-  if (+m[2] !== now.getMonth() + 1 || +m[3] !== now.getDate()) return 0;
-  const yrs = now.getFullYear() - (+m[1]);
-  return yrs > 0 ? yrs : 0;
-}
-function pfBuildSlides(list, fitMode, orderMode) {
-  let src = orderMode === 'shuffle' ? pfShuffle(list) : list.slice();
-  if (orderMode === 'shuffle') {
-    const mem = src.filter(p => pfMemoryYears(p) > 0);
-    if (mem.length) src = mem.concat(src.filter(p => !pfMemoryYears(p)));
-  }
-  if (fitMode !== 'collage') return src.map(p => ({ mode: fitMode, items: [p] }));
-  return pfPairUp(src);
-}
-// 清单、方向或摆法变了要重新排：正在看的照片留在原处，看过的还在前面，没看的顺序不变，新来的照片接着就放。
-// 以前是整个重新洗牌：隐藏一张、转一下屏幕，后面就全换了一遍。hold：屏幕上这一组原样留着，不重新配对
-function pfArrange({ reshuffle = false, hold = false } = {}) {
-  const mode = pfSettings.fit_mode, byId = new Map(pfPhotos.map(p => [p.id, p]));
-  const flat = list => list.flatMap(sl => sl.items.map(p => p.id)).filter(id => byId.has(id));
-  const pack = ids => { const list = ids.map(id => byId.get(id)); return mode === 'collage' ? pfPairUp(list) : list.map(p => ({ mode, items: [p] })); };
-  const cur = pfShownItems.map(p => p.id).filter(id => byId.has(id)), seen = new Set(flat(pfSlides.slice(0, pfIdx)));
-  let line = pfPhotos.map(p => p.id);
-  if (pfSettings.order === 'shuffle') {
-    const known = reshuffle ? [] : flat(pfSlides), old = new Set(known);
-    line = pfShuffle(line.filter(id => !old.has(id))).concat(known);
-  }
-  line = line.filter(id => !cur.includes(id));
-  const head = pack(line.filter(id => seen.has(id))), rest = line.filter(id => !seen.has(id));
-  const now = hold && cur.length ? [{ mode, ...pfSlides[pfIdx], items: cur.map(id => byId.get(id)) }] : [];
-  pfSlides = head.concat(now, pack(now.length ? rest : cur.concat(rest)));
-  pfIdx = head.length;
-}
-function pfPreload(url, timeoutMs = 18000, track = true, signal = null) {
-  return new Promise(resolve => {
-    const img = new Image();
-    let done = false;
-    const finish = (ok, timedOut = false) => {
-      if (done) return;
-      done = true;
-      clearTimeout(tid);
-      img.onload = null;
-      img.onerror = null;
-      if (track) pfInflightImgs.delete(abortFn);
-      if (signal) signal.removeEventListener('abort', abortFn);
-      if (!ok || !img.naturalWidth || !img.naturalHeight) {
-        try { img.src = ''; } catch (_) {}
-        resolve({ ok: false, w: 0, h: 0, img: null, timedOut });
-      } else {
-        resolve({ ok: true, w: img.naturalWidth, h: img.naturalHeight, img, timedOut: false });
-      }
-    };
-    const abortFn = () => finish(false, false);
-    if (track) pfInflightImgs.add(abortFn);
-    const tid = setTimeout(() => finish(false, true), timeoutMs);
-    if (signal) {
-      if (signal.aborted) { abortFn(); return; }
-      signal.addEventListener('abort', abortFn, { once: true });
-    }
-    img.onload = () => {
-      if (typeof img.decode === 'function') img.decode().then(() => finish(true, false), () => finish(true, false));
-      else finish(true, false);
-    };
-    img.onerror = () => finish(false, false);
-    img.src = url;
-  });
-}
-// 大屏的浏览器为了省内存关了缓存，取回来的照片没人拿着就丢：下一组先取好攥着，轮到它直接放上去，不用再取一遍、再解一遍
-function pfHoldNext() {
-  const keep = new Map(), nxt = pfSlides[pfIdx + 1];
-  for (const p of (nxt ? nxt.items : [])) {
-    const u = pfPhotoUrl(p);
-    let ent = pfReady.get(u);
-    if (!ent) {
-      const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-      ent = { ctl, img: null, dropped: false, taken: false, promise: null };
-      ent.promise = pfPreload(u, 12000, false, ctl ? ctl.signal : null).then(r => {
-        if (r && r.ok && r.img) {
-          if (ent.dropped) {
-            try { r.img.src = ''; } catch (_) {}
-            return { ok: false, w: 0, h: 0, img: null, timedOut: false };
-          }
-          if (!ent.taken) ent.img = r.img;
-        }
-        return r;
-      });
-    }
-    keep.set(u, ent);
-  }
-  for (const [u, ent] of pfReady.entries()) {
-    if (!keep.has(u)) {
-      ent.dropped = true;
-      try { if (ent.ctl) ent.ctl.abort(); } catch (_) {}
-      if (ent.img) { try { ent.img.src = ''; } catch (_) {} ent.img = null; }
-    }
-  }
-  pfReady = keep;
-}
-async function pfTake(u, gen) {
-  const ent = pfReady.get(u);
-  pfReady.delete(u);
-  const stale = () => (gen !== undefined && typeof pfRenderGen === 'number' && gen !== pfRenderGen)
-    || (typeof pfOpen === 'function' && !pfOpen())
-    || (typeof visible === 'boolean' && !visible);
-  if (ent) {
-    ent.taken = true;
-    const hasInflight = typeof pfInflightImgs !== 'undefined' && pfInflightImgs;
-    const abortHeld = () => { ent.dropped = true; try { if (ent.ctl) ent.ctl.abort(); } catch (_) {} };
-    if (hasInflight) pfInflightImgs.add(abortHeld);
-    try {
-      const r = await ent.promise;
-      ent.img = null;
-      if (stale()) {
-        if (r && r.img) { try { r.img.src = ''; } catch (_) {} }
-        return { ok: false, w: 0, h: 0, img: null, timedOut: false };
-      }
-      if (r && r.ok && r.img) return r;
-    } finally {
-      if (hasInflight) pfInflightImgs.delete(abortHeld);
-    }
-  }
-  if (stale()) return { ok: false, w: 0, h: 0, img: null, timedOut: false };
-  return pfPreload(u, 18000, true);
-}
-function pfClearLayer(el) {
-  if (!el) return;
-  try {
-    el.querySelectorAll('canvas').forEach(c => { c.width = 0; c.height = 0; });
-    el.querySelectorAll('img').forEach(im => { im.onload = null; im.onerror = null; im.removeAttribute('src'); });
-  } catch (_) {}
-  el.innerHTML = '';
-  el.className = 'pf-layer';
-  el.removeAttribute('style');
-}
-/* tsFrost 开始 —— 磨砂玻璃底。主页 index.html（全屏相框、画报主题）和 home_overlay.js（屏保相框）里是同一段，改一处要两处一起改，测试会比对 */
-// 照片缩到 80×50，先加一点浓度，再和错开几格的自己各取一半、来回叠 12 遍，得到一层匀净的柔光，拉满全屏就是磨砂。
-// 不读像素（别的端口来的照片也能画），不用 CSS 模糊滤镜。两张照片时各铺一半，中间自然混在一起。
-// willReadFrequently 是让 WebKit 用内存里的小画布：交给显卡反而慢。10 寸屏实测一张约 20 毫秒，都在淡入开始之前。
-// 最后一步用高质量放大到 320×200：只放大到 160×100 能省 12 毫秒，但细看有横纹。
-const tsFrostTmp = [];
-let tsFrostGrain = '';
-function tsFrostPad(i, w, h) {
-  const c = tsFrostTmp[i] || (tsFrostTmp[i] = document.createElement('canvas'));
-  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-  const x = c.getContext('2d', { willReadFrequently: true });
-  x.globalAlpha = 1;
-  x.globalCompositeOperation = 'source-over';
-  if (typeof x.clearRect === 'function') x.clearRect(0, 0, w, h);
-  x.imageSmoothingEnabled = true;
-  return x;
-}
-function tsFrost(imgs, sw, sh) {
-  try {
-    const list = (imgs || []).filter(im => im && im.naturalWidth && im.naturalHeight), n = list.length;
-    if (!n || !sw || !sh) return null;
-    const land = sw >= sh, W = land ? 80 : 50, H = land ? 50 : 80;
-    const big = tsFrostPad(0, W * 4, H * 4), mid = tsFrostPad(1, W * 2, H * 2);
-    list.forEach((im, i) => {
-      const bw = land ? W * 4 / n : W * 4, bh = land ? H * 4 : H * 4 / n;
-      const s = Math.max(bw / im.naturalWidth, bh / im.naturalHeight), cw = bw / s, ch = bh / s;
-      big.drawImage(im, (im.naturalWidth - cw) / 2, (im.naturalHeight - ch) / 2, cw, ch, land ? bw * i : 0, land ? 0 : bh * i, bw, bh);
-    });
-    mid.drawImage(big.canvas, 0, 0, W * 2, H * 2);
-    let a = tsFrostPad(2, W, H), b = tsFrostPad(3, W, H);
-    a.drawImage(mid.canvas, 0, 0, W, H);
-    b.drawImage(a.canvas, 0, 0);
-    a.globalCompositeOperation = 'overlay';
-    a.globalAlpha = .3;
-    a.drawImage(b.canvas, 0, 0);
-    a.globalCompositeOperation = 'source-over';
-    for (const d of [1, -1, 2, -2, 3, -3]) {
-      for (const [dx, dy] of [[d, 0], [0, d]]) {
-        b.globalAlpha = 1; b.drawImage(a.canvas, 0, 0);
-        b.globalAlpha = .5; b.drawImage(a.canvas, dx, dy);
-        [a, b] = [b, a];
-      }
-    }
-    const out = document.createElement('canvas');
-    out.width = W * 4; out.height = H * 4;
-    const o = out.getContext('2d', { willReadFrequently: true });
-    o.imageSmoothingEnabled = true;
-    o.imageSmoothingQuality = 'high';
-    o.drawImage(a.canvas, 0, 0, W * 4, H * 4);
-    return out;
-  } catch (_) {
-    return null;
-  }
-}
-// 磨砂的细颗粒：画一小块随机灰点平铺，顺带盖住深色渐变里的色带。只画一次
-function tsFrostGrainUrl() {
-  if (tsFrostGrain) return tsFrostGrain;
-  try {
-    const c = document.createElement('canvas');
-    c.width = c.height = 128;
-    const x = c.getContext('2d'), d = x.createImageData(128, 128);
-    for (let i = 0; i < d.data.length; i += 4) {
-      d.data[i] = d.data[i + 1] = d.data[i + 2] = Math.random() < .5 ? 0 : 255;
-      d.data[i + 3] = Math.random() * 15;
-    }
-    x.putImageData(d, 0, 0);
-    tsFrostGrain = `url(${c.toDataURL('image/png')})`;
-  } catch (_) {
-    tsFrostGrain = 'none';
-  }
-  return tsFrostGrain;
-}
-function tsFrostFree() {
-  for (const c of tsFrostTmp) if (c) { c.width = 0; c.height = 0; }
-}
-/* tsFrost 结束 */
-// 完整显示时的背景（画报主题也用它）
-function pfMakeBackdrop(img, sw, sh) { return tsFrost([img], sw, sh); }
-function pfFmtTaken(t) {
-  const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(String(t || ''));
-  if (!m) return '';
-  return m[3] ? `${+m[1]}年${+m[2]}月${+m[3]}日` : `${+m[1]}年${+m[2]}月`;
-}
-let pfPrefetchStep = 0, pfClearT = 0, pfKbStep = 0;
-const pfBgCss = bg => `background:radial-gradient(ellipse at 50% 45%,${esc(bg)} 0%,#0b0d14 78%,#06080d 100%)`;
-function pfRebuildFutureSlides() {
-  if (pfSettings.fit_mode !== 'collage' || pfIdx + 1 >= pfSlides.length) return;
-  const rem = [];
-  for (let i = pfIdx + 1; i < pfSlides.length; i++) {
-    for (const p of (pfSlides[i].items || [])) rem.push(p);
-  }
-  pfSlides = pfSlides.slice(0, pfIdx + 1).concat(pfPairUp(rem));
-  pfSyncControls();
-}
-function pfMergeRemoteMeta(metaMap) {
-  if (!metaMap || typeof metaMap !== 'object') return false;
-  let updated = false;
-  for (const p of pfPhotos) {
-    const m = metaMap[p.id];
-    if (!m) continue;
-    if (m.w) p.w = m.w;
-    if (m.h) p.h = m.h;
-    if (m.orientation && p.orientation !== m.orientation) { p.orientation = m.orientation; updated = true; }
-    if (m.bg_color && m.bg_color !== '#12151f') p.bg_color = m.bg_color;
-    if (m.taken_at && !p.taken_at) p.taken_at = m.taken_at;
-  }
-  if (updated) pfRebuildFutureSlides();
-  if (pfShownItems.some(p => metaMap[p.id])) pfRenderSlideMeta(pfShownItems);
-  return updated;
-}
-function pfCollectUpcomingRemoteIds(startIdx, maxCount = 24) {
-  const ids = [], seen = new Set();
-  const n = pfSlides.length;
-  if (!n) return ids;
-  for (let off = 0; off < n && ids.length < maxCount; off++) {
-    const sl = pfSlides[(startIdx + off) % n];
-    for (const p of (sl.items || [])) {
-      if (p.remote && !seen.has(p.id)) {
-        seen.add(p.id);
-        ids.push(p.id);
-        if (ids.length >= maxCount) break;
-      }
-    }
-  }
-  return ids;
-}
-async function pfPrefetchWindow(startIdx, waitFirst = false, followUpsLeft = 2) {
-  const ids = pfCollectUpcomingRemoteIds(startIdx, 24);
-  if (!ids.length || !pfOpen() || !visible || document.hidden) return null;
-  if (pfPrefetchCtl) { try { pfPrefetchCtl.abort(); } catch (_) {} }
-  const ctl = pfPrefetchCtl = new AbortController();
-  const to = setTimeout(() => ctl.abort(), 10000);
-  try {
-    const r = await fetch('/api/home/photos/prefetch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids, wait_first: !!waitFirst }),
-      signal: ctl.signal,
-    });
-    if (!r.ok || !pfOpen() || pfPrefetchCtl !== ctl) return null;
-    const d = await r.json();
-    if (!pfOpen() || pfPrefetchCtl !== ctl) return null;
-    if (d && d.meta) pfMergeRemoteMeta(d.meta);
-    const remFollow = typeof followUpsLeft === 'number' ? followUpsLeft : (followUpsLeft ? 2 : 0);
-    if (remFollow > 0 && pfOpen() && visible && !document.hidden && d && Number(d.unknown_count) > 0 && !pfMetaPollT) {
-      pfMetaPollT = setTimeout(() => {
-        pfMetaPollT = 0;
-        if (pfOpen() && visible && !document.hidden) pfPrefetchWindow(pfIdx + 1, false, remFollow - 1);
-      }, 2600);
-    }
-    return d;
-  } catch (_) {
-    return null;
-  } finally {
-    clearTimeout(to);
-    if (pfPrefetchCtl === ctl) pfPrefetchCtl = null;
-  }
-}
-function pfUpdateHudClock() {
-  if (!pfOpen()) return;
-  syncSaverHold();
-  const d = new Date();
-  const wk = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
-  const clk = !!pfSettings.show_clock, nowS = d.getTime() / 1000;      // 时钟和天气是两个开关，关掉时钟天气还在
-  setText($('pfTime'), clk ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : '');
-  setText($('pfDate'), clk ? `${d.getMonth() + 1}月${d.getDate()}日 ${wk[d.getDay()]}` : '');
-  const wxOk = pfSettings.show_weather && pluginOn('weather') && (saverMeta.wxText || saverMeta.wxTemp) && !(saverMeta.wxAt && nowS - saverMeta.wxAt > 10800);
-  const wx = wxOk ? `${saverMeta.wxText || ''}${saverMeta.wxTemp ? ' ' + saverMeta.wxTemp + '°' : ''}`.trim() : '';
-  setText($('pfWx'), wx);
-  setDisp($('pfClockBox'), clk || wx ? '' : 'none');
-  const slot = Math.floor(d.getTime() / 180000);
-  const hud = $('pfHud');
-  if (hud) {
-    hud.style.setProperty('--pf-dx', (((slot * 5) % 11) - 5) + 'px');
-    hud.style.setProperty('--pf-dy', (((slot * 3) % 7) - 3) + 'px');
-  }
-  // 播放看门狗：避免任何单次图片超时、网络抖动或后台刷新异常导致轮播永久卡停
-  if (visible && !document.hidden && !pfPaused && !pfFetching && !pfNeedRelayout) {
-    if (pfSlides.length > 1) {
-      const ivMs = Math.max(5, Math.min(300, Number(pfSettings.interval) || 15)) * 1000;
-      const nowMs = monoNow();
-      if (pfLoading && pfLoadStartedAt && (nowMs - pfLoadStartedAt) > 32000) {
-        pfLoading = false;
-        pfAbortInflight();
-        pfShowSlide(pfIdx + 1, 0, 1);
-      } else if (!pfTimer && !pfLoading) {
-        if (pfLastAdvanceAt && (nowMs - pfLastAdvanceAt) >= ivMs) pfShowSlide(pfIdx + 1, 0, 1);
-        else pfScheduleNext();
-      }
-    } else if (pfSlides.length === 1 && pfFailedCurrent && !pfTimer && !pfLoading) {
-      pfShowSlide(pfIdx, 0, 1);
-    }
-  }
-}
-function pfCurrentSlide() { return pfSlides.length ? pfSlides[((pfIdx % pfSlides.length) + pfSlides.length) % pfSlides.length] : null; }
-function pfActiveItems() {
-  return pfShownItems.length ? pfShownItems : [];
-}
-function pfSyncControls() {
-  const page = $('photoFramePage');
-  if (!page) return;
-  page.classList.toggle('pf-paused', pfPaused);
-  page.classList.toggle('pf-kb', !!pfSettings.ken_burns);
-  page.classList.toggle('pf-empty-on', !pfSlides.length);
-  setText($('pfPlayTxt'), pfPaused ? '继续' : '暂停');
-  setText($('pfFitTxt'), PF_FIT_LABELS[pfSettings.fit_mode] || '智能双拼');
-  const alb = pfSettings.active_album || '';
-  let albLabel = '全部照片';
-  if (alb === '__fav__') albLabel = '精选收藏';
-  else if (alb) {
-    const f = pfAlbums.find(a => a.id === alb);
-    if (f) albLabel = f.name;
-  }
-  setText($('pfAlbumTxt'), albLabel);
-  const albBtn = $('pfAlbumBtn');
-  if (albBtn) albBtn.setAttribute('aria-expanded', $('pfAlbumDrawer')?.classList.contains('show') ? 'true' : 'false');
-  setText($('pfCount'), pfSlides.length ? `${(pfIdx % pfSlides.length) + 1} / ${pfSlides.length}` : '');
-  const items = pfActiveItems();
-  const favBtn = $('pfFavBtn');
-  if (favBtn) {
-    const isFav = items.length > 0 && items.every(p => p.favorite);
-    favBtn.classList.toggle('on', isFav);
-    favBtn.setAttribute('aria-pressed', isFav ? 'true' : 'false');
-    setText($('pfFavTxt'), isFav ? '已收藏' : '收藏');
-  }
-}
-// 说明、日期（两张不一样就都写）、那年今日；只有一个相册在放时不用报它的名字。屏保相框 svpRenderMeta 是同一套规则
-function pfRenderSlideMeta(items) {
-  const capBox = $('pfCapBox');
-  if (!capBox) return;
-  const list = pfSettings.show_caption ? (items || []) : [], uniq = f => Array.from(new Set(list.map(f).filter(Boolean)));
-  const caps = uniq(p => (p.caption || '').trim()).join(' / '), days = uniq(p => pfFmtTaken(p.taken_at)).join(' / ');
-  const mem = Math.max(0, ...list.map(pfMemoryYears)), one = pfSettings.active_album && pfSettings.active_album !== '__fav__';
-  const alb = list.length && !one && pfAlbums.filter(x => x.count > 0).length > 1 ? pfAlbums.find(x => x.id === list[0].album) : null;
-  const sub = [days, (alb && alb.name) || ''].filter(Boolean).join(' · ');
-  setText($('pfCap'), caps);
-  const subEl = $('pfSub'), memEl = $('pfMem');
-  if (subEl) { subEl.hidden = !sub; setText(subEl, sub); }
-  if (memEl) { memEl.hidden = !mem; setText(memEl, mem ? `那年今日 · ${mem} 年前` : ''); }
-  setDisp(capBox, (caps || sub || mem) ? '' : 'none');
-}
-// 没有照片可放时说清楚是哪一种：整个相框是空的，还是选的这个相册是空的
-function pfFillEmpty() {
-  const alb = pfSettings.active_album || '', picked = alb && pfTotal > 0, name = (pfAlbums.find(a => a.id === alb) || {}).name || '这个相册';
-  setText($('pfEmptyH'), !picked ? '相框里还没有照片' : (alb === '__fav__' ? '还没有收藏的照片' : `「${name}」里还没有照片`));
-  setText($('pfEmptyP'), !picked ? '上传家庭照片或连接 NAS 文件夹后，这里会自动开始轮播：竖图两张并排，横图满屏，还会提醒「那年今日」。'
-    : (alb === '__fav__' ? '看照片时点一下屏幕，再点「收藏」，喜欢的照片就会出现在这里。' : '可以在管理后台的「电子相框」里把照片放进这个相册，或者先看全部照片。'));
-  setDisp($('pfEmptySteps'), picked ? 'none' : '');
-}
-async function pfShowSlide(index, skipTry = 0, dir = 1) {
-  clearTimeout(pfTimer); pfTimer = 0;
-  if (!pfOpen() || !visible) return;
-  const emptyEl = $('pfEmpty');
-  const emptyAllBtn = $('pfEmptyAll');
-  if (!pfSlides.length) {
-    pfLoading = false;
-    pfShownItems = [];
-    pfFailedCurrent = false;
-    pfClearReady();
-    pfAbortInflight();
-    if (emptyEl) emptyEl.classList.add('show');
-    if (emptyAllBtn) emptyAllBtn.hidden = !(pfSettings.active_album && pfSettings.active_album !== '');
-    pfClearLayer($('pfLayerA'));
-    pfClearLayer($('pfLayerB'));
-    pfRenderSlideMeta(null);
-    pfFillEmpty();
-    pfSyncControls();
-    pfShowControls(true);
-    return;
-  }
-  $('pfPick')?.classList.remove('show');
-  if (index >= pfSlides.length && pfPhotos.length > 1 && (pfSettings.fit_mode === 'collage' || pfSettings.order === 'shuffle')) {
-    const last = pfShownItems.map(p => p.id);
-    pfSlides = pfBuildSlides(pfPhotos, pfSettings.fit_mode, pfSettings.order);
-    if (pfSlides.length > 1 && pfSlides[0].items.some(p => last.includes(p.id))) pfSlides.push(pfSlides.shift());      // 新一轮别又从刚看完的那张开始
-    index = 0;
-  }
-  const wasEmpty = !!(emptyEl && emptyEl.classList.contains('show'));
-  if (emptyEl) emptyEl.classList.remove('show');
-  if (emptyAllBtn) emptyAllBtn.hidden = true;
-  if (wasEmpty || ($('photoFramePage')?.classList.contains('ctl-on') && !pfCtlT && !$('pfAlbumDrawer')?.classList.contains('show'))) {
-    pfShowControls(false);
-  }
-  pfIdx = ((index % pfSlides.length) + pfSlides.length) % pfSlides.length;
-  const sl = pfSlides[pfIdx];
-  const gen = ++pfRenderGen;
-  pfAbortInflight();
-  pfLoading = true;
-  pfLoadStartedAt = monoNow();
-  const slowT = setTimeout(() => { if (gen === pfRenderGen && pfLoading) setText($('pfCount'), '正在读取…'); }, 900);      // NAS 慢的时候，点了「下一张」看得出在动
-  try {
-    const urls = sl.items.map(p => pfPhotoUrl(p));
-    const resList = await Promise.all(urls.map(u => pfTake(u, gen)));
-    if (gen !== pfRenderGen || !pfOpen() || !visible) {
-      resList.forEach(r => { if (r && r.img) { try { r.img.src = ''; } catch (_) {} r.img = null; } });
-      return;
-    }
-    let learnedOri = false;
-    resList.forEach((lr, i) => {
-      const p = sl.items[i];
-      if (lr && lr.ok && lr.w > 0 && lr.h > 0 && p && (!p.w || p.orientation === 'unknown')) {
-        p.w = lr.w; p.h = lr.h;
-        p.orientation = lr.w > lr.h * 1.06 ? 'landscape' : (lr.h > lr.w * 1.06 ? 'portrait' : 'square');
-        learnedOri = true;
-      }
-    });
-    if (learnedOri) pfRebuildFutureSlides();
-    const okPairs = sl.items.map((p, i) => ({ p, u: urls[i], res: resList[i], ok: !!(resList[i] && resList[i].ok) })).filter(x => x.ok);
-    if (!okPairs.length) {
-      if (pfSlides.length > 1 && skipTry < Math.min(4, pfSlides.length - 1)) {
-        return pfShowSlide(pfIdx + (dir < 0 ? -1 : 1), skipTry + 1, dir);
-      }
-      const isRemote = sl.items.some(p => p && p.remote);
-      // 断线期间每隔十几秒会再试一次，提示只在刚断的时候说一遍
-      if (!pfFailedCurrent) toast(isRemote ? 'NAS 暂时离线，稍后自动重试' : '照片加载失败，稍后自动重试');
-      pfFailedCurrent = true;
-      const hasActiveLayer = !!($('pfLayerA')?.classList.contains('active') || $('pfLayerB')?.classList.contains('active'));
-      if (!hasActiveLayer && emptyEl) {
-        setText($('pfEmptyH'), isRemote ? '暂时连不上 NAS 照片' : '照片暂时无法读取');
-        setText($('pfEmptyP'), '会自动重试，也可以点左上角切换其他相册或返回主页。');
-        setDisp($('pfEmptySteps'), 'none');
-        if (emptyAllBtn) emptyAllBtn.hidden = !(pfSettings.active_album && pfSettings.active_album !== '');
-        emptyEl.classList.add('show');
-        pfShowControls(true);
-      }
-      pfSyncControls();
-      pfLastAdvanceAt = monoNow();
-      if (pfSlides.length <= 1) {
-        if (pfOpen() && !pfPaused && visible && !document.hidden) {
-          pfTimer = setTimeout(() => { pfTimer = 0; pfShowSlide(pfIdx, 0, 1); }, 15000);
-        }
-      } else {
-        pfLoading = false;
-        pfScheduleNext();
-      }
-      return;
-    }
-    pfFailedCurrent = false;
-    pfShownItems = okPairs.map(x => x.p);
-
-    const nextSlot = pfActiveSlot ? 0 : 1;
-    const inEl = nextSlot ? $('pfLayerB') : $('pfLayerA');
-    const outEl = nextSlot ? $('pfLayerA') : $('pfLayerB');
-    const sw = window.innerWidth || 1280, sh = window.innerHeight || 800;
-    const first = okPairs[0];
-    // 智能模式下单张照片和屏幕比例只差一点（裁掉 ≤7%）就铺满，否则完整显示 + 柔光衬底，不裁人脸
-    let kind = (sl.mode === 'pair' && okPairs.length === 2) ? 'pair' : (sl.mode === 'cover' ? 'cover' : (sl.mode === 'blur' ? 'fit' : 'auto'));
-    if (kind === 'auto') {
-      const pw = first.res.w || first.p.w || 0, ph = first.res.h || first.p.h || 0;
-      const crop = (pw > 0 && ph > 0) ? 1 - Math.min((pw / ph) / (sw / sh), (sw / sh) / (pw / ph)) : 1;
-      kind = crop <= 0.07 ? 'cover' : 'fit';
-    }
-    let html = '';
-    if (kind === 'pair') html = `<div class="pf-pair${sl.vertical ? ' vertical' : ''}"><div class="pf-slot"></div><div class="pf-slot"></div></div>`;
-    else if (kind === 'cover') html = `<div class="pf-single cover"></div>`;
-    else html = `<div class="pf-bd" style="${pfBgCss(first.p.bg_color || '#12151f')}"></div><div class="pf-single"></div>`;
-    pfClearLayer(inEl);
-    inEl.innerHTML = html;
-    inEl.querySelectorAll('.pf-slot, .pf-single').forEach((box, i) => { okPairs[i].res.img.alt = ''; box.appendChild(okPairs[i].res.img); });
-    if (kind === 'fit') {
-      const cv = pfMakeBackdrop(first.res.img, sw, sh);
-      const bd = inEl.querySelector('.pf-bd');
-      if (cv && bd) {
-        bd.style.setProperty('--pf-grain', tsFrostGrainUrl());
-        bd.appendChild(cv);
-      }
-    }
-    resList.forEach(r => { if (r && r.img) r.img = null; });
-    // 慢速推拉（ImmichFrame 的 ImageZoom / ImagePan）：时长盖过停留和淡入淡出，画面一直在缓慢动
-    const kbDur = Math.max(5, Math.min(300, Number(pfSettings.interval) || 15)) + 3;
-    let kbCls = 'kb-soft', kbOrigin = '50% 50%';
-    if (kind === 'cover') {
-      const pts = ['50% 42%', '32% 38%', '68% 38%', '38% 62%', '62% 62%'];
-      kbOrigin = pts[pfKbStep % pts.length];
-      kbCls = (pfKbStep % 2) ? 'kb-out' : 'kb-in';
-    }
-    pfKbStep++;
-    inEl.className = `pf-layer ${kbCls}`;
-    inEl.style.setProperty('--pf-kb-d', `${kbDur}s`);
-    inEl.style.setProperty('--pf-kb-o', kbOrigin);
-    void inEl.offsetWidth;
-    inEl.classList.add('active');
-    outEl.classList.remove('active');
-    outEl.classList.add('leaving');
-    clearTimeout(pfClearT);
-    pfClearT = setTimeout(() => { pfClearT = 0; if (outEl && !outEl.classList.contains('active')) pfClearLayer(outEl); }, 1350);
-    pfActiveSlot = nextSlot;
-    pfLastAdvanceAt = monoNow();
-    pfRenderSlideMeta(pfShownItems);
-    pfSyncControls();
-
-    // Rolling 6-photo RAM prefetch + 24-photo metadata lookahead for smart collage
-    pfPrefetchStep++;
-    if (pfSlides.length > 1 && (pfPrefetchStep === 1 || pfPrefetchStep % 2 === 0)) pfPrefetchWindow(pfIdx + 1, false, 2);
-    pfHoldNext();
-    pfLoading = false;
-    pfScheduleNext();
-  } finally {
-    clearTimeout(slowT);
-    if (gen === pfRenderGen) pfLoading = false;
-  }
-}
-function pfScheduleNext() {
-  clearTimeout(pfTimer); pfTimer = 0;
-  if (!pfOpen() || pfPaused || pfLoading || pfFetching || pfSlides.length <= 1 || !visible || document.hidden) return;
-  const ms = Math.max(5, Math.min(300, Number(pfSettings.interval) || 15)) * 1000;
-  pfTimer = setTimeout(() => {
-    pfTimer = 0;
-    if ($('pfPick')?.classList.contains('show')) pfScheduleNext();      // 正在问「隐藏哪一张」，先别换
-    else pfShowSlide(pfIdx + 1, 0, 1);
-  }, ms);
-}
-function pfShowControls(on) {
-  const page = $('photoFramePage');
-  if (!page) return;
-  clearTimeout(pfCtlT); pfCtlT = 0;
-  const effOn = !pfSlides.length ? true : !!on;
-  page.classList.toggle('ctl-on', effOn);
-  if (!effOn) for (const id of ['pfAlbumDrawer', 'pfPick']) $(id)?.classList.remove('show');
-  const albBtn = $('pfAlbumBtn');
-  if (albBtn) albBtn.setAttribute('aria-expanded', $('pfAlbumDrawer')?.classList.contains('show') ? 'true' : 'false');
-  if (effOn && pfSlides.length && !$('pfAlbumDrawer')?.classList.contains('show')) {      // 「隐藏哪一张」也一起收：没人选就接着放，不能一直停在那里
-    pfCtlT = setTimeout(() => { pfCtlT = 0; pfShowControls(false); }, 8000);
-  }
-}
-function pfRenderAlbumDrawer() {
-  const dr = $('pfAlbumDrawer');
-  if (!dr) return;
-  const cur = pfSettings.active_album || '';
-  const chips = [
-    { id: '', label: `全部照片 (${pfTotal})` },
-    { id: '__fav__', label: `精选收藏 (${pfFavTotal})` },
-    ...pfAlbums.map(a => ({ id: a.id, label: `${a.name} (${a.count || 0})` })),
-  ];
-  dr.innerHTML = chips.map(c => `<button class="pf-alb-chip${cur === c.id ? ' on' : ''}" type="button" data-pf-alb="${esc(c.id)}">${esc(c.label)}</button>`).join('');
-}
-async function pfLoadData(keepIndex = false) {
-  if (!pluginOn('photos')) return;
-  clearTimeout(pfLoadRetryT); pfLoadRetryT = 0;
-  if (!keepIndex) pfClearReady();
-  if (pfLoadCtl) { try { pfLoadCtl.abort(); } catch (_) {} }
-  const loadGen = ++pfLoadGen;
-  pfFetching = true;
-  const was = { fit: pfSettings.fit_mode, order: pfSettings.order, album: pfSettings.active_album || '' };
-  const ctl = pfLoadCtl = new AbortController();
-  const to = setTimeout(() => ctl.abort(), 12000);
-  const recoverOnFail = () => {
-    if (loadGen !== pfLoadGen || !pfOpen() || !visible || document.hidden) return;
-    const hasActiveLayer = !!($('pfLayerA')?.classList.contains('active') || $('pfLayerB')?.classList.contains('active'));
-    if (pfSlides.length > 1 && hasActiveLayer) {
-      pfScheduleNext();
-      if (pfSeenRev && pfSeenRev !== pfRev) {
-        pfLoadRetryT = setTimeout(() => { pfLoadRetryT = 0; if (pfOpen() && visible && !document.hidden && !pfFetching) pfLoadData(true); }, 15000);
-      }
-    } else {
-      pfLoadRetryT = setTimeout(() => { pfLoadRetryT = 0; if (pfOpen() && visible && !document.hidden) pfLoadData(keepIndex); }, 15000);
-    }
-  };
-  try {
-    const r = await fetch('/api/home/photos', { cache: 'no-store', signal: ctl.signal });
-    if (!r.ok || loadGen !== pfLoadGen || !pfOpen()) {
-      if (loadGen === pfLoadGen) pfFetching = false;
-      recoverOnFail();
-      return;
-    }
-    const d = await r.json();
-    if (!d || !d.ok || loadGen !== pfLoadGen || !pfOpen()) {
-      if (loadGen === pfLoadGen) pfFetching = false;
-      recoverOnFail();
-      return;
-    }
-    pfRev = Number(d.rev) || pfRev;
-    pfPhotos = Array.isArray(d.photos) ? d.photos : [];
-    pfAlbums = Array.isArray(d.albums) ? d.albums : [];
-    if (d.settings && typeof d.settings === 'object') pfSettings = { ...pfSettings, ...d.settings };
-    pfTotal = Number(d.total_visible) || pfPhotos.length;
-    pfFavTotal = Number(d.favorite_count) || 0;
-    // 后台传照片、NAS 同步时清单一直在变：正在看的照片还在、摆法没改，就只换清单，画面不动。
-    // 以前每变一次就重新排一遍、照片重新淡入一次，传三十张照片大屏跟着闪三十下
-    const keep = keepIndex && pfShownItems.length > 0 && was.album === (pfSettings.active_album || '');
-    let still = false;
-    if (keep) {
-      still = was.fit === pfSettings.fit_mode && pfShownItems.every(p => pfPhotos.some(x => x.id === p.id));
-      pfArrange({ reshuffle: was.order !== pfSettings.order, hold: still });
-      if (still) pfShownItems = pfShownItems.map(p => pfPhotos.find(x => x.id === p.id));
-    } else {
-      pfSlides = pfBuildSlides(pfPhotos, pfSettings.fit_mode, pfSettings.order);
-      pfIdx = 0;
-    }
-    pfRenderAlbumDrawer();
-    pfPrefetchStep = 0;
-    pfFetching = false;
-    if (pfPhotos.some(p => p.remote)) {
-      pfPrefetchWindow(pfIdx, false, 2);
-    }
-    pfUpdateHudClock();
-    if (still) {
-      pfRenderSlideMeta(pfShownItems);
-      pfSyncControls();
-      pfHoldNext();
-      if (!pfTimer && !pfLoading) pfScheduleNext();
-    } else {
-      await pfShowSlide(pfIdx, 0, 1);
-    }
-    if (pfSeenRev > pfRev && loadGen === pfLoadGen && pfOpen() && pfMutating === 0) { pfSeenRev = 0; pfLoadData(true); }      // 取清单的这会儿又变了，再取一次
-  } catch (_) {
-    if (loadGen === pfLoadGen) pfFetching = false;
-    recoverOnFail();
-  } finally {
-    clearTimeout(to);
-    if (pfLoadCtl === ctl) pfLoadCtl = null;
-    if (loadGen === pfLoadGen) pfFetching = false;
-  }
-}
-function openPhotoFrame() {
-  if (!pluginOn('photos')) return toast('电子相框插件已关闭');
-  if ($('modal').classList.contains('show')) closeModal();
-  if (typeof closeMarket === 'function' && marketFrame) closeMarket();
-  if (wpOpen()) closeWeatherPage();
-  if (cpOpen()) closeCountdownPage();
-  if (tlOpen()) closeToolPage();
-  if (mpMuseOpen()) closeMusePage();
-  if (tpOpen()) closeTimerPage();
-  const page = $('photoFramePage');
-  if (!page) return;
-  const wasOpen = pfOpen();
-  page.classList.add('show');
-  page.setAttribute('aria-hidden', 'false');
-  syncOverlayOpenCls();
-  pfPaused = false;
-  pfNeedRelayout = false;
-  clearTimeout(pfCtlT); pfCtlT = 0;
-  page.classList.remove('ctl-on');
-  for (const id of ['pfAlbumDrawer', 'pfPick']) $(id)?.classList.remove('show');
-  syncSaverHold();
-  clearInterval(pfClockT); pfClockT = 0;
-  if (!wasOpen || !pfSlides.length) {
-    pfLoadData(false);
-    pfUpdateHudClock();
-  } else {
-    pfSyncControls();
-    pfUpdateHudClock();
-    pfScheduleNext();
-  }
-  if (visible && !document.hidden) pfClockT = setInterval(pfUpdateHudClock, 15000);
-  if (tValidFocus(page)) page.focus({ preventScroll: true });
-}
-function closePhotoFrame() {
-  const page = $('photoFramePage');
-  if (!page || !page.classList.contains('show')) return;
-  clearTimeout(pfTimer); pfTimer = 0;
-  clearInterval(pfClockT); pfClockT = 0;
-  clearTimeout(pfCtlT); pfCtlT = 0;
-  clearTimeout(pfClearT); pfClearT = 0;
-  clearTimeout(pfMetaPollT); pfMetaPollT = 0;
-  clearTimeout(pfLoadRetryT); pfLoadRetryT = 0;
-  pfLoading = false;
-  pfFetching = false;
-  pfNeedRelayout = false;
-  pfFailedCurrent = false;
-  pfLastAdvanceAt = 0;
-  pfPhotos = [];
-  pfAlbums = [];
-  pfSlides = [];
-  pfShownItems = [];
-  pfClearReady();
-  pfRenderGen++;
-  pfLoadGen++;
-  pfAbortFetches();
-  pfAbortInflight();
-  if (typeof pfResetStagePtr === 'function') pfResetStagePtr();
-  page.classList.remove('show', 'ctl-on', 'pf-paused', 'pf-empty-on');
-  page.setAttribute('aria-hidden', 'true');
-  pfClearLayer($('pfLayerA'));
-  pfClearLayer($('pfLayerB'));
-  tsFrostFree();
-  for (const id of ['pfAlbumDrawer', 'pfPick']) $(id)?.classList.remove('show');
-  if (page.contains(document.activeElement)) document.activeElement.blur();
-  syncOverlayOpenCls();
-  syncSaverHold();
-}
-// 语音、Muse 的相框指令。外壳会抢先转一份过来，主页自己轮询到的是同一条：按序号只做一次。
-// 以前两边各做一遍：刚打开的照片过两秒又换成另一张
-function pfCommand(act, seq = 0, album = null) {
-  if (seq) {
-    if (pfCmdSeq !== null && seq <= pfCmdSeq) return;
-    pfCmdSeq = seq;
-  }
-  const on = pfOpen();
-  if (act === 'open') {
-    openPhotoFrame();
-    if (on && typeof album === 'string' && album !== (pfSettings.active_album || '')) pfLoadData(false);
-  } else if (act === 'close') {
-    closePhotoFrame();
-  } else if (act === 'next' || act === 'prev') {
-    if (!on) openPhotoFrame();
-    else pfShowSlide(pfIdx + (act === 'next' ? 1 : -1), 0, act === 'next' ? 1 : -1);
-  } else if (act === 'pause' && on) {
-    pfPaused = true;
-    clearTimeout(pfTimer); pfTimer = 0;
-    pfSyncControls();
-  } else if (act === 'resume' && on) {
-    pfPaused = false;
-    pfSyncControls();
-    if (pfFailedCurrent && pfSlides.length === 1) pfShowSlide(pfIdx, 0, 1);
-    else pfScheduleNext();
-  }
-}
-function handlePhotoStateSync(p) {
-  if (!p || typeof p !== 'object') return;
-  if (!pluginOn('photos') || p.enabled === false) {
-    if (pfOpen()) closePhotoFrame();
-    return;
-  }
-  const rev = Number(p.rev) || 0, seq = Number(p.cmd_seq) || 0;
-  if (pfCmdSeq === null) pfCmdSeq = seq;
-  else if (seq > pfCmdSeq) {
-    if (p.cmd_fresh) pfCommand(String(p.cmd_action || ''), seq, p.cmd_album);
-    else pfCmdSeq = seq;
-  }
-  pfSeenRev = rev;
-  if (rev && rev !== pfRev && pfOpen() && pfMutating === 0 && !pfFetching) pfLoadData(true);
-}
-(() => {
-  const page = $('photoFramePage'), stage = $('pfStage');
-  if (!page || !stage) return;
-  let sx = 0, sy = 0, pid = null, ptrDownAt = 0, lastTouchAt = 0;
-  stage.addEventListener('pointerdown', e => {
-    if (e.button && e.button !== 0) return;
-    if (pid !== null && !(e.isPrimary && (monoNow() - ptrDownAt) > 2500)) return;
-    if (e.pointerType === 'mouse' && monoNow() - lastTouchAt < 900) return;
-    if (e.cancelable) e.preventDefault();   // 告知 tapguard.js 已接管本次触摸，拦截 WebKitGTK 补发的鼠标幽灵事件避免菜单闪一下又消失
-    sx = e.clientX; sy = e.clientY; pid = e.pointerId; ptrDownAt = monoNow();
-    try { stage.setPointerCapture(e.pointerId); } catch (_) {}
-  });
-  stage.addEventListener('pointerup', e => {
-    if (pid === null || e.pointerId !== pid) return;
-    pid = null; ptrDownAt = 0;
-    try { stage.releasePointerCapture(e.pointerId); } catch (_) {}
-    if (e.pointerType !== 'mouse') lastTouchAt = monoNow();
-    const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-      if (pfSlides.length > 1) pfShowSlide(dx < 0 ? pfIdx + 1 : pfIdx - 1, 0, dx < 0 ? 1 : -1);
-      return;
-    }
-    if (Math.abs(dx) < 24 && Math.abs(dy) < 24) {
-      pfShowControls(!page.classList.contains('ctl-on'));
-    }
-  });
-  const resetPfPtr = e => {
-    if (pid !== null && (!e || e.pointerId === pid)) {
-      const oldPid = pid;
-      pid = null; ptrDownAt = 0;
-      if (e && e.pointerType !== 'mouse') lastTouchAt = monoNow();
-      try { stage.releasePointerCapture(oldPid); } catch (_) {}
-    }
-  };
-  pfResetStagePtr = () => resetPfPtr(null);
-  stage.addEventListener('pointercancel', resetPfPtr);
-  stage.addEventListener('lostpointercapture', resetPfPtr);
-  window.addEventListener('blur', () => resetPfPtr(null));
-  document.addEventListener('visibilitychange', () => { if (document.hidden) resetPfPtr(null); });
-  for (const barId of ['pfTopBar', 'pfBotBar']) {
-    const bar = $(barId);
-    if (bar) bar.addEventListener('pointerdown', () => { if (page.classList.contains('ctl-on')) pfShowControls(true); }, { passive: true });
-  }
-  $('pfBackBtn').onclick = closePhotoFrame;
-  $('pfEmptyClose').onclick = closePhotoFrame;
-  if ($('pfEmpty')) {
-    $('pfEmpty').addEventListener('click', e => {
-      if (e.target && e.target.closest && e.target.closest('button')) return;
-      pfShowControls(true);
-    });
-  }
-  let pfAlbSaving = false, pfAlbPending = null;
-  async function pfSwitchAlbum(alb) {
-    pfAlbPending = alb;
-    if (pfAlbSaving) return;
-    pfAlbSaving = true;
-    pfMutating++;
-    let ok = false;
-    try {
-      while (pfAlbPending !== null) {
-        const targetAlb = pfAlbPending;
-        pfAlbPending = null;
-        const prevAlb = pfSettings.active_album || '';
-        pfSettings.active_album = targetAlb;
-        pfSyncControls();
-        const { ok: reqOk, d } = await pfPostJson('/api/home/photos/settings', { active_album: targetAlb }, 10000);
-        if (reqOk) {
-          ok = true;
-          if (d && d.rev) pfRev = Number(d.rev) || pfRev;
-        } else {
-          if (pfAlbPending === null) {
-            pfSettings.active_album = prevAlb;
-            if (pfOpen()) { pfSyncControls(); pfRenderAlbumDrawer(); toast('切换相册失败，请稍后重试'); }
-          }
-        }
-      }
-    } finally {
-      pfAlbSaving = false;
-      pfMutating = Math.max(0, pfMutating - 1);
-    }
-    if (!pfOpen()) return;
-    if (ok) pfLoadData(false);
-    else pfCheckPendingRev();
-  }
-  if ($('pfEmptyAll')) {
-    $('pfEmptyAll').onclick = () => pfSwitchAlbum('');
-  }
-  $('pfPrevBtn').onclick = () => { pfShowControls(true); if (pfSlides.length) pfShowSlide(pfIdx - 1, 0, -1); };
-  $('pfNextBtn').onclick = () => { pfShowControls(true); if (pfSlides.length) pfShowSlide(pfIdx + 1, 0, 1); };
-  $('pfPlayBtn').onclick = () => {
-    pfPaused = !pfPaused;
-    pfShowControls(true);
-    pfSyncControls();
-    if (pfPaused) { clearTimeout(pfTimer); pfTimer = 0; }
-    else if (pfFailedCurrent && pfSlides.length === 1) pfShowSlide(pfIdx, 0, 1);
-    else pfScheduleNext();
-  };
-  let pfFitSaving = false, pfFitPending = '';
-  async function pfFlushFitSave() {
-    if (pfFitSaving) return;
-    pfFitSaving = true;
-    pfMutating++;
-    try {
-      while (pfFitPending) {
-        const modeToSave = pfFitPending;
-        pfFitPending = '';
-        const { ok, d } = await pfPostJson('/api/home/photos/settings', { fit_mode: modeToSave }, 10000);
-        if (ok && d && d.rev) pfRev = Number(d.rev) || pfRev;
-        else if (!ok && pfOpen()) toast('显示模式保存失败，下次打开会恢复原设置');
-      }
-    } finally {
-      pfFitSaving = false;
-      pfMutating = Math.max(0, pfMutating - 1);
-      pfCheckPendingRev();
-    }
-  }
-  $('pfFitBtn').onclick = async () => {
-    pfShowControls(true);
-    const cur = pfSettings.fit_mode || 'collage';
-    const nxt = PF_FIT_CYCLE[(PF_FIT_CYCLE.indexOf(cur) + 1) % PF_FIT_CYCLE.length];
-    pfSettings.fit_mode = nxt;
-    pfArrange();
-    pfFitPending = nxt;
-    pfFlushFitSave();
-    let targetIdx = pfIdx;
-    if (nxt === 'collage') {
-      // 从正在看的往后找第一组双拼，一切过去就看得到效果
-      const pairCount = pfSlides.filter(s => s.mode === 'pair').length, isPair = (s, i) => s.mode === 'pair' && i >= pfIdx;
-      targetIdx = Math.max(0, pfSlides.some(isPair) ? pfSlides.findIndex(isPair) : (pairCount ? pfSlides.findIndex(s => s.mode === 'pair') : pfIdx));
-      if (pairCount > 0) {
-        toast(`智能双拼（共 ${pairCount} 组双拼）`);
-      } else if (pfPhotos.some(p => p.remote && pfPhotoOri(p) === 'unknown')) {
-        toast('智能双拼（正在识别 NAS 照片方向…）');
-        pfPrefetchWindow(0, false, 2);
-      } else {
-        toast(pfIsPortraitScreen() ? '智能双拼（竖屏需至少 2 张横图或方图才会双拼）' : '智能双拼（横屏需至少 2 张竖图或方图才会双拼）');
-      }
-    } else {
-      toast(`已切换：${PF_FIT_LABELS[nxt] || nxt}`);
-    }
-    await pfShowSlide(targetIdx, 0, 1);
-  };
-  let pfFavBusy = false;
-  $('pfFavBtn').onclick = async () => {
-    if (pfFavBusy) return;
-    pfShowControls(true);
-    const items = pfActiveItems().slice();
-    if (!items.length) return;
-    pfFavBusy = true;
-    pfMutating++;
-    const prevFavs = items.map(p => !!p.favorite);
-    const want = !prevFavs.every(Boolean);      // 两张里有一张没收藏，点一下就都收上
-    items.forEach(p => { p.favorite = want; });
-    pfSyncControls();
-    let failedCount = 0;
-    try {
-      for (let i = 0; i < items.length; i++) {
-        const p = items[i];
-        const { ok, d } = await pfPostJson('/api/home/photos/favorite', { id: p.id, favorite: want }, 10000);
-        if (!ok) {
-          p.favorite = prevFavs[i];
-          failedCount++;
-        } else {
-          if (d && d.rev) pfRev = Number(d.rev) || pfRev;
-          if (prevFavs[i] !== want) pfFavTotal = Math.max(0, pfFavTotal + (want ? 1 : -1));
-        }
-      }
-    } finally {
-      pfFavBusy = false;
-      pfMutating = Math.max(0, pfMutating - 1);
-    }
-    if (!pfOpen()) return;
-    pfSyncControls();
-    pfRenderAlbumDrawer();
-    if (failedCount === items.length) {
-      toast('收藏状态保存失败，请稍后重试');
-      pfCheckPendingRev();
-      return;
-    }
-    if (failedCount > 0) {
-      toast('部分照片收藏状态保存失败');
-    } else {
-      toast(want ? (items.length === 2 ? '已收藏本组双拼照片' : '已加入精选收藏') : '已取消收藏');
-    }
-    if (!want && pfSettings.active_album === '__fav__') {
-      pfDrop(items.filter(p => !p.favorite).map(p => p.id));
-    }
-    pfCheckPendingRev();
-  };
-  // 从正在放的清单里拿掉几张：同组的另一张留在屏幕上，后面的顺序不变
-  function pfDrop(ids) {
-    if (!ids.length || !pfOpen()) return;
-    const onScreen = pfShownItems.some(p => ids.includes(p.id));
-    pfPhotos = pfPhotos.filter(p => !ids.includes(p.id));
-    pfArrange({ hold: !onScreen });
-    if (onScreen || !pfSlides.length) pfShowSlide(pfIdx, 0, 1);
-    else { pfSyncControls(); pfHoldNext(); if (!pfTimer && !pfLoading) pfScheduleNext(); }
-  }
-  let pfHideBusy = false;
-  async function pfHide(items) {
-    if (pfHideBusy || !items.length) return;
-    pfHideBusy = true;
-    pfMutating++;
-    const done = [];
-    try {
-      for (const p of items) {
-        const { ok, d } = await pfPostJson('/api/home/photos/hide', { id: p.id, hidden: true }, 10000);
-        if (!ok) break;
-        if (d && d.rev) pfRev = Number(d.rev) || pfRev;
-        done.push(p.id);
-        pfTotal = Math.max(0, pfTotal - 1);
-        if (p.favorite) pfFavTotal = Math.max(0, pfFavTotal - 1);
-        const alb = pfAlbums.find(a => a.id === p.album);
-        if (alb && alb.count > 0) alb.count--;
-      }
-    } finally {
-      pfHideBusy = false;
-      pfMutating = Math.max(0, pfMutating - 1);
-    }
-    if (!pfOpen()) return;
-    if (done.length < items.length) toast('隐藏照片失败，请稍后重试');
-    else toast(done.length > 1 ? '已隐藏这两张照片（后台可恢复）' : '已隐藏该照片（后台可恢复）');
-    pfRenderAlbumDrawer();
-    pfDrop(done);
-    pfCheckPendingRev();
-  }
-  let pfPickItems = [];
-  $('pfHideBtn').onclick = () => {
-    if (pfHideBusy) return;
-    const items = pfActiveItems().slice(), box = $('pfPick'), ask = items.length === 2 && !box.classList.contains('show');
-    $('pfAlbumDrawer').classList.remove('show');
-    box.classList.toggle('show', ask);
-    pfShowControls(true);
-    if (!ask) { if (items.length === 1) pfHide(items); return; }
-    // 两张并排时先问是哪张。以前直接藏第一张，想藏的要是另一张就藏错了
-    const up = !!document.querySelector('.pf-layer.active .pf-pair.vertical');
-    pfPickItems = items;
-    box.innerHTML = '<b>隐藏哪一张？</b>' + [up ? '上面这张' : '左边这张', up ? '下面这张' : '右边这张', '两张都隐藏']
-      .map((t, i) => `<button class="pf-alb-chip" type="button" data-pf-hide="${i}">${t}</button>`).join('');
-  };
-  $('pfPick').onclick = e => {
-    const btn = e.target.closest('[data-pf-hide]');
-    if (!btn) return;
-    const which = Number(btn.dataset.pfHide);
-    $('pfPick').classList.remove('show');
-    pfShowControls(true);
-    const chosen = which === 2 ? pfPickItems.slice() : [pfPickItems[which]].filter(Boolean);
-    pfPickItems = [];
-    pfHide(chosen);
-  };
-  $('pfAlbumBtn').onclick = () => {
-    const dr = $('pfAlbumDrawer');
-    const willOpen = !dr.classList.contains('show');
-    $('pfPick').classList.remove('show');
-    dr.classList.toggle('show', willOpen);
-    pfShowControls(true);
-  };
-  $('pfAlbumDrawer').onclick = e => {
-    const btn = e.target.closest('[data-pf-alb]');
-    if (!btn) return;
-    const alb = btn.dataset.pfAlb || '';
-    $('pfAlbumDrawer').classList.remove('show');
-    pfShowControls(true);
-    pfSwitchAlbum(alb);
-  };
-  let pfResizeT = 0, pfLastViewport = `${window.innerWidth}x${window.innerHeight}`;
-  window.addEventListener('resize', () => {
-    const vp = `${window.innerWidth}x${window.innerHeight}`;
-    if (vp === pfLastViewport) return;
-    pfLastViewport = vp;
-    if (!pfOpen() || !pfPhotos.length) return;
-    if (!visible) {
-      pfNeedRelayout = true;
-      return;
-    }
-    clearTimeout(pfResizeT);
-    pfResizeT = setTimeout(() => {
-      pfResizeT = 0;
-      if (!pfOpen() || !pfPhotos.length || !visible) return;
-      if (pfSettings.fit_mode === 'collage') {
-        pfArrange();
-        pfShowSlide(pfIdx, 0, 1);
-      } else if (pfSettings.fit_mode === 'blur') {
-        pfShowSlide(pfIdx, 0, 1);
-      }
-    }, 120);
-  });
-})();
 </script>
-<script src="/vista.js"></script>
-<script src="/spectrum.js"></script>
-<script src="/gallery.js"></script>
-<script src="/buddy.js"></script>
 </body>
 </html>

@@ -417,9 +417,9 @@ class PageTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), '需要 Node 执行网页表单')
     def test_idle_note_matches_actual_overlap_on_both_pages(self):
-        path = DEV / 'xiaozhi-client/web/v2/app.js'
+        path = DEV / 'xiaozhi-client/web/v2/settings_base.js'
         if not path.is_file():
-            path = Path('/opt/thinksmart/client/current/web/v2/app.js')
+            path = Path('/opt/thinksmart/client/current/web/v2/settings_base.js')
         def note(text):
             return text.split('function idleTimingNote(', 1)[1].split('\n}', 1)[0]
         self.assertEqual(note(self.js), note(path.read_text()))

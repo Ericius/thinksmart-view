@@ -19,8 +19,13 @@
    用到主页里的：st、visible、post、upItems、UP_ICON、wIcon、lastWeatherBase、pluginOn、musicAct、safeCover、cover0、
    ambCover、ambMeta、openMessages、openCountdownPage、syncSaverHold。主页在 render() 最后调 tsBuddyOnState()，
    syncSaverHold() 里问 tsBuddyHoldsSaver()。 */
-(() => {
+document.currentScript.mountHomePart = function (part) {
   'use strict';
+  part.cleanup(() => {
+    delete window.tsBuddyOnState;
+    delete window.tsBuddyHoldsSaver;
+    delete window.tsBuddy;
+  });
   const THEME_ID = 'buddy';
   const NIGHT_END = 6 * 60 + 30;          // 夜里 0:00–6:30
   const UI_MS = 8000;                     // 点开经典桌面以后多久没碰就回到球球
@@ -616,7 +621,7 @@ html.bd-night .bd-info { opacity: .5; }
       if (e && e !== emo) { emo = e; applyMood(); }
     }
   }
-  addEventListener('message', e => {
+  part.on(window, 'message', e => {
     if (ORIGINS.indexOf(e.origin) < 0 || e.source !== window.parent) return;
     const d = e.data;
     if (d && d.ts === 'home' && d.voice) onVoice(d.voice);
@@ -627,10 +632,12 @@ html.bd-night .bd-info { opacity: .5; }
     if (built) return;
     built = true;
     const css = document.createElement('style');
+    part.own(css);
     css.id = 'ts-buddy-css';
     css.textContent = QCSS + CSS;
     document.head.appendChild(css);
     const g = document.createElement('div');
+    part.own(g);
     g.id = 'tsBuddy';
     g.setAttribute('aria-label', '小伙伴');
     g.innerHTML = '<div class="bd-stage" id="bdStage"></div><div class="bd-info">'
@@ -653,24 +660,25 @@ html.bd-night .bd-info { opacity: .5; }
     });
     const wrap = document.querySelector('.wrap');
     if (wrap) {
-      wrap.addEventListener('click', e => {
+      part.on(wrap, 'click', e => {
         if (!active || !uiOn) return;
         const t = e.target;
         if (t === wrap || (t.classList && (t.classList.contains('top') || t.classList.contains('mid')))) showUi(false);
       });
     }
-    document.addEventListener('pointerdown', () => { if (active && uiOn) armHide(); }, { capture: true, passive: true });
-    byId('mBar')?.addEventListener('pointerup', () => { if (active && uiOn) armHide(); });
+    part.on(document, 'pointerdown', () => { if (active && uiOn) armHide(); }, { capture: true, passive: true });
+    part.on(byId('mBar'), 'pointerup', () => { if (active && uiOn) armHide(); });
     // 刚点开经典桌面的 450 毫秒里，同一下触摸（WebKitGTK 有时补一个鼠标按下）不能顺手点中刚冒出来的按钮
-    document.addEventListener('click', e => {
+    part.on(document, 'click', e => {
       if (!active || !uiOn || performance.now() - uiAt > 450) return;
       const t = e.target;
       if (t && t.closest && t.closest('.wrap')) { e.preventDefault(); e.stopPropagation(); }
     }, true);
     const mo = new MutationObserver(() => { if (active) sync(); });
     COVER_PAGES.forEach(id => { const el = byId(id); if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] }); });
+    part.cleanup(() => mo.disconnect());
     mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
-    document.addEventListener('visibilitychange', () => { if (active) sync(); });
+    part.on(document, 'visibilitychange', () => { if (active) sync(); });
   }
 
   function openChip(go) {
@@ -893,7 +901,7 @@ html.bd-night .bd-info { opacity: .5; }
     freeze: on => { frozen = !!on; if (q) q.pause(frozen || !running()); idleSync(); },
     emotionOf,
   };
-  new MutationObserver(() => setActive(de.dataset.homeTheme === THEME_ID)).observe(de, { attributes: true, attributeFilter: ['data-home-theme'] });
-  setActive(de.dataset.homeTheme === THEME_ID);
+  try { setActive(de.dataset.homeTheme === THEME_ID); }
+  finally { part.cleanup(() => setActive(false)); }
   feedSync();
-})();
+};

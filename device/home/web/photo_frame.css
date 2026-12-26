@@ -1,0 +1,96 @@
+/* Digital Photo Frame Gallery
+   Claude 12-16 重做呈现（参考 ImmichFrame）：比例接近屏幕的照片直接铺满；其余完整显示，空白处用照片自己的柔光虚化填满
+   （小画布缩放出来的，不用 CSS 模糊滤镜，弱 GPU 也不卡）；两张竖图满屏并排；慢速推拉；那年今日；控制栏换成带图标的大按钮。 */
+.pf-page { position: fixed; inset: 0; z-index: 62; background: #07080c; color: #f6f7fb; opacity: 0; visibility: hidden; pointer-events: none; contain: strict; overflow: hidden; transition: opacity .22s ease, visibility 0s linear .22s; user-select: none; -webkit-user-select: none; }
+.pf-page.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .26s ease, visibility 0s linear 0s; }
+.pf-page:focus, .pf-page:focus-visible { outline: none; }
+body.paused .pf-page { transition: none !important; }
+body.paused .pf-page * { animation-play-state: paused !important; }
+.pf-page:not(.show) * { animation: none !important; }
+.pf-page.pf-empty-on .pf-bot { opacity: 0 !important; pointer-events: none !important; }
+.pf-stage { position: absolute; inset: 0; overflow: hidden; background: #07080c; touch-action: none; }
+.pf-layer { position: absolute; inset: 0; opacity: 0; background: #07080c; transition: opacity 1.2s ease; will-change: opacity; overflow: hidden; }      /* 有底色：双拼中间那条缝里不会透出上一张 */
+.pf-layer.active { opacity: 1; z-index: 2; }
+/* 换张时旧照片垫在下面不动，新照片盖上去：两张都变淡的话，中间会暗一下 */
+.pf-layer.leaving { opacity: 1; z-index: 1; transition: none; }
+.pf-bd { position: absolute; inset: 0; overflow: hidden; }
+.pf-bd canvas { display: block; width: 100%; height: 100%; }
+/* 磨砂玻璃：细颗粒 + 四周压暗一点，视线还是落在照片上 */
+.pf-bd::after { content: ""; position: absolute; inset: 0; background: var(--pf-grain, none), radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, .08) 0%, rgba(0, 0, 0, .38) 100%); }
+.pf-single { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.pf-single img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; box-shadow: 0 0 0 1px rgba(255, 255, 255, .1), 0 0 56px rgba(0, 0, 0, .46); }
+.pf-single.cover img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; box-shadow: none; }
+.pf-pair { position: absolute; inset: 0; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; background: #07080c; }
+.pf-pair.vertical { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+.pf-slot { min-width: 0; min-height: 0; overflow: hidden; position: relative; }
+.pf-slot img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+/* 慢速推拉：铺满的照片轮流推近 / 拉远，起点在几个位置间轮换，看着像轻轻平移；完整显示与双拼只轻轻呼吸 */
+@keyframes pfKbIn { from { transform: scale(1); } to { transform: scale(1.08); } }
+@keyframes pfKbOut { from { transform: scale(1.08); } to { transform: scale(1); } }
+@keyframes pfKbSoft { from { transform: scale(1); } to { transform: scale(1.035); } }
+.pf-page.show.pf-kb .pf-layer.kb-in img { animation: pfKbIn var(--pf-kb-d, 18s) linear forwards; transform-origin: var(--pf-kb-o, 50% 50%); }
+.pf-page.show.pf-kb .pf-layer.kb-out img { animation: pfKbOut var(--pf-kb-d, 18s) linear forwards; transform-origin: var(--pf-kb-o, 50% 50%); }
+.pf-page.show.pf-kb .pf-layer.kb-soft img { animation: pfKbSoft var(--pf-kb-d, 18s) linear forwards; }
+.pf-paused .pf-layer img { animation-play-state: paused !important; }
+.pf-scrim { position: absolute; left: 0; right: 0; bottom: 0; height: 260px; z-index: 4; pointer-events: none; background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .2) 45%, rgba(0, 0, 0, .58) 100%); }
+.pf-hud { position: absolute; left: 36px; right: 36px; bottom: 30px; z-index: 5; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; pointer-events: none; transform: translate(var(--pf-dx, 0px), var(--pf-dy, 0px)); transition: transform .6s ease, bottom .24s ease; }
+.pf-page.ctl-on .pf-hud { bottom: 116px; }
+.pf-clock-box { display: flex; flex-direction: column; gap: 2px; text-shadow: 0 2px 16px rgba(0, 0, 0, .6); }
+.pf-time { font-size: 84px; line-height: 88px; font-weight: 400; letter-spacing: -2px; font-variant-numeric: tabular-nums; color: #ffffff; }
+.pf-meta { display: flex; align-items: center; gap: 12px; font-size: 21px; line-height: 28px; font-weight: 400; color: rgba(255, 255, 255, .92); white-space: nowrap; }
+.pf-time:empty, .pf-meta span:empty, #pfDate:empty + #pfWx::before { display: none; }
+.pf-meta #pfWx::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 12px 0 0; border-radius: 50%; background: currentColor; opacity: .7; vertical-align: middle; }
+.pf-cap-box { max-width: 560px; min-width: 0; text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-shadow: 0 2px 12px rgba(0, 0, 0, .72); }
+.pf-mem { height: 34px; padding: 0 14px; border-radius: 999px; background: rgba(236, 72, 153, .88); color: #ffffff; font-size: 16px; line-height: 34px; font-weight: 700; white-space: nowrap; text-shadow: none; margin-bottom: 2px; }
+.pf-mem[hidden] { display: none; }
+.pf-cap { font-size: 24px; line-height: 32px; font-weight: 700; color: #ffffff; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pf-cap:empty { display: none; }
+.pf-sub { font-size: 18px; line-height: 24px; font-weight: 400; color: rgba(255, 255, 255, .88); }
+.pf-sub[hidden] { display: none; }
+.pf-top, .pf-bot { position: absolute; z-index: 8; display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 22px; background: rgba(12, 14, 20, .8); border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; }
+.pf-top { top: 18px; left: 18px; right: 18px; transform: translateY(-10px); }
+.pf-bot { bottom: 18px; left: 50%; max-width: calc(100% - 36px); transform: translate(-50%, 10px); }
+.pf-page.ctl-on .pf-top { opacity: 1; pointer-events: auto; transform: translateY(0); }
+.pf-page.ctl-on .pf-bot { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.pf-btn { height: 56px; padding: 0 18px; border-radius: 16px; border: 0; background: rgba(255, 255, 255, .09); color: #f8fafc; font-size: 18px; line-height: 24px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; flex: none; }
+.pf-btn[hidden] { display: none; }
+.pf-btn svg.i { width: 22px; height: 22px; }
+.pf-btn.main { min-width: 132px; background: #f6f7fb; color: #0b0d12; }
+.pf-btn.on { background: rgba(236, 72, 153, .24); color: #ffd1e6; }
+.pf-btn.on svg.i { fill: #f472b6; stroke: #f472b6; }
+.pf-btn:active { transform: scale(.96); }
+.pf-btn.main:active { background: #dfe3ec; }
+.pf-page.pf-paused .pf-ic-pause, .pf-page:not(.pf-paused) .pf-ic-play { display: none; }
+#pfAlbumBtn { max-width: 300px; min-width: 0; flex: 0 1 auto; }
+#pfAlbumBtn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#pfAlbumBtn .pf-chev { width: 18px; height: 18px; opacity: .7; }
+.pf-spacer { flex: 1 1 auto; }
+.pf-count { font-size: 17px; line-height: 22px; color: rgba(255, 255, 255, .78); font-variant-numeric: tabular-nums; padding: 0 8px; white-space: nowrap; flex: none; }
+.pf-bot-sep { flex: none; width: 1px; height: 32px; margin: 0 4px; background: rgba(255, 255, 255, .16); }
+.pf-albums { position: absolute; top: 98px; left: 18px; right: 18px; z-index: 9; display: none; flex-wrap: wrap; gap: 10px; padding: 14px; max-height: 45vh; overflow-y: auto; border-radius: 20px; background: rgba(12, 14, 20, .94); border: 1px solid rgba(255, 255, 255, .14); }
+.pf-albums.show { display: flex; }
+.pf-alb-chip { height: 48px; max-width: 100%; padding: 0 18px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .08); color: #e2e8f0; font-size: 17px; line-height: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-alb-chip.on { background: #f472b6; border-color: #f472b6; color: #160912; }
+.pf-pick { top: auto; bottom: 104px; left: 50%; right: auto; width: max-content; max-width: calc(100% - 36px); align-items: center; transform: translateX(-50%); }
+.pf-pick b { padding: 0 6px; font-size: 18px; line-height: 24px; font-weight: 700; color: #ffffff; }
+.pf-empty { position: absolute; inset: 0; z-index: 6; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 36px; text-align: center; background: radial-gradient(circle at 50% 32%, #262a40 0%, #0b0e16 72%); }
+.pf-empty.show { display: flex; }
+.pf-empty-ico { width: 92px; height: 92px; border-radius: 28px; background: rgba(244, 114, 182, .16); border: 1px solid rgba(244, 114, 182, .35); display: flex; align-items: center; justify-content: center; color: #f9a8d4; }
+.pf-empty-ico svg { width: 46px; height: 46px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pf-empty h3 { margin: 0; font-size: 30px; line-height: 38px; font-weight: 700; color: #ffffff; }
+.pf-empty p { margin: 0; max-width: 600px; font-size: 18px; line-height: 28px; color: rgba(226, 232, 240, .84); }
+.pf-empty-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 4px 0 6px; }
+.pf-empty-steps span { height: 44px; padding: 0 16px 0 8px; border-radius: 999px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .1); color: #e8ebf3; font-size: 16px; line-height: 44px; display: inline-flex; align-items: center; gap: 10px; }
+.pf-empty-steps b { width: 28px; height: 28px; border-radius: 50%; background: #f472b6; color: #160912; font-size: 15px; line-height: 28px; font-weight: 700; text-align: center; flex: none; }
+.pf-pause-badge { position: absolute; top: 24px; right: 28px; z-index: 6; height: 40px; padding: 0 16px 0 12px; border-radius: 999px; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .16); font-size: 16px; line-height: 22px; font-weight: 700; color: #fde68a; display: none; align-items: center; gap: 6px; pointer-events: none; }
+.pf-pause-badge svg.i { width: 18px; height: 18px; }
+.pf-page.pf-paused:not(.ctl-on) .pf-pause-badge { display: inline-flex; }
+@media (orientation: portrait) {
+  .pf-hud { left: 28px; right: 28px; bottom: 30px; flex-direction: column; align-items: flex-start; gap: 14px; }
+  .pf-page.ctl-on .pf-hud { bottom: 116px; }
+  .pf-cap-box { align-items: flex-start; text-align: left; max-width: 100%; }
+  .pf-time { font-size: 76px; line-height: 80px; }
+  #pfAlbumBtn { max-width: 230px; }
+  .pf-btn { padding: 0 14px; }
+  .pf-btn.main { min-width: 116px; }
+}

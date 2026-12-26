@@ -6778,6 +6778,9 @@ def make_app(inbox=None, countdowns=None):
         return body
 
     static_cache = {}
+    # Keep the shared shell hot. Load optional pages only on request.
+    lazy_assets = {'vista.css', 'vista.js', 'spectrum.css', 'spectrum.js', 'buddy.js',
+                   'gallery.js', 'photo_frame.js', 'photo_frame.css', 'photo_core.js'}
 
     def _load_static_entry(name: str):
         path = SHARE / name
@@ -6802,12 +6805,14 @@ def make_app(inbox=None, countdowns=None):
             os.close(fd)
         gz_data = gzip.compress(data, compresslevel=6, mtime=0) if len(data) >= 1024 else None
         entry = (key, data, gz_data, etag, time.monotonic())
-        static_cache[name] = entry
+        if name not in lazy_assets:
+            static_cache[name] = entry
         return data, gz_data, etag
 
     def static_file(name, ctype, extra=None):
-        with contextlib.suppress(OSError):
-            _load_static_entry(name)
+        if name not in lazy_assets:
+            with contextlib.suppress(OSError):
+                _load_static_entry(name)
 
         async def handler(request):
             path = SHARE / name
@@ -10098,6 +10103,9 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/study_tools.js', static_file('study_tools.js', 'application/javascript'))
     app.router.add_get('/muse-family.js', static_file('muse-family.js','application/javascript'))
     app.router.add_post('/api/home/muse/family', muse_family_api)
+    app.router.add_get('/photo_frame.js', static_file('photo_frame.js', 'application/javascript'))
+    app.router.add_get('/photo_frame.css', static_file('photo_frame.css', 'text/css'))
+    app.router.add_get('/photo_core.js', static_file('photo_core.js', 'application/javascript'))
     app.router.add_get('/gallery.js', static_file('gallery.js', 'application/javascript'))   # 2026-12-17 Claude r84: 画报主题
     app.router.add_get('/spectrum.js', static_file('spectrum.js', 'application/javascript'))
     app.router.add_get('/spectrum.css', static_file('spectrum.css', 'text/css'))

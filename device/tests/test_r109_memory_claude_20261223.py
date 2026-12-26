@@ -347,11 +347,12 @@ def one(path, name, **ns):
 
 class SleepTest(unittest.TestCase):
     def test_how_long(self):
-        self.assertIn('TUTOR_IDLE_EXIT_SEC=600 ', unit('thinksmart-tutor.service'))
+        self.assertIn('TUTOR_IDLE_EXIT_SEC=1260 ', unit('thinksmart-tutor.service'))
         self.assertIn('ADMIN_IDLE_EXIT_SEC=300\n', unit('thinksmart-admin.service'))
         overlay = live_or_repo('/usr/local/share/thinksmart-monitor/home_overlay.js', 'monitor/web/home_overlay.js').read_text('utf-8')
         page = int(re.search(r'function scheduleSubEvict\(entry\)[\s\S]{0,900}?\}, (\d+)\)\);', overlay)[1]) / 1000
-        self.assertLessEqual(page, 600, '页面要先走：页面还在、服务已经睡了，回来时要多等')
+        self.assertEqual(page, 1200)
+        self.assertLess(page, 1260, '页面要先走：页面还在、服务已经睡了，回来时要多等')
 
     def test_a_held_photo_keeps_the_lesson_service_up(self):
         kind = type('Kind', (), {})

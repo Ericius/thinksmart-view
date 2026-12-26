@@ -1,7 +1,7 @@
 // 设置页里属于整机的部分（2026-11-27）：小智的唤醒 / 音色 / 记忆、天气（城市搜索）、音乐、学习、系统。
 // 一栏打开时才去读（GET /api/settings?part=…），改一项存一项（POST /api/settings），界面先变、没存上再变回来。
 // 亮度、主题、音量、熄屏、Wi-Fi、蓝牙、AirPlay、清除、关机、对话在 app.js 里。
-(() => {
+document.currentScript.mountSettings = function (listen, clean) {
   const PART = { voice: 'assistant', weather: 'home', music: 'music', study: 'study', plugins: 'plugins', sys: 'system' };
   const D = {};            // last known values per part: assistant, voice, music, home, study, system
   const loadedAt = {};
@@ -28,7 +28,7 @@
       el.className = 'save-pill';
     }
   }
-  addEventListener('ts-settings-save', e => setSaveBadge(e.detail || 'ok'));
+  listen(window, 'ts-settings-save', e => setSaveBadge(e.detail || 'ok'));
 
   const getCache = {};
   const api = async (path, body, opts = {}) => {
@@ -242,8 +242,8 @@
       toast(wkTestMsg, 'error');
     }
   }
-  addEventListener('pagehide', () => stopWakeTest(true));
-  addEventListener('ts-wake-test', e => {
+  listen(window, 'pagehide', () => stopWakeTest(true));
+  listen(window, 'ts-wake-test', e => {
     const d = e && e.detail;
     if (!wkTestId || !d || d.test_id !== wkTestId) return;
     if (d.ok) {
@@ -937,7 +937,7 @@
       if (y(body) + body.offsetHeight > p.scrollTop + p.clientHeight) p.scrollTop = y($('nasCard_' + src)) - 8;
     });
   }
-  addEventListener('ts-settings-part', e => {
+  listen(window, 'ts-settings-part', e => {
     const { section, part } = (e && e.detail) || {};
     if (section === 'music' && nasDrafts[part]) openNasForm(part);
   });
@@ -1475,7 +1475,7 @@
   }
 
   /* ---- 打开 / 换栏：读这一栏要的 ---- */
-  addEventListener('ts-settings-section', e => {
+  listen(window, 'ts-settings-section', e => {
     cur = e.detail;
     retryN = 0;
     if (cur !== 'voice') stopWakeTest(true);
@@ -1487,7 +1487,7 @@
     }
     paint();
   });
-  addEventListener('ts-voice-tool', e => {
+  listen(window, 'ts-voice-tool', e => {
     const t = e && e.detail;
     if (!t || t.source === 'hub') return;
     for (const k of Object.keys(loadedAt)) delete loadedAt[k];
@@ -1495,7 +1495,7 @@
       for (const p of [].concat(PART[cur] || [])) load(p, true);
     }
   });
-  addEventListener('ts-plugins-changed', e => {
+  listen(window, 'ts-plugins-changed', e => {
     const det = e && e.detail;
     if (det && typeof det === 'object') {
       if (!plgState) plgState = {};
@@ -1513,7 +1513,7 @@
       else if (cur === 'music') load('music', true).then(() => nasCheckLive());
     }
   });
-  addEventListener('ts-ota-changed', e => {
+  listen(window, 'ts-ota-changed', e => {
     const j = e && e.detail;
     if (!j || typeof j !== 'object') return;
     otaState = j;
@@ -1521,7 +1521,7 @@
     if ($('settings').classList.contains('on') && cur === 'sys') paintOta();
     scheduleOtaPoll();
   });
-  addEventListener('ts-assistant-changed', e => {
+  listen(window, 'ts-assistant-changed', e => {
     const d = e && e.detail;
     if (!d || typeof d !== 'object') return;
     if (pending.assistant || inflight.assistant) return;
@@ -1530,13 +1530,13 @@
     delete failedPart.assistant;
     if ($('settings').classList.contains('on') && cur === 'voice') paintVoice();
   });
-  document.addEventListener('visibilitychange', () => {
+  listen(document, 'visibilitychange', () => {
     if (!document.hidden && otaState && otaState.busy && $('settings').classList.contains('on') && cur === 'sys') {
       loadOta(true);
     }
   });
   let sysTimer = 0;
-  new MutationObserver(() => {
+  const settingsObserver = new MutationObserver(() => {
     const on = $('settings').classList.contains('on');
     clearInterval(sysTimer); sysTimer = 0;
     if (on) {
@@ -1553,6 +1553,7 @@
       paint();
     } else {
       stopWakeTest(true);
+      stopStepHold();
       stopOtaPoll();
       otaRbArmed = 0;
       otaApplyArmed = 0;
@@ -1571,7 +1572,8 @@
       advOpen.wake = advOpen.listen = advOpen.edgeVoices = advOpen.study = false;
       setSaveBadge('');
     }
-  }).observe($('settings'), { attributes: true, attributeFilter: ['class'] });
+  });
+  settingsObserver.observe($('settings'), { attributes: true, attributeFilter: ['class'] });
   function stepOnce(b) {
     if (!b || b.disabled) return false;
     const { p, k } = b.dataset;
@@ -1600,14 +1602,10 @@
         if (!stepOnce(findCur())) stopStepHold();
       }, 110);
     }, 400);
-    const up = () => {
-      stopStepHold();
-      window.removeEventListener('pointerup', up, true);
-      window.removeEventListener('pointercancel', up, true);
-    };
-    window.addEventListener('pointerup', up, true);
-    window.addEventListener('pointercancel', up, true);
   });
+  listen(window, 'pointerup', stopStepHold, true);
+  listen(window, 'pointercancel', stopStepHold, true);
+  listen(window, 'blur', stopStepHold);
   $('settingsPanel').addEventListener('click', e => {
     const t = elTarget(e);
     const b = t && t.closest && t.closest('[data-c]');
@@ -1875,34 +1873,17 @@
       qrUrl = qrWant;
     } catch (e) { qrUrl = null; }
   }
-  addEventListener('ts-admin-url', e => { qrWant = String(e.detail || ''); drawAdminQr(); });
+  listen(window, 'ts-admin-url', e => { qrWant = String(e.detail || ''); drawAdminQr(); });
 
-  /* ---- 全栏设置静默常驻预热 ---- */
-  let prewarmed = false;
-  async function prewarmAllSettings() {
-    if (prewarmed) return;
-    prewarmed = true;
-    loadPlugins(false);
-    loadOta(false);
-    const j = await api('/api/settings?part=all');
-    if (j && j.ok) {
-      take(j);
-      const now = Date.now();
-      for (const p of ['assistant', 'home', 'music', 'study', 'system']) {
-        if (p === 'assistant' && !D.voice) continue;
-        if (D[p] !== undefined && D[p] !== null) loadedAt[p] = now;
-      }
-      if ($('settings').classList.contains('on')) paint();
-    } else {
-      prewarmed = false;
-    }
-  }
-  const setObsWarm = new MutationObserver(() => {
-    if ($('settings').classList.contains('on')) {
-      setObsWarm.disconnect();
-      prewarmAllSettings();
-    }
+  clean(() => {
+    settingsObserver.disconnect();
+    stopStepHold();
+    clearInterval(sysTimer);
+    clearTimeout(retryT);
+    clearTimeout(saveBadgeTimer);
+    clearTimeout(wkCustom.timer);
+    stopOtaPoll();
+    if (qrTag) { qrTag.onload = qrTag.onerror = null; qrTag.remove(); }
   });
-  setObsWarm.observe($('settings'), { attributes: true, attributeFilter: ['class'] });
-  setTimeout(prewarmAllSettings, 10000);
-})();
+  return () => Object.keys(pending).length > 0 || Object.values(inflight).some(Boolean);
+};

@@ -1,6 +1,13 @@
 /* 光谱 · ThinkSmart View. All movement is driven by the music output meter. */
-(() => {
+document.currentScript.mountHomePart = function (part) {
   'use strict';
+  part.cleanup(() => {
+    delete window.tsSpectrumGoHome;
+    delete window.tsSpectrumOnState;
+    delete window.tsSpectrumProgress;
+    delete window.tsSpectrumNeedsLyrics;
+    delete window.tsSpectrumHoldsSaver;
+  });
   const de = document.documentElement;
   const origin = location.hostname === 'localhost' ? 'http://localhost:8091' : 'http://127.0.0.1:8091';
   const prng = seed => () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
@@ -307,6 +314,7 @@
     const canvas = one('.field');
     canvas.replaceWith(canvas.cloneNode(false));
     renderer.release?.();
+    canvas.width = canvas.height = 0;
     renderer = null;
   }
   function halo(canvas, mode) {
@@ -622,8 +630,7 @@
   const volumeNow = () => Math.max(0, Math.min(100, Math.round(st?.music?.volume ?? 0)));
   // Desktop controls stay in WebKit. A supporting kiosk places just the moving
   // strands in a click-through Wayland layer. Keep drawing until it acknowledges.
-  let epoch = 0,
-    nativeLive = false,
+  let nativeLive = false,
     lease = 0,
     retryAfter = 0,
     packet = null;
@@ -717,7 +724,7 @@
     if (!packet) {
       packet = {
         ts: 'spectrumFrame',
-        seq: ++epoch,
+        seq: ++spectrumEpoch,
         mode,
         portrait: port,
         dark: !isLight(),
@@ -736,7 +743,7 @@
     );
     return nativeLive;
   }
-  window.addEventListener('message', e => {
+  part.on(window, 'message', e => {
     const data = e.data;
     if (
       !packet ||
@@ -1148,6 +1155,7 @@
     if (!cmd) return openMusic();
     post({ cmd: 'navigate', url: 'http://127.0.0.1:8091/', subCmd: cmd });
   }
+  const favorites = new Set();
   let favMid = '',
     favSeq = 0,
     favBusy = false;
@@ -1158,6 +1166,7 @@
     if (!mid) return;
     const abort = new AbortController(),
       deadline = setTimeout(() => abort.abort(), 12000);
+    favorites.add(abort);
     favBusy = change;
     try {
       const url = origin + '/api/music/fav';
@@ -1183,6 +1192,7 @@
       if (change && seq === favSeq) toast(e.name === 'AbortError' ? '收藏超时' : e.message, 'error');
     } finally {
       clearTimeout(deadline);
+      favorites.delete(abort);
       if (seq === favSeq) favBusy = false;
     }
   }
@@ -1567,7 +1577,7 @@
     }
   }
   function build() {
-    root = document.createElement('div');
+    root = part.own(document.createElement('div'));
     root.id = 'tsSpectrum';
     root.setAttribute('aria-label', '光谱');
     root.innerHTML = markup();
@@ -1583,19 +1593,19 @@
       if (active && present()) update();
       else sync();
     });
+    part.cleanup(() => observer.disconnect());
     for (const el of [document.body, ...pages.map($)])
       if (el) observer.observe(el, { attributes: true, attributeFilter: ['class'] });
-    document.addEventListener('visibilitychange', sync);
-    document.addEventListener('keydown', e => {
+    part.on(document, 'visibilitychange', sync);
+    part.on(document, 'keydown', e => {
       if (active && mode !== 'home' && present() && e.key === 'Escape') show('home');
     });
-    window.addEventListener('resize', layout);
-    window.addEventListener('pagehide', closeMeter);
-    window.addEventListener('pageshow', sync);
-    if (less.addEventListener) less.addEventListener('change', sync);
+    part.on(window, 'resize', layout);
+    part.on(window, 'pagehide', closeMeter);
+    part.on(window, 'pageshow', sync);
+    if (less.addEventListener) part.on(less, 'change', sync);
   }
-  function activate() {
-    const enabled = de.dataset.homeTheme === 'spectrum';
+  function activate(enabled = de.dataset.homeTheme === 'spectrum') {
     if (active === enabled) return;
     if (enabled) {
       if (!root) build();
@@ -1614,6 +1624,8 @@
       draw = null;
       releaseBrush();
       favSeq++;
+      for (const ctl of favorites) ctl.abort();
+      favorites.clear();
       favMid = '';
       songKey = '';
       resetMotion();
@@ -1629,9 +1641,9 @@
   window.tsSpectrumProgress = progress;
   window.tsSpectrumNeedsLyrics = needsLyrics;
   window.tsSpectrumHoldsSaver = () => present() && hasField();
-  new MutationObserver(() => {
-    activate();
-    update();
-  }).observe(de, { attributes: true, attributeFilter: ['data-home-theme', 'data-theme'] });
-  activate();
-})();
+  const themeObserver = new MutationObserver(() => update());
+  themeObserver.observe(de, { attributes: true, attributeFilter: ['data-theme'] });
+  part.cleanup(() => themeObserver.disconnect());
+  try { activate(); }
+  finally { part.cleanup(() => activate(false)); }
+};

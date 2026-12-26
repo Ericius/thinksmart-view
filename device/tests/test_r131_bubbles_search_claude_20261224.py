@@ -267,7 +267,7 @@ class FindASetting(unittest.TestCase):
         keys = {a or b for a, b in re.findall(r"(?:'([\w-]+)'|\b([a-z]+)): '", self.words)}
         self.assertEqual(keys - pages - views, set())
         self.assertEqual(pages - keys, set(), '每一页都要有几个常用的叫法')
-        shell = text(V2 / 'index.html')
+        shell = text(V2 / 'settings.html') + text(V2 / 'index.html')
         nav = {t: s for s, t in re.findall(r'<button data-sec="(\w+)"[^>]*>.*?</i>([^<]+)</button>', shell)}
         there = re.search(r'^const FIND_SCREEN = \[.*?^\];$', self.src, re.S | re.M).group(0)
         for name, sec, mark in re.findall(r"\['([^']+)', '([^']+)', '(?:([^' ]+))", there):

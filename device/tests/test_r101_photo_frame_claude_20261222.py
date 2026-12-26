@@ -50,6 +50,9 @@ def path_of(key):
 
 
 def read(key):
+    if key == 'home':
+        return '\n'.join((path_of(key).parent / f).read_text('utf-8') for f in
+                         ('index.html', 'photo_core.js', 'photo_frame.js', 'photo_frame.css'))
     return path_of(key).read_text('utf-8')
 
 
@@ -253,7 +256,7 @@ class Frame(unittest.TestCase):
         return run_js(self, HOME_STUB + PHOTOS + extra + '\n'.join(fn(src, n) for n in names) + tail)
 
     def test_command_is_done_once_whoever_brings_it(self):
-        got = self.js(('pfCommand', 'handlePhotoStateSync'), """
+        got = self.js(('pfCommand', 'command', 'handlePhotoStateSync', 'sync'), """
 const r = []; const st = (seq, act, album, fresh = true) => ({ rev: 0, cmd_seq: seq, cmd_action: act, cmd_album: album || '', cmd_fresh: fresh });
 const step = (name, f) => { log.length = 0; f(); r.push([name, log.join(' ')]); };
 step('first sight', () => handlePhotoStateSync(st(100, 'open')));
@@ -272,6 +275,7 @@ step('next opens it', () => pfCommand('next', 110));
 step('no number', () => { on = true; pfCommand('close'); });
 globalThis.out = Object.fromEntries(r);
 """, """
+const photoFrame = { command, sync }, pfHoldNext = () => {}, pfPausePrefetch = () => {};
 let on = false, visible = true, pfRev = 0, pfSeenRev = 0, pfMutating = 0, pfFetching = false; const log = [];
 const pluginOn = () => true, pfOpen = () => on, openPhotoFrame = () => { on = true; log.push('open'); }, closePhotoFrame = () => { on = false; log.push('close'); };
 const pfShowSlide = i => { log.push('show' + (i > pfIdx ? '+' : i < pfIdx ? '-' : '=')); }, pfLoadData = k => { log.push('load' + k); }, pfSyncControls = () => {}, pfScheduleNext = () => { log.push('timer'); };
@@ -309,6 +313,7 @@ globalThis.out = r;
 
     def test_next_photos_are_held_and_used_once(self):
         got = self.js(('pfPhotoUrl', 'pfHoldNext', 'pfTake'), """
+const pfOpen = () => true, visible = true, document = {hidden:false};
 const pfPreload = (u, ms, track) => { asked.push(u.slice(-1) + (track ? '!' : '')); return Promise.resolve(bad.has(u.slice(-1)) ? { ok: false, img: null } : { ok: true, img: { u } }); };
 const asked = [], bad = new Set(), r = {}, U = i => pfPhotoUrl({ id: i, remote: true });
 pfSlides = [['a'], ['b', 'c'], ['d'], ['e']].map(s => ({ items: s.map(i => P(i, 'portrait', { remote: true })) }));

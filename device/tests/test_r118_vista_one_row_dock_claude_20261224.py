@@ -212,7 +212,7 @@ class Photos(unittest.TestCase):
 class SaverStyles(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.html, cls.css, cls.js = (text(V2 / n) for n in ('index.html', 'app.css', 'app.js'))
+        cls.html, cls.css, cls.js = (text(V2 / n) for n in ('settings.html', 'app.css', 'settings_base.js'))
 
     def test_two_rows_for_any_number_of_styles(self):
         out = run_js(self, """

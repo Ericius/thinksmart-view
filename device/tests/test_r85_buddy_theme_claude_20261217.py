@@ -127,9 +127,9 @@ class BuddyHomeTests(unittest.TestCase):
     def test_03_route_and_page_hooks(self):
         self.assertIn("app.router.add_get('/buddy.js', static_file('buddy.js', 'application/javascript'))", HOME_PY.read_text(encoding='utf-8'))
         tag = '<script src="/buddy.js"></script>'
-        self.assertEqual(self.html.count(tag), 1)
-        self.assertTrue(self.html.rstrip().endswith('<script src="/gallery.js"></script>\n' + tag + '\n</body>\n</html>'),
-                        '小伙伴在画报之后、主页所有脚本最后加载')
+        self.assertNotIn(tag, self.html)
+        self.assertIn('document.currentScript.mountHomePart', self.js)
+        self.assertIn('part.cleanup(() => setActive(false))', self.js)
         self.assertIn("if (typeof tsBuddyOnState === 'function') tsBuddyOnState();", self.html)
         m = re.search(r'^\s*const gallery = (.*);$', self.html, re.M)
         self.assertIsNotNone(m)
@@ -144,7 +144,7 @@ class BuddyHomeTests(unittest.TestCase):
             self.assertRegex(self.html, rf'const {c} = ', c)
         for v in ('lastWeatherBase', 'visible', 'st'):
             self.assertRegex(self.html, rf'let [^;\n]*\b{v}\b', v)
-        self.assertIn('document.documentElement.dataset.homeTheme = active;', self.html)
+        self.assertIn('de.dataset.homeTheme = name;', self.html)
 
     def test_04_css_house_rules(self):
         css = _buddy_css()

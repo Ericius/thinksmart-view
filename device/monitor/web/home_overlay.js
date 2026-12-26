@@ -1908,7 +1908,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
         entry.frame.remove();
         subEntries.delete(evictUrl);
       }
-    }, 600000));
+    }, 1200000));  // 20 分钟，仅拍照讲题。外层服务多留一分钟等页面退出。
   }
   function closeSub(toHome = true) {
     if (!subOpen) return;

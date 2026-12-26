@@ -1614,6 +1614,8 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
         v2_html = _resolve('/opt/thinksmart/client/current/web/v2/index.html', 'device/xiaozhi-client/web/v2/index.html').read_text('utf-8')
         v2_css = _resolve('/opt/thinksmart/client/current/web/v2/app.css', 'device/xiaozhi-client/web/v2/app.css').read_text('utf-8')
         v2_js = _resolve('/opt/thinksmart/client/current/web/v2/app.js', 'device/xiaozhi-client/web/v2/app.js').read_text('utf-8')
+        v2_html += _resolve('/opt/thinksmart/client/current/web/v2/settings.html', 'device/xiaozhi-client/web/v2/settings.html').read_text('utf-8')
+        v2_js += _resolve('/opt/thinksmart/client/current/web/v2/settings_base.js', 'device/xiaozhi-client/web/v2/settings_base.js').read_text('utf-8')
         home_html = _resolve('/usr/local/share/thinksmart-home/index.html', 'device/home/web/index.html').read_text('utf-8')
 
         for must_id in ('svSwitch', 'svStyleSeg', 'svPreviewBtn', 'svMinutes', 'svSchedule', 'offSwitch', 'offMinutes', 'offSchedule', 'offWake', 'svLevel'):

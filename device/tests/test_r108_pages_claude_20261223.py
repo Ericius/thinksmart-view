@@ -56,7 +56,11 @@ PATHS = {
 def read(key, _seen={}):
     if key not in _seen:
         live, repo = PATHS[key]
-        _seen[key] = (DEV / repo if IN_REPO else Path(live)).read_text('utf-8')
+        path = DEV / repo if IN_REPO else Path(live)
+        _seen[key] = path.read_text('utf-8')
+        lazy = {'app': 'settings_base.js', 'html': 'settings.html'}.get(key)
+        if lazy:
+            _seen[key] += path.with_name(lazy).read_text('utf-8')
     return _seen[key]
 
 
@@ -610,7 +614,7 @@ class SettingsTests(Page):
         self.assertIn("$('openNetSecBtn').addEventListener('click', showAdminAddr);", a)
         self.assertIn("$('openBackupHintBtn').addEventListener('click', showAdminAddr);", a)
         self.assertIn('现在没有联网，先在下面连上 Wi-Fi，就有地址了', fn(a, 'showAdminAddr'))
-        self.assertIn("addEventListener('ts-admin-url'", s)
+        self.assertIn("listen(window, 'ts-admin-url'", s)
         self.assertIn("qrTag.src = '/qrcode.js';", s)
 
     def test_preview_uses_the_style_that_is_really_shown(self):

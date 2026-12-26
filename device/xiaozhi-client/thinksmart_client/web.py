@@ -37,7 +37,7 @@ WEB = ROOT / 'web'
 # Backend restarts with unchanged frontend files keep the same build ID so SSE reconnects
 # refresh state in-place instead of triggering a kiosk location.reload() white-screen loop.
 _BUILD_MEMO = {'at': 0.0, 'val': ''}
-_BUILD_ASSETS = ('index.html', 'app.css', 'app.js', 'settings.js')
+_BUILD_ASSETS = ('index.html', 'app.css', 'app.js', 'settings.js', 'settings_base.js', 'settings.html')
 _BUILD_EXTRA_ASSETS = (
     '/usr/local/share/thinksmart-monitor/home_overlay.js',
     '/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js',
@@ -331,6 +331,7 @@ def make_app(client: Client, display_ctl=None):
         '.png': ('image/png', None),
     }
     _static_ram: dict[Path, tuple[tuple[int, int, int], float, bytes, bytes | None, str, str]] = {}
+    _lazy_settings = {WEB / 'v2' / name for name in ('settings.html', 'settings.js', 'settings_base.js')}
     _COMPRESS_EXTS = frozenset({'.html', '.css', '.js', '.json', '.svg'})
 
     def _prime_ram_file(path: Path):
@@ -356,6 +357,8 @@ def make_app(client: Client, display_ctl=None):
                         gz = comp
                 gz_etag = f'"{etag[1:-1]}-gz"' if gz is not None else etag
                 hit = (sig, now_m, raw, gz, etag, gz_etag)
+                if path in _lazy_settings:
+                    return hit
                 _static_ram[path] = hit
             elif is_prod_asset:
                 _static_ram[path] = (sig, now_m, hit[2], hit[3], hit[4], hit[5])
@@ -395,7 +398,6 @@ def make_app(client: Client, display_ctl=None):
         WEB / 'v2' / 'index.html',
         WEB / 'v2' / 'app.css',
         WEB / 'v2' / 'app.js',
-        WEB / 'v2' / 'settings.js',
         Path('/usr/local/share/thinksmart-kiosk/qrcode.js'),
         ROOT.parent / 'kiosk' / 'web' / 'qrcode.js',
         *sorted((WEB / 'logos').glob('*.svg')),

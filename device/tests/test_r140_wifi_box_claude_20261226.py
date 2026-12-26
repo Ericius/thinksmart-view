@@ -28,12 +28,12 @@ class WifiBoxTest(unittest.TestCase):
                 self.assertNotIn('data-ts-num', tag, f'{p.relative_to(DEV)}: {tag[:120]}')
                 self.assertNotRegex(tag, r'inputmode="(?:numeric|decimal|tel)"', f'{p.relative_to(DEV)}: {tag[:120]}')
         self.assertGreater(boxes, 5)
-        wifi = re.search(r'<input id="wPw"[^>]*>', (V2 / 'index.html').read_text(encoding='utf-8')).group()
+        wifi = re.search(r'<input id="wPw"[^>]*>', (V2 / 'settings.html').read_text(encoding='utf-8')).group()
         self.assertIn('type="password"', wifi)
         self.assertIn('maxlength="64"', wifi)
 
     def test_the_list_is_drawn_again_when_its_networks_change(self):
-        js = (V2 / 'app.js').read_text(encoding='utf-8')
+        js = (V2 / 'settings_base.js').read_text(encoding='utf-8')
         changes = [m.start() for m in re.finditer(r'wifi\.nets = wifi\.nets\.map\(', js)]
         self.assertEqual(len(changes), 2, '连接成功、忘记网络')
         for at in changes:

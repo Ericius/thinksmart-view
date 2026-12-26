@@ -3148,7 +3148,7 @@ print("R15_CLI_OK")
         # 1. Socket-activated idle auto-sleep systemd units & live listening sockets
         tut_unit = Path('/etc/systemd/system/thinksmart-tutor.service').read_text(encoding='utf-8')
         adm_unit = Path('/etc/systemd/system/thinksmart-admin.service').read_text(encoding='utf-8')
-        self.assertIn('TUTOR_IDLE_EXIT_SEC=600', tut_unit)      # r109
+        self.assertIn('TUTOR_IDLE_EXIT_SEC=1260', tut_unit)      # r109
         self.assertIn('ADMIN_IDLE_EXIT_SEC=300', adm_unit)
         for sock in ('thinksmart-tutor.socket', 'thinksmart-admin.socket'):
             st = subprocess.run(['systemctl', 'is-active', sock], capture_output=True, text=True, timeout=5)
@@ -3163,7 +3163,7 @@ print("R15_CLI_OK")
         self.assertIn('WEBKIT_MEM_CONS=0.65', kconf)
         self.assertIn('WEBKIT_MEM_STRICT=0.85', kconf)
 
-        # 3. Sub-page WebView: tutor not boot-prewarmed, hidden tutor iframe evicted after 10 min
+        # 3. Sub-page WebView: tutor not boot-prewarmed, hidden tutor iframe evicted after 20 min
         ov_js = Path('/usr/local/share/thinksmart-monitor/home_overlay.js').read_text(encoding='utf-8')
         self.assertNotIn("prewarmSub('http://127.0.0.1:8096/'", ov_js)
         self.assertIn('window.__tsAllowSubEvict === false', ov_js)

@@ -52,6 +52,12 @@ PHOTOS_PY = (DEV_DIR / 'system' / 'bin' / 'thinksmart_photos.py') if IS_REPO els
 HOME_PY = (DEV_DIR / 'home' / 'thinksmart-home.py') if IS_REPO else Path('/usr/local/bin/thinksmart-home.py')
 ADMIN_PY = (DEV_DIR / 'admin' / 'thinksmart-admin.py') if IS_REPO else Path('/usr/local/bin/thinksmart-admin.py')
 HOME_HTML = (DEV_DIR / 'home' / 'web' / 'index.html') if IS_REPO else Path('/usr/local/share/thinksmart-home/index.html')
+
+def frame_source():
+    return '\n'.join((HOME_HTML.parent / f).read_text('utf-8') for f in
+                     ('index.html', 'photo_core.js', 'photo_frame.js', 'photo_frame.css'))
+
+
 GALLERY_JS = (DEV_DIR / 'home' / 'web' / 'gallery.js') if IS_REPO else Path('/usr/local/share/thinksmart-home/gallery.js')
 OVERLAY_JS = (DEV_DIR / 'monitor' / 'web' / 'home_overlay.js') if IS_REPO else Path('/usr/local/share/thinksmart-monitor/home_overlay.js')
 ADMIN_HTML = (DEV_DIR / 'admin' / 'web' / 'index.html') if IS_REPO else Path('/usr/local/share/thinksmart-admin/index.html')
@@ -293,7 +299,7 @@ class IntegrationAndFrontendAuditTests(unittest.TestCase):
         self.assertIn('reason="preview" if saver_is_preview else "night_shift"', blanker_src)
 
     def test_08_tsfrost_parity_and_clearrect_guard(self):
-        home_src = HOME_HTML.read_text('utf-8')
+        home_src = frame_source()
         over_src = OVERLAY_JS.read_text('utf-8')
         m1 = re.search(r'^ *(/\* tsFrost 开始.*?/\* tsFrost 结束 \*/)$', home_src, re.S | re.M)
         m2 = re.search(r'^ *(/\* tsFrost 开始.*?/\* tsFrost 结束 \*/)$', over_src, re.S | re.M)
@@ -340,7 +346,7 @@ globalThis.out = { withClear: runWith(true), withoutClear: runWith(false) };
         self.assertIn(".gal-layer.leaving", gal_src)
 
     def test_10_fullscreen_pfHoldNext_pfTake_runtime_and_contracts(self):
-        home_src = HOME_HTML.read_text('utf-8')
+        home_src = frame_source()
         js_part = '\n'.join(_extract_fn(home_src, fn) for fn in ('pfPhotoUrl', 'pfHoldNext', 'pfTake'))
         got = _run_node(self, """
 let pfSlides = [
@@ -348,7 +354,8 @@ let pfSlides = [
   { items: [{ id: 'b', remote: true }] },
   { items: [{ id: 'c', remote: true }] },
 ];
-let pfIdx = 0, pfReady = new Map(), pfRenderGen = 1, visible = true;
+let pfIdx = 0, pfReady = new Map(), pfRenderGen = 1, visible = true, pfPaused = false;
+const document = {hidden:false};
 const pfInflightImgs = new Set();
 const pfOpen = () => true;
 const reqs = [], aborted = [], freed = [];

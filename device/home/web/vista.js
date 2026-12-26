@@ -4,8 +4,14 @@
    1. 挑照片：天气 × 清晨/白天/傍晚/夜里 × 深浅色。照片在 web/vista/，每张都裁过、调过明暗，写字的地方不花（出处见 vista/CREDITS.md）；
    2. 写左上角的时间、日期、天气和下面的五天预报；
    3. 日历平时收起来，点日期才打开。 */
-(() => {
+document.currentScript.mountHomePart = function (part) {
   'use strict';
+  part.cleanup(() => {
+    delete window.tsVistaOnState;
+    delete window.tsVistaGoHome;
+    delete window.tsVistaOpenCalendar;
+    delete window.tsVistaDebug;
+  });
   const de = document.documentElement;
   const VER = '1224b';
   // 地方、作者、许可（CC BY / CC BY-SA 必须署名），链接和改动说明在 vista/CREDITS.md
@@ -84,36 +90,64 @@
   const pick = () => (force && force.name) || (PICK[light() ? 'light' : 'dark'][kind()] || PICK.dark.cloudy)[PER[period()]];
 
   // 照片先在后台解码好，再连同它的磨砂版一起换上，不闪白
+  let pending = null, fadeTimer = 0, layoutFrame = 0;
+  function drop(img) {
+    img.onload = img.onerror = null;
+    img.removeAttribute('src');
+    img.remove();
+  }
+  function cancelPending() {
+    if (pending) pending.forEach(drop);
+    pending = null;
+    want = '';
+  }
   function paint() {
     if (!on) return;
     const name = pick(), o = tall() ? 'p' : 'l', key = name + '-' + o;
-    if (key === scene || key === want || (failAt && Date.now() - failAt < 60000)) return;
+    if (key === want) return;
+    cancelPending();
+    if (key === scene || (failAt && Date.now() - failAt < 60000)) return;
     want = key;
     const pic = new Image(), glass = new Image();
+    const pair = pending = [pic, glass];
     pic.src = url(key); glass.src = url(key + '-g');
     const ready = i => (i.decode ? i.decode() : new Promise((ok, no) => { i.onload = ok; i.onerror = no; }));
     Promise.all([ready(pic), ready(glass)]).then(() => {
-      if (!on || want !== key) return;
+      if (!on || pending !== pair) return;
+      pending = null;
+      pic.onload = pic.onerror = glass.onload = glass.onerror = null;
       const first = !scene;
       scene = key; want = ''; failAt = 0;
       de.style.setProperty('--vs-photo', `url(${url(key)})`);
       de.style.setProperty('--vs-glass', `url(${url(key + '-g')})`);
       const box = one('.vs-bg');
       pic.className = 'vs-ph'; pic.alt = '';
+      clearTimeout(fadeTimer);
+      while (box.children.length > 1) drop(box.firstElementChild);
       box.appendChild(pic);
       if (first) pic.classList.add('in'); else { void pic.offsetWidth; pic.classList.add('in'); }
-      setTimeout(() => { while (box.children.length > 1 && box.lastElementChild !== box.firstElementChild) box.firstElementChild.remove(); }, first ? 0 : 900);
+      if (!first) fadeTimer = setTimeout(() => {
+        if (pic.previousElementSibling) drop(pic.previousElementSibling);
+      }, 900);
+      clearTimeout(keepTimer);
+      keepTimer = setTimeout(keep, 2000);
       const f = FROM[SRC[name]];
       setText(one('.vs-cred'), f ? `${f[0]}　摄影 ${f[1]}，${f[2]}` : '');
-      setTimeout(keep, 2000);
-    }, () => { if (want === key) { want = ''; failAt = Date.now(); } });
+    }, () => { if (pending === pair) { cancelPending(); failAt = Date.now(); } });
   }
 
   // 其他页面的底图先取回来（每张几 KB，用到时才解码），第一次点开不会先闪一下纯色
-  let kept = [], keptFor = '';
+  let keepTimer = 0, kept = [], keptFor = '';
+  function clearKept() {
+    clearTimeout(keepTimer);
+    kept.forEach(drop);
+    kept = [];
+    keptFor = '';
+  }
   function keep() {
     const now = (light() ? 'l' : 'd') + (tall() ? 'p' : 'l');
     if (!on || keptFor === now) return;
+    clearKept();
     keptFor = now;
     const css = getComputedStyle(de);
     kept = ['msg', 'time', 'tool', 'muse', 'days', 'run'].map(k => {
@@ -218,7 +252,7 @@
   }
 
   function build() {
-    root = document.createElement('div');
+    root = part.own(document.createElement('div'));
     root.id = 'tsVista';
     root.innerHTML = `<div class="vs-bg" aria-hidden="true"></div>
 <div class="vs-top">
@@ -248,29 +282,47 @@
     });
     // 天气页下面那块：四样内容点标签换着看，别的主题里这排标签不显示
     const wp = $('wpage'), tabs = document.createElement('div');
+    part.own(tabs);
     tabs.className = 'vs-wxtabs';
     tabs.innerHTML = [['h', '24 小时'], ['d', '7 天'], ['a', '空气'], ['l', '穿衣出行']].map(([t, n]) => `<button type="button" data-t="${t}">${n}</button>`).join('');
     wp.querySelector('.wp-grid').prepend(tabs);
     tabs.addEventListener('click', e => { const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target; const b = t && t.closest ? t.closest('[data-t]') : null; if (b) wxTab(b.dataset.t); });
     wxTab('h');
-    addEventListener('resize', () => { if (on) { upSig = ''; update(); } });
-    $('dock').addEventListener('scroll', () => { if (on) dockMoved(); }, { passive: true });
+    part.on(window, 'resize', () => { if (on) { upSig = ''; update(); } });
+    part.on($('dock'), 'scroll', () => { if (on) dockMoved(); }, { passive: true });
   }
-  function activate() {
-    const yes = de.dataset.homeTheme === 'vista';
+  function activate(yes = de.dataset.homeTheme === 'vista') {
     if (yes === on) return;
     on = yes;
     calPanels().forEach(x => { x.dataset.ok = ''; });   // 月历格子里的名字长短跟主题走，重写一遍
     if (calView) calFillAll();
     if (yes) { if (!root) build(); upSig = ''; update(); }
-    else { delete de.dataset.vsPane; de.classList.remove('vs-nowx', 'vs-nocal'); scene = want = ''; one('.vs-bg').innerHTML = ''; kept = []; keptFor = ''; upSig = ''; if (st) renderUpNext(); }
-    requestAnimationFrame(calLayout);
+    else {
+      cancelPending();
+      clearKept();
+      clearTimeout(backT);
+      clearTimeout(fadeTimer);
+      cancelAnimationFrame(layoutFrame);
+      for (const key of ['vsPane', 'vsUp', 'vsQuiet', 'vsDock', 'vsMore']) delete de.dataset[key];
+      delete $('wpage').dataset.vsTab;
+      $('dock').style.removeProperty('--vs-cols');
+      de.style.removeProperty('--vs-photo');
+      de.style.removeProperty('--vs-glass');
+      de.classList.remove('vs-nowx', 'vs-nocal');
+      scene = upSig = '';
+      if (st) renderUpNext();
+    }
+    if (yes) layoutFrame = requestAnimationFrame(calLayout);
+    else calLayout();
     if (typeof syncMusicVisibility === 'function') syncMusicVisibility();
   }
   window.tsVistaOnState = update;
   window.tsVistaGoHome = () => { if (on && de.dataset.vsPane) pane(''); };
   window.tsVistaOpenCalendar = () => { if (on && pluginOn('calendar')) pane('cal'); };
   window.tsVistaDebug = { scene: x => { force = x || null; paint(); }, now: () => scene };
-  new MutationObserver(() => { activate(); update(); }).observe(de, { attributes: true, attributeFilter: ['data-home-theme', 'data-theme'] });
-  activate();
-})();
+  const themeObserver = new MutationObserver(() => update());
+  themeObserver.observe(de, { attributes: true, attributeFilter: ['data-theme'] });
+  part.cleanup(() => themeObserver.disconnect());
+  try { activate(); }
+  finally { part.cleanup(() => activate(false)); }
+};

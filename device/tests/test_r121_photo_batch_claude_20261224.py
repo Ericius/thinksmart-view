@@ -388,7 +388,7 @@ class Pages(unittest.TestCase):
         js = (HOME_WEB / 'gallery.js').read_text(encoding='utf-8')
         self.assertRegex(self.rule(js, '.gal-layer.on'), r'z-index: \d')
         self.assertRegex(self.rule(js, '.gal-bg'), r'z-index: \d')          # otherwise the photo lies above time and weather
-        for text, selector in ((js, '.gal-layer'), ((HOME_WEB / 'index.html').read_text(encoding='utf-8'), '.pf-layer')):
+        for text, selector in ((js, '.gal-layer'), ((HOME_WEB / 'photo_frame.css').read_text(encoding='utf-8'), '.pf-layer')):
             self.assertRegex(self.rule(text, selector), r'background: #0\w{5};')   # no old photo in the gaps of the new one
 
     def test_a_deleted_photo_leaves_the_gallery(self):
@@ -396,7 +396,7 @@ class Pages(unittest.TestCase):
         self.assertRegex(js, r'goneT = setTimeout\(\(\) => \{ goneT = 0; if \(photoShown && shownId === goneId\) clearPhotoLayers\(\); \}, 3000\);')
 
     def test_the_question_which_one_closes_by_itself(self):
-        page = (HOME_WEB / 'index.html').read_text(encoding='utf-8')
+        page = (HOME_WEB / 'photo_frame.js').read_text(encoding='utf-8')
         body = page[page.index('\nfunction pfShowControls('):]
         body = body[:body.index('\n}\n')]
         timer = next(line for line in body.splitlines() if line.lstrip().startswith('if (effOn'))

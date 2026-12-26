@@ -53,7 +53,9 @@ def path_of(key):
 
 
 def read(key):
-    return path_of(key).read_text('utf-8')
+    src = path_of(key).read_text('utf-8')
+    lazy = {'v2js': 'settings_base.js', 'v2html': 'settings.html'}.get(key)
+    return src + path_of(key).with_name(lazy).read_text('utf-8') if lazy else src
 
 
 GI_EVAL = """

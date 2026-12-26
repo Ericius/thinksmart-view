@@ -172,7 +172,7 @@ class TestAgentPolicyLinterAndSchemas(unittest.TestCase):
             tutor_src = pathlib.Path('/usr/local/bin/thinksmart-tutor.py').read_text(encoding='utf-8')
             admin_src = pathlib.Path('/usr/local/bin/thinksmart-admin.py').read_text(encoding='utf-8')
 
-        self.assertIn('TUTOR_IDLE_EXIT_SEC=600', tutor_unit)      # r109
+        self.assertIn('TUTOR_IDLE_EXIT_SEC=1260', tutor_unit)      # r109
         self.assertIn('ADMIN_IDLE_EXIT_SEC=300', admin_unit)
         self.assertIn("web.TCPSite(runner, '127.0.0.1', cfg['port'])", client_main)
         self.assertIn("web.TCPSite(runner, '127.0.0.1', 8091)", qq_src)

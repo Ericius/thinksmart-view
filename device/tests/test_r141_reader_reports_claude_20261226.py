@@ -853,7 +853,7 @@ class WifiList(unittest.TestCase):
             self.assertEqual(got, want, (who, action))
 
     def test_the_list_on_the_screen(self):
-        js = (CLIENT / 'web/v2/app.js').read_text('utf-8')
+        js = (CLIENT / 'web/v2/settings_base.js').read_text('utf-8')
         block = js[js.index('function renderNets'):]
         block = block[:block.index('\nfunction ', 10)]
         self.assertIn('正在搜索附近的网络', block)
