@@ -5,7 +5,8 @@
   大屏（vista.js / vista.css）和主题商店的预览（admin 里的 _TS_VISTA）用同一套数字；
 - 五天预报：天气概况只有 3 天，后两天从 7 天预报里补，概况更新以后不能掉回 3 天，取不到也不能一直催；
 - 竖屏底图重新裁过：横竖屏的照片和玻璃都在，换了版本号，大屏不会拿旧的；
-- 屏保样式：看得见几个都是两行（所有主题、横竖屏一样），以后再加样式也不会把名字挤在一起。
+- 屏保样式：看得见几个都是两行（所有主题、横竖屏一样），以后再加样式也不会把名字挤在一起；
+- 12-26：底栏的 Muse 和旁边的图标一个样子，单色线条，没有白底。
 
 JS 引擎：有 node 用 node，Mac 用系统自带的 jsc，设备上用系统 python3 的 JavaScriptCore；都没有就跳过那几条。
 """
@@ -99,6 +100,22 @@ class OneRowDock(unittest.TestCase):
         for want in ('grid-auto-flow: column;', 'overflow-x: auto;', 'overflow-y: hidden;'):
             self.assertIn(want, slide)
 
+    def test_muse_is_a_line_drawing_like_its_neighbours(self):
+        """用户 12-26：窗景的 Muse 也用单色线条，不要白底方块，线和旁边的一样粗。别的主题还是官方图标。"""
+        css, page = text(HOME / 'vista.css'), text(HOME / 'index.html')
+        rules = re.findall(r'^(.*#dock#dock .*\[data-app="muse"\].*?) \{(.*)\}$', css, re.M)
+        self.assertEqual(len(rules), 1, rules)
+        sel, muse = rules[0]
+        self.assertTrue(sel.endswith('.ai svg path'), sel)
+        self.assertIn(' stroke: currentColor;', muse)
+        self.assertNotIn('background', muse)
+        box = re.search(r'#dock#dock \.app \.ai \{ width: (\d+)px;.* background: none !important;', css).group(1)
+        size, width = re.search(r'#dock#dock \.qk > svg \{ width: (\d+)px; .*stroke-width: ([\d.]+);', css).groups()
+        self.assertIn('.app[data-app="muse"] .ai > svg.i { width: 100% !important; height: 100% !important; }', page, '图占满格子')
+        mine = float(re.search(r'stroke-width: ([\d.]+);', muse).group(1)) * int(box) / 24
+        self.assertAlmostEqual(mine, float(width) * int(size) / 24, delta=0.05, msg='线的粗细（像素）')
+        self.assertIn('\n.app[data-app="muse"] .ai { background: linear-gradient(180deg, #ffffff, #eceef2) !important;', page, '别的主题不变')
+
     def test_screen_and_theme_store_use_the_same_numbers(self):
         fit, step = map(int, re.search(r'fit: (\d+), step: (\d+) \},\n\};', self.admin).groups())
         self.assertEqual(int(re.search(r'const FIT = (\d+);', self.js).group(1)), fit)
@@ -189,7 +206,7 @@ class Photos(unittest.TestCase):
             used = set(re.findall(r'/vista/[\w-]+\.webp\?v=(\w+)', text(f)))
             self.assertEqual(used, {ver}, f.name)
         shot = re.search(r"const _TS_SHOT_VER = '(\w+)';", text(ADMIN / 'index.html')).group(1)
-        self.assertNotEqual(shot, '1224', '效果图也换过')
+        self.assertNotIn(shot, ('1224', '1224b'), '效果图也换过')
 
 
 class SaverStyles(unittest.TestCase):

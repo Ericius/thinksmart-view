@@ -162,7 +162,8 @@ html[data-home-theme="vista"] #dock#dock .app, html[data-home-theme="vista"] #do
 html[data-home-theme="vista"] #dock#dock .app:active, html[data-home-theme="vista"] #dock#dock .qk:active { background: var(--ctl); }
 html[data-home-theme="vista"] #dock#dock .app .ai { width: 38px; height: 38px; border-radius: 11px; background: none !important; box-shadow: none; color: var(--t1) !important; }
 html[data-home-theme="vista"] #dock#dock .app .ai svg, html[data-home-theme="vista"] #dock#dock .qk > svg { width: 33px; height: 33px; stroke-width: 1.8; color: var(--t1); }
-html[data-home-theme="vista"] #dock#dock .app[data-app="muse"] .ai { background: #ffffff !important; }
+/* Muse 也是单色线条，不要白底（用户 12-26）：还是官方那一笔，图占满 38px，1.56 × 38 / 24 和别的图标 1.8 × 33 / 24 一样粗 */
+html[data-home-theme="vista"] #dock#dock .app[data-app="muse"] .ai svg path { stroke: currentColor; stroke-width: 1.56; }
 html[data-home-theme="vista"] #dock#dock .app .an, html[data-home-theme="vista"] #dock#dock .qk b { max-width: 100%; font-size: 18px; line-height: 24px; font-weight: 400; letter-spacing: 0; overflow: visible; }
 html[data-home-theme="vista"] #dock#dock .qk small { display: none; }
 html[data-home-theme="vista"] #dock#dock .app.live .an, html[data-home-theme="vista"] #dock#dock .qk.on b { font-weight: 700; }

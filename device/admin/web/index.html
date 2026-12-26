@@ -10622,7 +10622,8 @@ function renderPlugins(data) {
    Claude 12-18 r89：画报的天气画报换成真照片，四张效果图只重拍了第三块（平时·天气画报：深色 19:42 晴夜、浅色 10:08 少云），
    前两块和底栏用 r84 拍的原图重新拼（kit84 的 gw89 计划 + mksheet84），所以 _TS_SHOT_VER 改成 1218。
    Claude 12-24 r117 加「窗景」：画面是真主页配示例内容、大屏自己的字体画出来的（kit117 的 store.cjs + mkstore.py），四张用了四张不同的风景。
-   它的图标直接放在照片的玻璃上，所以单独存在图的最下面、底是透明的，按 _TS_VISTA 摆。 */
+   它的图标直接放在照片的玻璃上，所以单独存在图的最下面、底是透明的，按 _TS_VISTA 摆。
+   Claude 12-26 r144：窗景的 Muse 改成单色线条，四张效果图只换了那一格，_TS_SHOT_VER 改成 1226。 */
 let _themeStoreData = null;
 let _themeSelectedId = '';
 let _themeDraftOrder = [];
@@ -10648,7 +10649,7 @@ const _TS_DOCK_ICONS = {
   tutor: 'photo',
   settings: 'gear',
 };
-const _TS_SHOT_VER = '1224b';
+const _TS_SHOT_VER = '1226';
 // 一张效果图里有几块整屏（没写的是 1 块）；底栏那一条在这几块下面
 const _TS_SHOT_BANDS = { gallery: 3, buddy: 2, spectrum: 3 };
 // 截图里底栏的顺序（主题默认顺序），测试会核对它和主题目录一致
