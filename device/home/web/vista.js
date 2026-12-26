@@ -4,14 +4,8 @@
    1. 挑照片：天气 × 清晨/白天/傍晚/夜里 × 深浅色。照片在 web/vista/，每张都裁过、调过明暗，写字的地方不花（出处见 vista/CREDITS.md）；
    2. 写左上角的时间、日期、天气和下面的五天预报；
    3. 日历平时收起来，点日期才打开。 */
-document.currentScript.mountHomePart = function (part) {
+document.currentScript.mountHomePart = function (part, prepareOnly) {
   'use strict';
-  part.cleanup(() => {
-    delete window.tsVistaOnState;
-    delete window.tsVistaGoHome;
-    delete window.tsVistaOpenCalendar;
-    delete window.tsVistaDebug;
-  });
   const de = document.documentElement;
   const VER = '1224b';
   // 地方、作者、许可（CC BY / CC BY-SA 必须署名），链接和改动说明在 vista/CREDITS.md
@@ -68,8 +62,9 @@ document.currentScript.mountHomePart = function (part) {
   const CAL = '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/>';
   const BACK = '<path d="M14.500 5l-7 7 7 7"/>';
 
-  let on = false, root = null, scene = '', want = '', force = null, daySig = '', wxSig = '', failAt = 0;
+  let on = false, root = null, scene = '', want = '', force = null, failed = '', retryAt = 0;
   const one = s => root.querySelector(s);
+  const desk = document.querySelector('.wrap'), weatherPage = $('wpage');
   const light = () => de.getAttribute('data-theme') === 'light';
   const tall = () => innerHeight > innerWidth;
   const url = f => `/vista/${f}.webp?v=${VER}`;
@@ -90,71 +85,120 @@ document.currentScript.mountHomePart = function (part) {
   const pick = () => (force && force.name) || (PICK[light() ? 'light' : 'dark'][kind()] || PICK.dark.cloudy)[PER[period()]];
 
   // 照片先在后台解码好，再连同它的磨砂版一起换上，不闪白
-  let pending = null, fadeTimer = 0, layoutFrame = 0;
+  let activeGlass = null, pending = null, fadeTimer = 0, layoutFrame = 0, keepFrame = 0, kept = [], keptFor = '';
+  const sceneKey = () => pick() + (tall() ? '-p' : '-l');
   function drop(img) {
     img.onload = img.onerror = null;
     img.removeAttribute('src');
     img.remove();
   }
   function cancelPending() {
-    if (pending) pending.forEach(drop);
+    const task = pending;
     pending = null;
     want = '';
+    if (task) task.cancel();
+  }
+  part.cleanup(cancelPending);
+  function prepare(key) {
+    cancelPending();
+    want = key;
+    const pic = new Image(), glass = new Image();
+    return new Promise(resolve => {
+      const task = pending = { cancel: () => finish(false) };
+      const deadline = setTimeout(() => finish(false), 4500);
+      let settled = false;
+      function finish(ok) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(deadline);
+        if (pending === task) {
+          pending = null;
+          want = '';
+          if (!ok) { failed = key; retryAt = Date.now() + 5000; }
+        }
+        pic.onload = pic.onerror = glass.onload = glass.onerror = null;
+        if (!ok) { drop(pic); drop(glass); }
+        resolve(ok ? { key, pic, glass } : null);
+      }
+      function ready(img, file) {
+        img.src = url(file);
+        if (img.decode) return img.decode();
+        return new Promise((ok, no) => { img.onload = ok; img.onerror = no; });
+      }
+      Promise.all([ready(pic, key), ready(glass, key + '-g')]).then(() => finish(true), () => finish(false));
+    });
+  }
+  function present(pair) {
+    const { pic, key } = pair, first = !scene;
+    scene = key;
+    failed = '';
+    // Limit inherited style invalidation to the two surfaces using these images.
+    weatherPage.style.setProperty('--vs-photo', `url(${url(key)})`);
+    for (const el of [desk, weatherPage]) el.style.setProperty('--vs-glass', `url(${url(key + '-g')})`);
+    if (activeGlass) drop(activeGlass);
+    activeGlass = pair.glass;
+    const box = one('.vs-bg');
+    pic.className = first ? 'vs-ph in' : 'vs-ph in vs-fade';
+    pic.alt = '';
+    clearTimeout(fadeTimer);
+    while (box.children.length > 1) drop(box.firstElementChild);
+    if (box.lastElementChild) {
+      box.lastElementChild.onanimationend = null;
+      box.lastElementChild.classList.remove('vs-fade');
+    }
+    box.appendChild(pic);
+    if (!first) {
+      const finishFade = () => {
+        pic.onanimationend = null;
+        clearTimeout(fadeTimer);
+        if (pic.previousElementSibling) drop(pic.previousElementSibling);
+        pic.classList.remove('vs-fade');
+      };
+      pic.onanimationend = finishFade;
+      fadeTimer = setTimeout(finishFade, 1200);
+    }
+    const f = FROM[SRC[key.slice(0, -2)]];
+    setText(one('.vs-cred'), f ? `${f[0]}　摄影 ${f[1]}，${f[2]}` : '');
   }
   function paint() {
     if (!on) return;
-    const name = pick(), o = tall() ? 'p' : 'l', key = name + '-' + o;
+    const key = sceneKey();
     if (key === want) return;
-    cancelPending();
-    if (key === scene || (failAt && Date.now() - failAt < 60000)) return;
-    want = key;
-    const pic = new Image(), glass = new Image();
-    const pair = pending = [pic, glass];
-    pic.src = url(key); glass.src = url(key + '-g');
-    const ready = i => (i.decode ? i.decode() : new Promise((ok, no) => { i.onload = ok; i.onerror = no; }));
-    Promise.all([ready(pic), ready(glass)]).then(() => {
-      if (!on || pending !== pair) return;
-      pending = null;
-      pic.onload = pic.onerror = glass.onload = glass.onerror = null;
-      const first = !scene;
-      scene = key; want = ''; failAt = 0;
-      de.style.setProperty('--vs-photo', `url(${url(key)})`);
-      de.style.setProperty('--vs-glass', `url(${url(key + '-g')})`);
-      const box = one('.vs-bg');
-      pic.className = 'vs-ph'; pic.alt = '';
-      clearTimeout(fadeTimer);
-      while (box.children.length > 1) drop(box.firstElementChild);
-      box.appendChild(pic);
-      if (first) pic.classList.add('in'); else { void pic.offsetWidth; pic.classList.add('in'); }
-      if (!first) fadeTimer = setTimeout(() => {
-        if (pic.previousElementSibling) drop(pic.previousElementSibling);
-      }, 900);
-      clearTimeout(keepTimer);
-      keepTimer = setTimeout(keep, 2000);
-      const f = FROM[SRC[name]];
-      setText(one('.vs-cred'), f ? `${f[0]}　摄影 ${f[1]}，${f[2]}` : '');
-    }, () => { if (pending === pair) { cancelPending(); failAt = Date.now(); } });
+    if (key === scene || (key === failed && Date.now() < retryAt)) return cancelPending();
+    prepare(key).then(pair => {
+      if (!pair) return;
+      if (on && key === sceneKey() && !pending) present(pair);
+      else { drop(pair.pic); drop(pair.glass); }
+    });
   }
 
-  // 其他页面的底图先取回来（每张几 KB，用到时才解码），第一次点开不会先闪一下纯色
-  let keepTimer = 0, kept = [], keptFor = '';
+  // 六张内页底图随方向、配色准备，主图切换和天气轮询不会重新计时或抢占它们。
   function clearKept() {
-    clearTimeout(keepTimer);
     kept.forEach(drop);
     kept = [];
     keptFor = '';
   }
-  function keep() {
+  function keep(retry = true) {
     const now = (light() ? 'l' : 'd') + (tall() ? 'p' : 'l');
-    if (!on || keptFor === now) return;
-    clearKept();
-    keptFor = now;
+    if (!on || keptFor === now || keepFrame) return;
     const css = getComputedStyle(de);
-    kept = ['msg', 'time', 'tool', 'muse', 'days', 'run'].map(k => {
-      const m = /url\(["']?([^"')]+)/.exec(css.getPropertyValue('--pg-' + k)), i = new Image();
-      if (m) i.src = m[1];
-      return i;
+    const urls = ['msg', 'time', 'tool', 'muse', 'days', 'run'].map(k =>
+      /url\(["']?([^"')]+)/.exec(css.getPropertyValue('--pg-' + k))?.[1]);
+    // WebKit can report empty custom properties for a newly enabled stylesheet.
+    // Keep the last complete set until all six current URLs are available.
+    if (urls.some(u => !u)) {
+      if (retry) keepFrame = requestAnimationFrame(() => { keepFrame = 0; keep(false); });
+      return;
+    }
+    const next = urls.map(src => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = src;
+      return img;
     });
+    clearKept();
+    kept = next;
+    keptFor = now;
   }
 
   const hm = m => `${Math.floor(m / 60)}:${pad(Math.round(m) % 60)}`;
@@ -200,18 +244,26 @@ document.currentScript.mountHomePart = function (part) {
     const w = pluginOn('weather') ? lastWeatherBase : null;
     toggleCls(de, 'vs-nowx', !pluginOn('weather'));
     toggleCls(de, 'vs-nocal', !pluginOn('calendar'));
-    if (w) { const h = weatherLine(w); put(one('.vs-wx'), h, h); const q = days(w); put(one('.vs-days'), q, q); }
-    else if (pluginOn('weather')) put(one('.vs-wx'), 'wait', `<span>${esc($('wEmpty').textContent || '天气加载中…')}</span>`);
+    const forecast = w ? days(w) : '';
+    toggleCls(de, 'vs-nodays', !forecast);
+    put(one('.vs-days'), forecast, forecast);
+    if (pluginOn('weather')) {
+      const line = w ? weatherLine(w) : `<span>${esc($('wEmpty').textContent || '天气加载中…')}</span>`;
+      put(one('.vs-wx'), line, line);
+    }
     const a = wxAlert();
     setDisp(one('.vs-alert'), a ? '' : 'none');
     if (a) setText(one('.vs-alert span'), a.n > 1 ? `${a.short}等 ${a.n} 条` : a.short);
     // 右边：接下来有几条就占几行，剩下的给「正在发生的事」
     const n = $('upNext').children.length;
-    de.dataset.vsUp = String(Math.min(4, n));
+    const rows = String(Math.min(4, n));
+    if (de.dataset.vsUp !== rows) de.dataset.vsUp = rows;
     // 右边那块没在说什么事（没有留言、计时、倒数日、要吃的药）：竖屏把中间两块收矮，多露一些风景
     const med = $('sMedBar'), idle = !med || med.classList.contains('idle');
-    de.dataset.vsQuiet = idle && ($('side').querySelector('.s-empty') || $('sMedSet')) ? '1' : '0';
+    const quiet = idle && ($('side').querySelector('.s-empty') || $('sMedSet')) ? '1' : '0';
+    if (de.dataset.vsQuiet !== quiet) de.dataset.vsQuiet = quiet;
     dockFit();
+    keep();
     if (de.dataset.vsPane === 'cal') {
       setText(one('.vs-cal .vs-n'), String(now.getDate()));
       setText(one('.vs-cal .vs-w'), `${now.getMonth() + 1}月，${WEEK[now.getDay()]}`);
@@ -225,14 +277,19 @@ document.currentScript.mountHomePart = function (part) {
   let backT = 0;
   function dockFit() {
     const d = $('dock'), n = d.querySelectorAll('.app,.qk').length, slide = tall() && n > FIT;
-    d.style.setProperty('--vs-cols', String(Math.max(1, n)));
-    if (de.dataset.vsDock !== (slide ? 'slide' : 'fit')) de.dataset.vsDock = slide ? 'slide' : 'fit';
-    if (!slide && d.scrollLeft) d.scrollLeft = 0;
+    const cols = String(Math.max(1, n));
+    if (d.style.getPropertyValue('--vs-cols') !== cols) d.style.setProperty('--vs-cols', cols);
+    if (de.dataset.vsDock !== (slide ? 'slide' : 'fit')) {
+      const wasScrolling = de.dataset.vsDock === 'slide';
+      de.dataset.vsDock = slide ? 'slide' : 'fit';
+      if (wasScrolling) d.scrollLeft = 0;
+    }
     dockEdge();
   }
   function dockEdge() {
+    if (de.dataset.vsDock !== 'slide') { delete de.dataset.vsMore; return; }
     const d = $('dock'), max = d.scrollWidth - d.clientWidth, x = d.scrollLeft;
-    const more = de.dataset.vsDock !== 'slide' || max < 3 ? '' : (x > 2 ? 'l' : '') + (x < max - 2 ? 'r' : '');
+    const more = max < 3 ? '' : (x > 2 ? 'l' : '') + (x < max - 2 ? 'r' : '');
     if ((de.dataset.vsMore || '') !== more) { if (more) de.dataset.vsMore = more; else delete de.dataset.vsMore; }
   }
   // 滑开以后放着不动，30 秒后自己回到开头，下一个人看到的还是最常用的那几个
@@ -266,7 +323,7 @@ document.currentScript.mountHomePart = function (part) {
 <div class="vs-cal"><small class="vs-w"></small><b class="vs-n"></b><span class="vs-l"></span><span class="vs-c"></span>
  <div class="vs-btns"><button type="button" class="vs-b on" data-vs="home">${line(BACK)}回主页</button><button type="button" class="vs-b vs-g" data-vs="cd">倒数日</button></div></div>
 <div class="vs-cred"></div>`;
-    document.querySelector('.wrap').prepend(root);
+    desk.prepend(root);
     root.addEventListener('click', e => {
       const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
       const b = t && t.closest ? t.closest('[data-vs]') : null;
@@ -291,38 +348,74 @@ document.currentScript.mountHomePart = function (part) {
     part.on(window, 'resize', () => { if (on) { upSig = ''; update(); } });
     part.on($('dock'), 'scroll', () => { if (on) dockMoved(); }, { passive: true });
   }
-  function activate(yes = de.dataset.homeTheme === 'vista') {
+  function activate(yes, initial) {
     if (yes === on) return;
     on = yes;
-    calPanels().forEach(x => { x.dataset.ok = ''; });   // 月历格子里的名字长短跟主题走，重写一遍
-    if (calView) calFillAll();
-    if (yes) { if (!root) build(); upSig = ''; update(); }
-    else {
+    // Only panels with countdown names need the Vista-specific label length.
+    let refill = false;
+    for (const x of calPanels()) {
+      if (x.querySelector('[data-cdid]')) { x.dataset.ok = ''; refill = true; }
+    }
+    if (calView && refill) calFillAll();
+    if (yes) {
+      build();
+      if (initial) present(initial);
+      upSig = '';
+      update();
+    } else {
       cancelPending();
       clearKept();
+      if (activeGlass) drop(activeGlass);
+      activeGlass = null;
       clearTimeout(backT);
       clearTimeout(fadeTimer);
+      const fading = root?.querySelector('.vs-fade');
+      if (fading) fading.onanimationend = null;
       cancelAnimationFrame(layoutFrame);
+      cancelAnimationFrame(keepFrame);
       for (const key of ['vsPane', 'vsUp', 'vsQuiet', 'vsDock', 'vsMore']) delete de.dataset[key];
       delete $('wpage').dataset.vsTab;
       $('dock').style.removeProperty('--vs-cols');
-      de.style.removeProperty('--vs-photo');
-      de.style.removeProperty('--vs-glass');
-      de.classList.remove('vs-nowx', 'vs-nocal');
+      weatherPage.style.removeProperty('--vs-photo');
+      for (const el of [desk, weatherPage]) el.style.removeProperty('--vs-glass');
+      de.classList.remove('vs-nowx', 'vs-nodays', 'vs-nocal');
       scene = upSig = '';
       if (st) renderUpNext();
     }
     if (yes) layoutFrame = requestAnimationFrame(calLayout);
-    else calLayout();
+    else if (de.dataset.homeTheme !== 'spectrum') calLayout();
     if (typeof syncMusicVisibility === 'function') syncMusicVisibility();
   }
-  window.tsVistaOnState = update;
-  window.tsVistaGoHome = () => { if (on && de.dataset.vsPane) pane(''); };
-  window.tsVistaOpenCalendar = () => { if (on && pluginOn('calendar')) pane('cal'); };
-  window.tsVistaDebug = { scene: x => { force = x || null; paint(); }, now: () => scene };
-  const themeObserver = new MutationObserver(() => update());
-  themeObserver.observe(de, { attributes: true, attributeFilter: ['data-theme'] });
-  part.cleanup(() => themeObserver.disconnect());
-  try { activate(); }
-  finally { part.cleanup(() => activate(false)); }
+  async function firstScene() {
+    const pair = await prepare(sceneKey());
+    // The screen can rotate or receive its first weather reading during decode.
+    if (!pair || pair.key === sceneKey()) return pair;
+    drop(pair.pic);
+    drop(pair.glass);
+    return prepare(sceneKey());
+  }
+  function mount(first) {
+    part.cleanup(() => {
+      delete window.tsVistaOnState;
+      delete window.tsVistaGoHome;
+      delete window.tsVistaOpenCalendar;
+      delete window.tsVistaDebug;
+    });
+    window.tsVistaOnState = update;
+    window.tsVistaGoHome = () => { if (on && de.dataset.vsPane) pane(''); };
+    window.tsVistaOpenCalendar = () => { if (on && pluginOn('calendar')) pane('cal'); };
+    window.tsVistaDebug = { scene: x => { force = x || null; paint(); }, now: () => scene };
+    const themeObserver = new MutationObserver(() => update());
+    themeObserver.observe(de, { attributes: true, attributeFilter: ['data-theme'] });
+    part.cleanup(() => themeObserver.disconnect());
+    try { activate(true, first); }
+    finally { part.cleanup(() => activate(false)); }
+  }
+  // Pages already open during an update still use the synchronous mount contract.
+  if (!prepareOnly) return mount(null);
+  return firstScene().then(first => {
+    if (!first && de.dataset.homeTheme) throw new Error('窗景底图未就绪');
+    return () => mount(first);
+  });
 };
+document.currentScript.mountHomePart.canPrepare = true;

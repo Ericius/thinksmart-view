@@ -1069,6 +1069,7 @@ class CurrencyTests(Base):
                 rates['USD'] = 0.5
                 (self.dir / 'fx_rates.json').write_text(json.dumps({'ok': True, 'base': 'CNY', 'rates': rates, 'updated_at': at, 'source': 'x', 'quote_time': 'y'}), 'utf-8')
                 c2 = await self.home()
+                self.stack.push_async_callback(self.app[H.SESSION].close)
                 dict.__setitem__(self.app._state, H.SESSION, Down())
                 j = await self.rates(c2)
                 self.assertEqual((j['offline'], j['builtin'], j['updated_at'], j['rates']['USD']), (True, False, at, 0.5))
@@ -1091,6 +1092,7 @@ class CurrencyTests(Base):
 
             async def close(self):
                 return None
+        self.stack.push_async_callback(self.app[H.SESSION].close)
         dict.__setitem__(self.app._state, H.SESSION, Down())
         await self.rates(c)                                      # the page: three hours old is good enough
         self.assertEqual(asked, [])

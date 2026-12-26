@@ -806,6 +806,7 @@ document.currentScript.mountHomePart = function (part) {
     retry = 0;
     retryDelay = 1200;
     if (stream) {
+      stream.onmessage = stream.onerror = null;
       stream.close();
       stream = null;
     }
@@ -977,6 +978,7 @@ document.currentScript.mountHomePart = function (part) {
     });
     ribbon();
     update();
+    scheduleFit();
   }
   function ribbon() {
     readoutBox = null;
@@ -994,24 +996,37 @@ document.currentScript.mountHomePart = function (part) {
       return `<i style="height:${Math.round(6 + 45 * a * (0.15 + r() * 0.85))}px;--barh:${c[Math.min(Math.floor(y * 10), 4)]}"></i>`;
     }).join('');
   }
-  function fit(el, base, min) {
-    el.style.fontSize = base + 'px';
-    if (el.clientWidth && el.scrollWidth > el.clientWidth)
-      el.style.fontSize = Math.max(min, Math.floor((base * el.clientWidth) / el.scrollWidth)) + 'px';
+  // Measure the title and both lyric lines after all of this frame's writes.
+  // A separate layout per line blocks the next meter packet on the View.
+  let fitFrame = 0;
+  const fits = new Map();
+  function fitText() {
+    fitFrame = 0;
+    if (!active) return;
+    const sizes = [];
+    for (const [el, min] of fits) {
+      const w = el.clientWidth;
+      if (!w) continue;
+      const need = el.scrollWidth, base = +el.dataset.size;
+      if (need > w) sizes.push([el, Math.max(min, Math.floor(base * w / need))]);
+      fits.delete(el);
+    }
+    if (sizes.length) readoutBox = null;
+    for (const [el, px] of sizes) el.style.fontSize = px + 'px';
   }
   function lyric(el, text, base, min) {
-    if (
-      el.textContent !== text ||
-      el.dataset.size !== String(base) ||
-      el.dataset.tall !== String(port) ||
-      (el.dataset.fit === 'pending' && el.clientWidth)
-    ) {
+    if (el.textContent !== text || el.dataset.size !== String(base) || el.dataset.tall !== String(port)) {
       el.dataset.size = base;
       el.dataset.tall = port;
       setText(el, text);
-      fit(el, base, min);
-      el.dataset.fit = el.clientWidth ? 'ok' : 'pending';
+      el.style.fontSize = base + 'px';
+      if (!text) { fits.delete(el); return; }
+      fits.set(el, min);
+      scheduleFit();
     }
+  }
+  function scheduleFit() {
+    if (fits.size && !fitFrame) fitFrame = requestAnimationFrame(fitText);
   }
   function syncDuration() {
     const bar = one('.band input');
@@ -1080,12 +1095,13 @@ document.currentScript.mountHomePart = function (part) {
   }
   function sync() {
     if (!active) return;
-    const on = present();
+    const on = present(), rootWasHidden = root.getAttribute('aria-hidden') === 'true';
     root.classList.toggle(
       'sp-covered',
       pages.some(id => id !== 'modal' && shown(id))
     );
     setAttr(root, 'aria-hidden', !on);
+    if (on && rootWasHidden) scheduleFit();
     if (!on) cancelDrag();
     if (!on && favMid && !favBusy) {
       favMid = '';
@@ -1102,12 +1118,13 @@ document.currentScript.mountHomePart = function (part) {
   function show(page) {
     cancelDrag();
     if (page === 'apps' && mode !== 'apps') group = '常用';
-    const resizeCal = page === 'calendar' || mode === 'calendar';
+    const resizeCal = page === 'calendar';
     mode = page;
     screen.dataset.mode = page;
     de.dataset.spPane = page;
     if (resizeCal) calLayout();
     update();
+    scheduleFit();
   }
   function paintVolume(v = volumeNow()) {
     if (v > 0) lastVolume = v;
@@ -1616,7 +1633,9 @@ document.currentScript.mountHomePart = function (part) {
     } else {
       active = false;
       delete de.dataset.spPane;
-      if (mode === 'calendar') calLayout();
+      cancelAnimationFrame(fitFrame);
+      fitFrame = 0;
+      fits.clear();
       clearInterval(timer);
       timer = 0;
       closeMeter();

@@ -140,7 +140,7 @@ class OneRowDock(unittest.TestCase):
 let n = 8, port = true, later = [], on = true;
 const FIT = 9, de = { dataset: {} }, vars = {};
 const d = { scrollLeft: 0, clientWidth: 744, get scrollWidth() { return Math.max(744, de.dataset.vsDock === 'slide' ? 20 + 85 * n : 744); },
-  querySelectorAll: () => ({ length: n }), style: { setProperty: (k, v) => { vars[k] = v; } }, scrollTo: o => { d.scrollLeft = o.left; } };
+  querySelectorAll: () => ({ length: n }), style: { getPropertyValue: k => vars[k] || '', setProperty: (k, v) => { vars[k] = v; } }, scrollTo: o => { d.scrollLeft = o.left; } };
 const $ = () => d, tall = () => port;
 globalThis.setTimeout = (f, ms) => { later.push([f, ms]); return later.length; }; globalThis.clearTimeout = i => { if (i) later[i - 1] = null; };
 let backT = 0;

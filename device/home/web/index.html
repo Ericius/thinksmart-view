@@ -4406,6 +4406,7 @@ const dockTileTitle = a => {
   return a.title;
 };
 const tileColor = a => esc(Array.isArray(a.color) ? (a.color[0] || '#7c8cff') : (a.color || '#7c8cff'));
+let dockSource = null, dockMarkup = '';
 function renderDock() {
   if (!apps.length) apps = [{ id: 'xiaozhi', title: '小智', icon: 'xiaozhi', color: '#7c8cff', action: { type: 'xiaozhi' } }];
   const isQuick = a => (a.group ? a.group === 'quick' : QUICK_IDS.includes(a.id));
@@ -4450,9 +4451,14 @@ function renderDock() {
   $('dock').classList.toggle('dock-9', dock9);
   $('dock').classList.toggle('dock-10', dock10);
   document.body.classList.toggle('dock-one', oneRow);
-  $('dock').innerHTML = main.map(([a, i]) => `<button class="app" data-i="${i}" data-app="${esc(a.id)}" style="--ac:${tileColor(a)}"><span class="ai" style="background:${tileColor(a)}">${svg(a.icon)}</span><span class="an">${esc(dockTileTitle(a))}</span><span class="ab" id="ab-${esc(a.id)}"></span></button>`).join('')
+  const markup = main.map(([a, i]) => `<button class="app" data-i="${i}" data-app="${esc(a.id)}" style="--ac:${tileColor(a)}"><span class="ai" style="background:${tileColor(a)}">${svg(a.icon)}</span><span class="an">${esc(dockTileTitle(a))}</span><span class="ab" id="ab-${esc(a.id)}"></span></button>`).join('')
     + (main.length && quick.length ? '<i class="dock-sep" aria-hidden="true"></i>' : '')
     + quick.map(([a, i]) => `<button class="qk" data-i="${i}" data-app="${esc(a.id)}">${svg(a.icon)}<b>${esc(dockTileTitle(a))}</b><small id="qs-${esc(a.id)}">${esc(a.sub || QUICK_SUB[a.id] || '')}</small></button>`).join('');
+  // Keep scroll position, live badges and pointer targets across equivalent state polls.
+  if (dockSource === apps && dockMarkup === markup) return;
+  dockSource = apps;
+  dockMarkup = markup;
+  $('dock').innerHTML = markup;
   dockTiles.clear();
   $('dock').querySelectorAll('[data-app]').forEach(b => {
     dockTiles.set(b.dataset.app, b);
@@ -4492,39 +4498,62 @@ function homePart() {
       try { undo.pop()(); } catch (err) { console.error(err); }
     }
   }
-  function asset(path) {
+  function script(path) {
     return new Promise((resolve, reject) => {
-      const css = path.endsWith('.css');
-      const tag = document.createElement(css ? 'link' : 'script');
-      if (css) { tag.rel = 'stylesheet'; tag.href = path; }
-      else tag.src = path;
-      let waiting = true;
+      const tag = document.createElement('script');
+      tag.src = path;
       const timeout = setTimeout(() => finish(false), 12000);
       function finish(ok) {
-        if (!waiting) return;
-        waiting = false;
+        if (!tag.onload) return;
         clearTimeout(timeout);
         tag.onload = tag.onerror = null;
         const factory = tag.mountHomePart;
         delete tag.mountHomePart;
-        if (!css || !ok) tag.remove();
-        if (ok && (css || typeof factory === 'function')) resolve(factory);
+        tag.remove();
+        if (ok && typeof factory === 'function') resolve(factory);
         else reject(new Error('加载失败 ' + path));
       }
-      cleanup(() => { finish(false); tag.remove(); });
+      cleanup(() => finish(false));
       tag.onload = () => finish(true);
       tag.onerror = () => finish(false);
       document.head.appendChild(tag);
     });
   }
+  // Download concurrently, but apply in the same turn as the new DOM. A media
+  // switch on a <link> can leave WebKit without theme styles for the first frame.
+  async function stylesheet(path) {
+    const ctrl = new AbortController();
+    const timeout = setTimeout(() => ctrl.abort(), 12000);
+    cleanup(() => ctrl.abort());
+    try {
+      const res = await fetch(path, { signal: ctrl.signal, mode: 'same-origin' });
+      if (!res.ok) throw new Error('加载失败 ' + path);
+      return await res.text();
+    } finally { clearTimeout(timeout); }
+  }
   async function load(name) {
     const photos = name === 'gallery' || name === 'photo_frame';
     const css = name === 'vista' || name === 'spectrum' || name === 'photo_frame';
-    const [mount, core] = await Promise.all([
-      asset('/' + name + '.js'), photos && asset('/photo_core.js'), css && asset('/' + name + '.css')
+    // Vista can decode its first scene in parallel with its stylesheet. Preparation
+    // owns no shared DOM or hooks, so cancelling it cannot disturb the current desk.
+    const module = script('/' + name + '.js').then(factory => {
+      if (disposed) throw new Error('已取消加载');
+      return factory.canPrepare ? factory(part, true) : factory;
+    });
+    const [mount, core, styles] = await Promise.all([
+      module, photos && script('/photo_core.js'), css && stylesheet('/' + name + '.css')
     ]);
     if (disposed) throw new Error('已取消加载');
-    return () => mount(part, core && core(part));
+    return () => {
+      if (styles) {
+        const sheet = document.createElement('style');
+        sheet.dataset.homeSheet = name;
+        sheet.textContent = styles;
+        cleanup(() => sheet.remove());
+        document.head.appendChild(sheet);
+      }
+      return mount(part, core && core(part));
+    };
   }
   const part = { cleanup, on, own, dispose, load };
   return part;
@@ -4534,14 +4563,18 @@ function selectHomeTheme(active) {
   if (themePending) { themePending.dispose(); themePending = null; }
   const de = document.documentElement;
   function install(name, part, mount) {
+    const fromSpectrum = homeThemeState.active === 'spectrum';
     homeThemeState.active = name;
     de.dataset.homeTheme = name;
     if (themePart) themePart.dispose();
     themePart = part;
+    renderDock();
     if (mount) mount();
+    if (fromSpectrum && name !== 'vista') { calLayout(); fitTags(); }
     post({ cmd:'homeTheme', spectrum:name === 'spectrum', vista:name === 'vista' });
     if (lastCover === '') $('mCover').src = cover0();
-    renderDock();
+    syncAlarmMsgBadge();
+    if (st) applyStudyUi(!!st.study?.enabled);
     syncMusicVisibility();
     syncSaverHold();
   }
@@ -4559,7 +4592,7 @@ function selectHomeTheme(active) {
     part.dispose();
     console.error(err);
     themeRetryAt = Date.now() + 15000;
-    install('classic', null);
+    if (!de.dataset.homeTheme || themePart === part) install('classic', null);
   });
 }
 function applyHomeTheme(t) {

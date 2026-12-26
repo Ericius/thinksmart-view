@@ -9,6 +9,12 @@ from urllib.parse import urlsplit
 DEVICE = Path(__file__).resolve().parents[1] / "device"
 THEMES = ("buddy", "gallery", "spectrum", "vista")
 INIT = r"""
+window.vistaImages = [];
+const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+Object.defineProperty(HTMLImageElement.prototype, 'src', {...src, set(v) {
+  if (String(v).startsWith('/vista/')) vistaImages.push(this);
+  return src.set.call(this, v);
+}});
 window.streams = new Set();
 window.EventSource = class {
   constructor(url) { this.url = url; streams.add(this); }
@@ -46,7 +52,8 @@ INSPECT = """() => ({
   listeners: tracked.size,
   roots: Array.from(document.querySelectorAll('#tsGal,#tsBuddy,#tsVista,#tsSpectrum'), e=>e.id),
   hooks: ['Buddy','Gallery','Vista','Spectrum'].filter(t => window['ts'+t+'OnState']),
-  sheets: Array.from(document.querySelectorAll('link[rel=stylesheet]'), e=>e.getAttribute('href')),
+  sheets: Array.from(document.querySelectorAll('link[rel=stylesheet],style[data-home-sheet]'),
+                     e => e.dataset.homeSheet || e.getAttribute('href')),
   canvases: document.querySelectorAll('canvas').length,
   meters: Array.from(streams).filter(s=>s.url.endsWith('/api/music/spectrum')).length
 })"""
@@ -130,6 +137,108 @@ def run(browser, width, height):
         page.evaluate("m=>{st.music=m;render()}", state['music'])
         page.wait_for_timeout(180)
         initial = page.evaluate(INSPECT)
+        # Check the six actual Image objects, not CSS requests for hidden pages.
+        def backgrounds():
+            page.wait_for_function(r"""() => {
+                const css = getComputedStyle(document.documentElement);
+                const urls = ['msg','time','tool','muse','days','run'].map(k =>
+                    /url\(["']?([^"')]+)/.exec(css.getPropertyValue('--pg-'+k))?.[1]);
+                return new Set(urls).size === 6 && urls.every(u =>
+                    vistaImages.some(i => i.getAttribute('src') === u && i.complete && i.naturalWidth));
+            }""")
+
+        backgrounds()
+        for color in ('light', 'dark'):
+            page.evaluate("c => applyTheme(c)", color)
+            page.wait_for_function("c => tsVistaDebug.now().startsWith('l') === (c === 'light')", arg=color)
+            backgrounds()
+        page.wait_for_timeout(1000)
+        assert initial == page.evaluate(INSPECT)
+        # No blank card or stale forecast when data disappears. Keep the refresh control.
+        assert not page.locator('#tsVista .vs-days').is_visible()
+        assert page.locator('#tsVista .vs-wx').is_visible()
+        page.evaluate("""() => {
+            lastWeatherBase = {updated: Date.now()/1000, now:{temp:12, icon:'100', text:'晴'},
+                daily:[{date:wxToday(), icon:'100', high:15, low:5}]};
+            tsVistaOnState();
+        }""")
+        assert page.locator('#tsVista .vs-days button').is_visible()
+        page.evaluate("() => {lastWeatherBase = null; tsVistaOnState()}")
+        assert not page.locator('#tsVista .vs-days').is_visible()
+        assert not page.locator('#tsVista .vs-days button').count()
+        # A delayed background must not expose a solid frame during the switch.
+        spectrum = theme("spectrum")
+        assert not page.evaluate("vistaImages.some(i=>i.hasAttribute('src'))")
+        page.evaluate("vistaImages.length = 0")
+        # A failed scene must leave the active player intact and usable.
+        page.evaluate("""() => {
+            const decode = Image.prototype.decode;
+            Image.prototype.decode = function() {
+                if (!this.src.includes('/vista/')) return decode.call(this);
+                Image.prototype.decode = decode;
+                return Promise.reject(new Error('simulated decode failure'));
+            };
+            applyHomeTheme({active:'vista'});
+        }""")
+        page.wait_for_function("themeRetryAt > Date.now() && !themePending")
+        assert spectrum == page.evaluate(INSPECT)
+        assert len(errors) == 1 and '窗景底图未就绪' in errors[0], errors
+        errors.clear()
+        page.evaluate("() => applyHomeTheme({active:'spectrum'})")
+        page.evaluate("""() => {
+            window._decode = Image.prototype.decode;
+            window._waiting = [];
+            Image.prototype.decode = function() {
+                if (!this.src.includes('/vista/')) return _decode.call(this);
+                return Promise.all([_decode.call(this), new Promise(res=>_waiting.push(res))]);
+            };
+        }""")
+        state['home_theme']['active'] = 'vista'
+        page.evaluate("() => applyHomeTheme({active:'vista'})")
+        page.wait_for_function("_waiting.length >= 2")
+        page.wait_for_timeout(135)
+        waiting = page.evaluate(INSPECT)
+        assert waiting['roots'] == ['tsSpectrum'] and waiting['meters'] == 1, waiting
+        assert waiting['hooks'] == ['Spectrum']
+        # A late decode from a cancelled switch must not tear down the spectrum.
+        state['home_theme']['active'] = 'spectrum'
+        page.evaluate("""() => {
+            applyHomeTheme({active:'spectrum'});
+            _waiting.splice(0).forEach(r=>r());
+        }""")
+        page.wait_for_timeout(130)
+        assert spectrum == page.evaluate(INSPECT)
+        state['home_theme']['active'] = 'vista'
+        page.evaluate("""() => {
+            window._uncovered = false;
+            window._watch = new MutationObserver(() => {
+                if (document.documentElement.dataset.homeTheme === 'vista'
+                    && !document.querySelector('#tsVista .vs-bg img.in')?.naturalWidth)
+                    _uncovered = true;
+            });
+            _watch.observe(document.documentElement, {attributes:true,attributeFilter:['data-home-theme']});
+            applyHomeTheme({active:'vista'});
+        }""")
+        page.wait_for_function("_waiting.length >= 2")
+        page.evaluate("() => {_waiting.splice(0).forEach(r=>r()); Image.prototype.decode = _decode}")
+        page.wait_for_function("window.tsVistaDebug?.now() && !!document.querySelector('#tsVista .vs-bg img.in')")
+        page.wait_for_timeout(160)
+        assert not page.evaluate("() => { _watch.disconnect(); return _uncovered; }")
+        backgrounds()
+        # Rapid scene updates: the third request outlives the first two.
+        page.evaluate("""async () => {
+            tsVistaDebug.scene({name:'rain'});await new Promise(res=>setTimeout(res,100));
+            tsVistaDebug.scene({name:'sunny'});await new Promise(res=>setTimeout(res,100));
+            tsVistaDebug.scene({name:'snow'});
+        }""")
+        page.wait_for_function("tsVistaDebug.now().startsWith('snow-')")
+        page.wait_for_timeout(1050)
+        assert page.locator('#tsVista .vs-bg img').count() == 1
+        assert page.locator('#tsVista .vs-bg img.vs-fade').count() == 0
+        page.evaluate("tsVistaDebug.scene(null)")
+        page.wait_for_function("!tsVistaDebug.now().startsWith('snow-')")
+        page.wait_for_timeout(1010)
+        assert initial == page.evaluate(INSPECT)
         for i in range(3):
             for t in THEMES:
                 result = theme(t)
@@ -159,7 +268,10 @@ def run(browser, width, height):
         assert initial == page.evaluate(INSPECT)
         classic = theme("classic")
         assert not page.locator('#tsGalTop,.vs-wxtabs,#ts-buddy-css,#ts-gallery-css').count()
-        assert not page.evaluate("document.documentElement.style.getPropertyValue('--vs-photo')")
+        assert page.evaluate("""() => ['.wrap','#wpage','html'].every(s => {
+            const el = document.querySelector(s);
+            return !el.style.getPropertyValue('--vs-photo') && !el.style.getPropertyValue('--vs-glass');
+        })""")
         assert not errors, errors
         print(width, height, 'themes', initial, 'after cycles', result, 'classic', classic["nodes"], flush=True)
         page.goto('http://127.0.0.1:8090/', wait_until='domcontentloaded')

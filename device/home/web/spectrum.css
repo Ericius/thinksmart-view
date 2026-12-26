@@ -10,6 +10,10 @@ html[data-home-theme='spectrum'] #tsSpectrum {
   overflow: hidden;
   z-index: 1;
 }
+/* Only the calendar shares a visible card with the base desktop. */
+html[data-home-theme='spectrum']:not([data-sp-pane='calendar']) .wrap {
+  display: none;
+}
 html[data-home-theme='spectrum'] .wrap {
   visibility: hidden;
   pointer-events: none;

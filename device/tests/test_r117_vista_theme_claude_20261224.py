@@ -74,6 +74,8 @@ def rules(css: str):
     css = re.sub(r'/\*.*?\*/', '', css, flags=re.S)
     css = re.sub(r'url\((?:"[^"]*"|[^)]*)\)', 'url()', css)
     assert css.count('{') == css.count('}'), '大括号要成对'
+    # Window-scoped animation steps are percentages or from/to, not DOM selectors.
+    css = re.sub(r'@keyframes\s+vs-[\w-]+\s*\{(?:\s*(?:from|to|\d+%)\s*\{[^{}]*\})+\s*\}', '', css)
     for m in re.finditer(r'([^{}]+)\{([^{}]*)\}', css):
         yield m.group(1).split('{')[-1].strip(), m.group(2)
 

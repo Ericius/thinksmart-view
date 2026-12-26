@@ -101,7 +101,10 @@ async function checkHome(browser) {
     Object.assign(state, changes);
     await page.evaluate(view => { st = view; render(); }, state);
   };
-  const theme = active => update({ home_theme: { active } });
+  const theme = async active => {
+    await update({ home_theme: { active } });
+    await page.waitForFunction(id => document.documentElement.dataset.homeTheme === id, active);
+  };
   const hold = async selector => {
     const bar = page.locator(selector);
     await bar.waitFor({ state: 'visible' });
@@ -322,7 +325,7 @@ async function checkHome(browser) {
   const rows = () => page.evaluate(() => new Set([...$('dock').querySelectorAll('.app,.qk')].map(e => Math.round(e.getBoundingClientRect().top))).size);
   assert.equal(await rows(), 1);
   await page.setViewportSize({ width: 800, height: 1280 });
-  await page.waitForFunction(() => /-p\.webp/.test(document.documentElement.style.getPropertyValue('--vs-photo')));
+  await page.waitForFunction(() => /-p\.webp/.test(getComputedStyle(document.querySelector('#wpage')).backgroundImage));
   assert.equal(await rows(), 1);
   // 竖屏的底栏：9 个以内平分；多了就左右滑，边上露出半个、淡出，滑到头两边留白一样
   const dock = () => page.evaluate(() => {
@@ -343,7 +346,9 @@ async function checkHome(browser) {
   assert.ok(few.n <= 9 && few.vsDock === 'fit' && !few.vsMore && few.room === 0 && few.first === few.last, JSON.stringify(few));
   assert.equal(await rows(), 1);
   const missing = await page.evaluate(async () => {
-    const css = getComputedStyle(document.documentElement), bad = [];
+    const css = getComputedStyle($('wpage')), bad = [];
+    const glass = css.getPropertyValue('--vs-glass');
+    if (!glass || glass !== getComputedStyle($('musicCard')).getPropertyValue('--vs-glass')) bad.push('musicCard');
     for (const k of ['photo', 'glass', 'pg-msg', 'pg-time', 'pg-tool', 'pg-muse', 'pg-days', 'pg-run']) {
       const u = /url\(["']?([^"')]+)/.exec(css.getPropertyValue(k.startsWith('pg') ? '--' + k : '--vs-' + k));
       if (!u || !(await fetch(u[1])).ok) bad.push(k);

@@ -52,7 +52,9 @@ html[data-home-theme="vista"] .wrap > .top, html[data-home-theme="vista"] .wrap 
 html[data-home-theme="vista"] #clockCard { display: none; }
 #tsVista .vs-bg { position: absolute; inset: 0; background: var(--bg); overflow: hidden; }
 #tsVista .vs-ph { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
-#tsVista .vs-ph.in { opacity: 1; transition: opacity .8s ease; }
+#tsVista .vs-ph.in { opacity: 1; }
+#tsVista .vs-ph.vs-fade { animation: vs-scene-in .8s ease; will-change: opacity; }
+@keyframes vs-scene-in { from { opacity: 0; } to { opacity: 1; } }
 .vs-i { width: 26px; height: 26px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; display: block; }
 
 /* 玻璃：同一张照片的磨砂版，按自己的位置取那一块。--x --y 是左上角 */
@@ -91,8 +93,8 @@ html[data-home-theme="vista"][data-vs-up="1"] #upNext { height: 92px; }
 html[data-home-theme="vista"][data-vs-up="1"] #side { --y: 140px; height: 376px; }
 html[data-home-theme="vista"][data-vs-up="2"] #upNext { height: 164px; }
 html[data-home-theme="vista"][data-vs-up="2"] #side { --y: 212px; height: 304px; }
-html[data-home-theme="vista"].vs-nowx #musicCard { width: 1216px; }
-html[data-home-theme="vista"].vs-nowx #tsVista .vs-days, html[data-home-theme="vista"].vs-nowx #tsVista .vs-wx, html[data-home-theme="vista"].vs-nocal #tsVista .vs-chip { display: none; }
+html[data-home-theme="vista"].vs-nodays #musicCard { width: 1216px; }
+html[data-home-theme="vista"].vs-nodays #tsVista .vs-days, html[data-home-theme="vista"].vs-nowx #tsVista .vs-wx, html[data-home-theme="vista"].vs-nocal #tsVista .vs-chip { display: none; }
 
 /* 接下来 */
 html[data-home-theme="vista"] #upNext .un { padding: 0 14px; gap: 16px; }
@@ -214,7 +216,7 @@ html[data-home-theme="vista"] .cd.today b, html[data-home-theme="vista"] .cd.tod
   #tsVista .vs-days button { height: 116px; font-size: 20px; }
   #tsVista .vs-days small { font-size: 19px; }
   #tsVista .vs-days svg { width: 38px; height: 38px; }
-  html[data-home-theme="vista"].vs-nowx[data-home-theme] #tsVista .vs-cred { top: calc(var(--vs-low) - var(--vs-mid) - 42px); }
+  html[data-home-theme="vista"].vs-nodays[data-home-theme] #tsVista .vs-cred { top: calc(var(--vs-low) - var(--vs-mid) - 42px); }
   html[data-home-theme="vista"] #upNext#upNext { --x: 28px; --y: calc(var(--vs-low) - var(--vs-mid)); width: 364px; height: var(--vs-mid); padding: 6px; }
   html[data-home-theme="vista"] #upNext .un { padding: 0 12px; gap: 14px; }
   html[data-home-theme="vista"] #upNext .un-t { display: block; }
@@ -237,7 +239,7 @@ html[data-home-theme="vista"] .cd.today b, html[data-home-theme="vista"] .cd.tod
   html[data-home-theme="vista"][data-vs-more="r"] #dock#dock { -webkit-mask-image: linear-gradient(90deg, #000 684px, rgba(0, 0, 0, .16) 744px); mask-image: linear-gradient(90deg, #000 684px, rgba(0, 0, 0, .16) 744px); }
   html[data-home-theme="vista"][data-vs-more="l"] #dock#dock { -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .16) 0, #000 60px); mask-image: linear-gradient(90deg, rgba(0, 0, 0, .16) 0, #000 60px); }
   html[data-home-theme="vista"][data-vs-more="lr"] #dock#dock { -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .16) 0, #000 60px, #000 684px, rgba(0, 0, 0, .16) 744px); mask-image: linear-gradient(90deg, rgba(0, 0, 0, .16) 0, #000 60px, #000 684px, rgba(0, 0, 0, .16) 744px); }
-  html[data-home-theme="vista"].vs-nowx #musicCard { width: 744px; }
+  html[data-home-theme="vista"].vs-nodays #musicCard { width: 744px; }
   /* 计时、专注、睡眠：圆环放左边，字在右边，按钮占一整行 */
   html[data-home-theme="vista"] #side .focus-box { display: grid; grid-template-columns: 128px minmax(0, 1fr); grid-template-rows: 1fr auto auto 1fr auto; column-gap: 18px; row-gap: 2px; align-items: center; }
   html[data-home-theme="vista"] #side .f-info { display: contents; text-align: left; }
