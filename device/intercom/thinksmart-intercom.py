@@ -24,7 +24,7 @@ except ValueError:
     pass
 import urllib.parse
 from pathlib import Path
-from thinksmart_display import panel_backlight
+from thinksmart_display import als_lux, panel_backlight
 import contextlib
 import warnings
 with warnings.catch_warnings():
@@ -3974,17 +3974,8 @@ class IntercomServer:
                         if is_auto and mode_d and Path("/var/lib/thinksmart-monitor/display.json").is_file():
                             try:
                                 als_d = json.loads(_read_regular_file(Path("/run/user/1000/thinksmart-als.json"), 4096))
-                                lux_v = als_d.get("lux") if isinstance(als_d, dict) else None
-                                at_v = als_d.get("at") if isinstance(als_d, dict) else None
-                                if (
-                                    type(lux_v) in (int, float)
-                                    and math.isfinite(lux_v)
-                                    and type(at_v) in (int, float)
-                                    and math.isfinite(at_v)
-                                    and 0.0 <= float(lux_v) <= 2000.0
-                                    and -2.0 <= time.time() - float(at_v) <= 15.0
-                                ):
-                                    lux = max(0.0, float(lux_v))
+                                lux = als_lux(als_d, wake=True)
+                                if lux is not None:
                                     curve = ((0.1, 0), (0.35, 25), (1.0, 45), (4.0, 70), (15.0, 100))
                                     pct = float(curve[-1][1])
                                     if lux <= curve[0][0]:

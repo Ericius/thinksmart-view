@@ -186,7 +186,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
     add_tree("admin", DEV_DIR / "admin/web", "/usr/local/share/thinksmart-admin", "root")
 
     # 10. kiosk
-    consumers = {"thinksmart_display.py": ("client", "admin", "monitor", "intercom", "system"), "idle-blanker.py": ("client",)}
+    consumers = {"thinksmart_display.py": ("client", "admin", "monitor", "intercom", "study", "system"), "idle-blanker.py": ("client",)}
     for fn, mode in (
         ("thinksmart-kiosk.py", 0o755),
         ("thinksmart-kiosk-app", 0o755),

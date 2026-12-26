@@ -299,15 +299,58 @@ def automatic_for(hint, mode):
         return False
 
 
-def ambient(path=ALS_PATH):
-    data = read_json(path)
-    if type(data.get('lux')) is bool or type(data.get('at')) is bool:
+# A network time step at boot must not expire a good ALS sample. CLOCK_BOOTTIME
+# is shared by all processes and includes time spent suspended.
+try:
+    _ALS_BOOT_ID = (Path('/proc/sys/kernel/random/boot_id').read_text(encoding='ascii').strip()
+                    if hasattr(time, 'CLOCK_BOOTTIME') else None)
+except (OSError, UnicodeError):
+    _ALS_BOOT_ID = None
+
+
+def _als_boottime():
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def stamp_als_sample(data):
+    if _ALS_BOOT_ID:
+        try:
+            data.update(boot_id=_ALS_BOOT_ID, boottime=_als_boottime())
+        except OSError:
+            pass  # Kernel without CLOCK_BOOTTIME support, keep the legacy record.
+
+
+def als_lux(data, now=None, *, wake=False):
+    """Validate a sensor record, retaining wall time only for legacy samples."""
+    if not isinstance(data, dict):
+        return None
+    lux, at = data.get('lux'), data.get('at')
+    if type(lux) not in (int, float) or type(at) not in (int, float):
         return None
     try:
-        lux, age = float(data['lux']), time.time() - float(data['at'])
-        return lux if math.isfinite(lux) and 0 <= lux <= 2000 and -2 <= age < 15 else None
-    except (KeyError, TypeError, ValueError, OverflowError):
-        return None
+        if not 0 <= lux <= 2000 or not math.isfinite(at):
+            return None
+        if 'boottime' in data or 'boot_id' in data:
+            stamp = data.get('boottime')
+            if (not _ALS_BOOT_ID or data.get('boot_id') != _ALS_BOOT_ID
+                    or type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0):
+                return None
+            age = _als_boottime() - stamp
+            if age < 0:
+                return None
+        else:
+            age = (time.time() if now is None else now) - at
+            if age < -2:
+                return None
+        if age < 15 or (wake and age == 15):
+            return float(lux)
+    except (OSError, OverflowError, TypeError, ValueError):
+        pass
+    return None
+
+
+def ambient(path=ALS_PATH):
+    return als_lux(read_json(path))
 
 
 _ORIG_READ_JSON_CODE = read_json.__code__

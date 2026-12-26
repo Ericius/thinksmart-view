@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -120,6 +121,14 @@ class BacklightTest(unittest.TestCase):
                     self.mode.write_text('{"auto":true,"anchor":50}')
                     self.assertEqual(m.read_wake_brightness(501), idle.lux_to_brightness(2.2))
                     self.assertEqual(m.read_wake_brightness(520), 2256)
+                    with (mock.patch.object(display, '_ALS_BOOT_ID', 'this-boot'),
+                          mock.patch.object(display, '_als_boottime', return_value=52) as clock):
+                        self.light.write_text(json.dumps(dict(lux=2.2, at=500, boot_id='this-boot', boottime=44)))
+                        for corrected in (472, 536):
+                            self.assertEqual(m.read_wake_brightness(corrected), idle.lux_to_brightness(2.2))
+                        clock.return_value = 60
+                        self.assertEqual(m.read_wake_brightness(501), 2256)
+                    self.light.write_text('{"lux":2.2,"at":500}')
                     m.should_wake_night_low = lambda _: True
                     self.assertEqual(m.read_wake_brightness(501), 1400)
 
@@ -146,6 +155,70 @@ class BacklightTest(unittest.TestCase):
             else:
                 self.assertNotIn('raw_lux', val)
 
+    def test_calibrated_sensor_survives_clock_steps_but_not_a_stalled_sensor(self):
+        m = module('system/bin/vcnl4200-proximity-daemon.py')
+        m.ALS_RESULT = self.light
+        sensor = m.ProximitySensor.__new__(m.ProximitySensor)
+        sensor.als_enabled, sensor.last_als = True, None
+        sensor._last_conf_check = time.monotonic()
+        sensor.i2c_get = lambda reg: 0
+        study = module('study/thinksmart-study.py')
+        with (mock.patch.dict(os.environ, STUDY_ALS_PATH=str(self.light)),
+              mock.patch.object(display, '_ALS_BOOT_ID', 'same-boot'),
+              mock.patch.object(display, '_als_boottime', return_value=44.0) as clock,
+              mock.patch.object(time, 'time', return_value=500.0) as wall):
+            m.PANEL_CALIBRATION = None
+            sensor.poll_als(0)
+            self.assertEqual(json.loads(self.light.read_text()), {'lux': 0.0, 'raw': 0, 'at': 500.0})
+            m.PANEL_CALIBRATION = example(2200)
+            sensor.poll_als(0)
+            sample = json.loads(self.light.read_text())
+            self.assertEqual((sample['at'], sample['boottime'], sample['boot_id']), (500, 44, 'same-boot'))
+            self.assertEqual((sample['raw_lux'], sample['lux']), (0, 0))
+            clock.return_value = 52
+            for jump in (0, 19, 28, -28, 3600, -3600):
+                wall.return_value = 508 + jump
+                self.assertTrue(self.screen.snapshot()['sensor_ok'])
+                self.assertEqual(display.ambient(self.light), 0.0)
+                self.assertEqual(study.read_ambient_lux(), 0.0)
+            # A wall clock correction must not revive stale data after a failed read.
+            sensor.i2c_get = lambda reg: None
+            wall.return_value, clock.return_value = 501, 60
+            sensor.poll_als(0)
+            self.assertEqual(json.loads(self.light.read_text()), sample)
+            self.assertFalse(self.screen.snapshot()['sensor_ok'])
+            self.assertIsNone(study.read_ambient_lux())
+            sensor.i2c_get = lambda reg: 20
+            sensor.poll_als(0)
+            self.assertAlmostEqual(display.ambient(self.light), m.PANEL_CALIBRATION.lux(.48))
+            self.assertEqual(study.read_ambient_lux(), round(m.PANEL_CALIBRATION.lux(.48), 2))
+
+    def test_bad_or_cross_boot_metadata_cannot_fall_back_to_recent_wall_time(self):
+        old = {'lux': 1.5, 'at': 100}
+        sample = dict(old, boot_id='current', boottime=50)
+        with (mock.patch.object(display, '_ALS_BOOT_ID', 'current'),
+              mock.patch.object(display, '_als_boottime', return_value=52) as clock):
+            self.assertEqual(display.als_lux(old, 98), 1.5)
+            self.assertIsNone(display.als_lux(old, 97))
+            self.assertIsNone(display.als_lux(old, 115))
+            self.assertEqual(display.als_lux(old, 115, wake=True), 1.5)
+            for bad in (dict(old, boot_id='current'), dict(old, boottime=50),
+                        dict(sample, boot_id='other'), dict(sample, at=float('nan')),
+                        dict(sample, lux=True), dict(sample, lux=2001), dict(sample, lux=-1)):
+                self.assertIsNone(display.als_lux(bad, 101))
+            for bad in (None, True, '50', -1, 52.1, float('nan'), float('inf'), 10**400):
+                self.assertIsNone(display.als_lux(dict(sample, boottime=bad), 101))
+            clock.return_value = 65
+            self.assertIsNone(display.als_lux(sample, 101))
+            self.assertEqual(display.als_lux(sample, 101, wake=True), 1.5)
+            clock.return_value = 65.01
+            self.assertIsNone(display.als_lux(sample, 101, wake=True))
+            clock.side_effect = OSError()
+            self.assertIsNone(display.als_lux(sample, 101))
+            record = dict(old)
+            display.stamp_als_sample(record)
+            self.assertEqual(record, old)
+
     def test_call_and_mirror_use_same_output_without_real_devices(self):
         air = module('system/bin/thinksmart-airplay.py')
         call = module('intercom/thinksmart-intercom.py')
@@ -158,20 +231,24 @@ class BacklightTest(unittest.TestCase):
         air.log = lambda *_: None
         air.Path = call.Path = lambda s: self.tmp / Path(s).name
         self.hint.write_text('{"brightness":50}')
-        self.light.write_text(json.dumps({'lux': 2.3, 'at': time.time()}))
         noon = time.struct_time((2026,1,1,12,0,0,3,1,-1))
-        with mock.patch.object(time, 'localtime', return_value=noon):
+        with (mock.patch.object(time, 'localtime', return_value=noon),
+              mock.patch.object(display, '_ALS_BOOT_ID', 'this-boot'),
+              mock.patch.object(display, '_als_boottime', return_value=52)):
             for mid in (2100, 3400):
                 with mock.patch.object(display, 'PANEL_CALIBRATION', example(mid)):
                     for auto in (False, True):
                         self.mode.write_text(json.dumps({'auto':auto, 'anchor':50}))
                         expected = idle.lux_to_brightness(2.3) if auto else mid
-                        self.raw.write_text('0')
-                        air.set_screen_hold(True)
-                        self.assertEqual(int(self.raw.read_text()), expected)
-                        self.raw.write_text('0')
-                        call.IntercomServer.wake_screen(None)
-                        self.assertEqual(int(self.raw.read_text()), expected)
+                        for sample in (dict(lux=2.3, at=time.time()),
+                                       dict(lux=2.3, at=time.time()-36, boot_id='this-boot', boottime=44)):
+                            self.light.write_text(json.dumps(sample))
+                            self.raw.write_text('0')
+                            air.set_screen_hold(True)
+                            self.assertEqual(int(self.raw.read_text()), expected)
+                            self.raw.write_text('0')
+                            call.IntercomServer.wake_screen(None)
+                            self.assertEqual(int(self.raw.read_text()), expected)
 
     def test_local_configuration_excluded_from_upgrade(self):
         with tempfile.TemporaryDirectory() as tmp:

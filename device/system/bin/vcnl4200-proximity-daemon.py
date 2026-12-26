@@ -17,7 +17,7 @@ import stat
 import threading
 import logging
 from pathlib import Path
-from thinksmart_display import panel_backlight, PANEL_CALIBRATION
+from thinksmart_display import als_lux, panel_backlight, PANEL_CALIBRATION, stamp_als_sample
 
 # Configuration
 I2C_BUS = 0
@@ -153,9 +153,8 @@ def read_wake_brightness(now=None) -> int:
     if is_auto and mode and MODE_PATH.is_file():
         try:
             als_d = json.loads(_read_small_text(ALS_RESULT, 4096))
-            ref_ts = time.time() if now is None else now
-            if isinstance(als_d, dict) and _num(als_d.get("lux")) and _num(als_d.get("at")) and 0.0 <= float(als_d["lux"]) <= 2000.0 and -2.0 <= ref_ts - als_d["at"] <= 15.0:
-                lux = max(0.0, float(als_d["lux"]))
+            lux = als_lux(als_d, now, wake=True)
+            if lux is not None:
                 pct = float(AUTO_CURVE[-1][1])
                 if lux <= AUTO_CURVE[0][0]:
                     pct = float(AUTO_CURVE[0][1])
@@ -370,6 +369,7 @@ class ProximitySensor:
                 return
         data = {'lux': raw_u16 * 0.024, 'raw': raw_u16, 'at': time.time()}
         if PANEL_CALIBRATION is not None:
+            stamp_als_sample(data)
             data['raw_lux'] = data['lux']
             data['lux'] = PANEL_CALIBRATION.lux(data['raw_lux'])
         if ALS_RESULT.is_symlink():

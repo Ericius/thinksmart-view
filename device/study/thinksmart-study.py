@@ -66,9 +66,11 @@ from thinksmart_chat import prepare_chat
 from thinksmart_http import accepts_gzip, etag_matches
 
 try:
-    from thinksmart_display import send_preview as _send_display_preview
+    import thinksmart_display as _display
+    _send_display_preview = _display.send_preview
+    als_lux = getattr(_display, 'als_lux', None)
 except Exception:
-    _send_display_preview = None
+    _send_display_preview = als_lux = None
 for _tz_dir in ('/usr/local/bin', str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
     if os.path.isdir(_tz_dir) and _tz_dir not in sys.path:
         sys.path.append(_tz_dir)
@@ -476,16 +478,17 @@ def read_ambient_lux():
     als_p = Path(os.environ.get('STUDY_ALS_PATH') or str(ALS_PATH))
     try:
         raw = json.loads(_read_regular_text(als_p, 4096))
-        if not isinstance(raw, dict):
+        if als_lux is not None:
+            lux = als_lux(raw)
+            return round(lux, 2) if lux is not None else None
+        # Standalone study service with a legacy display module.
+        if not isinstance(raw, dict) or 'boot_id' in raw or 'boottime' in raw:
             return None
-        lux = raw.get('lux')
-        at = raw.get('at')
-        if type(lux) not in (int, float) or type(at) not in (int, float):
-            return None
-        age = time.time() - float(at)
-        if math.isfinite(lux) and 0.0 <= lux <= 2000.0 and -2.0 <= age < 15.0:
+        lux, at = raw.get('lux'), raw.get('at')
+        if (type(lux) in (int, float) and type(at) in (int, float)
+                and 0 <= lux <= 2000 and -2 <= time.time() - at < 15):
             return round(float(lux), 2)
-    except (OSError, ValueError):
+    except (OSError, ValueError, OverflowError):
         pass
     return None
 

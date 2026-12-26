@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from thinksmart_display import panel_backlight
+from thinksmart_display import als_lux, panel_backlight
 
 ACCEL_DIR = Path('/sys/bus/iio/devices/iio:device0')
 ACCEL_X = ACCEL_DIR / 'in_accel_x_raw'
@@ -178,9 +178,8 @@ def read_wake_brightness(now=None) -> int:
     if is_auto and mode and MODE_PATH.is_file():
         try:
             als_d = json.loads(_read_small_text(ALS_PATH))
-            ref_ts = time.time() if now is None else now
-            if isinstance(als_d, dict) and _num(als_d.get('lux')) and _num(als_d.get('at')) and 0.0 <= float(als_d['lux']) <= 2000.0 and -2.0 <= ref_ts - als_d['at'] <= 15.0:
-                lux = max(0.0, float(als_d['lux']))
+            lux = als_lux(als_d, now, wake=True)
+            if lux is not None:
                 pct = float(AUTO_CURVE[-1][1])
                 if lux <= AUTO_CURVE[0][0]:
                     pct = float(AUTO_CURVE[0][1])
