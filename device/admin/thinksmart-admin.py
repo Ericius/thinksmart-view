@@ -161,6 +161,32 @@ MONITOR_API = os.environ.get('ADMIN_MONITOR_API', 'http://127.0.0.1:8092').rstri
 CLIENT_API = os.environ.get('ADMIN_CLIENT_API', 'http://127.0.0.1:8090').rstrip('/')
 
 
+def _read_ota_version_summary(sys_upd: dict | None = None) -> tuple[str, str]:
+    """Return (system_current, system_available), falling back to GitHub OTA state."""
+    su = sys_upd if isinstance(sys_upd, dict) else {}
+    ota_ver = ''
+    ota_avail = ''
+    with contextlib.suppress(Exception):
+        ota_dir = _ts_ota.ota_state_dir() if _ts_ota is not None else _env_path('THINKSMART_OTA_STATE_DIR', '/var/lib/thinksmart-ota')
+        if (ota_dir / 'installed.json').is_file():
+            ota_inst = _ts_ota.load_installed_version(ota_dir) if _ts_ota is not None else read_json(ota_dir / 'installed.json', {})
+            ota_st = _ts_ota.load_ota_state(ota_dir) if _ts_ota is not None else read_json(ota_dir / 'state.json', {})
+            if isinstance(ota_inst, dict):
+                ota_ver = str(ota_inst.get('version') or '').strip()
+                raw_chk = ota_st.get('check') if isinstance(ota_st, dict) else None
+                if isinstance(raw_chk, dict) and (
+                    str(raw_chk.get('local_commit') or '').lower(),
+                    str(raw_chk.get('local_version') or ''),
+                ) == (
+                    str(ota_inst.get('commit') or '').lower(),
+                    ota_ver,
+                ) and raw_chk.get('available'):
+                    ota_avail = str(raw_chk.get('version') or raw_chk.get('short') or 'new').strip()
+    sys_cur = str(su.get('current') or '').strip() or ota_ver
+    sys_avail = (str(su.get('available') or '').strip() if su.get('available') else '') or ota_avail
+    return sys_cur, sys_avail
+
+
 def _display_api_base() -> str:
     if _ts_plugins is not None:
         with contextlib.suppress(Exception):
@@ -6140,6 +6166,7 @@ class Admin:
                 upd_raw = {}
             sys_upd = upd_raw.get('system') if isinstance(upd_raw.get('system'), dict) else {}
             upd_job = upd_raw.get('job') if isinstance(upd_raw.get('job'), dict) else {}
+            sys_cur, sys_avail = _read_ota_version_summary(sys_upd)
             hub_ovr_st = read_json(Path('/run/user/1000/xiaozhi-hub-overrides.json'), {})
             br_st = read_json(Path('/run/user/1000/qqmusic-bridge.json'), {})
             update_out = {
@@ -6149,8 +6176,8 @@ class Admin:
                 'native_bridge_ok': bool(isinstance(br_st, dict) and br_st.get('audio_hook') and br_st.get('voice_tools')),
                 'client_current': str(upd_raw.get('current') or ''),
                 'client_available': str(upd_raw.get('available') or '') if upd_raw.get('available') else '',
-                'system_current': str(sys_upd.get('current') or ''),
-                'system_available': str(sys_upd.get('available') or '') if sys_upd.get('available') else '',
+                'system_current': sys_cur,
+                'system_available': sys_avail,
                 'checked': int(upd_raw.get('checked') or 0) if isinstance(upd_raw.get('checked'), (int, float)) else 0,
                 'check_error': str(upd_raw.get('check_error') or ''),
                 'job_state': str(upd_job.get('state') or ''),

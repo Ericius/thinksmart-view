@@ -6333,7 +6333,9 @@ function cfgRowValue(id) {
     case 'screen': return [dv.brightness != null ? `亮度 ${dv.brightness}% · 音量 ${dv.volume != null ? dv.volume : '—'}%` : ''];
     case 'update': {
       const o = _otaData || {}, up = dv.update || {};
-      return o.update_available || up.client_available || up.system_available ? ['有新版', true] : [up.client_current ? 'v' + cfgVer(up.client_current) : ''];
+      const hasNew = !!(o.check ? o.check.available : (o.update_available || up.system_available || up.client_available));
+      const ver = cfgVer((o.installed && o.installed.version) || up.system_current || up.client_current);
+      return hasNew ? ['有新版', true] : [ver ? 'v' + ver : ''];
     }
     case 'maintain': { const st = dv.sys_stats || {}; return (st.storage || {}).low_space ? ['空间不够', true] : [st.disk_total ? `剩 ${fmtSize(st.disk_free)}` : '']; }
     case 'account': return [ex.password_on ? '要密码' : '没设密码'];
@@ -12946,6 +12948,7 @@ function renderOta(d) {
       bkBox.appendChild(row);
     }
   }
+  renderCfgList();
   scheduleOtaPoll();
 }
 let _otaReqBusy = false;
