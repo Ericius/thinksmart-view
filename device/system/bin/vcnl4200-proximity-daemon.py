@@ -17,7 +17,7 @@ import stat
 import threading
 import logging
 from pathlib import Path
-from thinksmart_display import als_lux, panel_backlight, PANEL_CALIBRATION, stamp_als_sample
+from thinksmart_display import als_lux, hint_brightness, panel_backlight, PANEL_CALIBRATION, stamp_als_sample
 
 # Configuration
 I2C_BUS = 0
@@ -144,8 +144,8 @@ def read_wake_brightness(now=None) -> int:
             mode = m
     except Exception:
         pass
-    b = hint.get("brightness")
-    valid_b = type(b) in (int, float) and math.isfinite(b) and 0 <= b <= 100
+    b = hint_brightness(hint)
+    valid_b = b is not None
     anchor_b = b if valid_b else 100
     anchor = mode.get("anchor")
     is_auto = mode.get("auto") is True and type(anchor) in (int, float) and anchor == anchor_b

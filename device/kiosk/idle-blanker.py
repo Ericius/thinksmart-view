@@ -27,7 +27,9 @@ import json
 import statistics
 import socket
 from pathlib import Path
-from thinksmart_display import MODE_PATH, PREVIEW_SOCKET, automatic_for, read_json, ambient, BrightnessPreview, in_idle_window, valid_idle_window, panel_backlight
+from thinksmart_display import (MODE_PATH, PREVIEW_SOCKET, automatic_for, read_json, ambient,
+                                BrightnessPreview, in_idle_window, valid_idle_window, panel_backlight,
+                                hint_brightness, panel_percent, PANEL_CALIBRATION)
 
 IDLE_TIMEOUT     = 1800     # seconds before blanking
 POLL_INTERVAL    = 0.2      # a wake word must light the screen before the chime ends
@@ -844,7 +846,14 @@ def _run_loop(fds, preview=None):
     ui_hold       = False          # UI focus/CoWrite/QR hold: prevent idle auto-saver/auto-blank
     dim           = False          # the voice client's sleep hours
     preview_level = None
-    client_level  = 100
+    # The client publishes its first hint several seconds after this service starts.
+    # Do not overwrite the level already restored by display-guard in the meantime.
+    client_level = hint_brightness(init_hint)
+    if client_level is None:
+        if PANEL_CALIBRATION is not None and cur_init_bl is not None and MANUAL_MIN <= cur_init_bl <= MAX_BRIGHTNESS:
+            client_level = panel_percent(cur_init_bl)
+        else:
+            client_level = 100
     manual        = None           # the user's backlight level (hint "brightness"), None: auto
     idle_timeout  = IDLE_TIMEOUT   # the user's screen-off (hint "idle"), 0: never
     timeout       = IDLE_TIMEOUT   # shortened after a conversation, back to normal on touch
@@ -1184,8 +1193,8 @@ def _run_loop(fds, preview=None):
         longer_delay = False
         if hint is not None:
             hint_by, ui_by = (str(hint.get(k) or "")[:24] for k in ("why", "ui_why"))
-            b = hint.get("brightness", 100)
-            client_level = b if (not isinstance(b, bool) and isinstance(b, (int, float)) and math.isfinite(b) and 0 <= b <= 100) else 100
+            b = hint_brightness(hint, client_level)
+            client_level = b if b is not None else 100
             new_dim = bool(hint.get("dim"))
             new_manual = (manual_brightness(preview_level) if preview_level is not None else
                           None if automatic_for({'brightness': client_level}, mode_data) else manual_brightness(client_level))

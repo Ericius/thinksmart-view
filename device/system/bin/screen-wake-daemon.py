@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from thinksmart_display import als_lux, panel_backlight
+from thinksmart_display import als_lux, hint_brightness, panel_backlight
 
 ACCEL_DIR = Path('/sys/bus/iio/devices/iio:device0')
 ACCEL_X = ACCEL_DIR / 'in_accel_x_raw'
@@ -169,8 +169,8 @@ def read_wake_brightness(now=None) -> int:
             mode = m
     except Exception:
         pass
-    b = hint.get('brightness')
-    valid_b = type(b) in (int, float) and math.isfinite(b) and 0 <= b <= 100
+    b = hint_brightness(hint)
+    valid_b = b is not None
     anchor_b = b if valid_b else 100
     anchor = mode.get('anchor')
     is_auto = mode.get('auto') is True and type(anchor) in (int, float) and anchor == anchor_b

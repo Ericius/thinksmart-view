@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from thinksmart_display import als_lux, panel_backlight
+from thinksmart_display import als_lux, hint_brightness, panel_backlight
 
 MY_UID = os.getuid()
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{MY_UID}")
@@ -301,8 +301,8 @@ def set_screen_hold(hold: bool, require_mirror: bool = False) -> None:
                                     mode_d = m
                             except Exception:
                                 pass
-                            b = data.get("brightness")
-                            valid_b = type(b) in (int, float) and math.isfinite(b) and 0 <= b <= 100
+                            b = hint_brightness(data)
+                            valid_b = b is not None
                             anchor = mode_d.get("anchor")
                             anchor_b = b if valid_b else 100
                             is_auto = mode_d.get("auto") is True and type(anchor) in (int, float) and math.isfinite(anchor) and anchor == anchor_b

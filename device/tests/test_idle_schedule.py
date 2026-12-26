@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / 'kiosk'))
 import test_r45_screensaver_antigravity_20261210 as rig
+import thinksmart_display as display
 from thinksmart_display import (idle_window, in_idle_window, normalize_screen_off,
                                 normalize_screensaver, stored_rule)
 
@@ -128,6 +129,34 @@ class DeviceLoop(unittest.TestCase):
             self.transitions, self.pauses, self.snapshots = changes, pauses, record
             self.final_state = json.loads(path.read_text())
             return [r[0] for r in record]
+
+    def test_calibrated_boot_before_client_publishes_any_brightness(self):
+        for middle, level in ((1940, 50), (3420, 50), (2300, 0), (2800, 73)):
+            profile = display.PanelCalibration(middle, [[0, 0], [1, 1]])
+            initial = profile.backlight(level)
+            with (self.subTest(mid=middle, level=level), tempfile.TemporaryDirectory() as tmp,
+                  mock.patch.object(display, 'PANEL_CALIBRATION', profile),
+                  mock.patch.object(display, 'CLIENT_CONFIG_PATH', Path(tmp) / 'config.json')):
+                display.CLIENT_CONFIG_PATH.write_text(json.dumps({'brightness': level}))
+                m, bl = rig._isolated_blanker(Path(tmp), init_bl=initial)
+                m.USER_BRIGHTNESS_PATH.unlink()
+                trace = []
+
+                def event(_m, _bl):
+                    trace.append(_bl[0])
+                    if len(trace) == 2:
+                        _m.HINT_PATH.write_text('{"hold":false}')
+                    if len(trace) == 4:
+                        _m.HINT_PATH.write_text(json.dumps({'brightness': level}))
+                    if len(trace) == 5:
+                        _m.HINT_PATH.write_text('{"brightness":27}')
+                    return False
+
+                wall = time.mktime((2026, 12, 21, 16, 0, 0, 0, 0, -1))
+                steps = [(wall + dt, 31 + dt, event) for dt in (0, 3, 7, 12, 16, 17)]
+                with mock.patch.object(m, 'notify_screen_phase', return_value=True):
+                    rig._drive(m, bl, wall, 31, steps)
+                self.assertEqual(trace, [initial] * 5 + [profile.backlight(27)])
 
     def test_saver_never_adds_to_off_delay(self):
         seq = self.simulate((13, 0), [0, 119, 120, 179, 180, 181, 240], idle_window=None)

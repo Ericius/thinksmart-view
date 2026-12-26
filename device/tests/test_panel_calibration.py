@@ -87,6 +87,61 @@ class BacklightTest(unittest.TestCase):
         config.chmod(0o666)
         self.assertIsNone(load())
 
+    def test_boot_guard_uses_saved_level_and_individual_curve(self):
+        config = self.tmp / 'config.json'
+        backlight = self.tmp / 'backlights/backlight/brightness'
+        backlight.parent.mkdir(parents=True)
+        backlight.write_text('2800')
+        with (mock.patch.object(display, 'CLIENT_CONFIG_PATH', config),
+              mock.patch.object(display, 'BACKLIGHT_PATH', backlight),
+              mock.patch.object(display, 'MODE_PATH', self.mode)):
+            for mid in (None, 1940, 3420):
+                with mock.patch.object(display, 'PANEL_CALIBRATION', example(mid) if mid else None):
+                    for level in (0, 17, 50, 76, 100):
+                        config.write_text(json.dumps({'brightness': level}))
+                        display.initialize_backlight()
+                        self.assertEqual(int(backlight.read_text()), display.panel_backlight(level))
+                        self.assertEqual(display.hint_brightness({}), level if mid else None)
+                    config.write_text('{"brightness":50}')
+                    self.mode.write_text('{"auto":true,"anchor":50}')
+                    display.initialize_backlight()
+                    self.assertEqual(int(backlight.read_text()), 1600)
+                    self.mode.write_text('{"auto":true,"anchor":20}')
+                    display.initialize_backlight()
+                    self.assertEqual(int(backlight.read_text()), display.panel_backlight(50))
+                    self.mode.unlink()
+            for bad in ('', 'null', 'true', '-1', '101', '"44"', 'NaN'):
+                config.write_text('{"brightness":' + bad + '}')
+                backlight.write_text('2534')
+                display.initialize_backlight()
+                self.assertEqual(int(backlight.read_text()), 2534)
+            backlight.write_text('0')
+            display.initialize_backlight()
+            self.assertEqual(int(backlight.read_text()), 2000)
+        if REPO:
+            unit = (DEVICE / 'configs/systemd-system/display-guard.service').read_text()
+            self.assertIn('initialize_backlight()', unit)
+            self.assertIn('Before=amber-display-fix.service', unit)
+
+    def test_wake_before_client_starts_and_later_hint_wins(self):
+        config = self.tmp / 'config.json'
+        config.write_text('{"brightness":37}')
+        with (mock.patch.object(display, 'CLIENT_CONFIG_PATH', config),
+              mock.patch.object(display, 'PANEL_CALIBRATION', example(3400))):
+            for file, attr in [('screen-wake-daemon.py','ALS_PATH'), ('vcnl4200-proximity-daemon.py','ALS_RESULT')]:
+                m = module('system/bin/' + file)
+                m.HINT_PATH, m.MODE_PATH = self.hint, self.mode
+                setattr(m, attr, self.light)
+                m.should_wake_night_low = lambda _: False
+                self.hint.unlink(missing_ok=True)
+                self.assertEqual(m.read_wake_brightness(501), display.panel_backlight(37))
+                self.hint.write_text('{"brightness":0}')
+                self.assertEqual(m.read_wake_brightness(501), 1400)
+                self.hint.write_text('{"brightness":65}')
+                self.assertEqual(m.read_wake_brightness(501), display.panel_backlight(65))
+                m.should_wake_night_low = lambda _: True
+                self.assertEqual(m.read_wake_brightness(501), 1400)
+
     def test_saved_level_saver_auto_freeze_and_power_off(self):
         with mock.patch.object(display, 'PANEL_CALIBRATION', example(2000)):
             self.hint.write_text('{"brightness":31}')

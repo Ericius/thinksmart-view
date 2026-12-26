@@ -10,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 
+CLIENT_CONFIG_PATH = Path('/home/ubuntu/.config/thinksmart-client/config.json')
 MODE_PATH = Path('/var/lib/thinksmart-monitor/display.json')
 HINT_PATH = Path('/run/user/1000/thinksmart-screen.json')
 ALS_PATH = Path('/run/user/1000/thinksmart-als.json')
@@ -299,6 +300,44 @@ def automatic_for(hint, mode):
         return False
 
 
+def _saved_brightness():
+    level = read_json(CLIENT_CONFIG_PATH).get('brightness')
+    if type(level) in (int, float) and 0 <= level <= 100:
+        return int(level)  # Match the client's normalization, including an explicit 0%.
+    return None
+
+
+def hint_brightness(hint, previous=None):
+    """Bridge the gap before the first client hint on a locally calibrated panel."""
+    level = hint.get('brightness')
+    if type(level) in (int, float) and 0 <= level <= 100:
+        return level
+    if PANEL_CALIBRATION is not None:
+        return previous if previous is not None else _saved_brightness()
+    return None
+
+
+def initialize_backlight():
+    """Apply the same mapping as the running blanker before the panel comes up."""
+    level = _saved_brightness()
+    mode = read_json(MODE_PATH)
+    if automatic_for({'brightness': level if level is not None else 100}, mode):
+        target = 1600  # Keep the existing conservative start until the ALS is ready.
+    elif level is not None:
+        target = panel_backlight(level)
+    else:
+        target = None
+    for path in BACKLIGHT_PATH.parent.parent.glob('*/brightness'):
+        if not path.is_file() or path.is_symlink():
+            continue
+        if target is not None:
+            path.write_text(f'{target}\n')
+        else:
+            current = path.read_text().strip()
+            if current.isdigit() and int(current) <= 10:
+                path.write_text('2000\n')
+
+
 # A network time step at boot must not expire a good ALS sample. CLOCK_BOOTTIME
 # is shared by all processes and includes time spent suspended.
 try:
@@ -393,6 +432,10 @@ class DisplayControl:
             if self._snap_memo[1] is not None and now_m - self._snap_memo[0] < 0.35:
                 return dict(self._snap_memo[1]), dict(self._snap_memo[2])
         hint, mode = read_json(self.hint), read_json(self.mode)
+        if self._is_prod_paths and PANEL_CALIBRATION is not None and 'brightness' not in hint:
+            saved = _saved_brightness()
+            if saved is not None:
+                hint = dict(hint, brightness=saved)
         b = hint.get('brightness', 100)
         fallback = round(max(0, min(100, b))) if type(b) in (int, float) and math.isfinite(b) else 100
         is_auto = automatic_for(hint, mode)
