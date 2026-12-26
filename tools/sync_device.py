@@ -87,6 +87,9 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
     def add_file(mod: str, lp: Path, rp: str, owner: str = "root", mode: int = 0o644, *, required_by=()):
         if selected_modules and mod not in selected_modules and not any(m in selected_modules for m in required_by):
             return
+        if (rp == "/etc/thinksmart-display" or rp.startswith("/etc/thinksmart-display/")
+                or (rp.startswith("/etc/systemd/system/thinksmart-kiosk.service.d/zz-view-tone-") and rp.endswith(".conf"))):
+            return
         if _is_junk(lp):
             return
         if lp.is_file():
@@ -183,7 +186,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
     add_tree("admin", DEV_DIR / "admin/web", "/usr/local/share/thinksmart-admin", "root")
 
     # 10. kiosk
-    consumers = {"thinksmart_display.py": ("client", "admin"), "idle-blanker.py": ("client",)}
+    consumers = {"thinksmart_display.py": ("client", "admin", "monitor", "intercom", "system"), "idle-blanker.py": ("client",)}
     for fn, mode in (
         ("thinksmart-kiosk.py", 0o755),
         ("thinksmart-kiosk-app", 0o755),
@@ -1311,12 +1314,12 @@ need_wake_restart = any(
     for m in MANIFEST
 )
 need_prox_restart = any(
-    m['remote_path'] == '/usr/local/bin/vcnl4200-proximity-daemon.py'
+    m['remote_path'] in ('/usr/local/bin/vcnl4200-proximity-daemon.py', '/usr/local/bin/thinksmart_display.py')
     or m['remote_path'].endswith('/vcnl4200-proximity-daemon.service')
     for m in MANIFEST
 )
 need_airplay_restart = any(
-    m['remote_path'] in ('/usr/local/bin/thinksmart-airplay.py', '/usr/local/sbin/thinksmart-airplay-tune')
+    m['remote_path'] in ('/usr/local/bin/thinksmart-airplay.py', '/usr/local/sbin/thinksmart-airplay-tune', '/usr/local/bin/thinksmart_display.py')
     or m['remote_path'].endswith('/thinksmart-airplay.service')
     for m in MANIFEST
 )
@@ -1384,7 +1387,7 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_muse_family.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_muse_library.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_pdf_vendor.zip': {{'client'}},
-    '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor', 'admin'}},
+    '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor', 'admin', 'intercom'}},
     '/usr/local/bin/thinksmart_study_local.py': {{'study'}},
     '/usr/local/bin/thinksmart_market.py': {{'home'}},
     '/usr/local/bin/thinksmart_kuma.py': {{'admin', 'monitor'}},

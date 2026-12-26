@@ -27,7 +27,7 @@ import json
 import statistics
 import socket
 from pathlib import Path
-from thinksmart_display import MODE_PATH, PREVIEW_SOCKET, automatic_for, read_json, ambient, BrightnessPreview, in_idle_window, valid_idle_window
+from thinksmart_display import MODE_PATH, PREVIEW_SOCKET, automatic_for, read_json, ambient, BrightnessPreview, in_idle_window, valid_idle_window, panel_backlight
 
 IDLE_TIMEOUT     = 1800     # seconds before blanking
 POLL_INTERVAL    = 0.2      # a wake word must light the screen before the chime ends
@@ -485,7 +485,7 @@ def manual_brightness(percent):
     """The user's 0-100 as a backlight level, or None (automatic) for anything else."""
     if isinstance(percent, bool) or not isinstance(percent, (int, float)) or not math.isfinite(percent):
         return None
-    return MANUAL_MIN + round((MAX_BRIGHTNESS - MANUAL_MIN) * max(0, min(100, percent)) / 100)
+    return panel_backlight(percent)
 
 
 def read_als():

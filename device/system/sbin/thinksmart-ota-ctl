@@ -113,8 +113,8 @@ def _is_mnt_path(path: str) -> bool:
 AUX_RESTARTS = (
     ('user', 'idle-blanker.service', ('/usr/local/bin/idle-blanker.py', '/usr/local/bin/thinksmart_display.py')),
     ('sys', 'screen-wake.service', ('/usr/local/bin/screen-wake-daemon.py', '/usr/local/bin/thinksmart_display.py')),
-    ('user', 'vcnl4200-proximity-daemon.service', ('/usr/local/bin/vcnl4200-proximity-daemon.py',)),
-    ('user', 'thinksmart-airplay.service', ('/usr/local/bin/thinksmart-airplay.py', '/usr/local/sbin/thinksmart-airplay-tune')),
+    ('user', 'vcnl4200-proximity-daemon.service', ('/usr/local/bin/vcnl4200-proximity-daemon.py', '/usr/local/bin/thinksmart_display.py')),
+    ('user', 'thinksmart-airplay.service', ('/usr/local/bin/thinksmart-airplay.py', '/usr/local/sbin/thinksmart-airplay-tune', '/usr/local/bin/thinksmart_display.py')),
     ('sys', 'thinksmart-gpu-watchdog.service', ('/usr/local/bin/gpu-watchdog.py',)),
     ('sys', 'thinksmart-usb-watchdog.service', ('/usr/local/sbin/thinksmart-usb-watchdog',)),
     ('sys', 'musegadget.service', (
@@ -1057,7 +1057,7 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_muse_library.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_muse_inbox.py': {'client'},
     '/usr/local/bin/thinksmart_pdf_vendor.zip': {'client'},
-    '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor', 'admin'},
+    '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor', 'admin', 'intercom'},
     '/usr/local/bin/thinksmart_study_local.py': {'study'},
     '/usr/local/bin/thinksmart_kuma.py': {'admin', 'monitor'},
     '/usr/local/bin/thinksmart_market.py': {'home'},

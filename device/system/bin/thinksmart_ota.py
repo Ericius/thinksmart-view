@@ -72,6 +72,7 @@ _PROTECTED_EXACT_PATHS = frozenset({
 })
 _PROTECTED_PREFIXES = (
     '/etc/thinksmart-intercom/',
+    '/etc/thinksmart-display/',
     '/etc/mihomo/',
     '/var/lib/thinksmart-',
     '/var/lib/musegadget/',
@@ -109,6 +110,8 @@ def backup_sort_key(path: Path) -> tuple[str, int]:
 def is_protected_user_path(remote_path: str) -> bool:
     """Return True if remote_path points to live user configuration, credentials, or mutable state."""
     rp = posixpath.normpath('/' + str(remote_path or '').lstrip('/'))
+    if rp.startswith('/etc/systemd/system/thinksmart-kiosk.service.d/zz-view-tone-') and rp.endswith('.conf'):
+        return True
     if rp in _PROTECTED_EXACT_PATHS:
         return True
     for pfx in _PROTECTED_PREFIXES:

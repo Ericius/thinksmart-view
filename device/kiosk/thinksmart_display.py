@@ -202,6 +202,92 @@ def read_json(path):
         return {}
 
 
+# Factory brightness stays linear unless this particular display was calibrated locally.
+CALIBRATION_PATH = Path('/etc/thinksmart-display/calibration.json')
+
+
+class PanelCalibration:
+    """Monotone backlight mapping and relative sensor correction for one physical unit."""
+    def __init__(self, middle, sensor):
+        if type(middle) is not int or not MINIMUM + 50 <= middle <= MAXIMUM - 50:
+            raise ValueError('invalid backlight midpoint')
+        if not isinstance(sensor, list) or not 2 <= len(sensor) <= 8:
+            raise ValueError('invalid light sensor points')
+        points = []
+        for pair in sensor:
+            if not isinstance(pair, list) or len(pair) != 2 or not all(
+                    type(v) in (int, float) and 0 <= v <= 2000 for v in pair):
+                raise ValueError('invalid light sensor point')
+            x, y = pair
+            if not points:
+                if x != 0 or y != 0:
+                    raise ValueError('light correction must start at zero')
+            else:
+                x0, y0 = points[-1]
+                if x <= x0 or not 0.25 <= (y - y0) / (x - x0) <= 4:
+                    raise ValueError('invalid light sensor slope')
+            points.append((x, y))
+        self.middle = middle
+        self.sensor = tuple(points)
+
+    def backlight(self, percent):
+        level = min(100, max(0, percent))
+        if level <= 50:
+            return round(MINIMUM + (self.middle - MINIMUM) * level / 50)
+        return round(self.middle + (MAXIMUM - self.middle) * (level - 50) / 50)
+
+    def percent(self, raw):
+        raw = min(MAXIMUM, max(MINIMUM, raw))
+        if raw <= self.middle:
+            return round(50 * (raw - MINIMUM) / (self.middle - MINIMUM))
+        return round(50 + 50 * (raw - self.middle) / (MAXIMUM - self.middle))
+
+    def lux(self, raw_lux):
+        # Above the last measured point keep its gain. Never extrapolate a dark offset.
+        for (x0, y0), (x1, y1) in zip(self.sensor, self.sensor[1:]):
+            if raw_lux <= x1:
+                return max(0.0, y0 + (raw_lux - x0) * (y1 - y0) / (x1 - x0))
+        x, y = self.sensor[-1]
+        return min(2000.0, raw_lux * y / x)
+
+
+def load_panel_calibration(path=CALIBRATION_PATH, hardware=Path('/etc/thinksmart-hardware.json'),
+                           machine_id=Path('/etc/machine-id')):
+    """Ignore missing, untrusted, malformed or transplanted calibration data."""
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            return None
+        data = read_json(path)
+        if (type(data.get('version')) is not int or data['version'] != 1
+                or read_json(hardware).get('model') != 'sd-x501f'):
+            return None
+        import hashlib
+        identity = machine_id.read_text(encoding='ascii').strip()
+        if not re.fullmatch('[0-9a-f]{32}', identity):
+            return None
+        if hashlib.sha256(identity.encode('ascii')).hexdigest() != data.get('machine_sha256'):
+            return None
+        return PanelCalibration(data.get('midpoint'), data.get('sensor'))
+    except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+        return None
+
+
+PANEL_CALIBRATION = load_panel_calibration()
+
+
+def panel_backlight(percent):
+    if PANEL_CALIBRATION is not None:
+        return PANEL_CALIBRATION.backlight(percent)
+    return MINIMUM + round((MAXIMUM - MINIMUM) * max(0, min(100, percent)) / 100)
+
+
+def panel_percent(raw):
+    if PANEL_CALIBRATION is not None:
+        return PANEL_CALIBRATION.percent(raw)
+    return round(max(0, min(100, (raw - MINIMUM) * 100 / (MAXIMUM - MINIMUM))))
+
+
 def automatic_for(hint, mode):
     # A subsequent voice/original-settings change takes priority over automatic mode.
     level = hint.get('brightness', 100)
@@ -281,11 +367,11 @@ class DisplayControl:
                                 ub_val = ub_raw
                         except (OSError, ValueError):
                             pass
-                        level = round(max(0, min(100, (ub_val - MINIMUM) * 100 / (MAXIMUM - MINIMUM)))) if ub_val is not None else fallback
+                        level = panel_percent(ub_val) if ub_val is not None else fallback
                     else:
                         level = fallback
                 else:
-                    level = round(max(0, min(100, (raw - MINIMUM) * 100 / (MAXIMUM - MINIMUM))))
+                    level = panel_percent(raw)
             else:
                 level = fallback
         except (OSError, ValueError):

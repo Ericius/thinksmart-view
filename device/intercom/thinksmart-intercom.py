@@ -24,6 +24,7 @@ except ValueError:
     pass
 import urllib.parse
 from pathlib import Path
+from thinksmart_display import panel_backlight
 import contextlib
 import warnings
 with warnings.catch_warnings():
@@ -3994,11 +3995,11 @@ class IntercomServer:
                                                 t = (math.log10(lux) - math.log10(x0[0])) / (math.log10(x1[0]) - math.log10(x0[0]))
                                                 pct = x0[1] + (x1[1] - x0[1]) * t
                                                 break
-                                    target_bl = 1400 + round((4095 - 1400) * max(0.0, min(100.0, pct)) / 100.0)
+                                    target_bl = panel_backlight(pct)
                             except Exception:
                                 pass
                         if not is_auto and valid_b:
-                            target_bl = 1400 + round((4095 - 1400) * max(0, min(100, b)) / 100)
+                            target_bl = panel_backlight(b)
                         if target_bl is None:
                             target_bl = 1600 if is_auto else 2000
                             for ub_path in (Path("/run/user/1000/user_brightness"), Path("/tmp/user_brightness")):

@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from thinksmart_display import panel_backlight
 
 ACCEL_DIR = Path('/sys/bus/iio/devices/iio:device0')
 ACCEL_X = ACCEL_DIR / 'in_accel_x_raw'
@@ -189,11 +190,11 @@ def read_wake_brightness(now=None) -> int:
                             t = (math.log10(lux) - math.log10(x0[0])) / (math.log10(x1[0]) - math.log10(x0[0]))
                             pct = x0[1] + (x1[1] - x0[1]) * t
                             break
-                val = 1400 + round((MAX_BRIGHTNESS - 1400) * max(0.0, min(100.0, pct)) / 100.0)
+                val = panel_backlight(pct)
         except Exception:
             pass
     if not is_auto and valid_b:
-        val = 1400 + round((MAX_BRIGHTNESS - 1400) * max(0, min(100, b)) / 100)
+        val = panel_backlight(b)
     if val is None:
         for p in (USER_BRIGHTNESS_PATH, LEGACY_USER_BRIGHTNESS_PATH):
             try:

@@ -643,7 +643,7 @@ class OtaDeepAuditTests(unittest.TestCase):
         ctl = _load_mod('ts_ota_ctl_r39', SYS_SBIN / 'thinksmart-ota-ctl')
 
         # 1. Shared lib mods includes display dependents
-        self.assertEqual(ctl._SHARED_LIB_MODS['/usr/local/bin/thinksmart_display.py'], {'client', 'home', 'study', 'monitor'})
+        self.assertEqual(ctl._SHARED_LIB_MODS['/usr/local/bin/thinksmart_display.py'], {'client', 'home', 'study', 'monitor', 'admin', 'intercom'})
 
         # 2. _is_job_unit_active checks auto unit too
         with mock.patch.object(ctl, '_run_cmd', side_effect=[(0, 'inactive', ''), (0, 'active', '')]):

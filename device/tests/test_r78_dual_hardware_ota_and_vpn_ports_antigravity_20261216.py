@@ -136,6 +136,12 @@ class DualHardwareOtaTests(unittest.TestCase):
             hw_p.parent.mkdir(parents=True, exist_ok=True)
             hw_payload = json.dumps({'model': 'sd-x501f', 'panel': 'jd9365', 'amp': 'tas5805m'})
             hw_p.write_text(hw_payload, encoding='utf-8')
+            personal = ('etc/thinksmart-display/calibration.json', 'etc/thinksmart-display/panel/warm.icc',
+                        'etc/systemd/system/thinksmart-kiosk.service.d/zz-view-tone-example.conf')
+            for path in personal:
+                f = root / path
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(b'local device data')
             stale_pw = root / 'home' / 'ubuntu' / '.config' / 'pipewire' / 'pipewire.conf.d' / '20-hifi-audio.conf'
             stale_pw.parent.mkdir(parents=True, exist_ok=True)
             stale_pw.write_text('stream.properties = { resample.quality = 4 }\n', encoding='utf-8')
@@ -162,6 +168,8 @@ class DualHardwareOtaTests(unittest.TestCase):
             self.assertFalse(res.get('rolled_back'))
             # Hardware identity file untouched
             self.assertEqual(hw_p.read_text(encoding='utf-8'), hw_payload)
+            for path in personal:
+                self.assertEqual((root / path).read_bytes(), b'local device data')
             # 10-inch PipeWire Hi-Fi config and DSP tuning binary installed (via canonical /usr/lib/firmware, also visible via /lib/firmware)
             self.assertIn('resample.quality = 10', stale_pw.read_text(encoding='utf-8'))
             self.assertTrue((root / 'usr' / 'lib' / 'firmware' / 'tas5805m_dsp_lenovo_sdx501f.bin').is_file())
