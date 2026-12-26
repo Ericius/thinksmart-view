@@ -57,6 +57,14 @@ Healthy amp while a stream is open: `0x37=0x09` (48 kHz), `0x38=0x20` (32×fs), 
 
 Failure seen at the boot of 2026-12-18: the driver switched the amp to PLAY before the I2S clock was stable. It logged `fs=0x00 … pstate=0x01 flt=01/00/00` (sleep, channel fault latched) and the speakers stayed silent, although PipeWire and the PCM were running. Applying the profile again with the stream running brought back the healthy values above. Race in the image: `pmos-audio-route.service` (8" route) and `alsa-restore.service` (saved 10" route) both run at boot, and whichever runs last wins.
 
+### Keeping a calibrated 10.1-inch unit across updates
+
+SD-X501F devices use the release's audio defaults unless a local administrator opts a specific machine into preservation. The root-owned record `/etc/thinksmart-display/preserve-av.json` and its parent must not be writable by group or others. The record contains version 1, `model` matching `sd-x501f`, `preserve` set to true, `machine_sha256` for the stripped machine ID, and a `sha256` map of absolute paths to the approved digests. A null digest for the panel option records its intended absence. Keep this file and the backups off Git.
+
+The list in `thinksmart_ota._AV_PATHS` restricts the map to the amplifier firmware, the selected PipeWire and WirePlumber settings and the panel driver option. Paths are selected by name. Digests provide a reference for verification. The installer, local sync and OTA skip those entries, including the firmware's usrmerge alias. Rollback and interrupted updates use the destination's current selection even for earlier snapshots. Application code can still be upgraded. When changing the calibration APIs or the Weston session format, update the compatibility check and test both layouts before releasing.
+
+To resume package defaults, keep the device backup and move the preservation record out of the active location before the next install. This does not change the current volume, brightness, individual display curve or ICC. Reimaging the storage needs a separate restore. Never copy a calibration between panels.
+
 ### Microphones and the mic mute switch (both models)
 
 The microphones are the same on both screens: two DMICs on the on-board codec (DMIC1 → DEC1, DMIC2 → DEC2). `thinksmart-mic` reads them from `hw:cd18781y,1`. The 10.1" needs no microphone route of its own.

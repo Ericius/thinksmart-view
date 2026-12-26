@@ -1316,12 +1316,16 @@ def _backup_metadata(backup_dir: Path) -> dict:
 def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True, older=()) -> tuple[dict, set[str], list[str]]:
     # Newest first. The oldest preimage for a given path is its final rollback value.
     restore_items = {}
+    local_av = ota.local_av_paths(root_prefix)
     for backup in (backup_dir, *older):
         meta = _backup_metadata(backup)
         for item in meta['items']:
             rp = item.get('remote_path') if isinstance(item, dict) else None
             if not isinstance(rp, str) or not rp.startswith('/') or '..' in PurePosixPath(rp).parts or str(PurePosixPath(rp)) != rp:
                 raise _InvalidRecoveryData('回滚快照路径无效')
+            # Older snapshots can contain data that is now calibrated locally.
+            if '/' + rp.lstrip('/') in local_av:
+                continue
             if ota.is_protected_user_path(rp):
                 raise RuntimeError(f'安全保护阻止回滚修改用户配置路径: {rp}')
             restore_items[rp] = (backup / 'files' / rp.lstrip('/'), item)
@@ -1510,8 +1514,12 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
     hw_model = ota.detect_hardware_model(root_prefix=root_prefix)
     _save_state(busy=True, state='installing', progress=45, append_log=f'机型配置：{hw_model}，正在比对文件差异与创建增量回滚快照…')
     manifest = _collect_release_manifest(dev_dir, root_prefix=root_prefix, hardware_model=hw_model)
+    # Recheck the installed policy even when an older release supplies its own manifest.
+    local_av = ota.local_av_paths(root_prefix)
     changed: list[dict] = []
     for it in manifest:
+        if '/' + str(it['remote_path']).lstrip('/') in local_av:
+            continue
         if ota.is_protected_user_path(str(it['remote_path'])):
             raise RuntimeError(f'安全保护阻止覆盖用户配置路径: {it["remote_path"]}')
         dp = Path(it['disk_path'])
@@ -1526,6 +1534,8 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
             )
             if cur_sha == it['sha256'] and stat.S_IMODE(st_info.st_mode) == it['mode'] and owner_ok:
                 continue
+        if local_av:
+            ota.check_av_compatibility(str(it['remote_path']), Path(it['local_path']), root_prefix)
         changed.append(it)
 
     if not changed:

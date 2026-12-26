@@ -87,7 +87,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
     def add_file(mod: str, lp: Path, rp: str, owner: str = "root", mode: int = 0o644, *, required_by=()):
         if selected_modules and mod not in selected_modules and not any(m in selected_modules for m in required_by):
             return
-        if (rp == "/etc/thinksmart-display" or rp.startswith("/etc/thinksmart-display/")
+        if (rp in ("/etc/thinksmart-display", "/etc/thinksmart-hardware.json") or rp.startswith("/etc/thinksmart-display/")
                 or (rp.startswith("/etc/systemd/system/thinksmart-kiosk.service.d/zz-view-tone-") and rp.endswith(".conf"))):
             return
         if _is_junk(lp):
@@ -333,6 +333,17 @@ def ssh_python(host: str, key: str, script: str, timeout: int = 180, port: int =
     return subprocess.run(cmd, input=script, capture_output=True, text=True, timeout=timeout)
 
 
+# The host does not know which paths the individual target has calibrated.
+# Use the installed policy for both the diff and the write, including partial sync.
+_REMOTE_AV_POLICY = """local_av = frozenset()
+if os.path.isfile('/etc/thinksmart-display/preserve-av.json'):
+    import sys
+    sys.path.insert(0, '/usr/local/bin')
+    import thinksmart_ota as av_policy
+    local_av = av_policy.local_av_paths()
+"""
+
+
 def cmd_diff(host: str, key: str, items: list[dict], prune_mods=None, port: int = 0) -> tuple[list[dict], list[dict]]:
     if prune_mods is None:
         prune_mods = {'client', 'hub', 'monitor'}
@@ -342,7 +353,8 @@ def cmd_diff(host: str, key: str, items: list[dict], prune_mods=None, port: int 
     monitor_keep = [it["remote_path"] for it in items if it["remote_path"].startswith("/usr/local/share/thinksmart-monitor/")]
     remote_sc = (
         "import hashlib, json, os\n"
-        f"paths = {json.dumps(list(req_map.keys()))}\n"
+        + _REMOTE_AV_POLICY
+        + f"paths = {json.dumps(list(req_map.keys()))}\n"
         f"prune_client = {'client' in prune_mods}\n"
         f"prune_hub = {'hub' in prune_mods}\n"
         f"prune_monitor = {'monitor' in prune_mods}\n"
@@ -392,15 +404,18 @@ def cmd_diff(host: str, key: str, items: list[dict], prune_mods=None, port: int 
         "                fp = os.path.join(dp, fn).replace('\\\\', '/')\n"
         "                if fp not in monitor_keep and not os.path.islink(fp):\n"
         "                    stale.append({'module': 'monitor', 'remote_path': fp})\n"
-        "print(json.dumps({'hashes': res, 'stale': sorted(stale, key=lambda x: x['remote_path'])}))\n"
+        "print(json.dumps({'hashes': res, 'local_av': sorted(local_av), 'stale': sorted(stale, key=lambda x: x['remote_path'])}))\n"
     )
     r = ssh_python(host, key, remote_sc, timeout=60, port=port, sudo=_needs_sudo(host))
     if r.returncode != 0:
         raise RuntimeError(f"SSH diff failed: {r.stderr}")
     payload = json.loads(r.stdout.strip())
     remote_hashes = payload["hashes"]
+    local_av = set(payload.get("local_av", ()))
     diffs = []
     for it in items:
+        if it["remote_path"] in local_av:
+            continue
         rh = remote_hashes.get(it["remote_path"])
         if rh != it["sha256"]:
             diffs.append({**it, "status": "missing" if rh is None else "modified"})
@@ -1242,6 +1257,9 @@ import base64, contextlib, hashlib, io, json, os, pwd, shutil, subprocess, sys, 
 
 MANIFEST = {repr(manifest)}
 STALE = {repr(stale)}
+{_REMOTE_AV_POLICY}
+MANIFEST = [m for m in MANIFEST if m['remote_path'] not in local_av]
+STALE = [m for m in STALE if m['remote_path'] not in local_av]
 TAR_B64 = '{b64}'
 DO_VERIFY = {bool(do_verify)}
 SYNC_META = {repr(sync_meta)}
@@ -1514,6 +1532,10 @@ if MANIFEST or STALE:
         try:
             with tarfile.open(fileobj=io.BytesIO(base64.b64decode(TAR_B64)), mode='r:gz') as tf:
                 tf.extractall(work)
+            if local_av:
+                from pathlib import Path
+                for item in MANIFEST:
+                    av_policy.check_av_compatibility(item['remote_path'], Path(work) / item['arc'])
             for item in MANIFEST:
                 sp = os.path.join(work, item['arc'])
                 rp = item['remote_path']

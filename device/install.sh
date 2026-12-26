@@ -138,6 +138,35 @@ if [ -n "$RESTORE_ARCHIVE" ] && [ ! -f "$RESTORE_ARCHIVE" ]; then
   exit 1
 fi
 
+# Keep the same calibrated files on a manual reinstall as on OTA, including the
+# base config pass that runs before applying the model-specific overrides.
+AV_KEEP=""
+if [ -f /etc/thinksmart-display/preserve-av.json ]; then
+  AV_KEEP="$(python3 -IB - "$SCRIPT_DIR" <<'PYAV'
+from pathlib import Path
+import sys
+device = Path(sys.argv[1])
+sys.path.insert(0, str(device / 'system/bin'))
+import thinksmart_ota as ota
+kept = ota.local_av_paths()
+if kept:
+    for item in ota.collect_device_manifest(device):
+        ota.check_av_compatibility(item['remote_path'], Path(item['local_path']))
+    print('\n'.join(sorted(kept)))
+PYAV
+)"
+fi
+install_av_config() {
+  local dst="${!#}"
+  case "$dst" in
+    /etc/thinksmart-hardware.json|/etc/thinksmart-display/*|/etc/systemd/system/thinksmart-kiosk.service.d/zz-view-tone-*.conf) return 0 ;;
+  esac
+  if [[ $'\n'"$AV_KEEP"$'\n' == *$'\n'"$dst"$'\n'* ]]; then
+    return 0
+  fi
+  install "$@"
+}
+
 install -d -m 0755 \
   /opt/thinksmart/client/1.0.0-self \
   /usr/local/lib/thinksmart-aec-bridge \
@@ -462,11 +491,11 @@ while IFS= read -r -d '' f; do
   rel="${f#"$SCRIPT_DIR/configs/etc/"}"
   [[ "$rel" == *.example* ]] && continue
   if [[ "$rel" == sudoers.d/* ]]; then
-    install -D -m 0440 "$f" "/etc/$rel"
+    install_av_config -D -m 0440 "$f" "/etc/$rel"
   elif [[ "$rel" == NetworkManager/dispatcher.d/* ]]; then
-    install -D -m 0755 "$f" "/etc/$rel"
+    install_av_config -D -m 0755 "$f" "/etc/$rel"
   else
-    install -D -m 0644 "$f" "/etc/$rel"
+    install_av_config -D -m 0644 "$f" "/etc/$rel"
   fi
 done < <(find "$SCRIPT_DIR/configs/etc" -type f -print0)
 udevadm control --reload-rules 2>/dev/null || true
@@ -475,7 +504,7 @@ udevadm trigger --subsystem-match=iio 2>/dev/null || true
 while IFS= read -r -d '' f; do
   rel="${f#"$SCRIPT_DIR/configs/systemd-system/"}"
   [[ "$rel" == *.example* ]] && continue
-  install -D -m 0644 "$f" "/etc/systemd/system/$rel"
+  install_av_config -D -m 0644 "$f" "/etc/systemd/system/$rel"
 done < <(find "$SCRIPT_DIR/configs/systemd-system" -type f -print0)
 rm -f /etc/systemd/system/thinksmart-client.service.d/aec-bridge.conf
 rm -rf /usr/local/lib/thinksmart-aec-bridge/__pycache__
@@ -530,14 +559,14 @@ for u in idle-blanker.service vcnl4200-proximity-daemon.service; do
 done
 
 for f in "$SCRIPT_DIR"/configs/user-wireplumber/*; do
-  [ -f "$f" ] && install -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/wireplumber/main.lua.d/$(basename "$f")"
+  [ -f "$f" ] && install_av_config -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/wireplumber/main.lua.d/$(basename "$f")"
 done
 for f in "$SCRIPT_DIR"/configs/user-wireplumber-bt/*; do
-  [ -f "$f" ] && install -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/wireplumber/bluetooth.lua.d/$(basename "$f")"
+  [ -f "$f" ] && install_av_config -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/wireplumber/bluetooth.lua.d/$(basename "$f")"
 done
 while IFS= read -r -d '' f; do
   rel="${f#"$SCRIPT_DIR/configs/user-pipewire/"}"
-  install -D -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/pipewire/$rel"
+  install_av_config -D -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/pipewire/$rel"
 done < <(find "$SCRIPT_DIR/configs/user-pipewire" -type f -print0)
 
 # 4b. 按机型叠加 hardware/<model>/ 专属覆盖层（兼容 8 寸 CD-18781Y 与 10.1 寸 SD-X501F）
@@ -564,14 +593,14 @@ if [ -d "$HW_DIR" ]; then
       mode=0644
       [[ "$rel" == sudoers.d/* ]] && mode=0440
       [[ "$rel" == NetworkManager/dispatcher.d/* ]] && mode=0755
-      install -D -m "$mode" "$f" "/etc/$rel"
+      install_av_config -D -m "$mode" "$f" "/etc/$rel"
     done < <(find "$HW_DIR/etc" -type f -print0)
   fi
   if [ -d "$HW_DIR/systemd-system" ]; then
     while IFS= read -r -d '' f; do
       rel="${f#"$HW_DIR/systemd-system/"}"
       [[ "$rel" == *.example* ]] && continue
-      install -D -m 0644 "$f" "/etc/systemd/system/$rel"
+      install_av_config -D -m 0644 "$f" "/etc/systemd/system/$rel"
     done < <(find "$HW_DIR/systemd-system" -type f -print0)
   fi
   if [ -d "$HW_DIR/systemd-user" ]; then
@@ -583,18 +612,18 @@ if [ -d "$HW_DIR" ]; then
   fi
   if [ -d "$HW_DIR/user-wireplumber" ]; then
     for f in "$HW_DIR"/user-wireplumber/*; do
-      [ -f "$f" ] && install -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/wireplumber/main.lua.d/$(basename "$f")"
+      [ -f "$f" ] && install_av_config -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/wireplumber/main.lua.d/$(basename "$f")"
     done
   fi
   if [ -d "$HW_DIR/user-wireplumber-bt" ]; then
     for f in "$HW_DIR"/user-wireplumber-bt/*; do
-      [ -f "$f" ] && install -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/wireplumber/bluetooth.lua.d/$(basename "$f")"
+      [ -f "$f" ] && install_av_config -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/wireplumber/bluetooth.lua.d/$(basename "$f")"
     done
   fi
   if [ -d "$HW_DIR/user-pipewire" ]; then
     while IFS= read -r -d '' f; do
       rel="${f#"$HW_DIR/user-pipewire/"}"
-      install -D -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/pipewire/$rel"
+      install_av_config -D -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/pipewire/$rel"
     done < <(find "$HW_DIR/user-pipewire" -type f -print0)
   fi
   if [ -d "$HW_DIR/system/bin" ]; then
@@ -620,7 +649,7 @@ if [ -d "$HW_DIR" ]; then
     FW_DST="/usr/lib/firmware"
     [ ! -d "$FW_DST" ] && [ -d /lib/firmware ] && [ ! -L /lib ] && FW_DST="/lib/firmware"
     for f in "$HW_DIR"/firmware/*; do
-      [ -f "$f" ] && install -D -m 0644 "$f" "$FW_DST/$(basename "$f")"
+      [ -f "$f" ] && install_av_config -D -m 0644 "$f" "$FW_DST/$(basename "$f")"
     done
   fi
 fi

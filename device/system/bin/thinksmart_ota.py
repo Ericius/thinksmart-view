@@ -13,6 +13,7 @@ import json
 import os
 import posixpath
 import re
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -420,6 +421,83 @@ def resolve_disk_path(remote_path: str, root_prefix: str = '') -> Path:
     return Path(root_prefix).resolve() / rp.lstrip('/')
 
 
+# Opt-in only. A local record may preserve these data files, never arbitrary
+# destinations or application code. Absence of a panel override is deliberate.
+AV_RECORD = '/etc/thinksmart-display/preserve-av.json'
+_AV_FIRMWARE = 'tas5805m_dsp_lenovo_sdx501f.bin'
+_AV_PATHS = frozenset({
+    '/usr/lib/firmware/' + _AV_FIRMWARE,
+    '/etc/modprobe.d/thinksmart-panel.conf',
+    '/home/ubuntu/.config/pipewire/pipewire.conf.d/10-thinksmart-rate.conf',
+    '/home/ubuntu/.config/pipewire/pipewire.conf.d/20-hifi-audio.conf',
+    '/home/ubuntu/.config/pipewire/pipewire-pulse.conf.d/20-hifi-audio.conf',
+    '/home/ubuntu/.config/pipewire/client.conf.d/20-hifi-audio.conf',
+    '/etc/wireplumber/main.lua.d/99-cd18781y-alsa.lua',
+    '/home/ubuntu/.config/wireplumber/main.lua.d/99-cd18781y-alsa.lua',
+    '/home/ubuntu/.config/wireplumber/bluetooth.lua.d/70-bt-hifi-direct.lua',
+})
+
+
+def local_av_paths(root_prefix: str = '') -> frozenset[str]:
+    """Read the opt-in from the destination, never from the package."""
+    record = resolve_disk_path(AV_RECORD, root_prefix)
+    try:
+        info = record.lstat()
+        directory = record.parent.lstat()
+        if (not stat.S_ISREG(info.st_mode) or not stat.S_ISDIR(directory.st_mode)
+                or info.st_size > 16384 or any(s.st_uid != 0 or s.st_mode & 0o022 for s in (info, directory))):
+            return frozenset()
+        cfg = json.loads(record.read_text(encoding='utf-8'))
+        hardware = json.loads(resolve_disk_path(DEFAULT_HARDWARE_CONF, root_prefix).read_text(encoding='utf-8'))
+        identity = resolve_disk_path('/etc/machine-id', root_prefix).read_text(encoding='ascii').strip()
+        if (not isinstance(cfg, dict) or type(cfg.get('version')) is not int or cfg['version'] != 1
+                or cfg.get('preserve') is not True or cfg.get('model') != 'sd-x501f'
+                or not isinstance(hardware, dict) or hardware.get('model') != 'sd-x501f'
+                or not re.fullmatch('[0-9a-f]{32}', identity)
+                or hashlib.sha256(identity.encode('ascii')).hexdigest() != cfg.get('machine_sha256')):
+            return frozenset()
+        hashes = cfg.get('sha256')
+        if not isinstance(hashes, dict):
+            return frozenset()
+        paths = _AV_PATHS.intersection(hashes)
+        if '/usr/lib/firmware/' + _AV_FIRMWARE in paths:
+            paths = paths.union({'/lib/firmware/' + _AV_FIRMWARE})
+        return paths
+    except (OSError, ValueError, RecursionError):
+        return frozenset()
+
+
+def check_av_compatibility(remote_path: str, source: Path, root_prefix: str = '') -> None:
+    """A pre-calibration release can ignore intact settings. Check before writing."""
+    remote_path = '/' + remote_path.lstrip('/')
+    if remote_path in ('/usr/local/bin/thinksmart_ota.py', OTA_CTL_SCRIPT):
+        required = ('local_av_paths(',)
+    elif remote_path == '/usr/local/bin/thinksmart-kiosk-session':
+        folder = resolve_disk_path('/etc/systemd/system/thinksmart-kiosk.service.d', root_prefix)
+        if not any(folder.glob('zz-view-tone-*.conf')):
+            return
+        text = source.read_text(encoding='utf-8')
+        if (text.count('[core]\n') != 1 or text.count('[output]\n') != 1
+                or 'icc_profile=' in text or 'color-management=' in text):
+            raise RuntimeError('新显示启动脚本与本机独立调色不兼容，已保留当前版本')
+        return
+    elif remote_path in ('/usr/local/bin/thinksmart_display.py', '/usr/local/bin/idle-blanker.py',
+                         '/usr/local/bin/screen-wake-daemon.py', '/usr/local/bin/vcnl4200-proximity-daemon.py',
+                         '/usr/local/bin/thinksmart-airplay.py', '/usr/local/bin/thinksmart-intercom.py'):
+        if not resolve_disk_path('/etc/thinksmart-display/calibration.json', root_prefix).is_file():
+            return
+        required = ('panel_backlight(',)
+        if remote_path.endswith('/thinksmart_display.py'):
+            required += ('panel_percent(', 'calibration.json')
+        if remote_path.endswith('/vcnl4200-proximity-daemon.py'):
+            required += ('raw_lux',)
+    else:
+        return
+    text = source.read_text(encoding='utf-8')
+    if not all(token in text for token in required):
+        raise RuntimeError(f'更新文件不支持本机音画校准，已保留当前版本 ({remote_path})')
+
+
 def _normalize_hardware_model(raw: object) -> str:
     val = str(raw or '').strip().lower()
     return val if _HARDWARE_MODEL_RE.fullmatch(val) else ''
@@ -474,6 +552,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
     """Collect the canonical 13-module ThinkSmart manifest plus device/hardware/<model>/ overlay."""
     items: list[dict[str, object]] = []
     by_remote: dict[str, int] = {}
+    local_av = local_av_paths(root_prefix)
     dev_dir = Path(dev_dir)
     _LIB_FILES_644 = frozenset({
         'thinksmart_http.py', 'thinksmart_plugins.py', 'thinksmart_themes.py', 'thinksmart_photos.py',
@@ -490,7 +569,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
         return p.name == '.DS_Store' or p.name.startswith('._') or '.sync-conflict-' in p.name
 
     def add_file(mod: str, lp: Path, rp: str, owner: str = 'root', mode: int = 0o644) -> None:
-        if _is_junk(lp) or not lp.is_file() or is_protected_user_path(rp):
+        if _is_junk(lp) or not lp.is_file() or is_protected_user_path(rp) or rp in local_av:
             return
         data = lp.read_bytes()
         entry = {
