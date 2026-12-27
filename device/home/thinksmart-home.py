@@ -2557,10 +2557,18 @@ class Weather:
         except OSError:
             LOG.info('weather location cache unavailable')
 
+    def _cold_backoff(self, city, now):
+        return (not self.data and self.failed_city == city and self.failed is not None
+                and now - self.failed < WEATHER_RETRY)
+
     async def refresh_outlook(self, session):
         if self.starting:
             return
         self._sync_creds()
+        # A cold start with no usable forecast (including the fallback) should
+        # not fan out to every saved location while the main request backs off.
+        if self._cold_backoff(get_config_city(), time.monotonic()):
+            return
         host, key = weather_credentials()
         if (not host or not (key or await qweather_jwt_fast())
                 or (self.data and self.data.get('source') != 'qweather')):
@@ -2582,6 +2590,24 @@ class Weather:
             await asyncio.gather(*(preview(c) for c in due))
         if generation is self.outlook_generation:
             await self._remember_locations()
+
+    def next_warm_delay(self, checked_at=None):
+        """Wake at the next cache expiry, even after a user changed the cadence."""
+        now = time.monotonic()
+        if checked_at is None:
+            checked_at = now
+        due = now + WEATHER_H24_RETRY
+        slot = self.detail_map.get(get_config_city()) or {}
+        if slot.get('fetched') is not None and slot.get('failed') is None:
+            due = min(due, slot['fetched'] + slot['ttl'])
+        # A deadline crossed during another request needs a prompt follow-up.
+        # Ignore older, inactive deadlines (e.g. rain after switching providers).
+        if self.rain_due > checked_at and (self.data or {}).get('source') == 'qweather':
+            due = min(due, self.rain_due)
+        for deadline in self.preview_due.values():
+            if deadline > checked_at:
+                due = min(due, deadline)
+        return max(1.0, due - now)
 
     async def _get(self, session, host, key, path, params=None):
         # Reuse observations and successful empty alert lists even when a
@@ -2716,7 +2742,12 @@ class Weather:
         if ttl:
             if len(cache) >= 96 and ck not in cache:
                 cache.pop(next(iter(cache)))
-            cache[ck] = (time.monotonic() + ttl, bucket, data)
+            until = time.monotonic() + ttl
+            cache[ck] = (until, bucket, data)
+            if live:
+                # The other components can finish seconds later. The first
+                # reader must observe the same deadline as every cache hit.
+                return {**data, '_until': until}
         return data
 
     async def _request_qw(self, session, host, key, path, params, *, optional=False):
@@ -3453,6 +3484,8 @@ class Weather:
                     return slot['data'], slot['seq']
                 if slot['failed'] is not None and now - slot['failed'] < WEATHER_RETRY:
                     return (slot['data'], slot['seq']) if slot['data'] else (_WEATHER_UNAVAILABLE, 0)
+                if is_home and self._cold_backoff(target, now):
+                    return _WEATHER_UNAVAILABLE, 0
             else:
                 slot['last_force'] = now
                 if is_home:
@@ -3529,6 +3562,9 @@ class Weather:
                             self.seq += 1
                 if is_home and load_config()['city'] == target:
                     self.detail_failed = slot['failed']
+                    if not self.data:
+                        self.failed = slot['failed']
+                        self.failed_city = target
                 LOG.warning('weather detail refresh failed (%s): %s', target, type(exc).__name__)
             return (slot['data'], slot['seq']) if slot['data'] else (_WEATHER_UNAVAILABLE, 0)
 
@@ -9993,13 +10029,16 @@ def make_app(inbox=None, countdowns=None):
                             continue
                         weather.starting = False
                         LOG.info('weather startup ready at uptime %.1fs', time.monotonic())
+                    delay = WEATHER_H24_RETRY
                     with contextlib.suppress(Exception):
                         if _ts_plugins is None or _ts_plugins.is_plugin_enabled('weather'):
                             cfg_w = load_config()
                             # Full details for home only. Other tabs get hourly temperatures.
                             await weather.get_detail_with_seq(app_[SESSION], city=cfg_w['city'])
+                            checked_at = time.monotonic()
                             await weather.refresh_outlook(app_[SESSION])
-                    await asyncio.sleep(300.0)
+                            delay = weather.next_warm_delay(checked_at)
+                    await asyncio.sleep(min(delay, max(1.0, maintenance_at - time.monotonic())))
             weather_warm_task = asyncio.create_task(_weather_warm_loop())
         try:
             yield
@@ -11779,6 +11818,11 @@ def make_app(inbox=None, countdowns=None):
 
     async def worldclock_weather_api(request):
         items, on = {}, _plg_on('worldclock') and _plg_on('weather')
+        if on and weather.starting:
+            # Foreign clocks use their own coordinate queries, bypassing the
+            # home detail cache. Do not start their failure timers during boot.
+            return web.json_response({'ok': True, 'on': True, 'starting': True, 'items': {}},
+                                     headers={'Cache-Control': 'no-store'})
         if on:
             sess, home_tz = request.app[SESSION], _tz_key(_local_tz())
             data = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_worldclock, False)

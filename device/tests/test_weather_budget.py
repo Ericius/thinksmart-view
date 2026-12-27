@@ -179,6 +179,116 @@ class WeatherStartupTests(_WeatherFixture):
         self.assertEqual(self.calls['/weather/v1/current/39.00/116.00'], 1)
         self.assertEqual(m.QW_DAILY_LIMIT, 700)
 
+    async def test_warm_deadlines_follow_manual_refresh_and_favorite_view(self):
+        w = self.weather
+        home = '/weather/v1/current/39.00/116.00'
+        extra = '/weather/v1/current/39.00/121.00'
+        rain = '/v7/minutely/5m'
+        alerts = '/weatheralert/v1/current/39.00/116.00'
+        times = {key: [] for key in (home, extra, rain, alerts)}
+
+        def trace(url, **kw):
+            path = urlsplit(url).path
+            if path in times:
+                times[path].append(self.elapsed)
+            return self.get(url, **kw)
+
+        session = SimpleNamespace(get=trace)
+        wake = 0
+        for at in (137, 321, 1141, 4900):
+            while wake <= at:
+                self.elapsed = wake
+                await w.get_detail_with_seq(session)
+                await w.refresh_outlook(session)
+                delay = w.next_warm_delay()
+                self.assertTrue(1 <= delay <= 300)
+                wake += delay
+            self.elapsed = at
+            if at == 137:
+                await w.get_detail_with_seq(session, force=True)
+            elif at in (321, 1141):
+                await w.get_detail_with_seq(session, city='上海')
+        self.assertEqual(times[home], [0, 137, 1037, 1937, 2837, 3737, 4637])
+        self.assertEqual(times[alerts], times[home])
+        self.assertEqual(times[extra], [0, 1141, 4741])
+        self.assertEqual(times[rain], list(range(0, 4900, 600)))
+
+    async def test_slow_detail_does_not_extend_live_cache(self):
+        w = self.weather
+        fetch = w._fetch_detail
+
+        async def slow(*args, **kwargs):
+            result = await fetch(*args, **kwargs)
+            self.elapsed += 4
+            return result
+
+        w._fetch_detail = slow
+        await w.get_detail_with_seq(self)
+        self.elapsed = 900
+        self.calls.clear()
+        await asyncio.gather(w.get_with_seq(self), w.get_detail_with_seq(self))
+        self.assertEqual(self.calls, {'/weather/v1/current/39.00/116.00': 1,
+                                      '/weatheralert/v1/current/39.00/116.00': 1})
+
+    async def test_full_startup_failure_does_not_fan_out_or_retry_on_first_card(self):
+        w = self.weather
+        fetch_detail = w._fetch_detail
+        w._fetch_detail = AsyncMock(side_effect=ConnectionError)
+        w._fetch = AsyncMock(side_effect=ConnectionError)
+        with self.assertLogs(level='WARNING'):
+            await w.get_detail_with_seq(self)
+            await w.refresh_outlook(self)
+            await w.get_with_seq(self)
+        self.assertFalse(self.calls)
+        w._fetch.assert_not_awaited()
+        self.assertGreaterEqual(w.next_warm_delay(), self.m.WEATHER_RETRY)
+        self.elapsed = self.m.WEATHER_RETRY
+        w._fetch_detail = fetch_detail
+        await w.get_detail_with_seq(self)
+        await w.refresh_outlook(self)
+        self.assertIn('上海', w.previews)
+        self.assertTrue(w.rain)
+
+    async def test_card_failure_first_and_explicit_retry(self):
+        w = self.weather
+        w._fetch = AsyncMock(side_effect=ConnectionError)
+        with self.assertLogs(level='WARNING'):
+            await w.get_with_seq(self)
+            await w.get_detail_with_seq(self)
+            await w.refresh_outlook(self)
+        self.assertFalse(self.calls)
+        detail, _ = await w.get_detail_with_seq(self, force=True)
+        self.assertTrue(detail['ok'])
+        self.assertTrue((await w.get(self))['ok'])
+        w._fetch.assert_awaited_once()
+
+    async def test_deadline_during_outlook_and_expired_inactive_rain(self):
+        w = self.weather
+        await w.get_detail_with_seq(self)
+        await w.refresh_outlook(self)
+        self.elapsed = 601
+        self.assertEqual(w.next_warm_delay(self.m.time.monotonic() - 2), 1)
+        self.calls.clear()
+        await w.refresh_outlook(self)
+        self.assertEqual(self.calls, {'/v7/minutely/5m': 1})
+        self.assertEqual(w.next_warm_delay(), 299)
+        w.data['source'] = 'open_meteo_fallback'
+        w.rain_due = self.m.time.monotonic() - 1
+        self.assertEqual(w.next_warm_delay(self.m.time.monotonic() - 2), 299)
+
+    async def test_concurrent_first_batch_and_expiry_without_duplicate_charges(self):
+        w = self.weather
+        for self.elapsed in (0, 1, 10, 599, 600, 899, 900, 901):
+            await asyncio.gather(*(fn(self) for _ in range(6)
+                                   for fn in (w.get_with_seq, w.get_detail_with_seq, w.refresh_outlook)))
+            await w.refresh_outlook(self)
+        self.assertEqual(self.calls['/weather/v1/current/39.00/116.00'], 2)
+        self.assertEqual(self.calls['/weatheralert/v1/current/39.00/116.00'], 2)
+        self.assertEqual(self.calls['/weather/v1/current/39.00/121.00'], 1)
+        self.assertEqual(self.calls['/v7/minutely/5m'], 2)
+        self.assertEqual(json.loads(self.path.read_text())['total'], sum(self.calls.values()))
+        self.assertEqual(sum(self.calls.values()), 13)
+
     @unittest.skipUnless(shutil.which('node'), 'node required for UI simulation')
     def test_starting_is_not_a_failed_forecast(self):
         html = HTML.read_text()

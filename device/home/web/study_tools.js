@@ -2547,6 +2547,11 @@
     const reqCities = stTool.wcCities.slice();
     try {
       const j = await apiGetCached('/api/home/worldclock/weather');
+      if (j && j.starting) {
+        // Leave the existing cards alone and retry on the next visible tick.
+        stTool.wcWxAt = 0;
+        return;
+      }
       if (j && j.on === false) stTool.wcWx = {};
       else if (j && j.items) stTool.wcWx = j.items;
       reqCities.forEach(tz => wcWxTried.add(tz));

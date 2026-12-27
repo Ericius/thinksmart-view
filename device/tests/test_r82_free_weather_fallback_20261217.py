@@ -424,7 +424,14 @@ class FreeWeatherFallbackTests(unittest.TestCase):
                     self.assertTrue(det_qw['ok'])
                     self.assertEqual(det_qw['source'], 'qweather')
                     self.assertEqual(det_qw['now']['temp'], '6')
-                    self.assertEqual(w2.detail_map['北京']['ttl'], hm.WEATHER_TTL)
+                    # Recovery keeps the live components' original deadlines.
+                    # A slower sibling must not restart another 15-minute TTL.
+                    slot = w2.detail_map['北京']
+                    live = [entry[0] for (_, path, _), entry in w2.components.items()
+                            if path == 'forecast:current' or path.startswith('/weatheralert/')]
+                    self.assertEqual(len(live), 2)
+                    self.assertTrue(0 < slot['ttl'] <= hm.WEATHER_TTL)
+                    self.assertAlmostEqual(slot['fetched'] + slot['ttl'], min(live), places=5)
                     self.assertFalse(
                         any(str(p.get('location') or '').startswith('OM') for u, p in sess_ok.calls if 'geo.example.com' in u),
                         f'QWeather must ignore OM* IDs: {sess_ok.calls}',

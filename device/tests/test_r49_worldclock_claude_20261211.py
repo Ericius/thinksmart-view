@@ -359,6 +359,8 @@ class Server(AioHTTPTestCase or unittest.TestCase):
                     'hourly': [{'time': hm, 'temp': '-15', 'icon': '150', 'text': '晴'}, {'time': 'later', 'temp': '-16', 'icon': '150', 'text': '晴'}],
                     'daily': [{'date': '2026-12-11', 'min': '-17', 'max': '-6'}]}, 1
         m.Weather._get, m.Weather.get_detail_with_seq = fake_get, fake_home
+        self.weather = m.Weather()
+        m.Weather = lambda: self.weather
         return m.make_app(m.Inbox(tmp / 'messages.json'), m.CountdownStore(tmp / 'countdowns.json'))
 
     def _forget_plugins(self):
@@ -376,6 +378,18 @@ class Server(AioHTTPTestCase or unittest.TestCase):
     async def set_cities(self, *cities):
         r = await self.client.post('/api/home/worldclock', headers=self.HDR, json={'action': 'set_cities', 'cities': list(cities)})
         self.assertEqual(r.status, 200)
+
+    async def test_starting_blocks_both_home_and_coordinate_lookups(self):
+        await self.set_cities('Asia/Shanghai', 'Asia/Tokyo')
+        self.weather.starting = True
+        result = await (await self.client.get(self.URL, headers=self.HDR)).json()
+        self.assertTrue(result['on'] and result['starting'])
+        self.assertFalse(self.calls or self.home_calls)
+        self.weather.starting = False
+        ready = await (await self.client.get(self.URL, headers=self.HDR)).json()
+        self.assertEqual(set(ready['items']), {'Asia/Tokyo', 'Asia/Shanghai'})
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(self.home_calls, 1)
 
     async def test_weather(self):
         await self.set_cities('Asia/Tokyo', 'Asia/Shanghai', 'Asia/Kolkata', 'Europe/London')
