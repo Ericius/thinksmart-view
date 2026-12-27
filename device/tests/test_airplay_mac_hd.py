@@ -94,6 +94,31 @@ class MacHD(unittest.TestCase):
         self.assertEqual(opt(ap.build_cmd(for_mac=True), "-fps"), "30")
         self.assertEqual(phone, ap.build_cmd())
 
+    def test_parallel_decode_and_timing_are_exclusive_to_mac_hd(self):
+        def pipeline(cmd):
+            return tuple(cmd[cmd.index(k) + 1] for k in ("-vp", "-vd", "-vs", "-vsync"))
+
+        build = self.ap.build_cmd
+        for mac in (False, True):
+            for h265 in (False, True):
+                parser, decoder, sink, sync = pipeline(build(h265, mac))
+                self.assertEqual(parser, "h264parse config-interval=-1")
+                self.assertIn("thread-type=" + ("frame" if h265 else "slice") + " max-threads=4", decoder)
+                self.assertIn("ts-offset=40000000 ", sink)
+                self.assertEqual(sync, "40")
+
+        hd = build(h265=True, hd_sender=SENDER)
+        parser, decoder, sink, sync = pipeline(hd)
+        self.assertNotIn("-h265", hd)
+        self.assertIn("avdec_h264 thread-type=frame max-threads=2", decoder)
+        self.assertIn("qos=false", decoder)
+        self.assertIn("caps=video/x-h264,framerate=60/1", parser)
+        self.assertNotIn("videorate", " ".join(hd))
+        self.assertEqual(sync, "40")
+        fps = int(hd[hd.index("-fps") + 1])
+        offset = int(sink.split("ts-offset=")[1].split()[0])
+        self.assertEqual(offset + 2 * 1_000_000_000 // fps, 40_000_000)
+
     def test_disabled_does_not_launch_or_change_output(self):
         ap = self.ap
         primary = mock.Mock(stdout=["one\n", "two\n"])

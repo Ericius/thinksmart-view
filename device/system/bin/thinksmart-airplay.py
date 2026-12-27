@@ -876,20 +876,32 @@ def build_cmd(h265: bool = False, for_mac: bool = False, *, hd_sender: str = "")
     name = get_airplay_name()
     convert = ""
     sink = "waylandsink fullscreen=true"
+    parser = "h264parse config-interval=-1"
+    offset_ns = 40_000_000
+    fps = 60 if hd_sender else 30
     if hd_sender:
         # UxPlay negotiates size and frame rate before the wrapper knows the model.
         # A separate device ID keeps the phone's first connection at its normal size.
         mac = f"{int(mac[:2], 16) ^ 0x80:02x}" + mac[2:]
         name = name.encode("utf-8")[:40].decode("utf-8", "ignore").rstrip() + " Mac HD"
         for_mac, h265 = True, False
+        # With this Mac's H.264 stream slice workers leave one core saturated.
+        # Supply the negotiated rate for libav's latency calculation only. Keep
+        # the sender's timestamps, including pauses and variable frame intervals.
+        frame_threads = 2
+        threads = f"thread-type=frame max-threads={frame_threads}"
+        parser += f" ! capssetter join=true replace=false caps=video/x-h264,framerate={fps}/1"
+        # The M10's avdec_h264 reports one frame per worker to the live pipeline.
+        # Account for that inside the existing 40 ms video offset.
+        offset_ns -= frame_threads * 1_000_000_000 // fps
         # Convert after rotation. Passing full-range YUV directly to this panel's
         # Wayland path clips the first and last steps of the Mac's grayscale ramp.
         convert = " ! videoconvert n-threads=3 dither=none ! video/x-raw,format=BGRx,colorimetry=sRGB"
         # The kiosk shell already fills the screen. Forcing it before window creation fails.
         sink = "waylandsink"
-    # H.265 只能软解：单 slice 的流按 slice 分线程等于单线程，竖屏 592x1280 实测约 18 帧/秒；
-    # 按帧分 4 线程约 50 帧/秒，代价是多 2～3 帧延迟。只在 H.265 模式这样配，平时 H.264 保持原来的低延迟。
-    threads = "thread-type=frame max-threads=4" if h265 else "thread-type=slice max-threads=4"
+    else:
+        # 普通入口保持原策略。H.265 单切片视频用四线程按帧解码，H.264 优先低延迟。
+        threads = "thread-type=frame max-threads=4" if h265 else "thread-type=slice max-threads=4"
     cmd = [
         "/usr/bin/stdbuf", "-oL", "-eL",
         UXPLAY_BIN,
@@ -898,9 +910,9 @@ def build_cmd(h265: bool = False, for_mac: bool = False, *, hd_sender: str = "")
         "-m", mac,
         "-srgb", "no",
         "-s", MAC_SIZE if for_mac else PHONE_SIZE,
-        "-fps", "60" if hd_sender else "30",
+        "-fps", str(fps),
         "-vsync", "40",
-        "-vp", "h264parse config-interval=-1",
+        "-vp", parser,
         "-vd", f"avdec_h264 {threads} output-corrupt=false discard-corrupted-frames=true qos=false",
         "-vc", (
             # At 60 fps even 80 ms of A/V scheduling needs five slots. Leaking here
@@ -913,7 +925,7 @@ def build_cmd(h265: bool = False, for_mac: bool = False, *, hd_sender: str = "")
             "capssetter name=fixpar join=true replace=false "
             "caps=video/x-raw,pixel-aspect-ratio=1/1" + convert
         ),
-        "-vs", f"{sink} ts-offset=40000000 max-lateness=-1 qos=false enable-last-sample=false",
+        "-vs", f"{sink} ts-offset={offset_ns} max-lateness=-1 qos=false enable-last-sample=false",
         "-as", "pulsesink",
         "-taper",
         *(["-restrict", "-allow", hd_sender] if hd_sender else ["-nohold"]),
