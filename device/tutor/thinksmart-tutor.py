@@ -2046,18 +2046,17 @@ def _read_regular_bytes(path: Path, max_bytes: int = 2 * 1024 * 1024):
         if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
             raise OSError('Not a regular bounded file')
         sig = (st.st_ino, st.st_mtime_ns, st.st_size)
-        chunks = []
+        buf = io.BytesIO()
         rem = max_bytes + 1
         while rem > 0:
             b = os.read(fd, min(65536, rem))
             if not b:
                 break
-            chunks.append(b)
+            buf.write(b)
             rem -= len(b)
-        raw = b''.join(chunks)
-        if len(raw) > max_bytes:
+        if buf.tell() > max_bytes:
             raise OSError('File exceeds max_bytes')
-        return sig, raw
+        return sig, buf.getvalue()
     finally:
         os.close(fd)
 
@@ -2065,22 +2064,22 @@ def _read_regular_bytes(path: Path, max_bytes: int = 2 * 1024 * 1024):
 async def _read_resp_bounded(resp, max_bytes: int) -> bytes:
     content = getattr(resp, 'content', None)
     if content is not None and hasattr(content, 'iter_chunked'):
-        buf = bytearray()
+        buf = io.BytesIO()
         async for chunk in content.iter_chunked(65536):
-            buf.extend(chunk)
-            if len(buf) > max_bytes:
+            if buf.tell() + len(chunk) > max_bytes:
                 raise ValueError(f'HTTP response exceeds {max_bytes} bytes')
-        return bytes(buf)
+            buf.write(chunk)
+        return buf.getvalue()
     if content is not None and hasattr(content, 'read'):
-        buf = bytearray()
+        buf = io.BytesIO()
         while True:
-            chunk = await content.read(min(65536, max_bytes - len(buf) + 1))
+            chunk = await content.read(min(65536, max_bytes - buf.tell() + 1))
             if not chunk:
                 break
-            buf.extend(chunk)
-            if len(buf) > max_bytes:
+            if buf.tell() + len(chunk) > max_bytes:
                 raise ValueError(f'HTTP response exceeds {max_bytes} bytes')
-        return bytes(buf)
+            buf.write(chunk)
+        return buf.getvalue()
     data = await resp.read()
     if len(data) > max_bytes:
         raise ValueError(f'HTTP response exceeds {max_bytes} bytes')
@@ -4468,13 +4467,21 @@ def _coerce_multiline_str(val, max_len: int = 380, strip_note_prefix: bool = Fal
     return out.strip()[:max_len]
 
 
+def _pil_upright(im):
+    """Keep already upright pixels. Pillow's exif_transpose copies even for a no-op."""
+    im.load()
+    if _PILImageOps is not None and im.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8):
+        return _PILImageOps.exif_transpose(im)
+    return im
+
+
 def _pil_to_rgb_white(im):
     if im.mode == 'RGB':
         return im
     if im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in getattr(im, 'info', {})):
-        rgba = im.convert('RGBA')
+        rgba = im if im.mode == 'RGBA' else im.convert('RGBA')
         bg = _PILImage.new('RGB', rgba.size, (255, 255, 255))
-        bg.paste(rgba, mask=rgba.split()[3])
+        bg.paste(rgba, mask=rgba)
         return bg
     return im.convert('RGB')
 
@@ -4493,29 +4500,30 @@ def _ensure_compact_vision_jpeg_sync(raw_bytes: bytes, max_side: int = 1568, max
         if im0.format == 'JPEG' and max(im0.width, im0.height) > max_side * 2:
             with contextlib.suppress(Exception):
                 im0.draft('RGB', (max_side * 2, max_side * 2))
-        im = _PILImageOps.exif_transpose(im0) if _PILImageOps is not None else im0
+        im = _pil_upright(im0)
         if (
             raw_bytes[:3] == b'\xff\xd8\xff'
             and len(raw_bytes) <= max_bytes
             and max(im.width, im.height) <= max_side + 64
             and im.mode in ('RGB', 'L')
-            and im is im0
+            and _PILImageOps is None
         ):
             return raw_bytes
-        if im.mode != 'RGB':
-            im = _pil_to_rgb_white(im)
-        cur_side = max_side
-        for q_try in (quality, 75, 65, 55):
-            if max(im.width, im.height) > cur_side:
-                sc = cur_side / float(max(im.width, im.height))
-                im = im.resize((max(2, round(im.width * sc)), max(2, round(im.height * sc))), _PILImage.Resampling.BILINEAR)
-            buf = io.BytesIO()
-            im.save(buf, format='JPEG', quality=q_try)
-            out_b = buf.getvalue()
-            if len(out_b) <= max_bytes:
-                return out_b
-            cur_side = max(960, int(cur_side * 0.82))
-        return out_b
+    del im0
+    if im.mode != 'RGB':
+        im = _pil_to_rgb_white(im)
+    cur_side = max_side
+    for q_try in (quality, 75, 65, 55):
+        if max(im.width, im.height) > cur_side:
+            sc = cur_side / float(max(im.width, im.height))
+            im = im.resize((max(2, round(im.width * sc)), max(2, round(im.height * sc))), _PILImage.Resampling.BILINEAR)
+        buf = io.BytesIO()
+        im.save(buf, format='JPEG', quality=q_try)
+        out_b = buf.getvalue()
+        if len(out_b) <= max_bytes:
+            return out_b
+        cur_side = max(960, int(cur_side * 0.82))
+    return out_b
 
 
 def _note_tutor_audio_active(duration_s: float = 8.0) -> None:
@@ -5320,7 +5328,7 @@ class UVCCameraManager:
         try:
             while self._stream_proc is proc:
                 chunk = await proc.stdout.read(65536)
-                if not chunk:
+                if not chunk or self._stream_proc is not proc:
                     break
                 buf.extend(chunk)
                 if len(buf) > 4 * 1024 * 1024:
@@ -5328,14 +5336,16 @@ class UVCCameraManager:
                 while True:
                     soi = buf.find(b'\xff\xd8')
                     if soi < 0:
-                        buf.clear()
+                        # The first byte of the next JPEG marker may end this read.
+                        del buf[:len(buf) - int(buf.endswith(b'\xff'))]
                         break
                     if soi > 0:
                         del buf[:soi]
                     eoi = self._find_jpeg_eoi(buf)
                     if eoi < 0:
                         break
-                    jpg = bytes(buf[:eoi + 2])
+                    with memoryview(buf)[:eoi + 2] as frame:
+                        jpg = bytes(frame)
                     del buf[:eoi + 2]
                     if len(jpg) >= 1024:
                         self._raw_stream_jpg = jpg
@@ -6780,17 +6790,9 @@ class PhoneStudioManager:
     def _pil_enhance_jpeg_sync(
         cls, raw_bytes: bytes, crop_box: dict = None, rotate_deg: int = 0, crisp: bool = True, pencil_boost: bool = False,
     ) -> bytes:
-        with _PILImage.open(io.BytesIO(raw_bytes)) as src_im:
-            im = _PILImageOps.exif_transpose(src_im)
-            if im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in im.info):
-                rgba = im.convert('RGBA')
-                bg = _PILImage.new('RGB', rgba.size, (255, 255, 255))
-                bg.paste(rgba, mask=rgba.split()[3])
-                im = bg
-            elif im.mode != 'RGB':
-                im = im.convert('RGB')
-            else:
-                im = im.copy()
+        with _PILImage.open(io.BytesIO(raw_bytes)) as im:
+            im = _pil_upright(im)
+        im = _pil_to_rgb_white(im)
         rot = int(rotate_deg or 0) % 360
         if rot == 90:
             im = im.transpose(_PILImage.Transpose.ROTATE_270)
@@ -10269,23 +10271,22 @@ def _prep_dictation_jpeg_sync(raw_bytes: bytes, max_side: int = 1440, pencil_boo
             with _PILImage.open(io.BytesIO(raw_bytes)) as im:
                 if im.width <= 0 or im.height <= 0 or im.width * im.height > 25_000_000 or max(im.width, im.height) > 8192:
                     raise ValueError('上传图片分辨率超出安全上限，请裁剪后重试')
-                im.load()
-                im = _PILImageOps.exif_transpose(im)
-                if im.mode != 'RGB':
-                    im = _pil_to_rgb_white(im)
-                w, h = im.size
-                if w < 32 or h < 32:
-                    raise ValueError('图片尺寸过小')
-                if max(w, h) > max_side:
-                    scale = max_side / float(max(w, h))
-                    im = im.resize((max(1, int(round(w * scale))), max(1, int(round(h * scale)))), _PILImage.Resampling.LANCZOS)
-                if pencil_boost:
-                    im = _PILImageOps.autocontrast(im, cutoff=1)
-                    im = _PILImageEnhance.Contrast(im).enhance(1.32)
-                    im = _PILImageEnhance.Sharpness(im).enhance(1.35)
-                buf = io.BytesIO()
-                im.save(buf, format='JPEG', quality=86, optimize=True)
-                return buf.getvalue()
+                im = _pil_upright(im)
+            if im.mode != 'RGB':
+                im = _pil_to_rgb_white(im)
+            w, h = im.size
+            if w < 32 or h < 32:
+                raise ValueError('图片尺寸过小')
+            if max(w, h) > max_side:
+                scale = max_side / float(max(w, h))
+                im = im.resize((max(1, int(round(w * scale))), max(1, int(round(h * scale)))), _PILImage.Resampling.LANCZOS)
+            if pencil_boost:
+                im = _PILImageOps.autocontrast(im, cutoff=1)
+                im = _PILImageEnhance.Contrast(im).enhance(1.32)
+                im = _PILImageEnhance.Sharpness(im).enhance(1.35)
+            buf = io.BytesIO()
+            im.save(buf, format='JPEG', quality=86, optimize=True)
+            return buf.getvalue()
         except ValueError:
             raise
         except Exception as exc:

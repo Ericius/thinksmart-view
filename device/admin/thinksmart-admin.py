@@ -4058,43 +4058,38 @@ class Admin:
             self._photo_upload_sem = sem
             self._photo_upload_sem_loop = loop
         async with sem:
-            buf = bytearray()
+            # Hand immutable bytes to Pillow so its BytesIO reader shares the upload on CPython.
+            buf = io.BytesIO()
             try:
                 async for chunk in request.content.iter_chunked(256 * 1024):
                     if not chunk:
                         continue
-                    buf.extend(chunk)
-                    if len(buf) > max_b:
+                    if buf.tell() + len(chunk) > max_b:
                         raise ApiError(f'单张图片不能超过 {max_b // (1024 * 1024)} MB', 413)
-            except ApiError:
-                buf.clear()
-                raise
+                    buf.write(chunk)
             except (aiohttp.ClientPayloadError, ConnectionError):
-                buf.clear()
+                buf.close()
                 raise ApiError('图片没有上传完，请重试', 400)
-            def _ingest_and_clear():
-                try:
-                    with memoryview(buf) as mv:
-                        return _ts_photos.ingest_photo_bytes(
-                            mv,
-                            filename=raw_name,
-                            album=album,
-                            caption=caption,
-                            source='upload',
-                            home_state=HOME_STATE,
-                        )
-                finally:
-                    buf.clear()
+            except BaseException:
+                buf.close()
+                raise
 
-            submitted = False
+            def _ingest_and_clear():
+                # Only the worker may close this stream once queued, even if the request is cancelled.
+                with buf:
+                    return _ts_photos.ingest_photo_bytes(
+                        buf.getvalue(),
+                        filename=raw_name,
+                        album=album,
+                        caption=caption,
+                        source='upload',
+                        home_state=HOME_STATE,
+                    )
+
             try:
-                submitted = True
                 entry = await loop.run_in_executor(_ADM_PHOTO_POOL, _ingest_and_clear)
             except _ts_photos.PhotoError as e:
                 raise ApiError(e.message, 400 if e.status == 401 else e.status)
-            finally:
-                if not submitted:
-                    buf.clear()
             summary_fn = getattr(_ts_photos, 'get_library_summary', None)
             if callable(summary_fn):
                 lib = await loop.run_in_executor(None, lambda: summary_fn(HOME_STATE))

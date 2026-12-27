@@ -277,7 +277,7 @@ class IntegrationAndFrontendAuditTests(unittest.TestCase):
         self.assertIn("await _photo_io(lambda: _ts_photos.sync_nas_blocking", home_src)
 
         admin_src = ADMIN_PY.read_text('utf-8')
-        self.assertIn("with memoryview(buf) as mv:", admin_src)
+        self.assertRegex(admin_src, r'with buf:\s+return _ts_photos\.ingest_photo_bytes\(\s+buf\.getvalue\(\),')
         self.assertIn("getattr(_ts_photos, 'get_library_summary', None)", admin_src)
         self.assertIn("if act not in ('test', 'save'):", admin_src)
         self.assertIn("'home/photos_immich.json'", admin_src)

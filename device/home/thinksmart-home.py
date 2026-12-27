@@ -41,6 +41,7 @@ import gzip
 from email.utils import parsedate_to_datetime
 import hashlib
 import html
+import io
 import json
 import logging
 import math
@@ -6782,42 +6783,58 @@ def make_app(inbox=None, countdowns=None):
     lazy_assets = {'vista.css', 'vista.js', 'spectrum.css', 'spectrum.js', 'buddy.js',
                    'gallery.js', 'photo_frame.js', 'photo_frame.css', 'photo_core.js'}
 
-    def _load_static_entry(name: str):
+    def _static_etag(st):
+        return f'"{st.st_ino:x}-{st.st_mtime_ns:x}-{st.st_size:x}"'
+
+    def _load_static_entry(name: str, compress: bool):
         path = SHARE / name
         fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
         try:
             fst = os.fstat(fd)
             if not stat.S_ISREG(fst.st_mode) or fst.st_size > 1024 * 1024:
                 raise OSError()
-            chunks, rem = [], 1024 * 1024 + 1
+            buf, rem = io.BytesIO(), 1024 * 1024 + 1
             while rem > 0:
                 b = os.read(fd, min(65536, rem))
                 if not b:
                     break
-                chunks.append(b)
+                buf.write(b)
                 rem -= len(b)
-            data = b''.join(chunks)
-            if len(data) > 1024 * 1024:
+            if buf.tell() > 1024 * 1024:
                 raise OSError()
+            data = buf.getvalue()
             key = (fst.st_ino, fst.st_mtime_ns, fst.st_size)
-            etag = f'"{fst.st_ino:x}-{fst.st_mtime_ns:x}-{fst.st_size:x}"'
+            etag = _static_etag(fst)
         finally:
             os.close(fd)
-        gz_data = gzip.compress(data, compresslevel=6, mtime=0) if len(data) >= 1024 else None
+        gz_data = gzip.compress(data, compresslevel=6, mtime=0) if compress and len(data) >= 1024 else None
         entry = (key, data, gz_data, etag, time.monotonic())
         if name not in lazy_assets:
             static_cache[name] = entry
         return data, gz_data, etag
 
     def static_file(name, ctype, extra=None):
+        is_text = ctype.startswith('text/') or ctype in ('application/json', 'application/javascript')
         if name not in lazy_assets:
             with contextlib.suppress(OSError):
-                _load_static_entry(name)
+                _load_static_entry(name, is_text)
+
+        def response_headers(etag, can_gzip, want_gz):
+            if want_gz:
+                etag = f'"{etag[1:-1]}-gz"'
+            headers = {'Cache-Control': 'no-cache', 'ETag': etag}
+            if can_gzip:
+                headers['Vary'] = 'Accept-Encoding'
+            if extra:
+                headers.update(extra)
+            return headers
 
         async def handler(request):
             path = SHARE / name
             now_m = time.monotonic()
             cached = static_cache.get(name)
+            inm = request.headers.get('If-None-Match')
+            gzip_ok = is_text and accepts_gzip(request.headers.get('Accept-Encoding'))
             try:
                 if cached and SHARE == Path('/usr/local/share/thinksmart-home') and (now_m - cached[4]) < 2.0:
                     data, gz_data, etag = cached[1], cached[2], cached[3]
@@ -6830,19 +6847,20 @@ def make_app(inbox=None, countdowns=None):
                         data, gz_data, etag = cached[1], cached[2], cached[3]
                         static_cache[name] = (key, data, gz_data, etag, now_m)
                     else:
-                        data, gz_data, etag = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_static_entry, name)
+                        # Returning to a theme usually needs only a 304. Validate the variant before I/O.
+                        if inm:
+                            can_gzip = is_text and st.st_size >= 1024
+                            headers = response_headers(_static_etag(st), can_gzip, can_gzip and gzip_ok)
+                            if etag_matches(inm, headers['ETag']):
+                                return web.Response(status=304, headers=headers)
+                        compress = is_text if name not in lazy_assets else gzip_ok
+                        data, gz_data, etag = await asyncio.get_running_loop().run_in_executor(
+                            _IO_POOL, _load_static_entry, name, compress)
             except OSError:
                 raise web.HTTPNotFound()
-            is_text = ctype.startswith('text/') or ctype in ('application/json', 'application/javascript')
-            want_gz = is_text and gz_data is not None and accepts_gzip(request.headers.get('Accept-Encoding'))
-            out_etag = f'"{etag[1:-1]}-gz"' if want_gz else etag
-            headers = {'Cache-Control': 'no-cache', 'ETag': out_etag}
-            if gz_data is not None and is_text:
-                headers['Vary'] = 'Accept-Encoding'
-            for k, v in (extra or {}).items():
-                headers[k] = v
-            inm = request.headers.get('If-None-Match')
-            if etag_matches(inm, out_etag):
+            want_gz = gzip_ok and gz_data is not None
+            headers = response_headers(etag, is_text and len(data) >= 1024, want_gz)
+            if etag_matches(inm, headers['ETag']):
                 return web.Response(status=304, headers=headers)
             if want_gz:
                 headers['Content-Encoding'] = 'gzip'

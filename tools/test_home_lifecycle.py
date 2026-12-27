@@ -55,6 +55,7 @@ INSPECT = """() => ({
   sheets: Array.from(document.querySelectorAll('link[rel=stylesheet],style[data-home-sheet]'),
                      e => e.dataset.homeSheet || e.getAttribute('href')),
   canvases: document.querySelectorAll('canvas').length,
+  galleryBlur: document.querySelectorAll('#tsGal .gal-layer.on > canvas.gal-blur').length,
   meters: Array.from(streams).filter(s=>s.url.endsWith('/api/music/spectrum')).length
 })"""
 
@@ -112,7 +113,13 @@ def run(browser, width, height):
         info = page.evaluate(INSPECT)
         assert info['hooks'] == ([t.title()] if t in THEMES else []), info
         assert len(info['roots']) == len(info['hooks']), info
-        assert info['canvases'] == (1 if t == 'spectrum' else 0), info
+        # Daytime Gallery may have finished painting the active photo's blurred backdrop.
+        # No canvas may survive a switch, including a canvas attached outside its owner.
+        if t == 'gallery':
+            assert info['canvases'] <= 1, info
+            assert info['galleryBlur'] == info['canvases'], info
+        else:
+            assert info['canvases'] == (1 if t == 'spectrum' else 0), info
         assert info['meters'] == (1 if t == 'spectrum' else 0), info
         if t == "spectrum":
             page.evaluate("""() => {

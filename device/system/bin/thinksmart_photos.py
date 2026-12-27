@@ -1350,8 +1350,9 @@ def _sync_immich_locked(root: Path, cfg: dict[str, Any], keep_going: Callable[[]
                     raise PhotoError('设备剩余空间不多了，先停在这里', 507)
                 _wait_if_fg_active()
                 try:
-                    preview = _immich_request(cfg, f"/assets/{asset['id']}/thumbnail?size=preview", image=True)
-                    display, thumb, w, h, orientation, bg, taken = _transcode_photo_bytes(preview)
+                    display, thumb, w, h, orientation, bg, taken = _transcode_photo_bytes(
+                        _immich_request(cfg, f"/assets/{asset['id']}/thumbnail?size=preview", image=True)
+                    )
                 except PhotoError as exc:
                     if exc.status in (400, 404, 413, 415, 422):
                         skipped += 1
@@ -1368,6 +1369,7 @@ def _sync_immich_locked(root: Path, cfg: dict[str, Any], keep_going: Callable[[]
                     break
                 _atomic_write_bytes(stage / f'{key}.display', display)
                 _atomic_write_bytes(stage / f'{key}.thumb', thumb)
+                del display, thumb
                 name = re.sub(r'[\r\n\x00/\\]+', '_', str(asset.get('originalFileName') or '照片'))[:80]
                 date = str(asset.get('localDateTime') or asset.get('fileCreatedAt') or '')[:10]
                 batch.append({
@@ -1763,7 +1765,7 @@ def _to_rgb(im):
     if im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in im.info):
         rgba = im if im.mode == 'RGBA' else im.convert('RGBA')
         bg = Image.new('RGB', rgba.size, (16, 18, 26))
-        bg.paste(rgba, mask=rgba.getchannel('A'))
+        bg.paste(rgba, mask=rgba)
         if rgba is not im:
             with contextlib.suppress(Exception):
                 rgba.close()
@@ -2845,6 +2847,9 @@ def _transcode_photo_bytes(
                     src.load()
                     oriented = _apply_exif_orientation(src)
                     try:
+                        if oriented is not src:
+                            # A transposed image owns its pixels. Don't keep the full source through resizing.
+                            src.close()
                         # Downscale before alpha compositing / RGB conversion so high-res RGBA PNG/WebP never spikes RAM
                         if thumb_only:
                             if oriented.width > THUMB_MAX_EDGE or oriented.height > THUMB_MAX_EDGE:
@@ -2955,6 +2960,7 @@ def ingest_photo_bytes(
             with contextlib.suppress(OSError):
                 if shutil.disk_usage(root).free < MIN_FREE_DISK_BYTES:
                     raise PhotoError('设备剩余空间不足，请先清理空间再保存照片', 507)
+    del pre_data
     disp_bytes, thumb_bytes, w, h, ori, bg_color, taken_at = _transcode_photo_bytes(raw_bytes)
     total_new = len(disp_bytes) + len(thumb_bytes)
 
@@ -3577,7 +3583,8 @@ class _WebDavSession:
                 hint = '（如改用 https://）' if code in (301, 308) else ''
                 raise PhotoError(f'WebDAV 服务器返回了不安全的重定向 (HTTP {code})，请填写最终直连地址{hint}', 502)
 
-            buf = bytearray()
+            # getvalue() can share its immutable bytes with Pillow on CPython, even at the size limit.
+            buf = io.BytesIO()
             truncated = False
             closed_early = False
             try:
@@ -3589,7 +3596,8 @@ class _WebDavSession:
                     if conn.sock is not None:
                         with contextlib.suppress(OSError):
                             conn.sock.settimeout(max(0.5, rem_t))
-                    want = min(read_step, max_bytes - len(buf)) if partial_ok else min(read_step, (max_bytes + 1) - len(buf))
+                    remaining = max_bytes - buf.tell()
+                    want = min(read_step, remaining if partial_ok else remaining + 1)
                     if want <= 0:
                         if partial_ok:
                             if not resp.isclosed():
@@ -3600,18 +3608,19 @@ class _WebDavSession:
                     chunk = resp.read(want)
                     if not chunk:
                         break
-                    buf.extend(chunk)
-                    if not partial_ok and len(buf) > max_bytes:
+                    if not partial_ok and len(chunk) > remaining:
+                        buf.write(chunk[:remaining])
                         truncated = True
                         closed_early = True
                         break
+                    buf.write(chunk)
             except Exception:
                 self.close()
                 raise
 
             if resp.will_close or closed_early or truncated:
                 self.close()
-            return code, bytes(buf[:max_bytes]) if truncated else bytes(buf), truncated
+            return code, buf.getvalue(), truncated
 
         raise PhotoError('无法连接 WebDAV 服务器', 502)
 
@@ -4105,7 +4114,7 @@ def _smb_scan_dir(
 
 
 def _smb_read_file(smb: Any, unc_path: str, cache: dict, *, port: int = 445, timeout: float = 20.0) -> bytes:
-    buf = bytearray()
+    buf = io.BytesIO()
     deadline = time.monotonic() + max(5.0, float(timeout or 20.0))
     with smb.open_file(unc_path, mode='rb', buffering=0, port=port, connection_cache=cache) as fp:
         while True:
@@ -4114,10 +4123,10 @@ def _smb_read_file(smb: Any, unc_path: str, cache: dict, *, port: int = 445, tim
             chunk = fp.read(256 * 1024)
             if not chunk:
                 break
-            buf.extend(chunk)
-            if len(buf) > MAX_RAW_UPLOAD_BYTES:
+            if buf.tell() + len(chunk) > MAX_RAW_UPLOAD_BYTES:
                 raise PhotoError(f'远程图片超过 {MAX_RAW_UPLOAD_BYTES // (1024 * 1024)}MB，已跳过', 413)
-    return bytes(buf)
+            buf.write(chunk)
+    return buf.getvalue()
 
 
 def _smb_read_head(smb: Any, unc_path: str, cache: dict, *, port: int = 445, max_bytes: int = HEADER_PROBE_BYTES) -> bytes:
@@ -4299,6 +4308,7 @@ def _fetch_remote_into_ram(
             disp_bytes, thumb_bytes, w, h, ori, bg_color, exif_taken = _transcode_photo_bytes(
                 raw, fast_stream=True, thumb_only=(not want_display), foreground=foreground
             )
+            del raw
         except PhotoError as pe:
             if want_display and pe.status in (413, 415) and getattr(pe, 'cache_negative', True):
                 with _RAM_LOCK:
@@ -4366,6 +4376,18 @@ def _fetch_remote_into_ram(
         ev.set()
 
 
+def _photo_records(root: Path, ids: set[str]) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Keep only requested records while fetching and while the two long-lived workers wait."""
+    data = _read_index_unlocked(root)
+    selected = {}
+    for p in data['photos']:
+        if p['id'] in ids:
+            selected[p['id']] = p
+            if len(selected) == len(ids):
+                break
+    return selected, data['nas']
+
+
 def load_photo_media(
     pid: str,
     *,
@@ -4398,12 +4420,12 @@ def load_photo_media(
             return hit['bytes'], hit['etag'], dict(_RAM_META.get(clean_id) or {}), True
 
     # 3. Lookup remote stream record in index.json
-    data = _read_index_unlocked(root)
-    rec = next((p for p in data['photos'] if p['id'] == clean_id), None)
+    records, nas = _photo_records(root, {clean_id})
+    rec = records.get(clean_id)
     if rec is None or not rec.get('remote_ref'):
         return None
     webp_bytes, etag, meta = _fetch_remote_into_ram(
-        clean_id, rec, data['nas'], want_display=(not thumb), root=root, foreground=True
+        clean_id, rec, nas, want_display=(not thumb), root=root, foreground=True
     )
     return webp_bytes, etag, meta, True
 
@@ -4518,11 +4540,11 @@ def _meta_probe_worker_loop() -> None:
                 if queue_empty and pending_disk:
                     _flush_pending()
                 continue
-            data = _read_index_unlocked(root)
-            rec = next((p for p in data['photos'] if p['id'] == pid), None)
+            records, nas = _photo_records(root, {pid})
+            rec = records.get(pid)
             if rec is None or not rec.get('remote_ref'):
                 continue
-            res = _probe_remote_meta_once(pid, rec, data['nas'], root, persist=False)
+            res = _probe_remote_meta_once(pid, rec, nas, root, persist=False)
             if res is None:
                 with _META_PROBE_COND:
                     if len(_META_PROBE_FAILED) > 1000:
@@ -4607,11 +4629,11 @@ def _prefetch_worker_loop() -> None:
             if already or bad_active:
                 continue
             root = photos_root(hs)
-            data = _read_index_unlocked(root)
-            rec = next((p for p in data['photos'] if p['id'] == pid), None)
+            records, nas = _photo_records(root, {pid})
+            rec = records.get(pid)
             if rec is None or not rec.get('remote_ref'):
                 continue
-            _fetch_remote_into_ram(pid, rec, data['nas'], want_display=True, root=root)
+            _fetch_remote_into_ram(pid, rec, nas, want_display=True, root=root)
         except Exception as exc:
             if _trip_bg_nas_backoff(exc) > 0:
                 with _PREFETCH_COND:
@@ -4640,8 +4662,7 @@ def prefetch_photos(
     root = photos_root(home_state)
     _sync_meta_cache_from_disk(root)
     _sync_ram_cache_with_index(root)
-    data = _read_index_unlocked(root)
-    by_id = {p['id']: p for p in data['photos']}
+    by_id, nas = _photo_records(root, seen)
     remote_ids = [pid for pid in clean_ids if pid in by_id and by_id[pid].get('remote_ref')]
 
     cached: list[str] = []
@@ -4669,7 +4690,7 @@ def prefetch_photos(
             queued = queued[1:]
             for pid in warm_now:
                 try:
-                    _fetch_remote_into_ram(pid, by_id[pid], data['nas'], want_display=True, root=root, foreground=True)
+                    _fetch_remote_into_ram(pid, by_id[pid], nas, want_display=True, root=root, foreground=True)
                     cached.append(pid)
                 except Exception as exc:
                     LOG.debug('Warm prefetch failed (%s): %s', pid, exc)
@@ -5442,6 +5463,9 @@ def sync_nas_blocking(
                         if consec_transport_errs >= 4:
                             transport_aborted = True
                             break
+                    finally:
+                        # Drop the previous original before downloading the next, including failed decodes.
+                        raw = None
                     _set_sync_state(
                         home_state,
                         scanned=idx, added=added, skipped=skipped, failed=failed,
@@ -5667,6 +5691,8 @@ def localize_photos(ids: list[str], home_state: Path | None = None) -> dict[str,
                 failed += 1
                 failed_ids.append(pid)
                 last_err = str(exc)
+            finally:
+                raw = None
 
     if localized == 0 and failed > 0:
         raise PhotoError(f'移入本地失败：{last_err or "无法从 NAS 读取照片"}', 502)
@@ -5830,6 +5856,8 @@ def ingest_local_inbox(home_state: Path | None = None, *, min_age_sec: float = 1
                 failed += 1
                 LOG.warning('Local photo inbox skipped %s: %s', fp.name, exc)
                 _quarantine_inbox_file(root, fp)
+            finally:
+                raw = None
 
         # Clean up now-empty subfolders under import/
         imp = root / 'import'
