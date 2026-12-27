@@ -204,7 +204,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
     add_file("kiosk", DEV_DIR / "prebuilt/arm64/libthinksmart_spectrum.so", "/usr/local/lib/libthinksmart_spectrum.so", "root", 0o755)
 
     # 11. system
-    add_file("system", DEV_DIR / "prebuilt/arm64/libview_profile_8bea17aab0a83aeb.so", "/usr/local/lib/libview_profile_8bea17aab0a83aeb.so", "root", 0o755)
+    add_file("system", DEV_DIR / "prebuilt/arm64/libview_profile_7504d4d4398c83e3.so", "/usr/local/lib/libview_profile_7504d4d4398c83e3.so", "root", 0o755)
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
         mode = 0o644 if p.name in _lib_files_644 else 0o755
         # A partial update must also work on devices predating the shared chat helper.

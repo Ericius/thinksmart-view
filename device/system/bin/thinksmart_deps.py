@@ -120,7 +120,7 @@ HW_GROUPS: tuple[str, ...] = ('audio', 'video', 'input', 'plugdev', 'netdev', 'i
 PREBUILT_ARM64_SPECS: tuple[tuple[str, str, int, str], ...] = (
     ('s5kc505a_cam_helper', '/usr/local/bin/s5kc505a_cam_helper', 0o755, '前置摄像头 ISP 采集守护'),
     ('uxplay', '/usr/local/bin/uxplay', 0o755, 'AirPlay 投屏增强主程序'),
-    ('libview_profile_8bea17aab0a83aeb.so', '/usr/local/lib/libview_profile_8bea17aab0a83aeb.so', 0o755, 'AirPlay 单入口显示模式识别'),
+    ('libview_profile_7504d4d4398c83e3.so', '/usr/local/lib/libview_profile_7504d4d4398c83e3.so', 0o755, 'AirPlay 单入口显示模式识别'),
     ('libuxplay_autorotate.so', '/usr/local/lib/libuxplay_autorotate.so', 0o755, '投屏重力自动旋屏库'),
     (
         'libspa-codec-bluez5-aac.so',

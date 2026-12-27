@@ -39,15 +39,19 @@ def check():
 
     def negotiate(model):
         request, display, entries = new(), new(), array()
-        write(request, b"model", text(model))
-        assert read(request, b"model")
+        # A bare display query does not contain a new SETUP.
+        if model is not None:
+            if model:
+                write(request, b"model", text(model))
+            assert bool(read(request, b"model")) == bool(model)
+        mac = bool(model and model.startswith(b"Mac"))
         for name, value in ((b"widthPixels", 1280), (b"heightPixels", 1280),
                             (b"height", 1280), (b"maxFPS", 30)):
             write(display, name, number(value))
         append(entries, display)
         write(request, b"displays", entries)
-        for field, expected in ((b"heightPixels", 800 if model.startswith(b"Mac") else 1280),
-                                (b"maxFPS", 60 if model.startswith(b"Mac") else 30)):
+        for field, expected in ((b"heightPixels", 800 if mac else 1280),
+                                (b"maxFPS", 60 if mac else 30)):
             value = c.c_uint64()
             uint(read(display, field), c.byref(value))
             assert value.value == expected, (model, field, value.value, expected)
@@ -87,53 +91,81 @@ def check():
 
     def check_framing(model):
         # Change sender geometry and receiver orientation on the same graph.
-        video = parse(b"videotestsrc pattern=black is-live=true name=ts_decoder "
-                      b"! capsfilter name=size ! videoflip name=autoflip ! videocrop name=ts_crop "
+        video = parse(b"appsrc format=time is-live=true name=ts_decoder "
+                      b"! videoflip name=autoflip ! videocrop name=ts_crop "
                       b"! capssetter name=fixpar caps=video/x-raw,pixel-aspect-ratio=1/1 "
                       b"! fakesink name=out sync=false", None)
         assert video and state(video, 2)
         negotiate(model)
-        size, flip, crop, out = (find(video, name) for name in (b"size", b"autoflip", b"ts_crop", b"out"))
+        src, flip, crop, out = (find(video, name) for name in (b"ts_decoder", b"autoflip", b"ts_crop", b"out"))
         sink = api("gst_element_get_static_pad", Ptr, Ptr, Str)(out, b"sink")
         current = api("gst_pad_get_current_caps", Ptr, Ptr)
         struct = api("gst_caps_get_structure", Ptr, Ptr, Int)
         integer = api("gst_structure_get_int", Int, Ptr, Str, c.POINTER(Int))
-        started = False
+        uint64 = api("gst_structure_get_uint64", Int, Ptr, Str, c.POINTER(c.c_uint64))
+        free_stats = api("gst_structure_free", None, Ptr)
+        allocate = api("gst_buffer_new_allocate", Ptr, Ptr, c.c_size_t, Ptr)
+        zero = api("gst_buffer_memset", c.c_size_t, Ptr, c.c_size_t, c.c_uint8, c.c_size_t)
+        signal = api("g_signal_emit_by_name", None, Ptr, Str)
+
+        def rendered():
+            stats, n = Ptr(), c.c_uint64()
+            get(out, b"stats", c.byref(stats), None)
+            assert stats and uint64(stats, b"rendered", c.byref(n))
+            free_stats(stats)
+            return n.value
+
+        assert state(video, 3) and state(video, 4)
+        sent = 0
         try:
-            for w, h, rotation, edge in ((1280, 894, 0, 20), (894, 1280, 0, 0),
-                                         (1280, 894, 0, 20), (1280, 894, 1, 0),
-                                         (1280, 960, 0, 20), (1280, 720, 0, 0)):
-                if not model.startswith(b"iPad"):
-                    edge = 0
-                expected = (h, w) if rotation else (w, h - 2 * edge)
+            # Rotate both ends between frames. The dimensions after the
+            # flip can be identical even though the crop needs to change.
+            for w, h, rotation in ((1280, 894, 0), (894, 1280, 1), (1280, 894, 0),
+                                   (894, 1280, 0), (1280, 894, 0), (1280, 894, 1),
+                                   (1280, 960, 0), (1280, 720, 0), (1280, 590, 0),
+                                   (590, 1280, 1), (590, 1280, 3), (1280, 590, 0)):
+                left = right = edge = 0
+                if model.startswith(b"iPad") and not rotation and h in (894, 960):
+                    edge = 20
+                if model.startswith(b"iPhone") and rotation and w == 590:
+                    left, right = (56, 96) if rotation == 1 else (96, 56)
+                expected = (h - left - right, w) if rotation else (w, h - 2 * edge)
                 spec = caps(f"video/x-raw,format=I420,width={w},height={h},framerate=30/1".encode())
-                put(size, b"caps", Ptr(spec), None)
+                put(src, b"caps", Ptr(spec), None)
                 release(spec)
                 put(flip, b"video-direction", Int(rotation), None)
-                if not started:
-                    assert state(video, 3) and state(video, 4)
-                    started = True
+                # Push a known number of I420 frames after BOTH changes.
+                # Equal output sizes must not let a stale frame pass.
+                length = ((w + 7) & ~7) * h * 3 // 2
+                for _ in range(3):
+                    data = allocate(None, length, None)
+                    assert data and zero(data, 0, 0, length) == length
+                    flow = Int(-1)
+                    signal(src, b"push-buffer", Ptr(data), c.byref(flow))
+                    release(data)
+                    assert flow.value == 0
+                    sent += 1
                 deadline = time.monotonic() + 2
-                actual = ()
-                while time.monotonic() < deadline:
-                    sample = current(sink)
-                    if sample:
-                        x, y = Int(), Int()
-                        assert integer(struct(sample, 0), b"width", c.byref(x))
-                        assert integer(struct(sample, 0), b"height", c.byref(y))
-                        release(sample)
-                        actual = (x.value, y.value)
-                        if actual == expected:
-                            break
-                    time.sleep(.015)
+                while rendered() < sent and time.monotonic() < deadline:
+                    time.sleep(.01)
+                assert rendered() == sent, (model, w, h, rotation, sent, rendered())
+                sample = current(sink)
+                assert sample
+                x, y = Int(), Int()
+                assert integer(struct(sample, 0), b"width", c.byref(x))
+                assert integer(struct(sample, 0), b"height", c.byref(y))
+                release(sample)
+                actual = (x.value, y.value)
                 assert actual == expected, (model, w, h, rotation, actual, expected)
+                margins = []
                 for side in (b"top", b"bottom", b"left", b"right"):
                     value = Int()
                     get(crop, side, c.byref(value), None)
-                    assert value.value == (edge if side in (b"top", b"bottom") else 0), (model, side, value.value)
+                    margins.append(value.value)
+                assert margins == [edge, edge, left, right], (model, w, h, rotation, margins)
         finally:
             close(video)
-            for item in (sink, size, flip, crop, out):
+            for item in (sink, src, flip, crop, out):
                 unref(item)
 
     def audio(options=b""):
@@ -202,12 +234,24 @@ def check():
         close(stream)
     negotiate(mac)
     expect(shared, 200_000)
+    expect(shared, 90_000, screen=True)  # Audio before video
+    expect(shared, 200_000, screen=False)
+    using_screen(True)
+    response = new()
+    write(response, b"dataPort", number(7000))
+    free(response)
+    expect(shared, 200_000)
+    negotiate(b"")  # An actual SETUP with no model must clear Mac.
+    expect(shared, 200_000, screen=True)
     for _ in range(8):
         video = mirror(mac)
         expect(shared, 90_000, screen=True)
         for fmt in (b"audio/x-alac", b"audio/x-raw", aac + b"1210"):
-            expect(shared, 200_000, fmt)
-        expect(shared, 90_000)
+            expect(shared, 200_000, fmt, screen=True)
+        expect(shared, 200_000, screen=False)
+        expect(shared, 200_000)
+        negotiate(None)
+        expect(shared, 90_000, screen=True)
         close(video)
         expect(shared, 200_000)
         video = mirror(b"iPhone17,1", hevc=True)
@@ -215,9 +259,10 @@ def check():
         negotiate(ipad)
         expect(shared, 200_000, screen=True)
         negotiate(mac)  # Another discovery cannot switch an active phone.
-        expect(shared, 200_000)
+        expect(shared, 200_000, screen=True)
         close(video)
         video = mirror(ipad, hevc=True)
+        negotiate(None)
         expect(shared, 200_000, screen=True, offset=-40_000_000)
         for fmt in (b"audio/x-alac", b"audio/x-raw", aac + b"1210"):
             expect(shared, 200_000, fmt, screen=True)
@@ -231,9 +276,13 @@ def check():
     for option, expected in ((b"sync=false", 200_000), (b"buffer-time=65000", 65_000),
                              (b"buffer-time=330000", 330_000)):
         stream = audio(option)
-        expect(stream, expected)
+        expect(stream, expected, screen=True)
         close(stream)
+    stream = audio(b"ts-offset=12000000")
+    expect(stream, 200_000, screen=True, offset=12_000_000)
+    close(stream)
     close(video)
+    print("MIRROR_HANDOFF_OK")
 
 
 if __name__ == "__main__":

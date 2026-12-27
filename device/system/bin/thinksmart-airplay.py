@@ -1106,8 +1106,8 @@ def receiver_lines(primary, env, mac_hd, primary_busy, enter_video, exit_video):
 
 # The validated ARM64 module negotiates the display for each SETUP. Keep
 # the stock two-listener path as a fallback for unsupported receiver builds.
-SINGLE_PROFILE_SHA256 = "8bea17aab0a83aebd9fba3869fa227d50f225a7ea696756bd5c23816bee84f21"
-SINGLE_PROFILE = "/usr/local/lib/libview_profile_8bea17aab0a83aeb.so"
+SINGLE_PROFILE_SHA256 = "7504d4d4398c83e3f55dab4b2039a5e9ac31fb3c08fb692db1a63f2e99d5841a"
+SINGLE_PROFILE = "/usr/local/lib/libview_profile_7504d4d4398c83e3.so"
 
 
 def single_supported() -> bool:

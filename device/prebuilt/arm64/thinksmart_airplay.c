@@ -60,7 +60,7 @@ static int (*setstate)(Obj,int);
 enum { NONE, PHONE, MAC, IPHONE, IPAD };
 enum { ST_NULL=1, READY=2, PAUSED=3, PLAYING=4 };
 static _Thread_local int pending;
-static _Thread_local unsigned char ipad_screen;
+static _Thread_local int screen_mode;
 static _Atomic int video_mode;
 
 __attribute__((constructor)) static void init_profile(void) {
@@ -97,13 +97,14 @@ API Obj plist_dict_get_item(Obj node,const char *key) {
     /* UxPlay reads usingScreen just before starting the AAC renderer on
      * this thread. The first video frame may not have arrived yet. */
     if (key && !strcmp(key,"usingScreen")) {
-        ipad_screen=0;
-        if (value && video_mode==IPAD) plist_get_bool_val(value,&ipad_screen);
+        unsigned char mirrored=0;
+        if (value) plist_get_bool_val(value,&mirrored);
+        screen_mode=mirrored ? video_mode : NONE;
     }
     /* UxPlay asks for model while accepting the mirroring/audio SETUP.
      * The earlier txtAirPlay query has no display entry. */
     if (key && !strcmp(key,"model")) {
-        ipad_screen=0;
+        screen_mode=NONE;
         U64 length=0;
         const char *model = value ? plist_get_string_ptr(value, &length) : NULL;
         pending=is_mac(model)?MAC:
@@ -116,7 +117,7 @@ API Obj plist_dict_get_item(Obj node,const char *key) {
 }
 API void plist_dict_set_item(Obj dict,const char *key,Obj val) {
     /* The renderer can already be running on a repeated audio SETUP. */
-    if (key && !strcmp(key,"dataPort")) ipad_screen=0;
+    if (key && !strcmp(key,"dataPort")) screen_mode=NONE;
     if (key && !strcmp(key,"txtAirPlay")) pending=NONE;
     /* Keep the original Mac HD codec offer. When both decoders are
      * available, mobile clients can already pick HEVC on the first try.
@@ -126,7 +127,10 @@ API void plist_dict_set_item(Obj dict,const char *key,Obj val) {
         plist_get_uint_val(val,&f);
         if (f & (1UL<<42)) plist_set_uint_val(val,f & ~(1UL<<42));
     }
-    if (key && !strcmp(key,"displays")) {
+    /* A later GET /info without a new SETUP must not replace the
+     * negotiated profile of the stream that is starting or playing.
+     * A SETUP missing "model" still selects PHONE in the lookup above. */
+    if (pending!=NONE && key && !strcmp(key,"displays")) {
         Obj display=plist_array_get_item(val,0);
         Obj w=display?lookup(display,"widthPixels"):NULL;
         Obj h=display?lookup(display,"heightPixels"):NULL;
@@ -267,18 +271,6 @@ static void frame_phone(Obj pad,Obj pspec,Obj crop) {
         printf("[single-view] phone framing rotated left=%d right=%d\n",l,r);
     }
 }
-/* A direct clockwise/counter-clockwise reversal keeps identical caps. In
- * that case swap the established margins without waiting for renegotiation.
- * Leave a change between portrait and landscape to the caps handler. */
-static void phone_direction(Obj flip, Obj pspec, Obj crop) {
-    (void)pspec;
-    int dir=0,l=0,r=0;
-    g_object_get(flip,"video-direction",&dir,NULL);
-    if (dir!=1 && dir!=3) return;
-    g_object_get(crop,"left",&l,"right",&r,NULL);
-    if (l>0 && r>0 && ((dir==1 && l>r) || (dir==3 && r>l)))
-        g_object_set(crop,"left",r,"right",l,NULL);
-}
 /* A landscape 1280x894 iPad on a landscape View fits at 1199x800
  * after removing 20 source rows per edge. Aim for 3:2, but never
  * zoom a wider video or cut more than 1/64 of the long side per edge.
@@ -306,6 +298,33 @@ static void frame_ipad(Obj pad,Obj pspec,Obj crop) {
         printf("[single-view] iPad framing top=%d bottom=%d\n",edge,edge);
     }
 }
+/* If sender and receiver rotate together, the output caps can remain
+ * identical. Re-evaluate on either change, but never apply a new crop to
+ * stale pre-rotation dimensions. The output caps handler covers a real
+ * size change. No callbacks are installed on buffers. */
+static const char tablet_crop[]="view-tablet-crop";
+static void mobile_direction(Obj flip,Obj pspec,Obj crop) {
+    Obj in=gst_element_get_static_pad(flip,"sink"),out=gst_element_get_static_pad(flip,"src");
+    Obj a=in?gst_pad_get_current_caps(in):NULL,b=out?gst_pad_get_current_caps(out):NULL;
+    Obj src=a?gst_caps_get_structure(a,0):NULL,dst=b?gst_caps_get_structure(b,0):NULL;
+    int w=0,h=0,x=0,y=0,dir=0;
+    g_object_get(flip,"video-direction",&dir,NULL);
+    int swap=dir==1 || dir==3;
+    if (src && dst && gst_structure_get_int(src,"width",&w) && gst_structure_get_int(src,"height",&h)
+        && gst_structure_get_int(dst,"width",&x) && gst_structure_get_int(dst,"height",&y)
+        && x==(swap?h:w) && y==(swap?w:h)) {
+        if (g_object_get_data(crop,tablet_crop)) frame_ipad(out,pspec,crop);
+        else frame_phone(out,pspec,crop);
+    }
+    if (a) gst_mini_object_unref(a);
+    if (b) gst_mini_object_unref(b);
+    drop(in);drop(out);
+}
+static void mobile_input(Obj pad,Obj pspec,Obj crop) {
+    Obj flip=gst_pad_get_parent_element(pad);
+    if (flip) mobile_direction(flip,pspec,crop);
+    drop(flip);
+}
 static void prepare_orientation(Obj graph,Obj decoder,int mode,int repeat) {
     Obj flip=gst_bin_get_by_name(graph,"autoflip");
     if(!flip) return;
@@ -322,8 +341,11 @@ static void prepare_orientation(Obj graph,Obj decoder,int mode,int repeat) {
         Obj before=gst_element_get_static_pad(flip,"src");
         if(crop && before) {
             g_signal_connect_object(before,"notify::caps",mode==IPAD?frame_ipad:frame_phone,crop,0);
-            if (mode==IPHONE)
-                g_signal_connect_object(flip,"notify::video-direction",phone_direction,crop,0);
+            if (mode==IPAD) g_object_set_data(crop,tablet_crop,crop);
+            g_signal_connect_object(flip,"notify::video-direction",mobile_direction,crop,0);
+            Obj input=gst_element_get_static_pad(flip,"sink");
+            if (input) g_signal_connect_object(input,"notify::caps",mobile_input,crop,0);
+            drop(input);
         }
         drop(crop);drop(before);
     }
@@ -511,7 +533,7 @@ static void mirror_audio(Obj graph,int mode) {
             g_object_set(sink,"ts-offset",offset,NULL);
         }
         if (previous) g_object_set_data(graph,adjusted,NULL);
-        if (mode==MAC && match && sync && buffer==DEFAULT_BUFFER_US) {
+        if (mode==MAC && match && sync && buffer==DEFAULT_BUFFER_US && !offset) {
             g_object_set(sink,"buffer-time",MAC_BUFFER_US,NULL);
             g_object_set_data(graph,adjusted,&mac_buffer);
             puts("[single-view] Mac AAC-ELD buffer 90 ms");
@@ -531,10 +553,12 @@ API int gst_element_set_state(Obj element,int state) {
     if (tag && state<=READY) active_mode=NONE;
     if (!tag && state==PLAYING) {
         int active=active_mode,selected=video_mode;
-        int mac=active==MAC && selected==MAC;
-        int ipad=ipad_screen && selected==IPAD && (active==NONE || active==IPAD);
-        ipad_screen=0;
-        mirror_audio(element,mac?MAC:ipad?IPAD:NONE);
+        /* The first AAC SETUP can precede video. Never borrow an active
+         * screen's latency settings for a separate AirPlay audio stream. */
+        int mode=screen_mode;
+        screen_mode=NONE;
+        if (mode!=selected || (active!=NONE && active!=mode)) mode=NONE;
+        mirror_audio(element,mode==IPAD || mode==MAC ? mode : NONE);
     }
     int rc=setstate(element,state);
     if (tag && state>=PAUSED)

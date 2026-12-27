@@ -90,6 +90,7 @@ class SingleReceiver(unittest.TestCase):
         self.assertNotIn("CRITICAL", result.stderr)
         self.assertIn("IPAD_FRAMING_OK", result.stdout)
         self.assertIn("IPAD_AUDIO_OFFSET_OK", result.stdout)
+        self.assertIn("MIRROR_HANDOFF_OK", result.stdout)
         self.assertIn("AUDIO_ISOLATION_OK", result.stdout)
 
     def test_only_normal_disconnect_is_eligible_for_fast_restart(self):

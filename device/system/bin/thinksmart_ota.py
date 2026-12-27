@@ -721,7 +721,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
     add_file('kiosk', dev_dir / 'prebuilt/arm64/libweston_frametime.so', '/usr/local/lib/libweston_frametime.so', 'root', 0o755)
     add_file('kiosk', dev_dir / 'prebuilt/arm64/libthinksmart_spectrum.so', '/usr/local/lib/libthinksmart_spectrum.so', 'root', 0o755)
 
-    add_file('system', dev_dir / 'prebuilt/arm64/libview_profile_8bea17aab0a83aeb.so', '/usr/local/lib/libview_profile_8bea17aab0a83aeb.so', 'root', 0o755)
+    add_file('system', dev_dir / 'prebuilt/arm64/libview_profile_7504d4d4398c83e3.so', '/usr/local/lib/libview_profile_7504d4d4398c83e3.so', 'root', 0o755)
     if (dev_dir / 'system/bin').is_dir():
         for p in sorted((dev_dir / 'system/bin').glob('*')):
             mode = 0o644 if p.name in _LIB_FILES_644 else 0o755
