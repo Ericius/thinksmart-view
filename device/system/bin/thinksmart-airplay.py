@@ -678,6 +678,7 @@ def start_wayland_watchdog(get_proc, interval: float = 5.0, stop_event: threadin
 
 CLIENT_CFG_PATH = "/home/ubuntu/.config/thinksmart-client/config.json"
 HARDWARE_CONF_PATH = "/etc/thinksmart-hardware.json"
+COMPATIBLE_PATH = Path("/proc/device-tree/compatible")
 
 
 def get_airplay_name() -> str:
@@ -854,24 +855,37 @@ def drop_unsupported_options(cmd: list[str], supported: frozenset[str] | None) -
     return out
 
 
-def mac_hd_sender() -> str:
-    """Local opt-in for one M10 and one Mac. Never infer eligibility from the last sender."""
+def mac_hd_hardware() -> bool:
+    """Accept the two 1280x800 View profiles, including stock M8s without an overlay."""
     try:
-        sender = _read_regular_file(MAC_HD_PATH, 64).strip()
-        if not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", sender):
-            return ""
         hardware = json.loads(_read_regular_file(Path(HARDWARE_CONF_PATH)))
-        if not isinstance(hardware, dict) or hardware.get("model") != "sd-x501f":
-            return ""
+    except FileNotFoundError:
+        # The stock M8 has no /etc/thinksmart-hardware.json. Do not treat every
+        # missing hardware descriptor as a View or override a malformed profile.
+        return "lenovo,cd-18781y" in _read_regular_file(COMPATIBLE_PATH).split("\0")
+    return isinstance(hardware, dict) and hardware.get("model") in ("sd-x501f", "cd-18781y")
+
+
+def mac_hd_senders() -> tuple[str, ...]:
+    """One client ID per line. A single invalid entry disables the optional listener."""
+    try:
+        raw = _read_regular_file(MAC_HD_PATH, 1024)
+        senders = tuple(line.strip() for line in raw.splitlines())
+        if not senders or len({s.lower() for s in senders}) != len(senders):
+            return ()
+        if not all(re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", s) for s in senders):
+            return ()
+        if not mac_hd_hardware():
+            return ()
     except (OSError, ValueError):
-        return ""
+        return ()
     required = {"-allow", "-restrict", "-m", "-fps", "-s"}
     if not required.issubset(uxplay_supported_options(UXPLAY_BIN) or ()):
-        return ""
-    return sender
+        return ()
+    return senders
 
 
-def build_cmd(h265: bool = False, for_mac: bool = False, *, hd_sender: str = "") -> list[str]:
+def build_cmd(h265: bool = False, for_mac: bool = False, *, hd_sender: str | tuple[str, ...] = "") -> list[str]:
     mac = get_deterministic_mac()
     name = get_airplay_name()
     convert = ""
@@ -879,7 +893,12 @@ def build_cmd(h265: bool = False, for_mac: bool = False, *, hd_sender: str = "")
     parser = "h264parse config-interval=-1"
     offset_ns = 40_000_000
     fps = 60 if hd_sender else 30
+    admission = ["-nohold"]
     if hd_sender:
+        # One HD endpoint per display, however many local Macs have opted in.
+        admission = ["-restrict"]
+        for sender in ((hd_sender,) if isinstance(hd_sender, str) else hd_sender):
+            admission.extend(("-allow", sender))
         # UxPlay negotiates size and frame rate before the wrapper knows the model.
         # A separate device ID keeps the phone's first connection at its normal size.
         mac = f"{int(mac[:2], 16) ^ 0x80:02x}" + mac[2:]
@@ -891,7 +910,7 @@ def build_cmd(h265: bool = False, for_mac: bool = False, *, hd_sender: str = "")
         frame_threads = 2
         threads = f"thread-type=frame max-threads={frame_threads}"
         parser += f" ! capssetter join=true replace=false caps=video/x-h264,framerate={fps}/1"
-        # The M10's avdec_h264 reports one frame per worker to the live pipeline.
+        # avdec_h264 reports one frame per worker to the live pipeline.
         # Account for that inside the existing 40 ms video offset.
         offset_ns -= frame_threads * 1_000_000_000 // fps
         # Convert after rotation. Passing full-range YUV directly to this panel's
@@ -928,7 +947,7 @@ def build_cmd(h265: bool = False, for_mac: bool = False, *, hd_sender: str = "")
         "-vs", f"{sink} ts-offset={offset_ns} max-lateness=-1 qos=false enable-last-sample=false",
         "-as", "pulsesink",
         "-taper",
-        *(["-restrict", "-allow", hd_sender] if hd_sender else ["-nohold"]),
+        *admission,
         "-nofreeze",
         "-reset", "9",
     ]
@@ -997,16 +1016,16 @@ def _mirror_end(line: str) -> bool:
     ))
 
 
-def receiver_lines(primary, env, hd_sender, primary_busy, enter_video, exit_video):
+def receiver_lines(primary, env, hd_senders, primary_busy, enter_video, exit_video):
     """Feed the ordinary receiver unchanged. Only an opted-in panel has a second listener.
 
     One event loop owns both pipes and all media flags. A normal stream always takes
     precedence. Closing the primary (including from the watchdog) also closes its peer.
     """
-    if not hd_sender:
+    if not hd_senders:
         yield from primary.stdout
         return
-    hd_cmd = build_cmd(hd_sender=hd_sender)
+    hd_cmd = build_cmd(hd_sender=hd_senders)
     hd = None
     video = audio = False
     retry_at = 0.0
@@ -1171,8 +1190,8 @@ def main() -> int:
     log(f"deterministic AirPlay MAC: {cmd[cmd.index('-m') + 1]}")
     expected_restart = False
     h265_runtime = False
-    hd_sender = mac_hd_sender()
-    mac_size = not hd_sender and _read_state().get("mac") is True
+    hd_senders = mac_hd_senders()
+    mac_size = not hd_senders and _read_state().get("mac") is True
     check_discovery = True
     next_discovery_check = 0.0
 
@@ -1232,7 +1251,7 @@ def main() -> int:
             last_meta = {}
 
             assert proc.stdout is not None
-            lines = receiver_lines(proc, env, hd_sender, lambda: audio_active or mirror_active,
+            lines = receiver_lines(proc, env, hd_senders, lambda: audio_active or mirror_active,
                                    enter_mirror_turbo, exit_mirror_turbo)
             try:
                 for raw_line in lines:
@@ -1305,7 +1324,7 @@ def main() -> int:
                             expected_restart = True
                             stop_proc(proc)
                             break
-                        if not hd_sender and from_mac is not None and from_mac != mac_size:
+                        if not hd_senders and from_mac is not None and from_mac != mac_size:
                             mac_size = from_mac
                             _save_state(mac=from_mac)
                             if from_mac:

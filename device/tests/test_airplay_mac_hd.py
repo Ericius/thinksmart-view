@@ -12,6 +12,7 @@ from unittest import mock
 
 BIN = Path(__file__).resolve().parents[1] / "system" / "bin"
 SENDER = "42:01:02:03:04:05"
+SECOND = "42:11:12:13:14:15"
 OPTS = frozenset("-m -s -allow -restrict -vc -fps -nohold -srgb -nofreeze -reset -taper -h265".split())
 
 
@@ -41,6 +42,7 @@ class MacHD(unittest.TestCase):
         self.addCleanup(td.cleanup)
         ap.MAC_HD_PATH = Path(td.name) / "sender"
         ap.HARDWARE_CONF_PATH = Path(td.name) / "hardware"
+        ap.COMPATIBLE_PATH = Path(td.name) / "compatible"
         ap.INTERCOM_FLAG_PATH = Path(td.name) / "call"
         ap.HARDWARE_CONF_PATH.write_text('{"model":"sd-x501f"}')
         ap.uxplay_supported_options = lambda _b: OPTS
@@ -48,24 +50,60 @@ class MacHD(unittest.TestCase):
         ap.get_deterministic_mac = lambda: "02:00:00:00:00:01"
         ap.log = ap.boost_process_priority = ap.pause_conflicting_media = lambda *_a, **_k: None
 
-    def test_only_configured_m10_and_supported_receiver(self):
+    def test_only_configured_view_and_supported_receiver(self):
         ap = self.ap
-        self.assertEqual(ap.mac_hd_sender(), "")
-        for text in ("*", "on", SENDER + " -p 123", SENDER + "\n" + SENDER, "x"*80):
+        self.assertEqual(ap.mac_hd_senders(), ())
+        for text in ("", "*", "on", SENDER + " -p 123", SENDER + "\n" + SENDER,
+                     SENDER + "\n*", SENDER + "\n\n" + SECOND, "x"*1025):
             ap.MAC_HD_PATH.write_text(text)
-            self.assertEqual(ap.mac_hd_sender(), "")
+            self.assertEqual(ap.mac_hd_senders(), ())
         ap.MAC_HD_PATH.write_text(SENDER + "\n")
-        self.assertEqual(ap.mac_hd_sender(), SENDER)
-        for options in (None, OPTS - {"-restrict"}, OPTS - {"-allow"}):
+        self.assertEqual(ap.mac_hd_senders(), (SENDER,))
+        for options in (None, *(OPTS - {flag} for flag in ("-restrict", "-allow", "-m", "-fps", "-s"))):
             ap.uxplay_supported_options = lambda _, opts=options: opts
-            self.assertEqual(ap.mac_hd_sender(), "")
+            self.assertEqual(ap.mac_hd_senders(), ())
         ap.uxplay_supported_options = lambda _: OPTS
-        ap.HARDWARE_CONF_PATH.write_text('{"model":"cd-18781y"}')
-        self.assertEqual(ap.mac_hd_sender(), "")
-        ap.HARDWARE_CONF_PATH.write_text('{"model":"sd-x501f"}')
         ap.MAC_HD_PATH.unlink()
         ap.MAC_HD_PATH.symlink_to(ap.HARDWARE_CONF_PATH)
-        self.assertEqual(ap.mac_hd_sender(), "")
+        self.assertEqual(ap.mac_hd_senders(), ())
+
+    def test_stock_m8_and_explicit_profiles_fail_closed(self):
+        ap = self.ap
+        ap.MAC_HD_PATH.write_text(SENDER + "\n" + SECOND + "\n")
+        ap.HARDWARE_CONF_PATH.unlink()
+        self.assertEqual(ap.mac_hd_senders(), ())
+        ap.COMPATIBLE_PATH.write_bytes(b"lenovo,cd-18781y-other\0qcom,msm8953\0")
+        self.assertEqual(ap.mac_hd_senders(), ())
+        ap.COMPATIBLE_PATH.write_bytes(b"lenovo,cd-18781y\0qcom,apq8053\0qcom,msm8953\0")
+        self.assertEqual(ap.mac_hd_senders(), (SENDER, SECOND))
+        for text in ('{}', '[]', 'not json', '{"model":"other"}'):
+            ap.HARDWARE_CONF_PATH.write_text(text)
+            self.assertEqual(ap.mac_hd_senders(), ())
+        ap.HARDWARE_CONF_PATH.unlink()
+        ap.HARDWARE_CONF_PATH.symlink_to(ap.COMPATIBLE_PATH)
+        self.assertEqual(ap.mac_hd_senders(), ())
+
+    def test_two_macs_share_one_wide_receiver_on_each_panel(self):
+        ap = self.ap
+        ap.MAC_HD_PATH.write_text(SENDER + "\r\n" + SECOND + "\r\n")
+        for model, name in (("cd-18781y", "ThinkSmart M8"), ("sd-x501f", "ThinkSmart M10"),
+                            ("sd-x501f", "ThinkSmart M10-2")):
+            ap.get_airplay_name = lambda: name
+            ap.HARDWARE_CONF_PATH.write_text('{"model":"' + model + '"}')
+            senders = ap.mac_hd_senders()
+            self.assertEqual(senders, (SENDER, SECOND))
+            phone = ap.build_cmd()
+            hd = ap.build_cmd(hd_sender=senders)
+            self.assertEqual(hd[hd.index("-n")+1], name + " Mac HD")
+            self.assertEqual(hd[hd.index("-s")+1], "1280x800@60")
+            self.assertEqual(hd[hd.index("-fps")+1], "60")
+            self.assertEqual(hd.count("-restrict"), 1)
+            self.assertEqual([hd[i+1] for i, key in enumerate(hd) if key == "-allow"], list(senders))
+            self.assertEqual(hd[hd.index("-m")+1], ap.build_cmd(hd_sender=SENDER)[hd.index("-m")+1])
+            self.assertEqual(phone[phone.index("-s")+1], "1280x1280@60")
+            self.assertEqual(phone[phone.index("-n")+1], name)
+            self.assertFalse({"-allow", "-restrict", *senders}.intersection(phone))
+            self.assertEqual(ap.build_cmd(), phone)
 
     def test_profiles_are_independent(self):
         ap = self.ap
@@ -137,7 +175,8 @@ class MacHD(unittest.TestCase):
                 self.assertEqual(next(lines), "phone")
                 lines.close()
 
-    def exercise(self, *, takeover=False, hangup=False, error=False, audio=False, crash=False):
+    def exercise(self, *, takeover=False, hangup=False, error=False, audio=False, crash=False,
+                 disconnect="raop_rtp_mirror tcp socket was closed"):
         ap = self.ap
         primary = Pipe(self, 1)
         hd = Pipe(self, 2)
@@ -164,13 +203,13 @@ class MacHD(unittest.TestCase):
             if crash:
                 hd.writer.close()
             elif not (takeover or hangup):
-                hd.send("raop_rtp_mirror tcp socket was closed")
+                hd.send(disconnect)
         timeout = threading.Timer(3.0, primary.writer.close)
         timeout.start()
         self.addCleanup(timeout.cancel)
         with mock.patch.object(ap.subprocess, "Popen", return_value=hd,
                                side_effect=OSError("failed") if error else None):
-            stream = ap.receiver_lines(primary, {}, SENDER, lambda: False, start, end)
+            stream = ap.receiver_lines(primary, {}, (SENDER, SECOND), lambda: False, start, end)
             try:
                 line = next(stream, None)
             finally:
@@ -183,6 +222,15 @@ class MacHD(unittest.TestCase):
     def test_hd_disconnect_releases_only_hd(self):
         self.assertEqual(self.exercise(audio=True), ("phone still listening", [
             ("audio", True), ("video", 2), ("audio", False), ("video", 0)]))
+
+    def test_hd_session_ends_restore_desktop_once_and_keep_phone_ready(self):
+        for message in ("End streaming to GStreamer video pipeline",
+                        "*** ERROR lost connection with client (network problem?)",
+                        "Open connections: 0", "Resetting", "ntp timeout"):
+            with self.subTest(message=message):
+                self.assertEqual(self.exercise(audio=True, disconnect=message),
+                                 ("phone still listening", [
+                                     ("audio", True), ("video", 2), ("audio", False), ("video", 0)]))
 
     def test_phone_can_take_over_without_restarting(self):
         self.assertEqual(self.exercise(takeover=True), (
