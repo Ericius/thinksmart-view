@@ -126,6 +126,9 @@ sys.path.insert(0, __import__('os').environ['R56_CLI_ROOT'])
 import thinksmart_tz
 from thinksmart_client import alarms, workdays
 
+repo_table = pathlib.Path(os.environ['R56_CLI_ROOT']).parent / 'vendor/lunar_python/util/HolidayUtil.py'
+workdays.is_workday = workdays.Workdays(repo_table if repo_table.is_file() else workdays.TABLE, extra_path=None)
+
 with tempfile.TemporaryDirectory() as td:
     td_p = pathlib.Path(td)
     lt_p = td_p / 'localtime'
@@ -381,14 +384,15 @@ print('R56_FAST_TIME_OK')
             self.assertIn('R56_FAST_TIME_OK', r.stdout)
 
         # Check UI markers in settings + admin + worldclock + monitor
-        v2_html = (_resolve('/opt/thinksmart/client/1.0.0-self/web/v2/index.html', 'xiaozhi-client/web/v2/index.html')).read_text('utf-8')
+        v2_html = (CLIENT_ROOT / 'web/v2/index.html').read_text('utf-8')
+        settings_html = (CLIENT_ROOT / 'web/v2/settings.html').read_text('utf-8')
         v2_js = (_resolve('/opt/thinksmart/client/1.0.0-self/web/v2/settings.js', 'xiaozhi-client/web/v2/settings.js')).read_text('utf-8')
         wc_js = (_resolve('/usr/local/share/thinksmart-home/study_tools.js', 'home/web/study_tools.js')).read_text('utf-8')
         adm_html = (_resolve('/usr/local/share/thinksmart-admin/index.html', 'admin/web/index.html')).read_text('utf-8')
         mon_html = (_resolve('/usr/local/share/thinksmart-monitor/index.html', 'monitor/web/index.html')).read_text('utf-8')
 
         for marker in ('wxSourceHint', 'tzSearchInp', 'tzResults', 'maxlength="40"'):
-            self.assertIn(marker, v2_html)
+            self.assertIn(marker, settings_html)
         for marker in ('wxSourceHint', 'loadTimezones', 'pick-tz', 'qweather_configured', 'city_id'):
             self.assertIn(marker, v2_js)
         self.assertIn('const WC_LOCAL_TZ =', wc_js)
@@ -401,7 +405,8 @@ print('R56_FAST_TIME_OK')
         node_bin = shutil.which('node')
         jsc_bin = '/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc'
         scripts_to_check = [('settings.js', v2_js), ('study_tools.js', wc_js)]
-        for name, html in (('v2/index.html', v2_html), ('admin/index.html', adm_html), ('monitor/index.html', mon_html)):
+        for name, html in (('v2/index.html', v2_html), ('v2/settings.html', settings_html),
+                           ('admin/index.html', adm_html), ('monitor/index.html', mon_html)):
             for idx, sc in enumerate(re.findall(r'<script[^>]*>(.*?)</script>', html, re.S)):
                 if sc.strip():
                     scripts_to_check.append((f'{name}#{idx}', sc))

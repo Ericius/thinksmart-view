@@ -3803,6 +3803,17 @@ async function loadWeather(force = false) {
     const res = await apiCached(url, () => gen === weatherGeneration);
     if (gen !== weatherGeneration) return;
     const w = res && res.data;
+    if (w && w.starting) {
+      // The service publishes a new weather_sig once the first forecast arrives.
+      // A visible page also rechecks local state if that signal was missed.
+      if (!weatherLoaded) {
+        setText($('wEmpty'), '正在连接天气服务…');
+        setText($('wUpd'), '准备中');
+        refreshHomeThemes();
+      }
+      weatherAt = (monoNow() - 590000) || -1;
+      return;
+    }
     if (!w || !w.ok) { etagCache.delete('/api/home/weather'); weatherFailed(); return; }
     weatherLoaded = true;
     lastWeatherBase = w;
@@ -3987,7 +3998,7 @@ function fetchCityDetail(city, force = false) {
       return d;
     }
     const prev = weatherCityMap.get(city);
-    return prev ? prev.data : null;
+    return prev ? prev.data : (d && d.starting ? d : null);
   }).finally(() => {
     if (weatherCityInflight.get(city) === p) weatherCityInflight.delete(city);
   });
@@ -4035,7 +4046,7 @@ async function loadWeatherDetail(force = false, city = wpCurCity) {
           (Number(d.updated) || 0) > (Number(lastWeatherBase.updated) || 0))) loadWeather(false);
       if (wpOpen() && forCur()) renderWeatherPage();
     } else if (forCur() && !curWpDetail()) {
-      setText($('wpPending'), city + '天气暂时不可用，请点右上角刷新重试');
+      setText($('wpPending'), d && d.starting ? '正在连接天气服务…' : city + '天气暂时不可用，请点右上角刷新重试');
     }
   } catch (e) {
     if (forCur() && mySeq === wpRefSeq && !curWpDetail()) setText($('wpPending'), '网络暂时繁忙，请稍后刷新');

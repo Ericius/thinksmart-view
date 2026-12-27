@@ -244,7 +244,9 @@ _QW_COMPONENTS = {
     '/v7/indices/1d': (21600, 'daily'),
     '/geo/v2/city/lookup': (0, 'location'),  # successes already live in locs / locs_by_id
 }
-WEATHER_RETRY = 30             # a failed refresh (e.g. network still settling after boot) retries soon
+WEATHER_RETRY = 30
+WEATHER_BOOT_CLOCK_LIMIT = 90  # seconds since boot, never since a home service restart
+_WEATHER_TIME_SYNCED = Path('/run/systemd/timesync/synchronized')
 WEATHER_H24_RETRY = 300        # 2026-12-03 Claude: a detail saved without the 24h list is refreshed after 5 min, not 15
 WEATHER_FALLBACK_TTL = 300     # try the configured source again sooner after a fallback
 QW_HOST_RE = re.compile(r'^(?:[a-z0-9-]+\.)*(?:qweatherapi\.com|qweather\.com)$')
@@ -1114,6 +1116,25 @@ def weather_credentials(path=HUB_CONFIG):
 
 
 _WEATHER_UNAVAILABLE = {'ok': False, 'error': '天气暂时不可用'}
+_WEATHER_STARTING = {'ok': False, 'starting': True, 'error': '正在连接天气服务'}
+
+
+def _weather_boot_delay():
+    """Wait for a local route and, on timesyncd devices, the first clock correction."""
+    uptime = time.monotonic()
+    if (uptime < WEATHER_BOOT_CLOCK_LIMIT and _WEATHER_TIME_SYNCED.parent.is_dir()
+            and not _WEATHER_TIME_SYNCED.exists()):
+        return min(2.0, WEATHER_BOOT_CLOCK_LIMIT - uptime)
+    # UDP connect only asks the kernel to select a route. No packets, DNS
+    # queries or forecast requests while Wi-Fi is still coming up.
+    for family, addr in ((socket.AF_INET, '192.0.2.1'), (socket.AF_INET6, '2001:db8::1')):
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as sock:
+                sock.connect((addr, 443))
+                return 0
+        except OSError:
+            pass
+    return 2.0 if uptime < WEATHER_BOOT_CLOCK_LIMIT else 10.0
 
 
 def _carry_hourly(old, now_ts):
@@ -2290,6 +2311,7 @@ async def _shared_weather_request(pending, key, fetch):
 
 class Weather:
     def __init__(self):
+        self.starting = False
         self.data = None
         self.fetched = None
         self.failed = None
@@ -2536,6 +2558,8 @@ class Weather:
             LOG.info('weather location cache unavailable')
 
     async def refresh_outlook(self, session):
+        if self.starting:
+            return
         self._sync_creds()
         host, key = weather_credentials()
         if (not host or not (key or await qweather_jwt_fast())
@@ -3294,6 +3318,8 @@ class Weather:
         return ttl if deadline is None else min(ttl, max(0, deadline - now))
 
     async def get_with_seq(self, session, force=False):
+        if self.starting:
+            return _WEATHER_STARTING, -1  # separate memo key from an actual failure (0)
         self._sync_creds()
         now = time.monotonic()
         city = get_config_city()
@@ -3397,6 +3423,8 @@ class Weather:
         return live, int(old.get('alerts_at') or 0) if live else 0
 
     async def get_detail_with_seq(self, session, force=False, city=None):
+        if self.starting:
+            return _WEATHER_STARTING, -1
         self._sync_creds()
         home_city = get_config_city()
         target = (city or home_city).strip() or home_city
@@ -9941,18 +9969,16 @@ def make_app(inbox=None, countdowns=None):
                     await asyncio.sleep(10.0)
             remind_task = asyncio.create_task(_reminder_loop())
 
+            # Set before serving requests. Neither the kiosk nor a detail page
+            # should trip the five-minute provider cooldown before the warm-up.
+            weather.starting = bool(_weather_boot_delay())
+
             async def _weather_warm_loop():
                 await asyncio.sleep(0.4)
-                maintenance = True
+                maintenance_at = 0
                 while True:
-                    with contextlib.suppress(Exception):
-                        if _ts_plugins is None or _ts_plugins.is_plugin_enabled('weather'):
-                            cfg_w = load_config()
-                            # Full details for home only. Other tabs get hourly temperatures.
-                            await weather.get_detail_with_seq(app_[SESSION], city=cfg_w['city'])
-                            await weather.refresh_outlook(app_[SESSION])
-                    # Check the 15-minute weather TTL every 5 minutes. Keep other work at 10 minutes.
-                    if maintenance:
+                    if time.monotonic() >= maintenance_at:
+                        maintenance_at = time.monotonic() + 600.0
                         with contextlib.suppress(Exception):
                             _retry_transcripts()
                         with contextlib.suppress(Exception):
@@ -9960,7 +9986,19 @@ def make_app(inbox=None, countdowns=None):
                                 _reap_fn()
                             if app_loop[0] is not None:
                                 app_loop[0].run_in_executor(_IO_POOL, _sweep_stale_home_tmp)
-                    maintenance = not maintenance
+                    if weather.starting:
+                        delay = _weather_boot_delay()
+                        if delay:
+                            await asyncio.sleep(delay)
+                            continue
+                        weather.starting = False
+                        LOG.info('weather startup ready at uptime %.1fs', time.monotonic())
+                    with contextlib.suppress(Exception):
+                        if _ts_plugins is None or _ts_plugins.is_plugin_enabled('weather'):
+                            cfg_w = load_config()
+                            # Full details for home only. Other tabs get hourly temperatures.
+                            await weather.get_detail_with_seq(app_[SESSION], city=cfg_w['city'])
+                            await weather.refresh_outlook(app_[SESSION])
                     await asyncio.sleep(300.0)
             weather_warm_task = asyncio.create_task(_weather_warm_loop())
         try:

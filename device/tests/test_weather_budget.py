@@ -13,7 +13,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import urlsplit
 
 DEV = Path(__file__).resolve().parents[1]
@@ -116,6 +116,90 @@ class _WeatherFixture(unittest.IsolatedAsyncioTestCase):
                     response.content.read = AsyncMock(return_value=json.dumps(body).encode())
             return response
         return SimpleNamespace(get=get)
+
+
+class WeatherStartupTests(_WeatherFixture):
+    def test_boot_network_and_time_sync(self):
+        m = self.m
+        marker = m.STATE / 'timesync' / 'synchronized'
+        m._WEATHER_TIME_SYNCED = marker
+        m.time.monotonic = lambda: self.elapsed
+        m.socket = MagicMock()
+        sock = m.socket.socket.return_value.__enter__.return_value
+        # Never hold up devices without timesyncd if they already have a route.
+        self.elapsed = 20
+        self.assertEqual(m._weather_boot_delay(), 0)
+        marker.parent.mkdir()
+        for first, route, sync in [(20, 22, 40), (33, 34, 52), (33, 34, 62)]:
+            self.elapsed = first
+            marker.unlink(missing_ok=True)
+            while self.elapsed < sync:
+                sock.connect.side_effect = OSError() if self.elapsed < route else None
+                delay = m._weather_boot_delay()
+                self.assertGreater(delay, 0)
+                self.elapsed += delay
+            self.assertLess(self.elapsed, sync + 2)
+            marker.touch()
+            self.assertEqual(m._weather_boot_delay(), 0)
+        sock.send.assert_not_called()
+        sock.sendto.assert_not_called()
+
+    def test_clock_timeout_offline_recovery_and_ipv6(self):
+        m = self.m
+        m._WEATHER_TIME_SYNCED = m.STATE / 'synchronized'
+        m.time.monotonic = lambda: self.elapsed
+        m.socket = MagicMock()
+        sock = m.socket.socket.return_value.__enter__.return_value
+        self.elapsed = 89.5
+        self.assertEqual(m._weather_boot_delay(), 0.5)
+        self.elapsed = 90
+        self.assertEqual(m._weather_boot_delay(), 0)
+        self.elapsed = 600
+        sock.connect.side_effect = OSError()
+        self.assertEqual(m._weather_boot_delay(), 10)
+        sock.connect.side_effect = [OSError(), None]
+        self.assertEqual(m._weather_boot_delay(), 0)
+
+    async def test_first_requests_cannot_start_provider_cooldown(self):
+        m, w = self.m, self.weather
+        w.starting = True
+        for force in (False, True):
+            for data, seq in await asyncio.gather(w.get_with_seq(self, force=force),
+                    w.get_detail_with_seq(self, force=force),
+                    w.get_detail_with_seq(self, city='上海', force=force)):
+                self.assertTrue(data['starting'])
+                self.assertNotEqual(seq, 0)
+            await w.refresh_outlook(self)
+        self.assertFalse(self.calls or self.path.exists() or w.component_failures or w.free_failed or w.detail_map)
+        self.assertIsNone(w.failed)
+        self.assertFalse(w.last_force)
+        w.starting = False
+        detail, summary = await asyncio.gather(w.get_detail_with_seq(self), w.get_with_seq(self))
+        self.assertTrue(detail[0]['ok'] and summary[0]['ok'])
+        self.assertEqual(self.calls['/weather/v1/current/39.00/116.00'], 1)
+        self.assertEqual(m.QW_DAILY_LIMIT, 700)
+
+    @unittest.skipUnless(shutil.which('node'), 'node required for UI simulation')
+    def test_starting_is_not_a_failed_forecast(self):
+        html = HTML.read_text()
+        load = html[html.index('function weatherFailed()'):html.index('let wxDaysSig')]
+        js = """
+        const els = {}, $ = k => els[k] ||= {classList: {add() {}}};
+        const monoNow=()=>12000, setText=(e,t)=>e.textContent=t, refreshHomeThemes=()=>{};
+        const syncWeatherTimer=()=>{}, etagCache=new Map();
+        let weatherBusy=false, weatherAgain=false, weatherLoaded=false, weatherAt=0, weatherGeneration=0;
+        let next={ok:false,starting:true};
+        const apiCached=async()=>({data:next});
+        """ + load + """
+        (async()=>{
+          await loadWeather();
+          const before=[$('wEmpty').textContent, weatherAt, $('wUpd').disabled];
+          next={ok:false}; await loadWeather();
+          console.log(JSON.stringify([before,$('wEmpty').textContent,weatherAt]));
+        })();
+        """
+        got = json.loads(subprocess.check_output(['node', '-e', js], text=True))
+        self.assertEqual(got, [['正在连接天气服务…', 12000-590000, False], '天气暂时不可用，稍后自动重试', 12000-555000])
 
 
 class WeatherBudgetTests(_WeatherFixture):
