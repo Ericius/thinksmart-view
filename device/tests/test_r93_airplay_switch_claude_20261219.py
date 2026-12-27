@@ -373,7 +373,7 @@ class TestInstallShPref(unittest.TestCase):
 @unittest.skipUnless(APP_JS.is_file(), 'client web page not in this tree')
 class TestScreenCard(unittest.TestCase):
     def test_settings_card_shows_starting_state(self):
-        js = APP_JS.read_text(encoding='utf-8')
+        js = APP_JS.with_name('settings_base.js').read_text(encoding='utf-8')
         self.assertIn("ap.running === false", js)
         self.assertIn("const want = !(ui.airplay && ui.airplay.enabled);", js)
 
