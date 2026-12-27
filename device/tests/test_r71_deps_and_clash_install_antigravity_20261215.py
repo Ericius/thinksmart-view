@@ -312,7 +312,7 @@ class SystemDepsCheckAndRepairTests(unittest.TestCase):
 
             blobs = {
                 'uxplay': b'\x7fELF-uxplay-bin',
-                'libview_profile_e3a27697f0b5399d.so': b'\x7fELF-profile',
+                'libview_profile_5402e1ece13a461c.so': b'\x7fELF-profile',
                 'libuxplay_autorotate.so': b'\x7fELF-autorotate-so',
                 'libspa-codec-bluez5-aac.so': b'\x7fELF-aac-so',
             }
@@ -356,7 +356,7 @@ class SystemDepsCheckAndRepairTests(unittest.TestCase):
             self.assertIn('include-system-site-packages = true', (root_p / 'opt' / 'thinksmart-addons' / 'venv' / 'pyvenv.cfg').read_text(encoding='utf-8'))
             self.assertTrue((root_p / 'etc' / 'modules-load.d' / 'thinksmart-i2c.conf').is_file())
             self.assertTrue((root_p / 'usr' / 'local' / 'bin' / 'uxplay').is_file())
-            self.assertTrue((root_p / 'usr' / 'local' / 'lib' / 'libview_profile_e3a27697f0b5399d.so').is_file())
+            self.assertTrue((root_p / 'usr' / 'local' / 'lib' / 'libview_profile_5402e1ece13a461c.so').is_file())
             self.assertTrue((root_p / 'usr' / 'local' / 'lib' / 'libuxplay_autorotate.so').is_file())
             self.assertTrue((root_p / 'home' / 'ubuntu' / 'xiaozhi-hub-server' / 'main' / 'xiaozhi-server' / '.venv' / 'bin' / 'python').is_file())
 

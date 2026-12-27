@@ -58,6 +58,12 @@ class SingleReceiver(unittest.TestCase):
                     self.assertFalse({"-restrict", "-allow", "-block"}.intersection(cmd))
                     for key in ("-m", "-n", "-s", "-fps", "-as", "-vsync", "-vs", "-reset"):
                         self.assertEqual(value(cmd, key), value(phone, key))
+                    # Desktop timing is applied after negotiation. Neither an
+                    # initial mobile session nor the fallback may inherit it.
+                    self.assertEqual(value(cmd, "-fps"), "30")
+                    self.assertEqual(value(cmd, "-vsync"), "40")
+                    self.assertIn("ts-offset=40000000", value(cmd, "-vs").split())
+                    self.assertNotIn("videorate", " ".join(cmd))
                     self.assertIn("fullscreen=true", value(cmd, "-vs"))
                     self.assertEqual(value(cmd, "-vp"), value(phone, "-vp") + " name=ts_parser")
                     self.assertEqual(value(cmd, "-vd"), value(phone, "-vd") + " name=ts_decoder")

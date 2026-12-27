@@ -281,6 +281,12 @@ static void prepare_orientation(Obj graph,Obj decoder,int mode,int repeat) {
     }
     drop(flip);
 }
+/* Both Mac sinks schedule the same PTS one 60 Hz tick earlier than the
+ * original +6.667 ms. With two frame workers the live sink reports ~48 ms
+ * before offset on View, leaving ~38 ms for the 40 ms audio target.
+ * Keep sink clock sync and the sender's variable frame intervals. */
+#define MAC_TS_OFFSET_NS "-10000000"
+
 /* Opt-in for a calibrated compositor that misses refresh deadlines when
  * uploading shared-memory RGB. drm-device is construct-only. Stage the
  * replacement at READY, with a bounded, non-leaky queue after conversion.
@@ -299,7 +305,7 @@ static void mac_output(Obj graph,Obj before,Obj sink) {
     Obj stage=gst_parse_bin_from_description(
         "queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! "
         "waylandsink name=ts_mac_screen drm-device=/dev/dri/card0 fullscreen=true "
-        "ts-offset=6666667 max-lateness=-1 qos=false enable-last-sample=false sync=true",1,&err);
+        "ts-offset=" MAC_TS_OFFSET_NS " max-lateness=-1 qos=false enable-last-sample=false sync=true",1,&err);
     if (err) {g_error_free(err);drop(stage);return;}
     if (!stage) return;
     if (!gst_bin_add(graph,stage)) {drop(stage);return;}
@@ -365,10 +371,10 @@ static void configure(Obj graph, int mode) {
         if (rate && rgb) {
             gst_util_set_object_arg(decoder,"thread-type","frame");
             g_object_set(decoder,"max-threads",2,NULL);
-            g_object_set(sink,"ts-offset",6666667L,NULL);
+            gst_util_set_object_arg(sink,"ts-offset",MAC_TS_OFFSET_NS);
             mac_output(graph,scale==sink?rgb:scale,sink);
 
-            puts("[single-view] native Mac graph ready, 2 frame threads, sRGB, 40ms");
+            puts("[single-view] native Mac graph ready, 2 frame threads, sRGB, ts-offset=" MAC_TS_OFFSET_NS);
         } else {
             if (rate) undo(graph,parser,rate,decoder);
             puts("[single-view] Mac graph insertion failed");
