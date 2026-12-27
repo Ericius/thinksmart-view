@@ -261,7 +261,8 @@ def run(browser, width, height):
         assert not page.locator('#pfStage').count()
         for seq in (6, 7):
             page.evaluate("seq => {pfCommand('open', seq);pfCommand('open', seq)}", seq)
-            page.wait_for_selector('.pf-layer.active img')
+            # Don't retain an ElementHandle to a page we are about to unload.
+            page.locator('.pf-layer.active img').first.wait_for(state='visible')
             page.evaluate("() => pfCommand('pause')")
             assert page.evaluate('expire()') == 0
             page.evaluate("() => {pfCommand('resume');pfCommand('next')}")
@@ -291,7 +292,7 @@ def run(browser, width, height):
         count = page.evaluate('tracked.size')
         for i in range(2):
             page.evaluate("window.__tsOpenSettings('display')")
-            page.wait_for_selector('#settings.on #svSwitch')
+            page.locator('#settings.on #svSwitch').wait_for(state='visible')
             for section in ['voice', 'chat', 'weather', 'music', 'study', 'net', 'plugins', 'sys', 'sound', 'display']:
                 page.evaluate("s=>window.__tsOpenSettings(s)", section)
                 page.wait_for_timeout(85)

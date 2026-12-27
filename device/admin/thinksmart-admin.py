@@ -2526,14 +2526,29 @@ def anthropic_messages_url(base_url: str) -> str:
     return u + '/v1/messages'
 
 
+async def _read_admin_stream(content, limit: int, step: int, error: str, status: int) -> bytes:
+    """Consume to EOF. Reuse a single bytes chunk, otherwise keep one bounded buffer."""
+    first = b''
+    total = 0
+    with io.BytesIO() as buf:
+        async for chunk in content.iter_chunked(step):
+            if total + len(chunk) > limit:
+                raise ApiError(error, status)
+            if not total and type(chunk) is bytes:
+                first = chunk
+                total = len(chunk)
+                continue
+            if first:
+                buf.write(first)
+                first = b''
+            buf.write(chunk)
+            total += len(chunk)
+        return first or buf.getvalue()
+
+
 async def read_resp_bounded(r, limit: int = 262144) -> bytes:
     """读取完整 HTTP 响应直到 EOF（避免 aiohttp StreamReader.read(n) 在首个分块后提前截断流式音频）。"""
-    buf = bytearray()
-    async for chunk in r.content.iter_chunked(65536):
-        buf.extend(chunk)
-        if len(buf) > limit:
-            raise ApiError('上游返回数据超出大小限制', 502)
-    return bytes(buf)
+    return await _read_admin_stream(r.content, limit, 65536, '上游返回数据超出大小限制', 502)
 
 
 def fmt_net_err(e: Exception, label: str = '目标接口') -> str:
@@ -4057,9 +4072,13 @@ class Admin:
             sem = asyncio.Semaphore(1)
             self._photo_upload_sem = sem
             self._photo_upload_sem_loop = loop
-        async with sem:
+        # Cancellation of a request cannot stop Pillow once a worker has started.
+        # Hold this slot until the worker really stops, without delaying cancellation.
+        job = None
+        buf = io.BytesIO()
+        await sem.acquire()
+        try:
             # Hand immutable bytes to Pillow so its BytesIO reader shares the upload on CPython.
-            buf = io.BytesIO()
             try:
                 async for chunk in request.content.iter_chunked(256 * 1024):
                     if not chunk:
@@ -4068,14 +4087,10 @@ class Admin:
                         raise ApiError(f'单张图片不能超过 {max_b // (1024 * 1024)} MB', 413)
                     buf.write(chunk)
             except (aiohttp.ClientPayloadError, ConnectionError):
-                buf.close()
                 raise ApiError('图片没有上传完，请重试', 400)
-            except BaseException:
-                buf.close()
-                raise
 
             def _ingest_and_clear():
-                # Only the worker may close this stream once queued, even if the request is cancelled.
+                # A running worker owns the stream, even if the request is cancelled.
                 with buf:
                     return _ts_photos.ingest_photo_bytes(
                         buf.getvalue(),
@@ -4087,7 +4102,8 @@ class Admin:
                     )
 
             try:
-                entry = await loop.run_in_executor(_ADM_PHOTO_POOL, _ingest_and_clear)
+                job = _ADM_PHOTO_POOL.submit(_ingest_and_clear)
+                entry = await asyncio.wrap_future(job)
             except _ts_photos.PhotoError as e:
                 raise ApiError(e.message, 400 if e.status == 401 else e.status)
             summary_fn = getattr(_ts_photos, 'get_library_summary', None)
@@ -4095,6 +4111,16 @@ class Admin:
                 lib = await loop.run_in_executor(None, lambda: summary_fn(HOME_STATE))
             else:
                 lib = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
+        finally:
+            if job is None or job.done() or job.cancel():
+                # A cancelled job can still be in the executor queue, referencing this buffer.
+                buf.close()
+                sem.release()
+            else:
+                def release_when_done(_):
+                    with contextlib.suppress(RuntimeError):  # event loop already closed on shutdown
+                        loop.call_soon_threadsafe(sem.release)
+                job.add_done_callback(release_when_done)
         pub_entry = _ts_photos._public_photo_dict(entry) if hasattr(_ts_photos, '_public_photo_dict') else entry
         return jok(photo=pub_entry, storage=lib['storage'], albums=lib['albums'], rev=lib['rev'])
 
@@ -11241,6 +11267,7 @@ def build_backup_archive(mode: str = 'sanitized') -> tuple[bytes, dict]:
             'sha256': sha,
         })
         blobs.append((arc, data))
+        del data
 
     manifest = {
         'format': BACKUP_FORMAT,
@@ -11261,8 +11288,10 @@ def build_backup_archive(mode: str = 'sanitized') -> tuple[bytes, dict]:
             ti.gid = 0
             tf.addfile(ti, io.BytesIO(payload))
         _add('BACKUP_MANIFEST.json', man_bytes)
-        for arc, payload in blobs:
-            _add(arc, payload)
+        # Preserve manifest-first order while releasing each uncompressed member as we go.
+        blobs.reverse()
+        while blobs:
+            _add(*blobs.pop())
     return buf.getvalue(), manifest
 
 
@@ -11351,7 +11380,14 @@ def inspect_backup_archive(raw_bytes: bytes) -> tuple[dict, dict[str, bytes]]:
                     fobj = tf.extractfile(m)
                     if fobj is None:
                         raise ApiError(f'无法读取备份成员：{m.name[:80]}', 400)
-                    data = fobj.read(m.size + 1)
+                    with fobj, io.BytesIO() as member:
+                        # Limit temporary tar/decompression buffers even for a full-size chat database.
+                        while member.tell() <= m.size:
+                            block = fobj.read(min(128 * 1024, m.size + 1 - member.tell()))
+                            if not block:
+                                break
+                            member.write(block)
+                        data = member.getvalue()
                     if len(data) != m.size:
                         raise ApiError(f'备份成员大小不匹配：{m.name[:80]}', 400)
                     if name in extracted:
@@ -11906,16 +11942,11 @@ async def _backup_import_ep(self, request):
     if _BACKUP_OP_LOCK.locked():
         raise ApiError('已有备份或恢复任务正在进行，请稍候再试', 429)
     async with _BACKUP_OP_LOCK:
-        buf = bytearray()
         try:
-            async for chunk in request.content.iter_chunked(65536):
-                buf.extend(chunk)
-                if len(buf) > MAX_BACKUP_IMPORT_BYTES:
-                    raise ApiError('备份包超过 32 MB 上限', 413)
+            raw_archive = await _read_admin_stream(
+                request.content, MAX_BACKUP_IMPORT_BYTES, 65536, '备份包超过 32 MB 上限', 413)
         except (aiohttp.ClientPayloadError, ConnectionError):
             raise ApiError('上传未完成，请重试', 400)
-        raw_archive = bytes(buf)
-        buf.clear()
         preserve = str(request.query.get('preserve_secrets') or '1') != '0'
         cur_tok = request.cookies.get(COOKIE)
         res = await asyncio.get_running_loop().run_in_executor(
@@ -13154,15 +13185,10 @@ async def bridge_ws(a, b):
 
 
 async def read_limited(request, limit: int) -> bytes:
-    buf = bytearray()
     try:
-        async for chunk in request.content.iter_chunked(8192):
-            buf.extend(chunk)
-            if len(buf) > limit:
-                raise ApiError('请求太大', 413)
+        return await _read_admin_stream(request.content, limit, 8192, '请求太大', 413)
     except (aiohttp.ClientPayloadError, ConnectionError):
         raise ApiError('没有传完，请重试', 400)
-    return bytes(buf)
 
 
 async def json_body(request, limit: int = 16384) -> dict:

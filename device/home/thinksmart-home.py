@@ -357,17 +357,21 @@ def _read_regular_bytes(path, max_bytes, private=False):
         if private and (st.st_mode & 0o077) != 0 and st.st_uid == os.getuid():
             with contextlib.suppress(OSError):
                 os.fchmod(fd, 0o600)
-        chunks, rem = [], max_bytes + 1
-        while rem > 0:
-            b = os.read(fd, min(65536, rem))
-            if not b:
-                break
-            chunks.append(b)
-            rem -= len(b)
-        raw = b''.join(chunks)
-        if len(raw) > max_bytes:
+        # Most config files fit in one read. Still probe for growth after fstat.
+        first = os.read(fd, min(65536, max_bytes + 1))
+        if len(first) > max_bytes:
             raise OSError('file too large')
-        return raw
+        part = os.read(fd, min(65536, max_bytes + 1 - len(first)))
+        if not part:
+            return first
+        with io.BytesIO() as buf:
+            buf.write(first)
+            while part:
+                buf.write(part)
+                if buf.tell() > max_bytes:
+                    raise OSError('file too large')
+                part = os.read(fd, min(65536, max_bytes + 1 - buf.tell()))
+            return buf.getvalue()
     finally:
         os.close(fd)
 
@@ -5678,12 +5682,20 @@ RETRY_TRANSCRIPTS = web.AppKey('retry_transcripts', object)
 
 async def _read_bounded(stream, max_bytes: int) -> bytes:
     if hasattr(stream, 'iter_chunked'):
-        buf = bytearray()
+        first = b''
+        buf = io.BytesIO()
         async for chunk in stream.iter_chunked(min(65536, max_bytes + 1)):
-            buf.extend(chunk)
-            if len(buf) > max_bytes:
+            if not first and not buf.tell() and type(chunk) is bytes and len(chunk) <= max_bytes:
+                first = chunk
+                continue
+            if first:
+                buf.write(first)
+                first = b''
+            remaining = max_bytes + 1 - buf.tell()
+            buf.write(chunk[:remaining])
+            if buf.tell() > max_bytes:
                 break
-        return bytes(buf)
+        return first or buf.getvalue()
     return await stream.read(max_bytes + 1)
 
 
@@ -8918,19 +8930,16 @@ def make_app(inbox=None, countdowns=None):
                 raw_wav = base64.b64decode(b64, validate=True)
             except Exception:
                 raise web.HTTPBadRequest()
-            if len(raw_wav) > MAX_VOICE_WAV:
-                raise web.HTTPRequestEntityTooLarge(max_size=MAX_VOICE_WAV, actual_size=len(raw_wav))
+            del b64, body
         else:
-            buf = bytearray()
-            async for part in request.content.iter_chunked(65536):
-                buf.extend(part)
-                if len(buf) > MAX_VOICE_WAV:
-                    raise web.HTTPRequestEntityTooLarge(max_size=MAX_VOICE_WAV, actual_size=len(buf))
-            raw_wav = bytes(buf)
+            raw_wav = await _read_bounded(request.content, MAX_VOICE_WAV)
+        if len(raw_wav) > MAX_VOICE_WAV:
+            raise web.HTTPRequestEntityTooLarge(max_size=MAX_VOICE_WAV, actual_size=len(raw_wav))
         try:
             async with voice_tx_sem:
                 inbox.check_rate()
                 mp3_bytes, dur = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _transcode_to_voice_mp3, raw_wav, False)
+                del raw_wav
                 item = await _io(inbox.add_voice, mp3_bytes, dur, 'phone', (request.query.get('who') or '').strip() or json_who, strict_who=True)
         except FamilyChanged as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=409)
@@ -8942,6 +8951,7 @@ def make_app(inbox=None, countdowns=None):
             return web.json_response({'ok': False, 'error': '语音保存失败，请稍后重试'}, status=503)
         _forget_state()
         LOG.info('new phone voice message (%.1fs, %dB)', dur, len(mp3_bytes))
+        del mp3_bytes
         _start_transcript(item['id'])
         await _wake_for_message()
         return web.json_response({'ok': True, 'message': item})
