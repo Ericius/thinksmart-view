@@ -524,7 +524,9 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
             for m in re.finditer(r'(\d+\.\d+)\s*px', st.group(1)):
                 self.fail(f'Decimal px in admin index.html: {m.group(0)}')
 
-        v2_html = (V2_DIR / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('/static/v2/settings.html', app_js)
+        v2_html = '\n'.join((V2_DIR / name).read_text(encoding='utf-8')
+                            for name in ('index.html', 'settings.html'))
         v2_ids = set(re.findall(r'\bid="([^"]+)"', v2_html))
         js_used = set()
         for js_p in V2_DIR.glob('*.js'):

@@ -203,6 +203,7 @@ class WeatherTests(Page):
             self.assertIn('openWxAlert()', read(theme), theme)
         got = self.js("""
           let lastWeatherBase = { alert: { short: '暴雪红色预警', type: '暴雪', color: 'red', n: 1 } }, off = new Set(), homeThemeState = { active: 'classic' };
+          const orientPortraitMql = { matches: false };
           const $ = () => ({ classList: { contains: () => false } });
           const st = { alarms: [{ kind: 'alarm', label: '起床', at: 0 }], messages: { recent: [] } }, upComing = [], upDays = n => `${n} 天后`, pluginOn = k => !off.has(k);
           const fmtAt = () => '', upWhen = () => '';
@@ -210,12 +211,15 @@ class WeatherTests(Page):
           at('2026-12-24 06:00'); st.alarms[0].at = NOW / 1000 + 3600;
           const a = upItems().map(x => [x.k, x.go, x.title]); off.add('weather'); const b = upItems().map(x => x.k);
           off.clear(); homeThemeState.active = 'vista';
-          globalThis.out = [a, b, upItems().map(x => x.k)];
+          const landscape = upItems().map(x => x.k);
+          orientPortraitMql.matches = true;
+          globalThis.out = [a, b, landscape, upItems().map(x => x.k)];
         """)
         self.assertEqual(got[0][0], ['wxa', 'weather', '暴雪预警'])
         self.assertEqual([x[0] for x in got[0]], ['wxa', 'alarm'])
         self.assertEqual(got[1], ['alarm'])
         self.assertEqual(got[2], ['alarm'], '窗景把预警写在照片上的天气下面，「接下来」不再重复')
+        self.assertEqual(got[3], ['alarm'], '竖屏窗景也只显示一次预警')
 
     @staticmethod
     def calls(src):

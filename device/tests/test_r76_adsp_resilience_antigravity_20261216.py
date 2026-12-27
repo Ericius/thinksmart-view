@@ -432,7 +432,8 @@ proxy-groups:
 
         v2_html_p = CLIENT_ROOT / 'web' / 'v2' / 'index.html'
         if v2_html_p.is_file():
-            v2_html = v2_html_p.read_text(encoding='utf-8')
+            v2_html = v2_html_p.with_name('settings.html').read_text(encoding='utf-8')
+            self.assertIn('<section class="sec" data-sec="sound">', v2_html)
             sound_sec = v2_html.split('<section class="sec" data-sec="sound">')[1].split('</section>')[0]
             self.assertIn('id="airplayCard"', sound_sec)
             self.assertIn('id="airplaySwitch"', sound_sec)
