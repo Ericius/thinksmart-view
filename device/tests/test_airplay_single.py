@@ -5,7 +5,9 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import os
+import platform
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -62,6 +64,9 @@ class SingleReceiver(unittest.TestCase):
                     # initial mobile session nor the fallback may inherit it.
                     self.assertEqual(value(cmd, "-fps"), "30")
                     self.assertEqual(value(cmd, "-vsync"), "40")
+                    # Audio buffering must never be forced on the shared
+                    # command line. The active mirror decides per stream.
+                    self.assertEqual(value(cmd, "-as"), "pulsesink")
                     self.assertIn("ts-offset=40000000", value(cmd, "-vs").split())
                     self.assertNotIn("videorate", " ".join(cmd))
                     self.assertIn("fullscreen=true", value(cmd, "-vs"))
@@ -69,6 +74,21 @@ class SingleReceiver(unittest.TestCase):
                     self.assertEqual(value(cmd, "-vd"), value(phone, "-vd") + " name=ts_decoder")
                     self.assertEqual(value(cmd, "-vc"), value(phone, "-vc").replace("name=autocrop", "name=ts_crop"))
                     self.assertIn("pixel-aspect-ratio=1/1", value(cmd, "-vc"))
+
+    @unittest.skipUnless(sys.platform == "linux" and platform.machine() == "aarch64",
+                         "native View GStreamer test")
+    def test_mac_audio_never_carries_over_to_phone_or_audio_only(self):
+        profile = PREBUILT / Path(self.ap.SINGLE_PROFILE).name
+        self.assertEqual(hashlib.sha256(profile.read_bytes()).hexdigest(), self.ap.SINGLE_PROFILE_SHA256)
+        preload = f"{profile}:libplist-2.0.so.4:libgstreamer-1.0.so.0"
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", str(Path(__file__).with_name("airplay_audio_probe.py"))],
+            env={**os.environ, "LD_PRELOAD": preload, "GST_DEBUG": "1"},
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("CRITICAL", result.stderr)
+        self.assertIn("AUDIO_ISOLATION_OK", result.stdout)
 
     def test_only_normal_disconnect_is_eligible_for_fast_restart(self):
         for line in ("raop_rtp_mirror tcp socket was closed by client (recv returned 0)",

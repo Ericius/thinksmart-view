@@ -46,6 +46,8 @@ extern void g_object_set(Obj,const char *,...);
 extern void g_object_get(Obj,const char *,...);
 extern U64 g_signal_connect_data(Obj,const char *,void (*)(Obj,Obj,Obj),Obj,Obj,int);
 extern Obj gst_pad_get_current_caps(Obj);
+extern Obj gst_caps_from_string(const char *);
+extern Bool gst_caps_is_equal(Obj,Obj);
 extern Obj gst_caps_get_structure(Obj,unsigned int);
 extern Bool gst_structure_get_int(Obj,const char *,int *);
 extern Bool gst_structure_get_fraction(Obj,const char *,int *,int *);
@@ -55,7 +57,7 @@ static Obj (*lookup)(Obj,const char *);
 static void (*insert)(Obj,const char *,Obj);
 static int (*setstate)(Obj,int);
 enum { NONE, PHONE, MAC, IPHONE };
-enum { ST_NULL=1, READY=2, PAUSED=3 };
+enum { ST_NULL=1, READY=2, PAUSED=3, PLAYING=4 };
 static _Thread_local int pending;
 static _Atomic int video_mode;
 
@@ -283,7 +285,7 @@ static void prepare_orientation(Obj graph,Obj decoder,int mode,int repeat) {
 }
 /* Both Mac sinks schedule the same PTS one 60 Hz tick earlier than the
  * original +6.667 ms. With two frame workers the live sink reports ~48 ms
- * before offset on View, leaving ~38 ms for the 40 ms audio target.
+ * before offset on View. The audio sink has a separate playout buffer.
  * Keep sink clock sync and the sender's variable frame intervals. */
 #define MAC_TS_OFFSET_NS "-10000000"
 
@@ -328,6 +330,8 @@ static void mac_output(Obj graph,Obj before,Obj sink) {
  * crop and reporting callbacks only once per graph, and keep the active
  * decoder independent of other clients' later discovery requests. */
 static const char configured[]="thinksmart-view-configured";
+static char mac_display;
+static _Atomic int mac_active;
 static void configure(Obj graph, int mode) {
     if (mode==NONE) return;
     Obj decoder=gst_bin_get_by_name(graph,"ts_decoder");
@@ -373,7 +377,7 @@ static void configure(Obj graph, int mode) {
             g_object_set(decoder,"max-threads",2,NULL);
             gst_util_set_object_arg(sink,"ts-offset",MAC_TS_OFFSET_NS);
             mac_output(graph,scale==sink?rgb:scale,sink);
-
+            g_object_set_data(graph,configured,&mac_display);
             puts("[single-view] native Mac graph ready, 2 frame threads, sRGB, ts-offset=" MAC_TS_OFFSET_NS);
         } else {
             if (rate) undo(graph,parser,rate,decoder);
@@ -383,9 +387,64 @@ static void configure(Obj graph, int mode) {
     else if (state==READY && decoder==peer) puts("[single-view] missing display output");
     drop(peer);drop(sink);drop(scale);drop(fix);drop(parser);drop(decoder);
 }
-API int gst_element_set_state(Obj element,int state) {
-    if (state==PAUSED && element && g_type_check_instance_is_a(element,gst_pipeline_get_type())) {
-        configure(element,video_mode);
+/* UxPlay creates independent audio pipelines before the client is known.
+ * Change only its synced AAC-ELD mirror sink, before opening the stream.
+ * On View this reduces the negotiated latency from ~133 to ~73 ms while
+ * retaining the sender clock, resampling quality and the full video path.
+ * A reused pipeline must return to its original buffer on the next start. */
+#define DEFAULT_BUFFER_US 200000L
+#define MAC_BUFFER_US 90000L
+static void mirror_audio(Obj graph,int mac) {
+    static const char adjusted[]="thinksmart-mac-audio";
+    int restore=g_object_get_data(graph,adjusted)!=NULL;
+    if (!mac && !restore) return;
+    int current=0;
+    gst_element_get_state(graph,&current,NULL,0);
+    if (current>READY) return;
+    Obj src=gst_bin_get_by_name(graph,"audio_source");
+    if (!src) return;
+    Obj caps=NULL;
+    g_object_get(src,"caps",&caps,NULL);
+    drop(src);
+    Obj eld=gst_caps_from_string("audio/mpeg,mpegversion=4,channels=2,rate=44100,"
+                                "stream-format=raw,codec_data=(buffer)f8e85000");
+    int match=caps && eld && gst_caps_is_equal(caps,eld);
+    if (caps) gst_mini_object_unref(caps);
+    if (eld) gst_mini_object_unref(eld);
+    if (!match && !restore) return;
+    Obj sink=gst_bin_get_by_name(graph,"volume");
+    for (int i=0;sink && i<4;i++) {
+        Obj next=downstream(sink);
+        if (!next) break;
+        drop(sink);sink=next;
     }
-    return setstate(element,state);
+    if (!sink) return;
+    Obj factory=gst_element_get_factory(sink);
+    char *name=factory?gst_object_get_name(factory):NULL;
+    if (name && !strcmp(name,"pulsesink")) {
+        long buffer=0;
+        int sync=0;
+        g_object_get(sink,"buffer-time",&buffer,"sync",&sync,NULL);
+        int use=mac && match && sync;
+        if (use && buffer==DEFAULT_BUFFER_US) {
+            g_object_set(sink,"buffer-time",MAC_BUFFER_US,NULL);
+            g_object_set_data(graph,adjusted,graph);
+            puts("[single-view] Mac AAC-ELD buffer 90 ms");
+        } else if (!use && restore) {
+            if (buffer==MAC_BUFFER_US) g_object_set(sink,"buffer-time",DEFAULT_BUFFER_US,NULL);
+            g_object_set_data(graph,adjusted,NULL);
+        }
+    }
+    g_free(name);drop(sink);
+}
+API int gst_element_set_state(Obj element,int state) {
+    if (!element || !g_type_check_instance_is_a(element,gst_pipeline_get_type()))
+        return setstate(element,state);
+    if (state==PAUSED) configure(element,video_mode);
+    Obj tag=g_object_get_data(element,configured);
+    if (tag && state<=READY) mac_active=0;
+    if (!tag && state==PLAYING) mirror_audio(element,mac_active && video_mode==MAC);
+    int rc=setstate(element,state);
+    if (tag && state>=PAUSED) mac_active=rc && tag==&mac_display;
+    return rc;
 }
