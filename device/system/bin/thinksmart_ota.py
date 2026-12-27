@@ -421,6 +421,51 @@ def resolve_disk_path(remote_path: str, root_prefix: str = '') -> Path:
     return Path(root_prefix).resolve() / rp.lstrip('/')
 
 
+def check_airplay_bundle(items: list[dict], root_prefix: str | None = None) -> None:
+    """Validate the receiver and its versioned module before applying an update.
+
+    A partial sync without AirPlay is independent. Only an installation with
+    the single receiver needs the older-release guard. Explicit snapshot
+    recovery uses the rollback path, which restores the pair together.
+    """
+    receiver = '/usr/local/bin/thinksmart-airplay.py'
+    index = {entry['remote_path']: entry for entry in items}
+    libraries = {p for p in index if p.startswith('/usr/local/lib/libview_profile_')}
+    if receiver not in index:
+        if libraries:
+            raise RuntimeError('单入口投屏组件缺少配套接收程序')
+        return
+    script = index[receiver]
+    path = Path(script['local_path'])
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError('投屏程序文件无效')
+    data = path.read_bytes()
+    source = data.decode('utf-8')
+    match = re.search(r'^SINGLE_PROFILE_SHA256 = "([0-9a-f]{64})"$', source, re.M)
+    if not match:
+        if libraries or 'SINGLE_PROFILE' in source:
+            raise RuntimeError('单入口投屏组件缺少版本校验值')
+        if root_prefix is not None:
+            current = resolve_disk_path(receiver, root_prefix)
+            if current.is_file() and 'SINGLE_PROFILE =' in current.read_text(encoding='utf-8', errors='replace'):
+                raise RuntimeError('此版本会覆盖单入口投屏，请选择包含配套投屏组件的版本')
+        return
+    digest = match.group(1)
+    library = f'/usr/local/lib/libview_profile_{digest[:16]}.so'
+    entry = index.get(library)
+    if (libraries != {library} or not entry
+            or script['owner'] != 'root' or script['mode'] != 0o755
+            or hashlib.sha256(data).hexdigest() != script['sha256']
+            or f'SINGLE_PROFILE = "{library}"' not in source
+            or entry['owner'] != 'root' or entry['mode'] != 0o755
+            or entry['sha256'] != digest):
+        raise RuntimeError('单入口投屏程序与显示组件不匹配，已停止更新')
+    binary = Path(entry['local_path'])
+    if (binary.is_symlink() or not binary.is_file() or binary.stat().st_size > 160_000
+            or hashlib.sha256(binary.read_bytes()).hexdigest() != digest):
+        raise RuntimeError('单入口投屏组件校验失败，已停止更新')
+
+
 # Opt-in only. A local record may preserve these data files, never arbitrary
 # destinations or application code. Absence of a panel override is deliberate.
 AV_RECORD = '/etc/thinksmart-display/preserve-av.json'
@@ -676,6 +721,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
     add_file('kiosk', dev_dir / 'prebuilt/arm64/libweston_frametime.so', '/usr/local/lib/libweston_frametime.so', 'root', 0o755)
     add_file('kiosk', dev_dir / 'prebuilt/arm64/libthinksmart_spectrum.so', '/usr/local/lib/libthinksmart_spectrum.so', 'root', 0o755)
 
+    add_file('system', dev_dir / 'prebuilt/arm64/libview_profile_f3df834b35192035.so', '/usr/local/lib/libview_profile_f3df834b35192035.so', 'root', 0o755)
     if (dev_dir / 'system/bin').is_dir():
         for p in sorted((dev_dir / 'system/bin').glob('*')):
             mode = 0o644 if p.name in _LIB_FILES_644 else 0o755
@@ -747,6 +793,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
                 # Use canonical /usr/lib/firmware/ (not /lib/firmware/) because /lib -> usr/lib is a symlink on usrmerge Linux
                 add_file('configs', p, f'/usr/lib/firmware/{sub}', 'root', 0o644)
 
+    check_airplay_bundle(items)
     return items
 
 

@@ -505,9 +505,11 @@ class TestR32OtaUpdater(unittest.TestCase):
             self.assertGreaterEqual(int(fs_m.group(1)), 15, f'v2 font-size < 15px: {fs_m.group(0)}')
 
         v2_html = (V2_DIR / 'index.html').read_text(encoding='utf-8')
-        html_ids = set(re.findall(r'\bid="([^"]+)"', v2_html))
-        self.assertIn('otaBox', html_ids)
-        v2_ids = set(html_ids)
+        # Settings are fetched separately on first use.
+        settings_html = (V2_DIR / 'settings.html').read_text(encoding='utf-8')
+        self.assertIn('/static/v2/settings.html', v2_app_txt)
+        self.assertIn('otaBox', set(re.findall(r'\bid="([^"]+)"', settings_html)))
+        v2_ids = set(re.findall(r'\bid="([^"]+)"', v2_html + '\n' + settings_html))
         js_used = set()
         for js_p in V2_DIR.glob('*.js'):
             js_txt = js_p.read_text(encoding='utf-8')

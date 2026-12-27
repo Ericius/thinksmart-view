@@ -204,6 +204,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
     add_file("kiosk", DEV_DIR / "prebuilt/arm64/libthinksmart_spectrum.so", "/usr/local/lib/libthinksmart_spectrum.so", "root", 0o755)
 
     # 11. system
+    add_file("system", DEV_DIR / "prebuilt/arm64/libview_profile_f3df834b35192035.so", "/usr/local/lib/libview_profile_f3df834b35192035.so", "root", 0o755)
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
         mode = 0o644 if p.name in _lib_files_644 else 0o755
         # A partial update must also work on devices predating the shared chat helper.
@@ -281,6 +282,13 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
                     sub = rel[len("firmware/"):]
                     add_file("configs", p, f"/usr/lib/firmware/{sub}", "root", 0o644)
 
+    if any(item["remote_path"] == "/usr/local/bin/thinksmart-airplay.py" for item in items):
+        # Use the same paired-file check as OTA, including system-only syncs.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sync_ota", REPO_ROOT / "device/system/bin/thinksmart_ota.py")
+        ota = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ota)
+        ota.check_airplay_bundle(items)
     return items
 
 
@@ -1338,6 +1346,7 @@ need_prox_restart = any(
 )
 need_airplay_restart = any(
     m['remote_path'] in ('/usr/local/bin/thinksmart-airplay.py', '/usr/local/sbin/thinksmart-airplay-tune', '/usr/local/bin/thinksmart_display.py')
+    or m['remote_path'].startswith('/usr/local/lib/libview_profile_')
     or m['remote_path'].endswith('/thinksmart-airplay.service')
     for m in MANIFEST
 )
@@ -1787,7 +1796,7 @@ if MANIFEST or STALE:
     if need_prox_restart:
         if run_u(['systemctl', '--user', 'is-active', 'vcnl4200-proximity-daemon.service'], check=False).stdout.strip() == 'active':
             run_u(['systemctl', '--user', 'restart', 'vcnl4200-proximity-daemon.service'])
-    if need_airplay_restart:
+    if need_airplay_restart and not intercom_active:
         if (not os.path.exists(f'/run/user/{{UID_U}}/uxplay-mirroring-active')
                 and not os.path.exists(f'/run/user/{{UID_U}}/uxplay-audio-active')
                 and run_u(['systemctl', '--user', 'is-active', 'thinksmart-airplay.service'], check=False).stdout.strip() == 'active'):

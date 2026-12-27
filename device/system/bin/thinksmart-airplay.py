@@ -3,7 +3,7 @@
 ThinkSmart View Unified AirPlay (Audio + High-FPS Screen Mirroring + Auto-Rotate) Supervisor.
 - Runs custom-built UxPlay 1.74 ("ThinkSmart") with zero per-packet debug overhead,
   2 MB TCP SO_RCVBUF, 4-core multi-threaded avdec_h264 (slice+frame, output-corrupt=false),
-  ARM64 NEON 8x8 I420 90r/90l accelerator + smart black-bar auto-crop (libuxplay_autorotate.so),
+  ARM64 NEON 8x8 I420 90r/90l accelerator + automatic rotation (libuxplay_autorotate.so),
   and Adreno 506 GPU hardware wp_viewporter scaling via waylandsink with VSync clock pacing.
 - Uses a deterministic MAC derived from /etc/machine-id so AirPlay deviceid remains permanent
   across reboots and NetworkManager Wi-Fi MAC randomization.
@@ -770,7 +770,7 @@ def needs_h265(line: str) -> bool:
     return any(h in line for h in H265_HINTS)
 
 
-# AirPlay 在识别发送端之前就要上报尺寸。双入口分别固定手机竖屏所需的高度和 Mac 横屏的原生比例。
+# 单入口按当前会话的机型协商尺寸。无兼容组件时，沿用原来的分入口策略。
 # 只有不支持独立高清入口的设备才根据上次连接的机型切换尺寸。
 PHONE_SIZE, MAC_SIZE = "1280x1280@60", "1280x800@60"
 _SENDER_RE = re.compile(r"connection request from .*\(([^()]*)\) with deviceID")
@@ -1099,6 +1099,50 @@ def receiver_lines(primary, env, mac_hd, primary_busy, enter_video, exit_video):
             retire()
 
 
+# The validated ARM64 module negotiates the display for each SETUP. Keep
+# the stock two-listener path as a fallback for unsupported receiver builds.
+SINGLE_PROFILE_SHA256 = "f3df834b35192035f7f642ebc5da9b92e5994d3b5803834d125f0302b3247a16"
+SINGLE_PROFILE = "/usr/local/lib/libview_profile_f3df834b35192035.so"
+
+
+def single_supported() -> bool:
+    # Only load this module on the combined receiver and rotation build
+    # validated here. A replacement binary falls back to stock behavior.
+    try:
+        if not mac_hd_supported():
+            return False
+        st = Path(SINGLE_PROFILE).lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_uid or st.st_mode & 0o022 or st.st_size > 160_000:
+            return False
+        for path, expected in (
+            (UXPLAY_BIN, "111e62e9011adb0fe62e1e6bf6b312f86db7ba7f5507ec8c98a94ae95acf419a"),
+            (AUTOROTATE_SO, "6b6c86281acb4efe1b586ff61377d27ed9c91d2c6dc6968bdcd49971c7952133"),
+            (SINGLE_PROFILE, SINGLE_PROFILE_SHA256),
+        ):
+            if hashlib.sha256(Path(path).read_bytes()).hexdigest() != expected:
+                return False
+        return True
+    except OSError:
+        return False
+
+
+def single_cmd(standard: list[str], auto_hevc: bool) -> list[str]:
+    # Use the original phone chain. The named elements are on the video path only.
+    cmd = standard[standard.index(UXPLAY_BIN):]
+    if auto_hevc and "-h265" not in cmd:
+        cmd.append("-h265")
+    cmd[cmd.index("-vp")+1] += " name=ts_parser"
+    cmd[cmd.index("-vd")+1] += " name=ts_decoder"
+    # The rotation plug-in assumes a letterboxed desktop when the output
+    # is extra wide. A rotated 590x1280 mobile stream is already unpadded.
+    # Give tall iPhones a separate portrait crop. Keep square pixels.
+    i = cmd.index("-vc") + 1
+    cmd[i] = cmd[i].replace("name=autocrop", "name=ts_crop")
+    # A tall phone frame can be larger than the landscape surface. Keep
+    # the original Wayland fullscreen option for the compositor viewport.
+    return cmd
+
+
 def main() -> int:
     # Startup failsafe & multi-core IRQ/RPS/Weston tuning
     if MIRROR_FLAG_PATH.exists() or MIRROR_FLAG_PATH.is_symlink():
@@ -1175,6 +1219,12 @@ def main() -> int:
     expected_restart = False
     h265_runtime = False
     mac_hd = mac_hd_supported()
+    single = single_supported()
+    if single:
+        env["LD_PRELOAD"] = AUTOROTATE_SO + ":" + SINGLE_PROFILE
+        log("single-view ready, automatic video profile")
+    elif mac_hd:
+        log("single-view components missing or incompatible, using separate receivers")
     mac_size = not mac_hd and _read_state().get("mac") is True
     check_discovery = True
     next_discovery_check = 0.0
@@ -1209,10 +1259,14 @@ def main() -> int:
             cfg_h265 = _read_client_cfg().get("airplay_h265")
             h265_forced = isinstance(cfg_h265, bool)
             cmd = build_cmd(cfg_h265 if h265_forced else (h265_runtime or h265_mode()), mac_size)
-            h265_on = "-h265" in cmd
             supported = uxplay_supported_options(UXPLAY_BIN)
+            if single:
+                auto_hevc = not h265_forced and "-h265" in (supported or ())
+                cmd = single_cmd(cmd, auto_hevc)
+            h265_on = "-h265" in cmd
             can_h265 = not h265_forced and (supported is None or "-h265" in supported)
-            log(f"launching {UXPLAY_BIN} (Adreno 506 GPU viewport + ARM64 NEON + VSync 30fps{', H.265 on' if h265_on else ''})")
+            rate = "Mac 60 / mobile 30" if single else "30"
+            log(f"launching {UXPLAY_BIN} (Adreno 506 GPU viewport + ARM64 NEON + VSync {rate}fps{', H.265 on' if h265_on else ''})")
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -1235,12 +1289,12 @@ def main() -> int:
             last_meta = {}
 
             assert proc.stdout is not None
-            lines = receiver_lines(proc, env, mac_hd, lambda: audio_active or mirror_active,
+            lines = receiver_lines(proc, env, mac_hd and not single, lambda: audio_active or mirror_active,
                                    enter_mirror_turbo, exit_mirror_turbo)
             try:
                 for raw_line in lines:
                     line = raw_line.rstrip()
-                    if _should_log_uxplay_line(line, last_meta):
+                    if "connection request from" not in line and _should_log_uxplay_line(line, last_meta):
                         print(line, flush=True)
                     if discovery_failed(line):
                         check_discovery = True
@@ -1358,6 +1412,10 @@ def main() -> int:
                     delay = 0.12
                 else:
                     short_failures = min(short_failures + 1, 5)
+                    if single and short_failures >= 2:
+                        single = False
+                        env["LD_PRELOAD"] = AUTOROTATE_SO
+                        log("single-view unavailable, restoring both receivers")
                     delay = min(2 ** (short_failures - 1), 15)
                     log(f"uxplay exited early (rc={rc}); retrying in {delay}s (failure {short_failures})")
                 shutdown_event.wait(delay)
