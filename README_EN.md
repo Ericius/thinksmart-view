@@ -399,7 +399,8 @@ The AirPlay switch is under Settings → Sound on the screen, and under **设置
 - The device is not in the list: turn the switch on, and put the phone and the device on the same Wi-Fi (not a guest network).
 - Mirroring stays black: since iOS 27, some iPhones want a receiver that supports H.265. The device notices this and switches by itself; tap Screen Mirroring on the phone once more.
 - Landscape mirroring looks stretched: this is fixed in v2.0, so update to the latest version.
-- If Mac HD is enabled on the device, turn it to landscape and select the name ending in **Mac HD** on an authorized Mac. Choose an extended display at **1280 × 800**. Mirroring a screen with a different aspect ratio can leave black bars. Phones and tablets still use the original device name.
+- With AirPlay enabled on an M8 or M10, phones and tablets still use the original device name. Any compatible Mac can connect without registration. Turn the View to landscape, select the name ending in **Mac HD** and choose an extended display at **1280 × 800**, up to 60 Hz. Mirroring a screen with a different aspect ratio can leave black bars.
+- Other compatible devices on the same local network can also connect to the HD receiver. Use it on a trusted network. Turning off AirPlay shuts down both receivers.
 - If you connected several displays, deselect each one in Control Center → Screen Mirroring on your Mac. A previous display can keep receiving video when you switch to another one.
 - Mirroring a Mac moves its sound to the device too: on the Mac, choose the Mac's speakers again under Control Center → Sound. The picture keeps mirroring.
 

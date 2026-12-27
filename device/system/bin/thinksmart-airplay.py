@@ -718,7 +718,6 @@ def get_airplay_name() -> str:
 # 屏幕一直不出图（上游 FDH2/UxPlay#535）。看到这句就记下来、改用 -h265 重启，手机上再点一次屏幕镜像即可。
 # config.json 的 airplay_h265（true/false）可手动强制；没设时按自动记录。
 AIRPLAY_STATE_PATH = Path(os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")) / "thinksmart-airplay.json"
-MAC_HD_PATH = Path.home() / ".config" / "thinksmart-airplay-mac-hd"
 H265_HINTS = ("SupportsScreenMultiCodec", "received type 0x01 packet with no payload")
 
 
@@ -771,10 +770,8 @@ def needs_h265(line: str) -> bool:
     return any(h in line for h in H265_HINTS)
 
 
-# 2026-12-26 Claude（r141）：连接时要先报一个屏幕大小。报 1280x1280，手机竖着投才有足够的高度；Mac 却照这个大小
-# 建一块方形的显示器，投到 1280x800 的屏上四周都是黑边。所以上一次来投屏的是 Mac 就报 1280x800，否则照旧。
-# 是什么设备要等它连上才知道，而大小在那之前已经报出去了：Mac 头一次来（或者中间换手机投过）要断开、改好、再连一次；
-# 换成手机时不打断，这一次画面软一点，投完就改回来。机型写在连接那一行最后一个括号里。
+# AirPlay 在识别发送端之前就要上报尺寸。双入口分别固定手机竖屏所需的高度和 Mac 横屏的原生比例。
+# 只有不支持独立高清入口的设备才根据上次连接的机型切换尺寸。
 PHONE_SIZE, MAC_SIZE = "1280x1280@60", "1280x800@60"
 _SENDER_RE = re.compile(r"connection request from .*\(([^()]*)\) with deviceID")
 
@@ -866,39 +863,26 @@ def mac_hd_hardware() -> bool:
     return isinstance(hardware, dict) and hardware.get("model") in ("sd-x501f", "cd-18781y")
 
 
-def mac_hd_senders() -> tuple[str, ...]:
-    """One client ID per line. A single invalid entry disables the optional listener."""
+def mac_hd_supported() -> bool:
+    """Expose the wide receiver based on local capabilities, regardless of sender."""
     try:
-        raw = _read_regular_file(MAC_HD_PATH, 1024)
-        senders = tuple(line.strip() for line in raw.splitlines())
-        if not senders or len({s.lower() for s in senders}) != len(senders):
-            return ()
-        if not all(re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", s) for s in senders):
-            return ()
         if not mac_hd_hardware():
-            return ()
+            return False
     except (OSError, ValueError):
-        return ()
-    required = {"-allow", "-restrict", "-m", "-fps", "-s"}
-    if not required.issubset(uxplay_supported_options(UXPLAY_BIN) or ()):
-        return ()
-    return senders
+        return False
+    required = {"-m", "-fps", "-s"}
+    return required.issubset(uxplay_supported_options(UXPLAY_BIN) or ())
 
 
-def build_cmd(h265: bool = False, for_mac: bool = False, *, hd_sender: str | tuple[str, ...] = "") -> list[str]:
+def build_cmd(h265: bool = False, for_mac: bool = False, *, mac_hd: bool = False) -> list[str]:
     mac = get_deterministic_mac()
     name = get_airplay_name()
     convert = ""
     sink = "waylandsink fullscreen=true"
     parser = "h264parse config-interval=-1"
     offset_ns = 40_000_000
-    fps = 60 if hd_sender else 30
-    admission = ["-nohold"]
-    if hd_sender:
-        # One HD endpoint per display, however many local Macs have opted in.
-        admission = ["-restrict"]
-        for sender in ((hd_sender,) if isinstance(hd_sender, str) else hd_sender):
-            admission.extend(("-allow", sender))
+    fps = 60 if mac_hd else 30
+    if mac_hd:
         # UxPlay negotiates size and frame rate before the wrapper knows the model.
         # A separate device ID keeps the phone's first connection at its normal size.
         mac = f"{int(mac[:2], 16) ^ 0x80:02x}" + mac[2:]
@@ -947,7 +931,7 @@ def build_cmd(h265: bool = False, for_mac: bool = False, *, hd_sender: str | tup
         "-vs", f"{sink} ts-offset={offset_ns} max-lateness=-1 qos=false enable-last-sample=false",
         "-as", "pulsesink",
         "-taper",
-        *admission,
+        *([] if mac_hd else ["-nohold"]),
         "-nofreeze",
         "-reset", "9",
     ]
@@ -1016,16 +1000,16 @@ def _mirror_end(line: str) -> bool:
     ))
 
 
-def receiver_lines(primary, env, hd_senders, primary_busy, enter_video, exit_video):
-    """Feed the ordinary receiver unchanged. Only an opted-in panel has a second listener.
+def receiver_lines(primary, env, mac_hd, primary_busy, enter_video, exit_video):
+    """Feed the ordinary receiver unchanged and manage the second listener on supported panels.
 
     One event loop owns both pipes and all media flags. A normal stream always takes
     precedence. Closing the primary (including from the watchdog) also closes its peer.
     """
-    if not hd_senders:
+    if not mac_hd:
         yield from primary.stdout
         return
-    hd_cmd = build_cmd(hd_sender=hd_senders)
+    hd_cmd = build_cmd(mac_hd=True)
     hd = None
     video = audio = False
     retry_at = 0.0
@@ -1190,8 +1174,8 @@ def main() -> int:
     log(f"deterministic AirPlay MAC: {cmd[cmd.index('-m') + 1]}")
     expected_restart = False
     h265_runtime = False
-    hd_senders = mac_hd_senders()
-    mac_size = not hd_senders and _read_state().get("mac") is True
+    mac_hd = mac_hd_supported()
+    mac_size = not mac_hd and _read_state().get("mac") is True
     check_discovery = True
     next_discovery_check = 0.0
 
@@ -1251,7 +1235,7 @@ def main() -> int:
             last_meta = {}
 
             assert proc.stdout is not None
-            lines = receiver_lines(proc, env, hd_senders, lambda: audio_active or mirror_active,
+            lines = receiver_lines(proc, env, mac_hd, lambda: audio_active or mirror_active,
                                    enter_mirror_turbo, exit_mirror_turbo)
             try:
                 for raw_line in lines:
@@ -1324,7 +1308,7 @@ def main() -> int:
                             expected_restart = True
                             stop_proc(proc)
                             break
-                        if not hd_senders and from_mac is not None and from_mac != mac_size:
+                        if not mac_hd and from_mac is not None and from_mac != mac_size:
                             mac_size = from_mac
                             _save_state(mac=from_mac)
                             if from_mac:
