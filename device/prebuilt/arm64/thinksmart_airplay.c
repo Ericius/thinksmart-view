@@ -25,6 +25,7 @@ extern const char *plist_get_string_ptr(Obj, U64 *);
 extern Obj plist_array_get_item(Obj,unsigned int);
 extern void plist_set_uint_val(Obj,U64);
 extern void plist_get_uint_val(Obj,U64 *);
+extern void plist_get_bool_val(Obj,unsigned char *);
 
 extern U64 gst_pipeline_get_type(void);
 extern int g_type_check_instance_is_a(Obj,U64);
@@ -56,9 +57,10 @@ extern int printf(const char *, ...);
 static Obj (*lookup)(Obj,const char *);
 static void (*insert)(Obj,const char *,Obj);
 static int (*setstate)(Obj,int);
-enum { NONE, PHONE, MAC, IPHONE };
+enum { NONE, PHONE, MAC, IPHONE, IPAD };
 enum { ST_NULL=1, READY=2, PAUSED=3, PLAYING=4 };
 static _Thread_local int pending;
+static _Thread_local unsigned char ipad_screen;
 static _Atomic int video_mode;
 
 __attribute__((constructor)) static void init_profile(void) {
@@ -92,17 +94,29 @@ static int is_mac(const char *m) {
 
 API Obj plist_dict_get_item(Obj node,const char *key) {
     Obj value=lookup(node,key);
+    /* UxPlay reads usingScreen just before starting the AAC renderer on
+     * this thread. The first video frame may not have arrived yet. */
+    if (key && !strcmp(key,"usingScreen")) {
+        ipad_screen=0;
+        if (value && video_mode==IPAD) plist_get_bool_val(value,&ipad_screen);
+    }
     /* UxPlay asks for model while accepting the mirroring/audio SETUP.
      * The earlier txtAirPlay query has no display entry. */
     if (key && !strcmp(key,"model")) {
+        ipad_screen=0;
         U64 length=0;
         const char *model = value ? plist_get_string_ptr(value, &length) : NULL;
-        pending=is_mac(model)?MAC:(model && !strncmp(model,"iPhone",6)?IPHONE:PHONE);
-        puts(pending==MAC ? "[single-view] setup Mac" : "[single-view] setup mobile/default");
+        pending=is_mac(model)?MAC:
+                model && !strncmp(model,"iPhone",6)?IPHONE:
+                model && !strncmp(model,"iPad",4)?IPAD:PHONE;
+        puts(pending==MAC ? "[single-view] setup Mac" :
+             pending==IPAD ? "[single-view] setup iPad" : "[single-view] setup mobile/default");
     }
     return value;
 }
 API void plist_dict_set_item(Obj dict,const char *key,Obj val) {
+    /* The renderer can already be running on a repeated audio SETUP. */
+    if (key && !strcmp(key,"dataPort")) ipad_screen=0;
     if (key && !strcmp(key,"txtAirPlay")) pending=NONE;
     /* Keep the original Mac HD codec offer. When both decoders are
      * available, mobile clients can already pick HEVC on the first try.
@@ -120,7 +134,9 @@ API void plist_dict_set_item(Obj dict,const char *key,Obj val) {
         Obj limit=display?lookup(display,"maxFPS"):NULL;
         U64 width=0,height=0;
         if (w && h) {plist_get_uint_val(w,&width);plist_get_uint_val(h,&height);}
-        int mac=pending==MAC && width==1280 && height==1280 && logical && limit;
+        int standard=width==1280 && height==1280 && logical && limit;
+        int mac=pending==MAC && standard;
+        int ipad=pending==IPAD && standard;
         int mobile=pending==IPHONE?IPHONE:PHONE;
         pending=NONE;
         if (mac) {
@@ -128,8 +144,10 @@ API void plist_dict_set_item(Obj dict,const char *key,Obj val) {
             plist_set_uint_val(logical,800);
             plist_set_uint_val(limit,60);
         }
-        video_mode=mac?MAC:mobile;
-        puts(mac?"[single-view] info Mac 1280x800 60":"[single-view] info mobile/default 1280x1280 30");
+        /* Keep the mobile 30 fps budget and HEVC support for iPad rotation. */
+        video_mode=mac?MAC:ipad?IPAD:mobile;
+        puts(mac?"[single-view] info Mac 1280x800 60":
+             ipad?"[single-view] info iPad 1280x1280 30":"[single-view] info mobile/default 1280x1280 30");
     }
     insert(dict,key,val);
 }
@@ -261,6 +279,33 @@ static void phone_direction(Obj flip, Obj pspec, Obj crop) {
     if (l>0 && r>0 && ((dir==1 && l>r) || (dir==3 && r>l)))
         g_object_set(crop,"left",r,"right",l,NULL);
 }
+/* A landscape 1280x894 iPad on a landscape View fits at 1199x800
+ * after removing 20 source rows per edge. Aim for 3:2, but never
+ * zoom a wider video or cut more than 1/64 of the long side per edge.
+ * Crop in pairs for 4:2:0. Returning to portrait clears both margins. */
+static void frame_ipad(Obj pad,Obj pspec,Obj crop) {
+    (void)pspec;
+    Obj caps=gst_pad_get_current_caps(pad);
+    if (!caps) return;
+    Obj params=gst_caps_get_structure(caps,0);
+    Obj flip=gst_pad_get_parent_element(pad);
+    int w=0,h=0,dir=-1,edge=0,top=0,bottom=0;
+    if (flip) g_object_get(flip,"video-direction",&dir,NULL);
+    drop(flip);
+    if (params && (dir==0 || dir==2) &&
+        gst_structure_get_int(params,"width",&w) && gst_structure_get_int(params,"height",&h) &&
+        w>h && h>0 && w<=4096 && !(h&1) && 3*h>2*w) {
+        edge=2*((3*h-2*w+6)/12);
+        int limit=2*(w/128);
+        if (edge>limit) edge=limit;
+    }
+    gst_mini_object_unref(caps);
+    g_object_get(crop,"top",&top,"bottom",&bottom,NULL);
+    if (top!=edge || bottom!=edge) {
+        g_object_set(crop,"top",edge,"bottom",edge,NULL);
+        printf("[single-view] iPad framing top=%d bottom=%d\n",edge,edge);
+    }
+}
 static void prepare_orientation(Obj graph,Obj decoder,int mode,int repeat) {
     Obj flip=gst_bin_get_by_name(graph,"autoflip");
     if(!flip) return;
@@ -272,12 +317,13 @@ static void prepare_orientation(Obj graph,Obj decoder,int mode,int repeat) {
         g_timeout_add_full(0,400,update_avc,gst_object_ref(flip),drop);
     }
     g_free(codec);
-    if(mode==IPHONE && !repeat) {
+    if((mode==IPHONE || mode==IPAD) && !repeat) {
         Obj crop=gst_bin_get_by_name(graph,"ts_crop");
         Obj before=gst_element_get_static_pad(flip,"src");
         if(crop && before) {
-            g_signal_connect_object(before,"notify::caps",frame_phone,crop,0);
-            g_signal_connect_object(flip,"notify::video-direction",phone_direction,crop,0);
+            g_signal_connect_object(before,"notify::caps",mode==IPAD?frame_ipad:frame_phone,crop,0);
+            if (mode==IPHONE)
+                g_signal_connect_object(flip,"notify::video-direction",phone_direction,crop,0);
         }
         drop(crop);drop(before);
     }
@@ -326,12 +372,40 @@ static void mac_output(Obj graph,Obj before,Obj sink) {
     setstate(stage,ST_NULL);
     gst_bin_remove(graph,stage);
 }
+/* Keep all four HEVC frame workers for complex scenes. Without a rate
+ * in the input caps, libav estimated 25 fps on View. Use the negotiated
+ * 30 for latency accounting only, preserving every PTS. On M10 the target
+ * is 4 x 33.33 ms + 15 ms Wayland deadline + 23.33 ms = ~172 ms. */
+#define IPAD_TS_OFFSET_NS "23333333"
+static void ipad_hevc(Obj graph,Obj decoder) {
+    Obj fix=gst_bin_get_by_name(graph,"fixpar");
+    Obj next=downstream(fix),sink=downstream(next);
+    if (!sink && next) sink=gst_object_ref(next);
+    Obj factory=sink?gst_element_get_factory(sink):NULL;
+    char *name=factory?gst_object_get_name(factory):NULL;
+    if (name && !strcmp(name,"waylandsink")) {
+        long offset=0;
+        int state=0,workers=0;
+        g_object_get(sink,"ts-offset",&offset,NULL);
+        g_object_get(decoder,"max-threads",&workers,NULL);
+        gst_element_get_state(graph,&state,NULL,0);
+        Obj parser=gst_bin_get_by_name(graph,"ts_parser"),peer=downstream(parser);
+        if (state==READY && offset==40000000L && workers==4 && peer==decoder &&
+            add_stage(graph,parser,decoder,"capssetter join=true replace=false caps=video/x-h265,framerate=30/1")) {
+            gst_util_set_object_arg(sink,"ts-offset",IPAD_TS_OFFSET_NS);
+            puts("[single-view] iPad HEVC 4 frame threads, ts-offset=" IPAD_TS_OFFSET_NS);
+        }
+        drop(peer);drop(parser);
+    }
+    g_free(name);
+    drop(sink);drop(next);drop(fix);
+}
 /* GStreamer may pass through PAUSED repeatedly on a live graph. Attach the
  * crop and reporting callbacks only once per graph, and keep the active
  * decoder independent of other clients' later discovery requests. */
 static const char configured[]="thinksmart-view-configured";
-static char mac_display;
-static _Atomic int mac_active;
+static char mac_display,ipad_display;
+static _Atomic int active_mode;
 static void configure(Obj graph, int mode) {
     if (mode==NONE) return;
     Obj decoder=gst_bin_get_by_name(graph,"ts_decoder");
@@ -340,7 +414,7 @@ static void configure(Obj graph, int mode) {
     /* The orientation timer disarms on READY and must be rearmed on reuse. */
     prepare_orientation(graph,decoder,mode,repeat);
     if (repeat) {drop(decoder);return;}
-    g_object_set_data(graph,configured,graph);
+    g_object_set_data(graph,configured,mode==IPAD ? &ipad_display : graph);
     Obj final=gst_bin_get_by_name(graph,"fixpar");
     Obj pad=final?gst_element_get_static_pad(final,"src"):NULL;
     if (pad) g_signal_connect_data(pad,"notify::caps",caps_changed,NULL,NULL,0);
@@ -350,8 +424,10 @@ static void configure(Obj graph, int mode) {
          * HEVC, including single-slice streams, uses four frame workers. */
         Obj factory=gst_element_get_factory(decoder);
         char *codec=factory?gst_object_get_name(factory):NULL;
-        if (codec && !strcmp(codec,"avdec_h265"))
+        if (codec && !strcmp(codec,"avdec_h265")) {
             gst_util_set_object_arg(decoder,"thread-type","frame");
+            if (mode==IPAD) ipad_hevc(graph,decoder);
+        }
         g_free(codec);
         drop(decoder);
         return;
@@ -389,15 +465,17 @@ static void configure(Obj graph, int mode) {
 }
 /* UxPlay creates independent audio pipelines before the client is known.
  * Change only its synced AAC-ELD mirror sink, before opening the stream.
- * On View this reduces the negotiated latency from ~133 to ~73 ms while
- * retaining the sender clock, resampling quality and the full video path.
- * A reused pipeline must return to its original buffer on the next start. */
+ * Mac keeps its shorter buffer. iPad keeps the full buffer and advances
+ * playout by 40 ms, cancelling the receiver's default +40 ms for AAC.
+ * Restore only settings owned by this module on a reused pipeline. */
 #define DEFAULT_BUFFER_US 200000L
 #define MAC_BUFFER_US 90000L
-static void mirror_audio(Obj graph,int mac) {
-    static const char adjusted[]="thinksmart-mac-audio";
-    int restore=g_object_get_data(graph,adjusted)!=NULL;
-    if (!mac && !restore) return;
+#define IPAD_AUDIO_OFFSET_NS (-40000000L)
+static void mirror_audio(Obj graph,int mode) {
+    static const char adjusted[]="thinksmart-mirror-audio";
+    static char mac_buffer,ipad_offset;
+    Obj previous=g_object_get_data(graph,adjusted);
+    if (mode==NONE && !previous) return;
     int current=0;
     gst_element_get_state(graph,&current,NULL,0);
     if (current>READY) return;
@@ -411,7 +489,7 @@ static void mirror_audio(Obj graph,int mac) {
     int match=caps && eld && gst_caps_is_equal(caps,eld);
     if (caps) gst_mini_object_unref(caps);
     if (eld) gst_mini_object_unref(eld);
-    if (!match && !restore) return;
+    if (!match && !previous) return;
     Obj sink=gst_bin_get_by_name(graph,"volume");
     for (int i=0;sink && i<4;i++) {
         Obj next=downstream(sink);
@@ -422,17 +500,25 @@ static void mirror_audio(Obj graph,int mac) {
     Obj factory=gst_element_get_factory(sink);
     char *name=factory?gst_object_get_name(factory):NULL;
     if (name && !strcmp(name,"pulsesink")) {
-        long buffer=0;
+        long buffer=0,offset=0;
         int sync=0;
-        g_object_get(sink,"buffer-time",&buffer,"sync",&sync,NULL);
-        int use=mac && match && sync;
-        if (use && buffer==DEFAULT_BUFFER_US) {
+        g_object_get(sink,"buffer-time",&buffer,"sync",&sync,"ts-offset",&offset,NULL);
+        if (previous==&mac_buffer && buffer==MAC_BUFFER_US) {
+            buffer=DEFAULT_BUFFER_US;
+            g_object_set(sink,"buffer-time",buffer,NULL);
+        } else if (previous==&ipad_offset && offset==IPAD_AUDIO_OFFSET_NS) {
+            offset=0;
+            g_object_set(sink,"ts-offset",offset,NULL);
+        }
+        if (previous) g_object_set_data(graph,adjusted,NULL);
+        if (mode==MAC && match && sync && buffer==DEFAULT_BUFFER_US) {
             g_object_set(sink,"buffer-time",MAC_BUFFER_US,NULL);
-            g_object_set_data(graph,adjusted,graph);
+            g_object_set_data(graph,adjusted,&mac_buffer);
             puts("[single-view] Mac AAC-ELD buffer 90 ms");
-        } else if (!use && restore) {
-            if (buffer==MAC_BUFFER_US) g_object_set(sink,"buffer-time",DEFAULT_BUFFER_US,NULL);
-            g_object_set_data(graph,adjusted,NULL);
+        } else if (mode==IPAD && match && sync && buffer==DEFAULT_BUFFER_US && !offset) {
+            g_object_set(sink,"ts-offset",IPAD_AUDIO_OFFSET_NS,NULL);
+            g_object_set_data(graph,adjusted,&ipad_offset);
+            puts("[single-view] iPad AAC-ELD audio ts-offset=-40000000");
         }
     }
     g_free(name);drop(sink);
@@ -442,9 +528,16 @@ API int gst_element_set_state(Obj element,int state) {
         return setstate(element,state);
     if (state==PAUSED) configure(element,video_mode);
     Obj tag=g_object_get_data(element,configured);
-    if (tag && state<=READY) mac_active=0;
-    if (!tag && state==PLAYING) mirror_audio(element,mac_active && video_mode==MAC);
+    if (tag && state<=READY) active_mode=NONE;
+    if (!tag && state==PLAYING) {
+        int active=active_mode,selected=video_mode;
+        int mac=active==MAC && selected==MAC;
+        int ipad=ipad_screen && selected==IPAD && (active==NONE || active==IPAD);
+        ipad_screen=0;
+        mirror_audio(element,mac?MAC:ipad?IPAD:NONE);
+    }
     int rc=setstate(element,state);
-    if (tag && state>=PAUSED) mac_active=rc && tag==&mac_display;
+    if (tag && state>=PAUSED)
+        active_mode=!rc ? NONE : tag==&mac_display ? MAC : tag==&ipad_display ? IPAD : PHONE;
     return rc;
 }

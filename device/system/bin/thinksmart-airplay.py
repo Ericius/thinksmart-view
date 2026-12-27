@@ -1106,8 +1106,8 @@ def receiver_lines(primary, env, mac_hd, primary_busy, enter_video, exit_video):
 
 # The validated ARM64 module negotiates the display for each SETUP. Keep
 # the stock two-listener path as a fallback for unsupported receiver builds.
-SINGLE_PROFILE_SHA256 = "e53c86055ffc9a6407c5d9e62ae1195861317815f40fccbc8f1bc40c7a35e117"
-SINGLE_PROFILE = "/usr/local/lib/libview_profile_e53c86055ffc9a64.so"
+SINGLE_PROFILE_SHA256 = "8bea17aab0a83aebd9fba3869fa227d50f225a7ea696756bd5c23816bee84f21"
+SINGLE_PROFILE = "/usr/local/lib/libview_profile_8bea17aab0a83aeb.so"
 
 
 def single_supported() -> bool:
@@ -1140,7 +1140,8 @@ def single_cmd(standard: list[str], auto_hevc: bool) -> list[str]:
     cmd[cmd.index("-vd")+1] += " name=ts_decoder"
     # The rotation plug-in assumes a letterboxed desktop when the output
     # is extra wide. A rotated 590x1280 mobile stream is already unpadded.
-    # Give tall iPhones a separate portrait crop. Keep square pixels.
+    # The profile applies independent iPhone portrait and iPad landscape
+    # crops after rotation. Keep square pixels for every sender.
     i = cmd.index("-vc") + 1
     cmd[i] = cmd[i].replace("name=autocrop", "name=ts_crop")
     # A tall phone frame can be larger than the landscape surface. Keep
