@@ -64,6 +64,17 @@ class SingleReceiver(unittest.TestCase):
                     self.assertEqual(value(cmd, "-vc"), value(phone, "-vc").replace("name=autocrop", "name=ts_crop"))
                     self.assertIn("pixel-aspect-ratio=1/1", value(cmd, "-vc"))
 
+    def test_only_normal_disconnect_is_eligible_for_fast_restart(self):
+        for line in ("raop_rtp_mirror tcp socket was closed by client (recv returned 0)",
+                     "raop_rtp_mirror tcp socket is closed by client"):
+            self.assertTrue(self.ap._mirror_end(line))
+            self.assertTrue(self.ap._peer_closed_video(line))
+        for line in ("ntp timeout", "Error communicating with wayland", "Open connections: 0",
+                     "raop_rtp_mirror tcp socket was closed by server", "Resetting"):
+            self.assertTrue(self.ap._mirror_end(line))
+            self.assertFalse(self.ap._peer_closed_video(line))
+        self.assertFalse(self.ap._mirror_end("End streaming to GStreamer audio pipeline"))
+
     def test_runtime_accepts_only_matching_receiver_rotation_and_profile(self):
         ap = self.ap
         ap.SINGLE_PROFILE = str(PREBUILT / Path(ap.SINGLE_PROFILE).name)

@@ -312,7 +312,7 @@ PREBUILT_DIR="$SCRIPT_DIR/prebuilt/arm64"
 if [ "$(uname -m)" = "aarch64" ] && [ -f "$PREBUILT_DIR/SHA256SUMS" ]; then
   if (cd "$PREBUILT_DIR" && sha256sum -c SHA256SUMS >/dev/null 2>&1); then
     install -D -m 0755 "$PREBUILT_DIR/s5kc505a_cam_helper" /usr/local/bin/s5kc505a_cam_helper
-    install -D -m 0755 "$PREBUILT_DIR/libview_profile_f3df834b35192035.so" /usr/local/lib/libview_profile_f3df834b35192035.so
+    install -D -m 0755 "$PREBUILT_DIR/libview_profile_e3a27697f0b5399d.so" /usr/local/lib/libview_profile_e3a27697f0b5399d.so
     install -D -m 0755 "$PREBUILT_DIR/uxplay" /usr/local/bin/uxplay
     install -D -m 0755 "$PREBUILT_DIR/libuxplay_autorotate.so" /usr/local/lib/libuxplay_autorotate.so
     install -D -m 0755 "$PREBUILT_DIR/libweston_frametime.so" /usr/local/lib/libweston_frametime.so

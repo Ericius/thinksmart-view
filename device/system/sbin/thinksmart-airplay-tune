@@ -88,16 +88,21 @@ tune_turbo() {
     esac
   fi
 
-  btids=""
+  # Avoid launching stat and tr for every task on every connect/disconnect.
+  # Ignore kernel/root tasks, read the NUL-separated argv in Bash, and
+  # recheck ownership immediately before acting on matching user processes.
+  local btids="" entry pid uid
+  local -a argv
   for entry in /proc/[0-9]*; do
     [ -d "$entry" ] || continue
-    pid="${entry##*/}"
+    if [ "$EUID" = 0 ] && [ -O "$entry" ]; then continue; fi
     [ -r "$entry/cmdline" ] || continue
-    uid="$(stat -c '%u' "$entry" 2>/dev/null || echo '')"
-    [ "$uid" = "1000" ] || continue
-    cmd="$(tr '\0' ' ' < "$entry/cmdline" 2>/dev/null || true)"
-    case "$cmd" in
+    mapfile -d '' -t argv 2>/dev/null < "$entry/cmdline" || continue
+    case "${argv[*]}" in
       *thinksmart_client*|*xiaozhi-server*)
+        pid="${entry##*/}"
+        uid="$(stat -c '%u' "$entry" 2>/dev/null || echo '')"
+        [ "$uid" = "1000" ] || continue
         taskset -a -cp "$client_cpus" "$pid" >/dev/null 2>&1 || true
         for t in "$entry"/task/*; do
           [ -d "$t" ] || continue

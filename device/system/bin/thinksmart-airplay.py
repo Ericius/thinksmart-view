@@ -992,6 +992,11 @@ def _audio_end(line: str) -> bool:
             or ("raop_rtp_audio" in line and any(s in line for s in ("exiting", "stopped", "closed"))))
 
 
+def _peer_closed_video(line: str) -> bool:
+    return ("raop_rtp_mirror tcp socket was closed by client" in line
+            or "raop_rtp_mirror tcp socket is closed by client" in line)
+
+
 def _mirror_end(line: str) -> bool:
     return _session_end(line) or any(s in line for s in (
         "raop_rtp_mirror tcp socket was closed", "raop_rtp_mirror tcp socket is closed",
@@ -1101,8 +1106,8 @@ def receiver_lines(primary, env, mac_hd, primary_busy, enter_video, exit_video):
 
 # The validated ARM64 module negotiates the display for each SETUP. Keep
 # the stock two-listener path as a fallback for unsupported receiver builds.
-SINGLE_PROFILE_SHA256 = "f3df834b35192035f7f642ebc5da9b92e5994d3b5803834d125f0302b3247a16"
-SINGLE_PROFILE = "/usr/local/lib/libview_profile_f3df834b35192035.so"
+SINGLE_PROFILE_SHA256 = "e3a27697f0b5399db8de5af537c1e3d3ba550d044d6c8cff8ee81af34597523d"
+SINGLE_PROFILE = "/usr/local/lib/libview_profile_e3a27697f0b5399d.so"
 
 
 def single_supported() -> bool:
@@ -1178,10 +1183,12 @@ def main() -> int:
             return
         turbo_active = True
         turbo_pid = uxplay_pid
+        # Start the worker before waking the UI and pausing local media so
+        # the governor can ramp up while the first video buffers arrive.
+        request_hardware_turbo(True, uxplay_pid)
         pause_conflicting_media(force=True)
         set_screen_hold(True)
         set_webkit_paused(True)
-        request_hardware_turbo(True, uxplay_pid)
 
     def exit_mirror_turbo() -> None:
         nonlocal turbo_active, turbo_pid
@@ -1214,8 +1221,6 @@ def main() -> int:
     apply_system_tuning()
     tuned_ino = wayland_inode()
 
-    cmd = build_cmd(h265_mode())
-    log(f"deterministic AirPlay MAC: {cmd[cmd.index('-m') + 1]}")
     expected_restart = False
     h265_runtime = False
     mac_hd = mac_hd_supported()
@@ -1285,6 +1290,7 @@ def main() -> int:
             boost_process_priority(proc.pid)
             mirror_active = False
             audio_active = False
+            peer_closed = False
             from_mac: bool | None = None
             last_meta = {}
 
@@ -1379,6 +1385,7 @@ def main() -> int:
                         enter_mirror_turbo(proc.pid)
 
                     elif mirror_active and _mirror_end(line):
+                        peer_closed = single and _peer_closed_video(line)
                         log("mirroring stopped -> restoring UI & closing video window immediately")
                         expected_restart = True
                         mirror_active = False
@@ -1409,7 +1416,9 @@ def main() -> int:
                 display_changed = bool(cur_ino and cur_ino != launch_ino)
                 if expected_restart or display_changed or INTERCOM_FLAG_PATH.exists() or time.monotonic() - started_at >= 30:
                     short_failures = 0
-                    delay = 0.12
+                    # The old listener has already been reaped. On a clean
+                    # disconnect, re-advertise without the fault retry delay.
+                    delay = 0.0 if peer_closed and not display_changed else 0.12
                 else:
                     short_failures = min(short_failures + 1, 5)
                     if single and short_failures >= 2:

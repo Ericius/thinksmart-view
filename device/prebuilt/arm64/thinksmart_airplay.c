@@ -10,6 +10,8 @@ typedef int Bool;
 #define NEXT ((void *)-1L)
 #define NULL ((void *)0)
 extern void *dlsym(void *, const char *);
+extern void *dlopen(const char *, int);
+extern int dlclose(void *);
 extern int strcmp(const char *, const char *);
 extern int strncmp(const char *, const char *, U64);
 extern int puts(const char *);
@@ -18,6 +20,7 @@ extern void setlinebuf(Obj);
 extern Obj gst_element_get_factory(Obj);
 extern char *gst_object_get_name(Obj);
 extern void g_free(Obj);
+extern void g_error_free(Obj);
 extern const char *plist_get_string_ptr(Obj, U64 *);
 extern Obj plist_array_get_item(Obj,unsigned int);
 extern void plist_set_uint_val(Obj,U64);
@@ -61,6 +64,25 @@ __attribute__((constructor)) static void init_profile(void) {
     lookup=dlsym(NEXT,"plist_dict_get_item");
     insert=dlsym(NEXT,"plist_dict_set_item");
     setstate=dlsym(NEXT,"gst_element_set_state");
+}
+/* In gstwaylandsink 1.24.2 the property setter stores fullscreen, then
+ * tries to resize self->window before it exists. The first frame constructs
+ * the toplevel with the stored value. Keep that path and only defer the
+ * redundant resize of a NULL window. Forward real resizes unchanged, even
+ * when GModule loaded the Wayland library with local symbol visibility. */
+API void gst_wl_window_ensure_fullscreen(Obj window,Bool enabled) {
+    if (!window) return;
+    const char *name="gst_wl_window_ensure_fullscreen";
+    void (*resize)(Obj,Bool)=dlsym(NEXT,name);
+    Obj handle=NULL;
+    if (!resize) {
+        enum { LAZY=1, NOLOAD=4 }; /* Linux/glibc on AArch64 */
+        handle=dlopen("libgstwayland-1.0.so.0",LAZY|NOLOAD);
+        if (handle) resize=dlsym(handle,name);
+    }
+    if (resize) resize(window,enabled);
+    else puts("[single-view] Wayland window API unavailable");
+    if (handle) dlclose(handle);
 }
 static int is_mac(const char *m) {
     return m && (!strncmp(m,"Mac",3) || !strncmp(m,"iMac",4) || !strncmp(m,"VirtualMac",10));
@@ -225,7 +247,19 @@ static void frame_phone(Obj pad,Obj pspec,Obj crop) {
         printf("[single-view] phone framing rotated left=%d right=%d\n",l,r);
     }
 }
-static void prepare_orientation(Obj graph,Obj decoder,int mode) {
+/* A direct clockwise/counter-clockwise reversal keeps identical caps. In
+ * that case swap the established margins without waiting for renegotiation.
+ * Leave a change between portrait and landscape to the caps handler. */
+static void phone_direction(Obj flip, Obj pspec, Obj crop) {
+    (void)pspec;
+    int dir=0,l=0,r=0;
+    g_object_get(flip,"video-direction",&dir,NULL);
+    if (dir!=1 && dir!=3) return;
+    g_object_get(crop,"left",&l,"right",&r,NULL);
+    if (l>0 && r>0 && ((dir==1 && l>r) || (dir==3 && r>l)))
+        g_object_set(crop,"left",r,"right",l,NULL);
+}
+static void prepare_orientation(Obj graph,Obj decoder,int mode,int repeat) {
     Obj flip=gst_bin_get_by_name(graph,"autoflip");
     if(!flip) return;
     Obj factory=gst_element_get_factory(decoder);
@@ -236,18 +270,67 @@ static void prepare_orientation(Obj graph,Obj decoder,int mode) {
         g_timeout_add_full(0,400,update_avc,gst_object_ref(flip),drop);
     }
     g_free(codec);
-    if(mode==IPHONE) {
+    if(mode==IPHONE && !repeat) {
         Obj crop=gst_bin_get_by_name(graph,"ts_crop");
         Obj before=gst_element_get_static_pad(flip,"src");
-        if(crop && before) g_signal_connect_object(before,"notify::caps",frame_phone,crop,0);
+        if(crop && before) {
+            g_signal_connect_object(before,"notify::caps",frame_phone,crop,0);
+            g_signal_connect_object(flip,"notify::video-direction",phone_direction,crop,0);
+        }
         drop(crop);drop(before);
     }
     drop(flip);
 }
+/* Opt-in for a calibrated compositor that misses refresh deadlines when
+ * uploading shared-memory RGB. drm-device is construct-only. Stage the
+ * replacement at READY, with a bounded, non-leaky queue after conversion.
+ * Keep the original sink if this particular output is not available. */
+extern const char *getenv(const char *);
+extern int access(const char *,int);
+static void mac_output(Obj graph,Obj before,Obj sink) {
+    const char *option=getenv("THINKSMART_AIRPLAY_MAC_DMA");
+    if (!option || strcmp(option,"1") || access("/dev/dri/card0",6)) return;
+    Obj factory=gst_element_get_factory(sink);
+    char *name=factory?gst_object_get_name(factory):NULL;
+    int wayland=name && !strcmp(name,"waylandsink");
+    g_free(name);
+    if (!wayland) return;
+    Obj err=NULL;
+    Obj stage=gst_parse_bin_from_description(
+        "queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! "
+        "waylandsink name=ts_mac_screen drm-device=/dev/dri/card0 fullscreen=true "
+        "ts-offset=6666667 max-lateness=-1 qos=false enable-last-sample=false sync=true",1,&err);
+    if (err) {g_error_free(err);drop(stage);return;}
+    if (!stage) return;
+    if (!gst_bin_add(graph,stage)) {drop(stage);return;}
+    if (gst_element_sync_state_with_parent(stage)) {
+        gst_element_unlink(before,sink);
+        if (gst_element_link(before,stage)) {
+            if (gst_bin_remove(graph,sink)) {
+                setstate(sink,ST_NULL);
+                puts("[single-view] Mac DMA display active");
+                return;
+            }
+            gst_element_unlink(before,stage);
+        }
+        gst_element_link(before,sink);
+    }
+    setstate(stage,ST_NULL);
+    gst_bin_remove(graph,stage);
+}
+/* GStreamer may pass through PAUSED repeatedly on a live graph. Attach the
+ * crop and reporting callbacks only once per graph, and keep the active
+ * decoder independent of other clients' later discovery requests. */
+static const char configured[]="thinksmart-view-configured";
 static void configure(Obj graph, int mode) {
+    if (mode==NONE) return;
     Obj decoder=gst_bin_get_by_name(graph,"ts_decoder");
     if (!decoder) return;
-    prepare_orientation(graph,decoder,mode);
+    int repeat=g_object_get_data(graph,configured)!=NULL;
+    /* The orientation timer disarms on READY and must be rearmed on reuse. */
+    prepare_orientation(graph,decoder,mode,repeat);
+    if (repeat) {drop(decoder);return;}
+    g_object_set_data(graph,configured,graph);
     Obj final=gst_bin_get_by_name(graph,"fixpar");
     Obj pad=final?gst_element_get_static_pad(final,"src"):NULL;
     if (pad) g_signal_connect_data(pad,"notify::caps",caps_changed,NULL,NULL,0);
@@ -283,6 +366,7 @@ static void configure(Obj graph, int mode) {
             gst_util_set_object_arg(decoder,"thread-type","frame");
             g_object_set(decoder,"max-threads",2,NULL);
             g_object_set(sink,"ts-offset",6666667L,NULL);
+            mac_output(graph,scale==sink?rgb:scale,sink);
 
             puts("[single-view] native Mac graph ready, 2 frame threads, sRGB, 40ms");
         } else {

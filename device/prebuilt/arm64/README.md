@@ -8,7 +8,7 @@
 | `apq8053-lenovo-cd-18781y.dtb` | `/boot/apq8053-lenovo-cd-18781y.dtb` | 基于 `thinksmart-ubuntu-20261101.img` 原厂设备树（SHA256 `0136683c...`）打入 `apq8053-camera.dts.patch` 后的设备树，启用 `camss@1b00020`、`cci@1b0c000`、`24MHz mclk0` 及摄像头供电轨。`install.sh` 仅在校验原厂基准哈希一致时自动备份 `.bak` 并替换，杜绝跨内核版本误刷风险。 | GPL-2.0（同 Linux Kernel DTB） |
 | `uxplay` | `/usr/local/bin/uxplay` | 基于上游 [FDH2/UxPlay](https://github.com/FDH2/UxPlay) `1.74` 编译，修复 Ubuntu 仓库旧版 `1.68` 对新版 iOS `SPS+PPS` 头花屏 Bug，定制 `WMM AC_VI` 无线队列优先级、`TCP_QUICKACK` 重武装、抗抖动单调时钟及 `48kHz F32LE` 重采样音频管线。 | GPL-3.0-or-later（遵循上游 UxPlay 许可） |
 | `libuxplay_autorotate.so` | `/usr/local/lib/libuxplay_autorotate.so` | 通过 `LD_PRELOAD` 注入 `uxplay` 的 GStreamer 视口插件：投屏期间读取机身 `BMA253` 重力传感器，用 ARM64 NEON `8×8` SIMD 转置实现零软件缩放自动横竖屏切换（空闲期零 I2C 轮询）。 | GPL-3.0-or-later |
-| `libview_profile_f3df834b35192035.so` | `/usr/local/lib/libview_profile_f3df834b35192035.so` | 根据本次投屏会话决定显示参数，保留手机旋转和 Mac 高清颜色转换。 | GPL-3.0-or-later |
+| `libview_profile_e3a27697f0b5399d.so` | `/usr/local/lib/libview_profile_e3a27697f0b5399d.so` | 根据本次投屏会话决定显示参数，保留手机旋转和 Mac 高清颜色转换。 | GPL-3.0-or-later |
 | `libthinksmart_spectrum.so` | `/usr/local/lib/libthinksmart_spectrum.so` | 光谱主页和沉浸页播放音乐时，在 8 寸和 10 寸的 Wayland 桌面使用独立透明图层。保留原生像素密度，按显示器节奏绘制。构建命令见 [thinksmart_spectrum.c](thinksmart_spectrum.c)。 | GPL-3.0-or-later |
 | `libweston_frametime.so` | `/usr/local/lib/libweston_frametime.so` | 防止大屏突然黑 2～3 秒再回主页。显示驱动有时会把同一帧的时间算早几微秒，Weston 13 遇到时间倒退就会自己退出；`thinksmart-kiosk-session` 用 `LD_PRELOAD` 把它只加载给 Weston，遇到倒退时沿用上一次的时间，其余原样放行。源码 [`weston_frametime.c`](weston_frametime.c)，编译命令写在文件开头。它拦下了什么：`journalctl -t thinksmart-kiosk-session -g weston-frametime`。 | GPL-3.0-or-later |
 | `libspa-codec-bluez5-aac.so` | `/usr/lib/aarch64-linux-gnu/spa-0.2/bluez5/libspa-codec-bluez5-aac.so` | 补齐 Ubuntu 24.04 默认未随包分发的 PipeWire `0.3/1.0` BlueZ5 Fraunhofer FDK-AAC 蓝牙编解码插件（运行依赖 `libfdk-aac2`），使 iPhone 蓝牙连接支持原生高清 `AAC`。 | MIT（PipeWire SPA 接口）+ Fraunhofer FDK-AAC License |
@@ -18,6 +18,10 @@
 ## AirPlay 单入口
 
 `thinksmart_airplay.c` 仅由投屏进程在已验证的 UxPlay 和旋转库组合下加载。Mac 与移动设备共享设备名，显示尺寸随连接协商。机身和长屏 iPhone 均竖放时，在旋转之后按画面尺寸裁边。1280 像素长边保留 1128 像素，顶部裁 96，底部裁 56。I420 输出宽度对齐到 8 像素，以适配 Wayland 缓冲区。
+
+切换时只给当前视频管线绑定一次取景和尺寸监听。两种竖屏方向直接互换时，画面宽高可能保持不变，此时按方向交换原有的上下裁切量。
+
+默认走标准 Wayland 输出。如已针对特定设备实测校色后的桌面合成吞吐量，可在该机的 `thinksmart-airplay.service` 用户服务配置中单独设置 `THINKSMART_AIRPLAY_MAC_DMA=1`。需要支持 `drm-device` 的 Wayland 输出插件和可读写的 `/dev/dri/card0`。只在 Mac 会话完成 sRGB 转换后启用两帧容量的队列及 DRM 缓冲区，保留原始时间戳。手机、平板和未开启的设备继续使用原输出。删除该选项、重新加载用户服务配置并在空闲时重启投屏服务即可恢复。安装和更新不分发本机开关。
 
 在本目录构建，需要 Clang 与 LLD，也可用 Zig 提供的 ld.lld。
 
