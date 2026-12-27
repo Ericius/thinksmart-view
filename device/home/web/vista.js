@@ -251,9 +251,17 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
       const line = w ? weatherLine(w) : `<span>${esc($('wEmpty').textContent || '天气加载中…')}</span>`;
       put(one('.vs-wx'), line, line);
     }
-    const a = wxAlert();
-    setDisp(one('.vs-alert'), a ? '' : 'none');
-    if (a) setText(one('.vs-alert span'), a.n > 1 ? `${a.short}等 ${a.n} 条` : a.short);
+    const a = wxAlert(), badge = one('.vs-alert');
+    setDisp(badge, a ? '' : 'none');
+    if (a) {
+      const full = a.n > 1 ? `${a.short}等 ${a.n} 条` : a.short;
+      const level = String(a.color || '').toLowerCase();
+      const compact = ['red', 'orange', 'yellow', 'blue'].includes(level);
+      const label = compact ? a.short.replace(/[红橙黄蓝]色(?=预警$)/, '') : a.short;
+      if (badge.getAttribute('aria-label') !== full) badge.setAttribute('aria-label', full);
+      setText(one('.vs-alert span'), label);
+      setText(one('.vs-alert em'), a.n > 1 ? `· ${a.n}` : '');
+    }
     // 右边：接下来有几条就占几行，剩下的给「正在发生的事」
     const n = $('upNext').children.length;
     const rows = String(Math.min(4, n));
@@ -315,8 +323,10 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
 <div class="vs-top">
  <button type="button" class="vs-time" data-vs="clock" aria-label="时间，点开世界时钟"></button>
  <button type="button" class="vs-date" data-vs="cal"><b></b><span></span><em class="vs-chip">${line(CAL)}日历</em></button>
- <button type="button" class="vs-wx" data-vs="wx"></button>
- <button type="button" class="vs-alert vs-g" data-vs="alert" style="display:none">${line('<path d="M12 4L3 19.500h18z"/><path d="M12 10v4.500M12 17v.4"/>')}<span></span></button>
+ <div class="vs-weather-row">
+  <button type="button" class="vs-wx" data-vs="wx"></button>
+  <button type="button" class="vs-alert vs-g" data-vs="alert" style="display:none">${line('<path d="M12 4L3 19.500h18z"/><path d="M12 10v4.500M12 17v.4"/>')}<span></span><em></em></button>
+ </div>
 </div>
 <div class="vs-days vs-g"></div>
 <div class="vs-dockbg vs-g" aria-hidden="true"></div>

@@ -3480,7 +3480,9 @@ function upItems() {
   out.push(...timed.slice(0, 2));
   const cds = (pluginOn('countdown') && st && st.countdowns) || {};
   for (const c of [cds.top, cds.next]) if (c && !(spot && c.title === spot) && c.kind !== 'countup' && c.days >= 0 && c.days <= 400 && out.length < 4) out.push({ k: 'cd', go: 'cd', at: eod(c.days), title: c.title || '倒数日', sub: upDays(c.days) });
-  for (const x of upComing.slice().sort((p, q) => p.days - q.days)) {
+  // 横屏窗景主页只列个人事项，自动日历倒数留在日历页和竖屏。
+  const dates = vista && !orientPortraitMql.matches ? [] : upComing.slice();
+  for (const x of dates.sort((p, q) => p.days - q.days)) {
     if (out.length >= 4) break;
     out.push({ k: x.kind, go: x.date, at: eod(x.days), title: x.kind === 'off' && x.len > 1 ? `${x.name} ${x.len} 天假` : x.name, sub: upDays(x.days) });
   }

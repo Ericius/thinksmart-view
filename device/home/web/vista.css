@@ -22,7 +22,7 @@ html[data-home-theme="vista"] {
   --vs-on: #ffffff; --vs-onk: #161a28;                         /* 一页一个实心按钮 */
   --vs-solid: #1b2032;                                        /* 弹窗的底，不透出后面的字 */
   --vs-edge: inset 0 0 0 1px rgba(255, 255, 255, .13), inset 0 1px 0 rgba(255, 255, 255, .22);
-  --vs-hs: 0 2px 14px rgba(6, 8, 18, .46); --vs-tag: rgba(14, 18, 30, .5);
+  --vs-hs: 0 2px 14px rgba(6, 8, 18, .46);
 }
 html[data-home-theme="vista"][data-theme="light"] {
   --bg: #f1f4f8; --card: rgba(255, 255, 255, .62); --ctl: rgba(18, 33, 47, .08); --ctl2: rgba(18, 33, 47, .14); --inset: rgba(18, 33, 47, .05);
@@ -39,7 +39,7 @@ html[data-home-theme="vista"][data-theme="light"] {
   --aq4-bg: rgba(168, 30, 22, .11); --aq4-fg: #8f170f; --aq5-bg: rgba(150, 20, 80, .13); --aq5-fg: #8e1550; --aq6-bg: rgba(150, 20, 80, .17); --aq6-fg: #8e1550;
   --vs-on: #12212f; --vs-onk: #ffffff; --vs-solid: #f7f9fc;
   --vs-edge: inset 0 0 0 1px rgba(255, 255, 255, .55), inset 0 1px 0 rgba(255, 255, 255, .9);
-  --vs-hs: 0 1px 12px rgba(255, 255, 255, .6); --vs-tag: rgba(255, 255, 255, .7);
+  --vs-hs: 0 1px 12px rgba(255, 255, 255, .6);
 }
 html[data-home-theme="vista"] body, html[data-home-theme="vista"][data-theme="light"] body { background: var(--bg); }
 
@@ -67,19 +67,32 @@ html[data-home-theme="vista"] #upNext, html[data-home-theme="vista"] #side, html
 #tsVista .vs-top { position: absolute; left: 52px; top: 74px; display: flex; flex-direction: column; align-items: flex-start; color: var(--t1); }
 #tsVista .vs-top button { text-align: left; white-space: nowrap; }
 #tsVista .vs-time { font: 400 258px/206px "TS Vista"; height: 206px; margin-left: -2px; }
-#tsVista .vs-date { display: flex; align-items: center; height: 60px; margin-top: 6px; font-size: 24px; text-shadow: var(--vs-hs); }
-#tsVista .vs-date b { font-size: 34px; font-weight: 700; }
+#tsVista .vs-date { display: flex; align-items: center; height: 60px; margin-top: 6px; font-size: 26px; text-shadow: var(--vs-hs); }
+#tsVista .vs-date b { font-size: 37px; font-weight: 700; }
 #tsVista .vs-date span { margin-left: 18px; }
 #tsVista .vs-chip { display: inline-flex; align-items: center; gap: 7px; height: 44px; margin-left: 18px; padding: 0 16px 0 13px; border-radius: 22px; background: var(--ctl2); font-size: 19px; font-style: normal; font-weight: 700; text-shadow: none; }
 #tsVista .vs-chip svg { width: 22px; height: 22px; stroke-width: 2.1; }
-#tsVista .vs-wx { display: flex; align-items: center; gap: 14px; height: 60px; font-size: 26px; text-shadow: var(--vs-hs); }
+#tsVista .vs-wx { display: flex; align-items: center; gap: 10px; height: 60px; font-size: 25px; text-shadow: var(--vs-hs); }
 #tsVista .vs-wx svg { width: 42px; height: 42px; }
 #tsVista .vs-wx b { font-size: 34px; }
 #tsVista .vs-wx i { width: 2px; height: 24px; border-radius: 1px; background: currentColor; opacity: .45; }
-#tsVista .vs-alert { display: flex; align-items: center; gap: 12px; height: 56px; margin-top: 12px; padding: 0 24px 0 20px; border-radius: 28px; font-size: 21px; font-weight: 700; --x: 52px; --y: 424px; }
-#tsVista .vs-cred { position: absolute; left: 54px; top: 484px; font-size: 16px; line-height: 24px; color: var(--t1); text-shadow: var(--vs-hs); white-space: nowrap; }
-/* 雪山、白云正好在这行小字后面时，垫一小片柔和的暗 */
-html[data-home-theme="vista"]:not([data-theme="light"]) #tsVista .vs-cred { border-radius: 6px; background: rgba(12, 16, 26, .46); box-shadow: 0 0 12px 9px rgba(12, 16, 26, .46); }
+/* 横竖屏的预警都紧跟天气，和日历使用相同的按钮样式。 */
+#tsVista .vs-alert em:empty { display: none; }
+#tsVista .vs-weather-row { display: flex; align-items: center; gap: 18px; max-width: 752px; }
+#tsVista .vs-wx { min-width: 0; }
+#tsVista .vs-wx > :is(svg, b, i, .vs-old) { flex: none; }
+#tsVista .vs-wx > span:not(.num) { overflow: hidden; text-overflow: ellipsis; }
+#tsVista .vs-weather-row:has(.vs-old) .vs-wx { gap: 6px; font-size: 20px; }
+#tsVista .vs-alert {
+  display: flex; align-items: center; flex: none; max-width: 232px; height: 44px; padding: 0 16px 0 13px; margin: 0;
+  border-radius: 22px; gap: 7px; font-size: 19px; font-weight: 700;
+  background: var(--ctl2); color: var(--t1); box-shadow: none; text-shadow: none;
+}
+#tsVista .vs-alert svg { flex: none; width: 22px; height: 22px; stroke-width: 2.1; }
+#tsVista .vs-alert span { overflow: hidden; text-overflow: ellipsis; }
+#tsVista .vs-alert em { flex: none; font-style: normal; }
+/* 横竖屏的主页、日历均不显示壁纸说明，来源及许可保留在 vista/CREDITS.md。 */
+#tsVista .vs-cred { display: none; }
 
 /* 横屏 */
 html[data-home-theme="vista"] #upNext { --x: 824px; --y: 32px; width: 424px; height: 236px; display: grid; grid-auto-flow: row; grid-auto-columns: auto; grid-auto-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); padding: 6px 8px; overflow: hidden; }
@@ -129,6 +142,39 @@ html[data-home-theme="vista"] .s-med-bar .s-med-n { display: inline; }
 }
 html[data-home-theme="vista"] .s-med-bar.pend { background: var(--fest-soft); color: var(--warn); }
 
+/* 横屏主页：用留言板替代五日预报。计时、专注等状态仍使用右上方的侧卡。 */
+@media (orientation: landscape) {
+  html[data-home-theme="vista"] #tsVista .vs-days { display: none; }
+  html[data-home-theme="vista"] #musicCard { width: 1216px; }
+  html[data-home-theme="vista"]:has(#sAll) #musicCard { --y: 496px; width: 612px; height: 160px; }
+  html[data-home-theme="vista"]:has(#sAll) #musicCard .m-art,
+  html[data-home-theme="vista"]:has(#sAll) #musicCard .m-cover { width: 120px; height: 120px; }
+  html[data-home-theme="vista"]:has(#sAll) #musicCard .m-title { font-size: 27px; line-height: 38px; }
+  html[data-home-theme="vista"]:has(#sAll) #musicCard .m-prog { margin-top: 8px; }
+  html[data-home-theme="vista"]:has(#sAll) #musicCard .m-btn.main { width: 84px; height: 84px; }
+  html[data-home-theme="vista"]:not([data-vs-pane="cal"]) #side:has(#sAll) {
+    --x: 660px; --y: 496px; width: 588px; height: 160px; padding: 18px 16px 18px 20px;
+    display: grid; grid-template-columns: minmax(0, 1fr) 294px; grid-template-rows: 54px 60px;
+    gap: 10px 18px; align-items: center;
+  }
+  html[data-home-theme="vista"] #side:has(#sAll) .s-head { grid-area: 1 / 1; height: 44px; gap: 6px; }
+  html[data-home-theme="vista"] #side:has(#sAll) .s-all { padding-left: 4px; }
+  html[data-home-theme="vista"] #side:has(#sAll) .s-meta .mw { display: none; }
+  html[data-home-theme="vista"] #side:has(#sAll) .s-meta .mn { display: inline; }
+  html[data-home-theme="vista"] #side:has(#sAll) .s-empty { grid-area: 2 / 1; text-align: left; font-size: 16px; line-height: 26px; }
+  html[data-home-theme="vista"] #side:has(#sAll) .s-empty b { font-size: 21px; line-height: 30px; margin: 0; }
+  html[data-home-theme="vista"] #side:has(#sAll) .msg-single {
+    grid-area: 2 / 1; margin: 0; min-width: 0; max-height: 60px; font-size: 21px; line-height: 30px;
+    -webkit-line-clamp: 2; overflow-wrap: anywhere;
+  }
+  html[data-home-theme="vista"] #side:has(#sAll) .s-med-bar {
+    grid-area: 1 / 2; height: 54px; border-radius: 27px; margin: 0; padding: 0 12px; font-size: 16px; gap: 6px;
+  }
+  html[data-home-theme="vista"] #side:has(#sAll) .s-btns { grid-area: 2 / 2; gap: 8px; }
+  html[data-home-theme="vista"] #side:has(#sAll):not(.has-med) .s-btns { grid-row: 1 / -1; }
+  html[data-home-theme="vista"] #side:has(#sAll) .s-btn { height: 58px; border-radius: 29px; }
+}
+
 /* 音乐 */
 html[data-home-theme="vista"] #musicCard .m-art, html[data-home-theme="vista"] #musicCard .m-cover { width: 92px; height: 92px; border-radius: 22px; }
 html[data-home-theme="vista"] #musicCard .m-art { background: var(--ctl); }
@@ -177,7 +223,7 @@ html[data-home-theme="vista"] #dock#dock .app .ab.bad { background: var(--bad); 
 html[data-home-theme="vista"] #calCard { display: none; }
 #tsVista .vs-cal { display: none; }
 html[data-home-theme="vista"][data-vs-pane="cal"] #calCard { display: flex; --x: 452px; --y: 32px; width: 796px; height: 624px; padding: 20px 24px 16px; }
-html[data-home-theme="vista"][data-vs-pane="cal"] #upNext, html[data-home-theme="vista"][data-vs-pane="cal"] #side, html[data-home-theme="vista"][data-vs-pane="cal"] #musicCard, html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-days, html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-top, html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-cred { display: none; }
+html[data-home-theme="vista"][data-vs-pane="cal"] #upNext, html[data-home-theme="vista"][data-vs-pane="cal"] #side, html[data-home-theme="vista"][data-vs-pane="cal"] #musicCard, html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-days, html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-top { display: none; }
 html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-cal { display: flex; flex-direction: column; align-items: flex-start; position: absolute; left: 54px; top: 44px; width: 380px; height: 612px; color: var(--t1); font-size: 24px; line-height: 34px; text-shadow: var(--vs-hs); }
 #tsVista .vs-cal .vs-w { font-size: 26px; }
 #tsVista .vs-cal .vs-n { font: 400 250px/216px "TS Vista"; margin: 6px 0 6px -2px; text-shadow: none; }
@@ -185,6 +231,10 @@ html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-cal { display: fl
 #tsVista .vs-btns { display: flex; gap: 12px; margin-top: auto; }
 #tsVista .vs-b { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 60px; padding: 0 28px; border-radius: 30px; font-size: 21px; font-weight: 700; text-shadow: none; --x: 210px; --y: 596px; }
 #tsVista .vs-b.on { background: var(--vs-on); color: var(--vs-onk); padding-left: 20px; }
+@media (orientation: landscape) {
+  #tsVista .vs-cal .vs-btns { order: -1; margin: 0 0 32px; }
+  #tsVista .vs-cal .vs-b { --y: 44px; }
+}
 html[data-home-theme="vista"] .cal-head { height: 48px; }
 html[data-home-theme="vista"] .cal-head b { font-size: 28px; }
 html[data-home-theme="vista"] .cal-now, html[data-home-theme="vista"] .cal-arw { border-radius: 24px; }
@@ -204,19 +254,13 @@ html[data-home-theme="vista"] .cd.today b, html[data-home-theme="vista"] .cd.tod
   html[data-home-theme="vista"] .vs-g, html[data-home-theme="vista"] #upNext, html[data-home-theme="vista"] #side, html[data-home-theme="vista"] #musicCard, html[data-home-theme="vista"] #calCard, html[data-home-theme="vista"] #dock { background-size: 800px 1280px; }
   #tsVista .vs-top { left: 44px; top: 78px; width: 712px; }
   #tsVista .vs-time { font-size: 334px; line-height: 246px; height: 246px; margin-left: 0; }   /* 最宽的 09:55 正好从左边距写到右边距 */
-  #tsVista .vs-date { width: 100%; font-size: 26px; height: 54px; margin-top: 12px; }
-  #tsVista .vs-date b { font-size: 37px; }
-  #tsVista .vs-chip { margin-left: auto; }
-  #tsVista .vs-wx { font-size: 27px; height: 52px; }
-  #tsVista .vs-wx b { font-size: 37px; }
-  #tsVista .vs-alert { margin-top: 12px; --x: 44px; --y: 454px; }
-  /* 照片露出来的那段是清楚的，出处放在一小片玻璃上，深浅色都看得清 */
-  html[data-home-theme="vista"][data-home-theme] #tsVista .vs-cred { left: auto; right: 28px; top: calc(var(--vs-low) - var(--vs-mid) - 190px); height: 30px; padding: 0 14px; border-radius: 15px; font-size: 15px; line-height: 30px; text-shadow: none; background: var(--vs-tag); box-shadow: none; }
+  #tsVista .vs-date { width: 100%; height: 54px; margin-top: 12px; }
+  #tsVista .vs-weather-row { max-width: 100%; }
+  #tsVista .vs-wx { height: 52px; }
   #tsVista .vs-days { --x: 28px; --y: calc(var(--vs-low) - var(--vs-mid) - 148px); width: 744px; height: 132px; }
   #tsVista .vs-days button { height: 116px; font-size: 20px; }
   #tsVista .vs-days small { font-size: 19px; }
   #tsVista .vs-days svg { width: 38px; height: 38px; }
-  html[data-home-theme="vista"].vs-nodays[data-home-theme] #tsVista .vs-cred { top: calc(var(--vs-low) - var(--vs-mid) - 42px); }
   html[data-home-theme="vista"] #upNext#upNext { --x: 28px; --y: calc(var(--vs-low) - var(--vs-mid)); width: 364px; height: var(--vs-mid); padding: 6px; }
   html[data-home-theme="vista"] #upNext .un { padding: 0 12px; gap: 14px; }
   html[data-home-theme="vista"] #upNext .un-t { display: block; }
