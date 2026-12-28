@@ -3383,7 +3383,8 @@ function tickClock() {
     if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night') renderNight();
     if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'setup' && $('tpage').dataset.mode === 'sleep') setText($('spEnd'), spSummary());
     renderSunBand();
-    if (st) { if (vistaLandscape()) renderSide(); else renderUpNext(); }
+    // 窗景左右卡同步换日；清单由下方的主题刷新统一更新。
+    if (st) { if (homeThemeState.active === 'vista') refreshVistaReminders(); else renderUpNext(); }
     if (lastSaverHoldSig) syncSaverHold();      // 每分钟看一次：没人碰了、到夜里了
     refreshHomeThemes();
     wxNewDay();
@@ -3488,6 +3489,13 @@ function upWhen(at) {
 function vistaLandscape() {
   return homeThemeState.active === 'vista' && !orientPortraitMql.matches;
 }
+function vistaNextAlarm(now) {
+  let first = null;
+  for (const alarm of st?.alarms || []) {
+    if (alarm?.at > now && (!first || alarm.at < first.at)) first = alarm;
+  }
+  return first;
+}
 function featuredCountdowns(info) {
   const first = info?.today_items?.[0] || info?.top;
   if (!first) return [];
@@ -3502,10 +3510,10 @@ function upItems() {
   if (wa && !vista) out.push({ k: 'wxa', go: 'weather', at: 0, title: `${wa.type || '气象'}预警`, sub: `${({ red: '红色', orange: '橙色', yellow: '黄色', blue: '蓝色' })[wa.color] || '生效中'}${wa.n > 1 ? `等 ${wa.n} 条` : ' · 点开看'}` });
   // 竖屏右卡已展示的定时留言或闹钟，不占用左卡的名额。必须在排序限条之前排除。
   const split = vista && orientPortraitMql.matches;
-  const alarmOnly = split && !pluginOn('messages') && !pluginOn('checkins');
+  const alarmCard = split && !pluginOn('messages') && !pluginOn('checkins') && vistaNextAlarm(now);
   const alarms = pluginOn('alarms') && Array.isArray(st?.alarms) ? st.alarms : [];
   for (const a of alarms) {
-    if (!a || !(a.at > now) || (alarmOnly && a === alarms[0])) continue;
+    if (!a || !(a.at > now) || a === alarmCard) continue;
     if (vista && a.kind === 'timer') {
       const label = String(a.label || '倒计时');
       const title = split && !label.includes('倒计时') ? '倒计时 · ' + label : label;
@@ -3557,6 +3565,7 @@ function renderUpNext() {
   if (homeThemeState.active === 'vista' && orientPortraitMql.matches && st) return renderVistaList(box);
   if (box.classList.contains('vs-list')) {
     box.classList.remove('vs-list', 'vs-scroll');
+    delete box.vsReveal;
     box.replaceChildren();
     upSig = '';
     vistaClocks = false;
@@ -5042,27 +5051,9 @@ function render() {
   renderTimerUi();
   renderSide();
   syncMsgCacheFromState();
-  const s = st.study || {};
-  applyStudyUi(!!s.enabled);
-  const f = s.focus || {};
-  const tmr = timerNow();
-  const ssx = sleepNow();
-  toggleCls(dockTiles.get('focus'), 'live', !!(f.phase || tmr || ssx || s.enabled));
-  if (f.phase) {
-    badge('focus', `${Math.max(1, Math.ceil(f.remaining / 60))}′`, f.phase === 'break');
-  } else if (tmr) {
-    if (tmr.isSw) {
-      badge('focus', `+${Math.max(0, Math.floor(tmr.el / 60))}′`, tmr.t.phase === 'paused');
-    } else {
-      const tDone = tmr.t.phase === 'done' || (tmr.t.phase === 'running' && tmr.rem <= 0.2);
-      badge('focus', tDone ? '到点' : `${Math.max(1, Math.ceil(tmr.rem / 60))}′`, tDone || tmr.t.phase === 'paused');
-    }
-  } else if (ssx) {
-    badge('focus', ssx.night ? '整夜' : `${Math.max(1, Math.ceil((ssx.remaining || 0) / 60))}′`, false);
-  } else {
-    badge('focus', s.enabled ? '陪伴' : '', false);
-  }
-  syncAlarmMsgBadge();
+  applyStudyUi(!!st.study?.enabled);
+  syncFocusBadge();
+  syncAlarmMsgBadge(homeThemeState.active !== 'vista'); // 窗景在 render 末尾统一刷新清单和高度
   const curAlSig = (Array.isArray(st.alarms) ? st.alarms.map(a => a ? `${a.id}:${a.at}:${a.label || ''}:${a.repeat || ''}:${a.in || ''}` : '').join('|') : '') + ':' + !!st.alarm_ringing;
   if (curAlSig !== window.__lastHomeAlarmsSig) {
     const hadPrevAlSig = window.__lastHomeAlarmsSig !== undefined;
@@ -5511,14 +5502,18 @@ function tickSec() {
       setText($('ambSleep'), `定时：${slTxt}`);
     }
   }
+  let expired = false;
   if (vistaClocks) {
-    if (drawVistaClocks() && typeof tsVistaOnState === 'function') tsVistaOnState();
+    expired = drawVistaClocks();
   } else if (st && st.study && st.study.focus && st.study.focus.phase) drawSideFocus();
   else if (st && st.timer && st.timer.phase) drawSideTimer();
   else if (sleepNow() && sideSig.startsWith('sp:')) drawSideSleep();
   // 交给闹钟服务的倒计时独立于主计时圆环。到期立即让位给下一条提醒。
   const soon = vistaLandscape() && $('vsSoonTime');
-  if (soon && drawVistaDeadline(soon)) renderSide();
+  if (expired || (soon && drawVistaDeadline(soon))) {
+    refreshVistaReminders();
+    if (typeof tsVistaOnState === 'function') tsVistaOnState();
+  }
   if (st && st.timer && st.timer.phase) renderTimerUi();
   if (tpOpen()) {
     const tv = $('tpage').dataset.view;
@@ -8024,7 +8019,7 @@ function sleepSideMetrics(ss) {
   }
   const rem = slBase ? Math.max(0, slBase.rem - elapsedSince(slBase.at)) : Math.max(0, ss.remaining || 0);
   const total = Math.max(60, ((sl && sl.total) || 45) * 60);
-  return { frac: Math.max(0, Math.min(1, rem / total)), txt: fmtMS(rem), lbl: sl && sl.fading ? '正在变小' : '睡眠剩余' };
+  return { rem, frac: Math.max(0, Math.min(1, rem / total)), txt: fmtMS(rem), lbl: sl && sl.fading ? '正在变小' : '睡眠剩余' };
 }
 function drawSideSleep() {
   const ss = sleepNow();
@@ -8059,7 +8054,7 @@ function renderSideActivity(target, ss, split) {
   // 避免新留言和吃药提醒重建正在点按的计时控件。
   const badges = split ? '' : `|u:${actUnr}|ck:${actChk}`;
   const x = focusNow();
-  if (x) {
+  if (x && (!split || (focusEnabled() && vistaFocusActive(x.f)))) {
     const sig = `f:${x.f.phase}:${x.f.minutes}:${x.f.break_minutes}:${!!x.f.with_study}${badges}`;
     if (sig !== sideSig) {
       const firstFocus = !sideSig.startsWith('f:');
@@ -8078,7 +8073,7 @@ function renderSideActivity(target, ss, split) {
     return true;
   }
   const tx = timerNow();
-  if (tx) {
+  if (tx && (!split || focusEnabled())) {
     if (tx.isSw) {
       const topLap = Array.isArray(tx.t.laps) && tx.t.laps[0] ? tx.t.laps[0] : null;
       const sig = `sw:${tx.t.phase}:${tx.t.label || ''}:${topLap ? topLap.idx : 0}${badges}`;
@@ -8166,22 +8161,55 @@ function renderVistaEvent(target) {
     ${svg('flag')}<span><b>${esc(item.title || '倒数日')}</b>${date ? `<small>${esc(date)}</small>` : ''}</span>
     <strong>${esc(when)}</strong>${more}${svg('chev')}</button>`;
 }
+// 按设备本地日历计算，不能用 UTC 的日期字符串或固定 24 小时推算跨日。
+function vistaDay(now, offset = 0) {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+}
+function vistaFocusActive(f) {
+  return f?.phase && (f.ends_at > 0 ? f.ends_at > Date.now() / 1000 : focusNow().rem > 0);
+}
+function refreshVistaReminders() {
+  renderSide();
+  syncFocusBadge();
+  syncAlarmMsgBadge(false);
+}
+function vistaDoseAt(info, slot, now) {
+  if (!slot) return Infinity;
+  const [time, prefix] = slot[1].split(' ').reverse();
+  const [h, m] = time.split(':').map(Number);
+  let day = vistaDay(now);
+  if (!prefix) {
+    // 无日期的钟点属于服务端的用药日。凌晨 0 至 4 点仍记在前一天。
+    const key = /^(\d{4})-(\d\d)-(\d\d)$/.exec(info.day || '');
+    day = key ? new Date(+key[1], +key[2] - 1, +key[3]) : vistaDay(now, now.getHours() < 4 ? -1 : 0);
+    if (h < 4) day.setDate(day.getDate() + 1);
+  } else if (prefix === '明日') day = vistaDay(now, 1);
+  else if (prefix !== '今日') {
+    const [, month, date] = /^(\d+)月(\d+)日$/.exec(prefix);
+    const nextYear = +month < now.getMonth() + 1 || (+month === now.getMonth() + 1 && +date < now.getDate());
+    day = new Date(now.getFullYear() + Number(nextYear), +month - 1, +date);
+  }
+  return day.setHours(h, m, 0, 0) / 1000;
+}
 // 窗景竖屏。用一套清单呈现活动、用药和日期，右边的留言板不随计时刷新。
 function vistaRows() {
-  const rows = [], timed = upItems();
+  const rows = upItems(), now = new Date();
+  const endAt = (end, remaining) => Number(end) || (Number.isFinite(remaining) ? Math.round(now.getTime() / 1000 + remaining) : Infinity);
   const f = focusEnabled() && st.study?.focus, t = focusEnabled() && st.timer;
   const ss = sleepEnabled() && sleepNow();
-  if (f?.phase) {
+  if (vistaFocusActive(f)) {
     const title = f.phase === 'break' ? '休息中' : f.break_minutes > 0 ? '专注中' : '倒计时';
-    rows.push({ k: 'timer', go: 'run', title, clock: 'focus' });
+    rows.push({ k: 'timer', go: 'run', title, clock: 'focus', at: endAt(f.ends_at, focusNow().rem) });
   } else if (t?.phase) {
     const sw = t.mode === 'stopwatch', label = t.label || (sw ? '正向计时' : '倒计时');
+    const at = sw || t.phase === 'paused' ? Infinity : endAt(t.ends_at, timerNow().rem);
     rows.push({ k: 'timer', go: 'run', title: t.phase === 'done' ? '计时结束' : label,
-      tag: t.phase === 'paused' ? '已暂停' : '', clock: 'timer' });
+      tag: t.phase === 'paused' ? '已暂停' : '', clock: 'timer', at });
   }
   if (ss) {
     const m = sleepSideMetrics(ss);
     rows.push({ k: 'moon', go: 'night', title: ss.night ? (m.txt === '小憩' ? '小憩中' : '整夜睡眠') : '睡眠中',
+      at: endAt(ss.ends_at, m.rem),
       sub: ss.night ? m.lbl : '', clock: ss.night ? '' : 'sleep' });
   }
   const med = pluginOn('messages') && pluginOn('checkins') && vistaDose(st.checkins);
@@ -8193,39 +8221,37 @@ function vistaRows() {
     }
     rows.push({ k: 'checkin', go: 'checkins', title: text, tag: slot?.[3], due: state === 'pend',
       sub: slot ? slot[1] : state === 'ok' ? (st.checkins.done || 0) + '/' + st.checkins.total : '查看',
-      hint: title + ' ' + label });
+      at: vistaDoseAt(st.checkins, slot, now), hint: title + ' ' + label });
   }
-  // 专注未结束时，额外的倒计时由闹钟服务接管。保留独立的剩余时间和管理入口。
-  const timers = timed.filter(x => x.k === 'timer');
-  const soon = timed.filter(x => x.k !== 'timer');
   // 服务端会把今天的全部事项单独传来，前两项还可能出现在 top 和 next 中。
   const info = pluginOn('countdown') && st.countdowns;
-  const seen = new Set(), items = [];
+  const seen = new Set();
   for (const item of [...(info?.today_items || []), info?.top, info?.next]) {
-    if (!item || seen.has(item.id)) continue;
+    if (!item || seen.has(item.id) || (item.kind !== 'countup' && item.days < 0)) continue;
     seen.add(item.id);
-    items.push(item);
+    const up = item.kind === 'countup';
+    rows.push({ k: 'cd', cd: item.id, title: item.title || '倒数日', at: up ? Infinity : vistaDay(now, Number(item.days)) / 1000,
+      sub: up ? `累计 ${item.days} 天` : upDays(item.days) });
   }
-  const dates = items.map(it => ({
-    k: 'cd', cd: it.id, title: it.title || '倒数日', sub: it.kind === 'countup' ? `累计 ${it.days} 天` : upDays(it.days)
-  }));
-  if (timers.length) rows.push(timers.shift());
-  if (dates.length) rows.push(dates.shift());
-  rows.push(...timers, ...soon, ...dates);
   // 个人事项可以在卡内滑动。节假日和节气只补足空位，不会把事项挤出列表。
   if (rows.length < 4 && pluginOn('calendar')) {
     for (const x of upComing.slice().sort((a, b) => a.days - b.days)) {
       if (rows.length === 4) break;
-      rows.push({ k: x.kind, go: x.date, title: x.kind === 'off' && x.len > 1 ? `${x.name} ${x.len} 天假` : x.name, sub: upDays(x.days) });
+      if (x.days < 0) continue;
+      rows.push({ k: x.kind, go: x.date, at: vistaDay(now, Number(x.days)) / 1000,
+        title: x.kind === 'off' && x.len > 1 ? `${x.name} ${x.len} 天假` : x.name, sub: upDays(x.days) });
     }
   }
-  return rows;
+  // 同秒维持原顺序；推算的到期时间只用于排序，不参与行签名，防止秒数刷新替换按钮。
+  rows.sort((a, b) => a.at - b.at);
+  return rows.map(({ at, ...row }) => row);
 }
 function renderVistaList(box) {
   const rows = vistaRows(), sig = 'vista:' + JSON.stringify(rows);
   if (sig !== upSig) {
     upSig = sig;
-    const reset = !box.classList.contains('vs-list') || (rows.some(x => x.due) && !box.querySelector('.vs-due'));
+    const reset = !box.classList.contains('vs-list');
+    const prevDose = box.querySelector('.vs-due');
     box.classList.add('vs-list');
     box.classList.toggle('vs-scroll', rows.length > 4);
     // 只替换有变化的行，避免刷新留言或闹钟时打断手指下的操作。
@@ -8246,7 +8272,10 @@ function renderVistaList(box) {
       if (old) old.replaceWith(node); else box.append(node);
     });
     while (box.children.length > rows.length) box.lastElementChild.remove();
-    if (reset) box.scrollTop = 0;
+    if (reset || rows.length <= 4) box.scrollTop = 0;
+    const due = box.querySelector('.vs-due');
+    if (!due || rows.length <= 4) delete box.vsReveal;
+    else if (!reset && due.vsKey !== prevDose?.vsKey) box.vsReveal = due;
     vistaClocks = rows.some(x => x.clock);
     syncSecTimer();
   }
@@ -8313,13 +8342,16 @@ function renderSide() {
     sideSig = sideInboxSig = '';
     side.innerHTML = vistaRow ? '<div id="vsActivity"></div><div id="vsInbox"></div>' : '';
   }
-  const ms = (st.messages && st.messages.recent) || [];
+  const nowSec = Date.now() / 1000;
+  const recent = (st.messages && st.messages.recent) || [];
+  // 到点后不再把旧的定时留言当作待提醒。已送达的未读留言仍然保留。
+  const ms = vista ? recent.filter(m => !m.due || m.fired || m.due > nowSec) : recent;
   const tf = st.study && st.study.today_focus;
   const isUnrMsg = m => !!(m && !m.read_at && (m.due ? !!m.fired : m.source !== 'screen'));
   const latest = ms.find(isUnrMsg) || ms.find(m => !(m.due && !m.fired)) || ms.slice().sort((x, y) => x.due - y.due)[0] || null;
   const latestPend = !!(latest && latest.due && !latest.fired);   // 只剩还没到点的提醒：说几点提醒，不是几点设的
   const latestFromPhoneUnread = isUnrMsg(latest);
-  const ss = vista || !latestFromPhoneUnread ? sleepNow() : null;
+  const ss = (vista ? sleepEnabled() : !latestFromPhoneUnread) ? sleepNow() : null;
   if (vistaRow) {
     if (!renderSideActivity($('vsActivity'), ss, true)) renderVistaEvent($('vsActivity'));
   } else if (!vista && renderSideActivity(side, ss, false)) return;
@@ -8349,7 +8381,7 @@ function renderSide() {
   const chkSigPart = `${chkTot}:${chkPend}:${chkDone}:${chkDue}:${chkItemCnt}:${chkDueLbl}:${chkNext}`;
   const cdCount = (cdInfo && Number(cdInfo.count)) || 0;
   const cdSigPart = topCd ? `${topCd.id}:${topCd.title}:${topCd.days}:${topCd.kind}:${topCd.category}:${topCd.anniv_label || ''}:${runnerCd ? runnerCd.id + ':' + runnerCd.days : ''}:${cdCount}` : '';
-  const alarmCard = vista && !pluginOn('messages') && !pluginOn('checkins') && pluginOn('alarms') ? st.alarms?.[0] : null;
+  const alarmCard = vista && !pluginOn('messages') && !pluginOn('checkins') && pluginOn('alarms') ? vistaNextAlarm(nowSec) : null;
   const alarmSig = alarmCard ? JSON.stringify([alarmCard.at, alarmCard.label, alarmCard.type]) : '';
   const msgSig = latest ? JSON.stringify([latest.id, !!latest.read_at, latest.source, latest.kind, isSidePlaying, latest.text,
     latest.who, latest.at, latest.due, latest.fired, latest.duration, latest.transcript]) : '';
@@ -8424,7 +8456,7 @@ function renderSide() {
       if ($('sMedBar')) $('sMedBar').onclick = e => { e.stopPropagation(); openMessages('checkins'); };
     } else if (pluginOn('alarms')) {
       const alItems = Array.isArray(st && st.alarms) ? st.alarms : [];
-      const a0 = alItems[0];
+      const a0 = vista ? alarmCard : alItems[0];
       const ad = a0 && a0.at ? new Date(a0.at * 1000) : null;
       const alDesc = a0 ? `${ad ? `${pad(ad.getHours())}:${pad(ad.getMinutes())}` : ''} ${a0.label || a0.type || '闹钟'}`.trim() : '';
       board.innerHTML = `<div class="s-head">${svg('alarm')}<b>桌面闹钟</b><button class="s-all" id="sAlAll">全部${svg('chev')}</button></div>`
@@ -8883,9 +8915,33 @@ function openArrivedWho() {
 }
 // 主页的状态里只有最先响的 4 条，总数另给
 function alCount() { return Math.max(Number(st && st.alarms_total) || 0, Array.isArray(st && st.alarms) ? st.alarms.length : 0); }
-function syncAlarmMsgBadge() {
+function syncFocusBadge() {
+  const s = st.study || {};
+  const vista = homeThemeState.active === 'vista';
+  const f = s.focus || {};
+  const active = vista ? focusEnabled() && vistaFocusActive(f) : f.phase;
+  const tmr = timerNow();
+  const ssx = sleepNow();
+  toggleCls(dockTiles.get('focus'), 'live', !!(active || tmr || ssx || s.enabled));
+  if (active) {
+    badge('focus', `${Math.max(1, Math.ceil(f.remaining / 60))}′`, f.phase === 'break');
+  } else if (tmr) {
+    if (tmr.isSw) {
+      badge('focus', `+${Math.max(0, Math.floor(tmr.el / 60))}′`, tmr.t.phase === 'paused');
+    } else {
+      const tDone = tmr.t.phase === 'done' || (tmr.t.phase === 'running' && tmr.rem <= 0.2);
+      badge('focus', tDone ? '到点' : `${Math.max(1, Math.ceil(tmr.rem / 60))}′`, tDone || tmr.t.phase === 'paused');
+    }
+  } else if (ssx) {
+    badge('focus', ssx.night ? '整夜' : `${Math.max(1, Math.ceil((ssx.remaining || 0) / 60))}′`, false);
+  } else {
+    badge('focus', s.enabled ? '陪伴' : '', false);
+  }
+}
+function syncAlarmMsgBadge(refreshList = true) {
   const unr = pluginOn('messages') ? (Number(st && st.messages && st.messages.unread) || 0) : 0;
   const actAlarms = (pluginOn('alarms') && Array.isArray(st && st.alarms)) ? st.alarms : [];
+  const first = homeThemeState.active === 'vista' && actAlarms.length ? vistaNextAlarm(Date.now() / 1000) : actAlarms[0];
   const chkSum = pluginOn('checkins') ? ((st && st.checkins) || null) : null;
   const chkDueBadge = Number(chkSum && (chkSum.due_now !== undefined ? chkSum.due_now : chkSum.pending)) || 0;
   toggleCls(dockTiles.get('messages'), 'live', unr > 0);
@@ -8893,9 +8949,8 @@ function syncAlarmMsgBadge() {
     badge('messages', String(unr), true);
   } else if (chkDueBadge > 0) {
     badge('messages', `吃药${chkDueBadge}`, true);
-  } else if (actAlarms.length > 0) {
-    const a0 = actAlarms[0];
-    const ad = a0 && a0.at ? new Date(a0.at * 1000) : null;
+  } else if (first) {
+    const ad = first.at ? new Date(first.at * 1000) : null;
     const ahm = ad ? `${pad(ad.getHours())}:${pad(ad.getMinutes())}` : String(actAlarms.length);
     badge('messages', ahm, false);
   } else {
@@ -8917,7 +8972,10 @@ function syncAlarmMsgBadge() {
     toggleCls($('mpChkBadge'), 'done', tot > 0 && pend === 0);
     setText($('mpChkBadge'), pend > 0 ? String(pend) : '✓');
   }
-  renderUpNext();
+  if (!refreshList) return;
+  // 本地打卡、增删闹钟或已读留言后，不能只换行内容，行数和滚动提示也要一起更新。
+  if (homeThemeState.active === 'vista' && typeof tsVistaOnState === 'function') tsVistaOnState();
+  else renderUpNext();
 }
 
 const AL_REPEATS = [
@@ -9314,7 +9372,11 @@ async function openMessages(initTab) {
     const paintAlarmModal = d => {
       if (ep !== modalEpoch || !$('mpAlarmPane')) return;
       alState = d;
-      if (st && Array.isArray(d.items)) { st.alarms = d.items.slice(0, 4); st.alarms_total = d.items.length; syncAlarmMsgBadge(); }
+      if (st && Array.isArray(d.items)) {
+        st.alarms = d.items.slice(0, 4); st.alarms_total = d.items.length;
+        if (homeThemeState.active === 'vista') renderSide();
+        syncAlarmMsgBadge();
+      }
       setDisp($('mpRingBar'), d.ringing ? 'flex' : 'none');
       const missedArr = Array.isArray(d.missed) ? d.missed : [];
       setDisp($('mpMissedBar'), (!d.ringing && missedArr.length) ? 'flex' : 'none');
@@ -9636,7 +9698,7 @@ async function openMessages(initTab) {
           due_now: d.due_now, due_label: d.due_label || '', next_label: d.next_label || '',
           item_count: (d.items || []).length,
         };
-        renderSide(); syncAlarmMsgBadge(); renderUpNext();
+        renderSide(); syncAlarmMsgBadge();
       }
       const allOk = d.total > 0 && d.pending === 0;
       toggleCls($('mpChkStat'), 'all-ok', allOk);

@@ -232,8 +232,33 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
   }
   function put(el, sigOf, html) { if (el.dataset.sig !== sigOf) { el.dataset.sig = sigOf; el.innerHTML = html; } }
 
+  // 整分钟由主页时钟刷新。两次整分钟之间只约一次最近的到点刷新，不发请求。
+  let dueTimer = 0, dueAt = 0;
+  function scheduleDue() {
+    const now = Date.now();
+    let next = Infinity;
+    const consider = at => { if (at * 1000 > now) next = Math.min(next, at * 1000); };
+    if (visible && st) {
+      if (pluginOn('alarms')) consider(vistaNextAlarm(now / 1000)?.at);
+      if (pluginOn('messages')) {
+        for (const m of st.messages?.recent || []) if (m && !m.fired) consider(m.due);
+      }
+      if (focusEnabled()) consider(st.study?.focus?.ends_at);
+    }
+    if (next - now > 61000) next = 0;
+    if (next === dueAt) return;
+    clearTimeout(dueTimer);
+    dueAt = next;
+    if (next) dueTimer = setTimeout(() => {
+      dueAt = dueTimer = 0;
+      if (!on || !visible || !st) return;
+      refreshVistaReminders();
+      update();
+    }, Math.ceil(next - now));
+  }
   function update() {
     if (!on) return;
+    scheduleDue();
     paint();
     if (st) renderUpNext();
     const now = new Date();
@@ -290,6 +315,17 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
     const hide = total <= view;
     if (track.hidden !== hide) track.hidden = hide;
     if (hide) return;
+    // 仅在用药刚到点时，滚动最短距离让该行完整可见。不能移动整个页面。
+    const dose = list.vsReveal;
+    if (dose && dose.parentElement === list) {
+      delete list.vsReveal;
+      const inset = list.firstElementChild.offsetTop;
+      const top = dose.offsetTop - inset;
+      const bottom = top + dose.offsetHeight;
+      const contentHeight = view - 2 * inset;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (bottom > list.scrollTop + contentHeight) list.scrollTop = bottom - contentHeight;
+    }
     const offset = Math.min(total - view, Math.max(0, list.scrollTop));
     const thumb = track.firstElementChild;
     thumb.style.height = (100 * view / total) + '%';
@@ -391,6 +427,8 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
       update();
     } else {
       cancelPending();
+      clearTimeout(dueTimer);
+      dueAt = dueTimer = 0;
       clearKept();
       if (activeGlass) drop(activeGlass);
       activeGlass = null;

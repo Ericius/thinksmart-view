@@ -501,6 +501,16 @@ async function checkHome(browser) {
     today.map(x => x.id), '当天纪念日全部保留，去除重复项后再补节日');
   const listTrack = page.locator('#tsVista .vs-list-track');
   assert.ok(!await listTrack.isVisible());
+  await update({ checkins: dose });
+  await checkPortrait(240);
+  await nextFrame();
+  assert.ok(await med.evaluate(el => {
+    const rect = el.getBoundingClientRect(), card = $('upNext').getBoundingClientRect();
+    return rect.top >= card.top && rect.bottom <= card.bottom && $('upNext').scrollTop > 0;
+  }), '四条全天纪念日之后新到点的吃药提醒要完整滑入卡内');
+  await update({ checkins: undefined });
+  assert.equal(await page.evaluate(() => $('upNext').scrollTop), 0);
+  assert.ok(!await listTrack.isVisible());
   await update({ study: focusStudy, countdowns: withCountdown,
     checkins: { ...dose, due_label: '08:00 ' + '较长的提醒名称'.repeat(6) + '（饭前）' },
     messages: { unread: 1, recent: [{ ...newMessage, kind: 'voice', transcript: '早上出门时记得带好钥匙。'.repeat(6) }] } });
@@ -517,7 +527,9 @@ async function checkHome(browser) {
   await checkPortrait(240);
   assert.equal(await page.locator('#upNext .un').count(), 5);
   assert.ok(await listTrack.isVisible(), '超过四项时提示可滑动');
-  assert.match(await page.locator('#upNext .un').nth(2).innerText(), /倒计时.*蒸蛋.*05:00/s);
+  const orderedTitles = () => page.locator('#upNext .un-t b').allTextContents();
+  assert.deepEqual(await orderedTitles(), ['吃药提醒', '倒计时 · 蒸蛋', '专注中', '体检', '妈妈']);
+  assert.match(await page.locator('#upNext .un').nth(1).innerText(), /倒计时.*蒸蛋.*05:00/s);
   const bottom = page.locator('#upNext .un').last();
   await bottom.scrollIntoViewIfNeeded();
   await bottom.tap({ trial: true });
@@ -526,9 +538,12 @@ async function checkHome(browser) {
   assert.ok(await listTrack.evaluate(el => el.firstElementChild.getBoundingClientRect().top > el.getBoundingClientRect().top));
   await page.clock.setFixedTime(day('08:27'));
   await page.evaluate(() => tickSec());
-  assert.match(await page.locator('#upNext .un').nth(2).innerText(), /蒸蛋.*04:00/s);
+  assert.match(await page.locator('#upNext .un').nth(1).innerText(), /蒸蛋.*04:00/s);
   assert.ok(await page.evaluate(() => $('upNext').scrollTop > 0), '计时刷新不重置滚动位置');
   await bottom.tap();
+  assert.ok(await page.evaluate(() => cpOpen() && cdSelId === 'birthday'));
+  await page.evaluate(() => closeCountdownPage());
+  await page.locator('#upNext .un').nth(3).tap();
   await page.waitForSelector('#mpTabAlarm.on');
   await page.evaluate(() => closeModal());
   await update({ study: undefined, countdowns: null, alarms: [secondTimer], checkins: undefined });
@@ -537,6 +552,45 @@ async function checkHome(browser) {
   await page.evaluate(() => tickSec());
   assert.equal(await page.locator('#upNext [data-clock]').count(), 0);
   assert.equal(await page.evaluate(() => vistaClocks), false);
+  // 同一秒到期的闹钟、专注和后台计时一起退场。即使下一次轮询尚未返回也不能留下半张卡。
+  const yearEnd = new Date('2026-12-31T23:58:00Z'), midnight = yearEnd.getTime() / 1000 + 120;
+  await page.clock.setFixedTime(yearEnd);
+  const stop = midnight - 10;
+  const early = { at: stop, label: '关灯' };
+  const late = { at: midnight + 1800, label: '喝水' };
+  const doseAtNight = { day: '2026-12-31', total: 1, pending: 1, due_now: 0, next_label: '00:20 睡前提醒（睡前）' };
+  const tomorrow = { ...birthday, target_date: '2027-01-01', days: 1 };
+  await update({ messages: saved.messages, countdowns: { ...withCountdown, top: tomorrow }, checkins: doseAtNight,
+    alarms: [late, early, { ...secondTimer, at: stop }],
+    study: { focus: { ...focusStudy.focus, ends_at: stop, remaining: 110 } } });
+  await checkPortrait(240);
+  assert.deepEqual(await orderedTitles(), ['关灯', '倒计时 · 蒸蛋', '专注中', '妈妈', '下次吃药', '喝水']);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForSelector('#vsActivity #sideRingTime');
+  await checkMessageRow();
+  assert.match(await page.locator('#vsInbox .vs-soon').innerText(), /关灯/);
+  await page.setViewportSize({ width: 800, height: 1280 });
+  await runRow.waitFor();
+  await page.clock.setFixedTime(new Date(stop * 1000));
+  await page.evaluate(() => tickSec());
+  assert.deepEqual(await orderedTitles(), ['妈妈', '下次吃药', '喝水', '国庆节']);
+  assert.equal(await page.locator('#ab-messages').textContent(), '00:30', '闹钟角标跳过已到期的条目');
+  assert.ok(!await page.locator('#ab-focus').isVisible());
+  assert.ok(!await listTrack.isVisible());
+  await update({ study: undefined, countdowns: null, alarms: [late],
+    checkins: { total: 0, next_label: '1月1日 00:35 睡前提醒（睡前）' } });
+  await checkPortrait(216);
+  assert.deepEqual(await orderedTitles(), ['喝水', '下次吃药', '国庆节']);
+  await page.clock.setFixedTime(new Date((midnight + 600) * 1000));
+  await update({ alarms: [late], checkins: doseAtNight });
+  assert.deepEqual(await orderedTitles(), ['下次吃药', '喝水', '国庆节']);
+  await update({ checkins: { ...doseAtNight, due_now: 1, due_label: '23:55 晚间用药（饭后）' } });
+  assert.deepEqual(await orderedTitles(), ['晚间用药', '喝水', '国庆节']);
+  await update({ checkins: null, timer: { mode: 'stopwatch', elapsed: 3, phase: 'running' } });
+  assert.deepEqual(await orderedTitles(), ['喝水', '国庆节', '正向计时']);
+  await update({ timer: { phase: 'paused', total: 120, remaining: 60 } });
+  assert.deepEqual(await orderedTitles(), ['喝水', '国庆节', '倒计时']);
+  await update({ timer: saved.timer });
   await page.clock.setFixedTime(day('08:26'));
   await update({ alarms: [] });
   await update({ messages: saved.messages, checkins: undefined, study: undefined, countdowns: null });
