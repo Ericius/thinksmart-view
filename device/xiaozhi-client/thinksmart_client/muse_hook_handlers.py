@@ -13,6 +13,7 @@ import base64
 import contextlib
 from datetime import datetime, timedelta
 import inspect
+import itertools
 import json
 import logging
 import math
@@ -41,6 +42,7 @@ except Exception:
     _tz = None
 
 _OPS_MOD = None
+_CARD_TAPS = itertools.count(1)
 _CARD_ACTION_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = weakref.WeakKeyDictionary()
 
 
@@ -1739,7 +1741,9 @@ def register_hook_routes(
             voice = getattr(client, 'muse_voice', None)
             pending = getattr(voice, '_card_reply', None)
             if (pending and pending.group == card['question_group']
-                    and pending.key == card.get('call_key')):
+                    and pending.key == card.get('call_key') and pending.card_id != saved.get('id')
+                    and not await asyncio.to_thread(pending.current_question)
+                    and voice._card_reply is pending):
                 muse_card_reply.cancel(voice)
         show_popup = bool(saved and interactive and same_room and (not is_silent or card.get('silent_popup')))
         if show_popup:
@@ -4757,6 +4761,7 @@ async def execute_card_action(
     # Capture before any I/O, including waiting for a concurrent tap.
     voice = getattr(client, 'muse_voice', None)
     turn = getattr(voice, '_card_turn', 0)
+    order = next(_CARD_TAPS)
     async with _get_card_action_lock(cid):
         item = await asyncio.to_thread(muse_api.find_inbox_card, cid, inbox_path)
         if not item or not isinstance(item.get('card'), dict):
@@ -4889,7 +4894,8 @@ async def execute_card_action(
                 reporter = getattr(client, '_muse_proactive', None)
                 answer = None
                 if voice is not None and voice is getattr(client, 'muse_voice', None):
-                    answer = await muse_card_reply.Answer.prepare(client, card, turn=turn)
+                    answer = await muse_card_reply.Answer.prepare(
+                        client, card, turn=turn, order=order, card_id=cid)
                 options = dict(category='card_action', source='screen', card_summary=summary, card_reply=answer)
                 try:
                     if isinstance(reporter, muse_proactive.MuseProactiveReporter):

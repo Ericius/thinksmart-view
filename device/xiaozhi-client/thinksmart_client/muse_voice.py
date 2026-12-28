@@ -227,6 +227,8 @@ class MuseVoiceManager:
         self.card_key = ''
         self._card_reply = None
         self._card_turn = 0
+        self._card_order = 0
+        self._card_receipts: dict[str, None] = {}
         self._call_gen = 0
 
         self._token = ''
@@ -474,6 +476,7 @@ class MuseVoiceManager:
 
     def _cleanup_transport(self, sock_p: Path | None = None) -> None:
         muse_card_reply.cancel(self)
+        self._card_receipts.clear()
         self.card_key = ''
         self._cancel_drain()
         cur_t = None
@@ -898,6 +901,7 @@ class MuseVoiceManager:
                     if not self._stopping and self._state in ('listening', 'thinking'):
                         self._set_client_state('speaking')
                 elif kind == FRAME_FLUSH:
+                    self._new_card_turn()
                     self._cancel_drain()
                     if self._conv is not None:
                         self._conv.reset_downlink()
@@ -1032,7 +1036,10 @@ class MuseVoiceManager:
                 self._user_live_text = ''
                 self._active_user_item_id = ''
             if txt and (not iid or self._committed_user_items.get(iid) != txt):
-                self._new_card_turn()
+                # A late correction still updates the transcript. It does not
+                # mean someone spoke again after tapping the current card.
+                if not iid or iid not in self._committed_user_items:
+                    self._new_card_turn()
                 if iid:
                     self._committed_user_items[iid] = txt
                     while len(self._committed_user_items) > 256:
@@ -1080,6 +1087,8 @@ class MuseVoiceManager:
                     while len(self._committed_resps) > 256:
                         self._committed_resps.pop(next(iter(self._committed_resps)))
                 reply_u_id = msg_uid or pending_u_id or self._active_user_item_id
+                if self._card_reply is not None:
+                    self._card_reply.note_native(rid, reply_u_id, txt)
                 entry_tr = {
                     'role': 'muse',
                     'text': txt,

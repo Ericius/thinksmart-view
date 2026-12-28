@@ -49,6 +49,50 @@ def describe(cid, card, action, result):
     return ' · '.join(facts)[:300], summary
 
 
+class _Fragments:
+    """Bound the streamed fallback per reply. Row and delta sequences are independent."""
+
+    def __init__(self):
+        self.data = {}
+        self.remaining = 4000
+
+    def add(self, seq, text):
+        if not isinstance(text, str) or not self.remaining:
+            return
+        key = seq if type(seq) is int else ('arrival', len(self.data))
+        if key not in self.data:
+            self.data[key] = text[:self.remaining]
+            self.remaining -= len(self.data[key])
+
+    def text(self):
+        if all(type(k) is int for k in self.data):
+            return ''.join(self.data[k] for k in sorted(self.data))
+        return ''.join(self.data.values())
+
+
+def _public_text(payload, reply, fallback):
+    """An explicit public field, even an empty one, supersedes draft text."""
+    display = payload.get('display_text')
+    if isinstance(display, str):
+        return display.strip()
+    transcript = payload.get('transcript')
+    if isinstance(transcript, str):
+        return transcript.strip()
+    rows = transcript.get('messages') if isinstance(transcript, dict) else None
+    if isinstance(rows, list):
+        for row in reversed(rows):
+            if (not isinstance(row, dict) or row.get('role') != 'assistant'
+                    or row.get('id') not in (reply, 'assistant-msg-' + reply)):
+                continue
+            blocks = row.get('content')
+            if not isinstance(blocks, list):
+                return ''
+            return '\n'.join(b['text'] for b in blocks if isinstance(b, dict)
+                             and b.get('type') == 'text' and isinstance(b.get('text'), str)
+                             and str(b.get('recipient', '')).strip().lower() != 'commentary').strip()
+    return api._extract_assistant_text(payload, reply, fallback)
+
+
 def cancel(voice):
     previous = getattr(voice, '_card_reply', None)
     if previous is not None:
@@ -60,11 +104,14 @@ def cancel(voice):
 class Answer:
     """Listen for a final reply linked to a real cloud ACK, never just the next line."""
 
-    def __init__(self, client, card):
+    def __init__(self, client, card, card_id):
         self.client = client
         self.voice = client.muse_voice
         self.key = card['call_key']
         self.group = card.get('question_group')
+        self.card_id = card_id
+        self.reply_id = ''
+        self.native_replies = []
         self.route = api.rooms.current()
         self.ready = asyncio.Event()
         self.sent = asyncio.get_running_loop().create_future()
@@ -72,24 +119,55 @@ class Answer:
         self.voice._card_reply = self
 
     @classmethod
-    async def prepare(cls, client, card, *, turn=None):
+    async def prepare(cls, client, card, *, turn=None, order=0, card_id=''):
         key = card.get('call_key')
         if (not key or card.get('dnd_silent') or call_key(client) != key
                 or (turn is not None and turn != getattr(client.muse_voice, '_card_turn', 0))):
             return None
-        cancel(client.muse_voice)
-        answer = cls(client, card)
+        voice = client.muse_voice
+        if order:
+            # Disk commits for different cards may complete in reverse order.
+            if order <= getattr(voice, '_card_order', 0):
+                return None
+            voice._card_order = order
+        cancel(voice)
+        answer = cls(client, card, card_id)
         # Failure to open a chat must never prevent delivery of the choice.
         try:
             await asyncio.wait_for(answer.ready.wait(), 0.65)
         except asyncio.TimeoutError:
-            answer.task.cancel()
-            return None
+            # Keep the original send deadline. A slow subscription can still
+            # catch the response, but only by its acknowledged parent ID.
+            pass
         return answer if answer.voice._card_reply is answer and not answer.task.done() else None
 
     def acknowledge(self, ack):
         if not self.sent.done():
             self.sent.set_result(ack)
+
+    def current_question(self):
+        if not self.group or not self.card_id:
+            return True
+        for item in reversed(api.read_inbox()):
+            card = item.get('card') or {}
+            if (card.get('question_group') == self.group and card.get('call_key') == self.key
+                    and not item.get('silent') and not card.get('dnd_silent')):
+                return item.get('id') == self.card_id
+        return False
+
+    def note_native(self, response_id, user_id, text):
+        # Track only this tap's in-call transcripts, including ones that
+        # finished before the chat ACK. Identical words on a new turn are OK.
+        if response_id or user_id:
+            self.native_replies.append((response_id.removeprefix('assistant-msg-'), user_id, text[:240]))
+            del self.native_replies[:-4]
+
+    def _already_spoken(self, text):
+        def normal(value):
+            return ''.join(value.split()).rstrip('。！？，,.!?')
+        mid = self.sent.result()['message_id']
+        return any((uid == mid if uid else rid == self.reply_id) and normal(heard) == normal(text)
+                   for rid, uid, heard in self.native_replies)
 
     def _live(self):
         return (self.voice is getattr(self.client, 'muse_voice', None)
@@ -115,8 +193,9 @@ class Answer:
                 'source': 'screen', 'status': 'done',
             })
             spoken = api.clean_for_tts(text, max_chars=88)
-            if spoken and await self._allowed():
-                await asyncio.wait_for(self._read_aloud(spoken), 14)
+            if (spoken and not self._already_spoken(spoken) and await self._allowed()
+                    and (not self.group or await asyncio.to_thread(self.current_question))):
+                await self._read_aloud(spoken)
         except asyncio.CancelledError:
             raise
         except (OSError, asyncio.TimeoutError, ValueError, EOFError):
@@ -136,44 +215,68 @@ class Answer:
                 req['session_id'] = self.route.target
             wr.write(json.dumps(req).encode() + b'\n')
             await wr.drain()
-            if json.loads(await rd.readline()).get('type') != 'ready':
+            if json.loads(await asyncio.wait_for(rd.readline(), 2)).get('type') != 'ready':
                 return
             self.ready.set()
             ack = await self.sent
-            if not ack:
+            if not ack or not self._live():
                 return
             sid, mid = ack.get('session_id'), ack.get('message_id')
             if (not isinstance(mid, str) or not mid or not isinstance(sid, str) or not sid
                     or sid == self.route.reports or (self.route.target and sid != self.route.target)):
                 return
+            receipts = self.voice._card_receipts
+            if mid in receipts or len(mid) > 192:
+                return
+            receipts[mid] = None
+            if len(receipts) > 128:
+                receipts.pop(next(iter(receipts)))
             return await self._read_answer(rd, sid, mid)
         finally:
             wr.close()
             with contextlib.suppress(OSError, asyncio.TimeoutError):
                 await asyncio.wait_for(wr.wait_closed(), 0.2)
 
-    @staticmethod
-    async def _read_answer(rd, sid, mid):
+    async def _read_answer(self, rd, sid, mid):
         parts = {}
+        closed = set()
+        last_user_seq = None
+        own_user_seen = other_user = False
         for _ in range(512):
             line = await rd.readline()
             if not line:
                 return
             row = json.loads(line)
-            if row.get('type') != 'chat_event':
+            if not isinstance(row, dict) or row.get('type') != 'chat_event':
                 return
-            event = row.get('event') or {}
-            p = event.get('payload') or {}
-            if (event.get('type') != 'event' or (p.get('session_id') or event.get('session_id')) != sid
+            event = row.get('event')
+            if not isinstance(event, dict) or event.get('type') != 'event':
+                continue
+            p = event.get('payload')
+            if (not isinstance(p, dict) or (p.get('session_id') or event.get('session_id')) != sid
                     or event.get('session_id', sid) != sid):
                 continue
             kind = event.get('event')
             reply = p.get('message_id') or event.get('message_id') or p.get('id')
             if kind == 'message.user':
-                if reply != mid:
-                    return
+                # The socket opens before sending. A previous row may precede
+                # our own echo. Don't resume until the exact receipt arrives.
+                seq = event.get('seq')
+                if type(seq) is int:
+                    if last_user_seq is not None and seq <= last_user_seq:
+                        continue
+                    last_user_seq = seq
+                other_user = reply != mid
+                if other_user:
+                    if own_user_seen:
+                        return
+                    parts.clear()
+                    closed.clear()
+                else:
+                    own_user_seen = True
                 continue
-            if kind not in ('message.assistant', 'delta.text_append', 'delta.message_done'):
+            if other_user or kind not in ('delta.message_start', 'delta.text_append',
+                                          'delta.message_done', 'message.assistant'):
                 continue
             if not isinstance(reply, str) or not reply or len(reply) > 192:
                 continue
@@ -190,22 +293,32 @@ class Answer:
             if reply not in parts:
                 if len(parts) >= 4:
                     return
-                parts[reply] = ''
-            if kind == 'delta.text_append':
-                if isinstance(p.get('text'), str):
-                    parts[reply] = (parts[reply] + p['text'])[:4000]
-            else:
-                # An empty end marker can precede the actual assistant message.
-                text = api._extract_assistant_text(p, reply, parts[reply])
-                if text:
-                    return text[:4000]
+                parts[reply] = _Fragments()
+            # The start may be the only event carrying the parent. Never promote a draft
+            # to speech, or resurrect a withdrawn row from a late delta.
+            if kind == 'message.assistant':
+                if p.get('display_text_ready') is False:
+                    continue
+            elif kind == 'delta.message_start' or reply in closed:
+                continue
+            elif kind == 'delta.text_append':
+                parts[reply].add(event.get('seq'), p.get('text'))
+                continue
+            text = _public_text(p, reply, parts[reply].text())
+            if text:
+                self.reply_id = reply
+                return text[:4000]
+            parts[reply] = _Fragments()
+            closed.add(reply)
 
     async def _read_aloud(self, text):
-        # Synthesis may take seconds. Check both speakers *after* synthesis.
+        # Bound synthesis and waiting separately. A slow voice must not use
+        # up the time needed to finish a clip which has already started.
         audio = self.client.audio
         player = audio.player
-        data = await self.client._speech(text)
-        if not data or not self._live():
+        until = time.monotonic() + 14
+        data = await asyncio.wait_for(self.client._speech(text), 14)
+        if not data or not self._live() or self._already_spoken(text):
             return
         clips = await asyncio.to_thread(self.client._clip_sound, data)
         if not clips or not len(clips[0]):
@@ -213,37 +326,53 @@ class Answer:
         samples = clips[0]
         v = self.voice
 
-        def quiet():
-            return (v._state == 'listening' and not v._working and not v._user_live_text
-                    and not v._muted and not v._stopping and audio.mic_level < 0.009
-                    and not getattr(self.client, 'ring', None))
+        def free():
+            return (v._card_reply is self and v.card_key == self.key
+                    and v._state == 'listening' and not v._working and not v._user_live_text
+                    and not v._muted and not v._stopping and not getattr(self.client, 'ring', None))
 
-        until = time.monotonic() + 5
+        until = min(until, time.monotonic() + 5)
         since = time.monotonic()
         while time.monotonic() < until:
-            if not quiet() or player.buffered() > 0.01:
+            if not free() or audio.mic_level >= 0.009 or player.buffered() > 0.01:
                 since = time.monotonic()
             elif time.monotonic() - since >= 0.42:
-                break
+                if not await self._allowed() or self._already_spoken(text):
+                    return
+                # A transient peak during the policy check can wait for
+                # another pause without scheduling a second synthesis.
+                if free() and audio.mic_level < 0.009 and player.buffered() <= 0.01:
+                    break
+                since = time.monotonic()
             await asyncio.sleep(0.03)
         else:
             return
-        if not await self._allowed() or not quiet() or player.buffered() > 0.01:
-            return
-        # Keep at most ~60 ms queued. The real call and the listener take
-        # precedence. Use the existing echo canceller, never mute the mic.
+
         from .muse_voice import OUT_SAMPLE_RATE
         step = OUT_SAMPLE_RATE // 50
+        # Keep at most ~60 ms queued. A brief mic peak holds the next block
+        # without discarding the sentence. Real call events preempt immediately.
         recheck = time.monotonic() + 0.4
+        deadline = time.monotonic() + len(samples) / OUT_SAMPLE_RATE + 2
         for i in range(0, len(samples), step):
-            while player.buffered() > 0.04:
-                if not quiet():
+            peak = None
+            while True:
+                now = time.monotonic()
+                if not free() or now >= deadline:
                     return
+                if now >= recheck:
+                    if not await self._allowed() or self._already_spoken(text):
+                        return
+                    recheck = now + 0.4
+                    continue
+                if audio.mic_level >= 0.009:
+                    if peak is None:
+                        peak = now
+                    elif now - peak >= 0.06:
+                        return
+                else:
+                    peak = None
+                    if player.buffered() <= 0.04:
+                        break
                 await asyncio.sleep(0.01)
-            if time.monotonic() >= recheck:
-                if not await self._allowed():
-                    return
-                recheck = time.monotonic() + 0.4
-            if not quiet() or self.voice.card_key != self.key:
-                return
             player.push(samples[i:i + step])
