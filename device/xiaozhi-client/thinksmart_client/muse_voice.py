@@ -31,7 +31,7 @@ try:
 except ImportError:
     aiohttp = None  # type: ignore[assignment]
 
-from . import muse_api, plugins
+from . import muse_api, muse_card_reply, plugins
 
 log = logging.getLogger(__name__)
 
@@ -224,6 +224,8 @@ class MuseVoiceManager:
         self._error = ''
         self._error_at = 0.0
         self._reason = ''
+        self.card_key = ''
+        self._card_reply = None
         self._call_gen = 0
 
         self._token = ''
@@ -470,6 +472,8 @@ class MuseVoiceManager:
             c.events.publish('toast', {'kind': 'error', 'text': error})
 
     def _cleanup_transport(self, sock_p: Path | None = None) -> None:
+        muse_card_reply.cancel(self)
+        self.card_key = ''
         self._cancel_drain()
         cur_t = None
         with contextlib.suppress(RuntimeError):
@@ -594,6 +598,7 @@ class MuseVoiceManager:
 
             self._loop = asyncio.get_running_loop()
             self._call_gen += 1
+            self.card_key = secrets.token_hex(12)
             gen = self._call_gen
             self._stopping = False
             self._muted = False
@@ -696,6 +701,7 @@ class MuseVoiceManager:
                 return 409, {'ok': False, 'error': '当前不在 Muse 语音通话中', 'inactive': True}
             self._muted = bool(muted)
             if self._muted:
+                muse_card_reply.cancel(self)
                 if self._conv is not None:
                     self._conv.reset_uplink()
                 self._drain_mic_q()
@@ -705,6 +711,7 @@ class MuseVoiceManager:
             return 200, {'ok': True, 'muted': self._muted, 'voice_call': self.snapshot()}
 
     async def barge_in(self) -> tuple[int, dict]:
+        muse_card_reply.cancel(self)
         async with self._get_op_lock():
             if not self.active:
                 return 409, {'ok': False, 'error': '当前不在 Muse 语音通话中', 'inactive': True}
@@ -1089,6 +1096,7 @@ class MuseVoiceManager:
             if gen != self._call_gen or not self.active:
                 return
             connected_at = self._connected_at
+            muse_card_reply.cancel(self)
             self._call_gen += 1
             self._stopping = True
             stask = self._session_task
@@ -1146,6 +1154,7 @@ class MuseVoiceManager:
                 self._say_why_it_ended(reason, connected_at)
 
     async def stop(self, reason: str = 'user') -> tuple[int, dict]:
+        muse_card_reply.cancel(self)
         if self.active and not self._stopping:
             self._stopping = True
             self._uplink_paused = True

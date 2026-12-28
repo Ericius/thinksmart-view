@@ -383,7 +383,9 @@ In the paired **Muse app** on your phone, name the target display. Try these req
 - Attach a PDF and say “Save this PDF to the default workspace on the display. Show its name, size and location with a Received button.”
 
 - **On the screen**: a capsule expands into a card after about a second. Tap the image to enlarge it, the arrow to collapse the card, or the title to reopen it. Use **下一个** (Next) to switch cards
-- **Replies**: a tap on a choice sends a single reply through Muse. Closing the popup leaves the choice open
+- **Choose an answer** on the display or in the web admin’s Muse inbox. A check mark confirms that the display recorded your choice. If both screens submit, only the first choice counts. You can retry a failed submission. Closing the popup leaves the choice open. Device actions and family assistant confirmations still require the display.
+- **For quizzes**, ask Muse to reuse one `question_group` per round. A new question replaces unanswered choices from that group in the same chat and call within ten minutes. Separate polls and attachments stay available.
+- **During a call**, the display can read a short reply during a pause if it can match the response to this call and your exact choice. Quiet hours, mute or ending the call suppress playback. Answers stay out of scheduled reports.
 - **How long it stays**: the card folds after about 45 seconds and leaves the overlay after ten minutes. Recent cards stay in **Muse** on the display
 - **Quiet times**: popups default to no speech. During scheduled quiet hours a lit screen, including a visible clock screensaver, shows phone cards silently. If the screen is off, the card goes to the inbox without waking the display or popping up later. Manual Quiet and Goodnight scenes keep cards in the inbox
 

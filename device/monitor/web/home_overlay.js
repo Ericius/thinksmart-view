@@ -165,11 +165,19 @@
   #tsMuseActCard.folded .tma-main,#tsMuseActCard.folded .tma-acts,#tsMuseActCard.folded .tma-tag,#tsMuseActCard.folded [data-tma-open]{display:none}
   #tsMuseActCard.folded .tma-caption{display:block}
   #tsMuseActCard.folded [data-tma-fold] svg{transform:rotate(180deg)}
+  #tsMuseActCard .tma-btn[aria-pressed=true]{opacity:1;box-shadow:inset 0 0 0 3px currentColor}
+  #tsMuseActCard .tma-btn[aria-pressed=true]:before{content:"✓ ";font-weight:800}
+  #tsMuseActCard .tma-note{font-size:18px;line-height:1.4;font-weight:650;text-align:center;overflow-wrap:anywhere;color:var(--mc-ac)}
+  #tsMuseActCard .tma-note.error{color:var(--bad-ink,#ffb3b3)}
+  #tsMuseActCard .tma-note:empty,#tsMuseActCard.folded .tma-note{display:none}
+  #tsMuseActCard.on-call{top:88px;max-height:calc(100vh - 108px)}
   #tsMuseActCard .tma-count{flex:none;font-size:16px;padding:4px 10px;background:var(--mc-in);border-radius:14px}
   #tsMuseActCard .tma-count:empty{display:none}
   html.ts-portrait #tsMuseActCard{top:50%;left:100%;max-width:none;max-height:calc(100vw - 44px);transform-origin:0 0;transform:rotate(90deg) translate(-50%,16px)}
   html.ts-portrait #tsMuseActCard:not(.folded){width:min(740px,calc(100vh - 44px))}
   html.ts-portrait.ts-rot270 #tsMuseActCard{left:0;transform:rotate(-90deg) translate(-50%,16px)}
+  html.ts-portrait #tsMuseActCard.on-call{max-height:calc(100vw - 110px);transform:rotate(90deg) translate(-50%,88px)}
+  html.ts-portrait.ts-rot270 #tsMuseActCard.on-call{transform:rotate(-90deg) translate(-50%,88px)}
   html.ts-portrait #tsMuseActCard .tma-main{touch-action:none}
   html.ts-portrait #tsMuseActCard.zoom .tma-picture img{max-height:65vw}
   html.ts-saver-on #tsMuseActCard:not(.silent-popup){opacity:0!important;visibility:hidden!important;pointer-events:none!important}
@@ -1030,9 +1038,14 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     const tmaFile = tmaSvg('M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4');
     const tmaZoom = tmaSvg('M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5');
     let museCards = [], museExpandTimer = 0, museFoldTimer = 0, museExpireTimer = 0;
-    const museBlocked = () => (isXZ && (document.body.dataset.state || 'idle') !== 'idle') || !pluginOn('muse') || musePageOpen || isBlankPhase() || document.hidden ||
+    function cardCall() {
+      const s = (typeof ui !== 'undefined' && ui.status) || window.__tsUi?.status;
+      return s?.muse_call ? (s.muse_card_key || '-') : '';
+    }
+    const museBlocked = call => (isXZ && !call && (document.body.dataset.state || 'idle') !== 'idle') ||
+      !pluginOn('muse') || musePageOpen || isBlankPhase() || document.hidden ||
       document.body.classList.contains('ringing') || document.getElementById('musePage')?.classList.contains('show') ||
-      !!document.querySelector('#tsVoicePill.show,#tsVoiceCard.show,#tsMsgCard.show');
+      !!document.querySelector(call ? '#tsVoiceCard.show,#tsMsgCard.show' : '#tsVoicePill.show,#tsVoiceCard.show,#tsMsgCard.show');
     function foldMuseCard(fold) {
       clearTimeout(museExpandTimer);
       clearTimeout(museFoldTimer);
@@ -1059,11 +1072,15 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     }
     function renderMusePending() {
       const now = Date.now() / 1000;
-      const pending = museCards.filter(m => m && m.id && m.card && !m.card.action_taken &&
+      const call = cardCall();
+      const pending = museCards.filter(m => m && m.id && m.card && !m.card.action_taken && !m.card.replaced &&
+        (!call || (m.card.call_key === call && call !== '-')) &&
         (m.card.silent_popup === true || (!m.silent && !m.card.dnd_silent && !isSaverOn())) &&
         !museActDismissed.has(m.id) && (!m.at || now - m.at < 600) && (m.card.popup || m.card.actions?.length));
-      if (museBlocked() || !pending.length) { hideMuseActCard(); return; }
+      if (museBlocked(call)) { hideMuseActCard(); return; }
       if (museActBusy) return;
+      if (!pending.length) { hideMuseActCard(); return; }
+      museActEl.classList.toggle('on-call', !!call);
       // Do not swap buttons under a finger when the next phone message arrives.
       const mc = pending.find(m => m.id === museActShownId) || pending[0];
       const count = pending.length > 1 ? `下一个 · ${pending.length}` : '';
@@ -1089,6 +1106,10 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
           ${c.metric ? `<div class="tma-kpi">${escHtml(c.metric)} ${escHtml(c.delta)}</div>` : ''}
           <div class="tma-body">${museRichText(c.body === c.title ? '' : c.body)}</div>${museAttachment(a)}</div>
         </div><div class="tma-acts">${actions.map(b => `<button class="tma-btn${b.style === 'primary' ? ' primary' : b.style === 'danger' ? ' danger' : ''}" type="button" data-tma-act="${escHtml(b.id)}">${escHtml(b.label || b.id || '确认')}</button>`).join('')}</div>`;
+      const notice = document.createElement('div');
+      notice.className = 'tma-note';
+      notice.setAttribute('role', 'status');
+      museActEl.append(notice);
       const img = museActEl.querySelector('img');
       if (img) img.onerror = () => { img.parentElement.hidden = true; museActEl.classList.remove('zoom'); };
       museActEl.classList.add('show');
@@ -1164,35 +1185,52 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
         window.__tsOpenHomePanel({openMuse:true, museReceipt:aid});
         return;
       }
+      const row = museCards.find(x => x.id === cid);
+      if (!row) return;
       museActBusy = true;
+      const note = museActEl.querySelector('.tma-note');
+      const label = btn.textContent;
+      const headers = { 'Content-Type': 'application/json' };
+      if (row.room_revision && row.room_key) {
+        headers['X-TS-Room-Revision'] = row.room_revision;
+        headers['X-TS-Room-Key'] = row.room_key;
+      }
+      btn.setAttribute('aria-pressed', 'true');
+      note.classList.remove('error');
+      note.textContent = '正在提交…';
       museActEl.querySelectorAll('button').forEach(b => { b.disabled = true; });
       const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
       const to = ctrl ? setTimeout(() => ctrl.abort(), 30000) : 0;
       try {
         const r = await fetch(HOME + '/api/home/muse/card/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ card_id: cid, action_id: aid }),
+          method: 'POST', headers, body: JSON.stringify({ card_id: cid, action_id: aid }),
           signal: ctrl ? ctrl.signal : undefined,
         });
-        const j = await r.json().catch(() => ({}));
-        if (typeof window.toast === 'function') window.toast((j && (j.message || j.error)) || (r.ok ? '已执行' : '执行失败'), r.ok && !(j && j.ok === false) ? '' : 'error');
-        const shouldDismiss = r.ok || !!(j && (j.already_handled || j.card_missing)) || (r.status === 409 && j && j.retryable === false);
-        if (shouldDismiss) {
-          forgetMuseCard(cid);
-          inboxEtag = '';
-          triggerInboxPoll();
-        } else if (j && j.retryable === false) {
-          museActEl.querySelectorAll('button').forEach(b => { b.disabled = (b === btn); });
+        const j = await r.json();
+        if (!r.ok || !j?.ok) {
+          if (j?.replaced || j?.card_missing || (r.status === 409 && !j?.retryable)) {
+            if (typeof window.toast === 'function') window.toast(j?.error || '请查看最新卡片', 'error');
+            forgetMuseCard(cid);
+          } else {
+            throw new Error(j?.error || '未提交，请重试');
+          }
         } else {
-          museActEl.querySelectorAll('button').forEach(b => { b.disabled = false; });
+          const answer = j.action_taken?.label || label;
+          museActEl.querySelector('.tma-acts')?.replaceChildren();
+          note.textContent = '✓ 已选择「' + answer + '」';
+          if (cid === museActShownId) await new Promise(resolve => setTimeout(resolve, 760));
+          forgetMuseCard(cid);
         }
       } catch (err) {
+        btn.removeAttribute('aria-pressed');
+        note.classList.add('error');
+        note.textContent = err.name === 'AbortError' ? '等待超时，请核对选择' : err.message || '未提交，请重试';
         museActEl.querySelectorAll('button').forEach(b => { b.disabled = false; });
-        if (typeof window.toast === 'function') window.toast('执行失败，请重试', 'error');
       } finally {
         if (to) clearTimeout(to);
         museActBusy = false;
+        inboxEtag = '';
+        triggerInboxPoll();
         renderMusePending();
       }
     };

@@ -6791,7 +6791,7 @@ def make_app(inbox=None, countdowns=None):
             return web.Response(status=304, headers={'ETag': etag})
         return web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag})
 
-    def _apply_common_headers(resp, origin):
+    def _apply_common_headers(resp, origin, request):
         if getattr(resp, 'prepared', False):
             return resp
         if origin is not None:
@@ -6799,6 +6799,8 @@ def make_app(inbox=None, countdowns=None):
             resp.headers['Vary'] = 'Origin'
             resp.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
             resp.headers['Access-Control-Allow-Headers'] = 'Content-Type, If-None-Match'
+            if request.path == '/api/home/muse/card/action':
+                resp.headers['Access-Control-Allow-Headers'] += ', X-TS-Room-Revision, X-TS-Room-Key'
             resp.headers['Access-Control-Expose-Headers'] = 'ETag'
             resp.headers['Access-Control-Max-Age'] = '600'
         resp.headers.setdefault('Cache-Control', 'no-store')
@@ -6830,9 +6832,9 @@ def make_app(inbox=None, countdowns=None):
             resp = await handler(request)
         except web.HTTPException as exc:
             if exc.status != 403:
-                _apply_common_headers(exc, origin)
+                _apply_common_headers(exc, origin, request)
             raise
-        return _apply_common_headers(resp, origin)
+        return _apply_common_headers(resp, origin, request)
 
     app = web.Application(client_max_size=2100 * 1024, middlewares=[guard])
 
@@ -8728,38 +8730,47 @@ def make_app(inbox=None, countdowns=None):
             return err
         return await _muse_fwd_post(request, '/api/muse/card/action', body, 30.0)
 
-    _muse_card_memo = {'sig': None, 'items': []}
+    _muse_card_memo = (None, [])
 
     def _muse_card_items():
+        nonlocal _muse_card_memo
         if not _plg_on('muse'):
             return []
         try:
             inb_env = (os.environ.get('THINKSMART_MUSE_INBOX') or '').strip()
-            p = Path(inb_env) if inb_env else Path('/var/lib/thinksmart-muse/inbox.json')
-            p = _rooms.inbox(p)
+            p = _rooms.inbox(Path(inb_env or '/var/lib/thinksmart-muse/inbox.json'))
             if p.parent.is_symlink() or p.is_symlink() or not p.is_file():
-                _muse_card_memo['sig'] = None
-                _muse_card_memo['items'] = []
                 return []
             st = p.lstat()
             sig = (p, st.st_ino, st.st_mtime_ns, st.st_size)
-            if _muse_card_memo['sig'] != sig:
+            # Snapshot both together. The preview and inbox workers can overlap.
+            cached, rows = _muse_card_memo
+            if sig != cached:
                 raw = json.loads(p.read_text(encoding='utf-8'))
-                items = raw.get('items') if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
-                _muse_card_memo['sig'] = sig
-                _muse_card_memo['items'] = items if isinstance(items, list) else []
-            return _muse_card_memo['items']
+                rows = raw.get('items') if isinstance(raw, dict) else raw
+                rows = rows if isinstance(rows, list) else []
+                _muse_card_memo = sig, rows
+            return rows
         except (ValueError, OSError):
             return []
 
     def _pending_muse_cards():
+        with _rooms.pin() as route:
+            cards = _pending_in_room()
+            if cards and not _rooms.live():
+                return []
+            for row in cards:
+                row.update(room_revision=route.revision, room_key=route.scope)
+            return cards
+
+    def _pending_in_room():
         result = []
         now_s = int(time.time())
         for it in reversed(_muse_card_items()):
             if not isinstance(it, dict) or it.get('role') != 'muse':
                 continue
             card = it.get('card')
-            if not isinstance(card, dict) or card.get('action_taken'):
+            if not isinstance(card, dict) or card.get('action_taken') or card.get('replaced'):
                 continue
             # Only a card explicitly approved while the display was lit can
             # appear during DND. Old silent cards stay in the inbox.
@@ -8824,7 +8835,7 @@ def make_app(inbox=None, countdowns=None):
         tw = await _tutor_wake_token_async()
         cards = await asyncio.to_thread(_pending_muse_cards)
         mc = cards[0] if cards else None
-        mc_sig = tuple((c['id'], c['at']) for c in cards)
+        mc_sig = tuple((c['id'], c['at'], c['room_revision'], c['room_key']) for c in cards)
         return _memo_resp(request, inbox_memo, (inbox.version, cd_seq, cd_fresh, cd_cseq, cd_cfresh, ph_seq, ph_act, ph_fresh, ph_alb, ph_rev, tw, mc_sig),
                           lambda: (lambda u: {'count': len(u), 'unread': u[:5], 'cd_open_seq': cd_seq, 'cd_open_fresh': cd_fresh, 'cd_close_seq': cd_cseq, 'cd_close_fresh': cd_cfresh, 'photo_cmd_seq': ph_seq, 'photo_cmd_action': ph_act, 'photo_cmd_fresh': ph_fresh, 'photo_cmd_album': ph_alb, 'photo_rev': ph_rev, 'tutor_wake': tw, 'muse_pending_card': mc, 'muse_pending_cards': cards})(inbox.unread()), 4)
 

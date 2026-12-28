@@ -947,6 +947,18 @@ def sanitize_card(raw: object) -> dict[str, object] | None:
         # A phone poll is a reply, never a shortcut for device maintenance.
         for action in actions:
             action.pop('ops', None)
+    # Replacement is opt-in for a quiz, never inferred from labels or the title.
+    group = raw.get('question_group')
+    if (isinstance(group, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,48}', group)
+            and actions and not attachment and not urgent
+            and all(not (a.get('ops') or a.get('dismiss_only') or a['id'].startswith('mi_')
+                         or a['style'] == 'danger') for a in actions)):
+        out['question_group'] = group
+        if raw.get('replaced') is True:
+            out['replaced'] = True
+    key = raw.get('call_key')
+    if actions and isinstance(key, str) and re.fullmatch(r'[a-f0-9]{24}', key):
+        out['call_key'] = key
     if isinstance(raw.get('action_taken'), dict):
         at_id = str(raw['action_taken'].get('id') or '').strip()[:32]
         at_lbl = str(raw['action_taken'].get('label') or '').strip()[:24]

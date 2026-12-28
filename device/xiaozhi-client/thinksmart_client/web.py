@@ -1602,6 +1602,7 @@ def make_app(client: Client, display_ctl=None):
             client,
             str(body.get('card_id') or ''),
             str(body.get('action_id') or ''),
+            admin=request.headers.get('X-TS-Card-Source') == 'admin',
             get_policy=lambda: _muse_policy if _muse_policy is not None else muse_api._muse_policy(),
         )
         return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})

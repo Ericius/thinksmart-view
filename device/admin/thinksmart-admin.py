@@ -12734,6 +12734,33 @@ async def _admin_muse_inbox_clear(self, request):
     return jok(**snap)
 
 
+async def _admin_muse_card_action(self, request):
+    _require_muse_plugin()
+    body = await json_body(request, 1024)
+    revision = request.headers.get('X-TS-Room-Revision')
+    key = request.headers.get('X-TS-Room-Key')
+    with _rooms.pin() as route:
+        if route.problem or not key or not route.matches_ui(revision, key):
+            raise ApiError(_rooms.CHANGED, 409)
+        if (not isinstance(body, dict) or set(body) != {'card_id', 'action_id'}
+                or not all(isinstance(v, str) and 0 < len(v) <= 32 for v in body.values())):
+            raise ApiError('请选择有效的卡片按钮', 400)
+        try:
+            async with self.sess.post(
+                CLIENT_API + '/api/muse/card/action', json=body,
+                headers={'Origin': CLIENT_API, 'X-TS-Internal': '1', 'X-TS-Card-Source': 'admin',
+                         'X-TS-Room-Revision': revision, 'X-TS-Room-Key': key},
+                timeout=aiohttp.ClientTimeout(total=10.0),
+            ) as resp:
+                result = await resp.json(content_type=None)
+                status = resp.status
+        except (aiohttp.ClientError, ValueError, asyncio.TimeoutError):
+            raise ApiError('暂时无法确认选择，请刷新收件箱', 503)
+        if not _rooms.live():
+            raise ApiError(_rooms.CHANGED, 409)
+        return web.json_response(result, status=status, headers={'Cache-Control': 'no-store'})
+
+
 async def _admin_muse_room(self, request):
     _require_muse_plugin()
     body = await json_body(request, 2048)
@@ -13217,6 +13244,7 @@ Admin.muse_config = _admin_muse_config
 Admin.muse_family = _admin_muse_family
 Admin.muse_storage = _admin_muse_storage
 Admin.muse_inbox_clear = _admin_muse_inbox_clear
+Admin.muse_card_action = _admin_muse_card_action
 Admin.muse_room = _admin_muse_room
 Admin.muse_test = _admin_muse_test
 Admin.muse_proactive_test = _admin_muse_proactive_test
@@ -13413,6 +13441,7 @@ def make_app(admin: Admin) -> web.Application:
     r.add_get('/admin/api/muse/storage', admin.muse_storage)
     r.add_post('/admin/api/muse/storage', admin.muse_storage)
     r.add_post('/admin/api/muse/inbox/clear', admin.muse_inbox_clear)
+    r.add_post('/admin/api/muse/card/action', admin.muse_card_action)
     r.add_post('/admin/api/muse/room', admin.muse_room)
     r.add_post('/admin/api/muse/test', admin.muse_test)
     r.add_post('/admin/api/muse/proactive/test', admin.muse_proactive_test)

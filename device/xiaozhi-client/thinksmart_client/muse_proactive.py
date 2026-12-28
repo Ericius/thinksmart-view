@@ -288,9 +288,11 @@ class MuseProactiveReporter:
             self._save_sent()
 
     @muse_api.rooms.pinned
-    async def push_or_keep(self, text: str, *, category: str, source: str = 'device', later: str = '') -> bool:
+    async def push_or_keep(self, text: str, *, category: str, source: str = 'device', later: str = '',
+                           card_summary: str = '', card_reply=None) -> bool:
         """Report something that happens only once. What Muse cannot take now is sent when it is back."""
-        st, out = await muse_api.push_report(self.client, text, category=category, source=source)
+        extra = {'card_summary': card_summary, 'card_reply': card_reply} if card_summary else {}
+        st, out = await muse_api.push_report(self.client, text, category=category, source=source, **extra)
         if st == 200:
             return True
         if st in (502, 503, 504) or (st == 409 and not (out or {}).get('disabled')):

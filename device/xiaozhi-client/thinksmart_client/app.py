@@ -846,13 +846,15 @@ class Client:
         self.events.publish('state', self.status())
 
     def status(self):
+        muse_call = self._muse_call_active()
         return {'state': self.state, 'connected': self.hub.connected, 'uploading': self.uploading,
                 'recognising': self.recognising or self.awaiting_text,
                 'wake_busy': (bool(getattr(self, '_verifying_wake', 0))
                               or time.monotonic() < getattr(self, '_wake_test_until', 0.0)),
                 'active_route': str(getattr(self, '_active_route', 'default') or 'default'),
-                'muse_call': self._muse_call_active(),
-                'muse_call_muted': bool(getattr(getattr(self, 'muse_voice', None), '_muted', False)) if self._muse_call_active() else False,
+                'muse_call': muse_call,
+                'muse_card_key': getattr(self.muse_voice, 'card_key', '') if muse_call else '',
+                'muse_call_muted': bool(getattr(getattr(self, 'muse_voice', None), '_muted', False)) if muse_call else False,
                 'wake_silent': bool(getattr(self, '_silent_verifying', False)),
                 'mic': self.keys.mic_on,
                 'brightness': self.brightness(), 'screen_off': self.screen_off,

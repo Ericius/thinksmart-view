@@ -2452,6 +2452,10 @@ html.tskb-open #mrLayer { bottom:var(--tskb-height,316px); padding:8px }
 .ms-cact-btn.danger { background: #c9473a; color: #fff; }
 .ms-cact-btn:disabled { opacity: .55; }
 .ms-card-done { margin-top: 8px; padding: 8px 14px; border-radius: 12px; background: var(--ctl); color: var(--t2); font-size: 16px; line-height: 22px; display: inline-flex; align-items: center; gap: 6px; }
+.ms-cact-btn[aria-pressed=true] { opacity: 1; box-shadow: inset 0 0 0 2px currentColor; }
+.ms-cact-btn[aria-pressed=true]::before { content: "✓ "; }
+.ms-cact-btn { max-width: 100%; height: auto; min-height: 48px; padding-block: 8px; overflow-wrap: anywhere; }
+.ms-card-done { overflow-wrap: anywhere; }
 .ms-card-done.err { color: #e26d5c; }
 .ms-replay { position: relative; height: 36px; padding: 0 12px 0 10px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 15px; line-height: 20px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .ms-replay::before { content: ""; position: absolute; left: -6px; right: -6px; top: -8px; bottom: -8px; }
@@ -11256,7 +11260,7 @@ function collapseMuseInbox(inbox) {
   });
 }
 
-const museBusyCards = new Set();
+const museBusyCards = new Map();
 
 function renderMuseListItemHtml(it, vIdx, stMap) {
   const isUser = it.role === 'user';
@@ -11294,15 +11298,18 @@ function renderMuseListItemHtml(it, vIdx, stMap) {
       ? `<div class="ms-card-kpi">${card.metric ? `<span class="ms-card-metric">${esc(card.metric)}</span>` : ''}${card.delta ? `<span class="ms-card-delta">${esc(card.delta)}</span>` : ''}</div>`
       : '';
     let cActsHtml = '';
-    if (card.action_taken && typeof card.action_taken === 'object') {
+    if (card.replaced) {
+      cActsHtml = '<div class="ms-card-done">已换成下一题</div>';
+    } else if (card.action_taken && typeof card.action_taken === 'object') {
       const at = card.action_taken;
       const okCls = at.ok === false ? ' err' : '';
-      cActsHtml = `<div class="ms-card-done${okCls}">${at.ok === false ? '✕' : '✓'} ${esc(at.label || '已处理')}${at.message ? ' · ' + esc(at.message) : ''}</div>`;
+      const note = at.message && !at.message.startsWith('已点击「') ? ' · ' + esc(at.message) : '';
+      cActsHtml = `<div class="ms-card-done${okCls}" role="status">${at.ok === false ? '✕' : '✓ 已选择'} ${esc(at.label || '已处理')}${note}</div>`;
     } else if (Array.isArray(card.actions) && card.actions.length && it.id) {
-      const cardBusy = museBusyCards.has(String(it.id));
+      const cardBusy = museBusyCards.get(String(it.id));
       cActsHtml = `<div class="ms-card-acts">` + card.actions.map(a => {
         const stCls = a.style === 'primary' ? ' primary' : (a.style === 'danger' ? ' danger' : '');
-        return `<button class="ms-cact-btn${stCls}" type="button" data-muse-card-act="${esc(a.id || '')}" data-muse-card-id="${esc(it.id)}"${cardBusy ? ' disabled' : ''}>${esc(a.label || a.id || '确认')}</button>`;
+        return `<button class="ms-cact-btn${stCls}" type="button" data-muse-card-act="${esc(a.id || '')}" data-muse-card-id="${esc(it.id)}"${cardBusy ? ' disabled' : ''} aria-pressed="${cardBusy === a.id}">${esc(a.label || a.id || '确认')}</button>`;
       }).join('') + `</div>`;
     }
     contentHtml = `<div class="ms-card-wrap"><div class="ms-card-main"><div class="ms-card-ttl">${esc(card.title || 'Muse 情报卡片')}</div>${kpiHtml}<div class="ms-txt">${fmtMuseText(bodyTxt)}</div>${museCardFile(card.attachment)}${cActsHtml}</div>${qrThumbHtml}</div>`;
@@ -11849,6 +11856,7 @@ function renderRoomControl(data) {
   setText($('mrOpen').firstElementChild, label);
   const draftKey = room.draft_key || room.mode;
   if (room.revision !== roomRevision || draftKey !== roomDraftKey) {
+    museBusyCards.clear();
     const inp = $('museTextInp');
     if (roomRevision) {
       endRemoteEdit();
@@ -12135,20 +12143,26 @@ $('museList').onclick = async e => {
     const cid = cactBtn.dataset.museCardId || '';
     const aid = cactBtn.dataset.museCardAct || '';
     if (window.openMuseReceipt?.(aid)) return;
-    const wrap = cactBtn.closest('.ms-card-acts');
-    const btns = wrap ? Array.from(wrap.querySelectorAll('button')) : [cactBtn];
-    btns.forEach(b => { b.disabled = true; });
-    if (cid) museBusyCards.add(String(cid));
+    if (!cid || !aid || museBusyCards.has(cid)) return;
+    const key = roomDraftKey, revision = roomRevision;
+    const label = cactBtn.textContent;
+    museBusyCards.set(cid, aid);
+    renderMuseStatus();
     try {
       const r = await museApi('/api/home/muse/card/action', { card_id: cid, action_id: aid }, 32000);
-      toast((r && r.message) || '已执行');
-      await loadMuseStatus(true, false);
+      if (!r.ok) throw new Error(r.error || '未提交，请重试');
+      if (key !== roomDraftKey || revision !== roomRevision) return;
+      const row = museData?.inbox?.find(x => x.id === cid);
+      if (row?.card) row.card.action_taken = r.action_taken || {label};
     } catch (err) {
-      btns.forEach(b => { b.disabled = false; });
-      if (!handleMuseDisabledErr(err)) toast(err.message || '执行失败', 'error');
-      loadMuseStatus(true, false);
+      if (key === roomDraftKey && revision === roomRevision && !handleMuseDisabledErr(err))
+        toast(err.message || '未提交，请重试', 'error');
     } finally {
-      if (cid) museBusyCards.delete(String(cid));
+      if (key === roomDraftKey && revision === roomRevision) {
+        museBusyCards.delete(cid);
+        if (mpMuseOpen()) renderMuseStatus();
+        void loadMuseStatus(true, false);
+      }
     }
     return;
   }

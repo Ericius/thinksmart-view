@@ -53,6 +53,10 @@
       "type": "array",
       "description": "One to three choices [{id, label, style: primary|secondary|danger, reply}]. Send back the choice unless dismiss_only=true. Only legacy device cards without popup or attachment can include ops."
     },
+    "question_group": {
+      "type": "string",
+      "description": "For consecutive quiz questions only. Reuse one unique ASCII key (1-48 letters/digits/._-) for the round. A new question replaces only that round's unanswered question on this screen. Omit for unrelated polls, reminders and files."
+    },
     "popup": {
       "type": "boolean",
       "description": "Show as a capsule and expandable card even without choices. Defaults to silent speech for popup or attachment. Body supports Markdown."

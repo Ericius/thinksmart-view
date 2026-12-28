@@ -15,7 +15,8 @@ async function check(browser, admin=false) {
     window.EventSource=class extends EventTarget {close(){}};
     window.WebSocket=class extends EventTarget {close(){} send(){}};
   });
-  const status=()=>({ok:true,plugin_enabled:true,paired:true,installed:true,connected:true,room,inbox:[],voice_call:{active:false},voice_state:'idle'});
+  let inbox=[], taps=0;
+  const status=()=>({ok:true,plugin_enabled:true,paired:true,installed:true,connected:true,room,inbox,voice_call:{active:false},voice_state:'idle'});
   await page.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url()),p=url.pathname;
     if(url.hostname!=='127.0.0.1')return route.abort();
@@ -30,6 +31,15 @@ async function check(browser, admin=false) {
     if(/^[\w.-]+\.(html|js|css|json|svg|png|jpg|ttf|webp)$/.test(file)&&fs.existsSync(local))return route.fulfill({path:local});
     if(p==='/api/home/state')return json(state);
     if(p.endsWith('/muse/status'))return json(status());
+    if(p.endsWith('/muse/card/action')){
+      taps++;
+      assert.equal(req.headers()['x-ts-room-revision'],room.revision);
+      assert.equal(req.headers()['x-ts-room-key'],room.draft_key);
+      assert.deepEqual(req.postDataJSON(),{card_id:inbox[0].id,action_id:'b'});
+      await new Promise(r=>setTimeout(r,160));
+      inbox[0].card.action_taken={id:'b',label:'乙',ok:true};
+      return json({ok:true,action_taken:inbox[0].card.action_taken});
+    }
     if(p.endsWith('/muse/room')){
       const data=req.postDataJSON();
       assert.equal(data.revision,room.revision);
@@ -62,6 +72,22 @@ async function check(browser, admin=false) {
       for(const [width,height] of (admin?[[1100,850],[390,844]]:[[1280,800],[800,1280]])){
         await page.setViewportSize({width,height});
         if(!admin) await page.evaluate(()=>{ $('museTextInp').value = '主会话草稿'; });
+        const prev=taps;
+        inbox=[{id:'quiz-'+width+'-'+theme,at:Math.floor(Date.now()/1000),role:'muse',status:'card',
+          text:'随堂练习',card:{title:'随堂练习',body:'请选择正确答案。',actions:[{id:'a',label:'甲'},{id:'b',label:'乙'},{id:'c',label:'丙'}]}}];
+        if(admin) await page.evaluate(s=>{renderMuse(s,true);switchMuseSub('inbox');},status());
+        else await page.evaluate(s=>{museData=s;renderMuseStatus(true);},status());
+        const choice=page.locator(admin?'#museInboxList [data-choice=b]':'#museList [data-muse-card-act=b]');
+        await choice.waitFor();
+        await choice.scrollIntoViewIfNeeded();
+        const box=await choice.boundingBox();
+        assert(box.x>=0 && box.y>=0 && box.x+box.width<=width+1 && box.y+box.height<=height+1,JSON.stringify(box));
+        await capture('choices-'+theme+width);
+        await choice.evaluate(b=>{b.click();b.click();});
+        await page.locator(admin?'#museInboxList .muse-choice-note':'#museList .ms-card-done').filter({hasText:'已选择 乙'}).waitFor();
+        assert.equal(taps,prev+1);
+        if(admin)await page.evaluate(()=>switchMuseSub('overview'));
+        inbox=[];
         await open();
         await page.tap('[data-place="device"]');
         const btn=page.locator('.mr-primary');

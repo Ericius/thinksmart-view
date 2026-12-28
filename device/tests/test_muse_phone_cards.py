@@ -56,6 +56,8 @@ class PhoneCards(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.multiple(self.api.rooms, STATE=self.root/'private/room.json',
+                                              OWNER=self.root/'owner'))
         self.inbox = self.root / 'inbox.json'
         self.enterContext(mock.patch.dict(os.environ, THINKSMART_MUSE_INBOX=str(self.inbox),
                                           THINKSMART_CLIENT_HTTP='', HOME=str(self.root),
@@ -327,9 +329,66 @@ class PhoneCards(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(bool(d.get('already_handled')) for _, d in results), 1)
         await asyncio.gather(*self.tasks)
         report, = self.requests
+        for text in (data['id'], '野餐', '周日', 'yes', '去'):
+            self.assertIn(text, report['message'])
         self.assertIn('我去野餐', report['message'])
         self.assertEqual(self.api.read_inbox()[-1]['text'], '我去野餐')
         self.assertEqual(await self.pending(), [])
+
+    async def test_question_group_is_explicit_and_atomic(self):
+        quiz = dict(popup=True, actions=[dict(id='q', label='选项甲')])
+        async def question(**kw):
+            rc, result = await self.send(**{**quiz, **kw})
+            self.assertEqual(rc, 0, result)
+            return result['id']
+
+        other = await question(question_group='other')
+        poll = await question()
+        task = await question(question_group='lesson', actions=[dict(id='later', label='稍后', dismiss_only=True)])
+        first = await question(question_group='lesson')
+        ids = await asyncio.gather(*(question(question_group='lesson') for _ in range(3)))
+        pending = await self.pending()
+        self.assertEqual(len(pending), 4)
+        self.assertEqual({x['id'] for x in pending[1:]}, {other, poll, task})
+        self.assertIn(pending[0]['id'], ids)
+        self.assertTrue(self.api.find_inbox_card(first)['card']['replaced'])
+        self.assertNotIn('action_taken', self.api.find_inbox_card(first)['card'])
+        self.assertEqual((await self.handlers.execute_card_action(self.client, first, 'q'))[0], 409)
+        self.assertTrue(all(x['room_key'] == self.api.rooms.current().scope for x in pending))
+        self.assertEqual((await self.send(question_group='bad group', **quiz))[0], 1)
+        self.assertFalse(self.requests)
+        self.assertFalse(self.tasks)
+
+    async def test_admin_and_device_race_and_local_only(self):
+        _, x = await self.send(popup=True, actions=[dict(id='a', label='甲'), dict(id='b', label='乙')])
+        tap = self.handlers.execute_card_action
+        results = await asyncio.gather(tap(self.client, x['id'], 'b', admin=True), tap(self.client, x['id'], 'a'))
+        await asyncio.gather(*self.tasks)
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(sum(bool(reply.get('already_handled')) for _, reply in results), 1)
+        self.assertEqual(len({reply['action_taken']['id'] for _, reply in results}), 1)
+        _, local = await self.send(speak=False, actions=[dict(id='ops', label='同步', ops={'kind':'photo_sync'})])
+        self.assertEqual((await tap(self.client, local['id'], 'ops', admin=True))[0], 403)
+        self.assertNotIn('action_taken', self.api.find_inbox_card(local['id'])['card'])
+        pre = await self.ui.options('/api/home/muse/card/action',
+            headers={'Host':'127.0.0.1:8095', 'Origin':'http://127.0.0.1:8090'})
+        self.assertIn('X-TS-Room-Key', pre.headers['Access-Control-Allow-Headers'])
+        self.assertLess(pre.status, 300)
+
+    async def test_silent_and_attachment_not_replaced_and_no_forged_call(self):
+        actions = [dict(id='q',label='答题')]
+        first = (await self.send(popup=True, question_group='quiz', actions=actions))[1]['id']
+        self.dnd.return_value = {'silent': True}
+        quiet = (await self.send(popup=True, question_group='quiz', actions=actions))[1]['id']
+        self.assertNotIn('replaced', self.api.find_inbox_card(first)['card'])
+        self.dnd.return_value = {'silent': False}
+        await self.store(action='write', path='notes.txt', content='试题')
+        attachment = (await self.send(attachment='notes.txt', question_group='quiz', actions=actions))[1]['id']
+        await self.send(popup=True, question_group='quiz', actions=actions)
+        for key in (quiet,attachment):
+            self.assertNotIn('replaced',self.api.find_inbox_card(key)['card'])
+        self.assertTrue(self.api.find_inbox_card(first)['card']['replaced'])
+        self.assertNotIn('question_group', self.api.find_inbox_card(attachment)['card'])
 
     async def test_files_and_quiet_hours(self):
         await self.store(action='write', path='课表.md', content='美术课\n'+'纸'*800)

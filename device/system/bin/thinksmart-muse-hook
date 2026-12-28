@@ -425,6 +425,11 @@ def _cmd_card(params: dict) -> tuple[int, dict]:
             if not isinstance(params[bk], bool):
                 return 1, {"ok": False, "error": f"{bk} must be a boolean"}
             payload[bk] = params[bk]
+    if "question_group" in params:
+        group = params["question_group"]
+        if not isinstance(group, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,48}", group):
+            return 1, {"ok": False, "error": "invalid question_group"}
+        payload["question_group"] = group
     if params.get("actions") is not None:
         if not isinstance(params["actions"], list):
             return 1, {"ok": False, "error": "actions must be an array of button objects"}

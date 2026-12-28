@@ -12,7 +12,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 import uuid
 
 device = Path(__file__).resolve().parents[1]
@@ -167,6 +167,42 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
         rooms.save(side, enabled=False)
         self.assertEqual(api.read_inbox()[0]['text'], '保留')
         self.assertTrue(original.exists())
+
+    async def test_admin_card_route_and_stale_room(self):
+        spec = importlib.util.spec_from_file_location('card_admin', device/'admin/thinksmart-admin.py')
+        admin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(admin)
+        admin._require_muse_plugin = lambda: None
+        selection = {'card_id': 'test-id', 'action_id': 'B'}
+        admin.json_body = AsyncMock(return_value=selection)
+        session = MagicMock()
+        server = SimpleNamespace(sess=session)
+        session.post.return_value.__aenter__.return_value = SimpleNamespace(
+            status=200, json=AsyncMock(return_value={'ok': True}))
+        side = await self.create()
+        headers = {'X-TS-Room-Revision': side.revision, 'X-TS-Room-Key': side.scope}
+        async def tap(h):
+            return await admin._admin_muse_card_action(server, SimpleNamespace(headers=h))
+        for wrong in ({}, headers | {'X-TS-Room-Key': '0' * 32}):
+            with self.assertRaises(admin.ApiError) as err:
+                await tap(wrong)
+            self.assertEqual(err.exception.status, 409)
+        admin.json_body.return_value = selection | {'session_id': side.reports}
+        with self.assertRaises(admin.ApiError) as err:
+            await tap(headers)
+        self.assertEqual(err.exception.status, 400)
+        session.post.assert_not_called()
+        admin.json_body.return_value = selection
+        self.assertEqual((await tap(headers)).status, 200)
+        args = session.post.call_args.kwargs
+        self.assertEqual(args['json'], selection)
+        for k, value in (headers | {'X-TS-Card-Source': 'admin'}).items():
+            self.assertEqual(args['headers'][k], value)
+        rooms.save(side, enabled=False)
+        with self.assertRaises(admin.ApiError) as err:
+            await tap(headers)
+        self.assertEqual(err.exception.status, 409)
+        session.post.assert_called_once()
 
     async def test_pending_check_retry_and_no_automatic_send(self):
         self.send.side_effect = TimeoutError()

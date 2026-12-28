@@ -29,7 +29,7 @@ import weakref
 import aiohttp
 from aiohttp import web
 
-from . import bridge as _bridge, muse_api, muse_proactive
+from . import bridge as _bridge, muse_api, muse_proactive, muse_card_reply
 
 for _sys_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[2] / 'system' / 'bin')):
     if os.path.isdir(_sys_dir) and _sys_dir not in sys.path:
@@ -1676,6 +1676,12 @@ def register_hook_routes(
             return web.json_response({'ok': False, 'error': '情报卡片内容无效'}, status=400)
         # Receipt and preview IDs are assigned locally, never supplied by the sender.
         card.pop('action_taken', None)
+        card.pop('replaced', None)
+        card.pop('call_key', None)
+        if card.get('actions') and not any(a.get('ops') or a.get('dismiss_only') for a in card['actions']):
+            key = muse_card_reply.call_key(client)
+            if key:
+                card['call_key'] = key
         if 'attachment' in body:
             err_resp = _require_perm('storage_read')
             if err_resp is not None:
@@ -1716,11 +1722,17 @@ def register_hook_routes(
         display_text = '\n'.join(p for p in line_parts if p)
 
         saved = await _log_inbox(display_text, 'card', silent=is_silent, urgent=urgent, card=card)
-        if popup and not saved:
+        if interactive and not saved:
             return web.json_response({'ok': False, 'error': '卡片未保存，请检查本机空间'}, status=503)
         same_room = muse_api.rooms.live()
         if not same_room:
             is_silent = True
+        if same_room and saved and card.get('question_group') and not is_silent:
+            voice = getattr(client, 'muse_voice', None)
+            pending = getattr(voice, '_card_reply', None)
+            if (pending and pending.group == card['question_group']
+                    and pending.key == card.get('call_key')):
+                muse_card_reply.cancel(voice)
         show_popup = bool(saved and interactive and same_room and (not is_silent or card.get('silent_popup')))
         if show_popup:
             with contextlib.suppress(Exception):
@@ -1731,7 +1743,7 @@ def register_hook_routes(
                 with contextlib.suppress(Exception):
                     scr.poke('muse')
         spoken = False
-        if speak and not is_silent:
+        if speak and not is_silent and not card.get('call_key'):
             tts_parts = [str(card.get('title') or '').strip()]
             if metric:
                 tts_parts.append(metric + (f'，{delta}' if delta else ''))
@@ -4727,6 +4739,7 @@ async def execute_card_action(
     *,
     get_policy: Callable | None = None,
     inbox_path: Path | None = None,
+    admin: bool = False,
 ) -> tuple[int, dict[str, object]]:
     """Handle touchscreen tap on an interactive Muse intel card button (bound local ops + cloud callback)."""
     cid = str(card_id or '').strip()
@@ -4737,6 +4750,10 @@ async def execute_card_action(
         item = await asyncio.to_thread(muse_api.find_inbox_card, cid, inbox_path)
         if not item or not isinstance(item.get('card'), dict):
             return 404, {'ok': False, 'card_missing': True, 'error': '未找到对应的情报卡片'}
+        if muse_api.rooms.current().problem or not muse_api.rooms.live():
+            return 409, {'ok': False, 'error': muse_api.rooms.CHANGED, 'retryable': False}
+        if item['card'].get('replaced'):
+            return 409, {'ok': False, 'error': '题目已更新，请选择最新一道', 'retryable': False, 'replaced': True}
         card = item['card']
         if isinstance(card.get('action_taken'), dict):
             return 200, {'ok': True, 'already_handled': True, 'action_taken': card['action_taken'], 'message': '该卡片按钮已处理过'}
@@ -4745,6 +4762,8 @@ async def execute_card_action(
         if act is None:
             return 404, {'ok': False, 'card_missing': True, 'error': '未找到对应的卡片按钮'}
 
+        if admin and (act.get('ops') or act.get('style') == 'danger' or aid.startswith('mi_')):
+            return 403, {'ok': False, 'error': '请在设备上确认这项操作', 'retryable': False}
         if re.fullmatch(r'mi_(?:task|remind|save)_[0-9a-f]{16}',aid):
             return 409, {'ok': False, 'error': '请打开家庭助手的收件箱核对后操作'}
         label = str(act.get('label') or aid)
@@ -4838,22 +4857,31 @@ async def execute_card_action(
             }
 
         updated = await asyncio.to_thread(muse_api.mark_inbox_card_action, cid, aid, label, ok_exec, exec_msg, inbox_path)
-        action_taken = (updated or {}).get('card', {}).get('action_taken') or {'id': aid, 'label': label, 'ok': ok_exec, 'at': int(time.time()), 'message': exec_msg}
+        if not updated:
+            if ops_spec:
+                return 409, {'ok': False, 'error': '操作已完成，记录未保存，请先核对结果', 'retryable': False}
+            return 503, {'ok': False, 'error': '选择未保存，请重试', 'retryable': True}
+        if updated['card'].get('replaced'):
+            return 409, {'ok': False, 'error': '题目已更新，请选择最新一道', 'retryable': False, 'replaced': True}
+        action_taken = updated['card']['action_taken']
 
         if not act.get('dismiss_only'):
-            reply_txt = str(act.get('reply') or '').strip()
-            if not reply_txt:
-                reply_txt = f'用户已在大屏情报卡片「{card.get("title", "")}」点击按钮「{label}」，结果：{exec_msg}'
-            elif isinstance(ops_spec, dict) and ops_spec.get('kind'):
-                reply_txt = f'{reply_txt}（本机已执行：{exec_msg}）'
+            text, summary = muse_card_reply.describe(cid, card, act, exec_msg)
 
             async def _relay_to_muse():
+                if not muse_api.rooms.live():
+                    return
                 reporter = getattr(client, '_muse_proactive', None)
-                with contextlib.suppress(Exception):
+                answer = await muse_card_reply.Answer.prepare(client, card)
+                options = dict(category='card_action', source='screen', card_summary=summary, card_reply=answer)
+                try:
                     if isinstance(reporter, muse_proactive.MuseProactiveReporter):
-                        await reporter.push_or_keep(reply_txt[:360], category='card_action', source='screen')
+                        await reporter.push_or_keep(text, **options)
                     else:
-                        await muse_api.push_report(client, reply_txt[:360], category='card_action', source='screen')
+                        await muse_api.push_report(client, text, **options)
+                finally:
+                    if answer is not None:
+                        answer.acknowledge(None)
 
             with contextlib.suppress(RuntimeError):
                 muse_api.track_bg_task(_relay_to_muse())

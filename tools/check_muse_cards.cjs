@@ -35,7 +35,7 @@ async function check(browser) {
     const file = p.split('/').pop() || 'index.html';
     const base = url.port === '8090' ? path.join(device, 'xiaozhi-client/web/v2') : home;
     const local = path.join(base, p.startsWith('/wx/') ? 'wx' : '', file);
-    const reply = json => route.fulfill({ json, headers:{'Access-Control-Allow-Origin':'http://127.0.0.1:8090','Access-Control-Allow-Headers':'Content-Type, If-None-Match','Access-Control-Allow-Methods':'GET, POST, OPTIONS'} });
+    const reply = json => route.fulfill({ json, headers:{'Access-Control-Allow-Origin':'http://127.0.0.1:8090','Access-Control-Allow-Headers':'Content-Type, If-None-Match, X-TS-Room-Revision, X-TS-Room-Key','Access-Control-Allow-Methods':'GET, POST, OPTIONS'} });
     if(req.method()==='OPTIONS') return reply({});
     if (/^[\w.-]+\.(html|js|css|svg|json|png|webp|jpg)$/.test(file) && fs.existsSync(local)) return route.fulfill({path:local});
     if(p==="/qrcode.js")return route.fulfill({path:path.join(device,"kiosk/web/qrcode.js")});
@@ -52,6 +52,14 @@ async function check(browser) {
       return reply({ok:true,pin:null});
     }
     if(p==='/api/home/muse/card/action'){
+      if (req.postDataJSON().card_id === 'call') {
+        assert.equal(req.headers()['x-ts-room-key'],'key-1');
+        assert.equal(req.headers()['x-ts-room-revision'],'rev-1');
+        if (req.postDataJSON().action_id === 'retry')
+          return route.fulfill({status:503,json:{ok:false,error:'选择未保存，请重试'},headers:{'Access-Control-Allow-Origin':'http://127.0.0.1:8090'}});
+        cards = [];
+        return reply({ok:true,already_handled:true,action_taken:{id:'retry',label:'原选项'}});
+      }
       requests.push(req.postDataJSON());
       cards=cards.filter(m=>m.id!==requests.at(-1).card_id);
       await new Promise(r=>setTimeout(r,120));return reply({ok:true});
@@ -96,7 +104,8 @@ async function check(browser) {
   await popup.locator('[data-tma-act="later"]').evaluate(b=>{b.click();b.click()});
   await page.waitForTimeout(350);
   assert.deepEqual(requests,[{card_id:'A',action_id:'later'}]);
-  await shown.waitFor();
+  assert.match(await popup.innerText(),/已选择「下午再去」/);
+  await shown.getByText('课表.md', {exact:true}).waitFor();
   assert.match(await popup.innerText(),/彩笔、剪刀/);
   await page.evaluate(()=>document.documentElement.classList.add('ts-light'));
   const homeFrame = page.frameLocator('#tsHomeLayer iframe');
@@ -162,6 +171,43 @@ async function check(browser) {
   assert.equal(requests.length,1);
   await homeFrame.locator('html').evaluate(()=>window.closeMusePage());
   await page.waitForTimeout(450);
+  const callKey = 'c'.repeat(24);
+  await page.evaluate(k => {
+    const view = (typeof ui !== 'undefined' && ui) || (window.__tsUi = {});
+    view.status={state:'listening',muse_call:true,muse_card_key:k};
+    document.body.dataset.state='listening';
+    document.getElementById('tsVoicePill').classList.add('show');
+  }, callKey);
+  await push([card('old', {...photo,call_key:'b'.repeat(24)})]);
+  assert(!await popup.isVisible());
+  const current = {...card('call', {title:'随堂练习',body:'请选择正确答案。', call_key:callKey,
+    actions:[{id:'retry',label:'重试项'},{id:'ok',label:'另一个答案'}]}),room_revision:'rev-1',room_key:'key-1'};
+  await push([current]);
+  await shown.waitFor();
+  for (const rotation of [0,90,270]) {
+    await page.evaluate(r=>{
+      document.documentElement.classList.toggle('ts-portrait',!!r);
+      document.documentElement.classList.toggle('ts-rot270',r===270);
+    },rotation);
+    await page.waitForTimeout(250);
+    const v=await page.locator('#tsVoicePill').boundingBox(), c=await shown.boundingBox();
+    assert(c.x>=-1 && c.y>=-1 && c.x+c.width<=1281 && c.y+c.height<=801);
+    if (v) assert(v.y+v.height<=c.y || v.x+v.width<=c.x || c.x+c.width<=v.x);
+    await snapshot('call'+rotation);
+  }
+  await page.evaluate(()=>document.documentElement.classList.remove('ts-portrait','ts-rot270'));
+  await popup.locator('[data-tma-act=retry]').tap();
+  await popup.getByText('选择未保存，请重试').waitFor();
+  assert(await popup.locator('[data-tma-act=retry]').isEnabled());
+  await popup.locator('[data-tma-act=ok]').tap();
+  await popup.getByText('✓ 已选择「原选项」').waitFor();
+  await popup.waitFor({state:'hidden'});
+  await page.evaluate(()=>{
+    const view = (typeof ui !== 'undefined' && ui) || window.__tsUi;
+    view.status={state:'idle',muse_call:false};
+    document.body.dataset.state='idle';
+    document.getElementById('tsVoicePill').classList.remove('show');
+  });
   await push([card('F',{title:'研学通知',body:'请携带雨衣。',popup:true,
     actions:[{id:'mi_task_0123456789abcdef',label:'加入任务',style:'primary',dismiss_only:true}]})]);
   await shown.waitFor();

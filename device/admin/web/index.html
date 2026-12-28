@@ -827,6 +827,11 @@ input.sw:disabled { opacity: .45; cursor: default; }
 .muse-msg-tag { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--line); color: var(--text); }
 .muse-msg-tag.urgent { background: var(--bad-soft, rgba(255, 107, 107, .16)); color: var(--bad-ink); }
 .muse-msg-tag.silent { background: var(--acc-soft); color: var(--acc-ink); }
+.muse-choices { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px }
+.muse-choices button { background:var(--surface-2); color:var(--text); border:1px solid var(--edge); border-radius:10px; min-height:42px; padding:8px 14px; font:inherit; font-weight:700; cursor:pointer; max-width:100%; overflow-wrap:anywhere }
+.muse-choices button[aria-pressed=true] { color:var(--accent); border-color:currentColor; opacity:1 }
+.muse-choices button[aria-pressed=true]::before { content:"✓ " }
+.muse-choice-note { margin-top:8px; font-weight:700; line-height:1.6; color:var(--text); overflow-wrap:anywhere }
 .muse-msg-card { padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--edge); margin-bottom: 6px; }
 .muse-msg-kpi { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
 .muse-msg-kpi strong { font-size: 18px; color: var(--acc-ink); }
@@ -13479,6 +13484,53 @@ function renderMuse(j, silent) {
 let _museInboxItems = [];
 let _museInboxPluginOff = false;
 let _museInboxFilter = 'all';
+const musePendingChoices = new Map();
+function museChoiceKey(id, room = _museData?.room) {
+  return [room?.draft_key, room?.revision, id].join('/');
+}
+function museChoices(it, c) {
+  const done = c.action_taken;
+  if (c.replaced) return '<div class="muse-msg-tag">已换成下一题</div>';
+  if (done) {
+    const suffix = done.message && !done.message.startsWith('已点击「') ? ' · ' + esc(done.message) : '';
+    return `<div class="muse-choice-note" role="status">${done.ok === false ? '✕' : '✓ 已选择'} ${esc(done.label || '已处理')}${suffix}</div>`;
+  }
+  if (!Array.isArray(c.actions) || !c.actions.length || !it.id) return '';
+  if (c.actions.some(a => a.ops || a.style === 'danger' || /^mi_/.test(a.id)))
+    return '<div class="muse-msg-tag">请在设备上确认</div>';
+  const room = _museData?.room;
+  if (!room?.draft_key || room.problem || _museInboxPluginOff) return '';
+  const pending = musePendingChoices.get(museChoiceKey(it.id));
+  return '<div class="muse-choices">' + c.actions.map(a =>
+    `<button type="button" data-choice="${esc(a.id)}" data-card="${esc(it.id)}" aria-pressed="${pending === a.id}"${pending ? ' disabled' : ''}>${esc(a.label)}</button>`
+  ).join('') + '</div>';
+}
+$('museInboxList')?.addEventListener('click', async e => {
+  const b = e.target.closest('button[data-choice]');
+  const room = _museData?.room;
+  if (!b || b.disabled || !room?.draft_key || room.problem) return;
+  const cid = b.dataset.card, aid = b.dataset.choice, key = museChoiceKey(cid);
+  if (musePendingChoices.has(key)) return;
+  musePendingChoices.set(key, aid);
+  renderMuseInbox();
+  try {
+    const j = await api('api/muse/card/action', {method:'POST', timeout:12000,
+      headers:{'X-TS-Room-Revision':room.revision,'X-TS-Room-Key':room.draft_key},
+      json:{card_id:cid,action_id:aid}});
+    if (!j?.ok) throw new Error(j?.error || '未提交，请重试');
+    if (key !== museChoiceKey(cid)) return;
+    const row = _museInboxItems.find(x => x.id === cid);
+    if (row?.card) row.card.action_taken = j.action_taken || {label:b.textContent};
+  } catch (err) {
+    if (key === museChoiceKey(cid)) toast(err.message || '未提交，请重试', 'error');
+  } finally {
+    musePendingChoices.delete(key);
+    if (key === museChoiceKey(cid)) {
+      renderMuseInbox();
+      if (cur === 'muse') void loadMuse(true);
+    }
+  }
+});
 function renderMuseInbox() {
   const listEl = $('museInboxList');
   if (!listEl) return;
@@ -13516,9 +13568,7 @@ function renderMuseInbox() {
       const att = (c.attachment && typeof c.attachment === 'object' && c.attachment.path)
         ? `<div class="muse-msg-tag">附件 · ${esc((c.attachment.location === 'nas' ? 'NAS / ' : '本机 / ') + c.attachment.path)}</div>`
         : '';
-      const act = (c.action_taken && typeof c.action_taken === 'object')
-        ? `<div class="muse-msg-tag">${c.action_taken.ok === false ? '✕' : '✓'} ${esc(c.action_taken.label || '已处理')}${c.action_taken.message ? ' · ' + esc(c.action_taken.message) : ''}</div>`
-        : '';
+      const act = museChoices(it, c);
       bodyHtml = `<div class="muse-msg-card"><b>${esc(c.title || '卡片')}</b>${kpi}<div class="muse-msg-txt">${esc(c.body || '')}</div>${att}${act}${lnk}</div>`;
     } else {
       const sw = _stripAdmMuseWidgets(it.text || '');
