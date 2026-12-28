@@ -226,6 +226,7 @@ class MuseVoiceManager:
         self._reason = ''
         self.card_key = ''
         self._card_reply = None
+        self._card_turn = 0
         self._call_gen = 0
 
         self._token = ''
@@ -701,7 +702,7 @@ class MuseVoiceManager:
                 return 409, {'ok': False, 'error': '当前不在 Muse 语音通话中', 'inactive': True}
             self._muted = bool(muted)
             if self._muted:
-                muse_card_reply.cancel(self)
+                self._new_card_turn()
                 if self._conv is not None:
                     self._conv.reset_uplink()
                 self._drain_mic_q()
@@ -710,8 +711,14 @@ class MuseVoiceManager:
                 c.events.publish('state', c.status())
             return 200, {'ok': True, 'muted': self._muted, 'voice_call': self.snapshot()}
 
-    async def barge_in(self) -> tuple[int, dict]:
+    def _new_card_turn(self):
+        # A new spoken turn supersedes feedback even if TTS hasn't returned
+        # or the tap is still being committed. No work on microphone blocks.
+        self._card_turn += 1
         muse_card_reply.cancel(self)
+
+    async def barge_in(self) -> tuple[int, dict]:
+        self._new_card_turn()
         async with self._get_op_lock():
             if not self.active:
                 return 409, {'ok': False, 'error': '当前不在 Muse 语音通话中', 'inactive': True}
@@ -976,6 +983,7 @@ class MuseVoiceManager:
                 self._error_at = time.monotonic()
                 self._reason = 'error'
         elif mtype == 'playback_flushed':
+            self._new_card_turn()
             self._barge_suppress_until = 0.0
             self._cancel_drain()
             if self._conv is not None:
@@ -1002,6 +1010,8 @@ class MuseVoiceManager:
             iid = str(msg.get('item_id') or '').strip()[:64]
             delta = msg.get('text')
             if isinstance(delta, str) and delta:
+                if not self._user_live_text or (iid and iid != self._active_user_item_id):
+                    self._new_card_turn()
                 if iid and self._active_user_item_id and iid != self._active_user_item_id:
                     self._user_live_text = ''
                 if iid:
@@ -1022,6 +1032,7 @@ class MuseVoiceManager:
                 self._user_live_text = ''
                 self._active_user_item_id = ''
             if txt and (not iid or self._committed_user_items.get(iid) != txt):
+                self._new_card_turn()
                 if iid:
                     self._committed_user_items[iid] = txt
                     while len(self._committed_user_items) > 256:

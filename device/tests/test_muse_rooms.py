@@ -307,6 +307,28 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((await request(r.wrap(dict(message='过时'))))['ok'])
             self.assertEqual(len(server.sends),1)
 
+    async def test_queued_card_choices_do_not_merge_or_follow_a_room_switch(self):
+        side = await self.create()
+        p = muse_proactive.MuseProactiveReporter(self.client)
+        self.send.side_effect = FileNotFoundError()
+        for name in ('card-aa', 'card-bb'):
+            self.assertFalse(await p.push_or_keep(name, category='card_action', source='screen',
+                                                  card_summary='选择 ' + name))
+        p = muse_proactive.MuseProactiveReporter(self.client)  # also exercise durable replay
+        main = rooms.save(side, enabled=False)
+        self.send.reset_mock()
+        self.send.side_effect = self.reply
+        self.assertEqual(await p.flush_late(), 0)
+        self.send.assert_not_called()
+        rooms.save(main, enabled=True)
+        self.assertEqual(await p.flush_late(), 2)
+        self.assertEqual(self.send.call_count, 2)
+        for call, name, other in zip(self.send.call_args_list, ('card-aa','card-bb'), ('card-bb','card-aa')):
+            req = call.args[1]['request']
+            self.assertEqual(req['session_id'], side.target)
+            self.assertIn(name, req['message'])
+            self.assertNotIn(other, req['message'])
+
     async def test_queues_are_durable_and_do_not_replay_ambiguous_results(self):
         r=await self.create()
         p=muse_proactive.MuseProactiveReporter(self.client)

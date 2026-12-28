@@ -971,13 +971,16 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     museActEl.setAttribute('role', 'dialog');
     museActEl.setAttribute('aria-label', 'Muse 操作确认');
     document.body.appendChild(museActEl);
-    let museActShownId = '', museActBusy = false;
+    let museActShownId = '', museActScope = '', museActBusy = null;
+    const cardScope = m => [m.room_key, m.room_revision, m.card?.call_key].join('/');
     const museActDismissed = new Set();
     hideMuseActCard = () => {
       clearTimeout(museExpandTimer);
       clearTimeout(museFoldTimer);
       clearTimeout(museExpireTimer);
       museActShownId = '';
+      museActScope = '';
+      museActBusy = null;
       museActEl.classList.remove('show', 'zoom');
     };
     const escHtml = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1074,19 +1077,22 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       const now = Date.now() / 1000;
       const call = cardCall();
       const pending = museCards.filter(m => m && m.id && m.card && !m.card.action_taken && !m.card.replaced &&
-        (!call || (m.card.call_key === call && call !== '-')) &&
+        (m.card.call_key || '') === call && call !== '-' &&
         (m.card.silent_popup === true || (!m.silent && !m.card.dnd_silent && !isSaverOn())) &&
         !museActDismissed.has(m.id) && (!m.at || now - m.at < 600) && (m.card.popup || m.card.actions?.length));
       if (museBlocked(call)) { hideMuseActCard(); return; }
-      if (museActBusy) return;
+      // A request from an earlier room, call or question must not own the next popup.
+      const visible = pending.find(m => m.id === museActShownId && cardScope(m) === museActScope);
+      if (visible && museActBusy) return;
       if (!pending.length) { hideMuseActCard(); return; }
       museActEl.classList.toggle('on-call', !!call);
       // Do not swap buttons under a finger when the next phone message arrives.
-      const mc = pending.find(m => m.id === museActShownId) || pending[0];
+      const mc = visible || pending[0];
       const count = pending.length > 1 ? `下一个 · ${pending.length}` : '';
-      if (museActShownId === mc.id) { museActEl.querySelector('.tma-count').textContent = count; return; }
+      if (visible) { museActEl.querySelector('.tma-count').textContent = count; return; }
       hideMuseActCard();
       museActShownId = mc.id;
+      museActScope = cardScope(mc);
       const c = mc.card, a = c.attachment, actions = Array.isArray(c.actions) ? c.actions.slice(0, 3) : [];
       const title = escHtml(c.title || 'Muse 提醒');
       const preview = /^[a-f0-9]{32}$/.test(a?.preview || '') ? a.preview : '';
@@ -1185,9 +1191,10 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
         window.__tsOpenHomePanel({openMuse:true, museReceipt:aid});
         return;
       }
-      const row = museCards.find(x => x.id === cid);
-      if (!row) return;
-      museActBusy = true;
+      const row = museCards.find(x => x.id === cid && cardScope(x) === museActScope);
+      if (!row || (row.card.call_key || '') !== cardCall()) { renderMusePending(); return; }
+      const request = {};
+      museActBusy = request;
       const note = museActEl.querySelector('.tma-note');
       const label = btn.textContent;
       const headers = { 'Content-Type': 'application/json' };
@@ -1207,6 +1214,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
           signal: ctrl ? ctrl.signal : undefined,
         });
         const j = await r.json();
+        if (museActBusy !== request) return;
         if (!r.ok || !j?.ok) {
           if (j?.replaced || j?.card_missing || (r.status === 409 && !j?.retryable)) {
             if (typeof window.toast === 'function') window.toast(j?.error || '请查看最新卡片', 'error');
@@ -1219,16 +1227,17 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
           museActEl.querySelector('.tma-acts')?.replaceChildren();
           note.textContent = '✓ 已选择「' + answer + '」';
           if (cid === museActShownId) await new Promise(resolve => setTimeout(resolve, 760));
-          forgetMuseCard(cid);
+          if (museActBusy === request) forgetMuseCard(cid);
         }
       } catch (err) {
+        if (museActBusy !== request) return;
         btn.removeAttribute('aria-pressed');
         note.classList.add('error');
         note.textContent = err.name === 'AbortError' ? '等待超时，请核对选择' : err.message || '未提交，请重试';
         museActEl.querySelectorAll('button').forEach(b => { b.disabled = false; });
       } finally {
         if (to) clearTimeout(to);
-        museActBusy = false;
+        if (museActBusy === request) museActBusy = null;
         inboxEtag = '';
         triggerInboxPoll();
         renderMusePending();

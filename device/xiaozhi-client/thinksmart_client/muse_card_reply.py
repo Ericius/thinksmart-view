@@ -37,6 +37,8 @@ def describe(cid, card, action, result):
     choice = short(action.get('label') or action['id'], 20)
     summary = short(action.get('reply'), 240) or '已选「' + choice + '」'
     facts = [f"卡片 {cid}，选择「{choice}」({action['id']})"]
+    if card.get('question_group'):
+        facts.append('题组 ' + card['question_group'])
     if action.get('ops'):
         facts.append('执行结果 ' + short(result, 58))
     if action.get('reply') and summary != choice:
@@ -51,6 +53,7 @@ def cancel(voice):
     previous = getattr(voice, '_card_reply', None)
     if previous is not None:
         voice._card_reply = None
+        previous.ready.set()
         previous.task.cancel()
 
 
@@ -69,9 +72,10 @@ class Answer:
         self.voice._card_reply = self
 
     @classmethod
-    async def prepare(cls, client, card):
+    async def prepare(cls, client, card, *, turn=None):
         key = card.get('call_key')
-        if not key or card.get('dnd_silent') or call_key(client) != key:
+        if (not key or card.get('dnd_silent') or call_key(client) != key
+                or (turn is not None and turn != getattr(client.muse_voice, '_card_turn', 0))):
             return None
         cancel(client.muse_voice)
         answer = cls(client, card)
@@ -81,7 +85,7 @@ class Answer:
         except asyncio.TimeoutError:
             answer.task.cancel()
             return None
-        return answer if not answer.task.done() else None
+        return answer if answer.voice._card_reply is answer and not answer.task.done() else None
 
     def acknowledge(self, ack):
         if not self.sent.done():
@@ -165,11 +169,17 @@ class Answer:
                 continue
             kind = event.get('event')
             reply = p.get('message_id') or event.get('message_id') or p.get('id')
+            if kind == 'message.user':
+                if reply != mid:
+                    return
+                continue
+            if kind not in ('message.assistant', 'delta.text_append', 'delta.message_done'):
+                continue
             if not isinstance(reply, str) or not reply or len(reply) > 192:
                 continue
             reply = reply.removeprefix('assistant-msg-')
-            if kind == 'message.user' and reply != mid:
-                return
+            if not reply:
+                continue
             parents = [obj.get(k) for obj in (p, event)
                        for k in ('reply_to_message_id', 'parent_message_id') if obj.get(k)]
             if any(parent != mid for parent in parents):
@@ -177,12 +187,18 @@ class Answer:
                 continue
             if not parents and reply not in parts:
                 continue
-            if kind == 'delta.text_append' and isinstance(p.get('text'), str):
-                if len(parts) >= 4 and reply not in parts:
+            if reply not in parts:
+                if len(parts) >= 4:
                     return
-                parts[reply] = (parts.get(reply, '') + p['text'])[:4000]
-            if kind in ('message.assistant', 'delta.message_done'):
-                return api._extract_assistant_text(p, reply, parts.get(reply, ''))[:4000]
+                parts[reply] = ''
+            if kind == 'delta.text_append':
+                if isinstance(p.get('text'), str):
+                    parts[reply] = (parts[reply] + p['text'])[:4000]
+            else:
+                # An empty end marker can precede the actual assistant message.
+                text = api._extract_assistant_text(p, reply, parts[reply])
+                if text:
+                    return text[:4000]
 
     async def _read_aloud(self, text):
         # Synthesis may take seconds. Check both speakers *after* synthesis.

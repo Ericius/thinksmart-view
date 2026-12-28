@@ -78,7 +78,11 @@ class CallChoices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rc,200,data)
         await asyncio.gather(*self.tasks)
         if self.v._card_reply:
-            await asyncio.wait_for(self.v._card_reply.task, 2.5)
+            task = self.v._card_reply.task
+            done, _ = await asyncio.wait([task], timeout=2.5)
+            self.assertIn(task, done)
+            if not task.cancelled():
+                task.result()
         self.assertIsNone(self.v._card_reply)
 
     async def test_tap_goes_to_daily_once_and_not_to_fixed_reports(self):
@@ -191,6 +195,74 @@ class CallChoices(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(api.find_inbox_card(other))
         self.assertNotIn('replaced', api.find_inbox_card(new)['card'])
         self.assertEqual(self.requests, [])
+
+    async def test_voice_turn_during_synthesis_invalidates_old_feedback(self):
+        self.reply()
+        async def next_question(_):
+            await self.v._handle_ctrl_event(dict(type='user_transcript_delta', text='换一道',
+                                                 item_id='new'), self.v._call_gen)
+            await self.v._handle_ctrl_event(dict(type='user_transcript_clear', item_id='new'),
+                                            self.v._call_gen)
+            await asyncio.sleep(0)
+            return b'stale'
+        self.client._speech.side_effect = next_question
+        await self.choose()
+        self.assertEqual(len(self.requests), 1)
+        self.player.push.assert_not_called()
+        self.player.trim.assert_not_called()
+
+    async def test_empty_stream_end_waits_for_matching_final(self):
+        self.reply('', kind='delta.message_done')
+        self.reply('别的回合', message_id='unrelated', reply_to_message_id='old')
+        self.reply('本题答案')
+        await self.choose()
+        self.client._speech.assert_awaited_once_with('本题答案')
+        self.player.push.assert_called_once()
+
+    async def test_action_committed_by_another_writer_is_not_relayed_twice(self):
+        item = api.append_inbox(dict(card=self.card, role='muse', status='card', text='题'))
+        api.mark_inbox_card_action(item['id'], 'B', '乙', True)
+        with patch.object(api, 'find_inbox_card', return_value=item):
+            rc, result = await hooks.execute_card_action(self.client, item['id'], 'B')
+        await asyncio.gather(*self.tasks)
+        self.assertEqual(rc, 200)
+        self.assertTrue(result.get('already_handled'))
+        self.assertFalse(self.requests)
+        self.assertFalse(self.subscribed)
+
+    async def test_new_turn_before_commit_skips_audio_but_keeps_choice(self):
+        self.reply()
+        item = api.append_inbox(dict(card=self.card, role='muse', status='card', text='题'))
+        async with hooks._get_card_action_lock(item['id']):
+            tap = asyncio.create_task(hooks.execute_card_action(self.client, item['id'], 'B'))
+            await asyncio.sleep(0)
+            await self.v._handle_ctrl_event(dict(type='user_transcript_delta', text='下一题',
+                                                 item_id='next'), self.v._call_gen)
+            await self.v._handle_ctrl_event(dict(type='user_transcript_clear'), self.v._call_gen)
+        self.assertEqual((await tap)[0], 200)
+        await asyncio.gather(*self.tasks)
+        self.assertEqual(len(self.requests), 1)
+        self.assertFalse(self.subscribed)
+        self.player.push.assert_not_called()
+
+    async def test_rapid_sequence_alternating_admin_and_screen(self):
+        # The test peer uses the same receipt ID. Disable call playback in this
+        # run and check that each selection reaches exactly its own card.
+        self.v._state = 'idle'
+        for i in range(12):
+            item = api.append_inbox(dict(card={**self.card, 'question_group':'rapid', 'body':f'练习{i}'},
+                                         role='muse', status='card', text='题'))
+            tap = hooks.execute_card_action
+            results = await asyncio.gather(*(tap(self.client, item['id'], 'B', admin=bool((i+k)%2))
+                                             for k in range(3)))
+            self.assertEqual(sum(bool(res.get('already_handled')) for _, res in results), 2)
+            await asyncio.gather(*self.tasks)
+            msg = self.requests[-1]['request']
+            self.assertEqual(msg['session_id'], self.route.target)
+            for token in (item['id'], 'rapid', f'练习{i}'):
+                self.assertIn(token, msg['message'])
+        self.assertEqual(len(self.requests), 12)
+        self.assertFalse(self.subscribed)
 
     async def test_hangup_cancels_unresolved_answer(self):
         self.reply()

@@ -1678,9 +1678,17 @@ def register_hook_routes(
         card.pop('action_taken', None)
         card.pop('replaced', None)
         card.pop('call_key', None)
-        if card.get('actions') and not any(a.get('ops') or a.get('dismiss_only') for a in card['actions']):
+        actions = card.get('actions') or []
+        if any(not a.get('dismiss_only') and not a.get('ops') for a in actions):
             key = muse_card_reply.call_key(client)
-            if key:
+            voice = getattr(client, 'muse_voice', None)
+            # The device hook has no authenticated chat ID. A call can be
+            # private while the screen still displays the shared chat.
+            if getattr(voice, 'active', False) and not key:
+                return web.json_response({
+                    'ok': False, 'error': '无法确认卡片所属对话，请结束通话并切回本机专属对话后重发',
+                }, status=409)
+            if key and not any(a.get('ops') or a.get('dismiss_only') for a in actions):
                 card['call_key'] = key
         if 'attachment' in body:
             err_resp = _require_perm('storage_read')
@@ -4746,6 +4754,9 @@ async def execute_card_action(
     aid = str(action_id or '').strip()
     if not cid or not aid:
         return 400, {'ok': False, 'error': '缺少 card_id 或 action_id'}
+    # Capture before any I/O, including waiting for a concurrent tap.
+    voice = getattr(client, 'muse_voice', None)
+    turn = getattr(voice, '_card_turn', 0)
     async with _get_card_action_lock(cid):
         item = await asyncio.to_thread(muse_api.find_inbox_card, cid, inbox_path)
         if not item or not isinstance(item.get('card'), dict):
@@ -4865,6 +4876,10 @@ async def execute_card_action(
             return 409, {'ok': False, 'error': '题目已更新，请选择最新一道', 'retryable': False, 'replaced': True}
         action_taken = updated['card']['action_taken']
 
+        if updated.get('already_handled'):
+            return 200, {'ok': True, 'already_handled': True, 'action_taken': action_taken,
+                         'message': '该卡片按钮已处理过'}
+
         if not act.get('dismiss_only'):
             text, summary = muse_card_reply.describe(cid, card, act, exec_msg)
 
@@ -4872,7 +4887,9 @@ async def execute_card_action(
                 if not muse_api.rooms.live():
                     return
                 reporter = getattr(client, '_muse_proactive', None)
-                answer = await muse_card_reply.Answer.prepare(client, card)
+                answer = None
+                if voice is not None and voice is getattr(client, 'muse_voice', None):
+                    answer = await muse_card_reply.Answer.prepare(client, card, turn=turn)
                 options = dict(category='card_action', source='screen', card_summary=summary, card_reply=answer)
                 try:
                     if isinstance(reporter, muse_proactive.MuseProactiveReporter):

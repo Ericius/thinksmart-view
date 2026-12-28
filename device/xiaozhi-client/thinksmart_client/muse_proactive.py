@@ -143,7 +143,7 @@ class MuseProactiveReporter:
                     if -300.0 <= (now_w - ts) <= _PROACTIVE_SENT_TTL_S:
                         self._sent_keys[k] = ts
             self._late = [
-                {k: str(m.get(k) or '') for k in ('text', 'category', 'source')} | {
+                {k: str(m.get(k) or '') for k in ('text', 'category', 'source', 'card_summary')} | {
                     'at': float(m['at']), 'scope': str(m.get('scope', '')), 'uncertain': bool(m.get('uncertain'))}
                 for m in (raw.get('_late') or [])[-_LATE_MAX:]
                 if isinstance(m, dict) and m.get('text') and isinstance(m.get('at'), (int, float))
@@ -297,7 +297,8 @@ class MuseProactiveReporter:
             return True
         if st in (502, 503, 504) or (st == 409 and not (out or {}).get('disabled')):
             self._late.append({'text': (later or text)[:300], 'category': category, 'source': source, 'at': time.time(),
-                               'scope': muse_api.rooms.current().delivery_scope(category), 'uncertain': bool((out or {}).get('uncertain'))})
+                               'scope': muse_api.rooms.current().delivery_scope(category), 'uncertain': bool((out or {}).get('uncertain')),
+                               **({'card_summary': card_summary[:240]} if category == 'card_action' and card_summary else {})})
             del self._late[:-_LATE_MAX]
             await self._save_sent_async()
         return False
@@ -310,6 +311,10 @@ class MuseProactiveReporter:
             if m.get('uncertain') or not muse_api.rooms.belongs(m, route):
                 continue
             # Keep category and permission boundaries when constructing the excerpt.
+            # Each interactive selection has its own ID, question and receipt.
+            # Keep generic notices batchable and never replay a voice listener.
+            if taken and (m.get('card_summary') or taken[0].get('card_summary')):
+                break
             if taken and taken[0]['category'] != m['category']:
                 continue
             at = datetime.fromtimestamp(float(m['at']), now_dt.tzinfo)
@@ -353,7 +358,12 @@ class MuseProactiveReporter:
             text, taken = self._late_batch()
             if not taken:
                 break
-            st, result = await muse_api.push_report(self.client, text, category=str(taken[0]['category']), source=str(taken[0]['source']))
+            first = taken[0]
+            extra = {}
+            if first['category'] == 'card_action' and first.get('card_summary'):
+                extra['card_summary'] = str(first['card_summary'])
+            st, result = await muse_api.push_report(
+                self.client, text, category=str(first['category']), source=str(first['source']), **extra)
             if (result or {}).get('uncertain'):
                 for item in taken:
                     item['uncertain'] = True

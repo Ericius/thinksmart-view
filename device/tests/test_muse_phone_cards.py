@@ -359,6 +359,25 @@ class PhoneCards(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.requests)
         self.assertFalse(self.tasks)
 
+    async def test_private_call_quiz_cannot_be_saved_to_shared_inbox(self):
+        rooms = self.api.rooms
+        rooms.OWNER.write_text('f' * 64)
+        side = rooms.save(rooms.load(), candidate='12345678-1234-4222-a898-eeeeeeeeeeee',
+                          enabled=True, verified=True, called=True)
+        main = rooms.save(side, enabled=False)
+        v = self.client.muse_voice = SimpleNamespace(_room=main, active=True, _stopping=False,
+                                                     card_key='a' * 24)
+        quiz = dict(popup=True, actions=[dict(id='a', label='选项一')], question_group='math')
+        status, _ = await self.send(**quiz)
+        self.assertNotEqual(status, 0)
+        self.assertEqual(self.api.read_inbox(), [])
+        v._room = rooms.save(main, enabled=True)
+        self.assertEqual(self.api.read_inbox(), [])
+        self.assertEqual((await self.send(**quiz))[0], 0)
+        pending, = await self.pending()
+        self.assertEqual(pending['card']['call_key'], v.card_key)
+        self.assertEqual(pending['room_key'], side.scope)
+
     async def test_admin_and_device_race_and_local_only(self):
         _, x = await self.send(popup=True, actions=[dict(id='a', label='甲'), dict(id='b', label='乙')])
         tap = self.handlers.execute_card_action

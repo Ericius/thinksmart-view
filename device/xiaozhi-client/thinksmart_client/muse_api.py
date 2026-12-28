@@ -551,8 +551,11 @@ def mark_inbox_card_action(
                     it = items[idx]
                     if str(it.get('id') or '') == cid and isinstance(it.get('card'), dict):
                         card = dict(it['card'])
-                        if card.get('replaced') or card.get('action_taken'):
+                        if card.get('replaced'):
                             return it
+                        if card.get('action_taken'):
+                            # Another writer won between lookup and the exclusive file lock.
+                            return dict(it, already_handled=True)
                         card['action_taken'] = {
                             'id': str(action_id)[:32],
                             'label': str(label)[:24],

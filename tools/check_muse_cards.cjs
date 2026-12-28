@@ -18,6 +18,8 @@ async function check(browser) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, hasTouch: true });
   const errors = [], requests = [];
   let cards = [], inboxReads = 0, wakes = 0;
+  let releaseChoice;
+  const delayed = new Promise(resolve => { releaseChoice = resolve; });
   const now = Math.floor(Date.now()/1000);
   const card = (id, data) => ({ id, at: now, card: data });
   page.on('pageerror', e => { errors.push(e.message); console.log(e.message.slice(0,140)); });
@@ -52,6 +54,10 @@ async function check(browser) {
       return reply({ok:true,pin:null});
     }
     if(p==='/api/home/muse/card/action'){
+      if (req.postDataJSON().card_id === 'lagging') {
+        await delayed;
+        return reply({ok:true,action_taken:{label:'上次通话的选择'}});
+      }
       if (req.postDataJSON().card_id === 'call') {
         assert.equal(req.headers()['x-ts-room-key'],'key-1');
         assert.equal(req.headers()['x-ts-room-revision'],'rev-1');
@@ -182,6 +188,32 @@ async function check(browser) {
   assert(!await popup.isVisible());
   const current = {...card('call', {title:'随堂练习',body:'请选择正确答案。', call_key:callKey,
     actions:[{id:'retry',label:'重试项'},{id:'ok',label:'另一个答案'}]}),room_revision:'rev-1',room_key:'key-1'};
+  const lagging = {...current,id:'lagging',card:{...current.card,title:'上一轮练习'}};
+  await push([lagging]);
+  await shown.waitFor();
+  await popup.locator('[data-tma-act=ok]').tap();
+  await popup.getByText('正在提交…').waitFor();
+  await page.evaluate(() => {
+    const view = (typeof ui !== 'undefined' && ui) || window.__tsUi;
+    view.status = {state:'idle',muse_call:false};
+    document.body.dataset.state='idle';
+    document.getElementById('tsVoicePill').classList.remove('show');
+  });
+  await push([lagging]);
+  assert(!await popup.isVisible(), 'an old call popup survived disconnect');
+  await page.evaluate(k => {
+    const view = (typeof ui !== 'undefined' && ui) || window.__tsUi;
+    view.status={state:'listening',muse_call:true,muse_card_key:k};
+    document.body.dataset.state='listening';
+    document.getElementById('tsVoicePill').classList.add('show');
+  }, 'd'.repeat(24));
+  current.card.call_key = 'd'.repeat(24);
+  await push([current,lagging]);
+  await shown.waitFor();
+  releaseChoice();
+  await page.waitForTimeout(240);
+  assert(await popup.locator('[data-tma-act=ok]').isEnabled());
+  assert(!await popup.getByText('上次通话的选择',{exact:false}).count());
   await push([current]);
   await shown.waitFor();
   for (const rotation of [0,90,270]) {
