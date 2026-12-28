@@ -2809,6 +2809,15 @@ def _wav_wrap_pcm16(pcm: bytes, rate: int = 24000) -> bytes:
     return buf.getvalue()
 
 
+def _check_wake_selection(cfg: dict, patch: dict) -> None:
+    validate = getattr(_ts_wk, 'validate_wake_selection', None)
+    if validate:
+        try:
+            validate(cfg if isinstance(cfg, dict) else {}, patch, MUSE_DEFAULT_WAKE_WORD)
+        except ValueError as exc:
+            raise ApiError(str(exc), 400) from exc
+
+
 def write_client_cfg_patch(patch: dict) -> None:
     """原子更新 ~/.config/thinksmart-client/config.json（保留原有字段与 0644 权限）。"""
     if not patch:
@@ -2837,6 +2846,7 @@ def write_client_cfg_patch(patch: dict) -> None:
             data = read_json(CLIENT_CFG, {})
             if not isinstance(data, dict):
                 data = {}
+        _check_wake_selection(data, patch)
         # Fallback when the local client was offline. A different page could
         # have edited the same rule between the HTTP attempt and the lock.
         for key, edit in patch.items():
@@ -7927,6 +7937,9 @@ class Admin:
         def _write():
             nonlocal study_num_payload, wk_changed, tts_cache_stale
             with self.cfg_lock:
+                # Before any hub write, including the synchronised list of names.
+                if wk_patch:
+                    _check_wake_selection(read_json(CLIENT_CFG, {}), wk_patch)
                 merged, _ = load_hub_configs()
                 ttss = merged.get('TTS') if isinstance(merged.get('TTS'), dict) else {}
                 asrs = merged.get('ASR') if isinstance(merged.get('ASR'), dict) else {}
@@ -12623,6 +12636,8 @@ async def _admin_muse_config(self, request):
     has_wake = 'muse_wake_enabled' in d
     if has_wake and not isinstance(d.get('muse_wake_enabled'), bool):
         raise ApiError('muse_wake_enabled 必须是布尔值')
+    if has_wake:
+        _check_wake_selection(read_json(CLIENT_CFG, {}), {'muse_wake_enabled': d['muse_wake_enabled']})
     has_pol = any(k in d for k in ('permissions', 'night_dnd', 'proactive_reports'))
     pol_patch = {k: d[k] for k in ('permissions', 'night_dnd', 'proactive_reports') if k in d} if has_pol else {}
     if has_pol:

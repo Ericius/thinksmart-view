@@ -200,6 +200,43 @@ def format_raw_pinyin(raw: str) -> str:
 _NON_PINYIN_KWS_TOKENS: frozenset[str] = frozenset({'○', *(chr(c) for c in range(ord('A'), ord('Z') + 1))})
 
 
+def validate_wake_selection(cfg: dict, patch: dict, muse_default: str) -> None:
+    """Don't let the local check silently veto both names with the same sounds.
+
+    Only check newly introduced conflicts. Older settings must remain editable,
+    including deselecting words, disabling confirmation and changing sensitivity.
+    """
+    keys = ('wake_custom_verify', 'wake_words', 'muse_wake_enabled', 'muse_wake_word')
+    if not any(k in patch and patch[k] != cfg.get(k) for k in keys):
+        return
+
+    def conflicts(settings):
+        if settings.get('wake_custom_verify') is not True:
+            return set()
+        active = settings.get('wake_words') or [PRESETS[0][0]]
+        words = list(active) if isinstance(active, (list, tuple)) else []
+        if settings.get('muse_wake_enabled'):
+            words.append(settings.get('muse_wake_word') or muse_default)
+        # Use the selected pronunciation, including polyphones. Compare whole
+        # syllables, not concatenated pinyin ("xi an" and "xian" differ).
+        groups = {}
+        for raw in words:
+            if not isinstance(raw, str) or '@' not in raw:
+                continue
+            label = label_of(raw)
+            sounds = tuple(strip_tone(s) for s in format_raw_pinyin(raw).split())
+            if label and len(sounds) == len(label):
+                groups.setdefault(sounds, set()).add(label)
+        return {(a, b) for names in groups.values() for a in names for b in names if a < b}
+
+    new = conflicts({**cfg, **patch})
+    if new:
+        added = new - conflicts(cfg)
+        if added:
+            a, b = min(added)
+            raise ValueError(f'「{a}」和「{b}」去掉声调后读音相同，二次确认无法区分，请只启用一个')
+
+
 def is_valid_raw_keyword(raw: object) -> tuple[bool, str]:
     if not isinstance(raw, str):
         return False, '唤醒词格式错误'

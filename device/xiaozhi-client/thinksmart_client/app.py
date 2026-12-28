@@ -1220,11 +1220,15 @@ class Client:
         """For the second try of a second look: the hit with 0.45 s of what followed. Measured with a television
         running, that is worth 8 of 100 calls. The first try has taken most of the time; waits for the rest
         (in the worker thread), not longer than `by`."""
-        while (my_backlog is not None and time.monotonic() < by
-               and sum(len(b) for b in _blocks_after(my_backlog, since)) < 0.45 * 16000):
+        while True:
+            # Also check when the full tail is already buffered. A custom
+            # retry must not occupy the recogniser ahead of a queued default.
             if yield_to_default and any(item[0] in assistant.LOCAL_CHECK_LABELS
                                         for item in tuple(getattr(self, '_wake_more', None) or ())):
                 return None, None
+            if (my_backlog is None or time.monotonic() >= by
+                    or sum(len(b) for b in _blocks_after(my_backlog, since)) >= 0.45 * 16000):
+                break
             time.sleep(0.02)
         return self._append_verify_tail(audio, my_backlog, hit_meta, 0.45, since)
 
@@ -1317,6 +1321,7 @@ class Client:
         the hit that counted, so the backlog before it goes."""
         more = getattr(self, '_wake_more', None)
         since = None
+        verified_custom = None
         if hasattr(kws_obj, 'clear_refractory'):
             kws_obj.clear_refractory()
         while True:
@@ -1333,10 +1338,17 @@ class Client:
             if more and why.startswith('custom_'):
                 pending = next((item for item in tuple(more) if item[0] in assistant.LOCAL_CHECK_LABELS), None)
                 if pending is not None:
+                    if word:
+                        # A second spotter hit isn't a confirmed wake. If the
+                        # default is rejected, keep this call and its command.
+                        verified_custom = (word, why, sound, since, self._wake_heard)
                     while more and more.popleft() is not pending:
                         pass
                     label, audio, hit_meta, since = pending
                     continue
+            if not word and verified_custom and not any(
+                    item[0] in assistant.LOCAL_CHECK_LABELS for item in tuple(more or ())):
+                word, why, sound, since, self._wake_heard = verified_custom
             if word or not more:
                 break
             label, audio, hit_meta, since = more.popleft()

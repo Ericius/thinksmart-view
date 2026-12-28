@@ -203,37 +203,109 @@ class CustomMatcher:
         # Keep exact glyphs even where the pinyin table's default for a polyphone
         # differs from the user's choice (小乐 read as xiao yue, for example).
         return sum(ch != glyph and syllable != sound
-                   for ch, syllable, (glyph, sound) in zip(label, want, heard))
+                   for ch, syllable, (glyph, sound, _) in zip(label, want, heard))
 
-    def judge(self, label, text):
+    # Only unbroken, unambiguous noun continuations. Don't treat an arbitrary
+    # extra syllable as a veto: commands often follow the name without a pause.
+    _JOINED = ('黑板', '白菜', '柏树', '麦克风', '熊猫', '雨伞', '风扇', '红灯笼',
+               '鸟笼', '牛奶', '兔子', '龙虾', '米粥', '蜜蜂', '松鼠', '书包')
+
+    @staticmethod
+    def _sounds(text):
+        heard = []
+        for match in re.finditer(r'[a-zA-Z]+|[0-9]+|[^\W_]', text or ''):
+            token = match.group()
+            for sound in pinyin(token) or [None]:
+                heard.append((token, sound, match.start()))
+        return heard
+
+    def _judge(self, label, text, heard):
         want = self.readings.get(label)
         if not want:
             return 'unavailable'
-        heard = []
-        for token in re.findall(r'[a-zA-Z]+|[0-9]+|[^\W_]', text or ''):
-            # Numbers and unknown words must not join two fragments.
-            for sound in pinyin(token) or [None]:
-                heard.append((token, sound))
+        size = len(want)
+        misses = self._misses(label, want, heard)
         for other, syllables in self.readings.items():
             if other == label or not syllables:
                 continue
             n = len(syllables)
+            # If two active phrases share a prefix, a complete longer name
+            # must not be vetoed by the shorter name inside it.
+            start = int(n < size and not misses and len(heard) >= size and syllables == want[:n])
             if syllables == want or any(self._misses(other, syllables, heard[i:i+n]) == 0
-                                         for i in range(len(heard) - n + 1)):
+                                         for i in range(start, len(heard) - n + 1)):
                 return 'conflict'
-        misses = self._misses(label, want, heard)
-        if len(heard) < len(want):
-            return 'retry' if not misses else 'reject'
-        # The trigger window starts at the wake word. Leave its following command alone.
-        return 'match' if not misses else 'retry' if misses == 1 else 'reject'
+        if len(heard) >= size and not misses:
+            if len(heard) > size and text.startswith(self._JOINED, heard[size - 1][2]):
+                return 'compound'
+            return 'match'
+        if any(glyph.isdigit() for glyph, _, _ in heard[:size]):
+            return 'reject'
+        if not misses or (len(heard) >= size and misses == 1):
+            return 'retry'
+        # One consistent error repeated in both halves is still one
+        # pronunciation to recheck. Neither half alone is a valid wake.
+        if (size == 4 and want[:2] == want[2:] and misses == 2 and len(heard) >= size
+                and [s for _, s, _ in heard[:2]] == [s for _, s, _ in heard[2:4]]):
+            return 'retry'
+        # The local decoder can render Chinese as English fragments or cut
+        # off the last syllable. Only a complete new decoding can pass.
+        if any(glyph.isalpha() and glyph.isascii() and sound is None for glyph, sound, _ in heard[:size]):
+            return 'fragment'
+        if len(heard) == size - 1 and misses == 1 and not self._misses(label, want, heard[:-1]):
+            return 'retry'
+        return 'reject'
+
+    def judge(self, label, text):
+        return self._judge(label, text, self._sounds(text))
+
+    def _alternate(self, label, heard):
+        # For a repeated confusion or a final vowel substitution, give the
+        # same recogniser one slightly faster rendition instead of repeating
+        # the same error. Keep ordinary tails for partial words and commands.
+        want = self.readings[label]
+        if len(heard) != len(want) or not all(s for _, s, _ in heard):
+            return False
+        if len(want) == 4 and want[:2] == want[2:] and self._misses(label, want, heard) == 2:
+            return True
+        if self._misses(label, want, heard[:-1]):
+            return False
+        a, b = heard[-1][1], want[-1]
+        return _split(a)[0] == _split(b)[0] and not (a.endswith(('n', 'ng')) or b.endswith(('n', 'ng')))
+
+    def _retry_audio(self, label, heard, audio, meta, more):
+        if not isinstance(more, np.ndarray) or not meta or len(audio) < 8000:
+            return more
+        from .wake_asr import window
+        # The retry should not re-introduce a previous call from the ring
+        # buffer. Preserve normal ambient sound and decoder alignment.
+        start = len(audio) - len(window(audio, meta, keep_tail=True))
+        clip = more[start:]
+        energy = float(np.dot(clip, clip)) / max(len(clip), 1)
+        prefix = more[:start]
+        ambient = float(np.dot(prefix, prefix)) / max(start, 1)
+        # RMS below 5% of the hit is quiet enough for the alternate
+        # pass. Above 25%, mask the previous sound; keep normal room tone.
+        if energy > 0 and ambient < energy * 0.05 ** 2 and self._alternate(label, heard):
+            return np.interp(np.arange(0, len(clip), 1.10),
+                             np.arange(len(clip)), clip).astype(np.float32)
+        if start and ambient > energy * 0.25 ** 2:
+            more = more.copy()
+            more[:start] = 0
+        return more
 
     def check(self, av, label, audio, meta, later=None):
         text = av.transcribe(audio, meta)
-        result = self.judge(label, text)
-        if result == 'retry' and later is not None:
+        heard = self._sounds(text)
+        result = self._judge(label, text, heard)
+        if result in ('retry', 'fragment') and later is not None:
             more, _ = later()
             if more is not None and len(more) > len(audio):
+                more = self._retry_audio(label, heard, audio, meta, more)
                 text = av.transcribe(more, None)
+                # With no reliable first reading, insist on the actual name.
+                if result == 'fragment' and not ''.join((text or '').split()).startswith(label):
+                    return '', 'custom_reject', text
                 result = self.judge(label, text)
         return (label if result == 'match' else ''), 'custom_' + result, text
 

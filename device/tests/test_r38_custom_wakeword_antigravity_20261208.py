@@ -456,6 +456,25 @@ class CustomWakeWordHttpAndStaticTests(unittest.TestCase):
                     self.assertTrue(jp['ok'])
                     self.assertEqual(jp['raw'], 'n ǐ h ǎo x iǎo y uè @你好小乐')
 
+                    # Conflicting readings must not be committed to either file.
+                    orig = A.CLIENT_CFG.read_bytes()
+                    cfg = {'wake_words': [wk.PRESETS[0][0]], 'wake_custom_verify': True}
+                    A.CLIENT_CFG.write_text(json.dumps(cfg), encoding='utf-8')
+                    before = A.CLIENT_CFG.read_bytes()
+                    hub = (t / 'xz-hub/config.yaml').read_bytes()
+                    alias = 'n ǐ h ǎo x iǎo zh ǐ @你好小纸'
+                    for path, payload in (
+                        ('wake/custom', {'action': 'add', 'text': '你好小纸'}),
+                        ('settings/voice', {'asr': {'selected': 'MacASR', 'mac': {'base_url': 'http://127.0.0.1:9'}},
+                                            'wakeup': {'wake_words': [wk.PRESETS[0][0], alias]}}),
+                    ):
+                        response = await cli.post('/admin/api/' + path, headers=hdr, json=payload)
+                        self.assertEqual(response.status, 400)
+                        self.assertIn('读音相同', (await response.json())['error'])
+                        self.assertEqual(A.CLIENT_CFG.read_bytes(), before)
+                        self.assertEqual((t / 'xz-hub/config.yaml').read_bytes(), hub)
+                        self.assertFalse(reload_calls)
+                    A.CLIENT_CFG.write_bytes(orig)
                     r_a = await cli.post('/admin/api/wake/custom', headers=hdr, json={'action': 'add', 'text': '你好小乐', 'readings': ['nǐ', 'hǎo', 'xiǎo', 'yuè']})
                     self.assertEqual(r_a.status, 200)
                     ja = await r_a.json()

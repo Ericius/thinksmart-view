@@ -133,7 +133,7 @@ def model_dir(root) -> pathlib.Path | None:
     return None
 
 
-def window(audio, hit_meta=None):
+def window(audio, hit_meta=None, *, keep_tail=False):
     """The stretch of the hit audio that holds the wake word (stream time stamps from Kws)."""
     arr = np.asarray(audio, dtype=np.float32)
     n = len(arr)
@@ -149,7 +149,9 @@ def window(audio, hit_meta=None):
             e = n - int(max(0.0, st - ts[-1] - TAIL) * 16000)
             s = max(0, n - int((st - first + LEAD) * 16000))
             if e - s >= 8000:
-                return arr[s:e]
+                # Custom retries append new context. Keep the same left
+                # edge even if the first decode also trimmed on the right.
+                return arr[s:] if keep_tail else arr[s:e]
     return arr[-int(FALLBACK * 16000):]
 
 

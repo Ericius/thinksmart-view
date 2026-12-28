@@ -486,4 +486,7 @@ def normalize(cfg, changes, extra_known=None):
             out['wake_verify'] = ''
     elif out.get('wake_verify') == 'hub' and cfg.get('wake_custom_verify'):
         out['wake_custom_verify'] = False
+    validate = getattr(_wake_mod(), 'validate_wake_selection', None)
+    if validate:
+        validate(cfg, out, MUSE_DEFAULT_WAKE_WORD)
     return {k: v for k, v in out.items() if v != cfg.get(k)}

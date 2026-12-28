@@ -12,6 +12,8 @@ import types
 import unittest
 from unittest import mock
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'xiaozhi-client'))
 from thinksmart_client import assistant, config, wake_verify
@@ -40,6 +42,77 @@ class ReadingTests(unittest.TestCase):
         self.assertNotEqual(m.judge(label, '你好小鹿'), 'match')
         m = wake_verify.CustomMatcher([raw, raw.replace(label, '你好小月')])
         self.assertEqual(m.judge(label, label), 'conflict')
+
+    def test_joined_noun_is_not_a_command(self):
+        for label, tail in [(H, '板'), ('你好小白', '菜'), ('你好小麦', '克风'),
+                            ('你好小熊', '猫'), ('你好小雨', '伞')]:
+            matcher = wake_verify.CustomMatcher([assistant.preview_custom_wake_word(label)['raw']])
+            self.assertEqual(matcher.judge(label, label + tail), 'compound')
+            for cmd in ('点一首歌', '打开相框', '帮我查天气', '，' + tail):
+                self.assertEqual(matcher.judge(label, label + cmd), 'match', cmd)
+            av, tail_fn = mock.Mock(), mock.Mock()
+            av.transcribe.return_value = label + tail
+            self.assertFalse(matcher.check(av, label, b'ab', None, tail_fn)[0])
+            tail_fn.assert_not_called()
+
+    def test_longer_active_name_is_not_its_own_conflict(self):
+        longer = '你好小黑猫'
+        matcher = wake_verify.CustomMatcher([H_RAW, assistant.preview_custom_wake_word(longer)['raw']])
+        self.assertEqual(matcher.judge(longer, longer + '打开音乐'), 'match')
+        self.assertEqual(matcher.judge(H, longer), 'conflict')
+        self.assertEqual(matcher.judge(H, H), 'match')
+
+    def test_repeat_and_decoder_fragment_require_complete_second_name(self):
+        for label, first, second, accept in [
+                ('小麦小麦', '小妹小妹', '小麦小麦', True),
+                ('小麦小麦', '小妹小妹', '小妹小妹', False),
+                ('小麦小麦', '小麦', '小麦', False),
+                ('小白助手', '小 battle show', '小白助手开灯', True),
+                ('小白助手', '小 battle show', '小白住手', False),
+                (H, '你好小', '你好小黑板', False),
+                (H, '你好小时', '你好小智', False)]:
+            m = wake_verify.CustomMatcher([assistant.preview_custom_wake_word(label)['raw'], X_RAW])
+            av = mock.Mock()
+            av.transcribe.side_effect = [first, second]
+            word, _, _ = m.check(av, label, b'ab', None, lambda: (b'abc', None))
+            self.assertEqual(bool(word), accept, (label, first, second))
+            self.assertLessEqual(av.transcribe.call_count, 2)
+
+    def test_retry_masks_older_call_without_changing_backlog(self):
+        m = wake_verify.CustomMatcher([H_RAW])
+        av = mock.Mock()
+        av.transcribe.side_effect = ['你好小', '你好小黑']
+        tail = np.full(51200, 0.01, dtype=np.float32)
+        tail[:16000] = 0.1
+        before = tail.copy()
+        self.assertEqual(m.check(av, H, tail[:44000], ([1.5, 2.5], 2.75), lambda: (tail, None))[0], H)
+        retry = av.transcribe.call_args.args[0]
+        self.assertFalse(retry[:16000].any())
+        np.testing.assert_array_equal(retry[16000:], before[16000:])
+        np.testing.assert_array_equal(tail, before)
+
+    def test_retry_does_not_move_start_when_hit_was_reported_late(self):
+        m = wake_verify.CustomMatcher([H_RAW])
+        audio = np.ones(44000, dtype=np.float32)
+        extra = np.ones(51200, dtype=np.float32)
+        for last in (2.0, 2.5):
+            retry = m._retry_audio(H, [], audio, ([1.5, last], 2.75), extra)
+            self.assertFalse(retry[:16000].any())
+            self.assertTrue(retry[16000:].all())
+
+    def test_final_vowel_retry_only_with_quiet_context_and_only_once(self):
+        label = '你好小麦'
+        m = wake_verify.CustomMatcher([assistant.preview_custom_wake_word(label)['raw']])
+        for background in (0.0, 0.001):
+            more = np.full(51200, 0.01, dtype=np.float32)
+            more[:16000] = background
+            av = mock.Mock()
+            av.transcribe.side_effect = ['你好小妹', '你好小妹']
+            self.assertFalse(m.check(av, label, more[:44000], ([1.5, 2.5], 2.75), lambda: (more, None))[0])
+            self.assertEqual(av.transcribe.call_count, 2)
+            second = av.transcribe.call_args.args[0]
+            self.assertEqual(len(second) < len(more), not background)
+            self.assertEqual(second.dtype, np.float32)
 
     def test_additional_audio_only_when_needed(self):
         m = wake_verify.CustomMatcher([H_RAW, X_RAW])
@@ -79,6 +152,30 @@ class PolicyTests(unittest.TestCase):
         for invalid in ('true', 1, None, [], {}):
             with self.assertRaises(ValueError):
                 assistant.normalize(c, {'wake_custom_verify': invalid})
+
+    def test_conflicting_readings_block_activation_only(self):
+        alias = 'n ǐ h ǎo x iǎo zh ǐ @你好小纸'
+        both = [X_RAW, alias]
+        cfg = dict(config.DEFAULTS, wake_words=both)
+        with self.assertRaisesRegex(ValueError, '读音相同'):
+            assistant.normalize(cfg, {'wake_custom_verify': True})
+        cfg.update(wake_words=[X_RAW], wake_custom_verify=True)
+        with self.assertRaisesRegex(ValueError, '读音相同'):
+            assistant.normalize(cfg, {'wake_words': both})
+        self.assertEqual(assistant.normalize(cfg, {'wake_words': [alias]})['wake_words'], [alias])
+        self.assertIn('custom_wake_words', assistant.normalize(cfg, {'custom_wake_words': [alias]}))
+        cfg.update(wake_words=both)
+        for patch in ({'wake_sound': 'off'}, {'wake_custom_verify': False}, {'wake_words': [X_RAW]}):
+            assistant.normalize(cfg, patch)
+
+    def test_conflict_uses_selected_polyphone_and_muse_setting(self):
+        raw = assistant.preview_custom_wake_word('你好小乐', ['nǐ', 'hǎo', 'xiǎo', 'yuè'])['raw']
+        moon = assistant.preview_custom_wake_word('你好小月')['raw']
+        c = dict(config.DEFAULTS, wake_words=[raw], muse_wake_word=moon, muse_wake_enabled=False)
+        assistant.normalize(c, {'wake_custom_verify': True})
+        with self.assertRaisesRegex(ValueError, '读音相同'):
+            assistant.normalize(c, {'wake_custom_verify': True, 'muse_wake_enabled': True})
+        assistant.normalize(c, {'wake_custom_verify': True, 'muse_wake_enabled': True, 'wake_words': [H_RAW]})
 
     def test_switch_never_changes_spotter_or_sensitivity(self):
         for level in assistant.wake_levels():
@@ -207,6 +304,31 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         c._wake_more = collections.deque([(X, b'x', None, None)])
         self.assertEqual(c._with_more_sound(b'a', [], None, None, time.monotonic()+3,
                                             yield_to_default=True), (None, None))
+
+    async def test_full_custom_retry_also_yields_to_queued_default(self):
+        c = self.c
+        for label in (X, M):
+            c._wake_more = collections.deque([(label, b'x', None, None)])
+            self.assertEqual(c._with_more_sound(b'a', [bytes(7200)], None, None, time.monotonic()-1,
+                                                yield_to_default=True), (None, None))
+
+    async def test_spurious_default_does_not_erase_verified_custom_command(self):
+        c = self.c
+        c.cfg['wake_custom_verify'] = True
+        c._maybe_start_asr()
+        c._wake_more = collections.deque()
+        original = [np.zeros(320, np.float32)] * 3
+        backlog = collections.deque(original)
+        def heard(*_):
+            c._wake_more.append((M, np.zeros(8000, np.float32), None, original[0]))
+            return H
+        c.asr_verify.transcribe.side_effect = heard
+        word, why, _ = await c._second_look(c.kws, H, np.ones(16000, np.float32), None, backlog)
+        self.assertEqual((word, why, c._wake_heard), (H, 'custom_match', H))
+        self.assertEqual(len(backlog), len(original))
+        self.assertIsNone(c._wake_more)
+        c.asr_verify.look.assert_called_once()
+        c.kws.hold_refractory.assert_called_once()
 
     async def test_stale_custom_result_is_discarded(self):
         c = self.c
