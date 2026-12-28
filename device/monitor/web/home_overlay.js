@@ -1745,7 +1745,9 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     clearTimeout(subPauseTimers.get(entry.url));
     subPauseTimers.delete(entry.url);
     const send = () => {
-      try { entry.frame.contentWindow?.postMessage({ ts: 'sub', visible: vis }, entry.origin); } catch (e) {}
+      const msg = { ts: 'sub', visible: vis };
+      if (entry.port === '8091') msg.volumeHud = typeof window.showVolume === 'function';
+      try { entry.frame.contentWindow?.postMessage(msg, entry.origin); } catch (e) {}
     };
     if (vis || immediate) send();
     else subPauseTimers.set(entry.url, setTimeout(() => { subPauseTimers.delete(entry.url); send(); }, 130));
@@ -2445,6 +2447,13 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
         return;
       }
       if (subOpen && activeSub === matchedSub) {
+        if (matchedSub.port === '8091' && d?.ts === 'sub' && d.cmd === 'volumeHud') {
+          // Display only. The music control already submitted the volume change.
+          if (matchedSub.ready && !saverShown && !isBlankPhase() && !sheetOpen() &&
+              !document.body.classList.contains('ringing') && Number.isInteger(d.volume) &&
+              d.volume >= 0 && d.volume <= 100) window.showVolume?.(d.volume);
+          return;
+        }
         if (d?.type === 'CLOSE_QQMUSIC_OVERLAY' || (d?.ts === 'sub' && d.cmd === 'close')) { closeSub(true); return; }
         if (d?.ts === 'sub' && d.cmd === 'brightness') { openUnifiedSettings(typeof d.section === 'string' && d.section ? d.section : true); return; }
       }

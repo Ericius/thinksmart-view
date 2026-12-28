@@ -2906,7 +2906,15 @@ function setVolUi(v) {
   document.getElementById('volSlider').style.setProperty('--v', v + '%');
 }
 
+// The kiosk already shows a single bar for volume keys. Reuse it for touch
+// controls too, without sending another volume command to the device.
+let volumeHudOrigin = '';
 function showVolHud(v) {
+  if (!isPageActive()) return;
+  if (volumeHudOrigin) {
+    window.parent.postMessage({ ts: 'sub', cmd: 'volumeHud', volume: v }, volumeHudOrigin);
+    return;
+  }
   const hud = document.getElementById('volHud');
   document.getElementById('volHudVal').textContent = v + '%';
   document.getElementById('volHudBar').style.transform = 'scaleX(' + Math.max(0, Math.min(1, v / 100)).toFixed(3) + ')';
@@ -3310,11 +3318,12 @@ async function pollStatus(force = false, allowHidden = false) {
       document.getElementById('qCount').textContent = qLen;
     }
 
-    // Sync volume (including physical volume button presses!)
+    // Polling can lag the key event. In the kiosk only sync the controls,
+    // otherwise a late poll would replay the shell's volume notification.
     const v = st.volume ?? 55;
     const slider = document.getElementById('volSlider');
     if (!volDragging && !volSlideTimer && !volInFlight) {
-      if (lastVol !== null && lastVol !== v) {
+      if (window.parent === window && lastVol !== null && lastVol !== v) {
         showVolHud(v);
       }
       lastVol = v;
@@ -6589,6 +6598,7 @@ function syncMusicVisibility() {
 window.addEventListener('message', e => {
   if ((e.origin === 'http://127.0.0.1:8090' || e.origin === 'http://localhost:8090') && window.parent !== window && e.source === window.parent && e.data?.ts === 'sub') {
     if (typeof e.data.visible === 'boolean') {
+      volumeHudOrigin = e.data.volumeHud === true ? e.origin : '';
       subVisible = e.data.visible;
       syncMusicVisibility();
     }
