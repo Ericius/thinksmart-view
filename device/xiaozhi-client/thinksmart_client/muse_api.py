@@ -109,7 +109,7 @@ _CTL_CACHE: dict[str, object] = {'at': 0.0, 'sock': '', 'val': None}
 _PROBE_GEN = 0
 _SEND_LOCK: asyncio.Lock | None = None
 _SEND_LOCK_LOOP: asyncio.AbstractEventLoop | None = None
-_REPORT_LOCK: asyncio.Lock | None = None
+_REPORT_LOCKS: dict[bool, asyncio.Lock] = {}
 _REPORT_LOCK_LOOP: asyncio.AbstractEventLoop | None = None
 _SEND_INFLIGHT = False
 _RECONNECT_INFLIGHT = False
@@ -154,13 +154,16 @@ def _send_lock() -> asyncio.Lock:
     return _SEND_LOCK
 
 
-def _report_lock() -> asyncio.Lock:
-    global _REPORT_LOCK, _REPORT_LOCK_LOOP
+def _report_lock(*, separate=False) -> asyncio.Lock:
+    """Keep sends ordered in the same chat without blocking a different report chat."""
+    global _REPORT_LOCK_LOOP
     loop = asyncio.get_running_loop()
-    if _REPORT_LOCK is None or _REPORT_LOCK_LOOP is not loop:
-        _REPORT_LOCK = asyncio.Lock()
+    if _REPORT_LOCK_LOOP is not loop:
+        _REPORT_LOCKS.clear()
         _REPORT_LOCK_LOOP = loop
-    return _REPORT_LOCK
+    if separate not in _REPORT_LOCKS:
+        _REPORT_LOCKS[separate] = asyncio.Lock()
+    return _REPORT_LOCKS[separate]
 
 
 def _strip_widgets_safe(text: object) -> tuple[str, bool]:
@@ -955,7 +958,8 @@ async def change_room(client, body):
             or not rooms.valid_name(body.get('name', ''))):
         return 400, {'ok': False, 'error': '请检查操作和本机名称（最多 24 个字）'}
     mv = getattr(client, 'muse_voice', None)
-    if (getattr(client, '_muse_room_busy', False) or _SEND_INFLIGHT or _report_lock().locked()
+    if (getattr(client, '_muse_room_busy', False) or _SEND_INFLIGHT
+            or _report_lock().locked() or _report_lock(separate=True).locked()
             or (mv and (mv.active or mv._get_op_lock().locked()))
             or getattr(client, 'ptt_held', False) or getattr(client, 'recognising', False)
             or getattr(client, 'state', 'idle') not in ('idle', 'sleeping')):
@@ -1494,9 +1498,14 @@ async def push_report(
     if not _is_sock_file(Path(sock_p)):
         return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
 
-    lock = _report_lock()
+    route = rooms.current()
+    separate = route.verified and rooms.fixed(category)
+    lock = _report_lock(separate=separate)
+    # A preceding send may take 8 s to receive its ACK. Keep a live
+    # selection attached to its listener instead of silently deferring it.
+    wait_s = 8.5 if category == 'card_action' and card_reply is not None else 2.0
     try:
-        await asyncio.wait_for(lock.acquire(), timeout=2.0)
+        await asyncio.wait_for(lock.acquire(), timeout=wait_s)
     except asyncio.TimeoutError:
         return 409, {'ok': False, 'error': 'Muse 通道忙碌，请稍后再试'}
     try:
@@ -1508,10 +1517,8 @@ async def push_report(
             wire = f'【家里大屏快捷传话】{clean}（请直接转告主人，无需调用设备播报）'
         else:
             wire = f'【联想设备主动汇报】{clean}（设备自动同步，仅转告主人即可，无需调用设备播报）'
-        route = rooms.current()
         if not rooms.live():
             return 409, {'ok': False, 'error': rooms.CHANGED, 'disabled': True}
-        separate = route.verified and rooms.fixed(category)
         request = route.report_request(wire) if separate else route.wrap({'message': wire})
         try:
             resp = await asyncio.to_thread(_unix_ndjson_request, sock_p, request, 8.0)
@@ -1531,6 +1538,9 @@ async def push_report(
         if not route.accepts(resp, report=separate):
             return 502, {'ok': False, 'error': rooms.BLOCKED, 'uncertain': True}
         ack = rooms.acknowledgement(resp)
+        if category == 'card_action' and card_reply is not None:
+            # Do not stall the event reader on a local inbox write or refresh.
+            card_reply.acknowledge(ack)
         msg_id = str(ack.get('message_id') or '') or f'rp-{uuid.uuid4().hex[:10]}'
         out: dict[str, object] = {
             'ok': True,
@@ -1555,8 +1565,6 @@ async def push_report(
                 'message_id': msg_id,
             })
             out['inbox'] = await asyncio.to_thread(_filtered_inbox)
-        if category == 'card_action' and card_reply is not None:
-            card_reply.acknowledge(ack)
         return 200, out
     finally:
         lock.release()

@@ -228,7 +228,7 @@ class MuseVoiceManager:
         self._card_reply = None
         self._card_turn = 0
         self._card_order = 0
-        self._card_receipts: dict[str, None] = {}
+        self._card_receipts: dict[tuple[str, str], int] = {}
         self._call_gen = 0
 
         self._token = ''
@@ -1012,6 +1012,10 @@ class MuseVoiceManager:
             self._drain_task = asyncio.create_task(self._drain_to_listening(gen, rid))
         elif mtype == 'user_transcript_delta':
             iid = str(msg.get('item_id') or '').strip()[:64]
+            # A replayed fragment for an already committed utterance is
+            # not a new interruption. Its final correction is handled below.
+            if iid and iid in self._committed_user_items:
+                return
             delta = msg.get('text')
             if isinstance(delta, str) and delta:
                 if not self._user_live_text or (iid and iid != self._active_user_item_id):

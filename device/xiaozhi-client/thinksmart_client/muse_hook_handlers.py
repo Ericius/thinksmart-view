@@ -4761,6 +4761,7 @@ async def execute_card_action(
     # Capture before any I/O, including waiting for a concurrent tap.
     voice = getattr(client, 'muse_voice', None)
     turn = getattr(voice, '_card_turn', 0)
+    audible_tap = voice is not None and not getattr(voice, '_muted', False)
     order = next(_CARD_TAPS)
     async with _get_card_action_lock(cid):
         item = await asyncio.to_thread(muse_api.find_inbox_card, cid, inbox_path)
@@ -4893,7 +4894,7 @@ async def execute_card_action(
                     return
                 reporter = getattr(client, '_muse_proactive', None)
                 answer = None
-                if voice is not None and voice is getattr(client, 'muse_voice', None):
+                if audible_tap and voice is getattr(client, 'muse_voice', None):
                     answer = await muse_card_reply.Answer.prepare(
                         client, card, turn=turn, order=order, card_id=cid)
                 options = dict(category='card_action', source='screen', card_summary=summary, card_reply=answer)

@@ -104,8 +104,9 @@ def cancel(voice):
 class Answer:
     """Listen for a final reply linked to a real cloud ACK, never just the next line."""
 
-    def __init__(self, client, card, card_id):
+    def __init__(self, client, card, card_id, order):
         self.client = client
+        self.order = order
         self.voice = client.muse_voice
         self.key = card['call_key']
         self.group = card.get('question_group')
@@ -131,7 +132,7 @@ class Answer:
                 return None
             voice._card_order = order
         cancel(voice)
-        answer = cls(client, card, card_id)
+        answer = cls(client, card, card_id, order)
         # Failure to open a chat must never prevent delivery of the choice.
         try:
             await asyncio.wait_for(answer.ready.wait(), 0.65)
@@ -139,9 +140,17 @@ class Answer:
             # Keep the original send deadline. A slow subscription can still
             # catch the response, but only by its acknowledged parent ID.
             pass
-        return answer if answer.voice._card_reply is answer and not answer.task.done() else None
+        # A committed tap needs its receipt even if speech was interrupted
+        # during setup. A standalone listener must actually be available.
+        if order or (answer.voice._card_reply is answer and not answer.task.done()):
+            return answer
+        return None
 
     def acknowledge(self, ack):
+        # A cancelled listener no longer awaits this future, but its ACK
+        # still identifies an old user row on the next subscription.
+        if ack and not self._claim(ack):
+            ack = None
         if not self.sent.done():
             self.sent.set_result(ack)
 
@@ -159,15 +168,18 @@ class Answer:
         # Track only this tap's in-call transcripts, including ones that
         # finished before the chat ACK. Identical words on a new turn are OK.
         if response_id or user_id:
-            self.native_replies.append((response_id.removeprefix('assistant-msg-'), user_id, text[:240]))
+            self.native_replies.append((response_id.removeprefix('assistant-msg-'), user_id, text[:4000]))
             del self.native_replies[:-4]
 
     def _already_spoken(self, text):
         def normal(value):
             return ''.join(value.split()).rstrip('。！？，,.!?')
         mid = self.sent.result()['message_id']
-        return any((uid == mid if uid else rid == self.reply_id) and normal(heard) == normal(text)
-                   for rid, uid, heard in self.native_replies)
+        for rid, uid, heard in self.native_replies:
+            same_turn = uid == mid if uid else rid == self.reply_id
+            if same_turn and normal(api.clean_for_tts(heard, max_chars=88)) == normal(text):
+                return True
+        return False
 
     def _live(self):
         return (self.voice is getattr(self.client, 'muse_voice', None)
@@ -207,7 +219,21 @@ class Answer:
             if self.voice._card_reply is self:
                 self.voice._card_reply = None
 
-    async def _listen(self):
+    @staticmethod
+    async def _record(reader):
+        line = await reader.readline()
+        if not line:
+            raise EOFError
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError
+        if row.get('type') == 'error' and row.get('error') in (
+                'Muse chat subscription ended', 'Muse connection ended', 'Muse chat subscription failed'):
+            raise ConnectionError
+        return row
+
+    @contextlib.asynccontextmanager
+    async def _subscription(self):
         rd, wr = await asyncio.open_unix_connection(api.sock_path(), limit=256 * 1024)
         try:
             req = {'op': 'subscribe_chat', 'thinksmart_owner': self.route.owner}
@@ -215,42 +241,81 @@ class Answer:
                 req['session_id'] = self.route.target
             wr.write(json.dumps(req).encode() + b'\n')
             await wr.drain()
-            if json.loads(await asyncio.wait_for(rd.readline(), 2)).get('type') != 'ready':
-                return
+            # Only the listener waits this long. The sender still waits <=650 ms.
+            if (await asyncio.wait_for(self._record(rd), 5)).get('type') != 'ready':
+                raise ValueError
             self.ready.set()
-            ack = await self.sent
-            if not ack or not self._live():
-                return
-            sid, mid = ack.get('session_id'), ack.get('message_id')
-            if (not isinstance(mid, str) or not mid or not isinstance(sid, str) or not sid
-                    or sid == self.route.reports or (self.route.target and sid != self.route.target)):
-                return
-            receipts = self.voice._card_receipts
-            if mid in receipts or len(mid) > 192:
-                return
-            receipts[mid] = None
-            if len(receipts) > 128:
-                receipts.pop(next(iter(receipts)))
-            return await self._read_answer(rd, sid, mid)
+            yield rd
         finally:
             wr.close()
             with contextlib.suppress(OSError, asyncio.TimeoutError):
                 await asyncio.wait_for(wr.wait_closed(), 0.2)
 
-    async def _read_answer(self, rd, sid, mid):
+    def _claim(self, ack):
+        if (self.voice is not getattr(self.client, 'muse_voice', None)
+                or call_key(self.client) != self.key or not api.rooms.live()):
+            return False
+        sid, mid = ack.get('session_id'), ack.get('message_id')
+        if (not isinstance(mid, str) or not mid or len(mid) > 192 or not isinstance(sid, str) or not sid
+                or len(sid) > 192 or sid == self.route.reports
+                or (self.route.target and sid != self.route.target)):
+            return False
+        receipts = self.voice._card_receipts
+        if (sid, mid) in receipts:
+            return False
+        receipts[sid, mid] = self.order
+        if len(receipts) > 128:
+            receipts.pop(next(iter(receipts)))
+        return True
+
+    async def _events(self):
+        # Only reopen the read side. Repeating a send after a lost receipt
+        # might create a second user turn. Both attempts share the same deadline.
+        claimed = False
+        for attempt in range(2):
+            try:
+                async with self._subscription() as rd:
+                    if not await self.sent or not self._live():
+                        return
+                    claimed = True
+                    for _ in range(512):
+                        row = await self._record(rd)
+                        if row.get('type') != 'chat_event':
+                            return
+                        event = row.get('event')
+                        if isinstance(event, dict):
+                            yield event
+                    return
+            except (EOFError, ConnectionError):
+                if attempt or not self._live():
+                    return
+                if claimed:
+                    yield None
+                await asyncio.sleep(0.12)
+                if (self.sent.done() and not self.sent.result()) or not await self._allowed():
+                    return
+
+    async def _listen(self):
+        async with contextlib.aclosing(self._events()) as events:
+            return await self._read_answer(events)
+
+    async def _read_answer(self, events):
         parts = {}
         closed = set()
         last_user_seq = None
         own_user_seen = other_user = False
-        for _ in range(512):
-            line = await rd.readline()
-            if not line:
-                return
-            row = json.loads(line)
-            if not isinstance(row, dict) or row.get('type') != 'chat_event':
-                return
-            event = row.get('event')
-            if not isinstance(event, dict) or event.get('type') != 'event':
+        async for event in events:
+            if event is None:
+                if other_user:
+                    return
+                # Never stitch text across a network gap. The complete public
+                # row can still match an ID already bound to this selection.
+                closed.update(parts)
+                parts = {key: _Fragments() for key in parts}
+                continue
+            ack = self.sent.result()
+            sid, mid = ack['session_id'], ack['message_id']
+            if event.get('type') != 'event':
                 continue
             p = event.get('payload')
             if (not isinstance(p, dict) or (p.get('session_id') or event.get('session_id')) != sid
@@ -259,6 +324,11 @@ class Answer:
             kind = event.get('event')
             reply = p.get('message_id') or event.get('message_id') or p.get('id')
             if kind == 'message.user':
+                # An old tap's delayed echo must not close a newer turn.
+                # Unknown senders still take precedence over a pending answer.
+                if (isinstance(reply, str)
+                        and self.voice._card_receipts.get((sid, reply), self.order) < self.order):
+                    continue
                 # The socket opens before sending. A previous row may precede
                 # our own echo. Don't resume until the exact receipt arrives.
                 seq = event.get('seq')
@@ -318,6 +388,14 @@ class Answer:
         player = audio.player
         until = time.monotonic() + 14
         data = await asyncio.wait_for(self.client._speech(text), 14)
+        if not data and time.monotonic() + 1 < until:
+            # Synthesis returns bytes only. One retry cannot replay a clip
+            # or resend a selection, and never extends the original budget.
+            await asyncio.sleep(0.16)
+            if (not await self._allowed() or self._already_spoken(text)
+                    or (self.group and not await asyncio.to_thread(self.current_question))):
+                return
+            data = await asyncio.wait_for(self.client._speech(text), until - time.monotonic())
         if not data or not self._live() or self._already_spoken(text):
             return
         clips = await asyncio.to_thread(self.client._clip_sound, data)

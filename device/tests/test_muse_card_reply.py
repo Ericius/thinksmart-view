@@ -43,6 +43,9 @@ class CallChoices(unittest.IsolatedAsyncioTestCase):
         self.subscribed, self.messages = [], []
         self.ack_session = self.route.target
         self.receipt = 'mine'
+        self.first_stream = None
+        self.hold_first = None
+        self.first_request = asyncio.Event()
         self.open_delay = 0
         self.sent_before_ready = False
         self.requests = []
@@ -61,14 +64,20 @@ class CallChoices(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(self.open_delay)
                 self.subscribed.append(data)
                 wr.write(b'{"type":"ready"}\n')
-                for event in self.messages:
+                events = self.first_stream if len(self.subscribed) == 1 else None
+                for event in (self.messages if events is None else events):
                     wr.write(json.dumps({'type':'chat_event','event':event}).encode()+b'\n')
             else:
                 if self.open_delay:
                     self.sent_before_ready = not self.subscribed
+                receipt = self.receipt
                 self.requests.append(data)
+                if len(self.requests) == 1:
+                    self.first_request.set()
+                    if self.hold_first:
+                        await self.hold_first.wait()
                 sid = self.route.reports if data.get('op') == 'fixed_report' else self.ack_session
-                wr.write(json.dumps({'ok':True,'result':dict(session_id=sid,message_id=self.receipt)}).encode()+b'\n')
+                wr.write(json.dumps({'ok':True,'result':dict(session_id=sid,message_id=receipt)}).encode()+b'\n')
             await wr.drain()
         finally:
             wr.close()
@@ -486,6 +495,226 @@ class CallChoices(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*self.v._inbox_tasks)
         self.assertEqual(self.v._committed_user_items['question'], '开始答题。')
         self.player.push.assert_called_once()
+
+    async def test_muted_tap_cannot_turn_audible_while_waiting_for_save(self):
+        self.reply()
+        item = api.append_inbox(dict(card=self.card, role='muse', status='card', text='题'))
+        await self.v.set_muted(True)
+        async with hooks._get_card_action_lock(item['id']):
+            tap = asyncio.create_task(hooks.execute_card_action(self.client, item['id'], 'B'))
+            await asyncio.sleep(0)
+            await self.v.set_muted(False)
+        self.assertEqual((await tap)[0], 200)
+        await self.finish_answer()
+        self.assertEqual(len(self.requests), 1)
+        self.assertFalse(self.subscribed)
+        self.player.push.assert_not_called()
+
+    async def test_old_asr_delta_cannot_cancel_or_clobber_the_next_answer(self):
+        async def send(kind, text):
+            await self.v._handle_ctrl_event(dict(type='user_transcript_' + kind, item_id='past',
+                                                 text=text), self.v._call_gen)
+        await send('done', '换一道')
+        async def replay(_):
+            await send('delta', '换')
+            await send('done', '换一道。')
+            return b'correct'
+        self.reply()
+        self.client._speech.side_effect = replay
+        await self.choose()
+        await asyncio.gather(*self.v._inbox_tasks)
+        self.assertEqual(self.v._committed_user_items['past'], '换一道。')
+        self.assertEqual(self.v._user_live_text, '')
+        self.player.push.assert_called_once()
+
+    async def test_long_verdict_already_spoken_is_not_read_again_as_an_excerpt(self):
+        text = '这道题答对了。' * 20
+        self.reply(text)
+        async def heard(_):
+            await self.v._handle_ctrl_event(dict(type='transcript_done', user_item_id=self.receipt,
+                                                  response_id='voice', text=text), self.v._call_gen)
+            return b'no repeat'
+        self.client._speech.side_effect = heard
+        await self.choose()
+        await asyncio.gather(*self.v._inbox_tasks)
+        self.player.push.assert_not_called()
+
+    async def test_stream_recovers_by_receipt_without_resending_choice(self):
+        self.reply('不完整', kind='delta.text_append')
+        self.first_stream = self.messages
+        self.messages = []
+        self.reply('其他对话', session_id=self.route.reports)
+        self.reply('上道题', message_id='other', reply_to_message_id='old')
+        self.reply('', kind='delta.message_done', reply_to_message_id=None)
+        self.reply('完整答案', message_id='assistant-msg-reply', reply_to_message_id=None)
+        await self.choose()
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(len(self.subscribed), 2)
+        self.assertEqual(self.subscribed[0], self.subscribed[1])
+        self.client._speech.assert_awaited_once_with('完整答案')
+        self.player.push.assert_called_once()
+
+    async def test_reconnect_is_bounded_and_does_not_guess_an_unbound_answer(self):
+        self.first_stream = []
+        self.reply('无关消息', reply_to_message_id=None)
+        await self.choose()
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(len(self.subscribed), 2)
+        self.player.push.assert_not_called()
+
+    async def test_delayed_open_keeps_original_send_deadline(self):
+        self.open_delay = 2.12
+        self.reply()
+        await self.choose()
+        self.assertTrue(self.sent_before_ready)
+        self.assertEqual(len(self.requests), 1)
+        self.player.push.assert_called_once()
+
+    async def test_fixed_report_waiting_on_network_does_not_serialize_choices(self):
+        self.reply()
+        self.hold_first = asyncio.Event()
+        slow = asyncio.create_task(api.push_report(self.client, '晚报', category='report'))
+        try:
+            await asyncio.wait_for(self.first_request.wait(), 2)
+            await self.choose()
+            self.assertFalse(slow.done())
+            self.assertEqual(len(self.requests), 2)
+            self.assertEqual(self.requests[-1]['request']['session_id'], self.route.target)
+            self.player.push.assert_called_once()
+        finally:
+            self.hold_first.set()
+            await slow
+
+    async def test_old_selection_delayed_over_two_seconds_keeps_latest_answer(self):
+        self.hold_first = asyncio.Event()
+        self.receipt = 'old'
+        first = api.append_inbox(dict(card=self.card, role='muse', status='card', text='题一'))
+        self.assertEqual((await hooks.execute_card_action(self.client, first['id'], 'B'))[0], 200)
+        await asyncio.wait_for(self.first_request.wait(), 2)
+        self.receipt = 'new'
+        self.reply('旧题', reply_to_message_id='old', message_id='first')
+        self.reply('新题')
+        asyncio.get_running_loop().call_later(2.28, self.hold_first.set)
+        await self.choose(body='题二')
+        self.assertEqual(len(self.requests), 2)
+        self.client._speech.assert_awaited_once_with('新题')
+        self.player.push.assert_called_once()
+
+    async def test_transient_synthesis_error_retries_only_audio(self):
+        self.reply()
+        self.client._speech.side_effect = [None, b'clip']
+        await self.choose()
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(len(self.subscribed), 1)
+        self.player.push.assert_called_once()
+
+    async def test_late_ack_from_interrupted_question_cannot_authorize_second_question(self):
+        self.hold_first = asyncio.Event()
+        old = api.append_inbox(dict(card=self.card, role='muse', status='card', text='旧题'))
+        await hooks.execute_card_action(self.client, old['id'], 'B')
+        await asyncio.wait_for(self.first_request.wait(), 2)
+        await muse_voice.MuseVoiceManager.barge_in(self.v)
+        self.hold_first.set()
+        await self.finish_answer()
+        # Duplicate receipt on a new connection. The old answer must never
+        # be rebound just because the original listener was already gone.
+        self.reply('属于旧题')
+        await self.choose(body='下一题')
+        self.assertEqual(len(self.requests), 2)
+        self.client._speech.assert_not_awaited()
+        self.player.push.assert_not_called()
+
+    async def test_known_previous_receipt_replayed_after_new_user_row(self):
+        self.hold_first = asyncio.Event()
+        old = api.append_inbox(dict(card=self.card, role='muse', status='card', text='旧题'))
+        await hooks.execute_card_action(self.client, old['id'], 'B')
+        await asyncio.wait_for(self.first_request.wait(), 2)
+        self.receipt = 'next'
+        self.reply('', kind='message.user', message_id='next')
+        self.reply('', kind='message.user', message_id='mine')
+        self.reply('过期的语音', message_id='previous', reply_to_message_id='mine')
+        self.reply('下一题的反馈')
+        asyncio.get_running_loop().call_later(0.15, self.hold_first.set)
+        await self.choose(body='下一题')
+        self.assertEqual(len(self.requests), 2)
+        self.client._speech.assert_awaited_once_with('下一题的反馈')
+        self.player.push.assert_called_once()
+
+    async def test_retry_will_not_reopen_audio_after_barge_in(self):
+        self.reply()
+        async def failed(_):
+            asyncio.get_running_loop().call_later(0.03, self.v._new_card_turn)
+            return None
+        self.client._speech.side_effect = failed
+        await self.choose()
+        self.client._speech.assert_awaited_once()
+        self.player.push.assert_not_called()
+        self.assertEqual(len(self.requests), 1)
+
+    async def test_barge_during_active_output_and_new_selection(self):
+        self.reply('中断前')
+        frames = []
+        self.client._clip_sound = lambda data: [data * 5000]
+        self.client._speech.side_effect = lambda text: b'a' if text == '中断前' else b'b'
+        interruption = None
+        def push(chunk):
+            nonlocal interruption
+            frames.append(chunk)
+            if len(frames) == 1:
+                interruption = asyncio.create_task(muse_voice.MuseVoiceManager.barge_in(self.v))
+        self.player.push.side_effect = push
+        self.player.buffered = lambda: 0.05 if frames and self.receipt == 'mine' else 0
+        await self.choose()
+        await interruption
+        self.assertEqual(len(frames), 1)
+        self.assertLessEqual(len(frames[0]), muse_voice.OUT_SAMPLE_RATE // 50)
+        self.receipt = 'next'
+        self.messages.clear()
+        self.reply('中断后')
+        await self.choose()
+        self.assertEqual(b''.join(frames[1:]), b'b' * 5000)
+        self.assertEqual(len(self.requests), 2)
+
+    async def test_lost_receipt_never_turns_into_an_assumed_success_or_a_second_send(self):
+        self.reply('没有确认归属')
+        with patch.object(api, '_unix_ndjson_request', side_effect=TimeoutError) as send:
+            await self.choose()
+        send.assert_called_once()
+        self.assertFalse(self.v._card_receipts)
+        self.client._speech.assert_not_awaited()
+        self.player.push.assert_not_called()
+
+    async def test_inflight_ack_after_new_call_cannot_enter_its_receipt_set(self):
+        self.hold_first = asyncio.Event()
+        first = api.append_inbox(dict(card=self.card, role='muse', status='card', text='题'))
+        await hooks.execute_card_action(self.client, first['id'], 'B')
+        await asyncio.wait_for(self.first_request.wait(), 2)
+        self.v._new_card_turn()
+        self.v.card_key = 'f' * 24
+        self.hold_first.set()
+        await self.finish_answer()
+        self.assertFalse(self.v._card_receipts)
+        self.reply('新通话')
+        await self.choose(call_key=self.v.card_key)
+        self.client._speech.assert_awaited_once_with('新通话')
+        self.player.push.assert_called_once()
+
+    async def test_transport_loss_during_account_change_never_reopens(self):
+        self.first_stream = []
+        self.reply('上一账号')
+        original = replies.Answer._record
+        async def switch_on_eof(reader):
+            try:
+                return await original(reader)
+            except EOFError:
+                api.rooms.OWNER.write_text('d' * 64)
+                raise
+        with patch.object(replies.Answer, '_record', staticmethod(switch_on_eof)):
+            await self.choose()
+        self.assertTrue(api.rooms.load().problem)
+        self.assertEqual(len(self.subscribed), 1)
+        self.assertEqual(len(self.requests), 1)
+        self.player.push.assert_not_called()
 
     async def test_hangup_cancels_unresolved_answer(self):
         self.reply()
