@@ -2167,6 +2167,12 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   let spectrum = false, vista = false;   // 光谱、窗景：主页告诉这一层，这一层再告诉其他页面
   if (isXZ) try { vista = localStorage.getItem('ts.look') === 'vista'; spectrum = !vista && localStorage.getItem('ts.spectrum') === '1'; root.toggleAttribute('data-vista', vista); root.toggleAttribute('data-spectrum', spectrum); } catch (e) {}   // 主页还没打开时先按上次的样子
   const sendTheme = (win, origin, kind) => { try { win?.postMessage({ ts: kind, theme: uiTheme, mode: themeMode, spectrum, vista }, origin); } catch (e) {} };
+  // The primary assistant's actual wake word belongs only to the home frame.
+  function sendWakeLabel() {
+    const wakeLabel = window.__tsUi?.wakeLabel;
+    if (wakeLabel) frame.contentWindow?.postMessage({ ts: 'home', wakeLabel }, HOME);
+  }
+  addEventListener('ts-wake-label', sendWakeLabel);
   function broadcastTheme() {
     sendTheme(frame.contentWindow, HOME, 'home');
     for (const v of subEntries.values()) sendTheme(v.frame.contentWindow, v.origin, 'sub');
@@ -2196,7 +2202,10 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     const d = e.data;
     if (d && d.ts === 'touch') return;
     if (e.source === frame.contentWindow) {
-      if (e.origin === HOME && d?.ts === 'home' && d.ready) sendTheme(frame.contentWindow, HOME, 'home');
+      if (e.origin === HOME && d?.ts === 'home' && d.ready) {
+        sendTheme(frame.contentWindow, HOME, 'home');
+        sendWakeLabel();
+      }
       return;
     }
     const bwin = brightFrame?.contentWindow;

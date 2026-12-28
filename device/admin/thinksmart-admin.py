@@ -5855,8 +5855,7 @@ class Admin:
                 fup_sec = max(0, min(30, int(ccfg.get('follow_up_seconds', 10))))
             except (TypeError, ValueError):
                 fup_sec = 10
-            wk_verify = 'hub' if str(ccfg.get('wake_verify') or '').strip() == 'hub' else ''
-            wk_local = _wake_local_on(ccfg)
+            wk_verify = 'hub' if _legacy_wake_hub(ccfg) else ''
             raw_wk_snd = str(ccfg.get('wake_sound') or 'zai').strip()
             wk_sound = raw_wk_snd if raw_wk_snd in WAKE_SOUND_IDS else 'zai'
 
@@ -6041,7 +6040,9 @@ class Admin:
                     'wake_levels': list(getattr(_ts_wk, 'WAKE_LEVELS', ())),   # 灵敏度三档，和大屏设置同一份
                     'follow_up_seconds': fup_sec,
                     'wake_verify': wk_verify,
-                    'wake_local_verify': wk_local,
+                    'wake_local_verify': True,
+                    'wake_custom_verify': ccfg.get('wake_custom_verify') is True or bool(wk_verify),
+                    'muse_plugin_enabled': _muse_plugin_enabled(),
                     'wake_local_words': list(WAKE_LOCAL_WORDS),
                     'wake_sound': wk_sound,
                     'hub_wakeup_synced': hub_ww_synced,
@@ -7892,10 +7893,15 @@ class Admin:
                     raise ApiError('唤醒词得分加权格式不对')
             if 'kws_paths' in wk_in and wk_in.get('kws_paths') not in (None, ''):
                 wk_patch['kws_paths'] = _int_or(wk_in.get('kws_paths'), 8, 4, 16)
-            if 'wake_verify' in wk_in:
+            # Old pages still post wake_local_verify. It cannot disable the two mandatory checks.
+            if 'wake_custom_verify' in wk_in:
+                if not isinstance(wk_in['wake_custom_verify'], bool):
+                    raise ApiError('自定义唤醒词二次确认要是开或关')
+                wk_patch.update(wake_custom_verify=wk_in['wake_custom_verify'], wake_verify='')
+            elif 'wake_verify' in wk_in:
                 wk_patch['wake_verify'] = 'hub' if (wk_in.get('wake_verify') in ('hub', True, 1, '1')) else ''
-            if isinstance(wk_in.get('wake_local_verify'), bool):
-                wk_patch['wake_local_verify'] = wk_in['wake_local_verify']
+                if wk_patch['wake_verify']:
+                    wk_patch['wake_custom_verify'] = False
             if 'wake_sound' in wk_in and wk_in.get('wake_sound') not in (None, ''):
                 ws_val = str(wk_in.get('wake_sound')).strip()
                 if ws_val not in WAKE_SOUND_IDS:
@@ -7984,7 +7990,7 @@ class Admin:
                         cur_cc = {}
                     def_ww = [WAKE_PRESETS[0]['raw']]
                     cur_ww = cur_cc.get('wake_words') if isinstance(cur_cc.get('wake_words'), list) else def_ww
-                    cur_wv = 'hub' if str(cur_cc.get('wake_verify') or '').strip() == 'hub' else ''
+                    cur_wv = 'hub' if _legacy_wake_hub(cur_cc) else ''
                     raw_cur_ws = str(cur_cc.get('wake_sound') or 'zai').strip()
                     cur_ws = raw_cur_ws if raw_cur_ws in WAKE_SOUND_IDS else 'zai'
                     try:
@@ -7995,12 +8001,11 @@ class Admin:
                     except (TypeError, ValueError):
                         cur_thr, cur_sc, cur_gain, cur_fsec = 0.25, 2.0, 10, 10
                     cur_paths = _int_or(cur_cc.get('kws_paths'), 8, 4, 16)
-                    if wk_patch.get('wake_local_verify') is _wake_local_on(cur_cc):
-                        wk_patch.pop('wake_local_verify')   # 没改就不写（旧值可能是 'muse'：只确认你好缪斯）
                     diff_wk = (
                         ('wake_words' in wk_patch and wk_patch['wake_words'] != cur_ww)
                         or ('wake_verify' in wk_patch and wk_patch['wake_verify'] != cur_wv)
-                        or 'wake_local_verify' in wk_patch
+                        or ('wake_custom_verify' in wk_patch
+                            and wk_patch['wake_custom_verify'] != (cur_cc.get('wake_custom_verify') is True))
                         or ('wake_sound' in wk_patch and wk_patch['wake_sound'] != cur_ws)
                         or ('kws_score' in wk_patch and wk_patch['kws_score'] != cur_sc)
                         or ('kws_paths' in wk_patch and wk_patch['kws_paths'] != cur_paths)
@@ -8028,8 +8033,10 @@ class Admin:
             hot_vals = {
                 k: (v == 'hub' if k == 'wake_verify' else v)
                 for k, v in wk_patch.items()
-                if k in ('wake_words', 'wake_verify', 'wake_local_verify', 'wake_sound', 'kws_threshold', 'kws_score', 'kws_gain_db', 'kws_paths', 'follow_up_seconds')
+                if k in ('wake_words', 'wake_verify', 'wake_custom_verify', 'wake_sound', 'kws_threshold', 'kws_score', 'kws_gain_db', 'kws_paths', 'follow_up_seconds')
             }
+            if hot_vals.get('wake_verify'):
+                hot_vals.pop('wake_custom_verify', None)
             hot_ok = False
             if hot_vals:
                 with contextlib.suppress(Exception):
@@ -12041,10 +12048,10 @@ async def _backup_import_ep(self, request):
                     hot_vals['muse_wake_enabled'] = cc['muse_wake_enabled']
                 if isinstance(cc.get('muse_wake_word'), str) and cc['muse_wake_word'].strip():
                     hot_vals['muse_wake_word'] = cc['muse_wake_word'].strip()
-                if 'wake_verify' in cc:
-                    hot_vals['wake_verify'] = str(cc.get('wake_verify') or '').strip() == 'hub'
-                if 'wake_local_verify' in cc:
-                    hot_vals['wake_local_verify'] = 'muse' if cc['wake_local_verify'] == 'muse' else _wake_local_on(cc)
+                if _legacy_wake_hub(cc):
+                    hot_vals['wake_verify'] = True
+                else:
+                    hot_vals['wake_custom_verify'] = cc.get('wake_custom_verify') is True
                 if hot_vals:
                     async with self.sess.post(
                         CLIENT_API + '/api/settings',
@@ -12179,10 +12186,9 @@ def _strip_muse_widgets(raw_txt: str) -> str:
     return 'Muse 已生成图表或交互卡片，请在手机 Muse App 查看。' if had_widget else raw_txt.strip()
 
 
-def _wake_local_on(cc: dict) -> bool:
-    """大屏自己的二次确认开没开；没写过这一项就是开着，写法和客户端 config.load 一致"""
-    v = (cc or {}).get('wake_local_verify', True)
-    return v.strip().lower() not in ('false', '0', 'off', 'no', '') if isinstance(v, str) else bool(v)
+def _legacy_wake_hub(cc: dict) -> bool:
+    value = cc.get('wake_verify')
+    return cc.get('wake_custom_verify') is not True and (value is True or str(value).strip() == 'hub')
 
 
 def _muse_reserved_label(cc: dict) -> tuple[str, str]:

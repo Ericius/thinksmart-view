@@ -145,6 +145,7 @@ class WakeDeepAuditTests(unittest.TestCase):
             def __init__(self):
                 self.set_gain = mock.Mock()
                 self.set_keep_recent = mock.Mock()
+                self.recent = mock.Mock(return_value=np.zeros(16000, np.float32))
 
             def reset(self):
                 self.pending = False
@@ -188,6 +189,7 @@ class WakeDeepAuditTests(unittest.TestCase):
 
             app_mod.Client._on_block(client, None, None)
             queue.assert_called_once()
+            spotter.recent.assert_called_once()
 
     def test_delayed_capture_cannot_turn_cancelled_trial_into_voice_wake(self):
         if np is None or aiohttp is None:
@@ -225,6 +227,8 @@ class WakeDeepAuditTests(unittest.TestCase):
             heard.assert_not_called()
             call.keys.mic_on = True
             await Client.voice_wake(call, '你好小智', None, capture=live)
+            heard.assert_not_called()  # default words require audio and confirmation
+            await Client.voice_wake(call, '小爱同学', None, capture=live)
             heard.assert_awaited_once_with('voice')
 
             Client.start_wake_test(call)
@@ -538,11 +542,11 @@ class WakeDeepAuditTests(unittest.TestCase):
             async def _slow_check(_lbl, _aud):
                 await mc._on_json({'type': 'tts', 'state': 'start'})
                 await mc._on_json({'type': 'tts', 'state': 'sentence_start', 'text': '你好'})
-                return {'ok': True, 'text': '你好小智'}
+                return {'ok': True, 'text': '小爱同学'}
 
             mc.verifier = object()
             mc._check_wake = _slow_check
-            await mc.voice_wake('你好小智', None)
+            await mc.voice_wake('小爱同学', None)  # only custom words can still use the Hub
             self.assertEqual(mc.woke, ['voice'])
 
             # 2) vad: empty recovers uploading=True after a rejected wake paused uploading
@@ -698,7 +702,9 @@ class OtaDeepAuditTests(unittest.TestCase):
         self.assertIn('otaApplyArmed', set_js)
         self.assertIn('ts-assistant-changed', set_js)
         self.assertIn('ts-assistant-changed', app_js)
-        self.assertIn('window.__tsOtaVersion', app_js)
+        self.assertIn("script('settings_base.js')", app_js)
+        self.assertIn('window.__tsOtaVersion', set_js)
+        self.assertIn('window.__tsOtaVersion', (CLIENT_ROOT / 'web/v2/settings_base.js').read_text(encoding='utf-8'))
         self.assertIn('netErr.isNetwork', adm_html)
         self.assertIn('hasJsonError', adm_html)
         self.assertIn('new Set(cfgDirty)', adm_html)

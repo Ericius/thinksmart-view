@@ -2882,8 +2882,8 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   </select>
                 </label>
                 <div class="sw-list">
-                  <label class="sw-row" id="wkVerifyRow"><span>叫醒前再确认一遍<small>大屏自己再听一遍，减少电视声音误唤醒</small></span><input class="sw" type="checkbox" id="wkVerifyLocal" checked></label>
-                  <label class="sw-row" id="wkVerifyHubRow" hidden><span>其他唤醒词也确认<small>录音会送去语音识别，慢 2 秒左右</small></span><input class="sw" type="checkbox" id="wkVerifyHub"></label>
+                  <div class="sw-row" id="wkVerifyRow" hidden><span>默认唤醒词始终在本机确认<small id="wkDefaultInfo"></small></span></div>
+                  <label class="sw-row" id="wkCustomVerifyRow" hidden><span>自定义唤醒词二次确认<small id="wkCustomVerifyInfo"></small></span><input class="sw" type="checkbox" id="wkCustomVerify" aria-label="自定义唤醒词二次确认"></label>
                   <label class="sw-row"><span>只喊名字不说事时，主动问好</span><input class="sw" type="checkbox" id="sessGreetingEn" checked></label>
                 </div>
               </div>
@@ -6342,14 +6342,19 @@ function cfgRowValue(id) {
     default: return [''];
   }
 }
-/* 你好小智、你好缪斯由大屏自己确认；别的唤醒词要送去语音识别，选了才显示那个开关 */
 function syncWakeCheckRows() {
   const wk = ((cfgState || {}).voice || {}).wakeup || {};
-  const here = wk.wake_local_words || [];
+  const mandatory = wk.wake_local_words || ['你好小智', '你好缪斯'];
   const on = Array.from($('wkPresetsBox').querySelectorAll('input[data-ww]:checked')).map(x => x.dataset.ww.split('@').pop().trim());
-  if (wk.muse_wake_enabled) on.push(wk.muse_wake_label || '你好缪斯');
-  $('wkVerifyRow').hidden = !on.some(w => here.includes(w));
-  $('wkVerifyHubRow').hidden = !on.some(w => !here.includes(w));
+  if (wk.muse_plugin_enabled !== false && wk.muse_wake_enabled) on.push(wk.muse_wake_label || '你好缪斯');
+  const fixed = on.filter(w => mandatory.includes(w)), custom = on.filter(w => !mandatory.includes(w));
+  $('wkVerifyRow').hidden = !fixed.length;
+  $('wkDefaultInfo').textContent = fixed.join('、');
+  $('wkCustomVerifyRow').hidden = !custom.length;
+  const legacy = wk.wake_verify === 'hub' && $('wkCustomVerify').checked;
+  $('wkCustomVerifyInfo').textContent = custom.join('、') + (legacy
+    ? ' · 沿用语音网关复核，关闭后再开启将改为本机确认'
+    : ' · 本机核对完整读音，只需喊一遍');
 }
 const wkMuseTxt = (name, on) => on ? `「${name}」叫的是 Muse，不占这里的名额。` : `想用「${name}」叫 Muse，在 Muse 设置里打开，不占这里的名额。`;
 const cfgVer = v => String(v || '').replace(/-self(?:\+[0-9a-f]+)?$/i, '').replace(/^v/i, '');
@@ -7866,8 +7871,9 @@ function renderSettings(j, keep) {
   $('sessSysErrReply').value = sess.system_error_response != null ? sess.system_error_response : '现在有点忙，我们稍后再试吧。';
   $('wkFollowUp').value = wk.follow_up_seconds != null ? wk.follow_up_seconds : 10;
   $('wkSound').value = ['zai', 'chime', 'off'].includes(wk.wake_sound) ? wk.wake_sound : 'zai';
-  $('wkVerifyHub').checked = wk.wake_verify === 'hub';
-  $('wkVerifyLocal').checked = wk.wake_local_verify !== false;
+  $('wkCustomVerify').defaultChecked = !!wk.wake_custom_verify;
+  $('wkCustomVerify').checked = !!wk.wake_custom_verify;
+  $('wkCustomVerify').onchange = syncWakeCheckRows;
   $('wkHubSyncNote').hidden = wk.hub_wakeup_synced !== false;
   if ($('museWakeEn')) $('museWakeEn').checked = !!wk.muse_wake_enabled;
   if ($('wkMuseNoteTxt')) {
@@ -8578,8 +8584,8 @@ function buildVoicePayload() {
       ...wkLevelExtras(),
       follow_up_seconds: numOr('wkFollowUp', 10),
       wake_sound: $('wkSound').value,
-      wake_verify: $('wkVerifyHub').checked ? 'hub' : '',
-      wake_local_verify: $('wkVerifyLocal').checked,
+      ...($('wkCustomVerify').checked !== $('wkCustomVerify').defaultChecked
+        ? { wake_custom_verify: $('wkCustomVerify').checked } : {}),
     },
   };
 }
@@ -13305,6 +13311,9 @@ function renderMuse(j, silent) {
   const mLbl = j.muse_wake_label || '你好缪斯';
   if ($('wkMuseNoteTxt')) {
     $('wkMuseNoteTxt').textContent = wkMuseTxt(mLbl, j.muse_wake_enabled);
+  }
+  if (cfgState && cfgState.voice && cfgState.voice.wakeup) {
+    Object.assign(cfgState.voice.wakeup, { muse_wake_enabled: !!j.muse_wake_enabled, muse_wake_label: mLbl, muse_plugin_enabled: !plgOff });
   }
   syncWakeCheckRows();
 

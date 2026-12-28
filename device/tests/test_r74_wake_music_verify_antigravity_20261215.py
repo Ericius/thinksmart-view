@@ -193,15 +193,7 @@ class WakeVerifierFricativeConfusionTests(unittest.TestCase):
             ],
         )
         en_tight = assistant.kws_keyword_lines({**cfg, 'wake_local_verify': False}, muse_allowed=True, en_phones=True)
-        self.assertEqual(
-            en_tight,
-            [
-                'n ǐ h ǎo x iǎo zh ì :2 #0.36 @你好小智',
-                'n ǐ h ǎo m iù s ī :2.5 #0.28 @你好缪斯',
-                'n ǐ h ǎo m iū s ī :2.3 #0.3 @你好缪斯',
-                'n ǐ h ǎo M Y UW1 Z :2.5 #0.28 @你好缪斯',
-            ],
-        )
+        self.assertEqual(en_tight, en_lines)
         self.assertNotEqual(
             assistant.kws_spec_key(cfg, muse_allowed=True, en_phones=False),
             assistant.kws_spec_key(cfg, muse_allowed=True, en_phones=True),
@@ -422,16 +414,16 @@ class SilentVerifyDuckingTests(unittest.TestCase):
         asyncio.run(cli.wake('voice', chimed=True))
         self.assertEqual(states, [('connecting', False), ('listening', False)])
 
-    def test_wake_local_verify_switch_disables_local_second_pass(self):
+    def test_legacy_switch_cannot_disable_local_second_pass(self):
         from thinksmart_client import assistant, config as client_config
 
         self.assertIs(client_config.DEFAULTS['wake_local_verify'], True)
-        self.assertIs(assistant.view({'wake_words': [assistant.PRESETS[0][0]], 'wake_local_verify': False})['wake_local_verify'], False)
-        self.assertEqual(assistant.normalize({'wake_local_verify': True}, {'wake_local_verify': False}), {'wake_local_verify': False})
+        self.assertIs(client_config.DEFAULTS['wake_custom_verify'], False)
+        self.assertIs(assistant.view({'wake_words': [assistant.PRESETS[0][0]], 'wake_local_verify': False})['wake_local_verify'], True)
+        self.assertEqual(assistant.normalize({'wake_local_verify': True}, {'wake_local_verify': False}), {})
         with self.assertRaises(ValueError):
             assistant.normalize({'wake_local_verify': True}, {'wake_local_verify': 'no'})
 
-        # Tightened Muse keyword lines when local verification is disabled (drops méi yǒu sī / miào sī / sǐ)
         tight_cfg = {
             **client_config.DEFAULTS,
             'wake_words': [assistant.PRESETS[0][0]],
@@ -441,24 +433,12 @@ class SilentVerifyDuckingTests(unittest.TestCase):
             'wake_local_verify': False,
         }
         tight_lines = assistant.kws_keyword_lines(tight_cfg, muse_allowed=True)
-        self.assertEqual(
-            tight_lines,
-            [
-                'n ǐ h ǎo x iǎo zh ì :2 #0.36 @你好小智',
-                'n ǐ h ǎo m iù s ī :2.5 #0.28 @你好缪斯',
-                'n ǐ h ǎo m iū s ī :2.3 #0.3 @你好缪斯',
-                'n ǐ h ǎo m iù z ī :2.3 #0.3 @你好缪斯',
-            ],
-        )
-        self.assertEqual(assistant.kws_effective_paths(tight_cfg, muse_allowed=True), 10)
-        # Default (wake_local_verify=True) uses 6 human-matched Muse variants (1 Xiaozhi + 6 Muse = 7 lines)
-        self.assertEqual(len(assistant.kws_keyword_lines({**tight_cfg, 'wake_local_verify': True}, muse_allowed=True)), 7)
-
-        # Muse-only local verify mode ('muse'): 你好小智 skips local verify, 你好缪斯 uses 6 human-matched variants with 0.50x slider tracking
+        self.assertEqual(tight_lines, assistant.kws_keyword_lines({**tight_cfg, 'wake_local_verify': True}))
+        self.assertEqual(assistant.kws_effective_paths(tight_cfg, muse_allowed=True), 12)
         muse_only_cfg = {**tight_cfg, 'wake_local_verify': 'muse'}
-        self.assertEqual(assistant.local_verify_labels(muse_only_cfg), frozenset({'你好缪斯'}))
-        self.assertEqual(assistant.normalize({'wake_local_verify': False}, {'wake_local_verify': 'muse'}), {'wake_local_verify': 'muse'})
-        self.assertEqual(assistant.view(muse_only_cfg)['wake_local_verify'], 'muse')
+        self.assertEqual(assistant.local_verify_labels(muse_only_cfg), frozenset({'你好小智', '你好缪斯'}))
+        self.assertEqual(assistant.normalize({'wake_local_verify': False}, {'wake_local_verify': 'muse'}), {})
+        self.assertIs(assistant.view(muse_only_cfg)['wake_local_verify'], True)
         muse_only_lines = assistant.kws_keyword_lines(muse_only_cfg, muse_allowed=True)
         self.assertEqual(muse_only_lines[0], 'n ǐ h ǎo x iǎo zh ì :2 #0.36 @你好小智')
         self.assertEqual(len(muse_only_lines), 7)
@@ -490,7 +470,7 @@ class SilentVerifyDuckingTests(unittest.TestCase):
             self.skipTest(f'thinksmart_client.app not importable locally: {exc}')
 
         with mock.patch.object(Path, 'is_file', return_value=True):
-            self.assertFalse(Client._need_keep_recent(
+            self.assertTrue(Client._need_keep_recent(
                 {'wake_verify': '', 'wake_local_verify': False},
                 [assistant.PRESETS[0][0], assistant.MUSE_DEFAULT_WAKE_WORD],
                 '/fake/kws',
@@ -501,7 +481,7 @@ class SilentVerifyDuckingTests(unittest.TestCase):
                 '/fake/kws',
             ))
 
-        # voice_wake must bypass local verification immediately when wake_local_verify=False
+        # Old "off" and "muse" configurations still require a positive local decision.
         cli = object.__new__(Client)
         cli.cfg = {**client_config.DEFAULTS, 'wake_verify': '', 'wake_local_verify': False}
         cli.backlog = None
@@ -523,19 +503,6 @@ class SilentVerifyDuckingTests(unittest.TestCase):
             woke.append((source, kw))
 
         cli.wake = _fake_wake
-        asyncio.run(cli.voice_wake('你好小智', [0.0] * 3200))
-        self.assertEqual(called_verify, [])
-        self.assertEqual(woke, [('voice', {})])
-
-        # Under wake_local_verify='muse': 你好小智 still wakes immediately, while 你好缪斯 runs local verify
-        cli.cfg = {**client_config.DEFAULTS, 'wake_verify': '', 'wake_local_verify': 'muse', 'muse_wake_enabled': True}
-        woke.clear()
-        called_verify.clear()
-        asyncio.run(cli.voice_wake('你好小智', [0.0] * 3200))
-        self.assertEqual(called_verify, [])
-        self.assertEqual(woke, [('voice', {})])
-
-        woke.clear()
         cli.state = 'idle'
         cli.ptt_held = False
         cli._reply_gen = 0
@@ -546,6 +513,14 @@ class SilentVerifyDuckingTests(unittest.TestCase):
         cli.in_turn = lambda: False
         cli.mic_off_toast = lambda: False
         cli.set_state = lambda s, **_kw: setattr(cli, 'state', s)
+        for old in (False, 'muse'):
+            cli.cfg.update(wake_local_verify=old, muse_wake_enabled=True)
+            called_verify.clear()
+            asyncio.run(cli.voice_wake('你好小智', [0.0] * 3200))
+            self.assertEqual(called_verify, [1])
+            self.assertEqual(woke, [])
+            self.assertEqual(cli.state, 'idle')
+        called_verify.clear()
         cli.kws = types.SimpleNamespace(
             has_local_verifier=lambda: True,
             verify_local_hit=lambda *_a, **_kw: (called_verify.append('muse') or (False, 'mu_reject')),

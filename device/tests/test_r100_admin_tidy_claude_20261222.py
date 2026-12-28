@@ -192,28 +192,33 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
         self.assertEqual(json.loads(A.CLIENT_CFG.read_text()), CLIENT)      # 识别增益、热词权重这些都在
 
     async def test_the_check_before_waking(self):
-        """r106：「叫醒前再确认一遍」管的是大屏自己的确认。没动过就不写；改了才写，并且马上告诉语音程序"""
         async def shown():
             return (await (await self.client.get('/admin/api/settings')).json())['voice']['wakeup']
 
-        async def save(on):
+        async def save(**patch):
             self.posts.clear()
             body = self.voice_body()
-            body['wakeup']['wake_local_verify'] = on
+            body['wakeup'].pop('wake_verify')
+            body['wakeup'].update(patch)
             await self.save('voice', body)
-            return json.loads(A.CLIENT_CFG.read_text()).get('wake_local_verify', 'none'), [b['values'] for p, b in self.posts if p == '/api/settings']
+            return json.loads(A.CLIENT_CFG.read_text()), [b['values'] for p, b in self.posts if p == '/api/settings']
+
         w = await shown()
         self.assertEqual((w['wake_local_verify'], w['wake_local_words']), (True, ['你好小智', '你好缪斯']))
-        self.assertEqual(await save(True), ('none', []))
-        saved, told = await save(False)
-        self.assertIs(saved, False)
-        self.assertIs(told[0]['wake_local_verify'], False)
-        self.assertFalse((await shown())['wake_local_verify'])
-        self.assertIs((await save(True))[0], True)
-        for old, on in (('muse', True), ('off', False), (0, False), ('true', True)):
+        self.assertEqual((w['wake_verify'], w['wake_custom_verify']), ('hub', True))
+        for old in ('muse', 'off', 0, 'true'):
             A.CLIENT_CFG.write_text(json.dumps({**CLIENT, 'wake_local_verify': old}, ensure_ascii=False), encoding='utf-8')
-            self.assertIs((await shown())['wake_local_verify'], on, old)
-            self.assertEqual(await save(on), (old, []))
+            self.assertIs((await shown())['wake_local_verify'], True)
+            stored, posted = await save(wake_local_verify=False)
+            self.assertEqual((stored['wake_local_verify'], posted), (old, []))
+        for on in (False, True, False):
+            stored, posted = await save(wake_custom_verify=on)
+            self.assertIs(stored['wake_custom_verify'], on)
+            self.assertEqual(stored['wake_verify'], '')
+            self.assertIs(posted[0]['wake_custom_verify'], on)
+            self.assertNotIn('wake_local_verify', posted[0])
+            self.assertIs((await shown())['wake_custom_verify'], on)
+            self.assertEqual((await save(wake_custom_verify=on))[1], [])
 
     async def test_voice_kinds_without_a_card_keep_working(self):
         """火山、硅基没有卡片了：正在用它们的大屏存别的设置，声音方案和密钥都不动；没在用的不能凭空切过去。"""

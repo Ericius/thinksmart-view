@@ -709,13 +709,8 @@ class Client:
                 if cfg_changed and self._kws_is_native:
                     muse_ok_cb = self._muse_plugin_enabled() if hasattr(self, '_muse_plugin_enabled') else bool(getattr(self, '_muse_plugin_on', False))
                     eff_w_cb = assistant.effective_wake_words(self.cfg, muse_allowed=muse_ok_cb)
-                    lv_labels_cb = assistant.local_verify_labels(self.cfg)
-                    need_rec_cb = bool(self.cfg.get('wake_verify')) or (
-                        bool(lv_labels_cb)
-                        and hasattr(kws, 'has_local_verifier')
-                        and any(assistant.label_of(w) in lv_labels_cb for w in eff_w_cb)
-                        and kws.has_local_verifier()
-                    )
+                    need_rec_cb = bool(self.cfg.get('wake_verify')) or any(
+                        assistant.needs_local_check(self.cfg, assistant.label_of(w)) for w in eff_w_cb)
                     kws.set_keep_recent(need_rec_cb)
                     kws.set_gain(self.cfg['kws_gain_db'])
                 if hasattr(kws, 'reset'):
@@ -744,14 +739,7 @@ class Client:
             self.backlog = collections.deque(maxlen=199)
             capture = (kws, test_seq, user_gen, cfg_seq, testing, self.backlog)
             hit_meta = kws.last_hit_meta() if hasattr(kws, 'last_hit_meta') else None
-            need_rec = bool(
-                self.verifier is not None
-                or (
-                    hit in assistant.local_verify_labels(self.cfg)
-                    and hasattr(kws, 'has_local_verifier')
-                    and kws.has_local_verifier()
-                )
-            )
+            need_rec = self.verifier is not None or assistant.needs_local_check(self.cfg, hit)
             audio = kws.recent() if need_rec else None
             self.loop.call_soon_threadsafe(
                 lambda: asyncio.create_task(self.voice_wake(hit, audio, capture=capture, hit_meta=hit_meta))
@@ -1130,6 +1118,8 @@ class Client:
     def snapshot(self, brief=False):
         out = {'status': self.status(), 'alarms': self.alarm_view(), 'bluetooth': self.bt.view()}
         if not brief:
+            # All themes share the same prompt. No polling or settings load at startup.
+            out['wake_label'] = assistant.primary_wake_label(getattr(self, 'cfg', None))
             out['models'] = self.models
             out['thread'] = {'entry': self.view_entry(), 'messages': self.threads.get(self.view_entry(), [])}
         if getattr(self, 'airplay_state', None) is not None:
@@ -1187,10 +1177,7 @@ class Client:
     def _need_keep_recent(cfg, eff_words, kws_dir: str) -> bool:
         if bool(cfg.get('wake_verify')):
             return True
-        lv_labels = assistant.local_verify_labels(cfg)
-        if not lv_labels:
-            return False
-        if not any(assistant.label_of(w) in lv_labels for w in (eff_words or ())):
+        if not any(assistant.needs_local_check(cfg, assistant.label_of(w)) for w in (eff_words or ())):
             return False
         kp = Path(kws_dir)
         return (kp / 'encoder.onnx').is_file() and (kp / 'tokens.txt').is_file()
@@ -1229,12 +1216,15 @@ class Client:
             adj_meta = hit_meta
         return out_audio, adj_meta
 
-    def _with_more_sound(self, audio, my_backlog, hit_meta, since, by):
+    def _with_more_sound(self, audio, my_backlog, hit_meta, since, by, *, yield_to_default=False):
         """For the second try of a second look: the hit with 0.45 s of what followed. Measured with a television
         running, that is worth 8 of 100 calls. The first try has taken most of the time; waits for the rest
         (in the worker thread), not longer than `by`."""
         while (my_backlog is not None and time.monotonic() < by
                and sum(len(b) for b in _blocks_after(my_backlog, since)) < 0.45 * 16000):
+            if yield_to_default and any(item[0] in assistant.LOCAL_CHECK_LABELS
+                                        for item in tuple(getattr(self, '_wake_more', None) or ())):
+                return None, None
             time.sleep(0.02)
         return self._append_verify_tail(audio, my_backlog, hit_meta, 0.45, since)
 
@@ -1247,7 +1237,10 @@ class Client:
         if eff_words is None:
             eff_words = assistant.effective_wake_words(cfg, muse_allowed=bool(getattr(self, '_muse_plugin_on', True)))
         lv = assistant.local_verify_labels(cfg)
-        if lv and any(assistant.label_of(w) in lv for w in (eff_words or ())):
+        self._custom_matcher = None
+        if cfg.get('wake_custom_verify') is True and any(assistant.label_of(w) not in lv for w in eff_words):
+            self._custom_matcher = wake_verify.CustomMatcher(eff_words)
+        if self._custom_matcher is not None or any(assistant.label_of(w) in lv for w in eff_words):
             av.start()
 
     @staticmethod
@@ -1269,6 +1262,26 @@ class Client:
         """r87: second look on this device -> (the wake word that was said, or ''; why). The local recogniser
         (wake_asr) once it is loaded; before that, or if it fails, the wake word model's own check
         (kws.Kws.verify_local_hit). later: () -> (audio, meta) with the sound that has come in since."""
+        if label not in (wake_asr.XIAOZHI_LABEL, wake_asr.MUSE_LABEL):
+            # A second hit queued while a built-in was being checked may be a custom word.
+            if self.cfg.get('wake_custom_verify') is not True:
+                return label, 'other'
+            av = getattr(self, 'asr_verify', None)
+            matcher = getattr(self, '_custom_matcher', None)
+            self._wake_heard = ''
+            if matcher is None or av is None or not av.ready() or audio is None:
+                return '', 'local_unavailable'
+            try:
+                word, why, text = matcher.check(av, label, audio, meta, later)
+                self._wake_heard = wake_asr.short(text)
+                kws_obj.last_local_heard = f'custom {av.last_ms} ms'
+                return word, why
+            except Exception:
+                log.exception('custom wake verification failed')
+                return '', 'local_error'
+        if audio is None:
+            self._wake_heard = ''
+            return '', 'local_unavailable'
         if self._asr_ready(label):
             av = self.asr_verify
             try:
@@ -1279,8 +1292,12 @@ class Client:
                 return word, why
             except Exception as exc:
                 log.warning('wake asr check failed, using the wake word model: %s', exc)
-        ok, why = kws_obj.verify_local_hit(audio, label, meta, self._local_strict_level())
         self._wake_heard = ''
+        if not hasattr(kws_obj, 'verify_local_hit'):
+            return '', 'local_unavailable'
+        ok, why = kws_obj.verify_local_hit(audio, label, meta, self._local_strict_level())
+        if why in ('local_unavailable', 'local_error', 'short_unclear', 'short_audio', 'other'):
+            return '', why
         return (label if ok else ''), why
 
     def _words_on(self) -> frozenset:
@@ -1306,10 +1323,20 @@ class Client:
             await asyncio.sleep(0.05)
             sound, meta = self._append_verify_tail(audio, backlog, hit_meta, since=since)
             later = functools.partial(self._with_more_sound, audio, backlog, hit_meta, since, time.monotonic() + 0.6)
+            if getattr(self, 'cfg', {}).get('wake_custom_verify') and label not in assistant.LOCAL_CHECK_LABELS:
+                later = functools.partial(later, yield_to_default=True)
             word, why = await asyncio.to_thread(self._local_wake_check, kws_obj, sound, label, meta, later)
             log.info('local wake check %s -> %s (%s, heard %s)', label,
                      ('accepted' if word == label else f'accepted as {word}') if word else 'ignored', why,
                      getattr(kws_obj, 'last_local_heard', '') or '-')
+            # A false custom hit must not delay or swallow a built-in that followed it.
+            if more and why.startswith('custom_'):
+                pending = next((item for item in tuple(more) if item[0] in assistant.LOCAL_CHECK_LABELS), None)
+                if pending is not None:
+                    while more and more.popleft() is not pending:
+                        pass
+                    label, audio, hit_meta, since = pending
+                    continue
             if word or not more:
                 break
             label, audio, hit_meta, since = more.popleft()
@@ -1333,19 +1360,8 @@ class Client:
         wake_kw = {'route': route, 'wake_label': label} if route == 'muse' else {}
         chime_kw = {'route': route, 'label': label} if route == 'muse' else {}
         kws_obj = getattr(self, 'kws', None)
-        lv_labels = assistant.local_verify_labels(getattr(self, 'cfg', None))
-        has_local_v = bool(
-            audio is not None
-            and label in lv_labels
-            and kws_obj is not None
-            and (
-                (hasattr(kws_obj, 'has_local_verifier') and kws_obj.has_local_verifier())
-                or self._asr_ready(label)
-            )
-        )
-        # [Claude r106] 'wake_verify': 'hub' sends the recording to the hub's recogniser: only for the words
-        # this device cannot check itself. What 你好小智 / 你好缪斯 heard stays here (the user, 12-18)
-        ask_hub = getattr(self, 'verifier', None) is not None and not (has_local_v and self._asr_ready(label))
+        has_local_v = assistant.needs_local_check(getattr(self, 'cfg', None), label)
+        ask_hub = getattr(self, 'verifier', None) is not None and not has_local_v
         more = None
         try:
             if capture is not None:
@@ -1355,6 +1371,10 @@ class Client:
                         or captured_cfg != cfg_seq or was_testing != testing):
                     return
             if getattr(getattr(self, 'keys', None), 'mic_on', True) is False:
+                return
+            if has_local_v and not testing and (audio is None or kws_obj is None):
+                if hasattr(kws_obj, 'clear_refractory'):
+                    kws_obj.clear_refractory()
                 return
             if has_local_v and not self.ring:
                 self._wake_more = more = collections.deque(maxlen=3)
@@ -1376,10 +1396,13 @@ class Client:
                         if has_local_v:
                             word, local_why, verify_audio = await self._second_look(
                                 kws_obj, label, audio, hit_meta, my_backlog)
+                            verification_unavailable = local_why in ('local_unavailable', 'local_error', 'custom_unavailable')
                             v_ok = bool(word)
                             if wt_seq != getattr(self, '_wake_test_seq', 0) or cfg_seq != getattr(self, '_wake_cfg_seq', 0):
                                 return
                             label = word or label
+                            if word:
+                                ask_hub = getattr(self, 'verifier', None) is not None and local_why == 'other'
                         if v_ok and ask_hub:
                             res_chk = await self._check_wake(label, verify_audio)
                             verification_unavailable = bool(res_chk.get('error')) or res_chk.get('why') == 'empty'
@@ -1412,9 +1435,10 @@ class Client:
                             **({'verification_unavailable': True} if verification_unavailable else {}),
                             'at': int(time.time()),
                         })
-            elif self.ring or (not ask_hub and not has_local_v):
+            elif not ask_hub and not has_local_v:
                 await self.wake('voice', **wake_kw)
-            elif self.in_turn():
+            elif self.ring or self.in_turn():
+                ringing = self.ring
                 # don't cut a reply off for what may not be the wake word
                 u_gen = getattr(self, '_user_gen', 0)
                 was_vad_ended = bool(self.vad_ended)
@@ -1432,7 +1456,9 @@ class Client:
                             chk_res = {'ok': False, 'text': None, 'why': why_loc}
                         elif word != label:      # the wake word model took one word for the other: go by what was said
                             label, route = word, self._route_for_label(word)
-                    if ok_loc and ask_hub:
+                        if word:
+                            ask_hub = getattr(self, 'verifier', None) is not None and why_loc == 'other'
+                    if ok_loc and ask_hub and cfg_seq == getattr(self, '_wake_cfg_seq', 0):
                         chk_res = await self._check_wake(label, verify_audio)
                         ok = bool(chk_res['ok'])
                     elif ok_loc:
@@ -1445,14 +1471,15 @@ class Client:
                     if hasattr(kws_obj, 'clear_refractory'):
                         kws_obj.clear_refractory()
                 if not self.ptt_held and u_gen == getattr(self, '_user_gen', 0) and cfg_seq == getattr(self, '_wake_cfg_seq', 0):
-                    if ok and (self.in_turn() or self.state in ('idle', 'listening')):
+                    if (ok and self.ring is ringing and (ringing or self.in_turn() or self.state in ('idle', 'listening'))
+                            and getattr(getattr(self, 'keys', None), 'mic_on', True)):
                         eff_route, eff_label = (
                             self._route_for_verified(label, chk_res, route)
                             if hasattr(self, '_route_for_verified') else (route, label)
                         )
                         eff_wake_kw = {'route': eff_route, 'wake_label': eff_label} if eff_route == 'muse' else {}
                         await self.wake('voice', **eff_wake_kw)
-                    elif (not ok and was_vad_ended and self.state == 'listening'
+                    elif (not ringing and not ok and was_vad_ended and self.state == 'listening'
                           and not self.uploading and not self.vad_ended and not self.recognising
                           and not self.awaiting_text and self.hub.connected and self.keys.mic_on):
                         now_m = time.monotonic()
@@ -1493,7 +1520,9 @@ class Client:
                             chk_res = {'ok': False, 'text': None, 'why': why_loc}
                         elif word != label:      # the wake word model took one word for the other: go by what was said
                             label, route = word, self._route_for_label(word)
-                    if ok_loc and ask_hub:
+                        if word:
+                            ask_hub = getattr(self, 'verifier', None) is not None and why_loc == 'other'
+                    if ok_loc and ask_hub and cfg_seq == getattr(self, '_wake_cfg_seq', 0):
                         chk_res = await self._check_wake(label, verify_audio)
                         ok = bool(chk_res['ok'])
                     elif ok_loc:
@@ -1547,7 +1576,8 @@ class Client:
                         _cleanup_unused_prewarm()
                     elif not self.ptt_held and callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active():
                         _cleanup_unused_prewarm()
-                elif ok and (self._intercom_active() or (callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active())):
+                elif ok and (not getattr(getattr(self, 'keys', None), 'mic_on', True)
+                             or self._intercom_active() or (callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active())):
                     log.info('voice_wake suppressed after verification: call active')
                     if self.state == 'connecting' and not (callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active()):
                         self.set_state('idle')
@@ -1600,6 +1630,12 @@ class Client:
                         pass
         if revision != getattr(self, '_wake_cfg_seq', 0) or self.verifier is not v:
             return {'ok': False, 'text': None, 'why': 'settings_changed'}
+        # An old Hub opt-in may classify a custom hit as a built-in. That never
+        # counts as the mandatory local confirmation.
+        why = result.get('why')
+        if (label not in assistant.LOCAL_CHECK_LABELS and why and why not in ('unclear', 'empty', 'disabled')
+                and any(wake_verify.label_matches(word, why) for word in assistant.LOCAL_CHECK_LABELS)):
+            return {'ok': False, 'text': None, 'why': 'wrong_word'}
         return result
 
     def _muse_plugin_enabled(self) -> bool:
@@ -2765,11 +2801,9 @@ class Client:
                     'kws model=%s en_phones=%s en_veto=%s lines=%d',
                     Path(kws_dir).name, en_phones, bool(getattr(self.kws, '_en_veto_dir', '')), len(kws_lines),
                 )
-            elif 'wake_local_verify' in patch and getattr(self, 'kws', None) is not None and hasattr(self.kws, 'set_local_verify'):
-                self.kws.set_local_verify(assistant.local_verify_labels(cfg))
             self._kws_spec = new_spec
             self._maybe_start_asr(cfg, eff_words)
-            if kws is not None or need_verifier or 'wake_verify' in patch or 'wake_local_verify' in patch or 'kws_gain_db' in patch:
+            if kws is not None or need_verifier or 'wake_verify' in patch or 'wake_custom_verify' in patch or 'kws_gain_db' in patch:
                 # The microphone thread applies mutable spotter options together with its next reset.
                 self._wake_cfg_seq = getattr(self, '_wake_cfg_seq', 0) + 1
             old_chk = getattr(old_v, 'checker', None)

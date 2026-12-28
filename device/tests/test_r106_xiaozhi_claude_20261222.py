@@ -307,8 +307,8 @@ class WhoChecksAWake(unittest.IsolatedAsyncioTestCase):
             _asr_ready=lambda lb: asr_loaded and lb in assistant.LOCAL_CHECK_LABELS, _append_verify_tail=lambda a, _b, m, since=None: (a, m),
             kws=types.SimpleNamespace(has_local_verifier=lambda: small_model, last_local_heard='-', clear_refractory=lambda: None))
         c.set_state = lambda s, **_k: setattr(c, 'state', s)
-        c._local_wake_check = lambda *_a: (asked.append('here'), (label if here_ok else '', 'x'))[1]
-        look = one(APP_PY, '_second_look', 'Client', asyncio=asyncio, time=time, functools=functools, log=logging.getLogger('r106'))
+        c._local_wake_check = lambda *_a: (asked.append('here'), (label if here_ok and (asr_loaded or small_model) else '', 'x'))[1]
+        look = one(APP_PY, '_second_look', 'Client', asyncio=asyncio, time=time, functools=functools, assistant=assistant, log=logging.getLogger('r106'))
         c._second_look, c._with_more_sound = functools.partial(look, c), lambda *a: (a[0], a[2])
 
         async def hub_check(*_a):
@@ -332,18 +332,21 @@ class WhoChecksAWake(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.wake('小爱同学', hub_ok=False), (['hub'], False))
         self.assertEqual(await self.wake('小爱同学', wake_verify=''), ([], True))
 
-    async def test_without_the_recogniser_here_the_other_one_helps(self):
-        self.assertEqual(await self.wake('你好小智', asr_loaded=False), (['here', 'hub'], True))
-        self.assertEqual(await self.wake('你好小智', asr_loaded=False, small_model=False), (['hub'], True))
-        self.assertEqual(await self.wake('你好小智', wake_local_verify=False, wake_verify=''), ([], True))
+    async def test_no_recogniser_means_no_builtin_wake_or_upload(self):
+        self.assertEqual(await self.wake('你好小智', asr_loaded=False), (['here'], True))
+        self.assertEqual(await self.wake('你好小智', asr_loaded=False, small_model=False), (['here'], False))
+        self.assertEqual(await self.wake('你好小智', wake_local_verify=False, wake_verify=''), (['here'], True))
+        self.assertEqual(await self.wake('小爱同学', wake_custom_verify=True, wake_verify=''), (['here'], True))
 
     def test_the_pages_show_the_switch_that_works(self):
         from thinksmart_client import assistant
         v = assistant.view({'wake_words': [assistant.PRESETS[0][0]], 'wake_local_verify': 'muse'})
         self.assertEqual(v['wake_local_words'], ['你好小智', '你好缪斯'])
         screen = (CLIENT / 'web' / 'v2' / 'settings.js').read_text('utf-8')
-        self.assertRegex(screen, r"'唤醒二次确认', '[^']*本机[^']*', sw\('assistant', 'wake_local_verify'")
-        self.assertNotIn("sw('assistant', 'wake_verify', a.wake_verify, '唤醒二次确认')", screen)
+        self.assertIn("sw('assistant', 'wake_custom_verify'", screen)
+        self.assertNotIn("sw('assistant', 'wake_local_verify'", screen)
+        self.assertNotIn("sw('assistant', 'wake_verify'", screen)
+        self.assertIn('默认唤醒词始终在本机确认', screen)
 
 
 @unittest.skipUnless(IS_REPO, 'the page is read from the repository')

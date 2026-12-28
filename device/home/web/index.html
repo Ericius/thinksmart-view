@@ -4373,6 +4373,8 @@ function updateWpDaySum(d, i, tz) {
 }
 
 /* ---------- dock: function tiles | quick switches ---------- */
+let primaryWakeLabel = '';
+const wakeHint = () => primaryWakeLabel ? `喊「${primaryWakeLabel}」开始语音对话` : '说出唤醒词开始语音对话';
 const dockTiles = new Map();
 const QUICK_IDS = ['study', 'brightness'];
 const QUICK_SUB = { study: '已关闭', brightness: '亮度、主题', settings: '亮度、主题、网络、音量', sleep: '一键入睡' };   // 只在磁贴放进「快捷开关」组时才显示
@@ -5208,7 +5210,7 @@ function paintHomeLyric(overrideSec = null) {
     el.classList.remove('hint', 'amb');
     el.style.fontSize = '';
     const l1 = m && m.playing ? '正在直播' : '直播已暂停';
-    const l2 = t.desc || (homeLyrics[1] && homeLyrics[1][1]) || '实时广播伴听 · 可喊“你好小智”随时换台';
+    const l2 = t.desc || (homeLyrics[1] && homeLyrics[1][1]) || (primaryWakeLabel ? `实时广播伴听 · 可喊“${primaryWakeLabel}”随时换台` : '实时广播伴听 · 可用语音换台');
     setText(el2, l2);
     if (el.textContent !== l1) {
       const had = !!lastLrcText && overrideSec === null && mBase && mBase.playing;
@@ -8141,7 +8143,7 @@ function renderSide() {
       if ($('sAlNext')) $('sAlNext').onclick = () => openMessages('alarms');
     } else {
       $('side').innerHTML = `<div class="s-head">${svg('xiaozhi')}<b>小智语音助手</b></div>`
-        + '<div class="s-empty"><b>随时待命中</b>喊「你好小智」开始语音对话</div>'
+        + `<div class="s-empty"><b>随时待命中</b><span id="sXzHint">${esc(wakeHint())}</span></div>`
         + `<div class="s-btns"><button class="s-btn" id="sXzWake">${svg('xiaozhi')}唤醒小智</button><button class="s-btn" id="sXzSet">${svg('gear')}设置</button></div>`;
       $('sXzWake').onclick = () => post({ cmd: 'xiaozhi' });
       $('sXzSet').onclick = () => post({ cmd: 'xiaozhi', then: 'settings' });
@@ -9846,6 +9848,10 @@ window.addEventListener('message', e => {
   if (!framed || e.source !== window.parent) return;
   const d = e.data;
   if (!d || d.ts !== 'home') return;
+  if (typeof d.wakeLabel === 'string' && d.wakeLabel && d.wakeLabel !== primaryWakeLabel) {
+    primaryWakeLabel = d.wakeLabel;
+    if ($('sXzHint')) setText($('sXzHint'), wakeHint());
+  }
   if (d.remoteInput && e.ports[0]) return remoteMuseInput(d.remoteInput, e.ports[0]);
   if (typeof d.visible === 'boolean') { parentVisible = d.visible; syncNightDim(); setVisible(parentVisible, !!d.saver); if (!parentVisible && d.saver && !visible) syncSaverMeta({ timerAt: saverTimerAt() }); }
   if (d.saverTick) saverTick();

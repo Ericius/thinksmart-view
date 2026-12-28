@@ -455,6 +455,13 @@ function renderAlarms() {
   renderRing();
   uiChanged();
 }
+function showWakeLabel(label) {
+  if (!label || label === ui.wakeLabel) return;
+  ui.wakeLabel = label;
+  $('chatEmpty').querySelector('p').textContent = `喊「${label}」，或者试试这样问`;
+  if (ui.alarms?.ringing) renderRing();
+  window.dispatchEvent(new CustomEvent('ts-wake-label'));
+}
 function renderRing() {
   const r = ui.alarms.ringing;
   if (!r) return;
@@ -471,7 +478,9 @@ function renderRing() {
   $('ringTaken').style.display = med ? '' : 'none';
   $('ringStop').classList.toggle('sub', med);
   $('ringSnooze').textContent = med || items.some(v => v.kind !== 'alarm') ? '10 分钟后再响' : '再睡 10 分钟';
-  $('ringHint').textContent = med ? '也可以说「你好小智，药吃过了」' : '也可以喊「你好小智」停下';
+  const label = ui.wakeLabel;
+  $('ringHint').textContent = !label ? '也可以喊唤醒词停下'
+    : med ? `也可以说「${label}，药吃过了」` : `也可以喊「${label}」停下`;
 }
 $('ringStop').addEventListener('click', () => post('/api/alarms/stop'));
 $('ringTaken').addEventListener('click', () => {
@@ -752,6 +761,7 @@ const handlers = {
   snapshot(s) {
     if (ui.build && s.build && s.build !== ui.build) return location.reload();   // client restarted (deployed)
     ui.build = s.build;
+    showWakeLabel(s.wake_label);
     pttEnd();
     saveBotTools(ui.thread.messages);
     restoreBotTools(s.thread && s.thread.messages);
@@ -971,6 +981,7 @@ const handlers = {
   },
   assistant(d) {
     if (d && typeof d === 'object') {
+      showWakeLabel(d.wake_label);
       try { window.dispatchEvent(new CustomEvent('ts-assistant-changed', { detail: d })); } catch (e) {}
     }
   },

@@ -272,7 +272,7 @@ class ClientWiringTest(unittest.TestCase):
         # r111: the three places (trial call, during a reply, idle) share one second look
         self.assertEqual(self.src.count('self._local_wake_check, kws_obj, '), 1)
         self.assertEqual(self.src.count('await self._second_look('), 3)
-        self.assertIn('or self._asr_ready(label)', self.src)
+        self.assertIn('if self._asr_ready(label):', self.src)
         self.assertIn('self.asr_verify = wake_asr.AsrVerifier(asr_dir) if asr_dir is not None else None', self.src)
         self.assertEqual(self.src.count('self._maybe_start_asr(cfg, eff_words)'), 3)
 

@@ -481,12 +481,15 @@ document.currentScript.mountSettings = function (listen, clean) {
     const kwsGain = val('assistant', 'kws_gain_db', a.kws_gain_db);
     const kwsScore = val('assistant', 'kws_score', a.kws_score);
     const kwsPaths = val('assistant', 'kws_paths', a.kws_paths);
-    // [r106] 本机能自己确认的词（你好小智、你好缪斯）和要送去语音识别才能确认的词，各管各的
-    const here = a.wake_local_words || [];
+    const mandatory = a.wake_local_words || ['你好小智', '你好缪斯'];
     const active = words.map(w => String(w).split('@').pop().trim())
       .concat(musePlgOn && val('assistant', 'muse_wake_enabled', !!a.muse_wake_enabled) ? [a.muse_wake_label || '你好缪斯'] : []);
-    const tailHtml = (active.some(w => here.includes(w)) ? row('唤醒二次确认', '醒来前本机再听一遍，减少电视声音误唤醒', sw('assistant', 'wake_local_verify', !!a.wake_local_verify, '唤醒二次确认')) : '')
-      + (active.some(w => !here.includes(w)) ? row('其他唤醒词也确认', '录音会送去语音识别，慢 2 秒左右', sw('assistant', 'wake_verify', a.wake_verify, '其他唤醒词也确认')) : '')
+    const fixed = active.filter(w => mandatory.includes(w)), custom = active.filter(w => !mandatory.includes(w));
+    const legacy = a.wake_verify && val('assistant', 'wake_custom_verify', a.wake_custom_verify);
+    const detail = legacy ? '沿用语音网关复核，关闭后再开启将改为本机确认' : '本机核对完整读音，只需喊一遍';
+    const tailHtml = (fixed.length ? row('默认唤醒词始终在本机确认', fixed.join('、'), '') : '')
+      + (custom.length ? row('自定义唤醒词二次确认', custom.join('、') + ' · ' + detail,
+        sw('assistant', 'wake_custom_verify', a.wake_custom_verify, '自定义唤醒词二次确认')) : '')
       + adv('wake', '高级唤醒调优', `放大 ${kwsGain} dB · 加权 ${Number(kwsScore).toFixed(1)} · 细致 ${kwsPaths}`,
         row('远处说话放大', '离得远、声音小时调大', step('assistant', 'kws_gain_db', a.kws_gain_db, 0, 24, 2, x => x + ' dB'))
         + row('唤醒词加权', '越大越容易醒', step('assistant', 'kws_score', a.kws_score, 1, 4, .5, x => Number(x).toFixed(1)))

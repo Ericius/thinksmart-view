@@ -189,6 +189,55 @@ _GENERIC_AFFIXES = frozenset({
 })
 
 
+class CustomMatcher:
+    """Local custom phrases only. A partial sound can request more audio, never wake by itself."""
+
+    def __init__(self, words):
+        self.readings = {}
+        for raw in words:
+            label = raw.split('@')[-1].strip()
+            self.readings[label] = _parse_raw_pinyin(raw, label)
+
+    @staticmethod
+    def _misses(label, want, heard):
+        # Keep exact glyphs even where the pinyin table's default for a polyphone
+        # differs from the user's choice (小乐 read as xiao yue, for example).
+        return sum(ch != glyph and syllable != sound
+                   for ch, syllable, (glyph, sound) in zip(label, want, heard))
+
+    def judge(self, label, text):
+        want = self.readings.get(label)
+        if not want:
+            return 'unavailable'
+        heard = []
+        for token in re.findall(r'[a-zA-Z]+|[0-9]+|[^\W_]', text or ''):
+            # Numbers and unknown words must not join two fragments.
+            for sound in pinyin(token) or [None]:
+                heard.append((token, sound))
+        for other, syllables in self.readings.items():
+            if other == label or not syllables:
+                continue
+            n = len(syllables)
+            if syllables == want or any(self._misses(other, syllables, heard[i:i+n]) == 0
+                                         for i in range(len(heard) - n + 1)):
+                return 'conflict'
+        misses = self._misses(label, want, heard)
+        if len(heard) < len(want):
+            return 'retry' if not misses else 'reject'
+        # The trigger window starts at the wake word. Leave its following command alone.
+        return 'match' if not misses else 'retry' if misses == 1 else 'reject'
+
+    def check(self, av, label, audio, meta, later=None):
+        text = av.transcribe(audio, meta)
+        result = self.judge(label, text)
+        if result == 'retry' and later is not None:
+            more, _ = later()
+            if more is not None and len(more) > len(audio):
+                text = av.transcribe(more, None)
+                result = self.judge(label, text)
+        return (label if result == 'match' else ''), 'custom_' + result, text
+
+
 class Matcher:
     def __init__(self, wake_words, slack=1.0):
         words = list(wake_words)

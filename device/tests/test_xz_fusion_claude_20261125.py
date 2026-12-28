@@ -43,8 +43,8 @@ class BasePageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         v2 = CLIENT / 'web/v2'
-        cls.html = (v2 / 'index.html').read_text('utf-8')
-        cls.js = (v2 / 'app.js').read_text('utf-8')
+        cls.html = (v2 / 'index.html').read_text('utf-8') + (v2 / 'settings.html').read_text('utf-8')
+        cls.js = (v2 / 'app.js').read_text('utf-8') + (v2 / 'settings_base.js').read_text('utf-8')
         cls.css = (v2 / 'app.css').read_text('utf-8')
         cls.set = (v2 / 'settings.js').read_text('utf-8')
 
@@ -60,8 +60,9 @@ class BasePageTests(unittest.TestCase):
 
     def test_nine_sections_each_with_its_nav_button(self):
         self.assertEqual(re.findall(r'<button data-sec="(\w+)"', self.html), SECTIONS)
-        self.assertEqual(re.findall(r'<section class="sec(?: on)?" data-sec="(\w+)"', self.html), SECTIONS)
-        chat = self.html[self.html.index('<section class="sec" data-sec="chat">'):]
+        self.assertEqual(re.findall(r'<section class="sec(?: on)?" data-sec="(\w+)"', self.html), [s for s in SECTIONS if s != 'chat'])
+        self.assertIn("$('chatSlot').replaceWith($('chatSection'))", self.js)
+        chat = self.html[self.html.index('<section class="sec" id="chatSection" data-sec="chat">'):]
         chat = chat[:chat.index('</section>')]
         for i in ('modelPill', 'btnMic', 'messages', 'chatEmpty', 'headMeta'):
             self.assertIn(f'id="{i}"', chat)
@@ -83,7 +84,7 @@ class BasePageTests(unittest.TestCase):
             self.assertNotIn(f'id="{i}"', self.html)
         self.assertIn('window.__tsOpenHomeAlarms()', self.js)
         # r106: no_voice_close_sec is gone from the page, it changed nothing (the talk is kept anyway)
-        for k in ('wake_words', 'kws_threshold', 'kws_gain_db', 'kws_score', 'kws_paths', 'wake_local_verify', 'wake_verify', 'wake_sound', 'follow_up_seconds', 'asr_engine', 'silence_ms',
+        for k in ('wake_words', 'kws_threshold', 'kws_gain_db', 'kws_score', 'kws_paths', 'wake_custom_verify', 'wake_verify', 'wake_sound', 'follow_up_seconds', 'asr_engine', 'silence_ms',
                   'vad_threshold', 'tts_engine', 'edge_voice', 'edge_rate', 'edge_pitch', 'edge_volume', 'openai_speed', 'history', 'max_messages',
                   'summary', 'call_names', 'quality_level', 'play_mode', 'radio_audio_mode', 'max_cache_mb', 'extra_cities', 'interval',
                   'burst_frames', 'burst_gap', 'cooldown', 'min_gap', 'auto_off_hours'):
