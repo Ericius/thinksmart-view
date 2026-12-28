@@ -861,10 +861,22 @@ def _pairing_mark_allows(sd: Path) -> bool:
     return _run_cmd([str(_venv_python()), "-IB", "-c", check, str(sd)], timeout=2).returncode == 0
 
 
-def cmd_status(brief: bool = False) -> dict:
+def _paired_valid() -> tuple[bool, str, str]:
     paired, ble_name, node_id = _read_pairing_summary()
-    if paired:
-        paired = _pairing_mark_allows(_state_dir())
+    if paired and not _pairing_mark_allows(_state_dir()):
+        return False, ble_name, node_id
+    return paired, ble_name, node_id
+
+
+def _clear_room_owner() -> None:
+    p = _run_dir() / "room-owner"
+    with contextlib.suppress(OSError):
+        if not p.is_symlink():
+            p.unlink()
+
+
+def cmd_status(brief: bool = False) -> dict:
+    paired, ble_name, node_id = _paired_valid()
     svc_active, svc_state = _service_state()
     sock_ready, connected, muse_name, sock_err = _probe_socket() if svc_active else (os.path.exists(_sock_path()), False, "", "")
     if brief:
@@ -1315,14 +1327,23 @@ def _activate_sdk(venv_dir: Path, staging: Path, revision: str, progress_cb=None
         return False, "候选 SDK 版本与官方提交不符"
     check = _run_cmd([str(staging / "bin/python"), "-IB", "-c", """
 from pathlib import Path
-import sys, dbus, gi, cryptography, websockets, musegadget
-from musegadget import commands, device_guide, tls
+import inspect, sys, dbus, gi, cryptography, websockets, musegadget
+from musegadget import commands, device_guide, muse_api, service as service_mod, tls
 from musegadget.executor import Account, Executor
+from musegadget.link_client import LinkSession
 from musegadget.service import Service, run_service
 from musegadget.voice_call import (TRANSPORT_READY_TIMEOUT_S, AudioChunk, PlaybackFlushed, ResponseDone,
     ResponseStarted, TranscriptDelta, TranscriptDone, VoiceCall, Working)
 if not Path(musegadget.__file__).resolve().is_relative_to(Path(sys.argv[1]).resolve()):
     raise RuntimeError('SDK outside candidate environment')
+if (tuple(inspect.signature(Service._local_request).parameters) != ('self', 'line')
+        or not callable(getattr(Service, '_local_subscribe', None))
+        or not callable(getattr(Service, '_routable', None))
+        or not callable(getattr(LinkSession, 'open_side_chat', None))
+        or not callable(getattr(service_mod, 'select_vm', None))
+        or not callable(getattr(muse_api, 'vm_session_id', None))
+        or 'thread_id' not in inspect.signature(VoiceCall.__init__).parameters):
+    raise RuntimeError('SDK incompatible with ThinkSmart room/voice integration')
 tls.client_context()
 path = Path('/etc/musegadget/device_guide.md')
 guide = device_guide.check(path.read_text(encoding='utf-8')) if path.is_file() and not path.is_symlink() else None
@@ -1893,7 +1914,7 @@ def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
                 ):
                     _run_cmd(["systemctl", "restart", "thinksmart-client.service"], timeout=22.0)
                 token_set, token_valid, _ = _read_token_status()
-                paired, _, _ = _read_pairing_summary()
+                paired, _, _ = _paired_valid()
                 if token_set and token_valid and paired and _muse_plugin_enabled():
                     _run_cmd(["systemctl", "enable", _service_name()], timeout=10.0)
                     _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
@@ -2054,6 +2075,7 @@ def cmd_uninstall() -> tuple[int, dict]:
             if resid.exists() and not resid.is_symlink():
                 with contextlib.suppress(OSError):
                     resid.unlink()
+        _clear_room_owner()
 
         # If a private mount namespace (thinksmart-admin / thinksmart-client) still held the loop device,
         # schedule a brief deferred restart so LO_FLAGS_AUTOCLEAR releases the unlinked image blocks immediately.
@@ -2111,7 +2133,7 @@ def cmd_set_token(body: dict | None = None) -> tuple[int, dict]:
             os.chmod(sd, 0o700)
         _atomic_write_text(sd / "sdk_token", tok + "\n", mode=0o600, dir_mode=0o700)
         svc_active, _ = _service_state()
-        paired, _, _ = _read_pairing_summary()
+        paired, _, _ = _paired_valid()
         rst_err = ""
         if (svc_active or (paired and _muse_plugin_enabled())) and shutil.which("systemctl"):
             _run_cmd(["systemctl", "reset-failed", _service_name()], timeout=5.0)
@@ -2140,6 +2162,7 @@ def cmd_clear_token() -> tuple[int, dict]:
                 p.unlink()
         if shutil.which("systemctl"):
             _run_cmd(["systemctl", "disable", "--now", _service_name()], timeout=12.0)
+        _clear_room_owner()
         st = cmd_status()
         st["note"] = "已清除 SDK Token"
         return 0, st
@@ -2248,6 +2271,7 @@ def cmd_pair_start() -> tuple[int, dict]:
             svc_active, _ = _service_state()
             if svc_active:
                 _run_cmd(["systemctl", "stop", _service_name()], timeout=10.0)
+        _clear_room_owner()
         if old_pst.get("active") and old_pst.get("prev_bt_powered") is not None:
             prev_powered = bool(old_pst.get("prev_bt_powered"))
         else:
@@ -2351,7 +2375,7 @@ def cmd_pair_stop(*, restart_service: bool = True) -> tuple[int, dict]:
         _write_pair_state(active=False, state="stopped", expires_at=0, message="已手动停止蓝牙配对")
         if restart_service:
             token_set, token_valid, _ = _read_token_status()
-            paired, _, _ = _read_pairing_summary()
+            paired, _, _ = _paired_valid()
             if token_set and token_valid and paired and _muse_plugin_enabled() and shutil.which("systemctl"):
                 _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
         st = cmd_status()
@@ -2495,6 +2519,7 @@ def cmd_pair_worker(prev_powered: bool) -> int:
                 return 0
 
             if rc == 0:
+                _clear_room_owner()
                 _write_pair_state(
                     active=False,
                     state="paired",
@@ -2639,7 +2664,7 @@ def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
     worker_p = _voice_worker_path()
     if not os.path.isfile(worker_p):
         return 1, {"ok": False, "error": "Muse 语音通话组件尚未安装"}
-    paired, _, _ = _read_pairing_summary()
+    paired, _, _ = _paired_valid()
     if not paired:
         return 1, {"ok": False, "bad_request": True, "error": "Muse 尚未完成配对，请先到管理后台配对"}
 
@@ -2733,8 +2758,7 @@ def cmd_unpair() -> tuple[int, dict]:
         _stop_pair_worker(restore_bt=True)
         if shutil.which("systemctl"):
             _run_cmd(["systemctl", "stop", _service_name()], timeout=12.0)
-        with contextlib.suppress(OSError):
-            (_run_dir() / "room-owner").unlink()
+        _clear_room_owner()
         unpair_warn = ""
         vpy = _venv_python()
         pf = _state_dir() / "pairing.json"
@@ -2764,7 +2788,7 @@ def cmd_service_restart() -> tuple[int, dict]:
     if not shutil.which("systemctl"):
         return 1, {"ok": False, "error": "systemctl unavailable"}
     token_set, token_valid, _ = _read_token_status()
-    paired, _, _ = _read_pairing_summary()
+    paired, _, _ = _paired_valid()
     if not token_set or not token_valid:
         return 1, {"ok": False, "bad_request": True, "error": "请先保存有效的 SDK Token"}
     if not paired:
@@ -2778,6 +2802,7 @@ def cmd_service_restart() -> tuple[int, dict]:
                 if 0.0 <= elapsed < _RESTART_COOLDOWN_S:
                     wait_s = max(1, math.ceil(_RESTART_COOLDOWN_S - elapsed))
                     return 1, {"ok": False, "busy": True, "retry_after": wait_s, "error": f"刚发起重连，请 {wait_s} 秒后再试"}
+        _clear_voice_lease_cache()
         _stop_pair_worker(restore_bt=True, clear_state_msg="已重启 Muse 服务，蓝牙配对已停止")
         _run_cmd(["systemctl", "reset-failed", _service_name()], timeout=5.0)
         _run_cmd(["systemctl", "enable", _service_name()], timeout=10.0)

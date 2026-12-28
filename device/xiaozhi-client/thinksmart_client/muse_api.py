@@ -112,6 +112,7 @@ _SEND_LOCK_LOOP: asyncio.AbstractEventLoop | None = None
 _REPORT_LOCKS: dict[bool, asyncio.Lock] = {}
 _REPORT_LOCK_LOOP: asyncio.AbstractEventLoop | None = None
 _SEND_INFLIGHT = False
+_SEND_TASK: asyncio.Task | None = None
 _RECONNECT_INFLIGHT = False
 _WATCH_TASKS: list[asyncio.Task] = []
 _SPEAK_TASKS: list[asyncio.Task] = []
@@ -366,6 +367,12 @@ def _write_inbox_items(items: list[dict], p: Path) -> None:
         with contextlib.suppress(OSError):
             os.chmod(tmp_name, 0o600)
         os.replace(tmp_name, p)
+        with contextlib.suppress(OSError):
+            dfd = os.open(str(p.parent), os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
         with _INBOX_CACHE_LOCK:
             _INBOX_CACHE.pop(str(p), None)
     except Exception:
@@ -378,15 +385,17 @@ def _retire_question(items, item):
     """Compare and replace within the same locked inbox write, in commit order."""
     card = item.get('card') or {}
     group = card.get('question_group')
-    if not group or card.get('action_taken') or item.get('silent') or card.get('dnd_silent'):
+    hidden = (item.get('silent') or card.get('dnd_silent')) and card.get('silent_popup') is not True
+    if not group or card.get('action_taken') or hidden:
         return
     for prev in reversed(items):
         other = prev.get('card')
         if not isinstance(other, dict) or other.get('question_group') != group:
             continue
+        other_hidden = (prev.get('silent') or other.get('dnd_silent')) and other.get('silent_popup') is not True
         if (other.get('call_key') != card.get('call_key') or prev.get('id') == item['id']
                 or other.get('action_taken') or other.get('replaced')
-                or prev.get('silent') or other.get('dnd_silent') or other.get('attachment')):
+                or other_hidden or other.get('attachment')):
             continue
         at = prev.get('at')
         if type(at) is int and 0 <= item['at'] - at < 600:
@@ -431,6 +440,30 @@ def _commit_inbox_batch(
                             if (
                                 prev.get('role') == 'muse'
                                 and prev.get('status') == 'running'
+                                and str(prev.get('reply_to') or '') == rto
+                            ):
+                                items[idx] = item
+                                replaced = True
+                                break
+                        if not replaced and item.get('role') == 'muse' and item.get('status') == 'done':
+                            if any(
+                                prev.get('role') == 'muse'
+                                and prev.get('status') in ('call', 'done')
+                                and str(prev.get('reply_to') or '') == rto
+                                for prev in reversed(items[-16:])
+                            ):
+                                replaced = True
+                    if (
+                        not replaced
+                        and item.get('role') == 'muse'
+                        and item.get('status') == 'call'
+                        and rto
+                    ):
+                        for idx in range(len(items) - 1, max(-1, len(items) - 17), -1):
+                            prev = items[idx]
+                            if (
+                                prev.get('role') == 'muse'
+                                and prev.get('status') == 'done'
                                 and str(prev.get('reply_to') or '') == rto
                             ):
                                 items[idx] = item
@@ -598,6 +631,8 @@ def device_state_path() -> Path:
 
 
 def read_inbox(path: Path | None = None) -> list[dict]:
+    if path is None and rooms.current().problem:
+        return []
     p = path or inbox_path()
     with _INBOX_LOCK:
         try:
@@ -885,6 +920,8 @@ def _norm_stt_cmp(text: str) -> str:
 
 
 def _filtered_inbox() -> list[dict]:
+    if rooms.current().problem:
+        return []
     if read_inbox is not _ORIG_READ_INBOX:
         return [it for it in read_inbox() if not _is_noise_inbox_item(it)]
     p = inbox_path()
@@ -958,7 +995,7 @@ async def change_room(client, body):
             or not rooms.valid_name(body.get('name', ''))):
         return 400, {'ok': False, 'error': '请检查操作和本机名称（最多 24 个字）'}
     mv = getattr(client, 'muse_voice', None)
-    if (getattr(client, '_muse_room_busy', False) or _SEND_INFLIGHT
+    if (getattr(client, '_muse_room_busy', False) or _SEND_INFLIGHT or _send_lock().locked() or _RECONNECT_INFLIGHT
             or _report_lock().locked() or _report_lock(separate=True).locked()
             or (mv and (mv.active or mv._get_op_lock().locked()))
             or getattr(client, 'ptt_held', False) or getattr(client, 'recognising', False)
@@ -992,6 +1029,7 @@ async def change_room(client, body):
             if action == 'create':
                 r = await asyncio.to_thread(rooms.save, r, name=name, candidate=str(uuid.uuid4()))
             op = 'check_room' if action == 'check' else 'create_room'
+            daemon_err = ''
             try:
                 response = await asyncio.to_thread(
                     _unix_ndjson_request, sock_path(), {'op': op, 'thinksmart_room': r.revision}, 12.0)
@@ -999,10 +1037,13 @@ async def change_room(client, body):
                     response.get('exists') is True if action == 'check' else
                     rooms.acknowledgement(response).get('session_id') == r.candidate
                     and rooms.acknowledgement(response).get('message_id')))
+                if isinstance(response, dict) and not response.get('ok') and response.get('error'):
+                    daemon_err = str(response.get('error') or '').strip()
             except (OSError, ValueError, AttributeError):
                 confirmed = False
             if not confirmed or not plugins.is_plugin_enabled('muse'):
-                return 409, {'ok': False, 'error': '仍用主会话。专属会话待确认，请先检查，系统不会自动重发。'}
+                err_txt = _friendly_muse_error(daemon_err) if daemon_err else '仍用主会话。专属会话待确认，请先检查，系统不会自动重发。'
+                return 409, {'ok': False, 'error': err_txt}
             r = await asyncio.to_thread(rooms.save, r, verified=True, enabled=True, name=name)
         client._muse_live_stt = ''
         client._muse_live_stt_at = 0.0
@@ -1487,6 +1528,9 @@ async def push_report(
     log_inbox: bool = True,
     card_summary: str = '',
     card_reply=None,
+    card_key: str = '',
+    card_order: int = 0,
+    return_inbox: bool = True,
 ) -> tuple[int, dict]:
     """Push a proactive device notification or one-tap relay to the phone's Muse chat (fire-and-forget)."""
     if not plugins.is_plugin_enabled('muse'):
@@ -1501,13 +1545,14 @@ async def push_report(
     route = rooms.current()
     separate = route.verified and rooms.fixed(category)
     lock = _report_lock(separate=separate)
-    # A preceding send may take 8 s to receive its ACK. Keep a live
-    # selection attached to its listener instead of silently deferring it.
-    wait_s = 8.5 if category == 'card_action' and card_reply is not None else 2.0
+    # A preceding send may take 8 s to receive its ACK. Keep card selections
+    # serialized cleanly even when no live voice listener is attached.
+    wait_s = 8.5 if category == 'card_action' else 2.0
     try:
         await asyncio.wait_for(lock.acquire(), timeout=wait_s)
     except asyncio.TimeoutError:
         return 409, {'ok': False, 'error': 'Muse 通道忙碌，请稍后再试'}
+    locked = True
     try:
         if not _is_sock_file(Path(sock_p)):
             return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
@@ -1520,27 +1565,40 @@ async def push_report(
         if not rooms.live():
             return 409, {'ok': False, 'error': rooms.CHANGED, 'disabled': True}
         request = route.report_request(wire) if separate else route.wrap({'message': wire})
+        bg_voice = None
+        if category == 'card_action' and card_reply is None and card_key:
+            from . import muse_card_reply
+            bg_voice = muse_card_reply.begin_bg_send(client, card_key)
         try:
-            resp = await asyncio.to_thread(_unix_ndjson_request, sock_p, request, 8.0)
-        except (FileNotFoundError, ConnectionRefusedError):
-            invalidate_probe_cache()
-            return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
-        except (socket.timeout, TimeoutError):
-            return 504, {'ok': False, 'error': '发送结果待核对，请先检查手机 Muse', 'uncertain': True}
-        except (OSError, ValueError) as exc:
-            invalidate_probe_cache()
-            return 502, {'ok': False, 'error': _friendly_muse_error(exc), 'uncertain': True}
+            try:
+                resp = await asyncio.to_thread(_unix_ndjson_request, sock_p, request, 8.0)
+            except (FileNotFoundError, ConnectionRefusedError):
+                invalidate_probe_cache()
+                return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
+            except (socket.timeout, TimeoutError):
+                return 504, {'ok': False, 'error': '发送结果待核对，请先检查手机 Muse', 'uncertain': True}
+            except (OSError, ValueError) as exc:
+                invalidate_probe_cache()
+                return 502, {'ok': False, 'error': _friendly_muse_error(exc), 'uncertain': True}
 
-        if not resp.get('ok'):
-            safe = resp.get('sent') is False or resp.get('error') == 'not connected to the Muse'
-            return 502, {'ok': False, 'error': _friendly_muse_error(resp.get('error')), 'uncertain': not safe}
+            if not resp.get('ok'):
+                safe = resp.get('sent') is False or resp.get('error') == 'not connected to the Muse'
+                return 502, {'ok': False, 'error': _friendly_muse_error(resp.get('error')), 'uncertain': not safe}
 
-        if not route.accepts(resp, report=separate):
-            return 502, {'ok': False, 'error': rooms.BLOCKED, 'uncertain': True}
-        ack = rooms.acknowledgement(resp)
-        if category == 'card_action' and card_reply is not None:
-            # Do not stall the event reader on a local inbox write or refresh.
-            card_reply.acknowledge(ack)
+            if not route.accepts(resp, report=separate):
+                return 502, {'ok': False, 'error': rooms.BLOCKED, 'uncertain': True}
+            ack = rooms.acknowledgement(resp)
+            if category == 'card_action':
+                if card_reply is not None:
+                    # Do not stall the event reader on a local inbox write or refresh.
+                    card_reply.acknowledge(ack)
+                elif card_key:
+                    from . import muse_card_reply
+                    muse_card_reply.note_receipt(client, card_key, card_order, ack)
+        finally:
+            if bg_voice is not None:
+                from . import muse_card_reply
+                muse_card_reply.end_bg_send(bg_voice)
         msg_id = str(ack.get('message_id') or '') or f'rp-{uuid.uuid4().hex[:10]}'
         out: dict[str, object] = {
             'ok': True,
@@ -1564,10 +1622,12 @@ async def push_report(
                 'status': 'report',
                 'message_id': msg_id,
             })
-            out['inbox'] = await asyncio.to_thread(_filtered_inbox)
+            if return_inbox:
+                out['inbox'] = await asyncio.to_thread(_filtered_inbox)
         return 200, out
     finally:
-        lock.release()
+        if locked:
+            lock.release()
 
 
 @_delivery
@@ -1596,11 +1656,14 @@ async def send_message(client, text: str) -> tuple[int, dict]:
                 if not _is_sock_file(Path(sock_p)):
                     return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
                 wait_s = _env_int('THINKSMART_MUSE_SCREEN_WAIT_SEC', 12, 1, 60)
+                linked = await rooms.linked_question(clean)
+                if not rooms.live():
+                    return 409, {'ok': False, 'error': rooms.CHANGED, 'disabled': True}
                 try:
                     resp = await asyncio.to_thread(
                         _unix_ndjson_request,
                         sock_p,
-                        rooms.current().wrap({'message': await rooms.linked_question(clean), 'wait': wait_s}),
+                        rooms.current().wrap({'message': linked, 'wait': wait_s}),
                         float(wait_s) + 6.0,
                     )
                 except (FileNotFoundError, ConnectionRefusedError, BrokenPipeError):
@@ -1663,9 +1726,10 @@ async def send_message(client, text: str) -> tuple[int, dict]:
                         'reply_to': msg_id,
                     },
                 ])
-                watch_base = dict(resp)
-                watch_base['_msg_ref'] = msg_id
-                _spawn_watcher(client, sock_p, watch_base)
+                if rooms.live():
+                    watch_base = dict(resp)
+                    watch_base['_msg_ref'] = msg_id
+                    _spawn_watcher(client, sock_p, watch_base)
                 return 200, {
                     'ok': True,
                     'status': 'running',
@@ -1674,14 +1738,19 @@ async def send_message(client, text: str) -> tuple[int, dict]:
                     'inbox': await asyncio.to_thread(_filtered_inbox),
                 }
         finally:
-            _SEND_INFLIGHT = False
+            if _SEND_TASK is asyncio.current_task():
+                _SEND_INFLIGHT = False
 
+    global _SEND_TASK
     send_task = asyncio.create_task(_run_send_locked())
+    _SEND_TASK = send_task
     _BG_SEND_TASKS.add(send_task)
 
     def _on_send_done(t: asyncio.Task) -> None:
-        global _SEND_INFLIGHT
-        _SEND_INFLIGHT = False
+        global _SEND_INFLIGHT, _SEND_TASK
+        if _SEND_TASK is t:
+            _SEND_INFLIGHT = False
+            _SEND_TASK = None
         _BG_SEND_TASKS.discard(t)
         if not t.cancelled():
             exc = t.exception()
@@ -1750,6 +1819,8 @@ async def reconnect(client) -> tuple[int, dict]:
     call_fn = getattr(client, '_muse_call_active', None)
     if (mv is not None and bool(getattr(mv, 'active', False))) or (callable(call_fn) and bool(call_fn())):
         return 409, {'ok': False, 'error': '正在进行 Muse 语音通话，请先挂断后再重连'}
+    if getattr(client, '_muse_room_busy', False):
+        return 409, {'ok': False, 'busy': True, 'error': '正在切换对话位置，请稍后再重连'}
     if _RECONNECT_INFLIGHT:
         return 409, {'ok': False, 'busy': True, 'error': '正在重新连接中，请稍候'}
     _RECONNECT_INFLIGHT = True

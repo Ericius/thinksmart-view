@@ -2524,8 +2524,10 @@
   // ---- 各城市天气：接天气插件，本地那张和主页是同一份。页面开着才要，10 分钟问一次本机（服务端自己有缓存） ----
   let wcWxBusy = false;
   const wcWxTried = new Set();
+  const wcWxMono = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
   async function wcLoadWeather(force) {
-    const age = Date.now() - stTool.wcWxAt;
+    const nowM = wcWxMono();
+    const age = stTool.wcWxAt ? nowM - stTool.wcWxAt : Infinity;
     if (wcWxBusy || !wcSyncActivePage() || stTool.wcView === 'add') return;
     if (typeof pluginOn === 'function' && !pluginOn('weather')) {
       const had = Object.keys(stTool.wcWx).length > 0;
@@ -2543,7 +2545,7 @@
       if (allHave ? age < 600000 : age < 300000) return;
     }
     wcWxBusy = true;
-    stTool.wcWxAt = Date.now();
+    stTool.wcWxAt = nowM || 1;
     const reqCities = stTool.wcCities.slice();
     try {
       const j = await apiGetCached('/api/home/worldclock/weather');
@@ -2556,7 +2558,8 @@
       else if (j && j.items) stTool.wcWx = j.items;
       reqCities.forEach(tz => wcWxTried.add(tz));
     } catch (e) {
-      stTool.wcWxAt -= 540000;      // 没拿到：一分钟后再试
+      const ttl = allHave ? 600000 : 300000;
+      stTool.wcWxAt = ((stTool.wcWxAt || nowM) - (ttl - 60000)) || -1;      // 没拿到：一分钟后再试
     } finally {
       wcWxBusy = false;
     }

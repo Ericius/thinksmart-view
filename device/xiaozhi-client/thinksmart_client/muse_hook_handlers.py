@@ -55,7 +55,7 @@ def _get_card_action_lock(card_id: str) -> asyncio.Lock:
     lk = bucket.get(card_id)
     if lk is None:
         if len(bucket) > 128:
-            for k in [k for k, v in bucket.items() if not v.locked()]:
+            for k in [k for k, v in bucket.items() if not v.locked() and not getattr(v, '_waiters', None)]:
                 bucket.pop(k, None)
         lk = asyncio.Lock()
         bucket[card_id] = lk
@@ -1681,8 +1681,8 @@ def register_hook_routes(
         card.pop('replaced', None)
         card.pop('call_key', None)
         actions = card.get('actions') or []
-        if any(not a.get('dismiss_only') and not a.get('ops') for a in actions):
-            key = muse_card_reply.call_key(client)
+        key = muse_card_reply.call_key(client)
+        if popup or any(not a.get('ops') for a in actions):
             voice = getattr(client, 'muse_voice', None)
             # The device hook has no authenticated chat ID. A call can be
             # private while the screen still displays the shared chat.
@@ -1690,8 +1690,8 @@ def register_hook_routes(
                 return web.json_response({
                     'ok': False, 'error': '无法确认卡片所属对话，请结束通话并切回本机专属对话后重发',
                 }, status=409)
-            if key and not any(a.get('ops') or a.get('dismiss_only') for a in actions):
-                card['call_key'] = key
+        if key and (popup or actions) and not any(a.get('ops') for a in actions):
+            card['call_key'] = key
         if 'attachment' in body:
             err_resp = _require_perm('storage_read')
             if err_resp is not None:
@@ -1737,7 +1737,7 @@ def register_hook_routes(
         same_room = muse_api.rooms.live()
         if not same_room:
             is_silent = True
-        if same_room and saved and card.get('question_group') and not is_silent:
+        if same_room and saved and card.get('question_group') and (not is_silent or card.get('silent_popup')):
             voice = getattr(client, 'muse_voice', None)
             pending = getattr(voice, '_card_reply', None)
             if (pending and pending.group == card['question_group']
@@ -4886,6 +4886,10 @@ async def execute_card_action(
             return 200, {'ok': True, 'already_handled': True, 'action_taken': action_taken,
                          'message': '该卡片按钮已处理过'}
 
+        if getattr(client, 'events', None) is not None:
+            with contextlib.suppress(Exception):
+                client.events.publish('muse_card', {'id': cid})
+
         if not act.get('dismiss_only'):
             text, summary = muse_card_reply.describe(cid, card, act, exec_msg)
 
@@ -4897,12 +4901,19 @@ async def execute_card_action(
                 if audible_tap and voice is getattr(client, 'muse_voice', None):
                     answer = await muse_card_reply.Answer.prepare(
                         client, card, turn=turn, order=order, card_id=cid)
-                options = dict(category='card_action', source='screen', card_summary=summary, card_reply=answer)
+                options = dict(
+                    category='card_action',
+                    source='screen',
+                    card_summary=summary,
+                    card_reply=answer,
+                    card_key=str(card.get('call_key') or ''),
+                    card_order=order,
+                )
                 try:
                     if isinstance(reporter, muse_proactive.MuseProactiveReporter):
                         await reporter.push_or_keep(text, **options)
                     else:
-                        await muse_api.push_report(client, text, **options)
+                        await muse_api.push_report(client, text, return_inbox=False, **options)
                 finally:
                     if answer is not None:
                         answer.acknowledge(None)

@@ -3508,7 +3508,7 @@ class Admin:
             path = Path(__file__).resolve().parents[1] / 'home/web/muse-room.js'
         if path.is_symlink() or not path.is_file():
             raise web.HTTPNotFound()
-        return web.FileResponse(path, headers={'Cache-Control': 'no-cache', 'Content-Type': 'application/javascript'})
+        return web.FileResponse(path, headers={'Cache-Control': 'no-cache', 'Content-Type': 'application/javascript', 'X-Content-Type-Options': 'nosniff'})
 
     async def asset(self, request):
         name = request.match_info['name']
@@ -8117,8 +8117,9 @@ class Admin:
                     new_raw = str(info['raw'])
                     new_lbl = str(info['label'])
                     mw_raw, mw_lbl = _muse_reserved_label(cur_cc)
-                    if new_raw == mw_raw or new_lbl == mw_lbl:
-                        raise ApiError(f'「{mw_lbl}」是 Muse 专属第二唤醒词，请直接在「Muse 云电脑」中启用', 400)
+                    reserved_muse_lbls = {mw_lbl, '你好缪斯'}
+                    if new_raw == mw_raw or new_raw == MUSE_DEFAULT_WAKE_WORD or new_lbl in reserved_muse_lbls:
+                        raise ApiError(f'「{new_lbl}」是 Muse 专属第二唤醒词，请直接在「Muse 云电脑」中启用', 400)
                     known_lbls = {_ts_wk.label_of(x) for x in (*WAKE_PRESET_MAP.keys(), *cur_custom, *cur_active)}
                     if new_raw in WAKE_PRESET_MAP or new_raw in cur_custom or new_lbl in known_lbls:
                         raise ApiError(f'列表中已有「{new_lbl}」，无需重复添加', 400)
@@ -8127,8 +8128,19 @@ class Admin:
                     next_custom = cur_custom + [new_raw]
                     next_active = list(cur_active)
                     if want_activate and len(next_active) < _ts_wk.MAX_ACTIVE_WAKE_WORDS:
-                        next_active.append(new_raw)
-                        note = f'「{new_lbl}」加好了，现在就能喊'
+                        cand_active = next_active + [new_raw]
+                        validate = getattr(_ts_wk, 'validate_wake_selection', None)
+                        conflict_err = None
+                        if validate:
+                            try:
+                                validate(cur_cc, {'custom_wake_words': next_custom, 'wake_words': cand_active}, MUSE_DEFAULT_WAKE_WORD)
+                            except ValueError as exc:
+                                conflict_err = str(exc)
+                        if conflict_err:
+                            note = f'「{new_lbl}」已保存；与当前已启用的唤醒词同音，请先取消冲突项再勾选启用'
+                        else:
+                            next_active = cand_active
+                            note = f'「{new_lbl}」加好了，现在就能喊'
                     elif want_activate:
                         note = f'「{new_lbl}」已保存。最多同时用 {_ts_wk.MAX_ACTIVE_WAKE_WORDS} 个，去掉一个再勾它'
                     else:
@@ -8174,8 +8186,11 @@ class Admin:
                     rj = json.loads((await read_resp_bounded(resp, 32768)).decode('utf-8'))
                     hot_ok = (resp.status == 200 and isinstance(rj, dict) and rj.get('ok') is True)
         if not hot_ok:
+            note += '；唤醒词要等大屏重启后才生效'
+        elif reload_note and '重启' in reload_note:
             note += '；' + reload_note
-        return jok(note=note, **(await self._full_settings()))
+        activated_flag = bool(act == 'add' and hot_vals.get('wake_words') and any(_ts_wk.label_of(w) == text for w in hot_vals['wake_words']))
+        return jok(note=note, activated=activated_flag, **(await self._full_settings()))
 
     async def save_settings_apis(self, request):
         d = await json_body(request, 65536)
@@ -12541,6 +12556,12 @@ async def _admin_muse_snapshot(self, ctl_snap: dict | None = None) -> dict:
                             active_scene = cj['active_scene']
                         if isinstance(cj.get('voice_call'), dict):
                             voice_call = cj['voice_call']
+    if plg_on and not room_view:
+        live_room = _rooms.load()
+        if live_room != room:
+            inbox = []
+            room = live_room
+        room_view = room.public()
     if dnd_state is None:
         dnd_state = (
             _ts_muse_policy.evaluate_dnd(policy=policy_info)
@@ -12722,11 +12743,22 @@ async def _admin_muse_config(self, request):
     return jok(**snap)
 
 
+def _admin_room_header_bad(route, rev: str | None, key: str | None) -> bool:
+    if route.problem:
+        return True
+    if route.owner:
+        if not rev or (route.revision == 'initial' and not key):
+            return True
+        return not route.matches_ui(rev, key)
+    return not route.matches_ui(rev or 'initial', key)
+
+
 async def _admin_muse_inbox_clear(self, request):
     _require_muse_plugin()
     with _rooms.pin() as route:
-        if route.problem or not route.matches_ui(request.headers.get('X-TS-Room-Revision', 'initial'),
-                                                   request.headers.get('X-TS-Room-Key')):
+        rev = request.headers.get('X-TS-Room-Revision')
+        key = request.headers.get('X-TS-Room-Key')
+        if _admin_room_header_bad(route, rev, key):
             raise ApiError(_rooms.CHANGED, 409)
         await asyncio.to_thread(_clear_muse_inbox)
     snap = await self._muse_snapshot()
@@ -12787,12 +12819,18 @@ async def _admin_muse_test(self, request):
     req_obj = {'message': msg, 'wait': 20} if msg else {'op': 'muse_name'}
     route = _rooms.load()
     if msg:
+        rev = request.headers.get('X-TS-Room-Revision')
+        key = request.headers.get('X-TS-Room-Key')
         if route.problem:
             raise ApiError(_rooms.BLOCKED, 409)
+        if _admin_room_header_bad(route, rev, key):
+            raise ApiError(_rooms.CHANGED, 409)
         req_obj = route.wrap(req_obj)
     timeout_s = 25.0 if msg else 3.0
 
     async with sem:
+        if msg and route != _rooms.load():
+            raise ApiError(_rooms.CHANGED, 409)
         wr = None
         try:
             deadline = time.monotonic() + timeout_s
@@ -12841,28 +12879,48 @@ async def _admin_muse_proactive_test(self, request):
     _require_muse_plugin()
     d = await json_body(request, 4096)
     txt = str(d.get('text') or '').strip()[:200] or '【管理后台测试】设备 -> 手机 Muse 主动汇报链路正常。'
-    try:
-        async with self.sess.post(
-            CLIENT_API + '/api/muse/quick-relay',
-            json={'text': txt, 'report_test': True},
-            headers={'Origin': CLIENT_API, 'X-TS-Internal': '1',
-                     'X-TS-Room-Revision': request.headers.get('X-TS-Room-Revision', 'initial'),
-                     'X-TS-Room-Key': request.headers.get('X-TS-Room-Key', '')},
-            timeout=aiohttp.ClientTimeout(total=12.0),
-        ) as resp:
-            j = await resp.json(content_type=None)
-            if resp.status == 200 and isinstance(j, dict) and j.get('ok'):
-                out_j = dict(j)
-                out_j['note'] = '已发到本机的固定汇报对话' if j.get('delivery') == 'reports' else '测试汇报已发送至手机 Muse'
-                return jok(**out_j)
-            err_m = _redact_err((j or {}).get('error') if isinstance(j, dict) else '发送测试汇报失败')
-            raise ApiError(err_m or '发送测试汇报失败', resp.status if 400 <= resp.status < 500 else 502)
-    except ApiError:
-        raise
-    except asyncio.TimeoutError:
-        raise ApiError('发送测试汇报超时，请检查 Muse 云端连接', 504)
-    except Exception as exc:
-        raise ApiError(_redact_err(f'语音主服务不可用: {exc}'), 502)
+    rev = request.headers.get('X-TS-Room-Revision')
+    key = request.headers.get('X-TS-Room-Key')
+    with _rooms.pin() as route:
+        if route.problem:
+            raise ApiError(_rooms.CHANGED, 409)
+        if route.owner:
+            if _admin_room_header_bad(route, rev, key):
+                raise ApiError(_rooms.CHANGED, 409)
+            fwd_headers = {
+                'Origin': CLIENT_API,
+                'X-TS-Internal': '1',
+                'X-TS-Room-Revision': route.revision,
+                'X-TS-Room-Key': route.scope,
+            }
+        else:
+            fwd_headers = {
+                'Origin': CLIENT_API,
+                'X-TS-Internal': '1',
+                'X-TS-Room-Revision': rev or 'initial',
+            }
+            if key:
+                fwd_headers['X-TS-Room-Key'] = key
+        try:
+            async with self.sess.post(
+                CLIENT_API + '/api/muse/quick-relay',
+                json={'text': txt, 'report_test': True},
+                headers=fwd_headers,
+                timeout=aiohttp.ClientTimeout(total=12.0),
+            ) as resp:
+                j = await resp.json(content_type=None)
+                if resp.status == 200 and isinstance(j, dict) and j.get('ok'):
+                    out_j = dict(j)
+                    out_j['note'] = '已发到本机的固定汇报对话' if j.get('delivery') == 'reports' else '测试汇报已发送至手机 Muse'
+                    return jok(**out_j)
+                err_m = _redact_err((j or {}).get('error') if isinstance(j, dict) else '发送测试汇报失败')
+                raise ApiError(err_m or '发送测试汇报失败', resp.status if 400 <= resp.status < 500 else 502)
+        except ApiError:
+            raise
+        except asyncio.TimeoutError:
+            raise ApiError('发送测试汇报超时，请检查 Muse 云端连接', 504)
+        except Exception as exc:
+            raise ApiError(_redact_err(f'语音主服务不可用: {exc}'), 502)
 
 
 async def _admin_muse_scene(self, request):

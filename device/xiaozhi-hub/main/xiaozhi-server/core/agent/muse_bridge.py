@@ -351,6 +351,8 @@ def _inbox_entry(
 
 
 def _append_entries(*entries: dict | None) -> dict | None:
+    if rooms.current().problem:
+        return None
     batch = [item for item in entries if item]
     if not batch:
         return None
@@ -392,6 +394,8 @@ def upsert_inbox_reply(
     if not msg and status in ("running", "error"):
         msg = str(text or "").strip()
     if not msg:
+        return None
+    if rooms.current().problem:
         return None
     p = inbox_path()
     rto = str(reply_to or "")[:64]
@@ -1144,12 +1148,16 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
 
             response_ms = round((time.monotonic() - request_started) * 1000)
             conn.logger.bind(tag=TAG).info(f"Voice timing assistant=muse response_ms={response_ms}")
-            stale_after = turn_gen.stale(conn, gen) or getattr(conn, "client_abort", False) or not rooms.live()
+            turn_aborted = turn_gen.stale(conn, gen) or getattr(conn, "client_abort", False)
+            room_stale = not rooms.live()
             if not isinstance(resp, dict):
                 resp = {"ok": False, "error": "invalid response"}
 
             if not resp.get("ok"):
-                if stale_after:
+                if turn_aborted:
+                    return
+                if room_stale:
+                    await _finish_tts_fallback(conn, gen)
                     return
                 reply_tts = _friendly_error(str(resp.get("error") or ""))
                 res = await _speak_reply(conn, reply_tts, gen, tts_warm_task=tts_warm_task)
@@ -1158,8 +1166,14 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
                 return
 
             if not route.accepts(resp):
-                if not stale_after:
-                    await _speak_reply(conn, rooms.BLOCKED, gen)
+                if turn_aborted:
+                    return
+                if room_stale:
+                    await _finish_tts_fallback(conn, gen)
+                    return
+                res = await _speak_reply(conn, rooms.BLOCKED, gen)
+                if res is False:
+                    await _finish_tts_fallback(conn, gen)
                 return
             ack = _acknowledgement(resp)
             msg_id = str(ack.get("message_id") or "") or f"mu-{uuid.uuid4().hex[:10]}"
@@ -1175,7 +1189,10 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
                     _append_voice_turn, prompt, final_body, "done", msg_id))
                 saving.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
                 try:
-                    if stale_after or turn_gen.stale(conn, gen) or getattr(conn, "client_abort", False):
+                    if turn_aborted or turn_gen.stale(conn, gen) or getattr(conn, "client_abort", False):
+                        return
+                    if room_stale or not rooms.live():
+                        await _finish_tts_fallback(conn, gen)
                         return
                     spoken = clean_for_tts(final_body) or "Muse 已返回结果，请在大屏或手机 Muse 查看。"
                     extra = {"reserved_sid": reserved_sid} if reserved_sid else {}
@@ -1190,8 +1207,12 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
             # Still answering or timed out waiting for final reply: acknowledge now & watch in background
             partial_note = raw_reply.strip() if isinstance(raw_reply, str) and raw_reply.strip() else "任务已送达 Muse 云电脑，后台处理中…"
             await asyncio.to_thread(_append_voice_turn, prompt, partial_note, "running", msg_id)
-            _spawn_watch_task({**resp, "_msg_ref": msg_id})
-            if stale_after:
+            if not room_stale and rooms.live():
+                _spawn_watch_task({**resp, "_msg_ref": msg_id})
+            if turn_aborted:
+                return
+            if room_stale or not rooms.live():
+                await _finish_tts_fallback(conn, gen)
                 return
             ack_tts = "收到，Muse 云电脑正在后台帮你处理，完成后我会自动语音播报给你，手机 Muse 也能同步看到进度。"
             res = await _speak_reply(conn, ack_tts, gen, tts_warm_task=tts_warm_task)

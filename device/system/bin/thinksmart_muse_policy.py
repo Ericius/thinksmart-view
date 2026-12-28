@@ -957,7 +957,7 @@ def sanitize_card(raw: object) -> dict[str, object] | None:
         if raw.get('replaced') is True:
             out['replaced'] = True
     key = raw.get('call_key')
-    if actions and isinstance(key, str) and re.fullmatch(r'[a-f0-9]{24}', key):
+    if (actions or out.get('popup')) and isinstance(key, str) and re.fullmatch(r'[a-f0-9]{24}', key):
         out['call_key'] = key
     if isinstance(raw.get('action_taken'), dict):
         at_id = str(raw['action_taken'].get('id') or '').strip()[:32]

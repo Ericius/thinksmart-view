@@ -86,10 +86,14 @@ class ConnectionEvents(logging.Handler):
                   else True if msg.startswith("connecting to ") else None)
         if paired is not None:
             self.refresh_owner()
+            changed = snap["paired"] is not paired
             if not paired:
                 self.denied = ""
+                if snap.get("wake") or snap.get("retry_at") or snap.get("events"):
+                    changed = True
                 snap.update(wake="", retry_at=0)
-            if snap["paired"] is not paired:
+                snap["events"].clear()
+            if changed:
                 snap["paired"] = paired
                 self.publish()
             return
@@ -164,24 +168,32 @@ def load_device_guide(path: Path = DEFAULT_GUIDE_PATH) -> str:
 
 
 def voice_service(base):
-    """Use the SDK's wait/ack/turn logic with a subscription opened during ASR."""
+    """Wrap the SDK service for managed rooms and optional voice subscription prefetch."""
     import asyncio
     from contextlib import aclosing
     from contextvars import ContextVar
     import inspect
     import time
 
-    # The optional optimisation is specific to this SDK service interface.
-    # Unrecognised SDK versions keep their own path, including their locks.
+    # Room routing & owner checks only depend on _local_request / _local_subscribe / _routable;
+    # keep them active even if the optional _send_and_wait prefetch signature changes upstream.
     try:
-        if (tuple(inspect.signature(base._send_and_wait).parameters) !=
-                ("self", "session", "send", "session_id", "wait_s")
-                or tuple(inspect.signature(base._local_request).parameters) != ("self", "line")
-                or tuple(inspect.signature(base._handle_local).parameters) != ("self", "reader", "writer")
+        if (tuple(inspect.signature(base._local_request).parameters) != ("self", "line")
                 or not callable(getattr(base, "_routable", None))):
             return base
     except (AttributeError, ValueError, TypeError):
         return base
+
+    has_voice_prefetch = False
+    try:
+        has_voice_prefetch = (
+            tuple(inspect.signature(base._send_and_wait).parameters)
+            == ("self", "session", "send", "session_id", "wait_s")
+            and tuple(inspect.signature(base._handle_local).parameters)
+            == ("self", "reader", "writer")
+        )
+    except (AttributeError, ValueError, TypeError):
+        has_voice_prefetch = False
 
     ticket = ContextVar("voice_ticket", default=None)
     local_writer = ContextVar("voice_writer", default=None)
@@ -304,21 +316,24 @@ def voice_service(base):
     class VoiceService(base):
         _voice_chat = None
 
-        async def _handle_local(self, reader, writer):
-            token = local_writer.set(writer)
-            try:
-                return await super()._handle_local(reader, writer)
-            finally:
-                local_writer.reset(token)
+        if has_voice_prefetch:
+            async def _handle_local(self, reader, writer):
+                token = local_writer.set(writer)
+                try:
+                    return await super()._handle_local(reader, writer)
+                finally:
+                    local_writer.reset(token)
 
-        async def _local_subscribe(self, request, reader, writer):
+        async def _local_subscribe(self, request, *args, **kwargs):
             owner = request.get("thinksmart_owner")
             if owner and owner != rooms.fingerprint(getattr(self, "_owner", None)):
                 raise ConnectionError(rooms.CHANGED)
-            return await super()._local_subscribe(request, reader, writer)
+            return await super()._local_subscribe(request, *args, **kwargs)
 
         async def _local_request(self, line):
-            if not isinstance(line, bytes) or not (b'"thinksmart_voice"' in line or b'"thinksmart_room"' in line):
+            if not isinstance(line, bytes):
+                return await super()._local_request(line)
+            if not (b'"thinksmart_voice"' in line or b'"thinksmart_room"' in line or b'"message"' in line or b'"prepare_voice"' in line):
                 return await super()._local_request(line)
             try:
                 req = json.loads(line)
@@ -346,7 +361,15 @@ def voice_service(base):
                     if not route.candidate or route.verified:
                         return {'ok': False, 'error': rooms.CHANGED, 'sent': False}
                     if req['op'] == 'check_room':
-                        info = await asyncio.wait_for(session.open_side_chat(route.candidate), 8)
+                        opener = getattr(session, 'open_side_chat', None)
+                        if not callable(opener):
+                            return {'ok': False, 'error': '当前 Muse 组件版本较旧，请先在管理后台升级 Meta Muse SDK', 'sent': False}
+                        try:
+                            info = await asyncio.wait_for(opener(route.candidate), 8)
+                        except asyncio.TimeoutError:
+                            return {'ok': False, 'error': '检查本机对话超时，请稍后再试', 'sent': False}
+                        except Exception as exc:
+                            return {'ok': False, 'error': str(exc) or '检查本机对话失败', 'sent': False}
                         return {'ok': True, 'exists': bool(info.exists and info.session_id == route.candidate)}
                     req = {'message': rooms.TEST, 'session_id': route.candidate}
                 else:
@@ -354,12 +377,27 @@ def voice_service(base):
                     if not isinstance(req, dict) or req.get('session_id') != route.target:
                         return {'ok': False, 'error': rooms.CHANGED, 'sent': False}
                 line = json.dumps(req, ensure_ascii=False).encode()
+            elif isinstance(req, dict) and ('message' in req or req.get('op') == 'prepare_voice'):
+                route = rooms.load()
+                if (route.problem or route.revision != 'initial'
+                        or req.get('session_id') is not None
+                        or (route.owner and route.owner != rooms.fingerprint(getattr(self, '_owner', None)))):
+                    return {'ok': False, 'error': rooms.CHANGED, 'sent': False}
+            if not has_voice_prefetch:
+                if isinstance(req, dict) and req.get("op") == "prepare_voice":
+                    return {"ok": False}
+                if isinstance(req, dict) and "thinksmart_voice" in req:
+                    req.pop("thinksmart_voice", None)
+                    req.pop("thinksmart_preview", None)
+                    line = json.dumps(req, ensure_ascii=False).encode()
+                return await super()._local_request(line)
             key = req.get("thinksmart_voice") if isinstance(req, dict) else None
             if not (isinstance(key, str) and len(key) == 32 and all(c in '0123456789abcdef' for c in key)):
                 return await super()._local_request(line)
             if req.get("op") == "prepare_voice" and set(req) <= {"op", "thinksmart_voice", "session_id"}:
                 target = req.get("session_id")
-                if target is not None and target != rooms.load().target:
+                route = rooms.load()
+                if route.problem or target != route.target:
                     return {"ok": False}
                 if not isinstance(getattr(self, "_reply_waits", None), dict):
                     return {"ok": False}
@@ -388,40 +426,41 @@ def voice_service(base):
                 preview.reset(enable)
                 ticket.reset(token)
 
-        async def _send_and_wait(self, session, send, session_id, wait_s):
-            chat = self._voice_chat
-            if not chat or ticket.get() != chat.key or session_id != chat.target:
-                return await super()._send_and_wait(session, send, session_id, wait_s)
-            self._voice_chat = None
-            if (chat.session is not session or self._reply_waits.get(session_id or "") or
-                    chat.task.done()):
-                chat.close()
-                return await super()._send_and_wait(session, send, session_id, wait_s)
-            chat.expiry.cancel()
-            try:
-                # The original send closure still checks the actual paired
-                # session. Never retry a send whose result might be unknown.
-                writer = local_writer.get() if preview.get() else None
+        if has_voice_prefetch:
+            async def _send_and_wait(self, session, send, session_id, wait_s):
+                chat = self._voice_chat
+                if not chat or ticket.get() != chat.key or session_id != chat.target:
+                    return await super()._send_and_wait(session, send, session_id, wait_s)
+                self._voice_chat = None
+                if (chat.session is not session or self._reply_waits.get(session_id or "") or
+                        chat.task.done()):
+                    chat.close()
+                    return await super()._send_and_wait(session, send, session_id, wait_s)
+                chat.expiry.cancel()
+                try:
+                    # The original send closure still checks the actual paired
+                    # session. Never retry a send whose result might be unknown.
+                    writer = local_writer.get() if preview.get() else None
 
-                if writer is not None:
-                    try:
-                        chat.start_preview(writer)
-                    except Exception:
-                        writer = None
-
-                async def deliver():
-                    result = await send()
-                    if chat.output is not None:
+                    if writer is not None:
                         try:
-                            chat.bind_preview(result)
+                            chat.start_preview(writer)
                         except Exception:
-                            chat.output = None
-                    return result
+                            writer = None
 
-                return await super()._send_and_wait(
-                    chat, deliver if writer is not None else send, session_id, wait_s)
-            finally:
-                chat.close()
+                    async def deliver():
+                        result = await send()
+                        if chat.output is not None:
+                            try:
+                                chat.bind_preview(result)
+                            except Exception:
+                                chat.output = None
+                        return result
+
+                    return await super()._send_and_wait(
+                        chat, deliver if writer is not None else send, session_id, wait_s)
+                finally:
+                    chat.close()
 
     return VoiceService
 

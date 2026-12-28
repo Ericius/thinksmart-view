@@ -90,7 +90,58 @@ def _public_text(payload, reply, fallback):
             return '\n'.join(b['text'] for b in blocks if isinstance(b, dict)
                              and b.get('type') == 'text' and isinstance(b.get('text'), str)
                              and str(b.get('recipient', '')).strip().lower() != 'commentary').strip()
+        return ''
     return api._extract_assistant_text(payload, reply, fallback)
+
+
+def begin_bg_send(client, key):
+    """Mark an in-flight non-listener card_action send so Answer waits for note_receipt."""
+    if not key:
+        return None
+    voice = getattr(client, 'muse_voice', None)
+    if voice is None or call_key(client) != key:
+        return None
+    n = int(getattr(voice, '_card_bg_sends', 0) or 0) + 1
+    voice._card_bg_sends = n
+    ev = getattr(voice, '_card_bg_idle', None)
+    if ev is None:
+        ev = asyncio.Event()
+        voice._card_bg_idle = ev
+    ev.clear()
+    return voice
+
+
+def end_bg_send(voice):
+    if voice is None:
+        return
+    n = max(0, int(getattr(voice, '_card_bg_sends', 0) or 0) - 1)
+    voice._card_bg_sends = n
+    if n == 0:
+        ev = getattr(voice, '_card_bg_idle', None)
+        if ev is not None:
+            ev.set()
+
+
+def note_receipt(client, key, order, ack):
+    """Record a card_action ACK even when no Answer listener was attached."""
+    if not key or not isinstance(ack, dict):
+        return False
+    voice = getattr(client, 'muse_voice', None)
+    if voice is None or call_key(client) != key or not api.rooms.live():
+        return False
+    route = api.rooms.current()
+    sid, mid = ack.get('session_id'), ack.get('message_id')
+    if (not isinstance(mid, str) or not mid or len(mid) > 192 or not isinstance(sid, str) or not sid
+            or len(sid) > 192 or sid == route.reports
+            or (route.target and sid != route.target)):
+        return False
+    receipts = getattr(voice, '_card_receipts', None)
+    if not isinstance(receipts, dict) or (sid, mid) in receipts:
+        return False
+    receipts[sid, mid] = int(order or 0)
+    if len(receipts) > 128:
+        receipts.pop(next(iter(receipts)))
+    return True
 
 
 def cancel(voice):
@@ -159,9 +210,9 @@ class Answer:
             return True
         for item in reversed(api.read_inbox()):
             card = item.get('card') or {}
-            if (card.get('question_group') == self.group and card.get('call_key') == self.key
-                    and not item.get('silent') and not card.get('dnd_silent')):
-                return item.get('id') == self.card_id
+            hidden = (item.get('silent') or card.get('dnd_silent')) and card.get('silent_popup') is not True
+            if card.get('question_group') == self.group and card.get('call_key') == self.key and not hidden:
+                return item.get('id') == self.card_id and not card.get('replaced')
         return False
 
     def note_native(self, response_id, user_id, text):
@@ -171,13 +222,11 @@ class Answer:
             self.native_replies.append((response_id.removeprefix('assistant-msg-'), user_id, text[:4000]))
             del self.native_replies[:-4]
 
-    def _already_spoken(self, text):
-        def normal(value):
-            return ''.join(value.split()).rstrip('。！？，,.!?')
+    def _already_spoken(self, text=''):
         mid = self.sent.result()['message_id']
         for rid, uid, heard in self.native_replies:
-            same_turn = uid == mid if uid else rid == self.reply_id
-            if same_turn and normal(api.clean_for_tts(heard, max_chars=88)) == normal(text):
+            same_turn = (uid == mid) if uid else bool(rid and rid == self.reply_id)
+            if same_turn and isinstance(heard, str) and heard.strip():
                 return True
         return False
 
@@ -200,12 +249,14 @@ class Answer:
             text = await asyncio.wait_for(self._listen(), 18)
             if not text or not self._live():
                 return
-            await asyncio.to_thread(api.upsert_inbox_reply, {
-                'role': 'muse', 'text': text, 'reply_to': self.sent.result()['message_id'],
-                'source': 'screen', 'status': 'done',
-            })
             spoken = api.clean_for_tts(text, max_chars=88)
-            if (spoken and not self._already_spoken(spoken) and await self._allowed()
+            already = self._already_spoken(spoken)
+            if not already:
+                await asyncio.to_thread(api.upsert_inbox_reply, {
+                    'role': 'muse', 'text': text, 'reply_to': self.sent.result()['message_id'],
+                    'source': 'screen', 'status': 'done',
+                })
+            if (spoken and not already and await self._allowed()
                     and (not self.group or await asyncio.to_thread(self.current_question))):
                 await self._read_aloud(spoken)
         except asyncio.CancelledError:
@@ -318,14 +369,23 @@ class Answer:
             if event.get('type') != 'event':
                 continue
             p = event.get('payload')
-            if (not isinstance(p, dict) or (p.get('session_id') or event.get('session_id')) != sid
-                    or event.get('session_id', sid) != sid):
+            ev_sid = event.get('session_id')
+            if (not isinstance(p, dict) or (p.get('session_id') or ev_sid) != sid
+                    or (ev_sid not in (None, '') and ev_sid != sid)):
                 continue
             kind = event.get('event')
             reply = p.get('message_id') or event.get('message_id') or p.get('id')
             if kind == 'message.user':
                 # An old tap's delayed echo must not close a newer turn.
-                # Unknown senders still take precedence over a pending answer.
+                # Unknown senders still take precedence over a pending answer,
+                # after any in-flight older/late card_action send finishes note_receipt.
+                if isinstance(reply, str) and reply != mid:
+                    while (self.voice._card_receipts.get((sid, reply), self.order) >= self.order
+                           and getattr(self.voice, '_card_bg_sends', 0) > 0):
+                        ev = getattr(self.voice, '_card_bg_idle', None)
+                        if ev is None:
+                            break
+                        await ev.wait()
                 if (isinstance(reply, str)
                         and self.voice._card_receipts.get((sid, reply), self.order) < self.order):
                     continue
@@ -409,7 +469,7 @@ class Answer:
                     and v._state == 'listening' and not v._working and not v._user_live_text
                     and not v._muted and not v._stopping and not getattr(self.client, 'ring', None))
 
-        until = min(until, time.monotonic() + 5)
+        until = time.monotonic() + 5
         since = time.monotonic()
         while time.monotonic() < until:
             if not free() or audio.mic_level >= 0.009 or player.buffered() > 0.01:
@@ -428,9 +488,9 @@ class Answer:
 
         from .muse_voice import OUT_SAMPLE_RATE
         step = OUT_SAMPLE_RATE // 50
-        # Keep at most ~60 ms queued. A brief mic peak holds the next block
-        # without discarding the sentence. Real call events preempt immediately.
-        recheck = time.monotonic() + 0.4
+        # Keep ~60-80 ms queued so threadpool jitter on DND checks does not
+        # underrun playback, while real call events preempt immediately.
+        recheck = time.monotonic() + 1.0
         deadline = time.monotonic() + len(samples) / OUT_SAMPLE_RATE + 2
         for i in range(0, len(samples), step):
             peak = None
@@ -441,7 +501,7 @@ class Answer:
                 if now >= recheck:
                     if not await self._allowed() or self._already_spoken(text):
                         return
-                    recheck = now + 0.4
+                    recheck = now + 1.0
                     continue
                 if audio.mic_level >= 0.009:
                     if peak is None:

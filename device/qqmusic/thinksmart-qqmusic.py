@@ -9999,7 +9999,7 @@ class QQMusicEngine:
                     seek_sec = 0.0
                     live_lines = [
                         {'time': 0.0, 'text': f"正在直播 · {track.get('title', '网络电台')}"},
-                        {'time': 0.1, 'text': track.get('desc') or track.get('artist') or '实时广播伴听 · 可喊“你好小智”随时换台'},
+                        {'time': 0.1, 'text': track.get('desc') or track.get('artist') or ''},
                     ]
                     if self.lyrics != live_lines:
                         self.lyrics = live_lines
@@ -11419,10 +11419,11 @@ async def watch_xiaozhi_events(ctrl_pool=None):
 
                             if event_type == 'volume' and data.get('volume') is not None and not data.get('ring') and not alarm_ringing and not isinstance(data.get('volume'), bool):
                                 try:
+                                    v_src = str(data.get('source') or '')
                                     with engine._lock:
-                                        if (time.monotonic() - engine._local_vol_mono) < 1.5:
-                                            pass
-                                        else:
+                                        vol_pending = getattr(engine, '_vol_seq', 0) > getattr(engine, '_vol_applied_seq', 0)
+                                        suppress = (time.monotonic() - engine._local_vol_mono) < 1.5 and (vol_pending or v_src not in ('key', 'voice'))
+                                        if not suppress:
                                             engine.volume = max(0, min(100, int(float(data['volume']))))
                                             engine._vol_synced_xz = True
                                 except (TypeError, ValueError, OverflowError):

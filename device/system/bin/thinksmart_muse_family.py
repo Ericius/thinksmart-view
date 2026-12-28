@@ -537,6 +537,11 @@ class Store:
             if self.get(c, retry_key) == key:
                 self.put(c, retry_key, '')
                 c.execute('UPDATE editions SET data=? WHERE k=?', (dump(data), key))
+                if (self.config(c)['phone'] and not rooms.current().problem
+                        and self.get(c, 'outbox', {}).get('brief:' + key, {}).get('scope') == 'blocked'):
+                    self.enqueue(
+                        c, 'brief:' + key, data['title'] + '。' + ' '.join(data['lines']), stamp + 7200, stamp
+                    )
                 return True
             if not c.execute(
                 'INSERT OR IGNORE INTO editions VALUES(?,?,?)', (key, dump(data), stamp)

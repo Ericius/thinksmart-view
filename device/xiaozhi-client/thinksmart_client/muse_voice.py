@@ -229,6 +229,8 @@ class MuseVoiceManager:
         self._card_turn = 0
         self._card_order = 0
         self._card_receipts: dict[tuple[str, str], int] = {}
+        self._card_bg_sends = 0
+        self._card_bg_idle: asyncio.Event | None = None
         self._call_gen = 0
 
         self._token = ''
@@ -603,6 +605,9 @@ class MuseVoiceManager:
             self._loop = asyncio.get_running_loop()
             self._call_gen += 1
             self.card_key = secrets.token_hex(12)
+            self._card_bg_sends = 0
+            self._card_bg_idle = asyncio.Event()
+            self._card_bg_idle.set()
             gen = self._call_gen
             self._stopping = False
             self._muted = False
@@ -890,7 +895,7 @@ class MuseVoiceManager:
                     break
                 kind, payload = frame
                 if kind == FRAME_SPK:
-                    if time.monotonic() < getattr(self, '_barge_suppress_until', 0.0):
+                    if self._stopping or time.monotonic() < getattr(self, '_barge_suppress_until', 0.0):
                         continue
                     self._cancel_drain()
                     self._last_spk_at = time.monotonic()
@@ -901,7 +906,8 @@ class MuseVoiceManager:
                     if not self._stopping and self._state in ('listening', 'thinking'):
                         self._set_client_state('speaking')
                 elif kind == FRAME_FLUSH:
-                    self._new_card_turn()
+                    if payload != b'local':
+                        self._new_card_turn()
                     self._cancel_drain()
                     if self._conv is not None:
                         self._conv.reset_downlink()
@@ -987,7 +993,8 @@ class MuseVoiceManager:
                 self._error_at = time.monotonic()
                 self._reason = 'error'
         elif mtype == 'playback_flushed':
-            self._new_card_turn()
+            if not msg.get('from_barge_in'):
+                self._new_card_turn()
             self._barge_suppress_until = 0.0
             self._cancel_drain()
             if self._conv is not None:
@@ -995,6 +1002,10 @@ class MuseVoiceManager:
             player = getattr(getattr(self.client, 'audio', None), 'player', None)
             if player is not None and callable(getattr(player, 'trim', None)):
                 player.trim(0)
+        elif mtype == 'user_speech_started':
+            iid = str(msg.get('item_id') or '').strip()[:64]
+            if not iid or iid not in self._committed_user_items:
+                self._new_card_turn()
         elif mtype == 'working':
             prev_working = self._working
             self._working = bool(msg.get('working'))
@@ -1068,6 +1079,8 @@ class MuseVoiceManager:
                 self._user_live_text = ''
                 self._active_user_item_id = ''
                 if not pending_u_id or self._committed_user_items.get(pending_u_id) != pending_u:
+                    if not pending_u_id or pending_u_id not in self._committed_user_items:
+                        self._new_card_turn()
                     if pending_u_id:
                         self._committed_user_items[pending_u_id] = pending_u
                         while len(self._committed_user_items) > 256:
@@ -1123,6 +1136,9 @@ class MuseVoiceManager:
             muse_card_reply.cancel(self)
             self._call_gen += 1
             self._stopping = True
+            player = getattr(getattr(self.client, 'audio', None), 'player', None)
+            if player is not None and callable(getattr(player, 'trim', None)):
+                player.trim(0)
             stask = self._session_task
             self._session_task = None
             if stask is not None and stask is not asyncio.current_task() and not stask.done():
@@ -1179,10 +1195,23 @@ class MuseVoiceManager:
 
     async def stop(self, reason: str = 'user') -> tuple[int, dict]:
         muse_card_reply.cancel(self)
+        marked_stopping = False
         if self.active and not self._stopping:
             self._stopping = True
             self._uplink_paused = True
-        async with self._get_op_lock():
+            marked_stopping = True
+            player = getattr(getattr(self.client, 'audio', None), 'player', None)
+            if player is not None and callable(getattr(player, 'trim', None)):
+                player.trim(0)
+        try:
+            lock = self._get_op_lock()
+            await lock.acquire()
+        except asyncio.CancelledError:
+            if marked_stopping and self.active:
+                t = asyncio.create_task(self.stop(reason=reason))
+                t.add_done_callback(lambda done_t: done_t.exception() if not done_t.cancelled() else None)
+            raise
+        try:
             was_active = self.active
             self._cancel_drain()
             if not was_active and not self._ctl_started and self._server is None:
@@ -1196,6 +1225,9 @@ class MuseVoiceManager:
 
             self._stopping = True
             self._uplink_paused = True
+            player = getattr(getattr(self.client, 'audio', None), 'player', None)
+            if was_active and player is not None and callable(getattr(player, 'trim', None)):
+                player.trim(0)
 
             try:
                 wr = self._worker_writer
@@ -1249,24 +1281,31 @@ class MuseVoiceManager:
                             getattr(self, '_call_inbox', None),
                         )
             finally:
-                if self._ctl_started:
-                    self._ctl_started = False
-                    with contextlib.suppress(Exception):
-                        await asyncio.to_thread(
-                            muse_api._unix_ndjson_request,
-                            self._ctl_sock_path(),
-                            {'cmd': 'voice-stop', 'body': {}},
-                            10.0,
-                        )
-                self._cleanup_transport()
-                self._connected_at = 0
-                self._started_at = 0
-                self._set_client_state('idle', reason=reason)
-                self._stopping = False
+                try:
+                    if self._ctl_started:
+                        self._ctl_started = False
+                        with contextlib.suppress(BaseException):
+                            await asyncio.to_thread(
+                                muse_api._unix_ndjson_request,
+                                self._ctl_sock_path(),
+                                {'cmd': 'voice-stop', 'body': {}},
+                                10.0,
+                            )
+                finally:
+                    self._cleanup_transport()
+                    self._connected_at = 0
+                    self._started_at = 0
+                    self._card_bg_sends = 0
+                    if self._card_bg_idle is not None:
+                        self._card_bg_idle.set()
+                    self._set_client_state('idle', reason=reason)
+                    self._stopping = False
 
             if was_active and reason == 'user' and callable(getattr(self.client, 'play', None)):
                 self.client.play('bye')
             return 200, {'ok': True, 'stopped': True, 'voice_call': self.snapshot()}
+        finally:
+            lock.release()
 
     async def shutdown(self) -> None:
         with contextlib.suppress(Exception):

@@ -1324,44 +1324,67 @@ class Client:
         more = getattr(self, '_wake_more', None)
         since = None
         verified_custom = None
+        cfg_seq = getattr(self, '_wake_cfg_seq', 0)
         if hasattr(kws_obj, 'clear_refractory'):
             kws_obj.clear_refractory()
-        while True:
-            await asyncio.sleep(0.05)
-            sound, meta = self._append_verify_tail(audio, backlog, hit_meta, since=since)
-            later = functools.partial(self._with_more_sound, audio, backlog, hit_meta, since, time.monotonic() + 0.6)
-            if getattr(self, 'cfg', {}).get('wake_custom_verify') and label not in assistant.LOCAL_CHECK_LABELS:
-                later = functools.partial(later, yield_to_default=True)
-            word, why = await asyncio.to_thread(self._local_wake_check, kws_obj, sound, label, meta, later)
-            log.info('local wake check %s -> %s (%s, heard %s)', label,
-                     ('accepted' if word == label else f'accepted as {word}') if word else 'ignored', why,
-                     getattr(kws_obj, 'last_local_heard', '') or '-')
-            # A false custom hit must not delay or swallow a built-in that followed it.
-            if more and why.startswith('custom_'):
-                pending = next((item for item in tuple(more) if item[0] in assistant.LOCAL_CHECK_LABELS), None)
-                if pending is not None:
-                    if word:
-                        # A second spotter hit isn't a confirmed wake. If the
-                        # default is rejected, keep this call and its command.
-                        verified_custom = (word, why, sound, since, self._wake_heard)
-                    while more and more.popleft() is not pending:
-                        pass
-                    label, audio, hit_meta, since = pending
-                    continue
-            if not word and verified_custom and not any(
-                    item[0] in assistant.LOCAL_CHECK_LABELS for item in tuple(more or ())):
-                word, why, sound, since, self._wake_heard = verified_custom
-            if word or not more:
-                break
-            label, audio, hit_meta, since = more.popleft()
-        if word:
-            self._wake_more = None            # nothing after the call may wake again
-            if hasattr(kws_obj, 'hold_refractory'):
-                kws_obj.hold_refractory()
-            if since is not None and backlog is not None:
-                for _ in range(len(backlog) - len(_blocks_after(backlog, since))):
-                    backlog.popleft()
-        return word, why, sound
+        try:
+            while True:
+                await asyncio.sleep(0.05)
+                if cfg_seq != getattr(self, '_wake_cfg_seq', 0):
+                    return '', 'stale', audio
+                sound, meta = self._append_verify_tail(audio, backlog, hit_meta, since=since)
+                later = functools.partial(self._with_more_sound, audio, backlog, hit_meta, since, time.monotonic() + 0.6)
+                if getattr(self, 'cfg', {}).get('wake_custom_verify') and label not in assistant.LOCAL_CHECK_LABELS:
+                    later = functools.partial(later, yield_to_default=True)
+                word, why = await asyncio.to_thread(self._local_wake_check, kws_obj, sound, label, meta, later)
+                if cfg_seq != getattr(self, '_wake_cfg_seq', 0):
+                    return '', 'stale', sound
+                log.info('local wake check %s -> %s (%s, heard %s)', label,
+                         ('accepted' if word == label else f'accepted as {word}') if word else 'ignored', why,
+                         getattr(kws_obj, 'last_local_heard', '') or '-')
+                # A false custom hit must not delay or swallow a built-in that followed it.
+                if more and why.startswith('custom_'):
+                    pending = next((item for item in tuple(more) if item[0] in assistant.LOCAL_CHECK_LABELS), None)
+                    if pending is not None:
+                        if word:
+                            # A second spotter hit isn't a confirmed wake. If the
+                            # default is rejected, keep this call and its command.
+                            verified_custom = (word, why, sound, since, self._wake_heard)
+                        while more:
+                            if more[0] is pending:
+                                more.popleft()
+                                break
+                            if not any(it is pending for it in tuple(more)):
+                                break
+                            more.popleft()
+                        label, audio, hit_meta, since = pending
+                        continue
+                if not word and verified_custom and not any(
+                        item[0] in assistant.LOCAL_CHECK_LABELS for item in tuple(more or ())):
+                    word, why, sound, since, self._wake_heard = verified_custom
+                if word or not more:
+                    break
+                label, audio, hit_meta, since = more.popleft()
+            if word:
+                self._wake_more = None            # nothing after the call may wake again
+                if hasattr(kws_obj, 'hold_refractory'):
+                    kws_obj.hold_refractory()
+                if since is not None and backlog is not None:
+                    snap = tuple(backlog)
+                    if any(b is since for b in snap):
+                        for _ in range(len(snap)):
+                            if not backlog:
+                                break
+                            if backlog[0] is since:
+                                backlog.popleft()
+                                break
+                            if not any(b is since for b in tuple(backlog)):
+                                break
+                            backlog.popleft()
+            return word, why, sound
+        finally:
+            if more is not None and getattr(self, '_wake_more', None) is more:
+                self._wake_more = None
 
     async def voice_wake(self, label, audio, *, capture=None, hit_meta=None):
         """The wake word model fired. Local Stage-1.5 verification and optional hub verification
@@ -1445,7 +1468,7 @@ class Client:
                             'test_id': session[1] if session is not None else None,
                             'label': label,
                             'text': v_text,
-                            'verified': bool(ask_hub or has_local_v) and not verification_unavailable,
+                            'verified': bool(ask_hub or (has_local_v and local_why != 'other')) and not verification_unavailable,
                             **({'verification_unavailable': True} if verification_unavailable else {}),
                             'at': int(time.time()),
                         })
@@ -1484,8 +1507,9 @@ class Client:
                 if not ok:
                     if hasattr(kws_obj, 'clear_refractory'):
                         kws_obj.clear_refractory()
-                if not self.ptt_held and u_gen == getattr(self, '_user_gen', 0) and cfg_seq == getattr(self, '_wake_cfg_seq', 0):
-                    if (ok and self.ring is ringing and (ringing or self.in_turn() or self.state in ('idle', 'listening'))
+                if not self.ptt_held and u_gen == getattr(self, '_user_gen', 0):
+                    if (cfg_seq == getattr(self, '_wake_cfg_seq', 0)
+                            and ok and self.ring is ringing and (ringing or self.in_turn() or self.state in ('idle', 'listening'))
                             and getattr(getattr(self, 'keys', None), 'mic_on', True)):
                         eff_route, eff_label = (
                             self._route_for_verified(label, chk_res, route)

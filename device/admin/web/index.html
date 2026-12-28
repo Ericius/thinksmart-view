@@ -4430,6 +4430,10 @@ function applyAdminPluginViews(flags) {
   }
   const wkMuseNote = $('wkMuseNote');
   if (wkMuseNote) wkMuseNote.hidden = adminPluginFlags.muse !== true;
+  if (cfgState?.voice?.wakeup) {
+    cfgState.voice.wakeup.muse_plugin_enabled = adminPluginFlags.muse === true;
+    if (typeof syncWakeCheckRows === 'function') syncWakeCheckRows();
+  }
   if (!adminPluginOn('monitor') && cfgDirty.has('nezha')) {
     cfgDirty.delete('nezha');
     delete cfgDirtyPages.nezha;
@@ -7895,48 +7899,7 @@ function renderSettings(j, keep) {
   $('wkThreshold').value = kThr.toFixed(2);
   cfgUi.wkSet = null;
   drawWkLevels();
-  const wkPresets = wk.presets || [];
-  const wkCustoms = Array.isArray(wk.custom_wake_words) ? wk.custom_wake_words : [];
-  const wkMaxCust = Number(wk.max_custom || 5);
-  if ($('wkCustomCount')) $('wkCustomCount').textContent = wkCustoms.length ? `已有 ${wkCustoms.length} / ${wkMaxCust} 个` : '';
-  const wkMaxAct = Number(wk.max_active || 2);
-  const wkActive = new Set(wk.wake_words || []);
-  const customMap = new Map(wkCustoms.map(c => [c.raw, c]));
-  const extraWw = (wk.wake_words || []).filter(w => !wkPresets.some(p => p.raw === w) && !customMap.has(w));
-  const wkItems = [
-    ...wkPresets.map(p => ({ raw: p.raw, label: p.label, pinyin: p.pinyin || '', custom: false })),
-    ...wkCustoms.map(c => ({ raw: c.raw, label: c.label || (c.raw.split('@')[1] || c.raw), pinyin: c.pinyin || '', custom: true })),
-    ...extraWw.map(w => ({ raw: w, label: w.split('@')[1] || w, pinyin: '', custom: true })),
-  ];
-  $('wkPresetsBox').innerHTML = wkItems.map(p =>
-    `<div class="wk-item-row"><label class="chk-card"><input type="checkbox" data-ww="${esc(p.raw)}" ${wkActive.has(p.raw) ? 'checked' : ''}><span class="wk-item-lbl"><span>${esc(p.label)}</span>${p.pinyin ? `<small>${esc(p.pinyin)}</small>` : ''}</span></label>${p.custom ? `<button type="button" class="wk-del-btn" data-wkdel="${esc(p.raw)}">删除</button>` : ''}</div>`
-  ).join('');
-  for (const chk of $('wkPresetsBox').querySelectorAll('input[data-ww]')) {
-    chk.addEventListener('change', () => {
-      const n = $('wkPresetsBox').querySelectorAll('input[data-ww]:checked').length;
-      if (n > wkMaxAct) {
-        chk.checked = false;
-        toast(`最多选 ${wkMaxAct} 个，先去掉一个`, 'error');
-      }
-      syncWakeCheckRows();
-    });
-  }
-  syncWakeCheckRows();
-  for (const db of $('wkPresetsBox').querySelectorAll('button[data-wkdel]')) {
-    db.addEventListener('click', async () => {
-      const raw = db.dataset.wkdel || '';
-      if (!raw || !confirm('确定删除这个自定义唤醒词吗？')) return;
-      db.disabled = true;
-      try {
-        const res = await api('api/wake/custom', { method: 'POST', json: { action: 'delete', raw } });
-        toast(res.note || '已删除自定义唤醒词', 'ok');
-        renderSettings(res, new Set(cfgDirty));
-      } catch (err) {
-        toast('删除失败：' + err.message, 'error');
-        db.disabled = false;
-      }
-    });
-  }
+  renderWakeWordList(wk, false);
 
   const hw = Array.isArray(asr.hotwords) ? asr.hotwords : [];
   $('asrHwCount').textContent = hw.length ? `${hw.length} 个` : '';
@@ -8508,6 +8471,67 @@ $('wkCustomInp').addEventListener('keydown', e => {
     $('btnWkAddCustom').click();
   }
 });
+function renderWakeWordList(wk, preserveChecked = false) {
+  wk = wk || {};
+  const wkPresets = wk.presets || [];
+  const wkCustoms = Array.isArray(wk.custom_wake_words) ? wk.custom_wake_words : [];
+  const wkMaxCust = Number(wk.max_custom || 5);
+  if ($('wkCustomCount')) $('wkCustomCount').textContent = wkCustoms.length ? `已有 ${wkCustoms.length} / ${wkMaxCust} 个` : '';
+  const wkMaxAct = Number(wk.max_active || 2);
+  const customMap = new Map(wkCustoms.map(c => [c.raw, c]));
+  const extraWw = (wk.wake_words || []).filter(w => !wkPresets.some(p => p.raw === w) && !customMap.has(w));
+  const wkItems = [
+    ...wkPresets.map(p => ({ raw: p.raw, label: p.label, pinyin: p.pinyin || '', custom: false })),
+    ...wkCustoms.map(c => ({ raw: c.raw, label: c.label || (c.raw.split('@')[1] || c.raw), pinyin: c.pinyin || '', custom: true })),
+    ...extraWw.map(w => ({ raw: w, label: w.split('@')[1] || w, pinyin: '', custom: true })),
+  ];
+  const validSet = new Set(wkItems.map(p => p.raw));
+  const serverActive = new Set(wk.wake_words || []);
+  let wkActive = serverActive;
+  if (preserveChecked) {
+    const prevAll = new Set(Array.from($('wkPresetsBox').querySelectorAll('input[data-ww]')).map(x => x.dataset.ww));
+    const prevChecked = Array.from($('wkPresetsBox').querySelectorAll('input[data-ww]:checked'))
+      .map(x => x.dataset.ww).filter(w => validSet.has(w));
+    const next = new Set(prevChecked);
+    for (const w of serverActive) {
+      if (!prevAll.has(w) && next.size < wkMaxAct) next.add(w);
+    }
+    if (!next.size) for (const w of serverActive) if (next.size < wkMaxAct) next.add(w);
+    wkActive = next;
+  }
+  $('wkPresetsBox').innerHTML = wkItems.map(p =>
+    `<div class="wk-item-row"><label class="chk-card"><input type="checkbox" data-ww="${esc(p.raw)}" ${wkActive.has(p.raw) ? 'checked' : ''}><span class="wk-item-lbl"><span>${esc(p.label)}</span>${p.pinyin ? `<small>${esc(p.pinyin)}</small>` : ''}</span></label>${p.custom ? `<button type="button" class="wk-del-btn" data-wkdel="${esc(p.raw)}">删除</button>` : ''}</div>`
+  ).join('');
+  for (const chk of $('wkPresetsBox').querySelectorAll('input[data-ww]')) {
+    chk.addEventListener('change', () => {
+      const n = $('wkPresetsBox').querySelectorAll('input[data-ww]:checked').length;
+      if (n > wkMaxAct) {
+        chk.checked = false;
+        toast(`最多选 ${wkMaxAct} 个，先去掉一个`, 'error');
+      }
+      syncWakeCheckRows();
+    });
+  }
+  syncWakeCheckRows();
+  for (const db of $('wkPresetsBox').querySelectorAll('button[data-wkdel]')) {
+    db.addEventListener('click', async () => {
+      const raw = db.dataset.wkdel || '';
+      if (!raw || !confirm('确定删除这个自定义唤醒词吗？')) return;
+      db.disabled = true;
+      try {
+        const res = await api('api/wake/custom', { method: 'POST', json: { action: 'delete', raw } });
+        toast(res.note || '已删除自定义唤醒词', 'ok');
+        const wasDirty = cfgDirty.has('voice');
+        renderSettings(res, new Set(cfgDirty));
+        if (wasDirty) renderWakeWordList(res?.voice?.wakeup, true);
+      } catch (err) {
+        toast('删除失败：' + err.message, 'error');
+        db.disabled = false;
+      }
+    });
+  }
+}
+
 $('btnWkAddCustom').addEventListener('click', async () => {
   const raw = ($('wkCustomInp').value || '').trim();
   if (!raw) return toast('请先输入 4～5 个汉字唤醒词');
@@ -8524,7 +8548,9 @@ $('btnWkAddCustom').addEventListener('click', async () => {
     _wkPreview = null;
     _wkReadings = null;
     renderAdminWakePreview();
+    const wasDirty = cfgDirty.has('voice');
     renderSettings(res, new Set(cfgDirty));
+    if (wasDirty) renderWakeWordList(res?.voice?.wakeup, true);
     toast(res.note || '加好了', 'ok');
   } catch (err) {
     toast('没加上：' + err.message, 'error');
@@ -10402,6 +10428,9 @@ function teardownBg() {
   _museLanTestingIds.clear();
   _museInboxItems = [];
   _museInboxFilter = 'all';
+  musePendingChoices.clear();
+  _museRoomJsTries = 0;
+  _museRoomJsLoading = false;
   syncAdminRoom = null;
   $('museRoomForm')?.replaceChildren();
   if ($('museRoomCard')) $('museRoomCard').hidden = true;
@@ -12818,7 +12847,7 @@ async function checkComponentsUpdates() {
     if (_studyLocalData) renderStudyLocal(_studyLocalData, true);
     renderInstallCenterOverview();
     const n = Number(j.updates_count || 0);
-    const partialFail = [j.clash, j.muse, j.study_local].some(x => !x || !x.ok || !!x.error) || (j.muse?.installed && !j.muse.installed_commit);
+    const partialFail = [j.clash, j.muse, j.study_local].some(x => !x || !x.ok || !!x.error);
     toast(n > 0 ? `有 ${n} 个组件能更新` : !j.ok ? '没查到新版：' + (j.error || '网络不通') : partialFail ? '查完了，有的组件没连上官方网站' : '都是最新的');
   } catch (err) {
     if (gen !== _authGen || !loggedIn || err?.status === 401) return;
@@ -13218,16 +13247,30 @@ function renderMuseDiagnostics(j) {
   $('museDiagEvents').hidden = !history.childElementCount;
 }
 
-let syncAdminRoom;
+let syncAdminRoom, _museRoomJsLoading = false, _museRoomJsTries = 0;
 function renderAdminRoom(j) {
   const r = j.room;
   const card = $('museRoomCard');
   const place = $('museInboxPlace');
-  place.hidden = !r?.mode || j.plugin_enabled === false;
-  card.hidden = !r?.mode || !window.mountMuseRoom || j.plugin_enabled === false;
+  const showRoom = !!(r?.mode && j.plugin_enabled !== false);
+  if (showRoom && !window.mountMuseRoom && !_museRoomJsLoading && _museRoomJsTries < 2) {
+    _museRoomJsLoading = true;
+    _museRoomJsTries++;
+    const s = document.createElement('script');
+    s.src = './muse-room.js';
+    s.onload = () => {
+      _museRoomJsLoading = false;
+      if (window.mountMuseRoom && _museData) renderAdminRoom(_museData);
+      else s.remove();
+    };
+    s.onerror = () => { _museRoomJsLoading = false; s.remove(); };
+    document.head.append(s);
+  }
+  place.hidden = !showRoom;
+  if (showRoom) place.textContent = r.problem ? '请检查配对' : r.mode === 'device' ? '本机专属' : '主会话';
+  card.hidden = !showRoom || !window.mountMuseRoom;
   if (card.hidden) return;
   $('museRoomCurrent').textContent = r.problem ? '请检查配对' : r.mode === 'device' ? '专属 · ' + r.name : '主会话';
-  place.textContent = r.problem ? '请检查配对' : r.mode === 'device' ? '本机专属' : '主会话';
   if (!syncAdminRoom) syncAdminRoom = window.mountMuseRoom($('museRoomForm'), async body => {
     const mounted = syncAdminRoom;
     try {
@@ -13509,7 +13552,7 @@ $('museInboxList')?.addEventListener('click', async e => {
   const b = e.target.closest('button[data-choice]');
   const room = _museData?.room;
   if (!b || b.disabled || !room?.draft_key || room.problem) return;
-  const cid = b.dataset.card, aid = b.dataset.choice, key = museChoiceKey(cid);
+  const cid = b.dataset.card, aid = b.dataset.choice, key = museChoiceKey(cid), gen = _authGen;
   if (musePendingChoices.has(key)) return;
   musePendingChoices.set(key, aid);
   renderMuseInbox();
@@ -13517,15 +13560,16 @@ $('museInboxList')?.addEventListener('click', async e => {
     const j = await api('api/muse/card/action', {method:'POST', timeout:12000,
       headers:{'X-TS-Room-Revision':room.revision,'X-TS-Room-Key':room.draft_key},
       json:{card_id:cid,action_id:aid}});
+    if (gen !== _authGen || !loggedIn) return;
     if (!j?.ok) throw new Error(j?.error || '未提交，请重试');
     if (key !== museChoiceKey(cid)) return;
     const row = _museInboxItems.find(x => x.id === cid);
     if (row?.card) row.card.action_taken = j.action_taken || {label:b.textContent};
   } catch (err) {
-    if (key === museChoiceKey(cid)) toast(err.message || '未提交，请重试', 'error');
+    if (gen === _authGen && loggedIn && key === museChoiceKey(cid)) toast(err.message || '未提交，请重试', 'error');
   } finally {
     musePendingChoices.delete(key);
-    if (key === museChoiceKey(cid)) {
+    if (gen === _authGen && loggedIn && key === museChoiceKey(cid)) {
       renderMuseInbox();
       if (cur === 'muse') void loadMuse(true);
     }
@@ -13740,26 +13784,29 @@ $('btnJumpMuseCfg')?.addEventListener('click', () => {
   go('muse');
 });
 $('btnMuseTest')?.addEventListener('click', async e => {
-  const b = e.currentTarget;
+  const b = e.currentTarget, gen = _authGen;
   b.disabled = true;
   setTestMsg('resMuseTest', '正在连 Muse…', '');
   try {
     const j = await api('api/muse/test', { method: 'POST', json: {}, timeout: 12000 });
+    if (gen !== _authGen || !loggedIn) return;
     setTestMsg('resMuseTest', '✓ ' + (j.message || '连接正常'), 'ok');
     loadMuse(true);
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     setTestMsg('resMuseTest', '✕ ' + err.message, 'bad');
   } finally {
-    b.disabled = (_museData?.plugin_enabled === false);
+    if (gen === _authGen) b.disabled = (_museData?.plugin_enabled === false);
   }
 });
 $('museWakeEn')?.addEventListener('change', async e => {
-  const chk = e.currentTarget;
+  const chk = e.currentTarget, gen = _authGen;
   const want = !!chk.checked;
   _museWakeBusy = true;
   chk.disabled = true;
   try {
     const j = await api('api/muse/config', { method: 'POST', json: { muse_wake_enabled: want }, timeout: 15000 });
+    if (gen !== _authGen || !loggedIn) return;
     ++_museSeq;
     if (typeof cfgState === 'object' && cfgState && cfgState.voice && cfgState.voice.wakeup) {
       cfgState.voice.wakeup.muse_wake_enabled = !!j.muse_wake_enabled;
@@ -13769,11 +13816,12 @@ $('museWakeEn')?.addEventListener('change', async e => {
     toast(j.note || (want ? '「你好缪斯」打开了' : '「你好缪斯」关掉了'));
   } catch (err) {
     _museWakeBusy = false;
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     chk.checked = !want;
     toast('没改成：' + err.message);
   } finally {
     _museWakeBusy = false;
-    chk.disabled = (_museData?.plugin_enabled === false);
+    if (gen === _authGen) chk.disabled = (_museData?.plugin_enabled === false);
   }
 });
 $('museSdkToken')?.addEventListener('keydown', e => {
@@ -13785,24 +13833,27 @@ $('museSdkToken')?.addEventListener('keydown', e => {
 $('btnMuseSaveToken')?.addEventListener('click', async e => {
   const tok = $('museSdkToken').value.trim();
   if (!tok) { toast('先粘贴 mgst_ 开头的 SDK Token'); $('museSdkToken').focus(); return; }
-  const b = e.currentTarget; b.disabled = true;
+  const b = e.currentTarget, gen = _authGen; b.disabled = true;
   try {
     const j = await api('api/muse/token', { method: 'POST', json: { token: tok }, timeout: 30000 });
+    if (gen !== _authGen || !loggedIn) return;
     ++_museSeq;
     $('museSdkToken').value = '';
     $('museSdkToken').type = 'password';
     renderMuse(j, true);
     toast(j.note || 'SDK Token 已保存');
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     toast('保存失败：' + err.message);
-  } finally { b.disabled = (_museData?.plugin_enabled === false); }
+  } finally { if (gen === _authGen) b.disabled = (_museData?.plugin_enabled === false); }
 });
 $('btnMuseClearToken')?.addEventListener('click', async e => {
   if (_museActionBusy) return;
   if (!confirm('清除存着的 SDK Token？')) return;
-  const b = e.currentTarget; _museActionBusy = true; b.disabled = true;
+  const b = e.currentTarget, gen = _authGen; _museActionBusy = true; b.disabled = true;
   try {
     const j = await api('api/muse/token', { method: 'POST', json: { clear: true }, timeout: 25000 });
+    if (gen !== _authGen || !loggedIn) return;
     ++_museSeq;
     setTestMsg('resMuseTest', '', '');
     _museActionBusy = false;
@@ -13810,20 +13861,23 @@ $('btnMuseClearToken')?.addEventListener('click', async e => {
     toast(j.note || '已清除 SDK Token');
   } catch (err) {
     _museActionBusy = false;
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     toast('清除失败：' + err.message);
-  } finally { _museActionBusy = false; b.disabled = (_museData?.plugin_enabled === false); }
+  } finally { _museActionBusy = false; if (gen === _authGen) b.disabled = (_museData?.plugin_enabled === false); }
 });
 $('btnMuseSaveProxy')?.addEventListener('click', async e => {
   const px = $('museProxyUrl').value.trim();
-  const b = e.currentTarget; b.disabled = true;
+  const b = e.currentTarget, gen = _authGen; b.disabled = true;
   try {
     const j = await api('api/muse/config', { method: 'POST', json: { proxy_url: px }, timeout: 30000 });
+    if (gen !== _authGen || !loggedIn) return;
     ++_museSeq;
     renderMuse(j, true);
     toast(j.note || '代理存好了');
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     toast('保存代理失败：' + err.message);
-  } finally { b.disabled = (_museData?.plugin_enabled === false); }
+  } finally { if (gen === _authGen) b.disabled = (_museData?.plugin_enabled === false); }
 });
 const _MUSE_ALL_PERMS = ['notify_card', 'alarms', 'device_status', 'device_display', 'device_music', 'home_read', 'home_write', 'ops_ssh_read', 'ops_ssh_exec', 'lan_webhook', 'photo_control', 'env_read', 'sys_diag', 'camera_vision', 'video_call', 'mic_listen', 'tutor_read', 'monitor_read', 'memory_access', 'proxy_control', 'music_library', 'sensors_read', 'storage_read', 'storage_write'];
 for (const pid of [..._MUSE_ALL_PERMS.map(k => 'musePerm_' + k), 'museDndEn', 'museDndStart', 'museDndEnd', 'museDndScreenOff', 'museDndUrgent', 'museProEn', 'museProAlarm', 'museProCheckin', 'museProOverdueMin', 'museProMonitor', 'museProLight', 'museProLightHour', 'museProLightLux']) {
@@ -14537,17 +14591,23 @@ $('btnMuseOpsAuditClear')?.addEventListener('click', async e => {
   finally { b.disabled = (_museData?.plugin_enabled === false); }
 });
 $('btnMuseProactiveTest')?.addEventListener('click', async e => {
-  const b = e.currentTarget; b.disabled = true;
+  const room = _museData?.room;
+  if (!_museData || room?.problem || (_museData.paired && !room?.draft_key)) {
+    setTestMsg('resMuseProTest', '✕ 请先检查对话位置', 'bad');
+    return;
+  }
+  const b = e.currentTarget, gen = _authGen; b.disabled = true;
   setTestMsg('resMuseProTest', '正在发…', '');
   try {
-    const j = await api('api/muse/proactive/test', { method: 'POST', json: {}, timeout: 15000,
-      headers: { 'X-TS-Room-Revision': _museData?.room?.revision || 'initial',
-                 'X-TS-Room-Key': _museData?.room?.draft_key || '' } });
+    const headers = room?.draft_key ? { 'X-TS-Room-Revision': room.revision || 'initial', 'X-TS-Room-Key': room.draft_key } : {};
+    const j = await api('api/muse/proactive/test', { method: 'POST', json: {}, timeout: 15000, headers });
+    if (gen !== _authGen || !loggedIn) return;
     setTestMsg('resMuseProTest', '✓ ' + (j.note || '已发送'), 'ok');
     loadMuse(true);
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     setTestMsg('resMuseProTest', '✕ ' + err.message, 'bad');
-  } finally { b.disabled = (_museData?.plugin_enabled === false); }
+  } finally { if (gen === _authGen) b.disabled = (_museData?.plugin_enabled === false); }
 });
 document.querySelectorAll('[data-adm-muse-scene]').forEach(btn => {
   btn.addEventListener('click', async () => {
@@ -14647,37 +14707,44 @@ $('btnMuseUninstallSdk')?.addEventListener('click', async () => {
   }
 });
 $('btnMusePairStart')?.addEventListener('click', async e => {
-  const b = e.currentTarget; b.disabled = true;
+  const b = e.currentTarget, gen = _authGen; b.disabled = true;
   _museFailCount = 0;
   try {
     const j = await api('api/muse/pair', { method: 'POST', json: { action: 'start' }, timeout: 30000 });
+    if (gen !== _authGen || !loggedIn) return;
     ++_museSeq;
     renderMuse(j, true);
     toast(j.note || '已开启蓝牙配对');
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     toast('开启配对失败：' + err.message);
   } finally {
-    const d = _museData;
-    b.disabled = !!(d && (d.plugin_enabled === false || !d.installed || !d.token_valid || (d.installing && d.installing.active) || (d.pairing && d.pairing.active)));
+    if (gen === _authGen) {
+      const d = _museData;
+      b.disabled = !!(d && (d.plugin_enabled === false || !d.installed || !d.token_valid || (d.installing && d.installing.active) || (d.pairing && d.pairing.active)));
+    }
   }
 });
 $('btnMusePairStop')?.addEventListener('click', async e => {
-  const b = e.currentTarget; b.disabled = true;
+  const b = e.currentTarget, gen = _authGen; b.disabled = true;
   try {
     const j = await api('api/muse/pair', { method: 'POST', json: { action: 'stop' }, timeout: 15000 });
+    if (gen !== _authGen || !loggedIn) return;
     ++_museSeq;
     renderMuse(j, true);
     toast(j.note || '已停止蓝牙配对');
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     toast('停止失败：' + err.message);
-  } finally { b.disabled = (_museData?.plugin_enabled === false); }
+  } finally { if (gen === _authGen) b.disabled = (_museData?.plugin_enabled === false); }
 });
 $('btnMuseUnpair')?.addEventListener('click', async e => {
   if (_museActionBusy) return;
   if (!confirm('解除这台大屏和手机 Muse 的配对？')) return;
-  const b = e.currentTarget; _museActionBusy = true; b.disabled = true;
+  const b = e.currentTarget, gen = _authGen; _museActionBusy = true; b.disabled = true;
   try {
     const j = await api('api/muse/pair', { method: 'POST', json: { action: 'unpair' }, timeout: 45000 });
+    if (gen !== _authGen || !loggedIn) return;
     ++_museSeq;
     setTestMsg('resMuseTest', '', '');
     _museActionBusy = false;
@@ -14685,11 +14752,13 @@ $('btnMuseUnpair')?.addEventListener('click', async e => {
     toast(j.note || '已解除 Muse 配对');
   } catch (err) {
     _museActionBusy = false;
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     toast('解绑失败：' + err.message);
-  } finally { _museActionBusy = false; b.disabled = (_museData?.plugin_enabled === false); }
+  } finally { _museActionBusy = false; if (gen === _authGen) b.disabled = (_museData?.plugin_enabled === false); }
 });
 async function triggerMuseReconnect() {
   if (_museReconnBusy) return;
+  const gen = _authGen;
   const rBtn = $('btnMuseReconnect'), sBtn = $('btnMuseRestart');
   const origHtml = rBtn ? rBtn.innerHTML : '';
   clearMuseReconnTimers();
@@ -14698,47 +14767,51 @@ async function triggerMuseReconnect() {
   if (sBtn) sBtn.disabled = true;
   try {
     const j = await api('api/muse/pair', { method: 'POST', json: { action: 'restart' }, timeout: 30000 });
+    if (gen !== _authGen || !loggedIn) return;
     ++_museSeq;
     _museConnPollTries = 0;
     renderMuse(j, true);
     toast(j.note || '已发起重新连接，正在连接云端…');
     for (const delayMs of [3500, 8000]) {
       const tid = setTimeout(() => {
-        if (loggedIn && cur === 'muse' && (!_museData || !_museData.connected)) {
+        if (gen === _authGen && loggedIn && cur === 'muse' && (!_museData || !_museData.connected)) {
           loadMuse(true);
         }
       }, delayMs);
       _museReconnTimers.push(tid);
     }
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     toast('重连失败：' + err.message);
   } finally {
     _museReconnBusy = false;
     if (rBtn) {
       if (origHtml) rBtn.innerHTML = origHtml;
-      rBtn.disabled = (_museData?.plugin_enabled === false);
+      if (gen === _authGen) rBtn.disabled = (_museData?.plugin_enabled === false);
     }
-    if (sBtn) sBtn.disabled = (_museData?.plugin_enabled === false);
-    if (_museData) renderMuse(_museData, true);
+    if (sBtn && gen === _authGen) sBtn.disabled = (_museData?.plugin_enabled === false);
+    if (gen === _authGen && loggedIn && _museData) renderMuse(_museData, true);
   }
 }
 $('btnMuseReconnect')?.addEventListener('click', triggerMuseReconnect);
 $('btnMuseRestart')?.addEventListener('click', triggerMuseReconnect);
 $('btnMuseInboxClear')?.addEventListener('click', async e => {
   const room = _museData?.room;
-  if (room?.problem) return toast('请先检查对话位置', 'error');
+  if (!_museData || room?.problem || (_museData.paired && !room?.draft_key)) return toast('请先检查对话位置', 'error');
   const label = room?.mode === 'device' ? '本机专属 · ' + room.name : '主会话';
   if (!confirm('清空「' + label + '」在本机的消息？其他会话和云端记录会保留。')) return;
-  const b = e.currentTarget; b.disabled = true;
+  const b = e.currentTarget, gen = _authGen; b.disabled = true;
   try {
-    const j = await api('api/muse/inbox/clear', { method: 'POST', json: {}, timeout: 10000,
-      headers: { 'X-TS-Room-Revision': room?.revision || 'initial', 'X-TS-Room-Key': room?.draft_key || '' } });
+    const headers = room?.draft_key ? { 'X-TS-Room-Revision': room.revision || 'initial', 'X-TS-Room-Key': room.draft_key } : {};
+    const j = await api('api/muse/inbox/clear', { method: 'POST', json: {}, timeout: 10000, headers });
+    if (gen !== _authGen || !loggedIn) return;
     ++_museSeq;
     renderMuse(j, true);
     toast(j.note || '已清空记录');
   } catch (err) {
+    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     toast('清空失败：' + err.message);
-  } finally { b.disabled = (_museData?.plugin_enabled === false); }
+  } finally { if (gen === _authGen) b.disabled = (_museData?.plugin_enabled === false); }
 });
 
 /* ---------------- 电子相框 ---------------- */

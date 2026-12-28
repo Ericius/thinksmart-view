@@ -141,7 +141,7 @@ fi
 # Keep the same calibrated files on a manual reinstall as on OTA, including the
 # base config pass that runs before applying the model-specific overrides.
 AV_KEEP=""
-if [ -f /etc/thinksmart-display/preserve-av.json ]; then
+if [ -f /etc/thinksmart-display/preserve-av.json ] || [ -f /etc/thinksmart-display/calibration.json ] || compgen -G '/etc/systemd/system/thinksmart-kiosk.service.d/zz-view-tone-*.conf' >/dev/null; then
   AV_KEEP="$(python3 -IB - "$SCRIPT_DIR" <<'PYAV'
 from pathlib import Path
 import sys
@@ -149,9 +149,9 @@ device = Path(sys.argv[1])
 sys.path.insert(0, str(device / 'system/bin'))
 import thinksmart_ota as ota
 kept = ota.local_av_paths()
+for item in ota.collect_device_manifest(device):
+    ota.check_av_compatibility(item['remote_path'], Path(item['local_path']))
 if kept:
-    for item in ota.collect_device_manifest(device):
-        ota.check_av_compatibility(item['remote_path'], Path(item['local_path']))
     print('\n'.join(sorted(kept)))
 PYAV
 )"
@@ -515,6 +515,7 @@ install -d -o ubuntu -g ubuntu -m 0755 \
   /home/ubuntu/.config \
   /home/ubuntu/.local \
   /home/ubuntu/.local/share \
+  /home/ubuntu/.local/state \
   /home/ubuntu/.config/systemd/user/default.target.wants \
   /home/ubuntu/.config/systemd/user/pipewire-pulse.service.wants \
   /home/ubuntu/.config/systemd/user/wireplumber.service.wants \
@@ -523,7 +524,7 @@ install -d -o ubuntu -g ubuntu -m 0755 \
   /home/ubuntu/.config/pipewire/pipewire.conf.d \
   /home/ubuntu/.config/pipewire/client.conf.d \
   /home/ubuntu/.config/pipewire/pipewire-pulse.conf.d
-chown ubuntu:ubuntu /home/ubuntu/.config /home/ubuntu/.local /home/ubuntu/.local/share
+chown ubuntu:ubuntu /home/ubuntu/.config /home/ubuntu/.local /home/ubuntu/.local/share /home/ubuntu/.local/state
 
 HAD_CLIENT_CFG=0
 [ -f /home/ubuntu/.config/thinksmart-client/config.json ] && HAD_CLIENT_CFG=1
@@ -783,15 +784,15 @@ fi
 
 # 若为热更新且无活跃对讲通话，自动平滑热重启安全业务守护（严禁重启 mic / pipewire / wireplumber / intercom-tunnel）
 if [ ! -e /run/user/1000/intercom-call-active ]; then
+  if ! systemctl is-active --quiet thinksmart-muse-pair.service && ! systemctl is-active --quiet thinksmart-muse-voice.service; then
+    systemctl try-restart musegadget.service 2>/dev/null || true
+  fi
   systemctl try-restart \
     thinksmart-home.service thinksmart-qqmusic.service thinksmart-monitor.service \
     thinksmart-study.service thinksmart-tutor.service thinksmart-admin.service \
     thinksmart-intercom.service screen-wake.service thinksmart-gpu-watchdog.service \
     thinksmart-usb-watchdog.service 2>/dev/null || true
-  if ! systemctl is-active --quiet thinksmart-muse-pair.service; then
-    systemctl try-restart musegadget.service 2>/dev/null || true
-  fi
-  if systemctl is-active --quiet thinksmart-client.service; then
+  if systemctl is-active --quiet thinksmart-client.service && ! systemctl is-active --quiet thinksmart-muse-voice.service; then
     systemctl try-restart thinksmart-client.service 2>/dev/null || true
     if [ ! -e /run/user/1000/uxplay-mirroring-active ]; then
       systemctl try-restart thinksmart-kiosk.service 2>/dev/null || true

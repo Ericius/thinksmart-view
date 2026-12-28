@@ -3793,6 +3793,7 @@ let weatherGeneration = 0, weatherAgain = false;
 let wxHomeDay = '', wpLocalDay = '', wpNextHour = 0;
 function resetWeatherView(city, cities) {
   weatherGeneration++;
+  loadWeather._warmed = false;
   weatherCityInflight.clear();
   weatherCityMap.clear();
   wpRefSeq++;
@@ -3863,6 +3864,10 @@ function weatherFailed() {
   $('weather').classList.add('stale');
   $('wUpd').textContent = '点此重试';
   if (!weatherLoaded) $('wEmpty').textContent = '天气暂时不可用，稍后自动重试';
+  refreshHomeThemes();
+  if (typeof wpOpen === 'function' && wpOpen() && !curWpDetail() && (wpCurCity === homeCityName() || !weatherDetailBusy)) {
+    setText($('wpPending'), wpCurCity + '天气暂时不可用，请点右上角刷新重试');
+  }
   weatherAt = (monoNow() - 555000) || -1;
 }
 async function loadWeather(force = false) {
@@ -3887,6 +3892,7 @@ async function loadWeather(force = false) {
       weatherAt = (monoNow() - 590000) || -1;
       return;
     }
+    const wasLoaded = weatherLoaded;
     if (!w || !w.ok) { etagCache.delete('/api/home/weather'); weatherFailed(); return; }
     weatherLoaded = true;
     lastWeatherBase = w;
@@ -3921,6 +3927,8 @@ async function loadWeather(force = false) {
         // A summary-only refresh can evict the open page's seven-day data.
         // Join a warm-up in progress and never force an upstream refresh.
         if (!weatherDetailBusy) loadWeatherDetail(false, hc);
+      } else if (!wasLoaded && !weatherCityMap.has(wpCurCity) && !weatherDetailBusy) {
+        loadWeatherDetail(false, wpCurCity);
       } else renderRain(curWpDetail());
     }
     paintWxDays(w);
@@ -4708,6 +4716,7 @@ function applyHomeTheme(t) {
   renderDock();
   if (typeof syncAlarmMsgBadge === 'function') syncAlarmMsgBadge();
   if (st && typeof applyStudyUi === 'function') applyStudyUi(!!(st.study && st.study.enabled));
+  refreshHomeThemes();
 }
 function applyPluginUi(p) {
   if (!p || typeof p !== 'object') return;
@@ -4780,6 +4789,7 @@ function applyPluginUi(p) {
   if (st) { renderSide(); syncAlarmMsgBadge(); }
   renderUpNext();
   fitTags();
+  refreshHomeThemes();
 }
 async function loadApps() {
   try { const j = await api('/apps.json'); apps = Array.isArray(j && j.apps) ? j.apps : []; } catch (e) { apps = []; }
@@ -10112,6 +10122,7 @@ window.addEventListener('message', e => {
   if (typeof d.wakeLabel === 'string' && d.wakeLabel && d.wakeLabel !== primaryWakeLabel) {
     primaryWakeLabel = d.wakeLabel;
     if ($('sXzHint')) setText($('sXzHint'), wakeHint());
+    if (st && st.music && st.music.track && st.music.track.is_live) paintHomeLyric();
   }
   if (d.remoteInput && e.ports[0]) return remoteMuseInput(d.remoteInput, e.ports[0]);
   if (typeof d.visible === 'boolean') { parentVisible = d.visible; syncNightDim(); setVisible(parentVisible, !!d.saver); if (!parentVisible && d.saver && !visible) syncSaverMeta({ timerAt: saverTimerAt() }); }
@@ -11874,7 +11885,7 @@ function renderMuseStatus(forceScroll = false) {
     const tpl = document.createElement('template');
     visibleInbox.forEach((it, vIdx) => {
       const itemKey = String(it.id || `${it.at || ''}:${vIdx}`);
-      const itemSig = JSON.stringify([qrLibReady, it.status, it.text, it.silent || false, it.urgent || false, it.card || null, museBusyCards.has(String(it.id || ''))]);
+      const itemSig = JSON.stringify([qrLibReady, it.status, it.text, it.silent || false, it.urgent || false, it.card || null, museBusyCards.get(String(it.id || '')) || '']);
       let node = existing.get(itemKey);
       if (node && node.dataset.msSig === itemSig) {
         const rep = node.querySelector('[data-muse-idx]');
@@ -12372,7 +12383,7 @@ $('museList').onclick = async e => {
       if (key === roomDraftKey && revision === roomRevision) {
         museBusyCards.delete(cid);
         if (mpMuseOpen()) renderMuseStatus();
-        void loadMuseStatus(true, false);
+        void loadMuseStatus(false, false);
       }
     }
     return;

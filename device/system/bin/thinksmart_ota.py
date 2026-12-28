@@ -84,6 +84,7 @@ _PROTECTED_PREFIXES = (
     '/etc/systemd/system/musegadget.service.d/',
     '/home/ubuntu/.config/thinksmart-',
     '/home/ubuntu/.local/share/thinksmart-client/',
+    '/home/ubuntu/.local/state/thinksmart-',
     '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/',
     '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/models/',
     '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/music/',
@@ -516,6 +517,8 @@ def check_av_compatibility(remote_path: str, source: Path, root_prefix: str = ''
     """A pre-calibration release can ignore intact settings. Check before writing."""
     remote_path = '/' + remote_path.lstrip('/')
     if remote_path in ('/usr/local/bin/thinksmart_ota.py', OTA_CTL_SCRIPT):
+        if not local_av_paths(root_prefix):
+            return
         required = ('local_av_paths(',)
     elif remote_path == '/usr/local/bin/thinksmart-kiosk-session':
         folder = resolve_disk_path('/etc/systemd/system/thinksmart-kiosk.service.d', root_prefix)

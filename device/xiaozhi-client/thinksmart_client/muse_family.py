@@ -155,7 +155,6 @@ class FamilyRuntime:
         result = json.loads(response.body)
         return {k: result[k] for k in ('logged', 'id', 'silent', 'popup_queued', 'spoken') if k in result}
 
-    @muse_api.rooms.pinned
     async def tick(self, now=None):
         if not self.permitted('home_read') or _client_busy_non_airplay(self.client):
             return
@@ -169,41 +168,45 @@ class FamilyRuntime:
                 if not _client_busy_non_airplay(self.client) and cfg == await asyncio.to_thread(
                     st.settings
                 ):
-                    if await asyncio.to_thread(st.save_edition, data, now):
-                        result = {}
-                        speak_ok = bool(cfg['speak']) and not muse_api._client_busy_for_speak(self.client)
-                        try:
-                            result = await self.present(
-                                data['title'],
-                                '\n'.join('• ' + s for s in data['lines'][:3])
-                                + ('\n更多内容见 Muse 家庭助手' if len(data['lines']) > 3 else ''),
-                                '家庭简报',
-                                speak_ok,
-                            )
-                        finally:
-                            # Also when showing it failed with an error: the next round tries again.
-                            if not result.get('logged'):
-                                await asyncio.to_thread(st.retry_edition, slot, now)
+                    with muse_api.rooms.pin() as route:
+                        if not route.problem and await asyncio.to_thread(st.save_edition, data, now):
+                            result = {}
+                            speak_ok = bool(cfg['speak']) and not muse_api._client_busy_for_speak(self.client)
+                            try:
+                                result = await self.present(
+                                    data['title'],
+                                    '\n'.join('• ' + s for s in data['lines'][:3])
+                                    + ('\n更多内容见 Muse 家庭助手' if len(data['lines']) > 3 else ''),
+                                    '家庭简报',
+                                    speak_ok,
+                                )
+                            finally:
+                                # Also when showing it failed with an error: the next round tries again.
+                                if not result.get('logged'):
+                                    await asyncio.to_thread(st.retry_edition, slot, now)
             tasks = await asyncio.to_thread(st.reminders, now, consume=False)
             if tasks:
                 batch = tasks[:5]
-                result = await self.present('待办提醒', '\n'.join(family.summary(t) for t in batch), '任务卡')
-                if result.get('logged'):
-                    await asyncio.to_thread(st.ack_reminders, batch, now)
+                with muse_api.rooms.pin() as route:
+                    if not route.problem:
+                        result = await self.present('待办提醒', '\n'.join(family.summary(t) for t in batch), '任务卡')
+                        if result.get('logged'):
+                            await asyncio.to_thread(st.ack_reminders, batch, now)
         if cfg['report'] or cfg['phone']:
-            outgoing = await asyncio.to_thread(st.outgoing, int(now.timestamp()))
-            if outgoing:
-                key, item = outgoing
-                ok = False
-                try:
-                    slot = key.rsplit('-', 1)[-1] if key.startswith('brief:') else ''
-                    category = slot if slot in ('morning', 'evening') else 'family_task'
-                    code, result = await muse_api.push_report(
-                        self.client, item['text'], category=category, source='family', log_inbox=False
-                    )
-                    ok = None if result.get('uncertain') else code == 200 and result.get('ok') is True
-                finally:
-                    await asyncio.to_thread(st.sent, key, item['token'], ok, int(now.timestamp()))
+            with muse_api.rooms.pin():
+                outgoing = await asyncio.to_thread(st.outgoing, int(now.timestamp()))
+                if outgoing:
+                    key, item = outgoing
+                    ok = False
+                    try:
+                        slot = key.rsplit('-', 1)[-1] if key.startswith('brief:') else ''
+                        category = slot if slot in ('morning', 'evening') else 'family_task'
+                        code, result = await muse_api.push_report(
+                            self.client, item['text'], category=category, source='family', log_inbox=False
+                        )
+                        ok = None if result.get('uncertain') else code == 200 and result.get('ok') is True
+                    finally:
+                        await asyncio.to_thread(st.sent, key, item['token'], ok, int(now.timestamp()))
 
     def desk_note(self, p):
         note = family.clean(p.get('note'), 48, optional=True)
@@ -267,10 +270,14 @@ class FamilyRuntime:
                 ref = muse_api.rooms.recall_request(query) if isinstance(query, str) and len(query) <= 400 else None
                 if not ref:
                     raise family.FamilyError('请明确询问已发送的汇报，例如“刚才的早报说了什么”')
+                if ref[0] == 'monitor' and not self.permitted('monitor_read'):
+                    raise _ForbiddenError('后台「Muse 云电脑 → 权限」里还没允许「看服务器监控」', 'monitor_read')
                 with muse_api.rooms.pin():
                     item = await asyncio.to_thread(muse_api.rooms.lookup_report, *ref)
                     if not self.permitted('home_read') or not muse_api.rooms.live():
                         raise _ForbiddenError('对话位置或权限发生变化', 'home_read')
+                    if item and item.get('category') in ('monitor_alert', 'monitor_recover') and not self.permitted('monitor_read'):
+                        raise _ForbiddenError('后台「Muse 云电脑 → 权限」里还没允许「看服务器监控」', 'monitor_read')
                     return dict(found=bool(item), report=item)
             if action == 'desktop':
                 if not screen:
@@ -339,6 +346,8 @@ class FamilyRuntime:
                             True,
                             '本屏已处理',
                         )
+                        if getattr(self.client, 'events', None) is not None:
+                            self.client.events.publish('muse_card', {'id': row['cid']})
                 return dict(state=mode, task_id=row.get('task_id', ''))
             if action == 'pin' and screen:
                 if not st.path.exists():

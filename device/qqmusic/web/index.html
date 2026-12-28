@@ -2030,7 +2030,7 @@ const tsBubble = (() => {
     </div>
     <div class="lyrics-stage">
       <div class="lyrics-box" id="lyricsBox">
-        <div class="lrc-line active placeholder">也可以直接喊“你好小智”点歌</div>
+        <div class="lrc-line active placeholder">也可以直接用语音点歌</div>
       </div>
     </div>
   </div>
@@ -2339,7 +2339,7 @@ const tsBubble = (() => {
     <button class="mode-btn" id="btnPlayMode" onclick="ctrl('mode')" aria-label="切换播放模式"></button>
     <button class="mode-btn like-nav" id="btnLikeList" aria-label="把正在播放的歌加入我喜欢（长按打开我喜欢歌单）"><svg class="i" id="favIco"><use href="#i-heart"/></svg><span id="favLbl">喜欢</span></button>
     <button class="mode-btn" id="btnSleep" onclick="openSleepMenu()" aria-label="定时关闭"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg><span id="sleepLbl">定时</span></button>
-    <div class="status-hint" id="statusHint"><svg class="i"><use href="#i-mic"/></svg>喊“你好小智”</div>
+    <div class="status-hint" id="statusHint"><svg class="i"><use href="#i-mic"/></svg>语音点歌</div>
   </div>
 
   <div class="main-ctrls">
@@ -2758,7 +2758,21 @@ function openMusicSettings(section, nasSource) {
     }
   } catch (e) {}
 }
-const HINT_DEFAULT = icon('i-mic') + '喊“你好小智”';
+let primaryWakeLabel = '';
+const wakeHintDefault = () => icon('i-mic') + (primaryWakeLabel ? `喊“${esc(primaryWakeLabel)}”` : '语音点歌');
+const wakeEmptyLyric = () => primaryWakeLabel ? `也可以直接喊“${esc(primaryWakeLabel)}”点歌` : '也可以直接用语音点歌';
+const wakeRadioHint = () => primaryWakeLabel ? `实时广播伴听 · 可喊“${primaryWakeLabel}”随时换台` : '实时广播伴听 · 可用语音随时换台';
+function applyWakeLabel(lbl) {
+  const next = typeof lbl === 'string' ? lbl.trim() : '';
+  if (!next || next === primaryWakeLabel) return;
+  primaryWakeLabel = next;
+  const hint = document.getElementById('statusHint');
+  if (hint && !voiceHintTimer && !voiceWakeBusy) hint.innerHTML = wakeHintDefault();
+  if (!state || !state.track || state.track.is_live) {
+    renderedMid = '';
+    if (typeof renderLyrics === 'function') renderLyrics(state && state.track ? (state.lyrics || []) : [], 0, '');
+  }
+}
 const VOICE_BTN_DEFAULT = '<svg class="i"><use href="#i-mic"/></svg>语音点歌';
 const RADIO_VOICE_BTN_DEFAULT = '<svg class="i"><use href="#i-mic"/></svg>语音选台';
 let voiceHintTimer = null, voiceWakeBusy = false;
@@ -2789,7 +2803,7 @@ async function triggerVoiceSearch(mode = 'song') {
     if (btn) { btn.innerHTML = icon('i-mic') + (isRadio ? '请说电台名…' : '请说歌名…'); btn.style.borderColor = 'var(--green)'; btn.style.color = 'var(--green)'; }
     voiceHintTimer = setTimeout(() => {
       voiceHintTimer = null;
-      if (hint) { hint.innerHTML = HINT_DEFAULT; hint.style.color = ''; }
+      if (hint) { hint.innerHTML = wakeHintDefault(); hint.style.color = ''; }
       resetVoiceWakeBtns();
     }, 5000);
   } else {
@@ -3935,7 +3949,7 @@ function renderLyrics(lines, elapsed, mid) {
   }
   if (state && state.track && state.track.is_live) {
     const liveHead = `${state.playing ? '正在直播' : '直播已暂停'} · ${state.track.title || '网络电台'}`;
-    const liveSub = state.track.desc || (lines && lines[1] && lines[1].text) || state.track.artist || '实时广播伴听 · 可喊“你好小智”随时换台';
+    const liveSub = state.track.desc || (lines && lines[1] && lines[1].text) || state.track.artist || wakeRadioHint();
     const liveMid = `live:${state.track.radio_id || state.track.title || ''}:${state.playing ? 1 : 0}:${liveSub}`;
     if (renderedMid !== liveMid) {
       renderedLrcCount = 2;
@@ -3956,7 +3970,7 @@ function renderLyrics(lines, elapsed, mid) {
       lastActiveLrcIdx = -1;
       lrcEls = [];
       cancelLrcScroll();
-      document.getElementById('lyricsBox').innerHTML = `<div class="lrc-line active placeholder">${state.track ? '暂无歌词，请欣赏' : '也可以直接喊“你好小智”点歌'}</div>`;
+      document.getElementById('lyricsBox').innerHTML = `<div class="lrc-line active placeholder">${state.track ? '暂无歌词，请欣赏' : wakeEmptyLyric()}</div>`;
     }
     return;
   }
@@ -6597,6 +6611,7 @@ function syncMusicVisibility() {
 }
 window.addEventListener('message', e => {
   if ((e.origin === 'http://127.0.0.1:8090' || e.origin === 'http://localhost:8090') && window.parent !== window && e.source === window.parent && e.data?.ts === 'sub') {
+    if (typeof e.data.wakeLabel === 'string' && e.data.wakeLabel) applyWakeLabel(e.data.wakeLabel);
     if (typeof e.data.visible === 'boolean') {
       volumeHudOrigin = e.data.volumeHud === true ? e.origin : '';
       subVisible = e.data.visible;

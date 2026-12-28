@@ -1488,6 +1488,9 @@ def make_app(client: Client, display_ctl=None):
     async def muse_ptt_start(request):
         if not _plugins.is_plugin_enabled('muse'):
             return web.json_response({'ok': False, 'error': 'Muse 插件未开启，请先在「设置 → 插件」中开启', 'disabled': True}, status=409, headers={'Cache-Control': 'no-store'})
+        if getattr(client, '_muse_room_busy', False) or muse_api.rooms.current().problem:
+            err = muse_api.rooms.BLOCKED if muse_api.rooms.current().problem else '正在切换对话位置，请稍后再试'
+            return web.json_response({'ok': False, 'error': err}, status=409, headers={'Cache-Control': 'no-store'})
         if callable(getattr(client, '_intercom_active', None)) and client._intercom_active():
             return web.json_response({'ok': False, 'error': '正在通话中，请稍后再试', 'intercom': True}, status=409, headers={'Cache-Control': 'no-store'})
         if callable(getattr(client, '_muse_call_active', None)) and client._muse_call_active():

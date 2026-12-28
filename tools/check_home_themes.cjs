@@ -64,8 +64,12 @@ async function openPage(browser, app, width, handle, framed = false) {
     const file = url.pathname.split('/').pop() || 'index.html';
     const dir = file === 'qrcode.js' ? 'kiosk' : file === 'muse-room.js' ? 'home' : app;
     const local = path.join(device, dir, 'web', (url.pathname.match(/^\/(wx|vista)\//) || [, ''])[1], file);
-    if (/^[\w.-]+\.(html|js|css|svg|json|png|webp|ttf)$/.test(file) && fs.existsSync(local)) {
-      return route.fulfill({ path: local });
+    if (/^[\w.-]+\.(html|js|css|svg|json|png|webp|ttf)$/.test(file)) {
+      if (fs.existsSync(local)) return route.fulfill({ path: local });
+      if (!url.pathname.includes('/api/')) {
+        errors.push(`missing static asset: ${url.pathname}`);
+        return route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not Found' });
+      }
     }
     const response = await handle(url.pathname, request);
     await route.fulfill(response || json({ ok: true, logged_in: true, plugins: {}, items: [], settings: {} }));

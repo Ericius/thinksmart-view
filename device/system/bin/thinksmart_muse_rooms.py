@@ -16,8 +16,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import tempfile
+import threading
 import time
 import uuid
 
@@ -27,15 +29,20 @@ TEST = '正在验证本机对话，请只回复“收到”，不调用工具，
 BLOCKED = '无法确认对话位置，请在 Muse 的「对话位置」里检查配对与会话。'
 CHANGED = '对话位置已变化，请刷新后再试。'
 _turn = ContextVar('muse_room', default=None)
+_REPORT_LOCK = threading.Lock()
+
+
+def _machine_id() -> str:
+    device = Path('/etc/machine-id').read_text().strip()
+    if not re.fullmatch('[a-f0-9]{32}', device):
+        raise ValueError('missing device identity')
+    return device
 
 
 def fingerprint(owner) -> str:
     if not owner:
         return ''
-    device = Path('/etc/machine-id').read_text().strip()
-    if not re.fullmatch('[a-f0-9]{32}', device):
-        raise ValueError('missing device identity')
-    return hashlib.sha256(('thinksmart-muse/v1/' + device + '/' + str(owner)).encode()).hexdigest()
+    return hashlib.sha256(('thinksmart-muse/v1/' + _machine_id() + '/' + str(owner)).encode()).hexdigest()
 
 
 def _atomic(path, data, gid=None):
@@ -170,7 +177,7 @@ def _signature(p):
         return None
     if not stat.S_ISREG(s.st_mode) or s.st_size > 2048:
         raise ValueError('invalid room metadata')
-    return s.st_ino, s.st_mtime_ns, s.st_size
+    return s.st_ino, s.st_mtime_ns, s.st_ctime_ns, s.st_size
 
 
 @lru_cache(maxsize=4)
@@ -207,10 +214,12 @@ def load():
     except (OSError, ValueError):
         owner = ''
     try:
+        if STATE.parent.is_symlink():
+            raise ValueError('missing binding')
         sig = _signature(STATE)
         if sig is None and not STATE.parent.exists():
             return Route(owner=owner)
-        if sig is None or STATE.parent.is_symlink():
+        if sig is None:
             raise ValueError('missing binding')
         r = _decode(STATE, sig)
         if owner != r.owner:
@@ -276,15 +285,36 @@ def preview_dir(parent):
     return parent / ('card-previews' if r.legacy and not r.enabled else 'card-previews-' + r.scope)
 
 
+def _fsync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def save(previous, *, reset=False, **updates):
     """Compare and swap on the client only. No file lock held over I/O to Muse."""
     if not previous.owner or (previous.problem and not reset):
         raise ValueError(BLOCKED)
-    STATE.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     if STATE.parent.is_symlink():
         raise ValueError(BLOCKED)
-    with open(STATE.parent / '.lock', 'a') as lock:
+    lock_parent = STATE.parent.parent
+    lock_parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if lock_parent.is_symlink():
+        raise ValueError(BLOCKED)
+    lock_path = lock_parent / f'.{STATE.parent.name}.lock'
+    if lock_path.is_symlink():
+        raise ValueError(BLOCKED)
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    try:
+        os.fchmod(lock_fd, 0o600)
+    except OSError:
+        pass
+    with os.fdopen(lock_fd, 'a+') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if STATE.parent.is_symlink():
+            raise ValueError(BLOCKED)
         now = load()
         if previous.revision == 'initial' and _signature(STATE) is None and now.owner == previous.owner:
             now = previous
@@ -297,7 +327,21 @@ def save(previous, *, reset=False, **updates):
         if reset or revision == 'initial' or set(updates) - {'called', 'name'}:
             revision = uuid.uuid4().hex
         new = replace(now, revision=revision, **updates)
-        _atomic(STATE, json.dumps(asdict(new), ensure_ascii=False))
+        payload = json.dumps(asdict(new), ensure_ascii=False)
+        if not STATE.parent.exists():
+            # Stage room.json inside a sibling dir and promote atomically so a failed
+            # first save or concurrent reader never observes an empty STATE.parent.
+            tmp_dir = Path(tempfile.mkdtemp(prefix=f'.{STATE.parent.name}.init-', dir=lock_parent))
+            try:
+                os.chmod(tmp_dir, 0o700)
+                _atomic(tmp_dir / STATE.name, payload)
+                os.rename(tmp_dir, STATE.parent)
+                _fsync_dir(lock_parent)
+            except BaseException:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                raise
+        else:
+            _atomic(STATE, payload)
         return new
 
 
@@ -311,7 +355,7 @@ _RECALL = re.compile(
     r'复述|重播|再[读说讲听播念]|念一遍|讲的|说的|说了|提到|里面|内容|什么|哪些|哪条|回顾|回放|查看'
 )
 _EXCLUDE = re.compile(
-    r'明天|后天|明早|明晚|前天|上周|下周|前[一二三两]天|每[天日周]|定时|改成|设置|新建|取消|订阅|关闭|开启|生成|写一|'
+    r'明天(?:的)?(?:早报|晨报|晚报|简报|汇报)|后天|明早|明晚|前天|上周|下周|前[一二三两]天|每[天日周]|定时|改成|设置|新建|取消|订阅|关闭|开启|生成|写一|'
     r'帮我写|给我写|提醒我|不要|不想|别再|发送给|发给|转发|工作汇报|思想汇报|联合早报|参考消息'
 )
 
@@ -365,20 +409,22 @@ def report_state(route):
 
 def _recent(route, now):
     try:
-        return [item for item in _read_reports(route) if 0 <= now - item['at'] <= _REPORT_AGE]
+        return [item for item in _read_reports(route) if -300 <= now - item['at'] <= _REPORT_AGE]
     except (OSError, ValueError, RecursionError):
         return []
 
 
 def remember_report(route, text, category, message_id):
     """Only the serialized client report sender writes. No message contents in status."""
-    path = _report_file(route)
-    at = int(time.time())
-    ref = hashlib.sha256(message_id.encode()).hexdigest()[:24]
-    rows = [row for row in _recent(route, at) if row['ref'] != ref]
-    rows.append(dict(text=text[:360], category=category[:40], at=at, ref=ref))
-    doc = dict(scope=route.delivery_scope('report'), items=rows[-_REPORT_LIMIT:])
-    _atomic(path, json.dumps(doc, ensure_ascii=False))
+    with _REPORT_LOCK:
+        path = _report_file(route)
+        at = int(time.time())
+        ref = hashlib.sha256(message_id.encode()).hexdigest()[:24]
+        rows = [row for row in _recent(route, at) if row['ref'] != ref]
+        if category != 'report_test':
+            rows.append(dict(text=text[:360], category=category[:40], at=at, ref=ref))
+        doc = dict(scope=route.delivery_scope('report'), items=rows[-_REPORT_LIMIT:])
+        _atomic(path, json.dumps(doc, ensure_ascii=False))
 
 
 def recall_request(question):
@@ -393,12 +439,12 @@ def recall_request(question):
     am, pm = re.search(r'今早|昨早|早上', s), re.search(r'昨晚|今晚|晚上', s)
     if ((morning or am) and (evening or pm)) or (re.search(r'今[天日早晚]', s) and re.search(r'昨[天日早晚]', s)):
         return None
-    # A time qualifier on a specific alert/task is not an edition of the daily digest.
+    # A time qualifier on a specific alert/task/generic report is not forced to a digest edition.
     slot = ('morning' if morning else 'evening' if evening else 'monitor' if '告警' in s or '监控' in s
-            else 'family_task' if '任务进度' in s else 'morning' if am else 'evening' if pm
-            else 'digest' if '简报' in s else 'latest')
+            else 'family_task' if '任务进度' in s else 'morning' if (am and '简报' in s)
+            else 'evening' if (pm and '简报' in s) else 'digest' if '简报' in s else 'latest')
     day = 1 if re.search(r'昨[天晚日早]', s) else 0 if re.search(r'今[天日早晚]', s) else None
-    if slot in ('monitor', 'family_task') and (am or pm):
+    if slot in ('monitor', 'family_task', 'latest') and (am or pm):
         return slot, day, 'am' if am else 'pm'
     return slot, day
 

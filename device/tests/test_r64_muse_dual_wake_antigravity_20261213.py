@@ -2214,7 +2214,7 @@ class MuseDualWakeTests(unittest.TestCase):
             self.assertIn('/var/lib/thinksmart-muse', inst_txt)
             self.assertIn('thinksmart-muse-ctl.socket', inst_txt)
             sync_txt = (DEV_DIR.parent / 'tools' / 'sync_device.py').read_text(encoding='utf-8')
-            self.assertIn("'/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor', 'hub'}}", sync_txt)
+            self.assertIn("'/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor', 'hub', 'qqmusic'}}", sync_txt)
             self.assertIn("muse_dir = '/var/lib/thinksmart-muse'", sync_txt)
 
 

@@ -231,16 +231,22 @@ class CustomMatcher:
             return 'unavailable'
         size = len(want)
         misses = self._misses(label, want, heard)
+        exact_label = len(heard) >= size and ''.join(g for g, _, _ in heard[:size]) == label
         for other, syllables in self.readings.items():
             if other == label or not syllables:
                 continue
             n = len(syllables)
-            # If two active phrases share a prefix, a complete longer name
-            # must not be vetoed by the shorter name inside it.
-            start = int(n < size and not misses and len(heard) >= size and syllables == want[:n])
-            if syllables == want or any(self._misses(other, syllables, heard[i:i+n]) == 0
-                                         for i in range(start, len(heard) - n + 1)):
+            if syllables == want:
                 return 'conflict'
+            # If two active phrases share a prefix/suffix or a polyphone's default
+            # table reading collides with another phrase while the exact glyphs match
+            # this label, do not veto this phrase inside its own [0:size] span.
+            for i in range(len(heard) - n + 1):
+                if (not misses and len(heard) >= size and i + n <= size
+                        and (exact_label or (n < size and (syllables == want[i:i + n] or other == label[i:i + n])))):
+                    continue
+                if self._misses(other, syllables, heard[i:i + n]) == 0:
+                    return 'conflict'
         if len(heard) >= size and not misses:
             if len(heard) > size:
                 # Preserve punctuation as a real word boundary. Check the
@@ -260,11 +266,14 @@ class CustomMatcher:
         # One consistent error repeated in both halves is still one
         # pronunciation to recheck. Neither half alone is a valid wake.
         if (size == 4 and want[:2] == want[2:] and misses == 2 and len(heard) >= size
+                and all(s for _, s, _ in heard[:4])
                 and [s for _, s, _ in heard[:2]] == [s for _, s, _ in heard[2:4]]):
             return 'retry'
         # The local decoder can render Chinese as English fragments or cut
-        # off the last syllable. Only a complete new decoding can pass.
-        if any(glyph.isalpha() and glyph.isascii() and sound is None for glyph, sound, _ in heard[:size]):
+        # off the last syllable. Only a complete new decoding can pass, and pure
+        # non-Chinese chatter with zero matched syllables should not trigger a retry.
+        if (misses < len(heard[:size])
+                and any(glyph.isalpha() and glyph.isascii() and sound is None for glyph, sound, _ in heard[:size])):
             return 'fragment'
         if len(heard) == size - 1 and misses == 1 and not self._misses(label, want, heard[:-1]):
             return 'retry'
@@ -299,8 +308,9 @@ class CustomMatcher:
         prefix = more[:start]
         ambient = float(np.dot(prefix, prefix)) / max(start, 1)
         # RMS below 5% of the hit is quiet enough for the alternate
-        # pass. Above 25%, mask the previous sound; keep normal room tone.
-        if energy > 0 and ambient < energy * 0.05 ** 2 and self._alternate(label, heard):
+        # pass (need at least 200 ms of leading context to judge room noise).
+        # Above 25%, mask the previous sound; keep normal room tone.
+        if start >= 3200 and energy > 0 and ambient < energy * 0.05 ** 2 and self._alternate(label, heard):
             return np.interp(np.arange(0, len(clip), 1.10),
                              np.arange(len(clip)), clip).astype(np.float32)
         if start and ambient > energy * 0.25 ** 2:
@@ -357,14 +367,46 @@ class CustomMatcher:
         name = _short_name(label) or label
         return label.index(name) + len(name) - 1
 
-    @staticmethod
-    def _quoted(text):
-        return re.search(r'不要|没有|不是|不能|别|喊|叫|说|写|读|这几个字', text)
+    _QUOTE_WORDS = r'不要|没有|不是|不能|别|喊|叫|说|写|读|问|念|引用|提到|讨论|听到|听见|比如|例如|这个|那个|题目'
+    _META_WORDS = r'这几个字|几个字|这句话|这句|名字'
+    _POST_QUOTE = r'^(?:这首|不是|不要|没有|不能|题目|叫什么)|引用|提到|讨论'
+
+    def _split_around_label(self, text, label, heard=None):
+        if not label:
+            return None
+        if label in text:
+            prefix, _, tail = text.partition(label)
+            return prefix, tail
+        want = self.readings.get(label)
+        if not want:
+            return None
+        tokens = heard if heard is not None else self._sounds(text)
+        size = len(want)
+        for i in range(len(tokens) - size + 1):
+            if self._misses(label, want, tokens[i:i + size]) <= 1:
+                start_pos = tokens[i][2]
+                last_tok = tokens[i + size - 1]
+                end_pos = last_tok[2] + len(last_tok[0])
+                return text[:start_pos], text[end_pos:]
+        return None
+
+    def _quoted(self, text, label='', heard=None):
+        split = self._split_around_label(text, label, heard)
+        if split is not None:
+            prefix, tail = split
+            if re.search(self._META_WORDS, prefix) or re.search(self._META_WORDS, tail):
+                return True
+            if re.search(self._QUOTE_WORDS + r'|这首|吗', prefix):
+                return True
+            return bool(re.search(self._POST_QUOTE, tail))
+        if re.search(self._META_WORDS, text):
+            return True
+        return bool(re.search(self._QUOTE_WORDS + r'|这首|吗', text))
 
     def _retry_in_speech(self, label, heard, text):
         # Quoting a name in a sentence must not turn into a command after
         # cutting away "don't call / she said / the words ...".
-        if not heard or any(c.isdigit() for c, _, _ in heard) or self._quoted(text):
+        if not heard or any(c.isdigit() for c, _, _ in heard) or self._quoted(text, label, heard):
             return False
         want = self.readings[label]
         if len(heard) < len(want):
@@ -396,35 +438,33 @@ class CustomMatcher:
         size = len(label)
         if (not segment or not text or not size < len(text) <= size + 6
                 or not re.fullmatch(r'[\u4e00-\u9fff]+', text)
-                or self._quoted(text) or re.search(
-                    r'问|念|引用|提到|讨论|听到|听见|几个字|这个|那个|这句|名字|比如|例如|这首|题目|吗', text)):
+                or self._quoted(text, label)):
             return None
         start, end, power, noise = segment
-        if noise < power * 0.02:
+        if noise < power * 0.02 and label not in text:
             # Faint call flowing into a command. A greeting alone is weak
             # evidence. Require the same command onset in the second pass.
             greeting = label[:2] in ('你好', '您好', '哈喽') and text.startswith(label[:2])
-            suffix = label[-2:] in _GENERIC_AFFIXES and text[size - 2:size] == label[-2:]
-            if not (greeting or suffix) or label in text:
-                return None
             # One inserted syllable is common in the masked part. No loose
             # substring matching or single-character command evidence.
             for pos in (size, size + 1):
+                suffix = label[-2:] in _GENERIC_AFFIXES and text[pos - 2:pos] == label[-2:]
+                if not (greeting or suffix):
+                    continue
                 command = text[pos:pos + 2]
                 if command in ('帮我', '打开', '关闭', '播放', '暂停', '音量', '天气', '今天',
                                '明天', '现在', '几点', '设置', '提醒', '定时', '调高', '调低',
                                '讲个', '开灯', '关灯', '查一', '还有', '给我', '下一'):
                     # 160 ms before the hit and 270 ms after its last token.
-                    return (start - 2560, end + 4320, False), command
+                    return (start - 2560, end + 4320, False), command, True
             return None
 
-        # Previous audio 2-7 dB below the hit. Keep the full final
-        # syllable and require a literal phrase in both views. Except
-        # for a filler, a short prefix also requires matching continuation.
+        # Competing speech below the hit (all SNR below _weak_segment's 0.63 ceiling).
+        # Keep the full final syllable and require a literal phrase in both views.
+        # Except for a filler, a short prefix also requires matching continuation.
         prefix, found, tail = text.partition(label)
-        if (noise < power * 0.20 or not found or not 1 <= len(prefix) <= 2
-                or self.judge(label, label + tail) != 'match'
-                or label[-1] + tail[:1] in self._NOUN_END):
+        if (not found or not 1 <= len(prefix) <= 2
+                or self.judge(label, label + tail) != 'match'):
             return None
         if prefix in ('啊', '嗯', '哎', '哦', '诶', '哇', label[0], label[:2]):
             if len(tail) == 1 and tail not in '啊呀吧哦嗯':
@@ -432,7 +472,7 @@ class CustomMatcher:
             tail = ''
         elif len(tail) < 2 or prefix.startswith(('请', '是')):
             return None
-        return (start - 3520, end + 6720, False), tail[:2]
+        return (start - 3520, end + 6720, False), tail[:2], False
 
     def check(self, av, label, audio, meta, later=None):
         text = av.transcribe(audio, meta)
@@ -455,11 +495,12 @@ class CustomMatcher:
         segment = self._weak_segment(audio, meta) if extra or interior else None
         focus = self._focus(segment)
         required_tail = None
+        need_tail_energy = False
         if extra and (not focus or not self._retry_in_speech(label, heard, text)):
             retry = self._masked_retry(label, text, segment)
             if not retry:
                 return '', 'custom_reject', text
-            focus, required_tail = retry
+            focus, required_tail, need_tail_energy = retry
         more, _ = later()
         if more is not None and len(more) > len(audio):
             if focus is not None:
@@ -470,7 +511,7 @@ class CustomMatcher:
                     if end > len(more):
                         return '', 'custom_reject', text
                     _, last, power, noise = segment
-                    if noise < power * 0.02:
+                    if need_tail_energy and noise < power * 0.02:
                         # A command must still have energy 250-350 ms past
                         # the final onset. Missing audio is not evidence.
                         tail = more[last + 4000:last + 5600]
@@ -485,11 +526,11 @@ class CustomMatcher:
             else:
                 more = self._retry_audio(label, heard, audio, meta, more)
             text = av.transcribe(more, None)
+            compact = ''.join((text or '').split())
             # A rejected phrase may only be recovered by the literal name.
-            if (extra or result == 'fragment') and not ''.join((text or '').split()).startswith(label):
+            if (extra or result == 'fragment') and not compact.startswith(label):
                 return '', 'custom_reject', text
-            if required_tail is not None and (not text.startswith(label + required_tail)
-                                              or text[len(label) - 1:len(label) + 1] in self._NOUN_END):
+            if required_tail is not None and not compact.startswith(label + required_tail):
                 return '', 'custom_reject', text
             result = self.judge(label, text)
         return (label if result == 'match' else ''), 'custom_' + result, text

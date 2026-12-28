@@ -329,9 +329,20 @@ def build_custom_mutation(cfg, action, text='', readings=None, raw='', activate=
         next_active = list(cur_active)
         activated = False
         if activate and len(next_active) < MAX_ACTIVE_WAKE_WORDS:
-            next_active.append(new_raw)
-            activated = True
-            note = f'已添加并启用唤醒词「{new_lbl}」'
+            cand_active = next_active + [new_raw]
+            validate = getattr(_wake_mod(), 'validate_wake_selection', None)
+            conflict_err = None
+            if validate:
+                try:
+                    validate(cfg, {'custom_wake_words': next_custom, 'wake_words': cand_active}, MUSE_DEFAULT_WAKE_WORD)
+                except ValueError as exc:
+                    conflict_err = str(exc)
+            if conflict_err:
+                note = f'已保存「{new_lbl}」；与当前已启用的唤醒词同音，请先取消冲突项再勾选启用'
+            else:
+                next_active = cand_active
+                activated = True
+                note = f'已添加并启用唤醒词「{new_lbl}」'
         elif activate:
             note = f'已保存「{new_lbl}」；当前已启用 {MAX_ACTIVE_WAKE_WORDS} 个唤醒词，取消一个即可勾选启用'
         else:

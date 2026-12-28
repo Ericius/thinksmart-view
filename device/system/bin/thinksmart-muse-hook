@@ -425,8 +425,8 @@ def _cmd_card(params: dict) -> tuple[int, dict]:
             if not isinstance(params[bk], bool):
                 return 1, {"ok": False, "error": f"{bk} must be a boolean"}
             payload[bk] = params[bk]
-    if "question_group" in params:
-        group = params["question_group"]
+    group = params.get("question_group")
+    if group is not None and group != "":
         if not isinstance(group, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,48}", group):
             return 1, {"ok": False, "error": "invalid question_group"}
         payload["question_group"] = group
@@ -727,7 +727,7 @@ def _cmd_alarm(params: dict) -> tuple[int, dict]:
     st, data = _post_local_json("/api/alarms/create", payload)
     if 200 <= st < 300 and data.get("ok"):
         item = data.get("item") if isinstance(data.get("item"), dict) else {}
-        if not data.get("logged"):
+        if "logged" not in data:
             raw_when = item.get("when")
             raw_at = item.get("at")
             when_s = (

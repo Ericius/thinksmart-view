@@ -108,7 +108,20 @@ class MuseProactiveReporter:
         self._flushing = False
         self._save_lock = asyncio.Lock()
         self._alarm_saved: dict[str, object] | None = None
+        self._owner = muse_api.rooms.load().owner
         self._load_sent()
+
+    def _sync_owner(self) -> None:
+        cur_owner = muse_api.rooms.current().owner
+        if cur_owner and self._owner and cur_owner != self._owner:
+            self._sent_keys.clear()
+            self._monitor_bad = False
+            self._monitor_last_txt = ''
+            self._kuma_alarm = None
+            self._alarm_saved = None
+            self._last_push_mono = 0.0
+        if cur_owner:
+            self._owner = cur_owner
 
     def _sent_store_path(self) -> Path | None:
         env_s = str(os.environ.get('THINKSMART_MUSE_PROACTIVE_SENT') or '').strip()
@@ -137,18 +150,22 @@ class MuseProactiveReporter:
             if not isinstance(raw, dict):
                 return
             now_w = time.time()
-            for k, v in raw.items():
-                if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool):
-                    ts = float(v)
-                    if -300.0 <= (now_w - ts) <= _PROACTIVE_SENT_TTL_S:
-                        self._sent_keys[k] = ts
+            cur_owner = muse_api.rooms.load().owner
+            saved_owner = str(raw.get('_owner') or '')
+            same_owner = not (cur_owner and saved_owner and cur_owner != saved_owner)
+            if same_owner:
+                for k, v in raw.items():
+                    if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool):
+                        ts = float(v)
+                        if -300.0 <= (now_w - ts) <= _PROACTIVE_SENT_TTL_S:
+                            self._sent_keys[k] = ts
+                self._load_alarm(raw.get('_alarm'), now_w)
             self._late = [
                 {k: str(m.get(k) or '') for k in ('text', 'category', 'source', 'card_summary')} | {
                     'at': float(m['at']), 'scope': str(m.get('scope', '')), 'uncertain': bool(m.get('uncertain'))}
                 for m in (raw.get('_late') or [])[-_LATE_MAX:]
-                if isinstance(m, dict) and m.get('text') and isinstance(m.get('at'), (int, float))
+                if isinstance(m, dict) and m.get('text') and isinstance(m.get('at'), (int, float)) and not m.get('uncertain')
             ]
-            self._load_alarm(raw.get('_alarm'), now_w)
         except Exception:
             log.debug('load proactive_sent failed', exc_info=True)
 
@@ -180,6 +197,9 @@ class MuseProactiveReporter:
             k: v for k, v in self._sent_keys.items()
             if isinstance(v, (int, float)) and -300.0 <= (now_w - float(v)) <= _PROACTIVE_SENT_TTL_S
         }
+        cur_owner = muse_api.rooms.current().owner
+        if cur_owner:
+            pruned['_owner'] = cur_owner
         if self._late:
             pruned['_late'] = list(self._late)
         if self._alarm_saved:
@@ -200,6 +220,12 @@ class MuseProactiveReporter:
                 os.fsync(tf.fileno())
             os.chmod(tmp_n, 0o600)
             os.replace(tmp_n, str(p))
+            with contextlib.suppress(OSError):
+                dfd = os.open(str(p.parent), os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(dfd)
+                finally:
+                    os.close(dfd)
         except Exception:
             if tmp_n:
                 with contextlib.suppress(OSError):
@@ -262,6 +288,7 @@ class MuseProactiveReporter:
             return False
         if not self._policy_cfg().get('enabled'):
             return False
+        self._sync_owner()
         p = self._sent_store_path()
         if p is not None and str(p) != self._loaded_sent_path:
             self._load_sent()
@@ -289,17 +316,29 @@ class MuseProactiveReporter:
 
     @muse_api.rooms.pinned
     async def push_or_keep(self, text: str, *, category: str, source: str = 'device', later: str = '',
-                           card_summary: str = '', card_reply=None) -> bool:
+                           card_summary: str = '', card_reply=None, card_key: str = '', card_order: int = 0) -> bool:
         """Report something that happens only once. What Muse cannot take now is sent when it is back."""
-        extra = {'card_summary': card_summary, 'card_reply': card_reply} if card_summary else {}
+        extra: dict[str, object] = {'return_inbox': False}
+        if card_summary:
+            extra['card_summary'] = card_summary
+        if card_reply is not None:
+            extra['card_reply'] = card_reply
+        if card_key:
+            extra['card_key'] = card_key
+            extra['card_order'] = card_order
         st, out = await muse_api.push_report(self.client, text, category=category, source=source, **extra)
         if st == 200:
             return True
+        if (out or {}).get('uncertain'):
+            # Delivery outcome is unknown; never replay or occupy the retry queue.
+            return False
         if st in (502, 503, 504) or (st == 409 and not (out or {}).get('disabled')):
             self._late.append({'text': (later or text)[:300], 'category': category, 'source': source, 'at': time.time(),
-                               'scope': muse_api.rooms.current().delivery_scope(category), 'uncertain': bool((out or {}).get('uncertain')),
+                               'scope': muse_api.rooms.current().delivery_scope(category), 'uncertain': False,
                                **({'card_summary': card_summary[:240]} if category == 'card_action' and card_summary else {})})
             del self._late[:-_LATE_MAX]
+            if category == 'card_action':
+                self._late_skip = 0
             await self._save_sent_async()
         return False
 
@@ -359,14 +398,19 @@ class MuseProactiveReporter:
             if not taken:
                 break
             first = taken[0]
-            extra = {}
-            if first['category'] == 'card_action' and first.get('card_summary'):
-                extra['card_summary'] = str(first['card_summary'])
+            extra: dict[str, object] = {'return_inbox': False}
+            if first['category'] == 'card_action':
+                if first.get('card_summary'):
+                    extra['card_summary'] = str(first['card_summary'])
+                from . import muse_card_reply
+                ck = muse_card_reply.call_key(self.client)
+                if ck:
+                    extra['card_key'] = ck
+                    extra['card_order'] = 0
             st, result = await muse_api.push_report(
                 self.client, text, category=str(first['category']), source=str(first['source']), **extra)
             if (result or {}).get('uncertain'):
-                for item in taken:
-                    item['uncertain'] = True
+                self._late = [m for m in self._late if not any(m is t for t in taken)]
                 await self._save_sent_async()
                 break
             if st not in (200, 400):
@@ -657,6 +701,7 @@ class MuseProactiveReporter:
         return counts
 
     async def poll_once(self) -> None:
+        self._sync_owner()
         cfg = self._policy_cfg()
         # A revoked automatic reminder must not reappear after reconnect or restart.
         await self._prune_late(cfg)

@@ -2328,6 +2328,9 @@ def check_components_updates(
                 res['ok'] = True
                 if muse_installed and muse_commit:
                     res['update_available'] = not (sha.startswith(muse_commit) or muse_commit.startswith(sha))
+                elif muse_installed:
+                    res['update_available'] = True
+                    res['commit_unknown'] = True
         except Exception as exc:
             res['error'] = redact_secrets(str(exc) or type(exc).__name__)[:160]
         muse_slot.append(res)

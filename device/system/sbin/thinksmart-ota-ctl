@@ -109,6 +109,15 @@ def _is_mnt_path(path: str) -> bool:
     return False
 
 
+_MUSE_RESTART_PATHS = (
+    '/etc/systemd/system/musegadget.service',
+    '/etc/systemd/system/thinksmart-muse-storage.service',
+    '/usr/local/sbin/thinksmart-muse-ctl',
+    '/usr/local/sbin/thinksmart-muse-run',
+    '/usr/local/bin/thinksmart_muse_rooms.py',
+    '/etc/musegadget/device_guide.md',
+)
+
 # Helper daemons sync_device.py also restarts when their files change: (scope, unit, program files). Only if running.
 AUX_RESTARTS = (
     ('user', 'idle-blanker.service', ('/usr/local/bin/idle-blanker.py', '/usr/local/bin/thinksmart_display.py')),
@@ -117,14 +126,7 @@ AUX_RESTARTS = (
     ('user', 'thinksmart-airplay.service', ('/usr/local/bin/thinksmart-airplay.py', '/usr/local/sbin/thinksmart-airplay-tune', '/usr/local/bin/thinksmart_display.py')),
     ('sys', 'thinksmart-gpu-watchdog.service', ('/usr/local/bin/gpu-watchdog.py',)),
     ('sys', 'thinksmart-usb-watchdog.service', ('/usr/local/sbin/thinksmart-usb-watchdog',)),
-    ('sys', 'musegadget.service', (
-        '/etc/systemd/system/musegadget.service',
-        '/etc/systemd/system/thinksmart-muse-storage.service',
-        '/usr/local/sbin/thinksmart-muse-ctl',
-        '/usr/local/sbin/thinksmart-muse-run',
-        '/usr/local/bin/thinksmart_muse_rooms.py',
-        '/etc/musegadget/device_guide.md',
-    )),
+    ('sys', 'musegadget.service', _MUSE_RESTART_PATHS),
 )
 _ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 DIAGNOSE_SCRIPT = '/usr/local/bin/diagnose-wake.sh'
@@ -993,11 +995,19 @@ def _wait_port(port: int, secs: float = DEFAULT_PORT_WAIT) -> None:
     raise RuntimeError(f'服务端口 {port} 未就绪（等了 {int(secs)} 秒）')
 
 
-def _restart_aux(touched_paths: list[str], intercom_busy: bool, *, is_rollback: bool = False) -> None:
+def _restart_aux(
+    touched_paths: list[str],
+    intercom_busy: bool,
+    *,
+    is_rollback: bool = False,
+    skip_units: set[str] | frozenset[str] = (),
+) -> None:
     """Restart the running helper daemons whose program or unit file changed (same list as tools/sync_device.py)."""
     touched = set(touched_paths)
     units = {_unit_of_path(p) for p in touched}
     for scope, unit, progs in AUX_RESTARTS:
+        if unit in skip_units:
+            continue
         cmd_d_touched = unit == 'musegadget.service' and any(p.startswith('/etc/musegadget/commands.d/') for p in touched)
         profile_touched = unit == 'thinksmart-airplay.service' and any(
             p.startswith('/usr/local/lib/libview_profile_') and p.endswith('.so') for p in touched)
@@ -1010,7 +1020,8 @@ def _restart_aux(touched_paths: list[str], intercom_busy: bool, *, is_rollback: 
             continue
         if unit == 'musegadget.service':
             rc_p, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-muse-pair.service'], timeout=5)
-            if rc_p == 0:
+            rc_v, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-muse-voice.service'], timeout=5)
+            if rc_p == 0 or rc_v == 0:
                 continue
         if scope == 'user':
             _, state, _ = _run_user_systemctl(['is-active', unit], timeout=6)
@@ -1051,9 +1062,9 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_deps.py': set(),
     '/usr/local/bin/thinksmart_photos.py': {'home', 'admin'},
     '/usr/local/bin/thinksmart_tz.py': {'home', 'client', 'hub', 'study', 'monitor', 'admin', 'qqmusic', 'intercom'},
-    '/usr/local/bin/thinksmart_plugins.py': {'home', 'client', 'intercom', 'admin', 'tutor', 'hub'},
-    '/usr/local/bin/thinksmart_themes.py': {'home', 'admin'},
-    '/usr/local/bin/thinksmart_muse_policy.py': {'client', 'admin'},
+    '/usr/local/bin/thinksmart_plugins.py': {'home', 'client', 'intercom', 'admin', 'tutor', 'hub', 'qqmusic'},
+    '/usr/local/bin/thinksmart_themes.py': {'home', 'admin', 'study', 'tutor'},
+    '/usr/local/bin/thinksmart_muse_policy.py': {'client', 'admin', 'hub'},
     '/usr/local/bin/thinksmart_muse_ops.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_muse_storage.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_muse_family.py': {'client', 'admin'},
@@ -1102,6 +1113,7 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
                 'thinksmart-storage-maint.timer',
                 'thinksmart-oom-protect.service',
                 'thinksmart-oom-protect.timer',
+                'tas5805m-guard.timer',
             ):
                 if f'/etc/systemd/system/{sock_u}' in touched_paths:
                     _run_cmd(['systemctl', 'enable', '--now', sock_u], timeout=10)
@@ -1135,14 +1147,21 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
                     os.chown(muse_dir, ids[0], muse_gid, follow_symlinks=False)
                 with contextlib.suppress(OSError):
                     os.chmod(muse_dir, dir_mode)
-                for fname, fmode in (('.inbox.lock', 0o600), ('inbox.json', 0o600)):
+                inbox_names = ['.inbox.lock', 'inbox.json']
+                with contextlib.suppress(OSError):
+                    inbox_names.extend(
+                        fn for fn in os.listdir(muse_dir)
+                        if fn.startswith('inbox-') and fn.endswith('.json')
+                    )
+                for fname in inbox_names:
                     fp = os.path.join(muse_dir, fname)
                     with contextlib.suppress(OSError):
                         fd_m = os.open(fp, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
                         try:
-                            if stat.S_ISREG(os.fstat(fd_m).st_mode):
+                            st_m = os.fstat(fd_m)
+                            if stat.S_ISREG(st_m.st_mode) and st_m.st_uid in (0, ids[0]):
                                 os.fchown(fd_m, ids[0], ids[1])
-                                os.fchmod(fd_m, fmode)
+                                os.fchmod(fd_m, 0o600)
                         finally:
                             os.close(fd_m)
     if need_user_reload:
@@ -1165,12 +1184,34 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
     extra_mods.update(_UNIT_MOD[u] for u in changed_units if u in _UNIT_MOD)
     if 'thinksmart-admin-secret.service' in changed_units:
         extra_mods.update({'admin', 'intercom'})
-    if _MUSE_SHARED_FRESH_MNT[0]:
+    muse_fresh_mnt = _MUSE_SHARED_FRESH_MNT[0]
+    if muse_fresh_mnt:
         _MUSE_SHARED_FRESH_MNT[0] = False
         extra_mods.update({'client', 'admin'})
     want_set = set(touched_mods) | extra_mods
     ordered = [m for m in MOD_ORDER if m in want_set] + sorted(want_set - set(MOD_ORDER))
     intercom_busy = os.path.exists('/run/user/1000/intercom-call-active')
+    rc_v, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-muse-voice.service'], timeout=5)
+    muse_voice_busy = (rc_v == 0)
+
+    # Restart musegadget.service before hub/client/kiosk so newly restarted services never
+    # observe a stale daemon or missing /run/musegadget/room-owner during rolling upgrade.
+    _muse_restarted_early = False
+    _need_muse_restart = muse_fresh_mnt or any(
+        p in _MUSE_RESTART_PATHS or p.startswith('/etc/musegadget/commands.d/')
+        for p in touched_paths
+    )
+    if _need_muse_restart:
+        rc_p, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-muse-pair.service'], timeout=5)
+        rc_m, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'musegadget.service'], timeout=5)
+        if rc_m == 0 and muse_voice_busy:
+            if not is_rollback:
+                raise RuntimeError('Muse 语音通话已开始，暂缓重启相关服务')
+        elif rc_m == 0 and rc_p != 0:
+            rc_r, _, err_r = _run_cmd(['systemctl', 'restart', 'musegadget.service'], timeout=20)
+            if rc_r and not is_rollback:
+                raise RuntimeError(f'musegadget.service 失败: {err_r or rc_r}')
+            _muse_restarted_early = True
 
     restarted_mods: set[str] = set()
     for mod in ordered:
@@ -1178,6 +1219,10 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
             if is_rollback:
                 continue
             raise RuntimeError('可视对讲已开始，暂缓重启相关服务')
+        if muse_voice_busy and mod == 'client':
+            if is_rollback:
+                continue
+            raise RuntimeError('Muse 语音通话已开始，暂缓重启相关服务')
         spec = MOD_RESTARTS.get(mod)
         if not spec:
             continue
@@ -1216,12 +1261,17 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
                     if not is_rollback:
                         raise
 
-    if not intercom_busy and not os.path.exists('/run/user/1000/uxplay-mirroring-active'):
+    if not intercom_busy and not muse_voice_busy and not os.path.exists('/run/user/1000/uxplay-mirroring-active'):
         if any(m in touched_mods for m in ('kiosk', 'home', 'client', 'monitor', 'qqmusic')) or 'thinksmart-kiosk.service' in changed_units or '/etc/thinksmart-kiosk.conf' in touched_paths:
             rc_k, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-kiosk.service'], timeout=5)
             if rc_k == 0:
                 checked(_run_cmd(['systemctl', 'restart', 'thinksmart-kiosk.service'], timeout=15), '触控屏')
-    _restart_aux(touched_paths, intercom_busy, is_rollback=is_rollback)
+    _restart_aux(
+        touched_paths,
+        intercom_busy,
+        is_rollback=is_rollback,
+        skip_units={'musegadget.service'} if _muse_restarted_early else (),
+    )
     if restarted_mods and os.access('/usr/local/sbin/thinksmart-oom-protect', os.X_OK):
         _run_cmd(['/usr/local/sbin/thinksmart-oom-protect'], timeout=10)
     return restarted_mods
@@ -1540,8 +1590,7 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
             )
             if cur_sha == it['sha256'] and stat.S_IMODE(st_info.st_mode) == it['mode'] and owner_ok:
                 continue
-        if local_av:
-            ota.check_av_compatibility(str(it['remote_path']), Path(it['local_path']), root_prefix)
+        ota.check_av_compatibility(str(it['remote_path']), Path(it['local_path']), root_prefix)
         changed.append(it)
 
     if not changed:
@@ -1865,6 +1914,9 @@ def _device_is_idle_for_auto() -> tuple[bool, str]:
         rc_pair, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-muse-pair.service'], timeout=3)
         if rc_pair == 0:
             return False, 'Muse 蓝牙配对进行中'
+        rc_voice, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-muse-voice.service'], timeout=3)
+        if rc_voice == 0:
+            return False, 'Muse 语音通话进行中'
     except Exception:
         pass
     try:
@@ -1932,6 +1984,9 @@ def _device_can_manual_maintain(*, is_rollback: bool = False) -> tuple[bool, str
         rc_pair, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-muse-pair.service'], timeout=3)
         if rc_pair == 0:
             return False, 'Muse 蓝牙配对进行中'
+        rc_voice, _, _ = _run_cmd(['systemctl', 'is-active', '--quiet', 'thinksmart-muse-voice.service'], timeout=3)
+        if rc_voice == 0:
+            return False, 'Muse 语音通话进行中'
     except Exception:
         pass
     try:

@@ -1083,7 +1083,8 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       if (museBlocked(call)) { hideMuseActCard(); return; }
       // A request from an earlier room, call or question must not own the next popup.
       const visible = pending.find(m => m.id === museActShownId && cardScope(m) === museActScope);
-      if (visible && museActBusy) return;
+      if (museActBusy && museActBusy.id === museActShownId && museActBusy.call === call
+          && (!pending.length || pending.some(m => (m.room_revision || '') === museActBusy.roomRev))) return;
       if (!pending.length) { hideMuseActCard(); return; }
       museActEl.classList.toggle('on-call', !!call);
       // Do not swap buttons under a finger when the next phone message arrives.
@@ -1129,6 +1130,14 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     }
     // Keep the old inbox poll as a fallback after reconnects. The SSE signal carries no message data.
     addEventListener('ts-muse-card', () => { inboxEtag = ''; triggerInboxPoll(); });
+    let lastMuseCardCall = '';
+    addEventListener('ts-ui-data', () => {
+      const nextCall = cardCall();
+      if (nextCall !== lastMuseCardCall) {
+        lastMuseCardCall = nextCall;
+        if (museCards.length || museActShownId) renderMusePending();
+      }
+    });
     addEventListener('ts-screen-phase', e => {
       if (e.detail?.phase === 'blank') hideMuseActCard();
     });
@@ -1193,8 +1202,10 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       }
       const row = museCards.find(x => x.id === cid && cardScope(x) === museActScope);
       if (!row || (row.card.call_key || '') !== cardCall()) { renderMusePending(); return; }
-      const request = {};
+      const request = { id: cid, call: cardCall(), roomRev: row.room_revision || '', confirming: false };
       museActBusy = request;
+      clearTimeout(museFoldTimer);
+      museFoldTimer = 0;
       const note = museActEl.querySelector('.tma-note');
       const label = btn.textContent;
       const headers = { 'Content-Type': 'application/json' };
@@ -1213,7 +1224,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
           method: 'POST', headers, body: JSON.stringify({ card_id: cid, action_id: aid }),
           signal: ctrl ? ctrl.signal : undefined,
         });
-        const j = await r.json();
+        const j = await r.json().catch(() => null);
         if (museActBusy !== request) return;
         if (!r.ok || !j?.ok) {
           if (j?.replaced || j?.card_missing || (r.status === 409 && !j?.retryable)) {
@@ -1224,6 +1235,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
           }
         } else {
           const answer = j.action_taken?.label || label;
+          request.confirming = true;
           museActEl.querySelector('.tma-acts')?.replaceChildren();
           note.textContent = '✓ 已选择「' + answer + '」';
           if (cid === museActShownId) await new Promise(resolve => setTimeout(resolve, 760));
@@ -1233,8 +1245,13 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
         if (museActBusy !== request) return;
         btn.removeAttribute('aria-pressed');
         note.classList.add('error');
-        note.textContent = err.name === 'AbortError' ? '等待超时，请核对选择' : err.message || '未提交，请重试';
+        note.textContent = err && err.name === 'AbortError' ? '等待超时，请核对选择'
+          : (typeof err?.message === 'string' && /[\u4e00-\u9fff]/.test(err.message) && err.message.length <= 60 ? err.message : '未提交，请重试');
         museActEl.querySelectorAll('button').forEach(b => { b.disabled = false; });
+        if (!museActEl.classList.contains('folded')) {
+          clearTimeout(museFoldTimer);
+          museFoldTimer = setTimeout(() => foldMuseCard(true), 45000);
+        }
       } finally {
         if (to) clearTimeout(to);
         if (museActBusy === request) museActBusy = null;
@@ -1746,7 +1763,11 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     subPauseTimers.delete(entry.url);
     const send = () => {
       const msg = { ts: 'sub', visible: vis };
-      if (entry.port === '8091') msg.volumeHud = typeof window.showVolume === 'function';
+      if (entry.port === '8091') {
+        msg.volumeHud = typeof window.showVolume === 'function';
+        const wl = window.__tsUi?.wakeLabel;
+        if (wl) msg.wakeLabel = wl;
+      }
       try { entry.frame.contentWindow?.postMessage(msg, entry.origin); } catch (e) {}
     };
     if (vis || immediate) send();
@@ -2216,10 +2237,14 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   let spectrum = false, vista = false;   // 光谱、窗景：主页告诉这一层，这一层再告诉其他页面
   if (isXZ) try { vista = localStorage.getItem('ts.look') === 'vista'; spectrum = !vista && localStorage.getItem('ts.spectrum') === '1'; root.toggleAttribute('data-vista', vista); root.toggleAttribute('data-spectrum', spectrum); } catch (e) {}   // 主页还没打开时先按上次的样子
   const sendTheme = (win, origin, kind) => { try { win?.postMessage({ ts: kind, theme: uiTheme, mode: themeMode, spectrum, vista }, origin); } catch (e) {} };
-  // The primary assistant's actual wake word belongs only to the home frame.
+  // The primary assistant's actual wake word is shared with the home and music frames.
   function sendWakeLabel() {
     const wakeLabel = window.__tsUi?.wakeLabel;
-    if (wakeLabel) frame.contentWindow?.postMessage({ ts: 'home', wakeLabel }, HOME);
+    if (!wakeLabel) return;
+    frame.contentWindow?.postMessage({ ts: 'home', wakeLabel }, HOME);
+    for (const v of subEntries.values()) {
+      if (v.port === '8091') try { v.frame.contentWindow?.postMessage({ ts: 'sub', wakeLabel }, v.origin); } catch (e) {}
+    }
   }
   addEventListener('ts-wake-label', sendWakeLabel);
   function broadcastTheme() {

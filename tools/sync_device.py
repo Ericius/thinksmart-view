@@ -158,7 +158,8 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
 
     # 3. home
     add_file("home", DEV_DIR / "home/thinksmart-home.py", "/usr/local/bin/thinksmart-home.py", "root", 0o755)
-    add_tree("home", DEV_DIR / "home/web", "/usr/local/share/thinksmart-home", "root")
+    add_tree("home", DEV_DIR / "home/web", "/usr/local/share/thinksmart-home", "root", skip_prefixes=("muse-room.js",))
+    add_file("home", DEV_DIR / "home/web/muse-room.js", "/usr/local/share/thinksmart-home/muse-room.js", "root", 0o644, required_by=("admin",))
 
     # 4. qqmusic
     add_file("qqmusic", DEV_DIR / "qqmusic/thinksmart-qqmusic.py", "/usr/local/bin/thinksmart-qqmusic.py", "root", 0o755)
@@ -213,6 +214,8 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
             consumers = ("home",)
         if p.name == "thinksmart_kuma.py":
             consumers = ("admin", "monitor")
+        if p.name == "thinksmart_muse_rooms.py":
+            consumers = ("home", "client", "hub", "admin")
         add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode, required_by=consumers)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)
@@ -343,11 +346,17 @@ def ssh_python(host: str, key: str, script: str, timeout: int = 180, port: int =
 
 # The host does not know which paths the individual target has calibrated.
 # Use the installed policy for both the diff and the write, including partial sync.
-_REMOTE_AV_POLICY = """local_av = frozenset()
-if os.path.isfile('/etc/thinksmart-display/preserve-av.json'):
+_REMOTE_AV_POLICY = """av_policy = None
+local_av = frozenset()
+if os.path.isfile('/usr/local/bin/thinksmart_ota.py'):
     import sys
-    sys.path.insert(0, '/usr/local/bin')
-    import thinksmart_ota as av_policy
+    if '/usr/local/bin' not in sys.path:
+        sys.path.insert(0, '/usr/local/bin')
+    try:
+        import thinksmart_ota as av_policy
+    except Exception:
+        av_policy = None
+if av_policy is not None and os.path.isfile('/etc/thinksmart-display/preserve-av.json') and hasattr(av_policy, 'local_av_paths'):
     local_av = av_policy.local_av_paths()
 """
 
@@ -1405,10 +1414,10 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_ota.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_deps.py': set(),
     '/usr/local/bin/thinksmart_photos.py': {{'home', 'admin'}},
-    '/usr/local/bin/thinksmart_themes.py': {{'home', 'admin'}},
+    '/usr/local/bin/thinksmart_themes.py': {{'home', 'admin', 'study', 'tutor'}},
     '/usr/local/bin/thinksmart_tz.py': {{'home', 'client', 'hub', 'study', 'monitor', 'admin', 'qqmusic', 'intercom'}},
-    '/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor', 'hub'}},
-    '/usr/local/bin/thinksmart_muse_policy.py': {{'client', 'admin'}},
+    '/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor', 'hub', 'qqmusic'}},
+    '/usr/local/bin/thinksmart_muse_policy.py': {{'client', 'admin', 'hub'}},
     '/usr/local/bin/thinksmart_muse_ops.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_muse_storage.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_muse_rooms.py': {{'home', 'client', 'hub', 'admin'}},
@@ -1543,8 +1552,8 @@ if MANIFEST or STALE:
         try:
             with tarfile.open(fileobj=io.BytesIO(base64.b64decode(TAR_B64)), mode='r:gz') as tf:
                 tf.extractall(work)
-            if local_av:
-                from pathlib import Path
+            from pathlib import Path
+            if av_policy is not None and hasattr(av_policy, 'check_av_compatibility'):
                 for item in MANIFEST:
                     av_policy.check_av_compatibility(item['remote_path'], Path(work) / item['arc'])
             for item in MANIFEST:
@@ -1651,11 +1660,28 @@ if MANIFEST or STALE:
         os.makedirs(muse_dir, mode=muse_mode, exist_ok=True)
         os.chown(muse_dir, UID_U, muse_gid)
         os.chmod(muse_dir, muse_mode)
-        for fname, fmode in (('.inbox.lock', 0o660), ('inbox.json', 0o664)):
+        import stat as _stat
+        _inbox_names = ['.inbox.lock', 'inbox.json']
+        try:
+            _inbox_names.extend(
+                fn for fn in os.listdir(muse_dir)
+                if fn.startswith('inbox-') and fn.endswith('.json')
+            )
+        except OSError:
+            pass
+        for fname in _inbox_names:
             fp = os.path.join(muse_dir, fname)
-            if os.path.isfile(fp) and not os.path.islink(fp):
-                os.chown(fp, UID_U, muse_gid)
-                os.chmod(fp, fmode)
+            try:
+                fd_m = os.open(fp, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+            except OSError:
+                continue
+            try:
+                st_m = os.fstat(fd_m)
+                if _stat.S_ISREG(st_m.st_mode) and st_m.st_uid in (0, UID_U):
+                    os.fchown(fd_m, UID_U, GID_U)
+                    os.fchmod(fd_m, 0o600)
+            finally:
+                os.close(fd_m)
 
     def _is_mnt_path(p):
         try:
@@ -1743,10 +1769,19 @@ if MANIFEST or STALE:
         want_set.add('intercom')
     restart_mods = [m for m in MOD_ORDER if m in want_set] + sorted(want_set - set(MOD_ORDER))
     intercom_active = os.path.exists(f'/run/user/{{UID_U}}/intercom-call-active')
+    muse_voice_active = run(['systemctl', 'is-active', 'thinksmart-muse-voice.service'], check=False).stdout.strip() == 'active'
     if intercom_active:
         print('  [defer] Active intercom call detected; skipping call-sensitive service restarts')
+    if muse_voice_active:
+        print('  [defer] Active Muse voice call detected; deferring musegadget/client restarts')
+    if (need_muse_restart or _muse_shared_fresh_mnt) and not muse_voice_active:
+        if (run(['systemctl', 'is-active', 'musegadget.service'], check=False).stdout.strip() == 'active'
+                and run(['systemctl', 'is-active', 'thinksmart-muse-pair.service'], check=False).stdout.strip() != 'active'):
+            run(['systemctl', 'restart', 'musegadget.service'])
     for mod in restart_mods:
         if intercom_active and mod in ('intercom', 'client'):
+            continue
+        if muse_voice_active and mod == 'client':
             continue
         spec = MOD_RESTARTS.get(mod)
         if not spec:
@@ -1770,7 +1805,7 @@ if MANIFEST or STALE:
         if restarted and mod in MOD_PORTS:
             _wait_port(MOD_PORTS[mod])
 
-    if need_kiosk_reload and not intercom_active and not os.path.exists(f'/run/user/{{UID_U}}/uxplay-mirroring-active'):
+    if need_kiosk_reload and not intercom_active and not muse_voice_active and not os.path.exists(f'/run/user/{{UID_U}}/uxplay-mirroring-active'):
         if run(['systemctl', 'is-active', 'thinksmart-kiosk.service'], check=False).stdout.strip() == 'active':
             run(['systemctl', 'restart', 'thinksmart-kiosk.service'])
     if need_blanker_restart:
@@ -1809,10 +1844,6 @@ if MANIFEST or STALE:
     if need_usb_wd_restart:
         if run(['systemctl', 'is-active', 'thinksmart-usb-watchdog.service'], check=False).stdout.strip() == 'active':
             run(['systemctl', 'restart', 'thinksmart-usb-watchdog.service'])
-    if need_muse_restart or _muse_shared_fresh_mnt:
-        if (run(['systemctl', 'is-active', 'musegadget.service'], check=False).stdout.strip() == 'active'
-                and run(['systemctl', 'is-active', 'thinksmart-muse-pair.service'], check=False).stdout.strip() != 'active'):
-            run(['systemctl', 'restart', 'musegadget.service'])
     if os.path.isfile('/usr/local/sbin/thinksmart-oom-protect'):
         run(['/usr/local/sbin/thinksmart-oom-protect'], check=False)
 

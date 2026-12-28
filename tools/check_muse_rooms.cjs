@@ -27,8 +27,16 @@ async function check(browser, admin=false) {
         "\ncur='muse'; loggedIn=true; $('app').hidden=false; document.querySelector('section[data-view=muse]').hidden=false;\n")});
     }
     const file=p.split('/').pop()||'index.html';
-    const local=path.join(src,file==='qrcode.js'?'kiosk/web':'home/web',(p.match(/^\/(wx|vista)\//)||[,''])[1],file);
-    if(/^[\w.-]+\.(html|js|css|json|svg|png|jpg|ttf|webp)$/.test(file)&&fs.existsSync(local))return route.fulfill({path:local});
+    const sub=(p.match(/^\/(wx|vista)\//)||[,''])[1];
+    const primary=file==='qrcode.js'?'kiosk/web':(p.startsWith('/admin/')&&file!=='muse-room.js')?'admin/web':'home/web';
+    const local=path.join(src,primary,sub,file);
+    if(/^[\w.-]+\.(html|js|css|json|svg|png|jpg|ttf|webp)$/.test(file)){
+      if(fs.existsSync(local))return route.fulfill({path:local});
+      if(!p.includes('/api/')){
+        errors.push(`missing static asset: ${p}`);
+        return route.fulfill({status:404,contentType:'text/plain',body:'Not Found'});
+      }
+    }
     if(p==='/api/home/state')return json(state);
     if(p.endsWith('/muse/status'))return json(status());
     if(p.endsWith('/muse/card/action')){

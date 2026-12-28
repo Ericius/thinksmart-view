@@ -73,9 +73,10 @@ window.mountMuseRoom = function (root, submit) {
     const next = data && data.room;
     if (!next || !next.mode || busy) return;
     if (force || !r || next.revision !== r.revision || next.draft_key !== r.draft_key || next.problem !== r.problem) {
+      const keepErr = !force && r && !r.pending && next.pending && !next.verified && !!get('.mr-error').textContent;
       selected = next.pending ? 'device' : next.mode;
       name.value = next.name;
-      get('.mr-error').textContent = '';
+      if (!keepErr) get('.mr-error').textContent = '';
     } else if (r.name !== next.name && name.value === r.name) name.value = next.name;
     const active = !!data.voice_call?.active, connected = !!data.connected;
     if (!force && r && JSON.stringify(next) === JSON.stringify(r) && active === calling && connected === online) return;
