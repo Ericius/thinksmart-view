@@ -957,16 +957,22 @@ globalThis.out = ['连不上 QQ 音乐，请检查大屏的网络', 'U盘已拔�
         stub = """
 const DOM = {}; const $ = id => (DOM[id] = DOM[id] || { textContent: '', className: '', style: {}, classList: { remove() {}, contains: () => false } });
 const setText = (e, t) => { e.textContent = t; }, replay = () => {}, ambMeta = () => null, fitLyric = () => {}, liveMusicSec = () => 0, lyricIdxAtSec = () => -1;
-let homeLyrics = [], lastLrcText = '', mBase = null, st = { music: null };
+let homeLyrics = [], lastLrcText = '', mBase = null, st = { music: null }, primaryWakeLabel = '';
 """
         got = run_js(self, stub + fn(src, 'problemLines') + fn(src, 'paintHomeLyric') + """
 const show = music => { st.music = music; paintHomeLyric(); return [$('mLyric').textContent, $('mLyric2').textContent]; };
+const live = (label) => {
+  primaryWakeLabel = label;
+  return show({ playing: true, track: { title: 'a', is_live: true } });
+};
 globalThis.out = [show({ paused: true, track: { title: 'a', problem: '连不上 QQ 音乐，请检查大屏的网络' } }), show({ playing: true, track: { title: 'a', problem: '连不上 QQ 音乐，请检查大屏的网络' } }),
-  show({ paused: true, track: { title: 'a' } }), show({ playing: true, track: { title: 'a', is_live: true } })];""")
+  show({ paused: true, track: { title: 'a' } }), live('你好小智'), live('小星同学'), live('')];""")
         self.assertEqual(got[0], ['连不上 QQ 音乐', '请检查大屏的网络'])
         self.assertEqual(got[1], ['连不上 QQ 音乐', '正在自己再试'])
         self.assertEqual(got[2][0], '轻触卡片打开播放页')
         self.assertIn('可喊“你好小智”随时换台', got[3][1])
+        self.assertIn('可喊“小星同学”随时换台', got[4][1])
+        self.assertEqual(got[5][1], '实时广播伴听 · 可用语音换台')
 
     def test_other_places(self):
         self.assertIn("t.problem || (t.missing ? 'U盘已拔出' : t.artist || '')", text_of('overlay'))

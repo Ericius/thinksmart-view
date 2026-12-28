@@ -251,7 +251,12 @@ class BubbleDeepAudit(unittest.TestCase):
     def test_missed_error_callers_pass_explicit_error_kind(self):
         overlay_path = DEV / 'monitor' / 'web' / 'home_overlay.js' if IS_REPO else Path('/usr/local/share/thinksmart-monitor/home_overlay.js')
         overlay = text(overlay_path)
-        self.assertIn("window.toast('执行失败，请重试', 'error')", overlay)
+        # 旧卡片撤下前弹出错误提示。仍可操作的卡片在原位提示，超时要先核对选择。
+        action = overlay.split("fetch(HOME + '/api/home/muse/card/action'", 1)[1].split('} finally {', 1)[0]
+        self.assertIn("window.toast(j?.error || '请查看最新卡片', 'error')", action)
+        self.assertIn("note.classList.add('error')", action)
+        self.assertIn("err.name === 'AbortError' ? '等待超时，请核对选择'", action)
+        self.assertIn("b.disabled = false", action)
         self.assertIn("toast(j && (j.message || j.error) || '已设置', j && j.ok === false ? 'error' : undefined)", self.home)
         self.assertIn("toast('音乐服务暂时不可用', 'error')", self.home)
         for needle in (
