@@ -68,7 +68,8 @@ def run(browser, width, height):
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: errors.append(m.text) if m.type == 'error' and 'Failed to load resource' not in m.text else None)
     page.add_init_script(INIT)
-    state = dict(home_theme=dict(active="vista"), plugins=dict(photos=True, qqmusic=True),
+    state = dict(home_theme=dict(active="vista"), plugins=dict(photos=True, qqmusic=True, messages=True, countdown=True),
+                 countdowns=dict(count=1, top=dict(id='anniv', title='纪念日', kind='once', days=18, target_date='2027-01-15')),
                  photos=dict(enabled=True, count=4, rev=1, cmd_seq=3),
                  music=dict(playing=False, volume=35, duration=90, elapsed=2,
                             track=dict(mid="test-track", name="Test", singer="Test")))
@@ -169,10 +170,23 @@ def run(browser, width, height):
                 daily:[{date:wxToday(), icon:'100', high:15, low:5}]};
             tsVistaOnState();
         }""")
-        assert page.locator('#tsVista .vs-days button').is_visible()
+        if width < height:
+            assert page.locator('#tsVista .vs-days button').is_visible()
+            assert page.locator('#side #sCdBox').is_visible()
+        else:
+            # A saved countdown belongs above the message board, even as the forecast comes and goes.
+            assert not page.locator('#tsVista .vs-days').is_visible()
+            assert page.locator('#upNext [data-go=cd]').is_visible()
+            assert page.locator('#side #sAll').is_visible()
         page.evaluate("() => {lastWeatherBase = null; tsVistaOnState()}")
         assert not page.locator('#tsVista .vs-days').is_visible()
         assert not page.locator('#tsVista .vs-days button').count()
+        if width > height:
+            assert page.locator('#side #sAll').is_visible()
+            assert page.evaluate("""() => {
+                const player = $('musicCard').getBoundingClientRect(), board = $('side').getBoundingClientRect();
+                return board.left > player.right && Math.abs(board.top - player.top) < 2;
+            }""")
         # A delayed background must not expose a solid frame during the switch.
         spectrum = theme("spectrum")
         assert not page.evaluate("vistaImages.some(i=>i.hasAttribute('src'))")

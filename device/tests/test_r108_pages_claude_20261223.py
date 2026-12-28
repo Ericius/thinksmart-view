@@ -290,7 +290,7 @@ class AlarmTests(Page):
         a = read('app')
         got = self.js("""
           const E = {}, $ = id => E[id] = E[id] || { style: {}, cls: {}, classList: { toggle(c, on) { E[id].cls[c] = !!on; } } };
-          const ui = { alarms: {} };
+          const ui = { alarms: {}, wakeLabel: '你好小智' };
         """ + fn(a, 'renderRing') + """
           const show = items => { ui.alarms.ringing = { items }; renderRing(); return [E.ringKind.textContent, E.ringLabel.textContent, E.ringTaken.style.display, E.ringHint.textContent, E.ringSnooze.textContent]; };
           globalThis.out = [show([{ kind: 'alarm', type: '闹钟', label: '起床' }]), show([{ kind: 'alarm', type: '闹钟', label: '吃药提醒 · 甲 乙药' }, { kind: 'alarm', type: '闹钟', label: '吃药提醒 · 丙 丁药' }])];

@@ -312,9 +312,64 @@ async function checkHome(browser) {
   assert.equal(await page.evaluate(() => tsGallery.state().photoShown || !!document.querySelector('.gal-img')), false);
   assert.doesNotMatch(await page.locator('#galCap').textContent(), /旧照片/);
 
+  // 升级时已有个人倒数日。异步加载窗景、转屏和切回经典都不能等下一次轮询才排对。
+  const saved = { plugins: state.plugins, countdowns: state.countdowns, messages: state.messages, timer: state.timer };
+  const birthday = { id: 'birthday', title: '妈妈', days: 18, kind: 'yearly_lunar', target_date: '2026-07-08' };
+  const withCountdown = { seq: 1, count: 1, top: birthday, today_items: [] };
+  await theme('classic');
+  await update({ countdowns: withCountdown, plugins: { ...saved.plugins, messages: true, countdown: true } });
+  assert.equal(await page.locator('#sCdBox').count(), 1);
   // 窗景：照片、玻璃和数字字体都取得到；点日期换成日历，再点回来；底栏一直是一排，竖屏超过 9 个左右滑；换走以后不留痕迹
   await theme('vista');
   await page.waitForFunction(() => document.querySelector('#tsVista .vs-ph.in'));
+  const checkMessageRow = async () => {
+    await nextFrame();
+    assert.equal(await page.locator('#side #sAll').count(), 1, '横屏窗景须保留完整留言板');
+    const board = await page.locator('#side').boundingBox(), player = await page.locator('#musicCard').boundingBox();
+    assert.ok(board && player && board.x > player.x + player.width && board.x + board.width <= 1280 &&
+      Math.abs(board.y - player.y) < 2 && board.height === player.height, JSON.stringify({ board, player }));
+  };
+  await checkMessageRow();
+  const nextDates = page.locator('#upNext [data-go=cd]');
+  assert.equal(await nextDates.count(), 1);
+  assert.match(await nextDates.first().innerText(), /妈妈.*18 天后/s);
+  await nextDates.first().tap();
+  assert.ok(await page.evaluate(() => cpOpen() && cdSelId === 'birthday'));
+  await page.evaluate(() => closeCountdownPage());
+  await page.setViewportSize({ width: 800, height: 1280 });
+  await page.waitForSelector('#sCdBox');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await checkMessageRow();
+  await theme('classic');
+  assert.equal(await page.locator('#sCdBox').count(), 1);
+  await theme('vista');
+  await checkMessageRow();
+  const note = { id: 'm1', at: day('08:20').getTime() / 1000, source: 'phone', text: '晚饭见' };
+  await update({ messages: { recent: [note], unread: 1 } });
+  await checkMessageRow();
+  assert.match(await page.locator('#sMsg').innerText(), /晚饭见/);
+  await update({ messages: { recent: [{ ...note, read_at: note.at + 5 }], unread: 0 } });
+  await checkMessageRow();
+  await page.tap('#sReply');
+  await page.waitForSelector('#mpTabMsg.on');
+  await page.evaluate(() => closeModal());
+  await update({ messages: saved.messages, timer: { phase: 'paused', total: 120, remaining: 60 } });
+  assert.equal(await page.locator('#side.st-tmr').count(), 1);
+  await update({ timer: saved.timer });
+  await checkMessageRow();
+  await update({ countdowns: { seq: 2, count: 2, top: { ...birthday, kind: 'countup', days: 800 },
+    today_items: [{ ...birthday, id: 'today', title: '今天的生日', days: 0 }] } });
+  await checkMessageRow();
+  assert.equal(await nextDates.count(), 2);
+  assert.match(await nextDates.first().innerText(), /今天的生日/);
+  assert.match(await nextDates.last().innerText(), /累计 800 天/);
+  await update({ countdowns: withCountdown, plugins: { ...state.plugins, messages: false } });
+  assert.equal(await page.locator('#sCdBox').count(), 1);
+  assert.equal(await nextDates.count(), 0, '留言关闭时保留原倒数日卡片，不重复显示');
+  await update({ plugins: { ...state.plugins, messages: true, countdown: false } });
+  await checkMessageRow();
+  assert.equal(await nextDates.count(), 0);
+  await update(saved);
   assert.equal(await page.locator('#tsVista .vs-time').textContent(), '08:26');
   assert.match(await page.locator('#tsVista .vs-cred').textContent(), /摄影 .+，CC BY/);
   assert.ok(await page.evaluate(async () => (await document.fonts.load('100px "TS Vista"', '08:26')).length));

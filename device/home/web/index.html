@@ -3459,6 +3459,16 @@ function upWhen(at) {
   const day = n <= 2 ? ['今天', '明天', '后天'][Math.max(0, n)] : n < 7 ? '周' + '日一二三四五六'[d.getDay()] : `${d.getMonth() + 1}月${d.getDate()}日`;
   return `${day} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+// 横屏窗景的留言板与音乐并排，个人倒数日放在「接下来」；其他布局仍用原来的侧卡。
+function vistaMessageRow() {
+  return homeThemeState.active === 'vista' && !orientPortraitMql.matches && pluginOn('messages');
+}
+function featuredCountdowns(info) {
+  const first = info?.today_items?.[0] || info?.top;
+  if (!first) return [];
+  const second = info.top && info.top.id !== first.id ? info.top : info.next;
+  return second && second.id !== first.id ? [first, second] : [first];
+}
 function upItems() {
   const now = Date.now() / 1000, t0 = new Date(); t0.setHours(23, 59, 59, 0);
   const eod = n => t0.getTime() / 1000 + n * 86400, out = [], timed = [], wa = wxAlert();
@@ -3479,7 +3489,14 @@ function upItems() {
   timed.sort((x, y) => x.at - y.at);
   out.push(...timed.slice(0, 2));
   const cds = (pluginOn('countdown') && st && st.countdowns) || {};
-  for (const c of [cds.top, cds.next]) if (c && !(spot && c.title === spot) && c.kind !== 'countup' && c.days >= 0 && c.days <= 400 && out.length < 4) out.push({ k: 'cd', go: 'cd', at: eod(c.days), title: c.title || '倒数日', sub: upDays(c.days) });
+  const inList = vistaMessageRow();
+  for (const c of inList ? featuredCountdowns(cds) : [cds.top, cds.next]) {
+    if (!c || out.length >= 4) continue;
+    const countup = c.kind === 'countup';
+    if (!inList && ((spot && c.title === spot) || countup || !(c.days >= 0 && c.days <= 400))) continue;
+    out.push({ k: 'cd', go: 'cd', cdId: inList ? c.id : null, at: countup ? Infinity : eod(c.days),
+      title: c.title || '倒数日', sub: countup ? `累计 ${c.days} 天` : upDays(c.days) });
+  }
   // 横屏窗景主页只列个人事项，自动日历倒数留在日历页和竖屏。
   const dates = vista && !orientPortraitMql.matches ? [] : upComing.slice();
   for (const x of dates.sort((p, q) => p.days - q.days)) {
@@ -3489,23 +3506,30 @@ function upItems() {
   return out.sort((x, y) => x.at - y.at).slice(0, 4);
 }
 const orientPortraitMql = matchMedia('(orientation: portrait)');
-orientPortraitMql.addEventListener('change', () => { upSig = ''; renderUpNext(); });
+orientPortraitMql.addEventListener('change', () => {
+  upSig = '';
+  if (st && homeThemeState.active === 'vista') {
+    renderSide();
+    if (typeof tsVistaOnState === 'function') return tsVistaOnState();
+  }
+  renderUpNext();
+});
 function renderUpNext() {
   const box = $('upNext');
   if (!box) return;
   if (!orientPortraitMql.matches && upSig !== '' && homeThemeState.active !== 'vista') return;   // 横屏只有窗景会显示「接下来」
-  const items = upItems(), sig = JSON.stringify(items.map(x => [x.k, x.go, x.title, x.sub]));
+  const items = upItems(), sig = JSON.stringify(items.map(x => [x.k, x.go, x.cdId, x.title, x.sub]));
   if (sig === upSig) return;
   upSig = sig;
   fitTags(items);
-  box.innerHTML = items.map(x => `<button class="un" type="button" data-go="${esc(x.go)}"><span class="un-i ${x.k}"><svg class="i" viewBox="0 0 24 24">${UP_ICON[x.k] || UP_ICON.cd}</svg></span><span class="un-t"><b>${esc(x.title)}</b><small class="num">${esc(x.sub)}</small></span></button>`).join('');
+  box.innerHTML = items.map(x => `<button class="un" type="button" data-go="${esc(x.go)}"${x.cdId ? ` data-up-cd="${esc(x.cdId)}"` : ''}><span class="un-i ${x.k}"><svg class="i" viewBox="0 0 24 24">${UP_ICON[x.k] || UP_ICON.cd}</svg></span><span class="un-t"><b>${esc(x.title)}</b><small class="num">${esc(x.sub)}</small></span></button>`).join('');
 }
 $('upNext').onclick = e => {
   const b = e.target.closest('.un');
   if (!b) return;
   const go = b.dataset.go;
   if (go === 'alarms' || go === 'messages' || go === 'checkins') return openMessages(go);
-  if (go === 'cd') return openCountdownPage();
+  if (go === 'cd') return openCountdownPage(b.dataset.upCd || null);
   if (go === 'weather') return openWxAlert();
   if (typeof tsVistaOpenCalendar === 'function') tsVistaOpenCalendar();
   const p = go.split('-').map(Number), diff = (p[0] * 12 + p[1]) - (calView.y * 12 + calView.m);
@@ -4579,11 +4603,13 @@ function selectHomeTheme(active) {
   const de = document.documentElement;
   function install(name, part, mount) {
     const fromSpectrum = homeThemeState.active === 'spectrum';
+    const fromVista = homeThemeState.active === 'vista';
     homeThemeState.active = name;
     de.dataset.homeTheme = name;
     if (themePart) themePart.dispose();
     themePart = part;
     renderDock();
+    if (st && (fromVista || name === 'vista')) renderSide();
     if (mount) mount();
     if (fromSpectrum && name !== 'vista') { calLayout(); fitTags(); }
     post({ cmd:'homeTheme', spectrum:name === 'spectrum', vista:name === 'vista' });
@@ -8056,10 +8082,8 @@ function renderSide() {
   const isLatestVoice = !!(latest && latest.kind === 'voice');
   const isSidePlaying = isLatestVoice && scrPlayId === latest.id;
   const unreadN = Number(st.messages && st.messages.unread) || 0;
-  const cdInfo = (!latestFromPhoneUnread && !isSidePlaying && st && st.countdowns) ? st.countdowns : null;
-  const tdFirst = (cdInfo && Array.isArray(cdInfo.today_items) && cdInfo.today_items[0]) || null;
-  const topCd = tdFirst || (cdInfo && cdInfo.top) || null;
-  const runnerCd = topCd ? ((tdFirst && cdInfo.top && cdInfo.top.id !== tdFirst.id) ? cdInfo.top : (cdInfo.next && cdInfo.next.id !== topCd.id ? cdInfo.next : null)) : null;
+  const cdInfo = !latestFromPhoneUnread && !isSidePlaying && !vistaMessageRow() ? st?.countdowns : null;
+  const [topCd, runnerCd] = featuredCountdowns(cdInfo);
   const chkInfo = (st && st.checkins) || null;
   const chkTot = Number(chkInfo && chkInfo.total) || 0;
   const chkPend = Number(chkInfo && chkInfo.pending) || 0;

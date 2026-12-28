@@ -19,6 +19,9 @@ from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase, TestClient, TestServer
 
 REPO_DEVICE = pathlib.Path(__file__).resolve().parent.parent
+if (REPO_DEVICE / 'home/web/index.html').is_file():
+    for folder in ('system/bin', 'kiosk', 'vendor'):
+        sys.path.insert(0, str(REPO_DEVICE / folder))
 
 
 def _asset(installed: str, repo_rel: str) -> pathlib.Path:
@@ -36,7 +39,7 @@ def _load_mod(name: str, path: pathlib.Path):
 
 home_mod = _load_mod('ts_home_cd_test', _asset('/usr/local/bin/thinksmart-home.py', 'home/thinksmart-home.py'))
 ic_mod = _load_mod('ts_ic_cd_test', _asset('/usr/local/bin/thinksmart-intercom.py', 'intercom/thinksmart-intercom.py'))
-sc_mod = _load_mod('ts_sc_cd_test', _asset('/usr/local/lib/thinksmart-aec-bridge/sitecustomize.py', 'qqmusic/aec_bridge_sitecustomize.py'))
+sc_mod = _load_mod('ts_sc_cd_test', _asset('/opt/thinksmart/client/current/thinksmart_client/bridge.py', 'xiaozhi-client/thinksmart_client/bridge.py'))
 
 H8095 = {'Host': '127.0.0.1:8095'}
 H_INT = {'Host': '127.0.0.1:8095', 'X-TS-Internal': '1'}
@@ -387,12 +390,12 @@ class TestStaticAndBridgeInvariants(unittest.TestCase):
         self.assertIn('self.home.countdown', names)
         self.assertIn('self.home.countdown', sc_mod._MY_TOOLS)
 
-        apps = json.loads(_asset('/usr/local/share/thinksmart-home/apps.json', 'home/apps.json').read_text('utf-8'))['apps']
+        apps = json.loads(_asset('/usr/local/share/thinksmart-home/apps.json', 'home/web/apps.json').read_text('utf-8'))['apps']
         self.assertEqual(len(apps), 13)      # 12-23 多了「金融行情」
         self.assertIn('photos', {a['id'] for a in apps})
         self.assertNotIn('countdown', {a['id'] for a in apps})
 
-        idx = _asset('/usr/local/share/thinksmart-home/index.html', 'home/index.html').read_text('utf-8')
+        idx = _asset('/usr/local/share/thinksmart-home/index.html', 'home/web/index.html').read_text('utf-8')
         cd_tool = next(t for t in sc_mod.MUSIC_TOOLS if t['name'] == 'self.home.countdown')
         self.assertIn('update', cd_tool['inputSchema']['properties']['action']['enum'])
         self.assertIn('close', cd_tool['inputSchema']['properties']['action']['enum'])
@@ -407,7 +410,7 @@ class TestStaticAndBridgeInvariants(unittest.TestCase):
         self.assertNotIn('font-weight: 600', cd_css)
         self.assertIn('transform: none', cd_css)
 
-        ho = _asset('/usr/local/share/thinksmart-monitor/home_overlay.js', 'monitor/home_overlay.js').read_text('utf-8')
+        ho = _asset('/usr/local/share/thinksmart-monitor/home_overlay.js', 'monitor/web/home_overlay.js').read_text('utf-8')
         for tok in ('cd_open_seq', 'lastCdOpenSeq', 'openCountdown', 'triggerInboxPoll',
                     '#tsVoicePill', ':not(#tsVoicePill)', 'syncVoicePill', 'voicePill.onclick'):
             self.assertIn(tok, ho)
@@ -424,8 +427,8 @@ class TestStaticAndBridgeInvariants(unittest.TestCase):
             self.assertIn(tok, ic)
 
     def test_night_wake_brightness_and_tunnel_proxy_guard(self):
-        sw = _load_mod('ts_sw_test', _asset('/usr/local/bin/screen-wake-daemon.py', 'system/screen-wake-daemon.py'))
-        px = _load_mod('ts_px_test', _asset('/usr/local/bin/vcnl4200-proximity-daemon.py', 'system/vcnl4200-proximity-daemon.py'))
+        sw = _load_mod('ts_sw_test', _asset('/usr/local/bin/screen-wake-daemon.py', 'system/bin/screen-wake-daemon.py'))
+        px = _load_mod('ts_px_test', _asset('/usr/local/bin/vcnl4200-proximity-daemon.py', 'system/bin/vcnl4200-proximity-daemon.py'))
         night_ts = dt.datetime(2026, 11, 14, 3, 15, 0).timestamp()
         day_ts = dt.datetime(2026, 11, 14, 13, 30, 0).timestamp()
         for mod in (sw, px):
