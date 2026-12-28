@@ -12816,7 +12816,7 @@ async def _admin_muse_proactive_test(self, request):
     try:
         async with self.sess.post(
             CLIENT_API + '/api/muse/quick-relay',
-            json={'text': txt},
+            json={'text': txt, 'report_test': True},
             headers={'Origin': CLIENT_API, 'X-TS-Internal': '1',
                      'X-TS-Room-Revision': request.headers.get('X-TS-Room-Revision', 'initial')},
             timeout=aiohttp.ClientTimeout(total=12.0),
@@ -12824,7 +12824,7 @@ async def _admin_muse_proactive_test(self, request):
             j = await resp.json(content_type=None)
             if resp.status == 200 and isinstance(j, dict) and j.get('ok'):
                 out_j = dict(j)
-                out_j['note'] = '测试汇报已发送至手机 Muse'
+                out_j['note'] = '已发到本机的固定汇报对话' if j.get('delivery') == 'reports' else '测试汇报已发送至手机 Muse'
                 return jok(**out_j)
             err_m = _redact_err((j or {}).get('error') if isinstance(j, dict) else '发送测试汇报失败')
             raise ApiError(err_m or '发送测试汇报失败', resp.status if 400 <= resp.status < 500 else 502)

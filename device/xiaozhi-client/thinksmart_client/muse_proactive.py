@@ -291,7 +291,7 @@ class MuseProactiveReporter:
             return True
         if st in (502, 503, 504) or (st == 409 and not (out or {}).get('disabled')):
             self._late.append({'text': (later or text)[:300], 'category': category, 'source': source, 'at': time.time(),
-                               'scope': muse_api.rooms.current().scope, 'uncertain': bool((out or {}).get('uncertain'))})
+                               'scope': muse_api.rooms.current().delivery_scope(category), 'uncertain': bool((out or {}).get('uncertain'))})
             del self._late[:-_LATE_MAX]
             await self._save_sent_async()
         return False
@@ -302,6 +302,9 @@ class MuseProactiveReporter:
         route = muse_api.rooms.current()
         for m in self._late:
             if m.get('uncertain') or not muse_api.rooms.belongs(m, route):
+                continue
+            # Keep category and permission boundaries when constructing the excerpt.
+            if taken and taken[0]['category'] != m['category']:
                 continue
             at = datetime.fromtimestamp(float(m['at']), now_dt.tzinfo)
             part = f"{'昨天 ' if at.date() != now_dt.date() else ''}{at:%H:%M} {m['text']}"
@@ -388,6 +391,16 @@ class MuseProactiveReporter:
         except Exception:
             return None
 
+    async def _push_periodic(self, text, category, keys):
+        """Throttle an ambiguous send without claiming success or advancing alarm state."""
+        status, out = await muse_api.push_report(self.client, text, category=category, source='device')
+        if (out or {}).get('uncertain'):
+            for key in keys:
+                self._mark_sent(key, flush=False)
+            await self._save_sent_async()
+            return False
+        return status == 200
+
     async def check_overdue_checkins(self, sess: aiohttp.ClientSession, now_dt: datetime | None = None) -> int:
         cfg = self._policy_cfg()
         if not (cfg.get('enabled') and cfg.get('overdue_checkin')):
@@ -443,8 +456,7 @@ class MuseProactiveReporter:
             joined = '；'.join(c[1] for c in due_candidates[:4])
             tail = f' 等共 {len(due_candidates)} 项' if len(due_candidates) > 4 else f'（共 {len(due_candidates)} 项）'
             msg = f'漏打卡提醒：今天 {joined}{tail}仍未在屏幕打卡。'
-        st, _ = await muse_api.push_report(self.client, msg, category='overdue_checkin', source='device')
-        if st == 200:
+        if await self._push_periodic(msg, 'overdue_checkin', [c[0] for c in due_candidates]):
             for dedup, _, _ in due_candidates:
                 self._mark_sent(dedup, flush=False)
             await self._save_sent_async()
@@ -506,8 +518,7 @@ class MuseProactiveReporter:
                             if isinstance(srv, dict) and srv.get('alive') is False and srv.get('name'):
                                 off_names.append(str(srv['name']))
                 alert_kind = str(badge.get('alert_kind') or '').strip()
-                st, _ = await muse_api.push_report(self.client, _alert_text(badge, off_names), category='monitor_alert', source='device')
-                if st == 200:
+                if await self._push_periodic(_alert_text(badge, off_names), 'monitor_alert', [dedup]):
                     self._monitor_bad = True
                     self._monitor_last_txt = ident
                     if alert_kind == 'kuma' and instance:
@@ -538,8 +549,7 @@ class MuseProactiveReporter:
             if not self._can_push(dedup, cooldown_s=60.0, urgent=True):
                 return 0
             recovery = '此前异常的 Kuma 服务已恢复。' if self._kuma_alarm else '服务器监控已恢复正常。'
-            st, _ = await muse_api.push_report(self.client, recovery, category='monitor_recover', source='device')
-            if st == 200:
+            if await self._push_periodic(recovery, 'monitor_recover', [dedup]):
                 self._monitor_bad = False
                 self._monitor_last_txt = ''
                 self._kuma_alarm = None
@@ -587,8 +597,7 @@ class MuseProactiveReporter:
             return 0
         lux_s = f'{lux_val:.1f}' if lux_val < 10.0 else str(int(round(lux_val)))
         msg = f'夜间忘关灯提醒：已过 {start_h:02d}:00，桌面环境光仍偏亮（约 {lux_s} lux），请确认是否忘记关灯。'
-        st, _ = await muse_api.push_report(self.client, msg, category='late_night_light', source='device')
-        if st == 200:
+        if await self._push_periodic(msg, 'late_night_light', [dedup]):
             self._mark_sent(dedup, flush=False)
             await self._save_sent_async()
             return 1

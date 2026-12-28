@@ -464,7 +464,7 @@ class Store:
         queue = self.get(c, 'outbox', {})
         route = rooms.current()
         queue[key] = dict(text=text[:350], expires=expires, after=after, token=identifier(), attempts=0,
-                          scope=route.scope if not route.problem else 'blocked')
+                          scope=route.delivery_scope('report') if not route.problem else 'blocked')
         self.put(c, 'outbox', dict(list(queue.items())[-48:]))
 
     def outgoing(self, now):

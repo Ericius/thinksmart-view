@@ -532,7 +532,7 @@ class MuseVoiceManager:
             if not muse_api.rooms.live() or getattr(c, '_muse_room_busy', False) or route.problem:
                 return 409, {'ok': False, 'error': muse_api.rooms.BLOCKED}
             self._room = route
-            self._call_inbox = muse_api.inbox_path()
+            self._call_inbox = muse_api.inbox_path(call=True)
             if hasattr(c, '_cancel_wake_test'):
                 c._cancel_wake_test('muse_voice_call')
             c.ptt_held = False
@@ -938,7 +938,7 @@ class MuseVoiceManager:
         mtype = msg.get('type')
         if mtype == 'room_verified':
             r = getattr(self, '_room', None)
-            if r and r.enabled and not r.called and msg.get('revision') == r.revision:
+            if r and r.conversation and not r.called and msg.get('revision') == r.revision:
                 with contextlib.suppress(OSError, ValueError):
                     self._room = await asyncio.to_thread(muse_api.rooms.save, r, called=True)
             return

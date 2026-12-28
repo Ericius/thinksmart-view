@@ -196,8 +196,10 @@ class FamilyRuntime:
                 key, item = outgoing
                 ok = False
                 try:
+                    slot = key.rsplit('-', 1)[-1] if key.startswith('brief:') else ''
+                    category = slot if slot in ('morning', 'evening') else 'family_task'
                     code, result = await muse_api.push_report(
-                        self.client, item['text'], category='report', source='family', log_inbox=False
+                        self.client, item['text'], category=category, source='family', log_inbox=False
                     )
                     ok = None if result.get('uncertain') else code == 200 and result.get('ok') is True
                 finally:
@@ -258,6 +260,18 @@ class FamilyRuntime:
                 raise family.FamilyError('任务操作无效')
             if not self.permitted('home_read'):
                 raise _ForbiddenError('后台「Muse 云电脑 → 权限」里还没允许「看课表、打卡、倒数日」', 'home_read')
+            if action == 'last_report':
+                # Read only what was already delivered on THIS pairing. No
+                # permission to access unsent editions or generate a fresh one.
+                query = p.get('query')
+                ref = muse_api.rooms.recall_request(query) if isinstance(query, str) and len(query) <= 400 else None
+                if not ref:
+                    raise family.FamilyError('请明确询问已发送的汇报，例如“刚才的早报说了什么”')
+                with muse_api.rooms.pin():
+                    item = await asyncio.to_thread(muse_api.rooms.lookup_report, *ref)
+                    if not self.permitted('home_read') or not muse_api.rooms.live():
+                        raise _ForbiddenError('对话位置或权限发生变化', 'home_read')
+                    return dict(found=bool(item), report=item)
             if action == 'desktop':
                 if not screen:
                     raise _ForbiddenError('桌面概览仅供本机显示', 'home_read')

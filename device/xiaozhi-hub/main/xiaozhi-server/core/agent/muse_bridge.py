@@ -1135,11 +1135,12 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
                 reserved_sid = uuid.uuid4().hex
                 prep_now(reserved_sid, prefix, gen)
 
+            wire_prompt = await rooms.linked_question(prompt) if route.enabled else prompt
             if send_chat_message is _ORIG_SEND_CHAT_MESSAGE:
                 kwargs = {"on_prefix": offer} if _voice_ticket.get() and (callable(prepare) or tts_warm_task is not None) else {}
-                resp = await send_chat_message_async(prompt, wait_seconds(), route.target, sock_path(), **kwargs)
+                resp = await send_chat_message_async(wire_prompt, wait_seconds(), route.target, sock_path(), **kwargs)
             else:
-                resp = await asyncio.to_thread(send_chat_message, prompt, wait_seconds(), route.target, sock_path())
+                resp = await asyncio.to_thread(send_chat_message, wire_prompt, wait_seconds(), route.target, sock_path())
 
             response_ms = round((time.monotonic() - request_started) * 1000)
             conn.logger.bind(tag=TAG).info(f"Voice timing assistant=muse response_ms={response_ms}")

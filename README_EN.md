@@ -69,7 +69,7 @@ Muse can also operate the screen: call it at home, or send a line from the Muse 
 - When it is done, it reads the result aloud; for details, it sends a card to the screen with the key number in large type and links turned into QR codes you can scan with your phone
 - For a longer conversation, tap the phone button in the top right to talk directly; the music turns down and comes back after you hang up
 
-When several displays share a Muse account, each can [use its own chat](docs/USER_GUIDE_EN.md#muse-device-chat). On that display, you can continue a typed conversation by voice or in a live call. The main chat remains the default.
+When several displays share a Muse account, each can [use its own daily chat](docs/USER_GUIDE_EN.md#muse-device-chat). On that display, you can continue a typed conversation by voice or in a live call. Automatic reports go to a separate chat. You can ask about them in the daily chat. The main chat remains the default.
 
 ### Talk to Muse with the remote
 

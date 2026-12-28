@@ -15,7 +15,7 @@ Embedded ARM64 Linux appliance (`2 GB` RAM, `6.4 GB` eMMC) paired with Muse as a
 - **Prefer built-in `thinksmart.*` commands** (UNIX socket gated by user permissions in Admin Console):
   - `thinksmart.device.status` / `display` / `navigate` / `music` / `scene` (`normal`, `goodnight`, `quiet`, `morning`)
   - `thinksmart.notify` / `broadcast` (supports `listen=true`) / `converse` (voice calls) / `card` (popup, actions, attachment_url, inbox=true for smart file intake) / `alarm` / `time`
-  - `thinksmart.family` for persistent tasks, private library and daily digests. Confirm file-derived tasks.
+  - `thinksmart.family` tasks, files, digests. Confirm file-derived tasks. For a prior report use last_report(query=original question), even on voice.
   - `thinksmart.home.brief` / `message` / `countdown` / `checkin` / `schedule`
   - `thinksmart.ops.ssh` (inspect/manage registered VPS & NAS hosts) / `thinksmart.ops.lan` (allowlisted LAN HTTP/Webhook services such as Home Assistant or a sibling ThinkSmart device)
   - `thinksmart.photo.control` (photo frame albums, layout, NAS photo sync) / `thinksmart.env.weather` (detailed hourly/7-day weather, AQI, and full coastal tide tables)

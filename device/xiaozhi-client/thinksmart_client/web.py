@@ -1569,7 +1569,9 @@ def make_app(client: Client, display_ctl=None):
         raw_text = body.get('text')
         if not isinstance(raw_text, str) or not raw_text.strip():
             return web.json_response({'ok': False, 'error': '传话内容不能为空'}, status=400, headers={'Cache-Control': 'no-store'})
-        status, data = await muse_api.push_report(client, raw_text, category='quick_relay', source='screen')
+        test = body.get('report_test') is True and request.headers.get('X-TS-Internal') == '1'
+        status, data = await muse_api.push_report(
+            client, raw_text, category='report_test' if test else 'quick_relay', source='admin' if test else 'screen')
         return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
 
     async def muse_scene(request):

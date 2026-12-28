@@ -283,9 +283,13 @@ Displays paired with the same account can keep separate conversations. New insta
 
 1. Open **Muse** on the display and tap **主会话** (main chat) at the top. In the web admin, open **Muse 云电脑 → 状态 → 对话位置**.
 2. Choose **本机专属** (device chat). You can change the local display name. Review the test message and tap **发送一条测试消息并启用** to send it to Muse and enable the chat. The display stays silent.
-3. Once verified, text, spoken questions, live calls and reports from this display use the same chat. Call verification appears separately after the first successful connection.
+3. Once verified, typed questions, spoken questions and live calls share this display’s **daily chat** across days. Call verification appears after the first successful connection.
 
-If confirmation is pending, tap **检查并启用** to check without sending another message. Finish any active call before switching. Switching back preserves both chats. Clearing messages in the admin removes only the selected chat’s local history.
+Each Muse account has one **main chat** that displays on that account can share. Each display with device chat enabled gets its own daily chat. The first synchronized digest, task update or automatic alert opens a separate **reports chat** for that display. Two displays on one account can therefore use up to five chats. A single display on another account can use up to three. Your report settings stay as they were.
+
+Ask “刚才的早报说了什么” in the device chat to refer to the last morning digest. The display can reference up to 24 recent summaries confirmed as delivered within the last 48 hours. Local-only digests, unconfirmed deliveries and test reports are excluded. This requires permission to read family information. Monitoring alerts also require monitor read access.
+
+If confirmation is pending, tap **检查并启用** to check without sending another message. Finish any active call before switching. Switching to the main chat moves regular questions and manual relays there. Live calls stay in the daily chat and automatic reports stay in the reports chat. All chats retain their histories. Clearing messages in the admin removes only the selected chat’s local history.
 
 Confirm your choice again on a replacement display or after pairing with another account. The phone still chooses where to send its own messages. Chats on the same account share account permissions.
 

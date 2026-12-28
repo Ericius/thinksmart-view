@@ -559,8 +559,9 @@ def sock_path() -> str:
     return (os.environ.get('THINKSMART_MUSE_SOCK') or DEFAULT_SOCK_PATH).strip() or DEFAULT_SOCK_PATH
 
 
-def inbox_path() -> Path:
-    return rooms.inbox(Path((os.environ.get('THINKSMART_MUSE_INBOX') or DEFAULT_INBOX_PATH).strip() or DEFAULT_INBOX_PATH))
+def inbox_path(*, call=False) -> Path:
+    path = Path((os.environ.get('THINKSMART_MUSE_INBOX') or DEFAULT_INBOX_PATH).strip() or DEFAULT_INBOX_PATH)
+    return rooms.inbox(path, call=call)
 
 
 def device_state_path() -> Path:
@@ -1469,8 +1470,11 @@ async def push_report(
             wire = f'【家里大屏快捷传话】{clean}（请直接转告主人，无需调用设备播报）'
         else:
             wire = f'【联想设备主动汇报】{clean}（设备自动同步，仅转告主人即可，无需调用设备播报）'
+        route = rooms.current()
+        separate = route.verified and rooms.fixed(category)
+        request = route.report_request(wire) if separate else route.wrap({'message': wire})
         try:
-            resp = await asyncio.to_thread(_unix_ndjson_request, sock_p, rooms.current().wrap({'message': wire}), 8.0)
+            resp = await asyncio.to_thread(_unix_ndjson_request, sock_p, request, 8.0)
         except (FileNotFoundError, ConnectionRefusedError):
             invalidate_probe_cache()
             return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
@@ -1484,7 +1488,7 @@ async def push_report(
             safe = resp.get('sent') is False or resp.get('error') == 'not connected to the Muse'
             return 502, {'ok': False, 'error': _friendly_muse_error(resp.get('error')), 'uncertain': not safe}
 
-        if not rooms.current().accepts(resp):
+        if not route.accepts(resp, report=separate):
             return 502, {'ok': False, 'error': rooms.BLOCKED, 'uncertain': True}
         ack = rooms.acknowledgement(resp)
         msg_id = str(ack.get('message_id') or '') or f'rp-{uuid.uuid4().hex[:10]}'
@@ -1494,7 +1498,15 @@ async def push_report(
             'text': clean,
             'category': category,
         }
-        if log_inbox:
+        if separate:
+            # Store only positively acknowledged reports. A local I/O failure after
+            # acknowledgement must never turn delivery into a retry.
+            try:
+                await asyncio.to_thread(rooms.remember_report, route, clean, category, msg_id)
+            except (OSError, ValueError):
+                log.warning('Muse report delivered, local reference unavailable')
+            out['delivery'] = 'reports'
+        elif log_inbox:
             await asyncio.to_thread(append_inbox, {
                 'role': 'user',
                 'text': clean,
@@ -1538,7 +1550,7 @@ async def send_message(client, text: str) -> tuple[int, dict]:
                     resp = await asyncio.to_thread(
                         _unix_ndjson_request,
                         sock_p,
-                        rooms.current().wrap({'message': clean, 'wait': wait_s}),
+                        rooms.current().wrap({'message': await rooms.linked_question(clean), 'wait': wait_s}),
                         float(wait_s) + 6.0,
                     )
                 except (FileNotFoundError, ConnectionRefusedError, BrokenPipeError):

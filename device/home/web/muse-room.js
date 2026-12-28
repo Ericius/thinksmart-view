@@ -12,13 +12,16 @@ window.mountMuseRoom = function (root, submit) {
     '.mr-form .mr-hint{padding:12px 16px;border-radius:13px;background:var(--mr-well);margin-top:12px}' +
     '.mr-actions{flex-wrap:wrap;margin-bottom:0}.mr-form button:disabled{opacity:.55;cursor:default}' +
     '.mr-actions .mr-primary{background:var(--mr-accent);color:var(--mr-on);border-color:transparent}' +
+    '.mr-form .mr-report{display:flex;align-items:center;gap:10px;background:var(--mr-well);padding:12px 14px;border-radius:14px;margin-top:12px}' +
+    '.mr-report b{color:var(--mr-fg)}.mr-report small{display:block;line-height:1.5;font-size:.86em;margin-top:2px}' +
+    '.mr-report i{flex:none;width:9px;height:9px;border-radius:50%;background:var(--mr-dim)}.mr-report.ready i{background:var(--mr-accent)}' +
     '.mr-form .mr-state{font-size:.91em;color:var(--mr-ink);margin-top:10px}.mr-form .mr-error{color:var(--mr-warn);margin-top:8px}' +
     '@media(max-width:480px){.mr-form button,.mr-form input{padding:8px 9px}.mr-options,.mr-name{gap:6px}.mr-name label{display:none}}' +
     '</style><div class="mr-form">' +
     '<div class="mr-options" role="group" aria-label="对话位置"><button type="button" data-place="main">主会话</button><button type="button" data-place="device">本机专属</button></div>' +
     '<p class="mr-info"></p>' +
     '<div class="mr-name"><label>本机名称</label><input type="text" aria-label="本机名称" maxlength="24" data-kb-lang="zh" autocomplete="off" placeholder="本机名称"><button type="button" data-act="rename">保存名称</button></div>' +
-    '<p class="mr-state"></p><p class="mr-hint"></p><p class="mr-error" role="status"></p>' +
+    '<p class="mr-state"></p><div class="mr-report" hidden><i></i><p><b></b><small></small></p></div><p class="mr-hint"></p><p class="mr-error" role="status"></p>' +
     '<div class="mr-actions"><button type="button" class="mr-primary"></button><button type="button" data-act="retry">再次发送测试消息</button></div></div>';
   const get = s => root.querySelector(s), name = get('input'), apply = get('.mr-primary');
   let r, selected, busy = false, calling = false, online = false;
@@ -32,8 +35,15 @@ window.mountMuseRoom = function (root, submit) {
     });
     get('.mr-info').textContent = blocked ? (r.problem === 'paired_again' ? '配对已更换，旧会话已隔离。' :
       r.problem === 'offline' ? '暂时无法确认配对，已暂停发送。请先恢复连接。' : '本机会话配置无法读取，已暂停发送。') :
-      device ? '问答、通话和汇报共用本机对话。名称仅本机可见。' :
-      '沿用手机 Muse 的主会话。切换只影响后续对话，原来的记录会保留。';
+      device ? '文字问答和语音通话共用本机的日常对话，跨天保留。名称仅本机可见。' :
+      r.verified ? '用同一账号的主会话收发消息。实时通话仍记在本机日常对话里。' :
+      '与同一账号的手机和其他屏共用主会话。启用本机专属后，日常对话和固定汇报各自独立。';
+    const report = get('.mr-report');
+    report.hidden = blocked || !(device || r.verified);
+    report.classList.toggle('ready', r.reports === 'ready');
+    get('.mr-report b').textContent = '固定汇报 · ' + (r.reports === 'ready' ? '已独立' :
+      r.reports === 'unknown' ? '待检查' : '首次发送时单独建立');
+    get('.mr-report small').textContent = '在本机专属对话里问“刚才的早报说了什么”，可引用最近两天已发送的汇报。';
     get('.mr-name').hidden = !device;
     name.disabled = busy;
     const rename = get('[data-act=rename]');

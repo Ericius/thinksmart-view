@@ -7,7 +7,7 @@ const flags = {muse:true, photos:false, messages:true};
 async function check(browser, admin=false) {
   const page = await browser.newPage({ viewport:{width:1280,height:800}, hasTouch:true });
   const errors=[], actions=[];
-  let room = {mode:'main',name:'书房',revision:'0',ready:true,verified:false,called:false,test:'正在验证本机对话，请只回复“收到”，不调用工具，不播报。'};
+  let room = {mode:'main',reports:'',name:'书房',revision:'0',ready:true,verified:false,called:false,test:'正在验证本机对话，请只回复“收到”，不调用工具，不播报。'};
   const state={music:{},home_theme:{active:'classic'},plugins:flags,alarms:[],messages:{recent:[]}};
   page.setDefaultTimeout(5000);
   page.on('pageerror',e=>errors.push(e.message));
@@ -35,7 +35,7 @@ async function check(browser, admin=false) {
       assert.equal(data.revision,room.revision);
       assert.ok(!data.session_id);
       actions.push(data.action);
-      room={...room,revision:String(actions.length),mode:data.action==='main'?'main':'device',verified:true,name:data.name||room.name};
+      room={...room,revision:String(actions.length),mode:data.action==='main'?'main':'device',verified:true,reports:'ready',name:data.name||room.name};
       return json({ok:true,room});
     }
     if(p.includes('calendar'))return json({month:{days:[]},today:{}});
@@ -63,6 +63,9 @@ async function check(browser, admin=false) {
         await open();
         await page.tap('[data-place="device"]');
         const btn=page.locator('.mr-primary');
+        assert.ok(await page.isVisible('.mr-report'));
+        assert.ok((await page.innerText('.mr-report')).includes(room.verified?'已独立':'首次发送'));
+        assert.ok((await page.innerText('.mr-info')).includes('文字问答和语音通话'));
         assert.equal(await btn.textContent(),actions.length?'切到本机专属':'发送一条测试消息并启用');
         if(!actions.length)assert.ok((await page.innerText('.mr-hint')).includes(room.test));
         assert.ok(await page.evaluate(()=>['.mr-form','.mr-options','.mr-name','.ms-head'].every(q=>{
@@ -85,6 +88,8 @@ async function check(browser, admin=false) {
           await open();
         }
         await page.tap('[data-place="main"]');
+        assert.ok((await page.innerText('.mr-info')).includes('同一账号'));
+        assert.ok((await page.innerText('.mr-info')).includes('实时通话仍记在本机'));
         await btn.tap();
         if(!admin)await page.waitForSelector('#mrLayer[hidden]',{state:'attached'});
         await page.waitForFunction(()=>document.querySelector('#museRoomCurrent,#mrOpen span')?.textContent==='主会话');

@@ -328,6 +328,16 @@ def voice_service(base):
                 if (route.problem or not route.owner or route.revision != req['thinksmart_room']
                         or route.owner != rooms.fingerprint(getattr(self, '_owner', None))):
                     return {'ok': False, 'error': rooms.CHANGED, 'sent': False}
+                if req.get('op') == 'fixed_report':
+                    payload = req.get('request')
+                    if (not route.reports or not isinstance(payload, dict)
+                            or set(payload) != {'message', 'session_id'}
+                            or payload['session_id'] != route.reports
+                            or not isinstance(payload['message'], str)
+                            or not payload['message'].startswith('【联想设备主动汇报】')
+                            or len(payload['message']) > 512):
+                        return {'ok': False, 'error': rooms.CHANGED, 'sent': False}
+                    return await super()._local_request(json.dumps(payload, ensure_ascii=False).encode())
                 if req.get('op') in ('check_room', 'create_room'):
                     if not route.candidate or route.verified:
                         return {'ok': False, 'error': rooms.CHANGED, 'sent': False}

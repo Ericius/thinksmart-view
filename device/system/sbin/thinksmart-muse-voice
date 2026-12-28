@@ -894,7 +894,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
 
                 call = VoiceCall(
                     session,
-                    **({"thread_id": route.target} if route.target else {}),
+                    **({"thread_id": route.conversation} if route.conversation else {}),
                     device_id=node_id,
                     half_duplex=False,
                     mic_threshold=mic_threshold,
@@ -933,8 +933,8 @@ async def _run_worker(args: argparse.Namespace) -> int:
                     reason = attempt_call_task.result()
                     raise ConnectionError(f"voice call ended before ready ({reason})")
 
-                if not hangup_ev.is_set() and route.target:
-                    if (not call.ready.is_set() or getattr(call, "thread_id", None) != route.target
+                if not hangup_ev.is_set() and route.conversation:
+                    if (not call.ready.is_set() or getattr(call, "thread_id", None) != route.conversation
                             or rooms.load() != route):
                         raise ValueError(rooms.BLOCKED)
                     tx.enqueue_json({"type": "room_verified", "revision": revision})

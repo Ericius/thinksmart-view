@@ -19,7 +19,8 @@ device = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(device / 'system/bin'), str(device / 'xiaozhi-client'), str(device / 'tests')]
 import thinksmart_muse_rooms as rooms
 import thinksmart_muse_family as family
-from thinksmart_client import muse_api as api, muse_voice, muse_proactive
+from thinksmart_client import muse_api as api, muse_voice, muse_proactive, muse_family
+import thinksmart_muse_policy as policy
 from test_voice_prepare import FakeSDK, factory
 
 
@@ -44,7 +45,8 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
 
     def reply(self, sock, body, timeout):
         r = rooms.load()
-        return dict(ok=True, response=dict(message_id='m', session_id=r.candidate), reply='已确认')
+        target = body['request']['session_id'] if body.get('op') == 'fixed_report' else r.candidate
+        return dict(ok=True, response=dict(message_id='m'+str(self.send.call_count), session_id=target), reply='已确认')
 
     async def action(self, action, **params):
         return await api.change_room(self.client, dict(action=action, revision=rooms.load().revision) | params)
@@ -68,7 +70,7 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api.read_inbox(), [])
         st, result = await api.send_message(self.client, '专属')
         self.assertEqual(st, 200)
-        self.assertEqual(result['message_id'], 'm')
+        self.assertEqual(result['message_id'], 'm2')
         self.assertEqual(self.send.call_args.args[1]['request']['session_id'], r.target)
         self.assertEqual((await self.action('rename', name='客厅'))[0], 200)
         self.assertEqual((await self.action('main'))[0], 200)
@@ -112,6 +114,7 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
             second = await self.create()
             self.assertEqual(first.name, second.name)
             self.assertNotEqual(first.target, second.target)
+            self.assertNotEqual(first.reports, second.reports)
             self.assertNotEqual(first.public()['draft_key'], second.public()['draft_key'])
             self.assertFalse(rooms.belongs({'scope':first.scope}, second))
             st, _ = await self.action('main', revision=first.revision)
@@ -246,6 +249,7 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
         p=muse_proactive.MuseProactiveReporter(self.client)
         self.send.side_effect=FileNotFoundError()
         await p.push_or_keep('离线',category='report')
+        await p.push_or_keep('手动',category='card_action')
         self.send.side_effect=TimeoutError()
         await p.push_or_keep('结果不明',category='report')
         p=muse_proactive.MuseProactiveReporter(self.client)
@@ -256,15 +260,191 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
             store.enqueue(c,'alert','家庭',now+60,now)
         main=rooms.save(r,enabled=False)
         self.send.side_effect=self.reply
-        self.assertEqual(await p.flush_late(),0)
-        self.assertIsNone(store.outgoing(now))
-        rooms.save(main,enabled=True)
-        self.assertEqual(await p.flush_late(),1)
-        self.assertNotIn('结果不明',self.send.call_args.args[1]['request']['message'])
-        k,item=store.outgoing(now)
+        self.assertEqual(await p.flush_late(), 1)
+        req = self.send.call_args.args[1]['request']
+        self.assertEqual(req['session_id'], r.reports)
+        self.assertIn('离线', req['message'])
+        self.assertNotIn('结果不明', req['message'])
+        self.assertNotIn('手动', req['message'])
+        k, item = store.outgoing(now)
+        self.assertEqual(item['scope'], r.delivery_scope('report'))
+        self.assertFalse(rooms.belongs(item, rooms.Route(owner='b'*64)))
+        rooms.save(main, enabled=True)
+        self.assertEqual(await p.flush_late(), 1)
+        manual = self.send.call_args.args[1]['request']
+        self.assertEqual(manual['session_id'], r.conversation)
+        self.assertNotIn('结果不明', manual['message'])
+        self.assertIn('手动', manual['message'])
+        self.assertEqual(store.outgoing(now), (k, item))
         store.sent(k,item['token'],None,now)
         self.assertIsNone(store.outgoing(now))
         self.assertEqual(await p.flush_late(),0)
+
+
+    async def test_two_displays_share_only_the_account_default(self):
+        addresses = set()
+        for n in (1, 2):
+            root = self.path / str(n)
+            root.mkdir()
+            with patch.object(rooms, 'STATE', root/'private/room.json'), patch.object(rooms, 'OWNER', root/'owner'):
+                with patch.object(Path, 'read_text', return_value=str(n)*32):
+                    identity = rooms.fingerprint('same-pairing-owner')
+                rooms.OWNER.write_text(identity)
+                r = await self.create()
+                addresses.update((r.conversation, r.reports))
+                self.assertEqual((await self.action('main'))[0], 200)
+                self.assertNotIn('session_id', rooms.load().wrap({'message': '主会话'})['request'])
+        self.assertEqual(len(addresses), 4)
+        with patch.object(Path, 'read_text', return_value='1'*32):
+            self.assertNotEqual(rooms.fingerprint('first-account'), rooms.fingerprint('second-account'))
+
+    async def test_digest_schedule_respects_phone_setting_and_category(self):
+        r = await self.create()
+        st = family.Store(self.path/'family')
+        runtime = muse_family.FamilyRuntime(self.client, lambda: True, lambda k: k == 'home_read',
+                                           None, None, None, store=st)
+        now = muse_family.tz.local_now()
+        local = dict(slot='morning', title='本地早报', lines=['仅桌面'])
+        shared = dict(slot='evening', title='晚报', lines=['同步手机'])
+        self.assertTrue(st.save_edition(local, now))
+        await runtime.tick(now)
+        self.assertEqual(self.send.call_count, 1)  # Only the original room verification.
+        with st.db() as con:
+            st.put(con, 'settings', dict(phone=True))
+        self.assertTrue(st.save_edition(shared, now))
+        await runtime.tick(now)
+        await runtime.tick(now)
+        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual(self.send.call_args.args[1]['request']['session_id'], r.reports)
+        with patch.object(policy, 'is_allowed', return_value=True):
+            self.assertIsNone(rooms.lookup_report('morning'))
+            self.assertIn('同步手机', rooms.lookup_report('evening')['text'])
+
+    async def test_periodic_report_unknown_ack_survives_restart(self):
+        await self.create()
+        now = muse_proactive._local_now().replace(hour=1)
+        self.client.display = SimpleNamespace(snapshot=lambda: {'lux': 32})
+        config = dict(enabled=True, late_night_light=True)
+        with patch.object(muse_proactive.MuseProactiveReporter, '_policy_cfg', return_value=config):
+            p = muse_proactive.MuseProactiveReporter(self.client)
+            self.send.side_effect = FileNotFoundError()
+            self.assertEqual(await p.check_late_night_light(now), 0)
+            self.assertEqual(await p.check_late_night_light(now), 0)
+            self.assertFalse(p._sent_keys)
+            self.send.side_effect = TimeoutError()
+            self.assertEqual(await p.check_late_night_light(now), 0)
+            self.assertEqual(len(p._sent_keys), 1)
+            count = self.send.call_count
+            p = muse_proactive.MuseProactiveReporter(self.client)
+            self.send.side_effect = self.reply
+            self.assertEqual(await p.check_late_night_light(now), 0)
+            self.assertEqual(await p.check_late_night_light(now), 0)
+            self.assertEqual(self.send.call_count, count)
+            self.assertEqual(rooms.report_state(rooms.load()), 'waiting')
+
+    async def test_calls_stay_local_and_report_ack_is_required(self):
+        self.assertIsNone(rooms.load().reports)
+        self.assertEqual(api.inbox_path(call=True), api.inbox_path())
+        r = await self.create()
+        self.assertEqual(r.public()['reports'], 'waiting')
+        self.assertNotEqual(r.target, r.reports)
+        self.assertNotIn(r.reports, json.dumps(r.public()))
+        daily = api.inbox_path()
+        self.assertEqual((await self.action('rename', name='屏幕'))[0], 200)
+        self.assertEqual((await self.action('main'))[0], 200)
+        main = rooms.load()
+        self.assertIsNone(main.target)
+        self.assertEqual(main.conversation, r.target)
+        self.assertEqual(main.reports, r.reports)
+        self.assertEqual(daily, api.inbox_path(call=True))
+        self.assertNotEqual(daily, api.inbox_path())
+        self.send.side_effect = lambda *args: dict(ok=True, response=dict(message_id='x', session_id=r.target))
+        st, result = await api.push_report(self.client, '错误回执')
+        self.assertTrue(st == 502 and result['uncertain'])
+        self.assertEqual(rooms.report_state(main), 'waiting')
+        self.send.side_effect = self.reply
+        st, result = await api.push_report(self.client, '早上好', category='morning')
+        self.assertEqual(st, 200)
+        self.assertEqual(result['delivery'], 'reports')
+        self.assertEqual(self.send.call_args.args[1]['request']['session_id'], r.reports)
+        self.assertEqual(rooms.report_state(main), 'ready')
+        self.assertEqual(api.read_inbox(), [])
+        self.assertEqual(await rooms.linked_question('刚才早报说了什么'), '刚才早报说了什么')
+        await api.push_report(self.client, '转告一下', category='quick_relay')
+        self.assertNotIn('session_id', self.send.call_args.args[1]['request'])
+        self.assertEqual((await self.action('device'))[0], 200)
+        self.assertEqual(api.read_inbox(), [])
+
+    async def test_only_daemon_owned_report_destination(self):
+        r = await self.create()
+        daemon = factory(FakeSDK)()
+        daemon._owner = 'paired'
+        request = r.report_request('【联想设备主动汇报】已完成')
+        payload = request['request']
+        async def send(data):
+            return await daemon._local_request(json.dumps(data).encode())
+        with patch.object(rooms, 'fingerprint', return_value=r.owner):
+            self.assertEqual(await send(request), 'final')
+            for bad in (dict(payload, wait=1), dict(payload, session_id=r.target),
+                        dict(payload, message='随便说说'), dict(payload, message='【联想设备主动汇报】'+'a'*513)):
+                self.assertFalse((await send(dict(request, request=bad)))['ok'])
+            self.assertFalse((await send(dict(request, op='chat')))['ok'])
+            rooms.save(r, enabled=False)
+            self.assertFalse((await send(request))['ok'])
+        self.assertEqual(daemon.sends, [payload])
+
+    async def test_explicit_follow_up_does_not_replace_the_local_question(self):
+        r = await self.create()
+        with patch.object(policy, 'is_allowed', return_value=True):
+            for slot, body in [('morning','晨间代号甲'),('evening','晚间代号乙'),('report_test','测试丙')]:
+                self.assertEqual((await api.push_report(self.client, body, category=slot))[0], 200)
+            self.assertEqual(rooms.lookup_report('latest')['text'], '晚间代号乙')
+            self.assertIsNone(rooms.lookup_report('morning', 1))
+            query = '今天早报里提到了什么？'
+            self.assertEqual((await api.send_message(self.client, query))[0], 200)
+            req = self.send.call_args.args[1]['request']
+            self.assertEqual(req['session_id'], r.target)
+            self.assertIn('晨间代号甲', req['message'])
+            self.assertNotIn('晚间代号乙', req['message'])
+            self.assertEqual([row['text'] for row in api.read_inbox()], [query, '已确认'])
+            with patch.object(rooms, 'lookup_report', side_effect=AssertionError):
+                for text in ('现在几点', '今天的天气预报', '帮我写一份工作汇报', '取消今天的早报',
+                             '明天早报有什么', '联合早报今天有什么', '把刚才的早报发给妈妈', '昨天和今天的早报'):
+                    self.assertEqual(await rooms.linked_question(text), text)
+            runtime = muse_family.FamilyRuntime(self.client, lambda: True, lambda k: True, None, None, None)
+            body = dict(action='last_report', query='晚报说了什么')
+            result = await runtime.handle(body)
+            self.assertEqual(json.loads(result.text)['report']['text'], '晚间代号乙')
+            self.assertEqual((await runtime.handle(dict(body, query='生成晚报'))).status, 400)
+            runtime.allowed = lambda k: False
+            self.assertEqual((await runtime.handle(body)).status, 403)
+
+    async def test_reference_permission_expiry_boundaries_and_pairing(self):
+        r = await self.create()
+        path = rooms._report_file(r)
+        for i in range(26):
+            rooms.remember_report(r, '巡检'+str(i), 'monitor_alert', str(i))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(len(json.loads(path.read_text())['items']), 24)
+        with patch.object(policy, 'is_allowed', side_effect=lambda k: k == 'home_read'):
+            self.assertIsNone(rooms.lookup_report('latest'))
+        with patch.object(policy, 'is_allowed', return_value=False):
+            self.assertIsNone(rooms.lookup_report('monitor'))
+        with patch.object(policy, 'is_allowed', return_value=True):
+            self.assertEqual(rooms.lookup_report('monitor')['text'], '巡检25')
+            with patch.object(rooms.time, 'time', return_value=time.time()+49*3600):
+                self.assertIsNone(rooms.lookup_report('monitor'))
+            path.chmod(0o644)
+            self.assertIsNone(rooms.lookup_report('monitor'))
+            self.assertEqual(rooms.report_state(r), 'unknown')
+            path.chmod(0o600)
+            with rooms.pin():
+                rooms.OWNER.write_text('b'*64)
+                self.assertIsNone(rooms.lookup_report('monitor'))
+            self.assertEqual((await self.action('reset'))[0], 200)
+            second = await self.create()
+            self.assertNotEqual(second.reports, r.reports)
+            self.assertIsNone(rooms.lookup_report('latest'))
 
 
 if __name__ == '__main__':
