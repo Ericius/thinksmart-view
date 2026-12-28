@@ -3506,10 +3506,10 @@ function upItems() {
   const alarms = pluginOn('alarms') && Array.isArray(st?.alarms) ? st.alarms : [];
   for (const a of alarms) {
     if (!a || !(a.at > now) || (alarmOnly && a === alarms[0])) continue;
-    if (split && a.kind === 'timer') {
+    if (vista && a.kind === 'timer') {
       const label = String(a.label || '倒计时');
-      const title = label.includes('倒计时') ? label : '倒计时 · ' + label;
-      timed.push({ k: 'timer', go: 'alarms', at: a.at, title, clock: String(a.at) });
+      const title = split && !label.includes('倒计时') ? '倒计时 · ' + label : label;
+      timed.push({ k: 'timer', go: 'alarms', at: a.at, title, clock: String(a.at), sub: upWhen(a.at) });
       continue;
     }
     timed.push({ k: a.kind === 'reminder' ? 'remind' : 'alarm', go: 'alarms', at: a.at, title: a.label || a.type || '闹钟', sub: upWhen(a.at) });
@@ -5516,6 +5516,9 @@ function tickSec() {
   } else if (st && st.study && st.study.focus && st.study.focus.phase) drawSideFocus();
   else if (st && st.timer && st.timer.phase) drawSideTimer();
   else if (sleepNow() && sideSig.startsWith('sp:')) drawSideSleep();
+  // 交给闹钟服务的倒计时独立于主计时圆环。到期立即让位给下一条提醒。
+  const soon = vistaLandscape() && $('vsSoonTime');
+  if (soon && drawVistaDeadline(soon)) renderSide();
   if (st && st.timer && st.timer.phase) renderTimerUi();
   if (tpOpen()) {
     const tv = $('tpage').dataset.view;
@@ -5534,7 +5537,7 @@ function tickSec() {
 }
 function syncSecTimer() {
   const songClock = mBase && mBase.playing && classicMusicVisible();
-  const want = visible && (vistaClocks || songClock || !!slBase || !!sleepNow() || !!(st && st.study && st.study.focus && st.study.focus.phase) || !!(st && st.timer && st.timer.phase));
+  const want = visible && (vistaClocks || (vistaLandscape() && !!$('vsSoonTime')) || songClock || !!slBase || !!sleepNow() || !!(st && st.study && st.study.focus && st.study.focus.phase) || !!(st && st.timer && st.timer.phase));
   if (want) { if (!secTimer) secTimer = setInterval(tickSec, 1000); }
   else if (secTimer) { clearInterval(secTimer); secTimer = 0; }
 }
@@ -8195,7 +8198,15 @@ function vistaRows() {
   // 专注未结束时，额外的倒计时由闹钟服务接管。保留独立的剩余时间和管理入口。
   const timers = timed.filter(x => x.k === 'timer');
   const soon = timed.filter(x => x.k !== 'timer');
-  const dates = featuredCountdowns(pluginOn('countdown') && st.countdowns).map(it => ({
+  // 服务端会把今天的全部事项单独传来，前两项还可能出现在 top 和 next 中。
+  const info = pluginOn('countdown') && st.countdowns;
+  const seen = new Set(), items = [];
+  for (const item of [...(info?.today_items || []), info?.top, info?.next]) {
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    items.push(item);
+  }
+  const dates = items.map(it => ({
     k: 'cd', cd: it.id, title: it.title || '倒数日', sub: it.kind === 'countup' ? `累计 ${it.days} 天` : upDays(it.days)
   }));
   if (timers.length) rows.push(timers.shift());
@@ -8255,13 +8266,19 @@ function drawVistaClocks() {
     } else if (clock === 'sleep') {
       const ss = sleepNow();
       if (ss) setText(el, sleepSideMetrics(ss).txt);
-    } else {
-      const left = Number(clock) - Date.now() / 1000;
-      if (left <= 0) expired = true;
-      setText(el, fmtHMS(Math.ceil(left)));
-    }
+    } else if (drawVistaDeadline(el)) expired = true;
   }
   return expired;
+}
+function drawVistaDeadline(el) {
+  const left = Number(el.dataset.clock) - Date.now() / 1000;
+  setText(el, fmtHMS(Math.ceil(left)));
+  return left <= 0;
+}
+function syncVistaSoon() {
+  const el = $('vsSoonTime');
+  if (el) drawVistaDeadline(el);
+  syncSecTimer();
 }
 // 窗景只呈现已经设置的提醒。点开仍走原来的吃药记录页，不直接打卡。
 function vistaDose(info) {
@@ -8315,8 +8332,11 @@ function renderSide() {
   const timed = vistaRow && (pluginOn('messages') || pluginOn('checkins'))
     ? upItems().filter(x => !latestPend || x.go !== 'messages' || x.msgId !== latest.id) : [];
   const next = timed[0];
-  const soon = next ? `<button type="button" class="vs-soon" data-vs-reminder="${next.go}" aria-label="${esc(next.sub + ' ' + next.title)}">
-    ${svg(next.go === 'alarms' ? 'alarm' : 'message')}<span>${esc(next.sub)}</span><b>${esc(next.title)}</b>${timed.length > 1 ? `<small>+${timed.length - 1}</small>` : ''}</button>` : '';
+  // 签名只含固定的到期时间。秒数变化不会重建留言按钮或打断点按。
+  const soonTime = next?.clock ? `<span class="num" id="vsSoonTime" data-clock="${esc(next.clock)}"></span>`
+    : next ? `<span>${esc(next.sub)}</span>` : '';
+  const soon = next ? `<button type="button" class="vs-soon" data-vs-reminder="${next.go}" aria-label="${esc((next.clock ? '倒计时 ' : '') + next.sub + ' ' + next.title)}">
+    ${svg(next.clock ? 'timer' : next.go === 'alarms' ? 'alarm' : 'message')}${soonTime}<b>${esc(next.title)}</b>${timed.length > 1 ? `<small>+${timed.length - 1}</small>` : ''}</button>` : '';
   const [topCd, runnerCd] = featuredCountdowns(cdInfo);
   const chkInfo = (st && st.checkins) || null;
   const chkTot = Number(chkInfo && chkInfo.total) || 0;
@@ -8382,9 +8402,10 @@ function renderSide() {
   const sMedCompact = sMedRaw.replace(/（.*?）$/, '');
   // 2026-12-04 Claude：好几次到点时先说「待吃几次」（原来放在最后，药名一长就被截掉），第一项的钟点省掉
   const sMedNoTime = s => s.replace(/^\d{1,2}:\d{2}\s+/, '');
-  const medBarHtml = vista && pluginOn('messages') && pluginOn('checkins')
-    ? (vistaRow ? vistaMedicine(chkInfo) : '')
-    : !pluginOn('checkins') ? '' : (chkDue > 0
+  const medOnList = vista && !vistaRow && pluginOn('messages');
+  const compactMed = vista && !medOnList && pluginOn('checkins') ? vistaMedicine(chkInfo) : '';
+  // 独立的吃药卡没有排程时，保留原来的设置入口。
+  const medBarHtml = !pluginOn('checkins') ? '' : vista && (pluginOn('messages') || compactMed) ? compactMed : (chkDue > 0
     ? `<button class="s-med-bar pend" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">吃药提醒：${chkDue > 1 ? `待吃${chkDue}次 · ${esc(sMedNoTime(sMedRaw))}` : esc(sMedRaw)}</span><span class="s-med-n">${chkDue > 1 ? `待吃${chkDue}次：${esc(sMedNoTime(sMedCompact))}` : `吃药 ${esc(sMedCompact)}`}</span></b><em>去确认</em></button>`
     : ((chkPend > 0 || (chkTot === 0 && chkNext))
       ? `<button class="s-med-bar wait" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">吃药提醒：下次 ${esc(sMedRaw)}</span><span class="s-med-n">下次 ${esc(sMedCompact)}</span></b><em>查看</em></button>`
@@ -8397,6 +8418,7 @@ function renderSide() {
       board.classList.toggle('has-med', true);
       board.innerHTML = `<div class="s-head">${svg('checkin')}<b>吃药提醒</b><button class="s-all" id="sMedAll">全部${svg('chev')}</button></div>`
         + `${medBarHtml}${soon}<div class="s-btns"><button class="s-btn" id="sMedSet">${svg('checkin')}管理吃药排程</button></div>`;
+      if (vistaRow) syncVistaSoon();
       $('sMedAll').onclick = () => openMessages('checkins');
       $('sMedSet').onclick = () => openMessages('checkins');
       if ($('sMedBar')) $('sMedBar').onclick = e => { e.stopPropagation(); openMessages('checkins'); };
@@ -8422,7 +8444,11 @@ function renderSide() {
   }
   sideState(latestFromPhoneUnread || ((!vista || vistaRow) && pluginOn('checkins') && chkDue > 0) ? 'st-unread' : latestPend ? 'st-pend' : '', board);
   const metaTxt = latest ? (latestFromPhoneUnread ? `${unreadN > 1 ? unreadN + ' 条新留言' : (latest.due ? '提醒' : '新留言')}${latest.who ? ' · ' + latest.who : ''} · ${relTime(latest.due && latest.fired ? latest.due : latest.at)}` : latestPend ? `待提醒 · ${upWhen(latest.due)}` : (latest.source === 'screen' ? `已回复${latest.who ? ' · ' + latest.who : ''} · ` + relTime(latest.at) : `${latest.who ? latest.who + ' · ' : ''}` + relTime(latest.at))) : '';
-  const metaShort = latest && latestFromPhoneUnread ? (unreadN > 1 ? `${unreadN} 条新留言` : `${latest.due ? '提醒' : '新留言'} ${relTime(latest.due && latest.fired ? latest.due : latest.at).split(' ')[0]}`) : latestPend ? upWhen(latest.due) : '';
+  let metaShort = latest && latestFromPhoneUnread ? (unreadN > 1 ? `${unreadN} 条新留言` : `${latest.due ? '提醒' : '新留言'} ${relTime(latest.due && latest.fired ? latest.due : latest.at).split(' ')[0]}`) : latestPend ? upWhen(latest.due) : '';
+  if (vistaRow && latest) {
+    if (latestPend) metaShort = metaShort.replace(/^(\d+)月(\d+)日/, '$1/$2');
+    else if (!metaShort) metaShort = relTime(latest.at);
+  }
   const vSec = isLatestVoice ? Math.max(1, Math.round(Number(latest.duration) || 3)) : 0;
   const dispText = latest ? (isLatestVoice ? (latest.transcript ? `${latest.who || (latest.source === 'screen' ? '家里' : '')}${latest.who || latest.source === 'screen' ? '：' : ''}“${latest.transcript}”` : (latest.source === 'screen' ? `${latest.who || '屏幕'}回复了一段语音（${vSec}″）` : `${latest.who || ''}${latest.who ? '发来' : '收到'}一段语音留言（${vSec}″）`)) : (latest.due ? `提醒${latest.who || ''}：${latest.text}` : (latest.source === 'screen' ? `${latest.who ? latest.who + '：' : '已回：'}${latest.text}` : `${latest.who ? latest.who + '：' : ''}${latest.text}`))) : '';
   const vDefLbl = isLatestVoice ? `播放 ${vSec}″` : '';
@@ -8440,6 +8466,7 @@ function renderSide() {
   }
   board.classList.toggle('has-med', !!medBarHtml);
   board.innerHTML = head + bodyHtml + soon;
+  if (vistaRow) syncVistaSoon();
   $('sAll').onclick = () => openMessages('messages');
   if ($('sMedBar')) $('sMedBar').onclick = e => { e.stopPropagation(); openMessages('checkins'); };
   if ($('sHome')) $('sHome').onclick = e => {   // home page 我到家了: asks who when nobody was chosen in the last 30 minutes

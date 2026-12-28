@@ -270,6 +270,7 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
     // 清单固定最多露出四行，更多事项只在卡内滑动。
     const size = n >= 4 ? '1' : '0';
     if (de.dataset.vsDense !== size) de.dataset.vsDense = size;
+    listPosition();
     dockFit();
     keep();
     if (de.dataset.vsPane === 'cal') {
@@ -279,6 +280,20 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
       const next = (upComing || []).filter(x => x.kind === 'off' || x.kind === 'jq').sort((p, q) => p.days - q.days).slice(0, 2);
       setText(one('.vs-cal .vs-c'), next.map(x => `${x.days <= 0 ? '今天' : x.days === 1 ? '明天' : `再过 ${x.days} 天`}${x.kind === 'off' ? `放${x.name.replace(/节$/, '')}假` : x.name}`).join('\n'));
     }
+  }
+  // 仅在还有事项可滑动时显示位置。和卡片分层，防止滚动条跟着文字滑走。
+  function listPosition() {
+    if (!on) return;
+    const list = $('upNext'), track = one('.vs-list-track');
+    const scrollable = list.classList.contains('vs-scroll');
+    const view = scrollable ? list.clientHeight : 0, total = view ? list.scrollHeight : 0;
+    const hide = total <= view;
+    if (track.hidden !== hide) track.hidden = hide;
+    if (hide) return;
+    const offset = Math.min(total - view, Math.max(0, list.scrollTop));
+    const thumb = track.firstElementChild;
+    thumb.style.height = (100 * view / total) + '%';
+    thumb.style.transform = 'translateY(' + (100 * offset / view) + '%)';
   }
   // 底栏永远一排。竖屏最多平分 9 格，再多就左右滑；哪边还有没露出来的，哪边就淡出（样式按 data-vs-more 走）
   const FIT = 9;
@@ -329,6 +344,7 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
  </div>
 </div>
 <div class="vs-days vs-g"></div>
+<span class="vs-list-track" hidden aria-hidden="true"><i></i></span>
 <div class="vs-dockbg vs-g" aria-hidden="true"></div>
 <div class="vs-cal"><small class="vs-w"></small><b class="vs-n"></b><span class="vs-l"></span><span class="vs-c"></span>
  <div class="vs-btns"><button type="button" class="vs-b on" data-vs="home">${line(BACK)}回主页</button><button type="button" class="vs-b vs-g" data-vs="cd">倒数日</button></div></div>
@@ -356,6 +372,7 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
     tabs.addEventListener('click', e => { const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target; const b = t && t.closest ? t.closest('[data-t]') : null; if (b) wxTab(b.dataset.t); });
     wxTab('h');
     part.on(window, 'resize', () => { if (on) { upSig = ''; update(); } });
+    part.on($('upNext'), 'scroll', listPosition, { passive: true });
     part.on($('dock'), 'scroll', () => { if (on) dockMoved(); }, { passive: true });
   }
   function activate(yes, initial) {

@@ -391,8 +391,31 @@ async function checkHome(browser) {
       });
     }), '横屏闹钟和吃药提醒并列时，时间和用药条件仍然完整');
   }
-  await update({ alarms: [], messages: saved.messages, checkins: undefined, study: { focus: { phase: 'focus', minutes: 25, break_minutes: 5, remaining: 600 } } });
+  const secondTimer = { kind: 'timer', at: day('08:31').getTime() / 1000, label: '蒸蛋' };
+  const focusStudy = { focus: { phase: 'focus', minutes: 25, break_minutes: 5, remaining: 600 } };
+  await update({ study: focusStudy, alarms: [secondTimer, { at: day('09:10').getTime() / 1000, label: '体检' }],
+    checkins: { total: 1, pending: 1, due_now: 1, due_label: '08:20 用药提醒（饭后）' } });
+  await checkMessageRow();
   assert.ok(await page.locator('#side.st-focus #vsActivity #sideRingBox').isVisible());
+  assert.equal(await page.locator('#vsSoonTime').innerText(), '05:00');
+  assert.equal(await page.locator('#vsInbox .vs-soon small').innerText(), '+1');
+  assert.ok(await page.evaluate(() => {
+    const fields = document.querySelectorAll('#vsInbox :is(.s-meta, .vs-med-info span, .vs-soon b, #vsSoonTime)');
+    return fields.length === 4 && [...fields].every(el => el.clientWidth && el.scrollWidth <= el.clientWidth);
+  }), '两项计时、用药和语音留言同屏时，四字药名、时间和留言状态应完整');
+  const quick = await page.locator('#sMsgQuick').elementHandle();
+  await page.clock.setFixedTime(day('08:27'));
+  await page.evaluate(() => tickSec());
+  assert.equal(await page.locator('#vsSoonTime').innerText(), '04:00');
+  assert.ok(await quick.evaluate(el => el === $('sMsgQuick')), '刷新倒计时不替换留言按钮');
+  await quick.dispose();
+  await page.clock.setFixedTime(day('08:31'));
+  await page.evaluate(() => tickSec());
+  assert.equal(await page.locator('#vsSoonTime').count(), 0);
+  assert.match(await page.locator('#vsInbox .vs-soon').innerText(), /体检/);
+  assert.ok(await page.locator('#sideRingTime').isVisible());
+  await page.clock.setFixedTime(day('08:26'));
+  await update({ alarms: [], messages: saved.messages, checkins: undefined });
   await update({ study: undefined });
   await checkIdleBoard();
   await update({ countdowns: withCountdown });
@@ -408,9 +431,8 @@ async function checkHome(browser) {
   await dates.tap();
   assert.ok(await page.evaluate(() => cpOpen() && cdSelId === 'birthday'));
   await page.evaluate(() => closeCountdownPage());
-  const portraitFocus = { focus: { phase: 'focus', minutes: 25, break_minutes: 5, remaining: 600 } };
   const newMessage = { id: 'portrait', source: 'phone', at: day('08:25').getTime() / 1000, text: '先休息一下' };
-  await update({ study: portraitFocus });
+  await update({ study: focusStudy });
   const runRow = page.locator('#upNext [data-go="run"]');
   await runRow.waitFor();
   assert.match(await dates.innerText(), /妈妈.*18 天后/s);
@@ -468,27 +490,40 @@ async function checkHome(browser) {
   await med.tap();
   await page.waitForSelector('#mpTabCheckin.on');
   await page.evaluate(() => closeModal());
-  await update({ study: portraitFocus, countdowns: withCountdown,
+  await update({ checkins: { total: 0, next_label: '12月31日 23:55 晚间用药（睡前）' } });
+  await checkPortrait(216);
+  assert.ok(await med.locator('b').evaluate(el => el.scrollWidth <= el.clientWidth), '跨月提醒标题完整');
+  assert.match(await med.innerText(), /下次吃药.*睡前.*12月31日 23:55/s);
+  const today = Array.from({ length: 4 }, (_, i) => ({ ...birthday, id: 'today-' + i, days: 0 }));
+  await update({ checkins: undefined, countdowns: { count: 4, top: today[0], next: today[1], today_items: today } });
+  await checkPortrait(240);
+  assert.deepEqual(await page.locator('#upNext [data-cd]').evaluateAll(nodes => nodes.map(n => n.dataset.cd)),
+    today.map(x => x.id), '当天纪念日全部保留，去除重复项后再补节日');
+  const listTrack = page.locator('#tsVista .vs-list-track');
+  assert.ok(!await listTrack.isVisible());
+  await update({ study: focusStudy, countdowns: withCountdown,
     checkins: { ...dose, due_label: '08:00 ' + '较长的提醒名称'.repeat(6) + '（饭前）' },
     messages: { unread: 1, recent: [{ ...newMessage, kind: 'voice', transcript: '早上出门时记得带好钥匙。'.repeat(6) }] } });
   await checkPortrait(240);
   assert.match(await med.innerText(), /饭前.*08:00/s);
   assert.ok(await page.evaluate(() => {
     const area = id => $(id).getBoundingClientRect();
-    return area('sMsg').bottom <= area('sReply').top && area('sReply').bottom < area('side').bottom;
+    return area('sMsg').height <= 78 && area('sMsg').bottom <= area('sReply').top && area('sReply').bottom < area('side').bottom;
   }), '语音留言摘要不能挤出操作按钮');
   for (const sel of ['#sReply', '#sMsgQuick', '#upNext [data-go="checkins"]', '#upNext [data-go="run"]']) {
     await page.locator(sel).tap({ trial: true });
   }
-  const secondTimer = { kind: 'timer', at: day('08:31').getTime() / 1000, label: '蒸蛋' };
   await update({ alarms: [secondTimer, { at: day('09:10').getTime() / 1000, label: '体检' }] });
   await checkPortrait(240);
   assert.equal(await page.locator('#upNext .un').count(), 5);
+  assert.ok(await listTrack.isVisible(), '超过四项时提示可滑动');
   assert.match(await page.locator('#upNext .un').nth(2).innerText(), /倒计时.*蒸蛋.*05:00/s);
   const bottom = page.locator('#upNext .un').last();
   await bottom.scrollIntoViewIfNeeded();
   await bottom.tap({ trial: true });
   assert.ok(await page.evaluate(() => $('upNext').scrollTop > 0));
+  await nextFrame();
+  assert.ok(await listTrack.evaluate(el => el.firstElementChild.getBoundingClientRect().top > el.getBoundingClientRect().top));
   await page.clock.setFixedTime(day('08:27'));
   await page.evaluate(() => tickSec());
   assert.match(await page.locator('#upNext .un').nth(2).innerText(), /蒸蛋.*04:00/s);
