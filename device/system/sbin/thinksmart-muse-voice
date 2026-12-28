@@ -491,7 +491,25 @@ class _SocketVoiceOutput:
         return None
 
 
+def _voice_gate_denied(exc: BaseException) -> bool:
+    # A normal 404 can be transient. Only an explicit gate refusal rules out
+    # retrying this call. Never forward the response body to the UI or logs.
+    if getattr(exc, "status", None) not in (403, 404):
+        return False
+    body = getattr(exc, "body", None)
+    if not isinstance(body, (bytes, str)) or len(body) > 4096:
+        return False
+    try:
+        reply = json.loads(body)
+    except (ValueError, RecursionError):
+        return False
+    error = reply.get("error") if isinstance(reply, dict) else None
+    return isinstance(error, dict) and error.get("reason") == "voice_gate_denied"
+
+
 def _friendly_error(exc: BaseException) -> str:
+    if _voice_gate_denied(exc):
+        return "Muse 云端未允许本次实时通话，可先用语音问答或文字聊天"
     msg = _redact(exc)
     low = msg.lower()
     if "not paired" in low or "node id" in low:
@@ -500,10 +518,12 @@ def _friendly_error(exc: BaseException) -> str:
             or "token" in low or "401" in low or "unauthorized" in low):
         # A sleeping cloud answers like this as well, so that comes first.
         return "Muse 云端没让这台设备接入，多半是在休眠。先打开手机上的 Muse App；还不行，再到管理后台重新配对"
-    if "http 400" in low or "request refused" in low or "http 409" in low:
-        return "Muse 语音通道刚关闭或正忙，请稍等 2 秒再试"
+    if getattr(exc, "status", None) in (403, 404) or "http 403" in low or "http 404" in low:
+        return "Muse 云端实时通话暂不可用，可先用语音问答或文字聊天"
     if "502" in low or "503" in low:
         return "Muse 云端服务暂时繁忙，请稍后重试"
+    if "http 400" in low or "request refused" in low or "http 409" in low:
+        return "Muse 语音通道刚关闭或正忙，请稍等 2 秒再试"
     if "did not become ready" in low or "before ready" in low or "noise" in low or "transport" in low:
         return "Muse 云端暂时连不上，可能在休眠。打开手机上的 Muse App 可以唤醒，稍后再试"
     if "timeout" in low or "timed out" in low:
@@ -973,7 +993,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 return 0
             except Exception as exc:
                 pre_ready = active_call[0] is None or not active_call[0].ready.is_set()
-                if attempt == 0 and pre_ready and not hangup_ev.is_set():
+                if attempt == 0 and pre_ready and not hangup_ev.is_set() and not _voice_gate_denied(exc):
                     log.info("retrying voice call connect after pre-ready error: %s", _redact(exc))
                     if attempt_call_task is not None and not attempt_call_task.done():
                         attempt_call_task.cancel()

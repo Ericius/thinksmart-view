@@ -894,13 +894,20 @@ class ReconnectControlsTests(unittest.TestCase):
 
 class MuseStorageQuotaAndGuideTests(unittest.TestCase):
     def test_device_guide_within_sdk_limit_and_lightweight_contract(self):
-        self.assertTrue(GUIDE_MD.is_file(), f'missing {GUIDE_MD}')
-        raw = GUIDE_MD.read_bytes()
-        self.assertGreater(len(raw), 100)
-        self.assertLessEqual(len(raw), 4096, f'device_guide.md exceeds 4096 UTF-8 bytes ({len(raw)})')
-        txt = raw.decode('utf-8')
-        for marker in ('ThinkSmart View', '1 GiB', '/var/lib/thinksmart-muse', 'thinksmart.', 'system.run', 'Do NOT run', 'apt-get'):
-            self.assertIn(marker, txt)
+        guides = [GUIDE_MD]
+        if IS_REPO:
+            guides.append(DEV_DIR / 'hardware/sd-x501f/etc/musegadget/device_guide.md')
+        for path in guides:
+            with self.subTest(path=path):
+                raw = path.read_bytes()
+                self.assertLessEqual(len(raw), 4096, f'{path} exceeds the SDK guide size limit')
+                txt = raw.decode('utf-8')
+                quota = '500 MiB' if 'SD-X501F' in txt else '1 GiB'
+                if IS_REPO:
+                    self.assertEqual('SD-X501F' in txt, path != GUIDE_MD)
+                for marker in ('ThinkSmart View', quota, '/var/lib/thinksmart-muse', 'thinksmart.family',
+                               'last_report(query=original question)', 'system.run', 'Do NOT run', 'apt-get'):
+                    self.assertIn(marker, txt)
 
     def test_thinksmart_muse_run_wrapper_loads_guide_and_handles_errors(self):
         import ast

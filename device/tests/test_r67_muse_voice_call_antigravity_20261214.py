@@ -109,6 +109,27 @@ class StaticSyntaxAndPolicyTests(unittest.TestCase):
         for marker in ('--mic-threshold', 'DEFAULT_MIC_THRESHOLD = 150', '_load_vm_lease', '"barge_in"', 'Muse 语音通道刚关闭或正忙'):
             self.assertIn(marker, voice_src)
 
+    def test_worker_distinguishes_voice_gate_from_busy_and_unavailable(self):
+        vm = _load_mod('thinksmart_muse_voice_gate', SYS_SBIN / 'thinksmart-muse-voice')
+        denied = b'{"error":{"code":"not_found","reason":"voice_gate_denied","message":"private"}}'
+        for status in (403, 404):
+            exc = ConnectionError(f'request refused: HTTP {status}')
+            exc.status = status
+            exc.body = denied
+            self.assertTrue(vm._voice_gate_denied(exc))
+            self.assertIn('未允许本次实时通话', vm._friendly_error(exc))
+            self.assertNotIn('private', vm._friendly_error(exc))
+            for data in (None, b'\xff', b'[]', b'{"error":null}', b'{"error":{"message":"voice_gate_denied"}}',
+                         b' ' * 4096 + denied):
+                exc.body = data
+                self.assertFalse(vm._voice_gate_denied(exc))
+                self.assertIn('暂不可用', vm._friendly_error(exc))
+        for status, expected in ((400, '正忙'), (409, '正忙'), (502, '暂时繁忙'), (503, '暂时繁忙')):
+            exc = ConnectionError(f'request refused: HTTP {status}')
+            exc.status, exc.body = status, denied
+            self.assertFalse(vm._voice_gate_denied(exc))
+            self.assertIn(expected, vm._friendly_error(exc))
+
     def test_worker_lease_cache_and_friendly_errors(self):
         vm = _load_mod('thinksmart_muse_voice_r67', SYS_SBIN / 'thinksmart-muse-voice')
         self.assertIn('刚关闭或正忙', vm._friendly_error(RuntimeError('request refused: HTTP 400')))
