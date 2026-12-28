@@ -139,6 +139,9 @@ class WeatherTests(Page):
                 syncWeatherTimer=noop, closeModal=noop, selectWpCity=c=>wpCurCity=c;
           const w={ok:true,city:'北京',cities:['北京','上海'],updated:at('2026-12-24 10:00')};
           const apiCached=async()=>({data:w,unchanged:true}), weatherFailed=()=>{throw Error('failed')};
+          const loadWeatherDetail=(force, city)=>{
+            if (force || city !== '赤峰') throw Error('摘要刷新只能补全当前语音城市');
+          };
           wpCurCity='赤峰'; loadWeather._warmed=true; weatherDomSig='cached';
           loadWeather().then(()=>{
             globalThis.out=[wpCurCity];
