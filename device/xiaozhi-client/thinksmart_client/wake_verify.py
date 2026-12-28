@@ -209,6 +209,12 @@ class CustomMatcher:
     # extra syllable as a veto: commands often follow the name without a pause.
     _JOINED = ('黑板', '白菜', '柏树', '麦克风', '熊猫', '雨伞', '风扇', '红灯笼',
                '鸟笼', '牛奶', '兔子', '龙虾', '米粥', '蜜蜂', '松鼠', '书包')
+    # Other noun endings can double as the start of a command (小明星期几,
+    # 小白云音乐播放...). Only veto them at the end of the utterance.
+    _NOUN_END = frozenset((
+        '明星', '麦克', '青蛙', '天鹅', '云朵', '鹿角', '花猫', '海豚', '雪人',
+        '光头', '金鱼', '蓝牙', '白云', '猫咪', '虎牙', '金子', '红帽', '亮湾',
+    ))
 
     @staticmethod
     def _sounds(text):
@@ -236,8 +242,16 @@ class CustomMatcher:
                                          for i in range(start, len(heard) - n + 1)):
                 return 'conflict'
         if len(heard) >= size and not misses:
-            if len(heard) > size and text.startswith(self._JOINED, heard[size - 1][2]):
-                return 'compound'
+            if len(heard) > size:
+                # Preserve punctuation as a real word boundary. Check the
+                # selected spelling too when the ASR writes a homophone.
+                glyph, _, pos = heard[size - 1]
+                suffix = text[pos + 1:]
+                if len(glyph) == 1 and any(
+                        (c + suffix).startswith(self._JOINED) or
+                        (c + suffix).rstrip('，。！？,.!? ') in self._NOUN_END
+                        for c in (glyph, label[-1])):
+                    return 'compound'
             return 'match'
         if any(glyph.isdigit() for glyph, _, _ in heard[:size]):
             return 'reject'
@@ -294,19 +308,112 @@ class CustomMatcher:
             more[:start] = 0
         return more
 
+    @staticmethod
+    def _focus(audio, meta):
+        """A bounded second view of a faint foreground voice, if timing is reliable."""
+        if (not isinstance(audio, np.ndarray) or audio.ndim != 1 or audio.dtype.kind != 'f'
+                or not isinstance(meta, (tuple, list)) or len(meta) != 2):
+            return None
+        try:
+            ts, clock = meta
+            if len(ts) < 4 or not all(math.isfinite(t) for t in ts) or not math.isfinite(clock):
+                return None
+            if any(a > b for a, b in zip(ts, ts[1:])) or ts[0] < 0 or not 0.32 <= ts[-1] - ts[0] <= 1.6:
+                return None
+            if not 0 <= clock - ts[-1] <= 0.85:
+                return None
+            start = len(audio) - round((clock - ts[0]) * 16000)
+            end = len(audio) - round((clock - ts[-1]) * 16000)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not 6400 <= start < end <= len(audio):
+            return None
+        speech = audio[start:end]
+        # Avoid the attack of the first syllable, which can precede its stamp.
+        previous = audio[max(0, start - 12000):start - 3200]
+        power = float(np.dot(speech, speech)) / len(speech)
+        noise = float(np.dot(previous, previous)) / len(previous)
+        # At least 4 dB above preceding speech, RMS between -60 and
+        # -34 dBFS. Only use pre-emphasis over a quiet (>17 dB) background.
+        if not 0.001 ** 2 < power < 0.020 ** 2 or not 0 <= noise < 0.40 * power:
+            return None
+        # KWS token times mark onsets. Keep a 220 ms lead and 420 ms
+        # after the final onset, inside the existing 450 ms retry budget.
+        return start - 3520, end + 6720, noise < power * 0.02
+
+    @staticmethod
+    def _name_end(label):
+        # The last sound of 小可同学 that identifies the name is 可, not 学.
+        name = _short_name(label) or label
+        return label.index(name) + len(name) - 1
+
+    def _retry_in_speech(self, label, heard, text):
+        # Quoting a name in a sentence must not turn into a command after
+        # cutting away "don't call / she said / the words ...".
+        if (not heard or any(c.isdigit() for c, _, _ in heard) or
+                re.search(r'不要|没有|不是|不能|别|喊|叫|说|写|读|这几个字', text)):
+            return False
+        want = self.readings[label]
+        if len(heard) < len(want):
+            return False
+        for i in range(1, len(heard) - len(want) + 1):
+            if not self._misses(label, want, heard[i:i + len(want)]):
+                prefix = ''.join(g for g, _, _ in heard[:i])
+                if (prefix not in ('嗯', '啊', '哦', '哎', '诶', label[0], label[:2])
+                        or self._judge(label, text, heard[i:]) != 'match'):
+                    return False
+        # Require the end of the actual name plus an earlier syllable
+        # in order. Greetings, the common 小 and suffixes like 同学
+        # are poor evidence by themselves.
+        end = self._name_end(label)
+        earlier = False
+        for glyph, sound, _ in heard:
+            if earlier and (glyph == label[end] or sound == want[end]):
+                return True
+            if sound in want[:end] or glyph in label[:end]:
+                earlier = True
+        return False
+
     def check(self, av, label, audio, meta, later=None):
         text = av.transcribe(audio, meta)
         heard = self._sounds(text)
         result = self._judge(label, text, heard)
-        if result in ('retry', 'fragment') and later is not None:
-            more, _ = later()
-            if more is not None and len(more) > len(audio):
-                more = self._retry_audio(label, heard, audio, meta, more)
-                text = av.transcribe(more, None)
-                # With no reliable first reading, insist on the actual name.
-                if result == 'fragment' and not ''.join((text or '').split()).startswith(label):
+        if later is None or result not in ('reject', 'retry', 'fragment'):
+            return (label if result == 'match' else ''), 'custom_' + result, text
+
+        extra = result == 'reject'
+        want = self.readings[label]
+        # Retain the existing retry for ambiguous endings, partial names
+        # and repeated calls. Only refocus a misheard interior syllable
+        # when the beginning and end both anchor the phrase.
+        interior = (result == 'retry' and len(heard) >= len(want)
+                    and heard[0][1] == want[0] and heard[len(want) - 1][1] == want[-1]
+                    and not (len(want) == 4 and want[:2] == want[2:]))
+        if interior:
+            end = self._name_end(label)
+            interior = heard[end][1] == want[end] or heard[end][0] == label[end]
+        focus = self._focus(audio, meta) if extra or interior else None
+        if extra and (focus is None or not self._retry_in_speech(label, heard, text)):
+            return '', 'custom_reject', text
+        more, _ = later()
+        if more is not None and len(more) > len(audio):
+            if focus is not None:
+                if not isinstance(more, np.ndarray) or more.ndim != 1 or more.dtype.kind != 'f':
                     return '', 'custom_reject', text
-                result = self.judge(label, text)
+                start, end, quiet = focus
+                more = more[start:end]
+                if quiet:
+                    # Counter a muffled onset; never change the shared command audio.
+                    clip = more.copy()
+                    clip[1:] -= 0.90 * more[:-1]
+                    more = clip
+            else:
+                more = self._retry_audio(label, heard, audio, meta, more)
+            text = av.transcribe(more, None)
+            # A rejected phrase may only be recovered by the literal name.
+            if (extra or result == 'fragment') and not ''.join((text or '').split()).startswith(label):
+                return '', 'custom_reject', text
+            result = self.judge(label, text)
         return (label if result == 'match' else ''), 'custom_' + result, text
 
 

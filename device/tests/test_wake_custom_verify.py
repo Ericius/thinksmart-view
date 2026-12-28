@@ -130,6 +130,109 @@ class ReadingTests(unittest.TestCase):
                 later.assert_not_called()
 
 
+class DistantSpeechTests(unittest.TestCase):
+    meta = ([1.0, 1.2, 1.5, 1.85], 2.5)
+
+    def setUp(self):
+        self.check = wake_verify.CustomMatcher([H_RAW, X_RAW, M_RAW])
+
+    @staticmethod
+    def speech(background=0.004, voice=0.012):
+        more = np.full(46400, background, dtype=np.float32)
+        more[16000:29600] = voice
+        return more
+
+    def test_noun_endings_do_not_eat_continuous_commands(self):
+        for label, noun, command in [
+                ('你好小明', '你好小明星。', '星期几'),
+                ('你好小白', '你好小白云', '云音乐放一首歌'),
+                ('你好小鹿', '你好小路角', '打开相框'),
+                ('你好小雪', '你好小学人', '人在哪里'),
+                ('你好小蓝', '你好小蓝牙', '，牙齿怎么保护')]:
+            m = wake_verify.CustomMatcher([assistant.preview_custom_wake_word(label)['raw']])
+            self.assertEqual(m.judge(label, noun), 'compound', noun)
+            self.assertEqual(m.judge(label, label + command), 'match', command)
+            self.assertEqual(m.judge(label, label + '，' + noun[len(label):]), 'match')
+
+    def test_foreground_retry_keeps_only_the_timed_phrase(self):
+        more = self.speech()
+        before = more.copy()
+        for first in ('啊你好小黑', '你你好小黑', '你好大黑'):
+            av = mock.Mock()
+            av.transcribe.side_effect = [first, H + '开灯']
+            later = mock.Mock(return_value=(more, None))
+            self.assertEqual(self.check.check(av, H, more[:40000], self.meta, later)[0], H)
+            later.assert_called_once_with()
+            self.assertEqual(av.transcribe.call_count, 2)
+            clip, meta = av.transcribe.call_args.args
+            self.assertIsNone(meta)
+            np.testing.assert_array_equal(clip, before[12480:36320])
+        np.testing.assert_array_equal(more, before)
+
+    def test_ambiguous_name_end_or_lost_onset_keeps_normal_retry(self):
+        more = self.speech()
+        for first in ('你好小灰', '梨好小黑开灯', '你好小'):
+            av = mock.Mock()
+            av.transcribe.side_effect = [first, H]
+            self.assertEqual(self.check.check(av, H, more[:40000], self.meta, lambda: (more, None))[0], H)
+            self.assertEqual(len(av.transcribe.call_args.args[0]), len(more))
+
+    def test_suffix_cannot_stand_in_for_the_name(self):
+        more = self.speech()
+        for label, heard in [('小可同学', '小 k 同学'), ('小可同学', '小车同学'),
+                             ('小白助手', '小贝助手'), ('小林管家', '小宁管家')]:
+            m = wake_verify.CustomMatcher([assistant.preview_custom_wake_word(label)['raw']])
+            av = mock.Mock()
+            av.transcribe.side_effect = [heard, label]
+            self.assertEqual(m.check(av, label, more[:40000], self.meta, lambda: (more, None))[0], label)
+            self.assertEqual(len(av.transcribe.call_args.args[0]), len(more), label)
+
+    def test_low_room_noise_only_filters_a_private_copy(self):
+        more = self.speech(background=0.0005)
+        before = more.copy()
+        av = mock.Mock()
+        av.transcribe.side_effect = ['你好大黑', H]
+        self.assertEqual(self.check.check(av, H, more[:40000], self.meta, lambda: (more, None))[0], H)
+        clip = av.transcribe.call_args.args[0]
+        self.assertFalse(np.shares_memory(clip, more))
+        self.assertEqual(clip.dtype, np.float32)
+        self.assertAlmostEqual(float(clip[6000]), 0.0012)
+        np.testing.assert_array_equal(more, before)
+
+    def test_quoting_or_conflicting_speech_cannot_be_cut_into_a_call(self):
+        more = self.speech()
+        for first in ('他说你好小黑', '问你好小黑', '不要喊你好小黑', '啊你好小黑板',
+                      '你3好小黑', '你好天气预报', '对你好小伙我们', '你好小黑板', H + X, M):
+            av, later = mock.Mock(), mock.Mock(return_value=(more, None))
+            av.transcribe.side_effect = [first, H]
+            self.assertFalse(self.check.check(av, H, more[:40000], self.meta, later)[0], first)
+            later.assert_not_called()
+
+    def test_recovery_requires_the_literal_complete_name_and_new_audio(self):
+        more = self.speech()
+        for extra, second in [(None, H), (more[:40000], H), (more, '你好晓黑'), (more, '你好小'),
+                              (more, '你好小黑板'), (more, X), (more, H + M)]:
+            av = mock.Mock()
+            av.transcribe.side_effect = ['啊你好小黑', second]
+            later = mock.Mock(return_value=(extra, None))
+            self.assertFalse(self.check.check(av, H, more[:40000], self.meta, later)[0], second)
+            self.assertEqual(av.transcribe.call_count, 2 if extra is more else 1)
+            later.assert_called_once_with()
+
+    def test_no_new_retry_for_loud_or_unreliable_segments(self):
+        more = self.speech()
+        for audio, meta in [
+                (self.speech(voice=0.05), self.meta), (self.speech(background=0.011), self.meta),
+                (self.speech(voice=0), self.meta), (self.speech(background=np.nan), self.meta),
+                (more, None), (more, ([], 2.5)), (more, ([1, 1.1, 1.2, 1.3], 2.5)),
+                (more, ([1, 1.2, 1.5, 1.85], float('nan'))), (more, ([1, 1.4, 1.2, 1.85], 2.5)),
+                (more, ([1, 1.2, 1.5, 1.85], 1.7)), (more, ([0.1, 0.5, 1.3, 1.7], 2.5))]:
+            av, later = mock.Mock(), mock.Mock()
+            av.transcribe.return_value = '啊你好小黑'
+            self.assertFalse(self.check.check(av, H, audio[:40000], meta, later)[0])
+            later.assert_not_called()
+
+
 class PolicyTests(unittest.TestCase):
     def test_old_preferences_do_not_weaken_builtins_or_enable_custom(self):
         for pref in (False, True, 'muse', 'muse_only', None):
