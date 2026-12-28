@@ -15,13 +15,13 @@ const catalog = () => JSON.parse(execFileSync('python3', ['-B', '-c',
   'import json, thinksmart_themes as t; print(json.dumps(t.build_admin_themes_response({})))'
 ], { cwd: path.join(device, 'system/bin') }));
 
-async function openPage(browser, app, width, handle, framed = false) {
+async function openPage(browser, app, width, handle, framed = false, clock = day('08:26')) {
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 800 },
     hasTouch: true, timezoneId: 'UTC', serviceWorkers: 'block' });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(6000);
-  await page.clock.setFixedTime(day('08:26'));
+  await page.clock.setFixedTime(clock);
   await page.addInitScript(() => {
     window.fieldDraws = 0;
     for (const [ctor, method] of [
@@ -82,7 +82,7 @@ async function checkHome(browser) {
   const writes = [];
   const state = { ok: true, music, home_theme: { active: 'classic' }, alarms: [],
     plugins: { qqmusic: true, photos: true, weather: true }, messages: { recent: [] } };
-  let releaseLyrics, releasePhoto;
+  let releaseLyrics, releasePhoto, upcoming = [];
   const nextFrame = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   const { page, errors } = await openPage(browser, 'home', 1280, async (url, req) => {
     if (url === '/api/home/state') return json(state);
@@ -98,7 +98,7 @@ async function checkHome(browser) {
       await new Promise(resolve => { releasePhoto = resolve; });
       return { path: path.join(device, 'home/web/wx/clear-day.webp') };
     }
-    if (url.includes('calendar')) return json({ month: { days: [] }, today: {} });
+    if (url.includes('calendar')) return json({ month: { days: [] }, today: { coming: upcoming } });
     if (url.includes('weather')) return json({ ok: false });
   });
   const update = async changes => {
@@ -466,10 +466,11 @@ async function checkHome(browser) {
     })), '清单每项一行，右侧时间完整，长标题只在本行省略');
   };
   const originalDates = await page.evaluate(() => upComing);
-  await page.evaluate(() => { upComing = [{ kind: 'off', name: '国庆节', days: 4, date: '2026-10-01' }]; });
+  upcoming = [{ kind: 'off', name: '国庆节', days: 103, date: '2026-10-01' }];
+  await page.evaluate(dates => { upComing = dates; }, upcoming);
   await update({ messages: saved.messages, countdowns: { top: null, active_count: 0, count: 1, today_items: [] } });
   assert.equal(await page.locator('#upNext [data-clock]').count(), 0);
-  assert.match(await page.locator('#upNext').innerText(), /国庆节.*4 天后/s);
+  assert.match(await page.locator('#upNext').innerText(), /国庆节.*103 天后/s);
   await checkPortrait(216);
   const laterMsg = { id: 'later', due: day('09:45').getTime() / 1000, text: '带好水杯', source: 'phone' };
   await update({ messages: { recent: [laterMsg, { ...laterMsg, id: 'later2', text: '记得出发', due: laterMsg.due + 600 }] } });
@@ -494,7 +495,7 @@ async function checkHome(browser) {
   await checkPortrait(216);
   assert.ok(await med.locator('b').evaluate(el => el.scrollWidth <= el.clientWidth), '跨月提醒标题完整');
   assert.match(await med.innerText(), /下次吃药.*睡前.*12月31日 23:55/s);
-  const today = Array.from({ length: 4 }, (_, i) => ({ ...birthday, id: 'today-' + i, days: 0 }));
+  const today = Array.from({ length: 4 }, (_, i) => ({ ...birthday, id: 'today-' + i, days: 0, target_date: '2026-06-20' }));
   await update({ checkins: undefined, countdowns: { count: 4, top: today[0], next: today[1], today_items: today } });
   await checkPortrait(240);
   assert.deepEqual(await page.locator('#upNext [data-cd]').evaluateAll(nodes => nodes.map(n => n.dataset.cd)),
@@ -554,7 +555,9 @@ async function checkHome(browser) {
   assert.equal(await page.evaluate(() => vistaClocks), false);
   // 同一秒到期的闹钟、专注和后台计时一起退场。即使下一次轮询尚未返回也不能留下半张卡。
   const yearEnd = new Date('2026-12-31T23:58:00Z'), midnight = yearEnd.getTime() / 1000 + 120;
+  upcoming = [{ kind: 'off', name: '国庆节', days: 274, date: '2027-10-01' }];
   await page.clock.setFixedTime(yearEnd);
+  await page.evaluate(dates => { upComing = dates; }, upcoming);
   const stop = midnight - 10;
   const early = { at: stop, label: '关灯' };
   const late = { at: midnight + 1800, label: '喝水' };
@@ -595,6 +598,7 @@ async function checkHome(browser) {
   await update({ alarms: [] });
   await update({ messages: saved.messages, checkins: undefined, study: undefined, countdowns: null });
   await checkPortrait(216);
+  upcoming = originalDates;
   await page.evaluate(savedDates => { upComing = savedDates; }, originalDates);
   await update({ timer: { phase: 'paused', total: 120, remaining: 60 } });
   await runRow.waitFor();
@@ -642,12 +646,12 @@ async function checkHome(browser) {
   await update({ messages: saved.messages, timer: saved.timer });
   assert.ok(await nextDates.isVisible(), '结束计时自动恢复倒数日');
   await checkMessageRow();
-  await update({ countdowns: { seq: 2, count: 2, top: { ...birthday, kind: 'countup', days: 800 },
-    today_items: [{ ...birthday, id: 'today', title: '今天的生日', days: 0 }] } });
+  await update({ countdowns: { seq: 2, count: 2, top: { ...birthday, kind: 'countup', days: 800, target_date: '2024-04-11' },
+    today_items: [{ ...birthday, id: 'today', title: '今天的生日', days: 0, target_date: '2026-06-20' }] } });
   await checkMessageRow();
   assert.equal(await nextDates.count(), 1);
   assert.match(await nextDates.innerText(), /今天的生日.*今天.*\+1/s);
-  await update({ countdowns: { ...withCountdown, seq: 3, top: { ...birthday, kind: 'countup', days: 800 } } });
+  await update({ countdowns: { ...withCountdown, seq: 3, top: { ...birthday, kind: 'countup', days: 800, target_date: '2024-04-11' } } });
   assert.match(await nextDates.innerText(), /累计 800 天/);
   await update({ countdowns: withCountdown, plugins: { ...state.plugins, messages: false } });
   assert.equal(await page.locator('#sCdBox').count(), 0);
@@ -770,6 +774,88 @@ async function checkHome(browser) {
   assert.ok(!await page.isVisible('#tsVista'));
   assert.ok(await page.isVisible('#time'));
   assert.deepEqual(writes, [], '取消拖动和切换主题都不应向播放器发送指令');
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
+async function checkVistaWake(browser) {
+  const start = new Date('2026-12-31T23:58:00Z'), ts = start.getTime() / 1000;
+  const old = { id: 'dec', title: '年末聚会', days: 0, target_date: '2026-12-31' };
+  const first = { id: 'jan', title: '迎新年', days: 1, target_date: '2027-01-01' };
+  const morning = { id: 'next', label: '喝水', at: ts + 1800 };
+  const checks = { day: '2026-12-31', total: 1, pending: 1, due_now: 0, next_label: '00:20 晚间用药（睡前）' };
+  const initial = { ok: true, now: ts, home_theme: { active: 'vista' },
+    plugins: { focus: true, sleep: true, messages: true, alarms: true, checkins: true, countdown: true },
+    countdowns: { active_count: 2, top: old, next: first, today_items: [old] }, checkins: checks,
+    alarms: [{ id: 'past', label: '关灯', at: ts + 20 }, morning],
+    messages: { recent: [{ id: 'due', source: 'phone', due: ts + 55, text: '出发' }] },
+    music: { sleep_session: { label: '雨声', remaining: 90, ends_at: ts + 90 }, sleep: { mode: 'time', remaining: 90, total: 10 } },
+    study: { focus: { phase: 'focus', remaining: 55, ends_at: ts + 55, minutes: 5 } } };
+  let state = initial, count = 0, block;
+  const { page, errors } = await openPage(browser, 'home', 1280, async url => {
+    if (url === '/api/home/state') {
+      count++;
+      const reply = state;
+      if (block) await block;
+      return json(reply);
+    }
+    if (url.includes('calendar')) return json({ month: { days: [] }, today: { coming: [
+      { name: '小寒', kind: 'jq', days: 6, date: '2027-01-05' }] } });
+    if (url.includes('weather')) return json({ ok: false });
+  }, true, start);
+  const frame = page.frames().find(f => f.url().startsWith('http://127.0.0.1:8095/'));
+  const signal = data => page.evaluate(msg => document.querySelector('iframe').contentWindow.postMessage(
+    { ts: 'home', ...msg }, 'http://127.0.0.1:8095'), data);
+  const rotate = portrait => page.locator('iframe').evaluate((el, tall) => {
+    el.style.width = tall ? '800px' : '1280px';
+    el.style.height = tall ? '1280px' : '800px';
+  }, portrait);
+  await frame.waitForSelector('#tsVista .vs-ph.in');
+  await rotate(true);
+  await frame.waitForSelector('#upNext.vs-scroll');
+  const rows = frame.locator('#upNext .un-t b');
+  assert.match(await frame.locator('#upNext').innerText(), /年末聚会.*关灯.*倒计时.*睡眠中.*迎新年/s);
+  // 休眠前发出的响应卡住。保持 iframe 可见，仅从设备叠层发送熄屏/唤醒通知。
+  await frame.waitForFunction(() => !pollBusy);
+  let releaseOld, releaseNew;
+  block = new Promise(resolve => { releaseOld = resolve; });
+  const oldReq = page.waitForRequest('**/api/home/state');
+  await frame.evaluate(() => { void poll(); });
+  await oldReq;
+  await signal({ screenBlank: true });
+  await frame.waitForFunction(() => ntBlanked);
+  const before = count;
+  block = new Promise(resolve => { releaseNew = resolve; });
+  state = { ...initial, now: ts + 720, alarms: [morning, { id: 'fresh', label: '新闹钟', at: ts + 800 }],
+    music: {}, study: {}, messages: { recent: [] }, countdowns: { top: { ...first, days: 0 }, active_count: 1 } };
+  await page.clock.setFixedTime(new Date((ts + 720) * 1000));
+  const newReq = page.waitForRequest('**/api/home/state');
+  await signal({ screenWake: true });
+  await frame.waitForFunction(() => document.querySelector('.vs-time').textContent === '00:10');
+  await newReq;
+  assert.deepEqual(await rows.allTextContents(), ['迎新年', '下次吃药', '喝水', '小寒']);
+  assert.match(await frame.locator('#upNext').innerText(), /迎新年.*今天.*00:20.*喝水.*今天 00:28.*小寒.*4 天后/s);
+  assert.equal(await frame.locator('#ab-messages').textContent(), '00:28');
+  assert.ok(!await frame.locator('#ab-focus').isVisible());
+  await rotate(false);
+  await frame.waitForSelector('#vsActivity .vs-event');
+  assert.match(await frame.locator('#vsActivity').innerText(), /迎新年.*今天/s);
+  assert.doesNotMatch(await frame.locator('#side').innerText(), /年末聚会|\+1|关灯|出发|睡眠中/);
+  releaseNew();
+  await frame.waitForFunction(() => $('vsInbox').innerText.includes('新闹钟'));
+  releaseOld();
+  block = null;
+  await rotate(true);
+  await frame.waitForSelector('#upNext.vs-list');
+  assert.equal(count, before + 1);
+  assert.deepEqual(await rows.allTextContents(), ['迎新年', '新闹钟', '下次吃药', '喝水']);
+  await signal({ visible: false, saver: true });
+  await frame.waitForFunction(() => !visible);
+  await page.clock.setFixedTime(new Date('2027-01-01T04:00:00Z'));
+  await signal({ visible: true });
+  await frame.waitForFunction(() => visible);
+  assert.deepEqual(await rows.allTextContents(), ['迎新年', '小寒']);
+  assert.ok(!await frame.locator('#tsVista .vs-list-track').isVisible());
   assert.deepEqual(errors, []);
   await page.close();
 }
@@ -924,6 +1010,7 @@ async function checkStore(browser, width) {
   const browser = await playwright[engine].launch({ executablePath: process.env.BROWSER_PATH });
   try {
     await checkHome(browser);
+    await checkVistaWake(browser);
     await checkSpectrumLayer(browser);
     for (const width of [390, 1440]) await checkStore(browser, width);
     console.log(engine, '五套主题与商店回归通过');

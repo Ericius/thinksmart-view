@@ -3323,12 +3323,12 @@ async function api(path, body) {
   try { const r = await fetch(path, Object.assign(opt, { signal: ctl.signal })); const j = await r.json().catch(() => null); if (!r.ok || !j) throw new Error(j && j.error || '服务暂时不可用'); return j; }
   finally { clearTimeout(t); }
 }
-async function apiCached(path, isCurrent = null, cacheBody = true) {
+async function apiCached(path, isCurrent = null, cacheBody = true, ctl = new AbortController()) {
   const prev = etagCache.get(path);
   const opt = { cache: 'no-store', headers: prev && prev.etag ? { 'If-None-Match': prev.etag } : undefined };
   // Allow a cold weather request to finish geocoding and sequential failover.
   const timeoutMs = path.startsWith('/api/home/weather') ? 22000 : 9000;
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeoutMs);
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(path, Object.assign(opt, { signal: ctl.signal }));
     if (isCurrent && !isCurrent()) return null;
@@ -3440,7 +3440,11 @@ function fillPanel(el, v) {
   const k = calKey(v);
   if (el.dataset.k === k && el.dataset.ok === '1') return;
   el.dataset.k = k; el.dataset.ok = '';
-  fetchMonth(v).then(j => { if (el.dataset.k === k) { el.innerHTML = cellsHtml(j); el.dataset.ok = '1'; } }).catch(() => {});
+  const request = fetchMonth(v);
+  request.then(j => {
+    if (el.dataset.k !== k || calCache.get(k) !== request) return;
+    el.innerHTML = cellsHtml(j); el.dataset.ok = '1';
+  }).catch(() => {});
 }
 function calSet(x, ms) {
   const tr = $('calTrack');
@@ -3602,14 +3606,16 @@ function fitTags(preItems) {
   while (tg.lastElementChild && tg.scrollWidth > tg.clientWidth + 1) tg.lastElementChild.remove();
 }
 window.addEventListener('resize', () => fitTags());
-let calRetryT = 0;
+let calRetryT = 0, calLoadSeq = 0;
 function loadCalendar() {            // start-up and day change: back to this month, refresh "today"
+  const seq = ++calLoadSeq;
   clearTimeout(calRetryT); calRetryT = 0;
   calCache.clear();
   calPanels().forEach(p => { p.dataset.k = ''; p.dataset.ok = ''; });
   if (calAnim) { clearTimeout(calAnim.t); calAnim = null; }
   calView = thisMonth();
   fetchMonth(calView).then(j => {
+    if (seq !== calLoadSeq) return;
     clearTimeout(calRetryT); calRetryT = 0;
     const t = j.today || {};
     $('lunar').innerHTML = esc(t.lunar || '') + (t.year ? `<span class="ly">${t.lunar ? ' · ' : ''}${esc(t.year)}</span>` : '');
@@ -3620,7 +3626,7 @@ function loadCalendar() {            // start-up and day change: back to this mo
     refreshHomeThemes();
     (document.fonts ? document.fonts.ready : Promise.resolve()).then(fitTags);
   }).catch(() => {
-    if (!calRetryT) calRetryT = setTimeout(() => { calRetryT = 0; loadCalendar(); }, 3000);
+    if (seq === calLoadSeq && !calRetryT) calRetryT = setTimeout(() => { calRetryT = 0; loadCalendar(); }, 3000);
   });
   calFillAll(); calTitle(); calLayout();
 }
@@ -4978,7 +4984,7 @@ function applyStudyUi(on) {
 
 /* ---------- state poll ---------- */
 const toggleCls = (el, cls, on) => { if (el && el.classList.contains(cls) !== !!on) el.classList.toggle(cls, !!on); };
-let pollT = 0, pollBusy = false, pollPending = false;
+let pollT = 0, pollBusy = false, pollPending = false, stateRequest = null;
 function nextPollDelay() {
   const tmrOn = !!(st && st.timer && st.timer.phase);
   const ambOn = !!(st && st.music && st.music.ambient);
@@ -4996,16 +5002,18 @@ async function poll() {
     do {
       pollPending = false;
       const seq = stateSeq;
-      const res = await apiCached('/api/home/state', () => seq === stateSeq, false);
+      stateRequest = new AbortController();
+      const res = await apiCached('/api/home/state', () => seq === stateSeq, false, stateRequest);
       if (res && !res.unchanged && res.data && seq === stateSeq) {
         st = res.data; lastStateAt = monoNow(); render();
       }
     } while (pollPending && visible && !document.hidden);
   } catch (e) {} finally {
+    stateRequest = null;
     pollBusy = false;
   }
   if (Math.floor(Date.now() / 60000) !== lastClockMin) tickClock();
-  if (visible && !document.hidden) pollT = setTimeout(poll, nextPollDelay());
+  if (visible && !document.hidden) pollT = setTimeout(poll, pollPending ? 150 : nextPollDelay());
 }
 let ambReqSeq = 0, ambHoldUntil = 0;
 let lastCdSeq = 0, lastLocalCdOpenSeq = null, lastLocalCdCloseSeq = null, lastHomeTutorWake = '', lastMusicOpenSig = '';
@@ -5505,8 +5513,8 @@ function tickSec() {
   let expired = false;
   if (vistaClocks) {
     expired = drawVistaClocks();
-  } else if (st && st.study && st.study.focus && st.study.focus.phase) drawSideFocus();
-  else if (st && st.timer && st.timer.phase) drawSideTimer();
+  } else if (sideSig.startsWith('f:')) drawSideFocus();
+  else if (sideSig.startsWith('t:') || sideSig.startsWith('sw:')) drawSideTimer();
   else if (sleepNow() && sideSig.startsWith('sp:')) drawSideSleep();
   // 交给闹钟服务的倒计时独立于主计时圆环。到期立即让位给下一条提醒。
   const soon = vistaLandscape() && $('vsSoonTime');
@@ -6211,7 +6219,9 @@ function syncBgTimerWake() {
     bgTimerWakeT = 0;
     if (visible) return;
     try {
+      const generation = stateSeq;
       const r = await api('/api/home/state');
+      if (visible || generation !== stateSeq) return;
       if (r && r.timer) {
         st = r; lastStateAt = monoNow();
         if (r.timer.mode !== 'stopwatch' && r.timer.phase === 'done' && r.timer.seq !== lastBgWakeSeq) {
@@ -6225,7 +6235,7 @@ function syncBgTimerWake() {
   }, dueMs);
 }
 function renderTimerUi() {
-  const x = timerNow();
+  const x = homeThemeState.active === 'vista' ? vistaTimer() : timerNow();
   if (!x) return;
   const f = st && st.study && st.study.focus;
   if (!f || !f.phase) {
@@ -6585,7 +6595,8 @@ async function stopFocus() {
 function focusNow() {
   const f = st && st.study && st.study.focus;
   if (!f || !f.phase) return null;
-  const rem = Math.max(0, f.remaining - elapsedSince(lastStateAt));
+  const rem = Math.max(0, homeThemeState.active === 'vista' && f.ends_at > 0
+    ? f.ends_at - Date.now() / 1000 : f.remaining - elapsedSince(lastStateAt));
   const total = (f.phase === 'focus' ? f.minutes : f.break_minutes) * 60 || 1;
   return { f, rem, frac: Math.max(0, Math.min(1, rem / total)) };
 }
@@ -8017,7 +8028,8 @@ function sleepSideMetrics(ss) {
     const isNap = !!(ed && ed.getHours() >= 9);
     return { frac: 1, txt: isNap ? '小憩' : '整夜', lbl: ed ? `${pad(ed.getHours())}:${pad(ed.getMinutes())} 停` : `早上 ${hhmmOf(SP_MORNING)}` };
   }
-  const rem = slBase ? Math.max(0, slBase.rem - elapsedSince(slBase.at)) : Math.max(0, ss.remaining || 0);
+  const rem = homeThemeState.active === 'vista' && ss.ends_at > 0 ? Math.max(0, ss.ends_at - Date.now() / 1000)
+    : slBase ? Math.max(0, slBase.rem - elapsedSince(slBase.at)) : Math.max(0, ss.remaining || 0);
   const total = Math.max(60, ((sl && sl.total) || 45) * 60);
   return { rem, frac: Math.max(0, Math.min(1, rem / total)), txt: fmtMS(rem), lbl: sl && sl.fading ? '正在变小' : '睡眠剩余' };
 }
@@ -8072,8 +8084,8 @@ function renderSideActivity(target, ss, split) {
     }
     return true;
   }
-  const tx = timerNow();
-  if (tx && (!split || focusEnabled())) {
+  const tx = split ? vistaTimer() : timerNow();
+  if (tx) {
     if (tx.isSw) {
       const topLap = Array.isArray(tx.t.laps) && tx.t.laps[0] ? tx.t.laps[0] : null;
       const sig = `sw:${tx.t.phase}:${tx.t.label || ''}:${topLap ? topLap.idx : 0}${badges}`;
@@ -8147,8 +8159,9 @@ function renderSideActivity(target, ss, split) {
 // 只展示有效的倒数日。没有活动时清空整行，留言板就能用满这张卡。
 function renderVistaEvent(target) {
   const info = pluginOn('countdown') && st?.countdowns;
-  const [item] = featuredCountdowns(info);
-  const extra = Number(info?.active_count ?? info?.count) - 1;
+  const { items: dates, expired } = vistaDates(info, new Date());
+  const item = dates.find(x => x.kind !== 'countup' && !x.days) || dates[0];
+  const extra = Math.max(dates.length, (Number(info?.active_count ?? info?.count) || 0) - expired) - 1;
   const sig = item ? JSON.stringify([item.id, item.title, item.kind, item.target_date, item.days, extra]) : 'empty';
   if (sig === sideSig) return;
   sideSig = sig;
@@ -8164,6 +8177,56 @@ function renderVistaEvent(target) {
 // 按设备本地日历计算，不能用 UTC 的日期字符串或固定 24 小时推算跨日。
 function vistaDay(now, offset = 0) {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+}
+// 息屏时保存的“今天”会过期。只投影到桌面，不改动服务端快照或年度重复规则。
+function vistaDayDiff(date, now) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(date || '');
+  if (!m) return null;
+  return Math.round((new Date(+m[1], +m[2] - 1, +m[3]) - vistaDay(now)) / 86400000);
+}
+function vistaDates(info, now) {
+  const seen = new Set(), items = [];
+  let expired = 0;
+  if (!info) return { items, expired };
+  for (const item of [...(info.today_items || []), info.top, info.next]) {
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    const diff = vistaDayDiff(item.target_date, now);
+    const up = item.kind === 'countup';
+    const days = diff == null ? Number(item.days) : up ? -diff : diff;
+    if (!Number.isFinite(days) || (!up && days < 0)) { expired++; continue; }
+    items.push(days === item.days ? item : { ...item, days });
+  }
+  return { items, expired };
+}
+function vistaHolidays(now) {
+  return upComing.map(x => ({ ...x, days: vistaDayDiff(x.date, now) ?? x.days }))
+    .filter(x => x.days >= 0).sort((a, b) => a.days - b.days);
+}
+function vistaTimer() {
+  const x = focusEnabled() && timerNow();
+  if (!x || x.isSw || x.t.phase === 'paused') return x;
+  // 到点的确认卡由计时服务保留 90 秒。长时间息屏后不要再展示旧确认卡。
+  if (x.t.phase === 'done') return st.now > 0 && Date.now() / 1000 - st.now >= 90 ? null : x;
+  return x.rem > 0 ? x : null;
+}
+function vistaSleep() {
+  const ss = sleepEnabled() && sleepNow();
+  if (!ss) return null;
+  if (ss.ends_at > 0) return ss.ends_at > Date.now() / 1000 ? ss : null;
+  return !ss.night && ss.remaining != null && sleepSideMetrics(ss).rem <= 0 ? null : ss;
+}
+function vistaCheckins() {
+  const info = st?.checkins;
+  if (!info?.day) return info;
+  // 和服务端用药日保持一致，午夜后仍可确认昨晚的记录，凌晨四点换日。
+  const now = new Date(), offset = vistaDayDiff(info.day, now);
+  if (offset != null && offset !== (now.getHours() < 4 ? -1 : 0)) return null;
+  if (st.now > 0 && info.next_label?.startsWith('明日 ') &&
+      vistaDay(new Date(st.now * 1000)) < vistaDay(now)) {
+    return { ...info, next_label: info.next_label.replace(/^明日 /, '今日 ') };
+  }
+  return info;
 }
 function vistaFocusActive(f) {
   return f?.phase && (f.ends_at > 0 ? f.ends_at > Date.now() / 1000 : focusNow().rem > 0);
@@ -8195,14 +8258,14 @@ function vistaDoseAt(info, slot, now) {
 function vistaRows() {
   const rows = upItems(), now = new Date();
   const endAt = (end, remaining) => Number(end) || (Number.isFinite(remaining) ? Math.round(now.getTime() / 1000 + remaining) : Infinity);
-  const f = focusEnabled() && st.study?.focus, t = focusEnabled() && st.timer;
-  const ss = sleepEnabled() && sleepNow();
+  const f = focusEnabled() && st.study?.focus, tx = vistaTimer(), t = tx?.t;
+  const ss = vistaSleep();
   if (vistaFocusActive(f)) {
     const title = f.phase === 'break' ? '休息中' : f.break_minutes > 0 ? '专注中' : '倒计时';
     rows.push({ k: 'timer', go: 'run', title, clock: 'focus', at: endAt(f.ends_at, focusNow().rem) });
   } else if (t?.phase) {
     const sw = t.mode === 'stopwatch', label = t.label || (sw ? '正向计时' : '倒计时');
-    const at = sw || t.phase === 'paused' ? Infinity : endAt(t.ends_at, timerNow().rem);
+    const at = sw || t.phase === 'paused' ? Infinity : endAt(t.ends_at, tx.rem);
     rows.push({ k: 'timer', go: 'run', title: t.phase === 'done' ? '计时结束' : label,
       tag: t.phase === 'paused' ? '已暂停' : '', clock: 'timer', at });
   }
@@ -8212,7 +8275,8 @@ function vistaRows() {
       at: endAt(ss.ends_at, m.rem),
       sub: ss.night ? m.lbl : '', clock: ss.night ? '' : 'sleep' });
   }
-  const med = pluginOn('messages') && pluginOn('checkins') && vistaDose(st.checkins);
+  const checks = pluginOn('messages') && pluginOn('checkins') && vistaCheckins();
+  const med = vistaDose(checks);
   if (med) {
     const { title, label, state, slot } = med;
     let text = state === 'ok' ? '今日用药已完成' : title;
@@ -8220,24 +8284,20 @@ function vistaRows() {
       text = /吃药|用药|服药/.test(slot[2]) ? slot[2] : '吃药 · ' + slot[2];
     }
     rows.push({ k: 'checkin', go: 'checkins', title: text, tag: slot?.[3], due: state === 'pend',
-      sub: slot ? slot[1] : state === 'ok' ? (st.checkins.done || 0) + '/' + st.checkins.total : '查看',
-      at: vistaDoseAt(st.checkins, slot, now), hint: title + ' ' + label });
+      sub: slot ? slot[1] : state === 'ok' ? (checks.done || 0) + '/' + checks.total : '查看',
+      at: vistaDoseAt(checks, slot, now), hint: title + ' ' + label });
   }
   // 服务端会把今天的全部事项单独传来，前两项还可能出现在 top 和 next 中。
   const info = pluginOn('countdown') && st.countdowns;
-  const seen = new Set();
-  for (const item of [...(info?.today_items || []), info?.top, info?.next]) {
-    if (!item || seen.has(item.id) || (item.kind !== 'countup' && item.days < 0)) continue;
-    seen.add(item.id);
+  for (const item of vistaDates(info, now).items) {
     const up = item.kind === 'countup';
     rows.push({ k: 'cd', cd: item.id, title: item.title || '倒数日', at: up ? Infinity : vistaDay(now, Number(item.days)) / 1000,
       sub: up ? `累计 ${item.days} 天` : upDays(item.days) });
   }
   // 个人事项可以在卡内滑动。节假日和节气只补足空位，不会把事项挤出列表。
   if (rows.length < 4 && pluginOn('calendar')) {
-    for (const x of upComing.slice().sort((a, b) => a.days - b.days)) {
+    for (const x of vistaHolidays(now)) {
       if (rows.length === 4) break;
-      if (x.days < 0) continue;
       rows.push({ k: x.kind, go: x.date, at: vistaDay(now, Number(x.days)) / 1000,
         title: x.kind === 'off' && x.len > 1 ? `${x.name} ${x.len} 天假` : x.name, sub: upDays(x.days) });
     }
@@ -8351,7 +8411,7 @@ function renderSide() {
   const latest = ms.find(isUnrMsg) || ms.find(m => !(m.due && !m.fired)) || ms.slice().sort((x, y) => x.due - y.due)[0] || null;
   const latestPend = !!(latest && latest.due && !latest.fired);   // 只剩还没到点的提醒：说几点提醒，不是几点设的
   const latestFromPhoneUnread = isUnrMsg(latest);
-  const ss = (vista ? sleepEnabled() : !latestFromPhoneUnread) ? sleepNow() : null;
+  const ss = vista ? vistaSleep() : !latestFromPhoneUnread ? sleepNow() : null;
   if (vistaRow) {
     if (!renderSideActivity($('vsActivity'), ss, true)) renderVistaEvent($('vsActivity'));
   } else if (!vista && renderSideActivity(side, ss, false)) return;
@@ -8370,7 +8430,7 @@ function renderSide() {
   const soon = next ? `<button type="button" class="vs-soon" data-vs-reminder="${next.go}" aria-label="${esc((next.clock ? '倒计时 ' : '') + next.sub + ' ' + next.title)}">
     ${svg(next.clock ? 'timer' : next.go === 'alarms' ? 'alarm' : 'message')}${soonTime}<b>${esc(next.title)}</b>${timed.length > 1 ? `<small>+${timed.length - 1}</small>` : ''}</button>` : '';
   const [topCd, runnerCd] = featuredCountdowns(cdInfo);
-  const chkInfo = (st && st.checkins) || null;
+  const chkInfo = vista ? vistaCheckins() : st.checkins;
   const chkTot = Number(chkInfo && chkInfo.total) || 0;
   const chkPend = Number(chkInfo && chkInfo.pending) || 0;
   const chkDone = Number(chkInfo && chkInfo.done) || 0;
@@ -8920,11 +8980,12 @@ function syncFocusBadge() {
   const vista = homeThemeState.active === 'vista';
   const f = s.focus || {};
   const active = vista ? focusEnabled() && vistaFocusActive(f) : f.phase;
-  const tmr = timerNow();
-  const ssx = sleepNow();
+  const tmr = vista ? vistaTimer() : timerNow();
+  const ssx = vista ? vistaSleep() : sleepNow();
   toggleCls(dockTiles.get('focus'), 'live', !!(active || tmr || ssx || s.enabled));
   if (active) {
-    badge('focus', `${Math.max(1, Math.ceil(f.remaining / 60))}′`, f.phase === 'break');
+    const remaining = vista ? focusNow().rem : f.remaining;
+    badge('focus', `${Math.max(1, Math.ceil(remaining / 60))}′`, f.phase === 'break');
   } else if (tmr) {
     if (tmr.isSw) {
       badge('focus', `+${Math.max(0, Math.floor(tmr.el / 60))}′`, tmr.t.phase === 'paused');
@@ -8933,7 +8994,8 @@ function syncFocusBadge() {
       badge('focus', tDone ? '到点' : `${Math.max(1, Math.ceil(tmr.rem / 60))}′`, tDone || tmr.t.phase === 'paused');
     }
   } else if (ssx) {
-    badge('focus', ssx.night ? '整夜' : `${Math.max(1, Math.ceil((ssx.remaining || 0) / 60))}′`, false);
+    const remaining = vista ? sleepSideMetrics(ssx).rem : ssx.remaining;
+    badge('focus', ssx.night ? '整夜' : `${Math.max(1, Math.ceil((remaining || 0) / 60))}′`, false);
   } else {
     badge('focus', s.enabled ? '陪伴' : '', false);
   }
@@ -8942,7 +9004,7 @@ function syncAlarmMsgBadge(refreshList = true) {
   const unr = pluginOn('messages') ? (Number(st && st.messages && st.messages.unread) || 0) : 0;
   const actAlarms = (pluginOn('alarms') && Array.isArray(st && st.alarms)) ? st.alarms : [];
   const first = homeThemeState.active === 'vista' && actAlarms.length ? vistaNextAlarm(Date.now() / 1000) : actAlarms[0];
-  const chkSum = pluginOn('checkins') ? ((st && st.checkins) || null) : null;
+  const chkSum = pluginOn('checkins') ? (homeThemeState.active === 'vista' ? vistaCheckins() : st?.checkins) : null;
   const chkDueBadge = Number(chkSum && (chkSum.due_now !== undefined ? chkSum.due_now : chkSum.pending)) || 0;
   toggleCls(dockTiles.get('messages'), 'live', unr > 0);
   if (unr > 0) {
@@ -10171,6 +10233,18 @@ function armAmbient() {
   }
 }
 for (const ev of ['pointerdown', 'touchstart', 'keydown']) addEventListener(ev, armAmbient, { capture: true, passive: true });
+// 解除息屏时 iframe 可能一直可见，没有 visibilitychange。先按本机时钟重排，
+// 再合并唤醒和页面恢复触发的本地拉取。休眠前发出的请求不能回写旧状态。
+function refreshVistaOnWake() {
+  if (!visible || document.hidden || homeThemeState.active !== 'vista') return;
+  invalidateStateEtag();
+  tickClock();
+  clearTimeout(pollT);
+  if (pollBusy) {
+    pollPending = true;
+    stateRequest?.abort();
+  } else pollT = setTimeout(poll, 150);
+}
 function setVisible(v, bySaver = false) {
   v = v && !document.hidden;
   if (v === visible) return;
@@ -10181,8 +10255,10 @@ function setVisible(v, bySaver = false) {
   if (!v) hiddenAt = monoNow();
   if (v) {
     syncBgTimerWake();
-    armAmbient(); tickClock(); syncSecTimer(); syncLrcTimer(); syncWeatherTimer();
-    clearTimeout(pollT); pollT = setTimeout(poll, 150);
+    armAmbient();
+    if (homeThemeState.active === 'vista') refreshVistaOnWake();
+    else { tickClock(); clearTimeout(pollT); pollT = setTimeout(poll, 150); }
+    syncSecTimer(); syncLrcTimer(); syncWeatherTimer();
     if (!calPanels().every(p => p.dataset.ok === '1')) calFillAll();
     if (!weatherAt || elapsedSince(weatherAt) > 600) setTimeout(refreshWeather, 200);
     if (wpOpen()) {
@@ -10218,6 +10294,7 @@ window.addEventListener('message', e => {
   if (d.saverTick) saverTick();
   if (d.clockTick) tickClock();
   if (d.screenBlank) { ntBlanked = true; ntDisarm(); }
+  if (d.screenWake && d.visible === undefined) refreshVistaOnWake();
   if (d.screenWake) ntOnScreenWake();
   if (d.theme === 'light' || d.theme === 'dark') applyTheme(d.theme);
   if (typeof d.notice === 'boolean') document.documentElement.classList.toggle('ts-notice-on', d.notice);   // 顶部提醒胶囊在不在（home_overlay.js 发来）

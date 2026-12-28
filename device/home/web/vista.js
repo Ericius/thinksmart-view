@@ -243,7 +243,14 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
       if (pluginOn('messages')) {
         for (const m of st.messages?.recent || []) if (m && !m.fired) consider(m.due);
       }
-      if (focusEnabled()) consider(st.study?.focus?.ends_at);
+      if (focusEnabled()) {
+        const f = st.study?.focus;
+        if (f?.phase) consider(f.ends_at);
+        const timer = vistaTimer();
+        if (timer && !timer.isSw && timer.t.phase === 'running') consider(now / 1000 + timer.rem);
+        if (timer && timer.t.phase === 'done' && st.now > 0) consider(st.now + 90);
+      }
+      if (sleepEnabled()) consider(sleepNow()?.ends_at);
     }
     if (next - now > 61000) next = 0;
     if (next === dueAt) return;
@@ -302,7 +309,7 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
       setText(one('.vs-cal .vs-n'), String(now.getDate()));
       setText(one('.vs-cal .vs-w'), `${now.getMonth() + 1}月，${WEEK[now.getDay()]}`);
       setText(one('.vs-cal .vs-l'), moon);
-      const next = (upComing || []).filter(x => x.kind === 'off' || x.kind === 'jq').sort((p, q) => p.days - q.days).slice(0, 2);
+      const next = vistaHolidays(now).filter(x => x.kind === 'off' || x.kind === 'jq').slice(0, 2);
       setText(one('.vs-cal .vs-c'), next.map(x => `${x.days <= 0 ? '今天' : x.days === 1 ? '明天' : `再过 ${x.days} 天`}${x.kind === 'off' ? `放${x.name.replace(/节$/, '')}假` : x.name}`).join('\n'));
     }
   }
