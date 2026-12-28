@@ -227,6 +227,7 @@ class ConnectionTests(unittest.TestCase):
             self.assertEqual(self.path.stat().st_mode & 0o777, mode)
         for msg, paired in (
                 ('not paired; run `musegadget pair` first', False), ('connecting to %s', True),
+                ('pairing removed or replaced; ending the session', False),
                 ('pairing removed; stopping', False), ('registered with the Muse', True),
                 ('pairing revoked; waiting', False)):
             self.emit(msg, 'private-id')
@@ -243,6 +244,30 @@ class ConnectionTests(unittest.TestCase):
         self.assertIs(runner.saved_pairing(sdk({'node': 1}, 'expired')), False)
         self.assertIs(runner.saved_pairing(sdk(None)), False)
         self.assertIsNone(runner.saved_pairing(SimpleNamespace()))
+
+    def test_status_mark_cost_only_when_present(self):
+        with patch.object(ctl, '_run_cmd') as invoke:
+            self.assertTrue(ctl._pairing_mark_allows(self.path.parent))
+            invoke.assert_not_called()
+            (self.path.parent / 'rejected.json').write_text('{}')
+            invoke.return_value.returncode = 1
+            self.assertFalse(ctl._pairing_mark_allows(self.path.parent))
+            invoke.return_value.returncode = 0
+            self.assertTrue(ctl._pairing_mark_allows(self.path.parent))
+
+    def test_sdk_rejection_mark_wins_over_saved_record(self):
+        config = SimpleNamespace(VALID='valid', PAIRING_FILE='pairing.json',
+                                 load_json=lambda _: {'node': 1}, pairing_owner=lambda rec: 'previous',
+                                 pairing_problem=lambda _: None)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'owner'
+            with patch.object(runner.rooms, 'OWNER', path), patch.object(
+                    runner.rooms, 'fingerprint', return_value='local-key'):
+                for state in ('valid', 'rejected', 'unclear', 'invalid', 'gone'):
+                    config.pairing_state = lambda: (state, {'node': 1})
+                    self.assertEqual(runner.saved_pairing(config), state == 'valid')
+                    runner.rooms.publish_owner(config, None)
+                    self.assertEqual(bool(path.read_text().strip()), state == 'valid')
 
     def test_bounded_private_output_and_bad_file_fallback(self):
         for _ in range(20):

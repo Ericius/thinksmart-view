@@ -845,8 +845,26 @@ def _connection_status(paired: bool, active: bool, connected: bool) -> dict:
             "retry_in": max(0, retry_at - int(time.time())) if not connected else 0}
 
 
+def _pairing_mark_allows(sd: Path) -> bool:
+    """Use the installed SDK for a pending revocation, without loading it on normal probes."""
+    mark = sd / "rejected.json"
+    try:
+        mark.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    if mark.is_symlink() or not mark.is_file():
+        return False
+    check = ("from pathlib import Path; import sys; from musegadget import config; "
+             "sys.exit(config.pairing_state(Path(sys.argv[1]))[0] != config.VALID)")
+    return _run_cmd([str(_venv_python()), "-IB", "-c", check, str(sd)], timeout=2).returncode == 0
+
+
 def cmd_status(brief: bool = False) -> dict:
     paired, ble_name, node_id = _read_pairing_summary()
+    if paired:
+        paired = _pairing_mark_allows(_state_dir())
     svc_active, svc_state = _service_state()
     sock_ready, connected, muse_name, sock_err = _probe_socket() if svc_active else (os.path.exists(_sock_path()), False, "", "")
     if brief:

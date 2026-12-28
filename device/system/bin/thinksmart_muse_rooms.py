@@ -60,10 +60,20 @@ def _atomic(path, data, gid=None):
                 pass
 
 
+def active_pairing(config):
+    """Consult the SDK's revocation mark even if cleanup left pairing.json on disk."""
+    if callable(getattr(config, 'pairing_state', None)):
+        state, pairing = config.pairing_state()
+        return pairing if state == config.VALID else None
+    # Support SDKs predating pairing_state.
+    return config.load_json(config.PAIRING_FILE)
+
+
 def publish_owner(config, gid):
     """Called only by the privileged launcher. No tokens leave the daemon."""
     try:
-        key = fingerprint(config.pairing_owner(config.load_json(config.PAIRING_FILE)))
+        pairing = active_pairing(config)
+        key = fingerprint(config.pairing_owner(pairing)) if pairing else ''
     except Exception:
         key = ''
     _atomic(OWNER, key, gid)
@@ -111,6 +121,10 @@ class Route:
     @property
     def scope(self):
         return hashlib.sha256((self.owner + '/' + (self.target or 'main')).encode()).hexdigest()[:32]
+
+    def matches_ui(self, revision, draft_key):
+        # Two newly paired accounts can both have the initial revision.
+        return revision == self.revision and (draft_key in (None, '') or draft_key == self.scope)
 
     def public(self, default='本机'):
         return dict(mode='blocked' if self.problem else 'device' if self.enabled else 'main',
@@ -312,39 +326,47 @@ def _report_file(route):
     return STATE.with_name('reports-' + route.delivery_scope('report') + '.json')
 
 
+@lru_cache(maxsize=4)
+def _report_rows(path, scope, signature):
+    """Cache validated, bounded excerpts only until the next atomic file change."""
+    doc = json.loads(path.read_bytes())
+    if not isinstance(doc, dict) or doc.get('scope') != scope or not isinstance(doc.get('items'), list):
+        raise ValueError('unrecognized report cache')
+    rows = [item for item in doc['items'][-_REPORT_LIMIT:] if isinstance(item, dict)
+            and type(item.get('at')) is int and isinstance(item.get('text'), str)
+            and 0 < len(item['text']) <= 360 and isinstance(item.get('category'), str)
+            and isinstance(item.get('ref'), str)]
+    # Clearing local excerpts keeps a valid acknowledgement for this report room.
+    if doc['items'] and not rows:
+        raise ValueError('invalid report receipts')
+    return rows
+
+
+def _read_reports(route):
+    path = _report_file(route)
+    st = path.lstat()
+    if not (stat.S_ISREG(st.st_mode) and 0 < st.st_size <= 65536 and not st.st_mode & 0o077):
+        raise ValueError('unsafe report cache')
+    sig = st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+    return _report_rows(path, route.delivery_scope('report'), sig)
+
+
 def report_state(route):
     if not route.verified or route.problem:
         return ''
     try:
-        st = _report_file(route).lstat()
-        return 'ready' if _private_cache(st) else 'unknown'
+        _read_reports(route)
+        return 'ready'
     except FileNotFoundError:
         return 'waiting'
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return 'unknown'
 
 
-def _private_cache(st):
-    return stat.S_ISREG(st.st_mode) and 0 < st.st_size <= 65536 and not st.st_mode & 0o077
-
-
 def _recent(route, now):
-    path = _report_file(route)
     try:
-        st = path.lstat()
-        if not _private_cache(st):
-            return []
-        doc = json.loads(path.read_bytes())
-        if not isinstance(doc, dict) or doc.get('scope') != route.delivery_scope('report'):
-            return []
-        rows = doc.get('items')
-        if not isinstance(rows, list):
-            return []
-        return [item for item in rows[-_REPORT_LIMIT:] if isinstance(item, dict)
-                and type(item.get('at')) is int and 0 <= now - item['at'] <= _REPORT_AGE
-                and isinstance(item.get('text'), str) and 0 < len(item['text']) <= 360
-                and isinstance(item.get('category'), str) and isinstance(item.get('ref'), str)]
-    except (FileNotFoundError, ValueError, RecursionError):
+        return [item for item in _read_reports(route) if 0 <= now - item['at'] <= _REPORT_AGE]
+    except (OSError, ValueError, RecursionError):
         return []
 
 
@@ -366,17 +388,22 @@ def recall_request(question):
     s = re.sub(r'[\s，。！？、,.?!]+', '', question)
     if _EXCLUDE.search(s) or not _RECALL.search(s):
         return None
-    morning = re.search(r'晨报|早报|早间简报|今早|早上', s)
-    evening = re.search(r'晚报|晚间简报|昨晚|今晚|晚上', s)
-    if (morning and evening) or (re.search(r'今[天日早晚]', s) and re.search(r'昨[天日早晚]', s)):
+    morning = re.search(r'晨报|早报|早间简报', s)
+    evening = re.search(r'晚报|晚间简报', s)
+    am, pm = re.search(r'今早|昨早|早上', s), re.search(r'昨晚|今晚|晚上', s)
+    if ((morning or am) and (evening or pm)) or (re.search(r'今[天日早晚]', s) and re.search(r'昨[天日早晚]', s)):
         return None
+    # A time qualifier on a specific alert/task is not an edition of the daily digest.
     slot = ('morning' if morning else 'evening' if evening else 'monitor' if '告警' in s or '监控' in s
-            else 'family_task' if '任务进度' in s else 'digest' if '简报' in s else 'latest')
+            else 'family_task' if '任务进度' in s else 'morning' if am else 'evening' if pm
+            else 'digest' if '简报' in s else 'latest')
     day = 1 if re.search(r'昨[天晚日早]', s) else 0 if re.search(r'今[天日早晚]', s) else None
+    if slot in ('monitor', 'family_task') and (am or pm):
+        return slot, day, 'am' if am else 'pm'
     return slot, day
 
 
-def lookup_report(slot, day=None):
+def lookup_report(slot, day=None, period=None):
     """Select by kind and local calendar day. Never guess using a different edition."""
     import thinksmart_tz as tz
     import thinksmart_muse_policy as policy
@@ -401,6 +428,8 @@ def lookup_report(slot, day=None):
                 continue
             dt = tz.local_dt(row['at'])
             if day is not None and (tz.local_dt(now).date() - dt.date()).days != day:
+                continue
+            if (period == 'am' and dt.hour >= 12) or (period == 'pm' and dt.hour < 18):
                 continue
             if monitor and not policy.is_allowed('monitor_read'):
                 return None

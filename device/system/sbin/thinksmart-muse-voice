@@ -93,7 +93,40 @@ def _default_mic_threshold() -> int:
     return DEFAULT_MIC_THRESHOLD
 
 
-def _load_vm_lease(cache_path: Path, expected_owner: object) -> dict | None:
+def _select_voice_vm(service, muse_api, vms, pairing):
+    """Use the same destination as the SDK daemon, including URL-derived IDs."""
+    vm = service.select_vm(vms, preferred_vm_id=pairing.get("preferred_vm_id"))
+    vm_id = muse_api.vm_session_id(vm) if isinstance(vm, dict) else ""
+    token = vm.get("vm_auth_token") if vm_id else None
+    if not isinstance(token, str) or not token.strip():
+        raise ConnectionError("No VM lease available")
+    return vm_id, token
+
+
+def _refresh_pairing(config, service, muse_api, pairing, node_id, api_root):
+    """Rotate and persist in one worker even when a call is cancelled during refresh."""
+    owner = config.pairing_owner(pairing)
+    if callable(getattr(service, "rotate_tokens", None)):
+        # Recent SDKs own the journal and the atomic check-and-save operation.
+        service.rotate_tokens(pairing, node_id, api_root, config.sdk_token())
+    else:
+        tokens, _ = muse_api.refresh_device_token(
+            pairing["refresh_token"], node_id, api_root, config.sdk_token())
+        if tokens and tokens.get("access_token"):
+            with config.owner_lock():
+                if rooms.active_pairing(config) == pairing:
+                    config.save_json(config.PAIRING_FILE, {
+                        **pairing, "access_token": tokens["access_token"],
+                        "refresh_token": tokens.get("refresh_token") or pairing["refresh_token"],
+                        "access_token_saved_at": int(time.time()), "pairing_id": owner,
+                    })
+    latest = rooms.active_pairing(config)
+    if not latest or not owner or config.pairing_owner(latest) != owner:
+        raise ConnectionError("Not paired")
+    return latest if latest.get("access_token") and latest != pairing else None
+
+
+def _load_vm_lease(cache_path: Path, expected_owner: object, preferred_vm_id=None) -> dict | None:
     try:
         if cache_path.parent.is_symlink() or cache_path.is_symlink():
             return None
@@ -106,15 +139,16 @@ def _load_vm_lease(cache_path: Path, expected_owner: object) -> dict | None:
             raise
         if not isinstance(data, dict):
             return None
-        if data.get("owner") != expected_owner:
+        if (not expected_owner or data.get("owner") != expected_owner
+                or data.get("preferred_vm_id") != preferred_vm_id):
             return None
         saved_at = float(data.get("saved_at") or 0.0)
         age = time.time() - saved_at
-        if age < 0 or age > VM_LEASE_TTL_S:
+        if not 0 <= age <= VM_LEASE_TTL_S:
             return None
-        vm_id = str(data.get("vm_id") or "").strip()
-        vm_tok = str(data.get("vm_auth_token") or "").strip()
-        if not vm_id or not vm_tok:
+        if not all(isinstance(data.get(k), str) and data[k].strip() for k in ("vm_id", "vm_auth_token")):
+            return None
+        if preferred_vm_id and preferred_vm_id != data["vm_id"]:
             return None
         return data
     except (OSError, ValueError, TypeError):
@@ -692,7 +726,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
 
     try:
         tls.client_context()
-        pairing = config.load_json(config.PAIRING_FILE)
+        pairing = rooms.active_pairing(config)
         if not pairing or not pairing.get("access_token"):
             raise ConnectionError("Not paired")
         ident = identity.load_or_create()
@@ -710,7 +744,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
         async def _resolve_vm(force_fresh: bool) -> tuple[str, str, str, bool]:
             nonlocal pairing
             if not force_fresh and cache_enabled:
-                cached = _load_vm_lease(cache_path, owner)
+                cached = _load_vm_lease(cache_path, owner, pairing.get("preferred_vm_id"))
                 if cached is not None:
                     nh_c = str(cached.get("noise_host") or server_hosts.noise_host(pairing.get("noise_host")))
                     return str(cached["vm_id"]), str(cached["vm_auth_token"]), nh_c, True
@@ -721,32 +755,12 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 muse_api.FETCH_TIMEOUT_S,
             )
             if vm_status == 401 and pairing.get("refresh_token"):
-                sdk_tok = config.sdk_token()
-                tokens, _ref_status = await asyncio.wait_for(
-                    asyncio.to_thread(
-                        muse_api.refresh_device_token,
-                        pairing["refresh_token"],
-                        ident.node_id,
-                        api_root,
-                        sdk_tok,
-                    ),
+                refreshed = await asyncio.wait_for(
+                    asyncio.to_thread(_refresh_pairing, config, service, muse_api, pairing, ident.node_id, api_root),
                     timeout=muse_api.FETCH_TIMEOUT_S,
                 )
-                if tokens and tokens.get("access_token"):
-                    rotated = {
-                        **pairing,
-                        "access_token": tokens["access_token"],
-                        "refresh_token": tokens.get("refresh_token") or pairing["refresh_token"],
-                        "access_token_saved_at": int(time.time()),
-                        "pairing_id": owner,
-                    }
-                    with config.owner_lock():
-                        latest = config.load_json(config.PAIRING_FILE)
-                        if latest == pairing:
-                            config.save_json(config.PAIRING_FILE, rotated)
-                            pairing = rotated
-                        elif latest and latest.get("access_token"):
-                            pairing = latest
+                if refreshed:
+                    pairing = refreshed
                     api_root = muse_api.api_root(pairing.get("api_url_v2", ""))
                     vms, vm_status = await asyncio.wait_for(
                         asyncio.to_thread(muse_api.fetch_vms_with_status, pairing["access_token"], api_root),
@@ -756,14 +770,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
             if vm_status != 200 or not isinstance(vms, list) or not vms:
                 raise ConnectionError(f"VM lookup failed (HTTP {vm_status})")
 
-            vm = service.select_vm(vms, preferred_vm_id=pairing.get("vm_id"))
-            if not isinstance(vm, dict) or not vm.get("vm_auth_token"):
-                vm = next((v for v in vms if isinstance(v, dict) and v.get("vm_auth_token")), None)
-            if not isinstance(vm, dict) or not vm.get("vm_auth_token"):
-                raise ConnectionError("No VM lease available")
-
-            vm_id = muse_api.vm_session_id(vm)
-            vm_tok = str(vm["vm_auth_token"])
+            vm_id, vm_tok = _select_voice_vm(service, muse_api, vms, pairing)
             nh = server_hosts.noise_host(pairing.get("noise_host"))
             if cache_enabled:
                 _save_vm_lease(
@@ -772,6 +779,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                         "owner": owner,
                         "saved_at": time.time(),
                         "vm_id": vm_id,
+                        "preferred_vm_id": pairing.get("preferred_vm_id"),
                         "vm_auth_token": vm_tok,
                         "noise_host": nh,
                     },
@@ -867,6 +875,8 @@ async def _run_worker(args: argparse.Namespace) -> int:
                     terminal_sent = True
                     return 0
                 vm_id, vm_tok, noise_host, _from_cache = await resolve_task
+                if not config.pairing_is(owner):
+                    raise ConnectionError("Not paired")
                 session = LinkSession(
                     noise_host=noise_host,
                     vm_id=vm_id,

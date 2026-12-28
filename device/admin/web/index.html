@@ -13224,9 +13224,10 @@ function renderAdminRoom(j) {
   $('museRoomCurrent').textContent = r.problem ? '请检查配对' : r.mode === 'device' ? '专属 · ' + r.name : '主会话';
   place.textContent = r.problem ? '请检查配对' : r.mode === 'device' ? '本机专属' : '主会话';
   if (!syncAdminRoom) syncAdminRoom = window.mountMuseRoom($('museRoomForm'), async body => {
+    const mounted = syncAdminRoom;
     try {
       const out = await api('api/muse/room', {method:'POST',json:body,timeout:19000});
-      if (_museData) {
+      if (_museData && mounted === syncAdminRoom) {
         ++_museSeq;
         if (_museData.room?.revision !== out.room.revision) {
           _museData.inbox = _museInboxItems = [];
@@ -13237,7 +13238,7 @@ function renderAdminRoom(j) {
         renderMuseInbox();
       }
       return out;
-    } finally { void loadMuse(true); }
+    } finally { if (mounted === syncAdminRoom) void loadMuse(true); }
   });
   syncAdminRoom(j);
 }
@@ -14490,7 +14491,8 @@ $('btnMuseProactiveTest')?.addEventListener('click', async e => {
   setTestMsg('resMuseProTest', '正在发…', '');
   try {
     const j = await api('api/muse/proactive/test', { method: 'POST', json: {}, timeout: 15000,
-      headers: { 'X-TS-Room-Revision': _museData?.room?.revision || 'initial' } });
+      headers: { 'X-TS-Room-Revision': _museData?.room?.revision || 'initial',
+                 'X-TS-Room-Key': _museData?.room?.draft_key || '' } });
     setTestMsg('resMuseProTest', '✓ ' + (j.note || '已发送'), 'ok');
     loadMuse(true);
   } catch (err) {
@@ -14680,7 +14682,7 @@ $('btnMuseInboxClear')?.addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/muse/inbox/clear', { method: 'POST', json: {}, timeout: 10000,
-      headers: { 'X-TS-Room-Revision': room?.revision || 'initial' } });
+      headers: { 'X-TS-Room-Revision': room?.revision || 'initial', 'X-TS-Room-Key': room?.draft_key || '' } });
     ++_museSeq;
     renderMuse(j, true);
     toast(j.note || '已清空记录');

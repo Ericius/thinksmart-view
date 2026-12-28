@@ -924,7 +924,7 @@ async def change_room(client, body):
     """The only writer for selection. Do not hold the call lock over a cloud operation."""
     if not plugins.is_plugin_enabled('muse'):
         return 409, {'ok': False, 'error': 'Muse 插件未开启'}
-    if (not isinstance(body, dict) or set(body) - {'action', 'revision', 'name'}
+    if (not isinstance(body, dict) or set(body) - {'action', 'revision', 'name', 'draft_key'}
             or body.get('action') not in ('create', 'check', 'retry', 'device', 'main', 'rename', 'reset')
             or not rooms.valid_name(body.get('name', ''))):
         return 400, {'ok': False, 'error': '请检查操作和本机名称（最多 24 个字）'}
@@ -939,7 +939,7 @@ async def change_room(client, body):
         r = rooms.load()
         action = body['action']
         name = body.get('name', r.name).strip()
-        if body.get('revision') != r.revision:
+        if not r.matches_ui(body.get('revision'), body.get('draft_key')):
             return 409, {'ok': False, 'error': rooms.CHANGED}
         if not r.owner:
             return 503, {'ok': False, 'error': '请先连接并配对 Muse，再设置对话位置'}
@@ -947,6 +947,8 @@ async def change_room(client, body):
             r = await asyncio.to_thread(rooms.save, r, reset=True)
         elif r.problem:
             return 409, {'ok': False, 'error': rooms.BLOCKED}
+        elif action == 'reset' or (action == 'rename' and not r.verified):
+            return 409, {'ok': False, 'error': rooms.CHANGED}
         elif action == 'rename':
             r = await asyncio.to_thread(rooms.save, r, name=name)
         elif action in ('main', 'device'):
@@ -954,7 +956,8 @@ async def change_room(client, body):
                 return 409, {'ok': False, 'error': '专属会话尚未验证'}
             r = await asyncio.to_thread(rooms.save, r, enabled=action == 'device', name=name)
         else:
-            if r.verified or (action == 'create') == bool(r.candidate):
+            if (action not in ('create', 'check', 'retry') or r.verified
+                    or (action == 'create') == bool(r.candidate)):
                 return 409, {'ok': False, 'error': rooms.CHANGED}
             if action == 'create':
                 r = await asyncio.to_thread(rooms.save, r, name=name, candidate=str(uuid.uuid4()))
@@ -982,13 +985,18 @@ async def change_room(client, body):
 
 def _delivery(fn):
     @functools.wraps(fn)
-    async def run(*args, **kwargs):
+    async def run(client, *args, **kwargs):
         with rooms.pin() as route:
             if route.problem or not rooms.live():
-                return 409, {'ok': False, 'error': rooms.BLOCKED, 'disabled': True}
-            result = await fn(*args, **kwargs)
+                return 409, {'ok': False, 'error': rooms.BLOCKED, 'disabled': True, 'feature_disabled': 'room'}
+            if getattr(client, '_muse_room_busy', False):
+                return 409, {'ok': False, 'error': '正在切换对话位置，请稍后再试'}
+            result = await fn(client, *args, **kwargs)
             if not rooms.live():
-                return 409, {'ok': False, 'error': rooms.CHANGED, 'disabled': True}
+                # Hide the old reply without turning a possible delivery into a retry.
+                sent = result[0] == 200 or bool(result[1].get('uncertain'))
+                return 409, {'ok': False, 'error': rooms.CHANGED, 'disabled': True,
+                             'feature_disabled': 'room', 'uncertain': sent}
             return result
     return run
 

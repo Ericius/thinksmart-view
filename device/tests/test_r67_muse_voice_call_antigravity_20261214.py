@@ -130,6 +130,37 @@ class StaticSyntaxAndPolicyTests(unittest.TestCase):
             self.assertFalse(vm._voice_gate_denied(exc))
             self.assertIn(expected, vm._friendly_error(exc))
 
+    def test_worker_uses_sdk_preference_and_never_borrows_another_lease(self):
+        vm = _load_mod('thinksmart_muse_voice_r67', SYS_SBIN / 'thinksmart-muse-voice')
+        default = dict(vm_id='a', vm_auth_token='token-a')
+        chosen = dict(vm_id='b', vm_auth_token='token-b')
+        service = types.SimpleNamespace(select_vm=mock.Mock(return_value=chosen))
+        api = types.SimpleNamespace(vm_session_id=lambda v: v.get('vm_id'))
+        pairing = dict(vm_id='a', preferred_vm_id='b')
+        self.assertEqual(vm._select_voice_vm(service, api, [default, chosen], pairing), ('b', 'token-b'))
+        service.select_vm.assert_called_once_with([default, chosen], preferred_vm_id='b')
+        for key in ('vm_auth_token', 'vm_id'):
+            with mock.patch.dict(chosen, {key: ''}):
+                with self.assertRaises(ConnectionError):
+                    vm._select_voice_vm(service, api, [default, chosen], pairing)
+
+    def test_refresh_never_adopts_replacement_pairing(self):
+        vm = _load_mod('thinksmart_muse_voice_r67', SYS_SBIN / 'thinksmart-muse-voice')
+        original = dict(pairing_id='a', access_token='old', refresh_token='r')
+        rotated = dict(original, access_token='new')
+        config = mock.Mock(VALID='valid', pairing_owner=lambda x: x['pairing_id'])
+        service, api = mock.Mock(), mock.Mock()
+        def refresh():
+            return vm._refresh_pairing(config, service, api, original, 'node', 'root')
+        config.pairing_state.return_value = ('valid', rotated)
+        self.assertEqual(refresh(), rotated)
+        for state, record in [('valid', dict(rotated, pairing_id='b')), ('rejected', original), ('gone', None)]:
+            config.pairing_state.return_value = (state, record)
+            with self.assertRaises(ConnectionError):
+                refresh()
+        api.refresh_device_token.assert_not_called()
+        config.save_json.assert_not_called()
+
     def test_worker_lease_cache_and_friendly_errors(self):
         vm = _load_mod('thinksmart_muse_voice_r67', SYS_SBIN / 'thinksmart-muse-voice')
         self.assertIn('刚关闭或正忙', vm._friendly_error(RuntimeError('request refused: HTTP 400')))
@@ -144,6 +175,13 @@ class StaticSyntaxAndPolicyTests(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(lp.stat().st_mode), 0o600)
             self.assertIsNotNone(vm._load_vm_lease(lp, 'own1'))
             self.assertIsNone(vm._load_vm_lease(lp, 'other'))
+            self.assertIsNone(vm._load_vm_lease(lp, 'own1', 'vm2'))
+            data = dict(owner='own1', vm_id='vm1', vm_auth_token='tok1', preferred_vm_id='vm1')
+            vm._save_vm_lease(lp, dict(data, saved_at=_t.time()))
+            self.assertIsNotNone(vm._load_vm_lease(lp, 'own1', 'vm1'))
+            self.assertIsNone(vm._load_vm_lease(lp, 'own1'))
+            vm._save_vm_lease(lp, dict(data, saved_at='nan'))
+            self.assertIsNone(vm._load_vm_lease(lp, 'own1', 'vm1'))
             vm._clear_vm_lease(lp)
             self.assertFalse(lp.exists())
 

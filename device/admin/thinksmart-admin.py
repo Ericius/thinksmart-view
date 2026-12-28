@@ -12533,7 +12533,7 @@ async def _admin_muse_snapshot(self, ctl_snap: dict | None = None) -> dict:
                     if isinstance(cj, dict):
                         if isinstance(cj.get('room'), dict):
                             room_view = cj['room']
-                            if room_view.get('revision') != room.revision:
+                            if not room.matches_ui(room_view.get('revision'), room_view.get('draft_key')):
                                 inbox = []
                         if isinstance(cj.get('night_dnd'), dict):
                             dnd_state = cj['night_dnd']
@@ -12725,7 +12725,8 @@ async def _admin_muse_config(self, request):
 async def _admin_muse_inbox_clear(self, request):
     _require_muse_plugin()
     with _rooms.pin() as route:
-        if route.problem or request.headers.get('X-TS-Room-Revision', 'initial') != route.revision:
+        if route.problem or not route.matches_ui(request.headers.get('X-TS-Room-Revision', 'initial'),
+                                                   request.headers.get('X-TS-Room-Key')):
             raise ApiError(_rooms.CHANGED, 409)
         await asyncio.to_thread(_clear_muse_inbox)
     snap = await self._muse_snapshot()
@@ -12818,7 +12819,8 @@ async def _admin_muse_proactive_test(self, request):
             CLIENT_API + '/api/muse/quick-relay',
             json={'text': txt, 'report_test': True},
             headers={'Origin': CLIENT_API, 'X-TS-Internal': '1',
-                     'X-TS-Room-Revision': request.headers.get('X-TS-Room-Revision', 'initial')},
+                     'X-TS-Room-Revision': request.headers.get('X-TS-Room-Revision', 'initial'),
+                     'X-TS-Room-Key': request.headers.get('X-TS-Room-Key', '')},
             timeout=aiohttp.ClientTimeout(total=12.0),
         ) as resp:
             j = await resp.json(content_type=None)

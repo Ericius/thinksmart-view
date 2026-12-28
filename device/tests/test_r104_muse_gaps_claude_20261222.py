@@ -379,7 +379,8 @@ class Reports(unittest.IsolatedAsyncioTestCase):
         self.answer = (503, {'ok': False})
         rep = self.reporter(enabled=True)
         self.assertFalse(await rep.notify_missed_alarm([{'id': 1, 'label': '出门', 'when': '07:20'}], time.time()))
-        rep = self.reporter()                   # 期间客户端重启过
+        rep = self.reporter(enabled=True)       # 重启后主动汇报仍开启
+        rep.run_once = mock.AsyncMock()  # Only the reconnect queue is under test.
         self.answer = (200, {'ok': True})
         self.said.clear()
         await rep.poll_once()

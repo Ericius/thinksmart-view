@@ -81,10 +81,14 @@ class ConnectionEvents(logging.Handler):
             self.publish()
             return
         paired = (False if msg.startswith(("not paired;", "pairing removed;", "pairing revoked;",
+                                           "pairing removed or replaced;", "couldn't read the pairing or its removal mark;",
                                            "%s Run `musegadget pair --force`"))
                   else True if msg.startswith("connecting to ") else None)
         if paired is not None:
             self.refresh_owner()
+            if not paired:
+                self.denied = ""
+                snap.update(wake="", retry_at=0)
             if snap["paired"] is not paired:
                 snap["paired"] = paired
                 self.publish()
@@ -140,7 +144,7 @@ class ConnectionEvents(logging.Handler):
 def saved_pairing(config) -> bool | None:
     """Whether a usable pairing is saved. None with an SDK that keeps it elsewhere: its log will tell."""
     try:
-        pairing = config.load_json(config.PAIRING_FILE)
+        pairing = rooms.active_pairing(config)
         return bool(pairing) and config.pairing_problem(pairing) is None
     except Exception:
         return None

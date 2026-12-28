@@ -23,13 +23,15 @@ window.mountMuseRoom = function (root, submit) {
     '<div class="mr-name"><label>本机名称</label><input type="text" aria-label="本机名称" maxlength="24" data-kb-lang="zh" autocomplete="off" placeholder="本机名称"><button type="button" data-act="rename">保存名称</button></div>' +
     '<p class="mr-state"></p><div class="mr-report" hidden><i></i><p><b></b><small></small></p></div><p class="mr-hint"></p><p class="mr-error" role="status"></p>' +
     '<div class="mr-actions"><button type="button" class="mr-primary"></button><button type="button" data-act="retry">再次发送测试消息</button></div></div>';
-  const get = s => root.querySelector(s), name = get('input'), apply = get('.mr-primary');
+  // A logout can reuse the host element. Bind only to this mount's controls.
+  const form = root.querySelector('.mr-form');
+  const get = s => form.querySelector(s), name = get('input'), apply = get('.mr-primary');
   let r, selected, busy = false, calling = false, online = false;
   function draw() {
     const device = selected === 'device', blocked = !!r.problem;
     const pending = r.pending && device;
     get('.mr-options').hidden = blocked;
-    root.querySelectorAll('[data-place]').forEach(b => {
+    form.querySelectorAll('[data-place]').forEach(b => {
       b.setAttribute('aria-pressed', String(selected === b.dataset.place));
       b.disabled = busy;
     });
@@ -70,7 +72,7 @@ window.mountMuseRoom = function (root, submit) {
   function sync(data, force = false) {
     const next = data && data.room;
     if (!next || !next.mode || busy) return;
-    if (force || !r || next.revision !== r.revision || next.problem !== r.problem) {
+    if (force || !r || next.revision !== r.revision || next.draft_key !== r.draft_key || next.problem !== r.problem) {
       selected = next.pending ? 'device' : next.mode;
       name.value = next.name;
       get('.mr-error').textContent = '';
@@ -82,7 +84,7 @@ window.mountMuseRoom = function (root, submit) {
   }
   name.addEventListener('input', draw);
   name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); name.blur(); } });
-  root.addEventListener('click', async e => {
+  form.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b || b.disabled || busy || !r) return;
     get('.mr-error').textContent = '';
@@ -90,6 +92,7 @@ window.mountMuseRoom = function (root, submit) {
     const action = b.dataset.act;
     if (!action) return;
     const body = {action, revision:r.revision};
+    if (r.draft_key) body.draft_key = r.draft_key;
     if (selected === 'device') body.name = name.value.trim();
     busy = true; draw();
     try {

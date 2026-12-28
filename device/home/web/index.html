@@ -11087,12 +11087,15 @@ async function museApi(path, body = null, timeoutMs = 26000) {
     : { cache: 'no-store' };
   if (body !== null && roomRevision && /\/(send|quick-relay|replay|card\/action|call\/start|ptt\/start)$/.test(path))
     opt.headers['X-TS-Room-Revision'] = roomRevision;
+  const sentKey = roomDraftKey;
+  if (opt.headers?.['X-TS-Room-Revision'] && museData?.room?.draft_key)
+    opt.headers['X-TS-Room-Key'] = sentKey;
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(path, Object.assign(opt, { signal: ctl.signal }));
     const j = await r.json().catch(() => null);
     const sentRevision = opt.headers?.['X-TS-Room-Revision'];
-    if (sentRevision && sentRevision !== roomRevision) throw new Error('对话位置已变化，请检查原会话的结果');
+    if (sentRevision && (sentRevision !== roomRevision || sentKey !== roomDraftKey)) throw new Error('对话位置已变化，请检查原会话的结果');
     if (!r.ok || !j) {
       const e = new Error((j && j.error) || 'Muse 暂时无响应');
       e.status = r.status;
@@ -11880,7 +11883,8 @@ $('mrOpen').onclick = () => {
         renderMuseStatus(true);
       }
       closeMuseRoom();
-      toast(body.action === 'rename' ? '本机名称已保存' : '正在使用' + (result.room.mode === 'device' ? '本机专属会话' : '主会话'));
+      tsBubble(body.action === 'rename' ? '本机名称已保存' : '正在使用' +
+        (result.room.mode === 'device' ? '本机专属会话' : '主会话'), {id:'muse-room', kind:'ok'});
       return result;
     } finally { void loadMuseStatus(false, true); }
   });
@@ -12267,7 +12271,7 @@ $('museList').onclick = async e => {
       if (window.ThinkSmartKeyboard && typeof window.ThinkSmartKeyboard.commit === 'function') {
         window.ThinkSmartKeyboard.commit();
       }
-      const draft = inp.value, txt = draft.trim();
+      const draft = inp.value, txt = draft.trim(), draftRoom = roomDraftKey;
       if (!txt || museSendBusy || musePttActive || museDictating) return;
       if (!museData?.connected) {
         toast(museLink(museData).tip);
@@ -12285,7 +12289,10 @@ $('museList').onclick = async e => {
         sent = await sendMuseQuick(txt);
       } finally {
         inp.placeholder = placeholder;
-        if (!sent && !inp.value) {
+        if (!sent && draftRoom !== roomDraftKey && roomDrafts.get(draftRoom) === '') {
+          roomDrafts.set(draftRoom, draft);
+        }
+        if (!sent && draftRoom === roomDraftKey && !inp.value) {
           inp.value = draft;
           inp.setSelectionRange(start, end, direction);
           if (remote && visible && mpMuseOpen()) showRemoteCaret();

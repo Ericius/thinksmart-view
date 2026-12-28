@@ -262,7 +262,7 @@ def make_app(client: Client, display_ctl=None):
         revision = request.headers.get('X-TS-Room-Revision')
         if revision and request.path.startswith('/api/muse/') and request.method == 'POST':
             with muse_api.rooms.pin() as route:
-                if revision != route.revision:
+                if not route.matches_ui(revision, request.headers.get('X-TS-Room-Key')):
                     return web.json_response({'ok': False, 'error': muse_api.rooms.CHANGED}, status=409)
                 resp = await handler(request)
         else:

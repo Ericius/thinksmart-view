@@ -8613,7 +8613,8 @@ def make_app(inbox=None, countdowns=None):
         session = request.app[SESSION]
         status, data = await _post_json(
             session, f'{CLIENT_API}{client_path}', payload, timeout_s,
-            headers={'X-TS-Internal': '1', 'X-TS-Room-Revision': request.headers.get('X-TS-Room-Revision', '')},
+            headers={'X-TS-Internal': '1', 'X-TS-Room-Revision': request.headers.get('X-TS-Room-Revision', ''),
+                     'X-TS-Room-Key': request.headers.get('X-TS-Room-Key', '')},
             max_bytes=1048576,
         )
         if status == 504:

@@ -185,6 +185,33 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('message',self.send.call_args.args[1])
         self.assertEqual(rooms.current().target,r.candidate)
 
+    async def test_stale_initial_tab_cannot_create_for_the_next_pairing(self):
+        tab = rooms.load().public()
+        rooms.OWNER.write_text('b'*64)
+        self.assertEqual(tab['revision'], rooms.load().revision)
+        self.assertEqual((await self.action('create', draft_key=tab['draft_key']))[0], 409)
+        self.send.assert_not_called()
+        self.assertEqual((await self.action('create', draft_key=rooms.load().scope))[0], 200)
+
+    async def test_unrelated_actions_do_not_resend_pending_test(self):
+        self.send.side_effect = TimeoutError()
+        self.assertEqual((await self.action('create'))[0], 409)
+        pending = rooms.load()
+        for action in ('reset', 'rename', 'create', 'device'):
+            self.assertEqual((await self.action(action))[0], 409)
+            self.assertEqual(rooms.load(), pending)
+        self.assertEqual(self.send.call_count, 1)
+
+    async def test_switch_excludes_new_deliveries(self):
+        await self.create()
+        self.send.reset_mock()
+        self.client._muse_room_busy = True
+        for st, body in (await api.send_message(self.client, '日常'),
+                         await api.push_report(self.client, '早安', category='morning')):
+            self.assertEqual(st, 409)
+            self.assertFalse(body.get('disabled'))
+        self.send.assert_not_called()
+
     async def test_only_fixed_actions_no_forgery_and_exclusive(self):
         for bad in (dict(action='create',session_id='x'),dict(action='enable'),dict(action='create',name='a\nb')):
             self.assertEqual((await api.change_room(self.client,bad))[0],400)
@@ -280,6 +307,66 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(store.outgoing(now))
         self.assertEqual(await p.flush_late(),0)
 
+
+    async def test_disabled_alarm_pruned_even_offline_manual_reply_retained(self):
+        await self.create()
+        for cfg in (dict(enabled=False, missed_alarm=True), dict(enabled=True, missed_alarm=False)):
+            rep = muse_proactive.MuseProactiveReporter(self.client)
+            self.send.side_effect = FileNotFoundError()
+            await rep.push_or_keep('过期提醒', category='missed_alarm')
+            await rep.push_or_keep('手动回复', category='card_action')
+            with patch.object(rep, '_policy_cfg', return_value=cfg), patch.object(api, 'probe_muse', return_value={}):
+                await rep.poll_once()
+            rep = muse_proactive.MuseProactiveReporter(self.client)
+            self.assertEqual([row['category'] for row in rep._late], ['card_action'])
+            self.send.side_effect = self.reply
+            self.assertEqual(await rep.flush_late(), 1)
+
+    async def test_alert_time_window_uses_local_clock_and_permissions(self):
+        from datetime import datetime, timezone
+        import thinksmart_tz as tz
+        r = await self.create()
+        now = datetime(2026, 12, 28, 23, tzinfo=timezone.utc)
+        with patch.object(tz, 'local_dt', side_effect=lambda ts: datetime.fromtimestamp(ts, timezone.utc)), \
+                patch.object(policy, 'is_allowed', return_value=True):
+            for hour in (7, 14, 21):
+                with patch.object(rooms.time, 'time', return_value=now.replace(hour=hour).timestamp()):
+                    rooms.remember_report(r, str(hour), 'monitor_alert', 'id'+str(hour))
+            with patch.object(rooms.time, 'time', return_value=now.timestamp()):
+                self.assertEqual(rooms.lookup_report(*rooms.recall_request('今早告警有哪些'))['text'], '7')
+                self.assertEqual(rooms.lookup_report(*rooms.recall_request('今晚告警有哪些'))['text'], '21')
+                self.assertIsNone(rooms.lookup_report(*rooms.recall_request('昨晚告警有哪些')))
+
+    async def test_simultaneous_flush_sends_only_once(self):
+        await self.create()
+        rep = muse_proactive.MuseProactiveReporter(self.client)
+        self.send.side_effect = FileNotFoundError()
+        await rep.push_or_keep('只补一次', category='card_action')
+        async def slow(*args, **kwargs):
+            await asyncio.sleep(0.01)
+            return 200, {}
+        with patch.object(api, 'push_report', side_effect=slow) as deliver:
+            counts = await asyncio.gather(rep.flush_late(), rep.flush_late())
+            self.assertEqual(sum(counts), 1)
+            deliver.assert_awaited_once()
+
+    async def test_bad_report_content_and_specific_reference(self):
+        r = await self.create()
+        rooms.remember_report(r, '告警', 'monitor_alert', 'm1')
+        self.assertEqual(rooms.report_state(r), 'ready')
+        path = rooms._report_file(r)
+        path.write_text(json.dumps(dict(scope=r.delivery_scope('report'), items=[])))
+        self.assertEqual(rooms.report_state(r), 'ready')
+        self.assertEqual(rooms._recent(r, time.time()), [])
+        path.write_text(json.dumps(dict(scope=r.delivery_scope('report'), items=[{}])))
+        self.assertEqual(rooms.report_state(r), 'unknown')
+        for broken in ('{', '{"scope":"other","items":[]}', '[]'):
+            path.write_text(broken)
+            self.assertEqual(rooms.report_state(r), 'unknown')
+        self.assertEqual(rooms.recall_request('昨天早上的简报说了什么'), ('morning', 1))
+        self.assertEqual(rooms.recall_request('昨晚的监控告警说了什么'), ('monitor', 1, 'pm'))
+        self.assertEqual(rooms.recall_request('今天早上的任务进度是什么'), ('family_task', 0, 'am'))
+        self.assertEqual(rooms.recall_request('今天的早报里提到了哪些告警'), ('morning', 0))
 
     async def test_two_displays_share_only_the_account_default(self):
         addresses = set()

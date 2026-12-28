@@ -7,7 +7,7 @@ const flags = {muse:true, photos:false, messages:true};
 async function check(browser, admin=false) {
   const page = await browser.newPage({ viewport:{width:1280,height:800}, hasTouch:true });
   const errors=[], actions=[];
-  let room = {mode:'main',reports:'',name:'书房',revision:'0',ready:true,verified:false,called:false,test:'正在验证本机对话，请只回复“收到”，不调用工具，不播报。'};
+  let room = {mode:'main',draft_key:'key-main',reports:'',name:'书房',revision:'0',ready:true,verified:false,called:false,test:'正在验证本机对话，请只回复“收到”，不调用工具，不播报。'};
   const state={music:{},home_theme:{active:'classic'},plugins:flags,alarms:[],messages:{recent:[]}};
   page.setDefaultTimeout(5000);
   page.on('pageerror',e=>errors.push(e.message));
@@ -33,9 +33,11 @@ async function check(browser, admin=false) {
     if(p.endsWith('/muse/room')){
       const data=req.postDataJSON();
       assert.equal(data.revision,room.revision);
+      assert.equal(data.draft_key,room.draft_key);
       assert.ok(!data.session_id);
       actions.push(data.action);
       room={...room,revision:String(actions.length),mode:data.action==='main'?'main':'device',verified:true,reports:'ready',name:data.name||room.name};
+      room.draft_key='key-'+room.mode;
       return json({ok:true,room});
     }
     if(p.includes('calendar'))return json({month:{days:[]},today:{}});
@@ -108,6 +110,37 @@ async function check(browser, admin=false) {
         renderRoomControl(j);
       },status());
       assert.equal(await page.inputValue('#museTextInp'), '');
+    }
+    if(admin){
+      const counts = await page.evaluate(j=>{
+        const host = document.createElement('div'), calls=[];
+        document.body.appendChild(host);
+        for(const label of ['previous','current']){
+          const sync=mountMuseRoom(host,async body=>{calls.push(label);return {room:j.room};});
+          sync(j);
+          host.querySelector('[data-place=device]').click();
+        }
+        host.querySelector('.mr-primary').click();
+        host.remove();
+        return calls;
+      },status());
+      assert.deepEqual(counts,['current']);
+    } else {
+      const values=await page.evaluate(async j=>{
+        const inp=$('museTextInp'), send=window.sendMuseQuick;
+        const other={...j,room:{...j.room, draft_key:'other-account'}};
+        renderRoomControl(j);
+        inp.value='仅原会话可见';
+        try {
+          window.sendMuseQuick=async()=>{renderRoomControl(other);return false;};
+          $('museInputForm').dispatchEvent(new Event('submit',{cancelable:true}));
+          await new Promise(r=>setTimeout(r,0));
+          const changed=inp.value;
+          renderRoomControl(j);
+          return [changed,inp.value];
+        } finally {window.sendMuseQuick=send;}
+      },status());
+      assert.deepEqual(values,['','仅原会话可见']);
     }
     assert.deepEqual(actions.slice(0,3),['create','rename','main']);
     assert.equal(actions.filter(a=>a==='create').length,1);

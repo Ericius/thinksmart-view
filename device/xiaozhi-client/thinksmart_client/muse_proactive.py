@@ -105,6 +105,8 @@ class MuseProactiveReporter:
         self._late: list[dict[str, object]] = []
         self._late_fails = 0
         self._late_skip = 0
+        self._flushing = False
+        self._save_lock = asyncio.Lock()
         self._alarm_saved: dict[str, object] | None = None
         self._load_sent()
 
@@ -214,13 +216,15 @@ class MuseProactiveReporter:
             log.debug('save proactive_sent failed', exc_info=True)
 
     async def _save_sent_async(self) -> None:
-        p, data_s = self._snapshot_sent_payload()
-        if p is None:
-            return
-        try:
-            await asyncio.to_thread(self._write_sent_file, p, data_s)
-        except Exception:
-            log.debug('save proactive_sent failed', exc_info=True)
+        # Snapshot after acquiring the lock so a slow write cannot revive a sent item.
+        async with self._save_lock:
+            p, data_s = self._snapshot_sent_payload()
+            if p is None:
+                return
+            try:
+                await asyncio.to_thread(self._write_sent_file, p, data_s)
+            except Exception:
+                log.debug('save proactive_sent failed', exc_info=True)
 
     async def _ensure_sess(self) -> aiohttp.ClientSession:
         if self._sess is None or self._sess.closed:
@@ -314,14 +318,31 @@ class MuseProactiveReporter:
             parts.append(part)
         return '当时没连上 Muse，现在补上：' + '；'.join(parts), taken
 
-    @muse_api.rooms.pinned
-    async def flush_late(self) -> int:
-        """Send what is waiting. Called about once a minute while Muse is connected."""
+    async def _prune_late(self, cfg):
+        if not self._late:
+            return
         now_w = time.time()
-        fresh = [m for m in self._late if -300.0 <= now_w - float(m['at']) <= _LATE_KEEP_S]
+        allow_alarm = cfg.get('enabled') and cfg.get('missed_alarm')
+        fresh = [m for m in self._late if -300.0 <= now_w - float(m['at']) <= _LATE_KEEP_S
+                 and (m['category'] != 'missed_alarm' or allow_alarm)]
         if len(fresh) != len(self._late):
             self._late = fresh
+            self._late_skip = self._late_fails = 0
             await self._save_sent_async()
+
+    @muse_api.rooms.pinned
+    async def flush_late(self) -> int:
+        """One drain at a time, including while a report is awaiting its receipt."""
+        if self._flushing or not self._late:
+            return 0
+        self._flushing = True
+        try:
+            await self._prune_late(self._policy_cfg())
+            return await self._send_late()
+        finally:
+            self._flushing = False
+
+    async def _send_late(self) -> int:
         if self._late_skip > 0:
             self._late_skip -= 1
             return 0
@@ -377,7 +398,8 @@ class MuseProactiveReporter:
             parts.append(f'{hm_s} {lbl}'.strip())
         what = f"「{'、'.join(parts)}」无人停止，已自动停止响铃。"
         if await self.push_or_keep(f'漏响闹钟提醒：刚才的{what}', category='missed_alarm', later=f'漏响闹钟提醒：{what}'):
-            self._mark_sent(key)
+            self._mark_sent(key, flush=False)
+            await self._save_sent_async()
             return True
         return False
 
@@ -624,6 +646,8 @@ class MuseProactiveReporter:
 
     async def poll_once(self) -> None:
         cfg = self._policy_cfg()
+        # A revoked automatic reminder must not reappear after reconnect or restart.
+        await self._prune_late(cfg)
         if not plugins.is_plugin_enabled('muse') or not (cfg.get('enabled') or self._late):
             return
         probe = await asyncio.to_thread(muse_api.probe_muse, False)
