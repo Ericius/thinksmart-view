@@ -209,11 +209,18 @@ class TestR112MuseDeepAudit(unittest.TestCase):
         conv = muse_voice._AudioConverter()
         # Feed 15 bytes (odd) then 25 bytes: must carry remainder cleanly without dropping samples
         pcm = (b'\x00\x10' * 20)
+        # A streaming soxr resampler can buffer both tiny chunks. Compare
+        # the actual sample stream to an unsplit input after feeding it enough.
         out1 = conv.decode_spk_24k_to_48k_stereo(pcm[:15])
+        self.assertEqual(conv._down_rem, pcm[14:15])
         out2 = conv.decode_spk_24k_to_48k_stereo(pcm[15:])
-        self.assertIsNotNone(out1)
-        self.assertIsNotNone(out2)
         self.assertEqual(conv._down_rem, b'')
+        tail = bytes(range(256)) * 32
+        out3 = conv.decode_spk_24k_to_48k_stereo(tail)
+        full = muse_voice._AudioConverter().decode_spk_24k_to_48k_stereo(pcm + tail)
+        self.assertIsNotNone(full)
+        self.assertEqual([tuple(row) for x in (out1, out2, out3) if x is not None for row in x],
+                         [tuple(row) for row in full])
 
         if muse_proactive is None:
             return

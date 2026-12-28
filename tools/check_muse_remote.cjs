@@ -51,11 +51,11 @@ async function check(browser, width, height, theme) {
   // One remote key: what the page answers the client, and what it then shows.
   const press = (key, result, hold) => page.evaluate(([key, result, hold]) => new Promise(done => {
     const {port1, port2} = new MessageChannel(), inp = $('museTextInp');
-    $('toast').textContent = '';
+    tsBubble.hide();
     port1.onmessage = e => {
       if (e.data === 'draft' && !hold) port1.postMessage(result || {ok:true});
       window.heldKey = port1;
-      setTimeout(() => done({mode:e.data, toast:$('toast').textContent, text:inp.value}), 50);
+      setTimeout(() => done({mode:e.data, toast:document.querySelector('.tsb-i.on > span')?.textContent || '', text:inp.value}), 50);
     };
     remoteMuseInput(key, port2);
   }), [key, result, hold]);
@@ -83,7 +83,7 @@ async function check(browser, width, height, theme) {
       assert.match(sent.toast, tip, name);
       assert.equal(sent.text, '帮我查一下明天的天气');
       if (process.env.MUSE_OUTPUT) {
-        await page.evaluate(() => $('toast').classList.remove('show'));
+        await page.evaluate(() => tsBubble.hide());
         await type('');
         await page.waitForTimeout(260);
         await page.screenshot({path:path.join(process.env.MUSE_OUTPUT, `link-${width}-${theme}-${name}.png`)});

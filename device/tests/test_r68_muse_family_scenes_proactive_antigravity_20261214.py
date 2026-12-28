@@ -512,7 +512,7 @@ class ScheduleCheckinSceneBroadcastEndToEndTests(unittest.TestCase):
                             self.assertEqual(fc.volume, 35)
                             self.assertEqual(fc.screen.blanked, 1)
                             self.assertEqual(fc.screen_phase, 'blank')
-                            dispatch_mock.assert_awaited_with('self.music.play', {'query': '雨声', 'sleep_minutes': 30})
+                            dispatch_mock.assert_awaited_with('self.music.play', {'query': '雨声', 'sleep_minutes': 30, 'volume': 35})
 
                             # Morning macro: wakes screen, restores saved prev_volume 65, speaks brief
                             mo = await cli.post('/device/scene', json={'scene': 'morning'})
@@ -583,6 +583,7 @@ class ScheduleCheckinSceneBroadcastEndToEndTests(unittest.TestCase):
             c._ticker_wake = asyncio.Event()
             c._ring_state_path = lambda: Path('/tmp/nonexistent-r68-ring-vol.json')
             c._say_internal_blocked = lambda: False
+            c._muse_plugin_enabled = lambda: True
 
             async def _fake_speech(_text):
                 return _wav_bytes(0.05)

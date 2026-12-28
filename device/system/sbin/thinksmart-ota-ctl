@@ -122,6 +122,7 @@ AUX_RESTARTS = (
         '/etc/systemd/system/thinksmart-muse-storage.service',
         '/usr/local/sbin/thinksmart-muse-ctl',
         '/usr/local/sbin/thinksmart-muse-run',
+        '/usr/local/bin/thinksmart_muse_rooms.py',
         '/etc/musegadget/device_guide.md',
     )),
 )
@@ -1057,6 +1058,7 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_muse_storage.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_muse_family.py': {'client', 'admin'},
     '/usr/local/bin/thinksmart_muse_library.py': {'client', 'admin'},
+    '/usr/local/bin/thinksmart_muse_rooms.py': {'home', 'client', 'hub', 'admin'},
     '/usr/local/bin/thinksmart_muse_inbox.py': {'client'},
     '/usr/local/bin/thinksmart_pdf_vendor.zip': {'client'},
     '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor', 'admin', 'intercom'},
@@ -1107,6 +1109,7 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
         p in (
             '/usr/local/sbin/thinksmart-muse-ctl',
             '/usr/local/sbin/thinksmart-muse-run',
+            '/usr/local/bin/thinksmart_muse_rooms.py',
             '/usr/local/bin/thinksmart-muse-hook',
             '/usr/local/bin/thinksmart_muse_ops.py',
             '/usr/local/bin/thinksmart_muse_storage.py',

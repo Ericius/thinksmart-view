@@ -2279,6 +2279,20 @@ html[data-theme="light"] .sc-row .sc-dh.tmr em { background: rgba(0, 0, 0, .2); 
 body.paused .mpage { transition: none !important; }
 body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:not(.show) *::before { animation: none !important; }
 
+#mrOpen { display:inline-flex; align-items:center; flex:none; gap:8px; min-height:44px; padding:0 14px; font-size:16px; font-weight:700; border:1px solid var(--muse-line); color:var(--muse-ink); background:var(--muse-soft); border-radius:16px }
+#mrOpen span { overflow:hidden; text-overflow:ellipsis; max-width:17vw; white-space:nowrap }
+#mrOpen::after { content:""; width:7px; height:7px; border:solid currentColor; border-width:0 2px 2px 0; transform:translateY(-2px) rotate(45deg) }
+#mrOpen[hidden], #mrLayer[hidden] { display:none }
+#mrLayer { position:absolute; inset:0; z-index:20; background:rgba(4,9,19,.55); display:flex; align-items:center; justify-content:center; padding:20px }
+#mrDialog { --mr-size:18px; --mr-fg:var(--t1); --mr-dim:var(--t2); --mr-well:var(--ctl); --mr-accent:var(--muse); --mr-soft:var(--muse-soft); --mr-ink:var(--muse-ink); --mr-warn:var(--bad-ink); --mr-on:var(--bg);
+  width:min(565px,100%); padding:22px 26px 26px; background:var(--card); color:var(--t1); border:1px solid var(--line); border-radius:26px; max-height:100%; overflow:auto; touch-action:pan-y; box-shadow:0 18px 60px rgba(0,0,0,.22) }
+#mrDialog header { display:flex; align-items:center; justify-content:space-between; font-size:24px }
+#mrClose { width:44px; height:44px; border-radius:50%; font-size:26px; color:var(--t2); background:var(--ctl) }
+#mrDialog .mr-primary { flex:1 }
+html.tskb-open #mrLayer { bottom:var(--tskb-height,316px); padding:8px }
+@media(max-width:1060px){ #museClock {display:none} #mrOpen span {max-width:130px} }
+@media(max-width:890px){ #musePage .ms-ttl {font-size:0;gap:0} #mrOpen {font-size:15px; padding:0 11px} #mrOpen span {max-width:114px} }
+@media(max-width:660px){ #museRefBtn span,#musePage .ms-conn span {display:none} #musePage .ms-conn {padding:6px} }
 .ms-head { display: flex; align-items: center; gap: 12px; height: 56px; flex: none; }
 .ms-ttl { font-size: 24px; line-height: 32px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; gap: 10px; }
 .ms-mark { width: 32px; height: 32px; border-radius: 50%; flex: none; background: #f4f2ee url("/muse-avatar.jpg") center 40% / cover no-repeat; box-shadow: 0 0 0 1px rgba(0, 0, 0, .08); }
@@ -2698,6 +2712,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
   <header class="ms-head">
     <button class="tp-home" id="museHome" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg>主页</button>
     <h3 class="ms-ttl"><i class="ms-mark" aria-hidden="true"></i>Muse 云电脑</h3>
+    <button id="mrOpen" type="button" aria-label="对话位置" aria-haspopup="dialog" hidden><span>主会话</span></button>
     <span class="ms-conn" id="museConnPill"><i></i><span>正在检测连接…</span></span>
     <div class="ms-head-r">
       <button class="ms-ref" id="mfLaunch" type="button" hidden>家庭助手</button>
@@ -2706,6 +2721,12 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
       <div class="tp-clock num" id="museClock">--:--</div>
     </div>
   </header>
+  <div id="mrLayer" hidden>
+    <section id="mrDialog" role="dialog" aria-modal="true" aria-label="对话位置">
+      <header><b>对话位置</b><button type="button" id="mrClose" aria-label="关闭">×</button></header>
+      <div id="mrPanel"></div>
+    </section>
+  </div>
   <div class="ms-body">
     <aside class="ms-side" id="museSide" data-state="off" aria-label="Muse 状态与快捷回复">
       <div class="ms-orb" aria-hidden="true"><i class="ms-orb-ring"></i><span class="ms-orb-core"><img class="ms-orb-img" src="/muse-avatar.jpg" alt="Muse" decoding="async"></span><span class="ms-orb-wave"><b></b><b></b><b></b><b></b></span></div>
@@ -5748,6 +5769,7 @@ document.addEventListener('keydown', e => {
     }
     if (e.key === 'Escape' && mpMuseOpen()) {
       e.preventDefault();
+      if (!$('mrLayer').hidden) { closeMuseRoom(); return; }
       if ($('museQrModal')?.classList.contains('show')) closeMuseQr();
       else closeMusePage();
       return;
@@ -11010,7 +11032,7 @@ function editMuseDraft(key, text = '') {
 function remoteMuseInput(key, port) {
   // The family tab covers the draft. There the keys work as on every other page.
   const active = () => visible && !document.hidden && mpMuseOpen() && $('mfPane')?.hidden !== false;
-  const busy = () => museQrOpen ? '请先关闭二维码' : museSendBusy ? 'Muse 正在处理上一条，请稍等' :
+  const busy = () => !$('mrLayer').hidden ? '请先关闭对话位置' : museQrOpen ? '请先关闭二维码' : museSendBusy ? 'Muse 正在处理上一条，请稍等' :
     musePttActive ? '正在用屏幕上的按钮说话' : isMuseCallActive() ? '正在 Muse 语音通话中，直接说话即可' :
     pluginOn('muse') ? '' : 'Muse 云电脑插件已关闭';
   if (!active() || busy() || museDictating) {
@@ -11063,10 +11085,14 @@ async function museApi(path, body = null, timeoutMs = 26000) {
   const opt = body !== null
     ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' }
     : { cache: 'no-store' };
+  if (body !== null && roomRevision && /\/(send|quick-relay|replay|card\/action|call\/start|ptt\/start)$/.test(path))
+    opt.headers['X-TS-Room-Revision'] = roomRevision;
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(path, Object.assign(opt, { signal: ctl.signal }));
     const j = await r.json().catch(() => null);
+    const sentRevision = opt.headers?.['X-TS-Room-Revision'];
+    if (sentRevision && sentRevision !== roomRevision) throw new Error('对话位置已变化，请检查原会话的结果');
     if (!r.ok || !j) {
       const e = new Error((j && j.error) || 'Muse 暂时无响应');
       e.status = r.status;
@@ -11467,6 +11493,7 @@ function renderMuseStatus(forceScroll = false) {
   if (!pill || !live || !liveTxt || !list) return;
   const d = museData;
   syncMuseCallUi(d);
+  renderRoomControl(d);
   renderMuseStage(d);
   if (d && d.voice_call && d.voice_call.error && d.voice_call.error !== museLastCallErr) {
     museLastCallErr = d.voice_call.error;
@@ -11803,7 +11830,69 @@ function clearMuseReconnTimers() {
   museReconnTimers = [];
 }
 
+let syncRoomPanel, roomRevision = '', roomDraftKey = '';
+const roomDrafts = new Map();
+function closeMuseRoom() {
+  if ($('mrLayer').hidden) return;
+  $('mrLayer').hidden = true;
+  hideMuseKeyboard();
+  $('mrOpen').focus({preventScroll:true});
+}
+function renderRoomControl(data) {
+  const room = data?.room;
+  $('mrOpen').hidden = !room?.mode || !window.mountMuseRoom;
+  if (!room?.mode) { closeMuseRoom(); return; }
+  const label = room.problem ? '检查会话' : room.mode === 'device' ? '专属 · ' + room.name : '主会话';
+  setText($('mrOpen').firstElementChild, label);
+  const draftKey = room.draft_key || room.mode;
+  if (room.revision !== roomRevision || draftKey !== roomDraftKey) {
+    const inp = $('museTextInp');
+    if (roomRevision) {
+      endRemoteEdit();
+      hideMuseKeyboard();
+      if (room.problem) roomDrafts.clear();
+      else if (roomDraftKey && roomDraftKey !== 'blocked') {
+        roomDrafts.set(roomDraftKey, inp.value);
+        if (roomDrafts.size > 2) roomDrafts.delete(roomDrafts.keys().next().value);
+      }
+      inp.value = roomDrafts.get(draftKey) || '';
+      museLastListSig = museLastLiveSig = museLastHistSig = '';
+      $('museList').replaceChildren();
+      closeMuseQr();
+    }
+    roomDraftKey = draftKey;
+    roomRevision = room.revision;
+  }
+  if (!$('mrLayer').hidden && syncRoomPanel) syncRoomPanel(data);
+}
+$('mrOpen').onclick = () => {
+  if (!museData?.room || !window.mountMuseRoom) return;
+  hideMuseKeyboard();
+  if (!syncRoomPanel) syncRoomPanel = window.mountMuseRoom($('mrPanel'), async body => {
+    try {
+      const result = await museApi('/api/home/muse/room', body, 19000);
+      ++museReqSeq;
+      if (museData && result.room) {
+        if (museData.room?.revision !== result.room.revision) {
+          museData.inbox = []; museData.live_user_text = '';
+        }
+        museData.room = result.room;
+        renderMuseStatus(true);
+      }
+      closeMuseRoom();
+      toast(body.action === 'rename' ? '本机名称已保存' : '正在使用' + (result.room.mode === 'device' ? '本机专属会话' : '主会话'));
+      return result;
+    } finally { void loadMuseStatus(false, true); }
+  });
+  syncRoomPanel(museData, true);
+  $('mrLayer').hidden = false;
+  $('mrClose').focus({preventScroll:true});
+};
+$('mrClose').onclick = closeMuseRoom;
+$('mrLayer').onclick = e => { if (e.target === $('mrLayer')) closeMuseRoom(); };
+
 function closeMusePage() {
+  closeMuseRoom();
   endRemoteEdit();
   if (window.closeMuseFamily) window.closeMuseFamily();
   hideMuseKeyboard();
@@ -12294,6 +12383,7 @@ post({ ready: true });
 </script>
 <script src="/qrcode.js" defer></script>
 <script src="/study_tools.js"></script>
+<script src="/muse-room.js"></script>
 <script src="/muse-family.js"></script>
 <script>
 /* ===== 2026-11-20 Claude 竖版：机器竖起来时，外层（8090）把整个页面框转 90° 成 800×1280 竖屏。

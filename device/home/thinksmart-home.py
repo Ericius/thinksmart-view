@@ -87,6 +87,7 @@ except Exception:  # pragma: no cover
 for _plg_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
     if os.path.isdir(_plg_dir) and _plg_dir not in sys.path:
         sys.path.append(_plg_dir)
+import thinksmart_muse_rooms as _rooms
 try:
     import thinksmart_plugins as _ts_plugins
 except Exception:
@@ -8612,13 +8613,22 @@ def make_app(inbox=None, countdowns=None):
         session = request.app[SESSION]
         status, data = await _post_json(
             session, f'{CLIENT_API}{client_path}', payload, timeout_s,
-            headers={'X-TS-Internal': '1'}, max_bytes=1048576,
+            headers={'X-TS-Internal': '1', 'X-TS-Room-Revision': request.headers.get('X-TS-Room-Revision', '')},
+            max_bytes=1048576,
         )
         if status == 504:
             return web.json_response({'ok': False, 'error': 'Muse 响应超时，请稍后再试'}, status=504, headers={'Cache-Control': 'no-store'})
         if status == 0 or not isinstance(data, dict):
             return web.json_response({'ok': False, 'error': '语音主服务暂时不可用'}, status=502, headers={'Cache-Control': 'no-store'})
         return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
+    async def muse_room_api(request):
+        if not _plg_on('muse'):
+            return _muse_disabled_resp()
+        body, err = await _read_json_body_resp(request)
+        if err is not None:
+            return err
+        return await _muse_fwd_post(request, '/api/muse/room', body, 16.0)
 
     async def muse_send_api(request):
         if not _plg_on('muse'):
@@ -8725,12 +8735,13 @@ def make_app(inbox=None, countdowns=None):
         try:
             inb_env = (os.environ.get('THINKSMART_MUSE_INBOX') or '').strip()
             p = Path(inb_env) if inb_env else Path('/var/lib/thinksmart-muse/inbox.json')
+            p = _rooms.inbox(p)
             if p.parent.is_symlink() or p.is_symlink() or not p.is_file():
                 _muse_card_memo['sig'] = None
                 _muse_card_memo['items'] = []
                 return []
             st = p.lstat()
-            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+            sig = (p, st.st_ino, st.st_mtime_ns, st.st_size)
             if _muse_card_memo['sig'] != sig:
                 raw = json.loads(p.read_text(encoding='utf-8'))
                 items = raw.get('items') if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
@@ -8775,7 +8786,8 @@ def make_app(inbox=None, countdowns=None):
         else:
             raise FileNotFoundError
         folder = Path((os.environ.get('THINKSMART_MUSE_INBOX') or '').strip()
-                      or '/var/lib/thinksmart-muse/inbox.json').parent / 'card-previews'
+                      or '/var/lib/thinksmart-muse/inbox.json').parent
+        folder = _rooms.preview_dir(folder)
         if folder.is_symlink() or folder.stat().st_uid != os.geteuid():
             raise FileNotFoundError
         fd = os.open(folder / (key + '.jpg'), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -10207,6 +10219,7 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/study_tools.css', static_file('study_tools.css', 'text/css'))
     app.router.add_get('/study_tools.js', static_file('study_tools.js', 'application/javascript'))
     app.router.add_get('/muse-family.js', static_file('muse-family.js','application/javascript'))
+    app.router.add_get('/muse-room.js', static_file('muse-room.js', 'application/javascript'))
     app.router.add_post('/api/home/muse/family', muse_family_api)
     app.router.add_get('/photo_frame.js', static_file('photo_frame.js', 'application/javascript'))
     app.router.add_get('/photo_frame.css', static_file('photo_frame.css', 'text/css'))
@@ -10243,6 +10256,7 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/api/home/alarms', alarms_api)
     app.router.add_post('/api/home/alarms', alarms_api)
     app.router.add_get('/api/home/muse/status', muse_status_api)
+    app.router.add_post('/api/home/muse/room', muse_room_api)
     app.router.add_post('/api/home/muse/send', muse_send_api)
     app.router.add_post('/api/home/muse/replay', muse_replay_api)
     app.router.add_post('/api/home/muse/ptt/start', muse_ptt_start_api)

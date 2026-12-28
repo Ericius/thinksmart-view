@@ -1349,6 +1349,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
   --text:#131a38; --muted:#35415f; --dim:#526084; --accent:#354fae; --on-fill:#fff;
 }}
 </style>
+<script defer src="./muse-room.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -1608,6 +1609,11 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
               </div>
             </div>
 
+            <div class="card" id="museRoomCard" hidden style="--mr-fg:var(--text);--mr-dim:var(--muted);--mr-well:var(--surface-2);--mr-accent:var(--accent);--mr-soft:var(--acc-soft);--mr-ink:var(--acc-ink);--mr-warn:var(--bad-ink);--mr-on:var(--on-fill)">
+              <div class="card-hd"><h2>对话位置</h2><span class="pill" id="museRoomCurrent"></span></div>
+              <div id="museRoomForm"></div>
+            </div>
+
             <div class="card" id="museSceneCard">
               <div class="card-hd">
                 <h2>场景</h2>
@@ -1679,7 +1685,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
           <div class="muse-sec" id="museSec-inbox" hidden>
             <div class="card">
               <div class="card-hd">
-                <h2>消息</h2>
+                <h2>消息</h2><span id="museInboxPlace" class="pill" hidden></span>
                 <button class="btn sm bad" type="button" id="btnMuseInboxClear"><svg class="i s"><use href="#i-trash"/></svg>清空</button>
               </div>
               <div class="muse-filter-bar" id="museInboxFilters" role="tablist" aria-label="消息分类">
@@ -10391,6 +10397,11 @@ function teardownBg() {
   _museLanTestingIds.clear();
   _museInboxItems = [];
   _museInboxFilter = 'all';
+  syncAdminRoom = null;
+  $('museRoomForm')?.replaceChildren();
+  if ($('museRoomCard')) $('museRoomCard').hidden = true;
+  if ($('museRoomCurrent')) $('museRoomCurrent').textContent = '';
+  if ($('museInboxPlace')) $('museInboxPlace').hidden = true;
   $('museInboxFilters')?.querySelectorAll('[data-mfilter]').forEach(x => {
     const on = x.dataset.mfilter === 'all';
     x.classList.toggle('on', on);
@@ -13202,10 +13213,40 @@ function renderMuseDiagnostics(j) {
   $('museDiagEvents').hidden = !history.childElementCount;
 }
 
+let syncAdminRoom;
+function renderAdminRoom(j) {
+  const r = j.room;
+  const card = $('museRoomCard');
+  const place = $('museInboxPlace');
+  place.hidden = !r?.mode || j.plugin_enabled === false;
+  card.hidden = !r?.mode || !window.mountMuseRoom || j.plugin_enabled === false;
+  if (card.hidden) return;
+  $('museRoomCurrent').textContent = r.problem ? '请检查配对' : r.mode === 'device' ? '专属 · ' + r.name : '主会话';
+  place.textContent = r.problem ? '请检查配对' : r.mode === 'device' ? '本机专属' : '主会话';
+  if (!syncAdminRoom) syncAdminRoom = window.mountMuseRoom($('museRoomForm'), async body => {
+    try {
+      const out = await api('api/muse/room', {method:'POST',json:body,timeout:19000});
+      if (_museData) {
+        ++_museSeq;
+        if (_museData.room?.revision !== out.room.revision) {
+          _museData.inbox = _museInboxItems = [];
+          $('museInboxBadge').textContent = '';
+        }
+        _museData.room = out.room;
+        renderAdminRoom(_museData);
+        renderMuseInbox();
+      }
+      return out;
+    } finally { void loadMuse(true); }
+  });
+  syncAdminRoom(j);
+}
+
 function renderMuse(j, silent) {
   const prevInstAct = !!(_museData?.installing?.active);
   _museData = j;
   _museFailCount = 0;
+  renderAdminRoom(j);
   const plgOff = j.plugin_enabled === false;
   const inst = j.installing || {};
   const instAct = !plgOff && !!inst.active;
@@ -14448,7 +14489,8 @@ $('btnMuseProactiveTest')?.addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
   setTestMsg('resMuseProTest', '正在发…', '');
   try {
-    const j = await api('api/muse/proactive/test', { method: 'POST', json: {}, timeout: 15000 });
+    const j = await api('api/muse/proactive/test', { method: 'POST', json: {}, timeout: 15000,
+      headers: { 'X-TS-Room-Revision': _museData?.room?.revision || 'initial' } });
     setTestMsg('resMuseProTest', '✓ ' + (j.note || '已发送'), 'ok');
     loadMuse(true);
   } catch (err) {
@@ -14631,10 +14673,14 @@ async function triggerMuseReconnect() {
 $('btnMuseReconnect')?.addEventListener('click', triggerMuseReconnect);
 $('btnMuseRestart')?.addEventListener('click', triggerMuseReconnect);
 $('btnMuseInboxClear')?.addEventListener('click', async e => {
-  if (!confirm('清空 Muse 的全部消息？')) return;
+  const room = _museData?.room;
+  if (room?.problem) return toast('请先检查对话位置', 'error');
+  const label = room?.mode === 'device' ? '本机专属 · ' + room.name : '主会话';
+  if (!confirm('清空「' + label + '」在本机的消息？其他会话和云端记录会保留。')) return;
   const b = e.currentTarget; b.disabled = true;
   try {
-    const j = await api('api/muse/inbox/clear', { method: 'POST', json: {}, timeout: 10000 });
+    const j = await api('api/muse/inbox/clear', { method: 'POST', json: {}, timeout: 10000,
+      headers: { 'X-TS-Room-Revision': room?.revision || 'initial' } });
     ++_museSeq;
     renderMuse(j, true);
     toast(j.note || '已清空记录');

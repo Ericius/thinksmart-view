@@ -27,6 +27,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bin'))
+import thinksmart_muse_rooms as rooms
+
 log = logging.getLogger("thinksmart-muse-voice")
 
 DEFAULT_MIC_THRESHOLD = 150
@@ -147,7 +150,7 @@ def _clear_vm_lease(cache_path: Path) -> None:
             cache_path.unlink()
 
 
-def _read_and_burn_auth_token(auth_path: Path) -> str:
+def _read_and_burn_auth_token(auth_path: Path) -> tuple[str, str]:
     if auth_path.is_symlink():
         raise PermissionError("refusing symlink auth file")
     if auth_path.parent.is_symlink():
@@ -166,7 +169,7 @@ def _read_and_burn_auth_token(auth_path: Path) -> str:
     token = str(data.get("token") or "").strip()
     if not token:
         raise ValueError("empty voice auth token")
-    return token
+    return token, str(data.get("revision") or "initial")
 
 
 class _TxQueue:
@@ -553,7 +556,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
     )
 
     loop = asyncio.get_running_loop()
-    token = _read_and_burn_auth_token(Path(args.auth_file))
+    token, revision = _read_and_burn_auth_token(Path(args.auth_file))
 
     sock_p = Path(args.sock)
     if sock_p.is_symlink() or sock_p.parent.is_symlink():
@@ -679,6 +682,10 @@ async def _run_worker(args: argparse.Namespace) -> int:
         if node_id is None:
             raise ConnectionError(config.NO_NODE_ID)
         owner = config.pairing_owner(pairing)
+        route = rooms.load()
+        if (route.problem or route.revision != revision
+                or (route.owner and route.owner != rooms.fingerprint(owner))):
+            raise ValueError(rooms.BLOCKED)
 
         async def _resolve_vm(force_fresh: bool) -> tuple[str, str, str, bool]:
             nonlocal pairing
@@ -887,6 +894,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
 
                 call = VoiceCall(
                     session,
+                    **({"thread_id": route.target} if route.target else {}),
                     device_id=node_id,
                     half_duplex=False,
                     mic_threshold=mic_threshold,
@@ -925,6 +933,11 @@ async def _run_worker(args: argparse.Namespace) -> int:
                     reason = attempt_call_task.result()
                     raise ConnectionError(f"voice call ended before ready ({reason})")
 
+                if not hangup_ev.is_set() and route.target:
+                    if (not call.ready.is_set() or getattr(call, "thread_id", None) != route.target
+                            or rooms.load() != route):
+                        raise ValueError(rooms.BLOCKED)
+                    tx.enqueue_json({"type": "room_verified", "revision": revision})
                 if not hangup_ev.is_set() and cur_state[0] == "connecting":
                     _emit_state("listening", session_id=call.session_id or "")
 

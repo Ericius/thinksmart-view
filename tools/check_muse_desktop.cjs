@@ -84,7 +84,7 @@ async function check(browser,width,height) {
   await page.waitForTimeout(500);
   await select.tap();
   await page.waitForFunction(()=>window.__tsUi.status.screensaver.style==='muse');
-  assert.match(await page.locator('#svNote').innerText(),/留言/);
+  assert.match(await page.locator('#svNote').innerText(),/空闲 2 分钟后显示Muse 桌面/);
   assert(await select.evaluate(b=>b.scrollWidth<=b.clientWidth+1));
   await page.locator('#svPreviewBtn').tap();
   await desk.getByText('研学出发前').waitFor();

@@ -604,7 +604,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
         'thinksmart_ota.py', 'thinksmart_deps.py', 'thinksmart_tz.py', 'thinksmart_muse_policy.py',
         'thinksmart_muse_ops.py',
         'thinksmart_muse_storage.py', 'thinksmart_muse_family.py', 'thinksmart_muse_library.py',
-        'thinksmart_muse_inbox.py', 'thinksmart_pdf_vendor.zip',
+        'thinksmart_muse_rooms.py', 'thinksmart_muse_inbox.py', 'thinksmart_pdf_vendor.zip',
         'thinksmart_subsonic.py', 'thinksmart_fnmusic.py', 'thinksmart_smb_music.py',
         'thinksmart_smb_vendor.zip', 'thinksmart_wakeword.py', 'thinksmart_wakeword_pinyin.txt',
         'thinksmart_study_local.py', 'thinksmart_chat.py', 'thinksmart_kuma.py', 'thinksmart_market.py',

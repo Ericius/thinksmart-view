@@ -76,6 +76,7 @@ from yarl import URL
 for _plg_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
     if os.path.isdir(_plg_dir) and _plg_dir not in sys.path:
         sys.path.insert(0, _plg_dir)
+import thinksmart_muse_rooms as _rooms
 try:
     import thinksmart_plugins as _ts_plugins
 except Exception:
@@ -3500,6 +3501,14 @@ class Admin:
             hdrs['Content-Encoding'] = 'gzip'
             return web.Response(body=gz_pair[0], content_type='text/html', charset='utf-8', headers=hdrs)
         return web.Response(body=data, content_type='text/html', charset='utf-8', headers=hdrs)
+
+    async def muse_room_asset(self, request):
+        path = Path('/usr/local/share/thinksmart-home/muse-room.js')
+        if not path.is_file():
+            path = Path(__file__).resolve().parents[1] / 'home/web/muse-room.js'
+        if path.is_symlink() or not path.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={'Cache-Control': 'no-cache', 'Content-Type': 'application/javascript'})
 
     async def asset(self, request):
         name = request.match_info['name']
@@ -12211,10 +12220,11 @@ def _muse_reserved_label(cc: dict) -> tuple[str, str]:
 
 
 def _read_muse_inbox(limit: int = 20) -> list[dict]:
-    if os.path.islink(MUSE_INBOX_FILE.parent) or not os.path.isfile(MUSE_INBOX_FILE) or os.path.islink(MUSE_INBOX_FILE):
+    inbox_file = _rooms.inbox(MUSE_INBOX_FILE)
+    if os.path.islink(inbox_file.parent) or not os.path.isfile(inbox_file) or os.path.islink(inbox_file):
         return []
     try:
-        rfd = os.open(MUSE_INBOX_FILE, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+        rfd = os.open(inbox_file, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
         with os.fdopen(rfd, 'r', encoding='utf-8') as rf:
             raw = json.loads(rf.read())
     except (OSError, ValueError):
@@ -12276,11 +12286,12 @@ def _read_muse_inbox(limit: int = 20) -> list[dict]:
 
 
 def _clear_muse_inbox() -> None:
-    parent = MUSE_INBOX_FILE.parent
+    inbox_file = _rooms.inbox(MUSE_INBOX_FILE)
+    parent = inbox_file.parent
     if os.path.islink(parent):
         raise ApiError('拒绝访问符号链接收件箱目录', 409)
     parent.mkdir(mode=0o775, parents=True, exist_ok=True)
-    if os.path.islink(parent) or os.path.islink(MUSE_INBOX_FILE):
+    if os.path.islink(parent) or os.path.islink(inbox_file):
         raise ApiError('拒绝写入符号链接收件箱文件', 409)
     lock_p = parent / '.inbox.lock'
     if os.path.islink(lock_p):
@@ -12303,12 +12314,14 @@ def _clear_muse_inbox() -> None:
                 os.fsync(tf.fileno())
             with contextlib.suppress(OSError):
                 os.chmod(tmp_name, 0o600)
-            os.replace(tmp_name, MUSE_INBOX_FILE)
+            if not _rooms.live():
+                raise ApiError(_rooms.CHANGED, 409)
+            os.replace(tmp_name, inbox_file)
         except Exception:
             with contextlib.suppress(OSError):
                 os.unlink(tmp_name)
             raise
-        previews_dir = parent / 'card-previews'
+        previews_dir = _rooms.preview_dir(parent)
         with contextlib.suppress(OSError):
             if previews_dir.is_dir() and not previews_dir.is_symlink():
                 for jpg in previews_dir.iterdir():
@@ -12498,7 +12511,9 @@ async def _admin_muse_snapshot(self, ctl_snap: dict | None = None) -> dict:
         except ApiError as exc:
             snap = {**_muse_default_ctl_status(), 'plugin_enabled': True, 'ctl_error': _redact_err(exc)}
     wake_info = await asyncio.get_running_loop().run_in_executor(None, _muse_client_wake_info)
-    inbox = await asyncio.get_running_loop().run_in_executor(None, _read_muse_inbox, 20) if plg_on else []
+    room_view = {}
+    with _rooms.pin() as room:
+        inbox = await asyncio.to_thread(_read_muse_inbox, 20) if plg_on and not room.problem else []
     policy_info = (
         await asyncio.get_running_loop().run_in_executor(None, _ts_muse_policy.public_snapshot)
         if _ts_muse_policy is not None
@@ -12516,6 +12531,10 @@ async def _admin_muse_snapshot(self, ctl_snap: dict | None = None) -> dict:
                 if resp.status == 200:
                     cj = await resp.json(content_type=None)
                     if isinstance(cj, dict):
+                        if isinstance(cj.get('room'), dict):
+                            room_view = cj['room']
+                            if room_view.get('revision') != room.revision:
+                                inbox = []
                         if isinstance(cj.get('night_dnd'), dict):
                             dnd_state = cj['night_dnd']
                         if isinstance(cj.get('active_scene'), dict):
@@ -12537,6 +12556,7 @@ async def _admin_muse_snapshot(self, ctl_snap: dict | None = None) -> dict:
         **snap,
         **wake_info,
         'inbox': inbox,
+        'room': room_view,
         'policy': policy_info,
         'dnd_state': dnd_state,
         'active_scene': active_scene,
@@ -12702,12 +12722,30 @@ async def _admin_muse_config(self, request):
     return jok(**snap)
 
 
-async def _admin_muse_inbox_clear(self, _request):
+async def _admin_muse_inbox_clear(self, request):
     _require_muse_plugin()
-    await asyncio.get_running_loop().run_in_executor(None, _clear_muse_inbox)
+    with _rooms.pin() as route:
+        if route.problem or request.headers.get('X-TS-Room-Revision', 'initial') != route.revision:
+            raise ApiError(_rooms.CHANGED, 409)
+        await asyncio.to_thread(_clear_muse_inbox)
     snap = await self._muse_snapshot()
-    snap['note'] = '已清空 Muse 收件箱记录'
+    snap['note'] = '已清空所选会话在本机的消息'
     return jok(**snap)
+
+
+async def _admin_muse_room(self, request):
+    _require_muse_plugin()
+    body = await json_body(request, 2048)
+    try:
+        async with self.sess.post(
+            CLIENT_API + '/api/muse/room', json=body,
+            headers={'Origin': CLIENT_API, 'X-TS-Internal': '1'},
+            timeout=aiohttp.ClientTimeout(total=16.0),
+        ) as resp:
+            data = await resp.json(content_type=None)
+            return web.json_response(data, status=resp.status, headers={'Cache-Control': 'no-store'})
+    except (aiohttp.ClientError, ValueError, asyncio.TimeoutError):
+        raise ApiError('暂时无法确认结果，请刷新对话位置', 503)
 
 
 async def _admin_muse_test(self, request):
@@ -12719,6 +12757,11 @@ async def _admin_muse_test(self, request):
     d = await json_body(request, 4096)
     msg = str(d.get('message') or '').strip()[:300]
     req_obj = {'message': msg, 'wait': 20} if msg else {'op': 'muse_name'}
+    route = _rooms.load()
+    if msg:
+        if route.problem:
+            raise ApiError(_rooms.BLOCKED, 409)
+        req_obj = route.wrap(req_obj)
     timeout_s = 25.0 if msg else 3.0
 
     async with sem:
@@ -12747,6 +12790,8 @@ async def _admin_muse_test(self, request):
                     await asyncio.wait_for(wr.wait_closed(), timeout=1.0)
     if not isinstance(rep, dict) or not rep.get('ok'):
         raise ApiError(_redact_err((rep or {}).get('error') or 'Muse 尚未连上云端')[:240], 502)
+    if msg and (not route.accepts(rep) or route != _rooms.load()):
+        raise ApiError(_rooms.CHANGED, 409)
     name = str(rep.get('muse_name') or '').strip()[:80]
     reply = rep.get('reply')
     if isinstance(reply, str):
@@ -12772,7 +12817,8 @@ async def _admin_muse_proactive_test(self, request):
         async with self.sess.post(
             CLIENT_API + '/api/muse/quick-relay',
             json={'text': txt},
-            headers={'Origin': CLIENT_API, 'X-TS-Internal': '1'},
+            headers={'Origin': CLIENT_API, 'X-TS-Internal': '1',
+                     'X-TS-Room-Revision': request.headers.get('X-TS-Room-Revision', 'initial')},
             timeout=aiohttp.ClientTimeout(total=12.0),
         ) as resp:
             j = await resp.json(content_type=None)
@@ -13169,6 +13215,7 @@ Admin.muse_config = _admin_muse_config
 Admin.muse_family = _admin_muse_family
 Admin.muse_storage = _admin_muse_storage
 Admin.muse_inbox_clear = _admin_muse_inbox_clear
+Admin.muse_room = _admin_muse_room
 Admin.muse_test = _admin_muse_test
 Admin.muse_proactive_test = _admin_muse_proactive_test
 Admin.muse_scene = _admin_muse_scene
@@ -13352,6 +13399,7 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/settings/voice', admin.save_settings_voice)
     r.add_post('/admin/api/wake/preview', admin.preview_wake_word)
     r.add_post('/admin/api/wake/custom', admin.mutate_wake_word)
+    r.add_get('/admin/muse-room.js', admin.muse_room_asset)
     r.add_get('/admin/api/muse/status', admin.muse_status)
     r.add_post('/admin/api/muse/token', admin.muse_token)
     r.add_post('/admin/api/muse/install', admin.muse_install)
@@ -13363,6 +13411,7 @@ def make_app(admin: Admin) -> web.Application:
     r.add_get('/admin/api/muse/storage', admin.muse_storage)
     r.add_post('/admin/api/muse/storage', admin.muse_storage)
     r.add_post('/admin/api/muse/inbox/clear', admin.muse_inbox_clear)
+    r.add_post('/admin/api/muse/room', admin.muse_room)
     r.add_post('/admin/api/muse/test', admin.muse_test)
     r.add_post('/admin/api/muse/proactive/test', admin.muse_proactive_test)
     r.add_post('/admin/api/muse/scene', admin.muse_scene)

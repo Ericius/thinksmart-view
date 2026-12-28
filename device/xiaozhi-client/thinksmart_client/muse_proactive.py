@@ -141,7 +141,8 @@ class MuseProactiveReporter:
                     if -300.0 <= (now_w - ts) <= _PROACTIVE_SENT_TTL_S:
                         self._sent_keys[k] = ts
             self._late = [
-                {k: str(m.get(k) or '') for k in ('text', 'category', 'source')} | {'at': float(m['at'])}
+                {k: str(m.get(k) or '') for k in ('text', 'category', 'source')} | {
+                    'at': float(m['at']), 'scope': str(m.get('scope', '')), 'uncertain': bool(m.get('uncertain'))}
                 for m in (raw.get('_late') or [])[-_LATE_MAX:]
                 if isinstance(m, dict) and m.get('text') and isinstance(m.get('at'), (int, float))
             ]
@@ -282,13 +283,15 @@ class MuseProactiveReporter:
         if flush:
             self._save_sent()
 
+    @muse_api.rooms.pinned
     async def push_or_keep(self, text: str, *, category: str, source: str = 'device', later: str = '') -> bool:
         """Report something that happens only once. What Muse cannot take now is sent when it is back."""
         st, out = await muse_api.push_report(self.client, text, category=category, source=source)
         if st == 200:
             return True
         if st in (502, 503, 504) or (st == 409 and not (out or {}).get('disabled')):
-            self._late.append({'text': (later or text)[:300], 'category': category, 'source': source, 'at': time.time()})
+            self._late.append({'text': (later or text)[:300], 'category': category, 'source': source, 'at': time.time(),
+                               'scope': muse_api.rooms.current().scope, 'uncertain': bool((out or {}).get('uncertain'))})
             del self._late[:-_LATE_MAX]
             await self._save_sent_async()
         return False
@@ -296,7 +299,10 @@ class MuseProactiveReporter:
     def _late_batch(self) -> tuple[str, list[dict[str, object]]]:
         """As many of the waiting messages as fit into one, oldest first, each with its time."""
         now_dt, taken, parts = _local_now(), [], []
+        route = muse_api.rooms.current()
         for m in self._late:
+            if m.get('uncertain') or not muse_api.rooms.belongs(m, route):
+                continue
             at = datetime.fromtimestamp(float(m['at']), now_dt.tzinfo)
             part = f"{'昨天 ' if at.date() != now_dt.date() else ''}{at:%H:%M} {m['text']}"
             if taken and sum(map(len, parts)) + len(part) > 300:
@@ -305,6 +311,7 @@ class MuseProactiveReporter:
             parts.append(part)
         return '当时没连上 Muse，现在补上：' + '；'.join(parts), taken
 
+    @muse_api.rooms.pinned
     async def flush_late(self) -> int:
         """Send what is waiting. Called about once a minute while Muse is connected."""
         now_w = time.time()
@@ -318,7 +325,14 @@ class MuseProactiveReporter:
         sent = 0
         while self._late:
             text, taken = self._late_batch()
-            st, _ = await muse_api.push_report(self.client, text, category=str(taken[0]['category']), source=str(taken[0]['source']))
+            if not taken:
+                break
+            st, result = await muse_api.push_report(self.client, text, category=str(taken[0]['category']), source=str(taken[0]['source']))
+            if (result or {}).get('uncertain'):
+                for item in taken:
+                    item['uncertain'] = True
+                await self._save_sent_async()
+                break
             if st not in (200, 400):
                 self._late_fails += 1
                 self._late_skip = min(15, 2 ** min(self._late_fails, 10))

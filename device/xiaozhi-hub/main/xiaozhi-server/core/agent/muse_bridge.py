@@ -2,7 +2,7 @@
 
 Routes speech woken by the dedicated Muse wake word directly to Meta's local
 musegadget Unix socket (`/run/musegadget/musegadget.sock`), bypassing normal
-XiaoZhi LLMs/call_names/fast_time and keeping Muse's main chat synced with
+XiaoZhi LLMs/call_names/fast_time and keeping the selected Muse chat synced with
 the user's mobile/desktop Muse App.
 """
 
@@ -32,6 +32,7 @@ from core.utils import turn_gen
 for _bin_dir in ("/usr/local/bin", str(Path(__file__).resolve().parents[5] / "system" / "bin")):
     if os.path.isdir(_bin_dir) and _bin_dir not in sys.path:
         sys.path.append(_bin_dir)
+import thinksmart_muse_rooms as rooms
 try:
     import thinksmart_plugins as _plugins_mod
 except Exception:
@@ -176,7 +177,7 @@ def sock_path() -> str:
 
 
 def inbox_path() -> Path:
-    return Path((os.environ.get("THINKSMART_MUSE_INBOX") or DEFAULT_INBOX_PATH).strip() or DEFAULT_INBOX_PATH)
+    return rooms.inbox(Path((os.environ.get("THINKSMART_MUSE_INBOX") or DEFAULT_INBOX_PATH).strip() or DEFAULT_INBOX_PATH))
 
 
 def client_http_base() -> str:
@@ -469,7 +470,7 @@ def send_chat_message(
     if session_id and _SESSION_ID_RE.fullmatch(session_id):
         req["session_id"] = session_id
     try:
-        return _unix_ndjson_request(req, timeout=float(w) + 12.0, path=path)
+        return _unix_ndjson_request(rooms.current().wrap(req), timeout=float(w) + 12.0, path=path)
     except (FileNotFoundError, ConnectionRefusedError):
         return {"ok": False, "error": "service_not_running", "missing": True}
     except socket.timeout:
@@ -492,7 +493,7 @@ async def _open_voice_subscription(key):
     async def request():
         reader, writer = await asyncio.open_unix_connection(sock_path(), limit=4096)
         try:
-            writer.write(json.dumps({"op": "prepare_voice", "thinksmart_voice": key}).encode() + b"\n")
+            writer.write(json.dumps(rooms.current().wrap({"op": "prepare_voice", "thinksmart_voice": key})).encode() + b"\n")
             await writer.drain()
             await reader.readline()
         finally:
@@ -509,9 +510,19 @@ async def _open_voice_subscription(key):
 
 @contextlib.contextmanager
 def prepare_voice_turn(conn):
-    if not muse_allowed_for_conn(conn) or _preparing:
+    if not muse_allowed_for_conn(conn):
         yield
         return
+    with rooms.pin() as route:
+        if route.problem or _preparing:
+            yield
+            return
+        with _prepare_ticket():
+            yield
+
+
+@contextlib.contextmanager
+def _prepare_ticket():
     key = uuid.uuid4().hex
     task = asyncio.create_task(_open_voice_subscription(key))
     _preparing.add(task)
@@ -536,7 +547,7 @@ async def send_chat_message_async(
     if session_id and _SESSION_ID_RE.fullmatch(session_id):
         req["session_id"] = session_id
     key = _voice_ticket.get()
-    if key and session_id is None:
+    if key and session_id == rooms.current().target:
         req["thinksmart_voice"] = key
         if on_prefix is not None:
             req["thinksmart_preview"] = True
@@ -548,7 +559,7 @@ async def send_chat_message_async(
             asyncio.open_unix_connection(target, limit=4 * 1024 * 1024),
             timeout=min(10.0, timeout_s),
         )
-        wr.write(json.dumps(req, ensure_ascii=False).encode("utf-8") + b"\n")
+        wr.write(json.dumps(rooms.current().wrap(req), ensure_ascii=False).encode("utf-8") + b"\n")
         await asyncio.wait_for(wr.drain(), timeout=min(5.0, timeout_s))
         # At most one opt-in prefetch frame followed by the original SDK
         # response. A prefix never counts as acceptance, speech or history.
@@ -564,7 +575,7 @@ async def send_chat_message_async(
             if set(data) != {"thinksmart_prefix"}:
                 return data
             prefix = data["thinksmart_prefix"]
-            if req.get("thinksmart_preview") and isinstance(prefix, str) and re.fullmatch(r"[一-鿿]{4,36}[，。！？]", prefix):
+            if req.get("thinksmart_preview") and rooms.live() and isinstance(prefix, str) and re.fullmatch(r"[一-鿿]{4,36}[，。！？]", prefix):
                 with contextlib.suppress(Exception):
                     on_prefix(prefix)
             on_prefix = None
@@ -626,12 +637,7 @@ def _extract_assistant_text(payload: dict, msg_id: str | None, fallback: str = "
 
 
 def _acknowledgement(reply: dict) -> dict:
-    # Current SDKs nest the acknowledgement under response.result. Both
-    # older envelopes and synthetic messages may put it at the top level.
-    body = reply.get("response")
-    if not isinstance(body, dict):
-        body = reply
-    return body["result"] if isinstance(body.get("result"), dict) else body
+    return rooms.acknowledgement(reply)
 
 
 class _ChatStreamState:
@@ -662,6 +668,8 @@ class _ChatStreamState:
         req: dict[str, object] = {"op": "subscribe_chat"}
         if self.session_id:
             req["session_id"] = self.session_id
+        if rooms.current().owner:
+            req["thinksmart_owner"] = rooms.current().owner
         return req
 
     def cur_text(self) -> str:
@@ -886,6 +894,8 @@ async def _watch_completion_async(
 
 
 def announce_sync(text: str, tag: str = "muse-done") -> bool:
+    if not rooms.live():
+        return False
     """Proactively announce completion via thinksmart-client /api/voice/say (loopback, no proxy)."""
     msg = clean_for_tts(text, max_chars=MAX_SPEAK_CHARS)
     if not msg:
@@ -1047,6 +1057,7 @@ def _spawn_watch_task(baseline: dict) -> None:
     task.add_done_callback(_on_done)
 
 
+@rooms.pinned
 async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None) -> None:
     """Handle one voice turn routed to Meta Muse Cloud."""
     from core.handle.intentHandler import check_direct_exit
@@ -1097,6 +1108,12 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
             if len(prompt) > MAX_PROMPT_CHARS:
                 prompt = prompt[:MAX_PROMPT_CHARS]
 
+            route = rooms.current()
+            if route.problem or not rooms.live():
+                res = await _speak_reply(conn, rooms.BLOCKED, gen)
+                if res is False:
+                    await _finish_tts_fallback(conn, gen)
+                return
             request_started = time.monotonic()
             reserved_sid = None
             tts_warm_task = None
@@ -1120,13 +1137,13 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
 
             if send_chat_message is _ORIG_SEND_CHAT_MESSAGE:
                 kwargs = {"on_prefix": offer} if _voice_ticket.get() and (callable(prepare) or tts_warm_task is not None) else {}
-                resp = await send_chat_message_async(prompt, wait_seconds(), None, sock_path(), **kwargs)
+                resp = await send_chat_message_async(prompt, wait_seconds(), route.target, sock_path(), **kwargs)
             else:
-                resp = await asyncio.to_thread(send_chat_message, prompt, wait_seconds(), None, sock_path())
+                resp = await asyncio.to_thread(send_chat_message, prompt, wait_seconds(), route.target, sock_path())
 
             response_ms = round((time.monotonic() - request_started) * 1000)
             conn.logger.bind(tag=TAG).info(f"Voice timing assistant=muse response_ms={response_ms}")
-            stale_after = turn_gen.stale(conn, gen) or getattr(conn, "client_abort", False)
+            stale_after = turn_gen.stale(conn, gen) or getattr(conn, "client_abort", False) or not rooms.live()
             if not isinstance(resp, dict):
                 resp = {"ok": False, "error": "invalid response"}
 
@@ -1139,6 +1156,10 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
                     await _finish_tts_fallback(conn, gen)
                 return
 
+            if not route.accepts(resp):
+                if not stale_after:
+                    await _speak_reply(conn, rooms.BLOCKED, gen)
+                return
             ack = _acknowledgement(resp)
             msg_id = str(ack.get("message_id") or "") or f"mu-{uuid.uuid4().hex[:10]}"
 

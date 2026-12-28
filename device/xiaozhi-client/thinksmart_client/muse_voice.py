@@ -287,10 +287,11 @@ class MuseVoiceManager:
     def _enqueue_inbox_write(self, entry: dict, *, upsert_msg: bool = False) -> None:
         fn = muse_api.upsert_inbox_message if upsert_msg else muse_api.append_inbox
         lock = self._get_inbox_serial_lock()
+        destination = getattr(self, '_call_inbox', None)
 
         async def _write() -> None:
             async with lock:
-                await asyncio.to_thread(fn, entry)
+                await asyncio.to_thread(fn, entry, destination)
 
         itask = asyncio.create_task(_write())
         self._inbox_tasks.add(itask)
@@ -527,6 +528,11 @@ class MuseVoiceManager:
             if self.active:
                 return 200, {'ok': True, 'already_active': True, 'voice_call': self.snapshot()}
 
+            route = muse_api.rooms.current()
+            if not muse_api.rooms.live() or getattr(c, '_muse_room_busy', False) or route.problem:
+                return 409, {'ok': False, 'error': muse_api.rooms.BLOCKED}
+            self._room = route
+            self._call_inbox = muse_api.inbox_path()
             if hasattr(c, '_cancel_wake_test'):
                 c._cancel_wake_test('muse_voice_call')
             c.ptt_held = False
@@ -650,7 +656,7 @@ class MuseVoiceManager:
                 resp = await asyncio.to_thread(
                     muse_api._unix_ndjson_request,
                     ctl_p,
-                    {'cmd': 'voice-start', 'body': {'sock': str(sock_p), 'token': self._token}},
+                    {'cmd': 'voice-start', 'body': {'sock': str(sock_p), 'token': self._token, 'revision': route.revision}},
                     20.0,
                 )
             except (OSError, ValueError, TimeoutError) as exc:
@@ -930,6 +936,12 @@ class MuseVoiceManager:
         if gen != self._call_gen:
             return
         mtype = msg.get('type')
+        if mtype == 'room_verified':
+            r = getattr(self, '_room', None)
+            if r and r.enabled and not r.called and msg.get('revision') == r.revision:
+                with contextlib.suppress(OSError, ValueError):
+                    self._room = await asyncio.to_thread(muse_api.rooms.save, r, called=True)
+            return
         if mtype == 'state':
             st = str(msg.get('state') or '')
             rid = str(msg.get('response_id') or '').strip()
@@ -1107,12 +1119,14 @@ class MuseVoiceManager:
                             'status': 'call',
                             **({'message_id': pending_u_id} if pending_u_id else {}),
                         },
+                        getattr(self, '_call_inbox', None),
                     )
             if pending_txt:
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(
                         muse_api.append_inbox,
                         {'role': 'muse', 'text': pending_txt, 'source': 'voice_call', 'status': 'call'},
+                        getattr(self, '_call_inbox', None),
                     )
             if self._ctl_started:
                 with contextlib.suppress(Exception):
@@ -1192,12 +1206,14 @@ class MuseVoiceManager:
                                 'status': 'call',
                                 **({'message_id': pending_u_id} if pending_u_id else {}),
                             },
+                            getattr(self, '_call_inbox', None),
                         )
                 if pending_txt:
                     with contextlib.suppress(Exception):
                         await asyncio.to_thread(
                             muse_api.append_inbox,
                             {'role': 'muse', 'text': pending_txt, 'source': 'voice_call', 'status': 'call'},
+                            getattr(self, '_call_inbox', None),
                         )
             finally:
                 if self._ctl_started:

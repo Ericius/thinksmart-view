@@ -259,7 +259,14 @@ def make_app(client: Client, display_ctl=None):
             ctype = (request.content_type or '').strip().lower()
             if ctype in ('application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'):
                 return web.json_response({'ok': False, 'error': '不支持的 Content-Type'}, status=415)
-        resp = await handler(request)
+        revision = request.headers.get('X-TS-Room-Revision')
+        if revision and request.path.startswith('/api/muse/') and request.method == 'POST':
+            with muse_api.rooms.pin() as route:
+                if revision != route.revision:
+                    return web.json_response({'ok': False, 'error': muse_api.rooms.CHANGED}, status=409)
+                resp = await handler(request)
+        else:
+            resp = await handler(request)
         if not getattr(resp, 'prepared', False):
             resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
         return resp
@@ -1446,6 +1453,13 @@ def make_app(client: Client, display_ctl=None):
         raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         return web.Response(body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
 
+    async def muse_room(request):
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        status, data = await muse_api.change_room(client, body)
+        return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
+
     async def muse_send(request):
         body, err = await _json_dict(request)
         if err is not None:
@@ -1601,6 +1615,7 @@ def make_app(client: Client, display_ctl=None):
 
     app.router.add_post('/api/muse/family', family_api)
     app.router.add_get('/api/muse/status', muse_status)
+    app.router.add_post('/api/muse/room', muse_room)
     app.router.add_post('/api/muse/send', muse_send)
     app.router.add_post('/api/muse/replay', muse_replay)
     app.router.add_post('/api/muse/ptt/start', muse_ptt_start)

@@ -6,7 +6,7 @@ Most features work right after the installation. This page covers the accounts y
 
 - **Getting started**: [What you need](#what-you-need) · [First visit to the web admin](#first-visit-to-the-web-admin) · [Choosing an LLM](#choosing-an-llm) · [Settings on the screen](#settings-on-the-screen)
 - **Everyday features**: [Switch the desktop theme](#switch-the-desktop-theme) · [Financial markets](#financial-markets) · [Your own wake word](#your-own-wake-word) · [Wireless mic and Xiaomi remote](#wireless-mic-and-xiaomi-remote) · [Connecting your music library](#connecting-your-music-library) · [What to say for music and stories](#what-to-say-for-music-and-stories) · [Alarms, reminders and small tools](#alarms-reminders-and-small-tools) · [Using an Immich album as a screensaver](#using-an-immich-album-as-a-screensaver) · [AI tutor and document camera](#ai-tutor-and-document-camera)
-- **Muse integration**: [Family assistant](#muse-family-assistant) · [Smart file inbox](#smart-file-inbox) · [Send cards from the Muse app](#send-cards-from-the-muse-app) · [Desktop screensaver](#muse-desktop-screensaver) · [Storage](#muse-storage) · [Upgrades and reconnection](#muse-upgrades-and-reconnection)
+- **Muse integration**: [Device chat](#muse-device-chat) · [Family assistant](#muse-family-assistant) · [Smart file inbox](#smart-file-inbox) · [Send cards from the Muse app](#send-cards-from-the-muse-app) · [Desktop screensaver](#muse-desktop-screensaver) · [Storage](#muse-storage) · [Upgrades and reconnection](#muse-upgrades-and-reconnection)
 - **Maintenance**: [Updates, backups and a new device](#updates-backups-and-a-new-device) · [Optional: Mac companion](#optional-mac-companion)
 
 ## What you need
@@ -276,6 +276,18 @@ When hourly sync is enabled, additions and removals are picked up on the next sy
 - **With a document camera**: point it at the exercise book. It stays quiet while the child writes, checks the page a few seconds after the pen stops and marks the step that went wrong. It can also photograph word lists for dictation
 - **Placement**: standing upright is best for tutoring; the layout turns to portrait by itself
 - **Power**: always connect document cameras and USB drives to a USB hub with its own 5V or PD power supply, not directly to the device
+
+## Muse device chat
+
+Displays paired with the same account can keep separate conversations. New installations and upgrades use the main chat by default. Set up each display that needs its own chat.
+
+1. Open **Muse** on the display and tap **主会话** (main chat) at the top. In the web admin, open **Muse 云电脑 → 状态 → 对话位置**.
+2. Choose **本机专属** (device chat). You can change the local display name. Review the test message and tap **发送一条测试消息并启用** to send it to Muse and enable the chat. The display stays silent.
+3. Once verified, text, spoken questions, live calls and reports from this display use the same chat. Call verification appears separately after the first successful connection.
+
+If confirmation is pending, tap **检查并启用** to check without sending another message. Finish any active call before switching. Switching back preserves both chats. Clearing messages in the admin removes only the selected chat’s local history.
+
+Confirm your choice again on a replacement display or after pairing with another account. The phone still chooses where to send its own messages. Chats on the same account share account permissions.
 
 ## Muse family assistant
 

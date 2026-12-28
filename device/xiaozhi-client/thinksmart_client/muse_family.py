@@ -155,6 +155,7 @@ class FamilyRuntime:
         result = json.loads(response.body)
         return {k: result[k] for k in ('logged', 'id', 'silent', 'popup_queued', 'spoken') if k in result}
 
+    @muse_api.rooms.pinned
     async def tick(self, now=None):
         if not self.permitted('home_read') or _client_busy_non_airplay(self.client):
             return
@@ -198,7 +199,7 @@ class FamilyRuntime:
                     code, result = await muse_api.push_report(
                         self.client, item['text'], category='report', source='family', log_inbox=False
                     )
-                    ok = code == 200 and result.get('ok') is True
+                    ok = None if result.get('uncertain') else code == 200 and result.get('ok') is True
                 finally:
                     await asyncio.to_thread(st.sent, key, item['token'], ok, int(now.timestamp()))
 

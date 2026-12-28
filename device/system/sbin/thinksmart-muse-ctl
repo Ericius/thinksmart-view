@@ -2638,7 +2638,8 @@ def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
         _stop_voice_worker()
         _ctl_run_dir().mkdir(mode=0o755, parents=True, exist_ok=True)
         auth_p = _voice_auth_path()
-        _atomic_write_text(auth_p, json.dumps({"token": token}), mode=0o600, dir_mode=0o755)
+        auth = {"token": token, "revision": str(body.get("revision") or "initial")[:40]}
+        _atomic_write_text(auth_p, json.dumps(auth), mode=0o600, dir_mode=0o755)
         sdk_env = _build_sdk_env(include_proxy=True)
         worker_argv = [
             str(vpy),
@@ -2714,6 +2715,8 @@ def cmd_unpair() -> tuple[int, dict]:
         _stop_pair_worker(restore_bt=True)
         if shutil.which("systemctl"):
             _run_cmd(["systemctl", "stop", _service_name()], timeout=12.0)
+        with contextlib.suppress(OSError):
+            (_run_dir() / "room-owner").unlink()
         unpair_warn = ""
         vpy = _venv_python()
         pf = _state_dir() / "pairing.json"

@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import thinksmart_tz as tz
+import thinksmart_muse_rooms as rooms
 
 ROOT = Path('/home/ubuntu/.config/thinksmart-client/muse-family')
 SECTIONS = ('tasks', 'weather', 'alarms', 'schedules', 'checkins', 'countdowns', 'messages', 'health', 'news')
@@ -461,7 +462,9 @@ class Store:
 
     def enqueue(self, c, key, text, expires, after):
         queue = self.get(c, 'outbox', {})
-        queue[key] = dict(text=text[:350], expires=expires, after=after, token=identifier(), attempts=0)
+        route = rooms.current()
+        queue[key] = dict(text=text[:350], expires=expires, after=after, token=identifier(), attempts=0,
+                          scope=route.scope if not route.problem else 'blocked')
         self.put(c, 'outbox', dict(list(queue.items())[-48:]))
 
     def outgoing(self, now):
@@ -475,14 +478,20 @@ class Store:
             }
             if q != old:
                 self.put(c, 'outbox', q)
-            return next(((k, v) for k, v in q.items() if v['after'] <= now), None)
+            route = rooms.current()
+            if route.problem:
+                return None
+            return next(((k, v) for k, v in q.items() if v['after'] <= now and not v.get('uncertain')
+                         and rooms.belongs(v, route)), None)
 
     def sent(self, key, token, ok, now):
         with self.db() as c:
             queue = self.get(c, 'outbox', {})
             if queue.get(key, {}).get('token') != token:
                 return
-            if ok:
+            if ok is None:
+                queue[key]['uncertain'] = True
+            elif ok:
                 del queue[key]
             else:
                 v = queue[key]

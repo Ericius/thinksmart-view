@@ -687,7 +687,7 @@ class HomeAdminAndUiContractTests(unittest.TestCase):
                     return aiohttp_web.json_response({'ok': True, 'night_dnd': {'active': False}, 'active_scene': {'name': 'quiet', 'quiet_remaining_s': 60}, 'voice_call': {'active': True, 'state': 'listening'}})
 
                 async def c_relay(req):
-                    seen.append(('relay', await req.json(), req.headers.get('Origin')))
+                    seen.append(('relay', await req.json(), req.headers.get('Origin'), req.headers.get('X-TS-Room-Revision')))
                     return aiohttp_web.json_response({'ok': True, 'sent': True})
 
                 async def c_scene(req):
@@ -724,13 +724,15 @@ class HomeAdminAndUiContractTests(unittest.TestCase):
                             fake_adm._run_muse_ctl.assert_not_called()
 
                             with mock.patch.object(adm, 'json_body', new=mock.AsyncMock(return_value={'text': '自检测试'})):
-                                r_pro = await adm._admin_muse_proactive_test(fake_adm, types.SimpleNamespace())
+                                req = types.SimpleNamespace(headers={'X-TS-Room-Revision': 'shown-room'})
+                                r_pro = await adm._admin_muse_proactive_test(fake_adm, req)
                                 self.assertEqual(r_pro.status, 200)
                             with mock.patch.object(adm, 'json_body', new=mock.AsyncMock(return_value={'scene': 'normal'})):
                                 r_sc = await adm._admin_muse_scene(fake_adm, types.SimpleNamespace())
                                 self.assertEqual(r_sc.status, 200)
                             self.assertEqual(seen[0][0], 'relay')
                             self.assertEqual(seen[0][2], base)
+                            self.assertEqual(seen[0][3], 'shown-room')
                             self.assertEqual(seen[1][0], 'scene')
                             self.assertEqual(seen[1][2], base)
                 finally:

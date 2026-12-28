@@ -1177,7 +1177,7 @@ def _save_card_preview(encoded: str) -> str:
     jpeg = base64.b64decode(encoded, validate=True)
     if not jpeg.startswith(b'\xff\xd8\xff') or not jpeg.endswith(b'\xff\xd9'):
         raise ValueError('invalid image')
-    folder = muse_api.inbox_path().parent / 'card-previews'
+    folder = muse_api.rooms.preview_dir(muse_api.inbox_path().parent)
     if folder.parent.is_symlink():
         raise OSError('invalid parent')
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -1652,7 +1652,10 @@ def register_hook_routes(
             return err
         return await present_card(body)
 
+    @muse_api.rooms.pinned
     async def present_card(body):
+        if muse_api.rooms.current().problem:
+            return web.json_response({'ok': False, 'error': muse_api.rooms.BLOCKED}, status=409)
         raw_title = body.get('title')
         raw_body = body.get('body')
         if not isinstance(raw_title, str) or not raw_title.strip():
@@ -1715,7 +1718,10 @@ def register_hook_routes(
         saved = await _log_inbox(display_text, 'card', silent=is_silent, urgent=urgent, card=card)
         if popup and not saved:
             return web.json_response({'ok': False, 'error': '卡片未保存，请检查本机空间'}, status=503)
-        show_popup = bool(saved and interactive and (not is_silent or card.get('silent_popup')))
+        same_room = muse_api.rooms.live()
+        if not same_room:
+            is_silent = True
+        show_popup = bool(saved and interactive and same_room and (not is_silent or card.get('silent_popup')))
         if show_popup:
             with contextlib.suppress(Exception):
                 client.events.publish('muse_card', {'id': saved.get('id', '')})
@@ -4713,6 +4719,7 @@ def register_hook_routes(
     return runtime
 
 
+@muse_api.rooms.pinned
 async def execute_card_action(
     client,
     card_id: str,

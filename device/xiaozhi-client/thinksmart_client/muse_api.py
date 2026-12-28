@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fcntl
+import functools
 import importlib.util
 import json
 import logging
@@ -18,6 +19,10 @@ import time
 import uuid
 from pathlib import Path
 
+for _d in ('/usr/local/bin', str(Path(__file__).resolve().parents[2] / 'system' / 'bin')):
+    if os.path.isdir(_d) and _d not in sys.path:
+        sys.path.append(_d)
+import thinksmart_muse_rooms as rooms
 from . import assistant, plugins
 
 log = logging.getLogger(__name__)
@@ -374,6 +379,8 @@ def _commit_inbox_batch(
     path: Path | None = None,
 ) -> list[dict] | None:
     p = path or inbox_path()
+    if path is None and rooms.current().problem:
+        return None
     normalized = [it for it in (_normalize_inbox_entry(e) for e in entries) if it is not None]
     if not normalized:
         return None
@@ -553,7 +560,7 @@ def sock_path() -> str:
 
 
 def inbox_path() -> Path:
-    return Path((os.environ.get('THINKSMART_MUSE_INBOX') or DEFAULT_INBOX_PATH).strip() or DEFAULT_INBOX_PATH)
+    return rooms.inbox(Path((os.environ.get('THINKSMART_MUSE_INBOX') or DEFAULT_INBOX_PATH).strip() or DEFAULT_INBOX_PATH))
 
 
 def device_state_path() -> Path:
@@ -906,6 +913,86 @@ def _filtered_inbox() -> list[dict]:
                     os.close(lfd)
 
 
+def room_status():
+    from .net_ctl import airplay_display_name
+    route = rooms.current()
+    return route.public(route.name or airplay_display_name()[:24])
+
+
+async def change_room(client, body):
+    """The only writer for selection. Do not hold the call lock over a cloud operation."""
+    if not plugins.is_plugin_enabled('muse'):
+        return 409, {'ok': False, 'error': 'Muse 插件未开启'}
+    if (not isinstance(body, dict) or set(body) - {'action', 'revision', 'name'}
+            or body.get('action') not in ('create', 'check', 'retry', 'device', 'main', 'rename', 'reset')
+            or not rooms.valid_name(body.get('name', ''))):
+        return 400, {'ok': False, 'error': '请检查操作和本机名称（最多 24 个字）'}
+    mv = getattr(client, 'muse_voice', None)
+    if (getattr(client, '_muse_room_busy', False) or _SEND_INFLIGHT or _report_lock().locked()
+            or (mv and (mv.active or mv._get_op_lock().locked()))
+            or getattr(client, 'ptt_held', False) or getattr(client, 'recognising', False)
+            or getattr(client, 'state', 'idle') not in ('idle', 'sleeping')):
+        return 409, {'ok': False, 'error': '请等当前对话或操作结束后再切换'}
+    client._muse_room_busy = True
+    try:
+        r = rooms.load()
+        action = body['action']
+        name = body.get('name', r.name).strip()
+        if body.get('revision') != r.revision:
+            return 409, {'ok': False, 'error': rooms.CHANGED}
+        if not r.owner:
+            return 503, {'ok': False, 'error': '请先连接并配对 Muse，再设置对话位置'}
+        if action == 'reset' and r.problem in ('paired_again', 'damaged'):
+            r = await asyncio.to_thread(rooms.save, r, reset=True)
+        elif r.problem:
+            return 409, {'ok': False, 'error': rooms.BLOCKED}
+        elif action == 'rename':
+            r = await asyncio.to_thread(rooms.save, r, name=name)
+        elif action in ('main', 'device'):
+            if action == 'device' and not r.verified:
+                return 409, {'ok': False, 'error': '专属会话尚未验证'}
+            r = await asyncio.to_thread(rooms.save, r, enabled=action == 'device', name=name)
+        else:
+            if r.verified or (action == 'create') == bool(r.candidate):
+                return 409, {'ok': False, 'error': rooms.CHANGED}
+            if action == 'create':
+                r = await asyncio.to_thread(rooms.save, r, name=name, candidate=str(uuid.uuid4()))
+            op = 'check_room' if action == 'check' else 'create_room'
+            try:
+                response = await asyncio.to_thread(
+                    _unix_ndjson_request, sock_path(), {'op': op, 'thinksmart_room': r.revision}, 12.0)
+                confirmed = bool(response.get('ok') and (
+                    response.get('exists') is True if action == 'check' else
+                    rooms.acknowledgement(response).get('session_id') == r.candidate
+                    and rooms.acknowledgement(response).get('message_id')))
+            except (OSError, ValueError, AttributeError):
+                confirmed = False
+            if not confirmed or not plugins.is_plugin_enabled('muse'):
+                return 409, {'ok': False, 'error': '仍用主会话。专属会话待确认，请先检查，系统不会自动重发。'}
+            r = await asyncio.to_thread(rooms.save, r, verified=True, enabled=True, name=name)
+        client._muse_live_stt = ''
+        client._muse_live_stt_at = 0.0
+        return 200, {'ok': True, 'room': room_status()}
+    except (OSError, ValueError):
+        return 409, {'ok': False, 'error': '未能保存对话位置，请刷新并检查配对状态'}
+    finally:
+        client._muse_room_busy = False
+
+
+def _delivery(fn):
+    @functools.wraps(fn)
+    async def run(*args, **kwargs):
+        with rooms.pin() as route:
+            if route.problem or not rooms.live():
+                return 409, {'ok': False, 'error': rooms.BLOCKED, 'disabled': True}
+            result = await fn(*args, **kwargs)
+            if not rooms.live():
+                return 409, {'ok': False, 'error': rooms.CHANGED, 'disabled': True}
+            return result
+    return run
+
+
+@rooms.pinned
 async def build_status(client, force_probe: bool = False) -> dict:
     plugin_enabled = bool(plugins.is_plugin_enabled('muse'))
     if plugin_enabled:
@@ -951,6 +1038,7 @@ async def build_status(client, force_probe: bool = False) -> dict:
     return {
         'ok': True,
         'plugin_enabled': plugin_enabled,
+        'room': room_status() if plugin_enabled else {},
         'connected': bool(probe['connected']),
         'paired': bool(probe['paired']),
         'muse_name': str(probe['muse_name'] or ''),
@@ -1037,6 +1125,8 @@ def _speak_nonblocking(client, text: str, tag: str, prefix: str = '') -> None:
 
 
 async def _invoke_say(client, spoken: str, tag: str):
+    if not rooms.live():
+        return
     res = await client.say_internal(spoken, tag=tag)
     return res
 
@@ -1066,7 +1156,7 @@ def _client_busy_for_speak(client) -> bool:
 
 
 async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
-    ack = baseline.get('result') if isinstance(baseline.get('result'), dict) else baseline
+    ack = rooms.acknowledgement(baseline)
     session_id = ack.get('session_id') if isinstance(ack.get('session_id'), str) else None
     if session_id and not _SESSION_ID_RE.fullmatch(session_id):
         session_id = None
@@ -1081,6 +1171,8 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
     req: dict[str, object] = {'op': 'subscribe_chat'}
     if session_id:
         req['session_id'] = session_id
+    if rooms.current().owner:
+        req['thinksmart_owner'] = rooms.current().owner
 
     replies: dict[str, str] = {}
     reply_order: list[str] = []
@@ -1346,6 +1438,7 @@ async def shutdown_tasks(_app=None, *, client=None) -> None:
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+@_delivery
 async def push_report(
     client,
     text: str,
@@ -1377,20 +1470,23 @@ async def push_report(
         else:
             wire = f'【联想设备主动汇报】{clean}（设备自动同步，仅转告主人即可，无需调用设备播报）'
         try:
-            resp = await asyncio.to_thread(_unix_ndjson_request, sock_p, {'message': wire}, 8.0)
-        except (FileNotFoundError, ConnectionRefusedError, BrokenPipeError):
+            resp = await asyncio.to_thread(_unix_ndjson_request, sock_p, rooms.current().wrap({'message': wire}), 8.0)
+        except (FileNotFoundError, ConnectionRefusedError):
             invalidate_probe_cache()
             return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
         except (socket.timeout, TimeoutError):
-            return 504, {'ok': False, 'error': 'Muse 响应超时，请稍后再试'}
+            return 504, {'ok': False, 'error': '发送结果待核对，请先检查手机 Muse', 'uncertain': True}
         except (OSError, ValueError) as exc:
             invalidate_probe_cache()
-            return 502, {'ok': False, 'error': _friendly_muse_error(exc)}
+            return 502, {'ok': False, 'error': _friendly_muse_error(exc), 'uncertain': True}
 
         if not resp.get('ok'):
-            return 502, {'ok': False, 'error': _friendly_muse_error(resp.get('error'))}
+            safe = resp.get('sent') is False or resp.get('error') == 'not connected to the Muse'
+            return 502, {'ok': False, 'error': _friendly_muse_error(resp.get('error')), 'uncertain': not safe}
 
-        ack = resp.get('result') if isinstance(resp.get('result'), dict) else resp
+        if not rooms.current().accepts(resp):
+            return 502, {'ok': False, 'error': rooms.BLOCKED, 'uncertain': True}
+        ack = rooms.acknowledgement(resp)
         msg_id = str(ack.get('message_id') or '') or f'rp-{uuid.uuid4().hex[:10]}'
         out: dict[str, object] = {
             'ok': True,
@@ -1412,6 +1508,7 @@ async def push_report(
         lock.release()
 
 
+@_delivery
 async def send_message(client, text: str) -> tuple[int, dict]:
     global _SEND_INFLIGHT
     if not plugins.is_plugin_enabled('muse'):
@@ -1441,7 +1538,7 @@ async def send_message(client, text: str) -> tuple[int, dict]:
                     resp = await asyncio.to_thread(
                         _unix_ndjson_request,
                         sock_p,
-                        {'message': clean, 'wait': wait_s},
+                        rooms.current().wrap({'message': clean, 'wait': wait_s}),
                         float(wait_s) + 6.0,
                     )
                 except (FileNotFoundError, ConnectionRefusedError, BrokenPipeError):
@@ -1458,7 +1555,9 @@ async def send_message(client, text: str) -> tuple[int, dict]:
                 if not plugins.is_plugin_enabled('muse'):
                     return 409, {'ok': False, 'error': 'Muse 插件未开启，已中止后续播报与写入', 'disabled': True}
 
-                ack = resp.get('result') if isinstance(resp.get('result'), dict) else resp
+                if not rooms.current().accepts(resp):
+                    return 502, {'ok': False, 'error': rooms.BLOCKED}
+                ack = rooms.acknowledgement(resp)
                 msg_id = str(ack.get('message_id') or '') or f'mu-{uuid.uuid4().hex[:10]}'
                 raw_reply = resp.get('reply')
                 reply = raw_reply.strip() if isinstance(raw_reply, str) else ''
@@ -1531,6 +1630,7 @@ async def send_message(client, text: str) -> tuple[int, dict]:
     return await asyncio.shield(send_task)
 
 
+@_delivery
 async def replay_message(client, *, text: str = '', item_id: str = '') -> tuple[int, dict]:
     global _REPLAY_GEN
     if not plugins.is_plugin_enabled('muse'):

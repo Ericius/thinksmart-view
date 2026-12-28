@@ -17,6 +17,9 @@ import time
 DEFAULT_GUIDE_PATH = Path("/etc/musegadget/device_guide.md")
 EXIT_TRUST_STORE = 78
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bin'))
+import thinksmart_muse_rooms as rooms
+
 log = logging.getLogger("musegadget")
 
 
@@ -32,14 +35,21 @@ class ConnectionEvents(logging.Handler):
     """Observe SDK retries passively. No log text, URLs, names or credentials are retained."""
 
     def __init__(self, path: Path = Path("/run/musegadget/connection.json"), *,
-                 paired: bool | None = None, gid: int | None = None):
+                 paired: bool | None = None, gid: int | None = None, config=None):
         super().__init__(logging.INFO)
         self.path, self.gid = path, gid
+        self.config = config
+        self.refresh_owner()
         # The SDK logs a refused wake once per process, then stays silent about it.
         self.denied = ""
         self.snapshot = {"events": [], "last_online": 0, "retry_at": 0, "wake": "",
                          "paired": paired, "down_since": int(time.time())}
         self.publish()
+
+    def refresh_owner(self):
+        if self.config is not None:
+            with contextlib.suppress(OSError):
+                rooms.publish_owner(self.config, self.gid)
 
     def publish(self):
         # This directory belongs to the systemd service. Diagnostics are best effort.
@@ -74,11 +84,13 @@ class ConnectionEvents(logging.Handler):
                                            "%s Run `musegadget pair --force`"))
                   else True if msg.startswith("connecting to ") else None)
         if paired is not None:
+            self.refresh_owner()
             if snap["paired"] is not paired:
                 snap["paired"] = paired
                 self.publish()
             return
         if msg == "registered with the Muse":
+            self.refresh_owner()
             kind = "online"
             snap.update(last_online=ts, retry_at=0, wake="", paired=True, down_since=0)
         elif msg.startswith("could not reach the VM: HTTP") and status >= 500:
@@ -173,8 +185,9 @@ def voice_service(base):
     _EOF = object()
 
     class PreparedChat:
-        """Exactly one main-chat subscriber. Nothing is sent on this link."""
-        def __init__(self, session, key):
+        """Exactly one subscriber for the selected chat. Nothing is sent on this link."""
+        def __init__(self, session, key, target):
+            self.target = target
             self.session, self.key = session, key
             self.opened = asyncio.Event()
             self.queue = None
@@ -186,7 +199,7 @@ def voice_service(base):
 
         async def pump(self):
             try:
-                async with aclosing(self.session.subscribe_chat(None, opened=self.opened)) as stream:
+                async with aclosing(self.session.subscribe_chat(self.target, opened=self.opened)) as stream:
                     async for event in stream:
                         # Drop everything before the SDK begins following the
                         # new message. Never cache another user's earlier rows.
@@ -210,11 +223,14 @@ def voice_service(base):
             # Reuse the installed SDK's exact event ordering, ack binding
             # and parentless delta handling. No additional cloud subscription.
             from musegadget.service import _ReplyReader, MuseTurn
-            self.reader = _ReplyReader(MuseTurn(None))
+            self.reader = _ReplyReader(MuseTurn(self.target))
             self.output = writer
 
         def bind_preview(self, result):
             from musegadget.link_client import acknowledgement
+            if self.target and rooms.acknowledgement(result).get('session_id') != self.target:
+                self.output = None
+                return
             self.reader.acknowledge(acknowledgement(result), fresh=False)
             self.offer_prefix()
 
@@ -250,14 +266,14 @@ def voice_service(base):
                 writer.write(json.dumps({"thinksmart_prefix": clause[0]}).encode() + b"\n")
 
         async def subscribe_chat(self, session_id=None, *, opened=None):
-            if session_id is None and not self.task.done() and not self.opened.is_set():
+            if session_id == self.target and not self.task.done() and not self.opened.is_set():
                 wait_open = asyncio.create_task(self.opened.wait())
                 try:
                     await asyncio.wait((self.task, wait_open), timeout=0.8, return_when=asyncio.FIRST_COMPLETED)
                 finally:
                     if not wait_open.done():
                         wait_open.cancel()
-            if session_id is not None or self.task.done() or not self.opened.is_set():
+            if session_id != self.target or self.task.done() or not self.opened.is_set():
                 async with aclosing(self.session.subscribe_chat(session_id, opened=opened)) as stream:
                     async for event in stream:
                         yield event
@@ -291,25 +307,54 @@ def voice_service(base):
             finally:
                 local_writer.reset(token)
 
+        async def _local_subscribe(self, request, reader, writer):
+            owner = request.get("thinksmart_owner")
+            if owner and owner != rooms.fingerprint(getattr(self, "_owner", None)):
+                raise ConnectionError(rooms.CHANGED)
+            return await super()._local_subscribe(request, reader, writer)
+
         async def _local_request(self, line):
-            if not isinstance(line, bytes) or b'"thinksmart_voice"' not in line:
+            if not isinstance(line, bytes) or not (b'"thinksmart_voice"' in line or b'"thinksmart_room"' in line):
                 return await super()._local_request(line)
             try:
                 req = json.loads(line)
             except (ValueError, UnicodeDecodeError):
                 return await super()._local_request(line)
+            if isinstance(req, dict) and 'thinksmart_room' in req:
+                route = rooms.load()
+                session = self._routable()
+                if session is None:
+                    return {'ok': False, 'error': 'not connected to the Muse', 'sent': False}
+                if (route.problem or not route.owner or route.revision != req['thinksmart_room']
+                        or route.owner != rooms.fingerprint(getattr(self, '_owner', None))):
+                    return {'ok': False, 'error': rooms.CHANGED, 'sent': False}
+                if req.get('op') in ('check_room', 'create_room'):
+                    if not route.candidate or route.verified:
+                        return {'ok': False, 'error': rooms.CHANGED, 'sent': False}
+                    if req['op'] == 'check_room':
+                        info = await asyncio.wait_for(session.open_side_chat(route.candidate), 8)
+                        return {'ok': True, 'exists': bool(info.exists and info.session_id == route.candidate)}
+                    req = {'message': rooms.TEST, 'session_id': route.candidate}
+                else:
+                    req = req.get('request')
+                    if not isinstance(req, dict) or req.get('session_id') != route.target:
+                        return {'ok': False, 'error': rooms.CHANGED, 'sent': False}
+                line = json.dumps(req, ensure_ascii=False).encode()
             key = req.get("thinksmart_voice") if isinstance(req, dict) else None
             if not (isinstance(key, str) and len(key) == 32 and all(c in '0123456789abcdef' for c in key)):
                 return await super()._local_request(line)
-            if req.get("op") == "prepare_voice" and set(req) == {"op", "thinksmart_voice"}:
+            if req.get("op") == "prepare_voice" and set(req) <= {"op", "thinksmart_voice", "session_id"}:
+                target = req.get("session_id")
+                if target is not None and target != rooms.load().target:
+                    return {"ok": False}
                 if not isinstance(getattr(self, "_reply_waits", None), dict):
                     return {"ok": False}
                 session = self._routable()
                 old = self._voice_chat
-                if (session is None or self._reply_waits.get("") or
+                if (session is None or self._reply_waits.get(target or "") or
                         (old is not None and not old.task.done())):
                     return {"ok": False}
-                chat = self._voice_chat = PreparedChat(session, key)
+                chat = self._voice_chat = PreparedChat(session, key, target)
 
                 def release(_):
                     chat.expiry.cancel()
@@ -331,10 +376,10 @@ def voice_service(base):
 
         async def _send_and_wait(self, session, send, session_id, wait_s):
             chat = self._voice_chat
-            if not chat or ticket.get() != chat.key or session_id is not None:
+            if not chat or ticket.get() != chat.key or session_id != chat.target:
                 return await super()._send_and_wait(session, send, session_id, wait_s)
             self._voice_chat = None
-            if (chat.session is not session or self._reply_waits.get("") or
+            if (chat.session is not session or self._reply_waits.get(session_id or "") or
                     chat.task.done()):
                 chat.close()
                 return await super()._send_and_wait(session, send, session_id, wait_s)
@@ -425,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
             len(guide_text.encode("utf-8")),
         )
         drop_ins = commands.load(config.commands_dir())
-        log.addHandler(ConnectionEvents(paired=saved_pairing(config), gid=screen_gid()))
+        log.addHandler(ConnectionEvents(paired=saved_pairing(config), gid=screen_gid(), config=config))
         service_class = voice_service(Service)
         run_service(
             identity.load_or_create(),

@@ -19,6 +19,7 @@ if not CORE.is_dir():
     CORE = Path('/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/core')
     RUN = Path('/usr/local/sbin/thinksmart-muse-run')
 factory = runpy.run_path(str(RUN))['voice_service']
+import thinksmart_muse_rooms as rooms
 
 
 def isolated(module, names, **deps):
@@ -65,7 +66,7 @@ class FirstDelta(unittest.TestCase):
         self.assertFalse(obj._extract_direct_answer_stream({'arguments': '{"extra":{"response":"nested"'}))
 
     def test_ack_formats(self):
-        fn = isolated('agent/muse_bridge.py', ['_acknowledgement'])['_acknowledgement']
+        fn = isolated('agent/muse_bridge.py', ['_acknowledgement'], rooms=rooms)['_acknowledgement']
         ack = dict(message_id='u1', session_id='s')
         for obj in [ack, dict(result=ack), dict(response=ack), dict(response=dict(result=ack))]:
             self.assertEqual(fn(obj), ack)
@@ -203,7 +204,7 @@ class VoiceTicket(unittest.IsolatedAsyncioTestCase):
                     w.close()
 
             ns = isolated('agent/muse_bridge.py',
-                          ['prepare_voice_turn', '_open_voice_subscription', 'send_chat_message_async'],
+                          ['prepare_voice_turn', '_prepare_ticket', '_open_voice_subscription', 'send_chat_message_async'], rooms=rooms,
                           contextlib=contextlib, uuid=uuid, muse_allowed_for_conn=lambda conn: conn,
                           _voice_ticket=ContextVar('test', default=None), _preparing=set(), sock_path=lambda: path)
             async with await asyncio.start_unix_server(serve, path):
@@ -263,7 +264,7 @@ class PrefixGuard(unittest.IsolatedAsyncioTestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             path = str(Path(folder) / 'muse.sock')
-            ns = isolated('agent/muse_bridge.py', ['send_chat_message_async'],
+            ns = isolated('agent/muse_bridge.py', ['send_chat_message_async'], rooms=rooms,
                           contextlib=contextlib, _voice_ticket=ContextVar('t', default='a'*32))
             final = dict(ok=True, reply='最后答复。')
             async def serve(r, w):
