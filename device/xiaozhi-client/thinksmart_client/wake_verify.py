@@ -309,7 +309,7 @@ class CustomMatcher:
         return more
 
     @staticmethod
-    def _focus(audio, meta):
+    def _weak_segment(audio, meta):
         """A bounded second view of a faint foreground voice, if timing is reliable."""
         if (not isinstance(audio, np.ndarray) or audio.ndim != 1 or audio.dtype.kind != 'f'
                 or not isinstance(meta, (tuple, list)) or len(meta) != 2):
@@ -333,10 +333,20 @@ class CustomMatcher:
         previous = audio[max(0, start - 12000):start - 3200]
         power = float(np.dot(speech, speech)) / len(speech)
         noise = float(np.dot(previous, previous)) / len(previous)
-        # At least 4 dB above preceding speech, RMS between -60 and
-        # -34 dBFS. Only use pre-emphasis over a quiet (>17 dB) background.
-        if not 0.001 ** 2 < power < 0.020 ** 2 or not 0 <= noise < 0.40 * power:
+        # Keep the decision local to this hit. A weak voice must still be
+        # distinguishable from the background by at least 2 dB.
+        if not 0.001 ** 2 < power < 0.020 ** 2 or not 0 <= noise < 0.63 * power:
             return None
+        return start, end, power, noise
+
+    @staticmethod
+    def _focus(segment):
+        if not segment:
+            return None
+        start, end, power, noise = segment
+        if noise >= 0.40 * power:
+            return None
+        # As before, only pre-emphasise when the background is >17 dB down.
         # KWS token times mark onsets. Keep a 220 ms lead and 420 ms
         # after the final onset, inside the existing 450 ms retry budget.
         return start - 3520, end + 6720, noise < power * 0.02
@@ -347,11 +357,14 @@ class CustomMatcher:
         name = _short_name(label) or label
         return label.index(name) + len(name) - 1
 
+    @staticmethod
+    def _quoted(text):
+        return re.search(r'不要|没有|不是|不能|别|喊|叫|说|写|读|这几个字', text)
+
     def _retry_in_speech(self, label, heard, text):
         # Quoting a name in a sentence must not turn into a command after
         # cutting away "don't call / she said / the words ...".
-        if (not heard or any(c.isdigit() for c, _, _ in heard) or
-                re.search(r'不要|没有|不是|不能|别|喊|叫|说|写|读|这几个字', text)):
+        if not heard or any(c.isdigit() for c, _, _ in heard) or self._quoted(text):
             return False
         want = self.readings[label]
         if len(heard) < len(want):
@@ -374,6 +387,53 @@ class CustomMatcher:
                 earlier = True
         return False
 
+    def _masked_retry(self, label, text, segment):
+        """A final reject may get one focused pass, with a required continuation.
+
+        Preserve evidence of quotes and longer names across the two passes.
+        Only the local recogniser sees the shorter audio.
+        """
+        size = len(label)
+        if (not segment or not text or not size < len(text) <= size + 6
+                or not re.fullmatch(r'[\u4e00-\u9fff]+', text)
+                or self._quoted(text) or re.search(
+                    r'问|念|引用|提到|讨论|听到|听见|几个字|这个|那个|这句|名字|比如|例如|这首|题目|吗', text)):
+            return None
+        start, end, power, noise = segment
+        if noise < power * 0.02:
+            # Faint call flowing into a command. A greeting alone is weak
+            # evidence. Require the same command onset in the second pass.
+            greeting = label[:2] in ('你好', '您好', '哈喽') and text.startswith(label[:2])
+            suffix = label[-2:] in _GENERIC_AFFIXES and text[size - 2:size] == label[-2:]
+            if not (greeting or suffix) or label in text:
+                return None
+            # One inserted syllable is common in the masked part. No loose
+            # substring matching or single-character command evidence.
+            for pos in (size, size + 1):
+                command = text[pos:pos + 2]
+                if command in ('帮我', '打开', '关闭', '播放', '暂停', '音量', '天气', '今天',
+                               '明天', '现在', '几点', '设置', '提醒', '定时', '调高', '调低',
+                               '讲个', '开灯', '关灯', '查一', '还有', '给我', '下一'):
+                    # 160 ms before the hit and 270 ms after its last token.
+                    return (start - 2560, end + 4320, False), command
+            return None
+
+        # Previous audio 2-7 dB below the hit. Keep the full final
+        # syllable and require a literal phrase in both views. Except
+        # for a filler, a short prefix also requires matching continuation.
+        prefix, found, tail = text.partition(label)
+        if (noise < power * 0.20 or not found or not 1 <= len(prefix) <= 2
+                or self.judge(label, label + tail) != 'match'
+                or label[-1] + tail[:1] in self._NOUN_END):
+            return None
+        if prefix in ('啊', '嗯', '哎', '哦', '诶', '哇', label[0], label[:2]):
+            if len(tail) == 1 and tail not in '啊呀吧哦嗯':
+                return None
+            tail = ''
+        elif len(tail) < 2 or prefix.startswith(('请', '是')):
+            return None
+        return (start - 3520, end + 6720, False), tail[:2]
+
     def check(self, av, label, audio, meta, later=None):
         text = av.transcribe(audio, meta)
         heard = self._sounds(text)
@@ -392,15 +452,30 @@ class CustomMatcher:
         if interior:
             end = self._name_end(label)
             interior = heard[end][1] == want[end] or heard[end][0] == label[end]
-        focus = self._focus(audio, meta) if extra or interior else None
-        if extra and (focus is None or not self._retry_in_speech(label, heard, text)):
-            return '', 'custom_reject', text
+        segment = self._weak_segment(audio, meta) if extra or interior else None
+        focus = self._focus(segment)
+        required_tail = None
+        if extra and (not focus or not self._retry_in_speech(label, heard, text)):
+            retry = self._masked_retry(label, text, segment)
+            if not retry:
+                return '', 'custom_reject', text
+            focus, required_tail = retry
         more, _ = later()
         if more is not None and len(more) > len(audio):
             if focus is not None:
                 if not isinstance(more, np.ndarray) or more.ndim != 1 or more.dtype.kind != 'f':
                     return '', 'custom_reject', text
                 start, end, quiet = focus
+                if required_tail is not None:
+                    if end > len(more):
+                        return '', 'custom_reject', text
+                    _, last, power, noise = segment
+                    if noise < power * 0.02:
+                        # A command must still have energy 250-350 ms past
+                        # the final onset. Missing audio is not evidence.
+                        tail = more[last + 4000:last + 5600]
+                        if len(tail) != 1600 or not 0.10 * power < float(np.dot(tail, tail)) / len(tail):
+                            return '', 'custom_reject', text
                 more = more[start:end]
                 if quiet:
                     # Counter a muffled onset; never change the shared command audio.
@@ -412,6 +487,9 @@ class CustomMatcher:
             text = av.transcribe(more, None)
             # A rejected phrase may only be recovered by the literal name.
             if (extra or result == 'fragment') and not ''.join((text or '').split()).startswith(label):
+                return '', 'custom_reject', text
+            if required_tail is not None and (not text.startswith(label + required_tail)
+                                              or text[len(label) - 1:len(label) + 1] in self._NOUN_END):
                 return '', 'custom_reject', text
             result = self.judge(label, text)
         return (label if result == 'match' else ''), 'custom_' + result, text
