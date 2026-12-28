@@ -62,7 +62,7 @@ async function openPage(browser, app, width, handle, framed = false) {
         ${bridge}</script>` });
     }
     const file = url.pathname.split('/').pop() || 'index.html';
-    const dir = file === 'qrcode.js' ? 'kiosk' : app;
+    const dir = file === 'qrcode.js' ? 'kiosk' : file === 'muse-room.js' ? 'home' : app;
     const local = path.join(device, dir, 'web', (url.pathname.match(/^\/(wx|vista)\//) || [, ''])[1], file);
     if (/^[\w.-]+\.(html|js|css|svg|json|png|webp|ttf)$/.test(file) && fs.existsSync(local)) {
       return route.fulfill({ path: local });
@@ -317,7 +317,7 @@ async function checkHome(browser) {
   const birthday = { id: 'birthday', title: '妈妈', days: 18, kind: 'yearly_lunar', target_date: '2026-07-08' };
   const withCountdown = { seq: 1, count: 1, top: birthday, today_items: [] };
   await theme('classic');
-  await update({ countdowns: withCountdown, plugins: { ...saved.plugins, messages: true, countdown: true } });
+  await update({ countdowns: withCountdown, plugins: { ...saved.plugins, messages: true, countdown: true, study: true, focus: true } });
   assert.equal(await page.locator('#sCdBox').count(), 1);
   // 窗景：照片、玻璃和数字字体都取得到；点日期换成日历，再点回来；底栏一直是一排，竖屏超过 9 个左右滑；换走以后不留痕迹
   await theme('vista');
@@ -327,18 +327,200 @@ async function checkHome(browser) {
     assert.equal(await page.locator('#side #sAll').count(), 1, '横屏窗景须保留完整留言板');
     const board = await page.locator('#side').boundingBox(), player = await page.locator('#musicCard').boundingBox();
     assert.ok(board && player && board.x > player.x + player.width && board.x + board.width <= 1280 &&
-      Math.abs(board.y - player.y) < 2 && board.height === player.height, JSON.stringify({ board, player }));
+      board.y < player.y && board.y + board.height === player.y + player.height, JSON.stringify({ board, player }));
   };
   await checkMessageRow();
-  const nextDates = page.locator('#upNext [data-go=cd]');
+  const nextDates = page.locator('#vsActivity .vs-event[data-cd]');
+  assert.equal(await page.locator('#upNext').isVisible(), false);
+  assert.equal(await page.locator('#tsVista .vs-chip').isVisible(), true);
+  assert.ok(await nextDates.isVisible());
   assert.equal(await nextDates.count(), 1);
   assert.match(await nextDates.first().innerText(), /妈妈.*18 天后/s);
   await nextDates.first().tap();
   assert.ok(await page.evaluate(() => cpOpen() && cdSelId === 'birthday'));
   await page.evaluate(() => closeCountdownPage());
+  assert.equal(await page.locator('#vsActivity button').count(), 1, '只呈现已有的倒数日');
+  const checkIdleBoard = async () => {
+    await checkMessageRow();
+    assert.equal(await page.locator('#vsActivity').isVisible(), false, '没有进行中事项时整行收起');
+    assert.equal(await page.locator('#vsActivity').locator('button').count(), 0);
+    const inbox = await page.locator('#vsInbox').boundingBox(), board = await page.locator('#side').boundingBox();
+    assert.equal(inbox.height, board.height, '没有占位或空白分隔线');
+    const note = await page.locator('#vsInbox :is(.s-empty, .msg-single)').boundingBox();
+    const actions = await page.locator('#vsInbox .s-btns').boundingBox();
+    assert.ok(note && actions && note.y + note.height <= actions.y, '提醒和留言同时出现时按钮应位于正文下方');
+  };
+  await update({ countdowns: { count: 1, active_count: 0, top: null, today_items: [] } });
+  await checkIdleBoard();
+  for (const id of ['sHome', 'sReply']) {
+    const button = await page.locator('#' + id).boundingBox();
+    assert.deepEqual([button.width, button.height], [265, 58], '留言板保留原有按钮尺寸');
+  }
+  await page.tap('#dock [data-app=focus]');
+  assert.ok(await page.locator('#tpGo').isVisible(), '计时从原来的专注睡眠入口开启');
+  await page.tap('#tpHome');
+  await update({ checkins: { due_now: 1, pending: 1, total: 1, due_label: '08:20 提醒' } });
+  await checkIdleBoard();
+  await page.tap('#sAll');
+  await page.waitForSelector('#mpTabMsg.on');
+  await page.evaluate(() => closeModal());
+  await update({ messages: { recent: [{ id: 'preview', at: day('08:20').getTime() / 1000,
+    source: 'phone', kind: 'voice', transcript: '早上好，路上注意安全。'.repeat(8) }], unread: 1 },
+    alarms: [{ at: day('09:15').getTime() / 1000, label: '出发' }] });
+  await checkIdleBoard();
+  for (const id of ['sAll', 'sMedBar', 'sReply', 'sMsgQuick']) await page.locator('#' + id).tap({ trial: true });
+  await page.locator('#side .vs-soon').tap({ trial: true });
+  for (const reminder of [
+    { total: 2, pending: 2, due_now: 2, due_label: '08:20 用药提醒（饭前）' },
+    { total: 0, next_label: '12月30日 19:00 晚间用药（饭后）' },
+  ]) {
+    await update({ checkins: reminder });
+    await checkIdleBoard();
+    const med = page.locator('#vsInbox .vs-med');
+    assert.equal(await med.locator('time').innerText(), reminder.total ? '08:20' : '12月30日 19:00');
+    assert.equal(await med.locator('small').innerText(), reminder.total ? '饭前' : '饭后');
+    assert.ok(await med.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return [...el.querySelectorAll('time, small, strong')].every(node => {
+        const b = node.getBoundingClientRect();
+        return b.width > 0 && b.left >= r.left && b.right <= r.right && b.top >= r.top && b.bottom <= r.bottom && node.scrollWidth <= node.clientWidth;
+      });
+    }), '横屏闹钟和吃药提醒并列时，时间和用药条件仍然完整');
+  }
+  await update({ alarms: [], messages: saved.messages, checkins: undefined, study: { focus: { phase: 'focus', minutes: 25, break_minutes: 5, remaining: 600 } } });
+  assert.ok(await page.locator('#side.st-focus #vsActivity #sideRingBox').isVisible());
+  await update({ study: undefined });
+  await checkIdleBoard();
+  await update({ countdowns: withCountdown });
   await page.setViewportSize({ width: 800, height: 1280 });
-  await page.waitForSelector('#sCdBox');
+  const dates = page.locator('#upNext [data-cd="birthday"]');
+  await dates.waitFor();
+  assert.equal(await nextDates.isVisible(), false);
+  const left = await page.locator('#upNext').boundingBox(), right = await page.locator('#side').boundingBox();
+  assert.ok(left.x + left.width < right.x && left.y === right.y && left.height === right.height);
+  assert.match(await dates.innerText(), /妈妈.*18/s);
+  assert.ok(await page.locator('#side #sAll').isVisible());
+  assert.equal(await page.locator('#side .s-med-bar.unset').isVisible(), false);
+  await dates.tap();
+  assert.ok(await page.evaluate(() => cpOpen() && cdSelId === 'birthday'));
+  await page.evaluate(() => closeCountdownPage());
+  const portraitFocus = { focus: { phase: 'focus', minutes: 25, break_minutes: 5, remaining: 600 } };
+  const newMessage = { id: 'portrait', source: 'phone', at: day('08:25').getTime() / 1000, text: '先休息一下' };
+  await update({ study: portraitFocus });
+  const runRow = page.locator('#upNext [data-go="run"]');
+  await runRow.waitFor();
+  assert.match(await dates.innerText(), /妈妈.*18 天后/s);
+  assert.match(await runRow.innerText(), /专注中.*[0-9]+:[0-9]{2}/s);
+  await page.evaluate(() => { window.vistaRunRow = $('upNext').querySelector('[data-go="run"]'); });
+  await update({ messages: { unread: 1, recent: [newMessage] }, alarms: [{ at: day('09:00').getTime() / 1000, label: '出门' }] });
+  assert.ok(await page.evaluate(() => window.vistaRunRow === $('upNext').querySelector('[data-go="run"]')), '收到留言或闹钟变更不重建专注计时');
+  assert.match(await page.locator('#side #sMsg').innerText(), /先休息一下/);
+  for (const selector of ['#upNext [data-go="alarms"]', '#upNext [data-go="run"]', '#side #sReply']) {
+    await page.locator(selector).tap({ trial: true });
+  }
+  await dates.tap();
+  assert.ok(await page.evaluate(() => cpOpen() && cdSelId === 'birthday'));
+  await page.evaluate(() => { closeCountdownPage(); delete window.vistaRunRow; });
+  await update({ study: undefined, alarms: [] });
+  assert.ok(await dates.isVisible(), '计时结束保留倒数日和右侧未读留言');
+  assert.ok(await page.locator('#side #sMsg').isVisible());
+  const checkPortrait = async height => {
+    await nextFrame();
+    const cards = await page.evaluate(() => ['upNext', 'side'].map(id => {
+      const r = $(id).getBoundingClientRect();
+      return [r.height, r.bottom];
+    }));
+    assert.deepEqual(cards, [[height, 1004], [height, 1004]], '左右同高，向上最多增加 24 像素');
+    assert.equal((await page.locator('#sReply').boundingBox()).height, 54);
+    assert.equal(await page.locator('#side #sMedBar, #side .focus-box, #side .vs-event').count(), 0);
+    assert.ok(await page.locator('#upNext .un').evaluateAll(nodes => nodes.length > 0 && nodes.every(el => {
+      const r = el.getBoundingClientRect(), label = el.querySelector('b'), value = el.querySelector('small');
+      return r.height >= 50 && label.clientWidth > 0 && value.offsetHeight > 0 && value.scrollWidth <= value.clientWidth &&
+        label.getBoundingClientRect().right <= value.getBoundingClientRect().left && el.scrollWidth <= el.clientWidth;
+    })), '清单每项一行，右侧时间完整，长标题只在本行省略');
+  };
+  const originalDates = await page.evaluate(() => upComing);
+  await page.evaluate(() => { upComing = [{ kind: 'off', name: '国庆节', days: 4, date: '2026-10-01' }]; });
+  await update({ messages: saved.messages, countdowns: { top: null, active_count: 0, count: 1, today_items: [] } });
+  assert.equal(await page.locator('#upNext [data-clock]').count(), 0);
+  assert.match(await page.locator('#upNext').innerText(), /国庆节.*4 天后/s);
+  await checkPortrait(216);
+  const laterMsg = { id: 'later', due: day('09:45').getTime() / 1000, text: '带好水杯', source: 'phone' };
+  await update({ messages: { recent: [laterMsg, { ...laterMsg, id: 'later2', text: '记得出发', due: laterMsg.due + 600 }] } });
+  assert.match(await page.locator('#sMsg').innerText(), /带好水杯/);
+  assert.doesNotMatch(await page.locator('#upNext').innerText(), /带好水杯/);
+  assert.match(await page.locator('#upNext').innerText(), /记得出发/);
+  await update({ messages: saved.messages });
+  const dose = { due_now: 1, pending: 1, total: 1, due_label: '08:00 早餐提醒（饭后）' };
+  await update({ checkins: dose });
+  await checkPortrait(216);
+  const med = page.locator('#upNext [data-go="checkins"]');
+  assert.match(await med.innerText(), /吃药.*饭后.*08:00/s);
+  assert.match(await med.getAttribute('aria-label'), /早餐提醒/);
+  assert.ok(await page.evaluate(() => {
+    const badge = $('ab-messages');
+    return badge.textContent === '吃药1' && badge.clientHeight > 0 && badge.scrollHeight <= badge.clientHeight;
+  }), '竖屏吃药角标保持一行');
+  await med.tap();
+  await page.waitForSelector('#mpTabCheckin.on');
+  await page.evaluate(() => closeModal());
+  await update({ study: portraitFocus, countdowns: withCountdown,
+    checkins: { ...dose, due_label: '08:00 ' + '较长的提醒名称'.repeat(6) + '（饭前）' },
+    messages: { unread: 1, recent: [{ ...newMessage, kind: 'voice', transcript: '早上出门时记得带好钥匙。'.repeat(6) }] } });
+  await checkPortrait(240);
+  assert.match(await med.innerText(), /饭前.*08:00/s);
+  assert.ok(await page.evaluate(() => {
+    const area = id => $(id).getBoundingClientRect();
+    return area('sMsg').bottom <= area('sReply').top && area('sReply').bottom < area('side').bottom;
+  }), '语音留言摘要不能挤出操作按钮');
+  for (const sel of ['#sReply', '#sMsgQuick', '#upNext [data-go="checkins"]', '#upNext [data-go="run"]']) {
+    await page.locator(sel).tap({ trial: true });
+  }
+  const secondTimer = { kind: 'timer', at: day('08:31').getTime() / 1000, label: '蒸蛋' };
+  await update({ alarms: [secondTimer, { at: day('09:10').getTime() / 1000, label: '体检' }] });
+  await checkPortrait(240);
+  assert.equal(await page.locator('#upNext .un').count(), 5);
+  assert.match(await page.locator('#upNext .un').nth(2).innerText(), /倒计时.*蒸蛋.*05:00/s);
+  const bottom = page.locator('#upNext .un').last();
+  await bottom.scrollIntoViewIfNeeded();
+  await bottom.tap({ trial: true });
+  assert.ok(await page.evaluate(() => $('upNext').scrollTop > 0));
+  await page.clock.setFixedTime(day('08:27'));
+  await page.evaluate(() => tickSec());
+  assert.match(await page.locator('#upNext .un').nth(2).innerText(), /蒸蛋.*04:00/s);
+  assert.ok(await page.evaluate(() => $('upNext').scrollTop > 0), '计时刷新不重置滚动位置');
+  await bottom.tap();
+  await page.waitForSelector('#mpTabAlarm.on');
+  await page.evaluate(() => closeModal());
+  await update({ study: undefined, countdowns: null, alarms: [secondTimer], checkins: undefined });
+  assert.ok(await page.evaluate(() => vistaClocks && !!secTimer), '只有后台倒计时也需要刷新');
+  await page.clock.setFixedTime(day('08:32'));
+  await page.evaluate(() => tickSec());
+  assert.equal(await page.locator('#upNext [data-clock]').count(), 0);
+  assert.equal(await page.evaluate(() => vistaClocks), false);
+  await page.clock.setFixedTime(day('08:26'));
+  await update({ alarms: [] });
+  await update({ messages: saved.messages, checkins: undefined, study: undefined, countdowns: null });
+  await checkPortrait(216);
+  await page.evaluate(savedDates => { upComing = savedDates; }, originalDates);
+  await update({ timer: { phase: 'paused', total: 120, remaining: 60 } });
+  await runRow.waitFor();
+  assert.match(await runRow.innerText(), /已暂停.*1:00/s);
+  await theme('classic');
+  await page.waitForSelector('#side #sTmrPause');
+  assert.equal(await page.locator('#upNext.vs-list').count(), 0);
+  await theme('vista');
+  await runRow.waitFor();
+  assert.equal(await page.locator('#sideRingBox').count(), 0);
+  await runRow.tap();
+  assert.ok(await page.evaluate(() => tpOpen() && $('tpage').dataset.view === 'run'));
+  await page.tap('#trHome');
+  assert.equal(await page.locator('#upNext [data-cd]').count(), 0);
   await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForSelector('#vsActivity #sTmrPause');
+  assert.equal(await page.locator('#sideRingBox').count(), 1);
+  assert.equal(await page.locator('#upNext [data-clock]').count(), 0);
+  await update({ timer: saved.timer, countdowns: withCountdown });
   await checkMessageRow();
   await theme('classic');
   assert.equal(await page.locator('#sCdBox').count(), 1);
@@ -355,26 +537,104 @@ async function checkHome(browser) {
   await page.evaluate(() => closeModal());
   await update({ messages: saved.messages, timer: { phase: 'paused', total: 120, remaining: 60 } });
   assert.equal(await page.locator('#side.st-tmr').count(), 1);
-  await update({ timer: saved.timer });
+  assert.ok(await page.locator('#vsActivity #sTmrPause').isVisible());
+  await checkMessageRow();
+  await page.evaluate(() => { window.timerRing = $('sideRingBox'); });
+  await update({ messages: { recent: [note], unread: 1 } });
+  assert.match(await page.locator('#vsInbox #sMsg').innerText(), /晚饭见/);
+  assert.ok(await page.evaluate(() => !!window.timerRing && window.timerRing === $('sideRingBox')), '新留言不应替换正在运行的计时器');
+  await page.tap('#vsInbox #sReply');
+  await page.waitForSelector('#mpTabMsg.on');
+  await page.evaluate(() => { closeModal(); delete window.timerRing; });
+  await update({ messages: saved.messages, timer: saved.timer });
+  assert.ok(await nextDates.isVisible(), '结束计时自动恢复倒数日');
   await checkMessageRow();
   await update({ countdowns: { seq: 2, count: 2, top: { ...birthday, kind: 'countup', days: 800 },
     today_items: [{ ...birthday, id: 'today', title: '今天的生日', days: 0 }] } });
   await checkMessageRow();
-  assert.equal(await nextDates.count(), 2);
-  assert.match(await nextDates.first().innerText(), /今天的生日/);
-  assert.match(await nextDates.last().innerText(), /累计 800 天/);
+  assert.equal(await nextDates.count(), 1);
+  assert.match(await nextDates.innerText(), /今天的生日.*今天.*\+1/s);
+  await update({ countdowns: { ...withCountdown, seq: 3, top: { ...birthday, kind: 'countup', days: 800 } } });
+  assert.match(await nextDates.innerText(), /累计 800 天/);
   await update({ countdowns: withCountdown, plugins: { ...state.plugins, messages: false } });
-  assert.equal(await page.locator('#sCdBox').count(), 1);
-  assert.equal(await nextDates.count(), 0, '留言关闭时保留原倒数日卡片，不重复显示');
+  assert.equal(await page.locator('#sCdBox').count(), 0);
+  assert.equal(await nextDates.count(), 1, '关闭留言功能后倒数日仍在卡片上方');
+  await update({ timer: { phase: 'paused', total: 120, remaining: 60 } });
+  assert.ok(await page.locator('#sTmrPause').isVisible(), '关闭留言时计时控件也应正常挂载');
+  assert.equal(await page.locator('#sActMsgBtn').count(), 0);
+  assert.ok((await page.locator('#side').boundingBox()).y < (await page.locator('#musicCard').boundingBox()).y);
+  await update({ timer: saved.timer });
   await update({ plugins: { ...state.plugins, messages: true, countdown: false } });
   await checkMessageRow();
   assert.equal(await nextDates.count(), 0);
-  await update(saved);
+  await checkIdleBoard();
+  assert.ok(await page.locator('#tsVista .vs-chip').isVisible());
+  await page.tap('#tsVista .vs-date');
+  assert.ok(await page.locator('#calCard').isVisible());
+  assert.equal(await page.locator('#tsVista [data-vs=cd]').isVisible(), false, '关闭倒数日后，月历不能留有无效入口');
+  await page.tap('#tsVista [data-vs=home]');
+  await update({ alarms: [{ label: '起床', at: day('09:15').getTime() / 1000 }], plugins: { ...state.plugins, alarms: true } });
+  assert.match(await page.locator('#side .vs-soon').innerText(), /09:15.*起床/s);
+  await page.tap('#side .vs-soon');
+  await page.waitForSelector('#mpTabAlarm.on');
+  await page.evaluate(() => closeModal());
+  await update({ ...saved, alarms: [] });
+  assert.equal(await page.locator('#side .vs-soon').count(), 0);
+  await page.evaluate(() => {
+    lastWeatherBase = { tz: 'UTC', city: '测试', updated: Date.now() / 1000, now: { temp: -3, icon: 100 },
+      daily: Array.from({ length: 5 }, (_, i) => ({ date: '2026-06-' + (20 + i), icon: 100, max: -11, min: -22 })) };
+    weatherLoaded = true;
+    tsVistaOnState();
+  });
+  const forecast = page.locator('#tsVista .vs-days');
+  assert.equal(await forecast.locator('button').count(), 3);
+  const rect = await forecast.boundingBox();
+  const player = await page.locator('#musicCard').boundingBox(), board = await page.locator('#side').boundingBox();
+  assert.ok(rect && rect.x === player.x && rect.width === player.width && rect.y + rect.height === player.y, '三日天气和播放器无间隙、无触控重叠');
+  assert.ok(await page.evaluate(() => {
+    const backdrop = getComputedStyle(document.querySelector('#tsVista .vs-days'), '::before');
+    const player = getComputedStyle($('musicCard'));
+    return parseFloat(backdrop.height) === $('side').offsetHeight && backdrop.pointerEvents === 'none' &&
+      player.backgroundImage === 'none' && player.boxShadow === 'none';
+  }), '两块内容共用整张玻璃背景');
+  for (const id of ['mPlay', 'mPrev', 'mNext']) await page.locator('#' + id).tap({ trial: true });
+  assert.equal(rect.y, board.y, '右侧卡片顶端与三日预报对齐');
+  const conditions = await page.locator('#tsVista .vs-wx').boundingBox();
+  const vistaDock = await page.locator('#dock').boundingBox();
+  assert.deepEqual(rect, { x: 32, y: 440, width: 612, height: 92 });
+  assert.deepEqual(player, { x: 32, y: 532, width: 612, height: 140 });
+  assert.deepEqual(board, { x: 660, y: 440, width: 588, height: 232 });
+  assert.ok(conditions && board.y - (conditions.y + conditions.height) >= 62, '天气概况与底部卡片之间留出风景');
+  assert.equal(vistaDock.y - (board.y + board.height), 20, '卡片与应用栏保留原间距');
+  assert.equal(vistaDock.y + vistaDock.height, 792, '横屏底部留出 8 像素');
+  assert.ok(await page.locator('#dock .app, #dock .qk').evaluateAll(items =>
+    items.length > 0 && items.every(item => item.getBoundingClientRect().height === 100)), '底栏保留原触控高度');
+  for (const [id, size] of [['mArt', 112], ['mPrev', 56], ['mPlay', 84], ['mNext', 56]]) {
+    const bounds = await page.locator('#' + id).boundingBox();
+    assert.deepEqual([bounds.width, bounds.height], [size, size], id + ' 保留原尺寸');
+  }
+  assert.ok(await forecast.locator('button').evaluateAll(days => days.every(day => {
+    const icon = day.querySelector('svg').getBoundingClientRect();
+    const date = day.querySelector('small').getBoundingClientRect();
+    const temps = day.querySelector('.num').getBoundingClientRect();
+    return Math.max(icon.top, date.top) < Math.min(icon.bottom, date.bottom) &&
+      temps.top >= Math.max(icon.bottom, date.bottom) && day.clientHeight >= 48 &&
+      day.scrollWidth <= day.clientWidth && day.scrollHeight <= day.clientHeight;
+  })), '三天各占一列，图标和日期在上行，高低温在下行');
+  assert.equal(board.y + board.height, player.y + player.height, '右侧卡片底端与音乐对齐');
+  await page.setViewportSize({ width: 800, height: 1280 });
+  await page.waitForFunction(() => !document.getElementById('vsActivity') && document.querySelectorAll('.vs-days button').length === 5);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForFunction(() => document.querySelectorAll('.vs-days button').length === 3);
+  await forecast.locator('button').last().tap();
+  assert.ok(await page.evaluate(() => $('wpage').classList.contains('show') && wpDayIdx === 2 && $('wpage').dataset.vsTab === 'd'));
+  await page.evaluate(() => { closeWeatherPage(); lastWeatherBase = null; weatherLoaded = false; tsVistaOnState(); });
   assert.equal(await page.locator('#tsVista .vs-time').textContent(), '08:26');
   assert.match(await page.locator('#tsVista .vs-cred').textContent(), /摄影 .+，CC BY/);
   assert.ok(await page.evaluate(async () => (await document.fonts.load('100px "TS Vista"', '08:26')).length));
   await page.tap('#tsVista .vs-date');
   await page.waitForFunction(() => document.documentElement.dataset.vsPane === 'cal' && $('calCard').getBoundingClientRect().height > 400);
+  assert.deepEqual(await page.locator('#dock').boundingBox(), vistaDock, '切换日历时保持底栏位置');
   await page.tap('#tsVista [data-vs=home]');
   assert.equal(await page.evaluate(() => document.documentElement.dataset.vsPane), undefined);
   const rows = () => page.evaluate(() => new Set([...$('dock').querySelectorAll('.app,.qk')].map(e => Math.round(e.getBoundingClientRect().top))).size);

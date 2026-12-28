@@ -306,8 +306,8 @@ class Styles(unittest.TestCase):
         pill = one('.ms-global-call', 'background: var(--bad); color: var(--vs-onk)')
         self.assertIn('right: auto', pill)
         left, top = (int(re.search(k + r': (\d+)px', pill).group(1)) for k in ('left', 'top'))
-        col = int(re.search(r'#upNext \{ --x: (\d+)px', css).group(1))
-        self.assertLess(left + 260, col)                         # 「Muse 通话中 · 1:02:05」约 220 宽，不碰右边一列
+        col = int(re.search(r'#side \{\s*--x: (\d+)px', css).group(1))
+        self.assertLess(left + 260, col)                         # 通话中胶囊不进入横屏右侧的风景区
         self.assertLessEqual(top + 42, 66)                       # 在大时钟上面
         page = text(HOME / 'index.html')
         self.assertIn('#tpLive[style*="inline-flex"] ~ #tpClock { margin-left: auto; }', page)

@@ -2,7 +2,7 @@
    一张安静的风景照铺满屏幕，时间和天气直接写在上面，其余放在磨砂玻璃上。
    主页的卡片、按钮和各种状态（计时、留言、吃药、播放）还是原来那一份，样子在 vista.css 里改；这里只做三件事：
    1. 挑照片：天气 × 清晨/白天/傍晚/夜里 × 深浅色。照片在 web/vista/，每张都裁过、调过明暗，写字的地方不花（出处见 vista/CREDITS.md）；
-   2. 写左上角的时间、日期、天气和下面的五天预报；
+   2. 写左上角的时间、日期、天气和下面的预报；
    3. 日历平时收起来，点日期才打开。 */
 document.currentScript.mountHomePart = function (part, prepareOnly) {
   'use strict';
@@ -211,23 +211,24 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
       s.next != null ? `明早 ${hm(s.next)} 日出` : '已日落');
     return `${wxLine(n.icon, 'big')}<b class="num">${esc(n.temp ?? '--')}°</b><span>${esc(wxCondition(w))}</span>${bits.map(x => `<i></i><span class="num">${esc(x)}</span>`).join('')}${wxOld(w.updated) ? '<i></i><span class="vs-old">待更新</span>' : ''}`;
   }
-  // 天气概况只有 3 天，第 4、5 天从天气页那份 7 天预报里补。概况一更新主页就把那一份丢掉，所以这里自己留着；
+  // 横屏只用三日概况；竖屏再用天气详情补齐第 4、5 天。保留已经取得的详情。
   // 超过 3 小时再取一次，取不到就隔 15 分钟再试，不然过一会儿就从 5 天变回 3 天
   let far = null, farTry = null;
   function days(w) {
+    const limit = tall() ? 5 : 3;
     const city = homeCityName(), hit = weatherCityMap.get(city);
     // A new location can have the same name. Never append rows from the previous selection.
     if (far && far.generation !== weatherGeneration) far = null;
     if (farTry && farTry.generation !== weatherGeneration) farTry = null;
     if (hit && hit.data && wxDays(hit.data).length > 3) far = { city, data: hit.data, at: hit.at, generation: weatherGeneration };
     const own = far && far.city === city;
-    if ((typeof visible === 'undefined' || visible) && (!own || elapsedSince(far.at) > 10800) && (!farTry || farTry.city !== city || elapsedSince(farTry.at) > 900)) {
+    if (limit > 3 && (typeof visible === 'undefined' || visible) && (!own || elapsedSince(far.at) > 10800) && (!farTry || farTry.city !== city || elapsedSince(farTry.at) > 900)) {
       farTry = { city, at: monoNow(), generation: weatherGeneration };
       fetchCityDetail(city, false).then(() => { if (on) update(); }).catch(() => {});
     }
     let a = wxDays(w);
-    if (own && a.length < 5) { const last = a.length ? a[a.length - 1].date : ''; a = a.concat(wxDays(far.data).filter(d => d.date > last)); }
-    return a.slice(0, 5).map((d, i) => `<button type="button" data-vs="day" data-day="${i}"><small>${esc(fmtDayLabel(d.date, i, w.tz))}</small>${wxLine(d.icon)}<span class="num"><b>${esc(d.max)}°</b> ${esc(d.min)}°</span></button>`).join('');
+    if (own && a.length < limit) { const last = a.length ? a[a.length - 1].date : ''; a = a.concat(wxDays(far.data).filter(d => d.date > last)); }
+    return a.slice(0, limit).map((d, i) => `<button type="button" data-vs="day" data-day="${i}"><small>${esc(fmtDayLabel(d.date, i, w.tz))}</small>${wxLine(d.icon)}<span class="num"><b>${esc(d.max)}°</b> ${esc(d.min)}°</span></button>`).join('');
   }
   function put(el, sigOf, html) { if (el.dataset.sig !== sigOf) { el.dataset.sig = sigOf; el.innerHTML = html; } }
 
@@ -262,14 +263,13 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
       setText(one('.vs-alert span'), label);
       setText(one('.vs-alert em'), a.n > 1 ? `· ${a.n}` : '');
     }
-    // 右边：接下来有几条就占几行，剩下的给「正在发生的事」
+    // 竖屏保留「接下来」及原有卡片宽度。
     const n = $('upNext').children.length;
     const rows = String(Math.min(4, n));
     if (de.dataset.vsUp !== rows) de.dataset.vsUp = rows;
-    // 右边那块没在说什么事（没有留言、计时、倒数日、要吃的药）：竖屏把中间两块收矮，多露一些风景
-    const med = $('sMedBar'), idle = !med || med.classList.contains('idle');
-    const quiet = idle && ($('side').querySelector('.s-empty') || $('sMedSet')) ? '1' : '0';
-    if (de.dataset.vsQuiet !== quiet) de.dataset.vsQuiet = quiet;
+    // 清单固定最多露出四行，更多事项只在卡内滑动。
+    const size = n >= 4 ? '1' : '0';
+    if (de.dataset.vsDense !== size) de.dataset.vsDense = size;
     dockFit();
     keep();
     if (de.dataset.vsPane === 'cal') {
@@ -383,7 +383,7 @@ document.currentScript.mountHomePart = function (part, prepareOnly) {
       if (fading) fading.onanimationend = null;
       cancelAnimationFrame(layoutFrame);
       cancelAnimationFrame(keepFrame);
-      for (const key of ['vsPane', 'vsUp', 'vsQuiet', 'vsDock', 'vsMore']) delete de.dataset[key];
+      for (const key of ['vsPane', 'vsUp', 'vsDense', 'vsDock', 'vsMore']) delete de.dataset[key];
       delete $('wpage').dataset.vsTab;
       $('dock').style.removeProperty('--vs-cols');
       weatherPage.style.removeProperty('--vs-photo');

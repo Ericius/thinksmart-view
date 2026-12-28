@@ -169,10 +169,12 @@ globalThis.out = log;
 
 
 class FiveDays(unittest.TestCase):
-    def test_forecast_stays_five_days(self):
+    def test_three_day_landscape_and_five_day_portrait(self):
         js = text(HOME / 'vista.js')
         body = re.search(r'^  let far = null, farTry = null;$', js, re.M).group(0) + '\n' + fn(js, 'days', '  ')
         out = run_js(self, """
+let portrait = false;
+const tall = () => portrait;
 let clock = 1000, city = '北京', calls = [], fail = true, on = true, painted = 0, weatherGeneration = 0;
 const monoNow = () => clock * 1000, elapsedSince = t => (!t ? 0 : clock - t / 1000), homeCityName = () => city, weatherCityMap = new Map(), update = () => { painted++; };
 const iso = i => `2026-12-${24 + i}`, mk = (from, k) => ({ daily: Array.from({ length: k }, (_, i) => ({ date: iso(from + i), icon: '100', max: 5, min: -5 })) });
@@ -180,11 +182,14 @@ const wxDays = w => w.daily, esc = x => String(x), fmtDayLabel = d => d, wxLine 
 const fetchCityDetail = (c, f) => { calls.push([c, clock]); return { then: g => { if (!fail) g(); return { catch: () => {} }; } }; };
 """ + body + """
 const base = mk(0, 3), dates = html => (html.match(/<small>[^<]*/g) || []).map(x => x.slice(-2)).join(' '), log = {};
+log.land = dates(days(base)); log.direct = dates(days(mk(0, 7))); log.noFetch = calls.length;
+portrait = true;
 log.first = dates(days(base));                      // 什么都没有：先放 3 天，去取一次
 clock += 60; days(base); log.once = calls.length;   // 没取到，15 分钟内不再催
 clock += 900; days(base); log.again = calls.length;
 weatherCityMap.set('北京', { data: mk(0, 7), at: clock * 1000 });
 log.full = dates(days(base));
+portrait = false; log.rotated = dates(days(base)); portrait = true;
 weatherCityMap.clear();                             // 概况更新，主页把 7 天那份丢掉
 log.kept = dates(days(base)); log.quiet = calls.length;
 clock += 10801; days(base); log.fresh = calls.length;
@@ -193,7 +198,8 @@ weatherGeneration++; log.moved = dates(days(base)); log.afterMove = calls.length
 city = '上海'; log.other = dates(days(base)); log.asked = calls.at(-1)[0];
 globalThis.out = log;
 """)
-        self.assertEqual(out, {'first': '24 25 26', 'once': 1, 'again': 2, 'full': '24 25 26 27 28', 'kept': '24 25 26 27 28', 'quiet': 2,
+        self.assertEqual(out, {'land': '24 25 26', 'direct': '24 25 26', 'rotated': '24 25 26', 'noFetch': 0,
+                               'first': '24 25 26', 'once': 1, 'again': 2, 'full': '24 25 26 27 28', 'kept': '24 25 26 27 28', 'quiet': 2,
                                'fresh': 3, 'next': '25 26 27 28 29', 'moved': '24 25 26', 'afterMove': 4, 'other': '24 25 26', 'asked': '上海'})
 
 

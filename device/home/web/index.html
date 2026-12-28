@@ -3383,7 +3383,7 @@ function tickClock() {
     if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night') renderNight();
     if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'setup' && $('tpage').dataset.mode === 'sleep') setText($('spEnd'), spSummary());
     renderSunBand();
-    if (st) renderUpNext();
+    if (st) { if (vistaLandscape()) renderSide(); else renderUpNext(); }
     if (lastSaverHoldSig) syncSaverHold();      // 每分钟看一次：没人碰了、到夜里了
     refreshHomeThemes();
     wxNewDay();
@@ -3467,7 +3467,7 @@ function calFillAll() {
 }
 let tagItems = [];
 /* ---- 竖版日历下面、音乐上面的「接下来」：闹钟、提醒、倒数日、周末、节气、放假，按时间排最近四样；点一下去那一页 ---- */
-let upComing = [], upSig = '';
+let upComing = [], upSig = '', vistaClocks = false;
 const UP_ICON = {
   alarm: '<circle cx="12" cy="13" r="7"/><path d="M12 10v3l2 1.5M5 4L3 6M19 4l2 2"/>',
   remind: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/>',
@@ -3484,9 +3484,9 @@ function upWhen(at) {
   const day = n <= 2 ? ['今天', '明天', '后天'][Math.max(0, n)] : n < 7 ? '周' + '日一二三四五六'[d.getDay()] : `${d.getMonth() + 1}月${d.getDate()}日`;
   return `${day} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
-// 横屏窗景的留言板与音乐并排，个人倒数日放在「接下来」；其他布局仍用原来的侧卡。
-function vistaMessageRow() {
-  return homeThemeState.active === 'vista' && !orientPortraitMql.matches && pluginOn('messages');
+// 横屏窗景将倒数日与计时放在留言板的上半区。
+function vistaLandscape() {
+  return homeThemeState.active === 'vista' && !orientPortraitMql.matches;
 }
 function featuredCountdowns(info) {
   const first = info?.today_items?.[0] || info?.top;
@@ -3497,11 +3497,24 @@ function featuredCountdowns(info) {
 function upItems() {
   const now = Date.now() / 1000, t0 = new Date(); t0.setHours(23, 59, 59, 0);
   const eod = n => t0.getTime() / 1000 + n * 86400, out = [], timed = [], wa = wxAlert();
-  // 窗景：预警写在照片上的天气下面、右边卡片已经是这个倒数日时，「接下来」不再重复一遍
-  const vista = homeThemeState.active === 'vista', spot = vista && $('side').classList.contains('st-cd') ? ($('side').querySelector('.s-cd-l b') || {}).textContent : '';
+  // 窗景有专属卡片时只取定时提醒，预警和吃药提醒各有自己的入口。
+  const vista = homeThemeState.active === 'vista';
   if (wa && !vista) out.push({ k: 'wxa', go: 'weather', at: 0, title: `${wa.type || '气象'}预警`, sub: `${({ red: '红色', orange: '橙色', yellow: '黄色', blue: '蓝色' })[wa.color] || '生效中'}${wa.n > 1 ? `等 ${wa.n} 条` : ' · 点开看'}` });
-  for (const a of (pluginOn('alarms') && st && Array.isArray(st.alarms) ? st.alarms : [])) if (a && a.at > now) timed.push({ k: a.kind === 'reminder' ? 'remind' : 'alarm', go: 'alarms', at: a.at, title: a.label || a.type || '闹钟', sub: upWhen(a.at) });
-  const chkU = (pluginOn('checkins') && st && st.checkins) || null;
+  // 竖屏右卡已展示的定时留言或闹钟，不占用左卡的名额。必须在排序限条之前排除。
+  const split = vista && orientPortraitMql.matches;
+  const alarmOnly = split && !pluginOn('messages') && !pluginOn('checkins');
+  const alarms = pluginOn('alarms') && Array.isArray(st?.alarms) ? st.alarms : [];
+  for (const a of alarms) {
+    if (!a || !(a.at > now) || (alarmOnly && a === alarms[0])) continue;
+    if (split && a.kind === 'timer') {
+      const label = String(a.label || '倒计时');
+      const title = label.includes('倒计时') ? label : '倒计时 · ' + label;
+      timed.push({ k: 'timer', go: 'alarms', at: a.at, title, clock: String(a.at) });
+      continue;
+    }
+    timed.push({ k: a.kind === 'reminder' ? 'remind' : 'alarm', go: 'alarms', at: a.at, title: a.label || a.type || '闹钟', sub: upWhen(a.at) });
+  }
+  const chkU = (!vista && pluginOn('checkins') && st && st.checkins) || null;
   if (chkU && Number(chkU.pending) > 0) {
     const dNow = Number(chkU.due_now !== undefined ? chkU.due_now : chkU.pending) || 0;
     const rawM = String(chkU.due_label || chkU.next_label || '吃药提醒');
@@ -3510,20 +3523,19 @@ function upItems() {
     const upS = hmM ? (dNow > 0 ? `到点 ${hmM[1]}` : `今天 ${hmM[1]}`) : (dNow > 0 ? `到点待吃 ${dNow} 次` : `稍后吃药 ${chkU.pending} 次`);
     timed.push({ k: 'remind', go: 'checkins', at: dNow > 0 ? now + 60 : now + 14400, title: upT || '吃药提醒', sub: upS });
   }
-  for (const m of (pluginOn('messages') ? ((st && st.messages && st.messages.recent) || []) : [])) if (m && m.due && !m.fired && m.due > now) timed.push({ k: 'remind', go: 'messages', at: m.due, title: m.text || '提醒', sub: upWhen(m.due) });
-  timed.sort((x, y) => x.at - y.at);
-  out.push(...timed.slice(0, 2));
-  const cds = (pluginOn('countdown') && st && st.countdowns) || {};
-  const inList = vistaMessageRow();
-  for (const c of inList ? featuredCountdowns(cds) : [cds.top, cds.next]) {
-    if (!c || out.length >= 4) continue;
-    const countup = c.kind === 'countup';
-    if (!inList && ((spot && c.title === spot) || countup || !(c.days >= 0 && c.days <= 400))) continue;
-    out.push({ k: 'cd', go: 'cd', cdId: inList ? c.id : null, at: countup ? Infinity : eod(c.days),
-      title: c.title || '倒数日', sub: countup ? `累计 ${c.days} 天` : upDays(c.days) });
+  for (const m of (pluginOn('messages') ? (st?.messages?.recent || []) : [])) {
+    if (!m || m.fired || !(m.due > now) || (split && m.id && m.id === sideMsgId)) continue;
+    timed.push({ k: 'remind', go: 'messages', msgId: m.id, at: m.due, title: m.text || '提醒', sub: upWhen(m.due) });
   }
-  // 横屏窗景主页只列个人事项，自动日历倒数留在日历页和竖屏。
-  const dates = vista && !orientPortraitMql.matches ? [] : upComing.slice();
+  timed.sort((x, y) => x.at - y.at);
+  if (vista) return timed;
+  out.push(...timed.slice(0, 2));
+  const cds = (!vista && pluginOn('countdown') && st && st.countdowns) || {};
+  for (const c of [cds.top, cds.next]) {
+    if (!c || out.length >= 4 || c.kind === 'countup' || !(c.days >= 0 && c.days <= 400)) continue;
+    out.push({ k: 'cd', go: 'cd', at: eod(c.days), title: c.title || '倒数日', sub: upDays(c.days) });
+  }
+  const dates = upComing.slice();
   for (const x of dates.sort((p, q) => p.days - q.days)) {
     if (out.length >= 4) break;
     out.push({ k: x.kind, go: x.date, at: eod(x.days), title: x.kind === 'off' && x.len > 1 ? `${x.name} ${x.len} 天假` : x.name, sub: upDays(x.days) });
@@ -3542,19 +3554,31 @@ orientPortraitMql.addEventListener('change', () => {
 function renderUpNext() {
   const box = $('upNext');
   if (!box) return;
-  if (!orientPortraitMql.matches && upSig !== '' && homeThemeState.active !== 'vista') return;   // 横屏只有窗景会显示「接下来」
-  const items = upItems(), sig = JSON.stringify(items.map(x => [x.k, x.go, x.cdId, x.title, x.sub]));
+  if (homeThemeState.active === 'vista' && orientPortraitMql.matches && st) return renderVistaList(box);
+  if (box.classList.contains('vs-list')) {
+    box.classList.remove('vs-list', 'vs-scroll');
+    box.replaceChildren();
+    upSig = '';
+    vistaClocks = false;
+    syncSecTimer();
+  }
+  if (vistaLandscape()) return;
+  if (!orientPortraitMql.matches && upSig !== '') return;
+  const items = upItems(), sig = JSON.stringify(items.map(x => [x.k, x.go, x.title, x.sub]));
   if (sig === upSig) return;
   upSig = sig;
   fitTags(items);
-  box.innerHTML = items.map(x => `<button class="un" type="button" data-go="${esc(x.go)}"${x.cdId ? ` data-up-cd="${esc(x.cdId)}"` : ''}><span class="un-i ${x.k}"><svg class="i" viewBox="0 0 24 24">${UP_ICON[x.k] || UP_ICON.cd}</svg></span><span class="un-t"><b>${esc(x.title)}</b><small class="num">${esc(x.sub)}</small></span></button>`).join('');
+  box.innerHTML = items.map(x => `<button class="un" type="button" data-go="${esc(x.go)}"><span class="un-i ${x.k}"><svg class="i" viewBox="0 0 24 24">${UP_ICON[x.k] || UP_ICON.cd}</svg></span><span class="un-t"><b>${esc(x.title)}</b><small class="num">${esc(x.sub)}</small></span></button>`).join('');
 }
 $('upNext').onclick = e => {
-  const b = e.target.closest('.un');
+  const b = e.target.closest('[data-go], [data-cd]');
   if (!b) return;
+  if (b.hasAttribute('data-cd')) return openCountdownPage(b.dataset.cd);
   const go = b.dataset.go;
+  if (go === 'run') return openTimerFull();
+  if (go === 'night') return openTimerPage('night');
   if (go === 'alarms' || go === 'messages' || go === 'checkins') return openMessages(go);
-  if (go === 'cd') return openCountdownPage(b.dataset.upCd || null);
+  if (go === 'cd') return openCountdownPage();
   if (go === 'weather') return openWxAlert();
   if (typeof tsVistaOpenCalendar === 'function') tsVistaOpenCalendar();
   const p = go.split('-').map(Number), diff = (p[0] * 12 + p[1]) - (calView.y * 12 + calView.m);
@@ -4634,7 +4658,12 @@ function selectHomeTheme(active) {
     if (themePart) themePart.dispose();
     themePart = part;
     renderDock();
-    if (st && (fromVista || name === 'vista')) renderSide();
+    if (st && (fromVista || name === 'vista')) {
+      // 竖屏切换主题会把计时器换到另一张卡。先移除旧控件，避免按 ID 绑定到即将卸载的按钮。
+      $('side').replaceChildren();
+      sideSig = sideInboxSig = '';
+      renderSide();
+    }
     if (mount) mount();
     if (fromSpectrum && name !== 'vista') { calLayout(); fitTags(); }
     post({ cmd:'homeTheme', spectrum:name === 'spectrum', vista:name === 'vista' });
@@ -4745,7 +4774,7 @@ function applyPluginUi(p) {
       $(btnId)?.click();
     }
   }
-  sideSig = '';
+  sideSig = sideInboxSig = '';
   upSig = '';
   renderDock();
   if (st) { renderSide(); syncAlarmMsgBadge(); }
@@ -5472,7 +5501,9 @@ function tickSec() {
       setText($('ambSleep'), `定时：${slTxt}`);
     }
   }
-  if (st && st.study && st.study.focus && st.study.focus.phase) drawSideFocus();
+  if (vistaClocks) {
+    if (drawVistaClocks() && typeof tsVistaOnState === 'function') tsVistaOnState();
+  } else if (st && st.study && st.study.focus && st.study.focus.phase) drawSideFocus();
   else if (st && st.timer && st.timer.phase) drawSideTimer();
   else if (sleepNow() && sideSig.startsWith('sp:')) drawSideSleep();
   if (st && st.timer && st.timer.phase) renderTimerUi();
@@ -5493,7 +5524,7 @@ function tickSec() {
 }
 function syncSecTimer() {
   const songClock = mBase && mBase.playing && classicMusicVisible();
-  const want = visible && (songClock || !!slBase || !!sleepNow() || !!(st && st.study && st.study.focus && st.study.focus.phase) || !!(st && st.timer && st.timer.phase));
+  const want = visible && (vistaClocks || songClock || !!slBase || !!sleepNow() || !!(st && st.study && st.study.focus && st.study.focus.phase) || !!(st && st.timer && st.timer.phase));
   if (want) { if (!secTimer) secTimer = setInterval(tickSec, 1000); }
   else if (secTimer) { clearInterval(secTimer); secTimer = 0; }
 }
@@ -7941,7 +7972,7 @@ const spWakeStep = dv => {
 $('spTry').onclick = () => { if (sleepNow()) stopSleepSession(); else spPreview(!spPreviewNow()); };
 
 /* ---------- side card + message state declarations ---------- */
-let sideSig = '', sideMsgId = null;
+let sideSig = '', sideInboxSig = '', sideMsgId = null;
 let msgCache = null, msgStateKey = '', msgFetchPromise = null, lastUnreadCount = null;
 let scrRecOn = false, scrRecStart = 0, scrRecT = 0, scrRecBusy = false, scrPlayTimer = 0, scrPlayId = '';
 function relTime(ts) {
@@ -7991,7 +8022,7 @@ function drawSideSleep() {
 }
 // the card's 2px border says what it is showing: focus orange, break green, timer blue, sleep celadon, rung / unread amber
 const SIDE_STATES = ['st-focus', 'st-break', 'st-tmr', 'st-sleep', 'st-done', 'st-pend', 'st-unread', 'st-cd'];
-function sideState(cls) { const s = $('side'); SIDE_STATES.forEach(c => toggleCls(s, c, c === cls)); s.classList.remove('has-med'); }
+function sideState(cls, s = $('side')) { SIDE_STATES.forEach(c => toggleCls(s, c, c === cls)); s.classList.remove('has-med'); }
 const sideRing = (stroke, frac, txt, lbl) => `<div class="ring" id="sideRingBox"><svg viewBox="0 0 144 144"><circle cx="72" cy="72" r="62" stroke="#1a2438" stroke-width="12" fill="none"/><circle id="sideRingArc" cx="72" cy="72" r="62" stroke="${stroke}" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="${SIDE_RING_C.toFixed(1)}" stroke-dashoffset="${(SIDE_RING_C * (1 - frac)).toFixed(1)}"/></svg><div class="rt"><b class="num${sideRingCls(txt)}" id="sideRingTime">${txt}</b><small>${lbl}</small></div></div>`;
 function sideMsgHeader(lbl, unr) {
   const chkDue = pluginOn('checkins') ? (Number(st && st.checkins && (st.checkins.due_now !== undefined ? st.checkins.due_now : st.checkins.pending)) || 0) : 0;
@@ -8000,58 +8031,65 @@ function sideMsgHeader(lbl, unr) {
   return `<div class="s-act-top"><span class="s-act-lbl">${esc(lbl)}</span><span style="display:inline-flex;align-items:center;gap:4px">${medPill}${msgPill}</span></div>`;
 }
 $('side').addEventListener('click', e => {
+  const event = e.target.closest('.vs-event[data-cd]');
+  if (event) { e.stopPropagation(); openCountdownPage(event.dataset.cd); return; }
+  const soon = e.target.closest('[data-vs-reminder]');
+  if (soon) { e.stopPropagation(); openMessages(soon.dataset.vsReminder); return; }
+  if (e.target.closest('#sActMsgBtn')) { e.stopPropagation(); openMessages('messages'); return; }
   if (e.target.closest('[data-open-chk]')) { e.stopPropagation(); openMessages('checkins'); }
 });
-function renderSide() {
+// 横屏窗景的计时和留言分开刷新，竖屏使用左侧清单。
+function renderSideActivity(target, ss, split) {
   const actUnr = Number(st && st.messages && st.messages.unread) || 0;
   const actChk = Number(st && st.checkins && (st.checkins.due_now !== undefined ? st.checkins.due_now : st.checkins.pending)) || 0;
+  const header = label => split ? '' : sideMsgHeader(label, actUnr);
+  // 避免新留言和吃药提醒重建正在点按的计时控件。
+  const badges = split ? '' : `|u:${actUnr}|ck:${actChk}`;
   const x = focusNow();
   if (x) {
-    const sig = `f:${x.f.phase}:${x.f.minutes}:${x.f.break_minutes}:${!!x.f.with_study}|u:${actUnr}|ck:${actChk}`;
+    const sig = `f:${x.f.phase}:${x.f.minutes}:${x.f.break_minutes}:${!!x.f.with_study}${badges}`;
     if (sig !== sideSig) {
       const firstFocus = !sideSig.startsWith('f:');
       sideSig = sig;
       const isPom = x.f.break_minutes > 0, foc = x.f.phase === 'focus';
       sideState(foc ? 'st-focus' : 'st-break');
-      $('side').innerHTML = sideMsgHeader('正在专注', actUnr) + `<div class="focus-box${firstFocus ? ' fresh' : ''}">${sideRing(foc ? '#ff8a5c' : '#3ddc97', x.frac, fmtMS(x.rem), foc ? (isPom ? '专注剩余' : '倒数剩余') : '休息剩余')}
+      target.innerHTML = header('正在专注') + `<div class="focus-box${firstFocus ? ' fresh' : ''}">${sideRing(foc ? '#ff8a5c' : '#3ddc97', x.frac, fmtMS(x.rem), foc ? (isPom ? '专注剩余' : '倒数剩余') : '休息剩余')}
       <div class="f-info"><div class="fl">${foc ? (isPom ? '专注中' : '倒计时中') : '休息一下'}</div><div class="fs">${foc ? `共 ${x.f.minutes} 分钟${x.f.with_study ? ' · 学习陪伴' : ''}` : '站起来走走，看看窗外'}</div>
       <div class="f-btns"><button class="s-btn" id="sFull">打开</button><button class="s-btn stop" id="sStop">结束</button></div></div></div>`;
-      $('sActMsgBtn').onclick = ev => { ev.stopPropagation(); openMessages('messages'); };
       $('sideRingBox').onclick = openFocusFull;
-      $('side').querySelectorAll('.fl,.fs').forEach(el => el.onclick = openFocusFull);
+      target.querySelectorAll('.fl,.fs').forEach(el => el.onclick = openFocusFull);
       $('sFull').onclick = openFocusFull; $('sStop').onclick = stopFocus;
     } else {
       drawSideFocus();
     }
-    return;
+    return true;
   }
   const tx = timerNow();
   if (tx) {
     if (tx.isSw) {
       const topLap = Array.isArray(tx.t.laps) && tx.t.laps[0] ? tx.t.laps[0] : null;
-      const sig = `sw:${tx.t.phase}:${tx.t.label || ''}:${topLap ? topLap.idx : 0}|u:${actUnr}|ck:${actChk}`;
+      const sig = `sw:${tx.t.phase}:${tx.t.label || ''}:${topLap ? topLap.idx : 0}${badges}`;
       if (sig !== sideSig) {
         const firstSw = !sideSig.startsWith('sw:');
         sideSig = sig;
         const paused = tx.t.phase === 'paused';
         sideState('st-tmr');
         const subTxt = topLap ? `已计 ${topLap.idx} 段 · 上段 ${fmtHMS(topLap.split)}` : '从 00:00 往上累计';
-        $('side').innerHTML = sideMsgHeader('正向计时', actUnr) + `<div class="focus-box${firstSw ? ' fresh' : ''}">${sideRing(paused ? '#8a96ad' : '#5ab8ff', 1, fmtHMS(tx.el), paused ? '已暂停' : '正向计时')}
+        target.innerHTML = header('正向计时') + `<div class="focus-box${firstSw ? ' fresh' : ''}">${sideRing(paused ? '#8a96ad' : '#5ab8ff', 1, fmtHMS(tx.el), paused ? '已暂停' : '正向计时')}
         <div class="f-info"><div class="fl">${esc(tx.t.label || '正向计时')}</div><div class="fs">${subTxt}</div>
         <div class="f-btns"><button class="s-btn" id="sTmrLap">计次</button><button class="s-btn" id="sTmrPause">${paused ? '继续' : '暂停'}</button><button class="s-btn stop" id="sTmrStop">结束</button></div></div></div>`;
-        $('sActMsgBtn').onclick = ev => { ev.stopPropagation(); openMessages('messages'); };
         $('sideRingBox').onclick = openTimerFull;
-        $('side').querySelectorAll('.fl,.fs').forEach(el => el.onclick = openTimerFull);
+        target.querySelectorAll('.fl,.fs').forEach(el => el.onclick = openTimerFull);
         $('sTmrLap').onclick = timerLapOrAdd;
         $('sTmrPause').onclick = toggleTimerRun;
         $('sTmrStop').onclick = stopTimerRun;
       } else {
         drawSideTimer();
       }
-      return;
+      return true;
     }
     const isDone = tx.t.phase === 'done';
-    const sig = `t:${tx.t.phase}:${tx.t.total}:${tx.t.label || ''}|u:${actUnr}|ck:${actChk}`;
+    const sig = `t:${tx.t.phase}:${tx.t.total}:${tx.t.label || ''}${badges}`;
     if (sig !== sideSig) {
       const firstTmr = !sideSig.startsWith('t:');
       sideSig = sig;
@@ -8061,19 +8099,192 @@ function renderSide() {
       const btns = isDone
         ? '<button class="s-btn wide" id="sTmrAdd">再计时 5 分钟</button><button class="s-btn" id="sTmrStop">知道了</button>'
         : `<button class="s-btn" id="sTmrAdd">+1 分钟</button><button class="s-btn" id="sTmrPause">${paused ? '继续' : '暂停'}</button><button class="s-btn stop" id="sTmrStop">结束</button>`;
-      $('side').innerHTML = sideMsgHeader(isDone ? '计时结束' : '倒计时', actUnr) + `<div class="focus-box${firstTmr ? ' fresh' : ''}">${sideRing(stroke, isDone ? 1 : tx.frac, isDone ? '0:00' : fmtMS(tx.rem), isDone ? '已到点' : (paused ? '已暂停' : '计时剩余'))}
-      <div class="f-info"><div class="fl">${isDone ? '时间到啦' : esc(tx.t.label || '倒计时')}</div><div class="fs">共 ${Math.max(1, Math.round(tx.t.total / 60))} 分钟 · 到点铃声提醒</div>
+      target.innerHTML = header(isDone ? '计时结束' : '倒计时') + `<div class="focus-box${firstTmr ? ' fresh' : ''}">${sideRing(stroke, isDone ? 1 : tx.frac, isDone ? '0:00' : fmtMS(tx.rem), isDone ? '已到点' : (paused ? '已暂停' : '计时剩余'))}
+      <div class="f-info"><div class="fl">${isDone ? '时间到啦' : esc(tx.t.label || '倒计时')}</div><div class="fs">共 ${Math.max(1, Math.round(tx.t.total / 60))} 分钟${split ? '<br>' : ' · '}到点铃声提醒</div>
       <div class="f-btns">${btns}</div></div></div>`;
-      $('sActMsgBtn').onclick = ev => { ev.stopPropagation(); openMessages('messages'); };
       $('sideRingBox').onclick = openTimerFull;
-      $('side').querySelectorAll('.fl,.fs').forEach(el => el.onclick = openTimerFull);
+      target.querySelectorAll('.fl,.fs').forEach(el => el.onclick = openTimerFull);
       $('sTmrAdd').onclick = timerLapOrAdd;
       if ($('sTmrPause')) $('sTmrPause').onclick = toggleTimerRun;
       $('sTmrStop').onclick = stopTimerRun;
     } else {
       drawSideTimer();
     }
-    return;
+    return true;
+  }
+  if (ss) {
+    const sl = st.music && st.music.sleep;
+    const m = sleepSideMetrics(ss);
+    const sig = `sp:${ss.label}:${ss.night ? 1 : 0}:${ss.volume}:${!!(sl && sl.fading)}:${m.lbl}${badges}`;
+    if (sig !== sideSig) {
+      const firstSp = !sideSig.startsWith('sp:');
+      sideSig = sig;
+      sideState('st-sleep');
+      const openNt = () => openTimerPage('night');
+      target.innerHTML = header('睡眠中') + `<div class="focus-box${firstSp ? ' fresh' : ''}">${sideRing('#2ec4b6', m.frac, m.txt, m.lbl)}
+      <div class="f-info"><div class="fl">睡眠中 · ${esc(ss.label)}</div><div class="fs">睡眠音量 ${ss.volume}% · ${ss.night ? '半小时后自动调小' : (isNightNow() ? '明早恢复日常音量' : '结束后恢复日常音量')}</div>
+      <div class="f-btns"><button class="s-btn" id="sSpNight">夜间画面</button><button class="s-btn" id="sSpPick">换声音</button><button class="s-btn stop" id="sSpStop">停止</button></div></div></div>`;
+      $('sideRingBox').onclick = openNt;
+      target.querySelectorAll('.fl,.fs').forEach(el => el.onclick = openNt);
+      $('sSpNight').onclick = openNt;
+      $('sSpPick').onclick = () => openTimerPage('setup', 'sleep');
+      $('sSpStop').onclick = stopSleepSession;
+    } else {
+      drawSideSleep();
+    }
+    return true;
+  }
+  return false;
+}
+// 只展示有效的倒数日。没有活动时清空整行，留言板就能用满这张卡。
+function renderVistaEvent(target) {
+  const info = pluginOn('countdown') && st?.countdowns;
+  const [item] = featuredCountdowns(info);
+  const extra = Number(info?.active_count ?? info?.count) - 1;
+  const sig = item ? JSON.stringify([item.id, item.title, item.kind, item.target_date, item.days, extra]) : 'empty';
+  if (sig === sideSig) return;
+  sideSig = sig;
+  sideState('');
+  if (!item) { target.replaceChildren(); return; }
+  const when = item.kind === 'countup' ? `累计 ${item.days} 天` : upDays(item.days);
+  const date = cdDateText(item.target_date);
+  const more = extra > 0 ? `<small>+${extra}</small>` : '';
+  target.innerHTML = `<button type="button" class="vs-event" data-cd="${esc(item.id)}">
+    ${svg('flag')}<span><b>${esc(item.title || '倒数日')}</b>${date ? `<small>${esc(date)}</small>` : ''}</span>
+    <strong>${esc(when)}</strong>${more}${svg('chev')}</button>`;
+}
+// 窗景竖屏。用一套清单呈现活动、用药和日期，右边的留言板不随计时刷新。
+function vistaRows() {
+  const rows = [], timed = upItems();
+  const f = focusEnabled() && st.study?.focus, t = focusEnabled() && st.timer;
+  const ss = sleepEnabled() && sleepNow();
+  if (f?.phase) {
+    const title = f.phase === 'break' ? '休息中' : f.break_minutes > 0 ? '专注中' : '倒计时';
+    rows.push({ k: 'timer', go: 'run', title, clock: 'focus' });
+  } else if (t?.phase) {
+    const sw = t.mode === 'stopwatch', label = t.label || (sw ? '正向计时' : '倒计时');
+    rows.push({ k: 'timer', go: 'run', title: t.phase === 'done' ? '计时结束' : label,
+      tag: t.phase === 'paused' ? '已暂停' : '', clock: 'timer' });
+  }
+  if (ss) {
+    const m = sleepSideMetrics(ss);
+    rows.push({ k: 'moon', go: 'night', title: ss.night ? (m.txt === '小憩' ? '小憩中' : '整夜睡眠') : '睡眠中',
+      sub: ss.night ? m.lbl : '', clock: ss.night ? '' : 'sleep' });
+  }
+  const med = pluginOn('messages') && pluginOn('checkins') && vistaDose(st.checkins);
+  if (med) {
+    const { title, label, state, slot } = med;
+    let text = state === 'ok' ? '今日用药已完成' : title;
+    if (slot && !slot[1].includes(' ') && slot[2].length <= 4 && title === '吃药提醒') {
+      text = /吃药|用药|服药/.test(slot[2]) ? slot[2] : '吃药 · ' + slot[2];
+    }
+    rows.push({ k: 'checkin', go: 'checkins', title: text, tag: slot?.[3], due: state === 'pend',
+      sub: slot ? slot[1] : state === 'ok' ? (st.checkins.done || 0) + '/' + st.checkins.total : '查看',
+      hint: title + ' ' + label });
+  }
+  // 专注未结束时，额外的倒计时由闹钟服务接管。保留独立的剩余时间和管理入口。
+  const timers = timed.filter(x => x.k === 'timer');
+  const soon = timed.filter(x => x.k !== 'timer');
+  const dates = featuredCountdowns(pluginOn('countdown') && st.countdowns).map(it => ({
+    k: 'cd', cd: it.id, title: it.title || '倒数日', sub: it.kind === 'countup' ? `累计 ${it.days} 天` : upDays(it.days)
+  }));
+  if (timers.length) rows.push(timers.shift());
+  if (dates.length) rows.push(dates.shift());
+  rows.push(...timers, ...soon, ...dates);
+  // 个人事项可以在卡内滑动。节假日和节气只补足空位，不会把事项挤出列表。
+  if (rows.length < 4 && pluginOn('calendar')) {
+    for (const x of upComing.slice().sort((a, b) => a.days - b.days)) {
+      if (rows.length === 4) break;
+      rows.push({ k: x.kind, go: x.date, title: x.kind === 'off' && x.len > 1 ? `${x.name} ${x.len} 天假` : x.name, sub: upDays(x.days) });
+    }
+  }
+  return rows;
+}
+function renderVistaList(box) {
+  const rows = vistaRows(), sig = 'vista:' + JSON.stringify(rows);
+  if (sig !== upSig) {
+    upSig = sig;
+    const reset = !box.classList.contains('vs-list') || (rows.some(x => x.due) && !box.querySelector('.vs-due'));
+    box.classList.add('vs-list');
+    box.classList.toggle('vs-scroll', rows.length > 4);
+    // 只替换有变化的行，避免刷新留言或闹钟时打断手指下的操作。
+    rows.forEach((x, i) => {
+      const old = box.children[i], key = JSON.stringify(x);
+      if (old && old.vsKey === key) return;
+      const node = document.createElement('button');
+      node.type = 'button';
+      node.vsKey = key;
+      node.className = 'un' + (x.due ? ' vs-due' : '') + (x.clock ? ' vs-live' : '');
+      if (x.cd != null) node.dataset.cd = x.cd;
+      else node.dataset.go = x.go;
+      if (x.hint) node.setAttribute('aria-label', x.hint);
+      const icon = UP_ICON[x.k] || ICONS[x.k] || UP_ICON.cd;
+      node.innerHTML = `<span class="un-i ${esc(x.k)}"><svg class="i" viewBox="0 0 24 24">${icon}</svg></span>
+        <span class="un-t"><b>${esc(x.title)}</b>${x.tag ? '<em>' + esc(x.tag) + '</em>' : ''}<small class="num">${esc(x.sub || '')}</small></span>`;
+      if (x.clock) node.querySelector('small').dataset.clock = x.clock;
+      if (old) old.replaceWith(node); else box.append(node);
+    });
+    while (box.children.length > rows.length) box.lastElementChild.remove();
+    if (reset) box.scrollTop = 0;
+    vistaClocks = rows.some(x => x.clock);
+    syncSecTimer();
+  }
+  if (vistaClocks) drawVistaClocks();
+}
+// 和原来圆环共用一秒一次的时钟。只写入变化的数字，不重排清单。
+function drawVistaClocks() {
+  let expired = false;
+  for (const el of $('upNext').querySelectorAll('[data-clock]')) {
+    const clock = el.dataset.clock;
+    if (clock === 'focus') {
+      const x = focusNow();
+      if (x) setText(el, fmtMS(x.rem));
+    } else if (clock === 'timer') {
+      const x = timerNow();
+      if (x) setText(el, fmtSwHero(x));
+    } else if (clock === 'sleep') {
+      const ss = sleepNow();
+      if (ss) setText(el, sleepSideMetrics(ss).txt);
+    } else {
+      const left = Number(clock) - Date.now() / 1000;
+      if (left <= 0) expired = true;
+      setText(el, fmtHMS(Math.ceil(left)));
+    }
+  }
+  return expired;
+}
+// 窗景只呈现已经设置的提醒。点开仍走原来的吃药记录页，不直接打卡。
+function vistaDose(info) {
+  if (!info) return '';
+  const due = Number(info.due_now ?? info.pending) || 0;
+  const waiting = info.pending > 0 || (!info.total && info.next_label);
+  if (!waiting && !due && !info.total) return '';
+  const state = due ? 'pend' : waiting ? 'wait' : 'ok';
+  const title = due > 1 ? `待吃 ${due} 次` : due ? '吃药提醒' : waiting ? '下次吃药' : '今日已完成';
+  const detail = due ? info.due_label : waiting ? info.next_label : `吃药提醒 ${info.done || 0}/${info.total}`;
+  const label = detail || '查看吃药安排';
+  const action = due ? '去确认' : '查看';
+  // 使用服务端已格式化的日期和时间，仅名称允许省略，保留饭前、饭后等条件。
+  const slot = /^((?:(?:今日|明日|\d+月\d+日) )?\d{1,2}:\d{2})\s+(.+?)(?:（(饭前|饭后|空腹|睡前)）)?$/.exec(label);
+  return { title, label, state, action, slot };
+}
+function vistaMedicine(info) {
+  const dose = vistaDose(info);
+  if (!dose) return '';
+  const { title, label, state, action, slot } = dose;
+  const content = slot
+    ? `<time>${esc(slot[1])}</time><span>${esc(slot[2])}</span>${slot[3] ? `<small>${esc(slot[3])}</small>` : ''}`
+    : `<span>${esc(label)}</span>`;
+  return `<button type="button" id="sMedBar" class="s-med-bar vs-med ${state}" aria-label="${esc([title, label, action].join(' '))}">
+    ${svg('checkin')}<span class="vs-med-text${slot && slot[1].includes(' ') ? ' dated' : ''}"><strong>${title}</strong><span class="vs-med-info">${content}</span></span>
+    <span class="vs-med-action"><span>${action}</span>${svg('chev')}</span></button>`;
+}
+function renderSide() {
+  const vista = homeThemeState.active === 'vista', vistaRow = vistaLandscape(), side = $('side');
+  // 横屏时保留两个独立容器。转屏或离开主题时丢弃旧容器，避免同名按钮重复。
+  if (vistaRow !== !!$('vsActivity')) {
+    sideSig = sideInboxSig = '';
+    side.innerHTML = vistaRow ? '<div id="vsActivity"></div><div id="vsInbox"></div>' : '';
   }
   const ms = (st.messages && st.messages.recent) || [];
   const tf = st.study && st.study.today_focus;
@@ -8081,34 +8292,21 @@ function renderSide() {
   const latest = ms.find(isUnrMsg) || ms.find(m => !(m.due && !m.fired)) || ms.slice().sort((x, y) => x.due - y.due)[0] || null;
   const latestPend = !!(latest && latest.due && !latest.fired);   // 只剩还没到点的提醒：说几点提醒，不是几点设的
   const latestFromPhoneUnread = isUnrMsg(latest);
-  const ss = !latestFromPhoneUnread ? sleepNow() : null;
-  if (ss) {
-    const sl = st.music && st.music.sleep;
-    const m = sleepSideMetrics(ss);
-    const sig = `sp:${ss.label}:${ss.night ? 1 : 0}:${ss.volume}:${!!(sl && sl.fading)}:${m.lbl}|u:${actUnr}|ck:${actChk}`;
-    if (sig !== sideSig) {
-      const firstSp = !sideSig.startsWith('sp:');
-      sideSig = sig;
-      sideState('st-sleep');
-      const openNt = () => openTimerPage('night');
-      $('side').innerHTML = sideMsgHeader('睡眠中', actUnr) + `<div class="focus-box${firstSp ? ' fresh' : ''}">${sideRing('#2ec4b6', m.frac, m.txt, m.lbl)}
-      <div class="f-info"><div class="fl">睡眠中 · ${esc(ss.label)}</div><div class="fs">睡眠音量 ${ss.volume}% · ${ss.night ? '半小时后自动调小' : (isNightNow() ? '明早恢复日常音量' : '结束后恢复日常音量')}</div>
-      <div class="f-btns"><button class="s-btn" id="sSpNight">夜间画面</button><button class="s-btn" id="sSpPick">换声音</button><button class="s-btn stop" id="sSpStop">停止</button></div></div></div>`;
-      $('sActMsgBtn').onclick = ev => { ev.stopPropagation(); openMessages('messages'); };
-      $('sideRingBox').onclick = openNt;
-      $('side').querySelectorAll('.fl,.fs').forEach(el => el.onclick = openNt);
-      $('sSpNight').onclick = openNt;
-      $('sSpPick').onclick = () => openTimerPage('setup', 'sleep');
-      $('sSpStop').onclick = stopSleepSession;
-    } else {
-      drawSideSleep();
-    }
-    return;
-  }
+  const ss = vista || !latestFromPhoneUnread ? sleepNow() : null;
+  if (vistaRow) {
+    if (!renderSideActivity($('vsActivity'), ss, true)) renderVistaEvent($('vsActivity'));
+  } else if (!vista && renderSideActivity(side, ss, false)) return;
+  const board = vistaRow ? $('vsInbox') : side;
   const isLatestVoice = !!(latest && latest.kind === 'voice');
   const isSidePlaying = isLatestVoice && scrPlayId === latest.id;
   const unreadN = Number(st.messages && st.messages.unread) || 0;
-  const cdInfo = !latestFromPhoneUnread && !isSidePlaying && !vistaMessageRow() ? st?.countdowns : null;
+  const cdInfo = !latestFromPhoneUnread && !isSidePlaying && !vista ? st?.countdowns : null;
+  // 吃药提醒已有单独的按钮，闹钟独占侧卡时也不重复显示。
+  const timed = vistaRow && (pluginOn('messages') || pluginOn('checkins'))
+    ? upItems().filter(x => !latestPend || x.go !== 'messages' || x.msgId !== latest.id) : [];
+  const next = timed[0];
+  const soon = next ? `<button type="button" class="vs-soon" data-vs-reminder="${next.go}" aria-label="${esc(next.sub + ' ' + next.title)}">
+    ${svg(next.go === 'alarms' ? 'alarm' : 'message')}<span>${esc(next.sub)}</span><b>${esc(next.title)}</b>${timed.length > 1 ? `<small>+${timed.length - 1}</small>` : ''}</button>` : '';
   const [topCd, runnerCd] = featuredCountdowns(cdInfo);
   const chkInfo = (st && st.checkins) || null;
   const chkTot = Number(chkInfo && chkInfo.total) || 0;
@@ -8121,8 +8319,18 @@ function renderSide() {
   const chkSigPart = `${chkTot}:${chkPend}:${chkDone}:${chkDue}:${chkItemCnt}:${chkDueLbl}:${chkNext}`;
   const cdCount = (cdInfo && Number(cdInfo.count)) || 0;
   const cdSigPart = topCd ? `${topCd.id}:${topCd.title}:${topCd.days}:${topCd.kind}:${topCd.category}:${topCd.anniv_label || ''}:${runnerCd ? runnerCd.id + ':' + runnerCd.days : ''}:${cdCount}` : '';
-  const sig = 'm:' + new Date().toDateString() + ':' + (latest ? `${latest.id}:${!!latest.read_at}:${latest.source || ''}:${latest.kind || ''}:${isSidePlaying ? 1 : 0}:${latest.text}` : '') + '|' + (tf ? tf.sessions + ':' + tf.minutes : '') + '|' + unreadN + '|cd:' + cdSigPart + '|ck:' + chkSigPart;
-  if (sig === sideSig) return; sideSig = sig;
+  const alarmCard = vista && !pluginOn('messages') && !pluginOn('checkins') && pluginOn('alarms') ? st.alarms?.[0] : null;
+  const alarmSig = alarmCard ? JSON.stringify([alarmCard.at, alarmCard.label, alarmCard.type]) : '';
+  const msgSig = latest ? JSON.stringify([latest.id, !!latest.read_at, latest.source, latest.kind, isSidePlaying, latest.text,
+    latest.who, latest.at, latest.due, latest.fired, latest.duration, latest.transcript]) : '';
+  const sig = 'm:' + new Date().toDateString() + ':' + msgSig + '|' + (tf ? tf.sessions + ':' + tf.minutes : '') + '|' + unreadN + '|cd:' + cdSigPart + '|ck:' + chkSigPart + '|' + soon + '|' + alarmSig;
+  if (vista) {
+    if (sig === sideInboxSig) return;
+    sideInboxSig = sig;
+  } else {
+    if (sig === sideSig) return;
+    sideSig = sig;
+  }
   const fresh = !!latest && sideMsgId !== null && latest.id !== sideMsgId;
   sideMsgId = latest ? latest.id : '';
   if (topCd && pluginFlags.countdown !== false) {
@@ -8146,7 +8354,7 @@ function renderSide() {
     const sReplyBtnCd = pluginOn('messages') ? `<button class="s-btn" id="sReply">${svg('message')}${latest ? `留言板<span class="mb-w"> · ${esc(latest.who || (latest.source === 'screen' ? '已回' : '最新'))}</span>` : '留言板'}</button>` : '';
     const allLbl = cdCount > 1 ? `全部 ${cdCount}` : '全部';
     const cdChkPill = (pluginOn('checkins') && chkDue > 0) ? `<button class="s-all s-msg-top has-unread" data-open-chk="1" type="button" style="margin-left:auto">${svg('checkin')}吃药 · ${chkDue}</button>` : '';
-    $('side').innerHTML = `<div class="s-head">${svg('flag')}<b>倒数日</b><span class="s-meta${runnerCd ? ' run' : ''}">${esc(runnerBadge)}</span>${cdChkPill}<button class="s-all" id="sCdAll"${cdChkPill ? ' style="margin-left:4px"' : ''}>${esc(allLbl)}${svg('chev')}</button></div>`
+    board.innerHTML = `<div class="s-head">${svg('flag')}<b>倒数日</b><span class="s-meta${runnerCd ? ' run' : ''}">${esc(runnerBadge)}</span>${cdChkPill}<button class="s-all" id="sCdAll"${cdChkPill ? ' style="margin-left:4px"' : ''}>${esc(allLbl)}${svg('chev')}</button></div>`
       + `<div class="s-cd-box${isTd ? ' is-today' : ''}" id="sCdBox"><div class="s-cd-l"><b>${esc(topCd.title)}</b><small>${esc(subParts.join(' · '))}</small></div><div class="s-cd-r cat-${esc(topCd.category || 'life')}${isTd ? ' is-today' : ''}">${numHtml}</div></div>`
       + ((sHomeBtnCd || sReplyBtnCd) ? `<div class="s-btns">${sHomeBtnCd}${sReplyBtnCd}</div>` : '');
     $('sCdAll').onclick = () => openCountdownPage(topCd.id);
@@ -8164,19 +8372,21 @@ function renderSide() {
   const sMedCompact = sMedRaw.replace(/（.*?）$/, '');
   // 2026-12-04 Claude：好几次到点时先说「待吃几次」（原来放在最后，药名一长就被截掉），第一项的钟点省掉
   const sMedNoTime = s => s.replace(/^\d{1,2}:\d{2}\s+/, '');
-  const medBarHtml = !pluginOn('checkins') ? '' : (chkDue > 0
+  const medBarHtml = vista && pluginOn('messages') && pluginOn('checkins')
+    ? (vistaRow ? vistaMedicine(chkInfo) : '')
+    : !pluginOn('checkins') ? '' : (chkDue > 0
     ? `<button class="s-med-bar pend" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">吃药提醒：${chkDue > 1 ? `待吃${chkDue}次 · ${esc(sMedNoTime(sMedRaw))}` : esc(sMedRaw)}</span><span class="s-med-n">${chkDue > 1 ? `待吃${chkDue}次：${esc(sMedNoTime(sMedCompact))}` : `吃药 ${esc(sMedCompact)}`}</span></b><em>去确认</em></button>`
     : ((chkPend > 0 || (chkTot === 0 && chkNext))
       ? `<button class="s-med-bar wait" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">吃药提醒：下次 ${esc(sMedRaw)}</span><span class="s-med-n">下次 ${esc(sMedCompact)}</span></b><em>查看</em></button>`
       : (chkTot > 0
         ? `<button class="s-med-bar ok" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">✓ 今日吃药提醒已全部完成（${chkDone}/${chkTot}）</span><span class="s-med-n">✓ 今日吃药已全部完成 ${chkDone}/${chkTot}</span></b></button>`
-        : `<button class="s-med-bar idle" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">${chkItemCnt > 0 ? '吃药提醒：当前已暂停或已满疗程' : '吃药提醒：点此设置吃药时间与饭前饭后'}</span><span class="s-med-n">${chkItemCnt > 0 ? '吃药提醒：已暂停或期满' : '吃药提醒：点此设时间与饭前饭后'}</span></b><em>设置</em></button>`)));
+        : `<button class="s-med-bar idle${chkItemCnt ? '' : ' unset'}" id="sMedBar" type="button">${svg('checkin')}<b><span class="s-med-w">${chkItemCnt > 0 ? '吃药提醒：当前已暂停或已满疗程' : '吃药提醒：点此设置吃药时间与饭前饭后'}</span><span class="s-med-n">${chkItemCnt > 0 ? '吃药提醒：已暂停或期满' : '吃药提醒：点此设时间与饭前饭后'}</span></b><em>设置</em></button>`)));
   if (!pluginOn('messages')) {
-    sideState(pluginOn('checkins') && chkDue > 0 ? 'st-unread' : '');
+    sideState(pluginOn('checkins') && chkDue > 0 ? 'st-unread' : '', board);
     if (pluginOn('checkins')) {
-      $('side').classList.toggle('has-med', true);
-      $('side').innerHTML = `<div class="s-head">${svg('checkin')}<b>吃药提醒</b><button class="s-all" id="sMedAll">全部${svg('chev')}</button></div>`
-        + `${medBarHtml}<div class="s-btns"><button class="s-btn" id="sMedSet">${svg('checkin')}管理吃药排程</button></div>`;
+      board.classList.toggle('has-med', true);
+      board.innerHTML = `<div class="s-head">${svg('checkin')}<b>吃药提醒</b><button class="s-all" id="sMedAll">全部${svg('chev')}</button></div>`
+        + `${medBarHtml}${soon}<div class="s-btns"><button class="s-btn" id="sMedSet">${svg('checkin')}管理吃药排程</button></div>`;
       $('sMedAll').onclick = () => openMessages('checkins');
       $('sMedSet').onclick = () => openMessages('checkins');
       if ($('sMedBar')) $('sMedBar').onclick = e => { e.stopPropagation(); openMessages('checkins'); };
@@ -8185,14 +8395,14 @@ function renderSide() {
       const a0 = alItems[0];
       const ad = a0 && a0.at ? new Date(a0.at * 1000) : null;
       const alDesc = a0 ? `${ad ? `${pad(ad.getHours())}:${pad(ad.getMinutes())}` : ''} ${a0.label || a0.type || '闹钟'}`.trim() : '';
-      $('side').innerHTML = `<div class="s-head">${svg('alarm')}<b>桌面闹钟</b><button class="s-all" id="sAlAll">全部${svg('chev')}</button></div>`
+      board.innerHTML = `<div class="s-head">${svg('alarm')}<b>桌面闹钟</b><button class="s-all" id="sAlAll">全部${svg('chev')}</button></div>`
         + (a0 ? `<div class="msg-single" id="sAlNext">${esc(alDesc)}</div>` : '<div class="s-empty"><b>还没有闹钟</b>对小智说「明早 7 点叫我」或点下方添加</div>')
         + `<div class="s-btns"><button class="s-btn" id="sAlSet">${svg('alarm')}闹钟管理</button></div>`;
       $('sAlAll').onclick = () => openMessages('alarms');
       $('sAlSet').onclick = () => openMessages('alarms');
       if ($('sAlNext')) $('sAlNext').onclick = () => openMessages('alarms');
     } else {
-      $('side').innerHTML = `<div class="s-head">${svg('xiaozhi')}<b>小智语音助手</b></div>`
+      board.innerHTML = `<div class="s-head">${svg('xiaozhi')}<b>小智语音助手</b></div>`
         + `<div class="s-empty"><b>随时待命中</b><span id="sXzHint">${esc(wakeHint())}</span></div>`
         + `<div class="s-btns"><button class="s-btn" id="sXzWake">${svg('xiaozhi')}唤醒小智</button><button class="s-btn" id="sXzSet">${svg('gear')}设置</button></div>`;
       $('sXzWake').onclick = () => post({ cmd: 'xiaozhi' });
@@ -8200,7 +8410,7 @@ function renderSide() {
     }
     return;
   }
-  sideState(latestFromPhoneUnread || (pluginOn('checkins') && chkDue > 0) ? 'st-unread' : latestPend ? 'st-pend' : '');
+  sideState(latestFromPhoneUnread || ((!vista || vistaRow) && pluginOn('checkins') && chkDue > 0) ? 'st-unread' : latestPend ? 'st-pend' : '', board);
   const metaTxt = latest ? (latestFromPhoneUnread ? `${unreadN > 1 ? unreadN + ' 条新留言' : (latest.due ? '提醒' : '新留言')}${latest.who ? ' · ' + latest.who : ''} · ${relTime(latest.due && latest.fired ? latest.due : latest.at)}` : latestPend ? `待提醒 · ${upWhen(latest.due)}` : (latest.source === 'screen' ? `已回复${latest.who ? ' · ' + latest.who : ''} · ` + relTime(latest.at) : `${latest.who ? latest.who + ' · ' : ''}` + relTime(latest.at))) : '';
   const metaShort = latest && latestFromPhoneUnread ? (unreadN > 1 ? `${unreadN} 条新留言` : `${latest.due ? '提醒' : '新留言'} ${relTime(latest.due && latest.fired ? latest.due : latest.at).split(' ')[0]}`) : latestPend ? upWhen(latest.due) : '';
   const vSec = isLatestVoice ? Math.max(1, Math.round(Number(latest.duration) || 3)) : 0;
@@ -8215,10 +8425,11 @@ function renderSide() {
       : (latestFromPhoneUnread ? '<button class="s-btn y" id="sMsgQuick">收到</button>' : sHomeBtn);
     bodyHtml = `<div class="msg-single${isLatestVoice ? ' voice' : ''}${dispText.length > 26 ? ' long' : ''}${fresh ? ' fresh' : ''}" id="sMsg">${esc(dispText)}</div>${medBarHtml}<div class="s-btns">${firstBtn}<button class="s-btn" id="sReply">${svg('reply')}回复</button></div>`;
   } else {
-    bodyHtml = `<div class="s-empty"><b>还没有留言</b>手机对讲页可给屏幕发留言</div>${medBarHtml}<div class="s-btns">${sHomeBtn}<button class="s-btn" id="sReply">${svg('reply')}留言</button></div>`;
+    const empty = '<div class="s-empty"><b>还没有留言</b>手机对讲页可给屏幕发留言</div>';
+    bodyHtml = `${empty}${medBarHtml}<div class="s-btns">${sHomeBtn}<button class="s-btn" id="sReply">${svg('reply')}留言</button></div>`;
   }
-  $('side').classList.toggle('has-med', !!medBarHtml);
-  $('side').innerHTML = head + bodyHtml;
+  board.classList.toggle('has-med', !!medBarHtml);
+  board.innerHTML = head + bodyHtml + soon;
   $('sAll').onclick = () => openMessages('messages');
   if ($('sMedBar')) $('sMedBar').onclick = e => { e.stopPropagation(); openMessages('checkins'); };
   if ($('sHome')) $('sHome').onclick = e => {   // home page 我到家了: asks who when nobody was chosen in the last 30 minutes
