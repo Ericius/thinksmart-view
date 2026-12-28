@@ -625,7 +625,7 @@ class TestMuseHookEndpointsAsync(unittest.IsolatedAsyncioTestCase):
                     events=types.SimpleNamespace(publish=lambda *_a, **_k: None),
                     navigate_screen=lambda **kw: (navs.append(kw), {'page': kw.get('page')})[1],
                     say_internal=fake_say,
-                    muse_voice=types.SimpleNamespace(start=fake_voice_start),
+                    muse_voice=types.SimpleNamespace(start=fake_voice_start, active=False),
                 )
 
                 app = web.Application()

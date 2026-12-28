@@ -520,7 +520,16 @@ class FreeWeatherFallbackTests(unittest.TestCase):
                         self.assertIn('weather_sig', js)
                         self.assertTrue(js['weather_sig'].startswith('多伦多|'))
 
-        asyncio.run(_run())
+        # 不让测试机执行时刻落到任一城市的午夜前 15 分钟。实际缓存会在当地换日时提前截止。
+        instant = dt.datetime(2026, 6, 20, 10, tzinfo=dt.timezone.utc).timestamp()
+
+        class Daytime(dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromtimestamp(instant, tz)
+
+        with mock.patch.object(dt, 'datetime', Daytime), mock.patch.object(hm.time, 'time', return_value=instant):
+            asyncio.run(_run())
 
 
 if __name__ == '__main__':

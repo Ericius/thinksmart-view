@@ -317,7 +317,9 @@ class WeatherTests(unittest.TestCase):
 class WeatherServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_failed_warning_call_keeps_the_earlier_warnings(self):
         w = H.Weather()
-        city, now = '北京', int(time.time())
+        # 在白天单独检查重试间隔，避免与城市午夜换日时提前过期的规则相互影响。
+        clock = Clock('2026-12-23T12:00:00')
+        city, now = '北京', int(clock())
         good = {'ok': True, 'city': city, 'updated': now, 'hourly': [{'ts': now}], 'daily': [{'date': '2026-12-23'}], 'indices': [{'name': '穿衣'}],
                 'alerts': H._clean_alerts([qw('暴雪', 'red')]), 'alerts_at': now, 'source': 'qweather'}
         answers = [(dict(good), dict(good)), ({**good}, {**good, 'indices': [], 'alerts': [], 'alerts_at': 0, '_missed': ['indices', 'alerts']}),
@@ -325,7 +327,7 @@ class WeatherServiceTests(unittest.IsolatedAsyncioTestCase):
 
         async def one(*a, **k):
             return answers.pop(0)
-        with mock.patch.object(w, '_fetch_detail', one):
+        with mock.patch.object(w, '_fetch_detail', one), mock.patch.object(H, 'dt', clock.module()), mock.patch.object(H.time, 'time', clock):
             seen = []
             for _ in range(3):
                 w.last_force = w._slot(city)['last_force'] = 0.0     # (a forced reading at most every 20 s)

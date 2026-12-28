@@ -85,6 +85,8 @@ class TestR35OtaRestarts(unittest.TestCase):
 
         def run_cmd(cmd, timeout=20):
             calls.append(('sys',) + tuple(cmd))
+            if cmd == ['systemctl', 'is-active', '--quiet', 'thinksmart-muse-voice.service']:
+                return 3, 'inactive', ''
             return (0, 'enabled', '') if cmd[:2] == ['systemctl', 'is-enabled'] else (0, '', '')
 
         def run_user(args, timeout=18):

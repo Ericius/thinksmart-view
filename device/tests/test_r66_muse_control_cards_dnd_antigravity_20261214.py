@@ -387,7 +387,7 @@ class UiContractsTests(unittest.TestCase):
         ota_src = (SYS_BIN / 'thinksmart_ota.py').read_text(encoding='utf-8')
         ctl_src = (SYS_SBIN / 'thinksmart-ota-ctl').read_text(encoding='utf-8')
         self.assertIn("'thinksmart_muse_policy.py'", ota_src)
-        self.assertIn("'/usr/local/bin/thinksmart_muse_policy.py': {'client', 'admin'}", ctl_src)
+        self.assertIn("'/usr/local/bin/thinksmart_muse_policy.py': {'client', 'admin', 'hub'}", ctl_src)
         self.assertIn("startswith('/etc/musegadget/commands.d/')", ctl_src)
         self.assertIn("'thinksmart-muse-pair.service'", ctl_src)
 
