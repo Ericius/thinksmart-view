@@ -505,8 +505,18 @@ class TestMcpAndHttpIntegration(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(rs.payload['token_set'])
             self.assertNotIn('tok-secret-8888', json.dumps(rs.payload))
 
-            # 3. Voice status + control when ON
+            # Dock readiness is local, never returning tokens, aliases or device IDs.
+            status = app.router.routes[('GET', '/api/home/ha/status')]
+            summary = _FakeReq(query={'summary': '1'})
+            self.assertFalse((await status(summary)).payload['configured'])
             enabled_box['on'] = True
+            with mock.patch.object(ha_cli, 'get_status', side_effect=AssertionError('unexpected HA poll')):
+                self.assertEqual((await status(summary)).payload, {'ok': True, 'enabled': True, 'configured': True})
+                ha.save_config(Path(td), {'entities': []})
+                self.assertFalse((await status(summary)).payload['configured'])
+                ha.save_config(Path(td), {'entities': ['light.a'], 'aliases': {'light.a': '台灯'}})
+
+            # 3. Voice status + control when ON
             fake_ent = {'entity_id': 'light.a', 'state': 'on', 'attributes': {'friendly_name': 'Desk'}}
             with mock.patch.object(ha, '_check_resolved_host_safe'), \
                  mock.patch.object(ha._NO_PROXY_OPENER, 'open', return_value=_FakeHttpResp(fake_ent)):
@@ -518,6 +528,43 @@ class TestMcpAndHttpIntegration(unittest.IsolatedAsyncioTestCase):
 
 
 class TestFrontendHouseRulesAndWiring(unittest.TestCase):
+    def test_home_assistant_requires_valid_selection_on_all_themes(self):
+        themes = _load_mod('r136_dock_themes', BIN_DIR / 'thinksmart_themes.py')
+        ha = _load_mod('r136_dock_ha', BIN_DIR / 'thinksmart_ha.py')
+        plugins = mock.Mock()
+        flags = {'home_assistant': True}
+        plugins.effective_flags.return_value = flags
+        cfg = {'url': 'http://homeassistant.local:8123', 'token': 'test-only', 'entities': ['switch.one']}
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(sys.modules, {'thinksmart_ha': ha}):
+            p = Path(td) / ha.HA_CONFIG_FILENAME
+            for changes in ({'url': ''}, {'token': ''}, {'entities': []}, {'entities': ['bad']}, {}):
+                p.write_text(json.dumps({**cfg, **changes}), encoding='utf-8')
+                visible = not changes
+                self.assertEqual(ha.panel_available(Path(td)), visible)
+                options = themes.dock_flags(plugins, Path(td))
+                self.assertTrue(flags['home_assistant'])
+                for theme in themes.build_admin_themes_response({}, options)['themes']:
+                    slots = [s for s in theme['dock_slots'] if s['id'] == 'home_assistant']
+                    self.assertEqual(len(slots), 1, theme['id'])
+                    self.assertEqual(slots[0]['visible'], visible, theme['id'])
+            plugins.effective_flags.return_value = {'home_assistant': False}
+            self.assertFalse(themes.dock_flags(plugins, Path(td))['home_assistant'])
+            self.assertFalse(themes.slot_visible_for_plugins({'plugin_dep': 'home_assistant'}, {}))
+
+    def test_ha_panel_follows_every_desktop(self):
+        web = DEV_DIR / 'home/web'
+        css = (web / 'ha_panel.css').read_text(encoding='utf-8')
+        js = (web / 'ha_panel.js').read_text(encoding='utf-8')
+        themes = _load_mod('r136_ha_theme_ids', BIN_DIR / 'thinksmart_themes.py')
+        for tid in themes.list_theme_ids():
+            self.assertIn(f'html[data-home-theme="{tid}"] #haPage', css)
+        for name in ['buddy', 'gallery', 'spectrum']:
+            self.assertIn("'haPage'", (web / f'{name}.js').read_text(encoding='utf-8'))
+        for obsolete in ['haFab', 'haDrawer']:
+            self.assertNotIn(obsolete, js)
+        self.assertIn('?summary=1', js)
+        self.assertNotIn('模拟体验', js)
+
     def test_01_ha_panel_css_house_rules(self):
         css = (DEV_DIR / 'home/web/ha_panel.css').read_text(encoding='utf-8')
         self.assertIsNone(re.search(r'\d+\.\d+px', css), 'ha_panel.css must use integer px only')

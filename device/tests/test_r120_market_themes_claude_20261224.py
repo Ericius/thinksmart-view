@@ -132,7 +132,7 @@ class MarketThemes(unittest.TestCase):
         self.assertLessEqual(len(apps) + 2, 15, '常用里还有天气和日历；再多就要重新排')
 
     def test_every_app_has_its_colour_in_the_light_dock(self):
-        css = self.home + text('study_tools.css')
+        css = self.home + text('study_tools.css') + text('ha_panel.css')
         for app in json.loads(text('apps.json'))['apps']:
             if app.get('group') == 'app':
                 self.assertIn(f'html[data-theme="light"] .app[data-app="{app["id"]}"] .ai {{ background: ', css, app['title'])

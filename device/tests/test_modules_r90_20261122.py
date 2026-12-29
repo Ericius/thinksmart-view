@@ -148,7 +148,8 @@ class TestR90Streamlining(unittest.TestCase):
     def test_05_study_merged_into_focus_and_messages_visible_in_dock(self):
         apps_j = json.loads(_p('/usr/local/share/thinksmart-home/apps.json').read_text('utf-8'))
         apps = apps_j['apps']
-        self.assertEqual(len(apps), 13)   # 含相框、工具箱、Muse 和行情
+        self.assertEqual(len(apps), 14)
+        self.assertIn('home_assistant', {a['id'] for a in apps})
         by_id = {a['id']: a for a in apps}
         self.assertEqual(by_id['tools']['title'], '工具箱')
         self.assertEqual(by_id['focus']['title'], '专注睡眠')

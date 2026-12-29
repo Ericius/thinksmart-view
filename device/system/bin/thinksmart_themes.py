@@ -23,7 +23,7 @@ import time
 from typing import Any
 
 DEFAULT_THEME_ID = 'classic'
-DEFAULT_OFF_PLUGINS = frozenset({'muse', 'market'})
+DEFAULT_OFF_PLUGINS = frozenset({'muse', 'market', 'home_assistant'})
 
 # All themes share one dock button list and one unified user order/hidden scheme.
 _SHARED_DOCK_SLOTS: tuple[dict[str, Any], ...] = (
@@ -34,6 +34,7 @@ _SHARED_DOCK_SLOTS: tuple[dict[str, Any], ...] = (
     {'id': 'focus', 'title': '专注睡眠', 'color': '#ff8a5c', 'desc': '番茄专注计时与白噪音助眠', 'plugin_dep': ('focus', 'sleep')},
     {'id': 'tools', 'title': '工具箱', 'color': '#22c3d6', 'desc': '计算器 / 词典 / 课程表 / 汇率 / 世界时钟 / 潮汐', 'plugin_dep': ('calc', 'dict', 'schedule', 'fx', 'worldclock', 'tide')},
     {'id': 'messages', 'title': '闹钟留言', 'color': '#f5c04a', 'desc': '闹钟 / 家庭留言 / 吃药提醒', 'plugin_dep': None},
+    {'id': 'home_assistant', 'title': '智能家居', 'color': '#53d5b1', 'desc': '在功能开关中配置 Home Assistant 并选择设备后显示', 'plugin_dep': 'home_assistant'},
     {'id': 'server', 'title': '服务器', 'color': '#5ab8ff', 'desc': '哪吒探针服务器监控', 'plugin_dep': 'monitor'},
     {'id': 'market', 'title': '行情', 'color': '#22ada3', 'desc': '自选价格和走势', 'plugin_dep': 'market'},
     {'id': 'tutor', 'title': 'AI讲题', 'color': '#a78bfa', 'desc': '拍照识题分步讲解', 'plugin_dep': 'tutor'},
@@ -243,6 +244,18 @@ def _plugin_on(plugin_flags: dict[str, Any] | None, pid: str) -> bool:
     if pid in flags:
         return flags[pid] is not False
     return pid not in DEFAULT_OFF_PLUGINS
+
+
+def dock_flags(plugins, state_dir) -> dict[str, bool]:
+    """Match the actual launcher in the Theme Store without contacting HA."""
+    flags = dict(plugins.effective_flags()) if plugins is not None else {}
+    if flags.get('home_assistant'):
+        try:
+            from thinksmart_ha import panel_available
+            flags['home_assistant'] = panel_available(state_dir)
+        except ImportError:
+            flags['home_assistant'] = False
+    return flags
 
 
 def slot_visible_for_plugins(slot: dict[str, Any], plugin_flags: dict[str, Any] | None) -> bool:

@@ -2907,7 +2907,7 @@ function safeImg(u) {
   if (typeof u !== 'string') return '';
   const s = u.trim();
   if (/[\x00-\x20\x7f\\"'<>]/.test(s)) return '';
-  return /^(?:https?:\/\/(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|\/api\/music\/radio\/emblem\/[A-Za-z0-9_-]+\.svg$|\/api\/music\/local\/cover\/[0-9a-f]{16}$|\/api\/music\/subsonic\/cover\/[A-Za-z0-9_.:@%-]+(?:\?(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb))(?:&(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb)))?)?$)/i.test(s) ? s : '';
+  return /^(?:https?:\/\/(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn|music\.126\.net|126\.net)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|\/api\/music\/radio\/emblem\/[A-Za-z0-9_-]+\.svg$|\/api\/music\/local\/cover\/[0-9a-f]{16}$|\/api\/music\/subsonic\/cover\/[A-Za-z0-9_.:@%-]+(?:\?(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb))(?:&(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb)))?)?$)/i.test(s) ? s : '';
 }
 
 // Playlist names from the backend carry a leading emoji (e.g. "❤️ 我喜欢"); strip it for the cleaner card UI.
@@ -2920,8 +2920,7 @@ function setVolUi(v) {
   document.getElementById('volSlider').style.setProperty('--v', v + '%');
 }
 
-// The kiosk already shows a single bar for volume keys. Reuse it for touch
-// controls too, without sending another volume command to the device.
+// Reuse kiosk volume HUD without sending duplicate device volume commands.
 let volumeHudOrigin = '';
 function showVolHud(v) {
   if (!isPageActive()) return;
@@ -6885,5 +6884,6 @@ let wakeRailClock = () => {};
   }, { capture: true, passive: false });
 })();
 </script>
+<script src="/netease_ui.js" defer></script>
 </body>
 </html>

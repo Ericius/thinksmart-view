@@ -1356,9 +1356,11 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
 </style>
 <script defer src="./muse-room.js"></script>
 <script defer src="./ha_admin.js"></script>
+<script defer src="./netease_admin.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-house" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4zM10 20v-6h4v6"/></symbol>
   <symbol id="i-market" viewBox="0 0 24 24"><path d="M3 20h18M3 16l6-7 4 4 8-9m-6 0h6v6"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></symbol>
   <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="M16 10.5l4.2-2.6c.4-.2.8 0 .8.5v7.2c0 .5-.4.7-.8.5L16 13.5"/></symbol>
@@ -4304,16 +4306,13 @@ async function api(path, opts = {}) {
   }
   return out;
 }
-function toast(msg, act, fn, ms) {      // 有动作时第二个是按钮上的字；没有动作时是 'error' / 'ok'，不写就按文字认
+function toast(msg, act, fn, ms) {
   const bar = [...document.querySelectorAll('.save-bar')].find(b => b.offsetHeight), up = bar ? innerHeight - bar.getBoundingClientRect().top + 12 : 0;
-  document.documentElement.style.setProperty('--save-bar', `${up > 0 && up < innerHeight / 2 ? Math.round(up) : 0}px`);      // 保存条露着，就站到它上面
+  document.documentElement.style.setProperty('--save-bar', `${up > 0 && up < innerHeight / 2 ? Math.round(up) : 0}px`);
   tsBubble(msg, fn ? { act, fn, ms } : { kind: act, ms });
 }
 function hideToast() { tsBubble.hide(); }
-function syncSaveBarOffset() {
-  const bar = [...document.querySelectorAll('.save-bar')].find(b => b.offsetHeight), up = bar ? innerHeight - bar.getBoundingClientRect().top + 12 : 0;
-  document.documentElement.style.setProperty('--save-bar', `${up > 0 && up < innerHeight / 2 ? Math.round(up) : 0}px`);
-}
+function syncSaveBarOffset() { const bar = [...document.querySelectorAll('.save-bar')].find(b => b.offsetHeight), up = bar ? innerHeight - bar.getBoundingClientRect().top + 12 : 0; document.documentElement.style.setProperty('--save-bar', `${up > 0 && up < innerHeight / 2 ? Math.round(up) : 0}px`); }
 function fmtSize(n) {
   n = Math.max(0, Number(n) || 0);
   if (n < 1024) return n + ' B';
@@ -10687,7 +10686,6 @@ let _themePrevTone = '';
 let _themeHighlightId = '';
 let _themeGalView = 'idle';     // idle 平时或播放桌面 / clock 桌钟 / tap 展开应用
 
-// 截图里没有的新功能，用后台自己的图标画一格（列表的图标没加载出来时也先显示它）
 const _TS_DOCK_ICONS = {
   xiaozhi: 'spark',
   muse: 'user',
@@ -10696,7 +10694,7 @@ const _TS_DOCK_ICONS = {
   market: 'market',
   focus: 'sun',
   tools: 'grid',
-  messages: 'msg',
+  messages: 'msg', home_assistant: 'house',
   server: 'gauge',
   tutor: 'photo',
   settings: 'gear',
@@ -10704,7 +10702,7 @@ const _TS_DOCK_ICONS = {
 const _TS_SHOT_VER = '1227v';
 // 一张效果图里有几块整屏（没写的是 1 块）；底栏那一条在这几块下面
 const _TS_SHOT_BANDS = { gallery: 3, buddy: 2, spectrum: 3 };
-// 截图里底栏的顺序（主题默认顺序），测试会核对它和主题目录一致
+// 截图未包含后加的可选入口。
 const _TS_SHOT_ORDER = ['xiaozhi', 'muse', 'music', 'photos', 'focus', 'tools', 'messages', 'server', 'tutor', 'settings'];
 // 位置都是大屏上的 CSS 像素。tiers：[至少几格, 间距, 圆角, 图标边长]，和大屏 .dock-10 / .dock-9 / .dock-row 一样
 const _TS_SHOT_GEO = {

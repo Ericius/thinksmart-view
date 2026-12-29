@@ -232,6 +232,12 @@ def load_config(state_dir: Path) -> dict:
         return default
 
 
+def panel_available(state_dir: Path) -> bool:
+    """Read only local configuration. Never contact HA just to build the dock."""
+    cfg = load_config(state_dir)
+    return bool(cfg['url'] and cfg['token'] and cfg['entities'])
+
+
 def save_config(state_dir: Path, patch: dict) -> dict:
     if not isinstance(patch, dict):
         raise ValueError('配置格式无效')
@@ -760,6 +766,12 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
         if not _enabled():
             return web.json_response(
                 {'ok': True, 'enabled': False, 'configured': False, 'connected': False, 'entities': []},
+                headers={'Cache-Control': 'no-store'},
+            )
+        if request.query.get('summary') == '1':
+            ready = await io_runner(lambda: panel_available(state_dir))
+            return web.json_response(
+                {'ok': True, 'enabled': True, 'configured': ready},
                 headers={'Cache-Control': 'no-store'},
             )
         force = request.query.get('force') == '1'

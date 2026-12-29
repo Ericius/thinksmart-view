@@ -74,6 +74,16 @@
       }
     },
     {
+      "id": "home_assistant",
+      "group": "app",
+      "title": "智能家居",
+      "icon": "house",
+      "color": "#53d5b1",
+      "action": {
+        "type": "home_assistant"
+      }
+    },
+    {
       "id": "server",
       "group": "app",
       "title": "服务器",

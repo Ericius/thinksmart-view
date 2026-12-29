@@ -1,295 +1,317 @@
-/* ThinkSmart View: Home Assistant minimal quick-control panel for big screen.
- * Completely hidden & zero network polling when the home_assistant plugin is disabled or unconfigured.
- */
+/* Shared HA page. Only the local readiness endpoint is used while the page is closed. */
 (() => {
-  if (window.__tsHaPanelInit) return;
-  window.__tsHaPanelInit = true;
-
-  const POLL_MS = 20000;
-  let pluginEnabled = false;
-  let open = false;
-  let pollTimer = null;
-  let inflight = false;
-  let state = { configured: false, connected: false, stale: false, error: '', entities: [] };
-  const busyIds = new Set();
-
-  const ICONS = {
-    home: '<svg class="ha-fab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-6h5v6"/></svg>',
-    light: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>',
-    switch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>',
-    fan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M12 10c0-4 3-7 5-5s-1 5-5 5z"/><path d="M14 12c4 0 7 3 5 5s-5-1-5-5z"/><path d="M12 14c0 4-3 7-5 5s1-5 5-5z"/><path d="M10 12c-4 0-7-3-5-5s5 1 5 5z"/></svg>',
-    climate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>',
-    cover: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M12 9v11"/></svg>',
-    scene: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.3L20 10.5l-5.8 2.2L12 18l-2.2-5.3L4 10.5l5.8-2.2z"/></svg>',
-    media: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><polygon points="10,9 16,12 10,15"/></svg>',
-    vacuum: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>',
-    humidifier: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3s6 6.8 6 11a6 6 0 1 1-12 0c0-4.2 6-11 6-11z"/></svg>',
-    sensor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>',
-    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>',
-    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>',
+  if (window.__tsHaPanel) return;
+  const $ha = sel => page.querySelector(sel);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[c]);
+  const line = d => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '"/></svg>';
+  const icons = {
+    back: line('M20 12H4m7-7-7 7 7 7'),
+    refresh: line('M20 4v6h-6M4 20v-6h6M4 10a8 8 0 0 1 14-3l2 3M4 14l2 3a8 8 0 0 0 14-3'),
+    add: line('M5 12h14M12 5v14'),
+    minus: line('M5 12h14'),
+    run: line('M8 5l11 7-11 7z'),
+    light: line('M9 18h6M10 21h4M9 15c0-2-3-3-3-7a6 6 0 0 1 12 0c0 4-3 5-3 7z'),
+    switch: line('M12 3v9m-5-6a8 8 0 1 0 10 0'),
+    fan: line('M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M12 10c0-5 3-9 6-7 3 3-2 7-6 7M14 12c5 0 9 3 7 6-3 3-7-2-7-6M12 14c0 5-3 9-6 7-3-3 2-7 6-7M10 12c-5 0-9-3-7-6 3-3 7 2 7 6'),
+    climate: line('M4 4h16a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M5 14v-3h14v3M17 7h1M8 17l-1 3m5-3v4m4-4 1 3'),
+    cover: line('M2 4h20M4 4v16l6-2V4m10 0v16l-6-2V4M7 4v8m10-8v8'),
+    media: line('M2 4h20v14H2zM9 21h6M10 8l5 3-5 3z'),
+    scene: line('M10 3l2.5 6.5L19 12l-6.5 2.5L10 21l-2.5-6.5L1 12l6.5-2.5zM19 2v6m-3-3h6'),
+    vacuum: line('M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M5 15a8 8 0 0 0 14 0M14 9a2 2 0 1 1-4 0 2 2 0 0 1 4 0'),
+    humidifier: line('M12 2C9 6 5 10 5 15a7 7 0 1 0 14 0c0-5-4-9-7-13M9 15a3 3 0 0 0 3 3'),
+    temperature: line('M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0M12 9v8M18 5h2M18 9h2'),
+    sensor: line('M2 12h5l3-8 4 16 3-8h5'),
   };
 
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const page = document.createElement('section');
+  page.id = 'haPage';
+  page.setAttribute('role', 'dialog');
+  page.setAttribute('aria-modal', 'true');
+  page.setAttribute('aria-labelledby', 'haTitle');
+  page.hidden = true;
+  page.innerHTML = `
+    <header class="ha-header">
+      <button id="haBack" aria-label="返回桌面">${icons.back}</button>
+      <div><h1 id="haTitle">智能家居</h1><p id="haSummary"></p></div>
+      <div id="haConnection" role="status"></div>
+      <button id="haRefresh" aria-label="刷新设备状态">${icons.refresh}<span>刷新</span></button>
+    </header>
+    <nav id="haFilters" aria-label="设备分类"></nav>
+    <div id="haBody"><div id="haGrid"></div><p id="haEmpty" role="status"></p></div>
+    <div id="haNotice" role="status" hidden></div>`;
+  document.body.appendChild(page);
+  const back = $ha('#haBack'), connection = $ha('#haConnection');
+  const filters = $ha('#haFilters'), grid = $ha('#haGrid'), empty = $ha('#haEmpty');
+  const body = $ha('#haBody'), notice = $ha('#haNotice'), refresh = $ha('#haRefresh');
+  const busy = new Set();
+  let enabled = false, ready = false, online = false, cached = false;
+  let rows = [], filter = '全部', trigger = null, epoch = 0, revision = 0;
+  let polling = 0, messageTimer = 0, activeRead = null, refreshPending = false;
+  const opened = () => !page.hidden;
+  const available = () => enabled && ready;
+  const awake = () => !document.hidden && !document.body.classList.contains('paused');
+  const momentary = e => ['scene', 'script', 'button'].includes(e.domain);
+  const isOn = e => e.controllable && !e.unavailable && !momentary(e) && e.is_on;
+  const categories = ['全部', '已开启', '灯光', '电器', '传感器', '场景'];
+  const category = e => !e.controllable ? '传感器' : momentary(e) ? '场景' :
+    e.domain === 'light' ? '灯光' : '电器';
+  const matches = (e, name) => name === '全部' || (name === '已开启' ? isOn(e) : category(e) === name);
+  function message(text) {
+    clearTimeout(messageTimer);
+    notice.textContent = text;
+    notice.hidden = false;
+    messageTimer = setTimeout(() => { notice.hidden = true; }, 2400);
   }
-
-  function showToast(msg) {
-    if (typeof window.toast === 'function') {
-      window.toast(msg);
+  function tile(e) {
+    const isBusy = busy.has(e.entity_id);
+    const locked = !online || e.unavailable || isBusy;
+    const on = isOn(e), once = momentary(e);
+    let kind = e.icon_kind;
+    if (e.domain === 'sensor') {
+      if (/温度|°C|℃/.test(e.name + e.state_text)) kind = 'temperature';
+      else if (/湿度/.test(e.name)) kind = 'humidifier';
     }
+    if (e.domain === 'water_heater') kind = 'temperature';
+    const id = esc(e.entity_id), name = esc(e.name);
+    const unavailable = e.unavailable || !online;
+    const extra = e.domain !== 'sensor' && e.extra ? ' · ' + e.extra : '';
+    const detail = once && !e.unavailable ? (e.domain === 'scene' ? '场景' : '快捷操作') :
+      (e.state_text || e.state) + extra;
+    const action = once ? '执行' : e.domain === 'vacuum' ? (on ? '回充' : '清扫') :
+      e.domain === 'cover' && ['opening','closing'].includes(e.state) ? '停止' : '';
+    const control = !e.controllable ? '' : action
+      ? `<span class="ha-run">${icons.run}${action}</span>`
+      : '<span class="ha-toggle" aria-hidden="true"></span>';
+    const tag = e.controllable ? 'button' : 'div';
+    const attr = e.controllable ? `data-command="main" aria-label="${esc(action || (on ? '关闭' : '开启'))}${name}"${action ? '' : ' aria-pressed="' + on + '"'}${locked ? ' disabled' : ''}` : '';
+    const temp = e.attributes?.temperature;
+    let adjust = '';
+    if (e.domain === 'climate' && on && temp != null && Number.isFinite(Number(temp))) {
+      const step = (delta, label, icon) =>
+        `<button data-command="${delta}" aria-label="${name}${label}" ${locked || Number(temp) + delta < 16 || Number(temp) + delta > 32 ? 'disabled' : ''}>${icon}</button>`;
+      adjust = `<div class="ha-temp">${step(-1,'降温',icons.minus)}<b>${Number(temp)}°C</b>${step(1,'升温',icons.add)}</div>`;
+    }
+    const text = adjust ? [e.state_text, e.attributes.current_temperature != null ? '室内 ' + e.attributes.current_temperature + '°C' : ''].filter(Boolean).join(' · ') : detail;
+    return `<article class="ha-unit${on ? ' is-on' : ''}${adjust ? ' adjustable' : ''}${unavailable ? ' muted' : ''}" data-unit="${id}" data-kind="${esc(kind)}" aria-busy="${isBusy}">
+      <${tag} class="ha-main" ${attr}>
+        <span class="ha-top"><span class="ha-glyph">${icons[kind] || icons.switch}</span>${control}</span>
+        <span class="ha-info"><strong>${name}</strong><span>${esc(isBusy ? '操作中…' : text)}</span></span>
+      </${tag}>${adjust}</article>`;
   }
-
-  const fab = document.createElement('button');
-  fab.id = 'haFab';
-  fab.type = 'button';
-  fab.hidden = true;
-  fab.setAttribute('aria-label', '智能家居快捷面板');
-  fab.innerHTML = `${ICONS.home}<span class="ha-fab-cnt" id="haFabCnt">0</span>`;
-
-  const backdrop = document.createElement('div');
-  backdrop.id = 'haBackdrop';
-
-  const drawer = document.createElement('aside');
-  drawer.id = 'haDrawer';
-  drawer.setAttribute('role', 'dialog');
-  drawer.setAttribute('aria-modal', 'true');
-  drawer.setAttribute('aria-label', '智能家居快捷控制');
-  drawer.innerHTML = `
-    <div class="ha-hd">
-      <div class="ha-hd-l">
-        <span class="ha-hd-title">智能家居</span>
-        <span class="ha-hd-pill" id="haConnPill">在线</span>
-      </div>
-      <div class="ha-hd-acts">
-        <button type="button" class="ha-icon-btn" id="haRefreshBtn" aria-label="刷新状态">${ICONS.refresh}</button>
-        <button type="button" class="ha-icon-btn" id="haCloseBtn" aria-label="关闭">${ICONS.close}</button>
-      </div>
-    </div>
-    <div class="ha-body">
-      <div class="ha-err" id="haErrBox" hidden></div>
-      <div class="ha-grid" id="haGrid"></div>
-    </div>
-    <div class="ha-foot">也可直接对小智说「打开客厅灯」或「空调调到26度」</div>
-  `;
-
-  document.body.appendChild(fab);
-  document.body.appendChild(backdrop);
-  document.body.appendChild(drawer);
-
-  const cntEl = fab.querySelector('#haFabCnt');
-  const pillEl = drawer.querySelector('#haConnPill');
-  const errEl = drawer.querySelector('#haErrBox');
-  const gridEl = drawer.querySelector('#haGrid');
-
-  function setOpen(next) {
-    open = !!next;
-    backdrop.classList.toggle('open', open);
-    drawer.classList.toggle('open', open);
-    if (open) fetchStatus(true);
-  }
-
   function render() {
-    const ents = Array.isArray(state.entities) ? state.entities : [];
-    const show = pluginEnabled && state.configured && ents.length > 0;
-    fab.hidden = !show;
-    if (!show) {
-      if (open) setOpen(false);
-      return;
+    if (!opened()) return;
+    const running = rows.filter(isOn).length;
+    $ha('#haSummary').textContent = rows.length ? `${rows.length} 个设备 · ${running} 项开启` : 'Home Assistant';
+    connection.classList.toggle('online', online);
+    connection.textContent = online ? '已连接' : cached ? '离线缓存' : activeRead ? '连接中' : '未连接';
+    const groups = categories.filter(name => name === '全部' || name === '已开启' || rows.some(e => matches(e, name)));
+    if (!groups.includes(filter)) filter = '全部';
+    const nav = groups.map(name => `<button data-filter="${name}" aria-pressed="${filter === name}">${name}</button>`).join('');
+    if (nav !== filters.dataset.key) {
+      filters.innerHTML = nav;
+      filters.dataset.key = nav;
     }
-    const onCount = ents.filter(e => e.controllable && e.is_on).length;
-    cntEl.textContent = state.connected ? String(onCount) : '!';
-    fab.classList.toggle('has-on', state.connected && onCount > 0);
-    fab.classList.toggle('is-off', !state.connected);
-
-    if (state.connected) {
-      pillEl.textContent = onCount > 0 ? `${onCount} 项开启` : '全部关闭';
-      pillEl.className = 'ha-hd-pill';
-    } else if (state.stale) {
-      pillEl.textContent = '离线缓存';
-      pillEl.className = 'ha-hd-pill warn';
-    } else {
-      pillEl.textContent = '连接异常';
-      pillEl.className = 'ha-hd-pill bad';
+    const items = rows.filter(e => matches(e, filter));
+    const content = items.map(tile).join('');
+    if (content !== lastGrid) {
+      const y = body.scrollTop;
+      grid.innerHTML = content;
+      body.scrollTop = y;
+      lastGrid = content;
     }
-
-    if (state.error) {
-      errEl.textContent = state.error;
-      errEl.hidden = false;
-    } else {
-      errEl.hidden = true;
-    }
-
-    if (!ents.length) {
-      gridEl.innerHTML = '<div class="ha-empty">尚未配置家居设备</div>';
-      return;
-    }
-
-    gridEl.innerHTML = ents.map(e => {
-      const ico = ICONS[e.icon_kind] || ICONS.switch;
-      const isBusy = busyIds.has(e.entity_id);
-      const cls = [
-        'ha-card',
-        e.controllable ? 'ctrl' : 'ro',
-        e.is_on ? 'on' : '',
-        e.domain === 'climate' ? 'climate' : '',
-        e.domain === 'scene' || e.domain === 'script' ? 'scene' : '',
-        e.unavailable ? 'unavail' : '',
-        isBusy ? 'busy' : '',
-      ].filter(Boolean).join(' ');
-      const sub = e.extra && e.domain !== 'sensor' ? `${e.state_text} · ${e.extra}` : (e.state_text || e.state);
-      let climBar = '';
-      if (e.domain === 'climate' && e.is_on && e.attributes && e.attributes.temperature != null) {
-        const curT = Number(e.attributes.temperature);
-        if (Number.isFinite(curT)) {
-          climBar = `<div class="ha-clim-row">` +
-            `<button type="button" class="ha-step-btn" data-ha-step="-1" data-ha-id="${esc(e.entity_id)}" data-ha-temp="${curT}" aria-label="降低温度">−</button>` +
-            `<span class="ha-clim-val">${curT}°C</span>` +
-            `<button type="button" class="ha-step-btn" data-ha-step="1" data-ha-id="${esc(e.entity_id)}" data-ha-temp="${curT}" aria-label="升高温度">+</button>` +
-            `</div>`;
-        }
-      }
-      return `<div class="${cls}" data-ha-card="${esc(e.entity_id)}" data-ha-ctrl="${e.controllable ? '1' : '0'}" role="${e.controllable ? 'button' : 'group'}" tabindex="${e.controllable ? '0' : '-1'}">` +
-        `<div class="ha-card-top"><span class="ha-ico-wrap">${ico}</span><span class="ha-dot"></span></div>` +
-        `<div><div class="ha-name">${esc(e.name)}</div><div class="ha-st">${esc(sub)}</div></div>` +
-        climBar +
-        `</div>`;
-    }).join('');
+    empty.hidden = items.length > 0;
+    empty.textContent = rows.length ? '目前没有开启的设备' : activeRead ? '正在读取设备状态…' : '暂时无法连接，请稍后刷新';
   }
-
-  async function fetchStatus(force) {
-    if (!pluginEnabled || inflight) return;
-    if (!force && (document.hidden || document.body.classList.contains('paused'))) return;
-    inflight = true;
+  let lastGrid = '';
+  function cancelRead() {
+    const prev = activeRead;
+    activeRead = null;
+    prev?.abort();
+    refresh.disabled = false;
+  }
+  function close() {
+    if (!opened()) return;
+    cancelRead();
+    ++revision;
+    page.hidden = true;
+    page.classList.remove('show');
+    syncOverlayOpenCls();
+    clearTimeout(messageTimer);
+    notice.hidden = true;
+    grid.replaceChildren();
+    lastGrid = '';
+    rows = [];
+    online = cached = false;
+    if (trigger?.isConnected && awake()) trigger.focus({preventScroll:true});
+    trigger = null;
+  }
+  function setReady(value) {
+    if (ready === value) return;
+    ready = value;
+    if (!ready) close();
+    renderDock();
+    refreshHomeThemes();
+  }
+  function apply(data) {
+    if (data.enabled === false || !data.configured ||
+        (data.connected && Array.isArray(data.entities) && !data.entities.length)) {
+      setReady(false);
+      return;
+    }
+    if (!Array.isArray(data.entities)) return;
+    rows = data.entities;
+    online = !!data.connected;
+    cached = !!data.stale && rows.length > 0;
+  }
+  async function read(force = false) {
+    if (!enabled || !awake() || activeRead) return;
+    const full = opened();
+    if (full && busy.size) { refreshPending = true; return; }
+    const controller = activeRead = new AbortController();
+    const timer = setTimeout(() => controller.abort(), full ? 30000 : 5000);
     try {
-      const r = await fetch(`/api/home/ha/status${force ? '?force=1' : ''}`, { cache: 'no-store' });
-      const j = await r.json();
-      if (j && j.ok) {
-        if (j.enabled === false) {
-          pluginEnabled = false;
-          state = { configured: false, connected: false, stale: false, error: '', entities: [] };
-          stopPoll();
-        } else {
-          state = {
-            configured: !!j.configured,
-            connected: !!j.connected,
-            stale: !!j.stale,
-            error: String(j.error || ''),
-            entities: Array.isArray(j.entities) ? j.entities : [],
-          };
-        }
-        render();
-      }
+      if (full) { refresh.disabled = true; render(); }
+      const tail = full ? (force ? '?force=1' : '') : '?summary=1';
+      const r = await fetch('/api/home/ha/status' + tail, {cache:'no-store', signal:controller.signal});
+      const result = await r.json();
+      if (activeRead !== controller || !enabled) return;
+      if (!r.ok || !result?.ok) throw new Error();
+      if (full) apply(result);
+      else setReady(result.enabled === true && result.configured === true);
     } catch (_) {
-      // keep previous state silently
+      if (activeRead !== controller) return;
+      if (full) { online = false; cached = rows.length > 0; }
+      else setReady(false);
     } finally {
-      inflight = false;
+      clearTimeout(timer);
+      if (controller === activeRead) {
+        activeRead = null;
+        refresh.disabled = false;
+        if (full) render();
+      }
     }
   }
-
-  async function sendControl(entityId, body) {
-    if (busyIds.has(entityId)) return;
-    busyIds.add(entityId);
+  function open() {
+    if (!available() || !dockTiles.has('home_assistant') || opened() || !awake()) return;
+    cancelRead();
+    ++revision;
+    filter = '全部';
+    trigger = document.activeElement;
+    page.hidden = false;
+    page.classList.add('show');
+    syncOverlayOpenCls();
+    body.scrollTop = filters.scrollLeft = 0;
+    back.focus({preventScroll:true});
+    read(true);
+  }
+  async function command(e, op) {
+    const id = e.entity_id;
+    if (!available() || !opened() || !online || !e.controllable || e.unavailable || busy.has(id)) return;
+    let action = 'toggle', temperature;
+    if (op !== 'main') {
+      if (e.domain !== 'climate' || !isOn(e)) return;
+      action = 'set_temperature';
+      temperature = Number(e.attributes?.temperature) + Number(op);
+      if (!Number.isFinite(temperature) || temperature < 16 || temperature > 32) return;
+    } else if (e.domain === 'cover' && ['opening','closing'].includes(e.state)) {
+      action = 'stop';
+    } else if (e.domain === 'button') action = 'press';
+    else if (momentary(e)) action = 'turn_on';
+    else if (e.domain === 'water_heater') action = e.is_on ? 'turn_off' : 'turn_on';
+    cancelRead();
+    if (busy.size) refreshPending = true;
+    busy.add(id);
+    const gen = epoch, view = revision;
     render();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 35000);
     try {
       const r = await fetch('/api/home/ha/call', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entity_id: entityId, ...body }),
+        method: 'POST', headers: {'Content-Type':'application/json'}, signal:controller.signal,
+        body: JSON.stringify({entity_id:id, action, temperature}),
       });
-      const j = await r.json();
-      if (j && j.ok) {
-        if (j.status && Array.isArray(j.status.entities)) {
-          state = {
-            configured: !!j.status.configured,
-            connected: !!j.status.connected,
-            stale: !!j.status.stale,
-            error: String(j.status.error || ''),
-            entities: j.status.entities,
-          };
-        }
-        if (j.message) showToast(j.message);
-      } else {
-        showToast((j && j.error) || '家居控制失败');
+      const result = await r.json();
+      if (gen !== epoch || view !== revision) return;
+      if (!r.ok || !result?.ok) throw new Error(result?.error || '控制失败，请刷新后重试');
+      if (result.status && !refreshPending) apply(result.status);
+      else if (result.entity) rows = rows.map(row => row.entity_id === id ? result.entity : row);
+      if (result.message && opened()) message(result.message);
+    } catch (err) {
+      if (gen === epoch && view === revision) {
+        message(err.name === 'AbortError' ? '操作超时，正在核对状态' : err.message || '操作失败');
+        refreshPending = true;
       }
-    } catch (_) {
-      showToast('家居控制请求失败');
     } finally {
-      busyIds.delete(entityId);
-      render();
+      clearTimeout(timer);
+      if (gen === epoch) {
+        busy.delete(id);
+        if (revision !== view) refreshPending = true;
+        render();
+        if (!busy.size && refreshPending) {
+          refreshPending = false;
+          if (opened()) read(true);
+        }
+      }
     }
   }
-
-  function startPoll() {
-    if (pollTimer) return;
-    pollTimer = setInterval(() => fetchStatus(false), POLL_MS);
+  function syncFlag(next) {
+    if (enabled === next) return;
+    enabled = next;
+    ++epoch;
+    cancelRead();
+    busy.clear();
+    refreshPending = false;
+    clearInterval(polling);
+    if (enabled) {
+      read();
+      polling = setInterval(() => read(), 20000);
+    } else setReady(false);
   }
-
-  function stopPoll() {
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-  }
-
-  function syncPluginFlag(enabled) {
-    const next = enabled === true;
-    if (next === pluginEnabled) return;
-    pluginEnabled = next;
-    if (pluginEnabled) {
-      startPoll();
-      fetchStatus(true);
-    } else {
-      stopPoll();
-      state = { configured: false, connected: false, stale: false, error: '', entities: [] };
-      render();
-    }
-  }
-
-  fab.addEventListener('click', () => setOpen(true));
-  backdrop.addEventListener('click', () => setOpen(false));
-  drawer.querySelector('#haCloseBtn').addEventListener('click', () => setOpen(false));
-  drawer.querySelector('#haRefreshBtn').addEventListener('click', () => fetchStatus(true));
-
-  gridEl.addEventListener('click', e => {
-    const stepBtn = e.target.closest('[data-ha-step]');
-    if (stepBtn) {
-      e.stopPropagation();
-      const id = stepBtn.dataset.haId;
-      const cur = Number(stepBtn.dataset.haTemp);
-      const delta = Number(stepBtn.dataset.haStep);
-      const nextT = Math.max(16, Math.min(32, cur + delta));
-      sendControl(id, { action: 'set_temperature', temperature: nextT });
-      return;
-    }
-    const card = e.target.closest('[data-ha-card]');
-    if (!card || card.dataset.haCtrl !== '1') return;
-    sendControl(card.dataset.haCard, { action: 'toggle' });
+  grid.addEventListener('click', event => {
+    const b = event.target.closest('button[data-command]');
+    if (!b || b.disabled) return;
+    const e = rows.find(row => row.entity_id === b.closest('[data-unit]').dataset.unit);
+    if (e) command(e, b.dataset.command);
   });
-
-  window.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && open) setOpen(false);
+  filters.addEventListener('click', event => {
+    const button = event.target.closest('button[data-filter]');
+    if (!button) return;
+    filter = button.dataset.filter;
+    body.scrollTop = 0;
+    render();
+    filters.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
   });
-
-  window.addEventListener('ts:plugins', e => {
-    const flags = e && e.detail;
-    if (flags && typeof flags === 'object') {
-      syncPluginFlag(flags.home_assistant === true);
+  back.onclick = close;
+  refresh.onclick = () => read(true);
+  window.addEventListener('keydown', event => {
+    if (!opened()) return;
+    if (['Escape','Backspace','BrowserBack'].includes(event.key)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close();
+    } else if (event.key === 'Tab') {
+      const buttons = page.querySelectorAll('button:not(:disabled)');
+      const last = buttons[buttons.length-1];
+      if (!page.contains(event.target) || (event.shiftKey ? event.target === back : event.target === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : back).focus();
+      }
     }
-  });
-  if (window.__tsPluginFlags && typeof window.__tsPluginFlags === 'object') {
-    syncPluginFlag(window.__tsPluginFlags.home_assistant === true);
+  }, true);
+  let wasAwake = awake();
+  function visibility() {
+    const now = awake();
+    const changed = now !== wasAwake;
+    wasAwake = now;
+    if (!now || document.body.classList.contains('ringing')) close();
+    if (!now) cancelRead();
+    else if (changed) read();
   }
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && open) setOpen(false);
-    else if (!document.hidden && pluginEnabled) fetchStatus(false);
-  });
-
-  if (typeof MutationObserver === 'function') {
-    new MutationObserver(() => {
-      if (open && document.body.classList.contains('paused')) setOpen(false);
-    }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-  }
-
-  window.__tsHaPanel = { open: () => setOpen(true), close: () => setOpen(false), refresh: () => fetchStatus(true) };
+  document.addEventListener('visibilitychange', visibility);
+  new MutationObserver(visibility).observe(document.body, {attributes:true, attributeFilter:['class']});
+  window.__tsHaPanel = { available, open, close, refresh: () => read(true) };
+  window.addEventListener('ts:plugins', event => syncFlag(event.detail?.home_assistant === true));
+  syncFlag(window.__tsPluginFlags?.home_assistant === true);
 })();

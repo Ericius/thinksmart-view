@@ -330,7 +330,9 @@ class Store(unittest.TestCase):
         for o, sel in (('land', '(?<!#dock)#dock'), ('port', '#dock#dock')):
             m = re.search(sel + r' \{ --x: (\d+)px; --y: (\d+)px; width: (\d+)px; height: (\d+)px; padding: 0 (\d+)px;', css)
             self.assertEqual(self.dock[o], [int(x) for x in m.groups()], o)
-        self.assertEqual(sorted(self.order), sorted(s['id'] for s in themes._SHARED_DOCK_SLOTS), '每个图标都有截图')
+        self.assertIn("home_assistant: 'house'", self.html)
+        self.assertIn('ts-vs-gen', self.html)
+        self.assertEqual(sorted([*self.order, 'home_assistant']), sorted(s['id'] for s in themes._SHARED_DOCK_SLOTS))
 
     def test_pictures_fit_the_geometry(self):
         rows = -(-len(self.order) // self.cols[0]), -(-len(self.order) // self.cols[1])

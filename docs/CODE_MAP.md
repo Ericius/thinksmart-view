@@ -35,7 +35,7 @@
 | `thinksmart_ota.py` | 48 KB | GitHub Release 在线更新与回滚 |
 | `thinksmart_wakeword.py` | 15 KB | 自定义语音唤醒词预览与模型热更新 |
 | `thinksmart_tz.py` | 26 KB | 实时时区读取与跨时区统一辅助（严禁硬编码上海时区） |
-| `thinksmart_fnmusic.py` / `thinksmart_smb_music.py` / `thinksmart_subsonic.py` | 56–92 KB | 飞牛音乐、SMB 共享曲库、OpenSubsonic/Navidrome 曲库 |
+| `thinksmart_fnmusic.py` / `thinksmart_smb_music.py` / `thinksmart_subsonic.py` / `thinksmart_netease.py` | 20–92 KB | 飞牛音乐、SMB 共享曲库、OpenSubsonic/Navidrome、网易云音乐（原生直连免新依赖） |
 | `thinksmart_study_local.py` / `thinksmart_study_worker.py` | 15 / 38 KB | ARM64 本地学习视觉推理封装与独立子进程 worker |
 | `thinksmart_muse_ops.py` | 174 KB | Muse 运维权限（SSH 密钥/主机白名单、局域网 HTTP 白名单、审计日志） |
 | `thinksmart_muse_policy.py` / `family.py` / `inbox.py` / `library.py` / `rooms.py` / `storage.py` | 18–40 KB | Muse 权限策略、家庭成员、收件箱、知识库、语音房间与存储 |
@@ -56,7 +56,8 @@
 | `study_tools.js` + `study_tools.css` | 224 / 77 KB | 学习工具箱（词典/音标/课程表/汇率/世界时钟/潮汐）前端 |
 | `market.html` | 100 KB | 独立全屏金融行情页面（含经典/光谱/窗景三套主题配色） |
 | `muse-family.js` + `muse-room.js` | 28 / 8 KB | Muse 家庭成员卡片与实时语音通话房间 |
-| `ha_panel.js` + `ha_panel.css`（及 `admin/web/ha_admin.js`） | 12 / 6 / 13 KB | Home Assistant 大屏右侧极简快捷抽屉与后台一键发现配置面板（默认隐藏） |
+| `ha_panel.js` + `ha_panel.css`（及 `admin/web/ha_admin.js`） | 14 / 12 / 18 KB | Home Assistant 底栏入口、五主题独立面板与后台发现配置。未开启或未选择设备时隐藏入口，桌面仅读本机配置。 |
+| `qqmusic/web/netease_ui.js` + `admin/web/netease_admin.js` | 15 / 7 KB | 网易云音乐大屏独立音源页签（不改四套主题）与后台扫码登录配置卡片 |
 
 ### 2.3 语音客户端 & 服务端模块化目录
 - **`device/xiaozhi-client/thinksmart_client/`**：`app.py`（主流程）、`bridge.py`（大屏事件桥）、`web.py`（8090 壳服务）、`mcp.py` / `ha_mcp.py`（设备 MCP 与 Home Assistant 语音控家居）、`kws.py` / `wake_asr.py` / `wake_verify.py`（唤醒与校验）、`remote_ble.py` / `remote_mic.py`（小米/Chromecast 蓝牙语音遥控器）、`muse_hook_handlers.py` / `muse_api.py` / `muse_voice.py` / `muse_proactive.py`（Muse 能力与语音通话）、`alarms.py`（闹钟调度）。

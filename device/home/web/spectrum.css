@@ -451,6 +451,7 @@ html[data-home-theme='spectrum'] #wIcon * {
   grid-column: 1;
   gap: 32px;
 }
+#tsSpectrum .waveview.tall .desktools:has([data-act="ha"]:not([hidden])) { gap: 21px; }
 #tsSpectrum .waveview.tall .l-volume {
   grid-row: 2;
   grid-column: 1;

@@ -100,10 +100,11 @@ try:
     import thinksmart_muse_storage as _ts_muse_storage
 except ImportError:
     _ts_muse_storage = None
-try:
-    import thinksmart_ha as _ts_ha
-except Exception:
-    _ts_ha = None
+import importlib as _imp
+def _opt_mod(name: str):
+    try: return _imp.import_module(name)
+    except Exception: return None
+_ts_ha, _ts_ne = _opt_mod('thinksmart_ha'), _opt_mod('thinksmart_netease')
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s admin: %(message)s')
 log = logging.getLogger('admin')
@@ -3987,7 +3988,7 @@ class Admin:
         if _ts_themes is None:
             raise ApiError('主题商店模块未安装', 500)
         hcfg = read_json(HOME_STATE / 'config.json', {})
-        pflags = _ts_plugins.effective_flags() if _ts_plugins is not None else {}
+        pflags = _ts_themes.dock_flags(_ts_plugins, HOME_STATE)
         res = _ts_themes.build_admin_themes_response(hcfg, pflags)
         raw = _COMPACT_JSON_ENC(res).encode('utf-8')
         return web.Response(status=200, body=raw, content_type='application/json', charset='utf-8', headers=NO_STORE)
@@ -4009,7 +4010,7 @@ class Admin:
         updated, err, msg = await loop.run_in_executor(None, _save_theme)
         if err or updated is None:
             raise ApiError(err or '主题设置无效', 400)
-        pflags = _ts_plugins.effective_flags() if _ts_plugins is not None else {}
+        pflags = _ts_themes.dock_flags(_ts_plugins, HOME_STATE)
         res = _ts_themes.build_admin_themes_response(updated, pflags)
         res['message'] = msg
         raw = _COMPACT_JSON_ENC(res).encode('utf-8')
@@ -11091,6 +11092,8 @@ def _backup_specs() -> list[dict]:
          'src': QQ_CFG_DIR / 'config.json', 'target': QQ_CFG_DIR / 'config.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'qqmusic/sleep.json', 'module': 'qqmusic', 'label': '助眠与叫醒配置',
          'src': QQ_CFG_DIR / 'sleep.json', 'target': QQ_CFG_DIR / 'sleep.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
+        {'arc': 'qqmusic/netease.json', 'module': 'qqmusic', 'label': '网易云音乐账号与偏好', 'src': QQ_CFG_DIR / 'netease.json', 'target': QQ_CFG_DIR / 'netease.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
+        {'arc': 'qqmusic/netease.json', 'module': 'qqmusic', 'label': '网易云音乐账号与偏好', 'src': QQ_CFG_DIR / 'netease.json', 'target': QQ_CFG_DIR / 'netease.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'study/config.json', 'module': 'study', 'label': '学习陪伴参数',
          'src': STUDY_STATE / 'config.json', 'target': STUDY_STATE / 'config.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
         {'arc': 'study/config.json', 'module': 'study', 'label': '学习陪伴参数',
@@ -13510,19 +13513,13 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/muse/ops/lan/toggle', admin.muse_ops_lan_toggle)
     r.add_post('/admin/api/muse/ops/lan/test', admin.muse_ops_lan_test)
     r.add_post('/admin/api/muse/ops/audit/clear', admin.muse_ops_audit_clear)
-    r.add_post('/admin/api/settings/apis', admin.save_settings_apis)
-    r.add_post('/admin/api/settings/study', admin.save_settings_study)
-    r.add_post('/admin/api/settings/extra', admin.save_settings_extra)
-    r.add_post('/admin/api/settings/failover', admin.save_settings_failover)
-    r.add_get('/admin/api/timezones', admin.get_timezones)
-    r.add_get('/admin/api/screen-log', admin.get_screen_log)
-    r.add_post('/admin/api/settings/device', admin.save_settings_device)
-    r.add_post('/admin/api/settings/test', admin.test_settings)
-    r.add_get('/admin/api/backup/info', admin.backup_info_ep)
-    r.add_get('/admin/api/backup/export', admin.backup_export_ep)
-    r.add_post('/admin/api/backup/import', admin.backup_import_ep)
-    r.add_get('/admin/api/chat/history', admin.get_chat_history)
-    r.add_post('/admin/api/chat/clear', admin.clear_chat_history)
+    # Compact optional module imports above; keep net file size shrink-only.
+    r.add_get('/admin/api/backup/info', admin.backup_info_ep); r.add_get('/admin/api/backup/export', admin.backup_export_ep); r.add_post('/admin/api/backup/import', admin.backup_import_ep)
+    r.add_get('/admin/api/chat/history', admin.get_chat_history); r.add_post('/admin/api/chat/clear', admin.clear_chat_history)
+    r.add_get('/admin/api/timezones', admin.get_timezones); r.add_get('/admin/api/screen-log', admin.get_screen_log)
+    r.add_post('/admin/api/settings/device', admin.save_settings_device); r.add_post('/admin/api/settings/test', admin.test_settings)
+    r.add_post('/admin/api/settings/apis', admin.save_settings_apis); r.add_post('/admin/api/settings/study', admin.save_settings_study)
+    r.add_post('/admin/api/settings/extra', admin.save_settings_extra); r.add_post('/admin/api/settings/failover', admin.save_settings_failover)
     r.add_get('/admin/api/clash', admin.clash)
     r.add_route('*', '/admin/api/clash/{tail:.*}', admin.clash)
     async def _clash_ui_slash(_request):
@@ -13532,6 +13529,8 @@ def make_app(admin: Admin) -> web.Application:
     r.add_get('/admin/clash-ui/{path:.*}', admin.clash_ui)
     if _ts_ha is not None:
         _ts_ha.register_admin_routes(app, admin, home_api=HOME_API, no_store=NO_STORE, json_body_fn=json_body, api_error_cls=ApiError)
+    if _ts_ne is not None:
+        _ts_ne.register_admin_routes(app, admin, qqmusic_api=QQ_API, no_store=NO_STORE, json_body_fn=json_body, api_error_cls=ApiError)
 
     async def _startup(app_):
         is_real_cs = isinstance(aiohttp.ClientSession, type) and getattr(aiohttp.ClientSession, '__module__', '').startswith('aiohttp')

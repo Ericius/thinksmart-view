@@ -476,6 +476,7 @@ document.currentScript.mountHomePart = function (part) {
   }
 
   const icons = {
+    house: 'M3 10l9-8 9 8v11H3z M10 21v-7h4v7',
     back: 'M15 4l-8 8 8 8',
     down: 'M5 9l7 7 7-7',
     next: 'M6 5l10 7-10 7z M19 5v14',
@@ -543,7 +544,7 @@ document.currentScript.mountHomePart = function (part) {
     <input data-own-scrub type="range" min="0" max="1" step="1" value="0" aria-label="歌曲进度"></div><time></time>
   </div>
   <div class="transport">
-   <div class="desktools">${button('fav', 'heart', '收藏', '', 32)}${button('library', 'music', '音乐', '', 33)}${button('queue', 'list', '播放队列') + button('adjust', 'adjust', '声音与光效')}</div>
+   <div class="desktools">${button('fav', 'heart', '收藏', '', 32)}${button('library', 'music', '音乐', '', 33)}${button('queue', 'list', '播放队列') + button('adjust', 'adjust', '声音与光效')}<button class="ic" data-act="ha" aria-label="智能家居" hidden>${icon('house')}</button></div>
    <div class="playgroup">${button('prev', 'prev', '上一首', '', 41)}${button('play', 'play', '播放', 'l-main', 43)}${button('next', 'next', '下一首', '', 41)}</div>
    ${volumeMarkup()}
    <button class="sp-mini" data-act="home"><b></b><span></span></button>
@@ -573,7 +574,7 @@ document.currentScript.mountHomePart = function (part) {
  <div class="sp-volume-pop" hidden></div>
 </div>`;
 
-  const pages = ['cpage', 'musePage', 'photoFramePage', 'marketPage', 'wpage', 'tpage', 'toolPage', 'modal'];
+  const pages = ['cpage', 'musePage', 'photoFramePage', 'marketPage', 'wpage', 'tpage', 'toolPage', 'haPage', 'modal'];
   const shown = id => $(id)?.classList.contains('show');
   const present = () =>
     active &&
@@ -1234,6 +1235,7 @@ document.currentScript.mountHomePart = function (part) {
       photos: 1,
       focus: 1,
       messages: 2,
+      home_assistant: 2,
       xiaozhi: 2,
       muse: 2,
       tools: 2,
@@ -1283,6 +1285,7 @@ document.currentScript.mountHomePart = function (part) {
         .filter(a => a?.kind === 'alarm' && a.at > Date.now() / 1000)
         .sort((a, b) => a.at - b.at)[0];
     hide(by('alarm'), !alarm);
+    hide(by('ha'), !dockTiles.has('home_assistant'));
     if (alarm) write('[data-act=alarm] span', upWhen(alarm.at));
     const unread = Number(st?.messages?.unread) || 0;
     write('.sp-messages span', unread ? unread + ' 条留言' : '留言');
@@ -1502,6 +1505,7 @@ document.currentScript.mountHomePart = function (part) {
     const b = e.target.closest('button[data-act]');
     if (!b || !present()) return;
     const a = b.dataset.act;
+    if (a === 'ha') { window.__tsHaPanel?.open(); return; }
     if (a === 'app') {
       const app = apps[Number(b.dataset.index)];
       if (app) runApp(app);

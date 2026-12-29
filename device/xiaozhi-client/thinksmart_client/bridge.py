@@ -546,7 +546,7 @@ def _norm_ambient_arg(raw, default: str = '', allow_recipes: bool = True) -> str
 MUSIC_TOOLS = [
     {
         'name': 'self.music.play',
-        'description': '播放 QQ 音乐、广播电台（中国之声/音乐之声/天津相声广播/呼市交通广播/香港电台等）、少儿故事英语、相声评书、U 盘曲库，或开启/退出睡前睡眠模式(sleep / stop_sleep)及助眠音定时。',
+        'description': '播放 QQ 音乐、网易云音乐（每日推荐/私人FM/我喜欢/歌单/搜歌）、广播电台、少儿故事英语、相声评书、U 盘/NAS 曲库，或开启/退出睡前睡眠模式(sleep / stop_sleep)及助眠音定时。',
         'inputSchema': {
             'type': 'object',
             'properties': {

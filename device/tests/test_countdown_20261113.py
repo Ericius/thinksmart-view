@@ -391,7 +391,8 @@ class TestStaticAndBridgeInvariants(unittest.TestCase):
         self.assertIn('self.home.countdown', sc_mod._MY_TOOLS)
 
         apps = json.loads(_asset('/usr/local/share/thinksmart-home/apps.json', 'home/web/apps.json').read_text('utf-8'))['apps']
-        self.assertEqual(len(apps), 13)      # 12-23 多了「金融行情」
+        self.assertEqual(len(apps), 14)
+        self.assertIn('home_assistant', {a['id'] for a in apps})
         self.assertIn('photos', {a['id'] for a in apps})
         self.assertNotIn('countdown', {a['id'] for a in apps})
 

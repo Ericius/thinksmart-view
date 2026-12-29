@@ -404,12 +404,17 @@ class PluginCenterTests(unittest.TestCase):
             ast.parse(p.read_text(encoding='utf-8'), filename=str(p))
 
         apps = json.loads(_resolve('/usr/local/share/thinksmart-home/apps.json', 'home/web/apps.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(apps['apps']), 13)
+        self.assertEqual(len(apps['apps']), 14)
+        self.assertIn('home_assistant', {a['id'] for a in apps['apps']})
 
-        v2_html = _resolve('/opt/thinksmart/client/current/web/v2/index.html', 'xiaozhi-client/web/v2/index.html').read_text(encoding='utf-8')
+        v2_html = _resolve('/opt/thinksmart/client/current/web/v2/settings.html', 'xiaozhi-client/web/v2/settings.html').read_text(encoding='utf-8')
         expected_secs = ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'plugins', 'sys']
         self.assertEqual(re.findall(r'<button data-sec="(\w+)"', v2_html), expected_secs)
-        self.assertEqual(re.findall(r'<section class="sec(?: on)?" data-sec="(\w+)"', v2_html), expected_secs)
+        # Chat is mounted on the main screen. Settings keep its navigation button.
+        base = _resolve('/opt/thinksmart/client/current/web/v2/index.html', 'xiaozhi-client/web/v2/index.html')
+        self.assertIn('<section class="sec" id="chatSection" data-sec="chat">', base.read_text(encoding='utf-8'))
+        self.assertEqual(re.findall(r'<section class="sec(?: on)?" data-sec="(\w+)"', v2_html),
+                         [s for s in expected_secs if s != 'chat'])
         plg_sec = v2_html[v2_html.index('<section class="sec" data-sec="plugins">'):v2_html.index('<section class="sec" data-sec="sys">')]
         sys_sec = v2_html[v2_html.index('<section class="sec" data-sec="sys">'):]
         self.assertIn('id="pluginsBox"', plg_sec)

@@ -79,7 +79,7 @@ class UnifiedDockOrderTests(unittest.TestCase):
 
     def test_03_single_dock_shared_across_all_themes_and_theme_switches(self):
         t = self.t
-        custom_order = ['muse', 'xiaozhi', 'photos', 'music', 'focus', 'tools', 'messages', 'server', 'market', 'tutor', 'settings']
+        custom_order = ['muse', 'xiaozhi', 'photos', 'music', 'focus', 'tools', 'messages', 'home_assistant', 'server', 'market', 'tutor', 'settings']
         cfg = {'city': '广州', 'active_theme': 'vista', 'themes': {'gallery': {'backdrop': 'weather'}}}
 
         # 在非当前主题（gallery）里改底栏顺序与隐藏开关 -> 所有 5 个主题立即同步生效
@@ -133,11 +133,13 @@ class UnifiedDockOrderTests(unittest.TestCase):
             },
         }
         st = t.extract_theme_store_state(legacy_8)
+        expected = list(legacy_8['themes']['vista']['dock_order'])
+        expected.insert(expected.index('server'), 'home_assistant')
         self.assertEqual(st['dock_order'][-1], 'settings')
-        self.assertEqual(st['dock_order'], legacy_8['themes']['vista']['dock_order'])
+        self.assertEqual(st['dock_order'], expected)
         self.assertEqual(st['dock_hidden'], ['xiaozhi', 'music'])
         for tid in t.list_theme_ids():
-            self.assertEqual(st['themes'][tid]['dock_order'], legacy_8['themes']['vista']['dock_order'])
+            self.assertEqual(st['themes'][tid]['dock_order'], expected)
             self.assertEqual(st['themes'][tid]['dock_hidden'], ['xiaozhi', 'music'])
         self.assertEqual(st['themes']['gallery']['backdrop'], 'weather')
 
@@ -204,7 +206,7 @@ class UnifiedDockAdminApiTests(unittest.IsolatedAsyncioTestCase):
                 app = adm.make_app(adm.Admin())
                 hdr = {'X-TS-Peer': '127.0.0.1', 'X-TS-Admin': '1'}
                 async with TestClient(TestServer(app)) as cl:
-                    custom = ['photos', 'music', 'xiaozhi', 'muse', 'focus', 'tools', 'messages', 'server', 'market', 'tutor', 'settings']
+                    custom = ['photos', 'music', 'xiaozhi', 'muse', 'focus', 'tools', 'messages', 'home_assistant', 'server', 'market', 'tutor', 'settings']
                     r = await cl.post('/admin/api/themes', json={
                         'theme_id': 'classic',
                         'dock_order': custom,

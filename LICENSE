@@ -8,10 +8,12 @@ ThinkSmart View Unified System Repository
   their original MIT copyright and permission notices are preserved in
   `device/xiaozhi-client/LICENSE` and `device/xiaozhi-hub/LICENSE`.
 - `device/vendor/lunar_python/` retains its original MIT license.
-- Wi-Fi regdom, ath10k_sdio watchdog, SSH IPQoS/quiet-console hardening, and Home Assistant
-  quick-control engine (`device/configs/etc/modprobe.d/99-thinksmart-regdom.conf`,
+- Wi-Fi regdom, ath10k_sdio watchdog, SSH IPQoS/quiet-console hardening, Home Assistant
+  quick-control engine, and NetEase Cloud Music source flow
+  (`device/configs/etc/modprobe.d/99-thinksmart-regdom.conf`,
   `device/configs/etc/ssh/sshd_config.d/99-thinksmart-ipqos.conf`,
   `device/configs/etc/sysctl.d/99-thinksmart-quiet-console.conf`,
-  `device/system/sbin/thinksmart-wifi-watchdog`, `device/system/bin/thinksmart_ha.py`) adapt ideas
-  from ThinkSmart HomeView (`https://github.com/eskimokk/thinksmart-homeview`, MIT License,
+  `device/system/sbin/thinksmart-wifi-watchdog`, `device/system/bin/thinksmart_ha.py`,
+  `device/system/bin/thinksmart_netease.py`) adapt ideas from ThinkSmart HomeView
+  (`https://github.com/eskimokk/thinksmart-homeview`, MIT License,
   Copyright (c) 2026 ThinkSmart HomeView Contributors).

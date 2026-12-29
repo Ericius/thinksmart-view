@@ -1,57 +1,15 @@
 #!/usr/bin/env python3
-"""Standalone QQ Music Touchscreen & Voice Service for Lenovo ThinkSmart View.
-
-Completely independent of /opt/thinksmart/client/ so XiaoZhi OTA updates (thinksmart-update)
-never overwrite or conflict with this service.
-
-Features:
-- Serves the 1280x800 Touchscreen QQ Music Car/Pad UI on http://0.0.0.0:8091/
-- QQ Music Official Search, Toplists (热歌榜/飙升榜/新歌榜/流行指数榜/港台/内地/欧美),
-  HD Album Art, and LRC Synchronized Lyrics
-- Direct on-device QQ QR Code Login (手机QQ / QQ音乐App 扫码登录) + QQ号歌单一键同步
-- USB Flash Drive (/mnt/usb) & Local Music support
-- 48 kHz float32 stereo decoding fed through the non-invasive AEC Unix socket bridge
-  (/run/user/1000/qqmusic-aec.sock) so "小麦小麦" wake word echo cancellation works
-  seamlessly while music is playing (with automatic PipeWire pacat fallback)
-- Watches XiaoZhi's SSE stream (http://127.0.0.1:8090/events) externally to auto-duck
-  music during voice conversations and auto-end the 8s follow-up window when starting music.
-"""
+"""Standalone Music Touchscreen & Voice Service (:8091) for ThinkSmart View (QQ / NetEase / Local / NAS / Radio).
+See docs/CODE_MAP.md for the full route & module index."""
 from __future__ import annotations
-import asyncio
-import base64
-import concurrent.futures
-import contextlib
-import gzip
-import html
-import http.client as _http_client
-import http.cookiejar
-import io
-import ipaddress
-import json
-import logging
-import math
-import os
-import queue
-import random
-import re
-import secrets
-import select
-import shutil
-import signal
-import socket
-import ssl
-import stat
-import subprocess
-import threading
+import asyncio, base64, concurrent.futures, contextlib, gzip, html
+import http.client as _http_client, http.cookiejar, io, ipaddress, json, logging, math, os
+import queue, random, re, secrets, select, shutil, signal, socket, ssl, stat, subprocess, threading
 try:
     threading.stack_size(1048576)
 except (RuntimeError, ValueError):
     pass
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
-import zlib
+import time, urllib.error, urllib.parse, urllib.request, zlib
 from pathlib import Path
 import sys as _ts_sys
 
@@ -66,6 +24,10 @@ try:
     import thinksmart_plugins as _ts_plugins
 except Exception:
     _ts_plugins = None
+try:
+    import thinksmart_netease as _ts_ne
+except Exception:
+    _ts_ne = None
 
 
 def _plg_on(pid: str) -> bool:
@@ -5968,8 +5930,8 @@ class QQMusicEngine:
             'vip': bool(t.get('vip')),
             'is_local': bool(t.get('is_local')),
             'is_live': bool(t.get('is_live')),
-            'is_subsonic': bool(t.get('is_subsonic')),
-            'subsonic_id': str(t.get('subsonic_id') or ''),
+            'is_subsonic': bool(t.get('is_subsonic')), 'subsonic_id': str(t.get('subsonic_id') or ''),
+            'is_netease': bool(t.get('is_netease')), 'netease_id': str(t.get('netease_id') or ''),
             **({'nas_source': _track_nas_source(t)} if t.get('is_subsonic') else {}),
             **({'is_cue': True} if t.get('is_cue') else {}),
             **({'album_id': str(t.get('album_id') or '')[:64]} if t.get('album_id') else {}),
@@ -6334,8 +6296,8 @@ class QQMusicEngine:
                             'url': x.get('url') if x.get('is_local') else None,
                             'is_local': bool(x.get('is_local')),
                             'is_live': bool(x.get('is_live')),
-                            'is_subsonic': bool(x.get('is_subsonic')),
-                            'subsonic_id': str(x.get('subsonic_id') or ''),
+                            'is_subsonic': bool(x.get('is_subsonic')), 'subsonic_id': str(x.get('subsonic_id') or ''),
+                            'is_netease': bool(x.get('is_netease')), 'netease_id': str(x.get('netease_id') or ''),
                             **({'nas_source': _track_nas_source(x)} if x.get('is_subsonic') else {}),
                             **({'is_cue': True} if x.get('is_cue') else {}),
                             **({'album_id': str(x.get('album_id') or '')[:64]} if x.get('album_id') else {}),
@@ -9210,6 +9172,13 @@ class QQMusicEngine:
             )
             or any(k in raw_ql for k in ('局域网', '私有曲库'))
         )
+        hint_netease = (
+            src_norm in ('netease', '163', 'cloudmusic')
+            or any(k in raw_ql for k in ('网易云', '云音乐'))
+            or bool(re.search(r'(?<![a-z0-9])netease(?![a-z0-9])', raw_ql))
+        )
+        if hint_netease and _ts_ne is not None:
+            return _ts_ne.voice_play_query(self, raw_q, q)
         explicit_subsonic = hint_fnmusic or hint_smb or hint_sub or hint_generic_nas
         shuffled = '随机' in raw_q or '随便' in raw_q or 'random' in raw_ql
         if not explicit_song and not explicit_local and not explicit_subsonic:
@@ -10043,6 +10012,16 @@ class QQMusicEngine:
                 if changed:
                     self.save_session(defer=True)
             threading.Thread(target=_load_local_lrc, args=(track['url'], gen), daemon=True).start()
+        elif need_lrc and track.get('is_netease') and _ts_ne is not None:
+            def _load_ne_lrc(nid, g):
+                lrc = _ts_ne.get_lyrics(nid)
+                changed = False
+                with self._lock:
+                    if g == self._gen and lrc != self.lyrics:
+                        self.lyrics, self.lyrics_seq, changed = lrc, self.lyrics_seq + 1, True
+                if changed:
+                    self.save_session(defer=True)
+            threading.Thread(target=_load_ne_lrc, args=(track.get('netease_id') or track.get('mid') or '', gen), daemon=True).start()
         elif need_lrc and track.get('mid'):
             def _load_lrc(m, g):
                 lrc = qq_lyric(m)
@@ -10066,7 +10045,8 @@ class QQMusicEngine:
         # Refresh signed remote URL if missing or older than 1 hour (vkey expiry)
         elif not track.get('is_local') and track.get('url'):
             try:
-                url_expired = track.get('_url_ts') is None or time.monotonic() - float(track['_url_ts']) > 3600
+                max_age = 720 if track.get('is_netease') else 3600
+                url_expired = track.get('_url_ts') is None or time.monotonic() - float(track['_url_ts']) > max_age
             except (TypeError, ValueError):
                 url_expired = True
             if url_expired:
@@ -10222,11 +10202,15 @@ class QQMusicEngine:
                         self._starting_gen = -1
                     return
             why = ''
-            if track.get('mid'):
+            if track.get('is_netease') and _ts_ne is not None:
+                ne_vk, why = _ts_ne.resolve_track_url(track.get('netease_id') or track.get('mid') or '')
+                if ne_vk and ne_vk.get('url'):
+                    track.update(ne_vk)
+            elif track.get('mid'):
                 vk, why = _qq_checked(resolve_qq_vkey, track['mid'], track.get('media_mid', ''))
                 if vk and vk.get('url'):
                     track.update(vk)
-            if not track.get('url') and not track.get('radio_id'):
+            if not track.get('url') and not track.get('radio_id') and not track.get('is_netease'):
                 with self._lock:
                     if gen != self._gen or not self.playing or self.paused:
                         if self._starting_gen == gen:
@@ -10300,7 +10284,7 @@ class QQMusicEngine:
             if nxt_idx < 0:
                 return
             nxt = self.queue[nxt_idx]
-            if not isinstance(nxt, dict) or nxt.get('is_local') or nxt.get('is_live') or nxt.get('radio_id') or nxt.get('is_subsonic'):
+            if not isinstance(nxt, dict) or nxt.get('is_local') or nxt.get('is_live') or nxt.get('radio_id') or nxt.get('is_subsonic') or nxt.get('is_netease'):
                 return
             if nxt.get('url'):
                 try:
@@ -10780,6 +10764,8 @@ class QQMusicEngine:
                             '-reconnect_on_http_error', '5xx'])
             else:
                 cmd.extend(['-probesize', '131072', '-analyzeduration', '500000'])
+            if track.get('is_netease'):
+                cmd.extend(['-http_proxy', ''])
             cmd.extend([
                 '-rw_timeout', '15000000',
                 '-protocol_whitelist', 'http,https,tcp,tls,crypto',
@@ -11981,7 +11967,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: https://*.gtimg.cn http://*.gtimg.cn https://gtimg.cn "
         "https://*.qq.com http://*.qq.com https://qq.com https://*.qlogo.cn http://*.qlogo.cn "
-        "https://*.qpic.cn http://*.qpic.cn; connect-src 'self'; "
+        "https://*.qpic.cn http://*.qpic.cn https://*.music.126.net http://*.music.126.net https://*.126.net; connect-src 'self'; "
         "frame-ancestors 'self' http://127.0.0.1:8090 http://localhost:8090 "
         "http://127.0.0.1:8095 http://localhost:8095"
     )
@@ -12204,7 +12190,7 @@ def make_app(ctrl_pool=None) -> web.Application:
             await asyncio.get_running_loop().run_in_executor(ctrl_pool, engine.control, 'open_ui')
         return web.json_response(res)
 
-    _SAFE_COVER_RE = re.compile(r'^https?://(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)/', re.I)
+    _SAFE_COVER_RE = re.compile(r'^https?://(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn|music\.126\.net|126\.net)/', re.I)
     _SUB_COVER_RE = re.compile(r'^/api/music/subsonic/cover/[A-Za-z0-9_.:@%-]+(?:\?(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb))(?:&(?:size=\d{2,4}|source=(?:subsonic|fnmusic|smb)))?)?$')
     _LOCAL_COVER_RE = re.compile(r'^/api/music/local/cover/[0-9a-f]{16}$')
 
@@ -12265,16 +12251,20 @@ def make_app(ctrl_pool=None) -> web.Application:
                 'source': _s(item.get('source'), 64),
                 'quality': _s(item.get('quality'), 64),
                 'url': None,
-                'is_local': False,
-                'is_live': False,
-                'is_subsonic': False,
-                'subsonic_id': '',
+                'is_local': False, 'is_live': False, 'is_subsonic': False, 'subsonic_id': '',
+                'is_netease': False, 'netease_id': '',
                 'radio_id': rid if (st_r and st_r.get('kind') == 'channel') else '',
                 'desc': _s(item.get('desc'), 200) if (st_r and st_r.get('kind') == 'channel') else '',
                 **({'_ep_idx': item['_ep_idx']} if isinstance(item.get('_ep_idx'), int) and not isinstance(item.get('_ep_idx'), bool) and item['_ep_idx'] >= 0 else {}),
             }
             valid_sub = False
-            if item.get('is_subsonic'):
+            if item.get('is_netease') or tr['mid'].startswith('ne:'):
+                ne_id = _s(item.get('netease_id'), 32) or (tr['mid'][3:] if tr['mid'].startswith('ne:') else '')
+                if re.fullmatch(r'\d{1,20}', ne_id):
+                    tr.update({'is_netease': True, 'netease_id': ne_id, 'mid': f'ne:{ne_id}', 'source': '网易云音乐'})
+                else:
+                    continue
+            elif item.get('is_subsonic'):
                 sub_id = _s(item.get('subsonic_id'), 180)
                 if not sub_id:
                     for _mpref in ('sub:', 'fn:', 'smb:'):
@@ -13038,27 +13028,19 @@ def make_app(ctrl_pool=None) -> web.Application:
 
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
-    app.router.add_get('/', index)
-    app.router.add_get('/music', index)
-    app.router.add_get('/api/music/status', status)
+    for _m, _p, _h in (
+        ('GET', '/', index), ('GET', '/music', index), ('GET', '/api/music/status', status),
+        ('GET', '/api/music/login_health', login_health_ep), ('POST', '/api/music/play', play),
+        ('POST', '/api/music/play_tracks', play_tracks), ('POST', '/api/music/control', control),
+        ('POST', '/api/music/seek', seek), ('POST', '/api/music/volume', volume), ('POST', '/api/music/search', search),
+        ('GET', '/api/music/suggest', suggest), ('POST', '/api/music/voice_wake', voice_wake),
+        ('GET', '/api/music/toplist', toplist), ('GET', '/api/music/playlists', playlists),
+        ('POST', '/api/music/playlist/tracks', playlist_tracks), ('GET', '/api/music/fav', fav_api),
+        ('POST', '/api/music/fav', fav_api), ('POST', '/api/music/qr/create', qr_create),
+        ('POST', '/api/music/qr/check', qr_check), ('POST', '/api/music/bind', bind_uin),
+    ):
+        app.router.add_route(_m, _p, _h)
     app.router.add_get('/api/music/spectrum', spectrum, allow_head=False)
-    app.router.add_get('/api/music/login_health', login_health_ep)
-    app.router.add_post('/api/music/play', play)
-    app.router.add_post('/api/music/play_tracks', play_tracks)
-    app.router.add_post('/api/music/control', control)
-    app.router.add_post('/api/music/seek', seek)
-    app.router.add_post('/api/music/volume', volume)
-    app.router.add_post('/api/music/search', search)
-    app.router.add_get('/api/music/suggest', suggest)
-    app.router.add_post('/api/music/voice_wake', voice_wake)
-    app.router.add_get('/api/music/toplist', toplist)
-    app.router.add_get('/api/music/playlists', playlists)
-    app.router.add_post('/api/music/playlist/tracks', playlist_tracks)
-    app.router.add_get('/api/music/fav', fav_api)
-    app.router.add_post('/api/music/fav', fav_api)
-    app.router.add_post('/api/music/qr/create', qr_create)
-    app.router.add_post('/api/music/qr/check', qr_check)
-    app.router.add_post('/api/music/bind', bind_uin)
     app.router.add_post('/api/music/logout', logout)
     app.router.add_post('/api/music/quality', set_quality)
     app.router.add_get('/api/music/sleep', sleep_timer)
@@ -13295,11 +13277,6 @@ def make_app(ctrl_pool=None) -> web.Application:
                      'Content-Security-Policy': "default-src 'none'; sandbox"},
         )
 
-    app.router.add_post('/api/music/ambient', ambient_api)
-    app.router.add_get('/api/music/subsonic/config', subsonic_config_api)
-    app.router.add_post('/api/music/subsonic/config', subsonic_config_api)
-    app.router.add_post('/api/music/subsonic/test', subsonic_test_api)
-    app.router.add_get('/api/music/subsonic/albums', subsonic_albums_api)
     async def local_cover_api(req):
         tok = req.match_info.get('token', '')
         tr = req.transport
@@ -13313,15 +13290,18 @@ def make_app(ctrl_pool=None) -> web.Application:
             headers={'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff'},
         )
 
-    app.router.add_get('/api/music/subsonic/cover/{cover_id}', subsonic_cover_api)
-    app.router.add_get('/api/music/local/cover/{token}', local_cover_api)
-    app.router.add_get('/api/music/radio', radio_list_api)
-    app.router.add_get('/api/music/radio/emblem/{id}.svg', radio_emblem_api)
-    app.router.add_get('/api/music/radio/episodes', radio_episodes_api)
-    app.router.add_post('/api/music/radio/play', radio_play_api)
-    app.router.add_post('/api/music/radio/fav', radio_fav_api)
-    app.router.add_post('/api/music/radio/progress', radio_progress_api)
-    app.router.add_post('/api/music/radio/audio_mode', radio_audio_mode_api)
+    for _m, _p, _h in (
+        ('POST', '/api/music/ambient', ambient_api), ('GET', '/api/music/subsonic/config', subsonic_config_api),
+        ('POST', '/api/music/subsonic/config', subsonic_config_api), ('POST', '/api/music/subsonic/test', subsonic_test_api),
+        ('GET', '/api/music/subsonic/albums', subsonic_albums_api), ('GET', '/api/music/subsonic/cover/{cover_id}', subsonic_cover_api),
+        ('GET', '/api/music/local/cover/{token}', local_cover_api), ('GET', '/api/music/radio', radio_list_api),
+        ('GET', '/api/music/radio/emblem/{id}.svg', radio_emblem_api), ('GET', '/api/music/radio/episodes', radio_episodes_api),
+        ('POST', '/api/music/radio/play', radio_play_api), ('POST', '/api/music/radio/fav', radio_fav_api),
+        ('POST', '/api/music/radio/progress', radio_progress_api), ('POST', '/api/music/radio/audio_mode', radio_audio_mode_api),
+    ):
+        app.router.add_route(_m, _p, _h)
+    if _ts_ne is not None:
+        _ts_ne.register_music_routes(app, engine=engine, ctrl_pool=ctrl_pool, json_body_fn=_json_body)
     return app
 
 

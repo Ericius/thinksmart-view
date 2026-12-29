@@ -257,7 +257,7 @@
         <h2>Home Assistant 智能家居</h2>
         <span class="pill" id="haAdminPill"><i></i>读取中</span>
       </div>
-      <div class="note warn" id="haAdminOffNote" hidden>当前功能开关处于关闭状态。在上方打开「Home Assistant 智能家居」开关后，大屏右侧会出现极简快捷面板，也可以直接语音控制设备。</div>
+      <div class="note warn" id="haAdminOffNote" hidden>当前功能开关处于关闭状态。开启后，填写地址和令牌，选择设备并保存。桌面底栏会显示「智能家居」，也可以用小智语音控制。</div>
       <div class="ha-row">
         <div>
           <label class="ha-lbl" for="haUrlInp">Home Assistant 服务地址</label>
@@ -279,7 +279,7 @@
         <div class="ha-pick-list" id="haPickList"></div>
       </div>
       <div style="margin-top:14px">
-        <span class="ha-lbl">已选大屏快捷与语音控制设备（最多 32 个，可填中文别名方便语音呼叫）</span>
+        <span class="ha-lbl">已选底栏面板与语音控制设备（最多 32 个，可填中文别名方便语音呼叫）</span>
         <div class="ha-sel-list" id="haSelList"></div>
       </div>
       <details class="ha-raw">
