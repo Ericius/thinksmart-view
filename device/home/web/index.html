@@ -4033,7 +4033,7 @@ function airAdviceText(air) {   // 2026-11-18 Claude: effect + advice, each sent
   return out.join('');
 }
 function openWeatherPage(dayIdx = 0, city = '') {
-  closeMarket();
+  closeMarket(); window.__tsHaPanel?.close();
   if (!pluginOn('weather')) return toast('天气插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
@@ -4850,7 +4850,7 @@ function setToolTab(tab, fromTab = false) {
   }
 }
 function openToolPage(tab = 'calc') {
-  closeMarket();
+  closeMarket(); window.__tsHaPanel?.close();
   if (!enabledToolTabs().length) return toast('学习工具箱插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (wpOpen()) closeWeatherPage();
@@ -4894,7 +4894,7 @@ function closeMarket() {
 }
 function openMarket() {
   if (!pluginOn('market') || marketFrame) return;
-  if ($('modal').classList.contains('show')) closeModal();
+  if ($('modal').classList.contains('show')) closeModal(); window.__tsHaPanel?.close();
   if (wpOpen()) closeWeatherPage();
   if (cpOpen()) closeCountdownPage();
   if (tlOpen()) closeToolPage();
@@ -4923,7 +4923,7 @@ window.addEventListener('message', e => {
   if (e.data?.ts === 'touch') post({ts:'touch',on:!!e.data.on});
 });
 function runApp(a) {
-  closeMarket();
+  closeMarket(); window.__tsHaPanel?.close();
   if (wpOpen()) closeWeatherPage();
   if (cpOpen()) closeCountdownPage();
   if (tlOpen()) closeToolPage();
@@ -5024,7 +5024,7 @@ function render() {
   } else if (cdOpenSeq !== lastLocalCdOpenSeq) {      // 主页服务重启后从头数，编号会变小，也算新的
     lastLocalCdOpenSeq = cdOpenSeq;
     if (st && st.countdowns && st.countdowns.open_fresh && !document.body.classList.contains('ringing')) {
-      openCountdownPage();
+      window.__tsHaPanel?.close(); openCountdownPage();
     }
   }
   if (lastLocalCdCloseSeq === null) {
@@ -5334,7 +5334,7 @@ function classicMusicVisible() {
   const cl = document.documentElement.classList;
   return (homeThemeState.active === 'classic' || homeThemeState.active === 'vista' || cl.contains('gal-ui') || cl.contains('bd-ui'))
     && !$('modal').classList.contains('show') && !tpOpen() && !wpOpen() && !cpOpen() && !tlOpen() && !mpMuseOpen()
-    && !marketFrame && !(typeof pfOpen === 'function' && pfOpen());
+    && !marketFrame && !$('haPage')?.classList.contains('show') && !(typeof pfOpen === 'function' && pfOpen());
 }
 // 收起经典桌面时暂停隐藏的歌词和进度刷新，展开后立即追到当前播放位置。
 let classicMusicShown = false;
@@ -6326,7 +6326,7 @@ let tpRepT = 0, tpRepI = 0, tpRepFired = false, taDragVol = false;
 function tpOpen() { return $('tpage').classList.contains('show'); }
 function stopTpRepeat(resetFired = false) { clearTimeout(tpRepT); clearInterval(tpRepI); tpRepT = 0; tpRepI = 0; if (resetFired) tpRepFired = false; }
 function openTimerPage(view = 'setup', tab = '') {
-  closeMarket();
+  closeMarket(); window.__tsHaPanel?.close();
   if (!focusEnabled() && !sleepEnabled()) return toast('专注与睡眠插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
@@ -6506,7 +6506,7 @@ let focusStarting = false;
 async function startFocus() {
   if (focusStarting) return;
   invalidateStateEtag();
-  if ($('modal').classList.contains('show')) closeModal();
+  if ($('modal').classList.contains('show')) closeModal(); window.__tsHaPanel?.close();
   if (!focusEnabled()) return toast('专注计时插件已关闭');
   focusStarting = true;
   const liveAmb = st && st.music && st.music.ambient;
@@ -6549,7 +6549,7 @@ async function startFocus() {
 async function startStopwatch() {
   if (focusStarting) return;
   invalidateStateEtag();
-  if ($('modal').classList.contains('show')) closeModal();
+  if ($('modal').classList.contains('show')) closeModal(); window.__tsHaPanel?.close();
   if (!focusEnabled()) return toast('专注计时插件已关闭');
   focusStarting = true;
   const liveAmb = st && st.music && st.music.ambient;
@@ -9281,7 +9281,7 @@ function renderCheckinListHtml(data) {
 }
 
 async function openMessages(initTab) {
-  closeMarket();
+  closeMarket(); window.__tsHaPanel?.close();
   const mAvail = enabledMsgTabs();
   if (!mAvail.length) return toast('闹钟、留言与吃药提醒均已关闭');
   if (tlOpen()) closeToolPage();
@@ -10307,7 +10307,7 @@ window.addEventListener('message', e => {
   }
   if (typeof d.inboxAckFail === 'string' && scrPlayId === d.inboxAckFail) clearScrPlayUi();
   if (d.stopClip) { stopActiveScrClip(); if (abortScrRec) abortScrRec(); if (typeof window.stopStudyAudio === 'function') window.stopStudyAudio(); }
-  if (d.goHome || d.openAlarms || d.openMessages || d.openCheckins || d.openCountdown || d.openTimer || d.openCalculator || d.openTools || d.openSleep || d.openMuse || d.openPhotos || d.openWeather || d.photoCmd) {
+  if (d.goHome || d.openAlarms || d.openMessages || d.openCheckins || d.openCountdown || d.openTimer || d.openCalculator || d.openTools || d.openSleep || d.openMuse || d.openPhotos || d.openWeather || d.openMarket || d.photoCmd) {
     if (marketFrame) closeMarket();
     window.__tsHaPanel?.close();
   }
@@ -10531,7 +10531,7 @@ $('cpCleanBtn').onclick = async () => {
 };
 
 function openCountdownPage(selectId = null, prefillDate = '') {
-  closeMarket();
+  closeMarket(); window.__tsHaPanel?.close();
   if (!pluginOn('countdown')) return toast('倒数日插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
@@ -12197,7 +12197,7 @@ async function stopMusePtt(silent = false) {
 }
 
 function openMusePage() {
-  closeMarket();
+  closeMarket(); window.__tsHaPanel?.close();
   if (!pluginOn('muse')) return toast('Muse 云电脑插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
@@ -12768,7 +12768,7 @@ function handlePhotoStateSync(p) {
   const rev = Number(p.rev) || 0, seq = Number(p.cmd_seq) || 0;
   if (pfCmdSeq === null) pfCmdSeq = seq;
   else if (seq > pfCmdSeq) {
-    if (p.cmd_fresh) pfCommand(String(p.cmd_action || ''), seq, p.cmd_album);
+    if (p.cmd_fresh) { window.__tsHaPanel?.close(); pfCommand(String(p.cmd_action || ''), seq, p.cmd_album); }
     else pfCmdSeq = seq;
   }
   photoFrame?.sync(rev);

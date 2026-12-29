@@ -1173,12 +1173,23 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
         _run_cmd(['udevadm', 'control', '--reload'], timeout=10)
         _run_cmd(['udevadm', 'trigger', '--subsystem-match=iio'], timeout=10)
     if not root_prefix:
-        for p in touched_paths:
-            if p.startswith('/etc/sysctl.d/') and p.endswith('.conf') and os.path.isfile(p):
-                _run_cmd(['sysctl', '-p', p], timeout=10)
+        if any(p.startswith('/etc/sysctl.d/') for p in touched_paths):
+            sc_bin = next((c for c in ('/lib/systemd/systemd-sysctl', '/usr/lib/systemd/systemd-sysctl', shutil.which('systemd-sysctl') or '') if c and os.path.isfile(c)), '')
+            if sc_bin:
+                _run_cmd([sc_bin], timeout=10)
+            else:
+                _run_cmd(['sysctl', '--system'], timeout=10)
+        if any(p.startswith('/etc/NetworkManager/conf.d/') for p in touched_paths):
+            _run_cmd(['nmcli', 'general', 'reload', 'conf'], timeout=10)
         if any(p.startswith('/etc/ssh/sshd_config.d/') for p in touched_paths):
-            rc_ssh, _, _ = _run_cmd(['sshd', '-t'], timeout=10)
-            if rc_ssh == 0:
+            sshd_bin = shutil.which('sshd') or ('/usr/sbin/sshd' if os.path.exists('/usr/sbin/sshd') else 'sshd')
+            with contextlib.suppress(OSError):
+                os.makedirs('/run/sshd', mode=0o755, exist_ok=True)
+            rc_ssh, _, err_ssh = _run_cmd([sshd_bin, '-t'], timeout=10)
+            if rc_ssh != 0:
+                if not is_rollback:
+                    raise RuntimeError(f'sshd 配置校验失败: {(err_ssh or rc_ssh)}'[:200])
+            else:
                 rc_rel, _, _ = _run_cmd(['systemctl', 'reload', 'ssh'], timeout=10)
                 if rc_rel != 0:
                     _run_cmd(['systemctl', 'reload', 'sshd'], timeout=10)
@@ -1417,6 +1428,10 @@ def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True,
             _atomic_copy_in(src, dp, int(it.get('mode', 0o644)), str(it.get('owner', 'root')), ids)
         else:
             if dp.is_file() and not dp.is_symlink():
+                if not _no_systemd() and not root_prefix and rp.startswith('/etc/systemd/system/') and '/' not in rp[len('/etc/systemd/system/'):]:
+                    unit_name = rp[len('/etc/systemd/system/'):]
+                    if unit_name.endswith(('.timer', '.service', '.socket', '.path')):
+                        _run_cmd(['systemctl', 'disable', '--now', unit_name], timeout=10)
                 dp.unlink()
                 ota.sync_directory(dp.parent)
                 stop_roots = {
@@ -1424,7 +1439,10 @@ def _restore_backup(backup_dir: Path, root_prefix: str, *, restart: bool = True,
                     for base in (
                         '/usr/local/bin', '/usr/local/sbin', '/usr/local/share',
                         '/opt/thinksmart/client/1.0.0-self', '/opt/thinksmart-addons/vendor',
-                        '/etc/systemd/system',
+                        '/etc', '/etc/systemd/system', '/etc/ssh', '/etc/ssh/sshd_config.d',
+                        '/etc/ssh/ssh_config.d', '/etc/sysctl.d', '/etc/modprobe.d',
+                        '/etc/NetworkManager', '/etc/NetworkManager/conf.d',
+                        '/etc/udev', '/etc/udev/rules.d', '/etc/sudoers.d',
                         '/home/ubuntu/xiaozhi-hub-server', '/home/ubuntu/.config',
                     )
                 }

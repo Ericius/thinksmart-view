@@ -42,7 +42,7 @@
 | `thinksmart-airplay.py` | 60 KB | AirPlay 投屏与音频接收桥接 |
 | `screen-wake-daemon.py` / `vcnl4200-proximity-daemon.py` / `gpu-watchdog.py` | 6–25 KB | 亮屏唤醒记录、VCNL4200 接近光感守护、Adreno GPU 看门狗 |
 | `device/system/sbin/thinksmart-wifi-watchdog` + `99-thinksmart-regdom.conf` | 8 KB | 5GHz CN 监管域、Wi-Fi 关省电与 90s `ath10k_sdio` 假连自愈看门狗 |
-| `thinksmart_ha.py` + `99-thinksmart-ipqos.conf` + `99-thinksmart-quiet-console.conf` | 21 KB | Home Assistant 极简快捷控制引擎/路由注册器（默认关闭）、SSH 无线 `IPQoS none` 与静默控制台硬化 |
+| `thinksmart_ha.py` + `10-thinksmart-ipqos.conf` + `90-thinksmart-quiet-console.conf` | 24 KB | Home Assistant 极简快捷控制引擎/路由注册器（默认关闭）、SSH 双向无线 `IPQoS none` 与静默控制台硬化 |
 
 ### 2.2 前端已拆分模块（`device/home/web/` → `/usr/local/share/thinksmart-home/`）
 | 文件 | 体积 | 职责 |

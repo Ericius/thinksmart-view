@@ -10833,9 +10833,9 @@ function _tsPaintSpectrum(scr, item, o, t, slots, hlId) {
   scr.dataset.key = 'spectrum-' + band;
   scr.innerHTML = missing ? '<b class="ts-scr-msg">预览图暂不可用</b>' : '';
   if (missing || band !== 2) return;
-  const cols = o === 'port' ? 3 : 4, rows = o === 'port' ? 4 : 3;
   const extras = [{id:'weather',title:'天气'}, {id:'calendar',title:'日历'}]
     .filter(s => !Array.isArray(item.app_extras) || item.app_extras.includes(s.id));
+  const cols = o === 'port' ? 3 : 4, rows = Math.max(o === 'port' ? 4 : 3, Math.ceil((slots.length + extras.length) / cols));
   const tiles = document.createElement('div');
   tiles.className = 'ts-sp-grid';
   tiles.style.cssText = `inset:${o==='port'?'16.8% 6% 5.5%':'23.7% 4.55% 3.7%'};grid-template:repeat(${rows},1fr)/repeat(${cols},1fr)`;

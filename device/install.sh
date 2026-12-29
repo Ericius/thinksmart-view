@@ -90,6 +90,7 @@ py_files = [
     root / "system/sbin/thinksmart-ota-ctl",
     root / "system/sbin/thinksmart-net-ctl",
     root / "system/sbin/thinksmart-oom-protect",
+    root / "system/sbin/thinksmart-wifi-watchdog",
     root / "system/sbin/thinksmart-ssh-guard",
     root / "system/sbin/thinksmart-update",
     root / "system/sbin/thinksmart-muse-ctl",
@@ -462,7 +463,7 @@ for f in "$SCRIPT_DIR"/system/bin/*; do
   [ -f "$f" ] || continue
   bn="$(basename "$f")"
   case "$bn" in
-    thinksmart_http.py|thinksmart_plugins.py|thinksmart_themes.py|thinksmart_photos.py|thinksmart_ota.py|thinksmart_deps.py|thinksmart_tz.py|thinksmart_muse_policy.py|thinksmart_muse_ops.py|thinksmart_muse_storage.py|thinksmart_muse_family.py|thinksmart_muse_library.py|thinksmart_muse_rooms.py|thinksmart_muse_inbox.py|thinksmart_pdf_vendor.zip|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt|thinksmart_study_local.py|thinksmart_chat.py|thinksmart_kuma.py|thinksmart_market.py)
+    thinksmart_http.py|thinksmart_plugins.py|thinksmart_themes.py|thinksmart_photos.py|thinksmart_ota.py|thinksmart_deps.py|thinksmart_tz.py|thinksmart_muse_policy.py|thinksmart_muse_ops.py|thinksmart_muse_storage.py|thinksmart_muse_family.py|thinksmart_muse_library.py|thinksmart_muse_rooms.py|thinksmart_muse_inbox.py|thinksmart_pdf_vendor.zip|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt|thinksmart_study_local.py|thinksmart_chat.py|thinksmart_kuma.py|thinksmart_market.py|thinksmart_ha.py|thinksmart_netease.py)
       install -m 0644 "$f" "/usr/local/bin/$bn"
       ;;
     *)
@@ -499,8 +500,12 @@ while IFS= read -r -d '' f; do
     install_av_config -D -m 0644 "$f" "/etc/$rel"
   fi
 done < <(find "$SCRIPT_DIR/configs/etc" -type f -print0)
+rm -f /etc/ssh/sshd_config.d/99-thinksmart-ipqos.conf /etc/sysctl.d/99-thinksmart-quiet-console.conf
 udevadm control --reload-rules 2>/dev/null || true
 udevadm trigger --subsystem-match=iio 2>/dev/null || true
+if [ -x /lib/systemd/systemd-sysctl ]; then /lib/systemd/systemd-sysctl 2>/dev/null || true; elif [ -x /usr/lib/systemd/systemd-sysctl ]; then /usr/lib/systemd/systemd-sysctl 2>/dev/null || true; else sysctl --system >/dev/null 2>&1 || true; fi
+nmcli general reload conf 2>/dev/null || true
+if command -v sshd >/dev/null 2>&1; then install -d -m 0755 /run/sshd; sshd -t 2>/dev/null && (systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true); fi
 
 while IFS= read -r -d '' f; do
   rel="${f#"$SCRIPT_DIR/configs/systemd-system/"}"
@@ -633,7 +638,7 @@ if [ -d "$HW_DIR" ]; then
       [ -f "$f" ] || continue
       bn="$(basename "$f")"
       case "$bn" in
-        thinksmart_http.py|thinksmart_plugins.py|thinksmart_themes.py|thinksmart_photos.py|thinksmart_ota.py|thinksmart_deps.py|thinksmart_tz.py|thinksmart_muse_policy.py|thinksmart_muse_ops.py|thinksmart_muse_storage.py|thinksmart_muse_family.py|thinksmart_muse_library.py|thinksmart_muse_rooms.py|thinksmart_muse_inbox.py|thinksmart_pdf_vendor.zip|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt|thinksmart_study_local.py|thinksmart_chat.py|thinksmart_kuma.py|thinksmart_market.py)
+        thinksmart_http.py|thinksmart_plugins.py|thinksmart_themes.py|thinksmart_photos.py|thinksmart_ota.py|thinksmart_deps.py|thinksmart_tz.py|thinksmart_muse_policy.py|thinksmart_muse_ops.py|thinksmart_muse_storage.py|thinksmart_muse_family.py|thinksmart_muse_library.py|thinksmart_muse_rooms.py|thinksmart_muse_inbox.py|thinksmart_pdf_vendor.zip|thinksmart_subsonic.py|thinksmart_fnmusic.py|thinksmart_smb_music.py|thinksmart_smb_vendor.zip|thinksmart_wakeword.py|thinksmart_wakeword_pinyin.txt|thinksmart_study_local.py|thinksmart_chat.py|thinksmart_kuma.py|thinksmart_market.py|thinksmart_ha.py|thinksmart_netease.py)
           install -m 0644 "$f" "/usr/local/bin/$bn"
           ;;
         *)
@@ -769,13 +774,13 @@ systemctl enable \
   thinksmart-zram.service thinksmart-ssh-hostkeys.service \
   thinksmart-muse-storage.service thinksmart-client.service thinksmart-admin.socket thinksmart-tutor.socket \
   thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-ota-ctl.socket thinksmart-muse-ctl.socket \
-  thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer 2>/dev/null || true
+  thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer thinksmart-wifi-watchdog.timer 2>/dev/null || true
 # 10.1 寸 SD-X501F 专属（硬件覆盖层）：喇叭路由 QUAT_MI2S + TAS5805M 功放守护；8 寸没有这个文件，自动跳过
 if [ -f /etc/systemd/system/tas5805m-guard.timer ]; then
   systemctl enable --now tas5805m-guard.timer 2>/dev/null || true
 fi
 systemctl disable thinksmart-admin.service thinksmart-tutor.service 2>/dev/null || true
-systemctl start thinksmart-muse-storage.service thinksmart-admin.socket thinksmart-tutor.socket thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-ota-ctl.socket thinksmart-muse-ctl.socket thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer 2>/dev/null || true
+systemctl start thinksmart-muse-storage.service thinksmart-admin.socket thinksmart-tutor.socket thinksmart-admin-secret.service thinksmart-storage-maint.socket thinksmart-plugin-ctl.socket thinksmart-ota-ctl.socket thinksmart-muse-ctl.socket thinksmart-storage-maint.timer thinksmart-oom-protect.service thinksmart-oom-protect.timer thinksmart-wifi-watchdog.timer 2>/dev/null || true
 
 # 离线唤醒复核模型（Paraformer-zh-small, ~74 MB）在线安装兜底（磁盘不足或无外网时自动跳过，可在后台环境体检一键补齐）
 if [ ! -f /opt/thinksmart/client/1.0.0-self/models/asr-verify/model.int8.onnx ] && [ -f /usr/local/bin/thinksmart_deps.py ]; then

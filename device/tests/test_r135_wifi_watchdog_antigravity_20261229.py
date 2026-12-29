@@ -46,6 +46,11 @@ class WifiHardeningConfigTests(unittest.TestCase):
         self.assertIn('options cfg80211 ieee80211_regdom=CN', regdom.read_text(encoding='utf-8'))
         self.assertIn('wifi.powersave = 2', psave.read_text(encoding='utf-8'))
         self.assertIn('/usr/local/sbin/thinksmart-wifi-watchdog', svc.read_text(encoding='utf-8'))
+        svc_txt = svc.read_text(encoding='utf-8')
+        self.assertIn('-B -I -S /usr/local/sbin/thinksmart-wifi-watchdog', svc_txt)
+        self.assertIn('MemoryMax=64M', svc_txt)
+        self.assertIn('TimeoutStartSec=150', svc_txt)
+        self.assertIn('UMask=0077', svc_txt)
         tmr_txt = tmr.read_text(encoding='utf-8')
         self.assertIn('OnUnitInactiveSec=90s', tmr_txt)
         self.assertIn('Unit=thinksmart-wifi-watchdog.service', tmr_txt)
@@ -86,13 +91,16 @@ class WifiWatchdogBehaviorTests(unittest.TestCase):
         self.state_file = self.root / 'state.json'
         self.intercom = self.root / 'intercom-call-active'
         self.uxplay = self.root / 'uxplay-mirroring-active'
+        self.uxplay_audio = self.root / 'uxplay-audio-active'
         self.net_lock = self.root / 'net-ctl.lock'
+        self.ota_lock = self.root / 'ota.lock'
+        self.proc_route = self.root / 'route'
         self.uuid = '11111111-2222-3333-4444-555555555555'
 
     def tearDown(self):
         self.td.cleanup()
 
-    def _run_cycle(self, run_fn, *, which_fn=lambda _: None, now=10000.0):
+    def _run_cycle(self, run_fn, *, which_fn=lambda _: None, now=10000.0, proc_route=None):
         return self.wd.check_and_heal(
             iface='wlan0',
             run_fn=run_fn,
@@ -100,10 +108,13 @@ class WifiWatchdogBehaviorTests(unittest.TestCase):
             sleep_fn=lambda _: None,
             now_fn=lambda: now,
             sys_net_dir=self.sys_net,
+            proc_route_file=proc_route if proc_route is not None else self.proc_route,
             state_file=self.state_file,
             intercom_flag=self.intercom,
             uxplay_flag=self.uxplay,
+            uxplay_audio_flag=self.uxplay_audio,
             net_ctl_lock=self.net_lock,
+            ota_lock=self.ota_lock,
         )
 
     def test_01_healthy_ping_fast_path(self):
@@ -113,8 +124,12 @@ class WifiWatchdogBehaviorTests(unittest.TestCase):
             calls.append(cmd)
             if cmd[:4] == ['nmcli', '-t', '-f', 'DEVICE,STATE']:
                 return 0, 'wlan0:connected\n', ''
-            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,DEVICE']:
-                return 0, f'{self.uuid}:wlan0\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE']:
+                return 0, f'{self.uuid}:802-11-wireless:wlan0\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', '802-11-wireless.mode,ipv4.method']:
+                return 0, '802-11-wireless.mode:infrastructure\nipv4.method:auto\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'connection.uuid']:
+                return 0, f'connection.uuid:{self.uuid}\n', ''
             if cmd[:3] == ['ip', '-4', 'route']:
                 return 0, 'default via 192.168.50.1 proto dhcp\n', ''
             if cmd[0] == 'ping':
@@ -144,8 +159,12 @@ class WifiWatchdogBehaviorTests(unittest.TestCase):
             calls.append(cmd)
             if cmd[:4] == ['nmcli', '-t', '-f', 'DEVICE,STATE']:
                 return 0, 'wlan0:connected\n', ''
-            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,DEVICE']:
-                return 0, f'{self.uuid}:wlan0\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE']:
+                return 0, f'{self.uuid}:802-11-wireless:wlan0\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', '802-11-wireless.mode,ipv4.method']:
+                return 0, '802-11-wireless.mode:infrastructure\nipv4.method:auto\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'connection.uuid']:
+                return 0, f'connection.uuid:{self.uuid}\n', ''
             if cmd[:3] == ['ip', '-4', 'route']:
                 return 0, 'default via 192.168.50.1\n', ''
             if cmd[0] == 'ping':
@@ -165,8 +184,12 @@ class WifiWatchdogBehaviorTests(unittest.TestCase):
         def base_run(cmd, timeout=10.0):
             if cmd[:4] == ['nmcli', '-t', '-f', 'DEVICE,STATE']:
                 return 0, 'wlan0:connected\n', ''
-            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,DEVICE']:
-                return 0, f'{self.uuid}:wlan0\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE']:
+                return 0, f'{self.uuid}:802-11-wireless:wlan0\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', '802-11-wireless.mode,ipv4.method']:
+                return 0, '802-11-wireless.mode:infrastructure\nipv4.method:auto\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'connection.uuid']:
+                return 0, f'connection.uuid:{self.uuid}\n', ''
             if cmd[:3] == ['ip', '-4', 'route']:
                 return 0, 'default via 192.168.50.1\n', ''
             if cmd[0] == 'ping':
@@ -187,8 +210,12 @@ class WifiWatchdogBehaviorTests(unittest.TestCase):
         def fake_run(cmd, timeout=10.0):
             if cmd[:4] == ['nmcli', '-t', '-f', 'DEVICE,STATE']:
                 return 0, ('wlan0:connected\n' if state['connected'] else 'wlan0:disconnected\n'), ''
-            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,DEVICE']:
-                return 0, (f"{state['uuid']}:wlan0\n" if state['connected'] else ''), ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE']:
+                return 0, (f"{state['uuid']}:802-11-wireless:wlan0\n" if state['connected'] else ''), ''
+            if cmd[:4] == ['nmcli', '-t', '-f', '802-11-wireless.mode,ipv4.method']:
+                return 0, '802-11-wireless.mode:infrastructure\nipv4.method:auto\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'connection.uuid']:
+                return 0, f"connection.uuid:{state['uuid']}\n", ''
             if cmd[:3] == ['ip', '-4', 'route']:
                 return 0, 'default via 192.168.50.1\n', ''
             if cmd[0] == 'ping':
@@ -223,8 +250,12 @@ class WifiWatchdogBehaviorTests(unittest.TestCase):
         def dead_run(cmd, timeout=10.0):
             if cmd[:4] == ['nmcli', '-t', '-f', 'DEVICE,STATE']:
                 return 0, 'wlan0:connected\n', ''
-            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,DEVICE']:
-                return 0, f'{self.uuid}:wlan0\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE']:
+                return 0, f'{self.uuid}:802-11-wireless:wlan0\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', '802-11-wireless.mode,ipv4.method']:
+                return 0, '802-11-wireless.mode:infrastructure\nipv4.method:auto\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'connection.uuid']:
+                return 0, f'connection.uuid:{self.uuid}\n', ''
             if cmd[:3] == ['ip', '-4', 'route']:
                 return 0, 'default via 192.168.50.1\n', ''
             if cmd[0] == 'ping':
@@ -246,8 +277,12 @@ class WifiWatchdogBehaviorTests(unittest.TestCase):
         def flaky_run(cmd, timeout=10.0):
             if cmd[:4] == ['nmcli', '-t', '-f', 'DEVICE,STATE']:
                 return 0, ('wlan0:connected\n' if state['connected'] else 'wlan0:disconnected\n'), ''
-            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,DEVICE']:
-                return 0, (f'{self.uuid}:wlan0\n' if state['connected'] else ''), ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE']:
+                return 0, (f'{self.uuid}:802-11-wireless:wlan0\n' if state['connected'] else ''), ''
+            if cmd[:4] == ['nmcli', '-t', '-f', '802-11-wireless.mode,ipv4.method']:
+                return 0, '802-11-wireless.mode:infrastructure\nipv4.method:auto\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'connection.uuid']:
+                return 0, f'connection.uuid:{self.uuid}\n', ''
             if cmd[:3] == ['ip', '-4', 'route']:
                 return 0, 'default via 192.168.50.1\n', ''
             if cmd[0] == 'ping':
@@ -274,6 +309,85 @@ class WifiWatchdogBehaviorTests(unittest.TestCase):
         # If later disconnected manually (pending_uuid cleared), does NOT hijack disconnect
         state['connected'] = False
         self.assertEqual(self._run_cycle(flaky_run, now=20180.0), ('skip', 'not_connected:disconnected'))
+
+    def test_08_proc_route_fast_path_numeric_ping_and_guards(self):
+        # 192.168.50.1 in little-endian hex = 0132A8C0
+        import socket, struct
+        gw_hex = f'{struct.unpack("=I", socket.inet_aton("192.168.50.1"))[0]:08X}'
+        self.proc_route.write_text(
+            f'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n'
+            f'wlan0\t00000000\t{gw_hex}\t0003\t0\t0\t600\t00000000\n',
+            encoding='utf-8',
+        )
+        calls = []
+
+        def fast_run(cmd, timeout=10.0):
+            calls.append(cmd)
+            if cmd[0] == 'ping':
+                return 0, '', ''
+            raise AssertionError(f'Fast path must not invoke nmcli/ip: {cmd}')
+
+        self.assertEqual(self._run_cycle(fast_run), ('ok', 'ping'))
+        self.assertEqual(len(calls), 1)
+        self.assertIn('-n', calls[0])
+
+        # AirPlay audio flag defers healing
+        self.proc_route.unlink()
+        self.uxplay_audio.write_text('1', encoding='utf-8')
+
+        def dead_run(cmd, timeout=10.0):
+            if cmd[:4] == ['nmcli', '-t', '-f', 'DEVICE,STATE']:
+                return 0, 'wlan0:connected\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE']:
+                return 0, f'{self.uuid}:802-11-wireless:wlan0\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', '802-11-wireless.mode,ipv4.method']:
+                return 0, '802-11-wireless.mode:infrastructure\nipv4.method:auto\n', ''
+            if cmd[:3] == ['ip', '-4', 'route']:
+                return 0, 'default via 192.168.50.1\n', ''
+            if cmd[0] == 'ping':
+                return 1, '', ''
+            if cmd[:3] == ['ip', '-4', 'neigh']:
+                return 0, '192.168.50.1 FAILED\n', ''
+            raise AssertionError(cmd)
+
+        self.assertEqual(self._run_cycle(dead_run), ('defer', 'airplay_audio_active'))
+        self.uxplay_audio.unlink()
+
+        # AP / hotspot mode must never be bounced
+        def ap_run(cmd, timeout=10.0):
+            if cmd[:4] == ['nmcli', '-t', '-f', 'DEVICE,STATE']:
+                return 0, 'wlan0:connected\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE']:
+                return 0, f'{self.uuid}:802-11-wireless:wlan0\n', ''
+            if cmd[:3] == ['ip', '-4', 'route']:
+                return 0, 'default via 192.168.50.1\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', '802-11-wireless.mode,ipv4.method']:
+                return 0, '802-11-wireless.mode:ap\nipv4.method:shared\n', ''
+            raise AssertionError(cmd)
+
+        self.assertEqual(self._run_cycle(ap_run), ('skip', 'non_client_wifi_mode'))
+
+        # NUD DELAY -> waits and sees REACHABLE -> no disconnect
+        neigh_calls = {'n': 0}
+
+        def delay_run(cmd, timeout=10.0):
+            if cmd[:4] == ['nmcli', '-t', '-f', 'DEVICE,STATE']:
+                return 0, 'wlan0:connected\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE']:
+                return 0, f'{self.uuid}:802-11-wireless:wlan0\n', ''
+            if cmd[:4] == ['nmcli', '-t', '-f', '802-11-wireless.mode,ipv4.method']:
+                return 0, '802-11-wireless.mode:infrastructure\nipv4.method:auto\n', ''
+            if cmd[:3] == ['ip', '-4', 'route']:
+                return 0, 'default via 192.168.50.1\n', ''
+            if cmd[0] == 'ping':
+                return 1, '', ''
+            if cmd[:3] == ['ip', '-4', 'neigh']:
+                neigh_calls['n'] += 1
+                return 0, ('192.168.50.1 lladdr aa:bb:cc:dd:ee:ff DELAY\n' if neigh_calls['n'] == 1 else '192.168.50.1 lladdr aa:bb:cc:dd:ee:ff REACHABLE\n'), ''
+            raise AssertionError(cmd)
+
+        self.assertEqual(self._run_cycle(delay_run), ('ok', 'neigh_reachable'))
+        self.assertEqual(neigh_calls['n'], 2)
 
 
 if __name__ == '__main__':

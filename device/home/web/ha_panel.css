@@ -16,7 +16,7 @@ html[data-theme="light"] .app[data-app="home_assistant"] .ai { background: #c3ed
   position: fixed; inset: 0; z-index: 60;
   background: var(--ha-bg); color: var(--ha-text);
   display: flex; flex-direction: column; gap: 24px;
-  padding: 30px var(--ha-pad) 0; overflow: hidden; text-align: left;
+  padding: 30px var(--ha-pad) 24px; overflow: hidden; text-align: left;
 }
 html[data-theme="light"] #haPage {
   --ha-bg: #eff3f7; --ha-card: #fff; --ha-text: #172636; --ha-sub: #516378;
@@ -53,7 +53,7 @@ html[data-theme="light"] #haPage {
 #haPage #haFilters button[aria-pressed="true"] { background: var(--ha-accent); color: var(--ha-bg); }
 #haBody {
   flex: 1; min-height: 0; overflow: hidden auto;
-  padding-bottom: 30px; touch-action: pan-y; overscroll-behavior: contain;
+  padding-bottom: 0; touch-action: pan-y; overscroll-behavior: contain;
   scrollbar-width: thin; scrollbar-color: var(--ha-off) transparent;
 }
 #haGrid {

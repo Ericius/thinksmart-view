@@ -15,8 +15,30 @@
     return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
   };
 
-  function showToast(msg) {
-    if (typeof window.toast === 'function') window.toast(msg);
+  function showToast(msg, ok = true) {
+    if (typeof window.favHud === 'function') {
+      window.favHud(String(msg || ''), ok, 2200, false);
+    } else if (typeof window.tsBubble === 'function') {
+      window.tsBubble(String(msg || ''));
+    }
+  }
+
+  function hideTouchKeyboard() {
+    const inp = viewEl && viewEl.querySelector('#neSearchInp');
+    if (inp && document.activeElement === inp) inp.blur();
+    const kb = window.ThinkSmartKeyboard;
+    if (kb && typeof kb.hide === 'function') {
+      try { kb.hide(); } catch (_) {}
+    } else if (typeof window.closeTouchKbd === 'function') {
+      try { window.closeTouchKbd(); } catch (_) {}
+    }
+  }
+
+  function commitTouchKeyboard() {
+    const kb = window.ThinkSmartKeyboard;
+    if (kb && typeof kb.commit === 'function') {
+      try { kb.commit(); } catch (_) {}
+    }
   }
 
   async function neApi(path, body, timeoutMs = 12000, silent = false) {
@@ -54,19 +76,29 @@
 #viewNetease .ne-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
 #viewNetease .ne-sub-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}
 #viewNetease .ne-search-row{display:flex;gap:8px;margin:8px 0}
-#viewNetease .ne-search-inp{flex:1 1 0;min-width:0;height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel-2);color:var(--text);font-size:16px;font-weight:400}
-#viewNetease .ne-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding-bottom:16px}
+#viewNetease .ne-search-inp{flex:1 1 0;min-width:0;height:48px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel-2);color:var(--text);font-size:16px;font-weight:400}
+#viewNetease .ne-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding-bottom:18px}
+html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
 #viewNetease .ne-acc-box{display:flex;flex-direction:column;gap:14px;padding:18px;border-radius:18px;background:var(--panel);border:1px solid var(--line)}
 #viewNetease .ne-qr-wrap{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
 #viewNetease .ne-qr-img{width:176px;height:176px;border-radius:12px;background:#ffffff;padding:8px;display:block}
-#viewNetease .ne-btn{height:40px;padding:0 14px;border-radius:12px;background:var(--panel-2);border:1px solid var(--line);color:var(--text);font-size:15px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
-#viewNetease .ne-btn.pri{background:var(--green);border-color:var(--green);color:#0b1410}
+#viewNetease .ne-btn{min-height:46px;padding:0 16px;border-radius:12px;background:var(--panel-2);border:1px solid var(--line);color:var(--text);font-size:15px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+#viewNetease .ne-btn.pri{background:var(--green);border-color:var(--green);color:var(--green-ink)}
 #viewNetease .ne-msg{padding:26px 14px;text-align:center;color:var(--muted);font-size:16px;font-weight:400;line-height:24px}
-#viewNetease .ne-opt-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-size:15px;font-weight:400}
-#viewNetease .ne-sel{height:38px;padding:0 10px;border-radius:10px;background:var(--panel-2);border:1px solid var(--line);color:var(--text);font-size:15px;font-weight:400}
+#viewNetease .ne-opt-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line);font-size:15px;font-weight:400;flex-wrap:wrap}
+#viewNetease .ne-seg{display:flex;flex-wrap:wrap;gap:6px}
+#viewNetease .ne-seg-btn{min-height:44px;padding:0 13px;border-radius:10px;background:var(--panel-2);border:1px solid var(--line);color:var(--text);font-size:15px;font-weight:700;cursor:pointer}
+#viewNetease .ne-seg-btn.active{background:var(--green);border-color:var(--green);color:var(--green-ink)}
 `;
     document.head.appendChild(st);
   }
+
+  const QUAL_OPTS = [
+    { v: 'lossless', l: '无损' },
+    { v: 'exhigh', l: '极高 320k' },
+    { v: 'higher', l: '较高 192k' },
+    { v: 'standard', l: '标准 128k' },
+  ];
 
   const neState = {
     active: false,
@@ -74,36 +106,48 @@
     status: { logged_in: false, user: null, quality: 'exhigh', skip_trial: false },
     tracks: [],
     playlists: [],
-    selectedPl: null,
     searchQuery: '',
+    searchPage: 1,
+    searchHasMore: false,
     qrKey: '',
     qrTimer: null,
+    qrDeadline: 0,
+    qrInFlight: false,
   };
 
   let tabBtn = null;
   let viewEl = null;
+  let subReqSeq = 0;
+  let plReqSeq = 0;
+  let qrReqSeq = 0;
 
   function stopQrPoll() {
+    qrReqSeq++;
     if (neState.qrTimer) {
       clearInterval(neState.qrTimer);
       neState.qrTimer = null;
     }
     neState.qrKey = '';
+    neState.qrDeadline = 0;
+    neState.qrInFlight = false;
   }
 
-  function renderSongList(box, tracks, emptyText) {
+  function renderSongList(box, tracks, emptyText, moreBtn = false) {
     if (!tracks || !tracks.length) {
       box.innerHTML = `<div class="ne-msg">${esc(emptyText || '暂无歌曲')}</div>`;
       return;
     }
     const defCov = typeof window.DEFAULT_COVER === 'string' ? window.DEFAULT_COVER : '';
     const safeImgFn = typeof window.safeImg === 'function' ? window.safeImg : (u => u || '');
-    box.innerHTML = tracks.map((t, i) => {
+    const curMid = (window.state && window.state.track && window.state.track.mid) || '';
+    const eqHtml = typeof window.EQ_HTML === 'string' ? window.EQ_HTML : '<span class="eq"><b></b><b></b><b></b></span>';
+    const rowsHtml = tracks.map((t, i) => {
       const cov = safeImgFn(t.thumb || t.cover || '');
       const sub = `${esc(t.artist || '未知歌手')}${t.album ? ' · ' + esc(t.album) : ''}`;
-      return `<div class="song-row" data-ne-idx="${i}">
-        <div class="row-idx">${i + 1}</div>
-        <img class="row-thumb" src="${cov ? esc(cov) : defCov}" loading="lazy" decoding="async" alt="">
+      const isCur = !!(curMid && t.mid && curMid === t.mid);
+      return `<div class="song-row${isCur ? ' playing' : ''}" data-ne-idx="${i}" data-idx="${i}" data-mid="${esc(t.mid || '')}" data-title="${esc(t.title || '')}">
+        <div class="row-idx">${isCur ? eqHtml : i + 1}</div>
+        <img class="row-thumb" src="${cov ? esc(cov) : defCov}" loading="lazy" decoding="async" onerror="this.onerror=null;if(typeof DEFAULT_COVER==='string')this.src=DEFAULT_COVER" alt="">
         <div class="row-info">
           <div class="row-title">${esc(t.title)}</div>
           <div class="row-sub">${t.vip ? '<span class="tag">VIP</span>' : ''}<span class="tx">${sub}</span></div>
@@ -111,19 +155,25 @@
         <div class="row-dur">${t.duration ? fmtTime(t.duration) : ''}</div>
       </div>`;
     }).join('');
+    const moreHtml = moreBtn ? '<button type="button" class="list-more" id="neLoadMoreBtn">加载更多歌曲</button>' : '';
+    box.innerHTML = rowsHtml + moreHtml;
+    if (typeof window.syncEqState === 'function') window.syncEqState();
   }
 
   async function playTracks(tracks, idx) {
     if (!tracks || !tracks.length) return;
+    if (typeof window.playCurrentList === 'function') {
+      return window.playCurrentList(tracks, idx || 0);
+    }
     try {
       const r = await neApi('/api/music/play_tracks', { tracks, index: idx || 0, open_ui: false }, 12000);
       if (r && r.ok) {
-        if (typeof window.poll === 'function') window.poll();
+        if (typeof window.pollStatus === 'function') window.pollStatus(true);
       } else {
-        showToast((r && r.error) || '播放失败');
+        showToast((r && r.error) || '播放失败', false);
       }
     } catch (_) {
-      showToast('播放请求失败');
+      showToast('播放请求失败', false);
     }
   }
 
@@ -143,7 +193,10 @@
 
   async function renderSubView() {
     if (!viewEl) return;
+    const seq = ++subReqSeq;
+    plReqSeq++;
     stopQrPoll();
+    if (neState.sub !== 'search') hideTouchKeyboard();
     for (const c of viewEl.querySelectorAll('[data-ne-sub]')) {
       c.classList.toggle('active', c.dataset.neSub === neState.sub);
     }
@@ -166,18 +219,24 @@
       const inp = viewEl.querySelector('#neSearchInp');
       inp.value = neState.searchQuery;
       if (!neState.searchQuery) {
+        neState.tracks = [];
+        neState.searchPage = 1;
+        neState.searchHasMore = false;
         listBox.innerHTML = '<div class="ne-msg">输入歌名或歌手，点击「搜索」在网易云曲库中查找</div>';
         return;
       }
+      neState.searchPage = 1;
       listBox.innerHTML = '<div class="ne-msg">正在搜索网易云曲库…</div>';
       try {
-        const r = await neApi('/api/music/netease/search', { query: neState.searchQuery, limit: 30, page: 1 }, 12000);
+        const r = await neApi('/api/music/netease/search', { query: neState.searchQuery, limit: 25, page: 1 }, 12000);
+        if (seq !== subReqSeq || neState.sub !== 'search') return;
         neState.tracks = (r && r.tracks) || [];
+        neState.searchHasMore = !!(r && r.has_more);
         bar.innerHTML = `<span class="sec-title">搜索「${esc(neState.searchQuery)}」(${neState.tracks.length})</span>` +
           (neState.tracks.length ? '<button type="button" class="ne-btn pri" id="nePlayAllBtn">播放全部</button>' : '');
-        renderSongList(listBox, neState.tracks, r && r.error ? r.error : '没有找到相关歌曲');
+        renderSongList(listBox, neState.tracks, r && r.error ? r.error : '没有找到相关歌曲', neState.searchHasMore);
       } catch (_) {
-        listBox.innerHTML = '<div class="ne-msg">搜索网易云失败，请稍后重试</div>';
+        if (seq === subReqSeq) listBox.innerHTML = '<div class="ne-msg">搜索网易云失败，请稍后重试</div>';
       }
       return;
     }
@@ -194,6 +253,7 @@
       listBox.innerHTML = `<div class="ne-msg">正在加载${isFm ? '私人 FM' : '每日推荐'}…</div>`;
       try {
         const r = await neApi(isFm ? '/api/music/netease/fm' : '/api/music/netease/daily', null, 12000);
+        if (seq !== subReqSeq) return;
         neState.tracks = (r && r.tracks) || [];
         bar.innerHTML = `<span class="sec-title">${isFm ? '私人 FM' : '每日推荐'} (${neState.tracks.length})</span>` +
           `<div style="display:flex;gap:8px">` +
@@ -202,7 +262,7 @@
           `</div>`;
         renderSongList(listBox, neState.tracks, (r && r.error) || '暂无推荐歌曲');
       } catch (_) {
-        listBox.innerHTML = '<div class="ne-msg">加载失败，请稍后重试</div>';
+        if (seq === subReqSeq) listBox.innerHTML = '<div class="ne-msg">加载失败，请稍后重试</div>';
       }
       return;
     }
@@ -212,6 +272,7 @@
       listBox.innerHTML = '<div class="ne-msg">正在读取歌单…</div>';
       try {
         const r = await neApi(`/api/music/netease/playlists?kind=${kind}`, null, 12000);
+        if (seq !== subReqSeq) return;
         neState.playlists = (r && r.playlists) || [];
         if (!neState.playlists.length) {
           listBox.innerHTML = `<div class="ne-msg">${esc((r && r.error) || '暂无歌单')}</div>`;
@@ -222,19 +283,54 @@
         plRow.innerHTML = neState.playlists.map((p, idx) => {
           const cov = safeImgFn(p.cover || '');
           return `<div class="pl-card${idx === 0 ? ' active' : ''}" data-ne-pid="${esc(p.id)}">
-            <div class="pl-cover"><img src="${cov ? esc(cov) : defCov}" loading="lazy" alt=""><span class="cnt">${p.count || 0}</span></div>
+            <div class="pl-cover"><img src="${cov ? esc(cov) : defCov}" loading="lazy" onerror="this.onerror=null;if(typeof DEFAULT_COVER==='string')this.src=DEFAULT_COVER" alt=""><span class="cnt">${p.count || 0}</span></div>
             <div class="pl-name">${esc(p.name)}</div>
           </div>`;
         }).join('');
         await loadPlaylistTracks(neState.playlists[0].id);
       } catch (_) {
-        listBox.innerHTML = '<div class="ne-msg">读取歌单失败，请稍后重试</div>';
+        if (seq === subReqSeq) listBox.innerHTML = '<div class="ne-msg">读取歌单失败，请稍后重试</div>';
       }
+    }
+  }
+
+  async function loadMoreSearch(btn) {
+    if (!neState.searchQuery || !neState.searchHasMore || btn.disabled) return;
+    const seq = subReqSeq;
+    const nextPage = neState.searchPage + 1;
+    btn.disabled = true;
+    btn.textContent = '加载中…';
+    try {
+      const r = await neApi('/api/music/netease/search', { query: neState.searchQuery, limit: 25, page: nextPage }, 12000);
+      if (seq !== subReqSeq || neState.sub !== 'search') return;
+      const more = (r && r.tracks) || [];
+      if (more.length) {
+        const seen = new Set(neState.tracks.map(t => t.mid));
+        for (const t of more) {
+          if (!seen.has(t.mid)) {
+            seen.add(t.mid);
+            neState.tracks.push(t);
+          }
+        }
+        neState.searchPage = nextPage;
+      }
+      neState.searchHasMore = !!(r && r.has_more && more.length);
+      const bar = viewEl.querySelector('#neSubBar');
+      const listBox = viewEl.querySelector('#neListBox');
+      bar.innerHTML = `<span class="sec-title">搜索「${esc(neState.searchQuery)}」(${neState.tracks.length})</span>` +
+        (neState.tracks.length ? '<button type="button" class="ne-btn pri" id="nePlayAllBtn">播放全部</button>' : '');
+      const y = listBox.scrollTop;
+      renderSongList(listBox, neState.tracks, '没有找到相关歌曲', neState.searchHasMore);
+      listBox.scrollTop = y;
+    } catch (_) {
+      btn.disabled = false;
+      btn.textContent = '加载更多歌曲';
     }
   }
 
   async function loadPlaylistTracks(pid) {
     if (!viewEl || !pid) return;
+    const seq = ++plReqSeq;
     const bar = viewEl.querySelector('#neSubBar');
     const listBox = viewEl.querySelector('#neListBox');
     for (const c of viewEl.querySelectorAll('#nePlRow .pl-card')) {
@@ -243,19 +339,23 @@
     listBox.innerHTML = '<div class="ne-msg">正在加载歌单曲目…</div>';
     try {
       const r = await neApi(`/api/music/netease/playlist/${encodeURIComponent(pid)}`, null, 14000);
+      if (seq !== plReqSeq || (neState.sub !== 'mine' && neState.sub !== 'top')) return;
       neState.tracks = (r && r.tracks) || [];
       const plName = (r && r.playlist && r.playlist.name) || '网易云歌单';
       bar.innerHTML = `<span class="sec-title">${esc(plName)} (${neState.tracks.length})</span>` +
         (neState.tracks.length ? '<button type="button" class="ne-btn pri" id="nePlayAllBtn">播放全部</button>' : '');
       renderSongList(listBox, neState.tracks, (r && r.error) || '这个歌单暂时没有歌曲');
     } catch (_) {
-      listBox.innerHTML = '<div class="ne-msg">读取歌单曲目失败</div>';
+      if (seq === plReqSeq) listBox.innerHTML = '<div class="ne-msg">读取歌单曲目失败</div>';
     }
   }
 
   function renderAccountPane(box) {
     const st = neState.status;
     const u = st.user;
+    const qualBtns = QUAL_OPTS.map(o =>
+      `<button type="button" class="ne-seg-btn${st.quality === o.v ? ' active' : ''}" data-ne-qual="${o.v}">${o.l}</button>`
+    ).join('');
     box.innerHTML = `<div class="ne-acc-box">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
         <div>
@@ -276,12 +376,7 @@
       </div>
       <div class="ne-opt-row">
         <span>播放音质偏好</span>
-        <select class="ne-sel" id="neQualSel">
-          <option value="lossless"${st.quality === 'lossless' ? ' selected' : ''}>无损 FLAC（需黑胶 VIP）</option>
-          <option value="exhigh"${st.quality === 'exhigh' ? ' selected' : ''}>极高 320k</option>
-          <option value="higher"${st.quality === 'higher' ? ' selected' : ''}>较高 192k</option>
-          <option value="standard"${st.quality === 'standard' ? ' selected' : ''}>标准 128k</option>
-        </select>
+        <div class="ne-seg" id="neQualSeg">${qualBtns}</div>
       </div>
       <div class="ne-opt-row">
         <span>自动跳过 30 秒 VIP 试听</span>
@@ -301,11 +396,18 @@
         }
       });
     }
-    box.querySelector('#neQualSel').addEventListener('change', async e => {
-      const r = await neApi('/api/music/netease/settings', { quality: e.target.value });
+    box.querySelector('#neQualSeg').addEventListener('click', async e => {
+      const btn = e.target.closest('[data-ne-qual]');
+      if (!btn) return;
+      const q = btn.dataset.neQual;
+      if (q === neState.status.quality) return;
+      const r = await neApi('/api/music/netease/settings', { quality: q });
       if (r && r.ok) {
         neState.status.quality = r.quality;
+        renderAccountPane(box);
         showToast('网易云音质设置已保存');
+      } else {
+        showToast((r && r.error) || '保存失败', false);
       }
     });
     box.querySelector('#neSkipTrialBtn').addEventListener('click', async () => {
@@ -321,24 +423,41 @@
 
   async function startQrLogin() {
     stopQrPoll();
+    const mySeq = ++qrReqSeq;
     const wrap = viewEl.querySelector('#neQrWrap');
     const img = viewEl.querySelector('#neQrImg');
     const txt = viewEl.querySelector('#neQrText');
+    if (!wrap || !img || !txt) return;
     wrap.style.display = 'flex';
+    img.removeAttribute('src');
     txt.textContent = '正在获取二维码…';
     try {
       const r = await neApi('/api/music/netease/qr/create', {}, 10000);
+      if (mySeq !== qrReqSeq || !neState.active || neState.sub !== 'account') return;
       if (!r || !r.ok || !r.key) {
         txt.textContent = (r && r.error) || '生成二维码失败';
         return;
       }
       neState.qrKey = r.key;
+      neState.qrDeadline = Date.now() + 180000;
       if (r.qr_data_url) img.src = r.qr_data_url;
       txt.textContent = '请用网易云 APP 扫码登录';
       neState.qrTimer = setInterval(async () => {
-        if (!neState.qrKey) return;
+        if (mySeq !== qrReqSeq || !neState.qrKey || !neState.active || neState.sub !== 'account') {
+          stopQrPoll();
+          return;
+        }
+        if (document.hidden) return;
+        if (Date.now() > neState.qrDeadline) {
+          stopQrPoll();
+          txt.textContent = '二维码已过期，请点上方按钮刷新';
+          return;
+        }
+        if (neState.qrInFlight) return;
+        neState.qrInFlight = true;
         try {
           const chk = await neApi('/api/music/netease/qr/check', { key: neState.qrKey }, 8000, true);
+          if (mySeq !== qrReqSeq) return;
           if (!chk || !chk.ok) return;
           txt.textContent = chk.message || '等待扫码';
           if (chk.code === 800) {
@@ -350,15 +469,17 @@
             neState.sub = 'daily';
             renderSubView();
           }
-        } catch (_) {}
+        } catch (_) {
+        } finally {
+          neState.qrInFlight = false;
+        }
       }, 2500);
     } catch (_) {
-      txt.textContent = '网络请求失败，请重试';
+      if (mySeq === qrReqSeq) txt.textContent = '网络请求失败，请重试';
     }
   }
 
   function activateNeteaseTab() {
-    const prevSwitch = window.__tsOrigSwitchTab;
     neState.active = true;
     for (const id of ['tabBtnMine', 'tabBtnQueue', 'tabBtnToplist', 'tabBtnRadio', 'tabBtnLibrary', 'tabBtnSearch', 'tabBtnAccount']) {
       const b = document.getElementById(id);
@@ -372,16 +493,20 @@
     if (viewEl) viewEl.classList.add('active');
     const pt = document.getElementById('pageTitle');
     if (pt) pt.textContent = '网易云音乐';
-    if (typeof prevSwitch === 'function') {
-      // keep existing keyboard/qr cleanup minimal
-      if (typeof window.closeTouchKbd === 'function') {
-        try { window.closeTouchKbd(); } catch (_) {}
-      }
-    }
+    hideTouchKeyboard();
     loadStatus().then(() => {
+      if (!neState.active) return;
       if (!neState.status.logged_in && neState.sub === 'daily') neState.sub = 'top';
       renderSubView();
     });
+  }
+
+  function submitSearch() {
+    commitTouchKeyboard();
+    const inp = viewEl && viewEl.querySelector('#neSearchInp');
+    neState.searchQuery = ((inp && inp.value) || '').trim();
+    hideTouchKeyboard();
+    renderSubView();
   }
 
   function mount() {
@@ -424,48 +549,57 @@
     `;
     rightPane.appendChild(viewEl);
 
+    const searchGo = viewEl.querySelector('#neSearchGo');
+    searchGo.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      submitSearch();
+    });
     viewEl.addEventListener('click', e => {
-      const subBtn = e.target.closest('[data-ne-sub]');
+      const t = e.target instanceof Element ? e.target : e.target && e.target.parentElement;
+      if (!t) return;
+      const subBtn = t.closest('[data-ne-sub]');
       if (subBtn) {
         neState.sub = subBtn.dataset.neSub;
         renderSubView();
         return;
       }
-      const plCard = e.target.closest('[data-ne-pid]');
+      const plCard = t.closest('[data-ne-pid]');
       if (plCard) {
         loadPlaylistTracks(plCard.dataset.nePid);
         return;
       }
-      const row = e.target.closest('[data-ne-idx]');
+      const moreBtn = t.closest('#neLoadMoreBtn');
+      if (moreBtn) {
+        loadMoreSearch(moreBtn);
+        return;
+      }
+      const row = t.closest('[data-ne-idx]');
       if (row) {
         playTracks(neState.tracks, Number(row.dataset.neIdx));
         return;
       }
-      if (e.target.closest('#nePlayAllBtn')) {
+      if (t.closest('#nePlayAllBtn')) {
         playTracks(neState.tracks, 0);
         return;
       }
-      if (e.target.closest('#neReloadSubBtn')) {
+      if (t.closest('#neReloadSubBtn')) {
         renderSubView();
         return;
       }
-      if (e.target.closest('#neSearchGo')) {
-        neState.searchQuery = (viewEl.querySelector('#neSearchInp').value || '').trim();
-        renderSubView();
+      if (t.closest('#neSearchGo')) {
+        submitSearch();
       }
     });
     const neInp = viewEl.querySelector('#neSearchInp');
-    neInp.addEventListener('focus', () => {
-      if (window.ThinkSmartKeyboard && typeof window.ThinkSmartKeyboard.open === 'function') {
-        try { window.ThinkSmartKeyboard.open(neInp); } catch (_) {}
-      }
-    });
     neInp.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.isComposing) {
-        neState.searchQuery = (e.target.value || '').trim();
-        if (typeof window.closeTouchKbd === 'function') { try { window.closeTouchKbd(); } catch (_) {} }
-        renderSubView();
+        e.preventDefault();
+        submitSearch();
       }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopQrPoll();
     });
 
     if (typeof window.switchTab === 'function' && !window.__tsOrigSwitchTab) {
@@ -477,6 +611,7 @@
         }
         neState.active = false;
         stopQrPoll();
+        hideTouchKeyboard();
         if (tabBtn) tabBtn.classList.remove('active');
         if (viewEl) viewEl.classList.remove('active');
         return window.__tsOrigSwitchTab(tab);

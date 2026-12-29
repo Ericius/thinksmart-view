@@ -1906,8 +1906,8 @@ def _call_music_fav_or_status(act: str) -> str:
                            'message': f'{state_lbl}：{who}' + (f'。{why}' if why else '')}, ensure_ascii=False)
     if mid.startswith('smb:'):
         return json.dumps({'ok': False, 'error': '共享文件夹里的歌不能收藏'}, ensure_ascii=False)
-    if not mid or not re.fullmatch(r'(?:[0-9A-Za-z]{6,24}|(?:sub|fn):[A-Za-z0-9_.:@-]{1,180})', mid):
-        return json.dumps({'ok': False, 'error': '当前没有正在播放可收藏的 QQ 音乐或 NAS 歌曲'}, ensure_ascii=False)
+    if not mid or not re.fullmatch(r'(?:[0-9A-Za-z]{6,24}|(?:sub|fn):[A-Za-z0-9_.:@-]{1,180}|ne:\d{1,20})', mid):
+        return json.dumps({'ok': False, 'error': '当前没有正在播放可收藏的歌曲'}, ensure_ascii=False)
     on_flag = (act != 'unfav')
     res_raw = _call_qqmusic_api('/api/music/fav', {'mid': mid, 'on': on_flag})
     try:

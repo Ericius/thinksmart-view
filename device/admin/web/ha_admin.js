@@ -61,12 +61,14 @@
 
   const state = {
     loaded: false,
+    dirty: false,
     enabled: false,
     url: '',
     tokenSet: false,
     tokenHint: '',
     clearToken: false,
     entities: [],
+    savedEntities: new Set(),
     aliases: {},
     liveById: {},
     discovered: [],
@@ -74,6 +76,7 @@
   };
 
   let cardEl = null;
+  let loadSeq = 0;
 
   function renderSelected() {
     if (!cardEl) return;
@@ -90,13 +93,14 @@
       const defName = (live && live.friendly_name) || '';
       const aliasVal = state.aliases[eid] || '';
       const canCtrl = !live || live.controllable !== false;
+      const isSaved = state.savedEntities.has(eid);
       return `<div class="ha-sel-item" data-eid="${esc(eid)}">
         <div class="ha-sel-meta">
           <div><b>${esc(aliasVal || defName || eid)}</b>${stTxt ? `<span class="ha-sel-st">${esc(stTxt)}</span>` : ''}</div>
           <div class="ha-sel-id">${esc(eid)}</div>
         </div>
         <input class="inp ha-alias-inp" type="text" maxlength="32" placeholder="${esc(defName || '中文别名(可选)')}" value="${esc(aliasVal)}" data-ha-alias="${esc(eid)}" aria-label="中文别名">
-        ${canCtrl && state.enabled && state.tokenSet ? `<button type="button" class="btn sm" data-ha-test-ctl="${esc(eid)}">切换</button>` : ''}
+        ${canCtrl && state.enabled && state.tokenSet && isSaved ? `<button type="button" class="btn sm" data-ha-test-ctl="${esc(eid)}">切换</button>` : ''}
         <button type="button" class="btn sm" data-ha-up="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="上移">↑</button>
         <button type="button" class="btn sm" data-ha-del="${esc(eid)}" aria-label="删除">删</button>
       </div>`;
@@ -160,15 +164,20 @@
 
   async function loadConfig(silent) {
     if (!cardEl) return;
+    if (silent && state.dirty) return;
+    const seq = ++loadSeq;
     try {
       const j = await haApi('api/ha');
+      if (seq !== loadSeq || (silent && state.dirty)) return;
       state.loaded = true;
+      state.dirty = false;
       state.enabled = !!j.enabled;
       state.url = j.url || '';
       state.tokenSet = !!j.token_set;
       state.tokenHint = j.token_hint || '';
       state.clearToken = false;
       state.entities = Array.isArray(j.entities) ? j.entities.slice() : [];
+      state.savedEntities = new Set(state.entities);
       state.aliases = (j.aliases && typeof j.aliases === 'object') ? { ...j.aliases } : {};
       state.liveById = {};
       if (j.status && Array.isArray(j.status.entities)) {
@@ -180,13 +189,14 @@
       renderSelected();
       renderDiscovered();
     } catch (err) {
-      if (!silent) showToast(err.message || '读取 Home Assistant 配置失败');
+      if (seq === loadSeq && !silent) showToast(err.message || '读取 Home Assistant 配置失败');
     }
   }
 
   async function saveConfig() {
     const btn = cardEl.querySelector('#btnHaSave');
     btn.disabled = true;
+    const seq = ++loadSeq;
     try {
       const urlVal = cardEl.querySelector('#haUrlInp').value.trim();
       const tokVal = cardEl.querySelector('#haTokInp').value.trim();
@@ -195,15 +205,19 @@
         entities: state.entities,
         aliases: state.aliases,
       };
-      if (state.clearToken) body.clear_token = true;
-      else if (tokVal) body.token = tokVal;
+      if (tokVal) body.token = tokVal;
+      else if (state.clearToken) body.clear_token = true;
       const j = await haApi('api/ha', { method: 'POST', json: body });
+      if (seq !== loadSeq) return;
+      state.loaded = true;
+      state.dirty = false;
       state.enabled = !!j.enabled;
       state.url = j.url || '';
       state.tokenSet = !!j.token_set;
       state.tokenHint = j.token_hint || '';
       state.clearToken = false;
       state.entities = Array.isArray(j.entities) ? j.entities.slice() : [];
+      state.savedEntities = new Set(state.entities);
       state.aliases = (j.aliases && typeof j.aliases === 'object') ? { ...j.aliases } : {};
       state.liveById = {};
       if (j.status && Array.isArray(j.status.entities)) {
@@ -212,6 +226,7 @@
       cardEl.querySelector('#haTokInp').value = '';
       syncHeader();
       renderSelected();
+      renderDiscovered();
       showToast('Home Assistant 配置已保存');
     } catch (err) {
       showToast(err.message || '保存失败');
@@ -221,12 +236,16 @@
   }
 
   async function discoverDevices() {
+    const urlVal = cardEl.querySelector('#haUrlInp').value.trim();
+    const tokVal = cardEl.querySelector('#haTokInp').value.trim();
+    if (state.clearToken && !tokVal) {
+      showToast('已标记清除令牌，请先输入新令牌或取消清除后再测试');
+      return;
+    }
     const btn = cardEl.querySelector('#btnHaDiscover');
     btn.disabled = true;
     btn.textContent = '连接测试中…';
     try {
-      const urlVal = cardEl.querySelector('#haUrlInp').value.trim();
-      const tokVal = cardEl.querySelector('#haTokInp').value.trim();
       const body = {};
       if (urlVal) body.url = urlVal;
       if (tokVal) body.token = tokVal;
@@ -290,10 +309,19 @@
     `;
     featPage.appendChild(cardEl);
 
+    cardEl.querySelector('#haUrlInp').addEventListener('input', () => { state.dirty = true; });
+    cardEl.querySelector('#haTokInp').addEventListener('input', e => {
+      state.dirty = true;
+      if (state.clearToken && (e.target.value || '').trim()) {
+        state.clearToken = false;
+        syncHeader();
+      }
+    });
     cardEl.querySelector('#btnHaSave').addEventListener('click', saveConfig);
     cardEl.querySelector('#btnHaDiscover').addEventListener('click', discoverDevices);
     cardEl.querySelector('#btnHaClearTok').addEventListener('click', () => {
       state.clearToken = true;
+      state.dirty = true;
       cardEl.querySelector('#haTokInp').value = '';
       syncHeader();
     });
@@ -317,6 +345,7 @@
       } else {
         state.entities = state.entities.filter(x => x !== eid);
       }
+      state.dirty = true;
       renderSelected();
     });
     cardEl.querySelector('#haSelList').addEventListener('input', e => {
@@ -326,6 +355,7 @@
       const val = inp.value.trim();
       if (val) state.aliases[eid] = val;
       else delete state.aliases[eid];
+      state.dirty = true;
     });
     cardEl.querySelector('#haSelList').addEventListener('click', async e => {
       const delBtn = e.target.closest('[data-ha-del]');
@@ -333,6 +363,7 @@
         const eid = delBtn.dataset.haDel;
         state.entities = state.entities.filter(x => x !== eid);
         delete state.aliases[eid];
+        state.dirty = true;
         renderSelected();
         renderDiscovered();
         return;
@@ -344,6 +375,7 @@
           const tmp = state.entities[i - 1];
           state.entities[i - 1] = state.entities[i];
           state.entities[i] = tmp;
+          state.dirty = true;
           renderSelected();
         }
         return;
@@ -372,6 +404,7 @@
         if (!dedup.includes(id) && dedup.length < 32) dedup.push(id);
       }
       state.entities = dedup;
+      state.dirty = true;
       renderSelected();
       renderDiscovered();
       showToast(`已载入 ${dedup.length} 个实体，请点「保存配置」生效`);
@@ -387,6 +420,7 @@
     const wasOn = state.enabled;
     state.enabled = on;
     syncHeader();
+    if (on !== wasOn) renderSelected();
     const row = sw.closest('.plg-row');
     if (row && !row.querySelector('[data-ha-jump]')) {
       const btn = document.createElement('button');

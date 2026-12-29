@@ -7133,7 +7133,7 @@ def make_app(inbox=None, countdowns=None):
 
     def _plg_on(pid: str) -> bool:
         if _ts_plugins is None:
-            return pid != 'muse'
+            return pid not in ('muse', 'home_assistant')
         return _ts_plugins.is_plugin_enabled(pid)
 
     def _plg_off_resp(msg: str):

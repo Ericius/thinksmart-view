@@ -52,7 +52,15 @@ class TestNetEaseCore(unittest.TestCase):
             self.assertEqual(len(out['encSecKey']), 256)
             self.assertTrue(re.fullmatch(r'[0-9a-f]{256}', out['encSecKey']))
         lrc = self.ne.parse_lrc('[00:12.50]第一句歌词\n[01:02.5]第二句\n[00:05.00][00:25.00]副歌\n无时间戳')
-        self.assertEqual(lrc, [(5.0, '副歌'), (12.5, '第一句歌词'), (25.0, '副歌'), (62.5, '第二句')])
+        self.assertEqual(
+            lrc,
+            [
+                {'time': 5.0, 'text': '副歌'},
+                {'time': 12.5, 'text': '第一句歌词'},
+                {'time': 25.0, 'text': '副歌'},
+                {'time': 62.5, 'text': '第二句'},
+            ],
+        )
 
     def test_02_qr_login_persistence_settings_and_logout(self):
         cli = self.ne.NetEaseClient()
@@ -106,9 +114,20 @@ class TestNetEaseCore(unittest.TestCase):
             return {'data': [{'url': 'https://m7.music.126.net/trial.mp3', 'level': 'exhigh', 'freeTrialInfo': {'start': 0, 'end': 30}}]}, {}
 
         with mock.patch.object(self.ne, '_post_weapi', side_effect=fake_trial):
-            vk, err = cli.resolve_track_url('ne:123456')
+            vk, err, song_only = cli.resolve_track_url('ne:123456')
             self.assertIsNone(vk)
             self.assertIn('跳过试听', err)
+            self.assertTrue(song_only, 'VIP trial skip must set song_only=True so engine skips immediately')
+
+        # 1b. skip_trial=False sets trial duration to 30s so early-EOF retry does not trigger
+        cli.update_settings({'skip_trial': False})
+        with mock.patch.object(self.ne, '_post_weapi', side_effect=fake_trial):
+            vk_t, err_t, so_t = cli.resolve_track_url('ne:123456')
+            self.assertEqual(err_t, '')
+            self.assertTrue(vk_t['trial'])
+            self.assertEqual(vk_t['duration'], 30)
+            self.assertTrue(so_t)
+        cli.update_settings({'skip_trial': True})
 
         # 2. non-trial resolves cleanly
         def fake_ok(path, payload, *, cookies=None, timeout=8.0):
@@ -125,8 +144,9 @@ class TestNetEaseCore(unittest.TestCase):
             raise AssertionError(path)
 
         with mock.patch.object(self.ne, '_post_weapi', side_effect=fake_ok):
-            vk2, err2 = cli.resolve_track_url('ne:123456')
+            vk2, err2, so2 = cli.resolve_track_url('ne:123456')
             self.assertEqual(err2, '')
+            self.assertTrue(so2)
             self.assertEqual(vk2['url'], 'https://m801.music.126.net/full.mp3')
             self.assertEqual(vk2['quality'], 'HQ 极高')
 
@@ -138,7 +158,7 @@ class TestNetEaseCore(unittest.TestCase):
             self.assertTrue(hits[0]['vip'])
             self.assertTrue(hits[0]['cover'].startswith('https://p2.music.126.net/'))
 
-            # Voice query routing
+            # Voice query routing (including verb after brand: "用网易云放晴天")
             played = []
 
             class _FakeEngine:
@@ -146,13 +166,37 @@ class TestNetEaseCore(unittest.TestCase):
                     played.append((tracks, idx))
                     return {'ok': True, 'title': tracks[idx]['title'], 'source': '网易云音乐'}
 
+                def control(self, act):
+                    return {'ok': True, 'action': act}
+
             rv1 = cli.voice_play_query(_FakeEngine(), '用网易云播放每日推荐', '网易云每日推荐')
             self.assertTrue(rv1['ok'])
             self.assertEqual(rv1['title'], '稻香')
 
-            rv2 = cli.voice_play_query(_FakeEngine(), '用网易云放晴天', '网易云晴天')
+            rv2 = cli.voice_play_query(_FakeEngine(), '用网易云放晴天', '用网易云放晴天')
             self.assertTrue(rv2['ok'])
             self.assertEqual(rv2['title'], '晴天')
+
+            rv3 = cli.voice_play_query(_FakeEngine(), '网易云换一首', '网易云换一首')
+            self.assertEqual(rv3, {'ok': True, 'action': 'next'})
+
+        # 3. NetEase like_track & is_liked + ffmpeg proxy env stripping
+        def fake_like(path, payload, *, cookies=None, timeout=8.0):
+            if path == '/weapi/song/like':
+                return {'code': 200}, {}
+            if path == '/weapi/song/like/get':
+                return {'code': 200, 'ids': [777]}, {}
+            raise AssertionError(path)
+
+        with mock.patch.object(self.ne, '_post_weapi', side_effect=fake_like):
+            lk = cli.like_track('ne:777', True)
+            self.assertEqual(lk, {'ok': True, 'mid': 'ne:777', 'liked': True})
+            self.assertTrue(cli.is_liked('ne:777'))
+
+        env_clean = self.ne.ffmpeg_env({'http_proxy': 'http://127.0.0.1:7890', 'HTTPS_PROXY': 'http://127.0.0.1:7890', 'PATH': '/usr/bin'}, True)
+        self.assertNotIn('http_proxy', env_clean)
+        self.assertNotIn('HTTPS_PROXY', env_clean)
+        self.assertEqual(env_clean['PATH'], '/usr/bin')
 
 
 class TestNetEaseRoutesAndWiring(unittest.IsolatedAsyncioTestCase):
@@ -225,8 +269,17 @@ class TestNetEaseRoutesAndWiring(unittest.IsolatedAsyncioTestCase):
         adm_js = (DEV_DIR / 'admin/web/netease_admin.js').read_text(encoding='utf-8')
         self.assertIsNone(re.search(r'\d+\.\d+px', ui_js))
         self.assertNotIn('backdrop-filter', ui_js)
+        self.assertIn('var(--green-ink)', ui_js)
+        self.assertNotIn('#0b1410', ui_js)
+        self.assertNotIn('window.toast(', ui_js)
+        self.assertNotIn('window.poll(', ui_js)
+        self.assertNotIn('<select', ui_js)
         self.assertIsNone(re.search(r'\d+\.\d+px', adm_js))
         self.assertIn('json: {}', adm_js)
+        self.assertIn('rChk.status === 401', adm_js)
+
+        ne_py = (BIN_DIR / 'thinksmart_netease.py').read_text(encoding='utf-8')
+        self.assertNotIn('(400, 401,', ne_py, 'admin proxy must never forward upstream 401')
 
         qq_py = (DEV_DIR / 'qqmusic/thinksmart-qqmusic.py').read_text(encoding='utf-8')
         self.assertIn('music\\.126\\.net', qq_py)

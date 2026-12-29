@@ -27,13 +27,21 @@
   let card = null;
   let qrTimer = null;
   let qrKey = '';
+  let qrSeq = 0;
+  let qrInFlight = false;
+  let qrDeadline = 0;
+  let qrFailStreak = 0;
 
   function stopQr() {
+    qrSeq++;
     if (qrTimer) {
       clearInterval(qrTimer);
       qrTimer = null;
     }
     qrKey = '';
+    qrInFlight = false;
+    qrDeadline = 0;
+    qrFailStreak = 0;
   }
 
   function applyStatus(st) {
@@ -47,7 +55,7 @@
 
     if (st.logged_in) {
       pill.className = 'pill ok';
-      pill.innerHTML = `<i></i>已登录`;
+      pill.innerHTML = '<i></i>已登录';
       note.textContent = `当前账号：${(u && u.nickname) || '网易云用户'}${u && u.vip_type ? '（黑胶 VIP）' : ''}。大屏「音乐 → 网易云」与小智语音（如「用网易云放每日推荐」）均可直接使用。`;
       outBtn.hidden = false;
     } else {
@@ -72,18 +80,33 @@
 
   async function startQr() {
     stopQr();
+    const mySeq = ++qrSeq;
     const box = card.querySelector('#neAdmQrBox');
     const img = card.querySelector('#neAdmQrImg');
     const txt = card.querySelector('#neAdmQrStatus');
     box.hidden = false;
+    img.removeAttribute('src');
     txt.textContent = '正在获取二维码…';
     try {
       const r = await neAdminApi('api/netease/qr/create', { method: 'POST', json: {} });
+      if (mySeq !== qrSeq || box.hidden) return;
       qrKey = r.key || '';
+      qrDeadline = Date.now() + 180000;
+      qrFailStreak = 0;
       if (r.qr_data_url) img.src = r.qr_data_url;
       txt.textContent = '请用手机网易云音乐 APP 扫码登录';
       qrTimer = setInterval(async () => {
-        if (!qrKey) return;
+        if (mySeq !== qrSeq || !qrKey || box.hidden) {
+          stopQr();
+          return;
+        }
+        if (Date.now() > qrDeadline) {
+          stopQr();
+          txt.textContent = '二维码已过期，请重新点击扫码登录';
+          return;
+        }
+        if (qrInFlight) return;
+        qrInFlight = true;
         try {
           const rChk = await fetch('/admin/api/netease/qr/check', {
             method: 'POST',
@@ -92,8 +115,23 @@
             credentials: 'same-origin',
             cache: 'no-store',
           });
+          if (mySeq !== qrSeq) return;
+          if (rChk.status === 401) {
+            stopQr();
+            box.hidden = true;
+            if (typeof window.showLogin === 'function') window.showLogin();
+            return;
+          }
           const chk = await rChk.json();
-          if (!rChk.ok || !chk || !chk.ok) return;
+          if (!rChk.ok || !chk || !chk.ok) {
+            qrFailStreak++;
+            if (qrFailStreak >= 5) {
+              stopQr();
+              txt.textContent = (chk && chk.error) || '检查扫码状态失败，请重试';
+            }
+            return;
+          }
+          qrFailStreak = 0;
           txt.textContent = chk.message || '等待扫码';
           if (chk.code === 800) {
             stopQr();
@@ -103,10 +141,18 @@
             showToast('网易云音乐登录成功');
             loadStatus(true);
           }
-        } catch (_) {}
+        } catch (_) {
+          qrFailStreak++;
+          if (qrFailStreak >= 5) {
+            stopQr();
+            txt.textContent = '网络异常，请重新点击扫码登录';
+          }
+        } finally {
+          qrInFlight = false;
+        }
       }, 2500);
     } catch (err) {
-      txt.textContent = err.message || '生成二维码失败';
+      if (mySeq === qrSeq) txt.textContent = err.message || '生成二维码失败';
     }
   }
 

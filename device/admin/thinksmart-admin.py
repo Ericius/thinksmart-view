@@ -10896,7 +10896,7 @@ _SANITIZE_KEYS = frozenset({
     'api_key', 'access_token', 'refresh_token', 'secret_key', 'personal_access_token', 'token',
     'password_hash', 'auth_key', 'authorization', 'auth_header_value', 'qweather_key', 'jwt', 'secret',
     'metaso_key', 'amap_key', 'app_id', 'appid', 'api_secret',
-    'cookie', 'cookies', 'cookies_str', 'uin', 'user_profile', 'userid', 'nickname', 'avatarurl',
+    'cookie', 'cookies', 'cookies_str', 'uin', 'user_profile', 'userid', 'user_id', 'nickname', 'avatarurl', 'avatar', 'vip_type',
     'musickey', 'pskey', 'p_skey', 'qm_keyst',
     'psrf_qqrefresh_token', 'psrf_qqopenid', 'x-api-key',
     'mobile_entry_url', 'vps_url', 'wan_url', 'nezha_host', 'kuma', 'monitor_source',
@@ -11546,7 +11546,7 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                 raise ApiError(f'JSON 内容损坏：{arc}', 400)
             if arc in ('client/muse_policy.json', 'client/muse_ops.json') and not isinstance(parsed, dict):
                 raise ApiError(f'JSON 顶层格式无效（需为对象）：{arc}', 400)
-            if arc in ('home/market.json', 'home/config.json', 'home/qweather_jwt.json', 'home/kid_schedules.json', 'home/worldclock.json', 'home/tide.json', 'monitor/config.json', 'monitor/display.json', 'monitor/traffic_ledger.json', 'study/config.json', 'qqmusic/sleep.json', 'qqmusic/config.json', 'client/config.json', 'client/remote-mic.json') and not isinstance(parsed, dict):
+            if arc in ('home/market.json', 'home/ha.json', 'home/config.json', 'home/qweather_jwt.json', 'home/kid_schedules.json', 'home/worldclock.json', 'home/tide.json', 'monitor/config.json', 'monitor/display.json', 'monitor/traffic_ledger.json', 'study/config.json', 'qqmusic/sleep.json', 'qqmusic/config.json', 'qqmusic/netease.json', 'client/config.json', 'client/remote-mic.json') and not isinstance(parsed, dict):
                 raise ApiError(f'JSON 顶层格式无效（需为对象）：{arc}', 400)
             if arc in ('home/messages.json', 'home/message_family.json', 'home/quick_replies.json', 'home/vocab_book.json') and not isinstance(parsed, list):
                 raise ApiError(f'JSON 顶层格式无效（需为列表）：{arc}', 400)
@@ -11577,21 +11577,18 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                                     if p_key[0] != 'smb':
                                         p_sub['enabled'] = False
                     elif arc == 'home/photos_immich.json':
-                        # The key was given out by the server it was entered for: never send it to another address.
                         if str(parsed.get('server') or '').rstrip('/').lower() != str(old_obj.get('server') or '').rstrip('/').lower():
                             parsed['api_key'] = ''
+                    elif arc == 'home/ha.json' and _ts_ha is not None:
+                        parsed = _ts_ha.restore_backup_config(parsed, old_obj, preserve_secrets=True, api_error_cls=ApiError)
+                    elif arc == 'qqmusic/netease.json' and _ts_ne is not None:
+                        parsed = _ts_ne.restore_backup_state(parsed, old_obj, preserve_secrets=True)
                     elif arc == 'home/market.json':
-                        old_key = str(old_obj.get('key') or '').strip()
-                        if old_key and not str(parsed.get('key') or '').strip():
+                        if (old_key := str(old_obj.get('key') or '').strip()) and not str(parsed.get('key') or '').strip():
                             parsed['key'] = old_key
                     elif arc == 'client/muse_ops.json':
-                        old_rules = {
-                            str(r.get('id') or ''): r
-                            for r in (old_obj.get('lan_rules') or [])
-                            if isinstance(r, dict) and r.get('id')
-                        }
-                        raw_lan = (raw_parsed_copy or {}).get('lan_rules')
-                        raw_lan = raw_lan if isinstance(raw_lan, list) else []
+                        old_rules = {str(r.get('id') or ''): r for r in (old_obj.get('lan_rules') or []) if isinstance(r, dict) and r.get('id')}
+                        raw_lan = (raw_parsed_copy or {}).get('lan_rules'); raw_lan = raw_lan if isinstance(raw_lan, list) else []
                         parsed_lan = parsed.get('lan_rules')
                         if isinstance(parsed_lan, list):
                             for idx, p_rule in enumerate(parsed_lan):
@@ -11614,6 +11611,8 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                                     if not has_explicit_raw_aval:
                                         p_rule['auth_header_value'] = ''
                     json_dirty = True
+            if arc == 'home/ha.json' and isinstance(parsed, dict) and _ts_ha is not None:
+                _ts_ha.restore_backup_config(parsed, None, preserve_secrets=False, api_error_cls=ApiError); json_dirty = True
             if arc == 'home/market.json' and isinstance(parsed, dict):
                 if parsed.get('source') == 'ths' and not str(parsed.get('key') or '').strip():
                     parsed['source'] = 'auto'

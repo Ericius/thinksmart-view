@@ -53,20 +53,26 @@ class _FakeHttpResp:
 
 class TestSshIpqosAndQuietConsole(unittest.TestCase):
     def test_01_config_files_exist_lf_and_valid(self):
-        ipqos = DEV_DIR / 'configs/etc/ssh/sshd_config.d/99-thinksmart-ipqos.conf'
-        quiet = DEV_DIR / 'configs/etc/sysctl.d/99-thinksmart-quiet-console.conf'
+        ipqos = DEV_DIR / 'configs/etc/ssh/sshd_config.d/10-thinksmart-ipqos.conf'
+        ipqos_cli = DEV_DIR / 'configs/etc/ssh/ssh_config.d/10-thinksmart-ipqos.conf'
+        quiet = DEV_DIR / 'configs/etc/sysctl.d/90-thinksmart-quiet-console.conf'
         self.assertTrue(ipqos.is_file())
+        self.assertTrue(ipqos_cli.is_file())
         self.assertTrue(quiet.is_file())
 
         raw_ssh = ipqos.read_bytes()
+        raw_cli = ipqos_cli.read_bytes()
         raw_sys = quiet.read_bytes()
         self.assertNotIn(b'\r\n', raw_ssh, 'sshd drop-in must use LF line endings')
+        self.assertNotIn(b'\r\n', raw_cli, 'ssh client drop-in must use LF line endings')
         self.assertNotIn(b'\r\n', raw_sys, 'sysctl drop-in must use LF line endings')
 
         txt_ssh = raw_ssh.decode('utf-8')
+        txt_cli = raw_cli.decode('utf-8')
         txt_sys = raw_sys.decode('utf-8')
         self.assertRegex(txt_ssh, r'(?m)^IPQoS\s+none\s*$')
         self.assertIn('MIT License', txt_ssh)
+        self.assertRegex(txt_cli, r'(?m)^IPQoS\s+none\s*$')
         self.assertRegex(txt_sys, r'(?m)^kernel\.printk\s*=\s*3\s+4\s+1\s+3\s*$')
         self.assertIn('MIT License', txt_sys)
 
@@ -75,8 +81,9 @@ class TestSshIpqosAndQuietConsole(unittest.TestCase):
         ota_mod = _load_mod('r136_thinksmart_ota', BIN_DIR / 'thinksmart_ota.py')
 
         expected_paths = {
-            '/etc/ssh/sshd_config.d/99-thinksmart-ipqos.conf': 0o644,
-            '/etc/sysctl.d/99-thinksmart-quiet-console.conf': 0o644,
+            '/etc/ssh/sshd_config.d/10-thinksmart-ipqos.conf': 0o644,
+            '/etc/ssh/ssh_config.d/10-thinksmart-ipqos.conf': 0o644,
+            '/etc/sysctl.d/90-thinksmart-quiet-console.conf': 0o644,
             '/usr/local/bin/thinksmart_ha.py': 0o644,
             '/usr/local/share/thinksmart-home/ha_panel.js': 0o644,
             '/usr/local/share/thinksmart-home/ha_panel.css': 0o644,
@@ -97,8 +104,8 @@ class TestSshIpqosAndQuietConsole(unittest.TestCase):
         ota_ctl_src = (SBIN_DIR / 'thinksmart-ota-ctl').read_text(encoding='utf-8')
         for src in (sync_src, ota_ctl_src):
             self.assertIn("'/usr/local/bin/thinksmart_ha.py'", src)
-            self.assertIn("'sshd', '-t'", src)
-            self.assertIn("'sysctl', '-p'", src)
+            self.assertIn("sshd_bin, '-t'", src)
+            self.assertIn('systemd-sysctl', src)
 
 
 class TestHomeAssistantEngine(unittest.TestCase):
@@ -120,6 +127,9 @@ class TestHomeAssistantEngine(unittest.TestCase):
             'http://127.0.0.1:8123',
             'http://localhost:8123',
             'http://[::1]:8123',
+            'http://[::ffff:127.0.0.1]:8123',
+            'http://[::ffff:169.254.169.254]:8123',
+            'http://[fe80::1%25wlan0]:8123',
             'http://169.254.169.254',
             'http://0.0.0.0:8123',
             'http://user:pass@192.168.1.10:8123',
@@ -279,6 +289,36 @@ class TestHomeAssistantEngine(unittest.TestCase):
         ent2, err2 = self.ha.resolve_entity('客厅主灯', ents, require_controllable=True)
         self.assertIsNotNone(ent2)
         self.assertEqual(ent2['entity_id'], 'light.living_main')
+        # Possessive "的" fuzzy match & read-only sensor hint
+        ents_all = ents + [{'entity_id': 'sensor.temp', 'name': '客厅温度', 'friendly_name': '客厅温度', 'controllable': False}]
+        ent3, err3 = self.ha.resolve_entity('客厅的主灯', ents_all, require_controllable=True)
+        self.assertIsNotNone(ent3)
+        self.assertEqual(ent3['entity_id'], 'light.living_main')
+        ent_ro, err_ro = self.ha.resolve_entity('客厅温度', ents_all, require_controllable=True)
+        self.assertIsNone(ent_ro)
+        self.assertIn('只读传感器', err_ro)
+
+    def test_05_scene_unknown_clickable_water_heater_and_backup_restore(self):
+        # Never-triggered scene/button with state=='unknown' must remain clickable and clean-labeled
+        sc = self.ha._format_entity({'entity_id': 'scene.morning', 'state': 'unknown', 'attributes': {'friendly_name': '早安'}})
+        self.assertFalse(sc['unavailable'])
+        self.assertEqual(sc['state_text'], '场景')
+        bt = self.ha._format_entity({'entity_id': 'button.reboot', 'state': '2026-12-29T08:00:00+00:00', 'attributes': {'friendly_name': '重启'}})
+        self.assertFalse(bt['unavailable'])
+        self.assertEqual(bt['state_text'], '按钮')
+        # water_heater active state detection
+        wh = self.ha._format_entity({'entity_id': 'water_heater.bath', 'state': 'eco', 'attributes': {'friendly_name': '热水器', 'temperature': 45}})
+        self.assertTrue(wh['is_on'])
+        self.assertIn('45°C', wh['extra'])
+        # Backup restore clears old token when URL changes & rejects SSRF URL
+        restored = self.ha.restore_backup_config(
+            {'url': 'http://192.168.50.99:8123', 'token': 'old-secret'},
+            {'url': 'http://192.168.50.10:8123', 'token': 'old-secret'},
+            preserve_secrets=True,
+        )
+        self.assertEqual(restored['token'], '')
+        with self.assertRaises(ValueError):
+            self.ha.restore_backup_config({'url': 'http://[::ffff:127.0.0.1]:8123'}, None, preserve_secrets=False)
 
 
 class TestMcpAndHttpIntegration(unittest.IsolatedAsyncioTestCase):

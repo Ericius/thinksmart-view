@@ -11,9 +11,31 @@ ThinkSmart View Unified System Repository
 - Wi-Fi regdom, ath10k_sdio watchdog, SSH IPQoS/quiet-console hardening, Home Assistant
   quick-control engine, and NetEase Cloud Music source flow
   (`device/configs/etc/modprobe.d/99-thinksmart-regdom.conf`,
-  `device/configs/etc/ssh/sshd_config.d/99-thinksmart-ipqos.conf`,
-  `device/configs/etc/sysctl.d/99-thinksmart-quiet-console.conf`,
+  `device/configs/etc/ssh/sshd_config.d/10-thinksmart-ipqos.conf`,
+  `device/configs/etc/ssh/ssh_config.d/10-thinksmart-ipqos.conf`,
+  `device/configs/etc/sysctl.d/90-thinksmart-quiet-console.conf`,
   `device/system/sbin/thinksmart-wifi-watchdog`, `device/system/bin/thinksmart_ha.py`,
   `device/system/bin/thinksmart_netease.py`) adapt ideas from ThinkSmart HomeView
-  (`https://github.com/eskimokk/thinksmart-homeview`, MIT License,
-  Copyright (c) 2026 ThinkSmart HomeView Contributors).
+  (`https://github.com/eskimokk/thinksmart-homeview`), under the MIT License:
+
+  MIT License
+
+  Copyright (c) 2026 ThinkSmart HomeView Contributors
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.

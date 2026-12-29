@@ -40,6 +40,7 @@ CONTROLLABLE_DOMAINS = frozenset({
 READABLE_DOMAINS = CONTROLLABLE_DOMAINS | frozenset({
     'sensor', 'binary_sensor', 'weather', 'person',
 })
+_STATELESS_DOMAINS = frozenset({'scene', 'button', 'script'})
 
 ALLOWED_SERVICES: dict[str, frozenset[str]] = {
     'light': frozenset({'turn_on', 'turn_off', 'toggle'}),
@@ -50,7 +51,7 @@ ALLOWED_SERVICES: dict[str, frozenset[str]] = {
     'scene': frozenset({'turn_on'}),
     'script': frozenset({'turn_on', 'turn_off', 'toggle'}),
     'input_boolean': frozenset({'turn_on', 'turn_off', 'toggle'}),
-    'media_player': frozenset({'turn_on', 'turn_off', 'toggle', 'media_play_pause'}),
+    'media_player': frozenset({'turn_on', 'turn_off', 'toggle', 'media_play_pause', 'media_pause', 'media_stop'}),
     'vacuum': frozenset({'start', 'pause', 'stop', 'return_to_base'}),
     'humidifier': frozenset({'turn_on', 'turn_off', 'toggle', 'set_humidity'}),
     'water_heater': frozenset({'turn_on', 'turn_off', 'set_temperature'}),
@@ -68,7 +69,15 @@ _STATE_CN = {
     'fan_only': '送风', 'heat_cool': '冷暖自动', 'cleaning': '清扫中',
     'docked': '已回充', 'returning': '回充中', 'home': '在家',
     'not_home': '离家', 'unavailable': '离线', 'unknown': '未知',
+    'eco': '节能', 'electric': '电加热', 'performance': '高效',
+    'high_demand': '强力', 'heat_pump': '热泵', 'gas': '燃气',
 }
+
+_ACTIVE_STATES = frozenset({
+    'on', 'open', 'opening', 'playing', 'cleaning',
+    'cool', 'heat', 'auto', 'dry', 'fan_only', 'heat_cool',
+    'eco', 'electric', 'performance', 'high_demand', 'heat_pump', 'gas',
+})
 
 _ICON_BY_DOMAIN = {
     'light': 'light', 'switch': 'switch', 'input_boolean': 'switch',
@@ -89,12 +98,19 @@ _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), 
 
 
 def _is_forbidden_ip(ip_obj) -> bool:
-    return bool(
-        ip_obj.is_loopback
-        or ip_obj.is_link_local
-        or ip_obj.is_multicast
-        or ip_obj.is_unspecified
-    )
+    mapped = getattr(ip_obj, 'ipv4_mapped', None)
+    for cand in (ip_obj, mapped):
+        if cand is None:
+            continue
+        if (
+            cand.is_loopback
+            or cand.is_link_local
+            or cand.is_multicast
+            or cand.is_unspecified
+            or cand.is_reserved
+        ):
+            return True
+    return False
 
 
 def validate_ha_url(raw_url: str) -> str:
@@ -115,7 +131,7 @@ def validate_ha_url(raw_url: str) -> str:
     if parsed.query or parsed.fragment:
         raise ValueError('Home Assistant 地址不能包含查询参数或锚点')
     host = (parsed.hostname or '').strip().lower().rstrip('.')
-    if not host or any(c.isspace() for c in host):
+    if not host or any(c.isspace() for c in host) or '%' in host:
         raise ValueError('Home Assistant 地址缺少有效主机名')
     if host in ('localhost', 'ip6-localhost', 'ip6-loopback') or host.endswith('.localhost'):
         raise ValueError('不允许连接本机回环地址作为 Home Assistant 服务')
@@ -142,11 +158,23 @@ def validate_ha_url(raw_url: str) -> str:
 def _check_resolved_host_safe(url: str) -> None:
     parsed = urllib.parse.urlsplit(url)
     host = (parsed.hostname or '').strip()
+    if not host or '%' in host:
+        raise ValueError('Home Assistant 主机名无效')
+    try:
+        ip_lit = ipaddress.ip_address(host)
+    except ValueError:
+        ip_lit = None
+    if ip_lit is not None:
+        if _is_forbidden_ip(ip_lit):
+            raise ValueError('不允许连接受限本机地址')
+        return
     port = parsed.port or (443 if parsed.scheme == 'https' else 80)
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except OSError:
-        return
+    except OSError as exc:
+        raise RuntimeError(f'无法解析 Home Assistant 主机地址：{exc}') from None
+    if not infos:
+        raise RuntimeError('无法解析 Home Assistant 主机地址')
     for info in infos:
         addr = info[4][0].split('%', 1)[0]
         try:
@@ -275,6 +303,9 @@ def save_config(state_dir: Path, patch: dict) -> dict:
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
             f.write('\n')
+            f.flush()
+            with contextlib.suppress(OSError):
+                os.fsync(f.fileno())
         with contextlib.suppress(OSError):
             os.chmod(tmp, 0o600)
         os.replace(tmp, dst)
@@ -308,6 +339,25 @@ def sanitize_for_backup(obj: dict) -> dict:
     return out
 
 
+def restore_backup_config(parsed: dict, old_obj: dict | None, *, preserve_secrets: bool, api_error_cls=None) -> dict:
+    """Validate restored HA config and prevent old token exfiltration if URL host changed."""
+    def _fail(msg: str):
+        raise (api_error_cls(msg, 400) if api_error_cls is not None else ValueError(msg))
+
+    if not isinstance(parsed, dict):
+        _fail('home/ha.json 格式无效')
+    url_raw = str(parsed.get('url') or '').strip()
+    if url_raw:
+        try:
+            parsed['url'] = validate_ha_url(url_raw)
+        except ValueError as exc:
+            _fail(str(exc))
+    if preserve_secrets and isinstance(old_obj, dict):
+        if str(parsed.get('url') or '').rstrip('/').lower() != str(old_obj.get('url') or '').rstrip('/').lower():
+            parsed['token'] = ''
+    return parsed
+
+
 def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> dict:
     eid = str(raw_state.get('entity_id') or '').strip().lower()
     domain = eid.split('.', 1)[0] if '.' in eid else ''
@@ -318,18 +368,20 @@ def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> 
     alias = (alias_map or {}).get(eid) or ''
     name = (alias or friendly or eid)[:32]
     controllable = domain in CONTROLLABLE_DOMAINS
-    is_on = st_low in ('on', 'open', 'opening', 'playing', 'cleaning', 'cool', 'heat', 'auto', 'dry', 'fan_only', 'heat_cool')
+    is_on = st_low in _ACTIVE_STATES
+    unavailable = (st_low == 'unavailable') if domain in _STATELESS_DOMAINS else (st_low in ('unavailable', 'unknown'))
 
     unit = str(attrs.get('unit_of_measurement') or '').strip()[:12]
     extra = ''
-    if domain == 'climate':
+    if domain in ('climate', 'water_heater'):
         cur_t = attrs.get('current_temperature')
         tgt_t = attrs.get('temperature')
         parts = []
         if tgt_t is not None and st_low != 'off':
             parts.append(f'设{tgt_t}°C')
         if cur_t is not None:
-            parts.append(f'室内{cur_t}°C')
+            lbl = '水温' if domain == 'water_heater' else '室内'
+            parts.append(f'{lbl}{cur_t}°C')
         extra = ' · '.join(parts)
     elif domain == 'light' and st_low == 'on' and attrs.get('brightness') is not None:
         try:
@@ -341,10 +393,18 @@ def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> 
         extra = f"{attrs['percentage']}%"
     elif domain == 'cover' and attrs.get('current_position') is not None:
         extra = f"{attrs['current_position']}%"
-    elif domain == 'sensor':
-        extra = f'{state}{unit}' if st_low not in ('unavailable', 'unknown') else ''
 
-    state_text = f'{state}{unit}' if (domain == 'sensor' and st_low not in ('unavailable', 'unknown')) else _STATE_CN.get(st_low, state)
+    if domain == 'sensor' and st_low not in ('unavailable', 'unknown'):
+        state_text = f'{state}{unit}'
+    elif domain == 'scene' and st_low != 'unavailable':
+        state_text = '场景'
+    elif domain == 'button' and st_low != 'unavailable':
+        state_text = '按钮'
+    elif domain == 'script' and st_low == 'unknown':
+        state_text = '脚本'
+    else:
+        state_text = _STATE_CN.get(st_low, state)
+
     safe_attrs: dict[str, object] = {}
     for k in ('friendly_name', 'unit_of_measurement', 'brightness', 'temperature', 'current_temperature', 'hvac_modes', 'percentage', 'current_position'):
         if k in attrs and attrs[k] is not None:
@@ -357,7 +417,7 @@ def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> 
         'state': state,
         'state_text': state_text[:24],
         'is_on': is_on,
-        'unavailable': st_low in ('unavailable', 'unknown'),
+        'unavailable': unavailable,
         'controllable': controllable,
         'icon_kind': _ICON_BY_DOMAIN.get(domain, 'switch'),
         'extra': extra[:32],
@@ -376,6 +436,10 @@ def resolve_entity(query: str, entities: list[dict], *, require_controllable: bo
         return None, '请说明要操作的设备名称。'
     pool = [e for e in entities if (not require_controllable or e.get('controllable'))]
     if not pool:
+        if require_controllable and entities:
+            ro, _ = resolve_entity(q_raw, entities, require_controllable=False)
+            if ro is not None:
+                return None, f'「{ro["name"]}」是只读传感器，不能执行开关控制。'
         return None, '还没有配置可控的智能家居设备，请先在管理后台添加设备。'
 
     q_low = q_raw.lower()
@@ -386,30 +450,54 @@ def resolve_entity(query: str, entities: list[dict], *, require_controllable: bo
     if not q_norm:
         return None, '设备名称无效。'
 
-    exact = [
-        e for e in pool
-        if q_norm in (_norm_match_text(e.get('name', '')), _norm_match_text(e.get('friendly_name', '')))
-    ]
-    if len(exact) == 1:
-        return exact[0], ''
-    if len(exact) > 1:
-        names = '、'.join(e['name'] for e in exact[:5])
+    # 1. Exact alias (`name`) takes priority over raw `friendly_name`
+    exact_name = [e for e in pool if q_norm == _norm_match_text(e.get('name', ''))]
+    if len(exact_name) == 1:
+        return exact_name[0], ''
+    if len(exact_name) > 1:
+        names = '、'.join(e['name'] for e in exact_name[:5])
         return None, f'找到多个同名设备：{names}，请说明具体哪一个。'
+
+    exact_fn = [e for e in pool if q_norm == _norm_match_text(e.get('friendly_name', ''))]
+    if len(exact_fn) == 1:
+        return exact_fn[0], ''
+    if len(exact_fn) > 1:
+        names = '、'.join(e['name'] for e in exact_fn[:5])
+        return None, f'找到多个同名设备：{names}，请说明具体哪一个。'
+
+    # 2. Fuzzy match (also tolerate possessive "的", e.g. "客厅的灯" -> "客厅灯")
+    q_variants = [q_norm]
+    q_no_de = q_norm.replace('的', '')
+    if q_no_de and q_no_de != q_norm:
+        q_variants.append(q_no_de)
 
     partial = []
     for e in pool:
-        cands = (_norm_match_text(e.get('name', '')), _norm_match_text(e.get('friendly_name', '')), _norm_match_text(e.get('entity_id', '')))
-        if any(c and (q_norm in c or c in q_norm) for c in cands):
+        cands = (
+            _norm_match_text(e.get('name', '')),
+            _norm_match_text(e.get('friendly_name', '')),
+            _norm_match_text(e.get('entity_id', '')),
+        )
+        cands_no_de = tuple(c.replace('的', '') for c in cands if c)
+        if any(
+            qv and c and (qv in c or c in qv)
+            for qv in q_variants
+            for c in (*cands, *cands_no_de)
+        ):
             partial.append(e)
     if len(partial) == 1:
         return partial[0], ''
     if len(partial) > 1:
-        # Prefer shortest name delta when one matches name directly
-        direct = [e for e in partial if q_norm in _norm_match_text(e.get('name', ''))]
+        direct = [e for e in partial if any(qv in _norm_match_text(e.get('name', '')).replace('的', '') for qv in q_variants)]
         if len(direct) == 1:
             return direct[0], ''
         names = '、'.join(e['name'] for e in partial[:5])
         return None, f'匹配到多个设备：{names}，请说明要控制哪一个。'
+
+    if require_controllable and len(entities) > len(pool):
+        ro, _ = resolve_entity(q_raw, entities, require_controllable=False)
+        if ro is not None and not ro.get('controllable'):
+            return None, f'「{ro["name"]}」是只读传感器，不能执行开关控制。'
 
     avail = '、'.join(e['name'] for e in pool[:8])
     return None, f'没有找到叫「{q_raw}」的设备。已配置的设备有：{avail}。'
@@ -422,7 +510,7 @@ class HomeAssistantClient:
         self.state_dir = Path(state_dir)
         self._lock = threading.Lock()
         self._cache_at = 0.0
-        self._cache_cfg_sig: tuple[str, str, tuple[str, ...]] | None = None
+        self._cache_cfg_sig: tuple | None = None
         self._cached_entities: list[dict] = []
         self._last_connected = False
         self._last_error = ''
@@ -435,6 +523,41 @@ class HomeAssistantClient:
     def invalidate(self) -> None:
         with self._lock:
             self._cache_at = 0.0
+
+    def get_cached_status(self, cfg: dict | None = None) -> dict:
+        """Instant non-blocking status snapshot from memory (used by admin settings GET/POST)."""
+        cur = cfg if isinstance(cfg, dict) else load_config(self.state_dir)
+        url, token, entities, aliases = cur['url'], cur['token'], cur['entities'], cur['aliases']
+        if not url or not token or not entities:
+            return {'connected': False, 'stale': False, 'error': '', 'updated_at': 0, 'entities': []}
+        sig = (url, token, tuple(entities), tuple(sorted(aliases.items())))
+        with self._lock:
+            if self._cache_cfg_sig == sig and self._cached_entities:
+                return {
+                    'connected': self._last_connected,
+                    'stale': not self._last_connected,
+                    'error': self._last_error,
+                    'updated_at': self._last_updated,
+                    'entities': [dict(e) for e in self._cached_entities],
+                }
+            # Apply updated aliases over cached entities if url/token match
+            if self._cached_entities and self._cache_cfg_sig and self._cache_cfg_sig[:2] == (url, token):
+                by_id = {e['entity_id']: dict(e) for e in self._cached_entities}
+                reordered = []
+                for eid in entities:
+                    if eid in by_id:
+                        ent = by_id[eid]
+                        ent['name'] = (aliases.get(eid) or ent.get('friendly_name') or eid)[:32]
+                        reordered.append(ent)
+                if reordered:
+                    return {
+                        'connected': self._last_connected,
+                        'stale': True,
+                        'error': self._last_error,
+                        'updated_at': self._last_updated,
+                        'entities': reordered,
+                    }
+        return {'connected': False, 'stale': False, 'error': '', 'updated_at': 0, 'entities': []}
 
     def _http_json(self, base_url: str, token: str, path: str, *, method: str = 'GET', payload: dict | None = None, timeout: float = HTTP_TIMEOUT_SEC):
         _check_resolved_host_safe(base_url)
@@ -466,12 +589,19 @@ class HomeAssistantClient:
         except ValueError:
             raise RuntimeError('Home Assistant 返回了非 JSON 数据') from None
 
+    def _fetch_one(self, url: str, token: str, eid: str, aliases: dict[str, str]) -> dict | None:
+        raw = self._http_json(url, token, f'/api/states/{urllib.parse.quote(eid, safe=".")}')
+        if isinstance(raw, dict) and raw.get('entity_id'):
+            return _format_entity(raw, aliases)
+        return None
+
     def get_status(self, *, force: bool = False) -> dict:
         cfg = load_config(self.state_dir)
         url, token, entities, aliases = cfg['url'], cfg['token'], cfg['entities'], cfg['aliases']
         if not url or not token:
             with self._lock:
                 self._cached_entities = []
+                self._cache_cfg_sig = None
                 self._cache_at = 0.0
                 self._last_connected = False
                 self._last_error = ''
@@ -484,6 +614,12 @@ class HomeAssistantClient:
                 'entities': [],
             }
         if not entities:
+            with self._lock:
+                self._cached_entities = []
+                self._cache_cfg_sig = None
+                self._cache_at = 0.0
+                self._last_connected = False
+                self._last_error = ''
             return {
                 'configured': True,
                 'connected': True,
@@ -511,22 +647,45 @@ class HomeAssistantClient:
                     'entities': [dict(e) for e in self._cached_entities],
                 }
 
-        def _fetch_one(eid: str):
-            raw = self._http_json(url, token, f'/api/states/{urllib.parse.quote(eid, safe=".")}')
-            if isinstance(raw, dict) and raw.get('entity_id'):
-                return _format_entity(raw, aliases)
-            return None
-
-        futures = [(eid, self._pool.submit(_fetch_one, eid)) for eid in entities]
         fresh: list[dict] = []
         errors: list[str] = []
-        for eid, fut in futures:
+        need_per_entity = len(entities) == 1
+
+        # Prefer a single GET /api/states call for >=2 entities (5s cap vs 40s outage stall).
+        if not need_per_entity:
             try:
-                item = fut.result(timeout=HTTP_TIMEOUT_SEC + 1.5)
-                if item:
-                    fresh.append(item)
-            except Exception as exc:
-                errors.append(str(exc))
+                raw_all = self._http_json(url, token, '/api/states', timeout=HTTP_TIMEOUT_SEC)
+                if isinstance(raw_all, list):
+                    wanted = set(entities)
+                    by_id: dict[str, dict] = {}
+                    for raw_item in raw_all:
+                        if not isinstance(raw_item, dict):
+                            continue
+                        rid = str(raw_item.get('entity_id') or '').strip().lower()
+                        if rid in wanted:
+                            by_id[rid] = _format_entity(raw_item, aliases)
+                    fresh = [by_id[eid] for eid in entities if eid in by_id]
+                    if not fresh:
+                        errors.append('所选实体在 Home Assistant 中未找到')
+                else:
+                    need_per_entity = True
+            except RuntimeError as exc:
+                if '返回数据过大' in str(exc):
+                    need_per_entity = True
+                else:
+                    errors.append(str(exc))
+
+        if need_per_entity:
+            deadline = time.monotonic() + HTTP_TIMEOUT_SEC + 2.5
+            futures = [(eid, self._pool.submit(self._fetch_one, url, token, eid, aliases)) for eid in entities]
+            for eid, fut in futures:
+                rem = max(0.05, deadline - time.monotonic())
+                try:
+                    item = fut.result(timeout=rem)
+                    if item:
+                        fresh.append(item)
+                except Exception as exc:
+                    errors.append(str(exc))
 
         ts_now = int(time.time())
         with self._lock:
@@ -593,6 +752,29 @@ class HomeAssistantClient:
             'entities': discovered[:MAX_DISCOVER_ITEMS],
         }
 
+    def _patch_cached_entity(self, cfg: dict, new_ent: dict) -> dict | None:
+        sig = (cfg['url'], cfg['token'], tuple(cfg['entities']), tuple(sorted(cfg['aliases'].items())))
+        ts_now = int(time.time())
+        with self._lock:
+            if self._cache_cfg_sig != sig or not self._cached_entities:
+                return None
+            updated_list = [new_ent if e.get('entity_id') == new_ent['entity_id'] else e for e in self._cached_entities]
+            if not any(e.get('entity_id') == new_ent['entity_id'] for e in updated_list):
+                return None
+            self._cached_entities = updated_list
+            self._cache_at = time.monotonic()
+            self._last_connected = True
+            self._last_error = ''
+            self._last_updated = ts_now
+            return {
+                'configured': True,
+                'connected': True,
+                'stale': False,
+                'error': '',
+                'updated_at': ts_now,
+                'entities': [dict(e) for e in updated_list],
+            }
+
     def control(
         self,
         *,
@@ -612,7 +794,16 @@ class HomeAssistantClient:
         st = self.get_status(force=False)
         entities = st.get('entities') or []
         if not entities and entity_id and entity_id.lower() in cfg['entities']:
-            entities = [{'entity_id': entity_id.lower(), 'domain': entity_id.lower().split('.', 1)[0], 'name': cfg['aliases'].get(entity_id.lower(), entity_id.lower()), 'state': 'unknown', 'controllable': entity_id.lower().split('.', 1)[0] in CONTROLLABLE_DOMAINS}]
+            dom0 = entity_id.lower().split('.', 1)[0]
+            entities = [{
+                'entity_id': entity_id.lower(),
+                'domain': dom0,
+                'name': cfg['aliases'].get(entity_id.lower(), entity_id.lower()),
+                'state': 'unknown',
+                'is_on': False,
+                'controllable': dom0 in CONTROLLABLE_DOMAINS,
+                'attributes': {},
+            }]
 
         ent, err = resolve_entity(entity_id or target, entities, require_controllable=True)
         if ent is None:
@@ -640,8 +831,9 @@ class HomeAssistantClient:
         payload: dict[str, object] = {'entity_id': eid}
         service = ''
         reply_verb = '已操作'
+        is_explicit_stop = act in ('turn_off', 'stop', 'pause')
 
-        if act == 'set_temperature' or (temperature is not None and domain in ('climate', 'water_heater')):
+        if act == 'set_temperature' or (not is_explicit_stop and temperature is not None and domain in ('climate', 'water_heater')):
             if domain not in ('climate', 'water_heater'):
                 raise ValueError(f'「{ent["name"]}」不支持调节温度')
             if temperature is None or isinstance(temperature, bool):
@@ -655,18 +847,18 @@ class HomeAssistantClient:
             service = 'set_temperature'
             payload['temperature'] = round(t_val, 1)
             reply_verb = f'已将温度设为 {payload["temperature"]}°C'
-        elif act == 'set_hvac_mode' or (hvac_mode and domain == 'climate'):
+        elif act == 'set_hvac_mode' or (not is_explicit_stop and hvac_mode and domain == 'climate'):
             if domain != 'climate':
                 raise ValueError(f'「{ent["name"]}」不支持空调模式切换')
             hm = str(hvac_mode or '').strip().lower()
-            hm_map = {'制冷': 'cool', '制热': 'heat', '自动': 'auto', '除湿': 'dry', '送风': 'fan_only', '关闭': 'off'}
+            hm_map = {'制冷': 'cool', '制热': 'heat', '自动': 'auto', '除湿': 'dry', '送风': 'fan_only', '冷暖自动': 'heat_cool', '关闭': 'off'}
             hm = hm_map.get(hm, hm)
             if hm not in ALLOWED_HVAC_MODES:
                 raise ValueError(f'不支持的空调模式：{hvac_mode}')
             service = 'set_hvac_mode'
             payload['hvac_mode'] = hm
             reply_verb = f'已切换为{_STATE_CN.get(hm, hm)}模式'
-        elif act == 'set_brightness' or (brightness_pct is not None and domain == 'light'):
+        elif act == 'set_brightness' or (not is_explicit_stop and brightness_pct is not None and domain == 'light'):
             if domain != 'light':
                 raise ValueError(f'「{ent["name"]}」不支持调节亮度')
             if brightness_pct is None or isinstance(brightness_pct, bool):
@@ -711,6 +903,37 @@ class HomeAssistantClient:
                 reply_verb = '已安排回充' if cleaning else '已开始清扫'
             else:
                 service, reply_verb = 'start', '已开始清扫'
+        elif domain == 'media_player':
+            if act == 'turn_on':
+                service, reply_verb = 'turn_on', '已开启'
+            elif act == 'turn_off':
+                service, reply_verb = 'turn_off', '已关闭'
+            elif act == 'pause':
+                service, reply_verb = 'media_pause', '已暂停'
+            elif act == 'stop':
+                service, reply_verb = 'media_stop', '已停止'
+            elif act == 'toggle':
+                st_mp = str(ent.get('state') or '').lower()
+                if st_mp in ('playing', 'paused'):
+                    service = 'media_play_pause'
+                    reply_verb = '已暂停' if st_mp == 'playing' else '已继续播放'
+                else:
+                    service = 'toggle'
+                    reply_verb = '已关闭' if ent.get('is_on') else '已开启'
+            else:
+                raise ValueError(f'不支持的操作：{action}')
+        elif domain == 'water_heater':
+            if act == 'turn_off':
+                service, reply_verb = 'turn_off', '已关闭'
+            elif act == 'turn_on':
+                service, reply_verb = 'turn_on', '已开启'
+            elif act == 'toggle':
+                if ent.get('is_on'):
+                    service, reply_verb = 'turn_off', '已关闭'
+                else:
+                    service, reply_verb = 'turn_on', '已开启'
+            else:
+                raise ValueError(f'不支持的操作：{action}')
         elif domain == 'climate':
             if act == 'turn_off':
                 service, reply_verb = 'turn_off', '已关闭'
@@ -734,10 +957,47 @@ class HomeAssistantClient:
         if not IDENT_RE.fullmatch(service) or service not in ALLOWED_SERVICES.get(domain, frozenset()):
             raise ValueError(f'设备类型 {domain} 不支持服务 {service}')
 
-        self._http_json(cfg['url'], cfg['token'], f'/api/services/{domain}/{service}', method='POST', payload=payload, timeout=6.0)
-        self.invalidate()
-        updated = self.get_status(force=True)
-        new_ent = next((e for e in (updated.get('entities') or []) if e.get('entity_id') == eid), ent)
+        try:
+            svc_resp = self._http_json(cfg['url'], cfg['token'], f'/api/services/{domain}/{service}', method='POST', payload=payload, timeout=6.0)
+        except RuntimeError:
+            # Fallback for climate integrations that lack climate.turn_on
+            if domain == 'climate' and service == 'turn_on':
+                raw_modes = (ent.get('attributes') or {}).get('hvac_modes')
+                modes = [str(m).lower() for m in raw_modes] if isinstance(raw_modes, list) else []
+                pick = next((m for m in ('auto', 'cool', 'heat', 'heat_cool', 'fan_only', 'dry') if m in modes), '')
+                if not pick:
+                    pick = next((m for m in modes if m in ALLOWED_HVAC_MODES and m != 'off'), '')
+                if pick:
+                    svc_resp = self._http_json(
+                        cfg['url'], cfg['token'], '/api/services/climate/set_hvac_mode',
+                        method='POST', payload={'entity_id': eid, 'hvac_mode': pick}, timeout=6.0,
+                    )
+                    reply_verb = f'已开启（{_STATE_CN.get(pick, pick)}）'
+                else:
+                    raise
+            else:
+                raise
+
+        # Prefer fast single-entity refresh + in-place cache patch (<150ms instead of 32 fetches)
+        new_ent = None
+        if isinstance(svc_resp, list):
+            for st_obj in svc_resp:
+                if isinstance(st_obj, dict) and str(st_obj.get('entity_id') or '').strip().lower() == eid:
+                    new_ent = _format_entity(st_obj, cfg['aliases'])
+                    break
+        if new_ent is None:
+            with contextlib.suppress(Exception):
+                new_ent = self._fetch_one(cfg['url'], cfg['token'], eid, cfg['aliases'])
+
+        updated = self._patch_cached_entity(cfg, new_ent) if new_ent is not None else None
+        if updated is None:
+            self.invalidate()
+            updated = self.get_status(force=True)
+            if new_ent is None:
+                new_ent = next((e for e in (updated.get('entities') or []) if e.get('entity_id') == eid), ent)
+
+        if service == 'toggle' and new_ent is not ent and not new_ent.get('unavailable'):
+            reply_verb = '已开启' if new_ent.get('is_on') else '已关闭'
         msg = f'{reply_verb}「{new_ent["name"]}」。'
         return {
             'entity': new_ent,
@@ -811,7 +1071,8 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
         else:
             cfg = await io_runner(lambda: load_config(state_dir))
         en = _enabled()
-        st = await io_runner(lambda: ha.get_status(force=False)) if (en and cfg['url'] and cfg['token'] and cfg['entities']) else {'connected': False, 'entities': [], 'error': ''}
+        # Non-blocking: return cached snapshot so an unreachable HA server never stalls config edits with 504.
+        st = ha.get_cached_status(cfg) if en else {'connected': False, 'entities': [], 'error': ''}
         return web.json_response(
             {'ok': True, **sanitize_for_admin(cfg, enabled=en), 'status': st},
             headers={'Cache-Control': 'no-store'},
@@ -842,17 +1103,24 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
             if not st.get('configured'):
                 return web.json_response({'ok': False, 'text': 'Home Assistant 还没有配置地址和访问令牌，请先在手机管理后台完成配置。'})
             ents = st.get('entities') or []
+            if not st.get('connected') and not ents:
+                return web.json_response({'ok': False, 'text': st.get('error') or '暂时无法连接到 Home Assistant，请检查局域网连接或服务地址。'})
             if not ents:
                 return web.json_response({'ok': True, 'text': 'Home Assistant 已连接，但还没有在后台选择要控制的设备。'})
+            stale_pfx = '（离线缓存）' if st.get('stale') else ''
             q = str(data.get('target') or '').strip()
             if q:
                 ent, err = resolve_entity(q, ents, require_controllable=False)
                 if ent is None:
                     return web.json_response({'ok': False, 'text': err})
-                extra = f'（{ent["extra"]}）' if ent.get('extra') else ''
-                return web.json_response({'ok': True, 'text': f'{ent["name"]}当前{ent["state_text"]}{extra}。', 'entity': ent})
-            parts = [f'{e["name"]}{e["state_text"]}' + (f'({e["extra"]})' if e.get('extra') else '') for e in ents[:12]]
-            return web.json_response({'ok': True, 'text': '当前家居设备状态：' + '；'.join(parts) + '。', 'entities': ents})
+                ex = ent.get('extra') or ''
+                extra = f'（{ex}）' if (ex and ex != ent.get('state_text')) else ''
+                return web.json_response({'ok': True, 'text': f'{stale_pfx}{ent["name"]}当前{ent["state_text"]}{extra}。', 'entity': ent})
+            parts = [
+                f'{e["name"]}{e["state_text"]}' + (f'({e["extra"]})' if (e.get('extra') and e.get('extra') != e.get('state_text')) else '')
+                for e in ents[:12]
+            ]
+            return web.json_response({'ok': True, 'text': f'{stale_pfx}当前家居设备状态：' + '；'.join(parts) + '。', 'entities': ents})
         try:
             res = await io_runner(lambda: ha.control(
                 entity_id=str(data.get('entity_id') or ''),

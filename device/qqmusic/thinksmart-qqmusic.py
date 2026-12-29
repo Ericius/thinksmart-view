@@ -9129,7 +9129,8 @@ class QQMusicEngine:
                 )
             return res
 
-        if not explicit_song:
+        src_norm = str(source or 'auto').strip().lower()
+        if not explicit_song and src_norm not in ('netease', '163', 'cloudmusic'):
             if amb_q in amb_exact_map:
                 if not _plg_on('sleep'):
                     return {'ok': False, 'disabled': True, 'plugin_disabled': 'sleep', 'error': '助眠睡眠插件未开启'}
@@ -9138,7 +9139,6 @@ class QQMusicEngine:
                 if not _plg_on('sleep'):
                     return {'ok': False, 'disabled': True, 'plugin_disabled': 'sleep', 'error': '助眠睡眠插件未开启'}
                 return _wrap_amb_res(self.set_ambient(amb_suf_only[amb_q]))
-        src_norm = str(source or 'auto').strip().lower()
         cfg_now = load_config()
         nas_pubs = subsonic.public_all_sources(cfg_now)
         sub_pub = nas_pubs['subsonic']
@@ -9172,12 +9172,7 @@ class QQMusicEngine:
             )
             or any(k in raw_ql for k in ('局域网', '私有曲库'))
         )
-        hint_netease = (
-            src_norm in ('netease', '163', 'cloudmusic')
-            or any(k in raw_ql for k in ('网易云', '云音乐'))
-            or bool(re.search(r'(?<![a-z0-9])netease(?![a-z0-9])', raw_ql))
-        )
-        if hint_netease and _ts_ne is not None:
+        if _ts_ne is not None and _ts_ne.should_route_voice(src_norm, raw_ql):
             return _ts_ne.voice_play_query(self, raw_q, q)
         explicit_subsonic = hint_fnmusic or hint_smb or hint_sub or hint_generic_nas
         shuffled = '随机' in raw_q or '随便' in raw_q or 'random' in raw_ql
@@ -9301,6 +9296,8 @@ class QQMusicEngine:
                     _bump_fav_seq()
                     return {'ok': True, 'mode_only': True, 'favorited': True, 'track': self._public_track(cur_trk), 'message': f'已把《{cur_title}》收藏到{nas_pubs[cur_src]["name"]}'}
                 return dict(fav_res, mode_only=True) if isinstance(fav_res, dict) else {'ok': False, 'mode_only': True, 'error': '收藏失败'}
+            if cur_trk.get('is_netease') and _ts_ne is not None:
+                return _ts_ne.voice_like_track(cur_trk, True, self._public_track)
             if re.fullmatch(r'[0-9A-Za-z]{6,24}', cur_mid):
                 fav_res = qq_fav_set(cur_mid, True)
                 if isinstance(fav_res, dict) and fav_res.get('ok'):
@@ -9371,6 +9368,8 @@ class QQMusicEngine:
                     )
                     if tracks:
                         break
+        if not tracks and q and _ts_ne is not None:
+            tracks = _ts_ne.fallback_search_tracks(q, 20)
         if not tracks and q:
             tracks = search_local(q, 50)
         if not tracks and why:
@@ -10013,15 +10012,7 @@ class QQMusicEngine:
                     self.save_session(defer=True)
             threading.Thread(target=_load_local_lrc, args=(track['url'], gen), daemon=True).start()
         elif need_lrc and track.get('is_netease') and _ts_ne is not None:
-            def _load_ne_lrc(nid, g):
-                lrc = _ts_ne.get_lyrics(nid)
-                changed = False
-                with self._lock:
-                    if g == self._gen and lrc != self.lyrics:
-                        self.lyrics, self.lyrics_seq, changed = lrc, self.lyrics_seq + 1, True
-                if changed:
-                    self.save_session(defer=True)
-            threading.Thread(target=_load_ne_lrc, args=(track.get('netease_id') or track.get('mid') or '', gen), daemon=True).start()
+            _ts_ne.load_lrc_async(self, track, gen)
         elif need_lrc and track.get('mid'):
             def _load_lrc(m, g):
                 lrc = qq_lyric(m)
@@ -10201,9 +10192,9 @@ class QQMusicEngine:
                     if self._starting_gen == gen:
                         self._starting_gen = -1
                     return
-            why = ''
+            why, song_only = '', None
             if track.get('is_netease') and _ts_ne is not None:
-                ne_vk, why = _ts_ne.resolve_track_url(track.get('netease_id') or track.get('mid') or '')
+                ne_vk, why, song_only = _ts_ne.resolve_track_url(track.get('netease_id') or track.get('mid') or '')
                 if ne_vk and ne_vk.get('url'):
                     track.update(ne_vk)
             elif track.get('mid'):
@@ -10223,9 +10214,8 @@ class QQMusicEngine:
                     track.update(fb)
                     track['_retried'] = True
             if not track.get('url'):
-                expired = not why and login_health().get('state') == 'expired'
-                self._note_play_problem(gen, track, why or ('QQ 音乐登录过期了，重新扫码后再试' if expired else
-                                                            '这首歌放不了，可能要会员或已下架'), not why)
+                expired = not why and not track.get('is_netease') and login_health().get('state') == 'expired'
+                self._note_play_problem(gen, track, why or ('QQ 音乐登录过期了，重新扫码后再试' if expired else '这首歌放不了，可能要会员或已下架'), (not why) if song_only is None else song_only)
 
             meta_changed = False
             with self._lock:
@@ -10376,7 +10366,7 @@ class QQMusicEngine:
 
     def _note_no_sound(self, gen: int, track: dict, text: str) -> None:
         """An address was there, but nothing came from it: is it the network, or only this song?"""
-        if _qq_online():
+        if track.get('is_netease') or _qq_online():
             self._note_play_problem(gen, track, text, not track.get('is_live'))
         else:
             self._note_play_problem(gen, track, _NET_AWAY_TEXT if track.get('radio_id') else _QQ_AWAY_TEXT, False)
@@ -10697,7 +10687,7 @@ class QQMusicEngine:
                 _sp_blk = urllib.parse.urlsplit(url)
                 _safe_blk = _sp_blk._replace(query='***' if _sp_blk.query else '', fragment='').geturl()
                 log.warning('Blocked/unreachable stream URL in decoder: %r', _safe_blk)
-                if not track.get('_retried') and not track.get('is_local') and not track.get('radio_id') and not is_subsonic:
+                if not track.get('_retried') and not track.get('is_local') and not track.get('radio_id') and not is_subsonic and not track.get('is_netease'):
                     with self._lock:
                         if gen != self._gen or not self.playing or self.paused:
                             return
@@ -10787,10 +10777,10 @@ class QQMusicEngine:
             self._advance_on_eof(gen, force_next=False)
             return
 
-        env = {**os.environ, 'XDG_RUNTIME_DIR': '/run/user/1000', 'PULSE_SERVER': 'unix:/run/user/1000/pulse/native'}
+        env = _ts_ne.ffmpeg_env(os.environ, bool(track.get('is_netease') or is_subsonic)) if _ts_ne else {**os.environ, 'XDG_RUNTIME_DIR': '/run/user/1000', 'PULSE_SERVER': 'unix:/run/user/1000/pulse/native'}
         pacat = None
         try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         except Exception as e:
             with self._lock:
                 if self._starting_gen == gen:
@@ -11133,7 +11123,7 @@ class QQMusicEngine:
                     if gen == self._gen and 0 <= self.index < len(self.queue):
                         self.queue[self.index]['url'] = None
                         self.queue[self.index]['_url_ts'] = None
-            if not track.get('_retried') and not track.get('is_local') and not track.get('radio_id') and not is_subsonic:
+            if not track.get('_retried') and not track.get('is_local') and not track.get('radio_id') and not is_subsonic and not track.get('is_netease'):
                 with self._lock:
                     if gen != self._gen or not self.playing or self.paused:
                         return
@@ -12384,9 +12374,11 @@ def make_app(ctrl_pool=None) -> web.Application:
             page = 1
         q_raw = body.get('query', '')
         src = str(body.get('source') or 'all').strip().lower()
-        if src not in ('all', 'qq', 'subsonic', 'fnmusic', 'smb', 'local'):
+        if src not in ('all', 'qq', 'netease', 'subsonic', 'fnmusic', 'smb', 'local'):
             src = 'all'
         loop = asyncio.get_running_loop()
+        if src == 'netease' and _ts_ne is not None:
+            return web.json_response(await loop.run_in_executor(None, _ts_ne.search_http, q_raw, limit, page))
         if src == 'local':
             loc_all = await loop.run_in_executor(None, search_local, q_raw, _LOCAL_LIST_MAX)
             start_i = (page - 1) * limit
@@ -12659,6 +12651,9 @@ def make_app(ctrl_pool=None) -> web.Application:
             if res.get('ok'):
                 _bump_fav_seq()
             return web.json_response(res, status=200 if res.get('ok') else 400)
+        if mid.startswith('ne:') and _ts_ne is not None:
+            res, st_c = await loop.run_in_executor(None, _ts_ne.handle_fav_api, req.method, mid, body.get('on') if req.method == 'POST' else None)
+            return web.json_response(res, status=st_c)
         if not _FAV_MID_RE.fullmatch(mid):
             return web.json_response({'ok': False, 'error': '不是 QQ 音乐的歌，没法收藏'}, status=400)
         if req.method == 'GET':
@@ -12735,7 +12730,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                             else:
                                 nt['url'] = None
                                 nt['_url_ts'] = None
-                                if not tr.get('is_subsonic'):
+                                if not tr.get('is_subsonic') and not tr.get('is_netease'):
                                     nt['quality'] = dq
                             nt.pop('_retried', None)
                             nt.pop('_drop_retries', None)

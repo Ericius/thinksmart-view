@@ -3277,7 +3277,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   let vcBotId = '', vcUnspokenId = '';
   const vcReadMs = a => (vcUnspokenId && vcBotId === vcUnspokenId ? Math.min(90000, a.length * 200) : 0);
   addEventListener('ts-voice-msg', e => { const m = e.detail; if (m && m.role === 'bot' && m.unspoken) vcUnspokenId = String(m.id); });
-  const TOOL_DOING = { web_search: '正在联网搜索', get_weather: '正在查天气', get_news_from_newsnow: '正在看新闻', play_music: '正在找歌', get_lunar: '正在看日历', 'self.server.status': '正在看服务器', 'self.tutor.explain': '正在打开黑板', 'self.tutor.dictation': '正在控制听写', 'self.study.summary': '正在汇总学情', 'self.screen.navigate': '正在切换页面', 'self.screen.display': '正在调节屏幕', 'self.home.photos': '正在控制电子相框', 'self.home.schedule': '正在看课程表', 'self.home.checkin': '正在看吃药提醒' };
+  const TOOL_DOING = { web_search: '正在联网搜索', get_weather: '正在查天气', get_news_from_newsnow: '正在看新闻', play_music: '正在找歌', get_lunar: '正在看日历', 'self.server.status': '正在看服务器', 'self.tutor.explain': '正在打开黑板', 'self.tutor.dictation': '正在控制听写', 'self.study.summary': '正在汇总学情', 'self.screen.navigate': '正在切换页面', 'self.screen.display': '正在调节屏幕', 'self.home.photos': '正在控制电子相框', 'self.home.schedule': '正在看课程表', 'self.home.checkin': '正在看吃药提醒', 'self.home_assistant.status': '正在看智能家居', 'self.home_assistant.control': '正在控制智能家居' };
   vcTool = () => (vcTurnTool && !vcTurnTool.error ? (TOOL_DOING[vcTurnTool.name] || (vcTurnTool.name.startsWith('get_news') ? '正在看新闻' : vcTurnTool.name.startsWith('self.music.') ? '正在准备音乐' : '')) : '');
   // 正开着设置里的「对话」：对话就在眼前，只留胶囊
   const chatOpen = () => !!document.querySelector('#settings.on #settingsPanel > .sec.on[data-sec="chat"]');

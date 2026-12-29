@@ -46,7 +46,7 @@
   const filters = $ha('#haFilters'), grid = $ha('#haGrid'), empty = $ha('#haEmpty');
   const body = $ha('#haBody'), notice = $ha('#haNotice'), refresh = $ha('#haRefresh');
   const busy = new Set();
-  let enabled = false, ready = false, online = false, cached = false;
+  let enabled = false, ready = false, online = false, cached = false, lastError = '';
   let rows = [], filter = '全部', trigger = null, epoch = 0, revision = 0;
   let polling = 0, messageTimer = 0, activeRead = null, refreshPending = false;
   const opened = () => !page.hidden;
@@ -88,7 +88,7 @@
     const attr = e.controllable ? `data-command="main" aria-label="${esc(action || (on ? '关闭' : '开启'))}${name}"${action ? '' : ' aria-pressed="' + on + '"'}${locked ? ' disabled' : ''}` : '';
     const temp = e.attributes?.temperature;
     let adjust = '';
-    if (e.domain === 'climate' && on && temp != null && Number.isFinite(Number(temp))) {
+    if (e.domain === 'climate' && on && temp != null && temp !== '' && Number.isFinite(Number(temp))) {
       const step = (delta, label, icon) =>
         `<button data-command="${delta}" aria-label="${name}${label}" ${locked || Number(temp) + delta < 16 || Number(temp) + delta > 32 ? 'disabled' : ''}>${icon}</button>`;
       adjust = `<div class="ha-temp">${step(-1,'降温',icons.minus)}<b>${Number(temp)}°C</b>${step(1,'升温',icons.add)}</div>`;
@@ -122,7 +122,7 @@
       lastGrid = content;
     }
     empty.hidden = items.length > 0;
-    empty.textContent = rows.length ? '目前没有开启的设备' : activeRead ? '正在读取设备状态…' : '暂时无法连接，请稍后刷新';
+    empty.textContent = rows.length ? '目前没有开启的设备' : activeRead ? '正在读取设备状态…' : (lastError || '暂时无法连接，请稍后刷新');
   }
   let lastGrid = '';
   function cancelRead() {
@@ -144,6 +144,7 @@
     lastGrid = '';
     rows = [];
     online = cached = false;
+    lastError = '';
     if (trigger?.isConnected && awake()) trigger.focus({preventScroll:true});
     trigger = null;
   }
@@ -164,6 +165,7 @@
     rows = data.entities;
     online = !!data.connected;
     cached = !!data.stale && rows.length > 0;
+    lastError = typeof data.error === 'string' ? data.error : '';
   }
   async function read(force = false) {
     if (!enabled || !awake() || activeRead) return;
@@ -270,13 +272,16 @@
     } else setReady(false);
   }
   grid.addEventListener('click', event => {
-    const b = event.target.closest('button[data-command]');
+    const t = event.target instanceof Element ? event.target : event.target?.parentElement;
+    const b = t?.closest?.('button[data-command]');
     if (!b || b.disabled) return;
-    const e = rows.find(row => row.entity_id === b.closest('[data-unit]').dataset.unit);
+    const unit = b.closest('[data-unit]');
+    const e = unit && rows.find(row => row.entity_id === unit.dataset.unit);
     if (e) command(e, b.dataset.command);
   });
   filters.addEventListener('click', event => {
-    const button = event.target.closest('button[data-filter]');
+    const t = event.target instanceof Element ? event.target : event.target?.parentElement;
+    const button = t?.closest?.('button[data-filter]');
     if (!button) return;
     filter = button.dataset.filter;
     body.scrollTop = 0;

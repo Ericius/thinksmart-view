@@ -6,13 +6,14 @@ Wants=NetworkManager.service
 [Service]
 Type=oneshot
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-ExecStart=/usr/bin/python3 -B -I /usr/local/sbin/thinksmart-wifi-watchdog
-TimeoutStartSec=90
+ExecStart=/usr/bin/python3 -B -I -S /usr/local/sbin/thinksmart-wifi-watchdog
+TimeoutStartSec=150
 RuntimeDirectory=thinksmart-wifi-watchdog
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
+UMask=0077
 Nice=10
-MemoryMax=32M
-TasksMax=16
+MemoryMax=64M
+TasksMax=32
 ProtectHome=read-only
 PrivateTmp=yes

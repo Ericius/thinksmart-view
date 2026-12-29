@@ -222,7 +222,8 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
             consumers = ("home", "client", "hub", "admin")
         add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode, required_by=consumers)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
-        add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)
+        sbin_consumers = ("configs",) if p.name == "thinksmart-wifi-watchdog" else ()
+        add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755, required_by=sbin_consumers)
     for vpkg in ("lunar_python", "smbprotocol", "smbclient", "spnego"):
         if (DEV_DIR / "vendor" / vpkg).is_dir():
             add_tree("system", DEV_DIR / "vendor" / vpkg, f"/opt/thinksmart-addons/vendor/{vpkg}", "root")
@@ -1735,14 +1736,22 @@ if MANIFEST or STALE:
     if need_udev_reload:
         run(['udevadm', 'control', '--reload-rules'], check=False)
         run(['udevadm', 'trigger', '--subsystem-match=iio'], check=False)
-    for m in MANIFEST:
-        rp_c = m['remote_path']
-        if rp_c.startswith('/etc/sysctl.d/') and rp_c.endswith('.conf') and os.path.isfile(rp_c):
-            run(['sysctl', '-p', rp_c], check=False)
+    if any(m['remote_path'].startswith('/etc/sysctl.d/') for m in MANIFEST):
+        sc_bin = next((c for c in ('/lib/systemd/systemd-sysctl', '/usr/lib/systemd/systemd-sysctl', shutil.which('systemd-sysctl') or '') if c and os.path.isfile(c)), '')
+        if sc_bin:
+            run([sc_bin], check=False)
+        else:
+            run(['sysctl', '--system'], check=False)
+    if any(m['remote_path'].startswith('/etc/NetworkManager/conf.d/') for m in MANIFEST):
+        run(['nmcli', 'general', 'reload', 'conf'], check=False)
     if any(m['remote_path'].startswith('/etc/ssh/sshd_config.d/') for m in MANIFEST):
-        if run(['sshd', '-t'], check=False).returncode == 0:
-            if run(['systemctl', 'reload', 'ssh'], check=False).returncode != 0:
-                run(['systemctl', 'reload', 'sshd'], check=False)
+        sshd_bin = shutil.which('sshd') or ('/usr/sbin/sshd' if os.path.exists('/usr/sbin/sshd') else 'sshd')
+        os.makedirs('/run/sshd', mode=0o755, exist_ok=True)
+        r_ssh = run([sshd_bin, '-t'], check=False)
+        if r_ssh.returncode != 0:
+            raise RuntimeError(f'sshd -t failed: {{(r_ssh.stderr or r_ssh.stdout or r_ssh.returncode)}}'[:240])
+        if run(['systemctl', 'reload', 'ssh'], check=False).returncode != 0:
+            run(['systemctl', 'reload', 'sshd'], check=False)
 
     # Selective safe service restarts (NEVER mic / pipewire / tunnel!)
     FORBIDDEN = set({json.dumps(sorted(FORBIDDEN_RESTART_UNITS))})

@@ -438,7 +438,7 @@ PLUGIN_SPECS = (
         'default': False,
         'mcp_tools': ('self.home_assistant.status', 'self.home_assistant.control'),
         'nav_pages': (),
-        'home_tile': '',
+        'home_tile': 'home_assistant',
         'admin_view': '',
         'port': 0,
     },
