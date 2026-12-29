@@ -1355,6 +1355,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
 }}
 </style>
 <script defer src="./muse-room.js"></script>
+<script defer src="./ha_admin.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -6447,9 +6448,7 @@ cfgWideMq.addEventListener && cfgWideMq.addEventListener('change', () => {
   if (cur === 'cfg') { if (!cfgUi.page && cfgWideMq.matches) openCfgPage(cfgPageFromHash('cfg')); syncCfgHead(); syncTopbar(); }
 });
 
-/* ---------------- 搜设置 ----------------
-   找的就是各页上写着的字，每次现读，不另记一份清单；FIND_WORDS 只补页面上没写、但人会这么叫的词。
-   点了结果只是带过去、圈出来，不会替你改任何东西。 */
+/* ---------------- 搜设置 ---------------- */
 const FIND_WORDS = {
   'cfg-model': 'AI LLM GPT ChatGPT DeepSeek 豆包 千问 Qwen Claude Gemini Ollama API 密钥 key token 网关 中转 角色 性格 提示词 智能体 反应慢 答非所问',
   'cfg-tts': '音色 嗓音 播报 朗读 换声音 语音合成 TTS',

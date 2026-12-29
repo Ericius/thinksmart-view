@@ -1,29 +1,9 @@
 #!/opt/thinksmart-addons/venv/bin/python
-"""ThinkSmart View home page service (round 109, 2026-11-09).
+"""ThinkSmart View home page service (http://127.0.0.1:8095/).
 
-Serves our own home page (clock / weather / lunar calendar / music card / app tiles) on
-http://127.0.0.1:8095/. The kiosk keeps showing XiaoZhi's page (127.0.0.1:8090, untouched,
-it owns Wi-Fi setup and the alarm screen); /usr/local/share/thinksmart-monitor/home_overlay.js
-lays this page over it as a full-screen frame and hides it again for 「小智」.
-
-Also the phone -> screen message board: the intercom phone page (VPN only) posts messages here,
-the kiosk overlay shows unread ones until 「收到」 is tapped, then the text is read out once
-through the study service's shared voice channel.
-
-API (loopback only, Host must be 127.0.0.1:8095 / localhost:8095, foreign Origins refused):
-  GET  /                      home page              GET /apps.json   app tiles (config driven)
-  GET  /api/home/state        music / study / focus / messages summary (one poll for the page)
-  GET  /api/home/weather      cached QWeather (key read from the hub's private config)
-  GET  /api/home/worldclock/weather   weather of the cities on the world clock page (asked for only while it is open)
-  GET  /api/home/calendar?ym=YYYY-MM   month grid + today (lunar, solar terms, festivals, holidays)
-  POST /api/home/music {action}  /sleep {minutes|tracks|cancel}  /study {enabled}  /focus {...}
-  GET|POST /api/home/sleepmode   sleep sessions (sound + timer + own volume; screen off), see thinksmart-qqmusic.py
-  GET  /api/home/inbox        unread messages (kiosk overlay)   POST /api/home/inbox/ack {id}
-  GET  /api/home/messages     recent messages; POST /api/home/messages {text} needs X-TS-Internal: 1
-                              and no Origin (only the intercom relay can add messages)
-  2026-11-12: messages carry who (FAMILY), voice transcripts, tag 'home' (到家了) / 'remind' (due time);
-  POST /api/home/messages/quick {quick} (internal) sets the screen's quick replies, /messages/cancel {id} drops a
-  pending reminder, /messages/tool (internal) is 小麦's: send / read / remind / reminders / cancel
+Serves the big-screen home shell (clock, weather, lunar calendar, music, tools, family
+message board, photos, market, Home Assistant quick panel) behind home_overlay.js.
+See docs/CODE_MAP.md for the full route & module index.
 """
 from __future__ import annotations
 import array
@@ -104,6 +84,10 @@ try:
     import thinksmart_tz as _tz_mod
 except Exception:
     _tz_mod = None
+try:
+    import thinksmart_ha as _ts_ha
+except Exception:
+    _ts_ha = None
 
 _IO_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix='home-io')
 atexit.register(_IO_POOL.shutdown, False)
@@ -6937,7 +6921,7 @@ def make_app(inbox=None, countdowns=None):
     static_cache = {}
     # Keep the shared shell hot. Load optional pages only on request.
     lazy_assets = {'vista.css', 'vista.js', 'spectrum.css', 'spectrum.js', 'buddy.js',
-                   'gallery.js', 'photo_frame.js', 'photo_frame.css', 'photo_core.js'}
+                   'gallery.js', 'photo_frame.js', 'photo_frame.css', 'photo_core.js', 'ha_panel.js', 'ha_panel.css'}
 
     def _static_etag(st):
         return f'"{st.st_ino:x}-{st.st_mtime_ns:x}-{st.st_size:x}"'
@@ -13926,6 +13910,8 @@ def make_app(inbox=None, countdowns=None):
         '/api/home/muse/card/action', '/api/home/muse/family',
     ):
         app.router.add_route('OPTIONS', path, preflight)
+    if _ts_ha is not None:
+        _ts_ha.register_home_routes(app, state_dir=STATE, plg_on=_plg_on, internal_check=internal, body_of=body_of, io_runner=_io, static_file=static_file)
     return app
 
 

@@ -77,7 +77,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
         "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py",
         "thinksmart_muse_family.py", "thinksmart_muse_library.py", "thinksmart_muse_rooms.py", "thinksmart_muse_inbox.py", "thinksmart_pdf_vendor.zip",
         "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt",
-        "thinksmart_study_local.py", "thinksmart_chat.py", "thinksmart_kuma.py", "thinksmart_market.py",
+        "thinksmart_study_local.py", "thinksmart_chat.py", "thinksmart_kuma.py", "thinksmart_market.py", "thinksmart_ha.py",
     })
 
     def _is_junk(p: Path) -> bool:
@@ -212,6 +212,8 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
         consumers = ("admin", "hub", "study", "tutor") if p.name == "thinksmart_chat.py" else ()
         if p.name == "thinksmart_market.py":
             consumers = ("home",)
+        if p.name == "thinksmart_ha.py":
+            consumers = ("home", "admin")
         if p.name == "thinksmart_kuma.py":
             consumers = ("admin", "monitor")
         if p.name == "thinksmart_muse_rooms.py":
@@ -1428,6 +1430,7 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor', 'admin', 'intercom'}},
     '/usr/local/bin/thinksmart_study_local.py': {{'study'}},
     '/usr/local/bin/thinksmart_market.py': {{'home'}},
+    '/usr/local/bin/thinksmart_ha.py': {{'home', 'admin'}},
     '/usr/local/bin/thinksmart_kuma.py': {{'admin', 'monitor'}},
     '/usr/local/bin/thinksmart_chat.py': {{'admin', 'hub', 'study', 'tutor'}},
     '/usr/local/bin/thinksmart_study_worker.py': {{'study'}},
@@ -1729,6 +1732,14 @@ if MANIFEST or STALE:
     if need_udev_reload:
         run(['udevadm', 'control', '--reload-rules'], check=False)
         run(['udevadm', 'trigger', '--subsystem-match=iio'], check=False)
+    for m in MANIFEST:
+        rp_c = m['remote_path']
+        if rp_c.startswith('/etc/sysctl.d/') and rp_c.endswith('.conf'):
+            run(['sysctl', '-p', rp_c], check=False)
+    if any(m['remote_path'].startswith('/etc/ssh/sshd_config.d/') for m in MANIFEST):
+        if run(['sshd', '-t'], check=False).returncode == 0:
+            if run(['systemctl', 'reload', 'ssh'], check=False).returncode != 0:
+                run(['systemctl', 'reload', 'sshd'], check=False)
 
     # Selective safe service restarts (NEVER mic / pipewire / tunnel!)
     FORBIDDEN = set({json.dumps(sorted(FORBIDDEN_RESTART_UNITS))})

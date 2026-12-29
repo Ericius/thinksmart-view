@@ -1076,6 +1076,7 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_study_local.py': {'study'},
     '/usr/local/bin/thinksmart_kuma.py': {'admin', 'monitor'},
     '/usr/local/bin/thinksmart_market.py': {'home'},
+    '/usr/local/bin/thinksmart_ha.py': {'home', 'admin'},
     '/usr/local/bin/thinksmart_chat.py': {'admin', 'hub', 'study', 'tutor'},
     '/usr/local/bin/thinksmart_study_worker.py': {'study'},
     '/usr/local/bin/thinksmart_wakeword.py': {'client', 'admin'},
@@ -1170,6 +1171,16 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
     if any(p.startswith('/etc/udev/rules.d/') for p in touched_paths):
         _run_cmd(['udevadm', 'control', '--reload'], timeout=10)
         _run_cmd(['udevadm', 'trigger', '--subsystem-match=iio'], timeout=10)
+    if not root_prefix:
+        for p in touched_paths:
+            if p.startswith('/etc/sysctl.d/') and p.endswith('.conf'):
+                _run_cmd(['sysctl', '-p', p], timeout=10)
+        if any(p.startswith('/etc/ssh/sshd_config.d/') for p in touched_paths):
+            rc_ssh, _, _ = _run_cmd(['sshd', '-t'], timeout=10)
+            if rc_ssh == 0:
+                rc_rel, _, _ = _run_cmd(['systemctl', 'reload', 'ssh'], timeout=10)
+                if rc_rel != 0:
+                    _run_cmd(['systemctl', 'reload', 'sshd'], timeout=10)
 
     extra_mods = set()
     for p in touched_paths:

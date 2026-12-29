@@ -1,19 +1,6 @@
 #!/opt/thinksmart-addons/venv/bin/python
-"""联想 View 管理后台 — thinksmart-admin（2026-11-20，Mac 上的 Claude）。
-
-一个页面管全部：可视对讲、留言板、倒数日、学习陪伴、拍照讲题这几页本来就由 thinksmart-intercom 提供，
-后台页面把它们嵌进来。本服务只补上它们原来没有的两样：
-  * 本地歌曲：列出本机（/home/ubuntu/Music 和小智的音乐文件夹）和 U 盘里的歌；上传、下载、试听、改名、
-    移动、删除（7 天内可在「最近删除」里恢复）；在家里大屏上播放。
-  * Clash（mihomo）：模式、节点选择和测速、连接、规则集；完整面板 MetaCubeXD 也从这里打开。
-    mihomo 的密钥只在本服务里，由本服务代为加到请求上，浏览器拿不到。
-
-只监听 127.0.0.1:8097，入口是 thinksmart-intercom 的 /admin/ 转发（和对讲页同一个网址）。访问控制规则：
-和远程可视一样只有两种进法——连上指定的 VPS 节点（https://203.0.113.10:18443/admin/，VPS 只对节点开放），
-或者家里局域网（http://<设备局域网 IP>:18091/admin/）；intercom 只放行隧道和私网来源，本服务再按 X-TS-Peer 核一遍。
-密码可选：默认不设（和远程可视一样）；用 /usr/local/sbin/thinksmart-set-admin-password 设了以后才要登录，
-只存 scrypt 哈希（输入不回显，不进日志）；输入空行就取消密码。
-"""
+"""联想 View 管理后台 — thinksmart-admin (127.0.0.1:8097，经 thinksmart-intercom /admin/ 转发)。
+完整分区索引见 docs/CODE_MAP.md。"""
 from __future__ import annotations
 import argparse
 import asyncio
@@ -113,6 +100,10 @@ try:
     import thinksmart_muse_storage as _ts_muse_storage
 except ImportError:
     _ts_muse_storage = None
+try:
+    import thinksmart_ha as _ts_ha
+except Exception:
+    _ts_ha = None
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s admin: %(message)s')
 log = logging.getLogger('admin')
@@ -11090,6 +11081,10 @@ def _backup_specs() -> list[dict]:
          'src': HOME_STATE / 'market.json', 'target': HOME_STATE / 'market.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
         {'arc': 'home/market.json', 'module': 'home', 'label': '金融行情自选与设置',
          'src': HOME_STATE / 'market.json', 'target': HOME_STATE / 'market.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
+        {'arc': 'home/ha.json', 'module': 'home', 'label': 'Home Assistant 智能家居配置',
+         'src': HOME_STATE / 'ha.json', 'target': HOME_STATE / 'ha.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
+        {'arc': 'home/ha.json', 'module': 'home', 'label': 'Home Assistant 智能家居配置',
+         'src': HOME_STATE / 'ha.json', 'target': HOME_STATE / 'ha.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'qqmusic/config.json', 'module': 'qqmusic', 'label': 'QQ 音乐偏好',
          'src': QQ_CFG_DIR / 'config.json', 'target': QQ_CFG_DIR / 'config.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
         {'arc': 'qqmusic/config.json', 'module': 'qqmusic', 'label': 'QQ 音乐偏好',
@@ -13535,6 +13530,8 @@ def make_app(admin: Admin) -> web.Application:
 
     r.add_get('/admin/clash-ui', _clash_ui_slash)
     r.add_get('/admin/clash-ui/{path:.*}', admin.clash_ui)
+    if _ts_ha is not None:
+        _ts_ha.register_admin_routes(app, admin, home_api=HOME_API, no_store=NO_STORE, json_body_fn=json_body, api_error_cls=ApiError)
 
     async def _startup(app_):
         is_real_cs = isinstance(aiohttp.ClientSession, type) and getattr(aiohttp.ClientSession, '__module__', '').startswith('aiohttp')

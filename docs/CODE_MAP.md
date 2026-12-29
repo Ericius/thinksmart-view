@@ -42,6 +42,7 @@
 | `thinksmart-airplay.py` | 60 KB | AirPlay 投屏与音频接收桥接 |
 | `screen-wake-daemon.py` / `vcnl4200-proximity-daemon.py` / `gpu-watchdog.py` | 6–25 KB | 亮屏唤醒记录、VCNL4200 接近光感守护、Adreno GPU 看门狗 |
 | `device/system/sbin/thinksmart-wifi-watchdog` + `99-thinksmart-regdom.conf` | 8 KB | 5GHz CN 监管域、Wi-Fi 关省电与 90s `ath10k_sdio` 假连自愈看门狗 |
+| `thinksmart_ha.py` + `99-thinksmart-ipqos.conf` + `99-thinksmart-quiet-console.conf` | 21 KB | Home Assistant 极简快捷控制引擎/路由注册器（默认关闭）、SSH 无线 `IPQoS none` 与静默控制台硬化 |
 
 ### 2.2 前端已拆分模块（`device/home/web/` → `/usr/local/share/thinksmart-home/`）
 | 文件 | 体积 | 职责 |
@@ -55,9 +56,10 @@
 | `study_tools.js` + `study_tools.css` | 224 / 77 KB | 学习工具箱（词典/音标/课程表/汇率/世界时钟/潮汐）前端 |
 | `market.html` | 100 KB | 独立全屏金融行情页面（含经典/光谱/窗景三套主题配色） |
 | `muse-family.js` + `muse-room.js` | 28 / 8 KB | Muse 家庭成员卡片与实时语音通话房间 |
+| `ha_panel.js` + `ha_panel.css`（及 `admin/web/ha_admin.js`） | 12 / 6 / 13 KB | Home Assistant 大屏右侧极简快捷抽屉与后台一键发现配置面板（默认隐藏） |
 
 ### 2.3 语音客户端 & 服务端模块化目录
-- **`device/xiaozhi-client/thinksmart_client/`**：`app.py`（主流程）、`bridge.py`（大屏事件桥）、`web.py`（8090 壳服务）、`kws.py` / `wake_asr.py` / `wake_verify.py`（唤醒与校验）、`remote_ble.py` / `remote_mic.py`（小米/Chromecast 蓝牙语音遥控器）、`muse_hook_handlers.py` / `muse_api.py` / `muse_voice.py` / `muse_proactive.py`（Muse 能力与语音通话）、`alarms.py`（闹钟调度）。
+- **`device/xiaozhi-client/thinksmart_client/`**：`app.py`（主流程）、`bridge.py`（大屏事件桥）、`web.py`（8090 壳服务）、`mcp.py` / `ha_mcp.py`（设备 MCP 与 Home Assistant 语音控家居）、`kws.py` / `wake_asr.py` / `wake_verify.py`（唤醒与校验）、`remote_ble.py` / `remote_mic.py`（小米/Chromecast 蓝牙语音遥控器）、`muse_hook_handlers.py` / `muse_api.py` / `muse_voice.py` / `muse_proactive.py`（Muse 能力与语音通话）、`alarms.py`（闹钟调度）。
 - **`device/xiaozhi-hub/main/xiaozhi-server/`**：`core/connection.py`（会话主循环）、`core/agent/`（`fast_time.py` 本地快答、`llm_router.py`、`muse_bridge.py`、`chat_history.py`、`call_names.py`）、`core/utils/mac_failover.py`（主备容灾）、`core/providers/`（ASR/LLM/TTS/MCP）、`plugins_func/functions/`（天气/新闻/搜索/点歌）。
 - **`device/monitor/web/home_overlay.js`**（4,926 行）：8090 顶层外壳逻辑——屏保状态机、横竖屏 90° 旋转容器、全局悬浮通知、语音状态同步与全局亮度/主题广播。
 

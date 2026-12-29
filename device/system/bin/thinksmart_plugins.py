@@ -426,6 +426,22 @@ PLUGIN_SPECS = (
         'admin_view': 'photos',
         'port': 0,
     },
+    {
+        'id': 'home_assistant',
+        'kind': 'feature',
+        'group': 'family',
+        'name': 'Home Assistant 智能家居',
+        'desc': '大屏极简快捷控制面板与语音控灯、空调、场景（默认关闭）',
+        'scope': 'feature',
+        'units': (),
+        'est_mb': 0,
+        'default': False,
+        'mcp_tools': ('self.home_assistant.status', 'self.home_assistant.control'),
+        'nav_pages': (),
+        'home_tile': '',
+        'admin_view': '',
+        'port': 0,
+    },
 )
 
 PLUGIN_BY_ID = {spec['id']: spec for spec in PLUGIN_SPECS}

@@ -11,7 +11,7 @@ import math
 import re
 import time
 
-from . import bridge, plugins as _plugins
+from . import bridge, ha_mcp, plugins as _plugins
 
 log = logging.getLogger(__name__)
 _NATIVE_ECOSYSTEM_TOOLS = True
@@ -142,6 +142,7 @@ TOOLS = [
         'inputSchema': {'type': 'object', 'properties': {}},
     },
     *bridge.MUSIC_TOOLS,
+    *ha_mcp.HA_TOOLS,
 ]
 
 ALARM_WHEN = ('hours', 'minutes', 'seconds', 'time', 'date', 'days_from_today')
@@ -240,11 +241,7 @@ def _dumps(value):
 
 
 def _as_bool(value) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() in ('true', '1', 'yes')
-    return False
+    return value if isinstance(value, bool) else (value.strip().lower() in ('true', '1', 'yes') if isinstance(value, str) else False)
 
 
 async def handle(payload, client=None):
@@ -290,9 +287,9 @@ async def handle(payload, client=None):
             except Exception as e:
                 log.exception('music close_ui navigate failed')
                 return result({'content': [{'type': 'text', 'text': str(e)}], 'error': str(e), 'isError': True})
-        if name in bridge._MY_TOOLS:
+        if name in bridge._MY_TOOLS or name in ha_mcp.HA_TOOL_NAMES:
             try:
-                txt = await bridge.dispatch_ecosystem_tool(name, args)
+                txt = await (ha_mcp.dispatch_ha_tool(name, args) if name in ha_mcp.HA_TOOL_NAMES else bridge.dispatch_ecosystem_tool(name, args))
                 return result({'content': [{'type': 'text', 'text': txt}], 'isError': False})
             except Exception as e:
                 log.exception('ecosystem tool %s failed', name)

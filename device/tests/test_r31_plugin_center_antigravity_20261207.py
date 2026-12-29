@@ -83,7 +83,7 @@ class PluginCenterTests(unittest.TestCase):
 
     def test_01_catalog_presets_and_fail_open_defaults(self):
         cfg = self._with_tmp_cfg()
-        self.assertEqual(len(self.tp.PLUGIN_SPECS), 20)
+        self.assertEqual(len(self.tp.PLUGIN_SPECS), 21)
         self.assertEqual([g['id'] for g in self.tp.PLUGIN_GROUPS], ['services', 'toolbox', 'focus_sleep', 'family', 'accessories'])
         self.assertEqual(self.tp.PLUGIN_PRESETS, ())
         self.assertEqual(self.tp.PRESET_BY_ID, {})
@@ -108,8 +108,9 @@ class PluginCenterTests(unittest.TestCase):
         self.assertFalse(flags['muse'])
         self.assertFalse(flags['tide'])
         self.assertFalse(flags['market'])
-        self.assertTrue(all(v for k, v in flags.items() if k not in ('muse', 'tide', 'remote_mic', 'market')))
-        self.assertEqual(self.tp.disabled_mcp_tools(), set())
+        self.assertFalse(flags['home_assistant'])
+        self.assertTrue(all(v for k, v in flags.items() if k not in ('muse', 'tide', 'remote_mic', 'market', 'home_assistant')))
+        self.assertEqual(self.tp.disabled_mcp_tools(), {'self.home_assistant.status', 'self.home_assistant.control'})
 
         # Corrupt JSON preserves default flags cleanly
         cfg.write_text('{broken json', encoding='utf-8')
@@ -119,7 +120,8 @@ class PluginCenterTests(unittest.TestCase):
         self.assertFalse(bad_flags['muse'])
         self.assertFalse(bad_flags['tide'])
         self.assertFalse(bad_flags['market'])
-        self.assertTrue(all(v for k, v in bad_flags.items() if k not in ('muse', 'tide', 'remote_mic', 'market')))
+        self.assertFalse(bad_flags['home_assistant'])
+        self.assertTrue(all(v for k, v in bad_flags.items() if k not in ('muse', 'tide', 'remote_mic', 'market', 'home_assistant')))
 
     def test_02_parent_cascade_group_aliases_and_redline_guard(self):
         cfg = self._with_tmp_cfg()
@@ -337,7 +339,7 @@ class PluginCenterTests(unittest.TestCase):
         self.assertIn('self.music.play', all_names)
         self.assertIn('self.study.focus', all_names)
         self.assertIn('self.alarm.create', all_names)
-        self.assertEqual(len(all_names), len(mcp_mod.TOOLS))
+        self.assertEqual(len(all_names), len(mcp_mod.TOOLS) - len(self.tp.disabled_mcp_tools()))
 
         # Disable monitor, focus, sleep, alarms, fx
         self.ctl.handle_request({
