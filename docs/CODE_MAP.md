@@ -1,0 +1,151 @@
+# ThinkSmart View 核心文件与模块分区索引（CODE_MAP）
+
+> **用途**：帮助开发者与 AI 在修改大文件前**直接定位模块所在文件与大致行号区间**，避免全文盲搜、降低多任务并发修改冲突。  
+> **维护约定**：行号为近期基准快照（±几十行浮动属正常，请以标注的锚点函数/注释名精确定位）；新增独立模块时请同步补入本索引。
+
+---
+
+## 1. 服务、端口与安装路径全景
+
+| 服务 / 进程 | 端口 | 源码路径（`device/` 下） | 设备端安装路径 | 职责概要 |
+| :--- | :--- | :--- | :--- | :--- |
+| `thinksmart-client` | `127.0.0.1:8090` | `xiaozhi-client/thinksmart_client/` | `/opt/thinksmart/client/current/` | 语音唤醒/KWS、音频采集、蓝牙/无线麦遥控器、Muse 钩子、大屏外层壳 |
+| `thinksmart-qqmusic` | `127.0.0.1:8091` | `qqmusic/thinksmart-qqmusic.py` + `qqmusic/web/` | `/usr/local/bin/` + `/usr/local/share/thinksmart-qqmusic/` | QQ 音乐、本地/U盘/NAS/飞牛/Subsonic 曲库、网络电台、白噪音助眠、频谱 SSE |
+| `thinksmart-monitor` | `127.0.0.1:8092` | `monitor/thinksmart-monitor.py` + `monitor/web/` | `/usr/local/bin/` + `/usr/local/share/thinksmart-monitor/` | 哪吒探针服务器监控 + `home_overlay.js` 大屏顶层外壳/屏保/通知/转屏 |
+| `thinksmart-study` | `127.0.0.1:8094` | `study/thinksmart-study.py` | `/usr/local/bin/` | 学习陪伴视觉（坐姿/专注/离线 MediaPipe+ONNX 或云端视觉）、家长页 |
+| `thinksmart-home` | `127.0.0.1:8095` | `home/thinksmart-home.py` + `home/web/` | `/usr/local/bin/` + `/usr/local/share/thinksmart-home/` | 大屏主页、天气/农历/倒数日/闹钟留言/吃药/工具箱/相框/金融行情/Muse 页 |
+| `thinksmart-tutor` | `127.0.0.1:8096` | `tutor/thinksmart-tutor.py` + `tutor/web/` | `/usr/local/bin/` + `/usr/local/share/thinksmart-tutor/` | AI 讲题、电子黑板、UVC 高拍仪、手机拍题、自助听写、伴写看板 |
+| `thinksmart-admin` | `127.0.0.1:8097`（socket 按需激活） | `admin/thinksmart-admin.py` + `admin/web/` | `/usr/local/bin/` + `/usr/local/share/thinksmart-admin/` | 手机/PC 网页管理后台（主题/相框/歌曲/Clash/行情/无线麦/Muse/OTA/备份） |
+| `thinksmart-intercom` | `0.0.0.0:18091`（对外入口） | `intercom/thinksmart-intercom.py` | `/usr/local/bin/` | 家庭视频通话 + 手机端统一反代入口（`/admin/`、留言、拍题、学习页） |
+| `xiaozhi-hub` | 本地 WS/HTTP（`ubuntu --user`） | `xiaozhi-hub/main/xiaozhi-server/` | `/home/ubuntu/xiaozhi-hub-server/` | 本地小智服务端（ASR/LLM/TTS、主备容灾、工具插件、Muse 桥接） |
+| `thinksmart-kiosk` | Wayland `cage` | `kiosk/thinksmart-kiosk.py` + `idle-blanker.py` | `/usr/local/bin/` | 大屏 WebKitGTK 全屏壳、亮灭屏/防烧屏/自检、背光与显示控制 |
+
+---
+
+## 2. 已拆分的独立业务模块（改这些功能优先直接改小文件）
+
+### 2.1 后端共享模块（`device/system/bin/` → `/usr/local/bin/`）
+| 模块文件 | 体积 | 职责 |
+| :--- | :--- | :--- |
+| `thinksmart_themes.py` | 25 KB | 主题商店目录（5 套主题）、全局统一底栏排序与隐藏开关 |
+| `thinksmart_plugins.py` | 27 KB | 全局功能插件开关中心（默认启停与有效标志） |
+| `thinksmart_market.py` | 136 KB | 金融行情核心引擎（多源行情/板块/热力图/自选/应急兜底） |
+| `thinksmart_photos.py` | 258 KB | 电子相框存储、相册管理、NAS/SMB 同步与 Immich 同步 |
+| `thinksmart_deps.py` | 183 KB | 环境依赖体检、自动补齐、Clash/学习视觉离线大模型包安装 |
+| `thinksmart_ota.py` | 48 KB | GitHub Release 在线更新与回滚 |
+| `thinksmart_wakeword.py` | 15 KB | 自定义语音唤醒词预览与模型热更新 |
+| `thinksmart_tz.py` | 26 KB | 实时时区读取与跨时区统一辅助（严禁硬编码上海时区） |
+| `thinksmart_fnmusic.py` / `thinksmart_smb_music.py` / `thinksmart_subsonic.py` | 56–92 KB | 飞牛音乐、SMB 共享曲库、OpenSubsonic/Navidrome 曲库 |
+| `thinksmart_study_local.py` / `thinksmart_study_worker.py` | 15 / 38 KB | ARM64 本地学习视觉推理封装与独立子进程 worker |
+| `thinksmart_muse_ops.py` | 174 KB | Muse 运维权限（SSH 密钥/主机白名单、局域网 HTTP 白名单、审计日志） |
+| `thinksmart_muse_policy.py` / `family.py` / `inbox.py` / `library.py` / `rooms.py` / `storage.py` | 18–40 KB | Muse 权限策略、家庭成员、收件箱、知识库、语音房间与存储 |
+| `thinksmart-airplay.py` | 60 KB | AirPlay 投屏与音频接收桥接 |
+| `screen-wake-daemon.py` / `vcnl4200-proximity-daemon.py` / `gpu-watchdog.py` | 6–25 KB | 亮屏唤醒记录、VCNL4200 接近光感守护、Adreno GPU 看门狗 |
+
+### 2.2 前端已拆分模块（`device/home/web/` → `/usr/local/share/thinksmart-home/`）
+| 文件 | 体积 | 职责 |
+| :--- | :--- | :--- |
+| `apps.json` | 3 KB | 主页底栏默认应用定义（必须与 `thinksmart_themes.py` 保持一致） |
+| `gallery.js` | 69 KB | 「画报」主题（相框/天气画报全屏、夜里暗钟、点一下展开） |
+| `buddy.js` | 56 KB | 「小伙伴」主题（球球表情动画、语音音量联动、戳一戳） |
+| `spectrum.js` + `spectrum.css` | 62 / 31 KB | 「光谱」主题（实时音频频谱光环、歌词、桌钟、全应用面板） |
+| `vista.js` + `vista.css` | 26 / 88 KB | 「窗景」主题（随天气时段换风景照、磨砂玻璃与全站样式） |
+| `photo_core.js` + `photo_frame.js` + `photo_frame.css` | 9 / 47 / 11 KB | 电子相框画廊与全屏轮播 |
+| `study_tools.js` + `study_tools.css` | 224 / 77 KB | 学习工具箱（词典/音标/课程表/汇率/世界时钟/潮汐）前端 |
+| `market.html` | 100 KB | 独立全屏金融行情页面（含经典/光谱/窗景三套主题配色） |
+| `muse-family.js` + `muse-room.js` | 28 / 8 KB | Muse 家庭成员卡片与实时语音通话房间 |
+
+### 2.3 语音客户端 & 服务端模块化目录
+- **`device/xiaozhi-client/thinksmart_client/`**：`app.py`（主流程）、`bridge.py`（大屏事件桥）、`web.py`（8090 壳服务）、`kws.py` / `wake_asr.py` / `wake_verify.py`（唤醒与校验）、`remote_ble.py` / `remote_mic.py`（小米/Chromecast 蓝牙语音遥控器）、`muse_hook_handlers.py` / `muse_api.py` / `muse_voice.py` / `muse_proactive.py`（Muse 能力与语音通话）、`alarms.py`（闹钟调度）。
+- **`device/xiaozhi-hub/main/xiaozhi-server/`**：`core/connection.py`（会话主循环）、`core/agent/`（`fast_time.py` 本地快答、`llm_router.py`、`muse_bridge.py`、`chat_history.py`、`call_names.py`）、`core/utils/mac_failover.py`（主备容灾）、`core/providers/`（ASR/LLM/TTS/MCP）、`plugins_func/functions/`（天气/新闻/搜索/点歌）。
+- **`device/monitor/web/home_overlay.js`**（4,926 行）：8090 顶层外壳逻辑——屏保状态机、横竖屏 90° 旋转容器、全局悬浮通知、语音状态同步与全局亮度/主题广播。
+
+---
+
+## 3. 核心大文件内部模块行号分区索引
+
+> 下列 6 个核心文件体量较大，修改前先对照下表直接 `read_file(StartLine, EndLine)` 精确读取对应区间。
+
+### 3.1 `device/home/web/index.html`（~13,000 行 · 大屏主页）
+| 行号区间 | 分区 | 核心锚点 / 内容 |
+| :--- | :--- | :--- |
+| `L9 – L2163` | 主 CSS（深浅色 + 竖屏 + 各子页） | 时间天气(`L78`)、日历(`L130`)、音乐(`L159`)、侧卡(`L201`)、底栏(`L251`)、弹窗(`L274`)、计时睡眠(`L382`)、科学计算(`L506`)、天气页(`L723`)、浅色主题(`L843`)、留言板(`L1020`)、倒数日(`L1106`)、竖版适配(`L1466`)、闹钟留言一体化(`L1741`)、吃药提醒(`L1964`) |
+| `L2164 – L2585` | 附加样式块 | `study_tools.css` 引入、窄间隔号(`claude-r24`)、竖屏字号(`ts-portrait-font-opt`)、Muse 页面样式(`L2246`) |
+| `L2587 – L3008` | HTML DOM 骨架 | 主屏与底栏(`#side` L2665、`#dock` L2668)、倒数日(`#cpage` L2671)、Muse(`#musePage` L2715)、天气(`#wpage` L2810)、计时睡眠(`#tpage` L2857)、工具箱(`#toolPage` L2955)、通用弹窗(`#modal` L3007) |
+| `L3008 – L3190` | **公共 `tsBubble` 弹窗** | 全站 7 页共用的消息气泡（改这里后需跑 `tools/sync_bubble.py` 同步其余 6 页） |
+| `L3192 – L4470` | 核心状态、时钟、日历、天气 | `syncSaverHold`(`L3294`)、时钟(`L3346`)、日历轮播(`L3408`)、接下来(`L3474`)、天气页与 `openWeatherPage`(`L3740` / `L4038`) |
+| `L4471 – L5130` | 底栏、主题应用、插件开关、轮询 | `renderDock`(`L4521`)、`applyHomeTheme`(`L4716`)、`openMarket`(`L4901`)、`poll` & `render`(`L4985`–`L5130`) |
+| `L5131 – L6172` | 音乐卡片、歌词、声景与弹窗辅助 | 音乐同步与声景(`L5131`)、通用 modal 封装(`L5754`) |
+| `L6173 – L7142` | 专注计时 & 助眠睡眠 | 番茄/正计时(`L6173`)、助眠会话与夜间界面(`L6686`) |
+| `L7143 – L7992` | 科学计算器 | **`tsSciCalcCore`**(`L7143`，与 AI 讲题页共用核心逻辑)、主页计算器 UI(`L7631`) |
+| `L7993 – L10389` | 侧卡、闹钟留言、吃药提醒、静默动画 | 侧卡状态(`L7993`)、双向语音留言/闹钟/吃药(`L8641` / `openMessages` L9288)、静止动画控制(`L10221`) |
+| `L10390 – L11255` | 倒数日 / 纪念日 / 生日 | `#cpage` 与触控编辑器(`openCountdownPage` L10535) |
+| `L11256 – L12792` | Muse 云电脑大屏页 | 对话、卡片、家庭场景、语音通话控制 |
+| `L12793 – L13002` | 外置脚本加载与竖屏滑动适配 | 依次加载 `qrcode.js`、`study_tools.js`、`muse-room.js`、`muse-family.js` 及竖屏手势转换（注意 `gallery.js`/`buddy.js` 位于最尾） |
+
+### 3.2 `device/home/thinksmart-home.py`（~13,936 行 · 主页后端 `:8095`）
+| 行号区间 | 分区 | 核心锚点 / 内容 |
+| :--- | :--- | :--- |
+| `L1 – L575` | 配置读写与主题读取 | 文件辅助(`L353`)、`_home_theme_copy`、`get_config_city`(`L561`)、`get_config_home_theme`(`L568`) |
+| `L576 – L4166` | 和风天气引擎 | JWT 鉴权(`L909`)、预算限流与缓存、`class Weather`(`L2328`) |
+| `L4167 – L4445` | 农历与万年历 | `lunar_python` 节假日/调休/节气计算 |
+| `L4446 – L5818` | 留言板、语音录制、桌面计时器 | `class Inbox`(`L4556`)、`SpeakerClipPlayer`(`L5034`)、`ScreenVoiceRecorder`(`L5261`)、`DeskTimer`(`L5423`) |
+| `L5819 – L6818` | 家庭倒数日持久化与 HTTP 工具 | `class CountdownStore`(`L6429`) |
+| `L6819 – L10468` | `make_app` 核心状态路由 | `/api/home/state`、语音转写/快捷回复(`L9293`)、倒数日路由(`L9588`) |
+| `L10469 – L11976` | 学习工具箱后端路由 | 英语词典(`L10469`)、实时汇率(`L10928`)、48 国际音标(`L11225`)、课程表(`L11296`)、世界时钟与多城天气(`L11557` / `L11740`) |
+| `L11977 – L13548` | 吃药提醒与潮汐预报 | 吃药提醒(`L11977`)、潮汐与天文兜底(`L12884`) |
+| `L13549 – L13936` | 电子相框 API 与启动入口 | 调用 `thinksmart_photos` 暴露大屏相框路由 |
+
+### 3.3 `device/admin/web/index.html`（~15,856 行 · 管理后台前端）
+| 行号区间 | 分区 | 核心锚点 / 内容 |
+| :--- | :--- | :--- |
+| `L12 – L1356` | 后台全站 CSS | 按钮/登录/壳/卡片(`L13`)、歌曲(`L196`)、Clash(`L293`)、主题商店(`L343`)、设置页(`L576`)、维护更新(`L980`)、访问安全(`L1118`) |
+| `L1359 – L3995` | HTML 各功能视图 `<section>` | 登录(`L1417`)、金融行情(`data-view="market"` L1467)、无线麦遥控器(`data-view="remote-mic"` L1508)、Muse(`data-view="muse"` L1574)、歌曲(`data-view="songs"` L2077)、主题商店(`data-view="themes"` L2164)、电子相框(`data-view="photos"` L2251)、设置中心(`data-view="cfg"` L2525) |
+| `L3996 – L4180` | 公共 `tsBubble` 样式与脚本 | 由 `tools/sync_bubble.py` 同步 |
+| `L4181 – L4650` | 通用工具、深浅色、导航与嵌入页 | 通用(`L4251`)、深浅色(`L4344`)、导航(`L4411`)、嵌入手机页(`L4568`) |
+| `L4651 – L5681` | 本地歌曲、NAS/飞牛/SMB 曲库 | 本地歌曲(`L4651`)、NAS/飞牛/共享(`L5331`) |
+| `L5682 – L6173` | Clash 代理与订阅管理 | Clash 面板(`L5682`)、订阅导入与回滚(`L5836`) |
+| `L6174 – L10319` | 设置中心与运维面板 | 设置列表与搜设置(`L6174` / `L6450`)、主备容灾与和风 JWT(`L9357`)、亮屏记录(`L9540`)、小智对话记录(`L9582`)、整机备份恢复(`L10130`)、弹层/轮询(`L10218`–`L10319`) |
+| `L10320 – L11394` | 登录、插件开关中心、主题商店 | 登录(`L10320`)、功能开关(`L10616`)、主题商店预览与底栏排序(`L10666`–`L11394`) |
+| `L11395 – L12376` | 金融行情后台 & 无线麦遥控器 | `marketUI`(`L11395`)、无线麦键位与蓝牙配对(`L12028`) |
+| `L12377 – L13097` | 系统体检、组件安装与 GitHub OTA | 组件检查与安装(`L12377`)、OTA 在线更新(`L12890`) |
+| `L13098 – L14816` | Muse 云电脑管理后台 | 配对、权限开关、SSH/局域网白名单、家庭成员、存储与审计(`L13098`) |
+| `L14817 – L15856` | 电子相框管理后台 | 上传、相册、播放、NAS 同步、Immich 同步(`L14817`) |
+
+### 3.4 `device/admin/thinksmart-admin.py`（~13,798 行 · 管理后台后端 `:8097`）
+| 行号区间 | 分区 | 核心锚点 / 内容 |
+| :--- | :--- | :--- |
+| `L1 – L964` | 认证、限流与外网访问门控 | `ApiError`(`L285`)、`Auth`(`L412`)、`Limiter`(`L561`)、`WanGate`(`L605`) |
+| `L965 – L1699` | 本地歌曲库、回收站、U 盘导入、Clash | `Trash`(`L1246`)、`ImportJob`(`L1468`)、Clash 辅助(`L1591`) |
+| `L1700 – L3406` | 统一配置中心（模型/API/小智 YAML）辅助 | 密钥脱敏、主备容灾、表单校验(`L1700`) |
+| `L3407 – L5488` | `class Admin` 前半部分接口 | 页面(`L3461`)、登录(`L3532`)、主题商店(`L3994`)、电子相框(`L4027`)、歌曲(`L4498`)、U 盘导入(`L5100`)、Clash(`L5169`) |
+| `L5489 – L10896` | `class Admin` 配置/Muse/无线麦/行情/OTA 接口 | 统一配置中心(`L5489`)、`get_settings`(`L6958`)、`get_chat_history`(`L6981`)、Muse/OPS/行情/无线麦/体检/OTA |
+| `L10897 – L13369` | 整机配置备份导出与恢复 | 打包校验、加密/敏感项处理与原子恢复(`L10897`) |
+| `L13370 – L13798` | `make_app` 全部路由注册表 & 启动入口 | **查任何 `/admin/api/*` 对应 handler 直接先看 `L13421–L13540`** |
+
+### 3.5 其他专项大服务速查
+- **`device/qqmusic/thinksmart-qqmusic.py`**（~13,429 行）：助眠白噪音(`L414`)、QQ/微信扫码登录(`L2000`)、音源解析(`L2479`)、本机自然声合成 `_AmbientMaker`(`L3372`)、我喜欢(`L3907`)、登录过期提醒(`L4034`)、网络电台/故事/相声(`L4608`–`L5732`)、频谱 `_OutputSpectrum`(`L5733`)、`QQMusicEngine`(`L5809`)、助眠会话与试听(`L7477`/`L7809`)、洗牌随机(`L9443`)、`make_app`(`L11540`)。
+- **`device/qqmusic/web/index.html`**（~6,889 行）：CSS(`L9–L1763`)、DOM(`L1990–L2378`)、主脚本(`L2379`)、曲库标签页 NAS/飞牛/SMB/本地/U盘(`L4230`)、我喜欢(`L5704`)、本地收藏与睡眠定时(`L6314`)、竖屏适配(`L6683`)。
+- **`device/tutor/thinksmart-tutor.py`**（~19,392 行）：苏格拉底讲题防剧透(`L2131`)、`TutorVoiceRecorder`(`L4840`)、`UVCCameraManager`(`L4951`)、`PhoneStudioManager`(`L5835`)、`CoWriteMonitor`(`L7317`)、`DictationManager`(`L10299`)、`TutorEngine`(`L11195`)、`make_app`(`L16272`)。
+- **`device/tutor/web/index.html`**（~16,067 行）：CSS(`L27–L2437`)、触控数学键盘(`L3499`)、屏幕录音(`L3578`)、九年级静默伴写(`L4693`)、手机拍题(`L5936`)、讲题入口(`L6656`)、2D 动态黑板(`L10943`)、点图导读(`L12202`)、草稿画笔(`L12393`)、竖版手势/点读/划线(`L13525`)、高拍仪框选(`L14423`)、自助听写(`L14684`)、悬浮科学计算器(`L15338`)。
+- **`device/intercom/thinksmart-intercom.py`**（~7,203 行）：回声消除 `IntercomAec`(`L202`)、通话服务 `IntercomServer`(`L3627`)、学习页代理(`L5359`)、手机留言/闹钟/倒数日/拍题中继(`L5489–L6260`)、`/admin/` 反代(`L6261–L6883`)。
+- **`device/study/thinksmart-study.py`**（~4,049 行）：配置与密钥(`L248`)、视觉加密封装(`L848`)、`class Companion`(`L951`：相机 L1096、视觉 L1224、语音 L1783、主循环 L2468、番茄提醒 L2738)、家长页数据(`L3101`)。
+- **`device/monitor/thinksmart-monitor.py`**（~4,255 行）& `web/index.html`（~3,013 行）：`class Monitor`(`L1765`)、4×2 网格与三网延迟/账单弹窗。
+
+---
+
+## 4. 跨文件强联动约束与避坑提醒
+
+1. **回归测试绑定（238 个测试文件）**：超过 100 个单测直接按路径静态检查 `home/web/index.html`、`admin/web/index.html`、`thinksmart-home.py`、`thinksmart-admin.py` 的字面标记与 CSS 规范（如整数 `px`、字重仅 `400/700`、大屏字号 ≥ `15px`）。**老文件不要做无必要的整体搬迁，改动后务必跑对应回归测试与 `python3 -B tools/sync_device.py --check`。**
+2. **全局 `tsBubble` 弹窗同步**：只修改 `device/home/web/index.html` 内的 `tsBubble` 区块，改完后必须执行 `python3 tools/sync_bubble.py` 同步到其余 6 个页面。
+3. **科学计算器双端共用**：`home/web/index.html`（`L7143`）与 `tutor/web/index.html`（`L15339`）共用同一份 `tsSciCalcCore`，改计算核心需两处保持一致。
+4. **底栏按钮目录一致性**：`device/home/web/apps.json`、`device/system/bin/thinksmart_themes.py`（`_SHARED_DOCK_SLOTS`）、以及 `device/admin/web/index.html`（`_TS_DOCK_ICONS` / `_TS_SHOT_ORDER`）必须同步维护。
+5. **硬件隔离红线**：8 寸联想（`CD-18781Y`）与 10 寸联想（`SD-X501F`）的 DTB、面板/功放驱动（`tas5782m` vs `tas5805m`）和摄像头程序互不兼容，切勿交叉覆盖。
+
+---
+
+## 5. 新功能与后续平板开发拆分规范
+
+- **老巨无霸文件“只减不增”**：后续新增业务功能禁止继续往 `home/web/index.html`、`admin/web/index.html`、`thinksmart-home.py`、`thinksmart-admin.py` 内堆砌逻辑；一律新建独立模块（后端 `device/system/bin/thinksmart_<feature>.py`，前端独立 `.html` 或 `.js`/`.css`），主文件仅保留最小挂载入口（5～15 行）。
+- **“动哪拆哪”**：不专门停工重拆稳定的老代码；仅在需要对某个旧板块做大改时顺手外置并同步更新对应单测。
+- **平板系列（如 Surface Go 3 / x86_64）**：所有平板专属新能力（影音中心、浏览器托管、MPV 硬解、双摄桥接、内存调度等）从第一行起即放进独立插件目录，按每文件 300～800 行拆分，确保零构建部署且多 AI 并行开发无冲突。
