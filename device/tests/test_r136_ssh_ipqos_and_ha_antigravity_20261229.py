@@ -239,9 +239,18 @@ class TestHomeAssistantEngine(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client.control(target='客厅温度', action='toggle')
 
-            # Reject out-of-range temperature
-            with self.assertRaises(ValueError):
-                client.control(target='卧室空调', action='set_temperature', temperature=50)
+            # Reject out-of-range / non-finite / malformed temperature & brightness
+            for bad_t in (50, float('nan'), float('inf'), 'abc', []):
+                with self.assertRaises(ValueError):
+                    client.control(target='卧室空调', action='set_temperature', temperature=bad_t)
+            for bad_b in (float('nan'), 'xyz', []):
+                with self.assertRaises(ValueError):
+                    client.control(target='客厅灯', action='set_brightness', brightness_pct=bad_b)
+
+            # Updating alias invalidates cached name immediately without waiting for TTL
+            self.ha.save_config(self.state_dir, {'aliases': {'light.living': '主厅大灯', 'climate.bed': '卧室空调', 'scene.home': '回家模式'}})
+            st_alias = client.get_status(force=False)
+            self.assertEqual(next(e['name'] for e in st_alias['entities'] if e['entity_id'] == 'light.living'), '主厅大灯')
 
             # Discover filters out lock.* and marks selected items
             disc = client.test_and_discover()
@@ -523,6 +532,11 @@ class TestFrontendHouseRulesAndWiring(unittest.TestCase):
         self.assertIsNone(re.search(r'\d+\.\d+px', admin_js), 'ha_admin.js CSS must use integer px only')
         self.assertIn('/admin/', admin_js)
         self.assertIn('api/ha/discover', admin_js)
+        self.assertIn("json: body", admin_js)
+        self.assertNotIn("{ method: 'POST', body }", admin_js)
+
+        intercom_py = (DEV_DIR / 'intercom/thinksmart-intercom.py').read_text(encoding='utf-8')
+        self.assertIn('"/admin/ha_admin.js"', intercom_py)
 
         home_html = (DEV_DIR / 'home/web/index.html').read_text(encoding='utf-8')
         self.assertIn('<link rel="stylesheet" href="/ha_panel.css">', home_html)

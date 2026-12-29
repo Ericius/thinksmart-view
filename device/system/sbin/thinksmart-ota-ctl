@@ -1173,7 +1173,7 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
         _run_cmd(['udevadm', 'trigger', '--subsystem-match=iio'], timeout=10)
     if not root_prefix:
         for p in touched_paths:
-            if p.startswith('/etc/sysctl.d/') and p.endswith('.conf'):
+            if p.startswith('/etc/sysctl.d/') and p.endswith('.conf') and os.path.isfile(p):
                 _run_cmd(['sysctl', '-p', p], timeout=10)
         if any(p.startswith('/etc/ssh/sshd_config.d/') for p in touched_paths):
             rc_ssh, _, _ = _run_cmd(['sshd', '-t'], timeout=10)

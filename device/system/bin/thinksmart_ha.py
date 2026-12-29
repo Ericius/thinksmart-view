@@ -10,6 +10,7 @@ import concurrent.futures
 import contextlib
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -486,7 +487,7 @@ class HomeAssistantClient:
                 'entities': [],
             }
 
-        sig = (url, token, tuple(entities))
+        sig = (url, token, tuple(entities), tuple(sorted(aliases.items())))
         now = time.monotonic()
         with self._lock:
             if (
@@ -639,8 +640,11 @@ class HomeAssistantClient:
                 raise ValueError(f'「{ent["name"]}」不支持调节温度')
             if temperature is None or isinstance(temperature, bool):
                 raise ValueError('请提供目标温度（16 到 32 度）')
-            t_val = float(temperature)
-            if not (10.0 <= t_val <= 65.0 if domain == 'water_heater' else 16.0 <= t_val <= 32.0):
+            try:
+                t_val = float(temperature)
+            except (TypeError, ValueError):
+                raise ValueError('目标温度格式无效') from None
+            if not math.isfinite(t_val) or not (10.0 <= t_val <= 65.0 if domain == 'water_heater' else 16.0 <= t_val <= 32.0):
                 raise ValueError('目标温度超出安全范围')
             service = 'set_temperature'
             payload['temperature'] = round(t_val, 1)
@@ -661,7 +665,13 @@ class HomeAssistantClient:
                 raise ValueError(f'「{ent["name"]}」不支持调节亮度')
             if brightness_pct is None or isinstance(brightness_pct, bool):
                 raise ValueError('请提供亮度百分比（1 到 100）')
-            pct = max(1, min(100, int(round(float(brightness_pct)))))
+            try:
+                b_val = float(brightness_pct)
+            except (TypeError, ValueError):
+                raise ValueError('亮度百分比格式无效') from None
+            if not math.isfinite(b_val):
+                raise ValueError('亮度百分比格式无效')
+            pct = max(1, min(100, int(round(b_val))))
             service = 'turn_on'
             payload['brightness_pct'] = pct
             reply_verb = f'已将亮度调至 {pct}%'

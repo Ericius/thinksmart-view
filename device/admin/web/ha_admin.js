@@ -13,10 +13,17 @@
 
   async function haApi(path, opts) {
     if (typeof window.api === 'function') return window.api(path, opts);
+    const method = (opts && opts.method) || 'GET';
+    const headers = method !== 'GET' ? { 'X-TS-Admin': '1' } : {};
+    let payload;
+    if (opts && opts.json !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      payload = JSON.stringify(opts.json);
+    }
     const r = await fetch(`/admin/${path}`, {
-      method: (opts && opts.method) || 'GET',
-      headers: opts && opts.body ? { 'Content-Type': 'application/json' } : undefined,
-      body: opts && opts.body ? JSON.stringify(opts.body) : undefined,
+      method,
+      headers,
+      body: payload,
       credentials: 'same-origin',
     });
     const j = await r.json();
@@ -190,7 +197,7 @@
       };
       if (state.clearToken) body.clear_token = true;
       else if (tokVal) body.token = tokVal;
-      const j = await haApi('api/ha', { method: 'POST', body });
+      const j = await haApi('api/ha', { method: 'POST', json: body });
       state.enabled = !!j.enabled;
       state.url = j.url || '';
       state.tokenSet = !!j.token_set;
@@ -223,7 +230,7 @@
       const body = {};
       if (urlVal) body.url = urlVal;
       if (tokVal) body.token = tokVal;
-      const j = await haApi('api/ha/discover', { method: 'POST', body });
+      const j = await haApi('api/ha/discover', { method: 'POST', json: body });
       state.discovered = Array.isArray(j.entities) ? j.entities : [];
       for (const e of state.discovered) state.liveById[e.entity_id] = e;
       renderDiscovered();
@@ -346,7 +353,7 @@
         const eid = ctlBtn.dataset.haTestCtl;
         ctlBtn.disabled = true;
         try {
-          const j = await haApi('api/ha/call', { method: 'POST', body: { entity_id: eid, action: 'toggle' } });
+          const j = await haApi('api/ha/call', { method: 'POST', json: { entity_id: eid, action: 'toggle' } });
           if (j.entity) state.liveById[eid] = j.entity;
           showToast(j.message || '操作已发送');
           renderSelected();
@@ -377,6 +384,7 @@
     const sw = featList.querySelector('button[data-plg-id="home_assistant"]');
     if (!sw) return;
     const on = sw.classList.contains('on');
+    const wasOn = state.enabled;
     state.enabled = on;
     syncHeader();
     const row = sw.closest('.plg-row');
@@ -392,7 +400,7 @@
       });
       sw.parentNode.insertBefore(btn, sw);
     }
-    if (!state.loaded) loadConfig(true);
+    if (!state.loaded || (on && !wasOn)) loadConfig(true);
   }
 
   function boot() {

@@ -1734,7 +1734,7 @@ if MANIFEST or STALE:
         run(['udevadm', 'trigger', '--subsystem-match=iio'], check=False)
     for m in MANIFEST:
         rp_c = m['remote_path']
-        if rp_c.startswith('/etc/sysctl.d/') and rp_c.endswith('.conf'):
+        if rp_c.startswith('/etc/sysctl.d/') and rp_c.endswith('.conf') and os.path.isfile(rp_c):
             run(['sysctl', '-p', rp_c], check=False)
     if any(m['remote_path'].startswith('/etc/ssh/sshd_config.d/') for m in MANIFEST):
         if run(['sshd', '-t'], check=False).returncode == 0:

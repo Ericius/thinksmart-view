@@ -281,8 +281,15 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && pluginEnabled) fetchStatus(false);
+    if (document.hidden && open) setOpen(false);
+    else if (!document.hidden && pluginEnabled) fetchStatus(false);
   });
+
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(() => {
+      if (open && document.body.classList.contains('paused')) setOpen(false);
+    }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  }
 
   window.__tsHaPanel = { open: () => setOpen(true), close: () => setOpen(false), refresh: () => fetchStatus(true) };
 })();

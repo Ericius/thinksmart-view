@@ -7044,7 +7044,7 @@ async def main():
             if "//" in p_req:
                 raise web.HTTPNotFound()
             is_pub_admin = (
-                (request.method in ("GET", "HEAD") and p_req in ("/admin", "/admin/", "/admin/favicon.svg", "/admin/icon.png", "/admin/muse-room.js", "/admin/api/session"))
+                (request.method in ("GET", "HEAD") and p_req in ("/admin", "/admin/", "/admin/favicon.svg", "/admin/icon.png", "/admin/muse-room.js", "/admin/ha_admin.js", "/admin/api/session"))
                 or (request.method == "POST" and p_req == "/admin/api/login")
             )
             if not is_privileged and need_auth and not is_pub_admin:
