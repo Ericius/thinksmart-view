@@ -1372,6 +1372,10 @@ document.currentScript.mountSettings = function (listen, clean) {
   }
 
   let plgState = null, plgLoadedAt = 0, plgBusy = false, selfPlgEmit = false;
+  // The dedicated admin page owns the HA switch, including for bulk changes.
+  function pluginList(j) {
+    return { ...j, plugins: Array.isArray(j.plugins) ? j.plugins.filter(p => p.id !== 'home_assistant') : [] };
+  }
   function emitPluginsChanged(flags) {
     selfPlgEmit = true;
     try { dispatchEvent(new CustomEvent('ts-plugins-changed', { detail: flags || {} })); }
@@ -1383,7 +1387,7 @@ document.currentScript.mountSettings = function (listen, clean) {
       const r = await fetch('/api/plugins', { cache: 'no-store' });
       const j = await r.json().catch(() => null);
       if (j && j.ok) {
-        plgState = j;
+        plgState = pluginList(j);
         plgLoadedAt = Date.now();
         window.__tsPlugins = j.flags || {};
         emitPluginsChanged(j.flags || {});
@@ -1457,7 +1461,7 @@ document.currentScript.mountSettings = function (listen, clean) {
       const j = await api('/api/plugins', body);
       plgBusy = false;
       if (j && j.ok) {
-        plgState = j;
+        plgState = pluginList(j);
         plgLoadedAt = Date.now();
         window.__tsPlugins = j.flags || {};
         emitPluginsChanged(j.flags || {});

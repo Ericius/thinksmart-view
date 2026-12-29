@@ -261,9 +261,12 @@ class FindASetting(unittest.TestCase):
         self.assertEqual([r['没有的东西'], r['  '], r['「」']], [[], [], []])
 
     def test_words_and_hints_point_to_real_places(self):
-        pages = {'cfg-' + i for i in re.findall(r"^  \{ id: '([\w-]+)', t: '[^']+', i: '", self.src.split('const CFG_PAGES = [')[1].split('];')[0], re.M)}
+        ids = re.findall(r"^  \{ id: '([\w-]+)', t: '[^']+', i: '", self.src.split('const CFG_PAGES = [')[1].split('];')[0], re.M)
+        pages = {'cfg-' + i for i in ids}
         views = set(re.findall(r"^  \{ id: '([\w-]+)', t: '", self.src.split('const VIEWS = [')[1].split('];')[0], re.M))
-        self.assertEqual((len(pages), len(views)), (18, 12), '搜索不添新页')
+        self.assertEqual((len(pages), len(views)), (19, 12), '包含独立的智能家居设置页')
+        self.assertIn('cfg-ha', pages)
+        self.assertEqual(ids[ids.index('monitor') + 1], 'ha')
         keys = {a or b for a, b in re.findall(r"(?:'([\w-]+)'|\b([a-z]+)): '", self.words)}
         self.assertEqual(keys - pages - views, set())
         self.assertEqual(pages - keys, set(), '每一页都要有几个常用的叫法')

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import functools
 import http.client
 import ipaddress
 import json
@@ -16,6 +17,7 @@ import os
 import re
 import socket
 import ssl
+import stat
 import threading
 import time
 import urllib.error
@@ -24,22 +26,24 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import thinksmart_ha_catalog as catalog
+import thinksmart_ha_features as features
+
 HA_CONFIG_FILENAME = 'ha.json'
 CACHE_TTL_SEC = 15.0
-MAX_ENTITIES = 32
-MAX_DISCOVER_ITEMS = 200
+MAX_ENTITIES = 128
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_DISCOVER_BYTES = 16 * 1024 * 1024
 HTTP_TIMEOUT_SEC = 5.0
 _POST_CTRL_DELAY_SEC = 0.22
 _POST_CTRL_RETRY_SEC = 0.28
 
-ENTITY_ID_RE = re.compile(r'^[a-z0-9_]{1,40}\.[a-z0-9_]{1,80}$')
+ENTITY_ID_RE = re.compile(r'^[a-z0-9_]{1,40}\.[a-z0-9_]{1,214}$')
 IDENT_RE = re.compile(r'^[a-z0-9_]{1,48}$')
 _ALIAS_STRIP_RE = re.compile(r'[\x00-\x1f\x7f【】\[\]<>#`]+')
 _NON_CANONICAL_IPV4_RE = re.compile(r'^(?:0x[0-9a-f]+|\d+)$')
 
-CONTROLLABLE_DOMAINS = frozenset({
+CONTROLLABLE_DOMAINS = features.VALUE_DOMAINS | frozenset({
     'light', 'switch', 'fan', 'climate', 'cover', 'scene', 'script',
     'input_boolean', 'media_player', 'vacuum', 'humidifier',
     'water_heater', 'automation', 'button',
@@ -47,18 +51,19 @@ CONTROLLABLE_DOMAINS = frozenset({
 READABLE_DOMAINS = CONTROLLABLE_DOMAINS | frozenset({
     'sensor', 'binary_sensor', 'weather', 'person',
 })
+PANEL_DOMAINS = READABLE_DOMAINS | features.DISPLAY_ONLY
 _STATELESS_DOMAINS = frozenset({'scene', 'button', 'script'})
 
 ALLOWED_SERVICES: dict[str, frozenset[str]] = {
     'light': frozenset({'turn_on', 'turn_off', 'toggle'}),
     'switch': frozenset({'turn_on', 'turn_off', 'toggle'}),
     'fan': frozenset({'turn_on', 'turn_off', 'toggle', 'set_percentage'}),
-    'climate': frozenset({'turn_on', 'turn_off', 'set_temperature', 'set_hvac_mode'}),
+    'climate': frozenset({'turn_on', 'turn_off', 'set_temperature', 'set_hvac_mode', 'set_fan_mode', 'set_swing_mode'}),
     'cover': frozenset({'open_cover', 'close_cover', 'stop_cover', 'toggle'}),
     'scene': frozenset({'turn_on'}),
     'script': frozenset({'turn_on', 'turn_off', 'toggle'}),
     'input_boolean': frozenset({'turn_on', 'turn_off', 'toggle'}),
-    'media_player': frozenset({'turn_on', 'turn_off', 'toggle', 'media_play_pause', 'media_pause', 'media_stop'}),
+    'media_player': frozenset({'turn_on', 'turn_off', 'toggle', 'media_play_pause', 'media_pause', 'media_stop', 'volume_up', 'volume_down'}),
     'vacuum': frozenset({'start', 'pause', 'stop', 'return_to_base'}),
     'humidifier': frozenset({'turn_on', 'turn_off', 'toggle', 'set_humidity'}),
     'water_heater': frozenset({'turn_on', 'turn_off', 'set_temperature'}),
@@ -66,9 +71,17 @@ ALLOWED_SERVICES: dict[str, frozenset[str]] = {
     'button': frozenset({'press'}),
 }
 
+for _domain, _services in features.SERVICES.items():
+    ALLOWED_SERVICES[_domain] = ALLOWED_SERVICES.get(_domain, frozenset()) | frozenset(_services)
+
 ALLOWED_HVAC_MODES = frozenset({'off', 'heat', 'cool', 'heat_cool', 'auto', 'dry', 'fan_only'})
 
 _STATE_CN = {
+    'locked': '已上锁', 'unlocked': '未上锁', 'unlocking': '开锁中', 'locking': '上锁中', 'jammed': '锁舌卡住',
+    'armed_away': '离家布防', 'disarmed': '已撤防', 'armed_home': '居家布防', 'triggered': '已报警',
+    'armed_vacation': '度假布防', 'armed_custom_bypass': '自定义布防',
+    'arming': '布防中', 'pending': '延时触发', 'disarming': '撤防中',
+    'streaming': '传输中', 'recording': '录像中', 'armed_night': '夜间布防',
     'on': '已开启', 'off': '已关闭', 'open': '已打开', 'closed': '已关闭',
     'opening': '正在打开', 'closing': '正在关闭', 'playing': '播放中',
     'paused': '已暂停', 'idle': '空闲', 'standby': '待机',
@@ -261,7 +274,7 @@ def _check_resolved_host_safe(url: str) -> tuple[str, int, str] | None:
     return (host, port, pinned_ip)
 
 
-def normalize_entities(raw) -> list[str]:
+def normalize_entities(raw, *, panel=False) -> list[str]:
     """Parse and deduplicate entity_id list (from list or comma/newline text)."""
     if isinstance(raw, str):
         items = [x.strip() for x in re.split(r'[\s,，;；]+', raw) if x.strip()]
@@ -278,12 +291,14 @@ def normalize_entities(raw) -> list[str]:
         if not ENTITY_ID_RE.fullmatch(eid_low):
             raise ValueError(f'无效的实体 ID：{eid[:48]}（格式如 light.living_room）')
         domain = eid_low.split('.', 1)[0]
-        if domain not in READABLE_DOMAINS:
+        if domain not in (PANEL_DOMAINS if panel else READABLE_DOMAINS):
             raise ValueError(f'暂不支持的实体类型：{domain}（支持灯光、开关、空调、风扇、窗帘、场景、传感器等）')
+        if catalog.restricted(eid_low):
+            raise ValueError('无法将重置、格式化等维护操作添加到屏幕')
         seen.add(eid_low)
         out.append(eid_low)
-        if len(out) >= MAX_ENTITIES:
-            break
+        if len(out) > MAX_ENTITIES:
+            raise ValueError(f'每屏最多选择 {MAX_ENTITIES} 项功能，请取消部分选择')
     return out
 
 
@@ -306,7 +321,11 @@ def normalize_aliases(raw, allowed_entities: list[str]) -> dict[str, str]:
 
 
 def _clean_token(raw: Any, *, strict: bool = True) -> str:
-    t = str(raw or '').strip()
+    if raw is not None and not isinstance(raw, str):
+        if strict:
+            raise ValueError('访问令牌格式无效')
+        return ''
+    t = (raw or '').strip()
     if not t:
         return ''
     if len(t) > 1024 or any(ord(ch) < 32 or ord(ch) == 127 for ch in t):
@@ -341,7 +360,7 @@ def load_config(state_dir: Path) -> dict:
             seen: set[str] = set()
             for item in raw_ents:
                 eid = str(item or '').strip().lower()
-                if ENTITY_ID_RE.fullmatch(eid) and eid.split('.', 1)[0] in READABLE_DOMAINS and eid not in seen:
+                if ENTITY_ID_RE.fullmatch(eid) and eid.split('.', 1)[0] in PANEL_DOMAINS and eid not in seen:
                     seen.add(eid)
                     entities.append(eid)
                     if len(entities) >= MAX_ENTITIES:
@@ -358,7 +377,24 @@ def panel_available(state_dir: Path) -> bool:
     return bool(cfg['url'] and cfg['token'] and cfg['entities'])
 
 
-def save_config(state_dir: Path, patch: dict) -> dict:
+@functools.lru_cache(maxsize=4)
+def _panel_rev(state_dir: Path, file_key: tuple) -> str:
+    # Never keep credentials in this cache or expose them to the home screen.
+    return str(time.monotonic_ns()) if panel_available(state_dir) else ''
+
+
+def panel_revision(state_dir: Path) -> str:
+    """Empty hides the launcher. A different revision invalidates the open panel."""
+    try:
+        st = _config_path(state_dir).lstat()
+        if not stat.S_ISREG(st.st_mode):
+            return ''
+        return _panel_rev(state_dir, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+    except OSError:
+        return ''
+
+
+def save_config(state_dir: Path, patch: dict, *, panel=False) -> dict:
     if not isinstance(patch, dict):
         raise ValueError('配置格式无效')
     cur = load_config(state_dir)
@@ -381,7 +417,7 @@ def save_config(state_dir: Path, patch: dict) -> dict:
         token = ''
     entities = cur['entities']
     if 'entities' in patch:
-        entities = normalize_entities(patch.get('entities'))
+        entities = normalize_entities(patch.get('entities'), panel=panel)
     aliases = cur['aliases']
     if 'aliases' in patch:
         aliases = normalize_aliases(patch.get('aliases'), entities)
@@ -461,7 +497,7 @@ def restore_backup_config(parsed: dict, old_obj: dict | None, *, preserve_secret
         seen: set[str] = set()
         for item in raw_ents:
             eid = str(item or '').strip().lower()
-            if ENTITY_ID_RE.fullmatch(eid) and eid.split('.', 1)[0] in READABLE_DOMAINS and eid not in seen:
+            if ENTITY_ID_RE.fullmatch(eid) and eid.split('.', 1)[0] in PANEL_DOMAINS and eid not in seen:
                 seen.add(eid)
                 ents_clean.append(eid)
                 if len(ents_clean) >= MAX_ENTITIES:
@@ -494,26 +530,36 @@ def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> 
     eid = str(raw_state.get('entity_id') or '').strip().lower()
     domain = eid.split('.', 1)[0] if '.' in eid else ''
     attrs = raw_state.get('attributes') if isinstance(raw_state.get('attributes'), dict) else {}
-    state = str(raw_state.get('state') or 'unknown').strip()
+    value = raw_state.get('state')
+    state = (str(value).strip() if value is not None else '') or 'unknown'
     st_low = state.lower()
     friendly = str(attrs.get('friendly_name') or '').strip()
     alias = (alias_map or {}).get(eid) or ''
     name = (alias or friendly or eid)[:32]
-    controllable = domain in CONTROLLABLE_DOMAINS
-    is_on = st_low in _ACTIVE_STATES
-    unavailable = (st_low == 'unavailable') if domain in _STATELESS_DOMAINS else (st_low in ('unavailable', 'unknown'))
+    controllable = domain in CONTROLLABLE_DOMAINS and not catalog.restricted(eid, friendly, attrs.get('device_class'))
+    if domain in features.VALUE_DOMAINS and features.restricted_value(eid, friendly):
+        controllable = False
+        state = st_low = 'unavailable'
+        attrs = {}
+    is_on = (
+        (st_low not in ('off', 'idle', 'standby', '关闭', 'unavailable', 'unknown'))
+        if domain == 'water_heater'
+        else (st_low in _ACTIVE_STATES and domain not in features.VALUE_DOMAINS)
+    )
+    unavailable = (st_low == 'unavailable') if domain in (_STATELESS_DOMAINS | {'camera'}) else (st_low in ('unavailable', 'unknown'))
 
     unit = str(attrs.get('unit_of_measurement') or '').strip()[:12]
     extra = ''
     if domain in ('climate', 'water_heater'):
         cur_t = attrs.get('current_temperature')
         tgt_t = attrs.get('temperature')
+        temp_unit = '°F' if attrs.get('temperature_unit') == '°F' else '°C'
         parts = []
         if tgt_t is not None and st_low != 'off':
-            parts.append(f'设{tgt_t}°C')
+            parts.append(f'设{tgt_t}{temp_unit}')
         if cur_t is not None:
             lbl = '水温' if domain == 'water_heater' else '室内'
-            parts.append(f'{lbl}{cur_t}°C')
+            parts.append(f'{lbl}{cur_t}{temp_unit}')
         extra = ' · '.join(parts)
     elif domain == 'light' and st_low == 'on' and attrs.get('brightness') is not None:
         try:
@@ -526,7 +572,7 @@ def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> 
     elif domain == 'cover' and attrs.get('current_position') is not None:
         extra = f"{attrs['current_position']}%"
 
-    if domain == 'sensor' and st_low not in ('unavailable', 'unknown'):
+    if domain in ('sensor', 'number', 'input_number', 'select', 'input_select') and st_low not in ('unavailable', 'unknown'):
         state_text = f'{state}{unit}'
     elif domain == 'scene' and st_low != 'unavailable':
         state_text = '场景'
@@ -541,19 +587,37 @@ def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> 
     for k in (
         'friendly_name', 'unit_of_measurement', 'brightness', 'temperature', 'current_temperature',
         'min_temp', 'max_temp', 'target_temp_step', 'hvac_modes', 'percentage', 'current_position',
+        'supported_features', 'percentage_step', 'device_class', 'humidity',
+        'fan_mode', 'fan_modes', 'swing_mode', 'swing_modes', 'volume_level', 'is_volume_muted',
+        'min_humidity', 'max_humidity', 'current_humidity', 'battery_level', 'media_title',
     ):
         if k in attrs and attrs[k] is not None:
             safe_attrs[k] = attrs[k]
+    safe_attrs.update(features.fields(domain, attrs))
+    if domain in features.DISPLAY_ONLY:
+        safe_attrs = {}
+    for key in ('hvac_modes', 'fan_modes', 'swing_modes'):
+        if key in safe_attrs:
+            values = safe_attrs[key]
+            safe_attrs[key] = [x for x in values[:80] if features.option_ok(x)] if isinstance(values, list) else []
+    if 'media_title' in safe_attrs:
+        title = safe_attrs.pop('media_title')
+        if isinstance(title, str) and '://' not in title:
+            safe_attrs['media_title'] = title[:160]
+    # Expose only a count to the panel. A scene can also include non-selected entities.
+    if domain == 'scene' and isinstance(attrs.get('entity_id'), list):
+        safe_attrs['member_count'] = len(attrs['entity_id'])
     return {
         'entity_id': eid,
         'domain': domain,
         'name': name,
-        'friendly_name': friendly[:48],
+        'friendly_name': friendly[:96],
         'state': state,
         'state_text': state_text[:24],
         'is_on': is_on,
         'unavailable': unavailable,
         'controllable': controllable,
+        'panel_controls': features.available(domain, safe_attrs) if controllable else [],
         'icon_kind': _ICON_BY_DOMAIN.get(domain, 'switch'),
         'extra': extra[:32],
         'attributes': safe_attrs,
@@ -585,7 +649,7 @@ def resolve_entity(query: str, entities: list[dict], *, require_controllable: bo
     if not q_norm:
         return None, '设备名称无效。'
 
-    # 1. Exact alias (`name`) takes priority over raw `friendly_name`
+    # 1. Exact alias (`name`) takes priority over raw `friendly_name` and device area+name
     exact_name = [e for e in pool if q_norm == _norm_match_text(e.get('name', ''))]
     if len(exact_name) == 1:
         return exact_name[0], ''
@@ -600,18 +664,35 @@ def resolve_entity(query: str, entities: list[dict], *, require_controllable: bo
         names = '、'.join(e['name'] for e in exact_fn[:5])
         return None, f'找到多个同名设备：{names}，请说明具体哪一个。'
 
-    # 2. Fuzzy match (also tolerate possessive "的", e.g. "客厅的灯" -> "客厅灯")
+    # 1b. Exact match against Device Registry `area + device_name` (e.g. "主卧空调")
+    def _dev_cands(e: dict) -> tuple[str, ...]:
+        dev = e.get('device') if isinstance(e.get('device'), dict) else None
+        if not dev:
+            return ()
+        dname = str(dev.get('name') or '')
+        darea = str(dev.get('area') or '')
+        leaf = darea.split(' · ')[-1] if darea else ''
+        dlabel = str(dev.get('label') or '')
+        vals = [dname, darea + dname, leaf + dname, leaf + dlabel, dname + dlabel]
+        return tuple(_norm_match_text(v) for v in vals if v)
+
     q_variants = [q_norm]
     q_no_de = q_norm.replace('的', '')
     if q_no_de and q_no_de != q_norm:
         q_variants.append(q_no_de)
 
+    exact_dev = [e for e in pool if any(qv in _dev_cands(e) for qv in q_variants)]
+    if len(exact_dev) == 1:
+        return exact_dev[0], ''
+
+    # 2. Fuzzy match (also tolerate possessive "的", e.g. "客厅的灯" -> "客厅灯")
     partial = []
     for e in pool:
         cands = (
             _norm_match_text(e.get('name', '')),
             _norm_match_text(e.get('friendly_name', '')),
             _norm_match_text(e.get('entity_id', '')),
+            *_dev_cands(e),
         )
         cands_no_de = tuple(c.replace('的', '') for c in cands if c)
         if any(
@@ -641,8 +722,10 @@ def resolve_entity(query: str, entities: list[dict], *, require_controllable: bo
 class HomeAssistantClient:
     """Thread-safe Home Assistant REST client with TTL caching and strict entity scoping."""
 
-    def __init__(self, state_dir: Path):
+    def __init__(self, state_dir: Path, *, enabled=None, device_cards=False):
         self.state_dir = Path(state_dir)
+        self._enabled = enabled
+        self._devices = catalog.DeviceIndex() if device_cards else None
         self._lock = threading.Lock()
         self._cache_at = 0.0
         self._cache_cfg_sig: tuple | None = None
@@ -703,13 +786,14 @@ class HomeAssistantClient:
         payload: dict | None = None,
         timeout: float = HTTP_TIMEOUT_SEC,
         max_bytes: int = MAX_RESPONSE_BYTES,
+        image: bool = False,
     ):
         pinned = _check_resolved_host_safe(base_url)
         url = f'{base_url}{path}'
         data = json.dumps(payload, ensure_ascii=False).encode('utf-8') if payload is not None else None
         headers = {
             'Authorization': f'Bearer {token}',
-            'Accept': 'application/json',
+            'Accept': 'image/jpeg,image/png,image/webp' if image else 'application/json',
         }
         if data is not None:
             headers['Content-Type'] = 'application/json'
@@ -721,6 +805,8 @@ class HomeAssistantClient:
                 raw = resp.read(max_bytes + 1)
                 if len(raw) > max_bytes:
                     raise _HaHttpError('Home Assistant 返回数据过大', 413)
+                if image:
+                    return features.image_bytes(raw, resp.headers.get('Content-Type',''))
                 return json.loads(raw.decode('utf-8')) if raw else {}
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
@@ -739,7 +825,7 @@ class HomeAssistantClient:
 
     def _fetch_one(self, url: str, token: str, eid: str, aliases: dict[str, str]) -> dict | None:
         raw = self._http_json(url, token, f'/api/states/{urllib.parse.quote(eid, safe=".")}')
-        if isinstance(raw, dict) and raw.get('entity_id'):
+        if isinstance(raw, dict) and str(raw.get('entity_id') or '').strip().lower() == eid:
             return _format_entity(raw, aliases)
         return None
 
@@ -795,15 +881,20 @@ class HomeAssistantClient:
                     'entities': [dict(e) for e in self._cached_entities],
                 }
 
+        index_job = (self._pool.submit(self._devices.lookup, (url, token), _check_resolved_host_safe)
+                     if self._devices and any(x.split('.')[0] not in ('input_boolean', 'scene', 'script', 'person', 'weather', 'automation') for x in entities)
+                     else None)
         fresh: list[dict] = []
         errors: list[str] = []
+        ha_reachable = False
         need_per_entity = len(entities) == 1
 
         # Prefer a single GET /api/states call for >=2 entities (5s cap vs 40s outage stall).
         if not need_per_entity:
             try:
-                raw_all = self._http_json(url, token, '/api/states', timeout=HTTP_TIMEOUT_SEC)
+                raw_all = self._http_json(url, token, '/api/states', timeout=HTTP_TIMEOUT_SEC, max_bytes=MAX_DISCOVER_BYTES)
                 if isinstance(raw_all, list):
+                    ha_reachable = True
                     wanted = set(entities)
                     by_id: dict[str, dict] = {}
                     for raw_item in raw_all:
@@ -819,6 +910,7 @@ class HomeAssistantClient:
                     need_per_entity = True
             except RuntimeError as exc:
                 if '返回数据过大' in str(exc):
+                    ha_reachable = True
                     need_per_entity = True
                 else:
                     errors.append(str(exc))
@@ -826,22 +918,53 @@ class HomeAssistantClient:
         if need_per_entity:
             deadline = time.monotonic() + HTTP_TIMEOUT_SEC + 2.5
             futures = [(eid, self._pool.submit(self._fetch_one, url, token, eid, aliases)) for eid in entities]
+            not_found = 0
             for idx, (_eid, fut) in enumerate(futures):
                 rem = max(0.05, deadline - time.monotonic())
                 try:
                     item = fut.result(timeout=rem)
                     if item:
+                        ha_reachable = True
                         fresh.append(item)
                 except concurrent.futures.TimeoutError:
                     for _, rem_fut in futures[idx:]:
                         rem_fut.cancel()
                     errors.append('连接 Home Assistant 超时')
                     break
+                except _HaHttpError as exc:
+                    if exc.status_code == 404:
+                        not_found += 1
+                    msg = str(exc).strip()
+                    if msg:
+                        errors.append(msg)
                 except Exception as exc:
                     msg = str(exc).strip()
                     if msg:
                         errors.append(msg)
+            if not ha_reachable and not_found == len(entities):
+                with contextlib.suppress(Exception):
+                    if isinstance(self._http_json(url, token, '/api/', timeout=3.0), dict):
+                        ha_reachable = True
 
+        # Retain the selected channels even if one (or all) states were omitted while HA is reachable.
+        if (fresh or ha_reachable) and len(fresh) < len(entities):
+            with self._lock:
+                previous = {r['entity_id']: r for r in self._cached_entities} if self._cache_cfg_sig == sig else {}
+            present = {r['entity_id']: r for r in fresh}
+            for eid in entities:
+                if eid in present:
+                    continue
+                # Never reuse a reading or any control capability from the old snapshot.
+                prev = previous.get(eid, {})
+                labels = {k:v for k,v in prev.get('attributes', {}).items() if k in ('friendly_name', 'device_class')}
+                missing = _format_entity(dict(entity_id=eid, state='unavailable', attributes=labels), aliases)
+                missing.update(missing=True, state_text='状态缺失', controllable=False, panel_controls=[])
+                present[eid] = missing
+            fresh = [present[eid] for eid in entities]
+
+        if fresh and index_job:
+            with contextlib.suppress(Exception):
+                catalog.describe(fresh, index_job.result(timeout=10), aliases)
         first_err = next((e for e in errors if e), '')
         ts_now = int(time.time())
         with self._lock:
@@ -900,27 +1023,13 @@ class HomeAssistantClient:
             raise
         if not isinstance(raw_states, list):
             raw_states = []
-        selected = set(cfg['entities'])
-        aliases = cfg['aliases']
-        discovered: list[dict] = []
-        for item in raw_states:
-            if not isinstance(item, dict):
-                continue
-            eid = str(item.get('entity_id') or '').strip().lower()
-            if not ENTITY_ID_RE.fullmatch(eid):
-                continue
-            domain = eid.split('.', 1)[0]
-            if domain not in READABLE_DOMAINS:
-                continue
-            ent = _format_entity(item, aliases)
-            ent['selected'] = eid in selected
-            discovered.append(ent)
-        discovered.sort(key=lambda e: (not e['selected'], not e['controllable'], e['domain'], e['name']))
+        index = catalog.registry(url, token, _check_resolved_host_safe)
+        if self._devices and (url, token) == (cfg['url'], cfg['token']):
+            self._devices.remember((url, token), index)
         return {
             'connected': True,
             'message': str((ping or {}).get('message') or 'API running.'),
-            'total': len(discovered),
-            'entities': discovered[:MAX_DISCOVER_ITEMS],
+            **catalog.catalog(raw_states, index, cfg, _format_entity, PANEL_DOMAINS if self._devices else READABLE_DOMAINS, ENTITY_ID_RE),
         }
 
     def _patch_cached_entity(self, cfg: dict, new_ent: dict, *, short_ttl: bool = False) -> dict | None:
@@ -929,6 +1038,15 @@ class HomeAssistantClient:
         with self._lock:
             if self._cache_cfg_sig != sig or not self._cached_entities:
                 return None
+            prev = next((e for e in self._cached_entities if e['entity_id'] == new_ent['entity_id']), None)
+            if not prev or prev.get('missing') or not self._last_connected:
+                return None
+            if 'temperature_unit' in prev.get('attributes', {}):
+                unit = prev['attributes']['temperature_unit']
+                new_ent['attributes']['temperature_unit'] = unit
+                new_ent['extra'] = new_ent.get('extra', '').replace('°C', unit)
+            if 'device' in prev:
+                new_ent['device'] = prev['device']
             updated_list = [new_ent if e.get('entity_id') == new_ent['entity_id'] else e for e in self._cached_entities]
             if not any(e.get('entity_id') == new_ent['entity_id'] for e in updated_list):
                 return None
@@ -952,7 +1070,13 @@ class HomeAssistantClient:
             return True
         oa = old_ent.get('attributes') or {}
         na = new_ent.get('attributes') or {}
-        return any(na.get(k) != oa.get(k) for k in ('temperature', 'brightness', 'percentage', 'current_position'))
+        return any(na.get(k) != oa.get(k) for k in (
+            'temperature', 'brightness', 'percentage', 'current_position', 'current_tilt_position',
+            'fan_mode', 'swing_mode', 'swing_horizontal_mode', 'humidity', 'volume_level',
+            'color_temp_kelvin', 'rgb_color', 'effect', 'oscillating', 'direction', 'preset_mode',
+            'target_temp_low', 'target_temp_high', 'source', 'sound_mode', 'is_volume_muted',
+            'shuffle', 'repeat', 'fan_speed', 'operation_mode', 'mode',
+        ))
 
     def control(
         self,
@@ -963,6 +1087,9 @@ class HomeAssistantClient:
         temperature: float | None = None,
         brightness_pct: int | None = None,
         hvac_mode: str = '',
+        percentage: int | None = None,
+        option: Any = None,
+        from_voice: bool = False,
     ) -> dict:
         cfg = load_config(self.state_dir)
         if not cfg['url'] or not cfg['token']:
@@ -972,26 +1099,23 @@ class HomeAssistantClient:
 
         st = self.get_status(force=False)
         entities = st.get('entities') or []
-        if not entities and entity_id and entity_id.lower() in cfg['entities']:
-            dom0 = entity_id.lower().split('.', 1)[0]
-            entities = [{
-                'entity_id': entity_id.lower(),
-                'domain': dom0,
-                'name': cfg['aliases'].get(entity_id.lower(), entity_id.lower()),
-                'state': 'unknown',
-                'is_on': False,
-                'controllable': dom0 in CONTROLLABLE_DOMAINS,
-                'attributes': {},
-            }]
+        if not st.get('connected') or st.get('stale') or not entities:
+            raise ValueError('无法确认设备当前状态，请刷新后重试')
 
         ent, err = resolve_entity(entity_id or target, entities, require_controllable=True)
         if ent is None:
             raise ValueError(err)
 
         eid = ent['entity_id']
+        if entity_id and eid != entity_id.strip().lower():
+            raise ValueError('所选设备已变更，请刷新后重试')
         if eid not in cfg['entities']:
             raise ValueError('仅允许控制已在后台配置的 Home Assistant 设备')
         domain = ent['domain']
+        if catalog.restricted(eid, ent.get('friendly_name', ''), (ent.get('attributes') or {}).get('device_class')):
+            raise ValueError('不能从联想屏执行设备维护操作')
+        if ent.get('unavailable') or ent.get('missing'):
+            raise ValueError('设备离线或状态未知，请刷新后重试')
         if domain not in CONTROLLABLE_DOMAINS:
             raise ValueError(f'「{ent["name"]}」是只读传感器，不能执行开关控制')
 
@@ -1002,18 +1126,47 @@ class HomeAssistantClient:
             '切换': 'toggle', '反转': 'toggle',
             'activate': 'turn_on', 'run': 'turn_on', '执行': 'turn_on', '启动': 'turn_on', 'press': 'press',
             'trigger': 'trigger', '触发': 'trigger',
-            'stop': 'stop', 'pause': 'pause', '停止': 'stop', '暂停': 'pause',
+            'stop': 'stop', 'stop_cover': 'stop', 'pause': 'pause', '停止': 'stop', '暂停': 'pause',
             'temp': 'set_temperature', 'temperature': 'set_temperature', '调温': 'set_temperature',
             'brightness': 'set_brightness', '亮度': 'set_brightness',
             'mode': 'set_hvac_mode', '模式': 'set_hvac_mode',
         }
         act = act_aliases.get(act, act)
+        if from_voice and domain == 'cover' and act != 'stop' and (ent.get('attributes') or {}).get('device_class') in ('door', 'garage', 'gate'):
+            raise ValueError(f'为了安全，「{ent["name"]}」不支持语音直接开关，请在屏幕上确认操作。')
         payload: dict[str, object] = {'entity_id': eid}
         service = ''
         reply_verb = '已操作'
         is_explicit_stop = act in ('turn_off', 'stop', 'pause')
 
-        if act == 'set_temperature' or (not is_explicit_stop and temperature is not None and domain in ('climate', 'water_heater')):
+        if act in features.RULES:
+            if not entity_id or not self._devices:
+                raise ValueError('请从屏幕详情操作')
+            service, fields = features.service(
+                ent, act, option, st.get('connected') and not st.get('stale'),
+                lambda: catalog.vacuum_areas(cfg['url'], cfg['token'], _check_resolved_host_safe, eid))
+            payload.update(fields)
+            reply_verb = '已发送设置'
+        elif domain in features.VALUE_DOMAINS:
+            raise ValueError('此设备需要指定具体数值或选项')
+        elif act in ('set_fan_mode', 'set_swing_mode', 'set_humidity', 'volume_up', 'volume_down', 'media_play_pause'):
+            service, fields, reply_verb = catalog.extra_service(ent, act, option, st.get('connected') and not st.get('stale'))
+            payload.update(fields)
+        elif act == 'set_percentage' or (not is_explicit_stop and percentage is not None and domain == 'fan'):
+            if domain != 'fan' or ent.get('unavailable'):
+                raise ValueError('该设备当前不可调速')
+            attrs = ent.get('attributes') or {}
+            flags = attrs.get('supported_features')
+            if not (isinstance(flags, int) and flags & 1) and not (
+                flags is None and _finite_float(attrs.get('percentage')) is not None
+            ):
+                raise ValueError('该风扇不支持调速')
+            if type(percentage) is not int or not 1 <= percentage <= 100:
+                raise ValueError('风速必须是 1 到 100 的整数')
+            service = 'set_percentage'
+            payload['percentage'] = percentage
+            reply_verb = f'已将风速调至 {percentage}%'
+        elif act == 'set_temperature' or (not is_explicit_stop and temperature is not None and domain in ('climate', 'water_heater')):
             if domain not in ('climate', 'water_heater'):
                 raise ValueError(f'「{ent["name"]}」不支持调节温度')
             if temperature is None or isinstance(temperature, bool):
@@ -1021,19 +1174,21 @@ class HomeAssistantClient:
             t_val = _finite_float(temperature)
             if t_val is None:
                 raise ValueError('目标温度格式无效')
-            lo_t, hi_t = (10.0, 65.0) if domain == 'water_heater' else _climate_bounds(ent.get('attributes'))
+            lo_t, hi_t = features.bounds(ent.get('attributes') or {}, domain == 'water_heater')
             if not (lo_t <= t_val <= hi_t):
                 raise ValueError(f'目标温度超出安全范围（{lo_t:g} 到 {hi_t:g} 度）')
             service = 'set_temperature'
             payload['temperature'] = round(t_val, 1)
-            reply_verb = f'已将温度设为 {payload["temperature"]}°C'
+            unit = (ent.get('attributes') or {}).get('temperature_unit', '°C')
+            reply_verb = f'已将温度设为 {payload["temperature"]}{unit}'
         elif act == 'set_hvac_mode' or (not is_explicit_stop and hvac_mode and domain == 'climate'):
             if domain != 'climate':
                 raise ValueError(f'「{ent["name"]}」不支持空调模式切换')
             hm = str(hvac_mode or '').strip().lower()
             hm_map = {'制冷': 'cool', '制热': 'heat', '自动': 'auto', '除湿': 'dry', '送风': 'fan_only', '冷暖自动': 'heat_cool', '关闭': 'off'}
             hm = hm_map.get(hm, hm)
-            if hm not in ALLOWED_HVAC_MODES:
+            modes = (ent.get('attributes') or {}).get('hvac_modes')
+            if hm not in ALLOWED_HVAC_MODES or (isinstance(modes, list) and hm not in modes):
                 raise ValueError(f'不支持的空调模式：{hvac_mode}')
             service = 'set_hvac_mode'
             payload['hvac_mode'] = hm
@@ -1154,6 +1309,14 @@ class HomeAssistantClient:
         if not IDENT_RE.fullmatch(service) or service not in ALLOWED_SERVICES.get(domain, frozenset()):
             raise ValueError(f'设备类型 {domain} 不支持服务 {service}')
 
+        def check_current():
+            # A status lookup can take seconds. Recheck permission before sending a command.
+            if self._enabled is not None and not self._enabled():
+                raise ValueError('智能家居已关闭')
+            if load_config(self.state_dir) != cfg:
+                raise ValueError('智能家居配置已更改，请刷新后重试')
+
+        check_current()
         try:
             svc_resp = self._http_json(cfg['url'], cfg['token'], f'/api/services/{domain}/{service}', method='POST', payload=payload, timeout=6.0)
         except _HaHttpError as exc:
@@ -1168,11 +1331,33 @@ class HomeAssistantClient:
                     if not pick:
                         pick = next((m for m in modes if m in ALLOWED_HVAC_MODES and m != 'off'), '')
                 if pick:
+                    check_current()
                     svc_resp = self._http_json(
                         cfg['url'], cfg['token'], '/api/services/climate/set_hvac_mode',
                         method='POST', payload={'entity_id': eid, 'hvac_mode': pick}, timeout=6.0,
                     )
                     reply_verb = '已关闭' if pick == 'off' else f'已开启（{_STATE_CN.get(pick, pick)}）'
+                else:
+                    raise
+            elif domain == 'water_heater' and service in ('turn_on', 'turn_off') and exc.status_code in (400, 404, 500):
+                raw_ops = (ent.get('attributes') or {}).get('operation_list')
+                ops = [str(x) for x in raw_ops] if isinstance(raw_ops, list) else []
+                off_words = {'off', 'standby', 'idle', '关闭'}
+                if service == 'turn_off':
+                    pick = next((x for x in ops if x.lower() == 'off'), '') or next((x for x in ops if x.lower() in off_words), '')
+                    if not pick:
+                        raise ValueError('该热水器不支持直接关闭，请切换运行模式') from None
+                else:
+                    pick = next((x for x in ops if x.lower() in ('eco', 'gas', 'electric', 'heat_pump', 'performance', 'normal', 'standard')), '')
+                    if not pick:
+                        pick = next((x for x in ops if x.lower() not in off_words), '')
+                if pick:
+                    check_current()
+                    svc_resp = self._http_json(
+                        cfg['url'], cfg['token'], '/api/services/water_heater/set_operation_mode',
+                        method='POST', payload={'entity_id': eid, 'operation_mode': pick}, timeout=6.0,
+                    )
+                    reply_verb = '已关闭' if pick.lower() in off_words else f'已开启（{_STATE_CN.get(pick.lower(), pick)}）'
                 else:
                     raise
             else:
@@ -1224,34 +1409,36 @@ class HomeAssistantClient:
 def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, body_of, io_runner, static_file) -> HomeAssistantClient:
     """Attach all Home Assistant static assets & API routes onto thinksmart-home."""
     from aiohttp import web
-    ha = HomeAssistantClient(state_dir)
-
-    async def _cleanup(_app):
-        ha.close()
-
-    app.on_cleanup.append(_cleanup)
-
     def _enabled() -> bool:
         try:
             return bool(plg_on('home_assistant'))
         except Exception:
             return False
 
+    ha = HomeAssistantClient(state_dir, enabled=_enabled, device_cards=True)
+
+    async def _cleanup(_app):
+        ha.close()
+
+    app.on_cleanup.append(_cleanup)
+
     async def get_status(request):
-        if not _enabled():
-            return web.json_response(
-                {'ok': True, 'enabled': False, 'configured': False, 'connected': False, 'entities': []},
-                headers={'Cache-Control': 'no-store'},
-            )
-        if request.query.get('summary') == '1':
-            ready = await io_runner(lambda: panel_available(state_dir))
-            return web.json_response(
-                {'ok': True, 'enabled': True, 'configured': ready},
-                headers={'Cache-Control': 'no-store'},
-            )
-        force = request.query.get('force') == '1'
-        st = await io_runner(lambda: ha.get_status(force=force))
-        return web.json_response({'ok': True, 'enabled': True, **st}, headers={'Cache-Control': 'no-store'})
+        en = _enabled()
+        rev = panel_revision(state_dir) if en else ''
+        headers = {'Cache-Control': 'no-store'}
+        if en and request.query.get('summary') == '1':
+            return web.json_response({'ok': True, 'enabled': True, 'configured': bool(rev)}, headers=headers)
+        if rev:
+            force = request.query.get('force') == '1'
+            st = await io_runner(lambda: ha.get_status(force=force))
+            # A slow reply for a previous server or selection must never reopen its controls.
+            en = _enabled()
+            if en and panel_revision(state_dir) == rev:
+                return web.json_response({'ok': True, 'enabled': True, **st}, headers=headers)
+        return web.json_response(
+            {'ok': True, 'enabled': en, 'configured': False, 'connected': False, 'entities': []},
+            headers=headers,
+        )
 
     async def post_call(request):
         if not _enabled():
@@ -1262,6 +1449,8 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
                 entity_id=str(data.get('entity_id') or ''),
                 target=str(data.get('target') or ''),
                 action=str(data.get('action') or 'toggle'),
+                percentage=data.get('percentage'),
+                option=data.get('option'),
                 temperature=data.get('temperature'),
                 brightness_pct=data.get('brightness_pct'),
                 hvac_mode=str(data.get('hvac_mode') or ''),
@@ -1275,9 +1464,9 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
     async def handle_settings(request):
         internal_check(request)
         if request.method == 'POST':
-            data = await body_of(request, 16384)
+            data = await body_of(request, 131072)
             try:
-                cfg = await io_runner(lambda: save_config(state_dir, data))
+                cfg = await io_runner(lambda: save_config(state_dir, data, panel=True))
                 ha.invalidate()
             except ValueError as exc:
                 return web.json_response({'ok': False, 'error': str(exc)}, status=400)
@@ -1309,8 +1498,10 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
     async def post_voice(request):
         internal_check(request)
         if not _enabled():
-            return web.json_response({'ok': False, 'text': 'Home Assistant 智能家居插件尚未开启，请先在「设置 → 功能开关」中打开。'})
+            return web.json_response({'ok': False, 'text': '请先在管理后台「设置 → 内容与服务 → 智能家居」中开启 Home Assistant。'})
         data = await body_of(request, 4096)
+        if str(data.get('action', '')).strip().lower() in features.RULES:
+            return web.json_response({'ok': False, 'text': '请从屏幕详情操作'})
         op = str(data.get('op') or 'status').strip().lower()
         if op == 'status':
             st = await io_runner(lambda: ha.get_status(force=True))
@@ -1323,18 +1514,10 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
                 return web.json_response({'ok': True, 'text': 'Home Assistant 已连接，但还没有在后台选择要控制的设备。'})
             stale_pfx = '（离线缓存）' if st.get('stale') else ''
             q = str(data.get('target') or '').strip()
-            if q:
-                ent, err = resolve_entity(q, ents, require_controllable=False)
-                if ent is None:
-                    return web.json_response({'ok': False, 'text': err})
-                ex = ent.get('extra') or ''
-                extra = f'（{ex}）' if (ex and ex != ent.get('state_text')) else ''
-                return web.json_response({'ok': True, 'text': f'{stale_pfx}{ent["name"]}当前{ent["state_text"]}{extra}。', 'entity': ent})
-            parts = [
-                f'{e["name"]}{e["state_text"]}' + (f'({e["extra"]})' if (e.get('extra') and e.get('extra') != e.get('state_text')) else '')
-                for e in ents[:12]
-            ]
-            return web.json_response({'ok': True, 'text': f'{stale_pfx}当前家居设备状态：' + '；'.join(parts) + '。', 'entities': ents})
+            spoken = catalog.spoken_status(ents, q, resolve_entity, stale_pfx)
+            return web.json_response({'ok': bool(spoken.get('ok')), 'text': str(spoken.get('text') or '')})
+        if op != 'control':
+            return web.json_response({'ok': False, 'text': f'不支持的智能家居操作：{op}'})
         try:
             res = await io_runner(lambda: ha.control(
                 entity_id=str(data.get('entity_id') or ''),
@@ -1343,16 +1526,22 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
                 temperature=data.get('temperature'),
                 brightness_pct=data.get('brightness_pct'),
                 hvac_mode=str(data.get('hvac_mode') or ''),
+                percentage=data.get('percentage'),
+                option=data.get('option'),
+                from_voice=True,
             ))
-            return web.json_response({'ok': True, 'text': res['message'], 'entity': res['entity']})
+            return web.json_response({'ok': True, 'text': res['message']})
         except (ValueError, RuntimeError) as exc:
             return web.json_response({'ok': False, 'text': str(exc)})
 
     async def preflight(_request):
         return web.Response(status=204)
 
-    app.router.add_get('/ha_panel.js', static_file('ha_panel.js', 'application/javascript'))
-    app.router.add_get('/ha_panel.css', static_file('ha_panel.css', 'text/css'))
+    features.register(app, ha, lambda: load_config(state_dir), _enabled, lambda: panel_revision(state_dir),
+                      _check_resolved_host_safe, io_runner, body_of)
+    for asset in ('ha_recipes.js', 'ha_features.js', 'ha_cards.js', 'ha_panel.js',
+                  'ha_features.css', 'ha_cards.css', 'ha_panel.css'):
+        app.router.add_get('/' + asset, static_file(asset, 'text/css' if asset.endswith('.css') else 'application/javascript'))
     app.router.add_get('/api/home/ha/status', get_status)
     app.router.add_post('/api/home/ha/call', post_call)
     app.router.add_get('/api/home/ha/settings', handle_settings)
@@ -1375,7 +1564,11 @@ def register_admin_routes(app: Any, admin, *, home_api: str, no_store: dict, jso
             Path(__file__).resolve().parents[2] / 'admin/web/ha_admin.js',
         ):
             if not cand.is_symlink() and cand.is_file():
-                return web.FileResponse(cand, headers={
+                picker = cand.with_name('ha_picker.js')
+                if picker.is_symlink() or not picker.is_file():
+                    raise web.HTTPNotFound()
+                # Same authenticated, allowlisted endpoint for the LAN and remote admin.
+                return web.Response(body=picker.read_bytes() + b'\n' + cand.read_bytes(), headers={
                     'Cache-Control': 'no-cache',
                     'Content-Type': 'application/javascript; charset=utf-8',
                     'X-Content-Type-Options': 'nosniff',
@@ -1413,6 +1606,6 @@ def register_admin_routes(app: Any, admin, *, home_api: str, no_store: dict, jso
 
     app.router.add_get('/admin/ha_admin.js', ha_admin_js)
     app.router.add_get('/admin/api/ha', lambda req: _proxy(req, '/api/home/ha/settings'))
-    app.router.add_post('/admin/api/ha', lambda req: _proxy(req, '/api/home/ha/settings', 16384))
+    app.router.add_post('/admin/api/ha', lambda req: _proxy(req, '/api/home/ha/settings', 131072))
     app.router.add_post('/admin/api/ha/discover', lambda req: _proxy(req, '/api/home/ha/discover', 8192))
     app.router.add_post('/admin/api/ha/call', lambda req: _proxy(req, '/api/home/ha/call', 4096))

@@ -34,7 +34,7 @@ _SHARED_DOCK_SLOTS: tuple[dict[str, Any], ...] = (
     {'id': 'focus', 'title': '专注睡眠', 'color': '#ff8a5c', 'desc': '番茄专注计时与白噪音助眠', 'plugin_dep': ('focus', 'sleep')},
     {'id': 'tools', 'title': '工具箱', 'color': '#22c3d6', 'desc': '计算器 / 词典 / 课程表 / 汇率 / 世界时钟 / 潮汐', 'plugin_dep': ('calc', 'dict', 'schedule', 'fx', 'worldclock', 'tide')},
     {'id': 'messages', 'title': '闹钟留言', 'color': '#f5c04a', 'desc': '闹钟 / 家庭留言 / 吃药提醒', 'plugin_dep': None},
-    {'id': 'home_assistant', 'title': '智能家居', 'color': '#53d5b1', 'desc': '在功能开关中配置 Home Assistant 并选择设备后显示', 'plugin_dep': 'home_assistant'},
+    {'id': 'home_assistant', 'title': '智能家居', 'color': '#53d5b1', 'desc': '在设置的「内容与服务 → 智能家居」中开启并配置 Home Assistant，选择设备后显示', 'plugin_dep': 'home_assistant'},
     {'id': 'server', 'title': '服务器', 'color': '#5ab8ff', 'desc': '哪吒探针服务器监控', 'plugin_dep': 'monitor'},
     {'id': 'market', 'title': '行情', 'color': '#22ada3', 'desc': '自选价格和走势', 'plugin_dep': 'market'},
     {'id': 'tutor', 'title': 'AI讲题', 'color': '#a78bfa', 'desc': '拍照识题分步讲解', 'plugin_dep': 'tutor'},

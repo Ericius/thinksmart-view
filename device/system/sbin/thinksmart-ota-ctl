@@ -1077,6 +1077,8 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_kuma.py': {'admin', 'monitor'},
     '/usr/local/bin/thinksmart_market.py': {'home'},
     '/usr/local/bin/thinksmart_ha.py': {'home', 'admin'},
+    '/usr/local/bin/thinksmart_ha_catalog.py': {'home', 'admin'},
+    '/usr/local/bin/thinksmart_ha_features.py': {'home', 'admin'},
     '/usr/local/bin/thinksmart_netease.py': {'qqmusic', 'admin'},
     '/usr/local/bin/thinksmart_chat.py': {'admin', 'hub', 'study', 'tutor'},
     '/usr/local/bin/thinksmart_study_worker.py': {'study'},

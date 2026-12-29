@@ -1,0 +1,237 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {execFileSync}=require('node:child_process');
+const path=require('node:path');
+
+// HA-like raw states go through the real Python projection, including capability flags.
+function project(raw) {
+  const source="import sys,json,thinksmart_ha as ha\nout=[]\n"+
+    "for row in json.load(sys.stdin):\n e=ha._format_entity(row)\n if row.get('device'): e['device']=row['device']\n out.append(e)\nprint(json.dumps(out))";
+  return JSON.parse(execFileSync(process.env.PYTHON||'python3',['-B','-c',source],
+    {cwd:path.join(__dirname,'../device/system/bin'), input:JSON.stringify(raw), encoding:'utf8'}));
+}
+module.exports=async function checkHaFeatures(browser,openPage) {
+  const state={ok:true,ha_rev:'10',plugins:{home_assistant:true},home_theme:{active:'vista'},
+    alarms:[],messages:{recent:[]},music:{playing:false}};
+  function item(entity_id,name,attrs={},state='on',device=null){
+    return {entity_id,state,attributes:{friendly_name:name,...attrs},device};
+  }
+  const d=(key,name,label)=>({key,name,label,area:'客厅'});
+  const projected=project([
+    item('light.l','餐厅吊灯',{brightness:168,supported_features:4,supported_color_modes:['rgb','color_temp'],
+      min_color_temp_kelvin:2200,max_color_temp_kelvin:6500,color_temp_kelvin:3900,rgb_color:[255,128,0],
+      effect_list:['阅读','电影','晚安'],effect:'阅读'}),
+    item('cover.c','纱帘',{supported_features:143,current_position:68,current_tilt_position:20},'open'),
+    item('climate.ac','中央空调',{supported_features:534,temperature_unit:'°F',current_temperature:73,
+      min_temp:55,max_temp:95,target_temp_step:0.5,target_temp_low:68,target_temp_high:77,hvac_modes:['heat_cool','cool','heat'],
+      swing_horizontal_modes:['left','right'],humidity:45,preset_modes:['eco','boost']},'heat_cool'),
+    item('fan.f','循环扇',{supported_features:15,oscillating:false,percentage:33,preset_modes:['natural','sleep'],
+      preset_mode:'natural',direction:'forward'}),
+    item('media_player.tv','影音中心',{supported_features:1|2|4|8|16|32|1024|2048|32768|65536|262144,media_duration:320,
+      media_position:101,media_title:'Morning window',volume_level:0.28,source_list:['TV','HDMI 1'],source:'TV',
+      sound_mode_list:['电影','音乐','人声'],is_volume_muted:false,shuffle:false,repeat:'off'},'playing'),
+    item('vacuum.v','扫地机',{supported_features:16384|8192|16|8|4|32,fan_speed_list:['低','中','高'],fan_speed:'中'},'docked'),
+    item('number.x','灌溉目标',{min:0.5,max:3,step:0.25,unit_of_measurement:'L'},'1.5'),
+    item('select.y','工作模式',{options:['舒适','节能','<img src=x>','reset']},'舒适'),
+    item('sensor.p','插座电量',{unit_of_measurement:'kWh',device_class:'energy',state_class:'total_increasing'},'42.8',d('p','书房插座','累计电量')),
+    item('switch.p','书房插座',{},'on',d('p','书房插座','电源')),
+    item('camera.cam','院门摄像头',{},'idle'),
+    item('lock.entry','入户门锁',{},'locked'),
+    item('cover.gate','车库门',{current_position:35,supported_features:15,device_class:'garage'},'open'),
+    item('light.strip','灯带',{brightness:24,supported_color_modes:['brightness']},'on',d('a','卧室灯','主灯')),
+    item('light.aux','小夜灯',{brightness:150,supported_color_modes:['brightness']},'on',d('a','卧室灯','小夜灯')),
+    item('input_select.mode','风格',{options:['清晨','夜间','特长选项 / 关键字','舒缓','早安','晚安','外出','归家']},'外出'),
+    item('input_number.num','水温设定',{min:15,max:80,step:1},'20'),
+    item('light.off','壁灯',{supported_color_modes:['color_temp'],min_color_temp_kelvin:2700,max_color_temp_kelvin:6500},'off'),
+    item('humidifier.hm','加湿器',{available_modes:['auto','sleep'],supported_features:1,mode:'auto',humidity:42}),
+    item('water_heater.wh','热水器',{temperature:48,supported_features:3,operation_list:['eco','gas']},'gas')
+  ]);
+  let rows=projected,online=true,reads=[],writes=[];
+  const status=()=>({ok:true,configured:true,enabled:true,connected:online,stale:!online,entities:rows});
+  const {page:p,errors}=await openPage(browser,'home',1280,async (url,req)=>{
+    if (url==='/api/home/state') return {json:state};
+    if (url==='/api/home/ha/status') return {json:status()};
+    if (url==='/api/home/ha/call') {
+      const cmd=req.postDataJSON();writes.push(cmd);
+      const e=rows.find(r=>r.entity_id===cmd.entity_id);
+      return {json:{ok:true,status:status(),entity:e}};
+    }
+    if (url==='/api/home/ha/inspect') {
+      const x=req.postDataJSON(); reads.push(x);
+      assert.equal(req.headers()['x-ts-ha-view'],'1');
+      if (x.kind==='areas') return {json:{ok:true,areas:{room_a:'书房',room_b:'客厅'}}};
+      if (x.kind==='camera') return {contentType:'image/png',
+        body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+sHiQAAAAASUVORK5CYII=','base64')};
+      const end=1774000000, start=end-x.hours*3600;
+      return {json:{ok:true,start,end,min:38,max:42.8,delta:4.8,points:Array.from({length:65},
+        (_,i)=>[start+(end-start)*i/64,38+i*0.06+(i>=14?0.5:0)+(i>=39?0.46:0)])}};
+    }
+  });
+  const el=sel=>p.locator('#haPage').locator(sel),tap=sel=>el(sel).tap(),detail=id=>tap('#haGrid [data-unit="'+id+'"] .hc-head [data-hc=details]');
+  const close=()=>tap('#hcSheet [data-hc=close]');
+  const idle=()=>p.waitForFunction(()=>!document.querySelector('#haGrid [aria-busy=true],#haRefresh:disabled'));
+  const selector=k=>'#hcContent [data-fx="'+k+'"]';
+  const edit=async(k,value,i=0)=>{
+    const ctrl=el('[data-editor="'+k+'"] input').nth(i);
+    await ctrl.evaluate((el,val)=>{el.value=String(val);el.dispatchEvent(new Event('input',{bubbles:true}));},value);
+    assert.equal(writes.length,0);
+  };
+  const check=async (btn,expected,confirm=false)=>{
+    await btn.tap();
+    if(confirm) {
+      assert(await el('#haConfirm').isVisible());
+      assert.equal(writes.length,0);
+      await tap('#haAccept');
+    }
+    await idle();
+    assert.deepEqual(writes.splice(0),[expected]);
+  };
+  function action(key,id,value,i=0,confirm=false) {
+    const expected={entity_id:id,action:key};
+    if(value!==undefined) expected.option=value;
+    return check(el(selector(key)).nth(i),expected,confirm);
+  }
+  async function shot(name) {
+    const bad=await el('#hcContent').evaluate(n=>{
+      const bounds=n.getBoundingClientRect(), issues=[];
+      if(n.scrollWidth>n.clientWidth+2) issues.push('width '+(n.scrollWidth-n.clientWidth));
+      for (const b of n.querySelectorAll('button,input')) {
+        if (!b.getClientRects().length) continue;
+        const r=b.getBoundingClientRect();
+        if (r.left<bounds.left-1||r.right>bounds.right+1||r.height<41) issues.push(b.outerHTML.slice(0,78));
+      }
+      return issues;
+    });
+    assert.deepEqual(bad,[],name+' '+bad);
+    if (process.env.HA_TEST_SHOTS) await p.locator('#haPage').screenshot({path:path.join(process.env.HA_TEST_SHOTS,name+'.png')});
+  }
+  const next=()=>tap('#haPages button:last-child');
+  try {
+    await p.setViewportSize({width:800,height:1280});
+    await p.waitForFunction(()=>window.__tsHaPanel?.available());
+    await p.evaluate(()=>window.__tsHaPanel.open());
+    await el('#haGrid [data-unit="light.l"]').waitFor();
+    await tap('[data-filter="全部"]');
+    assert.equal(await el('#haGrid>.ha-unit').count(),6);
+    await detail('light.l');
+    await shot('灯光调色');
+    await edit('light_kelvin',4100);
+    await action('light_kelvin','light.l',4100);
+    await edit('light_rgb',120);await edit('light_rgb',100,1);
+    await check(el('[data-editor=light_rgb] button[data-fx]'),{entity_id:'light.l',action:'light_rgb',option:[0,255,0]});
+    await action('light_effect','light.l','电影',1);
+    await close();
+    await detail('cover.c');
+    await edit('cover_position',75);
+    await action('cover_position','cover.c',75);
+    await action('cover_tilt','cover.c',20);
+    await close();
+    await detail('climate.ac');
+    await shot('区间温控');
+    await edit('climate_range',83);
+    assert(await el(selector('climate_range')).isDisabled());
+    await edit('climate_range',69.5);
+    await action('climate_range','climate.ac',[69.5,77]);
+    await action('climate_preset','climate.ac','eco');
+    await action('climate_swing_h','climate.ac','right',1);
+    await action('climate_humidity','climate.ac',45);
+    await close();
+    await detail('fan.f');
+    await shot('风扇');
+    await action('fan_oscillate','fan.f',true);
+    await action('fan_preset','fan.f','sleep',1);
+    await action('fan_direction','fan.f','reverse',1);
+    await close();
+    await detail('media_player.tv');
+    await shot('媒体遥控');
+    await edit('media_seek',120);
+    await action('media_seek','media_player.tv',120);
+    await action('media_volume','media_player.tv',0.28);
+    await action('media_mute','media_player.tv',true);
+    await action('media_next','media_player.tv');
+    await action('media_previous','media_player.tv');
+    await action('media_source','media_player.tv','HDMI 1',1);
+    await action('media_sound','media_player.tv','音乐',1);
+    await action('media_shuffle','media_player.tv',true);
+    await action('media_repeat','media_player.tv','one',1);
+    await close();
+    await detail('vacuum.v');
+    assert.equal(reads.length,0);
+    await action('vacuum_power','vacuum.v','高',2);
+    await tap('[data-view=areas]');
+    await el(selector('vacuum_area')).first().waitFor();
+    await shot('分区清扫');
+    await action('vacuum_area','vacuum.v','room_b',1,true);
+    await close();
+    await next();
+    await p.setViewportSize({width:1280,height:800});
+    await detail('number.x');
+    await tap('.hf-line [data-incr="1"]');
+    await action('number_value','number.x',1.75,0,true);
+    await close();
+    await detail('select.y');
+    assert.equal(await el('#hcContent img').count(),0);
+    assert.equal(await el(selector('select_value')).count(),3);
+    await action('select_value','select.y','节能',1,true);
+    await close();
+    await detail('switch.p');
+    await tap('[data-view=history]');
+    await el('.hf-chart').waitFor();
+    await shot('用电趋势');
+    await tap('[data-hours="168"]');
+    await el('.hf-chart').waitFor();
+    assert.equal(reads.at(-1).hours,168);
+    assert.equal(reads.at(-1).entity_id,'sensor.p');
+    await tap('[data-viewback]');
+    await close();
+    await detail('lock.entry');
+    assert.equal(await el('#hcContent [data-fx],#hcContent [data-command]').count(),0);
+    await close();
+    await detail('cover.gate');
+    await tap(selector('cover_position'));
+    assert.match(await el('#haQuestion').innerText(),/35%/);
+    await tap('#haCancel');
+    assert.equal(writes.length,0);
+    await close();
+    await detail('camera.cam');
+    assert.equal(reads.filter(x=>x.kind==='camera').length,0);
+    await tap('[data-view=camera]');
+    await el('.hf-result img').waitFor();
+    await close();
+    assert.equal(await el('.hf-result img').count(),0);
+    await next();
+    await detail('light.strip');
+    await shot('多路灯光');
+    await check(el('[data-unit="light.aux"] [data-fx=brightness]'),{entity_id:'light.aux',action:'set_brightness',brightness_pct:59});
+    await close();
+    await detail('input_select.mode');
+    await tap('#hcContent summary');
+    await action('input_select_value','input_select.mode','夜间',1,true);
+    await close();
+    await detail('input_number.num');
+    await action('input_number_value','input_number.num',20,0,true);
+    await close();
+    await detail('light.off');
+    assert.equal(await el('#hcContent output').allInnerTexts().then(xs=>xs.filter(x=>x==='待设置').length),2);
+    assert.match(await el('.hf-hint').innerText(),/会开灯/);
+    assert(await el(selector('brightness')).isDisabled());
+    assert(await el(selector('light_kelvin')).isDisabled());
+    await edit('light_kelvin',3450);
+    assert(await el(selector('brightness')).isDisabled());
+    await action('light_kelvin','light.off',3450);
+    await close();
+    await detail('humidifier.hm');
+    await action('humidifier_mode','humidifier.hm','sleep',1);
+    await close();
+    await detail('water_heater.wh');
+    await action('heater_mode','water_heater.wh','eco');
+    online=false;
+    await p.evaluate(()=>window.__tsHaPanel.refresh());
+    await idle();
+    assert(!await el('#hcSheet').isVisible());
+    assert.equal(await el('#haGrid [data-command]:enabled').count(),0);
+    assert.equal(reads.filter(x=>x.kind==='camera').length,1);
+    assert.deepEqual(writes,[]);
+    assert.deepEqual(errors,[]);
+  } finally {await p.close();}
+};

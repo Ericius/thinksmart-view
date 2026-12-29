@@ -183,7 +183,8 @@ class EverydayWords(unittest.TestCase):
         got = self.ask('闹铃换首歌', '隐藏音乐按钮', '定时关机', '换个头像', '字体大小', '智能家居', '单位换算', '没有的东西')
         self.assertEqual([got['闹铃换首歌'], got['定时关机'][0][0], got['定时关机'][1]], [[['闹钟铃声'], True], '关机', True])
         self.assertEqual((got['隐藏音乐按钮'][0][0], got['隐藏音乐按钮'][1]), ('主题商店', True))
-        self.assertEqual([got[q][0] for q in ('换个头像', '字体大小', '智能家居', '单位换算', '没有的东西')], [[]] * 5)
+        self.assertEqual([got[q][0] for q in ('换个头像', '字体大小', '单位换算', '没有的东西')], [[]] * 4)
+        self.assertEqual(got['智能家居'], [['智能家居'], False])
         self.assertIn("(rows && all.close ? '<p class=\"cfg-hit-tip\" role=\"status\">没有正好对上的，这几处比较接近：</p>' : '')", self.src)
 
     def test_theme_names_are_the_real_ones(self):

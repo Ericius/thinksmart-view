@@ -1463,8 +1463,7 @@ html[data-theme="light"] .qk.on svg, html[data-theme="light"] .qk.on small { col
 .msg-single.long { max-height: 62px; }
 .side .msg-single + .s-btns { margin-top: auto; }
 
-/* ===== 2026-11-20 Claude 竖版：机器竖起来时外层把主页转成 800×1280，这里按竖屏重新排（横屏样式不变）=====
-   主页从上到下：时间天气 → 正在发生的事 | 日历 → 音乐 → 六个应用 + 三个开关（离手最近）。只用 400/700 字重和整数 px。 */
+/* 竖屏由 8090 旋转成 800×1280。WebKitGTK 仍按横屏滑动，超过 10px 后手动处理惯性，避免误拦轻触。 */
 @media (orientation: portrait) {
   .wrap { padding: 16px 16px 14px; gap: 12px; grid-template-columns: minmax(0, 1fr) 424px; grid-template-rows: 404px 400px 220px minmax(0, 1fr); }
   .top, .mid { display: contents; }
@@ -2163,15 +2162,16 @@ html[data-theme="light"] .s-med-bar.pend em { color: #faf8f4; }
 </style>
 <link rel="stylesheet" href="/study_tools.css">
 <link rel="stylesheet" href="/ha_panel.css">
+<link rel="stylesheet" href="/ha_cards.css">
+<link rel="stylesheet" href="/ha_features.css">
 <style id="claude-r24">
-/* 2026-12-04 Claude r24: narrow middot U+00B7 via Noto Sans */
+/* Narrow U+00B7 */
 @font-face { font-family: "TS Dot"; src: local("Noto Sans"), local("NotoSans-Regular"); unicode-range: U+00B7; }
 body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", -apple-system, "Microsoft YaHei", sans-serif; }
-/* 2026-12-04 Claude r24: match tab font size */
 .mp-tab { font-size: 24px; line-height: 30px; }
 .mp-tab svg { width: 22px; height: 22px; }
 @media (orientation: portrait) {
-  .mp-tab { font-size: 22px; padding: 0 13px; }   /* r108：三个角标都是两位数时，时钟被挤到第二行 */
+  .mp-tab { font-size: 22px; padding: 0 13px; }
 }
 </style>
 <style id="claude-r26">
@@ -4033,7 +4033,7 @@ function airAdviceText(air) {   // 2026-11-18 Claude: effect + advice, each sent
   return out.join('');
 }
 function openWeatherPage(dayIdx = 0, city = '') {
-  closeMarket(); window.__tsHaPanel?.close();
+  closeMarket(); closeHaView();
   if (!pluginOn('weather')) return toast('天气插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
@@ -4475,6 +4475,7 @@ let pluginFlags = {};
 let lastPluginSig = '';
 let homeThemeState = { active: 'classic', dock_order: [], dock_hidden: [] };
 let lastHomeThemeSig = '';
+function closeHaView(){ window.__tsHaPanel?.close(); }
 const DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide', 'market', 'home_assistant']);
 const pluginOn = pid => (pid in pluginFlags) ? pluginFlags[pid] !== false : !DEFAULT_OFF_PLUGINS.has(pid);
 const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
@@ -4519,7 +4520,7 @@ function renderDock() {
   if (!apps.length) apps = [{ id: 'xiaozhi', title: '小智', icon: 'xiaozhi', color: '#7c8cff', action: { type: 'xiaozhi' } }];
   const isQuick = a => (a.group ? a.group === 'quick' : QUICK_IDS.includes(a.id));
   const main = [], quick = [];
-  const userHidden = new Set(Array.isArray(homeThemeState.dock_hidden) ? homeThemeState.dock_hidden : []);
+  const userHidden = new Set(homeThemeState.dock_hidden || []);
   let keep = null;
   apps.forEach((a, i) => {
     if (homeThemeState.active === 'spectrum' && a.id === 'music' && !pluginOn('qqmusic')) return;
@@ -4710,7 +4711,7 @@ function applyHomeTheme(t) {
   const id = typeof t.active === 'string' ? t.active.trim() : '';
   const active = ['buddy', 'gallery', 'vista', 'spectrum'].includes(id) ? id : 'classic';
   const dockOrder = Array.isArray(t.dock_order) ? t.dock_order.filter(x => typeof x === 'string' && x) : [];
-  const dockHidden = Array.isArray(t.dock_hidden) ? t.dock_hidden.filter(x => typeof x === 'string' && x) : [];   // r86：主题商店里关掉的底栏按钮
+  const dockHidden = Array.isArray(t.dock_hidden) ? t.dock_hidden.filter(x => typeof x === 'string' && x) : [];
   const sig = active + '|' + dockOrder.join(',') + '|' + dockHidden.join(',');
   if (sig === lastHomeThemeSig && !(themeRetryAt && Date.now() >= themeRetryAt)) return;
   const changed = lastHomeThemeSig.split('|', 1)[0] !== active;
@@ -4850,7 +4851,7 @@ function setToolTab(tab, fromTab = false) {
   }
 }
 function openToolPage(tab = 'calc') {
-  closeMarket(); window.__tsHaPanel?.close();
+  closeMarket(); closeHaView();
   if (!enabledToolTabs().length) return toast('学习工具箱插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (wpOpen()) closeWeatherPage();
@@ -4894,7 +4895,7 @@ function closeMarket() {
 }
 function openMarket() {
   if (!pluginOn('market') || marketFrame) return;
-  if ($('modal').classList.contains('show')) closeModal(); window.__tsHaPanel?.close();
+  if ($('modal').classList.contains('show')) closeModal(); closeHaView();
   if (wpOpen()) closeWeatherPage();
   if (cpOpen()) closeCountdownPage();
   if (tlOpen()) closeToolPage();
@@ -4923,7 +4924,7 @@ window.addEventListener('message', e => {
   if (e.data?.ts === 'touch') post({ts:'touch',on:!!e.data.on});
 });
 function runApp(a) {
-  closeMarket(); window.__tsHaPanel?.close();
+  closeMarket(); closeHaView();
   if (wpOpen()) closeWeatherPage();
   if (cpOpen()) closeCountdownPage();
   if (tlOpen()) closeToolPage();
@@ -4999,9 +5000,9 @@ async function poll() {
       const seq = stateSeq;
       stateRequest = new AbortController();
       const res = await apiCached('/api/home/state', () => seq === stateSeq, false, stateRequest);
-      if (res && !res.unchanged && res.data && seq === stateSeq) {
-        st = res.data; lastStateAt = monoNow(); render();
-      }
+      if (!res || seq !== stateSeq) continue;
+      window.__tsHaPanel?.sync?.(res.unchanged ? st : res.data);
+      if (!res.unchanged && res.data) { st = res.data; lastStateAt = monoNow(); render(); }
     } while (pollPending && visible && !document.hidden);
   } catch (e) {} finally {
     stateRequest = null;
@@ -5024,7 +5025,7 @@ function render() {
   } else if (cdOpenSeq !== lastLocalCdOpenSeq) {      // 主页服务重启后从头数，编号会变小，也算新的
     lastLocalCdOpenSeq = cdOpenSeq;
     if (st && st.countdowns && st.countdowns.open_fresh && !document.body.classList.contains('ringing')) {
-      window.__tsHaPanel?.close(); openCountdownPage();
+      closeHaView(); openCountdownPage();
     }
   }
   if (lastLocalCdCloseSeq === null) {
@@ -6326,7 +6327,7 @@ let tpRepT = 0, tpRepI = 0, tpRepFired = false, taDragVol = false;
 function tpOpen() { return $('tpage').classList.contains('show'); }
 function stopTpRepeat(resetFired = false) { clearTimeout(tpRepT); clearInterval(tpRepI); tpRepT = 0; tpRepI = 0; if (resetFired) tpRepFired = false; }
 function openTimerPage(view = 'setup', tab = '') {
-  closeMarket(); window.__tsHaPanel?.close();
+  closeMarket(); closeHaView();
   if (!focusEnabled() && !sleepEnabled()) return toast('专注与睡眠插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
@@ -6506,7 +6507,7 @@ let focusStarting = false;
 async function startFocus() {
   if (focusStarting) return;
   invalidateStateEtag();
-  if ($('modal').classList.contains('show')) closeModal(); window.__tsHaPanel?.close();
+  if ($('modal').classList.contains('show')) closeModal(); closeHaView();
   if (!focusEnabled()) return toast('专注计时插件已关闭');
   focusStarting = true;
   const liveAmb = st && st.music && st.music.ambient;
@@ -6549,7 +6550,7 @@ async function startFocus() {
 async function startStopwatch() {
   if (focusStarting) return;
   invalidateStateEtag();
-  if ($('modal').classList.contains('show')) closeModal(); window.__tsHaPanel?.close();
+  if ($('modal').classList.contains('show')) closeModal(); closeHaView();
   if (!focusEnabled()) return toast('专注计时插件已关闭');
   focusStarting = true;
   const liveAmb = st && st.music && st.music.ambient;
@@ -9281,7 +9282,7 @@ function renderCheckinListHtml(data) {
 }
 
 async function openMessages(initTab) {
-  closeMarket(); window.__tsHaPanel?.close();
+  closeMarket(); closeHaView();
   const mAvail = enabledMsgTabs();
   if (!mAvail.length) return toast('闹钟、留言与吃药提醒均已关闭');
   if (tlOpen()) closeToolPage();
@@ -10309,7 +10310,7 @@ window.addEventListener('message', e => {
   if (d.stopClip) { stopActiveScrClip(); if (abortScrRec) abortScrRec(); if (typeof window.stopStudyAudio === 'function') window.stopStudyAudio(); }
   if (d.goHome || d.openAlarms || d.openMessages || d.openCheckins || d.openCountdown || d.openTimer || d.openCalculator || d.openTools || d.openSleep || d.openMuse || d.openPhotos || d.openWeather || d.openMarket || d.photoCmd) {
     if (marketFrame) closeMarket();
-    window.__tsHaPanel?.close();
+    closeHaView();
   }
   if (d.goHome) {
     if (typeof tsSpectrumGoHome === 'function') tsSpectrumGoHome();
@@ -10531,7 +10532,7 @@ $('cpCleanBtn').onclick = async () => {
 };
 
 function openCountdownPage(selectId = null, prefillDate = '') {
-  closeMarket(); window.__tsHaPanel?.close();
+  closeMarket(); closeHaView();
   if (!pluginOn('countdown')) return toast('倒数日插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
@@ -12197,7 +12198,7 @@ async function stopMusePtt(silent = false) {
 }
 
 function openMusePage() {
-  closeMarket(); window.__tsHaPanel?.close();
+  closeMarket(); closeHaView();
   if (!pluginOn('muse')) return toast('Muse 云电脑插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
@@ -12768,7 +12769,7 @@ function handlePhotoStateSync(p) {
   const rev = Number(p.rev) || 0, seq = Number(p.cmd_seq) || 0;
   if (pfCmdSeq === null) pfCmdSeq = seq;
   else if (seq > pfCmdSeq) {
-    if (p.cmd_fresh) { window.__tsHaPanel?.close(); pfCommand(String(p.cmd_action || ''), seq, p.cmd_album); }
+    if (p.cmd_fresh) { closeHaView(); pfCommand(String(p.cmd_action || ''), seq, p.cmd_album); }
     else pfCmdSeq = seq;
   }
   photoFrame?.sync(rev);
@@ -12792,6 +12793,9 @@ post({ ready: true });
 <script src="/study_tools.js"></script>
 <script src="/muse-room.js"></script>
 <script src="/muse-family.js"></script>
+<script src="/ha_recipes.js" defer></script>
+<script src="/ha_features.js" defer></script>
+<script src="/ha_cards.js" defer></script>
 <script src="/ha_panel.js" defer></script>
 <script>
 /* ===== 2026-11-20 Claude 竖版：机器竖起来时，外层（8090）把整个页面框转 90° 成 800×1280 竖屏。

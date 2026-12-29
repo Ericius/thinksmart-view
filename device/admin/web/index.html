@@ -3524,7 +3524,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
               </div>
             </div>
 
-            <!-- 屏幕与声音 -->
+            <div class="cfg-page" id="cfgPage-ha" hidden></div>
             <div class="cfg-page" id="cfgPage-screen" data-save="device" hidden>
               <div class="card">
                 <div class="card-hd">
@@ -6185,6 +6185,7 @@ const CFG_PAGES = [   // g = 这一组的标题；plugin = 关掉这个功能后
   { id: 'study', t: '学习陪伴', i: 'eye', plugin: 'study' },
   { id: 'tutor', t: '拍照讲题', i: 'photo', plugin: 'tutor' },
   { id: 'monitor', t: '服务器监控', i: 'gauge', plugin: 'monitor' },
+  { id: 'ha', t: '智能家居', i: 'house' },
   { id: 'screen', t: '屏幕与声音', i: 'screen', g: '大屏与系统' },
   { id: 'features', t: '功能开关', i: 'sliders' },
   { id: 'clash', t: '网络代理', i: 'globe', plugin: 'mihomo' },
@@ -6334,6 +6335,7 @@ function cfgRowValue(id) {
     case 'search': return on((ap.web_search || {}).enabled !== false);
     case 'music': { const q = ex.qqmusic || {}; return q.login_expired ? ['要重新登录', true] : [q.logged_in ? '已登录' : '没登录']; }
     case 'study': return on((s.study || {}).enabled);
+    case 'ha': return adminPluginFlags.home_assistant == null ? [''] : on(adminPluginFlags.home_assistant);
     case 'monitor': {
       const msrc = ex.monitor_source || 'nezha';
       if (ex.nezha_state === 'off') return ['监控未运行', true];
@@ -6411,6 +6413,7 @@ function openCfgPage(page, force) {
   if (prev !== page) window.scrollTo(0, page ? 0 : (cfgUi.listY || 0));
   if (page === 'clash') clashEnter();
   if (page === 'features') loadPlugins();
+  if (page === 'ha') window.tsHaAdmin?.enter();
   if (page === 'study' && !force) loadSettings({ silent: true });
   if (page === 'memory') loadChatHistory();
   if (page === 'maintain') loadBackupInfo();
@@ -6461,6 +6464,7 @@ const FIND_WORDS = {
   'cfg-study': '坐姿 专注 摄像头 看图 孩子',
   'cfg-tutor': '作业 题目 拍题 摄像头 难题',
   'cfg-monitor': '哪吒 Nezha Uptime Kuma 探针 掉线',
+  'cfg-ha': 'HomeAssistant HA 家居设备 灯光 空调 访问令牌 智能开关 实体 发现设备',
   'cfg-screen': '亮度 自动亮度 音量 静音 声音 屏保 自动息屏 指定时段 熄屏 闹钟 铃声 AirPlay 投屏 蓝牙 时间 时区',
   'cfg-features': '插件 模块 关闭功能 打开功能 隐藏',
   'cfg-clash': 'VPN Clash Mihomo 梯子 翻墙 节点 订阅 规则 分流 测速 网速 科学上网',
@@ -6531,7 +6535,7 @@ function findIndex() {
   for (const p of CFG_PAGES) {
     const go = 'cfg-' + p.id, ok = cfgPageAllowed(p.id);
     add({ t: p.t, s: '', sub: ok ? '设置' : '现在关着，点这里去打开', go: ok ? go : 'cfg-features', icon: p.i, plug: ok ? '' : p.plugin, page: 1, base: 60 }, FIND_WORDS[go]);
-    if (ok) scan($('cfgPage-' + p.id), go, p.i, p.t);
+    if (ok && p.id !== 'ha') scan($('cfgPage-' + p.id), go, p.i, p.t); // HA 只搜静态词，不收录个人设备和令牌提示
   }
   for (const v of VIEWS) {
     if (v.id === 'cfg') continue;
@@ -10260,6 +10264,7 @@ function refreshCfg() {
       checkClashBackend(++clashProbeSeq);
     } else loadClashSetup(false);
   } else if (p === 'features') loadPlugins();
+  else if (p === 'ha') window.tsHaAdmin?.refresh();
   else if (p === 'update') { runInstallCenterCheck(); loadOta(false); }
   else if (cfgDirty.size) {
     toast(`「${cfgDirtyNames()}」改了还没保存，刷新会放弃这些改动`, '放弃改动并刷新', () => { discardCfg(); loadSettings(); }, 8000);
@@ -10285,21 +10290,20 @@ document.addEventListener('visibilitychange', () => {
     if (loggedIn && isClashOn()) {
       clashHideT = setTimeout(() => {
         clashHideT = 0;
-        if (document.hidden && loggedIn && isClashOn()) {
-          closeClashFull();
-        }
+        if (document.hidden && loggedIn && isClashOn()) closeClashFull();
       }, 45000);
     }
     return;
   }
   if (loggedIn) {
-    if (cur === 'muse') { loadMuse(true); }
+    if (cur === 'muse') loadMuse(true);
     else if (cur === 'songs') { loadSongs(); loadNowPlaying(); loadNas(); }
     else if (cur === 'photos') { if (_pfData?.sync_status?.running) pfPollNasSync(); else loadPhotos(true); pfImmichLoad(true); }
-    else if (cur === 'themes') { if (!_themeHasUnsaved()) loadThemes(true); }
-    else if (cur === 'market') { marketUI.onVisibility(true); }
+    else if (cur === 'themes' && !_themeHasUnsaved()) loadThemes(true);
+    else if (cur === 'market') marketUI.onVisibility(true);
     else if (cur === 'cfg') {
-      if (onClashPage()) { if ($('clashFull').hidden) loadClashSetup(true); }
+      if (cfgUi.page === 'ha') window.tsHaAdmin?.enter();
+      else if (onClashPage()) { if ($('clashFull').hidden) loadClashSetup(true); }
       else if (isOnInstallCenter()) loadInstallCenter(true);
       else loadSettings();
     }
@@ -10322,6 +10326,8 @@ function teardownBg() {
   loggedIn = false;
   cur = '';
   _authGen++;
+  window.tsHaAdmin?.reset();
+  plgData = null; plgBusy = false;
   _depsSeq++;
   _clashSetupSeq++;
   _clashSubSeq++;
@@ -10611,19 +10617,18 @@ if (typeof MutationObserver === 'function') {
   fhObs.observe($('sheet'), { childList: true });
 }
 
-/* ---------------- 功能插件开关中心 ---------------- */
-let plgData = null;
-let plgBusy = false;
+/* 功能插件 */
+let plgData = null, plgBusy = false;
 function renderPlugins(data) {
-  plgData = data;
-  invalidateFindCache();
   if (!data) return;
+  const list = (Array.isArray(data.plugins) ? data.plugins : []).filter(p => p.id !== 'home_assistant');
+  plgData = { ...data, plugins: list }; // 分组仅控制本页
+  invalidateFindCache();
   if (data.flags) applyAdminPluginViews(data.flags);
   const savedMb = Number(data.saved_est_mb || 0), pill = $('plgMemPill');
   pill.hidden = !(savedMb > 0);
   pill.innerHTML = `<i></i>省了约 ${savedMb} MB 内存`;
   const rawFlags = data.raw_flags || data.flags || {};
-  const list = Array.isArray(data.plugins) ? data.plugins : [];
   const effFlags = data.flags || rawFlags;
   const renderRow = it => {
     const notInst = it.kind === 'service' && it.installed === false;
@@ -10662,19 +10667,11 @@ function renderPlugins(data) {
   }).join('');
 }
 /* ---------- 主题商店 ----------
-   Claude 12-16 重做：效果图是在设备上真实拍下来的桌面（演示数据，横竖屏 × 深浅色四张，
-   admin/web/theme-<主题>-<land|port>-<dark|light>.webp）。每张图的下面多拼了一条默认顺序的底栏，
-   这里按你排的顺序把底栏图标一格一格从那条里取出来摆回屏幕上，所以预览和装上以后的大屏一样。
-   换了底栏的格子或样式，要用 rk36 重新拍图并改 _TS_SHOT_VER。
-   Claude 12-17 r84 加「画报」：它的效果图一张里从上往下是三块整屏（平时·相框照片、点一下以后、平时·天气画报），
-   再往下才是底栏那一条；「平时」显示哪一块跟着它现在选的背景走，底栏只在「点一下」里出现。拍图用 kit84。
-   Claude 12-17 r85 加「小伙伴」：效果图一张里两块整屏（平时·球球、点一下以后的经典桌面），再往下是底栏那一条；
-   球球是黑底，深浅色两张只有「点一下」那块不一样。拍图用 kit85。
-   Claude 12-18 r89：画报的天气画报换成真照片，四张效果图只重拍了第三块（平时·天气画报：深色 19:42 晴夜、浅色 10:08 少云），
-   前两块和底栏用 r84 拍的原图重新拼（kit84 的 gw89 计划 + mksheet84），所以 _TS_SHOT_VER 改成 1218。
-   Claude 12-24 r117 加「窗景」：画面是真主页配示例内容、大屏自己的字体画出来的（kit117 的 store.cjs + mkstore.py），四张用了四张不同的风景。
-   它的图标直接放在照片的玻璃上，所以单独存在图的最下面、底是透明的，按 _TS_VISTA 摆。
-   Claude 12-26 r144：窗景的 Muse 改成单色线条，四张效果图只换了那一格，_TS_SHOT_VER 改成 1226。 */
+   admin/web/theme-<主题>-<land|port>-<dark|light>.webp 是横竖屏 × 深浅色四张桌面实拍图。
+   预览按用户顺序从图末尾的底栏逐格取图。改格子或样式时需重拍并更新 _TS_SHOT_VER。
+   经典用 rk36。画报用 kit84（相框、点按、天气画报，第三块由 gw89 + mksheet84 更新），仅点按显示底栏。
+   小伙伴用 kit85（球球黑底、点按经典桌面）。窗景用 kit117 的 store.cjs + mkstore.py，透明图标按 _TS_VISTA 摆。
+   r89 只更新画报第三块（1218），r144 只更新窗景的单色 Muse 图标（1226）。 */
 let _themeStoreData = null;
 let _themeSelectedId = '';
 let _themeDraftOrder = [];
@@ -12322,17 +12319,21 @@ const remoteUI = (() => {
 
 async function applyPluginAction(body, msgOk) {
   if (plgBusy) return;
+  const auth = _authGen;
   plgBusy = true;
   if (plgData) renderPlugins(plgData);
   try {
     const j = await api('api/plugins', { method: 'POST', json: body, timeout: 40000 });
+    if (auth !== _authGen) return;
     plgBusy = false;
     _icCheck.lastAt = 0;
     _icCheck.mods = { deps: 'idle', clash: 'idle', muse: 'idle', study_local: 'idle' };
     renderPlugins(j);
     if (j.error) toast('有几项没成功：' + j.error);
-    else toast(msgOk);
+    else if (msgOk) toast(msgOk);
+    return j;
   } catch (e) {
+    if (auth !== _authGen) return;
     plgBusy = false;
     toast(e.message || '没成功，再试一次', 'error');
     loadPlugins();
@@ -12359,11 +12360,8 @@ $('cfgPage-features').addEventListener('click', e => {
     const gid = grpBtn.dataset.plgGrp;
     const wantOn = grpBtn.dataset.plgNext === '1';
     const items = (plgData?.plugins || []).filter(x => x.group === gid);
-    const upd = {};
-    for (const it of items) upd[it.id] = wantOn;
-    if (!Object.keys(upd).length) {
-      return;
-    }
+    if (!items.length) return;
+    const upd = Object.fromEntries(items.map(it => [it.id, wantOn]));
     const gObj = (plgData?.groups || []).find(g => g.id === gid);
     const gLabel = gObj ? gObj.name : gid;
     applyPluginAction({ plugins: upd }, `${gLabel}已全部${wantOn ? '打开' : '关闭'}`);

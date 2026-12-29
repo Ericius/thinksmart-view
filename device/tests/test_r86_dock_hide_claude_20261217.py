@@ -220,7 +220,8 @@ function tileColor() { return '#000'; }
 function svg() { return ''; }
 function esc(s) { return String(s); }
 function dockTileTitle(a) { return a.title; }
-var dockTiles = new Map();
+var dockTiles = new Map(), dockMarkup = '', dockSource = null;
+var window = { __tsHaPanel: { available: function () { return PLUG.home_assistant === true; }, close: function () {} } };
 function post() {}
 function runApp() {}
 function applySrvBadge() {}
@@ -231,6 +232,7 @@ function ids() { return (dockEl.innerHTML.match(/data-app="[a-z_]+"/g) || []).ma
 function shot(plug, ht) { PLUG = plug; homeThemeState = ht; renderDock(); return { ids: ids(), one: !!document.body.classList.s['dock-one'], d8: !!dockEl.classList.s['dock-8'] }; }
 var r = {};
 r.none = shot({}, { active: 'classic', dock_order: [], dock_hidden: [] });
+r.ha = shot({home_assistant:true}, { active: 'classic', dock_order: [], dock_hidden: [] });
 r.hid = shot({market:false}, { active: 'classic', dock_order: [], dock_hidden: ['music', 'tools'] });
 r.ord = shot({}, { active: 'buddy', dock_order: ['settings', 'music', 'xiaozhi'], dock_hidden: ['music'] });
 r.fallback = shot({ market: false, muse: false, photos: false, monitor: false, tutor: false, tools: false, focus: false, sleep: false },
@@ -250,7 +252,8 @@ class DockHiddenHomePageTests(unittest.TestCase):
         self.assertIn("let homeThemeState = { active: 'classic', dock_order: [], dock_hidden: [] };", h)
         self.assertIn("const sig = active + '|' + dockOrder.join(',') + '|' + dockHidden.join(',');", h,
                       '只改开关时签名不变，大屏就不重画底栏')
-        self.assertIn('homeThemeState = { active, dock_order: dockOrder, dock_hidden: dockHidden };', h)
+        self.assertIn('homeThemeState = { active: homeThemeState.active, dock_order: dockOrder, dock_hidden: dockHidden };', h)
+        self.assertIn('homeThemeState.active = name;', h)
 
     def test_08_render_dock_skips_hidden_in_jsc(self):
         apps = json.loads((HOME_WEB / 'apps.json').read_text(encoding='utf-8'))['apps']
@@ -259,10 +262,11 @@ class DockHiddenHomePageTests(unittest.TestCase):
         if out is None:
             self.skipTest('no JavaScriptCore here')
         every = [a['id'] for a in apps if a.get('group') == 'app' and not a.get('hidden')]
-        self.assertEqual(out['none']['ids'], every)
-        self.assertEqual(out['hid']['ids'], [x for x in every if x not in ('music', 'tools', 'market')], '关掉的按钮不出现，也不占位置')
+        self.assertEqual(out['ha']['ids'], every)
+        self.assertEqual(out['none']['ids'], [x for x in every if x != 'home_assistant'])
+        self.assertEqual(out['hid']['ids'], [x for x in every if x not in ('music', 'tools', 'market', 'home_assistant')], '关掉的按钮不出现，也不占位置')
         self.assertTrue(out['hid']['one'])
-        self.assertTrue(out['hid']['d8'], '行情插件关着，10 个关掉 2 个 = 8 个，用大屏 8 格那一档')
+        self.assertTrue(out['hid']['d8'], '按实际可用且没隐藏的按钮数用 8 格布局')
         self.assertEqual(out['ord']['ids'][:2], ['settings', 'xiaozhi'], '顺序照旧，关掉的跳过')
         self.assertNotIn('music', out['ord']['ids'])
         self.assertEqual(out['fallback']['ids'], ['settings'], '剩下的全被插件关掉时留下「设置」')

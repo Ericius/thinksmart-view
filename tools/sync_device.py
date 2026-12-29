@@ -77,7 +77,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
         "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py",
         "thinksmart_muse_family.py", "thinksmart_muse_library.py", "thinksmart_muse_rooms.py", "thinksmart_muse_inbox.py", "thinksmart_pdf_vendor.zip",
         "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt",
-        "thinksmart_study_local.py", "thinksmart_chat.py", "thinksmart_kuma.py", "thinksmart_market.py", "thinksmart_ha.py", "thinksmart_netease.py",
+        "thinksmart_study_local.py", "thinksmart_chat.py", "thinksmart_kuma.py", "thinksmart_market.py", "thinksmart_ha.py", "thinksmart_ha_catalog.py", "thinksmart_ha_features.py", "thinksmart_netease.py",
     })
 
     def _is_junk(p: Path) -> bool:
@@ -212,7 +212,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
         consumers = ("admin", "hub", "study", "tutor") if p.name == "thinksmart_chat.py" else ()
         if p.name == "thinksmart_market.py":
             consumers = ("home",)
-        if p.name == "thinksmart_ha.py":
+        if p.name in ("thinksmart_ha.py", "thinksmart_ha_catalog.py", "thinksmart_ha_features.py"):
             consumers = ("home", "admin")
         if p.name == "thinksmart_netease.py":
             consumers = ("qqmusic", "admin")
@@ -1439,6 +1439,8 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_study_local.py': {{'study'}},
     '/usr/local/bin/thinksmart_market.py': {{'home'}},
     '/usr/local/bin/thinksmart_ha.py': {{'home', 'admin'}},
+    '/usr/local/bin/thinksmart_ha_catalog.py': {{'home', 'admin'}},
+    '/usr/local/bin/thinksmart_ha_features.py': {{'home', 'admin'}},
     '/usr/local/bin/thinksmart_netease.py': {{'qqmusic', 'admin'}},
     '/usr/local/bin/thinksmart_kuma.py': {{'admin', 'monitor'}},
     '/usr/local/bin/thinksmart_chat.py': {{'admin', 'hub', 'study', 'tutor'}},

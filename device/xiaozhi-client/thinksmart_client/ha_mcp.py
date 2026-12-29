@@ -37,11 +37,19 @@ HA_TOOLS = [
                 'target': {'type': 'string', 'description': '必填：设备名称或 entity_id，如 客厅灯、书桌台灯、回家场景'},
                 'action': {
                     'type': 'string',
-                    'enum': ['turn_on', 'turn_off', 'toggle', 'set_temperature', 'set_brightness', 'set_hvac_mode', 'activate', 'press', 'trigger', 'stop', 'pause'],
-                    'description': '控制动作：turn_on打开/turn_off关闭/toggle切换/set_temperature调温/set_brightness调亮度/set_hvac_mode切模式/activate启动场景/press按下按钮/trigger触发自动化/stop停止/pause暂停',
+                    'enum': [
+                        'turn_on', 'turn_off', 'toggle', 'set_temperature', 'set_brightness', 'set_hvac_mode',
+                        'set_percentage', 'set_fan_mode', 'set_swing_mode', 'set_humidity',
+                        'volume_up', 'volume_down', 'media_play_pause',
+                        'activate', 'press', 'trigger', 'stop', 'pause',
+                    ],
+                    'description': '控制动作：turn_on打开/turn_off关闭/toggle切换/set_temperature调温/set_brightness调亮度/set_hvac_mode切模式/set_percentage调风速/set_fan_mode空调风速/set_swing_mode摆风/set_humidity调湿度/volume_up音量加/volume_down音量减/media_play_pause播放暂停/activate启动场景/press按下按钮/trigger触发自动化/stop停止/pause暂停',
                 },
-                'temperature': {'type': 'number', 'minimum': 5, 'maximum': 65, 'description': '可选：空调/热水器目标温度（摄氏度）'},
+                'temperature': {'type': 'number', 'minimum': 5, 'maximum': 85, 'description': '可选：空调/热水器目标温度（摄氏度）'},
                 'brightness_pct': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'description': '可选：灯光亮度百分比（1-100）'},
+                'percentage': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'description': '可选：风扇风速百分比（1-100）'},
+                'humidity': {'type': 'integer', 'minimum': 0, 'maximum': 100, 'description': '可选：加湿器目标湿度百分比（0-100）'},
+                'option': {'type': 'string', 'description': '可选：空调风速或摆风档位名称（如 auto/low/medium/high/vertical/both）'},
                 'hvac_mode': {
                     'type': 'string',
                     'enum': ['cool', 'heat', 'heat_cool', 'auto', 'dry', 'fan_only', 'off'],
@@ -83,7 +91,7 @@ def _configured_entity_labels(path: Path | None = None) -> tuple[tuple[str, ...]
                 ents = raw.get('entities') if isinstance(raw.get('entities'), list) else []
                 valid_eids = [str(e or '').strip().lower() for e in ents if str(e or '').strip()]
                 total = len(valid_eids)
-                for s_eid in valid_eids[:16]:
+                for s_eid in valid_eids[:32]:
                     label = _clean_label(aliases.get(s_eid) or '') or _clean_label(s_eid)
                     if label:
                         names.append(label)
@@ -117,7 +125,7 @@ def _call_home_voice(payload: dict) -> str:
     )
     try:
         with _NO_PROXY_OPENER.open(req, timeout=18.0) as resp:
-            body = json.loads(resp.read(65536).decode('utf-8'))
+            body = json.loads(resp.read(262144).decode('utf-8'))
             if isinstance(body, dict) and body.get('text'):
                 return str(body['text'])
             return '已完成智能家居操作。' if (isinstance(body, dict) and body.get('ok')) else '智能家居操作失败。'
@@ -135,7 +143,7 @@ def _call_home_voice(payload: dict) -> str:
 
 async def dispatch_ha_tool(name: str, args: dict) -> str:
     if not _plugins.is_plugin_enabled('home_assistant'):
-        return 'Home Assistant 智能家居插件尚未开启，请先在「设置 → 功能开关」中打开。'
+        return 'Home Assistant 智能家居插件尚未开启，请先在「设置 → 内容与服务 → 智能家居」中打开。'
     if name == 'self.home_assistant.status':
         payload = {'op': 'status', 'target': str(args.get('target') or '').strip()}
     elif name == 'self.home_assistant.control':
@@ -150,6 +158,21 @@ async def dispatch_ha_tool(name: str, args: dict) -> str:
             payload['brightness_pct'] = args['brightness_pct']
         if args.get('hvac_mode') is not None:
             payload['hvac_mode'] = args['hvac_mode']
+        if args.get('percentage') is not None:
+            payload['percentage'] = args['percentage']
+        if args.get('humidity') is not None:
+            try:
+                payload['option'] = int(round(float(args['humidity'])))
+            except (TypeError, ValueError):
+                payload['option'] = args['humidity']
+        elif args.get('option') is not None:
+            opt_val = args['option']
+            if payload['action'] == 'set_humidity' and isinstance(opt_val, str):
+                try:
+                    opt_val = int(round(float(opt_val.strip())))
+                except ValueError:
+                    pass
+            payload['option'] = opt_val
     else:
         raise ValueError(f'未知智能家居工具: {name}')
     loop = asyncio.get_running_loop()

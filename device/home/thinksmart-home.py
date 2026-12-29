@@ -7561,15 +7561,13 @@ def make_app(inbox=None, countdowns=None):
             msgs = {'recent': rec_msgs, 'unread': len(unr_msgs), 'ver': ver}
             inbox_state_memo.update(ver=ver, msgs=msgs)
         tmr = desk_timer.public()
-        amb_owned = bool(any(ambient_owner.values()))
+        amb_owned = any(ambient_owner.values())
         now_dt = dt.datetime.now(_local_tz())
         today_cd = now_dt.date()
         tz_key_cur = _tz_key(_local_tz())
         cds_sum = countdowns.state_summary(today_cd)
-        cd_oseq = countdowns.open_ui_seq
-        cd_cseq = countdowns.close_ui_seq
-        cd_ofresh = countdowns.is_open_ui_fresh()
-        cd_cfresh = countdowns.is_close_ui_fresh()
+        cd_oseq, cd_cseq = countdowns.open_ui_seq, countdowns.close_ui_seq
+        cd_ofresh, cd_cfresh = countdowns.is_open_ui_fresh(), countdowns.is_close_ui_fresh()
         tw = await _tutor_wake_token_async()
         al_items = alarms_memo['items'] if want_client_alarms else []
         al_sig = alarms_memo.get('sig') if want_client_alarms else ()
@@ -7582,13 +7580,12 @@ def make_app(inbox=None, countdowns=None):
         extra_ids = ','.join(str((w_cfg_s.get('city_ids') or {}).get(c) or '') for c in w_extras)
         w_sig = f'{w_city}|{",".join(w_extras)}|{w_cid}|{extra_ids}|{w_qw_on}|{weather.seq}'
         h_theme = get_config_home_theme()
-        theme_sig = (str(h_theme.get('active') or 'classic'), tuple(h_theme.get('dock_order') or ()), str(h_theme.get('backdrop') or ''), tuple(h_theme.get('dock_hidden') or ()))   # r86: + 隐藏的底栏按钮
+        theme_sig = (str(h_theme.get('active') or 'classic'), tuple(h_theme.get('dock_order') or ()), str(h_theme.get('backdrop') or ''), tuple(h_theme.get('dock_hidden') or ()))
         ph_on = _plg_on('photos')
         ph_sum = await _photos_summary_fast_async() if ph_on else {'count': 0, 'rev': 0, 'fit_mode': 'collage', 'interval': 15, 'active_album': ''}
         ph_cmd_fresh = bool(ph_on and photo_cmd_box['seq'] > 0 and (time.monotonic() - photo_cmd_box['at']) < 12.0)
         ph_out = {
-            **ph_sum,
-            'enabled': ph_on,
+            **ph_sum, 'enabled': ph_on,
             'cmd_seq': photo_cmd_box['seq'] if ph_on else 0,
             'cmd_action': photo_cmd_box['action'] if ph_cmd_fresh else '',
             'cmd_album': photo_cmd_box['album'] if ph_cmd_fresh else '',
@@ -7599,17 +7596,18 @@ def make_app(inbox=None, countdowns=None):
             await _io(_load_checkins)
         chk_sum = _checkins_summary(now_dt)
         sched_ver = sched_ver_box['ver']
-        sem_key = (tz_key_cur, value['music'], value['study'], tmr, ver, amb_owned, today_cd.isoformat(), countdowns.version, cd_oseq, cd_ofresh, cd_cseq, cd_cfresh, tw, al_sig, w_sig, chk_sum, sched_ver, pflags_sig, theme_sig, ph_sig)
-        if state_etag_memo['sem_key'] == sem_key and state_etag_memo.get('sem_bytes'):
+        ha_rev = _ts_ha.panel_revision(STATE) if _ts_ha and pflags.get('home_assistant') else ''
+        sem_key = (ha_rev, tz_key_cur, value['music'], value['study'], tmr, ver, amb_owned, today_cd.isoformat(), countdowns.version, cd_oseq, cd_ofresh, cd_cseq, cd_cfresh, tw, al_sig, w_sig, chk_sum, sched_ver, pflags_sig, theme_sig, ph_sig)
+        sem_bytes = state_etag_memo.get('sem_bytes')
+        if sem_bytes and state_etag_memo['sem_key'] == sem_key:
             etag = state_etag_memo['etag']
-            sem_bytes = state_etag_memo['sem_bytes']
         else:
-            sem_bytes = json.dumps({'music': value['music'], 'study': value['study'], 'timer': tmr, 'messages': msgs,
-                                    'ambient_owned': amb_owned, 'countdowns': dict(cds_sum, open_seq=cd_oseq, open_fresh=cd_ofresh, close_seq=cd_cseq, close_fresh=cd_cfresh),
-                                    'tutor_wake': tw, 'alarms': al_items, 'alarms_total': alarms_memo['total'] if want_client_alarms else 0, 'weather_city': w_city,
-                                    'weather_cities': [w_city, *w_extras], 'weather_sig': w_sig, 'checkins': chk_sum,
-                                    'schedules_ver': sched_ver, 'plugins': pflags, 'home_theme': h_theme, 'photos': ph_out},
-                                   ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            body = {'music': value['music'], 'study': value['study'], 'timer': tmr, 'messages': msgs,
+                    'ambient_owned': amb_owned, 'countdowns': dict(cds_sum, open_seq=cd_oseq, open_fresh=cd_ofresh, close_seq=cd_cseq, close_fresh=cd_cfresh),
+                    'tutor_wake': tw, 'alarms': al_items, 'alarms_total': alarms_memo['total'] if want_client_alarms else 0, 'weather_city': w_city,
+                    'weather_cities': [w_city, *w_extras], 'weather_sig': w_sig, 'checkins': chk_sum,
+                    'schedules_ver': sched_ver, 'plugins': pflags, 'ha_rev': ha_rev, 'home_theme': h_theme, 'photos': ph_out}
+            sem_bytes = json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             etag = _etag_of(sem_bytes)
             state_etag_memo.update(sem_key=sem_key, etag=etag, sem_bytes=sem_bytes)
         if etag_matches(request.headers.get('If-None-Match'), etag):

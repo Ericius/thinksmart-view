@@ -85,8 +85,16 @@ class TestSshIpqosAndQuietConsole(unittest.TestCase):
             '/etc/ssh/ssh_config.d/10-thinksmart-ipqos.conf': 0o644,
             '/etc/sysctl.d/90-thinksmart-quiet-console.conf': 0o644,
             '/usr/local/bin/thinksmart_ha.py': 0o644,
+            '/usr/local/bin/thinksmart_ha_catalog.py': 0o644,
+            '/usr/local/bin/thinksmart_ha_features.py': 0o644,
+            '/usr/local/share/thinksmart-admin/ha_picker.js': 0o644,
             '/usr/local/share/thinksmart-home/ha_panel.js': 0o644,
             '/usr/local/share/thinksmart-home/ha_panel.css': 0o644,
+            '/usr/local/share/thinksmart-home/ha_cards.js': 0o644,
+            '/usr/local/share/thinksmart-home/ha_recipes.js': 0o644,
+            '/usr/local/share/thinksmart-home/ha_features.js': 0o644,
+            '/usr/local/share/thinksmart-home/ha_cards.css': 0o644,
+            '/usr/local/share/thinksmart-home/ha_features.css': 0o644,
             '/usr/local/share/thinksmart-admin/ha_admin.js': 0o644,
             '/opt/thinksmart/client/1.0.0-self/thinksmart_client/ha_mcp.py': 0o644,
         }
@@ -116,6 +124,85 @@ class TestHomeAssistantEngine(unittest.TestCase):
 
     def tearDown(self):
         self.td.cleanup()
+
+    def test_panel_revision_is_local_and_invalidates_on_edit(self):
+        ha, d = self.ha, self.state_dir
+        path = d / ha.HA_CONFIG_FILENAME
+        self.assertEqual(ha.panel_revision(d), '')
+        cfg = {'url': 'http://ha.local:8123', 'token': 'test-only', 'entities': ['light.a']}
+        ha.save_config(d, cfg)
+        rev = ha.panel_revision(d)
+        self.assertTrue(rev.isdigit())
+        with mock.patch.object(ha, 'load_config', side_effect=AssertionError('re-read on unchanged state')):
+            self.assertEqual(ha.panel_revision(d), rev)
+        ha.save_config(d, {'entities': ['light.b']})
+        self.assertNotIn(ha.panel_revision(d), ('', rev))
+        for data in ['{', json.dumps({**cfg, 'token': {1: 2}}), json.dumps({**cfg, 'entities': []})]:
+            path.write_text(data, encoding='utf-8')
+            self.assertEqual(ha.panel_revision(d), '')
+        path.unlink()
+        other = d / 'other.json'
+        other.write_text(json.dumps(cfg), encoding='utf-8')
+        path.symlink_to(other)
+        self.assertEqual(ha.panel_revision(d), '')
+
+    def test_pending_control_checks_switch_and_selection_before_send(self):
+        ha, d = self.ha, self.state_dir
+        ha.save_config(d, {'url': 'http://ha.local:8123', 'token': 'test-only', 'entities': ['light.a']})
+        on = True
+        client = ha.HomeAssistantClient(d, enabled=lambda: on)
+        self.addCleanup(client.close)
+
+        def slow_status(**kw):
+            nonlocal on
+            if change == 'switch':
+                on = False
+            else:
+                ha.save_config(d, {'entities': []})
+            return {'connected': True, 'stale': False, 'entities': [{'entity_id': 'light.a', 'domain': 'light', 'controllable': True,
+                                  'state': 'off', 'is_on': False, 'name': '台灯'}]}
+
+        with mock.patch.object(client, 'get_status', side_effect=slow_status), mock.patch.object(client, '_http_json') as send:
+            for change, error in [('switch', '已关闭'), ('selection', '配置已更改')]:
+                on = True
+                with self.assertRaisesRegex(ValueError, error):
+                    client.control(entity_id='light.a', action='turn_on')
+                send.assert_not_called()
+
+    def test_quick_panel_speeds_and_scene_metadata(self):
+        ha, d = self.ha, self.state_dir
+        scene = ha._format_entity({'entity_id': 'scene.night', 'state': 'unknown',
+                                   'attributes': {'entity_id': ['switch.a', 'switch.b']}})
+        self.assertEqual(scene['attributes'], {'member_count': 2})
+        ha.save_config(d, {'url': 'http://ha.local:8123', 'token': 'test-only',
+                           'entities': ['fan.room', 'light.room']})
+        client = ha.HomeAssistantClient(d, enabled=lambda: True)
+        self.addCleanup(client.close)
+        raw = {'entity_id': 'fan.room', 'state': 'on', 'attributes': {
+            'percentage': 33, 'percentage_step': 33.33, 'supported_features': 49}}
+        row = ha._format_entity(raw)
+        lamp = ha._format_entity({'entity_id': 'light.room', 'state': 'on',
+                                  'attributes': {'friendly_name': 'fan.deleted'}})
+        status = {'connected': True, 'stale': False, 'entities': [row, lamp]}
+        with mock.patch.object(client, 'get_status', return_value=status), mock.patch.object(
+            client, '_http_json', return_value=[raw]
+        ) as send:
+            for bad in (None, 0, -1, 101, '60', 33.3, True, float('nan')):
+                with self.assertRaises(ValueError):
+                    client.control(entity_id='fan.room', action='set_percentage', percentage=bad)
+            with self.assertRaises(ValueError):
+                client.control(entity_id='light.room', action='set_percentage', percentage=50)
+            with self.assertRaises(ValueError):
+                client.control(entity_id='fan.deleted', action='turn_on')
+            row['attributes']['supported_features'] = 48
+            with self.assertRaises(ValueError):
+                client.control(entity_id='fan.room', action='set_percentage', percentage=66)
+            send.assert_not_called()
+            row['attributes']['supported_features'] = 49
+            client.control(entity_id='fan.room', action='set_percentage', percentage=66)
+            self.assertEqual(send.call_count, 1)
+            self.assertEqual(send.call_args.args[2], '/api/services/fan/set_percentage')
+            self.assertEqual(send.call_args.kwargs['payload'], {'entity_id': 'fan.room', 'percentage': 66})
 
     def test_01_url_ssrf_validation(self):
         self.assertEqual(self.ha.validate_ha_url('http://192.168.50.10:8123/'), 'http://192.168.50.10:8123')
@@ -436,6 +523,50 @@ class TestMcpAndHttpIntegration(unittest.IsolatedAsyncioTestCase):
                 if pm is not None:
                     pm._CACHE.update({'path': '', 'sig': None, 'flags': None})
 
+    async def test_ha_state_revalidates_etag_even_during_home_cache_ttl(self):
+        try:
+            from aiohttp.test_utils import TestClient, TestServer
+        except ImportError:
+            self.skipTest('aiohttp not installed in local test python')
+
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {
+            'STATE_DIRECTORY': td, 'THINKSMART_PLUGINS_FILE': str(Path(td) / 'flags.json'),
+        }):
+            d = Path(td)
+            def switch(on):
+                flags = dict(home_assistant=on, qqmusic=False, focus=False, sleep=False, study=False)
+                (d / 'flags.json').write_text(json.dumps(flags), encoding='utf-8')
+
+            switch(False)
+            home = _load_mod('r136_home_state', DEV_DIR / 'home/thinksmart-home.py')
+            app = home.make_app(inbox=home.Inbox(d / 'msg.json'), countdowns=home.CountdownStore(d / 'cd.json'))
+            headers = {'Host': '127.0.0.1:8095'}
+            async with TestClient(TestServer(app)) as cli:
+                async def check(enabled, visible):
+                    resp = await cli.get('/api/home/state', headers=headers)
+                    self.assertEqual(resp.status, 200)
+                    data = await resp.json()
+                    self.assertEqual(data['plugins']['home_assistant'], enabled)
+                    self.assertEqual(bool(data['ha_rev']), visible)
+                    for private in ('test-only', 'light.desk', 'ha.local'):
+                        self.assertNotIn(private, json.dumps(data))
+                    headers['If-None-Match'] = resp.headers['ETag']
+
+                await check(False, False)
+                switch(True)
+                await check(True, False)
+                home._ts_ha.save_config(d, {'url': 'http://ha.local:8123', 'token': 'test-only', 'entities': ['light.desk']})
+                await check(True, True)
+                self.assertEqual((await cli.get('/api/home/state', headers=headers)).status, 304)
+                home._ts_ha.save_config(d, {'entities': ['switch.other']})
+                await check(True, True)
+                home._ts_ha.save_config(d, {'entities': []})
+                await check(True, False)
+                home._ts_ha.save_config(d, {'entities': ['light.desk']})
+                await check(True, True)
+                switch(False)
+                await check(False, False)
+
     async def test_02_home_routes_http_flow(self):
         try:
             from aiohttp import web
@@ -586,6 +717,11 @@ class TestMcpAndHttpIntegration(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(ha_cli.close)
             self.assertIn(('GET', '/ha_panel.js'), app.router.routes)
             self.assertIn(('GET', '/ha_panel.css'), app.router.routes)
+            self.assertIn(('GET', '/ha_cards.js'), app.router.routes)
+            self.assertIn(('GET', '/ha_recipes.js'), app.router.routes)
+            self.assertIn(('GET', '/ha_features.js'), app.router.routes)
+            self.assertIn(('GET', '/ha_cards.css'), app.router.routes)
+            self.assertIn(('GET', '/ha_features.css'), app.router.routes)
 
             # 1. Status OFF & call OFF -> 409
             r0 = await app.router.routes[('GET', '/api/home/ha/status')](_FakeReq())
@@ -614,6 +750,16 @@ class TestMcpAndHttpIntegration(unittest.IsolatedAsyncioTestCase):
                 ha.save_config(Path(td), {'entities': []})
                 self.assertFalse((await status(summary)).payload['configured'])
                 ha.save_config(Path(td), {'entities': ['light.a'], 'aliases': {'light.a': '台灯'}})
+
+            def slow_status(**kw):
+                ha.save_config(Path(td), {'entities': []})
+                return {'configured': True, 'entities': [{'entity_id': 'light.a'}]}
+
+            with mock.patch.object(ha_cli, 'get_status', side_effect=slow_status):
+                result = (await status(_FakeReq())).payload
+                self.assertFalse(result['configured'])
+                self.assertEqual(result['entities'], [])
+            ha.save_config(Path(td), {'entities': ['light.a'], 'aliases': {'light.a': '台灯'}})
 
             # 3. Voice status + control when ON
             fake_ent = {'entity_id': 'light.a', 'state': 'on', 'attributes': {'friendly_name': 'Desk'}}
@@ -678,6 +824,10 @@ class TestFrontendHouseRulesAndWiring(unittest.TestCase):
         self.assertIsNone(re.search(r'\d+\.\d+px', admin_js), 'ha_admin.js CSS must use integer px only')
         self.assertIn('/admin/', admin_js)
         self.assertIn('api/ha/discover', admin_js)
+        self.assertIn("getElementById('cfgPage-ha')", admin_js)
+        self.assertNotIn('cfgPage-features', admin_js)
+        self.assertIn('role="switch"', admin_js)
+        self.assertIn('applyPluginAction({ plugins: { home_assistant: next } })', admin_js)
         self.assertIn("json: body", admin_js)
         self.assertNotIn("{ method: 'POST', body }", admin_js)
 
@@ -691,6 +841,9 @@ class TestFrontendHouseRulesAndWiring(unittest.TestCase):
 
         admin_html = (DEV_DIR / 'admin/web/index.html').read_text(encoding='utf-8')
         self.assertIn('<script defer src="./ha_admin.js"></script>', admin_html)
+        self.assertIn('id="cfgPage-ha"', admin_html)
+        self.assertIn("filter(p => p.id !== 'home_assistant')", admin_html)
+        self.assertIn('plgData = { ...data, plugins: list }', admin_html)
 
         admin_py = (DEV_DIR / 'admin/thinksmart-admin.py').read_text(encoding='utf-8')
         self.assertIn("'arc': 'home/ha.json'", admin_py)
