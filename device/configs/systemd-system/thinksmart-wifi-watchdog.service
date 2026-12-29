@@ -1,0 +1,17 @@
+[Unit]
+Description=ThinkSmart Wi-Fi Keepalive & ath10k_sdio Zombie-Link Self-Healing Watchdog
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B -I /usr/local/sbin/thinksmart-wifi-watchdog
+TimeoutStartSec=90
+RuntimeDirectory=thinksmart-wifi-watchdog
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+Nice=10
+MemoryMax=32M
+TasksMax=16
+ProtectHome=read-only
+PrivateTmp=yes

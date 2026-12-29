@@ -8,3 +8,6 @@ ThinkSmart View Unified System Repository
   their original MIT copyright and permission notices are preserved in
   `device/xiaozhi-client/LICENSE` and `device/xiaozhi-hub/LICENSE`.
 - `device/vendor/lunar_python/` retains its original MIT license.
+- Wi-Fi regdom & ath10k_sdio watchdog helpers (`device/configs/etc/modprobe.d/99-thinksmart-regdom.conf`,
+  `device/system/sbin/thinksmart-wifi-watchdog`) adapt ideas from ThinkSmart HomeView
+  (`https://github.com/eskimokk/thinksmart-homeview`, MIT License, Copyright (c) 2026 ThinkSmart HomeView Contributors).

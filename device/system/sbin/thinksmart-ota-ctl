@@ -1113,6 +1113,7 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
                 'thinksmart-storage-maint.timer',
                 'thinksmart-oom-protect.service',
                 'thinksmart-oom-protect.timer',
+                'thinksmart-wifi-watchdog.timer',
                 'tas5805m-guard.timer',
             ):
                 if f'/etc/systemd/system/{sock_u}' in touched_paths:

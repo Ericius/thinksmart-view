@@ -41,6 +41,7 @@
 | `thinksmart_muse_policy.py` / `family.py` / `inbox.py` / `library.py` / `rooms.py` / `storage.py` | 18–40 KB | Muse 权限策略、家庭成员、收件箱、知识库、语音房间与存储 |
 | `thinksmart-airplay.py` | 60 KB | AirPlay 投屏与音频接收桥接 |
 | `screen-wake-daemon.py` / `vcnl4200-proximity-daemon.py` / `gpu-watchdog.py` | 6–25 KB | 亮屏唤醒记录、VCNL4200 接近光感守护、Adreno GPU 看门狗 |
+| `device/system/sbin/thinksmart-wifi-watchdog` + `99-thinksmart-regdom.conf` | 8 KB | 5GHz CN 监管域、Wi-Fi 关省电与 90s `ath10k_sdio` 假连自愈看门狗 |
 
 ### 2.2 前端已拆分模块（`device/home/web/` → `/usr/local/share/thinksmart-home/`）
 | 文件 | 体积 | 职责 |
