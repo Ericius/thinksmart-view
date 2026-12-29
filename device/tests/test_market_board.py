@@ -203,26 +203,26 @@ class Market(unittest.IsolatedAsyncioTestCase):
 
     async def test_partial_failover(self):
         b, asked = self.board, []
-        b.cfg = self.m.settings(dict(watch=[self.a.code, 'hkHSI']))
+        b.cfg = self.m.settings(dict(watch=[self.a.code, 'sz399001']))
         async def bulk(src, group, assets):
             asked.append((src, [a.code for a in assets]))
             return {a.code: dict(self.quote(a), source=src) for a in assets if (src == 'qq') == (a.code == self.a.code)}
         b.bulk = bulk
         await b.refresh()
-        self.assertEqual([(q['source'], q['fallback']) for q in b.items()], [('qq', False), ('sina', True)])
+        self.assertEqual([(q['source'], q['fallback']) for q in b.items()], [('qq', False), ('east', True)])
         # One request for everything the first source knows, and only the missing one goes on to the next.
-        self.assertEqual(asked, [('qq', [self.a.code, 'hkHSI']), ('sina', ['hkHSI'])])
+        self.assertEqual(asked, [('qq', [self.a.code, 'sz399001']), ('east', ['sz399001'])])
 
     async def test_refresh_cache_coalesces(self):
         b = self.board
-        b.cfg = self.m.settings(dict(watch=[self.a.code, 'hkHSI']))
+        b.cfg = self.m.settings(dict(watch=[self.a.code, 'sz399001']))
         async def bulk(src, group, assets):
             await asyncio.sleep(.01)
             return {self.a.code: self.quote(self.a)} if src == 'qq' else {}
         b.bulk = AsyncMock(side_effect=bulk)
         b.single = AsyncMock(return_value={})
         await asyncio.gather(*[b.refresh() for _ in range(5)])
-        self.assertEqual([c.args[0] for c in b.bulk.await_args_list], ['qq', 'sina', 'east'])
+        self.assertEqual([c.args[0] for c in b.bulk.await_args_list], ['qq', 'east', 'sina'])
         b.expiry.clear()
         b.bulk = AsyncMock(return_value={})
         await b.refresh()
@@ -501,7 +501,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
             self.assertLess(b.next_look(False), 1)
             self.assertTrue(await b.refresh())
             self.assertLess(time.monotonic()-began, 1)
-        self.assertEqual([(q['source'], q['fallback']) for q in b.items()], [('sina', True), ('east', False), ('sina', False)])
+        self.assertEqual([(q['source'], q['fallback']) for q in b.items()], [('east', True), ('east', False), ('sina', False)])
 
     async def test_invalid_answers_are_isolated(self):
         b = self.board
@@ -586,17 +586,17 @@ class Market(unittest.IsolatedAsyncioTestCase):
         """A feed that stands still looks healthy. During trading hours it is noticed after a minute and a half."""
         b, a, asked = self.board, self.a, []
         noon = dt.datetime(2026, 12, 23, 10, 30, tzinfo=self.m.CN).timestamp()
-        ages, row = dict(qq=100, sina=2), self.quote(a)
+        ages, row = dict(qq=100, east=2), self.quote(a)
         async def bulk(src, group, assets):
             asked.append(src)
             return {a.code: dict(row, source=src, ts=int(noon-ages[src]))} if src in ages else {}
         b.bulk = bulk
         with patch.object(self.m.time, 'time', lambda: noon):
-            self.assertEqual((await b.quote(a))['source'], 'sina')
-            b.quotes[a.code] = dict(row, source='sina', ts=int(noon-7))
+            self.assertEqual((await b.quote(a))['source'], 'east')
+            b.quotes[a.code] = dict(row, source='east', ts=int(noon-7))
             asked.clear()
-            self.assertEqual((await b.quote(a))['source'], 'sina')
-            self.assertEqual(asked, ['sina'])                            # no detour over the frozen one
+            self.assertEqual((await b.quote(a))['source'], 'east')
+            self.assertEqual(asked, ['east'])                            # no detour over the frozen one
             b.behind.clear()
             asked.clear()
             ages['qq'] = 3
@@ -612,10 +612,10 @@ class Market(unittest.IsolatedAsyncioTestCase):
         b.bulk = bulk
         with patch.object(self.m.time, 'time', lambda: clock(2026, 12, 25, 10, 30)):
             q = b.quotes[a.code] = await b.quote(a)
-            self.assertEqual((asked, q['source'], q['fallback']), (['qq', 'sina'], 'qq', False))
+            self.assertEqual((asked, q['source'], q['fallback']), (['east', 'sina'], 'east', False))
             self.assertEqual(b.items([a.code])[0]['status'], '行情')      # closed, not delayed
             await b.quote(a)
-            self.assertEqual(asked, ['qq', 'sina', 'qq'])
+            self.assertEqual(asked, ['east', 'sina', 'east'])
             # The exchange itself knows about holidays, so there is no hurry either.
             b.parts['states'] = (0, dict(at=clock(2026, 12, 25, 10, 29), markets={'港股': dict(text='休市', open=False)}), False)
             self.assertFalse(b.live(a, clock(2026, 12, 25, 10, 30)))
@@ -1760,10 +1760,10 @@ class Market(unittest.IsolatedAsyncioTestCase):
         # One source knows its share, so a symbol it does not know does not exist.
         self.assertEqual(list(await b.glance(['sh600036', 'sh600999'])), ['sh600036'])
         self.assertEqual(asked, [('qq', 'sh600036'), ('qq', 'sh600999')])
-        # If it is silent altogether, the next one is asked.
+        # If it is silent altogether, the next ones are asked until a live backup responds.
         good = {('sina', 'sh600036')}
         self.assertEqual(list(await b.glance(['sh600036'])), ['sh600036'])
-        self.assertEqual(asked[2:], [('qq', 'sh600036'), ('sina', 'sh600036')])
+        self.assertEqual(asked[2:], [('qq', 'sh600036'), ('east', 'sh600036'), ('sina', 'sh600036')])
 
     async def test_star_on_the_screen(self):
         b = self.board

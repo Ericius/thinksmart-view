@@ -867,7 +867,13 @@ def sources(a, pref, chart=False):
             return ['sina'] if chart else ['sina', 'east']
         ordered = ['sina'] if chart else ['sina', 'qq']
     elif a.stock:
-        ordered = ['qq', 'sina'] if not chart or a.group in ('A 股','美股') else ['qq']
+        if not chart and a.group == '港股':
+            # Tencent's free HK quotes lag by 15 minutes; Eastmoney (/webguest/) and Sina rt_hk are real-time.
+            ordered = ['east', 'sina', 'qq']
+        elif not chart:
+            ordered = ['qq', 'east', 'sina'] if a.secids else ['qq', 'sina']
+        else:
+            ordered = ['qq', 'sina'] if a.group in ('A 股', '美股') else ['qq']
         if a.code in ('usIXIC', 'usINX', 'usDJI') and 'sina' in ordered:
             # The Sina symbols without a dot belong to indices, not equities.
             ordered.remove('sina')
@@ -884,7 +890,8 @@ def sources(a, pref, chart=False):
         ordered = ['east', 'sina', 'sge' if a.code == 'AU9999' else 'qq']
     if LACKS.get(a.code) in ordered:
         ordered.remove(LACKS[a.code])
-    if a.group in WORLD and chart and a.yahoo:
+    if chart and a.yahoo and 'yahoo' not in ordered:
+        # Prefer Yahoo (works reliably via local proxy) ahead of push2his.eastmoney.com when falling back on charts.
         ordered.append('yahoo')
     if a.secids and 'east' not in ordered:
         ordered.append('east')
@@ -1673,7 +1680,7 @@ class Board:
             else:
                 left.append((a, sources(a, 'auto')))
         # A symbol its usual source does not know does not exist. Only one that is silent altogether has a stand-in.
-        for i in (0, 1):
+        for i in (0, 1, 2):
             jobs = {a.code: (names[0], asyncio.ensure_future(self.ask(names[i], a))) for a, names in left
                     if a.code not in out and names[0] not in alive and len(names) > i}
             if not jobs:
@@ -1976,6 +1983,11 @@ class Board:
     async def quote(self, a):
         """The newest price of one instrument, or None when no source has one."""
         names = sources(a, self.cfg['source'])
+        if (self.cfg['source'] == 'auto' and self.cfg['key'] and a.group == 'A 股'
+                and a.tag == 'A 股' and 'ths' not in names):
+            # Configured THS API acts as an emergency live fallback for A-shares without spending quota normally.
+            idx = names.index('yahoo') if 'yahoo' in names else len(names)
+            names.insert(idx, 'ths')
         late = [s for s in names if self.behind.get((a.code, s), 0) > time.monotonic()]
         seen, answer, old = [], None, self.quotes.get(a.code)
 
@@ -2233,9 +2245,6 @@ class Board:
             cached = True
             best = None
             candidates = sources(a, self.cfg['source'], True)
-            if intra == '5d' and a.code in ('XAU', 'XAG'):
-                # Same hourly bars, a fifteenth of the size.
-                candidates.sort(key=lambda s: s != 'east' if self.cfg['source'] != 'sina' else s != 'sina')
             if a.group == '美股':
                 if intra is not True and 'sina' in candidates:
                     candidates.remove('sina')
@@ -2322,9 +2331,6 @@ class Board:
             until, rows, src, cached, adjusted = self.series.get(k, (0, None, '', True, False))
             if time.monotonic() >= until:
                 candidates = sources(a, self.cfg['source'], True)
-                if a.code in ('XAU', 'XAG') and self.cfg['source'] != 'sina':
-                    # Sina answers with twenty years of days at once.
-                    candidates.sort(key=lambda s: s != 'east')
                 old, cached = rows, True
 
                 def judge(candidate, fresh):

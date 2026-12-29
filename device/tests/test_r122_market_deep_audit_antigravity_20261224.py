@@ -220,6 +220,71 @@ class MarketEngineDeepAuditTests(unittest.IsolatedAsyncioTestCase):
         await b.check()
         self.assertIn(('ths', 'sh000001'), asked)
 
+    async def test_optimal_auto_routing_hk_realtime_charts_and_ths_emergency_fallback(self):
+        m = self.m
+        # 1. HK quotes prefer live east -> sina ahead of 15-min-delayed qq.
+        self.assertEqual(m.sources(m.asset('hkHSI'), 'auto', False), ['east', 'sina', 'qq', 'yahoo'])
+        self.assertEqual(m.sources(m.asset('hk00700'), 'auto', False), ['east', 'sina', 'qq', 'yahoo'])
+        # 2. A-share & US quotes prefer full-field qq -> east -> sina -> yahoo.
+        self.assertEqual(m.sources(m.asset('sh000001'), 'auto', False), ['qq', 'east', 'sina', 'yahoo'])
+        self.assertEqual(m.sources(m.asset('usAAPL'), 'auto', False), ['qq', 'east', 'sina', 'yahoo'])
+        # 3. Charts place reliable proxy yahoo ahead of push2his east across stock groups.
+        self.assertEqual(m.sources(m.asset('sh000001'), 'auto', True), ['qq', 'sina', 'yahoo', 'east'])
+        self.assertEqual(m.sources(m.asset('hkHSI'), 'auto', True), ['qq', 'yahoo', 'east'])
+        self.assertEqual(m.sources(m.asset('usAAPL'), 'auto', True), ['qq', 'sina', 'yahoo', 'east'])
+        self.assertEqual(m.sources(m.asset('XAU'), 'auto', True), ['sina', 'east'])
+
+        # 4. XAU 5m & K-line charts stay on sina first in auto mode (not slowed by push2his).
+        b = self.board
+        b.cfg = m.settings({'source': 'auto', 'watch': ['XAU']}, saved=True)
+        tried_5m, tried_k = [], []
+        day_s = m.dt.datetime.now(m.CN).strftime('%Y-%m-%d')
+
+        async def fake_candles(src, a, intra):
+            tried_5m.append(src)
+            if src == 'sina':
+                return [(day_s + ' 09:00', 3600.0, 3605.0, 3598.0), (day_s + ' 10:00', 3610.0, 3612.0, 3602.0)]
+            raise ValueError('push2his dropped')
+
+        async def fake_span_bars(src, a, span):
+            tried_k.append(src)
+            if src == 'sina':
+                return ([(day_s, 3600.0, 3612.0, 3598.0, 3610.0, None)], False)
+            raise ValueError('push2his dropped')
+
+        b.candles = fake_candles
+        b.span_bars = fake_span_bars
+        res_5m = await b.chart('XAU', '5m')
+        res_k = await b.chart('XAU', 'k')
+        self.assertEqual((res_5m['source'], tried_5m), ('sina', ['sina']))
+        self.assertEqual((res_k['source'], tried_k), ('sina', ['sina']))
+
+        # 5. Configured THS API is used ONLY as emergency fallback for A-share index/stock before yahoo, never ETF.
+        b2 = self.m.Board(
+            None,
+            self.dir,
+            lambda p, obj: p.write_text(json.dumps(obj), encoding='utf-8'),
+            lambda: m.CN,
+        )
+        b2.cfg = m.settings({'source': 'auto', 'key': 'sk-test-12345678', 'watch': ['sh000001', 'sh510300']}, saved=True)
+        now = int(time.time())
+        seen_idx, seen_etf = [], []
+
+        async def fake_ask_all_free_down(src, a):
+            (seen_idx if a.code == 'sh000001' else seen_etf).append(src)
+            if src == 'ths':
+                return m.snapshot(a, 'ths', [3562.0, 3553.0, 3568.0, 3547.0], now, kind='快照')
+            return None
+
+        b2.ask = fake_ask_all_free_down
+        q_idx = await b2.quote(m.asset('sh000001'))
+        self.assertEqual(q_idx['source'], 'ths')
+        self.assertTrue(q_idx['fallback'])
+        self.assertEqual(seen_idx, ['qq', 'east', 'sina', 'ths'])
+
+        await b2.quote(m.asset('sh510300'))
+        self.assertNotIn('ths', seen_etf)
+
     async def test_search_64_items_and_purge_caches_and_close(self):
         b = self.board
         codes_64 = [f'600{i:03d}' for i in range(64)]
