@@ -148,6 +148,78 @@ class MarketEngineDeepAuditTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(b.barred, {})
         self.assertEqual(seen_patience, [6.0])
 
+    async def test_east_webguest_urls_diag_isolation_and_ths_check_and_more(self):
+        b = self.board
+        seen_urls = []
+
+        async def fake_fetch(src, url, key='', timeout=3.8):
+            seen_urls.append((src, url))
+            if 'ulist.np/get' in url:
+                return json.dumps({
+                    'data': {'diff': [{'f13': 1, 'f12': '000001', 'f14': '上证指数',
+                                       'f2': 3562.14, 'f18': 3553.67, 'f15': 3568.85,
+                                       'f16': 3547.26, 'f17': 3554.26, 'f124': int(time.time())}]}
+                })
+            if 'clist/get' in url:
+                return json.dumps({'data': {'diff': [
+                    {'f3': i * 0.5, 'f14': f'行业{i}', 'f25': 1, 'f62': 10,
+                     'f104': 5, 'f105': 3, 'f106': 1, 'f109': 1, 'f110': 2, 'f128': '龙头', 'f136': 3}
+                    for i in range(12)
+                ]}})
+            raise ValueError('fail')
+
+        b.fetch = fake_fetch
+        rows = await b.bulk('east', '', [self.m.asset('sh000001')])
+        self.assertIn('sh000001', rows)
+        self.assertTrue(any('push2.eastmoney.com/webguest/api/qt/ulist.np/get' in u for s, u in seen_urls if s == 'east'))
+
+        b.boards = AsyncMock(side_effect=ValueError('qq down'))
+        sec = await b.load_sectors()
+        self.assertEqual(sec['source'], 'east')
+        self.assertTrue(any('push2.eastmoney.com/webguest/api/qt/clist/get' in u for s, u in seen_urls if s == 'east'))
+
+        # A failed chart-host fetch (push2his.eastmoney.com) must not overwrite healthy quote-host diagnostics.
+        class _FailTransport:
+            def request(self, *_a, **_kw):
+                raise OSError('disconnected')
+
+        b2 = self.m.Board(
+            _FailTransport(),
+            self.dir,
+            lambda p, obj: p.write_text(json.dumps(obj), encoding='utf-8'),
+            lambda: self.m.CN,
+        )
+        b2.diagnostics['east'] = {'status': '已连接', 'ms': 30, 'at': int(time.time())}
+        with self.assertRaises(ValueError):
+            await b2.fetch('east', 'https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=1.000001')
+        self.assertEqual(b2.diagnostics['east']['status'], '已连接')
+
+        # THS snapshot parses open_price & turnover into more when present.
+        ths_raw = json.dumps({
+            'code': 0,
+            'data': {
+                'timestamp': int(time.time()) * 1000,
+                'item': [{'thscode': '000001.SH', 'last_price': 3562.14, 'prev_price': 3553.67,
+                          'high_price': 3568.85, 'low_price': 3547.26, 'open_price': 3554.26, 'turnover': 336022730000}],
+            },
+        })
+        parsed = self.m.parse_batch('ths', ths_raw, [self.m.asset('sh000001')])
+        self.assertEqual(parsed['sh000001']['more']['open'], 3554.26)
+        self.assertEqual(parsed['sh000001']['more']['amount'], 336022730000.0)
+
+        # board.check() tests ths when key is saved even under source='auto', avoiding ETF symbols.
+        asked = []
+        b.cfg = self.m.settings({'source': 'auto', 'key': 'sk-test-12345678', 'watch': ['sh510300', 'sh000001']}, saved=True)
+
+        async def fake_ask(src, a):
+            asked.append((src, a.code))
+            return None
+
+        b.ask = fake_ask
+        b.refresh = AsyncMock(return_value=True)
+        await b.check()
+        self.assertIn(('ths', 'sh000001'), asked)
+
     async def test_search_64_items_and_purge_caches_and_close(self):
         b = self.board
         codes_64 = [f'600{i:03d}' for i in range(64)]

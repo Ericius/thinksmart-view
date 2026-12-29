@@ -660,8 +660,9 @@ def parse_batch(src, payload, assets):
         for a in assets:
             try:
                 v = rows[a.ths]
+                more = figures(open=v.get('open_price'), amount=v.get('turnover'))
                 results[a.code] = snapshot(a, src, [v[k] for k in ('last_price', 'prev_price', 'high_price', 'low_price')],
-                                           int(block['timestamp']) // 1000, kind='快照')
+                                           int(block['timestamp']) // 1000, kind='快照', more=more)
             except _BAD:
                 continue
         return results
@@ -1766,7 +1767,7 @@ class Board:
                     good = result == '已连接' and took <= PATIENCE.get(src, 1.0)
                     if not good or scope != QUOTE_HOST.get(src) or src not in BATCHED:   # else bulk() reads it first
                         self.judge_host(scope, started, good)
-                    if scope != SEARCH_HOST:
+                    if scope != SEARCH_HOST and (src not in BATCHED or scope == QUOTE_HOST.get(src) or good or src not in self.diagnostics):
                         self.diagnostics[src] = dict(status=result or '响应太慢', ms=round(took*1000), at=int(time.time()))
 
     async def race(self, names, host, ask, judge):
@@ -1817,7 +1818,7 @@ class Board:
             secids = [s for a in assets for s in a.secids]
             if not secids:
                 return {}
-            url = ('https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f6,f8,f9,f10,f12,f13,f14,'
+            url = ('https://push2.eastmoney.com/webguest/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f6,f8,f9,f10,f12,f13,f14,'
                    'f15,f16,f17,f18,f20,f23,f124&secids=' + ','.join(secids))
         else:
             kind = 'a-share-index' if group == '点' else 'a-share'
@@ -2190,6 +2191,10 @@ class Board:
         for code in self.cfg['watch']:
             for src in sources(asset(code), self.cfg['source']):
                 first.setdefault(src, asset(code))
+        if self.cfg['key'] and 'ths' not in first:
+            a_share = next((asset(c) for c in self.cfg['watch']
+                            if asset(c).group == 'A 股' and asset(c).tag == 'A 股'), None) or asset('sh000001')
+            first['ths'] = a_share
         await asyncio.gather(*(self.ask(src, a) for src, a in first.items()), return_exceptions=True)
         self.expiry.clear()
         await self.refresh(patience=6.0)
@@ -2458,7 +2463,7 @@ class Board:
             _, kept, _ = self.parts.get('sectors', (0, None, False))
             if kept and kept['source'] == 'qq' and time.time() - kept['at'] < 600:
                 raise
-        raw = await self.fetch('east', 'https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=40&po=1&np=1&fltt=2&invt=2'
+        raw = await self.fetch('east', 'https://push2.eastmoney.com/webguest/api/qt/clist/get?pn=1&pz=40&po=1&np=1&fltt=2&invt=2'
                                        '&fid=f3&fs=m:90+s:2&fields=f3,f14,f25,f62,f104,f105,f106,f109,f110,f128,f136')
         return self.sector_rows('east', [dict(
             name=str(r['f14'])[:8], pct=_fnum(r['f3']), up=int(r['f104']), total=int(r['f104'])+int(r['f105'])+int(r['f106']),
