@@ -240,6 +240,41 @@ class WifiWatchdogBehaviorTests(unittest.TestCase):
         self.uxplay.write_text('1', encoding='utf-8')
         self.assertEqual(self._run_cycle(dead_run), ('defer', 'airplay_mirroring_active'))
 
+    def test_07_pending_recovery_retries_only_after_own_failed_up(self):
+        state = {'connected': True, 'up_attempts': 0}
+
+        def flaky_run(cmd, timeout=10.0):
+            if cmd[:4] == ['nmcli', '-t', '-f', 'DEVICE,STATE']:
+                return 0, ('wlan0:connected\n' if state['connected'] else 'wlan0:disconnected\n'), ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,DEVICE']:
+                return 0, (f'{self.uuid}:wlan0\n' if state['connected'] else ''), ''
+            if cmd[:3] == ['ip', '-4', 'route']:
+                return 0, 'default via 192.168.50.1\n', ''
+            if cmd[0] == 'ping':
+                return 1, '', ''
+            if cmd[:3] == ['ip', '-4', 'neigh']:
+                return 0, '192.168.50.1 FAILED\n', ''
+            if cmd[:3] == ['nmcli', 'con', 'down']:
+                state['connected'] = False
+                return 0, '', ''
+            if cmd[:4] == ['nmcli', '--wait', '20', 'con']:
+                state['up_attempts'] += 1
+                if state['up_attempts'] == 1:
+                    return 4, '', 'transient fail'
+                state['connected'] = True
+                return 0, '', ''
+            raise AssertionError(cmd)
+
+        # First cycle: con down succeeds, con up fails transiently -> records pending_uuid
+        self.assertEqual(self._run_cycle(flaky_run, now=20000.0), ('heal_up_failed', self.uuid))
+        self.assertFalse(state['connected'])
+        # Next tick 90s later: retries con up for our own pending_uuid and recovers!
+        self.assertEqual(self._run_cycle(flaky_run, now=20090.0), ('recovered_pending', self.uuid))
+        self.assertTrue(state['connected'])
+        # If later disconnected manually (pending_uuid cleared), does NOT hijack disconnect
+        state['connected'] = False
+        self.assertEqual(self._run_cycle(flaky_run, now=20180.0), ('skip', 'not_connected:disconnected'))
+
 
 if __name__ == '__main__':
     unittest.main()

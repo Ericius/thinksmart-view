@@ -54,8 +54,9 @@ PING_ATTEMPTS = 3
 PING_TIMEOUT_SEC = 3
 PING_RETRY_DELAY_SEC = 2.0
 RECONNECT_SETTLE_SEC = 2.0
-RX_ALIVE_DELTA_BYTES = 512
+RX_ALIVE_DELTA_BYTES = 2048
 HEAL_COOLDOWN_SEC = 300.0
+PENDING_RECOVERY_WINDOW_SEC = 1800.0
 MAX_HEALS_PER_HOUR = 6
 
 _REACHABLE_RE = re.compile(r'(?:^|\s)REACHABLE(?:\s|$)')
@@ -174,22 +175,35 @@ def is_busy_session(
     return ''
 
 
-def _load_heal_history(state_file: Path, now: float) -> list[float]:
+def _load_state(state_file: Path, now: float) -> tuple[list[float], str, float]:
     try:
         data = json.loads(state_file.read_text(encoding='utf-8'))
-        hist = data.get('heals') if isinstance(data, dict) else []
-        if not isinstance(hist, list):
-            return []
-        return [float(t) for t in hist if isinstance(t, (int, float)) and 0.0 <= (now - float(t)) < 3600.0]
+        if not isinstance(data, dict):
+            return [], '', 0.0
+        hist = data.get('heals')
+        heals = (
+            [float(t) for t in hist if isinstance(t, (int, float)) and 0.0 <= (now - float(t)) < 3600.0]
+            if isinstance(hist, list)
+            else []
+        )
+        p_uuid = data.get('pending_uuid') if isinstance(data.get('pending_uuid'), str) else ''
+        p_at = float(data.get('pending_at') or 0.0) if isinstance(data.get('pending_at'), (int, float)) else 0.0
+        if not _UUID_RE.fullmatch(p_uuid) or not (0.0 <= (now - p_at) < PENDING_RECOVERY_WINDOW_SEC):
+            p_uuid, p_at = '', 0.0
+        return heals, p_uuid, p_at
     except (OSError, ValueError):
-        return []
+        return [], '', 0.0
 
 
-def _save_heal_history(state_file: Path, heals: list[float]) -> None:
+def _save_state(state_file: Path, heals: list[float], pending_uuid: str = '', pending_at: float = 0.0) -> None:
     try:
         state_file.parent.mkdir(parents=True, exist_ok=True)
+        payload: dict[str, object] = {'heals': heals}
+        if pending_uuid and _UUID_RE.fullmatch(pending_uuid):
+            payload['pending_uuid'] = pending_uuid
+            payload['pending_at'] = pending_at
         tmp = state_file.with_suffix('.tmp')
-        tmp.write_text(json.dumps({'heals': heals}, separators=(',', ':')), encoding='utf-8')
+        tmp.write_text(json.dumps(payload, separators=(',', ':')), encoding='utf-8')
         os.replace(tmp, state_file)
     except OSError:
         pass
@@ -214,9 +228,24 @@ def check_and_heal(
     if not (sys_net_dir / iface).exists():
         return 'skip', f'iface_missing:{iface}'
 
+    now = now_fn()
+    heals, pending_uuid, pending_at = _load_state(state_file, now)
     state = get_device_state(iface, run_fn=run_fn)
     if state != 'connected':
+        # Only retry reconnection if WE brought the link down in a prior heal whose `con up` failed.
+        if state == 'disconnected' and pending_uuid and not get_active_uuid(iface, run_fn=run_fn):
+            busy = is_busy_session(intercom_flag=intercom_flag, uxplay_flag=uxplay_flag, net_ctl_lock=net_ctl_lock)
+            if busy:
+                return 'defer', busy
+            rc_retry, _, _ = run_fn(['nmcli', '--wait', '20', 'con', 'up', 'uuid', pending_uuid, 'ifname', iface], timeout=28.0)
+            if rc_retry == 0:
+                _save_state(state_file, heals)
+                return 'recovered_pending', pending_uuid
+            return 'pending_up_failed', pending_uuid
         return 'skip', f'not_connected:{state or "unknown"}'
+
+    if pending_uuid:
+        _save_state(state_file, heals)
 
     active_uuid = get_active_uuid(iface, run_fn=run_fn)
     gw = get_default_gateway(iface, run_fn=run_fn)
@@ -256,7 +285,7 @@ def check_and_heal(
 
     # 6. Anti-flap cooldown check
     now = now_fn()
-    heals = _load_heal_history(state_file, now)
+    heals, _, _ = _load_state(state_file, now)
     if heals and (now - heals[-1]) < cooldown_sec:
         return 'cooldown', f'last_heal_{int(now - heals[-1])}s_ago'
     if len(heals) >= max_heals_per_hour:
@@ -276,22 +305,27 @@ def check_and_heal(
         file=sys.stderr,
     )
     heals.append(now)
-    _save_heal_history(state_file, heals)
+    _save_state(state_file, heals, pending_uuid=active_uuid, pending_at=now)
 
     rc_down, _, _ = run_fn(['nmcli', 'con', 'down', 'uuid', active_uuid], timeout=15.0)
     if rc_down != 0:
+        _save_state(state_file, heals)
         return 'heal_abort', 'con_down_failed'
     sleep_fn(RECONNECT_SETTLE_SEC)
 
     if get_device_state(iface, run_fn=run_fn) == 'disconnected' and not get_active_uuid(iface, run_fn=run_fn):
         rc_up, _, _ = run_fn(['nmcli', '--wait', '20', 'con', 'up', 'uuid', active_uuid, 'ifname', iface], timeout=28.0)
-        return ('healed', active_uuid) if rc_up == 0 else ('heal_up_failed', active_uuid)
+        if rc_up == 0:
+            _save_state(state_file, heals)
+            return 'healed', active_uuid
+        return 'heal_up_failed', active_uuid
+    _save_state(state_file, heals)
     return 'skip', 'reconnected_externally'
 
 
 def main() -> int:
     action, detail = check_and_heal()
-    if action in ('healed', 'heal_up_failed', 'heal_abort'):
+    if action in ('healed', 'recovered_pending', 'pending_up_failed', 'heal_up_failed', 'heal_abort'):
         print(f'thinksmart-wifi-watchdog: {action} ({detail})', file=sys.stderr)
     return 0
 
